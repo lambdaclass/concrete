@@ -91,7 +91,7 @@ theorem carriers_bir_wf {profile : Profile} {route : Route} {input : Source}
         ((r.buildBIR.run ssa').mapError Failure.stage).bind fun bir =>
         ((r.birPasses.run bir).mapError Failure.pass).bind fun bir' =>
         ((r.emit.run bir').mapError Failure.stage).bind fun output =>
-          pure ⟨lowered, memory, ssa, bir, output⟩) = .ok c →
+          pure ⟨lowered, memory, ssa.1, bir, output⟩) = .ok c →
       c.bir.WF (language := sliceLanguage slice0) := by
     intro lowered loweredWF ran
     obtain ⟨mir, mirPasses, ran⟩ := mapError_bind_ok ran
@@ -111,7 +111,7 @@ theorem carriers_bir_wf {profile : Profile} {route : Route} {input : Source}
       loweredWF lowerMemory
     have ssaWF := stage_output (Memory.ReferenceSSA.buildSSA_validated (production profile) rfl)
       memoryWF buildSSA
-    exact stage_output (BIR.Build.build_registered_validated (production profile) rfl) ssaWF buildBIR
+    exact stage_output (BIR.Build.build_registered_validated (production profile) rfl) ssaWF.1 buildBIR
   cases route with
   | checked =>
     dsimp only at ran

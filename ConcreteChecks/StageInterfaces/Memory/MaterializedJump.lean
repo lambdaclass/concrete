@@ -35,7 +35,7 @@ def newOutput := Register.candidate input lowered
 
 private theorem ssaAccepted : (buildSSA input).isOk = true := by decide +kernel
 
-theorem newOutputBuilt : (registry referencePasses).buildSSA.run input = .ok newOutput :=
+theorem newOutputBuilt : Prod.fst <$> (registry referencePasses).buildSSA.run input = .ok newOutput :=
   buildSSA_eq_candidate (memory := input) (functions := lowered)
     (except_eq_ok_get loweredRun loweredOk) ssaAccepted
 def atBlock (n : Nat) : S := {s0 with block := ⟨n⟩}
@@ -94,7 +94,8 @@ theorem source_traps :
   refine ⟨atBlock 0, by with_unfolding_all rfl, .cons ?_ (.nil _)⟩
   with_unfolding_all exact ⟨rfl, ⟨_, rfl, rfl, _, _, _, rfl, rfl, rfl, .cons opens writes (.nil _)⟩,
     sem.trace input sourceWritten, rfl⟩
-private def birRun := (registry referencePasses).buildBIR.run newOutput
+-- The registered BIR edge reads only the carrier, not the work handed on beside it.
+private def birRun := (registry referencePasses).buildBIR.run (newOutput, 0)
 
 private theorem birAccepted : birRun.toOption.isSome = true := by decide +kernel
 

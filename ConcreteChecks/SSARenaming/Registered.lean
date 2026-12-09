@@ -249,22 +249,26 @@ perturbed artifact with the same checker used by the registered producer. -/
 def checkProduced (memory : Mem) (mutate : Output → Output := id)
     (editWitness : FnId → CheckWitness slice0 → CheckWitness slice0 := fun _ => id)
     (mutateMemory : Mem → Mem := id) : Option (Except CheckFailure Unit) :=
-  match edge.run memory with
+  match buildSSA memory with
   | .error _ => none
   | .ok output =>
     some ((checkRenaming (mutateMemory memory) (mutate output)
       (fun fn => editWitness fn (producerWitness memory fn))).map (fun _ => ()))
 
+/-- The registered edge's run, output invariant and success contract on a built carrier. -/
 private theorem fixtureSuccess {m : Mem} {s : Output}
-    (admitted : edge.inputInvariant m) (built : edge.run m = .ok s) : edge.success m s :=
+    (admitted : edge.inputInvariant m) (built : buildSSA m = .ok s) :
+    ∃ remaining, edge.run m = .ok (s, remaining) ∧ edge.outputInvariant (s, remaining) ∧
+      edge.success m (s, remaining) :=
   let facts := buildSSA_static (memory := m) (ssa := s) built
-  ⟨facts.buildsSSAWith (ssaRenaming_refines admitted built), facts.mutable⟩
+  let ⟨remaining, run, output⟩ := registeredRun built
+  ⟨remaining, run, output, facts.buildsSSAWith (ssaRenaming_refines admitted built), facts.mutable⟩
 
 theorem destructureSuccess : edge.inputInvariant destructureInput ∧
-    edge.run destructureInput = .ok destructureOutput ∧ edge.outputInvariant destructureOutput ∧
-    edge.success destructureInput destructureOutput :=
-  ⟨destructureAdmitted, destructureBuilt.1, destructureBuilt.2,
-    fixtureSuccess destructureAdmitted destructureBuilt.1⟩
+    ∃ remaining, edge.run destructureInput = .ok (destructureOutput, remaining) ∧
+      edge.outputInvariant (destructureOutput, remaining) ∧
+      edge.success destructureInput (destructureOutput, remaining) :=
+  ⟨destructureAdmitted, fixtureSuccess destructureAdmitted destructureBuilt.1⟩
 
 /-- Reach the aggregate construction through the registered producer's entry
 and materialized-lifetime cursors. -/
@@ -495,7 +499,7 @@ private theorem consumeEmptyLowered :
 
 private def consumeEmptyOutput : Output := loweredFixtureOutput consumeEmptyInput consumeEmptyLowered
 
-private theorem consumeEmptyBuilt : edge.run consumeEmptyInput = .ok consumeEmptyOutput :=
+private theorem consumeEmptyBuilt : buildSSA consumeEmptyInput = .ok consumeEmptyOutput :=
   loweredFixtureOutput_built consumeEmptyInput consumeEmptyLowered (by decide +kernel)
 
 /-- The registered producer consumes a non-Copy register and defines a
@@ -819,15 +823,15 @@ theorem residualVirtualBind
     cases impossible
 
 theorem residualSuccess : edge.inputInvariant residualInput ∧
-    edge.run residualInput = .ok residualOutput ∧ edge.outputInvariant residualOutput ∧
-    edge.success residualInput residualOutput :=
-  ⟨residualAdmitted, residualBuilt.1, residualBuilt.2,
-    fixtureSuccess residualAdmitted residualBuilt.1⟩
+    ∃ remaining, edge.run residualInput = .ok (residualOutput, remaining) ∧
+      edge.outputInvariant (residualOutput, remaining) ∧
+      edge.success residualInput (residualOutput, remaining) :=
+  ⟨residualAdmitted, fixtureSuccess residualAdmitted residualBuilt.1⟩
 
 theorem edgeSuccess : edge.inputInvariant edgeInput ∧
-    edge.run edgeInput = .ok edgeOutput ∧ edge.outputInvariant edgeOutput ∧ edge.success edgeInput edgeOutput :=
-  ⟨edgeAdmitted, edgeBuilt.1, edgeBuilt.2,
-    fixtureSuccess edgeAdmitted edgeBuilt.1⟩
+    ∃ remaining, edge.run edgeInput = .ok (edgeOutput, remaining) ∧
+      edge.outputInvariant (edgeOutput, remaining) ∧ edge.success edgeInput (edgeOutput, remaining) :=
+  ⟨edgeAdmitted, fixtureSuccess edgeAdmitted edgeBuilt.1⟩
 
 
 private theorem edgeSegmentKeepsHead {source : Mem} {target : Output} {fn block idx before}
@@ -967,7 +971,8 @@ private def dormantRevisitOutput : Output := loweredFixtureOutput dormantRevisit
 theorem dormantRevisitRefused : edge.run dormantRevisitInput = .error promotionRefusal := by
   with_unfolding_all rfl
 
-private theorem dormantRevisitBuilt : buildSSAImage dormantRevisitInput = .ok dormantRevisitOutput :=
+private theorem dormantRevisitBuilt :
+    Prod.fst <$> buildSSAImage dormantRevisitInput = .ok dormantRevisitOutput :=
   buildSSAImage_eq_candidate (except_eq_ok_get _ dormantRevisitLowered) (by decide +kernel)
 
 private def revisitRegister : SSAValue EarlyTy emptyTy := ⟨2⟩
@@ -1278,7 +1283,7 @@ theorem loop_definition_occupied_reachable :
     dormantRevisitInput.DefinitelyBound (language := L) ∧
     dormantRevisitInput.PromotionPlacesWF L ∧
     edge.run dormantRevisitInput = .error promotionRefusal ∧
-    buildSSAImage dormantRevisitInput = .ok dormantRevisitOutput ∧
+    Prod.fst <$> buildSSAImage dormantRevisitInput = .ok dormantRevisitOutput ∧
     Nonempty (Concrete.Memory.SSARenamingCheck.CheckedRenaming dormantRevisitInput dormantRevisitOutput
       (Concrete.Memory.SSARenamingCheck.producerWitness dormantRevisitInput)) ∧
     ∃ p q pNext : MemoryRegisters L profile,
@@ -1292,7 +1297,16 @@ theorem loop_definition_occupied_reachable :
       revisitSourceStep p pNext ∧
       revisitView.hostedResult q = none ∧
       ∀ qNext, ¬ revisitTargetStep q qNext := by
-  obtain ⟨checked⟩ := buildSSAImage_renaming dormantRevisitBuilt
+  obtain ⟨checked⟩ : Nonempty (Concrete.Memory.SSARenamingCheck.CheckedRenaming dormantRevisitInput
+      dormantRevisitOutput (Concrete.Memory.SSARenamingCheck.producerWitness dormantRevisitInput)) := by
+    have built := dormantRevisitBuilt
+    cases image : buildSSAImage dormantRevisitInput with
+    | error => rw [image] at built; cases built
+    | ok result =>
+      rw [image] at built
+      obtain ⟨carrier, remaining⟩ := result
+      obtain rfl : carrier = dormantRevisitOutput := Except.ok.inj built
+      exact buildSSAImage_renaming image
   obtain ⟨p, pNext, sourcePath, sourceFrame, sourceBlock, sourcePC, owner, vacant, sourceStep⟩ :=
     revisitSource
   obtain ⟨q, targetPath, targetFrame, targetBlock, targetPC, occupied, noResult, blocked⟩ :=

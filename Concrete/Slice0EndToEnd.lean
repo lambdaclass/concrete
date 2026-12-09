@@ -48,7 +48,7 @@ def passes (profile : Profile) : Passes slice0 profile where
   lowerCore := Concrete.Core.LowerMIR.lowerCore
   lowerUnchecked := Concrete.Core.LowerMIR.lowerUnchecked
   lowerMemory := Concrete.Memory.Validate.lowerMemory
-  buildSSA := Concrete.Memory.ReferenceSSA.buildSSA
+  buildSSA := Concrete.Memory.ReferenceSSA.buildSSAWithWork
   buildBIR := Concrete.BIR.Build.build
   emit := Concrete.Backend.ValidateEmit.emit (language := sliceLanguage slice0)
 

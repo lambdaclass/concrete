@@ -13,7 +13,7 @@ namespace StageInterfaceControls.EntryReentry
 
 def referencePasses : Passes slice0 profile :=
   { ConcreteChecks.StageInterfaces.D5Core.corePasses slice0 profile with
-    buildSSA := ReferenceSSA.buildSSA
+    buildSSA := ReferenceSSA.buildSSAWithWork
     buildBIR := Concrete.BIR.Build.build }
 
 private def registerOutput : Interfaces.SSA low profile :=
@@ -39,7 +39,8 @@ private def registerOutput : Interfaces.SSA low profile :=
 /-- The real producer uses a distinct call entry and sends the source backedge to the
 body head. Both the prologue and the backedge transfer parameters as a group. -/
 theorem register_entry_reentry :
-    (registry referencePasses).buildSSA.run src = .ok registerOutput ∧ registerOutput.WF (language := L) := by
+    Prod.fst <$> (registry referencePasses).buildSSA.run src = .ok registerOutput ∧
+      registerOutput.WF (language := L) := by
   have lowered : Register.lowerFunctions src.storage src.functions = .ok registerOutput.functions := by
     kernel_rfl
   have accepted : (buildSSA src).isOk = true := by decide +kernel
@@ -70,12 +71,13 @@ private def discharged : OperationCheck := { residual with disposition := .disch
 
 theorem register_discharged_call_retained :
     ∃ ssa, (registry referencePasses).buildSSA.run (withCallCheck discharged) = .ok ssa ∧
-      (ssa.functions.flatMap (fun (_, _, graph) => graph.blocks.toList.flatMap Block.body)).any
+      (ssa.1.functions.flatMap (fun (_, _, graph) => graph.blocks.toList.flatMap Block.body)).any
         (fun op => match op with
           | .located _ (.call _ _ _ checks) => decide (checks = [discharged])
           | _ => false) = true := by
   let output := (registry referencePasses).buildSSA.run (withCallCheck discharged)
-  let retained (ssa : Interfaces.SSA low profile) :=
+  let retained (ssa : Interfaces.SSA low profile × Nat) :=
+    let ssa := ssa.1
     (ssa.functions.flatMap (fun (_, _, graph) => graph.blocks.toList.flatMap Block.body)).any
       (fun op => match op with
         | .located _ (.call _ _ _ checks) => decide (checks = [discharged])

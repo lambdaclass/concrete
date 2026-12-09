@@ -12,16 +12,23 @@ set_option maxHeartbeats 4000000
 
 private def registeredWork (limit : Nat) :=
   let passes := { ConcreteChecks.StageInterfaces.D5Core.corePasses slice0
-    { profile with maxSSAWork := limit } with buildSSA := ReferenceSSA.buildSSA }
+    { profile with maxSSAWork := limit } with buildSSA := ReferenceSSA.buildSSAWithWork }
   (registry passes).buildSSA.run (workFixture limit)
 
 theorem work_fixture_succeeds_under_budget :
     (registeredWork 12976).isOk = true := by decide +kernel
 
+/-- The registered edge hands on the work its renaming check left: none at the exact budget, and
+the surplus above it. -/
+theorem work_fixture_hands_on_remaining :
+    (registeredWork 12976).toOption.map Prod.snd = some 0 ∧
+      (registeredWork 13000).toOption.map Prod.snd = some 24 := by
+  exact ⟨by decide +kernel, by decide +kernel⟩
+
 theorem work_fixture_reports_first_excess_attempt :
     registeredWork 12975 =
       .error (.resource ⟨⟨``Profile.maxSSAWork, 1⟩, 12976, 12975⟩) := by
-  let reportsBoundary (result : Except StageFailure (Register.EarlySSA slice0 { profile with maxSSAWork := 12975 })) :=
+  let reportsBoundary (result : Except StageFailure (Register.EarlySSA slice0 { profile with maxSSAWork := 12975 } × Nat)) :=
     match result with
     | .error (.resource refusal) =>
       decide (refusal.rule = (⟨``Profile.maxSSAWork, 1⟩ : RuleId) ∧
@@ -48,7 +55,7 @@ private def numericHeaderCost (size : Nat) : Option Nat := do
   let layouts := [(base.entry, []), (helper, [(⟨0⟩, ⟨size, 1, .nil⟩)])]
   let result ← (SSARenamingCheck.checkProducerRenaming (slice := slice0)
     (profile := { profile with maxSSAWork := limit })
-    { memory with layouts } { output with layouts }).toOption
+    { memory with layouts } { output.1 with layouts }).toOption
   return limit - result.2
 
 /-- Two equal oversized fields add their full bit widths to the same check. -/

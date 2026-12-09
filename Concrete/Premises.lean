@@ -101,24 +101,24 @@ theorem registered_print_iff_emit {slice : Slice} {target : Backend.LCB.Target}
 edge wired to the reference producer. -/
 abbrev P_memory_ssa {slice : Slice} {profile : Concrete.Interfaces.Profile}
     (passes : Passes slice profile) : Prop :=
-  passes.buildSSA = Concrete.Memory.ReferenceSSA.buildSSA →
+  passes.buildSSA = Concrete.Memory.ReferenceSSA.buildSSAWithWork →
   ∀ memory ssa, memory.HandoffWF (language := sliceLanguage slice) →
     (registry passes).buildSSA.run memory = .ok ssa →
     BehaviorRefinement (Interfaces.Memory.Execution (language := sliceLanguage slice))
       (Interfaces.SSA.Execution (language := sliceLanguage slice))
       (Interfaces.Memory.Execution (language := sliceLanguage slice)).result
-      (Interfaces.SSA.Execution (language := sliceLanguage slice)).result memory ssa
+      (Interfaces.SSA.Execution (language := sliceLanguage slice)).result memory ssa.1
 
 /-- The reference SSA producer's validation supplies the behavior conjunct of `BuildsSSA`. -/
 theorem registeredMemorySSA_refines {slice : Slice} {profile : Concrete.Interfaces.Profile}
     (passes : Passes slice profile) :
-    passes.buildSSA = Concrete.Memory.ReferenceSSA.buildSSA →
+    passes.buildSSA = Concrete.Memory.ReferenceSSA.buildSSAWithWork →
     ∀ memory ssa, memory.HandoffWF (language := sliceLanguage slice) →
       (registry passes).buildSSA.run memory = .ok ssa →
       BehaviorRefinement (Interfaces.Memory.Execution (language := sliceLanguage slice))
         (Interfaces.SSA.Execution (language := sliceLanguage slice))
         (Interfaces.Memory.Execution (language := sliceLanguage slice)).result
-        (Interfaces.SSA.Execution (language := sliceLanguage slice)).result memory ssa :=
+        (Interfaces.SSA.Execution (language := sliceLanguage slice)).result memory ssa.1 :=
   fun producer memory ssa handoff ran =>
     ((Concrete.Memory.ReferenceSSA.buildSSA_validated passes producer).1 memory ssa handoff ran).2.1.2.2.2.2.2.2
 
@@ -324,10 +324,7 @@ theorem registeredTyping_validated {slice : Slice} {profile : Concrete.Interface
 
 private def PassesCertified {slice : Slice} {profile : Concrete.Interfaces.Profile} {k : IRPoint}
     (passes : Passes slice profile) : Prop :=
-  ∀ pass ∈ passes.passesAt k, ∀ input candidate account,
-    AtLang.WF (language := sliceLanguage slice) input →
-    pass input = some (candidate, account) →
-    ∃ acc, PassPostLang (language := sliceLanguage slice) input candidate acc
+  ∀ pass ∈ passes.passesAt k, PassAt.Certified (language := sliceLanguage slice) k pass
 
 theorem registeredMirPasses_validated
     {slice : Slice} {profile : Concrete.Interfaces.Profile} (passes : Passes slice profile)
@@ -342,7 +339,7 @@ theorem registeredMemoryPasses_validated
 theorem registeredSsaPasses_validated
     {slice : Slice} {profile : Concrete.Interfaces.Profile} (passes : Passes slice profile)
     (certified : PassesCertified (k := .ssa) passes) : (registry passes).ssaPasses.Validated :=
-  (foldPasses_validated_iff (language := sliceLanguage slice) _).mpr certified
+  foldMeteredPasses_validated certified
 
 theorem registeredBirPasses_validated
     {slice : Slice} {profile : Concrete.Interfaces.Profile} (passes : Passes slice profile)

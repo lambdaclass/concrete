@@ -48,7 +48,7 @@ private abbrev retainedInput := inputWith .virtual true
 
 private def passes : Passes slice0 P :=
   {ConcreteChecks.StageInterfaces.D5Core.corePasses slice0 P with
-    buildSSA := buildSSA, buildBIR := Concrete.BIR.Build.build}
+    buildSSA := buildSSAWithWork, buildBIR := Concrete.BIR.Build.build}
 
 private abbrev route := registry passes
 
@@ -79,15 +79,14 @@ set_option maxHeartbeats 4000000 in
 The guard passes only the Copy result onward. -/
 theorem consumedBeforeGuard :
     route.buildSSA.inputInvariant input ∧
-    route.buildSSA.run input = .ok ssa ∧
+    (∃ remaining, route.buildSSA.run input = .ok (ssa, remaining)) ∧
     moveLoadRegisters ssa = [0] ∧ guardArguments ssa = [[u8]] ∧
-    (route.buildBIR.run ssa).isOk = true := by
+    (Concrete.BIR.Build.build ssa).isOk = true := by
   letI := L.typeDecidableEq
-  have built : route.buildSSA.run input = .ok ssa := by
-    change buildSSA input = .ok ssa
-    exact buildSSA_eq_candidate (except_eq_ok_get lowered loweredOk) (by kernel_rfl)
+  have built : buildSSA input = .ok ssa :=
+    buildSSA_eq_candidate (except_eq_ok_get lowered loweredOk) (by kernel_rfl)
   exact ⟨(Concrete.Memory.checkHandoff_iff (language := L) _).mp (by decide +kernel),
-    built, by kernel_rfl, by kernel_rfl, by kernel_rfl⟩
+    buildSSA_withWork built, by kernel_rfl, by kernel_rfl, by kernel_rfl⟩
 
 set_option maxRecDepth 8000 in
 set_option maxHeartbeats 4000000 in
@@ -95,7 +94,7 @@ set_option maxHeartbeats 4000000 in
 The registered admission now rejects this same input before lowering. -/
 theorem retainedTokenRefused :
     route.buildSSA.run retainedInput = .error promotionRefusal ∧
-    (buildSSAImage retainedInput).toOption.map guardArguments = some [[u8, token]] := by
+    (buildSSAImage retainedInput).toOption.map (guardArguments ∘ Prod.fst) = some [[u8, token]] := by
   exact ⟨by kernel_rfl, by kernel_rfl⟩
 
 private abbrev sourceExecution := Memory.Execution (language := L) (lang := low) (profile := P)
@@ -279,9 +278,9 @@ private theorem ssaAborts : (SSA.Execution (language := L)).observes ssa abortOb
     · apply SSA.execution_result_iff.mpr
       kernel_rfl
 
-private theorem observesBuiltBIR {out : Register.EarlySSA slice0 P} {binary : BIR low P}
-    {observation : ConcreteSpec.Transition.Observation}
-    (built : route.buildBIR.run out = .ok binary)
+private theorem observesBuiltBIR {out : Register.EarlySSA slice0 P} {remaining : Nat}
+    {binary : BIR low P} {observation : ConcreteSpec.Transition.Observation}
+    (built : route.buildBIR.run (out, remaining) = .ok binary)
     (seen : (SSA.Execution (language := L)).observes out observation) :
     targetExecution.observes binary observation := by
   change Concrete.BIR.Build.build out = .ok binary at built
@@ -289,13 +288,20 @@ private theorem observesBuiltBIR {out : Register.EarlySSA slice0 P} {binary : BI
   exact Eq.mp (congrArg observes (Concrete.BIR.Build.build_regView_eq (language := L) built)) seen
 
 theorem targetFollowsSource :
-    ∃ out : BIR low P, route.buildSSA.run input = .ok ssa ∧ route.buildBIR.run ssa = .ok out ∧
+    ∃ out : BIR low P, ∃ remaining, route.buildSSA.run input = .ok (ssa, remaining) ∧
+      route.buildBIR.run (ssa, remaining) = .ok out ∧
       sourceExecution.observes input abortObservation ∧ targetExecution.observes out abortObservation := by
-  have produced : ∃ out : BIR low P, route.buildBIR.run ssa = .ok out := by
-    have ok : (route.buildBIR.run ssa).toOption.isSome = true := by kernel_rfl
-    exact ⟨_, except_eq_ok_get (route.buildBIR.run ssa) ok⟩
-  obtain ⟨out, built⟩ := produced
-  exact ⟨out, consumedBeforeGuard.2.1, built, consumedSourceRun.2,
+  obtain ⟨remaining, handed⟩ := consumedBeforeGuard.2.1
+  -- The registered BIR edge reads only the carrier; stated for an abstract carrier so that
+  -- unification never evaluates the build.
+  have runs : ∀ carrier : Register.EarlySSA slice0 P × Nat,
+      route.buildBIR.run carrier = Concrete.BIR.Build.build carrier.1 := fun _ => rfl
+  have ok : (Concrete.BIR.Build.build ssa).toOption.isSome = true := by kernel_rfl
+  have built : route.buildBIR.run (ssa, remaining) =
+      .ok ((Concrete.BIR.Build.build ssa).toOption.get ok) :=
+    (runs (ssa, remaining)).trans (except_eq_ok_get (Concrete.BIR.Build.build ssa) ok)
+  generalize (Concrete.BIR.Build.build ssa).toOption.get ok = out at built
+  exact ⟨out, remaining, handed, built, consumedSourceRun.2,
     observesBuiltBIR (out := ssa) (binary := out) (observation := abortObservation) built ssaAborts⟩
 
 end StageInterfaceControls.ConsumedCarryStop

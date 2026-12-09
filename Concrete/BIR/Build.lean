@@ -898,14 +898,22 @@ theorem build_validated {language : CoreLanguage} {lang : LoweringLanguage langu
     obtain ⟨bound, rfl, rule, limit, measured, over⟩ := build_error_spec wf error
     exact ⟨rule, limit, measured, over⟩
 
-/-- The registered BIR edge uses the final build and its proved validator. -/
+/-- The registered BIR edge runs the final build on the SSA carrier, ignoring the work left beside
+it, and uses its proved validator. -/
 theorem build_registered_validated {slice : Slice} {profile : Profile}
     (passes : Passes slice profile) (builds : passes.buildBIR = build) :
     (registry passes).buildBIR.Validated := by
-  change ({ buildEntry (language := sliceLanguage slice) with run := passes.buildBIR } :
-    Stage _ _ _).Validated
-  rw [builds]
-  exact build_validated
+  have entry := build_validated (language := sliceLanguage slice)
+    (lang := sliceLoweringLanguage slice) (profile := profile)
+  constructor
+  · intro ssa bir wf ran
+    change passes.buildBIR ssa.1 = .ok bir at ran
+    rw [builds] at ran
+    exact entry.1 ssa.1 bir wf ran
+  · intro ssa failure wf ran
+    change passes.buildBIR ssa.1 = .error failure at ran
+    rw [builds] at ran
+    exact entry.2 ssa.1 failure wf ran
 
 theorem build_registered_sound {slice : Slice} {profile : Profile}
     (passes : Passes slice profile) (builds : passes.buildBIR = build) :

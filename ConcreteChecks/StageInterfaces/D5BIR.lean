@@ -62,17 +62,17 @@ open StageInterfaceControls.SSAFixtures
 
 example :
     let p := profile .lcb 3
-    (registry (productionPasses p)).buildBIR.run (ssaAdd p 20 22) =
+    (registry (productionPasses p)).buildBIR.run (ssaAdd p 20 22, 0) =
       .ok (birAdd p 20 22) := rfl
 
 example :
     let p := profile .lcb 2
-    (registry (productionPasses p)).buildBIR.run (ssaAdd p 20 22) =
+    (registry (productionPasses p)).buildBIR.run (ssaAdd p 20 22, 0) =
       .error (.resource (frameSlotRefusal 3 2)) := rfl
 
 example :
     let p := profile .llvm 0
-    (registry (productionPasses p)).buildBIR.run (ssaReturning p ⟨17⟩ 42) =
+    (registry (productionPasses p)).buildBIR.run (ssaReturning p ⟨17⟩ 42, 0) =
       .ok (birReturning p ⟨17⟩ 42) := rfl
 
 -- The final stage certifies both the formed success and the measured slot refusal.
@@ -83,16 +83,16 @@ example :
     BIR.WF (language := language) output ∧ BuildsBIR (language := language) input output := by
   intro p input output
   have wf := (Concrete.SSA.checkHandoff_iff (language := language) input).mp (by with_unfolding_all rfl)
-  have success := (production_validated p).1 input output wf rfl
+  have success := (production_validated p).1 (input, 0) output wf rfl
   exact ⟨success.1, success.2.1⟩
 
 example :
     let p := profile .lcb 2
     let input := ssaAdd p 20 22
-    (registry (productionPasses p)).buildBIR.refusal input (.resource (frameSlotRefusal 3 2)) := by
+    (registry (productionPasses p)).buildBIR.refusal (input, 0) (.resource (frameSlotRefusal 3 2)) := by
   intro p input
   have wf := (Concrete.SSA.checkHandoff_iff (language := language) input).mp (by with_unfolding_all rfl)
-  exact (production_validated p).2 input _ wf rfl
+  exact (production_validated p).2 (input, 0) _ wf rfl
 
 
 private def helperFn : FnId := { mainFn with name := ⟨"helper"⟩ }
@@ -117,8 +117,8 @@ theorem cross_function_slots_and_trap_table :
     let failed := (registry (productionPasses p1)).buildBIR
     let passed := (registry (productionPasses p2)).buildBIR
     let bound := .resource (frameSlotRefusal 2 1)
-    failed.run (multiFnSSA p1) = .error bound ∧ failed.refusal (multiFnSSA p1) bound ∧
-    ∃ output, passed.run (multiFnSSA p2) = .ok output ∧ passed.success (multiFnSSA p2) output ∧
+    failed.run (multiFnSSA p1, 0) = .error bound ∧ failed.refusal (multiFnSSA p1, 0) bound ∧
+    ∃ output, passed.run (multiFnSSA p2, 0) = .ok output ∧ passed.success (multiFnSSA p2, 0) output ∧
       output.frameSlots = 2 ∧ output.sites = #[⟨.abort, orig0⟩, ⟨.overflow, helperOrigin⟩] ∧
       (do let (_, entry) ← AList.lookup output.functions mainFn
           let block ← entry.blocks[0]?
@@ -130,10 +130,10 @@ theorem cross_function_slots_and_trap_table :
   have wf1 := (Concrete.SSA.checkHandoff_iff (language := language) (multiFnSSA p1)).mp (by decide +kernel)
   have wf2 := (Concrete.SSA.checkHandoff_iff (language := language) (multiFnSSA p2)).mp (by decide +kernel)
   exact ⟨rfl, (production_validated p1).2 _ _ wf1 rfl, _, rfl,
-    (production_validated p2).1 _ _ wf2 rfl |>.2, rfl, rfl, rfl, rfl⟩
+    (production_validated p2).1 (_, 0) _ wf2 rfl |>.2, rfl, rfl, rfl, rfl⟩
 
 private def buildMutant {p : Profile} (run : SSA lowering p → Except StageFailure (BIR lowering p)) :
-    Stage (SSA lowering p) StageFailure (BIR lowering p) :=
+    Stage (SSA lowering p × Nat) StageFailure (BIR lowering p) :=
   (registry (passesWithBuildBIR p run)).buildBIR
 
 private def finalTwoSite (p : Profile) : SSA lowering p :=
@@ -165,7 +165,7 @@ example :
   let input := ssaReturning p ⟨0⟩ 42
   let output := birReturning p ⟨0⟩ 43
   have wf := (Concrete.SSA.checkHandoff_iff (language := language) input).mp (by with_unfolding_all rfl)
-  have built := (valid.1 input output wf rfl).2.1
+  have built := (valid.1 (input, 0) output wf rfl).2.1
   let start := (input.regView (language := language)).entryState
   have sourceResult : (SSA.Execution (language := language)).result input start
       (.returned 42 ByteArray.empty) := by with_unfolding_all rfl
@@ -189,7 +189,7 @@ example :
   intro p output valid
   let input := ssaAdd p 20 22
   have wf := (Concrete.SSA.checkHandoff_iff (language := language) input).mp (by with_unfolding_all rfl)
-  have built := (valid.1 input output wf rfl).2.1
+  have built := (valid.1 (input, 0) output wf rfl).2.1
   obtain ⟨entry, site, kinds, _⟩ := trapsMatch_site (slot := ⟨0⟩) built.2.2.1
     (List.mem_singleton_self _) (List.mem_cons_of_mem _ List.mem_cons_self) rfl rfl
     (by decide) rfl rfl
@@ -229,7 +229,7 @@ private theorem trapPair_built :
     ∃ output, build (trapPairSSA trapProfile) = .ok output ∧
       BuildsBIR (language := language) (trapPairSSA trapProfile) output := by
   obtain ⟨output, built⟩ := build_ok_of_wf trapPair_wf (by decide +kernel)
-  exact ⟨output, built, ((production_validated trapProfile).1 _ output trapPair_wf built).2.1⟩
+  exact ⟨output, built, ((production_validated trapProfile).1 (_, 0) output trapPair_wf built).2.1⟩
 
 /-- Two BIR programs that observe the same result, with the same trace, at their entry states. -/
 private theorem birEntryRefines {p : Profile} {b b' : BIR lowering p} {o : ConcreteSpec.Transition.Observation}
@@ -317,7 +317,7 @@ example :
   · subst hout; with_unfolding_all rfl
   · subst hout; rw [reverseSites_trapPair]; with_unfolding_all rfl
   · subst hout; rw [reverseSites_trapPair]; exact trapPair_trace.trans swapped_trace.symm
-  · exact (valid.1 input (reverseSites output) trapPair_wf (congrArg (Except.map reverseSites) built)).2.1.2.2.1
+  · exact (valid.1 (input, 0) (reverseSites output) trapPair_wf (congrArg (Except.map reverseSites) built)).2.1.2.2.1
 
 /-- A block with a trap slot past every table: no SSA block has its identifier. -/
 private def danglingBlock : BIRBlockOf lowering := ⟨⟨3⟩, [], [], .trap ⟨7⟩, []⟩
@@ -393,7 +393,7 @@ example :
   · subst hout; with_unfolding_all rfl
   · subst hout; rw [addDangling_trapPair]; with_unfolding_all rfl
   · subst hout; rw [addDangling_trapPair]; exact trapPair_trace.trans dangling_trace.symm
-  · exact (valid.1 input (addDangling output) trapPair_wf (congrArg (Except.map addDangling) built)).2.1.2.1
+  · exact (valid.1 (input, 0) (addDangling output) trapPair_wf (congrArg (Except.map addDangling) built)).2.1.2.1
 
 example :
     let p := profile .lcb 0
@@ -401,7 +401,7 @@ example :
   intro p valid
   let input : SSA lowering p := { ssaReturning p ⟨0⟩ 42 with project := tabProject }
   have wf := (Concrete.SSA.checkHandoff_iff (language := language) input).mp (by with_unfolding_all rfl)
-  exact otherProject_ne_tabProject ((valid.1 input _ wf rfl).2.1.1)
+  exact otherProject_ne_tabProject ((valid.1 (input, 0) _ wf rfl).2.1.1)
 
 example :
     let p := profile .lcb 0
@@ -413,7 +413,7 @@ example :
   have ok : (build input).map (fun b => { b with mutableLocals := [] }) =
       .ok ({ output with mutableLocals := [] } : BIR lowering p) := congrArg (Except.map (fun b : BIR lowering p => ({ b with mutableLocals := [] } : BIR lowering p))) built
   have wrong : ([] : AList FnId (List PlaceId)) = [(main, [⟨0⟩])] :=
-    (valid.1 input { output with mutableLocals := [] } wf ok).2.2
+    (valid.1 (input, 0) { output with mutableLocals := [] } wf ok).2.2
   cases wrong
 
 -- A slot-limit refusal is invalid for a zero-slot loop.
@@ -423,7 +423,7 @@ example :
   intro p valid
   let input := finalZeroSlotLoop p
   have wf := (Concrete.SSA.checkHandoff_iff (language := language) input).mp (by with_unfolding_all rfl)
-  exact (by decide : ¬ 0 < 0) ((valid.2 input _ wf rfl).2.2.2)
+  exact (by decide : ¬ 0 < 0) ((valid.2 (input, 0) _ wf rfl).2.2.2)
 
 -- A refusal must cite the registered revision of the frame-slot rule.
 example :
@@ -433,7 +433,7 @@ example :
   intro p bad valid
   let input := ssaAdd p 20 22
   have wf := (Concrete.SSA.checkHandoff_iff (language := language) input).mp (by with_unfolding_all rfl)
-  have wrong : 2 = 1 := congrArg RuleId.rev (valid.2 input _ wf rfl).1
+  have wrong : 2 = 1 := congrArg RuleId.rev (valid.2 (input, 0) _ wf rfl).1
   cases wrong
 
 -- An accepted BIR must remain within the final carrier's slot budget.
@@ -443,7 +443,7 @@ example :
   intro p valid
   let input := ssaAdd p 20 22
   have wf := (Concrete.SSA.checkHandoff_iff (language := language) input).mp (by with_unfolding_all rfl)
-  exact (by decide : ¬ 3 ≤ 2) ((valid.1 input (birAdd p 20 22) wf rfl).1.2.2.1)
+  exact (by decide : ¬ 3 ≤ 2) ((valid.1 (input, 0) (birAdd p 20 22) wf rfl).1.2.2.1)
 
 example :
     let p := profile .lcb 0
@@ -451,7 +451,7 @@ example :
   intro p valid
   let input := ssaReturning p ⟨0⟩ 42
   have wf := (Concrete.SSA.checkHandoff_iff (language := language) input).mp (by with_unfolding_all rfl)
-  exact valid.2 input _ wf rfl
+  exact valid.2 (input, 0) _ wf rfl
 
 end FinalCarrier
 

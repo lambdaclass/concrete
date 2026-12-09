@@ -461,11 +461,22 @@ def proposal (language : CoreLanguage) {lang : LoweringLanguage language.operand
   let proposed ← reverseRows site proposed
   return proposed.val
 
-/-- The proposal of `ir` within `profile.maxSSAWork`, or none when the budget runs out. -/
+/-- The proposal of `ir` run from `remaining` SSA work, with the work it leaves. When the check
+fails (in particular when the work runs out) nothing is proposed and no work is left. The
+registered pass runs it from the work `buildSSA` left (`ZSTErasure.pass`). -/
 def candidates (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
-    (ir : SSA lang profile) : List ZSTComponent :=
-  match (proposal language ir).run profile.maxSSAWork with
-  | .ok (proposed, _) => proposed
-  | .error _ => []
+    (ir : SSA lang profile) (remaining : Nat) : List ZSTComponent × Nat :=
+  match (proposal language ir).run remaining with
+  | .ok result => result
+  | .error _ => ([], 0)
+
+/-- Discovery leaves at most the work it was given. -/
+theorem candidates_spends (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    (ir : SSA lang profile) (remaining : Nat) : (candidates language ir remaining).2 ≤ remaining := by
+  unfold candidates
+  split
+  · rename_i result ran
+    exact CheckM.run_le ran
+  · exact Nat.zero_le _
 
 end Concrete.SSA.ZSTErasure

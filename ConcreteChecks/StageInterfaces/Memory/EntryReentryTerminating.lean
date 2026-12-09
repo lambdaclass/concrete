@@ -47,7 +47,7 @@ private theorem mainLowered : mainLowering.toOption.isSome = true := by decide +
 def targetProgram : EarlySSA slice0 profile :=
   candidate input (mainLowering.toOption.get mainLowered ++ [(helper,[(⟨0⟩,u8)],targetGraph)])
 
-theorem constructed : (registry referencePasses).buildSSA.run input = .ok targetProgram := by
+theorem constructed : Prod.fst <$> (registry referencePasses).buildSSA.run input = .ok targetProgram := by
   have lowered : lowerFunctions input.storage input.functions = .ok targetProgram.functions := by
     kernel_rfl
   have accepted : (buildSSA input).isOk = true := by decide +kernel

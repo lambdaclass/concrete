@@ -6,8 +6,10 @@ Every SSA carrier here is the registered compiler's output for a Slice 1 program
 bytes through the registered Slice 1 bundle (`Driver.Slice1.passes`): the certified lexer, the
 registered `sliceParser sliceOne` (evaluated through its proved sparse equivalent), the
 registered elaborator and admission, the route's lowering, `Memory.Validate.lowerMemory` and
-`Memory.ReferenceSSA.buildSSA`. Every certificate is the one
-candidate discovery (`Concrete.SSA.ZSTErasure.candidates`) proposes for the carrier it is checked against. A
+`Memory.ReferenceSSA.buildSSAWithWork`, which hands on the carrier with the SSA work its
+renaming check left. Every certificate is the one candidate discovery
+(`Concrete.SSA.ZSTErasure.candidates`) proposes for the carrier it is checked against, run from
+that work as the registered pass runs it. A
 planted carrier is one edit of a generated carrier; the proposal for it is the producer's own,
 so a refusal is the checker's verdict on that edit. Certificate plants edit a generated
 certificate and are checked against the unedited carrier. -/
@@ -22,16 +24,13 @@ private abbrev L := sliceLoweringLanguage sliceOne
 private abbrev profile : Profile :=
   Driver.productionProfile .lcb .x86_64Linux Driver.productionSSAWork
 
-/-- The registered Slice 1 bundle. -/
-private abbrev passes : Passes sliceOne profile := Driver.Slice1.passes profile
-
 private def mkSource (bytes : ByteArray) : Source :=
   ⟨Project.singleton mainSourcePath (SourceText.ofBytes bytes.data.toList), ⟨0⟩, sliceOne⟩
 
 def ssaWith (parse : ParserView →
     Nat × Option (Except ParseRefusal (Parsed (earlySharedGrammar.value earlySharedGrammar.start))))
-    (route : Route) (bytes : ByteArray) : Option (SSA L profile) :=
-  let r := registry passes
+    (route : Route) (bytes : ByteArray) (p : Profile := profile) : Option (SSA L p × Nat) :=
+  let r := registry (Driver.Slice1.passes p)
   match r.lexer.run (mkSource bytes) with
   | .error _ => none
   | .ok stream =>
@@ -49,22 +48,23 @@ def ssaWith (parse : ParserView →
           (r.buildSSA.run memory).toOption
     | _ => none
 
-/-- The SSA carrier the registered route builds for `bytes`. -/
-def ssaOf (route : Route) (bytes : ByteArray) : Option (SSA L profile) :=
-  ssaWith (sliceParser sliceOne).run route bytes
+/-- The SSA carrier the registered route at profile `p` builds for `bytes`, with the SSA work left
+beside it. -/
+def ssaOf (route : Route) (bytes : ByteArray) (p : Profile := profile) : Option (SSA L p × Nat) :=
+  ssaWith (sliceParser sliceOne).run route bytes p
 
-theorem ssaOf_eq_sparse (route : Route) (bytes : ByteArray) :
-    ssaOf route bytes = ssaWith Parse.KernelEval.runEarlySparse route bytes := by
+theorem ssaOf_eq_sparse (route : Route) (bytes : ByteArray) (p : Profile := profile) :
+    ssaOf route bytes p = ssaWith Parse.KernelEval.runEarlySparse route bytes p := by
   have hrun : (sliceParser sliceOne).run = Parse.KernelEval.runEarlySparse :=
     funext (Parse.KernelEval.sliceParser_run_eq_sparse_for sliceOne)
   unfold ssaOf
   rw [hrun]
 
-/-- What the checker says about the producer's proposal for a carrier: the number of proposed
-components and the certificate verdict. -/
-def verdict (ssa : SSA L profile) : Nat × Bool :=
-  let proposal := Concrete.SSA.ZSTErasure.candidates language ssa
-  (proposal.length, checkZST language ssa proposal)
+/-- What the checker says about the producer's proposal for a carrier, run from the work left
+beside it: the number of proposed components and the certificate verdict. -/
+def verdict (built : SSA L profile × Nat) : Nat × Bool :=
+  let proposal := (Concrete.SSA.ZSTErasure.candidates language built.1 built.2).1
+  (proposal.length, checkZST language built.1 proposal)
 
 /-! ### Programs -/
 
@@ -158,7 +158,7 @@ def widen (root : PlaceId) (ssa : SSA L profile) : SSA L profile :=
 /-- Proposal and verdict for a planted carrier. -/
 def plantedVerdict (route : Route) (bytes : ByteArray) (plant : SSA L profile → SSA L profile) :
     Option (Nat × Bool) :=
-  (ssaOf route bytes).map (verdict ∘ plant)
+  (ssaOf route bytes).map fun (ssa, remaining) => verdict (plant ssa, remaining)
 
 /- `move-chain`, block 0 (the entry block 1 jumps to it):
 `0 begin %0; 1 %0 := constructEmpty; 2 begin %1; 3 v0 := load move %0; 4 %1 := v0;
@@ -230,7 +230,8 @@ theorem orphan_token_refused :
 /-- The verdict on a planted certificate for a generated carrier. -/
 def certificateVerdict (route : Route) (bytes : ByteArray)
     (plant : List ZSTComponent → List ZSTComponent) : Option Bool :=
-  (ssaOf route bytes).map fun ssa => checkZST language ssa (plant (Concrete.SSA.ZSTErasure.candidates language ssa))
+  (ssaOf route bytes).map fun (ssa, remaining) =>
+    checkZST language ssa (plant (Concrete.SSA.ZSTErasure.candidates language ssa remaining).1)
 
 /-- A component missing the root its token is stored into. -/
 theorem partial_component_refused :
@@ -269,8 +270,9 @@ theorem unedited_certificate_accepted :
 
 /-- Discovery's checked output is the full proposal on a generated carrier. -/
 theorem moveChain_discover :
-    (ssaOf .checked moveChain).map (fun ssa => Concrete.SSA.ZSTErasure.discover language ssa ==
-      Concrete.SSA.ZSTErasure.candidates language ssa) = some true := by
+    (ssaOf .checked moveChain).map (fun (ssa, remaining) =>
+      let proposed := (Concrete.SSA.ZSTErasure.candidates language ssa remaining).1
+      Concrete.SSA.ZSTErasure.discover language ssa proposed == proposed) = some true := by
   rw [ssaOf_eq_sparse]; decide +kernel
 
 /-! ### Accounting with the zero-sized reason -/
@@ -278,8 +280,8 @@ theorem moveChain_discover :
 /-- Whether eliminating instruction `index` of block 0 is justified by the reason carrying the
 (edited) first proposed component. The account is empty: the reason does not depend on it. -/
 def justifies (index : Nat) (edit : ZSTComponent → ZSTComponent := id) : Option Bool :=
-  (ssaOf .checked moveChain).map fun ssa =>
-    match Concrete.SSA.ZSTErasure.candidates language ssa with
+  (ssaOf .checked moveChain).map fun (ssa, remaining) =>
+    match (Concrete.SSA.ZSTErasure.candidates language ssa remaining).1 with
     | component :: _ =>
       checkEliminationJustified (language := language) (point := .ssa) ssa ⟨[], [], by decide,
         by decide, by decide, by decide⟩ ⟨ssa.entry, ⟨0⟩, .instruction index⟩

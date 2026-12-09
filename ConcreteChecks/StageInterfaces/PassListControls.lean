@@ -621,10 +621,11 @@ private def renameMemoryPass (f : Nat → Nat) : IRPass s0Lang llvmProfile .memo
     { mem with functions := List.map (fun e => (e.1, e.2.1, renameCFG f (renameTerm f) e.2.2)) mem.functions }
   (renameAccount f (AtLang.occurrences (point := .memory) mem)).map fun acc => (out, acc)
 
-private def renameSSAPass (f : Nat → Nat) : IRPass s0Lang llvmProfile .ssa := fun ssa =>
+/-- At the SSA point the pass is metered: it spends one unit of the work it is given. -/
+private def renameSSAPass (f : Nat → Nat) : MeteredPass s0Lang llvmProfile := fun ssa remaining =>
   let out : SSA s0Lang llvmProfile :=
     { ssa with functions := List.map (fun e => (e.1, e.2.1, renameCFG f (renameTerm f) e.2.2)) ssa.functions }
-  (renameAccount f (AtLang.occurrences (point := .ssa) ssa)).map fun acc => (out, acc)
+  ((renameAccount f (AtLang.occurrences (point := .ssa) ssa)).map fun acc => (out, acc), remaining - 1)
 
 private def renameBIRPass (f : Nat → Nat) : IRPass s0Lang llvmProfile .bir := fun bir =>
   let out : BIR s0Lang llvmProfile :=
@@ -674,8 +675,9 @@ private theorem renameMemoryPass_memBlock (f : Nat → Nat) (b : Nat) :
   simp [renameMemoryPass, memBlock, renameCFG, renameTerm, AtLang.occurrences, Memory.occurrences,
     CFG.locatedOccurrences, Block.locatedOccurrences, Terminator.trapOrigin, renameAccount_singleton]; rfl
 
-private theorem renameSSAPass_ssaBlock (f : Nat → Nat) (b : Nat) :
-    renameSSAPass f (ssaBlock b) = some (ssaBlock (f b), renameBoundaryAcc b (f b)) := by
+private theorem renameSSAPass_ssaBlock (f : Nat → Nat) (b remaining : Nat) :
+    renameSSAPass f (ssaBlock b) remaining =
+      (some (ssaBlock (f b), renameBoundaryAcc b (f b)), remaining - 1) := by
   with_unfolding_all rfl
 
 private theorem renameBIRPass_birBlock (f : Nat → Nat) (b : Nat) :
@@ -716,7 +718,7 @@ private def stream42 : TokenStream :=
   ⟨src42, tokens, trivia.toArray.push #[]⟩
 
 private def mkTestPasses
-    (passesAt : (k : IRPoint) → List (IRPass s0Lang llvmProfile k)) :
+    (passesAt : (k : IRPoint) → List (PassAt s0Lang llvmProfile k)) :
     Passes slice0 llvmProfile where
   lex _ := .ok stream42
   elaborate := Concrete.IntegratedCore.elaborate slice0
@@ -724,7 +726,7 @@ private def mkTestPasses
   lowerCore _ := .ok (mirBlock 0)
   lowerUnchecked _ := .ok (mirBlock 0)
   lowerMemory mir := .ok (memBlock (entryBlockId mir.entry mir.functions))
-  buildSSA mem := .ok (ssaBlock (entryBlockId mem.entry mem.functions))
+  buildSSA mem := .ok (ssaBlock (entryBlockId mem.entry mem.functions), llvmProfile.maxSSAWork)
   buildBIR ssa := .ok (birBlock (entryBlockId ssa.entry ssa.functions))
   emit bir := .ok (llvmTagOut (entryBlockId bir.entry bir.functions))
   passesAt := passesAt
@@ -747,7 +749,7 @@ private theorem pipeline_append_run {A B C : Type} (p1 : Pipeline A B) (p2 : Pip
     | ok y => exact ih p2 y
 
 private theorem emit_birBlock
-    (passesAt : (k : IRPoint) → List (IRPass s0Lang llvmProfile k)) (b : Nat)
+    (passesAt : (k : IRPoint) → List (PassAt s0Lang llvmProfile k)) (b : Nat)
     (hSup : firstUnsupported (language := s0Core) (birBlock b) = none) :
     (registry (mkTestPasses passesAt)).emit.run (birBlock b) = .ok (llvmTagOut b) := by
   have hEq : firstUnsupported (language := sliceLanguage slice0) (lang := sliceLoweringLanguage slice0)
@@ -774,15 +776,15 @@ set_option maxRecDepth 4096 in
 on `src42` once via `Concrete.Parse.KernelEval.sliceParser_run_eq_sparse`, yielding `mirBlock 0` before
 `loweringChain` on BOTH `.checked` and `.unchecked` routes. -/
 private theorem testPasses_run_eq_loweringChain
-    (passesAt : (k : IRPoint) → List (IRPass s0Lang llvmProfile k)) (route : Route) :
+    (passesAt : (k : IRPoint) → List (PassAt s0Lang llvmProfile k)) (route : Route) :
     (Registry.pipeline (mkTestPasses passesAt) route).run src42 =
       ((registry (mkTestPasses passesAt)).mirPasses.run (mirBlock 0)).bind fun mir1 =>
       (((registry (mkTestPasses passesAt)).memoryPasses.run
           (memBlock (entryBlockId mir1.entry mir1.functions))).bind fun mem1 =>
       (((registry (mkTestPasses passesAt)).ssaPasses.run
-          (ssaBlock (entryBlockId mem1.entry mem1.functions))).bind fun ssa1 =>
+          (ssaBlock (entryBlockId mem1.entry mem1.functions), llvmProfile.maxSSAWork)).bind fun ssa1 =>
       (((registry (mkTestPasses passesAt)).birPasses.run
-          (birBlock (entryBlockId ssa1.entry ssa1.functions))).bind fun bir1 =>
+          (birBlock (entryBlockId ssa1.1.entry ssa1.1.functions))).bind fun bir1 =>
       ((registry (mkTestPasses passesAt)).emit.run bir1).mapError fun e => ⟨_, e⟩))) := by
   have hAll :
       (match (Concrete.Parse.KernelEval.runEarlySparse stream42.parserView).2 with
@@ -825,9 +827,9 @@ private theorem testPasses_run_eq_loweringChain
                 (((registry (mkTestPasses passesAt)).memoryPasses.run
                     (memBlock (entryBlockId mir1.entry mir1.functions))).bind fun mem1 =>
                 (((registry (mkTestPasses passesAt)).ssaPasses.run
-                    (ssaBlock (entryBlockId mem1.entry mem1.functions))).bind fun ssa1 =>
+                    (ssaBlock (entryBlockId mem1.entry mem1.functions), llvmProfile.maxSSAWork)).bind fun ssa1 =>
                 (((registry (mkTestPasses passesAt)).birPasses.run
-                    (birBlock (entryBlockId ssa1.entry ssa1.functions))).bind fun bir1 =>
+                    (birBlock (entryBlockId ssa1.1.entry ssa1.1.functions))).bind fun bir1 =>
                 ((registry (mkTestPasses passesAt)).emit.run bir1).mapError fun e => ⟨_, e⟩)))) =
                 (pipelineAppend (registry (mkTestPasses passesAt)).mirPasses
                   (.next (registry (mkTestPasses passesAt)).lowerMemory
@@ -843,10 +845,10 @@ private theorem testPasses_run_eq_loweringChain
                     .ok (memBlock (entryBlockId m.entry m.functions)) := rfl
               have hBS (m : Memory s0Lang llvmProfile) :
                   (registry (mkTestPasses passesAt)).buildSSA.run m =
-                    .ok (ssaBlock (entryBlockId m.entry m.functions)) := rfl
-              have hBB (s : SSA s0Lang llvmProfile) :
+                    .ok (ssaBlock (entryBlockId m.entry m.functions), llvmProfile.maxSSAWork) := rfl
+              have hBB (s : SSA s0Lang llvmProfile × Nat) :
                   (registry (mkTestPasses passesAt)).buildBIR.run s =
-                    .ok (birBlock (entryBlockId s.entry s.functions)) := rfl
+                    .ok (birBlock (entryBlockId s.1.entry s.1.functions)) := rfl
               rw [pipeline_append_run]
               cases (registry (mkTestPasses passesAt)).mirPasses.run mir0 with
               | error e => rfl
@@ -860,13 +862,13 @@ private theorem testPasses_run_eq_loweringChain
                   dsimp only [Except.bind, Pipeline.run]
                   rw [hBS mem1]; dsimp only
                   rw [pipeline_append_run]
-                  cases (registry (mkTestPasses passesAt)).ssaPasses.run (ssaBlock (entryBlockId mem1.entry mem1.functions)) with
+                  cases (registry (mkTestPasses passesAt)).ssaPasses.run (ssaBlock (entryBlockId mem1.entry mem1.functions), llvmProfile.maxSSAWork) with
                   | error e => rfl
                   | ok ssa1 =>
                     dsimp only [Except.bind, Pipeline.run]
                     rw [hBB ssa1]; dsimp only
                     rw [pipeline_append_run]
-                    cases (registry (mkTestPasses passesAt)).birPasses.run (birBlock (entryBlockId ssa1.entry ssa1.functions)) with
+                    cases (registry (mkTestPasses passesAt)).birPasses.run (birBlock (entryBlockId ssa1.1.entry ssa1.1.functions)) with
                     | error e => rfl
                     | ok bir1 =>
                       dsimp only [Except.bind, Pipeline.run]
@@ -935,29 +937,33 @@ private theorem testPasses_run_eq_loweringChain
   outputs `4` vs `3` (`4 ≠ 3`) on BOTH routes;
 - declined (`none`) candidates fall back to identity (`0`) on BOTH routes and pass `foldPasses.Validated`. -/
 theorem passesAt_all_four_folds_both_routes :
-    let empty : (k : IRPoint) → List (IRPass s0Lang llvmProfile k) := fun _ => []
-    let onlyMIR : (k : IRPoint) → List (IRPass s0Lang llvmProfile k)
+    let empty : (k : IRPoint) → List (PassAt s0Lang llvmProfile k) := fun _ => []
+    let onlyMIR : (k : IRPoint) → List (PassAt s0Lang llvmProfile k)
       | .mir => [renameMIRPass (· + 1)] | _ => []
-    let onlyMem : (k : IRPoint) → List (IRPass s0Lang llvmProfile k)
+    let onlyMem : (k : IRPoint) → List (PassAt s0Lang llvmProfile k)
       | .memory => [renameMemoryPass (· + 10)] | _ => []
-    let onlySSA : (k : IRPoint) → List (IRPass s0Lang llvmProfile k)
+    let onlySSA : (k : IRPoint) → List (PassAt s0Lang llvmProfile k)
       | .ssa => [renameSSAPass (· + 100)] | _ => []
-    let onlyBIR : (k : IRPoint) → List (IRPass s0Lang llvmProfile k)
+    let onlyBIR : (k : IRPoint) → List (PassAt s0Lang llvmProfile k)
       | .bir => [renameBIRPass (· + 1000)] | _ => []
-    let allFour : (k : IRPoint) → List (IRPass s0Lang llvmProfile k)
+    let allFour : (k : IRPoint) → List (PassAt s0Lang llvmProfile k)
       | .mir => [renameMIRPass (· + 1)]
       | .memory => [renameMemoryPass (· + 10)]
       | .ssa => [renameSSAPass (· + 100)]
       | .bir => [renameBIRPass (· + 1000)]
-    let orderAddThenDouble : (k : IRPoint) → List (IRPass s0Lang llvmProfile k)
+    let orderAddThenDouble : (k : IRPoint) → List (PassAt s0Lang llvmProfile k)
       | .mir => [renameMIRPass (· + 1)]
       | .bir => [renameBIRPass (· + 1), renameBIRPass (· * 2)]
       | _ => []
-    let orderDoubleThenAdd : (k : IRPoint) → List (IRPass s0Lang llvmProfile k)
+    let orderDoubleThenAdd : (k : IRPoint) → List (PassAt s0Lang llvmProfile k)
       | .mir => [renameMIRPass (· + 1)]
       | .bir => [renameBIRPass (· * 2), renameBIRPass (· + 1)]
       | _ => []
-    let allDecline : (k : IRPoint) → List (IRPass s0Lang llvmProfile k) := fun _ => [fun _ => none, fun _ => none]
+    let allDecline : (k : IRPoint) → List (PassAt s0Lang llvmProfile k)
+      | .mir => [fun _ => none, fun _ => none]
+      | .memory => [fun _ => none, fun _ => none]
+      | .ssa => [fun _ remaining => (none, remaining), fun _ remaining => (none, remaining)]
+      | .bir => [fun _ => none, fun _ => none]
     -- Empty on both routes
     (Registry.pipeline (mkTestPasses empty) .checked).run src42 = .ok (llvmTagOut 0) ∧
     (Registry.pipeline (mkTestPasses empty) .unchecked).run src42 = .ok (llvmTagOut 0) ∧
@@ -983,16 +989,19 @@ theorem passesAt_all_four_folds_both_routes :
     -- Identity fallback on declined candidates at all 4 points on both routes
     (Registry.pipeline (mkTestPasses allDecline) .checked).run src42 = .ok (llvmTagOut 0) ∧
     (Registry.pipeline (mkTestPasses allDecline) .unchecked).run src42 = .ok (llvmTagOut 0) ∧
-    (∀ k : IRPoint, (foldPasses (language := s0Core) (allDecline k)).Validated) := by
+    (foldPasses (language := s0Core) (allDecline .mir)).Validated ∧
+    (foldPasses (language := s0Core) (allDecline .memory)).Validated ∧
+    (foldMeteredPasses (language := s0Core) (allDecline .ssa)).Validated ∧
+    (foldPasses (language := s0Core) (allDecline .bir)).Validated := by
   intro empty onlyMIR onlyMem onlySSA onlyBIR allFour orderAddThenDouble orderDoubleThenAdd allDecline
-  have evalStep : ∀ (pa : (k : IRPoint) → List (IRPass s0Lang llvmProfile k)) (r : Route) (n : Nat),
+  have evalStep : ∀ (pa : (k : IRPoint) → List (PassAt s0Lang llvmProfile k)) (r : Route) (n : Nat),
       ((foldPasses (language := s0Core) (pa .mir)).run (mirBlock 0)).bind (fun mir1 =>
         (((foldPasses (language := s0Core) (pa .memory)).run
             (memBlock (entryBlockId mir1.entry mir1.functions))).bind fun mem1 =>
-        (((foldPasses (language := s0Core) (pa .ssa)).run
-            (ssaBlock (entryBlockId mem1.entry mem1.functions))).bind fun ssa1 =>
+        (((foldMeteredPasses (language := s0Core) (pa .ssa)).run
+            (ssaBlock (entryBlockId mem1.entry mem1.functions), llvmProfile.maxSSAWork)).bind fun ssa1 =>
         (((foldPasses (language := s0Core) (pa .bir)).run
-            (birBlock (entryBlockId ssa1.entry ssa1.functions))).bind fun bir1 =>
+            (birBlock (entryBlockId ssa1.1.entry ssa1.1.functions))).bind fun bir1 =>
         ((registry (mkTestPasses pa)).emit.run bir1).mapError fun e => ⟨_, e⟩)))) = .ok (llvmTagOut n) →
       (Registry.pipeline (mkTestPasses pa) r).run src42 = .ok (llvmTagOut n) :=
     fun pa r _ h => (testPasses_run_eq_loweringChain pa r).trans h
@@ -1000,61 +1009,75 @@ theorem passesAt_all_four_folds_both_routes :
     emit_birBlock pa n h
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     llvmTagOut_ne (by decide), ?_, ?_, ?_, ?_, llvmTagOut_ne (by decide), ?_, ?_, ?_⟩
-  · apply evalStep; simp [empty, foldPasses, Pipeline.run, Except.bind, Except.mapError,
+  · apply evalStep; simp [empty, foldPasses, foldMeteredPasses, Pipeline.run, Except.bind, Except.mapError,
       AtLang.entry, entryBlockId_mir, entryBlockId_mem, entryBlockId_ssa, hEmit _ 0 (by decide)]
-  · apply evalStep; simp [empty, foldPasses, Pipeline.run, Except.bind, Except.mapError,
+  · apply evalStep; simp [empty, foldPasses, foldMeteredPasses, Pipeline.run, Except.bind, Except.mapError,
       AtLang.entry, entryBlockId_mir, entryBlockId_mem, entryBlockId_ssa, hEmit _ 0 (by decide)]
-  · apply evalStep; simp [onlyMIR, foldPasses, Pipeline.run, IRPass.toStage, IRPass.runOrIdentity,
+  · apply evalStep; simp [onlyMIR, foldPasses, foldMeteredPasses, Pipeline.run, IRPass.toStage, IRPass.runOrIdentity,
       Except.bind, Except.mapError, renameMIRPass_mirBlock, AtLang.entry, entryBlockId_mir, entryBlockId_mem,
       entryBlockId_ssa, hEmit _ 1 (by decide)]
-  · apply evalStep; simp [onlyMIR, foldPasses, Pipeline.run, IRPass.toStage, IRPass.runOrIdentity,
+  · apply evalStep; simp [onlyMIR, foldPasses, foldMeteredPasses, Pipeline.run, IRPass.toStage, IRPass.runOrIdentity,
       Except.bind, Except.mapError, renameMIRPass_mirBlock, AtLang.entry, entryBlockId_mir, entryBlockId_mem,
       entryBlockId_ssa, hEmit _ 1 (by decide)]
-  · apply evalStep; simp [onlyMem, foldPasses, Pipeline.run, IRPass.toStage, IRPass.runOrIdentity,
+  · apply evalStep; simp [onlyMem, foldPasses, foldMeteredPasses, Pipeline.run, IRPass.toStage, IRPass.runOrIdentity,
       Except.bind, Except.mapError, renameMemoryPass_memBlock, AtLang.entry, entryBlockId_mir, entryBlockId_mem,
       entryBlockId_ssa, hEmit _ 10 (by decide)]
-  · apply evalStep; simp [onlyMem, foldPasses, Pipeline.run, IRPass.toStage, IRPass.runOrIdentity,
+  · apply evalStep; simp [onlyMem, foldPasses, foldMeteredPasses, Pipeline.run, IRPass.toStage, IRPass.runOrIdentity,
       Except.bind, Except.mapError, renameMemoryPass_memBlock, AtLang.entry, entryBlockId_mir, entryBlockId_mem,
       entryBlockId_ssa, hEmit _ 10 (by decide)]
-  · apply evalStep; simp [onlySSA, foldPasses, Pipeline.run, IRPass.toStage, IRPass.runOrIdentity,
+  · apply evalStep; simp [onlySSA, foldPasses, Pipeline.run, foldMeteredPasses, MeteredPass.toStage,
+      MeteredPass.runOrIdentity,
       Except.bind, Except.mapError, renameSSAPass_ssaBlock, AtLang.entry, entryBlockId_mir, entryBlockId_mem,
       entryBlockId_ssa, hEmit _ 100 (by decide)]
-  · apply evalStep; simp [onlySSA, foldPasses, Pipeline.run, IRPass.toStage, IRPass.runOrIdentity,
+  · apply evalStep; simp [onlySSA, foldPasses, Pipeline.run, foldMeteredPasses, MeteredPass.toStage,
+      MeteredPass.runOrIdentity,
       Except.bind, Except.mapError, renameSSAPass_ssaBlock, AtLang.entry, entryBlockId_mir, entryBlockId_mem,
       entryBlockId_ssa, hEmit _ 100 (by decide)]
-  · apply evalStep; simp [onlyBIR, foldPasses, Pipeline.run, IRPass.toStage, IRPass.runOrIdentity,
+  · apply evalStep; simp [onlyBIR, foldPasses, foldMeteredPasses, Pipeline.run, IRPass.toStage, IRPass.runOrIdentity,
       Except.bind, Except.mapError, renameBIRPass_birBlock, AtLang.entry, entryBlockId_mir, entryBlockId_mem,
       entryBlockId_ssa, hEmit _ 1000 (by decide)]
-  · apply evalStep; simp [onlyBIR, foldPasses, Pipeline.run, IRPass.toStage, IRPass.runOrIdentity,
+  · apply evalStep; simp [onlyBIR, foldPasses, foldMeteredPasses, Pipeline.run, IRPass.toStage, IRPass.runOrIdentity,
       Except.bind, Except.mapError, renameBIRPass_birBlock, AtLang.entry, entryBlockId_mir, entryBlockId_mem,
       entryBlockId_ssa, hEmit _ 1000 (by decide)]
-  · apply evalStep; simp [allFour, foldPasses, Pipeline.run, IRPass.toStage, IRPass.runOrIdentity,
+  · apply evalStep; simp [allFour, foldPasses, Pipeline.run, IRPass.toStage, IRPass.runOrIdentity, foldMeteredPasses, MeteredPass.toStage,
+      MeteredPass.runOrIdentity,
       Except.bind, Except.mapError, renameMIRPass_mirBlock, renameMemoryPass_memBlock,
       renameSSAPass_ssaBlock, renameBIRPass_birBlock, AtLang.entry, entryBlockId_mir, entryBlockId_mem,
       entryBlockId_ssa, hEmit _ 1111 (by decide)]
-  · apply evalStep; simp [allFour, foldPasses, Pipeline.run, IRPass.toStage, IRPass.runOrIdentity,
+  · apply evalStep; simp [allFour, foldPasses, Pipeline.run, IRPass.toStage, IRPass.runOrIdentity, foldMeteredPasses, MeteredPass.toStage,
+      MeteredPass.runOrIdentity,
       Except.bind, Except.mapError, renameMIRPass_mirBlock, renameMemoryPass_memBlock,
       renameSSAPass_ssaBlock, renameBIRPass_birBlock, AtLang.entry, entryBlockId_mir, entryBlockId_mem,
       entryBlockId_ssa, hEmit _ 1111 (by decide)]
-  · apply evalStep; simp [orderAddThenDouble, foldPasses, Pipeline.run, IRPass.toStage, IRPass.runOrIdentity,
+  · apply evalStep; simp [orderAddThenDouble, foldPasses, foldMeteredPasses, Pipeline.run, IRPass.toStage, IRPass.runOrIdentity,
       Except.bind, Except.mapError, renameMIRPass_mirBlock, renameBIRPass_birBlock,
       AtLang.entry, entryBlockId_mir, entryBlockId_mem, entryBlockId_ssa, hEmit _ 4 (by decide)]
-  · apply evalStep; simp [orderAddThenDouble, foldPasses, Pipeline.run, IRPass.toStage, IRPass.runOrIdentity,
+  · apply evalStep; simp [orderAddThenDouble, foldPasses, foldMeteredPasses, Pipeline.run, IRPass.toStage, IRPass.runOrIdentity,
       Except.bind, Except.mapError, renameMIRPass_mirBlock, renameBIRPass_birBlock,
       AtLang.entry, entryBlockId_mir, entryBlockId_mem, entryBlockId_ssa, hEmit _ 4 (by decide)]
-  · apply evalStep; simp [orderDoubleThenAdd, foldPasses, Pipeline.run, IRPass.toStage, IRPass.runOrIdentity,
+  · apply evalStep; simp [orderDoubleThenAdd, foldPasses, foldMeteredPasses, Pipeline.run, IRPass.toStage, IRPass.runOrIdentity,
       Except.bind, Except.mapError, renameMIRPass_mirBlock, renameBIRPass_birBlock,
       AtLang.entry, entryBlockId_mir, entryBlockId_mem, entryBlockId_ssa, hEmit _ 3 (by decide)]
-  · apply evalStep; simp [orderDoubleThenAdd, foldPasses, Pipeline.run, IRPass.toStage, IRPass.runOrIdentity,
+  · apply evalStep; simp [orderDoubleThenAdd, foldPasses, foldMeteredPasses, Pipeline.run, IRPass.toStage, IRPass.runOrIdentity,
       Except.bind, Except.mapError, renameMIRPass_mirBlock, renameBIRPass_birBlock,
       AtLang.entry, entryBlockId_mir, entryBlockId_mem, entryBlockId_ssa, hEmit _ 3 (by decide)]
-  · apply evalStep; simp [allDecline, foldPasses, Pipeline.run, IRPass.toStage, IRPass.runOrIdentity,
+  · apply evalStep; simp [allDecline, foldPasses, Pipeline.run, IRPass.toStage, IRPass.runOrIdentity, foldMeteredPasses, MeteredPass.toStage,
+      MeteredPass.runOrIdentity,
       Except.bind, Except.mapError, AtLang.entry, entryBlockId_mir, entryBlockId_mem, entryBlockId_ssa, hEmit _ 0 (by decide)]
-  · apply evalStep; simp [allDecline, foldPasses, Pipeline.run, IRPass.toStage, IRPass.runOrIdentity,
+  · apply evalStep; simp [allDecline, foldPasses, Pipeline.run, IRPass.toStage, IRPass.runOrIdentity, foldMeteredPasses, MeteredPass.toStage,
+      MeteredPass.runOrIdentity,
       Except.bind, Except.mapError, AtLang.entry, entryBlockId_mir, entryBlockId_mem, entryBlockId_ssa, hEmit _ 0 (by decide)]
-  · intro k
-    exact foldPasses_cons_validated IRPass.declined_validated
-      (foldPasses_cons_validated IRPass.declined_validated foldPasses_nil_validated)
+  · have declined {k : IRPoint} :
+        (foldPasses (language := s0Core) (lang := s0Lang) (profile := llvmProfile) (k := k)
+          [fun _ => none, fun _ => none]).Validated :=
+      foldPasses_cons_validated IRPass.declined_validated
+        (foldPasses_cons_validated IRPass.declined_validated foldPasses_nil_validated)
+    refine ⟨declined, declined, foldMeteredPasses_validated ?_, declined⟩
+    intro _ member _ budget
+    rcases List.mem_cons.mp member with rfl | member
+    · exact ⟨Nat.le_refl _, fun _ _ _ released => by cases released⟩
+    · rcases List.mem_singleton.mp member with rfl
+      exact ⟨Nat.le_refl _, fun _ _ _ released => by cases released⟩
 
 /-! ### Nonidentity block-renaming `PassPost`, `PassPost.compose`, and `IRPass.toStage.Validated` -/
 

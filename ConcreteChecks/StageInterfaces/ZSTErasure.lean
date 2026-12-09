@@ -19,9 +19,9 @@ private abbrev profile : Profile :=
 
 private abbrev passes : Passes sliceOne profile := Driver.Slice1.passes profile
 
-/-- What happens downstream of a carrier: whether `buildBIR` succeeds, whether the backend
-feature scan finds nothing unsupported, and whether `emit` succeeds. -/
-def downstream (ssa : SSA (sliceLoweringLanguage sliceOne) profile) : Bool × Bool × Bool :=
+/-- What happens downstream of a carrier and the work beside it: whether `buildBIR` succeeds,
+whether the backend feature scan finds nothing unsupported, and whether `emit` succeeds. -/
+def downstream (ssa : SSA (sliceLoweringLanguage sliceOne) profile × Nat) : Bool × Bool × Bool :=
   match (registry passes).buildBIR.run ssa with
   | .error _ => (false, false, false)
   | .ok bir => (true, (firstUnsupported (language := language) bir).isNone,
@@ -29,10 +29,11 @@ def downstream (ssa : SSA (sliceLoweringLanguage sliceOne) profile) : Bool × Bo
 
 /-- Downstream of the registered SSA passes, and whether the erasure released its output. -/
 def afterPass (route : Route) (bytes : ByteArray) : Option (Option (Bool × Bool × Bool)) :=
-  (ssaOf route bytes).map fun ssa =>
-    match (registry passes).ssaPasses.run ssa with
+  (ssaOf route bytes).map fun (ssa, remaining) =>
+    match (registry passes).ssaPasses.run (ssa, remaining) with
     | .ok output =>
-      if (Concrete.SSA.ZSTErasure.pass language ssa).isSome then some (downstream output) else none
+      if (Concrete.SSA.ZSTErasure.pass language ssa remaining).1.isSome then some (downstream output)
+      else none
     | .error _ => none
 
 /-- Downstream of the unprojected carrier. -/
@@ -68,42 +69,36 @@ theorem liveAtOverflow_projected_emits :
 /-- The production profile with SSA work budget `work`. -/
 private abbrev atBudget (work : Nat) : Profile := { profile with maxSSAWork := work }
 
-/-- The same carrier under the profile `atBudget work`. The registered route cannot build it
-there: `buildSSA`'s renaming check spends more than discovery, and each runs from the whole
-budget (the composition is obligation 1 in the `ZSTErasure` header). -/
-private def reindex (work : Nat) (ssa : SSA (sliceLoweringLanguage sliceOne) profile) :
-    SSA (sliceLoweringLanguage sliceOne) (atBudget work) :=
-  ⟨ssa.project, ssa.entry, ssa.signatures, ssa.functions, ssa.layouts, ssa.mutableLocals,
-    ssa.declarations⟩
-
-/-- Under budget `work`: whether discovery is refused by the checker's tick rule, and what the
-registered Slice 1 bundle at `atBudget work` does with the carrier: whether its SSA passes run,
-whether `buildBIR` succeeds, whether the backend scan finds nothing unsupported, and whether
-`emit` succeeds. -/
-def budgetOutcome (work : Nat) : Option (Bool × Bool × Bool × Bool × Bool) :=
-  (ssaOf .checked moveChain).map fun ssa =>
-    let carrier := reindex work ssa
-    let exhausted := match (Concrete.SSA.ZSTErasure.proposal language carrier).run work with
+/-- The registered Slice 1 route at `atBudget work` on `move-chain`: the work `buildSSA` hands
+on, whether discovery from that work is refused by the checker's tick rule, whether the registered
+SSA passes run, whether `buildBIR` succeeds, whether the backend scan finds nothing unsupported,
+and whether `emit` succeeds; `none` when `buildSSA` refuses. -/
+def budgetOutcome (work : Nat) : Option (Nat × Bool × Bool × Bool × Bool × Bool) :=
+  (ssaOf .checked moveChain (atBudget work)).map fun (ssa, remaining) =>
+    let exhausted := match (Concrete.SSA.ZSTErasure.proposal language ssa).run remaining with
       | .error failure => decide (failure.rule = ⟨``Validation.Checker.tick, 1⟩)
       | .ok _ => false
     let bundle := registry (Driver.Slice1.passes (atBudget work))
-    match bundle.ssaPasses.run carrier with
-    | .error _ => (exhausted, false, false, false, false)
+    match bundle.ssaPasses.run (ssa, remaining) with
+    | .error _ => (remaining, exhausted, false, false, false, false)
     | .ok output =>
       match bundle.buildBIR.run output with
-      | .error _ => (exhausted, true, false, false, false)
-      | .ok bir => (exhausted, true, true, (firstUnsupported (language := language) bir).isNone,
-          (bundle.emit.run bir).toBool)
+      | .error _ => (remaining, exhausted, true, false, false, false)
+      | .ok bir => (remaining, exhausted, true, true,
+          (firstUnsupported (language := language) bir).isNone, (bundle.emit.run bir).toBool)
 
-/-- Budget threshold: discovery on `move-chain` spends exactly 725 units. One unit less and the
-checker refuses it by its tick rule, the registered SSA passes keep the carrier, and the
-zero-sized root reaches the backend scan; at 725 the bundle releases the projection and emits. -/
+/-- **One budget on the registered route.** `buildSSA`'s renaming check spends 13363 units of
+`move-chain` and discovery 725, and discovery runs from what the check left: at 14087 the route
+builds the carrier with 724 units left, discovery is refused by its tick rule, the SSA passes keep
+the carrier and the zero-sized root reaches the backend scan; at 14088 the bundle releases the
+projection and emits. Below 13363 `buildSSA` itself refuses. Discovery running from a fresh
+`profile.maxSSAWork` would release at 14087. -/
 theorem moveChain_budget_threshold :
-    budgetOutcome 724 = some (true, true, true, false, false) ∧
-      budgetOutcome 725 = some (false, true, true, true, true) := by
+    budgetOutcome 13362 = none ∧
+      budgetOutcome 14087 = some (724, true, true, true, false, false) ∧
+      budgetOutcome 14088 = some (725, false, true, true, true, true) := by
   unfold budgetOutcome
-  rw [ssaOf_eq_sparse]
-  exact ⟨by decide +kernel, by decide +kernel⟩
+  refine ⟨?_, ?_, ?_⟩ <;> (rw [ssaOf_eq_sparse _ _ _]; decide +kernel)
 
 /-- A program without zero-sized roots: the pass declines, and the adapter keeps the input. -/
 theorem addition_declined :
@@ -113,15 +108,16 @@ theorem addition_declined :
 /-- A carrier whose token escapes through the return: discovery proposes nothing it can
 certify, so the pass declines. -/
 theorem escape_declined :
-    (ssaOf .checked moveChain).map (fun ssa =>
-      (Concrete.SSA.ZSTErasure.pass language (escapeReturn 0 ⟨0⟩ ssa)).isNone) = some true := by
+    (ssaOf .checked moveChain).map (fun (ssa, remaining) =>
+      (Concrete.SSA.ZSTErasure.pass language (escapeReturn 0 ⟨0⟩ ssa) remaining).1.isNone) =
+      some true := by
   rw [ssaOf_eq_sparse]; decide +kernel
 
 /-- The account of `move-chain` eliminates the five located component instructions with the
 zero-sized reason and maps the addition from index 6 to index 0. -/
 theorem moveChain_account :
-    (ssaOf .checked moveChain).map (fun ssa =>
-      (Concrete.SSA.ZSTErasure.pass language ssa).map fun (_, account) =>
+    (ssaOf .checked moveChain).map (fun (ssa, remaining) =>
+      (Concrete.SSA.ZSTErasure.pass language ssa remaining).1.map fun (_, account) =>
         (List.map (fun (entry : Occurrence × EliminationReason) => entry.1.slot) account.eliminated,
           account.mapped.filterMap fun (out, srcs) =>
             match out.slot with

@@ -40,7 +40,7 @@ def production (profile : Profile) : Passes slice0 profile where
   lowerCore := Concrete.Core.LowerMIR.lowerCore
   lowerUnchecked := Concrete.Core.LowerMIR.lowerUnchecked
   lowerMemory := Concrete.Memory.Validate.lowerMemory
-  buildSSA := Concrete.Memory.ReferenceSSA.buildSSA
+  buildSSA := Concrete.Memory.ReferenceSSA.buildSSAWithWork
   buildBIR := Concrete.BIR.Build.build
   emit := Concrete.Backend.ValidateEmit.emit (language := sliceLanguage slice0)
 
@@ -54,7 +54,7 @@ structure Wired {profile : Profile} (passes : Passes slice0 profile) : Prop wher
   lowerCore : passes.lowerCore = Concrete.Core.LowerMIR.lowerCore
   lowerUnchecked : passes.lowerUnchecked = Concrete.Core.LowerMIR.lowerUnchecked
   lowerMemory : passes.lowerMemory = Concrete.Memory.Validate.lowerMemory
-  buildSSA : passes.buildSSA = Concrete.Memory.ReferenceSSA.buildSSA
+  buildSSA : passes.buildSSA = Concrete.Memory.ReferenceSSA.buildSSAWithWork
   buildBIR : passes.buildBIR = Concrete.BIR.Build.build
   emit : passes.emit = Concrete.Backend.ValidateEmit.emit (language := sliceLanguage slice0)
   noPasses : ∀ k, passes.passesAt k = []
@@ -65,10 +65,7 @@ theorem production_wired (profile : Profile) : Wired (production profile) :=
 /-- An empty pass list satisfies the gate's pass-certification hypothesis at every IR point. -/
 theorem Wired.passesCertified {profile : Profile} {passes : Passes slice0 profile}
     (wired : Wired passes) (k : IRPoint) :
-    ∀ pass ∈ passes.passesAt k, ∀ input candidate account,
-      AtLang.WF (language := sliceLanguage slice0) input →
-      pass input = some (candidate, account) →
-      ∃ acc, PassPostLang (language := sliceLanguage slice0) input candidate acc := by
+    ∀ pass ∈ passes.passesAt k, PassAt.Certified (language := sliceLanguage slice0) k pass := by
   intro pass member
   rw [wired.noPasses k] at member
   cases member
@@ -438,6 +435,7 @@ its registered stage. -/
 structure Carriers (slice : Slice) (profile : Profile) where
   mir : MIR (sliceLoweringLanguage slice) profile
   memory : Memory (sliceLoweringLanguage slice) profile
+  /-- The SSA carrier `buildSSA` hands off, without the work left beside it. -/
   ssa : SSA (sliceLoweringLanguage slice) profile
   bir : BIR (sliceLoweringLanguage slice) profile
   output : BackendOutput profile
@@ -455,7 +453,7 @@ def afterAdmissionCarriers {slice : Slice} {profile : Profile} (passes : Passes 
   let bir ← (r.buildBIR.run ssa').mapError .stage
   let bir' ← (r.birPasses.run bir).mapError .pass
   let output ← (r.emit.run bir').mapError .stage
-  return ⟨lowered, memory, ssa, bir, output⟩
+  return ⟨lowered, memory, ssa.1, bir, output⟩
 
 private theorem bind_map' {ε α β γ : Type _} (x : Except ε α) (f : α → Except ε β)
     (g : β → γ) : (x.bind f).map g = x.bind fun a => (f a).map g := by
@@ -501,7 +499,7 @@ def carriers {slice : Slice} {profile : Profile} (passes : Passes slice profile)
   let bir ← (r.buildBIR.run ssa').mapError .stage
   let bir' ← (r.birPasses.run bir).mapError .pass
   let output ← (r.emit.run bir').mapError .stage
-  return ⟨lowered, memory, ssa, bir, output⟩
+  return ⟨lowered, memory, ssa.1, bir, output⟩
 
 /-- The carriers' final output is the run's output, on either route. -/
 theorem carriers_output {slice : Slice} {profile : Profile} (passes : Passes slice profile)
@@ -537,7 +535,7 @@ def carriersAfterParse {slice : Slice} {profile : Profile} (passes : Passes slic
   let bir ← (r.buildBIR.run ssa').mapError .stage
   let bir' ← (r.birPasses.run bir).mapError .pass
   let output ← (r.emit.run bir').mapError .stage
-  return ⟨lowered, memory, ssa, bir, output⟩
+  return ⟨lowered, memory, ssa.1, bir, output⟩
 
 theorem carriers_eq_afterParse {slice : Slice} {profile : Profile} (passes : Passes slice profile)
     (route : Route) (input : Source) :

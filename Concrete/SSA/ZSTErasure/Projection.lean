@@ -214,12 +214,13 @@ theorem erase_frameSlots_le {language : CoreLanguage} {lang : LoweringLanguage l
 
 /-- A released projection of an input within the BIR frame limit reaches the BIR builder's
 formed output. The output and its well-formedness are obtained from the two producers. -/
-theorem pass_buildBIR {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} {input output : SSA lang profile} {witness : Account}
-    (released : pass language (lang := lang) (profile := profile) input = some (output, witness))
+theorem release_buildBIR {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} {input output : SSA lang profile} {certificate : List ZSTComponent}
+    {witness : Account}
+    (released : release language input certificate = some (output, witness))
     (within : input.frameSlots ≤ profile.maxBIRSlots) :
     ∃ bir, Concrete.BIR.Build.build output = .ok bir ∧ bir.WF (language := language) := by
-  obtain ⟨_, projected, formed, _⟩ := pass_sound released
+  obtain ⟨_, projected, formed, _⟩ := release_sound released
   have fits : output.frameSlots ≤ profile.maxBIRSlots := by
     rw [projected]
     exact Nat.le_trans (erase_frameSlots_le _ input) within

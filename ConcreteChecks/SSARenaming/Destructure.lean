@@ -140,7 +140,7 @@ private theorem dFinishLifetime : ∀ n mode, dView.StepOutcome dSplit n mode �
 
 /-- The registered destructure output has a closed run returning 42. -/
 theorem destructureRun :
-    ∃ output last, edge.run destructureInput = .ok output ∧
+    ∃ output last, buildSSA destructureInput = .ok output ∧
       ClosedRun ssaSem output (output.regView (language := L)).entryState last (returned 42) := by
   refine ⟨destructureOutput, dEnd, destructureBuilt.1, ?_⟩
   have step₀ := closedTick (s := destructureOutput) rfl rfl dPrologue

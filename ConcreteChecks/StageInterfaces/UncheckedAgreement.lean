@@ -428,7 +428,7 @@ example (route : Route) :
   have lowerCore : LowersCore (language := earlyFixtureLanguage) ⟨literalCore, []⟩ literalMIR := literalUnchecked.2
   have back :
       (Pipeline.next (registry literalReturnPasses).buildBIR
-        (.next (registry literalReturnPasses).emit .done)).Corresponds literalSSA (lcbReturnJob 42) := by
+        (.next (registry literalReturnPasses).emit .done)).Corresponds (literalSSA, testProfile.maxSSAWork) (lcbReturnJob 42) := by
     exact ⟨literalBIR, by with_unfolding_all rfl, ⟨birWF, ⟨literalBIRContract, rfl⟩, trivial⟩,
       lcbReturnJob 42, by with_unfolding_all rfl,
       ⟨⟨literalBIR, literalLCBContract⟩, ⟨by decide, literalLCBContract⟩, trivial⟩, rfl⟩
@@ -439,7 +439,8 @@ example (route : Route) :
       ⟨literalCore, []⟩, by with_unfolding_all rfl, ⟨admitted, ⟨rfl, _, rfl, checked⟩, trivial⟩,
       literalMIR, rfl, ⟨literalMIRHandoff, lowerCore, trivial⟩,
       literalMemory, rfl, ⟨literalHandoff, ⟨literalMemoryContract.1, rfl⟩, trivial⟩,
-      literalSSA, by with_unfolding_all rfl, ⟨ssaWF, ⟨literalSSAContract, rfl⟩, trivial⟩, back⟩
+      (literalSSA, testProfile.maxSSAWork), by with_unfolding_all rfl,
+      ⟨⟨ssaWF, Nat.le_refl _⟩, ⟨literalSSAContract, rfl⟩, trivial⟩, back⟩
   · exact ⟨ready, returnStream, rfl, ⟨⟨front.2.1, front.tokensOrdered, rfl⟩, front, trivial⟩,
       parsedReturn, literalParserRun literalReturnPasses, ⟨parsedReturnDomain, parse, trivial⟩,
       pendingReturn, rfl, ⟨parsedReturnDomain.2.2.2.2 _ elaborates, elaborates, trivial⟩,
@@ -447,6 +448,7 @@ example (route : Route) :
       literalCore, by with_unfolding_all rfl, ⟨⟨rfl, static⟩, rfl, trivial⟩,
       literalMIR, rfl, ⟨literalMIRHandoff, literalUnchecked, trivial⟩,
       literalMemory, rfl, ⟨literalHandoff, ⟨literalMemoryContract.1, rfl⟩, trivial⟩,
-      literalSSA, by with_unfolding_all rfl, ⟨ssaWF, ⟨literalSSAContract, rfl⟩, trivial⟩, back⟩
+      (literalSSA, testProfile.maxSSAWork), by with_unfolding_all rfl,
+      ⟨⟨ssaWF, Nat.le_refl _⟩, ⟨literalSSAContract, rfl⟩, trivial⟩, back⟩
 
 end StageInterfaceControls

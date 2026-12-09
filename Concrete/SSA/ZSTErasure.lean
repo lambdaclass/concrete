@@ -220,12 +220,12 @@ open ConcreteSpec.Core ConcreteSpec.StageInterface Concrete.Interfaces
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
   {profile : Profile}
 
-/-- **Candidate discovery**: the proposed components of `ir` that pass the component check. A
-root whose uses are not those of a zero-sized token is left in place. The certificate as a whole
-is still decided by `checkZST`. -/
+/-- **Candidate discovery**: the components of a proposal for `ir` that pass the component
+check. A root whose uses are not those of a zero-sized token is left in place. The certificate as
+a whole is still decided by `checkZST`. -/
 def discover (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
-    (ir : SSA lang profile) : List ZSTComponent :=
-  (candidates language ir).filter (checkZSTComponent language ir)
+    (ir : SSA lang profile) (proposed : List ZSTComponent) : List ZSTComponent :=
+  proposed.filter (checkZSTComponent language ir)
 
 /-! ## Projection
 
@@ -297,12 +297,11 @@ def account (certificate : List ZSTComponent) (ir : SSA lang profile) : Option A
     graph.blocks.toList.map (blockAccount certificate fn)) ir.functions
   Account.mkChecked (entries.flatMap Prod.fst) (entries.flatMap Prod.snd)
 
-/-- **The zero-sized representation pass.** It proposes a certificate, projects along it, and
-releases the projection only when the certificate, the output's formation and the account all
-check; otherwise it declines, and the registered adapter keeps its input. -/
-def pass (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} : IRPass lang profile .ssa := fun input =>
-  let certificate := discover language input
+/-- **Release along a certificate**: project along `certificate`, and release the projection
+only when the certificate, the output's formation and the account all check; otherwise decline. -/
+def release (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (input : SSA lang profile) (certificate : List ZSTComponent) :
+    Option (SSA lang profile × Account) :=
   if certificate.isEmpty then none else
   let output := erase certificate input
   match account certificate input with
@@ -314,42 +313,62 @@ def pass (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty
       some (output, witness)
     else none
 
-/-- When discovery fails, nothing is proposed and the pass declines, so the registered adapter
-keeps its input. -/
+/-- **The zero-sized representation pass**, metered at the SSA point. It runs discovery from the
+SSA work it is given, releases along the components that pass the component check, and hands on
+the work discovery left, whether it releases or declines; the registered adapter keeps the input
+when it declines. -/
+def pass (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} : MeteredPass lang profile := fun input remaining =>
+  match candidates language input remaining with
+  | (proposed, left) => (release language input (discover language input proposed), left)
+
+/-- The pass hands on what discovery left, so at most the work it was given. -/
+theorem pass_spends {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (input : SSA lang profile) (remaining : Nat) :
+    (pass language input remaining).2 = (candidates language input remaining).2 ∧
+      (pass language input remaining).2 ≤ remaining :=
+  ⟨rfl, candidates_spends language input remaining⟩
+
+/-- When discovery fails, nothing is proposed, no work is left and the pass declines, so the
+registered adapter keeps its input. -/
 theorem pass_proposal_failed {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} {input : SSA lang profile} {failure : Memory.SSARenamingCheck.CheckFailure}
-    (failed : (proposal language input).run profile.maxSSAWork = .error failure) :
-    pass language input = none := by
-  have none : candidates language input = [] := by
+    {profile : Profile} {input : SSA lang profile} {remaining : Nat}
+    {failure : Memory.SSARenamingCheck.CheckFailure}
+    (failed : (proposal language input).run remaining = .error failure) :
+    pass language input remaining = (none, 0) := by
+  have none : candidates language input remaining = ([], 0) := by
     unfold candidates
     rw [failed]
-  simp [pass, discover, none]
+  unfold pass
+  rw [none]
+  rfl
 
-/-- **Budget decline**: when discovery exhausts `profile.maxSSAWork` (the checker's tick refusal),
-the pass declines. -/
+/-- **Budget decline**: when discovery exhausts the work it was given (the checker's tick refusal),
+the pass declines and leaves no work. -/
 theorem pass_exhausted {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} {input : SSA lang profile} {site : Occurrence}
-    (exhausted : (proposal language input).run profile.maxSSAWork =
+    {profile : Profile} {input : SSA lang profile} {remaining : Nat} {site : Occurrence}
+    (exhausted : (proposal language input).run remaining =
       .error ⟨⟨``Validation.Checker.tick, 1⟩, site⟩) :
-    pass language input = none :=
+    pass language input remaining = (none, 0) :=
   pass_proposal_failed exhausted
 
-/-- What a released projection satisfies: it is the projection along a valid certificate, it is
-well formed, it keeps the project, entry and declarations, it invents no mutable local, and the
-witness accounts for every occurrence. `ZSTErasure/Simulation.pass_postLang` adds the
-execution refinement. -/
-theorem pass_sound {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} {input output : SSA lang profile} {witness : Account}
-    (released : pass language (lang := lang) (profile := profile) input = some (output, witness)) :
-    ZSTValid language input (discover language input) ∧
-      output = erase (discover language input) input ∧
+/-- What a released projection satisfies: it is the projection along the certificate, which is
+valid, it is well formed, it keeps the project, entry and declarations, it invents no mutable
+local, and the witness accounts for every occurrence. `ZSTErasure/Simulation.release_postLang`
+adds the execution refinement. -/
+theorem release_sound {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} {input output : SSA lang profile} {certificate : List ZSTComponent}
+    {witness : Account}
+    (released : release language input certificate = some (output, witness)) :
+    ZSTValid language input certificate ∧
+      output = erase certificate input ∧
       SSA.WF (language := language) output ∧
       output.project = input.project ∧ output.entry = input.entry ∧
       output.declarations = input.declarations ∧
       (∀ fn roots, (fn, roots) ∈ output.mutableLocals →
         ∀ root ∈ roots, ∃ srcRoots, (fn, srcRoots) ∈ input.mutableLocals ∧ root ∈ srcRoots) ∧
       AccountsForLang (language := language) (point := .ssa) input output witness := by
-  unfold pass at released
+  unfold release at released
   dsimp only at released
   split at released
   · cases released

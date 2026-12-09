@@ -87,7 +87,7 @@ example : checkProduced edgeInput = some (.ok ()) := by kernel_rfl
 example : checkProduced src = some (.ok ()) := by kernel_rfl
 
 private def zeroFuelSegment : Option (Except CheckFailure Unit) := do
-  let output ← (edge.run residualInput).toOption
+  let output ← (buildSSA residualInput).toOption
   let site : Occurrence := ⟨mainFn, ⟨0⟩, .boundary 0⟩
   let setup : CheckM (Except CheckFailure Unit) := do
     let sourceRow := residualInput.functions[0]'(by decide)
@@ -377,7 +377,7 @@ private theorem progressStuck :
 /-- Both variants are accepted by the registered producer. The void
 entry's source execution is stuck even though its renaming checks pass. -/
 theorem registeredStuckProgress (hasValue : Bool) :
-    ∃ output, edge.run (progressFixture hasValue) = .ok output ∧
+    ∃ output, buildSSA (progressFixture hasValue) = .ok output ∧
       StackedInstructionPoint (progressFixture hasValue) output
         (continuation := fun _ _ _ _ _ _ => True) (CheckEnv.empty (slice := slice0)).rho
         ((progressFixture hasValue).entryState (language := L))

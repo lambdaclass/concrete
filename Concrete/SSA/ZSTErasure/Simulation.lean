@@ -590,13 +590,28 @@ theorem refines {input : SSA lang profile} {certificate : List ZSTComponent}
   intro safe
   exact (eraseSimulation valid formed.1 safe).refines safe
 
-/-- A released projection satisfies the intra-IR pass postcondition at the SSA
-insertion point, including the execution refinement. -/
-theorem pass_postLang {input output : SSA lang profile} {witness : Account}
-    (released : pass language input = some (output, witness))
+/-- A projection released along any certificate satisfies the intra-IR pass postcondition at the
+SSA insertion point, including the execution refinement. -/
+theorem release_postLang {input output : SSA lang profile} {certificate : List ZSTComponent}
+    {witness : Account} (released : release language input certificate = some (output, witness))
     (formed : SSA.WF (language := language) input) :
     PassPostLang (language := language) (k := .ssa) input output witness := by
-  obtain ⟨valid, rfl, outputFormed, project, entry, declarations, mutable, accounts⟩ := pass_sound released
+  obtain ⟨valid, rfl, outputFormed, project, entry, declarations, mutable, accounts⟩ :=
+    release_sound released
   exact ⟨outputFormed, project, entry, declarations, mutable, accounts, refines formed valid⟩
+
+/-- A candidate the pass releases from any budget satisfies the pass postcondition. -/
+theorem pass_postLang {input output : SSA lang profile} {remaining : Nat} {witness : Account}
+    (released : (pass language input remaining).1 = some (output, witness))
+    (formed : SSA.WF (language := language) input) :
+    PassPostLang (language := language) (k := .ssa) input output witness :=
+  release_postLang released formed
+
+/-- **The erasure is certified** as a metered pass: it leaves at most the work it is given, and
+every release satisfies the pass postcondition. -/
+theorem pass_certified : (pass language (lang := lang) (profile := profile)).Certified
+    (language := language) :=
+  fun input remaining => ⟨(pass_spends input remaining).2,
+    fun _ account formed released => ⟨account, pass_postLang released formed⟩⟩
 
 end Concrete.SSA.ZSTErasure
