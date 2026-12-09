@@ -74,6 +74,10 @@ import lines of `ConcreteSpecEvidence.lean`, the `kernel_rfl` tactic in
 `ConcreteSpec/`, `Concrete/` or `ConcreteSpecEvidence/`, and no fixture file
 (`docs/grammar/slice0-fixtures.json`, `docs/grammar/slice0-spec-review.md`), was opened.
 
+The module lives under `ConcreteChecks/` instead of a new top-level `IndependentSpec/`:
+`scripts/proofs/trust_ban.sh` fixes the lakefile's library set, and the `ConcreteChecks` library's
+glob builds every file under that directory. It still imports only Lean core.
+
 ## Where the records leave a choice open
 
 Each choice is marked `INTERPRETATION` at its definition. The comparison with the existing

@@ -170,26 +170,12 @@ def verdict : Slice0.Outcome → Existing → Verdict
     else .differ
   | _, _ => .differ
 
-/-- One recorded disagreement. -/
+/-- One disagreement. -/
 structure Finding where
   route : Slice0.Route
-  source : String
   independent : Slice0.Outcome
   existing : Existing
   verdict : Verdict
-  deriving Repr
-
-def compareOne (route : Slice0.Route) (src : String) : Option Finding :=
-  let bytes := src.toUTF8.data.toList
-  let mine := Slice0.run route bytes
-  let theirs := existing route bytes
-  match verdict mine theirs with
-  | .same => none
-  | v => some ⟨route, src, mine, theirs, v⟩
-
-def compareAll (srcs : List String) : List Finding :=
-  srcs.foldr (fun src acc =>
-    (compareOne .checked src).toList ++ (compareOne .unchecked src).toList ++ acc) []
 
 /-! ## Enumerators -/
 
@@ -260,14 +246,6 @@ def bytePrograms : List (List UInt8) :=
     let b := UInt8.ofNat b
     [Slice0.ascii "fn main() -> u8 { return 1; " ++ [b] ++ Slice0.ascii " }",
      Slice0.ascii "fn main() -> u8 { return 1; } //" ++ [b]]
-
-def compareBytes (bytes : List UInt8) : List Finding :=
-  [Slice0.Route.checked, .unchecked].filterMap fun route =>
-    let mine := Slice0.run route bytes
-    let theirs := existing route bytes
-    match verdict mine theirs with
-    | .same => none
-    | v => some ⟨route, s!"bytes {bytes.drop 28}", mine, theirs, v⟩
 
 /-- UTF-8 edge sequences inside a comment. -/
 def utf8Programs : List (List UInt8) :=
@@ -346,7 +324,7 @@ def classified (bytes : List UInt8) : List FindingClass :=
     let theirs := existing route bytes
     match verdict mine theirs with
     | .same => none
-    | v => some (classify bytes ⟨route, "", mine, theirs, v⟩)
+    | v => some (classify bytes ⟨route, mine, theirs, v⟩)
 
 /-- The corpus run on every build (`#guard` below); `fullCorpus` is the larger bound reported
 in the module docs. -/
