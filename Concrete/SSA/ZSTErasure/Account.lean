@@ -810,7 +810,7 @@ theorem account_accountsFor {certificate : List ZSTComponent} {ir : SSA lang pro
           | some entry => [((⟨x.1, blk.id, .trap⟩ : Occurrence), entry)]
           | none => []) ir.functions
     simp [erase, List.flatMap_map, Array.toList_map, eraseBlock]
-  simp only [AccountsForLang, Account.Valid]
+  delta AccountsForLang Account.Valid
   refine ⟨⟨?v1, ?v2, ?v3, ?v4, ?v5⟩, ?origins, ?traps, ?elims⟩
   case v1 =>
     intro out hout

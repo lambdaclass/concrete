@@ -418,7 +418,7 @@ theorem ssaOpLocalOk_filter_locals (decls : Declarations) (sigs : AList FnId (Fu
       | materialized p =>
         simp only [ssaOpLocalOk, SSAInst.formationFacts, InstructionFacts.check, InstructionAction.check,
           List.all_append, hb, List.all_cons, List.all_nil, OperandFact.check,
-          placeValid_filter_locals locals removed p (untouched _ (Or.inl (by simp [SSAAggregate.roots])))]
+          placeValid_filter_locals locals removed p (untouched _ (Or.inl (List.mem_singleton_self _)))]
     | assign dst src =>
       simp only [SSAOp.placeRoots, List.mem_singleton] at untouched
       simp only [ssaOpLocalOk, SSAInst.formationFacts, InstructionFacts.check, InstructionAction.check,
@@ -903,8 +903,9 @@ theorem erase_metaView_declarationsWF {certificate : List ZSTComponent} {ir : SS
 theorem erase_metaView_tablesFormed {certificate : List ZSTComponent} {ir : SSA lang profile}
     (formed : SSA.WF (language := language) ir) :
     ((erase (language := language) certificate ir).regView (language := language)).metaView.TablesFormed (language := language) := by
-  have h := formed.2.1.tablesFormed
-  simpa [Memory.TablesFormed, SSA.regView, registerView, erase, List.map_map, Function.comp_def] using h
+  have h : Interfaces.TablesFormed language _ _ _ _ _ := formed.2.1.tablesFormed
+  show Interfaces.TablesFormed language _ _ _ _ _
+  simpa [SSA.regView, registerView, erase, List.map_map, Function.comp_def] using h
 
 /-- Operation signatures of the metadata view are well formed: its block bodies are empty. -/
 theorem erase_metaView_opSignaturesWF {certificate : List ZSTComponent} {ir : SSA lang profile} :

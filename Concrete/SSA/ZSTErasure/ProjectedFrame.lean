@@ -1045,4 +1045,6 @@ theorem framePlaceImage_lookup {V : Type} {certificate : List ZSTComponent} {fn 
       AList.lookup table source :=
   lookup_projectRows _ table image fun _ _ hit => framePlaceImage_kept_injective hit image
 
+#guard_msgs (drop info) in #print axioms erasedRegisters.eq_1
+
 end Concrete.SSA.ZSTErasure

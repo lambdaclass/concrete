@@ -520,5 +520,8 @@ theorem pass_exhausted {language : CoreLanguage} {lang : LoweringLanguage langua
   pass_proposal_failed exhausted
 
 #guard_msgs (drop info) in #print axioms eraseBlock.eq_1
+#guard_msgs (drop info) in #print axioms erase.eq_1
+#guard_msgs (drop info) in #print axioms owner.eq_1
+#guard_msgs (drop info) in #print axioms blockAccount._sparseCasesOn_17.else_eq
 
 end Concrete.SSA.ZSTErasure
