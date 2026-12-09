@@ -63,7 +63,8 @@ import Concrete.Stages
 import Concrete.Theorem
 import Concrete.Certificate
 import Concrete.Evidence.Wire
-import Concrete.Evidence.Receipt
+import Concrete.Evidence.Digest
+import Concrete.Evidence.Codecs
 
 import Concrete.Interfaces.Carriers
 import Concrete.SealedEquations.Interfaces.Carriers

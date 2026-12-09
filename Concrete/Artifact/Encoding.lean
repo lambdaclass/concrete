@@ -1,44 +1,26 @@
 import Concrete.Artifact.Sha256
 
 /-!
-# Provisional artifact byte encoding (A13)
+# Digest preimage framing (A13)
 
 A frame is ASCII decimal byte length (no leading zeroes, except zero), ASCII colon, then
-exactly that many bytes. A record starts with the literal bytes `Concrete/0-dev:` and a
-framed record kind, followed by framed fields in schema order through end of input.
-The caller owns the schema and supplies canonical field bytes, including UTF-8 where the
-schema calls for text. Raw byte fields are preserved verbatim.
+exactly that many bytes. The digest preimage (`digestInput`) is the literal bytes
+`Concrete/0-dev:`, the framed reserved domain `digest`, a framed role label, a framed canonical
+decimal slot number and the framed exact payload bytes, proved injective in role, slot and
+payload (`digestInput_injective`). A payload path or its displayed representation is never a
+surrogate for the payload bytes.
 
-The digest preimage is the same framing with the reserved domain `digest`, a fixed role label,
-a canonical decimal slot number, and the exact payload bytes. Consumers assign slots
-by schema within each role, starting at zero. They must check the expected role and slot
-from the schema. A payload path or its displayed representation is never a surrogate for
-the payload bytes.
-
+This module is the preimage layer of the one evidence hash route: `Concrete.Evidence.Digest`
+hashes each evidence domain in its own role (`DigestDomain.role`, injective), slot 0, with the
+value's canonical encoding (`Concrete.Evidence.Wire`) as payload, and owns the one digest type.
+The provisional record envelope this module used to define (`RecordKind`, `encode`) and its
+second digest type are removed: evidence records are written by `Concrete.Evidence.Codecs`
+(`envelope`).
 D4/E3 remains open pending a recorded unanimous verdict on the exact plan-v4 step.
-The digest preimage (`digestInput`) is the one evidence digests use: the receipt hashes each
-evidence domain in its own role (`Concrete.Evidence.Receipt.digestOf`, `domainRole`), with the
-value's canonical encoding (`Concrete.Evidence.Wire`, decoded canonically) as payload. The record
-envelope (`encode`, `RecordKind`) has no consumer; the receipt writes its own header.
 A future local-variable codec must satisfy ISS-0060 for both encoding and decoding.
 -/
 
 namespace Concrete.Artifact
-
-/-- Versioned record namespaces. Receipt and certificate field schemas belong to their producers. -/
-inductive RecordKind where
-  | certificate | receipt | facts
-  deriving DecidableEq, Repr
-
-def RecordKind.label : RecordKind → String
-  | .certificate => "certificate"
-  | .receipt => "receipt"
-  | .facts => "facts"
-
-def RecordKind.all : List RecordKind := [.certificate, .receipt, .facts]
-
-theorem RecordKind.mem_all (kind : RecordKind) : kind ∈ all := by
-  cases kind <;> decide
 
 private def frameHeader (size : Nat) : ByteArray :=
   size.repr.toByteArray.push 0x3a
@@ -59,10 +41,6 @@ def encodeFrames (fields : List ByteArray) : ByteArray :=
 private def encodeDomain (domain : String) (fields : List ByteArray) : ByteArray :=
   appendFrames "Concrete/0-dev:".toByteArray (domain.toByteArray :: fields)
 
-/-- Encode ordered fields with byte lengths independent of locale and host endianness. -/
-def encode (kind : RecordKind) (fields : List ByteArray) : ByteArray :=
-  encodeDomain kind.label fields
-
 /-- Domains for payloads referenced by pre-link evidence and the single-build receipt. -/
 inductive PayloadRole where
   | source | compiler | spec | bir
@@ -73,9 +51,9 @@ inductive PayloadRole where
   identity (`Concrete.Driver.Project.ManifestIdentity`). -/
   | manifest
   /-- Evidence payloads with no role above, one role per evidence digest domain
-  (`Concrete.Evidence.Receipt.domainRole`, injective): object files, link inputs, executable
-  notes, refusal certificates, kernel evidence, receipts and published files. -/
-  | objectFile | linkInput | executableNote | refusalCertificate | evidence | receipt | published
+  (`Concrete.Evidence.DigestDomain.role`, injective): object files, link inputs, executable
+  notes, refusal certificates, kernel evidence and receipts. -/
+  | objectFile | linkInput | executableNote | refusalCertificate | evidence | receipt
   deriving DecidableEq, Repr
 
 def PayloadRole.label : PayloadRole → String
@@ -104,13 +82,12 @@ def PayloadRole.label : PayloadRole → String
   | .refusalCertificate => "refusal-certificate"
   | .evidence => "evidence"
   | .receipt => "receipt"
-  | .published => "published"
 
 def PayloadRole.all : List PayloadRole :=
   [.source, .compiler, .spec, .bir, .llvmModule, .lcbSource, .lcbJob, .assembly,
    .backendInput, .toolInput, .runtime, .siteTable, .target, .loweringPath, .tool,
    .executable, .certificate, .facts, .manifest, .objectFile, .linkInput, .executableNote,
-   .refusalCertificate, .evidence, .receipt, .published]
+   .refusalCertificate, .evidence, .receipt]
 
 theorem PayloadRole.mem_all (role : PayloadRole) : role ∈ all := by
   cases role <;> decide
@@ -221,12 +198,6 @@ private theorem domain_fields_eq {a b : String} {xs ys : List ByteArray}
   have he := encodeFrames_injective h
   simpa [String.toByteArray_inj] using he
 
-/-- An encoded record uniquely determines its kind and framed fields. -/
-theorem encode_injective {a b : RecordKind} {xs ys : List ByteArray}
-    (h : encode a xs = encode b ys) : a = b ∧ xs = ys := by
-  obtain ⟨hk, hf⟩ := domain_fields_eq h
-  exact ⟨eq_of_mapped_eq (by decide) (RecordKind.mem_all a) (RecordKind.mem_all b) hk, hf⟩
-
 /-- Digest preimages uniquely determine their role, slot and payload bytes. -/
 theorem digestInput_injective {a b : PayloadRole} {i j : Nat} {x y : ByteArray}
     (h : digestInput a i x = digestInput b j y) : a = b ∧ i = j ∧ x = y := by
@@ -234,51 +205,5 @@ theorem digestInput_injective {a b : PayloadRole} {i j : Nat} {x y : ByteArray}
   simp only [List.cons.injEq, and_true] at hf
   exact ⟨eq_of_mapped_eq (by decide) (PayloadRole.mem_all a) (PayloadRole.mem_all b)
     (String.toByteArray_inj.mp hf.1), decimal_injective hf.2.1, hf.2.2⟩
-
-/-- Every record domain is disjoint from the digest domain. -/
-theorem encode_ne_digestInput (kind : RecordKind) (fields : List ByteArray)
-    (role : PayloadRole) (slot : Nat) (payload : ByteArray) :
-    encode kind fields ≠ digestInput role slot payload := by
-  intro h
-  have hk := (domain_fields_eq h).1
-  cases kind <;> exact (by decide : RecordKind.label _ ≠ "digest") hk
-
-/-- A SHA-256 value in a specific role and slot. The indices come from the caller's schema. -/
-structure Digest (role : PayloadRole) (slot : Nat) where
-  bytes : ByteArray
-  size_eq : bytes.size = 32
-
-/-- Validate a raw digest read at the schema-assigned role and slot. -/
-def Digest.ofBytes (role : PayloadRole) (slot : Nat) (bytes : ByteArray) :
-    Option (Digest role slot) :=
-  if h : bytes.size = 32 then some ⟨bytes, h⟩ else none
-
-theorem Digest.ofBytes_eq_none_iff (role : PayloadRole) (slot : Nat) (bytes : ByteArray) :
-    ofBytes role slot bytes = none ↔ bytes.size ≠ 32 := by
-  unfold ofBytes
-  split <;> simp_all
-
-/-- Full SHA-256 over the encoded preimage. Driver evaluation uses the Lean runtime. -/
-def digest (role : PayloadRole) (slot : Nat) (payload : ByteArray) : Option (Digest role slot) :=
-  (Sha256.hashStreaming (digestInput role slot payload)).bind (Digest.ofBytes role slot)
-
-/-- Compare against a separately obtained digest in the same domain. -/
-def matchesDigest (role : PayloadRole) (slot : Nat) (payload : ByteArray)
-    (expected : Digest role slot) : Bool :=
-  match digest role slot payload with
-  | some actual => actual.bytes.data == expected.bytes.data
-  | none => false
-
-theorem matchesDigest_of_none {role : PayloadRole} {slot : Nat}
-    {payload : ByteArray} (expected : Digest role slot) (h : digest role slot payload = none) :
-    matchesDigest role slot payload expected = false := by
-  simp [matchesDigest, h]
-
-theorem matchesDigest_of_rejected_length {role : PayloadRole} {slot : Nat}
-    {payload : ByteArray} (expected : Digest role slot)
-    (h : (digestInput role slot payload).size ≥ 2^61) :
-    matchesDigest role slot payload expected = false := by
-  apply matchesDigest_of_none
-  simp [digest, Sha256.hashStreaming, h]
 
 end Concrete.Artifact

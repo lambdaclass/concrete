@@ -1,4 +1,4 @@
-import Concrete.Artifact.Encoding
+import Concrete.Evidence.Digest
 import Concrete.Lex
 import Concrete.MIR
 import ConcreteSpec.Spec.ProjectPolicy
@@ -84,18 +84,19 @@ def readManifest (path : System.FilePath) : IO (Except ManifestRefusal (Option B
       return .error (.read (toString e))
 
 /-- The manifest a certificate's build identity records (`Certificate.BuildIdentity.manifest`):
-`absent` in single-file mode, otherwise the domain-separated SHA-256 of the manifest's exact bytes
-(`Artifact.digest .manifest 0`), so any byte change, whitespace included, is another manifest. -/
+`absent` in single-file mode, otherwise the evidence digest of the manifest's exact bytes in the
+`manifest` domain (`Evidence.Digest.sha`, the one evidence hash route), so any byte change,
+whitespace included, is another manifest. -/
 inductive ManifestIdentity where
   | absent
-  | present (sha256 : ByteArray)
+  | present (digest : Evidence.Digest .manifest)
   deriving DecidableEq
 
 /-- The identity of a manifest's bytes, or of their absence; none only for an input SHA-256
 refuses (2^61 bytes or more), which the size limit already excludes. -/
 def ManifestIdentity.of? : Option ByteArray → Option ManifestIdentity
   | none => some .absent
-  | some bytes => (Artifact.digest .manifest 0 bytes).map fun digest => .present digest.bytes
+  | some bytes => (Evidence.Digest.sha .manifest bytes).map .present
 
 /-- What resolving an invocation's project gives: the manifest's identity, the selected
 language-rules version and the manifest's settings. -/

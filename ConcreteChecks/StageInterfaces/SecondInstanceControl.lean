@@ -236,10 +236,10 @@ theorem refines : SourceToLCB (declining lcbProfile.val) source output :=
 /-- The second registration's instance at the LCB checked key, through its own selection. -/
 theorem declining_selected : decliningSelect lcbKey = .ok decliningInstance := rfl
 
-/-- The test codec of the second registration: identity hashing, content-free encoders. The
-canonical codec is step 7d.4's (ISS-0160). -/
+/-- The test codec of the second registration: content-free encoders (digests are the one
+evidence hash, `Evidence.Digest.of`). The canonical codec is step 7d.4's (ISS-0160). -/
 def codec : Certificate.ClaimCodec slice0 :=
-  ⟨⟨1, fun _ bytes => ⟨bytes⟩, fun _ => .empty, fun _ => .empty, fun _ => .empty, fun _ => .empty,
+  ⟨⟨1, fun _ => .empty, fun _ => .empty, fun _ => .empty, fun _ => .empty,
     fun _ => .empty, fun _ => .empty, fun _ _ => True⟩, fun b => ⟨#[b.functions.length.toUInt8]⟩⟩
 
 /-- The selection build and replay share: the second registration's claim at the LCB checked key
