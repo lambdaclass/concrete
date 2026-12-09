@@ -1,0 +1,18 @@
+name: Export aarch64-linux slice-0 fixtures (exploratory)
+on:
+  workflow_dispatch:
+jobs:
+  export:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/install-nix
+      - name: Build package fixtures
+        run: |
+          out=$(nix build --no-link --print-out-paths --print-build-logs --max-jobs 1 --cores 4 ".#packages.aarch64-linux.concrete.fixtures")
+          mkdir -p export && cp -rL "$out"/. export/ && chmod -R u+w export && find export -maxdepth 3 | head -100
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aarch64-linux-slice0-fixtures
+          path: export
