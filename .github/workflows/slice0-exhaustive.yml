@@ -1,0 +1,97 @@
+# SLICE 0 EXHAUSTIVE DIFFERENTIAL RUN (owner-approved 2026-12-09).
+#
+# On demand only: every program of the enumerated slice-0 space (ConcreteChecks/Exhaustive/Programs.lean)
+# up to the `atoms` bound goes through `concrete build` on both backends; both native images run, and
+# each observation is compared with the specification's answer (ConcreteChecks/Exhaustive/Expect.lean).
+# A shard fails on any MISMATCH or INFRA line; its log is uploaded either way. It never runs on a push,
+# pull request or merge group, so it gates no landing.
+#
+# x86-64 runs on concrete-ci-2's `concrete` pool when CONCRETE_SELF_HOSTED is true. At most two shards
+# run at once (`max-parallel: 2`), the machine-wide limit on heavy runs (AGENTS.md, ROADMAP R-0543).
+# aarch64 runs on GitHub's ubuntu-24.04-arm runner until an aarch64 self-hosted runner exists.
+name: slice0-exhaustive
+
+on:
+  workflow_dispatch:
+    inputs:
+      arch:
+        description: "x86-64 or aarch64"
+        required: true
+        default: x86-64
+        type: choice
+        options: [x86-64, aarch64]
+      atoms:
+        description: "Leaf bound of family A (4: 286,990 programs; 3: 16,990)"
+        required: true
+        default: "4"
+      shards:
+        description: "Total shard count N"
+        required: true
+        default: "8"
+      shard-list:
+        description: "JSON list of the shard indices to run, each below N"
+        required: true
+        default: "[0, 1, 2, 3, 4, 5, 6, 7]"
+      jobs:
+        description: "Concurrent builds per shard"
+        required: true
+        default: "6"
+
+permissions:
+  contents: read
+
+env:
+  LAKE_NO_CACHE: 'true'
+  LAKE_ARTIFACT_CACHE: 'false'
+
+concurrency:
+  group: slice0-exhaustive-${{ inputs.arch }}
+  cancel-in-progress: false
+
+jobs:
+  shard:
+    name: Slice 0 exhaustive (${{ inputs.arch }}, atoms ${{ inputs.atoms }}, shard ${{ matrix.shard }}/${{ inputs.shards }})
+    runs-on: ${{ inputs.arch == 'aarch64' && 'ubuntu-24.04-arm' || (vars.CONCRETE_SELF_HOSTED == 'true' && fromJSON('["self-hosted","linux","x64","concrete"]') || 'ubuntu-latest') }}
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        shard: ${{ fromJSON(inputs.shard-list) }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Nix (GitHub-hosted only)
+        if: runner.environment != 'self-hosted'
+        uses: ./.github/actions/install-nix
+
+      - name: Restore and verify pinned Lake dependency sources
+        uses: ./.github/actions/lake-packages
+
+      - name: Build the compiler and the harness
+        run: nix develop --command env LEAN_NUM_THREADS=4 lake build concrete slice0-exhaustive
+
+      - name: Harness controls (planted wrong answers are mismatches)
+        run: nix develop --command .lake/build/bin/slice0-exhaustive selftest
+
+      - name: Run the shard
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ inputs.shards }}
+          ATOMS: ${{ inputs.atoms }}
+          JOBS: ${{ inputs.jobs }}
+        run: |
+          nix develop --command .lake/build/bin/slice0-exhaustive run \
+            --shard "$SHARD/$SHARDS" --atoms "$ATOMS" --jobs "$JOBS" --log "$RUNNER_TEMP/exhaustive"
+
+      - name: Upload the shard log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: slice0-exhaustive-${{ inputs.arch }}-atoms${{ inputs.atoms }}-shard${{ matrix.shard }}of${{ inputs.shards }}
+          path: ${{ runner.temp }}/exhaustive
+          retention-days: 30
+          if-no-files-found: error

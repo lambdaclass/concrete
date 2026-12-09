@@ -25,8 +25,8 @@ so an id names the same program for the same enumerator version and bound.
   leaves over `0 128 255`, every bracketing, and every subset of its subtrees
   (leaves and the whole expression included) wrapped in one extra pair of
   parentheses.
-* **S, surface defects.** Each family-A program with at most one binding, at most
-  two leaves per expression and leaves over `1 255 a`, with one defect applied:
+* **S, surface defects.** Each program of family-A shape with at most one binding
+  (named `a`), one or two leaves per expression and leaves over `1 255 a`, with one defect applied:
   the entry named `f`; a binder spelled `_`, `Option`, `alloc` or `main`; one
   literal spelled `1u8` or `0x1`; a `return 1;` or `let c: u8 = 1;` after the
   return; the return removed; one `+` spelled `*`.
@@ -35,8 +35,8 @@ so an id names the same program for the same enumerator version and bound.
   token deleted, one alphabet token inserted at any position, or one token
   replaced by another alphabet token. Duplicate spellings within T are dropped.
 
-Lexical failures (encoding, comments, string literals, unknown characters) and
-backend resource limits are outside this space.
+Lexical failures (encoding, comments, string literals, unknown characters), other
+layouts and backend resource limits are outside this space.
 -/
 
 namespace Exhaustive

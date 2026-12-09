@@ -18,8 +18,8 @@ slice0-exhaustive summary DIR
 ```
 
 `run` handles the ids `≡ I (mod N)` and appends one line per program to
-`DIR/shard-I-of-N.tsv`: `id, family, verdict, expected, observed`, and the source
-when the verdict is not `pass`. A rerun with the same arguments skips every id
+`DIR/shard-I-of-N.tsv`: `id, family, verdict, expected`, followed by the observation
+and the source when the verdict is not `pass`. A rerun with the same arguments skips every id
 already recorded with a final verdict (`pass`, `MISMATCH`, `GAP`) and retries
 `TIMEOUT` and `INFRA` lines. `--seconds` stops taking new programs after that many
 seconds, so a slice can be resumed later.
@@ -192,9 +192,10 @@ def showCase (args : List String) : IO UInt32 := do
   IO.println s!"-- family {p.family}; expected: {match expect p with | .ok e => e.render | .error e => s!"harness error {e}"}"
   return 0
 
+/-- A `pass` line omits the observation, which matched the expectation. -/
 def lineFor (id : Nat) (p : Program) (v : Verdict) (e : String) (o : String) : String :=
-  let base := s!"{id}\t{p.family}\t{v.render}\t{e}\t{o}"
-  if v == .pass then base else base ++ s!"\t{p.text.quote}"
+  if v == .pass then s!"{id}\t{p.family}\tpass\t{e}"
+  else s!"{id}\t{p.family}\t{v.render}\t{e}\t{o}\t{p.text.quote}"
 
 /-- The ids with a final verdict in an existing shard log, after checking its header. -/
 def finished (path : FilePath) (headerLine : String) : IO (Std.HashSet Nat) := do
