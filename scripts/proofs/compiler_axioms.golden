@@ -5243,6 +5243,8 @@ Concrete.Memory.SSARenamingCheck.CheckM.run_chargeCount
 Concrete.Memory.SSARenamingCheck.CheckM.run_pure	
 Concrete.Memory.SSARenamingCheck.CheckM.run_reject	
 Concrete.Memory.SSARenamingCheck.CheckM.run_tick	propext
+Concrete.Memory.SSARenamingCheck.CheckM.run_tick_succ	propext
+Concrete.Memory.SSARenamingCheck.CheckM.run_tick_zero	propext
 Concrete.Memory.SSARenamingCheck.CheckWitness.mk.inj	Quot.sound propext
 Concrete.Memory.SSARenamingCheck.CheckWitness.mk.injEq	Quot.sound propext
 Concrete.Memory.SSARenamingCheck.CheckWitness.mk.sizeOf_spec	Quot.sound propext
