@@ -23,10 +23,11 @@ input's entry file, with its lexical judgment `Lexes`.
 
 Theorems (every profile, both routes):
 
-* `refusal_sound`: every refusal of the production run satisfies `Verdict`. In particular no
-  elaborator failure, internal parser failure (`ParserCanStep@1`) or coordinate-invalid stream
-  occurs on a slice-0 source with an entry file, and a parser or surface refusal is forbidden
-  under exactly its reported rule.
+* `refusal_sound`: every refusal of the production run satisfies `Verdict`; a refusal the
+  specification forbids is forbidden under exactly its reported rule. `Verdict` records the
+  class, not the failing stage; that the elaborator, an internal parser step (`ParserCanStep@1`)
+  and stream-coordinate validation never refuse a slice-0 source with an entry file is shown
+  inside the proof, not stated.
 * `refusal_complete`: every input `Forbids` names is refused, with a reported cause the
   specification forbids it under. A parser-stage violation is reported under exactly its rule
   (`parse_refusal_complete`, and `forbids_of_parse_unique`: such an input is forbidden under no
@@ -532,10 +533,6 @@ private theorem lowered_stage {profile : Profile}
   obtain ⟨e, -, rfl⟩ := last h
   exact ⟨e, rfl⟩
 
-private theorem split_bind {ε α β : Type _} {x : Except ε α} {k : α → Except ε β} {f : ε}
-    (h : (x >>= k) = .error f) : x = .error f ∨ ∃ a, x = .ok a ∧ k a = .error f :=
-  bind_eq_error.mp h
-
 private theorem mapError_ok {ε ε' α : Type _} {a : α} {g : ε → ε'} :
     (Except.ok a : Except ε α).mapError g = .ok a := rfl
 
@@ -630,13 +627,14 @@ theorem refusal_sound {profile : Profile} {route : Route} {input : Source} {f : 
   cases route with
   | checked =>
     rw [run_checked] at original
-    rcases split_bind original with frontFail | ⟨admitted, frontRan, after⟩
+    rcases bind_eq_error.mp original with frontFail | ⟨admitted, frontRan, after⟩
     · simp only [front] at frontFail
       change (Concrete.Lex.lexStream input).mapError Failure.lex >>= _ = _ at frontFail
       simp only [lexed, mapError_ok, ok_bind] at frontFail
       change ((parserEntry (sliceParser slice0) (sliceParser_nonExhausted slice0)).run stream).mapError
         Failure.parse >>= _ = _ at frontFail
-      simp only [parsed, mapError_ok, ok_bind, elaborated] at frontFail
+      rw [parsed] at frontFail
+      simp only [mapError_ok, ok_bind, elaborated] at frontFail
       obtain ⟨e, admissionFail, rfl⟩ := last frontFail
       exact admission_verdict slice lexed parsedTo admissionFail
     · unfold afterAdmission at after
@@ -686,7 +684,8 @@ theorem refusal_sound {profile : Profile} {route : Route} {input : Source} {f : 
     simp only [lexed, mapError_ok, ok_bind]
     change ((parserEntry (sliceParser slice0) (sliceParser_nonExhausted slice0)).run stream).mapError
       Failure.parse >>= _ = _
-    simp only [parsed, mapError_ok, ok_bind, elaborated, eligRan, typed]
+    rw [parsed]
+    simp only [mapError_ok, ok_bind, elaborated, eligRan, typed]
 
 /-- The registered admission refuses a pending program surface preparation refuses, with
 preparation's cause: read off the stage contract. -/
@@ -774,15 +773,19 @@ theorem refusal_complete {profile : Profile} {route : Route} {input : Source} {r
         simp only [lexed, mapError_ok, ok_bind]
         change ((parserEntry (sliceParser slice0) (sliceParser_nonExhausted slice0)).run stream).mapError
           Failure.parse >>= _ = _
-        simp only [parsed, mapError_ok, ok_bind, elaborated, admitted]
+        rw [parsed]
+        simp only [mapError_ok, ok_bind, elaborated, admitted]
         rfl
       rw [run_checked, frontRefused]
       rfl
     | unchecked =>
       refine ⟨.stage (.admission (.refused cause)), cause, ?_, rfl, spec⟩
       have eligible := eligibility_refuses (profile := profile) slice lexed parsedTo prepared
-      rw [run_eq]
-      simp only [lexed, mapError_ok, ok_bind, parsed, afterParse, elaborated, eligible]
+      rw [run_eq, lexed]
+      change ((parserEntry (sliceParser slice0) (sliceParser_nonExhausted slice0)).run stream).mapError
+        Failure.parse >>= _ = _
+      rw [parsed]
+      simp only [mapError_ok, ok_bind, afterParse, elaborated, eligible]
       rfl
 
 /-- A source the production run accepts on a route is forbidden under no rule there. -/
