@@ -1,0 +1,19 @@
+name = "concrete-spawn-audit"
+buildDir = "../../../../.lake/spawn-audit"
+
+[leanOptions]
+warningAsError = true
+autoImplicit = false
+
+[[lean_lib]]
+name = "SpawnAudit"
+globs = ["SpawnAudit.+"]
+
+[[lean_exe]]
+name = "audit-spawn"
+root = "AuditSpawn"
+
+# Reuse the compiler's streaming SHA-256 without importing the compiler or either CLI.
+[[lean_lib]]
+name = "Concrete.Artifact.Sha256"
+srcDir = "../../../.."

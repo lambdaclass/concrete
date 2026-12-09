@@ -66,7 +66,7 @@ def _is_lean_ident_rest(ch):
         0xc0 <= v <= 0xff and v not in (0xd7, 0xf7) or v == 0x2c7c)
 
 
-def lex(src, spans=None, literals=True, allow_quotations=False, quot_spans=None):
+def lex(src, spans=None, literals=True, allow_quotations=False, quot_spans=None, keep_quoted_names=False):
     """`src` with its comments blanked; when `spans` is a list, each top-level comment's
     (start, end) offsets are appended to it (a comment nested in another is part of that one).
     With `literals=False`, string, character and name literals are blanked too (code tokens only).
@@ -153,7 +153,7 @@ def lex(src, spans=None, literals=True, allow_quotations=False, quot_spans=None)
             elif c == "«":
                 k = src.find("»", i + 1)
                 if k < 0: raise LexError("unterminated «name»")
-                emit(src[i:k + 1], True); i = k + 1
+                emit(src[i:k + 1], not keep_quoted_names); i = k + 1
             elif c == "r" and not ident(i - 1) and re.match(r'r#*"', src[i:]): i = raw(i)
             elif c == "'" and i > 0 and src[i - 1] + c in QUOTE_TOKENS:
                 out.append(c); i += 1; prefix = False
@@ -183,7 +183,7 @@ def lex(src, spans=None, literals=True, allow_quotations=False, quot_spans=None)
             elif c == "«":                            # a quoted name part: no comment inside it
                 k = src.find("»", i + 1)
                 if k < 0: raise LexError("unterminated «name»")
-                emit(src[i:k + 1], True); i = k + 1
+                emit(src[i:k + 1], not keep_quoted_names); i = k + 1
             elif src.startswith("`(", i) or src.startswith("``(", i):
                 if allow_quotations:
                     q_start = i
@@ -846,7 +846,7 @@ def check_tactics_whitelist(text, header_end_line, quot_spans):
 
 
 def scan(pattern, paths, header=HEADER, code_pattern=None, allow_quotations=False,
-         first_command=FIRST_COMMAND, tactics_whitelist=False):
+         first_command=FIRST_COMMAND, tactics_whitelist=False, init_attributes=False):
     word, rc = re.compile(pattern, re.M), 0
     code_word = re.compile(code_pattern, re.M) if code_pattern else None
     for path in paths:
@@ -855,6 +855,8 @@ def scan(pattern, paths, header=HEADER, code_pattern=None, allow_quotations=Fals
             quot_spans = [] if tactics_whitelist else None
             text = lex(source, allow_quotations=allow_quotations, quot_spans=quot_spans)
             code_text = lex(source, literals=False, allow_quotations=allow_quotations)
+            if init_attributes:
+                attribute_text = lex(source, literals=False, keep_quoted_names=True)
             code_lines = code_text.split("\n")
         except (OSError, UnicodeDecodeError, LexError) as e:
             print(f"error: {path}: {e}", file=sys.stderr); rc = 3; continue
@@ -868,6 +870,10 @@ def scan(pattern, paths, header=HEADER, code_pattern=None, allow_quotations=Fals
         hits = {text.count("\n", 0, m.start()) + 1 for m in word.finditer(text)}
         if code_word is not None:
             hits |= {code_text.count("\n", 0, m.start()) + 1 for m in code_word.finditer(code_text)}
+        if init_attributes:
+            for attributes in INIT_ATTRIBUTE_LIST.finditer(attribute_text):
+                if INIT_ATTRIBUTE.search(attributes[1]):
+                    hits.add(attribute_text.count("\n", 0, attributes.start()) + 1)
         # Banned trust words include literal payloads. Imports and keyword bans are Lean code tokens.
         hits |= {j for j, line in enumerate(code_lines[k:], k + 1) if re.search(r"\bimport\b", line)}
         for j in sorted(hits):
@@ -878,6 +884,33 @@ def scan(pattern, paths, header=HEADER, code_pattern=None, allow_quotations=Fals
                 vline, vmsg = violation
                 vtext = lines[vline - 1].strip() if 1 <= vline <= len(lines) else ""
                 print(f"{path}:{vline}: {vtext} (tactics whitelist: {vmsg})")
+    return rc
+
+
+INIT_ATTRIBUTE_LIST = re.compile(r"(?:@\s*\[|\battribute\s*\[)((?:«[^»]*»|[^\]«])*)\]")
+INIT_ATTRIBUTE = re.compile(
+    r"(?:^|,)\s*(?:(?:local|scoped)\s+)?-?\s*(?:«(?:builtin_)?init»|(?:builtin_)?init\b)"
+)
+
+
+# Package imports are built in nix/concrete.nix. Keep the extra import rights local
+# to their consumers.
+PACKAGE_IMPORTS = {
+    "nix/NativePolicy.lean": {"PolicyPlatform"},
+    "nix/PackageMain.lean": {"NativePolicy", "PolicyAnchor", "PackageVersion"},
+}
+
+
+def scan_compiler(pattern, paths, code_pattern=None):
+    paths = tuple(os.fspath(path) for path in paths)
+    header = compiler_header()
+    rc = scan(pattern, (p for p in paths if p not in PACKAGE_IMPORTS),
+              header, code_pattern=code_pattern, init_attributes=True)
+    for path in paths:
+        if path not in PACKAGE_IMPORTS:
+            continue
+        rc |= scan(pattern, [path], ModuleHeader(header.modules | PACKAGE_IMPORTS[path]),
+                   code_pattern=code_pattern, init_attributes=True)
     return rc
 
 
@@ -946,7 +979,7 @@ if __name__ == "__main__":
     try:
         if sys.argv[1] == "scan-compiler":
             code_re, pat, files = _parse_scan_args(sys.argv)
-            sys.exit(scan(pat, files, compiler_header(), code_pattern=code_re))
+            sys.exit(scan_compiler(pat, files, code_pattern=code_re))
         if sys.argv[1] == "scan-evidence":
             code_re, pat, files = _parse_scan_args(sys.argv)
             sys.exit(scan(pat, files, EVIDENCE_HEADER, code_pattern=code_re))

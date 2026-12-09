@@ -5908,6 +5908,71 @@ Concrete.Native.Plan.mk.injEq	propext
 Concrete.Native.Plan.mk.sizeOf_spec	
 Concrete.Native.Plan.pins_eq	
 Concrete.Native.Plan.profile_tools	
+Concrete.Native.Publication.Acquisition.mk.inj	
+Concrete.Native.Publication.Acquisition.mk.injEq	propext
+Concrete.Native.Publication.Acquisition.mk.sizeOf_spec	
+Concrete.Native.Publication.Cleanup.failed.inj	
+Concrete.Native.Publication.Cleanup.failed.injEq	propext
+Concrete.Native.Publication.Cleanup.failed.sizeOf_spec	
+Concrete.Native.Publication.Cleanup.removed.inj	
+Concrete.Native.Publication.Cleanup.removed.injEq	propext
+Concrete.Native.Publication.Cleanup.removed.sizeOf_spec	
+Concrete.Native.Publication.Cleanup.unallocated.sizeOf_spec	
+Concrete.Native.Publication.Contracts.allocate	Classical.choice Quot.sound propext
+Concrete.Native.Publication.Contracts.enumerationComplete	Classical.choice Quot.sound propext
+Concrete.Native.Publication.Contracts.flush	Classical.choice Quot.sound propext
+Concrete.Native.Publication.Contracts.inspect	Classical.choice Quot.sound propext
+Concrete.Native.Publication.Contracts.occupied	Classical.choice Quot.sound propext
+Concrete.Native.Publication.Contracts.prepare	Classical.choice Quot.sound propext
+Concrete.Native.Publication.Contracts.remove	Classical.choice Quot.sound propext
+Concrete.Native.Publication.Contracts.rename	Classical.choice Quot.sound propext
+Concrete.Native.Publication.Contracts.write	Classical.choice Quot.sound propext
+Concrete.Native.Publication.Entry.mk.inj	
+Concrete.Native.Publication.Entry.mk.injEq	propext
+Concrete.Native.Publication.Entry.mk.sizeOf_spec	
+Concrete.Native.Publication.Node._sizeOf_2_eq	
+Concrete.Native.Publication.Node.brecOn.eq	
+Concrete.Native.Publication.Node.brecOn_1.eq	
+Concrete.Native.Publication.Node.brecOn_2.eq	
+Concrete.Native.Publication.Node.directory.inj	
+Concrete.Native.Publication.Node.directory.injEq	propext
+Concrete.Native.Publication.Node.directory.sizeOf_spec	
+Concrete.Native.Publication.Node.file.inj	
+Concrete.Native.Publication.Node.file.injEq	propext
+Concrete.Native.Publication.Node.file.sizeOf_spec	
+Concrete.Native.Publication.Node.other.sizeOf_spec	
+Concrete.Native.Publication.Node.symlink.inj	
+Concrete.Native.Publication.Node.symlink.injEq	propext
+Concrete.Native.Publication.Node.symlink.sizeOf_spec	
+Concrete.Native.Publication.Ops.mk.inj	
+Concrete.Native.Publication.Ops.mk.injEq	propext
+Concrete.Native.Publication.Ops.mk.sizeOf_spec	
+Concrete.Native.Publication.Outcome.published.inj	
+Concrete.Native.Publication.Outcome.published.injEq	propext
+Concrete.Native.Publication.Outcome.published.sizeOf_spec	
+Concrete.Native.Publication.Outcome.refused.inj	
+Concrete.Native.Publication.Outcome.refused.injEq	propext
+Concrete.Native.Publication.Outcome.refused.sizeOf_spec	
+Concrete.Native.Publication.Prepared.mk.inj	
+Concrete.Native.Publication.Prepared.mk.injEq	propext
+Concrete.Native.Publication.Prepared.mk.sizeOf_spec	
+Concrete.Native.Publication.TransactionPost.eq_1	Classical.choice Quot.sound propext
+Concrete.Native.Publication.TransactionPost.eq_2	Classical.choice Quot.sound propext
+Concrete.Native.Publication.TransactionPost.eq_3	Classical.choice Quot.sound propext
+Concrete.Native.Publication.TransactionPost.eq_4	Classical.choice Quot.sound propext
+Concrete.Native.Publication.TransactionPost.withBefore	Classical.choice Quot.sound propext
+Concrete.Native.Publication.Window.mk.inj	
+Concrete.Native.Publication.Window.mk.injEq	propext
+Concrete.Native.Publication.Window.mk.sizeOf_spec	
+Concrete.Native.Publication.commit_contract	Classical.choice Quot.sound propext
+Concrete.Native.Publication.finishRefusal_primary	
+Concrete.Native.Publication.instDecidableEqEntry.decEq._proof_1	
+Concrete.Native.Publication.instDecidableEqEntry.decEq._proof_2	
+Concrete.Native.Publication.instDecidableEqEntry.decEq._proof_3	
+Concrete.Native.Publication.separate_not_beneath	Classical.choice Quot.sound propext
+Concrete.Native.Publication.transaction_contract	Classical.choice Quot.sound propext
+Concrete.Native.Publication.validate.eq_1	Classical.choice Quot.sound propext
+Concrete.Native.Publication.validate_inventory	Classical.choice Quot.sound propext	+2 simp auxiliaries
 Concrete.Native.Reason.executable.inj	
 Concrete.Native.Reason.executable.injEq	propext
 Concrete.Native.Reason.executable.sizeOf_spec	
@@ -5952,6 +6017,9 @@ Concrete.Native.Role.analysis.sizeOf_spec
 Concrete.Native.Role.handoff.inj	
 Concrete.Native.Role.handoff.injEq	propext
 Concrete.Native.Role.handoff.sizeOf_spec	
+Concrete.Native.RunnerOps.mk.inj	Classical.choice Quot.sound propext
+Concrete.Native.RunnerOps.mk.injEq	Classical.choice Quot.sound propext
+Concrete.Native.RunnerOps.mk.sizeOf_spec	Classical.choice Quot.sound propext
 Concrete.Native.Step.binaryOk.eq_1	Classical.choice Quot.sound propext
 Concrete.Native.Step.inputs_lower	
 Concrete.Native.Step.inputs_process	
@@ -5972,6 +6040,9 @@ Concrete.Native.Step.outputs_lower
 Concrete.Native.Step.outputs_process	
 Concrete.Native.Step.pin?_handoff	
 Concrete.Native.Step.produce.eq_1	
+Concrete.Native.Step.run.eq_1	Classical.choice Quot.sound propext
+Concrete.Native.Step.runWith.eq_1	Classical.choice Quot.sound propext
+Concrete.Native.Step.run_unauthorized	Classical.choice Quot.sound propext
 Concrete.Native.Step.tool_lower	
 Concrete.Native.StepAccepted.binary	Classical.choice Quot.sound propext
 Concrete.Native.StepAccepted.exit	Classical.choice Quot.sound propext
@@ -6078,12 +6149,14 @@ Concrete.Native.lookupPath_append	propext
 Concrete.Native.lookupPath_cons	
 Concrete.Native.lookupPath_nil	
 Concrete.Native.pinnedLCBRevision_eq	
+Concrete.Native.publicationIO_contract	Classical.choice Quot.sound propext
+Concrete.Native.runSteps_spawns_authorized	Classical.choice Quot.sound propext
+Concrete.Native.run_spawns_authorized	Classical.choice Quot.sound propext
+Concrete.NativePolicy.AuthorizedJob.spawnArgs.eq_1	Classical.choice Quot.sound propext
+Concrete.NativePolicy.AuthorizedJob.spawnArgs_dispatch	Classical.choice Quot.sound propext
 Concrete.NativePolicy.DarwinSDK.mk.inj	
 Concrete.NativePolicy.DarwinSDK.mk.injEq	propext
 Concrete.NativePolicy.DarwinSDK.mk.sizeOf_spec	
-Concrete.NativePolicy.Host.mk.inj	
-Concrete.NativePolicy.Host.mk.injEq	propext
-Concrete.NativePolicy.Host.mk.sizeOf_spec	
 Concrete.NativePolicy.Identity.mk.inj	
 Concrete.NativePolicy.Identity.mk.injEq	propext
 Concrete.NativePolicy.Identity.mk.sizeOf_spec	
@@ -6130,6 +6203,8 @@ Concrete.NativePolicy.Target.x86Linux.sizeOf_spec
 Concrete.NativePolicy.Tool.mk.inj	
 Concrete.NativePolicy.Tool.mk.injEq	propext
 Concrete.NativePolicy.Tool.mk.sizeOf_spec	
+Concrete.NativePolicy.dispatchArgs.eq_1	propext
+Concrete.NativePolicy.dispatchArgs.eq_2	propext
 Concrete.NativePolicy.instDecidableEqIdentity.decEq._proof_1	
 Concrete.NativePolicy.instDecidableEqIdentity.decEq._proof_2	
 Concrete.NativePolicy.instDecidableEqIdentity.decEq._proof_3	
@@ -12315,6 +12390,21 @@ _private.Concrete.Native.Policy.0.Concrete.NativePolicy.instReprInput.repr.match
 _private.Concrete.Native.Process.0.Concrete.NativePolicy.Sweep.mk.inj	
 _private.Concrete.Native.Process.0.Concrete.NativePolicy.Sweep.mk.injEq	propext
 _private.Concrete.Native.Process.0.Concrete.NativePolicy.Sweep.mk.sizeOf_spec	
+_private.Concrete.Native.Process.0.Concrete.NativePolicy.dispatchArgs.match_3.eq_1	
+_private.Concrete.Native.Process.0.Concrete.NativePolicy.dispatchArgs.match_3.eq_2	
+_private.Concrete.Native.Publication.0.Concrete.Native.Publication.TransactionPost.match_1.eq_1	
+_private.Concrete.Native.Publication.0.Concrete.Native.Publication.TransactionPost.match_1.eq_2	
+_private.Concrete.Native.Publication.0.Concrete.Native.Publication.TransactionPost.match_1.eq_3	
+_private.Concrete.Native.Publication.0.Concrete.Native.Publication.TransactionPost.match_3.eq_1	
+_private.Concrete.Native.Publication.0.Concrete.Native.Publication.TransactionPost.match_3.eq_2	
+_private.Concrete.Native.Publication.0.Concrete.Native.Publication.acquire_contract	Classical.choice Quot.sound propext
+_private.Concrete.Native.Publication.0.Concrete.Native.Publication.commit_contract.match_1.eq_1	
+_private.Concrete.Native.Publication.0.Concrete.Native.Publication.prepareStage_ready	Classical.choice Quot.sound propext
+_private.Concrete.Native.Publication.0.Concrete.Native.Publication.publishNew_contract	Classical.choice Quot.sound propext
+_private.Concrete.Native.Publication.0.Concrete.Native.Publication.requireAbsent_contract	Classical.choice Quot.sound propext
+_private.Concrete.Native.Publication.0.Concrete.Native.Publication.run_bind	
+_private.Concrete.Native.Publication.0.Concrete.Native.Publication.run_mk	
+_private.Concrete.Native.Publication.0.Concrete.Native.Publication.run_state_bind	
 _private.Concrete.Native.Runner.0.Concrete.Native.Action.executable.match_1.eq_1	
 _private.Concrete.Native.Runner.0.Concrete.Native.Action.executable.match_1.eq_2	
 _private.Concrete.Native.Runner.0.Concrete.Native.Step.launcherOk.match_1.eq_1	propext
@@ -12335,6 +12425,7 @@ _private.Concrete.Native.Runner.0.Concrete.Native.inputHex.match_1.eq_2	propext
 _private.Concrete.Native.Runner.0.Concrete.Native.launcherHex.eq_1	Classical.choice Quot.sound propext
 _private.Concrete.Native.Runner.0.Concrete.Native.renderInputs_eq	Classical.choice Quot.sound propext
 _private.Concrete.Native.Runner.0.Concrete.Native.renderRecords_eq	Classical.choice Quot.sound propext
+_private.Concrete.Native.Runner.0.Concrete.Native.spawn_authorized	Classical.choice Quot.sound propext
 _private.Concrete.Native.Trace.0.Concrete.Native.AcceptedFrom.ordered	Classical.choice Quot.sound propext
 _private.Concrete.Native.Trace.0.Concrete.Native.InputsOk.ordered	Classical.choice Quot.sound propext
 _private.Concrete.Native.Trace.0.Concrete.Native.Step.launcherOk.match_1.eq_1	propext

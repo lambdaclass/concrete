@@ -29,13 +29,13 @@ private def stageFor (label : String) : IO FilePath := do
   let stage ← freshSibling (FilePath.mk "controls" / label) label
   return stage
 
-private def runSteps (stage : FilePath) (roots : List (FilePath × ByteArray))
+private def runSteps (p : Policy) (stage : FilePath) (roots : List (FilePath × ByteArray))
     (steps : List Step) (between : Nat → IO Unit := fun _ => pure ()) : IO Trace := do
   for (path, bytes) in roots do writeNew (stage / path) bytes
   let mut records := #[]
   for (s, i) in steps.zipIdx do
     between i
-    let record ← s.run stage
+    let record ← s.run p stage
     ensure (record.exitCode == 0) s!"control job {i} exited {record.exitCode}: {record.stderr}"
     records := records.push record
   return ⟨records.toList⟩
@@ -115,7 +115,7 @@ private def checkLinkEvidence (selection : Selection) (p : Policy) (backend : St
     return inPlan plan index (processStep step { job with argv, orderedInputs := inputs })
   let stage ← stageFor s!"{backend}-original-pin"
   let baseline ← replacePin (← planOf selection p stage backend) copied
-  checkBaseline s!"{backend} with copied pin" baseline (← run stage baseline)
+  checkBaseline s!"{backend} with copied pin" baseline (← run p stage baseline)
 
   -- An ELF object permits trailing padding; a TAPI stub permits a trailing newline.
   let substituted := original.push (if p.target == .armDarwin then 10 else 0)
@@ -125,9 +125,136 @@ private def checkLinkEvidence (selection : Selection) (p : Policy) (backend : St
   let stage ← stageFor s!"{backend}-substituted-pin"
   let expected ← replacePin (← planOf selection p stage backend) copied
   let actual ← replacePin expected { copied with digest }
-  let trace ← run stage actual
+  let trace ← run p stage actual
   checkBaseline s!"{backend} with substituted pin and its own digest" actual trace
   expectReason s!"{backend} substituted pinned input" expected trace (.substitutedInput index path)
+
+private def publicationStages (dir : FilePath) : IO (List FilePath) := do
+  return (← dir.readDir).toList.filterMap fun entry =>
+    if [".concrete-build-", ".0-concrete-build-", ".1-concrete-build-"].any
+        (entry.fileName.startsWith ·) then
+      some entry.path else none
+
+private def absent (path : FilePath) : IO Bool := do
+  match ← path.symlinkMetadata.toBaseIO with
+  | .ok _ => return false
+  | .error (.noFileOrDirectory ..) => return true
+  | .error e => throw e
+
+private def checkSamePIDCollision (p : Policy) (selection : Selection) (dir : FilePath) :
+    IO Unit := do
+  IO.FS.createDir dir
+  let parent ← IO.FS.realPath dir
+  let out := parent / "out"
+  let pid ← IO.Process.getPID
+  let first := parent / s!".concrete-build-{pid}-0"
+  let next := parent / s!".concrete-build-{pid}-1"
+  let marker := first / "keep"
+  IO.FS.createDir first
+  writeNew marker "same-PID generation".toUTF8
+  -- Block every later candidate so a successful publish must have used -1.
+  let later := (siblingCandidates parent "out" "build" pid).drop 2
+  for path in later do IO.FS.createDir path
+  match ← (buildInto p out selection).run with
+  | .ok () => pure ()
+  | .error e => throw (IO.userError e.render)
+  ensure ((← first.readDir).toList.map (·.fileName) == ["keep"] &&
+    (← IO.FS.readFile marker) == "same-PID generation" && (← absent next))
+    "same-PID publication changed -0 or left -1 behind"
+  for path in later do
+    ensure ((← path.readDir).isEmpty) s!"same-PID publication touched {path}"
+  for file in ["llvm.exe", "lcb.exe", "runtime-premises.txt"] do
+    ensure ((← (out / file).symlinkMetadata).type == .file)
+      s!"same-PID publication omitted {file}"
+  IO.println "ok   same-PID publication uses -1 and preserves the occupied -0 stage"
+
+private def checkPublication (p : Policy) (selection : Selection) (targetName policyPath : String) :
+    IO Unit := do
+  let dir : FilePath := "publication-controls"
+  let out := dir / "out"
+  IO.FS.createDir dir
+  checkSamePIDCollision p selection (dir / "same-pid")
+  let pid ← IO.Process.getPID
+  for name in [s!".CONCRETE-BUILD-{pid}-0", s!".0-CONCRETE-BUILD-{pid}-0"] do
+    let destination := dir / name
+    let stage ← freshSibling destination "build"
+    ensure (← absent destination) s!"the stage aliases its destination: {destination}"
+    IO.FS.removeDir stage
+  let occupied := dir / "occupied"
+  IO.FS.createDir occupied
+  writeNew (occupied / "keep") "previous generation".toUTF8
+  let empty := dir / "empty"
+  IO.FS.createDir empty
+  let file := dir / "file"
+  writeNew file "existing file".toUTF8
+  let dangling := dir / "dangling"
+  let link ← IO.Process.output { cmd := "ln", args := #["-s", "missing-target", dangling.toString] }
+  ensure (link.exitCode == 0) s!"create the dangling control: {link.stderr}"
+  match ← (resolveDestination "//out").run with
+  | .ok resolved => ensure (resolved.toString == "/out") s!"double-root output resolved to {resolved}"
+  | .error refusal => throw (IO.userError refusal.render)
+  for path in [occupied, empty, file, dangling, dir / "missing/../occupied"] do
+    match ← (buildInto p path selection).run with
+    | .ok () => throw (IO.userError s!"publication replaced {path}")
+    | .error (.toolFailure reason) =>
+      ensure (reason == (s!"output directory exists: {path}; replacing a published generation " ++
+        "is refused; choose an absent output path")) s!"wrong publication refusal for {path}: {reason}"
+    | .error refusal => throw (IO.userError s!"wrong publication refusal for {path}: {refusal.render}")
+  ensure ((← occupied.readDir).toList.map (·.fileName) == ["keep"] &&
+    (← IO.FS.readFile (occupied / "keep")) == "previous generation" &&
+    (← empty.readDir).isEmpty && (← absent (dir / "missing")) &&
+    (← IO.FS.readFile file) == "existing file" &&
+    (← dangling.symlinkMetadata).type == .symlink && !(← dangling.pathExists))
+    "publication changed an existing destination"
+  let injected := Refusal.toolFailure "injected failure before publication rename"
+  let refuseBeforeRename (_ : FilePath) : ExceptT Refusal IO Unit := do
+    let [stage] ← toolIO "observe the staged generation" (publicationStages dir)
+      | throw (.toolFailure "expected exactly one stage before the injected failure")
+    for file in ["llvm.exe", "lcb.exe", "runtime-premises.txt"] do
+      unless (← toolIO "observe the staged artifact" (stage / file).symlinkMetadata).type == .file do
+        throw (.toolFailure s!"missing staged artifact before the injected failure: {file}")
+    throw injected
+  let result ← (buildIntoWith { publicationIO p selection with
+    flush := fun stage => publicationResult (refuseBeforeRename stage).run } out).run
+  match result with
+  | .error refusal => ensure (refusal.render == injected.render) s!"publication fault: {refusal.render}"
+  | .ok () => throw (IO.userError "publication ignored the pre-rename failure")
+  ensure ((← absent out) && (← publicationStages dir).isEmpty)
+    "pre-rename failure left a destination or stage"
+  let cleanup := Refusal.toolFailure "injected cleanup failure"
+  let withCleanupFailure := { publicationIO p selection with
+    flush := fun stage => publicationResult (refuseBeforeRename stage).run
+    remove := fun _ => pure (.error cleanup) }
+  match ← (buildIntoWith withCleanupFailure out).run with
+  | .error refusal =>
+    ensure (refusal.render == injected.render) s!"cleanup replaced the primary refusal: {refusal.render}"
+  | .ok () => throw (IO.userError "the primary refusal was lost on cleanup failure")
+  let [retained] ← publicationStages dir
+    | throw (IO.userError "failed cleanup did not leave the acquired stage")
+  let escaped := dir / "escaped-record"
+  for path in [FilePath.mk "../escaped-record", (← IO.FS.realPath dir) / "escaped-record"] do
+    match ← (publicationIO p selection).write retained [(path, "escaped".toUTF8)] with
+    | .error (.toolFailure reason) =>
+      ensure ((reason.splitOn "invalid publication record name").length == 2) s!"wrong record refusal: {reason}"
+    | _ => throw (IO.userError s!"publication did not refuse escaping record {path}")
+  ensure (← absent escaped) "publication wrote outside the stage"
+  IO.FS.removeDirAll retained
+  let interrupted ← IO.Process.output {
+    cmd := (← IO.appPath).toString, args := #["interrupt", targetName, policyPath] }
+  ensure (interrupted.exitCode == 71 && (← absent out))
+    s!"interrupted publication reached the destination: {interrupted.stderr}"
+  let [stale] ← publicationStages dir
+    | throw (IO.userError "interrupted publication did not leave exactly one stage")
+  let marker := stale / "interrupted"
+  writeNew marker "stale generation".toUTF8
+  match ← (buildInto p out selection).run with
+  | .ok () => pure ()
+  | .error e => throw (IO.userError e.render)
+  ensure ((← publicationStages dir) == [stale] && (← IO.FS.readFile marker) == "stale generation" &&
+    !(← (out / "interrupted").pathExists)) "the next build touched the interrupted stage"
+  for backend in ["llvm", "lcb"] do
+    ensure (← (out / s!"{backend}.exe").pathExists) "the next build failed to publish its own image"
+  IO.println "ok   publication cleans up on refusal and ignores interrupted stages"
 
 private def sweepFailure (sweep : IO Unit) : IO (Option String) := do
   try
@@ -189,24 +316,33 @@ private def checkFreshPins (p : Policy) : IO Unit := do
   IO.println "ok   the sweep rejects a FIFO promptly and preserves earlier failures"
 
 def main (args : List String) : IO Unit := do
-  let (targetName, policyPath, freshOnly) ← match args with
+  let interrupt := args.head? == some "interrupt"
+  let (targetName, policyPath, freshOnly) ← match (if interrupt then args.drop 1 else args) with
     | [targetName, policyPath] => pure (targetName, policyPath, false)
     | [targetName, policyPath, "fresh-pins"] => pure (targetName, policyPath, true)
-    | _ => throw (IO.userError "usage: runner-controls TARGET POLICY [fresh-pins]")
+    | _ => throw (IO.userError "usage: runner-controls [interrupt] TARGET POLICY [fresh-pins]")
   let target ← IO.ofExcept (Target.decode targetName)
   let p ← IO.ofExcept (decode target (← IO.FS.readFile policyPath))
-  IO.FS.createDirAll "controls"
-  if freshOnly then return ← checkFreshPins p
+  if freshOnly then
+    IO.FS.createDirAll "controls"
+    return ← checkFreshPins p
   verifyFiles p
   let selection ← match ← (selectBuild "answer.con" none (pure target.lcb)).run with
     | .ok selection => pure selection
     | .error refusal => throw (IO.userError refusal.render)
+  if interrupt then
+    match ← (buildIntoWith { publicationIO p selection with
+      flush := fun _ => publicationResult (IO.Process.exit 71) } "publication-controls/out").run with
+    | .ok () => throw (IO.userError "interruption returned")
+    | .error refusal => throw (IO.userError refusal.render)
+  checkPublication p selection targetName policyPath
+  IO.FS.createDirAll "controls"
   -- Baselines: both backends' real runs are accepted, and their images behave alike.
   let mut observed := #[]
   for backend in ["llvm", "lcb"] do
     let stage ← stageFor s!"baseline-{backend}"
     let plan ← planOf selection p stage backend
-    let trace ← run stage plan
+    let trace ← run p stage plan
     checkBaseline backend plan trace
     checkLinkEvidence selection p backend plan trace
     if backend == "lcb" then
@@ -225,7 +361,7 @@ def main (args : List String) : IO Unit := do
   let stage ← stageFor "reordered"
   let plan ← planOf selection p stage "llvm"
   let [s0, s1, s2] := plan.steps | throw (IO.userError "unexpected LLVM plan shape")
-  expectReason "reordered jobs" plan (← runSteps stage plan.roots [s1, s0, s2])
+  expectReason "reordered jobs" plan (← runSteps p stage plan.roots [s1, s0, s2])
     (.jobOrder 0 (.handoff .llvmComponentObject) (.handoff .llvmLauncherObject))
   let separate ← stageFor "substitute-producer"
   let producer ← planOf selection p separate "llvm"
@@ -233,7 +369,7 @@ def main (args : List String) : IO Unit := do
   let .process compile := first.action | throw (IO.userError "expected a compile process")
   let argv := compile.argv.map fun a => if a == "-O0" then "-O1" else a
   let optimized := processStep first { compile with argv }
-  discard (runSteps separate producer.roots [optimized])
+  discard (runSteps p separate producer.roots [optimized])
   let other ← IO.FS.readBinFile (separate / "component.o")
 
   let stage ← stageFor "substituted"
@@ -244,11 +380,11 @@ def main (args : List String) : IO Unit := do
       ensure (other != original) "the substitute object has the original's bytes"
       IO.FS.removeFile (stage / "component.o")
       writeNew (stage / "component.o") other
-  expectReason "substituted local input" plan (← runSteps stage plan.roots plan.steps substitute)
+  expectReason "substituted local input" plan (← runSteps p stage plan.roots plan.steps substitute)
     (.substitutedInput 2 "component.o")
   let stage ← stageFor "missing"
   let plan ← planOf selection p stage "llvm"
-  expectReason "missing job" plan (← runSteps stage plan.roots (plan.steps.take 2))
+  expectReason "missing job" plan (← runSteps p stage plan.roots (plan.steps.take 2))
     (.missingJob 2 (.handoff .linker))
   let stage ← stageFor "executable"
   let plan ← planOf selection p stage "llvm"
@@ -259,19 +395,40 @@ def main (args : List String) : IO Unit := do
     (executableDir / link.executable.identity.path.fileName.getD "linker")
   let executable := { link.executable with identity := binary }
   let alternateLink := processStep s2 { link with executable }
-  expectReason "wrong executable identity" plan
-    (← runSteps stage plan.roots [s0, s1, alternateLink]) (.executable 2)
+  let alternatePolicy := { p with linker := executable }
+  let alternateTrace ← runSteps alternatePolicy stage plan.roots [s0, s1, alternateLink]
+  expectReason "wrong executable identity" plan alternateTrace (.executable 2)
+  let refusedStage ← stageFor "unauthorized"
+  let refusedPlan ← planOf selection p refusedStage "llvm"
+  let refusedLink := processStep alternateLink { link with executable, cwd := refusedStage }
+  let outcome ← (run p refusedStage (inPlan refusedPlan 2 refusedLink)).toBaseIO
+  match outcome with
+  | .ok _ => throw (IO.userError "runner accepted an unauthorized executable")
+  | .error e =>
+    ensure (toString e == s!"native executable or launcher is not authorized: {binary.path}")
+      s!"unauthorized executable: {e}"
+    ensure (!(← (refusedStage / "llvm.exe").pathExists)) "unauthorized linker wrote an image"
+  let foreignLauncher := some link.executable.identity
+  let launchers := if link.launcher.isSome then [none, foreignLauncher] else [foreignLauncher]
+  for launcher in launchers do
+    ensure (launcher != link.launcher) "launcher substitution must change the identity"
+    let changedLauncher := processStep s2 { link with launcher, cwd := refusedStage }
+    match ← (changedLauncher.run p refusedStage).toBaseIO with
+    | .ok _ => throw (IO.userError "runner accepted an unauthorized launcher")
+    | .error e =>
+      ensure (toString e == s!"native executable or launcher is not authorized: {link.executable.identity.path}")
+        s!"unauthorized launcher: {e}"
   let stage ← stageFor "extra"
   let plan ← planOf selection p stage "llvm"
   let analysis : Step := ⟨.analysis, .process (p.disassemble stage "llvm.exe")⟩
-  let trace ← runSteps stage plan.roots (plan.steps ++ [analysis])
+  let trace ← runSteps p stage plan.roots (plan.steps ++ [analysis])
   let alternate ← stageFor "alternate-cwd"
   writeNew (alternate / "llvm.exe") (← IO.FS.readBinFile (stage / "llvm.exe"))
   let mismatched : Step := ⟨.analysis, .process (p.disassemble alternate "llvm.exe")⟩
-  let matched ← mismatched.run alternate
+  let matched ← mismatched.run p alternate
   ensure (matched.exitCode == 0) s!"working-directory baseline failed: {matched.stderr}"
   let outcome ← try
-    discard (mismatched.run stage)
+    discard (mismatched.run p stage)
     pure none
   catch e => pure (some (toString e))
   ensure (outcome == some s!"job directory does not match its stage: {stage}")
@@ -297,7 +454,7 @@ def main (args : List String) : IO Unit := do
   let plan ← planOf selection altered stage "llvm"
   let expected := s!"native tool identity mismatch: {p.linker.identity.path}"
   try
-    discard (run stage plan)
+    discard (run altered stage plan)
     throw (IO.userError "unpinned executable bytes: the runner ran an unpinned linker")
   catch e =>
     ensure (toString e == expected) s!"unpinned executable bytes: {e}"

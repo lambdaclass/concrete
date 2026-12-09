@@ -242,6 +242,17 @@ structure Job where
   launcher : Option Identity
   deriving DecidableEq, Repr
 
+/-- Explicit executable identities in the authenticated policy. The launcher is
+authorized separately and must be the one prescribed for this platform. -/
+def Policy.executables (p : Policy) : List Tool :=
+  [p.clang, p.linker, p.objdump] ++
+    match p.platform with
+    | .x86Linux musl | .armLinux musl => [musl.readelf]
+    | .armDarwin _ => []
+
+def Policy.authorizes (p : Policy) (job : Job) : Bool :=
+  decide (job.executable ∈ p.executables ∧ job.launcher = p.launcher)
+
 def Policy.codeJob (p : Policy) (lang : String) (cwd input output : FilePath) : Job :=
   let flags := #["--no-default-config", "--target=" ++ p.target.triple,
     "-fintegrated-as", "-nostdinc", "-c", "-O0", "-g0", "-w",

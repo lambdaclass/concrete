@@ -19,8 +19,8 @@ objects. [Runner.lean](../Concrete/Native/Runner.lean) runs the plan in a fresh 
 stdout, stderr and exit status. [Trace.lean](../Concrete/Native/Trace.lean) accepts a trace
 only if it ran the plan's jobs in order, each exiting 0, every executable and pinned input of the
 policy's digest and every stage input the registered root or the earlier output of its name;
-otherwise it names the first failing job and reason. The plans are run a second time in a sibling
-directory and must write the same bytes. The runner also re-reads every retained artifact after
+otherwise it names the first failing job and reason. The plans are run a second time in a private
+replay directory and must write the same bytes. The runner also re-reads every retained artifact after
 both backends finish, before preparing the inventories.
 [Handoff.lean](../Concrete/Native/Handoff.lean) proves
 that an accepted trace establishes `RegistryLLVMHandoffs` and `RegistryLCBHandoffs` (ISS-0157)
@@ -30,17 +30,27 @@ operating system ran remains `P_build_orchestration`.
 
 `DIR` receives the roots, the objects and images, each backend's `sha256sum` inventory
 (`<backend>.link.sha256`) and trace (`<backend>.trace`, with the stage directory written `.`),
-and `runtime-premises.txt`. Until 7d.3's publication transaction, the stage is published by one
-rename in the installed CLI and only when `DIR` does not exist. The development CLI
-(`nix develop -c lake exe concrete`) uses the same runner with the Nix shell's policy and retains
-the existing publication helper, including atomic replacement. The Bash native helper serves the
-independent compiler checks.
+and `runtime-premises.txt`. Both CLIs build in a fresh sibling stage, validate the
+file inventory, flush output and rename the stage once to an absent `DIR`. An existing
+entry is refused, including a published generation. `P_output_directory_exclusive` protects
+the resolved destination and its ancestor entries from destination resolution through
+rename or cleanup, and protects the owned stage from acquisition, including filesystem aliases. A process interruption
+can leave a stale stage, which later builds never reuse. There is no fsync or host-failure
+durability guarantee. Replay catches incomplete output after power loss. The Bash native
+helper and its Python writer serve the independent compiler checks. For publication
+qualification, setting `CONCRETE_PUBLICATION_CONTROL=wait` makes either CLI wait after
+flushing the receipt until it reads `publish` on stdin. The controller can inject a
+non-empty destination or terminate the blocked CLI at that point.
 
 `nix/RunnerControls.lean` runs in the package build: both backends' real runs are accepted and
 their images exit 42 with empty streams. Each negative control checks its exact rejection reason
 for reordered jobs, substituted local and pinned link inputs, a missing job, an alternate linker
 path, executable bytes, invocation metadata, LCB lowering and an extra analysis job. The extra
 job runs the stack analyzer's pinned `llvm-objdump` disassembly through the same runner.
+The controls also check unauthorized executable and launcher identities, refusal of
+occupied destinations, cleanup on an injected pre-rename failure, and a fresh
+publication after an interruption. The installed CLI qualification also exercises occupied paths, a real stdout failure,
+pre-rename refusal, and recovery after interruption.
 
 ## Native policy contract
 
@@ -111,8 +121,7 @@ receipt belongs to 7d.4.
 The trace records the LLVM component and launcher, the LCB body and runtime SSA
 input, the in-process lowering of that runtime input to assembly, and their
 respective object and image bytes, with the complete typed jobs and their
-input/output identities; the replay reruns the same plans. Publication remains
-part of the 7d.3 cutover.
+input/output identities. The replay reruns the same plans.
 
 ## Qualification
 

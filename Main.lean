@@ -9,29 +9,6 @@ open Concrete Concrete.Driver Concrete.NativePolicy System
 private def usage : String :=
   "usage: concrete build SOURCE.con -o OUTPUT-DIRECTORY [--backend llvm|lcb] | concrete facts | concrete help"
 
-private def outputTransaction (lib : System.FilePath) (operation : String) (args : Array String) :
-    ExceptT Refusal IO String :=
-  toolIO operation do
-    let result ← IO.Process.output {
-      cmd := "python3", args := #["-B", (lib / "slice0_publish.py").toString] ++ args }
-    if result.exitCode != 0 then
-      throw (IO.userError result.stderr.trimAscii.toString)
-    return result.stdout
-
-private def buildNative (lib dir : FilePath) (policy : Policy)
-    (selection : Selection) : ExceptT Refusal IO Unit := do
-  let plans ← liftExcept (Native.selectionPlans selection policy ".")
-  let names := Native.artifactNames plans
-  let path ← outputTransaction lib "prepare build outputs" (#["prepare", dir.toString] ++ names)
-  let staging := FilePath.mk (path.dropEnd 1 |>.toString)
-  try
-    discard (Native.buildSelection policy staging selection)
-    writeOutput "stdout" IO.getStdout s!"language-rules version {selection.version.canonical}\n"
-    discard <| outputTransaction lib "publish build outputs"
-      (#["publish", dir.toString, staging.toString] ++ names)
-  finally
-    try IO.FS.removeDirAll staging catch _ => pure ()
-
 private def requiredEnv (name : String) : IO String := do
   let some value ← IO.getEnv name
     | throw (IO.userError s!"{name} is missing; run concrete in the Nix development shell")
@@ -59,10 +36,7 @@ private def build (source dir : System.FilePath) (backend : Option String) :
     let policy ← IO.ofExcept (decode target (← IO.FS.readFile path))
     verifyFiles policy
     return policy
-  let executable ← toolIO "resolve compiler installation" (IO.appPath >>= IO.FS.realPath)
-  let some installation := executable.parent >>= (·.parent) >>= (·.parent) >>= (·.parent)
-    | throw (.internal "cannot locate the compiler installation")
-  buildNative (installation / "scripts/checks/lib") dir policy selection
+  Native.buildInto policy dir selection
 
 def main (args : List String) : IO UInt32 := do
   let result ← try

@@ -1,6 +1,7 @@
 import Lean.Elab.Command
 import Concrete.Premises
 import Concrete.Native.Handoff
+import Concrete.Native.Build
 import ConcreteChecks.SemanticBinders
 import ConcreteChecks.NativeBoundary
 import ConcreteChecks.StageInterfaces.NativeNonvacuity
@@ -411,6 +412,75 @@ def traceLCBBuild (t : Concrete.Native.Trace) : Concrete.Premises.RegistryLCBBui
 section OrderedTraceContract
 
 open Concrete Concrete.Native Concrete.NativePolicy System
+
+-- Pin the authorization predicate independently of the runner's refusal theorem.
+example (policy : Policy) (job : Job) :
+    policy.authorizes job = decide
+      (job.executable ∈ ([policy.clang, policy.linker, policy.objdump] ++
+        (match policy.platform with
+        | .x86Linux musl | .armLinux musl => [musl.readelf]
+        | .armDarwin _ => [])) ∧
+       job.launcher = (match policy.platform with
+        | .x86Linux _ | .armLinux _ => none
+        | .armDarwin sdk => some sdk.launcher)) := by
+  cases h : policy.platform <;> simp [Policy.authorizes, Policy.executables, Policy.launcher, h]
+
+def unauthorizedStep : Prop :=
+  ∀ (p : Policy) (stage : FilePath) (role : Role) (job : Job),
+    p.authorizes job = false →
+    (Step.mk role (.process job)).run p stage =
+      throw (IO.userError s!"native executable or launcher is not authorized: {job.executable.identity.path}")
+
+
+def authorizedSteps : Prop :=
+  ∀ {p : Policy} (ops : RunnerOps (ExceptT IO.Error Id) p) stage steps
+    (event : Job), event ∈ (runStepsObserved ops stage steps).2 →
+      event.executable ∈ p.executables ∧ event.launcher = p.launcher
+
+def authorizedPlan : Prop :=
+  ∀ {p : Policy} (ops : RunnerOps (ExceptT IO.Error Id) p) stage plan
+    (event : Job), event ∈ (runObserved ops stage plan).2 →
+      event.executable ∈ p.executables ∧ event.launcher = p.launcher
+
+example (p : Policy) (stage : FilePath) (plan : Plan) :
+    Concrete.Native.run p stage plan = runWith (runnerIO p) stage plan := rfl
+
+example (p : Policy) (stage : FilePath) (step : Step) :
+    step.run p stage = step.runWith (runnerIO p) stage := rfl
+
+example {p : Policy} (checked : AuthorizedJob p) :
+    (runnerIO p).start checked = AuthorizedJob.start checked := rfl
+
+example {p : Policy} (checked : AuthorizedJob p) :
+    let job := checked.val
+    checked.start = (do
+      let launcher ← job.launcher.mapM readPinned
+      try
+        checked.checkEnvironment
+        let result ← IO.Process.output checked.spawnArgs
+        return (launcher, result)
+      catch e =>
+        throw (IO.userError s!"run {commandContext job.executable.identity.path job.argv job.cwd}: {e}")) := rfl
+
+example {p : Policy} (checked : AuthorizedJob p) :
+    let job := checked.val
+    let args := checked.spawnArgs
+    job.executable ∈ p.executables ∧ job.launcher = p.launcher ∧
+      args.cwd = some job.cwd ∧ args.inheritEnv = false ∧
+      match p.launcher with
+      | none => args.cmd = job.executable.identity.path.toString ∧ args.args = job.argv ∧
+          args.env = job.env.map (fun (k, v) => (k, some v))
+      | some launcher => args.cmd = launcher.path.toString ∧ args.env = #[] ∧
+          args.args = #["-i", "--"] ++ job.env.map (fun (k, v) => k ++ "=" ++ v) ++
+            #[job.executable.identity.path.toString] ++ job.argv :=
+  checked.spawnArgs_dispatch
+
+-- Keep the original authorization while attempting to change the job at the spawn boundary.
+example {p : Policy} (checked : AuthorizedJob p) (_other : Job) :
+    IO (Option ByteArray × IO.Process.Output) := by
+  fail_if_success exact (runnerIO p).start ⟨_other, checked.property⟩
+  exact (runnerIO p).start checked
+
 
 variable (avail : List (FilePath × ByteArray)) (inputs : List Input) (bytes : List ByteArray)
 
@@ -1515,6 +1585,16 @@ def checkComposition : MetaM (Except String Unit) := do
   for b in [BackendKind.lcb, .llvm] do
     if let .error e ← checkTraced b (Concrete.Native.tracedLinks b) ``Concrete.Chain.compose then
       return .error e
+  for (name, statement) in
+      [(``Concrete.Native.Step.run_unauthorized, ``TheoremChainContracts.unauthorizedStep),
+       (``Concrete.Native.runSteps_spawns_authorized, ``TheoremChainContracts.authorizedSteps),
+       (``Concrete.Native.run_spawns_authorized, ``TheoremChainContracts.authorizedPlan)] do
+    let authorization ← getConstInfo name
+    unless authorization matches .thmInfo _ do
+      return .error s!"{name} is not a theorem"
+    unless ← isDefEq authorization.type (mkConst statement) do
+      return .error s!"{name} changed its authorization contract"
+    if let .error e ← checkAxioms [name] then return .error e
   if let .error e ← checkNativeRun ``Concrete.Premises.NativeRun then return .error e
   if let .error e ← ConcreteChecks.NativeBoundary.check then return .error e
   if let .error e ← checkNonvacuity

@@ -3,8 +3,6 @@ import PolicyPlatform
 
 open Lean System
 
-set_option autoImplicit false
-
 /-!
 The package's view of the native tool policy: loading the anchored bytes and running a typed `Job`
 on this platform. The pure types, decoder and job constructors are `Concrete.Native.Policy`; process
@@ -13,11 +11,8 @@ start and pinned reads are `Concrete.Native.Process`, shared with the build runn
 
 namespace Concrete.NativePolicy
 
-/-- This platform's process start (`PolicyPlatform.cleanEnvironmentLauncher`). -/
-def host : Host := ⟨cleanEnvironmentLauncher.map FilePath.mk⟩
-
 def verifyInstalledFiles (p : Policy) : IO Unit := do
-  unless p.launcher.map (·.path) == host.launcher do
+  unless p.launcher.map (·.path) == cleanEnvironmentLauncher.map FilePath.mk do
     throw (IO.userError "native policy launcher differs from configured launcher")
   verifyFiles p
 
@@ -46,10 +41,13 @@ def checkedOutput (context : String) (result : IO.Process.Output) : IO String :=
     throw (IO.userError s!"{context}: process exited {result.exitCode}\nstdout: {result.stdout}\nstderr: {result.stderr}")
   return result.stdout
 
-def Job.run (job : Job) : IO IO.Process.Output :=
-  (·.2) <$> job.start
+def Job.run (job : Job) (policy : Policy) : IO IO.Process.Output := do
+  if authorized : policy.authorizes job = true then
+    (·.2) <$> AuthorizedJob.start (policy := policy) ⟨job, authorized⟩
+  else
+    throw (IO.userError s!"native executable or launcher is not authorized: {job.executable.identity.path}")
 
-def Job.runChecked (job : Job) : IO String := do
-  checkedOutput (commandContext job.executable.identity.path job.argv job.cwd) (← job.run)
+def Job.runChecked (job : Job) (policy : Policy) : IO String := do
+  checkedOutput (commandContext job.executable.identity.path job.argv job.cwd) (← job.run policy)
 
 end Concrete.NativePolicy

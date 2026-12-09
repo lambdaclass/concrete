@@ -36,6 +36,9 @@ let
     leanOptions = { autoImplicit = false }
 
     [[lean_lib]]
+    name = "PolicyHarness"
+
+    [[lean_lib]]
     name = "PolicyAnchor"
 
     [[lean_lib]]
@@ -71,7 +74,8 @@ in pkgs.llvmPackages_21.stdenv.mkDerivation {
     fileset = lib.fileset.unions [
       ../Concrete ../ConcreteSpec ../ConcreteSpec.lean ../lakefile.toml ../lake-manifest.json
       ../lean-toolchain ./PackageMain.lean ./NativePolicy.lean ./EmitPolicyFixtures.lean ./BuildPackage.lean
-      ./PolicyControls.lean ./RunnerControls.lean
+      ./PolicyControls.lean ./PolicyHarness.lean ./RunnerControls.lean
+      ../scripts/checks/compiler/spawn-audit
       ../tests/slice0/answer.con ../tests/slice0/trap.con
     ];
   };
@@ -84,9 +88,11 @@ in pkgs.llvmPackages_21.stdenv.mkDerivation {
   SOURCE_DATE_EPOCH = "1";
   dontConfigure = true;
   dontStrip = true;
+  # Keep the installed executable byte-identical to the one recorded by the spawn audit.
+  dontPatchELF = true;
   dontBuild = true;
   installPhase = ''
-    lean -DautoImplicit=false --run nix/BuildPackage.lean package ${config} ${platform.leanModule} "${platform.launcher}" ${versionModule} ${policy} ${lcbSource} ${overrides} ${pkgs.stdenv.hostPlatform.system} "$out" "$fixtures"
+    lean -DautoImplicit=false --run nix/BuildPackage.lean package ${config} ${platform.leanModule} "${platform.launcher}" ${versionModule} ${policy} ${lcbSource} ${overrides} ${pkgs.stdenv.hostPlatform.system} "$out" "$fixtures" "${lib.optionalString linux "${pkgs.glibc.static}/lib"}"
   '';
   meta.mainProgram = "concrete";
 }

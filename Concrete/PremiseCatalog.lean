@@ -160,9 +160,12 @@ def image : ExternalPremise → ImagePremise
   | .buildOrchestration => ⟨"build orchestration", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_build_orchestration", .implementation, "LP0 / R-0505",
     [.declaration `Concrete.Native.run, .declaration `Concrete.Native.buildSelection,
-      .declaration `Concrete.Native.publishNew, .declaration `Concrete.NativePolicy.verifyFiles,
-      .declaration `Concrete.ImageTheorem.ToolResolver],
-    "the Lean runner records the actual native invocations and bytes; accepted traces establish the exact build handoffs (Concrete.Native.llvm_handoffs, Concrete.Native.lcb_handoffs). Pin reads assume store paths are not replaced during the build. Replacement or a stalled filesystem can make the sweep wait. Acceptance still requires the digest of the bytes read to match the pin.", none⟩⟩
+      .declaration `Concrete.Native.Publication.publishNew, .declaration `Concrete.NativePolicy.verifyFiles,
+      .declaration `Concrete.ImageTheorem.ToolResolver,
+      .declaration `Concrete.NativePolicy.AuthorizedJob.start,
+      .declaration `Concrete.NativePolicy.AuthorizedJob.spawnArgs_dispatch,
+      .declaration `Concrete.Native.run_spawns_authorized],
+    "the Lean runner records the actual native invocations and bytes; accepted traces establish the exact build handoffs (Concrete.Native.llvm_handoffs, Concrete.Native.lcb_handoffs); every child-process start by either pinned CLI, including at startup, dispatches an exact policy-authorized job through Concrete.NativePolicy.AuthorizedJob.start. The audit checks for accidental process creation and dynamic loading by exhaustively scanning linked project and dependency modules and their initializer records. It follows sysroot IR from references and trusts startup code in the sysroot archives. The linked binary and adversarial repository code are outside the audit evidence. Pin reads assume store paths are not replaced during the build. Replacement or a stalled filesystem can make the sweep wait. Acceptance still requires the digest of the bytes read to match the pin.", none⟩⟩
   | .digestBinding => ⟨"digest binding", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_digest_binding", .implementation, "Continuing artifact identity premise",
     [.declaration `Concrete.Certificate.Codec.hash, .declaration `Concrete.Native.check,
@@ -221,11 +224,49 @@ def composed : List ComposedTheorem := [
     ["P_lcb_native", "P_lcb_compatibility", "P_lcb_runtime_lowering", "P_assembler", "P_link_inputs",
       "P_linker", "P_image_decode", "P_loader", "P_rt", "P_trap_site", "P_image_stack", "P_launch",
       "P_live", "P_stderr_exit", "P_isa", "P_build_orchestration", "P_digest_binding",
-      "P_lean_kernel", "P_lean_compiler", "P_lean_runtime"]⟩
+      "P_lean_kernel", "P_lean_compiler", "P_lean_runtime", "P_output_directory_exclusive"]⟩
 ]
 
 def ComposedTheorem.line (entry : ComposedTheorem) : String :=
   s!"composed {entry.id} proved by {entry.theoremName} :: {entry.scope}; image step: {entry.image} [{entry.imageStatement} proved by {entry.imageTheorem}]; open beyond its conclusion: {", ".intercalate entry.openBeyond}"
+
+/-- Publication runs on POSIX paths, with aliases recorded by the filesystem interpreter. -/
+def outputPathComponents (path : System.FilePath) : List String :=
+  (List.splitOnPTR (· == '/') path.toString.toList).filterMap fun part =>
+    if part.isEmpty then none else some (String.ofList part)
+
+/-- Other processes leave the resolved destination's entry and tree and its resolved
+ancestors' entries unchanged from the start of destination resolution until rename or cleanup returns.
+The same protection applies to the owned stage from acquisition. `changed` records edits
+to individual entries by their resolved names. On volumes such as case-insensitive APFS,
+an edit is recorded under every equivalent spelling of an entry, including aliases from case
+folding and Unicode normalization. Edits to unrelated siblings remain allowed. -/
+def P_output_directory_exclusive (changed : Nat → System.FilePath → Prop)
+    (destination : System.FilePath) (stage : Option (System.FilePath × Nat))
+    (first last : Nat) : Prop :=
+  let components := outputPathComponents
+  first ≤ last ∧ (∀ owned ∈ stage, first ≤ owned.2 ∧ owned.2 ≤ last) ∧
+  ∀ time path, first ≤ time → time ≤ last → changed time path →
+    ¬ components path <+: components destination ∧
+    ¬ components destination <+: components path ∧
+    ∀ owned ∈ stage, owned.2 ≤ time →
+      ¬ components path <+: components owned.1 ∧ ¬ components owned.1 <+: components path
+
+def outputDirectoryExclusive : Premise :=
+  ⟨"P_output_directory_exclusive", .environment, "Continuing build environment premise",
+    [.declaration `Concrete.Premises.P_output_directory_exclusive,
+      .declaration `Concrete.Native.Publication.publishNew,
+      .declaration `Concrete.Native.Publication.commit,
+      .declaration `Concrete.Native.Publication.transaction,
+      .declaration `Concrete.Native.Publication.Contracts,
+      .declaration `Concrete.Native.Publication.commit_contract,
+      .declaration `Concrete.Native.Publication.transaction_contract,
+      .declaration `Concrete.Native.buildSelection,
+      .declaration `Concrete.Native.publicationIO,
+      .declaration `Concrete.Native.LeanRuntimePublication,
+      .declaration `Concrete.Native.publicationIO_contract,
+      .declaration `Concrete.Native.buildInto],
+    "other processes preserve the resolved destination and its ancestor entries from destination resolution through rename or cleanup, and likewise the owned stage from acquisition, including edits through filesystem aliases", none⟩
 
 /-- Open trust boundaries for both Slice 0 build paths and the distributed tool. -/
 def all : List Premise :=
@@ -235,10 +276,12 @@ def all : List Premise :=
     "the Lean kernel checks the stated theorems correctly", none⟩,
   ⟨"P_lean_compiler", .toolchain, "R-0521 / R-0552 (artifact correspondence)",
     [.external],
-    "the pinned Lean compiler and its native toolchain faithfully build the concrete executable", none⟩,
+    "the pinned Lean compiler, its C emitter, headers, prebuilt sysroot archives, C compiler and linker faithfully build the concrete executable without introducing unmodeled process creation or dynamic loading", none⟩,
   ⟨"P_lean_runtime", .environment, "R-0521 / R-0552 (artifact correspondence)",
-    [.external],
-    "the Lean runtime faithfully runs concrete, including its IO", none⟩
+    [.external, .declaration `Concrete.Native.LeanRuntimePublication,
+      .declaration `Concrete.Native.publicationIO_contract],
+    "the Lean runtime faithfully runs concrete, including executing IO.Process.output with AuthorizedJob.spawnArgs without unmodeled process creation or dynamic loading in startup or runtime libraries, the publication filesystem and stream effects in LeanRuntimePublication, and complete successful readDir enumeration", none⟩,
+  outputDirectoryExclusive
 ]
 
 /-- The environment assumptions left open even after image validation and stack proof. -/

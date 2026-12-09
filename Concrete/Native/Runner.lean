@@ -13,8 +13,8 @@ inheritance, no shell), and reads the outputs back after exit. The in-process ru
 reads its input, lowers it through the pinned LCB library (`lowerRuntime`) and writes its output
 with exclusive creation. The first failing step ends the run; `check` then names it.
 
-The runner proves nothing itself: `check` accepts or rejects the trace it returns, and
-`Concrete.Native.Handoff` states what acceptance establishes. That the recorded bytes and statuses
+The runner refuses unauthorized jobs before any process IO. `check` accepts or rejects its trace,
+and `Concrete.Native.Handoff` states what acceptance establishes. That the recorded bytes and statuses
 are what the operating system ran is `P_build_orchestration`.
 
 The same runner runs analysis jobs (`Role.analysis`, such as `Policy.disassemble` for the stack
@@ -31,43 +31,132 @@ private def readInput (stage : FilePath) : Input → IO ByteArray
   | .pinned file => readPinned file
   | .local path => withContext s!"read stage input {path}" (IO.FS.readBinFile (stage / path))
 
+/-- The runner's process effect carries the authorization of the exact job it receives. -/
+structure RunnerOps (m : Type → Type) (policy : Policy) where
+  readInput : FilePath → Input → m ByteArray
+  readPinned : Identity → m ByteArray
+  pathExists : FilePath → m Bool
+  start : AuthorizedJob policy → m (Option ByteArray × IO.Process.Output)
+  readOutput : FilePath → FilePath → m ByteArray
+  writeNew : FilePath → ByteArray → m Unit
+
+def runnerIO (policy : Policy) : RunnerOps IO policy where
+  readInput := Concrete.Native.readInput
+  readPinned := NativePolicy.readPinned
+  pathExists path := path.pathExists
+  start := AuthorizedJob.start
+  readOutput stage output :=
+    withContext s!"read job output {output}" (IO.FS.readBinFile (stage / output))
+  writeNew := NativePolicy.writeNew
+
 /-- Run one step in the stage directory and record it. -/
-def Step.run (stage : FilePath) (s : Step) : IO Record := do
+def Step.runWith {m : Type → Type} [Monad m] [MonadExceptOf IO.Error m] {policy : Policy}
+    (ops : RunnerOps m policy) (stage : FilePath) (s : Step) : m Record := do
   match s.action with
   | .process job =>
-    unless job.cwd == stage do
-      throw (IO.userError s!"job directory does not match its stage: {stage}")
-    let inputs ← s.inputs.mapM (readInput stage)
-    let binary ← readPinned job.executable.identity
-    for output in job.outputs do
-      if ← (stage / output).pathExists then
-        throw (IO.userError s!"stage output exists before its job ran: {output}")
-    let (launcher, result) ← job.start
-    let outputs ← if result.exitCode == 0 then
-        job.outputs.toList.mapM fun output =>
-          withContext s!"read job output {output}" (IO.FS.readBinFile (stage / output))
-      else pure []
-    return ⟨s, binary, inputs, outputs, result.stdout, result.stderr, result.exitCode, launcher⟩
+    if authorized : policy.authorizes job = true then
+      unless job.cwd == stage do
+        throw (IO.userError s!"job directory does not match its stage: {stage}")
+      let inputs ← s.inputs.mapM (ops.readInput stage)
+      let binary ← ops.readPinned job.executable.identity
+      for output in job.outputs do
+        if ← ops.pathExists (stage / output) then
+          throw (IO.userError s!"stage output exists before its job ran: {output}")
+      let (launcher, result) ← ops.start ⟨job, authorized⟩
+      let outputs ← if result.exitCode == 0 then
+          job.outputs.toList.mapM fun output =>
+            ops.readOutput stage output
+        else pure []
+      return ⟨s, binary, inputs, outputs, result.stdout, result.stderr, result.exitCode, launcher⟩
+    else
+      throw (IO.userError s!"native executable or launcher is not authorized: {job.executable.identity.path}")
   | .lowerRuntime target _ output =>
-    let inputs ← s.inputs.mapM (readInput stage)
+    let inputs ← s.inputs.mapM (ops.readInput stage)
     let some input := inputs.head? | throw (IO.userError "runtime lowering has no input")
     match lowerRuntime target input with
     | .ok lowered =>
-      writeNew (stage / output) lowered
+      ops.writeNew (stage / output) lowered
       return ⟨s, lcbIdentity.toUTF8, inputs, [lowered], "", "", 0, none⟩
     | .error message => return ⟨s, lcbIdentity.toUTF8, inputs, [], "", message, 1, none⟩
 
-/-- Run `plan` in the empty stage directory `stage` and record its trace. Every process job of the
-plan names `stage` as its working directory. -/
-def run (stage : FilePath) (plan : Plan) : IO Trace := do
-  for (path, bytes) in plan.roots do
-    writeNew (stage / path) bytes
+def Step.run (policy : Policy) (stage : FilePath) (s : Step) : IO Record :=
+  s.runWith (runnerIO policy) stage
+
+/-- An unauthorized process step refuses before any runner effects. -/
+theorem Step.run_unauthorized (policy : Policy) (stage : FilePath) (role : Role) (job : Job)
+    (denied : policy.authorizes job = false) :
+    (Step.mk role (.process job)).run policy stage =
+      throw (IO.userError s!"native executable or launcher is not authorized: {job.executable.identity.path}") := by
+  simp [Step.run, Step.runWith, denied]
+
+/-- Run the steps in order up to the first failing step. -/
+def runSteps {m : Type → Type} [Monad m] [MonadExceptOf IO.Error m] {policy : Policy}
+    (ops : RunnerOps m policy) (stage : FilePath) (steps : List Step) : m (List Record) := do
   let mut records := #[]
-  for s in plan.steps do
-    let record ← s.run stage
+  for s in steps do
+    let record ← s.runWith ops stage
     records := records.push record
     if record.exitCode != 0 then break
-  return ⟨records.toList⟩
+  return records.toList
+
+def runWith {m : Type → Type} [Monad m] [MonadExceptOf IO.Error m] {policy : Policy}
+    (ops : RunnerOps m policy) (stage : FilePath) (plan : Plan) : m Trace := do
+  for (path, bytes) in plan.roots do
+    ops.writeNew (stage / path) bytes
+  return ⟨← runSteps ops stage plan.steps⟩
+
+/-- Run the plan in the empty stage. Every job names the stage as its working directory. -/
+def run (policy : Policy) (stage : FilePath) (plan : Plan) : IO Trace :=
+  runWith (runnerIO policy) stage plan
+
+/-- Instrument the sole spawn effect of the same runner. The log is outside the exception
+transformer so attempts remain visible even when a subsequent operation refuses. -/
+def RunnerOps.observe {m : Type → Type} [Monad m] {policy : Policy}
+    (ops : RunnerOps (ExceptT IO.Error m) policy) :
+    RunnerOps (ExceptT IO.Error (StateT (List (AuthorizedJob policy)) m)) policy where
+  readInput stage input := ExceptT.mk (liftM (ops.readInput stage input).run)
+  readPinned id := ExceptT.mk (liftM (ops.readPinned id).run)
+  pathExists path := ExceptT.mk (liftM (ops.pathExists path).run)
+  start job := ExceptT.mk do
+    modify (job :: ·)
+    liftM (ops.start job).run
+  readOutput stage path := ExceptT.mk (liftM (ops.readOutput stage path).run)
+  writeNew path bytes := ExceptT.mk (liftM (ops.writeNew path bytes).run)
+
+private def observedJobs {policy : Policy} {α : Type}
+    (result : α × List (AuthorizedJob policy)) : α × List Job :=
+  (result.1, result.2.map Subtype.val)
+
+def runStepsObserved {m : Type → Type} [Monad m] {policy : Policy}
+    (ops : RunnerOps (ExceptT IO.Error m) policy) (stage : FilePath) (steps : List Step) :
+    m (Except IO.Error (List Record) × List Job) :=
+  observedJobs <$> (runSteps ops.observe stage steps).run.run []
+
+def runObserved {m : Type → Type} [Monad m] {policy : Policy}
+    (ops : RunnerOps (ExceptT IO.Error m) policy) (stage : FilePath) (plan : Plan) :
+    m (Except IO.Error Trace × List Job) :=
+  observedJobs <$> (runWith ops.observe stage plan).run.run []
+
+private theorem spawn_authorized {policy : Policy} {events : List (AuthorizedJob policy)}
+    {event : Job} (observed : event ∈ events.map Subtype.val) :
+    event.executable ∈ policy.executables ∧ event.launcher = policy.launcher := by
+  obtain ⟨checked, _, rfl⟩ := List.mem_map.mp observed
+  exact of_decide_eq_true checked.property
+
+/-- Every spawn attempt observed in the very same step runner, including on refusal, names
+an executable and launcher authorized together by the policy. -/
+theorem runSteps_spawns_authorized {policy : Policy}
+    (ops : RunnerOps (ExceptT IO.Error Id) policy) (stage : FilePath) (steps : List Step)
+    (event : Job) (observed : event ∈ (runStepsObserved ops stage steps).2) :
+    event.executable ∈ policy.executables ∧ event.launcher = policy.launcher :=
+  spawn_authorized observed
+
+/-- Root creation and all steps of a plan share the same authorized spawn boundary. -/
+theorem run_spawns_authorized {policy : Policy}
+    (ops : RunnerOps (ExceptT IO.Error Id) policy) (stage : FilePath) (plan : Plan)
+    (event : Job) (observed : event ∈ (runObserved ops stage plan).2) :
+    event.executable ∈ policy.executables ∧ event.launcher = policy.launcher :=
+  spawn_authorized observed
 
 /-! ## Rendering -/
 

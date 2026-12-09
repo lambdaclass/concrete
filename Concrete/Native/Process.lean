@@ -3,21 +3,12 @@ import Concrete.Native.Policy
 /-!
 # Process start and pinned reads
 
-The primitives the build runner (`Concrete.Native.Runner`) and the package's policy tools
-(`nix/NativePolicy.lean`) share: starting a policy executable with exactly its argv, working
-directory and complete environment, and reading a pinned file after checking its resolved path
-and digest.
+The build runner’s authorized process boundary and pinned file reads.
 -/
 
 open System
 
 namespace Concrete.NativePolicy
-
-/-- How this host starts a child with a complete environment. Lean 4.35.0 clears Darwin's
-`environ` to NULL before calling `setenv`, so on Darwin the package passes the Nix-pinned `env`
-(`PolicyPlatform.cleanEnvironmentLauncher`), which populates the empty environment after exec. -/
-structure Host where
-  launcher : Option FilePath
 
 def withContext {α : Type} (context : String) (action : IO α) : IO α := do
   try action
@@ -25,32 +16,6 @@ def withContext {α : Type} (context : String) (action : IO α) : IO α := do
 
 def commandContext (cmd : FilePath) (args : Array String) (cwd : Option FilePath) : String :=
   s!"{cmd} {repr args} in {cwd.map FilePath.toString |>.getD "current directory"}"
-
-/-- Start `cmd` with exactly `args`, `cwd` and the complete environment `env`. -/
-def processOutput (host : Host) (cmd : FilePath) (args : Array String) (cwd : Option FilePath)
-    (env : Array (String × String)) : IO IO.Process.Output :=
-  withContext s!"run {commandContext cmd args cwd}" do
-    for (key, _) in env do
-      if key.isEmpty || key.contains '=' || key.contains (Char.ofNat 0) then
-        throw (IO.userError s!"invalid environment key: {repr key}")
-    if let some launcher := host.launcher then
-      -- GNU env recognizes assignments after '--' until it sees the command.
-      if cmd.toString.contains '=' then
-        throw (IO.userError "environment launcher command path contains '='")
-      IO.Process.output {
-        cmd := launcher.toString
-        args := #["-i", "--"] ++ env.map (fun (k, v) => k ++ "=" ++ v) ++ #[cmd.toString] ++ args
-        cwd
-        inheritEnv := false
-      }
-    else
-      IO.Process.output {
-        cmd := cmd.toString
-        args
-        cwd
-        inheritEnv := false
-        env := env.map fun (k, v) => (k, some v)
-      }
 
 /-- Read to EOF using bounded buffers. Check the path itself before opening it.
 Pin aliases are resolved and compared with the policy before reaching this function. -/
@@ -93,12 +58,72 @@ private def checkPinned (expected : Identity) (retain : Bool)
 def readPinned (expected : Identity) : IO ByteArray :=
   checkPinned expected true
 
-/-- Start a planned process using only its authenticated launcher, when one is required. -/
-def Job.start (job : Job) : IO (Option ByteArray × IO.Process.Output) := do
+/-- The exact job, including its launcher, authorized by the runner's policy. -/
+abbrev AuthorizedJob (policy : Policy) := { job : Job // policy.authorizes job = true }
+
+/-- Construct clean-environment dispatch arguments. On Darwin the pinned env launcher
+installs the environment after exec, avoiding Lean's Darwin environment-reset limitation. -/
+def dispatchArgs (executable : FilePath) (launcher : Option FilePath) (argv : Array String)
+    (cwd : Option FilePath) (env : Array (String × String)) : IO.Process.SpawnArgs :=
+  match launcher with
+  | some launcher => {
+    cmd := launcher.toString
+    args := #["-i", "--"] ++ env.map (fun (k, v) => k ++ "=" ++ v) ++
+      #[executable.toString] ++ argv
+    cwd
+    inheritEnv := false
+  }
+  | none => {
+    cmd := executable.toString
+    args := argv
+    cwd
+    inheritEnv := false
+    env := env.map fun (k, v) => (k, some v)
+  }
+
+/-- The complete dispatch for the exact job checked against the policy. -/
+def AuthorizedJob.spawnArgs {policy : Policy} (authorized : AuthorizedJob policy) :
+    IO.Process.SpawnArgs :=
+  let job := authorized.val
+  dispatchArgs job.executable.identity.path (job.launcher.map (·.path)) job.argv job.cwd job.env
+
+theorem AuthorizedJob.spawnArgs_dispatch {policy : Policy} (authorized : AuthorizedJob policy) :
+    let job := authorized.val
+    let args := authorized.spawnArgs
+    job.executable ∈ policy.executables ∧ job.launcher = policy.launcher ∧
+      args.cwd = some job.cwd ∧ args.inheritEnv = false ∧
+      match policy.launcher with
+      | none => args.cmd = job.executable.identity.path.toString ∧ args.args = job.argv ∧
+          args.env = job.env.map (fun (k, v) => (k, some v))
+      | some launcher => args.cmd = launcher.path.toString ∧ args.env = #[] ∧
+          args.args = #["-i", "--"] ++ job.env.map (fun (k, v) => k ++ "=" ++ v) ++
+            #[job.executable.identity.path.toString] ++ job.argv := by
+  have authorizedFields : authorized.val.executable ∈ policy.executables ∧
+      authorized.val.launcher = policy.launcher := of_decide_eq_true authorized.property
+  refine ⟨authorizedFields.1, authorizedFields.2, ?_⟩
+  cases h : policy.launcher <;> simp [spawnArgs, dispatchArgs, authorizedFields.2, h]
+
+def AuthorizedJob.checkEnvironment {policy : Policy} (authorized : AuthorizedJob policy) :
+    IO Unit := do
+  let job := authorized.val
+  for (key, _) in job.env do
+    if key.isEmpty || key.contains '=' || key.contains (Char.ofNat 0) then
+      throw (IO.userError s!"invalid environment key: {repr key}")
+  -- GNU env recognizes assignments after '--' until it sees the command.
+  if job.launcher.isSome && job.executable.identity.path.toString.contains '=' then
+    throw (IO.userError "environment launcher command path contains '='")
+
+/-- The runner's sole process boundary. -/
+def AuthorizedJob.start {policy : Policy} (authorized : AuthorizedJob policy) :
+    IO (Option ByteArray × IO.Process.Output) := do
+  let job := authorized.val
   let launcher ← job.launcher.mapM readPinned
-  let result ← processOutput ⟨job.launcher.map (·.path)⟩
-    job.executable.identity.path job.argv job.cwd job.env
-  return (launcher, result)
+  try
+    authorized.checkEnvironment
+    let result ← IO.Process.output authorized.spawnArgs
+    return (launcher, result)
+  catch e =>
+    throw (IO.userError s!"run {commandContext job.executable.identity.path job.argv job.cwd}: {e}")
 
 private structure Sweep where
   next : Nat := 0

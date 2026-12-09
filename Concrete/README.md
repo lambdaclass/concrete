@@ -15,7 +15,7 @@ On success, `build/answer` contains `llvm.exe` and `lcb.exe`. Both return 42 for
 Use `--backend llvm` or `--backend lcb` for a single executable. The Lean runner executes the
 native tool policy's jobs in a stage, lowers the LCB runtime shim in process, verifies the retained
 files, and requires a replay in another directory to agree. The Lake-built CLI flushes the selected
-language-rules version before its existing publication transaction. Use exit status 0 to confirm
+language-rules version before publication. Use exit status 0 to confirm
 publication. Each backend retains an ordered job trace and a SHA-256 inventory of its inputs,
 objects and image. The build receipt
 `runtime-premises.txt` lists the open environment premises for loading, launch admission,
@@ -54,31 +54,24 @@ OS liveness, stderr and exit progress, and agreement with the target ISA.
   owns sharing the typed launcher input boundary with LCB. R-0509 also owns coverage of the
   CLI root in the environment-level axiom and example scans.
 
-Use a dedicated output directory. The CLI resolves ancestor symlinks before processing subsequent
-`..` components and rejects a symlink at the final component, including one spelled with a
-trailing slash or `/.`. The output directory cannot contain the working project. Its closest
-existing parent must be writable so the CLI can create a private staging directory there.
+Choose an absent output path. The CLI resolves ancestor symlinks and rejects an existing
+entry at the destination, including an empty directory, a file or a dangling symlink.
+Replacing a published generation is refused. After checking that the normalized destination
+is absent, the CLI creates missing parent directories. Those parents can remain after a failed
+build.
 
-A build writes and validates all selected artifacts in private staging. The publisher carries
-forward unrelated entries and artifacts of an unselected backend, then commits the complete
-directory with one atomic exchange (Linux `renameat2(RENAME_EXCHANGE)` or macOS
-`renameatx_np(RENAME_SWAP)`). A first publication installs the output and any missing ancestors
-with one exclusive rename. Before staging, the publisher checks the name-lookup rules of the closest
-existing parent and any existing output tree. Before publication it checks that staging and the
-destination use the same rules. On Linux it checks the mount and the directory's casefold flag on ext2, ext3, ext4,
-F2FS and tmpfs. On macOS it checks the volume and its reported case sensitivity. A
-mismatch or unavailable lookup information stops publication. A publication helper failure before the exchange
-returns `TOOL-FAILURE` with exit 2 and leaves existing outputs in place. Missing output directories
-are created only when publication commits. The parent-directory lock serializes commits by
-cooperating CLI builds sharing that parent, including builds selecting different backends.
-If a cooperating build installs a missing ancestor while another waits for the lock, the waiting
-build locks the newly installed parent and rechecks the destination before taking its snapshot.
-
-The exchange is atomic for the directory name. A reader opening several files across the
-exchange may see different generations. The output directory inode changes, and carrying forward
-regular files requires hard-link support. Use an output tree without mount points or concurrent
-edits by other tools. This is a visibility guarantee during normal execution. It provides no
-crash durability, and interruption or cleanup failure can leave private staging behind.
+Both CLIs build in a fresh sibling stage, validate its exact regular-file inventory and
+flush output before publishing it with one directory rename. Under
+`P_output_directory_exclusive`, other processes preserve the resolved destination and its
+ancestor entries from destination resolution through rename or cleanup, and the owned stage
+from acquisition, including filesystem aliases. The exact inventory guarantee also requires
+`P_lean_runtime` to supply complete successful `readDir` listings. Lean 4.35's POSIX
+`readDir` can report success after a partial enumeration. A failed build preserves its
+primary refusal. Successful cleanup removes
+the owned stage. Interruption or cleanup failure can leave a private stage, and a later build
+allocates a fresh one.
+The transaction provides atomic visibility during normal execution. It uses no fsync
+and makes no host-failure durability claim. Replay catches incomplete output after power loss.
 
 `scripts/checks/compiler/tests.sh` also compiles the `con:` manifest rows. For trap rows it
 first checks that admission refuses, then runs the same lowering stages without discharged

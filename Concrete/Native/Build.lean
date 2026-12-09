@@ -1,5 +1,6 @@
 import Concrete.Native.Runner
 import Concrete.Driver.Build
+import Concrete.Native.Publication
 
 /-!
 # The native build of a selection (R-0743 step 7d.2)
@@ -7,12 +8,11 @@ import Concrete.Driver.Build
 `buildSelection` runs the native continuation of the outputs one `concrete build` selects
 (`Driver.selectBuild`): for each backend it builds the plan (`llvmPlan`, `lcbPlan`) for the stage
 directory, runs it (`run`), and accepts the trace (`check`) or reports the exact reason. A second
-run of the same plans in a sibling replay directory must write the same bytes at every output.
-The stage then holds the roots, the jobs' outputs, each backend's `sha256sum` inventory
-(`<backend>.link.sha256`) and trace (`<backend>.trace`), and the runtime premise receipt.
+run of the same plans in a private replay directory must write the same bytes at every output.
+The transaction writes each backend's `sha256sum` inventory (`<backend>.link.sha256`) and
+trace (`<backend>.trace`) and the runtime premise receipt alongside the roots and job outputs.
 
-Publication is 7d.3's transaction; until then `publishNew` moves a completed stage into place only
-at an absent output path, by one rename.
+Both CLIs use `buildInto` to publish the completed, validated stage by one rename.
 -/
 
 open System
@@ -47,10 +47,10 @@ structure AcceptedBuild where
   accepted : check plan trace = .ok ()
 
 /-- Run each plan in `stage` and accept its trace. -/
-def runAccepted (stage : FilePath) (plans : List (String × Plan)) :
+def runAccepted (policy : Policy) (stage : FilePath) (plans : List (String × Plan)) :
     ExceptT Refusal IO (List AcceptedBuild) :=
   plans.mapM fun (backend, plan) => do
-    let trace ← toolIO s!"run the {backend} native build" (run stage plan)
+    let trace ← toolIO s!"run the {backend} native build" (run policy stage plan)
     match accepted : check plan trace with
     | .ok () => pure ⟨backend, plan, trace, accepted⟩
     | .error reason =>
@@ -59,24 +59,36 @@ def runAccepted (stage : FilePath) (plans : List (String × Plan)) :
         | none => ""
       throw (.toolFailure s!"{backend} native build rejected: {reason.render}{detail}")
 
-/-- A fresh directory beside `dir`, created exclusively. -/
+private def childPath (parent : FilePath) (name : String) : FilePath :=
+  if parent == FilePath.mk "/" then FilePath.mk ("/" ++ name) else parent / name
+
+/-- The bounded, ordered sibling names tried by the allocator. A leading dot and ASCII
+digits distinguish the prefix from the destination even with APFS case folding and
+canonical Unicode normalization. -/
+def siblingCandidates (parent : FilePath) (name label : String) (pid : UInt32) : List FilePath :=
+  let stagePrefix := if name.startsWith ".0" then ".1-concrete-"
+    else if name.startsWith "." then ".0-concrete-" else ".concrete-"
+  (List.range 65).map fun attempt => childPath parent s!"{stagePrefix}{label}-{pid}-{attempt}"
+
+/-- Retry exclusive creation only on EEXIST, preserving the final error on exhaustion. -/
+def createFirstSibling {m : Type → Type} [Monad m]
+    (mkdir : FilePath → m (Except IO.Error Unit)) :
+    List FilePath → m (Except IO.Error FilePath)
+  | [] => pure (.error (IO.userError "no stage candidates"))
+  | candidate :: rest => do
+    match ← mkdir candidate with
+    | .ok () => return .ok candidate
+    | .error e@(.alreadyExists ..) =>
+      if rest.isEmpty then return .error e
+      else createFirstSibling mkdir rest
+    | .error e => return .error e
+
+/-- A fresh directory beside dir, created exclusively. -/
 def freshSibling (dir : FilePath) (label : String) : IO FilePath := do
-  let parent := (dir.parent.getD ".")
+  let parent ← IO.FS.realPath (dir.parent.getD ".")
   let pid ← IO.Process.getPID
-  let mut attempt := 0
-  repeat
-    let candidate := parent / s!".concrete-{label}-{pid}-{attempt}"
-    try
-      IO.FS.createDir candidate
-    catch e =>
-      match e with
-      | .alreadyExists .. =>
-        if attempt ≥ 64 then throw e
-        attempt := attempt + 1
-        continue
-      | _ => throw e
-    return ← IO.FS.realPath candidate
-  throw (IO.userError "unreachable")
+  IO.ofExcept (← createFirstSibling (fun path => (IO.FS.createDir path).toBaseIO)
+    (siblingCandidates parent (dir.fileName.getD "") label pid))
 
 private def verifyRetained (stage : FilePath) (builds : List AcceptedBuild) :
     ExceptT Refusal IO Unit :=
@@ -87,73 +99,182 @@ private def verifyRetained (stage : FilePath) (builds : List AcceptedBuild) :
         unless retained == bytes do
           throw (IO.userError s!"retained build file changed during native build: {path}")
 
-/-- Run the selection's plans in `stage`, replay them in a fresh sibling directory, require the
-same bytes at every output, and write the inventories, traces and runtime premise receipt into
-`stage`. -/
+def reportCleanup (stage : FilePath) (cleanup : Refusal) :
+    ExceptT Refusal IO Unit :=
+  liftM <| discard (writeOutput "stderr" IO.getStderr
+    s!"cleanup of {stage} also failed: {cleanup.render}\n").run
+
+/-- Under `P_output_directory_exclusive`, run the selection's plans in `stage`, replay them in
+a private subdirectory, and require the same bytes at every output. -/
 def buildSelection (p : Policy) (stage : FilePath) (selection : Selection) :
     ExceptT Refusal IO (List AcceptedBuild) := do
-  let built ← runAccepted stage (← liftExcept (selectionPlans selection p stage))
-  let replay ← toolIO "create the replay directory" (freshSibling stage "replay")
-  try
-    let replayed ← runAccepted replay (← liftExcept (selectionPlans selection p replay))
+  let built ← runAccepted p stage (← liftExcept (selectionPlans selection p stage))
+  let replay ← toolIO "create the replay directory" (freshSibling (stage / "replay") "replay")
+  let result ← liftM <| (do
+    let replayed ← runAccepted p replay (← liftExcept (selectionPlans selection p replay))
     verifyRetained replay replayed
     for (build, again) in built.zip replayed do
       unless build.plan.pins == again.plan.pins do
         throw (.toolFailure s!"{build.backend} native build tool pins differ from its pinned replay")
       unless build.trace.records.map (·.outputs) == again.trace.records.map (·.outputs) do
         throw (.toolFailure s!"{build.backend} native build differs from its pinned replay")
-  finally
-    try IO.FS.removeDirAll replay catch _ => pure ()
+    : ExceptT Refusal IO Unit).run
+  let cleanup ← liftM <| (toolIO "remove the replay directory" (IO.FS.removeDirAll replay)).run
+  match result, cleanup with
+  | .ok (), .ok () => pure ()
+  | .ok (), .error error | .error error, .ok () => throw error
+  | .error primary, .error error =>
+    reportCleanup replay error
+    throw primary
   verifyRetained stage built
-  toolIO "write the build records" do
-    for build in built do
-      writeNew (stage / s!"{build.backend}.link.sha256") (build.trace.inventory build.plan).toUTF8
-      writeNew (stage / s!"{build.backend}.trace") (build.trace.renderAccepted build.accepted).toUTF8
-    writeNew (stage / "runtime-premises.txt") Premises.runtimeReceipt.toUTF8
   return built
 
-private def verifyStageInventory (stage : FilePath) (names : Array String) : IO Unit := do
-  let entries ← stage.readDir
-  unless entries.size == names.size do
-    throw (IO.userError "stage contains an unexpected number of artifacts")
-  for entry in entries do
-    unless names.contains entry.fileName && (← entry.path.symlinkMetadata).type == .file do
-      throw (IO.userError s!"unexpected stage entry: {entry.fileName}")
+def buildRecords (built : List AcceptedBuild) : List (FilePath × ByteArray) :=
+  (built.flatMap fun build =>
+    [(FilePath.mk s!"{build.backend}.link.sha256", (build.trace.inventory build.plan).toUTF8),
+     (FilePath.mk s!"{build.backend}.trace", (build.trace.renderAccepted build.accepted).toUTF8)]) ++
+    [(FilePath.mk "runtime-premises.txt", Premises.runtimeReceipt.toUTF8)]
 
-private def requireAbsent (dir : FilePath) : ExceptT Refusal IO Unit := do
-  let occupied ← toolIO "inspect the output directory" do
-    match ← dir.symlinkMetadata.toBaseIO with
-    | .ok _ => pure true
-    | .error (.noFileOrDirectory ..) => pure false
-    | .error e => throw e
-  if occupied then
-    throw (.toolFailure (s!"output directory exists: {dir}; replacing a published build " ++
-      "is not available until the publication transaction lands"))
+def occupiedPath (path : FilePath) : IO Bool := do
+  match ← path.symlinkMetadata.toBaseIO with
+  | .ok _ => pure true
+  | .error (.noFileOrDirectory ..) => pure false
+  | .error e => throw e
 
-/-- Interim publication checks that `dir` is absent before renaming the completed stage. The
-rename can replace an empty directory created after the check. Step 7d.3 owns the
-absent-at-commit guarantee and replacement of published generations. -/
-def publishNew (stage dir : FilePath) : ExceptT Refusal IO Unit := do
-  requireAbsent dir
-  toolIO "publish the build" (IO.FS.rename stage dir)
-
-/-- `concrete build` after selection: build in a fresh stage beside `dir`, then publish. -/
-def buildInto (p : Policy) (dir : FilePath) (selection : Selection) :
-    ExceptT Refusal IO Unit := do
-  let normalized := dir.toString.dropEndWhile (· == FilePath.pathSeparator) |>.toString
-  if normalized.isEmpty then
-    throw (.toolFailure s!"invalid output directory: {dir}")
+/-- Resolve each existing parent component before processing the next component. Missing
+components can be normalized through `..` without creating them. The final entry is left
+unresolved so that the absence check also detects dangling symlinks. -/
+def resolveDestination (original : FilePath) : ExceptT Refusal IO FilePath := do
+  let raw := original.toString
+  let invalid := Refusal.toolFailure s!"invalid output directory: {original}"
+  if raw.isEmpty then throw invalid
+  let normalized := (if raw.startsWith "/" then
+      "/" ++ (raw.dropWhile (· == '/')).toString else raw).dropEndWhile (· == '/') |>.toString
   let dir := FilePath.mk normalized
-  requireAbsent dir
-  let stage ← toolIO "create the build stage" (freshSibling dir "build")
-  try
+  let some name := dir.fileName | throw invalid
+  if normalized.contains (Char.ofNat 0) then throw invalid
+  toolIO s!"resolve the output directory {original}" do
+    let root : FilePath := "/"
+    let mut parent ← if dir.isAbsolute then pure root else IO.FS.realPath "."
+    for component in (dir.parent.getD ".").components do
+      if component == ".." then
+        parent := parent.parent.getD root
+      else if !component.isEmpty && component != "." then
+        let next := childPath parent component
+        if ← occupiedPath next then
+          parent ← IO.FS.realPath next
+          unless ← parent.isDir do
+            throw (IO.userError s!"output ancestor is not a directory: {next}")
+        else
+          parent := next
+    return childPath parent name
+
+/-- Emit the receipt, then optionally wait on stdin for the publication control. The
+controller reads the receipt before either allowing rename or interrupting the process. -/
+def publicationReceipt (selection : Selection) : ExceptT Refusal IO Unit := do
+  writeOutput "stdout" IO.getStdout s!"language-rules version {selection.version.canonical}\n"
+  if (← IO.getEnv "CONCRETE_PUBLICATION_CONTROL") == some "wait" then
+    let command ← toolIO "read publication control" do
+      (← IO.getStdin).getLine
+    unless command == "publish\n" do
+      throw (.toolFailure "publication control did not release the build")
+
+/-- Convert uncaught IO errors at the publication boundary to the same internal refusal
+used by both CLI handlers. BaseIO preserves the final world on either outcome, so the
+transaction can clean up an acquired stage even after an uncaught IO error. -/
+def publicationResult {α : Type} (action : IO (Except Refusal α)) : BaseIO (Except Refusal α) := do
+  match ← action.toBaseIO with
+  | .ok result => pure result
+  | .error error => pure (.error (.internal (toString error)))
+
+/-- The concrete operations interpreted by `LeanRuntimePublication` under
+`P_output_directory_exclusive`. -/
+def publicationIO (p : Policy) (selection : Selection) :
+    Publication.Ops BaseIO Refusal where
+  occupied path _ := publicationResult <| (toolIO "inspect the output directory" (occupiedPath path)).run
+  allocate dir := publicationResult <| (toolIO "create the build stage" do
+    IO.FS.createDirAll (dir.parent.getD ".")
+    freshSibling dir "build").run
+  prepare stage := publicationResult <| (do
     let built ← buildSelection p stage selection
-    let plans := built.map fun b => (b.backend, b.plan)
-    toolIO "verify the stage inventory" (verifyStageInventory stage (artifactNames plans))
-    writeOutput "stdout" IO.getStdout s!"language-rules version {selection.version.canonical}\n"
-    publishNew stage dir
-  finally
-    if ← stage.pathExists then
-      try IO.FS.removeDirAll stage catch _ => pure ()
+    -- Step 7d.4 adds receipt records here, using these accepted builds.
+    let plans := built.map fun build => (build.backend, build.plan)
+    return ⟨(artifactNames plans).toList, buildRecords built⟩
+    : ExceptT Refusal IO Publication.Prepared).run
+  write stage records := publicationResult <| (toolIO "write the build records" do
+    for (path, bytes) in records do
+      let name := path.toString
+      if name.isEmpty || name == "." || name == ".." || name.contains '/' ||
+          name.contains (Char.ofNat 0) then
+        throw (IO.userError s!"invalid publication record name: {repr name}")
+      writeNew (stage / path) bytes).run
+  inspect stage := publicationResult <| (toolIO "verify the stage inventory" do
+    (← stage.readDir).toList.mapM fun entry => do
+      return ⟨entry.fileName, (← entry.path.symlinkMetadata).type == .file⟩).run
+  flush _ := publicationResult <| (publicationReceipt selection).run
+  rename stage dir := publicationResult <| (toolIO "publish the build" (IO.FS.rename stage dir)).run
+  remove stage := publicationResult <| (toolIO "remove the build stage" (IO.FS.removeDirAll stage)).run
+
+/-- Run the publication transaction and preserve its primary refusal when cleanup fails. -/
+def buildIntoWith (ops : Publication.Ops BaseIO Refusal) (original : FilePath) :
+    ExceptT Refusal IO Unit := do
+  let dir ← ExceptT.mk (liftM (publicationResult (resolveDestination original).run))
+  let occupied := Refusal.toolFailure (s!"output directory exists: {original}; replacing a published generation " ++
+    "is refused; choose an absent output path")
+  let invalid := Refusal.toolFailure "verify the stage inventory: unexpected artifact inventory"
+  match ← liftM <| Publication.transaction ops occupied invalid dir with
+  | .published _ => pure ()
+  | .refused primary .unallocated | .refused primary (.removed _) => throw primary
+  | .refused primary (.failed stage cleanup) =>
+    reportCleanup stage cleanup
+    throw primary
+
+/-- Both CLIs select these operations and use the same publication transaction. -/
+def buildInto (p : Policy) (original : FilePath) (selection : Selection) :
+    ExceptT Refusal IO Unit :=
+  buildIntoWith (publicationIO p selection) original
+
+open Publication in
+/-- The publication clause of P_lean_runtime for one returning execution. The interpreter
+preserves the order of the concrete BaseIO actions. Each action already returns either
+a value or a refusal, including errors raised by its underlying IO. The clock observes
+resolution entry and transaction return. The allocator's resulting state records the time
+of successful exclusive mkdir and the preceding filesystem snapshot. The change history
+records edits by other processes using the alias convention in P_output_directory_exclusive.
+
+After successful resolution, exclusivity licenses the operation contracts on these
+resolved paths. This also relies on P_build_orchestration for stage-local effects of the
+policy-verified native producer, on inherited stream behavior, and on complete successful
+readDir enumeration (Contracts.enumerationComplete). -/
+def LeanRuntimePublication {World : Type} (execute : {α : Type} → BaseIO α → StateM World α)
+    (view : World → Filesystem) (changed : Nat → FilePath → Prop) (time : World → Nat) (created : World → Acquisition)
+    (p : Policy) (selection : Selection) (original destination : FilePath)
+    (occupied invalid : Refusal) (before resolved : World) : Prop :=
+  let ops := (publicationIO p selection).interpret execute
+  (execute (publicationResult (resolveDestination original).run)).run before = (.ok destination, resolved) →
+  (executionWindow ops changed time created occupied invalid destination before resolved).Exclusive destination →
+  view resolved destination = view before destination ∧
+    ∃ active, active resolved none ∧ Contracts ops view active created destination
+
+open Publication in
+theorem publicationIO_contract {World : Type} {execute : {α : Type} → BaseIO α → StateM World α}
+    {view : World → Filesystem} {changed : Nat → FilePath → Prop} {time : World → Nat}
+    {created : World → Acquisition}
+    {p : Policy} {selection : Selection} {original destination : FilePath}
+    (occupied invalid : Refusal) (before resolved : World)
+    (runtime : LeanRuntimePublication execute view changed time created p selection
+      original destination occupied invalid before resolved)
+    (resolution : (execute (publicationResult (resolveDestination original).run)).run before = (.ok destination, resolved))
+    (exclusive : (executionWindow ((publicationIO p selection).interpret execute)
+      changed time created occupied invalid destination before resolved).Exclusive destination) :
+    let (result, after) :=
+      (transaction ((publicationIO p selection).interpret execute) occupied invalid destination).run resolved
+    TransactionPost destination (view before) result (view after) := by
+  have ⟨same, _, inScope, contracts⟩ := runtime resolution exclusive
+  have post := transaction_contract contracts occupied invalid resolved inScope
+  generalize (transaction ((publicationIO p selection).interpret execute)
+    occupied invalid destination).run resolved = execution at post ⊢
+  obtain ⟨result, after⟩ := execution
+  exact TransactionPost.withBefore same post
 
 end Concrete.Native
