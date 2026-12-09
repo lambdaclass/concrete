@@ -243,12 +243,20 @@ private theorem run_parse {profile : Profile} {route : Route} {input : Source} {
     ∃ stream, Concrete.Lex.lexStream input = .ok stream ∧
       ((sliceParser slice0).run stream.parserView).2 = some (.error refusal) := by
   rw [run_eq] at ran
-  simp only [bind_eq_error, mapError_eq_error, mapError_eq_ok] at ran
-  rcases ran with ⟨_, _, impossible⟩ | ⟨stream, lexed, ⟨_, parsed, same⟩ | ⟨ast, -, after⟩⟩
-  · cases impossible
-  · cases same
-    exact ⟨stream, lexed, (parserEntry_run_eq_error_iff _ _ stream _).mp parsed⟩
-  · exact absurd after (afterParse_ne_parse _ route ast refusal)
+  cases lexed : Concrete.Lex.lexStream input with
+  | error _ => rw [lexed] at ran; cases ran
+  | ok stream =>
+    rw [lexed] at ran
+    change ((parserEntry (sliceParser slice0) (sliceParser_nonExhausted slice0)).run stream).mapError
+      Failure.parse >>= _ = _ at ran
+    cases parsed : (parserEntry (sliceParser slice0) (sliceParser_nonExhausted slice0)).run stream with
+    | error r =>
+      rw [parsed] at ran
+      cases ran
+      exact ⟨stream, rfl, (parserEntry_run_eq_error_iff _ _ stream _).mp parsed⟩
+    | ok ast =>
+      rw [parsed] at ran
+      exact absurd ran (afterParse_ne_parse _ route ast refusal)
 
 /-- The parser's refusal of the registered lexer's stream is the production run's refusal. -/
 private theorem run_of_parse {profile : Profile} (route : Route) {input : Source}
@@ -630,7 +638,7 @@ theorem refusal_sound {profile : Profile} {route : Route} {input : Source} {f : 
     rcases bind_eq_error.mp original with frontFail | ⟨admitted, frontRan, after⟩
     · simp only [front] at frontFail
       change (Concrete.Lex.lexStream input).mapError Failure.lex >>= _ = _ at frontFail
-      simp only [lexed, mapError_ok, ok_bind] at frontFail
+      rw [lexed] at frontFail
       change ((parserEntry (sliceParser slice0) (sliceParser_nonExhausted slice0)).run stream).mapError
         Failure.parse >>= _ = _ at frontFail
       rw [parsed] at frontFail
@@ -681,7 +689,7 @@ theorem refusal_sound {profile : Profile} {route : Route} {input : Source} {f : 
     refine .backend ⟨core, ?_⟩
     simp only [uncheckedCore]
     change (Concrete.Lex.lexStream input).mapError Failure.lex >>= _ = _
-    simp only [lexed, mapError_ok, ok_bind]
+    rw [lexed]
     change ((parserEntry (sliceParser slice0) (sliceParser_nonExhausted slice0)).run stream).mapError
       Failure.parse >>= _ = _
     rw [parsed]
@@ -770,7 +778,7 @@ theorem refusal_complete {profile : Profile} {route : Route} {input : Source} {r
       have frontRefused : front (production profile) input = .error (.admission (.refused cause)) := by
         simp only [front]
         change (Concrete.Lex.lexStream input).mapError Failure.lex >>= _ = _
-        simp only [lexed, mapError_ok, ok_bind]
+        rw [lexed]
         change ((parserEntry (sliceParser slice0) (sliceParser_nonExhausted slice0)).run stream).mapError
           Failure.parse >>= _ = _
         rw [parsed]
