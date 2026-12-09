@@ -6613,6 +6613,7 @@ ConcreteSpec.StageInterface.CoreInput.machineProgram.eq_1	Quot.sound propext
 ConcreteSpec.StageInterface.CoreInput.mk.inj	Quot.sound propext
 ConcreteSpec.StageInterface.CoreInput.mk.injEq	Quot.sound propext
 ConcreteSpec.StageInterface.CoreInput.mk.sizeOf_spec	Quot.sound propext
+ConcreteSpec.StageInterface.CoreInput.ofPrepared.congr_simp	Quot.sound propext
 ConcreteSpec.StageInterface.CoreInput.ofPrepared.eq_1	Quot.sound propext
 ConcreteSpec.StageInterface.CoreInput.ofPrepared_decode	Quot.sound propext
 ConcreteSpec.StageInterface.CoreInput.ofPrepared_slice	Quot.sound propext

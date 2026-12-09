@@ -5570,6 +5570,7 @@ end ConcreteSpec.StageInterface
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.AdmissionView.renderWithWork.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.AdmissionView.slice.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.CoreInput.machineProgram.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.CoreInput.ofPrepared.congr_simp
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.CoreLanguage.emptyStore.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.CoreLanguage.hostedResult.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.Declarations.emptyLinear.eq_1
