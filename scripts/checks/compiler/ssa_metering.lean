@@ -15,6 +15,7 @@ private def denied (name : Name) : Bool :=
   let name := privateToUserName name
   name == `Concrete.Memory.SSARenamingCheck.WorkPlan.spec ||
   name == `ConcreteSpec.WorkM.result ||
+  name == `ConcreteSpec.WorkM.cost ||
   name == `ConcreteSpec.WorkM.account ||
   name == `ConcreteSpec.WorkM.finish ||
   [`ConcreteSpec.WorkM.casesOn, `ConcreteSpec.WorkM.rec,
@@ -170,6 +171,8 @@ private partial def scan (term : Expr) (seen : List Name := []) (strict : Bool :
   | .mdata _ body => scan body seen strict
   | .proj `ConcreteSpec.WorkM 0 body =>
     scan body (`ConcreteSpec.WorkM.result :: seen) strict
+  | .proj `ConcreteSpec.WorkM 1 body =>
+    scan body (`ConcreteSpec.WorkM.cost :: seen) strict
   | .proj _ _ body =>
     let reduced ← withTransparency .default (whnf term)
     let seen ← if strict then scan body seen strict else pure seen
@@ -218,6 +221,9 @@ private inductive Mutation where
   | canceledLength (owner : Name)
   | reverseBody
   | discardedWork
+  | discardedCost
+  | nestedRootFinish
+  | repackOperand
   | discardedLoopWork
   | reverseAccumulator
   | reverseCoreRows
@@ -229,12 +235,14 @@ private inductive Mutation where
   | finishBodyContext
 
 private def Mutation.owner : Mutation → Name
+  | .nestedRootFinish => `ConcreteSpec.StageInterface.AdmissionInput.prepare
+  | .repackOperand => `ConcreteSpec.IndexedContext.inspectBindingTypeWithWork
   | .canceledLength owner => owner
   | .reverseCoreRows => `ConcreteSpec.StageInterface.convertCoreRowsFrom._f
   | .reverseAccumulator | .discardedLoopWork => `ConcreteSpec.Admission.emitSelectionWork._f
   | .forcedContext => `ConcreteSpec.StageInterface.projectPosition
   | .reencodePackedLookup | .projectLookupPair => `ConcreteSpec.IndexedContext.lookupPackedWithWork
-  | .reverseBody | .discardedWork | .unusedLength | .bareNameKey | .finishBodyContext =>
+  | .reverseBody | .discardedWork | .discardedCost | .unusedLength | .bareNameKey | .finishBodyContext =>
     `ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface1WithWork
 
 private def doubleReverse (rows : Expr) : MetaM Expr := do
@@ -273,6 +281,33 @@ private def mutate (mutation : Mutation) (args : Array Expr) (body : Expr) : Met
     let work ← mkAppM ``Prod.snd #[body]
     let spent ← mkAppM ``Nat.add #[work, delta]
     mkAppM ``Prod.mk #[value, spent]
+  | .nestedRootFinish =>
+    mkAppM `ConcreteSpec.WorkM.finish #[← mkAppM `ConcreteSpec.WorkM.pure #[body]]
+  | .discardedCost =>
+    let rows ← mkAppM `ConcreteSpec.Surface1.SourceProgram.body #[← sourceProgramArg args]
+    let walked ← mkAppM `ConcreteSpec.WorkM.reverse #[rows]
+    let discarded ← mkAppM `ConcreteSpec.WorkM.pure #[.proj `ConcreteSpec.WorkM 1 walked]
+    let next ← withLocalDeclD `width (mkConst ``Nat) fun width => do
+      let empty ← mkAppM ``Nat.ble #[width, mkNatLit 0]
+      let extra ← mkAppM `ConcreteSpec.WorkM.charge #[mkNatLit 1]
+      let afterCharge ← withLocalDeclD `charged (mkConst ``Unit) fun charged =>
+        mkLambdaFVars #[charged] body
+      let nonempty ← mkAppM `ConcreteSpec.WorkM.bind #[extra, afterCharge]
+      mkLambdaFVars #[width] (← mkAppM ``cond #[empty, body, nonempty])
+    mkAppM `ConcreteSpec.WorkM.bind #[discarded, next]
+  | .repackOperand =>
+    let some x ← args.findM? (fun arg => do
+      pure ((← inferType arg).isConstOf `ConcreteSpec.Var))
+      | throwError "operand repacking control has no identity"
+    let packed ← mkAppM `ConcreteSpec.IndexedContext.packVar #[x]
+    let next ← withLocalDeclD `packed (mkConst `ConcreteSpec.PackedVar) fun key => do
+      let cached ← mkAppM `ConcreteSpec.IndexedContext.lookupPackedWithWork #[args[0]!, key]
+      let planted := body.replace fun term =>
+        if term.isAppOfArity `ConcreteSpec.IndexedContext.lookupPackedWithWork 2 then some cached
+        else none
+      if planted == body then throwError "operand repacking control did not replace a lookup"
+      mkLambdaFVars #[key] planted
+    mkAppM `ConcreteSpec.WorkM.bind #[packed, next]
   | .reverseBody => mutateSource args body doubleReverse
   | .discardedWork =>
     mutateSource args body fun rows => do
@@ -452,7 +487,6 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
   (name == `instDecidableEqString &&
     [`ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0Work._aux_1,
      `ConcreteSpec.StageInterface.SurfacePreparation.body0Work._f,
-     `ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface1WithWork,
      `ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface1WithWork._aux_1,
      `ConcreteSpec.StageInterface.SurfacePreparation.body1RowWithWork,
      `ConcreteSpec.StageInterface.SurfacePreparation.checkBinderWithWork].contains parent) ||
@@ -511,10 +545,7 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
   singleCase || paidEquality || (tagEquality && name == `instDecidableEqNat) ||
     (parent == `Concrete.Memory.SSAStaticCheck.orderSources && name == `Nat.beq) ||
     (name == `Nat.mul &&
-      [check ++ `reachUsing,
-       `ConcreteSpec.StageInterface.SurfacePreparation.declaredWithWork,
-       `ConcreteSpec.StageInterface.SurfacePreparation.resolveLocalWithWork,
-       `ConcreteSpec.StageInterface.SurfacePreparation.extendLocalsWithWork].contains parent) ||
+      parent == check ++ `reachUsing) ||
     ([`Concrete.Memory.SSAStaticCheck.equalFields._sparseCasesOn_1,
       `Concrete.Memory.SSAStaticCheck.equalFields._sparseCasesOn_2].contains parent &&
       name == `ConcreteSpec.StageInterface.LayoutFields.rec) ||
@@ -531,31 +562,69 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
       [check ++ `instructionEvents, check ++ `argumentEvents._f].contains parent) ||
     (name == `List.flatMap && [check ++ `instructionEvents, check ++ `terminatorEvents].contains parent)
 
-private def publicAdmissionEntry (name : Name) : Bool :=
-  [`ConcreteSpec.StageInterface.CoreInput.checkStatic, `ConcreteSpec.Admission.checkInput,
-   `ConcreteSpec.StageInterface.AdmissionInput.prepare,
-   `ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface1].contains name
+private def measuredEntry (root : Name) : Option (Name × Nat) :=
+  match root with
+  | `ConcreteSpec.StageInterface.CoreInput.checkStatic =>
+    some (`ConcreteSpec.StageInterface.CoreInput.checkStaticWithWork, 2)
+  | `ConcreteSpec.Admission.checkInput =>
+    some (`ConcreteSpec.Admission.checkInputWithWork, 2)
+  | `ConcreteSpec.StageInterface.AdmissionInput.prepare =>
+    some (`ConcreteSpec.StageInterface.AdmissionInput.prepareWithWork, 2)
+  | `ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0 =>
+    some (`ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0Work, 1)
+  | `ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface1 =>
+    some (`ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface1WithWork, 1)
+  | _ => none
+
+private def rootDependencies (root entry : Name) (arity : Nat)
+    (mutation : Option Mutation) : MetaM (Option (List Name)) := do
+  let env ← getEnv
+  let some (.defnInfo info) := env.find? root | return none
+  let replacement ← Compiler.CSimp.replaceConstant? env
+    (mkConst root (info.levelParams.map Level.param))
+  if (Compiler.getImplementedBy? env root).isSome || replacement.isSome then return none
+  lambdaTelescope info.value fun args body => do
+    let body ← match mutation.filter (fun item => item.owner == root) with
+      | some plant => mutate plant args body
+      | none => pure body
+    unless body.isAppOfArity `ConcreteSpec.WorkM.finish 2 do return none
+    let measured := body.getAppArgs[1]!
+    unless measured.isAppOfArity entry arity &&
+        measured.getAppArgs == args.extract 0 arity do return none
+    return some (← scan measured [] true)
+
+private partial def containsWorkPair (type : Expr) : MetaM Bool := do
+  let reduced ← whnf type
+  if reduced.isAppOfArity `Prod 2 then
+    if (← whnf reduced.getAppArgs[1]!).isConstOf `Nat then return true
+  if reduced.isAppOf `Option || reduced.isAppOf `Except || reduced.isAppOf `Prod then
+    return ← reduced.getAppArgs.anyM containsWorkPair
+  return false
 
 private def returnsWorkPair (env : Environment) (name : Name) : MetaM Bool := do
-  unless (`ConcreteSpec).isPrefixOf (privateToUserName name) do return false
   let some (.defnInfo info) := env.find? name | return false
-  forallTelescopeReducing info.type fun _ result => do
-    unless result.isAppOf `Prod do return false
-    return (← whnf result.getAppArgs[1]!).isConstOf `Nat
+  forallTelescopeReducing info.type fun _ result => containsWorkPair result
 
-private partial def traversals (names : List Name) (seen : NameSet := {}) (path : List Name := [])
+-- Cache only local dependency scans. Every root and planted control still
+-- walks the graph independently, including caller-sensitive checks.
+private abbrev DependencyCache := IO.Ref (NameMap (List Name))
+
+private partial def traversals (cache : DependencyCache) (names : List Name) (seen : NameSet := {}) (path : List Name := [])
     (strict : Bool := false) (mutation : Option Mutation := none) :
     MetaM (NameSet × List (List Name)) := do
   let env ← getEnv
   let mut seen := seen
   let mut findings := []
   for name in names do
-    if privateToUserName name == `ConcreteSpec.IndexedContext.keyWork &&
-        path.any (· == `ConcreteSpec.IndexedContext.lookupPackedWithWork) then
+    let caller := path.head?.map privateToUserName
+    let operation := privateToUserName name
+    -- These restrictions apply to each call edge, including previously visited encoders.
+    if (operation == `ConcreteSpec.IndexedContext.keyWork &&
+        caller != some `ConcreteSpec.IndexedContext.packVar) ||
+        (operation == `ConcreteSpec.IndexedContext.packVar &&
+          caller != some `ConcreteSpec.PackedVars.resolve) then
       findings := (name :: path).reverse :: findings
       continue
-    if name == `ConcreteSpec.WorkM.finish && path.length == 1 &&
-        path.head?.any publicAdmissionEntry then continue
     if boundedDependency env (path.head?.getD .anonymous) name ||
         (path.head?.any (fun parent => reviewedRecursion parent name)) then continue
     if privateToUserName name == `Concrete.Memory.SSARenamingCheck.evaluateBindingRequirements then
@@ -569,12 +638,27 @@ private partial def traversals (names : List Name) (seen : NameSet := {}) (path 
       findings := (name :: path).reverse :: findings
       continue
     if reviewedPrimitive env name || toolchainPrimitive name then continue
-    let (visited, found) ← traversals (← dependencies name strict mutation) seen (name :: path) strict mutation
+    let deps ← match if path.isEmpty then measuredEntry name else none with
+      | none =>
+        if strict && !(mutation.any fun item => item.owner == operation) then
+          if let some deps := (← cache.get).find? name then
+            pure deps
+          else
+            let deps ← dependencies name true none
+            cache.modify (·.insert name deps)
+            pure deps
+        else
+          dependencies name strict mutation
+      | some (entry, arity) =>
+        let some deps ← rootDependencies name entry arity mutation
+          | pure [`ConcreteSpec.WorkM.finish]
+        pure deps
+    let (visited, found) ← traversals cache deps seen (name :: path) strict mutation
     seen := visited
     findings := found ++ findings
   return (seen, findings)
 
-private def audit (plant : Option Name) : MetaM Unit := do
+private def audit (cache : DependencyCache) (plant : Option Name) : MetaM Unit := do
   let ns := `Concrete.Memory.SSARenamingCheck
   let roots := plant.elim [ns ++ `checkRenaming, ns ++ `checkProducerRenaming,
     `ConcreteSpec.Admission.checkInput,
@@ -584,11 +668,12 @@ private def audit (plant : Option Name) : MetaM Unit := do
     `ConcreteSpec.StageInterface.AdmissionView.checkPositionsWithWork,
     `ConcreteSpec.NameTrie.indexDeclarationsWork,
     `ConcreteSpec.IndexedContext.lookupPackedWithWork,
-    `ConcreteSpec.IndexedContext.bindWithWork,
-    `ConcreteSpec.IndexedContext.markWithWork,
+    `ConcreteSpec.IndexedContext.bindPackedWithWork,
+    `ConcreteSpec.IndexedContext.markPackedWithWork,
     `ConcreteSpec.IndexedContext.snapshotWithWork,
     `ConcreteSpec.StageInterface.SurfacePreparation.bodyContextWithWork,
     `ConcreteSpec.StageInterface.AdmissionInput.prepare,
+    `ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0,
     `ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface1,
     `ConcreteSpec.StageInterface.AdmissionView.renderWithWork,
     `ConcreteSpec.StageInterface.SurfacePreparation.declaredWithWork,
@@ -600,13 +685,13 @@ private def audit (plant : Option Name) : MetaM Unit := do
     let strict := (`ConcreteSpec).isPrefixOf root
     unless (← getEnv).contains root do
       throwError m!"missing metering audit root {root}"
-    let (visited, operations) ← traversals [root] (if strict then {} else seen) [] strict
+    let (visited, operations) ← traversals cache [root] (if strict then {} else seen) [] strict
     seen := visited
     for operation in operations.reverse do
       logError m!"unmetered SSA traversal in {root}: {String.intercalate " → " (operation.drop 1 |>.map toString)}"
 
-private def auditMutation (root : Name) (mutation : Mutation) (operation : Name) : MetaM Unit := do
-  let (_, findings) ← traversals [root] {} [] true (some mutation)
+private def auditMutation (cache : DependencyCache) (root : Name) (mutation : Mutation) (operation : Name) : MetaM Unit := do
+  let (_, findings) ← traversals cache [root] {} [] true (some mutation)
   let paths := findings.map (List.map privateToUserName)
   unless paths.length == 1 && paths.any (fun path => path.head? == some root &&
       path.contains mutation.owner && path.getLast? == some operation) do
@@ -614,24 +699,31 @@ private def auditMutation (root : Name) (mutation : Mutation) (operation : Name)
 
 private def runAudit (plant : Option Name) : MetaM Unit :=
   withTheReader Core.Context (fun ctx => {ctx with maxHeartbeats := 0}) do
-    audit plant
+    let cache ← IO.mkRef {}
+    audit cache plant
     if plant.isNone then
-      auditMutation `ConcreteSpec.Admission.checkInput
+      auditMutation cache `ConcreteSpec.Admission.checkInput
         (.canceledLength `ConcreteSpec.Admission.emitKnownRowsWithWork) `List.length
-      auditMutation `ConcreteSpec.StageInterface.CoreInput.checkStatic
+      auditMutation cache `ConcreteSpec.StageInterface.CoreInput.checkStatic
         (.canceledLength `ConcreteSpec.StageInterface.convertCoreRows) `List.length
-      auditMutation `ConcreteSpec.StageInterface.CoreInput.checkStatic .reverseCoreRows `List.reverse
-      auditMutation `ConcreteSpec.StageInterface.AdmissionInput.prepare .reverseBody `List.reverse
-      auditMutation `ConcreteSpec.StageInterface.AdmissionInput.prepare .unusedLength `List.length
-      auditMutation `ConcreteSpec.StageInterface.AdmissionInput.prepare .discardedWork `ConcreteSpec.WorkM.result
-      auditMutation `ConcreteSpec.Admission.checkInput .discardedLoopWork `ConcreteSpec.WorkM.result
-      auditMutation `ConcreteSpec.Admission.checkInput
+      auditMutation cache `ConcreteSpec.StageInterface.CoreInput.checkStatic .reverseCoreRows `List.reverse
+      auditMutation cache `ConcreteSpec.StageInterface.AdmissionInput.prepare .reverseBody `List.reverse
+      auditMutation cache `ConcreteSpec.StageInterface.AdmissionInput.prepare .unusedLength `List.length
+      auditMutation cache `ConcreteSpec.StageInterface.AdmissionInput.prepare .discardedWork `ConcreteSpec.WorkM.result
+      auditMutation cache `ConcreteSpec.StageInterface.AdmissionInput.prepare
+        .discardedCost `ConcreteSpec.WorkM.cost
+      auditMutation cache `ConcreteSpec.StageInterface.AdmissionInput.prepare
+        .nestedRootFinish `ConcreteSpec.WorkM.finish
+      auditMutation cache `ConcreteSpec.Admission.checkInput
+        .repackOperand `ConcreteSpec.IndexedContext.packVar
+      auditMutation cache `ConcreteSpec.Admission.checkInput .discardedLoopWork `ConcreteSpec.WorkM.result
+      auditMutation cache `ConcreteSpec.Admission.checkInput
         .reencodePackedLookup `ConcreteSpec.IndexedContext.keyWork
-      auditMutation `ConcreteSpec.Admission.checkInput .projectLookupPair `ConcreteSpec.NameTrie.lookup
-      auditMutation `ConcreteSpec.Admission.checkInput .reverseAccumulator `List.reverse
-      auditMutation `ConcreteSpec.Admission.checkInput .forcedContext `ConcreteSpec.IndexedContext.snapshot
-      auditMutation `ConcreteSpec.StageInterface.AdmissionInput.prepare .bareNameKey `ConcreteSpec.NameTrie.key
-      auditMutation `ConcreteSpec.StageInterface.AdmissionInput.prepare
+      auditMutation cache `ConcreteSpec.Admission.checkInput .projectLookupPair `ConcreteSpec.NameTrie.lookup
+      auditMutation cache `ConcreteSpec.Admission.checkInput .reverseAccumulator `List.reverse
+      auditMutation cache `ConcreteSpec.Admission.checkInput .forcedContext `ConcreteSpec.IndexedContext.snapshot
+      auditMutation cache `ConcreteSpec.StageInterface.AdmissionInput.prepare .bareNameKey `ConcreteSpec.NameTrie.key
+      auditMutation cache `ConcreteSpec.StageInterface.AdmissionInput.prepare
         .finishBodyContext `ConcreteSpec.WorkM.finish
 
 elab "#ssa_metering" : command => liftTermElabM (runAudit none)
