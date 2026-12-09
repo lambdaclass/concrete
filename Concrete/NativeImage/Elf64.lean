@@ -142,6 +142,12 @@ def LEBytes.ofList (l : List UInt8) : LEBytes := ⟨leValue l, l.length⟩
 
 def LEBytes.ofByteArray (b : ByteArray) : LEBytes := LEBytes.ofList b.data.toList
 
+/-- Bytes given as little-endian 48-byte chunks, lowest first: the value is
+`chunks[0] + 2^384 * chunks[1] + 2^768 * chunks[2] + ...`. Generated fixtures write whole images
+this way, one chunk per line. -/
+def LEBytes.ofChunks (chunks : List Nat) (length : Nat) : LEBytes :=
+  ⟨chunks.foldr (fun c acc => c + 2 ^ 384 * acc) 0, length⟩
+
 theorem leValue_div (l : List UInt8) (i : Nat) (hi : i < l.length) :
     leValue l / 256 ^ i % 256 = (l[i]'hi).toNat := by
   induction l generalizing i with
@@ -172,6 +178,29 @@ theorem LEBytes.get_ofByteArray (b : ByteArray) (i : Nat) :
     (LEBytes.ofByteArray b).get i = b.data[i]? := by
   unfold LEBytes.ofByteArray
   rw [LEBytes.get_ofList, Array.getElem?_toList]
+
+/-- A file that reads byte for byte as an `LEBytes` has its length. -/
+theorem LEBytes.size_of_agree {b : LEBytes} {bytes : ByteArray}
+    (agree : ∀ i, bytes.data[i]? = b.get i) : bytes.size = b.length := by
+  have lt_iff : ∀ i, i < bytes.size ↔ i < b.length := fun i => by
+    have h := agree i
+    unfold LEBytes.get at h
+    constructor
+    · intro hi
+      rw [Array.getElem?_eq_getElem (by simpa using hi)] at h
+      split at h
+      · assumption
+      · exact absurd h (by simp)
+    · intro hi
+      simp only [hi, ite_true] at h
+      rcases Nat.lt_or_ge i bytes.size with hs | hs
+      · exact hs
+      · rw [Array.getElem?_eq_none (by simpa using hs)] at h
+        exact absurd h (by simp)
+  rcases Nat.lt_trichotomy bytes.size b.length with h | h | h
+  · exact absurd ((lt_iff _).mpr h) (Nat.lt_irrefl _)
+  · exact h
+  · exact absurd ((lt_iff _).mp h) (Nat.lt_irrefl _)
 
 /-! ## Powers of two, without bitwise operations -/
 

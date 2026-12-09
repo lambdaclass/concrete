@@ -5,11 +5,11 @@ import ConcreteChecks.NativeImage.Fixtures
 # ELF64 reader controls on the real slice-0 images (R-0754)
 
 Every control goes through the reader the checker uses (`Elf64.parseWith`, then
-`Elf64.parse_ok_of_get` to the whole file) on the header prefix of a committed fixture image, the
+`Elf64.parse_ok_of_get` to the file) on a committed fixture image, whole, the
 compiler's real output (`ConcreteChecks.NativeImage.Fixtures`, which
 `scripts/checks/compiler/native_image_census.lean` checks against the image files, which in turn
 are checked against a fresh build of the current tree). The kernel decides each parse
-(`decide +kernel`); nothing is assumed. Prefixes are `LEBytes` (one little-endian number), so the
+(`decide +kernel`); nothing is assumed. Images are `LEBytes` (one little-endian number), so the
 kernel reads a byte with one big-number division instead of walking an array's list.
 
 Positive controls: all eight images (both targets, both programs, both backends) are accepted for
@@ -28,82 +28,78 @@ namespace ConcreteChecks.NativeImage.ElfControls
 open Concrete.NativeImage.Elf64
 open ConcreteChecks.NativeImage.Fixtures
 
-/-- The reader accepts every file of `size` bytes that starts with `header`. -/
-def Accepts (p : Profile) (header : LEBytes) (size : Nat) : Prop :=
-  ∀ bytes : ByteArray, bytes.size = size →
-    (∀ i, i < header.length → bytes.data[i]? = header.get i) →
+/-- The reader accepts the file whose bytes are `image`. -/
+def Accepts (p : Profile) (image : LEBytes) : Prop :=
+  ∀ bytes : ByteArray, (∀ i, bytes.data[i]? = image.get i) →
     ∃ img, parse p bytes = .ok img ∧ img.bytes = bytes ∧ img.profile = p
 
-theorem accepts {p : Profile} {header : LEBytes} {size : Nat}
-    (hlen : max 64 (readLEFrom header.get 32 8 + readLEFrom header.get 56 2 * 56) ≤ header.length)
-    (accepted : (parseWith p size (readLEFrom header.get)).isOk = true) : Accepts p header size :=
-  fun _ hsize agree =>
-    have ⟨h, ok, _⟩ := parse_ok_of_get hsize (fun i hi => agree i (by omega)) accepted
+theorem accepts {p : Profile} {image : LEBytes}
+    (accepted : (parseWith p image.length (readLEFrom image.get)).isOk = true) : Accepts p image :=
+  fun _ agree =>
+    have ⟨h, ok, _⟩ := parse_ok_of_get (LEBytes.size_of_agree agree) (fun i _ => agree i) accepted
     ⟨⟨_, p, h⟩, ok, rfl, rfl⟩
 
 /-! ## Positive controls: the eight committed images -/
 
 theorem x86_64Linux_answer_lcb_accepted :
-    Accepts x86_64Linux x86_64Linux_answer_lcb x86_64Linux_answer_lcbSize :=
-  accepts (by decide +kernel) (by decide +kernel)
+    Accepts x86_64Linux x86_64Linux_answer_lcb :=
+  accepts (by decide +kernel)
 
 theorem x86_64Linux_answer_llvm_accepted :
-    Accepts x86_64Linux x86_64Linux_answer_llvm x86_64Linux_answer_llvmSize :=
-  accepts (by decide +kernel) (by decide +kernel)
+    Accepts x86_64Linux x86_64Linux_answer_llvm :=
+  accepts (by decide +kernel)
 
 theorem x86_64Linux_trap_lcb_accepted :
-    Accepts x86_64Linux x86_64Linux_trap_lcb x86_64Linux_trap_lcbSize :=
-  accepts (by decide +kernel) (by decide +kernel)
+    Accepts x86_64Linux x86_64Linux_trap_lcb :=
+  accepts (by decide +kernel)
 
 theorem x86_64Linux_trap_llvm_accepted :
-    Accepts x86_64Linux x86_64Linux_trap_llvm x86_64Linux_trap_llvmSize :=
-  accepts (by decide +kernel) (by decide +kernel)
+    Accepts x86_64Linux x86_64Linux_trap_llvm :=
+  accepts (by decide +kernel)
 
 theorem aarch64Linux_answer_lcb_accepted :
-    Accepts aarch64Linux aarch64Linux_answer_lcb aarch64Linux_answer_lcbSize :=
-  accepts (by decide +kernel) (by decide +kernel)
+    Accepts aarch64Linux aarch64Linux_answer_lcb :=
+  accepts (by decide +kernel)
 
 theorem aarch64Linux_answer_llvm_accepted :
-    Accepts aarch64Linux aarch64Linux_answer_llvm aarch64Linux_answer_llvmSize :=
-  accepts (by decide +kernel) (by decide +kernel)
+    Accepts aarch64Linux aarch64Linux_answer_llvm :=
+  accepts (by decide +kernel)
 
 theorem aarch64Linux_trap_lcb_accepted :
-    Accepts aarch64Linux aarch64Linux_trap_lcb aarch64Linux_trap_lcbSize :=
-  accepts (by decide +kernel) (by decide +kernel)
+    Accepts aarch64Linux aarch64Linux_trap_lcb :=
+  accepts (by decide +kernel)
 
 theorem aarch64Linux_trap_llvm_accepted :
-    Accepts aarch64Linux aarch64Linux_trap_llvm aarch64Linux_trap_llvmSize :=
-  accepts (by decide +kernel) (by decide +kernel)
+    Accepts aarch64Linux aarch64Linux_trap_llvm :=
+  accepts (by decide +kernel)
 
 /-- The aarch64 images are linked for 64 KiB pages, so 16 and 64 KiB kernels accept them too. -/
 theorem aarch64_images_accepted_16k_64k :
-    Accepts aarch64Linux16k aarch64Linux_answer_lcb aarch64Linux_answer_lcbSize ∧
-    Accepts aarch64Linux64k aarch64Linux_answer_lcb aarch64Linux_answer_lcbSize ∧
-    Accepts aarch64Linux16k aarch64Linux_answer_llvm aarch64Linux_answer_llvmSize ∧
-    Accepts aarch64Linux64k aarch64Linux_answer_llvm aarch64Linux_answer_llvmSize ∧
-    Accepts aarch64Linux16k aarch64Linux_trap_lcb aarch64Linux_trap_lcbSize ∧
-    Accepts aarch64Linux64k aarch64Linux_trap_lcb aarch64Linux_trap_lcbSize ∧
-    Accepts aarch64Linux16k aarch64Linux_trap_llvm aarch64Linux_trap_llvmSize ∧
-    Accepts aarch64Linux64k aarch64Linux_trap_llvm aarch64Linux_trap_llvmSize :=
-  ⟨accepts (by decide +kernel) (by decide +kernel), accepts (by decide +kernel) (by decide +kernel),
-    accepts (by decide +kernel) (by decide +kernel), accepts (by decide +kernel) (by decide +kernel),
-    accepts (by decide +kernel) (by decide +kernel), accepts (by decide +kernel) (by decide +kernel),
-    accepts (by decide +kernel) (by decide +kernel), accepts (by decide +kernel) (by decide +kernel)⟩
+    Accepts aarch64Linux16k aarch64Linux_answer_lcb ∧
+    Accepts aarch64Linux64k aarch64Linux_answer_lcb ∧
+    Accepts aarch64Linux16k aarch64Linux_answer_llvm ∧
+    Accepts aarch64Linux64k aarch64Linux_answer_llvm ∧
+    Accepts aarch64Linux16k aarch64Linux_trap_lcb ∧
+    Accepts aarch64Linux64k aarch64Linux_trap_lcb ∧
+    Accepts aarch64Linux16k aarch64Linux_trap_llvm ∧
+    Accepts aarch64Linux64k aarch64Linux_trap_llvm :=
+  ⟨accepts (by decide +kernel), accepts (by decide +kernel),
+    accepts (by decide +kernel), accepts (by decide +kernel),
+    accepts (by decide +kernel), accepts (by decide +kernel),
+    accepts (by decide +kernel), accepts (by decide +kernel)⟩
 
 /-- The soundness lemmas instantiated on a real image: the committed x86-64 `answer` LCB image's
 entry is mapped executable, its segments are page-disjoint, no address is writable and executable,
 its `AT_PHDR` is the kernel's, and the memory there holds the file's header table. -/
 theorem x86_64Linux_answer_lcb_sound (bytes : ByteArray)
-    (hsize : bytes.size = x86_64Linux_answer_lcbSize)
-    (agree : ∀ i, i < x86_64Linux_answer_lcb.length →
-      bytes.data[i]? = x86_64Linux_answer_lcb.get i) :
+    (agree : ∀ i, bytes.data[i]? = x86_64Linux_answer_lcb.get i) :
     ∃ img, parse x86_64Linux bytes = .ok img ∧ img.executableAt img.entry = true ∧
       img.segments.Pairwise (fun a b => a.pageEnd img.page ≤ b.pageStart img.page) ∧
       (∀ addr, ¬(img.writableAt addr = true ∧ img.executableAt addr = true)) ∧
       img.headers.phdrAddress = linuxPhdrAddr img.headers.phoff img.segments ∧
       ∀ k, k < img.headers.phnum * 56 → ∃ hb : img.headers.phoff + k < bytes.size,
         img.byteAt (img.headers.phdrAddress + k) = some bytes[img.headers.phoff + k] := by
-  obtain ⟨img, ok, hb, -⟩ := x86_64Linux_answer_lcb_accepted bytes hsize agree
+  obtain ⟨img, ok, hb, -⟩ := x86_64Linux_answer_lcb_accepted bytes agree
   subst hb
   exact ⟨img, ok, entry_executable ok, parse_pairwise_disjoint ok, wxorx ok, parse_phdrAddress ok,
     fun k hk => (parse_phdr_bytes ok hk).elim fun hb h => ⟨hb, h.1⟩⟩
@@ -125,7 +121,7 @@ def refusal {α : Type} : Except Refusal α → Option Refusal
 6 `PT_GNU_STACK`. Row `i` starts at byte `64 + 56 * i`; within a row, `p_type` is at 0, `p_flags`
 at 4, `p_offset` at 8, `p_vaddr` at 16, `p_filesz` at 32, `p_memsz` at 40, `p_align` at 48. -/
 abbrev img := x86_64Linux_answer_lcb
-abbrev size := x86_64Linux_answer_lcbSize
+abbrev size := x86_64Linux_answer_lcb.length
 
 def row (i : Nat) : Nat := 64 + 56 * i
 
@@ -181,7 +177,7 @@ theorem phnum_65536_bound :
 
 /-- Each target's images are refused under the other target's profile. -/
 theorem aarch64_image_as_x86 :
-    check aarch64Linux_answer_lcb aarch64Linux_answer_lcbSize = some (.wrongMachine 183) := by
+    check aarch64Linux_answer_lcb aarch64Linux_answer_lcb.length = some (.wrongMachine 183) := by
   decide +kernel
 theorem x86_image_as_aarch64 : check img size aarch64Linux = some (.wrongMachine 62) := by
   decide +kernel
@@ -352,7 +348,7 @@ theorem tls_duplicate : check (patch (tls 0x1138 0x203138 8 0x40 8) (row 0) 4 PT
 /-- The aarch64 `answer` LCB image: row 1 `PT_LOAD` R at `0x200000` (`0x5e8` bytes), row 2
 `PT_LOAD` R+X at `0x2105f0` (file offset `0x5f0`), entry `0x2105f0`, alignment 64 KiB. -/
 abbrev armImg := aarch64Linux_answer_lcb
-abbrev armSize := aarch64Linux_answer_lcbSize
+abbrev armSize := aarch64Linux_answer_lcb.length
 
 theorem arm_layout :
     phdrAt (readLEFrom armImg.get) (row 1) = ⟨PT_LOAD, 4, 0, 0x200000, 0x5e8, 0x5e8, 0x10000⟩ ∧
