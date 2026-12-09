@@ -9,12 +9,16 @@ BIR builder builds it to the input's BIR with the same bodies and locals filtere
 find in the input at a non-instruction position or at an operation the projection keeps
 (`Interfaces.featureCandidates_filterBodies`).
 
-The fragment the erasure is for is stated on the input's BIR (`UnsupportedOnlyErased`): every
+The fragment of a certificate is stated on the input's BIR (`UnsupportedOnlyErased`): every
 backend feature the profile does not support lies at an instruction, and every instruction at
 which one lies belongs to a component of the certificate. On that fragment a released projection
-builds to well-formed BIR with no unsupported feature (`release_supported`). Whether discovery
-proposes, and the checks release, a certificate that covers every such instruction is not
-stated here; `Driver/Slice1` controls it on fixtures.
+builds to well-formed BIR with no unsupported feature (`release_supported`). For both outcomes of
+the pass, release and decline, the same holds when the certificate discovery proposes covers the
+input (`ReleaseCovers`, `pass_supported`), in particular when the input has no unsupported
+feature (`releaseCovers_of_supported`). That discovery and the checks cover every carrier of the
+erasable fragment (`ErasableFragment`) within the work (`DiscoveryFits`) is not proved: it is
+obligation 2 of the `ZSTErasure` header. `ConcreteChecks/StageInterfaces/ZSTErasure` controls the
+coverage premise on fixtures.
 -/
 
 namespace Concrete.SSA.ZSTErasure
@@ -125,5 +129,78 @@ theorem release_supported {ir output : SSA lang profile} {input : BIR lang profi
   obtain ⟨bir, outputBuilt, supported⟩ := firstUnsupported_erase built fragment
   rw [← projected] at outputBuilt
   exact ⟨bir, outputBuilt, (Concrete.BIR.Build.build_success formed outputBuilt).1, supported⟩
+
+/-- With no unsupported feature, a BIR lies in the fragment of every certificate. -/
+theorem unsupportedOnlyErased_of_supported {input : BIR lang profile}
+    (supported : firstUnsupported (language := language) input = none)
+    (certificate : List ZSTComponent) :
+    UnsupportedOnlyErased (language := language) certificate input := by
+  intro cause member unsupported
+  unfold firstUnsupported at supported
+  rw [List.find?_eq_none] at supported
+  have refused := supported cause member
+  rw [unsupported] at refused
+  exact absurd rfl refused
+
+/-! ## Release completeness: what it ranges over and what it needs
+
+These state the open release-completeness obligation of the `ZSTErasure` header exactly; only
+the reduction (`pass_supported`) and the case without unsupported features
+(`releaseCovers_of_supported`) are proved. -/
+
+/-- **The erasable fragment** of SSA carriers: the carrier builds to BIR, and some valid
+zero-sized certificate of the carrier (`ZSTValid`) covers every backend feature of that BIR the
+profile does not support (`UnsupportedOnlyErased`). It is a predicate on SSA carriers, not on
+source programs; which Slice 1 programs lower into it is not stated. -/
+def ErasableFragment (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    (ir : SSA lang profile) : Prop :=
+  ∃ input certificate, Concrete.BIR.Build.build ir = .ok input ∧ ZSTValid language ir certificate ∧
+    UnsupportedOnlyErased (language := language) certificate input
+
+/-- **Discovery fits the work**: discovery run from `remaining` work is not refused by the
+checker's tick rule. While `release` is unmetered this is the whole budget premise of release
+completeness; metering `release` (header obligation 1) extends it to the release's charge. -/
+def DiscoveryFits (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    (ir : SSA lang profile) (remaining : Nat) : Prop :=
+  ∀ failure, (proposal language ir).run remaining = .error failure →
+    failure.rule ≠ ⟨``Validation.Checker.tick, 1⟩
+
+/-- **What release completeness supplies** for a carrier `ir` that builds to `input`, run from
+`remaining` work: the certificate discovery proposes and the component check keeps covers every
+unsupported feature of `input`, and when the pass declines, `input` has no unsupported feature. -/
+def ReleaseCovers (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    (ir : SSA lang profile) (input : BIR lang profile) (remaining : Nat) : Prop :=
+  UnsupportedOnlyErased (language := language)
+      (discover language ir (candidates language ir remaining).1) input ∧
+    ((pass language ir remaining).1 = none → firstUnsupported (language := language) input = none)
+
+instance (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    (ir : SSA lang profile) (input : BIR lang profile) (remaining : Nat) :
+    Decidable (ReleaseCovers language ir input remaining) := by
+  unfold ReleaseCovers
+  infer_instance
+
+/-- A carrier whose BIR has no unsupported feature is covered at every budget, whether the pass
+releases or declines. -/
+theorem releaseCovers_of_supported {ir : SSA lang profile} {input : BIR lang profile}
+    (supported : firstUnsupported (language := language) input = none) (remaining : Nat) :
+    ReleaseCovers language ir input remaining :=
+  ⟨unsupportedOnlyErased_of_supported supported _, fun _ => supported⟩
+
+/-- **Both outcomes reach the backend.** For a well-formed carrier that builds and is covered,
+what the registered adapter hands on (the release, or the input when the pass declines) builds to
+well-formed BIR in which the backend scanner finds nothing unsupported. -/
+theorem pass_supported {ir : SSA lang profile} {input : BIR lang profile} {remaining : Nat}
+    (formed : SSA.WF (language := language) ir) (built : Concrete.BIR.Build.build ir = .ok input)
+    (covers : ReleaseCovers language ir input remaining) :
+    ∃ bir, Concrete.BIR.Build.build ((pass language ir remaining).1.elim ir Prod.fst) = .ok bir ∧
+      bir.WF (language := language) ∧ firstUnsupported (language := language) bir = none := by
+  obtain ⟨covered, declined⟩ := covers
+  cases released : (pass language ir remaining).1 with
+  | none =>
+    exact ⟨input, built, (Concrete.BIR.Build.build_success formed built).1, declined released⟩
+  | some result =>
+    obtain ⟨output, witness⟩ := result
+    exact release_supported (witness := witness) released built covered
 
 end Concrete.SSA.ZSTErasure

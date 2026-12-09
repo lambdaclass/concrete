@@ -984,6 +984,23 @@ def MeteredPass.Certified {language : CoreLanguage} {lang : LoweringLanguage lan
       (pass input budget).1 = some (candidate, account) →
       ∃ acc, PassPostLang (language := language) input candidate acc
 
+/-- A metered pass returns exact accounts when, at every budget, it leaves at most the work it
+received and the account it returns with every candidate it releases from a well-formed input
+witnesses the pass postcondition (the metered form of `IRPass.ExactAccount`). -/
+def MeteredPass.ExactAccount {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (pass : MeteredPass lang profile) : Prop :=
+  ∀ input budget, (pass input budget).2 ≤ budget ∧
+    ∀ candidate account, AtLang.WF (language := language) input →
+      (pass input budget).1 = some (candidate, account) →
+      PassPostLang (language := language) input candidate account
+
+/-- Exact accounts certify a metered pass: the returned account is the witness. -/
+theorem MeteredPass.certified_of_exactAccount {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile} {pass : MeteredPass lang profile}
+    (exact : pass.ExactAccount (language := language)) : pass.Certified (language := language) :=
+  fun input budget => ⟨(exact input budget).1, fun candidate account formed released =>
+    ⟨account, (exact input budget).2 candidate account formed released⟩⟩
+
 /-- Certification of a pass at insertion point `k`: `MeteredPass.Certified` at the SSA point, and
 elsewhere the pass postcondition for every candidate released from a well-formed input. -/
 def PassAt.Certified {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}

@@ -132,9 +132,11 @@ any certificate, and `pass_postLang` that of the pass at any budget:
    `theorem pass_postLang (released : (pass language input remaining).1 = some (output, witness))
       (formed : SSA.WF (language := language) input) :
       PassPostLang (language := language) (k := .ssa) input output witness`
-from `release_sound` and `refines`. `pass_certified` states `MeteredPass.Certified`: at every
-budget the pass leaves at most the work it was given, and every release satisfies the
-postcondition.
+from `release_sound` and `refines`. `pass_exactAccount` states `MeteredPass.ExactAccount`: at
+every budget the pass leaves at most the work it was given, and the account returned with every
+release from a well-formed input witnesses the postcondition. `pass_certified`
+(`MeteredPass.Certified`, which asks only for some witnessing account) follows by
+`MeteredPass.certified_of_exactAccount`.
 
 ## Proved: budget decline (brief-v2 step 8, part of obligation 3)
 
@@ -159,17 +161,18 @@ remaining) → ∃ checked, checkProducerRenaming memory ssa = .ok (checked, rem
     (passed : (registry (passes profile)).ssaPasses.run (ssa, remaining) = .ok (output, left)) :
     (∃ checked, checkProducerRenaming memory ssa = .ok (checked, remaining)) ∧
       output = (release _ ssa (discover _ ssa (candidates _ ssa remaining).1)).elim ssa Prod.fst ∧
-      left = (candidates _ ssa remaining).2 ∧ left ≤ remaining ∧ remaining ≤ profile.maxSSAWork ∧
-      (profile.maxSSAWork - remaining) + (remaining - left) ≤ profile.maxSSAWork`
-So the renaming check and discovery together spend at most `profile.maxSSAWork` on a registered
-run. Projection and validation (`release`) are not yet metered (obligation 1 below).
+      left = (candidates _ ssa remaining).2 ∧ left ≤ remaining ∧ remaining ≤ profile.maxSSAWork`
+So the renaming check and discovery draw on one budget and together spend
+`profile.maxSSAWork - left ≤ profile.maxSSAWork` on a registered run (arithmetic on the last two
+conjuncts). Projection and validation (`release`) are not yet metered (obligation 1 below).
 
-## Proved: release on the fragment (brief-v2 step 8, part of obligation 4)
+## Proved: release on the certificate's fragment (brief-v2 step 8, part of obligation 4)
 
 `Interfaces/Formation.featureCandidates_filterBodies` and `BIR/Build.build_filterBodies` show that
 filtering bodies and locals commutes with the BIR build and adds no unsupported backend feature.
-`ZSTErasure/Features.UnsupportedOnlyErased certificate input` (decidable) states the fragment on
-the input's BIR: every feature the profile does not support lies at an instruction whose
+`ZSTErasure/Features.UnsupportedOnlyErased certificate input` (decidable) states the fragment of
+`certificate` on the input's BIR (a premise on the certificate, not a characterization of
+generated programs; that is `ErasableFragment`, obligation 2): every feature the profile does not support lies at an instruction whose
 operations all belong to components of `certificate` (`ErasedAt`).
 `ZSTErasure/Features.release_supported`:
    `(released : release language ir certificate = some (output, witness))
@@ -226,55 +229,117 @@ estimate, not a theorem.
 `Driver/Slice1.passes` is the Slice 1 bundle. It registers `pass` once, as the only intra-IR
 pass, at the SSA point (`registered_once`). The sealed registered chain places the SSA passes
 between `buildSSA` and `buildBIR`, and `ssaPasses_run` computes what they do to any carrier and
-the work beside it. `zst_certified` derives `MeteredPass.Certified` from `pass_certified`.
+the work beside it. `zst_exactAccount` states `MeteredPass.ExactAccount` from
+`pass_exactAccount`, and `zst_certified` derives `MeteredPass.Certified` from it.
 Every edge of both routes is validated (`validated`) and, on an LCB profile, trusted
 (`trusted`).
 
 ## Remaining step 8 obligations (brief-v2 step 8)
 
-1. Work bound: charge projection and validation (`erase`, `account`, `checkZSTComponent` in
-   `discover`, `checkZST`, `Concrete.SSA.checkHandoff`, `checkAccountsForLang`, all inside
-   `release`) against the same budget, from the work `candidates` left, with exhaustion
-   declining (`none`) and the pass handing on what they left; `ssaStage_one_budget` then bounds
-   the whole SSA stage, not only the renaming check and discovery. Prove that every Slice 1
-   carrier `buildSSA` hands off on either route and profile fits the budget, or a proved bound
-   at the existing `buildSSA` resource boundary. Dense claims (ISS-0174): the certificate holds
-   one typestate per component and reachable block, so propagation is `Ω(components · blocks)`
-   even when each component acts in one block; a sparse claim format (states only where a
-   component acts or joins) is tracked, not designed.
-2. Release completeness on the generated fragment: `Driver/Slice1.release_supported` assumes
-   that the pass releases (`(pass _ ssa remaining).1.isSome`) and that the carrier's BIR is in
-   the fragment of the discovered certificate (`UnsupportedOnlyErased (discover _ ssa
-   (candidates _ ssa remaining).1) input`). Both are controlled on fixtures, not proved. The
-   statement to prove, for a source-level predicate on Slice 1 programs still to be defined
-   (`GeneratedZSTFragment`: every unsupported backend feature of the carrier's BIR is a
-   lifetime, construction, move or destructure of an empty-layout root that only such
-   operations use):
-   `theorem release_complete (profile : Profile) (route : Route) {memory ssa remaining input}
+1. Work bound: charge projection and validation (`erase`, `account`, `checkZST`,
+   `Concrete.SSA.checkHandoff`, `checkAccountsForLang`, all inside `release`, and the component
+   check `checkZSTComponent` that `discover` runs inside `pass` before `release`) against the
+   same budget, from the work `candidates` left, with exhaustion declining (`none`) and the pass
+   handing on what they left; `ssaStage_one_budget` then bounds the whole SSA stage, not only the
+   renaming check and discovery, and `DiscoveryFits` (obligation 2) extends to their charge.
+   Prove that every Slice 1 carrier `buildSSA` hands off on either route and profile fits the
+   budget, or a proved bound at the existing `buildSSA` resource boundary. Dense claims
+   (ISS-0174): the certificate holds one typestate per component and reachable block, so
+   propagation is `Ω(components · blocks)` even when each component acts in one block; a sparse
+   claim format (states only where a component acts or joins) is tracked, not designed.
+2. Release completeness on the erasable fragment. `ZSTErasure/Features` defines, in Lean:
+   `ErasableFragment language ir` (the carrier builds to some `input`, and some certificate with
+   `ZSTValid language ir certificate` has `UnsupportedOnlyErased certificate input`; a predicate
+   on SSA carriers, not on source programs: which Slice 1 programs lower into it is not stated),
+   `DiscoveryFits language ir remaining` (the budget premise: `(proposal language ir).run
+   remaining` is not refused by the rule `⟨``Validation.Checker.tick, 1⟩`) and
+   `ReleaseCovers language ir input remaining` (the discovered certificate
+   `discover language ir (candidates language ir remaining).1` has `UnsupportedOnlyErased` on
+   `input`, and `(pass language ir remaining).1 = none → firstUnsupported input = none`).
+   The statement, for both outcomes:
+   `theorem release_complete (profile : Profile)
+      {memory : Memory (sliceLoweringLanguage sliceOne) profile}
+      {ssa output : SSA (sliceLoweringLanguage sliceOne) profile} {remaining left : Nat}
+      (built : (registry (passes profile)).buildSSA.run memory = .ok (ssa, remaining))
+      (fragment : ErasableFragment (sliceLanguage sliceOne) ssa)
+      (enough : DiscoveryFits (sliceLanguage sliceOne) ssa remaining)
+      (passed : (registry (passes profile)).ssaPasses.run (ssa, remaining) = .ok (output, left)) :
+      ∃ bir, (registry (passes profile)).buildBIR.run (output, left) = .ok bir ∧
+        bir.WF (language := sliceLanguage sliceOne) ∧
+        firstUnsupported (language := sliceLanguage sliceOne) bir = none`
+   Proved: `Driver/Slice1.release_complete_of_covers`, the same conclusion from
+   `(birBuilt : Concrete.BIR.Build.build ssa = .ok input)` and
+   `(covers : ReleaseCovers (sliceLanguage sliceOne) ssa input remaining)` in place of
+   `fragment` and `enough` (from `ZSTErasure/Features.pass_supported`), and
+   `Driver/Slice1.release_complete_of_supported`, the same conclusion at every budget when
+   `firstUnsupported input = none` (`releaseCovers_of_supported`; the fixture
+   `addition_declined` is such a carrier). Remaining, consumed by `release_complete_of_covers`
+   to give `release_complete` (`fragment` supplies `input` and `birBuilt`):
+   `theorem release_covers (profile : Profile)
+      {memory : Memory (sliceLoweringLanguage sliceOne) profile}
+      {ssa : SSA (sliceLoweringLanguage sliceOne) profile}
+      {input : BIR (sliceLoweringLanguage sliceOne) profile} {remaining : Nat}
       (built : (registry (passes profile)).buildSSA.run memory = .ok (ssa, remaining))
       (birBuilt : Concrete.BIR.Build.build ssa = .ok input)
-      (generated : GeneratedZSTFragment ssa input)
-      (enough : discovery and release fit in `remaining`, from obligation 1) :
-      (pass _ ssa remaining).1.isSome ∧
-        UnsupportedOnlyErased (discover _ ssa (candidates _ ssa remaining).1) input`
-   It needs completeness of discovery (`candidates` proposes every such component) and of the
-   checks (`checkZST`, `checkHandoff`, `checkAccountsForLang` accept its projection).
+      (fragment : ErasableFragment (sliceLanguage sliceOne) ssa)
+      (enough : DiscoveryFits (sliceLanguage sliceOne) ssa remaining) :
+      ReleaseCovers (sliceLanguage sliceOne) ssa input remaining`
+   It needs completeness of discovery (on a well-formed carrier `proposal` fails only by the
+   tick rule, and for every component of a valid certificate the components discovered from its
+   roots pass `checkZSTComponent` and own every operation it owns) and of the checks (`account`,
+   `checkZST`, `checkHandoff` and `checkAccountsForLang` accept the projection along the
+   discovered certificate). That `release_covers` holds is not established; if it fails, the
+   fragment is narrowed, not the conclusion. `enough` is not vacuous: `moveChain_budget_threshold`
+   shows discovery refused by the tick rule at work 14087.
 3. Receipt replay bound to the ordered endpoints, for step 9 / 7d.4 integration
-   (`wip/slice0-step7d4` owns the receipt; nothing of it is built here). It needs:
-   (a) `Registry.Carriers` to record the SSA pass endpoint: a field
-       `ssaPassed : SSA (sliceLoweringLanguage slice) profile × Nat` set from
-       `r.ssaPasses.run (ssa, remaining)` in `afterAdmissionCarriers`, `carriers` and
-       `carriersAfterParse`, with `(registry passes).buildSSA.run c.memory = .ok (c.ssa, w)`,
-       `(registry passes).ssaPasses.run (c.ssa, w) = .ok c.ssaPassed` and
-       `(registry passes).buildBIR.run c.ssaPassed = .ok c.bir` for some `w` (today `Carriers.ssa`
-       is the carrier before the SSA passes and the passes' output is not recorded);
-   (b) a Slice 1 instance in the claim registry: `ExecutableInstance ⟨sliceOne, .lcb, route⟩`
-       with `passes p = Driver.Slice1.passes p.val`, selected by `Driver.selectClaim`, so that
-       `Certificate.InstanceRunAt` binds the receipt's BIR to the registered Slice 1 run;
-   (c) the evidence graph to order the endpoints: an obligation for the SSA intra-IR pass,
-       kernel-checked by `Driver/Slice1.zst_certified`, on which `.bir` depends
-       (`HasDependencies graph .bir [.frontend, <ssa pass obligation>]`), checked by
-       `ReceiptGraphChecks` under `OrderedGraph`.
+   (`wip/slice0-step7d4` owns the receipt; nothing of it is built here). Stated against that
+   branch's names (`Driver.Carriers`, `Driver.ExecutableInstance`, `Driver.ClaimRegistry`,
+   `Driver.selectClaim`, `Certificate.InstanceRunAt`, `Certificate.RegistryReceiptChecks`,
+   `Evidence.Obligation`) and its convention that each carrier is the output of its pass block,
+   after merging this branch's metered SSA point. It needs:
+   (a) the SSA endpoints recorded in the carriers, set in `afterAdmissionCarriers`, `carriers`
+       and `carriersAfterParse`:
+       `structure Carriers (slice : Slice) (profile : Profile) where
+          mir : MIR (sliceLoweringLanguage slice) profile
+          memory : Memory (sliceLoweringLanguage slice) profile
+          ssaBuilt : SSA (sliceLoweringLanguage slice) profile × Nat
+          ssa : SSA (sliceLoweringLanguage slice) profile × Nat
+          bir : BIR (sliceLoweringLanguage slice) profile
+          output : BackendOutput profile
+        theorem carriers_ssa {slice : Slice} {profile : Profile} (passes : Passes slice profile)
+            (route : Route) (input : Source) {c : Carriers slice profile}
+            (ran : carriers passes route input = .ok c) :
+            (registry passes).buildSSA.run c.memory = .ok c.ssaBuilt ∧
+              (registry passes).ssaPasses.run c.ssaBuilt = .ok c.ssa ∧
+              ∃ bir, (registry passes).buildBIR.run c.ssa = .ok bir ∧
+                (registry passes).birPasses.run bir = .ok c.bir`
+       (on Slice 1 `birPasses` is empty, so `c.bir` is `buildBIR`'s output);
+   (b) a registered Slice 1 instance and claim, selected by the replay registration:
+       `def slice1Instance (route : Route) : ExecutableInstance ⟨sliceOne, .lcb, route⟩ :=
+          ⟨fun p => Driver.Slice1.passes p.val⟩
+        theorem slice1_selectClaim (route : Route) (p : ProfileFor .lcb) :
+            ∃ sel, Driver.selectClaim registry ⟨sliceOne, .lcb, route⟩ p (slice1Claim route) =
+              .ok sel ∧ sel.inst = slice1Instance route`
+       for the replay registration `registry : Certificate.ClaimRegistry` (which needs
+       `registry.select ⟨sliceOne, .lcb, route⟩ = .ok (slice1Instance route)` and a
+       `registry.claims` entry whose `ClaimId` `slice1Claim route` has key
+       `⟨sliceOne, .lcb, route⟩` and the codec's format), so that
+       `InstanceRunAt sel.inst sel.profile input bir output` unfolds to a Slice 1 `carriersFor`
+       run with `c.bir = bir`;
+   (c) the evidence graph ordering the endpoints: a constructor `Obligation.ssaPass` (with its
+       wire tag in the evidence codecs and its `factsFromEvidence` case), and, at a Slice 1
+       selection `sel` with `graph := r.certificate.evidenceGraph ++ r.evidenceGraph`, the
+       conjuncts of `RegistryReceiptChecks`
+       `Replays sel.codec.evidence graph .ssaPass
+          (∀ p : ProfileFor .lcb, MeteredPass.ExactAccount (language := sliceLanguage sliceOne)
+            (SSA.ZSTErasure.pass (sliceLanguage sliceOne) (lang := sliceLoweringLanguage sliceOne)
+              (profile := p.val))) ∧
+        (∃ node ∈ graph, node.obligation = .bir) ∧
+        HasDependencies graph .bir [.frontend, .ssaPass]`
+       where `Driver/Slice1.zst_exactAccount` is the kernel-checked evidence. Today
+       `ReceiptGraphChecks` checks dependencies only of `.external` premises and `.finalImage`,
+       and `HasDependencies` alone holds vacuously when a node is absent, so the presence
+       conjuncts are required.
 -/
 
 namespace Concrete.SSA.ZSTErasure

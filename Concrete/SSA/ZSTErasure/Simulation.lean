@@ -607,11 +607,16 @@ theorem pass_postLang {input output : SSA lang profile} {remaining : Nat} {witne
     PassPostLang (language := language) (k := .ssa) input output witness :=
   release_postLang released formed
 
-/-- **The erasure is certified** as a metered pass: it leaves at most the work it is given, and
-every release satisfies the pass postcondition. -/
-theorem pass_certified : (pass language (lang := lang) (profile := profile)).Certified
+/-- **The erasure returns exact accounts** as a metered pass: it leaves at most the work it is
+given, and the account of every release witnesses the pass postcondition. -/
+theorem pass_exactAccount : (pass language (lang := lang) (profile := profile)).ExactAccount
     (language := language) :=
   fun input remaining => ⟨(pass_spends input remaining).2,
-    fun _ account formed released => ⟨account, pass_postLang released formed⟩⟩
+    fun _ _ formed released => pass_postLang released formed⟩
+
+/-- **The erasure is certified** as a metered pass, with its returned accounts as witnesses. -/
+theorem pass_certified : (pass language (lang := lang) (profile := profile)).Certified
+    (language := language) :=
+  MeteredPass.certified_of_exactAccount pass_exactAccount
 
 end Concrete.SSA.ZSTErasure

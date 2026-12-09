@@ -131,6 +131,38 @@ theorem moveChain_budget_threshold :
   unfold budgetOutcome
   refine ⟨?_, ?_, ?_⟩ <;> (rw [ssaOf_eq_sparse _ _ _]; decide +kernel)
 
+/-- Whether the carrier's own BIR is covered by the certificate discovered from the work beside
+it, at both outcomes of the pass (`ReleaseCovers`, the premise of
+`Driver.Slice1.release_complete_of_covers`); `none` when the carrier does not build. -/
+def coveredAt (route : Route) (bytes : ByteArray) (p : Profile := profile) : Option Bool :=
+  (ssaOf route bytes p).bind fun (ssa, remaining) =>
+    match Concrete.BIR.Build.build ssa with
+    | .ok input => some (decide (Concrete.SSA.ZSTErasure.ReleaseCovers language ssa input remaining))
+    | .error _ => none
+
+/-- The discovered certificate covers `consume` and `move-chain` on the registered route. -/
+theorem consume_covered : coveredAt .checked consume = some true := by
+  unfold coveredAt; rw [ssaOf_eq_sparse]; decide +kernel
+
+theorem moveChain_covered : coveredAt .checked moveChain = some true := by
+  unfold coveredAt; rw [ssaOf_eq_sparse]; decide +kernel
+
+/-- At work 14087 discovery is refused by its tick rule (`moveChain_budget_threshold`), the pass
+declines with the zero-sized root still unsupported, so coverage fails; at 14088 it holds. -/
+theorem moveChain_covered_threshold :
+    coveredAt .checked moveChain (atBudget 14087) = some false ∧
+      coveredAt .checked moveChain (atBudget 14088) = some true := by
+  unfold coveredAt
+  refine ⟨?_, ?_⟩ <;> (rw [ssaOf_eq_sparse _ _ _]; decide +kernel)
+
+/-- A program without zero-sized roots: its BIR has nothing unsupported, so it is covered at both
+outcomes (`releaseCovers_of_supported`, `Driver.Slice1.release_complete_of_supported`). -/
+theorem addition_supported :
+    withoutPass .checked "fn main() -> u8 {\n  return 20 + 22;\n}\n".toUTF8 = some (true, true, true) ∧
+      coveredAt .checked "fn main() -> u8 {\n  return 20 + 22;\n}\n".toUTF8 = some true := by
+  unfold withoutPass coveredAt
+  refine ⟨?_, ?_⟩ <;> (rw [ssaOf_eq_sparse]; decide +kernel)
+
 /-- A program without zero-sized roots: the pass declines, and the adapter keeps the input. -/
 theorem addition_declined :
     afterPass .checked "fn main() -> u8 {\n  return 20 + 22;\n}\n".toUTF8 = some none := by

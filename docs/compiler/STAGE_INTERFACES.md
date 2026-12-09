@@ -1774,19 +1774,32 @@ Controls (`ConcreteChecks/StageInterfaces/ZSTErasure.lean`) use carriers from by
   `UnsupportedOnlyErased` of `Driver/Slice1.release_supported` holds for the certificate
   discovered on the registered route; `consume_uncovered` decides that it fails for the empty
   certificate.
+- `consume_covered` and `moveChain_covered` decide `ReleaseCovers`, the premise of
+  `Driver/Slice1.release_complete_of_covers`, on the registered route;
+  `moveChain_covered_threshold` decides that it fails at work 14087, where discovery is refused by
+  its tick rule, and holds at 14088; `addition_supported` decides that the addition program's BIR
+  has nothing unsupported and is covered.
 
 `ZSTErasure/Simulation.refines` proves the execution refinement by two-way finite stuttering, and
-`release_postLang` and `pass_postLang` the pass postcondition. `pass_exhausted` proves that the
+`release_postLang` and `pass_postLang` the pass postcondition; `pass_exactAccount` states it for the
+account the pass returns (`MeteredPass.ExactAccount`), and `Driver/Slice1.zst_exactAccount` at the
+registered pass. `pass_exhausted` proves that the
 pass declines when discovery exhausts the budget. `buildSSA` hands the carrier with the work it
-left, and discovery runs from that work: `Driver/Slice1.ssaStage_one_budget` proves the SSA
-stage's metered work is at most `profile.maxSSAWork`. `Driver/Slice1.release_supported` proves
-that on the generated fragment (`UnsupportedOnlyErased`) a released output builds BIR that is
-`BIR.WF` with `firstUnsupported = none`. The metering audit checks discovery from the root
+left, and discovery runs from that work: `Driver/Slice1.ssaStage_one_budget` proves that the
+renaming check and discovery together spend at most `profile.maxSSAWork`; `release` is not
+metered. `Driver/Slice1.release_supported` proves that when the carrier's BIR is in the fragment
+of the certificate discovery proposed (`UnsupportedOnlyErased`, a premise on that certificate) a
+released output builds BIR that is `BIR.WF` with `firstUnsupported = none`.
+`Driver/Slice1.release_complete_of_covers` proves the same for both outcomes, release and
+decline, when the discovered certificate covers the carrier's BIR (`ReleaseCovers`), and
+`release_complete_of_supported` when that BIR has no unsupported feature. The metering audit checks discovery from the root
 `candidates` under the strict discipline, with its budget pinned to the handed work. `Driver/Slice1.passes`
 registers the pass once, as the only SSA pass, between `buildSSA` and `buildBIR`. Both Slice 1 routes are validated
 (`Driver/Slice1.validated`). The controls project through that registered edge. The open
 obligations are listed in the module header: metering `release` in the same budget, release
-completeness on the generated fragment, and receipt replay bound to the ordered endpoints.
+completeness on the erasable fragment (`ErasableFragment`, a predicate on SSA carriers; the
+remaining lemma is `release_covers`), and receipt replay bound to the ordered endpoints, stated as
+Lean signatures for the 7d.4 branch.
 
 #### Equation ownership and manifest
 

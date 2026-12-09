@@ -9,8 +9,10 @@ Discovery proposes the zero-sized components of an SSA carrier (`ZSTComponent`).
 trusted: the formation checker `checkZST` (`Interfaces/Formation`) decides every proposal.
 
 Discovery runs in the SSA checker's budgeted monad (`SSARenamingCheck.CheckM`) and is charged
-against `profile.maxSSAWork` (`proposal`, `candidates`). Running out of budget gives the empty
-proposal, so the pass declines (`ZSTErasure.pass_exhausted`).
+against the `remaining` work handed to `candidates`, which on the registered route is what
+`buildSSA`'s renaming check left of `profile.maxSSAWork` (`Driver/Slice1.ssaStage_one_budget`).
+Running out of budget gives the empty proposal, so the pass declines
+(`ZSTErasure.pass_exhausted`).
 
 For each function:
 1. One pass over the blocks records every operation shaped like a component action
