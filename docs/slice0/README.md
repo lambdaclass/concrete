@@ -108,6 +108,12 @@ Real machine code and OS execution remain outside the proved endpoints.
 See the [current registered theorem coverage](../../Concrete/README.md#the-end-to-end-theorem).
 Run `.lake/build/bin/concrete facts` for the current theorem coverage and premises.
 
+CI independently re-checks all theorems of `ConcreteSpec`,
+`ConcreteSpecEvidence` and `Concrete` with con-leche in verified mode and
+nanoda. The [re-check](../../scripts/proofs/external.sh) includes every
+theorem's transitive declaration dependencies and verifies that the exported
+declarations match Lean's environment.
+
 <!-- TODO-GENERATED: Report proof replay, native conformance and stack-policy results separately from the integrated claim registry, replay checks and release qualification. -->
 
 ## Assumptions

@@ -9,9 +9,47 @@ in the header of `axioms.sh`, including its full per-theorem golden comparison.
 
 The proof fixtures and planted controls build as `ConcreteSpecEvidence`, which
 imports `ConcreteSpec`. The specification's import boundary excludes evidence.
-The trust and kernel replay jobs check both libraries. The external check exports
-both theorem populations together, and `axioms.sh` keeps a separate golden for
-each library.
+The external check exports both theorem populations together and exports the
+compiler's `Concrete` theorem population separately. The two exports use their
+own root environments. Each includes private and generated theorems and all the
+declarations they depend on. Each stream must contain every theorem in its
+axiom goldens. The compiler stream must also contain the Slice 0 trusted-base
+theorems and at least one theorem from each theorem-bearing Concrete source
+module. The module check reads declarations directly from the per-module
+kernel artifacts, including private declarations and shared realizations.
+
+Run `bash scripts/proofs/external.sh spec` or
+`bash scripts/proofs/external.sh compiler` in `nix develop .#extcheck`.
+The default runs both. Each pass deletes its corruptions after their assertions
+and removes the pristine stream before the next pass starts. CI runs the two
+jobs in parallel after the Lean build on merge candidates. Pull requests run
+the spec and evidence job.
+
+The December 9, 2026 measurements used tree
+`d2353fc58d5e5ed76bcdfd9cafb973fef70d2067` on `fede-256gb` (Linux
+6.8.0-147-generic, x86-64, AMD Ryzen 9 9950X3D, 30 CPUs available), with Lean
+4.35.0, `LEAN_NUM_THREADS=4`, and warm build and checker caches. GNU time recorded
+elapsed time and peak process RSS for each complete invocation, including all
+controls.
+
+| Target | Selected theorems | Exported theorems | Export bytes | Elapsed (s) | Peak RSS (KiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Spec and evidence | 13,567 | 18,435 | 309,895,897 | 499.29 | 4,095,236 |
+| Compiler | 13,197 | 22,824 | 642,806,224 | 1,000.91 | 6,660,140 |
+
+The compiler stream covered 12,739 distinct golden names and all 146
+theorem-bearing modules among 154 Concrete source modules. Its pristine export
+took 20 seconds, followed by 207 seconds for con-leche and 46 seconds for
+nanoda. Exported theorem counts include transitive dependencies. To repeat
+the local measurements on a Linux host with GNU time, measure each target
+from outside its Nix shell:
+
+```sh
+LEAN_NUM_THREADS=4 /usr/bin/time -f 'Elapsed: %e s, peak process RSS: %M KiB' \
+  nix develop .#extcheck --command bash scripts/proofs/external.sh compiler
+```
+
+Use `spec` for the spec and evidence run.
 
 The governing owner decisions are 2026-11-08, “yes to 6 things”, item 2 (the
 axioms golden becomes a property check over standard axioms, with only named

@@ -23,8 +23,13 @@ TMP="$(mktemp -d)" || { echo "FATAL: mktemp failed" >&2; exit 2; }
 trap 'rm -rf "$TMP"' EXIT
 export LC_ALL=C
 
-command -v lake >/dev/null || { echo "error: $CHECK_NAME needs Lean's lake on PATH (elan)" >&2; exit 2; }
-LAKE="$(command -v lake)"
+if [ -n "${PROOF_PROJECT_PIN:-}" ]; then
+  source "$PROOFS_DIR/project_toolchain.sh" || exit 2
+  select_project_toolchain "$PROOF_PROJECT_PIN" || exit 2
+else
+  LAKE="$(type -P lake)" || { echo "error: $CHECK_NAME needs Lean's lake on PATH (elan)" >&2; exit 2; }
+  PROOF_LEAN=lean
+fi
 
 source_modules() {
   { echo "$1.lean"; find "$1" -name '*.lean'; } | sed -E 's#\.lean$##; s#/#.#g' | sort -u
@@ -47,7 +52,7 @@ run_enumerator() {
   local setup
   setup=$(mktemp "$TMP/enumerator-setup.XXXXXX") || return 1
   "$LAKE" setup-file "$src" > "$setup" || return 1
-  "$LAKE" env env -u LEAN_PATH PROOF_SETUP="$setup" lean --setup="$setup" "$src"
+  "$LAKE" env env -u LEAN_PATH PROOF_SETUP="$setup" "$PROOF_LEAN" --setup="$setup" "$src"
 }
 
 population() {

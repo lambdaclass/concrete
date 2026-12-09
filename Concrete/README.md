@@ -509,7 +509,7 @@ R-0575 extends the facts command with per-file and per-function reports.
    sources, every constant, import-closure coverage and examples retained as named declarations.
    The compiler import allow-list enumerates existing modules under `ConcreteSpec`, `Concrete`, `Lean` and the pinned `LeanCompilerBackend`. It also permits the single pinned module `Std.Data.HashMap.Lemmas`, used by SSA. [Import check](../scripts/proofs/lean_lex.py).
    The trusted-base golden (gate 9) also fixes each headline theorem's axioms (a `sorryAx` fails it).
-   R-0553 owns the compiler totality audit. R-0702 owns external re-checking of the spec and compiler proof closures, in coordination with R-0553. `scripts/proofs/external.sh` currently replays `ConcreteSpec` and `ConcreteSpecEvidence`.
+   R-0553 owns the compiler totality audit. R-0702 owns external re-checking of the spec and compiler proof closures, in coordination with R-0553. [The external re-check](../scripts/proofs/external.sh) exports every theorem of `ConcreteSpec`, `ConcreteSpecEvidence` and `Concrete` with its transitive declaration dependencies, compares the declarations with Lean's environment, and checks both exports with con-leche in verified mode and nanoda.
 3. **Premise registry and stage coverage.** The trusted-base gate checks the premise table. The indexed pipeline has a separate stage and end-to-end contract audit.
 4. **Conformance, both backends:** each `bir:` row in `tests/manifest.tsv` runs through:
    - the Lean `run`;
