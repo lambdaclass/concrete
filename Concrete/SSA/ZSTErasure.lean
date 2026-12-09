@@ -10,9 +10,11 @@ SSA checker's budgeted monad, charged against the work `buildSSA` left (`candida
 component is closed under whole-root move links, and its claimed block typestates are
 propagated from the entry block along successor edges. An exhausted budget proposes nothing.
 
-`release` projects along the proposal and releases the projection only when the certificate, the
-output's formation and the account check (`release_sound`). `pass` runs discovery from the work
-handed to it and then `release`; `Driver/Slice1.passes` registers it.
+`release` projects along the proposal and releases the projection with its account only when the
+certificate checks (`checkZST`). The output's formation and the account are proved, not
+re-checked: `ZSTErasure/Release.release_sound` derives them from the certificate's validity and
+the input's formation. `pass` runs discovery from the work handed to it and then `release`;
+`Driver/Slice1.passes` registers it.
 
 ## Proved: execution refinement (brief-v2 step 8, obligation 1)
 
@@ -125,6 +127,28 @@ handed to it and then `release`; `Driver/Slice1.passes` registers it.
    equal effects, and `ProgRel.refines` gives the infinite traces and
    target safety.
 
+## Proved: formation and account of the projection (brief-v2 step 8, part of obligation 1)
+
+`ZSTErasure/WF.erase_wf` and `ZSTErasure/Account.account_accountsFor`:
+   `theorem erase_wf (formed : SSA.WF (language := language) ir)
+      (valid : ZSTValid language ir certificate) :
+      SSA.WF (language := language) (erase certificate ir)`
+   `theorem account_accountsFor (formed : SSA.WF (language := language) ir)
+      (valid : ZSTValid language ir certificate) :
+      ∃ witness, account certificate ir = some witness ∧
+        AccountsForLang (language := language) (point := .ssa) ir (erase certificate ir) witness`
+So `release` no longer runs `Concrete.SSA.checkHandoff` on its output or `checkAccountsForLang`
+on its account; it still runs `checkZST`, whose soundness (`checkZST_sound`) supplies `valid`.
+`ZSTErasure/Release.release_sound` takes the input's formation as a premise and derives the
+output's formation and the account from these theorems. Every caller already has that premise:
+`pass_postLang` and `MeteredPass.ExactAccount` assume a well-formed input, and the Slice 1
+theorems derive it from `buildSSA` (`Driver/Slice1.release_supported` now takes the
+`buildSSA` run that produced the carrier). `account` is `none` only on an input whose function
+names or block ids repeat (`account_isSome`); `release` keeps that case, which declines.
+The decomposition into 32 lemmas and its proofs were produced with automated provers
+(Goedel-Prover-V3) and Claude helpers against commit 1a0dafd5e and kernel-checked; the modules
+port them with shared helpers de-duplicated, and premises the proofs did not use removed.
+
 ## Proved: pass postcondition (brief-v2 step 8, obligation 2)
 
 `ZSTErasure/Simulation.release_postLang` proves the postcondition of a projection released along
@@ -164,7 +188,8 @@ remaining) → ∃ checked, checkProducerRenaming memory ssa = .ok (checked, rem
       left = (candidates _ ssa remaining).2 ∧ left ≤ remaining ∧ remaining ≤ profile.maxSSAWork`
 So the renaming check and discovery draw on one budget and together spend
 `profile.maxSSAWork - left ≤ profile.maxSSAWork` on a registered run (arithmetic on the last two
-conjuncts). Projection and validation (`release`) are not yet metered (obligation 1 below).
+conjuncts). Projection, the account and the certificate check (`release`) are not yet metered
+(obligation 1 below).
 
 ## Proved: release on the certificate's fragment (brief-v2 step 8, part of obligation 4)
 
@@ -176,13 +201,16 @@ generated programs; that is `ErasableFragment`, obligation 2): every feature the
 operations all belong to components of `certificate` (`ErasedAt`).
 `ZSTErasure/Features.release_supported`:
    `(released : release language ir certificate = some (output, witness))
+    (formed : SSA.WF (language := language) ir)
     (built : Concrete.BIR.Build.build ir = .ok input)
     (fragment : UnsupportedOnlyErased certificate input) :
     ∃ bir, Concrete.BIR.Build.build output = .ok bir ∧ bir.WF ∧ firstUnsupported bir = none`
 and `Driver/Slice1.release_supported` states it through the registered SSA passes and `buildBIR`
-(`(registry (passes profile)).buildBIR.run (output, left) = .ok bir`), for the certificate
-discovery proposes from the work beside the carrier. `ZSTErasure/Projection.release_buildBIR`
-proves `BIR.WF` on release at the existing frame-slot boundary. The controls
+(`(registry (passes profile)).buildBIR.run (output, left) = .ok bir`), for the carrier `buildSSA`
+hands off (`formed` follows from `buildSSA_wf`) and the certificate discovery proposes from the
+work beside it. `ZSTErasure/Release.release_buildBIR`
+proves `BIR.WF` on release from a well-formed input at the existing frame-slot boundary. The
+controls
 `moveChain_inFragment` and `consume_inFragment` check the premise on the registered route;
 `consume_uncovered` checks that it fails without a certificate.
 
@@ -236,9 +264,11 @@ Every edge of both routes is validated (`validated`) and, on an LCB profile, tru
 
 ## Remaining step 8 obligations (brief-v2 step 8)
 
-1. Work bound: charge projection and validation (`erase`, `account`, `checkZST`,
-   `Concrete.SSA.checkHandoff`, `checkAccountsForLang`, all inside `release`, and the component
-   check `checkZSTComponent` that `discover` runs inside `pass` before `release`) against the
+1. Work bound: charge projection and validation (`erase`, `account` with its `Account.mkChecked`
+   key checks, and `checkZST`, all inside `release`, and the component check `checkZSTComponent`
+   that `discover` runs inside `pass` before `release`; `release` no longer runs
+   `Concrete.SSA.checkHandoff` or `checkAccountsForLang`, whose verdicts `erase_wf` and
+   `account_accountsFor` prove) against the
    same budget, from the work `candidates` left, with exhaustion declining (`none`) and the pass
    handing on what they left; `ssaStage_one_budget` then bounds the whole SSA stage, not only the
    renaming check and discovery, and `DiscoveryFits` (obligation 2) extends to their charge.
@@ -286,9 +316,9 @@ Every edge of both routes is validated (`validated`) and, on an LCB profile, tru
       ReleaseCovers (sliceLanguage sliceOne) ssa input remaining`
    It needs completeness of discovery (on a well-formed carrier `proposal` fails only by the
    tick rule, and for every component of a valid certificate the components discovered from its
-   roots pass `checkZSTComponent` and own every operation it owns) and of the checks (`account`,
-   `checkZST`, `checkHandoff` and `checkAccountsForLang` accept the projection along the
-   discovered certificate). That `release_covers` holds is not established; if it fails, the
+   roots pass `checkZSTComponent` and own every operation it owns) and of the certificate check (`checkZST` accepts the
+   discovered certificate; `account` is `some` on a well-formed carrier by `account_isSome`, and
+   the output's formation and account are proved by `erase_wf` and `account_accountsFor`). That `release_covers` holds is not established; if it fails, the
    fragment is narrowed, not the conclusion. `enough` is not vacuous: `moveChain_budget_threshold`
    shows discovery refused by the tick rule at work 14087.
 3. Receipt replay bound to the ordered endpoints, for step 9 / 7d.4 integration
@@ -426,8 +456,11 @@ def account (certificate : List ZSTComponent) (ir : SSA lang profile) : Option A
     graph.blocks.toList.map (blockAccount certificate fn)) ir.functions
   Account.mkChecked (entries.flatMap Prod.fst) (entries.flatMap Prod.snd)
 
-/-- **Release along a certificate**: project along `certificate`, and release the projection
-only when the certificate, the output's formation and the account all check; otherwise decline. -/
+/-- **Release along a certificate**: project along `certificate`, and release the projection with
+its account only when the certificate checks (`checkZST`); otherwise decline. The output's
+formation and the account are not re-checked: on a well-formed input they follow from validity
+(`ZSTErasure/WF.erase_wf`, `ZSTErasure/Account.account_accountsFor`), and `account` is `none` only
+on an input whose function names or block ids repeat (`ZSTErasure/Account.account_isSome`). -/
 def release (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (input : SSA lang profile) (certificate : List ZSTComponent) :
     Option (SSA lang profile × Account) :=
@@ -436,10 +469,7 @@ def release (language : CoreLanguage) {lang : LoweringLanguage language.operands
   match account certificate input with
   | none => none
   | some witness =>
-    if checkZST language input certificate &&
-        Concrete.SSA.checkHandoff (language := language) output &&
-        checkAccountsForLang (language := language) (point := .ssa) input output witness then
-      some (output, witness)
+    if checkZST language input certificate then some (output, witness)
     else none
 
 /-- **The zero-sized representation pass**, metered at the SSA point. It runs discovery from the
@@ -480,45 +510,6 @@ theorem pass_exhausted {language : CoreLanguage} {lang : LoweringLanguage langua
       .error ⟨⟨``Validation.Checker.tick, 1⟩, site⟩) :
     pass language input remaining = (none, 0) :=
   pass_proposal_failed exhausted
-
-/-- What a released projection satisfies: it is the projection along the certificate, which is
-valid, it is well formed, it keeps the project, entry and declarations, it invents no mutable
-local, and the witness accounts for every occurrence. `ZSTErasure/Simulation.release_postLang`
-adds the execution refinement. -/
-theorem release_sound {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} {input output : SSA lang profile} {certificate : List ZSTComponent}
-    {witness : Account}
-    (released : release language input certificate = some (output, witness)) :
-    ZSTValid language input certificate ∧
-      output = erase certificate input ∧
-      SSA.WF (language := language) output ∧
-      output.project = input.project ∧ output.entry = input.entry ∧
-      output.declarations = input.declarations ∧
-      (∀ fn roots, (fn, roots) ∈ output.mutableLocals →
-        ∀ root ∈ roots, ∃ srcRoots, (fn, srcRoots) ∈ input.mutableLocals ∧ root ∈ srcRoots) ∧
-      AccountsForLang (language := language) (point := .ssa) input output witness := by
-  unfold release at released
-  dsimp only at released
-  split at released
-  · cases released
-  · split at released
-    · cases released
-    · rename_i accounted
-      split at released
-      · rename_i checked
-        cases released
-        simp only [Bool.and_eq_true] at checked
-        obtain ⟨⟨certified, formed⟩, accounts⟩ := checked
-        refine ⟨checkZST_sound certified, rfl,
-          (Concrete.SSA.checkHandoff_iff _).mp formed, rfl, rfl, rfl, ?_,
-          (checkAccountsForLang_eq_true_iff _ _ _).mp accounts⟩
-        intro fn roots member root kept
-        simp only [erase, List.mem_map] at member
-        obtain ⟨⟨fn', srcRoots⟩, source, same⟩ := member
-        simp only [Prod.mk.injEq] at same
-        obtain ⟨rfl, rfl⟩ := same
-        exact ⟨srcRoots, source, (List.mem_filter.mp kept).1⟩
-      · cases released
 
 #guard_msgs (drop info) in #print axioms eraseBlock.eq_1
 

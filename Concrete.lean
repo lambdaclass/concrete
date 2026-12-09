@@ -67,6 +67,9 @@ import Concrete.SSA.ZSTErasure.AddressIsolation
 import Concrete.SSA.ZSTErasure.StoreKeys
 import Concrete.SSA.ZSTErasure.ProjectedFrame
 import Concrete.SSA.ZSTErasure.Retained
+import Concrete.SSA.ZSTErasure.Account
+import Concrete.SSA.ZSTErasure.WF
+import Concrete.SSA.ZSTErasure.Release
 import Concrete.SSA.ZSTErasure.Initial
 import Concrete.SSA.ZSTErasure.AddressProjection
 import Concrete.SSA.ZSTErasure.WriteProjection

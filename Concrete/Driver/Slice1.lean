@@ -22,10 +22,11 @@ from `SSA.ZSTErasure.pass_exactAccount`; `zst_certified` follows), and a decline
 to its input. Every edge of both routes is therefore validated (`validated`), and on an LCB
 profile every edge has trivial trust (`trusted`).
 
-When the carrier's BIR lies in the fragment of the certificate discovery proposed
-(`SSA.ZSTErasure.UnsupportedOnlyErased`, a premise on that certificate, not a characterization of
-generated programs), a released erasure's output builds BIR through the registered `buildBIR`
-that is well formed and passes the backend feature scan (`release_supported`). For both outcomes,
+When the BIR of the carrier `buildSSA` hands off lies in the fragment of the certificate discovery
+proposed (`SSA.ZSTErasure.UnsupportedOnlyErased`, a premise on that certificate, not a
+characterization of generated programs), a released erasure's output builds BIR through the
+registered `buildBIR` that is well formed and passes the backend feature scan
+(`release_supported`). For both outcomes,
 release and decline, the same holds when the discovered certificate covers the carrier's BIR
 (`SSA.ZSTErasure.ReleaseCovers`, `release_complete_of_covers`), and so whenever that BIR has no
 unsupported feature (`release_complete_of_supported`). That discovery covers every carrier of the
@@ -105,13 +106,28 @@ theorem ssaStage_one_budget (profile : Profile)
   have within := Concrete.Memory.ReferenceSSA.buildSSAWithWork_within built
   exact ⟨Concrete.Memory.ReferenceSSA.buildSSAWithWork_renaming built, rfl, handed, spends, within⟩
 
+/-- The carrier `buildSSA` hands off is well formed. -/
+private theorem buildSSA_formed (profile : Profile)
+    {memory : Memory (sliceLoweringLanguage sliceOne) profile}
+    {ssa : SSA (sliceLoweringLanguage sliceOne) profile} {remaining : Nat}
+    (built : (registry (passes profile)).buildSSA.run memory = .ok (ssa, remaining)) :
+    SSA.WF (language := sliceLanguage sliceOne) ssa :=
+  Concrete.Memory.ReferenceSSA.buildSSA_wf (memory := memory) (by
+    change Prod.fst <$> Concrete.Memory.ReferenceSSA.buildSSAWithWork memory = .ok ssa
+    change Concrete.Memory.ReferenceSSA.buildSSAWithWork memory = .ok (ssa, remaining) at built
+    rw [built]
+    rfl)
+
 /-- **Release on the fragment through the registered bundle.** When the registered SSA passes
-release the erasure of a carrier from the work beside it, and the carrier builds to BIR in the
-fragment of the certificate discovery proposed from that work, the registered `buildBIR` builds
+release the erasure of the carrier `buildSSA` hands off from the work beside it, and the carrier
+builds to BIR in the fragment of the certificate discovery proposed from that work, the registered `buildBIR` builds
 what the passes hand on to well-formed BIR in which the backend scanner finds nothing
 unsupported. -/
-theorem release_supported (profile : Profile) {ssa output : SSA (sliceLoweringLanguage sliceOne) profile}
+theorem release_supported (profile : Profile)
+    {memory : Memory (sliceLoweringLanguage sliceOne) profile}
+    {ssa output : SSA (sliceLoweringLanguage sliceOne) profile}
     {input : BIR (sliceLoweringLanguage sliceOne) profile} {remaining left : Nat}
+    (ssaBuilt : (registry (passes profile)).buildSSA.run memory = .ok (ssa, remaining))
     (passed : (registry (passes profile)).ssaPasses.run (ssa, remaining) = .ok (output, left))
     (released : (Concrete.SSA.ZSTErasure.pass (sliceLanguage sliceOne) ssa remaining).1.isSome)
     (built : Concrete.BIR.Build.build ssa = .ok input)
@@ -125,19 +141,8 @@ theorem release_supported (profile : Profile) {ssa output : SSA (sliceLoweringLa
   obtain ⟨⟨projected, witness⟩, releasedEq⟩ := Option.isSome_iff_exists.mp released
   rw [releasedEq] at passed
   cases passed
-  exact Concrete.SSA.ZSTErasure.release_supported releasedEq built fragment
-
-/-- The carrier `buildSSA` hands off is well formed. -/
-private theorem buildSSA_formed (profile : Profile)
-    {memory : Memory (sliceLoweringLanguage sliceOne) profile}
-    {ssa : SSA (sliceLoweringLanguage sliceOne) profile} {remaining : Nat}
-    (built : (registry (passes profile)).buildSSA.run memory = .ok (ssa, remaining)) :
-    SSA.WF (language := sliceLanguage sliceOne) ssa :=
-  Concrete.Memory.ReferenceSSA.buildSSA_wf (memory := memory) (by
-    change Prod.fst <$> Concrete.Memory.ReferenceSSA.buildSSAWithWork memory = .ok ssa
-    change Concrete.Memory.ReferenceSSA.buildSSAWithWork memory = .ok (ssa, remaining) at built
-    rw [built]
-    rfl)
+  exact Concrete.SSA.ZSTErasure.release_supported releasedEq (buildSSA_formed profile ssaBuilt) built
+    fragment
 
 /-- **Release completeness, reduced to coverage.** On a registered Slice 1 run, when the carrier
 `buildSSA` hands off builds to BIR that the certificate discovered from the work beside it covers

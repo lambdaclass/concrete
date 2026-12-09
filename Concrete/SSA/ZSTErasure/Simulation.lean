@@ -1,6 +1,7 @@
 import Concrete.SSA.ZSTErasure.ReturnProjection
 import Concrete.Memory.SSARenamingSim.Rank
 import Concrete.SSA.ZSTErasure.Initial
+import Concrete.SSA.ZSTErasure.Release
 
 namespace Concrete.SSA.ZSTErasure
 
@@ -597,7 +598,7 @@ theorem release_postLang {input output : SSA lang profile} {certificate : List Z
     (formed : SSA.WF (language := language) input) :
     PassPostLang (language := language) (k := .ssa) input output witness := by
   obtain ⟨valid, rfl, outputFormed, project, entry, declarations, mutable, accounts⟩ :=
-    release_sound released
+    release_sound released formed
   exact ⟨outputFormed, project, entry, declarations, mutable, accounts, refines formed valid⟩
 
 /-- A candidate the pass releases from any budget satisfies the pass postcondition. -/

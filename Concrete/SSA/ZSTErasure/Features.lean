@@ -1,4 +1,4 @@
-import Concrete.SSA.ZSTErasure.Projection
+import Concrete.SSA.ZSTErasure.Release
 
 /-!
 # Zero-sized erasure at the backend feature scan
@@ -12,8 +12,8 @@ find in the input at a non-instruction position or at an operation the projectio
 The fragment of a certificate is stated on the input's BIR (`UnsupportedOnlyErased`): every
 backend feature the profile does not support lies at an instruction, and every instruction at
 which one lies belongs to a component of the certificate. On that fragment a released projection
-builds to well-formed BIR with no unsupported feature (`release_supported`). For both outcomes of
-the pass, release and decline, the same holds when the certificate discovery proposes covers the
+of a well-formed input builds to well-formed BIR with no unsupported feature
+(`release_supported`). For both outcomes of the pass, release and decline, the same holds when the certificate discovery proposes covers the
 input (`ReleaseCovers`, `pass_supported`), in particular when the input has no unsupported
 feature (`releaseCovers_of_supported`). That discovery and the checks cover every carrier of the
 erasable fragment (`ErasableFragment`) within the work (`DiscoveryFits`) is not proved: it is
@@ -115,20 +115,21 @@ theorem firstUnsupported_erase {ir : SSA lang profile} {input : BIR lang profile
     rw [Option.isSome_iff_ne_none] at erased
     exact erased (Option.isNone_iff_eq_none.mp keeps)
 
-/-- **Release on the fragment.** A projection released along any certificate from an input that
-builds and lies in the certificate's fragment builds to well-formed BIR in which the backend
-scanner finds nothing unsupported. -/
+/-- **Release on the fragment.** A projection released along any certificate from a well-formed
+input that builds and lies in the certificate's fragment builds to well-formed BIR in which the
+backend scanner finds nothing unsupported. -/
 theorem release_supported {ir output : SSA lang profile} {input : BIR lang profile}
     {certificate : List ZSTComponent} {witness : Account}
     (released : release language ir certificate = some (output, witness))
+    (formed : SSA.WF (language := language) ir)
     (built : Concrete.BIR.Build.build ir = .ok input)
     (fragment : UnsupportedOnlyErased (language := language) certificate input) :
     ∃ bir, Concrete.BIR.Build.build output = .ok bir ∧ bir.WF (language := language) ∧
       firstUnsupported (language := language) bir = none := by
-  obtain ⟨_, projected, formed, _⟩ := release_sound released
+  obtain ⟨_, projected, outputFormed, _⟩ := release_sound released formed
   obtain ⟨bir, outputBuilt, supported⟩ := firstUnsupported_erase built fragment
   rw [← projected] at outputBuilt
-  exact ⟨bir, outputBuilt, (Concrete.BIR.Build.build_success formed outputBuilt).1, supported⟩
+  exact ⟨bir, outputBuilt, (Concrete.BIR.Build.build_success outputFormed outputBuilt).1, supported⟩
 
 /-- With no unsupported feature, a BIR lies in the fragment of every certificate. -/
 theorem unsupportedOnlyErased_of_supported {input : BIR lang profile}
@@ -201,6 +202,6 @@ theorem pass_supported {ir : SSA lang profile} {input : BIR lang profile} {remai
     exact ⟨input, built, (Concrete.BIR.Build.build_success formed built).1, declined released⟩
   | some result =>
     obtain ⟨output, witness⟩ := result
-    exact release_supported (witness := witness) released built covered
+    exact release_supported (witness := witness) released formed built covered
 
 end Concrete.SSA.ZSTErasure
