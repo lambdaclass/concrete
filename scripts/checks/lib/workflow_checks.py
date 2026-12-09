@@ -54,7 +54,7 @@ QUOTED_LITERAL = re.compile(r"'([^']*)'")
 ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 LAKE_SCRIPT_RE = re.compile(r"(?:^|/)scripts/(?:checks/compiler|proofs|spec)/")
 SHELL_KEYWORDS = frozenset({
-    "if", "then", "elif", "else", "do", "while", "until", "!", "{", "}", "time", "coproc",
+    "if", "then", "elif", "else", "do", "while", "until", "!", "{", "}", "coproc",
 })
 SHELL_BINARIES = frozenset({"bash", "sh", "dash", "zsh", "ksh"})
 GIT_INVALIDATING_SUBCOMMANDS = frozenset({
@@ -785,6 +785,35 @@ def _analyze_simple_command(words, redirections, heredocs, substitutions, events
             words = rest[i:]
             continue
 
+        if base == "time":
+            i = 0
+            while i < len(rest):
+                tok = rest[i]
+                if tok == "--":
+                    i += 1
+                    break
+                if tok in {"-f", "-o"} or (
+                    len(tok) > 2 and ("--format".startswith(tok) or "--output".startswith(tok))
+                ):
+                    i += 2
+                    continue
+                if tok.startswith("-"):
+                    # GNU short options can be bundled, with f/o consuming the suffix.
+                    if not tok.startswith("--"):
+                        for offset, flag in enumerate(tok[1:], start=1):
+                            if flag in "fo":
+                                i += int(offset == len(tok) - 1)
+                                break
+                    i += 1
+                    continue
+                break
+            words = rest[i:]
+            if cmd == "time":
+                # Bash's timing keyword can precede a pipeline with assignments.
+                while words and (words[0] in SHELL_KEYWORDS or ENV_ASSIGN_RE.match(words[0])):
+                    words = words[1:]
+            continue
+
         if base == "timeout":
             i = 0
             while i < len(rest):
@@ -1473,6 +1502,9 @@ def check_workflows(names):
 
     workflow = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
     check_inventory(workflow, names)
+    skip_compiler = copy.deepcopy(workflow)
+    skip_compiler["jobs"][COMPILER_RECHECK]["if"] = "${{ github.event_name != 'merge_group' }}"
+    expect_failure(check_inventory, "must skip only on pull requests", skip_compiler, names)
     shard_count = check_mutation_shards(workflow)
     print(f"  ok   {MUTATION_JOB} runs {shard_count} refusal shards and memory exhaustion once")
 
@@ -1525,6 +1557,8 @@ def check_workflows(names):
                    lambda job, step: step.update({"continue-on-error": "true"}))
     reader_control("a conditional restore step", "without a soft-fail",
                    lambda job, step: step.update({"if": "always()"}), job="external-recheck-spec")
+    reader_control("a conditional spec re-check job", "must not be skippable or soft-fail",
+                   lambda job, step: job.update({"if": "success()"}), job="external-recheck-spec")
     reader_control("a soft-failing reader job", "must not be skippable or soft-fail",
                    lambda job, step: job.update({"continue-on-error": "true"}), job="kernel-replay")
     reader_control("a restore fed another key", "must pass exactly",
@@ -1551,6 +1585,17 @@ def check_workflows(names):
         expect_failure(check_build_wiring, PROOF_BUILD_ACTION_DIR, workflow, changed_action, label=label)
 
     # Controls on lean-action, checkout cleanliness, repository build paths, and restore-keys.
+    timed = copy.deepcopy(workflow)
+    steps = timed["jobs"][COMPILER_RECHECK]["steps"]
+    index = next(i for i, step in enumerate(steps) if "external.sh compiler" in step.get("run", ""))
+    steps[index]["run"] = (
+        "/usr/bin/time -avf '%e s' --output=timing.log -- bash scripts/proofs/external.sh compiler"
+    )
+    check_cache_steps(timed, local_actions=local_actions)
+    steps.insert(index, {"uses": "actions/checkout@v4"})
+    expect_failure(check_cache_steps, "must run after actions/checkout", timed, local_actions=local_actions,
+                   label="a timed external re-check after an unverified checkout")
+
     retry_cache = copy.deepcopy(workflow)
     retry = next(step for step in retry_cache["jobs"]["spec"]["steps"]
                  if step.get("uses", "").startswith("leanprover/lean-action@") and "if" in step)

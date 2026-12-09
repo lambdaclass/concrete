@@ -371,7 +371,7 @@ jobs:
         shell: "nix develop .#extcheck --command bash --noprofile --norc -eo pipefail {0}"
         run: |
           echo "Runner: $(hostname) ($(uname -sm), $(nproc) CPUs), commit $GITHUB_SHA"
-          /usr/bin/time -f 'Elapsed: %e s, peak process RSS: %M KiB' bash scripts/proofs/external.sh spec
+          bash scripts/proofs/external.sh spec
 
   external-recheck-compiler:
     name: External re-check (compiler)
@@ -394,7 +394,7 @@ jobs:
         shell: "nix develop .#extcheck --command bash --noprofile --norc -eo pipefail {0}"
         run: |
           echo "Runner: $(hostname) ($(uname -sm), $(nproc) CPUs), commit $GITHUB_SHA"
-          /usr/bin/time -f 'Elapsed: %e s, peak process RSS: %M KiB' bash scripts/proofs/external.sh compiler
+          bash scripts/proofs/external.sh compiler
 
   # The oracle check on a GitHub-hosted runner (ISS-0005, P13; R-0564): proves that a runner other than
   # concrete-ci-2 gets a verified oracle from the release alone. A missing, corrupt or unverifiable
