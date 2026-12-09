@@ -1,5 +1,6 @@
 import Concrete.Evidence.Records
 import Concrete.Driver.Slice0Registration
+import Concrete.Evidence.Replay
 
 /-!
 # Record codec controls (R-0743 step 7d.4)
@@ -73,6 +74,14 @@ example : (Canonical.encode certificate).take (3 + (Canonical.encode claim).leng
 example : receiptFile.read (bytes.set 0 0x43) = none := by decide +kernel
 example : receiptFile.read (bytes ++ [0]) = none := by decide +kernel
 example : receiptFile.read bytes.dropLast = none := by decide +kernel
+
+-- Replay refuses a truncated receipt file at its first step, decoding: the checked term returns
+-- `false` before selection, whatever the registry and the other inputs.
+example : Replay.check (slice0Claims ⟨fun _ _ => True⟩)
+    ⟨bytes.dropLast, ImageTheorem.Sanity.answerInput, none, ByteArray.empty, identity.compiler,
+      identity.spec, ⟨Digest.of .assembly "a".toUTF8, Digest.of .objectFile "o".toUTF8,
+        Digest.of .objectFile "p".toUTF8, [], receipt.executable⟩⟩ = false := by
+  decide +kernel
 
 -- A digest whose bytes are one short inside the tree is refused.
 example : (Canonical.codec (Digest .bir)).read [1, 31] = none ∧

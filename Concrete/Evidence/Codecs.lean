@@ -33,9 +33,15 @@ That duplication is resolved as follows, and nothing else may be added beside th
   composed from the codecs here; a registration supplies only an evidence reader
   (`Certificate.ClaimEvidence`), never an encoder.
 * **Digest route: `Concrete.Evidence.Digest`.** One digest type (32 bytes, `Digest.codec` with no
-  length prefix) and one hash (`Digest.of`). No registration supplies a hash; every check compares
-  a recorded digest with `Digest.of` of the payload. The manifest identity uses the same route
-  (`Driver.Project.ManifestIdentity.present`).
+  length prefix) and one hash (`Digest.sha`, partial: SHA-256 refuses messages of 2^61 bytes or
+  more). No registration supplies a hash; every check is the fail-closed equation
+  `Digest.sha d payload = some recorded`, so a payload outside SHA-256's domain fails every check.
+  The manifest identity uses the same route (`Driver.Project.ManifestIdentity.present`). The
+  native build's tool pins and its published `sha256sum` inventory (`Native.Policy`,
+  `Native.Trace.inventory`) are a separate external format, raw hex SHA-256 of the tool and output
+  bytes with no domain separation: they are inputs of the native runner, not evidence digests,
+  and replay never compares them with evidence digests; it checks the certificate's own `tool`,
+  object and executable digests by this route.
 * **Envelope: `envelope`.** A record file starts with the magic `concrete-evidence` and nothing
   else; the format version is the claim's (`ClaimId.format`), stored once, and replay's claim
   selection (`Driver.selectClaim`) refuses any format other than the registered codec's. The
@@ -45,63 +51,79 @@ That duplication is resolved as follows, and nothing else may be added beside th
 ## Kernel replay: the checked function and what it must check
 
 `concrete verify` reads local files only (no network, no compiler, assembler or linker) and asks
-the Lean kernel to evaluate one closed Boolean term
+the Lean kernel to evaluate one closed Boolean term, `Replay.check registry inputs = true`
+(`Concrete.Evidence.Replay`), in the environment of the pinned Concrete library; the external
+checkers re-check the exported roots. Three steps happen outside the term, and each enters it as
+an explicit field of `Replay.Inputs`, never as an assumption of the checked function:
 
-  `Replay.check registry limits receiptBytes sourceBytes manifestBytes? files = true`
+* **File bytes.** The verifier reads the receipt file, the source file and the root manifest (if
+  any) and the published files the run determines (`lcb_body.s`, `lcb_rt.ssa`) into the term as
+  bytes, by the fixed names of the publication layout (`Native.Publication.SafeName`, never names
+  taken from the receipt). That the bytes are the files' is the file-reading clause of
+  `P_lean_runtime`.
+* **Native file digests.** The files only the native tools produce (`lcb_rt.s`, the runtime
+  lowering's output; `lcb_body.o`, `lcb_rt.o`; the pinned link inputs; the executable) are too
+  large to hash by reduction. The verifier hashes them with the compiled `Digest.sha` (the
+  streaming SHA-256, equal to the specification by `Sha256.hashStreaming_eq_hash`), and the term
+  receives the digests (`Replay.NativeDigests`). That they are `Digest.sha` of the published bytes
+  is `P_lean_runtime` with `P_lean_compiler`; `Replay.sound` takes it as the hypothesis
+  `NativeDigests.Hashes` over the build. They bind the run only through the native handoffs
+  (`Premises.RegistryLCBHandoffs`, the native premises) and the image binding (R-0754, ISS-0157).
+* **Compiler and specification identity.** A library cannot contain its own digest, so the
+  compiler and specification digests the receipt must record are inputs of the term
+  (`Replay.Inputs.compiler`, `spec`), computed by the verifier from the pinned library's build
+  identity bytes. That these are the identity of the library whose kernel checks the term is a
+  premise of the replay environment, not of the term: `Replay.sound` takes it as the hypothesis
+  that `Digest.sha .compiler ctx.compiler` and `Digest.sha .spec ctx.spec` are the inputs. It is
+  to be registered in the premise catalog with `concrete verify` (obligation of the producer and
+  verifier step).
 
-over the exact bytes it read, in the environment of the pinned Concrete library, and the external
-checkers re-check the exported roots. Everything below happens inside `Replay.check`, so the only
-unverified step is the verifier reading the named files' bytes into the term (named with the
-publication clause of `P_lean_runtime`). Each check names the theorem that makes it sound; those
-not yet proved are the obligations of round 3, stated exactly:
+Everything else happens inside `Replay.check`, and `Replay.sound` states exactly what passing it
+establishes:
 
-1. **Decode.** `Codec.readWithin receiptLimit` on `receiptBytes` with the receipt record codec.
-   Sound by `Codec.readWithin_eq_some_iff`: the bytes are exactly the receipt's canonical
-   encoding and within the limit. (Round 3: the record codec, composed from this module.)
-2. **Select.** `Driver.selectClaim registry key p r.certificate.claim`, with `key` and `p` read from
-   the decoded claim and profile (`Premises.RegistryLCBProfile`, `RegistryLLVMProfile`). Sound by
-   `Driver.selectClaim_ok`: the instance, the claim (statement, format, evidence version) and the
-   codec are the registration's, so the receipt's format is the codec's and its key's backend is
-   the profile's.
-3. **Identity.** `IdentityMatches` (source digest and path, compiler and specification digests of
-   the pinned library the verifier runs in) and `ProjectMatches` (manifest identity, language-rules
-   version and SSA work limit against the manifest bytes, through `Driver.Project.resolve`).
-4. **Run.** The selected instance's run at the recorded profile on the source
-   (`Driver.KernelEval.runSparse`, equal to the driver's run by `run_of_sparse`), giving the BIR
-   carrier and the backend output: `InstanceRunAt`, whose uniqueness (`InstanceRunAt.unique`)
-   makes them the only carriers the receipt can bind.
-5. **Output digests.** `PreLinkEnvelope` / `RegistryLLVMPreLinkChecks`: the BIR digest and each
-   backend-input digest against `Digest.of` of the canonical encoding of the recomputed carriers,
-   each payload `Digest.Defined` (decided in the kernel). Sound by `Digest.of_eq`: a passing digest
-   determines the recomputed payload up to `Sha256Collision` (`P_digest_binding`).
-6. **Published files.** The published directory is read by the fixed names of the backend's
-   publication layout (`Native.Publication.SafeName`, checked on every name), never by names taken
-   from the receipt. A file the run determines is compared with the recomputed bytes, not with a
-   recorded digest: `component.ll` and `launcher.ll` with `LLVMInput.bytesAt`, the LCB runtime input
-   with `LCBInput.runtimeInput`. A file only the native tools produce (assemblies, objects, the
-   executable) is compared with its recorded digest, and binds the run only through the image
-   binding: `imageValidated` replays the final-image claim over the source program (R-0754,
-   ISS-0157); `driverAttested` leaves the native premises open and `concrete facts` reports them.
-7. **Profile.** The recorded BIR slot bound, image stack bound and SSA work limit: the slot bound
-   by the run (`InstanceRunAt`), the work limit by `ProjectMatches`, the stack bound by the image
-   binding only (`ImageClaim.provedStack`, `P_image_stack`), as `InstanceRunAt` documents.
-8. **Graph and facts.** `ReceiptGraphChecks`; the facts are `factsFromEvidence` of the graph.
+1. **Decode.** `Codec.readWithin receiptLimit` on the receipt bytes with the receipt file codec
+   (`Records.receiptFile`). Sound by `Codec.readWithin_eq_some_iff`: the bytes are exactly the
+   receipt's canonical encoding and within the limit.
+2. **Select.** `Driver.selectClaim registry key p r.certificate.claim`, with the key's slice and
+   route from the recorded claim, the LCB backend, and `p` the LCB profile the recorded profile
+   selects (`Premises.RegistryLCBProfile`). Sound by `Driver.selectClaim_ok`.
+3. **Run.** The selected instance's run at the recorded profile on the source
+   (`Driver.carriersFor`), giving the BIR carrier and the backend output: `InstanceRunAt`, whose
+   uniqueness (`InstanceRunAt.unique`) makes them the only carriers the receipt can bind; and the
+   in-process body assembly of that output (`Backend.EmitLCB.assemble`).
+4. **Identity and project.** The source digest and path against the source, the compiler and
+   specification digests against the inputs, and `ProjectMatches` against the manifest bytes.
+5. **Digests.** Every digest the kernel can recompute is checked by `Digest.sha` of the
+   recomputed payload: the BIR carrier, the LCB function, job and trap table (canonical
+   encodings), the runtime input, the body assembly, and the certificate's own canonical encoding
+   (the receipt's certificate digest). The native file digests are compared with
+   `Replay.NativeDigests`. The published `lcb_body.s` and `lcb_rt.ssa` are compared byte for byte
+   with the recomputed body assembly and runtime input.
+6. **Envelope.** The claim's format is the library's record format, the lowering path is the LCB
+   path of the recorded target, and the claim is the selection's.
 
-Soundness (round 3): `Replay.check … = true → SelectedReceiptChecks …` (and the LLVM and refusal
-counterparts), then `Driver.run_refines` / `Driver.run_realizes_llvm` give the source-level claim.
+`Replay.sound` concludes, from `Replay.check registry inputs = true` and the two hypotheses above,
+the existence of the decoded receipt, its selection and the run's carriers with every conjunct of
+`RegistryReceiptChecks` that does not name the native build's tools or note format:
+`PreLinkEnvelope`, `InstanceRunAt`, `ProjectMatches`, the claim, and the format, executable and
+certificate digests of `ReceiptEnvelope`. Still open, as obligations of the next round, stated
+exactly: the replay commands and execution-trust list of `ReceiptEnvelope` (they are the replay
+context's, an input like the identity); `ReceiptGraphChecks` (to be decided in the term);
+`PreLinkToolsMatch` and `NoteMatches` (they name the native tools and the note format, so they
+stay premises of the native handoff, `Native.lcb_handoffs`); the LLVM counterpart
+(`SelectedLLVMPreLinkChecks`, whose module files the run determines and are compared byte for
+byte); and the refusal counterpart (`RegistryRefusalChecks`, decoding `Records.refusalFile`).
+Then `Driver.run_refines` / `Driver.run_realizes_llvm` give the source-level claim.
 
-**Cost.** The kernel hashes only what it recomputes or must bind: the source, the manifest and
-the canonical carrier encodings (SHA-256 evaluates at roughly 200 ms per KiB in the kernel, ample
-for Slice 0 programs). It never hashes an executable: the native files' digests are compared by
-the verifier's compiled SHA-256, whose agreement with the kernel's definition is proved
-(`Sha256.hashStreaming_eq_hash`, `hashChunks_eq_hash`) and whose execution is `P_lean_runtime`.
-Re-running the whole compiler by reduction is Slice 0's method; per-pass witnesses (R-0582) replace
-it after Slice 0 without changing the schema (graph nodes) or this procedure (step 4 checks the
-witnesses instead of re-running the passes).
+**Cost.** The kernel hashes only what it recomputes: the source, the manifest, the canonical
+carrier and certificate encodings and the body assembly (SHA-256 evaluates at roughly 200 ms per
+KiB in the kernel, ample for Slice 0 programs). Re-running the whole compiler by reduction is
+Slice 0's method; per-pass witnesses (R-0582) replace it after Slice 0 without changing the schema
+(graph nodes) or this procedure (step 3 checks the witnesses instead of re-running the passes).
 
 **Extensibility.** A registration (`Driver.ClaimRegistry`) is per library version: replay runs the
 pinned library's pipeline, so a receipt is verified by the library that produced it (its compiler
-identity, step 3). Within one library a key `(slice, backend, route)` has one claim. A new slice
+identity, step 4). Within one library a key `(slice, backend, route)` has one claim. A new slice
 (the Slice 1 SSA pass bundle of the parallel branch) registers its own keys, claims and codecs and
 leaves Slice 0's untouched. A changed pass bundle for an existing key changes the compiler
 identity and bumps that slice's evidence version (`Driver.slice0EvidenceVersion`), so receipts of
@@ -110,10 +132,16 @@ format: decoders are canonical and refuse what they do not know.
 
 ## Limits
 
-A receipt is decoded only below `receiptLimit` bytes. From it follow every count, length and
-integer limit the decoders apply (`Wire` header, "Explicit size limit"): no list, byte string or
-text exceeds it, every number is below `128 ^ receiptLimit`, and decoder recursion depth is at
-most the limit.
+A receipt is decoded only below `receiptLimit` bytes (`Codec.readWithin`). That bounds every
+count, length and integer the decoders accept: no list, byte string or text exceeds it and every
+number is below `128 ^ receiptLimit`. It does not bound the decoders' cost tightly. **Open
+(finding, agy round-2 item 4):** `Codec.natDecode` and `Codec.elements` are not tail-recursive, so
+a hostile receipt within the limit can make compiled decoding nest up to `receiptLimit` frames and
+build a number of up to `7 * receiptLimit` bits in quadratic time; there is no per-field width or
+count limit and no control at such a bound. The decoder still accepts exactly the canonical
+encodings (soundness is unaffected); the fix (accumulator-based `natDecode` and `elements`, and a
+schema decision on bounded integer widths, which changes `Codec.nat`'s domain) is the next
+round's.
 -/
 
 namespace Concrete.Evidence.Codecs
