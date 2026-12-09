@@ -6155,15 +6155,38 @@ Concrete.Native.run_spawns_authorized	Classical.choice Quot.sound propext
 Concrete.NativeImage.Census.Code.mk.inj	
 Concrete.NativeImage.Census.Code.mk.injEq	propext
 Concrete.NativeImage.Census.Code.mk.sizeOf_spec	
-Concrete.NativeImage.Census.ImageCensus.mk.inj	
-Concrete.NativeImage.Census.ImageCensus.mk.injEq	propext
-Concrete.NativeImage.Census.ImageCensus.mk.sizeOf_spec	
+Concrete.NativeImage.Census.Flow.branch.inj	
+Concrete.NativeImage.Census.Flow.branch.injEq	propext
+Concrete.NativeImage.Census.Flow.branch.sizeOf_spec	
+Concrete.NativeImage.Census.Flow.call.inj	
+Concrete.NativeImage.Census.Flow.call.injEq	propext
+Concrete.NativeImage.Census.Flow.call.sizeOf_spec	
+Concrete.NativeImage.Census.Flow.indirectCall.sizeOf_spec	
+Concrete.NativeImage.Census.Flow.indirectJump.sizeOf_spec	
+Concrete.NativeImage.Census.Flow.jump.inj	
+Concrete.NativeImage.Census.Flow.jump.injEq	propext
+Concrete.NativeImage.Census.Flow.jump.sizeOf_spec	
+Concrete.NativeImage.Census.Flow.next.sizeOf_spec	
+Concrete.NativeImage.Census.Flow.ret.sizeOf_spec	
+Concrete.NativeImage.Census.Flow.stop.sizeOf_spec	
+Concrete.NativeImage.Census.Flow.syscall.sizeOf_spec	
+Concrete.NativeImage.Census.ImageCensus.mk.inj	Classical.choice Quot.sound propext
+Concrete.NativeImage.Census.ImageCensus.mk.injEq	Classical.choice Quot.sound propext
+Concrete.NativeImage.Census.ImageCensus.mk.sizeOf_spec	Classical.choice Quot.sound propext
+Concrete.NativeImage.Census.Insn.mk.inj	
+Concrete.NativeImage.Census.Insn.mk.injEq	propext
+Concrete.NativeImage.Census.Insn.mk.sizeOf_spec	
+Concrete.NativeImage.Census.NumberEffect.clobbers.sizeOf_spec	
+Concrete.NativeImage.Census.NumberEffect.keeps.sizeOf_spec	
+Concrete.NativeImage.Census.NumberEffect.sets.inj	
+Concrete.NativeImage.Census.NumberEffect.sets.injEq	propext
+Concrete.NativeImage.Census.NumberEffect.sets.sizeOf_spec	
+Concrete.NativeImage.Census.Reach.mk.inj	Classical.choice Quot.sound propext
+Concrete.NativeImage.Census.Reach.mk.injEq	Classical.choice Quot.sound propext
+Concrete.NativeImage.Census.Reach.mk.sizeOf_spec	Classical.choice Quot.sound propext
 Concrete.NativeImage.Census.Target.aarch64Linux.sizeOf_spec	
 Concrete.NativeImage.Census.Target.ofNat_ctorIdx	
 Concrete.NativeImage.Census.Target.x86_64Linux.sizeOf_spec	
-Concrete.NativeImage.Census.X86_64.Decoded.mk.inj	
-Concrete.NativeImage.Census.X86_64.Decoded.mk.injEq	propext
-Concrete.NativeImage.Census.X86_64.Decoded.mk.sizeOf_spec	
 Concrete.NativeImage.Census.X86_64.Imm.b.sizeOf_spec	
 Concrete.NativeImage.Census.X86_64.Imm.moffs.sizeOf_spec	
 Concrete.NativeImage.Census.X86_64.Imm.none.sizeOf_spec	
@@ -6180,10 +6203,102 @@ Concrete.NativeImage.Census.X86_64.Map.one.sizeOf_spec
 Concrete.NativeImage.Census.X86_64.Map.three38.sizeOf_spec	
 Concrete.NativeImage.Census.X86_64.Map.three3A.sizeOf_spec	
 Concrete.NativeImage.Census.X86_64.Map.twoByte.sizeOf_spec	
+Concrete.NativeImage.Census.X86_64.ModRM.mk.inj	
+Concrete.NativeImage.Census.X86_64.ModRM.mk.injEq	propext
+Concrete.NativeImage.Census.X86_64.ModRM.mk.sizeOf_spec	
 Concrete.NativeImage.Census.X86_64.instDecidableEqImm._proof_1	
 Concrete.NativeImage.Census.X86_64.instDecidableEqImm._proof_2	
 Concrete.NativeImage.Census.X86_64.instDecidableEqMap._proof_1	
 Concrete.NativeImage.Census.X86_64.instDecidableEqMap._proof_2	
+Concrete.NativeImage.Census.codeGet.eq_1	
+Concrete.NativeImage.Census.codeGet_file	Classical.choice Quot.sound propext
+Concrete.NativeImage.Census.codeGet_outside	propext
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_1	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_10	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_11	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_12	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_13	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_14	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_15	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_16	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_17	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_18	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_19	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_2	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_20	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_21	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_22	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_23	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_24	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_25	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_26	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_27	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_28	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_29	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_3	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_30	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_31	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_32	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_33	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_34	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_35	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_36	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_37	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_38	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_39	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_4	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_40	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_41	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_42	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_43	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_44	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_45	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_46	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_47	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_48	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_49	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_5	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_50	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_51	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_52	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_53	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_54	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_55	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_56	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_57	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_58	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_59	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_6	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_60	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_61	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_62	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_63	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_64	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_65	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_66	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_67	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_68	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_69	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_7	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_70	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_71	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_72	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_73	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_74	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_75	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_76	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_77	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_78	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_8	
+Concrete.NativeImage.Census.instDecidableEqFlow.decEq._proof_9	
+Concrete.NativeImage.Census.instDecidableEqNumberEffect.decEq._proof_1	
+Concrete.NativeImage.Census.instDecidableEqNumberEffect.decEq._proof_2	
+Concrete.NativeImage.Census.instDecidableEqNumberEffect.decEq._proof_3	
+Concrete.NativeImage.Census.instDecidableEqNumberEffect.decEq._proof_4	
+Concrete.NativeImage.Census.instDecidableEqNumberEffect.decEq._proof_5	
+Concrete.NativeImage.Census.instDecidableEqNumberEffect.decEq._proof_6	
+Concrete.NativeImage.Census.instDecidableEqNumberEffect.decEq._proof_7	
+Concrete.NativeImage.Census.instDecidableEqNumberEffect.decEq._proof_8	
 Concrete.NativeImage.Census.instDecidableEqTarget._proof_1	
 Concrete.NativeImage.Census.instDecidableEqTarget._proof_2	
 Concrete.NativeImage.Elf64.HeaderFacts.machine	

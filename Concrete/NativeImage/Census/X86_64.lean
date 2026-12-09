@@ -1,17 +1,24 @@
+import Concrete.NativeImage.Census.Insn
+
 /-!
-# x86-64 encoding forms for the opcode census (R-0754 M1)
+# x86-64 encoding forms for the opcode census (R-0754)
 
 A length decoder for 64-bit mode that splits a byte string into instructions and names each one's
-**encoding form**: the legacy prefixes, `REX.W`, the opcode map and opcode, the `ModRM.reg` digit
-for group opcodes (and the whole `ModRM` byte for register forms whose `rm` selects the
-instruction), the addressing form of a memory operand and the immediate width. Register numbers,
+**encoding form**: the legacy prefixes, whether a `REX` prefix is present and its `W` bit, the
+opcode map and opcode, the `ModRM.reg` digit for group opcodes (and the whole `ModRM` byte for
+register forms whose `rm` selects the instruction), the addressing form of a memory operand and the
+immediate width. A `REX` prefix without `W` is part of the form because it changes the meaning of
+byte-register operands (`sil`/`dil`/`spl`/`bpl` instead of `dh`/`bh`/`ah`/`ch`); `REX.B` is part of
+the form of opcode `90`, where it turns `nop` into `xchg r8d, eax`. Register numbers,
 displacements and immediate values are operands and are dropped, so the census counts forms, not
-operand choices.
+operand choices. Each instruction also reports its control flow, the addresses it computes from its
+encoding, and its effect on `rax` (the system-call number register).
 
 This is census tooling, not the checker's decoder: it fixes the ISA subset from data before a model
-is written. Nothing here is trusted by a theorem. Encodings outside the tables (VEX, EVEX, XOP,
-3DNow!, invalid opcodes) are reported as `undecoded`, one byte at a time, so the census never
-hides them.
+is written. Nothing here is trusted by a theorem, and the census check cross-checks its instruction
+boundaries, its unknown encodings and its forms against `llvm-objdump`. Encodings outside the
+tables (VEX, EVEX, XOP, 3DNow!, invalid opcodes) are reported as `undecoded`, one byte at a time,
+so the census never hides them.
 -/
 
 namespace Concrete.NativeImage.Census.X86_64
@@ -108,12 +115,6 @@ def wholeModRM (map : Map) (op : Nat) : Bool :=
   | .twoByte => op ∈ [0x01, 0x1e, 0xae]
   | _ => false
 
-/-- A decoded instruction's form and length. -/
-structure Decoded where
-  form : String
-  length : Nat
-  deriving Repr
-
 /-- Legacy prefixes. -/
 def isLegacyPrefix (b : Nat) : Bool :=
   b ∈ [0x26, 0x2e, 0x36, 0x3e, 0x64, 0x65, 0x66, 0x67, 0xf0, 0xf2, 0xf3]
@@ -126,43 +127,129 @@ def prefixes (get : Nat → Option Nat) : Nat → Nat → List Nat → List Nat 
     | some b => if isLegacyPrefix b then prefixes get n (i + 1) (b :: acc) else (acc.reverse, i)
     | none => (acc.reverse, i)
 
-/-- Bytes of `ModRM` plus `SIB` plus displacement, and the addressing-form name. -/
-def modrmTail (get : Nat → Option Nat) (at_ : Nat) : Option (Nat × String × Nat) := do
+/-- A little-endian value of `n` bytes at `at_`. -/
+def readLE (get : Nat → Option Nat) (at_ : Nat) : Nat → Option Nat
+  | 0 => some 0
+  | n + 1 => do
+    let b ← get at_
+    let rest ← readLE get (at_ + 1) n
+    pure (b + 256 * rest)
+
+/-- A decoded `ModRM` operand: the byte, the addressing form's name, the bytes of `ModRM`, `SIB`
+and displacement, and the displacement of a `rip`-relative operand. -/
+structure ModRM where
+  byte : Nat
+  kind : String
+  tail : Nat
+  ripDisp : Option Nat
+
+def ModRM.md (m : ModRM) : Nat := m.byte / 64
+def ModRM.reg (m : ModRM) : Nat := m.byte / 8 % 8
+def ModRM.rm (m : ModRM) : Nat := m.byte % 8
+
+def modrmTail (get : Nat → Option Nat) (at_ : Nat) : Option ModRM := do
   let m ← get at_
   let md := m / 64
   let rm := m % 8
-  if md = 3 then return (m, "r", 1)
+  if md = 3 then return ⟨m, "r", 1, none⟩
   if rm = 4 then
     let sib ← get (at_ + 1)
     let base := sib % 8
     let index := (sib / 8) % 8
     let idx := if index = 4 then "" else "+index"
-    if md = 0 ∧ base = 5 then return (m, s!"m:sib-nobase{idx}+d32", 6)
+    if md = 0 ∧ base = 5 then return ⟨m, s!"m:sib-nobase{idx}+d32", 6, none⟩
     let disp := if md = 1 then 1 else if md = 2 then 4 else 0
     let d := if disp = 0 then "" else s!"+d{disp * 8}"
-    return (m, s!"m:sib{idx}{d}", 2 + disp)
-  if md = 0 ∧ rm = 5 then return (m, "m:rip+d32", 5)
+    return ⟨m, s!"m:sib{idx}{d}", 2 + disp, none⟩
+  if md = 0 ∧ rm = 5 then return ⟨m, "m:rip+d32", 5, some (← readLE get (at_ + 1) 4)⟩
   let disp := if md = 1 then 1 else if md = 2 then 4 else 0
   let d := if disp = 0 then "" else s!"+d{disp * 8}"
-  return (m, s!"m:base{d}", 1 + disp)
+  return ⟨m, s!"m:base{d}", 1 + disp, none⟩
 
-/-- Immediate width in bytes. -/
+/-- Immediate width in bytes. `REX.W` takes precedence over the `66` operand-size prefix. -/
 def immBytes (imm : Imm) (opsize16 rexW addr32 : Bool) (reg : Nat) : Nat :=
   match imm with
   | .none => 0
   | .b => 1
   | .w => 2
-  | .z => if opsize16 then 2 else 4
+  | .z => if opsize16 && !rexW then 2 else 4
   | .v => if rexW then 8 else if opsize16 then 2 else 4
   | .wb => 3
   | .moffs => if addr32 then 4 else 8
   | .rel32 => 4
   | .testB => if reg < 2 then 1 else 0
-  | .testZ => if reg < 2 then (if opsize16 then 2 else 4) else 0
+  | .testZ => if reg < 2 then (if opsize16 && !rexW then 2 else 4) else 0
 
-/-- Decode the instruction at `start`: its form and length, or `none` when the bytes are outside
-the tables. -/
-def decode (get : Nat → Option Nat) (start : Nat) : Option Decoded := do
+/-- The control flow of a decoded instruction ending at `next`, with immediate `imm` of `n` bytes. -/
+def flowOf (map : Map) (op : Nat) (reg : Nat) (next imm n : Nat) : Flow :=
+  let rel := addSigned next (signed imm n)
+  match map with
+  | .one =>
+    if 0x70 ≤ op ∧ op < 0x80 ∨ 0xe0 ≤ op ∧ op < 0xe4 then .branch rel
+    else if op = 0xeb ∨ op = 0xe9 then .jump rel
+    else if op = 0xe8 then .call rel
+    else if op ∈ [0xc2, 0xc3, 0xca, 0xcb, 0xcf] then .ret
+    else if op ∈ [0xf4, 0xcc, 0xf1] then .stop
+    else if op = 0xcd then .syscall
+    else if op = 0xff ∧ (reg = 2 ∨ reg = 3) then .indirectCall
+    else if op = 0xff ∧ (reg = 4 ∨ reg = 5) then .indirectJump
+    else .next
+  | .twoByte =>
+    if 0x80 ≤ op ∧ op < 0x90 then .branch rel
+    else if op = 0x05 ∨ op = 0x34 then .syscall
+    else if op ∈ [0x0b, 0xb9, 0xff] then .stop
+    else .next
+  | _ => .next
+
+/-- One-byte opcodes that read or write `rax` without naming it in `ModRM`: the accumulator forms
+of the ALU group, `cwde`/`cdq`, `lahf`, `moffs` moves, string and port I/O, `xlat`. -/
+def implicitRax (map : Map) (op reg : Nat) : Bool :=
+  match map with
+  | .one => (op < 0x40 && (op % 8 = 4 || op % 8 = 5)) || op ∈ [0x98, 0x99, 0x9e, 0x9f, 0xa0, 0xa1,
+      0xa2, 0xa3, 0xa8, 0xa9, 0xaa, 0xab, 0xac, 0xad, 0xae, 0xaf, 0xd7, 0xe4, 0xe5, 0xe6, 0xe7,
+      0xec, 0xed, 0xee, 0xef, 0x6c, 0x6d] || ((op = 0xf6 || op = 0xf7) && 4 ≤ reg)
+  | .twoByte => op ∈ [0x05, 0x31, 0x32, 0x33, 0xa2, 0xb0, 0xb1, 0x34] || (op = 0xc7 && reg = 1)
+  | _ => false
+
+/-- Two-byte SSE opcodes whose `ModRM.reg` names an XMM register, never a general register (with
+any of the `66`, `f2`, `f3` prefixes). Excluded are those whose `reg` is a general register
+(`cvttss2si`/`cvtss2si` `2c`/`2d`, `movmskps` `50`, `pextrw` `c5`, `pmovmskb` `d7`). -/
+def xmmReg (map : Map) (op : Nat) : Bool :=
+  map == .twoByte && ((0x10 ≤ op && op < 0x18) || op ∈ [0x28, 0x29, 0x2a, 0x2b, 0x2e, 0x2f] ||
+    (0x51 ≤ op && op < 0x80 && op != 0x77) || op == 0xc2 || op == 0xc6 ||
+    (0xd1 ≤ op && op < 0x100 && op != 0xd7 && op != 0xf0 && op != 0xff))
+
+/-- The effect on `rax`. `mov $imm, %eax` (`b8`, `c7 /0` on `eax`) and `xor`/`sub` of `eax` with
+itself set it; any instruction naming register 0 in `ModRM` (in `reg` unless the opcode is a group
+or `reg` is an XMM register, in `rm` in register form) or in the opcode, any implicit `rax` use, any call and any system call
+may change it. -/
+def numberOf (map : Map) (op : Nat) (rex : Nat) (m : Option ModRM) (flow : Flow) (imm n : Nat) :
+    NumberEffect :=
+  let rexW := rex / 8 % 2 == 1
+  let rexR := rex / 4 % 2 == 1
+  let rexB := rex % 2 == 1
+  let raxInRm := match m with | some m => m.md == 3 && m.rm == 0 && !rexB | none => false
+  -- For group opcodes `ModRM.reg` selects the instruction; it names a register otherwise.
+  let raxInReg := match m with
+    | some m => !isGroup map op && !xmmReg map op && m.reg == 0 && !rexR
+    | none => false
+  let sext := if rexW && n == 4 && 2 ^ 31 ≤ imm then imm + (2 ^ 64 - 2 ^ 32) else imm
+  if map == .one && op == 0xb8 && !rexB && 4 ≤ n then .sets imm
+  else if map == .one && op == 0xc7 && raxInRm && m.map ModRM.reg == some 0 && n == 4 then .sets sext
+  else if map == .one && (op == 0x31 || op == 0x33 || op == 0x29 || op == 0x2b) &&
+      m.map ModRM.byte == some 0xc0 && !rexR && !rexB then .sets 0
+  else match flow with
+    | .call _ | .indirectCall | .syscall => .clobbers
+    | _ =>
+      let inOpcode : Bool := map == .one && (op % 8 == 0 && !rexB &&
+          (0x50 ≤ op && op < 0x60 || 0xb0 ≤ op && op < 0xc0) ||
+          0x90 ≤ op && op < 0x98 && (op != 0x90 || rexB)) || map == .twoByte && op == 0xc8 && !rexB
+      if raxInRm || raxInReg || inOpcode || implicitRax map op ((m.map ModRM.reg).getD 0) then .clobbers
+      else .keeps
+
+/-- Decode the instruction at `start`: its form, length, flow, computed addresses and effect on
+`rax`, or `none` when the bytes are outside the tables. -/
+def decode (get : Nat → Option Nat) (start : Nat) : Option Insn := do
   let (pfx, i) := prefixes get 14 start []
   let b ← get i
   let (rex, i) := if 0x40 ≤ b ∧ b < 0x50 then (some b, i + 1) else (none, i)
@@ -183,41 +270,55 @@ def decode (get : Nat → Option Nat) (start : Nat) : Option Decoded := do
   let (hasModRM, imm) ← entry
   let opsize16 := pfx.contains 0x66
   let addr32 := pfx.contains 0x67
-  let (modrm, kind, tail) ←
-    if hasModRM then modrmTail get i else pure (0, "", 0)
-  let reg := modrm / 8 % 8
+  let m ← if hasModRM then some <$> modrmTail get i else pure none
+  let reg := (m.map ModRM.reg).getD 0
   if map = .one ∧ op = 0x8f ∧ reg ≠ 0 then none -- XOP
+  let tail := (m.map ModRM.tail).getD 0
   let n := immBytes imm opsize16 rexW addr32 reg
-  let length := i + tail + n - start
+  let length := i + tail - start + n
   if 15 < length then none
-  -- every byte of the instruction must exist
-  let _ ← get (start + length - 1)
+  let immValue ← readLE get (i + tail) n
+  let next := start + length
   let pfxText := String.intercalate "" (pfx.map fun p => hex2 p ++ " ")
-  let w := if rexW then "W " else ""
-  let digit :=
-    if !hasModRM then ""
-    else if isGroup map op then
-      if kind = "r" ∧ wholeModRM map op then s!" /{reg} rm={modrm % 8}" else s!" /{reg}"
-    else " /r"
-  let operand := if hasModRM then " " ++ kind else ""
+  let rexText := match rex with
+    | some r => if r / 8 % 2 = 1 then "W " else "REX "
+    | none => ""
+  let rexB := match rex with | some r => r % 2 == 1 | none => false
+  let digit := match m with
+    | none => ""
+    | some m =>
+      if isGroup map op then
+        if m.kind = "r" ∧ wholeModRM map op then s!" /{m.reg} rm={m.rm}" else s!" /{m.reg}"
+      else " /r"
+  let operand := match m with | some m => " " ++ m.kind | none => ""
   let immText := if n = 0 then "" else s!" i{n * 8}"
-  return ⟨s!"{pfxText}{w}{map.render}{hex2 op}{digit}{operand}{immText}", length⟩
+  let xchg := if map == .one && op == 0x90 && rexB then " rex.b" else ""
+  let flow := flowOf map op reg next immValue n
+  let rip := (m.bind ModRM.ripDisp).map fun d => addSigned next (signed d 4)
+  let absolute := if (n == 4 || n == 8) && flow == .next then [immValue] else []
+  return {
+    address := start, length, known := true, flow
+    form := s!"{pfxText}{rexText}{map.render}{hex2 op}{digit}{operand}{immText}{xchg}"
+    constants := rip.toList ++ absolute
+    number := numberOf map op (rex.getD 0) m flow immValue n }
 
-/-- Linear sweep over `bytes` from index `start`, at most `budget` instructions (the caller passes
-the byte count, which bounds them since every step consumes at least one byte). An undecodable
-byte is recorded as `undecoded <byte>` and the sweep resumes at the next byte. -/
-def sweep (get : Nat → Option Nat) (stop : Nat) : Nat → Nat → List String → List String
+/-- Linear sweep over `[start, stop)`, at most `budget` instructions (the caller passes the byte
+count, which bounds them since every step consumes at least one byte). An undecodable byte is
+recorded as `undecoded <byte>` and the sweep resumes at the next byte. -/
+def sweep (get : Nat → Option Nat) (stop : Nat) : Nat → Nat → List Insn → List Insn
   | 0, _, acc => acc.reverse
   | budget + 1, i, acc =>
     if stop ≤ i then acc.reverse
     else
       let bounded := fun j => if j < stop then get j else none
       match decode bounded i with
-      | some d => sweep get stop budget (i + d.length) (d.form :: acc)
-      | none => sweep get stop budget (i + 1) (s!"undecoded {hex2 ((get i).getD 0)}" :: acc)
+      | some d => sweep get stop budget (i + d.length) (d :: acc)
+      | none => sweep get stop budget (i + 1)
+          ({ address := i, length := 1, form := s!"undecoded {hex2 ((get i).getD 0)}", known := false,
+             flow := .stop, constants := [], number := .clobbers } :: acc)
 
-/-- The forms of the instructions in `bytes[lo, hi)`, in address order. -/
-def forms (bytes : ByteArray) (lo hi : Nat) : List String :=
-  sweep (fun j => (bytes.data[j]?).map UInt8.toNat) hi (hi - lo) lo []
+/-- The instructions at `[lo, hi)` read through `get`, in address order. -/
+def insns (get : Nat → Option Nat) (lo hi : Nat) : List Insn :=
+  sweep get hi (hi - lo) lo []
 
 end Concrete.NativeImage.Census.X86_64

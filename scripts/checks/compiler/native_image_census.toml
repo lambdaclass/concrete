@@ -1,0 +1,15 @@
+name = "native-image-census"
+defaultTargets = ["native-image-census"]
+
+[[require]]
+name = "concrete"
+path = "workspace"
+
+[[require]]
+name = "lean-compiler-backend"
+path = "workspace/.lake/packages/lean-compiler-backend"
+
+[[lean_exe]]
+name = "native-image-census"
+root = "Main"
+leanOptions = { autoImplicit = false }
