@@ -54,9 +54,8 @@ output's formation and the account check (`pass_sound`). It is not registered ye
    jumps and branches through the complete register parameter batch.
 
    The retained-step proof still needs the following local obligations:
-   - Apply `retained_instruction_use` and `retained_terminator_use` to the
-     decoded operands, and use `retained_call_destination` to save the decoded
-     call destination. These witnesses come from formation and the certificate.
+   - Use `retained_call_destination` to save the decoded call destination.
+     Its witness comes from formation and the certificate.
    - `ZSTErasure/WriteProjection.RegisterRenaming.writeRegister` transports
      `Memory.Writes`, including its `StoresValue` check, for virtual destinations.
      `RegisterRenaming.registerParam` transports singleton register placement

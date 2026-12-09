@@ -513,6 +513,9 @@ def empty : IndexedContext := ⟨.empty, []⟩
 def lookupWithWork (ctx : IndexedContext) (x : Var) : WorkM (Option Entry) :=
   WorkM.bind (packVar x) (lookupPackedWithWork ctx)
 
+/-- Insert a fresh identity. The caller establishes
+`(ctx.lookupPackedWithWork key).result = none` to preserve the correspondence
+between the trie and the binding order. Insertion always records a binder. -/
 def bindPackedWithWork (ctx : IndexedContext) (key : PackedVar) (entry : Entry) : WorkM IndexedContext :=
   WorkM.bind (NameTrie.insertWithWork entry key.encoded ctx.entries) fun entries =>
     WorkM.bind (WorkM.charge 1) fun _ => pure ⟨entries, key :: ctx.bindings⟩
@@ -532,6 +535,8 @@ def markWithWork (ctx : IndexedContext) (x : Var) (moved : Bool) (entry : Entry)
 def lookup (ctx : IndexedContext) (x : Var) : Option Entry :=
   (ctx.lookupWithWork x).result
 
+/-- Insert a fresh identity. The caller establishes `ctx.lookup x = none`
+to preserve the correspondence between the trie and the binding order. -/
 def bind (ctx : IndexedContext) (x : Var) (entry : Entry) : IndexedContext :=
   (ctx.bindWithWork x entry).result
 
