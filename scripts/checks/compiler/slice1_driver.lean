@@ -278,10 +278,10 @@ open ConcreteSpec.Core.Exec in
   | .ok r =>
     expect "a pinned manifest selects the supported version"
       (r.version == ConcreteSpec.Project.supportedLanguage)
-    let digest := Concrete.Artifact.digest .manifest 0 "language-rules-version = \"0.1\"\n".toUTF8
+    let digest := Concrete.Evidence.Digest.sha .manifest "language-rules-version = \"0.1\"\n".toUTF8
     expect "a pinned manifest records the digest of its exact bytes"
       (match digest with
-        | some d => r.identity == Project.ManifestIdentity.present d.bytes
+        | some d => r.identity == Project.ManifestIdentity.present d
         | none => false)
   | .error _ => expect "a pinned manifest resolves" false
   IO.FS.writeFile path "language-rules-version = \"0.1\"\n[policy]\n[assumptions]\n"

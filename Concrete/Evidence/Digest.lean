@@ -157,6 +157,15 @@ between digests compares payloads instead of running SHA-256; the kernel evaluat
     Digest d :=
   (Digest.sha d payload).get defined
 
+/-- `Digest.of` depends on its payload only: the definedness proof is irrelevant. Proved by
+`simp`, so the congruence lemma `simp` uses under `Digest.of` (`Digest.of.congr_simp`) is
+realized and exported here, by its owner, rather than by the first module that simplifies under
+`Digest.of` (`scripts/checks/compiler/import_fidelity.sh`). -/
+theorem Digest.of_congr {d : DigestDomain} {payload payload' : ByteArray} (same : payload = payload')
+    {defined : Digest.Defined d payload} {defined' : Digest.Defined d payload'} :
+    Digest.of d payload defined = Digest.of d payload' defined' := by
+  simp only [same]
+
 /-- `Digest.of` is the hash's value: a recorded `Digest.of` passes the check. -/
 theorem Digest.sha_of {d : DigestDomain} {payload : ByteArray} (defined : Digest.Defined d payload) :
     Digest.sha d payload = some (Digest.of d payload defined) := by

@@ -1165,7 +1165,10 @@ example (input : Stages.Input)
   intro h
   have same : ([] : List ReplayCommand).length = receiptContext.commands.length :=
     congrArg List.length h.1.2.2.2.1
-  simp [receiptContext, testPreLink, samplePins, sampleProfile] at same
+  have len : receiptContext.commands.length = sampleProfile.tools.length := by
+    change (List.map _ samplePins).length = _
+    rw [List.length_map, samplePins, List.length_map, List.length_attach]
+  exact (by decide : (0 : Nat) ≠ sampleProfile.tools.length) (same.trans len)
 
 /-- An execution-trust list other than the context's is refused. -/
 example (input : Stages.Input)

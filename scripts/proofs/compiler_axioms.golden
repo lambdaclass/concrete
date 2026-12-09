@@ -2206,6 +2206,7 @@ Concrete.Evidence.Digest.mk.inj
 Concrete.Evidence.Digest.mk.injEq	propext
 Concrete.Evidence.Digest.mk.sizeOf_spec	
 Concrete.Evidence.Digest.of.congr_simp	Quot.sound propext
+Concrete.Evidence.Digest.of_congr	Quot.sound propext
 Concrete.Evidence.Digest.sha_eq_some	Classical.choice Quot.sound propext
 Concrete.Evidence.Digest.sha_ne	Classical.choice Quot.sound propext
 Concrete.Evidence.Digest.sha_of	Quot.sound propext

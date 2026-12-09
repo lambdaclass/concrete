@@ -433,8 +433,7 @@ example (p : Policy) (selection : Selection) :
   write stage records := publicationResult <| (toolIO "write the build records" do
     for (path, bytes) in records do
       let name := path.toString
-      if name.isEmpty || name == "." || name == ".." || name.contains '/' ||
-          name.contains (Char.ofNat 0) then
+      unless Publication.SafeName name do
         throw (IO.userError s!"invalid publication record name: {repr name}")
       writeNew (stage / path) bytes).run
   inspect stage := publicationResult <| (toolIO "verify the stage inventory" do
