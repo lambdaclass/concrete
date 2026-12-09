@@ -137,6 +137,9 @@ if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 && $shard != rows ]]; then
   echo "ok   stage-interface inventory detects omissions with a warm cache"
   build stage-end-to-end-audit "$work/stage-end-to-end-audit.log" bounded 60 \
     lake lean scripts/checks/compiler/stage_end_to_end_audit.lean -- -DwarningAsError=true -DautoImplicit=false
+  # R-0754 M1 opcode census and ELF reader fixtures of the committed native images, with controls.
+  build native-image-census "$work/native-image-census.log" bounded 120 \
+    lake env lean --run scripts/checks/compiler/native_image_census.lean
   metering="$work/ssa-metering.lean"
   metering_helper="$work/SSAMeteringFixture.lean"
   cat >"$metering_helper" <<'LEAN'

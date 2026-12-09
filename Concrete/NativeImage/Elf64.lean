@@ -369,6 +369,13 @@ def parse (p : Profile) (bytes : ByteArray) : Except Refusal Image :=
 
 /-! ## The loaded memory image -/
 
+/-- The byte a mapped segment holds at `addr` (Linux page rules, see the module comment). -/
+def Segment.loadedByte (s : Segment) (bytes : ByteArray) (page addr : Nat) : UInt8 :=
+  let offset := s.fileOffset - s.address % page + (addr - s.pageStart page)
+  if s.fileSize ≠ 0 ∧ (s.fileSize = s.memorySize ∨ offset < s.fileOffset + s.fileSize) then
+    bytes.data[offset]?.getD 0
+  else 0
+
 namespace Image
 
 def segments (img : Image) : List Segment := img.headers.segments
@@ -379,16 +386,9 @@ def page (img : Image) : Nat := img.profile.pageSize
 def segmentAt (img : Image) (addr : Nat) : Option Segment :=
   img.segments.find? (fun s => s.pagesContain img.page addr)
 
-/-- The byte a mapped segment holds at `addr` (Linux page rules, see the module comment). -/
-def Segment.loadedByte (bytes : ByteArray) (page : Nat) (s : Segment) (addr : Nat) : UInt8 :=
-  let offset := s.fileOffset - s.address % page + (addr - s.pageStart page)
-  if s.fileSize ≠ 0 ∧ (s.fileSize = s.memorySize ∨ offset < s.fileOffset + s.fileSize) then
-    bytes.data[offset]?.getD 0
-  else 0
-
 /-- The loaded memory image: the byte at each mapped address, `none` where nothing is mapped. -/
 def byteAt (img : Image) (addr : Nat) : Option UInt8 :=
-  (img.segmentAt addr).map fun s => Segment.loadedByte img.bytes img.page s addr
+  (img.segmentAt addr).map fun s => s.loadedByte img.bytes img.page addr
 
 def readableAt (img : Image) (addr : Nat) : Bool := (img.segmentAt addr).any Segment.readable
 def writableAt (img : Image) (addr : Nat) : Bool := (img.segmentAt addr).any Segment.writable
@@ -683,7 +683,7 @@ theorem byteAt_file (ok : parse p bytes = .ok img) {s : Segment} (hs : s ∈ img
   have hoff : s.fileOffset - s.address % p.pageSize + (addr - s.pageStart p.pageSize) =
       s.fileOffset + (addr - s.address) := by
     unfold Segment.pageStart; omega
-  simp only [Image.byteAt, hat, Option.map_some, Image.Segment.loadedByte, hpage, hoff, hbytes]
+  simp only [Image.byteAt, hat, Option.map_some, Segment.loadedByte, hpage, hoff, hbytes]
   have hne : s.fileSize ≠ 0 := by omega
   have hlt : s.fileOffset + (addr - s.address) < s.fileOffset + s.fileSize := by omega
   simp [hne, hlt, hin, ByteArray.getElem_eq_getElem_data]
@@ -701,7 +701,7 @@ theorem byteAt_bss (ok : parse p bytes = .ok img) {s : Segment} (hs : s ∈ img.
   have hmod : s.address % p.pageSize ≤ s.fileOffset := by
     rw [v.congruent]; exact Nat.mod_le _ _
   have hle : s.address % p.pageSize ≤ s.address := Nat.mod_le _ _
-  simp only [Image.byteAt, hat, Option.map_some, Image.Segment.loadedByte, hpage, Option.some.injEq]
+  simp only [Image.byteAt, hat, Option.map_some, Segment.loadedByte, hpage, Option.some.injEq]
   have hoff : ¬(s.fileOffset - s.address % p.pageSize + (addr - s.pageStart p.pageSize) <
       s.fileOffset + s.fileSize) := by
     unfold Segment.pageStart; omega

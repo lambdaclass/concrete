@@ -1,0 +1,50 @@
+# Slice-0 native fixture images (R-0754 round 1)
+
+The eight images here are the inputs of the M1 opcode census and of the ELF64 reader controls
+([ROADMAP R-0754](../../../ROADMAP.md#r-0754)). `scripts/checks/compiler/native_image_census.lean`
+checks `census-<target>.txt` and `ConcreteChecks/NativeImage/Fixtures.lean` against them. Each
+census golden records every image's SHA-256, program headers and per-form instruction counts.
+
+| File | Program | Route | Backend |
+| --- | --- | --- | --- |
+| `<target>/answer-lcb.exe`, `<target>/answer-llvm.exe` | `tests/slice0/answer.con` (exit 42) | checked | LCB, LLVM |
+| `<target>/trap-lcb.exe`, `<target>/trap-llvm.exe` | `tests/slice0/trap.con` (overflow trap, exit 134) | unchecked | LCB, LLVM |
+
+These are the two programs and routes the Nix package's fixtures output builds
+(`nix/EmitPolicyFixtures.lean`, called from `nix/BuildPackage.lean`).
+
+## How they were built (2026-12-09, tree `5fb6bbee6`)
+
+1. Backend outputs: `lake env lean --run nix/EmitPolicyFixtures.lean <target> tests/slice0/answer.con
+   tests/slice0/trap.con <dir>` for `x86_64-linux` and `aarch64-linux`, on an x86-64 Linux host.
+   The aarch64 outputs are byte-identical to the coordinator's copy of the native aarch64-linux
+   package's fixtures output (`concrete-coord/nocompiler/a64fix/first`).
+2. Each backend's plan jobs (`Concrete/Native/Plan.lean`, `Concrete/Native/Policy.lean`), with the
+   exact argv and environment the runner uses: `clang --no-default-config --target=<triple>
+   -fintegrated-as -nostdinc -c -O0 -g0 -w -fdebug-compilation-dir=. -x assembler|ir`, then
+   `ld.lld -static --build-id=none crt1.o crti.o <objects> libc.a crtn.o`, under `LC_ALL=C TZ=UTC
+   SOURCE_DATE_EPOCH=1 ZERO_AR_DATE=1 TMPDIR=.`. Tools: the pinned `clang-21.1.8` and `lld-21.1.8`
+   from `flake.lock`'s nixpkgs (x86-64 host builds). Link inputs: that nixpkgs' `pkgsStatic.musl`
+   1.2.5 for each target, `/nix/store/05c4skaigahk0yj3z1graj7837c7qm10-musl-static-x86_64-unknown-linux-musl-1.2.5`
+   and `/nix/store/d6p0wx0p6c9bvhdagzalkz986a1f6x0m-musl-static-aarch64-unknown-linux-musl-1.2.5`
+   (the latter substituted from cache.nixos.org, the path the native aarch64 policy pins).
+
+Checks made when the images were committed:
+
+- x86-64: `concrete build tests/slice0/answer.con` through the real CLI and runner produced
+  `lcb.exe` and `llvm.exe` byte-identical to the replayed jobs' `answer` images, so the replay
+  reproduces the runner. (The CLI builds only the checked route, which refuses `trap.con`.)
+- Every image ran: `answer` exits 42 with empty streams; `trap` writes
+  `concrete: trap: overflow at tests/slice0/trap.con:4:14 (site 2)` and exits 134. The aarch64
+  images ran under `qemu-aarch64` (qemu-user 11.1.2).
+- The x86-64 census's instruction boundaries equal `llvm-objdump -d` (21.1.8) on all four images,
+  apart from objdump printing each `lock` prefix on its own line (5 per image). The aarch64 class
+  totals agree with objdump's mnemonic counts (for example `answer-lcb`: 29 `bl`, 42 `b`, 18
+  `svc`, 4 `brk`, 28 `nop`, 6 `mrs`, 3 `dmb`, 2 `udf`).
+
+Open: the aarch64 images were linked by x86-64-hosted clang and lld, not by the native aarch64
+toolchain the aarch64 package uses. LLVM's output does not depend on the host, but nothing here
+compares these bytes with a native aarch64 build yet (ISS-XXXX: compare in the `nix-package`
+aarch64-linux job). Nothing checks either target's committed images against a fresh build of the
+current tree; a compiler or toolchain change leaves them as they are until regenerated
+(ISS-XXXX).

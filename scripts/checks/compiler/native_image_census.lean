@@ -20,6 +20,9 @@ census decoder or a golden without regenerating fails the check. The images' SHA
 in the census golden.
 
 Fails closed: an image the reader refuses, a missing image and any difference fail the check.
+Before comparing, controls run the same rendering on altered copies of the first image and require
+the failure: one flipped byte inside the executable segment changes the census, and a broken ELF
+magic number makes the reader refuse the image.
 -/
 
 open Concrete.NativeImage Concrete.NativeImage.Census Concrete.NativeImage.Elf64 System
@@ -126,11 +129,34 @@ def settle (update : Bool) (path : FilePath) (expected : String) : IO Bool := do
   let a := actual.splitOn "\n"
   let e := expected.splitOn "\n"
   let firstDiff := (List.range (max a.length e.length)).find? fun i => a[i]? != e[i]?
-  IO.eprintln s!"FAIL {path} differs from the images (first difference at line {firstDiff.map (· + 1)}):"
+  IO.eprintln s!"FAIL {path} differs from the images (first difference at line {(firstDiff.map (· + 1)).getD 0}):"
   if let some i := firstDiff then
     IO.eprintln s!"  committed: {(a[i]?).getD "<missing>"}"
     IO.eprintln s!"  expected:  {(e[i]?).getD "<missing>"}"
   IO.eprintln "  regenerate with --update if the change is intended, and review the diff"
+  return false
+
+/-- The census controls on the first x86-64 image (see the module comment). -/
+def controls : IO Bool := do
+  let path := imageRoot / Target.x86_64Linux.name / "answer-lcb.exe"
+  let bytes ← IO.FS.readBinFile path
+  let some c := (census .x86_64Linux bytes).toOption
+    | IO.eprintln s!"FAIL control: {path} is refused"; return false
+  let some code := c.code.head?
+    | IO.eprintln s!"FAIL control: {path} has no executable segment"; return false
+  let at_ := code.fileOffset
+  let flipped := bytes.set! at_ (bytes.get! at_ ^^^ 0xff)
+  let flippedOk := match census .x86_64Linux flipped with
+    | .ok c' => c'.forms != c.forms
+    | .error _ => false
+  let broken := bytes.set! 0 0
+  let refused := match census .x86_64Linux broken with
+    | .error .badMagic => true
+    | _ => false
+  if flippedOk && refused then
+    IO.println "ok   controls: a flipped code byte changes the census; a broken magic number is refused"
+    return true
+  IO.eprintln s!"FAIL controls: flipped byte changed the census: {flippedOk}; broken magic refused: {refused}"
   return false
 
 def main (args : List String) : IO UInt32 := do
@@ -138,7 +164,7 @@ def main (args : List String) : IO UInt32 := do
     | [] => pure false
     | ["--update"] => pure true
     | _ => throw (IO.userError "usage: native_image_census.lean [--update]")
-  let mut ok := true
+  let mut ok ← controls
   let mut defs := ""
   for t in targets do
     let (text, fixtures) ← renderTarget t

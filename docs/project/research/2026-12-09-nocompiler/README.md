@@ -74,3 +74,39 @@ These equivalences are therefore not kernel-checked.
 Typed safety: `safe prove --kernel-only` on `concrete_body.s` proved in 2.1 s with only
 `propext`, `Classical.choice` and `Quot.sound`. That run's output was not saved as a file; the
 figure is the coordinator's record of it.
+
+## Copied into Concrete
+
+R-0754 round 1 (branch `wip/image-checker-m1`) copies from NoCompiler commit
+`3b788e97279253f0fe925c74255aa281d9b0831c`, Apache-2.0, only
+`lean/NoCompiler/Deployment/ELF.lean`, adapted into
+[`Concrete/NativeImage/Elf64.lean`](../../../../Concrete/NativeImage/Elf64.lean) with a
+modification notice in the file header and in the repository's [NOTICE](../../../../NOTICE).
+Nothing was copied from `Image.lean`, `CodeBytes.lean`, `BindLinux.lean`, `Linux/Handoff.lean`
+(MIT, Theorem Labs), `lean/LPS/` (LGPL) or the DeepMind AArch64 model.
+
+| NoCompiler (`ELF.lean`) | Concrete (`Elf64.lean`) | Change |
+| --- | --- | --- |
+| `readBytesLEFrom`, `readBytesLE`, `readBytesLE_eq_of_get`, `readBytesLE_congr` | `readLEFrom`, `readLE`, `readLE_eq_of_get`, `readLE_congr` | renamed; definitions and proofs otherwise as copied |
+| `PageRules`, `linux4K` | `Profile` (`machine`, `pageSize`, `userLimit`), `x86_64Linux`, `aarch64Linux` | `e_machine` joins the profile; one profile per target |
+| `Segment`, `endAddress`, `pageStart`, `pageEnd`, `readable`, `writable`, `executable`, `memoryContains`, `pagesContain` | same names | `align` added; `memoryContains` dropped |
+| `Segment.fileContainsRange addr 4` (entry check) | `Segment.fileContains addr` | one byte: the fixed 4-byte instruction width is gone; alignment is the ISA's |
+| `Segment.supported` and the `p_align` rule of `programHeader` | `Segment.Valid` (decidable structure), `Segment.fault` (diagnostic) | same rules, stated as a proposition the soundness lemmas return |
+| `programHeader`, `programHeaders` | `phdrAt`, `rows`, `scan`, `scanOther` | rows decoded first, then checked; typed refusals; `PT_TLS` recorded (at most one), `PT_GNU_PROPERTY` accepted, `PT_GNU_STACK` required exactly once, duplicates refused |
+| `sortedLoads` | `firstOverlap` | stricter: no two loads share a page (NoCompiler allows a shared boundary page for identical file mappings); returns the offending pair |
+| `phdrDeclarationOk` | `phdrRowOk` | same field checks, on the recorded row |
+| the header checks of `parseElfHeaders` | `checkHeader` | class and data checked separately, `e_ident` version and `e_version` checked, `count * 56 ≤ min page 65536` dropped |
+| `parseElfHeaders`, `parseElfWith`, `ElfHeaders` | `parseWith`, `parse`, `Headers`, `Image` | `Except Refusal`; entry, header-table address and `tls` recorded |
+| `Elf.segmentAt` (`reverse.find?`), `Elf.byte`, `Elf.readable`/`writable`/`executable` | `Image.segmentAt` (`find?`), `Segment.loadedByte`, `Image.byteAt`, `readableAt`/`writableAt`/`executableAt` | same Linux page rules; mapping order is irrelevant (proved) |
+| `parseElfHeaders_congr`, `programHeaders_congr`, `phdrDeclarationOk_congr`, `parseElfWith_congr`, `ElfHeaders.parsedFor` | `parseWith_congr`, `parse_of_prefix`, `parse_ok_of_prefix` | re-proved for the new structure |
+
+New in Concrete, with no NoCompiler counterpart: `parseWith_segments`/`parse_segments` (the
+segments are exactly the file's `PT_LOAD` rows in order), `parse_segment_valid`,
+`parse_pairwise_disjoint`, `segmentAt_eq_some_iff`, `byteAt_eq_none_iff`, `byteAt_file`,
+`byteAt_bss`, `parse_entry`, `entry_executable` and `wxorx`. NoCompiler's `bindCheck_sound` and
+`linuxCheck_inMem` (code bytes in the Linux model's memory) are not copied: they are stated over
+NoCompiler's ISA-specific memory types, and `byteAt_file` is their ISA-free core here. The
+round-2 binding to an ISA model's memory builds on it.
+
+Size: `Elf64.lean` is 734 lines (about 250 adapted from the 295 of `ELF.lean`, the rest new).
+These lines count against slice 0's size budget separately from Concrete's own, as R-0754 requires.
