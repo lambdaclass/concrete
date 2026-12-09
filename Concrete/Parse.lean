@@ -36,39 +36,6 @@ def ofLexRefusal : Concrete.Interfaces.LexRefusal → Refusal
 def surfaceTokens (stream : TokenStream) : List Token :=
   stream.parserView.tokens.toList.map toSurface0Token
 
-/-- The registered lexer's stream projects to exactly the scanner's parser view: its tokens are
-the scanner's tokens of the entry file, in order, with their spans and parser values. -/
-theorem lexStream_surfaceTokens {source : Source} {stream : TokenStream}
-    (lexed : Lex.lexStream source = .ok stream) :
-    ∃ file, source.project.fileAt source.entryFile = some file ∧ ∃ scanned,
-      Lex.lexLossless ⟨file.source.toBytes.toArray⟩ source.entryFile = .ok scanned ∧
-      surfaceTokens stream = scanned.parserView := by
-  unfold Lex.lexStream at lexed
-  split at lexed
-  · cases lexed
-  · rename_i file found
-    split at lexed
-    · rename_i scanned succeeded
-      cases lexed
-      refine ⟨file, found, scanned, succeeded, ?_⟩
-      unfold surfaceTokens TokenStream.parserView Lex.LosslessStream.parserView
-      simp only [List.map_map]
-      rw [Lex.Bridge.retain_tokens, List.map_filterMap, List.filterMap_map]
-      conv => rhs; rw [← List.attach_map_subtype_val scanned.pieces, List.filterMap_map]
-      congr 1
-      funext ⟨piece, member⟩
-      cases piece with
-      | whitespace | lineComment => rfl
-      | token value span =>
-        cases value with
-        | parsed value => cases value <;> rfl
-        | stringLiteral | byteLiteral | label => rfl
-    · rename_i e failed
-      have allowed := Lex.lexLossless_failure failed
-      cases e <;> try contradiction
-      rename_i cause
-      cases cause <;> contradiction
-
 /-- Run a certified early parser engine and decode its Slice 0 CST with the frozen
 `Elab.surfaceProgram`, retaining the exact registry `ParseRefusal` on refusal. -/
 def parseStreamWithRefusalFor (parser : ParserEngine earlySharedGrammar)

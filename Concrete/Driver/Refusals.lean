@@ -232,10 +232,31 @@ def DigitLimited (profile : Profile) (route : Route) (input : Source) : Prop :=
 
 /-! ## The lexical stage -/
 
+/-- The registered lexer's stream projects to the scanner's parser view of the entry file
+(`Parse.lexStream_surfaceTokens_eq`). -/
+private theorem scanned_of_lexStream {input : Source} {stream : TokenStream}
+    (lexed : Concrete.Lex.lexStream input = .ok stream) :
+    ∃ file, input.project.fileAt input.entryFile = some file ∧ ∃ scanned,
+      Concrete.Lex.lexLossless ⟨file.source.toBytes.toArray⟩ input.entryFile = .ok scanned ∧
+      Parse.surfaceTokens stream = scanned.parserView := by
+  cases found : input.project.fileAt input.entryFile with
+  | none =>
+    have refuses : LexRefuses input (.missingFile input.entryFile) := by simp [LexRefuses, found]
+    rw [(Concrete.Lex.Bridge.lexStream_refuses input _).mpr refuses] at lexed
+    cases lexed
+  | some file =>
+    have scanned := Parse.lexStream_surfaceTokens_eq found lexed
+    unfold Concrete.Lex.lex at scanned
+    cases scan : Concrete.Lex.lexLossless ⟨file.source.toBytes.toArray⟩ input.entryFile with
+    | error _ => rw [scan] at scanned; cases scanned
+    | ok stream' =>
+      rw [scan] at scanned
+      exact ⟨file, rfl, stream', scan, (Except.ok.inj scanned).symm⟩
+
 /-- The registered lexer's stream carries the lexical stage's token list. -/
 theorem lexesTo_of_lexStream {input : Source} {stream : TokenStream}
     (lexed : Concrete.Lex.lexStream input = .ok stream) : LexesTo input (Parse.surfaceTokens stream) := by
-  obtain ⟨file, found, scanned, scan, tokens⟩ := Parse.lexStream_surfaceTokens lexed
+  obtain ⟨file, found, scanned, scan, tokens⟩ := scanned_of_lexStream lexed
   exact ⟨file, found, tokens ▸ Concrete.Lex.lexLossless_correct scan⟩
 
 /-- The registered lexer produces the lexical stage's token list, unless it stops at the digit
@@ -249,7 +270,7 @@ theorem lexStream_of_lexesTo {input : Source} {toks : List ConcreteSpec.Surface0
   · left
     cases lexed : Concrete.Lex.lexStream input with
     | ok stream =>
-      obtain ⟨file', found', scanned', scan', tokens⟩ := Parse.lexStream_surfaceTokens lexed
+      obtain ⟨file', found', scanned', scan', tokens⟩ := scanned_of_lexStream lexed
       rw [found] at found'
       cases found'
       rw [scan] at scan'

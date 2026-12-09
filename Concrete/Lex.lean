@@ -3248,11 +3248,6 @@ private theorem prefix_cons {c : Nat} {input taken rest : List Nat} (same : c ::
     cases same
     exact ⟨taken', rfl, rfl⟩
 
-private theorem prefix_self {input taken : List Nat} (same : input = taken ++ input) : taken = [] := by
-  have := congrArg List.length same
-  simp only [List.length_append] at this
-  exact List.eq_nil_of_length_eq_zero (by omega)
-
 private theorem commentBody_prefix {input rest : List Nat} (h : CommentBody input rest) :
     ∃ taken, input = taken ++ rest := by
   induction h with
@@ -3281,7 +3276,7 @@ private theorem tokens_commentBody {fileId : ConcreteSpec.Core.FileId} {input re
   induction h with
   | eof | lf | cr =>
     intro fuel pos acc taken same bound
-    cases prefix_self same
+    cases List.self_eq_append_left.mp same
     exact ⟨fuel, acc, bound, rfl, rfl⟩
   | @cons c input rest notLf notCr raw _ ih =>
     intro fuel pos acc taken same bound
@@ -3316,7 +3311,7 @@ private theorem tokens_trivia {fileId : ConcreteSpec.Core.FileId} {input rest : 
   induction h with
   | stop =>
     intro fuel pos acc taken same bound
-    cases prefix_self same
+    cases List.self_eq_append_left.mp same
     exact ⟨fuel, acc, bound, rfl, rfl⟩
   | @whitespace c input rest space trivia ih =>
     intro fuel pos acc taken same bound
@@ -3505,11 +3500,6 @@ private theorem tokenizes_integer {input lexeme rest : List Nat} {value : TokenV
     exact ((show ∀ e ∈ punctuation, e.2 ≠ .integer by decide) _ member kind).elim
   | string | byte | label => cases kind
 
-private theorem utf8_decodes_unique {bytes : List UInt8} {cs cs' : List Nat} (h : Utf8.Decodes bytes cs)
-    (h' : Utf8.Decodes bytes cs') : cs = cs' := by
-  have := (decodeUtf8_complete h).symm.trans (decodeUtf8_complete h')
-  exact Except.ok.inj this
-
 /-- Declarative tokens are unique: the spelling, remainder and parser value of the token at the
 front of an input are determined by the input. -/
 theorem tokenizes_unique {input lexeme lexeme' rest rest' : List Nat} {value value' : TokenValue}
@@ -3567,7 +3557,7 @@ theorem lexes_unique {src : ByteArray} {fileId : ConcreteSpec.Core.FileId} {toks
     (h : Lexes src toks fileId) (h' : Lexes src toks' fileId) : toks = toks' := by
   obtain ⟨cs, decodes, -, stream⟩ := h
   obtain ⟨cs', decodes', -, stream'⟩ := h'
-  cases utf8_decodes_unique decodes decodes'
+  cases ConcreteSpec.Surface0.decodes_unique decodes decodes'
   exact tokenStream_unique stream stream'
 end Concrete.Lex
 
