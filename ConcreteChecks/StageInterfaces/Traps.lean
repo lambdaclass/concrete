@@ -51,11 +51,11 @@ private theorem abortTables (kind : TrapKind) : (abortMemory kind).TablesWF := b
       exact (List.not_mem_nil edge).elim
     · intro _ member
       cases List.mem_singleton.mp member
-      exact ⟨trivial, nofun⟩
+      exact ⟨trivial, List.forall_mem_nil _⟩
 
 private theorem abortMemoryCheckpoint :
     (abortMemory .abort).RepresentsCheckpoint storeInitial storeInitial := by
-  refine ⟨?_, rfl, nofun, ⟨rfl, nofun⟩, List.nodup_nil, rfl, rfl⟩
+  refine ⟨?_, rfl, List.forall_mem_nil _, ⟨rfl, nofun⟩, List.nodup_nil, rfl, rfl⟩
   change (abortMemory .abort).RepresentsActivation
     storeInitial.toMemoryFrame storeInitial.toMemoryFrame Mem.Memory.empty
   exact ⟨⟨⟨⟨nofun, by decide, nofun, nofun, nofun, nofun, nofun, nofun⟩,
@@ -234,7 +234,7 @@ example :
     EmitsLCB testLanguage (abortBIR .abort) (abortJob .abort) ∧
     ¬ EmitsLCB testLanguage (abortBIR .abort) {abortJob .abort with body := (lcbReturnJob 0).body} := by
   constructor
-  · refine ⟨rfl, by with_unfolding_all rfl, nofun, by simp [abortJob, lcbReturnJob], rfl,
+  · refine ⟨rfl, by with_unfolding_all rfl, List.forall_mem_nil _, by simp [abortJob, lcbReturnJob], rfl,
       ⟨_, by with_unfolding_all rfl, by with_unfolding_all rfl⟩, ?_,
       by simp [abortBIR], by simp [abortJob, lcbReturnJob], fun _ => Iff.rfl,
       by with_unfolding_all rfl, ?_⟩

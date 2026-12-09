@@ -271,16 +271,16 @@ private theorem related_start : Related (language := Language) physical start st
   with_unfolding_all
     exact ⟨⟨⟨⟨⟨Mem.empty_wellFormed _, .nil, .nil, nofun⟩, rfl⟩, rfl, nofun, .nil, .nil,
       .nil, .nil, nofun, fun _ => ⟨nofun, nofun⟩, nofun, nofun, nofun, nofun⟩,
-      rfl, nofun, ⟨rfl, nofun⟩, .nil, rfl, rfl⟩,
-      ⟨rfl, rfl, _, _, rfl, rfl, by decide, rfl⟩, nofun, rfl⟩
+      rfl, List.forall_mem_nil _, ⟨rfl, nofun⟩, .nil, rfl, rfl⟩,
+      ⟨rfl, rfl, _, _, rfl, rfl, by decide, rfl⟩, List.forall_mem_nil _, rfl⟩
 
 private theorem related_open : Related (language := Language) physical start openBacking := by
   have wf : openBacking.bytes.WellFormed profile.memoryTarget :=
     Mem.alloc_wellFormed profile.memoryTarget .empty (Mem.empty_wellFormed _) ⟨0⟩ 1 full 1
   with_unfolding_all
     refine ⟨⟨⟨⟨⟨wf, by decide, .nil, nofun⟩, rfl⟩, rfl, nofun, .nil, by decide, .nil, .nil,
-      nofun, fun _ => ⟨nofun, nofun⟩, nofun, nofun, ?_, ?_⟩, rfl, nofun,
-      ⟨rfl, nofun⟩, .nil, rfl, rfl⟩, ⟨rfl, rfl, _, _, rfl, rfl, by decide, rfl⟩, nofun, rfl⟩
+      nofun, fun _ => ⟨nofun, nofun⟩, nofun, nofun, ?_, ?_⟩, rfl, List.forall_mem_nil _,
+      ⟨rfl, nofun⟩, .nil, rfl, rfl⟩, ⟨rfl, rfl, _, _, rfl, rfl, by decide, rfl⟩, List.forall_mem_nil _, rfl⟩
   · intro root range member
     cases List.mem_singleton.mp member
     exact ⟨.head _, rfl, _, _, _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
@@ -297,8 +297,8 @@ private theorem related_bound : Related (language := Language) physical logicalJ
     by with_unfolding_all exact Mem.store_wellFormed profile.memoryTarget openBacking.bytes before ptr [.init 42 none] 1
   with_unfolding_all
     refine ⟨⟨⟨⟨⟨wf, by decide, by decide, fun _ h => h⟩, rfl⟩, rfl, fun _ h => h, by decide,
-      by decide, .nil, .nil, nofun, ?_, ?_, nofun, ?_, ?_⟩, rfl, nofun, ⟨rfl, nofun⟩,
-      .nil, rfl, rfl⟩, ⟨rfl, rfl, _, _, rfl, rfl, by decide, rfl⟩, nofun, rfl⟩
+      by decide, .nil, .nil, nofun, ?_, ?_, nofun, ?_, ?_⟩, rfl, List.forall_mem_nil _, ⟨rfl, nofun⟩,
+      .nil, rfl, rfl⟩, ⟨rfl, rfl, _, _, rfl, rfl, by decide, rfl⟩, List.forall_mem_nil _, rfl⟩
   · intro r
     change r ∈ [backing] ↔ (AList.lookup [(backing, aggregateValue)] r).isSome
     by_cases eq : backing = r <;> simp_all [AList.lookup, eq_comm]
