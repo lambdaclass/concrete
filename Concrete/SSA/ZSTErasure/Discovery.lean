@@ -10,27 +10,33 @@ trusted: the formation checker `checkZST` (`Interfaces/Formation`) decides every
 
 Discovery runs in the SSA checker's budgeted monad (`SSARenamingCheck.CheckM`) and is charged
 against `profile.maxSSAWork` (`proposal`, `candidates`). Running out of budget gives the empty
-proposal, so the pass declines.
+proposal, so the pass declines (`ZSTErasure.pass_exhausted`).
 
 For each function:
 1. One pass over the blocks records every operation shaped like a component action
    (`shapeAction`), with its block.
 2. The seeds are the locals whose layout is empty, read from a key index of the layout table.
 3. The whole-root move links between seeds and registers are bucketed by root and by register.
-   Each component is the connected component of a seed, found by a breadth-first search that
-   marks each root and register once.
+   Each component is the connected component of a seed, found by a depth-first search (the
+   frontier is a stack) that marks each root and register once.
 4. The recorded actions are bucketed by component and then by block. Each component's claimed
-   block typestates are propagated from the entry block along successor edges. The typestate is
-   held in key tries, and each claim is materialized once in the checker's representation.
+   block typestates are propagated from the entry block along successor edges, again with a
+   stack of claimed blocks. The typestate is held in key maps (`KeyMap`), and each claim is
+   materialized once in the checker's representation.
 
-**Work.** Every visited block, operation, local, link, action and edge costs one tick. Each
-index or trie operation additionally costs one tick per key bit (`DistinctKey.pathM`, one
-visited trie node per bit). Steps 1–3 and the action bucketing are therefore linear in the
-carrier's size times the key width: `O(n log n)` for `n` operations, locals and links with
-identifiers below `n`. Step 4 visits each claimed block of each component once, and every
-claim materializes the component's roots and registers. Its work is linear in the size of the
-certificate it emits, times the key width. The certificate format holds one typestate per
-component and claimed block, so no discovery emitting it can do less.
+**Metering (checked).** Every visited block, operation, local, link, action and edge costs one
+tick, and every key index, bucket, set or map operation charges its key encoding and one tick
+per visited trie node. The SSA metering audit (`scripts/checks/compiler/ssa_metering.lean`,
+root `candidates`) rejects any traversal, recursion or structural comparison here that is not
+one of these reviewed operations.
+
+**Work (informal).** Steps 1–3 and the action bucketing are linear in the carrier's size times
+the key width: `O(n log n)` for `n` operations, locals and links with identifiers below `n`.
+Step 4 visits each claimed block of each component once, and every claim materializes the
+component's roots and registers, so its work is linear in the size of the emitted certificate
+times the key width. The certificate holds one typestate per component and reachable block, so
+with `c` components and `b` blocks step 4 is `Ω(c · b)` even when every component acts in one
+block (tracked in the `ZSTErasure` header).
 -/
 
 namespace Concrete.SSA.ZSTErasure
@@ -40,50 +46,6 @@ open Concrete.Memory.SSARenamingCheck
 
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
   {profile : Profile}
-
-/-! ## Key tries with an update -/
-
-/-- The value at `path` in `trie`. -/
-def trieGet {α : Type} : KeyTrie α → List Bool → Option α
-  | .empty, _ => none
-  | .node value _ _, [] => value
-  | .node _ zero one, bit :: rest => trieGet (if bit then one else zero) rest
-
-/-- Read the value at `path`, one tick per visited node. -/
-def trieRead {α : Type} (site : Occurrence) :
-    (trie : KeyTrie α) → (path : List Bool) → CheckM { found // found = trieGet trie path }
-  | .empty, path => do
-    tick site
-    return ⟨none, by cases path <;> rfl⟩
-  | .node value _ _, [] => do
-    tick site
-    return ⟨value, rfl⟩
-  | .node _ zero one, bit :: rest => do
-    tick site
-    let found ← trieRead site (if bit then one else zero) rest
-    return ⟨found.val, found.property⟩
-
-/-- Replace the value at `path`, one tick per visited node. -/
-def trieWrite {α : Type} (site : Occurrence) (value : α) :
-    KeyTrie α → List Bool → CheckM (KeyTrie α)
-  | .empty, [] => do
-    tick site
-    return .node (some value) .empty .empty
-  | .node _ zero one, [] => do
-    tick site
-    return .node (some value) zero one
-  | .empty, bit :: rest => do
-    tick site
-    let next ← trieWrite site value .empty rest
-    return if bit then .node none .empty next else .node none next .empty
-  | .node old zero one, bit :: rest => do
-    tick site
-    if bit then
-      let next ← trieWrite site value one rest
-      return .node old zero next
-    else
-      let next ← trieWrite site value zero rest
-      return .node old next one
 
 /-! ## Operation shapes -/
 
@@ -286,10 +248,10 @@ def fileActions (site : Occurrence) {rootRows : AList PlaceId Nat} {tokenRows : 
 
 /-! ## Typestate propagation -/
 
-/-- A component typestate during propagation, held in key tries. -/
+/-- A component typestate during propagation, held in key maps. -/
 structure TrieState where
-  roots : KeyTrie ZSTRootState
-  tokens : KeyTrie ZSTTokenState
+  roots : KeyMap PlaceId ZSTRootState
+  tokens : KeyMap Nat ZSTTokenState
 
 def rootSame : ZSTRootState → ZSTRootState → Bool
   | .dead, .dead | .uninitialized, .uninitialized | .initialized, .initialized => true
@@ -302,21 +264,19 @@ def tokenSame : ZSTTokenState → ZSTTokenState → Bool
 /-- Move `root` from `pre` to `post`; an unrecorded root is dead. -/
 def TrieState.moveRoot (site : Occurrence) (state : TrieState) (root : PlaceId)
     (pre post : ZSTRootState) : CheckM (Option TrieState) := do
-  let path ← DistinctKey.pathM site root
-  let current ← trieRead site state.roots path.val
+  let current ← state.roots.find site root
   if rootSame (current.val.getD .dead) pre then
-    let roots ← trieWrite site post state.roots path.val
-    return some { state with roots }
+    let roots ← state.roots.insert site root post
+    return some { state with roots := roots.val }
   else return none
 
 /-- Move `token` from `pre` to `post`; an unrecorded register is unset. -/
 def TrieState.moveToken (site : Occurrence) (state : TrieState) (token : Nat)
     (pre post : ZSTTokenState) : CheckM (Option TrieState) := do
-  let path ← DistinctKey.pathM site token
-  let current ← trieRead site state.tokens path.val
+  let current ← state.tokens.find site token
   if tokenSame (current.val.getD .unset) pre then
-    let tokens ← trieWrite site post state.tokens path.val
-    return some { state with tokens }
+    let tokens ← state.tokens.insert site token post
+    return some { state with tokens := tokens.val }
   else return none
 
 /-- The typestate after one action, as `ZSTTypestate.apply` computes it. -/
@@ -347,23 +307,21 @@ def replayActions (site : Occurrence) :
     | some state => replayActions site rest state
 
 /-- The states of `roots`, newest first, after `acc`. -/
-def rootStates (site : Occurrence) (state : KeyTrie ZSTRootState) :
+def rootStates (site : Occurrence) (state : KeyMap PlaceId ZSTRootState) :
     List PlaceId → AList PlaceId ZSTRootState → CheckM (AList PlaceId ZSTRootState)
   | [], acc => pure acc
   | root :: rest, acc => do
     tick site
-    let path ← DistinctKey.pathM site root
-    let current ← trieRead site state path.val
+    let current ← state.find site root
     rootStates site state rest ((root, current.val.getD .dead) :: acc)
 
 /-- The states of `tokens`, newest first, after `acc`. -/
-def tokenStates (site : Occurrence) (state : KeyTrie ZSTTokenState) :
+def tokenStates (site : Occurrence) (state : KeyMap Nat ZSTTokenState) :
     List Nat → AList Nat ZSTTokenState → CheckM (AList Nat ZSTTokenState)
   | [], acc => pure acc
   | token :: rest, acc => do
     tick site
-    let path ← DistinctKey.pathM site token
-    let current ← trieRead site state path.val
+    let current ← state.find site token
     tokenStates site state rest ((token, current.val.getD .unset) :: acc)
 
 /-- The checker's representation of `state` for a component with roots `roots` and registers
@@ -434,7 +392,7 @@ def claimComponents (site : Occurrence) (fn : FnId) {graph : SSAGraph lang}
     tick site
     let acts ← byComponent.find site index
     let byBlock ← KeyBuckets.build site acts.val
-    let start : TrieState := ⟨.empty, .empty⟩
+    let start : TrieState := ⟨KeyMap.empty, KeyMap.empty⟩
     let entry ← start.materialize site roots values
     let claimed ← KeySet.empty.insert site graph.entry
     let claims ← claimFrom site roots values blocks byBlock fuel

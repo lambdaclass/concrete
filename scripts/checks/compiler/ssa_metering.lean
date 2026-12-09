@@ -145,12 +145,8 @@ private def reviewedPrimitive (env : Environment) (name : Name) : Bool :=
      `KeySet.insert, `KeySet.requireMember, `checkDistinctIndexed, `dedupIndexed,
      `instDistinctKeyBindingNode, `instDistinctKeyBlockId, `instDistinctKeyFnId,
      `instDistinctKeyNat, `instDistinctKeyOccurrence, `instDistinctKeyOrigin,
-     `instDistinctKeyPlaceId
+     `instDistinctKeyPlaceId, `KeyMap.find, `KeyMap.insert
     ].any (fun op => name == ns ++ op)) ||
-  -- The Nat key encoder reserves its word and bit work before computing. It is the body of
-  -- the reviewed Nat, PlaceId and BlockId instances, which a caller projecting
-  -- `DistinctKey.pathM` reaches directly.
-  (owner == some (ns ++ `KeyIndex) && privateToUserName name == ns ++ `natKeyM) ||
   (owner == some `ConcreteSpec.Spec.Slice1Context &&
     privateToUserName name == `ConcreteSpec.PackedVars.keyAt) ||
   (owner == some `ConcreteSpec.Admission.Early &&
@@ -612,7 +608,7 @@ private def reviewedRecursion (parent name : Name) : Bool :=
   (parent == check ++ `flood && name == `Nat.brecOn) ||
   -- Zero-sized discovery pays one tick per visited row, trie node or frontier entry.
   (name == `List.brecOn &&
-    [`trieRead, `trieWrite, `scanOps, `scanBlocks, `seedRoots, `seedLinks, `reachRoots,
+    [`scanOps, `scanBlocks, `seedRoots, `seedLinks, `reachRoots,
      `reachTokens, `components, `memberRows, `fileActions, `replayActions, `rootStates,
      `tokenStates, `claimTargets, `claimComponents, `functionsProposal
     ].any (fun op => parent == zst ++ op)) ||

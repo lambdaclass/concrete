@@ -10,8 +10,8 @@ import Concrete.SSA.ZSTErasure.Simulation
 `passes` is the Slice 1 bundle: the registered stage functions of the Slice 0 production bundle
 (`Driver.production`) at `sliceOne`, and the zero-sized representation erasure
 (`SSA.ZSTErasure.pass`) registered once, as the only intra-IR pass, at the SSA point
-(`registered_once`). The registered chain folds the SSA passes directly after `buildSSA`, so the
-erasure runs on the carrier `buildSSA` hands off and before `buildBIR` (`ssaPasses_run`).
+(`registered_once`). The sealed registered chain (`Registry.loweringChain`) folds the SSA passes
+directly after `buildSSA` and before `buildBIR`; `ssaPasses_run` computes what they do to any carrier.
 
 A released erasure satisfies the pass postcondition (`zst_exactAccount`, from
 `SSA.ZSTErasure.pass_postLang`), and a declined one falls back to its input. Every edge of
@@ -45,8 +45,9 @@ theorem registered_once (profile : Profile) :
       (passes profile).passesAt .bir = [] :=
   ⟨rfl, rfl, rfl, rfl⟩
 
-/-- The registered SSA passes run the erasure on the carrier `buildSSA` hands off, and keep the
-carrier when it declines. -/
+/-- The registered SSA passes run the erasure on any carrier they receive, and keep the carrier when
+it declines. That they receive the carrier `buildSSA` hands off, before `buildBIR`, is the shape of
+the sealed registered chain (`Registry.loweringChain`), not part of this statement. -/
 theorem ssaPasses_run (profile : Profile) (ssa : SSA (sliceLoweringLanguage sliceOne) profile) :
     (registry (passes profile)).ssaPasses.run ssa =
       .ok ((Concrete.SSA.ZSTErasure.pass (sliceLanguage sliceOne) ssa).elim ssa Prod.fst) := by

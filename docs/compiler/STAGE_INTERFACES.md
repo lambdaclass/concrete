@@ -1685,13 +1685,16 @@ Controls (`ConcreteChecks/StageInterfaces/ZSTErasure.lean`) use carriers from by
   live-at-overflow program build BIR, pass the scan and emit.
 - The pass declines for a program without zero-sized roots and for an escaping token.
 - The `move-chain` account is checked exactly.
-
-- A starved budget declines on a carrier the production budget releases.
+- Discovery on `move-chain` spends exactly 725 units. At 724 the checker refuses it by its tick
+  rule and the registered bundle keeps the carrier, so the feature scan refuses the BIR; at 725
+  the bundle releases the projection and emits.
 
 `ZSTErasure/Simulation.refines` proves the execution refinement by two-way finite stuttering, and
 `pass_postLang` the pass postcondition. `pass_exhausted` proves that the pass declines when
-discovery exhausts the budget. `Driver/Slice1.passes` registers the pass once, as the only SSA
-pass, so it runs directly after `buildSSA`. Both Slice 1 routes are validated
+discovery exhausts the budget. Discovery runs from a fresh `maxSSAWork`, not from what
+`buildSSA` left; the module header states what a shared budget requires. The metering audit
+checks discovery from the root `candidates` under the strict discipline. `Driver/Slice1.passes`
+registers the pass once, as the only SSA pass, between `buildSSA` and `buildBIR`. Both Slice 1 routes are validated
 (`Driver/Slice1.validated`). The controls project through that registered edge. The open
 obligations are listed in the module header: metering projection and validation in the same
 budget, the `buildSSA` handoff bound, proved release with `BIR.WF` and

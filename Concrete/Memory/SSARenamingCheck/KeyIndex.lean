@@ -73,6 +73,8 @@ decreasing_by exact Nat.div_lt_self (by omega) (by decide)
 
 private def natKeyM (site : Occurrence) (n : Nat) (tail : List Bool) :
     CheckM { path // path = natKey n tail } := do
+  -- `Nat.log2` reads the operand's width, one unit reserved before it runs.
+  tick site
   let words := n.log2 / 32 + 1
   chargeCount site words
   if h : n < 2 ^ 32 then
@@ -461,6 +463,49 @@ private def put (site : Occurrence) (trie : KeyTrie α) (value : α) :
         · simp [same]⟩
 
 end KeyTrie
+
+/-- A finite map keyed by distinct keys, held in a key trie. A read or a write encodes its key
+with the key's metered encoder and visits one trie node per key bit, one tick each. -/
+structure KeyMap (κ α : Type) [DistinctKey κ] where
+  trie : KeyTrie α
+
+namespace KeyMap
+
+variable {κ α : Type} [DistinctKey κ]
+
+def empty : KeyMap κ α := ⟨.empty⟩
+
+/-- The value at `key`, the specification of `find`. -/
+def get (map : KeyMap κ α) (key : κ) : Option α :=
+  map.trie.lookup (DistinctKey.path key)
+
+theorem get_empty (key : κ) : (empty : KeyMap κ α).get key = none :=
+  KeyTrie.lookup_empty _
+
+/-- Read the value at `key`. -/
+def find (site : Occurrence) (map : KeyMap κ α) (key : κ) :
+    CheckM { found // found = map.get key } := do
+  let path ← DistinctKey.pathM site key
+  let hit ← map.trie.find site path.val
+  return ⟨hit.val, by rw [hit.property, path.property]; rfl⟩
+
+/-- Replace the value at `key`. -/
+def insert [DecidableEq κ] (site : Occurrence) (map : KeyMap κ α) (key : κ) (value : α) :
+    CheckM { result : KeyMap κ α //
+      ∀ query, result.get query = if key = query then some value else map.get query } := do
+  let path ← DistinctKey.pathM site key
+  let updated ← map.trie.put site value path.val
+  return ⟨⟨updated.result⟩, fun query => by
+    change updated.result.lookup (DistinctKey.path query) = _
+    rw [updated.lookup_eq, path.property]
+    by_cases same : key = query
+    · subst same
+      simp
+    · have distinct : DistinctKey.path key ≠ DistinctKey.path query :=
+        fun eq => same (DistinctKey.path_injective eq)
+      simp [distinct, same, get]⟩
+
+end KeyMap
 
 /-- Group values by key, retaining their input order within each group. -/
 def bucketValues {κ α : Type} [DecidableEq κ] (rows : List (κ × α)) (key : κ) : List α :=

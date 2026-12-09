@@ -65,22 +65,45 @@ theorem liveAtOverflow_projected_emits :
     afterPass .unchecked liveAtOverflow = some (some (true, true, true)) := by
   unfold afterPass; rw [ssaOf_eq_sparse]; decide +kernel
 
-/-- The SSA work budget of `starved` is below what discovery spends on `move-chain`. -/
-private abbrev starved : Profile := { profile with maxSSAWork := 10 }
+/-- The production profile with SSA work budget `work`. -/
+private abbrev atBudget (work : Nat) : Profile := { profile with maxSSAWork := work }
 
-/-- The same carrier under the profile `starved`. -/
-private def starve (ssa : SSA (sliceLoweringLanguage sliceOne) profile) :
-    SSA (sliceLoweringLanguage sliceOne) starved :=
+/-- The same carrier under the profile `atBudget work`. The registered route cannot build it
+there: `buildSSA`'s renaming check spends more than discovery, and each runs from the whole
+budget (the composition is obligation 1 in the `ZSTErasure` header). -/
+private def reindex (work : Nat) (ssa : SSA (sliceLoweringLanguage sliceOne) profile) :
+    SSA (sliceLoweringLanguage sliceOne) (atBudget work) :=
   ⟨ssa.project, ssa.entry, ssa.signatures, ssa.functions, ssa.layouts, ssa.mutableLocals,
     ssa.declarations⟩
 
-/-- Budget decline: under a budget discovery exhausts, the pass declines on the carrier it
-releases under the production budget (`moveChain_projected_emits`). -/
-theorem moveChain_budget_declined :
-    (ssaOf .checked moveChain).map (fun ssa =>
-      (((Concrete.SSA.ZSTErasure.proposal language (starve ssa)).run starved.maxSSAWork).toBool,
-        (Concrete.SSA.ZSTErasure.pass language (starve ssa)).isNone)) = some (false, true) := by
-  rw [ssaOf_eq_sparse]; decide +kernel
+/-- Under budget `work`: whether discovery is refused by the checker's tick rule, and what the
+registered Slice 1 bundle at `atBudget work` does with the carrier: whether its SSA passes run,
+whether `buildBIR` succeeds, whether the backend scan finds nothing unsupported, and whether
+`emit` succeeds. -/
+def budgetOutcome (work : Nat) : Option (Bool × Bool × Bool × Bool × Bool) :=
+  (ssaOf .checked moveChain).map fun ssa =>
+    let carrier := reindex work ssa
+    let exhausted := match (Concrete.SSA.ZSTErasure.proposal language carrier).run work with
+      | .error failure => decide (failure.rule = ⟨``Validation.Checker.tick, 1⟩)
+      | .ok _ => false
+    let bundle := registry (Driver.Slice1.passes (atBudget work))
+    match bundle.ssaPasses.run carrier with
+    | .error _ => (exhausted, false, false, false, false)
+    | .ok output =>
+      match bundle.buildBIR.run output with
+      | .error _ => (exhausted, true, false, false, false)
+      | .ok bir => (exhausted, true, true, (firstUnsupported (language := language) bir).isNone,
+          (bundle.emit.run bir).toBool)
+
+/-- Budget threshold: discovery on `move-chain` spends exactly 725 units. One unit less and the
+checker refuses it by its tick rule, the registered SSA passes keep the carrier, and the
+zero-sized root reaches the backend scan; at 725 the bundle releases the projection and emits. -/
+theorem moveChain_budget_threshold :
+    budgetOutcome 724 = some (true, true, true, false, false) ∧
+      budgetOutcome 725 = some (false, true, true, true, true) := by
+  unfold budgetOutcome
+  rw [ssaOf_eq_sparse]
+  exact ⟨by decide +kernel, by decide +kernel⟩
 
 /-- A program without zero-sized roots: the pass declines, and the adapter keeps the input. -/
 theorem addition_declined :

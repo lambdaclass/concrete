@@ -132,20 +132,28 @@ output's formation and the account check (`pass_sound`). `Driver/Slice1.passes` 
       PassPostLang (language := language) (k := .ssa) input output witness`
    from `pass_sound` and `refines`.
 
-## Proved: metered discovery (brief-v2 step 8, part of obligation 3)
+## Proved: budget decline (brief-v2 step 8, part of obligation 3)
 
 `ZSTErasure/Discovery.proposal` computes the proposal in `SSARenamingCheck.CheckM`, and
-`candidates` runs it against `profile.maxSSAWork`. An exhausted budget proposes nothing, and
-`pass` then declines (`pass_exhausted`). The component search and the action bucketing use key indexes, buckets
-and sets. Their work is `O(n log n)` in the carrier's size. Propagation is linear in the size
-of the emitted certificate times the key width (the reason is stated in the module header). The
-SSA metering audit (`scripts/checks/compiler/ssa_metering.lean`) has `proposal` as a root.
+`candidates` runs it against `profile.maxSSAWork`. When it fails, nothing is proposed and `pass`
+declines (`pass_proposal_failed`); in particular when the budget runs out, which the checker
+reports with its tick rule (`pass_exhausted`).
+
+## Checked, not proved: discovery metering
+
+The SSA metering audit (`scripts/checks/compiler/ssa_metering.lean`) has `candidates` as a root
+under the same strict term discipline as the specification roots: every traversal, recursion
+and structural comparison it reaches must be a reviewed metered operation, and nothing it
+reaches may run or reset the budget. Planted controls reach discovery only through `candidates`.
+The asymptotic work of discovery (module header of `ZSTErasure/Discovery`) is an informal
+estimate, not a theorem.
 
 ## Proved: Slice 1 registration (brief-v2 step 8, part of obligation 4)
 
 `Driver/Slice1.passes` is the Slice 1 bundle. It registers `pass` once, as the only intra-IR
-pass, at the SSA point (`registered_once`), so it runs on the carrier `buildSSA` hands off
-(`ssaPasses_run`). `zst_exactAccount` derives the pass postcondition from `pass_postLang`.
+pass, at the SSA point (`registered_once`). The sealed registered chain places the SSA passes
+between `buildSSA` and `buildBIR`, and `ssaPasses_run` computes what they do to any carrier.
+`zst_exactAccount` derives the pass postcondition from `pass_postLang`.
 Every edge of both routes is validated (`validated`) and, on an LCB profile, trusted
 (`trusted`).
 
@@ -156,6 +164,20 @@ Every edge of both routes is validated (`validated`) and, on an LCB profile, tru
    `profile.maxSSAWork` in the same budget as `proposal`, with exhaustion declining (`none`).
    Prove that every Slice 1 carrier `buildSSA` hands off on either route and profile fits the
    budget, or a proved bound at the existing `buildSSA` resource boundary.
+   Budget composition: `candidates` runs `proposal` from a fresh `profile.maxSSAWork`,
+   independent of what `buildSSA`'s renaming check (`checkProducerRenaming`) spent, so the
+   metered work of the SSA stage is at most `2 * profile.maxSSAWork` today. One budget requires
+   `candidates language ir` to run from `profile.maxSSAWork - ir.work`, where the SSA carrier
+   records the spent work (`buildSSA memory = .ok ssa → ssa.work = maxSSAWork - remaining` of
+   its `checkProducerRenaming` run) and a released pass output adds what the pass spent. The
+   renaming certificate (`CheckedRenaming`, through `StaticFacts`, `ProgramRenaming`,
+   `CheckedBlockRenames`, `SegmentRenames` and `CheckedInstructionRenames`) is indexed by the
+   carrier, so `buildSSA_renaming`, `buildSSA_instruction`, `buildSSA_static` and `buildSSA_wf`
+   must be re-derived for the carrier with recorded work (a transport through each family) and
+   `buildSSA_eq_candidate` restated with it.
+   Dense claims (ISS-XXXX): the certificate holds one typestate per component and reachable
+   block, so propagation is `Ω(components · blocks)` even when each component acts in one block;
+   a sparse claim format (states only where a component acts or joins) is tracked, not designed.
 2. Release on the generated fragment through the registered bundle (`Driver/Slice1.passes`),
    with `BIR.WF` and `firstUnsupported = none` through `buildBIR` proved rather than controlled,
    and receipt replay bound to the ordered endpoints. `ZSTErasure/Projection.pass_buildBIR`
@@ -263,16 +285,25 @@ def pass (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty
       some (output, witness)
     else none
 
-/-- **Budget decline**: when discovery exhausts `profile.maxSSAWork`, nothing is proposed and
-the pass declines, so the registered adapter keeps its input. -/
-theorem pass_exhausted {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+/-- When discovery fails, nothing is proposed and the pass declines, so the registered adapter
+keeps its input. -/
+theorem pass_proposal_failed {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} {input : SSA lang profile} {failure : Memory.SSARenamingCheck.CheckFailure}
-    (exhausted : (proposal language input).run profile.maxSSAWork = .error failure) :
+    (failed : (proposal language input).run profile.maxSSAWork = .error failure) :
     pass language input = none := by
   have none : candidates language input = [] := by
     unfold candidates
-    rw [exhausted]
+    rw [failed]
   simp [pass, discover, none]
+
+/-- **Budget decline**: when discovery exhausts `profile.maxSSAWork` (the checker's tick refusal),
+the pass declines. -/
+theorem pass_exhausted {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} {input : SSA lang profile} {site : Occurrence}
+    (exhausted : (proposal language input).run profile.maxSSAWork =
+      .error ⟨⟨``Validation.Checker.tick, 1⟩, site⟩) :
+    pass language input = none :=
+  pass_proposal_failed exhausted
 
 /-- What a released projection satisfies: it is the projection along a valid certificate, it is
 well formed, it keeps the project, entry and declarations, it invents no mutable local, and the

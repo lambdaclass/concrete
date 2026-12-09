@@ -5311,6 +5311,13 @@ Concrete.Memory.SSARenamingCheck.KeyIndex.large.inj
 Concrete.Memory.SSARenamingCheck.KeyIndex.large.injEq	propext
 Concrete.Memory.SSARenamingCheck.KeyIndex.large.sizeOf_spec	
 Concrete.Memory.SSARenamingCheck.KeyIndex.small.sizeOf_spec	
+Concrete.Memory.SSARenamingCheck.KeyMap.find._proof_1	
+Concrete.Memory.SSARenamingCheck.KeyMap.get.eq_1	
+Concrete.Memory.SSARenamingCheck.KeyMap.get_empty	propext
+Concrete.Memory.SSARenamingCheck.KeyMap.insert._proof_1	propext
+Concrete.Memory.SSARenamingCheck.KeyMap.mk.inj	
+Concrete.Memory.SSARenamingCheck.KeyMap.mk.injEq	propext
+Concrete.Memory.SSARenamingCheck.KeyMap.mk.sizeOf_spec	
 Concrete.Memory.SSARenamingCheck.KeySet.contains._proof_1	propext
 Concrete.Memory.SSARenamingCheck.KeySet.contains._proof_2	propext
 Concrete.Memory.SSARenamingCheck.KeySet.contains._proof_3	propext
@@ -6163,9 +6170,9 @@ Concrete.SSA.ZSTErasure.RegisterRenaming.zeroUnbacked	Quot.sound propext
 Concrete.SSA.ZSTErasure.Search.mk.inj	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.Search.mk.injEq	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.Search.mk.sizeOf_spec	Classical.choice Quot.sound propext
-Concrete.SSA.ZSTErasure.TrieState.mk.inj	
-Concrete.SSA.ZSTErasure.TrieState.mk.injEq	propext
-Concrete.SSA.ZSTErasure.TrieState.mk.sizeOf_spec	
+Concrete.SSA.ZSTErasure.TrieState.mk.inj	Classical.choice Quot.sound propext
+Concrete.SSA.ZSTErasure.TrieState.mk.injEq	Classical.choice Quot.sound propext
+Concrete.SSA.ZSTErasure.TrieState.mk.sizeOf_spec	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.address_materialized	Quot.sound propext
 Concrete.SSA.ZSTErasure.atEnd_of_safe_no_fetch	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.begin_stutters	Classical.choice Quot.sound propext
@@ -6240,6 +6247,7 @@ Concrete.SSA.ZSTErasure.pass.eq_1	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.pass_buildBIR	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.pass_exhausted	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.pass_postLang	Classical.choice Quot.sound propext
+Concrete.SSA.ZSTErasure.pass_proposal_failed	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.pass_sound	Classical.choice Quot.sound propext	+1 simp auxiliaries
 Concrete.SSA.ZSTErasure.placeImage.eq_1	propext
 Concrete.SSA.ZSTErasure.placeImage_of_local	propext
@@ -6279,9 +6287,6 @@ Concrete.SSA.ZSTErasure.source_return_of_safe	Classical.choice Quot.sound propex
 Concrete.SSA.ZSTErasure.source_step_at_erased_fetch	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.store_stutters	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.terminator_register_kept	Quot.sound propext
-Concrete.SSA.ZSTErasure.trieRead._proof_1	
-Concrete.SSA.ZSTErasure.trieRead._proof_2	
-Concrete.SSA.ZSTErasure.trieRead._proof_3	
 Concrete.SSA.ZSTErasure.virtual_not_addressed	Quot.sound propext
 Concrete.SSA.ZSTErasure.virtual_register_def	Quot.sound propext
 Concrete.SSA.checkHandoff.eq_1	Quot.sound propext
