@@ -1,0 +1,17 @@
+#: fn concrete_body
+#:   out    x0: int
+#:   stack  64
+	.file	"trap_component.ll"
+	.text
+	.globl	concrete_body                   // -- Begin function concrete_body
+	.p2align	2
+	.type	concrete_body,@function
+concrete_body:                          // @concrete_body
+// %bb.0:                               // %b0
+	mov	w0, #257                        // =0x101
+	ret
+.Lfunc_end0:
+	.size	concrete_body, .Lfunc_end0-concrete_body
+                                        // -- End function
+	.section	".note.GNU-stack","",@progbits
+	.addrsig
