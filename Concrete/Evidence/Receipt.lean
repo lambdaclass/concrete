@@ -368,6 +368,10 @@ def Receipt.BindsOutput (codec : OutputCodec) (r : Receipt) (output : BackendOut
     Prop :=
   digestOf .backendOutput (outputBytes codec output) = some r.output
 
+instance (codec : OutputCodec) (r : Receipt) (output : BackendOutput r.profile) :
+    Decidable (r.BindsOutput codec output) :=
+  inferInstanceAs (Decidable (_ = _))
+
 /-- **The output digest determines the output.** Two outputs a receipt binds are equal, unless
 SHA-256 collides (`P_digest_binding`). -/
 theorem Receipt.BindsOutput.unique {codec : OutputCodec} {r : Receipt}
@@ -383,6 +387,9 @@ theorem Receipt.BindsOutput.unique {codec : OutputCodec} {r : Receipt}
 /-- The receipt's source digest is the digest of the exact source bytes. -/
 def Receipt.BindsSource (r : Receipt) (source : ByteArray) : Prop :=
   digestOf .source source = some r.identity.source
+
+instance (r : Receipt) (source : ByteArray) : Decidable (r.BindsSource source) :=
+  inferInstanceAs (Decidable (_ = _))
 
 theorem Receipt.BindsSource.unique {r : Receipt} {source source' : ByteArray}
     (h : r.BindsSource source) (h' : r.BindsSource source') : source = source' ∨ Sha256Collision := by

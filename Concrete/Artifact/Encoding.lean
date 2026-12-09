@@ -16,8 +16,10 @@ from the schema. A payload path or its displayed representation is never a surro
 the payload bytes.
 
 D4/E3 remains open pending a recorded unanimous verdict on the exact plan-v4 step.
-The format and digest API are provisional; no certificate claim depends on digest equality.
-The first replay consumer must supply schema-specific limits and check canonical decoding.
+The digest preimage (`digestInput`) is the one evidence digests use: the receipt hashes each
+evidence domain in its own role (`Concrete.Evidence.Receipt.digestOf`, `domainRole`), with the
+value's canonical encoding (`Concrete.Evidence.Wire`, decoded canonically) as payload. The record
+envelope (`encode`, `RecordKind`) has no consumer; the receipt writes its own header.
 A future local-variable codec must satisfy ISS-0060 for both encoding and decoding.
 -/
 
