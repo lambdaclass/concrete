@@ -18,19 +18,19 @@ edge against it.
 `pass` projects along the proposal and releases the projection only when the certificate, the
 output's formation and the account check (`pass_sound`). It is not registered yet.
 
-## Remaining step 8 obligations (brief-v2 step 8)
+## Proved: execution refinement (brief-v2 step 8, obligation 1)
 
-1. Execution refinement, consumed by `pass_postLang` (2):
+`ZSTErasure/Simulation.refines`:
    `theorem refines {input : SSA lang profile} {certificate}
       (formed : SSA.WF (language := language) input)
       (valid : ZSTValid language input certificate) :
       BehaviorRefinement (SSA.Execution (language := language)) (SSA.Execution (language := language))
         (SSA.Execution (language := language)).result (SSA.Execution (language := language)).result
         input (erase certificate input)`
-   by two-way finite stuttering. The skipped-step measure is the number of component operations
-   left in the current block. Erased-root state (`live`, `initialized`, `zeroValues`, ownership
+   by two-way finite stuttering. The skipped-step measure is the number of instructions
+   left in the current source block (`cursorRank`). Erased-root state (`live`, `initialized`, `zeroValues`, ownership
    of the root) is projected away, the frame metadata of the erased roots is recomputed, and
-   kept PCs are mapped across the removed operations. It must cover traps inside instructions
+   kept PCs are mapped across the removed operations. It covers traps inside instructions
    and at terminators in every typestate, and the normal return's `canEnd` check against the
    discharged typestate. `ZSTErasure/Projection` proves the PC mapping and recovers the
    typestate at a fetch from the producer's certificate.
@@ -116,20 +116,31 @@ output's formation and the account check (`pass_sound`). It is not registered ye
    lifts it to the actual step in both outcome modes. Source safety and
    reachability supply the source return and the unbacked zero-sized locals.
 
-   The retained-step proof still needs the following local obligation:
-   - Assemble the ranked stuttering simulation and prove target safety, finite
-     result matching, and infinite-trace matching.
+   `ZSTErasure/Simulation.eraseSimulation` assembles the ranked stuttering
+   simulation (`Memory.SSARenaming.ProgRel`) on `RegisterRenaming`. An erased
+   fetch is a silent source step that lowers `cursorRank`
+   (`RegisterRenaming.silentStep`). Every target step is paired at a retained
+   cursor (`RegisterRenaming.alignedStep`, dispatching every instruction and
+   terminator). A source result at a retained cursor is the target result
+   (`RegisterRenaming.alignedHosted`: retained traps by `retainedHosted`,
+   terminator traps and top-level returns by `endHosted`, whose `canEnd` check
+   transports by `RegisterRenaming.canEndAll`). `RegisterRenaming.settle`
+   gives finite result matching and target progress, related states have
+   equal effects, and `ProgRel.refines` gives the infinite traces and
+   target safety.
 
-2. `theorem pass_postLang (released : pass language input = some (output, witness))
+## Remaining step 8 obligations (brief-v2 step 8)
+
+1. `theorem pass_postLang (released : pass language input = some (output, witness))
       (formed : SSA.WF (language := language) input) :
       PassPostLang (language := language) (k := .ssa) input output witness`
-   from `pass_sound` and (1).
-3. Work bound: replace discovery's repeated `closeStep` scans and appends with metered
+   from `pass_sound` and `refines`.
+2. Work bound: replace discovery's repeated `closeStep` scans and appends with metered
    linear or justified n log n work. Charge discovery, projection and validation against
    `profile.maxSSAWork`, with exhaustion declining (`none`). Prove that every Slice 1 carrier `buildSSA` hands off on
    either route and profile fits the budget, or a proved bound at the existing `buildSSA`
    resource boundary.
-4. Registration once, immediately after `buildSSA`, in a Slice 1 pass bundle (the production
+3. Registration once, immediately after `buildSSA`, in a Slice 1 pass bundle (the production
    bundle is Slice 0 only, `Driver.production`). Also release on the generated fragment, with
    `BIR.WF` and `firstUnsupported = none` through `buildBIR` proved rather than controlled, and
    receipt replay bound to the ordered endpoints. `ZSTErasure/Projection.pass_buildBIR` proves

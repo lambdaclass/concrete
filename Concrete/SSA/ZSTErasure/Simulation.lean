@@ -1,5 +1,6 @@
 import Concrete.SSA.ZSTErasure.ReturnProjection
 import Concrete.Memory.SSARenamingSim.Rank
+import Concrete.SSA.ZSTErasure.Initial
 
 namespace Concrete.SSA.ZSTErasure
 
@@ -446,5 +447,147 @@ theorem RegisterRenaming.endHosted {certificate : List ZSTComponent} {ssa : SSA 
   | jump | branch | invalid =>
     simp [RegView.hostedResult, RegView.terminalObservation, RegView.trapOrigin, running, body, header,
       atEnd, decodedHeader, ending, lowerSSATerm, hostedOf] at result
+
+/-- At a retained cursor a source result is also the target result. -/
+theorem RegisterRenaming.alignedHosted {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (valid : ZSTValid language ssa certificate) (formed : ssa.RegisterFormation (language := language))
+    {source target : MemoryRegisters language profile}
+    (related : RegisterRenaming certificate ssa source target) {locals graph}
+    (found : AList.lookup ssa.functions source.frame = some (locals, graph))
+    {block : SSABlock lang} (blockFound : graph.blocks.toList.find? (·.id == source.block) = some block)
+    (aligned : source.instruction = block.body.length ∨
+      ∃ op, block.body[source.instruction]? = some op ∧ owner certificate source.frame op = none)
+    (running : source.resourceExhausted = false)
+    {o : ConcreteSpec.Transition.Observation} (result : ssa.regView.hostedResult source = some o) :
+    (erase certificate ssa).regView.hostedResult target = some o := by
+  rcases aligned with atEnd | ⟨op, fetch, retained⟩
+  · exact related.endHosted valid formed found blockFound atEnd running result
+  · rw [related.retainedHosted valid formed found blockFound fetch retained]
+    exact result
+
+/-- A reachable source state without a hosted result steps. -/
+private theorem source_moves {ssa : SSA lang profile} {p : MemoryRegisters language profile}
+    (reached : (SSA.Execution (language := language)).finite ssa p)
+    (safe : ProgramSafe (SSA.Execution (language := language)) ssa)
+    (silent : ssa.regView.hostedResult p = none) :
+    ∃ next, ssa.regView.Step p next :=
+  Classical.byContradiction fun noStep => safe p ⟨reached,
+    fun next step => noStep ⟨next, SSA.execution_step_iff.mp step⟩,
+    fun obs got => by
+      change ssa.regView.hostedResult p = some obs at got
+      rw [silent] at got
+      cases got⟩
+
+private theorem exhausted_hosted {ssa : SSA lang profile} {p : MemoryRegisters language profile}
+    (exhausted : p.resourceExhausted = true) :
+    ssa.regView.hostedResult p = some .resourceExhausted := by
+  simp [RegView.hostedResult, RegView.terminalObservation, exhausted, hostedOf]
+
+/-- Related states have the same trace when they have the same hosted result. -/
+private theorem RegisterRenaming.trace {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    {p q : MemoryRegisters language profile} (related : RegisterRenaming certificate ssa p q)
+    (hosted : (erase certificate ssa).regView.hostedResult q = ssa.regView.hostedResult p) :
+    (SSA.Execution (language := language)).trace ssa p =
+      (SSA.Execution (language := language)).trace (erase certificate ssa) q := by
+  rw [SSA.execution_trace_eq, SSA.execution_trace_eq, hosted, related.effects]
+
+/-- From a related running pair the source reaches a retained cursor where
+it has a result, which the target shares, or a step, which the target matches. -/
+private theorem RegisterRenaming.settle {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (valid : ZSTValid language ssa certificate) (formed : ssa.RegisterFormation (language := language))
+    (safe : ProgramSafe (SSA.Execution (language := language)) ssa)
+    {p q : MemoryRegisters language profile}
+    (reached : (SSA.Execution (language := language)).finite ssa p)
+    (related : RegisterRenaming certificate ssa p q) :
+    ∃ last, ConcreteSpec.Transition.Steps ((SSA.Execution (language := language)).step ssa) p last ∧
+      RegisterRenaming certificate ssa last q ∧
+      ((∃ o, ssa.regView.hostedResult last = some o ∧
+          (erase certificate ssa).regView.hostedResult q = some o) ∨
+        ∃ next, (erase certificate ssa).regView.Step q next) := by
+  cases running : p.resourceExhausted with
+  | true =>
+    have stopped := related.exhausted.trans running
+    exact ⟨p, .nil _, related, .inl ⟨_, exhausted_hosted running, exhausted_hosted stopped⟩⟩
+  | false =>
+    obtain ⟨last, path, reachedLast, image, runningLast, locals, graph, block, found, blockFound, aligned⟩ :=
+      related.walk valid safe reached running
+    refine ⟨last, path, image, ?_⟩
+    cases hosted : ssa.regView.hostedResult last with
+    | some o =>
+      exact .inl ⟨o, rfl, image.alignedHosted valid formed found blockFound aligned runningLast hosted⟩
+    | none =>
+      obtain ⟨next, step⟩ := source_moves reachedLast safe hosted
+      obtain ⟨next', step', _⟩ :=
+        (image.alignedStep valid formed reachedLast safe found blockFound aligned).1 next step
+      exact .inr ⟨next', step'⟩
+
+open Concrete.Memory.SSARenaming (ProgRel SimStep) in
+/-- The ranked stuttering simulation of the erasure. Silent source steps
+lower the source cursor rank; every target step is paired. -/
+noncomputable def eraseSimulation {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (valid : ZSTValid language ssa certificate) (formed : ssa.RegisterFormation (language := language))
+    (safe : ProgramSafe (SSA.Execution (language := language)) ssa) :
+    ProgRel (SSA.Execution (language := language)) (SSA.Execution (language := language))
+      ssa (erase certificate ssa) where
+  related p q := RegisterRenaming certificate ssa p q
+  sourceRank p _ := cursorRank ssa p
+  targetRank _ _ := 0
+  initial q atEntry := ⟨ssa.regView.entryState, rfl, by
+    rw [SSA.execution_initial_iff.mp atEntry]
+    exact erase_initial_renaming formed safe⟩
+  step p q next reached _ related tick := by
+    have targetStep := SSA.execution_step_iff.mp tick
+    have running : p.resourceExhausted = false := by
+      have stopped : q.resourceExhausted = false := by
+        unfold RegView.Step at targetStep
+        cases h : q.resourceExhausted
+        · rfl
+        · simp [h] at targetStep
+      exact related.exhausted.symm.trans stopped
+    obtain ⟨locals, graph, block, found, blockFound, _⟩ := related.frame.image
+    have pair (aligned : p.instruction = block.body.length ∨
+        ∃ op, block.body[p.instruction]? = some op ∧ owner certificate p.frame op = none) :
+        SimStep ((SSA.Execution (language := language)).step ssa) (RegisterRenaming certificate ssa)
+          (fun p _ => cursorRank ssa p) (fun _ _ => 0) p q next := by
+      obtain ⟨after, step, image⟩ :=
+        (related.alignedStep valid formed reached safe found blockFound aligned).2 next targetStep
+      exact .paired after (SSA.execution_step_iff.mpr step) image
+    cases fetched : block.body[p.instruction]? with
+    | none => exact pair (.inl (atEnd_of_safe_no_fetch reached safe running found blockFound fetched))
+    | some op =>
+      cases selected : owner certificate p.frame op with
+      | none => exact pair (.inr ⟨op, fetched, selected⟩)
+      | some component =>
+        obtain ⟨after, step, image, lower⟩ :=
+          related.silentStep valid reached safe running found blockFound fetched selected
+        exact .sourceOnly after step image lower
+  finish p q o reached _ related result := by
+    obtain ⟨last, path, image, outcome⟩ := related.settle valid formed safe reached
+    have done := SSA.execution_result_iff.mp result
+    rcases outcome with ⟨o', sourceDone, targetDone⟩ | ⟨next, step⟩
+    · cases Option.some.inj (targetDone.symm.trans done)
+      exact ⟨last, path, sourceDone, image.trace (targetDone.trans sourceDone.symm)⟩
+    · rw [RegView.hostedResult_none_of_step step] at done
+      cases done
+  progress p q reached _ related := by
+    obtain ⟨_, _, _, outcome⟩ := related.settle valid formed safe reached
+    rcases outcome with ⟨o, _, targetDone⟩ | ⟨next, step⟩
+    · exact .inr ⟨o, targetDone⟩
+    · exact .inl ⟨next, SSA.execution_step_iff.mpr step⟩
+  runningTrace p q _ _ _ _ related sourceStep targetStep := related.trace
+    ((RegView.hostedResult_none_of_step (SSA.execution_step_iff.mp targetStep)).trans
+      (RegView.hostedResult_none_of_step (SSA.execution_step_iff.mp sourceStep)).symm)
+
+/-- **Execution refinement of the erasure.** A safe source program and its
+projection along a valid certificate have the same finite results with the
+same traces, the same infinite traces, and the projection is safe. -/
+theorem refines {input : SSA lang profile} {certificate : List ZSTComponent}
+    (formed : SSA.WF (language := language) input)
+    (valid : ZSTValid language input certificate) :
+    BehaviorRefinement (SSA.Execution (language := language)) (SSA.Execution (language := language))
+      (SSA.Execution (language := language)).result (SSA.Execution (language := language)).result
+      input (erase certificate input) := by
+  intro safe
+  exact (eraseSimulation valid formed.1 safe).refines safe
 
 end Concrete.SSA.ZSTErasure
