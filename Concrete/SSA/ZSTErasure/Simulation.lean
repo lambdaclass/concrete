@@ -4,6 +4,7 @@ import Concrete.Memory.SSARenamingSim.Rank
 namespace Concrete.SSA.ZSTErasure
 
 open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
+open Concrete.Memory.SSARenaming (decodedHeader)
 
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
 
@@ -268,7 +269,7 @@ theorem RegisterRenaming.targetCursor {certificate : List ZSTComponent} {ssa : S
     projected.blocks.toList.find? (·.id == target.block) = some (eraseBlock certificate source.frame block) ∧
     target.instruction = projectedPC (fun op => (owner certificate source.frame op).isNone)
       block.body source.instruction ∧
-    target.frame = source.frame := by
+    target.frame = source.frame ∧ target.block = source.block := by
   obtain ⟨ls, cfg, blk, found', blockFound', image⟩ := related.frame.image
   change AList.lookup ssa.functions source.frame = some (ls, cfg) at found'
   rw [found] at found'
@@ -278,7 +279,7 @@ theorem RegisterRenaming.targetCursor {certificate : List ZSTComponent} {ssa : S
   cases Option.some.inj blockFound'
   have frame : target.frame = source.frame := by simpa only [frameImage] using congrArg MemoryFrame.frame image
   have blockId : target.block = source.block := by simpa only [frameImage] using congrArg MemoryFrame.block image
-  refine ⟨frame.symm ▸ erase_function_lookup found, ?_, congrArg MemoryFrame.instruction image, frame⟩
+  refine ⟨frame.symm ▸ erase_function_lookup found, ?_, congrArg MemoryFrame.instruction image, frame, blockId⟩
   rw [blockId]
   change (graph.blocks.map (eraseBlock certificate source.frame)).toList.find? (·.id == source.block) = _
   rw [Array.toList_map, List.find?_map]
@@ -297,7 +298,7 @@ theorem RegisterRenaming.retainedHosted {certificate : List ZSTComponent} {ssa :
     {op : SSAOp lang} (fetch : block.body[source.instruction]? = some op)
     (retained : owner certificate source.frame op = none) :
     (erase certificate ssa).regView.hostedResult target = ssa.regView.hostedResult source := by
-  obtain ⟨foundTarget, blockTarget, pc, _⟩ := related.targetCursor found blockFound
+  obtain ⟨foundTarget, blockTarget, pc, _, _⟩ := related.targetCursor found blockFound
   obtain ⟨body, header⟩ := registerView_block_lookup found blockFound
   obtain ⟨body', header'⟩ := registerView_block_lookup foundTarget blockTarget
   have trap := related.retainedOpTrap valid formed found blockFound fetch retained
@@ -318,5 +319,132 @@ theorem RegisterRenaming.retainedHosted {certificate : List ZSTComponent} {ssa :
   cases op with
   | located => rfl
   | synthetic _ inst => cases inst <;> rfl
+
+/-- A typed root has the same return-time permission test under its projected
+name: a retained local keeps its name and a retained register is renumbered. -/
+theorem RegisterRenaming.canEndKept {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (valid : ZSTValid language ssa certificate) (formed : ssa.RegisterFormation (language := language))
+    {p q : MemoryRegisters language profile} (related : RegisterRenaming certificate ssa p q)
+    {locals graph} (found : AList.lookup ssa.functions p.frame = some (locals, graph))
+    {root root' : PlaceId} (maps : framePlaceImage certificate p.frame locals graph root = some root')
+    {ty : language.operands.Ty} (typed : ssa.regView.metaView.rootType p.frame root = some ty) :
+    (erase certificate ssa).regView.metaView.canEnd q root' = ssa.regView.metaView.canEnd p root := by
+  rw [Concrete.Memory.SSARenaming.registerType_at found, AList.lookup_append] at typed
+  cases localType : AList.lookup locals root with
+  | some nominal =>
+    have kept : root ∉ erasedRoots certificate p.frame := fun erased => by
+      have below := local_lt_graphBase (g := graph) (AList.lookup_mem localType)
+      simp [framePlaceImage, placeImage, below, erased] at maps
+    rw [framePlaceImage_of_local localType kept] at maps
+    cases Option.some.inj maps
+    exact related.canEndMaterialized formed found localType kept
+  | none =>
+    simp only [localType] at typed
+    obtain ⟨⟨actual, reg⟩, defined, eq⟩ := List.mem_map.mp (AList.lookup_mem typed)
+    have rootEq : (BIR.register (language := language) (graphBase locals graph) reg).logical.root = root :=
+      congrArg Prod.fst eq
+    subst rootEq
+    have kept : reg.id ∉ erasedRegisters certificate p.frame := fun erased => by
+      have bound : ¬ graphBase locals graph + reg.id < graphBase locals graph := by omega
+      simp [framePlaceImage, placeImage, BIR.register, bound, List.contains_eq_mem, erased] at maps
+    have renames := placeImage_of_register certificate p.frame (graphBase locals graph)
+      (graphBase (locals.filter (fun row => !(erasedRoots certificate p.frame).contains row.1))
+        {graph with blocks := graph.blocks.map (eraseBlock certificate p.frame)}) reg kept
+    change framePlaceImage certificate p.frame locals graph _ = _ at renames
+    rw [renames] at maps
+    cases Option.some.inj maps
+    exact related.canEndRegister valid formed found defined kept
+
+/-- If every source live root may end, every projected live root may end. -/
+theorem RegisterRenaming.canEndAll {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (valid : ZSTValid language ssa certificate) (formed : ssa.RegisterFormation (language := language))
+    {p q : MemoryRegisters language profile} (related : RegisterRenaming certificate ssa p q)
+    (allowed : ¬ ∃ root, root ∈ p.live ∧ ssa.regView.metaView.canEnd p root = false) :
+    ¬ ∃ root, root ∈ q.live ∧ (erase certificate ssa).regView.metaView.canEnd q root = false := by
+  obtain ⟨locals, graph, block, found, _, frame⟩ := related.frame.image
+  have live : q.live = p.live.filterMap (framePlaceImage certificate p.frame locals graph) := by
+    simpa only [frameImage] using congrArg MemoryFrame.live frame
+  rintro ⟨root', member, blocked⟩
+  rw [live] at member
+  obtain ⟨root, inLive, maps⟩ := List.mem_filterMap.mp member
+  have ok : ssa.regView.metaView.canEnd p root = true := by
+    cases h : ssa.regView.metaView.canEnd p root
+    · exact (allowed ⟨root, inLive, h⟩).elim
+    · rfl
+  obtain ⟨_, viewed, _⟩ := (Memory.canEnd_iff _ _ _).mp ok
+  have typed : ∃ ty, ssa.regView.metaView.rootType p.frame root = some ty := by
+    unfold Memory.endOwnerView at viewed
+    cases h : ssa.regView.metaView.rootType p.frame root with
+    | none => simp [h] at viewed
+    | some ty => exact ⟨ty, rfl⟩
+  obtain ⟨_, typed⟩ := typed
+  rw [related.canEndKept valid formed found maps typed, ok] at blocked
+  cases blocked
+
+/-- At the end of a block a source result is also the target result: the same
+trap, or the same top-level return. -/
+theorem RegisterRenaming.endHosted {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (valid : ZSTValid language ssa certificate) (formed : ssa.RegisterFormation (language := language))
+    {source target : MemoryRegisters language profile}
+    (related : RegisterRenaming certificate ssa source target) {locals graph}
+    (found : AList.lookup ssa.functions source.frame = some (locals, graph))
+    {block : SSABlock lang} (blockFound : graph.blocks.toList.find? (·.id == source.block) = some block)
+    (atEnd : source.instruction = block.body.length) (running : source.resourceExhausted = false)
+    {o : ConcreteSpec.Transition.Observation} (result : ssa.regView.hostedResult source = some o) :
+    (erase certificate ssa).regView.hostedResult target = some o := by
+  obtain ⟨foundTarget, blockTarget, pc, frame, blockId⟩ := related.targetCursor found blockFound
+  obtain ⟨body, header⟩ := registerView_block_lookup found blockFound
+  obtain ⟨body', header'⟩ := registerView_block_lookup foundTarget blockTarget
+  have running' := related.exhausted.trans running
+  have atEnd' : target.instruction = (eraseBlock certificate source.frame block).body.length := by
+    rw [pc, atEnd, projectedPC_end]
+    rfl
+  cases ending : block.ending with
+  | trap kind origin =>
+    rw [erase_trapTerminator found blockFound atEnd ending frame blockId pc related.exhausted]
+    exact result
+  | ret operand =>
+    cases operand with
+    | none =>
+      simp [RegView.hostedResult, RegView.terminalObservation, RegView.trapOrigin, running, body, header,
+        atEnd, decodedHeader, ending, lowerSSATerm, hostedOf] at result
+    | some operand =>
+      unfold RegView.hostedResult RegView.terminalObservation RegView.trapOrigin at result ⊢
+      simp [running, running', body, header, body', header', atEnd, atEnd', decodedHeader, ending,
+        lowerSSATerm, eraseBlock] at result ⊢
+      have top : source.callers = [] :=
+        Classical.byContradiction fun top => by simp [top, hostedOf] at result
+      have entry : source.frame = ssa.regView.metaView.entry :=
+        Classical.byContradiction fun entry => by simp [entry, hostedOf] at result
+      have stack := related.callers
+      rw [top] at stack
+      generalize targetCallers : target.callers = callers' at stack
+      cases stack
+      have entry' : target.frame = (erase certificate ssa).regView.metaView.entry := frame.trans entry
+      have declared : ∀ reg, operand.2 = .value reg →
+          ⟨operand.1, reg⟩ ∈ graphDefs graph ∧ reg.id ∉ erasedRegisters certificate source.frame := by
+        intro reg eq
+        apply retained_terminator_use valid formed found (List.mem_of_find?_eq_some blockFound)
+        obtain ⟨ty, read⟩ := operand
+        change read = .value reg at eq
+        simp [ending, eq, RegTerminator.ofSSA, RegTerminator.regUses, RegTerminator.reads]
+      have reads := related.readSSA valid formed found operand.2 declared
+      dsimp only at reads
+      cases sourceRead : ssa.regView.metaView.readValue source (BIR.operand (graphBase locals graph) operand).snd with
+      | none => simp [top, entry, sourceRead, hostedOf] at result
+      | some pair =>
+        obtain ⟨value, afterRead⟩ := pair
+        obtain ⟨afterRead', targetRead, readImage⟩ := reads.forward sourceRead
+        simp only [List.contains_eq_mem] at targetRead
+        by_cases blocked : ∃ root, root ∈ afterRead.live ∧ ssa.regView.metaView.canEnd afterRead root = false
+        · simp [top, entry, sourceRead, blocked, hostedOf] at result
+        · have blocked' := readImage.canEndAll valid formed blocked
+          simp only [BIR.operand] at targetRead ⊢
+          simp only [sourceRead, blocked, targetRead, blocked', ↓reduceIte, Option.bind_some] at result ⊢
+          simp only [top, entry, entry', not_true_eq_false, or_self, ↓reduceIte] at result ⊢
+          exact result
+  | jump | branch | invalid =>
+    simp [RegView.hostedResult, RegView.terminalObservation, RegView.trapOrigin, running, body, header,
+      atEnd, decodedHeader, ending, lowerSSATerm, hostedOf] at result
 
 end Concrete.SSA.ZSTErasure
