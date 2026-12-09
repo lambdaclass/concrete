@@ -2,13 +2,14 @@ import Concrete.Driver.Refusals
 import ConcreteChecks.StageInterfaces.DriverRefusals
 
 /-!
-Controls for `Concrete.Driver.Refusals`: for each parser and surface rule, one program the
-production run refuses under that rule and a near-miss it accepts. Evidence comes from the
+Controls for `Concrete.Driver.Refusals`: for each lexical, parser and surface rule, one program
+the production run refuses under that rule and a near-miss it accepts. Evidence comes from the
 driver's own run (the kernel evaluates the chain with the parser run taken from the certified
 sparse engine, `Driver.KernelEval.run_of_sparse`) and the module's theorems: the specification's
-verdict on a parser refusal is `parse_refusal_sound` applied to that run, on a surface refusal
-`surface_forbids` applied to the same lexer and parser outputs, and the near-miss is forbidden
-under no rule by `not_forbids_of_ok`. Each near-miss changes only the violating text, plus, where
+verdict on a lexical refusal is `lexical_forbids` applied to the registered lexer's refusal, on a
+parser refusal `parse_refusal_sound` applied to that run, on a surface refusal `surface_forbids`
+applied to the same lexer and parser outputs, and the near-miss is forbidden under no rule by
+`not_forbids_of_ok`. Each near-miss changes only the violating text, plus, where
 removing the violation leaves a local unused or unbound, the one use or binding that keeps the
 near-miss inside slice 0.
 -/
@@ -118,31 +119,58 @@ def SurfaceRefusedUnder (route : Route) (text : String) (rule : RuleId) : Prop :
     failure.sourceCause = some cause ∧ cause.rule = rule) ∧
   Forbids route (sourceOf text) rule
 
+/-- The run's reported rule, read off a sparse run. -/
+private theorem reported_of_sparse {route : Route} {text : String} {rule : RuleId}
+    (reported : sourceRuleSparse route text = some rule) :
+    ∃ failure cause, Driver.run (Driver.production profile) route (sourceOf text) = .error failure ∧
+      failure.sourceCause = some cause ∧ cause.rule = rule := by
+  unfold sourceRuleSparse at reported
+  split at reported
+  · rename_i failure sparse
+    cases cause : failure.sourceCause with
+    | none => rw [cause] at reported; cases reported
+    | some cause' =>
+      rw [cause] at reported
+      exact ⟨failure, cause', Driver.KernelEval.run_of_sparse sparse, cause, Option.some.inj reported⟩
+  · cases reported
+
 private theorem surfaceRefusedUnder_of_sparse {route : Route} {text : String} {rule : RuleId}
     (reported : sourceRuleSparse route text = some rule)
     (prepared : preparedRuleSparse text = some rule) : SurfaceRefusedUnder route text rule := by
-  refine ⟨?_, ?_⟩
-  · unfold sourceRuleSparse at reported
-    split at reported
-    · rename_i failure sparse
-      cases cause : failure.sourceCause with
-      | none => rw [cause] at reported; cases reported
-      | some cause' =>
-        rw [cause] at reported
-        exact ⟨failure, cause', Driver.KernelEval.run_of_sparse sparse, cause, Option.some.inj reported⟩
-    · cases reported
-  · unfold preparedRuleSparse at prepared
+  refine ⟨reported_of_sparse reported, ?_⟩
+  unfold preparedRuleSparse at prepared
+  split at prepared
+  · cases prepared
+  · rename_i stream lexed
     split at prepared
-    · cases prepared
-    · rename_i stream lexed
+    · rename_i ast parsed
       split at prepared
-      · rename_i ast parsed
-        split at prepared
-        · rename_i cause refused
-          cases prepared
-          exact surface_forbids rfl lexed (Parse.KernelEval.parserEntry_run_of_sparse parsed) refused
-        · cases prepared
+      · rename_i cause refused
+        cases prepared
+        exact surface_forbids rfl lexed (Parse.KernelEval.parserEntry_run_of_sparse parsed) refused
       · cases prepared
+    · cases prepared
+
+/-- The issue of the registered lexer's lexical refusal of `text`, if it refuses with one. -/
+private def lexIssue (text : String) : Option LexIssue :=
+  match Concrete.Lex.lexStream (sourceOf text) with
+  | .error (.source (.lexical issue _)) => some issue
+  | _ => none
+
+/-- The run reports `Slice0Rules.Lexed@2` for `text` and the registered lexer refuses it with a
+lexical issue other than the digit limit; the specification forbids `text` under `Lexed@2`
+(`lexical_forbids`). -/
+private theorem lexicalRefusedUnder {route : Route} {text : String} {issue : LexIssue}
+    (reported : sourceRuleSparse route text = some ⟨``Slice0Rules.Lexed, 2⟩)
+    (lexed : lexIssue text = some issue) (notLimit : ∀ limit, issue ≠ .digitLimit limit) :
+    SurfaceRefusedUnder route text ⟨``Slice0Rules.Lexed, 2⟩ := by
+  refine ⟨reported_of_sparse reported, ?_⟩
+  unfold lexIssue at lexed
+  split at lexed
+  · rename_i issue' span refused
+    cases lexed
+    exact lexical_forbids rfl refused notLimit
+  · cases lexed
 
 /-- `text` is refused under the surface rule `rule` on both routes. -/
 private theorem refusedBoth {text : String} {rule : RuleId}
@@ -247,12 +275,6 @@ example : (SurfaceRefusedUnder .checked r"fn main() -> u8 { let x: u8 = 42; }"
     acceptedBoth (Driver.KernelEval.ok_of_sparse (backend := .lcb) (by decide +kernel))
       (Driver.KernelEval.ok_of_sparse (backend := .lcb) (by decide +kernel))⟩
 
-/-! ### Transported and resource classes
-
-For a lexical, Core-checker or resource refusal, the control shows the rule the run reports and
-the verdict `refusal_sound` assigns that run; the specification link for these classes is the
-next round's (the module header of `Concrete.Driver.Refusals` lists it). -/
-
 /-- The production run refuses `text` with a failure whose source cause reports `rule`, and the
 run's verdict holds. -/
 def ReportedUnder (route : Route) (text : String) (rule : RuleId) : Prop :=
@@ -273,14 +295,23 @@ private theorem reportedUnder_of_sparse {route : Route} {text : String} {rule : 
       exact ⟨failure, cause', ran, cause, Option.some.inj reported, refusal_sound ran⟩
   · cases reported
 
--- Slice0Rules.Lexed@2 (lexical, transported): a decimal literal with a leading zero.
-example : ReportedUnder .checked r"fn main() -> u8 { return 042; }" ⟨``Slice0Rules.Lexed, 2⟩ ∧
-    ReportedUnder .unchecked r"fn main() -> u8 { return 042; }" ⟨``Slice0Rules.Lexed, 2⟩ ∧
+-- Slice0Rules.Lexed@2: a decimal literal with a leading zero has no lexical derivation.
+example : SurfaceRefusedUnder .checked r"fn main() -> u8 { return 042; }" ⟨``Slice0Rules.Lexed, 2⟩ ∧
+    SurfaceRefusedUnder .unchecked r"fn main() -> u8 { return 042; }" ⟨``Slice0Rules.Lexed, 2⟩ ∧
     Accepted .checked r"fn main() -> u8 { return 42; }" ∧
     Accepted .unchecked r"fn main() -> u8 { return 42; }" :=
-  ⟨reportedUnder_of_sparse (by decide +kernel), reportedUnder_of_sparse (by decide +kernel),
+  ⟨lexicalRefusedUnder (issue := .integer .leadingZero) (by decide +kernel) (by decide +kernel)
+      (fun _ different => by cases different),
+    lexicalRefusedUnder (issue := .integer .leadingZero) (by decide +kernel) (by decide +kernel)
+      (fun _ different => by cases different),
     accepted_of_ok (Driver.KernelEval.ok_of_sparse (backend := .lcb) (by decide +kernel)),
     accepted_of_ok (Driver.KernelEval.ok_of_sparse (backend := .lcb) (by decide +kernel))⟩
+
+/-! ### Transported and resource classes
+
+For a Core-checker or resource refusal, the control shows the rule the run reports and the verdict
+`refusal_sound` assigns that run; the specification link for the Core checker is the next round's
+(the module header of `Concrete.Driver.Refusals` lists it). -/
 
 -- Slice0Rules.LocalsUsed@1 (Core checker, transported): a local never read.
 example : ReportedUnder .checked r"fn main() -> u8 { let x: u8 = 42; return 42; }"
