@@ -164,7 +164,10 @@ private partial def scan (term : Expr) (seen : List Name := []) (strict : Bool :
   | .lam name type body info =>
     withLocalDecl name info type fun arg => scan (body.instantiate1 arg) seen strict
   | .letE name type value body nondep =>
-    let seen ← if strict then scan value seen strict else pure seen
+    let seen ← if strict then
+      let unusedAction := !body.hasLooseBVar 0 && (← whnf (← inferType value)).isAppOf `ConcreteSpec.WorkM
+      scan value (if unusedAction then `SSAMetering.discardedAction :: seen else seen) strict
+    else pure seen
     withLetDecl name type value (fun arg => scan (body.instantiate1 arg) seen strict) nondep
   | .fvar id =>
     if let some value := (← id.getDecl).value? then scan value seen strict else return seen
@@ -228,6 +231,7 @@ private inductive Mutation where
   | reverseAccumulator
   | reverseCoreRows
   | unusedLength
+  | unusedAction
   | bareNameKey
   | reencodePackedLookup
   | projectLookupPair
@@ -242,7 +246,7 @@ private def Mutation.owner : Mutation → Name
   | .reverseAccumulator | .discardedLoopWork => `ConcreteSpec.Admission.emitSelectionWork._f
   | .forcedContext => `ConcreteSpec.StageInterface.projectPosition
   | .reencodePackedLookup | .projectLookupPair => `ConcreteSpec.IndexedContext.lookupPackedWithWork
-  | .reverseBody | .discardedWork | .discardedCost | .unusedLength | .bareNameKey | .finishBodyContext =>
+  | .reverseBody | .discardedWork | .discardedCost | .unusedLength | .unusedAction | .bareNameKey | .finishBodyContext =>
     `ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface1WithWork
 
 private def doubleReverse (rows : Expr) : MetaM Expr := do
@@ -337,6 +341,10 @@ private def mutate (mutation : Mutation) (args : Array Expr) (body : Expr) : Met
     let rows ← mkAppM `ConcreteSpec.Surface1.SourceProgram.body #[← sourceProgramArg args]
     let unpaid ← mkAppM ``List.length #[rows]
     pure (.letE `unused (mkConst ``Nat) unpaid body true)
+  | .unusedAction =>
+    let rows ← mkAppM `ConcreteSpec.Surface1.SourceProgram.body #[← sourceProgramArg args]
+    let unpaid ← mkAppM `ConcreteSpec.WorkM.reverse #[rows]
+    pure (.letE `unused (← inferType unpaid) unpaid body true)
   | .bareNameKey =>
     let spelling ← mkAppM `ConcreteSpec.Surface1.SourceProgram.name #[← sourceProgramArg args]
     let name ← mkAppM `ConcreteSpec.Name.mk #[spelling]
@@ -448,8 +456,7 @@ private def reviewedRecursion (parent name : Name) : Bool :=
     name == `ConcreteSpec.Surface1.Expr.brecOn) ||
   (parent == static ++ `equalLayout && name == `ConcreteSpec.StageInterface.Layout.brecOn) ||
   (name == `Nat.brecOn &&
-    [`ConcreteSpec.IndexedContext.bitsWork, `ConcreteSpec.IndexedContext.zeroBitsWork,
-     `ConcreteSpec.StageInterface.earlyLiteralBytes].contains parent) ||
+    parent == `ConcreteSpec.StageInterface.earlyLiteralBytes) ||
   (parent == check ++ `flood && name == `Nat.brecOn) ||
   (parent == check ++ `argumentEvents && name == `Concrete.Interfaces.Args.brecOn)
 
@@ -499,10 +506,6 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
   -- Refusal rendering compares identities only after checking their widths.
   ([`ConcreteSpec.StageInterface.hasBinding, `ConcreteSpec.StageInterface.hasBinding._lam_0].contains parent &&
     [`ConcreteSpec.instDecidableEqVar, `Nat.beq].contains name) ||
-  -- Each balanced split pays for both limb operations on its current
-  -- width. At width one the proved input width is at most two bits.
-  (parent == `ConcreteSpec.IndexedContext.bitsWork._f &&
-    [`Nat.testBit, `Nat.shiftLeft, `Nat.shiftRight, `Nat.land, `Nat.beq, `Nat.div, `Nat.mul].contains name) ||
   -- These projected types describe early operands; the corresponding evaluator is unused.
   (name == `ConcreteSpec.StageInterface.earlyOperands &&
     [`ConcreteSpec.StageInterface.earlySafety.match_3,
@@ -521,7 +524,7 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
   (parent == `ConcreteSpec.IndexedContext.permitsAdditionWithWork &&
     [`ConcreteSpec.instDecidableEqIntTy, `ConcreteSpec.IntTy.min, `ConcreteSpec.IntTy.max].contains name) ||
 
-  ([`ConcreteSpec.StageInterface.CoreInput.decode, `ConcreteSpec.StageInterface.CoreInput.decodePacked].contains parent &&
+  (parent == `ConcreteSpec.StageInterface.CoreInput.decodePacked &&
     name == `ConcreteSpec.Core.instDecidableEqSliceId) ||
   (name == `Array.push &&
     [`ConcreteSpec.StageInterface.AdmissionView.originTableWithWork,
@@ -618,12 +621,10 @@ private partial def traversals (cache : DependencyCache) (names : List Name) (se
   let mut seen := seen
   let mut findings := []
   for name in names do
-    let caller := path.head?.map privateToUserName
     let operation := privateToUserName name
-    -- These restrictions apply to each call edge, including previously visited encoders.
-    if (operation == `ConcreteSpec.IndexedContext.keyWork &&
-        caller != some `ConcreteSpec.IndexedContext.packVar) ||
-        operation == `ConcreteSpec.IndexedContext.packVar then
+    -- Reject re-encoding and discarded actions at each use, even on a visited edge.
+    if [`ConcreteSpec.IndexedContext.keyWork, `ConcreteSpec.IndexedContext.packVar,
+        `SSAMetering.discardedAction].contains operation then
       findings := (name :: path).reverse :: findings
       continue
     if boundedDependency env (path.head?.getD .anonymous) name ||
@@ -710,6 +711,8 @@ private def runAudit (plant : Option Name) : MetaM Unit :=
       auditMutation cache `ConcreteSpec.StageInterface.CoreInput.checkStatic .reverseCoreRows `List.reverse
       auditMutation cache `ConcreteSpec.StageInterface.AdmissionInput.prepare .reverseBody `List.reverse
       auditMutation cache `ConcreteSpec.StageInterface.AdmissionInput.prepare .unusedLength `List.length
+      auditMutation cache `ConcreteSpec.StageInterface.AdmissionInput.prepare
+        .unusedAction `SSAMetering.discardedAction
       auditMutation cache `ConcreteSpec.StageInterface.AdmissionInput.prepare .discardedWork `ConcreteSpec.WorkM.result
       auditMutation cache `ConcreteSpec.StageInterface.AdmissionInput.prepare
         .discardedCost `ConcreteSpec.WorkM.cost
