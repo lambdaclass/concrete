@@ -1772,7 +1772,7 @@ Controls (`ConcreteChecks/StageInterfaces/ZSTErasure.lean`) use carriers from by
 - The pass declines for a program without zero-sized roots and for an escaping token.
 - The `move-chain` account is checked exactly.
 - `released_checks_agree` decides that `SSA.checkHandoff` and `checkAccountsForLang`, which
-  `release` no longer runs, accept every release of the registered route.
+  `release` no longer runs, accept the release of each registered-route fixture that releases.
   `absentEntry_released_illFormed` decides that `move-chain` with its entry renamed, which is ill
   formed but keeps a valid certificate, is released ill formed: the formation premise of
   `release_sound` is needed.

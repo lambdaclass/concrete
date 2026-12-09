@@ -140,18 +140,23 @@ the input's formation. `pass` runs discovery from the work handed to it and then
 So `release` no longer runs `Concrete.SSA.checkHandoff` on its output or `checkAccountsForLang`
 on its account; it still runs `checkZST`, whose soundness (`checkZST_sound`) supplies `valid`.
 `ZSTErasure/Release.release_sound` takes the input's formation as a premise and derives the
-output's formation and the account from these theorems. Every caller already has that premise:
-`pass_postLang` and `MeteredPass.ExactAccount` assume a well-formed input, and the Slice 1
-theorems derive it from `buildSSA` (`Driver/Slice1.release_supported` now takes the
-`buildSSA` run that produced the carrier). `account` is `none` only on an input whose function
-names or block ids repeat (`account_isSome`); `release` keeps that case, which declines.
+output's formation and the account from these theorems. `pass_postLang` and
+`MeteredPass.ExactAccount` already assume a well-formed input. `Driver/Slice1.release_supported`
+ranged over any carrier; it now takes the `buildSSA` run that produced the carrier and derives the
+carrier's formation from it, so its statement narrows to carriers `buildSSA` hands off, which by
+the shape of the sealed registered chain are the carriers the SSA passes receive. `account` is
+`none` only on an input whose function names or some function's block ids repeat
+(`account_isSome`); `release` keeps that case, which declines.
 Controls (`ConcreteChecks/StageInterfaces/ZSTErasure`): `released_checks_agree` decides that both
-dropped checks accept every release of the registered route; `absentEntry_released_illFormed`
-decides that an ill-formed input (the entry renamed) whose certificate checks is released ill
-formed, so the formation premise of `release_sound` is needed.
-The decomposition into 32 lemmas and its proofs were produced with automated provers
-(Goedel-Prover-V3) and Claude helpers against commit 1a0dafd5e and kernel-checked; the modules
-port them with shared helpers de-duplicated, and premises the proofs did not use removed.
+dropped checks accept the release of each registered-route fixture that releases (`consume`,
+`move-chain` on both routes, `two-structs`, the live-at-overflow program);
+`absentEntry_released_illFormed` decides that an ill-formed input (`move-chain` with its entry
+renamed) whose certificate checks is released ill formed, so the formation premise of
+`release_sound` is needed.
+The decomposition (32 lemmas) and its proofs were produced with automated provers
+(Goedel-Prover-V3) and Claude helpers against commit 1a0dafd5e and kernel-checked. The modules
+port the lemmas the two targets use, with shared helpers de-duplicated and premises the proofs
+did not use removed; NEW-01, 02, 04, 05, 07, 08 and 09 are not used by them and are not ported.
 
 ## Proved: pass postcondition (brief-v2 step 8, obligation 2)
 

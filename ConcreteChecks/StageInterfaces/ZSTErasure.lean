@@ -205,8 +205,8 @@ def releasedChecks (route : Route) (bytes : ByteArray)
         Concrete.SSA.checkHandoff (language := language) output,
         checkAccountsForLang (language := language) (point := .ssa) input output witness)
 
-/-- `release` no longer runs `SSA.checkHandoff` or `checkAccountsForLang`; on every release of the
-registered route both accept, as `ZSTErasure/WF.erase_wf` and
+/-- `release` no longer runs `SSA.checkHandoff` or `checkAccountsForLang`; on the release of each
+registered-route fixture that releases both accept, as `ZSTErasure/WF.erase_wf` and
 `ZSTErasure/Account.account_accountsFor` prove for every well-formed input. -/
 theorem released_checks_agree :
     releasedChecks .checked consume id = some (some (true, true, true)) ∧
