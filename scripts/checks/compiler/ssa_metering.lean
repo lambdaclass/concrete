@@ -24,13 +24,24 @@ no-confusion auxiliary, a projection function, or a listed toolchain definition)
 primitive, a constructor, a type former or a non-recursive case analysis, and reports anything
 else, including `opaque` and `partial` constants, the `while`/`repeat` loop, natively implemented
 constants that are not listed, axioms and every unlisted toolchain definition. The code the audit
-reads is the code that runs: a constant it does not scan, and a budget wrapper, must not be
-replaced by `@[csimp]` (a scanned definition reaches its replacement), and the case analysis and
-projections of a natively represented type (`nativeBacked`: `Array`, `String`, `ByteArray`, ...)
-are reported, since they compile to a native conversion. The trust ban refuses `@[csimp]`,
+reads is the code that runs: a constant it does not scan (a reviewed or toolchain primitive, a
+constructor, a recursor or a per-site allowance), and a budget wrapper, must not be replaced by
+`@[csimp]` (a scanned definition reaches its replacement), except the two reviewed tail-recursive
+replacements of bounded allowances (`allowanceReplacement`), and the case analysis and projections
+of a natively represented type (`nativeBacked`: `Array`, `String`, `ByteArray`, ...) are
+reported, since they compile to a native conversion. The trust ban refuses `@[csimp]`,
 `@[implemented_by]` and `@[extern]` in the project outside a reviewed list. Instance and
 typeclass arguments are scanned like other arguments. A budgeted action (`WorkM` or `CheckM`)
-held as data is reported wherever it is passed, decided by the argument's type (`holdsAction`).
+held as data is reported (`SSAMetering.storedAction`): passed to a constructor, to any callee at
+a parameter its own type declares as a type variable or container (`WorkM.pure`, `CheckM.pure`,
+the `pure` of a `WorkPlan`, a generic project helper), to a toolchain function other than a
+runner, to a definition other than a reviewed primitive at a parameter typed by the callee's own
+monad parameter (`holdsAction`), or held among the operands of a delayed partial application; and
+any value whose type holds an action as data (`actionContainer`: `Option (WorkM α)`,
+`Except ε (WorkM α)`, a list of checks, `WorkM (WorkM α)`), whatever builds it, such as a map of
+an action-returning function. A specification action, which is strict, bound by a `let` or a
+parameter that some path of its scope does not read is reported (`SSAMetering.discardedAction`,
+`readsOnEveryPath`): an action must be run on every path or not created.
 The budget wrappers each run one check at a single pinned site (`pinnedRun`): the renaming checks
 from their profile's whole budget, and zero-sized discovery from the work handed to it, which on
 the registered route is what the renaming check left (`Driver/Slice1.ssaStage_one_budget` proves
@@ -40,13 +51,17 @@ reported.
 What the audit trusts by review rather than by scanning, each with its reason where it is listed:
 the metered primitives of the checker and the specification (`reviewedPrimitive`), whose bodies
 are not scanned; the toolchain primitives (`toolchainPrimitives`); the per-site allowances
-(`reviewedRecursion`, `boundedDependency`); and the equality dictionaries a metered equality pays
+(`reviewedRecursion`, `boundedDependency`) and the toolchain's replacements of two of them
+(`allowanceReplacement`); and the equality dictionaries a metered equality pays
 for (`paidEqualityInstances`). At the positions where a reviewed operation or constructor takes a
 specification function (`specificationArgument`), the argument is accepted unscanned only when
 that is mechanical: the compiler drops the parameter at a saturated call (`compiledUnused`, read
 from the compiled declaration), or the argument is delayed by construction (`delayedArgument`: a
-literal lambda, a local, or a partial application whose operands are scanned) at a field whose
-projection is denied. Any other argument there is computed, and scanned.
+literal lambda, a local, or a partial application whose operands are scanned). At a constructor
+the field's projection must be denied, so no audited code calls the stored function; at a
+reviewed operation's parameter (`WorkPlan.findWith`'s `accepts`, `meteredMap`'s `f`, ...), that
+the operation does not run the delayed argument unpaid rests on the review of that operation,
+not on a mechanical check. Any other argument there is computed, and scanned.
 The width of Nat and Int operands is budgeted separately from traversal.
 
 Accepted residual constructions (ISS-0175, adversarial under the threat model above):
@@ -56,13 +71,20 @@ Accepted residual constructions (ISS-0175, adversarial under the threat model ab
   dictionary to a metered equality (`paidEqualityDictionary` scans it but does not require it to
   be a reviewed instance);
 - an under-applied `Lean.Name.mkStrN`, which `nameLiteral` takes for a name literal;
-- work in a closed expression (no locals) whose projection `configurationValue` reduces, which
-  the compiler evaluates once, independent of the input;
+- work in a closed expression (no locals) whose projection `configurationValue` reduces, whose
+  cost is a constant independent of the input;
 - extra arguments of an equality transport (`transportValue`), which skip the state checks of a
   call;
 - calls through a function-valued root parameter, such as the carrier's operand evaluator
   (`language.operands.eval`), whose implementation the caller supplies and the audit does not
-  classify.
+  classify;
+- an instance in a tree of instances (`instanceTree`) whose value is a non-constructor constant
+  application, or a multi-field instance with a value parameter whose unselected fields do work:
+  only the selected field is scanned, and the head is not required to be a constructor;
+- a `@[csimp]` attribute added in a project module to a theorem declared outside the three
+  libraries: the trust ban's attribute section selects `@[csimp]` entries by the module of the
+  theorem, not by the module that added the attribute; and `Main.lean`, outside the three
+  libraries, is checked for `@[implemented_by]` and `@[extern]` only lexically.
 -/
 
 namespace SSAMetering
@@ -229,6 +251,74 @@ def letCons {γ : Type} (rows : List γ) : List (ConcreteSpec.WorkM (List γ)) :
   cons (ConcreteSpec.WorkM.reverse rows) []
 
 def heldCheck (site : Occurrence) : Option (CheckM Unit) := some (tick site)
+
+-- Actions held by generic code: the callee's parameter is a type variable, so its own scan sees no
+-- action (`holdsAction`, by the parameter's declared type).
+
+/-- A generic pair helper of the project. -/
+def pairUp {α : Type} (x : α) : α × Nat := (x, 0)
+
+/-- A generic singleton helper of the project. -/
+def singletonOf {α : Type} (x : α) : List α := [x]
+
+/-- A generic helper whose result does not mention its argument's type. -/
+def ignoring {α β : Type} (value : β) (_ : α) : β := value
+
+def helperHeld {γ : Type} (rows : List γ) : ConcreteSpec.WorkM (List γ) × Nat :=
+  pairUp (ConcreteSpec.WorkM.reverse rows)
+
+def singletonHeld {γ : Type} (rows : List γ) : List (ConcreteSpec.WorkM (List γ)) :=
+  singletonOf (ConcreteSpec.WorkM.reverse rows)
+
+def ignoredHeld {γ : Type} (rows : List γ) : Nat :=
+  ignoring 0 (ConcreteSpec.WorkM.reverse rows)
+
+def pureHeld {γ : Type} (rows : List γ) : ConcreteSpec.WorkM (ConcreteSpec.WorkM (List γ)) :=
+  ConcreteSpec.WorkM.pure (ConcreteSpec.WorkM.reverse rows)
+
+def checkPureHeld (site : Occurrence) : CheckM (CheckM Unit) := CheckM.pure (tick site)
+
+def planPureHeld (site : Occurrence) : WorkPlan (CheckM Unit) := pure (tick site)
+
+-- A container of actions built by a map of an action-returning function (`actionContainer`).
+
+def optionMapHeld {γ : Type} (rows : Option (List γ)) : Bool :=
+  (rows.map ConcreteSpec.WorkM.reverse).isSome
+
+def exceptMapHeld {γ : Type} (rows : Except Nat (List γ)) :
+    Except Nat (ConcreteSpec.WorkM (List γ)) :=
+  rows.map ConcreteSpec.WorkM.reverse
+
+def mapRowsHeld (site : Occurrence) (rows : List Nat) :
+    CheckM { result : List (CheckM Unit) // result = rows.map fun _ => tick site } :=
+  mapRows site (fun _ => tick site) rows
+
+/-- A closure that keeps its first argument and ignores its second. -/
+def keepFirst {α β : Type} (value : β) (_ : α) : Unit → β := fun _ => value
+
+/-- A delayed specification whose partial application holds an action among its operands. -/
+def delayedHeld {γ : Type} (rows : List γ) : WorkPlan (List γ) :=
+  ⟨keepFirst rows (ConcreteSpec.WorkM.reverse rows), pure ⟨rows, rfl⟩⟩
+
+-- A strict action computed above a branch that drops it (`readsOnEveryPath`).
+
+def branchDropped {γ : Type} (rows : List γ) : ConcreteSpec.WorkM (List γ) :=
+  let backwards := ConcreteSpec.WorkM.reverse rows
+  if rows.isEmpty then ConcreteSpec.WorkM.pure rows else backwards
+
+def matchDropped {γ : Type} (rows : List γ) (first : Option γ) : ConcreteSpec.WorkM (List γ) :=
+  let backwards := ConcreteSpec.WorkM.reverse rows
+  match first with
+  | none => ConcreteSpec.WorkM.pure rows
+  | some _ => backwards
+
+/-- A parameter dropped on one branch: its argument was computed by the caller. -/
+def chooseAction {γ : Type} (rows : List γ) (action : ConcreteSpec.WorkM (List γ)) :
+    ConcreteSpec.WorkM (List γ) :=
+  if rows.isEmpty then ConcreteSpec.WorkM.pure rows else action
+
+def parameterDropped {γ : Type} (rows : List γ) : ConcreteSpec.WorkM (List γ) :=
+  chooseAction rows (ConcreteSpec.WorkM.reverse rows)
 
 -- Native-backed case analysis.
 
@@ -553,6 +643,20 @@ The trust ban refuses every `@[csimp]` theorem in the project outside a reviewed
 private def csimpReplaced (env : Environment) (name : Name) : Bool :=
   ((Compiler.CSimp.ext.getState env).map.find? name).isSome
 
+/-- The toolchain's `@[csimp]` replacements of per-site allowances (`boundedDependency`), each a
+tail-recursive implementation that does the same work per element of the same list: the
+allowance's bound on that list (two binding events per prefix, one optional destination or read)
+holds for the code that runs. -/
+private def allowanceReplacement : List (Name × Name) :=
+  [(``List.append, ``List.appendTR), (``List.flatMap, ``List.flatMapTR)]
+
+/-- Whether the compiler replaces `name` (`@[csimp]`) by anything other than its reviewed
+replacement (`allowanceReplacement`). -/
+private def unreviewedReplacement (env : Environment) (name : Name) : Bool :=
+  match (Compiler.CSimp.ext.getState env).map.find? name with
+  | none => false
+  | some entry => !allowanceReplacement.contains (name, entry.toDeclName)
+
 /-- An inductive type whose runtime representation is not its constructors: a constructor or a
 structure projection is natively implemented (`Array`, `ByteArray`, `String`, `FloatArray`,
 `Task`, `Thunk`, the fixed-width integers). Its case analysis and projections compile to the
@@ -806,27 +910,95 @@ private def actionRunners : List Name :=
    ``ExceptT.run, ``ExceptT.mk, ``ExceptT.lift, ``OptionT.run, ``OptionT.mk, ``OptionT.lift,
    ``ite, ``dite, ``cond]
 
-/-- Whether passing a budgeted action to `fn` holds it as data. The callee is followed through the
-values of `let`-bound locals, so `let cons := @List.cons _; cons action []` is the constructor.
-A constructor holds its fields, including when partially applied (`WorkPlan.mk` holds the check it
-runs from its own bind, and is the one reviewed holder). A toolchain function other than a runner
-(`actionRunners`) returns or drops its operands unscanned, as `id`, `Function.const` and `pure`
-do. Scanned code consumes the action: a lambda or project definition (where storing it is again a
-finding), a matcher or structural recursion (whose alternatives are scanned), a reviewed primitive
-(which runs it) or a parameter (whose argument is scanned where it is supplied). -/
-private partial def holdsAction (env : Environment) (fn : Expr) (binder : Name) : MetaM Bool := do
+/-- How a callee's own type declares the parameter that receives a budgeted action: as a `WorkM`
+or `CheckM` action, as an application of one of the callee's own type-constructor parameters (the
+monad a monad-generic operation runs, such as `matchAllWith`'s `visit : M Unit`), or as anything
+else (a type variable or a container). -/
+private inductive DeclaredParameter where
+  | action
+  | ownMonad
+  | data
+
+/-- Whether passing a budgeted action to `fn` holds it as data. `declared` says how the parameter
+receiving it is declared in the callee's own type (`DeclaredParameter`). The
+callee is followed through the values of `let`-bound locals, so `let cons := @List.cons _; cons
+action []` is the constructor. A constructor holds its fields, including when partially applied
+(`WorkPlan.mk` holds the check it runs from its own bind, and is the one reviewed holder). A
+runner (`actionRunners`), a matcher or structural recursion (whose alternatives are scanned at
+the instantiated type) and a parameter (whose argument is scanned where it is supplied) do not
+hold it. Any other constant holds it at a parameter declared as data, whether it is a project
+definition, a reviewed primitive or a toolchain function: there the parameter has a type variable
+or a container type, so the callee's own scan sees no action, and a strict specification action is
+computed without its cost reaching the running total (`WorkM.pure`, `CheckM.pure`, the `pure` of a
+`WorkPlan`, a generic pair or singleton helper). At a parameter typed by the callee's own monad
+parameter, only a reviewed primitive runs it (by review); the scan of any other definition sees
+no action there, so it holds it. At a parameter declared as an action, a project definition or
+reviewed primitive consumes it (its own scan, or its review, follows it), and a toolchain
+function returns or drops it unscanned. -/
+private partial def holdsAction (env : Environment) (fn : Expr) (binder : Name)
+    (declared : DeclaredParameter) : MetaM Bool := do
   match fn.consumeMData with
   | .fvar id =>
     match (← id.getDecl).value? (allowNondep := true) with
-    | some value => holdsAction env value.getAppFn binder
+    | some value => holdsAction env value.getAppFn binder .action
     | none => return false
   | .const name _ =>
     if let some (.ctorInfo _) := env.find? name then
       return !(name == `Concrete.Memory.SSARenamingCheck.WorkPlan.mk && binder == `run)
-    if !foreign env name || reviewedPrimitive env name || actionRunners.contains name ||
-        isMatcherCore env name || recursiveEliminator env name then return false
-    return true
+    if actionRunners.contains name || isMatcherCore env name || recursiveEliminator env name then
+      return false
+    match declared with
+    | .data => return true
+    | .ownMonad => return !reviewedPrimitive env name
+    | .action => return foreign env name && !reviewedPrimitive env name
   | _ => return false
+
+/-- Whether a value of `type` holds a budgeted action inside data: an action occurs as a type
+argument of the type, at any depth, as in `Option (WorkM α)`, `List (CheckM Unit)`,
+`Except ε (WorkM α)`, `WorkM (WorkM α)` or `CheckM (List (WorkM α))`. An action type itself is not
+a container (`WorkM (Except ε α)`, `ExceptT ε WorkM α`), and neither is a function type, whose
+value is a closure that runs nothing until it is called. -/
+private partial def actionContainer (type : Expr) : MetaM Bool := do
+  let type ← whnf type
+  if type.isForall then return false
+  type.getAppArgs.anyM fun arg => do
+    if !(← isType arg) then return false
+    return (← heldAction arg) || (← actionContainer arg)
+
+/-- Whether every evaluation path of `body` reads one of the locals `readers`. A conditional
+(`ite`, `dite`, `cond`) or a matcher whose condition or discriminants do not read one must read
+one in every branch or alternative; a `let` whose value is a closure (such as a `do` join point)
+that reads one is itself a reader where it is called; any other term reads one if it mentions
+it. A strict specification action that some path never reads was computed there for nothing: its
+cost was paid by no one. -/
+private partial def readsOnEveryPath (readers : List FVarId) (body : Expr) : MetaM Bool := do
+  let mentions (term : Expr) := readers.any term.containsFVar
+  let body := body.consumeMData
+  unless mentions body do return false
+  match body with
+  | .letE name type value rest nondep =>
+    if value.consumeMData.isLambda then
+      withLetDecl name type value (nondep := nondep) fun bound => do
+        let readers := if mentions value then bound.fvarId! :: readers else readers
+        readsOnEveryPath readers (rest.instantiate1 bound)
+    else if mentions value then return true
+    else withLetDecl name type value (nondep := nondep) fun bound =>
+      readsOnEveryPath readers (rest.instantiate1 bound)
+  | .app .. =>
+    let args := body.getAppArgs
+    let branches (condition : Expr) (alternatives : List Expr) : MetaM Bool := do
+      if mentions condition then return true
+      alternatives.allM fun alternative =>
+        lambdaTelescope alternative fun _ inner => readsOnEveryPath readers inner
+    if body.isAppOfArity ``ite 5 || body.isAppOfArity ``dite 5 then
+      return ← branches args[1]! [args[3]!, args[4]!]
+    if body.isAppOfArity ``cond 4 then
+      return ← branches args[1]! [args[2]!, args[3]!]
+    if let some app ← matchMatcherApp? body then
+      if app.remaining.any mentions then return true
+      return ← branches (mkAppN app.motive app.discrs) app.alts.toList
+    return true
+  | _ => return true
 
 /-- Every root is scanned under one term discipline. Every `let` value is scanned where it is
 bound (including the non-dependent join points the `do` elaborator introduces), and a discarded
@@ -842,19 +1014,25 @@ operation pays for (`paidEqualityDictionary`); an instance dictionary is scanned
 it is held. Running a state-passing computation from a state (`SSAMetering.budgetRun`) or
 building one by hand where one is expected (`SSAMetering.budgetState`) is a finding for any state
 type and monad; reading `CheckM`'s private field (`CheckM.step`) is too. A budgeted action held as
-data, decided by the argument's type wherever it is passed (`holdsAction`), is a finding
-(`SSAMetering.storedAction`), and so is passing a specification action, which is strict, to a
-closure that ignores it (`SSAMetering.discardedAction`). Name literals and empty arrays with a
+data is a finding (`SSAMetering.storedAction`): an argument of action type that the callee holds
+(`holdsAction`, by the callee and the parameter's declared type), an operand of action type of a
+delayed partial application or of an instance tree, and any application whose type holds an
+action as data (`actionContainer`). So is a specification action, which is strict, bound by a
+`let` or a closure parameter that some path of its scope does not read
+(`SSAMetering.discardedAction`, `readsOnEveryPath`). Name literals and empty arrays with a
 numeral capacity are program constants. -/
 private partial def scan (term : Expr) (seen : List Name := []) : MetaM (List Name) := do
   -- Proofs, types and type formers (such as a well-founded relation) are erased at runtime.
   if (← isProof term) || (← isType term) || (← isTypeFormer term) then return seen
   match term with
   | .lam name type body info =>
-    -- A specification action is strict: a closure that ignores one has paid nothing for it.
-    let seen ← if !body.hasLooseBVar 0 && (← specificationAction type)
-      then pure (`SSAMetering.discardedAction :: seen) else pure seen
-    withLocalDecl name info type fun arg => scan (body.instantiate1 arg) seen
+    withLocalDecl name info type fun arg => do
+      -- A specification action is strict: a closure that ignores one, on any path, has paid
+      -- nothing for it.
+      let body := body.instantiate1 arg
+      let seen ← if (← specificationAction type) && !(← readsOnEveryPath [arg.fvarId!] body)
+        then pure (`SSAMetering.discardedAction :: seen) else pure seen
+      scan body seen
   | .letE name type value body nondep =>
     let seen ← if ← forgesState type value
       then pure (`SSAMetering.budgetState :: seen) else pure seen
@@ -863,7 +1041,14 @@ private partial def scan (term : Expr) (seen : List Name := []) : MetaM (List Na
     let seen ← if value.consumeMData.isLambda then pure seen else
       let unusedAction := !body.hasLooseBVar 0 && (← budgetedAction (← inferType value))
       scan value (if unusedAction then `SSAMetering.discardedAction :: seen else seen)
-    withLetDecl name type value (fun arg => scan (body.instantiate1 arg) seen) nondep
+    withLetDecl name type value (nondep := nondep) fun arg => do
+      let body := body.instantiate1 arg
+      -- A strict specification action is computed where it is bound, so every path of the body
+      -- must read it: a branch that drops it has computed it without paying for it.
+      let seen ← if !value.consumeMData.isLambda && body.containsFVar arg.fvarId! &&
+          (← specificationAction (← inferType value)) && !(← readsOnEveryPath [arg.fvarId!] body)
+        then pure (`SSAMetering.discardedAction :: seen) else pure seen
+      scan body seen
   -- Follow dependent and non-dependent local closures alike, such as `do` join points.
   | .fvar id =>
     match (← id.getDecl).value? (allowNondep := true) with
@@ -892,6 +1077,12 @@ private partial def scan (term : Expr) (seen : List Name := []) : MetaM (List Na
     let fn := term.getAppFn
     let callee := fn.constName?.getD .anonymous
     let args := term.getAppArgs
+    -- A value that holds a budgeted action inside data, whatever builds it (a constructor, a
+    -- generic helper, or a map of an action-returning function over an option, a list or an
+    -- `Except`), has computed a strict specification action without paying for it, or holds a
+    -- check outside the run that would charge it.
+    let seen ← if ← actionContainer (← inferType term)
+      then pure (`SSAMetering.storedAction :: seen) else pure seen
     if let some (index, arity) := transportValue callee then
       if let some value := args[index]? then
         let mut names ← scan value seen
@@ -936,6 +1127,16 @@ private partial def scan (term : Expr) (seen : List Name := []) : MetaM (List Na
         if reduced != term then return ← scan reduced seen
     let mut names ← scan fn seen
     let mut type ← inferType fn
+    -- Whether each parameter is declared, in the callee's own type, as an action
+    -- (`holdsAction`). A local or lambda head is followed as before.
+    let declaredActions ← if fn.consumeMData.isConst then
+        forallBoundedTelescope type args.size fun params _ =>
+          params.mapM fun param => do
+            let declared ← param.fvarId!.getType
+            return if ← heldAction declared then .action
+              else if declared.isApp && params.contains declared.getAppFn then .ownMonad
+              else .data
+      else pure #[]
     let erasedParameters := match env.find? callee with
       | some (.ctorInfo info) => info.numParams
       | _ => (projection.map (·.numParams)).getD 0
@@ -946,11 +1147,12 @@ private partial def scan (term : Expr) (seen : List Name := []) : MetaM (List Na
       if ← forgesState domain arg then
         names := `SSAMetering.budgetState :: names
       -- A budgeted action held as data (a structure field, a pair, list, option or `pure`),
-      -- decided by the argument's type and the callee that receives it (`holdsAction`): a strict
+      -- decided by the argument's type, the callee that receives it and the parameter's declared
+      -- type (`holdsAction`): a strict
       -- specification action is computed without its cost reaching the running total, and a
       -- held check escapes the run that would charge it.
       if !(← isProof arg) && !(← isType arg) && (← heldAction (← inferType arg)) then
-        if ← holdsAction env fn binder then
+        if ← holdsAction env fn binder (declaredActions[index]?.getD .action) then
           names := `SSAMetering.storedAction :: names
       -- A metered equality operation pays for a reviewed equality dictionary with the
       -- `EqualityWork` dictionary of the same type, which is still scanned.
@@ -965,7 +1167,12 @@ private partial def scan (term : Expr) (seen : List Name := []) : MetaM (List Na
           else if ← compiledUnused callee binder args.size then pure (some [])
           else delayedArgument callee binder arg
         match delayed with
-        | some operands => for operand in operands do names ← scan operand names
+        | some operands =>
+          for operand in operands do
+            -- The closure a partial application builds holds its operands.
+            if !(← isProof operand) && !(← isType operand) && (← heldAction (← inferType operand)) then
+              names := `SSAMetering.storedAction :: names
+            names ← scan operand names
         | none => names ← scan arg names
       type := body.instantiate1 arg
     return names
@@ -1794,10 +2001,17 @@ private partial def traversals (cache : DependencyCache) (names : List Name) (se
     if name == checkM ++ `run then
       findings := (name :: path).reverse :: findings
       continue
+    -- A per-site allowance is not scanned, so the compiler must run its kernel value or a
+    -- reviewed replacement (`allowanceReplacement`): any other `@[csimp]` replacement is a
+    -- finding.
     if boundedDependency env (path.head?.getD .anonymous) name ||
-        (path.head?.any (fun parent => reviewedRecursion parent name)) then continue
+        (path.head?.any (fun parent => reviewedRecursion parent name)) then
+      if unreviewedReplacement env name then
+        findings := (name :: path).reverse :: findings
+      continue
     if privateToUserName name == `Concrete.Memory.SSARenamingCheck.evaluateBindingRequirements then
-      if path.head? != some `Concrete.Memory.SSARenamingCheck.bindingRequirementsMetered then
+      if path.head? != some `Concrete.Memory.SSARenamingCheck.bindingRequirementsMetered ||
+          unreviewedReplacement env name then
         findings := (name :: path).reverse :: findings
       continue
     -- Report every path to a forbidden or unclassified operation, so no finding depends on
@@ -1913,6 +2127,19 @@ private def auditReplacedWrapper (cache : DependencyCache) : MetaM Unit := do
     traversals cache [wrapper] {} [] (workPairRule wrapper) none
   unless findings == [[wrapper, `SSAMetering.replacedWrapper]] do
     throwError m!"expected only the replaced wrapper {wrapper}, found {findings}"
+
+/-- A per-site allowance (`reviewedRecursion`, here `List.brecOn` under discovery's reviewed
+recursions) whose compiled code the compiler replaces (`@[csimp]`) is reported. The replacement
+is added to a copy of the environment, as a `@[csimp]` theorem about `List.brecOn` would add it. -/
+private def auditReplacedAllowance (cache : DependencyCache) : MetaM Unit := do
+  let root := `Concrete.SSA.ZSTErasure.candidates
+  let entry : Compiler.CSimp.Entry :=
+    { fromDeclName := ``List.brecOn, toDeclName := ``SSAMetering.Probe.useRunner,
+      thmName := `SSAMetering.Probe.replacedAllowance }
+  let (_, findings) ← withEnv (Compiler.CSimp.ext.addEntry (← getEnv) entry) do
+    traversals cache [root] {} [] (workPairRule root) none
+  unless !findings.isEmpty && findings.all (·.getLast? == some ``List.brecOn) do
+    throwError m!"expected only the replaced allowance List.brecOn from {root}, found {findings}"
 
 /-- The reviewers' reproducers that refunded, refilled or forked the SSA budget while `CheckM`
 was a transparent `StateT Nat (Except CheckFailure)`. Each is the body of a check with locals
@@ -2072,6 +2299,24 @@ private def runAudit (plant : Option Name) : TermElabM Unit :=
       auditMutation cache discovery (probe `letCons) `SSAMetering.storedAction
       auditMutation cache discovery (probe `heldCheck) `SSAMetering.storedAction
       auditMutation cache discovery (probe `instanceAction) `SSAMetering.storedAction
+      -- Held by generic code, decided by the parameter's declared type (`holdsAction`); the first
+      -- two are also containers (`actionContainer`), the third isolates the parameter rule.
+      auditMutation cache discovery (probe `helperHeld) `SSAMetering.storedAction
+      auditMutation cache discovery (probe `singletonHeld) `SSAMetering.storedAction
+      auditMutation cache discovery (probe `ignoredHeld) `SSAMetering.storedAction
+      auditMutation cache discovery (probe `pureHeld) `SSAMetering.storedAction
+      auditMutation cache discovery (probe `checkPureHeld) `SSAMetering.storedAction
+      auditMutation cache discovery (probe `planPureHeld) `SSAMetering.storedAction
+      -- An action among the operands of a delayed partial application (`delayedArgument`).
+      auditMutation cache discovery (probe `delayedHeld) `SSAMetering.storedAction
+      -- A container of actions built by a map (`actionContainer`).
+      auditMutation cache discovery (probe `optionMapHeld) `SSAMetering.storedAction
+      auditMutation cache discovery (probe `exceptMapHeld) `SSAMetering.storedAction
+      auditMutation cache discovery (probe `mapRowsHeld) `SSAMetering.storedAction
+      -- A strict action dropped on one path (`readsOnEveryPath`).
+      auditMutation cache discovery (probe `branchDropped) `SSAMetering.discardedAction
+      auditMutation cache discovery (probe `matchDropped) `SSAMetering.discardedAction
+      auditMutation cache discovery (probe `parameterDropped) `SSAMetering.discardedAction
       auditMutation cache `ConcreteSpec.StageInterface.AdmissionInput.prepare
         (.reachesSpec ``SSAMetering.Probe.boxedAction) `SSAMetering.storedAction
       auditMutation cache `ConcreteSpec.StageInterface.AdmissionInput.prepare
@@ -2085,6 +2330,7 @@ private def runAudit (plant : Option Name) : TermElabM Unit :=
       -- The code that runs is the code the audit reads: a replaced leaf or wrapper is reported.
       auditMutation cache discovery (probe `replacedLeafUse) ``SSAMetering.Probe.replacedLeaf
       auditReplacedWrapper cache
+      auditReplacedAllowance cache
 
 elab "#ssa_metering" : command => liftTermElabM (runAudit none)
 
