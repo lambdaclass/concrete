@@ -443,6 +443,100 @@ theorem prepareGraph_promotionView {mir : MIR lang profile} {graphs : PreparedGr
   · cases prepared
     exact ⟨rfl, rfl⟩
 
+/-! `prepareGraph` classifies every local with `storageClass`, whose `escapes` rebuilds
+`mir.operations` (every operand identity of the program) for each local, twice: once in
+`MIR.promotionView` and once in `rootLayouts`. The compiled form below collects each function's
+address-taken roots once and classifies from that list; `prepareGraph_eq_prepareGraphFast`
+proves it equal and is `@[csimp]`, so no theorem mentions it. -/
+
+/-- The roots whose address an operation of `fn` takes, from one pass over `mir.operations`. -/
+private def addressTaken (mir : MIR lang profile) (fn : FnId) : List PlaceId :=
+  mir.operations.flatMap fun op =>
+    if op.fn == fn then
+      op.operands.filterMap fun operand => match operand.2 with
+        | .address place _ => some place
+        | _ => none
+    else []
+
+private theorem escapes_eq_contains (mir : MIR lang profile) (fn : FnId) (root : PlaceId) :
+    escapes (language := language) mir fn root = (addressTaken mir fn).contains root := by
+  rw [Bool.eq_iff_iff, escapes, List.any_eq_true, List.contains_iff_mem, addressTaken,
+    List.mem_flatMap]
+  constructor
+  · rintro ⟨op, member, found⟩
+    rw [Bool.and_eq_true, beq_iff_eq, takesAddress, List.any_eq_true] at found
+    obtain ⟨sameFn, ⟨ty, read⟩, operand, address⟩ := found
+    refine ⟨op, member, ?_⟩
+    simp only [beq_iff_eq.mpr sameFn, ↓reduceIte, List.mem_filterMap]
+    cases read <;> simp only [beq_iff_eq, reduceCtorEq] at address
+    exact ⟨_, operand, by rw [address]⟩
+  · rintro ⟨op, member, found⟩
+    by_cases sameFn : op.fn == fn
+    · simp only [sameFn, ↓reduceIte, List.mem_filterMap] at found
+      obtain ⟨⟨ty, read⟩, operand, address⟩ := found
+      refine ⟨op, member, ?_⟩
+      rw [Bool.and_eq_true, takesAddress, List.any_eq_true]
+      refine ⟨sameFn, ⟨ty, read⟩, operand, ?_⟩
+      cases read <;> simp only [reduceCtorEq, Option.some.injEq] at address
+      simp only [address, beq_self_eq_true]
+    · simp only [sameFn, Bool.false_eq_true, ↓reduceIte, List.not_mem_nil] at found
+
+/-- `storageClass` with the function's address-taken roots supplied. -/
+private def storageClassIn (taken : List PlaceId) (root : PlaceId) (ty : language.operands.Ty) :
+    StorageClass :=
+  if (language.scalarType ty).isSome && !taken.contains root then .virtual else .materialized
+
+private theorem storageClass_eq_storageClassIn (mir : MIR lang profile) (fn : FnId)
+    (root : PlaceId) (ty : language.operands.Ty) :
+    storageClass (language := language) mir fn root ty =
+      storageClassIn (language := language) (addressTaken mir fn) root ty := by
+  rw [storageClass, storageClassIn, escapes_eq_contains]
+
+/-- `rootLayouts` with the function's address-taken roots supplied. -/
+private def rootLayoutsIn (mir : MIR lang profile) (fn : FnId) (taken : List PlaceId)
+    (locals : LocalTypes language.operands.Ty) :
+    Except (MissingLayout language.operands.Ty) (AList PlaceId ConcreteSpec.StageInterface.Layout) := do
+  locals.filterMapM fun (root, ty) =>
+    match storageClassIn (language := language) taken root ty with
+    | .virtual => pure none
+    | .materialized =>
+      match language.layout mir.declarations profile.memoryTarget ty with
+      | some layout => if layout.WellFormed profile.memoryTarget then pure (some (root, layout)) else throw ⟨fn, root, ty⟩
+      | none => throw ⟨fn, root, ty⟩
+
+/-- `prepareGraph` with each function's address-taken roots collected once. -/
+private def prepareGraphFast (mir : MIR lang profile) :
+    Except (MissingLayout language.operands.Ty) (PreparedGraphs lang profile) := do
+  let view := mir.logicalView (language := language)
+  let classified := List.map (fun (fn, locals, graph) =>
+    let taken := addressTaken mir fn
+    ((fn, locals, graph), taken,
+      List.map (fun (root, ty) => (root, storageClassIn (language := language) taken root ty)) locals))
+    view.functions
+  let layouts ← classified.mapM fun ((fn, locals, _), taken, _) => do
+    return (fn, ← rootLayoutsIn mir fn taken locals)
+  return {
+    functions := List.map (fun ((fn, locals, graph), _, classes) =>
+      (fn, locals, classifyGraph classes graph)) classified
+    storage := List.map (fun ((fn, _, _), _, classes) => (fn, classes)) classified
+    layouts}
+
+@[csimp] private theorem prepareGraph_eq_prepareGraphFast :
+    @prepareGraph = @prepareGraphFast := by
+  funext language lang profile mir
+  have hClasses : ∀ fn (locals : LocalTypes language.operands.Ty),
+      classifyLocals (language := language) mir fn locals =
+        List.map (fun (root, ty) =>
+          (root, storageClassIn (language := language) (addressTaken mir fn) root ty)) locals := by
+    intro fn locals
+    simp only [classifyLocals, storageClass_eq_storageClassIn]
+  have hLayouts : ∀ fn (locals : LocalTypes language.operands.Ty),
+      rootLayouts mir fn locals = rootLayoutsIn mir fn (addressTaken mir fn) locals := by
+    intro fn locals
+    simp only [rootLayouts, rootLayoutsIn, storageClass_eq_storageClassIn]
+  simp only [prepareGraph, prepareGraphFast, MIR.promotionView, List.mapM_map, List.map_map,
+    Function.comp_def, hClasses, hLayouts]
+
 /-- The prepared layout and storage tables are exact for any placement retaining
 the ordered function/local declarations, resolving types in the source environment.
 The sublist property also gives layout

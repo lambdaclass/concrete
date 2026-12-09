@@ -252,4 +252,16 @@ def tick {Failure : Type} (failure : Failure) : StateT Nat (Except Failure) Unit
     | (.ok (), rest) => .ok ((), rest)
     | _ => .error failure
 
+/-- `tick` as a plain counter, with no suspended step to build and run. Compiled code runs this
+in place of `tick` (`tick_eq_tickCounter`); theorems keep reasoning about `tick`. -/
+@[inline] def tickCounter {Failure : Type} (failure : Failure) : StateT Nat (Except Failure) Unit :=
+  fun remaining =>
+    match remaining with
+    | 0 => .error failure
+    | rest + 1 => .ok ((), rest)
+
+@[csimp] theorem tick_eq_tickCounter : @tick = @tickCounter := by
+  funext Failure failure remaining
+  cases remaining <;> rfl
+
 end Concrete.Validation.Checker

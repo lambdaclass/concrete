@@ -13,7 +13,7 @@ structure CheckFailure where
 
 abbrev CheckM := StateT Nat (Except CheckFailure)
 
-def tick (site : Occurrence) : CheckM Unit :=
+@[inline] def tick (site : Occurrence) : CheckM Unit :=
   Validation.Checker.tick ⟨⟨``Validation.Checker.tick, 1⟩, site⟩
 
 def reject {α : Type} (rule : RuleId) (site : Occurrence) : CheckM α :=
@@ -49,7 +49,7 @@ need no additional reservation beyond the comparison tick. -/
 class EqualityWork (α : Type) where
   charge : Occurrence → α → CheckM Unit
 
-def chargeCount (site : Occurrence) (count : Nat) : CheckM Unit :=
+@[inline] def chargeCount (site : Occurrence) (count : Nat) : CheckM Unit :=
   fun remaining =>
     if count ≤ remaining then .ok ((), remaining - count)
     else .error ⟨⟨``Validation.Checker.tick, 1⟩, site⟩
