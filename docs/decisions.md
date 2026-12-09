@@ -14,6 +14,59 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
+<a id="decided-2026-12-09-final-image-checker"></a>
+## Decided 2026-12-09 — Slice 0 includes a Lean-proved checker of the exact final native image
+
+Status: decided (the owner's answers); the questions under "Open" are not decided
+Source: owner
+
+Context: the [2026-12-08 bar audit](project/RESEARCH_LOG.md#2026-12-09-final-image-checker), by
+Codex and agy, compared slice 0 with CakeML, CompCert, seL4 translation validation, Vellvm,
+CertiCoq, Bedrock2, Fiat Crypto and SPARK and ranked the final image as the largest gap. Two
+questions went to the owner. The first was whether slice 0 includes a Lean-proved checker of the
+exact production image, runtime included. That exceeds the endpoint the owner set on 2026-12-07
+in the coordinator's notes: a proof to `LCBInput` and the LLVM modules, with the native image
+conditional on named premises (verbatim: "i don't think we will prove that"). The second was
+whether LLVM gets a defined semantics for the subset Concrete emits or stays unverified.
+
+Owner's answer (2026-12-09), verbatim: "do the most long term thing". On reusing parts of
+NoCompiler, verbatim: "let's add that to the repo, the fact that we need to copy some parts".
+
+Decided by the owner:
+
+1. Slice 0 includes a Lean-proved checker of the exact final native image. It has an ELF (later
+   Mach-O) reader and ISA decoder independent of the producing toolchain and a process-entry
+   model, its soundness is proved in Lean, and it validates the exact production image, runtime
+   included, against the source claim. For an image it accepts, the assembler, the linker and
+   LLVM's code generation leave the trusted base. [R-0754](../ROADMAP.md#r-0754) carries it,
+   and slice 0 does not close before it. For checked images this revises the 2026-12-07 endpoint
+   and amends [Foundation Q8](#foundation-q8).
+2. LLVM IR stays unverified and opaque in slice 0's claims. LLVM's output images are covered by
+   the checker like any other image. A defined semantics for the LLVM IR subset is later work,
+   after slice 0, tracked by [R-0755](../ROADMAP.md#r-0755).
+3. Concrete copies the parts of NoCompiler that fit instead of writing them again. R-0754 lists
+   the parts and the conditions on copying them.
+4. NoCompiler's equivalence checking is to be used to prove an LLVM image equivalent to the LCB
+   image of the same program, so that the LCB image's proof transfers to the LLVM image. R-0754
+   plans this. Equivalence counts only alongside the LCB image's proof, never as correctness on
+   its own.
+
+Open, not decided:
+
+- Which target the checker covers first, and whether slice 0 waits for the later targets. The
+  coordinator's record of the answer lists x86_64-linux first, then aarch64-linux, then
+  aarch64-macos. Starting with aarch64-linux is proposed, because NoCompiler's AArch64 model can
+  be reused and NoCompiler has no x86-64 model; it awaits the owner.
+- Whether slice 0's Linux images drop libc for a direct-syscall start. Until the owner answers,
+  static linking against pinned Nix musl (owner, 2026-12-07, verbatim: "i think i prefer static")
+  stays the baseline, and the checker covers the musl start-up code the image contains. R-0584
+  and R-0621 keep their schedules.
+
+Claude recorded this as coordinator. Codex and agy reviewed the first roadmap draft; the revised
+R-0754, R-0755 and the edits to R-0505, R-0584, R-0702, R-0743 and R-0746 address their findings.
+Slice 0's closure plan ([before-slice-1 agreement](#decided-2026-12-06-before-slice1), item 4)
+gains R-0754 as a closure condition.
+
 <a id="decided-2026-12-06-lean-build-and-chain"></a>
 ## Decided 2026-12-06 — Lean will own build, replay and publication; the theorem chain will be gated
 
@@ -174,7 +227,10 @@ landed cutover. References here to ISS-0155–ISS-0161 are pending the CLI cutov
    proposition and owner. Publish remaining native gaps and qualify the staged whole-path gate.
    Recover checked exit and unchecked trap witnesses on both backends and test that suppressing
    launch admission invalidates the intended claim.
-4. Close slice 0 on the exact candidate SHA. Check the merge-queue inventory. Extend the
+4. Close slice 0 on the exact candidate SHA. Slice 0 closes only after
+   [R-0754](../ROADMAP.md#r-0754)'s image checker meets its done-when for the first checked target
+   (amended 2026-12-09 by the [owner's decision](#decided-2026-12-09-final-image-checker)).
+   Check the merge-queue inventory. Extend the
    existing [external checker export](../scripts/proofs/external.sh) with explicit final compiler
    theorem roots for the published claims. Re-check them with the external checkers and verify
    root completeness, declaration fidelity, axiom policy and rejection of a corrupted proof.
@@ -1832,6 +1888,7 @@ Links only; each item's text lives where it is linked.
 5. [Remaining language ideas after Slice 0](../ROADMAP.md#vertical-slices).
 6. [Boolean-to-integer conversion](../ISSUES.tsv) (ISS-0069).
 7. [Lean extraction subset, representation and assumptions](../ROADMAP.md#the-queue) (R-0495 / R-0574).
+8. [The final-image checker's first target and slice 0's libc start-up](#decided-2026-12-09-final-image-checker) (R-0754).
 
 Resolved by the [November 25 decision](#decided-2026-11-25-freeze-and-grammar)
 
@@ -2931,7 +2988,10 @@ the philosophy and AGENTS.md cite these entries and restate none of them.
     everywhere per Q3.5, with proved narrower representations where bounds justify them. No source
     `usize` or `isize` is added.
   - <a id="foundation-q8"></a>*Question 8*, [native image](proposals/FOUNDATION.md#q8): R-0505's later
-    native-image closure and Q8.1's conditional endpoint stay.
+    native-image closure and Q8.1's conditional endpoint stay. Amended 2026-12-09 by the
+    [owner's decision](#decided-2026-12-09-final-image-checker): the first checked target's image
+    theorem and checker move into slice 0 under R-0754; images the checker has not accepted keep
+    the conditional endpoint, and R-0505 keeps the later native-profile obligations.
   - <a id="foundation-q9"></a>*Question 9*, [trap kinds](proposals/FOUNDATION.md#q9): the trap kind names and
     their renderings are decided before the first slice that prints them.
   - <a id="foundation-q10"></a>*Question 10*, [columns](proposals/FOUNDATION.md#q10): source columns count bytes,
