@@ -16,22 +16,22 @@ private def registeredWork (limit : Nat) :=
   (registry passes).buildSSA.run (workFixture limit)
 
 theorem work_fixture_succeeds_under_budget :
-    (registeredWork 12974).isOk = true := by decide +kernel
+    (registeredWork 12976).isOk = true := by decide +kernel
 
 theorem work_fixture_reports_first_excess_attempt :
-    registeredWork 12973 =
-      .error (.resource ⟨⟨``Profile.maxSSAWork, 1⟩, 12974, 12973⟩) := by
-  let reportsBoundary (result : Except StageFailure (Register.EarlySSA slice0 { profile with maxSSAWork := 12973 })) :=
+    registeredWork 12975 =
+      .error (.resource ⟨⟨``Profile.maxSSAWork, 1⟩, 12976, 12975⟩) := by
+  let reportsBoundary (result : Except StageFailure (Register.EarlySSA slice0 { profile with maxSSAWork := 12975 })) :=
     match result with
     | .error (.resource refusal) =>
       decide (refusal.rule = (⟨``Profile.maxSSAWork, 1⟩ : RuleId) ∧
-        refusal.measured = 12974 ∧ refusal.limit = 12973)
+        refusal.measured = 12976 ∧ refusal.limit = 12975)
     | _ => false
-  have reported : reportsBoundary (registeredWork 12973) = true := by decide +kernel
-  generalize registeredWork 12973 = result at reported ⊢
+  have reported : reportsBoundary (registeredWork 12975) = true := by decide +kernel
+  generalize registeredWork 12975 = result at reported ⊢
   match result with
   | .error (.resource ⟨rule, measured, limit⟩) =>
-    have exactFields : rule = ⟨``Profile.maxSSAWork, 1⟩ ∧ measured = 12974 ∧ limit = 12973 :=
+    have exactFields : rule = ⟨``Profile.maxSSAWork, 1⟩ ∧ measured = 12976 ∧ limit = 12975 :=
       of_decide_eq_true reported
     obtain ⟨rfl, rfl, rfl⟩ := exactFields
     rfl
@@ -53,8 +53,8 @@ private def numericHeaderCost (size : Nat) : Option Nat := do
 
 /-- Two equal oversized fields add their full bit widths to the same check. -/
 theorem oversized_layout_uses_numeric_budget :
-    numericHeaderCost 1 = some 12974 ∧
-    numericHeaderCost (2 ^ 6000) = some (12974 + 12000) := by
+    numericHeaderCost 1 = some 12976 ∧
+    numericHeaderCost (2 ^ 6000) = some (12976 + 12000) := by
   exact ⟨by decide +kernel, by decide +kernel⟩
 
 end StageInterfaceControls.WorkLimit

@@ -345,7 +345,8 @@ def pinned_proof_case(label, changed, old, new, control, theorem, site=None, dia
         target, = sites
         mutant_text = text
     else:
-        original, replacement = counterexample
+        # A counterexample may be derived from the replayed theorem instead of pinned twice.
+        original, replacement = counterexample(proof) if callable(counterexample) else counterexample
         if original not in proof:
             raise HarnessError(f"{theorem}: missing counterexample anchor {original!r}")
         mutant_text = text.replace(proof, proof.replace(original, replacement), 1)
@@ -526,9 +527,19 @@ def work_limit_cases():
             "      | other => other)",
             observer, "work_fixture_reports_first_excess_attempt",
             context=context, imports=fixture, opens=namespaces,
-            counterexample=("12809", "12810"),
+            counterexample=reported_successor,
         ),
     ]
+
+
+def reported_successor(proof):
+    """The attempted step the theorem pins, and the next step, which the kernel must also accept
+    once the observer reports one more attempted step."""
+    measured = set(re.findall(r"refusal\.measured = (\d+)", proof))
+    if len(measured) != 1:
+        raise HarnessError(f"expected one pinned attempted step, found {sorted(measured)}")
+    step, = measured
+    return step, str(int(step) + 1)
 
 
 def build_ssa_reachability_cases():

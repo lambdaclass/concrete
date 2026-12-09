@@ -5236,6 +5236,13 @@ Concrete.Memory.SSARenamingCheck.CheckEnv.rho_ofSlots	Quot.sound propext
 Concrete.Memory.SSARenamingCheck.CheckFailure.mk.inj	
 Concrete.Memory.SSARenamingCheck.CheckFailure.mk.injEq	propext
 Concrete.Memory.SSARenamingCheck.CheckFailure.mk.sizeOf_spec	
+Concrete.Memory.SSARenamingCheck.CheckM.ext	Quot.sound
+Concrete.Memory.SSARenamingCheck.CheckM.instLawfulMonad	Quot.sound propext
+Concrete.Memory.SSARenamingCheck.CheckM.run_bind	
+Concrete.Memory.SSARenamingCheck.CheckM.run_chargeCount	
+Concrete.Memory.SSARenamingCheck.CheckM.run_pure	
+Concrete.Memory.SSARenamingCheck.CheckM.run_reject	
+Concrete.Memory.SSARenamingCheck.CheckM.run_tick	propext
 Concrete.Memory.SSARenamingCheck.CheckWitness.mk.inj	Quot.sound propext
 Concrete.Memory.SSARenamingCheck.CheckWitness.mk.injEq	Quot.sound propext
 Concrete.Memory.SSARenamingCheck.CheckWitness.mk.sizeOf_spec	Quot.sound propext
@@ -10886,6 +10893,11 @@ _private.Concrete.Memory.SSARenamingCheck.Terminator.0.Concrete.Memory.SSARenami
 _private.Concrete.Memory.SSARenamingCheck.Terminator.0.Concrete.Memory.SSARenamingCheck.Terminal.checkTransfer._proof_1	Quot.sound propext
 _private.Concrete.Memory.SSARenamingCheck.Terminator.0.Concrete.Memory.SSARenamingCheck.Terminal.checkTransfer._proof_2	Quot.sound propext
 _private.Concrete.Memory.SSARenamingCheck.Terminator.0.Concrete.Memory.SSARenamingCheck.Terminal.segmentEndBody	Quot.sound propext
+_private.Concrete.Memory.SSARenamingCheck.Work.0.Concrete.Memory.SSARenamingCheck.CheckM.bind.match_1.eq_1	
+_private.Concrete.Memory.SSARenamingCheck.Work.0.Concrete.Memory.SSARenamingCheck.CheckM.bind.match_1.eq_2	
+_private.Concrete.Memory.SSARenamingCheck.Work.0.Concrete.Memory.SSARenamingCheck.CheckM.mk.inj	
+_private.Concrete.Memory.SSARenamingCheck.Work.0.Concrete.Memory.SSARenamingCheck.CheckM.mk.injEq	propext
+_private.Concrete.Memory.SSARenamingCheck.Work.0.Concrete.Memory.SSARenamingCheck.CheckM.mk.sizeOf_spec	
 _private.Concrete.Memory.SSARenamingCheck.Work.0.Concrete.Memory.SSARenamingCheck.WorkPlan.bindPlan._proof_1	
 _private.Concrete.Memory.SSARenamingCheck.Work.0.Concrete.Memory.SSARenamingCheck.allocatedParams.match_1.eq_1	
 _private.Concrete.Memory.SSARenamingCheck.Work.0.Concrete.Memory.SSARenamingCheck.allocatedParams.match_3.eq_1	

@@ -467,7 +467,7 @@ end KeyTrie
 /-- A finite map keyed by distinct keys, held in a key trie. A read or a write encodes its key
 with the key's metered encoder and visits one trie node per key bit, one tick each. -/
 structure KeyMap (κ α : Type) [DistinctKey κ] where
-  trie : KeyTrie α
+  private trie : KeyTrie α
 
 namespace KeyMap
 

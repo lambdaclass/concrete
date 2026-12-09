@@ -299,6 +299,15 @@ checker loops and bounded constructor matches, runtime operations that bypass
 logical recursion, and the sealed binding-requirement evaluator after its
 separate reservation. The plants include a wrapper calling an unmetered helper
 in the Work module and a recursive declaration nested under a reviewed name.
+The remaining budget is encapsulated: `SSARenamingCheck.CheckM` is a structure whose
+constructor and state-passing field are private to the Work module, exposing only `Monad`,
+`tick`, `chargeCount`, `reject` and the runner `CheckM.run`. It has no state, exception or
+control instance, so metered code cannot refund, refill or fork the budget; the audit requires
+each reviewer reproducer (try/catch, `orElse`, `tryFinally`, state `set`/`modifyGet`, dictionary
+extraction, state-polymorphic runners and forgers) to fail to elaborate. It allows `CheckM.run`
+once per budget wrapper, from the whole `maxSSAWork`, and denies `CheckM`'s eliminators and
+projection elsewhere. Any other class projection is unfolded only through its instance field,
+after its operands are scanned.
 [Audit](../../scripts/checks/compiler/ssa_metering.lean)
 
 The default is a fixed 64,000,000 ticks. The 160-function benchmark uses
@@ -315,8 +324,8 @@ bytes or `absent` (`Certificate.BuildIdentity.manifest`), the effective version
 (`Certificate.BuildIdentity.languageRules`) and the limit (`ImageTheorem.Profile.maxSSAWork`), and
 replay binds all three to the same resolver on the replayed manifest (`Certificate.ProjectMatches`).
 The registered entry re-entry fixture
-accepts at 12,809 ticks and reports the first excess attempt when limited
-to 12,808. [Budget regression](../../scripts/checks/compiler/ssa_work_budget.sh)
+accepts at 12,976 ticks and reports the first excess attempt when limited
+to 12,975. [Budget regression](../../scripts/checks/compiler/ssa_work_budget.sh)
 
 The checker groups checked adds by function. It indexes per-local frame
 lookups, CFG block lookups, and adjacency. Reachability follows indexed
