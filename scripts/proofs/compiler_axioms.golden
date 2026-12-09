@@ -1316,6 +1316,311 @@ Concrete.Backend.Runtime.indexedFrom.eq_def
 Concrete.Backend.Runtime.mem_indexed	Quot.sound propext
 Concrete.Backend.Runtime.mem_indexedFrom	Quot.sound propext	+1 simp auxiliaries
 Concrete.Backend.Runtime.mem_indexedFrom._proof_1_5	Quot.sound propext
+Concrete.Backend.StackBound.AccessWithinBound.eq_1	
+Concrete.Backend.StackBound.CallGraph.duplicateId?.eq_1	
+Concrete.Backend.StackBound.CallGraph.duplicateId?.go.eq_1	
+Concrete.Backend.StackBound.CallGraph.duplicateId?.go.eq_2	
+Concrete.Backend.StackBound.CallGraph.duplicateId?.go.eq_def	
+Concrete.Backend.StackBound.CallGraph.lookup.eq_1	
+Concrete.Backend.StackBound.CallGraph.mk.inj	
+Concrete.Backend.StackBound.CallGraph.mk.injEq	propext
+Concrete.Backend.StackBound.CallGraph.mk.sizeOf_spec	
+Concrete.Backend.StackBound.CallSite.direct.inj	
+Concrete.Backend.StackBound.CallSite.direct.injEq	propext
+Concrete.Backend.StackBound.CallSite.direct.sizeOf_spec	
+Concrete.Backend.StackBound.CallSite.foreign.inj	
+Concrete.Backend.StackBound.CallSite.foreign.injEq	propext
+Concrete.Backend.StackBound.CallSite.foreign.sizeOf_spec	
+Concrete.Backend.StackBound.CallSite.indirect.sizeOf_spec	
+Concrete.Backend.StackBound.CallStack.RespectsRecursion.eq_1	
+Concrete.Backend.StackBound.CallStack.RespectsRecursionAux.eq_1	
+Concrete.Backend.StackBound.CallStack.RespectsRecursionAux.eq_2	
+Concrete.Backend.StackBound.CallStack.RespectsRecursionAux.eq_3	
+Concrete.Backend.StackBound.CallStack.RespectsRecursionAux.eq_def	
+Concrete.Backend.StackBound.CallStack.Valid.eq_1	
+Concrete.Backend.StackBound.CallStack.Valid.eq_2	
+Concrete.Backend.StackBound.CallStack.Valid.eq_3	
+Concrete.Backend.StackBound.CallStack.Valid.eq_def	
+Concrete.Backend.StackBound.CallStack.brecOn.eq	
+Concrete.Backend.StackBound.CallStack.countBefore.eq_1	
+Concrete.Backend.StackBound.CallStack.countBefore.eq_2	
+Concrete.Backend.StackBound.CallStack.countBefore.eq_3	
+Concrete.Backend.StackBound.CallStack.countBefore.eq_def	
+Concrete.Backend.StackBound.CallStack.depth.eq_1	
+Concrete.Backend.StackBound.CallStack.depth.eq_2	
+Concrete.Backend.StackBound.CallStack.depth.eq_3	
+Concrete.Backend.StackBound.CallStack.depth.eq_def	
+Concrete.Backend.StackBound.CallStack.foreignTop.inj	
+Concrete.Backend.StackBound.CallStack.foreignTop.injEq	propext
+Concrete.Backend.StackBound.CallStack.foreignTop.sizeOf_spec	
+Concrete.Backend.StackBound.CallStack.frame.inj	
+Concrete.Backend.StackBound.CallStack.frame.injEq	propext
+Concrete.Backend.StackBound.CallStack.frame.sizeOf_spec	
+Concrete.Backend.StackBound.CallStack.leaf.inj	
+Concrete.Backend.StackBound.CallStack.leaf.injEq	propext
+Concrete.Backend.StackBound.CallStack.leaf.sizeOf_spec	
+Concrete.Backend.StackBound.CallStack.root.eq_1	
+Concrete.Backend.StackBound.CallStack.root.eq_2	
+Concrete.Backend.StackBound.CallStack.root.eq_3	
+Concrete.Backend.StackBound.CallStack.splitAtHit.eq_1	
+Concrete.Backend.StackBound.CallStack.splitAtHit.eq_2	
+Concrete.Backend.StackBound.CallStack.splitAtHit.eq_3	
+Concrete.Backend.StackBound.CallStack.splitAtHit.eq_def	
+Concrete.Backend.StackBound.CallStack.totalBytes.eq_1	
+Concrete.Backend.StackBound.CallStack.totalBytes.eq_2	
+Concrete.Backend.StackBound.CallStack.totalBytes.eq_3	
+Concrete.Backend.StackBound.CallStack.totalBytes.eq_def	
+Concrete.Backend.StackBound.FunctionSummary.mk.inj	
+Concrete.Backend.StackBound.FunctionSummary.mk.injEq	propext
+Concrete.Backend.StackBound.FunctionSummary.mk.sizeOf_spec	
+Concrete.Backend.StackBound.NodeBound.mk.inj	
+Concrete.Backend.StackBound.NodeBound.mk.injEq	propext
+Concrete.Backend.StackBound.NodeBound.mk.sizeOf_spec	
+Concrete.Backend.StackBound.RecursionPolicy.bounded.inj	
+Concrete.Backend.StackBound.RecursionPolicy.bounded.injEq	propext
+Concrete.Backend.StackBound.RecursionPolicy.bounded.sizeOf_spec	
+Concrete.Backend.StackBound.RecursionPolicy.forbidden.sizeOf_spec	
+Concrete.Backend.StackBound.RecursionPolicy.maxActivations.eq_1	
+Concrete.Backend.StackBound.RecursionPolicy.maxActivations.eq_2	
+Concrete.Backend.StackBound.Slice0MachineSoundness.asm_exact	Classical.choice Quot.sound propext
+Concrete.Backend.StackBound.Slice0MachineSoundness.asm_frameBytes	Classical.choice Quot.sound propext
+Concrete.Backend.StackBound.Slice0MachineSoundness.asm_sound	Classical.choice Quot.sound propext
+Concrete.Backend.StackBound.Slice0MachineSoundness.bound_eq	Classical.choice Quot.sound propext
+Concrete.Backend.StackBound.Slice0MachineSoundness.frame_aligned	Classical.choice Quot.sound propext
+Concrete.Backend.StackBound.Slice0MachineSoundness.frame_cap	Classical.choice Quot.sound propext
+Concrete.Backend.StackBound.Slice0MachineSoundness.mir_exact	Classical.choice Quot.sound propext
+Concrete.Backend.StackBound.Slice0MachineSoundness.mir_layout	Classical.choice Quot.sound propext
+Concrete.Backend.StackBound.Slice0MachineSoundness.mir_sound	Classical.choice Quot.sound propext
+Concrete.Backend.StackBound.Slice0MachineSoundness.no_premises	Classical.choice Quot.sound propext
+Concrete.Backend.StackBound.Slice0MachineSoundness.policy_accepted	Classical.choice Quot.sound propext
+Concrete.Backend.StackBound.Slice0MachineSoundness.provisioning_adequate	Classical.choice Quot.sound propext
+Concrete.Backend.StackBound.Slice0MachineSoundness.within_budget	Classical.choice Quot.sound propext
+Concrete.Backend.StackBound.StackBoundError.analysisFuelExhausted.inj	
+Concrete.Backend.StackBound.StackBoundError.analysisFuelExhausted.injEq	propext
+Concrete.Backend.StackBound.StackBoundError.analysisFuelExhausted.sizeOf_spec	
+Concrete.Backend.StackBound.StackBoundError.duplicateFunction.inj	
+Concrete.Backend.StackBound.StackBoundError.duplicateFunction.injEq	propext
+Concrete.Backend.StackBound.StackBoundError.duplicateFunction.sizeOf_spec	
+Concrete.Backend.StackBound.StackBoundError.foreignCall.inj	
+Concrete.Backend.StackBound.StackBoundError.foreignCall.injEq	propext
+Concrete.Backend.StackBound.StackBoundError.foreignCall.sizeOf_spec	
+Concrete.Backend.StackBound.StackBoundError.indirectCall.inj	
+Concrete.Backend.StackBound.StackBoundError.indirectCall.injEq	propext
+Concrete.Backend.StackBound.StackBoundError.indirectCall.sizeOf_spec	
+Concrete.Backend.StackBound.StackBoundError.unboundedRecursion.inj	
+Concrete.Backend.StackBound.StackBoundError.unboundedRecursion.injEq	propext
+Concrete.Backend.StackBound.StackBoundError.unboundedRecursion.sizeOf_spec	
+Concrete.Backend.StackBound.StackBoundError.unresolvedCallee.inj	
+Concrete.Backend.StackBound.StackBoundError.unresolvedCallee.injEq	propext
+Concrete.Backend.StackBound.StackBoundError.unresolvedCallee.sizeOf_spec	
+Concrete.Backend.StackBound.StackBoundReport.mk.inj	
+Concrete.Backend.StackBound.StackBoundReport.mk.injEq	propext
+Concrete.Backend.StackBound.StackBoundReport.mk.sizeOf_spec	
+Concrete.Backend.StackBound.StackBudgetCertificate.mk.inj	
+Concrete.Backend.StackBound.StackBudgetCertificate.mk.injEq	propext
+Concrete.Backend.StackBound.StackBudgetCertificate.mk.sizeOf_spec	
+Concrete.Backend.StackBound.StackBudgetRefusal.exceedsBudget.inj	
+Concrete.Backend.StackBound.StackBudgetRefusal.exceedsBudget.injEq	propext
+Concrete.Backend.StackBound.StackBudgetRefusal.exceedsBudget.sizeOf_spec	
+Concrete.Backend.StackBound.StackBudgetRefusal.noBound.inj	
+Concrete.Backend.StackBound.StackBudgetRefusal.noBound.injEq	propext
+Concrete.Backend.StackBound.StackBudgetRefusal.noBound.sizeOf_spec	
+Concrete.Backend.StackBound.StackBudgetRefusal.registeredRule.eq_1	Quot.sound propext
+Concrete.Backend.StackBound.StackBudgetRefusal.ruleId.eq_1	
+Concrete.Backend.StackBound.StackBudgetRefusal.toPolicyRefusal.eq_1	
+Concrete.Backend.StackBound.StackBudgetRefusal.toPolicyRefusal.eq_2	
+Concrete.Backend.StackBound.StackBudgetRefusal.toPolicyRefusal.eq_3	
+Concrete.Backend.StackBound.StackBudgetRefusal.unacceptedPremise.inj	
+Concrete.Backend.StackBound.StackBudgetRefusal.unacceptedPremise.injEq	propext
+Concrete.Backend.StackBound.StackBudgetRefusal.unacceptedPremise.sizeOf_spec	
+Concrete.Backend.StackBound.StackInvariant.address_within	Quot.sound propext	+2 simp auxiliaries
+Concrete.Backend.StackBound.StackInvariant.address_within._proof_1_3	Quot.sound propext
+Concrete.Backend.StackBound.StackInvariant.address_within._proof_1_4	Quot.sound propext
+Concrete.Backend.StackBound.StackInvariant.depth_le	Classical.choice Quot.sound propext
+Concrete.Backend.StackBound.StackInvariant.depth_le._proof_1_1	Classical.choice Quot.sound propext
+Concrete.Backend.StackBound.StackInvariant.depth_le._proof_1_2	Classical.choice Quot.sound propext
+Concrete.Backend.StackBound.StackInvariant.eq_1	
+Concrete.Backend.StackBound.analysisEvidence.eq_1	
+Concrete.Backend.StackBound.analysisEvidence.eq_2	
+Concrete.Backend.StackBound.analyzeCallGraph.eq_1	
+Concrete.Backend.StackBound.analyzeCallGraph_singleton_leaf	propext
+Concrete.Backend.StackBound.analyzeCallGraph_sound	Quot.sound propext
+Concrete.Backend.StackBound.analyzeCalls.eq_1	
+Concrete.Backend.StackBound.analyzeCalls.eq_2	
+Concrete.Backend.StackBound.analyzeCalls.eq_3	
+Concrete.Backend.StackBound.analyzeCalls.eq_4	
+Concrete.Backend.StackBound.analyzeCalls.eq_5	
+Concrete.Backend.StackBound.analyzeCalls.eq_def	Quot.sound
+Concrete.Backend.StackBound.analyzeNode.eq_1	
+Concrete.Backend.StackBound.analyzeNode.eq_2	
+Concrete.Backend.StackBound.analyzeNode.eq_def	
+Concrete.Backend.StackBound.analyzeSlice0.eq_1	propext
+Concrete.Backend.StackBound.analyzeSlice0_eq	propext
+Concrete.Backend.StackBound.appendUniquePremises.eq_1	
+Concrete.Backend.StackBound.appendUniquePremises.eq_2	
+Concrete.Backend.StackBound.appendUniquePremises.eq_def	
+Concrete.Backend.StackBound.checkLCBInputBudget.eq_1	propext
+Concrete.Backend.StackBound.checkSlice0Budget.eq_1	propext
+Concrete.Backend.StackBound.checkStackBudget.eq_1	
+Concrete.Backend.StackBound.checkStackBudget_callStack_sound	Quot.sound propext
+Concrete.Backend.StackBound.checkStackBudget_matches_checkClause	Quot.sound propext
+Concrete.Backend.StackBound.dropUntil.eq_1	
+Concrete.Backend.StackBound.dropUntil.eq_2	
+Concrete.Backend.StackBound.dropUntil.eq_def	
+Concrete.Backend.StackBound.entryState_stackInvariant	Classical.choice Quot.sound propext
+Concrete.Backend.StackBound.entryState_stackInvariant._proof_1_1	Quot.sound propext
+Concrete.Backend.StackBound.instDecidableEqCallGraph.decEq._proof_1	
+Concrete.Backend.StackBound.instDecidableEqCallGraph.decEq._proof_2	
+Concrete.Backend.StackBound.instDecidableEqCallSite.decEq._proof_1	
+Concrete.Backend.StackBound.instDecidableEqCallSite.decEq._proof_10	
+Concrete.Backend.StackBound.instDecidableEqCallSite.decEq._proof_11	
+Concrete.Backend.StackBound.instDecidableEqCallSite.decEq._proof_12	
+Concrete.Backend.StackBound.instDecidableEqCallSite.decEq._proof_13	
+Concrete.Backend.StackBound.instDecidableEqCallSite.decEq._proof_2	
+Concrete.Backend.StackBound.instDecidableEqCallSite.decEq._proof_3	
+Concrete.Backend.StackBound.instDecidableEqCallSite.decEq._proof_4	
+Concrete.Backend.StackBound.instDecidableEqCallSite.decEq._proof_5	
+Concrete.Backend.StackBound.instDecidableEqCallSite.decEq._proof_6	
+Concrete.Backend.StackBound.instDecidableEqCallSite.decEq._proof_7	
+Concrete.Backend.StackBound.instDecidableEqCallSite.decEq._proof_8	
+Concrete.Backend.StackBound.instDecidableEqCallSite.decEq._proof_9	
+Concrete.Backend.StackBound.instDecidableEqCallStack.decEq._proof_1	
+Concrete.Backend.StackBound.instDecidableEqCallStack.decEq._proof_10	
+Concrete.Backend.StackBound.instDecidableEqCallStack.decEq._proof_11	
+Concrete.Backend.StackBound.instDecidableEqCallStack.decEq._proof_12	
+Concrete.Backend.StackBound.instDecidableEqCallStack.decEq._proof_13	
+Concrete.Backend.StackBound.instDecidableEqCallStack.decEq._proof_14	
+Concrete.Backend.StackBound.instDecidableEqCallStack.decEq._proof_15	
+Concrete.Backend.StackBound.instDecidableEqCallStack.decEq._proof_16	
+Concrete.Backend.StackBound.instDecidableEqCallStack.decEq._proof_17	
+Concrete.Backend.StackBound.instDecidableEqCallStack.decEq._proof_18	
+Concrete.Backend.StackBound.instDecidableEqCallStack.decEq._proof_19	
+Concrete.Backend.StackBound.instDecidableEqCallStack.decEq._proof_2	
+Concrete.Backend.StackBound.instDecidableEqCallStack.decEq._proof_20	
+Concrete.Backend.StackBound.instDecidableEqCallStack.decEq._proof_21	
+Concrete.Backend.StackBound.instDecidableEqCallStack.decEq._proof_3	
+Concrete.Backend.StackBound.instDecidableEqCallStack.decEq._proof_4	
+Concrete.Backend.StackBound.instDecidableEqCallStack.decEq._proof_5	
+Concrete.Backend.StackBound.instDecidableEqCallStack.decEq._proof_6	
+Concrete.Backend.StackBound.instDecidableEqCallStack.decEq._proof_7	
+Concrete.Backend.StackBound.instDecidableEqCallStack.decEq._proof_8	
+Concrete.Backend.StackBound.instDecidableEqCallStack.decEq._proof_9	
+Concrete.Backend.StackBound.instDecidableEqFunctionSummary.decEq._proof_1	
+Concrete.Backend.StackBound.instDecidableEqFunctionSummary.decEq._proof_2	
+Concrete.Backend.StackBound.instDecidableEqFunctionSummary.decEq._proof_3	
+Concrete.Backend.StackBound.instDecidableEqFunctionSummary.decEq._proof_4	
+Concrete.Backend.StackBound.instDecidableEqFunctionSummary.decEq._proof_5	
+Concrete.Backend.StackBound.instDecidableEqNodeBound.decEq._proof_1	
+Concrete.Backend.StackBound.instDecidableEqNodeBound.decEq._proof_2	
+Concrete.Backend.StackBound.instDecidableEqNodeBound.decEq._proof_3	
+Concrete.Backend.StackBound.instDecidableEqNodeBound.decEq._proof_4	
+Concrete.Backend.StackBound.instDecidableEqRecursionPolicy.decEq._proof_1	
+Concrete.Backend.StackBound.instDecidableEqRecursionPolicy.decEq._proof_2	
+Concrete.Backend.StackBound.instDecidableEqRecursionPolicy.decEq._proof_3	
+Concrete.Backend.StackBound.instDecidableEqRecursionPolicy.decEq._proof_4	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_1	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_10	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_11	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_12	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_13	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_14	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_15	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_16	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_17	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_18	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_19	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_2	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_20	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_21	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_22	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_23	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_24	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_25	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_26	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_27	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_28	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_29	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_3	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_30	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_31	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_32	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_33	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_34	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_35	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_36	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_37	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_38	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_39	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_4	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_40	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_41	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_42	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_43	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_44	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_5	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_6	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_7	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_8	
+Concrete.Backend.StackBound.instDecidableEqStackBoundError.decEq._proof_9	
+Concrete.Backend.StackBound.instDecidableEqStackBoundReport.decEq._proof_1	
+Concrete.Backend.StackBound.instDecidableEqStackBoundReport.decEq._proof_2	
+Concrete.Backend.StackBound.instDecidableEqStackBoundReport.decEq._proof_3	
+Concrete.Backend.StackBound.instDecidableEqStackBoundReport.decEq._proof_4	
+Concrete.Backend.StackBound.instDecidableEqStackBudgetCertificate.decEq._proof_1	
+Concrete.Backend.StackBound.instDecidableEqStackBudgetCertificate.decEq._proof_2	
+Concrete.Backend.StackBound.instDecidableEqStackBudgetCertificate.decEq._proof_3	
+Concrete.Backend.StackBound.instDecidableEqStackBudgetCertificate.decEq._proof_4	
+Concrete.Backend.StackBound.instDecidableEqStackBudgetCertificate.decEq._proof_5	
+Concrete.Backend.StackBound.instDecidableEqStackBudgetRefusal.decEq._proof_1	
+Concrete.Backend.StackBound.instDecidableEqStackBudgetRefusal.decEq._proof_10	
+Concrete.Backend.StackBound.instDecidableEqStackBudgetRefusal.decEq._proof_11	
+Concrete.Backend.StackBound.instDecidableEqStackBudgetRefusal.decEq._proof_12	
+Concrete.Backend.StackBound.instDecidableEqStackBudgetRefusal.decEq._proof_13	
+Concrete.Backend.StackBound.instDecidableEqStackBudgetRefusal.decEq._proof_14	
+Concrete.Backend.StackBound.instDecidableEqStackBudgetRefusal.decEq._proof_15	
+Concrete.Backend.StackBound.instDecidableEqStackBudgetRefusal.decEq._proof_16	
+Concrete.Backend.StackBound.instDecidableEqStackBudgetRefusal.decEq._proof_17	
+Concrete.Backend.StackBound.instDecidableEqStackBudgetRefusal.decEq._proof_18	
+Concrete.Backend.StackBound.instDecidableEqStackBudgetRefusal.decEq._proof_19	
+Concrete.Backend.StackBound.instDecidableEqStackBudgetRefusal.decEq._proof_2	
+Concrete.Backend.StackBound.instDecidableEqStackBudgetRefusal.decEq._proof_3	
+Concrete.Backend.StackBound.instDecidableEqStackBudgetRefusal.decEq._proof_4	
+Concrete.Backend.StackBound.instDecidableEqStackBudgetRefusal.decEq._proof_5	
+Concrete.Backend.StackBound.instDecidableEqStackBudgetRefusal.decEq._proof_6	
+Concrete.Backend.StackBound.instDecidableEqStackBudgetRefusal.decEq._proof_7	
+Concrete.Backend.StackBound.instDecidableEqStackBudgetRefusal.decEq._proof_8	
+Concrete.Backend.StackBound.instDecidableEqStackBudgetRefusal.decEq._proof_9	
+Concrete.Backend.StackBound.lcbFrameBytes.eq_1	propext
+Concrete.Backend.StackBound.lcbInputCallGraph.eq_1	propext
+Concrete.Backend.StackBound.lcbInput_sound_lcb_machine	Classical.choice Quot.sound propext
+Concrete.Backend.StackBound.lookupBackEdge.eq_1	
+Concrete.Backend.StackBound.mergeBackEdge.eq_1	
+Concrete.Backend.StackBound.mergeBackEdge.eq_2	
+Concrete.Backend.StackBound.mergeBackEdge.eq_def	
+Concrete.Backend.StackBound.mergeBackEdges.eq_1	
+Concrete.Backend.StackBound.mergeBackEdges.eq_2	
+Concrete.Backend.StackBound.mergeBackEdges.eq_def	
+Concrete.Backend.StackBound.registeredStackPolicyRule._proof_1	Quot.sound propext
+Concrete.Backend.StackBound.registeredStackPolicyRule.eq_1	Quot.sound propext
+Concrete.Backend.StackBound.slice0CallGraph.eq_1	propext
+Concrete.Backend.StackBound.slice0_refusal_sound	Classical.choice Quot.sound propext
+Concrete.Backend.StackBound.slice0_refusal_sound._proof_1_1	Quot.sound propext
+Concrete.Backend.StackBound.slice0_refusal_sound._proof_1_2	Quot.sound propext
+Concrete.Backend.StackBound.slice0_refusal_sound._proof_1_3	Quot.sound propext
+Concrete.Backend.StackBound.slice0_sound_lcb_machine	Classical.choice Quot.sound propext
+Concrete.Backend.StackBound.stackDepth.eq_1	
+Concrete.Backend.StackBound.stackOnlyFacts.eq_1	
+Concrete.Backend.StackBound.stackPolicyRule.eq_1	
+Concrete.Backend.StackBound.stepAssembly_preserves_stackInvariant	Classical.choice Quot.sound propext
+Concrete.Backend.StackBound.stepAssembly_returned_stack	Classical.choice Quot.sound propext
+Concrete.Backend.StackBound.stepAssembly_returned_stack._proof_1_5	Quot.sound propext
+Concrete.Backend.StackBound.stepMIR_preserves_stackInvariant	Classical.choice Quot.sound propext
+Concrete.Backend.StackBound.stepMIR_returned_stack	Classical.choice Quot.sound propext
+Concrete.Backend.StackBound.stepMIR_returned_stack._proof_1_3	Quot.sound propext
+Concrete.Backend.StackBound.stepsAssembly_preserves_stackInvariant	Classical.choice Quot.sound propext
+Concrete.Backend.StackBound.stepsMIR_preserves_stackInvariant	Classical.choice Quot.sound propext
+Concrete.Backend.StackBound.validateRule_stackPolicyRule	Quot.sound propext
+Concrete.Backend.StackBound.withStackEvidence.eq_1	
 Concrete.Backend.ValidateEmit.ValInRange._sparseCasesOn_1.else_eq	propext
 Concrete.Backend.ValidateEmit.ValInRange._sparseCasesOn_2.else_eq	propext
 Concrete.Backend.ValidateEmit.assembleBIRLCB_correct	Classical.choice Quot.sound propext
@@ -7562,6 +7867,210 @@ _private.Concrete.Backend.ProvisionalObservation.0.Concrete.Backend.lcbTerminal.
 _private.Concrete.Backend.ProvisionalObservation.0.Concrete.Backend.lcbTerminal.match_1.eq_2	propext
 _private.Concrete.Backend.Runtime.0.Concrete.Backend.Runtime.indexedFrom.match_1.eq_1	
 _private.Concrete.Backend.Runtime.0.Concrete.Backend.Runtime.indexedFrom.match_1.eq_2	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.CallGraph.duplicateId?.go.match_1.eq_1	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.CallGraph.duplicateId?.go.match_1.eq_2	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.CallStack.splitAtHit.match_1.eq_1	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.CallStack.splitAtHit.match_3.eq_1	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.CallStack.splitAtHit.match_3.eq_2	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.CallStack.splitAtHit.match_3.eq_3	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analysisEvidence.match_1.eq_1	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analysisEvidence.match_1.eq_2	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeCalls.match_1.eq_1	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeCalls.match_3.eq_1	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeCalls.match_3.eq_2	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeCalls.match_5.eq_1	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeCalls.match_5.eq_2	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeCalls.match_5.eq_3	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeCalls.match_5.eq_4	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeCalls.match_7.eq_1	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeCalls.match_7.eq_2	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeCalls_mono	Quot.sound propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeNode.match_1.eq_1	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeNode.match_1.eq_2	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeNode.match_3.eq_1	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeNode.match_3.eq_2	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeNode.match_5.eq_1	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeNode.match_5.eq_2	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeNode.match_7.eq_1	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeNode.match_7.eq_2	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeNode_sound	Quot.sound propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeNode_sound._proof_1_19	Quot.sound propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeNode_sound._proof_1_20	Quot.sound propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeNode_sound._proof_1_21	Quot.sound propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeNode_sound._proof_1_22	Quot.sound propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeNode_sound._proof_1_23	Quot.sound propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeNode_sound._proof_1_24	Quot.sound propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeNode_sound._proof_1_25	Quot.sound propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeNode_sound._proof_1_30	Quot.sound propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeNode_sound._proof_1_31	Quot.sound propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeNode_sound._proof_1_32	Quot.sound propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeNode_sound._proof_1_33	Quot.sound propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeNode_sound._proof_1_34	Quot.sound propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeNode_sound._proof_1_35	Quot.sound propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeNode_sound._proof_1_36	Quot.sound propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeNode_sound._proof_1_37	Quot.sound propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeNode_sound._proof_1_40	Quot.sound propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeNode_sound._proof_1_41	Quot.sound propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeNode_sound._proof_1_42	Quot.sound propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.appendUniquePremises.match_1.eq_1	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.appendUniquePremises.match_1.eq_2	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.checkStackBudget.match_1.eq_1	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.checkStackBudget.match_1.eq_2	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.checkStackBudget_matches_checkClause.match_1.eq_1	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.checkStackBudget_matches_checkClause.match_1.eq_2	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.dropUntil.match_1.eq_1	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.dropUntil.match_1.eq_2	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.dropUntil_append_of_ne	propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.dropUntil_cons_ne	propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.dropUntil_self	propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.instReprCallStack.repr.match_1.eq_1	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.instReprCallStack.repr.match_1.eq_2	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.instReprCallStack.repr.match_1.eq_3	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.instReprRecursionPolicy.repr.match_1.eq_1	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.instReprRecursionPolicy.repr.match_1.eq_2	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.instReprStackBudgetRefusal.repr.match_1.eq_1	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.instReprStackBudgetRefusal.repr.match_1.eq_2	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.instReprStackBudgetRefusal.repr.match_1.eq_3	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.lookupBackEdge_filter_ne	propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.lookupBackEdge_map	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.lookupBackEdge_mem	propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.lookupBackEdge_mergeBackEdge_mono	propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.lookupBackEdge_mergeBackEdge_other	propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.lookupBackEdge_mergeBackEdge_self	propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.lookupBackEdge_mergeBackEdges_mono	propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.lookupBackEdge_mergeBackEdges_of_mem	propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.mergeBackEdge.match_1.eq_1	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.mergeBackEdge.match_1.eq_2	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.mergeBackEdges.match_1.eq_1	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.mergeBackEdges.match_1.eq_2	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.splitAtHit_cons_ne	propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.splitAtHit_cons_none	propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.splitAtHit_cons_self	Quot.sound propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.splitAtHit_cons_self._proof_1_5	Quot.sound propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.splitAtHit_nil	propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.splitAtHit_props	Quot.sound propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.splitAtHit_props._proof_1_10	Quot.sound propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.splitAtHit_props._proof_1_11	Quot.sound propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.splitAtHit_respectsRecursion	propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.splitAtHit_totalBytes	Quot.sound propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.splitAtHit_totalBytes._proof_1_6	Quot.sound propext
+_private.Concrete.Backend.StackBound.0.List.filter.match_1.eq_1	
+_private.Concrete.Backend.StackBound.0.List.filter.match_1.eq_2	
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.array_find?_zero	Quot.sound propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.compileFunction_stages	Classical.choice Quot.sound propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.enter_preserves_stackInvariant	Classical.choice Quot.sound propext	+2 simp auxiliaries
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.enter_preserves_stackInvariant._proof_1_3	Classical.choice Quot.sound propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.enter_preserves_stackInvariant._proof_1_4	Classical.choice Quot.sound propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.executeMIR_preserves_stackInvariant	Classical.choice Quot.sound propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.finish_not_next	Quot.sound propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.finish_return_props	Quot.sound propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.leave_preserves_stackInvariant	Classical.choice Quot.sound propext	+2 simp auxiliaries
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.leave_preserves_stackInvariant._proof_1_3	Classical.choice Quot.sound propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.stackMIR_lower_metadata	Classical.choice Quot.sound propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.stackMIR_lower_metadata_aux	Classical.choice Quot.sound propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.stackMIR_validate_entry_enterFrame	Classical.choice Quot.sound propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.stackMIR_validate_entry_enterFrame_aux	Classical.choice Quot.sound propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.stackMIR_validate_entry_enterFrame_aux._proof_1_10	Quot.sound propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.stackMIR_validate_entry_enterFrame_aux._sparseCasesOn_1.else_eq	propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.stackMIR_validate_entry_enterFrame_aux._sparseCasesOn_10.else_eq	propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.stackMIR_validate_entry_enterFrame_aux._sparseCasesOn_13.else_eq	propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.stackMIR_validate_entry_enterFrame_aux._sparseCasesOn_4.else_eq	propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.stackMIR_validate_entry_enterFrame_aux._sparseCasesOn_7.else_eq	propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.stackMIR_validate_entry_enterFrame_aux.match_1.eq_1	propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.stackMIR_validate_entry_enterFrame_aux.match_1.eq_2	propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.stackMIR_validate_entry_enterFrame_aux.match_10.eq_1	propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.stackMIR_validate_entry_enterFrame_aux.match_10.eq_2	propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.stackMIR_validate_entry_enterFrame_aux.match_13.eq_1	propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.stackMIR_validate_entry_enterFrame_aux.match_13.eq_2	propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.stackMIR_validate_entry_enterFrame_aux.match_16.eq_1	
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.stackMIR_validate_entry_enterFrame_aux.match_16.eq_2	
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.stackMIR_validate_entry_enterFrame_aux.match_16.eq_3	
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.stackMIR_validate_entry_enterFrame_aux.match_4.eq_1	propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.stackMIR_validate_entry_enterFrame_aux.match_4.eq_2	propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.stackMIR_validate_entry_enterFrame_aux.match_7.eq_1	propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.stackMIR_validate_entry_enterFrame_aux.match_7.eq_2	propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.stackMIR_validate_entry_enterFrame_aux.match_7.eq_3	propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.stackMIR_validate_entry_enterFrame_aux.match_7.eq_4	propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.stackMIR_validate_entry_enterFrame_aux.match_7.eq_5	propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.stackMIR_validate_entry_enterFrame_aux.match_7.eq_6	propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.stepAssembly_entry_attains_bound	Classical.choice Quot.sound propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.stepAssembly_entry_attains_bound._proof_1_1	Quot.sound propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.stepAssembly_entry_attains_bound._proof_1_2	Quot.sound propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.stepAssembly_entry_attains_bound._proof_1_3	Quot.sound propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.stepAssembly_entry_attains_bound._proof_1_4	Quot.sound propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.stepMIR_entry_attains_bound	Classical.choice Quot.sound propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.stepMIR_entry_attains_bound._proof_1_1	Quot.sound propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.stepMIR_entry_attains_bound._proof_1_2	Quot.sound propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.store_preserves_stackInvariant	propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.typedA64_select_metadata	Classical.choice Quot.sound propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.typedA64_select_metadata_aux	Classical.choice Quot.sound propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.typedA64_validate_entry_subSP	Classical.choice Quot.sound propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.typedA64_validate_entry_subSP_aux	Classical.choice Quot.sound propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.typedA64_validate_entry_subSP_aux._proof_1_8	Quot.sound propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.typedA64_validate_entry_subSP_aux._sparseCasesOn_1.else_eq	propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.typedA64_validate_entry_subSP_aux._sparseCasesOn_6.else_eq	propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.typedA64_validate_entry_subSP_aux.match_1.eq_1	propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.typedA64_validate_entry_subSP_aux.match_1.eq_2	propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.typedA64_validate_entry_subSP_aux.match_4.eq_1	
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.typedA64_validate_entry_subSP_aux.match_4.eq_10	
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.typedA64_validate_entry_subSP_aux.match_4.eq_11	
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.typedA64_validate_entry_subSP_aux.match_4.eq_12	
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.typedA64_validate_entry_subSP_aux.match_4.eq_13	
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.typedA64_validate_entry_subSP_aux.match_4.eq_14	
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.typedA64_validate_entry_subSP_aux.match_4.eq_2	
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.typedA64_validate_entry_subSP_aux.match_4.eq_3	
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.typedA64_validate_entry_subSP_aux.match_4.eq_4	
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.typedA64_validate_entry_subSP_aux.match_4.eq_5	
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.typedA64_validate_entry_subSP_aux.match_4.eq_6	
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.typedA64_validate_entry_subSP_aux.match_4.eq_7	
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.typedA64_validate_entry_subSP_aux.match_4.eq_8	
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.typedA64_validate_entry_subSP_aux.match_4.eq_9	
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.typedA64_validate_entry_subSP_aux.match_6.eq_1	propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.typedA64_validate_entry_subSP_aux.match_6.eq_2	propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.typedA64_validate_entry_subSP_aux.match_6.eq_3	propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.typedA64_validate_entry_subSP_aux.match_9.eq_1	propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.typedA64_validate_entry_subSP_aux.match_9.eq_2	propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.typedA64_validate_header	Classical.choice Quot.sound propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.typedA64_validate_header_aux	Classical.choice Quot.sound propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.typedA64_validate_header_aux._proof_1_1	Classical.choice Quot.sound propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.typedA64_validate_header_aux._proof_1_2	Classical.choice Quot.sound propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.typedA64_validate_header_aux._proof_1_3	Quot.sound propext
+_private.Concrete.Backend.StackBound.Slice0.0.Concrete.Backend.StackBound.writeReg_preserves_stackInvariant	
+_private.Concrete.Backend.StackBound.Slice0.0.Except.map.match_1.eq_1	
+_private.Concrete.Backend.StackBound.Slice0.0.Except.map.match_1.eq_2	
+_private.Concrete.Backend.StackBound.Slice0.0.LeanCompilerBackend.Verified.Machine.executeMIR.match_3.eq_1	
+_private.Concrete.Backend.StackBound.Slice0.0.LeanCompilerBackend.Verified.Machine.executeMIR.match_3.eq_2	
+_private.Concrete.Backend.StackBound.Slice0.0.LeanCompilerBackend.Verified.Machine.executeMIR.match_3.eq_3	
+_private.Concrete.Backend.StackBound.Slice0.0.LeanCompilerBackend.Verified.Machine.executeMIR.match_3.eq_4	
+_private.Concrete.Backend.StackBound.Slice0.0.LeanCompilerBackend.Verified.Machine.executeMIR.match_3.eq_5	
+_private.Concrete.Backend.StackBound.Slice0.0.LeanCompilerBackend.Verified.Machine.stepAssembly.match_1.eq_1	
+_private.Concrete.Backend.StackBound.Slice0.0.LeanCompilerBackend.Verified.Machine.stepAssembly.match_1.eq_10	
+_private.Concrete.Backend.StackBound.Slice0.0.LeanCompilerBackend.Verified.Machine.stepAssembly.match_1.eq_11	
+_private.Concrete.Backend.StackBound.Slice0.0.LeanCompilerBackend.Verified.Machine.stepAssembly.match_1.eq_12	
+_private.Concrete.Backend.StackBound.Slice0.0.LeanCompilerBackend.Verified.Machine.stepAssembly.match_1.eq_13	
+_private.Concrete.Backend.StackBound.Slice0.0.LeanCompilerBackend.Verified.Machine.stepAssembly.match_1.eq_14	
+_private.Concrete.Backend.StackBound.Slice0.0.LeanCompilerBackend.Verified.Machine.stepAssembly.match_1.eq_2	
+_private.Concrete.Backend.StackBound.Slice0.0.LeanCompilerBackend.Verified.Machine.stepAssembly.match_1.eq_3	
+_private.Concrete.Backend.StackBound.Slice0.0.LeanCompilerBackend.Verified.Machine.stepAssembly.match_1.eq_4	
+_private.Concrete.Backend.StackBound.Slice0.0.LeanCompilerBackend.Verified.Machine.stepAssembly.match_1.eq_5	
+_private.Concrete.Backend.StackBound.Slice0.0.LeanCompilerBackend.Verified.Machine.stepAssembly.match_1.eq_6	
+_private.Concrete.Backend.StackBound.Slice0.0.LeanCompilerBackend.Verified.Machine.stepAssembly.match_1.eq_7	
+_private.Concrete.Backend.StackBound.Slice0.0.LeanCompilerBackend.Verified.Machine.stepAssembly.match_1.eq_8	
+_private.Concrete.Backend.StackBound.Slice0.0.LeanCompilerBackend.Verified.Machine.stepAssembly.match_1.eq_9	
+_private.Concrete.Backend.StackBound.Slice0.0.LeanCompilerBackend.Verified.Machine.stepAssembly.match_3.eq_1	propext
+_private.Concrete.Backend.StackBound.Slice0.0.LeanCompilerBackend.Verified.Machine.stepAssembly.match_3.eq_2	propext
+_private.Concrete.Backend.StackBound.Slice0.0.LeanCompilerBackend.Verified.Machine.stepAssembly.match_7.eq_1	
+_private.Concrete.Backend.StackBound.Slice0.0.LeanCompilerBackend.Verified.Machine.stepAssembly.match_7.eq_2	
+_private.Concrete.Backend.StackBound.Slice0.0.LeanCompilerBackend.Verified.Machine.stepAssembly.match_7.eq_3	
+_private.Concrete.Backend.StackBound.Slice0.0.LeanCompilerBackend.Verified.Machine.stepAssembly.match_7.eq_4	
+_private.Concrete.Backend.StackBound.Slice0.0.LeanCompilerBackend.Verified.Machine.stepAssembly.match_7.eq_5	
+_private.Concrete.Backend.StackBound.Slice0.0.LeanCompilerBackend.Verified.Machine.stepMIR.match_1.eq_1	propext
+_private.Concrete.Backend.StackBound.Slice0.0.LeanCompilerBackend.Verified.Machine.stepMIR.match_1.eq_2	propext
+_private.Concrete.Backend.StackBound.Slice0.0.LeanCompilerBackend.Verified.Machine.stepMIR.match_3.eq_1	
+_private.Concrete.Backend.StackBound.Slice0.0.LeanCompilerBackend.Verified.Machine.stepMIR.match_3.eq_2	
+_private.Concrete.Backend.StackBound.Slice0.0.LeanCompilerBackend.Verified.Machine.stepMIR.match_3.eq_3	
+_private.Concrete.Backend.StackBound.Slice0.0.List.forIn'_cons.match_1.eq_1	
+_private.Concrete.Backend.StackBound.Slice0.0.List.forIn'_cons.match_1.eq_2	
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.EmitLCB.emitBIRUnvalidated.match_1.eq_1	propext
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.EmitLCB.emitBIRUnvalidated.match_1.eq_2	propext
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.EmitLCB.emitBIRUnvalidated.match_3.eq_1	propext

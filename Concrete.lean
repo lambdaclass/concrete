@@ -13,6 +13,8 @@ import Concrete.Backend.LCB
 import Concrete.Backend.LCBRefusal
 import Concrete.Backend.LCBWordLemmas
 import Concrete.Backend.ValidateEmit
+import Concrete.Backend.StackBound
+import Concrete.Backend.StackBound.Slice0
 import Concrete.Premises
 import Concrete.Native.Handoff
 import Concrete.Native.Build
