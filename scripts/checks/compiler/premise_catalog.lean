@@ -4,7 +4,7 @@ import Concrete.Premises
 import Concrete.Native.Build
 import ConcreteChecks.NativeBoundary
 
-open Lean Elab Command Concrete.Premises Concrete.ImageTheorem Concrete.Certificate
+open Lean Elab Command Concrete.Premises Concrete.ImageTheorem Concrete.Certificate Concrete.Evidence
 
 example (changed : Nat → System.FilePath → Prop) (destination : System.FilePath)
     (stage : Option (System.FilePath × Nat)) (first last : Nat) :
@@ -514,15 +514,15 @@ private def stackEvidence
       NativeModels Env profile reference → ByteArray → Prop) : Prop :=
   ∀ {Env : Type} {profile : Profile} {reference : TargetReference Env profile.target}
     {n : NativeModels Env profile reference} {path : String} {core : Concrete.Elab.Output}
-    {exe : ByteArray} {codec : Codec} {digest : Digest .evidence},
-    Checked codec digest (ImageClaim.provedStack.proposition n path core exe) → conclusion n exe
+    {exe : ByteArray} {read : Digest .evidence → Prop → Prop} {digest : Digest .evidence},
+    Checked read digest (ImageClaim.provedStack.proposition n path core exe) → conclusion n exe
 
 -- The same replay proves decoding, which is a different conclusion.
 private theorem replayDecodes {Env : Type} {profile : Profile}
     {reference : TargetReference Env profile.target} {n : NativeModels Env profile reference}
     {path : String} {core : Concrete.Elab.Output} {exe : ByteArray}
-    {codec : Codec} {digest : Digest .evidence}
-    (checked : Checked codec digest (ImageClaim.provedStack.proposition n path core exe)) :
+    {read : Digest .evidence → Prop → Prop} {digest : Digest .evidence}
+    (checked : Checked read digest (ImageClaim.provedStack.proposition n path core exe)) :
     ∃ decoded, reference.decode exe = some decoded :=
   checked.1.1
 
