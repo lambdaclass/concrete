@@ -113,5 +113,5 @@ strings as one little-endian number, for cheap kernel replay), `parseWith_segmen
 they are stated over NoCompiler's ISA-specific memory types, and `fetch_file` is their ISA-free
 core here.
 
-Size: `Elf64.lean` is 734 lines (about 250 adapted from the 295 of `ELF.lean`, the rest new).
+Size: `Elf64.lean` is 1261 lines after round 2 (about 250 adapted from the 295 of `ELF.lean`, the rest new).
 These lines count against slice 0's size budget separately from Concrete's own, as R-0754 requires.
