@@ -1985,7 +1985,6 @@ Concrete.Interfaces.Account.Equiv.refl
 Concrete.Interfaces.Account.Equiv.symm	
 Concrete.Interfaces.Account.Equiv.trans	
 Concrete.Interfaces.Account.MapsTo.eq_1	
-Concrete.Interfaces.Account.Valid.eq_1	
 Concrete.Interfaces.Account.compose._proof_1	propext
 Concrete.Interfaces.Account.compose._proof_2	Quot.sound propext
 Concrete.Interfaces.Account.compose_assoc	Quot.sound propext
@@ -2044,7 +2043,6 @@ Concrete.Interfaces.AccountsForLang.compose_iff	Quot.sound propext
 Concrete.Interfaces.AccountsForLang.compose_of_second_pullback	Quot.sound propext
 Concrete.Interfaces.AccountsForLang.compose_through_intermediate	Quot.sound propext
 Concrete.Interfaces.AccountsForLang.congr	Quot.sound propext
-Concrete.Interfaces.AccountsForLang.eq_1	Quot.sound propext
 Concrete.Interfaces.AccountsForLang.identity	Quot.sound propext
 Concrete.Interfaces.AccountsForLang.trap_preserves_fields	Quot.sound propext
 Concrete.Interfaces.AdmissionEntry.mk.inj	Quot.sound propext
@@ -2697,7 +2695,6 @@ Concrete.Interfaces.Memory.Step.normal	Quot.sound propext
 Concrete.Interfaces.Memory.StepOutcome.instructionAt	Quot.sound propext
 Concrete.Interfaces.Memory.StepOutcome.instructionAtWith	Quot.sound propext
 Concrete.Interfaces.Memory.StepOutcome.terminatorAt	Quot.sound propext
-Concrete.Interfaces.Memory.TablesFormed.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.TablesWF.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.TransferCheckpoint.atCeiling	Quot.sound propext
 Concrete.Interfaces.Memory.ViewWF.declarationsWF	Quot.sound propext
@@ -3250,8 +3247,6 @@ Concrete.Interfaces.SSAAggregate.materialized.sizeOf_spec
 Concrete.Interfaces.SSAAggregate.register.inj	
 Concrete.Interfaces.SSAAggregate.register.injEq	propext
 Concrete.Interfaces.SSAAggregate.register.sizeOf_spec	
-Concrete.Interfaces.SSAAggregate.roots.eq_1	
-Concrete.Interfaces.SSAAggregate.roots.eq_2	
 Concrete.Interfaces.SSADest.Disjoint._sparseCasesOn_1.else_eq	propext
 Concrete.Interfaces.SSADest.Disjoint._sparseCasesOn_2.else_eq	propext
 Concrete.Interfaces.SSADest.Disjoint.eq_1	propext
@@ -12668,8 +12663,8 @@ _private.Concrete.SSA.ZSTErasure.Account.0.Concrete.Interfaces.Block.occurrences
 _private.Concrete.SSA.ZSTErasure.Account.0.Concrete.Interfaces.Block.occurrences.match_1.eq_2	
 _private.Concrete.SSA.ZSTErasure.Account.0.Concrete.Interfaces.ZSTComponent.occurrenceAction.match_1.eq_1	propext
 _private.Concrete.SSA.ZSTErasure.Account.0.Concrete.Interfaces.ZSTComponent.occurrenceAction.match_1.eq_2	propext
-_private.Concrete.SSA.ZSTErasure.Account.0.Concrete.SSA.ZSTErasure.account_accountsFor.match_1_3.eq_1	
-_private.Concrete.SSA.ZSTErasure.Account.0.Concrete.SSA.ZSTErasure.account_accountsFor.match_1_3.eq_2	
+_private.Concrete.SSA.ZSTErasure.Account.0.Concrete.SSA.ZSTErasure.account_accountsFor.match_1_2.eq_1	
+_private.Concrete.SSA.ZSTErasure.Account.0.Concrete.SSA.ZSTErasure.account_accountsFor.match_1_2.eq_2	
 _private.Concrete.SSA.ZSTErasure.Account.0.Concrete.SSA.ZSTErasure.blockAccount.match_17.eq_1	propext
 _private.Concrete.SSA.ZSTErasure.Account.0.Concrete.SSA.ZSTErasure.blockAccount.match_17.eq_2	propext
 _private.Concrete.SSA.ZSTErasure.Account.0.Concrete.SSA.ZSTErasure.blockAccount.match_7.eq_1	propext
@@ -12973,8 +12968,6 @@ _private.Concrete.SSA.ZSTErasure.WF.0.Concrete.Interfaces.OperandFact.check.matc
 _private.Concrete.SSA.ZSTErasure.WF.0.Concrete.Interfaces.OperandFact.check.match_1.eq_3	propext
 _private.Concrete.SSA.ZSTErasure.WF.0.Concrete.Interfaces.RegView.opBodyOk.match_1.eq_1	propext
 _private.Concrete.SSA.ZSTErasure.WF.0.Concrete.Interfaces.RegView.opBodyOk.match_1.eq_2	propext
-_private.Concrete.SSA.ZSTErasure.WF.0.Concrete.Interfaces.SSAInst.formationFacts.match_1.eq_1	
-_private.Concrete.SSA.ZSTErasure.WF.0.Concrete.Interfaces.SSAInst.formationFacts.match_1.eq_2	
 _private.Concrete.SSA.ZSTErasure.WF.0.Concrete.Interfaces.decodeInst.match_1.eq_1	propext
 _private.Concrete.SSA.ZSTErasure.WF.0.Concrete.Interfaces.decodeInst.match_1.eq_2	propext
 _private.Concrete.SSA.ZSTErasure.WF.0.Concrete.Interfaces.destDefs.match_1.eq_1	
