@@ -171,6 +171,7 @@ def checkArgs (memory : EarlyMem slice profile) (site : Occurrence)
   match args with
   | .nil => pure ⟨.nil, env, [], body, rfl, (fun _ h => nomatch h), .nil⟩
   | .cons read rest => do
+    tick site
     let first ← checkRead memory site tables (operandSite index) env read body
     let tail ← checkArgs memory site tables operandSite rest (index + 1) first.envAfter first.remaining
     let loads ← meteredAppend site tail.loads first.loads
