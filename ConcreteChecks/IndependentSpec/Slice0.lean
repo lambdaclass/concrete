@@ -703,3 +703,12 @@ def run (route : Route) (src : List UInt8) : Outcome :=
 def ascii (s : String) : List UInt8 := s.toList.map fun c => UInt8.ofNat c.toNat
 
 end ConcreteChecks.IndependentSpec.Slice0
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas `Slice0Properties` uses, once. `eq_1` realizes every
+-- `eq_<n>` and `eq_def`.
+#guard_msgs (drop info) in #print axioms ConcreteChecks.IndependentSpec.Slice0.Stmt.rhs.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteChecks.IndependentSpec.Slice0.checkExpr.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteChecks.IndependentSpec.Slice0.coreBody.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteChecks.IndependentSpec.Slice0.evalBody.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteChecks.IndependentSpec.Slice0.evalExpr.eq_1
