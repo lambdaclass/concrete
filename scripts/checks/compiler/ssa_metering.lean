@@ -31,8 +31,11 @@ are reported, since they compile to a native conversion. The trust ban refuses `
 `@[implemented_by]` and `@[extern]` in the project outside a reviewed list. Instance and
 typeclass arguments are scanned like other arguments. A budgeted action (`WorkM` or `CheckM`)
 held as data is reported wherever it is passed, decided by the argument's type (`holdsAction`).
-The budget wrappers each run one check from their profile's whole budget at a single pinned site
-(`pinnedRun`); every other run of a check is reported.
+The budget wrappers each run one check at a single pinned site (`pinnedRun`): the renaming checks
+from their profile's whole budget, and zero-sized discovery from the work handed to it, which on
+the registered route is what the renaming check left (`Driver/Slice1.ssaStage_one_budget` proves
+that composition; the audit pins only the wrapper's shape). Every other run of a check is
+reported.
 
 What the audit trusts by review rather than by scanning, each with its reason where it is listed:
 the metered primitives of the checker and the specification (`reviewedPrimitive`), whose bodies
@@ -80,9 +83,19 @@ def forge {σ ε : Type} (next : σ → σ) : StateT σ (Except ε) Unit :=
 noncomputable def opaqueAction : StateT Nat (Except Unit) Unit :=
   Classical.choice ⟨fun state => .ok ((), state)⟩
 
-/-- A budget transition whose construction the audit does not see. -/
+/-- A budget transition whose construction the audit does not see, chosen with the proof field
+`CheckM` requires beside a step. -/
+noncomputable def opaqueMonotone : { step : Nat → Except Concrete.Memory.SSARenamingCheck.CheckFailure
+    (Unit × Nat) // ∀ budget value remaining, step budget = .ok (value, remaining) → remaining ≤ budget } :=
+  Classical.choice ⟨⟨fun state => .ok ((), state), fun _ _ _ ran => by cases ran; exact Nat.le_refl _⟩⟩
+
 noncomputable def opaqueStep : Nat → Except Concrete.Memory.SSARenamingCheck.CheckFailure (Unit × Nat) :=
-  Classical.choice ⟨fun state => .ok ((), state)⟩
+  opaqueMonotone.1
+
+/-- A proof is not scanned, so a planted constructor reports only the constructor. -/
+theorem opaqueStep_spends : ∀ budget value remaining,
+    opaqueStep budget = .ok (value, remaining) → remaining ≤ budget :=
+  opaqueMonotone.2
 
 open Concrete.Memory.SSARenamingCheck in
 section
@@ -1030,8 +1043,10 @@ private inductive Mutation where
   | reaches (probe : Name)
   -- The budget wrapper of zero-sized discovery.
   | runTwice
-  | forgedProfile
+  | freshBudget
   | smuggledRunner
+  -- The whole-budget wrapper of the producer's renaming check.
+  | forgedProfile
   | sharedSuccessors
   -- The same, reached from a specification root.
   | reachesSpec (probe : Name)
@@ -1046,7 +1061,8 @@ private def Mutation.owner : Mutation → Name
   | .implementedBy | .nameConstruction | .storedCheckAction | .instanceArgument | .statePure | .stateAction
   | .nativeProjection | .reaches _ =>
     `Concrete.SSA.ZSTErasure.functionProposal
-  | .runTwice | .forgedProfile | .smuggledRunner => `Concrete.SSA.ZSTErasure.candidates
+  | .runTwice | .freshBudget | .smuggledRunner => `Concrete.SSA.ZSTErasure.candidates
+  | .forgedProfile => `Concrete.Memory.SSARenamingCheck.checkProducerRenaming
   | .sharedSuccessors => `Concrete.Interfaces.Terminator.successors
   | .nestedRootFinish => `ConcreteSpec.StageInterface.AdmissionInput.prepare
   | .repackOperand => `ConcreteSpec.IndexedContext.inspectBindingTypeWithWork
@@ -1332,17 +1348,22 @@ private def mutate (mutation : Mutation) (args : Array Expr) (body : Expr) : Met
     evaluated args (.proj checkM 0 charge) body
   | .checkCases =>
     let charge ← mkAppM `Concrete.Memory.SSARenamingCheck.tick #[← namedArg args `site]
-    let step ← withLocalDeclD `step (← mkArrow (mkConst ``Nat)
-        (mkApp2 (mkConst ``Except [Level.zero, Level.zero]) failureType
-          (mkApp2 (mkConst ``Prod [Level.zero, Level.zero]) (mkConst ``Unit) (mkConst ``Nat)))) fun step =>
-      mkLambdaFVars #[step] (mkNatLit 0)
+    let stepType ← mkArrow (mkConst ``Nat)
+      (mkApp2 (mkConst ``Except [Level.zero, Level.zero]) failureType
+        (mkApp2 (mkConst ``Prod [Level.zero, Level.zero]) (mkConst ``Unit) (mkConst ``Nat)))
+    -- The minor premise binds both fields: the step and its private budget proof.
+    let step ← withLocalDeclD `step stepType fun step => do
+      let spendsType ← inferType (mkConst ``SSAMetering.Probe.opaqueStep_spends)
+      let spendsType := spendsType.replace fun term =>
+        if term.isConstOf ``SSAMetering.Probe.opaqueStep then some step else none
+      withLocalDeclD `spends spendsType fun spends => mkLambdaFVars #[step, spends] (mkNatLit 0)
     let motive ← withLocalDeclD `check (mkApp checkMonad (mkConst ``Unit)) fun check =>
       mkLambdaFVars #[check] (mkConst ``Nat)
     unusedLet (mkApp4 (.const (checkM ++ `casesOn) [Level.one]) (mkConst ``Unit) motive charge step) body
   | .checkConstructor =>
     -- Run, not held, so that only the constructor is reported.
-    discardThen (mkApp2 (mkConst (← privateDecl (checkM ++ `mk))) (mkConst ``Unit)
-      (mkConst ``SSAMetering.Probe.opaqueStep)) body
+    discardThen (mkApp3 (mkConst (← privateDecl (checkM ++ `mk))) (mkConst ``Unit)
+      (mkConst ``SSAMetering.Probe.opaqueStep) (mkConst ``SSAMetering.Probe.opaqueStep_spends)) body
   | .partialLoop =>
     unusedLet (mkApp2 (mkConst ``SSAMetering.Probe.spin) (mkNatLit 1000000) (mkNatLit 0)) body
   | .whileLoop => discardThen (mkApp (mkConst ``SSAMetering.Probe.whileCheck) (mkNatLit 1000000)) body
@@ -1400,7 +1421,7 @@ private def mutate (mutation : Mutation) (args : Array Expr) (body : Expr) : Met
     -- `let unused : StateT Nat (Except Unit) Unit := opaqueAction`, never run.
     let action := mkConst ``SSAMetering.Probe.opaqueAction
     pure (.letE `unused (← inferType action) action body true)
-  | .runTwice | .forgedProfile | .smuggledRunner =>
+  | .runTwice | .freshBudget | .forgedProfile | .smuggledRunner =>
     let some run := body.find? (·.isAppOfArity (checkM ++ `run) 3)
       | throwError "wrapper control has no run of a check"
     let check := run.appFn!.appArg!
@@ -1416,12 +1437,17 @@ private def mutate (mutation : Mutation) (args : Array Expr) (body : Expr) : Met
             mkLetFVars #[again] (.letE `first result call rest true)
       | .forgedProfile =>
         -- `{ profile with maxSSAWork := 1000000000 }.maxSSAWork`
-        let profile := budget.appArg!
+        let profile := budget.consumeMData.appArg!
         let field (name : Name) := mkAppM (`Concrete.Interfaces.Profile ++ name) #[profile]
         let forged ← mkAppM `Concrete.Interfaces.Profile.mk #[← field `backend, ← field `backendTarget,
           ← field `maxBIRSlots, ← field `maxImageStackBytes, mkNatLit 1000000000]
         let forgedRun := mkApp run.appFn! (← mkAppM `Concrete.Interfaces.Profile.maxSSAWork #[forged])
         pure (body.replace fun term => if term == run then some forgedRun else none)
+      | .freshBudget =>
+        -- `check.run profile.maxSSAWork` in place of the handed `remaining`: a fresh budget.
+        let profile ← namedArg args `profile
+        let freshRun := mkApp run.appFn! (← mkAppM `Concrete.Interfaces.Profile.maxSSAWork #[profile])
+        pure (body.replace fun term => if term == run then some freshRun else none)
       | _ =>
         -- `let runner := fun k => k.run profile.maxSSAWork; body[run := runner (useRunner
         -- runner check)]`: the wrapper names the runner once, and hands it to metered code.
@@ -1688,6 +1714,11 @@ private def budgetWrapper (name : Name) : Bool :=
    `Concrete.Memory.SSARenamingCheck.checkProducerRenaming,
    `Concrete.SSA.ZSTErasure.candidates].contains name
 
+/-- The budget wrappers that run from the SSA work handed to them rather than from the whole
+budget: zero-sized discovery, which the registered SSA passes run from what `buildSSA` left. -/
+private def handedWrapper (name : Name) : Bool :=
+  [`Concrete.SSA.ZSTErasure.candidates].contains name
+
 /-- The budget of the pinned run: `Profile.maxSSAWork profile`, where `profile` is the wrapper's
 own parameter of that name and its only `Profile` parameter, with no structure update. -/
 private def wholeBudget (params : Array Expr) (budget : Expr) : MetaM Bool := do
@@ -1699,11 +1730,22 @@ private def wholeBudget (params : Array Expr) (budget : Expr) : MetaM Bool := do
   unless profiles.size == 1 && profile == profiles[0]! do return false
   return (← profile.fvarId!.getUserName) == `profile
 
+/-- The budget of a handed run: the wrapper's own parameter `remaining`, its only `Nat`
+parameter, unchanged. -/
+private def handedBudget (params : Array Expr) (budget : Expr) : MetaM Bool := do
+  let budget := budget.consumeMData
+  unless budget.isFVar do return false
+  let naturals ← params.filterM fun param => do
+    return (← whnfR (← inferType param)).isConstOf ``Nat
+  unless naturals.size == 1 && budget == naturals[0]! do return false
+  return (← budget.fvarId!.getUserName) == `remaining
+
 /-- The dependencies of a budget wrapper audited as a root. Its value, after the parameter
 telescope, must be exactly one run of the SSA budget, `CheckM.run check (Profile.maxSSAWork
-profile)` with the budget of `wholeBudget`, either as the whole body or as the only discriminant
+profile)` with the budget of `wholeBudget`, or for a handed wrapper (`handedWrapper`)
+`CheckM.run check remaining` with the budget of `handedBudget`, either as the whole body or as the only discriminant
 of the body's `match`. That site is evaluated once and is not under a lambda or `let`, so the
-wrapper runs one check from the whole budget. The check and the match alternatives are scanned
+wrapper runs one check from its budget. The check and the match alternatives are scanned
 as metered code; every other occurrence of `CheckM.run`, including one in a wrapper of any other
 shape, in a closure or in the check itself, is a finding. A wrapper the compiler replaces
 (`@[csimp]`) is reported (`SSAMetering.replacedWrapper`): the run that executes is not this one. -/
@@ -1718,7 +1760,9 @@ private def pinnedRun (wrapper : Name) (mutation : Option Mutation) : MetaM (Lis
     let body := body.consumeMData
     let pinned (run : Expr) : MetaM Bool := do
       let run := run.consumeMData
-      pure (run.isAppOfArity (checkM ++ `run) 3) <&&> wholeBudget params run.appArg!
+      unless run.isAppOfArity (checkM ++ `run) 3 do return false
+      if handedWrapper wrapper then handedBudget params run.appArg!
+      else wholeBudget params run.appArg!
     if ← pinned body then
       return ← scan body.appFn!.appArg! []
     if let some app ← matchMatcherApp? body then
@@ -2003,10 +2047,13 @@ private def runAudit (plant : Option Name) : TermElabM Unit :=
       auditMutation cache discovery .instanceArgument `List.reverse
       auditMutation cache discovery .statePure `SSAMetering.budgetState
       auditMutation cache discovery .stateAction `SSAMetering.discardedAction
-      -- The budget wrapper runs one check from its own profile's whole budget.
+      -- Discovery's wrapper runs one check from the work handed to it, not a fresh budget; the
+      -- producer's renaming check runs one from its own profile's whole budget.
       auditMutation cache discovery .runTwice (checkM ++ `run)
-      auditMutation cache discovery .forgedProfile (checkM ++ `run)
+      auditMutation cache discovery .freshBudget (checkM ++ `run)
       auditMutation cache discovery .smuggledRunner (checkM ++ `run)
+      auditMutation cache `Concrete.Memory.SSARenamingCheck.checkProducerRenaming .forgedProfile
+        (checkM ++ `run)
       auditSharedMutation cache discovery .sharedSuccessors `List.reverse
       -- Specification positions accept only a delayed argument (`delayedArgument`) or one the
       -- compiler drops at a saturated call (`compiledUnused`).
