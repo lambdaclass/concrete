@@ -88,25 +88,30 @@ Nothing was copied from `Image.lean`, `CodeBytes.lean`, `BindLinux.lean`, `Linux
 | NoCompiler (`ELF.lean`) | Concrete (`Elf64.lean`) | Change |
 | --- | --- | --- |
 | `readBytesLEFrom`, `readBytesLE`, `readBytesLE_eq_of_get`, `readBytesLE_congr` | `readLEFrom`, `readLE`, `readLE_eq_of_get`, `readLE_congr` | renamed; definitions and proofs otherwise as copied |
-| `PageRules`, `linux4K` | `Profile` (`machine`, `pageSize`, `userLimit`), `x86_64Linux`, `aarch64Linux` | `e_machine` joins the profile; one profile per target |
-| `Segment`, `endAddress`, `pageStart`, `pageEnd`, `readable`, `writable`, `executable`, `memoryContains`, `pagesContain` | same names | `align` added; `memoryContains` dropped |
+| `PageRules`, `linux4K`, and the `page.size ∈ {4096, 16384, 65536} ∧ page.userLimit < 2^64` test of `parseElfHeaders` | `Profile` (`machine`, `pageSize`, `minAddress`, `userLimit`), `Profile.WellFormed`, `x86_64Linux`, `aarch64Linux`, `aarch64Linux16k`, `aarch64Linux64k` | `e_machine` and `vm.mmap_min_addr` join the profile; the well-formedness test is kept (round 1 dropped it; restored in round 2), extended with page-aligned bounds and an unmapped first page, and refuses the image (`badProfile`), so `parse_profile` proves it; x86-64's limit is `TASK_SIZE` (`2^47 - 4096`) |
+| `Segment`, `endAddress`, `pageStart`, `pageEnd`, `readable`, `writable`, `executable`, `memoryContains`, `pagesContain` | same names | `align` added; `memoryContains` dropped; flag tests use `/` and `%` instead of `testBit` |
 | `Segment.fileContainsRange addr 4` (entry check) | `Segment.fileContains addr` | one byte: the fixed 4-byte instruction width is gone; alignment is the ISA's |
-| `Segment.supported` and the `p_align` rule of `programHeader` | `Segment.Valid` (decidable structure), `Segment.fault` (diagnostic) | same rules, stated as a proposition the soundness lemmas return |
-| `programHeader`, `programHeaders` | `phdrAt`, `rows`, `scan`, `scanOther` | rows decoded first, then checked; typed refusals; `PT_TLS` recorded (at most one), `PT_GNU_PROPERTY` accepted, `PT_GNU_STACK` required exactly once, duplicates refused |
+| `Segment.supported` and the `p_align` rule of `programHeader` | `Segment.Valid` (decidable structure), `Segment.fault` (diagnostic), `isPow2` | same rules, stated as a proposition the soundness lemmas return; the first-page rule becomes `minAddress ≤ pageStart`; the power-of-two test is `isPow2` instead of `align &&& (align - 1) == 0` |
+| `programHeader`, `programHeaders` | `phdrAt`, `rows`, `checkRow`, `scan`, `single?`, `metadataInFile`, `tlsOk` | rows decoded first, then checked; typed refusals; `PT_NOTE` also requires `p_filesz ≤ p_memsz`; `PT_GNU_EH_FRAME` and `PT_GNU_RELRO` accepted in the file; `PT_GNU_STACK` required exactly once and read-write; `PT_PHDR` and `PT_TLS` at most once; `PT_TLS` validated (`tlsOk`); `PT_GNU_PROPERTY` refused (round 1 accepted it unread) |
 | `sortedLoads` | `firstOverlap` | stricter: no two loads share a page (NoCompiler allows a shared boundary page for identical file mappings); returns the offending pair |
+| the header-table selection of `parseElfHeaders` (the unique load whose file range contains `e_phoff`, then the whole table in it) | `linuxPhdrAddr`, `phdrLoad?`, `headerTableAddress` | the kernel's selection, exactly: the **last** load in file order whose file range contains `e_phoff` (Linux v6.12 `load_elf_binary`), then the whole table in it. NoCompiler refuses two such loads; round 1 instead picked the unique load holding the whole table, which can differ from the kernel's `AT_PHDR` (round-1 review finding B1); round 2 restores the kernel's selector and proves `parse_phdrAddress` |
 | `phdrDeclarationOk` | `phdrRowOk` | same field checks, on the recorded row |
-| the header checks of `parseElfHeaders` | `checkHeader` | class and data checked separately, `e_ident` version and `e_version` checked, `count * 56 ≤ min page 65536` dropped |
-| `parseElfHeaders`, `parseElfWith`, `ElfHeaders` | `parseWith`, `parse`, `Headers`, `Image` | `Except Refusal`; entry, header-table address and `tls` recorded |
+| the header checks of `parseElfHeaders` | `checkHeader` | class and data checked as two fields (NoCompiler reads them as one 2-byte field); `e_ident` version and `e_version` checked as in NoCompiler; the `count * 56 ≤ min page.size 65536` bound kept (it is `load_elf_phdrs`'s; round 1 dropped it, restored in round 2) |
+| `parseElfHeaders`, `parseElfWith`, `ElfHeaders` | `parseWith`, `parse`, `Headers`, `Image` | `Except Refusal`; entry, `AT_PHDR`, `PT_GNU_STACK`, `PT_PHDR` and `PT_TLS` rows recorded; no fixed entry alignment |
 | `Elf.segmentAt` (`reverse.find?`), `Elf.byte`, `Elf.readable`/`writable`/`executable` | `Image.segmentAt` (`find?`), `Segment.loadedByte`, `Image.byteAt`, `readableAt`/`writableAt`/`executableAt` | same Linux page rules; mapping order is irrelevant (proved) |
-| `parseElfHeaders_congr`, `programHeaders_congr`, `phdrDeclarationOk_congr`, `parseElfWith_congr`, `ElfHeaders.parsedFor` | `parseWith_congr`, `parse_of_prefix`, `parse_ok_of_prefix` | re-proved for the new structure |
+| `parseElfHeaders_congr`, `programHeaders_congr`, `phdrDeclarationOk_congr`, `parseElfWith_congr`, `ElfHeaders.parsedFor` | `parseWith_congr`, `parse_of_get`, `parse_of_prefix`, `parse_ok_of_get`, `parse_ok_of_prefix` | re-proved for the new structure |
 
-New in Concrete, with no NoCompiler counterpart: `parseWith_segments`/`parse_segments` (the
-segments are exactly the file's `PT_LOAD` rows in order), `parse_segment_valid`,
+New in Concrete, with no NoCompiler counterpart: `LEBytes` and `LEBytes.get_ofByteArray` (byte
+strings as one little-endian number, for cheap kernel replay), `parseWith_segments`/`parse_segments`
+(the segments are exactly the file's `PT_LOAD` rows in order), `parse_segment_valid`,
 `parse_pairwise_disjoint`, `segmentAt_eq_some_iff`, `byteAt_eq_none_iff`, `byteAt_file`,
-`byteAt_bss`, `parse_entry`, `entry_executable` and `wxorx`. NoCompiler's `bindCheck_sound` and
-`linuxCheck_inMem` (code bytes in the Linux model's memory) are not copied: they are stated over
-NoCompiler's ISA-specific memory types, and `byteAt_file` is their ISA-free core here. The
-round-2 binding to an ISA model's memory builds on it.
+`byteAt_bss`, `byteAt_bss_page`, `parse_entry`, `entry_executable`, `wxorx`, `parse_profile`,
+`parse_pageEnd_lt`, `parse_phnum`, `parse_phdrAddress`, `parse_phdr_bytes`, `parse_stack`,
+`parse_phdrRow`, `parse_tls`, and the instruction fetch `Image.codeByte`/`Image.fetch` with
+`codeByte_file`, `codeByte_some`, `fetch_file`, `fetch_some` and `entry_fetch`. NoCompiler's
+`bindCheck_sound` and `linuxCheck_inMem` (code bytes in the Linux model's memory) are not copied:
+they are stated over NoCompiler's ISA-specific memory types, and `fetch_file` is their ISA-free
+core here.
 
 Size: `Elf64.lean` is 734 lines (about 250 adapted from the 295 of `ELF.lean`, the rest new).
 These lines count against slice 0's size budget separately from Concrete's own, as R-0754 requires.
