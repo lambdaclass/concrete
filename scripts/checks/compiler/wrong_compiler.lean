@@ -130,9 +130,17 @@ def trapSlot2 : Witness :=
     ("trap arithmeticOverflow 2 " ++
       "636f6e63726574653a20747261703a206f766572666c6f772061742074657374732f77726f6e675f636f6d70696c65722f747261705f736c6f74322e636f6e3a343a31342028736974652032290a")
 
-/-- `local + itself`, a residual addition on the unchecked route; no accepted source row has it. -/
+/-- `local + itself`, a residual addition on the unchecked route; no accepted source row has it.
+The local is bound to an addition: a local bound to a literal is propagated as that literal, so
+`a + a` would reach the SSA producer as literal + literal. -/
 def selfAdd : Witness :=
-  .row "self_add" "fn main() -> u8 {\n    let a: u8 = 100;\n    return a + a;\n}\n" "exit 200 -"
+  .row "self_add" "fn main() -> u8 {\n    let a: u8 = 50 + 50;\n    return a + a;\n}\n" "exit 200 -"
+
+/-- 120 additions in one expression, more SSA work than any CLI witness above and fewer values
+than the LCB value limit `source_lcb_value_limit` reaches. -/
+def manyAdds : Witness :=
+  .cli "many_adds" ("fn main() -> u8 { return 42" ++ String.join (List.replicate 120 " + 0") ++ "; }\n")
+    "lcb exit 42 stderr 0; llvm exit 42 stderr 0"
 
 /-! ## The catalogue -/
 
@@ -179,7 +187,7 @@ def retainedCheckDropped : List Patch := [
 def mutants : List Mutant := [
   { id := "pristine", stage := "control", intent := "no change: every step must pass"
     patches := [], witnesses := [lit255, leadingZero, unreachable, chain, lets,
-      residualTrap, residualFits]
+      residualTrap, residualFits, lit177, litPlusLocal, digitBinder, trapSlot2, selfAdd, manyAdds]
     expected := "nothing (positive control)" },
   -- Front end
   { id := "F1-lit-255-as-254", stage := "front end", intent := "the literal 255 is scanned as 254"
@@ -376,7 +384,7 @@ def mutants : List Mutant := [
     expected := "nothing proved (no acceptance theorem); no row adds a local to itself" },
   { id := "R3-ssa-budget-cut", stage := "driver", intent := "the default SSA work budget loses two zeros"
     patches := [⟨"Concrete/Driver/Registry.lean", "def productionSSAWork : Nat := 64000000", "def productionSSAWork : Nat := 640000"⟩]
-    witnesses := [chain, lets]
+    witnesses := [chain, lets, manyAdds]
     expected := "fixtures pinning the default; the lcb_value_limit row if its work exceeds the cut" }
 ]
 
