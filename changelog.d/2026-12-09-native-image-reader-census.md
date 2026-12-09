@@ -38,3 +38,16 @@ words and strings. The load map now reads any byte source, the fixtures hold eac
 whole-image instruction fetch (19 s for the eight; a `ByteArray` literal of one image does not
 elaborate without raising `maxRecDepth`). The round-4 decoder plan is
 [docs/proposals/final-image-decoder-plan.md](docs/proposals/final-image-decoder-plan.md).
+
+Round 4: fixes for the CI gates. The reader's negative controls are six tables, each decided by
+one `List.all` walk (Lean ran each of the 77 `decide +kernel` theorems on a thread with a 1 GiB
+stack reservation, past the gates' 64 GiB address-space cap). The census imports only the `Std`
+module compiler sources may use, and `RETENTION.tsv` governs `NOTICE`. From the round-2 reviews:
+the reader proves that every table row is of an accepted type (`parse_row_types`), that a table
+without a recorded `PT_TLS` row has none (`parse_tls_row`) and that the `PT_TLS` image is readable;
+every match of a parse lists all constructors, so a parse reaches no well-founded recursion; and
+the documented differences from the kernel list every check Linux does not make. The census reads
+`xor %ax, %ax`, `ah` operands, `0f 01` register forms (`rdtscp`) and `REX.X` correctly, refuses
+truncated instructions and unallocated 32-bit move-wide words, and its `llvm-objdump` cross-check
+now covers every census instruction inside the executable sections, refuses reachable ones outside
+them, and reads AArch64 aliases as the instructions they stand for.

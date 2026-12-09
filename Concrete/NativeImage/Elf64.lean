@@ -16,7 +16,10 @@ the section-free view a Linux loader maps: the program headers, the `PT_LOAD` se
 point, the `AT_PHDR` address and the loaded memory image. Sections, symbols and relocations are
 never read. Everything here is pure, total and structurally recursive; flag and alignment tests use
 division, remainder and powers of two, never `Nat.testBit` or `&&&` (whose definitions go through
-`Nat.bitwise` and well-founded recursion), so any kernel can replay a parse.
+`Nat.bitwise` and well-founded recursion), and every `match` the parse runs lists all constructors
+(Lean compiles a fallback arm to a guard on `Nat.hasNotBit`, which is `Nat.land`). So the
+definitions of a parse and of the loaded image (`parseWith`, `parse`, `LEBytes.get`,
+`Image.byteAt`, `Image.fetch`) reach no well-founded recursion, and any kernel can replay a parse.
 
 ## The modeled loader
 
@@ -54,10 +57,17 @@ maps them does not matter (`segmentAt_eq_some_iff`).
 ## Where the reader and the kernel still differ
 
 The reader refuses images the kernel runs: other `e_ident` checks (the kernel checks only the
-magic), `ET_DYN`, interpreters, `PT_GNU_PROPERTY`, unknown header types, overlapping or
-page-sharing or out-of-order loads, writable-and-executable or unreadable or read-only-BSS loads,
-non-power-of-two `p_align` or `p_vaddr ≢ p_offset (mod p_align)`, an executable stack, a header
-table not held whole by one load, and an entry outside the executable file bytes.
+magic), `e_version` and `e_ehsize` (unchecked), `e_phoff` below 64 (the kernel reads the table from
+any offset, even inside the ELF header; the reader requires it past the header), `ET_DYN`,
+interpreters, `PT_GNU_PROPERTY`, unknown header types, a missing `PT_GNU_STACK` (the kernel then
+uses the architecture's default stack permissions) or an executable stack, a second
+`PT_GNU_STACK`, `PT_PHDR` or `PT_TLS` row, a `PT_PHDR` row that
+disagrees with `AT_PHDR` and a `PT_TLS` row that breaks `tlsOk` (the kernel reads neither), a
+metadata row outside the file, `p_flags` bits other than R, W and X (the kernel ignores them),
+empty loads, overlapping or page-sharing or out-of-order loads, writable-and-executable or
+unreadable or read-only-BSS loads, non-power-of-two `p_align` or
+`p_vaddr ≢ p_offset (mod p_align)`, a header table not held whole by one load, and an entry outside
+the executable file bytes.
 
 The reader accepts images a particular kernel can still refuse or load differently. These are the
 remaining cases, each a property of the kernel's configuration or run-time state rather than of
@@ -461,7 +471,7 @@ def single? (ty : Nat) (rs : List Phdr) : Except Refusal (Option Phdr) :=
   match rs.filter (fun h => h.type == ty) with
   | [] => .ok none
   | [h] => .ok (some h)
-  | _ => .error (.duplicateHeader ty)
+  | _ :: _ :: _ => .error (.duplicateHeader ty)
 
 /-- Consecutive loads are page-disjoint and ascending; returns the first offending pair (as
 indices into the load list). -/
@@ -469,7 +479,8 @@ def firstOverlap (page : Nat) : Nat → List Segment → Option (Nat × Nat)
   | i, a :: b :: rest =>
     if a.pageEnd page ≤ b.pageStart page then firstOverlap page (i + 1) (b :: rest)
     else some (i, i + 1)
-  | _, _ => none
+  | _, [] => none
+  | _, [_] => none
 
 /-- The load's file range contains `off`: the kernel's test for the load that maps the header
 table (`p_offset <= e_phoff && e_phoff < p_offset + p_filesz`). -/
@@ -545,7 +556,9 @@ def parseWith (p : Profile) (size : Nat) (field : Nat → Nat → Nat) : Except 
   let rs := rows field phoff phnum
   scan p size 0 rs
   let loads := rs.filterMap Phdr.load?
-  let some stack ← single? PT_GNU_STACK rs | throw .missingStackHeader
+  let stack ← match ← single? PT_GNU_STACK rs with
+    | some stack => pure stack
+    | none => throw .missingStackHeader
   let phdrRow ← single? PT_PHDR rs
   let tls ← single? PT_TLS rs
   if loads.isEmpty then throw .noLoadSegment
@@ -554,8 +567,9 @@ def parseWith (p : Profile) (size : Nat) (field : Nat → Nat → Nat) : Except 
   | none => pure ()
   if !loads.any (fun s => s.executable && s.fileContains entry) then
     throw (.entryNotExecutable entry)
-  let some address := headerTableAddress phoff (phnum * 56) loads
-    | throw .headerTableNotMapped
+  let address ← match headerTableAddress phoff (phnum * 56) loads with
+    | some address => pure address
+    | none => throw .headerTableNotMapped
   if !phdrRowOk phoff (phnum * 56) address phdrRow then throw .badPhdrHeader
   if !tls.all (tlsOk p loads) then throw .badTls
   return ⟨entry, phoff, phnum, address, loads, stack, phdrRow, tls⟩
@@ -695,9 +709,28 @@ theorem checkRow_ok {i : Nat} {h : Phdr} (ok : checkRow p size i h = .ok ()) :
     · assumption
     · contradiction
 
-theorem scan_ok {i : Nat} {hs : List Phdr} (ok : scan p size i hs = .ok ()) :
-    ∀ h ∈ hs, (h.type = PT_LOAD → Segment.Valid p size h.toSegment) ∧
-      (h.type = PT_GNU_STACK → h.flags = 6) := by
+/-- The type of a row the row check accepts: no `PT_INTERP`, `PT_DYNAMIC`, `PT_GNU_PROPERTY` or
+other type. -/
+theorem checkRow_type {i : Nat} {h : Phdr} (ok : checkRow p size i h = .ok ()) :
+    h.type = PT_NULL ∨ h.type = PT_LOAD ∨ h.type = PT_GNU_STACK ∨ h.type = PT_PHDR ∨
+      h.type = PT_TLS ∨ h.type = PT_NOTE ∨ h.type = PT_GNU_EH_FRAME ∨ h.type = PT_GNU_RELRO := by
+  unfold checkRow at ok
+  by_cases hl : h.type = PT_LOAD
+  · exact .inr (.inl hl)
+  by_cases hn : h.type = PT_NULL
+  · exact .inl hn
+  by_cases hd : h.type = PT_DYNAMIC ∨ h.type = PT_INTERP
+  · simp [hl, hn, hd] at ok
+  by_cases hs : h.type = PT_GNU_STACK
+  · exact .inr (.inr (.inl hs))
+  by_cases hm : h.type = PT_PHDR ∨ h.type = PT_TLS ∨ h.type = PT_NOTE ∨ h.type = PT_GNU_EH_FRAME ∨
+      h.type = PT_GNU_RELRO
+  · exact .inr (.inr (.inr hm))
+  · simp [hl, hn, hd, hs, hm] at ok
+
+/-- Every row of a table the scan accepts passes the row check. -/
+theorem scan_rows {i : Nat} {hs : List Phdr} (ok : scan p size i hs = .ok ()) :
+    ∀ h ∈ hs, ∃ j, checkRow p size j h = .ok () := by
   induction hs generalizing i with
   | nil => simp
   | cons h rest ih =>
@@ -706,9 +739,14 @@ theorem scan_ok {i : Nat} {hs : List Phdr} (ok : scan p size i hs = .ok ()) :
     · next hrow =>
       intro r hr
       rcases List.mem_cons.mp hr with rfl | hr
-      · exact checkRow_ok hrow
+      · exact ⟨i, hrow⟩
       · exact ih ok r hr
     · contradiction
+
+theorem scan_ok {i : Nat} {hs : List Phdr} (ok : scan p size i hs = .ok ()) :
+    ∀ h ∈ hs, (h.type = PT_LOAD → Segment.Valid p size h.toSegment) ∧
+      (h.type = PT_GNU_STACK → h.flags = 6) := fun h hh =>
+  (scan_rows ok h hh).elim fun _ hrow => checkRow_ok hrow
 
 theorem single?_some {ty : Nat} {rs : List Phdr} {h : Phdr} (ok : single? ty rs = .ok (some h)) :
     h ∈ rs ∧ h.type = ty ∧ ∀ r ∈ rs, r.type = ty → r = h := by
@@ -1041,6 +1079,14 @@ theorem parse_stack (ok : parse p bytes = .ok img) :
   have ⟨hm, ht, hu⟩ := single?_some f.stack
   exact ⟨hm, ht, (scan_ok f.scan _ hm).2 ht, hu⟩
 
+/-- **The image is static and has no property note**: every row of its table is of a type the
+reader accepts, so none is `PT_INTERP`, `PT_DYNAMIC` or `PT_GNU_PROPERTY`. -/
+theorem parse_row_types (ok : parse p bytes = .ok img) :
+    ∀ r ∈ tableRows bytes, r.type = PT_NULL ∨ r.type = PT_LOAD ∨ r.type = PT_GNU_STACK ∨
+      r.type = PT_PHDR ∨ r.type = PT_TLS ∨ r.type = PT_NOTE ∨ r.type = PT_GNU_EH_FRAME ∨
+      r.type = PT_GNU_RELRO := fun r hr =>
+  (scan_rows (parse_facts ok).scan r hr).elim fun _ hrow => checkRow_type hrow
+
 /-- **The `PT_PHDR` row**, if the table has one, is its only one and describes exactly the mapped
 header table; otherwise the table has none. -/
 theorem parse_phdrRow (ok : parse p bytes = .ok img) :
@@ -1190,15 +1236,28 @@ theorem parse_phdrAddress (ok : parse p bytes = .ok img) :
     img.headers.phdrAddress = linuxPhdrAddr img.headers.phoff img.segments :=
   parseWith_phdrAddress (parse_headers ok).1
 
+/-- Every `PT_TLS` row of the table is the one the reader records; so with none recorded, the
+table has none. -/
+theorem parse_tls_row (ok : parse p bytes = .ok img) :
+    ∀ r ∈ tableRows bytes, r.type = PT_TLS → img.headers.tls = some r := by
+  have f := parse_facts ok
+  intro r hr ht
+  cases htls : img.headers.tls with
+  | none => exact absurd ht (single?_none (htls ▸ f.tls) r hr)
+  | some t =>
+    have ⟨_, _, hu⟩ := single?_some (htls ▸ f.tls)
+    rw [hu r hr ht]
+
 /-- **The `PT_TLS` row**, if any, is the table's only one; its initialization image is loaded from
-the file at `p_vaddr`; its alignment is 0, 1 or a power of two that `p_vaddr` meets; and its sizes
-cannot overflow 64 bits. -/
+the file at `p_vaddr`, readable; its alignment is 0, 1 or a power of two that `p_vaddr` meets; and
+its sizes cannot overflow 64 bits. -/
 theorem parse_tls (ok : parse p bytes = .ok img) {t : Phdr} (ht : img.headers.tls = some t) :
     t ∈ tableRows bytes ∧ t.type = PT_TLS ∧ (∀ r ∈ tableRows bytes, r.type = PT_TLS → r = t) ∧
       t.filesz ≤ t.memsz ∧ t.memsz + t.align < 2 ^ 64 ∧
       (t.align ≤ 1 ∨ (∃ k, k < 64 ∧ t.align = 2 ^ k) ∧ t.vaddr % t.align = 0) ∧
       ∀ k, k < t.filesz → ∃ hb : t.offset + k < bytes.size,
-        img.byteAt (t.vaddr + k) = some bytes[t.offset + k] := by
+        img.byteAt (t.vaddr + k) = some bytes[t.offset + k] ∧
+          img.readableAt (t.vaddr + k) = true := by
   have f := parse_facts ok
   have ⟨hm, hty, hu⟩ := single?_some (ht ▸ f.tls)
   have hok := f.tlsOk
@@ -1212,9 +1271,14 @@ theorem parse_tls (ok : parse p bytes = .ok img) {t : Phdr} (ht : img.headers.tl
     · exact .inl h
     · exact .inr ⟨isPow2_iff.mp h2, hmod⟩
   · intro k hk
-    obtain ⟨hb, hbyte⟩ := byteAt_file ok hs (addr := t.vaddr + k) (by omega) (by omega)
+    have v := parse_segment_valid ok s hs
+    have hlo : s.address ≤ t.vaddr + k := by omega
+    obtain ⟨hb, hbyte⟩ := byteAt_file ok hs (addr := t.vaddr + k) hlo (by omega)
     have hidx : s.fileOffset + (t.vaddr + k - s.address) = t.offset + k := by omega
-    exact ⟨hidx ▸ hb, by rw [hbyte]; congr 1; simp only [hidx]⟩
+    have hcontains : s.pagesContain img.page (t.vaddr + k) = true :=
+      Segment.pagesContain_of_mem hlo (by unfold Segment.endAddress; have := v.fileWithinMemory; omega)
+    exact ⟨hidx ▸ hb, by rw [hbyte]; congr 1; simp only [hidx],
+      by simp [Image.readableAt, (segmentAt_eq_some_iff ok).mpr ⟨hs, hcontains⟩, v.readable]⟩
 
 /-- The entry address is mapped executable. -/
 theorem entry_executable (ok : parse p bytes = .ok img) : img.executableAt img.entry = true := by

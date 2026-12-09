@@ -282,10 +282,10 @@ def vdsoOk (p : Profile) (h : Headers) (l : Launch) (v : Vdso) : Bool :=
 
 /-- arm64 always maps a vDSO; x86-64 maps one unless `vdso=0`. -/
 def vdsoAdmissible (a : Arch) (p : Profile) (h : Headers) (l : Launch) : Bool :=
-  match a, l.vdso with
-  | .aarch64, none => false
-  | _, none => true
-  | _, some v => vdsoOk p h l v
+  match l.vdso, a with
+  | some v, _ => vdsoOk p h l v
+  | none, .aarch64 => false
+  | none, .x86_64 => true
 
 /-- A launch Linux v6.12 can produce for the image (over-approximated, see the module comment),
 with the stack above every segment. -/
@@ -341,7 +341,8 @@ namespace EntryState
 def byte (st : EntryState) (addr : Nat) : Option UInt8 :=
   match st.cell addr with
   | .data b _ _ => some b
-  | _ => none
+  | .unmapped => none
+  | .opaque => none
 
 /-- The `n` bytes from `addr`, if all are modelled. -/
 def read (st : EntryState) (addr : Nat) : Nat → Option (List UInt8)

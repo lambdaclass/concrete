@@ -108,13 +108,14 @@ kernel replay of whole images), `parseWith_segments`/`parse_segments`
 `parse_pairwise_disjoint`, `segmentAt_eq_some_iff`, `byteAt_eq_none_iff`, `byteAt_file`,
 `byteAt_bss`, `byteAt_bss_page`, `parse_entry`, `entry_executable`, `wxorx`, `parse_profile`,
 `parse_pageEnd_lt`, `parse_phnum`, `parse_phdrAddress`, `parse_phdr_bytes`, `parse_stack`,
-`parse_phdrRow`, `parse_tls`, and the instruction fetch `Headers.codeByte`/`Headers.fetch` (`Image.codeByte`/`Image.fetch`) with
+`parse_phdrRow`, `parse_tls`, `parse_tls_row`, `parse_row_types` (with `checkRow_type` and
+`scan_rows`), and the instruction fetch `Headers.codeByte`/`Headers.fetch` (`Image.codeByte`/`Image.fetch`) with
 `codeByte_file`, `codeByte_some`, `fetch_file`, `fetch_some` and `entry_fetch`. NoCompiler's
 `bindCheck_sound` and `linuxCheck_inMem` (code bytes in the Linux model's memory) are not copied:
 they are stated over NoCompiler's ISA-specific memory types, and `fetch_file` is their ISA-free
 core here.
 
-Size: `Elf64.lean` is 1319 lines after round 3 (about 250 adapted from the 295 of `ELF.lean`, the rest new).
+Size: `Elf64.lean` is 1383 lines after round 4 (about 250 adapted from the 295 of `ELF.lean`, the rest new).
 These lines count against slice 0's size budget separately from Concrete's own, as R-0754 requires.
 The Linux entry state (`Concrete/NativeImage/LinuxEntry.lean`, round 3) is Concrete's own, written
 from the Linux v6.12 sources it cites; nothing in it comes from NoCompiler (in particular not from
