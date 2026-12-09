@@ -25,8 +25,8 @@ private theorem toSurfaceSpan_inj {span span' : FileSpan} (h : toSurfaceSpan spa
     span = span' := by
   cases span
   cases span'
-  simp only [toSurfaceSpan, ConcreteSpec.Surface0.Span.mk.injEq] at h
-  obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := h
+  injection h with start stop line column file
+  subst start stop line column file
   rfl
 
 /-- Similar tokens agree on everything the grammar reads. -/

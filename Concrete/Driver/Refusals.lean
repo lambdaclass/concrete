@@ -433,9 +433,7 @@ theorem trace_outOfSlice_refused {slice : Slice} {eof : FileSpan} {n : Fin _} {p
         unfold earlyProductionFirstSlice at later
         split at later
         · exact absurd later (Nat.lt_irrefl _)
-        · exact absurd admitted (by
-            simp only [Slice0Rules.AdmittedProduction, ConcreteSpec.GrammarData.AdmittedAt]
-            exact Nat.not_le.mpr later)
+        · exact Nat.not_le.mpr later admitted
       · exact ih (fun s hs => by rw [← same]; exact hs) event rest later)
     (fun _ _ _ _ event mem => nomatch mem)
     (fun {prodId kind token _ _ _ _ _ _ _} hkind _ _ ih inRow event mem later => by
@@ -462,8 +460,10 @@ theorem trace_outOfSlice_refused {slice : Slice} {eof : FileSpan} {n : Fin _} {p
           | mk span value =>
             cases value with
             | integer n r suffix =>
-              cases r <;> simp_all [tokenUnsupportedCause, Slice0Rules.DecimalLiteral]
-            | _ => simp [tokenUnsupportedCause] at cited
+              cases r with
+              | decimal => cases suffix <;> cases cited
+              | binary | octal | hexadecimal => cases decimal; cases cited
+            | _ => cases cited
       · exact ih (fun s hs => inRow s (List.mem_cons_of_mem _ hs)) event rest later)
     (fun _ _ ihL ihR inRow event mem later => by
       rcases List.mem_append.mp mem with left | right

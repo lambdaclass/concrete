@@ -3041,7 +3041,7 @@ private theorem punctuation_heads :
   have listed := heads token member d (by simp [same])
   simp only [List.mem_cons, List.not_mem_nil, or_false] at listed
   rcases listed with h | h | h | h | h | h | h | h | h | h | h | h <;> subst h <;>
-    simp [IdentStart, BaseDigit]
+    decide
 
 private theorem quote_not_punct :
     (∀ token ∈ punctuationScalars, token.head? ≠ some 34) ∧
@@ -3062,9 +3062,9 @@ private theorem nextToken_quote {fileId : ConcreteSpec.Core.FileId} {pos : Posit
     (byteLiteral (39 :: cs) = .ok none → label (39 :: cs) = some (lexeme, rest) →
       nextToken fileId (39 :: cs) pos = .ok (.label (scalarText lexeme.tail), lexeme, rest)) := by
   unfold nextToken
-  rw [identifier_of_not_start (by simp [IdentStart])]
+  rw [identifier_of_not_start (by decide)]
   simp only [splitRadix_of_not_zero (show (39 : Nat) ≠ 48 by decide),
-    boundedDigits_of_not_digit (show ¬ BaseDigit .decimal 39 by simp [BaseDigit]),
+    boundedDigits_of_not_digit (show ¬ BaseDigit .decimal 39 by decide),
     finishIntegerDigits_nil, punct_of_head quote_not_punct.2]
   refine ⟨fun byte => ?_, fun noByte named => ?_⟩
   · rw [byte]; rfl
@@ -3134,12 +3134,15 @@ private theorem nextToken_complete {fileId : ConcreteSpec.Core.FileId} {input le
     have split := splitRadix_of_integer hrun hacc hident hsuffix
     have notIdent : identifier (radix.basePrefix ++ digitInput) = none := by
       cases radix with
-      | binary | octal | hexadecimal => exact identifier_of_not_start (by simp [IdentStart])
+      | binary | octal | hexadecimal => exact identifier_of_not_start (by decide)
       | decimal =>
         cases hrun with
         | stop => simp [DigitsAccepted] at hacc
         | cons digit _ =>
-          exact identifier_of_not_start (by simp only [BaseDigit] at digit; simp only [IdentStart]; omega)
+          refine identifier_of_not_start fun start => ?_
+          obtain ⟨lo, hi⟩ : 48 ≤ _ ∧ _ ≤ 57 := digit
+          rcases (start : (65 ≤ _ ∧ _ ≤ 90) ∨ (97 ≤ _ ∧ _ ≤ 122) ∨ _ = 95) with ⟨a, b⟩ | ⟨a, b⟩ | e <;>
+            omega
     unfold nextToken
     rw [notIdent]
     simp only [split]
@@ -3170,9 +3173,9 @@ private theorem nextToken_complete {fileId : ConcreteSpec.Core.FileId} {input le
       exact ⟨_, _, rfl⟩
   | @string body spelling decoded rest bodyOk split =>
     unfold nextToken
-    rw [identifier_of_not_start (by simp [IdentStart])]
+    rw [identifier_of_not_start (by decide)]
     simp only [splitRadix_of_not_zero (show (34 : Nat) ≠ 48 by decide),
-      boundedDigits_of_not_digit (show ¬ BaseDigit .decimal 34 by simp [BaseDigit]),
+      boundedDigits_of_not_digit (show ¬ BaseDigit .decimal 34 by decide),
       finishIntegerDigits_nil, punct_of_head quote_not_punct.1]
     rw [stringBody_complete bodyOk]
     refine .inl ⟨.stringLiteral (scalarText decoded), ?_, rfl⟩
@@ -3189,8 +3192,11 @@ private theorem nextToken_complete {fileId : ConcreteSpec.Core.FileId} {input le
       have noByte : byteLiteral (39 :: input) = .ok none := by
         cases ident with
         | @intro c tail body rest start _ =>
-          have notQuoteEscape : c ≠ 92 := by rintro rfl; simp [IdentStart] at start
-          have raw : ByteRaw c := by simp only [IdentStart] at start; simp only [ByteRaw]; omega
+          have notQuoteEscape : c ≠ 92 := by rintro rfl; exact absurd start (by decide)
+          have raw : ByteRaw c := by
+            show 32 ≤ c ∧ c ≤ 126 ∧ c ≠ 39 ∧ c ≠ 92
+            rcases (start : (65 ≤ c ∧ c ≤ 90) ∨ (97 ≤ c ∧ c ≤ 122) ∨ c = 95) with ⟨a, b⟩ | ⟨a, b⟩ | e <;>
+              omega
           unfold byteLiteral
           split
           · rename_i h; cases h; exact absurd rfl notQuoteEscape
@@ -3213,7 +3219,7 @@ private theorem nextToken_complete {fileId : ConcreteSpec.Core.FileId} {input le
         refine .inl ⟨.parsed (.fixed _ (punctuation_fixed member)), ?_, rfl⟩
         unfold nextToken
         rw [List.cons_append, identifier_of_not_start notStart]
-        simp only [splitRadix_of_not_zero (show d ≠ 48 by rintro rfl; simp [BaseDigit] at notDigit),
+        simp only [splitRadix_of_not_zero (show d ≠ 48 by rintro rfl; exact notDigit (by decide)),
           boundedDigits_of_not_digit notDigit, finishIntegerDigits_nil]
         rw [← List.cons_append]
         simp only [punct, found]
@@ -3350,7 +3356,8 @@ private theorem tokens_trivia {fileId : ConcreteSpec.Core.FileId} {input rest : 
         refine ⟨fuel₂, acc₂, bound₂, view₂.trans (view₁.trans (by simp [accView, Piece.parserToken])), ?_⟩
         rw [List.foldl_cons, List.foldl_cons, List.foldl_append, ← step₂, ← tokens_close commentBody,
           ← step₁]
-        simp [tokens, whitespace?, Whitespace]
+        simp [tokens, whitespace?]
+        exact fun white => absurd white (show ¬ Whitespace 47 by decide)
 
 /-- **Stream completeness.** From a declarative token stream the scanner emits exactly its
 tokens, unless an integer digit run exceeds the scanner's limit. -/
