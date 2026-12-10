@@ -527,8 +527,6 @@ def occurrences (text pattern : String) : Nat :=
 
 def lines (s : String) : List String := s.splitOn "\n"
 
-def firstLine (s : String) : String := (lines s).headD ""
-
 def tailLines (n : Nat) (s : String) : String :=
   let ls := (lines s).filter (!·.isEmpty)
   "\n".intercalate (ls.drop (ls.length - n))
