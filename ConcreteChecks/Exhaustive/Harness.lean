@@ -49,7 +49,9 @@ the loader's digest is the policy's, and hashes the copies. Every case runs
 `LOADER --library-path DIR BUILDER build main.con -o out` from those copies, so a builder replaced
 at its original path during a run changes nothing the run executes, and the host's C library is
 not used. `LD_PRELOAD` and `LD_AUDIT` are refused, because the loader would map code the identity
-does not name. Other environment variables are inherited and are not part of the identity.
+does not name. Other environment variables are inherited and are not part of the identity, and
+neither is a library a builder would open later by `dlopen` (glibc's NSS and `iconv` modules, from
+the loader's store path). The harness does not check whether a builder opens one.
 `--builders DIR` takes the builders and their runtime closure from a directory `bundle` wrote
 (`concrete`, `unchecked`, the loader, the libraries and `manifest`: the identity declaration and
 one `DIGEST  NAME` line for each file, sorted by name). The run stages that directory as above and
@@ -946,8 +948,12 @@ def onPath (name : String) : IO FilePath := do
 
 /-- Positive and negative controls through the same route as `run`: the specification's answers
 for five cases, their real observations, planted wrong answers on the expectation side, planted
-faults on the observation side (each one field of a real observation changed), and the process
-endings `runProcess` must tell apart. -/
+faults on the observation side (each one field of a real observation changed), the process
+endings `runProcess` must tell apart; through `stage` and `runShard`: resume under an unchanged and
+a changed binary, a builder replaced at its path mid-run, a bundle's round trip, a tampered bundle
+and a forged loader; and through `summarize`, on a fixture with two identities of different
+coverage and conflicting verdicts: identity selection, a changed recorded expectation, and missing,
+duplicate, miscounted and empty shard layouts. -/
 def selftest (args : List String) : IO UInt32 := do
   let .paths concrete unchecked ← buildersOf args
     | throw (IO.userError "selftest takes --concrete and --unchecked, not --builders")
@@ -1149,7 +1155,8 @@ def selftest (args : List String) : IO UInt32 := do
       | .error _ => false)
   let key := some a.identity.key
   let text0 ← IO.FS.readFile (fixture / "shard-0-of-3340.tsv")
-  -- One recorded expectation changed: A's line for id 0, verdict `pass` kept.
+  -- One recorded expectation changed: A's line for id 0, verdict `pass` kept. The logs keep only
+  -- A's lines, so this control does not depend on the identity filter.
   let isA0 (l : String) : Bool := l.startsWith "0\t" && (l.splitOn "\t")[4]? == some a.identity.key
   let stale ← match text0.splitOn "\n" |>.find? isA0 with
     | some line => match line.splitOn "\t" with
@@ -1158,7 +1165,11 @@ def selftest (args : List String) : IO UInt32 := do
         IO.ofExcept (parseLog "shard-0-of-3340.tsv" (text0.replace line changedLine))
       | _ => throw (IO.userError s!"malformed fixture line {line.quote}")
     | none => throw (IO.userError "no line for id 0 in the summary fixture")
-  let staleSummary := summarize (all.map fun (n, l) => (n, if n == "shard-0-of-3340.tsv" then stale else l)) key
+  let onlyA (l : Log) : Log :=
+    { l with identities := l.identities.filter (· == a.identity),
+             lines := l.lines.filter fun k _ => k == a.identity.key,
+             last := l.last.filter fun (k, _) _ => k == a.identity.key }
+  let staleSummary := summarize (all.map fun (n, l) => (n, onlyA (if n == "shard-0-of-3340.tsv" then stale else l))) none
   check s!"summary refuses a line recorded against another expectation: {errorOf staleSummary}"
     (refusedWith staleSummary "was recorded against")
   let missing := summarize (all.filter (·.1 != "shard-2-of-3340.tsv")) key
