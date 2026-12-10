@@ -55,7 +55,8 @@ an execution under the premise from the parsed entry state to a step that is `sv
 `write` to fd 2 of more than 7 readable bytes and returning 7 (`Arm64Run.ShortWrite 7`, a step
 satisfying `StderrReady`), continued under the premise to exit 134 with the whole line on stderr
 (`trap_llvm_short_write_ready`, `trap_lcb_short_write_ready`: `ReadyVia`, evaluated by `via` under
-the policy `.upTo 7`; `via` itself refuses a policy that does not make progress). The premise
+the policy `.upTo 7`; `via` itself refuses a policy that does not make progress,
+`via_refuses_failed`). The premise
 restricted to full writes (`FullReady`) admits no such step (`fullReady_no_short`): with it in
 place of `StderrReady` at that step, no execution meets the statements' step clause.
 
@@ -470,6 +471,14 @@ theorem trap_eagain_possible :
 theorem epipe_ne_eagain {s t : State} (h₁ : FailedWrite Syscall.epipe s t)
     (h₂ : FailedWrite Syscall.eagain s t) : False := by
   exact absurd (h₁.ret.symm.trans h₂.ret) (by decide)
+
+/-- **`via` refuses a policy that does not make progress**: the run `trap_eagain_possible`
+evaluates, checked by `via`, is refused, because `.failed` is not a progressing policy; removing the
+`pol.progress` test from `via` makes this `true`. -/
+theorem via_refuses_failed :
+    via aarch64Linux_trap_llvm (armLaunch trapName) (.failed Syscall.eagain) atWrite2
+      (exits 134 [] []) = false := by
+  decide +kernel
 
 /-! ## Under the premise: a short write, then the rest -/
 
