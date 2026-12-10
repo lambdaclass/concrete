@@ -344,15 +344,13 @@ Every edge of both routes is validated (`validated`) and, on an LCB profile, tru
    fragment is narrowed, not the conclusion. `enough` is not vacuous: `moveChain_budget_threshold`
    shows discovery refused by the tick rule at work 14087.
 3. Receipt replay of the SSA-pass evidence. This branch provides the payload
-   `Driver.Slice1.SSAPassPayload`, its encoder input (`SSAPassPayload.toFields`, a bijection with
-   `ofFields`), the receipt-scoped check `Driver.Slice1.RecordedReplays`, the list policy
-   `Driver.Slice1.PayloadsUsed`, and replay soundness at a run of the Slice 1 bundle with no premise
-   on which bundle ran (`Driver.Slice1.RecordedReplays.sound`, and `RecordedReplays.sound_run` at
-   every successful driver run, through `Driver.carriers_ssa`), each concluding `SSAPassExact`.
-   The receipt graph, its admission rules, the record format, the claim registration and the
-   receipt controls are not on this branch: they are the contract `wip/slice0-step7d4` implements
-   after this branch merges, stated as Lean in `docs/compiler/STAGE_INTERFACES.md`, "SSA-pass
-   receipt contract for 7d.4".
+   `Driver.Slice1.SSAPassPayload`, its fields (`SSAPassPayload.toFields`, inverse to `ofFields`),
+   the check `SSAPassPayload.Names` (the payload's fields are the run's fields) and
+   `SSAPassPayload.exact_of_names`: at every successful driver run of the Slice 1 bundle, every
+   payload naming the run's SSA endpoints carries `SSAPassExact` for them. The payload's encoding,
+   its place in the receipt and the admission of the SSA-pass node belong to
+   `wip/slice0-step7d4`, which states its own Lean after this branch merges; its obligations are
+   listed in `docs/compiler/STAGE_INTERFACES.md`, "Obligations for 7d.4".
 -/
 
 namespace Concrete.SSA.ZSTErasure

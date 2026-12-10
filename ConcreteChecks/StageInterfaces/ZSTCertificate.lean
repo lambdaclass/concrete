@@ -24,7 +24,8 @@ private abbrev L := sliceLoweringLanguage sliceOne
 private abbrev profile : Profile :=
   Driver.productionProfile .lcb .x86_64Linux Driver.productionSSAWork
 
-private def mkSource (bytes : ByteArray) : Source :=
+/-- The single-file Slice 1 source of `bytes`. -/
+def mkSource (bytes : ByteArray) : Source :=
   ⟨Project.singleton mainSourcePath (SourceText.ofBytes bytes.data.toList), ⟨0⟩, sliceOne⟩
 
 def ssaWith (parse : ParserView →

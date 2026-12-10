@@ -522,15 +522,26 @@ theorem mapError_bind_ok {ε ε' α β : Type _} {x : Except ε α} {f : ε → 
   | error => cases h
   | ok a => exact ⟨a, rfl, h⟩
 
-/-- **The SSA endpoints of a run**, on either route: some Memory carrier from which `buildSSA`
-hands off `built`, whose carrier is the run's `c.ssa`, the SSA passes hand on `passed` from
-`built`, and `buildBIR` builds the run's `c.bir` from `passed`. -/
+/-- **The SSA endpoints of a run**, on either route, read from what the run stores. The Memory
+passes hand on `memory` from the run's Memory carrier `c.memory`, `buildSSA` hands off `built`
+from `memory`, and `built`'s carrier is the run's `c.ssa`. The SSA passes hand on `passed` from
+`built`. `buildBIR` builds `bir` from `passed`, the BIR passes hand on `bir'`, and the emitter's
+output from `bir'` is the run's output `c.output`. Every stage is a function, so the run
+determines each carrier named here. The run's `c.bir` is not named. On this branch it is `bir`,
+what `buildBIR` hands off. On `main` since `9c6d25c7d` the carriers are the post-pass programs, so
+`c.bir` is the emitter's input `bir'`, `c.memory` is `memory` and `c.ssa` is `passed.1`: the
+Memory and SSA conjuncts are restated against those when this branch is rebased, and the
+emitter conjunct is unchanged. -/
 theorem carriers_ssa {slice : Slice} {profile : Profile} (passes : Passes slice profile)
     (route : Route) (input : Source) {c : Carriers slice profile}
     (ran : carriers passes route input = .ok c) :
-    ∃ memory built passed, (registry passes).buildSSA.run memory = .ok built ∧ built.1 = c.ssa ∧
+    ∃ memory built passed bir bir',
+      (registry passes).memoryPasses.run c.memory = .ok memory ∧
+      (registry passes).buildSSA.run memory = .ok built ∧ built.1 = c.ssa ∧
       (registry passes).ssaPasses.run built = .ok passed ∧
-      (registry passes).buildBIR.run passed = .ok c.bir := by
+      (registry passes).buildBIR.run passed = .ok bir ∧
+      (registry passes).birPasses.run bir = .ok bir' ∧
+      (registry passes).emit.run bir' = .ok c.output := by
   let r := registry passes
   have tail : ∀ {lowered : MIR (sliceLoweringLanguage slice) profile},
       ((r.mirPasses.run lowered).mapError Failure.pass).bind (fun mir =>
@@ -542,19 +553,22 @@ theorem carriers_ssa {slice : Slice} {profile : Profile} (passes : Passes slice 
         ((r.birPasses.run bir).mapError Failure.pass).bind fun bir' =>
         ((r.emit.run bir').mapError Failure.stage).bind fun output =>
           pure ⟨lowered, memory, ssa.1, bir, output⟩) = .ok c →
-      ∃ memory built passed, r.buildSSA.run memory = .ok built ∧ built.1 = c.ssa ∧
-        r.ssaPasses.run built = .ok passed ∧ r.buildBIR.run passed = .ok c.bir := by
+      ∃ memory built passed bir bir', r.memoryPasses.run c.memory = .ok memory ∧
+        r.buildSSA.run memory = .ok built ∧ built.1 = c.ssa ∧
+        r.ssaPasses.run built = .ok passed ∧ r.buildBIR.run passed = .ok bir ∧
+        r.birPasses.run bir = .ok bir' ∧ r.emit.run bir' = .ok c.output := by
     intro lowered ran
     obtain ⟨_, _, ran⟩ := mapError_bind_ok ran
     obtain ⟨_, _, ran⟩ := mapError_bind_ok ran
-    obtain ⟨memory', _, ran⟩ := mapError_bind_ok ran
+    obtain ⟨memory', memoryPasses, ran⟩ := mapError_bind_ok ran
     obtain ⟨built, buildSSA, ran⟩ := mapError_bind_ok ran
     obtain ⟨passed, ssaPasses, ran⟩ := mapError_bind_ok ran
     obtain ⟨bir, buildBIR, ran⟩ := mapError_bind_ok ran
-    obtain ⟨_, _, ran⟩ := mapError_bind_ok ran
-    obtain ⟨_, _, ran⟩ := mapError_bind_ok ran
+    obtain ⟨bir', birPasses, ran⟩ := mapError_bind_ok ran
+    obtain ⟨_, emitted, ran⟩ := mapError_bind_ok ran
     cases ran
-    exact ⟨memory', built, passed, buildSSA, rfl, ssaPasses, buildBIR⟩
+    exact ⟨memory', built, passed, bir, bir', memoryPasses, buildSSA, rfl, ssaPasses, buildBIR,
+      birPasses, emitted⟩
   simp only [carriers, bind_eq] at ran
   obtain ⟨_, _, ran⟩ := mapError_bind_ok ran
   obtain ⟨_, _, ran⟩ := mapError_bind_ok ran
@@ -633,6 +647,28 @@ theorem KernelEval.carriers_of_sparse {slice : Slice} {profile : Profile} {passe
         Failure.parse >>= _ = _
       rw [entry]
       cases res <;> cases h <;> rfl
+
+/-- Whether the sparse-engine run succeeds with carriers satisfying `test`. -/
+def KernelEval.carriersTest {slice : Slice} {profile : Profile} (passes : Passes slice profile)
+    (route : Route) (input : Source) (test : Carriers slice profile → Bool) : Bool :=
+  match carriersSparse passes route input with
+  | some (.ok c) => test c
+  | _ => false
+
+/-- A run the kernel evaluates, with the parser run from the certified sparse engine
+(`carriers_of_sparse`), to carriers satisfying `test`. -/
+theorem KernelEval.carriers_of_test {slice : Slice} {profile : Profile}
+    {passes : Passes slice profile} {route : Route} {input : Source}
+    {test : Carriers slice profile → Bool} (h : carriersTest passes route input test = true) :
+    ∃ c, carriers passes route input = .ok c ∧ test c = true := by
+  unfold carriersTest at h
+  revert h
+  cases sparse : carriersSparse passes route input with
+  | none => intro h; cases h
+  | some result =>
+    cases result with
+    | error _ => intro h; cases h
+    | ok c => intro h; exact ⟨c, carriers_of_sparse sparse, h⟩
 
 /-- The unchecked route's typed Core: lexer, parser, elaborator, eligibility and typing, the
 input of the registered unchecked Core-to-MIR stage (`lowerUnchecked`). -/
