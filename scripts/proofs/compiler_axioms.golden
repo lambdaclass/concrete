@@ -2318,6 +2318,7 @@ Concrete.Evidence.Produce.lcbRecord_check	Classical.choice Quot.sound propext
 Concrete.Evidence.Produce.lcbRecord_checkWith	Classical.choice Quot.sound propext
 Concrete.Evidence.Produce.lcbRecord_checkWith_fields	Classical.choice Quot.sound propext
 Concrete.Evidence.Produce.lcbRecord_check_fields	Classical.choice Quot.sound propext
+Concrete.Evidence.Produce.lcbRecord_checks	Classical.choice Quot.sound propext
 Concrete.Evidence.Produce.lcbRecord_spec	Classical.choice Quot.sound propext	+1 simp auxiliaries
 Concrete.Evidence.Produce.llvmCertificate.eq_1	Classical.choice Quot.sound propext
 Concrete.Evidence.Produce.llvmCertificate_spec	Classical.choice Quot.sound propext	+1 simp auxiliaries
@@ -2328,7 +2329,8 @@ Concrete.Evidence.Produce.llvmReceipt_check_fields	Classical.choice Quot.sound p
 Concrete.Evidence.Produce.llvmReceipt_spec	Classical.choice Quot.sound propext	+1 simp auxiliaries
 Concrete.Evidence.Produce.receipt.eq_1	Classical.choice Quot.sound propext
 Concrete.Evidence.Produce.receiptOf.eq_1	
-Concrete.Evidence.Produce.receiptOf_checks	Classical.choice Quot.sound propext
+Concrete.Evidence.Produce.receiptOf_attested	Quot.sound propext
+Concrete.Evidence.Produce.receiptOf_envelope	Classical.choice Quot.sound propext
 Concrete.Evidence.Produce.receiptOf_fields	Classical.choice Quot.sound propext
 Concrete.Evidence.Produce.receipt_spec	Classical.choice Quot.sound propext	+1 simp auxiliaries
 Concrete.Evidence.Produce.refusal.eq_1	Classical.choice Quot.sound propext
@@ -2444,6 +2446,9 @@ Concrete.Evidence.Replay.RefusalChecks.decidable._proof_2	Classical.choice Quot.
 Concrete.Evidence.Replay.RefusalInputs.mk.inj	Quot.sound propext
 Concrete.Evidence.Replay.RefusalInputs.mk.injEq	Quot.sound propext
 Concrete.Evidence.Replay.RefusalInputs.mk.sizeOf_spec	Quot.sound propext
+Concrete.Evidence.Replay.RunInputs.mk.inj	Quot.sound propext
+Concrete.Evidence.Replay.RunInputs.mk.injEq	Quot.sound propext
+Concrete.Evidence.Replay.RunInputs.mk.sizeOf_spec	Quot.sound propext
 Concrete.Evidence.Replay.StageSelected.selects	Classical.choice Quot.sound propext
 Concrete.Evidence.Replay.checkLLVMWith._proof_1	
 Concrete.Evidence.Replay.checkLLVM_eq_within	Classical.choice Quot.sound propext
@@ -2724,7 +2729,6 @@ Concrete.Evidence.instDecidableEqDigest._proof_1	propext
 Concrete.Evidence.instDecidableEqDigest._proof_2	
 Concrete.Evidence.instDecidableEqDigestDomain._proof_1	
 Concrete.Evidence.instDecidableEqDigestDomain._proof_2	
-||||||| 738819ae4
 Concrete.Frontend.CoreRefusals.CoreFirst.brecOn	propext
 Concrete.Frontend.CoreRefusals.CoreFirst.rule_cases	propext
 Concrete.Frontend.CoreRefusals.CoreFirst.unique	Classical.choice Quot.sound propext
@@ -9112,6 +9116,10 @@ _private.Concrete.Evidence.Produce.0.Concrete.Driver.KernelEval.phasesSparse.mat
 _private.Concrete.Evidence.Produce.0.Concrete.Driver.KernelEval.phasesSparse.match_3.eq_2	Quot.sound propext
 _private.Concrete.Evidence.Produce.0.Concrete.Evidence.Produce.lcbPublish.match_1.eq_1	
 _private.Concrete.Evidence.Produce.0.Concrete.Evidence.Produce.lcbPublish.match_1.eq_2	
+_private.Concrete.Evidence.Produce.0.Concrete.Evidence.Produce.lcbPublish.match_3.eq_1	Quot.sound propext
+_private.Concrete.Evidence.Produce.0.Concrete.Evidence.Produce.lcbPublish.match_3.eq_2	Quot.sound propext
+_private.Concrete.Evidence.Produce.0.Concrete.Evidence.Produce.lcbPublish.match_5.eq_1	Quot.sound propext
+_private.Concrete.Evidence.Produce.0.Concrete.Evidence.Produce.lcbPublish.match_5.eq_2	Quot.sound propext
 _private.Concrete.Evidence.Produce.0.Concrete.Evidence.Produce.lcbReceipt.match_1.eq_1	Quot.sound propext
 _private.Concrete.Evidence.Produce.0.Concrete.Evidence.Produce.lcbReceipt.match_1.eq_2	Quot.sound propext
 _private.Concrete.Evidence.Produce.0.Concrete.Evidence.Produce.lcbReceipt.match_5.eq_1	Quot.sound propext
@@ -9251,7 +9259,6 @@ _private.Concrete.Evidence.Wire.0.Concrete.Evidence.Wire.Codec.utf8Chars.match_3
 _private.Concrete.Evidence.Wire.0.Concrete.Evidence.Wire.Codec.utf8Step.match_1.eq_1	
 _private.Concrete.Evidence.Wire.0.Concrete.Evidence.Wire.Codec.utf8Step.match_1.eq_2	
 _private.Concrete.Evidence.Wire.0.Concrete.Evidence.Wire.Codec.utf8Valid_of_isValidUTF8	Classical.choice Quot.sound propext
-||||||| 738819ae4
 _private.Concrete.Frontend.CoreRefusals.0.Concrete.Frontend.CoreRefusals.additionFits_iff	Quot.sound propext	+1 simp auxiliaries
 _private.Concrete.Frontend.CoreRefusals.0.Concrete.Frontend.CoreRefusals.additionFits_iff._proof_1_6	Quot.sound propext
 _private.Concrete.Frontend.CoreRefusals.0.Concrete.Frontend.CoreRefusals.admitted_iff	Quot.sound propext
