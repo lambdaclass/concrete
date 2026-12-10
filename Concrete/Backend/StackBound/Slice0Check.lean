@@ -102,7 +102,8 @@ theorem analyzeSlice0BodyFrame_eq (entry : FnId) (f : Source.Function) :
   have hLeaf := analyzeCallGraph_singleton_leaf
     ⟨entry, (planFrame f).frameBytes, .forbidden, []⟩ rfl
   dsimp only at hLeaf
-  simp only [slice0CallGraph, lcbBodyFrameBytes, lcbPlanFrameSource, hLeaf, appendUniquePremises]
+  simp only [slice0CallGraph, lcbBodyFrameBytes, lcbPlanFrameSource, hLeaf, List.append_nil]
+  simp [dedupPremises, dedupPremises.go]
 
 end Concrete.Backend.StackBound
 

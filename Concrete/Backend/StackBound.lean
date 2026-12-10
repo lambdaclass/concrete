@@ -59,7 +59,7 @@ A call graph `CallGraph` consists of `FunctionSummary` nodes carrying:
   - `.direct callee callOverheadBytes` (internal call);
   - `.indirect` (always refused fail-closed with `.indirectCall`);
   - `.foreign symbol callOverheadBytes boundBytes` (refused fail-closed with `.foreignCall` when
-    `boundBytes = none`; otherwise adds `callOverheadBytes + bytes` and propagates `premise`).
+    `boundBytes = none`; otherwise adds `callOverheadBytes + bytes` and records `premise`).
 
 Per OD82 (`docs/decisions.md` bounded execution, ROADMAP Slice 5: "one function `#[variant]` or
 permission per recursive component"):
@@ -73,17 +73,39 @@ permission per recursive component"):
    and topological ordering (`u → v` implies `compOf v ≤ compOf u`, strictly `<` for acyclic
    singletons).
 
-   Cost model. Every bound in this file that goes through `FnIndex` counts hashing and comparing
+   Cost model. Every bound in this file that goes through a bucketed hash table (`FnIndex` for
+   function identifiers, `dedupPremises` for premise identifiers) counts hashing and comparing
    one identifier as unit cost and holds on **non-colliding identifiers**, i.e. when every bucket
-   chain has `O(1)` length. `hashFnId` is deterministic, unseeded FNV-1a, so the worst case is not
-   probabilistic: identifiers chosen to collide put all `|V|` functions in one bucket, making each
-   lookup `O(|V|)`, `buildFnIndex` `O(|V|^2)` and the whole analysis `O(|V| * (|V| + |E|))`.
-   Collisions affect only time, never the verdict or the bound (the proofs do not depend on
-   bucket placement).
-2. `evalComps` folds the condensation DAG bottom-up in `O(|V| + |E|)` time (same cost model) for
-   bounded premise sets (computing each node and component **once**, avoiding exponential blowup on
-   diamond chains; with `|P|` distinct foreign premises propagating across edges, premise
-   deduplication adds `O(|P|)` per premise-carrying edge):
+   chain has `O(1)` length. `hashFnId` and `hashPremiseId` are deterministic and unseeded
+   (FNV-1a-style), so the worst case is not probabilistic: identifiers chosen to collide put all
+   keys in one bucket. Write `S ≤ |E|` for the number of modelled foreign call sites on functions
+   reachable from `entry` and `d ≤ S` for the number of distinct premises among them. Then:
+   - non-colliding identifiers: the whole of `analyzeCallGraph` is `O(|V| + |E|)` (premises
+     included: the `S` premise occurrences are collected once by the reachability walk and
+     deduplicated once in `O(S)`; no premise set is merged per edge or per component);
+   - worst case: each `FnIndex` lookup is `O(|V|)`, `buildFnIndex` `O(|V|^2)`, `dedupPremises`
+     `O(S * d)`, so the whole analysis is `O(|V| * (|V| + |E|) + S * d)`.
+   `analyzeWithSource` adds `O(|V| + |E|)` for `instantiateCallGraph` and one `dedupPremises`
+   over `d + |sourcePremises|` premises. Collisions affect only time, never the verdict, the
+   bound, or the premise set (the proofs do not depend on bucket placement;
+   `mem_dedupPremises` states that deduplication keeps exactly the input's members).
+   The certificate validator `certValid`, run standalone on an arbitrary (possibly hostile)
+   certificate, refuses `comps.size > |V|` and every array of the wrong size before any walk;
+   after that it visits at most `|V| + 1` member entries (`markCompMembers` stops at the first
+   out-of-range or repeated member) and each accepted member's calls once, so it is
+   `O(|V| + |E|)` on non-colliding identifiers regardless of certificate content.
+   What is proved about premises: only `mem_dedupPremises`. That the report's premises are
+   exactly those of the reachable modelled foreign sites, and that they are duplicate-free, is
+   checked by controls (`ConcreteChecks/StageInterfaces/Backend/StackBound.lean`), not proved.
+   Scaling evidence is not a proof of these bounds: the growth controls in that file compare
+   best-of-3 wall-clock times at `n` and `4n`, which depends on machine load. Finding (deferred,
+   2026-12-10 review item 3): replacing them with a deterministic count of the analyzer's own
+   steps needs a step counter threaded through every loop above, including the proof-bearing
+   `buildFnIndex`, `certValid` and `evalComps`; the Lean runtime's allocation heartbeats were
+   probed and do not count non-allocating steps. That change is left to a separate commit.
+2. `evalComps` folds the condensation DAG bottom-up in `O(|V| + |E|)` time (same cost model),
+   computing each node and component **once** (avoiding exponential blowup on diamond chains);
+   it computes bounds only, never premises:
    - **Trivial (acyclic) SCC** `{u}` (no self-loop):
      `compBound = u.frameBytes + max(outgoing direct/foreign edge costs)`.
    - **Non-trivial (recursive) SCC** `C` (self-loop or `|C| ≥ 2`):
@@ -253,13 +275,6 @@ structure StackBoundReport where
   premises : List PremiseId
   deriving DecidableEq, Repr
 
-/-- Append premises while preserving deduplication. -/
-def appendUniquePremises (acc : List PremiseId) : List PremiseId → List PremiseId
-  | [] => acc
-  | p :: ps =>
-    if acc.contains p then appendUniquePremises acc ps
-    else appendUniquePremises (acc ++ [p]) ps
-
 /-- Materialize a `CallGraph` from a backend-independent skeleton and a `FrameSizeSource` in
 O(|V| + |E|) time, failing closed if any function's frame size is unavailable. -/
 def instantiateCallGraph {Fn : Type} (source : FrameSizeSource Fn)
@@ -291,13 +306,45 @@ private def hashNameList (init : UInt64) : List ConcreteSpec.Name → UInt64
   | [] => init
   | x :: xs => hashNameList (hashStr (init * 1099511628211 ^^^ 0x9e3779b97f4a7c15) x.text) xs
 
+/-- Hash a module-qualified item (local name, package identity, module path) from `init`. -/
+private def hashQualified (init : UInt64) (module : ConcreteSpec.Core.ModuleId) (name : ConcreteSpec.Name) : UInt64 :=
+  let h1 := hashStr init name.text
+  let h2 := hashStr (h1 * 1099511628211 ^^^ 0x9e3779b97f4a7c15) module.package.name.text
+  let h3 := hashStr (h2 * 1099511628211 ^^^ 0x9e3779b97f4a7c15) module.package.version.token.text
+  hashNameList h3 module.path
+
 /-- Structural 64-bit hash of a `FnId` covering local name, package identity, and module path. -/
 def hashFnId (id : FnId) : UInt64 :=
-  let h0 : UInt64 := 14695981039346656037
-  let h1 := hashStr h0 id.name.text
-  let h2 := hashStr (h1 * 1099511628211 ^^^ 0x9e3779b97f4a7c15) id.module.package.name.text
-  let h3 := hashStr (h2 * 1099511628211 ^^^ 0x9e3779b97f4a7c15) id.module.package.version.token.text
-  hashNameList h3 id.module.path
+  hashQualified 14695981039346656037 id.module id.name
+
+/-- Fold one constructor tag into a hash. -/
+private def hashTag (h : UInt64) (tag : Nat) : UInt64 :=
+  (h ^^^ tag.toUInt64) * 1099511628211
+
+/-- Fold one function-relative key segment (construct kind, segment-name variant and payload). -/
+private def hashKeySegment (h : UInt64) (seg : ConcreteSpec.Core.KeySegment) : UInt64 :=
+  let h := hashTag h seg.kind.ctorIdx
+  match seg.name with
+  | .named n => hashStr (hashTag h 0) n.text
+  | .pinned l => hashStr (hashTag h 1) l.text
+  | .ordinal k => hashTag (hashTag h 2) k
+
+/-- Structural 64-bit hash of a `PremiseId` covering its kind and every field of its scope:
+package identity and package-relative key, or the stable key's owner and full relative path. -/
+def hashPremiseId (p : PremiseId) : UInt64 :=
+  let h := hashTag 14695981039346656037 p.kind.ctorIdx
+  match p.scope with
+  | .package pkg rel =>
+    let h := hashStr (hashTag h 0) pkg.name.text
+    let h := hashStr (h * 1099511628211 ^^^ 0x9e3779b97f4a7c15) pkg.version.token.text
+    hashStr (h * 1099511628211 ^^^ 0x9e3779b97f4a7c15) rel.token.text
+  | .function key =>
+    let h := hashTag h 1
+    let h := match key.owner with
+      | .function f => hashQualified (hashTag h 0) f.module f.name
+      | .declaration d => hashQualified (hashTag h 1) d.module d.name
+      | .constant c => hashQualified (hashTag h 2) c.module c.name
+    key.relative.path.foldl hashKeySegment h
 
 /-- Bucket table capacity: `1` for `n ≤ 1` (so singleton bucket index simplifies immediately via
 `Nat.mod_one`), and the smallest power of two `≥ 2 * n` (at least `8`) for `n ≥ 2` (load factor
@@ -384,48 +431,65 @@ def CallGraph.duplicateId? (g : CallGraph) : Option FnId :=
   | .error dup => some dup
   | .ok _ => none
 
-/-- Check outgoing call sites of reachable node `idx` and resolve direct callees via `fnIdx`
-(O(outdeg) on non-colliding identifiers). -/
-private def resolveNodeCalls (fns : Array FunctionSummary) (fnIdx : FnIndex) (idx : Nat) :
-    Except StackBoundError (List Nat) :=
+/-- Deduplicate `ps`, keeping first occurrences in order, against a bucketed hash set of
+`indexBucketCount ps.length` chains (load factor `≤ 0.5`): one hash and one chain scan per
+element, so `O(|ps|)` on non-colliding premise identifiers and `O(|ps| * d)` in the worst case
+for `d` distinct premises (see the module header's cost model). -/
+def dedupPremises (ps : List PremiseId) : List PremiseId :=
+  let cap := indexBucketCount ps.length
+  let rec go : List PremiseId → Array (List PremiseId) → List PremiseId → List PremiseId
+    | [], _, revAcc => revAcc.reverse
+    | p :: rest, seen, revAcc =>
+      let b := (hashPremiseId p).toNat % cap
+      let chain := seen.getD b []
+      if chain.contains p then go rest seen revAcc
+      else go rest (seen.set! b (p :: chain)) (p :: revAcc)
+  go ps (Array.replicate cap []) []
+
+/-- Check outgoing call sites of reachable node `idx`, resolve direct callees via `fnIdx`, and
+prepend each modelled foreign call's premise to `prems` (O(outdeg) on non-colliding identifiers). -/
+private def resolveNodeCalls (fns : Array FunctionSummary) (fnIdx : FnIndex) (idx : Nat)
+    (prems : List PremiseId) : Except StackBoundError (List Nat × List PremiseId) :=
   match fns[idx]? with
   | none => .error (.invalidCondensation ⟨⟨⟨⟨""⟩, ⟨⟨""⟩⟩⟩, [⟨""⟩], by decide⟩, ⟨""⟩⟩)
   | some fn =>
-    let rec go : List CallSite → List Nat → Except StackBoundError (List Nat)
-      | [], acc => .ok acc.reverse
-      | .indirect :: _, _ => .error (.indirectCall fn.id)
-      | .foreign sym _ none :: _, _ => .error (.foreignCall fn.id sym)
-      | .foreign _ _ (some _) :: rest, acc => go rest acc
-      | .direct callee _ :: rest, acc =>
+    let rec go : List CallSite → List Nat → List PremiseId →
+        Except StackBoundError (List Nat × List PremiseId)
+      | [], acc, ps => .ok (acc.reverse, ps)
+      | .indirect :: _, _, _ => .error (.indirectCall fn.id)
+      | .foreign sym _ none :: _, _, _ => .error (.foreignCall fn.id sym)
+      | .foreign _ _ (some (_, prem)) :: rest, acc, ps => go rest acc (prem :: ps)
+      | .direct callee _ :: rest, acc, ps =>
         match fnIdx.lookup callee with
         | none => .error (.unresolvedCallee (some fn.id) callee)
-        | some j => go rest (j :: acc)
-    go fn.calls []
+        | some j => go rest (j :: acc) ps
+    go fn.calls [] prems
 
 /-- Build resolved adjacency lists for nodes reachable from `entryIdx` in O(|V| + |E|) time
 on non-colliding identifiers, failing closed on unresolved callees, indirect calls, or
-unmodelled foreign calls. -/
+unmodelled foreign calls. Also returns the premise of every modelled foreign call site of every
+visited node, in reverse visit order with repetitions (at most one entry per foreign site). -/
 private def resolveReachable (fns : Array FunctionSummary) (fnIdx : FnIndex) (entryIdx : Nat) :
-    Except StackBoundError (Array (List Nat) × Nat) :=
+    Except StackBoundError (Array (List Nat) × Nat × List PremiseId) :=
   let n := fns.size
   let rec loop (fuel : Nat) (work : List Nat) (visited : Array Bool)
-      (adj : Array (List Nat)) (edgeCount : Nat) :
-      Except StackBoundError (Array (List Nat) × Nat) :=
+      (adj : Array (List Nat)) (edgeCount : Nat) (prems : List PremiseId) :
+      Except StackBoundError (Array (List Nat) × Nat × List PremiseId) :=
     match fuel, work with
-    | _, [] => .ok (adj, edgeCount)
-    | 0, _ => .ok (adj, edgeCount)
+    | _, [] => .ok (adj, edgeCount, prems)
+    | 0, _ => .ok (adj, edgeCount, prems)
     | fuel' + 1, u :: rest =>
       if visited.getD u false then
-        loop fuel' rest visited adj edgeCount
+        loop fuel' rest visited adj edgeCount prems
       else
-        match resolveNodeCalls fns fnIdx u with
+        match resolveNodeCalls fns fnIdx u prems with
         | .error e => .error e
-        | .ok nbrs =>
+        | .ok (nbrs, prems') =>
           let visited' := visited.set! u true
           let adj' := adj.set! u nbrs
-          loop fuel' (nbrs ++ rest) visited' adj' (edgeCount + nbrs.length)
+          loop fuel' (nbrs ++ rest) visited' adj' (edgeCount + nbrs.length) prems'
   let fuel := fns.foldl (fun acc fn => acc + fn.calls.length + 1) 1
-  loop fuel [entryIdx] (Array.replicate n false) (Array.replicate n []) 0
+  loop fuel [entryIdx] (Array.replicate n false) (Array.replicate n []) 0 []
 
 /-- State of iterative Tarjan's strongly connected components algorithm. -/
 private structure TarjanState where
@@ -610,13 +674,14 @@ private def buildCompMeta (adj revAdj : Array (List Nat)) (compOf : Array (Optio
       buildCompMeta adj revAdj compOf comps (c + 1) fuel isCyc' fVis bVis fd fp bd bp
 
 /-- Build the SCC condensation certificate from `entryIdx` in O(|V| + |E|) time on non-colliding
-identifiers (hash-indexed callee resolution, linear Tarjan and shared-visited BFS). -/
-private def buildCondensation (fns : Array FunctionSummary) (fnIdx : FnIndex) (entryIdx : Nat) :
-    Except StackBoundError CondensationCert :=
+identifiers (hash-indexed callee resolution, linear Tarjan and shared-visited BFS), together with
+the modelled foreign-call premise occurrences of the reachable subgraph (see `resolveReachable`). -/
+def buildCondensation (fns : Array FunctionSummary) (fnIdx : FnIndex) (entryIdx : Nat) :
+    Except StackBoundError (CondensationCert × List PremiseId) :=
   let n := fns.size
   match resolveReachable fns fnIdx entryIdx with
   | .error e => .error e
-  | .ok (adj, edgeCount) =>
+  | .ok (adj, edgeCount, premOccs) =>
     let init : TarjanState :=
       { nextDisc := 1
         disc := (Array.replicate n none).set! entryIdx (some 0)
@@ -640,7 +705,8 @@ private def buildCondensation (fns : Array FunctionSummary) (fnIdx : FnIndex) (e
           (Array.replicate m false) (Array.replicate n false) (Array.replicate n false)
           (Array.replicate n 0) (Array.replicate n none)
           (Array.replicate n 0) (Array.replicate n none)
-      .ok { entryIdx, entryComp, comps, compOf, isCyclic, fwdDepth, fwdParent, bwdDepth, bwdParent }
+      .ok ({ entryIdx, entryComp, comps, compOf, isCyclic, fwdDepth, fwdParent, bwdDepth,
+             bwdParent }, premOccs)
 
 /-- Tail-recursive range check `∀ i < n, p i = true` in O(n) time and O(1) space. -/
 def allRange (n : Nat) (p : Nat → Bool) : Bool :=
@@ -734,10 +800,31 @@ def verifyAllComps (fns : Array FunctionSummary) (fnIdx : FnIndex) (cert : Conde
       | some (fwdOk', bwdOk') => verifyAllComps fns fnIdx cert (c + 1) fuel fwdOk' bwdOk'
     | _ => none
 
+/-- Constant-time shape check `certValid` runs before any walk: at most `|V|` components (each
+valid component is nonempty and member lists are disjoint, so a valid certificate never has
+more), every per-node array of size `|V|`, `isCyclic` of size `comps.size`, and the entry
+fields in range and naming `entry`. -/
+def certHeaderOk (fns : Array FunctionSummary) (entry : FnId) (cert : CondensationCert) : Bool :=
+  let n := fns.size
+  let m := cert.comps.size
+  m ≤ n &&
+    cert.compOf.size == n &&
+    cert.isCyclic.size == m &&
+    cert.fwdDepth.size == n &&
+    cert.fwdParent.size == n &&
+    cert.bwdDepth.size == n &&
+    cert.bwdParent.size == n &&
+    cert.entryIdx < n &&
+    cert.entryComp < m &&
+    (match fns[cert.entryIdx]? with | some fn => fn.id == entry | none => false) &&
+    (cert.compOf[cert.entryIdx]? == some (some cert.entryComp))
+
 /-- Validator of a `CondensationCert` against `fns`, `fnIdx`, and `entry`, in O(|V| + |E|) on
-non-colliding identifiers (linear even on large SCCs and star graphs, using `markCompMembers`
-and single-pass spanning-tree edge verification rather than quadratic list membership or
-repeated adjacency scans).
+non-colliding identifiers for every certificate, including hostile ones: it first refuses
+`comps.size > |V|` and any array of the wrong size, then `markCompMembers` stops at the first
+out-of-range or repeated member (so at most `|V| + 1` member entries are read), and each accepted
+member's calls are verified once (single-pass spanning-tree edge verification rather than
+quadratic list membership or repeated adjacency scans).
 Acceptance guarantees:
 1. `entryIdx` is `entry` and belongs to `entryComp`;
 2. every component is nonempty, member lists are disjoint, and `compOf[u] = some c ↔ u ∈ comps[c]`;
@@ -750,16 +837,7 @@ def certValid (fns : Array FunctionSummary) (fnIdx : FnIndex) (entry : FnId)
     (cert : CondensationCert) : Bool :=
   let n := fns.size
   let m := cert.comps.size
-  if !(cert.compOf.size == n &&
-       cert.isCyclic.size == m &&
-       cert.fwdDepth.size == n &&
-       cert.fwdParent.size == n &&
-       cert.bwdDepth.size == n &&
-       cert.bwdParent.size == n &&
-       cert.entryIdx < n &&
-       cert.entryComp < m &&
-       (match fns[cert.entryIdx]? with | some fn => fn.id == entry | none => false) &&
-       (cert.compOf[cert.entryIdx]? == some (some cert.entryComp))) then
+  if !certHeaderOk fns entry cert then
     false
   else
     match markCompMembers n cert.comps with
@@ -781,49 +859,55 @@ def certValid (fns : Array FunctionSummary) (fnIdx : FnIndex) (entry : FnId)
               rest.all fun u => fwdOk.getD u false && bwdOk.getD u false
             | _ => false
 
-/-- Fold one node's outgoing calls against already-computed downstream component bounds/premises
-using the prebuilt `fnIdx` (O(outdeg) on non-colliding identifiers for bounded premise sets),
-accumulating `(maxExitAfterFrame, maxInEdgeCost, premises)`. -/
+/-- A certificate failing `certHeaderOk` (for example one with more components than functions)
+is refused by `certValid` before `markCompMembers` or any other walk runs. -/
+theorem certValid_eq_false_of_header {fns : Array FunctionSummary} {fnIdx : FnIndex}
+    {entry : FnId} {cert : CondensationCert} (h : certHeaderOk fns entry cert = false) :
+    certValid fns fnIdx entry cert = false := by
+  unfold certValid
+  simp [h]
+
+/-- Fold one node's outgoing calls against already-computed downstream component bounds using the
+prebuilt `fnIdx` (O(outdeg) on non-colliding identifiers), accumulating
+`(maxExitAfterFrame, maxInEdgeCost)`. Premises are not propagated here: `analyzeCallGraph` collects
+them once over the reachable subgraph (`resolveReachable`, `dedupPremises`). -/
 def scanNodeCalls (fnIdx : FnIndex) (compOf : Array (Option Nat))
-    (bounds : Array Nat) (prems : Array (List PremiseId)) (c frameBytes : Nat) :
-    List CallSite → Nat → Nat → List PremiseId → Nat × Nat × List PremiseId
-  | [], maxExit, maxIn, accP => (maxExit, maxIn, accP)
-  | site :: rest, maxExit, maxIn, accP =>
+    (bounds : Array Nat) (c frameBytes : Nat) :
+    List CallSite → Nat → Nat → Nat × Nat
+  | [], maxExit, maxIn => (maxExit, maxIn)
+  | site :: rest, maxExit, maxIn =>
     match site with
-    | .indirect => scanNodeCalls fnIdx compOf bounds prems c frameBytes rest maxExit maxIn accP
+    | .indirect => scanNodeCalls fnIdx compOf bounds c frameBytes rest maxExit maxIn
     | .foreign _ _ none =>
-      scanNodeCalls fnIdx compOf bounds prems c frameBytes rest maxExit maxIn accP
-    | .foreign _ overhead (some (fb, prem)) =>
-      scanNodeCalls fnIdx compOf bounds prems c frameBytes rest
-        (max maxExit (overhead + fb)) maxIn (appendUniquePremises accP [prem])
+      scanNodeCalls fnIdx compOf bounds c frameBytes rest maxExit maxIn
+    | .foreign _ overhead (some (fb, _)) =>
+      scanNodeCalls fnIdx compOf bounds c frameBytes rest (max maxExit (overhead + fb)) maxIn
     | .direct callee overhead =>
       match fnIdx.lookup callee with
-      | none => scanNodeCalls fnIdx compOf bounds prems c frameBytes rest maxExit maxIn accP
+      | none => scanNodeCalls fnIdx compOf bounds c frameBytes rest maxExit maxIn
       | some v =>
         match compOf[v]? with
         | some (some cv) =>
           if cv == c then
-            scanNodeCalls fnIdx compOf bounds prems c frameBytes rest
-              maxExit (max maxIn (frameBytes + overhead)) accP
+            scanNodeCalls fnIdx compOf bounds c frameBytes rest
+              maxExit (max maxIn (frameBytes + overhead))
           else
-            scanNodeCalls fnIdx compOf bounds prems c frameBytes rest
+            scanNodeCalls fnIdx compOf bounds c frameBytes rest
               (max maxExit (overhead + bounds.getD cv 0)) maxIn
-              (appendUniquePremises accP (prems.getD cv []))
-        | _ => scanNodeCalls fnIdx compOf bounds prems c frameBytes rest maxExit maxIn accP
+        | _ => scanNodeCalls fnIdx compOf bounds c frameBytes rest maxExit maxIn
 
-/-- Aggregate `(maxExit, maxInEdge, premises)` across all member nodes of component `c`. -/
+/-- Aggregate `(maxExit, maxInEdge)` across all member nodes of component `c`. -/
 def scanCompMembers (fns : Array FunctionSummary) (fnIdx : FnIndex) (compOf : Array (Option Nat))
-    (bounds : Array Nat) (prems : Array (List PremiseId)) (c : Nat) :
-    List Nat → Nat → Nat → List PremiseId → Nat × Nat × List PremiseId
-  | [], maxExit, maxIn, accP => (maxExit, maxIn, accP)
-  | u :: us, maxExit, maxIn, accP =>
+    (bounds : Array Nat) (c : Nat) :
+    List Nat → Nat → Nat → Nat × Nat
+  | [], maxExit, maxIn => (maxExit, maxIn)
+  | u :: us, maxExit, maxIn =>
     match fns[u]? with
-    | none => scanCompMembers fns fnIdx compOf bounds prems c us maxExit maxIn accP
+    | none => scanCompMembers fns fnIdx compOf bounds c us maxExit maxIn
     | some fn =>
-      let (uExitAfter, uIn, uP) :=
-        scanNodeCalls fnIdx compOf bounds prems c fn.frameBytes fn.calls 0 0 accP
-      scanCompMembers fns fnIdx compOf bounds prems c us
-        (max maxExit (fn.frameBytes + uExitAfter)) (max maxIn uIn) uP
+      let (uExitAfter, uIn) := scanNodeCalls fnIdx compOf bounds c fn.frameBytes fn.calls 0 0
+      scanCompMembers fns fnIdx compOf bounds c us
+        (max maxExit (fn.frameBytes + uExitAfter)) (max maxIn uIn)
 
 /-- Collect all `(fnId, maxDepth)` declarations of `.bounded` policies inside a component. -/
 def collectComponentVariants (fns : Array FunctionSummary) : List Nat → List (FnId × Nat)
@@ -844,37 +928,35 @@ def componentFnIds (fns : Array FunctionSummary) : List Nat → List FnId
     | some fn => fn.id :: componentFnIds fns us
     | none => componentFnIds fns us
 
-/-- Evaluate one component `c` given already-computed bounds and premises for `< c`. -/
+/-- Evaluate one component `c` given already-computed bounds for `< c`. -/
 def evalOneComp (fns : Array FunctionSummary) (fnIdx : FnIndex) (cert : CondensationCert)
-    (bounds : Array Nat) (prems : Array (List PremiseId)) (c : Nat) :
-    Except StackBoundError (Nat × List PremiseId) :=
+    (bounds : Array Nat) (c : Nat) : Except StackBoundError Nat :=
   let members := cert.comps.getD c []
-  let (maxExit, maxInEdge, compPrems) :=
-    scanCompMembers fns fnIdx cert.compOf bounds prems c members 0 0 []
+  let (maxExit, maxInEdge) := scanCompMembers fns fnIdx cert.compOf bounds c members 0 0
   if cert.isCyclic.getD c false then
     match collectComponentVariants fns members with
     | [] => .error (.unboundedRecursion (componentFnIds fns members))
-    | [(_, maxDepth)] => .ok (maxDepth * maxInEdge + maxExit, compPrems)
+    | [(_, maxDepth)] => .ok (maxDepth * maxInEdge + maxExit)
     | variants => .error (.multipleComponentVariants (variants.map Prod.fst))
   else
-    .ok (maxExit, compPrems)
+    .ok maxExit
 
 /-- Bottom-up topological DP over components `0 .. m - 1` (each node and edge processed once:
-O(|V| + |E|) time on non-colliding identifiers for bounded premise sets). -/
+O(|V| + |E|) time on non-colliding identifiers). -/
 def evalComps (fns : Array FunctionSummary) (fnIdx : FnIndex) (cert : CondensationCert) :
-    Nat → Nat → Array Nat → Array (List PremiseId) →
-    Except StackBoundError (Array Nat × Array (List PremiseId))
-  | _, 0, bounds, prems => .ok (bounds, prems)
-  | c, fuel + 1, bounds, prems =>
-    match evalOneComp fns fnIdx cert bounds prems c with
+    Nat → Nat → Array Nat → Except StackBoundError (Array Nat)
+  | _, 0, bounds => .ok bounds
+  | c, fuel + 1, bounds =>
+    match evalOneComp fns fnIdx cert bounds c with
     | .error e => .error e
-    | .ok (cb, cp) => evalComps fns fnIdx cert (c + 1) fuel (bounds.push cb) (prems.push cp)
+    | .ok cb => evalComps fns fnIdx cert (c + 1) fuel (bounds.push cb)
 
 /-- Compute the worst-case compile-time stack bound for `entry` over `g` in O(|V| + |E|) time on
-non-colliding identifiers for bounded premise sets (builds `FnIndex` once for duplicate detection
-and all callee lookups). Rejects duplicate functions, unresolved callees, indirect calls,
-unmodelled foreign calls, and any recursive SCC without exactly one declared `.bounded` measure
-(OD82). -/
+non-colliding identifiers (builds `FnIndex` once for duplicate detection and all callee lookups;
+see the module header's cost model). Rejects duplicate functions, unresolved callees, indirect
+calls, unmodelled foreign calls, and any recursive SCC without exactly one declared `.bounded`
+measure (OD82). The report's premises are the deduplicated premises of the modelled foreign call
+sites of the functions reachable from `entry`, in first-occurrence order of the reachability walk. -/
 def analyzeCallGraph (g : CallGraph) (entry : FnId) : Except StackBoundError StackBoundReport :=
   let fns := g.functions.toArray
   match buildFnIndex fns with
@@ -885,17 +967,18 @@ def analyzeCallGraph (g : CallGraph) (entry : FnId) : Except StackBoundError Sta
     | some entryIdx =>
       match buildCondensation fns fnIdx entryIdx with
       | .error e => .error e
-      | .ok cert =>
+      | .ok (cert, premOccs) =>
         if certValid fns fnIdx entry cert then
-          match evalComps fns fnIdx cert 0 cert.comps.size #[] #[] with
+          match evalComps fns fnIdx cert 0 cert.comps.size #[] with
           | .error e => .error e
-          | .ok (bounds, prems) =>
-            .ok ⟨entry, bounds.getD cert.entryComp 0, prems.getD cert.entryComp []⟩
+          | .ok bounds =>
+            .ok ⟨entry, bounds.getD cert.entryComp 0, dedupPremises premOccs.reverse⟩
         else
           .error (.invalidCondensation entry)
 
 /-- Backend-parametric static stack-bound analysis over a `CallGraphSkeleton` and a
-`FrameSizeSource`, attaching `source.sourcePremises` to any established report. -/
+`FrameSizeSource`, attaching `source.sourcePremises` to any established report (deduplicated with
+`dedupPremises`, linear in the combined premise count on non-colliding premise identifiers). -/
 def analyzeWithSource {Fn : Type} (source : FrameSizeSource Fn)
     (skeleton : CallGraphSkeleton Fn) (entry : FnId) :
     Except StackBoundError StackBoundReport :=
@@ -905,7 +988,7 @@ def analyzeWithSource {Fn : Type} (source : FrameSizeSource Fn)
     match analyzeCallGraph g entry with
     | .error e => .error e
     | .ok report =>
-      .ok { report with premises := appendUniquePremises report.premises source.sourcePremises }
+      .ok { report with premises := dedupPremises (report.premises ++ source.sourcePremises) }
 
 /-! ## 3. Canonical SCC Semantics and General Multi-Frame Soundness Proof -/
 
@@ -1584,22 +1667,15 @@ private theorem certValid_facts {fns : Array FunctionSummary} {fnIdx : FnIndex}
     CertFacts fns fnIdx entry cert := by
   unfold certValid at h
   dsimp only at h
-  cases hHdr : (cert.compOf.size == fns.size &&
-       cert.isCyclic.size == cert.comps.size &&
-       cert.fwdDepth.size == fns.size &&
-       cert.fwdParent.size == fns.size &&
-       cert.bwdDepth.size == fns.size &&
-       cert.bwdParent.size == fns.size &&
-       decide (cert.entryIdx < fns.size) &&
-       decide (cert.entryComp < cert.comps.size) &&
-       (match fns[cert.entryIdx]? with | some fn => fn.id == entry | none => false) &&
-       (cert.compOf[cert.entryIdx]? == some (some cert.entryComp))) with
+  cases hHdr : certHeaderOk fns entry cert with
   | false =>
     simp [hHdr] at h
   | true =>
     simp only [hHdr, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+    unfold certHeaderOk at hHdr
     simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hHdr
-    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hCompOfSz, hCycSz⟩, _⟩, _⟩, _⟩, _⟩, hEntLt⟩, hEntCompLt⟩, hEntId⟩, hEntComp⟩ := hHdr
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨_, hCompOfSz⟩, hCycSz⟩, _⟩, _⟩, _⟩, _⟩, hEntLt⟩, hEntCompLt⟩, hEntId⟩, hEntComp⟩ :=
+      hHdr
     cases hMark : markCompMembers fns.size cert.comps with
     | none => simp [hMark] at h
     | some seen =>
@@ -1824,62 +1900,61 @@ private theorem certFacts_sameSCC_in_comp {g : CallGraph} {fnIdx : FnIndex} {ent
 /-! ### Helper lemmas for `scanNodeCalls`, `scanCompMembers`, `collectComponentVariants`, `evalComps` -/
 
 private theorem scanNodeCalls_mono (fnIdx : FnIndex) (compOf : Array (Option Nat))
-    (bounds : Array Nat) (prems : Array (List PremiseId)) (c fb : Nat)
-    (sites : List CallSite) (e0 i0 : Nat) (p0 : List PremiseId) :
-    e0 ≤ (scanNodeCalls fnIdx compOf bounds prems c fb sites e0 i0 p0).1 ∧
-    i0 ≤ (scanNodeCalls fnIdx compOf bounds prems c fb sites e0 i0 p0).2.1 := by
-  induction sites generalizing e0 i0 p0 with
+    (bounds : Array Nat) (c fb : Nat)
+    (sites : List CallSite) (e0 i0 : Nat) :
+    e0 ≤ (scanNodeCalls fnIdx compOf bounds c fb sites e0 i0).1 ∧
+    i0 ≤ (scanNodeCalls fnIdx compOf bounds c fb sites e0 i0).2 := by
+  induction sites generalizing e0 i0 with
   | nil => exact ⟨Nat.le_refl _, Nat.le_refl _⟩
   | cons site rest ih =>
     cases site with
     | indirect =>
       simp only [scanNodeCalls]
-      exact ih e0 i0 p0
+      exact ih e0 i0
     | foreign sym ov bound =>
       cases bound with
       | none =>
         simp only [scanNodeCalls]
-        exact ih e0 i0 p0
+        exact ih e0 i0
       | some pair =>
         simp only [scanNodeCalls]
-        have h := ih (max e0 (ov + pair.1)) i0 (appendUniquePremises p0 [pair.2])
+        have h := ih (max e0 (ov + pair.1)) i0
         exact ⟨Nat.le_trans (Nat.le_max_left _ _) h.1, h.2⟩
     | direct callee ov =>
       simp only [scanNodeCalls]
       cases fnIdx.lookup callee with
-      | none => exact ih e0 i0 p0
+      | none => exact ih e0 i0
       | some v =>
         dsimp only
         cases compOf[v]? with
-        | none => exact ih e0 i0 p0
+        | none => exact ih e0 i0
         | some opt =>
           cases opt with
-          | none => exact ih e0 i0 p0
+          | none => exact ih e0 i0
           | some cv =>
             dsimp only
             by_cases hEq : cv = c
             · simp only [hEq, beq_self_eq_true, ↓reduceIte]
-              have h := ih e0 (max i0 (fb + ov)) p0
+              have h := ih e0 (max i0 (fb + ov))
               exact ⟨h.1, Nat.le_trans (Nat.le_max_left _ _) h.2⟩
             · have hBeq : (cv == c) = false := beq_eq_false_iff_ne.mpr hEq
               simp only [hBeq, Bool.false_eq_true, ↓reduceIte]
               have h := ih (max e0 (ov + bounds.getD cv 0)) i0
-                (appendUniquePremises p0 (prems.getD cv []))
               exact ⟨Nat.le_trans (Nat.le_max_left _ _) h.1, h.2⟩
 
 private theorem scanNodeCalls_foreign_le {fnIdx : FnIndex} {compOf : Array (Option Nat)}
-    {bounds : Array Nat} {prems : Array (List PremiseId)} {c fb : Nat}
-    {sites : List CallSite} {e0 i0 : Nat} {p0 : List PremiseId}
+    {bounds : Array Nat} {c fb : Nat}
+    {sites : List CallSite} {e0 i0 : Nat}
     {sym : String} {ov fbytes : Nat} {prem : PremiseId}
     (hMem : CallSite.foreign sym ov (some (fbytes, prem)) ∈ sites) :
-    ov + fbytes ≤ (scanNodeCalls fnIdx compOf bounds prems c fb sites e0 i0 p0).1 := by
-  induction sites generalizing e0 i0 p0 with
+    ov + fbytes ≤ (scanNodeCalls fnIdx compOf bounds c fb sites e0 i0).1 := by
+  induction sites generalizing e0 i0 with
   | nil => cases hMem
   | cons site rest ih =>
     rcases List.mem_cons.mp hMem with rfl | hIn
     · simp only [scanNodeCalls]
       exact Nat.le_trans (Nat.le_max_right _ _)
-        (scanNodeCalls_mono fnIdx compOf bounds prems c fb rest _ _ _).1
+        (scanNodeCalls_mono fnIdx compOf bounds c fb rest _ _).1
     · cases site with
       | indirect => simp only [scanNodeCalls]; exact ih hIn
       | foreign _ _ bound =>
@@ -1902,19 +1977,19 @@ private theorem scanNodeCalls_foreign_le {fnIdx : FnIndex} {compOf : Array (Opti
               split <;> exact ih hIn
 
 private theorem scanNodeCalls_direct_in_le {fnIdx : FnIndex} {compOf : Array (Option Nat)}
-    {bounds : Array Nat} {prems : Array (List PremiseId)} {c fb : Nat}
-    {sites : List CallSite} {e0 i0 : Nat} {p0 : List PremiseId}
+    {bounds : Array Nat} {c fb : Nat}
+    {sites : List CallSite} {e0 i0 : Nat}
     {callee : FnId} {ov v : Nat}
     (hMem : CallSite.direct callee ov ∈ sites)
     (hIdx : fnIdx.lookup callee = some v) (hComp : compOf[v]? = some (some c)) :
-    fb + ov ≤ (scanNodeCalls fnIdx compOf bounds prems c fb sites e0 i0 p0).2.1 := by
-  induction sites generalizing e0 i0 p0 with
+    fb + ov ≤ (scanNodeCalls fnIdx compOf bounds c fb sites e0 i0).2 := by
+  induction sites generalizing e0 i0 with
   | nil => cases hMem
   | cons site rest ih =>
     rcases List.mem_cons.mp hMem with rfl | hIn
     · simp only [scanNodeCalls, hIdx, hComp, beq_self_eq_true, ↓reduceIte]
       exact Nat.le_trans (Nat.le_max_right _ _)
-        (scanNodeCalls_mono fnIdx compOf bounds prems c fb rest _ _ _).2
+        (scanNodeCalls_mono fnIdx compOf bounds c fb rest _ _).2
     · cases site with
       | indirect => simp only [scanNodeCalls]; exact ih hIn
       | foreign _ _ bound =>
@@ -1937,19 +2012,19 @@ private theorem scanNodeCalls_direct_in_le {fnIdx : FnIndex} {compOf : Array (Op
               split <;> exact ih hIn
 
 private theorem scanNodeCalls_direct_out_le {fnIdx : FnIndex}
-    {compOf : Array (Option Nat)} {bounds : Array Nat} {prems : Array (List PremiseId)}
-    {c fb : Nat} {sites : List CallSite} {e0 i0 : Nat} {p0 : List PremiseId}
+    {compOf : Array (Option Nat)} {bounds : Array Nat}
+    {c fb : Nat} {sites : List CallSite} {e0 i0 : Nat}
     {callee : FnId} {ov v cv : Nat}
     (hMem : CallSite.direct callee ov ∈ sites)
     (hIdx : fnIdx.lookup callee = some v) (hComp : compOf[v]? = some (some cv)) (hNe : cv ≠ c) :
-    ov + bounds.getD cv 0 ≤ (scanNodeCalls fnIdx compOf bounds prems c fb sites e0 i0 p0).1 := by
-  induction sites generalizing e0 i0 p0 with
+    ov + bounds.getD cv 0 ≤ (scanNodeCalls fnIdx compOf bounds c fb sites e0 i0).1 := by
+  induction sites generalizing e0 i0 with
   | nil => cases hMem
   | cons site rest ih =>
     rcases List.mem_cons.mp hMem with rfl | hIn
     · simp only [scanNodeCalls, hIdx, hComp, beq_eq_false_iff_ne.mpr hNe, Bool.false_eq_true, ↓reduceIte]
       exact Nat.le_trans (Nat.le_max_right _ _)
-        (scanNodeCalls_mono fnIdx compOf bounds prems c fb rest _ _ _).1
+        (scanNodeCalls_mono fnIdx compOf bounds c fb rest _ _).1
     · cases site with
       | indirect => simp only [scanNodeCalls]; exact ih hIn
       | foreign _ _ bound =>
@@ -1972,74 +2047,40 @@ private theorem scanNodeCalls_direct_out_le {fnIdx : FnIndex}
               split <;> exact ih hIn
 
 private theorem scanCompMembers_mono (fns : Array FunctionSummary) (fnIdx : FnIndex)
-    (compOf : Array (Option Nat)) (bounds : Array Nat) (prems : Array (List PremiseId))
-    (c : Nat) (members : List Nat) (e0 i0 : Nat) (p0 : List PremiseId) :
-    e0 ≤ (scanCompMembers fns fnIdx compOf bounds prems c members e0 i0 p0).1 ∧
-    i0 ≤ (scanCompMembers fns fnIdx compOf bounds prems c members e0 i0 p0).2.1 := by
-  induction members generalizing e0 i0 p0 with
+    (compOf : Array (Option Nat)) (bounds : Array Nat)
+    (c : Nat) (members : List Nat) (e0 i0 : Nat) :
+    e0 ≤ (scanCompMembers fns fnIdx compOf bounds c members e0 i0).1 ∧
+    i0 ≤ (scanCompMembers fns fnIdx compOf bounds c members e0 i0).2 := by
+  induction members generalizing e0 i0 with
   | nil => exact ⟨Nat.le_refl _, Nat.le_refl _⟩
   | cons u us ih =>
     unfold scanCompMembers
     cases fns[u]? with
-    | none => exact ih e0 i0 p0
+    | none => exact ih e0 i0
     | some fn =>
       have h := ih
-        (max e0 (fn.frameBytes + (scanNodeCalls fnIdx compOf bounds prems c fn.frameBytes fn.calls 0 0 p0).1))
-        (max i0 (scanNodeCalls fnIdx compOf bounds prems c fn.frameBytes fn.calls 0 0 p0).2.1)
-        (scanNodeCalls fnIdx compOf bounds prems c fn.frameBytes fn.calls 0 0 p0).2.2
+        (max e0 (fn.frameBytes + (scanNodeCalls fnIdx compOf bounds c fn.frameBytes fn.calls 0 0).1))
+        (max i0 (scanNodeCalls fnIdx compOf bounds c fn.frameBytes fn.calls 0 0).2)
       exact ⟨Nat.le_trans (Nat.le_max_left _ _) h.1, Nat.le_trans (Nat.le_max_left _ _) h.2⟩
 
 private theorem scanCompMembers_mem_le {fns : Array FunctionSummary} {fnIdx : FnIndex}
-    {compOf : Array (Option Nat)} {bounds : Array Nat} {prems : Array (List PremiseId)} {c : Nat}
-    {members : List Nat} {e0 i0 : Nat} {p0 : List PremiseId}
+    {compOf : Array (Option Nat)} {bounds : Array Nat} {c : Nat}
+    {members : List Nat} {e0 i0 : Nat}
     {u : Nat} {fn : FunctionSummary} (hMem : u ∈ members) (hGet : fns[u]? = some fn) :
-    fn.frameBytes + (scanNodeCalls fnIdx compOf bounds prems c fn.frameBytes fn.calls 0 0 []).1 ≤
-      (scanCompMembers fns fnIdx compOf bounds prems c members e0 i0 p0).1 ∧
-    (scanNodeCalls fnIdx compOf bounds prems c fn.frameBytes fn.calls 0 0 []).2.1 ≤
-      (scanCompMembers fns fnIdx compOf bounds prems c members e0 i0 p0).2.1 := by
-  have hIndep : ∀ (sites : List CallSite) (a b : Nat) (p1 p2 : List PremiseId),
-      (scanNodeCalls fnIdx compOf bounds prems c fn.frameBytes sites a b p1).1 =
-        (scanNodeCalls fnIdx compOf bounds prems c fn.frameBytes sites a b p2).1 ∧
-      (scanNodeCalls fnIdx compOf bounds prems c fn.frameBytes sites a b p1).2.1 =
-        (scanNodeCalls fnIdx compOf bounds prems c fn.frameBytes sites a b p2).2.1 := by
-    intro sites
-    induction sites with
-    | nil => intro _ _ _ _; exact ⟨rfl, rfl⟩
-    | cons s ss ihS =>
-      intro a b p1 p2
-      cases s with
-      | indirect => simp only [scanNodeCalls]; exact ihS a b p1 p2
-      | foreign _ _ bound =>
-        cases bound with
-        | none => simp only [scanNodeCalls]; exact ihS a b p1 p2
-        | some _ => simp only [scanNodeCalls]; exact ihS _ _ _ _
-      | direct callee _ =>
-        simp only [scanNodeCalls]
-        cases fnIdx.lookup callee with
-        | none => exact ihS a b p1 p2
-        | some v =>
-          dsimp only
-          cases compOf[v]? with
-          | none => exact ihS a b p1 p2
-          | some opt =>
-            cases opt with
-            | none => exact ihS a b p1 p2
-            | some cv =>
-              dsimp only
-              split <;> exact ihS _ _ _ _
-  induction members generalizing e0 i0 p0 with
+    fn.frameBytes + (scanNodeCalls fnIdx compOf bounds c fn.frameBytes fn.calls 0 0).1 ≤
+      (scanCompMembers fns fnIdx compOf bounds c members e0 i0).1 ∧
+    (scanNodeCalls fnIdx compOf bounds c fn.frameBytes fn.calls 0 0).2 ≤
+      (scanCompMembers fns fnIdx compOf bounds c members e0 i0).2 := by
+  induction members generalizing e0 i0 with
   | nil => cases hMem
   | cons x xs ih =>
     rcases List.mem_cons.mp hMem with rfl | hIn
     · unfold scanCompMembers
       rw [hGet]
       dsimp only
-      have hMono := scanCompMembers_mono fns fnIdx compOf bounds prems c xs
-        (max e0 (fn.frameBytes + (scanNodeCalls fnIdx compOf bounds prems c fn.frameBytes fn.calls 0 0 p0).1))
-        (max i0 (scanNodeCalls fnIdx compOf bounds prems c fn.frameBytes fn.calls 0 0 p0).2.1)
-        (scanNodeCalls fnIdx compOf bounds prems c fn.frameBytes fn.calls 0 0 p0).2.2
-      have hEqP := hIndep fn.calls 0 0 p0 []
-      rw [← hEqP.1, ← hEqP.2]
+      have hMono := scanCompMembers_mono fns fnIdx compOf bounds c xs
+        (max e0 (fn.frameBytes + (scanNodeCalls fnIdx compOf bounds c fn.frameBytes fn.calls 0 0).1))
+        (max i0 (scanNodeCalls fnIdx compOf bounds c fn.frameBytes fn.calls 0 0).2)
       exact ⟨Nat.le_trans (Nat.le_max_right _ _) hMono.1, Nat.le_trans (Nat.le_max_right _ _) hMono.2⟩
     · unfold scanCompMembers
       cases fns[x]? with
@@ -2065,62 +2106,62 @@ private theorem collectComponentVariants_mem {fns : Array FunctionSummary} {memb
         | bounded _ => dsimp only; exact List.mem_cons_of_mem _ (ih hIn)
 
 private theorem scanNodeCalls_bounds_agree {fnIdx : FnIndex} {compOf : Array (Option Nat)}
-    {b1 b2 : Array Nat} {p1 p2 : Array (List PremiseId)} {c fb : Nat}
+    {b1 b2 : Array Nat} {c fb : Nat}
     (hAgree : ∀ k < c, b1.getD k 0 = b2.getD k 0)
     (sites : List CallSite)
     (hSiteLt : ∀ callee ov, CallSite.direct callee ov ∈ sites →
       ∀ v cv, fnIdx.lookup callee = some v → compOf[v]? = some (some cv) → cv ≤ c)
-    (e0 i0 : Nat) (acc1 acc2 : List PremiseId) :
-    (scanNodeCalls fnIdx compOf b1 p1 c fb sites e0 i0 acc1).1 =
-      (scanNodeCalls fnIdx compOf b2 p2 c fb sites e0 i0 acc2).1 ∧
-    (scanNodeCalls fnIdx compOf b1 p1 c fb sites e0 i0 acc1).2.1 =
-      (scanNodeCalls fnIdx compOf b2 p2 c fb sites e0 i0 acc2).2.1 := by
-  induction sites generalizing e0 i0 acc1 acc2 with
+    (e0 i0 : Nat) :
+    (scanNodeCalls fnIdx compOf b1 c fb sites e0 i0).1 =
+      (scanNodeCalls fnIdx compOf b2 c fb sites e0 i0).1 ∧
+    (scanNodeCalls fnIdx compOf b1 c fb sites e0 i0).2 =
+      (scanNodeCalls fnIdx compOf b2 c fb sites e0 i0).2 := by
+  induction sites generalizing e0 i0 with
   | nil => exact ⟨rfl, rfl⟩
   | cons site rest ih =>
     have hRest : ∀ callee ov, CallSite.direct callee ov ∈ rest →
         ∀ v cv, fnIdx.lookup callee = some v → compOf[v]? = some (some cv) → cv ≤ c :=
       fun callee ov hM => hSiteLt callee ov (List.mem_cons_of_mem _ hM)
     cases site with
-    | indirect => simp only [scanNodeCalls]; exact ih hRest e0 i0 acc1 acc2
+    | indirect => simp only [scanNodeCalls]; exact ih hRest e0 i0
     | foreign _ _ bound =>
       cases bound with
-      | none => simp only [scanNodeCalls]; exact ih hRest e0 i0 acc1 acc2
-      | some _ => simp only [scanNodeCalls]; exact ih hRest _ _ _ _
+      | none => simp only [scanNodeCalls]; exact ih hRest e0 i0
+      | some _ => simp only [scanNodeCalls]; exact ih hRest _ _
     | direct callee ov =>
       simp only [scanNodeCalls]
       cases hIdx : fnIdx.lookup callee with
-      | none => exact ih hRest e0 i0 acc1 acc2
+      | none => exact ih hRest e0 i0
       | some v =>
         dsimp only
         cases hComp : compOf[v]? with
-        | none => exact ih hRest e0 i0 acc1 acc2
+        | none => exact ih hRest e0 i0
         | some opt =>
           cases opt with
-          | none => exact ih hRest e0 i0 acc1 acc2
+          | none => exact ih hRest e0 i0
           | some cv =>
             dsimp only
             by_cases hEq : cv = c
             · simp only [hEq, beq_self_eq_true, ↓reduceIte]
-              exact ih hRest _ _ _ _
+              exact ih hRest _ _
             · have hLe := hSiteLt callee ov (List.Mem.head _) v cv hIdx hComp
               have hLt : cv < c := by omega
               simp only [beq_eq_false_iff_ne.mpr hEq, Bool.false_eq_true, ↓reduceIte, hAgree cv hLt]
-              exact ih hRest _ _ _ _
+              exact ih hRest _ _
 
 private theorem scanCompMembers_bounds_agree {fns : Array FunctionSummary} {fnIdx : FnIndex}
-    {compOf : Array (Option Nat)} {b1 b2 : Array Nat} {p1 p2 : Array (List PremiseId)} {c : Nat}
+    {compOf : Array (Option Nat)} {b1 b2 : Array Nat} {c : Nat}
     (hAgree : ∀ k < c, b1.getD k 0 = b2.getD k 0)
     (members : List Nat)
     (hMemLt : ∀ u ∈ members, ∀ fn, fns[u]? = some fn →
       ∀ callee ov, CallSite.direct callee ov ∈ fn.calls →
       ∀ v cv, fnIdx.lookup callee = some v → compOf[v]? = some (some cv) → cv ≤ c)
-    (e0 i0 : Nat) (acc1 acc2 : List PremiseId) :
-    (scanCompMembers fns fnIdx compOf b1 p1 c members e0 i0 acc1).1 =
-      (scanCompMembers fns fnIdx compOf b2 p2 c members e0 i0 acc2).1 ∧
-    (scanCompMembers fns fnIdx compOf b1 p1 c members e0 i0 acc1).2.1 =
-      (scanCompMembers fns fnIdx compOf b2 p2 c members e0 i0 acc2).2.1 := by
-  induction members generalizing e0 i0 acc1 acc2 with
+    (e0 i0 : Nat) :
+    (scanCompMembers fns fnIdx compOf b1 c members e0 i0).1 =
+      (scanCompMembers fns fnIdx compOf b2 c members e0 i0).1 ∧
+    (scanCompMembers fns fnIdx compOf b1 c members e0 i0).2 =
+      (scanCompMembers fns fnIdx compOf b2 c members e0 i0).2 := by
+  induction members generalizing e0 i0 with
   | nil => exact ⟨rfl, rfl⟩
   | cons u us ih =>
     have hRest : ∀ u' ∈ us, ∀ fn, fns[u']? = some fn →
@@ -2129,13 +2170,13 @@ private theorem scanCompMembers_bounds_agree {fns : Array FunctionSummary} {fnId
       fun u' hM => hMemLt u' (List.mem_cons_of_mem _ hM)
     unfold scanCompMembers
     cases hGet : fns[u]? with
-    | none => exact ih hRest e0 i0 acc1 acc2
+    | none => exact ih hRest e0 i0
     | some fn =>
       dsimp only
-      have hNode := scanNodeCalls_bounds_agree (p1 := p1) (p2 := p2) (fb := fn.frameBytes)
-        hAgree fn.calls (hMemLt u (List.Mem.head _) fn hGet) 0 0 acc1 acc2
+      have hNode := scanNodeCalls_bounds_agree (fb := fn.frameBytes)
+        hAgree fn.calls (hMemLt u (List.Mem.head _) fn hGet) 0 0
       rw [hNode.1, hNode.2]
-      exact ih hRest _ _ _ _
+      exact ih hRest _ _
 
 private theorem array_getD_push_lt {α : Type _} (a : Array α) (x d : α) {k : Nat} (hk : k < a.size) :
     (a.push x).getD k d = a.getD k d := by
@@ -2148,26 +2189,24 @@ private theorem array_getD_push_eq {α : Type _} (a : Array α) (x d : α) :
 
 private theorem evalComps_prefix {fns : Array FunctionSummary} {fnIdx : FnIndex}
     {cert : CondensationCert} {c fuel : Nat} {b0 bFinal : Array Nat}
-    {p0 pFinal : Array (List PremiseId)}
-    (hEval : evalComps fns fnIdx cert c fuel b0 p0 = .ok (bFinal, pFinal)) :
+    (hEval : evalComps fns fnIdx cert c fuel b0 = .ok bFinal) :
     bFinal.size = b0.size + fuel ∧
     (∀ k < b0.size, bFinal.getD k 0 = b0.getD k 0) ∧
-    (∀ i < fuel, ∃ bStep pStep cb cp,
+    (∀ i < fuel, ∃ bStep cb,
       bStep.size = b0.size + i ∧
       (∀ k < b0.size + i, bFinal.getD k 0 = bStep.getD k 0) ∧
-      evalOneComp fns fnIdx cert bStep pStep (c + i) = .ok (cb, cp) ∧
+      evalOneComp fns fnIdx cert bStep (c + i) = .ok cb ∧
       bFinal.getD (b0.size + i) 0 = cb) := by
-  induction fuel generalizing c b0 p0 with
+  induction fuel generalizing c b0 with
   | zero =>
     unfold evalComps at hEval
     cases hEval
     refine ⟨by omega, fun _ _ => rfl, fun i hi => by omega⟩
   | succ fuel' ih =>
     unfold evalComps at hEval
-    cases hOne : evalOneComp fns fnIdx cert b0 p0 c with
+    cases hOne : evalOneComp fns fnIdx cert b0 c with
     | error e => simp [hOne] at hEval
-    | ok res =>
-      rcases res with ⟨cb, cp⟩
+    | ok cb =>
       simp only [hOne] at hEval
       obtain ⟨hSz, hPres, hSteps⟩ := ih hEval
       have hPushSz : (b0.push cb).size = b0.size + 1 := Array.size_push ..
@@ -2178,15 +2217,15 @@ private theorem evalComps_prefix {fns : Array FunctionSummary} {fnIdx : FnIndex}
       · intro i hi
         cases i with
         | zero =>
-          refine ⟨b0, p0, cb, cp, by omega, ?_, by simpa using hOne, ?_⟩
+          refine ⟨b0, cb, by omega, ?_, by simpa using hOne, ?_⟩
           · intro k hk
             have h1 := hPres k (by omega)
             rw [h1, array_getD_push_lt b0 cb 0 (by omega)]
           · have h1 := hPres b0.size (by omega)
             rw [Nat.add_zero, h1, array_getD_push_eq]
         | succ i' =>
-          obtain ⟨bStep, pStep, cb', cp', hBSz, hBPres, hStepOne, hBVal⟩ := hSteps i' (by omega)
-          refine ⟨bStep, pStep, cb', cp', by omega, ?_, ?_, ?_⟩
+          obtain ⟨bStep, cb', hBSz, hBPres, hStepOne, hBVal⟩ := hSteps i' (by omega)
+          refine ⟨bStep, cb', by omega, ?_, ?_, ?_⟩
           · intro k hk
             exact hBPres k (by omega)
           · have hIdx : c + (i' + 1) = c + 1 + i' := by omega
@@ -2196,19 +2235,19 @@ private theorem evalComps_prefix {fns : Array FunctionSummary} {fnIdx : FnIndex}
 
 private theorem evalComps_spec {fns : Array FunctionSummary} {fnIdx : FnIndex} {entry : FnId}
     {cert : CondensationCert} (hf : CertFacts fns fnIdx entry cert)
-    {bFinal : Array Nat} {pFinal : Array (List PremiseId)}
-    (hEval : evalComps fns fnIdx cert 0 cert.comps.size #[] #[] = .ok (bFinal, pFinal)) :
+    {bFinal : Array Nat}
+    (hEval : evalComps fns fnIdx cert 0 cert.comps.size #[] = .ok bFinal) :
     ∀ c < cert.comps.size,
       let members := cert.comps.getD c []
-      let scan := scanCompMembers fns fnIdx cert.compOf bFinal pFinal c members 0 0 []
+      let scan := scanCompMembers fns fnIdx cert.compOf bFinal c members 0 0
       (cert.isCyclic.getD c false = false → bFinal.getD c 0 = scan.1) ∧
       (cert.isCyclic.getD c false = true →
         ∃ vid maxDepth,
           collectComponentVariants fns members = [(vid, maxDepth)] ∧
-          bFinal.getD c 0 = maxDepth * scan.2.1 + scan.1) := by
+          bFinal.getD c 0 = maxDepth * scan.2 + scan.1) := by
   obtain ⟨_, _, hSteps⟩ := evalComps_prefix hEval
   intro c hc
-  obtain ⟨bStep, pStep, cb, cp, _, hBPres, hOne, hBVal⟩ := hSteps c hc
+  obtain ⟨bStep, cb, _, hBPres, hOne, hBVal⟩ := hSteps c hc
   simp only [Nat.zero_add, Array.size_empty] at hBPres hOne hBVal
   obtain ⟨r, rest, hCompGet, hAll, _⟩ := hf.comp_valid c hc
   have hMembersEq : cert.comps.getD c [] = r :: rest := array_getD_eq_of_getElem? hCompGet
@@ -2223,15 +2262,14 @@ private theorem evalComps_spec {fns : Array FunctionSummary} {fnIdx : FnIndex} {
     cases hCyc : cert.isCyclic.getD c false <;> simp [hCyc] at hCond <;> omega
   have hAgree : ∀ k < c, bStep.getD k 0 = bFinal.getD k 0 :=
     fun k hk => (hBPres k hk).symm
-  have hScanEq := scanCompMembers_bounds_agree (p1 := pStep) (p2 := pFinal)
-    hAgree (cert.comps.getD c []) hMemLt 0 0 [] []
+  have hScanEq := scanCompMembers_bounds_agree hAgree (cert.comps.getD c []) hMemLt 0 0
   unfold evalOneComp at hOne
   dsimp only at hOne
   rw [hScanEq.1, hScanEq.2] at hOne
   constructor
   · intro hFalse
-    simp only [hFalse, Bool.false_eq_true, ↓reduceIte, Except.ok.injEq, Prod.mk.injEq] at hOne
-    rw [hBVal, ← hOne.1]
+    simp only [hFalse, Bool.false_eq_true, ↓reduceIte, Except.ok.injEq] at hOne
+    rw [hBVal, ← hOne]
   · intro hTrue
     simp only [hTrue, ↓reduceIte] at hOne
     cases hVars : collectComponentVariants fns (cert.comps.getD c []) with
@@ -2240,8 +2278,8 @@ private theorem evalComps_spec {fns : Array FunctionSummary} {fnIdx : FnIndex} {
       cases tail with
       | nil =>
         rcases first with ⟨vid, maxDepth⟩
-        simp only [hVars, Except.ok.injEq, Prod.mk.injEq] at hOne
-        exact ⟨vid, maxDepth, rfl, by rw [hBVal, ← hOne.1]⟩
+        simp only [hVars, Except.ok.injEq] at hOne
+        exact ⟨vid, maxDepth, rfl, by rw [hBVal, ← hOne]⟩
       | cons _ _ => simp only [hVars] at hOne; cases hOne
 
 /-- Peel the maximal leading contiguous run of frames in `cs` that stay inside component `c`. -/
@@ -2249,7 +2287,7 @@ private theorem peelInSCCRun {g : CallGraph} {fnIdx : FnIndex} {entry : FnId}
     {cert : CondensationCert}
     (hNodup : (g.functions.map FunctionSummary.id).Nodup)
     (hf : CertFacts g.functions.toArray fnIdx entry cert)
-    {bFinal : Array Nat} {pFinal : Array (List PremiseId)}
+    {bFinal : Array Nat}
     {c : Nat} (hc : c < cert.comps.size)
     (cs : CallStack) (hValid : cs.Valid g) :
     ∀ (u : Nat) (fnU : FunctionSummary),
@@ -2257,10 +2295,10 @@ private theorem peelInSCCRun {g : CallGraph} {fnIdx : FnIndex} {entry : FnId}
       fnU.id = cs.root →
       cert.compOf[u]? = some (some c) →
       let members := cert.comps.getD c []
-      let scan := scanCompMembers g.functions.toArray fnIdx cert.compOf bFinal pFinal c members 0 0 []
+      let scan := scanCompMembers g.functions.toArray fnIdx cert.compOf bFinal c members 0 0
       ∃ (k exitBytes : Nat),
         InSCCPrefix g fnU.id cs k ∧
-        cs.totalBytes ≤ k * scan.2.1 + exitBytes ∧
+        cs.totalBytes ≤ k * scan.2 + exitBytes ∧
         (k = 0 ∨ cert.isCyclic.getD c false = true) ∧
         (exitBytes ≤ scan.1 ∨
           ∃ (lead v : Nat) (fnV : FunctionSummary) (cv : Nat) (rest : CallStack),
@@ -2283,7 +2321,7 @@ private theorem peelInSCCRun {g : CallGraph} {fnIdx : FnIndex} {entry : FnId}
     have huLt : u < g.functions.toArray.size := (Array.getElem?_eq_some_iff.mp hGetU).1
     have huMem : u ∈ cert.comps.getD c [] := (hf.compOf_mem u huLt c hCompU).2
     have hMemLe := scanCompMembers_mem_le (fnIdx := fnIdx) (compOf := cert.compOf)
-      (bounds := bFinal) (prems := pFinal) (c := c) (e0 := 0) (i0 := 0) (p0 := []) huMem hGetU
+      (bounds := bFinal) (c := c) (e0 := 0) (i0 := 0) huMem hGetU
     refine ⟨0, live, .single (.leaf fn live) (hIdU ▸ SameSCC.refl g fn), ?_, .inl rfl, .inl ?_⟩
     · simp [CallStack.totalBytes]
     · omega
@@ -2297,10 +2335,10 @@ private theorem peelInSCCRun {g : CallGraph} {fnIdx : FnIndex} {entry : FnId}
     have huLt : u < g.functions.toArray.size := (Array.getElem?_eq_some_iff.mp hGetU).1
     have huMem : u ∈ cert.comps.getD c [] := (hf.compOf_mem u huLt c hCompU).2
     have hMemLe := scanCompMembers_mem_le (fnIdx := fnIdx) (compOf := cert.compOf)
-      (bounds := bFinal) (prems := pFinal) (c := c) (e0 := 0) (i0 := 0) (p0 := []) huMem hGetU
+      (bounds := bFinal) (c := c) (e0 := 0) (i0 := 0) huMem hGetU
     have hForLe := scanNodeCalls_foreign_le (fnIdx := fnIdx) (compOf := cert.compOf)
-      (bounds := bFinal) (prems := pFinal) (c := c) (fb := fnU.frameBytes)
-      (e0 := 0) (i0 := 0) (p0 := []) hCallMem
+      (bounds := bFinal) (c := c) (fb := fnU.frameBytes)
+      (e0 := 0) (i0 := 0) hCallMem
     refine ⟨0, live + ov + fbytes, .single (.foreignTop fn live sym ov fbytes prem)
       (hIdU ▸ SameSCC.refl g fn), ?_, .inl rfl, .inl ?_⟩
     · simp [CallStack.totalBytes]
@@ -2318,18 +2356,18 @@ private theorem peelInSCCRun {g : CallGraph} {fnIdx : FnIndex} {entry : FnId}
     obtain ⟨v, fnV, cv, hIdxV, hGetV, hIdV, hCompV, hCvCond⟩ :=
       (hAll u ((array_getD_eq_of_getElem? hCompGet) ▸ huMem)).2.2 fnU hGetU _ ov hCallMem
     have hMemLe := scanCompMembers_mem_le (fnIdx := fnIdx) (compOf := cert.compOf)
-      (bounds := bFinal) (prems := pFinal) (c := c) (e0 := 0) (i0 := 0) (p0 := []) huMem hGetU
+      (bounds := bFinal) (c := c) (e0 := 0) (i0 := 0) huMem hGetU
     by_cases hSameC : cv = c
     · subst hSameC
       have hCycTrue : cert.isCyclic.getD cv false = true := by
         cases hC : cert.isCyclic.getD cv false
         · simp [hC] at hCvCond
         · rfl
-      have hInLe := scanNodeCalls_direct_in_le (bounds := bFinal) (prems := pFinal)
-        (fb := fnU.frameBytes) (e0 := 0) (i0 := 0) (p0 := []) hCallMem hIdxV hCompV
+      have hInLe := scanNodeCalls_direct_in_le (bounds := bFinal)
+        (fb := fnU.frameBytes) (e0 := 0) (i0 := 0) hCallMem hIdxV hCompV
       have hEdgeCost : live + ov ≤
-          (scanCompMembers g.functions.toArray fnIdx cert.compOf bFinal pFinal cv
-            (cert.comps.getD cv []) 0 0 []).2.1 := by omega
+          (scanCompMembers g.functions.toArray fnIdx cert.compOf bFinal cv
+            (cert.comps.getD cv []) 0 0).2 := by omega
       obtain ⟨k', exitBytes, hPref', hTot', _, hExit'⟩ := ih hRestValid v fnV hGetV hIdV hCompV
       have hUV : SameSCC g fnU.id fnV.id :=
         certFacts_comp_sameSCC hNodup hf hc hGetU hGetV hCompU hCompV
@@ -2344,8 +2382,8 @@ private theorem peelInSCCRun {g : CallGraph} {fnIdx : FnIndex} {entry : FnId}
             hRest2Valid, fun hRecCs => hRec2 hRecCs.2, hLeadBound, hExitBound⟩
     · have hCvLt : cv < c := by
         cases hC : cert.isCyclic.getD c false <;> simp [hC] at hCvCond <;> omega
-      have hOutLe := scanNodeCalls_direct_out_le (bounds := bFinal) (prems := pFinal)
-        (fb := fnU.frameBytes) (e0 := 0) (i0 := 0) (p0 := []) hCallMem hIdxV hCompV hSameC
+      have hOutLe := scanNodeCalls_direct_out_le (bounds := bFinal)
+        (fb := fnU.frameBytes) (e0 := 0) (i0 := 0) hCallMem hIdxV hCompV hSameC
       refine ⟨0, live + ov + rest.totalBytes,
         .single (.frame fn live ov rest) (hIdU ▸ SameSCC.refl g fn), ?_, .inl rfl, .inr ?_⟩
       · simp [CallStack.totalBytes]
@@ -2357,8 +2395,8 @@ private theorem comp_bound_sound {g : CallGraph} {fnIdx : FnIndex} {entry : FnId
     {cert : CondensationCert}
     (hNodup : (g.functions.map FunctionSummary.id).Nodup)
     (hf : CertFacts g.functions.toArray fnIdx entry cert)
-    {bFinal : Array Nat} {pFinal : Array (List PremiseId)}
-    (hEval : evalComps g.functions.toArray fnIdx cert 0 cert.comps.size #[] #[] = .ok (bFinal, pFinal)) :
+    {bFinal : Array Nat}
+    (hEval : evalComps g.functions.toArray fnIdx cert 0 cert.comps.size #[] = .ok bFinal) :
     ∀ (c : Nat), c < cert.comps.size →
       ∀ (cs : CallStack) (u : Nat) (fnU : FunctionSummary),
         cs.Valid g →
@@ -2374,8 +2412,8 @@ private theorem comp_bound_sound {g : CallGraph} {fnIdx : FnIndex} {entry : FnId
     obtain ⟨k, exitBytes, hPref, hTot, hCycOrZero, hExit⟩ :=
       peelInSCCRun hNodup hf hc cs hValid u fnU hGetU hIdU hCompU
     have hExitLe : exitBytes ≤
-        (scanCompMembers g.functions.toArray fnIdx cert.compOf bFinal pFinal c
-          (cert.comps.getD c []) 0 0 []).1 := by
+        (scanCompMembers g.functions.toArray fnIdx cert.compOf bFinal c
+          (cert.comps.getD c []) 0 0).1 := by
       rcases hExit with hLe | ⟨lead, v, fnV, cv, rest, hGetV, hIdV, hCompV, hCvLt,
           hRestValid, hRestRecImp, hLeadBound, hExitBound⟩
       · exact hLe
@@ -2420,10 +2458,10 @@ private theorem comp_bound_sound {g : CallGraph} {fnIdx : FnIndex} {entry : FnId
               have hPairEq := List.mem_singleton.mp hInVars
               cases hPairEq
               exact hkD
-      have hMulLe : k * (scanCompMembers g.functions.toArray fnIdx cert.compOf bFinal pFinal c
-          (cert.comps.getD c []) 0 0 []).2.1 ≤
-          maxDepth * (scanCompMembers g.functions.toArray fnIdx cert.compOf bFinal pFinal c
-          (cert.comps.getD c []) 0 0 []).2.1 :=
+      have hMulLe : k * (scanCompMembers g.functions.toArray fnIdx cert.compOf bFinal c
+          (cert.comps.getD c []) 0 0).2 ≤
+          maxDepth * (scanCompMembers g.functions.toArray fnIdx cert.compOf bFinal c
+          (cert.comps.getD c []) 0 0).2 :=
         Nat.mul_le_mul_right _ hkLe
       omega
 
@@ -2448,22 +2486,90 @@ theorem analyzeCallGraph_sound {g : CallGraph} {entry : FnId} {report : StackBou
       simp only [hEnt] at hAnalyze
       cases hBuild : buildCondensation g.functions.toArray fnIdx entryIdx with
       | error e => simp [hBuild] at hAnalyze
-      | ok cert =>
+      | ok built =>
+        rcases built with ⟨cert, premOccs⟩
         simp only [hBuild] at hAnalyze
         cases hCert : certValid g.functions.toArray fnIdx entry cert with
         | false => simp [hCert] at hAnalyze
         | true =>
           simp only [hCert, ↓reduceIte] at hAnalyze
           have hf := certValid_facts hIdxSound hCert
-          cases hEval : evalComps g.functions.toArray fnIdx cert 0 cert.comps.size #[] #[] with
+          cases hEval : evalComps g.functions.toArray fnIdx cert 0 cert.comps.size #[] with
           | error e => simp [hEval] at hAnalyze
-          | ok res =>
-            rcases res with ⟨bFinal, pFinal⟩
+          | ok bFinal =>
             simp only [hEval, Except.ok.injEq] at hAnalyze
             subst hAnalyze
             obtain ⟨fnE, hGetE, hIdE⟩ := hf.entry_id
             exact comp_bound_sound hNodup hf hEval cert.entryComp hf.entryComp_lt
               cs cert.entryIdx fnE hValid hRec hGetE (hIdE.trans hRoot.symm) hf.entry_comp
+
+private theorem mem_getD_set! {α : Type} {a : Array (List α)} {i b : Nat} {v : List α} {x : α}
+    (h : x ∈ (a.set! i v).getD b []) : x ∈ v ∨ x ∈ a.getD b [] := by
+  simp only [Array.set!, Array.getD_eq_getD_getElem?, Array.getElem?_setIfInBounds] at h ⊢
+  split at h
+  · split at h
+    · exact .inl (by simpa using h)
+    · simp at h
+  · exact .inr h
+
+private theorem mem_getD_replicate {α : Type} {n b : Nat} {x : α}
+    (h : x ∈ (Array.replicate n ([] : List α)).getD b []) : False := by
+  simp only [Array.getD_eq_getD_getElem?, Array.getElem?_replicate] at h
+  split at h <;> simp at h
+
+private theorem dedupPremises_go_mem (cap : Nat) :
+    ∀ (ps : List PremiseId) (seen : Array (List PremiseId)) (revAcc : List PremiseId),
+      (∀ b x, x ∈ seen.getD b [] → x ∈ revAcc) →
+      ∀ p, p ∈ dedupPremises.go cap ps seen revAcc ↔ p ∈ revAcc ∨ p ∈ ps := by
+  intro ps
+  induction ps with
+  | nil => intro seen revAcc _ p; simp [dedupPremises.go]
+  | cons q rest ih =>
+    intro seen revAcc hInv p
+    unfold dedupPremises.go
+    dsimp only
+    split
+    · rename_i hHit
+      have hq : q ∈ revAcc := hInv _ q (List.contains_iff_mem.mp hHit)
+      rw [ih seen revAcc hInv p]
+      constructor
+      · rintro (h | h)
+        · exact .inl h
+        · exact .inr (List.mem_cons_of_mem _ h)
+      · rintro (h | h)
+        · exact .inl h
+        · rcases List.mem_cons.mp h with rfl | h
+          · exact .inl hq
+          · exact .inr h
+    · have hInv' : ∀ b x,
+          x ∈ (seen.set! ((hashPremiseId q).toNat % cap)
+            (q :: seen.getD ((hashPremiseId q).toNat % cap) [])).getD b [] →
+          x ∈ q :: revAcc := by
+        intro b x hx
+        rcases mem_getD_set! hx with hx | hx
+        · rcases List.mem_cons.mp hx with rfl | hx
+          · exact List.mem_cons_self
+          · exact List.mem_cons_of_mem _ (hInv _ x hx)
+        · exact List.mem_cons_of_mem _ (hInv _ x hx)
+      rw [ih _ _ hInv' p]
+      simp only [List.mem_cons]
+      constructor
+      · rintro ((h | h) | h)
+        · exact .inr (.inl h)
+        · exact .inl h
+        · exact .inr (.inr h)
+      · rintro (h | h | h)
+        · exact .inl (.inr h)
+        · exact .inl (.inl h)
+        · exact .inr h
+
+/-- `dedupPremises` neither invents nor drops a premise: its output has exactly the members of
+its input. (Duplicate freedom of the output is checked by controls, not proved.) -/
+theorem mem_dedupPremises (ps : List PremiseId) (p : PremiseId) :
+    p ∈ dedupPremises ps ↔ p ∈ ps := by
+  unfold dedupPremises
+  rw [dedupPremises_go_mem _ ps _ [] (fun _ _ hx => (mem_getD_replicate hx).elim) p]
+  simp
 
 /-- Backend-parametric soundness corollary: if `analyzeWithSource source skeleton entry = .ok report`,
 then for the instantiated call graph `g`, every valid recursion-respecting `CallStack` rooted at
@@ -2500,9 +2606,10 @@ theorem analyzeCallGraph_singleton_leaf (fn : FunctionSummary) (hNoCalls : fn.ca
     resolveNodeCalls, resolveNodeCalls.go, tarjanLoop, popSCC,
     assignCompOf, assignCompOf.go, assignCompOf.markComp, canonicalizeComps,
     canonicalizeComps.go, buildRevInCompAdj, buildRevInCompAdj.go,
-    buildRevInCompAdj.addEdges, certValid, markCompMembers, markCompMembers.go,
+    buildRevInCompAdj.addEdges, certValid, certHeaderOk, markCompMembers, markCompMembers.go,
     markCompMembers.markList, allRange, allRange.go, verifyAllComps, verifyCompMembers,
-    verifyNodeCalls, evalComps, evalOneComp, scanCompMembers, scanNodeCalls]
+    verifyNodeCalls, evalComps, evalOneComp, scanCompMembers, scanNodeCalls,
+    dedupPremises, dedupPremises.go]
 
 /-! ## 4. Project Policy Comparison (`ConcreteSpec.Project.ClauseAccepted@1`) -/
 
@@ -2708,9 +2815,7 @@ end Concrete.Backend.StackBound
 #guard_msgs (drop info) in #print axioms Concrete.Backend.StackBound.unavailableFrameSource.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Backend.StackBound.instantiateCallGraph.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Backend.StackBound.instantiateCallGraph.go.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Backend.StackBound.appendUniquePremises.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Backend.StackBound.appendUniquePremises.eq_2
-#guard_msgs (drop info) in #print axioms Concrete.Backend.StackBound.appendUniquePremises.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Backend.StackBound.dedupPremises.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Backend.StackBound.CallGraph.lookup.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Backend.StackBound.CallStack.Valid.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Backend.StackBound.CallStack.Valid.eq_2

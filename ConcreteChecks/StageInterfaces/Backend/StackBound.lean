@@ -36,13 +36,21 @@ Controls covered:
    - Unpermitted mutual recursion (`a ↔ b`, both `.forbidden`) from both entries
    - Direct self-recursion (forbidden & bounded), indirect, unresolved, foreign (unmodelled &
      premise-isolated), duplicate function, and unique rule ID `ConcreteSpec.Project.ClauseAccepted@1`
+   - Premise collection (`premise_collection_exact`): exactly the reachable foreign-site premises,
+     once each, in walk order, unreachable premises excluded, source premises merged without
+     duplicates
+   - Certificate header (`padded_certificate_refused_by_header`): the producer's certificate
+     passes `certHeaderOk` and `certValid`; padded with empty components beyond `|V|` it fails
+     `certHeaderOk`, so `certValid` refuses it before any walk (`certValid_eq_false_of_header`)
 3. Scaling controls (B1):
    - 30-layer diamond chain (62 functions, 122 edges, `2^31` paths) verified by `decide +kernel`
    - 4,000-function graphs (chain, ring SCC, star SCC, 2,000 chained 2-node SCCs, duplicate-at-end)
      plus deterministic hash-index bucket-spread check on `buildFnIndex`
    - Growth check: best-of-3 analysis time on each topology at 4x size (16,000 functions; 8,000
-     pairs) must stay within 8x the time at 4,000 functions (2,000 pairs); linear growth gives
-     about 4x, a quadratic regression about 16x
+     pairs; 16,000 distinct premises) must stay within 8x the time at 4,000 functions (2,000
+     pairs; 4,000 premises); linear growth gives about 4x, a quadratic regression about 16x.
+     This is a wall-clock measure and so depends on machine load (see the module header of
+     `Concrete.Backend.StackBound` for the deferred operation-count replacement)
 4. Backend-parametric `FrameSizeSource` controls (F2 & F6b):
    - Synthetic `finalLinkedBinary "llvm"` with distinct `callOverhead` and `foreignCallOverhead`
    - Fail-closed `unavailableFrameSource "llvm"` and `unavailableFrameSource "lcb"`
@@ -756,7 +764,75 @@ theorem modelled_foreign_premise_isolation :
       .ok ⟨fnMain, 176, 176, [premForeign]⟩ ∧
     checkStackBudget modelledForeignGraph fnMain 175 [premForeign] =
       .error ⟨⟨fnMain, .maxStackBytes 175, .function, .contradicted⟩, some 176, none⟩ := by
-  decide
+  decide +kernel
+
+/-- Premise collection: the report carries exactly the premises of the modelled foreign call sites
+on functions reachable from `entry`, once each, in first-occurrence order of the reachability walk
+(`main`, `a`, `c`, `b`). `p1` occurs three times and `p2`, `p3` twice on reachable sites; `p4` sits
+only on the unreachable `z` and must not appear. `analyzeWithSource` then merges the source's
+premises (`p3` again, new `p5`) without duplicates. -/
+private def premAt (key : String) : PremiseId :=
+  ⟨.foreignFunction, .package slice0EntryId.module.package ⟨⟨key⟩⟩⟩
+
+private def premiseDiamondGraph : CallGraph :=
+  let fx (key : String) : CallSite := .foreign "ext" 0 (some (8, premAt key))
+  { functions :=
+      [ { id := fnMain, frameBytes := 32, recursion := .forbidden,
+          calls := [.direct fnA 0, .direct fnB 0, fx "p1", fx "p1"] }
+      , { id := fnA, frameBytes := 16, recursion := .forbidden, calls := [.direct fnH 0, fx "p2"] }
+      , { id := fnB, frameBytes := 16, recursion := .forbidden,
+          calls := [.direct fnH 0, fx "p2", fx "p3"] }
+      , { id := fnH, frameBytes := 16, recursion := .forbidden, calls := [fx "p3", fx "p1"] }
+      , { id := fnId "z", frameBytes := 16, recursion := .forbidden, calls := [fx "p4"] } ] }
+
+private def premiseSource : FrameSizeSource Nat where
+  kind := .finalLinkedBinary "llvm"
+  frameBytes := fun n => some n
+  callOverhead := fun _ _ => 0
+  foreignCallOverhead := fun _ _ => 0
+  sourcePremises := [premAt "p3", premAt "p5", premAt "p3"]
+
+private def premiseDiamondSkeleton : CallGraphSkeleton Nat :=
+  { functions := premiseDiamondGraph.functions.map fun fn =>
+      { id := fn.id, payload := fn.frameBytes, recursion := fn.recursion,
+        calls := fn.calls.map fun
+          | .direct callee _ => .direct callee
+          | .indirect => .indirect
+          | .foreign sym _ bound => .foreign sym bound } }
+
+theorem premise_collection_exact :
+    analyzeCallGraph premiseDiamondGraph fnMain =
+      .ok ⟨fnMain, 72, [premAt "p1", premAt "p2", premAt "p3"]⟩ ∧
+    analyzeWithSource premiseSource premiseDiamondSkeleton fnMain =
+      .ok ⟨fnMain, 72, [premAt "p1", premAt "p2", premAt "p3", premAt "p5"]⟩ := by
+  decide +kernel
+
+/-- `certValid` refuses a certificate with more components than functions in its constant-time
+header check, before any walk. The certificate comes from the producer (`buildCondensation` on
+`premiseDiamondGraph`); the producer's certificate passes both the header and full validation,
+and the same certificate padded with empty components (and a matching `isCyclic`, so every array
+size still agrees) fails exactly the `comps.size ≤ |V|` header conjunct. -/
+private def paddedCertVerdicts (g : CallGraph) (entry : FnId) (pad : Nat) :
+    Option (Bool × Bool × Bool × Bool) :=
+  let fns := g.functions.toArray
+  match buildFnIndex fns with
+  | .error _ => none
+  | .ok idx =>
+    match idx.lookup entry with
+    | none => none
+    | some entryIdx =>
+      match buildCondensation fns idx entryIdx with
+      | .error _ => none
+      | .ok (cert, _) =>
+        let padded := { cert with
+          comps := cert.comps ++ Array.replicate pad []
+          isCyclic := cert.isCyclic ++ Array.replicate pad false }
+        some (certHeaderOk fns entry cert, certValid fns idx entry cert,
+          certHeaderOk fns entry padded, certValid fns idx entry padded)
+
+theorem padded_certificate_refused_by_header :
+    paddedCertVerdicts premiseDiamondGraph fnMain 2 = some (true, true, false, false) := by
+  decide +kernel
 
 /-- Duplicate function entry in `CallGraph` refuses fail-closed. -/
 private def duplicateFnGraph : CallGraph :=
@@ -846,6 +922,20 @@ private def disjointPairsGraph (pairs : Nat) : CallGraph :=
     , { id := b, frameBytes := 8, recursion := .forbidden, calls := .direct a 8 :: next } ]
   { functions := fns }
 
+/-- Premise-heavy graph: `pf_main` (16 B) calls `pf_leaf` (16 B) with overhead 0, and `pf_leaf` makes
+`n` modelled foreign calls (overhead 0, 8 B) carrying `n` distinct premises, followed by the same
+`n` premises again. Exact bound `16 + 16 + 8 = 40`; exact premise list `pf_0, ..., pf_{n-1}`.
+Merging premises per insertion into a list (the previous design) is `Θ(n^2)` here. -/
+private def premiseFanGraph (n : Nat) : CallGraph :=
+  let sites := (List.range n).map fun i => CallSite.foreign "ext" 0 (some (8, premAt s!"pf_{i}"))
+  { functions :=
+      [ { id := fnId "pf_main", frameBytes := 16, recursion := .forbidden,
+          calls := [.direct (fnId "pf_leaf") 0] }
+      , { id := fnId "pf_leaf", frameBytes := 16, recursion := .forbidden, calls := sites ++ sites } ] }
+
+private def premiseFanExpected (n : Nat) : Except StackBoundError StackBoundReport :=
+  .ok ⟨fnId "pf_main", 40, (List.range n).map fun i => premAt s!"pf_{i}"⟩
+
 /-- `n` distinct functions followed by a duplicate of `c_0` at the end. -/
 private def dupAtEndGraph (n : Nat) : CallGraph :=
   let base := (chainGraph n).functions
@@ -914,7 +1004,8 @@ private def checkLinearGrowth (label : String) (mk : Nat → CallGraph) (entry :
     throw (IO.userError
       s!"B1 growth control: {label} time grew {tLarge}/{tSmall} ns from n={n} to n={4 * n} (limit 8x)")
 
--- B1 growth control: time must scale linearly (4,000 → 16,000 functions; 2,000 → 8,000 pairs).
+-- B1 growth control: time must scale linearly (4,000 → 16,000 functions; 2,000 → 8,000 pairs;
+-- 4,000 → 16,000 distinct premises on one leaf, each occurring twice).
 open Lean Elab Command in
 run_cmd liftCoreM do
   checkLinearGrowth "chainGraph" chainGraph (fnId "c_0") (fun n => .ok ⟨fnId "c_0", 16 * n, []⟩) 4000
@@ -922,6 +1013,7 @@ run_cmd liftCoreM do
   checkLinearGrowth "starSCCGraph" starSCCGraph (fnId "s_0") (fun _ => .ok ⟨fnId "s_0", 64, []⟩) 4000
   checkLinearGrowth "disjointPairsGraph" disjointPairsGraph (fnId "pa_0")
     (fun p => .ok ⟨fnId "pa_0", 32 * p - 8, []⟩) 2000
+  checkLinearGrowth "premiseFanGraph" premiseFanGraph (fnId "pf_main") premiseFanExpected 4000
 
 /-! ## 6. F2 & F6b Backend-Parametric `FrameSizeSource` Controls -/
 
@@ -961,7 +1053,7 @@ theorem f2_backend_parametric_sources :
     checkBudgetWithSource (unavailableFrameSource "lcb") twoFnSkeleton fnMain 4096 [] =
       .error ⟨⟨fnMain, .maxStackBytes 4096, .function, .unknown⟩, none,
         some (.missingFrameSize fnMain)⟩ := by
-  decide
+  decide +kernel
 
 /-! ## 7. B2 Interim Coordinator Ruling Controls (`notEstablished` on Both Backends, `P_image_stack` Fixed at 8 MiB) -/
 
