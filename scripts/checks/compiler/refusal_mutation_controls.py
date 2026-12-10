@@ -509,11 +509,17 @@ def work_limit_cases():
         "private def registeredWork ", "  let passes := { ConcreteChecks.",
         "    { profile with maxSSAWork := limit }", "  (registry passes).buildSSA.run ",
     )
-    finish = "  return ssa"
+    # The renaming check still runs; only its success is replaced by an exhausted-work refusal.
+    renaming = (
+        " ← (SSARenamingCheck.checkProducerRenaming memory ssa).mapError\n"
+        "    (fun failure => failure.toStageFailure profile)\n"
+    )
+    finish = f"  let checked{renaming}  return (ssa, checked.2)"
     report = "    (fun failure => failure.toStageFailure profile)"
     return [
         *pinned_proof_case(
             "SSA work refusal under budget", producer, finish,
+            f"  let _{renaming}"
             "  throw (.resource ⟨⟨``Profile.maxSSAWork, 1⟩, "
             "profile.maxSSAWork + 1, profile.maxSSAWork⟩)",
             observer, "work_fixture_succeeds_under_budget",
