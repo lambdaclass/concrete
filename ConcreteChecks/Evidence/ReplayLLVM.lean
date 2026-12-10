@@ -12,7 +12,8 @@ The replay environment and the native digests are 32-byte fixtures, as in
 `ConcreteChecks.Evidence.Replay`. `Produce.llvmReceipt_check` covers every input.
 
 Each negative control changes one input or one field of the produced receipt and is refused by
-the kernel's evaluation of `Replay.checkLLVM`.
+the kernel's evaluation of `Replay.checkLLVM`; the note controls record the expected note's digest,
+which is accepted, and another digest, which is refused.
 -/
 
 namespace ConcreteChecks.Evidence.ReplayLLVM
@@ -91,5 +92,16 @@ private def forgedNote : Receipt := { receipt with note := some (fixture .execut
 
 -- The kernel refuses it: the note digest is the one recomputable field it changes.
 example : replay (build .checked) forgedNote = false := by decide +kernel
+
+/-- The produced receipt recording its expected note's digest (`ExpectedNote.digest`), as a build
+that inserts the note records it; the producer records no note. -/
+private def noted : Receipt :=
+  { receipt with note := some (ExpectedNote.digest receipt.certificate receipt.certificateDigest .llvm) }
+
+-- **Positive note control.** The kernel accepts it: the recorded note digest is the one the checked
+-- term recomputes (`Replay.NoteDigestChecks`). With the forged-note control above, which differs
+-- from it only in the digest, a term that refused every present note fails this control and one
+-- that accepted every note fails that one.
+example : replay (build .checked) noted = true := by decide +kernel
 
 end ConcreteChecks.Evidence.ReplayLLVM
