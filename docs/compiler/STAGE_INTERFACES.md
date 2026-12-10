@@ -283,14 +283,19 @@ charge.
 
 The metering audit follows project and toolchain dependencies from both
 checker entry points and inspects executable callbacks supplied to the metered
-primitives. It reports named collection operations, recursive eliminators, and
-equality dictionaries for recursive data encountered on those paths. It also
-reports direct Nat Boolean equality and String equality on those paths. Its
-exceptions name the declarations implementing metered primitives, the listed
-checker loops and bounded constructor matches, runtime operations that bypass
-logical recursion, and the sealed binding-requirement evaluator after its
-separate reservation. The plants include a wrapper calling an unmetered helper
-in the Work module and a recursive declaration nested under a reviewed name.
+primitives, and the value of every local definition where it is used, including
+the non-dependent `let`s that `let` in `do` and `have` produce. It reports named
+collection operations, recursive eliminators, and equality dictionaries for
+recursive data encountered on those paths. It also reports direct Nat Boolean
+equality and String equality on those paths. Its exceptions name the declarations
+implementing metered primitives, the listed checker loops and bounded constructor
+matches, runtime operations that bypass logical recursion, the sealed
+binding-requirement evaluator after its separate reservation, and the same
+requirements' evaluation from cached binding rows inside the two reservations that
+charge it (`bindingRequirementsFirst`, `bindingRequirementsCharged`). The plants
+include a wrapper calling an unmetered helper in the Work module, a recursive
+declaration nested under a reviewed name, and a traversal bound by a `let` in
+`do` and by a `have`.
 [Audit](../../scripts/checks/compiler/ssa_metering.lean)
 
 The default is a fixed 64,000,000 ticks. The 160-function benchmark uses
