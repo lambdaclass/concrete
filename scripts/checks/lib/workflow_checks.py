@@ -161,7 +161,8 @@ def check_test_shards(workflow):
     each native platform and the `workspace` shard exactly once on Linux (the three partition the
     gate), each row through the one step that passes its shard to tests.sh, so a split drops no
     check. Every row runs that step: neither the job nor the step has an `if` or a
-    `continue-on-error`, the matrix has no `exclude`, and no environment of the workflow, the job
+    `continue-on-error`, the step runs in bash (the job's default shell, no override), the matrix
+    has no `exclude`, and no environment of the workflow, the job
     or the step sets a CONCRETE_TEST_ variable (CONCRETE_TEST_EMIT_ONLY skips the native checks),
     so a required Tests job cannot succeed with its shard's checks skipped."""
     job = workflow["jobs"][TESTS_JOB]
@@ -171,6 +172,8 @@ def check_test_shards(workflow):
     step = steps[0]
     if any(key in scope for scope in (job, step) for key in ("if", "continue-on-error")):
         raise ValueError(f"{TESTS_JOB}: every row must run {TESTS_RUN} unconditionally, without a soft-fail")
+    if "shell" in step or job.get("defaults") != {"run": {"shell": "bash"}}:
+        raise ValueError(f"{TESTS_JOB}: every row must run {TESTS_RUN} in the job's default shell, bash")
     envs = (workflow.get("env") or {}, job.get("env") or {}, step.get("env") or {})
     if any(str(name).startswith("CONCRETE_TEST_") for env in envs for name in env):
         raise ValueError(f"{TESTS_JOB}: every row must run {TESTS_RUN} unconditionally, "
@@ -1581,11 +1584,13 @@ def check_workflows(names):
     def tests_step(job):
         return next(step for step in job["steps"] if "tests.sh" in step.get("run", ""))
 
-    test_shard_control("unconditionally", lambda job: tests_step(job).update(
+    test_shard_control("without a soft-fail", lambda job: tests_step(job).update(
         {"if": "matrix.shard != 'workspace'"}))
-    test_shard_control("unconditionally", lambda job: tests_step(job).update({"continue-on-error": True}))
-    test_shard_control("unconditionally", lambda job: job.update({"if": "matrix.shard != 'workspace'"}))
-    test_shard_control("unconditionally", lambda job: job.update({"continue-on-error": True}))
+    test_shard_control("without a soft-fail", lambda job: tests_step(job).update({"continue-on-error": True}))
+    test_shard_control("without a soft-fail", lambda job: job.update({"if": "matrix.shard != 'workspace'"}))
+    test_shard_control("without a soft-fail", lambda job: job.update({"continue-on-error": True}))
+    test_shard_control("default shell", lambda job: tests_step(job).update(shell="true {0}"))
+    test_shard_control("default shell", lambda job: job.update(defaults={"run": {"shell": "true {0}"}}))
     test_shard_control("CONCRETE_TEST_", lambda job: tests_step(job).update(
         env={"CONCRETE_TEST_EMIT_ONLY": "1"}))
     test_shard_control("CONCRETE_TEST_", lambda job: job.update(env={"CONCRETE_TEST_EMIT_ONLY": "1"}))
@@ -1594,8 +1599,7 @@ def check_workflows(names):
     expect_failure(check_test_shards, "CONCRETE_TEST_", changed)
     test_shard_control("include alone", lambda job: job["strategy"]["matrix"].update(
         exclude=[{"shard": "workspace"}]))
-    test_shard_control("in one step", lambda job: next(step for step in job["steps"]
-                                                       if "tests.sh" in step.get("run", "")).update(
+    test_shard_control("in one step", lambda job: tests_step(job).update(
         run="nix develop --command bash scripts/checks/compiler/tests.sh gates"))
     proof_build_action = local_actions.get(PROOF_BUILD_ACTION_DIR)
     if proof_build_action is None:

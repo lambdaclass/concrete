@@ -442,8 +442,9 @@ jobs:
   # other check builds the imports of the file it runs. No macOS job builds the whole workspace;
   # on Linux the "Lean build" job also builds every library. The rows must run `gates` and `rows`
   # on both platforms and `workspace` on x86-64, each exactly once, and every row must run the
-  # tests.sh step: no `if` or `continue-on-error` on the job or the step and no CONCRETE_TEST_
-  # variable in its environment (scripts/checks/lib/workflow_checks.py, check_test_shards).
+  # tests.sh step: no `if` or `continue-on-error` on the job or the step, bash as its shell, no
+  # matrix `exclude` and no CONCRETE_TEST_ variable in its environment
+  # (scripts/checks/lib/workflow_checks.py, check_test_shards).
   tests:
     name: Tests (${{ matrix.arch }}, ${{ matrix.shard }})
     # The compiler's devshell (flake.nix default: Lean, clang, LLVM, gdb/lldb), entered per step;
