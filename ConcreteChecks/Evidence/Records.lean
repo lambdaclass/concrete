@@ -7,7 +7,7 @@ The kernel reads a receipt file and a refusal-certificate file back from their c
 encodings, and refuses a wrong magic, a trailing byte, a truncation, a component digest of the
 wrong width and a refusal whose path location breaks its invariant. The claim is the one the
 CLI's registration records (`Driver.cliClaims`) and the profile the production profile; every
-digest is a 32-byte fixture (`ConcreteChecks.Evidence.Replay.fixture`) and the other payloads are
+digest is a 32-byte fixture (`ConcreteChecks.Evidence.fixture`) and the other payloads are
 fixture bytes, so these controls test the format, not a build's binding (the producers' records are
 `ConcreteChecks.Evidence.Replay`'s). A digest the kernel computes would make it hash every payload
 each time a control compares the bytes: the receipt's round trip took 63 s and its trailing-byte
@@ -18,7 +18,6 @@ namespace ConcreteChecks.Evidence.Records
 
 open Concrete Concrete.Evidence Concrete.Evidence.Wire Concrete.Evidence.Records
 open Concrete.Certificate Concrete.ImageTheorem
-open ConcreteChecks.Evidence.Replay (fixture)
 
 private abbrev key : Driver.InstanceKey := ConcreteChecks.Evidence.Replay.key .checked
 

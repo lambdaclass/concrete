@@ -1,4 +1,5 @@
 import Concrete.Evidence.Produce
+import ConcreteChecks.Evidence.Fixture
 
 /-!
 # Kernel replay controls: refusal certificates (R-0743 step 7d.4)
@@ -22,8 +23,6 @@ part of the term, so that only the replay of the refusal (`Replay.replayRefusal`
 namespace ConcreteChecks.Evidence.ReplayRefusal
 
 open Concrete Concrete.Evidence Concrete.Certificate Concrete.ImageTheorem
-
-private def fixture (d : DigestDomain) (b : UInt8) : Digest d := ⟨⟨(List.replicate 32 b).toArray⟩, rfl⟩
 
 private def env : Replay.Environment :=
   ⟨fixture .compiler 1, fixture .spec 2, [], ["fixture execution trust"]⟩

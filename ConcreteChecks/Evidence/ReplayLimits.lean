@@ -1,5 +1,6 @@
 import Concrete.Evidence.Produce
 import Concrete.Driver.Slice0Registration
+import ConcreteChecks.Evidence.Fixture
 
 /-!
 # Replay-level controls of the record limits (R-0743 step 7d.4)
@@ -55,8 +56,6 @@ private def key : Driver.InstanceKey := ⟨ConcreteSpec.StageInterface.slice0, .
 /-- The claim the registration records for the checked LCB key. -/
 private def claim : Driver.ClaimId :=
   ((registry.claims key).map (·.claim)).getD ⟨key, .anonymous, 0, 0⟩
-
-private def fixture (d : DigestDomain) (b : UInt8) : Digest d := ⟨⟨(List.replicate 32 b).toArray⟩, rfl⟩
 
 private def native : Replay.NativeDigests :=
   ⟨fixture .objectFile 3, fixture .objectFile 4, [fixture .linkInput 5], fixture .executable 7⟩

@@ -1,5 +1,6 @@
 import Concrete.Evidence.Produce
 import Concrete.Driver.Slice0Registration
+import ConcreteChecks.Evidence.Fixture
 
 /-!
 # Kernel replay controls: the LCB fixtures (R-0743 step 7d.4)
@@ -33,9 +34,6 @@ def claim : Driver.ClaimId := claimFor .checked
 /-- The production LCB profile on `target`, with no tool pins (replay does not read them). -/
 def profile (target : Backend.LCB.Target) : ImageTheorem.Profile :=
   ⟨target, Driver.productionBIRSlots, Driver.productionImageStackBytes, Driver.productionSSAWork, []⟩
-
-/-- A fixture digest of the replay environment: 32 copies of `b`. -/
-def fixture (d : DigestDomain) (b : UInt8) : Digest d := ⟨⟨(List.replicate 32 b).toArray⟩, rfl⟩
 
 /-- The replay environment: fixture compiler and specification digests, no replay commands, one
 execution-trust entry. -/

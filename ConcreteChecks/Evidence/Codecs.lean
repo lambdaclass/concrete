@@ -1,5 +1,6 @@
 import Concrete.Evidence.Records
 import Concrete.Driver.Slice0Registration
+import ConcreteChecks.Evidence.Fixture
 
 /-!
 # Evidence component controls (R-0743 step 7d.4)
@@ -48,9 +49,6 @@ private def claim : Driver.ClaimId :=
 
 private def profile : Interfaces.Profile :=
   Driver.productionProfile .lcb .x86_64Linux Driver.productionSSAWork
-
-/-- A fixture digest of the replay environment: 32 copies of `b`. -/
-private def fixture (d : DigestDomain) (b : UInt8) : Digest d := ⟨⟨(List.replicate 32 b).toArray⟩, rfl⟩
 
 private def identityWith (manifest : Driver.Project.ManifestIdentity) : Certificate.BuildIdentity :=
   ⟨Digest.of .source answerSource, fixture .compiler 1, fixture .spec 2, "answer.con",

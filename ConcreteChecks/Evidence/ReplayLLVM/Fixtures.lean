@@ -1,5 +1,6 @@
 import Concrete.Evidence.Produce
 import Concrete.Driver.Slice0Registration
+import ConcreteChecks.Evidence.Fixture
 
 /-!
 # Kernel replay controls: the LLVM fixtures (R-0743 step 7d.4)
@@ -28,9 +29,6 @@ def claim : Driver.ClaimId :=
 /-- The production native profile on `x86_64-linux`, with no tool pins. -/
 def profile : ImageTheorem.Profile :=
   ⟨.x86_64Linux, Driver.productionBIRSlots, Driver.productionImageStackBytes, Driver.productionSSAWork, []⟩
-
-/-- A fixture digest of the replay environment: 32 copies of `b`. -/
-def fixture (d : DigestDomain) (b : UInt8) : Digest d := ⟨⟨(List.replicate 32 b).toArray⟩, rfl⟩
 
 /-- The replay environment: fixture compiler and specification digests, no replay commands, one
 execution-trust entry. -/
