@@ -1873,7 +1873,7 @@ private theorem emitInst_length {language : CoreLanguage}
     {norm : EmitLCB.NormGraph lang} {base : Nat} {inst : SSAOp lang} {xs : List Source.Instruction}
     (h : EmitLCB.emitInst language norm base inst = .ok xs) :
     xs.length = EmitLCB.instWidth inst := by
-  unfold EmitLCB.emitInst at h
+  unfold EmitLCB.emitInst EmitLCB.emitInstWith at h
   cases inst with
   | synthetic => cases h
   | located _ inst =>
@@ -3425,7 +3425,7 @@ private theorem sim_readAgree {slice : Slice} {profile : Profile}
   have hInv := readValue_virtual_inv hSim.pure hRd
   cases read with
   | literal lit =>
-    dsimp only [EmitLCB.emitRead] at hEm
+    dsimp only [EmitLCB.emitRead, EmitLCB.emitReadWith] at hEm
     rw [decodeLiteralWord_slice (slice := slice) lit] at hEm
     have hLit := hInv.2.2.2.2
     rw [hLit] at hEm
@@ -3435,7 +3435,7 @@ private theorem sim_readAgree {slice : Slice} {profile : Profile}
     simp only [Source.read, encVal_width v, word_bne, Bool.false_eq_true, ↓reduceIte,
       bind, Except.bind, pure, Except.pure]
   | value reg =>
-    dsimp only [EmitLCB.emitRead] at hEm
+    dsimp only [EmitLCB.emitRead, EmitLCB.emitReadWith] at hEm
     cases hSlot : EmitLCB.regId ctx.norm reg.id with
     | none => rw [hSlot] at hEm; cases hEm
     | some slot =>
@@ -3576,7 +3576,7 @@ private theorem sim_terminal {slice : Slice} {profile : Profile}
               dsimp only [EmitLCB.normalizeTerm] at hNormTerm
               have hNbTerm : nb.term = .ret (some ⟨rty, arg⟩) := (Except.ok.inj hNormTerm).symm
               rw [hNbTerm] at hEmitTerm
-              dsimp only [EmitLCB.emitTerm, bind, Except.bind, pure, Except.pure] at hEmitTerm
+              dsimp only [EmitLCB.emitTerm, EmitLCB.emitTermWith, bind, Except.bind, pure, Except.pure] at hEmitTerm
               cases hArgEm : EmitLCB.emitRead (sliceLanguage slice) ctx.norm arg with
               | error _ => rw [hArgEm] at hEmitTerm; cases hEmitTerm
               | ok arg' =>
@@ -3627,7 +3627,7 @@ private theorem sim_terminal {slice : Slice} {profile : Profile}
         dsimp only [EmitLCB.normalizeTerm] at hNormTerm
         have hNbTerm : nb.term = .trap slot := (Except.ok.inj hNormTerm).symm
         rw [hNbTerm] at hEmitTerm
-        dsimp only [EmitLCB.emitTerm] at hEmitTerm
+        dsimp only [EmitLCB.emitTerm, EmitLCB.emitTermWith] at hEmitTerm
         cases Except.ok.inj hEmitTerm
         have hStepRet : Source.step output.body q = .ok (.returned (trapWord slot.index)) :=
           step_ret hBodyGet hQPosEnd hLbTerm (by rw [ctx.hBodyEq]; exact read_literal q.environment _)
@@ -3840,7 +3840,7 @@ private theorem sim_step_read {slice : Slice} {profile : Profile}
       rw [execWriteParams_of_writeParams ctx.hEntry hPr0.1.frame hPr0.1.movedFields
         (fun q hq => by cases List.mem_singleton.mp hq; exact ⟨⟨dst.id, rfl⟩, rfl, rfl⟩) hPO]
       exact congrArg some hP'Eq.symm
-    dsimp only [EmitLCB.emitInst] at hEmitInst
+    dsimp only [EmitLCB.emitInst, EmitLCB.emitInstWith] at hEmitInst
     simp only [checksClear, List.isEmpty_nil, Bool.not_true, Bool.or_self, Bool.false_eq_true, ↓reduceIte, bind, Except.bind] at hEmitInst
     cases hArgEm : EmitLCB.emitRead (sliceLanguage slice) ctx.norm arg with
     | error _ => rw [hArgEm] at hEmitInst; cases hEmitInst
@@ -4015,7 +4015,7 @@ private theorem sim_step_arith {slice : Slice} {profile : Profile}
         rw [execWriteParams_of_writeParams ctx.hEntry hPr1.1.frame hPr1.1.movedFields
           (fun q hq => by cases List.mem_singleton.mp hq; exact ⟨⟨dst.id, rfl⟩, rfl, rfl⟩) hPO]
         exact congrArg some hP'Eq.symm
-      simp only [EmitLCB.emitInst, checksClear, List.isEmpty_nil, Bool.not_true, Bool.or_self, Bool.false_eq_true, ↓reduceIte, wrapOpOfMachineOp, bind, Except.bind] at hEmitInst
+      simp only [EmitLCB.emitInst, EmitLCB.emitInstWith, checksClear, List.isEmpty_nil, Bool.not_true, Bool.or_self, Bool.false_eq_true, ↓reduceIte, wrapOpOfMachineOp, bind, Except.bind] at hEmitInst
       have hSc : (sliceLanguage slice).scalarType (.scalar (.int t)) = some (.int t) := rfl
       rw [hSc] at hEmitInst; dsimp only at hEmitInst
       rw [htProf] at hEmitInst
@@ -4169,7 +4169,7 @@ private theorem sim_step_addWithOverflow {slice : Slice} {profile : Profile}
         · exact ⟨⟨dst.id, rfl⟩, rfl, rfl⟩
         · exact ⟨⟨flag.id, rfl⟩, rfl, rfl⟩) hPO']
     exact congrArg some hNextEq.symm
-  dsimp only [EmitLCB.emitInst, bind, Except.bind] at hEmitInst
+  dsimp only [EmitLCB.emitInst, EmitLCB.emitInstWith, bind, Except.bind] at hEmitInst
   rw [htProf] at hEmitInst
   simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hEmitInst
   cases hLhsEm : EmitLCB.emitRead (sliceLanguage slice) ctx.norm lhs with
@@ -4326,7 +4326,7 @@ private theorem sim_doTransfer {slice : Slice} {profile : Profile}
       rw [Backend.Runtime.getElem?_indexed, List.getElem?_eq_getElem hkP]; rfl
     obtain ⟨phi, hPhiGet, hPhiEm⟩ := hPhisEl hPIdx
     have hDest : phi.destination = EmitLCB.blockBase ctx.norm (ctx.offset + tgtRk) + k ∧ phi.width = .word := by
-      unfold EmitLCB.emitPhi at hPhiEm
+      unfold EmitLCB.emitPhi EmitLCB.emitPhiWith at hPhiEm
       dsimp only [bind, Except.bind, pure, Except.pure] at hPhiEm
       split at hPhiEm
       · cases hPhiEm
@@ -4363,7 +4363,7 @@ private theorem sim_doTransfer {slice : Slice} {profile : Profile}
             return (a.1, b))
           return { destination := EmitLCB.blockBase ctx.norm (ctx.offset + tgtRk) + i,
                    width := .word, incoming := arms.toArray }) := by
-      unfold EmitLCB.emitPhi
+      unfold EmitLCB.emitPhi EmitLCB.emitPhiWith
       congr 1
       congr 1
       funext ⟨predIdx, edgeArg⟩
@@ -4399,14 +4399,14 @@ private theorem sim_doTransfer {slice : Slice} {profile : Profile}
           rw [hArm] at hRdEm hValSpec
           cases read with
           | literal lit =>
-            dsimp only [EmitLCB.emitRead] at hRdEm
+            dsimp only [EmitLCB.emitRead, EmitLCB.emitReadWith] at hRdEm
             rw [decodeLiteralWord_slice (slice := slice) lit, hValSpec] at hRdEm
             dsimp only [Option.map] at hRdEm
             cases Except.ok.inj hRdEm
             simp only [Source.read, encVal_width values[i], word_bne, Bool.false_eq_true, ↓reduceIte,
               bind, Except.bind, pure, Except.pure]
           | value reg =>
-            dsimp only [EmitLCB.emitRead] at hRdEm
+            dsimp only [EmitLCB.emitRead, EmitLCB.emitReadWith] at hRdEm
             cases hSlot : EmitLCB.regId ctx.norm reg.id with
             | none => rw [hSlot] at hRdEm; cases hRdEm
             | some slot =>
@@ -4657,7 +4657,7 @@ private theorem sim_step_jump {slice : Slice} {profile : Profile}
   rw [hLkTgt] at hNormTerm
   have hNbTerm : nb.term = .jump (ctx.offset + tgtRk) edge.arguments := (Except.ok.inj hNormTerm).symm
   rw [hNbTerm] at hEmitTerm
-  dsimp only [EmitLCB.emitTerm] at hEmitTerm
+  dsimp only [EmitLCB.emitTerm, EmitLCB.emitTermWith] at hEmitTerm
   cases Except.ok.inj hEmitTerm
   have hDet : execCollapsedStep bir p = some p' := by
     unfold execCollapsedStep execMemoryStep; dsimp only
@@ -4831,7 +4831,7 @@ private theorem sim_step_branch {slice : Slice} {profile : Profile}
         rw [hFindSp] at hNormTerm
         have hNbTerm : nb.term = .branch test yesIdx yes.arguments sp.splitIndex [] := (Except.ok.inj hNormTerm).symm
         rw [hNbTerm] at hEmitTerm
-        dsimp only [EmitLCB.emitTerm, bind, Except.bind] at hEmitTerm
+        dsimp only [EmitLCB.emitTerm, EmitLCB.emitTermWith, bind, Except.bind] at hEmitTerm
         cases hTestEm : EmitLCB.emitRead (sliceLanguage slice) ctx.norm test with
         | error _ => rw [hTestEm] at hEmitTerm; cases hEmitTerm
         | ok test' =>
@@ -4888,7 +4888,7 @@ private theorem sim_step_branch {slice : Slice} {profile : Profile}
         rw [hFindSp] at hNormTerm
         have hNbTerm : nb.term = .branch test yesIdx yes.arguments rawNoIdx no.arguments := (Except.ok.inj hNormTerm).symm
         rw [hNbTerm] at hEmitTerm
-        dsimp only [EmitLCB.emitTerm, bind, Except.bind] at hEmitTerm
+        dsimp only [EmitLCB.emitTerm, EmitLCB.emitTermWith, bind, Except.bind] at hEmitTerm
         cases hTestEm : EmitLCB.emitRead (sliceLanguage slice) ctx.norm test with
         | error _ => rw [hTestEm] at hEmitTerm; cases hEmitTerm
         | ok test' =>

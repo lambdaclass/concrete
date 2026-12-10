@@ -1,4 +1,5 @@
 import Concrete.Interfaces.Pipeline
+import Concrete.GroupTable
 import Concrete.Backend.LCBJob
 import Concrete.Backend.LCBWordLemmas
 import Concrete.Backend.Runtime
@@ -17,7 +18,7 @@ in process across `aarch64-macos`, `x86_64-linux`, and `aarch64-linux`.
 
 * **Zero provisional BIR imports**: depends only on frozen `Concrete.Interfaces.Pipeline`,
   `Concrete.Backend.LCBJob`, `Concrete.Backend.LCBWordLemmas`, `Concrete.Backend.Runtime`,
-  and `LeanCompilerBackend`.
+  `Concrete.GroupTable` (the compiled form's lookup tables), and `LeanCompilerBackend`.
 * **Exact frozen refusal precedence** matching `Concrete.Interfaces.emitGuarded`:
   1. wrong backend (`profile.backend != .lcb` → `.unsupportedProfile`);
   2. hosted trap-word capacity (`LCBInput.trapCapacity < bir.sites.size` → `.resource`);
@@ -339,18 +340,26 @@ def numberingOk {Ty : Type} {lang : LoweringLanguage Ty} (norm : NormGraph lang)
 
 /-! ## Operand, phi, instruction, terminator, and function lowering -/
 
-/-- Lower a typed `SSARead` to an LCB `Source.Operand`. -/
-def emitRead (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
-    (norm : NormGraph lang) {ty : language.operands.Ty} :
+/-- Lower a typed `SSARead` to an LCB `Source.Operand`, reading register ids through `lookup`.
+The reference lowering looks registers up with `regId norm`; the compiled form below with a table
+built once per graph. -/
+def emitReadWith (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    (lookup : Nat → Option Source.ValueId) {ty : language.operands.Ty} :
     SSARead language.operands.Ty lang.literal ty → Except StageFailure Source.Operand
   | .value v =>
-    match regId norm v.id with
+    match lookup v.id with
     | some id => .ok (.local id)
     | none => .error (.invalidInput invalidInputRule)
   | .literal lit =>
     match decodeLiteralWord language lit with
     | some val => .ok (.literal val)
     | none => .error (.invalidInput invalidInputRule)
+
+/-- Lower a typed `SSARead` to an LCB `Source.Operand`. -/
+def emitRead (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    (norm : NormGraph lang) {ty : language.operands.Ty}
+    (read : SSARead language.operands.Ty lang.literal ty) : Except StageFailure Source.Operand :=
+  emitReadWith language (regId norm) read
 
 /-- Incoming phi operand choice from a single predecessor edge into target block `targetIdx`. -/
 inductive PhiEdgeArg {Ty : Type} (lang : LoweringLanguage Ty) where
@@ -372,23 +381,35 @@ def incomingEdges {Ty : Type} {lang : LoweringLanguage Ty} (norm : NormGraph lan
     (targetIdx : Nat) : List (Nat × PhiEdgeArg lang) :=
   (indexed norm.blocks).flatMap fun (predIdx, blk) => edgesTo targetIdx predIdx blk.term
 
-/-- Emit the `k`-th `Source.Phi` of block `j` (`j > 0`). -/
-def emitPhi (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
-    (norm : NormGraph lang) (j k : Nat) : Except StageFailure Source.Phi := do
-  let arms ← (incomingEdges norm j).mapM fun (predIdx, edgeArg) => do
+/-- The `k`-th `Source.Phi` of a block with value base `base` and incoming edges `edges`, lowering
+reads with `lowerRead`. -/
+def emitPhiWith (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    (lowerRead : {ty : language.operands.Ty} →
+      SSARead language.operands.Ty lang.literal ty → Except StageFailure Source.Operand)
+    (edges : List (Nat × PhiEdgeArg lang)) (base k : Nat) :
+    Except StageFailure Source.Phi := do
+  let arms ← edges.mapM fun (predIdx, edgeArg) => do
     let opnd ← match edgeArg with
       | .entryParam count =>
         if k < count then .ok (.local k) else .error (.invalidInput invalidInputRule)
       | .reads args =>
         match args[k]? with
-        | some ⟨_, read⟩ => emitRead language norm read
+        | some ⟨_, read⟩ => lowerRead read
         | none => .error (.invalidInput invalidInputRule)
     return (predIdx, opnd)
-  return { destination := blockBase norm j + k, width := .word, incoming := arms.toArray }
+  return { destination := base + k, width := .word, incoming := arms.toArray }
 
-/-- Emit the LCB `Source.Instruction` expansion of one `SSAInst` starting at value id `base`. -/
-def emitInst (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
-    (norm : NormGraph lang) (base : Nat) (inst : SSAOp lang) :
+/-- Emit the `k`-th `Source.Phi` of block `j` (`j > 0`). -/
+def emitPhi (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    (norm : NormGraph lang) (j k : Nat) : Except StageFailure Source.Phi :=
+  emitPhiWith language (emitRead language norm) (incomingEdges norm j) (blockBase norm j) k
+
+/-- The LCB `Source.Instruction` expansion of one `SSAInst` starting at value id `base`, lowering
+reads with `lowerRead`. -/
+def emitInstWith (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    (lowerRead : {ty : language.operands.Ty} →
+      SSARead language.operands.Ty lang.literal ty → Except StageFailure Source.Operand)
+    (base : Nat) (inst : SSAOp lang) :
     Except StageFailure (List Source.Instruction) :=
   match inst with
   | .located _ (@SSAInst.op _ _ opcode _ ty (.reg _) _ args checks addresses) =>
@@ -400,7 +421,7 @@ def emitInst (language : CoreLanguage) {lang : LoweringLanguage language.operand
         | .cons arg rest =>
           match rest with
           | .nil => do
-            let arg' ← emitRead language norm arg
+            let arg' ← lowerRead arg
             return [wordIns base (.copy arg')]
           | .cons _ _ => .error (.invalidInput invalidInputRule)
         | .nil => .error (.invalidInput invalidInputRule)
@@ -418,8 +439,8 @@ def emitInst (language : CoreLanguage) {lang : LoweringLanguage language.operand
                 | .cons rhs r2 =>
                   match r2 with
                   | .nil => do
-                    let lhs' ← emitRead language norm lhs
-                    let rhs' ← emitRead language norm rhs
+                    let lhs' ← lowerRead lhs
+                    let rhs' ← lowerRead rhs
                     return wrapExpansion wOp t base lhs' rhs'
                   | .cons _ _ => .error (.invalidInput invalidInputRule)
                 | .nil => .error (.invalidInput invalidInputRule)
@@ -430,25 +451,38 @@ def emitInst (language : CoreLanguage) {lang : LoweringLanguage language.operand
     if !inWordProfile t then
       .error (.invalidInput invalidInputRule)
     else do
-      let lhs' ← emitRead language norm lhs
-      let rhs' ← emitRead language norm rhs
+      let lhs' ← lowerRead lhs
+      let rhs' ← lowerRead rhs
       return checkedOpExpansion .add t base lhs' rhs'
   | _ =>
     .error (.invalidInput invalidInputRule)
 
-/-- Emit the LCB `Source.Terminator` for a normalized block terminator. -/
-def emitTerm (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
-    (norm : NormGraph lang) : NormTerm lang → Except StageFailure Source.Terminator
+/-- Emit the LCB `Source.Instruction` expansion of one `SSAInst` starting at value id `base`. -/
+def emitInst (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    (norm : NormGraph lang) (base : Nat) (inst : SSAOp lang) :
+    Except StageFailure (List Source.Instruction) :=
+  emitInstWith language (emitRead language norm) base inst
+
+/-- The LCB `Source.Terminator` for a normalized block terminator, lowering reads with
+`lowerRead`. -/
+def emitTermWith (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    (lowerRead : {ty : language.operands.Ty} →
+      SSARead language.operands.Ty lang.literal ty → Except StageFailure Source.Operand) : NormTerm lang → Except StageFailure Source.Terminator
   | .ret none => .ok (.ret (.literal (exitWord 0)))
   | .ret (some ⟨_, arg⟩) => do
-    let arg' ← emitRead language norm arg
+    let arg' ← lowerRead arg
     return .ret arg'
   | .trap slot => .ok (.ret (.literal (trapWord slot.index)))
   | .jump tgt _ => .ok (.jump tgt)
   | .jumpEntryParams tgt _ => .ok (.jump tgt)
   | .branch test yes _ no _ => do
-    let test' ← emitRead language norm test
+    let test' ← lowerRead test
     return .branch test' yes no
+
+/-- Emit the LCB `Source.Terminator` for a normalized block terminator. -/
+def emitTerm (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    (norm : NormGraph lang) (term : NormTerm lang) : Except StageFailure Source.Terminator :=
+  emitTermWith language (emitRead language norm) term
 
 /-- Emit one LCB `Source.Block` from normalized block `(j, blk)`. -/
 def emitBlock (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
@@ -475,12 +509,16 @@ def adaptGraph (language : CoreLanguage) {lang : LoweringLanguage language.opera
 /-! ## Compiled lowering: one numbering table per graph
 
 `adaptGraph` above is the reference lowering the theorems reason about. Run directly it is
-quadratic: every `emitRead` looks up `regId norm`, which rebuilds `regIds norm`, and
-`blockBase`/`instBase` re-sum all earlier blocks and instructions at every use. The definitions
-below compute the same function with the register table built once per graph (a hash map with
-`AList.lookup`'s first-entry semantics) and block and instruction offsets accumulated by one
-running sum. `adaptGraph_eq_adaptGraphFast` proves the two equal and is registered `@[csimp]`, so
-compiled code runs `adaptGraphFast`; no theorem statement mentions the definitions in this section.
+quadratic: every `emitRead` looks up `regId norm`, which rebuilds `regIds norm`,
+`blockBase`/`instBase` re-sum all earlier blocks and instructions at every use, and every phi
+rescans all blocks for its incoming edges. The definitions below compute the same function with the
+register table and the incoming edges of every block built once per graph (hash maps; the register
+table keeps `AList.lookup`'s first-entry semantics, the edge table each block's edges in
+predecessor order) and block and instruction offsets accumulated by one running sum. Instruction,
+phi and terminator lowering are the reference's `emitInstWith`, `emitPhiWith` and `emitTermWith`,
+reading registers with `emitReadWith` through the table in place of `regId norm`. `adaptGraph_eq_adaptGraphFast` proves the two
+lowerings equal and is registered `@[csimp]`, so compiled code runs `adaptGraphFast`; no theorem
+statement mentions the definitions in this section.
 -/
 
 /-- `xs` with each element's index (from `i`) and the running sum of `w` over the elements before
@@ -503,118 +541,41 @@ def regIdsFast {Ty : Type} {lang : LoweringLanguage Ty} (norm : NormGraph lang) 
       fun (_, off, op) => (instDefs op).map fun (r, o) => (r, base + off + o)
     paramIds ++ bodyIds
 
-/-- `emitRead` with the register table `tbl` in place of `regId norm`. -/
-def emitReadFast (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
-    (tbl : Std.HashMap Nat Nat) {ty : language.operands.Ty} :
-    SSARead language.operands.Ty lang.literal ty → Except StageFailure Source.Operand
-  | .value v =>
-    match tbl[v.id]? with
-    | some id => .ok (.local id)
-    | none => .error (.invalidInput invalidInputRule)
-  | .literal lit =>
-    match decodeLiteralWord language lit with
-    | some val => .ok (.literal val)
-    | none => .error (.invalidInput invalidInputRule)
+/-- The incoming edges out of block `predIdx`, each with its target block. -/
+def termEdges {Ty : Type} {lang : LoweringLanguage Ty} (predIdx : Nat) :
+    NormTerm lang → List (Nat × Nat × PhiEdgeArg lang)
+  | .jump t args => [(t, predIdx, .reads args)]
+  | .jumpEntryParams t count => [(t, predIdx, .entryParam count)]
+  | .branch _ y yArgs n nArgs => [(y, predIdx, .reads yArgs), (n, predIdx, .reads nArgs)]
+  | .ret _ | .trap _ => []
 
-/-- `emitPhi` with the table, the block's incoming edges `edges` and its base `base` precomputed. -/
-def emitPhiFast (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
-    (tbl : Std.HashMap Nat Nat) (edges : List (Nat × PhiEdgeArg lang)) (base k : Nat) :
-    Except StageFailure Source.Phi := do
-  let arms ← edges.mapM fun (predIdx, edgeArg) => do
-    let opnd ← match edgeArg with
-      | .entryParam count =>
-        if k < count then .ok (.local k) else .error (.invalidInput invalidInputRule)
-      | .reads args =>
-        match args[k]? with
-        | some ⟨_, read⟩ => emitReadFast language tbl read
-        | none => .error (.invalidInput invalidInputRule)
-    return (predIdx, opnd)
-  return { destination := base + k, width := .word, incoming := arms.toArray }
+/-- Every block's incoming edges, from one pass over the terminators. -/
+def incomingTable {Ty : Type} {lang : LoweringLanguage Ty} (norm : NormGraph lang) :
+    Std.HashMap Nat (List (Nat × PhiEdgeArg lang)) :=
+  groupTable ((indexed norm.blocks).flatMap fun (predIdx, blk) => termEdges predIdx blk.term)
 
-/-- `emitInst` with the register table `tbl` in place of `regId norm`. -/
-def emitInstFast (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
-    (tbl : Std.HashMap Nat Nat) (base : Nat) (inst : SSAOp lang) :
-    Except StageFailure (List Source.Instruction) :=
-  match inst with
-  | .located _ (@SSAInst.op _ _ opcode _ ty (.reg _) _ args checks addresses) =>
-    if !addresses.isEmpty || !(checks.all (·.disposition != .residual)) then
-      .error (.invalidInput invalidInputRule)
-    else match opcode with
-      | .read =>
-        match args with
-        | .cons arg rest =>
-          match rest with
-          | .nil => do
-            let arg' ← emitReadFast language tbl arg
-            return [wordIns base (.copy arg')]
-          | .cons _ _ => .error (.invalidInput invalidInputRule)
-        | .nil => .error (.invalidInput invalidInputRule)
-      | .arithmetic mOp =>
-        match wrapOpOfMachineOp mOp with
-        | none => .error (.invalidInput invalidInputRule)
-        | some wOp =>
-          match language.scalarType ty with
-          | some (.int t) =>
-            if !inWordProfile t then
-              .error (.invalidInput invalidInputRule)
-            else match args with
-              | .cons lhs r1 =>
-                match r1 with
-                | .cons rhs r2 =>
-                  match r2 with
-                  | .nil => do
-                    let lhs' ← emitReadFast language tbl lhs
-                    let rhs' ← emitReadFast language tbl rhs
-                    return wrapExpansion wOp t base lhs' rhs'
-                  | .cons _ _ => .error (.invalidInput invalidInputRule)
-                | .nil => .error (.invalidInput invalidInputRule)
-              | .nil => .error (.invalidInput invalidInputRule)
-          | _ => .error (.invalidInput invalidInputRule)
-      | .named _ => .error (.invalidInput invalidInputRule)
-  | .located _ (.addWithOverflow t (.reg _) (.reg _) lhs rhs) =>
-    if !inWordProfile t then
-      .error (.invalidInput invalidInputRule)
-    else do
-      let lhs' ← emitReadFast language tbl lhs
-      let rhs' ← emitReadFast language tbl rhs
-      return checkedOpExpansion .add t base lhs' rhs'
-  | _ =>
-    .error (.invalidInput invalidInputRule)
-
-/-- `emitTerm` with the register table `tbl` in place of `regId norm`. -/
-def emitTermFast (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
-    (tbl : Std.HashMap Nat Nat) : NormTerm lang → Except StageFailure Source.Terminator
-  | .ret none => .ok (.ret (.literal (exitWord 0)))
-  | .ret (some ⟨_, arg⟩) => do
-    let arg' ← emitReadFast language tbl arg
-    return .ret arg'
-  | .trap slot => .ok (.ret (.literal (trapWord slot.index)))
-  | .jump tgt _ => .ok (.jump tgt)
-  | .jumpEntryParams tgt _ => .ok (.jump tgt)
-  | .branch test yes _ no _ => do
-    let test' ← emitReadFast language tbl test
-    return .branch test' yes no
-
-/-- `emitBlock` for block `j` with base `base`, from `withOffsets blockSize`. -/
+/-- `emitBlock` for block `j` with base `base`, from `withOffsets blockSize`, with the register
+table `tbl` and the incoming-edge table `incoming`. -/
 def emitBlockFast (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
-    (norm : NormGraph lang) (tbl : Std.HashMap Nat Nat) (entry : Nat × Nat × NormBlock lang) :
-    Except StageFailure Source.Block := do
+    (tbl : Std.HashMap Nat Nat) (incoming : Std.HashMap Nat (List (Nat × PhiEdgeArg lang)))
+    (entry : Nat × Nat × NormBlock lang) : Except StageFailure Source.Block := do
   let (j, base, blk) := entry
   let phis ← if j == 0 then Except.ok [] else
-    let edges := incomingEdges norm j
-    (indexed blk.params).mapM fun p => emitPhiFast language tbl edges base p.1
+    (indexed blk.params).mapM fun p => emitPhiWith language (emitReadWith language (tbl[·]?)) (incoming.getD j []) base p.1
   let insts ← (withOffsets (fun _ op => instWidth op) 0 (blockPhiCount j blk) blk.body).mapM
-    fun (_, off, op) => emitInstFast language tbl (base + off) op
-  let term ← emitTermFast language tbl blk.term
+    fun (_, off, op) => emitInstWith language (emitReadWith language (tbl[·]?)) (base + off) op
+  let term ← emitTermWith language (emitReadWith language (tbl[·]?)) blk.term
   return { phis := phis.toArray, instructions := insts.flatten.toArray, terminator := term }
 
-/-- `adaptGraph` with the numbering table built once and offsets from one running sum. -/
+/-- `adaptGraph` with the numbering and incoming-edge tables built once and offsets from one
+running sum. -/
 def adaptGraphFast (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
     (graph : BIRGraph lang) : Except StageFailure Source.Function := do
   let norm ← normalizeGraph graph
   let tbl := regTable (regIdsFast norm)
+  let incoming := incomingTable norm
   let blocks ← (withOffsets blockSize 0 norm.paramCount norm.blocks).mapM
-    (emitBlockFast language norm tbl)
+    (emitBlockFast language tbl incoming)
   return { resultWidth := .word
            parameters := Array.replicate norm.paramCount .word
            valueWidths := Array.replicate (valueCount norm) .word
@@ -691,45 +652,28 @@ private theorem list_mapM_congr {α β ε : Type} {f g : α → Except ε β} {x
     simp only [List.mapM_cons, h a List.mem_cons_self,
       ih fun x hx => h x (List.mem_cons_of_mem _ hx)]
 
-private theorem list_mapM_map {α β γ ε : Type} (f : α → β) (g : β → Except ε γ) (xs : List α) :
-    (xs.map f).mapM g = xs.mapM (g ∘ f) := by
-  induction xs with
-  | nil => rfl
-  | cons a rest ih => simp only [List.map_cons, List.mapM_cons, ih, Function.comp_apply]
+private theorem edgesTo_eq_filterMap {Ty : Type} {lang : LoweringLanguage Ty}
+    (targetIdx predIdx : Nat) (term : NormTerm lang) :
+    edgesTo targetIdx predIdx term = (termEdges predIdx term).filterMap
+      fun row => if row.1 == targetIdx then some row.2 else none := by
+  cases term <;> simp only [edgesTo, termEdges, List.filterMap_cons, List.filterMap_nil] <;>
+    (repeat' split) <;> simp_all
 
-section FastEq
+private theorem incomingTable_getD {Ty : Type} {lang : LoweringLanguage Ty} (norm : NormGraph lang)
+    (targetIdx : Nat) : (incomingTable norm).getD targetIdx [] = incomingEdges norm targetIdx := by
+  rw [incomingTable, groupTable_getD, List.filterMap_flatMap, incomingEdges]
+  simp only [edgesTo_eq_filterMap]
 
-variable (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
-  (norm : NormGraph lang) (tbl : Std.HashMap Nat Nat) (hTbl : ∀ r, tbl[r]? = regId norm r)
-include hTbl
-
-private theorem emitReadFast_eq {ty : language.operands.Ty}
-    (read : SSARead language.operands.Ty lang.literal ty) :
-    emitReadFast language tbl read = emitRead language norm read := by
-  cases read <;> simp only [emitReadFast, emitRead, hTbl] <;> rfl
-
-private theorem emitPhiFast_eq (j k : Nat) :
-    emitPhiFast language tbl (incomingEdges norm j) (blockBase norm j) k =
-      emitPhi language norm j k := by
-  simp only [emitPhiFast, emitPhi, emitReadFast_eq language norm tbl hTbl]
-
-private theorem emitInstFast_eq (base : Nat) (inst : SSAOp lang) :
-    emitInstFast language tbl base inst = emitInst language norm base inst := by
-  unfold emitInstFast emitInst
-  simp only [emitReadFast_eq language norm tbl hTbl]
-
-private theorem emitTermFast_eq (term : NormTerm lang) :
-    emitTermFast language tbl term = emitTerm language norm term := by
-  cases term <;> simp only [emitTermFast, emitTerm, emitReadFast_eq language norm tbl hTbl]
-
-private theorem emitBlockFast_eq (j : Nat) (blk : NormBlock lang) :
-    emitBlockFast language norm tbl (j, blockBase norm j, blk) = emitBlock language norm (j, blk) := by
-  simp only [emitBlockFast, emitBlock, emitPhiFast_eq language norm tbl hTbl,
-    emitTermFast_eq language norm tbl hTbl, emitInstFast_eq language norm tbl hTbl,
-    withOffsets_indexed_snd, list_mapM_map]
+private theorem emitBlockFast_eq (language : CoreLanguage)
+    {lang : LoweringLanguage language.operands.Ty} (norm : NormGraph lang) (j : Nat)
+    (blk : NormBlock lang) :
+    emitBlockFast language (regTable (regIdsFast norm)) (incomingTable norm)
+        (j, blockBase norm j, blk) = emitBlock language norm (j, blk) := by
+  have hLookup : (fun r => (regTable (regIdsFast norm))[r]?) = regId norm := by
+    funext r; rw [regTable_getElem?, regIdsFast_eq]; rfl
+  simp only [emitBlockFast, emitBlock, emitPhi, emitInst, emitTerm, hLookup, incomingTable_getD,
+    withOffsets_indexed_snd, List.mapM_map]
   rfl
-
-end FastEq
 
 /-- The compiled lowering computes the reference lowering. -/
 @[csimp] theorem adaptGraph_eq_adaptGraphFast :
@@ -738,13 +682,11 @@ end FastEq
   unfold adaptGraph adaptGraphFast
   congr 1
   funext norm
-  have hTbl : ∀ r, (regTable (regIdsFast norm))[r]? = regId norm r := fun r => by
-    rw [regTable_getElem?, regIdsFast_eq]; rfl
-  simp only [withOffsets_eq, list_mapM_map]
+  simp only [withOffsets_eq, List.mapM_map]
   unfold indexed
   congr 1
   refine list_mapM_congr fun p _ => ?_
-  exact (emitBlockFast_eq language norm _ hTbl p.1 p.2).symm
+  exact (emitBlockFast_eq language norm p.1 p.2).symm
 
 /-- Encode a final-carrier BIR after its trap, linking and feature checks. -/
 def emitBIRUnvalidated {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
@@ -1695,7 +1637,7 @@ private theorem supported_lcb_inst_shape {language : CoreLanguage}
                 cases restArgs with
                 | nil =>
                   obtain ⟨arg', hArg⟩ := hReads ⟨t0, arg⟩ List.mem_cons_self
-                  unfold emitInst
+                  unfold emitInst emitInstWith
                   simp only [hAddrEmpty, checksClear, Bool.not_true, Bool.false_or, hArg,
                     bind, Except.bind, pure, Except.pure]
                   exact ⟨_, rfl⟩
@@ -1751,7 +1693,7 @@ private theorem supported_lcb_inst_shape {language : CoreLanguage}
                         | nil =>
                           obtain ⟨lhs', hLhs⟩ := hReads ⟨t0, lhs⟩ List.mem_cons_self
                           obtain ⟨rhs', hRhs⟩ := hReads ⟨t1, rhs⟩ (List.mem_cons_of_mem _ List.mem_cons_self)
-                          unfold emitInst
+                          unfold emitInst emitInstWith
                           simp only [hAddrEmpty, checksClear, Bool.not_true, Bool.false_or,
                             hWOp, hSc, htProf, hLhs, hRhs, bind, Except.bind, pure, Except.pure]
                           exact ⟨_, rfl⟩
@@ -1775,7 +1717,7 @@ private theorem supported_lcb_inst_shape {language : CoreLanguage}
     · intro norm base hReads
       obtain ⟨lhs', hLhs⟩ := hReads ⟨lang.intTy t, lhs⟩ List.mem_cons_self
       obtain ⟨rhs', hRhs⟩ := hReads ⟨lang.intTy t, rhs⟩ (List.mem_cons_of_mem _ List.mem_cons_self)
-      unfold emitInst
+      unfold emitInst emitInstWith
       simp only [htProf, Bool.not_true, Bool.false_eq_true, ↓reduceIte, hLhs, hRhs,
         bind, Except.bind, pure, Except.pure]
       exact ⟨_, rfl⟩
@@ -2222,7 +2164,7 @@ theorem emitBIRUnvalidated_ok_of_wf {language : CoreLanguage}
     cases read with
     | literal lit =>
       obtain ⟨val, hVal⟩ := decodeLiteralWord_some_of_ok (lang := lang) ((hBlkSpec blk hBlkGraph).2.1 _ hInReads)
-      exact ⟨.literal val, by simp [emitRead, hVal]⟩
+      exact ⟨.literal val, by simp [emitRead, emitReadWith, hVal]⟩
     | value v =>
       have hInUses : (v.id, rty) ∈ (RegTerminator.ofBIR bir.sites.size blk.ending).regUses := by
         unfold RegTerminator.regUses
@@ -2234,7 +2176,7 @@ theorem emitBIRUnvalidated_ok_of_wf {language : CoreLanguage}
         | ret ov => cases ov <;> (rw [hEnd] at hInReads; exact hInReads)
         | trap _ => rw [hEnd] at hInReads; cases hInReads
       obtain ⟨slot, hSlot⟩ := hRegIdOfDom hBlkMem ((hBlkSpec blk hBlkGraph).2.2.1 _ hInUses)
-      exact ⟨.local slot, by simp [emitRead, hSlot]⟩
+      exact ⟨.local slot, by simp [emitRead, emitReadWith, hSlot]⟩
   have hReadInstOk : ∀ {blk : BIRBlock lang} {op : SSAOp lang} {idx : Nat}
       {r : Sigma (SSARead language.operands.Ty lang.literal)},
       blk ∈ blocks → (op, idx) ∈ blk.body.zipIdx → r ∈ opReads op →
@@ -2276,7 +2218,7 @@ theorem emitBIRUnvalidated_ok_of_wf {language : CoreLanguage}
           exact List.all_eq_true.mp operands _ hm
         | destructure _ _ | beginLifetime _ | endLifetime _ => cases hInReads
       obtain ⟨val, hVal⟩ := decodeLiteralWord_some_of_ok (lang := lang) litOk
-      exact ⟨.literal val, by simp [emitRead, hVal]⟩
+      exact ⟨.literal val, by simp [emitRead, emitReadWith, hVal]⟩
     | value v =>
       have hInUses : (v.id, rty) ∈ SSAOp.regUses (RegOp.located origin inst : SSAOp lang) := by
         change (v.id, rty) ∈ inst.regUses
@@ -2291,7 +2233,7 @@ theorem emitBIRUnvalidated_ok_of_wf {language : CoreLanguage}
           rw [hI] at hInReads
           exact List.mem_filterMap.mpr ⟨⟨rty, .value v⟩, hInReads, rfl⟩
       obtain ⟨slot, hSlot⟩ := hRegIdOfDom hBlkMem (hOpSpec.2 _ hInUses)
-      exact ⟨.local slot, by simp [emitRead, hSlot]⟩
+      exact ⟨.local slot, by simp [emitRead, emitReadWith, hSlot]⟩
   -- Characterize split edges back to their originating reachable block & edge.
   have hSplitOrigin : ∀ sp ∈ splits,
       ∃ blk ∈ blocks, ∃ edge ∈ blk.ending.successors,
@@ -2429,7 +2371,7 @@ theorem emitBIRUnvalidated_ok_of_wf {language : CoreLanguage}
         intro pPair hPPair
         rcases pPair with ⟨k, p⟩
         have hkLt : k < nb.params.length := getElem?_indexed_lt hPPair
-        unfold emitPhi
+        unfold emitPhi emitPhiWith
         have hArmsOk : ∃ arms,
             (incomingEdges norm j).mapM (fun (edgePair : Nat × PhiEdgeArg lang) => do
               let opnd ← match edgePair.2 with
@@ -2686,7 +2628,7 @@ theorem emitBIRUnvalidated_ok_of_wf {language : CoreLanguage}
               | none => exact ⟨_, rfl⟩
               | some r =>
                 obtain ⟨opnd, hOpnd⟩ := hReadTermOk hSrcMem (hReadsProp r (by simp [hTerm]))
-                unfold emitTerm
+                unfold emitTerm emitTermWith
                 simp only [hOpnd, bind, Except.bind, pure, Except.pure]
                 exact ⟨_, rfl⟩
             | trap _ => exact ⟨_, rfl⟩
@@ -2694,7 +2636,7 @@ theorem emitBIRUnvalidated_ok_of_wf {language : CoreLanguage}
             | jumpEntryParams _ _ => exact ⟨_, rfl⟩
             | branch test y _ n _ =>
               obtain ⟨opnd, hOpnd⟩ := hReadTermOk hSrcMem (hReadsProp ⟨lang.bool, test⟩ (by simp [hTerm]))
-              unfold emitTerm
+              unfold emitTerm emitTermWith
               simp only [hOpnd, bind, Except.bind, pure, Except.pure]
               exact ⟨_, rfl⟩
       · obtain ⟨sp, _, hNbEq⟩ := List.mem_map.mp hInSplit
@@ -3017,12 +2959,16 @@ end Controls
 /-! Equation ownership for definitions unfolded by the LCB simulation. -/
 
 #guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.emitInst.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.emitInst.eq_2
-#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.emitInst.eq_3
-#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.emitInst.eq_4
-#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.emitInst.eq_5
-#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.emitInst.eq_6
-#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.emitInst.eq_7
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.emitInstWith.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.emitInstWith.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.emitInstWith.eq_3
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.emitInstWith.eq_4
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.emitInstWith.eq_5
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.emitInstWith.eq_6
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.emitInstWith.eq_7
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.emitPhiWith.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.emitReadWith.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.emitTermWith.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.wrapOpOfMachineOp._sparseCasesOn_1.else_eq
 #guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.wrapOpOfMachineOp._sparseCasesOn_2.else_eq
 #guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.wrapOpOfMachineOp.eq_1
