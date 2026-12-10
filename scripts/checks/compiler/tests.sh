@@ -309,6 +309,9 @@ LEAN
   build lexer-digit-limit "$work/lexer-digit-limit.log" bounded 120 \
     lake lean scripts/checks/compiler/lexer_digit_limit.lean -- --run scripts/checks/compiler/lexer_digit_limit.lean
   echo "ok   lexer digit limit controls"
+  build ssa-zero-budget "$work/ssa-zero-budget.log" bounded 120 \
+    lake lean scripts/checks/compiler/ssa_zero_budget.lean -- --run scripts/checks/compiler/ssa_zero_budget.lean
+  echo "ok   SSA incoming check refuses zero ticks before scanning the graph"
   build lexer-stream "$work/lexer-stream.log" bounded 120 \
     lake lean scripts/checks/compiler/lexer_stream.lean -- --run scripts/checks/compiler/lexer_stream.lean
   echo "ok   lexer stream controls"
