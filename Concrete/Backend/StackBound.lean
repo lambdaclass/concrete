@@ -114,7 +114,7 @@ permission per recursive component"):
        each depth and parent with `|V|` (each comparison costs at most the number's bit length), and
        every other certificate number is compared with `|V|` or `comps.size` before use, so all
        later arithmetic and ordering is on numbers `< |V|`: `certWalkOk` runs only after both
-       checks accept (`certValid_guard_order` in the controls file). `markCompMembers` stops at
+       checks accept (`certValid_guard_order`, next to `certValid`). `markCompMembers` stops at
        the first out-of-range or repeated member, so at most `|V| + 1` member entries are read.
        `huge_depths_refused_by_operands` in the controls file refuses a producer certificate whose
        depths are shifted by `2^1000000`;
@@ -875,14 +875,14 @@ def certOperandsOk (fns : Array FunctionSummary) (cert : CondensationCert) : Boo
       parentOk (cert.fwdParent.getD u none) && parentOk (cert.bwdParent.getD u none)
 
 /-- Certificate walk `certValid` runs after `certHeaderOk` and `certOperandsOk` (short-circuit
-`&&`, so it runs only when both hold; `certValid_guard_order` in the controls file pins that
-placement): `markCompMembers` stops at the first out-of-range or repeated member (so at most
+`&&`, so it runs only when both hold; `certValid_guard_order` pins that placement): `markCompMembers` stops at the first out-of-range or repeated member (so at most
 `|V| + 1` member entries are read), every `compOf` entry must name an in-range component listing
 that node, and each accepted member's calls are verified once (single-pass spanning-tree edge
 verification rather than quadratic list membership or repeated adjacency scans). It resolves
 direct callees through `fnIdx`, so its verdict is about `fns` only when `fnIdx` is the index
-`buildFnIndex fns` returns; `certValid` builds that index itself and takes none from its caller. -/
-def certWalkOk (fns : Array FunctionSummary) (fnIdx : FnIndex) (cert : CondensationCert) : Bool :=
+`buildFnIndex fns` returns. Private: it runs only inside `certValidAt`, which `certValid` and
+`analyzeCallGraph` call with the index each builds from the same `fns`. -/
+private def certWalkOk (fns : Array FunctionSummary) (fnIdx : FnIndex) (cert : CondensationCert) : Bool :=
   let n := fns.size
   let m := cert.comps.size
   match markCompMembers n cert.comps with
@@ -915,22 +915,38 @@ private def certValidAt (fns : Array FunctionSummary) (fnIdx : FnIndex) (entry :
 /-- Validator of a `CondensationCert` against `fns` and `entry`. It takes no index: it builds
 `FnIndex` from `fns` itself (`buildFnIndex`, refusing `fns` with a duplicate identifier), then
 refuses `comps.size > |V|` and any array of the wrong size (`certHeaderOk`), then any depth or
-parent index `≥ |V|` (`certOperandsOk`), then runs `certWalkOk` (time: module header, "Cost";
-the index costs the same as in `analyzeCallGraph`, and no certificate number reaches the walk
-unless it is `< |V|`).
+parent index `≥ |V|` (`certOperandsOk`), then runs the walk (`certWalkOk`). The two checks
+before the walk bound the header fields, depths and parents, not the component members: the walk
+reads the members and refuses the first one `≥ |V|` or repeated (`markCompMembers`), then any
+`compOf` entry naming a component `≥ comps.size` or a node no component lists, before it uses
+either (time: module header, "Cost"; the index costs the same as in `analyzeCallGraph`).
 Acceptance guarantees:
 1. the identifiers of `fns` are distinct;
 2. `entryIdx` is `entry` and belongs to `entryComp`;
 3. every component is nonempty, member lists are disjoint, and `compOf[u] = some c ↔ u ∈ comps[c]`;
-4. every outgoing edge of every component member names a function of `fns`
-   (`certValid_direct_callees_resolved`), is non-indirect, modelled if foreign, and respects the
-   topological condensation order (strictly decreasing on acyclic components);
+4. no call site of a component member is indirect or an unmodelled foreign call; every direct
+   call of a component member names a function of `fns` (`certValid_direct_callees_resolved`)
+   and its callee's component is at most the caller's, strictly below it on acyclic components;
+   a modelled foreign call names an external symbol, which is not resolved against `fns`;
 5. every multi-node component has verified forward and backward spanning-tree parent edges from
    its root, certifying exact mutual reachability (`SameSCC`). -/
 def certValid (fns : Array FunctionSummary) (entry : FnId) (cert : CondensationCert) : Bool :=
   match buildFnIndex fns with
   | .error _ => false
   | .ok fnIdx => certValidAt fns fnIdx entry cert
+
+/-- Guard placement: given the index `buildFnIndex fns` returns, `certValid` is the short-circuit
+conjunction of `certHeaderOk`, then `certOperandsOk`, then the walk, so the walk is not evaluated
+unless both checks accept. Proved by unfolding alone (`rfl`): moving `certOperandsOk` after the
+walk keeps every verdict (the conjunction is commutative) but breaks this definitional equation,
+and this module no longer elaborates. Private, as the walk is. -/
+private theorem certValid_guard_order {fns : Array FunctionSummary} {entry : FnId}
+    {cert : CondensationCert} {fnIdx : FnIndex} (h : buildFnIndex fns = .ok fnIdx) :
+    certValid fns entry cert =
+      (certHeaderOk fns entry cert && certOperandsOk fns cert && certWalkOk fns fnIdx cert) := by
+  unfold certValid
+  rw [h]
+  rfl
 
 /-- A certificate failing `certHeaderOk` (for example one with more components than functions)
 is refused by `certValid` before `markCompMembers` or any other walk runs. -/

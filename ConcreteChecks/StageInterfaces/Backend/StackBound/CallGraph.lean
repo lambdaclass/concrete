@@ -518,15 +518,17 @@ theorem huge_depths_refused_by_operands :
     shiftedCertVerdicts mutualOrderGraph fnWrapAB (2 ^ 1000000) = some (true, true, false, false) := by
   decide +kernel
 
-/-- Mismatched-index control (the round-7 review's reproducer). `boundPair` is `main → b` with `b`
-defined; `strayPair` has the same shape and identifiers except that its second function is `a`,
-so `main`'s direct call to `b` is unresolved there. The certificate is the producer's
-(`buildCondensation`) for `boundPair`, and `boundIdx` is `buildFnIndex` of `boundPair`: an index
-built for a different function array. The verdicts are (the guarded checks of `certValid` run on
-`strayPair` with `boundIdx`, `certValid` on `boundPair`, `certValid` on `strayPair`). The first is
-`true`: a validator that took its index from the caller would accept `strayPair` with an
-unresolved direct call. `certValid` takes no index and builds `strayPair`'s own, so it refuses;
-`certValid_direct_callees_resolved` proves the same for every input. -/
+/-- Mismatched-index control (the round-7 review's reproducer), through the validator. `boundPair`
+is `main → b` with `b` defined; `strayPair` has the same shape and identifiers except that its
+second function is `a`, so `main`'s direct call to `b` is unresolved there. The certificate is the
+producer's (`buildCondensation`) for `boundPair`. The verdicts are (`certHeaderOk` and
+`certOperandsOk` on `strayPair`, `certValid` on `boundPair`, `certValid` on `strayPair`): both
+checks before the walk accept the certificate on `strayPair`, `certValid` accepts it on
+`boundPair`, and refuses it on `strayPair`, where the walk resolves `main`'s call against the index
+`certValid` builds from `strayPair` itself. The walk is private (`certWalkOk`) and `certValid` takes
+no index, so no caller can run it with `boundPair`'s index; the round-7 validator, which took its
+index from the caller, accepted `strayPair` with `boundPair`'s. `certValid_direct_callees_resolved`
+proves resolution for every input. -/
 private def boundPair : CallGraph :=
   { functions :=
       [ { id := fnMain, frameBytes := 16, recursion := .forbidden, calls := [.direct fnB 0] }
@@ -537,7 +539,7 @@ private def strayPair : CallGraph :=
       [ { id := fnMain, frameBytes := 16, recursion := .forbidden, calls := [.direct fnB 0] }
       , { id := fnA, frameBytes := 16, recursion := .forbidden, calls := [] } ] }
 
-private def mismatchedIndexVerdicts : Option (Bool × Bool × Bool) :=
+private def mismatchedIndexVerdicts : Option (Bool × Bool × Bool × Bool) :=
   let boundFns := boundPair.functions.toArray
   let strayFns := strayPair.functions.toArray
   match buildFnIndex boundFns with
@@ -549,28 +551,13 @@ private def mismatchedIndexVerdicts : Option (Bool × Bool × Bool) :=
       match buildCondensation boundFns boundIdx entryIdx with
       | .error _ => none
       | .ok cert =>
-        some (certHeaderOk strayFns fnMain cert && certOperandsOk strayFns cert &&
-            certWalkOk strayFns boundIdx cert,
+        some (certHeaderOk strayFns fnMain cert, certOperandsOk strayFns cert,
           certValid boundFns fnMain cert, certValid strayFns fnMain cert)
 
 theorem mismatched_index_refused :
-    mismatchedIndexVerdicts = some (true, true, false) ∧
+    mismatchedIndexVerdicts = some (true, true, true, false) ∧
     analyzeCallGraph strayPair fnMain = .error (.unresolvedCallee (some fnMain) fnB) := by
   decide +kernel
-
-/-- Guard placement: given the index `buildFnIndex fns` returns, `certValid` is the short-circuit
-conjunction of `certHeaderOk`, then `certOperandsOk`, then `certWalkOk`, so the walk is not
-evaluated unless both checks accept. Proved by unfolding alone (`rfl`): moving
-`certOperandsOk` after `certWalkOk` keeps every verdict (the conjunction is commutative) but
-breaks this definitional equation. `analyzeCallGraph` runs the same guarded checks
-(`certValidAt`). -/
-theorem certValid_guard_order {fns : Array FunctionSummary} {entry : FnId}
-    {cert : CondensationCert} {fnIdx : FnIndex} (h : buildFnIndex fns = .ok fnIdx) :
-    certValid fns entry cert =
-      (certHeaderOk fns entry cert && certOperandsOk fns cert && certWalkOk fns fnIdx cert) := by
-  unfold certValid
-  rw [h]
-  rfl
 
 /-- Dropped-premise control (the review's round-5 mutation): `r` declares the component's bound
 (`.bounded 2`), calls itself, and makes one modelled foreign call carrying `premAt "pr"`.

@@ -294,8 +294,8 @@ theorem letCompiled (route : Route) :
     compileFunction (lcbFunctionJob (letOutput route).body) = .ok (letArtifact route) :=
   ConcreteChecks.except_ok_of_isSome (letCompiled_ok route)
 
-/-- Unchecked lowering of `let3` allocates 19 value slots and 4 phi-staging slots in `planFrame`,
-yielding `((8 * (19 + 4) + 15) / 16) * 16 = 192` bytes (vs 64 bytes on `.checked`). -/
+/-- Unchecked lowering of `let3`: `planFrame` allocates 4 phi-staging slots (`stageOffsets.size`)
+and a 192-byte frame (64 bytes on `.checked`, `let_checked_frameBytes`). -/
 theorem let_unchecked_has_phi_staging :
     (planFrame (letOutput .unchecked).body).stageOffsets.size = 4 ∧
     (planFrame (letOutput .unchecked).body).frameBytes = 192 :=

@@ -31,7 +31,8 @@ Controls covered:
      wrapper `[b, a]`, wrapper `[a]`, and wrapper `[b]`: `272` bytes from `a` and from `b`, `304`
      (the component bound plus the wrapper's 16-byte frame and 16-byte call overhead) from each
      wrapper
-   - Tight canonical `CallStack` witness on `a ↔ b` starting from `b`
+   - Canonical `CallStack` witness on `a ↔ b` starting from `b` (`b → a → b → a`): 208 bytes,
+     within the 272-byte bound and not tight to it
    - Two-variant-in-same-SCC refusal (`.multipleComponentVariants`) from both entries
    - Distinct nested recursive SCCs (`{main}` calling `{f}`)
    - Unpermitted mutual recursion (`a ↔ b`, both `.forbidden`) from both entries
@@ -52,12 +53,13 @@ Controls covered:
      the producer's certificate with every depth shifted by the same amount keeps every depth
      comparison's outcome; it is accepted while depths stay below `|V|` and refused by
      `certOperandsOk` from the first shift reaching `|V|`, including a shift by `2^1000000`
-   - Guard placement (`certValid_guard_order`): given the index `buildFnIndex fns` returns,
-     `certValid` unfolds (`rfl`) to `certHeaderOk && certOperandsOk && certWalkOk`; moving the
-     operand check after the walk keeps every verdict but breaks this equation
-   - Mismatched index (`mismatched_index_refused`): the guarded checks run with the index of a
-     different function array accept a graph whose direct call is unresolved; `certValid`, which
-     builds its own index, refuses it, as does `analyzeCallGraph`
+   - Guard placement: `certValid_guard_order`, a private theorem next to `certValid` in
+     `Concrete.Backend.StackBound` (the walk `certWalkOk` is private), pins by `rfl` that
+     `certValid` runs `certHeaderOk`, then `certOperandsOk`, then the walk
+   - Mismatched index (`mismatched_index_refused`), through the validator: the producer's
+     certificate for `main → b` passes `certHeaderOk` and `certOperandsOk` on a function array of
+     the same shape whose `b` is replaced by `a`, and `certValid` accepts it on the first array and
+     refuses it on the second, where `main`'s direct call is unresolved, as does `analyzeCallGraph`
 3. Scaling controls (B1):
    - 30-layer diamond chain (62 functions, 120 edges, `2^30` paths): the analysis evaluated once by
      `decide +kernel`, and both budget checks decided on that report
@@ -72,7 +74,7 @@ Controls covered:
    - Synthetic `finalLinkedBinary "llvm"` with distinct `callOverhead` and `foreignCallOverhead`
    - Fail-closed `unavailableFrameSource "llvm"` and `unavailableFrameSource "lcb"`
 5. B2 interim Coordinator Ruling controls:
-   - `[policy] max-stack-bytes` (`1`, `31`, `32`, `8388608`, absent default) resolves via
+   - `[policy] max-stack-bytes` (`1`, `31`, `32`, `8388608`) resolves via
      `Driver.Project.resolve` / `Driver.imageStackBytesOf`;
    - `Driver.productionProfile` keeps `maxImageStackBytes = Driver.productionImageStackBytes`
      (`8388608`) on both LCB and LLVM (never instantiated with user `[policy] max-stack-bytes`);
