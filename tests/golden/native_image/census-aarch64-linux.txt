@@ -75,45 +75,45 @@ form	6	3	10	3	22	5	2	10	3	20	movewide sf=1 opc=10
 form	0	0	0	4	4	0	0	0	4	4	tbz op=0
 form	3	3	3	3	12	2	2	3	3	10	udf
 # `vendored` rows: per form, over the four images, swept words the vendored DeepMind decoder
-# (Arm64.decode) decodes and refuses (a UDF word counts as refused: the machine never decodes
-# it), then reachable words it decodes, refuses, and decodes to an
-# instruction outside the checked Linux domain (Arm64Svc.inDomain). Every reachable word but a
-# `udf` must decode inside the domain or be `svc #0`; every `udf` word, and no other, is a UDF
-# word, where the machine's step is SIGILL.
-vendored-decoder words=706 refused=12 udf=12 outside-domain=0
-vendored	2	0	2	0	0	addsub.ext sf=0 op=0 S=0 opt=00 option=000
-vendored	4	0	4	0	0	addsub.ext sf=0 op=1 S=1 opt=00 option=000
-vendored	2	0	2	0	0	addsub.imm sf=0 op=0 S=0 sh=0
-vendored	6	0	6	0	0	addsub.imm sf=0 op=1 S=1 sh=0
-vendored	33	0	33	0	0	addsub.imm sf=1 op=0 S=0 sh=0
-vendored	11	0	11	0	0	addsub.imm sf=1 op=1 S=0 sh=0
-vendored	2	0	2	0	0	addsub.imm sf=1 op=1 S=1 sh=0
-vendored	10	0	10	0	0	addsub.shift sf=0 op=0 S=0 shift=00
-vendored	7	0	7	0	0	addsub.shift sf=0 op=1 S=0 shift=00
-vendored	14	0	14	0	0	addsub.shift sf=0 op=1 S=1 shift=00
-vendored	4	0	4	0	0	addsub.shift sf=1 op=0 S=0 shift=00
-vendored	2	0	2	0	0	addsub.shift sf=1 op=1 S=0 shift=00
-vendored	6	0	6	0	0	addsub.shift sf=1 op=1 S=1 shift=00
-vendored	4	0	4	0	0	adr op=0
-vendored	8	0	8	0	0	adr op=1
-vendored	7	0	7	0	0	b.cond o1=0 o0=0
-vendored	56	0	56	0	0	branch.imm op=0
-vendored	36	0	36	0	0	branch.imm op=1
-vendored	30	0	30	0	0	branch.reg opc=0010 op2=11111 op3=000000 op4=00000
-vendored	15	0	15	0	0	cbz sf=0 op=0
-vendored	2	0	2	0	0	cbz sf=1 op=0
-vendored	22	0	22	0	0	csel sf=0 op=0 S=0 op2=01
-vendored	12	0	10	0	0	exception opc=000 op2=000 LL=01 imm16=0
-vendored	4	0	4	0	0	hint CRm=0 op2=0
-vendored	78	0	78	0	0	ldst.uimm size=10 V=0 opc=00
-vendored	92	0	92	0	0	ldst.uimm size=10 V=0 opc=01
-vendored	48	0	48	0	0	ldst.uimm size=11 V=0 opc=00
-vendored	60	0	60	0	0	ldst.uimm size=11 V=0 opc=01
-vendored	4	0	4	0	0	logical.imm sf=0 opc=00 N=0
-vendored	5	0	5	0	0	logical.shift sf=0 opc=00 N=0 shift=00
-vendored	8	0	8	0	0	logical.shift sf=0 opc=01 N=0 shift=00
-vendored	2	0	2	0	0	logical.shift sf=1 opc=01 N=0 shift=00
-vendored	72	0	72	0	0	movewide sf=0 opc=10
-vendored	22	0	20	0	0	movewide sf=1 opc=10
-vendored	4	0	4	0	0	tbz op=0
-vendored	0	12	0	10	0	udf
+# (Arm64.decode) decodes and refuses, then reachable words it decodes, refuses, and decodes to an
+# instruction outside the checked Linux domain (Arm64Svc.inDomain), then reachable UDF words
+# (Arm64Svc.udfWord), where the machine's step is SIGILL whatever the decoder makes of the word.
+# Every reachable word but a `udf` must decode inside the domain or be `svc #0`; every `udf`
+# word, and no other, is a UDF word.
+vendored-decoder words=706 refused=12 udf-words=12 outside-domain=0
+vendored	2	0	2	0	0	0	addsub.ext sf=0 op=0 S=0 opt=00 option=000
+vendored	4	0	4	0	0	0	addsub.ext sf=0 op=1 S=1 opt=00 option=000
+vendored	2	0	2	0	0	0	addsub.imm sf=0 op=0 S=0 sh=0
+vendored	6	0	6	0	0	0	addsub.imm sf=0 op=1 S=1 sh=0
+vendored	33	0	33	0	0	0	addsub.imm sf=1 op=0 S=0 sh=0
+vendored	11	0	11	0	0	0	addsub.imm sf=1 op=1 S=0 sh=0
+vendored	2	0	2	0	0	0	addsub.imm sf=1 op=1 S=1 sh=0
+vendored	10	0	10	0	0	0	addsub.shift sf=0 op=0 S=0 shift=00
+vendored	7	0	7	0	0	0	addsub.shift sf=0 op=1 S=0 shift=00
+vendored	14	0	14	0	0	0	addsub.shift sf=0 op=1 S=1 shift=00
+vendored	4	0	4	0	0	0	addsub.shift sf=1 op=0 S=0 shift=00
+vendored	2	0	2	0	0	0	addsub.shift sf=1 op=1 S=0 shift=00
+vendored	6	0	6	0	0	0	addsub.shift sf=1 op=1 S=1 shift=00
+vendored	4	0	4	0	0	0	adr op=0
+vendored	8	0	8	0	0	0	adr op=1
+vendored	7	0	7	0	0	0	b.cond o1=0 o0=0
+vendored	56	0	56	0	0	0	branch.imm op=0
+vendored	36	0	36	0	0	0	branch.imm op=1
+vendored	30	0	30	0	0	0	branch.reg opc=0010 op2=11111 op3=000000 op4=00000
+vendored	15	0	15	0	0	0	cbz sf=0 op=0
+vendored	2	0	2	0	0	0	cbz sf=1 op=0
+vendored	22	0	22	0	0	0	csel sf=0 op=0 S=0 op2=01
+vendored	12	0	10	0	0	0	exception opc=000 op2=000 LL=01 imm16=0
+vendored	4	0	4	0	0	0	hint CRm=0 op2=0
+vendored	78	0	78	0	0	0	ldst.uimm size=10 V=0 opc=00
+vendored	92	0	92	0	0	0	ldst.uimm size=10 V=0 opc=01
+vendored	48	0	48	0	0	0	ldst.uimm size=11 V=0 opc=00
+vendored	60	0	60	0	0	0	ldst.uimm size=11 V=0 opc=01
+vendored	4	0	4	0	0	0	logical.imm sf=0 opc=00 N=0
+vendored	5	0	5	0	0	0	logical.shift sf=0 opc=00 N=0 shift=00
+vendored	8	0	8	0	0	0	logical.shift sf=0 opc=01 N=0 shift=00
+vendored	2	0	2	0	0	0	logical.shift sf=1 opc=01 N=0 shift=00
+vendored	72	0	72	0	0	0	movewide sf=0 opc=10
+vendored	22	0	20	0	0	0	movewide sf=1 opc=10
+vendored	4	0	4	0	0	0	tbz op=0
+vendored	0	12	0	10	0	10	udf

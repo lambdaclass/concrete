@@ -170,12 +170,15 @@ over both.
   `write`'s descriptor and `exit_group`'s code `x0`'s low 32 bits; buffer and count stay 64-bit.
   Controls: `x8 = 0x100000040` is `write`, `x0 = 0x100000002` writes to stderr
   (`SvcControls.wide_nr_write`, `wide_fd`, `wide_fd_stderr`).
-- **The checked Linux instruction domain** (`Arm64Svc.inDomain`): every system or
-  exception-generating instruction but `svc #0` has no step, so a `brk` (which the vendored
-  evaluator turns into `.Exited 101` or `.Halted`, where Linux delivers `SIGTRAP`) can never be a
-  normal exit; the checker must prove that no run reaches one (`RunsRefine`'s safety clause).
-  `Arm64Svc.system_step`, `SvcControls.brk1_no_step`, `RunControls.brk_patched_refused` and the
-  census's domain column.
+- **The checked Linux instruction domain** (`Arm64Svc.inDomain`): the whole system-instruction
+  class (`Arm64Svc.systemClass`: exception generation, hints, barriers, system-register moves,
+  `DC ZVA`, `UDF`) has no step except the allow-list (`Arm64Svc.systemAllowed`: `NOP` only), and
+  `svc #0` has its own rule. So a `brk` (which the vendored evaluator turns into `.Exited 101` or
+  `.Halted`, where Linux delivers `SIGTRAP`) can never be a normal exit, and `WFI`, `DC ZVA` and
+  `MRS Xt, DCZID_EL0`, whose vendored semantics fix what the CPU leaves open, never run; the
+  checker must prove that no run reaches one (`RunsRefine`'s safety clause).
+  `Arm64Svc.outside_no_step`, `SvcControls.brk1_no_step`, `SvcControls.systemWords_no_step`,
+  `SvcControls.nop_steps`, `RunControls.brk_patched_refused` and the census's domain column.
 - **`udf` is `SIGILL`** (`Arm64Svc.Step.undefined`, status `.Signaled 4`), an explicit outcome,
   not a missing successor. `SvcControls.udf0_sigill`, `RunControls.udf_patched_sigill`.
 - **`SIGPIPE`, blocking and `EINTR`**: `SvcStep.sigpipe`; the launch premise `StderrReady`

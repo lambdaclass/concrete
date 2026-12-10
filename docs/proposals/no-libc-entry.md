@@ -213,9 +213,10 @@ reseal under one ISS-XXXX, with new SHA-256 rows for exactly the listed files in
 1. The image's `e_entry` holds the `_start` words, and every runtime call to `write`, `_exit` and
    `abort` targets the matching stub (R-0754 done-when (1)).
 2. The image has no `PT_INTERP` and no `PT_DYNAMIC` (the ELF reader already refuses both), and no
-   run reaches an instruction outside the checked Linux domain (`Arm64Svc.inDomain`: every system
-   or exception-generating instruction but `svc #0`, so no `brk`, `hlt` or `svc #imm` with
-   `imm ≠ 0`); the machine has no step there, so the checker's safety clause refuses such an image.
+   run reaches an instruction outside the checked Linux domain (`Arm64Svc.inDomain`: the whole
+   system-instruction class but the allow-list's `NOP`, with `svc #0` under its own rule, so no
+   `brk`, `hlt`, `svc #imm` with `imm ≠ 0`, hint such as `WFI`, barrier, `MRS`/`MSR` or `DC ZVA`);
+   the machine has no step there, so the checker's safety clause refuses such an image.
 3. The invalid-word arm is unreachable: obligation O-IW of the
    [decoder plan](final-image-decoder-plan.md), on both backends.
 4. The launch premise `StderrReady` above.

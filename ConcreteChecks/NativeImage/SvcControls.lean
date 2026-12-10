@@ -14,7 +14,9 @@ Each control fails if exactly the property it names is lost from `Concrete.Nativ
   `x0 = 0x100000002` writes to fd 2 (the descriptor is an `unsigned int`), whose bytes therefore
   extend stderr (`wide_fd_stderr`); reading either register whole breaks exactly that control;
 - `brk #1`, which the vendored evaluator turns into `.Exited 101`, has no machine step
-  (`brk1_no_step`), and `udf #0` steps only to `SIGILL` (`udf0_sigill`).
+  (`brk1_no_step`), nor have `DC ZVA`, `MRS x0, DCZID_EL0`, `WFI` and `DMB ISH`
+  (`systemWords_no_step`), while `NOP`, the allow-list's one entry, steps (`nop_steps`); and
+  `udf #0` steps only to `SIGILL` (`udf0_sigill`).
 
 How much a `write` may deliver and what it returns are theorems for every input
 (`Syscall.WriteOutcome.count_le`, `ret_failed_gt`, `Arm64Svc.write_step`), so they have no fixture
@@ -61,8 +63,35 @@ theorem wide_fd_stderr (s : State) (h8 : s.readReg64 x8 = 64#64) (h0 : s.readReg
 
 /-- **`brk #1` has no machine step**, though the vendored evaluator alone exits 101 there. -/
 theorem brk1_no_step {page : Nat} (s s' : State) (hf : fetch s = some 0xd4200020#32) :
-    ¬ Step page s s' := fun h =>
-  absurd (system_step (imm := 1#16) (h := true) hf (by decide +kernel) (by decide) h).1 (by decide)
+    ¬ Step page s s' :=
+  outside_no_step hf (i := .system true 1#16) (by decide +kernel) rfl (by decide) nofun
+
+/-- The system instructions the vendored evaluator runs with semantics Linux and the CPU leave
+open: `DC ZVA, x0` (64 bytes zeroed), `MRS x0, DCZID_EL0` (`x0 := 4`), `WFI` (a no-op) and
+`DMB ISH` (a no-op), with their decoded forms. -/
+def systemWords : List (BitVec 32 × Instr) :=
+  [(0xd50b7420#32, .dcZva (.gpr 0#5)), (0xd53b00e0#32, .sysReg true 0x5807#15 (.gpr 0#5)),
+   (0xd503207f#32, .hint 3#7), (0xd5033bbf#32, .barrier 0xb#4 5#3)]
+
+/-- **None of them has a machine step**: each decodes to its form, which the system-instruction class
+holds and the allow-list does not. Adding any of them to the allow-list (or dropping its constructor
+from `systemClass`) breaks exactly this control. -/
+theorem systemWords_no_step {page : Nat} (s s' : State) :
+    ∀ p ∈ systemWords, fetch s = some p.1 → ¬ Step page s s' := by
+  intro p hp hf
+  have hd : ∀ q ∈ systemWords, Arm64.decode q.1 = some q.2 ∧ inDomain q.2 = false ∧
+      q.2 ≠ svc0 ∧ ∀ imm, q.2 ≠ .udf imm := by
+    simp only [systemWords, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
+    refine ⟨⟨by decide +kernel, rfl, by decide, nofun⟩, ⟨by decide +kernel, rfl, by decide, nofun⟩,
+      ⟨by decide +kernel, rfl, by decide, nofun⟩, ⟨by decide +kernel, rfl, by decide, nofun⟩⟩
+  obtain ⟨h1, h2, h3, h4⟩ := hd p hp
+  exact outside_no_step hf h1 h2 h3 h4
+
+/-- **`NOP`, the allow-list's one entry, does step**, by the vendored evaluator: removing it from
+`systemAllowed` breaks exactly this control. -/
+theorem nop_steps {page : Nat} (s : State) (run : s.status = .Running)
+    (hf : fetch s = some 0xd503201f#32) : Step page s s.advancePC :=
+  .inst (i := .nop) run hf (by decide) (by decide +kernel) rfl
 
 /-- **`udf #0` kills the process with `SIGILL`**, and nothing else. -/
 theorem udf0_sigill {page : Nat} (s : State) (run : s.status = .Running) (hf : fetch s = some 0#32) :

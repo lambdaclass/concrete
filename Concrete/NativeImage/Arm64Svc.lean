@@ -32,10 +32,12 @@ executable word at the program counter, then
   process with `SIGILL` (`Step.undefined`: status `.Signaled 4`), as Linux does;
 - otherwise decode it with the vendored decoder; `svc #0` takes `SvcStep`, and any other
   instruction runs by `execInstWithSvc noSyscalls` only if it is in the checked Linux domain
-  (`inDomain`): every exception-generating or system instruction but `svc #0` is outside it, so
-  `brk` (which the vendored evaluator turns into `.Exited 101` or `.Halted`, where Linux delivers
-  `SIGTRAP`), `hlt` and `svc #imm` with `imm ≠ 0` have no successor, and neither has a vendored
-  `udf`.
+  (`inDomain`): the whole system-instruction class (`systemClass`: exception generation, hints,
+  barriers, system-register moves, `DC ZVA`, `UDF`) is outside it except the allow-list
+  (`systemAllowed`: only `NOP`). So `brk` (which the vendored evaluator turns into `.Exited 101` or
+  `.Halted`, where Linux delivers `SIGTRAP`), `hlt`, `svc #imm` with `imm ≠ 0`, `WFI`, `DC ZVA`
+  (64 bytes in the vendored model, `4 << DCZID_EL0.BS` on the CPU), `MRS Xt, DCZID_EL0` and the
+  barriers have no successor (`outside_no_step`), and neither has a vendored `udf`.
 
 A fetch that fails, a word the decoder refuses and an instruction outside the domain have no
 successor. Such a state is stuck: the checker's theorem must prove no run reaches one
@@ -111,14 +113,29 @@ def fetch (s : State) : Option (BitVec 32) :=
 /-- A word in A64's permanently undefined space `0x0000xxxx` (`UDF #imm16`). -/
 def udfWord (w : BitVec 32) : Bool := w.toNat < 2 ^ 16
 
+/-- **The system-instruction class** of the vendored syntax: A64's "branches, exception generating
+and system instructions" group less its branches. Exception generation (`svc`, `brk`, `hlt`:
+`.system`), hints (`.nop` is `HINT #0`; `.hint` every other, among them `WFI`, `WFE`, `YIELD`,
+`SEV`, `PACIASP`, `BTI`), barriers and `CLREX` (`.barrier`), system-register moves (`MRS`, `MSR`:
+`.sysReg`, among them `MRS Xt, DCZID_EL0`), `DC ZVA` (`.dcZva`), and the permanently undefined
+`UDF` (`.udf`). Their vendored semantics fix what Linux and the CPU leave open (a `DC ZVA` block of
+64 bytes and `DCZID_EL0 = 4`, `WFI` as a no-op, `brk` as an exit), so none runs on the vendored
+evaluator unless the allow-list names it. -/
+def systemClass : Instr → Bool
+  | .nop | .hint _ | .barrier .. | .sysReg .. | .dcZva _ | .system .. | .udf _ => true
+  | _ => false
+
+/-- **The allow-list**: the system instructions slice-0 images need, run by the vendored evaluator.
+Only `NOP` (`HINT #0`, which the vendored decoder reads as `.nop`): the LCB images align with it,
+and its vendored semantics (advance the program counter) are the architecture's. `svc #0` is not
+on it: it has its own rule (`Step.svc`), and so has a UDF word (`Step.undefined`). -/
+def systemAllowed : Instr → Bool
+  | .nop => true
+  | _ => false
+
 /-- **The checked Linux instruction domain**: the decoded instructions the machine runs with the
-vendored evaluator. Every system or exception-generating instruction is outside it (`svc #0` has
-its own rule, `Step.svc`), and so is a vendored `udf` (UDF words have their own rule,
-`Step.undefined`). -/
-def inDomain : Instr → Bool
-  | .system .. => false
-  | .udf _ => false
-  | _ => true
+vendored evaluator. Every instruction of the system class is outside it except the allow-list's. -/
+def inDomain (i : Instr) : Bool := !systemClass i || systemAllowed i
 
 /-- The status of a process killed by `SIGILL`. -/
 def sigillStatus : ExecStatus := .Signaled (BitVec.ofNat 7 Syscall.sigill)
@@ -129,8 +146,8 @@ inductive Step (page : Nat) : State → State → Prop where
       (hu : udfWord w = false) (hd : Arm64.decode w = some svc0) (h : SvcStep page s s') :
       Step page s s'
   | inst {s : State} {w : BitVec 32} {i : Instr} (run : s.status = .Running) (hf : fetch s = some w)
-      (hu : udfWord w = false) (hd : Arm64.decode w = some i) (hi : i ≠ svc0)
-      (hdom : inDomain i = true) : Step page s (execInstWithSvc noSyscalls i s)
+      (hu : udfWord w = false) (hd : Arm64.decode w = some i) (hdom : inDomain i = true) :
+      Step page s (execInstWithSvc noSyscalls i s)
   /-- A permanently undefined word: Linux delivers `SIGILL`, which kills the process. -/
   | undefined {s : State} {w : BitVec 32} (run : s.status = .Running) (hf : fetch s = some w)
       (hu : udfWord w = true) : Step page s (s.setStatus sigillStatus)
@@ -300,22 +317,61 @@ theorem step_svc_iff {page : Nat} {s s' : State} {w : BitVec 32} (hf : fetch s =
   · intro h
     cases h with
     | svc run _ _ _ h => exact ⟨run, h⟩
-    | inst _ hf' _ hd' hi =>
-      rw [hf] at hf'; cases hf'; rw [hd] at hd'; cases hd'; exact absurd rfl hi
+    | inst _ hf' _ hd' hdom =>
+      rw [hf] at hf'; cases hf'; rw [hd] at hd'; cases hd'; cases hdom
     | undefined _ hf' hu' => rw [hf] at hf'; cases hf'; rw [hu] at hu'; cases hu'
   · rintro ⟨run, h⟩; exact .svc run hf hu hd h
 
-/-- **No system instruction but `svc #0` ends a run as an exit**: at a running state whose fetched
-word the vendored decoder reads as `.system h imm` other than `svc #0` (a `brk`, which the vendored
-evaluator turns into `.Exited 101` or `.Halted`, or `svc #imm` with `imm ≠ 0`), the only step is
-`SIGILL`, and only if the word is in the UDF space; otherwise there is none. -/
-theorem system_step {page : Nat} {s s' : State} {w : BitVec 32} {h : Bool} {imm : BitVec 16}
-    (hf : fetch s = some w) (hd : Arm64.decode w = some (.system h imm)) (hne : Instr.system h imm ≠ svc0)
-    (hs : Step page s s') : udfWord w = true ∧ s' = s.setStatus sigillStatus := by
+private theorem beq_false_of_toNat_lt {w c : BitVec 32} (hw : w.toNat < 2 ^ 16)
+    (hc : 2 ^ 16 ≤ c.toNat) : (w == c) = false := by
+  rw [beq_eq_false_iff_ne]; intro e; rw [e] at hw; omega
+
+/-- **A UDF word decodes to nothing or to a vendored `udf`**: the decoder's rules that come before its
+`udf` rule (`NOP`, `svc`, `brk`, `HINT`) all need a bit above bit 15. So a word the decoder reads as
+any other instruction is not a UDF word, and `Step.undefined` never applies to it. -/
+theorem decode_udfWord {w : BitVec 32} (h : udfWord w = true) :
+    Arm64.decode w = none ∨ ∃ imm, Arm64.decode w = some (.udf imm) := by
+  by_cases h0 : w = 0#32
+  · subst h0; left; decide +kernel
+  · right
+    have hlt : w.toNat < 2 ^ 16 := by simpa [udfWord] using h
+    have hand : ∀ m : BitVec 32, (w &&& m).toNat < 2 ^ 16 := fun m => by
+      rw [BitVec.toNat_and]; exact Nat.lt_of_le_of_lt Nat.and_le_left hlt
+    have e1 := beq_false_of_toNat_lt (c := 0xd503201f#32) hlt (by decide)
+    have e2 := beq_false_of_toNat_lt (c := 0xd4000001#32) (hand 0xffe0001f#32) (by decide)
+    have e3 := beq_false_of_toNat_lt (c := 0xd4200000#32) (hand 0xffe0001f#32) (by decide)
+    have e4 := beq_false_of_toNat_lt (c := 0xd503201f#32) (hand 0xfffff01f#32) (by decide)
+    have e5 : ((w &&& 0xffff0000#32) == 0x00000000#32 && w != 0#32) = true := by
+      simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, h0, not_false_eq_true, and_true, beq_iff_eq]
+      apply BitVec.eq_of_getLsbD_eq
+      intro i hi
+      rw [BitVec.getLsbD_and]
+      by_cases h16 : i < 16
+      · have : ∀ j : Fin 16, (0xffff0000#32).getLsbD j = false := by decide
+        simp [this ⟨i, h16⟩]
+      · have : w.getLsbD i = false := by
+          rw [← BitVec.testBit_toNat]
+          exact Nat.testBit_lt_two_pow
+            (Nat.lt_of_lt_of_le hlt (Nat.pow_le_pow_right (by decide) (by omega)))
+        simp [this]
+    exact ⟨_, by rw [Arm64.decode]; simp only [e1, e2, e3, e4, e5]; rfl⟩
+
+/-- **An instruction outside the domain has no step**: at a state whose fetched word the vendored
+decoder reads as an instruction outside the checked Linux domain, other than `svc #0` (its own rule)
+and a vendored `udf` (a UDF word: `SIGILL`), the machine has no step. So no `brk` exits (which the
+vendored evaluator alone turns into `.Exited 101` or `.Halted`), and no `hlt`, `svc #imm` with
+`imm ≠ 0`, `WFI`, `DC ZVA`, `MRS`, `MSR` or barrier runs. -/
+theorem outside_no_step {page : Nat} {s s' : State} {w : BitVec 32} {i : Instr}
+    (hf : fetch s = some w) (hd : Arm64.decode w = some i) (hdom : inDomain i = false)
+    (hi : i ≠ svc0) (hu : ∀ imm, i ≠ .udf imm) : ¬ Step page s s' := by
+  intro hs
   cases hs with
-  | svc _ hf' _ hd' => rw [hf] at hf'; cases hf'; rw [hd] at hd'; cases hd'; exact absurd rfl hne
-  | inst _ hf' _ hd' _ hdom => rw [hf] at hf'; cases hf'; rw [hd] at hd'; cases hd'; cases hdom
-  | undefined _ hf' hu => rw [hf] at hf'; cases hf'; exact ⟨hu, rfl⟩
+  | svc _ hf' _ hd' => rw [hf] at hf'; cases hf'; rw [hd] at hd'; cases hd'; exact hi rfl
+  | inst _ hf' _ hd' hdom' => rw [hf] at hf'; cases hf'; rw [hd] at hd'; cases hd'; rw [hdom] at hdom'; cases hdom'
+  | undefined _ hf' hw =>
+    rw [hf] at hf'; cases hf'
+    rcases decode_udfWord hw with e | ⟨imm, e⟩ <;> rw [hd] at e <;> cases e
+    exact hu imm rfl
 
 /-! ## Linking to the entry state -/
 

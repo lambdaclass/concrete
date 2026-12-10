@@ -369,48 +369,64 @@ def wordAt (bytes : ByteArray) (seg : Segment) (i : Insn) : Nat :=
   let o := seg.fileOffset + (i.address - seg.address)
   (List.range 4).foldl (fun acc k => acc + (bytes.get! (o + k)).toNat * 256 ^ k) 0
 
-/-- How the checker's machine (`Arm64Svc.Step`) treats a word: a UDF word (`SIGILL`,
-`Arm64Svc.udfWord`), `svc #0`, a decoded instruction inside the checked Linux domain
-(`Arm64Svc.inDomain`) or outside it (no step), or a word the vendored decoder refuses (no step). -/
-inductive MachineWord where
-  | udf | svc | inDomain | outside | refused
+/-- What the vendored DeepMind decoder (`Arm64.decode`) makes of a word, recorded whatever the machine
+does with it: `svc #0`, an instruction inside the checked Linux domain (`Arm64Svc.inDomain`), one
+outside it, or nothing (refused). -/
+inductive Decoded where
+  | svc | inDomain | outside | refused
   deriving DecidableEq
 
-def machineWord (w : BitVec 32) : MachineWord :=
-  if Arm64Svc.udfWord w then .udf
-  else match Arm64.decode w with
-    | none => .refused
-    | some i => if i = Arm64Svc.svc0 then .svc else if Arm64Svc.inDomain i then .inDomain else .outside
+def decoded (w : BitVec 32) : Decoded :=
+  match Arm64.decode w with
+  | none => .refused
+  | some i => if i = Arm64Svc.svc0 then .svc else if Arm64Svc.inDomain i then .inDomain else .outside
+
+/-- How the checker's machine (`Arm64Svc.Step`) treats a word: the decoder's result, and separately
+whether the word is a UDF word (`Arm64Svc.udfWord`), where the machine's step is `SIGILL` whatever
+the decoder makes of it. -/
+structure MachineWord where
+  decoder : Decoded
+  udf : Bool
+  deriving DecidableEq
+
+def machineWord (w : BitVec 32) : MachineWord := ⟨decoded w, Arm64Svc.udfWord w⟩
+
+/-- The machine steps at the word: `SIGILL` at a UDF word, otherwise `svc #0` or an instruction in
+the domain. -/
+def MachineWord.steps (m : MachineWord) : Bool :=
+  m.udf || m.decoder == .svc || m.decoder == .inDomain
 
 /-- Per instruction of an aarch64 image: its form, whether the census reaches it, and how the
-machine of the checker treats its word (`machineWord`: the vendored DeepMind decoder, `Arm64.decode`,
-and the domain). -/
+machine of the checker treats its word (`machineWord`). -/
 def vendoredDecodes (bytes : ByteArray) (c : ImageCensus) : List (String × Bool × MachineWord) :=
   c.code.flatMap fun code => code.insns.map fun i =>
     (i.form, c.reach.reachable.contains i.address, machineWord (BitVec.ofNat 32 (wordAt bytes code.segment i)))
 
 /-- The coverage rows (`vendored` form, then swept words the vendored decoder decodes and refuses,
-then reachable words it decodes, refuses, and decodes to an instruction outside the domain, over the
-target's images) and the violations: a reachable word of a form other than `udf` that the machine
-has no step for (refused, or outside the domain), a `udf` word that is not a UDF word, or a UDF word
-of another form. `udf #0` is the entry object's permanently undefined word
-(`Concrete.NativeEntry.udf0`); the machine's step there is `SIGILL`. -/
+then reachable words it decodes, refuses, and decodes to an instruction outside the domain, then
+reachable UDF words, over the target's images) and the violations: a reachable word of a form other
+than `udf` where the machine has no step or steps by `SIGILL` (a UDF word), a `udf` word that is not
+a UDF word, or a UDF word of another form. The decoder's acceptance is counted as it is: it accepts
+`udf #imm` for `imm ≠ 0` and refuses `udf #0`, and either way the machine's step there is `SIGILL`.
+`udf #0` is the entry object's permanently undefined word (`Concrete.NativeEntry.udf0`). -/
 def vendoredCoverage (rows : List (String × Bool × MachineWord)) : String × List String := Id.run do
   let forms := (rows.map (·.1)).foldl (fun acc k => bump k acc) []
-  let decoded (m : MachineWord) := m == .svc || m == .inDomain || m == .outside
-  let mut text := s!"vendored-decoder words={rows.length} refused={(rows.filter (!decoded ·.2.2)).length} " ++
-    s!"udf={(rows.filter (·.2.2 == .udf)).length} outside-domain={(rows.filter (·.2.2 == .outside)).length}\n"
+  let accepted (m : MachineWord) := m.decoder != .refused
+  let mut text := s!"vendored-decoder words={rows.length} refused={(rows.filter (!accepted ·.2.2)).length} " ++
+    s!"udf-words={(rows.filter (·.2.2.udf)).length} " ++
+    s!"outside-domain={(rows.filter (·.2.2.decoder == .outside)).length}\n"
   let mut errors := []
   for (form, _) in forms do
     let mine := rows.filter (·.1 == form)
     let n (p : Bool × MachineWord → Bool) := (mine.filter fun r => p r.2).length
-    text := text ++ s!"vendored\t{n (decoded ·.2)}\t{n (!decoded ·.2)}\t{n fun r => r.1 && decoded r.2}\t" ++
-      s!"{n fun r => r.1 && !decoded r.2}\t{n fun r => r.1 && r.2 == .outside}\t{form}\n"
+    text := text ++ s!"vendored\t{n (accepted ·.2)}\t{n (!accepted ·.2)}\t{n fun r => r.1 && accepted r.2}\t" ++
+      s!"{n fun r => r.1 && !accepted r.2}\t{n fun r => r.1 && r.2.decoder == .outside}\t" ++
+      s!"{n fun r => r.1 && r.2.udf}\t{form}\n"
     if form == "udf" then
-      if n (·.2 != .udf) != 0 then errors := errors ++ [s!"a udf word is not in the UDF space"]
+      if n (!·.2.udf) != 0 then errors := errors ++ [s!"a udf word is not in the UDF space"]
     else
-      if n (·.2 == .udf) != 0 then errors := errors ++ [s!"a {form} word is in the UDF space"]
-      if n (fun r => r.1 && (r.2 == .refused || r.2 == .outside)) != 0 then
+      if n (·.2.udf) != 0 then errors := errors ++ [s!"a {form} word is in the UDF space"]
+      if n (fun r => r.1 && !r.2.steps) != 0 then
         errors := errors ++ [s!"the machine has no step at a reachable {form} word"]
   return (text, errors)
 
@@ -457,11 +473,11 @@ def renderTarget (t : Target) : IO (String × String × List String) := do
   if t == .aarch64Linux then
     let (rows, violations) := vendoredCoverage vendored
     text := text ++ "# `vendored` rows: per form, over the four images, swept words the vendored DeepMind decoder\n" ++
-      "# (Arm64.decode) decodes and refuses (a UDF word counts as refused: the machine never decodes\n" ++
-      "# it), then reachable words it decodes, refuses, and decodes to an\n" ++
-      "# instruction outside the checked Linux domain (Arm64Svc.inDomain). Every reachable word but a\n" ++
-      "# `udf` must decode inside the domain or be `svc #0`; every `udf` word, and no other, is a UDF\n" ++
-      "# word, where the machine's step is SIGILL.\n" ++ rows
+      "# (Arm64.decode) decodes and refuses, then reachable words it decodes, refuses, and decodes to an\n" ++
+      "# instruction outside the checked Linux domain (Arm64Svc.inDomain), then reachable UDF words\n" ++
+      "# (Arm64Svc.udfWord), where the machine's step is SIGILL whatever the decoder makes of the word.\n" ++
+      "# Every reachable word but a `udf` must decode inside the domain or be `svc #0`; every `udf`\n" ++
+      "# word, and no other, is a UDF word.\n" ++ rows
     errors := errors ++ violations.map (s!"{t.name}: " ++ ·)
   return (text, fixtures, errors)
 
@@ -544,11 +560,16 @@ def decoderControls : List (String × Bool) := [
     formsFunctional .aarch64Linux [("f", "lsl"), ("f", "lsr"), ("f", "ubfx")] == [] &&
     formsFunctional .aarch64Linux [("f", "lsl"), ("f", "asr")] != []),
   ("a reachable brk #1 (which the vendored evaluator alone exits 101 on) has no machine step; unreached, it passes",
-    machineWord 0xd4200020#32 == .outside &&
+    (machineWord 0xd4200020#32).decoder == .outside &&
     (vendoredCoverage [("brk", true, machineWord 0xd4200020#32)]).2 != [] &&
     (vendoredCoverage [("brk", false, machineWord 0xd4200020#32)]).2 == []),
-  ("udf #0 is a UDF word (SIGILL); a udf form word outside the UDF space, and a UDF word of another form, are reported",
-    machineWord 0#32 == .udf && (vendoredCoverage [("udf", true, machineWord 0#32)]).2 == [] &&
+  ("reachable DC ZVA, MRS DCZID_EL0, WFI and DMB have no machine step; NOP has one",
+    [0xd50b7420#32, 0xd53b00e0#32, 0xd503207f#32, 0xd5033bbf#32].all (fun w =>
+      (machineWord w).decoder == .outside && (vendoredCoverage [("sys", true, machineWord w)]).2 != []) &&
+    (vendoredCoverage [("nop", true, machineWord 0xd503201f#32)]).2 == []),
+  ("udf #0 is a UDF word the decoder refuses, udf #1 one it accepts; both pass as udf, and a udf form word outside the UDF space, and a UDF word of another form, are reported",
+    machineWord 0#32 == ⟨.refused, true⟩ && machineWord 1#32 == ⟨.outside, true⟩ &&
+    (vendoredCoverage [("udf", true, machineWord 0#32), ("udf", true, machineWord 1#32)]).2 == [] &&
     (vendoredCoverage [("udf", false, machineWord 0xd4000001#32)]).2 != [] &&
     (vendoredCoverage [("nop", false, machineWord 0#32)]).2 != [])]
 

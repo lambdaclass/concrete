@@ -714,8 +714,10 @@ axioms of every constant they declare). These definitions are trusted: once regi
 over them (`Concrete.NativeImage.Arm64Svc`) is part of the process and system-call model, whose
 fidelity to Linux is the separate process-model premise R-0754 names; it is not registered either.
 Its machine step runs a vendored instruction only inside the checked Linux domain
-(`Arm64Svc.inDomain`: no system or exception-generating instruction but `svc #0`, so a `brk`,
-which the vendored evaluator alone would end as an exit, has no step), takes a UDF word to
+(`Arm64Svc.inDomain`: no instruction of the system class, exception generation, hints, barriers,
+system-register moves, `DC ZVA` and `UDF`, but the allow-list's `NOP`; `svc #0` has its own rule.
+So a `brk`, which the vendored evaluator alone would end as an exit, has no step, nor has `WFI`,
+`DC ZVA` or `MRS Xt, DCZID_EL0`, whose vendored semantics fix what the CPU leaves open), takes a UDF word to
 `SIGILL`, and admits death by `SIGPIPE` at a `write`; the launch premise `StderrReady`
 (`P_stderr_exit` above) is what excludes that and the other non-delivering `write` outcomes.
 The freestanding aarch64-linux images link Concrete's entry object (`Concrete.NativeEntry`,

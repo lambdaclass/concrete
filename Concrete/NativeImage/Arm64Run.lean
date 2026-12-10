@@ -201,7 +201,7 @@ theorem next_step {page : Nat} {pol : WritePolicy} {s s' : State} (h : next page
           · next hi => subst hi; exact .svc run hf hu hd (svcNext_step h)
           · next hi =>
             split at h
-            · next hdom => cases h; exact .inst run hf hu hd hi hdom
+            · next hdom => cases h; exact .inst run hf hu hd hdom
             · cases h
   · cases h
 
@@ -301,11 +301,13 @@ theorem ready_step_eq {page : Nat} {s t u : State} (hr : readyAt page s = true)
       unfold svcNext at hn; rw [hc] at hn; cases hn; rfl
     | refuse hc =>
       unfold svcNext at hn; rw [hc] at hn; cases hn; rfl
-  | inst run hf hu hd hi hdom =>
+  | inst run hf hu hd hdom =>
     unfold next at hn
     rw [ite_eq_left_of_eq_true _ _ (eq_true run), hf] at hn
-    simp only [hu, Bool.false_eq_true, ↓reduceIte, hd, hi, hdom] at hn
-    cases hn; rfl
+    simp only [hu, Bool.false_eq_true, ↓reduceIte, hd, hdom] at hn
+    split at hn
+    · next e => subst e; cases hdom
+    · cases hn; rfl
   | undefined run hf hu =>
     unfold next at hn
     rw [ite_eq_left_of_eq_true _ _ (eq_true run), hf] at hn
