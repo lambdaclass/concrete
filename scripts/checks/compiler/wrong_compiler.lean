@@ -971,7 +971,7 @@ def Exec.real (base : FilePath) (fault : Option (String × FaultKind)) : Exec :=
 
 /-- The wrapper: run the tool at `site` (registered in `toolSites`) and class how it ended, with
 `BOUNDED_ANSWER` naming a fresh, absent answer file next to `cwd`; `classify` reads what the
-tool wrote there (`helperClass`) and the run. An injected failure at `site` fails it as its kind
+tool wrote there (`helperClass`; a file over 16 bytes is no answer) and the run. An injected failure at `site` fails it as its kind
 says (`FaultKind`) and is classed by the same classifier. A site that is not registered is the
 runner's own error. -/
 def Exec.tool (x : Exec) (site : String) (classify : Option String → Run → ToolClass) (cwd : FilePath)
@@ -987,7 +987,10 @@ def Exec.tool (x : Exec) (site : String) (classify : Option String → Run → T
     | some .lost => pure ⟨.lost, s!"bounded_tool: injected failure at {site}: no outcome"⟩
     | some .lake => x.run site cwd secs grace (x.lakeFault script) env
     | none => x.run site cwd secs grace script env
-  let reported ← if ← answer.pathExists then some <$> IO.FS.readFile answer else pure none
+  -- An answer is a status and a newline: a larger file is no answer (read at most 16 bytes).
+  let reported ← if ← answer.pathExists then
+      if (← answer.metadata).byteSize ≤ 16 then some <$> IO.FS.readFile answer else pure none
+    else pure none
   if ← answer.pathExists then IO.FS.removeFile answer
   return (r, classify reported r)
 
