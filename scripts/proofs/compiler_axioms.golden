@@ -7599,6 +7599,7 @@ Concrete.NativeImage.Syscall.instDecidableEqWriteOutcome.decEq._proof_3
 Concrete.NativeImage.Syscall.instDecidableEqWriteOutcome.decEq._proof_4	
 Concrete.NativeImage.Syscall.instDecidableEqWriteOutcome.decEq._proof_5	
 Concrete.NativeImage.Syscall.instDecidableEqWriteOutcome.decEq._proof_6	
+Concrete.NativeImage.Syscall.instDecidablePredNatErrnoValid._proof_1	
 Concrete.NativeImage.Syscall.low32.eq_1	
 Concrete.NativeImage.Syscall.maxErrno.eq_1	
 Concrete.NativeImage.Syscall.maxRwCount_wf	

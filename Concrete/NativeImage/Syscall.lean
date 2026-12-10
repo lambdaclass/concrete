@@ -23,7 +23,8 @@ binds it to AArch64's `svc #0`, and the x86-64 port binds it to `syscall`.
   (`sigpipe`) when the reader has closed and the signal has its default disposition, which the
   ISA binding models as its own outcome (`Arm64Svc.SvcStep.sigpipe`), or it blocks forever, which
   a relation of steps represents as a run that never ends. Neither is excluded here: excluding
-  them is the launch premise `Arm64Run.StderrReady`.
+  them, at the `write`s it constrains, is the launch premise `Arm64Run.StderrReady` (stated in its
+  documentation).
 - `Delivers` is what delivering `k` bytes reads: the buffer's first `k` bytes as the process can
   read them, without wrapping past `2^64`.
 - `exitStatus` is the status a parent observes after `exit_group(code)`: `code mod 256`.
@@ -133,6 +134,14 @@ def maxRwCount (page : Nat) : Nat := (2 ^ 31 - 1) / page * page
 /-- `MAX_ERRNO`: a return word in `[2^64 - 4095, 2^64)` is `-errno`. -/
 def maxErrno : Nat := 4095
 
+/-- **An `errno` a failing `write` can return**: `1 ≤ errno ≤ MAX_ERRNO`, so its return word
+`2^64 - errno` lies in Linux's `-errno` range and is never `0`. The one statement of the rule: the
+failure clause of `WriteOutcome.Allowed`, the executor's `.failed` policy (`Arm64Run.svcNext`) and
+`Arm64Run.FailedWrite` all use it. -/
+def ErrnoValid (errno : Nat) : Prop := 1 ≤ errno ∧ errno ≤ maxErrno
+
+instance : DecidablePred ErrnoValid := fun _ => inferInstanceAs (Decidable (_ ∧ _))
+
 /-- What a `write` call returns. -/
 inductive WriteOutcome where
   /-- `k` bytes delivered, in order, from the start of the buffer. -/
@@ -146,7 +155,7 @@ namespace WriteOutcome
 /-- The outcomes Linux allows for `write(fd, buf, count)` on a profile with this page size. -/
 def Allowed (page count : Nat) : WriteOutcome → Prop
   | .delivered k => k ≤ count ∧ k ≤ maxRwCount page
-  | .failed errno => 1 ≤ errno ∧ errno ≤ maxErrno
+  | .failed errno => ErrnoValid errno
 
 /-- The number of bytes delivered. -/
 def count : WriteOutcome → Nat

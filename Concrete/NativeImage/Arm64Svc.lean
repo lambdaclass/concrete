@@ -24,8 +24,8 @@ reads them (`x8`'s low 32 bits the number, `x0`–`x2` the arguments; `Syscall.d
 - any other number: the status becomes the vendored `noSyscalls` exception, so the process is
   refused, never continued (`refuse_status`).
 
-The relation makes no progress claim. That a run's `write` to fd 2 returns, with at least one
-byte delivered, is the launch premise `Arm64Run.StderrReady`, not a property of `SvcStep`.
+The relation makes no progress claim. Which `write`s to fd 2 must return, and what, is the launch
+premise `Arm64Run.StderrReady` (stated in its documentation), not a property of `SvcStep`.
 
 `Step` places this relation in the machine: from a running state, fetch the 4-byte-aligned
 executable word at the program counter, then
