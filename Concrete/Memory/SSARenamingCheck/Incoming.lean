@@ -511,7 +511,8 @@ graph's `BindingCache`. Every later fact reserves the same units from the cache
 `meteredTable_eq_cachedTable` proves the two tables equal. `checkIncomingFast` passes exactly this
 table to `checkIncomingWith`. That no cache is built before the first reservation is an
 evaluation-order property of the compiled code, checked (not proved) by
-`scripts/checks/compiler/ssa_zero_budget.lean`, which also times this table on its own. -/
+`scripts/checks/compiler/ssa_zero_budget.lean`, which compares the runtime's allocation counts
+of the whole check and of this table with the metered reference's. -/
 def cachedTable (site : Occurrence) (graph : EarlyMemGraph slice) (roots : List BlockId) :
     (facts : List Fact) →
     CheckM { rows : List (Fact × List BindingNode) // rows = closureTable graph roots facts }
