@@ -199,7 +199,16 @@ manifest, about 8.4 s. Round 8: the LCB controls take the body and the receipt f
 under 120 s: `ConcreteChecks/Evidence/Replay.lean` and its submodules 36 to 97 s, `ReplayLLVM.lean`
 and its submodule about 86 s each. Their peak memory, 5.5 to 12 GB, is the kernel's evaluation of
 one control (12 GB for the unchecked build's publication replayed for both routes, also when the
-two replays are separate declarations), which splitting modules does not reduce. SHA-256 of the certificate's canonical encoding (about 1.5 KB, computed by
+two replays are separate declarations), which splitting modules does not reduce. Round 9: the
+kernel no longer evaluates the whole checked term on a receipt, which decodes the file and so forces
+every recorded digest (reading the produced receipt alone took 19.7 s and 5.4 GB); the controls
+evaluate small facts (a run, the record limits on a file, a receipt's own field checks, a failed
+claim selection) and conclude through the terms' structural lemmas (`Replay.Checks.iff_fields`,
+`Replay.check_refused`, `Replay.check_unselected` and their LLVM forms) and the producer's
+specifications. Every module of `ConcreteChecks/Certificate` and `ConcreteChecks/Evidence` then
+takes at most 55 s and 3.6 GiB (`ConcreteChecks/Certificate/Manifest.lean` 54.9 s,
+`ConcreteChecks/Certificate/Substitution.lean` 3.58 GiB; the replay controls 0.5 to 33 s and 1.2
+to 3.6 GiB), of which importing the replay fixtures is about 1.7 GB. SHA-256 of the certificate's canonical encoding (about 1.5 KB, computed by
 the kernel) takes about 3.6 s by the list form against 138 s and 25 GB by the array form
 `Sha256.hash`, which reads its padded input by index; `ByteArray` equality of the 733-byte body
 takes 26 s against 0.3 s for the byte lists, so the terms compare lists. A receipt near the record
@@ -241,8 +250,14 @@ terms themselves. The width and count controls are on `Replay.check`: each takes
 the guard-free term (`Replay.checkWith Records.receiptFile.read`) accepts, one at the bound, which
 replay accepts, and one past it, which replay refuses. A term that bypassed the guard would accept
 both, so the controls fail. The byte bound is stated for all three terms: each refuses every file
-longer than the magic and 1 MiB. No receipt nests 64 nodes deep, so the depth bound cannot be shown
-refusing a well-formed receipt at the replay level; it is controlled on `Records.within` alone. The decided graph checks
+longer than the magic and 1 MiB. No receipt nests more than 21 nodes and no refusal certificate more
+than 37 (`Records.receipt_depth`, `Records.refusalCertificate_depth`), so the depth bound refuses no
+record a guard-free term accepts (`Records.within_receipt`, `Records.within_refusal`) and no control
+can show it refusing a well-formed record. The depth controls are on the files of 64 and 65 nested
+nodes: the file of 64 is within the limits and refused only by the typed decoders, and each of the
+three terms refuses the file of 65, for every registry and input, by the limits, before any typed
+decoding (`Replay.check_eq_within`, `Replay.checkLLVM_eq_within`, `Replay.checkRefusal_eq_within`).
+The decided graph checks
 (`OrderedGraph`, `HasDependencies`, `HasEvidence`) are cubic in the number of graph nodes in the
 worst case (every node against every dependency against every node), so a hostile receipt within
 the limits can make kernel replay slow, never accept more.

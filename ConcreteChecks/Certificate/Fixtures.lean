@@ -29,19 +29,20 @@ def testEvidenceReader : ClaimEvidence ConcreteSpec.StageInterface.slice0 := ⟨
 /-- The test claim registration: the Slice 0 claims over the test evidence reader. -/
 def testClaims : ClaimRegistry := slice0Claims testEvidenceReader
 
-/-- The checked Slice 0 key of `backend`. -/
-abbrev checkedKey (backend : Interfaces.BackendKind) : Driver.InstanceKey :=
-  ⟨ConcreteSpec.StageInterface.slice0, backend, .checked⟩
+/-- The Slice 0 key of `backend` and `route`. -/
+abbrev testKey (backend : Interfaces.BackendKind) (route : Interfaces.Route) : Driver.InstanceKey :=
+  ⟨ConcreteSpec.StageInterface.slice0, backend, route⟩
 
-/-- The claim a checked Slice 0 build of `backend` records: the CLI's registered claim (`slice0Claims`,
-here with the test evidence reader), in the library's record format. -/
-abbrev testClaim (backend : Interfaces.BackendKind) : Driver.ClaimId :=
-  Driver.slice0Claim Evidence.Records.format (checkedKey backend)
+/-- The claim a Slice 0 build of `backend` on `route` records: the CLI's registered claim
+(`slice0Claims`, here with the test evidence reader), in the library's record format. The route is
+always the run's: no fixture defaults it. -/
+abbrev testClaim (backend : Interfaces.BackendKind) (route : Interfaces.Route) : Driver.ClaimId :=
+  Driver.slice0Claim Evidence.Records.format (testKey backend route)
 
-/-- The test selection of the checked Slice 0 instance of `backend`. -/
-def testSelection (backend : Interfaces.BackendKind) {p : Driver.ProfileFor backend} :
-    ClaimSelection (checkedKey backend) p :=
-  ⟨Driver.slice0Instance backend .checked, testClaim backend, testEvidenceReader⟩
+/-- The test selection of the Slice 0 instance of `backend` on `route`. -/
+def testSelection (backend : Interfaces.BackendKind) (route : Interfaces.Route) {p : Driver.ProfileFor backend} :
+    ClaimSelection (testKey backend route) p :=
+  ⟨Driver.slice0Instance backend route, testClaim backend route, testEvidenceReader⟩
 
 def testContext : ReplayContext :=
   ⟨"test compiler".toUTF8, "test spec".toUTF8, testResolve, [], []⟩
@@ -140,18 +141,19 @@ def lcbNative : Evidence.Replay.NativeDigests :=
 abbrev lcbSample : Interfaces.Profile :=
   Premises.RegistryLCBProfile sampleProfile
 
-/-- The verifier's inputs of the test build of `input`'s LCB run with output `output` and published
-body `assembly`, against the root manifest `manifest`: the sample profile's target, the receipt
-environment and the native digests. -/
-def lcbInputs (input : Stages.Input) (output : Interfaces.LCBInput lcbSample) (assembly : String)
-    (manifest : Option ByteArray := none) : Evidence.Replay.BuildInputs :=
-  ⟨ConcreteSpec.StageInterface.slice0, .checked, sampleProfile.target, input, manifest, assembly.toUTF8,
+/-- The verifier's inputs of the test build of `input`'s LCB run on `route` with output `output` and
+published body `assembly`, against the root manifest `manifest`: the sample profile's target, the
+receipt environment and the native digests. -/
+def lcbInputs (route : Interfaces.Route) (input : Stages.Input) (output : Interfaces.LCBInput lcbSample)
+    (assembly : String) (manifest : Option ByteArray := none) : Evidence.Replay.BuildInputs :=
+  ⟨ConcreteSpec.StageInterface.slice0, route, sampleProfile.target, input, manifest, assembly.toUTF8,
     output.runtimeInput, receiptEnv, lcbNative⟩
 
 /-- The verifier read the test build. -/
-theorem lcbInputs_reads (input : Stages.Input) (output : Interfaces.LCBInput lcbSample)
+theorem lcbInputs_reads (route : Interfaces.Route) (input : Stages.Input) (output : Interfaces.LCBInput lcbSample)
     (assembly : String) (manifest : Option ByteArray) :
-    Evidence.Replay.ReadsBuild (lcbInputs input output assembly manifest) (registeredBuild output assembly) answerImage :=
+    Evidence.Replay.ReadsBuild (lcbInputs route input output assembly manifest) (registeredBuild output assembly)
+      answerImage :=
   ⟨rfl, rfl, Digest.sha_of _, Digest.sha_of _, Digest.sha_of _⟩
 
 /-- The test build's link inputs have the native link-input digests. -/
@@ -171,29 +173,33 @@ def certificateGraph : List EvidenceNode :=
    ⟨2, .llvmPrint, .kernelChecked testEvidence, [1]⟩,
    ⟨3, .toolHandoffs, .driverAttested, [2]⟩]
 
-/-- The shape of an LCB certificate of the test build (`lcbCertificateOf_spec`). -/
-abbrev lcbShape (id : BuildIdentity) (bir : Digest .bir) (inputs : LCBInputs) : PreLinkCertificate :=
+/-- The shape of an LCB certificate of the test build on `route` (`lcbCertificateOf_spec`). -/
+abbrev lcbShape (route : Interfaces.Route) (id : BuildIdentity) (bir : Digest .bir) (inputs : LCBInputs) :
+    PreLinkCertificate :=
   ⟨id, sampleProfile, lcbPath sampleProfile.target, bir, .lcb inputs, lcbNative.linkInputs, samplePins,
-    certificateGraph, testClaim .lcb⟩
+    certificateGraph, testClaim .lcb route⟩
 
-/-- **The LCB certificate of the test build**: the producer's (`Evidence.Produce.lcbCertificate`) on the
-verifier's inputs, with the registered claim, the sample profile and its pins, and the certificate
-evidence layered on. -/
-def lcbCertificateOf (input : Stages.Input) (bir : RegistryBIR lcbSample)
+/-- **The LCB certificate of the test build on `route`**: the producer's
+(`Evidence.Produce.lcbCertificate`) on the verifier's inputs for `route`, with the claim the
+registration records for `route` (`testClaim`), the sample profile and its pins, and the certificate
+evidence layered on. The route is the run's: a control passes the route of the run whose carriers
+it certifies. -/
+def lcbCertificateOf (route : Interfaces.Route) (input : Stages.Input) (bir : RegistryBIR lcbSample)
     (output : Interfaces.LCBInput lcbSample) (assembly : String) (manifest : Option ByteArray := none) :
     Option PreLinkCertificate :=
-  (Evidence.Produce.lcbCertificate (lcbInputs input output assembly manifest) (testClaim .lcb) sampleProfile samplePins
-    bir output).map ({ · with evidenceGraph := certificateGraph })
+  (Evidence.Produce.lcbCertificate (lcbInputs route input output assembly manifest) (testClaim .lcb route)
+    sampleProfile samplePins bir output).map ({ · with evidenceGraph := certificateGraph })
 
 /-- What the LCB certificate of the test build records (`Evidence.Produce.lcbCertificate_spec`). -/
-theorem lcbCertificateOf_spec {input : Stages.Input} {bir : RegistryBIR lcbSample}
+theorem lcbCertificateOf_spec {route : Interfaces.Route} {input : Stages.Input} {bir : RegistryBIR lcbSample}
     {output : Interfaces.LCBInput lcbSample} {assembly : String} {manifest : Option ByteArray}
-    {c : PreLinkCertificate} (certified : lcbCertificateOf input bir output assembly manifest = some c) :
+    {c : PreLinkCertificate} (certified : lcbCertificateOf route input bir output assembly manifest = some c) :
     ∃ work id birDigest inputs, manifestSelection manifest = some (id.manifest, id.languageRules, work) ∧
       Evidence.Replay.IdentityChecks receiptEnv input id ∧
       Digest.shaList .bir (Evidence.Wire.Canonical.encode bir) = some birDigest ∧
-      Evidence.Replay.LCBInputsAt (lcbInputs input output assembly manifest) (testClaim .lcb) output (.lcb inputs) ∧
-      c = lcbShape id birDigest inputs := by
+      Evidence.Replay.LCBInputsAt (lcbInputs route input output assembly manifest) (testClaim .lcb route) output
+        (.lcb inputs) ∧
+      c = lcbShape route id birDigest inputs := by
   simp only [lcbCertificateOf, Option.map_eq_some_iff] at certified
   obtain ⟨c, produced, rfl⟩ := certified
   obtain ⟨work, id, birDigest, inputs, selected, identity, hbir, hinputs, rfl⟩ :=
@@ -239,10 +245,10 @@ theorem conditionalPremisesLCB :
 
 /-- The image-validated receipt of an LCB certificate of the test build passes the graph checks:
 its final image depends on the frontend and on every open premise of its binding. -/
-theorem validated_graph (id : BuildIdentity) (bir : Digest .bir) (inputs : LCBInputs)
+theorem validated_graph (route : Interfaces.Route) (id : BuildIdentity) (bir : Digest .bir) (inputs : LCBInputs)
     (cd : Digest .preLinkCertificate) :
     ReceiptGraphChecks (validatedWith allDeps
-      (Evidence.Produce.receiptOf receiptEnv lcbNative.executable (lcbShape id bir inputs) cd)) := by
+      (Evidence.Produce.receiptOf receiptEnv lcbNative.executable (lcbShape route id bir inputs) cd)) := by
   with_unfolding_all
     refine ⟨?_, rfl, rfl, ?_, ?_, ?_, ?_, ?_⟩
     · simp [OrderedGraph, validatedWith, Evidence.Produce.receiptOf, conditionalGraph, testOpenNodes_eq,
@@ -258,15 +264,13 @@ theorem validated_graph (id : BuildIdentity) (bir : Digest .bir) (inputs : LCBIn
     · simp [validatedWith, conditionalGraph, testOpenNodes_eq, HasEvidence, ImageBinding.finalEvidence]
 
 open Interfaces in
-/-- Every successful registered run whose body the in-process assembler accepts has a build whose
-handoff the pinned test tools attest under the pinned resolver, for every LCB certificate of the
-test build. -/
-theorem registeredToolsMatch (route : Route) {input : ConcreteSpec.StageInterface.Source}
-    {output : LCBInput lcbSample}
-    (_ran : (Registry.pipeline (Slice0EndToEnd.passes lcbSample) route).run input = .ok output)
+/-- Every LCB output whose body the in-process assembler accepts has a build whose handoff the
+pinned test tools attest under the pinned resolver, for every LCB certificate of the test build. -/
+theorem registeredToolsMatch {output : LCBInput lcbSample}
     {assembly : String} (assembled : Backend.EmitLCB.assemble output = .ok assembly)
-    (id : BuildIdentity) (bir : Digest .bir) (inputs : LCBInputs) :
-    PreLinkToolsMatch testContext testTools (lcbShape id bir inputs) output (registeredBuild output assembly) := by
+    (route : Route) (id : BuildIdentity) (bir : Digest .bir) (inputs : LCBInputs) :
+    PreLinkToolsMatch testContext testTools (lcbShape route id bir inputs) output
+      (registeredBuild output assembly) := by
   refine ⟨samplePins_match, lcbNative_links output assembly, registeredBuild_revision output assembly, rfl,
     ⟨assembly, assembled, rfl⟩,
     ⟨sampleProfile.tools[2]'(by decide), _,
@@ -282,58 +286,57 @@ def testNoteFormat (linked : ByteArray) : NoteFormat where
   read exe note := exe = (note.map (linked ++ ·)).getD linked
   insertNonLoaded linked note exe := exe = linked ++ note
 
-/-- The registered receipt check of `r` for the build of `input`'s run, against the root manifest
-`manifest`, at the receipt profile `r` records. -/
-abbrev checksOf (input : Stages.Input) (bir : RegistryBIR (Premises.RegistryLCBProfile sampleProfile))
+/-- The registered receipt check of `r` for the build of `input`'s run on `route`, against the root
+manifest `manifest`, at the receipt profile `r` records. -/
+abbrev checksOf (route : Interfaces.Route) (input : Stages.Input) (bir : RegistryBIR (Premises.RegistryLCBProfile sampleProfile))
     (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) (assembly : String) (r : Receipt)
     (manifest : Option ByteArray := none) : Prop :=
   ∃ same : r.certificate.profile = sampleProfile,
-    RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools (testNoteFormat answerImage) input
-      manifest r (same ▸ bir) (same ▸ output) (registeredBuild output assembly) answerImage
+    RegistryReceiptChecks (sel := testSelection .lcb route) receiptContext testTools (testNoteFormat answerImage)
+      input manifest r (same ▸ bir) (same ▸ output) (registeredBuild output assembly) answerImage
 
 open Interfaces in
-/-- **Positive receipt witness at the registered boundary.** For every successful registered checked
-run whose body the in-process assembler accepts and every project whose manifest resolves to the
+/-- **Positive receipt witness at the registered boundary.** For every route, every successful
+registered run on it whose body the in-process assembler accepts and every project whose manifest resolves to the
 sample profile's SSA work limit, the receipt the producer records for the producer's certificate of
 its build passes the registered receipt checks: the receipt and certificate envelopes, tool pins
 and handoff, note, evidence graph, run and project binding (`Evidence.Replay.registryReceiptChecks_of`, from
 the producer's records, `Evidence.Produce.lcbCertificate_spec` and `Evidence.Produce.receipt_spec`). -/
-theorem receiptChecksAt (input : Stages.Input) {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
-    (ran : Driver.carriers (Driver.production lcbSample) .checked input.stageSource = .ok c)
+theorem receiptChecksAt {route : Interfaces.Route} (input : Stages.Input)
+    {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
+    (ran : Driver.carriers (Driver.production lcbSample) route input.stageSource = .ok c)
     {assembly : String} (assembled : Backend.EmitLCB.assemble c.output = .ok assembly)
     {manifest : Option ByteArray} (work : (manifestSelection manifest).map (·.2.2) = some sampleProfile.maxSSAWork)
-    {cert : PreLinkCertificate} (certified : lcbCertificateOf input c.bir c.output assembly manifest = some cert)
+    {cert : PreLinkCertificate} (certified : lcbCertificateOf route input c.bir c.output assembly manifest = some cert)
     {r : Receipt} (recorded : receiptFor cert = some r) :
-    checksOf input c.bir c.output assembly r manifest := by
+    checksOf route input c.bir c.output assembly r manifest := by
   obtain ⟨w, id, birDigest, inputs, selected, identity, hbir, hinputs, rfl⟩ := lcbCertificateOf_spec certified
   obtain ⟨cd, hcd, rfl⟩ := receiptFor_spec recorded
   have project : ProjectMatches manifest id.manifest id.languageRules sampleProfile.maxSSAWork := by
     simp only [selected, Option.map_some, Option.some.injEq] at work
     rw [← work]
     exact selected
-  have output : Driver.run (Driver.production lcbSample) .checked input.stageSource = .ok c.output := by
-    rw [← Driver.carriers_output, ran]; rfl
-  have erased := Driver.run_erase (Driver.production lcbSample) .checked input.stageSource
-  rw [output, Driver.production_eq] at erased
   have envelope : Evidence.Replay.EnvelopeChecks receiptEnv lcbNative.executable
       (validatedWith allDeps (Evidence.Produce.receiptOf receiptEnv lcbNative.executable
-        (lcbShape id birDigest inputs) cd)) := ⟨rfl, rfl, hcd, rfl, rfl⟩
-  have handoff : PreLinkToolsMatch receiptContext testTools (lcbShape id birDigest inputs) c.output
+        (lcbShape route id birDigest inputs) cd)) := ⟨rfl, rfl, hcd, rfl, rfl⟩
+  have handoff : PreLinkToolsMatch receiptContext testTools (lcbShape route id birDigest inputs) c.output
       (registeredBuild c.output assembly) :=
-    registeredToolsMatch .checked erased.symm assembled id birDigest inputs
-  have run : InstanceRunAt (testSelection .lcb (p := ⟨lcbSample, rfl⟩)).inst ⟨lcbSample, rfl⟩ input c.bir c.output :=
+    registeredToolsMatch assembled route id birDigest inputs
+  have run : InstanceRunAt (testSelection .lcb route (p := ⟨lcbSample, rfl⟩)).inst ⟨lcbSample, rfl⟩ input c.bir
+      c.output :=
     ⟨c, ran, rfl, rfl⟩
   refine ⟨rfl, ?_⟩
-  exact Evidence.Replay.registryReceiptChecks_of (i := lcbInputs input c.output assembly manifest)
-    (sel := testSelection .lcb) envelope (validated_graph id birDigest inputs cd) identity project rfl hbir
-    hinputs rfl run rfl receiptEnv_identity (lcbInputs_reads input c.output assembly manifest) handoff ⟨rfl, rfl⟩
+  exact Evidence.Replay.registryReceiptChecks_of (i := lcbInputs route input c.output assembly manifest)
+    (sel := testSelection .lcb route) envelope (validated_graph route id birDigest inputs cd) identity project rfl
+    hbir hinputs rfl run rfl receiptEnv_identity (lcbInputs_reads route input c.output assembly manifest) handoff
+    ⟨rfl, rfl⟩
 
 /-- What the checks recompute of the LCB certificate of the test build: its BIR digest and its LCB
 inputs' carrier digests are `Digest.sha` of the run's carriers. -/
-theorem lcbCertificateOf_sha {input : Stages.Input} {bir : RegistryBIR lcbSample}
+theorem lcbCertificateOf_sha {route : Interfaces.Route} {input : Stages.Input} {bir : RegistryBIR lcbSample}
     {output : Interfaces.LCBInput lcbSample} {assembly : String} {manifest : Option ByteArray}
-    {c : PreLinkCertificate} (certified : lcbCertificateOf input bir output assembly manifest = some c) :
-    ∃ id b inputs, c = lcbShape id b inputs ∧ Digest.sha .bir (payload bir) = some b ∧
+    {c : PreLinkCertificate} (certified : lcbCertificateOf route input bir output assembly manifest = some c) :
+    ∃ id b inputs, c = lcbShape route id b inputs ∧ Digest.sha .bir (payload bir) = some b ∧
       Digest.sha .lcbFunction (payload output.body) = some inputs.function ∧
       Digest.sha .lcbJob (payload (Backend.LCBJob.lcbFunctionJob output.body)) = some inputs.job ∧
       Digest.sha .siteTable (payload output.sites) = some inputs.siteTable ∧
@@ -463,10 +466,10 @@ theorem payload_eq {α : Type} [Evidence.Wire.Canonical α] {a b : α}
   congrArg (fun bytes : List UInt8 => (⟨bytes.toArray⟩ : ByteArray)) same
 
 /-- What the checks recompute of an LCB certificate of the test build, named by its shape. -/
-theorem lcbShape_sha {input : Stages.Input} {bir : RegistryBIR lcbSample}
+theorem lcbShape_sha {route : Interfaces.Route} {input : Stages.Input} {bir : RegistryBIR lcbSample}
     {output : Interfaces.LCBInput lcbSample} {assembly : String} {manifest : Option ByteArray}
     {id : BuildIdentity} {b : Digest .bir} {inputs : LCBInputs}
-    (certified : lcbCertificateOf input bir output assembly manifest = some (lcbShape id b inputs)) :
+    (certified : lcbCertificateOf route input bir output assembly manifest = some (lcbShape route id b inputs)) :
     Digest.sha .bir (payload bir) = some b ∧
       Digest.sha .lcbFunction (payload output.body) = some inputs.function ∧
       Digest.sha .lcbJob (payload (Backend.LCBJob.lcbFunctionJob output.body)) = some inputs.job ∧
@@ -538,7 +541,7 @@ theorem pinsOf_match : ∀ {tools : List ToolInvocation} {pins : List PinnedInvo
 /-- The shape of an LLVM certificate of the test build (`llvmCertificateOf_spec`). -/
 abbrev llvmShape (native : Profile) (id : BuildIdentity) (bir : Digest .bir) (inputs : LLVMInputs)
     (pins : List PinnedInvocation) : PreLinkCertificate :=
-  ⟨id, native, .llvm, bir, .llvm inputs, llvmNative.linkInputs, pins, [], testClaim .llvm⟩
+  ⟨id, native, .llvm, bir, .llvm inputs, llvmNative.linkInputs, pins, [], testClaim .llvm .checked⟩
 
 /-- **The LLVM certificate of the test build** at the native profile `native`: the producer's
 (`Evidence.Produce.llvmCertificate`) on the verifier's inputs, with the registered claim and the
@@ -546,7 +549,7 @@ profile's pins (`pinsOf`). -/
 def llvmCertificateOf (native : Profile) (input : Stages.Input) {p : Interfaces.Profile} (bir : RegistryBIR p)
     (output : Interfaces.LLVMInput p) (manifest : Option ByteArray := none) : Option PreLinkCertificate := do
   let pins ← pinsOf native.tools
-  Evidence.Produce.llvmCertificate (llvmInputs input native.target manifest) (testClaim .llvm) native pins bir output
+  Evidence.Produce.llvmCertificate (llvmInputs input native.target manifest) (testClaim .llvm .checked) native pins bir output
 
 /-- What the LLVM certificate of the test build records (`Evidence.Produce.llvmCertificate_spec`). -/
 theorem llvmCertificateOf_spec {native : Profile} {input : Stages.Input} {p : Interfaces.Profile}
@@ -556,7 +559,7 @@ theorem llvmCertificateOf_spec {native : Profile} {input : Stages.Input} {p : In
       manifestSelection manifest = some (id.manifest, id.languageRules, work) ∧
       Evidence.Replay.IdentityChecks testEnv input id ∧
       Digest.shaList .bir (Evidence.Wire.Canonical.encode bir) = some birDigest ∧
-      Evidence.Replay.LLVMInputsAt (llvmInputs input native.target manifest) (testClaim .llvm) output
+      Evidence.Replay.LLVMInputsAt (llvmInputs input native.target manifest) (testClaim .llvm .checked) output
         (.llvm inputs) ∧
       c = llvmShape native id birDigest inputs pins := by
   simp only [llvmCertificateOf, bind, Option.bind_eq_some_iff] at certified
@@ -598,7 +601,7 @@ theorem llvmChecksAt (native : ImageTheorem.Profile) (input : Stages.Input)
     {manifest : Option ByteArray} (work : (manifestSelection manifest).map (·.2.2) = some native.maxSSAWork)
     {id : BuildIdentity} {b : Digest .bir} {inputs : LLVMInputs} {pins : List PinnedInvocation}
     (certified : llvmCertificateOf native input c.bir c.output manifest = some (llvmShape native id b inputs pins)) :
-    RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext input manifest
+    RegistryLLVMPreLinkChecks (sel := testSelection .llvm .checked) testContext input manifest
       (llvmShape native id b inputs pins) c.bir c.output registeredLLVMBuild := by
   obtain ⟨w, id', b', inputs', pins', hpins, selected, identity, hbir, hinputs, same⟩ :=
     llvmCertificateOf_spec certified
@@ -609,7 +612,7 @@ theorem llvmChecksAt (native : ImageTheorem.Profile) (input : Stages.Input)
     rw [← work]
     exact selected
   exact Evidence.Replay.registryLLVMPreLinkChecks_of (i := llvmInputs input native.target manifest)
-    (c := llvmShape native id b inputs pins) (sel := testSelection .llvm) rfl identity project rfl hbir hinputs
+    (c := llvmShape native id b inputs pins) (sel := testSelection .llvm .checked) rfl identity project rfl hbir hinputs
     rfl ⟨c, ran, rfl, rfl⟩ rfl testEnv_identity (llvmInputs_reads input native.target manifest)
     (pinsOf_match hpins)
 

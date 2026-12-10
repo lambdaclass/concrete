@@ -16,58 +16,108 @@ set_option maxRecDepth 100000
 
 /-! ## Evidence the record format does not carry (`Replay.Attested`) -/
 
-/-- The produced receipt with an image-validation binding (the proved-stack claim, with any
-evidence digest), its smaller set of open premises, and the graph and facts of that binding, built
-as the producer builds a driver-attested one (`Produce.graphOf`). Its certificate and certificate
-digest are the produced ones. -/
-private def forgedBinding : Receipt :=
-  let path := receipt.certificate.loweringPath
+/-- A receipt with an image-validation binding (the proved-stack claim, with any evidence digest),
+its smaller set of open premises, and the graph and facts of that binding, built as the producer
+builds a driver-attested one (`Produce.graphOf`). Its certificate and certificate digest are `r`'s. -/
+private def withBinding (r : Receipt) : Receipt :=
+  let path := r.certificate.loweringPath
   let forged : ImageBinding := .imageValidated .provedStack (fixture .evidence 8)
   let premises := forged.openPremises path
   let nodes := Produce.graphOf premises forged.finalEvidence
-  { receipt with
+  { r with
     binding := forged
     evidenceGraph := nodes
     facts := factsFromEvidence ([] ++ nodes)
     openPremises := premises }
 
--- The kernel refuses it. Its graph passes the general graph checks and it drops open premises
--- (`P_lcb_native` among them), so only the attestation check (`Replay.Attested`, a driver-attested
--- binding) refuses it; every other field the checks read is the produced receipt's.
-example : ReceiptGraphChecks forgedBinding ∧
-    forgedBinding.openPremises.length < receipt.openPremises.length ∧
-    replay (build .checked .aarch64Macos bodyFile) forgedBinding = false := by
+private theorem withBinding_certificate (r : Receipt) :
+    (withBinding r).certificate = r.certificate ∧ (withBinding r).certificateDigest = r.certificateDigest :=
+  ⟨rfl, rfl⟩
+
+/-- The produced receipt with the image-validation binding. -/
+private abbrev forgedBinding : Receipt := withBinding receipt
+
+/-- The kernel decides its own fields: the executable digest, replay commands, execution-trust list,
+receipt graph and note pass, it drops open premises (`P_lcb_native` among them), and it is not
+attested. -/
+private theorem forgedBinding_fields :
+    forgedBinding.executable = native.executable ∧ forgedBinding.replay = env.commands ∧
+      forgedBinding.executionTrust = env.executionTrust ∧ ReceiptGraphChecks forgedBinding ∧
+      Replay.NoteDigestChecks forgedBinding .lcb ∧
+      forgedBinding.openPremises.length < receipt.openPremises.length ∧ ¬ Replay.Attested forgedBinding := by
   decide +kernel
 
-/-- The produced certificate with one node of its own: a kernel-checked BIR correspondence with any
-evidence digest, which the facts then record as established. The receipt is the producer's receipt
-of that certificate (`Produce.receipt`: its digest, graph and facts). -/
-private def forgedCertificate : PreLinkCertificate :=
-  { receipt.certificate with evidenceGraph := [⟨100, .bir, .kernelChecked (fixture .evidence 9), []⟩] }
+-- The kernel refuses it, and by the attestation check alone: it has the produced receipt's certificate
+-- and certificate digest, so the checked term on it is exactly the record limits and its own fields
+-- (`replay_fields`, from `Produce.lcbPublish_check_fields`), and of those only the attestation (`Replay.Attested`, a
+-- driver-attested binding) fails.
+example : replay (build .checked .aarch64Macos bodyFile) forgedBinding = false := by
+  obtain ⟨-, -, -, -, -, -, unattested⟩ := forgedBinding_fields
+  rw [replay_fields (withBinding_certificate receipt).1 (withBinding_certificate receipt).2,
+    decide_eq_false (fun fields => unattested fields.2.2.2.1), Bool.and_false]
 
-private def forgedGraph : Option Receipt := Produce.receipt env native.executable forgedCertificate
+/-- A certificate with one node of its own: a kernel-checked BIR correspondence with any evidence
+digest, which the facts then record as established. -/
+private def withNode (c : PreLinkCertificate) : PreLinkCertificate :=
+  { c with evidenceGraph := [⟨100, .bir, .kernelChecked (fixture .evidence 9), []⟩] }
 
--- The kernel refuses it. The receipt passes the general graph checks and records the forged
--- established fact, so only the attestation check (an empty certificate graph) refuses it.
-example : (forgedGraph.map fun r => decide (ReceiptGraphChecks r)) = some true ∧
-    (forgedGraph.map fun r => decide (⟨.birCorrespondence, .established, [100]⟩ ∈ r.facts)) = some true ∧
-    (forgedGraph.map (replay (build .checked .aarch64Macos bodyFile))) = some false := by
+/-- The producer's receipt (`Produce.receipt`: its digest, graph and facts) of the produced certificate
+with the node. -/
+private def forgedGraph : Option Receipt := Produce.receipt env native.executable (withNode receipt.certificate)
+
+/-- The kernel decides the receipt passes the general graph checks and records the forged established
+fact. -/
+private theorem forgedGraph_graph :
+    (forgedGraph.map fun r => decide (ReceiptGraphChecks r)) = some true ∧
+      (forgedGraph.map fun r => decide (⟨.birCorrespondence, .established, [100]⟩ ∈ r.facts)) = some true := by
   decide +kernel
+
+-- The kernel refuses it, by the attestation check (an empty certificate graph): the receipt's
+-- certificate is the forged one (`Produce.receipt_spec`), whose graph has a node.
+example : (forgedGraph.map (replay (build .checked .aarch64Macos bodyFile))) = some false := by
+  cases recorded : forgedGraph with
+  | none => have := forgedGraph_graph.1; rw [recorded] at this; cases this
+  | some r =>
+    obtain ⟨cd, -, rfl⟩ := Produce.receipt_spec recorded
+    simp only [Option.map_some, Option.some.injEq]
+    exact Replay.check_refused fun _ _ checks => nomatch checks.2.1.2
 
 /-! ## The record format -/
 
-/-- The produced receipt in the previous record format: its claim records format `1` (the format of
-round 6's encoding), and its certificate digest is that certificate's (`Produce.receipt`). -/
-private def oldFormat : Option Receipt :=
-  Produce.receipt env native.executable
-    { receipt.certificate with claim := { receipt.certificate.claim with format := 1 } }
+/-- A certificate whose claim records format `1` (the format of round 6's encoding). -/
+private def withFormatOne (c : PreLinkCertificate) : PreLinkCertificate :=
+  { c with claim := { c.claim with format := 1 } }
 
--- The library's format is `2`, and the kernel refuses the old-format receipt: claim selection admits
--- only the registered claim, which is in the library's format. Every other field is the produced
--- receipt's.
-example : Records.format = 2 ∧ receipt.certificate.claim.format = 2 ∧
-    (oldFormat.map (replay (build .checked .aarch64Macos bodyFile))) = some false := by
+private theorem withFormatOne_claim (c : PreLinkCertificate) :
+    (withFormatOne c).claim = { c.claim with format := 1 } ∧ (withFormatOne c).profile = c.profile :=
+  ⟨rfl, rfl⟩
+
+/-- The producer's receipt of the produced certificate in the previous record format: its certificate
+digest is that certificate's (`Produce.receipt`). -/
+private def oldFormat : Option Receipt := Produce.receipt env native.executable (withFormatOne receipt.certificate)
+
+/-- The library's format is `2`, the produced claim's is too, the old-format receipt is recorded, and
+the registration selects no claim in format `1` at the checked key. -/
+private theorem oldFormat_unselected :
+    Records.format = 2 ∧ claim.format = 2 ∧ oldFormat.isSome = true ∧
+      (Driver.selectClaim registry (key .checked) ⟨Premises.RegistryLCBProfile (profile .aarch64Macos), rfl⟩
+        { claim with format := 1 } matches .error _) = true := by
   decide +kernel
+
+-- The kernel refuses the old-format receipt, by selection: claim selection admits only the registered
+-- claim, which is in the library's format. Every other field is the produced receipt's.
+example : receipt.certificate.claim.format = 2 ∧
+    (oldFormat.map (replay (build .checked .aarch64Macos bodyFile))) = some false := by
+  obtain ⟨claimed, profiled⟩ := Produce.lcbPublish_certificate publication_eq
+  obtain ⟨-, format, recorded, unselected⟩ := oldFormat_unselected
+  refine ⟨claimed ▸ format, ?_⟩
+  obtain ⟨r, recorded⟩ := Option.isSome_iff_exists.mp recorded
+  rw [recorded]
+  obtain ⟨cd, -, rfl⟩ := Produce.receipt_spec recorded
+  simp only [Option.map_some, Option.some.injEq]
+  obtain ⟨formatOne, sameProfile⟩ := withFormatOne_claim receipt.certificate
+  rw [claimed] at formatOne
+  exact Replay.check_unselected (sameProfile.trans profiled) formatOne unselected
 
 /-! ## The replay environment -/
 

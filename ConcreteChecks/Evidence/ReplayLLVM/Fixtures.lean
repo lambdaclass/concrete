@@ -61,4 +61,24 @@ def receipt : Receipt := (Produce.llvmReceipt registry claim profile [] (build .
 def replay (i : Replay.LLVMBuildInputs) (r : Receipt) : Bool :=
   Replay.checkLLVM registry ⟨i, Records.receiptFile.encode r⟩
 
+/-- The produced receipt, as the producer returns it. -/
+theorem receipt_eq : Produce.llvmReceipt registry claim profile [] (build .checked) = some receipt :=
+  (Option.some_get produced).symm
+
+/-- **What the checked term decides of a receipt with the produced certificate**
+(`Produce.llvmReceipt_check_fields`): exactly the record limits and the receipt's own fields. -/
+theorem replay_fields {r : Receipt} (cert : r.certificate = receipt.certificate)
+    (digest : r.certificateDigest = receipt.certificateDigest) :
+    replay (build .checked) r =
+      (Records.within (Records.receiptFile.encode r) && decide (Replay.ReceiptFieldChecks env native.executable r .llvm)) := by
+  have decided := Produce.llvmReceipt_check_fields receipt_eq cert digest
+  exact decided
+
+/-- The produced receipt passes its own field checks (`Produce.receiptOf_fields`). -/
+theorem receipt_fields : Replay.ReceiptFieldChecks env native.executable receipt .llvm := by
+  obtain ⟨_, _, _, _, _, _, _, cert, cd, certified, -, recorded, -⟩ := Produce.llvmReceipt_spec receipt_eq
+  rw [recorded]
+  obtain ⟨-, -, -, -, -, -, -, -, rfl⟩ := Produce.llvmCertificate_spec certified
+  exact Produce.receiptOf_fields rfl .llvm
+
 end ConcreteChecks.Evidence.ReplayLLVM

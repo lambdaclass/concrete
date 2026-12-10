@@ -160,6 +160,20 @@ theorem NoteDigestChecks.digest {r : Receipt} {backend : Interfaces.BackendKind}
     rw [note] at checks
     exact Digest.shaList_eq .executableNote _ ▸ beq_iff_eq.mp (by simpa using checks)
 
+/-- The checks the LCB and LLVM terms make of a receipt's own fields, besides its certificate and
+certificate digest: the executable digest, the replay commands and execution-trust list against the
+verifier's, the attestation, the receipt graph and the note digest. A receipt with a produced
+receipt's certificate and certificate digest is decided by exactly these (`Checks.iff_fields`,
+`LLVMChecks.iff_fields`). -/
+def ReceiptFieldChecks (env : Environment) (executable : Digest .executable) (r : Receipt)
+    (backend : Interfaces.BackendKind) : Prop :=
+  r.executable = executable ∧ r.replay = env.commands ∧ r.executionTrust = env.executionTrust ∧
+  Attested r ∧ ReceiptGraphChecks r ∧ NoteDigestChecks r backend
+
+instance (env : Environment) (executable : Digest .executable) (r : Receipt)
+    (backend : Interfaces.BackendKind) : Decidable (ReceiptFieldChecks env executable r backend) :=
+  inferInstanceAs (Decidable (_ ∧ _))
+
 /-! ## LCB receipts -/
 
 /-- The digests of the files only the native tools produce on the LCB path, computed outside the
@@ -336,6 +350,71 @@ theorem check_sound {registry : ClaimRegistry} {i : Inputs} (passed : check regi
             @of_decide_eq_true _ (Checks.decidable i.toBuildInputs r c.bir c.output) checks⟩
         · cases passed
     · cases passed
+
+/-- **The receipt's own fields.** Where the checks hold of a receipt `r`, they hold of a receipt
+with `r`'s certificate and certificate digest exactly when its own fields pass
+(`ReceiptFieldChecks`): every other check reads only the certificate and its digest. -/
+theorem Checks.iff_fields {i : BuildInputs} {r r' : Receipt} {slice : ConcreteSpec.StageInterface.Slice}
+    {profile : Interfaces.Profile} {bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage slice) profile}
+    {output : Interfaces.LCBInput profile} (checks : Checks i r bir output)
+    (cert : r'.certificate = r.certificate) (digest : r'.certificateDigest = r.certificateDigest) :
+    Checks i r' bir output ↔ ReceiptFieldChecks i.env i.native.executable r' .lcb := by
+  obtain ⟨⟨format, -, sha, -, -⟩, -, -, identity, project, target, path, hbir, inputs, links, -⟩ := checks
+  constructor
+  · rintro ⟨⟨-, exe, -, commands, trust⟩, attested, graph, -, -, -, -, -, -, -, note⟩
+    exact ⟨exe, commands, trust, attested, graph, note⟩
+  · rintro ⟨exe, commands, trust, attested, graph, note⟩
+    rw [← cert] at format sha identity project target path hbir inputs links
+    rw [← digest] at sha
+    exact ⟨⟨format, exe, sha, commands, trust⟩, attested, graph, identity, project, target, path, hbir, inputs,
+      links, note⟩
+
+/-- **Refusal by a check.** The file of a receipt the checks refuse at every run's carriers is
+refused, for every registry. -/
+theorem check_refused {registry : ClaimRegistry} {i : BuildInputs} {r : Receipt}
+    (refuses : ∀ {profile : Interfaces.Profile}
+      (bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage i.slice) profile)
+      (output : Interfaces.LCBInput profile), ¬ Checks i r bir output) :
+    check registry ⟨i, Records.receiptFile.encode r⟩ = false := by
+  cases passed : check registry ⟨i, Records.receiptFile.encode r⟩ with
+  | false => rfl
+  | true =>
+    obtain ⟨r', decoded, _, _, bir, output, _, _, checks⟩ := check_sound passed
+    have same : r' = r :=
+      Records.receiptFile.encode_injective ((Wire.Codec.readBounded_eq_some_iff _).1 decoded).1.symm
+    subst same
+    exact absurd checks (refuses bir output)
+
+/-- **Refusal by selection.** The file of a receipt whose recorded claim the registry does not
+select at the verifier's key and the LCB profile its recorded profile selects is refused. -/
+theorem check_unselected {registry : ClaimRegistry} {i : BuildInputs} {r : Receipt}
+    {profile : ImageTheorem.Profile} (recordedProfile : r.certificate.profile = profile)
+    {claim : Driver.ClaimId} (recordedClaim : r.certificate.claim = claim)
+    (unselected : (Driver.selectClaim registry i.key ⟨Premises.RegistryLCBProfile profile, rfl⟩ claim matches .error _) =
+      true) :
+    check registry ⟨i, Records.receiptFile.encode r⟩ = false := by
+  subst recordedProfile recordedClaim
+  cases passed : check registry ⟨i, Records.receiptFile.encode r⟩ with
+  | false => rfl
+  | true =>
+    obtain ⟨r', decoded, sel, selected, -⟩ := check_sound passed
+    have same : r' = r :=
+      Records.receiptFile.encode_injective ((Wire.Codec.readBounded_eq_some_iff _).1 decoded).1.symm
+    subst same
+    rw [selected] at unselected
+    cases unselected
+
+/-- **Refusal by decoding.** A file the receipt codec does not read is refused, for every registry
+and input. -/
+theorem check_unread {registry : ClaimRegistry} {i : BuildInputs} {file : List UInt8}
+    (unread : Records.receiptFile.read file = none) : check registry ⟨i, file⟩ = false := by
+  cases passed : check registry ⟨i, file⟩ with
+  | false => rfl
+  | true =>
+    obtain ⟨r, decoded, -⟩ := check_sound passed
+    have encoded : file = Records.receiptFile.encode r := ((Wire.Codec.readBounded_eq_some_iff _).1 decoded).1
+    rw [encoded, Wire.Codec.read_encode] at unread
+    cases unread
 
 /-- The verifier read the published LCB build: the `lcb_body.s` and `lcb_rt.s` bytes it handed
 the term are the build's body and runtime assembly (`P_lean_runtime`, file reading), and the
@@ -542,21 +621,24 @@ instance LLVMChecks.decidable (i : LLVMBuildInputs) (r : Receipt) {slice : Concr
   inferInstanceAs (Decidable (_ ∧ _))
 
 /-- **The LLVM checks of a receipt file read by `read`** (`checkLLVM` reads within the record
-limits). Decode the receipt file, select the verifier's slice and route at the LLVM profile the
-recorded profile selects, rerun the instance on the source through the sparse parse, and check
-(`LLVMChecks`). -/
+limits). Decode the receipt file, refuse a recorded target other than the verifier's or a lowering
+path other than LLVM before anything runs (both are conjuncts of `LLVMChecks`, compared first because
+they are cheap), select the verifier's slice and route at the LLVM profile the recorded profile
+selects, rerun the instance on the source through the sparse parse, and check (`LLVMChecks`). -/
 def checkLLVMWith (read : List UInt8 → Option Receipt) (registry : ClaimRegistry) (i : LLVMInputs) : Bool :=
   match read i.receipt with
   | none => false
   | some r =>
-    match Driver.selectClaim registry i.key
-        ⟨Premises.RegistryLLVMProfile r.certificate.profile, rfl⟩ r.certificate.claim with
-    | .error _ => false
-    | .ok sel =>
-      match Driver.KernelEval.carriersSparse (sel.inst.passes sel.profile) i.route
-          (i.input.stageSourceFor i.slice) with
-      | some (.ok c) => @decide _ (LLVMChecks.decidable i.toLLVMBuildInputs r c.bir c.output)
-      | _ => false
+    if r.certificate.profile.target = i.target ∧ r.certificate.loweringPath = .llvm then
+      match Driver.selectClaim registry i.key
+          ⟨Premises.RegistryLLVMProfile r.certificate.profile, rfl⟩ r.certificate.claim with
+      | .error _ => false
+      | .ok sel =>
+        match Driver.KernelEval.carriersSparse (sel.inst.passes sel.profile) i.route
+            (i.input.stageSourceFor i.slice) with
+        | some (.ok c) => @decide _ (LLVMChecks.decidable i.toLLVMBuildInputs r c.bir c.output)
+        | _ => false
+    else false
 
 /-- **The LLVM term**: `checkLLVMWith` the receipt read within the record limits. -/
 def checkLLVM (registry : ClaimRegistry) (i : LLVMInputs) : Bool :=
@@ -580,6 +662,8 @@ theorem checkLLVM_sound {registry : ClaimRegistry} {i : LLVMInputs} (passed : ch
   · cases passed
   · rename_i r decoded
     split at passed
+    case isFalse => cases passed
+    split at passed
     · cases passed
     · rename_i sel selected
       split at passed
@@ -588,6 +672,56 @@ theorem checkLLVM_sound {registry : ClaimRegistry} {i : LLVMInputs} (passed : ch
           ⟨c, Driver.KernelEval.carriers_of_sparse ran, rfl, rfl⟩,
           @of_decide_eq_true _ (LLVMChecks.decidable i.toLLVMBuildInputs r c.bir c.output) passed⟩
       · cases passed
+
+/-- **The receipt's own fields** (`Checks.iff_fields`, for the LLVM checks). -/
+theorem LLVMChecks.iff_fields {i : LLVMBuildInputs} {r r' : Receipt}
+    {slice : ConcreteSpec.StageInterface.Slice} {profile : Interfaces.Profile}
+    {bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage slice) profile}
+    {output : Interfaces.LLVMInput profile} (checks : LLVMChecks i r bir output)
+    (cert : r'.certificate = r.certificate) (digest : r'.certificateDigest = r.certificateDigest) :
+    LLVMChecks i r' bir output ↔ ReceiptFieldChecks i.env i.native.executable r' .llvm := by
+  obtain ⟨⟨format, -, sha, -, -⟩, -, -, identity, project, target, path, hbir, inputs, links, -⟩ := checks
+  constructor
+  · rintro ⟨⟨-, exe, -, commands, trust⟩, attested, graph, -, -, -, -, -, -, -, note⟩
+    exact ⟨exe, commands, trust, attested, graph, note⟩
+  · rintro ⟨exe, commands, trust, attested, graph, note⟩
+    rw [← cert] at format sha identity project target path hbir inputs links
+    rw [← digest] at sha
+    exact ⟨⟨format, exe, sha, commands, trust⟩, attested, graph, identity, project, target, path, hbir, inputs,
+      links, note⟩
+
+/-- **Refusal by a check** (`check_refused`, for the LLVM term). -/
+theorem checkLLVM_refused {registry : ClaimRegistry} {i : LLVMBuildInputs} {r : Receipt}
+    (refuses : ∀ {profile : Interfaces.Profile}
+      (bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage i.slice) profile)
+      (output : Interfaces.LLVMInput profile), ¬ LLVMChecks i r bir output) :
+    checkLLVM registry ⟨i, Records.receiptFile.encode r⟩ = false := by
+  cases passed : checkLLVM registry ⟨i, Records.receiptFile.encode r⟩ with
+  | false => rfl
+  | true =>
+    obtain ⟨r', decoded, _, _, bir, output, _, checks⟩ := checkLLVM_sound passed
+    have same : r' = r :=
+      Records.receiptFile.encode_injective ((Wire.Codec.readBounded_eq_some_iff _).1 decoded).1.symm
+    subst same
+    exact absurd checks (refuses bir output)
+
+/-- **Refusal by selection** (`check_unselected`, for the LLVM term). -/
+theorem checkLLVM_unselected {registry : ClaimRegistry} {i : LLVMBuildInputs} {r : Receipt}
+    {profile : ImageTheorem.Profile} (recordedProfile : r.certificate.profile = profile)
+    {claim : Driver.ClaimId} (recordedClaim : r.certificate.claim = claim)
+    (unselected : (Driver.selectClaim registry i.key ⟨Premises.RegistryLLVMProfile profile, rfl⟩ claim matches .error _) =
+      true) :
+    checkLLVM registry ⟨i, Records.receiptFile.encode r⟩ = false := by
+  subst recordedProfile recordedClaim
+  cases passed : checkLLVM registry ⟨i, Records.receiptFile.encode r⟩ with
+  | false => rfl
+  | true =>
+    obtain ⟨r', decoded, sel, selected, -⟩ := checkLLVM_sound passed
+    have same : r' = r :=
+      Records.receiptFile.encode_injective ((Wire.Codec.readBounded_eq_some_iff _).1 decoded).1.symm
+    subst same
+    rw [selected] at unselected
+    cases unselected
 
 /-- The verifier read the published LLVM build: the native digests are `Digest.sha` of the build's
 objects and link inputs and of the published executable `exe` (`P_lean_runtime` with
@@ -768,14 +902,14 @@ theorem StageSelected.selects {i : RefusalBuildInputs} {stage : RefusalStage}
     exact ⟨profile.maxSSAWork, by rw [project]; rfl, selected⟩
 
 /-- **The refusal checks of a certificate file read by `read`** (`checkRefusal` reads within the
-record limits). Decode the file, replay the refusal at its recorded stage and profile
-(`replayRefusal`) and check (`RefusalChecks`, which binds the recorded stage's backend and target to
-the verifier's). -/
+record limits). Decode the file, check (`RefusalChecks`, which binds the recorded stage's backend and
+target to the verifier's) and only then replay the refusal at its recorded stage and profile
+(`replayRefusal`, which runs the compiler): the checks are cheap, the replay is not. -/
 def checkRefusalWith (read : List UInt8 → Option RefusalCertificate) (i : RefusalInputs) : Bool :=
   match read i.file with
   | none => false
   | some c =>
-    replayRefusal i.input c.stage c.refusal && @decide _ (RefusalChecks.decidable i.toRefusalBuildInputs c)
+    @decide _ (RefusalChecks.decidable i.toRefusalBuildInputs c) && replayRefusal i.input c.stage c.refusal
 
 /-- **The refusal term**: `checkRefusalWith` the certificate read within the record limits. -/
 def checkRefusal (i : RefusalInputs) : Bool :=
@@ -822,7 +956,7 @@ theorem soundRefusal {i : RefusalInputs} (passed : checkRefusal i = true) :
   split at passed
   · cases passed
   · rename_i c decoded
-    obtain ⟨replayed, checks⟩ := Bool.and_eq_true_iff.mp passed
+    obtain ⟨checks, replayed⟩ := Bool.and_eq_true_iff.mp passed
     obtain ⟨version, identity, ⟨d, evidence, graph⟩, project, selected⟩ :=
       @of_decide_eq_true _ (RefusalChecks.decidable i.toRefusalBuildInputs c) checks
     have at_ := replayRefusal_sound replayed

@@ -23,9 +23,13 @@ kernel does not evaluate (`Concrete.Evidence.Replay`, header); it is held at the
 replay binds only through its recorded digest. `Produce.lcbPublish_check`, `Produce.lcbReceipt_check`
 and `Produce.lcbReceipt_registry` cover every value of each.
 
-Each negative control changes one input or one field of a produced receipt and is refused by the
-kernel's evaluation of `Replay.check`; the header of each says why only its target check can
-refuse it. This module holds the positive control and the body control; the target and route
+Each negative control changes one input or one field of a produced receipt. The kernel evaluates
+only small facts of it (the record limits on its file, the receipt's own field checks, a failed claim
+selection), and the refusal follows from the structural lemmas of the checked term
+(`Replay.Checks.iff_fields`, `Replay.check_refused`, `Replay.check_unselected`) and the producer's
+specifications (`Produce.lcbPublish_spec`, `Produce.lcbRecord_spec`); evaluating the whole term on
+a receipt forces every recorded digest, about 5 GB each. The header of each says why only its target
+check can refuse it. This module holds the positive control and the body control; the target and route
 controls are `ConcreteChecks.Evidence.Replay.Target` and `ConcreteChecks.Evidence.Replay.Route`, the
 controls of evidence the record format does not carry, of the record format and of the replay
 environment `ConcreteChecks.Evidence.Replay.Attested`, and the name-component controls on the record
@@ -48,25 +52,42 @@ example : ((registry.claims (key .checked)).map (·.claim)).isSome = true ∧
     bodyFile.size ≠ 0 := by
   decide +kernel
 
-/-- **Positive replay, evaluated by the kernel.** The checked term accepts the produced receipt's
-file: decoding, the manifest's resolution, selection, the run through the sparse parse, the
-kernel's assembly of the body, and every digest by the list-form SHA-256 (`Digest.shaList`). -/
-example : replay (build .checked .aarch64Macos bodyFile) receipt = true := by decide +kernel
+/-- **Positive replay.** The checked term accepts the publication's receipt file with the body
+published (`Produce.lcbPublish_check` on the publication the kernel evaluates, `published`): decoding,
+the manifest's resolution, selection, the run through the sparse parse, the kernel's assembly of the
+body, and every digest. -/
+example : replay (build .checked .aarch64Macos bodyFile) receipt = true := by
+  have accepted := Produce.lcbPublish_check publication_eq
+  exact accepted
 
 /-! ## `KernelBody` -/
 
 /-- The receipt recorded, without the producer's guards, for the same run with the other body
-published: its body digest is the other body's, so every check but `KernelBody` passes
-(`Produce.lcbRecord_check`: on a recorded receipt the checked term is exactly `kernelBody`). -/
-private def otherReceipt : Option Receipt :=
-  withRun .aarch64Macos none fun c =>
-    Produce.lcbRecord (build .checked .aarch64Macos otherBody) claim (profile .aarch64Macos) [] c.bir c.output
+published: its body digest is the other body's (`recordFor`). -/
+private def otherReceipt : Option Receipt := recordFor .checked .aarch64Macos otherBody
 
--- The kernel refuses it: the published body is not its assembly of the run. The record is within the
--- record limits, and the kernel's body check alone is `false` on it.
-example : (otherReceipt.map fun r => Records.within (Records.receiptFile.encode r)) = some true ∧
-    withRun .aarch64Macos false (fun c => Replay.kernelBody .lcbVerified c.output otherBody) = false ∧
-    (otherReceipt.map (replay (build .checked .aarch64Macos otherBody))) = some false := by
+/-- The kernel evaluates the run, the record and the limits: the record is within the limits. -/
+private theorem otherReceipt_within :
+    withRun .aarch64Macos false (fun _ => true) = true ∧
+      (otherReceipt.map fun r => Records.within (Records.receiptFile.encode r)) = some true := by
   decide +kernel
+
+/-- The kernel's body check alone is `false` on it: the other body is not its assembly of the run. -/
+private theorem otherBody_refused :
+    withRun .aarch64Macos false (fun c => Replay.kernelBody .lcbVerified c.output otherBody) = false := by
+  decide +kernel
+
+-- The kernel refuses it, and by the body check alone: on a recorded receipt within the limits the
+-- checked term is exactly `kernelBody` (`recordFor_check`, from `Produce.lcbRecord_check`), and every
+-- other check passes.
+example : (otherReceipt.map (replay (build .checked .aarch64Macos otherBody))) = some false := by
+  obtain ⟨ran, within⟩ := otherReceipt_within
+  cases recorded : otherReceipt with
+  | none => rw [recorded] at within; cases within
+  | some r =>
+    rw [recorded] at within
+    simp only [Option.map_some, Option.some.injEq] at within ⊢
+    rw [recordFor_check ran claimFor_format.1 recorded within]
+    exact otherBody_refused
 
 end ConcreteChecks.Evidence.Replay

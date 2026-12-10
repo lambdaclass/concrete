@@ -97,4 +97,76 @@ def otherBody : ByteArray := bodyFile.push 0x0a
 def replay (i : Replay.BuildInputs) (r : Receipt) : Bool :=
   Replay.check registry ⟨i, Records.receiptFile.encode r⟩
 
+/-- The checked build's publication, as the producer returns it. -/
+theorem publication_eq : publicationFor .checked = some (bodyFile, receipt) :=
+  (Option.some_get published).symm.trans (congrArg some (Prod.eta publication).symm)
+
+/-- **What the checked term decides of a receipt with the produced certificate**
+(`Produce.lcbPublish_check_fields`): with the published body, exactly the record limits and the
+receipt's own fields. -/
+theorem replay_fields {r : Receipt} (cert : r.certificate = receipt.certificate)
+    (digest : r.certificateDigest = receipt.certificateDigest) :
+    replay (build .checked .aarch64Macos bodyFile) r =
+      (Records.within (Records.receiptFile.encode r) && decide (Replay.ReceiptFieldChecks env native.executable r .lcb)) := by
+  have decided := Produce.lcbPublish_check_fields publication_eq cert digest
+  exact decided
+
+/-- The registration records a claim in the library's record format for the LCB key of each route,
+and the project's manifest resolves to the default SSA work limit. -/
+theorem claimFor_format : (claimFor .checked).format = Records.format ∧ (claimFor .unchecked).format = Records.format ∧
+    (manifestSelection (some manifest)).map (·.2.2) = some Driver.productionSSAWork := by
+  decide +kernel
+
+/-- What a successful registered run gives `withRun`: the selection, the run through the sparse
+parse, and `f` of its carriers. -/
+theorem withRun_eval {target : Backend.LCB.Target} {route : Interfaces.Route}
+    (ran : withRun target false (fun _ => true) route = true) :
+    ∃ sel, Driver.selectClaim registry (key route) ⟨Premises.RegistryLCBProfile (profile target), rfl⟩
+        (claimFor route) = .ok sel ∧
+    ∃ c, Driver.KernelEval.carriersSparse (sel.inst.passes sel.profile) route
+        (Sanity.answerInput.stageSourceFor ConcreteSpec.StageInterface.slice0) = some (.ok c) ∧
+      ∀ {β : Type} (fallback : β) f, withRun target fallback f route = f c := by
+  unfold withRun at ran ⊢
+  split at ran
+  · rename_i sel selected
+    split at ran
+    · rename_i c sparse
+      refine ⟨sel, selected, c, sparse, fun fallback f => ?_⟩
+      simp only
+    · cases ran
+  · cases ran
+
+/-- The receipt recorded, without the producer's guards (`Produce.lcbRecord`), for the registered run
+of `route` on `target` with the body `body` published. -/
+def recordFor (route : Interfaces.Route) (target : Backend.LCB.Target) (body : ByteArray) : Option Receipt :=
+  withRun target none (fun c =>
+    Produce.lcbRecord (build route target body) (claimFor route) (profile target) [] c.bir c.output) route
+
+/-- **What the checked term decides of a recorded receipt** (`Produce.lcbRecord_check`): on the
+inputs it was recorded for, within the record limits, exactly `kernelBody` of the run's output and the
+published body. -/
+theorem recordFor_check {route : Interfaces.Route} {target : Backend.LCB.Target} {body : ByteArray}
+    (ran : withRun target false (fun _ => true) route = true)
+    (format : (claimFor route).format = Records.format) {r : Receipt}
+    (recorded : recordFor route target body = some r)
+    (within : Records.within (Records.receiptFile.encode r) = true) :
+    replay (build route target body) r =
+      withRun target false (fun c => Replay.kernelBody (lcbPath target) c.output body) route := by
+  obtain ⟨sel, selected, c, sparse, eval⟩ := withRun_eval ran
+  unfold recordFor at recorded
+  rw [eval] at recorded
+  rw [eval]
+  exact Produce.lcbRecord_check (i := build route target body) selected sparse rfl format claimFor_format.2.2
+    recorded within
+
+/-- A recorded receipt records the claim of its route and the profile of its target. -/
+theorem recordFor_certificate {route : Interfaces.Route} {target : Backend.LCB.Target} {body : ByteArray}
+    (ran : withRun target false (fun _ => true) route = true) {r : Receipt}
+    (recorded : recordFor route target body = some r) :
+    r.certificate.claim = claimFor route ∧ r.certificate.profile = profile target := by
+  obtain ⟨_, _, c, _, eval⟩ := withRun_eval ran
+  unfold recordFor at recorded
+  rw [eval] at recorded
+  exact Produce.lcbRecord_certificate recorded
+
 end ConcreteChecks.Evidence.Replay

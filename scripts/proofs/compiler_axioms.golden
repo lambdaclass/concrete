@@ -2270,23 +2270,36 @@ Concrete.Evidence.Produce.identity.eq_1	Quot.sound propext
 Concrete.Evidence.Produce.identity_checks	Quot.sound propext	+1 simp auxiliaries
 Concrete.Evidence.Produce.lcbCertificate.eq_1	Classical.choice Quot.sound propext
 Concrete.Evidence.Produce.lcbCertificate_spec	Classical.choice Quot.sound propext	+1 simp auxiliaries
-Concrete.Evidence.Produce.lcbOn_check	Classical.choice Quot.sound propext	+1 simp auxiliaries
-Concrete.Evidence.Produce.lcbPublish_check	Classical.choice Quot.sound propext	+1 simp auxiliaries
+Concrete.Evidence.Produce.lcbOn_check	Classical.choice Quot.sound propext
+Concrete.Evidence.Produce.lcbOn_spec	Classical.choice Quot.sound propext	+1 simp auxiliaries
+Concrete.Evidence.Produce.lcbPublish_assembled	Classical.choice Quot.sound propext	+1 simp auxiliaries
+Concrete.Evidence.Produce.lcbPublish_certificate	Classical.choice Quot.sound propext
+Concrete.Evidence.Produce.lcbPublish_check	Classical.choice Quot.sound propext
+Concrete.Evidence.Produce.lcbPublish_check_fields	Classical.choice Quot.sound propext
+Concrete.Evidence.Produce.lcbPublish_spec	Classical.choice Quot.sound propext	+1 simp auxiliaries
 Concrete.Evidence.Produce.lcbReceipt._proof_1	
 Concrete.Evidence.Produce.lcbReceipt._sparseCasesOn_1.else_eq	propext
 Concrete.Evidence.Produce.lcbReceipt._sparseCasesOn_2.else_eq	propext
 Concrete.Evidence.Produce.lcbReceipt_check	Classical.choice Quot.sound propext
 Concrete.Evidence.Produce.lcbReceipt_registry	Classical.choice Quot.sound propext
 Concrete.Evidence.Produce.lcbRecord.eq_1	Classical.choice Quot.sound propext
+Concrete.Evidence.Produce.lcbRecord_certificate	Classical.choice Quot.sound propext
 Concrete.Evidence.Produce.lcbRecord_check	Classical.choice Quot.sound propext
-Concrete.Evidence.Produce.lcbRecord_checkWith	Classical.choice Quot.sound propext	+1 simp auxiliaries
+Concrete.Evidence.Produce.lcbRecord_checkWith	Classical.choice Quot.sound propext
+Concrete.Evidence.Produce.lcbRecord_checkWith_fields	Classical.choice Quot.sound propext
+Concrete.Evidence.Produce.lcbRecord_check_fields	Classical.choice Quot.sound propext
+Concrete.Evidence.Produce.lcbRecord_spec	Classical.choice Quot.sound propext	+1 simp auxiliaries
 Concrete.Evidence.Produce.llvmCertificate.eq_1	Classical.choice Quot.sound propext
 Concrete.Evidence.Produce.llvmCertificate_spec	Classical.choice Quot.sound propext	+1 simp auxiliaries
 Concrete.Evidence.Produce.llvmReceipt._proof_1	
-Concrete.Evidence.Produce.llvmReceipt_check	Classical.choice Quot.sound propext	+1 simp auxiliaries
+Concrete.Evidence.Produce.llvmReceipt_certificate	Classical.choice Quot.sound propext
+Concrete.Evidence.Produce.llvmReceipt_check	Classical.choice Quot.sound propext
+Concrete.Evidence.Produce.llvmReceipt_check_fields	Classical.choice Quot.sound propext
+Concrete.Evidence.Produce.llvmReceipt_spec	Classical.choice Quot.sound propext	+1 simp auxiliaries
 Concrete.Evidence.Produce.receipt.eq_1	Classical.choice Quot.sound propext
 Concrete.Evidence.Produce.receiptOf.eq_1	
 Concrete.Evidence.Produce.receiptOf_checks	Classical.choice Quot.sound propext
+Concrete.Evidence.Produce.receiptOf_fields	Classical.choice Quot.sound propext
 Concrete.Evidence.Produce.receipt_spec	Classical.choice Quot.sound propext	+1 simp auxiliaries
 Concrete.Evidence.Produce.refusal.eq_1	Classical.choice Quot.sound propext
 Concrete.Evidence.Produce.refusalRecord.eq_1	Classical.choice Quot.sound propext
@@ -2367,6 +2380,7 @@ Concrete.Evidence.Replay.BuildInputs.mk.inj	Quot.sound propext
 Concrete.Evidence.Replay.BuildInputs.mk.injEq	Quot.sound propext
 Concrete.Evidence.Replay.BuildInputs.mk.sizeOf_spec	Quot.sound propext
 Concrete.Evidence.Replay.Checks.decidable._proof_1	Classical.choice Quot.sound propext
+Concrete.Evidence.Replay.Checks.iff_fields	Classical.choice Quot.sound propext
 Concrete.Evidence.Replay.Checks.registry	Classical.choice Quot.sound propext
 Concrete.Evidence.Replay.EnvelopeChecks.envelope	Classical.choice Quot.sound propext
 Concrete.Evidence.Replay.Environment.mk.inj	
@@ -2381,6 +2395,7 @@ Concrete.Evidence.Replay.LLVMBuildInputs.mk.inj	Quot.sound propext
 Concrete.Evidence.Replay.LLVMBuildInputs.mk.injEq	Quot.sound propext
 Concrete.Evidence.Replay.LLVMBuildInputs.mk.sizeOf_spec	Quot.sound propext
 Concrete.Evidence.Replay.LLVMChecks.decidable._proof_1	Classical.choice Quot.sound propext
+Concrete.Evidence.Replay.LLVMChecks.iff_fields	Classical.choice Quot.sound propext
 Concrete.Evidence.Replay.LLVMInputs.mk.inj	Quot.sound propext
 Concrete.Evidence.Replay.LLVMInputs.mk.injEq	Quot.sound propext
 Concrete.Evidence.Replay.LLVMInputs.mk.sizeOf_spec	Quot.sound propext
@@ -2402,13 +2417,18 @@ Concrete.Evidence.Replay.RefusalInputs.mk.sizeOf_spec	Quot.sound propext
 Concrete.Evidence.Replay.StageSelected.selects	Classical.choice Quot.sound propext
 Concrete.Evidence.Replay.checkLLVMWith._proof_1	
 Concrete.Evidence.Replay.checkLLVM_eq_within	Classical.choice Quot.sound propext
+Concrete.Evidence.Replay.checkLLVM_refused	Classical.choice Quot.sound propext
 Concrete.Evidence.Replay.checkLLVM_sound	Classical.choice Quot.sound propext
+Concrete.Evidence.Replay.checkLLVM_unselected	Classical.choice Quot.sound propext
 Concrete.Evidence.Replay.checkRefusal_eq_within	Classical.choice Quot.sound propext
 Concrete.Evidence.Replay.checkWith._proof_1	
 Concrete.Evidence.Replay.checkWith._sparseCasesOn_1.else_eq	propext
 Concrete.Evidence.Replay.checkWith._sparseCasesOn_2.else_eq	propext
 Concrete.Evidence.Replay.check_eq_within	Classical.choice Quot.sound propext
+Concrete.Evidence.Replay.check_refused	Classical.choice Quot.sound propext
 Concrete.Evidence.Replay.check_sound	Classical.choice Quot.sound propext
+Concrete.Evidence.Replay.check_unread	Classical.choice Quot.sound propext
+Concrete.Evidence.Replay.check_unselected	Classical.choice Quot.sound propext
 Concrete.Evidence.Replay.instDecidableAttested._proof_1	propext
 Concrete.Evidence.Replay.instDecidableEnvelopeChecks._proof_1	Classical.choice Quot.sound propext
 Concrete.Evidence.Replay.instDecidableIdentityChecks._proof_1	Quot.sound propext
@@ -2416,6 +2436,7 @@ Concrete.Evidence.Replay.instDecidableLCBInputsAt._proof_1	Classical.choice Quot
 Concrete.Evidence.Replay.instDecidableLCBInputsAt._proof_2	Classical.choice Quot.sound propext
 Concrete.Evidence.Replay.instDecidableLLVMInputsAt._proof_1	Classical.choice Quot.sound propext
 Concrete.Evidence.Replay.instDecidableLLVMInputsAt._proof_2	Classical.choice Quot.sound propext
+Concrete.Evidence.Replay.instDecidableReceiptFieldChecks._proof_1	Classical.choice Quot.sound propext
 Concrete.Evidence.Replay.instDecidableStageSelected._proof_1	Quot.sound propext
 Concrete.Evidence.Replay.kernelBody._sparseCasesOn_3.else_eq	propext
 Concrete.Evidence.Replay.kernelBody.eq_1	Classical.choice Quot.sound propext
@@ -8963,6 +8984,8 @@ _private.Concrete.Evidence.Produce.0.Concrete.Driver.KernelEval.phasesSparse.mat
 _private.Concrete.Evidence.Produce.0.Concrete.Driver.KernelEval.phasesSparse.match_1.eq_2	
 _private.Concrete.Evidence.Produce.0.Concrete.Driver.KernelEval.phasesSparse.match_3.eq_1	Quot.sound propext
 _private.Concrete.Evidence.Produce.0.Concrete.Driver.KernelEval.phasesSparse.match_3.eq_2	Quot.sound propext
+_private.Concrete.Evidence.Produce.0.Concrete.Evidence.Produce.lcbPublish.match_1.eq_1	
+_private.Concrete.Evidence.Produce.0.Concrete.Evidence.Produce.lcbPublish.match_1.eq_2	
 _private.Concrete.Evidence.Produce.0.Concrete.Evidence.Produce.lcbReceipt.match_1.eq_1	Quot.sound propext
 _private.Concrete.Evidence.Produce.0.Concrete.Evidence.Produce.lcbReceipt.match_1.eq_2	Quot.sound propext
 _private.Concrete.Evidence.Produce.0.Concrete.Evidence.Produce.lcbReceipt.match_5.eq_1	Quot.sound propext

@@ -13,8 +13,10 @@ The kernel evaluates the refusal producer (`Produce.refusal`) and the checked te
 
 The replay environment is a 32-byte fixture, as in `ConcreteChecks.Evidence.Replay`.
 `Produce.refusal_check` covers every input. Each negative control changes one input or one field of
-a produced certificate, or records another stage through the producer's own recorder
-(`Produce.refusalAt`), and is refused by the kernel's evaluation of `Replay.checkRefusal`.
+a produced certificate, or records another stage or another refusal through the producer's own recorders
+(`Produce.refusalAt`, `Produce.refusalRecord`), and is refused by the kernel's evaluation of
+`Replay.checkRefusal`. The control of another refusal at the produced stage also evaluates each
+part of the term, so that only the replay of the refusal (`Replay.replayRefusal`) refuses it.
 -/
 
 namespace ConcreteChecks.Evidence.ReplayRefusal
@@ -106,9 +108,25 @@ example : replay { target with target := .x86_64Linux } targetCertificate = fals
 
 /-! ## The certificate's fields -/
 
--- Another refusal at the same stage does not replay.
-example : replay shared { sharedCertificate with refusal := .internal "another refusal" } = false := by
-  decide +kernel
+/-- The refusal certificate the producer's recorder (`Produce.refusalRecord`) writes for another
+refusal at the produced certificate's stage: its evidence graph is that refusal's, so it is the
+produced certificate with the refusal changed and its evidence recorded for the change. -/
+private def otherRefusal : Option RefusalCertificate :=
+  Produce.refusalRecord shared sharedCertificate.stage (.internal "another refusal")
+
+-- Another refusal at the same stage does not replay. The kernel refuses it: the record is within
+-- the limits and every check of the certificate passes (`Replay.RefusalChecks`: format, identity,
+-- the evidence graph of its own stage and refusal, project, stage selection), so only the replay of
+-- its refusal at its stage (`Replay.replayRefusal`) refuses it.
+example : (∀ c, otherRefusal = some c →
+      c.stage = sharedCertificate.stage ∧ c.refusal = .internal "another refusal") ∧
+    (otherRefusal.map fun (c : RefusalCertificate) => Records.within (Records.refusalFile.encode c)) = some true ∧
+    (otherRefusal.map fun (c : RefusalCertificate) => decide (Replay.RefusalChecks shared c)) = some true ∧
+    (otherRefusal.map fun c => Replay.replayRefusal shared.input c.stage c.refusal) = some false ∧
+    (otherRefusal.map (replay shared)) = some false := by
+  refine ⟨fun c recorded => ?_, by decide +kernel⟩
+  obtain ⟨_, _, _, _, stage, refusal, -⟩ := Produce.refusalRecord_spec recorded
+  exact ⟨stage, refusal⟩
 
 -- An evidence graph other than the one kernel-checked node of the replayed refusal is refused: an
 -- empty graph, and the produced node with another evidence digest.

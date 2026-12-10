@@ -66,6 +66,7 @@ example (input : Stages.Input) (backend : Interfaces.BackendKind) (target : Back
     (refused : Driver.build backend target (Driver.ssaWorkOf resolution.settings) input.stageSource =
       .error refusal) :
     ∃ stage, stage.Selects backend target (Driver.ssaWorkOf resolution.settings) ∧
+      RegistryRefusalAt input stage refusal ∧
       ∀ c, refusalOf input stage refusal manifest backend target = some c →
       RegistryRefusalChecks testEvidenceReader.evidence testContext input manifest c := by
   have project : ProjectMatches manifest resolution.identity ConcreteSpec.Project.supportedLanguage
@@ -74,7 +75,7 @@ example (input : Stages.Input) (backend : Interfaces.BackendKind) (target : Back
     rw [resolved, ← Driver.Project.resolve_supported resolved]
     rfl
   obtain ⟨stage, selected, replayed⟩ := RegistryRefusalAt.of_build refused
-  refine ⟨stage, selected, fun _ produced => refusalChecksAt input produced replayed ?_⟩
+  refine ⟨stage, selected, replayed, fun _ produced => refusalChecksAt input produced replayed ?_⟩
   cases stage with
   | shared => trivial
   | target profile _ =>
