@@ -3453,6 +3453,7 @@ Token recognition stops at the first digit past the limit. The measurement still
 the input: the whole file decodes to permitted scalars (`Utf8.Decodes`, checked before any token
 is read), and the maximal-run judgment `DigitRun` covers the rest of the run and checks that the
 scalar after it, when present, is no digit of the radix. The reported span depends only on the
+file identifier, the position where the radix prefix starts (read from the scalars before it), the
 radix prefix and the first `limit + 1` digits (`digitRunExceeds_located`). `lexLossless_digitLimit`
 proves that every digit-limit refusal of the scanner satisfies it, with the configured limit
 `integerDigitLimit` and the reported span. -/
@@ -3803,10 +3804,11 @@ theorem lexLossless_digitLimit {src : ByteArray} {fileId : ConcreteSpec.Core.Fil
       decide
     · cases h
 
-/-- **The measured location.** The reported span is determined by the decoded scalars, the
+/-- **The measured location.** The reported span is determined by the file identifier, the
 literal's start, its radix and its first `limit + 1` digits: a radix prefix followed by
 `limit + 1` digits of that radix starts after `before`, the whole lies in the decoded scalars, and
-the span is the last of those digits', the first past the limit. Nothing past that digit fixes it. -/
+the span is the last of those digits' in file `fileId`, the first past the limit, measured from
+the position `before` reaches. Nothing past that digit fixes it. -/
 theorem digitRunExceeds_located {src : ByteArray} {fileId : ConcreteSpec.Core.FileId} {limit : Nat}
     {span : Span} (h : DigitRunExceeds src fileId limit span) :
     ∃ scalars, Utf8.Decodes src.data.toList scalars ∧ ∃ before radix excess,

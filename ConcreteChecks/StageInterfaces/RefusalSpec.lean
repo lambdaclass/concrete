@@ -94,6 +94,28 @@ private theorem accepted_of_ok {route : Route} {text : String}
     | ok _ => exact not_forbids_of_ok ran
     | error _ => rw [ran] at ok; cases ok⟩
 
+/-- The registered lexer and the sparse slice-0 parser accept `text`. -/
+private def parsesSparse (text : String) : Bool :=
+  match Concrete.Lex.lexStream (sourceOf text) with
+  | .error _ => false
+  | .ok stream =>
+    match (Parse.KernelEval.runEarlySparse stream.parserView).2 with
+    | some (.ok _) => true
+    | _ => false
+
+/-- The parser stage of the specification forbids `text` under no rule when the registered lexer
+and the sparse slice-0 parser accept it (`not_parseForbids_of_parsed`). -/
+private theorem not_parseForbids_of_sparse {text : String} (h : parsesSparse text = true) {rule : RuleId} :
+    ¬ ParseForbids (sourceOf text) rule := by
+  unfold parsesSparse at h
+  split at h
+  · cases h
+  · rename_i stream lexed
+    split at h
+    · rename_i ast parsed
+      exact not_parseForbids_of_parsed lexed (Parse.KernelEval.parserEntry_run_of_sparse parsed)
+    · cases h
+
 -- Slice0Rules.Parsed@1: a missing semicolon leaves no derivation in any slice.
 example : RefusedUnder .checked r"fn main() -> u8 { return 42 }" ⟨``Slice0Rules.Parsed, 1⟩ ∧
     RefusedUnder .unchecked r"fn main() -> u8 { return 42 }" ⟨``Slice0Rules.Parsed, 1⟩ ∧
@@ -403,19 +425,15 @@ example : SurfaceRefusedUnder .checked r"fn main() -> u8 { let x: u8 = 42; retur
 -- Slice0Rules.AdmittedProduction@3, eligibility alone: the parser-stage judgments of a struct
 -- pattern and of a typed name, in programs that differ only in the binding form. The parser stage
 -- forbids the struct pattern under `AdmittedProduction@3`, and forbids the typed name under no
--- rule: the run refuses the typed name only at the Core stage, under `LocalsUsed@1`, since
--- `return 42` leaves `x` unread.
+-- rule: the registered lexer and slice-0 parser accept it (`not_parseForbids_of_parsed`), whatever
+-- later stages decide.
 example : ParseForbids (sourceOf r"fn main() -> u8 { let x {} = 42; return 42; }")
       ⟨``Slice0Rules.AdmittedProduction, 3⟩ ∧
     ∀ rule, ¬ ParseForbids (sourceOf r"fn main() -> u8 { let x: u8 = 42; return 42; }") rule := by
   obtain ⟨-, -, -, -, -, forbidden⟩ := parseForbids_of_sparse (route := .checked)
     (rule := ⟨``Slice0Rules.AdmittedProduction, 3⟩)
     (text := r"fn main() -> u8 { let x {} = 42; return 42; }") (by decide +kernel)
-  have typed : SurfaceRefusedUnder .checked r"fn main() -> u8 { let x: u8 = 42; return 42; }"
-      ⟨``Slice0Rules.LocalsUsed, 1⟩ := exactRefusedUnder (by decide +kernel) (by decide)
-  refine ⟨forbidden, fun rule parseForbidden => ?_⟩
-  have same := typed.2.2 rule (.parse parseForbidden)
-  cases parseForbidden <;> exact absurd same (by decide)
+  exact ⟨forbidden, fun _ => not_parseForbids_of_sparse (by decide +kernel)⟩
 
 -- Slice0Rules.LiteralTyped@1: a literal outside `u8`.
 example : SurfaceRefusedUnder .checked r"fn main() -> u8 { return 256; }" ⟨``Slice0Rules.LiteralTyped, 1⟩ ∧
@@ -553,65 +571,89 @@ private theorem not_measured_zeros {text : String}
 /-- A source span of one digit, starting at byte `start`. -/
 private def digitAt (start : Nat) : ConcreteSpec.Surface0.Span := ⟨start, start + 1, 1, start + 1, ⟨0⟩⟩
 
-/-- Every way to read `scalars` as a radix prefix followed by `Lex.integerDigitLimit + 1` digits of
-that radix, starting at scalar `k`, places the first digit past the limit at `target` in file
-`fileId`. -/
-private def LocatedAt (fileId : ConcreteSpec.Core.FileId) (scalars : List Nat) (target : ConcreteSpec.Surface0.Span) : Prop :=
-  ∀ k < scalars.length - Concrete.Lex.integerDigitLimit,
-    ∀ radix ∈ [ConcreteSpec.Surface0.Radix.decimal, .binary, .octal, .hexadecimal],
-      (scalars.drop k).take radix.basePrefix.length = radix.basePrefix →
-      ((scalars.drop (k + radix.basePrefix.length)).take (Concrete.Lex.integerDigitLimit + 1)).length =
-        Concrete.Lex.integerDigitLimit + 1 →
-      (∀ d ∈ (scalars.drop (k + radix.basePrefix.length)).take (Concrete.Lex.integerDigitLimit + 1),
-        ConcreteSpec.Surface0.BaseDigit radix d) →
-      Concrete.Lex.excessDigitSpan fileId ((scalars.take k).foldl ConcreteSpec.Surface0.Position.advance {})
-        radix ((scalars.drop (k + radix.basePrefix.length)).take (Concrete.Lex.integerDigitLimit + 1))
-        Concrete.Lex.integerDigitLimit = target
+/-- The radices of integer literals. -/
+private def radices : List ConcreteSpec.Surface0.Radix := [.decimal, .binary, .octal, .hexadecimal]
 
-private instance (fileId : ConcreteSpec.Core.FileId) (scalars : List Nat) (target : ConcreteSpec.Surface0.Span) :
-    Decidable (LocatedAt fileId scalars target) := by
-  unfold LocatedAt
+/-- Where a run of digits starts: if `excess` follows `X` in `scalars`, its scalars are all
+digits, it reaches past offset `j`, the scalar at `j` is no digit and no digit follows offset
+`j + 1 + excess.length`, then the run starts at `j + 1`. -/
+private theorem run_starts {digit : Nat → Prop} {scalars X excess : List Nat} {j : Nat}
+    (within : X ++ excess <+: scalars) (digits : ∀ d ∈ excess, digit d) (long : j < excess.length)
+    (left : ∀ a ∈ (scalars.drop j).take 1, ¬ digit a)
+    (right : ∀ a ∈ scalars.drop (j + 1 + excess.length), ¬ digit a) : X.length = j + 1 := by
+  obtain ⟨tail, rfl⟩ := within
+  rcases Nat.lt_trichotomy X.length (j + 1) with short | same | far
+  · -- The scalar at `j` is a digit of the run.
+    have at_j : excess[j - X.length] ∈ ((X ++ excess ++ tail).drop j).take 1 := by
+      rw [List.mem_iff_getElem?]
+      refine ⟨0, ?_⟩
+      rw [List.getElem?_take_of_lt (by omega), List.getElem?_drop, Nat.add_zero, List.append_assoc,
+        List.getElem?_append_right (by omega), List.getElem?_append_left (by omega)]
+      simp
+    exact (left _ at_j (digits _ (List.getElem_mem _))).elim
+  · exact same
+  · -- The run's last digit lies past offset `j + 1 + excess.length`.
+    have last : excess[excess.length - 1] ∈ (X ++ excess ++ tail).drop (j + 1 + excess.length) := by
+      rw [List.mem_iff_getElem?]
+      refine ⟨X.length + (excess.length - 1) - (j + 1 + excess.length), ?_⟩
+      rw [List.getElem?_drop, show j + 1 + excess.length + (X.length + (excess.length - 1) -
+          (j + 1 + excess.length)) = X.length + (excess.length - 1) by omega, List.append_assoc,
+        List.getElem?_append_right (by omega), List.getElem?_append_left (by omega)]
+      simp
+    exact (right _ last (digits _ (List.getElem_mem _))).elim
+
+/-- Linear facts about the decoded scalars `scalars` of file `fileId` that locate a digit-limit
+measurement: `j < Lex.integerDigitLimit + 1`; the scalar at `j` is no digit of any radix, and no
+scalar from offset `j + 1 + (Lex.integerDigitLimit + 1)` on is; of the radix prefixes, only the
+decimal radix's (empty) one ends the first `j + 1` scalars; and the first digit past the limit in
+the `Lex.integerDigitLimit + 1` scalars after offset `j`, read as decimal, is at `target`. -/
+private def RunAt (fileId : ConcreteSpec.Core.FileId) (scalars : List Nat) (j : Nat)
+    (target : ConcreteSpec.Surface0.Span) : Prop :=
+  j < Concrete.Lex.integerDigitLimit + 1 ∧
+    (∀ a ∈ (scalars.drop j).take 1, ∀ radix ∈ radices, ¬ ConcreteSpec.Surface0.BaseDigit radix a) ∧
+    (∀ a ∈ scalars.drop (j + 1 + (Concrete.Lex.integerDigitLimit + 1)), ∀ radix ∈ radices,
+      ¬ ConcreteSpec.Surface0.BaseDigit radix a) ∧
+    (∀ radix ∈ radices, radix.basePrefix <:+ scalars.take (j + 1) → radix = .decimal) ∧
+    Concrete.Lex.excessDigitSpan fileId ((scalars.take (j + 1)).foldl ConcreteSpec.Surface0.Position.advance {})
+      .decimal ((scalars.drop (j + 1)).take (Concrete.Lex.integerDigitLimit + 1))
+      Concrete.Lex.integerDigitLimit = target
+
+private instance (fileId : ConcreteSpec.Core.FileId) (scalars : List Nat) (j : Nat)
+    (target : ConcreteSpec.Surface0.Span) : Decidable (RunAt fileId scalars j target) := by
+  unfold RunAt
   infer_instance
 
-/-- Every digit-limit measurement of `text` is at `target`, when every reading of its decoded entry
-file as a radix prefix and `Lex.integerDigitLimit + 1` digits locates the first digit past the
-limit there (`Lex.digitRunExceeds_located`). -/
-private theorem measured_at {text : String} {target : ConcreteSpec.Surface0.Span}
+/-- Every digit-limit measurement of `text` is at `target` when the decoded entry file has the
+facts `RunAt` at `j`: the measured literal's radix prefix and first `Lex.integerDigitLimit + 1`
+digits lie in the decoded scalars (`Lex.digitRunExceeds_located`), so they start at `j + 1`
+(`run_starts`), in the decimal radix, and the span is the one `RunAt` computes. -/
+private theorem measured_at {text : String} {target : ConcreteSpec.Surface0.Span} (j : Nat)
     (located : (match (sourceOf text).project.fileAt (sourceOf text).entryFile with
       | some file =>
         match Concrete.Lex.decodeUtf8 (ByteArray.mk file.source.toBytes.toArray).data.toList with
-        | .ok scalars => decide (LocatedAt (sourceOf text).entryFile scalars target)
+        | .ok scalars => decide (RunAt (sourceOf text).entryFile scalars j target)
         | .error _ => false
       | none => false) = true) {limit : Nat} {span : ConcreteSpec.Surface0.Span}
     (measured : DigitLimitMeasured (sourceOf text) limit span) : span = target := by
   obtain ⟨rfl, file, found, exceeds⟩ := measured
-  obtain ⟨scalars, decodes, before, radix, excess, ⟨tail, split⟩, length, digits, rfl⟩ :=
+  obtain ⟨scalars, decodes, before, radix, excess, within, length, digits, rfl⟩ :=
     Concrete.Lex.digitRunExceeds_located exceeds
   rw [found] at located
   dsimp only at located
   rw [Concrete.Lex.decode_ok_iff.mpr decodes] at located
-  have located := of_decide_eq_true located
-  subst split
-  have within : before.length < (before ++ (radix.basePrefix ++ excess) ++ tail).length -
-      Concrete.Lex.integerDigitLimit := by
-    simp only [List.length_append, length]
-    omega
-  have listed : radix ∈ [ConcreteSpec.Surface0.Radix.decimal, .binary, .octal, .hexadecimal] := by
-    cases radix <;> simp
-  have regroup : before ++ (radix.basePrefix ++ excess) ++ tail = before ++ (radix.basePrefix ++ (excess ++ tail)) := by
-    simp
-  have regroup' : before ++ (radix.basePrefix ++ excess) ++ tail = (before ++ radix.basePrefix) ++ (excess ++ tail) := by
-    simp
-  have prefixed : ((before ++ (radix.basePrefix ++ excess) ++ tail).drop before.length).take
-      radix.basePrefix.length = radix.basePrefix := by
-    rw [regroup, List.drop_left, List.take_left]
-  have reading : (List.drop (before.length + radix.basePrefix.length)
-      (before ++ (radix.basePrefix ++ excess) ++ tail)).take (Concrete.Lex.integerDigitLimit + 1) = excess := by
-    rw [regroup', ← List.length_append, List.drop_left, ← length, List.take_left]
-  have result := located before.length within radix listed prefixed (by rw [reading, length])
-    (by rw [reading]; exact digits)
-  rw [reading, regroup, List.take_left] at result
-  exact result
+  obtain ⟨long, left, right, decimal, located⟩ := of_decide_eq_true located
+  have listed : radix ∈ radices := by cases radix <;> decide
+  have start : (before ++ radix.basePrefix).length = j + 1 :=
+    run_starts (digit := ConcreteSpec.Surface0.BaseDigit radix) (by simpa using within) digits
+      (by omega) (fun a member => left a member radix listed)
+      (fun a member => right a (by rwa [length] at member) radix listed)
+  obtain ⟨tail, rfl⟩ := within
+  have regroup : before ++ (radix.basePrefix ++ excess) ++ tail =
+      (before ++ radix.basePrefix) ++ (excess ++ tail) := by simp
+  rw [regroup, ← start, List.take_left] at decimal located
+  rw [List.drop_left, ← length, List.take_left] at located
+  obtain rfl := decimal radix listed ⟨before, rfl⟩
+  simpa [ConcreteSpec.Surface0.Radix.basePrefix] using located
 
 /-- The over-limit literal: it starts at byte 25 and has one digit more than the scanner's digit
 bound. -/
@@ -642,7 +684,7 @@ example : (Concrete.Lex.lexStream (sourceOf overLimit) =
   have reported := measured_of_tag (text := overLimit) (limit := Concrete.Lex.integerDigitLimit)
     (span := digitAt 1049) (by decide +kernel)
   have located : ∀ limit span, DigitLimitMeasured (sourceOf overLimit) limit span → span = digitAt 1049 :=
-    fun _ _ => measured_at (by decide +kernel)
+    fun _ _ => measured_at 24 (by decide +kernel)
   exact ⟨reported, located,
     fun adjacent => absurd (located _ _ adjacent) (by decide),
     ⟨⟨_, reported.2⟩, by decide⟩,

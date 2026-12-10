@@ -12,9 +12,11 @@ namespace ConcreteChecks.StageInterfaces.DriverRefusals
 open Concrete Concrete.Interfaces
 open ConcreteSpec.Core ConcreteSpec.Core.SourcePathSpan ConcreteSpec.StageInterface
 
-/-- A single-file project holding `text` as `main.con`, as `Stages.Input.load` builds it. -/
-def sourceOf (text : String) : Source :=
-  ⟨Project.singleton mainSourcePath (SourceText.ofBytes text.toUTF8.toList), ⟨0⟩, slice0⟩
+/-- A single-file project holding the UTF-8 bytes of `text` as `main.con`, as `Stages.Input.load`
+builds it (`Parse.sourceOfBytes`). The bytes are read through `ByteArray.data`, which the kernel
+reduces in linear time; `ByteArray.toList` builds the same list by an indexed loop whose kernel
+reduction of a 1053-byte text needs about 10 GiB. -/
+def sourceOf (text : String) : Source := Parse.sourceOfBytes text.toUTF8
 
 abbrev profile : Profile := Driver.productionProfile .lcb .x86_64Linux Concrete.Driver.productionSSAWork
 

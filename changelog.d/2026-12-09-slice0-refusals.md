@@ -40,6 +40,9 @@ Supporting proofs:
 * `Concrete.Frontend.SurfaceRefusals` proves surface preparation sound and complete against the
   `Slice0Rules` judgments. The rule it reports is the rule of the first violation in source
   order (`FirstViolation`); the occurrence and its span are not fixed.
+* `Concrete.Driver.Refusals.not_parseForbids_of_parsed` proves that the parser stage forbids
+  under no rule a source whose token stream from the registered lexer the registered slice-0
+  parser accepts.
 * `Concrete.Driver.Refusals.unsupported_refusal_primary` proves that for `AdmittedProduction@3`
   and `DecimalLiteral@1` the reported primary span is the span of the derivation's first
   out-of-slice event.

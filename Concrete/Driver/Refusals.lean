@@ -1498,17 +1498,42 @@ theorem not_forbids_of_ok {profile : Profile} {route : Route} {input : Source}
   · rw [ran] at refused
     cases refused
 
+/-- Every parser-stage verdict is on a slice-0 input whose lexical tokens have no slice-0
+derivation. -/
+private theorem parseForbids_no_slice0 {input : Source} {rule : RuleId} (forbidden : ParseForbids input rule) :
+    input.slice = slice0 ∧ ∃ toks : List SurfaceToken, LexesTo input (toks.map toSurface0Token) ∧
+      ¬ ∃ tree steps, Derives grammar slice0 grammar.start toks tree steps := by
+  cases forbidden with
+  | malformed slice lexes none =>
+    exact ⟨slice, _, lexes, fun ⟨tree, steps, derived⟩ => none ⟨tree, slice0, steps, derived⟩⟩
+  | outsideProduction slice lexes trace first | nonDecimal slice lexes trace first =>
+    exact ⟨slice, _, lexes, no_slice0_of_trace trace first⟩
+
+open Frontend.GrammarTransport in
+/-- **Parser-stage acceptance.** A source whose token stream from the registered lexer the
+registered slice-0 parser accepts is forbidden by the parser stage of the specification under no
+rule: the parser's acceptance is a slice-0 derivation of the lexical tokens, and every
+`ParseForbids` verdict excludes one. -/
+theorem not_parseForbids_of_parsed {input : Source} {stream : TokenStream}
+    {ast : Parsed (grammar.value grammar.start)} (lexed : Concrete.Lex.lexStream input = .ok stream)
+    (parsed : (parserEntry (sliceParser slice0) (sliceParser_nonExhausted slice0)).run stream = .ok ast)
+    {rule : RuleId} : ¬ ParseForbids input rule := fun forbidden => by
+  obtain ⟨slice, toks, lexes, none0⟩ := parseForbids_no_slice0 forbidden
+  obtain ⟨tree, program, rfl, ⟨steps, derived⟩, -⟩ := parsed_program slice
+    (Concrete.Lex.Bridge.lexStream_lexes lexed) ((parserEntry_run_eq_ok_iff _ _ stream _).mp parsed)
+  rcases registered_tokens lexes with ⟨stream', lexed', same⟩ | ⟨_, _, limited⟩
+  · rw [lexed] at lexed'
+    cases lexed'
+    obtain ⟨tree', steps', moved⟩ := derives_transport derived same.symm
+    exact none0 ⟨tree', steps', moved⟩
+  · rw [lexed] at limited
+    cases limited
+
 /-- A source the parser stage of the specification forbids is forbidden under that rule alone:
 the lexical rule presupposes no lexical derivation, and a surface rule a slice-0 derivation. -/
 theorem forbids_of_parse_unique {route : Route} {input : Source} {rule rule' : RuleId}
     (forbidden : ParseForbids input rule) (forbidden' : Forbids route input rule') : rule' = rule := by
-  have lexes : ∃ toks : List SurfaceToken, LexesTo input (toks.map toSurface0Token) ∧
-      ¬ ∃ tree steps, Derives grammar slice0 grammar.start toks tree steps := by
-    cases forbidden with
-    | malformed _ lexes none => exact ⟨_, lexes, fun ⟨tree, steps, derived⟩ => none ⟨tree, slice0, steps, derived⟩⟩
-    | outsideProduction _ lexes trace first | nonDecimal _ lexes trace first =>
-      exact ⟨_, lexes, no_slice0_of_trace trace first⟩
-  obtain ⟨toks, lexes, none0⟩ := lexes
+  obtain ⟨-, toks, lexes, none0⟩ := parseForbids_no_slice0 forbidden
   cases forbidden' with
   | lexical _ found noDerivation => exact (noDerivation (lexed_of_lexesTo found lexes)).elim
   | parse parseForbidden => exact parse_forbids_unique parseForbidden forbidden
