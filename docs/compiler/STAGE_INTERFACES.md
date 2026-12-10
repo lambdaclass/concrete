@@ -1914,9 +1914,10 @@ five importers drop the import. `import_fidelity_reseal.tsv` stays empty. Step 7
 Formation and Carriers owner lines into their definers as well and deletes
 `Concrete.SealedEquations.Interfaces.{Formation,Carriers}`. `ConcreteSpec/Spec/Transition.lean` owns the equations of its
 definitions.
-`scripts/checks/lib/stage_interfaces.sha256` is re-pinned once, by the only commit that changes
-it, after the seal (step 9 below). Until then `stage_interfaces.sh` reports ten pinned files whose digests
-differ from the manifest, all edited by earlier reseal steps: `Concrete/Backend/Observation.lean`,
+`scripts/checks/lib/stage_interfaces.sha256` was re-pinned once, by `59c95b341`, the only commit
+of this reseal that changes it, after the seal (step 9 below). Before it, `stage_interfaces.sh`
+reported ten pinned files whose digests differed from the manifest, all edited by earlier reseal
+steps: `Concrete/Backend/Observation.lean`,
 `Concrete/Backend/Runtime.lean`, `Concrete/Contracts.lean`, `Concrete/Interfaces/Behavior.lean`,
 `Concrete/Interfaces/Carriers.lean`, `Concrete/Interfaces/Contracts.lean`,
 `Concrete/Interfaces/Formation.lean`, `Concrete/Interfaces/Pipeline.lean`,
@@ -1924,10 +1925,9 @@ differ from the manifest, all edited by earlier reseal steps: `Concrete/Backend/
 
 #### Before the seal (step 9)
 
-Step 9 has four parts, in this order. Part 1 is settled: the current arm stays, and the spike
-built only a partial validator prototype (below). Part 2's axiom trace is done, and so is
-part 4's port of the two check files. The seal (the rest of part 2), the re-pin and the golden
-remain.
+Step 9 has four parts, in this order. All four are done. Part 1 is settled: the current arm
+stays, and the spike built only a partial validator prototype (below). The seal, the re-pin
+(`59c95b341`) and the golden followed, in that order.
 
 1. **The Core → MIR A/B spike.** This is item 5 of the
    [before-slice-1 gates](../decisions.md#decided-2026-12-06-before-slice1). Both spike arms use
@@ -2038,6 +2038,13 @@ remain.
    `Concrete/Memory.lean`), but the growth may enter through a pinned dependency. If removing it
    needs a pinned file edited, that edit lands here, before the seal is final.
 
+   *Sealed (2026-12-10) at `39458c843`.* No further edit to a pinned file is planned. Part 1
+   changes none, and the no-libc alternatives are not adopted. On that commit, `lake build` (392
+   jobs), `axioms.sh --update` (no golden changed), `axioms.sh` (29 passed), `trust_ban.sh` (129
+   passed), `import_fidelity.sh` and `stage_end_to_end_audit.lean` all passed. Before the re-pin,
+   `stage_interfaces.sh` failed on exactly the ten files listed under "Equation ownership and
+   manifest".
+
    *Axiom trace (2026-12-10).* The last seal is `aed55377d`, the most recent commit that changed
    the manifest. At that seal the golden recorded `propext, Quot.sound` for `admit_checked`,
    `admit_never_traps`, `lower_correct` and `lower_admitted_correct`, and `propext` for
@@ -2074,12 +2081,13 @@ remain.
        ruling](../decisions.md#decided-2026-11-28-proof-tactics) asks proofs to use only `propext` and
        `Quot.sound`. The other four headline theorems already carried `Quot.sound` at the last
        seal.
-3. **The single re-pin.** `scripts/checks/lib/stage_interfaces.sha256` is regenerated once, after
-   the seal, when `lake build`, `axioms.sh`, the trust ban (`scripts/proofs/trust_ban.sh`),
+3. **The single re-pin (done, `59c95b341`).** `scripts/checks/lib/stage_interfaces.sha256` is
+   regenerated once, after the seal, when `lake build`, `axioms.sh`, the trust ban (`scripts/proofs/trust_ban.sh`),
    `import_fidelity` and `stage_end_to_end_audit` pass on the sealed files, as the reseal
    procedure's "Re-pin last" rule requires. `stage_interfaces.sh` then passes. `import_fidelity_reseal.tsv` stays empty.
    The re-pin adds no no-libc row while the recommended design stands. No pinned file changes
-   after it.
+   after it. `stage_interfaces.sh --update` changed exactly the ten digests listed above, and
+   `stage_interfaces.sh` then passed (22 pinned files and its mutation controls).
 4. **The trusted-base golden.** `scripts/checks/compiler/slice0_trusted_base.sh` failed on this
    branch at `2fb6197f0` in three parts. When each failure was introduced was not established,
    because the check was not rerun at earlier commits. Two of the three are fixed on 2026-12-10:
@@ -2098,9 +2106,11 @@ remain.
        pinned file, so the re-pin is unaffected.
    - The premise-reference scan and its controls failed only because the catalog failed. They
      pass now.
-   The golden is a generated file and is not pinned. It is regenerated after the re-pin with
-   `slice0_trusted_base.sh update`, which records `check_evidence`'s accepted set, and its diff is
-   reviewed. The reseal procedure's "Re-pin last" rule names the checks the re-pin follows, and
+   The golden is a generated file and is not pinned. It was regenerated after the re-pin with
+   `slice0_trusted_base.sh update`. Its diff is one line of `tests/golden/slice0_trusted_base.txt`:
+   `theorem Concrete.Admission.check_evidence axioms: propext` became `… axioms: propext,
+   Quot.sound`, the accepted set. Before the update the check failed on that line alone. After
+   it, `slice0_trusted_base.sh` passed. The reseal procedure's "Re-pin last" rule names the checks the re-pin follows, and
    the trusted-base check is not one of them. This part changes neither a pinned file nor the
    manifest, so the re-pinned manifest still matches the tree after it.
 

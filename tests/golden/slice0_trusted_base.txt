@@ -71,7 +71,7 @@ theorem Concrete.Lex.lex_projection axioms: propext, Classical.choice, Quot.soun
 theorem Concrete.Lex.lexLossless_roundTrip axioms: propext, Classical.choice, Quot.sound
 theorem Concrete.Lex.LosslessStream.reconstruct_eq axioms: propext, Classical.choice, Quot.sound
 theorem Concrete.Admission.admit_checked axioms: propext, Quot.sound
-theorem Concrete.Admission.check_evidence axioms: propext
+theorem Concrete.Admission.check_evidence axioms: propext, Quot.sound
 theorem Concrete.Admission.admit_never_traps axioms: propext, Quot.sound
 theorem Concrete.MIR.lower_correct axioms: propext, Quot.sound
 theorem Concrete.MIR.lowerUnchecked_correct axioms: propext, Quot.sound
