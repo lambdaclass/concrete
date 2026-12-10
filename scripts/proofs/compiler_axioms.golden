@@ -1759,6 +1759,7 @@ Concrete.Driver.Reference.Run.mk.inj
 Concrete.Driver.Reference.Run.mk.injEq	propext
 Concrete.Driver.Reference.Run.mk.sizeOf_spec	
 Concrete.Driver.Slice1.SSAPassExact.project_eq	Classical.choice Quot.sound propext
+Concrete.Driver.Slice1.SSAPassExact.run_eq	Classical.choice Quot.sound propext
 Concrete.Driver.Slice1.registered_once	Classical.choice Quot.sound propext
 Concrete.Driver.Slice1.release_complete_of_covers	Classical.choice Quot.sound propext
 Concrete.Driver.Slice1.release_complete_of_supported	Classical.choice Quot.sound propext

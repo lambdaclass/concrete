@@ -278,7 +278,9 @@ well-formed input), and `zst_certified` derives `MeteredPass.Certified` from it.
 `ssaPasses_exact` relates the run's own endpoints, the carrier `buildSSA` hands off and what the
 SSA passes hand on from it, by `SSAPassExact`: the returned account (or the identity account, when
 the erasure declines) witnesses the postcondition between exactly these carriers, and formation of
-the input comes from `buildSSA`.
+the input comes from `buildSSA`. The relation determines the output and the work left:
+`SSAPassExact.run_eq` proves that what it relates to `built` is what the registered SSA passes hand
+on from `built`.
 Every edge of both routes is validated (`validated`) and, on an LCB profile, trusted
 (`trusted`).
 

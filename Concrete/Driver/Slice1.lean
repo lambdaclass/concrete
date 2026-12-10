@@ -195,13 +195,15 @@ theorem zst_exactAccount (profile : Profile) :
   Concrete.SSA.ZSTErasure.pass_exactAccount
 
 /-- **The SSA endpoints of one run, related by the erasure.** `built` is what `buildSSA` hands
-off with the work beside it, `passed` what the registered SSA passes hand on. The passes leave at
-most the work they were given, and either the erasure releases `passed.1` from `built` with an
-account that witnesses the SSA pass postcondition, or it declines, `passed.1` is `built.1`, and the
-identity account witnesses the postcondition. -/
+off with the work beside it, `passed` what the registered SSA passes hand on. `passed.2` is the
+work the erasure leaves, at most the work it was given, and either the erasure releases `passed.1`
+from `built` with an account that witnesses the SSA pass postcondition, or it declines, `passed.1`
+is `built.1`, and the identity account witnesses the postcondition. So `built` determines
+`passed`: it is the result of the registered SSA passes on `built` (`SSAPassExact.run_eq`). -/
 def SSAPassExact (profile : Profile)
     (built passed : SSA (sliceLoweringLanguage sliceOne) profile × Nat) : Prop :=
-  passed.2 ≤ built.2 ∧
+  passed.2 = (Concrete.SSA.ZSTErasure.pass (sliceLanguage sliceOne) built.1 built.2).2 ∧
+    passed.2 ≤ built.2 ∧
     ((∃ witness, (Concrete.SSA.ZSTErasure.pass (sliceLanguage sliceOne) built.1 built.2).1 =
         some (passed.1, witness) ∧
         PassPostLang (language := sliceLanguage sliceOne) (k := .ssa) built.1 passed.1 witness) ∨
@@ -224,8 +226,8 @@ theorem ssaPasses_exact (profile : Profile)
   have formed := buildSSA_formed profile ssaBuilt
   rw [ssaPasses_run] at ran
   cases ran
-  refine ⟨(Concrete.SSA.ZSTErasure.pass_spends (language := sliceLanguage sliceOne) ssa remaining).2,
-    ?_⟩
+  refine ⟨rfl,
+    (Concrete.SSA.ZSTErasure.pass_spends (language := sliceLanguage sliceOne) ssa remaining).2, ?_⟩
   dsimp only
   cases released : (Concrete.SSA.ZSTErasure.pass (sliceLanguage sliceOne) ssa remaining).1 with
   | none =>
@@ -240,9 +242,26 @@ relates a run's endpoints. -/
 theorem SSAPassExact.project_eq {profile : Profile}
     {built passed : SSA (sliceLoweringLanguage sliceOne) profile × Nat}
     (exact : SSAPassExact profile built passed) : passed.1.project = built.1.project := by
-  rcases exact.2 with ⟨_, _, post⟩ | ⟨_, same, _⟩
+  rcases exact.2.2 with ⟨_, _, post⟩ | ⟨_, same, _⟩
   · exact post.2.1
   · rw [same]
+
+/-- **Related endpoints are the run's.** What `SSAPassExact` relates to `built` is what the
+registered SSA passes hand on from `built`: the relation determines both the output and the work
+left, so it holds of no other pair. -/
+theorem SSAPassExact.run_eq {profile : Profile}
+    {built passed : SSA (sliceLoweringLanguage sliceOne) profile × Nat}
+    (exact : SSAPassExact profile built passed) :
+    (registry (passes profile)).ssaPasses.run built = .ok passed := by
+  obtain ⟨ssa, remaining⟩ := built
+  obtain ⟨output, left⟩ := passed
+  rw [ssaPasses_run]
+  obtain ⟨work, -, outcome⟩ := exact
+  dsimp only at work outcome
+  subst work
+  rcases outcome with ⟨_, released, -⟩ | ⟨declined, same, -⟩
+  · rw [released]; rfl
+  · rw [declined, same]; rfl
 
 /-- The erasure is certified at every budget, with its returned accounts as witnesses
 (`zst_exactAccount`). -/

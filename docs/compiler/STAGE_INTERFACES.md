@@ -1806,7 +1806,9 @@ account the pass returns from a well-formed input (`MeteredPass.ExactAccount`), 
 `Driver/Slice1.zst_exactAccount` at the registered pass. `Driver/Slice1.ssaPasses_exact` proves, on
 one registered run, that the returned account (or the identity account, when the erasure declines)
 witnesses the postcondition between the carrier `buildSSA` hands off and what the SSA passes hand
-on from it (`SSAPassExact`), with the input's formation from `buildSSA`. `pass_exhausted` proves that the
+on from it (`SSAPassExact`), with the input's formation from `buildSSA`; the relation determines
+the output and the work left (`SSAPassExact.run_eq`: what it relates to `built` is what the SSA
+passes hand on from `built`). `pass_exhausted` proves that the
 pass declines when discovery exhausts the budget. `buildSSA` hands the carrier with the work it
 left, and discovery runs from that work: `Driver/Slice1.ssaStage_one_budget` proves that the
 renaming check and discovery together spend at most `profile.maxSSAWork`; `release` is not
