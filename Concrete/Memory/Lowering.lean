@@ -4,6 +4,7 @@ import Concrete.Memory
 import ConcreteSpec.Tactics
 import Concrete.Interfaces.Contracts
 import Concrete.Interfaces.Formation
+import Concrete.GroupTable
 
 namespace Concrete.Memory
 
@@ -446,7 +447,8 @@ theorem prepareGraph_promotionView {mir : MIR lang profile} {graphs : PreparedGr
 /-! `prepareGraph` classifies every local with `storageClass`, whose `escapes` rebuilds
 `mir.operations` (every operand identity of the program) for each local, twice: once in
 `MIR.promotionView` and once in `rootLayouts`. The compiled form below collects each function's
-address-taken roots once and classifies from that list; `prepareGraph_eq_prepareGraphFast`
+address-taken roots in one pass over `mir.operations` for the whole program
+(`addressTakenTable`) and classifies from those lists; `prepareGraph_eq_prepareGraphFast`
 proves it equal and is `@[csimp]`, so no theorem mentions it. -/
 
 /-- The roots whose address an operation of `fn` takes, from one pass over `mir.operations`. -/
@@ -481,6 +483,32 @@ private theorem escapes_eq_contains (mir : MIR lang profile) (fn : FnId) (root :
       simp only [address, beq_self_eq_true]
     · simp only [sameFn, Bool.false_eq_true, ↓reduceIte, List.not_mem_nil] at found
 
+/-- A hash of a function identity, for `addressTakenTable` only. Equal identities hash equally,
+which is all the table's lookup lemma needs. -/
+private instance : Hashable FnId :=
+  ⟨fun fn => mixHash (hash fn.name.text) (hash fn.module.package.name.text)⟩
+
+/-- Every function's address-taken roots, from one pass over `mir.operations`. -/
+private def addressTakenTable (mir : MIR lang profile) : Std.HashMap FnId (List PlaceId) :=
+  groupTable (mir.operations.flatMap fun op =>
+    op.operands.filterMap fun operand => match operand.2 with
+      | .address place _ => some (op.fn, place)
+      | _ => none)
+
+private theorem addressTakenTable_getD (mir : MIR lang profile) (fn : FnId) :
+    (addressTakenTable mir).getD fn [] = addressTaken mir fn := by
+  rw [addressTakenTable, groupTable_getD, List.filterMap_flatMap, addressTaken]
+  refine congrArg (List.flatMap · _) (funext fun op => ?_)
+  rw [List.filterMap_filterMap]
+  by_cases same : op.fn == fn
+  · simp only [same, ↓reduceIte]
+    congr 1
+    funext operand
+    cases operand.2 <;> simp [eq_of_beq same]
+  · simp only [same, Bool.false_eq_true, ↓reduceIte, List.filterMap_eq_nil_iff]
+    intro operand _
+    cases operand.2 <;> simp [ne_of_beq_false (Bool.eq_false_iff.mpr same)]
+
 /-- `storageClass` with the function's address-taken roots supplied. -/
 private def storageClassIn (taken : List PlaceId) (root : PlaceId) (ty : language.operands.Ty) :
     StorageClass :=
@@ -504,12 +532,13 @@ private def rootLayoutsIn (mir : MIR lang profile) (fn : FnId) (taken : List Pla
       | some layout => if layout.WellFormed profile.memoryTarget then pure (some (root, layout)) else throw ⟨fn, root, ty⟩
       | none => throw ⟨fn, root, ty⟩
 
-/-- `prepareGraph` with each function's address-taken roots collected once. -/
+/-- `prepareGraph` with every function's address-taken roots collected in one pass. -/
 private def prepareGraphFast (mir : MIR lang profile) :
     Except (MissingLayout language.operands.Ty) (PreparedGraphs lang profile) := do
   let view := mir.logicalView (language := language)
+  let takenTable := addressTakenTable mir
   let classified := List.map (fun (fn, locals, graph) =>
-    let taken := addressTaken mir fn
+    let taken := takenTable.getD fn []
     ((fn, locals, graph), taken,
       List.map (fun (root, ty) => (root, storageClassIn (language := language) taken root ty)) locals))
     view.functions
@@ -535,7 +564,7 @@ private def prepareGraphFast (mir : MIR lang profile) :
     intro fn locals
     simp only [rootLayouts, rootLayoutsIn, storageClass_eq_storageClassIn]
   simp only [prepareGraph, prepareGraphFast, MIR.promotionView, List.mapM_map, List.map_map,
-    Function.comp_def, hClasses, hLayouts]
+    Function.comp_def, hClasses, hLayouts, addressTakenTable_getD]
 
 /-- The prepared layout and storage tables are exact for any placement retaining
 the ordered function/local declarations, resolving types in the source environment.

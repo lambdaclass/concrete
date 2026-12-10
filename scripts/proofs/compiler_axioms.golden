@@ -10259,6 +10259,8 @@ _private.Concrete.Memory.Lowering.0.Concrete.Memory.addressTaken._sparseCasesOn_
 _private.Concrete.Memory.Lowering.0.Concrete.Memory.addressTaken.eq_1	Quot.sound propext
 _private.Concrete.Memory.Lowering.0.Concrete.Memory.addressTaken.match_1.eq_1	propext
 _private.Concrete.Memory.Lowering.0.Concrete.Memory.addressTaken.match_1.eq_2	propext
+_private.Concrete.Memory.Lowering.0.Concrete.Memory.addressTakenTable.eq_1	Classical.choice Quot.sound propext
+_private.Concrete.Memory.Lowering.0.Concrete.Memory.addressTakenTable_getD	Classical.choice Quot.sound propext	+1 simp auxiliaries
 _private.Concrete.Memory.Lowering.0.Concrete.Memory.arg_places_valid	Quot.sound propext	+2 simp auxiliaries
 _private.Concrete.Memory.Lowering.0.Concrete.Memory.classified_arg_places	propext
 _private.Concrete.Memory.Lowering.0.Concrete.Memory.classified_block_places	Quot.sound propext
@@ -10276,8 +10278,8 @@ _private.Concrete.Memory.Lowering.0.Concrete.Memory.classifyTerm_origins	propext
 _private.Concrete.Memory.Lowering.0.Concrete.Memory.controlFn._proof_1	
 _private.Concrete.Memory.Lowering.0.Concrete.Memory.escapes_eq_contains	Quot.sound propext	+3 simp auxiliaries
 _private.Concrete.Memory.Lowering.0.Concrete.Memory.inst_places_valid	Quot.sound propext	+5 simp auxiliaries
-_private.Concrete.Memory.Lowering.0.Concrete.Memory.prepareGraphFast.eq_1	Quot.sound propext
-_private.Concrete.Memory.Lowering.0.Concrete.Memory.prepareGraph_eq_prepareGraphFast	Quot.sound propext
+_private.Concrete.Memory.Lowering.0.Concrete.Memory.prepareGraphFast.eq_1	Classical.choice Quot.sound propext
+_private.Concrete.Memory.Lowering.0.Concrete.Memory.prepareGraph_eq_prepareGraphFast	Classical.choice Quot.sound propext
 _private.Concrete.Memory.Lowering.0.Concrete.Memory.promotionView_addressesMaterialized	Quot.sound propext
 _private.Concrete.Memory.Lowering.0.Concrete.Memory.read_places_valid	Quot.sound propext
 _private.Concrete.Memory.Lowering.0.Concrete.Memory.rootLayouts.eq_1	Quot.sound propext
