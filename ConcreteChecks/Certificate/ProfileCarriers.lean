@@ -1,5 +1,5 @@
 import ConcreteChecks.Certificate.Profiles
-import ConcreteChecks.Certificate.Carriers
+import ConcreteChecks.Certificate.CarriersSubstitution
 
 /-!
 # Certificate controls: ProfileCarriers
@@ -11,6 +11,10 @@ profile, are evaluated in the kernel. The production certificate passes at the s
 BIR carrier and content substitutions are refused; a certificate whose recorded target alone or
 slot bound alone changes is refused; and the one-slot certificate passes at its own profile and
 is refused when it records the zero-slot profile.
+
+It uses the helpers of `Carriers` only, and imports `CarriersSubstitution` so that its LLVM pair
+evaluation (`answerPairLLVM`, about 3.8 GiB peak) and the LCB pair evaluations there never build
+at the same time.
 
 Moved from `Concrete.Certificate` (2026-12-10) so that the production module elaborates without
 its controls. Statements and proofs are unchanged; the helpers another module of

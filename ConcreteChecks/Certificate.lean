@@ -2,8 +2,6 @@ import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 import ConcreteChecks.Certificate.Receipt
 import ConcreteChecks.Certificate.Carriers
-import ConcreteChecks.Certificate.CarriersChecked
-import ConcreteChecks.Certificate.CarriersUnchecked
 import ConcreteChecks.Certificate.CarriersSubstitution
 import ConcreteChecks.Certificate.Selection
 import ConcreteChecks.Certificate.Profiles
@@ -26,15 +24,13 @@ are split by topic and cost, each module importing only the modules whose helper
   and claim registration the other modules share, tool pins and handoffs, executable notes, the
   receipt evidence graph, and the receipt envelope controls;
 - `Carriers`: helpers of the carrier-substitution controls (imports `Receipt`);
-- `CarriersChecked`, `CarriersUnchecked`: the registered checked and unchecked LCB run pairs,
-  each evaluated in the kernel, and the content substitutions between them (import `Carriers`);
-- `CarriersSubstitution`: substitution between a checked and an unchecked registered carrier
-  (imports both);
+- `CarriersSubstitution`: the registered LCB run pairs, evaluated in the kernel, and substitution
+  between registered carriers (imports `Carriers`);
 - `Selection`: LLVM pre-link checks, shared claim and codec selection, and refusal certificates
   (imports `Receipt`);
 - `Profiles`: stage and profile binding of refusal certificates (imports `Selection`);
-- `ProfileCarriers`: profile binding of LLVM pre-link certificates (imports `Profiles` and
-  `Carriers`);
+- `ProfileCarriers`: profile binding of LLVM pre-link certificates (imports `Profiles`, and
+  `CarriersSubstitution` so that the two modules' kernel evaluations never build at once);
 - `Manifest`: the manifest helpers, the raised SSA work limit and the header form of
   `[policy] max-stack-bytes`;
 - `ManifestBudgets`, `ManifestPolicy`: manifests `ProjectMatches` accepts at the default limits

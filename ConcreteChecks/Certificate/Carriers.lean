@@ -6,8 +6,7 @@ import ConcreteChecks.Certificate.Receipt
 Helpers of the carrier-substitution controls of `Concrete.Certificate`: the second registered
 programs, the uniqueness of a registered run's carriers, the evaluation of two registered runs
 together (`carriers_of_eval₂`), and the test codec's trap-table and BIR prefixes. The kernel
-evaluations of the registered runs are in `CarriersChecked` and `CarriersUnchecked`; the controls
-that need both are in `CarriersSubstitution`.
+evaluations of the registered runs and the controls are in `CarriersSubstitution`.
 
 Moved from `Concrete.Certificate` (2026-12-10) so that the production module elaborates without
 its controls. Statements and proofs are unchanged; the helpers another module of
