@@ -501,8 +501,8 @@ private theorem not_measured_zeros {text : String}
   | hexadecimal => exact absurd (zero 120 (by simp [ConcreteSpec.Surface0.Radix.basePrefix])) (by decide)
   | decimal =>
     rcases digits with _ | ⟨a, _ | ⟨b, digits⟩⟩
-    · simp at over
-    · simp [Concrete.Lex.integerDigitLimit] at over
+    · exact absurd over (Nat.not_lt.mpr (Nat.zero_le _))
+    · exact absurd over (Nat.not_lt.mpr (show 1 ≤ Concrete.Lex.integerDigitLimit by decide))
     · have ha : a = 48 := zero a (by simp)
       have hb : b = 48 := zero b (by simp)
       subst ha hb
