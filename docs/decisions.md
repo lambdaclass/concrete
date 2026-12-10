@@ -101,9 +101,9 @@ name the step: `svc #0` making a `write` to fd 2 of more than 7 readable bytes, 
 (`RunControls.fullReady_no_short`). The `EPIPE` and `EAGAIN` controls name their failed step
 (`Arm64Run.FailedWrite`, return word `2^64 - errno`).
 
-Revised 2026-12-10 (round 10 of R-0754, coordinator brief, items 1 and 2): the round-9 bullet
-above overstated `StderrReady` in two ways, and the premise is now published as the Lean statement
-says it, in the same words in `Arm64Run.StderrReady`'s documentation, the `P_stderr_exit` catalog
+Revised 2026-12-10 (round 10 of R-0754, coordinator brief, items 1 and 2): the statements of the
+premise above (point 1, the round-8 bullet and the round-9 bullet) overstated `StderrReady` in two
+ways; this revision supersedes them, and the premise is now published as the Lean statement says it, in the same words in `Arm64Run.StderrReady`'s documentation, the `P_stderr_exit` catalog
 statement (with the generated stage-interface table and the trusted-base golden) and the
 changelog:
 
@@ -118,7 +118,9 @@ changelog:
 
 `Arm64Run.FailedWrite` now requires `1 ≤ errno ≤ MAX_ERRNO` itself (the failure clause of
 `Syscall.WriteOutcome.Allowed`): without it, `FailedWrite 0` held of a successful write of no
-bytes, whose return word `0` equals that of `.failed 0`. `FailedWrite.not_delivered` is the control.
+bytes, whose return word `0` equals that of `.failed 0`. `FailedWrite.not_delivered` proves the
+exclusion for every state, and `RunControls.delivered_zero_not_failed` is the control: at every
+state at a `write` to fd 2, `.delivered 0` is a legal machine step and satisfies no `FailedWrite`.
 `ShortWrite` and `FailedWrite` also require a running predecessor.
 
 <a id="decided-2026-12-10-vendored-import-fidelity"></a>

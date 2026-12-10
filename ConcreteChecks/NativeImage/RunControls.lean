@@ -611,7 +611,9 @@ def atUdf (s : State) : Bool :=
     | none => false
 
 /-- **The `udf` patch, executed**: the executor `next` runs the patched image from its parsed entry
-state under the premise, writes the trap line, and at the UDF word takes the step to `SIGILL`. -/
+state under the premise, writes the trap line, and at the UDF word takes the step to `SIGILL`. So an
+execution whose every step satisfies `StderrReady` can end in a signal: the premise excludes
+`SIGPIPE` at a qualifying `write`, not a synchronous fault the image raises itself. -/
 theorem udf_patched_executes :
     ReadyVia (trapPatched exitMovzOffset Concrete.NativeEntry.udf0) (armLaunch trapName)
       (fun s _ => ∃ w, fetch s = some w ∧ udfWord w = true) (Ends sigillStatus trapLine) :=
