@@ -89,7 +89,10 @@ are byte-identical; the `slice0-exhaustive` workflow builds them once and distri
 Verdicts. `pass`: the observation is the specification's answer. `MISMATCH`: it is not (a
 finding). `GAP`: the specification gives no comparable answer (`Expected.gap`). `TIMEOUT`: the
 build or an image did not finish in time, or a process it started kept its output open after it
-ended. `INFRA`: the harness could not run the case. Every verdict except `pass` fails.
+ended. `INFRA`: the harness could not run the case. Every verdict except `pass` fails. `run`
+stops at its first `INFRA` line: no worker takes a new case after it is written (cases already
+started finish and are recorded), and `run` names the line on standard error and exits 1, since
+that line is the case's last. A later run retries it with the cases not run.
 
 Exit status of `run` and `summary`: 0 when every case of the shard (of the whole space, for
 `summary`) has a `pass` line; 1 when any case's last line under the counted identity is another verdict (including
@@ -104,7 +107,12 @@ its session; at the deadline the whole group is killed (`kill -KILL -- -PGID`). 
 ended is read from `/proc/PID/stat` (field 52, its wait status) while it is a zombie, before it
 is reaped, because Lean's `Child.wait` reports a death by signal `s` as `128 + s`, the same value
 as `exit (128 + s)`: a SIGABRT death would otherwise read as the trap status 134. This needs
-Linux 3.5 or later.
+Linux 3.5 or later. The process id is read through `childPid`, not Lean's `Child.pid`, which
+leaks the child and its two pipe descriptors on every call (Lean 4.35). In CI run 48467509245
+(aarch64, bound 4) that exhausted the descriptor limit: shard 6 of 8 recorded 31,273 passes, then
+every later case was `INFRA` (`too many open files`). One leak remains by design: a process that
+leaves its session and holds the pipes past the grace period keeps them, and the thread reading
+each one, for the rest of the run (`runProcess`; that case is `TIMEOUT`).
 -/
 
 open System Exhaustive
@@ -143,15 +151,44 @@ structure Run where
 
 /-- The ending recorded in `/proc/PID/stat` when `pid` is an unreaped zombie, else `none`.
 Field 52 (`exit_code`) is the wait status: the low seven bits are the terminating signal, or
-zero and bits 8 to 15 are the exit status. -/
-def zombieEnding (pid : UInt32) : IO (Option Ending) := do
+zero and bits 8 to 15 are the exit status. Refused: a process whose parent (field 4) is not
+`parent`, and a zombie that does not lead its own session and process group (fields 5 and 6),
+as every process `runProcess` starts does. -/
+def zombieEnding (parent pid : UInt32) : IO (Option Ending) := do
   let stat ← IO.FS.readFile s!"/proc/{pid}/stat"
   -- The command name (field 2) is parenthesized and may contain spaces and parentheses.
   let fields := ((stat.splitOn ")").getLastD "").trimAscii.toString.splitOn " "
   unless fields.length ≥ 50 do throw (IO.userError s!"/proc/{pid}/stat has {fields.length + 2} fields")
+  unless fields[1]! == toString parent do
+    throw (IO.userError s!"/proc/{pid}/stat: parent {fields[1]!}, not this process ({parent})")
   unless fields[0]! == "Z" do return none
+  unless fields[2]! == toString pid && fields[3]! == toString pid do
+    throw (IO.userError s!"/proc/{pid}/stat: group {fields[2]!}, session {fields[3]!}, not its own")
   let some status := fields[49]!.toNat? | throw (IO.userError s!"/proc/{pid}/stat exit_code {fields[49]!}")
   return some (if status % 128 == 0 then .exited (status / 256 % 256) else .signaled (status % 128))
+
+/-- How the runtime lays out an `IO.Process.Child`: its three standard stream fields (a handle,
+or `()` for a stream that is not piped), then the process id as a 32-bit scalar, which is where
+`lean_io_process_child_pid` reads it (`3 * sizeof(void *)` bytes into the fields). -/
+structure ChildLayout where
+  stdin : NonScalar
+  stdout : NonScalar
+  stderr : NonScalar
+  pid : UInt32
+
+unsafe def childPidUnsafe {cfg : IO.Process.StdioConfig} (child : @& IO.Process.Child cfg) : UInt32 :=
+  (unsafeCast child : ChildLayout).pid
+
+/-- The process id of `child`, read without consuming `child`. Lean 4.35's `IO.Process.Child.pid`
+declares the child owned, but its runtime function (`lean_io_process_child_pid`) only reads the
+field and never releases the child, so every call leaks the `Child` and the handles it holds: with
+`stdout` and `stderr` piped, two open descriptors per process. `lean --run` cannot bind a new
+`@[extern]` to that function with a borrowed child (the interpreter finds only the symbols of
+compiled declarations), so this reads the field through `ChildLayout`. Two checks guard the
+layout: `selftest` compares this with `Child.pid` on one process (leaking that one), and
+`zombieEnding` refuses a process id whose `/proc` entry is not a child of this process. -/
+@[implemented_by childPidUnsafe]
+opaque childPid {cfg : IO.Process.StdioConfig} (child : @& IO.Process.Child cfg) : UInt32
 
 /-- Kill every process of the group `pgid`. -/
 def killGroup (pgid : UInt32) (signal : String := "KILL") : IO Unit := do
@@ -165,7 +202,8 @@ def runProcess (cmd : String) (args : Array String) (cwd : FilePath) (timeoutMs 
     (started : UInt32 → IO Unit := fun _ => pure ()) : IO Run := do
   let child ← IO.Process.spawn
     { cmd, args, cwd, stdin := .null, stdout := .piped, stderr := .piped, setsid := true }
-  let pid := child.pid
+  let pid := childPid child
+  let self ← IO.Process.getPID
   let out ← IO.asTask child.stdout.readBinToEnd .dedicated
   let err ← IO.asTask child.stderr.readBinToEnd .dedicated
   started pid
@@ -173,7 +211,7 @@ def runProcess (cmd : String) (args : Array String) (cwd : FilePath) (timeoutMs 
   let mut delay := 1
   let mut ending := Ending.timedOut
   repeat
-    if let some e ← zombieEnding pid then
+    if let some e ← zombieEnding self pid then
       ending := e
       break
     if (← IO.monoMsNow) > deadline then
@@ -739,6 +777,8 @@ structure Outcome where
   ran : Nat
   elapsedMs : Nat
   standing : Standing
+  /-- The first `INFRA` line this run wrote, after which it took no new case. -/
+  infra : Option String
 
 /-- How a line records the specification's answer, or why the harness has none. -/
 def expectedText : Except String Expected → String
@@ -781,6 +821,7 @@ def runShard (builders : Builders) (atoms index shards jobs seconds : Nat) (logD
   let sink ← Std.Mutex.new handle
   let next ← IO.mkRef 0
   let entries ← IO.mkRef prior
+  let infra ← IO.mkRef (none : Option String)
   let start ← IO.monoMsNow
   let deadline := if seconds == 0 then none else some (start + seconds * 1000)
   IO.eprintln s!"{header.render}: {identity.render}"
@@ -793,6 +834,7 @@ def runShard (builders : Builders) (atoms index shards jobs seconds : Nat) (logD
     repeat
       if let some d := deadline then
         if (← IO.monoMsNow) ≥ d then break
+      if (← infra.get).isSome then break
       let slot ← next.modifyGet fun n => (n, n + 1)
       let some id := todo[slot]? | break
       let some c := cases[id]? | break
@@ -811,6 +853,7 @@ def runShard (builders : Builders) (atoms index shards jobs seconds : Nat) (logD
         h.putStrLn line
         h.flush
       entries.modify fun m => m.insert id ⟨verdict, e, line⟩
+      if verdict == .infra then infra.modify (·.orElse fun _ => some line)
       recorded id
   let tasks ← (List.range (max jobs 1)).mapM fun k => IO.asTask (worker k) .dedicated
   for t in tasks do IO.ofExcept t.get
@@ -818,7 +861,8 @@ def runShard (builders : Builders) (atoms index shards jobs seconds : Nat) (logD
   if work?.isNone then IO.FS.removeDirAll work
   let final ← entries.get
   let standing := ids.foldl (fun (s : Standing) id => s.add id final) {}
-  return ⟨header, identity, ids, discarded, todo.size, min (← next.get) todo.size, elapsedMs, standing⟩
+  return ⟨header, identity, ids, discarded, todo.size, min (← next.get) todo.size, elapsedMs, standing,
+    ← infra.get⟩
 
 def run (args : List String) : IO UInt32 := do
   let some shard := flag args "--shard" | throw (IO.userError "run needs --shard I/N")
@@ -834,6 +878,10 @@ def run (args : List String) : IO UInt32 := do
   IO.println s!"{o.header.render}: ran {o.ran} of {o.todo} in {o.elapsedMs / 1000}.{(o.elapsedMs % 1000) / 100} s, \
     {perSecond / 1000}.{(perSecond % 1000) / 10} cases/s; the shard now stands at"
   o.standing.print
+  if let some line := o.infra then
+    IO.eprintln s!"{o.header.render}: stopped at the first INFRA verdict after {o.ran} of {o.todo} cases: \
+      the harness could not run a case, so this run does not qualify the shard. Repair the cause and run \
+      again; the INFRA case and the cases not run are retried.\n{line}"
   return o.standing.status
 
 /-- A merged summary of one directory's shard logs. -/
@@ -953,7 +1001,9 @@ endings `runProcess` must tell apart; through `stage` and `runShard`: resume und
 a changed binary, a builder replaced at its path mid-run, a bundle's round trip, a tampered bundle
 and a forged loader; and through `summarize`, on a fixture with two identities of different
 coverage and conflicting verdicts: identity selection, a changed recorded expectation, and missing,
-duplicate, miscounted and empty shard layouts. -/
+duplicate, miscounted and empty shard layouts; through `runShard` again: a run stops at its first
+`INFRA` line, and every case at atoms 3 (33,980, one process each) runs under a soft limit of 256
+open descriptors without the count of open descriptors growing. -/
 def selftest (args : List String) : IO UInt32 := do
   let .paths concrete unchecked ← buildersOf args
     | throw (IO.userError "selftest takes --concrete and --unchecked, not --builders")
@@ -1031,6 +1081,13 @@ def selftest (args : List String) : IO UInt32 := do
       setImage (setImage oa "lcb" ({ · with ending := .exited 43 })) "llvm" ({ · with ending := .timedOut }), .mismatch)]
   for (label, e, o, v) in faults do
     check s!"planted observation: {label} is {v.render}" (judge e o == v)
+  -- `childPid` reads the process id `Child.pid` returns (this one call to `Child.pid` leaks its
+  -- child and two descriptors).
+  let probe ← IO.Process.spawn { cmd := "true", stdin := .null, stdout := .piped, stderr := .piped }
+  let viaLayout := childPid probe
+  let viaLean := probe.pid
+  discard probe.wait
+  check s!"childPid reads the process id Child.pid returns: {viaLayout}" (viaLayout == viaLean && viaLayout != 0)
   -- Process endings.
   let abrt ← runProcess "sleep" #["30"] work 20000 fun pid => killGroup pid "ABRT"
   check s!"a process killed by SIGABRT ends {abrt.ending.render}, not exit 134" (abrt.ending == .signaled 6)
@@ -1191,6 +1248,50 @@ def selftest (args : List String) : IO UInt32 := do
     (refusedLog (text0.replace (a.identity.render ++ "\n") "") "undeclared identity")
   check "a header with a leading zero in its shard index is refused"
     (refusedLog (text0.replace "shard=0/3340" "shard=00/3340") "no header")
+  -- The first INFRA line stops the run: worker 0's `main.con` is a directory, so `observe` fails
+  -- on the first case it takes, and that worker is the only one.
+  let infraJobs := work / "infra-jobs"
+  IO.FS.createDirAll (infraJobs / "job0" / "main.con")
+  let infra ← runShard sources atoms 0 shards 1 0 (work / "infra") (some infraJobs)
+  check s!"a run stops at its first INFRA line and does not qualify: {infra.ran} of {infra.todo} run, \
+    exit {infra.standing.status}, {infra.infra}"
+    (infra.ids.size > 1 && infra.ran == 1 && infra.standing.notRun + 1 == infra.ids.size &&
+      infra.standing.status == 1 && (infra.infra.any fun l => (l.splitOn "\tINFRA\t").length == 2))
+  -- Descriptors: every case of atoms 3 (one shard) through `runShard` with four jobs, under a soft
+  -- limit of 256 open descriptors (`prlimit`, util-linux like `setsid` above). The builders are
+  -- `notCompiler`, so each case runs one process through `runProcess`. The open descriptors
+  -- (`/proc/self/fd`) are counted before the run, after every case's line, and after the run.
+  let openFds : IO Nat := return (← FilePath.readDir "/proc/self/fd").size
+  let softLimit : IO String := do
+    let limits ← IO.FS.readFile "/proc/self/limits"
+    let some line := (limits.splitOn "\n").find? (·.startsWith "Max open files")
+      | throw (IO.userError "/proc/self/limits has no Max open files line")
+    match ((line.drop "Max open files".length).toString.splitOn " ").filter (!·.isEmpty) with
+    | soft :: _ => pure soft
+    | [] => throw (IO.userError s!"/proc/self/limits: {line.quote}")
+  let setSoftLimit (n : String) : IO Unit := do
+    let out ← IO.Process.output
+      { cmd := "prlimit", args := #["--pid", toString (← IO.Process.getPID), s!"--nofile={n}:"] }
+    unless out.exitCode == 0 && (← softLimit) == n do
+      throw (IO.userError s!"prlimit --nofile={n}: exit {out.exitCode}, {out.stderr.quote}")
+  let fdAtoms := 3
+  let fdJobs := 4
+  let previousLimit ← softLimit
+  setSoftLimit "256"
+  let before ← openFds
+  let peak ← IO.mkRef before
+  let fdRun ← tryFinally
+    (runShard (.paths notCompilerPath notCompilerPath) fdAtoms 0 1 fdJobs 0 (work / "fds")
+      (some (work / "fd-jobs")) fun _ => do let n ← openFds; peak.modify (max n))
+    (setSoftLimit previousLimit)
+  let after ← openFds
+  let peak ← peak.get
+  -- Per job at most: its two output pipes, a `/proc` file and a file it writes; and the log.
+  let bound := before + 4 * fdJobs + 1
+  check s!"{fdRun.ran} cases (atoms {fdAtoms}) under a limit of 256 descriptors keep the count: \
+    {before} before, at most {peak} during (bound {bound}), {after} after; {fdRun.infra}"
+    (fdRun.ran ≥ 20000 && fdRun.ran == fdRun.ids.size && fdRun.infra.isNone && after == before &&
+      peak ≤ bound)
   IO.FS.removeDirAll work
   return if (← failures.get) == 0 then 0 else 1
 
