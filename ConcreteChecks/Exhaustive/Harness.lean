@@ -62,8 +62,11 @@ another native tool policy or target.
 (`id, family, route, verdict, identity, expected, trace`, followed by the rendered observation and
 the source when the verdict is not `pass`). The trace (`ObservationTrace`) records the observation
 the verdict was judged on, on every line, `pass` lines included: for the build and each image, how
-it ended, the raw wait status `/proc` showed, and the SHA-256 of its stdout and of its stderr; an
-`INFRA` line, which has no observation, records `-`. The log's header names the harness version
+it ended, the raw wait status `/proc` showed, and the SHA-256 of its stdout and of its stderr, and
+the bytes of the build's stderr (a refusal is judged by its text); an `INFRA` line, which has no
+observation, records `-`. `run` judges the trace as the line records it (`Observation.trace` reads
+it back before `judge`), so a later reading of the line judges exactly what `run` judged. The log's
+header names the harness version
 (`slice0-exhaustive v5`), the bound, the number of
 cases and a hash of every case (route and bytes), so a log written by another enumeration is
 refused. Every line is bound to the identity of what produced it (`Identity`): the SHA-256 of the
@@ -72,9 +75,13 @@ loader and its libraries, as the manifest lists them) and of the native tool pol
 native target. Each run declares its identity in the log (`# identity KEY components`, KEY the SHA-256
 of the components) unless the log already does, and every line carries KEY. A rerun with the same
 arguments counts only the lines of its own identity: it discards the others, says how many, and
-runs their cases again. Among its own lines it skips every id whose last line has a final verdict
-(`pass`, `MISMATCH`, `GAP`) and retries `TIMEOUT` and `INFRA`; a final line whose recorded
-expectation is not the current specification's answer is refused (use a fresh directory). A log
+runs their cases again. No recorded verdict is taken as it stands: every line of its own identity
+is judged again (`Log.judged`: `verdictOf`, the function `run` gives each new line its verdict by,
+on the line's recorded observation against the specification's current answer), and a line whose
+recorded expectation is not that answer, or whose recorded verdict is not the verdict so judged, is
+refused, naming its file, line number and id (use a fresh directory). Among those lines it skips
+every id whose last line has a final verdict (`pass`, `MISMATCH`, `GAP`) and retries `TIMEOUT` and
+`INFRA`; the shard's standing at the end is its log's, read and judged again. A log
 without a final newline, a noncanonical header or declaration (so also a header of `0` shards), a
 log of another harness version (every log before `v5`, whose `pass` lines record no observation and
 were judged by an observer that could take another child's ending), an identity declared twice, a
@@ -88,8 +95,9 @@ count other than the enumeration's own, two logs of one
 shard, and a missing shard. It counts the lines of one identity: `--identity KEY`, or else the only
 identity with lines (with no line anywhere, the only declared identity); with several, it lists
 them and refuses. Lines of other identities are not counted, and their number is reported. Every
-counted line's recorded expectation must be the current specification's answer for its case
-(`expect`, the same oracle `run` uses); a line recorded against another answer is refused. Shards
+line of the counted identity is judged again as resume judges it (`Log.judged`, against `expect`,
+the oracle `run` uses), and a line recorded against another answer or with another verdict is
+refused; a case passes only if `judge` passes the observation its last line records. Shards
 run with different binaries or runtime closures therefore count as one qualification only if those
 are byte-identical; the `slice0-exhaustive` workflow builds them once and distributes one bundle.
 
@@ -122,8 +130,9 @@ process by its id, its start time (field 22, as first read) and that token, and 
 only from a zombie so bound (`watch`). So a call does not take another child's ending, unless a
 process sets its own name to another child's token, which nothing the harness runs does. A child
 that renames itself or executes another program loses its token and is refused (`INFRA`); the
-builders and images do neither. A refused call stops its own child (`SIGTERM`) and reaps it. The
-process id is read through
+builders and images do neither. A refused call stops its own child (`SIGTERM`, then, if the child
+has not ended 10 s later, `SIGKILL` to it and its group) and reaps it. A wait status no process
+ends with (`Ending.ofWait?`) is refused, live and in a log. The process id is read through
 `childPid`, not Lean's `Child.pid`, which leaks the child and its two pipe descriptors on every
 call (Lean 4.35). In CI run 48467509245
 (aarch64, bound 4) that exhausted the descriptor limit: shard 6 of 8 recorded 31,273 passes, then
@@ -381,9 +390,12 @@ def runChild (cmd : String) (named : FilePath) (token : String) (args : Array St
   let (pid, wait) ← match seen with
     | .ok r => pure r
     | .error e =>
-      -- A refused id: stop this call's own child through the runtime, which knows its id, and reap
-      -- it, so it neither stays a zombie nor is left running.
-      child.kill
+      -- A refused id: stop this call's own child, by the id the runtime holds (`read`; no other
+      -- process has it while the child is unreaped), and reap it, so it neither stays a zombie nor
+      -- is left running. Each signal goes to the child and to its group: before its `setsid` the
+      -- child leads no group. (Lean 4.35's `Child.kill` is not used: it signals only the group of a
+      -- `setsid` child, and with `SIGKILL`, although its documentation says `SIGTERM`.)
+      signal "TERM" #[toString read, s!"-{read}"]
       let limit := (← IO.monoMsNow) + graceMs
       let mut reaped := false
       repeat
@@ -393,7 +405,6 @@ def runChild (cmd : String) (named : FilePath) (token : String) (args : Array St
         if (← IO.monoMsNow) > limit then break
         IO.sleep 5
       if reaped then throw e
-      -- Still unreaped, so its id names it alone: kill it and its group, and wait until it ends.
       signal "KILL" #[toString read, s!"-{read}"]
       discard child.wait
       throw (IO.userError s!"{e}; its own child did not end within {graceMs} ms of SIGTERM, so it was \
@@ -436,10 +447,10 @@ first read, before it is reaped. `started` receives the binding once `/proc` sho
 running under its token (the signal, pairing and binding controls use it). `watched` gives the id
 to watch from the one `childPid` read; `run` passes it through, and the ownership controls
 substitute another call's child. A call whose watched id does not show its token is refused; its
-own child is then sent `SIGTERM` by the runtime (`Child.kill`, which uses the runtime's id); if it
-has not ended `graceMs` later (`refusalGraceMs` unless a control shortens it), it and its group are
-sent `SIGKILL` (by the id the runtime holds, which no other process can have while the child is
-unreaped), and in either case the call waits for it and reaps it before it is refused. -/
+own child and the child's group are then sent `SIGTERM`, and, if the child has not ended `graceMs`
+later (`refusalGraceMs` unless a control shortens it), `SIGKILL`, both by the id the runtime holds
+(`childPid`, which no other process can have while the child is unreaped); in either case the call
+reaps the child before it is refused. -/
 def runProcess (spawner : Spawner) (cmd : String) (args : Array String) (cwd : FilePath)
     (timeoutMs : Nat) (started : Binding → IO Unit := fun _ => pure ())
     (watched : UInt32 → IO UInt32 := pure) (graceMs : Nat := refusalGraceMs) : IO Run := do
@@ -1419,18 +1430,21 @@ def imageSource : String := "def main (args : List String) : IO UInt32 := do
 "
 
 /-- Positive and negative controls through the same route as `run`: the specification's answers
-for five cases, their real observations, planted wrong answers on the expectation side, planted
-faults on the observation side (each one field of a real observation changed), the process
-endings `runProcess` must tell apart (a stand-in image that writes the trap line and exits 134
-or dies by SIGABRT, alone and two at once), a process id that is another call's child (with one
-spawner and with two), a later start time under a running child's binding, a builder that renames
-itself, no child process left after the refused calls, and a build that exits 0 without images; the
+for five cases, their real observations judged on their traces as `run` judges them, planted wrong
+answers on the expectation side, planted faults on the observation side (each one field of a real
+observation changed), the process endings `runProcess` must tell apart (a stand-in image that writes
+the trap line and exits 134 or dies by SIGABRT, alone and two at once), a process id that is another
+call's child (with one spawner and with two), `awaitEnding` under a later start time after its first
+read, a builder that renames itself, a refused child that ignores SIGTERM, no child process left
+after the refused calls, and a build that exits 0 without images; the
 enumeration's distinct source texts; through `stage` and `runShard`: resume under an unchanged and
 a changed binary, a builder replaced at its path mid-run, a bundle's round trip, a tampered bundle
 and a forged loader; and through `summarize`, on a fixture with two identities of different
 coverage and conflicting verdicts: identity selection, a changed recorded expectation, and missing,
-duplicate, miscounted and empty shard layouts, planted faults in a real `pass` line's trace, and a
-`v4` log, which resume and `summary` refuse; through `runShard` again: a run stops at its first
+duplicate, miscounted and empty shard layouts, planted faults in a real `pass` line's trace (impossible
+wait statuses among them) beside possible ones, a `v4` log, which resume and `summary` refuse, and a
+real `pass` line of a trapping case whose llvm ending is changed to a SIGABRT death, which both
+refuse by judging it again; through `runShard` again: a run stops at its first
 `INFRA` line, two workers that both claimed a case and failed (the interleaving forced through
 `Hooks`) claim no case after the first `INFRA` line and the run names that line, and every case at
 atoms 3 (32,790, one process each) runs under a soft limit of 256 open descriptors without the count
