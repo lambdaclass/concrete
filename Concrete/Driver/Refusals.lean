@@ -23,32 +23,43 @@ states the other half at the same entry, `Driver.run (Driver.production profile)
   registered lexer, the frozen decoder nor the Core checker appears in it.
 * `Failure.sourceCause` is the cause a driver failure reports; its rendered diagnostic cites
   exactly `cause.rule` (`Failure.diagnosticAt_iff`).
-* `Verdict profile route input failure` classifies a refusal: outside the slice-0 domain;
-  forbidden by the specification under exactly the reported rule; the scanner's digit limit (a
-  resource limit, the program may be valid), with the measured digit run that
-  `Slice0Rules.WithinLimit@1` refuses (`DigitLimitMeasured`); or a backend stage refusing a
-  program the front end accepts, with a failure that reports no source cause.
+* `Verdict profile route input failure` classifies a refusal:
+  * outside the slice-0 domain (the entry file is missing or the input selects another slice);
+  * forbidden by the specification under exactly the reported rule;
+  * the scanner's digit limit (a resource limit, the program may be valid), with the measured
+    digit run that `Slice0Rules.WithinLimit@1` refuses, the literal valid through its first digit
+    past the limit, and that digit's span as the reported span (`DigitLimitMeasured`);
+  * a backend stage refusing a program the front end accepts, with a failure that reports no
+    source cause, in the resource, policy or validator class (`backendClass`, by the failure's
+    form).
 
 Theorems (every profile, both routes):
 
-* `refusal_sound`: every refusal of the production run satisfies `Verdict`. Every lexical refusal
-  other than the digit limit, and every parser, surface and Core-checker refusal, is forbidden by
-  the specification under exactly its reported rule. `Verdict` records the class, not the
+* `refusal_sound`: every refusal of the production run satisfies `Verdict`. For an input in the
+  slice-0 domain, every lexical refusal other than the digit limit, and every parser, surface and
+  Core-checker refusal, is forbidden by the specification under exactly its reported rule: no
+  other class covers its form. `Verdict` records the class, not the
   failing stage; that the elaborator, an internal parser step (`ParserCanStep@1`) and
   stream-coordinate validation never refuse a slice-0 source with an entry file is shown inside
   the proof, not stated.
 * `forbids_unique`: the specification forbids an input under at most one rule. Stage order fixes
   the stage. Within the parser stage the first out-of-slice event of the derivation fixes the
-  rule (`parse_forbids_unique`); within the surface stage, the first violation in source order
-  (`Frontend.SurfaceRefusals.FirstViolation`); within the Core stage, the first statement in
-  source order without a typing derivation, then the return (`Frontend.CoreRefusals.CoreFirst`).
+  rule (`parse_forbids_unique`); within the surface stage, the rule of the first violation in
+  source order (`Frontend.SurfaceRefusals.FirstViolation`); within the Core stage, the first
+  statement in source order without a typing derivation, then the return
+  (`Frontend.CoreRefusals.CoreFirst`).
 * `refusal_complete`: every input `Forbids` names under `rule` is refused with a reported cause
   whose rule is exactly `rule`, or the run stops first at the scanner's digit limit
   (`DigitLimited`). The resource refusal precedes every later stage and can preempt any rule.
+* `unsupported_refusal_primary`: for `AdmittedProduction@3` and `DecimalLiteral@1` the reported
+  cause's primary span is exactly the span of the derivation's first out-of-slice event.
 * `not_forbids_of_ok`: an accepted input is forbidden under no rule.
 
-The theorems fix the reported rule, not its primary span. The precedence decision also asks for
-the earliest primary occurrence within the stage; no theorem here states it.
+The precedence decision also asks for the earliest primary occurrence within the stage. Beyond
+the two parser rules above, the theorems fix the reported rule, not its primary span: for the
+lexical rule, `Parsed@1`, the surface rules and the Core rules no theorem here states it. The
+digit-limit measurement may hold at several literals past the limit; that the scanner reports
+the first is not stated.
 
 Rules with a specification judgment here:
 
@@ -57,7 +68,8 @@ Rules with a specification judgment here:
 * `Parsed@1`: no derivation in any slice.
 * `AdmittedProduction@3` and `DecimalLiteral@1`: the first out-of-slice event of a derivation
   cites a production `GrammarData.AdmittedAt 0` refuses, or a radix `Slice0Rules.DecimalLiteral`
-  refuses. `trace_outOfSlice_refused` shows that every such event does.
+  refuses. `trace_outOfSlice_refused` shows that every such event does, so the rule judgment is a
+  consequence of the trace (`firstOutOfSlice_refused`), not a premise of `ParseForbids`.
 * `EntryName@1`, `FreshLocal@1`, `UnreservedLocal@2`, `LocalBound@1`, `ExpectedTypeLiteral@1`,
   `ReachableBody@1` and `Returns@1`, through `Frontend.SurfaceRefusals.FirstViolation`.
 * `LiteralTyped@1`, `AdditionFits@1` (the checked route's static arithmetic policy) and
@@ -77,11 +89,8 @@ Rules with a specification judgment here:
 `AdmittedProduction@3`. The case is therefore vacuous and is not counted as covered; that no
 parsed program reaches it is not proved here.
 
-Outside this entry:
-
-* Within the backend class (`Verdict.backend`), resource limits, backend policy and validator
-  incompleteness are not told apart.
-* Manifest and project refusals occur before a `Source` exists (`Driver/Project.lean`).
+Outside this entry: manifest and project refusals occur before a `Source` exists
+(`Driver/Project.lean`).
 
 `WithinLimit@1` is a resource class (`Verdict.digitLimit`, `DigitLimited`), not a language rule.
 `Predictive@1` is a property of the grammar, not of a program.
@@ -279,10 +288,11 @@ inductive Verdict (profile : Profile) (route : Route) (input : Source) : Failure
       FrontAccepts profile route input → (Failure.stage failure).sourceCause = none →
       backendClass failure = .validator → Verdict profile route input (.stage failure)
 
-/-- A backend failure with no source cause, of a program the front end accepts, is classified by
-its class. -/
-theorem Verdict.backend {profile : Profile} {route : Route} {input : Source} {failure : StageFailure}
-    (accepted : FrontAccepts profile route input) (none : (Failure.stage failure).sourceCause = none) :
+/-- A backend failure with no source cause, of a program the front end accepts, has a verdict:
+the backend class of its form. -/
+theorem Verdict.backend {profile : Profile} {route : Route} {input : Source}
+    {failure : StageFailure} (accepted : FrontAccepts profile route input)
+    (none : (Failure.stage failure).sourceCause = none) :
     Verdict profile route input (.stage failure) := by
   cases cls : backendClass failure
   · exact .backendResource accepted none cls
@@ -1139,11 +1149,12 @@ private theorem admission_verdict {profile : Profile} {input : Source} {stream :
 
 /-- **Refusal soundness at the driver entry.** Every refusal of the production run, on either
 route and at every profile, is classified by `Verdict`. The input is outside the slice-0 domain;
-or the specification forbids it under exactly the reported rule (every lexical refusal other than
-the digit limit, and every parser, surface and Core-checker refusal); or it exceeds the scanner's
-digit limit, a resource limit carrying the measured digit run; or a backend stage refuses a
-program the front end accepts, with a failure that reports no source cause. No other front-end
-failure occurs. -/
+or the specification forbids it under exactly the reported rule (for an input in the domain,
+every lexical refusal other than the digit limit, and every parser, surface and Core-checker
+refusal); or it exceeds the scanner's digit limit, a resource limit carrying the measured digit
+run at the reported span; or a backend stage refuses a program the front end accepts, with a
+failure that reports no source cause, in the class of its form. No other front-end failure
+occurs. -/
 theorem refusal_sound {profile : Profile} {route : Route} {input : Source} {f : Failure}
     (ran : run (production profile) route input = .error f) : Verdict profile route input f := by
   by_cases domain : Source.WF input ∧ input.slice = slice0

@@ -121,18 +121,23 @@ lexer, decoder or Core checker:
 `Driver.Refusals.refusal_sound` classifies every refusal of the production run on either route
 as one of:
 
-* the source is outside slice 0;
+* the source is outside the slice-0 domain: its entry file is missing or it selects another
+  slice;
 * the specification forbids it under exactly the reported rule;
-* the scanner's digit limit is exceeded, with the measured digit run (a resource limit, not a
-  language rule);
+* the scanner's digit limit is exceeded (a resource limit, not a language rule), with the measured
+  digit run, the literal valid through its first digit past the limit, and that digit's span as
+  the reported span;
 * a backend stage refuses a program the front end accepts, with a failure that reports no
-  source cause.
+  source cause, as a resource limit, backend policy or a validator refusal.
+
+For a source in the domain, every lexical refusal other than the digit limit, and every parser,
+surface and Core-checker refusal, falls in the second class.
 
 The specification forbids a source under at most one rule (`Driver.Refusals.forbids_unique`).
 Stage order decides first. Within a stage, the deciding violation is:
 
 * at the parser stage, the first out-of-slice event;
-* at surface preparation, the first violation in source order;
+* at surface preparation, the first violation in source order, of which the rule is identified;
 * in Core checking, the first statement without a typing derivation, then the return.
 
 `Driver.Refusals.refusal_complete` shows that a forbidden source is refused under exactly its
@@ -144,7 +149,9 @@ rule, unless the run stops first at the scanner's digit limit. This covers:
   `ExpectedTypeLiteral@1`, `ReachableBody@1` and `Returns@1`;
 * the Core rules `LiteralTyped@1`, `AdditionFits@1` (checked route) and `LocalsUsed@1`.
 
-The theorems fix the rule, not the primary span. Manifest refusals precede the driver entry and
+The theorems fix the rule. They fix the primary span only for `AdmittedProduction@3` and
+`DecimalLiteral@1`, as the span of the first out-of-slice event
+(`Driver.Refusals.unsupported_refusal_primary`). Manifest refusals precede the driver entry and
 are not covered. `NamedBinding@1` is not counted: the slice-0 grammar has no wildcard binding.
 The [module header](../../Concrete/Driver/Refusals.lean) lists the open links.
 

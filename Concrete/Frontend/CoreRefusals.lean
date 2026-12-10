@@ -96,13 +96,9 @@ def Slice0Ctx (policy : ArithmeticPolicy) (Γ : Ctx) : Prop :=
 
 private theorem lookup_none_of_not_mem {Γ : Ctx} {x : Var} (h : x ∉ List.map Prod.fst Γ) :
     AList.lookup Γ x = none := by
-  induction Γ with
-  | nil => rfl
-  | cons b rest ih =>
-    obtain ⟨k, v⟩ := b
-    simp only [List.map_cons, List.mem_cons, not_or] at h
-    rw [AList.lookup_cons, ite_eq_right (Ne.symm h.1)]
-    exact ih h.2
+  cases look : AList.lookup Γ x with
+  | none => rfl
+  | some e => exact (h (List.mem_map.mpr ⟨(x, e), AList.lookup_mem look, rfl⟩)).elim
 
 private theorem lookup_of_mem {Γ : Ctx} {x : Var} (h : x ∈ List.map Prod.fst Γ) :
     ∃ e, AList.lookup Γ x = some e := by
@@ -112,14 +108,8 @@ private theorem lookup_of_mem {Γ : Ctx} {x : Var} (h : x ∈ List.map Prod.fst 
 
 private theorem keys_update {Γ : Ctx} {x : Var} {f : Entry → Entry} :
     List.map Prod.fst (AList.update Γ x f) = List.map Prod.fst Γ := by
-  induction Γ with
-  | nil => rfl
-  | cons b rest ih =>
-    obtain ⟨k, v⟩ := b
-    rw [AList.update_cons]
-    by_cases same : k = x
-    · rw [ite_eq_left same]; rfl
-    · rw [ite_eq_right same, List.map_cons, List.map_cons, ih]
+  have same := congrArg (List.map Prod.fst) (AList.map_update (fun _ => ()) f (fun _ => rfl) Γ x)
+  simpa [AList.map, List.map_map, Function.comp_def] using same
 
 private theorem mem_update {Γ : Ctx} {x : Var} {f : Entry → Entry} {b : Var × Entry}
     (mem : b ∈ AList.update Γ x f) : b ∈ Γ ∨ ∃ e, (b.1, e) ∈ Γ ∧ b.2 = f e := by
