@@ -17,9 +17,11 @@ directly after `buildSSA` and before `buildBIR`; `ssaPasses_run` computes what t
 The SSA point threads the SSA work left beside the carrier: the erasure runs discovery from the
 work `buildSSA` left and hands on what discovery left (`ssaStage_one_budget`), so the renaming
 check and discovery are metered against one budget; `release` is not metered. A released
-erasure's returned account witnesses the pass postcondition at every budget (`zst_exactAccount`,
-from `SSA.ZSTErasure.pass_exactAccount`; `zst_certified` follows), and a declined one falls back
-to its input. Every edge of both routes is therefore validated (`validated`), and on an LCB
+erasure's returned account witnesses the pass postcondition from a well-formed input at every
+budget (`zst_exactAccount`, from `SSA.ZSTErasure.pass_exactAccount`; `zst_certified` follows),
+and a declined one falls back to its input. On one run, the carrier `buildSSA` hands off and what
+the SSA passes hand on from it are related by `SSAPassExact` (`ssaPasses_exact`), the returned
+or identity account witnessing the postcondition between exactly these two carriers. Every edge of both routes is therefore validated (`validated`), and on an LCB
 profile every edge has trivial trust (`trusted`).
 
 When the BIR of the carrier `buildSSA` hands off lies in the fragment of the certificate discovery
@@ -182,13 +184,65 @@ theorem release_complete_of_supported (profile : Profile)
   release_complete_of_covers profile built birBuilt
     (Concrete.SSA.ZSTErasure.releaseCovers_of_supported supported remaining) passed
 
-/-- A released erasure's returned account witnesses the SSA pass postcondition, and the erasure
-leaves at most the work it is given, at every budget. -/
+/-- The account a released erasure returns witnesses the SSA pass postcondition when its input is
+well formed (`SSA.WF`), and the erasure leaves at most the work it is given, at every budget. A
+carrier `buildSSA` hands off is well formed, so on a registered run the premise holds
+(`ssaPasses_exact`). -/
 theorem zst_exactAccount (profile : Profile) :
     MeteredPass.ExactAccount (language := sliceLanguage sliceOne)
       (Concrete.SSA.ZSTErasure.pass (sliceLanguage sliceOne)
         (lang := sliceLoweringLanguage sliceOne) (profile := profile)) :=
   Concrete.SSA.ZSTErasure.pass_exactAccount
+
+/-- **The SSA endpoints of one run, related by the erasure.** `built` is what `buildSSA` hands
+off with the work beside it, `passed` what the registered SSA passes hand on. The passes leave at
+most the work they were given, and either the erasure releases `passed.1` from `built` with an
+account that witnesses the SSA pass postcondition, or it declines, `passed.1` is `built.1`, and the
+identity account witnesses the postcondition. -/
+def SSAPassExact (profile : Profile)
+    (built passed : SSA (sliceLoweringLanguage sliceOne) profile × Nat) : Prop :=
+  passed.2 ≤ built.2 ∧
+    ((∃ witness, (Concrete.SSA.ZSTErasure.pass (sliceLanguage sliceOne) built.1 built.2).1 =
+        some (passed.1, witness) ∧
+        PassPostLang (language := sliceLanguage sliceOne) (k := .ssa) built.1 passed.1 witness) ∨
+      ((Concrete.SSA.ZSTErasure.pass (sliceLanguage sliceOne) built.1 built.2).1 = none ∧
+        passed.1 = built.1 ∧
+        PassPostLang (language := sliceLanguage sliceOne) (k := .ssa) built.1 passed.1
+          (Account.identityFor (point := .ssa) built.1)))
+
+/-- **The registered SSA passes relate the run's own endpoints.** On a registered Slice 1 run,
+the carrier `buildSSA` hands off and what the SSA passes hand on from it satisfy `SSAPassExact`:
+the account the erasure returns (or the identity account, when it declines) witnesses the pass
+postcondition between exactly these two carriers. Formation of the input comes from `buildSSA`. -/
+theorem ssaPasses_exact (profile : Profile)
+    {memory : Memory (sliceLoweringLanguage sliceOne) profile}
+    {built passed : SSA (sliceLoweringLanguage sliceOne) profile × Nat}
+    (ssaBuilt : (registry (passes profile)).buildSSA.run memory = .ok built)
+    (ran : (registry (passes profile)).ssaPasses.run built = .ok passed) :
+    SSAPassExact profile built passed := by
+  obtain ⟨ssa, remaining⟩ := built
+  have formed := buildSSA_formed profile ssaBuilt
+  rw [ssaPasses_run] at ran
+  cases ran
+  refine ⟨(Concrete.SSA.ZSTErasure.pass_spends (language := sliceLanguage sliceOne) ssa remaining).2,
+    ?_⟩
+  dsimp only
+  cases released : (Concrete.SSA.ZSTErasure.pass (sliceLanguage sliceOne) ssa remaining).1 with
+  | none =>
+    exact .inr ⟨rfl, rfl, PassPostLang.identity (k := .ssa) formed⟩
+  | some result =>
+    obtain ⟨output, witness⟩ := result
+    exact .inl ⟨witness, rfl,
+      Concrete.SSA.ZSTErasure.pass_postLang (language := sliceLanguage sliceOne) released formed⟩
+
+/-- Related endpoints share the issuing project, so evidence for a run of another program never
+relates a run's endpoints. -/
+theorem SSAPassExact.project_eq {profile : Profile}
+    {built passed : SSA (sliceLoweringLanguage sliceOne) profile × Nat}
+    (exact : SSAPassExact profile built passed) : passed.1.project = built.1.project := by
+  rcases exact.2 with ⟨_, _, post⟩ | ⟨_, same, _⟩
+  · exact post.2.1
+  · rw [same]
 
 /-- The erasure is certified at every budget, with its returned accounts as witnesses
 (`zst_exactAccount`). -/

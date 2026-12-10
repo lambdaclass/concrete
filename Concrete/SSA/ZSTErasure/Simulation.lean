@@ -609,7 +609,10 @@ theorem pass_postLang {input output : SSA lang profile} {remaining : Nat} {witne
   release_postLang released formed
 
 /-- **The erasure returns exact accounts** as a metered pass: it leaves at most the work it is
-given, and the account of every release witnesses the pass postcondition. -/
+given, and the account of every release from a well-formed input (`SSA.WF`) witnesses the pass
+postcondition. A release from an ill-formed input need not satisfy it (the control
+`ConcreteChecks/StageInterfaces/ZSTErasure.absentEntry_released_illFormed` releases an ill-formed
+output). -/
 theorem pass_exactAccount : (pass language (lang := lang) (profile := profile)).ExactAccount
     (language := language) :=
   fun input remaining => ⟨(pass_spends input remaining).2,

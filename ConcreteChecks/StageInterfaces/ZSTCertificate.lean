@@ -60,6 +60,25 @@ theorem ssaOf_eq_sparse (route : Route) (bytes : ByteArray) (p : Profile := prof
   unfold ssaOf
   rw [hrun]
 
+/-- A carrier of the registered route at profile `p` is `buildSSA`'s output for some Memory
+carrier. -/
+theorem ssaOf_built {route : Route} {bytes : ByteArray} {p : Profile} {built : SSA L p × Nat}
+    (found : ssaOf route bytes p = some built) :
+    ∃ memory, (registry (Driver.Slice1.passes p)).buildSSA.run memory = .ok built := by
+  unfold ssaOf ssaWith at found
+  dsimp only at found
+  split at found
+  · cases found
+  · split at found
+    · split at found
+      · cases found
+      · obtain ⟨_, _, found⟩ := Option.bind_eq_some_iff.mp found
+        obtain ⟨memory, _, found⟩ := Option.bind_eq_some_iff.mp found
+        refine ⟨memory, ?_⟩
+        revert found
+        cases (registry (Driver.Slice1.passes p)).buildSSA.run memory <;> simp [Except.toOption]
+    · cases found
+
 /-- What the checker says about the producer's proposal for a carrier, run from the work left
 beside it: the number of proposed components and the certificate verdict. -/
 def verdict (built : SSA L profile × Nat) : Nat × Bool :=

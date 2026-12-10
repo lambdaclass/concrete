@@ -14,9 +14,10 @@ trap identity, and every elimination is a zero-sized occurrence of a certified c
 (`AtLang.ZSTEliminates`). `release` (`SSA.ZSTErasure`) therefore does not run
 `checkAccountsForLang`; `ZSTErasure/Release.release_sound` uses this theorem instead.
 
-The block-level lemmas hold for every certificate and block; only `account_eliminated_justified`
-and `account_accountsFor` use formation and validity (unique function and block identities, and
-the component's typestate actions).
+The block-level lemmas hold for every certificate and block. `account_eliminated_justified` and
+`account_accountsFor_of_keys` use only unique function names, unique block ids in each function
+and the certificate's validity (the component's typestate actions); `account_accountsFor` takes
+the uniqueness from formation (`keys_unique_of_formed`).
 
 The decomposition and its proofs were produced with automated provers (Goedel-Prover-V3) and
 Claude helpers against commit 1a0dafd5e and kernel-checked; they were ported here unchanged in

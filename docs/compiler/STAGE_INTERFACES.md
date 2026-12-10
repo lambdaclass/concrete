@@ -1774,8 +1774,18 @@ Controls (`ConcreteChecks/StageInterfaces/ZSTErasure.lean`) use carriers from by
 - `released_checks_agree` decides that `SSA.checkHandoff` and `checkAccountsForLang`, which
   `release` no longer runs, accept the release of each registered-route fixture that releases.
   `absentEntry_released_illFormed` decides that `move-chain` with its entry renamed, which is ill
-  formed but keeps a valid certificate, is released ill formed: the formation premise of
-  `release_sound` is needed.
+  formed but keeps a valid certificate, is released ill formed with an account that checks: the
+  formation premise of `release_sound` is needed, and restoring the output-formation guard in
+  `release` makes this control fail while restoring the account guard alone does not.
+  `duplicateBlocks_released_unaccounted` decides that `move-chain` with every block id repeated is
+  released with an account `checkAccountsForLang` rejects, so restoring the account guard makes it
+  fail. Its output is ill formed too: `ZSTErasure/Release.release_accounted_of_formed` proves that
+  the account check accepts every release with a well-formed output, from any input, so no release
+  fails the account guard alone.
+- `consume_ssaPassExact` relates the two SSA endpoints of the registered run of `consume` by
+  `Driver/Slice1.SSAPassExact`; `otherRun_ssaPassExact_refused` proves that the carrier the SSA
+  passes hand on in the run of `move-chain` is not related to the carrier `buildSSA` hands off in
+  the run of `consume`.
 - On `move-chain` the renaming check spends 13363 units and discovery 725 of one budget. At
   13362 `buildSSA` refuses. At 14087 discovery has 724 units left, the checker refuses it by its
   tick rule and the registered bundle keeps the carrier, so the feature scan refuses the BIR; at
@@ -1792,8 +1802,11 @@ Controls (`ConcreteChecks/StageInterfaces/ZSTErasure.lean`) use carriers from by
 
 `ZSTErasure/Simulation.refines` proves the execution refinement by two-way finite stuttering, and
 `release_postLang` and `pass_postLang` the pass postcondition; `pass_exactAccount` states it for the
-account the pass returns (`MeteredPass.ExactAccount`), and `Driver/Slice1.zst_exactAccount` at the
-registered pass. `pass_exhausted` proves that the
+account the pass returns from a well-formed input (`MeteredPass.ExactAccount`), and
+`Driver/Slice1.zst_exactAccount` at the registered pass. `Driver/Slice1.ssaPasses_exact` proves, on
+one registered run, that the returned account (or the identity account, when the erasure declines)
+witnesses the postcondition between the carrier `buildSSA` hands off and what the SSA passes hand
+on from it (`SSAPassExact`), with the input's formation from `buildSSA`. `pass_exhausted` proves that the
 pass declines when discovery exhausts the budget. `buildSSA` hands the carrier with the work it
 left, and discovery runs from that work: `Driver/Slice1.ssaStage_one_budget` proves that the
 renaming check and discovery together spend at most `profile.maxSSAWork`; `release` is not

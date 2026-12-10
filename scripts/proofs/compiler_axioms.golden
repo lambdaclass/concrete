@@ -1758,10 +1758,12 @@ Concrete.Driver.Reference.Replay.startupRefused.sizeOf_spec
 Concrete.Driver.Reference.Run.mk.inj	
 Concrete.Driver.Reference.Run.mk.injEq	propext
 Concrete.Driver.Reference.Run.mk.sizeOf_spec	
+Concrete.Driver.Slice1.SSAPassExact.project_eq	Classical.choice Quot.sound propext
 Concrete.Driver.Slice1.registered_once	Classical.choice Quot.sound propext
 Concrete.Driver.Slice1.release_complete_of_covers	Classical.choice Quot.sound propext
 Concrete.Driver.Slice1.release_complete_of_supported	Classical.choice Quot.sound propext
 Concrete.Driver.Slice1.release_supported	Classical.choice Quot.sound propext
+Concrete.Driver.Slice1.ssaPasses_exact	Classical.choice Quot.sound propext
 Concrete.Driver.Slice1.ssaPasses_run	Classical.choice Quot.sound propext
 Concrete.Driver.Slice1.ssaStage_one_budget	Classical.choice Quot.sound propext
 Concrete.Driver.Slice1.trusted	Classical.choice Quot.sound propext
@@ -6213,7 +6215,8 @@ Concrete.SSA.ZSTErasure.Search.mk.sizeOf_spec	Classical.choice Quot.sound propex
 Concrete.SSA.ZSTErasure.TrieState.mk.inj	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.TrieState.mk.injEq	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.TrieState.mk.sizeOf_spec	Classical.choice Quot.sound propext
-Concrete.SSA.ZSTErasure.account_accountsFor	Classical.choice Quot.sound propext	+1 simp auxiliaries
+Concrete.SSA.ZSTErasure.account_accountsFor	Classical.choice Quot.sound propext
+Concrete.SSA.ZSTErasure.account_accountsFor_of_keys	Classical.choice Quot.sound propext	+1 simp auxiliaries
 Concrete.SSA.ZSTErasure.account_eliminated_justified	Quot.sound propext	+2 simp auxiliaries
 Concrete.SSA.ZSTErasure.account_isSome	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.address_materialized	Quot.sound propext
@@ -6348,6 +6351,8 @@ Concrete.SSA.ZSTErasure.instDecidableErasedAt._proof_2
 Concrete.SSA.ZSTErasure.instDecidableErasedAt._proof_3	propext
 Concrete.SSA.ZSTErasure.keptOperation_register_kept	Quot.sound propext
 Concrete.SSA.ZSTErasure.keptOperation_root_kept	Quot.sound propext
+Concrete.SSA.ZSTErasure.keys_unique_of_erase	Quot.sound propext
+Concrete.SSA.ZSTErasure.keys_unique_of_formed	Quot.sound propext
 Concrete.SSA.ZSTErasure.load_stutters	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.locals_registerDecls_keys_nodup	Quot.sound propext
 Concrete.SSA.ZSTErasure.locals_registerDecls_keys_nodup._proof_1_1	Quot.sound propext
@@ -6355,7 +6360,6 @@ Concrete.SSA.ZSTErasure.lookup_eq_none_of_not_mem_keys	Quot.sound propext
 Concrete.SSA.ZSTErasure.lookup_filter_not_removed	propext
 Concrete.SSA.ZSTErasure.lookup_isSome_iff_mem_keys	Quot.sound propext	+1 simp auxiliaries
 Concrete.SSA.ZSTErasure.lookup_map_const	Quot.sound propext	+1 simp auxiliaries
-Concrete.SSA.ZSTErasure.lookup_map_keyed	Quot.sound propext
 Concrete.SSA.ZSTErasure.lookup_projectRows	Quot.sound propext
 Concrete.SSA.ZSTErasure.lowerSSATerm_successors	propext
 Concrete.SSA.ZSTErasure.mappedEntry.eq_1	propext
@@ -6424,6 +6428,7 @@ Concrete.SSA.ZSTErasure.registerFunctionDefTable_keys	Quot.sound propext
 Concrete.SSA.ZSTErasure.registerView_block_lookup	Quot.sound propext
 Concrete.SSA.ZSTErasure.registerView_body_inv	Quot.sound propext
 Concrete.SSA.ZSTErasure.releaseCovers_of_supported	Classical.choice Quot.sound propext
+Concrete.SSA.ZSTErasure.release_accounted_of_formed	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.release_buildBIR	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.release_postLang	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.release_sound	Classical.choice Quot.sound propext	+1 simp auxiliaries
@@ -12663,8 +12668,8 @@ _private.Concrete.SSA.ZSTErasure.Account.0.Concrete.Interfaces.Block.occurrences
 _private.Concrete.SSA.ZSTErasure.Account.0.Concrete.Interfaces.Block.occurrences.match_1.eq_2	
 _private.Concrete.SSA.ZSTErasure.Account.0.Concrete.Interfaces.ZSTComponent.occurrenceAction.match_1.eq_1	propext
 _private.Concrete.SSA.ZSTErasure.Account.0.Concrete.Interfaces.ZSTComponent.occurrenceAction.match_1.eq_2	propext
-_private.Concrete.SSA.ZSTErasure.Account.0.Concrete.SSA.ZSTErasure.account_accountsFor.match_1_2.eq_1	
-_private.Concrete.SSA.ZSTErasure.Account.0.Concrete.SSA.ZSTErasure.account_accountsFor.match_1_2.eq_2	
+_private.Concrete.SSA.ZSTErasure.Account.0.Concrete.SSA.ZSTErasure.account_accountsFor_of_keys.match_1_2.eq_1	
+_private.Concrete.SSA.ZSTErasure.Account.0.Concrete.SSA.ZSTErasure.account_accountsFor_of_keys.match_1_2.eq_2	
 _private.Concrete.SSA.ZSTErasure.Account.0.Concrete.SSA.ZSTErasure.blockAccount.match_17.eq_1	propext
 _private.Concrete.SSA.ZSTErasure.Account.0.Concrete.SSA.ZSTErasure.blockAccount.match_17.eq_2	propext
 _private.Concrete.SSA.ZSTErasure.Account.0.Concrete.SSA.ZSTErasure.blockAccount.match_7.eq_1	propext

@@ -254,4 +254,45 @@ theorem duplicateBlocks_released_unaccounted :
     releasedChecks .checked moveChain duplicateBlocks = some (some (false, false, false)) := by
   unfold releasedChecks duplicateBlocks; rw [ssaOf_eq_sparse]; decide +kernel
 
+/-! ### The SSA endpoints of one run
+
+`Driver.Slice1.SSAPassExact` relates the carrier `buildSSA` hands off to what the registered SSA
+passes hand on from it. The controls take both endpoints from the registered route. -/
+
+/-- The endpoints of one run of `consume` on the registered route are related. -/
+theorem consume_ssaPassExact :
+    ∃ built, ssaOf .checked consume = some built ∧
+      ∃ passed, (registry passes).ssaPasses.run built = .ok passed ∧
+        Driver.Slice1.SSAPassExact profile built passed := by
+  obtain ⟨built, found⟩ := Option.isSome_iff_exists.mp (show (ssaOf .checked consume).isSome by
+    rw [ssaOf_eq_sparse]; decide +kernel)
+  obtain ⟨memory, ran⟩ := ssaOf_built found
+  obtain ⟨ssa, remaining⟩ := built
+  exact ⟨_, found, _, Driver.Slice1.ssaPasses_run profile ssa remaining,
+    Driver.Slice1.ssaPasses_exact profile ran (Driver.Slice1.ssaPasses_run profile ssa remaining)⟩
+
+/-- The two programs' carriers come from different projects. -/
+private theorem consume_moveChain_projects :
+    ((ssaOf .checked consume).map fun built => built.1.project.entries) ≠
+      ((ssaOf .checked moveChain).map fun built => built.1.project.entries) := by
+  rw [ssaOf_eq_sparse, ssaOf_eq_sparse]; decide +kernel
+
+/-- **Evidence for another run is refused.** What the registered SSA passes hand on in the run of
+`move-chain` is not related to the carrier `buildSSA` hands off in the run of `consume`: the
+relation binds each run's own endpoints (`Driver.Slice1.SSAPassExact.project_eq`), so a proof
+about one run does not discharge the obligation of another. -/
+theorem otherRun_ssaPassExact_refused
+    {built other passed : SSA (sliceLoweringLanguage sliceOne) profile × Nat}
+    (consumeBuilt : ssaOf .checked consume = some built)
+    (moveChainBuilt : ssaOf .checked moveChain = some other)
+    (ran : (registry passes).ssaPasses.run other = .ok passed) :
+    ¬ Driver.Slice1.SSAPassExact profile built passed := by
+  intro related
+  obtain ⟨memory, otherRan⟩ := ssaOf_built moveChainBuilt
+  have own := (Driver.Slice1.ssaPasses_exact profile otherRan ran).project_eq
+  apply consume_moveChain_projects
+  rw [consumeBuilt, moveChainBuilt]
+  simp only [Option.map_some, Option.some.injEq]
+  rw [← own, related.project_eq]
+
 end ConcreteChecks.StageInterfaces.ZSTErasureControls

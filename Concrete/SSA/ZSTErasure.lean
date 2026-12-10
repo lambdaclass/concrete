@@ -151,8 +151,15 @@ Controls (`ConcreteChecks/StageInterfaces/ZSTErasure`): `released_checks_agree` 
 dropped checks accept the release of each registered-route fixture that releases (`consume`,
 `move-chain` on both routes, `two-structs`, the live-at-overflow program);
 `absentEntry_released_illFormed` decides that an ill-formed input (`move-chain` with its entry
-renamed) whose certificate checks is released ill formed, so the formation premise of
-`release_sound` is needed.
+renamed) whose certificate checks is released ill formed with an account that checks, so the
+formation premise of `release_sound` is needed, and restoring the output-formation guard alone,
+not the account guard alone, makes that control fail. `duplicateBlocks_released_unaccounted`
+decides that `move-chain` with every block id repeated is released with an account
+`checkAccountsForLang` rejects, so restoring the account guard makes it fail. No control can fail
+for the account guard alone: `ZSTErasure/Release.release_accounted_of_formed` proves that
+`checkAccountsForLang` accepts every release whose output is well formed, from any input, because
+the account uses formation only through unique function names and block ids
+(`account_accountsFor_of_keys`) and the projection keeps both (`keys_unique_of_erase`).
 The decomposition (32 lemmas) and its proofs were produced with automated provers
 (Goedel-Prover-V3) and Claude helpers against commit 1a0dafd5e and kernel-checked. The modules
 port the lemmas the two targets use, with shared helpers de-duplicated and premises the proofs
@@ -266,7 +273,12 @@ estimate, not a theorem.
 pass, at the SSA point (`registered_once`). The sealed registered chain places the SSA passes
 between `buildSSA` and `buildBIR`, and `ssaPasses_run` computes what they do to any carrier and
 the work beside it. `zst_exactAccount` states `MeteredPass.ExactAccount` from
-`pass_exactAccount`, and `zst_certified` derives `MeteredPass.Certified` from it.
+`pass_exactAccount` (the returned account witnesses the postcondition of every release from a
+well-formed input), and `zst_certified` derives `MeteredPass.Certified` from it. On one run,
+`ssaPasses_exact` relates the run's own endpoints, the carrier `buildSSA` hands off and what the
+SSA passes hand on from it, by `SSAPassExact`: the returned account (or the identity account, when
+the erasure declines) witnesses the postcondition between exactly these carriers, and formation of
+the input comes from `buildSSA`.
 Every edge of both routes is validated (`validated`) and, on an LCB profile, trusted
 (`trusted`).
 
@@ -331,10 +343,12 @@ Every edge of both routes is validated (`validated`) and, on an LCB profile, tru
    shows discovery refused by the tick rule at work 14087.
 3. Receipt replay bound to the ordered endpoints, for step 9 / 7d.4 integration
    (`wip/slice0-step7d4` owns the receipt; nothing of it is built here). Stated against that
-   branch's names (`Driver.Carriers`, `Driver.ExecutableInstance`, `Driver.ClaimRegistry`,
-   `Driver.selectClaim`, `Certificate.InstanceRunAt`, `Certificate.RegistryReceiptChecks`,
-   `Evidence.Obligation`) and its convention that each carrier is the output of its pass block,
-   after merging this branch's metered SSA point. It needs:
+   branch's names (`Driver.Carriers`, `Driver.carriersFor`, `Driver.ExecutableInstance`,
+   `Driver.selectClaim`, and `Certificate.ClaimRegistry`, `Certificate.InstanceRunAt`,
+   `Certificate.RegistryReceiptChecks`, `Certificate.Replays`, `Certificate.HasDependencies` and
+   `Certificate.Obligation`, all in namespace `Concrete.Certificate`) and its convention that each
+   carrier is the output of its pass block, after merging this branch's metered SSA point. It
+   needs:
    (a) the SSA endpoints recorded in the carriers, set in `afterAdmissionCarriers`, `carriers`
        and `carriersAfterParse`:
        `structure Carriers (slice : Slice) (profile : Profile) where
@@ -364,20 +378,34 @@ Every edge of both routes is validated (`validated`) and, on an LCB profile, tru
        `⟨sliceOne, .lcb, route⟩` and the codec's format), so that
        `InstanceRunAt sel.inst sel.profile input bir output` unfolds to a Slice 1 `carriersFor`
        run with `c.bir = bir`;
-   (c) the evidence graph ordering the endpoints: a constructor `Obligation.ssaPass` (with its
-       wire tag in the evidence codecs and its `factsFromEvidence` case), and, at a Slice 1
-       selection `sel` with `graph := r.certificate.evidenceGraph ++ r.evidenceGraph`, the
-       conjuncts of `RegistryReceiptChecks`
+   (c) the evidence graph ordering the endpoints of the selected run: a constructor
+       `Obligation.ssaPass` (with its wire tag in the evidence codecs and its `factsFromEvidence`
+       case), and, at a Slice 1 selection `sel` with
+       `graph := r.certificate.evidenceGraph ++ r.evidenceGraph`, the conjuncts of
+       `RegistryReceiptChecks`
        `Replays sel.codec.evidence graph .ssaPass
-          (∀ p : ProfileFor .lcb, MeteredPass.ExactAccount (language := sliceLanguage sliceOne)
-            (SSA.ZSTErasure.pass (sliceLanguage sliceOne) (lang := sliceLoweringLanguage sliceOne)
-              (profile := p.val))) ∧
+          (∃ c, Driver.carriersFor sel.inst sel.profile (input.stageSourceFor sliceOne) = .ok c ∧
+            c.bir = bir ∧ c.output = output ∧
+            Driver.Slice1.SSAPassExact sel.profile.val c.ssaBuilt c.ssa) ∧
+        (∃ node ∈ graph, node.obligation = .frontend) ∧
+        (∃ node ∈ graph, node.obligation = .ssaPass) ∧
         (∃ node ∈ graph, node.obligation = .bir) ∧
+        HasDependencies graph .ssaPass [] ∧
         HasDependencies graph .bir [.frontend, .ssaPass]`
-       where `Driver/Slice1.zst_exactAccount` is the kernel-checked evidence. Today
-       `ReceiptGraphChecks` checks dependencies only of `.external` premises and `.finalImage`,
-       and `HasDependencies` alone holds vacuously when a node is absent, so the presence
-       conjuncts are required.
+       The replayed proposition names the selected run's own SSA endpoints: `c` is the run of the
+       recorded input at the selected instance and profile that ends in the recorded `bir` and
+       `output`, the run `InstanceRunAt sel.inst sel.profile input bir output` fixes
+       (`InstanceRunAt.unique`). Its kernel-checked evidence is `Driver.Slice1.ssaPasses_exact`
+       applied to the `buildSSA` and `ssaPasses` equations of `carriers_ssa` (a) at
+       `slice1Instance route` (b); `.ssaPass` has no graph prerequisite, because the input's
+       formation comes from `buildSSA_wf`. Evidence about another run does not discharge it:
+       `ConcreteChecks/StageInterfaces/ZSTErasure.otherRun_ssaPassExact_refused` shows that what
+       the registered SSA passes hand on in the run of one program is not related to the carrier
+       `buildSSA` hands off in the run of another. Today `ReceiptGraphChecks` checks dependencies
+       only of `.external` premises and `.finalImage`. `HasDependencies graph goal required` holds
+       vacuously when no node has obligation `goal`, and it constrains only nodes present in
+       `graph`, so it requires no node for any obligation in `required`: the presence conjuncts
+       for `.frontend`, `.ssaPass` and `.bir` are required.
 -/
 
 namespace Concrete.SSA.ZSTErasure
