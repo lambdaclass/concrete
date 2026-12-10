@@ -103,9 +103,10 @@ and one image claim (`Certificate.ImageClaim`: `conditionalStack` or `provedStac
 - for every profile on the target and every native model that follows the verifier's policy
   (`ExecutionPolicy.Anchors`), an image the checker accepts satisfies the claim's exact
   proposition `ImageClaim.proposition`: it decodes, it has a readiness witness (an environment
-  under `RunReady`), it is `ImageCorrect` (every admitted launch prefix-safe, every ready run a
-  maximal refinement of the source, and every ready run observed when the source terminates)
-  and, for `provedStack`, `ImageStackAdequate`.
+  under `RunReady`), it is `ImageCorrect` (prefix-safe in every environment under `LaunchReady`,
+  a maximal refinement of the source in every environment under `RunReady`, and, when the source
+  terminates, observed in every environment under `RunReady`) and, for `provedStack`,
+  `ImageStackAdequate`.
 
 Which bytes are the pristine witness images is R-0754's to fix (its golden images); this
 statement does not check that the listed images are the compiler's output.
