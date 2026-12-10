@@ -28,6 +28,20 @@ private theorem bits_at (width n i : Nat) :
     | succ i =>
       simp only [bits, List.getElem?_cons_succ, ih, Nat.testBit_div_two, Nat.succ_lt_succ_iff]
 
+/-- The low `low` bits of `2 ^ low - 1` are set. Proved by induction, not with
+`Nat.testBit_two_pow_sub_one`, whose proof uses `Classical.choice`. -/
+private theorem testBit_two_pow_sub_one_of_lt : ∀ (low i : Nat), i < low → (2 ^ low - 1).testBit i = true
+  | 0, _, inside => absurd inside (Nat.not_lt_zero _)
+  | low + 1, i, inside => by
+    have positive := Nat.two_pow_pos low
+    have odd : 2 ^ (low + 1) - 1 = 2 * (2 ^ low - 1) + 1 := by rw [Nat.pow_succ]; omega
+    rw [odd]
+    cases i with
+    | zero => rw [Nat.testBit_zero]; exact decide_eq_true (by omega)
+    | succ i =>
+      rw [Nat.testBit_succ, show (2 * (2 ^ low - 1) + 1) / 2 = 2 ^ low - 1 by omega]
+      exact testBit_two_pow_sub_one_of_lt low i (Nat.lt_of_succ_lt_succ inside)
+
 private theorem bits_split (low high n : Nat) :
     bits (low + high) n = bits low (n &&& ((1 <<< low) - 1)) ++ bits high (n >>> low) := by
   apply List.ext_getElem?
@@ -35,7 +49,7 @@ private theorem bits_split (low high n : Nat) :
   by_cases inside : i < low
   · rw [List.getElem?_append_left (by rwa [bits_length])]
     rw [bits_at, bits_at, ite_eq_left inside, ite_eq_left (by omega : i < low + high)]
-    simp [Nat.one_shiftLeft, Nat.testBit_mod_two_pow, inside]
+    rw [Nat.testBit_and, Nat.one_shiftLeft, testBit_two_pow_sub_one_of_lt low i inside, Bool.and_true]
   · rw [List.getElem?_append_right (by simpa [bits_length] using Nat.le_of_not_gt inside)]
     rw [bits_length, bits_at, bits_at, Nat.shiftRight_eq_div_pow, Nat.testBit_div_two_pow]
     rw [show i - low + low = i by omega]
@@ -89,7 +103,8 @@ private def bitsWork : Nat → Nat → Nat → WorkM (List Bool) → WorkM (List
 private theorem split_fits (width depth : Nat) (fits : width + 2 ≤ 2 ^ (depth + 1)) :
     (width + 2) / 2 ≤ 2 ^ depth ∧ width + 2 - (width + 2) / 2 ≤ 2 ^ depth := by
   rw [Nat.pow_succ] at fits
-  omega
+  -- One `omega` per conjunct: on the conjunction its proof uses `Classical.choice`.
+  exact ⟨by omega, by omega⟩
 
 private theorem bitsWork_result (depth width value : Nat) (acc : WorkM (List Bool))
     (fits : width ≤ 2 ^ depth) :
