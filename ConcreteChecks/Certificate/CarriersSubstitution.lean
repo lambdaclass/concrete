@@ -13,10 +13,10 @@ records the trap-table or BIR digest of `return 255 + 1` is refused by the envel
 
 The two pair evaluations are this module's cost: each runs as one kernel check, one after the
 other. Each states that the two BIR prefixes differ as their byte lists (`data.toList`); deciding
-`≠` on the two `ByteArray`s instead took the module to about 4.2 GiB of resident memory. The module elaborates in about 16 s at about 2.2 GiB (Linux,
-`LEAN_NUM_THREADS=4`, 2026-12-10). Keeping both evaluations in one module, which `ProfileCarriers`
-imports, keeps them and the LLVM pair evaluations of `ProfileCarriers` from building at the same
-time.
+`≠` on the two `ByteArray`s instead took the module to about 4.2 GiB of resident memory. The
+module elaborates in about 16 s at about 2.2 GiB (Linux, `LEAN_NUM_THREADS=4`, 2026-12-10).
+Keeping both evaluations in one module, which `ProfileCarriers` imports, keeps them and the LLVM
+pair evaluations of `ProfileCarriers` from building at the same time.
 
 Moved from `Concrete.Certificate` (2026-12-10) so that the production module elaborates without
 its controls. The helpers another module of `ConcreteChecks.Certificate` uses are no longer
