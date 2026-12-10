@@ -77,7 +77,7 @@ theorem erase_header_formed {certificate : List ZSTComponent} {ir : SSA lang pro
   · rw [k4]; exact a5
   · rw [lookup_isSome_iff_mem_keys, k1, k3, ← lookup_isSome_iff_mem_keys]; exact a6
   · rw [k1, k2, k4, k5]; exact a7
-theorem lookup_filter_not_removed {β : Type} (removed : List PlaceId) (k : PlaceId) (hk : k ∉ removed) :
+private theorem lookup_filter_not_removed {β : Type} (removed : List PlaceId) (k : PlaceId) (hk : k ∉ removed) :
     ∀ l : AList PlaceId β,
       AList.lookup (l.filter fun entry => !removed.contains entry.1) k = AList.lookup l k := by
   intro l
@@ -205,7 +205,7 @@ theorem erase_layouts_formed {certificate : List ZSTComponent} {ir : SSA lang pr
         have hk : root ∉ erasedRoots certificate fn := by simpa using hkeep
         rw [lookup_filter_not_removed _ _ hk]
         exact hroots root hr
-theorem mem_zipIdx_filter {α : Type} (p : α → Bool) :
+private theorem mem_zipIdx_filter {α : Type} (p : α → Bool) :
     ∀ (l : List α) (k : Nat) (pair : α × Nat), pair ∈ (l.filter p).zipIdx k →
       ∃ i, l[i]? = some pair.1 ∧ p pair.1 = true ∧ pair.2 = k + (l.take i).countP p := by
   intro l
@@ -225,7 +225,7 @@ theorem mem_zipIdx_filter {α : Type} (p : α → Bool) :
       refine ⟨i+1, by simpa using h1, h2, ?_⟩
       simp [List.take_succ_cons, ha, h3]
 
-theorem getElem?_filter_countP {α : Type} (p : α → Bool) :
+private theorem getElem?_filter_countP {α : Type} (p : α → Bool) :
     ∀ (l : List α) (i : Nat) (a : α), l[i]? = some a → p a = true →
       (l.filter p)[(l.take i).countP p]? = some a := by
   intro l
@@ -285,7 +285,7 @@ theorem removedOperation_defs {certificate : List ZSTComponent} {ir : SSA lang p
   obtain ⟨_, _, ty, hsome⟩ := checked_action valid functionFound blockFound fetched selected
   obtain ⟨action, hact⟩ := Option.isSome_iff_exists.mp hsome
   exact zstAction_defs hact
-theorem flatMap_zipIdx_fst {α β : Type} (g : α → List β) (l : List α) :
+private theorem flatMap_zipIdx_fst {α β : Type} (g : α → List β) (l : List α) :
     (l.zipIdx.flatMap fun a => g a.1) = l.flatMap g := by
   rw [← List.flatMap_map Prod.fst g, List.zipIdx_map_fst]
 
@@ -326,7 +326,7 @@ theorem erase_graphDefs_nodup (certificate : List ZSTComponent) (fn : FnId) (gra
   | cons b rest ih =>
     simp only [List.map_cons, List.flatMap_cons]
     exact (eraseBlock_blockDefs_sublist certificate fn b).append ih
-theorem countP_take_lt {α : Type} (p : α → Bool) (l : List α) (i j : Nat)
+private theorem countP_take_lt {α : Type} (p : α → Bool) (l : List α) (i j : Nat)
     (hi : i < l.length) (keep : p l[i] = true) (hij : i < j) :
     (l.take i).countP p < (l.take j).countP p := by
   have h1 : (l.take (i+1)).countP p = (l.take i).countP p + 1 := by
@@ -354,7 +354,7 @@ theorem formationOperands_all_locals (L1 L2 : LocalTypes language.operands.Ty) :
     simp only [Args.formationOperands, List.all_cons, ih]
     cases x <;> rfl
 
-theorem all_congr_mem {α : Type} (l : List α) (g h : α → Bool) (H : ∀ x ∈ l, g x = h x) :
+private theorem all_congr_mem {α : Type} (l : List α) (g h : α → Bool) (H : ∀ x ∈ l, g x = h x) :
     l.all g = l.all h := by
   induction l with
   | nil => rfl
@@ -765,7 +765,7 @@ theorem locals_registerDecls_keys_nodup {T : Type}
     have : graphBase locals G + n < graphBase locals G := hlt
     omega
 
-theorem lookup_map_const {κ α β : Type} [DecidableEq κ] (c : β) (k : κ) :
+private theorem lookup_map_const {κ α β : Type} [DecidableEq κ] (c : β) (k : κ) :
     ∀ l : List (κ × α), AList.lookup (l.map fun x => (x.1, c)) k = if k ∈ List.map Prod.fst l then some c else none := by
   intro l
   induction l with
@@ -780,7 +780,7 @@ theorem lookup_map_const {κ α β : Type} [DecidableEq κ] (c : β) (k : κ) :
       · simp [hk]
       · simp [hk, h']
 
-theorem erase_keys_sublist {κ α : Type} [DecidableEq κ] (k : κ) :
+private theorem erase_keys_sublist {κ α : Type} [DecidableEq κ] (k : κ) :
     ∀ T : AList κ α, (List.map Prod.fst (AList.erase T k)).Sublist (List.map Prod.fst T) := by
   intro T
   induction T with
@@ -792,7 +792,7 @@ theorem erase_keys_sublist {κ α : Type} [DecidableEq κ] (k : κ) :
     · exact ih.cons _
     · exact ih.cons_cons _
 
-theorem not_mem_keys_erase {κ α : Type} [DecidableEq κ] (k : κ) :
+private theorem not_mem_keys_erase {κ α : Type} [DecidableEq κ] (k : κ) :
     ∀ T : AList κ α, k ∉ List.map Prod.fst (AList.erase T k) := by
   intro T
   induction T with
@@ -857,8 +857,9 @@ theorem erase_metaView_entry_mem {certificate : List ZSTComponent} {ir : SSA lan
   have h := formed.2.1.entry_mem
   simpa [SSA.regView, registerView, erase, List.map_map, Function.comp_def] using h
 
-/-- The origins of the projection's metadata view bind in the project (erasure removes none of
-the boundary or trap origins and only filters instruction origins). -/
+/-- The origins of the projection's metadata view bind in the project. The view's blocks have
+empty bodies (`metaBlockAt`), so its origins are the blocks' boundary origins and those of their
+terminators, which erasure keeps unchanged. -/
 theorem erase_metaView_origins_bind {certificate : List ZSTComponent} {ir : SSA lang profile}
     (formed : SSA.WF (language := language) ir) :
     ∀ origin ∈ ((erase (language := language) certificate ir).regView (language := language)).metaView.origins, ∃ span, origin.lexical.Binds ((erase (language := language) certificate ir).regView (language := language)).metaView.project span := by

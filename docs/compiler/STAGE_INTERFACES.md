@@ -1725,7 +1725,8 @@ certificate that licenses erasing such a component; step 8 adds the erasure.
 - Candidate discovery (`Concrete/SSA/ZSTErasure/Discovery.lean`) seeds components at
   empty-layout roots, closes them under whole-root move links by an indexed search, and
   propagates the claimed typestates over key tries. It runs in the SSA checker's budgeted
-  monad, charged against `profile.maxSSAWork`, and an exhausted budget proposes nothing. It is
+  monad, charged against the work `buildSSA` left beside the carrier (`remaining`), not a fresh
+  `profile.maxSSAWork`, and an exhausted budget proposes nothing. It is
   untrusted, because `checkZST` decides validity.
 - Controls (`ConcreteChecks/StageInterfaces/ZSTCertificate.lean`) take carriers from bytes
   through the registered lexer, parser, elaborator, route lowering, `lowerMemory` and `buildSSA`,

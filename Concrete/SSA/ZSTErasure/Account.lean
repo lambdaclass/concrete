@@ -28,7 +28,10 @@ namespace Concrete.SSA.ZSTErasure
 
 open ConcreteSpec.Core ConcreteSpec.StageInterface Concrete.Interfaces
 
-/-! ## List and association-list facts -/
+/-! ## List and association-list facts
+
+Private to this module, except `lookup_isSome_iff_mem_keys` and `eq_of_map_nodup`, which
+`ZSTErasure/WF` uses too. -/
 
 theorem lookup_isSome_iff_mem_keys {κ α : Type} [DecidableEq κ] (l : AList κ α) (k : κ) :
     (AList.lookup l k).isSome = true ↔ k ∈ List.map Prod.fst l := by
@@ -41,18 +44,18 @@ theorem lookup_isSome_iff_mem_keys {κ α : Type} [DecidableEq κ] (l : AList κ
     · simp [h]
     · simp [h, ih, Ne.symm h]
 
-theorem lookup_eq_none_of_not_mem_keys {κ β : Type} [DecidableEq κ] {l : AList κ β} {k : κ}
+private theorem lookup_eq_none_of_not_mem_keys {κ β : Type} [DecidableEq κ] {l : AList κ β} {k : κ}
     (h : k ∉ List.map Prod.fst l) : AList.lookup l k = none :=
   Option.not_isSome_iff_eq_none.mp fun found => h ((lookup_isSome_iff_mem_keys l k).mp found)
 
-theorem zipIdx_map_snd_nodup {α β : Type} (L : List α) (n : Nat) (g : Nat → β)
+private theorem zipIdx_map_snd_nodup {α β : Type} (L : List α) (n : Nat) (g : Nat → β)
     (inj : Function.Injective g) : ((L.zipIdx n).map (fun q => g q.2)).Nodup := by
   have : (L.zipIdx n).map (fun q => g q.2) = ((L.zipIdx n).map Prod.snd).map g := by
     rw [List.map_map]; rfl
   rw [this, List.zipIdx_map_snd]
   exact (List.nodup_range' (s := n) (n := L.length)).map g (fun a b h e => h (inj e))
 
-theorem filterMap_keys_sublist {α β γ : Type} (f : α → Option (β × γ)) (g : α → β)
+private theorem filterMap_keys_sublist {α β γ : Type} (f : α → Option (β × γ)) (g : α → β)
     (hf : ∀ a x, f a = some x → x.1 = g a) :
     ∀ L : List α, ((L.filterMap f).map Prod.fst).Sublist (L.map g) := by
   intro L
@@ -64,7 +67,7 @@ theorem filterMap_keys_sublist {α β γ : Type} (f : α → Option (β × γ)) 
     | none => simp only [List.map_cons]; exact ih.cons _
     | some x => simp only [List.map_cons, hf a x h]; exact ih.cons_cons _
 
-theorem flatMap_keys_nodup {X β K : Type} (G : List X) (κ : X → K) (tag : Occurrence → K)
+private theorem flatMap_keys_nodup {X β K : Type} (G : List X) (κ : X → K) (tag : Occurrence → K)
     (f : X → List (Occurrence × β)) (hG : (G.map κ).Nodup)
     (htag : ∀ x ∈ G, ∀ e ∈ f x, tag e.1 = κ x)
     (hnd : ∀ x ∈ G, ((f x).map Prod.fst).Nodup) :
@@ -102,7 +105,7 @@ theorem eq_of_map_nodup {X K : Type} (G : List X) (κ : X → K) (h : (G.map κ)
     · exact absurd (List.mem_map.mpr ⟨x, hx, e⟩) h.1
     · exact ih h.2 hx hy
 
-theorem occurrence_eq {a b : Occurrence} (h1 : a.fn = b.fn) (h2 : a.block = b.block)
+private theorem occurrence_eq {a b : Occurrence} (h1 : a.fn = b.fn) (h2 : a.block = b.block)
     (h3 : a.slot = b.slot) : a = b := by
   cases a; cases b
   simp only at h1 h2 h3
