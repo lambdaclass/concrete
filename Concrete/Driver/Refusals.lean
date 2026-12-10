@@ -218,6 +218,28 @@ def DigitLimitMeasured (input : Source) (limit : Nat) (span : ConcreteSpec.Surfa
   limit = Concrete.Lex.integerDigitLimit ∧ ∃ file, input.project.fileAt input.entryFile = some file ∧
     Concrete.Lex.DigitRunExceeds ⟨file.source.toBytes.toArray⟩ input.entryFile limit span
 
+/-- The class of a backend stage failure. -/
+inductive BackendClass
+  /-- A resource limit of a backend stage: SSA validation work, frame slots, trap capacity or an
+  LCB resource limit. -/
+  | resource
+  /-- Backend policy: the profile, a feature, a target, linking or a multiply width the backend
+  does not support. -/
+  | policy
+  /-- A validator or internal check refuses: a validation failure, invalid stage input, an invalid
+  LCB job or unavailable certification (validator incompleteness or a compiler defect). -/
+  | validator
+  deriving DecidableEq
+
+/-- The class of a stage failure, by its form. -/
+def backendClass : StageFailure → BackendClass
+  | .resource _ | .invalidLCBJob (.admission (.resourceLimit ..)) => .resource
+  | .unsupportedProfile _ | .unsupportedFeature .. | .lcbLinkingUnavailable
+  | .invalidLCBJob (.admission (.unsupported _))
+  | .invalidLCBJob (.admission (.unsupportedHighMultiplyWidth ..))
+  | .invalidLCBJob (.unsupported _) | .invalidLCBJob (.unsupportedTarget _) => .policy
+  | .admission _ | .invalidInput _ | .validationFailed .. | .invalidLCBJob _ => .validator
+
 /-- The front end accepts the input: on the checked route through admission (Core checking
 included), on the unchecked route through static typing. -/
 def FrontAccepts (profile : Profile) : Route → Source → Prop
@@ -241,13 +263,31 @@ inductive Verdict (profile : Profile) (route : Route) (input : Source) : Failure
   | digitLimit {limit : Nat} {span : ConcreteSpec.Surface0.Span} :
       input.slice = slice0 → DigitLimitMeasured input limit span →
       Verdict profile route input (.lex (.source (.lexical (.digitLimit limit) span)))
-  /-- A backend stage refuses a program the front end accepts, and the failure reports no
-  source cause: each backend stage's refusal contract excludes a checker refusal
-  (`backend_failure`). Resource limits, backend policy and validator incompleteness are not told
-  apart within this class. -/
-  | backend {failure : StageFailure} :
+  /-- A backend stage refuses a program the front end accepts with a resource limit
+  (`BackendClass.resource`), and the failure reports no source cause: each backend stage's
+  refusal contract excludes a checker refusal (`backend_failure`). -/
+  | backendResource {failure : StageFailure} :
       FrontAccepts profile route input → (Failure.stage failure).sourceCause = none →
-      Verdict profile route input (.stage failure)
+      backendClass failure = .resource → Verdict profile route input (.stage failure)
+  /-- As `backendResource`, refused by backend policy (`BackendClass.policy`). -/
+  | backendPolicy {failure : StageFailure} :
+      FrontAccepts profile route input → (Failure.stage failure).sourceCause = none →
+      backendClass failure = .policy → Verdict profile route input (.stage failure)
+  /-- As `backendResource`, refused by a validator or an internal check
+  (`BackendClass.validator`). -/
+  | backendValidator {failure : StageFailure} :
+      FrontAccepts profile route input → (Failure.stage failure).sourceCause = none →
+      backendClass failure = .validator → Verdict profile route input (.stage failure)
+
+/-- A backend failure with no source cause, of a program the front end accepts, is classified by
+its class. -/
+theorem Verdict.backend {profile : Profile} {route : Route} {input : Source} {failure : StageFailure}
+    (accepted : FrontAccepts profile route input) (none : (Failure.stage failure).sourceCause = none) :
+    Verdict profile route input (.stage failure) := by
+  cases cls : backendClass failure
+  · exact .backendResource accepted none cls
+  · exact .backendPolicy accepted none cls
+  · exact .backendValidator accepted none cls
 
 /-- The production run stops at the scanner's digit limit, with the measurement that
 `Slice0Rules.WithinLimit@1` fails (`DigitLimitMeasured`): a resource refusal that precedes every
@@ -609,8 +649,8 @@ private theorem unsupported_of_trace {input : Source} {stream : TokenStream} {re
     (trace : DerivesTrace grammar required (eofFileSpan input) grammar.start 0
       stream.parserView.tokens.toList [] tree steps events)
     (first : firstOutOfSlice slice0 events = some hit) :
-    ∃ rule span least, ((sliceParser slice0).run stream.parserView).2 =
-      some (.error (.unsupported rule hit.cause span least)) := by
+    ∃ rule least, ((sliceParser slice0).run stream.parserView).2 =
+      some (.error (.unsupported rule hit.cause hit.span least)) := by
   have none0 := no_slice0_of_trace trace first
   have source : stream.parserView.source = input := lexes.1
   have wf : stream.parserView.WF := lexes.2.1
@@ -632,10 +672,10 @@ private theorem unsupported_of_trace {input : Source} {stream : TokenStream} {re
     parserEngine_unsupported_first_witness (sliceParser slice0) _ rule cause span least parsed
   rw [source] at every
   rw [slice] at every
-  obtain ⟨-, -, -, -, hit', -, -, -, -, -, hitCause, first', -⟩ := every required tree steps events trace
+  obtain ⟨-, -, -, -, hit', -, -, -, -, hitSpan, hitCause, first', -⟩ := every required tree steps events trace
   rw [first] at first'
   cases first'
-  exact ⟨rule, span, least, hitCause ▸ parsed⟩
+  exact ⟨rule, least, hitSpan ▸ hitCause ▸ parsed⟩
 
 open Frontend.GrammarTransport in
 /-- The recognition tokens of the parser stage and the registered stream's have the same lexical
@@ -657,6 +697,42 @@ private theorem run_of_digitLimit {profile : Profile} (route : Route) {input : S
   refine ⟨limit, span, ?_, measured_of_lexStream lexed⟩
   rw [run_eq, lexed]
   rfl
+
+open Frontend.GrammarTransport in
+/-- **The parser stage's primary span.** For a slice-0 source whose parser-stage tokens have a
+complete derivation with first out-of-slice event `hit`, the production run reports a parser
+failure whose cause's primary span is exactly `hit`'s span, and whose rule is
+`Slice0Rules.AdmittedProduction@3` if `hit` cites a production and `Slice0Rules.DecimalLiteral@1`
+if it cites a radix, unless the run stops first at the scanner's digit limit. -/
+theorem unsupported_refusal_primary {profile : Profile} {route : Route} {input : Source}
+    {toks : List SurfaceToken} {required : Slice} {tree steps events} {hit : SliceEvent}
+    (slice : input.slice = slice0) (spec : LexesTo input (toks.map toSurface0Token))
+    (trace : DerivesTrace grammar required (eofFileSpan input) grammar.start 0 toks [] tree steps events)
+    (first : firstOutOfSlice slice0 events = some hit) :
+    (∃ refusal cause, run (production profile) route input = .error (.parse refusal) ∧
+      (Failure.parse refusal).sourceCause = some cause ∧ cause.primary = hit.span ∧
+      (∀ production, hit.cause = .production production →
+        cause.rule = ⟨``Slice0Rules.AdmittedProduction, 3⟩) ∧
+      ∀ radix, hit.cause = .nonDecimal radix → cause.rule = ⟨``Slice0Rules.DecimalLiteral, 1⟩) ∨
+      DigitLimited profile route input := by
+  rcases registered_tokens spec with ⟨stream, lexed, same⟩ | limited
+  · have lexes := Concrete.Lex.Bridge.lexStream_lexes lexed
+    obtain ⟨_, _, trace'⟩ := derivesTrace_transport trace same rfl
+    obtain ⟨unsupportedRule, least, parsed⟩ := unsupported_of_trace slice lexes trace' first
+    cases hitCause : hit.cause with
+    | production id =>
+      rw [hitCause] at parsed
+      obtain ⟨reported, citation, primary⟩ :=
+        RefusalCause.ofParseRefusal?_unsupported_production unsupportedRule id hit.span least
+      exact .inl ⟨_, _, run_of_parse route lexed parsed, reported, primary, fun _ _ => citation,
+        fun _ cited => by cases cited⟩
+    | nonDecimal radix =>
+      rw [hitCause] at parsed
+      obtain ⟨reported, citation, primary⟩ :=
+        RefusalCause.ofParseRefusal?_unsupported_nonDecimal unsupportedRule radix hit.span least
+      exact .inl ⟨_, _, run_of_parse route lexed parsed, reported, primary,
+        (fun _ cited => by cases cited), fun _ _ => citation⟩
+  · exact .inr (run_of_digitLimit route limited)
 
 open Frontend.GrammarTransport in
 /-- **Parser-stage refusal completeness.** Every input the parser stage of the specification
@@ -682,25 +758,15 @@ theorem parse_refusal_complete {profile : Profile} {route : Route} {input : Sour
       exact .inl ⟨_, _, run_of_parse route lexed parsed, reported, citation⟩
     · exact .inr (run_of_digitLimit route limited)
   | outsideProduction slice spec trace first hitCause =>
-    rcases registered_tokens spec with ⟨stream, lexed, same⟩ | limited
-    · have lexes := Concrete.Lex.Bridge.lexStream_lexes lexed
-      obtain ⟨_, _, trace'⟩ := derivesTrace_transport trace same rfl
-      obtain ⟨unsupportedRule, span, least, parsed⟩ := unsupported_of_trace slice lexes trace' first
-      rw [hitCause] at parsed
-      obtain ⟨reported, citation, -⟩ :=
-        RefusalCause.ofParseRefusal?_unsupported_production unsupportedRule _ span least
-      exact .inl ⟨_, _, run_of_parse route lexed parsed, reported, citation⟩
-    · exact .inr (run_of_digitLimit route limited)
+    rcases unsupported_refusal_primary (profile := profile) (route := route) slice spec trace first with
+      ⟨refusal, cause, ran, reported, -, production, -⟩ | limited
+    · exact .inl ⟨refusal, cause, ran, reported, production _ hitCause⟩
+    · exact .inr limited
   | nonDecimal slice spec trace first hitCause =>
-    rcases registered_tokens spec with ⟨stream, lexed, same⟩ | limited
-    · have lexes := Concrete.Lex.Bridge.lexStream_lexes lexed
-      obtain ⟨_, _, trace'⟩ := derivesTrace_transport trace same rfl
-      obtain ⟨unsupportedRule, span, least, parsed⟩ := unsupported_of_trace slice lexes trace' first
-      rw [hitCause] at parsed
-      obtain ⟨reported, citation, -⟩ :=
-        RefusalCause.ofParseRefusal?_unsupported_nonDecimal unsupportedRule _ span least
-      exact .inl ⟨_, _, run_of_parse route lexed parsed, reported, citation⟩
-    · exact .inr (run_of_digitLimit route limited)
+    rcases unsupported_refusal_primary (profile := profile) (route := route) slice spec trace first with
+      ⟨refusal, cause, ran, reported, -, -, radix⟩ | limited
+    · exact .inl ⟨refusal, cause, ran, reported, radix _ hitCause⟩
+    · exact .inr limited
 
 open Frontend.GrammarTransport in
 /-- A complete derivation over the parser stage's tokens contradicts a malformed verdict. -/

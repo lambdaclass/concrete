@@ -9,10 +9,12 @@ Controls for `Concrete.Driver.Refusals`.
   near-miss it accepts.
 * Programs with two surface violations, refused under the first in source order alone.
 * For the resource and domain classes:
-  * the digit limit, with its measurement and a malformed token that no digit-limit verdict
-    can cover;
+  * the digit limit, with its measurement at the reported span, a span the measurement excludes,
+    and two malformed tokens that no digit-limit verdict covers: a radix prefix with no digits,
+    and a zero run one digit past the limit, which the lexer reports as a leading zero;
   * a missing entry file;
-  * a backend resource refusal.
+  * a backend resource refusal, in the resource class;
+  * a stage failure that carries a checker refusal, which the backend classes exclude.
 
 Evidence comes from the driver's own run. The kernel evaluates the chain with the parser run
 taken from the certified sparse engine (`Driver.KernelEval.run_of_sparse`). The module's
@@ -89,10 +91,11 @@ example : RefusedUnder .checked r"fn main() -> u8 { return 42 }" ⟨``Slice0Rule
     accepted_of_ok (Driver.KernelEval.ok_of_sparse (backend := .lcb) (by decide +kernel)),
     accepted_of_ok (Driver.KernelEval.ok_of_sparse (backend := .lcb) (by decide +kernel))⟩
 
--- Slice0Rules.AdmittedProduction@3: a struct pattern derives only in a later slice.
-example : RefusedUnder .checked r"fn main() -> u8 { let x {} = 42; return 42; }"
+-- Slice0Rules.AdmittedProduction@3: a struct pattern derives only in a later slice. The near-miss
+-- changes only the binding form, to a typed name.
+example : RefusedUnder .checked r"fn main() -> u8 { let x {} = 42; return x; }"
       ⟨``Slice0Rules.AdmittedProduction, 3⟩ ∧
-    RefusedUnder .unchecked r"fn main() -> u8 { let x {} = 42; return 42; }"
+    RefusedUnder .unchecked r"fn main() -> u8 { let x {} = 42; return x; }"
       ⟨``Slice0Rules.AdmittedProduction, 3⟩ ∧
     Accepted .checked r"fn main() -> u8 { let x: u8 = 42; return x; }" ∧
     Accepted .unchecked r"fn main() -> u8 { let x: u8 = 42; return x; }" :=
@@ -367,7 +370,7 @@ private theorem exactRefusedUnder {route : Route} {text : String} {rule : RuleId
   | digitLimit _ _ =>
     cases some
     exact (notLimit (by rw [← sameRule]; rfl)).elim
-  | backend _ none =>
+  | backendResource _ none _ | backendPolicy _ none _ | backendValidator _ none _ =>
     rw [some] at none
     cases none
 
@@ -625,31 +628,66 @@ private def resourceSparse (route : Route) (text : String) : Bool :=
   | some (.error (.stage (.resource _))) => true
   | _ => false
 
-/-- A backend resource refusal is classified as a backend refusal, so the front end accepts the
-program: of `refusal_sound`'s classes, the source is in the slice-0 domain and a backend failure
-reports no source cause. -/
+/-- A backend resource refusal is classified as a backend resource refusal, so the front end
+accepts the program: of `refusal_sound`'s classes, the source is in the slice-0 domain, a backend
+failure reports no source cause, and a resource refusal is in the resource class. -/
 private theorem backend_of_sparse {route : Route} {text : String} (h : resourceSparse route text = true) :
     ∃ bound, Driver.run (Driver.production noWork) route (sourceOf text) = .error (.stage (.resource bound)) ∧
-      (Failure.stage (.resource bound)).sourceCause = none ∧ FrontAccepts noWork route (sourceOf text) := by
+      (Failure.stage (.resource bound)).sourceCause = none ∧ FrontAccepts noWork route (sourceOf text) ∧
+      backendClass (.resource bound) = .resource := by
   unfold resourceSparse at h
   split at h
   · rename_i bound sparse
     have ran := Driver.KernelEval.run_of_sparse sparse
-    refine ⟨bound, ran, rfl, ?_⟩
+    refine ⟨bound, ran, rfl, ?_, rfl⟩
     cases refusal_sound ran with
     | outsideDomain outside => exact (outside ⟨rfl, rfl⟩).elim
     | forbidden reported _ => cases reported
-    | backend accepted _ => exact accepted
+    | backendResource accepted _ _ => exact accepted
+    | backendPolicy _ _ cls => cases cls
+    | backendValidator _ _ cls => cases cls
   · cases h
 
 -- A backend refusal: with no SSA validation budget, the run refuses a program the front end accepts
--- with a resource limit that reports no source cause (`Verdict.backend`). At the production
+-- with a resource limit that reports no source cause (`Verdict.backendResource`). At the production
 -- profile the run accepts the program, so the specification forbids it under no rule.
 example : (∃ bound, Driver.run (Driver.production noWork) .checked (sourceOf r"fn main() -> u8 { return 42; }") =
         .error (.stage (.resource bound)) ∧ (Failure.stage (.resource bound)).sourceCause = none ∧
-        FrontAccepts noWork .checked (sourceOf r"fn main() -> u8 { return 42; }")) ∧
+        FrontAccepts noWork .checked (sourceOf r"fn main() -> u8 { return 42; }") ∧
+        backendClass (.resource bound) = .resource) ∧
     Accepted .checked r"fn main() -> u8 { return 42; }" :=
   ⟨backend_of_sparse (by decide +kernel),
     accepted_of_ok (Driver.KernelEval.ok_of_sparse (backend := .lcb) (by decide +kernel))⟩
+
+/-- The unchecked route's front end accepts `text`, by the sparse engine's run. -/
+private def coreSparseOk (text : String) : Bool :=
+  match Driver.KernelEval.uncheckedCoreSparse (Driver.production profile) (sourceOf text) with
+  | some (.ok _) => true
+  | _ => false
+
+private theorem frontAccepts_of_sparse {text : String} (h : coreSparseOk text = true) :
+    FrontAccepts profile .unchecked (sourceOf text) := by
+  unfold coreSparseOk at h
+  split at h
+  · rename_i core sparse
+    exact ⟨core, Driver.KernelEval.uncheckedCore_of_sparse sparse⟩
+  · cases h
+
+-- The backend classes are restricted to failures that report no source cause. A stage failure
+-- carrying a checker refusal (the unchecked route's form of a surface or Core refusal) of a
+-- program the front end accepts is in a backend class (`backendClass` sends it to the validator
+-- class) and is in the slice-0 domain, but no verdict covers it: only the restriction excludes
+-- the backend classes, and the specification forbids the accepted program under no rule.
+example : FrontAccepts profile .unchecked (sourceOf r"fn main() -> u8 { return 42; }") ∧
+    ∀ cause, backendClass (.admission (.refused cause)) = .validator ∧
+      ¬ Verdict profile .unchecked (sourceOf r"fn main() -> u8 { return 42; }")
+        (.stage (.admission (.refused cause))) := by
+  have accepted : Accepted .unchecked r"fn main() -> u8 { return 42; }" :=
+    accepted_of_ok (Driver.KernelEval.ok_of_sparse (backend := .lcb) (by decide +kernel))
+  refine ⟨frontAccepts_of_sparse (by decide +kernel), fun cause => ⟨rfl, fun verdict => ?_⟩⟩
+  cases verdict with
+  | outsideDomain outside => exact outside ⟨rfl, rfl⟩
+  | forbidden _ forbidden => exact accepted.2 _ forbidden
+  | backendResource _ none _ | backendPolicy _ none _ | backendValidator _ none _ => cases none
 
 end ConcreteChecks.StageInterfaces.RefusalSpec
