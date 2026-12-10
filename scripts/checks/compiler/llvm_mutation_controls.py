@@ -1,8 +1,9 @@
 """Qualify exact LLVM output and the BIR oracle against isolated printer mutations.
 
-Run with `lake env python3 -B` after building the import closure of FIXTURES (mutation_controls.sh
-llvm runs `lake lean` on it), inside the Nix devshell
-and under the compiler test gate's time and memory bounds. Each mutant rebuilds the mutated
+Usage: llvm_mutation_controls.py FIXTURES, the Lean file of the LLVM fixtures (mutation_controls.sh
+llvm owns its path and builds its import closure with `lake setup-file`). Run with
+`lake env python3 -B` inside the Nix devshell and under the compiler test gate's time and memory
+bounds. Each mutant rebuilds the mutated
 module and every module the fixtures load that imports it, from Lean's import graph; all mutants
 share one bounded build pool (scripts/checks/lib/mutant_build.py). A mutant whose loaded modules
 are inconsistent, or whose library does not compile, is a harness error (exit 2).
@@ -186,7 +187,8 @@ BENIGN = (
     "phis p j b ++ b.insts.reverse.reverse.flatMap inst ++ term j b.term) ++\n  [.endFunction]",
 )
 
-FIXTURES = "scripts/checks/compiler/llvm_rendering.lean"
+# The fixtures file, set from the one command-line argument by main (mutation_controls.sh owns it).
+FIXTURES = None
 GOLDEN = Path("tests/golden/slice0_llvm.txt")
 NATIVE = "scripts/checks/lib/slice0_native.sh"
 
@@ -277,6 +279,10 @@ def skipped_dependent(graph):
 
 
 def main():
+    global FIXTURES
+    if len(sys.argv) != 2 or not Path(sys.argv[1]).is_file():
+        raise HarnessError("usage: llvm_mutation_controls.py FIXTURES (an existing Lean file)")
+    FIXTURES = sys.argv[1]
     configure(MEASUREMENTS)
     missing = DIFFERENTIAL.keys() - {description for description, *_ in MUTATIONS}
     if missing:

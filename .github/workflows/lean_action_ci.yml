@@ -435,9 +435,15 @@ jobs:
   # harness), which partition its native checks so that each job stays under 80% of its limit on
   # the macOS runner, and a third shard on Linux only (`workspace`: import fidelity and the
   # stage-interface controls, which build every module of the workspace and run no native code).
-  # No macOS job builds the whole workspace; on Linux the "Lean build" job also builds every
-  # library. The rows must run `gates` and `rows` on both platforms and `workspace` on x86-64,
-  # each exactly once (scripts/checks/lib/workflow_checks.py, check_test_shards).
+  # Those two gates check Lean sources, their imports and the sealed files' hashes, which are the
+  # same on every platform, so running them once, on Linux, loses no platform coverage
+  # (coordinator ruling, 2026-12-10). Each shard builds only what its checks load: the shared
+  # setup builds the LCB executable and the emitter's imports (not for `workspace`), and every
+  # other check builds the imports of the file it runs. No macOS job builds the whole workspace;
+  # on Linux the "Lean build" job also builds every library. The rows must run `gates` and `rows`
+  # on both platforms and `workspace` on x86-64, each exactly once, and every row must run the
+  # tests.sh step: no `if` or `continue-on-error` on the job or the step and no CONCRETE_TEST_
+  # variable in its environment (scripts/checks/lib/workflow_checks.py, check_test_shards).
   tests:
     name: Tests (${{ matrix.arch }}, ${{ matrix.shard }})
     # The compiler's devshell (flake.nix default: Lean, clang, LLVM, gdb/lldb), entered per step;

@@ -160,11 +160,23 @@ def check_test_shards(workflow):
     """The Tests job's matrix rows run each native tests.sh shard (`gates`, `rows`) exactly once on
     each native platform and the `workspace` shard exactly once on Linux (the three partition the
     gate), each row through the one step that passes its shard to tests.sh, so a split drops no
-    check."""
+    check. Every row runs that step: neither the job nor the step has an `if` or a
+    `continue-on-error`, the matrix has no `exclude`, and no environment of the workflow, the job
+    or the step sets a CONCRETE_TEST_ variable (CONCRETE_TEST_EMIT_ONLY skips the native checks),
+    so a required Tests job cannot succeed with its shard's checks skipped."""
     job = workflow["jobs"][TESTS_JOB]
-    runs = [step.get("run") for step in job["steps"] if "tests.sh" in step.get("run", "")]
-    if runs != [TESTS_RUN]:
+    steps = [step for step in job["steps"] if "tests.sh" in step.get("run", "")]
+    if [step.get("run") for step in steps] != [TESTS_RUN]:
         raise ValueError(f"{TESTS_JOB}: run the matrix shard in one step: {TESTS_RUN}")
+    step = steps[0]
+    if any(key in scope for scope in (job, step) for key in ("if", "continue-on-error")):
+        raise ValueError(f"{TESTS_JOB}: every row must run {TESTS_RUN} unconditionally, without a soft-fail")
+    envs = (workflow.get("env") or {}, job.get("env") or {}, step.get("env") or {})
+    if any(str(name).startswith("CONCRETE_TEST_") for env in envs for name in env):
+        raise ValueError(f"{TESTS_JOB}: every row must run {TESTS_RUN} unconditionally, "
+                         "with no CONCRETE_TEST_ variable in its environment")
+    if set(job["strategy"]["matrix"]) != {"include"}:
+        raise ValueError(f"{TESTS_JOB}: the matrix must list its rows under include alone")
     rows = job["strategy"]["matrix"]["include"]
     found = sorted((row.get("arch"), row.get("runner"), row.get("shard")) for row in rows)
     expected = sorted([(arch, runner, shard) for arch, runner in TESTS_ARCHES.items()
@@ -1562,8 +1574,26 @@ def check_workflows(names):
         runner="ubuntu-latest"))
     test_shard_control("exactly once", lambda job: job["strategy"]["matrix"]["include"].remove(
         next(row for row in job["strategy"]["matrix"]["include"] if row["shard"] == "workspace")))
-    test_shard_control("exactly once", lambda job: job["strategy"]["matrix"]["include"].append(
-        {"arch": "aarch64-macos", "runner": "macos-15", "shard": "workspace"}))
+    test_shard_control("exactly once", lambda job: next(
+        row for row in job["strategy"]["matrix"]["include"] if row["shard"] == "workspace").update(
+        arch="aarch64-macos", runner="macos-15"))
+
+    def tests_step(job):
+        return next(step for step in job["steps"] if "tests.sh" in step.get("run", ""))
+
+    test_shard_control("unconditionally", lambda job: tests_step(job).update(
+        {"if": "matrix.shard != 'workspace'"}))
+    test_shard_control("unconditionally", lambda job: tests_step(job).update({"continue-on-error": True}))
+    test_shard_control("unconditionally", lambda job: job.update({"if": "matrix.shard != 'workspace'"}))
+    test_shard_control("unconditionally", lambda job: job.update({"continue-on-error": True}))
+    test_shard_control("CONCRETE_TEST_", lambda job: tests_step(job).update(
+        env={"CONCRETE_TEST_EMIT_ONLY": "1"}))
+    test_shard_control("CONCRETE_TEST_", lambda job: job.update(env={"CONCRETE_TEST_EMIT_ONLY": "1"}))
+    changed = copy.deepcopy(workflow)
+    changed.setdefault("env", {})["CONCRETE_TEST_EMIT_ONLY"] = "1"
+    expect_failure(check_test_shards, "CONCRETE_TEST_", changed)
+    test_shard_control("include alone", lambda job: job["strategy"]["matrix"].update(
+        exclude=[{"shard": "workspace"}]))
     test_shard_control("in one step", lambda job: next(step for step in job["steps"]
                                                        if "tests.sh" in step.get("run", "")).update(
         run="nix develop --command bash scripts/checks/compiler/tests.sh gates"))

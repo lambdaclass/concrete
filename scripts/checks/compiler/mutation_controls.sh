@@ -61,10 +61,10 @@ python3 -I scripts/checks/lib/mutant_build.py peak-control \
 # Each leg's base build is the import closure of the files it observes, and no more. The refusal
 # and memory-exhaustion legs observe modules of every default target (ConcreteSpec, Concrete and
 # ConcreteChecks.StageInterfaces), so they build the default targets. The llvm leg observes one
-# file, its FIXTURES (scripts/checks/compiler/llvm_rendering.lean), and its module graph is that
-# file's import closure: `lake lean` builds the closure from the file's header and elaborates the
-# file once. A base short of a module a leg loads is a harness error, never a verdict:
-# module_graph.lean refuses a missing .olean and Lean a missing import.
+# file, llvm_fixtures (this script is its one owner and passes it to the leg), and its module graph
+# is that file's import closure: `lake setup-file` builds the closure that Lean reads from the
+# file's header, and nothing else. A base short of a module a leg loads is a harness error, never
+# a verdict: module_graph.lean refuses a missing .olean and Lean a missing import.
 # base_build NAME CMD...: CMD under the base build's bound, its log printed on failure.
 base_build() {
   local name=$1
@@ -72,13 +72,14 @@ base_build() {
   bounded_run -i /dev/null 1800 -- "$@" >"$work/$name.log" 2>&1 \
     || { tail -n 200 "$work/$name.log" >&2; echo "mutation_controls: $* failed" >&2; exit 1; }
 }
+llvm_fixtures=scripts/checks/compiler/llvm_rendering.lean
 default_base=0
 llvm_base=0
 for name in "$@"; do
   if [ "$name" = llvm ]; then llvm_base=1; else default_base=1; fi
 done
 [ "$default_base" = 0 ] || base_build lake-build lake build
-[ "$llvm_base" = 0 ] || base_build llvm-base lake lean scripts/checks/compiler/llvm_rendering.lean
+[ "$llvm_base" = 0 ] || base_build llvm-base lake setup-file "$llvm_fixtures"
 
 failed=0
 # leg NAME SECS SCRIPT [ARG...]: run one leg, print its log and wall time.
@@ -109,7 +110,7 @@ for name in "$@"; do
     refusal) leg refusal 1500 scripts/checks/compiler/refusal_mutation_controls.py ;;
     refusal:*) leg "$name" 1500 scripts/checks/compiler/refusal_mutation_controls.py --shard "${name#refusal:}" ;;
     memory-exhaustion) leg memory-exhaustion 300 scripts/checks/compiler/memory_exhaustion_mutation.py ;;
-    llvm) leg llvm 900 scripts/checks/compiler/llvm_mutation_controls.py ;;
+    llvm) leg llvm 900 scripts/checks/compiler/llvm_mutation_controls.py "$llvm_fixtures" ;;
   esac
 done
 exit "$failed"

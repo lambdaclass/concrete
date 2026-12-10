@@ -30,6 +30,13 @@ case "$shard" in
   all|gates|rows|workspace) ;;
   *) echo "usage: tests.sh [all|gates|rows|workspace]" >&2; exit 2 ;;
 esac
+# The workspace shard emits nothing, so an emit-only run of it would check nothing: refused.
+if [[ $shard == workspace && ${CONCRETE_TEST_EMIT_ONLY:-0} == 1 ]]; then
+  echo "tests.sh: the workspace shard has no emit-only mode" >&2
+  exit 2
+fi
+# It runs neither the emitter nor native code: the shared setup builds nothing for it.
+[[ $shard != workspace ]] || slice0_lean_only=1
 # shellcheck source=scripts/checks/lib/slice0_common.sh
 source scripts/checks/lib/slice0_common.sh
 # shellcheck source=scripts/checks/lib/has_match.sh
@@ -38,8 +45,9 @@ source scripts/checks/lib/has_match.sh
 # The whole-workspace Lean gates (workspace shard): import fidelity over every module the
 # lakefile's targets build, and the stage-interface controls with their inventory of every Lean
 # file under ConcreteChecks/. Both build every module and run no native code, so CI runs them
-# once, on Linux (job "Tests (x86-64, workspace)"); the shard builds no driver.
-if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 && ( $shard == all || $shard == workspace ) ]]; then
+# once, on Linux (job "Tests (x86-64, workspace)"); the shard builds no driver, no LCB executable
+# and no emitter.
+if [[ $shard == workspace || ( $shard == all && ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 ) ]]; then
   bash scripts/checks/compiler/import_fidelity.sh
   # Lake reuses each topic's checked olean. Allow for a cold native runner.
   stage_controls=(python3 -I "$root/scripts/checks/compiler/stage_controls.py")
@@ -151,6 +159,13 @@ if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 && $shard != rows ]]; then
   bash scripts/checks/compiler/f31_census.sh
   build stage-end-to-end-audit "$work/stage-end-to-end-audit.log" bounded 60 \
     lake lean scripts/checks/compiler/stage_end_to_end_audit.lean -- -DwarningAsError=true -DautoImplicit=false
+  # The metering files import the checked program module and, through the work plant below, a
+  # copy of its Work module compiled against the built imports of Work: Lake builds both modules
+  # (with their import closures) and nothing else.
+  metering_program=Concrete.Memory.SSARenamingCheck.Program
+  work_module=Concrete/Memory/SSARenamingCheck/Work
+  build ssa-metering-imports "$work/ssa-metering-imports.log" bounded 1800 \
+    lake build "$metering_program" "${work_module//\//.}"
   metering="$work/ssa-metering.lean"
   metering_helper="$work/SSAMeteringFixture.lean"
   cat >"$metering_helper" <<'LEAN'
@@ -158,7 +173,7 @@ def SSAMeteringFixture.traverse (rows : List Nat) := rows.map Nat.succ
 LEAN
   build ssa-metering-helper "$work/ssa-metering-helper.log" bounded 60 \
     lake env lean --root="$work" -o "$work/SSAMeteringFixture.olean" "$metering_helper"
-  printf '%s\n' 'import Concrete.Memory.SSARenamingCheck.Program' 'import SSAMeteringFixture' >"$metering"
+  printf '%s\n' "import $metering_program" 'import SSAMeteringFixture' >"$metering"
   cat scripts/checks/compiler/ssa_metering.lean >>"$metering"
   cat >>"$metering" <<'LEAN'
 
@@ -261,7 +276,6 @@ LEAN
   # would swallow the planted traversal. Keep the altered olean off the
   # positive checker's import path.
   work_plant="$work/work-plant"
-  work_module=Concrete/Memory/SSARenamingCheck/Work
   mkdir -p "$work_plant"
   cp -as "$PWD/.lake/build/lib/lean/Concrete" "$work_plant/"
   rm -f "$work_plant/$work_module.olean" "$work_plant/$work_module.olean.private" \
