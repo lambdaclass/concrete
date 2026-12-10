@@ -51,7 +51,8 @@
 #     `tool-failed SITE CLASS` to the gate's log (BOUNDED_GATE_LOG, which a caller's local
 #     BOUNDED_LOG does not replace) and exits 3, the gate's INCOMPLETE, from the shell it runs in;
 #     a gate whose log holds such a line exits 3 whatever it concluded (its EXIT trap), and
-#     bounded_summary lists it. Any other class (`ok`, or the command's own outcome a classifier
+#     bounded_summary lists it (the gates' traps print it on BOUNDED_STDOUT, the stdout the gate
+#     had when it sourced this file). Any other class (`ok`, or the command's own outcome a classifier
 #     names, such as the public CLI's refusal) is the caller's: bounded_tool returns RC. SITE is a
 #     registered literal `GATE:NAME` (scripts/checks/compiler/wrong_compiler.lean, `toolSites`).
 #     CONCRETE_TOOL_FAULT=SITE injects a failure at SITE: CMD does not run, and the tool is
@@ -86,6 +87,9 @@ BOUNDED_DIR="$(mktemp -d "${BOUNDED_PARENT:-${TMPDIR:-/tmp}}/bounded.XXXXXX")"
 BOUNDED_OUTCOME_FILE="$BOUNDED_DIR/outcome"
 BOUNDED_LOG="$BOUNDED_DIR/log"
 BOUNDED_GATE_LOG="$BOUNDED_LOG"
+# The gate's own stdout when it sourced this file, for its EXIT trap's summary: bounded_tool can
+# exit the gate from inside a command whose output the caller redirected to a log.
+exec {BOUNDED_STDOUT}>&1
 # The watchdog form appends to its caller's log, handed over explicitly on its command line.
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   # A standalone watchdog removes its state however it ends.

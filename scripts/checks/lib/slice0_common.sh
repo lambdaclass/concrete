@@ -52,9 +52,9 @@ record_outcome() {
 # removed, and a gate with an INCOMPLETE run or a failed tool (bounded_tool) exits 3, whatever its
 # status would have been: INCOMPLETE is never a pass, and a failure after a run that timed out or
 # a tool that failed is not a determinate one.
-trap 'rc=$?; bounded_summary || true
+trap 'rc=$?; bounded_summary >&"${BOUNDED_STDOUT:-1}" || true
   if grep -Eqs "^(incomplete|runner-failed|tool-failed) " "${BOUNDED_GATE_LOG:-/nonexistent}"; then
-    echo "INCOMPLETE: a bounded run timed out twice or lost its runner, or a tool failed (gate status $rc); not a pass"; rc=3
+    echo "INCOMPLETE: a bounded run timed out twice or lost its runner, or a tool failed (gate status $rc); not a pass" >&"${BOUNDED_STDOUT:-1}"; rc=3
   fi
   record_outcome gate fail "${fail:-0}"; record_outcome gate exit "$rc"
   rm -rf "${work:?}"; exit "$rc"' EXIT
