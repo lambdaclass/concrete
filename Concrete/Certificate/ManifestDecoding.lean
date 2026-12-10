@@ -82,7 +82,8 @@ example : manifestSelection (pinned "budgets.ssa-work-ticks = 01\n") = none := b
 open Driver.Project (decodeManifest) in
 /-- A manifest pinning 0.2 with a table only a later version could define is refused, and the
 refusal is the pin gate's, for its pin: under the 0.1 pin the same table is refused by the schema,
-as an unknown table, so the 0.2 manifest's refusal comes from the pin, before its tables are read. -/
+as an unknown table, so the 0.2 manifest's refusal comes from the pin gate, before schema
+validation. (The bounded TOML parse reads the table syntax before the pin gate in both cases.) -/
 example : manifestSelection (some "language-rules-version = \"0.2\"\n[policy]\nx = 1\n".toUTF8) = none ∧
     (match decodeManifest "language-rules-version = \"0.2\"\n[policy]\nx = 1\n".toUTF8 with
       | .error (.languagePin (.unsupported ⟨0, 2⟩ ⟨0, 1⟩) ⟨25, 30⟩) => true
