@@ -654,4 +654,31 @@ theorem hash_isSome_iff {msg : ByteArray} : (hash msg).isSome ↔ msg.size < 2^6
   unfold hash
   split <;> simp_all
 
+/-! ## Digest records
+
+A digest record lists files by SHA-256 in `sha256sum`'s format: per file, the 64 lowercase hex
+digits of its digest, two spaces, its path and a line feed. The spawn audit writes the record of
+the executable it audited (`ConcreteAudit.writeAuditRecord`), and package qualification reads it
+back (`nix/QualifyPolicy.lean`); both use the definitions below, so the format has one source. -/
+
+/-- Whether `s` is a digest as a record spells it: 64 lowercase hex digits. -/
+def isRecordDigest (s : String) : Bool :=
+  s.length == 64 && s.toList.all fun c => "0123456789abcdef".contains c
+
+/-- The record line of `path` with hex digest `digest`. -/
+def recordLine (digest path : String) : String :=
+  s!"{digest}  {path}\n"
+
+/-- The `(digest, path)` entries of a record. Every line must be terminated by a line feed and
+consist of a record digest, two spaces and a nonempty path; anything else is rejected. -/
+def parseRecord (record : String) : Except String (List (String × String)) := do
+  let lines := record.splitOn "\n"
+  unless lines.getLast? == some "" do throw "digest record does not end with a line feed"
+  lines.dropLast.mapM fun line => do
+    let digest := String.ofList (line.toList.take 64)
+    let rest := String.ofList (line.toList.drop 64)
+    unless isRecordDigest digest && rest.startsWith "  " && rest.length > 2 do
+      throw s!"malformed digest record line: {line}"
+    return (digest, String.ofList (rest.toList.drop 2))
+
 end Concrete.Artifact.Sha256

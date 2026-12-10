@@ -54,7 +54,8 @@ it changed. The roadmap cites a paper only when a row's design depends on it.
   has not decided the first target.
 - **Hands-on with Concrete output (2026-12-09).** The coordinator ran NoCompiler v0.1.5 (commit
   `3b788e97279253f0fe925c74255aa281d9b0831c`) on the CI server concrete-ci-2. The inputs, the
-  equivalence result files and the exact commands are archived in
+  equivalence result files, the exact commands and the Concrete commit and build command that
+  produced the inputs are archived in
   [`research/2026-12-09-nocompiler/`](research/2026-12-09-nocompiler/README.md). Scope: the
   assembly text of the `concrete_body` function that Concrete's package build emits for the
   slice-0 programs `answer.con` and `trap.con` on aarch64-linux (LCB backend), with internal labels
@@ -69,13 +70,15 @@ it changed. The roadmap cites a paper only when a row's design depends on it.
     did not prove that the body returns 42. The body keeps its values in 32-bit stack stores.
     NoCompiler's syntax reference documents read-back only for an 8-byte store at a known stack
     offset; its checker source also keeps 4-byte `str`/`ldr` slots but not 1- or 2-byte slots or
-    pairs of w registers through the stack. A variant whose signature stated the result 42 was
-    not proved; which access stopped it was not isolated.
+    pairs of w registers through the stack. A variant whose signature stated the result 42
+    (`concrete_body42.s`, archived) was not proved; that outcome is the coordinator's record (the
+    run's output was not saved), and which access stopped it was not isolated.
   - Equivalence: `equiv prove --target aarch64 --kernel-only` of each LCB body against clang's
     `-O0` and `-O2` code compiled from Concrete's LLVM output for the same program, with the same
     kind of signature prepended, was accepted for all four pairs. For `answer.con` the proof is
-    `total` (1.3 s inference, 1.4 s kernel at both levels); for the checked-overflow trap program
-    `trap.con` it is `total-left` (12.4 s and 13.4 s at `-O0`, 10.9 s and 12.1 s at `-O2`). Both
+    `total` (`infer_seconds` 1.3 and `kernel_seconds` 1.4 at both levels); for the
+    checked-overflow trap program `trap.con` it is `total-left` (`infer_seconds` and
+    `kernel_seconds` 12.4 and 13.4 at `-O0`, 10.9 and 12.1 at `-O2`). Both
     kinds require both bodies, LCB and clang, to pass the typed checker with non-`partial`
     signatures; `total-left` also proves `sigWeaker`, which discharges the right signature's entry
     precondition, so the theorem assumes only the left, LCB, signature's precondition

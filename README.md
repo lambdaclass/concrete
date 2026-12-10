@@ -3,16 +3,18 @@
 [![CI](https://github.com/lambdaclass/concrete/actions/workflows/lean_action_ci.yml/badge.svg)](https://github.com/lambdaclass/concrete/actions/workflows/lean_action_ci.yml)
 [![license](https://img.shields.io/github/license/lambdaclass/concrete)](LICENSE)
 
-**Concrete is a fully proven systems programming language with no garbage collector, where you can
-know everything a program does: what it does, what it may touch, whether it can fail or stop, and
-what is proved about it.** Every unproven step is named as an explicit assumption, never silently
-trusted. This states the project's goal: each guarantee holds only as its evidence lands, compiler
+**The goal: Concrete is a fully proven systems programming language with no garbage collector,
+where you can know everything a program does: what it does, what it may touch, whether it can fail
+or stop, and what is proved about it.** The goal also requires every unproven step to be named as
+an explicit assumption, never silently trusted; some are not named yet, such as real OS fidelity.
+This states the project's goal: each guarantee holds only as its evidence lands, compiler
 correctness and program correctness need separate proofs, and native claims remain conditional on
 their named assumptions ([decision](docs/decisions.md#decided-project-core-statement)).
 
 Concrete’s design requires explicit ownership, authority, failure handling and termination evidence.
 R-0575 owns the per-function report of these facts, their evidence and any unresolved obligations.
-The current CLI supports build and help. Per-function facts, stack reporting and project-budget
+The current CLI supports build, facts and help; `concrete facts` prints the compiler's theorem
+coverage and premises. Per-function facts, stack reporting and project-budget
 enforcement are planned. [Facts report](docs/decisions.md#decided-project-facts-report) ·
 [No hidden traps](docs/decisions.md#decided-project-no-hidden-traps).
 
@@ -45,7 +47,15 @@ not a current guarantee.
 **Status: early vertical slices.** `concrete build` runs the checked route of the registered
 Slice 0 pipeline with LLVM and LCB backends. The current registered LCB proof reaches
 `LCBInput` from parsed source and gives no guarantee about runtime resource exhaustion.
-The registered native-image proof is open for both backends. The planned conditional claim
+No registered image claim binds a build's files to its native image on either backend. For LCB,
+`Concrete.Slice0EndToEnd.registered_lcb_image` proves that the image of every build whose
+handoff consumes the registered output exactly (`Concrete.Premises.RegistryLCBHandoffs`)
+refines that output under named LCB-path premises. For LLVM, `Concrete.Chain.llvm_sourceImage`
+relates a source program's observations, not its traces, to the modeled process of a build's
+image. It takes as hypotheses source safety, the source-to-module behavioral correspondence that
+no theorem proves yet (ISS-0156) and the named LLVM-path premises at an `LLVMInput` carrier. It
+takes no build handoff, so it does not tie that carrier or image to the files a build writes. No
+production native reference instantiates the premises of either theorem. The planned conditional claim
 applies to the exact `llvm.exe` or `lcb.exe` bytes produced by the build for its target,
 under the named backend, toolchain and execution premises. Real machine code and OS execution
 remain outside the proved endpoints. The language specification remains provisional until the

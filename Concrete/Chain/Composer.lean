@@ -86,12 +86,12 @@ structure ProvedLink (backend : BackendKind) where
   proofs : List Lean.Name
   deriving DecidableEq
 
-/-- The proved links of each backend's continuation, for reports. On LCB: the output refines the
-ordered link inputs, the link inputs refine the image's process, the two compose into the
+/-- The proved links of each backend's continuation, for reports. On LCB: the ordered link inputs
+refine the output, the image's process refines the link inputs, the two compose into the
 output-to-image link, and the run conclusion with that link composes into the source program's
-correspondence with the image. On LLVM: the module pair refines the ordered link inputs, the link inputs refine the image's
-process, and ISS-0156's source composition with the module semantics composes into the source
-program's correspondence with the image. -/
+correspondence with the image. On LLVM: the ordered link inputs refine the module pair, the
+image's process refines the link inputs, and ISS-0156's source composition with the module
+semantics composes into the source program's correspondence with the image. -/
 def provedLinks : (backend : BackendKind) → List (ProvedLink backend)
   | .lcb =>
     [⟨.output, .linkInputs, ["P_lcb_native", "P_lcb_compatibility", "P_lcb_runtime_lowering",
