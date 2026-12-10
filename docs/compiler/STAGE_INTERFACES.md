@@ -1938,7 +1938,7 @@ Step 9 has four parts left, in this order. None has started on this branch.
    earlier reseal steps (listed above, under "Equation ownership and manifest"). The SSA-pass
    payload adds no sealed edit, and the obligations for 7d.4 above name no pinned file. The
    no-libc entry design (`docs/proposals/no-libc-entry.md`, on `wip/image-checker-m1` at
-   `3a90c7ab5`) touches no sealed file. Its two alternatives would touch sealed files, and the
+   `7ac22d917`, where it is implemented as recommended) touches no sealed file. Its two alternatives would touch sealed files, and the
    proposal recommends neither. Renaming the runtime's libc calls would edit
    `Concrete/Backend/Runtime.lean`, `Concrete/Backend/LLVMIR.lean` and
    `Concrete/Interfaces/Contracts.lean`. Retrying on `-EINTR` would edit `Runtime.lean` and
