@@ -11,8 +11,8 @@
 #   import_fidelity_reseal.tsv (one row per name); no pin is stale. A name private to its exporter
 #   is skipped only as the exporter's own definition's or as another module's matcher support.
 # Two files of one module name are never imported together, so the census does not compare them.
-# The census must read as many pinned-package module files as module_graph finds in the closure of
-# the packages' default targets, so that a package module the gate builds cannot go unaudited.
+# Each check must read exactly the project and package module files the build produced, as Lake
+# reports them for every module the gate builds, so that no module the gate builds goes unaudited.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/gate_env.sh"
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
@@ -26,7 +26,8 @@ trap 'bounded_summary; rm -rf "$work"' EXIT
 # targets build (libraries' roots and globs, the executable's root; workspace-modules) and every
 # module of each pinned package's default targets (package-targets, from the package's
 # lakefile.toml; for lean-compiler-backend the lcb executable's root `Main` and its imports,
-# without linking it). Both checks read these roots and everything they import, and nothing else.
+# without linking it). Both checks read these roots and everything they import, and nothing else;
+# select_audit_roots below turns them into the audits' arguments.
 # Dynamic imports are invisible to Lake's import scan, so build exactly these roots first.
 # A package module is looked up in its package's library first (the probe's `+DIR` argument): the
 # project and lean-compiler-backend each have a module `Main`, and `lake env`'s LEAN_PATH, which
@@ -37,9 +38,6 @@ mapfile -t roots < <(python3 -I scripts/checks/lib/mutant_build.py workspace-mod
 mapfile -t package_rows < <(python3 -I scripts/checks/lib/mutant_build.py package-targets)
 [ "${#package_rows[@]}" -gt 0 ] || { echo "import fidelity: no pinned package target" >&2; exit 1; }
 mapfile -t package_specs < <(printf '%s\n' "${package_rows[@]}" | cut -f1 | sort -u)
-# `+LIBRARY MODULE...` per package library, in mutant_build's order.
-mapfile -t package_roots < <(printf '%s\n' "${package_rows[@]}" |
-  awk -F '\t' '$2 != last { print "+" $2; last = $2 } { print $3 }')
 bounded_run -i /dev/null 1800 -- lake build "${roots[@]}" "${package_specs[@]}"
 # Sealed modules: the pinned stage-interface manifest (scripts/checks/stage_interfaces.sh).
 awk '{ sub(/\.lean$/, "", $2); gsub("/", ".", $2); print $2 }' scripts/checks/lib/stage_interfaces.sha256 \
@@ -182,6 +180,12 @@ partial def baseOf (env : Environment) : Name → Option Name
   | .str p _ | .num p _ => if env.contains p then some p else baseOf env p
   | .anonymous => none
 
+/-- One line per file, sorted: the project and package module files a passing audit read, which
+the gate compares with the files the build produced. -/
+def printFiles (paths : List String) : IO Unit :=
+  for path in paths.toArray.qsort (· < ·) do
+    IO.println path
+
 def census (projectLib depRoot : String) (sealed : NameSet) (exceptions : String)
     (roots : List String) : IO UInt32 := do
   let base ← searchPathRef.get
@@ -255,11 +259,12 @@ def census (projectLib depRoot : String) (sealed : NameSet) (exceptions : String
   for key in pending do
     IO.eprintln s!"stale ISS-0085 exception at {key}"
     status := 1
-  -- A passing run prints the module files it read: all, the project's, the pinned packages', and
-  -- the module names with more than one file.
+  -- A passing run prints how many module files it read (all, the project's, the pinned packages')
+  -- and how many module names have more than one file, then each project and package file it read.
   if status == 0 then
     let paths := seen.toList
     IO.println s!"{paths.length} {(paths.filter (isUnder projectLib ·)).length} {(paths.filter (isUnder depRoot ·)).length} {(files.toList.filter (·.2.length > 1)).length}"
+    printFiles (paths.filter fun path => isUnder projectLib path || isUnder depRoot path)
   return status
 
 /-- `_private.A.B.0.rest ↦ A.B`: the module whose private scope a private name belongs to. -/
@@ -419,6 +424,7 @@ def owners (projectLib depRoot : String) (sealed : NameSet) (pins : String)
     status := 1
   if status == 0 then
     IO.println s!"{checked} {sealedPairs} {sealedPrivate} {ownDefinition} {matcherSupport} {packageOwned} {projectFiles} {packageFiles}"
+    printFiles done.toList
   return status
 
 /-- The declarations each root module exports itself, except those private to the root (the
@@ -610,7 +616,7 @@ expect_rejection absent-from-reference "shared declaration differs at $pair" \
 printf '%s\tISS-0085\tDisposable modules realize the equation with distinct private support.\n' \
   "$pair" >"$work/control.tsv"
 bounded_run -i /dev/null 120 -- "${control_probe[@]}" "${census[@]}" "$work/control.tsv" \
-  CensusReference CensusConsumer
+  CensusReference CensusConsumer >"$work/pass.log"
 
 consumer_third="$equation"$'\t'"CensusConsumer"$'\t'"CensusThird"$'\t'"$consumer_digest"$'\t'"$third_digest"
 reference_third="$equation"$'\t'"CensusReference"$'\t'"CensusThird"$'\t'"$reference_digest"$'\t'"$third_digest"
@@ -634,7 +640,7 @@ expect_rejection unsealed-pair "exception row between unsealed owned modules at 
   census "$work" - "$work/no-sealed.txt" "$work/control.tsv" CensusReference CensusConsumer
 echo CensusReference >"$work/sealed-reference.txt"
 bounded_run -i /dev/null 120 -- "${control_probe[@]}" census "$work" - "$work/sealed-reference.txt" \
-  "$work/control.tsv" CensusReference CensusConsumer
+  "$work/control.tsv" CensusReference CensusConsumer >"$work/pass.log"
 
 # Owners. An owned definition and a sealed definer's owner module leave their importers nothing,
 # except the private definition's names the sealed owner module cannot name: reseal items, pinned.
@@ -648,8 +654,8 @@ expect_counts() {
   local expected=$2
   shift 2
   bounded_run -i /dev/null 120 -- "${control_probe[@]}" "$@" >"$work/counts.log"
-  if [ "$(cat "$work/counts.log")" != "$expected" ]; then
-    echo "ISS-0085: control $control counted '$(cat "$work/counts.log")', expected '$expected'" >&2
+  if [ "$(head -n1 "$work/counts.log")" != "$expected" ]; then
+    echo "ISS-0085: control $control counted '$(head -n1 "$work/counts.log")', expected '$expected'" >&2
     exit 1
   fi
   echo "ISS-0085 control: $control"
@@ -732,7 +738,7 @@ expect_rejection package-pair "exception row between unsealed owned modules at $
   census - "$work" "$work/no-sealed.txt" "$work/control.tsv" CensusReference CensusConsumer
 # Package-aware module identity. A bare `Main` is the disposable project's (first on LEAN_PATH);
 # `+DIR Main` is the package's, outside the project roots' closure, and its only violation is
-# covered only when it is a root. Census and owners print the module files they read last.
+# covered only when it is a root. The counts census and owners print end with the module files they read.
 expect_counts census-project-main "10 3 0 0" census "$work" - "$work/no-sealed.txt" "$work/empty.tsv" \
   CensusReference Main
 package_pair="$equation"$'\t'"CensusReference"$'\t'"Main"$'\t'"$reference_digest"$'\t'"$package_digest"
@@ -754,65 +760,171 @@ expect_rejection root-directory "uncaught exception: root directory $work/absent
 expect_rejection empty-root-group "uncaught exception: no root after +$work/census-package" \
   census "$work" - "$work/no-sealed.txt" "$work/empty.tsv" Main +"$work/census-package" +"$work/owners-package" Main
 
-# The closure of the pinned packages' default targets, computed apart from the probe: the .olean
-# files under the package libraries that module_graph (Lean's own lookup) reaches from the package
-# roots, each library's roots looked up in it first, then in every package library (a package
-# imports no project module). The census must read exactly as many package module files. With
-# every package root audited it reads this closure and any package file a project module imports,
-# so a package root missing from the audit fails here, and so does a project import of a package
-# module outside the closure (widen this comparison before adding one).
-mapfile -t package_libraries < <(printf '%s\n' "${package_rows[@]}" | cut -f2 | awk '!seen[$0]++')
-package_path=$(IFS=:; echo "${package_libraries[*]}")
-: >"$work/package-graph.tsv"
-for library in "${package_libraries[@]}"; do
-  mapfile -t library_modules < <(printf '%s\n' "${package_rows[@]}" | awk -F '\t' -v lib="$library" '$2 == lib { print $3 }')
-  bounded_run -i /dev/null 120 -- lake env env LEAN_PATH="$library:$package_path" \
-    lean --run scripts/checks/lib/module_graph.lean "$package_path" "${library_modules[@]}" >>"$work/package-graph.tsv"
-done
-package_closure=$(cut -f2 "$work/package-graph.tsv" | sort -u | wc -l)
-[ "$package_closure" -gt 0 ] || { echo "import fidelity: the pinned packages' default targets reach no package module file" >&2; exit 1; }
+# The module files the build produced, as Lake reports them. For each module the build above builds
+# (every workspace root, and every pinned-package default-target module in its own package), Lake's
+# `:importArts` is the module's own .olean and `:setup` lists the .olean of every module it imports,
+# both as built for it; Lake rebuilds nothing here, since the build above just built these targets.
+# Rows `KIND<TAB>TARGET<TAB>FILE`, KIND `self` or `import`. A result of another shape, a module with
+# no or more than one .olean among its artifacts, and an .olean outside the project and package
+# libraries (Lake lists no toolchain module) are refused.
+produced() {
+  local query=() target
+  for target in "$@"; do query+=("$target:importArts" "$target:setup"); done
+  bounded_run -i /dev/null 600 -- lake query --json "${query[@]}" >"$work/query.json"
+  python3 -I -c '
+import json, sys
+project, deps, *targets = sys.argv[1:]
+results = [json.loads(line) for line in sys.stdin.read().splitlines()]
+if len(results) != 2 * len(targets):
+    sys.exit(f"lake query printed {len(results)} results for {2 * len(targets)} queries")
+def olean(arts, where):
+    if not isinstance(arts, list) or len(arts) != 1 or not isinstance(arts[0], list):
+        sys.exit(f"{where}: artifacts {arts!r} are not one module")
+    if not all(isinstance(path, str) for path in arts[0]):
+        sys.exit(f"{where}: artifacts {arts!r} are not paths")
+    files = [path for path in arts[0] if path.endswith(".olean")]
+    if len(files) != 1:
+        sys.exit(f"{where}: artifacts {arts!r} have no single .olean")
+    if not files[0].startswith((project + "/", deps + "/")):
+        sys.exit(f"{where}: {files[0]} is outside the project and package libraries")
+    return files[0]
+for index, target in enumerate(targets):
+    own, setup = results[2 * index], results[2 * index + 1]
+    print(f"self\t{target}\t{olean(own, target)}")
+    if not isinstance(setup, dict) or not isinstance(setup.get("importArts"), dict):
+        sys.exit(f"{target}: setup {setup!r} lists no import artifacts")
+    for module, arts in setup["importArts"].items():
+        where = target + " import " + module
+        print(f"import\t{target}\t{olean(arts, where)}")
+' "$project_lib" "$dep_root" "$@" <"$work/query.json"
+}
+produced "${roots[@]/#/+}" >"$work/produced-project.tsv"
+# A package module as `@PACKAGE/+MODULE`, PACKAGE from its build spec (`@PACKAGE/+ROOT` or
+# `PACKAGE/LIBRARY`).
+mapfile -t package_modules < <(printf '%s\n' "${package_rows[@]}" |
+  awk -F '\t' '{ spec = $1; sub(/^@/, "", spec); sub(/\/.*/, "", spec); print "@" spec "/+" $3 }')
+produced "${package_modules[@]}" >"$work/produced-package.tsv"
+cut -f3 "$work/produced-project.tsv" "$work/produced-package.tsv" | LC_ALL=C sort -u >"$work/expected.txt"
+[ -s "$work/expected.txt" ] || { echo "import fidelity: the build produced no module file" >&2; exit 1; }
 
-# run_census LOG ROOT...: the census over ROOT..., its counts in LOG.
-run_census() {
-  local log=$1
+# The production root selection, which the controls below call too: the project's roots, looked up
+# in the project library first, then each package library's default-target modules
+# (`+LIBRARY MODULE...` in mutant_build's order). Sets audit_roots.
+select_audit_roots() {
+  local package_roots
+  mapfile -t package_roots < <(printf '%s\n' "${package_rows[@]}" |
+    awk -F '\t' '$2 != last { print "+" $2; last = $2 } { print $3 }')
+  audit_roots=("+$project_lib" "${roots[@]}" "${package_roots[@]}")
+}
+pins=scripts/checks/compiler/import_fidelity_reseal.tsv
+# run_audits PREFIX ROOT...: the census and the owners check over ROOT..., their output in
+# PREFIX.census and PREFIX.owners. Either check's refusal ends the gate.
+run_audits() {
+  local prefix=$1
   shift
   bounded_run -i /dev/null 120 -- lake env "${probe[@]}" census "$project_lib" "$dep_root" "$work/sealed.txt" \
-    scripts/checks/compiler/import_fidelity_exceptions.tsv "$@" >"$log"
+    scripts/checks/compiler/import_fidelity_exceptions.tsv "$@" >"$prefix.census"
+  bounded_run -i /dev/null 120 -- lake env "${probe[@]}" owners "$project_lib" "$dep_root" "$work/sealed.txt" \
+    "$pins" "$@" >"$prefix.owners"
 }
-# check_package_closure LOG: the census in LOG read as many package module files as the closure has.
-check_package_closure() {
-  local files project package shared
-  read -r files project package shared <"$1"
-  if [ "$package" != "$package_closure" ]; then
-    echo "import fidelity: the census read $package pinned-package module files, the closure of the pinned packages' default targets has $package_closure" >&2
+# check_coverage AUDIT LOG: the project and package module files AUDIT read (LOG after its counts
+# line, which must list each once, in byte order) are exactly the files the build produced.
+check_coverage() {
+  tail -n +2 "$2" >"$2.files"
+  if ! LC_ALL=C sort -cu "$2.files" 2>/dev/null; then
+    echo "import fidelity: the $1 audit's file list is not sorted or lists a file twice" >&2
+    return 1
+  fi
+  LC_ALL=C comm -23 "$work/expected.txt" "$2.files" | sed "s|.*|import fidelity: the $1 audit did not read &, which the build produced|" >"$2.uncovered"
+  LC_ALL=C comm -13 "$work/expected.txt" "$2.files" | sed "s|.*|import fidelity: the $1 audit read &, which the build did not produce|" >>"$2.uncovered"
+  if [ -s "$2.uncovered" ]; then
+    cat "$2.uncovered" >&2
     return 1
   fi
 }
-project_audit_roots=("+$project_lib" "${roots[@]}")
-audit_roots=("${project_audit_roots[@]}" "${package_roots[@]}")
-# Control: without the package roots the census itself passes (it reads only the package files
-# project modules import: fewer than the closure today), and the closure check alone refuses it.
-# Were the project to import the whole closure, dropping the roots would lose no coverage and this
-# control would fail, asking for a different one.
-run_census "$work/census-project.log" "${project_audit_roots[@]}"
-read -r _ _ project_only_package _ <"$work/census-project.log"
-rc=0
-check_package_closure "$work/census-project.log" 2>"$work/closure.err" || rc=$?
-if [ "$rc" = 0 ] || [ "$(cat "$work/closure.err")" != "import fidelity: the census read $project_only_package pinned-package module files, the closure of the pinned packages' default targets has $package_closure" ]; then
-  echo "ISS-0085: control package-roots-missing was not refused by the closure check (exit $rc): $(cat "$work/closure.err")" >&2
-  exit 1
-fi
-echo "ISS-0085 control: package-roots-missing"
-run_census "$work/census.log" "${audit_roots[@]}"
-check_package_closure "$work/census.log"
-read -r census_files census_project census_package census_shared <"$work/census.log"
-echo "ok   import fidelity (ISS-0085): every shared declaration of the $census_files module files that the ${#roots[@]} lakefile modules and the ${#package_rows[@]} pinned-package default-target modules import (with themselves: $census_project project, $census_package pinned-package, the rest Lean's) is one realization or a listed exception; the $census_package pinned-package files are as many as module_graph finds in the default targets' closure; $census_shared module names have more than one file; no environment imports two files of one name, so those are not compared with each other"
-pins=scripts/checks/compiler/import_fidelity_reseal.tsv
-bounded_run -i /dev/null 120 -- lake env "${probe[@]}" owners "$project_lib" "$dep_root" "$work/sealed.txt" "$pins" \
-  "${audit_roots[@]}" >"$work/owners.log"
-read -r checked sealed_pairs sealed_private own_definition matcher_support package_owned owners_project owners_package <"$work/owners.log"
-if [ "$owners_project" != "$census_project" ] || [ "$owners_package" != "$census_package" ]; then
-  echo "import fidelity: owners checked $owners_project project and $owners_package package module files, census read $census_project and $census_package" >&2
-  exit 1
-fi
+# expect_uncovered CONTROL PREFIX MISSING: both audits in PREFIX passed, and the coverage check
+# refuses each for exactly the files listed in MISSING, nothing else.
+expect_uncovered() {
+  local control=$1 prefix=$2 missing=$3 audit rc
+  for audit in census owners; do
+    rc=0
+    check_coverage "$audit" "$prefix.$audit" 2>"$prefix.$audit.err" || rc=$?
+    sed "s|.*|import fidelity: the $audit audit did not read &, which the build produced|" "$missing" >"$prefix.$audit.expected"
+    if [ "$rc" = 0 ] || ! cmp -s "$prefix.$audit.expected" "$prefix.$audit.err"; then
+      cat "$prefix.$audit.err" >&2
+      echo "ISS-0085: control $control: the $audit audit's coverage check did not refuse exactly the files $missing lists (exit $rc)" >&2
+      exit 1
+    fi
+  done
+  echo "ISS-0085 control: $control"
+}
+
+# Control package-roots-missing: the production selection without its package groups. Both audits
+# pass and read only the package files project modules import; the coverage check refuses each for
+# exactly the other package files the build produced. A production selection with no package root
+# fails here. Were the project to import every package file, dropping the package roots would lose
+# no coverage and this control would fail, asking for a different one.
+select_audit_roots
+project_group=()
+in_project=0
+for root in "${audit_roots[@]}"; do
+  case $root in
+    "+$project_lib") in_project=1 ;;
+    +*) in_project=0 ;;
+  esac
+  [ "$in_project" = 0 ] || project_group+=("$root")
+done
+[ "${#project_group[@]}" -lt "${#audit_roots[@]}" ] ||
+  { echo "ISS-0085: control package-roots-missing: the production audit roots select no package root" >&2; exit 1; }
+cut -f3 "$work/produced-project.tsv" | LC_ALL=C sort -u | LC_ALL=C comm -23 "$work/expected.txt" - >"$work/package-only.txt"
+[ -s "$work/package-only.txt" ] ||
+  { echo "ISS-0085: control package-roots-missing: project modules import every package file the build produced" >&2; exit 1; }
+run_audits "$work/no-package" "${project_group[@]}"
+expect_uncovered package-roots-missing "$work/no-package" "$work/package-only.txt"
+
+# Control workspace-module-missing: the production selection without one workspace root that no
+# built module imports (the first in byte order; the import graph is acyclic, so one exists). Both
+# audits pass, and the coverage check refuses each for exactly the files the build produced for no
+# other target: that root's .olean and those of the modules only it imports.
+IFS=$'\t' read -r dropped_target dropped_file < <(awk -F '\t' '
+  NR == FNR { if ($1 == "import") imported[$3] = 1; next }
+  $1 == "self" && !($3 in imported) { print $2 "\t" $3; exit }' \
+  <(cat "$work/produced-project.tsv" "$work/produced-package.tsv") "$work/produced-project.tsv")
+dropped=${dropped_target#+}
+[ -n "$dropped" ] || { echo "ISS-0085: control workspace-module-missing: every workspace root is imported" >&2; exit 1; }
+select_audit_roots
+without_module=()
+in_project=0
+removed=0
+for root in "${audit_roots[@]}"; do
+  case $root in
+    "+$project_lib") in_project=1 ;;
+    +*) in_project=0 ;;
+  esac
+  if [ "$in_project" = 1 ] && [ "$root" = "$dropped" ]; then
+    removed=$((removed + 1))
+  else
+    without_module+=("$root")
+  fi
+done
+[ "$removed" = 1 ] ||
+  { echo "ISS-0085: control workspace-module-missing: the production audit roots select $dropped $removed times" >&2; exit 1; }
+awk -F '\t' -v dropped="$dropped_target" '$2 != dropped { print $3 }' \
+  "$work/produced-project.tsv" "$work/produced-package.tsv" | LC_ALL=C sort -u |
+  LC_ALL=C comm -23 "$work/expected.txt" - >"$work/dropped.txt"
+grep -qxF "$dropped_file" "$work/dropped.txt" ||
+  { echo "ISS-0085: control workspace-module-missing: another target imports $dropped_file" >&2; exit 1; }
+run_audits "$work/no-module" "${without_module[@]}"
+expect_uncovered "workspace-module-missing ($dropped)" "$work/no-module" "$work/dropped.txt"
+
+# The production audits, over the production selection.
+select_audit_roots
+run_audits "$work/audit" "${audit_roots[@]}"
+check_coverage census "$work/audit.census"
+check_coverage owners "$work/audit.owners"
+
+read -r census_files census_project census_package census_shared <"$work/audit.census"
+read -r checked sealed_pairs sealed_private own_definition matcher_support package_owned owners_project owners_package <"$work/audit.owners"
+echo "ok   import fidelity (ISS-0085): both audits read exactly the $(wc -l <"$work/expected.txt") project and pinned-package module files that Lake reports the build produced for the ${#roots[@]} lakefile modules and the ${#package_rows[@]} pinned-package default-target modules, with their imports"
+echo "ok   import fidelity (ISS-0085): every shared declaration of the $census_files module files those modules import (with themselves: $census_project project, $census_package pinned-package, the rest Lean's) is one realization or a listed exception; $census_shared module names have more than one file; no environment imports two files of one name, so those are not compared with each other"
 echo "ok   import fidelity (ISS-0085): over the same $owners_project project and $owners_package pinned-package module files, each of the $checked equation lemmas of project definitions exported outside their definer (public, or private to the definer) is exported by its owner alone, except the $((sealed_pairs + sealed_private)) reseal items pinned in $pins ($sealed_pairs exported by one sealed module for another, $sealed_private private to a sealed definer); every equation lemma of a pinned-package definition is exported by its definer alone ($package_owned there); names private to their exporter are its own definitions' ($own_definition) or per-module matcher equations and splitters of another module's matcher ($matcher_support)"
