@@ -141,18 +141,47 @@ def lcbNative : Evidence.Replay.NativeDigests :=
 abbrev lcbSample : Interfaces.Profile :=
   Premises.RegistryLCBProfile sampleProfile
 
-/-- The verifier's inputs of the test build of `input`'s LCB run on `route` with output `output` and
-published body `assembly`, against the root manifest `manifest`: the sample profile's target, the
-receipt environment and the native digests. -/
-def lcbInputs (route : Interfaces.Route) (input : Stages.Input) (output : Interfaces.LCBInput lcbSample)
-    (assembly : String) (manifest : Option ByteArray := none) : Evidence.Replay.BuildInputs :=
-  ⟨ConcreteSpec.StageInterface.slice0, route, sampleProfile.target, input, manifest, assembly.toUTF8,
-    output.runtimeInput, receiptEnv, lcbNative⟩
+/-- **A registered LCB run of the test build**: a route and an input, and the carriers the registered
+pipeline produces from them at the sample LCB profile (`ran`). The controls take every LCB
+certificate of a run (`lcbCertificateOf`), so the claim it records is the one the registration
+records for the run's own route and the carriers it certifies are that route's: no caller chooses a
+claim apart from the run. -/
+structure LCBRun where
+  route : Interfaces.Route
+  input : Stages.Input
+  carriers : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample
+  ran : Driver.carriers (Driver.production lcbSample) route input.stageSource = .ok carriers
+
+/-- The registered run of `input` on `route`, as the kernel evaluates it: the parse from the
+certified sparse engine (`Driver.KernelEval.carriers_of_sparse`). -/
+def LCBRun.eval (route : Interfaces.Route) (input : Stages.Input) : Option LCBRun :=
+  match sparse : Driver.KernelEval.carriersSparse (Driver.production lcbSample) route input.stageSource with
+  | some (.ok c) => some ⟨route, input, c, Driver.KernelEval.carriers_of_sparse sparse⟩
+  | _ => none
+
+/-- A registered run the kernel evaluates (`LCBRun.eval`) to one satisfying `test`. -/
+theorem run_of_eval {route : Interfaces.Route} {input : Stages.Input} {test : LCBRun → Bool}
+    (h : (LCBRun.eval route input).map test = some true) :
+    ∃ run : LCBRun, run.route = route ∧ run.input = input ∧ test run = true := by
+  revert h
+  unfold LCBRun.eval
+  split
+  · intro h
+    exact ⟨_, rfl, rfl, Option.some.inj h⟩
+  · intro h
+    cases h
+
+/-- The verifier's inputs of the test build of `run` with published body `assembly`, against the
+root manifest `manifest`: the run's route and input, the sample profile's target, the receipt
+environment and the native digests. -/
+def lcbInputs (run : LCBRun) (assembly : String) (manifest : Option ByteArray := none) :
+    Evidence.Replay.BuildInputs :=
+  ⟨ConcreteSpec.StageInterface.slice0, run.route, sampleProfile.target, run.input, manifest, assembly.toUTF8,
+    run.carriers.output.runtimeInput, receiptEnv, lcbNative⟩
 
 /-- The verifier read the test build. -/
-theorem lcbInputs_reads (route : Interfaces.Route) (input : Stages.Input) (output : Interfaces.LCBInput lcbSample)
-    (assembly : String) (manifest : Option ByteArray) :
-    Evidence.Replay.ReadsBuild (lcbInputs route input output assembly manifest) (registeredBuild output assembly)
+theorem lcbInputs_reads (run : LCBRun) (assembly : String) (manifest : Option ByteArray) :
+    Evidence.Replay.ReadsBuild (lcbInputs run assembly manifest) (registeredBuild run.carriers.output assembly)
       answerImage :=
   ⟨rfl, rfl, Digest.sha_of _, Digest.sha_of _, Digest.sha_of _⟩
 
@@ -173,33 +202,32 @@ def certificateGraph : List EvidenceNode :=
    ⟨2, .llvmPrint, .kernelChecked testEvidence, [1]⟩,
    ⟨3, .toolHandoffs, .driverAttested, [2]⟩]
 
-/-- The shape of an LCB certificate of the test build on `route` (`lcbCertificateOf_spec`). -/
+/-- The shape of an LCB certificate of a test build on `route` (`lcbCertificateOf_spec`). -/
 abbrev lcbShape (route : Interfaces.Route) (id : BuildIdentity) (bir : Digest .bir) (inputs : LCBInputs) :
     PreLinkCertificate :=
   ⟨id, sampleProfile, lcbPath sampleProfile.target, bir, .lcb inputs, lcbNative.linkInputs, samplePins,
     certificateGraph, testClaim .lcb route⟩
 
-/-- **The LCB certificate of the test build on `route`**: the producer's
-(`Evidence.Produce.lcbCertificate`) on the verifier's inputs for `route`, with the claim the
-registration records for `route` (`testClaim`), the sample profile and its pins, and the certificate
-evidence layered on. The route is the run's: a control passes the route of the run whose carriers
-it certifies. -/
-def lcbCertificateOf (route : Interfaces.Route) (input : Stages.Input) (bir : RegistryBIR lcbSample)
-    (output : Interfaces.LCBInput lcbSample) (assembly : String) (manifest : Option ByteArray := none) :
+/-- **The LCB certificate of the test build of `run`**: the producer's
+(`Evidence.Produce.lcbCertificate`) on the verifier's inputs of the run, of the run's carriers, with
+the claim the registration records for the run's route (`testClaim`), the sample profile and its
+pins, and the certificate evidence layered on. The claim is derived from the run, so no certificate
+of this form records a claim other than its carriers' route's (`ConcreteChecks.Certificate.Substitution`
+keeps the free-route form as a local copy in a negative control). -/
+def lcbCertificateOf (run : LCBRun) (assembly : String) (manifest : Option ByteArray := none) :
     Option PreLinkCertificate :=
-  (Evidence.Produce.lcbCertificate (lcbInputs route input output assembly manifest) (testClaim .lcb route)
-    sampleProfile samplePins bir output).map ({ · with evidenceGraph := certificateGraph })
+  (Evidence.Produce.lcbCertificate (lcbInputs run assembly manifest) (testClaim .lcb run.route)
+    sampleProfile samplePins run.carriers.bir run.carriers.output).map ({ · with evidenceGraph := certificateGraph })
 
 /-- What the LCB certificate of the test build records (`Evidence.Produce.lcbCertificate_spec`). -/
-theorem lcbCertificateOf_spec {route : Interfaces.Route} {input : Stages.Input} {bir : RegistryBIR lcbSample}
-    {output : Interfaces.LCBInput lcbSample} {assembly : String} {manifest : Option ByteArray}
-    {c : PreLinkCertificate} (certified : lcbCertificateOf route input bir output assembly manifest = some c) :
+theorem lcbCertificateOf_spec {run : LCBRun} {assembly : String} {manifest : Option ByteArray}
+    {c : PreLinkCertificate} (certified : lcbCertificateOf run assembly manifest = some c) :
     ∃ work id birDigest inputs, manifestSelection manifest = some (id.manifest, id.languageRules, work) ∧
-      Evidence.Replay.IdentityChecks receiptEnv input id ∧
-      Digest.shaList .bir (Evidence.Wire.Canonical.encode bir) = some birDigest ∧
-      Evidence.Replay.LCBInputsAt (lcbInputs route input output assembly manifest) (testClaim .lcb route) output
+      Evidence.Replay.IdentityChecks receiptEnv run.input id ∧
+      Digest.shaList .bir (Evidence.Wire.Canonical.encode run.carriers.bir) = some birDigest ∧
+      Evidence.Replay.LCBInputsAt (lcbInputs run assembly manifest) (testClaim .lcb run.route) run.carriers.output
         (.lcb inputs) ∧
-      c = lcbShape route id birDigest inputs := by
+      c = lcbShape run.route id birDigest inputs := by
   simp only [lcbCertificateOf, Option.map_eq_some_iff] at certified
   obtain ⟨c, produced, rfl⟩ := certified
   obtain ⟨work, id, birDigest, inputs, selected, identity, hbir, hinputs, rfl⟩ :=
@@ -302,14 +330,12 @@ sample profile's SSA work limit, the receipt the producer records for the produc
 its build passes the registered receipt checks: the receipt and certificate envelopes, tool pins
 and handoff, note, evidence graph, run and project binding (`Evidence.Replay.registryReceiptChecks_of`, from
 the producer's records, `Evidence.Produce.lcbCertificate_spec` and `Evidence.Produce.receipt_spec`). -/
-theorem receiptChecksAt {route : Interfaces.Route} (input : Stages.Input)
-    {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
-    (ran : Driver.carriers (Driver.production lcbSample) route input.stageSource = .ok c)
-    {assembly : String} (assembled : Backend.EmitLCB.assemble c.output = .ok assembly)
+theorem receiptChecksAt (run : LCBRun)
+    {assembly : String} (assembled : Backend.EmitLCB.assemble run.carriers.output = .ok assembly)
     {manifest : Option ByteArray} (work : (manifestSelection manifest).map (·.2.2) = some sampleProfile.maxSSAWork)
-    {cert : PreLinkCertificate} (certified : lcbCertificateOf route input c.bir c.output assembly manifest = some cert)
+    {cert : PreLinkCertificate} (certified : lcbCertificateOf run assembly manifest = some cert)
     {r : Receipt} (recorded : receiptFor cert = some r) :
-    checksOf route input c.bir c.output assembly r manifest := by
+    checksOf run.route run.input run.carriers.bir run.carriers.output assembly r manifest := by
   obtain ⟨w, id, birDigest, inputs, selected, identity, hbir, hinputs, rfl⟩ := lcbCertificateOf_spec certified
   obtain ⟨cd, hcd, rfl⟩ := receiptFor_spec recorded
   have project : ProjectMatches manifest id.manifest id.languageRules sampleProfile.maxSSAWork := by
@@ -318,29 +344,28 @@ theorem receiptChecksAt {route : Interfaces.Route} (input : Stages.Input)
     exact selected
   have envelope : Evidence.Replay.EnvelopeChecks receiptEnv lcbNative.executable
       (validatedWith allDeps (Evidence.Produce.receiptOf receiptEnv lcbNative.executable
-        (lcbShape route id birDigest inputs) cd)) := ⟨rfl, rfl, hcd, rfl, rfl⟩
-  have handoff : PreLinkToolsMatch receiptContext testTools (lcbShape route id birDigest inputs) c.output
-      (registeredBuild c.output assembly) :=
-    registeredToolsMatch assembled route id birDigest inputs
-  have run : InstanceRunAt (testSelection .lcb route (p := ⟨lcbSample, rfl⟩)).inst ⟨lcbSample, rfl⟩ input c.bir
-      c.output :=
-    ⟨c, ran, rfl, rfl⟩
+        (lcbShape run.route id birDigest inputs) cd)) := ⟨rfl, rfl, hcd, rfl, rfl⟩
+  have handoff : PreLinkToolsMatch receiptContext testTools (lcbShape run.route id birDigest inputs)
+      run.carriers.output (registeredBuild run.carriers.output assembly) :=
+    registeredToolsMatch assembled run.route id birDigest inputs
+  have instRun : InstanceRunAt (testSelection .lcb run.route (p := ⟨lcbSample, rfl⟩)).inst ⟨lcbSample, rfl⟩
+      run.input run.carriers.bir run.carriers.output :=
+    ⟨run.carriers, run.ran, rfl, rfl⟩
   refine ⟨rfl, ?_⟩
-  exact Evidence.Replay.registryReceiptChecks_of (i := lcbInputs route input c.output assembly manifest)
-    (sel := testSelection .lcb route) envelope (validated_graph route id birDigest inputs cd) identity project rfl
-    hbir hinputs rfl run rfl receiptEnv_identity (lcbInputs_reads route input c.output assembly manifest) handoff
+  exact Evidence.Replay.registryReceiptChecks_of (i := lcbInputs run assembly manifest)
+    (sel := testSelection .lcb run.route) envelope (validated_graph run.route id birDigest inputs cd) identity
+    project rfl hbir hinputs rfl instRun rfl receiptEnv_identity (lcbInputs_reads run assembly manifest) handoff
     ⟨rfl, rfl⟩
 
 /-- What the checks recompute of the LCB certificate of the test build: its BIR digest and its LCB
 inputs' carrier digests are `Digest.sha` of the run's carriers. -/
-theorem lcbCertificateOf_sha {route : Interfaces.Route} {input : Stages.Input} {bir : RegistryBIR lcbSample}
-    {output : Interfaces.LCBInput lcbSample} {assembly : String} {manifest : Option ByteArray}
-    {c : PreLinkCertificate} (certified : lcbCertificateOf route input bir output assembly manifest = some c) :
-    ∃ id b inputs, c = lcbShape route id b inputs ∧ Digest.sha .bir (payload bir) = some b ∧
-      Digest.sha .lcbFunction (payload output.body) = some inputs.function ∧
-      Digest.sha .lcbJob (payload (Backend.LCBJob.lcbFunctionJob output.body)) = some inputs.job ∧
-      Digest.sha .siteTable (payload output.sites) = some inputs.siteTable ∧
-      Digest.sha .runtimeInput output.runtimeInput = some inputs.runtimeInput := by
+theorem lcbCertificateOf_sha {run : LCBRun} {assembly : String} {manifest : Option ByteArray}
+    {c : PreLinkCertificate} (certified : lcbCertificateOf run assembly manifest = some c) :
+    ∃ id b inputs, c = lcbShape run.route id b inputs ∧ Digest.sha .bir (payload run.carriers.bir) = some b ∧
+      Digest.sha .lcbFunction (payload run.carriers.output.body) = some inputs.function ∧
+      Digest.sha .lcbJob (payload (Backend.LCBJob.lcbFunctionJob run.carriers.output.body)) = some inputs.job ∧
+      Digest.sha .siteTable (payload run.carriers.output.sites) = some inputs.siteTable ∧
+      Digest.sha .runtimeInput run.carriers.output.runtimeInput = some inputs.runtimeInput := by
   obtain ⟨-, id, b, inputs, -, -, hbir, hinputs, rfl⟩ := lcbCertificateOf_spec certified
   obtain ⟨-, -, function, job, sites, runtimeInput, -⟩ := hinputs
   exact ⟨id, b, inputs, rfl, Digest.shaList_eq .bir _ ▸ hbir, Digest.shaList_eq .lcbFunction _ ▸ function,
@@ -466,14 +491,13 @@ theorem payload_eq {α : Type} [Evidence.Wire.Canonical α] {a b : α}
   congrArg (fun bytes : List UInt8 => (⟨bytes.toArray⟩ : ByteArray)) same
 
 /-- What the checks recompute of an LCB certificate of the test build, named by its shape. -/
-theorem lcbShape_sha {route : Interfaces.Route} {input : Stages.Input} {bir : RegistryBIR lcbSample}
-    {output : Interfaces.LCBInput lcbSample} {assembly : String} {manifest : Option ByteArray}
+theorem lcbShape_sha {run : LCBRun} {assembly : String} {manifest : Option ByteArray}
     {id : BuildIdentity} {b : Digest .bir} {inputs : LCBInputs}
-    (certified : lcbCertificateOf route input bir output assembly manifest = some (lcbShape route id b inputs)) :
-    Digest.sha .bir (payload bir) = some b ∧
-      Digest.sha .lcbFunction (payload output.body) = some inputs.function ∧
-      Digest.sha .lcbJob (payload (Backend.LCBJob.lcbFunctionJob output.body)) = some inputs.job ∧
-      Digest.sha .siteTable (payload output.sites) = some inputs.siteTable := by
+    (certified : lcbCertificateOf run assembly manifest = some (lcbShape run.route id b inputs)) :
+    Digest.sha .bir (payload run.carriers.bir) = some b ∧
+      Digest.sha .lcbFunction (payload run.carriers.output.body) = some inputs.function ∧
+      Digest.sha .lcbJob (payload (Backend.LCBJob.lcbFunctionJob run.carriers.output.body)) = some inputs.job ∧
+      Digest.sha .siteTable (payload run.carriers.output.sites) = some inputs.siteTable := by
   obtain ⟨id', b', inputs', same, hb, hf, hj, hs, -⟩ := lcbCertificateOf_sha certified
   simp only [lcbShape, PreLinkCertificate.mk.injEq, BackendInputs.lcb.injEq, and_true, true_and] at same
   obtain ⟨rfl, rfl, rfl⟩ := same

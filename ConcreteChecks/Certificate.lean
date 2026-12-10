@@ -16,7 +16,8 @@ build budget.
 **Records.** Every certificate, receipt and refusal certificate a control checks is the producer's
 (`Evidence.Produce.lcbCertificate`, `Evidence.Produce.llvmCertificate`, `Evidence.Produce.receipt`,
 `Evidence.Produce.refusalRecord`) on the verifier's inputs of a test build, taken in the form a
-producer's completeness theorem takes it (`certified : lcbCertificateOf .checked … = some c`), or that
+producer's completeness theorem takes it (`certified : lcbCertificateOf run … = some c`, of a registered
+run `run : LCBRun`, whose route names the claim), or that
 record with one field changed. A changed LCB certificate's receipt is again the producer's
 (`receiptFor`), so its certificate digest is recomputed after the change. On the LCB path the
 controls layer on the producer's certificate the evidence the Slice 0 producer never records: a
@@ -163,20 +164,20 @@ private abbrev noteBytes (r : Receipt) : ByteArray := payload (ExpectedNote r.ce
 /-- **Positive note control.** For every LCB certificate of the test build, the producer's receipt
 of it, recording its expected note's digest, matches the note inserted into the build's linked
 image: the digest is the one the checks recompute, with no digest equation taken. -/
-example (input : Stages.Input) (bir : RegistryBIR lcbSample) (output : Interfaces.LCBInput lcbSample)
-    (assembly : String) {c : PreLinkCertificate} (_certified : lcbCertificateOf .checked input bir output assembly = some c)
+example (run : LCBRun) (assembly : String) {c : PreLinkCertificate}
+    (_certified : lcbCertificateOf run assembly = some c)
     {r : Receipt} (_recorded : receiptFor c = some r) :
-    let build := registeredBuild output assembly
+    let build := registeredBuild run.carriers.output assembly
     NoteMatches (testNoteFormat build.image) (noted r).certificate (noted r).certificateDigest .lcb build.image
       (build.image ++ noteBytes r) (noted r).note :=
   ⟨ExpectedNote.noteDigest _ _ _, rfl, rfl⟩
 
 /-- The digest of another note (the same certificate's note for the other backend) does not match
 unless SHA-256 collides. -/
-example (input : Stages.Input) (bir : RegistryBIR lcbSample) (output : Interfaces.LCBInput lcbSample)
-    (assembly : String) {c : PreLinkCertificate} (_certified : lcbCertificateOf .checked input bir output assembly = some c)
+example (run : LCBRun) (assembly : String) {c : PreLinkCertificate}
+    (_certified : lcbCertificateOf run assembly = some c)
     {r : Receipt} (_recorded : receiptFor c = some r) :
-    let build := registeredBuild output assembly
+    let build := registeredBuild run.carriers.output assembly
     NoteMatches (testNoteFormat build.image) r.certificate r.certificateDigest .lcb build.image
       (build.image ++ noteBytes r) (some (ExpectedNote.digest r.certificate r.certificateDigest .llvm)) →
       Sha256Collision := by
@@ -192,10 +193,10 @@ private theorem append_ne_append {a b : ByteArray} (rest : ByteArray) (differ : 
     simpa [ByteArray.data_append] using congrArg (fun x : ByteArray => x.data.toList) same))
 
 /-- The expected note bound to an image other than the build's linked image does not match. -/
-example (input : Stages.Input) (bir : RegistryBIR lcbSample) (output : Interfaces.LCBInput lcbSample)
-    (assembly : String) {c : PreLinkCertificate} (_certified : lcbCertificateOf .checked input bir output assembly = some c)
+example (run : LCBRun) (assembly : String) {c : PreLinkCertificate}
+    (_certified : lcbCertificateOf run assembly = some c)
     {r : Receipt} (_recorded : receiptFor c = some r) :
-    let build := registeredBuild output assembly
+    let build := registeredBuild run.carriers.output assembly
     ¬ NoteMatches (testNoteFormat build.image) (noted r).certificate (noted r).certificateDigest .lcb build.image
       (wrongImage ++ noteBytes r) (noted r).note := by
   intro _ h
@@ -204,19 +205,20 @@ example (input : Stages.Input) (bir : RegistryBIR lcbSample) (output : Interface
 open Interfaces in
 /-- **Positive receipt replay at the shared selection.** The registered receipt's claim and
 profile select the build's instance and the registered codec, and pass the checks. -/
-example (input : Stages.Input)
-    {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 (Premises.RegistryLCBProfile sampleProfile)}
-    (ran : Driver.carriers (Driver.production lcbSample) .checked input.stageSource = .ok c)
-    {assembly : String} (assembled : Backend.EmitLCB.assemble c.output = .ok assembly)
-    {cert : PreLinkCertificate} (certified : lcbCertificateOf .checked input c.bir c.output assembly = some cert)
+example (run : LCBRun)
+    {assembly : String} (assembled : Backend.EmitLCB.assemble run.carriers.output = .ok assembly)
+    {cert : PreLinkCertificate} (certified : lcbCertificateOf run assembly = some cert)
     {r : Receipt} (recorded : receiptFor cert = some r) :
     ∃ same : r.certificate.profile = sampleProfile,
-      SelectedReceiptChecks testClaims .checked receiptContext testTools (testNoteFormat answerImage)
-        input none r (same ▸ c.bir) (same ▸ c.output) (registeredBuild c.output assembly) answerImage := by
-  obtain ⟨same, checks⟩ := receiptChecksAt input ran assembled rfl certified recorded
+      SelectedReceiptChecks testClaims run.route receiptContext testTools (testNoteFormat answerImage)
+        run.input none r (same ▸ @id (RegistryBIR (Premises.RegistryLCBProfile sampleProfile)) run.carriers.bir)
+        (same ▸ @id (Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) run.carriers.output)
+        (registeredBuild run.carriers.output assembly) answerImage := by
+  obtain ⟨same, checks⟩ := receiptChecksAt run assembled rfl certified recorded
   obtain ⟨-, id, b, inputs, -, -, -, -, rfl⟩ := lcbCertificateOf_spec certified
   obtain ⟨cd, -, rfl⟩ := receiptFor_spec recorded
-  exact ⟨same, testSelection .lcb .checked, rfl, checks⟩
+  refine ⟨same, testSelection .lcb run.route, ?_, checks⟩
+  cases run.route <;> rfl
 
 /-! Each envelope control changes one field of the producer's receipt or of its certificate; the
 receipt of a changed certificate is the producer's receipt of it (`receiptFor`), so its certificate
@@ -228,29 +230,29 @@ producer's digest of another payload, given symbolically, concludes `Sha256Colli
 only if SHA-256 collides (`Digest.sha_ne`), which is exactly what `P_digest_binding` names. -/
 
 /-- An executable digest of other bytes than the published executable is refused. -/
-example (input : Stages.Input) (bir : RegistryBIR lcbSample) (output : Interfaces.LCBInput lcbSample)
-    (assembly : String) {c : PreLinkCertificate} (_certified : lcbCertificateOf .checked input bir output assembly = some c)
+example (run : LCBRun) (assembly : String) {c : PreLinkCertificate}
+    (_certified : lcbCertificateOf run assembly = some c)
     {r : Receipt} (_recorded : receiptFor c = some r) :
-    ¬ checksOf .checked input bir output assembly { r with executable := Digest.of .executable wrongImage } := by
+    ¬ checksOf run.route run.input run.carriers.bir run.carriers.output assembly { r with executable := Digest.of .executable wrongImage } := by
   rintro ⟨_, h⟩
   exact (by decide +kernel :
     Digest.sha .executable answerImage ≠ some (Digest.of .executable wrongImage)) h.1.2.1
 
 /-- A certificate digest other than that of the receipt's certificate is refused. -/
-example (input : Stages.Input) (bir : RegistryBIR lcbSample) (output : Interfaces.LCBInput lcbSample)
-    (assembly : String) {c : PreLinkCertificate} (_certified : lcbCertificateOf .checked input bir output assembly = some c)
+example (run : LCBRun) (assembly : String) {c : PreLinkCertificate}
+    (_certified : lcbCertificateOf run assembly = some c)
     {r : Receipt} (recorded : receiptFor c = some r) (x : Digest .preLinkCertificate)
     (other : x ≠ r.certificateDigest) :
-    ¬ checksOf .checked input bir output assembly { r with certificateDigest := x } := by
+    ¬ checksOf run.route run.input run.carriers.bir run.carriers.output assembly { r with certificateDigest := x } := by
   obtain ⟨cd, hcd, rfl⟩ := receiptFor_spec recorded
   rintro ⟨_, h⟩
   exact other (Option.some.inj (h.1.2.2.1.symm.trans (Digest.shaList_eq .preLinkCertificate _ ▸ hcd)))
 
 /-- Replay commands other than the context's are refused. -/
-example (input : Stages.Input) (bir : RegistryBIR lcbSample) (output : Interfaces.LCBInput lcbSample)
-    (assembly : String) {c : PreLinkCertificate} (_certified : lcbCertificateOf .checked input bir output assembly = some c)
+example (run : LCBRun) (assembly : String) {c : PreLinkCertificate}
+    (_certified : lcbCertificateOf run assembly = some c)
     {r : Receipt} (_recorded : receiptFor c = some r) :
-    ¬ checksOf .checked input bir output assembly { r with replay := [] } := by
+    ¬ checksOf run.route run.input run.carriers.bir run.carriers.output assembly { r with replay := [] } := by
   rintro ⟨_, h⟩
   have same : ([] : List ReplayCommand).length = receiptContext.commands.length :=
     congrArg List.length h.1.2.2.2.1
@@ -260,55 +262,55 @@ example (input : Stages.Input) (bir : RegistryBIR lcbSample) (output : Interface
   exact (by decide : (0 : Nat) ≠ sampleProfile.tools.length) (same.trans len)
 
 /-- An execution-trust list other than the context's is refused. -/
-example (input : Stages.Input) (bir : RegistryBIR lcbSample) (output : Interfaces.LCBInput lcbSample)
-    (assembly : String) {c : PreLinkCertificate} (_certified : lcbCertificateOf .checked input bir output assembly = some c)
+example (run : LCBRun) (assembly : String) {c : PreLinkCertificate}
+    (_certified : lcbCertificateOf run assembly = some c)
     {r : Receipt} (_recorded : receiptFor c = some r) :
-    ¬ checksOf .checked input bir output assembly { r with executionTrust := [] } := by
+    ¬ checksOf run.route run.input run.carriers.bir run.carriers.output assembly { r with executionTrust := [] } := by
   rintro ⟨_, h⟩
   exact List.cons_ne_nil _ _ h.1.2.2.2.2.symm
 
 /-- A certificate whose claim records another format is refused by the receipt envelope and by
 the certificate's, each on its own (the format is stored once, in the claim). -/
-example (input : Stages.Input) (bir : RegistryBIR lcbSample) (output : Interfaces.LCBInput lcbSample)
-    (assembly : String) {c : PreLinkCertificate} (certified : lcbCertificateOf .checked input bir output assembly = some c)
+example (run : LCBRun) (assembly : String) {c : PreLinkCertificate}
+    (certified : lcbCertificateOf run assembly = some c)
     {r : Receipt}
     (recorded : receiptFor { c with claim := { c.claim with format := Evidence.Records.format + 1 } } = some r) :
     ¬ ReceiptEnvelope receiptContext answerImage r ∧
-      ¬ PreLinkEnvelope receiptContext input r.certificate bir output (registeredBuild output assembly) := by
+      ¬ PreLinkEnvelope receiptContext run.input r.certificate run.carriers.bir run.carriers.output (registeredBuild run.carriers.output assembly) := by
   obtain ⟨id, b, inputs, rfl, -⟩ := lcbCertificateOf_sha certified
   obtain ⟨cd, -, rfl⟩ := receiptFor_spec recorded
   exact ⟨fun h => Nat.succ_ne_self _ h.1, fun h => Nat.succ_ne_self _ h.1⟩
 
 /-- A certificate naming another source path than the input's is refused. -/
-example (input : Stages.Input) (bir : RegistryBIR lcbSample) (output : Interfaces.LCBInput lcbSample)
-    (assembly : String) {c : PreLinkCertificate} (certified : lcbCertificateOf .checked input bir output assembly = some c)
+example (run : LCBRun) (assembly : String) {c : PreLinkCertificate}
+    (certified : lcbCertificateOf run assembly = some c)
     {r : Receipt}
-    (recorded : receiptFor { c with identity := { c.identity with sourcePath := input.path ++ "x" } } = some r) :
-    ¬ checksOf .checked input bir output assembly r := by
+    (recorded : receiptFor { c with identity := { c.identity with sourcePath := run.input.path ++ "x" } } = some r) :
+    ¬ checksOf run.route run.input run.carriers.bir run.carriers.output assembly r := by
   obtain ⟨id, b, inputs, rfl, -⟩ := lcbCertificateOf_sha certified
   obtain ⟨cd, -, rfl⟩ := receiptFor_spec recorded
   rintro ⟨_, h⟩
-  have same : input.path ++ "x" = input.path := h.2.1.2.1.2.1
+  have same : run.input.path ++ "x" = run.input.path := h.2.1.2.1.2.1
   have length := congrArg String.length same
   simp [String.length_append] at length
 
 /-- A certificate naming another compiler digest than the context's is refused. -/
-example (input : Stages.Input) (bir : RegistryBIR lcbSample) (output : Interfaces.LCBInput lcbSample)
-    (assembly : String) {c : PreLinkCertificate} (certified : lcbCertificateOf .checked input bir output assembly = some c)
+example (run : LCBRun) (assembly : String) {c : PreLinkCertificate}
+    (certified : lcbCertificateOf run assembly = some c)
     {r : Receipt}
     (recorded : receiptFor { c with identity := { c.identity with
       compiler := Digest.of .compiler "other compiler".toUTF8 } } = some r) :
-    ¬ checksOf .checked input bir output assembly r := by
+    ¬ checksOf run.route run.input run.carriers.bir run.carriers.output assembly r := by
   obtain ⟨id, b, inputs, rfl, -⟩ := lcbCertificateOf_sha certified
   obtain ⟨cd, -, rfl⟩ := receiptFor_spec recorded
   rintro ⟨_, h⟩
   exact otherCompiler_ne h.2.1.2.1.2.2.1
 
 /-- A certificate whose lowering path is not the LCB path of its target is refused. -/
-example (input : Stages.Input) (bir : RegistryBIR lcbSample) (output : Interfaces.LCBInput lcbSample)
-    (assembly : String) {c : PreLinkCertificate} (certified : lcbCertificateOf .checked input bir output assembly = some c)
+example (run : LCBRun) (assembly : String) {c : PreLinkCertificate}
+    (certified : lcbCertificateOf run assembly = some c)
     {r : Receipt} (recorded : receiptFor { c with loweringPath := .llvm } = some r) :
-    ¬ checksOf .checked input bir output assembly r := by
+    ¬ checksOf run.route run.input run.carriers.bir run.carriers.output assembly r := by
   obtain ⟨id, b, inputs, rfl, -⟩ := lcbCertificateOf_sha certified
   obtain ⟨cd, -, rfl⟩ := receiptFor_spec recorded
   rintro ⟨_, h⟩
@@ -316,21 +318,21 @@ example (input : Stages.Input) (bir : RegistryBIR lcbSample) (output : Interface
 
 /-- A certificate that differs from the producer's only in its BIR digest is refused: the checks
 recompute the digest the producer records. -/
-example (input : Stages.Input) (bir : RegistryBIR lcbSample) (output : Interfaces.LCBInput lcbSample)
-    (assembly : String) {c : PreLinkCertificate} (certified : lcbCertificateOf .checked input bir output assembly = some c)
+example (run : LCBRun) (assembly : String) {c : PreLinkCertificate}
+    (certified : lcbCertificateOf run assembly = some c)
     (x : Digest .bir) (other : x ≠ c.bir) {r : Receipt} (recorded : receiptFor { c with bir := x } = some r) :
-    ¬ checksOf .checked input bir output assembly r := by
+    ¬ checksOf run.route run.input run.carriers.bir run.carriers.output assembly r := by
   obtain ⟨id, b, inputs, rfl, hbir, -⟩ := lcbCertificateOf_sha certified
   obtain ⟨cd, -, rfl⟩ := receiptFor_spec recorded
   rintro ⟨_, h⟩
   exact other (Option.some.inj (h.2.1.2.2.2.1.symm.trans hbir))
 
 /-- A certificate that differs from the producer's only in its runtime-input digest is refused. -/
-example (input : Stages.Input) (bir : RegistryBIR lcbSample) (output : Interfaces.LCBInput lcbSample)
-    (assembly : String) {c : PreLinkCertificate} (certified : lcbCertificateOf .checked input bir output assembly = some c)
+example (run : LCBRun) (assembly : String) {c : PreLinkCertificate}
+    (certified : lcbCertificateOf run assembly = some c)
     (x : Digest .runtimeInput) (other : lcbChange ({ · with runtimeInput := x }) c ≠ c) {r : Receipt}
     (recorded : receiptFor (lcbChange ({ · with runtimeInput := x }) c) = some r) :
-    ¬ checksOf .checked input bir output assembly r := by
+    ¬ checksOf run.route run.input run.carriers.bir run.carriers.output assembly r := by
   obtain ⟨id, b, inputs, rfl, -, -, -, -, runtimeInput⟩ := lcbCertificateOf_sha certified
   obtain ⟨cd, -, rfl⟩ := receiptFor_spec recorded
   rintro ⟨_, h⟩
@@ -338,11 +340,11 @@ example (input : Stages.Input) (bir : RegistryBIR lcbSample) (output : Interface
   exact other rfl
 
 /-- A certificate that differs from the producer's only in its trap-table digest is refused. -/
-example (input : Stages.Input) (bir : RegistryBIR lcbSample) (output : Interfaces.LCBInput lcbSample)
-    (assembly : String) {c : PreLinkCertificate} (certified : lcbCertificateOf .checked input bir output assembly = some c)
+example (run : LCBRun) (assembly : String) {c : PreLinkCertificate}
+    (certified : lcbCertificateOf run assembly = some c)
     (x : Digest .siteTable) (other : lcbChange ({ · with siteTable := x }) c ≠ c) {r : Receipt}
     (recorded : receiptFor (lcbChange ({ · with siteTable := x }) c) = some r) :
-    ¬ checksOf .checked input bir output assembly r := by
+    ¬ checksOf run.route run.input run.carriers.bir run.carriers.output assembly r := by
   obtain ⟨id, b, inputs, rfl, -, -, -, sites, -⟩ := lcbCertificateOf_sha certified
   obtain ⟨cd, -, rfl⟩ := receiptFor_spec recorded
   rintro ⟨_, h⟩
@@ -351,11 +353,11 @@ example (input : Stages.Input) (bir : RegistryBIR lcbSample) (output : Interface
 
 /-- A certificate that differs from the producer's only in its LCB source-function digest is
 refused. -/
-example (input : Stages.Input) (bir : RegistryBIR lcbSample) (output : Interfaces.LCBInput lcbSample)
-    (assembly : String) {c : PreLinkCertificate} (certified : lcbCertificateOf .checked input bir output assembly = some c)
+example (run : LCBRun) (assembly : String) {c : PreLinkCertificate}
+    (certified : lcbCertificateOf run assembly = some c)
     (x : Digest .lcbFunction) (other : lcbChange ({ · with function := x }) c ≠ c) {r : Receipt}
     (recorded : receiptFor (lcbChange ({ · with function := x }) c) = some r) :
-    ¬ checksOf .checked input bir output assembly r := by
+    ¬ checksOf run.route run.input run.carriers.bir run.carriers.output assembly r := by
   obtain ⟨id, b, inputs, rfl, -, function, -⟩ := lcbCertificateOf_sha certified
   obtain ⟨cd, -, rfl⟩ := receiptFor_spec recorded
   rintro ⟨_, h⟩
@@ -363,11 +365,11 @@ example (input : Stages.Input) (bir : RegistryBIR lcbSample) (output : Interface
   exact other rfl
 
 /-- A certificate that differs from the producer's only in its LCB job digest is refused. -/
-example (input : Stages.Input) (bir : RegistryBIR lcbSample) (output : Interfaces.LCBInput lcbSample)
-    (assembly : String) {c : PreLinkCertificate} (certified : lcbCertificateOf .checked input bir output assembly = some c)
+example (run : LCBRun) (assembly : String) {c : PreLinkCertificate}
+    (certified : lcbCertificateOf run assembly = some c)
     (x : Digest .lcbJob) (other : lcbChange ({ · with job := x }) c ≠ c) {r : Receipt}
     (recorded : receiptFor (lcbChange ({ · with job := x }) c) = some r) :
-    ¬ checksOf .checked input bir output assembly r := by
+    ¬ checksOf run.route run.input run.carriers.bir run.carriers.output assembly r := by
   obtain ⟨id, b, inputs, rfl, -, -, job, -⟩ := lcbCertificateOf_sha certified
   obtain ⟨cd, -, rfl⟩ := receiptFor_spec recorded
   rintro ⟨_, h⟩
@@ -378,26 +380,24 @@ example (input : Stages.Input) (bir : RegistryBIR lcbSample) (output : Interface
 checked run, the in-process assembly of its body, the producer's certificate and the producer's
 receipt of it; that receipt passes the registered receipt checks. Nothing is assumed of the run,
 the assembly or a digest, so `receiptChecksAt` is not vacuous. -/
-example : ∃ c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample,
-    Driver.carriers (Driver.production lcbSample) .checked answerInput.stageSource = .ok c ∧
-    ∃ assembly cert r, Backend.EmitLCB.assemble c.output = .ok assembly ∧
-      lcbCertificateOf .checked answerInput c.bir c.output assembly = some cert ∧ receiptFor cert = some r ∧
-      checksOf .checked answerInput c.bir c.output assembly r := by
-  obtain ⟨c, ran, produced⟩ := carriers_of_eval (profile := lcbSample) (route := .checked)
-    (input := answerInput)
-    (test := fun c => match Backend.EmitLCB.assemble c.output with
-      | .ok assembly => ((lcbCertificateOf .checked answerInput c.bir c.output assembly).bind receiptFor).isSome
+example : ∃ run : LCBRun, run.route = .checked ∧ run.input = answerInput ∧
+    ∃ assembly cert r, Backend.EmitLCB.assemble run.carriers.output = .ok assembly ∧
+      lcbCertificateOf run assembly = some cert ∧ receiptFor cert = some r ∧
+      checksOf run.route run.input run.carriers.bir run.carriers.output assembly r := by
+  obtain ⟨run, route, input, produced⟩ := run_of_eval (route := .checked) (input := answerInput)
+    (test := fun run => match Backend.EmitLCB.assemble run.carriers.output with
+      | .ok assembly => ((lcbCertificateOf run assembly).bind receiptFor).isSome
       | .error _ => false)
     (by decide +kernel)
   revert produced
-  cases assembled : Backend.EmitLCB.assemble c.output with
+  cases assembled : Backend.EmitLCB.assemble run.carriers.output with
   | error _ => intro h; cases h
   | ok assembly =>
     intro produced
     obtain ⟨r, receipt⟩ := Option.isSome_iff_exists.mp produced
     obtain ⟨cert, certified, recorded⟩ := Option.bind_eq_some_iff.mp receipt
-    exact ⟨c, ran, assembly, cert, r, assembled, certified, recorded,
-      receiptChecksAt answerInput ran assembled rfl certified recorded⟩
+    exact ⟨run, route, input, assembly, cert, r, assembled, certified, recorded,
+      receiptChecksAt run assembled rfl certified recorded⟩
 
 /-! #### Project binding of LCB receipts
 
@@ -410,9 +410,9 @@ so only `ProjectMatches` (or, for the zero-slot profile, the run) refutes it. -/
 manifest selects. -/
 private theorem selected_identity {manifest : Option ByteArray} {identity : Driver.Project.ManifestIdentity}
     {version : ConcreteSpec.Project.LanguageRulesVersion} {work : Nat}
-    (resolved : ProjectMatches manifest identity version work) {bir : RegistryBIR lcbSample}
-    {output : Interfaces.LCBInput lcbSample} {assembly : String} {id : BuildIdentity} {b : Digest .bir}
-    {inputs : LCBInputs} (certified : lcbCertificateOf .checked answerInput bir output assembly manifest = some (lcbShape .checked id b inputs)) :
+    (resolved : ProjectMatches manifest identity version work) {run : LCBRun} {assembly : String}
+    {id : BuildIdentity} {b : Digest .bir} {inputs : LCBInputs}
+    (certified : lcbCertificateOf run assembly manifest = some (lcbShape run.route id b inputs)) :
     id.manifest = identity ∧ id.languageRules = version := by
   obtain ⟨w, id', b', inputs', selected, -, -, -, same⟩ := lcbCertificateOf_spec certified
   simp only [lcbShape, PreLinkCertificate.mk.injEq, BackendInputs.lcb.injEq, and_true, true_and] at same
@@ -421,19 +421,19 @@ private theorem selected_identity {manifest : Option ByteArray} {identity : Driv
   exact ⟨(congrArg (·.1) same).symm, (congrArg (·.2.1) same).symm⟩
 
 /-- **Tampered digest, whitespace-only substitution and project-to-single-file swap (LCB
-receipt).** For every BIR carrier and output, the producer's receipt of a registered answer run's
+receipt).** For every BIR carrier and output, the producer's receipt of every registered run's
 certificate produced against the pin-only manifest is refused against that manifest once its
 recorded identity is the tampered digest, and, unchanged, against the manifest's whitespace-only
 variant and in single-file mode. -/
-example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample} (assembly : String)
-    {id : BuildIdentity} {b : Digest .bir} {inputs : LCBInputs}
-    (certified : lcbCertificateOf .checked answerInput c.bir c.output assembly pinnedOnly = some (lcbShape .checked id b inputs))
-    {r t : Receipt} (recorded : receiptFor (lcbShape .checked id b inputs) = some r)
-    (tampered : receiptFor { lcbShape .checked id b inputs with identity := { id with manifest := tamperedDigest } } = some t)
+example (run : LCBRun) (assembly : String) {id : BuildIdentity} {b : Digest .bir} {inputs : LCBInputs}
+    (certified : lcbCertificateOf run assembly pinnedOnly = some (lcbShape run.route id b inputs))
+    {r t : Receipt} (recorded : receiptFor (lcbShape run.route id b inputs) = some r)
+    (tampered : receiptFor { lcbShape run.route id b inputs with identity := { id with manifest := tamperedDigest } } =
+      some t)
     (bir : RegistryBIR lcbSample) (output : Interfaces.LCBInput lcbSample) :
-    ¬ checksOf .checked answerInput bir output assembly t pinnedOnly ∧
-      ¬ checksOf .checked answerInput bir output assembly r spacedOnly ∧
-      ¬ checksOf .checked answerInput bir output assembly r none := by
+    ¬ checksOf run.route run.input bir output assembly t pinnedOnly ∧
+      ¬ checksOf run.route run.input bir output assembly r spacedOnly ∧
+      ¬ checksOf run.route run.input bir output assembly r none := by
   have pinned := (selected_identity pinnedOnly_project certified).1
   obtain ⟨cd, -, rfl⟩ := receiptFor_spec recorded
   obtain ⟨cd', -, rfl⟩ := receiptFor_spec tampered
@@ -445,75 +445,73 @@ example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample} (asse
   · exact absurd h.2.2.2.2.2.2.1
       (projectMatches_standalone.ne fun same => pinnedOnly_ne_absent ((congrArg Prod.fst same).trans pinned).symm)
 
-/-- **Recorded limit only (LCB receipt).** The producer's receipt of a registered answer run's
+/-- **Recorded limit only (LCB receipt).** The producer's receipt of every registered run's
 certificate produced in single-file mode, with only its recorded SSA work limit raised, is refused
 in single-file mode for every BIR carrier and output at the profile it then records. -/
-example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample} (assembly : String)
-    {cert : PreLinkCertificate} (_certified : lcbCertificateOf .checked answerInput c.bir c.output assembly = some cert)
+example (run : LCBRun) (assembly : String)
+    {cert : PreLinkCertificate} (_certified : lcbCertificateOf run assembly = some cert)
     {r : Receipt}
     (recorded : receiptFor { cert with profile := { sampleProfile with maxSSAWork := Driver.productionSSAWork + 1 } } =
       some r)
     (bir : RegistryBIR (Premises.RegistryLCBProfile r.certificate.profile))
     (output : Interfaces.LCBInput (Premises.RegistryLCBProfile r.certificate.profile)) :
-    ¬ RegistryReceiptChecks (sel := testSelection .lcb .checked) receiptContext testTools (testNoteFormat answerImage)
-      answerInput none r bir output (registeredBuild c.output assembly) answerImage := by
+    ¬ RegistryReceiptChecks (sel := testSelection .lcb run.route) receiptContext testTools
+      (testNoteFormat answerImage) run.input none r bir output (registeredBuild run.carriers.output assembly)
+      answerImage := by
   obtain ⟨cd, -, rfl⟩ := receiptFor_spec recorded
   exact fun h => projectMatches_standalone.ne (limit_ne (Nat.ne_of_lt (Nat.lt_succ_self _))) h.2.2.2.2.2.2.1
 
-/-- **Recorded version only (LCB receipt).** The producer's receipt of a registered answer run's
+/-- **Recorded version only (LCB receipt).** The producer's receipt of every registered run's
 certificate produced in single-file mode, which passes there (`receiptChecksAt`), is refused there
 once its certificate records version 0.2. -/
-example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample} (assembly : String)
-    {id : BuildIdentity} {b : Digest .bir} {inputs : LCBInputs}
-    (_certified : lcbCertificateOf .checked answerInput c.bir c.output assembly = some (lcbShape .checked id b inputs)) {r : Receipt}
-    (recorded : receiptFor { lcbShape .checked id b inputs with identity := { id with languageRules := ⟨0, 2⟩ } } = some r) :
-    ¬ checksOf .checked answerInput c.bir c.output assembly r := by
+example (run : LCBRun) (assembly : String) {id : BuildIdentity} {b : Digest .bir} {inputs : LCBInputs}
+    (_certified : lcbCertificateOf run assembly = some (lcbShape run.route id b inputs)) {r : Receipt}
+    (recorded : receiptFor { lcbShape run.route id b inputs with identity := { id with languageRules := ⟨0, 2⟩ } } =
+      some r) :
+    ¬ checksOf run.route run.input run.carriers.bir run.carriers.output assembly r := by
   obtain ⟨cd, -, rfl⟩ := receiptFor_spec recorded
   exact fun ⟨_, h⟩ => projectMatches_standalone.ne
     (fun same => (by decide : ConcreteSpec.Project.supportedLanguage ≠ ⟨0, 2⟩) (congrArg (·.2.1) same))
     h.2.2.2.2.2.2.1
 
-/-- The producer's receipt of a registered answer run's certificate produced against the pin-only
+/-- The producer's receipt of every registered run's certificate produced against the pin-only
 manifest passes against that manifest, at the receipt profile's default limit, which that manifest
 selects. -/
-example (input : Stages.Input) {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
-    (ran : Driver.carriers (Driver.production lcbSample) .checked input.stageSource = .ok c)
-    {assembly : String} (assembled : Backend.EmitLCB.assemble c.output = .ok assembly)
-    {cert : PreLinkCertificate} (certified : lcbCertificateOf .checked input c.bir c.output assembly pinnedOnly = some cert)
+example (run : LCBRun)
+    {assembly : String} (assembled : Backend.EmitLCB.assemble run.carriers.output = .ok assembly)
+    {cert : PreLinkCertificate} (certified : lcbCertificateOf run assembly pinnedOnly = some cert)
     {r : Receipt} (recorded : receiptFor cert = some r) :
-    checksOf .checked input c.bir c.output assembly r pinnedOnly := by
+    checksOf run.route run.input run.carriers.bir run.carriers.output assembly r pinnedOnly := by
   have selected : manifestSelection pinnedOnly = _ := pinnedOnly_project
-  exact receiptChecksAt input ran assembled (by rw [selected]; rfl) certified recorded
+  exact receiptChecksAt run assembled (by rw [selected]; rfl) certified recorded
 
 /-- **Missing or unsupported pin (LCB receipt).** That passing receipt, its certificate recording
 the identity of the pin-only manifest changed only in its pin (removed, or requesting 0.2), is
 refused against the changed manifest for every BIR carrier and output: the resolver refuses both
 manifests at the pin gate. -/
-example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample} (assembly : String)
-    {id : BuildIdentity} {b : Digest .bir} {inputs : LCBInputs}
-    (_certified : lcbCertificateOf .checked answerInput c.bir c.output assembly pinnedOnly = some (lcbShape .checked id b inputs))
+example (run : LCBRun) (assembly : String) {id : BuildIdentity} {b : Digest .bir} {inputs : LCBInputs}
+    (_certified : lcbCertificateOf run assembly pinnedOnly = some (lcbShape run.route id b inputs))
     {r r' : Receipt}
-    (unpinned : receiptFor { lcbShape .checked id b inputs with identity := { id with manifest := recorded unpinnedOnly } } =
+    (unpinned : receiptFor { lcbShape run.route id b inputs with identity := { id with manifest := recorded unpinnedOnly } } =
       some r)
-    (unsupported : receiptFor { lcbShape .checked id b inputs with identity := { id with manifest := recorded unsupportedOnly } } =
-      some r')
+    (unsupported : receiptFor
+      { lcbShape run.route id b inputs with identity := { id with manifest := recorded unsupportedOnly } } = some r')
     (bir : RegistryBIR lcbSample) (output : Interfaces.LCBInput lcbSample) :
-    ¬ checksOf .checked answerInput bir output assembly r unpinnedOnly ∧
-      ¬ checksOf .checked answerInput bir output assembly r' unsupportedOnly := by
+    ¬ checksOf run.route run.input bir output assembly r unpinnedOnly ∧
+      ¬ checksOf run.route run.input bir output assembly r' unsupportedOnly := by
   obtain ⟨cd, -, rfl⟩ := receiptFor_spec unpinned
   obtain ⟨cd', -, rfl⟩ := receiptFor_spec unsupported
   exact ⟨fun ⟨_, h⟩ => ProjectMatches.refused unpinnedOnly_refused h.2.2.2.2.2.2.1,
     fun ⟨_, h⟩ => ProjectMatches.refused unsupportedOnly_refused h.2.2.2.2.2.2.1⟩
 
-/-- **Absence only (LCB receipt).** The producer's receipt of a registered answer run's certificate
+/-- **Absence only (LCB receipt).** The producer's receipt of every registered run's certificate
 produced in single-file mode, which passes there, is refused against the pin-only manifest, which
 selects the same version and limit, for every BIR carrier and output. -/
-example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample} (assembly : String)
-    {id : BuildIdentity} {b : Digest .bir} {inputs : LCBInputs}
-    (certified : lcbCertificateOf .checked answerInput c.bir c.output assembly = some (lcbShape .checked id b inputs))
-    {r : Receipt} (recorded : receiptFor (lcbShape .checked id b inputs) = some r)
+example (run : LCBRun) (assembly : String) {id : BuildIdentity} {b : Digest .bir} {inputs : LCBInputs}
+    (certified : lcbCertificateOf run assembly = some (lcbShape run.route id b inputs))
+    {r : Receipt} (recorded : receiptFor (lcbShape run.route id b inputs) = some r)
     (bir : RegistryBIR lcbSample) (output : Interfaces.LCBInput lcbSample) :
-    ¬ checksOf .checked answerInput bir output assembly r pinnedOnly := by
+    ¬ checksOf run.route run.input bir output assembly r pinnedOnly := by
   have absent := (selected_identity projectMatches_standalone certified).1
   obtain ⟨cd, -, rfl⟩ := receiptFor_spec recorded
   exact fun ⟨_, h⟩ => absurd h.2.2.2.2.2.2.1
@@ -535,8 +533,9 @@ private theorem answerSampleNoSlot :
 /-- **Profile only, the slot bound alone (LCB).** The producer's receipt of a registered answer
 run's certificate with only its recorded slot bound changed to zero is refused for every BIR carrier
 and output at the profile it then records, because the registered run there refuses. -/
-example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample} (assembly : String)
-    {cert : PreLinkCertificate} (_certified : lcbCertificateOf .checked answerInput c.bir c.output assembly = some cert)
+example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
+    (ran : Driver.carriers (Driver.production lcbSample) .checked answerInput.stageSource = .ok c) (assembly : String)
+    {cert : PreLinkCertificate} (_certified : lcbCertificateOf ⟨.checked, answerInput, c, ran⟩ assembly = some cert)
     {r : Receipt} (recorded : receiptFor { cert with profile := sampleNoSlot } = some r)
     (bir : RegistryBIR (Premises.RegistryLCBProfile r.certificate.profile))
     (output : Interfaces.LCBInput (Premises.RegistryLCBProfile r.certificate.profile)) :
@@ -544,9 +543,9 @@ example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample} (asse
       answerInput none r bir output (registeredBuild c.output assembly) answerImage := by
   obtain ⟨cd, -, rfl⟩ := receiptFor_spec recorded
   intro h
-  obtain ⟨run, ran, _⟩ := h.2.2.2.2.2.1
+  obtain ⟨other, ranOther, _⟩ := h.2.2.2.2.2.1
   obtain ⟨_, _, source, staged, _⟩ := answerSampleNoSlot
-  exact no_carriers_of_refusal source staged run ran
+  exact no_carriers_of_refusal source staged other ranOther
 
 /-! ### Driver-attested replay -/
 

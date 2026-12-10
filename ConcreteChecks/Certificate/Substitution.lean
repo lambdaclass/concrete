@@ -22,11 +22,13 @@ open Controls
 /-! #### Substitution between registered carriers
 
 The digest controls of `ConcreteChecks.Certificate` record a digest other than the producer's. These
-record the producer's digest of another registered program's carrier instead (that program's certificate's, `lcbCertificateOf`).
+record the producer's digest of another registered program's carrier instead (that program's
+certificate's, `lcbCertificateOf`).
 Every carrier digest hashes the carrier's canonical encoding
-(`Wire.Canonical.payload`), which is injective (`payload_injective`), so a substitution is refused
-as soon as the two carriers differ; the kernel evaluates, on both registered runs, which part of
-the carriers differs and which parts agree, so each control isolates the part it targets. -/
+(`Wire.Canonical.payload`), which is injective (`payload_injective`), so once the two carriers
+differ, the checks accepting a substitution implies a SHA-256 collision (`Sha256Collision`, through
+`Digest.sha_ne`); the kernel evaluates, on both registered runs, which part of the carriers differs
+and which parts agree, so each control isolates the part it targets. -/
 
 open Evidence.Wire.Canonical (encode) in
 /-- The registered checked runs of `return 20 + 22` and `return 20 + 21` at that profile: the
@@ -111,15 +113,15 @@ private theorem localPairLCB :
   exact ⟨a, b, ranA, ranB, payload_eq sites, payload_eq body, payload_ne functions⟩
 
 /-- **BIR carrier substitution.** The receipt of the registered answer run whose certificate
-records the producer's BIR digest of the registered overflow run's BIR carrier is refused: their
-trap tables have different entry counts. -/
+records the producer's BIR digest of the registered overflow run's BIR carrier passes the checks
+only if SHA-256 collides: their trap tables have different entry counts. -/
 example {answer overflow : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
     (ran : Driver.carriers (Driver.production lcbSample) .checked answerInput.stageSource = .ok answer)
     (ranOverflow : Driver.carriers (Driver.production lcbSample) .unchecked overflowInput.stageSource =
       .ok overflow) (assembly assembly' : String)
-    {c : PreLinkCertificate} (certified : lcbCertificateOf .checked answerInput answer.bir answer.output assembly = some c)
+    {c : PreLinkCertificate} (certified : lcbCertificateOf ⟨.checked, answerInput, answer, ran⟩ assembly = some c)
     {id' : BuildIdentity} {b' : Digest .bir} {inputs' : LCBInputs} (certifiedOverflow :
-      lcbCertificateOf .unchecked overflowInput overflow.bir overflow.output assembly' = some (lcbShape .unchecked id' b' inputs'))
+      lcbCertificateOf ⟨.unchecked, overflowInput, overflow, ranOverflow⟩ assembly' = some (lcbShape .unchecked id' b' inputs'))
     {r : Receipt} (recorded : receiptFor { c with bir := b' } = some r) :
     checksOf .checked answerInput answer.bir answer.output assembly r → Sha256Collision := by
   obtain ⟨id, b, inputs, rfl, -⟩ := lcbCertificateOf_sha certified
@@ -133,14 +135,15 @@ example {answer overflow : Driver.Carriers ConcreteSpec.StageInterface.slice0 lc
     (lcbShape_sha certifiedOverflow).1 h.2.1.2.2.2.1
 
 /-- **Trap-table substitution.** The receipt of the registered answer run whose certificate
-records the producer's trap-table digest of the registered overflow run's output is refused. -/
+records the producer's trap-table digest of the registered overflow run's output passes the checks
+only if SHA-256 collides. -/
 example {answer overflow : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
     (ran : Driver.carriers (Driver.production lcbSample) .checked answerInput.stageSource = .ok answer)
     (ranOverflow : Driver.carriers (Driver.production lcbSample) .unchecked overflowInput.stageSource =
       .ok overflow) (assembly assembly' : String)
-    {c : PreLinkCertificate} (certified : lcbCertificateOf .checked answerInput answer.bir answer.output assembly = some c)
+    {c : PreLinkCertificate} (certified : lcbCertificateOf ⟨.checked, answerInput, answer, ran⟩ assembly = some c)
     {id' : BuildIdentity} {b' : Digest .bir} {inputs' : LCBInputs} (certifiedOverflow :
-      lcbCertificateOf .unchecked overflowInput overflow.bir overflow.output assembly' = some (lcbShape .unchecked id' b' inputs'))
+      lcbCertificateOf ⟨.unchecked, overflowInput, overflow, ranOverflow⟩ assembly' = some (lcbShape .unchecked id' b' inputs'))
     {r : Receipt} (recorded : receiptFor (lcbChange ({ · with siteTable := inputs'.siteTable }) c) = some r) :
     checksOf .checked answerInput answer.bir answer.output assembly r → Sha256Collision := by
   obtain ⟨id, b, inputs, rfl, -⟩ := lcbCertificateOf_sha certified
@@ -161,26 +164,26 @@ These pin the content the digests encode, one part at a time.
 * **Instruction part.** The registered checked runs of `return 20 + 22` and `return 20 + 21` have
   equal BIR trap tables (both empty: each discharges its one overflow check) and BIR instruction
   parts that differ in an add operand. Recording the second's BIR digest in the first's
-  certificate is refused, so a BIR encoder that records only the trap table fails this control.
-  The same pair's LCB source functions and jobs differ, and recording the second's function or
-  job digest is refused.
+  certificate passes only if SHA-256 collides, so a BIR encoder that records only the trap table
+  fails this control. The same pair's LCB source functions and jobs differ, and recording the
+  second's function or job digest passes only if SHA-256 collides.
 * **Trap-table part.** The registered unchecked runs of the overflow program above and of
   `return 255 + 1` each have one trap-table entry, at different operations and spans. Recording
-  the second's output trap-table digest in the first's certificate is refused, so a trap-table
-  encoder that records only the entry count fails. No pair of registered BIR carriers differs in
+  the second's output trap-table digest in the first's certificate passes only if SHA-256
+  collides, so a trap-table encoder that records only the entry count fails. No pair of registered BIR carriers differs in
   trap entries alone, since each entry's origin is also its operation's in the instruction part;
   the BIR encoder's trap-table part is isolated by a carrier that is the registered answer run's
-  with only its trap table replaced by the registered overflow run's, whose digest is the
-  producer's certificate's for that carrier.
+  with only its trap table replaced by the registered overflow run's, whose digest is the one the
+  producer (`Evidence.Produce.lcbCertificate`) records for that carrier.
 * **Content the `Repr` text carried (ISS-0160).** One program text under two paths gives BIR
   carriers with equal trap tables, equal instruction parts and equal LCB source functions, that
   differ only in the project's file path, a name. One program with its local named `first` and
   `other` (names of equal length, so every span agrees) gives BIR carriers with equal trap tables
   and equal LCB source functions whose instruction parts differ only in the evidence keys that
-  name the local. Recording either pair's second BIR digest in the first's certificate is
-  refused. The kernel-evaluable prefix the previous test encoder hashed (trap entries, and
-  operations with their sites and spans but not their evidence keys) could tell neither pair
-  apart. Slice 0's programs are all of type `u8` and admit no mutable local, so no registered
+  name the local. Recording either pair's second BIR digest in the first's certificate passes
+  only if SHA-256 collides. The kernel-evaluable prefix the previous test encoder hashed (trap
+  entries, and operations with their sites and spans but not their evidence keys) could tell
+  neither pair apart. Slice 0's programs are all of type `u8` and admit no mutable local, so no registered
   pair differs in a type, a layout or mutability alone; the codec writes all three
   (`Evidence.Carriers`, "The rule").
 
@@ -192,14 +195,14 @@ run passes those checks, and one under the checked claim is refused (the route c
 
 /-- **BIR instruction substitution.** The receipt of the registered answer run whose certificate
 records the producer's BIR digest of the registered run of `return 20 + 21`, whose trap table is
-equal, is refused. -/
+equal, passes the checks only if SHA-256 collides. -/
 example {answer other : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
     (ran : Driver.carriers (Driver.production lcbSample) .checked answerInput.stageSource = .ok answer)
     (ranOther : Driver.carriers (Driver.production lcbSample) .checked answerOtherInput.stageSource =
       .ok other) (assembly assembly' : String)
-    {c : PreLinkCertificate} (certified : lcbCertificateOf .checked answerInput answer.bir answer.output assembly = some c)
+    {c : PreLinkCertificate} (certified : lcbCertificateOf ⟨.checked, answerInput, answer, ran⟩ assembly = some c)
     {id' : BuildIdentity} {b' : Digest .bir} {inputs' : LCBInputs} (certifiedOther :
-      lcbCertificateOf .checked answerOtherInput other.bir other.output assembly' = some (lcbShape .checked id' b' inputs'))
+      lcbCertificateOf ⟨.checked, answerOtherInput, other, ranOther⟩ assembly' = some (lcbShape .checked id' b' inputs'))
     {r : Receipt} (recorded : receiptFor { c with bir := b' } = some r) :
     checksOf .checked answerInput answer.bir answer.output assembly r → Sha256Collision := by
   obtain ⟨id, b, inputs, rfl, -⟩ := lcbCertificateOf_sha certified
@@ -213,14 +216,14 @@ example {answer other : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSa
 
 /-- **LCB source-function substitution.** The receipt of the registered answer run whose
 certificate records the producer's LCB source-function digest of the registered run of
-`return 20 + 21` is refused. -/
+`return 20 + 21` passes the checks only if SHA-256 collides. -/
 example {answer other : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
     (ran : Driver.carriers (Driver.production lcbSample) .checked answerInput.stageSource = .ok answer)
     (ranOther : Driver.carriers (Driver.production lcbSample) .checked answerOtherInput.stageSource =
       .ok other) (assembly assembly' : String)
-    {c : PreLinkCertificate} (certified : lcbCertificateOf .checked answerInput answer.bir answer.output assembly = some c)
+    {c : PreLinkCertificate} (certified : lcbCertificateOf ⟨.checked, answerInput, answer, ran⟩ assembly = some c)
     {id' : BuildIdentity} {b' : Digest .bir} {inputs' : LCBInputs} (certifiedOther :
-      lcbCertificateOf .checked answerOtherInput other.bir other.output assembly' = some (lcbShape .checked id' b' inputs'))
+      lcbCertificateOf ⟨.checked, answerOtherInput, other, ranOther⟩ assembly' = some (lcbShape .checked id' b' inputs'))
     {r : Receipt} (recorded : receiptFor (lcbChange ({ · with function := inputs'.function }) c) = some r) :
     checksOf .checked answerInput answer.bir answer.output assembly r → Sha256Collision := by
   obtain ⟨id, b, inputs, rfl, -⟩ := lcbCertificateOf_sha certified
@@ -232,14 +235,15 @@ example {answer other : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSa
   exact Digest.sha_ne (Ne.symm body) (lcbShape_sha certifiedOther).2.1 h.2.1.2.2.2.2.2.2.1
 
 /-- **LCB job substitution.** The receipt of the registered answer run whose certificate records
-the producer's LCB job digest of the registered run of `return 20 + 21` is refused. -/
+the producer's LCB job digest of the registered run of `return 20 + 21` passes the checks only if
+SHA-256 collides. -/
 example {answer other : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
     (ran : Driver.carriers (Driver.production lcbSample) .checked answerInput.stageSource = .ok answer)
     (ranOther : Driver.carriers (Driver.production lcbSample) .checked answerOtherInput.stageSource =
       .ok other) (assembly assembly' : String)
-    {c : PreLinkCertificate} (certified : lcbCertificateOf .checked answerInput answer.bir answer.output assembly = some c)
+    {c : PreLinkCertificate} (certified : lcbCertificateOf ⟨.checked, answerInput, answer, ran⟩ assembly = some c)
     {id' : BuildIdentity} {b' : Digest .bir} {inputs' : LCBInputs} (certifiedOther :
-      lcbCertificateOf .checked answerOtherInput other.bir other.output assembly' = some (lcbShape .checked id' b' inputs'))
+      lcbCertificateOf ⟨.checked, answerOtherInput, other, ranOther⟩ assembly' = some (lcbShape .checked id' b' inputs'))
     {r : Receipt} (recorded : receiptFor (lcbChange ({ · with job := inputs'.job }) c) = some r) :
     checksOf .checked answerInput answer.bir answer.output assembly r → Sha256Collision := by
   obtain ⟨id, b, inputs, rfl, -⟩ := lcbCertificateOf_sha certified
@@ -252,14 +256,15 @@ example {answer other : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSa
 
 /-- **BIR substitution by path (ISS-0160).** The receipt of the registered answer run whose
 certificate records the producer's BIR digest of the registered run of the same text under another
-path, whose trap table, instruction part and LCB source function are equal, is refused. -/
+path, whose trap table, instruction part and LCB source function are equal, passes the checks only
+if SHA-256 collides. -/
 example {answer renamed : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
     (ran : Driver.carriers (Driver.production lcbSample) .checked answerInput.stageSource = .ok answer)
     (ranRenamed : Driver.carriers (Driver.production lcbSample) .checked answerRenamedInput.stageSource =
       .ok renamed) (assembly assembly' : String)
-    {c : PreLinkCertificate} (certified : lcbCertificateOf .checked answerInput answer.bir answer.output assembly = some c)
+    {c : PreLinkCertificate} (certified : lcbCertificateOf ⟨.checked, answerInput, answer, ran⟩ assembly = some c)
     {id' : BuildIdentity} {b' : Digest .bir} {inputs' : LCBInputs} (certifiedRenamed :
-      lcbCertificateOf .checked answerRenamedInput renamed.bir renamed.output assembly' = some (lcbShape .checked id' b' inputs'))
+      lcbCertificateOf ⟨.checked, answerRenamedInput, renamed, ranRenamed⟩ assembly' = some (lcbShape .checked id' b' inputs'))
     {r : Receipt} (recorded : receiptFor { c with bir := b' } = some r) :
     checksOf .checked answerInput answer.bir answer.output assembly r → Sha256Collision := by
   obtain ⟨id, b, inputs, rfl, -⟩ := lcbCertificateOf_sha certified
@@ -273,14 +278,15 @@ example {answer renamed : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcb
 
 /-- **BIR substitution by a local's name (ISS-0160).** The certificate of the registered run with
 the local `first` that records the producer's BIR digest of the registered run with the local
-`other`, whose trap table and LCB source function are equal, is refused by the envelope. -/
+`other`, whose trap table and LCB source function are equal, passes the envelope only if SHA-256
+collides. -/
 example {first other : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
     (ran : Driver.carriers (Driver.production lcbSample) .checked firstInput.stageSource = .ok first)
     (ranOther : Driver.carriers (Driver.production lcbSample) .checked otherLocalInput.stageSource =
       .ok other) (assembly assembly' : String)
-    {c : PreLinkCertificate} (_certified : lcbCertificateOf .checked firstInput first.bir first.output assembly = some c)
+    {c : PreLinkCertificate} (_certified : lcbCertificateOf ⟨.checked, firstInput, first, ran⟩ assembly = some c)
     {id' : BuildIdentity} {b' : Digest .bir} {inputs' : LCBInputs} (certifiedOther :
-      lcbCertificateOf .checked otherLocalInput other.bir other.output assembly' = some (lcbShape .checked id' b' inputs')) :
+      lcbCertificateOf ⟨.checked, otherLocalInput, other, ranOther⟩ assembly' = some (lcbShape .checked id' b' inputs')) :
     PreLinkEnvelope receiptContext firstInput { c with bir := b' } first.bir first.output
       (registeredBuild first.output assembly) → Sha256Collision := by
   intro h
@@ -290,54 +296,67 @@ example {first other : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSam
   exact Digest.sha_ne (payload_ne_of (·.functions) (Ne.symm functions)) (lcbShape_sha certifiedOther).1 h.2.2.2.1
 
 /-- **The certificate's claim is the run's route's.** A receipt of the registered unchecked run
-claims the unchecked guarantee, or it is refused. The positive receipt checks
-(`RegistryReceiptChecks` at the unchecked selection) take the producer's certificate of the run under
-the claim its route names (`lcbCertificateOf .unchecked`) and pass; the same run's certificate under
-the checked claim (`lcbCertificateOf .checked`), with every other input the same, is refused by the
-claim check alone. The kernel evaluates the run, the assembly, both certificates and both receipts:
-nothing is assumed of the run, the assembly or a digest. -/
-example : ∃ a : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample,
-    Driver.carriers (Driver.production lcbSample) .unchecked overflowInput.stageSource = .ok a ∧
-    ∃ assembly, Backend.EmitLCB.assemble a.output = .ok assembly ∧
-    (∃ c r, lcbCertificateOf .unchecked overflowInput a.bir a.output assembly = some c ∧ receiptFor c = some r ∧
-      checksOf .unchecked overflowInput a.bir a.output assembly r) ∧
-    (∃ c r, lcbCertificateOf .checked overflowInput a.bir a.output assembly = some c ∧ receiptFor c = some r ∧
-      ¬ checksOf .unchecked overflowInput a.bir a.output assembly r) := by
-  obtain ⟨a, ran, produced⟩ := carriers_of_eval (profile := lcbSample) (route := .unchecked)
-    (input := overflowInput)
-    (test := fun a => match Backend.EmitLCB.assemble a.output with
+claims the unchecked guarantee, or it is refused. The fixture derives the claim from the run
+(`lcbCertificateOf`): the producer's certificate of the registered unchecked run records the
+unchecked claim, and its receipt passes the receipt checks at the unchecked selection
+(`receiptChecksAt`). The negative control is the form the fixture replaced, as a local copy
+(`freeRoute`): the producer's certificate of a run's carriers under a route and claim the caller
+names. On the same run it issues a certificate recording the checked claim for the unchecked
+carriers, whose receipt the checks at the unchecked selection refuse by the claim check alone. The
+kernel evaluates the run, the assembly, both certificates and both receipts: nothing is assumed of
+the run, the assembly or a digest. -/
+example :
+    let freeRoute (run : LCBRun) (assembly : String) (route : Interfaces.Route) : Option PreLinkCertificate :=
+      (Evidence.Produce.lcbCertificate { lcbInputs run assembly with route } (testClaim .lcb route) sampleProfile
+        samplePins run.carriers.bir run.carriers.output).map ({ · with evidenceGraph := certificateGraph })
+    ∃ run : LCBRun, run.route = .unchecked ∧ run.input = overflowInput ∧
+    ∃ assembly, Backend.EmitLCB.assemble run.carriers.output = .ok assembly ∧
+    (∃ c r, lcbCertificateOf run assembly = some c ∧ c.claim = testClaim .lcb .unchecked ∧ receiptFor c = some r ∧
+      checksOf run.route run.input run.carriers.bir run.carriers.output assembly r) ∧
+    (∃ c r, freeRoute run assembly .checked = some c ∧ c.claim = testClaim .lcb .checked ∧ receiptFor c = some r ∧
+      ¬ checksOf run.route run.input run.carriers.bir run.carriers.output assembly r) := by
+  intro freeRoute
+  obtain ⟨run, route, input, produced⟩ := run_of_eval (route := .unchecked) (input := overflowInput)
+    (test := fun run => match Backend.EmitLCB.assemble run.carriers.output with
       | .ok assembly =>
-        ((lcbCertificateOf .unchecked overflowInput a.bir a.output assembly).bind receiptFor).isSome &&
-          ((lcbCertificateOf .checked overflowInput a.bir a.output assembly).bind receiptFor).isSome
+        ((lcbCertificateOf run assembly).bind receiptFor).isSome &&
+          ((freeRoute run assembly .checked).bind receiptFor).isSome
       | .error _ => false)
     (by decide +kernel)
   revert produced
-  cases assembled : Backend.EmitLCB.assemble a.output with
+  cases assembled : Backend.EmitLCB.assemble run.carriers.output with
   | error _ => intro h; cases h
   | ok assembly =>
     intro produced
-    obtain ⟨unchecked, checked⟩ := Bool.and_eq_true_iff.mp produced
-    obtain ⟨r, receipt⟩ := Option.isSome_iff_exists.mp unchecked
+    obtain ⟨derived, free⟩ := Bool.and_eq_true_iff.mp produced
+    obtain ⟨r, receipt⟩ := Option.isSome_iff_exists.mp derived
     obtain ⟨c, certified, recorded⟩ := Option.bind_eq_some_iff.mp receipt
-    obtain ⟨r', receipt'⟩ := Option.isSome_iff_exists.mp checked
+    obtain ⟨r', receipt'⟩ := Option.isSome_iff_exists.mp free
     obtain ⟨c', certified', recorded'⟩ := Option.bind_eq_some_iff.mp receipt'
-    refine ⟨a, ran, assembly, assembled, ⟨c, r, certified, recorded,
-      receiptChecksAt overflowInput ran assembled rfl certified recorded⟩, ⟨c', r', certified', recorded', ?_⟩⟩
-    obtain ⟨-, id, b, inputs, -, -, -, -, rfl⟩ := lcbCertificateOf_spec certified'
+    obtain ⟨-, id₀, b₀, inputs₀, -, -, -, -, rfl⟩ := lcbCertificateOf_spec certified
+    have issued := certified'
+    simp only [freeRoute, Option.map_eq_some_iff] at issued
+    obtain ⟨c'', produced', rfl⟩ := issued
+    obtain ⟨-, id, b, inputs, -, -, -, -, rfl⟩ := Evidence.Produce.lcbCertificate_spec produced'
+    refine ⟨run, route, input, assembly, assembled,
+      ⟨_, r, certified, by rw [route], recorded, receiptChecksAt run assembled rfl certified recorded⟩,
+      ⟨_, r', certified', rfl, recorded', ?_⟩⟩
     obtain ⟨cd, -, rfl⟩ := receiptFor_spec recorded'
     rintro ⟨_, h⟩
-    exact absurd (congrArg (·.key.route) h.2.2.2.2.2.2.2) nofun
+    have claimed := congrArg (·.key.route) h.2.2.2.2.2.2.2
+    rw [route] at claimed
+    exact absurd claimed nofun
 
 /-- **Trap-table content substitution.** The receipt of the registered unchecked overflow run
 whose certificate records the producer's trap-table digest of the registered unchecked run of
-`return 255 + 1`, whose trap table has as many entries, is refused. -/
+`return 255 + 1`, whose trap table has as many entries, passes the checks only if SHA-256 collides. -/
 example {overflow other : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
     (ran : Driver.carriers (Driver.production lcbSample) .unchecked overflowInput.stageSource = .ok overflow)
     (ranOther : Driver.carriers (Driver.production lcbSample) .unchecked overflowOtherInput.stageSource =
       .ok other) (assembly assembly' : String)
-    {c : PreLinkCertificate} (certified : lcbCertificateOf .unchecked overflowInput overflow.bir overflow.output assembly = some c)
+    {c : PreLinkCertificate} (certified : lcbCertificateOf ⟨.unchecked, overflowInput, overflow, ran⟩ assembly = some c)
     {id' : BuildIdentity} {b' : Digest .bir} {inputs' : LCBInputs} (certifiedOther :
-      lcbCertificateOf .unchecked overflowOtherInput other.bir other.output assembly' = some (lcbShape .unchecked id' b' inputs'))
+      lcbCertificateOf ⟨.unchecked, overflowOtherInput, other, ranOther⟩ assembly' = some (lcbShape .unchecked id' b' inputs'))
     {r : Receipt} (recorded : receiptFor (lcbChange ({ · with siteTable := inputs'.siteTable }) c) = some r) :
     checksOf .unchecked overflowInput overflow.bir overflow.output assembly r → Sha256Collision := by
   obtain ⟨id, b, inputs, rfl, -⟩ := lcbCertificateOf_sha certified
@@ -350,14 +369,15 @@ example {overflow other : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcb
 
 /-- **BIR substitution between same-count trap tables.** The receipt of the registered unchecked
 overflow run whose certificate records the producer's BIR digest of the registered unchecked run of
-`return 255 + 1`, whose BIR trap table has as many entries, is refused. -/
+`return 255 + 1`, whose BIR trap table has as many entries, passes the checks only if SHA-256
+collides. -/
 example {overflow other : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
     (ran : Driver.carriers (Driver.production lcbSample) .unchecked overflowInput.stageSource = .ok overflow)
     (ranOther : Driver.carriers (Driver.production lcbSample) .unchecked overflowOtherInput.stageSource =
       .ok other) (assembly assembly' : String)
-    {c : PreLinkCertificate} (certified : lcbCertificateOf .unchecked overflowInput overflow.bir overflow.output assembly = some c)
+    {c : PreLinkCertificate} (certified : lcbCertificateOf ⟨.unchecked, overflowInput, overflow, ran⟩ assembly = some c)
     {id' : BuildIdentity} {b' : Digest .bir} {inputs' : LCBInputs} (certifiedOther :
-      lcbCertificateOf .unchecked overflowOtherInput other.bir other.output assembly' = some (lcbShape .unchecked id' b' inputs'))
+      lcbCertificateOf ⟨.unchecked, overflowOtherInput, other, ranOther⟩ assembly' = some (lcbShape .unchecked id' b' inputs'))
     {r : Receipt} (recorded : receiptFor { c with bir := b' } = some r) :
     checksOf .unchecked overflowInput overflow.bir overflow.output assembly r → Sha256Collision := by
   obtain ⟨id, b, inputs, rfl, -⟩ := lcbCertificateOf_sha certified
@@ -369,24 +389,27 @@ example {overflow other : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcb
   exact Digest.sha_ne (Ne.symm bir) (lcbShape_sha certifiedOther).1 h.2.1.2.2.2.1
 
 /-- **BIR trap-table part.** The certificate of the registered answer run that records the
-producer's BIR digest of its own BIR carrier with only the trap table replaced by the registered
-overflow run's is refused by the envelope. -/
+producer's BIR digest (`Evidence.Produce.lcbCertificate`, on the run's inputs) of its own BIR
+carrier with only the trap table replaced by the registered overflow run's passes the envelope only
+if SHA-256 collides. The replaced carrier is no run's, so its digest is taken from the producer on
+that carrier directly rather than from `lcbCertificateOf`. -/
 example {answer overflow : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
     (ran : Driver.carriers (Driver.production lcbSample) .checked answerInput.stageSource = .ok answer)
     (ranOverflow : Driver.carriers (Driver.production lcbSample) .unchecked overflowInput.stageSource =
       .ok overflow) (assembly : String)
-    {c : PreLinkCertificate} (_certified : lcbCertificateOf .checked answerInput answer.bir answer.output assembly = some c)
-    {id' : BuildIdentity} {b' : Digest .bir} {inputs' : LCBInputs} (certifiedHybrid :
-      lcbCertificateOf .checked answerInput { answer.bir with sites := overflow.bir.sites } answer.output assembly =
-        some (lcbShape .checked id' b' inputs')) :
-    PreLinkEnvelope receiptContext answerInput { c with bir := b' } answer.bir answer.output
+    {c : PreLinkCertificate} (_certified : lcbCertificateOf ⟨.checked, answerInput, answer, ran⟩ assembly = some c)
+    {hybrid : PreLinkCertificate} (certifiedHybrid :
+      Evidence.Produce.lcbCertificate (lcbInputs ⟨.checked, answerInput, answer, ran⟩ assembly) (testClaim .lcb .checked)
+        sampleProfile samplePins { answer.bir with sites := overflow.bir.sites } answer.output = some hybrid) :
+    PreLinkEnvelope receiptContext answerInput { c with bir := hybrid.bir } answer.bir answer.output
       (registeredBuild answer.output assembly) → Sha256Collision := by
   intro h
+  obtain ⟨-, id', b', inputs', -, -, hybridBIR, -, rfl⟩ := Evidence.Produce.lcbCertificate_spec certifiedHybrid
   obtain ⟨a, _, ranA, _, outputA, birA, -⟩ := answerPairLCB
   obtain ⟨o, _, ranO, _, birO, outputO, -⟩ := overflowPairLCB
   obtain rfl := carriers_unique ran ranA
   obtain rfl := carriers_unique ranOverflow ranO
   exact Digest.sha_ne (payload_ne_of (·.sites) (sites_payload_ne (by simp only; omega)))
-    (lcbShape_sha certifiedHybrid).1 h.2.2.2.1
+    (Digest.shaList_eq .bir _ ▸ hybridBIR) h.2.2.2.1
 
 end Concrete.Certificate
