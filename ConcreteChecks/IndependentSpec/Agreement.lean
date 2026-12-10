@@ -11,17 +11,25 @@ import Concrete.Lex
    files the existing source check (`Concrete.Lex.checkSource`, whose `checkSource_ok_iff` is
    `Surface0.SourceOk`'s decoding) accepts, with the same scalars. Refusal offsets are not
    claimed: they differ (finding F3).
-2. **Evaluation, for every program.** `evalExpr_agree`, `evalBody_agree`, `run_agree`: on the
-   independent translation (`ofProgram`) of any existing source program `p`, the independent run
-   (`Slice0.evalBody`) has exactly the outcome of the existing source semantics
-   (`ConcreteSpec.Slice0Source.run p`): the same exit value and the same trap site. The premise is
-   that the independent surface preparation accepts the translation (`Slice0.prepare`), which
-   both front ends establish before a run.
-3. **Whole files, on a bounded fragment.** `fragment_agrees`: on every file of `fragment` and both
-   routes, `Compare.verdict (Slice0.run route bytes) (Compare.existing route bytes) = .same`,
-   checked by the kernel. The existing side is evaluated through its certified sparse parser
-   (`Concrete.Driver.KernelEval.front_of_sparse`, `uncheckedCore_of_sparse`,
-   `Concrete.Parse.KernelEval.parserEntry_run_of_sparse`).
+2. **Evaluation, for every program that satisfies two stated premises.** `evalExpr_rel`,
+   `evalBody_rel`, `run_agree`: for every existing source program `p` and route `route` such that
+   the independent surface preparation accepts the independent translation `ofProgram p`
+   (`Slice0.prepare (ofProgram p) = none`) and the independent Core checking on `route` accepts it
+   (`Slice0.core route (ofProgram p) = none`), the independent run (`Slice0.evalBody`) and the
+   existing source semantics (`ConcreteSpec.Slice0Source.run p`) have the same raw outcome
+   (`Raw`): the same exit value as an integer (no truncation to `u8`), or a trap of the same kind
+   at the same `+`; the existing run is never `stuck` (a `Raw` case of its own, distinct from a
+   trap). The premises are what `Slice0.run` establishes before it runs a program. They are not
+   derived from the registered front end's admission of a file that decodes to `p`; that bridge
+   is the front-end equivalence below, which is tested, not proved. Without the Core premise the
+   statement is false: `return 256;` passes the independent preparation, the existing source
+   semantics returns 256 and the independent run exits 0 (`UInt8.ofNat 256`); both Core checks
+   refuse that file.
+3. **Whole files, on a bounded fragment.** `fragment_agrees`: on every file of `fragment` (139
+   distinct files) and both routes, `Compare.verdict (Slice0.run route bytes) (Compare.existing
+   route bytes) = .same`, checked by the kernel. The existing side is evaluated through its
+   certified sparse parser (`Concrete.Driver.KernelEval.front_of_sparse`,
+   `uncheckedCore_of_sparse`, `Concrete.Parse.KernelEval.parserEntry_run_of_sparse`).
 
 What remains tested and not proved: agreement of the two front ends (lexer, parser, surface
 preparation and Core checking) on all files. The existing parser is a generic table-driven
@@ -258,14 +266,6 @@ def ofExpr : Surface0.Expr → Slice0.Expr
 def envOf (env : Slice0Source.Env) : List (Slice0.Name × Nat) :=
   env.map fun p => (nameOf p.1, p.2.toNat)
 
-def faultAt : Slice0Source.Fault → Nat
-  | .trap _ span => span.start
-  | .stuck _ => 0
-
-def observe : Except Slice0Source.Fault Int → Except Nat Nat
-  | .ok v => .ok v.toNat
-  | .error f => .error (faultAt f)
-
 /-- Every read of the expression names a binding of `names`. -/
 def Bound (names : List String) : Surface0.Expr → Prop
   | .integer .. => True
@@ -294,11 +294,11 @@ theorem lookup_agree {env : Slice0Source.Env} {name : String} (h : name ∈ env.
         simp only [Slice0.lookup, envOf, List.map_cons, List.find?_cons, ne] at h2 ⊢
         exact h2
 
-/-- Every value of the environment is a natural number. -/
-def NonNeg (env : Slice0Source.Env) : Prop := ∀ p ∈ env, 0 ≤ p.2
+/-- Every value of the environment is a `u8` value. -/
+def InRange (env : Slice0Source.Env) : Prop := ∀ p ∈ env, 0 ≤ p.2 ∧ p.2 ≤ 255
 
-theorem lookup_nonneg {env : Slice0Source.Env} {name : String} {v : Int} (hn : NonNeg env)
-    (h : env.lookup name = some v) : 0 ≤ v := by
+theorem lookup_inRange {env : Slice0Source.Env} {name : String} {v : Int} (hn : InRange env)
+    (h : env.lookup name = some v) : 0 ≤ v ∧ v ≤ 255 := by
   induction env with
   | nil => simp at h
   | cons p env ih =>
@@ -322,45 +322,65 @@ theorem add_u8 (op : Span) {a b : Int} (ha : 0 ≤ a) (hb : 0 ≤ b) :
       simp [IntTy.inRange, IntTy.min, IntTy.max, IntTy.signed, IntTy.bits]; omega
     simp [this, h]
 
-theorem evalExpr_agree {env : Slice0Source.Env} (hn : NonNeg env) : ∀ (e : Surface0.Expr),
-    Bound (env.map (·.1)) e →
-      Slice0.evalExpr (envOf env) (ofExpr e) = observe (Slice0Source.evalExpr env e) ∧
-      ∀ v, Slice0Source.evalExpr env e = .ok v → 0 ≤ v
-  | .integer value _ span, _ => by
-    refine ⟨by simp [ofExpr, Slice0.evalExpr, Slice0Source.evalExpr, observe], ?_⟩
-    intro v h; simp [Slice0Source.evalExpr] at h; omega
-  | .local name span, hb => by
+/-- Every literal of the expression is at most 255. -/
+def LitsOk : Surface0.Expr → Prop
+  | .integer value _ _ => value ≤ 255
+  | .local .. => True
+  | .add l r _ => LitsOk l ∧ LitsOk r
+
+/-- How the two evaluators' results on one expression correspond, exactly: the same value (an
+integer, at most 255), or a trap `arithmeticOverflow` at the same `+`. A `stuck` existing result
+corresponds to nothing. -/
+def ExprRel : Except Nat Nat → Except Slice0Source.Fault Int → Prop
+  | .ok a, .ok v => (a : Int) = v ∧ v ≤ 255
+  | .error p, .error (.trap k span) => k = .arithmeticOverflow ∧ p = span.start
+  | _, _ => False
+
+theorem evalExpr_rel {env : Slice0Source.Env} (hn : InRange env) : ∀ (e : Surface0.Expr),
+    Bound (env.map (·.1)) e → LitsOk e →
+      ExprRel (Slice0.evalExpr (envOf env) (ofExpr e)) (Slice0Source.evalExpr env e)
+  | .integer value _ span, _, hl => by
+    simp only [ofExpr, Slice0.evalExpr, Slice0Source.evalExpr, ExprRel]
+    simp only [LitsOk] at hl
+    exact ⟨trivial, by omega⟩
+  | .local name span, hb, _ => by
     obtain ⟨v, h1, h2⟩ := lookup_agree (env := env) hb
-    refine ⟨by simp [ofExpr, Slice0.evalExpr, Slice0Source.evalExpr, h1, h2, observe], ?_⟩
-    intro w h; simp [Slice0Source.evalExpr, h1] at h; subst h; exact lookup_nonneg hn h1
-  | .add l r op, hb => by
-    obtain ⟨el, nl⟩ := evalExpr_agree hn l hb.1
-    obtain ⟨er, nr⟩ := evalExpr_agree hn r hb.2
-    simp only [ofExpr, Slice0.evalExpr, Slice0Source.evalExpr, el, er]
-    cases hl : Slice0Source.evalExpr env l with
-    | error f => simp [observe, bind, Except.bind]
-    | ok a =>
-      cases hr : Slice0Source.evalExpr env r with
-      | error f => simp [observe, bind, Except.bind]
-      | ok b =>
-        have ha := nl a hl
-        have hb' := nr b hr
-        simp only [observe, bind, Except.bind, add_u8 op ha hb']
-        by_cases h : a + b ≤ 255
-        · have : ¬ a.toNat + b.toNat > 255 := by omega
-          refine ⟨by simp [this, h, pure, Except.pure]; omega, ?_⟩
-          intro v hv; simp [h] at hv; omega
-        · have : a.toNat + b.toNat > 255 := by omega
-          refine ⟨by simp [this, h, faultAt], ?_⟩
-          intro v hv; simp [h] at hv
+    have hv := lookup_inRange hn h1
+    simp only [ofExpr, Slice0.evalExpr, Slice0Source.evalExpr, h1, h2, ExprRel]
+    omega
+  | .add l r op, hb, hl => by
+    have rl := evalExpr_rel hn l hb.1 hl.1
+    have rr := evalExpr_rel hn r hb.2 hl.2
+    simp only [ofExpr, Slice0.evalExpr, Slice0Source.evalExpr]
+    cases il : Slice0.evalExpr (envOf env) (ofExpr l) <;>
+      cases xl : Slice0Source.evalExpr env l <;> rw [il, xl] at rl
+    case error.error p f =>
+      cases f with
+      | stuck => exact rl.elim
+      | trap k span => simpa [bind, Except.bind, ExprRel] using rl
+    case ok.ok a v =>
+      cases ir : Slice0.evalExpr (envOf env) (ofExpr r) <;>
+        cases xr : Slice0Source.evalExpr env r <;> rw [ir, xr] at rr
+      case error.error q f =>
+        cases f with
+        | stuck => exact rr.elim
+        | trap k span => simpa [bind, Except.bind, ExprRel] using rr
+      case ok.ok b w =>
+        obtain ⟨ea, _⟩ := rl
+        obtain ⟨eb, _⟩ := rr
+        simp only [bind, Except.bind, add_u8 op (by omega : (0 : Int) ≤ v) (by omega : (0 : Int) ≤ w)]
+        by_cases h : v + w ≤ 255
+        · have : ¬ a + b > 255 := by omega
+          simp only [this, h, ite_true, ite_false, pure, Except.pure, ExprRel]
+          exact ⟨by omega, trivial⟩
+        · have : a + b > 255 := by omega
+          simp [this, h, ExprRel]
+      all_goals exact rr.elim
+    all_goals exact rl.elim
 
 def ofStmt : Statement → Slice0.Stmt
   | .bind b span => .bind (nameOf b.name) b.span.start (ofExpr b.rhs) span.start
   | .ret e span => .ret (ofExpr e) span.start
-
-def outcomeOf : Except Slice0Source.Fault Int → Slice0.Outcome
-  | .ok v => .exit (UInt8.ofNat v.toNat)
-  | .error f => .trap (faultAt f)
 
 /-- Every read is bound by an earlier binding, and the body reaches a `return`. -/
 def Scoped (names : List String) : List Statement → Prop
@@ -368,30 +388,78 @@ def Scoped (names : List String) : List Statement → Prop
   | .bind b _ :: rest => Bound names b.rhs ∧ Scoped (b.name :: names) rest
   | .ret e _ :: _ => Bound names e
 
-theorem evalBody_agree : ∀ (body : List Statement) (env : Slice0Source.Env), NonNeg env →
-    Scoped (env.map (·.1)) body →
-      Slice0.evalBody (envOf env) (body.map ofStmt) = outcomeOf (Slice0Source.evalBody env body)
-  | [], _, _, h => h.elim
-  | .bind b span :: rest, env, hn, ⟨hb, hs⟩ => by
-    obtain ⟨ee, ne⟩ := evalExpr_agree hn b.rhs hb
-    simp only [List.map_cons, ofStmt, Slice0.evalBody, ee, Slice0Source.evalBody]
-    cases h : Slice0Source.evalExpr env b.rhs with
-    | error f => simp [observe, outcomeOf, bind, Except.bind]
-    | ok v =>
-      have hv := ne v h
-      have hn' : NonNeg ((b.name, v) :: env) := by
+/-- Every statement's literals are at most 255. -/
+def AllLits : List Statement → Prop
+  | [] => True
+  | .bind b _ :: rest => LitsOk b.rhs ∧ AllLits rest
+  | .ret e _ :: rest => LitsOk e ∧ AllLits rest
+
+/-- A run's outcome, as raw as either side gives it: the exit value as an integer (no
+truncation to `u8`), the trap's kind and the start of its `+`, `stuck` (the existing semantics'
+undefined case) and `refused` (the independent outcome `evalBody` never returns). -/
+inductive Raw where
+  | exit (value : Int)
+  | trap (kind : Trap) (pos : Nat)
+  | stuck
+  | refused
+  deriving DecidableEq
+
+def Raw.ofIndependent : Slice0.Outcome → Raw
+  | .exit code => .exit code.toNat
+  | .trap pos => .trap .arithmeticOverflow pos
+  | .refused _ _ => .refused
+
+def Raw.ofExisting : Except Slice0Source.Fault Int → Raw
+  | .ok value => .exit value
+  | .error (.trap kind span) => .trap kind span.start
+  | .error (.stuck _) => .stuck
+
+theorem evalBody_rel : ∀ (body : List Statement) (env : Slice0Source.Env), InRange env →
+    Scoped (env.map (·.1)) body → AllLits body →
+      Raw.ofIndependent (Slice0.evalBody (envOf env) (body.map ofStmt)) =
+        Raw.ofExisting (Slice0Source.evalBody env body)
+  | [], _, _, h, _ => h.elim
+  | .bind b span :: rest, env, hn, ⟨hb, hs⟩, ⟨hl, hls⟩ => by
+    have re := evalExpr_rel hn b.rhs hb hl
+    simp only [List.map_cons, ofStmt, Slice0.evalBody, Slice0Source.evalBody]
+    cases ie : Slice0.evalExpr (envOf env) (ofExpr b.rhs) <;>
+      cases xe : Slice0Source.evalExpr env b.rhs <;> rw [ie, xe] at re
+    case error.error p f =>
+      cases f with
+      | stuck => exact re.elim
+      | trap k sp =>
+        obtain ⟨rfl, rfl⟩ := re
+        simp [bind, Except.bind, Raw.ofIndependent, Raw.ofExisting]
+    case ok.ok a v =>
+      obtain ⟨ea, hv⟩ := re
+      have hn' : InRange ((b.name, v) :: env) := by
         intro p hp
         simp only [List.mem_cons] at hp
         rcases hp with rfl | hp
-        · exact hv
+        · exact ⟨by omega, hv⟩
         · exact hn p hp
-      have := evalBody_agree rest ((b.name, v) :: env) hn' (by simpa using hs)
-      simp only [observe, bind, Except.bind]
-      simpa [envOf] using this
-  | .ret e span :: rest, env, hn, hb => by
-    obtain ⟨ee, _⟩ := evalExpr_agree hn e hb
-    simp only [List.map_cons, ofStmt, Slice0.evalBody, ee, Slice0Source.evalBody]
-    cases Slice0Source.evalExpr env e <;> simp [observe, outcomeOf]
+      have ih := evalBody_rel rest ((b.name, v) :: env) hn' (by simpa using hs) hls
+      have hav : v.toNat = a := by omega
+      simp only [bind, Except.bind]
+      simpa [envOf, hav] using ih
+    all_goals exact re.elim
+  | .ret e span :: rest, env, hn, hb, ⟨hl, _⟩ => by
+    have re := evalExpr_rel hn e hb hl
+    simp only [List.map_cons, ofStmt, Slice0.evalBody, Slice0Source.evalBody]
+    cases ie : Slice0.evalExpr (envOf env) (ofExpr e) <;>
+      cases xe : Slice0Source.evalExpr env e <;> rw [ie, xe] at re
+    case error.error p f =>
+      cases f with
+      | stuck => exact re.elim
+      | trap k sp =>
+        obtain ⟨rfl, rfl⟩ := re
+        simp [Raw.ofIndependent, Raw.ofExisting]
+    case ok.ok a v =>
+      obtain ⟨ea, hv⟩ := re
+      simp only [Raw.ofIndependent, Raw.ofExisting, Raw.exit.injEq]
+      rw [UInt8.toNat_ofNat_of_lt' (by simp [UInt8.size]; omega)]
+      exact ea
+    all_goals exact re.elim
 
 def ofProgram (p : Surface0.Program) : Slice0.Program :=
   ⟨nameOf p.name, p.nameSpan.start, p.body.map ofStmt, p.closeBrace.start⟩
@@ -435,16 +503,67 @@ theorem scoped_of_prepareBody (close : Nat) : ∀ (body : List Statement) (bound
     rename_i hu
     exact bound_of_firstUnbound hb _ hu
 
-/-- On every existing source program whose independent translation the independent surface
-preparation accepts, the independent run has the existing source semantics' outcome. -/
-theorem run_agree (p : Surface0.Program) (h : Slice0.prepare (ofProgram p) = none) :
-    Slice0.evalBody [] (ofProgram p).body = outcomeOf (Slice0Source.run p) := by
-  have hs : Scoped [] p.body := by
-    unfold Slice0.prepare at h
+theorem litsOk_of_check {route : Slice0.Route} {env : List (Slice0.Name × Nat)} :
+    ∀ (e : Surface0.Expr) {v : Nat}, Slice0.checkExpr route env (ofExpr e) = .ok v → LitsOk e
+  | .integer value _ span, v, h => by
+    simp only [ofExpr, Slice0.checkExpr] at h
     split at h
+    · simpa [LitsOk]
     · cases h
-    exact scoped_of_prepareBody _ p.body [] [] (by simp) h
-  exact evalBody_agree p.body [] (by simp [NonNeg]) (by simpa using hs)
+  | .local .., _, _ => trivial
+  | .add l r op, v, h => by
+    simp only [ofExpr, Slice0.checkExpr, bind, Except.bind] at h
+    cases hl : Slice0.checkExpr route env (ofExpr l) with
+    | error _ => simp [hl] at h
+    | ok a =>
+      cases hr : Slice0.checkExpr route env (ofExpr r) with
+      | error _ => simp [hl, hr] at h
+      | ok b => exact ⟨litsOk_of_check l hl, litsOk_of_check r hr⟩
+
+theorem allLits_of_coreBody {route : Slice0.Route} :
+    ∀ (body : List Statement) (env : List (Slice0.Name × Nat)),
+      Slice0.coreBody route env (body.map ofStmt) = none → AllLits body
+  | [], _, _ => trivial
+  | .bind b span :: rest, env, h => by
+    simp only [List.map_cons, ofStmt, Slice0.coreBody] at h
+    rw [show (Slice0.Stmt.bind (nameOf b.name) b.span.start (ofExpr b.rhs) span.start).rhs =
+      ofExpr b.rhs from rfl] at h
+    cases hc : Slice0.checkExpr route env (ofExpr b.rhs) with
+    | error _ => simp [hc] at h
+    | ok v =>
+      rw [hc] at h
+      dsimp only at h
+      split at h
+      · exact ⟨litsOk_of_check _ hc, allLits_of_coreBody rest _ h⟩
+      · cases h
+  | .ret e span :: rest, env, h => by
+    simp only [List.map_cons, ofStmt, Slice0.coreBody, Slice0.Stmt.rhs] at h
+    cases hc : Slice0.checkExpr route env (ofExpr e) with
+    | error _ => simp [hc] at h
+    | ok v =>
+      simp only [hc] at h
+      exact ⟨litsOk_of_check _ hc, allLits_of_coreBody rest _ h⟩
+
+/-- **Evaluation agreement.** On every existing source program `p` whose independent translation
+`ofProgram p` the independent surface preparation and the independent Core checking (on either
+route) accept, the independent run and the existing source semantics have the same raw outcome:
+the same exit value as an integer, or a trap of the same kind at the same `+`. Since
+`Raw.ofIndependent` is never `stuck`, the existing run of such a program is never stuck.
+
+The premises are exactly what `Slice0.run` establishes before `evalBody`. They are not derived
+from the registered front end's admission of a file that decodes to `p`: that bridge needs the
+front-end equivalence this module does not prove (module docs). -/
+theorem run_agree (p : Surface0.Program) (route : Slice0.Route)
+    (hp : Slice0.prepare (ofProgram p) = none) (hc : Slice0.core route (ofProgram p) = none) :
+    Raw.ofIndependent (Slice0.evalBody [] (ofProgram p).body) =
+      Raw.ofExisting (Slice0Source.run p) := by
+  have hs : Scoped [] p.body := by
+    unfold Slice0.prepare at hp
+    split at hp
+    · cases hp
+    exact scoped_of_prepareBody _ p.body [] [] (by simp) hp
+  exact evalBody_rel p.body [] (by simp [InRange]) (by simpa using hs)
+    (allLits_of_coreBody p.body [] hc)
 
 /-! ## 3. Whole files on a bounded fragment, through the existing sparse parser -/
 
@@ -536,23 +655,25 @@ def sums (atoms : List (List UInt8)) : Nat → List (List UInt8)
 /-- Literal operands: the `u8` bounds, their neighbours, and one out-of-range literal. -/
 def literals : List (List UInt8) := [bytes "0", bytes "1", bytes "254", bytes "255", bytes "256"]
 
-/-- The bounded fragment (144 files): `return` of a `+`-chain of one or two operands (the
+/-- The bounded fragment (139 distinct files): `return` of a `+`-chain of one or two operands (the
 literals or the unbound name `y`) or of three operands from `1`, `254` and `255`; and `let x: u8`
-bound to a literal, then `return` of `x` or of a two-operand chain with `x` as one operand (the
-other a literal, `x` or `y`). It covers exits, unchecked traps at the first and at the second
+bound to a literal, then `return` of `x`, of `x + x`, or of a two-operand chain with `x` as one
+operand and a literal or `y` as the other, in either order. It covers exits, unchecked traps at the first and at the second
 `+`, literal range, checked addition and unbound names. Programs with an unused binding are
 outside it: they are finding F1 (`Compare.lean`), on which the two semantics disagree in location.
 -/
 def fragment : List (List UInt8) :=
-  let ret (e : List UInt8) := bytes "fn main() -> u8 { return " ++ e ++ bytes "; }\n"
+  let ret (e : List UInt8) := bytes r"fn main() -> u8 { return " ++ e ++ bytes "; }\n"
   let operands := literals ++ [bytes "y"]
-  let usesX := [bytes "x"] ++ (literals ++ [bytes "x", bytes "y"]).flatMap fun a =>
+  let usesX := [bytes "x", bytes "x + x"] ++ (literals ++ [bytes "y"]).flatMap fun a =>
     [bytes "x + " ++ a, a ++ bytes " + x"]
   (sums operands 1 ++ sums operands 2 ++ sums [bytes "1", bytes "254", bytes "255"] 3).map ret ++
     literals.flatMap fun l => usesX.map fun e =>
-      bytes "fn main() -> u8 { let x: u8 = " ++ l ++ bytes "; return " ++ e ++ bytes "; }\n"
+      bytes r"fn main() -> u8 { let x: u8 = " ++ l ++ bytes "; return " ++ e ++ bytes "; }\n"
 
-#guard fragment.length == 144
+#guard fragment.length == 139
+-- No file is listed twice.
+#guard fragment.eraseDups.length == 139
 
 /-- Kernel-checkable agreement on one file and route. -/
 def agreesOn (route : Slice0.Route) (b : List UInt8) : Bool :=

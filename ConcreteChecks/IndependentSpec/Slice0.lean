@@ -1,10 +1,12 @@
+import ConcreteChecks.IndependentSpec.Grammar
+
 /-!
 # An independent semantics of slice 0
 
 This module is a second semantics of slice 0. It was written from the decision records
 alone, without reading the existing specification's semantics or the compiler. Its purpose
 is to catch a specification that misreads the language decisions (owner, 2026-12-09). It
-imports only Lean core.
+imports only Lean core and its own grammar table (`Grammar.lean`).
 
 Its single entry point is `run`. It maps the bytes of one source file, and a route (checked
 or unchecked), to an `Outcome`:
@@ -59,15 +61,17 @@ Every rule below cites the record it implements. Abbreviations:
 * [MAIN] docs/decisions.md, "`main`'s result" (revises OD24): "`main` returns `u8`, and only `u8`."
 * [TRAP] docs/decisions.md, 59-list item 4 (trap names, `overflow`), runtime row (trap line),
   Q7.10 ("a trap exits 134"), and 29-list item 13 (compiler exit codes: 1 refused).
-* [UNS] docs/decisions.md, "The slice-0 surface" (owner, 2026-11-06), lines 2812-2814: "A form the
+* [UNS] docs/decisions.md, "The slice-0 surface" (owner, 2026-11-06), lines 2935-2937: "A form the
   language decides but the current slice does not yet support gets its own refusal, "not
   supported in this slice", distinct from a refusal of an invalid program, so the two are never
-  confused." The 2026-11-25 grammar note (decisions.md:1220): "Forms decided for later slices,
+  confused." The 2026-11-25 grammar note (decisions.md:1342): "Forms decided for later slices,
   like `0x2A`, `let mut` and `if`, get "not supported in slice 0" instead of a syntax error."
-* [GR] `docs/grammar/slices-0-11.grammar`, the cumulative production table of slices 0–11 ("Each
-  section replaces all preceding rules with the same left-hand side and otherwise adds rules",
-  `docs/grammar/README.md`), read verbatim by `grammarText` below; `docs/grammar/README.md` and
-  TOKEN-BALLOT "Maximal munch preserves `x>>y`, and the parser splits nested generic closers".
+* [GR] `Grammar.text`, this semantics' cumulative production table of slices 0–11 ("Each section
+  replaces all preceding rules with the same left-hand side and otherwise adds rules",
+  `docs/grammar/README.md`): sections 0 and 1 written from the approved grammars in
+  decisions.md, sections 2–11 transcribed from the hand-written draft of
+  `docs/grammar/slices-0-11.grammar` with two edits (`Grammar.lean` docs); `docs/grammar/README.md`
+  and TOKEN-BALLOT "Maximal munch preserves `x>>y`, and the parser splits nested generic closers".
 
 ## Files opened while writing this module
 
@@ -93,9 +97,21 @@ here is taken from them. For this module it additionally opened `docs/grammar/sl
 (all of it) and, of the draft grammar checker `docs/grammar/Check.lean`, its section reader and its
 generic-closer rule (which nonterminals close generics); `generic closers` below cites that.
 
+Round 3 (review fixes) moved the grammar table into `Grammar.lean` (sections 0 and 1 written from
+decisions.md, no input generated from the existing specification, no embedded file), gave each
+primitive type keyword its own terminal, and made tokens and lexical refusals carry their exact
+end offsets. Its writer opened, for this module, decisions.md:1228-1274 and :1305-1550 (the
+freeze table, the result-position table and the slice-0 and slice-1 grammar records) and
+TOKEN-BALLOT's reservation table; for `Compare.lean` only, the slice-dating API of
+`ConcreteSpec/Spec/GrammarData.lean` (`productionIds`, `ProductionRow.firstSlice`,
+`ProductionId.render`). Nothing here is taken from `GrammarData`: `Grammar.lean`'s section 1
+was written from the record and coincides with the generated section 1 as a set of rules, which
+was compared afterwards.
+
 The module lives under `ConcreteChecks/` instead of a new top-level `IndependentSpec/`:
 `scripts/proofs/trust_ban.sh` fixes the lakefile's library set, and the `ConcreteChecks` library's
-glob builds every file under that directory. It still imports only Lean core.
+glob builds every file under that directory. It imports nothing from the existing specification
+or compiler.
 
 ## Where the records leave a choice open
 
@@ -103,10 +119,12 @@ Each choice is marked `INTERPRETATION` at its definition. The comparison with th
 specification reports every disagreement they cause.
 
 1. Malformed versus unsupported [RP item 3, UNS] needs "a complete derivation in any slice".
-   Only the slice 0 and 1 sections of [GR] are approved; sections 2–11 are compatibility drafts
-   of decided forms. This semantics counts every section of [GR]: a token stream is derivable in
-   slice `k` when the cumulative slice-`k` grammar derives it (a general context-free recognizer,
-   `recognize`, with integer tokens of every form as `INTEGER`). Then:
+   Only the slice 0 and 1 grammars are approved; sections 2–11 of [GR] are the compatibility
+   draft of decided forms, edited where a decided record contradicts it (`Grammar.lean`). This
+   semantics counts every section of [GR]: a token stream is derivable in slice `k` when the
+   cumulative slice-`k` grammar derives it (a general context-free recognizer, `recognize`, with
+   integer tokens of every form as `INTEGER`, and every keyword, the primitive type keywords
+   included, as its own terminal). Then:
    * no slice derives it: `malformed` (`Parsed@1`) at the first token where no slice's grammar
      can continue, or the file's end;
    * the slice-0 grammar derives it and every integer is a plain decimal: eligible;
@@ -280,9 +298,11 @@ inductive Tok where
   | label
   deriving DecidableEq, Repr
 
+/-- A token, its first byte `pos` and the offset `stop` just past its last byte. -/
 structure Token where
   tok : Tok
   pos : Nat
+  stop : Nat
   deriving DecidableEq, Repr
 
 /-- Every reserved word at the pre-slice-2 lock [TOKEN-BALLOT reservation table]. `_` is
@@ -308,7 +328,7 @@ def reservedWords : List Name :=
 the one token `#[` (INTERPRETATION 5). -/
 def punctuation : List Name :=
   ["->", "::", "==", "=>", "&&", "||", "<<", ">>", "<=", ">=", "!=", "..", "#[",
-   "(", ")", "{", "}", "[", "]", ":", "=", ";", "+", ",", "-", "*", "/", "%",
+   "(", ")", r"{", "}", "[", "]", ":", "=", ";", "+", ",", "-", "*", "/", "%",
    "&", "|", "^", "<", ">", "!", "~", "."].map cs
 
 def isDigit (c : Nat) : Bool := 0x30 ≤ c && c ≤ 0x39
@@ -423,49 +443,84 @@ def afterQuote (s : List Scalar) : Option (Tok × List Scalar) :=
     if identStart c then some (.label, s.dropWhile fun x => identCont x.code) else none
   | _, _ => none
 
-/-- Tokenize decoded scalars; the error is the offset of the refusal. Every round consumes at
-least one scalar, so `lex` gives `s.length + 1` rounds and never reaches the `0` case. That
-argument is informal: it is not a Lean theorem here. -/
-def lexLoop : Nat → List Scalar → List Token → Except Nat (List Token)
+/-- The number of UTF-8 bytes of a scalar. -/
+def byteLength (c : Nat) : Nat :=
+  if c < 0x80 then 1 else if c < 0x800 then 2 else if c < 0x10000 then 3 else 4
+
+/-- The offset where the scalars `rest` start: the first one's offset, or `eof` (the file's
+length) if none is left. -/
+def startOf (eof : Nat) (rest : List Scalar) : Nat := (rest.head?.map (·.pos)).getD eof
+
+/-- After a `'` that starts no byte literal or label (`afterQuote` is `none`): the offset of the
+scalar where the byte-literal forms `'c'`, `'\e'` and `'\xhh'` stop matching, or `eof` where the
+input ends first. -/
+def quoteFailure (eof : Nat) (s : List Scalar) : Nat :=
+  let offset (k : Nat) : Nat := startOf eof (s.drop k)
+  let lowerHex (c : Nat) := isDigit c || (0x61 ≤ c && c ≤ 0x66)
+  match s.map (·.code) with
+  | 0x5C :: 0x78 :: rest =>
+    if !(rest.head?.any lowerHex) then offset 2
+    else if !((rest.drop 1).head?.any lowerHex) then offset 3
+    else offset 4
+  | 0x5C :: e :: _ =>
+    if e == 0x6E || e == 0x74 || e == 0x72 || e == 0x30 || e == 0x5C || e == 0x27 then offset 2
+    else offset 1
+  | [0x5C] => offset 1
+  | c :: _ => if 0x20 ≤ c && c ≤ 0x7E && c != 0x27 && c != 0x5C then offset 1 else offset 0
+  | [] => eof
+
+/-- Tokenize decoded scalars of a file of `eof` bytes. A refusal is the extent `[start, stop)` of
+the bytes this lexer examined to refuse, the deciding one included, with offset `eof` standing
+for the end of the file: a forbidden comment scalar; a numeric lexeme (the maximal run of
+identifier characters) and the byte that ends it; a string literal through its closing quote, or
+through the end of the file if unterminated; a `'` through the scalar where the byte-literal
+forms stop matching (`quoteFailure`); an unrecognized character. Every round consumes at least one
+scalar, so `lex` gives `s.length + 1` rounds and never reaches the `0` case. That argument is
+informal: it is not a Lean theorem here. -/
+def lexLoop (eof : Nat) : Nat → List Scalar → List Token → Except (Nat × Nat) (List Token)
   | _, [], acc => .ok acc.reverse
-  | 0, s :: _, _ => .error s.pos
+  | 0, s :: _, _ => .error (s.pos, s.pos + byteLength s.code)
   | fuel + 1, s :: rest, acc =>
     let c := s.code
-    if isSpace c then lexLoop fuel rest acc
+    if isSpace c then lexLoop eof fuel rest acc
     -- `//` comments, ended by LF or CR [R30, VETO].
     else if c == 0x2F && (rest.head?.map (·.code)) == some 0x2F then
       let (body, after) := rest.tail.span fun x => x.code != 0x0A && x.code != 0x0D
       match body.find? (fun x => forbiddenInComment x.code) with
-      | some bad => .error bad.pos
-      | none => lexLoop fuel after acc
+      | some bad => .error (bad.pos, bad.pos + byteLength bad.code)
+      | none => lexLoop eof fuel after acc
     else if identStart c then
       let (lexeme, after) := (s :: rest).span fun x => identCont x.code
       let w := lexeme.map (·.code)
       let tok := if w == [underscore] then Tok.wildcard
         else if reservedWords.contains w then Tok.word w else Tok.ident w
-      lexLoop fuel after (⟨tok, s.pos⟩ :: acc)
+      lexLoop eof fuel after (⟨tok, s.pos, startOf eof after⟩ :: acc)
     else if isDigit c then
       let (lexeme, after) := (s :: rest).span fun x => identCont x.code
       match classifyInteger (lexeme.map (·.code)) with
-      | some tok => lexLoop fuel after (⟨tok, s.pos⟩ :: acc)
-      | none => .error s.pos
+      | some tok => lexLoop eof fuel after (⟨tok, s.pos, startOf eof after⟩ :: acc)
+      | none => .error (s.pos, startOf eof after + 1)
     else if c == 0x22 then
       match splitString false rest with
       | some (body, after) =>
-        if stringBody 0 0 0 body then lexLoop fuel after (⟨.string, s.pos⟩ :: acc)
-        else .error s.pos
-      | none => .error s.pos
+        if stringBody 0 0 0 body then
+          lexLoop eof fuel after (⟨.string, s.pos, startOf eof after⟩ :: acc)
+        else .error (s.pos, startOf eof after)
+      | none => .error (s.pos, eof + 1)
     else if c == 0x27 then
       match afterQuote rest with
-      | some (tok, after) => lexLoop fuel after (⟨tok, s.pos⟩ :: acc)
-      | none => .error s.pos
+      | some (tok, after) => lexLoop eof fuel after (⟨tok, s.pos, startOf eof after⟩ :: acc)
+      | none => .error (s.pos, quoteFailure eof rest + 1)
     else
       let codes := (s :: rest).map (·.code)
       match punctuation.find? (fun p => p.isPrefixOf codes) with
-      | some p => lexLoop fuel ((s :: rest).drop p.length) (⟨.punct p, s.pos⟩ :: acc)
-      | none => .error s.pos
+      | some p =>
+        -- Punctuation is ASCII: one byte per scalar.
+        lexLoop eof fuel ((s :: rest).drop p.length) (⟨.punct p, s.pos, s.pos + p.length⟩ :: acc)
+      | none => .error (s.pos, s.pos + byteLength c)
 
-def lex (s : List Scalar) : Except Nat (List Token) := lexLoop (s.length + 1) s []
+def lex (eof : Nat) (s : List Scalar) : Except (Nat × Nat) (List Token) :=
+  lexLoop eof (s.length + 1) s []
 
 /-! ## 4. Syntax [G0, grammar section `[0]`]
 
@@ -568,7 +623,7 @@ def parseBody (eof : Nat) : Nat → List Token → Except Nat (List Stmt × Nat 
     | t :: rest =>
       if t.tok == kw "let" then
         match rest with
-        | ⟨.ident n, nAt⟩ :: rest1 => do
+        | ⟨.ident n, nAt, _⟩ :: rest1 => do
           let (_, r) ← expect eof (p ":") rest1
           let (_, r) ← expect eof (kw "u8") r
           let (_, r) ← expect eof (p "=") r
@@ -593,12 +648,12 @@ argument is informal: it is not a Lean theorem here. -/
 def parse (eof : Nat) (ts : List Token) : Except Nat Program := do
   let (_, r) ← expect eof (kw "fn") ts
   match r with
-  | ⟨.ident n, nAt⟩ :: r => do
+  | ⟨.ident n, nAt, _⟩ :: r => do
     let (_, r) ← expect eof (p "(") r
     let (_, r) ← expect eof (p ")") r
     let (_, r) ← expect eof (p "->") r
     let (_, r) ← expect eof (kw "u8") r
-    let (_, r) ← expect eof (p "{") r
+    let (_, r) ← expect eof (p r"{") r
     let (body, close, r) ← parseBody eof (2 * r.length + 2) r
     match r with
     | [] => pure ⟨n, nAt, body, close⟩
@@ -607,13 +662,13 @@ def parse (eof : Nat) (ts : List Token) : Except Nat Program := do
 
 /-! ## 5. Derivability in any slice [RP item 3, UNS, GR]
 
-A file the slice-0 grammar refuses is malformed only if no slice derives it. The decided
-grammar of every slice is the cumulative table [GR], read verbatim; `recognize` is a general
+A file the slice-0 grammar refuses is malformed only if no slice derives it. The grammar of
+every slice is the cumulative table [GR] (`Grammar.text`); `recognize` is a general
 context-free recognizer (Earley's, with nullable completion at prediction), so the answer does
 not depend on a property of the table such as LL(1). -/
 
-/-- The decided production table [GR], verbatim. -/
-def grammarText : String := include_str "../../docs/grammar/slices-0-11.grammar"
+/-- The production table [GR]. -/
+def grammarText : String := Grammar.text
 
 /-- A symbol of the table: `@Name` is a nonterminal, any other word a terminal. -/
 inductive Sym where
@@ -728,15 +783,12 @@ structure Sub where
   part : Part
   deriving Inhabited
 
-/-- Primitive type keywords other than `u8`: the table's `PRIMITIVE` [BAL Q1]. -/
-def primitiveWords : List Name :=
-  ["i8", "i16", "i32", "i64", "u16", "u32", "u64", "bool", "Unit", "char"].map cs
-
 def nameString (n : Name) : String := n.foldl (fun s c => s.push (Char.ofNat c)) ""
 
-/-- The table's terminal for a token. -/
+/-- The table's terminal for a token: every reserved word, each primitive type keyword included,
+is its own terminal (`Grammar.lean`, edit 1). -/
 def terminal : Tok → String
-  | .word w => if primitiveWords.contains w then "PRIMITIVE" else nameString w
+  | .word w => nameString w
   | .wildcard => "WILDCARD"
   | .ident _ => "IDENT"
   | .integer _ _ => "INTEGER"
@@ -1009,8 +1061,8 @@ def front (src : List UInt8) : Except (Refusal × Nat) Program :=
   match decode 0 src with
   | .error pos => .error (.lexed, pos)
   | .ok scalars =>
-    match lex scalars with
-    | .error pos => .error (.lexed, pos)
+    match lex src.length scalars with
+    | .error (pos, _) => .error (.lexed, pos)
     | .ok toks =>
       match syntaxStage src.length toks with
       | .error r => .error r

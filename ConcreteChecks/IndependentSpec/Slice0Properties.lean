@@ -10,8 +10,8 @@ compiler.
 Examples are of two kinds. `example … := by decide +kernel` is checked by the kernel. `#guard`
 is evaluated by Lean's interpreter on every build and is a test, not a proof: it is used exactly
 for the files the slice-0 grammar refuses, whose classification runs the general recognizer over
-the twelve grammars of the table (`anySlice`); the kernel would have to reduce the 22,169-byte
-`grammarText` (line splitting, compilation, nullable fixed points) and then the Earley sets, which
+the twelve grammars of the table (`anySlice`); the kernel would have to reduce the table text
+`Grammar.text` (line splitting, compilation, nullable fixed points) and then the Earley sets, which
 is impractical.
 -/
 
@@ -23,10 +23,10 @@ namespace ConcreteChecks.IndependentSpec.Slice0
 -- change to the table changes this file in the same commit.
 #guard (parseTable grammarText).isSome
 #guard table.length == 12
-#guard (table.map List.length) == [18, 25, 46, 131, 51, 10, 131, 79, 74, 108, 29, 18]
+#guard (table.map List.length) == [10, 25, 53, 140, 51, 10, 130, 79, 74, 108, 29, 28]
 -- Every terminal of the table is a token this lexer produces (`terminal`).
 #guard (table.flatten.flatMap (·.rhs)).all fun
-  | .t s => ["IDENT", "INTEGER", "BYTE", "STRING", "LABEL", "WILDCARD", "PRIMITIVE"].contains s
+  | .t s => ["IDENT", "INTEGER", "BYTE", "STRING", "LABEL", "WILDCARD"].contains s
       || reservedWords.any (nameString · == s) || punctuation.any (nameString · == s)
   | .n _ => true
 
@@ -36,15 +36,13 @@ The rows of the refusal-precedence table ([RP], "Expected freeze outputs") use t
 `fn main() -> u8 { `. Each example states the record's rule and offset. -/
 
 /-- The table's one-line prefix. -/
-def pre : String := "fn main() -> u8 { "
+def pre : String := r"fn main() -> u8 { "
 
 /-- `return ; @ }`: `Slice0Rules.Lexed@2` at `@` `[27, 28)`. -/
 example : run .checked (ascii (pre ++ "return ; @ }")) = .refused .lexed 27 := by decide +kernel
-/- `return ; }`: the record says `Slice0Rules.Parsed@1` at `;` `[25, 26)` ("Lex-passing
-neighbor"). This semantics finds a complete derivation in the slice-6 draft section of [GR]
-(the optional return payload, `ReturnValue`), so it refuses as unsupported in slice 0, required
-slice 6, at the same `;`. A finding: the record's row and the draft disagree (Compare.lean F2). -/
-#guard run .checked (ascii (pre ++ "return ; }")) == .refused (.unsupported 6) 25
+/- `return ; }`: `Slice0Rules.Parsed@1` at `;` `[25, 26)` ("Lex-passing neighbor"; no slice
+admits it, so the table drops the slice-6 draft's empty `ReturnValue`, `Grammar.lean` edit 2). -/
+#guard run .checked (ascii (pre ++ "return ; }")) == .refused .malformed 25
 /- `return missing }`: `Slice0Rules.Parsed@1` at `}` `[33, 34)`. -/
 #guard run .checked (ascii (pre ++ "return missing }")) == .refused .malformed 33
 /-- `return missing; }`: `Slice0Rules.LocalBound@1` at `missing` `[25, 32)`. -/
@@ -60,12 +58,12 @@ example : run .checked (ascii (pre ++ "return 255 + 1; }")) = .refused .addition
 example : run .unchecked (ascii (pre ++ "return 255 + 1; }")) = .trap 29 := by decide +kernel
 /- `let Option {} = 1; return 0; }`, slice 0: `Slice0Rules.AdmittedProduction@3` at `{`
 `[29, 30)`; "least grammar slice 1". -/
-#guard run .checked (ascii (pre ++ "let Option {} = 1; return 0; }")) == .refused (.unsupported 1) 29
+#guard run .checked (ascii (pre ++ r"let Option {} = 1; return 0; }")) == .refused (.unsupported 1) 29
 /- Its malformed neighbors: ending after `1` → `Slice0Rules.Parsed@1` at EOF `[35, 35)`; ending
 with `1 }` → at `}` `[36, 37)`; bare `let Option {} = 1` → at `let` `[0, 3)`. -/
-#guard run .checked (ascii (pre ++ "let Option {} = 1")) == .refused .malformed 35
-#guard run .checked (ascii (pre ++ "let Option {} = 1 }")) == .refused .malformed 36
-#guard run .checked (ascii "let Option {} = 1") == .refused .malformed 0
+#guard run .checked (ascii (pre ++ r"let Option {} = 1")) == .refused .malformed 35
+#guard run .checked (ascii (pre ++ r"let Option {} = 1 }")) == .refused .malformed 36
+#guard run .checked (ascii r"let Option {} = 1") == .refused .malformed 0
 /-- `let Option: u8 = 1; return Option; }`: `Slice0Rules.UnreservedLocal@2` at `Option`
 `[22, 28)`. -/
 example : run .checked (ascii (pre ++ "let Option: u8 = 1; return Option; }"))
@@ -77,51 +75,58 @@ example : run .unchecked (ascii (pre ++ "return (42); }")) = .exit 42 := by deci
 /-! Examples from [CS0], [SURF], [A23], [G0] and the 2026-11-25 grammar note. -/
 
 /-- Exit 42 from `20 + 22`. -/
-example : run .checked (ascii "fn main() -> u8 { return 20 + 22; }") = .exit 42 := by decide +kernel
+example : run .checked (ascii r"fn main() -> u8 { return 20 + 22; }") = .exit 42 := by decide +kernel
 /-- Exit 255 at the representable boundary. -/
-example : run .checked (ascii "fn main() -> u8 { let x: u8 = 200; return x + 55; }")
+example : run .checked (ascii r"fn main() -> u8 { let x: u8 = 200; return x + 55; }")
     = .exit 255 := by decide +kernel
 /-- Out-of-range literal refusal. -/
-example : run .checked (ascii "fn main() -> u8 { return 256; }") = .refused .literalRange 25 := by
+example : run .checked (ascii r"fn main() -> u8 { return 256; }") = .refused .literalRange 25 := by
   decide +kernel
 /-- Unused-binding refusal. -/
-example : run .checked (ascii "fn main() -> u8 { let x: u8 = 1; return 1; }")
+example : run .checked (ascii r"fn main() -> u8 { let x: u8 = 1; return 1; }")
     = .refused .unusedBinding 22 := by decide +kernel
 /-- A leading zero is refused, so no literal reads as octal; `0` itself is a literal. -/
-example : run .checked (ascii "fn main() -> u8 { return 007; }") = .refused .lexed 25 := by decide +kernel
-example : run .checked (ascii "fn main() -> u8 { return 0; }") = .exit 0 := by decide +kernel
+example : run .checked (ascii r"fn main() -> u8 { return 007; }") = .refused .lexed 25 := by decide +kernel
+example : run .checked (ascii r"fn main() -> u8 { return 0; }") = .exit 0 := by decide +kernel
 /-- A statement after `return` is refused as unreachable code. -/
-example : run .checked (ascii "fn main() -> u8 { return 1; return 2; }")
+example : run .checked (ascii r"fn main() -> u8 { return 1; return 2; }")
     = .refused .unreachable 28 := by decide +kernel
 /-- The function must be `main`. -/
-example : run .checked (ascii "fn f() -> u8 { return 0; }") = .refused .entryName 3 := by decide +kernel
+example : run .checked (ascii r"fn f() -> u8 { return 0; }") = .refused .entryName 3 := by decide +kernel
 /-- Falling through to `}` is refused. -/
-example : run .checked (ascii "fn main() -> u8 { }") = .refused .noReturn 18 := by decide +kernel
+example : run .checked (ascii r"fn main() -> u8 { }") = .refused .noReturn 18 := by decide +kernel
 /-- `0x2A` is a lexical error (uppercase hexadecimal digits are refused [BAL item 11], which
 postdates the 2026-11-25 note's `0x2A` example); `0x2a` is a form of slice 2, refused with
 `Slice0Rules.DecimalLiteral@1` [RP item 3], and so is the suffixed `1u8`. -/
-example : run .checked (ascii "fn main() -> u8 { return 0x2A; }") = .refused .lexed 25 := by decide +kernel
-example : run .checked (ascii "fn main() -> u8 { return 0x2a; }")
+example : run .checked (ascii r"fn main() -> u8 { return 0x2A; }") = .refused .lexed 25 := by decide +kernel
+example : run .checked (ascii r"fn main() -> u8 { return 0x2a; }")
     = .refused (.unsupportedLiteral 2) 25 := by decide +kernel
-example : run .checked (ascii "fn main() -> u8 { return 1u8; }")
+example : run .checked (ascii r"fn main() -> u8 { return 1u8; }")
     = .refused (.unsupportedLiteral 2) 25 := by decide +kernel
 /- Decided forms of later slices are "not supported in this slice" [UNS], located at the first
 token slice 0 cannot consume, with the least slice of [GR] that derives the file: parameters
 (slice 5), a trailing expression (slice 3), unary minus (slice 2). -/
-#guard run .checked (ascii "fn main(x: u8) -> u8 { return 1; }") == .refused (.unsupported 5) 8
-#guard run .checked (ascii "fn main() -> u8 { x }") == .refused (.unsupported 3) 18
-#guard run .checked (ascii "fn main() -> u8 { return -1; }") == .refused (.unsupported 2) 25
+#guard run .checked (ascii r"fn main(x: u8) -> u8 { return 1; }") == .refused (.unsupported 5) 8
+#guard run .checked (ascii r"fn main() -> u8 { x }") == .refused (.unsupported 3) 18
+#guard run .checked (ascii r"fn main() -> u8 { return -1; }") == .refused (.unsupported 2) 25
+/- Each primitive type keyword enters at its first local annotation (decisions.md:1268-1274,
+`Grammar.lean` edit 1): the integer widths at slice 2, `bool` and `Unit` at slice 3, `char` at
+slice 11. The witness is the type keyword, the first token slice 0 cannot consume. -/
+#guard run .checked (ascii (pre ++ "let x: i8 = 1; return 0; }")) == .refused (.unsupported 2) 25
+#guard run .checked (ascii (pre ++ "let x: bool = 1; return 0; }")) == .refused (.unsupported 3) 25
+#guard run .checked (ascii (pre ++ "let x: Unit = 1; return 0; }")) == .refused (.unsupported 3) 25
+#guard run .checked (ascii (pre ++ "let x: char = 1; return 0; }")) == .refused (.unsupported 11) 25
 /- An invalid program is never classified as unsupported [UNS]: `return 1 1;` has no derivation
 in any slice. -/
-#guard run .checked (ascii "fn main() -> u8 { return 1 1; }") == .refused .malformed 27
+#guard run .checked (ascii r"fn main() -> u8 { return 1 1; }") == .refused .malformed 27
 /-- No shadowing of a visible local. -/
-example : run .checked (ascii "fn main() -> u8 { let x: u8 = 1; let x: u8 = x; return x; }")
+example : run .checked (ascii r"fn main() -> u8 { let x: u8 = 1; let x: u8 = x; return x; }")
     = .refused .shadowedBinder 37 := by decide +kernel
 /-- A raw U+FEFF (EF BB BF) is refused anywhere, including at the start of the file. -/
-example : run .checked ([0xEF, 0xBB, 0xBF] ++ ascii "fn main() -> u8 { return 0; }")
+example : run .checked ([0xEF, 0xBB, 0xBF] ++ ascii r"fn main() -> u8 { return 0; }")
     = .refused .lexed 0 := by decide +kernel
 /-- CRLF line endings and `//` comments are accepted. -/
-example : run .checked (ascii "// c\r\nfn main() -> u8 {\r\n  return 1; // one\r\n}\r\n")
+example : run .checked (ascii s!"// c\r\nfn main() -> u8 \{\r\n  return 1; // one\r\n}\r\n")
     = .exit 1 := by decide +kernel
 
 /-! ## The two routes -/

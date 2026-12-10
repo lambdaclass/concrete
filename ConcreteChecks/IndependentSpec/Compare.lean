@@ -2,6 +2,7 @@ import ConcreteChecks.IndependentSpec.Slice0
 import Concrete.Driver.Registry
 import ConcreteSpec.Spec.Slice0SourceSemantics
 import ConcreteSpec.Spec.GrammarData
+import Std.Data.HashSet
 /-!
 # Comparing the independent slice-0 semantics with the existing specification
 
@@ -15,122 +16,135 @@ as `RuleId` values (declaration name and revision), not as rendered text.
 ## Status
 
 * Proved (`Agreement.lean`): the decoders accept the same files with the same scalars
-  (`decode_agrees`, all byte lists); the evaluators agree on every existing source program the
-  independent surface preparation accepts (`run_agree`); whole files agree on both routes on a
-  bounded fragment of 144 files (`fragment_agrees`, by kernel evaluation of the existing sparse
-  parser).
+  (`decode_agrees`, all byte lists); the evaluators have the same raw outcome on every existing
+  source program whose independent translation the independent surface preparation and Core
+  checking accept (`run_agree`; those two premises are not derived from the registered front
+  end's admission); whole files agree on both routes on a bounded fragment of 139 distinct files
+  (`fragment_agrees`, by kernel evaluation of the existing sparse parser).
 * `Equivalent` (same outcome, same rule, same offset, on every file and route) is false. Every
-  disagreement in the corpora is explained by the smallest set of findings whose counterfactual
-  reading (`Reading`) reproduces the existing outcome exactly; a disagreement no set reproduces
-  is unexplained and fails the build (`#guard` below). There is no catch-all class.
+  disagreement in the corpora is explained by the smallest sets of findings whose counterfactual
+  reading (`Reading`) reproduces the existing outcome exactly (rule, offset and `required` all
+  equal), or, for an existing lexical refusal, by the token or refused unit that contains its
+  offset (`lexicalCause`, exact token ends). When two smallest sets both reproduce it, both are
+  reported. A disagreement no set reproduces is unexplained and fails the build (`#guard` below).
+  There is no catch-all class.
 * `AcceptedEquivalent` (same accepted files, same exit status, same trap site) beyond the proved
-  parts is tested, not proved: `acceptedAgree` holds on the build corpus (3,730 files, both
-  routes, `#guard` on every build; 156 checked exits, 156 unchecked exits, 14 unchecked traps)
-  and on the full corpus (`fullCorpus`: 85,652 files, both routes; 324 checked exits, 324
-  unchecked exits, 526 unchecked traps; `#eval` run at commit f9b902e7a, 14 minutes, not on
-  every build). `sliceZeroAgrees` holds on both corpora.
-* Counts (file × route), build corpus: F1 84, F2 1,804, F3 264, F4 46, F5 10, F6 16, unexplained
-  0. Full corpus: F1 4,084, F2 21,662, F3 264, F4 46, F5 10, F6 16, unexplained 0; no
-  disagreement needed more than one finding.
+  parts is tested, not proved: `acceptedAgree` holds on the build corpus (`buildCorpus`: 3,730
+  entries, 3,698 distinct byte strings, both routes, `#guard` on every build; 156 checked exits,
+  156 unchecked exits, 14 unchecked traps) and on the full corpus (`fullCorpus`: 85,652
+  entries, 85,178 distinct byte strings, both routes; 324 checked exits,
+  324 unchecked exits, 526 unchecked traps; run with `#eval` on the round-3
+  sources, 19 minutes, not on every build). `sliceZeroAgrees` holds on both corpora.
+* Counts (entry × route), build corpus: F2 1,768, F1 84, F3 264, F5 10, F6 16, F4 46, F2 or F4
+  (both reproduce) 6, unexplained 0. Full corpus: F2 21,288, F1 4,084, F3 264, F5 10, F6 16, F4
+  46, F2 or F4 6, unexplained 0. No disagreement needs more than one finding.
 
 ## Findings
 
-Each finding states both sides, the records with full quotes, and the ruling.
+Each finding states both sides, the records with full quotes, and the ruling. Line numbers are
+those of `docs/decisions.md` at this revision.
 
 F1 `unusedAtDischarge`. Independent: an unused `let` is refused at its binder, before later
 statements are judged (INTERPRETATION 2). Existing: `Slice0Rules.LocalsUsed@1` at the `return`,
-after every initializer is judged. decisions.md:1106: "**Decided rule:** **stage order, first
+after every initializer is judged. decisions.md:1228: "**Decided rule:** **stage order, first
 violation in source order within a stage.** Each file reports the refusal of the first stage
 that fails, in the order lexer, then parser, then checker. Within that stage, the earliest
-primary occurrence wins." decisions.md:1118: "Core checking inspects declarations in source
-order, statements left-to-right, then terminator discharge." decisions.md:6000 (OD62) gives the
-rule, "Every bound name used or `_`", but no rule ID or primary location. Ruling (review round
-1): UNDECIDED. :1106 favours the binder (the earliest primary occurrence); :1118 places the use
-check at terminator discharge, which favours the `return`. The records should name the rule and
-its primary location.
+primary occurrence wins." decisions.md:1240: "Core checking inspects declarations in source
+order, statements left-to-right, then terminator discharge." decisions.md:6123 (OD62) gives the
+rule, "Every bound name used or `_`", but no rule ID or primary location. Ruling: UNDECIDED,
+awaiting the owner. :1228 favours the binder (the earliest primary occurrence); :1240 places the
+use check at terminator discharge, which favours the `return`. The records should name the rule
+and its primary location.
 
-F2 `earlyGrammar`. Independent: "any slice" is the decided grammar of slices 0-11
-(`docs/grammar/slices-0-11.grammar`, [GR]); a file no section derives is malformed, at the
-furthest token any section reaches. Existing: one shared 78-production early grammar
-(`ConcreteSpec.GrammarData`), which derives fewer files and stops elsewhere
-(`fn main() -> u8 { x }`: independent unsupported, required 3, at `x`; existing `Parsed@1` at
-`}`). decisions.md:1115: "**Malformed** (no complete derivation in any slice): refuses with
-`Slice0Rules.Parsed@1` at the first unexpected token, trailing token, or zero-width physical EOF
-(computed from the entry file after trailing trivia). Never classified as unsupported". The
-records do not say whether "any slice" means the decided grammar drafts or the grammar the
-compiler implements. The table row decisions.md:1127 favours the existing side on one file:
-"*(Lex-passing neighbor `return ; }` → `Slice0Rules.Parsed@1` at `;` `[25, 26)` 1:26.)*",
-while the slice-6 section of [GR] derives `return ;` (optional `ReturnValue`). Ruling:
-UNDECIDED; the drafts and the :1127 row conflict and the records should say which grammar
-decides derivability.
+F2 `earlyGrammar`. Independent: "any slice" is the grammar of slices 0-11 (`Grammar.text`:
+sections 0 and 1 from the approved grammars, sections 2-11 from the decided-form draft); a file
+no section derives is malformed, at the furthest token any section reaches. Existing: the
+early recognition catalog (`ConcreteSpec.GrammarData.productionIds`, 78 productions dated by
+first slice), which derives fewer files and stops elsewhere (`fn main() -> u8 { x }`:
+independent unsupported, required 3, at `x`; existing `Parsed@1` at `}`). decisions.md:1237:
+"**Malformed** (no complete derivation in any slice): refuses with `Slice0Rules.Parsed@1` at the
+first unexpected token, trailing token, or zero-width physical EOF (computed from the entry file
+after trailing trivia). Never classified as unsupported". The records do not say whether "any
+slice" means the decided grammar drafts or the grammar the compiler implements. Ruling: UNDECIDED.
+Since round 3 the table follows the decided freeze row decisions.md:1249 (`return ; }` →
+`Parsed@1` at `;`), so that file is no longer a disagreement.
 
-F3 `lexicalLocation`. Independent: a lexical refusal starts at the token (or UTF-8 sequence)
-start. Existing: at the first offending byte (`007` at the second `0`, `0x2A` at `A`, an invalid
-sequence at its bad continuation byte). [LIT]: "malformed adjacent text refused as one token";
-[RP item 2]: "stops at the first invalid UTF-8 byte sequence". Ruling: UNDECIDED. The records fix
-neither offset; the table's lexical rows are single-byte characters.
+F3 `lexicalLocation`. Independent: a lexical refusal starts at the refused unit (the UTF-8 sequence
+or the lexeme). Existing: at the first offending byte inside it, or at the position of a missing
+part (`007` at the second `0`, `0x;` at `;` where a digit is missing, an invalid sequence at its
+bad continuation byte, a cut sequence at the end of the file). decisions.md:1235 (lexer): "Token
+recognition then stops at the first unrecognized character, forbidden raw scalar in a literal or
+comment, invalid escape, malformed integer, or unterminated literal"; the lexer approval at
+decisions.md:3286-3287: "malformed adjacent text refused as one token". Ruling: UNDECIDED, awaiting
+the owner. The records fix neither offset; the table's lexical rows are single-byte characters.
 
 F4 `laterPunctuation`. Independent: every punctuation spelling in the ballot lexes, so a
 spelling of a later slice (`&`, `,`, `<`, `>>`, `#[`, ...) is refused as unsupported at the
 parser stage. Existing: those are unrecognized characters (`Slice0Rules.Lexed@2`), unless they
-split into slice-0 spellings (`==` as `=` `=`). decisions.md:2812-2814 (owner, 2026-11-06): "A
+split into slice-0 spellings (`==` as `=` `=`). decisions.md:2935-2937 (owner, 2026-11-06): "A
 form the language decides but the current slice does not yet support gets its own refusal, \"not
 supported in this slice\", distinct from a refusal of an invalid program, so the two are never
-confused." decisions.md:1180: "After the lock, later slices add productions and never token
+confused." decisions.md:1302: "After the lock, later slices add productions and never token
 classes." Ruling: INDEPENDENT. A decided later form is refused as unsupported, not as invalid.
 
-F5 `laterLiteral`. Independent: `1_0`, `0x2a`, `'\x41'`, `'\xff'` and `"\u{41}"` are decided
-forms of later slices, refused as unsupported (`DecimalLiteral@1` for integers). Existing:
-`Slice0Rules.Lexed@2`. decisions.md:2812-2814 as in F4. decisions.md:1179: "Allow `_` between
-digits. Refuse it immediately after a radix prefix. All hexadecimal digits are lowercase. Refuse
-redundant type suffixes, including `255u8` where `u8` is expected. UTF-8 strings admit `\u{...}`
-for Unicode scalar values and refuse surrogate code points and `\xHH`. Byte escapes `'\x00'`
-through `'\xff'` take exactly two lowercase hexadecimal digits." decisions.md:1220: "Forms decided
-for later slices, like `0x2A`, `let mut` and `if`, get \"not supported in slice 0\" instead of a
-syntax error." (`0x2A` there predates the lowercase rule of :1179; this semantics reads the
-decided spelling `0x2a`.) TOKEN-BALLOT records the production gap for all four forms (R-0722).
-Ruling: INDEPENDENT.
+F5 `laterLiteral`. Independent: `1_0`, `'\x41'`, `'\xff'` and `"\u{41}"` are decided forms of
+later slices, refused as unsupported (`DecimalLiteral@1` for the integer, `AdmittedProduction@3`
+for the others). Existing: `Slice0Rules.Lexed@2`. (`0x2a` is not in this finding: both sides
+refuse it with `DecimalLiteral@1` at the literal, `required` 2.) decisions.md:2935-2937 as in
+F4. decisions.md:1301: "Allow `_` between digits. Refuse it immediately after a radix prefix. All
+hexadecimal digits are lowercase. Refuse redundant type suffixes, including `255u8` where `u8` is
+expected. UTF-8 strings admit `\u{...}` for Unicode scalar values and refuse surrogate code points
+and `\xHH`. Byte escapes `'\x00'` through `'\xff'` take exactly two lowercase hexadecimal
+digits." decisions.md:1342: "Forms decided for later slices, like `0x2A`, `let mut` and `if`, get
+\"not supported in slice 0\" instead of a syntax error." (`0x2A` there predates the lowercase rule
+of :1301; this semantics reads the decided spelling `0x2a`.) TOKEN-BALLOT records the production
+gap for these forms (R-0722). Ruling: INDEPENDENT.
 
 F6 `suffixTyping`. Independent: a suffixed literal (`1u8`) is a slice-2 token form, so a file
-using one is unsupported (`DecimalLiteral@1`, required 2) at the parser stage. Existing: the
-parser admits it with `required` 1, and surface preparation refuses it with
-`Slice0Rules.ExpectedTypeLiteral@1`, a checker rule. decisions.md:1116: "**Unsupported at
-`source.slice`** (complete derivation exists with least admitting grammar slice `required >
-source.slice`, computed as the maximum across all selected rows and token forms including integer
-radix): refuses as unsupported carrying whole-stream `required` and the earliest out-of-slice
-witness in source order (tracked separately so a later increase in `required` preserves the
-first witness: `Slice0Rules.AdmittedProduction@3` or `Slice0Rules.DecimalLiteral@1`)."
-decisions.md:3168-3170: "Complementary suffix typing revises [OD31](#od31), [OD138](#od138) and
-[Q6.2](#decided-2026-11-05-q6-2-fields): a suffix is required without an expected-type position
-and refused with one; the struct example becomes `S { a: 200 }`." decisions.md:5083: "**My
-pick:** a suffix only where nothing else gives the type, as Codex and agy say. Under this rule
-`let x: u8 = 200u8;` is refused as redundant, and so is `x + 1u8`." decisions.md:1179: "Refuse
-redundant type suffixes, including `255u8` where `u8` is expected." ROADMAP.md:432: "In the Lean
-spec, refuse a suffix when the literal's position already has a resolved integer type." README
-(docs/grammar/README.md:52): "Literal checks exercise both sides of the Slice 2 radix boundary,
-including suffixed decimals."; :54: "The slice-2 type checker refuses a literal suffix whenever
-the literal's position already has a resolved integer type." Ruling (review round 1):
-UNDECIDED, the recorded stage text leaning existing: the suffix rule is stated as a type-checker
-rule (:1179, ROADMAP:432, README:54), while :1116 counts token forms in `required`. The
-consequence differs beyond the rule: on `abort(); return 1u8;` both refuse as unsupported but
-the existing `required` is 1 and the independent one 2.
+using one is unsupported (`DecimalLiteral@1`, required 2) at the parser stage. Existing: a
+suffixed decimal is a token form the parser admits without raising `required` (its token
+requirement is 0), and surface preparation refuses it with `Slice0Rules.ExpectedTypeLiteral@1`,
+a checker rule (`return 1u8;`: `ExpectedTypeLiteral@1` at 25). decisions.md:1238:
+"**Unsupported at `source.slice`** (complete derivation exists with least admitting grammar slice
+`required > source.slice`, computed as the maximum across all selected rows and token forms
+including integer radix): refuses as unsupported carrying whole-stream `required` and the
+earliest out-of-slice witness in source order (tracked separately so a later increase in
+`required` preserves the first witness: `Slice0Rules.AdmittedProduction@3` or
+`Slice0Rules.DecimalLiteral@1`)." decisions.md:3291-3293: "Complementary suffix typing revises
+[OD31](#od31), [OD138](#od138) and [Q6.2](#decided-2026-11-05-q6-2-fields): a suffix is
+required without an expected-type position and refused with one; the struct example becomes
+`S { a: 200 }`." decisions.md:5206: "**My pick:** a suffix only where nothing else gives the
+type, as Codex and agy say. Under this rule `let x: u8 = 200u8;` is refused as redundant, and so
+is `x + 1u8`." decisions.md:1301: "Refuse redundant type suffixes, including `255u8` where `u8`
+is expected." ROADMAP.md:434: "In the Lean spec, refuse a suffix when the literal's position
+already has a resolved integer type." `docs/grammar/README.md:52`: "Literal checks exercise both
+sides of the Slice 2 radix boundary, including suffixed decimals."; :54: "The slice-2 type
+checker refuses a literal suffix whenever the literal's position already has a resolved integer
+type." Ruling: UNDECIDED, awaiting the owner; the recorded stage text leans existing: the
+suffix rule is stated as a type-checker rule (:1301, ROADMAP:434, README:54), while :1238 counts
+token forms in `required`. The consequence differs beyond the rule: on `abort(); return 1u8;`
+both refuse with `AdmittedProduction@3` at `abort`, the existing `required` 1 (from the slice-1
+`abort();` statement; the suffix adds nothing) and the independent one 2 (the suffix).
 
-## Disagreements new in round 2
-
-The malformed/unsupported split produced these rows (independent / existing, both routes):
+## Disagreements by example (checked route; the unchecked route gives the same)
 
 | File body | Independent | Existing | Finding |
 |---|---|---|---|
 | `fn main(x: u8) -> u8 { return 1; }` | unsupported, required 5, @8 | `Parsed@1` @8 | F2 |
 | `{ x }` | unsupported, required 3, @18 | `Parsed@1` @20 | F2 |
 | `return -1;` | unsupported, required 2, @25 | `Parsed@1` @25 | F2 |
-| `return 1 == 1;` | unsupported, required 3, @27 | `Parsed@1` @27 | F2 |
-| `return a::b;` | unsupported, required 6, @26 | `Parsed@1` | F2 |
-| `return ;` | unsupported, required 6, @25 | `Parsed@1` @25 | F2 (:1127 row) |
+| `return 1 == 1;` | unsupported, required 3, @27 | `Parsed@1` @27 | F2 or F4 |
+| `return a::b;` | unsupported, required 6, @26 | `Parsed@1` @26 | F2 or F4 |
 | `{ u8 }` | malformed @21 | `Parsed@1` @18 | F2 |
-| a second `fn` | unsupported, required 5 | `Parsed@1` | F2 |
-| `abort(); return 1u8;` | `AdmittedProduction@3`, required 2 | same rule, required 1 | F6 |
+| a second `fn` | unsupported, required 5, @30 | `Parsed@1` @30 | F2 |
+| `abort(); return 1u8;` | `AdmittedProduction@3`, required 2, @18 | same rule and offset, required 1 | F6 |
+| `return 1u8;` | `DecimalLiteral@1`, required 2, @25 | `ExpectedTypeLiteral@1` @25 | F6 |
 | `#[inline]` | unsupported, required 5, @0 | `Lexed@2` @0 | F4 |
+| `return 1_0;` | `DecimalLiteral@1`, required 2, @25 | `Lexed@2` @26 | F5 |
+| `return "\u{41}";` | unsupported, required 11, @25 | `Lexed@2` @27 | F5 |
+
+Round 3 brought `return ; }`, `let x: bool = 1;` (required 3) and `let x: char = 1;` (required 11)
+into agreement with the existing side.
 
 No disagreement involves an exit status or a trap.
 -/
@@ -266,7 +280,7 @@ def tokenAlphabet : List String :=
 
 def tokenPrograms (n : Nat) : List String :=
   (List.range (n + 1)).flatMap fun k => (sequences tokenAlphabet k).map fun toks =>
-    "fn main() -> u8 { " ++ " ".intercalate toks ++ " }"
+    r"fn main() -> u8 { " ++ " ".intercalate toks ++ " }"
 
 /-- Structured programs: well-formed bodies of up to `stmts` statements over a small set of
 names and literals, so that the checker and the run are reached. -/
@@ -285,7 +299,7 @@ def statements (compound : Bool) : List String :=
 
 def structuredPrograms (stmts : Nat) (compound : Bool) : List String :=
   (List.range (stmts + 1)).flatMap fun k => (sequences (statements compound) k).map fun ss =>
-    "fn main() -> u8 { " ++ " ".intercalate ss ++ " }"
+    r"fn main() -> u8 { " ++ " ".intercalate ss ++ " }"
 
 /-- Header variants: entry names, reserved and released binders, layout and comments. -/
 def headerPrograms : List String :=
@@ -294,24 +308,24 @@ def headerPrograms : List String :=
   (["Option", "abort", "main", "widen", "vec_pop", "alloc_array", "Vec", "math", "self", "as", "_",
     "_x", "x1", "if", "i8", "Copy", "Fs", "move", "struct", "type", "f64", "byte_at"].map fun n =>
       s!"fn main() -> u8 \{ let {n}: u8 = 1; return {n}; }") ++
-  ["fn main() -> u8 {\n  return 1;\n}\n", "fn main() -> u8 {\r\n  return 1;\r\n}\r\n",
-   "fn main() -> u8 { return 1; } // end", "// c\nfn main() -> u8 { return 1; }",
-   "fn main() -> u8 { return 1; }//", "fn main() -> u8 { return 1; } /* c */",
-   "fn main() -> u8 { return 1; }\r", "fn main() -> u8 {\treturn 1; }",
-   "fn main() -> u8 { return 1 // c\n; }", "fn main() -> u8 { return 1; } // \t tab",
-   "fn main() -> u8 { return 1; } // \u202e bidi", "fn main() -> u8 { return 1; } // é",
-   "fn main() -> u8 { return 1; } // \u2028", "fn main() -> u8 { return 1; } // \x7f",
-   "fn main() -> u8 { return 1; } // \x01", "fn main() -> u8 { return 1; } // \r x",
-   "fn main() -> u8 { return 1; } é", "fn main () -> u8 { return 1; }",
-   "fn main() -> u8 { return 1; } fn main() -> u8 { return 1; }", "", " ", "fn",
-   "struct S {} fn main() -> u8 { return 1; }"]
+  [s!"fn main() -> u8 \{\n  return 1;\n}\n", s!"fn main() -> u8 \{\r\n  return 1;\r\n}\r\n",
+   r"fn main() -> u8 { return 1; } // end", s!"// c\nfn main() -> u8 \{ return 1; }",
+   r"fn main() -> u8 { return 1; }//", r"fn main() -> u8 { return 1; } /* c */",
+   s!"fn main() -> u8 \{ return 1; }\r", s!"fn main() -> u8 \{\treturn 1; }",
+   s!"fn main() -> u8 \{ return 1 // c\n; }", s!"fn main() -> u8 \{ return 1; } // \t tab",
+   s!"fn main() -> u8 \{ return 1; } // \u202e bidi", r"fn main() -> u8 { return 1; } // é",
+   s!"fn main() -> u8 \{ return 1; } // \u2028", s!"fn main() -> u8 \{ return 1; } // \x7f",
+   s!"fn main() -> u8 \{ return 1; } // \x01", s!"fn main() -> u8 \{ return 1; } // \r x",
+   r"fn main() -> u8 { return 1; } é", r"fn main () -> u8 { return 1; }",
+   r"fn main() -> u8 { return 1; } fn main() -> u8 { return 1; }", "", " ", "fn",
+   r"struct S {} fn main() -> u8 { return 1; }"]
 
 /-- Integer and literal spellings in return position. -/
 def literalPrograms : List String :=
   ["0", "00", "01", "007", "10", "255", "256", "1000", "99999999999999999999999", "0x2a", "0x2A",
    "0xff", "0x", "0x_1", "0b1", "0b2", "0o7", "0o8", "1_0", "1__0", "1_", "0_1", "1u8", "0u8",
    "1u9", "1U8", "200u8foo", "1i8", "0xffu8", "1abc", "1.5", "1e3", "'a'", "'\\n'", "'\\x41'",
-   "'\\xff'", "'\\q'", "'ab'", "'", "\"s\"", "\"\\u{41}\"", "\"\\u{d800}\"", "\"\\x41\"", "\"a",
+   "'\\xff'", "'\\q'", "'ab'", "'", "\"s\"", s!"\"\\u\{41}\"", s!"\"\\u\{d800}\"", "\"\\x41\"", "\"a",
    "\"\t\"", "true", "x", "-1", "~1", "1 - 1", "1 * 1", "1 >> 1", "1 == 1", "#", "@", "$", "?",
    "`", "\\", "'outer", "1 .. 2", "a::b", "_"].map fun l => s!"fn main() -> u8 \{ return {l}; }"
 
@@ -319,8 +333,8 @@ def literalPrograms : List String :=
 def bytePrograms : List (List UInt8) :=
   (List.range 256).flatMap fun b =>
     let b := UInt8.ofNat b
-    [Slice0.ascii "fn main() -> u8 { return 1; " ++ [b] ++ Slice0.ascii " }",
-     Slice0.ascii "fn main() -> u8 { return 1; } //" ++ [b]]
+    [Slice0.ascii r"fn main() -> u8 { return 1; " ++ [b] ++ Slice0.ascii " }",
+     Slice0.ascii r"fn main() -> u8 { return 1; } //" ++ [b]]
 
 /-- UTF-8 edge sequences inside a comment. -/
 def utf8Programs : List (List UInt8) :=
@@ -328,27 +342,27 @@ def utf8Programs : List (List UInt8) :=
    [0xED, 0x9F, 0xBF], [0xEF, 0xBB, 0xBF], [0xF0, 0x8F, 0x80, 0x80], [0xF0, 0x90, 0x80, 0x80],
    [0xF4, 0x8F, 0xBF, 0xBF], [0xF4, 0x90, 0x80, 0x80], [0xF5, 0x80, 0x80, 0x80], [0xE2, 0x82],
    [0x80], [0xFF], [0xE2, 0x80, 0xAE], [0xE2, 0x80, 0xA8], [0xC2, 0x85], [0xD8, 0x9C]].map
-    fun seq => Slice0.ascii "fn main() -> u8 { return 1; } //" ++ seq
+    fun seq => Slice0.ascii r"fn main() -> u8 { return 1; } //" ++ seq
 
 
 /-- Cross-stage and multi-cause cases, and the neighbors of the decided table rows. -/
 def crossStagePrograms : List String :=
-  ["fn f() -> u8 { return 1u8; }", "fn main() -> u8 { return missing + 1u8; }",
-   "fn main() -> u8 { let x: u8 = 1u8; return 0; }", "fn main() -> u8 { let x: u8 == 1; return x; }",
-   "fn main() -> u8 { let x::u8 = 1; return x; }", "fn main() -> u8 { return 1_0 + @; }",
-   "fn main() -> u8 { return 1 & @; }", "fn main() -> u8 { return 1 => 1; }",
-   "fn main(x: u8) -> u8 { return 1; }", "fn main() -> u8 { return ; }",
-   "fn main() -> u8 { let Option {} = 1; return 0; }", "fn main() -> u8 { let Option {} = 1",
-   "fn main() -> u8 { let Option {} = 1 }", "let Option {} = 1",
-   "fn main() -> u8 { let x: u8 = 1; let y: u8 = 2; return 0; }",
-   "fn main() -> u8 { let x: u8 = 1; return 1 + 255; }", "fn main() -> u8 { return 0x2a + 1u8; }",
-   "fn main() -> u8 { let _: u8 = 0x2a; return 0; }", "fn main() -> u8 { return 0x2a; let x {} = 1; }",
-   "fn main() -> u8 { let x: Vec<Vec<u8>> = 1; return 0; }", "fn main() -> u8 { return 1 >> 1; }",
-   "#[inline] fn main() -> u8 { return 1; }", "fn main() -> u8 { return u8; }",
-   "fn main() -> u8 { let x: u8 = 300; let y: u8 = x; return 1; }",
-   "fn main() -> u8 { return 1; } fn g() -> u8 { return 1; }",
-   "fn main() -> u8 { abort(); return 1u8; }", "fn main() -> u8 { let x: u8 = 1; return 0; return 1u8; }",
-   "fn main() -> u8 { let x: u8 = 1; return x == 1 }", "fn main() -> u8 { let a::b: u8 = 1; return 0; }"]
+  [r"fn f() -> u8 { return 1u8; }", r"fn main() -> u8 { return missing + 1u8; }",
+   r"fn main() -> u8 { let x: u8 = 1u8; return 0; }", r"fn main() -> u8 { let x: u8 == 1; return x; }",
+   r"fn main() -> u8 { let x::u8 = 1; return x; }", r"fn main() -> u8 { return 1_0 + @; }",
+   r"fn main() -> u8 { return 1 & @; }", r"fn main() -> u8 { return 1 => 1; }",
+   r"fn main(x: u8) -> u8 { return 1; }", r"fn main() -> u8 { return ; }",
+   r"fn main() -> u8 { let Option {} = 1; return 0; }", r"fn main() -> u8 { let Option {} = 1",
+   r"fn main() -> u8 { let Option {} = 1 }", r"let Option {} = 1",
+   r"fn main() -> u8 { let x: u8 = 1; let y: u8 = 2; return 0; }",
+   r"fn main() -> u8 { let x: u8 = 1; return 1 + 255; }", r"fn main() -> u8 { return 0x2a + 1u8; }",
+   r"fn main() -> u8 { let _: u8 = 0x2a; return 0; }", r"fn main() -> u8 { return 0x2a; let x {} = 1; }",
+   r"fn main() -> u8 { let x: Vec<Vec<u8>> = 1; return 0; }", r"fn main() -> u8 { return 1 >> 1; }",
+   r"#[inline] fn main() -> u8 { return 1; }", r"fn main() -> u8 { return u8; }",
+   r"fn main() -> u8 { let x: u8 = 300; let y: u8 = x; return 1; }",
+   r"fn main() -> u8 { return 1; } fn g() -> u8 { return 1; }",
+   r"fn main() -> u8 { abort(); return 1u8; }", r"fn main() -> u8 { let x: u8 = 1; return 0; return 1u8; }",
+   r"fn main() -> u8 { let x: u8 = 1; return x == 1 }", r"fn main() -> u8 { let a::b: u8 = 1; return 0; }"]
 
 /-! ## The equivalence statement -/
 
@@ -372,10 +386,13 @@ def AcceptedEquivalent : Prop :=
 Each finding is an alternative reading of the records: the existing specification's choice
 where the independent semantics chose otherwise. A disagreement is explained by a set of
 findings when the independent semantics, re-run under exactly those readings, reproduces the
-existing outcome: the same rule at the same offset. The smallest such set is reported, so a
-file that needs two readings reports both (multi-cause), and one no set explains is
-`unexplained`. Lexical location and lexical forms are not re-run; they are recognized
-positively from the independent tokens (`lexicalCause`). -/
+existing outcome exactly: the same rule, the same offset and the same `required` (a missing one
+matches only a missing one). Every smallest such set is reported: one set is a single
+explanation (a set of two findings is multi-cause); two sets of the same size mean the
+disagreement is ambiguous; none means it is unexplained. Lexical location and lexical forms are
+not re-run; they are recognized positively from the independent tokens and refusal extents
+(`lexicalCause`). The readings compute `required` themselves (F2's reading from the early
+catalog dated per slice), so no reading leaves it open. -/
 
 /-- The findings (module docs, Findings). -/
 inductive FindingClass where
@@ -393,16 +410,16 @@ inductive FindingClass where
   | suffixTyping
   deriving DecidableEq, Repr
 
-/-- The existing specification's 78-production early recognition grammar, as one grammar. -/
-def earlyGrammar : Slice0.Grammar :=
-  Slice0.compile (ConcreteSpec.GrammarData.productionIds.map fun id =>
-    let (lhs, rhs) := id.render
-    ⟨"@" ++ lhs, rhs.map fun w => if w.startsWith "@" then .n w else .t w⟩)
-
-/-- Its terminals: every keyword is its own spelling. -/
-def earlyTerminal : Slice0.Tok → String
-  | .word w => Slice0.nameString w
-  | t => Slice0.terminal t
+/-- F2's reading: the existing specification's early recognition catalog
+(`ConcreteSpec.GrammarData.productionIds`, 78 productions, each dated by its first slice) as
+twelve cumulative grammars, slice `k` holding the productions dated `k` or earlier. Its terminals
+are `Slice0.terminal`'s: every keyword is its own spelling. -/
+def earlyGrammars : Array Slice0.Grammar :=
+  ((List.range 12).map fun k =>
+    Slice0.compile ((ConcreteSpec.GrammarData.productionIds.filter (·.row.firstSlice ≤ k)).map
+      fun id =>
+        let (lhs, rhs) := id.render
+        ⟨"@" ++ lhs, rhs.map fun w => if w.startsWith "@" then .n w else .t w⟩)).toArray
 
 /-- The punctuation spellings the existing lexer recognizes. -/
 def existingPunctuation : List String := ConcreteSpec.Surface0.punctuation.map (·.1)
@@ -415,7 +432,7 @@ def splitPunctuation (toks : List Slice0.Token) : Option (List Slice0.Token) :=
     | .punct q =>
       if existingPunctuation.contains (Slice0.nameString q) then some (t :: rest)
       else if q.all fun c => existingPunctuation.contains (Slice0.nameString [c]) then
-        some ((q.zipIdx.map fun (c, i) => ⟨.punct [c], t.pos + i⟩) ++ rest)
+        some ((q.zipIdx.map fun (c, i) => ⟨.punct [c], t.pos + i, t.pos + i + 1⟩) ++ rest)
       else none
     | _ => some (t :: rest)) (some [])
 
@@ -432,7 +449,7 @@ def suffixOnly (bytes : List UInt8) (pos : Nat) : Bool :=
 /-- F6's reading, at the syntax stage: a suffix-only integer is a plain token. -/
 def plainSuffixes (bytes : List UInt8) (toks : List Slice0.Token) : List Slice0.Token :=
   toks.map fun t => match t.tok with
-    | .integer v false => if suffixOnly bytes t.pos then ⟨.integer v true, t.pos⟩ else t
+    | .integer v false => if suffixOnly bytes t.pos then { t with tok := .integer v true } else t
     | _ => t
 
 /-- The literals of an expression, in source order. -/
@@ -502,20 +519,13 @@ def readings : List Reading :=
 `none` if the readings do not apply (a lexical refusal, an unsplittable punctuation token). -/
 def reread (rd : Reading) (route : Slice0.Route) (bytes : List UInt8) : Option Existing := do
   let scalars ← (Slice0.decode 0 bytes).toOption
-  let toks ← (Slice0.lex scalars).toOption
+  let toks ← (Slice0.lex bytes.length scalars).toOption
   let toks ← if rd.split then splitPunctuation toks else some toks
   let toks := if rd.suffix then plainSuffixes bytes toks else toks
-  let stage := if rd.early then Slice0.syntaxStageWith #[earlyGrammar] earlyTerminal
+  let stage := if rd.early then Slice0.syntaxStageWith earlyGrammars Slice0.terminal
     else Slice0.syntaxStage
-  -- F2's reading changes which files derive and where a malformed one stops, not the least
-  -- admitting slice: one shared grammar has none, so an unsupported file keeps the `required`
-  -- the table gives (not compared if the table finds the file malformed).
-  let own := match Slice0.syntaxStage bytes.length toks with
-    | .error (why, _) => required? why
-    | .ok _ => none
   let refusal (why : Slice0.Refusal) (pos : Nat) : Existing :=
-    .refused (ruleId why) pos
-      (if rd.early then (required? why).bind fun _ => own else required? why)
+    .refused (ruleId why) pos (required? why)
   match stage bytes.length toks with
   | .error (why, pos) => some (refusal why pos)
   | .ok prog =>
@@ -532,50 +542,46 @@ def reread (rd : Reading) (route : Slice0.Route) (bytes : List UInt8) : Option E
         | .trap pos => some (.trap pos)
         | .refused why pos => some (refusal why pos)
 
-/-- Whether a reread outcome reproduces the existing one (`required` compared when both have
-one). -/
-def reproduces : Existing → Existing → Bool
-  | .refused r a req, .refused r' b req' => r == r' && a == b && (req.isNone || req == req')
-  | x, y => x == y
-
 /-- The tokens the independent lexer produces before its first refusal (all of them if none). -/
 def tokensBefore (bytes : List UInt8) : List Slice0.Token :=
   let upTo (n : Nat) : List Slice0.Token :=
     match Slice0.decode 0 (bytes.take n) with
-    | .ok s => (Slice0.lex s).toOption.getD []
+    | .ok s => (Slice0.lex n s).toOption.getD []
     | .error _ => []
   match Slice0.decode 0 bytes with
   | .error p => upTo p
   | .ok s =>
-    match Slice0.lex s with
+    match Slice0.lex bytes.length s with
     | .ok toks => toks
-    | .error p => upTo p
+    | .error (p, _) => upTo p
 
-/-- The end of the run of non-space bytes at `pos`, excluding `;`, `(`, `)`, `{`, `}`. -/
-def runEnd (bytes : List UInt8) (pos : Nat) : Nat :=
-  pos + ((bytes.drop pos).takeWhile fun b =>
-    !(b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D || b == 0x3B || b == 0x28 || b == 0x29
-      || b == 0x7B || b == 0x7D)).length
+/-- The end of the bytes `Slice0.decode` examines to refuse the sequence at `p`: the sequence its
+lead byte announces (two, three or four bytes for the lead bytes `C2`–`DF`, `E0`–`EF` and
+`F0`–`F4`, else the byte alone), with offset `bytes.length` standing for the end of the file
+where the sequence is cut. -/
+def sequenceStop (bytes : List UInt8) (p : Nat) : Nat :=
+  let width := match bytes[p]? with
+    | some b => if 0xC2 ≤ b.toNat && b.toNat ≤ 0xDF then 2
+      else if 0xE0 ≤ b.toNat && b.toNat ≤ 0xEF then 3
+      else if 0xF0 ≤ b.toNat && b.toNat ≤ 0xF4 then 4 else 1
+    | none => 1
+  min (bytes.length + 1) (p + width)
 
-/-- The furthest offset a refused token starting at `pos` can reach: a string runs to the end of
-the file, a byte literal or label to its longest form (`'\xhh'`, six bytes) or its run, a UTF-8
-sequence to four bytes, anything else to its run (`runEnd`). -/
-def tokenExtent (bytes : List UInt8) (pos : Nat) : Nat :=
-  match bytes[pos]? with
-  | some 0x22 => bytes.length
-  | some 0x27 => max (runEnd bytes (pos + 1)) (pos + 6)
-  | some b => if b ≥ 0x80 then min bytes.length (pos + 4) else runEnd bytes pos
-  | none => pos
+/-- The independent lexical refusal of a file, as the extent `[start, stop)` of the bytes examined
+to refuse it (`sequenceStop`, or `Slice0.lex`'s refusal extent). -/
+def lexicalRefusal (bytes : List UInt8) : Option (Nat × Nat) :=
+  match Slice0.decode 0 bytes with
+  | .error p => some (p, sequenceStop bytes p)
+  | .ok s =>
+    match Slice0.lex bytes.length s with
+    | .error e => some e
+    | .ok _ => none
 
-/-- A lexical refusal of the existing side at `q`, explained positively: the first independent
-token the existing lexer cannot read (a later punctuation spelling, F4; a later literal form,
-F5) contains `q`; or, both sides refusing lexically, `q` lies after the independent offset `p`
-within the extent of the refused token that starts there (F3). -/
-def lexicalCause (bytes : List UInt8) (mine : Slice0.Outcome) (q : Nat) : List FindingClass :=
-  let toks := tokensBefore bytes
-  let ends := (toks.drop 1).map (·.pos) ++ [match mine with
-    | .refused .lexed p => p
-    | _ => bytes.length]
+/-- A lexical refusal of the existing side at `q`, explained positively, with exact token ends:
+the first independent token the existing lexer cannot read (a later punctuation spelling, F4; a
+later literal form, F5) contains `q` (`t.pos ≤ q < t.stop`); or, both sides refusing lexically,
+`q` lies strictly inside the unit the independent side refuses (`p < q < stop`, F3). -/
+def lexicalCause (bytes : List UInt8) (q : Nat) : Option FindingClass :=
   let unreadable (t : Slice0.Token) : Option FindingClass :=
     match t.tok with
     | .punct q =>
@@ -583,33 +589,38 @@ def lexicalCause (bytes : List UInt8) (mine : Slice0.Outcome) (q : Nat) : List F
     | .integer _ false => if suffixOnly bytes t.pos then none else some .laterLiteral
     | .byte | .string => some .laterLiteral
     | _ => none
-  match (toks.zip ends).find? (fun (t, _) => (unreadable t).isSome) with
-  | some (t, stop) =>
-    if t.pos ≤ q && q < max stop (t.pos + 1) then (unreadable t).toList else []
+  match (tokensBefore bytes).find? (unreadable · |>.isSome) with
+  | some t => if t.pos ≤ q && q < t.stop then unreadable t else none
   | none =>
-    match mine with
-    | .refused .lexed p => if p < q && q ≤ tokenExtent bytes p then [.lexicalLocation] else []
-    | _ => []
+    match lexicalRefusal bytes with
+    | some (p, stop) => if p < q && q < stop then some .lexicalLocation else none
+    | none => none
 
-/-- The smallest set of findings explaining one disagreement; `[]` if none does. -/
-def explain (bytes : List UInt8) (route : Slice0.Route) (mine : Slice0.Outcome) (theirs : Existing) :
-    List FindingClass :=
+/-- The explanations of one disagreement: every smallest set of findings whose readings reproduce
+the existing outcome exactly (rule, offset and `required` all equal; a missing `required` on
+either side matches only a missing one). One set: a single explanation; several: the
+disagreement is ambiguous and all are reported; none: unexplained (`[]`). -/
+def explain (bytes : List UInt8) (route : Slice0.Route) (theirs : Existing) :
+    List (List FindingClass) :=
   match theirs with
   | .refused r q _ =>
-    if r == ruleId .lexed then lexicalCause bytes mine q
-    else ((readings.find? fun rd => (reread rd route bytes).any (reproduces · theirs)).map
-      Reading.classes).getD []
-  | _ => ((readings.find? fun rd => (reread rd route bytes).any (reproduces · theirs)).map
-      Reading.classes).getD []
+    if r == ruleId .lexed then (lexicalCause bytes q).toList.map ([·]) else byReading
+  | _ => byReading
+where
+  byReading : List (List FindingClass) :=
+    match readings.filter (fun rd => reread rd route bytes == some theirs) with
+    | [] => []
+    | rd :: rest =>
+      (rd :: rest.filter (·.classes.length == rd.classes.length)).map Reading.classes
 
-/-- Each disagreement of one file, on both routes, with its explanation. -/
-def explained (bytes : List UInt8) : List (List FindingClass) :=
+/-- Each disagreement of one file, on both routes, with its explanations. -/
+def explained (bytes : List UInt8) : List (List (List FindingClass)) :=
   [Slice0.Route.checked, .unchecked].filterMap fun route =>
     let mine := Slice0.run route bytes
     let theirs := existing route bytes
     match verdict mine theirs with
     | .same => none
-    | _ => some (explain bytes route mine theirs)
+    | _ => some (explain bytes route theirs)
 
 /-- The corpus run on every build (`#guard` below); `fullCorpus` is the larger bound reported
 in the module docs. -/
@@ -624,7 +635,7 @@ def fullCorpus : List (List UInt8) :=
     utf8Programs
 
 /-- Count each explanation (`[]`: unexplained), in order of first occurrence. -/
-def tally (corpus : List (List UInt8)) : List (List FindingClass × Nat) :=
+def tally (corpus : List (List UInt8)) : List (List (List FindingClass) × Nat) :=
   (corpus.flatMap explained).foldl (fun acc e =>
     if acc.any (·.1 == e) then acc.map fun (k, n) => (k, if k == e then n + 1 else n)
     else acc ++ [(e, 1)]) []
@@ -646,7 +657,7 @@ def sliceZeroAgrees (corpus : List (List UInt8)) : Bool :=
     match Slice0.decode 0 bytes with
     | .error _ => true
     | .ok s =>
-      match Slice0.lex s with
+      match Slice0.lex bytes.length s with
       | .error _ => true
       | .ok toks =>
         let subs := Slice0.subsWith Slice0.terminal toks
@@ -657,13 +668,61 @@ def sliceZeroAgrees (corpus : List (List UInt8)) : Bool :=
 
 /-! ## Checks on every build -/
 
+/-- The number of distinct byte strings of a corpus (the corpora list some files twice). -/
+def distinct (corpus : List (List UInt8)) : Nat :=
+  (corpus.foldl (fun set b => set.insert b) (∅ : Std.HashSet (List UInt8))).size
+
 #guard buildCorpus.length == 3730
+#guard distinct buildCorpus == 3698
 #guard acceptedAgree buildCorpus
 #guard sliceZeroAgrees buildCorpus
 /- Every disagreement explained, by class (file × route); an unexplained one would appear as
 `([], n)` and fail the check. -/
-#guard tally buildCorpus == [([.earlyGrammar], 1804), ([.unusedAtDischarge], 84),
-  ([.lexicalLocation], 264), ([.laterLiteral], 10), ([.suffixTyping], 16),
-  ([.laterPunctuation], 46)]
+#guard tally buildCorpus == [([[.earlyGrammar]], 1768), ([[.unusedAtDischarge]], 84),
+  ([[.lexicalLocation]], 264), ([[.laterLiteral]], 10), ([[.suffixTyping]], 16),
+  ([[.laterPunctuation]], 46), ([[.earlyGrammar], [.laterPunctuation]], 6)]
+
+/-! ## Controls of the classifier
+
+Each control takes the existing outcome of a file from `existing` (the registered front end) and
+changes exactly one field; the classifier must then refuse to explain it. -/
+
+/-- The existing outcome with its primary offset moved by `d`. -/
+def shift (d : Int) : Existing → Existing
+  | .refused r q req => .refused r (q + d).toNat req
+  | x => x
+
+/-- The existing outcome with its `required` slice replaced. -/
+def withRequired (req : Option Nat) : Existing → Existing
+  | .refused r q _ => .refused r q req
+  | x => x
+
+/-- `&` (F4) at byte 27, a one-byte token `[27, 28)`. -/
+def ampersand : List UInt8 := Slice0.ascii r"fn main() -> u8 { return 1 & @; }"
+#guard existing .checked ampersand == .refused (ruleId .lexed) 27 none
+#guard explain ampersand .checked (existing .checked ampersand) == [[.laterPunctuation]]
+-- Off by one either way: the space after `&`, the space before it.
+#guard explain ampersand .checked (shift 1 (existing .checked ampersand)) == []
+#guard explain ampersand .checked (shift (-1) (existing .checked ampersand)) == []
+
+/-- `0x` (F3): the independent lexer refuses the lexeme at 25 after examining `0`, `x` and the
+deciding `;`, the unit `[25, 28)`; the existing lexer refuses at the missing digit, 27. -/
+def bareHex : List UInt8 := Slice0.ascii r"fn main() -> u8 { return 0x; }"
+#guard existing .checked bareHex == .refused (ruleId .lexed) 27 none
+#guard explain bareHex .checked (existing .checked bareHex) == [[.lexicalLocation]]
+#guard explain bareHex .checked (shift 1 (existing .checked bareHex)) == []
+
+/-- `abort(); return 1u8;` (F6): the existing `required` is 1; the same refusal with any other
+`required`, or none, is not explained. -/
+def abortSuffix : List UInt8 := Slice0.ascii r"fn main() -> u8 { abort(); return 1u8; }"
+#guard (existing .checked abortSuffix matches .refused _ _ (some 1))
+#guard explain abortSuffix .checked (existing .checked abortSuffix) == [[.suffixTyping]]
+#guard explain abortSuffix .checked (withRequired none (existing .checked abortSuffix)) == []
+#guard explain abortSuffix .checked (withRequired (some 3) (existing .checked abortSuffix)) == []
+
+/- `1 == 1`: both F2's reading (the early catalog has no `==`) and F4's (`==` splits into
+`=` `=`, which no slice derives) reproduce `Parsed@1` at 27; both are reported. -/
+#guard explain (Slice0.ascii r"fn main() -> u8 { return 1 == 1; }") .checked
+    (.refused (ruleId .malformed) 27 none) == [[.earlyGrammar], [.laterPunctuation]]
 
 end ConcreteChecks.IndependentSpec.Compare

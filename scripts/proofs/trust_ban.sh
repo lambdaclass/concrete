@@ -193,6 +193,66 @@ $B:9: example : 2 + 2 = 4 := by decide (config := ⟨false, true, true, false⟩
   && ok "control: the compiler scan permits a single +kernel and rejects native and other configurations" \
   || no "control: compiler decide scan (rc=$RC) reported '$W'"
 
+# The independent slice-0 semantics (ConcreteChecks/IndependentSpec, outside the three libraries).
+# Its sources obey the compiler scan's trust-word, code-word and decide-configuration ban (a
+# single +kernel allowed); they run #guard, set options and (Audit.lean) meta code, so the
+# extension, option and import clauses do not apply. The scan reads a copy whose leading import
+# lines are blank (line numbers kept): its header grammar names the specification's roots only.
+# Every constant's axioms are checked in Lean by ConcreteChecks/IndependentSpec/Audit.lean, which
+# must import every other module of the directory and is built here.
+INDEP_DIR=ConcreteChecks/IndependentSpec
+scan_independent() {
+  local f rc=0
+  rm -rf "$TMP/indep-scan" && mkdir -p "$TMP/indep-scan" || return 3
+  for f in "$@"; do
+    mkdir -p "$TMP/indep-scan/$(dirname "$f")" || return 3
+    awk 'h && /^(import [A-Za-z0-9_.]+)?[[:space:]]*$/ { print ""; next } { h = 0; print }' h=1 \
+      "$f" > "$TMP/indep-scan/$f" || return 3
+  done
+  (cd "$TMP/indep-scan" && python3 "$PROOFS_DIR/lean_lex.py" scan --code-re "$CODE_TRUST_WORD_RE" \
+    "$COMPILER_WORD_RE" "$@") || rc=$?
+  return $rc
+}
+# indep_unimported DIR → every module of DIR that DIR/Audit.lean does not import directly
+indep_unimported() {
+  local f m
+  for f in "$1"/*.lean; do
+    m=$(basename "$f" .lean)
+    [ "$m" = Audit ] && continue
+    grep -qxF "import ConcreteChecks.IndependentSpec.$m" "$1/Audit.lean" || echo "$m"
+  done
+}
+mapfile -t INDEP_SRC < <(find "$INDEP_DIR" -name '*.lean' | sort)
+W=$(scan_independent "${INDEP_SRC[@]}"); RC=$?
+[ "$RC" = 0 ] && [ "${#INDEP_SRC[@]}" -ge 6 ] && [ -z "$W" ] \
+  && ok "all ${#INDEP_SRC[@]} $INDEP_DIR sources obey the trust-word and decide-configuration ban" \
+  || no "$INDEP_DIR source scan (rc=$RC): $(printf '%s\n' "$W" | head -5 | tr '\n' '|')"
+U=$(indep_unimported "$INDEP_DIR")
+[ -z "$U" ] && ok "$INDEP_DIR/Audit.lean imports every other module of its directory" \
+  || no "$INDEP_DIR modules the trust audit does not import: $(echo $U)"
+"$LAKE" build ConcreteChecks.IndependentSpec.Audit > "$TMP/indep-build.log" 2>&1 \
+  && ok "$INDEP_DIR/Audit.lean builds: no audited constant declares or depends on a non-standard axiom, or is @[extern] or @[implemented_by]" \
+  || { tail -20 "$TMP/indep-build.log" >&2; no "$INDEP_DIR trust audit failed"; }
+# Controls: an anonymous example proved by a native decide configuration, or by +native, fails
+# the scan; the same file with a single +kernel passes; an unimported module fails the population.
+mkdir -p "$TMP/indep-ctl/$INDEP_DIR" || { no "could not create the independent-spec controls"; finish; }
+printf '%s\n' 'import ConcreteChecks.IndependentSpec.Slice0' '' 'namespace Ctl' \
+  'example : 2 + 2 = 4 := by decide (config := { native := true })' \
+  'example : 2 + 2 = 4 := by decide +native' 'example : 2 + 2 = 4 := by decide +kernel' 'end Ctl' \
+  > "$TMP/indep-ctl/Native.lean"
+W=$(cd "$TMP/indep-ctl" && scan_independent Native.lean); RC=$?
+EXPECT="Native.lean:4: example : 2 + 2 = 4 := by decide (config := { native := true })
+Native.lean:5: example : 2 + 2 = 4 := by decide +native"
+[ "$RC" = 0 ] && [ "$W" = "$EXPECT" ] \
+  && ok "control: the $INDEP_DIR scan rejects a native decide configuration and +native in anonymous examples and permits +kernel" \
+  || no "control: $INDEP_DIR scan (rc=$RC) reported '$W'"
+cp "$INDEP_DIR"/*.lean "$TMP/indep-ctl/$INDEP_DIR/" && : > "$TMP/indep-ctl/$INDEP_DIR/Extra.lean" \
+  || { no "could not copy the independent-spec sources"; finish; }
+U=$(indep_unimported "$TMP/indep-ctl/$INDEP_DIR" 2>/dev/null)
+[ -z "$(indep_unimported "$INDEP_DIR")" ] && [ "$U" = Extra ] \
+  && ok "control: a module the trust audit does not import fails the population check" \
+  || no "control: the population check reported '$U' for an unimported module"
+
 # Read every compiler constant as well, including declarations not reachable from
 # the headline theorem registry. The compiler root must import every source module.
 "$LAKE" build Concrete > "$TMP/compiler-build.log" 2>&1 \
