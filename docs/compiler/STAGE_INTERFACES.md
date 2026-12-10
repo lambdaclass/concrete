@@ -289,13 +289,19 @@ collection operations, recursive eliminators, and equality dictionaries for
 recursive data encountered on those paths. It also reports direct Nat Boolean
 equality and String equality on those paths. Its exceptions name the declarations
 implementing metered primitives, the listed checker loops and bounded constructor
-matches, runtime operations that bypass logical recursion, the sealed
-binding-requirement evaluator after its separate reservation, and the same
-requirements' evaluation from cached binding rows inside the two reservations that
-charge it (`bindingRequirementsFirst`, `bindingRequirementsCharged`). The plants
-include a wrapper calling an unmetered helper in the Work module, a recursive
-declaration nested under a reviewed name, and a traversal bound by a `let` in
-`do` and by a `have`.
+matches, and runtime operations that bypass logical recursion. The two
+binding-requirement evaluators (the sealed specification and its evaluation from
+cached binding rows) are admitted by data flow, not by their caller's name: each
+application's query must be a projection of the value one of the reservations
+(`reserveBlocks`, `reserveFirst`, `reserveCached`) returned to an enclosing `bind`,
+so the evaluation runs only after that reservation succeeds. The audit does not
+tie the graph or cache argument to the reservation; the reservations' units are
+proved equal to the reference's (`bindingRequirementsMetered_eq_first`,
+`bindingRequirementsMetered_eq_charged`). The plants include a wrapper calling an
+unmetered helper in the Work module, a recursive declaration nested under a
+reviewed name, a traversal bound by a `let` in `do` and by a `have`, and a cached
+evaluation made before its reservation and after it for a query it did not
+return; the same evaluation of the returned query passes.
 [Audit](../../scripts/checks/compiler/ssa_metering.lean)
 
 The default is a fixed 64,000,000 ticks. The 160-function benchmark uses

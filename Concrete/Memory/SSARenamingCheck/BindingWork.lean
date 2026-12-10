@@ -242,12 +242,32 @@ private def chargeBlock {lang : LoweringLanguage EarlyTy} (site : Occurrence) (i
   eachRow site (fun edge => eachRow site (fun (arg : Sigma (MemoryRead EarlyTy lang.literal)) =>
     eachRow site (chargeBindingEvent site root target) arg.2.bindingEvents) edge.arguments) block.ending.successors
 
--- The sealed requirement specification is evaluated after the event reservation.
--- Keep this dependency distinct from the code which computes that reservation.
+/-- A binding query: the roots and the fact whose requirements are evaluated. Each reservation
+below returns the query it charged, and each requirement evaluator takes such a query, so an
+evaluation reads the result of its reservation and runs after it. The metering audit admits an
+evaluator only where its query is the value a reservation returned to the enclosing `bind`
+(`scripts/checks/compiler/ssa_metering.lean`). -/
+structure BindingQuery where
+  roots : List BlockId
+  root : PlaceId
+  ty : EarlyTy
+
+/-- The sealed requirement specification, evaluated for a reserved query. -/
 private def evaluateBindingRequirements {lang : LoweringLanguage EarlyTy}
+    (graph : MemoryGraph lang) (isCopy : EarlyTy → Bool) (query : BindingQuery) :
+    List BindingRequirement :=
+  (bindingSpec (lang := lang)).val.reqs graph isCopy query.roots query.root query.ty
+
+/-- The reference reservation of a query: one unit per root and per block, and every block's
+events compared with the fact. Returns the query it charged. -/
+def reserveBlocks {lang : LoweringLanguage EarlyTy} (site : Occurrence)
     (graph : MemoryGraph lang) (isCopy : EarlyTy → Bool) (roots : List BlockId)
-    (root : PlaceId) (ty : EarlyTy) : List BindingRequirement :=
-  (bindingSpec (lang := lang)).val.reqs graph isCopy roots root ty
+    (root : PlaceId) (ty : EarlyTy) :
+    CheckM { query : BindingQuery // query = ⟨roots, root, ty⟩ } := do
+  chargeRows site roots
+  let blocks ← meteredArrayRows site graph.blocks
+  eachRow site (fun block => chargeBlock site isCopy root ty block) blocks.val
+  return ⟨⟨roots, root, ty⟩, rfl⟩
 
 /-- Each scanned parameter or operand emits a bounded number of events.
 Charge the fact and event types at the sites where binding scans compare them. -/
@@ -256,10 +276,8 @@ def bindingRequirementsMetered {lang : LoweringLanguage EarlyTy} (site : Occurre
     (root : PlaceId) (ty : EarlyTy) :
     CheckM { result : List BindingRequirement //
       result = (bindingSpec (lang := lang)).val.reqs graph isCopy roots root ty } := do
-  chargeRows site roots
-  let blocks ← meteredArrayRows site graph.blocks
-  eachRow site (fun block => chargeBlock site isCopy root ty block) blocks.val
-  return ⟨evaluateBindingRequirements graph isCopy roots root ty, rfl⟩
+  let query ← reserveBlocks site graph isCopy roots root ty
+  return ⟨evaluateBindingRequirements graph isCopy query.val, by rw [query.property]; rfl⟩
 
 /-! ## One reservation per binding query, from one pass per graph
 
@@ -708,58 +726,74 @@ private theorem spends_graphPass {lang : LoweringLanguage EarlyTy} (site : Occur
     fun block _ rest => spends_bind (spends_blockPass site isCopy root ty block) (spends_pure_eq site _ _) rfl)
     (spends_pure_eq site _ _) (by rw [rowsTally_units, Nat.add_zero])
 
--- The requirements from the cached rows are evaluated after the reservation that charged them.
--- Keep this dependency distinct from the code which computes that reservation.
-private def evaluateCachedRequirements {lang : LoweringLanguage EarlyTy} {graph : MemoryGraph lang}
-    {isCopy : EarlyTy → Bool} (cache : BindingCache graph isCopy) (roots : List BlockId)
-    (root : PlaceId) (ty : EarlyTy) : List BindingRequirement :=
-  roots.map BindingRequirement.forbid ++ cache.rows.flatMap fun rows =>
-    (scanParts (lang := lang)).val.requirements rows root ty
+/-- The requirements of a reserved query, read from the cached block rows. -/
+def evaluateCachedRequirements {lang : LoweringLanguage EarlyTy} {graph : MemoryGraph lang}
+    {isCopy : EarlyTy → Bool} (cache : BindingCache graph isCopy) (query : BindingQuery) :
+    List BindingRequirement :=
+  query.roots.map BindingRequirement.forbid ++ cache.rows.flatMap fun rows =>
+    (scanParts (lang := lang)).val.requirements rows query.root query.ty
 
-private theorem evaluateCachedRequirements_eq {lang : LoweringLanguage EarlyTy} {graph : MemoryGraph lang}
-    {isCopy : EarlyTy → Bool} (cache : BindingCache graph isCopy) (roots : List BlockId)
-    (root : PlaceId) (ty : EarlyTy) :
-    evaluateCachedRequirements cache roots root ty = (bindingSpec (lang := lang)).val.reqs graph isCopy roots root ty := by
+theorem evaluateCachedRequirements_eq {lang : LoweringLanguage EarlyTy} {graph : MemoryGraph lang}
+    {isCopy : EarlyTy → Bool} (cache : BindingCache graph isCopy) (query : BindingQuery) :
+    evaluateCachedRequirements cache query =
+      (bindingSpec (lang := lang)).val.reqs graph isCopy query.roots query.root query.ty := by
   rw [evaluateCachedRequirements, cache.rowsEq, bindingRequirements_eq_rows]
 
-/-- The first fact's reservation, building the graph's `BindingCache` while it charges: the units
-of `bindingRequirementsMetered` (`bindingRequirementsMetered_eq_first`), from one pass that builds
-each block's event lists once, and the requirements read from the rows it built. -/
+/-- The first fact's reservation: `reserveBlocks`'s units in one pass that builds every block's
+event lists once and the reservation tally (`graphPass`). Returns the query it charged and the
+graph's `BindingCache`, built from that pass. -/
+def reserveFirst {lang : LoweringLanguage EarlyTy} (site : Occurrence)
+    (graph : MemoryGraph lang) (isCopy : EarlyTy → Bool) (roots : List BlockId)
+    (root : PlaceId) (ty : EarlyTy) :
+    CheckM { first : BindingQuery × BindingCache graph isCopy // first.1 = ⟨roots, root, ty⟩ } := do
+  chargeRows site roots
+  let blocks ← meteredArrayRows site graph.blocks
+  let pass ← graphPass site isCopy root ty blocks.val
+  return ⟨(⟨roots, root, ty⟩, ⟨pass.val.2, pass.val.1,
+    by rw [pass.property, blocks.property]; rfl, by rw [pass.property, blocks.property]⟩), rfl⟩
+
+private theorem spends_reserveFirst {lang : LoweringLanguage EarlyTy} (site : Occurrence)
+    (graph : MemoryGraph lang) (isCopy : EarlyTy → Bool) (roots : List BlockId) (root : PlaceId) (ty : EarlyTy) :
+    Spends site (reserveFirst site graph isCopy roots root ty)
+      (roots.length + graph.blocks.size + (bindingTally graph isCopy).units root ty)
+      ⟨(⟨roots, root, ty⟩, bindingCache graph isCopy), rfl⟩ := by
+  unfold reserveFirst
+  exact spends_bind (spends_chargeRows site roots) (spends_bind (spends_meteredArrayRows site _)
+    (spends_bind (spends_graphPass site isCopy root ty _)
+      (spends_pure site (Subtype.ext (Prod.ext rfl (Subsingleton.elim _ _)))) rfl) rfl)
+    (by rw [bindingTally, Nat.add_zero, Nat.add_assoc])
+
+/-- The first fact's requirements, read from the rows its reservation (`reserveFirst`) built, and
+the graph's `BindingCache`: the units of `bindingRequirementsMetered`
+(`bindingRequirementsMetered_eq_first`). -/
 def bindingRequirementsFirst {lang : LoweringLanguage EarlyTy} (site : Occurrence)
     (graph : MemoryGraph lang) (isCopy : EarlyTy → Bool) (roots : List BlockId)
     (root : PlaceId) (ty : EarlyTy) :
     CheckM { first : List BindingRequirement × BindingCache graph isCopy //
       first.1 = (bindingSpec (lang := lang)).val.reqs graph isCopy roots root ty } := do
-  chargeRows site roots
-  let blocks ← meteredArrayRows site graph.blocks
-  let pass ← graphPass site isCopy root ty blocks.val
-  let cache : BindingCache graph isCopy := ⟨pass.val.2, pass.val.1,
-    by rw [pass.property, blocks.property]; rfl, by rw [pass.property, blocks.property]⟩
-  return ⟨(evaluateCachedRequirements cache roots root ty, cache), evaluateCachedRequirements_eq cache roots root ty⟩
+  let first ← reserveFirst site graph isCopy roots root ty
+  return ⟨(evaluateCachedRequirements first.val.2 first.val.1, first.val.2), by
+    rw [evaluateCachedRequirements_eq, first.property]⟩
 
 private theorem spends_bindingRequirementsFirst {lang : LoweringLanguage EarlyTy} (site : Occurrence)
     (graph : MemoryGraph lang) (isCopy : EarlyTy → Bool) (roots : List BlockId) (root : PlaceId) (ty : EarlyTy) :
     Spends site (bindingRequirementsFirst site graph isCopy roots root ty)
       (roots.length + graph.blocks.size + (bindingTally graph isCopy).units root ty)
-      ⟨(evaluateCachedRequirements (bindingCache graph isCopy) roots root ty, bindingCache graph isCopy),
-        evaluateCachedRequirements_eq _ roots root ty⟩ := by
+      ⟨(evaluateCachedRequirements (bindingCache graph isCopy) ⟨roots, root, ty⟩, bindingCache graph isCopy),
+        evaluateCachedRequirements_eq _ _⟩ := by
   unfold bindingRequirementsFirst
-  exact spends_bind (spends_chargeRows site roots) (spends_bind (spends_meteredArrayRows site _)
-    (spends_bind (spends_graphPass site isCopy root ty _)
-      (spends_pure site (Subtype.ext (congrArg (fun cache => (evaluateCachedRequirements cache roots root ty, cache))
-        (Subsingleton.elim _ _)))) rfl) rfl)
-    (by rw [bindingTally, Nat.add_zero, Nat.add_assoc])
+  exact spends_bind (spends_reserveFirst site graph isCopy roots root ty) (spends_pure site rfl) (Nat.add_zero _)
 
 private theorem spends_bindingRequirementsMetered {lang : LoweringLanguage EarlyTy} (site : Occurrence)
     (graph : MemoryGraph lang) (isCopy : EarlyTy → Bool) (roots : List BlockId) (root : PlaceId) (ty : EarlyTy) :
     Spends site (bindingRequirementsMetered site graph isCopy roots root ty)
       (roots.length + graph.blocks.size + (bindingTally graph isCopy).units root ty)
-      ⟨evaluateBindingRequirements graph isCopy roots root ty, rfl⟩ := by
-  unfold bindingRequirementsMetered
-  exact spends_bind (spends_chargeRows site roots) (spends_bind (spends_meteredArrayRows site _)
+      ⟨evaluateBindingRequirements graph isCopy ⟨roots, root, ty⟩, rfl⟩ := by
+  unfold bindingRequirementsMetered reserveBlocks
+  exact spends_bind (value := ⟨⟨roots, root, ty⟩, rfl⟩) (spends_bind (spends_chargeRows site roots) (spends_bind (spends_meteredArrayRows site _)
     (spends_bind (spends_eachRow_tally _ root ty _ fun block _ =>
-      spends_chargeBlock site isCopy root ty block) (spends_pure_eq site _ _) rfl) rfl)
-    (by simp [bindingTally, Nat.add_assoc])
+      spends_chargeBlock site isCopy root ty block) (spends_pure_eq site _ _) rfl) rfl) rfl)
+    (spends_pure site rfl) (by simp [bindingTally, Nat.add_assoc])
 
 /-- The first reservation, building the cache, spends exactly what the per-block reservation
 spends, with the same requirements and the same out-of-budget failure. -/
@@ -772,17 +806,26 @@ theorem bindingRequirementsMetered_eq_first {lang : LoweringLanguage EarlyTy} (s
   exact spends_bind (spends_bindingRequirementsFirst site graph isCopy roots root ty) (spends_pure_eq site _ _)
     (Nat.add_zero _)
 
-/-- `bindingRequirementsMetered` from `cache`: the reservation charges the roots, then the blocks
-and the cached tally each in one `chargeCount`, and the requirements are the cached rows'. -/
+/-- A later fact's reservation from `cache`: the roots, then the blocks and the cached tally each
+in one `chargeCount`. Returns the query it charged. -/
+def reserveCached {lang : LoweringLanguage EarlyTy} (site : Occurrence)
+    (graph : MemoryGraph lang) (isCopy : EarlyTy → Bool) (cache : BindingCache graph isCopy)
+    (roots : List BlockId) (root : PlaceId) (ty : EarlyTy) :
+    CheckM { query : BindingQuery // query = ⟨roots, root, ty⟩ } := do
+  chargeRows site roots
+  chargeCount site graph.blocks.size
+  chargeCount site (cache.tally.units root ty)
+  return ⟨⟨roots, root, ty⟩, rfl⟩
+
+/-- `bindingRequirementsMetered` from `cache`: the reservation `reserveCached`, then the
+requirements of the query it returned, read from the cached rows. -/
 def bindingRequirementsCharged {lang : LoweringLanguage EarlyTy} (site : Occurrence)
     (graph : MemoryGraph lang) (isCopy : EarlyTy → Bool) (cache : BindingCache graph isCopy)
     (roots : List BlockId) (root : PlaceId) (ty : EarlyTy) :
     CheckM { result : List BindingRequirement //
       result = (bindingSpec (lang := lang)).val.reqs graph isCopy roots root ty } := do
-  chargeRows site roots
-  chargeCount site graph.blocks.size
-  chargeCount site (cache.tally.units root ty)
-  return ⟨evaluateCachedRequirements cache roots root ty, evaluateCachedRequirements_eq cache roots root ty⟩
+  let query ← reserveCached site graph isCopy cache roots root ty
+  return ⟨evaluateCachedRequirements cache query.val, by rw [evaluateCachedRequirements_eq, query.property]⟩
 
 /-- Reserving from any cache of `graph` spends exactly what the per-block reservation spends,
 with the same result and the same out-of-budget failure. -/
@@ -793,9 +836,9 @@ theorem bindingRequirementsMetered_eq_charged {lang : LoweringLanguage EarlyTy}
       bindingRequirementsCharged site graph isCopy cache roots := by
   funext root ty
   refine (spends_bindingRequirementsMetered site graph isCopy roots root ty).eq ?_
-  unfold bindingRequirementsCharged
-  exact spends_bind (spends_chargeRows site roots) (spends_bind (spends_chargeCount site _)
-    (spends_bind (spends_chargeCount site _) (spends_pure_eq site _ _) rfl) rfl)
-    (by rw [cache.tallyEq, Nat.add_zero, Nat.add_assoc])
+  unfold bindingRequirementsCharged reserveCached
+  exact spends_bind (value := ⟨⟨roots, root, ty⟩, rfl⟩) (spends_bind (spends_chargeRows site roots) (spends_bind (spends_chargeCount site _)
+    (spends_bind (spends_chargeCount site _) (spends_pure_eq site _ _) rfl) rfl) rfl)
+    (spends_pure_eq site _ _) (by rw [cache.tallyEq, Nat.add_zero, Nat.add_assoc, Nat.add_zero])
 
 end Concrete.Memory.SSARenamingCheck

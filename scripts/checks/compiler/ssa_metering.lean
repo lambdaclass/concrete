@@ -256,9 +256,14 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
       `Concrete.Memory.SSAStaticCheck.equalFields._sparseCasesOn_2].contains parent &&
       name == `ConcreteSpec.StageInterface.LayoutFields.rec) ||
     (name == `List.rec &&
-      -- checkLifetime._sparseCasesOn_3 is also the head test of checkAssign.match_1.
+      -- checkLifetime._sparseCasesOn_3 (also the head test of checkAssign.match_1) and
+      -- checkBindings._sparseCasesOn_3 test one List constructor of the current row; their minor
+      -- premises do not use the recursive hypothesis. Admitted under the coordinator's 2026-12-09
+      -- metering threat model (accidental unmetered work in reviewed sources): each split is a
+      -- single constructor test, and the recursion it guards (checkBindings) ticks per binding.
       ([`Terminal.checkParams._sparseCasesOn_3, `Terminal.checkParams._sparseCasesOn_4,
-        `checkLifetime._sparseCasesOn_3, `checkBindings._sparseCasesOn_3, `checkLoad._sparseCasesOn_1, `supportedInstruction._sparseCasesOn_1,
+        `checkLifetime._sparseCasesOn_3, `checkBindings._sparseCasesOn_3,
+        `checkLoad._sparseCasesOn_1, `supportedInstruction._sparseCasesOn_1,
         `supportedInstruction._sparseCasesOn_4].any (fun op => parent == check ++ op) ||
        [`Concrete.Memory.ReferenceSSA.classifyPlainAdd._sparseCasesOn_3,
         `Concrete.Memory.ReferenceSSA.classifyPlainAdd._sparseCasesOn_6].contains parent)) ||
@@ -269,6 +274,65 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
       [check ++ `instructionEvents, check ++ `argumentEvents._f].contains parent) ||
     (name == `List.flatMap && [check ++ `instructionEvents, check ++ `terminatorEvents].contains parent)
 
+/-- The binding-requirement evaluators. Each walks the graph or its cached rows for a query and
+is admitted only after the reservation that charged that query. -/
+private def evaluator (name : Name) : Bool :=
+  [`evaluateBindingRequirements, `evaluateCachedRequirements].any fun op =>
+    privateToUserName name == `Concrete.Memory.SSARenamingCheck ++ op
+
+/-- The reservations that return the query they charged: the reference's, the first fact's (which
+builds the cache) and a later fact's from the cache. Their own bodies are audited like any other
+dependency; `bindingRequirementsMetered_eq_first` and `bindingRequirementsMetered_eq_charged`
+prove their units equal to the reference's. -/
+private def reservation (name : Name) : Bool :=
+  [`reserveBlocks, `reserveFirst, `reserveCached].any fun op =>
+    privateToUserName name == `Concrete.Memory.SSARenamingCheck ++ op
+
+/-- `term` is a projection of a variable in `reserved`. -/
+private partial def fromReservation (reserved : List FVarId) : Expr → Bool
+  | .fvar id => reserved.contains id
+  | .proj _ _ body | .mdata _ body => fromReservation reserved body
+  | term =>
+    [`Subtype.val, `Prod.fst, `Prod.snd].any (term.isAppOfArity · 3) &&
+      fromReservation reserved term.appArg!
+
+/-- Every evaluator application in `term` takes as its query (its last argument) a projection of
+the value a reservation returned to an enclosing `bind`: the evaluation reads that result, so in
+`CheckM` it runs only after the reservation succeeded. `reserved` lists the variables bound to
+reservation results. An evaluator used other than applied to all its arguments is refused. Proofs
+and types are not compiled and are skipped. -/
+private partial def evaluatesReserved (term : Expr) (reserved : List FVarId := []) : MetaM Bool := do
+  if (← isProof term) || (← isType term) then return true
+  match term with
+  | .lam name type body info =>
+    withLocalDecl name info type fun arg => evaluatesReserved (body.instantiate1 arg) reserved
+  | .letE name type value body nondep =>
+    unless ← evaluatesReserved value reserved do return false
+    withLetDecl name type value (fun arg => evaluatesReserved (body.instantiate1 arg) reserved) nondep
+  | .mdata _ body | .proj _ _ body => evaluatesReserved body reserved
+  | .const name _ => return !evaluator name
+  | .app .. =>
+    let fn := term.getAppFn
+    let args := term.getAppArgs
+    let callee := fn.constName?.getD .anonymous
+    if evaluator callee then
+      let some query := args.back? | return false
+      let arity ← forallTelescope (← inferType fn) fun binders _ => pure binders.size
+      unless args.size == arity && fromReservation reserved query do return false
+      return ← args.pop.allM (evaluatesReserved · reserved)
+    if callee == `Bind.bind && args.size == 6 && reservation (args[4]!.getAppFn.constName?.getD .anonymous) then
+      if let .lam name type body info := args[5]! then
+        unless ← (args.extract 0 5).allM (evaluatesReserved · reserved) do return false
+        return ← withLocalDecl name info type fun arg =>
+          evaluatesReserved (body.instantiate1 arg) (arg.fvarId! :: reserved)
+    (fn :: args.toList).allM (evaluatesReserved · reserved)
+  | _ => return true
+
+private def evaluatesReservedIn (parent : Name) : MetaM Bool := do
+  match (← getEnv).find? parent with
+  | some (.defnInfo defn) => evaluatesReserved defn.value
+  | _ => return false
+
 private partial def traversals (names : List Name) (seen : NameSet := {}) (path : List Name := []) :
     MetaM (NameSet × List (List Name)) := do
   let env ← getEnv
@@ -277,16 +341,11 @@ private partial def traversals (names : List Name) (seen : NameSet := {}) (path 
   for name in names do
     if boundedDependency env (path.head?.getD .anonymous) name ||
         (path.head?.any (fun parent => reviewedRecursion parent name)) then continue
-    if privateToUserName name == `Concrete.Memory.SSARenamingCheck.evaluateBindingRequirements then
-      if path.head? != some `Concrete.Memory.SSARenamingCheck.bindingRequirementsMetered then
-        findings := (name :: path).reverse :: findings
-      continue
-    -- The evaluation of the same requirements from cached rows follows a reservation of the
-    -- reference's units: in one pass that builds the rows (`bindingRequirementsMetered_eq_first`),
-    -- or in one sum from the cache (`bindingRequirementsMetered_eq_charged`).
-    if privateToUserName name == `Concrete.Memory.SSARenamingCheck.evaluateCachedRequirements then
-      unless [`Concrete.Memory.SSARenamingCheck.bindingRequirementsFirst,
-          `Concrete.Memory.SSARenamingCheck.bindingRequirementsCharged].any (path.head? == some ·) do
+    if evaluator name then
+      let admitted ← match path.head? with
+        | some parent => evaluatesReservedIn parent
+        | none => pure false
+      unless admitted do
         findings := (name :: path).reverse :: findings
       continue
     if seen.contains name then continue
