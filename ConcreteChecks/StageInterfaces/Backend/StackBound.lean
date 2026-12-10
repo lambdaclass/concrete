@@ -53,6 +53,12 @@ Controls covered:
      the producer's certificate with every depth shifted by the same amount keeps every depth
      comparison's outcome; it is accepted while depths stay below `|V|` and refused by
      `certOperandsOk` from the first shift reaching `|V|`, including a shift by `2^1000000`
+   - Guard placement (`certValid_guard_order`): given the index `buildFnIndex fns` returns,
+     `certValid` unfolds (`rfl`) to `certHeaderOk && certOperandsOk && certWalkOk`; moving the
+     operand check after the walk keeps every verdict but breaks this equation
+   - Mismatched index (`mismatched_index_refused`): the guarded checks run with the index of a
+     different function array accept a graph whose direct call is unresolved; `certValid`, which
+     builds its own index, refuses it, as does `analyzeCallGraph`
 3. Scaling controls (B1):
    - 30-layer diamond chain (62 functions, 120 edges, `2^30` paths) verified by `decide +kernel`
    - 4,000-function graphs (chain, ring SCC, star SCC, 2,000 chained 2-node SCCs, duplicate-at-end)
@@ -840,8 +846,8 @@ private def paddedCertVerdicts (g : CallGraph) (entry : FnId) (pad : Nat) :
         let padded := { cert with
           comps := cert.comps ++ Array.replicate pad []
           isCyclic := cert.isCyclic ++ Array.replicate pad false }
-        some (certHeaderOk fns entry cert, certValid fns idx entry cert,
-          certHeaderOk fns entry padded, certValid fns idx entry padded)
+        some (certHeaderOk fns entry cert, certValid fns entry cert,
+          certHeaderOk fns entry padded, certValid fns entry padded)
 
 theorem padded_certificate_refused_by_header :
     paddedCertVerdicts premiseDiamondGraph fnMain 2 = some (true, true, false, false) := by
@@ -870,8 +876,8 @@ private def shiftedCertVerdicts (g : CallGraph) (entry : FnId) (shift : Nat) :
         let shifted := { cert with
           fwdDepth := cert.fwdDepth.map (· + shift)
           bwdDepth := cert.bwdDepth.map (· + shift) }
-        some (certValid fns idx entry cert, certHeaderOk fns entry shifted,
-          certOperandsOk fns shifted, certValid fns idx entry shifted)
+        some (certValid fns entry cert, certHeaderOk fns entry shifted,
+          certOperandsOk fns shifted, certValid fns entry shifted)
 
 theorem shifted_depths_refused_by_operands :
     shiftedCertVerdicts mutualOrderGraph fnWrapAB 5 = some (true, true, true, true) ∧
@@ -881,6 +887,60 @@ theorem shifted_depths_refused_by_operands :
 theorem huge_depths_refused_by_operands :
     shiftedCertVerdicts mutualOrderGraph fnWrapAB (2 ^ 1000000) = some (true, true, false, false) := by
   decide +kernel
+
+/-- Mismatched-index control (the round-7 review's reproducer). `boundPair` is `main → b` with `b`
+defined; `strayPair` has the same shape and identifiers except that its second function is `a`,
+so `main`'s direct call to `b` is unresolved there. The certificate is the producer's
+(`buildCondensation`) for `boundPair`, and `boundIdx` is `buildFnIndex` of `boundPair`: an index
+built for a different function array. The verdicts are (the guarded checks of `certValid` run on
+`strayPair` with `boundIdx`, `certValid` on `boundPair`, `certValid` on `strayPair`). The first is
+`true`: a validator that took its index from the caller would accept `strayPair` with an
+unresolved direct call. `certValid` takes no index and builds `strayPair`'s own, so it refuses;
+`certValid_direct_callees_resolved` proves the same for every input. -/
+private def boundPair : CallGraph :=
+  { functions :=
+      [ { id := fnMain, frameBytes := 16, recursion := .forbidden, calls := [.direct fnB 0] }
+      , { id := fnB, frameBytes := 16, recursion := .forbidden, calls := [] } ] }
+
+private def strayPair : CallGraph :=
+  { functions :=
+      [ { id := fnMain, frameBytes := 16, recursion := .forbidden, calls := [.direct fnB 0] }
+      , { id := fnA, frameBytes := 16, recursion := .forbidden, calls := [] } ] }
+
+private def mismatchedIndexVerdicts : Option (Bool × Bool × Bool) :=
+  let boundFns := boundPair.functions.toArray
+  let strayFns := strayPair.functions.toArray
+  match buildFnIndex boundFns with
+  | .error _ => none
+  | .ok boundIdx =>
+    match boundIdx.lookup fnMain with
+    | none => none
+    | some entryIdx =>
+      match buildCondensation boundFns boundIdx entryIdx with
+      | .error _ => none
+      | .ok cert =>
+        some (certHeaderOk strayFns fnMain cert && certOperandsOk strayFns cert &&
+            certWalkOk strayFns boundIdx cert,
+          certValid boundFns fnMain cert, certValid strayFns fnMain cert)
+
+theorem mismatched_index_refused :
+    mismatchedIndexVerdicts = some (true, true, false) ∧
+    analyzeCallGraph strayPair fnMain = .error (.unresolvedCallee (some fnMain) fnB) := by
+  decide +kernel
+
+/-- Guard placement: given the index `buildFnIndex fns` returns, `certValid` is the short-circuit
+conjunction of `certHeaderOk`, then `certOperandsOk`, then `certWalkOk`, so the walk is not
+evaluated unless both checks accept. Proved by unfolding alone (`rfl`): moving
+`certOperandsOk` after `certWalkOk` keeps every verdict (the conjunction is commutative) but
+breaks this definitional equation. `analyzeCallGraph` runs the same guarded checks
+(`certValidAt`). -/
+theorem certValid_guard_order {fns : Array FunctionSummary} {entry : FnId}
+    {cert : CondensationCert} {fnIdx : FnIndex} (h : buildFnIndex fns = .ok fnIdx) :
+    certValid fns entry cert =
+      (certHeaderOk fns entry cert && certOperandsOk fns cert && certWalkOk fns fnIdx cert) := by
+  unfold certValid
+  rw [h]
+  rfl
 
 /-- Dropped-premise control (the review's round-5 mutation): `r` declares the component's bound
 (`.bounded 2`), calls itself, and makes one modelled foreign call carrying `premAt "pr"`.

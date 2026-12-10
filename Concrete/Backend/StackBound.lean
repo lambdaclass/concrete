@@ -68,7 +68,8 @@ permission per recursive component"):
    the subgraph reachable from `entry`, bucket-collects each strongly connected component's
    members in canonical `g.functions` index order, builds forward and backward spanning trees
    inside each multi-node SCC with shared visited arrays, and validates the condensation
-   certificate (`certValid`), each in `O(|V| + |E|)` steps (see "Cost" below).
+   certificate with `certValid`'s checks (`certHeaderOk`, then `certOperandsOk`, then
+   `certWalkOk`) against that same index, each in `O(|V| + |E|)` steps (see "Cost" below).
    Validation proves exact SCC equivalence (`compOf u = compOf v ↔ SameSCC u v`)
    and topological ordering (`u → v` implies `compOf v ≤ compOf u`, strictly `<` for acyclic
    singletons).
@@ -82,6 +83,10 @@ permission per recursive component"):
      `entryComp`, depths and parents); for `analyzeWithSource`, the identifiers of
      `source.sourcePremises` and the numbers the `source` callbacks return; and one for each
      function, call site, premise occurrence and certificate entry. So `|V| + |E| ≤ N`.
+     The `FnIndex` is counted too: none of these functions takes one as input. Each builds it
+     from the function array it validates (`buildFnIndex`; `certValid` takes no index), so it
+     holds exactly the `|V|` identifiers of that array, at most `|V|` per chain, in
+     `indexBucketCount |V| ≤ 4|V| + 1` buckets, all already counted in `N`.
    - Steps. `analyzeCallGraph`, `certValid` and `analyzeWithSource` each take `O(N)` steps: one
      step is one identifier hash, one `FnIndex` or `dedupPremises` lookup or insertion, one
      comparison of an identifier with another, or one arithmetic, comparison or array operation.
@@ -108,8 +113,9 @@ permission per recursive component"):
        sizes with `|V|` and the entry identifier with `entry` (`O(N)`), `certOperandsOk` compares
        each depth and parent with `|V|` (each comparison costs at most the number's bit length), and
        every other certificate number is compared with `|V|` or `comps.size` before use, so all
-       later arithmetic and ordering is on numbers `< |V|`. `markCompMembers` stops at the first
-       out-of-range or repeated member, so at most `|V| + 1` member entries are read.
+       later arithmetic and ordering is on numbers `< |V|`: `certWalkOk` runs only after both
+       checks accept (`certValid_guard_order` in the controls file). `markCompMembers` stops at
+       the first out-of-range or repeated member, so at most `|V| + 1` member entries are read.
        `huge_depths_refused_by_operands` in the controls file refuses a producer certificate whose
        depths are shifted by `2^1000000`;
      * array operations on indices and counters below `N + 4`, and an array copy of `O(N)`
@@ -868,64 +874,79 @@ def certOperandsOk (fns : Array FunctionSummary) (cert : CondensationCert) : Boo
     cert.fwdDepth.getD u 0 < n && cert.bwdDepth.getD u 0 < n &&
       parentOk (cert.fwdParent.getD u none) && parentOk (cert.bwdParent.getD u none)
 
-/-- Validator of a `CondensationCert` against `fns`, `fnIdx`, and `entry`, in `O(|V| + |E|)` steps
-for every certificate, including hostile ones (time: module header, "Cost"): it first refuses
-`comps.size > |V|` and any array of the wrong size (`certHeaderOk`), then any depth or parent
-index `≥ |V|` (`certOperandsOk`), then `markCompMembers` stops at the first out-of-range or
-repeated member (so at most `|V| + 1` member entries are read), and each accepted member's calls
-are verified once (single-pass spanning-tree edge verification rather than quadratic list
-membership or repeated adjacency scans).
-Acceptance guarantees:
-1. `entryIdx` is `entry` and belongs to `entryComp`;
-2. every component is nonempty, member lists are disjoint, and `compOf[u] = some c ↔ u ∈ comps[c]`;
-3. every outgoing edge from every reachable node is resolved in `fnIdx`, non-indirect, modelled
-   if foreign, and respects the topological condensation order (strictly decreasing on acyclic
-   components);
-4. every multi-node component has verified forward and backward spanning-tree parent edges from
-   its root, certifying exact mutual reachability (`SameSCC`). -/
-def certValid (fns : Array FunctionSummary) (fnIdx : FnIndex) (entry : FnId)
-    (cert : CondensationCert) : Bool :=
+/-- Certificate walk `certValid` runs after `certHeaderOk` and `certOperandsOk` (short-circuit
+`&&`, so it runs only when both hold; `certValid_guard_order` in the controls file pins that
+placement): `markCompMembers` stops at the first out-of-range or repeated member (so at most
+`|V| + 1` member entries are read), every `compOf` entry must name an in-range component listing
+that node, and each accepted member's calls are verified once (single-pass spanning-tree edge
+verification rather than quadratic list membership or repeated adjacency scans). It resolves
+direct callees through `fnIdx`, so its verdict is about `fns` only when `fnIdx` is the index
+`buildFnIndex fns` returns; `certValid` builds that index itself and takes none from its caller. -/
+def certWalkOk (fns : Array FunctionSummary) (fnIdx : FnIndex) (cert : CondensationCert) : Bool :=
   let n := fns.size
   let m := cert.comps.size
-  if !certHeaderOk fns entry cert then
-    false
-  else if !certOperandsOk fns cert then
-    false
-  else
-    match markCompMembers n cert.comps with
-    | none => false
-    | some seen =>
-      let compOfCovered := allRange n fun u =>
-        match cert.compOf[u]? with
-        | some (some c) => c < m && seen.getD u false
-        | _ => true
-      if !compOfCovered then false
-      else
-        match verifyAllComps fns fnIdx cert 0 m
-            (Array.replicate n false) (Array.replicate n false) with
-        | none => false
-        | some (fwdOk, bwdOk) =>
-          allRange m fun c =>
-            match cert.comps[c]? with
-            | some (_ :: rest) =>
-              rest.all fun u => fwdOk.getD u false && bwdOk.getD u false
-            | _ => false
+  match markCompMembers n cert.comps with
+  | none => false
+  | some seen =>
+    let compOfCovered := allRange n fun u =>
+      match cert.compOf[u]? with
+      | some (some c) => c < m && seen.getD u false
+      | _ => true
+    if !compOfCovered then false
+    else
+      match verifyAllComps fns fnIdx cert 0 m
+          (Array.replicate n false) (Array.replicate n false) with
+      | none => false
+      | some (fwdOk, bwdOk) =>
+        allRange m fun c =>
+          match cert.comps[c]? with
+          | some (_ :: rest) =>
+            rest.all fun u => fwdOk.getD u false && bwdOk.getD u false
+          | _ => false
+
+/-- The guarded validation against an index `buildFnIndex fns` returned: header, then operands,
+then the walk. Private: `analyzeCallGraph` calls it with the index it built from the same `fns`
+(one index build per analysis), and `certValid` with the index it builds itself, so no caller can
+supply an index built for a different function array. -/
+private def certValidAt (fns : Array FunctionSummary) (fnIdx : FnIndex) (entry : FnId)
+    (cert : CondensationCert) : Bool :=
+  certHeaderOk fns entry cert && certOperandsOk fns cert && certWalkOk fns fnIdx cert
+
+/-- Validator of a `CondensationCert` against `fns` and `entry`. It takes no index: it builds
+`FnIndex` from `fns` itself (`buildFnIndex`, refusing `fns` with a duplicate identifier), then
+refuses `comps.size > |V|` and any array of the wrong size (`certHeaderOk`), then any depth or
+parent index `≥ |V|` (`certOperandsOk`), then runs `certWalkOk` (time: module header, "Cost";
+the index costs the same as in `analyzeCallGraph`, and no certificate number reaches the walk
+unless it is `< |V|`).
+Acceptance guarantees:
+1. the identifiers of `fns` are distinct;
+2. `entryIdx` is `entry` and belongs to `entryComp`;
+3. every component is nonempty, member lists are disjoint, and `compOf[u] = some c ↔ u ∈ comps[c]`;
+4. every outgoing edge of every component member names a function of `fns`
+   (`certValid_direct_callees_resolved`), is non-indirect, modelled if foreign, and respects the
+   topological condensation order (strictly decreasing on acyclic components);
+5. every multi-node component has verified forward and backward spanning-tree parent edges from
+   its root, certifying exact mutual reachability (`SameSCC`). -/
+def certValid (fns : Array FunctionSummary) (entry : FnId) (cert : CondensationCert) : Bool :=
+  match buildFnIndex fns with
+  | .error _ => false
+  | .ok fnIdx => certValidAt fns fnIdx entry cert
 
 /-- A certificate failing `certHeaderOk` (for example one with more components than functions)
 is refused by `certValid` before `markCompMembers` or any other walk runs. -/
-theorem certValid_eq_false_of_header {fns : Array FunctionSummary} {fnIdx : FnIndex}
+theorem certValid_eq_false_of_header {fns : Array FunctionSummary}
     {entry : FnId} {cert : CondensationCert} (h : certHeaderOk fns entry cert = false) :
-    certValid fns fnIdx entry cert = false := by
+    certValid fns entry cert = false := by
   unfold certValid
-  simp [h]
+  split <;> simp [certValidAt, h]
 
 /-- A certificate failing `certOperandsOk` (a depth or parent index `≥ |V|`) is refused by
 `certValid` before `markCompMembers` or any other walk runs. -/
-theorem certValid_eq_false_of_operands {fns : Array FunctionSummary} {fnIdx : FnIndex}
+theorem certValid_eq_false_of_operands {fns : Array FunctionSummary}
     {entry : FnId} {cert : CondensationCert} (h : certOperandsOk fns cert = false) :
-    certValid fns fnIdx entry cert = false := by
+    certValid fns entry cert = false := by
   unfold certValid
-  simp [h]
+  split <;> simp [certValidAt, h]
 
 /-- Fold one node's outgoing calls against already-computed downstream component bounds using the
 prebuilt `fnIdx` (one lookup per direct call site), accumulating
@@ -1046,7 +1067,7 @@ def analyzeCallGraph (g : CallGraph) (entry : FnId) : Except StackBoundError Sta
       match buildCondensation fns fnIdx entryIdx with
       | .error e => .error e
       | .ok cert =>
-        if certValid fns fnIdx entry cert then
+        if certValidAt fns fnIdx entry cert then
           match evalComps fns fnIdx cert 0 cert.comps.size #[] with
           | .error e => .error e
           | .ok bounds =>
@@ -1367,35 +1388,42 @@ private theorem buildFnIndex_go_inv {fns : Array FunctionSummary} {cap : Nat}
             · exact hInv.prefix_distinct j k hjk (by omega) fj fk hGetJ hGetK
         exact ih hSz' hInv' hGo (by omega)
 
-private theorem buildFnIndex_ok {g : CallGraph} {idx : FnIndex}
-    (h : buildFnIndex g.functions.toArray = .ok idx) :
-    (g.functions.map FunctionSummary.id).Nodup ∧
-    (∀ id v, idx.lookup id = some v → ∃ fn, g.functions.toArray[v]? = some fn ∧ fn.id = id) := by
+private theorem buildFnIndex_inv {fns : Array FunctionSummary} {idx : FnIndex}
+    (h : buildFnIndex fns = .ok idx) : FnIndexInv fns fns.size idx.buckets := by
   unfold buildFnIndex at h
-  have hInv0 : FnIndexInv g.functions.toArray 0
-      (Array.replicate (indexBucketCount g.functions.toArray.size) []) := by
+  have hInv0 : FnIndexInv fns 0 (Array.replicate (indexBucketCount fns.size) []) := by
     refine ⟨?_, fun k hk => by omega, fun j k hjk hk => by omega⟩
     intro b hb p hp
     simp only [Array.getElem_replicate] at hp
     cases hp
-  have hInv := buildFnIndex_go_inv (indexBucketCount_pos g.functions.toArray.size)
-    Array.size_replicate hInv0 h (by omega)
-  constructor
-  · rw [List.nodup_iff_pairwise_ne, List.pairwise_iff_getElem]
-    intro j k hj hk hjk
-    have hjLen : j < g.functions.length := by simpa using hj
-    have hkLen : k < g.functions.length := by simpa using hk
-    have hGetJ : g.functions.toArray[j]? = some g.functions[j] := by
-      rw [array_getElem?_toArray, List.getElem?_eq_getElem hjLen]
-    have hGetK : g.functions.toArray[k]? = some g.functions[k] := by
-      rw [array_getElem?_toArray, List.getElem?_eq_getElem hkLen]
-    have hNe := hInv.prefix_distinct j k hjk (by simpa using hkLen) _ _ hGetJ hGetK
-    simpa using hNe
-  · intro id v hLook
-    unfold FnIndex.lookup at hLook
-    have hMem := findInChain_some hLook
-    obtain ⟨_, fn, hGet, hId⟩ := hInv.entry_valid _ (Nat.mod_lt _ idx.hPos) (id, v) hMem
-    exact ⟨fn, hGet, hId⟩
+  exact buildFnIndex_go_inv (indexBucketCount_pos fns.size) Array.size_replicate hInv0 h (by omega)
+
+/-- Every lookup in an index `buildFnIndex fns` returned names a function of `fns`. -/
+private theorem buildFnIndex_lookup_sound {fns : Array FunctionSummary} {idx : FnIndex}
+    (h : buildFnIndex fns = .ok idx) :
+    ∀ id v, idx.lookup id = some v → ∃ fn, fns[v]? = some fn ∧ fn.id = id := by
+  intro id v hLook
+  unfold FnIndex.lookup at hLook
+  have hMem := findInChain_some hLook
+  obtain ⟨_, fn, hGet, hId⟩ := (buildFnIndex_inv h).entry_valid _ (Nat.mod_lt _ idx.hPos) (id, v) hMem
+  exact ⟨fn, hGet, hId⟩
+
+private theorem buildFnIndex_ok {g : CallGraph} {idx : FnIndex}
+    (h : buildFnIndex g.functions.toArray = .ok idx) :
+    (g.functions.map FunctionSummary.id).Nodup ∧
+    (∀ id v, idx.lookup id = some v → ∃ fn, g.functions.toArray[v]? = some fn ∧ fn.id = id) := by
+  have hInv := buildFnIndex_inv h
+  refine ⟨?_, buildFnIndex_lookup_sound h⟩
+  rw [List.nodup_iff_pairwise_ne, List.pairwise_iff_getElem]
+  intro j k hj hk hjk
+  have hjLen : j < g.functions.length := by simpa using hj
+  have hkLen : k < g.functions.length := by simpa using hk
+  have hGetJ : g.functions.toArray[j]? = some g.functions[j] := by
+    rw [array_getElem?_toArray, List.getElem?_eq_getElem hjLen]
+  have hGetK : g.functions.toArray[k]? = some g.functions[k] := by
+    rw [array_getElem?_toArray, List.getElem?_eq_getElem hkLen]
+  have hNe := hInv.prefix_distinct j k hjk (by simpa using hkLen) _ _ hGetJ hGetK
+  simpa using hNe
 
 private theorem lookup_of_getElem? {g : CallGraph} (hNodup : (g.functions.map FunctionSummary.id).Nodup)
     {i : Nat} {fn : FunctionSummary} (hGet : g.functions.toArray[i]? = some fn) :
@@ -1722,7 +1750,7 @@ private theorem verifyAllComps_props {fns : Array FunctionSummary} {fnIdx : FnIn
             exact ⟨r, rest, hComp, hC0⟩
           · exact hRest c (by omega) (by omega)
 
-/-- Unpacked structural invariants established by `certValid fns fnIdx entry cert = true`. -/
+/-- Unpacked structural invariants established by `certValidAt fns fnIdx entry cert = true`. -/
 private structure CertFacts (fns : Array FunctionSummary) (fnIdx : FnIndex) (entry : FnId)
     (cert : CondensationCert) : Prop where
   compOf_size : cert.compOf.size = fns.size
@@ -1748,77 +1776,106 @@ private structure CertFacts (fns : Array FunctionSummary) (fnIdx : FnIndex) (ent
 private theorem certValid_facts {fns : Array FunctionSummary} {fnIdx : FnIndex}
     (hIdxSound : ∀ id v, fnIdx.lookup id = some v → ∃ fnV, fns[v]? = some fnV ∧ fnV.id = id)
     {entry : FnId} {cert : CondensationCert}
-    (h : certValid fns fnIdx entry cert = true) :
+    (h : certValidAt fns fnIdx entry cert = true) :
     CertFacts fns fnIdx entry cert := by
-  unfold certValid at h
+  unfold certValidAt at h
+  have hHdr : certHeaderOk fns entry cert = true := by
+    cases hX : certHeaderOk fns entry cert <;> simp [hX] at h ⊢
+  replace h : certWalkOk fns fnIdx cert = true := by
+    cases hX : certWalkOk fns fnIdx cert <;> simp [hX] at h ⊢
+  unfold certWalkOk at h
   dsimp only at h
-  cases hHdr : certHeaderOk fns entry cert with
-  | false =>
-    simp [hHdr] at h
-  | true =>
-    simp only [hHdr, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
-    unfold certHeaderOk at hHdr
-    simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hHdr
-    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨_, hCompOfSz⟩, hCycSz⟩, _⟩, _⟩, _⟩, _⟩, hEntLt⟩, hEntCompLt⟩, hEntId⟩, hEntComp⟩ :=
-      hHdr
-    have hOps : certOperandsOk fns cert = true := by
-      cases hO : certOperandsOk fns cert with
-      | false => simp [hO] at h
-      | true => rfl
-    simp only [hOps, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
-    cases hMark : markCompMembers fns.size cert.comps with
-    | none => simp [hMark] at h
-    | some seen =>
-      simp only [hMark] at h
-      cases hCov : allRange fns.size (fun u =>
-          match cert.compOf[u]? with
-          | some (some c) => decide (c < cert.comps.size) && seen.getD u false
-          | _ => true) with
-      | false =>
-        rw [hCov] at h
-        simp at h
-      | true =>
-        rw [hCov] at h
-        simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
-        cases hVer : verifyAllComps fns fnIdx cert 0 cert.comps.size
-            (Array.replicate fns.size false) (Array.replicate fns.size false) with
-        | none => simp [hVer] at h
-        | some pair =>
-          rcases pair with ⟨fwdOk, bwdOk⟩
-          simp only [hVer] at h
-          have hAllSpan := allRange_eq_true h
-          have hEmptyF : ∀ x, (Array.replicate fns.size false).getD x false = true →
-              FwdWitness fns cert x := fun x hx => by rw [array_getD_replicate_false] at hx; cases hx
-          have hEmptyB : ∀ x, (Array.replicate fns.size false).getD x false = true →
-              BwdWitness fns cert x := fun x hx => by rw [array_getD_replicate_false] at hx; cases hx
-          obtain ⟨hComps, hFwdAll, hBwdAll⟩ := verifyAllComps_props hIdxSound hEmptyF hEmptyB hVer
-          have hAllCov := allRange_eq_true hCov
-          refine ⟨hCompOfSz, hCycSz, hEntLt, hEntCompLt, ?_, hEntComp, ?_, ?_⟩
-          · cases hGet : fns[cert.entryIdx]? with
-            | none => simp [hGet] at hEntId
-            | some fn =>
-              simp only [hGet, beq_iff_eq] at hEntId
-              exact ⟨fn, rfl, hEntId⟩
-          · intro c hc
-            obtain ⟨r, rest, hCompGet, hMemProps⟩ := hComps c (Nat.zero_le c) (by omega)
-            refine ⟨r, rest, hCompGet, hMemProps, ?_⟩
-            intro u hu
-            have hSpanC := hAllSpan c hc
-            rw [hCompGet] at hSpanC
-            have hSpanU := List.all_eq_true.mp hSpanC u hu
-            simp only [Bool.and_eq_true] at hSpanU
-            exact ⟨hFwdAll u hSpanU.1, hBwdAll u hSpanU.2⟩
-          · intro u hu c hCompU
-            have hCovU := hAllCov u hu
-            simp only [hCompU, Bool.and_eq_true, decide_eq_true_eq] at hCovU
-            obtain ⟨c', hc', huInC'⟩ := markCompMembers_mem hMark hCovU.2
-            obtain ⟨r', rest', hCompGet', hMemProps'⟩ := hComps c' (Nat.zero_le c') (by omega)
-            have huIn' : u ∈ r' :: rest' := (array_getD_eq_of_getElem? hCompGet') ▸ huInC'
-            have hCompU' := (hMemProps' u huIn').2.1
-            rw [hCompU] at hCompU'
-            have hcEq : c = c' := Option.some.inj (Option.some.inj hCompU')
-            subst hcEq
-            exact ⟨hCovU.1, huInC'⟩
+  unfold certHeaderOk at hHdr
+  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hHdr
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨_, hCompOfSz⟩, hCycSz⟩, _⟩, _⟩, _⟩, _⟩, hEntLt⟩, hEntCompLt⟩, hEntId⟩, hEntComp⟩ :=
+    hHdr
+  cases hMark : markCompMembers fns.size cert.comps with
+  | none => simp [hMark] at h
+  | some seen =>
+    simp only [hMark] at h
+    cases hCov : allRange fns.size (fun u =>
+        match cert.compOf[u]? with
+        | some (some c) => decide (c < cert.comps.size) && seen.getD u false
+        | _ => true) with
+    | false =>
+      rw [hCov] at h
+      simp at h
+    | true =>
+      rw [hCov] at h
+      simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+      cases hVer : verifyAllComps fns fnIdx cert 0 cert.comps.size
+          (Array.replicate fns.size false) (Array.replicate fns.size false) with
+      | none => simp [hVer] at h
+      | some pair =>
+        rcases pair with ⟨fwdOk, bwdOk⟩
+        simp only [hVer] at h
+        have hAllSpan := allRange_eq_true h
+        have hEmptyF : ∀ x, (Array.replicate fns.size false).getD x false = true →
+            FwdWitness fns cert x := fun x hx => by rw [array_getD_replicate_false] at hx; cases hx
+        have hEmptyB : ∀ x, (Array.replicate fns.size false).getD x false = true →
+            BwdWitness fns cert x := fun x hx => by rw [array_getD_replicate_false] at hx; cases hx
+        obtain ⟨hComps, hFwdAll, hBwdAll⟩ := verifyAllComps_props hIdxSound hEmptyF hEmptyB hVer
+        have hAllCov := allRange_eq_true hCov
+        refine ⟨hCompOfSz, hCycSz, hEntLt, hEntCompLt, ?_, hEntComp, ?_, ?_⟩
+        · cases hGet : fns[cert.entryIdx]? with
+          | none => simp [hGet] at hEntId
+          | some fn =>
+            simp only [hGet, beq_iff_eq] at hEntId
+            exact ⟨fn, rfl, hEntId⟩
+        · intro c hc
+          obtain ⟨r, rest, hCompGet, hMemProps⟩ := hComps c (Nat.zero_le c) (by omega)
+          refine ⟨r, rest, hCompGet, hMemProps, ?_⟩
+          intro u hu
+          have hSpanC := hAllSpan c hc
+          rw [hCompGet] at hSpanC
+          have hSpanU := List.all_eq_true.mp hSpanC u hu
+          simp only [Bool.and_eq_true] at hSpanU
+          exact ⟨hFwdAll u hSpanU.1, hBwdAll u hSpanU.2⟩
+        · intro u hu c hCompU
+          have hCovU := hAllCov u hu
+          simp only [hCompU, Bool.and_eq_true, decide_eq_true_eq] at hCovU
+          obtain ⟨c', hc', huInC'⟩ := markCompMembers_mem hMark hCovU.2
+          obtain ⟨r', rest', hCompGet', hMemProps'⟩ := hComps c' (Nat.zero_le c') (by omega)
+          have huIn' : u ∈ r' :: rest' := (array_getD_eq_of_getElem? hCompGet') ▸ huInC'
+          have hCompU' := (hMemProps' u huIn').2.1
+          rw [hCompU] at hCompU'
+          have hcEq : c = c' := Option.some.inj (Option.some.inj hCompU')
+          subst hcEq
+          exact ⟨hCovU.1, huInC'⟩
+
+/-- `certValid` accepts only with the index it built from `fns`, so its acceptance gives
+`CertFacts` for that index with no premise on any caller-supplied index. -/
+private theorem certValid_facts_built {fns : Array FunctionSummary} {entry : FnId}
+    {cert : CondensationCert} (h : certValid fns entry cert = true) :
+    ∃ fnIdx, buildFnIndex fns = .ok fnIdx ∧ CertFacts fns fnIdx entry cert := by
+  unfold certValid at h
+  cases hIdx : buildFnIndex fns with
+  | error _ => simp [hIdx] at h
+  | ok fnIdx =>
+    simp only [hIdx] at h
+    exact ⟨fnIdx, rfl, certValid_facts (buildFnIndex_lookup_sound hIdx) h⟩
+
+/-- If `certValid fns entry cert` accepts, every direct call site of every member of every
+component of `cert` names a function of `fns`: an unresolved direct callee is refused. The
+validator builds its index from `fns` (`certValid` takes none), so this holds for every `fns`,
+`entry` and `cert`. -/
+theorem certValid_direct_callees_resolved {fns : Array FunctionSummary} {entry : FnId}
+    {cert : CondensationCert} (h : certValid fns entry cert = true)
+    {c : Nat} {us : List Nat} (hc : cert.comps[c]? = some us) {u : Nat} (hu : u ∈ us)
+    {fn : FunctionSummary} (hGet : fns[u]? = some fn)
+    {callee : FnId} {ov : Nat} (hCall : CallSite.direct callee ov ∈ fn.calls) :
+    ∃ (v : Nat) (fnV : FunctionSummary), fns[v]? = some fnV ∧ fnV.id = callee := by
+  obtain ⟨fnIdx, -, hf⟩ := certValid_facts_built h
+  have hcLt : c < cert.comps.size := by
+    rcases Nat.lt_or_ge c cert.comps.size with hlt | hge
+    · exact hlt
+    · rw [Array.getElem?_eq_none hge] at hc; cases hc
+  obtain ⟨r, rest, hComp, hMem, -⟩ := hf.comp_valid c hcLt
+  rw [hComp] at hc
+  cases hc
+  obtain ⟨-, -, hCalls⟩ := hMem u hu
+  obtain ⟨v, fnV, -, -, hGetV, hIdV, -⟩ := hCalls fn hGet callee ov hCall
+  exact ⟨v, fnV, hGetV, hIdV⟩
 
 /-- Forward spanning-tree soundness: every member of `cert.comps[c]` is reachable from its root `r`. -/
 private theorem certFacts_fwd_reachable {g : CallGraph} {fnIdx : FnIndex} {entry : FnId}
@@ -2556,9 +2613,9 @@ private theorem comp_bound_sound {g : CallGraph} {fnIdx : FnIndex} {entry : FnId
       omega
 
 /-- What a successful `analyzeCallGraph` run establishes: the identifiers are distinct, the
-certificate passed `certValid` (`CertFacts`), `evalComps` returned the component bounds, and the
-report is the entry component's bound with the deduplicated premises of the certified
-components. Both the byte-bound and the premise theorems below start from this one inversion. -/
+certificate passed `certValidAt` against the index the analysis built from `g` (`CertFacts`),
+`evalComps` returned the component bounds, and the report is the entry component's bound with
+the deduplicated premises of the certified components. Both the byte-bound and the premise theorems below start from this one inversion. -/
 private theorem analyzeCallGraph_ok_inv {g : CallGraph} {entry : FnId} {report : StackBoundReport}
     (hAnalyze : analyzeCallGraph g entry = .ok report) :
     ∃ fnIdx cert bFinal, (g.functions.map FunctionSummary.id).Nodup ∧
@@ -2580,7 +2637,7 @@ private theorem analyzeCallGraph_ok_inv {g : CallGraph} {entry : FnId} {report :
       | error e => simp [hBuild] at hAnalyze
       | ok cert =>
         simp only [hBuild] at hAnalyze
-        cases hCert : certValid g.functions.toArray fnIdx entry cert with
+        cases hCert : certValidAt g.functions.toArray fnIdx entry cert with
         | false => simp [hCert] at hAnalyze
         | true =>
           simp only [hCert, ↓reduceIte] at hAnalyze
@@ -2816,7 +2873,7 @@ theorem analyzeCallGraph_singleton_leaf (fn : FunctionSummary) (hNoCalls : fn.ca
     resolveNodeCalls, resolveNodeCalls.go, tarjanLoop, popSCC,
     assignCompOf, assignCompOf.go, assignCompOf.markComp, canonicalizeComps,
     canonicalizeComps.go, buildRevInCompAdj, buildRevInCompAdj.go,
-    buildRevInCompAdj.addEdges, certValid, certHeaderOk, markCompMembers, markCompMembers.go,
+    buildRevInCompAdj.addEdges, certValidAt, certWalkOk, certHeaderOk, markCompMembers, markCompMembers.go,
     markCompMembers.markList, allRange, allRange.go, verifyAllComps, verifyCompMembers,
     verifyNodeCalls, evalComps, evalOneComp, scanCompMembers, scanNodeCalls, certOperandsOk,
     certPremiseOccs, sitePremises,

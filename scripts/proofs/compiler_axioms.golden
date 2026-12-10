@@ -1481,9 +1481,10 @@ Concrete.Backend.StackBound.buildFnIndex.go.eq_def	Quot.sound propext
 Concrete.Backend.StackBound.certHeaderOk.eq_1	
 Concrete.Backend.StackBound.certOperandsOk.eq_1	
 Concrete.Backend.StackBound.certPremiseOccs.eq_1	propext
-Concrete.Backend.StackBound.certValid.eq_1	Quot.sound propext
+Concrete.Backend.StackBound.certValid_direct_callees_resolved	Classical.choice Quot.sound propext
 Concrete.Backend.StackBound.certValid_eq_false_of_header	Quot.sound propext
 Concrete.Backend.StackBound.certValid_eq_false_of_operands	Quot.sound propext
+Concrete.Backend.StackBound.certWalkOk.eq_1	Quot.sound propext
 Concrete.Backend.StackBound.checkAnalysisBudget.eq_1	
 Concrete.Backend.StackBound.checkAnalysisBudget.eq_2	
 Concrete.Backend.StackBound.checkAnalysisBudget_isOk_iff	Quot.sound propext
@@ -8003,6 +8004,8 @@ _private.Concrete.Backend.ProvisionalObservation.0.Concrete.Backend.lcbTerminal.
 _private.Concrete.Backend.ProvisionalObservation.0.Concrete.Backend.lcbTerminal.match_1.eq_2	propext
 _private.Concrete.Backend.Runtime.0.Concrete.Backend.Runtime.indexedFrom.match_1.eq_1	
 _private.Concrete.Backend.Runtime.0.Concrete.Backend.Runtime.indexedFrom.match_1.eq_2	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.CallGraph.duplicateId?.match_1.eq_1	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.CallGraph.duplicateId?.match_1.eq_2	
 _private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.CertFacts.compOf_mem	Quot.sound propext
 _private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.CertFacts.compOf_size	Quot.sound propext
 _private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.CertFacts.comp_valid	Quot.sound propext
@@ -8079,10 +8082,12 @@ _private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.buildFnIndex_
 _private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.buildFnIndex_go_inv._proof_1_7	Quot.sound propext
 _private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.buildFnIndex_go_inv._proof_1_8	Quot.sound propext
 _private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.buildFnIndex_go_inv._proof_1_9	Quot.sound propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.buildFnIndex_inv	Quot.sound propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.buildFnIndex_inv._proof_1_1	Quot.sound propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.buildFnIndex_inv._proof_1_2	Quot.sound propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.buildFnIndex_inv._proof_1_3	Quot.sound propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.buildFnIndex_lookup_sound	Quot.sound propext
 _private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.buildFnIndex_ok	Quot.sound propext
-_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.buildFnIndex_ok._proof_1_1	Quot.sound propext
-_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.buildFnIndex_ok._proof_1_2	Quot.sound propext
-_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.buildFnIndex_ok._proof_1_3	Quot.sound propext
 _private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.buildRevInCompAdj.addEdges.eq_1	
 _private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.buildRevInCompAdj.addEdges.eq_2	
 _private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.buildRevInCompAdj.addEdges.eq_def	
@@ -8110,9 +8115,11 @@ _private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.certFacts_sam
 _private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.certHeaderOk.match_1.eq_1	
 _private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.certHeaderOk.match_1.eq_2	
 _private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.certPremiseOccs_declared	Quot.sound propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.certValidAt.eq_1	Quot.sound propext
 _private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.certValid_facts	Classical.choice Quot.sound propext	+1 simp auxiliaries
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.certValid_facts._proof_1_6	Quot.sound propext
 _private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.certValid_facts._proof_1_7	Quot.sound propext
-_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.certValid_facts._proof_1_8	Quot.sound propext
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.certValid_facts_built	Classical.choice Quot.sound propext
 _private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.checkAnalysisBudget.match_1.eq_1	
 _private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.checkAnalysisBudget.match_1.eq_2	
 _private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.collectComponentVariants.match_1.eq_1	
