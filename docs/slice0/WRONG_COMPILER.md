@@ -313,11 +313,13 @@ fails when its rule is reverted (checked by reverting each rule in a copy of the
 Re-run from the repository root inside `nix develop`, after `lake build` and
 `lake build concrete`, with every tracked change committed:
 
-    lake env lean --run scripts/checks/compiler/wrong_compiler.lean --check
-    lake env lean --run scripts/checks/compiler/wrong_compiler.lean --jobs 2 [--resume] [ID...]
+    lean --run scripts/checks/compiler/wrong_compiler.lean --check
+    lean --run scripts/checks/compiler/wrong_compiler.lean --jobs 2 [--resume] [ID...]
     lake env lean --run scripts/checks/compiler/row_coverage.lean
     lake env lean scripts/checks/compiler/wrong_compiler_gaps.lean
 
+The runner refuses to start under `lake env` (round 7): its processes inherit its environment,
+and `lake env`'s `LEAN_PATH` and `PATH` would put the checkout's build behind each gate's own.
 The run creates the two scratch worktrees `.lake/wrong-compiler/slot1` and `slot2` and its logs
 under `.lake/wrong-compiler/results`. After a run, remove them with
 `git worktree remove --force .lake/wrong-compiler/slotN`; the next run creates them again.

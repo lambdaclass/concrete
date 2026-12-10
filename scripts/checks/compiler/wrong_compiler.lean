@@ -70,11 +70,16 @@ The rules are checked by controls when this file elaborates (`Controls`).
 
 Usage, from the repository root inside `nix develop`, after `lake build` and `lake build concrete`:
 
-    lake env lean --run scripts/checks/compiler/wrong_compiler.lean --check
-    lake env lean --run scripts/checks/compiler/wrong_compiler.lean --list
-    lake env lean --run scripts/checks/compiler/wrong_compiler.lean --tool-controls [SITE...]
-    lake env lean --run scripts/checks/compiler/wrong_compiler.lean [--jobs N] [--out DIR] [--resume] [ID...]
+    lean --run scripts/checks/compiler/wrong_compiler.lean --check
+    lean --run scripts/checks/compiler/wrong_compiler.lean --list
+    lean --run scripts/checks/compiler/wrong_compiler.lean --tool-controls [SITE...]
+    lean --run scripts/checks/compiler/wrong_compiler.lean [--jobs N] [--out DIR] [--resume] [ID...]
 
+The runner imports only Lean's core and refuses to start under `lake env` (`lakeEnvironment`):
+every process it starts inherits its environment, and `lake env`'s `LEAN_PATH` and `PATH` would
+put the checkout's build behind every gate's own, so a gate in a mutant's slot could import a
+module or run a binary of the checkout, and Lake run against a missing workspace (`FaultKind.lake`)
+would still find the checkout's modules.
 `--check` confirms, without building, that every mutant's site occurs exactly once at the
 checkout, that every registered shell tool site is invoked exactly once in its file and every
 site literal there is registered (`siteProblems`), and that the tool identity changes with the CLI's environment inputs
@@ -971,8 +976,8 @@ def Exec.real (base : FilePath) (fault : Option (String × FaultKind)) : Exec :=
 
 /-- The wrapper: run the tool at `site` (registered in `toolSites`) and class how it ended, with
 `BOUNDED_ANSWER` naming a fresh, absent answer file next to `cwd`; `classify` reads what the
-tool wrote there (`helperClass`; a file over 16 bytes is no answer) and the run. An injected failure at `site` fails it as its kind
-says (`FaultKind`) and is classed by the same classifier. A site that is not registered is the
+tool wrote there (`helperClass`; a file over 16 bytes is no answer) and the run. An injected
+failure at `site` fails it as its kind says (`FaultKind`) and is classed by the same classifier. A site that is not registered is the
 runner's own error. -/
 def Exec.tool (x : Exec) (site : String) (classify : Option String → Run → ToolClass) (cwd : FilePath)
     (secs grace : Nat) (script : String) (env : Array (String × Option String) := #[]) :
@@ -2003,8 +2008,15 @@ partial def worker (x : Exec) (key : Key) (base slot out : FilePath) (queue : IO
   results.modify (· ++ [v])
   worker x key base slot out queue results
 
+/-- The variables `lake env` sets that would carry the checkout's build into the runner's
+processes; the runner refuses to start when any is set. -/
+def lakeEnvironment : List String := ["LAKE", "LEAN_PATH", "LEAN_SRC_PATH"]
+
 def main (args : List String) : IO UInt32 := do
   let base ← IO.currentDir
+  for v in lakeEnvironment do
+    if (← IO.getEnv v).isSome then
+      IO.eprintln s!"{v} is set: run the runner with `lean --run`, not under `lake env`"; return 2
   match args with
   | ["--check"] => check base
   | "--tool-controls" :: names => toolControls base names
