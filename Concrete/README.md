@@ -272,7 +272,9 @@ LP0 / R-0505 owns production registration.
 certificates, optional executable notes, external receipts and refusal certificates, with a
 single acyclic evidence graph that identifies dependencies for revocation. The validation
 propositions indexed by the retired scalar run retired with it. What does not depend on
-that run is stated at the registered evidence boundary, with controls:
+that run is stated at the registered evidence boundary, with controls
+([`ConcreteChecks/Certificate.lean`](../ConcreteChecks/Certificate.lean), whose positive witnesses
+take their digests from the producer's route, `Digest.shaList`, never from a digest equation):
 `PreLinkToolsMatch` binds the certificate's tool pins to the replay resolver and to the
 handoff from the exact registered LCB output (`Premises.RegistryLCBHandoffs`);
 `NoteMatches` binds a note to the build's linked image; `ReceiptGraphChecks` validates

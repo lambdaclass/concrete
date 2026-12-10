@@ -608,7 +608,7 @@ in LLVM pre-link checks, LCB receipt checks and target-stage refusal replay; the
 (source-stage) branch of `RefusalStage.ProjectMatches` checks the manifest identity and language
 version directly. The LCB receipt binds
 the pre-link certificate by digest. The paths that record a target profile also bind
-`ImageTheorem.Profile.maxSSAWork`. [Kernel controls](../Concrete/Certificate.lean) cover
+`ImageTheorem.Profile.maxSSAWork`. [Kernel controls](../ConcreteChecks/Certificate.lean) cover
 whitespace-only substitutions, swaps between standalone and project mode in either direction,
 and changes to the recorded digest, version or effective limit.
 

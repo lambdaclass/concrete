@@ -45,9 +45,8 @@ def main : IO Unit := do
   let replacement : ByteArray := ⟨#[0, 58, 254, 13, 10]⟩
   check (PayloadRole.all.map PayloadRole.label ==
     ["source", "compiler", "spec", "bir", "llvm-module", "lcb-source", "lcb-job",
-     "assembly", "backend-input", "tool-input", "runtime", "site-table", "target",
-     "lowering-path", "tool", "executable", "certificate", "facts", "manifest", "object-file",
-     "link-input", "executable-note", "refusal-certificate", "evidence", "receipt"])
+     "assembly", "runtime", "site-table", "tool", "executable", "certificate", "manifest",
+     "object-file", "link-input", "executable-note", "refusal-certificate", "evidence", "receipt"])
     "payload label inventory changed"
   check ((encodeFrames ["a".toUTF8, "12:b".toUTF8]).data !=
       (encodeFrames ["a12:b".toUTF8]).data) "split and joined fields collide"

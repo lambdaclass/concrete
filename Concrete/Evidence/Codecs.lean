@@ -26,7 +26,7 @@ import Concrete.Driver.Registry
   twice. A registration supplies only an evidence reader (`Certificate.ClaimEvidence`), never an
   encoder.
 * **Digest route: `Concrete.Evidence.Digest`.** One digest type (32 bytes) and one hash,
-  `Digest.sha`, the SHA-256 of the domain-separated preimage (`Artifact.Encoding.digestInput`);
+  `Digest.sha`, the SHA-256 of the domain-separated preimage (`Artifact.digestInput`);
   it is partial (SHA-256 refuses messages of 2^61 bytes or more), and every check is the
   fail-closed equation `Digest.sha d payload = some recorded`. The checked terms compute it by
   `Digest.shaList`, a list-structured SHA-256 the kernel evaluates, proved equal
@@ -52,9 +52,12 @@ compares digests, so what replay concludes of a re-derived output does not rest 
 inputs (`Replay.BuildInputs` and `Replay.Inputs`, `Replay.LLVMBuildInputs`,
 `Replay.RefusalBuildInputs`), never as an assumption of the term:
 
-* **What the verifier asks for.** The slice and route of the claim it verifies
-  (`BuildInputs.slice`, `BuildInputs.route`): the key the term selects is the verifier's, not the
-  receipt's.
+* **What the verifier asks for.** For a receipt, the slice, route and target of the build it
+  verifies (`BuildInputs.slice`, `BuildInputs.route`, `BuildInputs.target`): the key the term
+  selects and the target it compares are the verifier's, not the receipt's. For a refusal, the
+  backend and target of the build (`RefusalBuildInputs.backend`, `RefusalBuildInputs.target`): a
+  refusal names no slice or route, and the term checks that its recorded stage is the one they
+  select (`Replay.StageSelected`).
 * **What it read.** The loaded project (`Stages.Input`: the project's files and the entry file),
   the root manifest's bytes (`none` in single-file mode), the receipt or refusal file's bytes and,
   on the LCB path, the published `lcb_body.s` and `lcb_rt.s`, by the fixed names of the publication
@@ -75,15 +78,19 @@ inputs (`Replay.BuildInputs` and `Replay.Inputs`, `Replay.LLVMBuildInputs`,
 Inside `Replay.check`, in order:
 
 1. **Decode** the receipt file within the record limits (`Records.receiptFile.readBounded
-   Records.within`).
+   Records.within`), and refuse a recorded target other than the verifier's before anything runs:
+   the kernel does not evaluate the compatibility emitter, so assembling another target's output
+   for the verified path would not reduce (measured in round 7 on a receipt recorded for
+   `x86_64-linux` and replayed for `aarch64-macos`).
 2. **Select** the claim at the verifier's key `(slice, .lcb, route)` and the LCB profile the
    recorded profile selects (`Driver.selectClaim`, `Premises.RegistryLCBProfile`): the recorded
    claim must be the key's registered claim.
 3. **Run** the selected instance on the project, with the parse taken from the certified sparse
    engine (`Driver.KernelEval.carriersSparse`, the registered run by
    `KernelEval.carriers_of_sparse`; the registered parser is impractical in the kernel).
-4. **Body.** On the verified path (`aarch64-macos`) assemble the body (`Replay.kernelBody`); the
-   published `lcb_body.s` must be exactly that assembly (`Replay.KernelBody`).
+4. **Body.** On the verified path of the verifier's target (`aarch64-macos`) assemble the body
+   (`Replay.kernelBody`); the published `lcb_body.s` must be exactly that assembly
+   (`Replay.KernelBody`).
 5. **Checks** (`Replay.Checks`): the envelope (`EnvelopeChecks`: the record format, the
    verifier's executable digest, the certificate digest of the certificate's canonical encoding,
    and the environment's replay commands and execution-trust list); `Attested` (a driver-attested
@@ -92,38 +99,51 @@ Inside `Replay.check`, in order:
    unexamined); the evidence graph (`ReceiptGraphChecks`, decided by `GraphChecks.decidable`); the
    identity (`IdentityChecks`: the entry file's digest and path, and the environment's compiler
    and specification digests); the project (`ProjectMatches` against the manifest bytes); the
-   lowering path of the recorded target; the BIR digest of the run's carrier; the LCB inputs
+   recorded target, which must be the verifier's; the lowering path of that target; the BIR digest
+   of the run's carrier; the LCB inputs
    (`LCBInputsAt`: the pinned revision and compiler identity, the digests of the run's function,
    job, trap table and runtime input, the claim's evidence digest `Replay.claimEvidence` for the
    adapter and the profile, the digests of the published `lcb_body.s` and `lcb_rt.s`, and the
-   native object digests); and the native link-input digests in link order.
+   native object digests); the native link-input digests in link order; and the recorded note
+   digest, if any, against the digest of the expected executable note (`NoteDigestChecks`).
 
 `Replay.checkLLVM` is the same without step 4, at the LLVM profile, with `LLVMChecks` (the two
 modules the run renders, `LLVMInput.bytesAt`, by digest). `Replay.checkRefusal` decodes
 `Records.refusalFile`, replays the refusal at its recorded stage and profile
 (`Replay.replayRefusal`, through `Driver.KernelEval.phasesSparse`), and checks `RefusalChecks`:
 the record format, the identity, an evidence graph that is exactly the one kernel-checked node of
-the replayed refusal (`Replay.refusalGraph` of `Replay.refusalEvidence`), and the project.
+the replayed refusal (`Replay.refusalGraph` of `Replay.refusalEvidence`), the project, and that the
+recorded stage is shared or is the target stage the verifier's backend and target select at the
+project's effective SSA work limit (`Replay.StageSelected`).
 
 **What passing establishes, exactly.**
 
 * `Replay.sound`: the decoded receipt `r`, its selection `sel` at the verifier's key, `Attested r`,
-  a BIR carrier and output of the selected run with `KernelBody`, and, at every replay context
-  with `IdentityOf`, every native build the verifier read (`ReadsBuild`) with its pinned revision
-  and compiler identity (`RevisionOf`, the native build's record), and every native tools and note
-  format under which the certificate passes `PreLinkToolsMatch` and `NoteMatches`,
-  `RegistryReceiptChecks` at that selection, run and build. The two hypotheses name the native
-  tools and the note format, so they stay premises of the native handoff (`Native.lcb_handoffs`).
-* `Replay.soundLLVM`: the decoded receipt, its selection, `Attested r`, and a BIR carrier and
-  output such that at every context with `IdentityOf` and every native build with
-  `ReadsLLVMBuild`, `ReceiptEnvelope`, `ReceiptGraphChecks`, and `RegistryLLVMPreLinkChecks`
-  whenever the certificate's tool pins pass `ToolPinsMatch`.
+  the recorded target equal to the verifier's, a BIR carrier and output of the selected run with
+  `KernelBody` at the verifier's target, and, at every replay context with `IdentityOf`, every
+  native build the verifier read (`ReadsBuild`), and every native tools and note format under
+  which the certificate passes `PreLinkToolsMatch` and `NotePlaced`, `RegistryReceiptChecks` at
+  that selection, run and build. The two hypotheses name the native tools and the note format, so
+  they stay premises of the native handoff (`Native.lcb_handoffs`). The build's pinned revision
+  and compiler identity are not hypotheses: `PreLinkToolsMatch` gives them through
+  `Premises.RegistryLCBHandoffs`. The note's digest is not a hypothesis either: `NoteMatches` is
+  `NoteDigest`, which the term checks, and `NotePlaced`, where the note sits in the executable.
+* `Replay.soundLLVM`: the decoded receipt, its selection, `Attested r`, the verifier's target,
+  `NoteDigest`, and a BIR carrier and output such that at every context with `IdentityOf` and
+  every native build with `ReadsLLVMBuild`, `ReceiptEnvelope`, `ReceiptGraphChecks`, and
+  `RegistryLLVMPreLinkChecks` whenever the certificate's tool pins pass `ToolPinsMatch`.
 * `Replay.soundRefusal`: the decoded certificate, `RegistryRefusalAt` at its recorded stage and
-  refusal, its graph is `refusalGraph d` for its refusal evidence digest `d`, and at every context
-  with `IdentityOf`, `RegistryRefusalChecks` for every evidence reader that reads `d` as that
-  replayed refusal.
+  refusal, that refusal as the result of `Driver.build` at the verifier's backend and target and
+  the project's effective SSA work limit, its graph is `refusalGraph d` for its refusal evidence
+  digest `d`, and at every context with `IdentityOf`, `RegistryRefusalChecks` for every evidence
+  reader that reads `d` as that replayed refusal.
 
-Then `Driver.run_refines` / `Driver.run_realizes_llvm` give the source-level claim of the run.
+These are statements about the registered run, not about the source program. The source-level
+theorems are `Driver.run_refines` (LCB) and `Driver.run_realizes_llvm` (LLVM). Both are stated for
+the production bundle (`Driver.production`) only, so they say nothing of a registry another
+bundle builds. `Driver.run_realizes_llvm` also takes `Premises.P_registered_print`: the catalog's
+printer proposition `P_print` on every well-formed BIR the registered LLVM edge emits. It is a
+premise of that theorem, and no replay term discharges it.
 
 **What the kernel re-derives, and what stays trusted.** Re-derived from the source, so
 independent of `P_lean_compiler`: the BIR carrier, the LCB function, job, trap table and runtime
@@ -143,14 +163,16 @@ on `P_lean_runtime` and `P_lean_compiler` (compiled hashing), the replay environ
 * `PreLinkCertificate.tools` and `Profile.tools`: the tool pins and invocations, checked only by
   `PreLinkToolsMatch` / `ToolPinsMatch`, hypotheses of the soundness theorems (premises of the
   native handoff).
-* `Receipt.note`: the executable note's digest, checked only by `NoteMatches`, a hypothesis of
-  `Replay.sound` (the producer records no note). `soundLLVM` concludes nothing about the note.
+* The executable note's placement: where the note sits in the executable (`NotePlaced`, a
+  hypothesis of `Replay.sound`, observed only by the native tools). The recorded note digest
+  (`Receipt.note`) is checked against the expected note (`NoteDigestChecks`); the producer records
+  no note.
 * `Profile.maxBIRSlots` and `Profile.maxImageStackBytes` (and, in a refusal's `.target` stage, the
   recorded profile's): the run is at the recorded values, and no policy bounds them; the image
   theorem's stack bound reads `maxImageStackBytes` under its own premises.
 * The loaded project's files other than the entry file (above).
 
-Every other field is checked: the profile's target by the selected profile and the lowering path,
+Every other field is checked: the profile's target against the verifier's and by the lowering path,
 its SSA work limit and the identity's manifest and language rules by `ProjectMatches`, the
 binding and the certificate graph by `Attested`, the receipt's graph, facts and open premises by
 `ReceiptGraphChecks`, the claim by selection, the certificate digest by the envelope.
@@ -162,23 +184,27 @@ its checked term on its own file encoding, for every input, and `Produce.lcbRece
 gives the conclusion of `Replay.sound` for a produced receipt directly. The CLI does not call them
 yet.
 
-**Cost** (measured in round 6 on the answer program, `LEAN_NUM_THREADS=4`, whole `lean` runs,
-library import included). The producer and `Replay.check` on its receipt, evaluated by the kernel
-(`decide +kernel`): about 51 s and 9.2 GB; the whole replay control file
+**Cost** (measured on the answer program, `LEAN_NUM_THREADS=4`, whole `lean` runs, library import
+included). Round 6: the LCB producer and `Replay.check` on its receipt, evaluated by the kernel
+(`decide +kernel`), about 51 s and 9.2 GB; the whole replay control file
 (`ConcreteChecks/Evidence/Replay.lean`, the positive control and the negative controls) 198 s and
-9.3 GB. SHA-256 of the certificate's canonical encoding (about 1.5 KB, computed by the kernel)
-takes about 3.6 s by the list form against 138 s and 25 GB by the array form `Sha256.hash`, which
-reads its padded input by index; `ByteArray` equality of the 733-byte body takes 26 s against
-0.3 s for the byte lists, so the terms compare lists. Re-running the compiler by reduction is
-Slice 0's method; per-pass witnesses (R-0582) replace it after Slice 0 without changing the schema
-(graph nodes) or this procedure (step 3 checks the witnesses instead).
+9.3 GB. Round 7: the LLVM producer and `Replay.checkLLVM` on `x86_64-linux`, 42.7 s and 6.8 GB; a
+shared-stage refusal produced and checked, about 4 s; a target-stage refusal of a project with a
+manifest, about 8.4 s. SHA-256 of the certificate's canonical encoding (about 1.5 KB, computed by
+the kernel) takes about 3.6 s by the list form against 138 s and 25 GB by the array form
+`Sha256.hash`, which reads its padded input by index; `ByteArray` equality of the 733-byte body
+takes 26 s against 0.3 s for the byte lists, so the terms compare lists. A receipt near the record
+limits is far costlier: the limit scan alone of a receipt with `2 ^ 16 + 1` execution-trust
+entries took 24.6 s and 7.6 GB, and the whole term on it did not finish in 147 s and 30 GB, so the
+controls at the limits are stated as theorems (`ConcreteChecks/Evidence/ReplayLimits.lean`), not
+evaluated. Re-running the compiler by reduction is Slice 0's method; per-pass witnesses (R-0582)
+replace it after Slice 0 without changing the schema (graph nodes) or this procedure (step 3
+checks the witnesses instead).
 
-**Open: projects with a manifest.** `manifestSelection (some bytes)` does not reduce in the kernel
-(`Manifest.parse` is well-founded recursion), so the kernel evaluates the checked terms only in
-single-file mode (`manifest = none`). For a project with a manifest, the completeness theorems
-(`Produce.lcbReceipt_check` and the others) and the soundness theorems still hold for every input,
-but a kernel evaluation of the term would not reduce: a structural manifest parser is needed
-before `concrete verify` can replay such a project.
+**Projects with a manifest.** `Manifest.parse` recurses structurally on a fuel bound by the token
+count, so `manifestSelection (some bytes)` reduces in the kernel, and the checked terms replay a
+project with a manifest. The positive controls `ConcreteChecks/Evidence/Replay.lean` and
+`ConcreteChecks/Evidence/ReplayRefusal.lean` replay one.
 
 **Extensibility.** A registration (`Driver.ClaimRegistry`) is per library version: replay runs the
 pinned library's pipeline, so a receipt is verified by the library that produced it (its compiler
@@ -197,7 +223,14 @@ read it: decoders are canonical and refuse what they do not know.
 64 nested nodes. `Tree.within` checks them before decoding, so decoding a hostile file within them
 reads numbers of at most 70 bits, and the recursion of the reader and the re-encoding nests as
 `Concrete.Evidence.Tree` ("Limits") accounts. The controls at each bound, accepted at the bound
-and refused one past it, are in `ConcreteChecks/Evidence/Codecs.lean`. The decided graph checks
+and refused one past it, are in `ConcreteChecks/Evidence/Codecs.lean`, the byte bound at the
+production 1 MiB. `ConcreteChecks/Evidence/ReplayLimits.lean` controls the limits on the checked
+terms themselves. The width and count controls are on `Replay.check`: each takes two receipts that
+the guard-free term (`Replay.checkWith Records.receiptFile.read`) accepts, one at the bound, which
+replay accepts, and one past it, which replay refuses. A term that bypassed the guard would accept
+both, so the controls fail. The byte bound is stated for all three terms: each refuses every file
+longer than the magic and 1 MiB. No receipt nests 64 nodes deep, so the depth bound cannot be shown
+refusing a well-formed receipt at the replay level; it is controlled on `Records.within` alone. The decided graph checks
 (`OrderedGraph`, `HasDependencies`, `HasEvidence`) are cubic in the number of graph nodes in the
 worst case (every node against every dependency against every node), so a hostile receipt within
 the limits can make kernel replay slow, never accept more.

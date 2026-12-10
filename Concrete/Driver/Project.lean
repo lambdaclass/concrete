@@ -85,8 +85,9 @@ def readManifest (path : System.FilePath) : IO (Except ManifestRefusal (Option B
 
 /-- The manifest a certificate's build identity records (`Certificate.BuildIdentity.manifest`):
 `absent` in single-file mode, otherwise the evidence digest of the manifest's exact bytes in the
-`manifest` domain (`Evidence.Digest.sha`, the one evidence hash route), so any byte change,
-whitespace included, is another manifest. -/
+`manifest` domain (`Evidence.Digest.sha`, the one evidence hash route, computed by its list form
+`Evidence.Digest.shaList`, which the kernel evaluates when replay resolves the manifest), so any
+byte change, whitespace included, is another manifest. -/
 inductive ManifestIdentity where
   | absent
   | present (digest : Evidence.Digest .manifest)
@@ -96,7 +97,7 @@ inductive ManifestIdentity where
 refuses (2^61 bytes or more), which the size limit already excludes. -/
 def ManifestIdentity.of? : Option ByteArray → Option ManifestIdentity
   | none => some .absent
-  | some bytes => (Evidence.Digest.sha .manifest bytes).map .present
+  | some bytes => (Evidence.Digest.shaList .manifest bytes.data.toList).map .present
 
 /-- What resolving an invocation's project gives: the manifest's identity, the selected
 language-rules version and the manifest's settings. -/
@@ -257,7 +258,8 @@ where
 end Concrete.Driver.Project
 
 -- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
--- `Concrete.Certificate` evaluates `resolve` in the kernel, so its equation lemmas are realized here.
+-- The replay terms (`Concrete.Evidence.Replay`) and their controls evaluate `resolve` in the kernel,
+-- so its equation lemmas are realized here.
 #guard_msgs (drop info) in #print axioms Concrete.Driver.Project.manifestDocument.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Driver.Project.manifestText.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Driver.Project.ManifestIdentity.of?.eq_1

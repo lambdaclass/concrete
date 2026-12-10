@@ -913,9 +913,6 @@ private theorem listBlocks_eq : ∀ (m fuel : Nat) (h : ChainingState) (p : List
     rw [blocks_fold]
     rfl
 
-private theorem lengthBytes_eq (len : Nat) :
-    lengthBytes len = (List.range 8).map fun i => (((len * 8) >>> (8 * (7 - i))) % 256).toUInt8 := rfl
-
 private theorem pad_list (msg : List UInt8) :
     (pad ⟨msg.toArray⟩).data.toList = listPad msg msg.length := by
   simp only [pad, padWithLength, size_ofList]

@@ -31,11 +31,10 @@ open Concrete.Evidence (Digest DigestDomain)
 and the schema version of every refusal certificate and executable note. A change to any record
 or carrier codec is a new format; replay's claim selection refuses every other
 (`Driver.selectClaim`, `Certificate.slice0Claims`). -/
-def format : Nat := 1
+def format : Nat := 2
 
 /-! ## Components -/
 
-instance : Canonical Certificate.Backend := ofEnum (·.ctorIdx) [.llvm, .lcb] (fun b => by cases b <;> rfl)
 instance : Canonical LoweringPath :=
   ofEnum (·.ctorIdx) [.llvm, .lcbVerified, .lcbCompatibility] (fun p => by cases p <;> rfl)
 instance : Canonical ToolRole :=
@@ -142,7 +141,7 @@ instance : Canonical RefusalCertificate :=
 BIR digests, the backend, the target and the lowering path. -/
 instance : Canonical ExecutableNote :=
   ofEquiv (β := Nat × Digest .preLinkCertificate × Digest .source × Digest .compiler × Digest .spec ×
-      Digest .bir × Certificate.Backend × Backend.LCB.Target × LoweringPath)
+      Digest .bir × Interfaces.BackendKind × Backend.LCB.Target × LoweringPath)
     (fun (v, c, s, k, p, b, be, t, l) => ⟨v, c, s, k, p, b, be, t, l⟩)
     (fun n => (n.schemaVersion, n.certificate, n.source, n.compiler, n.spec, n.bir, n.backend, n.target,
       n.loweringPath))

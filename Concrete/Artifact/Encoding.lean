@@ -47,12 +47,13 @@ def encodeFrames (fields : List ByteArray) : ByteArray :=
 private def encodeDomain (domain : String) (fields : List ByteArray) : ByteArray :=
   appendFrames "Concrete/0-dev:".toByteArray (domain.toByteArray :: fields)
 
-/-- Domains for payloads referenced by pre-link evidence and the single-build receipt. -/
+/-- Domains for payloads referenced by pre-link evidence and the single-build receipt: one per
+evidence digest domain (`Concrete.Evidence.DigestDomain.role`, a bijection onto these roles). -/
 inductive PayloadRole where
   | source | compiler | spec | bir
-  | llvmModule | lcbSource | lcbJob | assembly | backendInput | toolInput
-  | runtime | siteTable | target | loweringPath | tool
-  | executable | certificate | facts
+  | llvmModule | lcbSource | lcbJob | assembly
+  | runtime | siteTable | tool
+  | executable | certificate
   /-- The exact bytes of a project's root `Concrete.toml`, recorded in a certificate's build
   identity (`Concrete.Driver.Project.ManifestIdentity`). -/
   | manifest
@@ -71,16 +72,11 @@ def PayloadRole.label : PayloadRole → String
   | .lcbSource => "lcb-source"
   | .lcbJob => "lcb-job"
   | .assembly => "assembly"
-  | .backendInput => "backend-input"
-  | .toolInput => "tool-input"
   | .runtime => "runtime"
   | .siteTable => "site-table"
-  | .target => "target"
-  | .loweringPath => "lowering-path"
   | .tool => "tool"
   | .executable => "executable"
   | .certificate => "certificate"
-  | .facts => "facts"
   | .manifest => "manifest"
   | .objectFile => "object-file"
   | .linkInput => "link-input"
@@ -91,9 +87,8 @@ def PayloadRole.label : PayloadRole → String
 
 def PayloadRole.all : List PayloadRole :=
   [.source, .compiler, .spec, .bir, .llvmModule, .lcbSource, .lcbJob, .assembly,
-   .backendInput, .toolInput, .runtime, .siteTable, .target, .loweringPath, .tool,
-   .executable, .certificate, .facts, .manifest, .objectFile, .linkInput, .executableNote,
-   .refusalCertificate, .evidence, .receipt]
+   .runtime, .siteTable, .tool, .executable, .certificate, .manifest, .objectFile, .linkInput,
+   .executableNote, .refusalCertificate, .evidence, .receipt]
 
 theorem PayloadRole.mem_all (role : PayloadRole) : role ∈ all := by
   cases role <;> decide

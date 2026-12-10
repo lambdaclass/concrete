@@ -16,10 +16,12 @@ the sample's own segments (`node`, `natLeaf`, `bytesLeaf`), and a control first 
 segments reassemble the sample's exact encoding.
 
 The record limits (`Codecs.recordLimits`) are controlled at their own values for the width of a
-number, the count of a node's children and the nesting of nodes: a tree exactly at the bound is
-accepted and one past it refused, and each refused tree is within every other bound. The length
-bound (1 MiB) is the same scan's first conjunct; `ConcreteChecks.Evidence.Tree` controls it, with
-the other three, at small limits.
+number, the count of a node's children, the nesting of nodes and the length: a tree exactly at the
+bound is accepted and one past it refused, and each refused tree is within every other bound. The
+width, count and depth controls are evaluated by the kernel; the 1 MiB length control is stated by
+`Tree.within_bytes` and `Tree.within_of_long` (the kernel's evaluation of the scan over 1 MiB costs
+about two minutes and 23 GB, measured in round 7). Replay's own refusal past each bound, of a
+receipt the guard-free term accepts, is `ConcreteChecks.Evidence.ReplayLimits`'s.
 
 The sample takes every value that has a producer from it: the claim from the registration
 `concrete build` selects through (`Driver.cliClaims`), the production profile
@@ -228,6 +230,15 @@ private def wide (n : Nat) : List UInt8 := node 0 (List.replicate n (natLeaf [0]
 -- Count: a node with `2 ^ 16` children is within the limits, one with `2 ^ 16 + 1` is not.
 example : Records.within (raw (wide (2 ^ 16))) = true ∧ Records.within (raw (wide (2 ^ 16 + 1))) = false := by
   decide +kernel
+
+-- Length: a byte-string leaf whose tree is exactly 1 MiB (a tag, three LEB128 length bytes and
+-- `2 ^ 20 - 4` bytes) is within the limits, one a byte longer is not.
+example : Tree.within Codecs.recordLimits (Tree.bytes (List.replicate (2 ^ 20 - 4) 0)).encode = true ∧
+    Tree.within Codecs.recordLimits (Tree.bytes (List.replicate (2 ^ 20 - 3) 0)).encode = false := by
+  have three : (natBytes (2 ^ 20 - 4)).length = 3 ∧ (natBytes (2 ^ 20 - 3)).length = 3 := by decide +kernel
+  refine ⟨Tree.within_bytes ?_ ?_, Tree.within_of_long ?_⟩ <;>
+    simp only [Tree.encode, Codec.bytes, List.length_cons, List.length_append, List.length_replicate,
+      Codecs.recordLimits, three.1, three.2] <;> decide
 
 /-! ## Digest domains -/
 

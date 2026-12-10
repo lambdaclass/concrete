@@ -52,11 +52,10 @@ accounting, not a theorem; the controls are `ConcreteChecks/Evidence/Tree.lean` 
 * `readFuel`: one call per level of node nesting, so at most `depth + 1`;
 * each instance's `ofTree`: structural over the tree, one call per level, at most `depth + 1`
   (the elements of a list are read by `readAll`);
-* the re-encoding `ofRoundTrip` compares against (`encode`, `encodeAll`, and each instance's
-  `toTree`): `encodeAll` recurses once per sibling and is not a tail call, so it nests up to
-  `count + 1` calls per level, at most `(depth + 1) * (count + 1)` in all; the LEB128 encoder
-  `natBytesAux` nests once per byte, at most `width`; `Lean.Name`'s `nameParts` once per
-  component, at most `count`.
+* the re-encoding `ofRoundTrip` compares against (`encodeTR`, which runs `encodeRev` and
+  `encodeAllRev`, and each instance's `toTree`): the siblings of a node are a loop, so the calls
+  nest once per level, at most `depth + 1`; the LEB128 encoder `natBytesAux` nests once per byte,
+  at most `width`; `Lean.Name`'s components are listed by the loop `rootParts`.
 
 The kernel evaluates these terms without a native stack, so the nesting bounds matter to
 compiled callers only; no compiled caller decodes untrusted records yet (the CLI's `concrete
@@ -156,8 +155,46 @@ end
 theorem read_encode (t : Tree) (rest : List UInt8) : read (t.encode ++ rest) = some (t, rest) :=
   readFuel_encode t _ rest (by simp)
 
+mutual
+/-- A tree's bytes reversed, in front of `acc`: the encoder the codecs run (`encodeTR`). A node's
+children are a loop (the call on the remaining siblings is a tail call), so the calls nest once per
+level of node nesting. -/
+def encodeRev : Tree → List UInt8 → List UInt8
+  | .nat n, acc => (0 :: Codec.nat.encode n).reverseAux acc
+  | .bytes bs, acc => (1 :: Codec.bytes.encode bs).reverseAux acc
+  | .node tag children, acc =>
+    encodeAllRev children ((2 :: (Codec.nat.encode tag ++ Codec.nat.encode children.length)).reverseAux acc)
+
+/-- Trees' bytes reversed, in order, in front of `acc`: a loop over the siblings. -/
+def encodeAllRev : List Tree → List UInt8 → List UInt8
+  | [], acc => acc
+  | t :: ts, acc => encodeAllRev ts (encodeRev t acc)
+end
+
+mutual
+theorem encodeRev_eq : ∀ (t : Tree) (acc : List UInt8), encodeRev t acc = t.encode.reverse ++ acc
+  | .nat n, acc => by simp [encodeRev, encode, List.reverseAux_eq]
+  | .bytes bs, acc => by simp [encodeRev, encode, List.reverseAux_eq]
+  | .node tag cs, acc => by
+    simp [encodeRev, encode, encodeAllRev_eq cs, List.reverseAux_eq, List.reverse_append, List.append_assoc]
+
+theorem encodeAllRev_eq : ∀ (ts : List Tree) (acc : List UInt8),
+    encodeAllRev ts acc = (encodeAll ts).reverse ++ acc
+  | [], acc => by simp [encodeAllRev, encodeAll]
+  | t :: ts, acc => by
+    simp [encodeAllRev, encodeAll, encodeRev_eq t, encodeAllRev_eq ts, List.reverse_append, List.append_assoc]
+end
+
+/-- A tree's bytes, by the loop `encodeRev`: `encode` (`encodeTR_eq`), which states the format. -/
+def encodeTR (t : Tree) : List UInt8 := (encodeRev t []).reverse
+
+@[simp] theorem encodeTR_eq (t : Tree) : t.encodeTR = t.encode := by
+  simp [encodeTR, encodeRev_eq]
+
 /-- The tree codec. -/
-def codec : Codec Tree := ofRoundTrip encode read read_encode encode_ne_nil
+def codec : Codec Tree :=
+  ofRoundTrip encodeTR read (fun t rest => by simpa using read_encode t rest)
+    (fun t => by simpa using encode_ne_nil t)
 
 /-- Bounds on an untrusted tree's encoding, checked before it is decoded (`within`). -/
 structure Limits where
@@ -206,6 +243,32 @@ depth. -/
 def within (L : Limits) (bytes : List UInt8) : Bool :=
   bytes.length ≤ L.bytes && scan L (2 * bytes.length + 2) [1] bytes
 
+/-- Bytes longer than `L.bytes` are refused. -/
+theorem within_of_long {L : Limits} {bytes : List UInt8} (long : L.bytes < bytes.length) :
+    within L bytes = false := by
+  simp [within, Nat.not_le.mpr long]
+
+theorem dropExact_append (l r : List UInt8) : dropExact l.length (l ++ r) = some r := by
+  induction l with
+  | nil => rfl
+  | cons _ l ih => exact ih
+
+/-- A byte-string leaf is within `L` when its encoding is at most `L.bytes` long and its length's
+LEB128 encoding at most `L.width` wide. -/
+theorem within_bytes {L : Limits} {bs : List UInt8} (short : (Tree.bytes bs).encode.length ≤ L.bytes)
+    (narrow : (natBytes bs.length).length ≤ L.width) : within L (Tree.bytes bs).encode = true := by
+  unfold within
+  rw [Bool.and_eq_true]
+  refine ⟨decide_eq_true short, ?_⟩
+  have fuel : 2 * (Tree.bytes bs).encode.length + 2 = (2 * (Tree.bytes bs).encode.length - 1) + 1 + 1 + 1 := by
+    simp only [encode, List.length_cons]; omega
+  rw [fuel]
+  have dropped : dropExact bs.length (bs ++ []) = some [] := dropExact_append bs []
+  simp only [List.append_nil] at dropped
+  simp only [encode, Codec.bytes, scan, Codec.natRead_natBytes _ _ narrow, Nat.zero_add, Nat.mul_one,
+    dropped]
+  rfl
+
 end Tree
 
 /-- A type written as a tree, with the round-trip law. Instances are not specialized by the code
@@ -225,15 +288,18 @@ variable {α β : Type}
 
 /-- The canonical codec of a type written as a tree. -/
 def codec (α : Type) [Canonical α] : Codec α :=
-  Codec.ofRoundTrip (fun a => (toTree a).encode)
+  Codec.ofRoundTrip (fun a => (toTree a).encodeTR)
     (fun bytes => match Tree.read bytes with
       | some (t, rest) => (ofTree t).map fun a => (a, rest)
       | none => none)
     (fun a rest => by simp [Tree.read_encode])
-    (fun a => Tree.encode_ne_nil _)
+    (fun a => by simpa using Tree.encode_ne_nil _)
 
 /-- The bytes of a value. -/
 abbrev encode [Canonical α] (a : α) : List UInt8 := (codec α).encode a
+
+/-- A value's bytes are its tree's (`Tree.encode`, which states the format). -/
+theorem encode_eq [Canonical α] (a : α) : encode a = (toTree a).encode := Tree.encodeTR_eq _
 
 theorem toTree_injective [Canonical α] {a b : α} (h : toTree a = toTree b) : a = b :=
   Option.some.inj ((ofTree_toTree a).symm.trans (h ▸ ofTree_toTree b))
@@ -396,6 +462,20 @@ def nameParts : Lean.Name → List (String ⊕ Nat)
   | .str p s => .inl s :: nameParts p
   | .num p n => .inr n :: nameParts p
 
+/-- A Lean name's components from the root, in front of `acc`: a loop, equal to the reversed
+`nameParts` (`rootParts_eq`); the encoding runs it. -/
+def rootParts : Lean.Name → List (String ⊕ Nat) → List (String ⊕ Nat)
+  | .anonymous, acc => acc
+  | .str p s, acc => rootParts p (.inl s :: acc)
+  | .num p n, acc => rootParts p (.inr n :: acc)
+
+theorem rootParts_eq (n : Lean.Name) (acc : List (String ⊕ Nat)) :
+    rootParts n acc = (nameParts n).reverse ++ acc := by
+  induction n generalizing acc with
+  | anonymous => rfl
+  | str p s ih => simp [rootParts, nameParts, ih]
+  | num p k ih => simp [rootParts, nameParts, ih]
+
 def nameOfParts : List (String ⊕ Nat) → Lean.Name
   | [] => .anonymous
   | .inl s :: parts => .str (nameOfParts parts) s
@@ -436,7 +516,7 @@ theorem nameOfRootParts_eq (parts : List (String ⊕ Nat)) :
 component on the left of a sum, a numeric one on the right. The one encoding of names. -/
 instance : Canonical Lean.Name :=
   ofEquiv (β := List (String ⊕ Nat)) nameOfRootParts
-    (fun n => (nameParts n).reverse) (fun n => by simp [nameOfRootParts_eq, nameOfParts_nameParts])
+    (fun n => rootParts n []) (fun n => by simp [rootParts_eq, nameOfRootParts_eq, nameOfParts_nameParts])
 
 end Canonical
 

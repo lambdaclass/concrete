@@ -21,11 +21,6 @@ open ImageTheorem
 
 open Concrete.Evidence (Digest DigestDomain)
 
-/-- Both backends use the same artifact envelope and canonical encoding. -/
-inductive Backend where
-  | llvm | lcb
-  deriving DecidableEq
-
 /-- Identity common to the pre-link certificate, the refusal certificate and the receipt. -/
 structure BuildIdentity where
   source : Digest .source
@@ -145,7 +140,7 @@ structure ExecutableNote where
   compiler : Digest .compiler
   spec : Digest .spec
   bir : Digest .bir
-  backend : Backend
+  backend : Interfaces.BackendKind
   target : Concrete.Backend.LCB.Target
   loweringPath : LoweringPath
 

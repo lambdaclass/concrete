@@ -49,7 +49,7 @@ private def receipt : Receipt :=
     ["fixture"], []⟩
 
 private def refusal : RefusalCertificate :=
-  ⟨1, identity, .target (Driver.productionProfile .lcb .x86_64Linux Driver.productionSSAWork) .birSlots,
+  ⟨Records.format, identity, .target (Driver.productionProfile .lcb .x86_64Linux Driver.productionSSAWork) .birSlots,
     .backendResource "lcb" "slots" 9 8, []⟩
 
 private def bytes : List UInt8 := receiptFile.encode receipt
@@ -77,7 +77,7 @@ example : receiptFile.read bytes.dropLast = none := by decide +kernel
 -- Replay refuses a truncated receipt file at its first step, decoding: the checked term returns
 -- `false` before selection, whatever the registry and the other inputs.
 example : Replay.check (slice0Claims ⟨fun _ _ => True⟩)
-    ⟨⟨key.slice, key.route, ImageTheorem.Sanity.answerInput, none, ByteArray.empty, ByteArray.empty,
+    ⟨⟨key.slice, key.route, .x86_64Linux, ImageTheorem.Sanity.answerInput, none, ByteArray.empty, ByteArray.empty,
       ⟨identity.compiler, identity.spec, [], ["fixture"]⟩,
       ⟨Digest.of .objectFile "o".toUTF8, Digest.of .objectFile "p".toUTF8, [], receipt.executable⟩⟩,
       bytes.dropLast⟩ = false := by

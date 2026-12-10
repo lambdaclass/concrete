@@ -51,7 +51,7 @@ Byte strings are split with `List.take` and `List.drop` (`takeExact`), so only t
 inspected.
 
 An untrusted record is read only through `Codec.readBounded`, with a decidable bound on its bytes
-that the schema states (`Concrete.Evidence.Tree.Limits`: the whole length, every number's width,
+that the schema states (`Concrete.Evidence.Wire.Tree.Limits`: the whole length, every number's width,
 every node's count and the nesting depth).
 
 This module has no notion of schema version: a record stores its format once, in its claim
@@ -135,7 +135,7 @@ theorem read_eq_none_of {c : Codec α} {bytes : List UInt8} (h : ∀ a, bytes �
 /-! ## Bounded reads
 
 An untrusted byte string is decoded only if a decidable bound `within` accepts it
-(`readBounded`). The bound is the schema's: `Concrete.Evidence.Tree.Limits` bounds the length,
+(`readBounded`). The bound is the schema's: `Concrete.Evidence.Wire.Tree.Limits` bounds the length,
 every number's width in bytes, every node's count and the nesting depth, so the decoders' work and
 recursion depth are bounded before they run. A bound only refuses: what `readBounded` accepts is
 exactly an encoding the bound accepts (`readBounded_eq_some_iff`). -/
@@ -505,13 +505,6 @@ def utf8Decode (bytes : List UInt8) : Option String :=
   if h : utf8Valid bytes.length bytes = true then
     some (String.ofByteArray ⟨bytes.toArray⟩ (isValidUTF8_of_utf8Valid h))
   else none
-
-private theorem toUTF8_toList (s : String) :
-    s.toUTF8.data.toList = s.toList.flatMap String.utf8EncodeChar := by
-  have e : s.toUTF8 = s.toList.utf8Encode := by
-    conv => lhs; rw [← String.ofList_toList (s := s)]
-    simp [String.toUTF8_eq_toByteArray]
-  rw [e]; simp [List.utf8Encode]
 
 /-- Valid bytes are valid by `utf8Valid`. -/
 private theorem utf8Valid_of_isValidUTF8 {bytes : List UInt8}

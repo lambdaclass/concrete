@@ -3,24 +3,27 @@ import Concrete.Evidence.Replay
 /-!
 # The receipt and refusal producers (R-0743 step 7d.4)
 
-`Produce.lcbReceipt`, `Produce.llvmReceipt` and `Produce.refusal` record the evidence of a build
-of the registered instance at the key the verifier's inputs name: they select the claim's instance
-with the shared selection of build and replay (`Driver.selectClaim`), run it on the source as
-replay does (`Driver.KernelEval.carriersSparse`, the registered run by
-`Driver.KernelEval.carriersSparse_eq`; `Driver.KernelEval.phasesSparse` for a refusal), and record
-the digest of every payload the checked term recomputes (by the same route, `Digest.shaList`), the
-native digests and the replay environment they are handed, with the evidence graph of a
-driver-attested image (`graph`) or of a kernel-replayed refusal. They take the same inputs the
-verifier hands the checked term, record bytes excepted, so they record exactly what replay will
-compare.
+`Produce.lcbReceipt` and `Produce.llvmReceipt` record the evidence of a build of the registered
+instance at the key and target the verifier's inputs name: they select the claim's instance with
+the shared selection of build and replay (`Driver.selectClaim`), run it on the source as replay
+does (`Driver.KernelEval.carriersSparse`, the registered run by
+`Driver.KernelEval.carriersSparse_eq`), and record the digest of every payload the checked term
+recomputes (by the same route, `Digest.shaList`), the native digests and the replay environment
+they are handed, with the evidence graph of a driver-attested image (`graph`). `Produce.refusal`
+records the refusal of `concrete build` at the backend and target the verifier's inputs name and
+the project's effective SSA work limit (`Driver.productionProfile`, run by
+`Driver.KernelEval.phasesSparse`), at the stage that refuses, with the evidence graph of a
+kernel-replayed refusal. They take the same inputs the verifier hands the checked term, record
+bytes excepted, so they record exactly what replay will compare.
 
 **Completeness** (`lcbReceipt_check`, `llvmReceipt_check`, `refusal_check`): for every registry,
 claim, profile, tool pins and inputs, a record a producer returns passes its checked term on its
 own file encoding: what a build records is what replay accepts, for all inputs, with no producer
 equation taken as a hypothesis.
 
-The producers return `none` on a claim the registry does not select at the key, a failed run (or,
-for a refusal, a run that does not refuse), a published body other than the kernel's assembly on
+The producers return `none` on a claim the registry does not select at the key, a profile whose
+target is not the verifier's, a failed run (or, for a refusal, a run that does not refuse), a
+published body other than the kernel's assembly on
 the verified path (`Replay.KernelBody`), a claim outside the library's record format, a project
 whose manifest does not resolve (or, for a receipt, does not resolve to the profile's SSA work
 limit), a payload outside SHA-256's domain, and a record file outside the record limits
@@ -143,7 +146,7 @@ def lcbReceipt (registry : ClaimRegistry) (claim : Driver.ClaimId) (profile : Im
     match Driver.KernelEval.carriersSparse (sel.inst.passes sel.profile) i.route
         (i.input.stageSourceFor i.slice) with
     | some (.ok c) =>
-      if kernelBody (lcbPath profile.target) c.output i.bodyAssemblyFile ∧
+      if profile.target = i.target ∧ kernelBody (lcbPath i.target) c.output i.bodyAssemblyFile ∧
           claim.format = Evidence.Records.format ∧
           (manifestSelection i.manifest).map (·.2.2) = some profile.maxSSAWork then do
         let r ← lcbRecord i claim profile tools c.bir c.output
@@ -162,24 +165,23 @@ private theorem project_of {manifest : Option ByteArray} {m : Driver.Project.Man
   subst limit
   exact selected
 
-/-- **What replay decides of a recorded receipt.** For a selected claim, a run, a claim in the
-library's record format and a project whose manifest resolves to the profile's SSA work limit, the
-checked term on the file of the receipt `lcbRecord` records is exactly `kernelBody`: every other
-check passes. So a recorded receipt whose published body is not the kernel's assembly on the
-verified path is refused by that check alone. -/
-theorem lcbRecord_check {registry : ClaimRegistry} {claim : Driver.ClaimId}
+/-- **What replay decides of a recorded receipt.** For a selected claim, a run, a profile of the
+verifier's target, a claim in the library's record format and a project whose manifest resolves to
+the profile's SSA work limit, the checked term on the file of the receipt `lcbRecord` records is
+exactly `kernelBody`: every other check passes. So a recorded receipt whose published body is not
+the kernel's assembly on the verified path is refused by that check alone. -/
+theorem lcbRecord_checkWith {registry : ClaimRegistry} {claim : Driver.ClaimId}
     {profile : ImageTheorem.Profile} {tools : List PinnedInvocation} {i : BuildInputs}
     {sel : ClaimSelection i.key ⟨Premises.RegistryLCBProfile profile, rfl⟩}
     (selected : Driver.selectClaim registry i.key ⟨Premises.RegistryLCBProfile profile, rfl⟩ claim = .ok sel)
     {c : Driver.Carriers i.slice sel.profile.1}
     (sparse : Driver.KernelEval.carriersSparse (sel.inst.passes sel.profile) i.route
       (i.input.stageSourceFor i.slice) = some (.ok c))
-    (format : claim.format = Evidence.Records.format)
+    (target : profile.target = i.target) (format : claim.format = Evidence.Records.format)
     (work : (manifestSelection i.manifest).map (·.2.2) = some profile.maxSSAWork)
-    {r : Receipt} (recorded : lcbRecord i claim profile tools c.bir c.output = some r)
-    (within : Records.within (Records.receiptFile.encode r) = true) :
-    check registry ⟨i, Records.receiptFile.encode r⟩ =
-      kernelBody (lcbPath profile.target) c.output i.bodyAssemblyFile := by
+    {r : Receipt} (recorded : lcbRecord i claim profile tools c.bir c.output = some r) :
+    checkWith Records.receiptFile.read registry ⟨i, Records.receiptFile.encode r⟩ =
+      kernelBody (lcbPath i.target) c.output i.bodyAssemblyFile := by
   simp only [lcbRecord, bind, Option.bind_eq_some_iff, receipt, Option.map_eq_some_iff] at recorded
   obtain ⟨cert, certified, cd, hcd, rfl⟩ := recorded
   simp only [lcbCertificate, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at certified
@@ -188,21 +190,39 @@ theorem lcbRecord_check {registry : ClaimRegistry} {claim : Driver.ClaimId}
     hbodyDigest, runtimeDigest, hruntimeDigest, rfl⟩ := certified
   obtain ⟨envelope, attested, graphChecks⟩ := receiptOf_checks format rfl hcd
   obtain ⟨identityChecks, hrules, hmanifestId⟩ := identity_checks hid
-  have decoded := (Wire.Codec.readBounded_eq_some_iff Records.receiptFile).2 ⟨rfl, within⟩
-  unfold check
+  unfold checkWith
   dsimp only
-  rw [decoded]
+  rw [Wire.Codec.read_encode]
   dsimp only [receiptOf]
-  rw [selected]
+  rw [ite_eq_left_of_eq_true _ _ (eq_true target), selected]
   dsimp only
   rw [sparse]
   dsimp only
   have checks := decide_eq_true (inst := Checks.decidable i _ c.bir c.output) ⟨envelope, attested,
-    graphChecks, identityChecks, hrules ▸ hmanifestId ▸ project_of hmanifest work, rfl, hbir,
+    graphChecks, identityChecks, hrules ▸ hmanifestId ▸ project_of hmanifest work, target, rfl, hbir,
     ⟨hrevision, rfl, hfunction, hjob, hsites, hruntimeInput, hevidence, hevidence, hbodyDigest,
-      hruntimeDigest, rfl, rfl⟩, rfl⟩
-  exact (congrArg (kernelBody (lcbPath profile.target) c.output i.bodyAssemblyFile && ·) checks).trans
+      hruntimeDigest, rfl, rfl⟩, rfl, rfl⟩
+  exact (congrArg (kernelBody (lcbPath i.target) c.output i.bodyAssemblyFile && ·) checks).trans
     (Bool.and_true _)
+
+/-- **What replay decides of a recorded receipt within the record limits**: exactly `kernelBody`
+(`lcbRecord_checkWith`, under the limits, `check_eq_within`). -/
+theorem lcbRecord_check {registry : ClaimRegistry} {claim : Driver.ClaimId}
+    {profile : ImageTheorem.Profile} {tools : List PinnedInvocation} {i : BuildInputs}
+    {sel : ClaimSelection i.key ⟨Premises.RegistryLCBProfile profile, rfl⟩}
+    (selected : Driver.selectClaim registry i.key ⟨Premises.RegistryLCBProfile profile, rfl⟩ claim = .ok sel)
+    {c : Driver.Carriers i.slice sel.profile.1}
+    (sparse : Driver.KernelEval.carriersSparse (sel.inst.passes sel.profile) i.route
+      (i.input.stageSourceFor i.slice) = some (.ok c))
+    (target : profile.target = i.target) (format : claim.format = Evidence.Records.format)
+    (work : (manifestSelection i.manifest).map (·.2.2) = some profile.maxSSAWork)
+    {r : Receipt} (recorded : lcbRecord i claim profile tools c.bir c.output = some r)
+    (within : Records.within (Records.receiptFile.encode r) = true) :
+    check registry ⟨i, Records.receiptFile.encode r⟩ =
+      kernelBody (lcbPath i.target) c.output i.bodyAssemblyFile := by
+  rw [check_eq_within]
+  change (Records.within (Records.receiptFile.encode r) && _) = _
+  rw [within, lcbRecord_checkWith selected sparse target format work recorded, Bool.true_and]
 
 /-- **Completeness of LCB replay for produced receipts.** Every receipt the producer returns passes
 the checked term on its own file encoding, with the inputs it was produced from. -/
@@ -220,14 +240,14 @@ theorem lcbReceipt_check {registry : ClaimRegistry} {claim : Driver.ClaimId}
   split at produced
   case isFalse => cases produced
   rename_i guards
-  obtain ⟨body, format, work⟩ := guards
+  obtain ⟨target, body, format, work⟩ := guards
   simp only [bind, Option.bind_eq_some_iff] at produced
   obtain ⟨r', recorded, rest⟩ := produced
   split at rest
   case isFalse => cases rest
   rename_i within
   cases rest
-  rw [lcbRecord_check selected sparse format work recorded within, body]
+  rw [lcbRecord_check selected sparse target format work recorded within, body]
 
 /-- A receipt file the producer wrote decodes, within the record limits, to the receipt. -/
 theorem decode_receipt {r r' : Receipt}
@@ -236,23 +256,23 @@ theorem decode_receipt {r r' : Receipt}
   Records.receiptFile.encode_injective ((Wire.Codec.readBounded_eq_some_iff Records.receiptFile).1 decoded).1.symm
 
 /-- **The producer's receipts pass the registered checks** (the non-vacuity of
-`RegistryReceiptChecks`, for every input): a receipt the producer returns is driver-attested, its
-recorded claim selects an instance at the inputs' key, and at every replay context the environment
-identifies, every native build the verifier read with its pinned revision, and every native tools
-and note format under which the certificate passes the tool handoff and the note, it passes
-`RegistryReceiptChecks` at the run of that instance. -/
+`RegistryReceiptChecks`, for every input): a receipt the producer returns is driver-attested and
+of the inputs' target, its recorded claim selects an instance at the inputs' key, and at every
+replay context the environment identifies, every native build the verifier read, and every native
+tools and note format under which the certificate passes the tool handoff and the note is placed,
+it passes `RegistryReceiptChecks` at the run of that instance. -/
 theorem lcbReceipt_registry {registry : ClaimRegistry} {claim : Driver.ClaimId}
     {profile : ImageTheorem.Profile} {tools : List PinnedInvocation} {i : BuildInputs} {r : Receipt}
     (produced : lcbReceipt registry claim profile tools i = some r) :
     ∃ sel, Driver.selectClaim registry i.key
         ⟨Premises.RegistryLCBProfile r.certificate.profile, rfl⟩ r.certificate.claim = .ok sel ∧
-    Attested r ∧
-    ∃ bir output, KernelBody r.certificate.loweringPath output i.bodyAssemblyFile ∧
+    Attested r ∧ r.certificate.profile.target = i.target ∧
+    ∃ bir output, KernelBody (lcbPath i.target) output i.bodyAssemblyFile ∧
       ∀ (ctx : ReplayContext), IdentityOf ctx i.env →
-      ∀ (build : Premises.RegistryLCBBuild) (exe : ByteArray), ReadsBuild i build exe → RevisionOf build →
+      ∀ (build : Premises.RegistryLCBBuild) (exe : ByteArray), ReadsBuild i build exe →
       ∀ (tools : NativeTools) (format : NoteFormat),
         PreLinkToolsMatch ctx tools r.certificate output build →
-        NoteMatches format r.certificate r.certificateDigest .lcb build.image exe r.note →
+        NotePlaced format r.certificate r.certificateDigest .lcb build.image exe r.note →
         RegistryReceiptChecks ctx tools format i.input i.manifest r sel bir output build exe := by
   obtain ⟨r', decoded, rest⟩ := sound (lcbReceipt_check produced)
   cases decode_receipt decoded
@@ -287,7 +307,7 @@ def llvmReceipt (registry : ClaimRegistry) (claim : Driver.ClaimId) (profile : I
     match Driver.KernelEval.carriersSparse (sel.inst.passes sel.profile) i.route
         (i.input.stageSourceFor i.slice) with
     | some (.ok c) =>
-      if claim.format = Evidence.Records.format ∧
+      if profile.target = i.target ∧ claim.format = Evidence.Records.format ∧
           (manifestSelection i.manifest).map (·.2.2) = some profile.maxSSAWork then do
         let cert ← llvmCertificate i claim profile tools c.bir c.output
         let r ← receipt i.env i.native.executable cert
@@ -310,7 +330,7 @@ theorem llvmReceipt_check {registry : ClaimRegistry} {claim : Driver.ClaimId}
   split at produced
   case isFalse => cases produced
   rename_i guards
-  obtain ⟨format, work⟩ := guards
+  obtain ⟨target, format, work⟩ := guards
   simp only [bind, Option.bind_eq_some_iff, receipt, Option.map_eq_some_iff] at produced
   obtain ⟨cert, certified, r', ⟨cd, hcd, rfl⟩, rest⟩ := produced
   split at rest
@@ -323,7 +343,7 @@ theorem llvmReceipt_check {registry : ClaimRegistry} {claim : Driver.ClaimId}
   obtain ⟨envelope, attested, graphChecks⟩ := receiptOf_checks format rfl hcd
   obtain ⟨identityChecks, hrules, hmanifestId⟩ := identity_checks hid
   have decoded := (Wire.Codec.readBounded_eq_some_iff Records.receiptFile).2 ⟨rfl, within⟩
-  unfold checkLLVM
+  unfold checkLLVM checkLLVMWith
   dsimp only
   rw [decoded]
   dsimp only [receiptOf]
@@ -332,8 +352,8 @@ theorem llvmReceipt_check {registry : ClaimRegistry} {claim : Driver.ClaimId}
   rw [sparse]
   dsimp only
   exact decide_eq_true (inst := LLVMChecks.decidable _ _ _ _) ⟨envelope, attested, graphChecks, identityChecks,
-    hrules ▸ hmanifestId ▸ project_of hmanifest work, rfl, hbir,
-    ⟨hcomponent, hlauncher, hevidence, rfl, rfl⟩, rfl⟩
+    hrules ▸ hmanifestId ▸ project_of hmanifest work, target, rfl, hbir,
+    ⟨hcomponent, hlauncher, hevidence, rfl, rfl⟩, rfl, rfl⟩
 
 /-! ## Refusals -/
 
@@ -355,13 +375,12 @@ def refusalAt (i : RefusalBuildInputs) (profile : Interfaces.Profile) : Option R
   | _ => none
 
 /-- **The refusal producer.** Run the CLI's two phases on the source with the target phase at the
-production profile of `backend`, `target` and the project's SSA work limit (through the sparse
-parse, `Driver.KernelEval.phasesSparse`), and record the refusal certificate of the stage that
-refuses, or `none` if the build does not refuse or a check of the checked term would fail. -/
-def refusal (backend : Interfaces.BackendKind) (target : Backend.LCB.Target) (i : RefusalBuildInputs) :
-    Option RefusalCertificate := do
+production profile of the inputs' backend and target and the project's SSA work limit (through the
+sparse parse, `Driver.KernelEval.phasesSparse`), and record the refusal certificate of the stage
+that refuses, or `none` if the build does not refuse or a check of the checked term would fail. -/
+def refusal (i : RefusalBuildInputs) : Option RefusalCertificate := do
   let (_, _, work) ← manifestSelection i.manifest
-  let c ← refusalAt i (Driver.productionProfile backend target work)
+  let c ← refusalAt i (Driver.productionProfile i.backend i.target work)
   if Records.within (Records.refusalFile.encode c) then some c else none
 
 /-- A source-phase refusal of the sparse phases does not depend on the target profile. -/
@@ -395,8 +414,7 @@ private theorem refusalRecord_spec {i : RefusalBuildInputs} {stage : RefusalStag
 
 /-- **Completeness of refusal replay for produced certificates.** Every refusal certificate the
 producer returns passes the checked term on its own file encoding. -/
-theorem refusal_check {backend : Interfaces.BackendKind} {target : Backend.LCB.Target}
-    {i : RefusalBuildInputs} {c : RefusalCertificate} (produced : refusal backend target i = some c) :
+theorem refusal_check {i : RefusalBuildInputs} {c : RefusalCertificate} (produced : refusal i = some c) :
     checkRefusal ⟨i, Records.refusalFile.encode c⟩ = true := by
   simp only [refusal, bind, Option.bind_eq_some_iff] at produced
   obtain ⟨⟨m, rules, work⟩, hselection, c', recorded, rest⟩ := produced
@@ -406,7 +424,7 @@ theorem refusal_check {backend : Interfaces.BackendKind} {target : Backend.LCB.T
   rename_i within
   cases rest
   have decoded := (Wire.Codec.readBounded_eq_some_iff Records.refusalFile).2 ⟨rfl, within⟩
-  unfold checkRefusal
+  unfold checkRefusal checkRefusalWith
   dsimp only
   rw [decoded]
   dsimp only
@@ -418,7 +436,8 @@ theorem refusal_check {backend : Interfaces.BackendKind} {target : Backend.LCB.T
     cases hselection'
     rw [Bool.and_eq_true_iff]
     refine ⟨by rw [hstage, hrefusal]; exact beq_iff_eq.mpr (phasesSparse_error phases),
-      decide_eq_true (inst := RefusalChecks.decidable _ _) ⟨version, identity, ⟨d, hd, graph⟩, ?_⟩⟩
+      decide_eq_true (inst := RefusalChecks.decidable _ _) ⟨version, identity, ⟨d, hd, graph⟩, ?_,
+        by rw [hstage]; trivial⟩⟩
     rw [hstage]
     show (manifestSelection i.manifest).map (fun s => (s.1, s.2.1)) = _
     rw [hselection, hm, hr]
@@ -430,7 +449,8 @@ theorem refusal_check {backend : Interfaces.BackendKind} {target : Backend.LCB.T
     cases hselection'
     rw [Bool.and_eq_true_iff]
     refine ⟨by rw [hstage, hrefusal]; exact beq_iff_eq.mpr phases,
-      decide_eq_true (inst := RefusalChecks.decidable _ _) ⟨version, identity, ⟨d, hd, graph⟩, ?_⟩⟩
+      decide_eq_true (inst := RefusalChecks.decidable _ _) ⟨version, identity, ⟨d, hd, graph⟩, ?_,
+        by rw [hstage]; rfl⟩⟩
     rw [hstage]
     show manifestSelection i.manifest = _
     rw [hselection, hm, hr]
