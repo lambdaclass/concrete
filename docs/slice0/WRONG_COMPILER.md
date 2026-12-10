@@ -172,7 +172,7 @@ tree; the table is not tracked. Round 1 (`baded5379`, restamped `943118af0`) and
 
 Round 4 changes the runner's rules (above) and the harness files `tests.sh`,
 `slice0_common.sh`, `dual_route_harness.sh` and `slice0_bir.lean`, and it does **not** re-measure
-the catalogue: the measurement under the round-4 runner is an open item (below). The round-3
+the catalogue: its measurement is an open item (below). The round-3
 results stay round-3 results. Reading the round-3 logs under the round-4 rules, no verdict
 changes: no round-3 run timed out, no row's native build failed in `tests.sh`, every refusal the
 round-3 runner read from the emitter's text comes from an arm that now exits 19, and C2's

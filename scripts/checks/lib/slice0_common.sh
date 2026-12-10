@@ -152,7 +152,8 @@ judge() {
 #   tool-failure    anything else: a TOOL-FAILURE diagnostic (a failed link, an unavailable tool),
 #                   a status outside 1 to 4 or no coded diagnostic.
 cli_class() {
-  local rc=$1 first code
+  local rc=$1
+  local first code
   if [ "$rc" = 0 ]; then echo ok; return; fi
   if bounded_is_incomplete "$rc"; then echo timeout; return; fi
   first=$(head -n 1 "$2" | cap_out) || { echo tool-failure; return; }
