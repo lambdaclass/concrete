@@ -407,11 +407,11 @@ Every edge of both routes is validated (`validated`) and, on an LCB profile, tru
        its run (`ssaPassEvidence_replays`). `.ssaPass` has no graph prerequisite, because the
        input's formation comes from `buildSSA_wf`. The replay cannot instead be
        `Replays sel.codec.evidence graph .ssaPass P` for a proposition `P` about the selected run:
-       `Replays` checks `P` and the reader's `read d P`, and propositions that hold are equal, so a
-       reader that accepts evidence for one run's proposition accepts it for every other run's
-       that holds (`ConcreteChecks/StageInterfaces/ZSTErasure.propReplays_accepts_otherRun`, stated
-       against this branch's `Certificate.Replays`, whose `Checked` has the same shape on
-       `wip/slice0-step7d4`). `ConcreteChecks/StageInterfaces/ZSTErasure.otherRun_ssaPassEvidence_refused`
+       `Replays` accepts a digest `d` when `Checked` holds, `P` and the reader's `read d P`, and
+       propositions that hold are equal, so a digest checked against one run's proposition is
+       checked against every other run's that holds
+       (`ConcreteChecks/StageInterfaces/ZSTErasure.propReplays_accepts_otherRun`, stated against
+       this branch's `Certificate.Checked`, which has the same shape on `wip/slice0-step7d4`). `ConcreteChecks/StageInterfaces/ZSTErasure.otherRun_ssaPassEvidence_refused`
        shows, at the unchecked run of `move-chain`, the producer's own evidence replaying and the
        producer's evidence for the checked run of the same program, in the same project and at the
        same profile, refused. Today `ReceiptGraphChecks` checks dependencies only of `.external`

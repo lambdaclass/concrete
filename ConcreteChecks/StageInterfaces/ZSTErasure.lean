@@ -302,18 +302,18 @@ theorem otherRun_ssaPassEvidence_refused
   rw [checkedSource, uncheckedSource]
   exact congrArg (fun built => some built.2) replays.1
 
-/-- **A proposition does not name its run.** `Certificate.Replays` reads evidence against a
-proposition, and propositions that hold are equal (`propext`), so whatever evidence it accepts
-for the endpoints of one run it accepts for those of any other: no reader of
-`Certificate.Codec.evidence` can refuse it. The SSA-pass obligation is therefore replayed against
-the endpoints its evidence names (`otherRun_ssaPassEvidence_refused`). -/
+/-- **A proposition does not name its run.** `Certificate.Replays` accepts a graph node's
+kernel-checked digest `d` when `Certificate.Checked` holds of `d` and the proposition, and
+propositions that hold are equal (`propext`): a digest checked against the proposition
+`SSAPassExact` of one run's endpoints is checked against that of any other run's, by every reader
+`Certificate.Codec.evidence`. So `Replays` accepts the same node for both, and the SSA-pass
+obligation is replayed against the endpoints its evidence names
+(`otherRun_ssaPassEvidence_refused`). -/
 theorem propReplays_accepts_otherRun (codec : Certificate.Codec)
-    (graph : List Certificate.EvidenceNode) (goal : Certificate.Obligation)
-    (issued other : Driver.Slice1.SSAPassEvidence profile)
-    (accepted : Certificate.Replays codec graph goal
+    (d : Certificate.Digest .evidence) (issued other : Driver.Slice1.SSAPassEvidence profile)
+    (accepted : Certificate.Checked codec d
       (Driver.Slice1.SSAPassExact profile issued.built issued.passed)) :
-    Certificate.Replays codec graph goal
-      (Driver.Slice1.SSAPassExact profile other.built other.passed) := by
+    Certificate.Checked codec d (Driver.Slice1.SSAPassExact profile other.built other.passed) := by
   have same : Driver.Slice1.SSAPassExact profile other.built other.passed =
       Driver.Slice1.SSAPassExact profile issued.built issued.passed :=
     propext ⟨fun _ => issued.exact, fun _ => other.exact⟩
