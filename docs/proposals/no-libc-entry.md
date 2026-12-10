@@ -142,17 +142,11 @@ So neither the stderr conclusion nor the status conclusion of a trap holds uncon
 are conditional on the launch premise `StderrReady` (`Concrete/NativeImage/Arm64Run.lean`;
 catalogued as `P_stderr_exit` in `Concrete/PremiseCatalog.lean`), a
 [writer-applied coordinator default](../decisions.md#decided-2026-12-10-stderr-ready-premise):
-every `write(2, buf, count)` at `svc #0` with `count > 0` and all `count` bytes at `buf` readable
-returns some `k` with `0 < k ≤ count` and `k ≤ MAX_RW_COUNT`, the first `k` bytes delivered in
-order: it never returns `-errno` (`EAGAIN`, `EINTR`, `EPIPE`, `ENOSPC` or any other), never blocks
-forever and is not ended by `SIGPIPE`; short writes are admitted, and the loop above delivers the
-whole line under every schedule of them, a theorem for both backends
-(`Concrete/NativeImage/Arm64WriteAll.lean`). A `write` of `0` bytes, or one whose buffer is not all
-readable, is not constrained. The launch assumes this behaviour, and that no signal is sent to the
-process from outside it (the machine relation models no externally delivered signal); synchronous
-faults the image raises itself, such as `SIGILL` at a UDF word, are steps the premise allows. It is
-an environment premise, not a theorem, and no property of the descriptor is claimed sufficient for
-it.
+the premise is stated once, in `StderrReady`'s documentation, which this proposal cites and does
+not restate. It admits short writes; that the loop above delivers the whole line under every
+schedule of them is `Arm64WriteAll.writeAllCall_sound` for both backends, under the conditions
+`Arm64WriteAll.writeAllCall` checks at the call. It is an environment premise, not a theorem, and
+no property of the descriptor is claimed sufficient for it.
 Examples of launches that usually satisfy it (examples, not guarantees): fd 2 a terminal, a regular
 file on a filesystem with space, or a blocking pipe its reader reads to the end. Examples that
 violate it: fd 2 with `O_NONBLOCK` set (a full pipe or socket returns `EAGAIN`), a socket with

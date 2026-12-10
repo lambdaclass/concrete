@@ -7,15 +7,12 @@ R-0754's `svc #0` model reads the system-call number and `write`'s descriptor at
 evaluator alone ends as an exit, has no step; a UDF word steps to `SIGILL`, and a `write` may end
 the process by `SIGPIPE` after delivering part of its buffer. The trap observation is conditional
 on the launch premise `StderrReady` (a coordinator default in `docs/decisions.md`, catalogued as
-`P_stderr_exit`): every `write` at `svc #0` to fd 2 of a nonempty buffer whose bytes are all
-readable delivers at least one byte and returns, and never fails or ends by `SIGPIPE`; a `write` of
-no bytes, or of a buffer not all readable, is not constrained. The launch also assumes that no
-signal is sent to the process from outside it, which the relation does not model; `SIGILL` at a UDF
-word, a fault the image raises itself, is a step the premise allows. That behaviour is the
-assumption, and descriptor cases are examples, not sufficient conditions. A failed write
-(`Arm64Run.FailedWrite`) carries `-errno` with `1 ≤ errno ≤ MAX_ERRNO`, so a successful write of no
+`P_stderr_exit`), stated once, in `Arm64Run.StderrReady`'s documentation, which this entry cites
+and does not restate; descriptor cases are examples, not sufficient conditions. A failed write
+(`Arm64Run.FailedWrite`) carries `-errno` with `Syscall.ErrnoValid errno` (`1 ≤ errno ≤ MAX_ERRNO`, the one rule `WriteOutcome.Allowed` and the executor also use), so a successful write of no
 bytes (return word `0`, the word `-0` would give) is not one (`FailedWrite.not_delivered`). Short writes are admitted, and the runtime's write
-loop is proved, for both backends, to deliver the whole buffer under every schedule of them; the
+loop is proved, for both backends, to deliver the whole buffer under every schedule of them
+(`Arm64WriteAll.writeAllCall_sound`, under the conditions `writeAllCall` checks at the call); the
 four whole-image runs cover every execution under the premise. The fetch lemma needs the memory to
 agree with the entry state only on executable bytes. The entry object carries an empty
 `.note.GNU-stack` section; the pinned linker gives the same image with or without it. The

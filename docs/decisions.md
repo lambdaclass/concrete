@@ -28,10 +28,10 @@ never returns. Round 5's design claimed exit 134 after a trap with no premise, a
 guarantee, which it is not.
 
 1. The trap claim (the diagnostic line on stderr, then exit 134) is conditional on a named launch
-   premise, `StderrReady`: fd 2 is open and writable and every write to it completes without
-   blocking, `SIGPIPE` has its default disposition, and no signal is delivered. It is stated
-   exactly in `Concrete/NativeImage/Arm64Run.lean` (`Arm64Run.StderrReady`) and catalogued as
-   `P_stderr_exit` in `Concrete/PremiseCatalog.lean`, whose statement names it.
+   premise, `StderrReady`, defined in `Concrete/NativeImage/Arm64Run.lean` and catalogued as
+   `P_stderr_exit` in `Concrete/PremiseCatalog.lean`. Since round 11 the documentation of
+   `Arm64Run.StderrReady` is the one statement of the premise; this record cites it and does not
+   restate it (see the round-11 revision).
 2. The relation models the alternative outcomes, so the premise is all that excludes them:
    `Arm64Svc.SvcStep.sigpipe` (killed by `SIGPIPE`) and every `-errno` return, `EPIPE` included
    (`Syscall.WriteOutcome.Allowed`). `ConcreteChecks/NativeImage/RunControls.lean` runs both on the
@@ -40,88 +40,58 @@ guarantee, which it is not.
 4. No theorem is presented as a progress guarantee: `svcStep_total` is removed, and the relation's
    header says that it makes no progress claim.
 
-Revised 2026-12-10 (round 7 of R-0754, coordinator brief, item 1): the premise of point 1 asked
-more than the claim needs and implied, falsely, that Linux delivers a whole buffer whenever the
-write does not block. `StderrReady` now states only progress: every `write` of `count > 0`
-readable bytes to fd 2 returns some `k`, `0 < k ≤ count` (and `k ≤ MAX_RW_COUNT`), the first `k`
-bytes delivered in order, and never fails, blocks forever or is ended by a signal. Short writes are
-admitted; the runtime's write loop delivers the whole buffer under every schedule of them, a
-theorem for both backends (`Concrete/NativeImage/Arm64WriteAll.lean`), and the four fixture runs
-are proved under this premise. (Round 7 also listed descriptors under which Linux satisfies it;
-that list was withdrawn in round 9, below.) Point 2 now also covers death by `SIGPIPE` after a delivered prefix
-(`SvcStep.sigpipe`).
+Revised 2026-12-10 (round 7 of R-0754, coordinator brief, item 1): the round-6 premise asked more
+than the claim needs and implied, falsely, that Linux delivers a whole buffer whenever the write
+does not block. The premise was narrowed to progress at a `write` and now admits short writes.
+Whole-buffer delivery is the runtime's write loop, `Arm64WriteAll.writeAllCall_sound`, for both
+backends under the conditions `Arm64WriteAll.writeAllCall` checks at the call; the four fixture
+runs are proved under the premise. (Round 7 also listed descriptors under which Linux satisfies
+it; that list was withdrawn in round 9, below.) Point 2 now also covers death by `SIGPIPE` after a
+delivered prefix (`SvcStep.sigpipe`).
 
 Revised 2026-12-10 (round 8 of R-0754, coordinator default, applied by the round-8 writer; a
 default the owner may revise): the round-7 launch condition was false for a descriptor with
-`O_NONBLOCK` set, where a full pipe returns `EAGAIN` even while its reader drains it. The premise
-and its launch condition are now, in the same words in `Arm64Run.StderrReady`'s documentation, the
-`P_stderr_exit` catalog statement and this record:
-
-- `StderrReady`: every `write(2, buf, count)` with `count > 0` and the `count` bytes at `buf`
-  readable returns some `k` with `0 < k ≤ count` and `k ≤ MAX_RW_COUNT`, the first `k` bytes
-  delivered in order: it never returns `-errno` (`EAGAIN`, `EINTR`, `EPIPE`, `ENOSPC` or any
-  other), never blocks forever and is never ended by a signal; short writes are admitted, and the
-  runtime's write loop delivers the whole buffer under every schedule of them.
-- Launch condition: a list of descriptor properties (blocking mode, a reader that eventually
-  drains fd 2, …) stated as sufficient for the premise. Withdrawn in round 9, below: a blocking
-  socket with `SO_SNDTIMEO` met it and can still return `EAGAIN`.
-
-Every `-errno` return, `EAGAIN` included, is an outcome of the relation
-(`Syscall.WriteOutcome.failed`), so the premise alone excludes it; `RunControls` runs the `trap`
-image's write failing with `EAGAIN` and with `EPIPE` without the premise. Point 2's short-write
-control is now an execution under the premise from the parsed image in which a write returns fewer
-bytes than it asked for, followed by the loop delivering the rest
-(`RunControls.trap_llvm_short_write_ready`, `RunControls.trap_lcb_short_write_ready`).
+`O_NONBLOCK` set, where a full pipe returns `EAGAIN` even while its reader drains it. Round 8
+replaced it with another list of descriptor properties stated as sufficient, withdrawn in round 9
+(a blocking socket with `SO_SNDTIMEO` met it and can still return `EAGAIN`). Every `-errno`
+return, `EAGAIN` included, is an outcome of the relation (`Syscall.WriteOutcome.failed`), so the
+premise alone excludes it; `RunControls` runs the `trap` image's write failing with `EAGAIN` and
+with `EPIPE` without the premise. Point 2's short-write control is now an execution under the
+premise from the parsed image in which a write returns fewer bytes than it asked for, followed by
+the loop delivering the rest (`RunControls.trap_llvm_short_write_ready`,
+`RunControls.trap_lcb_short_write_ready`).
 
 Revised 2026-12-10 (round 9 of R-0754, coordinator ruling): three rounds stated descriptor
-properties as sufficient for the premise (a draining reader, `O_NONBLOCK` clear), and each list
-admitted a launch that violates it, the last a blocking socket with `SO_SNDTIMEO`, which returns
-`EAGAIN` when its timeout expires. No list of Linux descriptor properties is stated as sufficient
-any more. The premise is stated only behaviourally, as `Arm64Run.StderrReady` states it:
+properties as sufficient for the premise, and each list admitted a launch that violates it. No list
+of Linux descriptor properties is stated as sufficient any more; the premise is behavioural. The
+descriptor cases that usually satisfy it and those that violate it are examples, not guarantees,
+listed in the `P_stderr_exit` catalog statement (`Concrete/PremiseCatalog.lean`). The short-write
+controls name the step (`Arm64Run.ShortWrite 7`); the premise restricted to full writes admits no
+such step (`RunControls.fullReady_no_short`). The `EPIPE` and `EAGAIN` controls name their failed
+step (`Arm64Run.FailedWrite`, return word `2^64 - errno`).
 
-- The launch assumption: every `write` to fd 2 of `n > 0` readable bytes returns some `k` with
-  `0 < k ≤ n` (and `k ≤ MAX_RW_COUNT`), the first `k` bytes delivered in order, and no signal is
-  delivered to the process. `StderrReady` states the first part for each step and excludes
-  `SIGPIPE` at the write; the relation models no signal sent from outside the process, so the rest
-  is the relation's scope.
-- Examples of launches that usually satisfy it, examples and not guarantees: fd 2 a terminal, a
-  regular file on a filesystem with space, or a blocking pipe its reader reads to the end (the
-  qualification launcher's, `docs/proposals/no-libc-entry.md`).
-- Examples that violate it: fd 2 with `O_NONBLOCK` set (a full pipe or socket returns `EAGAIN`),
-  a socket with `SO_SNDTIMEO` (`EAGAIN` when the timeout expires), `/dev/full` or a full disk
-  (`ENOSPC`), a file at its `RLIMIT_FSIZE` limit (`SIGXFSZ`, or `EFBIG` when it is ignored), a
-  closed pipe or socket (`SIGPIPE`, or `EPIPE` when `SIGPIPE` is ignored), a reader that stops
-  reading (the write blocks forever), and a signal sent to the process.
-
-The `P_stderr_exit` catalog statement (`Concrete/PremiseCatalog.lean`) carries the same premise
-and examples; the `StderrReady` documentation (`Concrete/NativeImage/Arm64Run.lean`) the same
-premise, and points to the catalog for the examples. The short-write controls now
-name the step: `svc #0` making a `write` to fd 2 of more than 7 readable bytes, returning 7
-(`Arm64Run.ShortWrite 7`); the premise restricted to full writes admits no such step
-(`RunControls.fullReady_no_short`). The `EPIPE` and `EAGAIN` controls name their failed step
-(`Arm64Run.FailedWrite`, return word `2^64 - errno`).
-
-Revised 2026-12-10 (round 10 of R-0754, coordinator brief, items 1 and 2): the statements of the
-premise above (point 1, the round-8 bullet and the round-9 bullet) overstated `StderrReady` in two
-ways; this revision supersedes them, and the premise is now published as the Lean statement says it, in the same words in `Arm64Run.StderrReady`'s documentation, the `P_stderr_exit` catalog
-statement (with the generated stage-interface table and the trusted-base golden) and the
-changelog:
-
-- Progress is required only at a qualifying `write`: `svc #0` making `write(2, buf, count)` with
-  `count > 0` and all `count` bytes at `buf` readable. A `write` of `0` bytes, or one whose buffer
-  is not all readable, is not constrained, nor is any other step.
-- At a qualifying `write` the premise excludes every `-errno` return and `SIGPIPE`. Separately, the
-  launch assumes that no signal is sent to the process from outside it; the relation models no
-  externally delivered signal. Synchronous faults the image raises itself, `SIGILL` at a UDF word
-  (`Arm64Svc.Step.undefined`), are steps the premise allows: the parsed UDF control
-  (`RunControls.udf_patched_executes`) is an execution under the premise ending in `SIGILL`.
-
+Revised 2026-12-10 (round 10 of R-0754, coordinator brief, items 1 and 2): the prose statements of
+the premise published until then (here, in the catalog and in the changelog) overstated
+`StderrReady`: they required progress at writes the definition does not constrain, and folded the
+external-signal assumption, which is the relation's scope, into the per-step condition.
 `Arm64Run.FailedWrite` now requires `1 ≤ errno ≤ MAX_ERRNO` itself (the failure clause of
 `Syscall.WriteOutcome.Allowed`): without it, `FailedWrite 0` held of a successful write of no
 bytes, whose return word `0` equals that of `.failed 0`. `FailedWrite.not_delivered` proves the
-exclusion for every state, and `RunControls.delivered_zero_not_failed` is the control: at every
-state at a `write` to fd 2, `.delivered 0` is a legal machine step and satisfies no `FailedWrite`.
-`ShortWrite` and `FailedWrite` also require a running predecessor.
+exclusion for every state. `ShortWrite` and `FailedWrite` also require a running predecessor. The
+parsed UDF control (`RunControls.udf_patched_executes`) is an execution under the premise ending
+in `SIGILL`.
+
+Revised 2026-12-10 (round 11 of R-0754, coordinator brief, item 1): restatements of the premise
+kept drifting from the definition, so it now has one statement, the documentation of
+`Arm64Run.StderrReady`. That documentation states the per-step condition, the progress part
+(`Arm64Run.AllReady`'s clause) and the external-signal scope. The `P_stderr_exit` catalog
+statement, the decoder plan, the no-libc entry proposal, the changelog and this record cite it by
+name and do not restate it; the statements of it this record carried before round 11 are removed.
+Whole-buffer delivery is attributed only to `Arm64WriteAll.writeAllCall_sound`, with its
+conditions. The errno validity rule is one predicate, `Syscall.ErrnoValid`, used by
+`Syscall.WriteOutcome.Allowed`, `Arm64Svc.svcNext` and `Arm64Run.FailedWrite`. The zero-count
+control (`RunControls.delivered_zero_not_failed`) runs the parsed image's zero-count write
+through the executor (`Arm64Run.next_step`).
 
 <a id="decided-2026-12-10-vendored-import-fidelity"></a>
 ## Decided 2026-12-10 — Vendored definitions under import fidelity
