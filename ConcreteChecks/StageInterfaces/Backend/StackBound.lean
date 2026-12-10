@@ -16,7 +16,7 @@ Exercises `Concrete.Backend.StackBound`, `Concrete.Backend.StackBound.Slice0`, a
 `Concrete.Driver.Build` through the registered Slice 0 compiler pipeline (reusing
 `Concrete.Driver.KernelEval.runSparse`, `Driver.KernelEval.run_of_sparse`, `Driver.run_erase`,
 and `ConcreteChecks.except_ok_of_isSome`), LCB's real `compileFunction (lcbFunctionJob output.body)`,
-the SCC-based call-graph analyzer (linear on non-colliding identifiers), backend-parametric `FrameSizeSource`s, and
+the SCC-based call-graph analyzer, backend-parametric `FrameSizeSource`s, and
 the 2026-12-09 interim Coordinator Ruling for `[policy] max-stack-bytes`.
 
 Controls covered:
@@ -43,7 +43,8 @@ Controls covered:
      without duplicates
    - Dropped premise (`dropped_premise_flips_acceptance`, `dropped_premise_caught_by_completeness`):
      a recursive function with a declared bound and a modelled foreign call reports its premise;
-     the same policy route accepts the report with that premise dropped, and the general theorem
+     the same policy route accepts the analyzer's own report with exactly that premise erased, and
+     the general theorem
      `checkStackBudget_refuses_unaccepted_premise` refuses the graph for every budget
    - Certificate header (`padded_certificate_refused_by_header`): the producer's certificate
      passes `certHeaderOk` and `certValid`; padded with empty components beyond `|V|` it fails
@@ -55,12 +56,12 @@ Controls covered:
 3. Scaling controls (B1):
    - 30-layer diamond chain (62 functions, 120 edges, `2^30` paths) verified by `decide +kernel`
    - 4,000-function graphs (chain, ring SCC, star SCC, 2,000 chained 2-node SCCs, duplicate-at-end)
-     plus deterministic hash-index bucket-spread check on `buildFnIndex`
-   - Growth check: best-of-3 analysis time on each topology at 4x size (16,000 functions; 8,000
-     pairs; 16,000 distinct premises) must stay within 8x the time at 4,000 functions (2,000
-     pairs; 4,000 premises); linear growth gives about 4x, a quadratic regression about 16x.
-     This is a wall-clock measure and so depends on machine load (see the module header of
-     `Concrete.Backend.StackBound` for the deferred operation-count replacement)
+     and a leaf with 4,000 distinct premises each occurring twice, each checked for its exact
+     result, plus a deterministic hash-index bucket-spread check on `buildFnIndex`. These check
+     results at scale; they measure no running time. The earlier wall-clock growth control was
+     removed (2026-12-10): a timing assertion depends on machine load, and a deterministic step
+     count would need a counter threaded through the proof-bearing loops. The cost text in
+     `Concrete.Backend.StackBound` is an accounting argument with no executable check.
 4. Backend-parametric `FrameSizeSource` controls (F2 & F6b):
    - Synthetic `finalLinkedBinary "llvm"` with distinct `callOverhead` and `foreignCallOverhead`
    - Fail-closed `unavailableFrameSource "llvm"` and `unavailableFrameSource "lcb"`
@@ -819,7 +820,7 @@ theorem premise_collection_exact :
       .ok ⟨fnMain, 72, [premAt "p1", premAt "p2", premAt "p3", premAt "p5"]⟩ := by
   decide +kernel
 
-/-- `certValid` refuses a certificate with more components than functions in its constant-time
+/-- `certValid` refuses a certificate with more components than functions in its
 header check, before any walk. The certificate comes from the producer (`buildCondensation` on
 `premiseDiamondGraph`); the producer's certificate passes both the header and full validation,
 and the same certificate padded with empty components (and a matching `isCyclic`, so every array
@@ -885,9 +886,9 @@ theorem huge_depths_refused_by_operands :
 (`.bounded 2`), calls itself, and makes one modelled foreign call carrying `premAt "pr"`.
 `compBound({r}) = 2 * 16 + (16 + 8) = 56`, so `main` (16 B) has bound `72`. The analysis reports
 the premise; the policy accepts at `72` only when `premAt "pr"` is acceptable, and refuses with
-`.unacceptedAssumption` otherwise. The last conjunct runs the same policy route
-(`checkAnalysisBudget`) on the same report with that one premise dropped: it would accept, so an
-analyzer that dropped the premise flips the verdict, and this theorem and
+`.unacceptedAssumption` otherwise. The last conjunct takes the analyzer's own report, erases exactly
+that one premise (`List.erase`), and runs the same policy route (`checkAnalysisBudget`) on it: it
+accepts, so an analyzer that dropped the premise flips the verdict, and this theorem and
 `dropped_premise_caught_by_completeness` fail to elaborate. -/
 private def recForeignMain : FunctionSummary :=
   { id := fnMain, frameBytes := 16, recursion := .forbidden, calls := [.direct (fnId "r") 0] }
@@ -905,7 +906,9 @@ theorem dropped_premise_flips_acceptance :
     checkStackBudget recForeignGraph fnMain 72 [] =
       .error ⟨⟨fnMain, .maxStackBytes 72, .function, .unacceptedAssumption (premAt "pr")⟩,
         some 72, none⟩ ∧
-    checkAnalysisBudget fnMain 72 [] (.ok ⟨fnMain, 72, []⟩) = .ok ⟨fnMain, 72, 72, []⟩ := by
+    checkAnalysisBudget fnMain 72 []
+        ((analyzeCallGraph recForeignGraph fnMain).map fun r =>
+          { r with premises := r.premises.erase (premAt "pr") }) = .ok ⟨fnMain, 72, 72, []⟩ := by
   decide +kernel
 
 /-- The same refusal derived from the general theorem `checkStackBudget_refuses_unaccepted_premise`
@@ -930,7 +933,7 @@ theorem duplicate_fn_refused :
         some (.duplicateFunction fnMain)⟩ := by
   decide
 
-/-! ## 5. B1 Expected-Linear-Time Scaling Controls (Diamond Chain + 4,000-Function Graphs) -/
+/-! ## 5. B1 Results at Scale (Diamond Chain + 4,000-Function Graphs; No Timing) -/
 
 /-- Build an `N`-layer diamond chain: `root (16)` → `(L_0, R_0)` → ... → `(L_{N-1}, R_{N-1})`
 → `sink (16)` with `2 * N + 2` nodes and, for `N ≥ 1`, `4 * N` edges and `2^N` distinct call paths.
@@ -1009,7 +1012,7 @@ private def disjointPairsGraph (pairs : Nat) : CallGraph :=
 /-- Premise-heavy graph: `pf_main` (16 B) calls `pf_leaf` (16 B) with overhead 0, and `pf_leaf` makes
 `n` modelled foreign calls (overhead 0, 8 B) carrying `n` distinct premises, followed by the same
 `n` premises again. Exact bound `16 + 16 + 8 = 40`; exact premise list `pf_0, ..., pf_{n-1}`.
-Merging premises per insertion into a list (the previous design) is `Θ(n^2)` here. -/
+Checks the exact deduplicated premise list at `n = 4000`. -/
 private def premiseFanGraph (n : Nat) : CallGraph :=
   let sites := (List.range n).map fun i => CallSite.foreign "ext" 0 (some (8, premAt s!"pf_{i}"))
   { functions :=
@@ -1026,7 +1029,7 @@ private def dupAtEndGraph (n : Nat) : CallGraph :=
   { functions := base ++ [{ id := fnId "c_0", frameBytes := 16, recursion := .forbidden, calls := [] }] }
 
 -- B1 large-graph control (4,000 functions across all four topologies + duplicate-at-end +
--- deterministic hash-index bucket distribution check).
+-- 4,000 premises on one leaf + deterministic hash-index bucket distribution check). Results only.
 open Lean Elab Command in
 run_cmd liftCoreM do
   let n := 4000
@@ -1055,49 +1058,8 @@ run_cmd liftCoreM do
     throwError s!"B1 control: disjointPairsGraph {pairs} returned wrong bound"
   unless analyzeCallGraph (dupAtEndGraph n) (fnId "c_0") == .error (.duplicateFunction (fnId "c_0")) do
     throwError s!"B1 control: dupAtEndGraph {n} did not refuse duplicate"
-
-/-- Best-of-`trials` wall-clock nanoseconds of `analyzeCallGraph` on the graph held in `ref`,
-throwing unless every run returns `expected`. Graph construction is outside the timed region, and
-reading the graph from an `IO.Ref` in each trial keeps the pure analysis inside the loop. -/
-private def bestAnalyzeNanos (label : String) (ref : IO.Ref CallGraph) (entry : FnId)
-    (expected : Except StackBoundError StackBoundReport) (trials : Nat) : IO Nat := do
-  let mut best : Option Nat := none
-  for _ in [0:trials] do
-    let g ← ref.get
-    let t0 ← IO.monoNanosNow
-    let ok := analyzeCallGraph g entry == expected
-    unless ok do throw (IO.userError s!"B1 growth control: {label} returned wrong result")
-    let t1 ← IO.monoNanosNow
-    let dt := t1 - t0
-    best := some (match best with | some b => min b dt | none => dt)
-  return best.getD 0
-
-/-- Fail if quadrupling the graph size multiplies the best-of-3 analysis time by more than 8.
-Linear growth gives about 4; a quadratic regression (a per-edge linear callee scan or
-quadratic SCC membership) gives about 16. -/
-private def checkLinearGrowth (label : String) (mk : Nat → CallGraph) (entry : FnId)
-    (expected : Nat → Except StackBoundError StackBoundReport) (n : Nat) : IO Unit := do
-  let small ← IO.mkRef (mk n)
-  let large ← IO.mkRef (mk (4 * n))
-  -- Force both graphs before timing.
-  unless (← small.get).functions.length > 0 && (← large.get).functions.length > 0 do
-    throw (IO.userError s!"B1 growth control: {label} built an empty graph")
-  let tSmall ← bestAnalyzeNanos s!"{label} n={n}" small entry (expected n) 3
-  let tLarge ← bestAnalyzeNanos s!"{label} n={4 * n}" large entry (expected (4 * n)) 3
-  unless tLarge ≤ 8 * max tSmall 1 do
-    throw (IO.userError
-      s!"B1 growth control: {label} time grew {tLarge}/{tSmall} ns from n={n} to n={4 * n} (limit 8x)")
-
--- B1 growth control: time must scale linearly (4,000 → 16,000 functions; 2,000 → 8,000 pairs;
--- 4,000 → 16,000 distinct premises on one leaf, each occurring twice).
-open Lean Elab Command in
-run_cmd liftCoreM do
-  checkLinearGrowth "chainGraph" chainGraph (fnId "c_0") (fun n => .ok ⟨fnId "c_0", 16 * n, []⟩) 4000
-  checkLinearGrowth "ringGraph" ringGraph (fnId "r_0") (fun _ => .ok ⟨fnId "r_0", 96, []⟩) 4000
-  checkLinearGrowth "starSCCGraph" starSCCGraph (fnId "s_0") (fun _ => .ok ⟨fnId "s_0", 64, []⟩) 4000
-  checkLinearGrowth "disjointPairsGraph" disjointPairsGraph (fnId "pa_0")
-    (fun p => .ok ⟨fnId "pa_0", 32 * p - 8, []⟩) 2000
-  checkLinearGrowth "premiseFanGraph" premiseFanGraph (fnId "pf_main") premiseFanExpected 4000
+  unless analyzeCallGraph (premiseFanGraph n) (fnId "pf_main") == premiseFanExpected n do
+    throwError s!"B1 control: premiseFanGraph {n} returned wrong report"
 
 /-! ## 6. F2 & F6b Backend-Parametric `FrameSizeSource` Controls -/
 
