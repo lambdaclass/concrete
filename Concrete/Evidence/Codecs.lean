@@ -194,7 +194,12 @@ included). Round 6: the LCB producer and `Replay.check` on its receipt, evaluate
 (`ConcreteChecks/Evidence/Replay.lean`, the positive control and the negative controls) 198 s and
 9.3 GB. Round 7: the LLVM producer and `Replay.checkLLVM` on `x86_64-linux`, 42.7 s and 6.8 GB; a
 shared-stage refusal produced and checked, about 4 s; a target-stage refusal of a project with a
-manifest, about 8.4 s. SHA-256 of the certificate's canonical encoding (about 1.5 KB, computed by
+manifest, about 8.4 s. Round 8: the LCB controls take the body and the receipt from one run
+(`Produce.lcbPublish`), and the replay control files are split so that each module is evaluated in
+under 120 s: `ConcreteChecks/Evidence/Replay.lean` and its submodules 36 to 97 s, `ReplayLLVM.lean`
+and its submodule about 86 s each. Their peak memory, 5.5 to 12 GB, is the kernel's evaluation of
+one control (12 GB for the unchecked build's publication replayed for both routes, also when the
+two replays are separate declarations), which splitting modules does not reduce. SHA-256 of the certificate's canonical encoding (about 1.5 KB, computed by
 the kernel) takes about 3.6 s by the list form against 138 s and 25 GB by the array form
 `Sha256.hash`, which reads its padded input by index; `ByteArray` equality of the 733-byte body
 takes 26 s against 0.3 s for the byte lists, so the terms compare lists. A receipt near the record
@@ -204,9 +209,9 @@ replay-level limit controls (`ConcreteChecks/Evidence/ReplayLimits.lean`) evalua
 checked term on the width controls' receipts, the limits on the files of 64 and 65 nested nodes, and
 the run and a base record once; what the count and length bounds decide of the receipts with large
 execution-trust lists is proved from the base record's tree and the lists' lengths
-(`Wire.Tree.within_encode`), and the checked term is not evaluated on those files. Re-running the compiler by reduction is Slice 0's method; per-pass witnesses (R-0582)
-replace it after Slice 0 without changing the schema (graph nodes) or this procedure (step 3
-checks the witnesses instead).
+(`Wire.Tree.within_encode`), and the checked term is not evaluated on those files. Re-running the
+compiler by reduction is Slice 0's method; per-pass witnesses (R-0582) replace it after Slice 0
+without changing the schema (graph nodes) or this procedure (step 3 checks the witnesses instead).
 
 **Projects with a manifest.** `Manifest.parse` recurses structurally on a fuel bound by the token
 count, so `manifestSelection (some bytes)` reduces in the kernel, and the checked terms replay a

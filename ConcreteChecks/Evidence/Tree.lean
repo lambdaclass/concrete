@@ -47,7 +47,8 @@ example : (Canonical.codec Lean.Name).read (Canonical.encode `Concrete.Premises.
     some `Concrete.Premises.Slice0SourceToLCB := by decide +kernel
 
 -- A name component that is not valid UTF-8 (`C0 AF`) is refused, and so is a component tagged
--- neither string (`0`) nor number (`1`).
+-- neither string (`0`) nor number (`1`). The same refusals on the record path, in a produced receipt's
+-- file: `ConcreteChecks.Evidence.Replay.Names`.
 example : (Canonical.codec Lean.Name).read [2, 0, 1, 2, 0, 1, 1, 1, 0x61] = some `a ∧
     (Canonical.codec Lean.Name).read [2, 0, 1, 2, 0, 1, 1, 2, 0xC0, 0xAF] = none ∧
     (Canonical.codec Lean.Name).read [2, 0, 1, 2, 2, 1, 1, 1, 0x61] = none := by decide +kernel

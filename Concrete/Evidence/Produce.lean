@@ -27,11 +27,15 @@ target is not the verifier's, a failed run (or, for a refusal, a run that does n
 published body other than the kernel's assembly on the verified path (`Replay.KernelBody`), a
 claim outside the library's record format, a project whose manifest does not resolve (or, for a
 receipt, does not resolve to the profile's SSA work limit), a payload outside SHA-256's domain, and
-a record file outside the record limits (`Records.within`). Each is a check the checked term makes, which is what completeness needs; no
-theorem states the converse (that the term accepts only records a producer returns), and none is
-claimed.
+a record file outside the record limits (`Records.within`). Each is a check the checked term makes,
+which is what completeness needs; no theorem states the converse (that the term accepts only
+records a producer returns), and none is claimed.
 `lcbRecord` is the LCB producer without its guards: it records whatever run and files it is
 handed, which the controls use to build a receipt that differs from a produced one in one input.
+`lcbPublish` is one run's publication: the body `concrete build` publishes for the run's output
+(`publishedBody`: on the verified path the in-process assembly) and the receipt `lcbOn` records for
+the inputs with that body (`lcbPublish_check`), so a caller needing the body does not run the
+compiler again.
 
 **Evidence.** Slice 0 records no per-build witness: a receipt's certificate graph is empty, and its
 graph is the driver-attested image's (`graph`): one open-premise node per premise of the lowering
@@ -165,6 +169,19 @@ def lcbRecord (i : BuildInputs) (claim : Driver.ClaimId) (profile : ImageTheorem
   let c ← lcbCertificate i claim profile tools bir output
   receipt i.env i.native.executable c
 
+/-- The receipt of an LCB run with the producer's guards: `none` where a check of the checked term
+other than selection and the run would fail. -/
+def lcbOn (i : BuildInputs) (claim : Driver.ClaimId) (profile : ImageTheorem.Profile)
+    (tools : List PinnedInvocation) {slice : ConcreteSpec.StageInterface.Slice} {p : Interfaces.Profile}
+    (bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage slice) p) (output : Interfaces.LCBInput p) :
+    Option Receipt :=
+  if profile.target = i.target ∧ kernelBody (lcbPath i.target) output i.bodyAssemblyFile ∧
+      claim.format = Evidence.Records.format ∧
+      (manifestSelection i.manifest).map (·.2.2) = some profile.maxSSAWork then do
+    let r ← lcbRecord i claim profile tools bir output
+    if Records.within (Records.receiptFile.encode r) then some r else none
+  else none
+
 /-- **The LCB producer.** Select the claim's instance at the inputs' key and the LCB profile
 `profile` selects, run it on the source (through the certified sparse parse, which is the
 registered run, `Driver.KernelEval.carriersSparse_eq`, and which the kernel evaluates), and record
@@ -176,13 +193,36 @@ def lcbReceipt (registry : ClaimRegistry) (claim : Driver.ClaimId) (profile : Im
   | .ok sel =>
     match Driver.KernelEval.carriersSparse (sel.inst.passes sel.profile) i.route
         (i.input.stageSourceFor i.slice) with
+    | some (.ok c) => lcbOn i claim profile tools c.bir c.output
+    | _ => none
+
+/-- The body file `concrete build` publishes for an LCB output on lowering path `path`: on the
+verified path the in-process assembly of the output (what `kernelBody` compares the published file
+with), elsewhere `fallback`, the body the native tools published, which the kernel does not
+re-derive. -/
+def publishedBody (path : LoweringPath) {p : Interfaces.Profile} (output : Interfaces.LCBInput p)
+    (fallback : ByteArray) : ByteArray :=
+  match path with
+  | .lcbVerified =>
+    match Backend.EmitLCB.assemble output with
+    | .ok assembly => assembly.toUTF8
+    | .error _ => fallback
+  | _ => fallback
+
+/-- **The LCB build's publication.** What a build publishes and records from one run: the body it
+publishes (`publishedBody`, with the inputs' body as the native tools' on the compatibility path)
+and the receipt the producer records for the inputs with that body (`lcbPublish_check`). A caller
+that needs the published body takes it from here rather than running the compiler again. -/
+def lcbPublish (registry : ClaimRegistry) (claim : Driver.ClaimId) (profile : ImageTheorem.Profile)
+    (tools : List PinnedInvocation) (i : BuildInputs) : Option (ByteArray × Receipt) :=
+  match Driver.selectClaim registry i.key ⟨Premises.RegistryLCBProfile profile, rfl⟩ claim with
+  | .error _ => none
+  | .ok sel =>
+    match Driver.KernelEval.carriersSparse (sel.inst.passes sel.profile) i.route
+        (i.input.stageSourceFor i.slice) with
     | some (.ok c) =>
-      if profile.target = i.target ∧ kernelBody (lcbPath i.target) c.output i.bodyAssemblyFile ∧
-          claim.format = Evidence.Records.format ∧
-          (manifestSelection i.manifest).map (·.2.2) = some profile.maxSSAWork then do
-        let r ← lcbRecord i claim profile tools c.bir c.output
-        if Records.within (Records.receiptFile.encode r) then some r else none
-      else none
+      let body := publishedBody (lcbPath i.target) c.output i.bodyAssemblyFile
+      (lcbOn { i with bodyAssemblyFile := body } claim profile tools c.bir c.output).map (body, ·)
     | _ => none
 
 /-- The project a certificate records passes `ProjectMatches` when the manifest resolves to the
@@ -251,6 +291,29 @@ theorem lcbRecord_check {registry : ClaimRegistry} {claim : Driver.ClaimId}
   change (Records.within (Records.receiptFile.encode r) && _) = _
   rw [within, lcbRecord_checkWith selected sparse target format work recorded, Bool.true_and]
 
+/-- What the checked term decides of a guarded receipt of the selected run: it passes. -/
+theorem lcbOn_check {registry : ClaimRegistry} {claim : Driver.ClaimId}
+    {profile : ImageTheorem.Profile} {tools : List PinnedInvocation} {i : BuildInputs}
+    {sel : ClaimSelection i.key ⟨Premises.RegistryLCBProfile profile, rfl⟩}
+    (selected : Driver.selectClaim registry i.key ⟨Premises.RegistryLCBProfile profile, rfl⟩ claim = .ok sel)
+    {c : Driver.Carriers i.slice sel.profile.1}
+    (sparse : Driver.KernelEval.carriersSparse (sel.inst.passes sel.profile) i.route
+      (i.input.stageSourceFor i.slice) = some (.ok c))
+    {r : Receipt} (produced : lcbOn i claim profile tools c.bir c.output = some r) :
+    check registry ⟨i, Records.receiptFile.encode r⟩ = true := by
+  unfold lcbOn at produced
+  split at produced
+  case isFalse => cases produced
+  rename_i guards
+  obtain ⟨target, body, format, work⟩ := guards
+  simp only [bind, Option.bind_eq_some_iff] at produced
+  obtain ⟨r', recorded, rest⟩ := produced
+  split at rest
+  case isFalse => cases rest
+  rename_i within
+  cases rest
+  rw [lcbRecord_check selected sparse target format work recorded within, body]
+
 /-- **Completeness of LCB replay for produced receipts.** Every receipt the producer returns passes
 the checked term on its own file encoding, with the inputs it was produced from. -/
 theorem lcbReceipt_check {registry : ClaimRegistry} {claim : Driver.ClaimId}
@@ -264,17 +327,25 @@ theorem lcbReceipt_check {registry : ClaimRegistry} {claim : Driver.ClaimId}
   split at produced
   case h_2 => cases produced
   rename_i c sparse
-  split at produced
-  case isFalse => cases produced
-  rename_i guards
-  obtain ⟨target, body, format, work⟩ := guards
-  simp only [bind, Option.bind_eq_some_iff] at produced
-  obtain ⟨r', recorded, rest⟩ := produced
-  split at rest
-  case isFalse => cases rest
-  rename_i within
-  cases rest
-  rw [lcbRecord_check selected sparse target format work recorded within, body]
+  exact lcbOn_check selected sparse produced
+
+/-- **Completeness of LCB replay for a publication.** The receipt of a build's publication passes the
+checked term on its own file encoding, with the inputs it was produced from and the body published. -/
+theorem lcbPublish_check {registry : ClaimRegistry} {claim : Driver.ClaimId}
+    {profile : ImageTheorem.Profile} {tools : List PinnedInvocation} {i : BuildInputs} {body : ByteArray}
+    {r : Receipt} (published : lcbPublish registry claim profile tools i = some (body, r)) :
+    check registry ⟨{ i with bodyAssemblyFile := body }, Records.receiptFile.encode r⟩ = true := by
+  unfold lcbPublish at published
+  split at published
+  · cases published
+  rename_i sel selected
+  split at published
+  case h_2 => cases published
+  rename_i c sparse
+  simp only [Option.map_eq_some_iff, Prod.mk.injEq] at published
+  obtain ⟨r', produced, rfl, rfl⟩ := published
+  exact lcbOn_check (i := { i with bodyAssemblyFile := publishedBody (lcbPath i.target) c.output i.bodyAssemblyFile })
+    selected sparse produced
 
 /-- A receipt file the producer wrote decodes, within the record limits, to the receipt. -/
 theorem decode_receipt {r r' : Receipt}
