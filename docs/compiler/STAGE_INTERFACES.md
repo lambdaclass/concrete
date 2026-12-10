@@ -1786,17 +1786,22 @@ Controls (`ConcreteChecks/StageInterfaces/ZSTErasure.lean`) use carriers from by
 - `consume_ssaPassExact` relates the two SSA endpoints of the registered run of `consume` by
   `Driver/Slice1.SSAPassExact`. The receipt's evidence for that relation is the data
   `Driver/Slice1Evidence.SSAPassPayload` (the carrier digests and the work at both endpoints).
-  This branch defines no encoding of it: its wire form is the canonical tree of
-  `Concrete.Evidence.Tree` on `wip/slice0-step7d4`, recorded as a typed receipt field so that its
-  work fields are numbers of the record under the record limits (obligation 3(c.1) of
-  `Concrete/SSA/ZSTErasure`). `PayloadRecorded hash payloads d p` states that `p` is a member of
-  the receipt's payload list and its digest is `d`; under an injective encoding it is membership
-  of `p`'s canonical bytes in the list's bytes (`PayloadRecorded.bytes_iff`, over `payloadBytes`,
-  a view of the typed list). A graph node's digest `d` replays at a run when a payload recorded
-  with digest `d` names the run's two endpoints (`RecordedReplays`): the endpoints of the run of
-  the selected instance, not of a bundle the check reruns. `RecordedReplays.sound` returns that
-  payload, and `SSAPassExact` between the endpoints when the selected bundle is the Slice 1 bundle
-  (premise `bundle`). `PayloadsUsed` is the list policy: the payloads' digests, in order, are a
+  Its encoder input is its fields in declaration order (`SSAPassPayload.toFields`), a bijection
+  with `ofFields` (`ofFields_toFields`, `toFields_ofFields`): the tuple 7d.4's canonical tree
+  writes the structure through. This branch defines no byte encoding of it.
+  `PayloadRecorded hash payloads d p` states that `p` is a member of the receipt's payload list
+  and its digest is `d`; under an injective encoding it is membership of `p`'s canonical bytes in
+  the list's bytes (`PayloadRecorded.bytes_iff`, over `payloadBytes`, a view of the typed list). A
+  graph node's digest `d` replays at a run when a payload recorded with digest `d` names the run's
+  two endpoints (`RecordedReplays`); the check runs no pass bundle of its own.
+  `RecordedReplays.sound` proves, at the endpoints of a run of the Slice 1 bundle
+  `Driver.Slice1.passes profile` and with no premise on which bundle ran, that the payload is
+  recorded with digest `d`, names both endpoints, and that `SSAPassExact` relates them.
+  `RecordedReplays.sound_run` proves the same at every successful driver run
+  `Driver.carriers (passes profile) route input = .ok c`, on either route: its endpoints, from
+  `Driver.carriers_ssa`, have `built.1 = c.ssa`, the SSA passes hand on `passed` from `built`, and
+  `buildBIR` builds `c.bir` from `passed`. Neither theorem concludes a correspondence without
+  `SSAPassExact`. `PayloadsUsed` is the list policy: the payloads' digests, in order, are a
   sublist of the SSA-pass node digests, so an unused payload is refused, a repeated one is refused
   when the node digests are distinct (`PayloadsUsed.nodup`), and the order is the nodes'.
   `ssaPassPayload_work_le` bounds the producer's work fields by the profile's `maxSSAWork`, and
@@ -1820,10 +1825,9 @@ Controls (`ConcreteChecks/StageInterfaces/ZSTErasure.lean`) use carriers from by
   equations from the fixtures' bytes. `propReplays_accepts_otherRun` proves that a digest
   `Certificate.Checked` against the proposition `SSAPassExact` of one run's endpoints is checked
   against that of any other run's, by every reader, so `Certificate.Replays` accepts the same node
-  for both. The graph rules, in which admitting an `.ssaPass` node is replaying its payload at the
-  run of every backend's checker, their version literal, and the kernel controls of
-  `Replay.check` (each refused by exactly one named conjunct) are obligations 3(c.2), 3(c.4) and
-  3(d) on the 7d.4 list; none is built here.
+  for both. The receipt graph, its admission rules, the record format, the claim registration and
+  the receipt controls are not built or checked here: they are the contract below, which
+  `wip/slice0-step7d4` implements after this branch merges.
 - On `move-chain` the renaming check spends 13363 units and discovery 725 of one budget. At
   13362 `buildSSA` refuses. At 14087 discovery has 724 units left, the checker refuses it by its
   tick rule and the registered bundle keeps the carrier, so the feature scan refuses the BIR; at
@@ -1862,8 +1866,8 @@ registers the pass once, as the only SSA pass, between `buildSSA` and `buildBIR`
 (`Driver/Slice1.validated`). The controls project through that registered edge. The open
 obligations are listed in the module header: metering `release` in the same budget, release
 completeness on the erasable fragment (`ErasableFragment`, a predicate on SSA carriers; the
-remaining lemma is `release_covers`), and receipt replay bound to the ordered endpoints, stated as
-Lean signatures for the 7d.4 branch.
+remaining lemma is `release_covers`). Receipt replay of the SSA-pass evidence is the 7d.4
+contract below.
 
 Size against the plan (rule 10, a recorded overrun). Brief-v2 estimated step 8 at 750–1,350
 lines. Measured with `git diff --shortstat` from `bfbdd3e87`, the parent of the step's first
@@ -1876,6 +1880,249 @@ alone adds 2,046 lines, above the estimate's upper end. The step's modules alone
 times its upper estimate, mostly from the two-way stuttering simulation and its projection lemmas,
 so the overrun is large: under rule 10 it is a non-blocking finding escalated to the coordinator and the owner. The
 figures exclude goldens and documentation.
+
+#### SSA-pass receipt contract for 7d.4
+
+This branch proves the payload facts above. It builds no receipt graph, admission rule, record
+format, claim registration or receipt control, and checks none. `wip/slice0-step7d4` implements
+the items below after this branch merges. Its round 7 (`079d3e243`) is the reference for the
+names: `Concrete.Certificate` (`ClaimRegistry`, `ClaimEvidence`, `GraphChecks`,
+`ReceiptGraphChecks`, `InstanceRunAt`, `RegistryReceiptChecks`, `OrderedGraph`,
+`HasDependencies`, `HasEvidence`, `ImageDependencies`, `factsFromEvidence`), `Concrete.Evidence`
+(`Digest`, `Digest.shaList`, `Digest.shaList_eq`, `Schema.Obligation`, `Schema.EdgeEvidence`,
+`Schema.Receipt`, `Records.format`, `Records.within`, `Tree.Canonical.ofEquiv`,
+`Canonical.encode`, `Replay.check`, `Replay.check_sound`, `Replay.Checks`, `Replay.LLVMChecks`,
+`Replay.Attested`, `Replay.EnvelopeChecks`, `Replay.claimEvidence`, `Produce.lcbReceipt`,
+`Produce.lcbReceipt_check`) and `Concrete.Driver` (`Carriers`, `carriers`, `carriersFor`,
+`ExecutableInstance`, `ClaimId`, `selectClaim`, `selectClaim_ok`). Each item names the review
+finding of round 45 it answers (items 1–5 of `rev-reseal-45`).
+
+1. **Digests on the kernel route** (finding 5). Add `DigestDomain.ssa` with its own
+   `Artifact.PayloadRole`, so that `DigestDomain.role` stays injective, and add it to
+   `DigestDomain.all`. Give Slice 1 SSA carriers a `Canonical` instance in
+   `Concrete.Evidence.Carriers`. The two digests use the list route the kernel evaluates:
+   `def ssaCarrierDigest (s : SSA (sliceLoweringLanguage sliceOne) profile) : Option (Digest .ssa) :=
+      Digest.shaList .ssa (Canonical.encode s)
+    def payloadDigest (p : Driver.Slice1.SSAPassPayload (Digest .ssa)) : Option (Digest .evidence) :=
+      Digest.shaList .evidence (Canonical.encode p)`
+   Their soundness statements are stated with `Digest.sha`, through `Digest.shaList_eq`.
+   `Driver.Slice1.Binding payloadDigest` follows from `Digest.binding` and the injectivity of
+   `Canonical.encode` when there is no `Sha256Collision`. A carrier outside SHA-256's domain has
+   no digest. The producer then issues no payload (`Driver.Slice1.ssaPassPayload` is `none`), and
+   the check fails closed.
+2. **The payload's tree.** Write the payload through this branch's encoder fields:
+   `instance : Canonical (Driver.Slice1.SSAPassPayload (Digest .ssa)) :=
+      ofEquiv Driver.Slice1.SSAPassPayload.ofFields Driver.Slice1.SSAPassPayload.toFields
+        Driver.Slice1.SSAPassPayload.ofFields_toFields`
+   Its tree is `node 0 [bytes built, node 0 [nat given, node 0 [bytes passed, nat left]]]`. The
+   payload has no other encoding.
+3. **The receipt field and a fresh format** (finding 4). Add
+   `Receipt.evidencePayloads : List (Driver.Slice1.SSAPassPayload (Digest .ssa))` to the
+   receipt's `Canonical` instance, after `evidenceGraph`. A work field is then a number of the
+   record, and `Records.within` refuses a receipt in which one has more than ten LEB128 bytes.
+   The field and the constructors of item 5 change the record codecs. Round 7 already assigns
+   format `2` to a receipt codec without the field, so they define a new format:
+   `def Records.format : Nat := 3`. A format is never reused for another schema. Selection
+   refuses a claim of any other format (`selectClaim` and `EnvelopeChecks`).
+4. **The run's SSA endpoints in the carriers.** Replace `Carriers.ssa` with
+   `ssaBuilt : SSA (sliceLoweringLanguage slice) profile × Nat`, which is what `buildSSA` hands
+   off, and add `ssaPassed : SSA (sliceLoweringLanguage slice) profile × Nat`, which is what the SSA
+   passes hand on. Set both in `afterAdmissionCarriers`, `carriers` and `carriersAfterParse`.
+   Restate this branch's `Driver.carriers_ssa` as follows:
+   `theorem carriers_ssa {slice : Slice} {profile : Profile} (passes : Passes slice profile)
+        (route : Route) (input : Source) {c : Carriers slice profile}
+        (ran : carriers passes route input = .ok c) :
+        (∃ memory, (registry passes).buildSSA.run memory = .ok c.ssaBuilt) ∧
+          (registry passes).ssaPasses.run c.ssaBuilt = .ok c.ssaPassed ∧
+          (registry passes).buildBIR.run c.ssaPassed = .ok c.bir`
+5. **Admission bound to the registered Slice 1 bundle** (findings 1 and 2). A registration
+   records the keys whose selected instance runs the Slice 1 bundle, with a proof. A
+   registration selecting any other instance for a key cannot mark that key. `ClaimRegistry`
+   becomes a structure:
+   `structure ClaimRegistry where
+      toDriver : Driver.ClaimRegistry ClaimEvidence
+      ssaPass : Driver.InstanceKey → Bool
+      ssaPass_bundle : ∀ key inst, ssaPass key = true → toDriver.select key = .ok inst →
+        ∃ h : key.slice = sliceOne, key.backend = .lcb ∧
+          ∀ p, h ▸ inst.passes p = Driver.Slice1.passes p.val`
+   The graph rules are a function of the registry and the recorded claim:
+   `inductive PassEvidence where
+      | driverAttested
+      | ssaPassPayload
+    structure PassRule where
+      obligation : Obligation
+      dependencies : List Obligation
+      evidence : PassEvidence
+    def slice1Rules : List PassRule :=
+      [⟨.frontend, [], .driverAttested⟩, ⟨.ssaPass, [], .ssaPassPayload⟩,
+       ⟨.bir, [.frontend, .ssaPass], .driverAttested⟩]
+    def graphRules (registry : ClaimRegistry) (claim : Driver.ClaimId) : List PassRule :=
+      if registry.ssaPass claim.key = true ∧ claim.evidenceVersion = 1 then slice1Rules else []
+    def SSAPassReplays (r : Receipt) {slice : Slice} {profile : Interfaces.Profile}
+        (c : Driver.Carriers slice profile) (d : Digest .evidence) : Prop :=
+      if h : slice = sliceOne then
+        let c' : Driver.Carriers sliceOne profile := h ▸ c
+        Driver.Slice1.RecordedReplays payloadDigest ssaCarrierDigest r.evidencePayloads d
+          c'.ssaBuilt c'.ssaPassed
+      else False
+    def PassEvidence.Admits (r : Receipt) {slice : Slice} {profile : Interfaces.Profile}
+        (c : Driver.Carriers slice profile) : PassEvidence → EdgeEvidence → Prop
+      | .driverAttested, e => e = .driverAttested
+      | .ssaPassPayload, .kernelChecked d => SSAPassReplays r c d
+      | .ssaPassPayload, _ => False
+    def ssaPassDigests (graph : List EvidenceNode) : List (Digest .evidence) :=
+      graph.filterMap fun node => match node.obligation, node.evidence with
+        | .ssaPass, .kernelChecked d => some d
+        | _, _ => none`
+   `Obligation.ssaPass` follows `.refusal`, so it is the `nat` 8 of the `Obligation` instance
+   and no existing index moves. `FactJudgment.ssaPassCorrespondence` is appended to its
+   enumeration. `factsFromEvidence` maps `.ssaPass` to
+   `fact .ssaPassCorrespondence .established`. `GraphChecks` takes `rules` and `admits`. It keeps
+   every conjunct of round 7, with these exceptions. A receipt-graph node is admitted as a rule's
+   node only when the rule admits its evidence. Presence of each rule's node is searched in both
+   graphs, so moving a node to the certificate graph is refused by `Attested` alone:
+   `def GraphChecks (rules : List PassRule) (admits : PassEvidence → EdgeEvidence → Prop)
+        (certificateGraph graph : List EvidenceNode) (facts : List Fact)
+        (openPremises : List ExternalPremise) (binding : ImageBinding) (path : LoweringPath) :
+        Prop :=
+      OrderedGraph (certificateGraph ++ graph) ∧
+      facts = factsFromEvidence (certificateGraph ++ graph) ∧
+      openPremises = binding.openPremises path ∧
+      (∀ p, p ∈ openPremises ↔ HasEvidence graph (.external p) (.openPremise p.name)) ∧
+      (∀ node ∈ graph, node.obligation = .finalImage ∨
+        (∃ p ∈ openPremises, node.obligation = .external p) ∨
+        ∃ rule ∈ rules, node.obligation = rule.obligation ∧ admits rule.evidence node.evidence) ∧
+      (∀ rule ∈ rules, ∃ node ∈ certificateGraph ++ graph, node.obligation = rule.obligation) ∧
+      (∀ rule ∈ rules, HasDependencies (certificateGraph ++ graph) rule.obligation
+        rule.dependencies) ∧
+      (∀ p, HasDependencies (certificateGraph ++ graph) (.external p) []) ∧
+      HasDependencies (certificateGraph ++ graph) .finalImage (ImageDependencies path binding) ∧
+      HasEvidence graph .finalImage binding.finalEvidence
+    def ReceiptGraphChecks (registry : ClaimRegistry) (r : Receipt) {slice : Slice}
+        {profile : Interfaces.Profile} (c : Driver.Carriers slice profile) : Prop :=
+      GraphChecks (graphRules registry r.certificate.claim) (PassEvidence.Admits r c)
+        r.certificate.evidenceGraph r.evidenceGraph r.facts r.openPremises r.binding
+        r.certificate.loweringPath ∧
+      Driver.Slice1.PayloadsUsed payloadDigest r.evidencePayloads
+        (ssaPassDigests (r.certificate.evidenceGraph ++ r.evidenceGraph))`
+   `Replay.Checks` and `Replay.LLVMChecks` take the registry and the run's carriers `c`. They read
+   `c.bir` and `c.output` where round 7 reads `bir` and `output`, and contain
+   `ReceiptGraphChecks registry r c`. `RegistryReceiptChecks` states the same conjunct at
+   `∃ c, Driver.carriersFor sel.inst sel.profile (input.stageSourceFor slice) = .ok c ∧
+   c.bir = bir ∧ c.output = output`, the run `InstanceRunAt` fixes. Admission is the replay, so
+   every backend whose checks call `ReceiptGraphChecks` replays the payload of every `.ssaPass`
+   node it admits. `GraphChecks.decidable` takes a decidable `admits`. `PassEvidence.Admits` is
+   decided by cases, `SSAPassReplays` by `dite` and this branch's instance for `RecordedReplays`,
+   and `PayloadsUsed` by `List.Sublist`'s instance.
+6. **Correspondence only with `SSAPassExact`** (finding 2). Two theorems are required. The first
+   holds because `Attested` empties the certificate graph, `slice1Rules` has one `.ssaPass` rule,
+   whose evidence is `.ssaPassPayload`, and `ssaPass_bundle` gives the bundle equation:
+   `theorem Checks.ssaPass_replayed {registry : ClaimRegistry} {i : BuildInputs} {r : Receipt}
+        {key : Driver.InstanceKey} {p : Driver.ProfileFor key.backend}
+        {sel : ClaimSelection key p} {c : Driver.Carriers key.slice p.val}
+        (selected : Driver.selectClaim registry.toDriver key p r.certificate.claim = .ok sel)
+        (ran : Driver.carriersFor sel.inst p (i.input.stageSourceFor key.slice) = .ok c)
+        (checks : Checks registry i r c) {node : EvidenceNode}
+        (member : node ∈ r.certificate.evidenceGraph ++ r.evidenceGraph)
+        (ssaPass : node.obligation = .ssaPass) :
+        ∃ (h : key.slice = sliceOne),
+          let c' : Driver.Carriers sliceOne p.val := h ▸ c
+          ∃ d q, node.evidence = .kernelChecked d ∧
+            Driver.Slice1.PayloadRecorded payloadDigest r.evidencePayloads d q ∧
+            q.Names ssaCarrierDigest c'.ssaBuilt c'.ssaPassed ∧
+            Driver.Slice1.SSAPassExact p.val c'.ssaBuilt c'.ssaPassed`
+   It is proved from `selectClaim_ok`, `ssaPass_bundle`, item 4's `carriers_ssa` and this
+   branch's `Driver.Slice1.RecordedReplays.sound`. The second is from `check` alone, with no
+   native-build hypotheses:
+   `theorem sound_ssaPass {registry : ClaimRegistry} {i : Inputs}
+        (passed : check registry i = true) :
+        ∃ r, Records.receiptFile.readBounded Records.within i.receipt = some r ∧
+        ∃ sel, Driver.selectClaim registry.toDriver i.key
+            ⟨Premises.RegistryLCBProfile r.certificate.profile, rfl⟩ r.certificate.claim = .ok sel ∧
+        ∃ c, Driver.carriersFor sel.inst sel.profile (i.input.stageSourceFor i.slice) = .ok c ∧
+          (graphRules registry r.certificate.claim = slice1Rules →
+            ∃ node ∈ r.evidenceGraph, node.obligation = .ssaPass) ∧
+          ∀ fact ∈ r.facts, fact.judgment = .ssaPassCorrespondence →
+            ∃ (h : i.key.slice = sliceOne),
+              let c' : Driver.Carriers sliceOne sel.profile.val := h ▸ c
+              ∃ node d q, node ∈ r.evidenceGraph ∧
+                node.obligation = .ssaPass ∧ fact.dependencies = [node.id] ∧
+                node.evidence = .kernelChecked d ∧
+                Driver.Slice1.PayloadRecorded payloadDigest r.evidencePayloads d q ∧
+                q.Names ssaCarrierDigest c'.ssaBuilt c'.ssaPassed ∧
+                Driver.Slice1.SSAPassExact sel.profile.val c'.ssaBuilt c'.ssaPassed`
+   So every established `ssaPassCorrespondence` fact of a checked receipt carries `SSAPassExact`
+   for the selected run. No conclusion is conditional on a bundle equation.
+7. **Registration and producer completeness.** Define
+   `Driver.slice1EvidenceVersion : Nat := 1` beside `slice0EvidenceVersion`, and
+   `slice1Claim route := ⟨⟨sliceOne, .lcb, route⟩, statement, Records.format,
+   slice1EvidenceVersion⟩` for the Slice 1 root statement. The replay registration selects
+   `slice1Instance route := ⟨fun p => Driver.Slice1.passes p.val⟩` for `⟨sliceOne, .lcb, route⟩`
+   and sets `ssaPass` true exactly there, with `ssaPass_bundle` proved by `rfl`.
+   `theorem graphRules_slice1Claim (route : Route) :
+        graphRules replayRegistry (slice1Claim route) = slice1Rules` holds by `decide`. A bump of
+   `slice1EvidenceVersion` falsifies it, and `Produce.lcbReceipt_check` with it. The producer
+   emits the `.frontend`, `.ssaPass` and `.bir` nodes and the payload exactly when
+   `graphRules registry claim = slice1Rules`. `Produce.lcbReceipt_check` stays a theorem for every
+   registry. Under `ssaPass_bundle`, the payload names the run's endpoints, by
+   `Driver.Slice1.ssaPassPayload_names` and item 4. Its work fields are at most the recorded
+   `maxSSAWork` (`ssaPassPayload_work_le`). Under any other rules, no node or payload is emitted,
+   and the graph is round 7's.
+8. **Kernel controls, each refused by one check** (finding 3). Every control receipt comes from
+   `Produce.lcbReceipt` and is then changed in the named fields. Each control states the
+   following, by `decide +kernel` over the `Digest.shaList` route: `Replay.check` refuses the
+   receipt, the named conjunct is `false` on it, and every other conjunct of `Replay.Checks` and of
+   `GraphChecks` is `true`. Reverting exactly the targeted rule therefore makes the control pass.
+   The fixtures are the Slice 0 `answer` program, which the Slice 1 route runs
+   (`ConcreteChecks/StageInterfaces/ZSTErasure.answer_ssaPassExact`), and `move-chain` on both
+   routes, whose runs leave different work.
+   - **Positive:** the produced Slice 1 receipts for `answer` and both `move-chain` routes pass.
+     The produced Slice 0 receipt for `answer` passes, and `graphRules` of its claim is `[]`.
+   - **Registry binding:** `otherRegistry` is the replay registration with `otherPasses` (the
+     bundle of `otherInstance_refused`, made public for this) selected for `⟨sliceOne, .lcb, .checked⟩` and `ssaPass`
+     false there. A theorem proves that every registry selecting that instance has `ssaPass`
+     false at the key, from `ssaPass_bundle` and `otherInstance_refused`. The produced checked
+     `move-chain` receipt, checked under `otherRegistry`, is refused only by the receipt-graph
+     admission conjunct: its pass nodes have no rule.
+   - **Replay at another run:** the unchecked `move-chain` receipt whose `.ssaPass` node digest and
+     payload list are the checked run's is refused only by the admission conjunct.
+     `SSAPassReplays` is false there, because the payload's `given` is not the run's.
+   - **Membership:** the Slice 1 `answer` receipt with `evidencePayloads := []` is refused only by
+     the admission conjunct. `PayloadsUsed` holds of `[]`.
+   - **List policy:** the Slice 1 `answer` receipt with `evidencePayloads := [q, q]`, and with the
+     unchecked `move-chain` payload appended, is refused only by `PayloadsUsed`.
+   - **Digest:** the Slice 1 `answer` receipt whose node digest is that of its payload with `left`
+     changed, with that payload recorded in its place, is refused only by the admission conjunct.
+   - **Presence:** the Slice 1 `answer` receipt is changed in four places: its `.ssaPass` node is
+     removed, with the node's fact; the node's id is removed from the `.bir` node's dependencies;
+     and its payload is removed. It is refused only by the presence conjunct.
+   - **Dependency:** the Slice 1 `answer` receipt with the `.ssaPass` id removed from the `.bir`
+     node's dependencies is refused only by the `.bir` rule's `HasDependencies` conjunct.
+   - **Certificate graph:** the Slice 1 `answer` receipt with its `.ssaPass` node moved to the
+     certificate graph, and its certificate digest recomputed by
+     `Digest.shaList .preLinkCertificate (Canonical.encode _)`, is refused only by `Attested`.
+     Presence searches both graphs, and admission constrains only receipt-graph nodes.
+   - **Version:** this control starts from the receipt `Produce.lcbReceipt` makes at a
+     registration whose Slice 1 claim has evidence version `2`. Its certificate digest and its
+     LCB adapter and profile claim digests (`claimEvidence`) are therefore the producer's for that
+     claim. The control gives it the receipt graph, facts and payload list of the version-1
+     receipt and checks it under the same registration. It is refused only by the admission
+     conjunct, because `graphRules` of the claim is `[]`.
+   - **Format:** the produced Slice 1 receipt with its claim's format `2` and every digest over the
+     claim and the certificate recomputed is refused by selection, before any conjunct.
+   - **Slice 0 admission:** the Slice 0 `answer` receipt gets the Slice 1 `answer` receipt's
+     `.ssaPass` node under a fresh id, its fact by `factsFromEvidence`, and its payload. It is
+     refused only by the admission conjunct.
+   - **Record limits:** `Records.within` refuses the produced receipt with a work field of
+     `128 ^ 10` (eleven LEB128 bytes) and accepts it at `128 ^ 10 - 1`.
+9. **Revocation and digests** (finding 5). The `ssaPassCorrespondence` fact depends on its node.
+   The `.bir` node depends on `.ssaPass`, so revoking the SSA-pass evidence revokes both facts
+   through `StillAccepted`. The final image keeps round 7's dependencies
+   (`ImageDependencies path binding`). A driver-attested image does not rest on the SSA-pass
+   evidence, and making it depend on `.bir` would make the registry-binding and version controls
+   of item 8 fail two conjuncts. Extending an image-validated binding's dependencies beyond
+   `.frontend` belongs to ISS-0157. The payload list is a receipt field, so the receipt record
+   binds it. The certificate digest covers only the certificate and is not extended.
 
 #### Equation ownership and manifest
 
@@ -1892,6 +2139,46 @@ differ from the manifest, all edited by earlier reseal steps: `Concrete/Backend/
 `Concrete/Interfaces/Carriers.lean`, `Concrete/Interfaces/Contracts.lean`,
 `Concrete/Interfaces/Formation.lean`, `Concrete/Interfaces/Pipeline.lean`,
 `ConcreteSpec/Spec/SliceGrammar.lean` and `ConcreteSpec/StageInterface.lean`.
+
+#### Before the seal (step 9)
+
+Step 9 has four parts left, in this order. None has started on this branch.
+
+1. **The Core → MIR A/B spike.** This is item 5 of the
+   [before-slice-1 gates](../decisions.md#decided-2026-12-06-before-slice1). Both spike arms use
+   the corrected owner-correspondence proposition. The replay budget is fixed before the run.
+   The arms are compared by dependency-closure Lean lines and kernel time, measured separately.
+   The validator arm is adopted only if it is smaller and meets that budget. Core → MIR is
+   re-decided at slice 2.
+2. **The seal.** The 22 pinned files of `scripts/checks/lib/stage_interfaces.sha256` are final
+   when no further edit to them is planned. Ten differ from the manifest today, all edited by
+   earlier reseal steps (listed below). The SSA-pass work adds no sealed edit: the 7d.4 contract
+   above changes only unpinned modules. The no-libc entry design
+   (`docs/proposals/no-libc-entry.md`, on `wip/image-checker-m1` at `3a90c7ab5`) touches no
+   sealed file. Its two alternatives would touch sealed files, and the proposal recommends
+   neither. Renaming the runtime's libc calls would edit `Concrete/Backend/Runtime.lean`,
+   `Concrete/Backend/LLVMIR.lean` and `Concrete/Contracts.lean`. Retrying on `-EINTR` would edit
+   `Runtime.lean` and `Contracts.lean`. If the owner adopts either before the seal, it lands
+   here, before the re-pin.
+3. **The single re-pin.** `scripts/checks/lib/stage_interfaces.sha256` is regenerated once, in
+   the last commit, after the dependent checks pass. `import_fidelity_reseal.tsv` stays empty.
+   The re-pin adds no no-libc row while the recommended design stands.
+4. **The trusted-base golden.** `scripts/checks/compiler/slice0_trusted_base.sh` fails on this
+   branch at `2fb6197f0`. Three of its parts fail:
+   - `tests/golden/slice0_trusted_base.txt` lists five headline theorems with fewer axioms than
+     they now have. `Concrete.Admission.admit_checked`, `Concrete.Admission.admit_never_traps`,
+     `Concrete.MIR.lower_correct` and `Concrete.Memory.lower_admitted_correct` gain
+     `Classical.choice`. `Concrete.Admission.check_evidence` gains `Quot.sound`.
+   - `scripts/checks/compiler/stage_coverage.lean` and
+     `scripts/checks/compiler/premise_catalog.lean` do not elaborate. They still type `buildSSA`
+     and the SSA pass list without the work beside the carrier (`SSA … × Nat`, step 8).
+   - Because the catalog fails, the premise-reference scan and its controls fail.
+   This round's files do not touch any of the failing code. The failures are in the headline
+   theorems' axioms and in step 8's SSA-point types. That they predate this round is inferred
+   from the errors; the check was not rerun at the parent commit.
+   Before the re-pin, the two check files must be ported to the metered SSA point. The axiom
+   growth must be traced to the step that introduced it and accepted or removed. Then the golden
+   is regenerated with `slice0_trusted_base.sh update` and its diff is reviewed.
 
 ## Writer ownership
 
