@@ -256,6 +256,31 @@ and row forms; the tool identity) and the harness files `slice0_common.sh`, `tes
 table below, the only `TOOL-FAILURE` is C2's replay refusal, which round 5 still reads as a
 refusal, and no row records a failed link; this is a reading of the table, not a measurement.
 
+Round 6 changes the runner's rules again ([tool failures](#tool-failures-round-6), the CLI
+witnesses' classes, the control requirement) and the harness files `bounded.sh`,
+`slice0_common.sh`, `slice0_sources.sh`, `slice0_native.sh`, `slice0_dual_route.sh`, `tests.sh`,
+`dual_route_harness.sh` and `slice0_artifacts.sh`, and it does not re-measure the catalogue. In the
+round-3 table no verdict is `CRASHES`, and every theorem-build kill names a declaration from a
+Lean error at a source position, which `lakeClass` still reads as the sources' failure; this is a
+reading of the table, not a measurement. Measured for round 6, on `x86_64-linux`:
+
+- `tests.sh rows` passes at `e953573e7` (83 examples, 135 backend runs,
+  `dual_route_harness: PASS=79 FAIL=0`, the round-3 counts), and `tests.sh gates` passes at
+  `fc2a4c9b5`;
+- the runner's 11 sites: `faultControls`, `buildControls` and `buildGuardControl` pass whenever
+  the runner elaborates (`--check` at `fc2a4c9b5`);
+- the 61 shell sites, each by `--tool-controls`, exit 3 with their `tool-failed` record: the
+  4 `common:` and 5 `dual:` setup sites at `e953573e7`, the other 8 `dual:` sites at `e953573e7`,
+  the 13 rows-shard `tests:` sites from `d35f0163f`, 18 gates-shard `tests:` sites and the 4
+  `artifacts:` sites at `d35f0163f`, and the other 9 gates-shard sites at `fc2a4c9b5`. At
+  `d35f0163f` those 9 failed their controls: Lake reports the missing-import control's expected
+  `bad import` without a line and column, so `lake_class` called it a tool failure and the gate
+  stopped at that control. `fc2a4c9b5` reads Lake's `error: FILE.lean: bad import '…'` as the
+  sources' own error. The earlier results stand at `fc2a4c9b5` because that commit changes only
+  that pattern, which no injected fault reaches (an injected failure is classed without its
+  classifier) and no passing run's log contains. The rows-shard batch was running when
+  `fc2a4c9b5`'s edit of `slice0_sources.sh` landed, so its later runs read either version.
+
 The pristine control passed the seal, the theorem build (491 jobs), `lake build` (378 jobs) and
 `tests.sh rows` (83 examples, 135 backend runs, `dual_route_harness: PASS=79 FAIL=0`), and all 14
 witnesses matched. (Round 2's 87 examples and 143 backend runs counted the witness rows, which
