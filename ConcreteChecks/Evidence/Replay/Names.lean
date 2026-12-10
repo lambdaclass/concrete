@@ -70,13 +70,6 @@ private def statementOf : Tree → Tree
   | .node 0 [_, .node 0 [_, .node 0 [.node 0 [.node 0 [_, .node 0 [_, .node 0 [name, _]]], _], _]]] => name
   | t => t
 
-/-- A tree's bytes determine it. -/
-private theorem tree_encode_injective {t t' : Tree} (same : t.encode = t'.encode) : t = t' := by
-  have read := Tree.read_encode t []
-  rw [same, Tree.read_encode] at read
-  cases read
-  rfl
-
 /-- **Refusal at the statement.** A receipt file whose tree is a receipt's with a statement tree
 that does not read as a name is no receipt's file. -/
 private theorem renamed_unread {r : Receipt} {name : Tree} (unread : (ofTree name : Option Lean.Name) = none) :
@@ -85,7 +78,8 @@ private theorem renamed_unread {r : Receipt} {name : Tree} (unread : (ofTree nam
   have same : Codecs.magic ++ (receiptWith r name).encode = Codecs.magic ++ Canonical.encode a := same
   have trees : receiptWith r name = receiptWith a (toTree a.certificate.claim.statement) := by
     rw [receiptWith_self]
-    exact tree_encode_injective ((List.append_cancel_left same).trans (Canonical.encode_eq a))
+    exact Tree.codec.encode_injective ((Tree.encodeTR_eq _).trans
+      (((List.append_cancel_left same).trans (Canonical.encode_eq a)).trans (Tree.encodeTR_eq _).symm))
   have named : name = toTree a.certificate.claim.statement := congrArg statementOf trees
   rw [named, Canonical.ofTree_toTree] at unread
   cases unread
@@ -179,7 +173,10 @@ example : Records.receiptFile.read (renamed (statementWith valid)) =
     some { receipt with certificate := { receipt.certificate with
       claim := { receipt.certificate.claim with statement := `Concrete.Premises.Slice0SourceToLCX } } } := by
   obtain ⟨-, -, -, -, -, -, named, -⟩ := components
-  rw [renamed, tree_encode_injective (named.trans (Canonical.encode_eq _))]
+  have same : (statementWith valid).encode = (toTree `Concrete.Premises.Slice0SourceToLCX).encode :=
+    named.trans (Canonical.encode_eq _)
+  rw [renamed, Tree.codec.encode_injective (b := toTree `Concrete.Premises.Slice0SourceToLCX)
+    ((Tree.encodeTR_eq _).trans (same.trans (Tree.encodeTR_eq _).symm))]
   exact renamed_read receipt _
 
 /-- **Malformed UTF-8.** The file with the component's string not valid UTF-8 does not read: its

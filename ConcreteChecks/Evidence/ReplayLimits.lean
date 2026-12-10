@@ -62,8 +62,8 @@ private def native : Replay.NativeDigests :=
 
 /-- The verifier's inputs on `x86_64-linux` in single-file mode, with execution-trust list `trust`. -/
 private def build (trust : List String) : Replay.BuildInputs :=
-  ⟨ConcreteSpec.StageInterface.slice0, .checked, .x86_64Linux, Sanity.answerInput, none, .empty, .empty,
-    ⟨fixture .compiler 1, fixture .spec 2, [], trust⟩, native⟩
+  ⟨⟨ConcreteSpec.StageInterface.slice0, .checked, .x86_64Linux, Sanity.answerInput, none, .empty,
+    ⟨fixture .compiler 1, fixture .spec 2, [], trust⟩, native⟩, .empty⟩
 
 /-- The production LCB profile on `x86_64-linux` recording the BIR slot bound `slots`. -/
 private def profile (slots : Nat) : ImageTheorem.Profile :=

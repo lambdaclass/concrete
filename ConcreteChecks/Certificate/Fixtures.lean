@@ -180,8 +180,8 @@ root manifest `manifest`: the run's route and input, the sample profile's target
 environment and the native digests. -/
 def lcbInputs (run : LCBRun) (assembly : String) (manifest : Option ByteArray := none) :
     Evidence.Replay.BuildInputs :=
-  ⟨ConcreteSpec.StageInterface.slice0, run.route, sampleProfile.target, run.input, manifest, assembly.toUTF8,
-    run.carriers.output.runtimeInput, receiptEnv, lcbNative⟩
+  ⟨⟨ConcreteSpec.StageInterface.slice0, run.route, sampleProfile.target, run.input, manifest,
+    run.carriers.output.runtimeInput, receiptEnv, lcbNative⟩, assembly.toUTF8⟩
 
 /-- The verifier read the test build. -/
 theorem lcbInputs_reads (run : LCBRun) (assembly : String) (manifest : Option ByteArray) :

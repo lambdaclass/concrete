@@ -63,16 +63,19 @@ def withRun {β : Type} (target : Backend.LCB.Target) (fallback : β)
     | _ => fallback
   | .error _ => fallback
 
+/-- The run's inputs (the build's but the published body) with route `route` and target `target`. -/
+def publishing (route : Interfaces.Route) (target : Backend.LCB.Target) : Replay.RunInputs :=
+  ⟨ConcreteSpec.StageInterface.slice0, route, target, Sanity.answerInput, some manifest, .empty, env, native⟩
+
 /-- The verifier's inputs with route `route`, target `target` and published body `body`. -/
 def build (route : Interfaces.Route) (target : Backend.LCB.Target) (body : ByteArray) :
     Replay.BuildInputs :=
-  ⟨ConcreteSpec.StageInterface.slice0, route, target, Sanity.answerInput, some manifest, body, .empty, env,
-    native⟩
+  ⟨publishing route target, body⟩
 
 /-- The producer's publication of the build of `route` on `aarch64-macos`: the body it publishes and
 the receipt recorded for the inputs with that body, from one run (`Produce.lcbPublish`). -/
 def publicationFor (route : Interfaces.Route) : Option (ByteArray × Receipt) :=
-  Produce.lcbPublish registry (claimFor route) (profile .aarch64Macos) [] (build route .aarch64Macos .empty)
+  Produce.lcbPublish registry (claimFor route) (profile .aarch64Macos) [] (publishing route .aarch64Macos)
 
 set_option maxRecDepth 100000
 
@@ -146,18 +149,22 @@ theorem claimFor_format_of (route : Interfaces.Route) : (claimFor route).format 
   · exact claimFor_format.1
   · exact claimFor_format.2.1
 
+/-- A value `withRun` hands back from `f` (not the `none` fallback) comes from a successful
+registered run. -/
+theorem withRun_some {α : Type} {target : Backend.LCB.Target} {route : Interfaces.Route}
+    {f : Driver.Carriers ConcreteSpec.StageInterface.slice0 (Premises.RegistryLCBProfile (profile target)) → Option α}
+    {a : α} (ran : withRun target none f route = some a) : withRun target false (fun _ => true) route = true := by
+  unfold withRun at ran ⊢
+  split at ran
+  · split at ran
+    · rfl
+    · cases ran
+  · cases ran
+
 /-- A recorded receipt comes from a successful registered run. -/
 theorem recordFor_ran {route : Interfaces.Route} {target : Backend.LCB.Target} {body : ByteArray} {r : Receipt}
-    (recorded : recordFor route target body = some r) : withRun target false (fun _ => true) route = true := by
-  unfold recordFor withRun at recorded
-  unfold withRun
-  split at recorded
-  · rename_i sel selected
-    split at recorded
-    · rename_i c sparse
-      simp_all
-    · cases recorded
-  · cases recorded
+    (recorded : recordFor route target body = some r) : withRun target false (fun _ => true) route = true :=
+  withRun_some recorded
 
 /-- **What the checked term decides of a recorded receipt** (`Produce.lcbRecord_check`): on the
 inputs it was recorded for, within the record limits, exactly `kernelBody` of the run's output and the

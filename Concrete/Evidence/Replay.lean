@@ -10,7 +10,7 @@ certificate. Each decodes the record file within the record limits (`Records.wit
 the first conjunct of each term, `check_eq_within`, `checkLLVM_eq_within`,
 `checkRefusal_eq_within`) and reruns the recorded build or refusal on the source (the parse through
 the certified sparse engine). The two receipt terms select the claim's instance at the slice and
-route the verifier names (`BuildInputs.key`, `LLVMBuildInputs.key`), compare the recorded target with the
+route the verifier names (`RunInputs.key`, `LLVMBuildInputs.key`), compare the recorded target with the
 verifier's, and check the digest of every payload they recompute, the expected executable note
 among them (`NoteDigestChecks`), by the kernel-evaluable route `Digest.shaList` (equal to
 `Digest.sha`, `Digest.shaList_eq`). The refusal term names no slice or route: it replays the
@@ -185,27 +185,32 @@ structure NativeDigests where
   linkInputs : List (Digest .linkInput)
   executable : Digest .executable
 
-/-- What the verifier hands the LCB term besides the receipt: the slice and route of the claim it
-verifies, the target it verifies the build for, the loaded source, the root manifest's bytes
-(`none` in single-file mode), the published `lcb_body.s` and `lcb_rt.s`, the replay environment and
-the native file digests. A build hands the producer the same values (`Produce.lcbReceipt`). -/
-structure BuildInputs where
+/-- The build's inputs apart from the published body: the slice and route of the claim it verifies,
+the target it verifies the build for, the loaded source, the root manifest's bytes (`none` in
+single-file mode), the published `lcb_rt.s`, the replay environment and the native file digests.
+A build's publication takes these and assembles the body from the run (`Produce.lcbPublish`). -/
+structure RunInputs where
   slice : ConcreteSpec.StageInterface.Slice
   route : Interfaces.Route
   target : Backend.LCB.Target
   input : Stages.Input
   manifest : Option ByteArray
-  bodyAssemblyFile : ByteArray
   runtimeAssemblyFile : ByteArray
   env : Environment
   native : NativeDigests
+
+/-- What the verifier hands the LCB term besides the receipt: the run's inputs (`RunInputs`) and the
+published `lcb_body.s`. A build hands the producer the same values (`Produce.lcbReceipt`). -/
+structure BuildInputs extends RunInputs where
+  bodyAssemblyFile : ByteArray
 
 /-- What the verifier hands the LCB term: the build's inputs and the receipt file's bytes. -/
 structure Inputs extends BuildInputs where
   receipt : List UInt8
 
-/-- The instance key the LCB term selects: the verifier's slice and route on the LCB backend. -/
-def BuildInputs.key (i : BuildInputs) : Driver.InstanceKey := ⟨i.slice, .lcb, i.route⟩
+/-- The instance key the LCB term selects: the verifier's slice and route on the LCB backend. A
+build's inputs (`BuildInputs`) select at the key of their run's (`i.key` is `i.toRunInputs.key`). -/
+def RunInputs.key (i : RunInputs) : Driver.InstanceKey := ⟨i.slice, .lcb, i.route⟩
 
 /-- The LCB inputs a certificate records: those the kernel recomputes from the run's `output`, the
 digests of the published body and runtime assembly the kernel hashes, the claim's evidence digest,
