@@ -7,7 +7,8 @@ import Concrete.Evidence.Produce
 Codec-level controls for content the `Repr` text carried and the previous kernel-evaluable
 encoding did not: a value's type index, a name and a layout. Each pair differs in that one
 component and the kernel evaluates their canonical encodings as different; the registered-run
-substitution controls are in `ConcreteChecks.Certificate` ("Content-sensitive substitutions"). The
+substitution controls are in `ConcreteChecks.Certificate.Substitution` ("Content-sensitive
+substitutions"). The
 kernel also reads a canonical carrier encoding back and refuses a re-tagged one.
 
 The whole-carrier controls (last section) take the carriers of a registered run, the BIR carrier

@@ -167,9 +167,11 @@ on `P_lean_runtime` and `P_lean_compiler` (compiled hashing), the replay environ
   hypothesis of `Replay.sound`, observed only by the native tools). The recorded note digest
   (`Receipt.note`) is checked against the expected note (`NoteDigestChecks`); the producer records
   no note.
-* `Profile.maxBIRSlots` and `Profile.maxImageStackBytes` (and, in a refusal's `.target` stage, the
-  recorded profile's): the run is at the recorded values, and no policy bounds them; the image
-  theorem's stack bound reads `maxImageStackBytes` under its own premises.
+* A receipt's `Profile.maxBIRSlots` and `Profile.maxImageStackBytes`: the run is at the recorded
+  values, and no policy bounds them; the image theorem's stack bound reads `maxImageStackBytes`
+  under its own premises. (A refusal's `.target` stage records a whole profile, which
+  `Replay.StageSelected` requires to be the production profile of the verifier's backend and
+  target at the project's SSA work limit, both bounds included.)
 * The loaded project's files other than the entry file (above).
 
 Every other field is checked: the profile's target against the verifier's and by the lowering path,
@@ -178,7 +180,9 @@ binding and the certificate graph by `Attested`, the receipt's graph, facts and 
 `ReceiptGraphChecks`, the claim by selection, the certificate digest by the envelope.
 
 **Producer.** `Produce.lcbReceipt`, `Produce.llvmReceipt` and `Produce.refusal` record the
-evidence of a build from the same inputs (record bytes excepted); `Produce.lcbReceipt_check`,
+evidence of a build from the same inputs (record bytes excepted); the receipt producers also take
+what a build chooses and records, the claim, the native profile and the resolved tool pins, which
+the checks compare as recorded (`Produce`, header). `Produce.lcbReceipt_check`,
 `Produce.llvmReceipt_check` and `Produce.refusal_check` prove that every record they return passes
 its checked term on its own file encoding, for every input, and `Produce.lcbReceipt_registry`
 gives the conclusion of `Replay.sound` for a produced receipt directly. The CLI does not call them
@@ -195,9 +199,12 @@ the kernel) takes about 3.6 s by the list form against 138 s and 25 GB by the ar
 `Sha256.hash`, which reads its padded input by index; `ByteArray` equality of the 733-byte body
 takes 26 s against 0.3 s for the byte lists, so the terms compare lists. A receipt near the record
 limits is far costlier: the limit scan alone of a receipt with `2 ^ 16 + 1` execution-trust
-entries took 24.6 s and 7.6 GB, and the whole term on it did not finish in 147 s and 30 GB, so the
-controls at the limits are stated as theorems (`ConcreteChecks/Evidence/ReplayLimits.lean`), not
-evaluated. Re-running the compiler by reduction is Slice 0's method; per-pass witnesses (R-0582)
+entries took 24.6 s and 7.6 GB, and the whole term on it did not finish in 147 s and 30 GB. So the
+replay-level limit controls (`ConcreteChecks/Evidence/ReplayLimits.lean`) evaluate in the kernel the
+checked term on the width controls' receipts, the limits on the files of 64 and 65 nested nodes, and
+the run and a base record once; what the count and length bounds decide of the receipts with large
+execution-trust lists is proved from the base record's tree and the lists' lengths
+(`Wire.Tree.within_encode`), and the checked term is not evaluated on those files. Re-running the compiler by reduction is Slice 0's method; per-pass witnesses (R-0582)
 replace it after Slice 0 without changing the schema (graph nodes) or this procedure (step 3
 checks the witnesses instead).
 
@@ -262,6 +269,15 @@ instance (d : DigestDomain) : Canonical (Digest d) :=
     (fun g => by
       have h : g.bytes.data.toList.length = digestWidth := by rw [Array.length_toList]; exact g.size_eq
       simp only [h, ↓reduceDIte])
+
+/-- A digest's tree is 34 bytes: the byte-string tag, its one-byte length and its 32 bytes. -/
+theorem digest_tree_length {d : DigestDomain} (g : Digest d) : (Canonical.toTree g).encode.length = 34 := by
+  show (Tree.bytes g.bytes.data.toList).encode.length = 34
+  have size : g.bytes.data.toList.length = 32 := by
+    rw [Array.length_toList]
+    exact g.size_eq
+  simp only [Tree.encode, Codec.bytes_encode, List.length_cons, List.length_append, size]
+  rfl
 
 /-- A slice, as its index below the number of slices. -/
 instance : Canonical ConcreteSpec.StageInterface.Slice :=

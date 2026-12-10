@@ -58,8 +58,8 @@ accounting, not a theorem; the controls are `ConcreteChecks/Evidence/Tree.lean` 
   at most `width`; `Lean.Name`'s components are listed by the loop `rootParts`.
 
 The kernel evaluates these terms without a native stack, so the nesting bounds matter to
-compiled callers only; no compiled caller decodes untrusted records yet (the CLI's `concrete
-verify` is the next round's).
+compiled callers only; no compiled caller decodes untrusted records yet (the CLI has no
+`concrete verify`).
 -/
 
 namespace Concrete.Evidence.Wire

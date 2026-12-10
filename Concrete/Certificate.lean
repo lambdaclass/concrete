@@ -201,6 +201,59 @@ def ExpectedNote (c : PreLinkCertificate) (certificate : Digest .preLinkCertific
    c.identity.source, c.identity.compiler, c.identity.spec, c.bir,
    backend, c.profile.target, c.loweringPath⟩
 
+/-- **Every expected note has a digest**: its canonical encoding is a fixed-size record (the format,
+five 32-byte digests, `Evidence.Codecs.digest_tree_length`, and three enumerations), far inside
+SHA-256's domain. -/
+theorem ExpectedNote.defined (c : PreLinkCertificate) (certificate : Digest .preLinkCertificate)
+    (backend : Interfaces.BackendKind) :
+    Digest.Defined .executableNote (payload (ExpectedNote c certificate backend)) := by
+  apply Digest.defined_of_size
+  show (Evidence.Wire.Canonical.encode (ExpectedNote c certificate backend)).toArray.size < _
+  rw [List.size_toArray, Evidence.Wire.Canonical.encode_eq]
+  have := Evidence.Codecs.digest_tree_length certificate
+  have := Evidence.Codecs.digest_tree_length c.identity.source
+  have := Evidence.Codecs.digest_tree_length c.identity.compiler
+  have := Evidence.Codecs.digest_tree_length c.identity.spec
+  have := Evidence.Codecs.digest_tree_length c.bir
+  have : (Evidence.Wire.Canonical.toTree backend).encode.length = 2 := by cases backend <;> rfl
+  have : (Evidence.Wire.Canonical.toTree c.profile.target).encode.length = 2 := by
+    cases c.profile.target <;> rfl
+  have : (Evidence.Wire.Canonical.toTree c.loweringPath).encode.length = 2 := by
+    cases c.loweringPath <;> rfl
+  have : (Evidence.Wire.Canonical.toTree Evidence.Records.format).encode.length = 2 := rfl
+  have : (Evidence.Wire.Codec.nat.encode 0).length = 1 := rfl
+  have : (Evidence.Wire.Codec.nat.encode 2).length = 1 := rfl
+  open Evidence.Wire in
+  show (Tree.node 0 [Canonical.toTree Evidence.Records.format, Tree.node 0 [Canonical.toTree certificate,
+    Tree.node 0 [Canonical.toTree c.identity.source, Tree.node 0 [Canonical.toTree c.identity.compiler,
+    Tree.node 0 [Canonical.toTree c.identity.spec, Tree.node 0 [Canonical.toTree c.bir,
+    Tree.node 0 [Canonical.toTree backend, Tree.node 0 [Canonical.toTree c.profile.target,
+      Canonical.toTree c.loweringPath]]]]]]]]).encode.length < _
+  simp only [Evidence.Wire.Tree.encode, Evidence.Wire.Tree.encodeAll, List.length_cons, List.length_append,
+    List.length_nil, *]
+  omega
+
+/-- The digest of the expected note of `c` with certificate digest `certificate` for `backend`, as
+the checked terms recompute it (`Digest.shaList`); every expected note has one
+(`ExpectedNote.defined`). -/
+def ExpectedNote.digest (c : PreLinkCertificate) (certificate : Digest .preLinkCertificate)
+    (backend : Interfaces.BackendKind) : Digest .executableNote :=
+  (Digest.shaList .executableNote (Evidence.Wire.Canonical.encode (ExpectedNote c certificate backend))).get
+    (by rw [Digest.shaList_eq]; exact ExpectedNote.defined c certificate backend)
+
+theorem ExpectedNote.shaList_digest (c : PreLinkCertificate) (certificate : Digest .preLinkCertificate)
+    (backend : Interfaces.BackendKind) :
+    Digest.shaList .executableNote (Evidence.Wire.Canonical.encode (ExpectedNote c certificate backend)) =
+      some (ExpectedNote.digest c certificate backend) :=
+  (Option.some_get _).symm
+
+/-- The expected note's digest is the recorded note `NoteDigest` accepts. -/
+theorem ExpectedNote.noteDigest (c : PreLinkCertificate) (certificate : Digest .preLinkCertificate)
+    (backend : Interfaces.BackendKind) :
+    Digest.sha .executableNote (payload (ExpectedNote c certificate backend)) =
+      some (ExpectedNote.digest c certificate backend) :=
+  (Digest.shaList_eq _ _).symm.trans (ExpectedNote.shaList_digest c certificate backend)
+
 /-- Parse the actual note and validate insertion after link. Insertion must leave the
 loaded image unchanged, including entry state and relocations. The link inputs and
 pre-link digest precede insertion, so the note cannot depend on itself. -/
@@ -689,8 +742,8 @@ theorem RefusalStage.Selects.projectMatches {backend : Interfaces.BackendKind}
 end Concrete.Certificate
 
 -- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
--- `Concrete.Evidence.Replay` and `ConcreteChecks.Certificate` unfold these, so their equation lemmas
--- are realized here.
+-- `Concrete.Evidence.Replay` and `ConcreteChecks.Certificate.Fixtures` unfold these, so their
+-- equation lemmas are realized here.
 #guard_msgs (drop info) in #print axioms Concrete.Certificate.ImageBinding.finalEvidence.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Certificate.ImageBinding.finalEvidence.eq_2
 #guard_msgs (drop info) in #print axioms Concrete.Certificate.ImageDependencies.eq_1

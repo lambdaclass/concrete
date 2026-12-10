@@ -92,6 +92,14 @@ def receipt (env : Environment) (executable : Digest .executable) (c : PreLinkCe
     Option Receipt :=
   (Digest.shaList .preLinkCertificate (Canonical.encode c)).map (receiptOf env executable c)
 
+/-- What `receipt` records: the receipt of `c` with the digest of `c`'s canonical encoding. -/
+theorem receipt_spec {env : Environment} {executable : Digest .executable} {c : PreLinkCertificate}
+    {r : Receipt} (recorded : receipt env executable c = some r) :
+    ∃ cd, Digest.shaList .preLinkCertificate (Canonical.encode c) = some cd ∧ r = receiptOf env executable c cd := by
+  simp only [receipt, Option.map_eq_some_iff] at recorded
+  obtain ⟨cd, hcd, rfl⟩ := recorded
+  exact ⟨cd, hcd, rfl⟩
+
 theorem receiptOf_checks {env : Environment} {executable : Digest .executable} {c : PreLinkCertificate}
     {cd : Digest .preLinkCertificate} (format : c.claim.format = Evidence.Records.format)
     (empty : c.evidenceGraph = []) (digest : Digest.shaList .preLinkCertificate (Canonical.encode c) = some cd) :
@@ -125,6 +133,29 @@ def lcbCertificate (i : BuildInputs) (claim : Driver.ClaimId) (profile : ImageTh
       runtimeInput, evidence, evidence, bodyAssembly, runtimeAssembly, i.native.bodyObject,
       i.native.runtimeObject⟩,
     i.native.linkInputs, tools, [], claim⟩
+
+/-- **What an LCB certificate records**: the identity the term checks (`IdentityChecks`), whose
+manifest identity and language-rules version are the project's selection, the profile, the LCB path
+of its target, the BIR digest and the LCB inputs the term recomputes (`LCBInputsAt`), the
+verifier's link inputs, the tool pins, no evidence node and the claim. -/
+theorem lcbCertificate_spec {i : BuildInputs} {claim : Driver.ClaimId} {profile : ImageTheorem.Profile}
+    {tools : List PinnedInvocation} {slice : ConcreteSpec.StageInterface.Slice} {p : Interfaces.Profile}
+    {bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage slice) p} {output : Interfaces.LCBInput p}
+    {c : PreLinkCertificate} (certified : lcbCertificate i claim profile tools bir output = some c) :
+    ∃ work id birDigest inputs, manifestSelection i.manifest = some (id.manifest, id.languageRules, work) ∧
+      IdentityChecks i.env i.input id ∧
+      Digest.shaList .bir (Canonical.encode bir) = some birDigest ∧
+      LCBInputsAt i claim output (.lcb inputs) ∧
+      c = ⟨id, profile, lcbPath profile.target, birDigest, .lcb inputs, i.native.linkInputs, tools, [], claim⟩ := by
+  simp only [lcbCertificate, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at certified
+  obtain ⟨⟨manifest, rules, w⟩, hmanifest, id, hid, revision, hrevision, birDigest, hbir, function,
+    hfunction, job, hjob, sites, hsites, runtimeInput, hruntimeInput, evidence, hevidence, bodyDigest,
+    hbodyDigest, runtimeDigest, hruntimeDigest, rfl⟩ := certified
+  obtain ⟨identityChecks, hrules, hmanifestId⟩ := identity_checks hid
+  subst hrules hmanifestId
+  exact ⟨w, id, birDigest, _, hmanifest, identityChecks, hbir,
+    ⟨hrevision, rfl, hfunction, hjob, hsites, hruntimeInput, hevidence, hevidence, hbodyDigest,
+      hruntimeDigest, rfl, rfl⟩, rfl⟩
 
 /-- The receipt of an LCB run, recorded without the producer's guards. -/
 def lcbRecord (i : BuildInputs) (claim : Driver.ClaimId) (profile : ImageTheorem.Profile)
@@ -182,14 +213,12 @@ theorem lcbRecord_checkWith {registry : ClaimRegistry} {claim : Driver.ClaimId}
     {r : Receipt} (recorded : lcbRecord i claim profile tools c.bir c.output = some r) :
     checkWith Records.receiptFile.read registry ⟨i, Records.receiptFile.encode r⟩ =
       kernelBody (lcbPath i.target) c.output i.bodyAssemblyFile := by
-  simp only [lcbRecord, bind, Option.bind_eq_some_iff, receipt, Option.map_eq_some_iff] at recorded
-  obtain ⟨cert, certified, cd, hcd, rfl⟩ := recorded
-  simp only [lcbCertificate, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at certified
-  obtain ⟨⟨manifest, rules, w⟩, hmanifest, id, hid, revision, hrevision, birDigest, hbir, function,
-    hfunction, job, hjob, sites, hsites, runtimeInput, hruntimeInput, evidence, hevidence, bodyDigest,
-    hbodyDigest, runtimeDigest, hruntimeDigest, rfl⟩ := certified
+  simp only [lcbRecord, bind, Option.bind_eq_some_iff] at recorded
+  obtain ⟨cert, certified, receipted⟩ := recorded
+  obtain ⟨cd, hcd, rfl⟩ := receipt_spec receipted
+  obtain ⟨w, id, birDigest, inputs, hmanifest, identityChecks, hbir, hinputs, rfl⟩ :=
+    lcbCertificate_spec certified
   obtain ⟨envelope, attested, graphChecks⟩ := receiptOf_checks format rfl hcd
-  obtain ⟨identityChecks, hrules, hmanifestId⟩ := identity_checks hid
   unfold checkWith
   dsimp only
   rw [Wire.Codec.read_encode]
@@ -199,9 +228,7 @@ theorem lcbRecord_checkWith {registry : ClaimRegistry} {claim : Driver.ClaimId}
   rw [sparse]
   dsimp only
   have checks := decide_eq_true (inst := Checks.decidable i _ c.bir c.output) ⟨envelope, attested,
-    graphChecks, identityChecks, hrules ▸ hmanifestId ▸ project_of hmanifest work, target, rfl, hbir,
-    ⟨hrevision, rfl, hfunction, hjob, hsites, hruntimeInput, hevidence, hevidence, hbodyDigest,
-      hruntimeDigest, rfl, rfl⟩, rfl, rfl⟩
+    graphChecks, identityChecks, project_of hmanifest work, target, rfl, hbir, hinputs, rfl, rfl⟩
   exact (congrArg (kernelBody (lcbPath i.target) c.output i.bodyAssemblyFile && ·) checks).trans
     (Bool.and_true _)
 
@@ -296,6 +323,25 @@ def llvmCertificate (i : LLVMBuildInputs) (claim : Driver.ClaimId) (profile : Im
     .llvm ⟨component, launcher, evidence, i.native.componentObject, i.native.launcherObject⟩,
     i.native.linkInputs, tools, [], claim⟩
 
+/-- **What an LLVM certificate records**: as `lcbCertificate_spec`, on the LLVM path, with the LLVM
+inputs the term recomputes (`LLVMInputsAt`). -/
+theorem llvmCertificate_spec {i : LLVMBuildInputs} {claim : Driver.ClaimId} {profile : ImageTheorem.Profile}
+    {tools : List PinnedInvocation} {slice : ConcreteSpec.StageInterface.Slice} {p : Interfaces.Profile}
+    {bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage slice) p} {output : Interfaces.LLVMInput p}
+    {c : PreLinkCertificate} (certified : llvmCertificate i claim profile tools bir output = some c) :
+    ∃ work id birDigest inputs, manifestSelection i.manifest = some (id.manifest, id.languageRules, work) ∧
+      IdentityChecks i.env i.input id ∧
+      Digest.shaList .bir (Canonical.encode bir) = some birDigest ∧
+      LLVMInputsAt i claim output (.llvm inputs) ∧
+      c = ⟨id, profile, .llvm, birDigest, .llvm inputs, i.native.linkInputs, tools, [], claim⟩ := by
+  simp only [llvmCertificate, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at certified
+  obtain ⟨⟨manifest, rules, w⟩, hmanifest, id, hid, birDigest, hbir, component, hcomponent, launcher,
+    hlauncher, evidence, hevidence, rfl⟩ := certified
+  obtain ⟨identityChecks, hrules, hmanifestId⟩ := identity_checks hid
+  subst hrules hmanifestId
+  exact ⟨w, id, birDigest, _, hmanifest, identityChecks, hbir,
+    ⟨hcomponent, hlauncher, hevidence, rfl, rfl⟩, rfl⟩
+
 /-- **The LLVM producer.** Select the claim's instance at the inputs' key and the LLVM profile
 `profile` selects, run it on the source through the sparse parse, and record the receipt of its
 certificate, or `none` where a check of the checked term would fail. -/
@@ -331,17 +377,16 @@ theorem llvmReceipt_check {registry : ClaimRegistry} {claim : Driver.ClaimId}
   case isFalse => cases produced
   rename_i guards
   obtain ⟨target, format, work⟩ := guards
-  simp only [bind, Option.bind_eq_some_iff, receipt, Option.map_eq_some_iff] at produced
-  obtain ⟨cert, certified, r', ⟨cd, hcd, rfl⟩, rest⟩ := produced
+  simp only [bind, Option.bind_eq_some_iff] at produced
+  obtain ⟨cert, certified, r', receipted, rest⟩ := produced
+  obtain ⟨cd, hcd, rfl⟩ := receipt_spec receipted
   split at rest
   case isFalse => cases rest
   rename_i within
   cases rest
-  simp only [llvmCertificate, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at certified
-  obtain ⟨⟨manifest, rules, w⟩, hmanifest, id, hid, birDigest, hbir, component, hcomponent, launcher,
-    hlauncher, evidence, hevidence, rfl⟩ := certified
+  obtain ⟨w, id, birDigest, inputs, hmanifest, identityChecks, hbir, hinputs, rfl⟩ :=
+    llvmCertificate_spec certified
   obtain ⟨envelope, attested, graphChecks⟩ := receiptOf_checks format rfl hcd
-  obtain ⟨identityChecks, hrules, hmanifestId⟩ := identity_checks hid
   have decoded := (Wire.Codec.readBounded_eq_some_iff Records.receiptFile).2 ⟨rfl, within⟩
   unfold checkLLVM checkLLVMWith
   dsimp only
@@ -352,8 +397,7 @@ theorem llvmReceipt_check {registry : ClaimRegistry} {claim : Driver.ClaimId}
   rw [sparse]
   dsimp only
   exact decide_eq_true (inst := LLVMChecks.decidable _ _ _ _) ⟨envelope, attested, graphChecks, identityChecks,
-    hrules ▸ hmanifestId ▸ project_of hmanifest work, target, rfl, hbir,
-    ⟨hcomponent, hlauncher, hevidence, rfl, rfl⟩, rfl, rfl⟩
+    project_of hmanifest work, target, rfl, hbir, hinputs, rfl, rfl⟩
 
 /-! ## Refusals -/
 
@@ -401,7 +445,7 @@ private theorem phasesSparse_error {profile profile' : Interfaces.Profile}
     | ok _ => simp at h
 
 /-- What a recorded refusal certificate holds. -/
-private theorem refusalRecord_spec {i : RefusalBuildInputs} {stage : RefusalStage} {r : Refusal}
+theorem refusalRecord_spec {i : RefusalBuildInputs} {stage : RefusalStage} {r : Refusal}
     {c : RefusalCertificate} (recorded : refusalRecord i stage r = some c) :
     ∃ m rules w, manifestSelection i.manifest = some (m, rules, w) ∧
       c.stage = stage ∧ c.refusal = r ∧ c.identity.manifest = m ∧ c.identity.languageRules = rules ∧

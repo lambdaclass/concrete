@@ -86,8 +86,9 @@ def readManifest (path : System.FilePath) : IO (Except ManifestRefusal (Option B
 /-- The manifest a certificate's build identity records (`Certificate.BuildIdentity.manifest`):
 `absent` in single-file mode, otherwise the evidence digest of the manifest's exact bytes in the
 `manifest` domain (`Evidence.Digest.sha`, the one evidence hash route, computed by its list form
-`Evidence.Digest.shaList`, which the kernel evaluates when replay resolves the manifest), so any
-byte change, whitespace included, is another manifest. -/
+`Evidence.Digest.shaList`, which the kernel evaluates when replay resolves the manifest). Two
+manifests whose bytes differ, whitespace included, record different identities unless SHA-256
+collides (`Evidence.Digest.binding`). -/
 inductive ManifestIdentity where
   | absent
   | present (digest : Evidence.Digest .manifest)

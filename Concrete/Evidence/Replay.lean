@@ -10,7 +10,7 @@ certificate. Each decodes the record file within the record limits (`Records.wit
 the first conjunct of each term, `check_eq_within`, `checkLLVM_eq_within`,
 `checkRefusal_eq_within`) and reruns the recorded build or refusal on the source (the parse through
 the certified sparse engine). The two receipt terms select the claim's instance at the slice and
-route the verifier names (`Inputs.key`, `LLVMInputs.key`), compare the recorded target with the
+route the verifier names (`BuildInputs.key`, `LLVMBuildInputs.key`), compare the recorded target with the
 verifier's, and check the digest of every payload they recompute, the expected executable note
 among them (`NoteDigestChecks`), by the kernel-evaluable route `Digest.shaList` (equal to
 `Digest.sha`, `Digest.shaList_eq`). The refusal term names no slice or route: it replays the
@@ -348,11 +348,84 @@ def ReadsBuild (i : BuildInputs) (build : Premises.RegistryLCBBuild) (exe : Byte
   Digest.sha .objectFile build.runtimeObject = some i.native.runtimeObject ∧
   Digest.sha .executable exe = some i.native.executable
 
+/-- **The recorded LCB inputs match the native build the verifier read**: inputs the term accepts
+(`LCBInputsAt`) are those of a build the verifier read whose revision and compiler identity are the
+pinned backend's. -/
+theorem LCBInputsAt.registry {i : BuildInputs} {claim : Driver.ClaimId} {profile : Interfaces.Profile}
+    {output : Interfaces.LCBInput profile} {inputs : BackendInputs} (at_ : LCBInputsAt i claim output inputs)
+    {build : Premises.RegistryLCBBuild} {exe : ByteArray} (reads : ReadsBuild i build exe)
+    (revision : pinnedLCBRevision = some build.revision)
+    (compilerIdentity : build.compilerIdentity = LeanCompilerBackend.Verified.compilerBuildIdentity) :
+    RegistryInputsMatch inputs output build := by
+  obtain ⟨bodyFile, runtimeFile, bodyObject, runtimeObject, _⟩ := reads
+  unfold RegistryInputsMatch
+  revert at_
+  cases inputs with
+  | llvm _ => intro at_; exact at_.elim
+  | lcb l =>
+    rintro ⟨rev, compiler, function, job, sites, runtimeInput, _, _, bodyDigest, runtimeDigest,
+      bodyObj, runtimeObj⟩
+    exact ⟨Option.some.inj (rev.symm.trans revision), compiler.trans compilerIdentity.symm,
+      Digest.shaList_eq .lcbFunction _ ▸ function, Digest.shaList_eq .lcbJob _ ▸ job,
+      Digest.shaList_eq .siteTable _ ▸ sites, Digest.shaList_bytes .runtimeInput _ ▸ runtimeInput,
+      bodyFile ▸ Digest.shaList_bytes .assembly _ ▸ bodyDigest,
+      runtimeFile ▸ Digest.shaList_bytes .assembly _ ▸ runtimeDigest,
+      bodyObj ▸ bodyObject, runtimeObj ▸ runtimeObject⟩
+
+/-- **The certificate envelope from the checks' parts**: a certificate in the library's format whose
+identity, lowering path, BIR digest and LCB inputs the term accepts passes `PreLinkEnvelope` at
+every replay context the environment identifies and every native build the verifier read whose
+revision and compiler identity are the pinned backend's. -/
+theorem preLinkEnvelope_of {i : BuildInputs} {c : PreLinkCertificate} {slice : ConcreteSpec.StageInterface.Slice}
+    {profile : Interfaces.Profile} {bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage slice) profile}
+    {output : Interfaces.LCBInput profile} (format : c.claim.format = Evidence.Records.format)
+    (identity : IdentityChecks i.env i.input c.identity)
+    (lowering : c.loweringPath = lcbPath c.profile.target)
+    (birDigest : Digest.shaList .bir (Canonical.encode bir) = some c.bir)
+    (inputs : LCBInputsAt i c.claim output c.inputs)
+    {ctx : ReplayContext} (env_id : IdentityOf ctx i.env)
+    {build : Premises.RegistryLCBBuild} {exe : ByteArray} (reads : ReadsBuild i build exe)
+    (revision : pinnedLCBRevision = some build.revision)
+    (compilerIdentity : build.compilerIdentity = LeanCompilerBackend.Verified.compilerBuildIdentity) :
+    PreLinkEnvelope ctx i.input c bir output build :=
+  ⟨format, identity.matches env_id, lowering, Digest.shaList_eq .bir _ ▸ birDigest,
+    inputs.registry reads revision compilerIdentity⟩
+
+/-- **`RegistryReceiptChecks` from the checks' parts**: every conjunct of `Checks` but `Attested`
+and the recorded target (which `RegistryReceiptChecks` does not state), with the selected run and
+claim, at every replay context the environment identifies, every native build the verifier read,
+and the tool handoff (`PreLinkToolsMatch`, which also gives the build's pinned revision and compiler
+identity) and the note's placement (`NotePlaced`) of that build. -/
+theorem registryReceiptChecks_of {i : BuildInputs} {r : Receipt}
+    {sel : ClaimSelection ⟨i.slice, .lcb, i.route⟩ ⟨Premises.RegistryLCBProfile r.certificate.profile, rfl⟩}
+    {bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage i.slice)
+      (Premises.RegistryLCBProfile r.certificate.profile)}
+    {output : Interfaces.LCBInput (Premises.RegistryLCBProfile r.certificate.profile)}
+    (envelope : EnvelopeChecks i.env i.native.executable r) (graph : ReceiptGraphChecks r)
+    (identity : IdentityChecks i.env i.input r.certificate.identity)
+    (project : ProjectMatches i.manifest r.certificate.identity.manifest r.certificate.identity.languageRules
+      r.certificate.profile.maxSSAWork)
+    (lowering : r.certificate.loweringPath = lcbPath r.certificate.profile.target)
+    (birDigest : Digest.shaList .bir (Canonical.encode bir) = some r.certificate.bir)
+    (inputs : LCBInputsAt i r.certificate.claim output r.certificate.inputs)
+    (note : NoteDigestChecks r .lcb)
+    (ran : InstanceRunAt sel.inst sel.profile i.input bir output) (claim : r.certificate.claim = sel.claim)
+    {ctx : ReplayContext} (env_id : IdentityOf ctx i.env)
+    {build : Premises.RegistryLCBBuild} {exe : ByteArray} (reads : ReadsBuild i build exe)
+    {tools : NativeTools} {format : NoteFormat}
+    (handoff : PreLinkToolsMatch ctx tools r.certificate output build)
+    (placed : NotePlaced format r.certificate r.certificateDigest .lcb build.image exe r.note) :
+    RegistryReceiptChecks ctx tools format i.input i.manifest r sel bir output build exe :=
+  ⟨envelope.envelope env_id reads.2.2.2.2,
+    preLinkEnvelope_of envelope.1 identity lowering birDigest inputs env_id reads handoff.2.2.1
+      handoff.2.2.2.1,
+    handoff, ⟨note.digest, placed⟩, graph, ran, project, claim⟩
+
 /-- **The checks give every conjunct of `RegistryReceiptChecks` but the native tools' and the
 note's placement** at every replay context the environment identifies and every native build the
 verifier read: with the tool handoff (`PreLinkToolsMatch`, which also gives the build's pinned
 revision and compiler identity) and the note's placement (`NotePlaced`) of the native build, the
-receipt passes `RegistryReceiptChecks`. -/
+receipt passes `RegistryReceiptChecks` (`registryReceiptChecks_of`). -/
 theorem Checks.registry {i : BuildInputs} {r : Receipt}
     {sel : ClaimSelection ⟨i.slice, .lcb, i.route⟩ ⟨Premises.RegistryLCBProfile r.certificate.profile, rfl⟩}
     {bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage i.slice)
@@ -365,27 +438,10 @@ theorem Checks.registry {i : BuildInputs} {r : Receipt}
     {tools : NativeTools} {format : NoteFormat}
     (handoff : PreLinkToolsMatch ctx tools r.certificate output build)
     (placed : NotePlaced format r.certificate r.certificateDigest .lcb build.image exe r.note) :
-    RegistryReceiptChecks ctx tools format i.input i.manifest r sel bir output build exe := by
-  obtain ⟨envelope, _, graph, identity, project, _, lowering, birDigest, inputs, _, note⟩ := checks
-  obtain ⟨bodyFile, runtimeFile, bodyObject, runtimeObject, exeDigest⟩ := reads
-  have revision := handoff.2.2.1
-  have compilerIdentity' := handoff.2.2.2.1
-  refine ⟨envelope.envelope env_id exeDigest,
-    ⟨envelope.1, identity.matches env_id, lowering, Digest.shaList_eq .bir _ ▸ birDigest, ?_⟩,
-    handoff, ⟨note.digest, placed⟩, graph, ran, project, claim⟩
-  unfold RegistryInputsMatch
-  revert inputs
-  cases r.certificate.inputs with
-  | llvm _ => intro inputs; exact inputs.elim
-  | lcb l =>
-    rintro ⟨rev, compilerIdentity, function, job, sites, runtimeInput, _, _, bodyDigest, runtimeDigest,
-      bodyObj, runtimeObj⟩
-    exact ⟨Option.some.inj (rev.symm.trans revision), compilerIdentity.trans compilerIdentity'.symm,
-      Digest.shaList_eq .lcbFunction _ ▸ function, Digest.shaList_eq .lcbJob _ ▸ job,
-      Digest.shaList_eq .siteTable _ ▸ sites, Digest.shaList_bytes .runtimeInput _ ▸ runtimeInput,
-      bodyFile ▸ Digest.shaList_bytes .assembly _ ▸ bodyDigest,
-      runtimeFile ▸ Digest.shaList_bytes .assembly _ ▸ runtimeDigest,
-      bodyObj ▸ bodyObject, runtimeObj ▸ runtimeObject⟩
+    RegistryReceiptChecks ctx tools format i.input i.manifest r sel bir output build exe :=
+  let ⟨envelope, _, graph, identity, project, _, lowering, birDigest, inputs, _, note⟩ := checks
+  registryReceiptChecks_of envelope graph identity project lowering birDigest inputs note ran claim env_id
+    reads handoff placed
 
 /-- **LCB replay soundness.** A passing check decodes the receipt file within the record limits to
 a receipt whose recorded claim selects an instance at the verifier's slice and route
@@ -542,6 +598,38 @@ def ReadsLLVMBuild (i : LLVMBuildInputs) (build : Premises.RegistryLLVMBuild) (e
   build.linkInputs.mapM (Digest.sha .linkInput) = some i.native.linkInputs ∧
   Digest.sha .executable exe = some i.native.executable
 
+/-- **`RegistryLLVMPreLinkChecks` from the checks' parts**: a certificate in the library's format
+whose identity, project, lowering path, BIR digest, LLVM inputs and link inputs the term accepts,
+of the selected run and claim, passes at every replay context the environment identifies, every
+native build the verifier read, and tool pins that pass `ToolPinsMatch`. -/
+theorem registryLLVMPreLinkChecks_of {i : LLVMBuildInputs} {c : PreLinkCertificate}
+    {sel : ClaimSelection ⟨i.slice, .llvm, i.route⟩ ⟨Premises.RegistryLLVMProfile c.profile, rfl⟩}
+    {bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage i.slice) (Premises.RegistryLLVMProfile c.profile)}
+    {output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile c.profile)}
+    (format : c.claim.format = Evidence.Records.format)
+    (identity : IdentityChecks i.env i.input c.identity)
+    (project : ProjectMatches i.manifest c.identity.manifest c.identity.languageRules c.profile.maxSSAWork)
+    (lowering : c.loweringPath = .llvm)
+    (birDigest : Digest.shaList .bir (Canonical.encode bir) = some c.bir)
+    (inputs : LLVMInputsAt i c.claim output c.inputs)
+    (links : c.orderedLinkInputs = i.native.linkInputs)
+    (ran : InstanceRunAt sel.inst sel.profile i.input bir output) (claim : c.claim = sel.claim)
+    {ctx : ReplayContext} (env_id : IdentityOf ctx i.env)
+    {build : Premises.RegistryLLVMBuild} {exe : ByteArray} (reads : ReadsLLVMBuild i build exe)
+    (pins : ToolPinsMatch ctx c) :
+    RegistryLLVMPreLinkChecks ctx i.input i.manifest c sel bir output build := by
+  obtain ⟨componentObject, launcherObject, linkInputs, _⟩ := reads
+  refine ⟨format, identity.matches env_id, lowering, Digest.shaList_eq .bir _ ▸ birDigest, ?_, pins,
+    links ▸ linkInputs, ran, project, claim⟩
+  unfold RegistryLLVMInputsMatch
+  revert inputs
+  cases c.inputs with
+  | lcb _ => intro inputs; exact inputs.elim
+  | llvm l =>
+    rintro ⟨component, launcher, _, componentObj, launcherObj⟩
+    exact ⟨Digest.shaList_bytes .llvmModule _ ▸ component, Digest.shaList_bytes .llvmModule _ ▸ launcher,
+      componentObj ▸ componentObject, launcherObj ▸ launcherObject⟩
+
 /-- **LLVM replay soundness.** A passing check decodes the receipt file within the record limits
 to a receipt whose recorded claim selects an instance at the verifier's slice and route, whose
 recorded target is the verifier's and whose recorded note digest, if any, is that of its expected
@@ -564,20 +652,10 @@ theorem soundLLVM {registry : ClaimRegistry} {i : LLVMInputs} (passed : checkLLV
   obtain ⟨r, decoded, sel, selected, bir, output, ran, checks⟩ := checkLLVM_sound passed
   obtain ⟨envelope, attested, graph, identity, project, target, lowering, birDigest, inputs, links, note⟩ :=
     checks
-  refine ⟨r, decoded, sel, selected, attested, target, note.digest, bir, output,
-    fun ctx env_id build exe reads => ?_⟩
-  obtain ⟨componentObject, launcherObject, linkInputs, exeDigest⟩ := reads
-  refine ⟨envelope.envelope env_id exeDigest, graph, fun pins =>
-    ⟨envelope.1, identity.matches env_id, lowering, Digest.shaList_eq .bir _ ▸ birDigest, ?_, pins,
-      links ▸ linkInputs, ran, project, (Driver.selectClaim_ok selected).2.2.1.symm⟩⟩
-  unfold RegistryLLVMInputsMatch
-  revert inputs
-  cases r.certificate.inputs with
-  | lcb _ => intro inputs; exact inputs.elim
-  | llvm l =>
-    rintro ⟨component, launcher, _, componentObj, launcherObj⟩
-    exact ⟨Digest.shaList_bytes .llvmModule _ ▸ component, Digest.shaList_bytes .llvmModule _ ▸ launcher,
-      componentObj ▸ componentObject, launcherObj ▸ launcherObject⟩
+  exact ⟨r, decoded, sel, selected, attested, target, note.digest, bir, output,
+    fun ctx env_id build exe reads => ⟨envelope.envelope env_id reads.2.2.2, graph, fun pins =>
+      registryLLVMPreLinkChecks_of envelope.1 identity project lowering birDigest inputs links ran
+        (Driver.selectClaim_ok selected).2.2.1.symm env_id reads pins⟩⟩
 
 /-! ## Refusal certificates -/
 
@@ -709,6 +787,22 @@ theorem checkRefusal_eq_within (i : RefusalInputs) :
   unfold checkRefusal checkRefusalWith Wire.Codec.readBounded
   cases Records.within i.file <;> rfl
 
+/-- **`RegistryRefusalChecks` from the checks' parts**: a certificate in the library's format whose
+identity the term accepts, whose evidence graph is the one kernel-checked node of `d`, whose
+project matches its stage and whose refusal replays at its stage passes at every replay context
+the environment identifies, under every evidence reader that reads `d` as that replay. -/
+theorem registryRefusalChecks_of {i : RefusalBuildInputs} {c : RefusalCertificate} {d : Digest .evidence}
+    (version : c.schemaVersion = Evidence.Records.format) (identity : IdentityChecks i.env i.input c.identity)
+    (graph : c.evidenceGraph = refusalGraph d)
+    (project : c.stage.ProjectMatches i.manifest c.identity.manifest c.identity.languageRules)
+    (replayed : RegistryRefusalAt i.input c.stage c.refusal)
+    {ctx : ReplayContext} (env_id : IdentityOf ctx i.env)
+    {read : Digest .evidence → Prop → Prop} (reading : read d (RegistryRefusalAt i.input c.stage c.refusal)) :
+    RegistryRefusalChecks read ctx i.input i.manifest c :=
+  let ⟨ordered, refusals, node⟩ := refusalGraph_checks d
+  ⟨version, identity.matches env_id, graph ▸ ordered, ⟨d, graph ▸ node, replayed, reading⟩,
+    graph ▸ refusals, project⟩
+
 /-- **Refusal replay soundness.** A passing check decodes the file within the record limits to a
 refusal certificate whose refusal the registered driver gives at the recorded stage and profile
 (`RegistryRefusalAt`), which is the refusal of `concrete build` with the verifier's backend and
@@ -731,12 +825,10 @@ theorem soundRefusal {i : RefusalInputs} (passed : checkRefusal i = true) :
     obtain ⟨replayed, checks⟩ := Bool.and_eq_true_iff.mp passed
     obtain ⟨version, identity, ⟨d, evidence, graph⟩, project, selected⟩ :=
       @of_decide_eq_true _ (RefusalChecks.decidable i.toRefusalBuildInputs c) checks
-    obtain ⟨ordered, refusals, node⟩ := refusalGraph_checks d
     have at_ := replayRefusal_sound replayed
     obtain ⟨work, limit, selects⟩ := selected.selects project
     exact ⟨c, decoded, at_, ⟨work, limit, at_.build selects⟩, d, evidence, graph, fun _ env_id _ reading =>
-      ⟨version, identity.matches env_id, graph ▸ ordered, ⟨d, graph ▸ node, at_, reading⟩,
-        graph ▸ refusals, project⟩⟩
+      registryRefusalChecks_of version identity graph project at_ env_id reading⟩
 
 end Concrete.Evidence.Replay
 
