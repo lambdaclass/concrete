@@ -483,10 +483,14 @@ private theorem escapes_eq_contains (mir : MIR lang profile) (fn : FnId) (root :
       simp only [address, beq_self_eq_true]
     · simp only [sameFn, Bool.false_eq_true, ↓reduceIte, List.not_mem_nil] at found
 
-/-- A hash of a function identity, for `addressTakenTable` only. Equal identities hash equally,
-which is all the table's lookup lemma needs. -/
+/-- A hash of every field of a function identity (its name, its package's name and version, and
+its module path), for `addressTakenTable` only. Equal identities hash equally, which is all the
+table's lookup lemma needs; hashing every field keeps same-named functions of different modules
+or packages in different buckets. -/
 private instance : Hashable FnId :=
-  ⟨fun fn => mixHash (hash fn.name.text) (hash fn.module.package.name.text)⟩
+  ⟨fun fn => fn.module.path.foldl (fun h name => mixHash h (hash name.text))
+    (mixHash (mixHash (hash fn.name.text) (hash fn.module.package.name.text))
+      (hash fn.module.package.version.token.text))⟩
 
 /-- Every function's address-taken roots, from one pass over `mir.operations`. -/
 private def addressTakenTable (mir : MIR lang profile) : Std.HashMap FnId (List PlaceId) :=
