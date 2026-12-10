@@ -10,6 +10,7 @@ Paths are relative to `scripts/`.
 - `proofs/export_inventory.py` Checks that the export covers the declarations required for independent replay.
 - `proofs/imports.lean` Reads actual import dependencies from Lean’s built modules.
 - `proofs/imports.py` Checks compiled dependencies against the proof import policy.
+- `proofs/indep_population.lean` Checks that every module of `ConcreteChecks/IndependentSpec`, at any depth, is in the import closure of its trust audit.
 - `proofs/kernel_replay.sh` Replays built declarations in a fresh Lean kernel to catch invalid proof terms.
 - `proofs/lake_tool.sh` Builds pinned checker tools in isolation so their identities are reproducible.
 - `proofs/lean_lex.py` Reads Lean tokens so comments and strings cannot fool source checks.

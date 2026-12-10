@@ -26,9 +26,10 @@ What the environment does not keep is checked by `scripts/proofs/trust_ban.sh` i
 own lexer and patterns, not here: the sources of the directory (this file included) do not spell a
 trust word, a code word or a `decide` configuration other than a single `+kernel`, in code or in a
 string literal, so an anonymous `example` proved by `decide (config := { native := true })` or
-`decide +native` fails the gate; this file must import every other module of the directory (the
-population check, run by the gate on the files present, so a module added later and not imported
-here fails it even when Lake replays this module from its cache); and the gate builds this module.
+`decide +native` fails the gate; the gate builds this module; and every other module of the
+directory, at any depth, must be in this module's import closure (the population check,
+`scripts/proofs/indep_population.lean`, run by the gate on the files present, so a module added
+later and imported nowhere fails it even when Lake replays this module from its cache).
 
 Controls: `violations` flags an axiom declaration (`Classical.choice`), a non-standard axiom
 (`Nat.succ` supplied as a dependency of `Nat.zero`), `@[extern]` (`Nat.add`) and
