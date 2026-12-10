@@ -253,21 +253,179 @@ theorem dropExact_append (l r : List UInt8) : dropExact l.length (l ++ r) = some
   | nil => rfl
   | cons _ l ih => exact ih
 
-/-- A byte-string leaf is within `L` when its encoding is at most `L.bytes` long and its length's
-LEB128 encoding at most `L.width` wide. -/
-theorem within_bytes {L : Limits} {bs : List UInt8} (short : (Tree.bytes bs).encode.length ≤ L.bytes)
-    (narrow : (natBytes bs.length).length ≤ L.width) : within L (Tree.bytes bs).encode = true := by
+/-! ### What the scan decides of an encoded tree
+
+On the encoding of a tree, `within` is a structural property of the tree (`within_encode`): its
+length, and `fits`, which checks each number's width, each node's count and each node's nesting
+exactly as the scan does. A control at a bound then needs no evaluation of the scan over the bytes:
+what it reads of a large tree is a few lengths. -/
+
+mutual
+/-- The nesting of nodes in a tree: `0` for a leaf, one more than its deepest child for a node. -/
+def depth : Tree → Nat
+  | .nat _ => 0
+  | .bytes _ => 0
+  | .node _ children => depthAll children + 1
+
+/-- The deepest of `ts`, `0` if none. -/
+def depthAll : List Tree → Nat
+  | [] => 0
+  | t :: ts => max t.depth (depthAll ts)
+end
+
+mutual
+/-- `t` is within `L`'s width, count and depth when `enclosing` nodes enclose it: every number in
+it (tags, counts and byte-string lengths included) is at most `L.width` LEB128 bytes wide, and
+every node in it has at most `L.count` children and is enclosed by fewer than `L.depth` nodes. -/
+def fits (L : Limits) (enclosing : Nat) : Tree → Bool
+  | .nat n => decide ((natBytes n).length ≤ L.width)
+  | .bytes bs => decide ((natBytes bs.length).length ≤ L.width)
+  | .node tag children =>
+    decide ((natBytes tag).length ≤ L.width) && decide ((natBytes children.length).length ≤ L.width) &&
+      decide (children.length ≤ L.count) && decide (enclosing < L.depth) &&
+      fitsAll L (enclosing + 1) children
+
+/-- Each of `ts` fits `L` when `enclosing` nodes enclose it. -/
+def fitsAll (L : Limits) (enclosing : Nat) : List Tree → Bool
+  | [] => true
+  | t :: ts => fits L enclosing t && fitsAll L enclosing ts
+end
+
+mutual
+/-- The scan's steps over a tree: one per leaf, and per node one to open it and one to close it. -/
+private def steps : Tree → Nat
+  | .nat _ => 1
+  | .bytes _ => 1
+  | .node _ children => stepsAll children + 2
+
+private def stepsAll : List Tree → Nat
+  | [] => 0
+  | t :: ts => steps t + stepsAll ts
+end
+
+mutual
+private theorem steps_le : ∀ t : Tree, steps t + 2 ≤ 2 * t.encode.length
+  | .nat n => by
+    have := natBytes_length_pos n
+    simp only [steps, encode, Codec.nat, Codec.ofRoundTrip, List.length_cons]; omega
+  | .bytes bs => by
+    have := natBytes_length_pos bs.length
+    simp only [steps, encode, Codec.bytes_encode, List.length_cons, List.length_append]; omega
+  | .node tag cs => by
+    have := natBytes_length_pos tag
+    have := natBytes_length_pos cs.length
+    have := stepsAll_le cs
+    simp only [steps, encode, Codec.nat, Codec.ofRoundTrip, List.length_cons, List.length_append]; omega
+
+private theorem stepsAll_le : ∀ ts : List Tree, stepsAll ts ≤ 2 * (encodeAll ts).length
+  | [] => by simp [stepsAll, encodeAll]
+  | t :: ts => by
+    have := steps_le t
+    have := stepsAll_le ts
+    simp only [stepsAll, encodeAll, List.length_append]; omega
+end
+
+mutual
+/-- The scan over a tree's encoding: it consumes the tree in `steps` steps and accepts exactly
+when the tree fits, at the nesting the stack gives it. -/
+private theorem scan_encode (L : Limits) : ∀ (t : Tree) (fuel k : Nat) (pending : List Nat) (rest : List UInt8),
+    steps t ≤ fuel → scan L fuel ((k + 1) :: pending) (t.encode ++ rest) =
+      (fits L pending.length t && scan L (fuel - steps t) (k :: pending) rest)
+  | .nat n, fuel + 1, k, pending, rest, _ => by
+    by_cases w : (natBytes n).length ≤ L.width <;>
+      simp [encode, Codec.nat, Codec.ofRoundTrip, scan, natRead_width, fits, steps, w]
+  | .bytes bs, fuel + 1, k, pending, rest, _ => by
+    by_cases w : (natBytes bs.length).length ≤ L.width <;>
+      simp [encode, Codec.bytes_encode, scan, natRead_width, fits, steps, w, dropExact_append]
+  | .node tag cs, fuel + 1, k, pending, rest, h => by
+    have enough : stepsAll cs ≤ fuel := by simp only [steps] at h; omega
+    obtain ⟨m, hm⟩ : ∃ m, fuel - stepsAll cs = m + 1 := ⟨fuel - stepsAll cs - 1, by
+      simp only [steps] at h; omega⟩
+    have after : fuel + 1 - (stepsAll cs + 2) = m := by omega
+    have inner := scanAll_encodeAll L cs fuel (k :: pending) rest enough
+    rw [hm] at inner
+    by_cases wt : (natBytes tag).length ≤ L.width <;> by_cases wc : (natBytes cs.length).length ≤ L.width <;>
+      simp [encode, Codec.nat, Codec.ofRoundTrip, scan, natRead_width, fits, steps, wt, wc, inner, after,
+        Bool.and_assoc]
+  | .nat _, 0, _, _, _, h | .bytes _, 0, _, _, _, h | .node _ _, 0, _, _, _, h => by
+    simp [steps] at h
+
+private theorem scanAll_encodeAll (L : Limits) : ∀ (ts : List Tree) (fuel : Nat) (pending : List Nat)
+    (rest : List UInt8), stepsAll ts ≤ fuel → scan L fuel (ts.length :: pending) (encodeAll ts ++ rest) =
+      (fitsAll L pending.length ts && scan L (fuel - stepsAll ts) (0 :: pending) rest)
+  | [], fuel, pending, rest, _ => by simp [encodeAll, fitsAll, stepsAll]
+  | t :: ts, fuel, pending, rest, h => by
+    have bounds : steps t ≤ fuel ∧ stepsAll ts ≤ fuel - steps t := by
+      simp only [stepsAll] at h; omega
+    simp only [encodeAll, List.append_assoc, List.length_cons, fitsAll, stepsAll]
+    rw [scan_encode L t fuel ts.length pending _ bounds.1,
+      scanAll_encodeAll L ts (fuel - steps t) pending rest bounds.2, Nat.sub_sub, Bool.and_assoc]
+end
+
+/-- **The bound on an encoded tree**: its encoding is at most `L.bytes` long and the tree fits `L`
+at the root. -/
+theorem within_encode (L : Limits) (t : Tree) :
+    within L t.encode = (decide (t.encode.length ≤ L.bytes) && fits L 0 t) := by
   unfold within
-  rw [Bool.and_eq_true]
-  refine ⟨decide_eq_true short, ?_⟩
-  have fuel : 2 * (Tree.bytes bs).encode.length + 2 = (2 * (Tree.bytes bs).encode.length - 1) + 1 + 1 + 1 := by
-    simp only [encode, List.length_cons]; omega
-  rw [fuel]
-  have dropped : dropExact bs.length (bs ++ []) = some [] := dropExact_append bs []
-  simp only [List.append_nil] at dropped
-  simp only [encode, Codec.bytes, scan, Codec.natRead_natBytes _ _ narrow, Nat.zero_add, Nat.mul_one,
-    dropped]
-  rfl
+  have bound := steps_le t
+  have scanned := scan_encode L t (2 * t.encode.length + 2) 0 [] [] (by omega)
+  rw [List.append_nil] at scanned
+  rw [scanned]
+  obtain ⟨m, hm⟩ : ∃ m, 2 * t.encode.length + 2 - steps t = m + 2 := ⟨_, (Nat.sub_add_cancel
+    (show 2 ≤ 2 * t.encode.length + 2 - steps t by omega)).symm⟩
+  rw [hm]
+  simp [scan]
+
+mutual
+/-- Limits that agree in width and count decide alike every tree that both let nest. -/
+theorem fits_limits {L L' : Limits} (width : L.width = L'.width) (count : L.count = L'.count) :
+    ∀ (t : Tree) (enclosing : Nat), enclosing + t.depth ≤ L.depth → enclosing + t.depth ≤ L'.depth →
+      fits L enclosing t = fits L' enclosing t
+  | .nat _, _, _, _ => by simp [fits, width]
+  | .bytes _, _, _, _ => by simp [fits, width]
+  | .node tag cs, e, deep, deep' => by
+    simp only [depth] at deep deep'
+    simp only [fits, width, count, show e < L.depth by omega, show e < L'.depth by omega,
+      fitsAll_limits width count cs (e + 1) (by omega) (by omega)]
+
+theorem fitsAll_limits {L L' : Limits} (width : L.width = L'.width) (count : L.count = L'.count) :
+    ∀ (ts : List Tree) (enclosing : Nat), enclosing + depthAll ts ≤ L.depth →
+      enclosing + depthAll ts ≤ L'.depth → fitsAll L enclosing ts = fitsAll L' enclosing ts
+  | [], _, _, _ => rfl
+  | t :: ts, e, deep, deep' => by
+    simp only [depthAll] at deep deep'
+    simp only [fitsAll, fits_limits width count t e (by omega) (by omega),
+      fitsAll_limits width count ts e (by omega) (by omega)]
+end
+
+/-- **The depth bound refuses no shallow tree**: limits that agree in length, width and count
+decide alike the encoding of every tree that nests at most as deep as both allow. -/
+theorem within_depth {L L' : Limits} (bytes : L.bytes = L'.bytes) (width : L.width = L'.width)
+    (count : L.count = L'.count) {t : Tree} (deep : t.depth ≤ L.depth) (deep' : t.depth ≤ L'.depth) :
+    within L t.encode = within L' t.encode := by
+  rw [within_encode, within_encode, bytes, fits_limits width count t 0 (by omega) (by omega)]
+
+/-- A pair's node fits when it is enclosed by fewer than `L.depth` nodes and both components fit
+one level down. -/
+theorem fits_pair {L : Limits} (wide : 1 ≤ L.width) (many : 2 ≤ L.count) (enclosing : Nat) (a b : Tree) :
+    fits L enclosing (.node 0 [a, b]) =
+      (decide (enclosing < L.depth) && fits L (enclosing + 1) a && fits L (enclosing + 1) b) := by
+  have zero : (natBytes 0).length = 1 := rfl
+  have two : (natBytes 2).length = 1 := rfl
+  simp [fits, fitsAll, zero, two, wide, many, Bool.and_assoc]
+
+/-- Copies of one tree fit when the tree does. -/
+theorem fitsAll_replicate {L : Limits} {enclosing : Nat} {t : Tree} (fit : fits L enclosing t = true) :
+    ∀ n, fitsAll L enclosing (List.replicate n t) = true
+  | 0 => rfl
+  | n + 1 => by simp [List.replicate_succ, fitsAll, fit, fitsAll_replicate fit n]
+
+/-- Copies of one tree are encoded in copies of its bytes. -/
+theorem encodeAll_replicate_length (t : Tree) :
+    ∀ n, (encodeAll (List.replicate n t)).length = n * t.encode.length
+  | 0 => by simp [encodeAll]
+  | n + 1 => by
+    simp [List.replicate_succ, encodeAll, encodeAll_replicate_length t n, Nat.succ_mul, Nat.add_comm]
 
 end Tree
 
@@ -517,6 +675,71 @@ component on the left of a sum, a numeric one on the right. The one encoding of 
 instance : Canonical Lean.Name :=
   ofEquiv (β := List (String ⊕ Nat)) nameOfRootParts
     (fun n => rootParts n []) (fun n => by simp [rootParts_eq, nameOfRootParts_eq, nameOfParts_nameParts])
+
+/-! ## Nesting bounds
+
+How deep a type's trees nest follows from how its instance is built: a leaf instance (`Nat`, a byte
+string, an enumeration) nests no node; a list, an option, a pair, a sum and a dependent pair nest
+one level more than their components; a type written through `ofEquiv` or `ofEmbedding` nests as
+the type it is written through (`depth_le_written`). The tactic `canonical_depth` proves a bound
+`∀ a, (toTree a).depth ≤ d` by following the instances, so a record's bound is read off its
+instances rather than restated (`Records.receipt_depth`, `Records.refusalCertificate_depth`). -/
+
+theorem depthAll_le {ts : List Tree} {d : Nat} (each : ∀ t ∈ ts, t.depth ≤ d) : Tree.depthAll ts ≤ d := by
+  induction ts with
+  | nil => exact Nat.zero_le _
+  | cons t ts ih =>
+    simp only [Tree.depthAll]
+    exact Nat.max_le.mpr ⟨each t (List.mem_cons_self ..), ih fun u m => each u (List.mem_cons_of_mem _ m)⟩
+
+theorem depth_le_nat {d : Nat} : ∀ n : Nat, (toTree n).depth ≤ d := fun _ => Nat.zero_le _
+
+theorem depth_le_bytes {d : Nat} : ∀ bs : List UInt8, (toTree bs).depth ≤ d := fun _ => Nat.zero_le _
+
+theorem depth_le_ofEnum {index : α → Nat} {values : List α} {lookup : ∀ a, values[index a]? = some a}
+    {d : Nat} : ∀ a : α, (@toTree α (ofEnum index values lookup) a).depth ≤ d := fun _ => Nat.zero_le _
+
+/-- A type written through a map `outOf` into `β` (`ofEquiv`, `ofEmbedding`: an instance whose
+tree of `a` is the tree of `outOf a`) nests as `β` does. -/
+theorem depth_le_written [Canonical β] {outOf : α → β} {read : Tree → Option α}
+    {law : ∀ a, read (toTree (outOf a)) = some a} {d : Nat} (written : ∀ b : β, (toTree b).depth ≤ d) :
+    ∀ a : α, (@toTree α ⟨fun a => toTree (outOf a), read, law⟩ a).depth ≤ d := fun a => written (outOf a)
+
+theorem depth_le_unit {d : Nat} : ∀ u : Unit, (toTree u).depth ≤ d + 1 := fun _ => by
+  simp [toTree, Tree.depth, Tree.depthAll]
+
+theorem depth_le_list [Canonical α] {d : Nat} (each : ∀ a : α, (toTree a).depth ≤ d) :
+    ∀ as : List α, (toTree as).depth ≤ d + 1 := fun as => by
+  show Tree.depthAll (as.map toTree) + 1 ≤ d + 1
+  exact Nat.succ_le_succ (depthAll_le fun t m => by
+    obtain ⟨a, _, rfl⟩ := List.mem_map.mp m
+    exact each a)
+
+theorem depth_le_option [Canonical α] {d : Nat} (some : ∀ a : α, (toTree a).depth ≤ d) :
+    ∀ o : Option α, (toTree o).depth ≤ d + 1
+  | none => by simp [toTree, Tree.depth, Tree.depthAll]
+  | .some a => by simpa [toTree, Tree.depth, Tree.depthAll] using some a
+
+theorem depth_le_prod [Canonical α] [Canonical β] {d : Nat} (first : ∀ a : α, (toTree a).depth ≤ d)
+    (second : ∀ b : β, (toTree b).depth ≤ d) : ∀ p : α × β, (toTree p).depth ≤ d + 1 := fun p => by
+  simpa [toTree, Tree.depth, Tree.depthAll] using Nat.max_le.mpr ⟨first p.1, second p.2⟩
+
+theorem depth_le_sum [Canonical α] [Canonical β] {d : Nat} (left : ∀ a : α, (toTree a).depth ≤ d)
+    (right : ∀ b : β, (toTree b).depth ≤ d) : ∀ s : α ⊕ β, (toTree s).depth ≤ d + 1
+  | .inl a => by simpa [toTree, Tree.depth, Tree.depthAll] using left a
+  | .inr b => by simpa [toTree, Tree.depth, Tree.depthAll] using right b
+
+theorem depth_le_sigma {β : α → Type} [Canonical α] [∀ a, Canonical (β a)] {d : Nat}
+    (index : ∀ a : α, (toTree a).depth ≤ d) (value : ∀ a, ∀ b : β a, (toTree b).depth ≤ d) :
+    ∀ p : Sigma β, (toTree p).depth ≤ d + 1 := fun p => by
+  simpa [toTree, Tree.depth, Tree.depthAll] using Nat.max_le.mpr ⟨index p.1, value p.1 p.2⟩
+
+/-- Prove `∀ a, (toTree a).depth ≤ d` by following the instances (the lemmas above); fails if `d`
+is below what the instances give. -/
+macro "canonical_depth" : tactic => `(tactic| repeat' first
+  | exact depth_le_nat | exact depth_le_bytes | exact depth_le_ofEnum
+  | apply depth_le_list | apply depth_le_option | apply depth_le_prod | apply depth_le_sum
+  | apply depth_le_sigma | exact depth_le_unit | apply depth_le_written | intro _)
 
 end Canonical
 

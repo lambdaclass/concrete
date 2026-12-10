@@ -18,10 +18,10 @@ segments reassemble the sample's exact encoding.
 The record limits (`Codecs.recordLimits`) are controlled at their own values for the width of a
 number, the count of a node's children, the nesting of nodes and the length: a tree exactly at the
 bound is accepted and one past it refused, and each refused tree is within every other bound. The
-width, count and depth controls are evaluated by the kernel; the 1 MiB length control is stated by
-`Tree.within_bytes` and `Tree.within_of_long` (the kernel's evaluation of the scan over 1 MiB costs
-about two minutes and 23 GB, measured in round 7). Replay's own refusal past each bound, of a
-receipt the guard-free term accepts, is `ConcreteChecks.Evidence.ReplayLimits`'s.
+width and depth controls are evaluated by the kernel; the count and 1 MiB length controls are
+proved from `Tree.within_encode` (what the scan decides of an encoded tree: its length and
+`Tree.fits`), so the kernel never scans the large trees. Replay's own refusal past each
+bound, of a receipt the guard-free term accepts, is `ConcreteChecks.Evidence.ReplayLimits`'s.
 
 The sample takes every value that has a producer from it: the claim from the registration
 `concrete build` selects through (`Driver.cliClaims`), the production profile
@@ -225,20 +225,59 @@ example : Records.within (raw (nested 64)) = true ∧ Records.within (raw (neste
   decide +kernel
 
 /-- A node with `n` number children. -/
-private def wide (n : Nat) : List UInt8 := node 0 (List.replicate n (natLeaf [0]))
+private def wide (n : Nat) : Tree := .node 0 (List.replicate n (.nat 0))
+
+/-- What the limits decide of a node with `n` number children, for `n` of three LEB128 bytes: its
+count, read through `Tree.within_encode` rather than by scanning its encoding. -/
+private theorem wide_within {n : Nat} (narrow : (natBytes n).length = 3) (small : n ≤ 2 ^ 16 + 1) :
+    Records.within (raw (wide n).encode) = decide (n ≤ 2 ^ 16) := by
+  have leaf : Tree.fits Codecs.recordLimits 1 (.nat 0) = true := by decide
+  have zero : (natBytes 0).length = 1 := rfl
+  have encoded : (wide n).encode.length = 5 + 2 * n := by
+    have rep := Tree.encodeAll_replicate_length (.nat 0) n
+    have leafLength : (Tree.nat 0).encode.length = 2 := rfl
+    have tag : (nat.encode 0).length = 1 := rfl
+    have count : (nat.encode (List.replicate n (Tree.nat 0)).length).length = 3 := by
+      rw [List.length_replicate]
+      exact narrow
+    simp only [wide, Tree.encode, List.length_cons, List.length_append]
+    rw [rep, leafLength, tag, count]
+    omega
+  unfold Records.within
+  rw [raw, List.drop_left, Tree.within_encode, encoded]
+  simp only [wide, Tree.fits, List.length_replicate, Nat.zero_add, Tree.fitsAll_replicate leaf,
+    Bool.and_true, zero, narrow]
+  simp only [Codecs.recordLimits]
+  by_cases many : n ≤ 2 ^ 16
+  · simp [many, show 5 + 2 * n ≤ 2 ^ 20 by omega]
+  · simp [many]
 
 -- Count: a node with `2 ^ 16` children is within the limits, one with `2 ^ 16 + 1` is not.
-example : Records.within (raw (wide (2 ^ 16))) = true ∧ Records.within (raw (wide (2 ^ 16 + 1))) = false := by
-  decide +kernel
+example : Records.within (raw (wide (2 ^ 16)).encode) = true ∧
+    Records.within (raw (wide (2 ^ 16 + 1)).encode) = false := by
+  have three : (natBytes (2 ^ 16)).length = 3 ∧ (natBytes (2 ^ 16 + 1)).length = 3 := by decide +kernel
+  rw [wide_within three.1 (by omega), wide_within three.2 (by omega)]
+  decide
+
+/-- What the limits decide of a byte-string leaf of `n` bytes, for `n` of three LEB128 bytes: its
+length, read through `Tree.within_encode` rather than by scanning its encoding. -/
+private theorem bytes_within {bs : List UInt8} {n : Nat} (length : bs.length = n)
+    (narrow : (natBytes n).length = 3) :
+    Tree.within Codecs.recordLimits (Tree.bytes bs).encode = decide (n + 4 ≤ 2 ^ 20) := by
+  have encoded : (Tree.bytes bs).encode.length = n + 4 := by
+    simp only [Tree.encode, Codec.bytes_encode, List.length_cons, List.length_append, length, narrow]
+    omega
+  rw [Tree.within_encode, encoded]
+  simp only [Tree.fits, length, narrow, Codecs.recordLimits]
+  simp
 
 -- Length: a byte-string leaf whose tree is exactly 1 MiB (a tag, three LEB128 length bytes and
 -- `2 ^ 20 - 4` bytes) is within the limits, one a byte longer is not.
 example : Tree.within Codecs.recordLimits (Tree.bytes (List.replicate (2 ^ 20 - 4) 0)).encode = true ∧
     Tree.within Codecs.recordLimits (Tree.bytes (List.replicate (2 ^ 20 - 3) 0)).encode = false := by
   have three : (natBytes (2 ^ 20 - 4)).length = 3 ∧ (natBytes (2 ^ 20 - 3)).length = 3 := by decide +kernel
-  refine ⟨Tree.within_bytes ?_ ?_, Tree.within_of_long ?_⟩ <;>
-    simp only [Tree.encode, Codec.bytes, List.length_cons, List.length_append, List.length_replicate,
-      Codecs.recordLimits, three.1, three.2] <;> decide
+  rw [bytes_within (List.length_replicate ..) three.1, bytes_within (List.length_replicate ..) three.2]
+  decide
 
 /-! ## Digest domains -/
 

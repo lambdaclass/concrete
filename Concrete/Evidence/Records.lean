@@ -194,4 +194,56 @@ abbrev receiptFile : Codec Receipt := file receipt
 /-- A refusal certificate file. -/
 abbrev refusalFile : Codec RefusalCertificate := file refusalCertificate
 
+/-- A record file is within the record limits exactly when the record's encoding is. -/
+theorem within_file {α : Type} (c : Codec α) (a : α) :
+    within ((file c).encode a) = Tree.within Codecs.recordLimits (c.encode a) := by
+  simp [within, file]
+
+/-! ## Nesting
+
+The schema bounds how deep a record nests (`canonical_depth`, which reads the bound off the
+instances): no receipt nests more than 21 nodes and no refusal certificate more than 37, both below
+the record limits' 64. So the depth bound refuses no record file the guard-free checks accept (those
+accept only a record's canonical encoding): it bounds the decoder's work on hostile input only. -/
+
+/-- **No receipt nests more than 21 nodes.** -/
+theorem receipt_depth : ∀ r : Receipt, (toTree r).depth ≤ 21 := by canonical_depth
+
+/-- **No refusal certificate nests more than 37 nodes.** -/
+theorem refusalCertificate_depth : ∀ c : RefusalCertificate, (toTree c).depth ≤ 37 := by canonical_depth
+
+/-- **The depth bound refuses no receipt**: the record limits decide every receipt's file as the
+same limits with any depth bound of at least 21 decide its encoding. -/
+theorem within_receipt (r : Receipt) {depth : Nat} (deep : 21 ≤ depth) :
+    within (receiptFile.encode r) = Tree.within { Codecs.recordLimits with depth } (Canonical.encode r) := by
+  rw [within_file]
+  change Tree.within _ (Canonical.encode r) = _
+  rw [Canonical.encode_eq]
+  have bounded := receipt_depth r
+  have recorded : (toTree r).depth ≤ Codecs.recordLimits.depth := by
+    show _ ≤ 64
+    omega
+  have given : (toTree r).depth ≤ ({ Codecs.recordLimits with depth } : Tree.Limits).depth := by
+    show _ ≤ depth
+    omega
+  exact Tree.within_depth (L := Codecs.recordLimits) (L' := { Codecs.recordLimits with depth }) rfl rfl rfl
+    recorded given
+
+/-- **The depth bound refuses no refusal certificate**: as `within_receipt`, at depth 37. -/
+theorem within_refusal (c : RefusalCertificate) {depth : Nat} (deep : 37 ≤ depth) :
+    within (refusalFile.encode c) =
+      Tree.within { Codecs.recordLimits with depth } (Canonical.encode c) := by
+  rw [within_file]
+  change Tree.within _ (Canonical.encode c) = _
+  rw [Canonical.encode_eq]
+  have bounded := refusalCertificate_depth c
+  have recorded : (toTree c).depth ≤ Codecs.recordLimits.depth := by
+    show _ ≤ 64
+    omega
+  have given : (toTree c).depth ≤ ({ Codecs.recordLimits with depth } : Tree.Limits).depth := by
+    show _ ≤ depth
+    omega
+  exact Tree.within_depth (L := Codecs.recordLimits) (L' := { Codecs.recordLimits with depth }) rfl rfl rfl
+    recorded given
+
 end Concrete.Evidence.Records

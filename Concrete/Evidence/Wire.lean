@@ -303,6 +303,40 @@ theorem natRead_natBytes (n : Nat) {value scale fuel : Nat} (rest : List UInt8)
       simp only [List.cons_append, natRead, hb, show ¬ (n % 128 + 128 < 128) by omega, ↓reduceIte,
         Nat.add_sub_cancel, inner, sum]
 
+/-- The reader refuses a canonical encoding longer than its fuel: it runs out reading continuation
+bytes. -/
+theorem natRead_natBytes_short (n : Nat) {value scale fuel : Nat} (rest : List UInt8)
+    (short : fuel < (natBytes n).length) : natRead value scale fuel (natBytes n ++ rest) = none := by
+  induction n using Nat.strongRecOn generalizing value scale fuel with
+  | _ n ih =>
+    rw [natBytes_eq] at short ⊢
+    cases fuel with
+    | zero => rfl
+    | succ fuel =>
+      split
+      · rename_i small
+        simp only [small, ↓reduceIte, List.length_singleton] at short
+        omega
+      · rename_i big
+        have hb : (n % 128 + 128).toUInt8.toNat = n % 128 + 128 := toUInt8_toNat_of_lt (by omega)
+        simp only [big, ↓reduceIte, List.length_cons] at short
+        simp only [List.cons_append, natRead, hb, show ¬ (n % 128 + 128 < 128) by omega, ↓reduceIte]
+        exact ih (n / 128) (Nat.div_lt_self (by omega) (by decide)) (by omega)
+
+/-- The reader at width `width` reads a canonical encoding exactly when it is at most `width`
+bytes long. -/
+theorem natRead_width (n width : Nat) (rest : List UInt8) :
+    natRead 0 1 width (natBytes n ++ rest) =
+      if (natBytes n).length ≤ width then some (n, rest) else none := by
+  split
+  · rename_i fits
+    simpa using natRead_natBytes n (value := 0) (scale := 1) rest fits
+  · exact natRead_natBytes_short n rest (by omega)
+
+theorem natBytes_length_pos (n : Nat) : 0 < (natBytes n).length := by
+  rw [natBytes_eq]
+  split <;> simp
+
 private theorem natBytes_ne_nil (n : Nat) : natBytes n ≠ [] := by
   rw [natBytes_eq]
   split <;> exact List.cons_ne_nil _ _
