@@ -690,14 +690,18 @@ def helperClass (r : Run) : ToolClass :=
     if c == 20 || c == 126 || c == 127 || c ≥ 128 then .toolFailure else .answer c.toNat
   | _ => .timeout
 
-/-- Whether a line is a Lean error at a source position: Lake's `error: FILE.lean:LINE:COL: …` or
-Lean's `FILE.lean:LINE:COL: error…` (`lake_class`'s pattern). -/
+/-- Whether a line is the sources' own Lean error: at a source position (Lake's
+`error: FILE.lean:LINE:COL: …` or Lean's `FILE.lean:LINE:COL: error…`), or an import the sources
+name that does not exist (Lake's `error: FILE.lean: bad import '…'`); `lake_class`'s pattern. -/
 def positionedError (line : String) : Bool :=
   let at_ (s : String) : Bool := match s.splitOn ":" with
     | file :: l :: c :: _ :: _ => file.endsWith ".lean" && !file.contains ' ' && !file.isEmpty &&
         !l.isEmpty && l.all Char.isDigit && !c.isEmpty && c.all Char.isDigit
     | _ => false
   (line.startsWith "error: " && at_ (line.drop 7).toString) ||
+    (line.startsWith "error: " && match (line.drop 7).toString.splitOn ".lean: bad import '" with
+      | [file, _] => !file.isEmpty && !file.contains ' '
+      | _ => false) ||
     (at_ line && match line.splitOn ": " with
       | _ :: rest :: _ => rest.startsWith "error"
       | _ => false)
@@ -1585,6 +1589,7 @@ def rowsOutcome (cli : String) : String :=
 #guard lakeClass ⟨.exited 1, "error: Concrete/A.lean:3:4: unknown identifier 'x'"⟩ == .answer 1
 #guard lakeClass ⟨.exited 1, "Concrete/A.lean:3:4: error: unknown identifier 'x'"⟩ == .answer 1
 #guard lakeClass ⟨.exited 1, "error: Concrete/A.lean: no such file"⟩ == .toolFailure
+#guard lakeClass ⟨.exited 1, "error: /tmp/mi.lean: bad import 'ConcreteSpec.NoSuchControlModule'"⟩ == .answer 1
 -- Helpers and gates: 20, 126, 127 and signals are the tool's; a gate's 2 and 3 are incomplete.
 #guard helperClass ⟨.exited 20, ""⟩ == .toolFailure && helperClass ⟨.exited 137, ""⟩ == .toolFailure &&
   helperClass ⟨.exited 19, ""⟩ == .answer 19

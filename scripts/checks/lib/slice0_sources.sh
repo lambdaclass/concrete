@@ -58,13 +58,14 @@ cli_class() {
 # lake_class RC LOG: the class of a Lake build (or a Lean elaboration) that exited RC with its
 # output in LOG, for bounded_tool (lib/bounded.sh): `ok`; `timeout` (bounded_is_incomplete);
 # `failed` when LOG holds a Lean error at a source position (Lake's `error: FILE.lean:LINE:COL: …`
-# or Lean's `FILE.lean:LINE:COL: error: …`): the
+# or Lean's `FILE.lean:LINE:COL: error: …`, or Lake's `error: FILE.lean: bad import '…'`, an import
+# the sources name that does not exist): the
 # sources do not build, which is the code's own outcome; `tool-failure` otherwise (Lake or Lean
 # failed without a source error: a crash, a lost process, a missing tool).
 lake_class() {
   if [ "$1" = 0 ]; then echo ok; return; fi
   if bounded_is_incomplete "$1"; then echo timeout; return; fi
-  if grep -Eqs '^(error: [^ ]+\.lean:[0-9]+:[0-9]+: |[^ ]+\.lean:[0-9]+:[0-9]+: error)' "$2"; then
+  if grep -Eqs "^(error: [^ ]+\.lean:[0-9]+:[0-9]+: |[^ ]+\.lean:[0-9]+:[0-9]+: error|error: [^ ]+\.lean: bad import ')" "$2"; then
     echo failed; return
   fi
   echo tool-failure
