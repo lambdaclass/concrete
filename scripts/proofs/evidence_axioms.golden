@@ -1790,14 +1790,10 @@ List.findFinIdx?.go.eq_2
 List.head?.eq_1	
 List.head?.eq_2	
 List.instBEq.eq_1	
-List.instMembership.eq_1	
 List.minOn?.eq_1	
 List.minOn?.eq_2	
 List.splitOn.eq_1	
 List.splitOnP.eq_1	
-Membership.mem.eq_1	
-MonadExcept.throw.eq_1	
-MonadExceptOf.throw.eq_1	
 Mul.mul.eq_1	
 NatCast.natCast.eq_1	
 Neg.neg.eq_1	
@@ -2077,6 +2073,8 @@ _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.document.mat
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.document.match_3.eq_3	propext
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.document.match_3.eq_4	propext
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.document.match_3.eq_5	propext
+_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.document.match_5.eq_1	
+_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.document.match_5.eq_2	
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.escape.match_4.eq_1	
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.float?.exponent.match_1.eq_1	propext
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.float?.exponent.match_1.eq_2	propext
@@ -2141,6 +2139,8 @@ _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.value.inline
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.value.inlineTable.match_5.eq_1	
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.value.match_1.eq_1	
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.value.match_1.eq_2	
+_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.value.match_10.eq_1	
+_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.value.match_10.eq_2	
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.value.match_3.eq_1	
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.value.match_7.eq_1	propext
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.value.match_7.eq_2	propext
@@ -2176,8 +2176,6 @@ instHAdd.eq_1
 instHMul.eq_1	
 instHSub.eq_1	
 instLEBitVec.eq_1	
-instMonadExceptOfExcept.eq_1	
-instMonadExceptOfMonadExceptOf.eq_1	
 maxOfLe.eq_1	
 minOfLe.eq_1	
 minOn.eq_1	

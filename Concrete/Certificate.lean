@@ -687,3 +687,17 @@ theorem RefusalStage.Selects.projectMatches {backend : Interfaces.BackendKind}
     exact resolved
 
 end Concrete.Certificate
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- `Concrete.Evidence.Replay` and `ConcreteChecks.Certificate` unfold these, so their equation lemmas
+-- are realized here.
+#guard_msgs (drop info) in #print axioms Concrete.Certificate.ImageBinding.finalEvidence.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Certificate.ImageBinding.finalEvidence.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.Certificate.ImageDependencies.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Certificate.ImageDependencies.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.Certificate.ImageBinding.openPremises.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Certificate.ImageBinding.openPremises.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.Certificate.HasDependencies.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Certificate.HasEvidence.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Certificate.OrderedGraph.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Certificate.manifestSelection.eq_1

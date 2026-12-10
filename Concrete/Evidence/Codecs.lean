@@ -318,3 +318,7 @@ claim's format is in the record). -/
 def magic : List UInt8 := "concrete-evidence".toUTF8.data.toList
 
 end Concrete.Evidence.Codecs
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- the limit controls unfold `recordLimits`, so its equation lemma is realized here.
+#guard_msgs (drop info) in #print axioms Concrete.Evidence.Codecs.recordLimits.eq_1
