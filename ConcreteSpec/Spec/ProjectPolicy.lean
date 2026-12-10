@@ -305,7 +305,7 @@ theorem assumptionDiff_mem (previous current : List PremiseId) (id : PremiseId) 
 end ConcreteSpec.Project
 
 -- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
--- `Concrete.Certificate` evaluates the language selection in the kernel, so this module realizes the
+-- `ConcreteChecks.Certificate` evaluates the language selection in the kernel, so this module realizes the
 -- equation lemmas of its definitions, once, so every importer shares one realization.
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.LanguagePinAccepted.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.LanguageRulesVersion.ofCanonical?._sparseCasesOn_1.else_eq

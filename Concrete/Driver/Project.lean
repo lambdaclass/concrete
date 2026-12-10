@@ -256,7 +256,7 @@ where
 end Concrete.Driver.Project
 
 -- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
--- `Concrete.Certificate` evaluates `resolve` in the kernel, so its equation lemmas are realized here.
+-- `ConcreteChecks.Certificate` evaluates `resolve` in the kernel, so its equation lemmas are realized here.
 #guard_msgs (drop info) in #print axioms Concrete.Driver.Project.manifestDocument.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Driver.Project.manifestText.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Driver.Project.ManifestIdentity.of?.eq_1

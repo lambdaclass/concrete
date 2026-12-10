@@ -87,7 +87,7 @@ def ssaWorkOf (settings : ConcreteSpec.Project.Manifest.Settings) : Nat :=
 theorem ssaWorkOf_default (pin : Option ConcreteSpec.Project.Manifest.Pin) (stack : Option Nat) :
     ssaWorkOf ⟨pin, none, stack⟩ = ssaWorkOf ⟨pin, some productionSSAWork, stack⟩ := rfl
 
--- Realize the equation lemma here, its owner (`Concrete.Certificate` evaluates it in the kernel).
+-- Realize the equation lemma here, its owner (`ConcreteChecks.Certificate` evaluates it in the kernel).
 #guard_msgs (drop info) in #print axioms ssaWorkOf.eq_1
 
 /-- No pre-cutover check limited BIR frame slots. The bound is chosen to be far above
@@ -113,7 +113,7 @@ theorem imageStackBytesOf_default (pin : Option ConcreteSpec.Project.Manifest.Pi
     imageStackBytesOf ⟨pin, ticks, none⟩ =
       imageStackBytesOf ⟨pin, ticks, some productionImageStackBytes⟩ := rfl
 
--- Realize the equation lemma here, its owner (`Concrete.Certificate` evaluates it in the kernel).
+-- Realize the equation lemma here, its owner (`ConcreteChecks.Certificate` evaluates it in the kernel).
 #guard_msgs (drop info) in #print axioms imageStackBytesOf.eq_1
 
 /-- The profile of a `concrete build` for one backend at the selected native target and the

@@ -8,7 +8,7 @@ spells every field the carrier's semantics and later stages read, in order, so t
 independent builds can be compared byte for byte (`repro_compare.py`).
 
 `scripts/checks/compiler/slice0_bir.lean` writes it for each source fixture, and the test codec
-of the certificate controls (`Concrete/Certificate.lean`) encodes BIR carriers with it.
+of the certificate controls (`ConcreteChecks/Certificate/Receipt.lean`) encodes BIR carriers with it.
 -/
 
 namespace Concrete.BIR
