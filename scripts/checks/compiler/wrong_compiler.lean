@@ -834,8 +834,9 @@ def FaultKind.parse : String → Option FaultKind
 root, whose run reaches it (`--tool-controls`; empty for the runner's own sites, whose controls
 run when this file elaborates, `Controls`), and the failure its control injects: `lake` for a
 tool that runs Lake on the workspace (directly, or a nested gate whose first tool does), `missing`
-otherwise (`tests:ssa-metering-helper` runs `lake env lean` on a file importing only Lean's core,
-which Lake without a workspace still elaborates). -/
+otherwise: `tests:ssa-metering-helper`, `fidelity:probe-build` and `fidelity:control-module` run
+`lake env lean` on files importing only Lean's core and each other, which Lake without a workspace
+still elaborates. -/
 structure ToolSite where
   site : String
   file : String
@@ -898,7 +899,7 @@ def toolSites : List ToolSite :=
     "control-sanitize-build"] ++
   at_ "trusted" trustedFile trustedEntry ["lake:audit-tool", "audit-link", "audit-run"] ++
   at_ "fidelity" fidelityFile fidelityEntry ["workspace-modules", "lake:library-build",
-    "packages-dir", "lake:probe-build", "lake:control-module", "lake:control-probe", "lake:control-census",
+    "packages-dir", "probe-build", "control-module", "lake:control-probe", "lake:control-census",
     "lake:sealed-census", "lake:control-counts", "lake:exports", "lake:census", "lake:owners"] ++
   at_ "budget" budgetFile budgetEntry ["lake:bench"]
 
