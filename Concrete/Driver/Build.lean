@@ -131,7 +131,7 @@ startup, and libc), never compared against `budgetBytes`.
 
 Staging for the image-level round: `lcbStackFact` and `llvmStackFact` have no production caller
 (not `selectBuild`, `Main` or `concrete facts`); only the controls in
-`ConcreteChecks/StageInterfaces/Backend/StackBound.lean` use them. -/
+`ConcreteChecks/StageInterfaces/Backend/StackBound/Policy.lean` use them. -/
 structure BackendStackFact where
   backend : Interfaces.BackendKind
   sourceKind : String

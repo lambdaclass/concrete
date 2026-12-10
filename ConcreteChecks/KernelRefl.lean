@@ -29,3 +29,22 @@ theorem ConcreteChecks.except_ok_of_isSome {ε : Type u} {α : Type v} {x : Exce
   cases x with
   | error _ => cases h
   | ok _ => rfl
+
+universe u v in
+/-- From one closed evaluation `o.map f = some b`: `o` is `some`. A control that needs several
+facts about one producer run states them as `f` and evaluates the run once, instead of once per
+fact. -/
+theorem ConcreteChecks.isSome_of_map_eq_some {α : Type u} {β : Type v} {o : Option α}
+    {f : α → β} {b : β} (h : o.map f = some b) : o.isSome = true := by
+  cases o with
+  | none => cases h
+  | some _ => rfl
+
+universe u v in
+/-- From one closed evaluation `o.map f = some b`: `f` of `o`'s value is `b`. -/
+theorem ConcreteChecks.map_get_of_map_eq_some {α : Type u} {β : Type v} {o : Option α}
+    {f : α → β} {b : β} (h : o.map f = some b) :
+    f (o.get (ConcreteChecks.isSome_of_map_eq_some h)) = b := by
+  cases o with
+  | none => cases h
+  | some _ => exact Option.some.inj h
