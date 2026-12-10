@@ -28,13 +28,14 @@ open Concrete Concrete.Certificate Concrete.ImageTheorem Concrete.ImageTheorem.S
 /-! #### Profile binding of pre-link certificates
 
 A pre-link check states the carriers at the profile its certificate records and requires them to
-be the selected run's there (`InstanceRunAt`). That binds each recorded field only as the run
-reads it: the recorded target selects the run's emitter, so a target that disagrees with the run
-is refused; the BIR slot bound is a lower bound the run enforces, so a recorded bound below the
+be the selected run's there (`InstanceRunAt`). The run binds each recorded field only as it reads
+it: the recorded target selects the run's emitter, so a target that disagrees with the run is
+refused; the BIR slot bound is a lower bound the run enforces, so a recorded bound below the
 program's frame is refused (the run refuses there) while any bound the frame fits passes with the
-same run (the one-slot certificate below); and the image stack bound is not read by the run, so
-these checks do not bind it and a certificate recording any image stack bound passes
-(`registeredLLVMPreLinkChecks` holds at every native profile). The stack budget is bound with its
+same run (the one-slot certificate below); and the run does not read the image stack bound. The
+pre-link checks instead require the recorded image stack bound to be the production allowance,
+`Driver.productionImageStackBytes` (8 MiB, the OS provisioning), and `registeredLLVMPreLinkChecks`
+holds at every native profile recording that allowance. The stack budget is bound with its
 enforcement at the image step (`Premises.Slice0LCBImage`, ISS-0157). The witnesses are the LLVM
 invocations of `return 20 + 22` at the production profile, at a slot bound of one and at a slot
 bound of zero (which the registered target phase refuses, `answerNoSlot`). Each control changes

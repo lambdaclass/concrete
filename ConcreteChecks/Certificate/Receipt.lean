@@ -12,7 +12,8 @@ registered receipt or its certificate.
 
 Moved from `Concrete.Certificate` (2026-12-10) so that the production module elaborates without
 its controls. Statements and proofs are unchanged; the helpers another module of
-`ConcreteChecks.Certificate` uses are no longer `private`.
+`ConcreteChecks.Certificate` uses are no longer `private`. The unreferenced
+`testProvedPremises` was removed after the move.
 -/
 
 namespace ConcreteChecks.Certificate
@@ -266,9 +267,6 @@ private theorem testOpenNodes_eq : testOpenNodes =
      ⟨9, .external .buildOrchestration, .openPremise ExternalPremise.buildOrchestration.name, []⟩,
      ⟨10, .external .digestBinding, .openPremise ExternalPremise.digestBinding.name, []⟩] := rfl
 
-private theorem testProvedPremises : ImageClaim.openPremises .llvm .provedStack =
-    [.loader, .launch, .osLiveness, .stderrProgress, .isa, .buildOrchestration, .digestBinding] := rfl
-
 private theorem testConditionalPremises : ImageClaim.openPremises .llvm .conditionalStack =
     [.loader, .imageStack, .launch, .osLiveness, .stderrProgress, .isa, .buildOrchestration, .digestBinding] := rfl
 
@@ -277,7 +275,7 @@ private theorem testConditionalPremises : ImageClaim.openPremises .llvm .conditi
 open Interfaces in
 /-- The test build of a registered LCB output: the tool outputs the test models fix, with
 `answerImage` as the linked image. -/
-def registeredBuild 
+def registeredBuild
     (output : LCBInput (Premises.RegistryLCBProfile sampleProfile)) (assembly : String) :
     Premises.RegistryLCBBuild :=
   ⟨pinnedLCBRevision.getD "", LeanCompilerBackend.Verified.compilerBuildIdentity, assembly.toUTF8,

@@ -12,14 +12,17 @@ answer run that records the BIR or trap-table digest of the overflow run, or the
 records the trap-table or BIR digest of `return 255 + 1` is refused by the envelope.
 
 The two pair evaluations are this module's cost: each runs as one kernel check, one after the
-other, and `overflowPairLCB` peaks at about 4.2 GiB of resident memory on its own (most of it
-the comparison of the two carriers' `birPrefix` encodings). Keeping them in one module, which
-`ProfileCarriers` imports, keeps them and the LLVM pair evaluations of `ProfileCarriers` from
-building at the same time.
+other. Each states that the two BIR prefixes differ as their byte lists (`data.toList`); deciding
+`≠` on the two `ByteArray`s instead took the module to about 4.2 GiB of resident memory. The module elaborates in about 16 s at about 2.2 GiB (Linux,
+`LEAN_NUM_THREADS=4`, 2026-12-10). Keeping both evaluations in one module, which `ProfileCarriers`
+imports, keeps them and the LLVM pair evaluations of `ProfileCarriers` from building at the same
+time.
 
 Moved from `Concrete.Certificate` (2026-12-10) so that the production module elaborates without
-its controls. Statements and proofs are unchanged; the helpers another module of
-`ConcreteChecks.Certificate` uses are no longer `private`.
+its controls. The helpers another module of `ConcreteChecks.Certificate` uses are no longer
+`private`. After the move, `answerPairLCB` and `overflowPairLCB` state the prefix difference on
+the byte lists, and the controls that use it turn that into `≠` on the prefixes for `bir_ne`;
+the controls' statements are unchanged.
 -/
 
 namespace ConcreteChecks.Certificate
@@ -35,7 +38,8 @@ private theorem answerPairLCB :
     ∃ a b, Driver.carriers (Driver.production lcbSample) .checked answerInput.stageSource = .ok a ∧
       Driver.carriers (Driver.production lcbSample) .checked answerOtherInput.stageSource = .ok b ∧
       (a.output.sites.size == 0 && a.bir.sites.size == 0 && b.bir.sites.size == 0 &&
-        (birPrefix a.bir).size == (birPrefix b.bir).size && decide (birPrefix a.bir ≠ birPrefix b.bir)) = true :=
+        (birPrefix a.bir).size == (birPrefix b.bir).size &&
+        (birPrefix a.bir).data.toList != (birPrefix b.bir).data.toList) = true :=
   carriers_of_eval₂ (by decide +kernel)
 
 /-- The registered unchecked runs of the two overflow programs at that profile: one entry in
@@ -47,7 +51,8 @@ private theorem overflowPairLCB :
       (a.bir.sites.size == 1 && b.bir.sites.size == 1 &&
         a.output.sites.size == 1 && b.output.sites.size == 1 &&
         decide (testCodec.sites a.output.sites ≠ testCodec.sites b.output.sites) &&
-        (birPrefix a.bir).size == (birPrefix b.bir).size && decide (birPrefix a.bir ≠ birPrefix b.bir)) = true :=
+        (birPrefix a.bir).size == (birPrefix b.bir).size &&
+        (birPrefix a.bir).data.toList != (birPrefix b.bir).data.toList) = true :=
   carriers_of_eval₂ (by decide +kernel)
 
 /-- **BIR carrier substitution.** The receipt of the registered answer run whose certificate
@@ -126,9 +131,9 @@ example {answer other : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSa
   obtain ⟨a, b, ranA, ranB, test⟩ := answerPairLCB
   cases carriers_unique ran ranA
   cases carriers_unique ranOther ranB
-  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at test
+  simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne] at test
   obtain ⟨⟨_, sizes⟩, differ⟩ := test
-  exact bir_ne sizes differ (congrArg Digest.bytes h.2.1.2.2.2.1).symm
+  exact bir_ne sizes (differ ∘ congrArg (fun p : ByteArray => p.data.toList)) (congrArg Digest.bytes h.2.1.2.2.2.1).symm
 
 /-- The certificate of a registered build passes the envelope: schema version, identity, LCB
 lowering path, BIR digest and LCB inputs. -/
@@ -188,8 +193,8 @@ example {overflow other : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcb
   obtain ⟨a, b, ranA, ranB, test⟩ := overflowPairLCB
   cases carriers_unique ran ranA
   cases carriers_unique ranOther ranB
-  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at test
+  simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne] at test
   obtain ⟨⟨_, sizes⟩, differ⟩ := test
-  exact bir_ne sizes differ (congrArg Digest.bytes h.2.2.2.1).symm
+  exact bir_ne sizes (differ ∘ congrArg (fun p : ByteArray => p.data.toList)) (congrArg Digest.bytes h.2.2.2.1).symm
 
 end ConcreteChecks.Certificate
