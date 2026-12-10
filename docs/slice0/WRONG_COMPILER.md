@@ -14,8 +14,10 @@ language is
 [`scripts/checks/compiler/row_coverage.lean`](../../scripts/checks/compiler/row_coverage.lean).
 The exact statements of the theorems whose absence lets the test-only mutants through are in
 [`scripts/checks/compiler/wrong_compiler_gaps.lean`](../../scripts/checks/compiler/wrong_compiler_gaps.lean)
-(statements elaborated against the current definitions; what is proved there are controls about
-the statements, that none is vacuous, and that one of them, `DefaultBudgetIsDecided`, holds today).
+(statements elaborated against the current definitions; it proves that one of them,
+`DefaultBudgetIsDecided`, holds today, and one control, that its predicate is false for R3), except
+the image checker's soundness, which is recorded as an obligation for the image-checker stream
+([below](#obligation-handed-to-the-image-checker-stream-r-0754)).
 
 ## How a run works
 
@@ -350,18 +352,65 @@ check that a correct build never triggers.
 ## Missing theorems for the mutants no theorem stops
 
 Each mutant stopped only by tests, fixtures or the seal (and the survivor V6) is stopped by one of
-the statements in
-[`wrong_compiler_gaps.lean`](../../scripts/checks/compiler/wrong_compiler_gaps.lean). There it is
-a `def … : Prop` giving the exact statement. The file proves none of these statements for the
-compiler except `DefaultBudgetIsDecided` (`defaultBudgetIsDecided`, which holds today but lies in
-no theorem target); its other theorems are controls about the statements.
+the statements below. All but the image checker's are in
+[`wrong_compiler_gaps.lean`](../../scripts/checks/compiler/wrong_compiler_gaps.lean), each as a
+`def … : Prop` giving the exact statement. The file proves none of them for the compiler except
+`DefaultBudgetIsDecided` (`defaultBudgetIsDecided`, which holds today but lies in no theorem
+target); its one other theorem, `budgetCut_not_decided`, is a control. The image checker's is
+an obligation in text, handed to the image-checker stream (round 6).
 
 | mutants | missing theorem | roadmap row |
 |---|---|---|
 | F5, L2, S1, S2, R2 | `NoInternalFailure`: no registered run on any profile and route fails with a failure the CLI reports as `INTERNAL` (exit 4) | [R-0759](../../ROADMAP.md#r-0759) |
 | R3 | `DefaultBudgetIsDecided`: `Driver.ssaWorkOf settings = settings.ssaWorkTicks.getD decidedSSAWorkTicks`, with `decidedSSAWorkTicks = 64000000` written from the [2026-12-06 decision](../decisions.md#decided-2026-12-06-ssa-work-ticks), not from the compiler's constant. It holds today (`defaultBudgetIsDecided`, proved in the gaps file) and is false for R3's function (`budgetCut_not_decided`), but no theorem target states it, so R3 passes the theorem build | [R-0759](../../ROADMAP.md#r-0759) |
-| N2, N5, N7, V1, V2, V6, N4 | `ImageCheckerSound target claim accepts`: the checker is only its decision `accepts`; the reference, the execution policy and the witness images are the verifier's registry entry for `target` (`verifierRegistry`, whose reference must be the `nativeReference` entry). The entry has a witness image for each of the four producer witnesses `witnessPrograms` (`answer.con` checked and `trap.con` unchecked, on LCB and on LLVM, the programs of the image-checker branch's golden images), each for `target`, and `accepts` accepts every one of them; for every profile on `target` and every native model that follows the registered policy, an accepted image satisfies `ImageClaim.proposition` for `claim`: it decodes, has a readiness witness (`RunReady`), is `ImageCorrect`, and for `provedStack` is `ImageStackAdequate`. It is false against an empty registry (`imageCheckerSound_needs_registry`; today on every target), for an entry missing a producer witness (`imageCheckerSound_needs_producers`), for a checker that refuses any one registered witness however many others it accepts (`imageCheckerSound_needs_every_witness`, round 5: round 4 took the policy and witness list from the checker, so one accepted image could stand for the list) and for a checker that accepts nothing. Not stated: that the registered images are the compiler's production output, and that the registered policy admits every operating-system choice its model allows; both are R-0754's registration, which the checker cannot choose. The image-checker branch `wip/image-checker-m1` has the ELF reader, the census and the eight golden images, no checker statement or registry yet | [R-0754](../../ROADMAP.md#r-0754) |
+| N2, N5, N7, V1, V2, V6, N4 | the image checker's soundness, with production evidence and OS coverage; not stated in this branch (round 6), see [the obligation handed to the image-checker stream](#obligation-handed-to-the-image-checker-stream-r-0754) | [R-0754](../../ROADMAP.md#r-0754) |
 | P2 | `InventoryDigestsRetainedFiles`: `Trace.inventory plan trace` lists exactly the digests of `trace.files plan` | 7d.4 |
+
+## Obligation handed to the image-checker stream (R-0754)
+
+Rounds 4 and 5 stated the image checker's soundness in `wrong_compiler_gaps.lean`
+(`ImageCheckerSound`). The round-5 review rejected it twice over: its producer clause checked only
+`w.program = p`, which one payload relabelled four times satisfies, and nothing in it connected a
+witness's Core and bytes to the registered backend and route; and its readiness came from one
+ready environment, where R-0754 requires every modeled operating-system choice. Round 6 removes
+the definition and its controls from this branch. The contract belongs to the image-checker
+branch (`wip/image-checker-m1`), which owns `ImageClaim` and the checker theorem. The
+obligation, for that stream to state and prove in Lean, is:
+
+For each target R-0754 checks, and each image claim (`conditionalStack`, `provedStack`):
+
+1. **Soundness.** For every profile on the target and every native model that follows the
+   verifier's registered execution policy, an image the checker accepts satisfies the claim's
+   exact proposition `ImageClaim.proposition`: it decodes, it has a readiness witness, it is
+   `ImageCorrect` and, for `provedStack`, `ImageStackAdequate`. The reference, the execution
+   policy and the witness images are the verifier-owned registry's entry (the target's
+   `nativeReference` entry, extended there with no parallel interface), never the checker's
+   inputs; the checker is only its decision.
+2. **Production evidence.** Each registered witness image is the production output of the
+   registered backend and route for its program, as a Lean relation between the witness record
+   and the registered producer, not a label the entry asserts: its admitted Core is the one the
+   registered pipeline (`Driver.run (production profile) route`) admits for the witness's source,
+   and its bytes are the image the registered native build of that backend and route publishes
+   for that Core on the target.
+3. **No relabelled payloads.** The witnesses are indexed by backend, route and program, with
+   exactly one witness per index, and each witness's payload is the one clause 2 derives for its
+   own index, so one Core and image relabelled under several backends or routes does not
+   satisfy it. The four producer witnesses of done-when (4) (a
+   checked-success and an unchecked-trap witness on LCB and on LLVM) are each present and accepted.
+   A checker that accepts one registered witness does not stand for the others.
+4. **OS coverage.** For each witness image the readiness conditions admit every operating-system
+   choice the target's model allows, short writes included (done-when (1)'s non-vacuity of
+   readiness): for every such choice there is a launch state and a `RunReady` environment built
+   from it, not one ready environment for the whole model.
+5. **Negative controls**, each failing only for its clause: an empty registry; an entry missing a
+   producer witness; a checker refusing one registered witness; one payload relabelled under two
+   indices; a witness whose bytes are not the registered build's output; a policy that admits only
+   one operating-system choice.
+
+Under this obligation the checker refuses the images of N2, N5 and N7 (altered runtime bytes),
+V1, V2 and V6 (the LLVM component's return and trap words, checked directly or through R-0754's
+whole-image equivalence) and N4 (the AMD64 frame its decoder reads). This branch states none of
+it in Lean; the coordinator hands it to the image-checker stream.
 
 ## Open items
 
