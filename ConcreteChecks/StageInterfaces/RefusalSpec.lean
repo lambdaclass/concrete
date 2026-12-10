@@ -433,20 +433,24 @@ example : ReportedUnder .checked ("fn main() -> u8 { return 9" ++ boundDigits ++
   ⟨reportedUnder_of_sparse (by decide +kernel), reportedUnder_of_sparse (by decide +kernel),
     by decide +kernel⟩
 
-/-- The limit of the registered lexer's digit-limit refusal of `text`, if it refuses with one. -/
-private def digitLimitTag (text : String) : Option Nat :=
+/-- The limit and span of the registered lexer's digit-limit refusal of `text`, if it refuses
+with one. -/
+private def digitLimitTag (text : String) : Option (Nat × ConcreteSpec.Surface0.Span) :=
   match Concrete.Lex.lexStream (sourceOf text) with
-  | .error (.source (.lexical (.digitLimit limit) _)) => some limit
+  | .error (.source (.lexical (.digitLimit limit) span)) => some (limit, span)
   | _ => none
 
-/-- The registered lexer's digit-limit refusal carries the measurement (`measured_of_lexStream`). -/
-private theorem measured_of_tag {text : String} {limit : Nat} (tagged : digitLimitTag text = some limit) :
-    DigitLimitMeasured (sourceOf text) limit := by
+/-- The registered lexer's digit-limit refusal carries the measurement at its reported span
+(`measured_of_lexStream`). -/
+private theorem measured_of_tag {text : String} {limit : Nat}
+    (tagged : (digitLimitTag text).map Prod.fst = some limit) :
+    ∃ span, Concrete.Lex.lexStream (sourceOf text) = .error (.source (.lexical (.digitLimit limit) span)) ∧
+      DigitLimitMeasured (sourceOf text) limit span := by
   unfold digitLimitTag at tagged
   split at tagged
   · rename_i limit' span refused
     cases tagged
-    exact measured_of_lexStream refused
+    exact ⟨span, refused, measured_of_lexStream refused⟩
   · cases tagged
 
 /-- No digit-limit measurement holds for a source whose entry file decodes to at most
@@ -458,8 +462,8 @@ private theorem not_measured {text : String}
         match Concrete.Lex.decodeUtf8 (ByteArray.mk file.source.toBytes.toArray).data.toList with
         | .ok scalars => decide (scalars.length ≤ Concrete.Lex.integerDigitLimit)
         | .error _ => true
-      | none => true) = true) (limit : Nat) :
-    ¬ DigitLimitMeasured (sourceOf text) limit := by
+      | none => true) = true) (limit : Nat) (span : ConcreteSpec.Surface0.Span) :
+    ¬ DigitLimitMeasured (sourceOf text) limit span := by
   rintro ⟨rfl, file, found, exceeds⟩
   obtain ⟨scalars, decodes, over⟩ := Concrete.Lex.digitRunExceeds_length exceeds
   rw [found] at short
@@ -467,17 +471,94 @@ private theorem not_measured {text : String}
   rw [Concrete.Lex.decode_ok_iff.mpr decodes] at short
   exact absurd (of_decide_eq_true short) (Nat.not_le.mpr over)
 
+/-- No digit-limit measurement holds for a source whose entry file decodes to zero digits alone:
+the literal through the first digit past the limit would start with two zeros, and no integer
+literal does (`Lex.integerLiteral_not_zero_zero`). -/
+private theorem not_measured_zeros {text : String}
+    (zeros : (match (sourceOf text).project.fileAt (sourceOf text).entryFile with
+      | some file =>
+        match Concrete.Lex.decodeUtf8 (ByteArray.mk file.source.toBytes.toArray).data.toList with
+        | .ok scalars => scalars.all (· == 48)
+        | .error _ => true
+      | none => true) = true) (limit : Nat) (span : ConcreteSpec.Surface0.Span) :
+    ¬ DigitLimitMeasured (sourceOf text) limit span := by
+  rintro ⟨rfl, file, found, scalars, decodes, -, before, radix, digitInput, digits, rest, split, -, run,
+    over, literal, -⟩
+  rw [found] at zeros
+  dsimp only at zeros
+  rw [Concrete.Lex.decode_ok_iff.mpr decodes] at zeros
+  have zero : ∀ c ∈ before ++ (radix.basePrefix ++ (digits ++ rest)), c = 48 := by
+    rw [← Concrete.Lex.digitRun_split run, ← split]
+    intro c member
+    simpa using List.all_eq_true.mp zeros c member
+  have over : Concrete.Lex.integerDigitLimit < digits.length := Nat.lt_of_not_le over
+  cases radix with
+  | binary => exact absurd (zero 98 (by simp [ConcreteSpec.Surface0.Radix.basePrefix])) (by decide)
+  | octal => exact absurd (zero 111 (by simp [ConcreteSpec.Surface0.Radix.basePrefix])) (by decide)
+  | hexadecimal => exact absurd (zero 120 (by simp [ConcreteSpec.Surface0.Radix.basePrefix])) (by decide)
+  | decimal =>
+    rcases digits with _ | ⟨a, _ | ⟨b, digits⟩⟩
+    · simp at over
+    · simp [Concrete.Lex.integerDigitLimit] at over
+    · have ha : a = 48 := zero a (by simp)
+      have hb : b = 48 := zero b (by simp)
+      subst ha hb
+      exact Concrete.Lex.integerLiteral_not_zero_zero literal
+
+/-- A source span of one digit, starting at byte `start`. -/
+private def digitAt (start : Nat) : ConcreteSpec.Surface0.Span := ⟨start, start + 1, 1, start + 1, ⟨0⟩⟩
+
+/-- The over-limit literal: one digit past the scanner's digit bound, at byte 25. -/
+private def overLimit : String := "fn main() -> u8 { return 9" ++ boundDigits ++ "; }"
+
 -- The digit limit is a measurement, not a tag. The registered lexer's digit-limit refusal of the
--- over-limit literal carries a digit run `WithinLimit@1` refuses. A radix prefix with no digits
--- is a malformed token: no digit-limit verdict covers it, whatever limit a scanner tagged it with,
--- and the run refuses it under `Lexed@2`, exactly.
+-- over-limit literal carries a digit run `WithinLimit@1` refuses, at the reported span. The
+-- measurement fixes the location: a span starting at the literal's first digit (byte 25), within
+-- the first `Lex.integerDigitLimit` bytes, is no digit-limit location
+-- (`Lex.digitRunExceeds_start`). A radix prefix with no digits is a malformed token: no digit-limit
+-- verdict covers it, whatever limit and span a scanner tagged it with, and the run refuses it under
+-- `Lexed@2`, exactly.
 set_option maxHeartbeats 1000000 in
-example : DigitLimitMeasured (sourceOf ("fn main() -> u8 { return 9" ++ boundDigits ++ "; }"))
-      Concrete.Lex.integerDigitLimit ∧
-    (∀ limit, ¬ DigitLimitMeasured (sourceOf r"fn main() -> u8 { return 0x; }") limit) ∧
+example : (∃ span, Concrete.Lex.lexStream (sourceOf overLimit) =
+        .error (.source (.lexical (.digitLimit Concrete.Lex.integerDigitLimit) span)) ∧
+        DigitLimitMeasured (sourceOf overLimit) Concrete.Lex.integerDigitLimit span) ∧
+    ¬ DigitLimitMeasured (sourceOf overLimit) Concrete.Lex.integerDigitLimit (digitAt 25) ∧
+    (∀ limit span, ¬ DigitLimitMeasured (sourceOf r"fn main() -> u8 { return 0x; }") limit span) ∧
     SurfaceRefusedUnder .checked r"fn main() -> u8 { return 0x; }" ⟨``Slice0Rules.Lexed, 2⟩ :=
-  ⟨measured_of_tag (by decide +kernel), not_measured (by decide +kernel),
-    exactRefusedUnder (by decide +kernel) (by decide)⟩
+  ⟨measured_of_tag (by decide +kernel),
+    fun ⟨_, _, _, exceeds⟩ => absurd (Concrete.Lex.digitRunExceeds_start exceeds) (by decide),
+    not_measured (by decide +kernel), exactRefusedUnder (by decide +kernel) (by decide)⟩
+
+/-- `Lex.integerDigitLimit + 1` zero digits: a decimal run longer than the limit whose first two
+digits are already a leading zero. -/
+private def zeroRun : String := String.ofList (List.replicate (Concrete.Lex.integerDigitLimit + 1) '0')
+
+/-- The registered lexer refuses `text` with a decimal leading zero. -/
+private def leadingZeroTag (text : String) : Bool :=
+  match Concrete.Lex.lexStream (sourceOf text) with
+  | .error (.source (.lexical (.integer .leadingZero) _)) => true
+  | _ => false
+
+-- A digit run longer than the limit is not a digit-limit refusal when the literal is malformed
+-- before the first digit past the limit: the registered lexer reports a leading zero on the zero
+-- run, the run refuses it under `Lexed@2`, exactly, and no digit-limit verdict covers it, whatever
+-- limit and span it carries (`not_measured_zeros`).
+set_option maxHeartbeats 1000000 in
+example : leadingZeroTag zeroRun = true ∧
+    SurfaceRefusedUnder .checked zeroRun ⟨``Slice0Rules.Lexed, 2⟩ ∧
+    ∀ limit span, ¬ Verdict profile .checked (sourceOf zeroRun)
+      (.lex (.source (.lexical (.digitLimit limit) span))) := by
+  have refused : SurfaceRefusedUnder .checked zeroRun ⟨``Slice0Rules.Lexed, 2⟩ :=
+    exactRefusedUnder (by decide +kernel) (by decide)
+  refine ⟨by decide +kernel, refused, fun limit span verdict => ?_⟩
+  cases verdict with
+  | outsideDomain outside => exact outside ⟨rfl, rfl⟩
+  | forbidden reported forbidden =>
+    cases reported
+    have same := refused.2.2 _ forbidden
+    change (⟨``Slice0Rules.WithinLimit, 1⟩ : RuleId) = _ at same
+    exact absurd same (by decide)
+  | digitLimit _ measured => exact not_measured_zeros (by decide +kernel) limit span measured
 
 /-- A source whose entry file is missing. -/
 private def missingEntry (text : String) : Source := { sourceOf text with entryFile := ⟨1⟩ }
@@ -492,7 +573,7 @@ private theorem not_forbids_missing {route : Route} {input : Source} {rule : Rul
     | lexical _ found _ => exact ⟨_, found⟩
     | parse parseForbidden =>
       cases parseForbidden with
-      | malformed _ lexes _ | outsideProduction _ lexes _ _ _ _ | nonDecimal _ lexes _ _ _ _ =>
+      | malformed _ lexes _ | outsideProduction _ lexes _ _ _ | nonDecimal _ lexes _ _ _ =>
         obtain ⟨file, found, -⟩ := lexes
         exact ⟨file, found⟩
     | surface _ lexes _ _ | core _ lexes _ _ _ =>

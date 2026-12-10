@@ -152,24 +152,23 @@ inductive ParseForbids (input : Source) : RuleId → Prop
       (¬ ∃ tree required steps, Derives grammar required grammar.start toks tree steps) →
       ParseForbids input ⟨``Slice0Rules.Parsed, 1⟩
   /-- `Slice0Rules.AdmittedProduction@3`: the stream has a complete derivation whose first
-  out-of-slice event, in source order, cites a production that `Slice0Rules.AdmittedProduction`
-  (`GrammarData.AdmittedAt 0`) refuses. Such a stream has no slice-0 derivation
-  (`no_slice0_of_trace`). -/
+  out-of-slice event, in source order, cites a production. `Slice0Rules.AdmittedProduction`
+  (`GrammarData.AdmittedAt 0`) refuses that production (`firstOutOfSlice_refused`, from the
+  trace), and the stream has no slice-0 derivation (`no_slice0_of_trace`). -/
   | outsideProduction {toks : List SurfaceToken} {required : Slice} {tree steps events}
       {hit : SliceEvent} {production : ConcreteSpec.GrammarData.ProductionId} :
       input.slice = slice0 → LexesTo input (toks.map toSurface0Token) →
       DerivesTrace grammar required (eofFileSpan input) grammar.start 0 toks [] tree steps events →
       firstOutOfSlice slice0 events = some hit → hit.cause = .production production →
-      ¬ Slice0Rules.AdmittedProduction production →
       ParseForbids input ⟨``Slice0Rules.AdmittedProduction, 3⟩
   /-- `Slice0Rules.DecimalLiteral@1`: as `outsideProduction`, with the first out-of-slice event
-  citing an integer radix that `Slice0Rules.DecimalLiteral` refuses. -/
+  citing an integer radix, which `Slice0Rules.DecimalLiteral` refuses
+  (`firstOutOfSlice_refused`). -/
   | nonDecimal {toks : List SurfaceToken} {required : Slice} {tree steps events}
       {hit : SliceEvent} {radix : ConcreteSpec.Surface0.Radix} :
       input.slice = slice0 → LexesTo input (toks.map toSurface0Token) →
       DerivesTrace grammar required (eofFileSpan input) grammar.start 0 toks [] tree steps events →
       firstOutOfSlice slice0 events = some hit → hit.cause = .nonDecimal radix →
-      ¬ Slice0Rules.DecimalLiteral radix →
       ParseForbids input ⟨``Slice0Rules.DecimalLiteral, 1⟩
 
 /-- The arithmetic policy of a route's Core check: the checked route admits the program
@@ -209,13 +208,15 @@ inductive Forbids (route : Route) (input : Source) : RuleId → Prop
       Frontend.CoreRefusals.CoreFirst (routePolicy route) [] (p.bindings.map (·.statement)) p.ret rule →
       Forbids route input rule
 
-/-- The digit-limit measurement of the entry file: `limit` is the scanner's configured limit, and
-reading the file as trivia and complete tokens reaches an integer literal whose digit run
-`Slice0Rules.WithinLimit` refuses against it (`Concrete.Lex.DigitRunExceeds`, stated with the
-lexical relation's judgments, not the scanner's tag). -/
-def DigitLimitMeasured (input : Source) (limit : Nat) : Prop :=
+/-- The digit-limit measurement of the entry file at `span`: `limit` is the scanner's configured
+limit, and reading the file as trivia and complete tokens reaches an integer literal whose digit
+run `Slice0Rules.WithinLimit` refuses against it; the literal through the first digit past the
+limit is an integer literal, and `span` is that digit's span in the entry file
+(`Concrete.Lex.DigitRunExceeds`, stated with the lexical relation's judgments, not the scanner's
+tag). -/
+def DigitLimitMeasured (input : Source) (limit : Nat) (span : ConcreteSpec.Surface0.Span) : Prop :=
   limit = Concrete.Lex.integerDigitLimit ∧ ∃ file, input.project.fileAt input.entryFile = some file ∧
-    Concrete.Lex.DigitRunExceeds ⟨file.source.toBytes.toArray⟩ limit
+    Concrete.Lex.DigitRunExceeds ⟨file.source.toBytes.toArray⟩ input.entryFile limit span
 
 /-- The front end accepts the input: on the checked route through admission (Core checking
 included), on the unchecked route through static typing. -/
@@ -233,11 +234,12 @@ inductive Verdict (profile : Profile) (route : Route) (input : Source) : Failure
   | forbidden {failure : Failure} {cause : RefusalCause} :
       failure.sourceCause = some cause → Forbids route input cause.rule →
       Verdict profile route input failure
-  /-- A resource limit, not a language rule: the reported limit is the configured one and the
-  entry file has a digit run that `Slice0Rules.WithinLimit@1` refuses against it
-  (`DigitLimitMeasured`). The program may be valid. -/
+  /-- A resource limit, not a language rule: the reported limit is the configured one, the entry
+  file has a digit run that `Slice0Rules.WithinLimit@1` refuses against it, and the reported span
+  is its first digit past the limit, through which the literal is valid (`DigitLimitMeasured`).
+  The program may be valid. -/
   | digitLimit {limit : Nat} {span : ConcreteSpec.Surface0.Span} :
-      input.slice = slice0 → DigitLimitMeasured input limit →
+      input.slice = slice0 → DigitLimitMeasured input limit span →
       Verdict profile route input (.lex (.source (.lexical (.digitLimit limit) span)))
   /-- A backend stage refuses a program the front end accepts, and the failure reports no
   source cause: each backend stage's refusal contract excludes a checker refusal
@@ -252,7 +254,7 @@ inductive Verdict (profile : Profile) (route : Route) (input : Source) : Failure
 later stage and may preempt any language rule. -/
 def DigitLimited (profile : Profile) (route : Route) (input : Source) : Prop :=
   ∃ limit span, run (production profile) route input =
-    .error (.lex (.source (.lexical (.digitLimit limit) span))) ∧ DigitLimitMeasured input limit
+    .error (.lex (.source (.lexical (.digitLimit limit) span))) ∧ DigitLimitMeasured input limit span
 
 /-! ## The lexical stage -/
 
@@ -338,7 +340,7 @@ private theorem lexed_of_lexesTo {input : Source} {file : ConcreteSpec.Core.Sour
 (`Concrete.Lex.lexLossless_digitLimit`). -/
 theorem measured_of_lexStream {input : Source} {limit : Nat} {span : ConcreteSpec.Surface0.Span}
     (refused : Concrete.Lex.lexStream input = .error (.source (.lexical (.digitLimit limit) span))) :
-    DigitLimitMeasured input limit := by
+    DigitLimitMeasured input limit span := by
   have refuses := (Concrete.Lex.Bridge.lexStream_refuses input _).mp refused
   unfold LexRefuses at refuses
   cases found : input.project.fileAt input.entryFile with
@@ -511,6 +513,22 @@ theorem trace_outOfSlice_refused {slice : Slice} {eof : FileSpan} {n : Fin _} {p
       · exact ihR (fun s hs => inRow s (List.mem_cons_of_mem _ hs)) event right later)
     h
 
+/-- The first out-of-slice event of a derivation trace cites a production that
+`Slice0Rules.AdmittedProduction` refuses, or a radix that `Slice0Rules.DecimalLiteral` refuses
+(`trace_outOfSlice_refused`). The rule judgments of `ParseForbids.outsideProduction` and
+`ParseForbids.nonDecimal` are these consequences of the trace, first event and cause those
+constructors carry. -/
+theorem firstOutOfSlice_refused {eof : FileSpan} {toks : List SurfaceToken} {required : Slice}
+    {tree steps events} {hit : SliceEvent}
+    (trace : DerivesTrace grammar required eof grammar.start 0 toks [] tree steps events)
+    (first : firstOutOfSlice slice0 events = some hit) :
+    (∀ production, hit.cause = .production production →
+      ¬ Slice0Rules.AdmittedProduction production) ∧
+      ∀ radix, hit.cause = .nonDecimal radix → ¬ Slice0Rules.DecimalLiteral radix := by
+  obtain ⟨pre, post, decomposed, -, later⟩ := (firstOutOfSlice_eq_some_iff slice0 events hit).mp first
+  have member : hit ∈ events := decomposed ▸ List.mem_append_right pre List.mem_cons_self
+  exact trace_outOfSlice_refused trace hit member later
+
 /-! ## Parser stage -/
 
 /-- A stream whose complete derivation has an event beyond slice 0 has no slice-0 derivation:
@@ -576,18 +594,13 @@ theorem parse_refusal_sound {profile : Profile} {route : Route} {input : Source}
     rw [source] at every trace
     rw [slice] at every
     obtain ⟨-, -, -, -, hit, -, -, -, -, -, hitCause, first, -⟩ := every required tree steps events trace
-    obtain ⟨pre, post, decomposed, -, later⟩ := (firstOutOfSlice_eq_some_iff slice0 events hit).mp first
-    have member : hit ∈ events := decomposed ▸ List.mem_append_right pre List.mem_cons_self
-    have judged := trace_outOfSlice_refused trace hit member later
     cases cause with
     | production id =>
       obtain ⟨reported, rule, -⟩ := RefusalCause.ofParseRefusal?_unsupported_production rule id span required
-      exact ⟨_, reported, rule ▸ .outsideProduction slice spec trace first hitCause
-        (judged.1 id hitCause)⟩
+      exact ⟨_, reported, rule ▸ .outsideProduction slice spec trace first hitCause⟩
     | nonDecimal radix =>
       obtain ⟨reported, rule, -⟩ := RefusalCause.ofParseRefusal?_unsupported_nonDecimal rule radix span required
-      exact ⟨_, reported, rule ▸ .nonDecimal slice spec trace first hitCause
-        (judged.2 radix hitCause)⟩
+      exact ⟨_, reported, rule ▸ .nonDecimal slice spec trace first hitCause⟩
 
 /-- The registered parser's unsupported refusal of a stream whose derivation's first
 out-of-slice event is `hit`, from that derivation. -/
@@ -668,7 +681,7 @@ theorem parse_refusal_complete {profile : Profile} {route : Route} {input : Sour
       obtain ⟨issue, reported, citation, -⟩ := RefusalCause.ofParseRefusal?_malformed malformedRule cause span
       exact .inl ⟨_, _, run_of_parse route lexed parsed, reported, citation⟩
     · exact .inr (run_of_digitLimit route limited)
-  | outsideProduction slice spec trace first hitCause _ =>
+  | outsideProduction slice spec trace first hitCause =>
     rcases registered_tokens spec with ⟨stream, lexed, same⟩ | limited
     · have lexes := Concrete.Lex.Bridge.lexStream_lexes lexed
       obtain ⟨_, _, trace'⟩ := derivesTrace_transport trace same rfl
@@ -678,7 +691,7 @@ theorem parse_refusal_complete {profile : Profile} {route : Route} {input : Sour
         RefusalCause.ofParseRefusal?_unsupported_production unsupportedRule _ span least
       exact .inl ⟨_, _, run_of_parse route lexed parsed, reported, citation⟩
     · exact .inr (run_of_digitLimit route limited)
-  | nonDecimal slice spec trace first hitCause _ =>
+  | nonDecimal slice spec trace first hitCause =>
     rcases registered_tokens spec with ⟨stream, lexed, same⟩ | limited
     · have lexes := Concrete.Lex.Bridge.lexStream_lexes lexed
       obtain ⟨_, _, trace'⟩ := derivesTrace_transport trace same rfl
