@@ -3,8 +3,12 @@ import ConcreteChecks.Certificate.Receipt
 /-!
 # Certificate controls: Note
 
-Controls of `Concrete.Certificate`: driver-attested replay of published executables, with and
-without a non-loaded note, under the native test models of `Concrete.ImageTheorem.Sanity`.
+Controls of `Concrete.Certificate`: driver-attested replay (`DriverAttestedReplay`) of the
+registered build's linked image under the native test models of `Concrete.ImageTheorem.Sanity`.
+Unchanged bytes replay. Bytes with an inserted note replay under a process model that ignores
+them, and do not replay when they decode the same but change the exit status, when the model
+suppresses launch admission, under a policy that admits only the linked bytes, or with stack
+adequacy open on both images (refused on admission).
 
 Moved from `Concrete.Certificate` (2026-12-10) so that the production module elaborates without
 its controls. Statements and proofs are unchanged; the helpers another module of
