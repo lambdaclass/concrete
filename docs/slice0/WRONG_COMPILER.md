@@ -1,4 +1,4 @@
-# Wrong-compiler catalogue for slice 0, rounds 1 to 5
+# Wrong-compiler catalogue for slice 0, rounds 1 to 6
 
 Owner goal (2026-12-09): check that the theorems are strong enough, not only that the checks
 run. Each mutant is one small, plausible miscompilation: one or more exact source sites of the
@@ -9,7 +9,8 @@ weak, or that no theorem covers that code.
 The registry and runner are
 [`scripts/checks/compiler/wrong_compiler.lean`](../../scripts/checks/compiler/wrong_compiler.lean).
 Each mutant's `patches` there are its exact edits. `--check` confirms that every site occurs
-exactly once at the checkout (after the mutant's earlier patches). The measure of the accepted
+exactly once at the checkout (after the mutant's earlier patches) and that the registry of tool
+sites matches the shell files ([Tool failures](#tool-failures-round-6)). The measure of the accepted
 language is
 [`scripts/checks/compiler/row_coverage.lean`](../../scripts/checks/compiler/row_coverage.lean).
 The exact statements of the theorems whose absence lets the test-only mutants through are in
@@ -32,7 +33,9 @@ finish makes the verdict `INCOMPLETE`, never a kill, a pass or a survivor (round
 1. the seal (`scripts/checks/stage_interfaces.sh`);
 2. the **theorem build**: `lake build` of `theoremTargets` (`Concrete.Stages`,
    `Concrete.Slice0EndToEnd`, `Concrete.Driver.Refines`, `Concrete.Chain.NativeLinks` and the CLI
-   `concrete`). If it fails nothing else runs. For a control that is `CONTROL FAILED`. Otherwise
+   `concrete`). A failure without a Lean error at a source position is Lake's, `INCOMPLETE`
+   (round 6, `lakeClass`). If it fails with one, nothing else runs. For a control that is
+   `CONTROL FAILED`. Otherwise
    the verdict is `killed: build` only when some error that is not a linter's lies inside a
    `theorem` or `lemma`; otherwise it says `examples only, no theorem` or `no theorem error`. The
    runner does not tell a theorem whose statement the mutant falsifies from one whose proof script
@@ -41,7 +44,8 @@ finish makes the verdict `INCOMPLETE`, never a kill, a pass or a survivor (round
    `Concrete.Native.Build`, `Concrete.Native.Runner`). A theorem error there is a theorem of the
    CLI's native build, not of the headline refinement, and the table says so;
 3. otherwise the default `lake build`, which adds the kernel-evaluated fixtures in
-   `Concrete.Certificate` and `ConcreteChecks` (`fixtures`). For a control a failure here is
+   `Concrete.Certificate` and `ConcreteChecks` (`fixtures`; a failure without a Lean error at a
+   source position is `INCOMPLETE`, as in step 2). For a control a failure here is
    `CONTROL FAILED`, before any row or witness runs (round 5). Then `lake build concrete`, which
    the theorem build has already built, so a failure there is a tool's: `INCOMPLETE`;
 4. the registered rows: `scripts/checks/compiler/tests.sh rows` on the checkout's own manifest
@@ -65,15 +69,19 @@ read by the runner as `CliClass`): `ok`; `refusal CODE` (exit 1 to 4 with a publ
 `TOOL-FAILURE: incomplete (BACKEND native build differs from its pinned replay)`); `tool-failure`
 (any other `TOOL-FAILURE`, such as a failed link, or a failure without a refusal class and a
 coded diagnostic); `timeout`. The LCB leg of the backend-limit row, which the gate expects the
-compiler to refuse, is recorded the same way as `cli-limit`. The nested dual-route harness exits
-3 (INCOMPLETE) when its Lake build, its emitter's elaboration or the writing of its expected
-runtime receipt fails, instead of 1 (a failed check). A gate with any INCOMPLETE bounded run now exits 3 whatever its other status (a
-wrapper such as `build` turned a timeout into exit 1 before), and `tests.sh` treats the nested
-dual-route harness's exit 3 the same way. The emitter `slice0_bir.lean` exits 19
+compiler to refuse, is recorded the same way as `cli-limit`. Round 5 made the nested dual-route
+harness exit 3 (INCOMPLETE) when its Lake build, its emitter's elaboration or the writing of its
+expected runtime receipt fails; round 6 reads every tool of both gates through `bounded_tool`
+([below](#tool-failures-round-6)), so those steps exit 3 for a tool's failure and 1 for a Lean
+error at a source position. A gate with any INCOMPLETE bounded run or failed tool exits 3
+whatever its other status (a wrapper such as `build` turned a timeout into exit 1 before), and
+`tests.sh` reads the nested dual-route harness as a gate: its exit 1 is a failed check, any other
+failure INCOMPLETE. The emitter `slice0_bir.lean` exits 19
 (`compilerRefused`) when the registered compiler refuses a row, 1 or 10 to 18 when an observation
 differs, 20 (`toolFailure`) on its own failure. The runner then classifies:
 
-- gate exit 3, a step that did not finish, an emit status other than 0, 1, 10 to 16, 18 and 19, a
+- gate exit 3 (or any status but 0 and 1, `gateClass`), a step that did not finish, a tool
+  failure at any of the runner's sites, an emit status other than 0, 1, 10 to 16, 18 and 19, a
   failed native build of a row (a tool's failure and a crash of the mutated LCB command line are
   not told apart), a CLI build of a row whose class is `tool-failure` or `timeout`, a build of the
   library `Concrete` in `tests.sh` that fails after the default build passed, or any other failed
@@ -84,19 +92,72 @@ differs, 20 (`toolFailure`) on its own failure. The runner then classifies:
 - an exit status with no recorded failure, refusal or difference, a CLI class `cli_class` never
   writes, or missing or malformed records: `HARNESS ERROR`.
 
-The CLI witnesses (step 6) follow the same rule: a `TOOL-FAILURE` other than the replay
-comparison's makes the verdict `INCOMPLETE`. A failure there without a refusal class and a coded
-diagnostic stays `CRASHES`, since the runner runs the CLI directly, not through a wrapper.
+The CLI witnesses (step 6) follow the same rule, with the same classifier since round 6
+(`cliClass`, the rule of `cli_class`): the compiler's refusal (exit 1 to 4 with a coded diagnostic
+other than `TOOL-FAILURE`, or the replay comparison's line) is the witness's observation; any
+other failure (another `TOOL-FAILURE`, a missing or unrunnable CLI, a status outside 1 to 4, a
+failure without a coded diagnostic) makes the verdict `INCOMPLETE`. Round 5 reported a failure
+without a refusal class and a coded diagnostic as `CRASHES`, which read a missing CLI (exit 127)
+as the compiler's crash; round 6 drops that verdict. A crash of the CLI is therefore not told
+apart from a tool failure: it is `INCOMPLETE`, never a kill or a refusal. Each witness
+executable's run is the program's observation whatever its status (a program may exit 127); an
+executable the successful build did not publish is `INCOMPLETE`.
+
+### Tool failures (round 6)
+
+Every nested tool goes through one wrapper per language, at a registered site, and is read
+through a classifier that returns a structured class; a tool failure or a timeout at any site is
+`INCOMPLETE`, and no path turns it into a failed check or a kill:
+
+- the runner's processes go through `Exec.tool` (`wrong_compiler.lean`): the reset of the
+  worktree, the seal, the theorem build, the default build, `lake build concrete`, both
+  `tests.sh rows` passes, the narrow emitter's elaboration and runs, the CLI witnesses' builds and
+  their executables' runs. The classes (`ToolClass`) are `ok`, `answer` (the status is the code
+  under test's: a Lean error at a source position, a check that failed, an emit status, the
+  compiler's refusal, a program's exit), `toolFailure` and `timeout`. The classifiers are
+  `lakeClass`, `gateClass` (0, 1, anything else incomplete), `helperClass` (20, 126, 127 and
+  signals are the tool's), `cliClass`, `observedClass` and `toolClass` (every failure the tool's);
+- the shell gates' tools go through `bounded_tool SITE` (`scripts/checks/lib/bounded.sh`) with the
+  same classes (`bounded_tool_class`, `bounded_gate_class`, `bounded_helper_class`, and in
+  `slice0_sources.sh` `lake_class`, `cli_class`, `cli_diagnostic_class` and `native_class`). A
+  failure as a tool appends `tool-failed SITE CLASS` to the gate's log and exits 3 from the shell
+  it runs in; a gate whose log holds such a line exits 3 whatever it concluded (its EXIT trap),
+  even when the failing call ran in a subshell. This covers every Lake build and Lean helper of
+  `tests.sh` (both shards) and of the dual-route harness, the emitters, the linker (every
+  `slice0_native.sh` build, and the harness's bound builds and pinned replays), the control
+  builds (the planted emitter, the checked-publication control's Lake build, the SIGABRT
+  executable), the public CLI's builds and diagnostics, and the nested gates (the dual-route
+  harness from `tests.sh`, its ten nested control runs, `f31_census.sh`, `import_fidelity.sh`,
+  `ssa_work_budget.sh`). `build` in `slice0_common.sh` takes the site as its first argument;
+- `slice0_native.sh` now exits 9 with a `slice0_native: check failed:` line when its own checks
+  reject a build (a digest, an inventory or the retained file set differs), and keeps a tool's
+  status otherwise, so `native_class` tells the pinned replay's rejection, which the harness's
+  controls expect, from a failed link, which is the tool's.
+
+The sites are registered in `toolSites`: 11 in the runner and 61 in the shell files (`tests.sh`,
+`slice0_common.sh`, `dual_route_harness.sh`, `slice0_dual_route.sh` and, because it shares
+`build`, `slice0_artifacts.sh`). `--check` refuses a registered site that its file does not
+invoke exactly once and a site literal there that is not registered. `CONCRETE_TOOL_FAULT=SITE`
+makes the tool at SITE fail without running, in both wrappers. The controls:
+
+- for each runner site, `Controls.faultControls` (run when the runner elaborates) runs `measure`
+  through the real wrapper and dispatch with the processes replaced (`Controls.fake`): the verdict
+  is final without the fault and `INCOMPLETE` with it; `buildControls` checks that a Lake failure
+  without a source error in either build is `INCOMPLETE` and one with a source error a kill or
+  `fixtures`;
+- for each shell site, `--tool-controls [SITE...]` runs the site's gate entry (`tests.sh rows`,
+  `tests.sh gates`, the dual-route harness or `slice0_artifacts.sh`) with the fault injected
+  there, and requires exit 3 and the site's `tool-failed` record in the output. Which of these
+  were run for this round is under [Revision measured](#revision-measured).
 
 The verdict names the registered checks that fail (`seal`, `fixtures`, `rows`) and what the mutant
 does to programs:
 
 - `miscompiles`: a different observation;
 - `REFUSES A VALID PROGRAM`: a compile-time refusal of a program the pristine compiler accepts,
-  naming the refusing validator or public code;
-- `CRASHES`: a failed build without one of the CLI's refusal classes.
+  naming the refusing validator or public code.
 
-A refusal or a crash is reported as that outcome and never as a kill (new in round 3). It is the
+A refusal is reported as that outcome and never as a kill (new in round 3). It is the
 mutant's own behaviour change, which the headline theorems allow because they are stated for runs
 that succeed. The checks that also fail are named after it. A registered row that fails because
 the mutant refuses to build it counts as that effect, not as a failing check. A mutant that
@@ -124,13 +185,21 @@ when that row's verdict is final, the row has the current commit, tree, host and
 rows measured on Linux never stand for the macOS leg and a control row without its evidence is
 rerun.
 
-Controls. A control's verdict must have a required prefix, its witness must contain a required
-text, and its seal and both builds must pass, on every path a measurement can end, or the runner
-reports `CONTROL FAILED` and exits 2. A control that does not build, the default build included
-(round 5), is `CONTROL FAILED`, never `killed`, and its rows and witnesses are not read. The
-runner's rules for controls, CLI classes, result rows and resume are themselves checked by
-`#guard` controls when the runner elaborates (`WrongCompiler.Controls`); each fails when its rule
-is reverted. `INCOMPLETE` and
+Controls. A control's verdict must have a required prefix, its witness must show the required
+evidence (`evidenced`: the pristine control's `same` as the whole witness text, any other
+evidence as a part of it; round 6), and its seal, both builds and the registered rows must pass
+(round 6 adds the rows), on every path a measurement can end, or the runner reports
+`CONTROL FAILED` and exits 2. `--resume` reuses a control's row only when it still meets this, so
+a pristine row whose rows failed or whose witness only contains `same` is rerun (round 6). A
+control that does not build, the default build included (round 5), is `CONTROL FAILED`, never
+`killed`, and its rows and witnesses are not read. The runner's rules for controls, CLI classes,
+classifiers, result rows and resume are themselves checked when the runner elaborates
+(`WrongCompiler.Controls`): pure rules by `#guard`, the dispatch by `#eval` of `measure` itself
+through the wrapper with fake processes (round 6). The build guard's control
+(`buildGuardControl`) runs a control whose default build fails through that dispatch and
+requires `CONTROL FAILED: the default build fails` with no later step called; round 5's control
+fed a hand-built verdict to the final filter and passed with the guard removed. Each control
+fails when its rule is reverted (checked by reverting each rule in a copy of the file, round 6). `INCOMPLETE` and
 `HARNESS ERROR` stay as they are; they also make the run exit 2, and `--resume` reruns them:
 
 - `pristine`: no change. Every step must pass, and every witness of the catalogue must match its
@@ -310,8 +379,20 @@ refusal row's rule must also be one the rule registry registers (`registeredRule
 `slice0_bir.lean` reads it): `refuse 1 integer_suffix MadeUpRule@1 …`, which the validator's rule
 pattern admits, is refused.
 
-At `e1a1738a7` (the round-4 measure; the manifest is unchanged since `d8592d70b`), and again with
-the round-5 script at `31ab3e301`'s manifest:
+Round 6 checks a resource row's claim against the registered compiler as well (the round-5
+review credited six shapes to `llvm exit 42 lcb resource bogus 10 11` on `answer.con`, which the
+validator admits): the Core evaluator must exit with its status, and the registered checked LCB
+route at the profile (`Driver.run`, its failure rendered by `Failure.toRefusal .lcb`) must refuse
+with exactly `backendResource "LCB" RESOURCE MEASURED BOUND`, the measurement above the bound, as
+`slice0_bir.lean` checks it. An invented label, another bound or another measurement on the
+registered row, and an invented label on `answer.con` (which the route accepts), are refused; the
+file's `resourceControls` check these five cases when it elaborates. The refusal rows' rule
+mapping (`citedRule`) still repeats `slice0_bir.lean`'s, since a script cannot import another
+script.
+
+At `e1a1738a7` (the round-4 measure; the manifest is unchanged since `d8592d70b`), again with
+the round-5 script at `31ab3e301`'s manifest, and with the round-6 script at this branch's
+manifest (unchanged):
 **30 of 36 shapes are hit by 12 accepted source rows.** Missed:
 
 | shape | what could hide there | witness in the catalogue |
@@ -430,10 +511,10 @@ it in Lean; the coordinator hands it to the image-checker stream.
   `literal + local`, `local + itself` through an added local, and a dead `let` whose addition traps
   on the unchecked route.
 - A dead-code mutant in the SSA producer for the `named binding never read` shape.
-- **The catalogue under the round-5 runner.** Not run in rounds 4 and 5: while round 4 was
+- **The catalogue under the round-6 runner.** Not run in rounds 4 to 6: while round 4 was
   written the host ran many other sessions' builds, far past the limit of two heavy runs per
-  machine, and round 5 changed the runner again. Run it with round 3's `results.tsv` moved away
-  (its header is refused).
+  machine, and rounds 5 and 6 changed the runner again. Run it with round 3's `results.tsv` moved
+  away (its header is refused).
 - **Statement or proof script, for the other 17 theorem-build kills.** For each, repair only the
   failing proof under the mutant and check whether the unchanged statement still elaborates, as
   the round-3 review did for F3. Until then those rows say where the build stops, not that a

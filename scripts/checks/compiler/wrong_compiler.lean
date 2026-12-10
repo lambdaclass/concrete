@@ -7,7 +7,8 @@ a time in a scratch worktree of the revision under test, then records what stops
 
 1. the seal (`scripts/checks/stage_interfaces.sh`), which pins 22 interface files byte for byte;
 2. the theorem build, for every mutant: `lake build` of `theoremTargets`, the modules stating the
-   headline theorems and the CLI. If it fails nothing else runs. For a control that is a failed
+   headline theorems and the CLI. A failure without a Lean error at a source position is Lake's
+   (`lakeClass`): `INCOMPLETE`. If it fails with one, nothing else runs. For a control that is a failed
    control; otherwise the verdict is `killed: build` only when some error that is not a linter's
    lies in a theorem or lemma (`buildKill`), and `examples only, no theorem` or `no theorem error`
    otherwise;
@@ -27,8 +28,8 @@ a time in a scratch worktree of the revision under test, then records what stops
 
 `tests.sh` is read from statuses and classes it records, never from its output: it appends outcome
 records to the file `CONCRETE_TEST_OUTCOMES` names (`record_outcome`, `lib/slice0_common.sh`),
-and its exit status 3 means INCOMPLETE (a bounded run or a nested gate did not finish, or the
-nested dual-route harness's Lake or Lean setup failed). A row's emit status (`slice0_bir.lean`:
+and its exit status 3 means INCOMPLETE (a bounded run did not finish, or a tool failed:
+`bounded_tool`, `lib/bounded.sh`); any status but 0 and 1 is INCOMPLETE (`gateClass`). A row's emit status (`slice0_bir.lean`:
 19 the compiler refuses, 1 and 10 to 18 an observation differs, any other a tool failure;
 `emitClass`), its native build status and its judged runs decide its class (`rowClass`). A public
 CLI build of a row is recorded by its class (`cli_class` in `lib/slice0_common.sh`, read as
@@ -37,20 +38,26 @@ refusal with a public code other than `TOOL-FAILURE`, the replay comparison's re
 failure (any other `TOOL-FAILURE`, such as a failed link, or a failure without a coded
 diagnostic) or a timeout. A timeout, a lost run, a tool failure or a native build that fails makes
 the verdict `INCOMPLETE`, never a refusal or a kill. The same holds for the CLI witnesses
-(`observeCli`).
+(`observeCli`, classed by `cliClass`, the same rule).
+
+Every process the runner starts during a measurement goes through one wrapper, `Exec.tool`, at a
+site registered in `toolSites`, and is read through a classifier (`ToolClass`); a tool failure or
+a timeout at any site is `INCOMPLETE`. The shell gates do the same through `bounded_tool`, at the
+shell sites of the same registry. `CONCRETE_TOOL_FAULT=SITE` injects a failure at SITE in both.
 
 The verdict names the registered checks that fail (`seal`, `fixtures`, `rows`) and what the mutant
 does to programs (`Effect`): a different observation (`miscompiles`), a compile-time refusal of a
 program the pristine compiler accepts (`REFUSES A VALID PROGRAM`, naming the refusing validator
-or public code), or a failed build without one of the CLI's refusal classes (`CRASHES`). A
-refusal or crash is reported as that outcome and never as a kill, with the checks that also fail
+or public code). A failed build that is not the compiler's refusal is a tool failure
+(`INCOMPLETE`), a crash of the CLI included. A refusal is reported as that outcome and never as a
+kill, with the checks that also fail
 named after it: it is the mutant's own behaviour change, which the headline theorems (stated for
 successful runs) allow. A mutant that miscompiles while every registered check passes is a
 `SURVIVOR`. A mutant stopped only by the seal or the fixtures is reported as such: those checks
 pin bytes and outputs of particular programs, so the theorems themselves admit it.
 The `pristine` entry is the positive control: no change, every step above must pass and every
 witness of the catalogue must match. Every control (`control`, the pristine one included) must
-get its required verdict and evidence, with the seal and both builds passing, on every path a
+get its required verdict and evidence (`evidenced`), with the seal, both builds and the rows passing, on every path a
 measurement can end (`controlled`): a planted survivor must be reported as one, and a planted
 replay difference must be refused by the replay comparison's own message. A control whose seal or
 build fails, or that ends with any other final verdict, is `CONTROL FAILED`, and the run exits 2.
@@ -60,10 +67,12 @@ Usage, from the repository root inside `nix develop`, after `lake build` and `la
 
     lake env lean --run scripts/checks/compiler/wrong_compiler.lean --check
     lake env lean --run scripts/checks/compiler/wrong_compiler.lean --list
+    lake env lean --run scripts/checks/compiler/wrong_compiler.lean --tool-controls [SITE...]
     lake env lean --run scripts/checks/compiler/wrong_compiler.lean [--jobs N] [--out DIR] [--resume] [ID...]
 
 `--check` confirms, without building, that every mutant's site occurs exactly once at the
-checkout, and that the tool identity changes with the CLI's environment inputs
+checkout, that every registered shell tool site is invoked exactly once in its file and every
+site literal there is registered (`siteProblems`), and that the tool identity changes with the CLI's environment inputs
 (`toolIdentityControl`). A run creates (or reuses) two scratch worktrees under `DIR` (default
 `.lake/wrong-compiler`, excluded from the copy of `.lake`), resets each from the checkout's `HEAD`
 and its `.lake` before every mutant, and writes the logs under `DIR/results`. Every result is
@@ -84,6 +93,9 @@ verdict is final (not `INCOMPLETE`, `HARNESS ERROR` or `CONTROL FAILED`) and, fo
 row still meets the control's requirement (`reusable`); the pristine control is rerun unless it
 is skipped so. `--jobs` (default 2, at most 2 under CLAUDE.md's limit on concurrent heavy runs) is
 the number of mutants built at once. Every Lean process runs with `LEAN_NUM_THREADS=4`.
+`--tool-controls` runs, for each shell tool site (or those named), the gate entry that reaches it
+with the failure injected there, and requires exit 3 with the site's `tool-failed` record
+(`toolControls`); the runner's own sites are controlled when this file elaborates.
 The results table and its reading are in `docs/slice0/WRONG_COMPILER.md`.
 -/
 
