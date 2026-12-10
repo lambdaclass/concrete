@@ -7,9 +7,10 @@ import Concrete.Driver.Registry
 `checkIncomingWith` with the closure table `cachedTable`. That table's first fact reserves with
 `reserveFirst`, which builds the graph's `BindingCache` (every block's binding event rows and the
 reservation tally) while it charges. The metered reference (`checkIncomingWith site graph
-(meteredTable site graph)`) builds no cache. Both spend the same ticks and give the same verdicts
-(`checkIncoming_eq_checkIncomingFast`), so the checker's ticks cannot tell where a cache is built;
-this control counts the Lean runtime's heartbeats instead (`IO.getNumHeartbeats`: the small
+(meteredTable site graph)`) builds no cache. The two are equal (`checkIncoming_eq_checkIncomingFast`):
+when they accept, the same rows and remaining ticks; when they refuse, the same failure, which
+carries only a rule and a site, not the tick it was refused at. So the checker's result cannot tell
+where a cache is built; this control counts the Lean runtime's heartbeats instead (`IO.getNumHeartbeats`: the small
 allocations of this thread). Each count is taken in three rounds; the first evaluates the
 constants the run uses, and the control refuses a count whose other two rounds differ.
 
@@ -19,10 +20,13 @@ graph's cache by its definition (`bindingCache`), which must be positive, and th
 
 - the whole check at zero ticks, at one tick less than it spends before its closure table
   (measured with a probe table), at exactly that many ticks (refused at the table's first tick)
-  and at one more (the table's first tick passes and the first fact's reservation refuses, at
-  2,072,206 ticks on `lcb_value_limit.con`): the reference's verdict (rule and site) and exactly
-  the reference's allocation count. An implementation that builds the cache once the check reaches
-  its table, before the first reservation, allocates the build in the last two;
+  and at one more (the table's first tick passes and the first fact's reservation refuses): the
+  reference's verdict (rule and site) and exactly the reference's allocation count. An
+  implementation that builds the cache once the check reaches its table, before the first
+  reservation, allocates the build in the last two. That last budget is pinned for the default
+  fixtures (`pinnedBoundaries`: 2,072,206 ticks on `lcb_value_limit.con`, 192 on `bindings.con`)
+  and must equal its pin, and a pinned function the pipeline no longer produces fails the run; the
+  control adds one tick before the closure table and requires the moved budget to miss the pin;
 - the closure table alone, on the graph's binding starts and read facts, at every budget below
   `tableBudgets` (refused at its first tick, then within the first fact's reservation): the
   reference's verdict; at zero ticks, exactly the reference's allocation count; and, where the
@@ -82,12 +86,31 @@ private def allocations (what : String) (run : Nat → Verdict) : IO (Nat × Ver
     throw (IO.userError s!"{what}: allocations differ between rounds: {counts}")
   return (counts[2]!, observed)
 
-/-- The units `checkIncomingWith` spends before it calls its closure table: a probe table that
-refuses with the remaining budget in its rule revision. -/
-private def tableCost (site : Occurrence) (graph : EarlyMemGraph slice0) (budget : Nat) : Option Nat :=
-  match checkIncomingWith site graph (fun _ _ remaining => .error ⟨⟨`probe, remaining⟩, site⟩) budget with
+/-- The units `checkIncomingWith`, after `shift` extra ticks, spends before it calls its closure
+table: a probe table that refuses with the remaining budget in its rule revision. The control below
+takes `shift = 1`; the fixtures take 0. -/
+private def tableCost (site : Occurrence) (graph : EarlyMemGraph slice0) (shift budget : Nat) :
+    Option Nat :=
+  let run : CheckM (IncomingAnalysis graph) := do
+    for _ in [0:shift] do tick site
+    checkIncomingWith site graph (fun _ _ remaining => .error ⟨⟨`probe, remaining⟩, site⟩)
+  match run budget with
   | .error ⟨⟨`probe, remaining⟩, _⟩ => some (budget - remaining)
   | _ => none
+
+/-- The pinned first-reservation budget of a default fixture's graph (file, function): the whole
+check reaches its closure table after one tick less (`tableCost`), so with this budget the table's
+first tick passes and the first fact's reservation starts with one tick left. -/
+private def pinnedBoundaries : List (String × String × Nat) :=
+  [("tests/slice0/lcb_value_limit.con", "main", 2072206), ("tests/slice0/bindings.con", "main", 192)]
+
+/-- The pinned boundary of `file`'s function `fn`, if any, against the first-reservation budget
+`firstReservation`: a failure unless they are equal. -/
+private def boundaryFailure (file fn : String) (firstReservation : Nat) : Option String :=
+  match pinnedBoundaries.find? fun (f, g, _) => f == file && g == fn with
+  | some (_, _, pinned) => if firstReservation == pinned then none else
+    some s!"{file} {fn}: the first reservation is reached at {firstReservation} ticks, pinned at {pinned}"
+  | none => none
 
 /-- Reads `cache`, so a caller's argument is built before the call; spends nothing. -/
 @[noinline] private def keep {graph : EarlyMemGraph slice0} {isCopy : EarlyTy → Bool}
@@ -174,8 +197,21 @@ private def fixture (file : String) (fn : FnId) (graph : EarlyMemGraph slice0) :
   let isCopy := (sliceLanguage slice0).operands.isCopy
   let site : Occurrence := ⟨fn, ⟨0⟩, .boundary 0⟩
   let name := s!"{file} {fn.name.text}"
-  let some reach := tableCost site graph productionSSAWork
+  let some reach := tableCost site graph 0 productionSSAWork
     | throw (IO.userError s!"{name}: the check refused before reaching its closure table")
+  if let some failure := boundaryFailure file fn.name.text (reach + 1) then
+    throw (IO.userError failure)
+  -- The control: one tick more before the closure table moves the boundary off its pin.
+  let some shifted := tableCost site graph 1 productionSSAWork
+    | throw (IO.userError s!"{name}: control: the shifted check refused before its closure table")
+  if shifted != reach + 1 then
+    throw (IO.userError s!"{name}: control: one tick more reaches the closure table after {shifted} \
+      ticks, not {reach + 1}")
+  if pinnedBoundaries.any fun (f, g, _) => f == file && g == fn.name.text then
+    if (boundaryFailure file fn.name.text (shifted + 1)).isNone then
+      throw (IO.userError s!"{name}: control: the boundary shifted by one tick ({shifted + 1}) meets its pin")
+    IO.println s!"{name}: the first reservation starts at {reach + 1} ticks, as pinned; control: one \
+      tick more before the closure table moves it to {shifted + 1}, which is refused"
   let .ok (analysis, _) := checkIncomingWith site graph (meteredTable site graph) productionSSAWork
     | throw (IO.userError s!"{name}: the check refused the fixture")
   let facts := analysis.rows.map Prod.fst
@@ -244,6 +280,10 @@ def main (args : List String) : IO Unit := do
       throw (IO.userError s!"{file}: no Memory function graph")
     for (fn, _, graph) in carriers.memory.functions do
       checkGraph (← fixture file fn graph)
+    -- A pin whose function the pipeline no longer produces is not silently skipped.
+    for (_, g, _) in pinnedBoundaries.filter (·.1 == file) do
+      unless carriers.memory.functions.any (·.1.name.text == g) do
+        throw (IO.userError s!"{file}: no Memory function graph {g}, which has a pinned boundary")
   IO.println s!"ok   {files.length} fixture(s): the SSA incoming check and its closure table refuse at \
     zero ticks, at the table and at the first reservation with the reference's verdicts and \
     allocations; the cache built at table entry is refused"
