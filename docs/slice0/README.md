@@ -109,22 +109,44 @@ See the [current registered theorem coverage](../../Concrete/README.md#the-end-t
 Run `.lake/build/bin/concrete facts` for the current theorem coverage and premises.
 
 Refusals are covered at the same driver entry. The specification's verdict
-(`Driver.Refusals.Forbids`) is stated over the lexical relation `Surface0.Lexes`, the shared
-recognition grammar and the slice-0 grammar `Surface0.Derives`, not over the registered lexer or
-decoder. `Driver.Refusals.refusal_sound` classifies every refusal of the production run on either
-route: the source is outside slice 0, the specification forbids it under exactly the reported
-rule, the Core checker refuses it (the link to its specification judgments is open), the
-scanner's digit limit is exceeded (a resource limit, not a language rule), or a backend stage
-refuses a program the front end accepts. The specification forbids a source under at most one
-rule (`Driver.Refusals.forbids_unique`): stage order, then the first out-of-slice event at the
-parser stage and the first violation in source order at surface preparation.
-`Driver.Refusals.refusal_complete` shows that every source forbidden under a lexical rule
-(`Lexed@2`), a parser rule (`Parsed@1`, `AdmittedProduction@3`, `DecimalLiteral@1`) or a surface
-rule (`EntryName@1`, `NamedBinding@1`, `FreshLocal@1`, `UnreservedLocal@2`, `LocalBound@1`,
-`ExpectedTypeLiteral@1`, `ReachableBody@1`, `Returns@1`) is refused under exactly that rule,
-unless the run stops first at the scanner's digit limit. Manifest refusals precede the driver
-entry and are not covered. The [module header](../../Concrete/Driver/Refusals.lean) lists the open
-links.
+(`Driver.Refusals.Forbids`) is stated over specification relations, not over the registered
+lexer, decoder or Core checker:
+
+* the lexical relation `Surface0.Lexes`;
+* the shared recognition grammar and the slice-0 grammar `Surface0.Derives`;
+* the `Slice0Rules` judgments;
+* surface preparation's translation, `SurfacePreparation.prepareSurface0`;
+* the declarative Core typing judgment, through `Frontend.CoreRefusals.CoreFirst`.
+
+`Driver.Refusals.refusal_sound` classifies every refusal of the production run on either route
+as one of:
+
+* the source is outside slice 0;
+* the specification forbids it under exactly the reported rule;
+* the scanner's digit limit is exceeded, with the measured digit run (a resource limit, not a
+  language rule);
+* a backend stage refuses a program the front end accepts, with a failure that reports no
+  source cause.
+
+The specification forbids a source under at most one rule (`Driver.Refusals.forbids_unique`).
+Stage order decides first. Within a stage, the deciding violation is:
+
+* at the parser stage, the first out-of-slice event;
+* at surface preparation, the first violation in source order;
+* in Core checking, the first statement without a typing derivation, then the return.
+
+`Driver.Refusals.refusal_complete` shows that a forbidden source is refused under exactly its
+rule, unless the run stops first at the scanner's digit limit. This covers:
+
+* the lexical rule `Lexed@2`;
+* the parser rules `Parsed@1`, `AdmittedProduction@3` and `DecimalLiteral@1`;
+* the surface rules `EntryName@1`, `FreshLocal@1`, `UnreservedLocal@2`, `LocalBound@1`,
+  `ExpectedTypeLiteral@1`, `ReachableBody@1` and `Returns@1`;
+* the Core rules `LiteralTyped@1`, `AdditionFits@1` (checked route) and `LocalsUsed@1`.
+
+The theorems fix the rule, not the primary span. Manifest refusals precede the driver entry and
+are not covered. `NamedBinding@1` is not counted: the slice-0 grammar has no wildcard binding.
+The [module header](../../Concrete/Driver/Refusals.lean) lists the open links.
 
 CI independently re-checks all theorems of `ConcreteSpec`,
 `ConcreteSpecEvidence` and `Concrete` with con-leche in verified mode and
