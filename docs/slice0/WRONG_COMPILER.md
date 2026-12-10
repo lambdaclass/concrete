@@ -1,4 +1,4 @@
-# Wrong-compiler catalogue for slice 0, rounds 1 to 4
+# Wrong-compiler catalogue for slice 0, rounds 1 to 5
 
 Owner goal (2026-12-09): check that the theorems are strong enough, not only that the checks
 run. Each mutant is one small, plausible miscompilation: one or more exact source sites of the
@@ -39,7 +39,9 @@ finish makes the verdict `INCOMPLETE`, never a kill, a pass or a survivor (round
    `Concrete.Native.Build`, `Concrete.Native.Runner`). A theorem error there is a theorem of the
    CLI's native build, not of the headline refinement, and the table says so;
 3. otherwise the default `lake build`, which adds the kernel-evaluated fixtures in
-   `Concrete.Certificate` and `ConcreteChecks` (`fixtures`);
+   `Concrete.Certificate` and `ConcreteChecks` (`fixtures`). For a control a failure here is
+   `CONTROL FAILED`, before any row or witness runs (round 5). Then `lake build concrete`, which
+   the theorem build has already built, so a failure there is a tool's: `INCOMPLETE`;
 4. the registered rows: `scripts/checks/compiler/tests.sh rows` on the checkout's own manifest
    (`rows`). `tests.sh` first builds the library `Concrete`, which holds the
    `Concrete.Certificate` fixtures. When those fail, no row runs;
@@ -54,7 +56,16 @@ Round 4 reads `tests.sh` from statuses the harness controls, not from its output
 `CONCRETE_TEST_OUTCOMES` set, `tests.sh` appends outcome records (`record_outcome` in
 `scripts/checks/lib/slice0_common.sh`): the library build's status, each row's emit status, native
 build status and judged runs, a row's public CLI build (`cli`), and on exit the gate's `fail` flag
-and exit status. A gate with any INCOMPLETE bounded run now exits 3 whatever its other status (a
+and exit status. Since round 5 a public CLI build is recorded by its class, never by its exit
+status, which is 2 for a limit and for a tool failure alike (`cli_class` in `slice0_common.sh`,
+read by the runner as `CliClass`): `ok`; `refusal CODE` (exit 1 to 4 with a public code other than
+`TOOL-FAILURE`); `replay-differs` (exit 2 with exactly the replay comparison's line,
+`TOOL-FAILURE: incomplete (BACKEND native build differs from its pinned replay)`); `tool-failure`
+(any other `TOOL-FAILURE`, such as a failed link, or a failure without a refusal class and a
+coded diagnostic); `timeout`. The LCB leg of the backend-limit row, which the gate expects the
+compiler to refuse, is recorded the same way as `cli-limit`. The nested dual-route harness exits
+3 (INCOMPLETE) when its Lake build, its emitter's elaboration or the writing of its expected
+runtime receipt fails, instead of 1 (a failed check). A gate with any INCOMPLETE bounded run now exits 3 whatever its other status (a
 wrapper such as `build` turned a timeout into exit 1 before), and `tests.sh` treats the nested
 dual-route harness's exit 3 the same way. The emitter `slice0_bir.lean` exits 19
 (`compilerRefused`) when the registered compiler refuses a row, 1 or 10 to 18 when an observation
@@ -62,12 +73,18 @@ differs, 20 (`toolFailure`) on its own failure. The runner then classifies:
 
 - gate exit 3, a step that did not finish, an emit status other than 0, 1, 10 to 16, 18 and 19, a
   failed native build of a row (a tool's failure and a crash of the mutated LCB command line are
-  not told apart), a CLI build of a row that exits outside the CLI's refusal classes 1 to 4, or
-  any other failed build: `INCOMPLETE`;
-- an emit status 19, or a row's CLI build with a refusal class: the compiler refuses the row;
+  not told apart), a CLI build of a row whose class is `tool-failure` or `timeout`, a build of the
+  library `Concrete` in `tests.sh` that fails after the default build passed, or any other failed
+  build: `INCOMPLETE`;
+- an emit status 19, or a row's CLI build of class `refusal` or `replay-differs`: the compiler
+  refuses the row;
 - an emit status 1 or 10 to 18, or a run that differs: an observation that differs;
-- an exit status with no recorded failure, refusal or difference, or missing or malformed
-  records: `HARNESS ERROR`.
+- an exit status with no recorded failure, refusal or difference, a CLI class `cli_class` never
+  writes, or missing or malformed records: `HARNESS ERROR`.
+
+The CLI witnesses (step 6) follow the same rule: a `TOOL-FAILURE` other than the replay
+comparison's makes the verdict `INCOMPLETE`. A failure there without a refusal class and a coded
+diagnostic stays `CRASHES`, since the runner runs the CLI directly, not through a wrapper.
 
 The verdict names the registered checks that fail (`seal`, `fixtures`, `rows`) and what the mutant
 does to programs:
@@ -85,20 +102,33 @@ miscompiles while every registered check passes is a `SURVIVOR`.
 
 Results are appended to `results.tsv`, one row per attempt, with the commit and tree measured,
 the host target and the SHA-256 of the tool identity (the host's kernel and machine, the resolved
-paths of the shell tools, Lean and Lake, the dev shell's `CONCRETE_SLICE0_*` toolchain paths and
-Lean's version, kept as `results/tools-DIGEST.txt`). The runner refuses to start when a tracked
+paths of the shell tools, Lean and Lake, every `CONCRETE_*` and `SLICE0_*` variable of the
+environment, the SHA-256 of the native tool policy file `CONCRETE_NATIVE_POLICY` names, and Lean's
+version, kept as `results/tools-DIGEST.txt`). The variables include the public CLI's inputs
+`CONCRETE_NATIVE_TARGET`, `CONCRETE_NATIVE_POLICY` and `CONCRETE_PUBLICATION_CONTROL`, the only
+ones `Main.lean` and the compiler read (round 5; round 4 kept only `CONCRETE_SLICE0_*`).
+`--check` confirms that the identity changes when `CONCRETE_PUBLICATION_CONTROL` is set and when
+the policy file's contents change. The runner refuses to start when a tracked
 file differs from `HEAD`, because the tree fixes the compiler, the mutant definitions and the
 verdict rules. It also refuses a `results.tsv` with another header (round 3's file has ten
 columns, round 4's twelve: move it away), a last row without its newline (an interrupted append)
 or any row that does not have exactly twelve non-empty fields with a registered mutant id, a
-known verdict, 40-digit commit and tree, a known host and a 64-digit tool identity. `--resume`
-takes each mutant's latest row, failed attempts included. It skips the mutant only when that
-row's verdict is final and the row has the current tree, host and tool identity, so rows measured
-on Linux never stand for the macOS leg.
+verdict of a form the runner writes (round 5: `control okay` is refused, where round 4 accepted
+any verdict starting with a known word), 40-digit commit and tree, a known host, a 64-digit tool
+identity, a seal field `pass`, `FAIL` or `?` and a build field `pass`, `FAIL (…)` or `?`.
+`--resume` takes each mutant's latest row, failed attempts included. It skips the mutant only
+when that row's verdict is final, the row has the current commit, tree, host and tool identity
+(round 5 adds the commit), and, for a control, the row still meets the control's requirement, so
+rows measured on Linux never stand for the macOS leg and a control row without its evidence is
+rerun.
 
-Controls. A control's verdict must have a required prefix and its witness must contain a
-required text, on every path a measurement can end, or the runner reports `CONTROL FAILED` and
-exits 2. A control that does not build is `CONTROL FAILED`, never `killed`. `INCOMPLETE` and
+Controls. A control's verdict must have a required prefix, its witness must contain a required
+text, and its seal and both builds must pass, on every path a measurement can end, or the runner
+reports `CONTROL FAILED` and exits 2. A control that does not build, the default build included
+(round 5), is `CONTROL FAILED`, never `killed`, and its rows and witnesses are not read. The
+runner's rules for controls, CLI classes, result rows and resume are themselves checked by
+`#guard` controls when the runner elaborates (`WrongCompiler.Controls`); each fails when its rule
+is reverted. `INCOMPLETE` and
 `HARNESS ERROR` stay as they are; they also make the run exit 2, and `--resume` reruns them:
 
 - `pristine`: no change. Every step must pass, and every witness of the catalogue must match its
@@ -112,7 +142,9 @@ exits 2. A control that does not build is `CONTROL FAILED`, never `killed`. `INC
   altered trace is accepted again. The original run is untouched whatever the paths. Each run's
   retained files match its own trace, and trace acceptance does not pin a linker's output bytes,
   so only the comparison of the build with its replay can see the difference. The compiler then
-  refuses every build, which the runner reports as `REFUSES A VALID PROGRAM`. The control requires
+  refuses every build with the comparison's `TOOL-FAILURE` line, which the runner reads as the
+  compiler's refusal (class `replay-differs`, not a tool failure) and reports as
+  `REFUSES A VALID PROGRAM`. The control requires
   that verdict with the comparison's own message, `native build differs from its pinned replay`.
   Round 2 planted the byte in `readOutput` for any stage path containing `replay`, which a
   checkout or `--out` path could also match (round-2 review). Round 3 moves the plant to the
@@ -146,6 +178,12 @@ changes: no round-3 run timed out, no row's native build failed in `tests.sh`, e
 round-3 runner read from the emitter's text comes from an arm that now exits 19, and C2's
 registered `lcb_value_limit [llvm]` failure is the CLI's refusal (a `cli` record with a refusal
 class). This is a reading of the archived logs, not a measurement: round 3 wrote no records.
+
+Round 5 changes the runner's rules again (controls need every build; CLI classes; the resume key
+and row forms; the tool identity) and the harness files `slice0_common.sh`, `tests.sh` and
+`dual_route_harness.sh`, and it does not re-measure the catalogue either. In the round-3 results
+table below, the only `TOOL-FAILURE` is C2's replay refusal, which round 5 still reads as a
+refusal, and no row records a failed link; this is a reading of the table, not a measurement.
 
 The pristine control passed the seal, the theorem build (491 jobs), `lake build` (378 jobs) and
 `tests.sh rows` (83 examples, 135 backend runs, `dual_route_harness: PASS=79 FAIL=0`), and all 14
@@ -288,7 +326,7 @@ The witnesses are the runner's, not registered rows: this round changes no row.
 |---|---|---|---|---|
 | 1 | The LLVM emitter's values (`P_print`). `registered_refines` and `run_refines` cover the LCB backend. On LLVM, `EmitLLVM`'s structural theorems pin shapes (intrinsic declarations: V3 dies; acceptance of supported operations, `emitInst_ok_of_supported` under `emitBIR_ok_of_wf`: V5 dies), but no theorem pins return or trap words. | V1, V2, V6 (survivor), C1 | rows that happen to use the value (V1, V2); nothing for V6 | [R-0754](../../ROADMAP.md#r-0754): every LLVM image is checked directly or through a whole-image equivalence to the checked LCB image. A defined semantics for the emitted IR subset is [R-0755](../../ROADMAP.md#r-0755). Until then, rows for `trap at slot 2 or later` and `exit 128..254` would stop V6 and C1. |
 | 2 | The LCB runtime's bytes (`Concrete/Backend/Runtime.lean`, sealed; `P_rt`, `P_trap_site`, `P_lcb_runtime_lowering`). The theorem build passes under all three runtime mutants. | N2, N5, N7 | the seal, the `BoundaryCleanup` fixture and LCB rows | [R-0754](../../ROADMAP.md#r-0754): its done-when (3) requires that altered runtime bytes be refused. The premise catalogue names R-0621 as owner of `P_rt` and `P_trap_site` (`Concrete/PremiseCatalog.lean:132`, `:136`). |
-| 3 | The AMD64 printer on `x86_64-linux`, under two premises. `P_lcb_compatibility` covers the slice 0 body. `P_lcb_runtime_lowering` covers the runtime, which `lowerRuntime` (`Concrete/Native/Plan.lean:59-65`) lowers through the same `AMD64.emitModuleValidated`. The runtime's functions are not leaves: `main` calls `$concrete_body`, `$concrete_rt_write_all`, `$_exit` and `$abort` (`Concrete/Backend/Runtime.lean:138`, `:145`), and `concrete_rt_write_all` calls `$write` with values live across the call. In the generated one-trap runtime `main` has a 32-byte frame and `concrete_rt_write_all` a 96-byte one (round-3 review); N4 shortens both by 8 (`AMD64.lean:142`). So every call `main` makes, `$_exit` and `$abort` in libc among them, starts with `%rsp ≡ 8 (mod 16)`. `concrete_rt_write_all`, entered from `main` with the opposite parity, shortens its own frame by 8 as well, which restores the alignment, so its call to `$write` is aligned on that path. In each shortened function the return address a call pushes lands in that function's lowest frame slot. That every row passes shows only that this libc and today's slot use tolerate it, not that no slice 0 program can observe it. | N4 | nothing | [R-0754](../../ROADMAP.md#r-0754)'s checker decodes the published image with its own ISA decoder and runs it from the entry point, so the frame bytes it checks are the ones that run. |
+| 3 | The AMD64 printer on `x86_64-linux`, under two premises. `P_lcb_compatibility` covers the slice 0 body. `P_lcb_runtime_lowering` covers the runtime, which `lowerRuntime` (`Concrete/Native/Plan.lean:59-65`) lowers through the same `AMD64.emitModuleValidated`. The runtime's functions are not leaves: `main` calls `$concrete_body`, `$concrete_rt_write_all`, `$_exit` and `$abort` (`Concrete/Backend/Runtime.lean:138`, `:145`), and `concrete_rt_write_all` calls `$write` with values live across the call. In the generated one-trap runtime `main` has a 32-byte frame and `concrete_rt_write_all` a 96-byte one (round-3 review); N4 shortens both by 8 (`AMD64.lean:493`, in the prologue). So every call `main` makes, `$_exit` and `$abort` in libc among them, starts with `%rsp ≡ 8 (mod 16)`. `concrete_rt_write_all`, entered from `main` with the opposite parity, shortens its own frame by 8 as well, which restores the alignment, so its call to `$write` is aligned on that path. In each shortened function the return address a call pushes lands in that function's lowest frame slot. That every row passes shows only that this libc and today's slot use tolerate it, not that no slice 0 program can observe it. | N4 | nothing | [R-0754](../../ROADMAP.md#r-0754)'s checker decodes the published image with its own ISA decoder and runs it from the entry point, so the frame bytes it checks are the ones that run. |
 | 4 | The replay comparison (`Concrete.Native.buildSelection`, listed under `P_build_orchestration`, `Concrete/PremiseCatalog.lean:161-168`; replay by digest under `P_digest_binding`, `:170-173`). Nothing else sees a replay difference. | P4, P5, C2 | C2 shows the comparison is live; with it gone, nothing notices | [7d.4](../decisions.md#step-7d-implementation-and-whole-path-gate): the pinned-rebuild replay through the same Lean runner, and an offline replay checker with a soundness theorem. |
 | 5 | The published sha256 inventory (`Concrete.Native.Trace.inventory`, listed under `P_digest_binding`). No theorem ties the inventory to the files it names. | P2, P6 | two dual-route harness checks on the CLI's published files: `sha256sum -c` and `native_trace_check.lean`'s comparison of trace output digests with the inventory | [7d.4](../decisions.md#step-7d-implementation-and-whole-path-gate): the Lean SHA-256 and canonical framing with a registered typed image claim, field-coverage checks and transactional receipt writing. |
 | 6 | Acceptance. The headline theorems hold for runs that succeed, so a mutant that refuses valid programs is stopped by a theorem only where a stage has its own completeness theorem: the lexer (`scanIdentBody_complete`: R1), the LLVM emitter (`emitInst_ok_of_supported` under `emitBIR_ok_of_wf`: V5) and the validators (`checkHandoff_iff`). The SSA producer has none. | F5, L2, S1, S2, R2, R3 | fixtures; the rows too, when they can run | [R-0759](../../ROADMAP.md#r-0759) (its no-over-refusal clause; `NoInternalFailure` in the gaps file) and its decided budget rule (`DefaultBudgetIsDecided`). |
@@ -303,13 +341,15 @@ check that a correct build never triggers.
 Each mutant stopped only by tests, fixtures or the seal (and the survivor V6) is stopped by one of
 the statements in
 [`wrong_compiler_gaps.lean`](../../scripts/checks/compiler/wrong_compiler_gaps.lean). There it is
-a `def … : Prop` giving the exact statement; the file says nothing is proved.
+a `def … : Prop` giving the exact statement. The file proves none of these statements for the
+compiler except `DefaultBudgetIsDecided` (`defaultBudgetIsDecided`, which holds today but lies in
+no theorem target); its other theorems are controls about the statements.
 
 | mutants | missing theorem | roadmap row |
 |---|---|---|
 | F5, L2, S1, S2, R2 | `NoInternalFailure`: no registered run on any profile and route fails with a failure the CLI reports as `INTERNAL` (exit 4) | [R-0759](../../ROADMAP.md#r-0759) |
 | R3 | `DefaultBudgetIsDecided`: `Driver.ssaWorkOf settings = settings.ssaWorkTicks.getD decidedSSAWorkTicks`, with `decidedSSAWorkTicks = 64000000` written from the [2026-12-06 decision](../decisions.md#decided-2026-12-06-ssa-work-ticks), not from the compiler's constant. It holds today (`defaultBudgetIsDecided`, proved in the gaps file) and is false for R3's function (`budgetCut_not_decided`), but no theorem target states it, so R3 passes the theorem build | [R-0759](../../ROADMAP.md#r-0759) |
-| N2, N5, N7, V1, V2, V6, N4 | `ImageCheckerSound target claim c`: the checker's reference is the verifier-owned `nativeReference` entry for `target`; the checker accepts each of its witness images (at least one); and for every profile on `target` and every native model that follows the verifier's `ExecutionPolicy`, an accepted image satisfies `ImageClaim.proposition` for `claim`: it decodes, has a readiness witness (`RunReady`), is `ImageCorrect`, and for `provedStack` is `ImageStackAdequate`. It is false against an empty registry (`imageCheckerSound_needs_registry`; today on every target) and for a checker that accepts nothing. The image-checker branch `wip/image-checker-m1` has the ELF reader and census, no checker statement yet; this one uses the registry and claim interfaces R-0754 names | [R-0754](../../ROADMAP.md#r-0754) |
+| N2, N5, N7, V1, V2, V6, N4 | `ImageCheckerSound target claim accepts`: the checker is only its decision `accepts`; the reference, the execution policy and the witness images are the verifier's registry entry for `target` (`verifierRegistry`, whose reference must be the `nativeReference` entry). The entry has a witness image for each of the four producer witnesses `witnessPrograms` (`answer.con` checked and `trap.con` unchecked, on LCB and on LLVM, the programs of the image-checker branch's golden images), each for `target`, and `accepts` accepts every one of them; for every profile on `target` and every native model that follows the registered policy, an accepted image satisfies `ImageClaim.proposition` for `claim`: it decodes, has a readiness witness (`RunReady`), is `ImageCorrect`, and for `provedStack` is `ImageStackAdequate`. It is false against an empty registry (`imageCheckerSound_needs_registry`; today on every target), for an entry missing a producer witness (`imageCheckerSound_needs_producers`), for a checker that refuses any one registered witness however many others it accepts (`imageCheckerSound_needs_every_witness`, round 5: round 4 took the policy and witness list from the checker, so one accepted image could stand for the list) and for a checker that accepts nothing. Not stated: that the registered images are the compiler's production output, and that the registered policy admits every operating-system choice its model allows; both are R-0754's registration, which the checker cannot choose. The image-checker branch `wip/image-checker-m1` has the ELF reader, the census and the eight golden images, no checker statement or registry yet | [R-0754](../../ROADMAP.md#r-0754) |
 | P2 | `InventoryDigestsRetainedFiles`: `Trace.inventory plan trace` lists exactly the digests of `trace.files plan` | 7d.4 |
 
 ## Open items
@@ -330,9 +370,10 @@ a `def … : Prop` giving the exact statement; the file says nothing is proved.
   `literal + local`, `local + itself` through an added local, and a dead `let` whose addition traps
   on the unchecked route.
 - A dead-code mutant in the SSA producer for the `named binding never read` shape.
-- **The catalogue under the round-4 runner.** Not run in round 4: while it was written the host
-  ran many other sessions' builds, far past the limit of two heavy runs per machine. Run it with
-  round 3's `results.tsv` moved away (its header is refused).
+- **The catalogue under the round-5 runner.** Not run in rounds 4 and 5: while round 4 was
+  written the host ran many other sessions' builds, far past the limit of two heavy runs per
+  machine, and round 5 changed the runner again. Run it with round 3's `results.tsv` moved away
+  (its header is refused).
 - **Statement or proof script, for the other 17 theorem-build kills.** For each, repair only the
   failing proof under the mutant and check whether the unchanged statement still elaborates, as
   the round-3 review did for F3. Until then those rows say where the build stops, not that a
