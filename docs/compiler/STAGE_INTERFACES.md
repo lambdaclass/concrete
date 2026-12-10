@@ -295,8 +295,13 @@ cached binding rows) are admitted by data flow, not by their caller's name: each
 application's query must be a projection of the value one of the reservations
 (`reserveBlocks`, `reserveFirst`, `reserveCached`) returned to an enclosing `bind`,
 so the evaluation runs only after that reservation succeeds. The audit does not
-tie the graph or cache argument to the reservation; the reservations' units are
-proved equal to the reference's (`bindingRequirementsMetered_eq_first`,
+compare graph or cache arguments; the query's type does. A query is indexed by the
+graph and `isCopy` its reservation charged for (`BindingQuery graph isCopy`), and
+each evaluator takes a query with the indices of the graph or cache it reads, so a
+query reserved on one graph, or under one `isCopy`, and evaluated on another
+(not definitionally equal to it) fails to elaborate
+([controls](../../ConcreteChecks/SSARenaming/BindingQueryIndex.lean)). The
+reservations' units are proved equal to the reference's (`bindingRequirementsMetered_eq_first`,
 `bindingRequirementsMetered_eq_charged`). The plants include a wrapper calling an
 unmetered helper in the Work module, a recursive declaration nested under a
 reviewed name, a traversal bound by a `let` in `do` and by a `have`, and a cached

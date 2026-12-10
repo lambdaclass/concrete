@@ -242,19 +242,23 @@ private def chargeBlock {lang : LoweringLanguage EarlyTy} (site : Occurrence) (i
   eachRow site (fun edge => eachRow site (fun (arg : Sigma (MemoryRead EarlyTy lang.literal)) =>
     eachRow site (chargeBindingEvent site root target) arg.2.bindingEvents) edge.arguments) block.ending.successors
 
-/-- A binding query: the roots and the fact whose requirements are evaluated. Each reservation
-below returns the query it charged, and each requirement evaluator takes such a query, so an
-evaluation reads the result of its reservation and runs after it. The metering audit admits an
-evaluator only where its query is the value a reservation returned to the enclosing `bind`
+/-- A binding query on `graph` under `isCopy`: the roots and the fact whose requirements are
+evaluated. Each reservation below returns the query it charged, indexed by the graph and `isCopy`
+it charged for, and each requirement evaluator takes a query with the same indices as the graph,
+or the cache, it evaluates on. A query reserved on one graph therefore does not type-check as a
+query of another; every cache of one graph and `isCopy` is equal (`BindingCache` is a
+`Subsingleton`). The constructor is public: that an evaluator's query is the value a reservation
+returned to the enclosing `bind`, not one built in place, is checked by the metering audit
 (`scripts/checks/compiler/ssa_metering.lean`). -/
-structure BindingQuery where
+structure BindingQuery {lang : LoweringLanguage EarlyTy} (graph : MemoryGraph lang)
+    (isCopy : EarlyTy → Bool) where
   roots : List BlockId
   root : PlaceId
   ty : EarlyTy
 
 /-- The sealed requirement specification, evaluated for a reserved query. -/
 private def evaluateBindingRequirements {lang : LoweringLanguage EarlyTy}
-    (graph : MemoryGraph lang) (isCopy : EarlyTy → Bool) (query : BindingQuery) :
+    (graph : MemoryGraph lang) (isCopy : EarlyTy → Bool) (query : BindingQuery graph isCopy) :
     List BindingRequirement :=
   (bindingSpec (lang := lang)).val.reqs graph isCopy query.roots query.root query.ty
 
@@ -263,7 +267,7 @@ events compared with the fact. Returns the query it charged. -/
 def reserveBlocks {lang : LoweringLanguage EarlyTy} (site : Occurrence)
     (graph : MemoryGraph lang) (isCopy : EarlyTy → Bool) (roots : List BlockId)
     (root : PlaceId) (ty : EarlyTy) :
-    CheckM { query : BindingQuery // query = ⟨roots, root, ty⟩ } := do
+    CheckM { query : BindingQuery graph isCopy // query = ⟨roots, root, ty⟩ } := do
   chargeRows site roots
   let blocks ← meteredArrayRows site graph.blocks
   eachRow site (fun block => chargeBlock site isCopy root ty block) blocks.val
@@ -728,13 +732,13 @@ private theorem spends_graphPass {lang : LoweringLanguage EarlyTy} (site : Occur
 
 /-- The requirements of a reserved query, read from the cached block rows. -/
 def evaluateCachedRequirements {lang : LoweringLanguage EarlyTy} {graph : MemoryGraph lang}
-    {isCopy : EarlyTy → Bool} (cache : BindingCache graph isCopy) (query : BindingQuery) :
+    {isCopy : EarlyTy → Bool} (cache : BindingCache graph isCopy) (query : BindingQuery graph isCopy) :
     List BindingRequirement :=
   query.roots.map BindingRequirement.forbid ++ cache.rows.flatMap fun rows =>
     (scanParts (lang := lang)).val.requirements rows query.root query.ty
 
 theorem evaluateCachedRequirements_eq {lang : LoweringLanguage EarlyTy} {graph : MemoryGraph lang}
-    {isCopy : EarlyTy → Bool} (cache : BindingCache graph isCopy) (query : BindingQuery) :
+    {isCopy : EarlyTy → Bool} (cache : BindingCache graph isCopy) (query : BindingQuery graph isCopy) :
     evaluateCachedRequirements cache query =
       (bindingSpec (lang := lang)).val.reqs graph isCopy query.roots query.root query.ty := by
   rw [evaluateCachedRequirements, cache.rowsEq, bindingRequirements_eq_rows]
@@ -745,7 +749,7 @@ graph's `BindingCache`, built from that pass. -/
 def reserveFirst {lang : LoweringLanguage EarlyTy} (site : Occurrence)
     (graph : MemoryGraph lang) (isCopy : EarlyTy → Bool) (roots : List BlockId)
     (root : PlaceId) (ty : EarlyTy) :
-    CheckM { first : BindingQuery × BindingCache graph isCopy // first.1 = ⟨roots, root, ty⟩ } := do
+    CheckM { first : BindingQuery graph isCopy × BindingCache graph isCopy // first.1 = ⟨roots, root, ty⟩ } := do
   chargeRows site roots
   let blocks ← meteredArrayRows site graph.blocks
   let pass ← graphPass site isCopy root ty blocks.val
@@ -811,7 +815,7 @@ in one `chargeCount`. Returns the query it charged. -/
 def reserveCached {lang : LoweringLanguage EarlyTy} (site : Occurrence)
     (graph : MemoryGraph lang) (isCopy : EarlyTy → Bool) (cache : BindingCache graph isCopy)
     (roots : List BlockId) (root : PlaceId) (ty : EarlyTy) :
-    CheckM { query : BindingQuery // query = ⟨roots, root, ty⟩ } := do
+    CheckM { query : BindingQuery graph isCopy // query = ⟨roots, root, ty⟩ } := do
   chargeRows site roots
   chargeCount site graph.blocks.size
   chargeCount site (cache.tally.units root ty)
