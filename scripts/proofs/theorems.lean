@@ -11,7 +11,10 @@ source): every constant in the selected library. The proof-integrity checks
   PROOF_PKG=Concrete …
       selects compiler constants/imported modules; the default is ConcreteSpec. ConcreteSpecEvidence
       selects evidence only, and SpecAndEvidence selects both specification and evidence for export.
-      An unknown package fails before any row is written.
+      An unknown package fails before any row is written. `PROOF_PKG=ConcreteChecks` selects the
+      checks library (`ConcreteChecks.StageInterfaces`, every module under ConcreteChecks/). That
+      library has no root module, so this file does not import it: scripts/proofs/lib.sh runs a
+      temporary copy with an import of every ConcreteChecks source module added after the header.
   PROOF_MODE=encoded …
       one line per theorem: `<name as Lean writes it>\t<encoded name>` (encoding below). The first is
       what lean4export reads on its command line; the second is what the stream is compared by.
@@ -55,7 +58,8 @@ annotations and the let `nondep` flag (lean4export shares one index among expres
 `Expr` BEq, which ignores exactly those, so the export legitimately carries whichever spelling it
 met first).
 
-NEGATIVE CONTROLS. Declarations in this file under `ConcreteSpecControl`, `ConcreteSpecEvidenceControl` or `ConcreteControl`
+NEGATIVE CONTROLS. Declarations in this file under `ConcreteSpecControl`, `ConcreteSpecEvidenceControl`,
+`ConcreteControl` or `ConcreteChecksControl`
 belong to the corresponding package population. The checks insert their deliberately bad declarations (a `sorry`, a
 `native_decide`, an extra axiom) at the marker line below, in a temporary copy, and require the run to
 fail; nothing else is ever declared under that namespace.
@@ -200,13 +204,21 @@ def rowSafe : Name → Bool
 #eval show CoreM Unit from do
   let env ← getEnv
   let pkgString := (← IO.getEnv "PROOF_PKG").getD "ConcreteSpec"
-  unless ["ConcreteSpec", "ConcreteSpecEvidence", "Concrete", "SpecAndEvidence"].contains pkgString do
+  unless ["ConcreteSpec", "ConcreteSpecEvidence", "Concrete", "ConcreteChecks", "SpecAndEvidence"].contains
+      pkgString do
     throwError s!"unknown PROOF_PKG '{pkgString}'"
   let pkg := Name.mkSimple pkgString
   let mode := (← IO.getEnv "PROOF_MODE").getD "theorems"
   unless ["theorems", "encoded", "constants", "modules", "generated", "imported", "environment", "decls", "heads",
       "examples"].contains mode do
     throwError s!"unknown PROOF_MODE '{mode}'"
+  -- The checks library has no root module: its population is read only from the copy lib.sh
+  -- writes, which imports every ConcreteChecks module, and an environment without one is refused.
+  if pkg == `ConcreteChecks then
+    if ["decls", "imported"].contains mode || (← IO.getEnv "PROOF_ROOT_ENV") == some "1" then
+      throwError s!"PROOF_PKG=ConcreteChecks has no root module to import (PROOF_MODE={mode})"
+    unless env.header.moduleNames.any (·.getRoot == `ConcreteChecks) do
+      throwError "PROOF_PKG=ConcreteChecks: no ConcreteChecks module is imported (run through scripts/proofs/lib.sh)"
   let importRoot : IO Environment := do
     let root := if pkg == `SpecAndEvidence then `ConcreteSpecEvidence else pkg
     let arts ← match ← IO.getEnv "PROOF_SETUP" with

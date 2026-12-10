@@ -7,8 +7,9 @@
 #   E  no constant of ANY kind the three libraries declare (definitions, instances and
 #      generated helpers included, not only theorems) depends transitively on sorryAx, on
 #      Lean.ofReduceBool or Lean.ofReduceNat (what native_decide and `decide +native` reduce through),
-#      on Lean.trustCompiler, or on a generated `._native.` axiom;
-#   D  none of the libraries declares an axiom of its own;
+#      on Lean.trustCompiler, or on a generated `._native.` axiom; nor does any constant of the
+#      checks library (ConcreteChecks: controls and fixtures, imported module by module);
+#   D  none of the libraries, ConcreteChecks included, declares an axiom of its own;
 #   X  every `example`, which the kernel checks and Lean then discards (so E and D never see it),
 #      depends only on the standard axioms: in a copy of the library each `example` becomes a
 #      named declaration (scripts/proofs/lean_lex.py), the copy is built, and its axioms are
@@ -203,6 +204,13 @@ B=$(banned "$TMP/compiler-consts.tsv"); A=$(declared "$TMP/compiler-consts.tsv")
 [ -s "$TMP/compiler-consts.tsv" ] && [ -z "$B$A" ] \
   && ok "all compiler constants obey the axiom ban" \
   || no "compiler banned dependencies: $B; declared axioms: $A"
+# The checks library (controls and fixtures) is imported module by module (it has no root).
+PROOF_PKG=ConcreteChecks population constants > "$TMP/checks-consts.tsv" \
+  || { no "ConcreteChecks constant enumeration failed"; finish; }
+B=$(banned "$TMP/checks-consts.tsv"); A=$(declared "$TMP/checks-consts.tsv")
+[ -s "$TMP/checks-consts.tsv" ] && [ -z "$B$A" ] \
+  && ok "all $(grep -c . "$TMP/checks-consts.tsv") ConcreteChecks constants obey the axiom ban" \
+  || no "ConcreteChecks banned dependencies: $B; declared axioms: $A"
 PROOF_PKG=Concrete population imported > "$TMP/compiler-imported.txt" \
   || { no "compiler import enumeration failed"; finish; }
 { echo Concrete.lean; find Concrete -name '*.lean'; } | sed -E 's#\.lean$##; s#/#.#g' | sort -u > "$TMP/compiler-modules.txt"
@@ -474,6 +482,7 @@ environment_controls() {
 }
 environment_controls ConcreteSpec
 environment_controls ConcreteSpecEvidence
+environment_controls ConcreteChecks
 # A quoted name holding a tab would shift its row's columns (the axiom kind out of column 2) and
 # hide the axiom from `declared`; theorems.lean refuses every such name before writing a row.
 printf 'axiom ConcreteSpecControl.«a\tb» : 1 = 2\n' > "$TMP/c-tab.lean"
