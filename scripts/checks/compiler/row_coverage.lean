@@ -174,9 +174,11 @@ def stderrBytes (text : String) : List UInt8 :=
 
 /-- What a `con:` row's expectation claims, in the exact forms of the manifest header. -/
 inductive Claim where
-  /-- `exit STATUS STDERR` (stderr empty: an accepted run prints nothing) or
-  `llvm exit STATUS lcb resource RESOURCE BOUND MEASURED`. -/
+  /-- `exit STATUS STDERR` (stderr empty: an accepted run prints nothing). -/
   | exit (status : Nat)
+  /-- `llvm exit STATUS lcb resource RESOURCE BOUND MEASURED`: the LLVM route exits with STATUS and
+  the LCB route refuses at the resource bound. -/
+  | resource (status : Nat) (resource : String) (bound measured : Nat)
   /-- `trap KIND INDEX STDERR`, with non-empty stderr. -/
   | trap (kind : String) (slot : Nat) (stderr : List UInt8)
   /-- `refuse STATUS KIND RULE PRIMARY RELATED` or `pending-refusal STATUS KIND`: not counted. -/
@@ -208,8 +210,9 @@ def claim : List String → Except String Claim
     | none => .error "a trap slot that is not a number"
   | ["llvm", "exit", status, "lcb", "resource", resource, bound, measured] =>
     match status? status with
-    | some n => if !resource.isEmpty && bound.toNat?.isSome && measured.toNat?.isSome then .ok (.exit n)
-      else .error "a resource row with a malformed resource, bound or measurement"
+    | some n => match bound.toNat?, measured.toNat? with
+      | some b, some m => if resource.isEmpty then .error "a resource row without a resource" else .ok (.resource n resource b m)
+      | _, _ => .error "a resource row with a malformed bound or measurement"
     | none => .error "an exit status that is not a number at most 255"
   | ["refuse", status, kind, rule, primary, related] =>
     if status.toNat?.isNone || [kind, primary, related].any (·.isEmpty) then
@@ -222,7 +225,7 @@ def claim : List String → Except String Claim
 
 /-- The registered production profile at a fixed target. The front end, the Core evaluator, the
 LCB body and its trap table do not depend on the target; LCB's assembly, which this measure does
-not use, does. -/
+not use, does (a resource row's refusal comes from LCB's job admission, before assembly). -/
 def profile := Concrete.Driver.productionProfile .lcb Backend.LCB.Target.x86_64Linux
   Concrete.Driver.productionSSAWork
 
@@ -233,19 +236,35 @@ def trapKindName : ConcreteSpec.Core.TrapKind → String
   | .overflow => "arithmeticOverflow"
   | k => k.name
 
+/-- An exit status against the Core evaluator on the admitted program (as `slice0_bir.lean`
+checks it). -/
+def verifyExit (src : Source) (status : Nat) : Except String Unit := do
+  let .ok ast := Concrete.Parse.parseForDriver src | throw "the parser refuses it"
+  let .ok core := Concrete.Admission.prepareParsed .admission ast | throw "admission refuses it"
+  let p := Concrete.Core.toCore core.program
+  unless Concrete.Core.run p (p.body.length + 1) == .exit status do
+    throw s!"the Core evaluator does not exit with {status}"
+
 /-- Check an accepted row's claim against the registered compiler: an exit status against the
-Core evaluator on the admitted program (as `slice0_bir.lean` checks it); a trap against the
-registered unchecked LCB run: LCB's evaluator on its body must trap at the claimed slot (the
-registered return-word ABI), and the registered trap table's entry at that slot must have the
-claimed kind and render the claimed trap line. -/
+Core evaluator (`verifyExit`); a resource row's exit status the same way, and its refusal as the
+registered checked LCB route's at the profile (`Driver.run`, its failure rendered by
+`Failure.toRefusal`): exactly `backendResource "LCB" RESOURCE MEASURED BOUND`, with the
+measurement above the bound, as `slice0_bir.lean` checks it, so a label, a bound or a measurement
+the compiler does not report is refused; a trap against the registered unchecked LCB run: LCB's
+evaluator on its body must trap at the claimed slot (the registered return-word ABI), and the
+registered trap table's entry at that slot must have the claimed kind and render the claimed trap
+line. -/
 def verify (src : Source) : Claim → Except String Unit
   | .refusal => .ok ()
-  | .exit status => do
-    let .ok ast := Concrete.Parse.parseForDriver src | throw "the parser refuses it"
-    let .ok core := Concrete.Admission.prepareParsed .admission ast | throw "admission refuses it"
-    let p := Concrete.Core.toCore core.program
-    unless Concrete.Core.run p (p.body.length + 1) == .exit status do
-      throw s!"the Core evaluator does not exit with {status}"
+  | .exit status => verifyExit src status
+  | .resource status resource bound measured => do
+    verifyExit src status
+    match Concrete.Driver.run (Concrete.Driver.production profile) .checked src with
+    | .error failure =>
+      let refusal := failure.toRefusal .lcb
+      unless refusal == .backendResource "LCB" resource measured bound && measured > bound do
+        throw s!"the registered LCB route refuses with `{refusal.render}`, not LCB {resource}: {measured} exceeds {bound}"
+    | .ok _ => throw "the registered LCB route accepts it"
   | .trap kind slot stderr => do
     let .ok carriers := Concrete.Driver.carriers (Concrete.Driver.production profile) .unchecked src
       | throw "the registered unchecked route refuses it"
@@ -259,6 +278,27 @@ def verify (src : Source) : Claim → Except String Unit
       throw s!"the registered trap table's slot {slot} has kind {trapKindName entry.kind}, not {kind}"
     unless (entry.diagnosticLine src.project).map (·.toUTF8.toList) == some stderr do
       throw s!"the registered trap line of slot {slot} differs from the row's stderr"
+
+/-- The controls of a resource row's claim (run when this file elaborates, from the repository
+root): the registered row's claim holds; the same row with an invented resource label, another
+bound or another measurement, and an invented label on a program the compiler accepts, are each
+refused by `verify`. -/
+def resourceControls : IO Unit := do
+  let check (path expect : String) (holds : Bool) : IO Unit := do
+    let .ok input := Concrete.Stages.Input.load path (← IO.FS.readBinFile path)
+      | throw (IO.userError s!"resource control: invalid project path {path}")
+    let .ok claimed := claim (expect.splitOn " ")
+      | throw (IO.userError s!"resource control: `{expect}` does not parse")
+    unless (verify input.stageSource claimed).toOption.isSome == holds do
+      throw (IO.userError s!"resource control: `{expect}` on {path} is {if holds then "refused" else "accepted"}")
+  let limit := "tests/slice0/lcb_value_limit.con"
+  check limit "llvm exit 42 lcb resource values 488 1924" true
+  check limit "llvm exit 42 lcb resource bogus 488 1924" false
+  check limit "llvm exit 42 lcb resource values 489 1924" false
+  check limit "llvm exit 42 lcb resource values 488 1925" false
+  check "tests/slice0/answer.con" "llvm exit 42 lcb resource bogus 10 11" false
+
+#eval resourceControls
 
 def main (args : List String) : IO UInt32 := do
   let manifest := args.headD "tests/manifest.tsv"
@@ -297,7 +337,7 @@ def main (args : List String) : IO UInt32 := do
     if let .error why := verify input.stageSource claimed then
       IO.eprintln s!"{id}: the expectation `{expect}` is not the registered compiler's: {why}"; bad := bad + 1; continue
     let (exit, trapSlot) := match claimed with
-      | .exit n => (some n, none)
+      | .exit n | .resource n .. => (some n, none)
       | .trap _ k _ => (none, some k)
       | .refusal => (none, none)
     match frontEnd input.stageSource with
