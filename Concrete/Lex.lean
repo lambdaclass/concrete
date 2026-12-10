@@ -1536,49 +1536,47 @@ theorem decimal_prefixed_refused {c : Nat} {tail digits suffixInput suffix rest 
     ⟨hs, _⟩ | ⟨hs, _⟩ | ⟨hs, _⟩ | ⟨hs, _⟩) <;>
     simp [intTySpelling, hci, hcu] at hs
 
+/-- An integer literal's radix prefix is the one `splitRadix` selects: a decimal run never
+starts with `0b`, `0o` or `0x` (`decimal_prefixed_refused`). -/
+theorem splitRadix_of_integer {radix : Radix} {digitInput digits suffixInput suffix rest : List Nat}
+    {typeSuffix : Option ConcreteSpec.IntTy} (hrun : DigitRun radix digitInput digits suffixInput)
+    (hident : IdentBody suffixInput suffix rest) (hsuffix : SuffixAccepted suffix typeSuffix) :
+    splitRadix (radix.basePrefix ++ digitInput) = (radix, digitInput) := by
+  cases radix with
+  | binary | octal | hexadecimal => rfl
+  | decimal =>
+    cases digitInput with
+    | nil => rfl
+    | cons c tail =>
+      by_cases hc : c = 48
+      · subst c
+        cases tail with
+        | nil => rfl
+        | cons d rest =>
+          by_cases hb : d = 98
+          · subst d
+            exact (decimal_prefixed_refused (by decide) (by decide) (by decide) (by decide)
+              hrun hident hsuffix).elim
+          · by_cases ho : d = 111
+            · subst d
+              exact (decimal_prefixed_refused (by decide) (by decide) (by decide) (by decide)
+                hrun hident hsuffix).elim
+            · by_cases hx : d = 120
+              · subst d
+                exact (decimal_prefixed_refused (by decide) (by decide) (by decide) (by decide)
+                  hrun hident hsuffix).elim
+              · simp [splitRadix, hb, ho, hx, Radix.basePrefix]
+      · simp [splitRadix, hc, Radix.basePrefix]
+
 /-- Every declarative integer is recognized with the same token and remainder. -/
 theorem integerLiteral_complete {cs : List Nat} {out : IntegerToken}
     (h : IntegerLiteral cs out) : integerLiteral cs = .ok (some out) := by
   cases h with
-  | @intro radix input digitInput digits suffixInput suffix rest typeSuffix hinput
-      hrun hacc hident hsuffix =>
+  | intro hinput hrun hacc hident hsuffix =>
     cases hinput
-    cases radix with
-    | binary =>
-      simpa [integerLiteral, splitRadix, Radix.basePrefix] using
-        (integerDigits_complete hrun hacc hident hsuffix)
-    | octal =>
-      simpa [integerLiteral, splitRadix, Radix.basePrefix] using
-        (integerDigits_complete hrun hacc hident hsuffix)
-    | hexadecimal =>
-      simpa [integerLiteral, splitRadix, Radix.basePrefix] using
-        (integerDigits_complete hrun hacc hident hsuffix)
-    | decimal =>
-      have hsplit : splitRadix digitInput = (.decimal, digitInput) := by
-        cases digitInput with
-        | nil => rfl
-        | cons c tail =>
-          by_cases hc : c = 48
-          · subst c
-            cases tail with
-            | nil => rfl
-            | cons d rest =>
-              by_cases hb : d = 98
-              · subst d
-                exact (decimal_prefixed_refused (by decide) (by decide) (by decide) (by decide)
-                  hrun hident hsuffix).elim
-              · by_cases ho : d = 111
-                · subst d
-                  exact (decimal_prefixed_refused (by decide) (by decide) (by decide) (by decide)
-                    hrun hident hsuffix).elim
-                · by_cases hx : d = 120
-                  · subst d
-                    exact (decimal_prefixed_refused (by decide) (by decide) (by decide) (by decide)
-                      hrun hident hsuffix).elim
-                  · simp [splitRadix, hb, ho, hx]
-          · simp [splitRadix, hc]
-      simpa [integerLiteral, hsplit, Radix.basePrefix] using
-        (integerDigits_complete hrun hacc hident hsuffix)
+    unfold integerLiteral
+    rw [splitRadix_of_integer hrun hident hsuffix]
+    exact integerDigits_complete hrun hacc hident hsuffix
 
 /-- Integer-literal decompositions are unique. -/
 theorem integerLiteral_unique {cs : List Nat} {out₁ out₂ : IntegerToken}
@@ -3084,39 +3082,6 @@ private theorem digitRun_split {radix : Radix} {input digits rest : List Nat}
   | stop => rfl
   | cons _ _ ih => simp [ih]
 
-/-- An integer token's radix prefix is the one the scanner selects. -/
-private theorem splitRadix_of_integer {radix : Radix} {digitInput digits suffixInput suffix rest : List Nat}
-    {typeSuffix : Option ConcreteSpec.IntTy} (hrun : DigitRun radix digitInput digits suffixInput)
-    (hacc : DigitsAccepted radix digits) (hident : IdentBody suffixInput suffix rest)
-    (hsuffix : SuffixAccepted suffix typeSuffix) :
-    splitRadix (radix.basePrefix ++ digitInput) = (radix, digitInput) := by
-  have literal := integerLiteral_complete (IntegerLiteral.intro rfl hrun hacc hident hsuffix)
-  cases radix with
-  | binary | octal | hexadecimal => rfl
-  | decimal =>
-    cases digitInput with
-    | nil => rfl
-    | cons c tail =>
-      by_cases hc : c = 48
-      · subst c
-        cases tail with
-        | nil => rfl
-        | cons d rest =>
-          by_cases hb : d = 98
-          · subst d
-            exact (decimal_prefixed_refused (by decide) (by decide) (by decide) (by decide)
-              hrun hident hsuffix).elim
-          · by_cases ho : d = 111
-            · subst d
-              exact (decimal_prefixed_refused (by decide) (by decide) (by decide) (by decide)
-                hrun hident hsuffix).elim
-            · by_cases hx : d = 120
-              · subst d
-                exact (decimal_prefixed_refused (by decide) (by decide) (by decide) (by decide)
-                  hrun hident hsuffix).elim
-              · simp [splitRadix, hb, ho, hx, Radix.basePrefix]
-      · simp [Radix.basePrefix, splitRadix_of_not_zero hc]
-
 /-- **One-token completeness.** Every declarative token is scanned with its spelling, suffix and
 parser value, unless its digit run exceeds the scanner's limit. -/
 private theorem nextToken_complete {fileId : ConcreteSpec.Core.FileId} {input lexeme rest : List Nat}
@@ -3131,7 +3096,7 @@ private theorem nextToken_complete {fileId : ConcreteSpec.Core.FileId} {input le
     rw [identifier_complete ident]
     rfl
   | @integer radix digitInput digits suffixInput suffix rest ty hrun hacc hident hsuffix =>
-    have split := splitRadix_of_integer hrun hacc hident hsuffix
+    have split := splitRadix_of_integer hrun hident hsuffix
     have notIdent : identifier (radix.basePrefix ++ digitInput) = none := by
       cases radix with
       | binary | octal | hexadecimal => exact identifier_of_not_start (by decide)
@@ -3494,7 +3459,7 @@ private theorem tokenizes_integer {input lexeme rest : List Nat} {value : TokenV
     ∃ n ty, IntegerLiteral input ⟨lexeme, n, ty, rest⟩ ∧ value = .integer n (splitRadix input).1 ty := by
   cases h with
   | integer run accepted ident suffix =>
-    rw [splitRadix_of_integer run accepted ident suffix]
+    rw [splitRadix_of_integer run ident suffix]
     exact ⟨_, _, .intro rfl run accepted ident suffix, rfl⟩
   | word =>
     unfold wordValue at kind
