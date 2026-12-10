@@ -132,7 +132,7 @@ if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 && $shard != rows ]]; then
     test -s .lake/build/lib/lean/ConcreteChecks/Unlisted.olean
     sed -i 's/"ConcreteChecks\.+"/"ConcreteChecks.StageInterfaces.+"/' lakefile.toml
     rc=0
-    bounded_tool -c bounded_helper_class tests:stage-plant-glob bounded 60 "${stage_controls[@]}" >"$work/plant.log" 2>&1 || rc=$?
+    bounded_tool -c bounded_helper_class -l "$work/plant.log" tests:stage-plant-glob bounded 60 "${stage_controls[@]}" >"$work/plant.log" 2>&1 || rc=$?
     if [[ $rc != 1 ]] || ! has_match -Fx "missing from ConcreteChecks.StageInterfaces: $root_module" <"$work/plant.log" ||
         ! has_match -Fx 'missing from ConcreteChecks.StageInterfaces: ConcreteChecks/Unlisted.lean' <"$work/plant.log"; then
       cat "$work/plant.log" >&2
@@ -393,13 +393,14 @@ check_cli_output_failure() {
   shift 2
   local rc=0
   local diagnostic="$work/ctl/$label.stderr"
-  bounded_tool -c bounded_helper_class tests:cli-output-failure bounded "$native_secs" bash -c '
+  bounded_tool -c bounded_program_class tests:cli-output-failure bounded "$native_secs" bash -c '
     fd=$1
     shift
+    # A descriptor this wrapper cannot open is its own failure (126), not the CLI'\''s answer.
     if [ -c /dev/full ]; then
-      exec 3>/dev/full
+      exec 3>/dev/full || exit 126
     else
-      exec 3</dev/null
+      exec 3</dev/null || exit 126
     fi
     if [ "$fd" = 1 ]; then
       exec "$@" 1>&3 3>&-
@@ -983,7 +984,8 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
       *) code=${manifest_case^^} ;;
     esac
     rc=0
-    bounded "$native_secs" "${cli[@]}" build answer.con -o output/ --backend llvm \
+    bounded_tool -c cli_class -l "$project_dir/stderr" tests:manifest-refusal \
+      bounded "$native_secs" "${cli[@]}" build answer.con -o output/ --backend llvm \
       >"$project_dir/stdout" 2>"$project_dir/stderr" || rc=$?
     test "$rc" = 1
     test ! -e "$project_dir/output"
@@ -998,7 +1000,8 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
   write_ssa_budget_program "$project_dir/budget.con"
   for backend in llvm lcb; do
     rc=0
-    bounded "$native_secs" "${cli[@]}" build budget.con -o "budget-$backend/" --backend "$backend" \
+    bounded_tool -c cli_class -l "$project_dir/stderr" tests:ssa-default-limit \
+      bounded "$native_secs" "${cli[@]}" build budget.con -o "budget-$backend/" --backend "$backend" \
       >"$project_dir/stdout" 2>"$project_dir/stderr" || rc=$?
     display=LLVM
     [ "$backend" = lcb ] && display=LCB
@@ -1035,7 +1038,8 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
         'budgets = { ssa-work-ticks = 1_000 }\n'; do
       printf "$pin$form" >"$pinned_dir/Concrete.toml"
       rc=0
-      bounded "$native_secs" "${pinned_cli[@]}" build budget.con -o "$out/" --backend "$backend" \
+      bounded_tool -c cli_class -l "$pinned_dir/stderr" tests:ssa-tight-limit \
+        bounded "$native_secs" "${pinned_cli[@]}" build budget.con -o "$out/" --backend "$backend" \
         >"$pinned_dir/stdout" 2>"$pinned_dir/stderr" || rc=$?
       printf 'BACKEND-LIMIT: incomplete (%s backend: SSA checking: attempted tick 1,001 exceeds `budgets.ssa-work-ticks` = 1,000 in `Concrete.toml`)\n' \
         "$display" >"$pinned_dir/expected-stderr"
@@ -1050,7 +1054,9 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     done
     printf "$pin"'[budgets]\nssa-work-ticks = 200_000_000\n' >"$pinned_dir/Concrete.toml"
     rc=0
-    bounded "$native_secs" "${pinned_cli[@]}" build budget.con -o "$out/" --backend "$backend" \
+    # A tool failure (a failed link, a missing CLI) is INCOMPLETE, not a failed check (cli_class).
+    bounded_tool -c cli_class -l "$pinned_dir/stderr" tests:ssa-override-build \
+      bounded "$native_secs" "${pinned_cli[@]}" build budget.con -o "$out/" --backend "$backend" \
       >"$pinned_dir/stdout" 2>"$pinned_dir/stderr" || rc=$?
     status=missing
     if [ "$rc" = 0 ] && [ -x "$pinned_dir/$out/$backend.exe" ]; then
@@ -1091,7 +1097,8 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
             expected="MANIFEST-KEY: Concrete.toml has unknown table '[policy]' [rule ConcreteSpec.Project.Manifest.SchemaItemKnown@3, Concrete.toml, bytes 69..75]" ;;
         esac
         rc=0
-        bounded "$native_secs" "${pinned_cli[@]}" build budget.con -o "$out/" --backend "$backend" \
+        bounded_tool -c cli_class -l "$pinned_dir/stderr" tests:ssa-manifest-refusal \
+          bounded "$native_secs" "${pinned_cli[@]}" build budget.con -o "$out/" --backend "$backend" \
           >"$pinned_dir/stdout" 2>"$pinned_dir/stderr" || rc=$?
         printf '%s\n' "$expected" >"$pinned_dir/expected-stderr"
         if [ "$rc" = 1 ] && [ ! -s "$pinned_dir/stdout" ] && cmp -s "$pinned_dir/expected-stderr" "$pinned_dir/stderr" &&
@@ -1130,7 +1137,7 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
   expected_receipt="$project_dir/runtime-premises.expected"
   # The catalog projection writes the receipt to its own output file, never through stdout.
   receipt_lean=scripts/checks/compiler/runtime_premises.lean
-  if ! bounded_tool -c bounded_helper_class tests:runtime-receipt \
+  if ! bounded_tool -c bounded_helper_class -l "$project_dir/runtime-premises.log" tests:runtime-receipt \
       bounded "$emit_secs" lake lean "$receipt_lean" -- --run "$receipt_lean" "$expected_receipt" \
       >"$project_dir/runtime-premises.log" 2>&1; then
     cat "$project_dir/runtime-premises.log" >&2
@@ -1389,7 +1396,7 @@ while IFS=$'\t' read -r name program expect; do
 done <<<"$rows"
 if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" = 1 ]; then exit "$fail"; fi
 help_rc=0
-bounded_tool -c bounded_helper_class tests:help bounded "$native_secs" "$cli_bin" help >"$work/ctl/help.stdout" 2>"$work/ctl/help.stderr" || help_rc=$?
+bounded_tool -c bounded_program_class tests:help bounded "$native_secs" "$cli_bin" help >"$work/ctl/help.stdout" 2>"$work/ctl/help.stderr" || help_rc=$?
 count=$((count + 1))
 # The canonical invalid-backend row also specifies the successful help text.
 awk -F '\t' '$2 == "cli:invalid-backend" && sub(/^diagnostic 3 USAGE /, "", $3) {

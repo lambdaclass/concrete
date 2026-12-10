@@ -1,8 +1,9 @@
 import Concrete.Driver.Registry
+import Concrete.CheckAnswer
 
 open Concrete ConcreteSpec.Surface0
 
-def main : IO Unit := do
+def main : IO UInt32 := Concrete.CheckAnswer.check do
   let limit := Lex.integerDigitLimit
   let digits := String.ofList (List.replicate limit '0')
   -- A malformed suffix at the boundary is syntax. Prefix and suffix consume no digit budget.

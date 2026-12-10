@@ -14,15 +14,29 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 source scripts/checks/lib/git_sandbox.sh
 git_sandbox
 work=$(mktemp -d)
+# Every tool runs through bounded_tool (lib/bounded.sh) at a registered site
+# (scripts/checks/compiler/wrong_compiler.lean, `toolSites`): a tool's failure (Lake or Lean without
+# a source error, a probe run that reports no answer, a failed helper) makes this gate INCOMPLETE
+# (exit 3), never a failed check.
+trap 'rc=$?; bounded_summary || true
+  if declare -F bounded_incomplete >/dev/null && bounded_incomplete; then
+    echo "INCOMPLETE: a bounded run timed out twice or lost its runner, or a tool failed (status $rc); not a pass"; rc=3
+  fi
+  rm -rf "$work"; exit "$rc"' EXIT
 BOUNDED_PARENT="$work"
 source scripts/checks/lib/bounded.sh
-trap 'bounded_summary; rm -rf "$work"' EXIT
+# lake_class, for bounded_tool.
+source scripts/checks/lib/slice0_sources.sh
 # The probed roots are every module the lakefile's targets build (libraries' roots and globs, the
 # executable's root), read from lakefile.toml by mutant_build, never a hand-written list. Dynamic
 # imports are invisible to Lake's import scan, so build exactly these roots first.
-mapfile -t roots < <(python3 -I scripts/checks/lib/mutant_build.py workspace-modules)
-[ "${#roots[@]}" -gt 0 ] || { echo "import fidelity: lakefile.toml names no module" >&2; exit 1; }
-bounded_run -i /dev/null 1800 -- lake build "${roots[@]}"
+roots_list=$(bounded_tool fidelity:workspace-modules \
+  bounded_run -i /dev/null 60 -- python3 -I scripts/checks/lib/mutant_build.py workspace-modules)
+mapfile -t roots <<<"$roots_list"
+[ -n "$roots_list" ] && [ "${#roots[@]}" -gt 0 ] || { echo "import fidelity: lakefile.toml names no module" >&2; exit 1; }
+bounded_tool -c lake_class -l "$work/lake-build.log" fidelity:library-build \
+  bounded_run -i /dev/null 1800 -- lake build "${roots[@]}" >"$work/lake-build.log" 2>&1 ||
+  { tail -n 200 "$work/lake-build.log" >&2; echo "import fidelity: lake build failed" >&2; exit 1; }
 # Sealed modules: the pinned stage-interface manifest (scripts/checks/stage_interfaces.sh).
 awk '{ sub(/\.lean$/, "", $2); gsub("/", ".", $2); print $2 }' scripts/checks/lib/stage_interfaces.sha256 \
   >"$work/sealed.txt"
@@ -30,7 +44,9 @@ awk '{ sub(/\.lean$/, "", $2); gsub("/", ".", $2); print $2 }' scripts/checks/li
 project_lib=$(pwd)/.lake/build/lib/lean
 # Pinned Lake packages (lean-compiler-backend today) live under the manifest's packages directory;
 # the owners mode covers their definitions too (owners in the probe below).
-dep_root=$(pwd)/$(python3 -I -c 'import json, sys; print(json.load(sys.stdin).get("packagesDir", ".lake/packages"))' <lake-manifest.json)
+packages_dir=$(bounded_tool fidelity:packages-dir bounded_run -i lake-manifest.json 60 -- \
+  python3 -I -c 'import json, sys; print(json.load(sys.stdin).get("packagesDir", ".lake/packages"))')
+dep_root=$(pwd)/$packages_dir
 
 # ISS-0085 import fidelity. Lean realizes a reserved name (f.eq_def, f.eq_<n>, f.eq_unfold, f.induct,
 # f.fun_cases, f.match_<n>.congr_eq_<m>, ...) lazily, in the first module that needs it, often with
@@ -69,7 +85,8 @@ dep_root=$(pwd)/$(python3 -I -c 'import json, sys; print(json.load(sys.stdin).ge
 #   the environment the export was made from, so no row can make its declaration-fidelity step
 #   compare two realizations; that step itself fails if one ever does.
 
-cat >"$work/import_fidelity.lean" <<'LEAN'
+mkdir -p "$work/probe"
+cat >"$work/probe/ImportFidelityProbe.lean" <<'LEAN'
 module
 import Lean
 import all Lean.Elab.Idbg
@@ -342,7 +359,7 @@ def exports (roots : List String) : IO UInt32 := do
         IO.println s!"{root}\t{name}"
   return 0
 
-public def main (args : List String) : IO UInt32 := do
+public def probeMain (args : List String) : IO UInt32 := do
   initSearchPath (← findSysroot)
   match args with
   | "census" :: projectLib :: depRoot :: sealedList :: exceptions :: root :: others =>
@@ -354,7 +371,20 @@ public def main (args : List String) : IO UInt32 := do
   | "exports" :: root :: others => exports (root :: others)
   | _ => throw (IO.userError "usage: census LIB DEPS SEALED EXCEPTIONS ROOT... | owners LIB DEPS SEALED PINS ROOT... | exports ROOT...")
 LEAN
-probe=(lean -DwarningAsError=true -DautoImplicit=false --run "$work/import_fidelity.lean")
+# The probe is a `module` (for `import all`), which cannot import the non-module
+# Concrete.CheckAnswer: it is compiled once, and run through a non-module file that reports its
+# status as its answer (an exception that escapes it is answer 1, as before).
+cat >"$work/probe/ImportFidelityRun.lean" <<'LEAN'
+import ImportFidelityProbe
+import Concrete.CheckAnswer
+
+def main (args : List String) : IO UInt32 :=
+  Concrete.CheckAnswer.run (probeMain args)
+LEAN
+bounded_tool -c lake_class -l "$work/probe/build.log" fidelity:probe-build \
+  bounded_run -i /dev/null 300 -- lake env lean --root="$work/probe" -DwarningAsError=true -DautoImplicit=false \
+  -o "$work/probe/ImportFidelityProbe.olean" "$work/probe/ImportFidelityProbe.lean" >"$work/probe/build.log" 2>&1 ||
+  { cat "$work/probe/build.log" >&2; echo "import fidelity: elaborating the probe failed" >&2; exit 1; }
 
 # Keep the fixture closure small so it has no unrelated baseline divergences.
 # Importing this module alone does not realize countOperand.eq_2.
@@ -461,21 +491,27 @@ LEAN
 
 for module in CensusNeither CensusReference CensusConsumer CensusThird Eq/Defs Eq/Owned \
     Eq/SealedEquations/Defs Eq/UseBare Eq/UseOwned Eq/UseSealed Eq/UsePlant; do
-  bounded_run -i /dev/null 120 -- lake env bash -c '
-    export LEAN_PATH="$1:$LEAN_PATH"
-    exec lean --root="$1" -DwarningAsError=true -DautoImplicit=false -o "$1/$2.olean" "$1/$2.lean"
-  ' _ "$work" "$module"
+  bounded_tool -c lake_class -l "$work/module.log" fidelity:control-module \
+    bounded_run -i /dev/null 120 -- lake env bash -c '
+      export LEAN_PATH="$1:$LEAN_PATH"
+      exec lean --root="$1" -DwarningAsError=true -DautoImplicit=false -o "$1/$2.olean" "$1/$2.lean"
+    ' _ "$work" "$module" >"$work/module.log" 2>&1 ||
+    { cat "$work/module.log" >&2; echo "import fidelity: elaborating $module failed" >&2; exit 1; }
 done
 
-# Lake supplies the dependency search path. Add the disposable modules to it
-# inside the Lake environment, leaving the repository build untouched.
-control_probe=(lake env bash -c 'export LEAN_PATH="$1:$LEAN_PATH"; shift; exec "$@"' _ "$work" "${probe[@]}")
+# Lake supplies the dependency search path. Add the compiled probe, and for the controls the
+# disposable modules, to it inside the Lake environment, leaving the repository build untouched.
+probe=(lake env bash -c 'export LEAN_PATH="$1:$LEAN_PATH"; shift; exec lean --run "$@"' _ "$work/probe"
+  "$work/probe/ImportFidelityRun.lean")
+control_probe=(lake env bash -c 'export LEAN_PATH="$1:$2:$LEAN_PATH"; shift 2; exec lean --run "$@"' _ "$work"
+  "$work/probe" "$work/probe/ImportFidelityRun.lean")
 expect_rejection() {
   local control=$1
   local expected=$2
   shift 2
   local rc=0
-  bounded_run -i /dev/null 120 -- "${control_probe[@]}" "$@" >"$work/control.log" 2>&1 || rc=$?
+  bounded_tool -c bounded_helper_class -l "$work/control.log" fidelity:control-probe \
+    bounded_run -i /dev/null 120 -- "${control_probe[@]}" "$@" >"$work/control.log" 2>&1 || rc=$?
   printf '%s\n' "$expected" | sort >"$work/expected.log"
   sort -o "$work/control.log" "$work/control.log"
   if [ "$rc" != 1 ] || ! cmp -s "$work/expected.log" "$work/control.log"; then
@@ -503,7 +539,8 @@ expect_rejection absent-from-reference "shared declaration differs at $pair" \
 
 printf '%s\tISS-0085\tDisposable modules realize the equation with distinct private support.\n' \
   "$pair" >"$work/control.tsv"
-bounded_run -i /dev/null 120 -- "${control_probe[@]}" "${census[@]}" "$work/control.tsv" \
+bounded_tool -c bounded_helper_class fidelity:control-census \
+  bounded_run -i /dev/null 120 -- "${control_probe[@]}" "${census[@]}" "$work/control.tsv" \
   CensusReference CensusConsumer
 
 consumer_third="$equation"$'\t'"CensusConsumer"$'\t'"CensusThird"$'\t'"$consumer_digest"$'\t'"$third_digest"
@@ -527,7 +564,8 @@ stale ISS-0085 exception at $wrong_pair" \
 expect_rejection unsealed-pair "exception row between unsealed owned modules at $pair: realize the definition's equations in one module both import" \
   census "$work" - "$work/no-sealed.txt" "$work/control.tsv" CensusReference CensusConsumer
 echo CensusReference >"$work/sealed-reference.txt"
-bounded_run -i /dev/null 120 -- "${control_probe[@]}" census "$work" - "$work/sealed-reference.txt" \
+bounded_tool -c bounded_helper_class fidelity:sealed-census \
+  bounded_run -i /dev/null 120 -- "${control_probe[@]}" census "$work" - "$work/sealed-reference.txt" \
   "$work/control.tsv" CensusReference CensusConsumer
 
 # Owners. An owned definition and a sealed definer's owner module leave their importers nothing,
@@ -541,7 +579,8 @@ expect_counts() {
   local control=$1
   local expected=$2
   shift 2
-  bounded_run -i /dev/null 120 -- "${control_probe[@]}" "$@" >"$work/counts.log"
+  bounded_tool -c bounded_helper_class fidelity:control-counts \
+    bounded_run -i /dev/null 120 -- "${control_probe[@]}" "$@" >"$work/counts.log"
   if [ "$(cat "$work/counts.log")" != "$expected" ]; then
     echo "ISS-0085: control $control counted '$(cat "$work/counts.log")', expected '$expected'" >&2
     exit 1
@@ -580,7 +619,8 @@ expect_rejection stale-reseal-item "stale reseal item Eq.Defs"$'\t'"Eq.UseSealed
 # Toolchain-bump fixture: the decided owner form must keep realizing every name the downstream uses
 # need, so the importers export no declaration of the definitions' namespace, whatever Lean
 # reserves; only the sealed owner's importer realizes the private names, exactly those pinned above.
-bounded_run -i /dev/null 120 -- "${control_probe[@]}" exports Eq.UseOwned Eq.UseSealed >"$work/exports.log"
+bounded_tool -c bounded_helper_class fidelity:exports \
+  bounded_run -i /dev/null 120 -- "${control_probe[@]}" exports Eq.UseOwned Eq.UseSealed >"$work/exports.log"
 if grep -P '^Eq\.UseOwned\t(U\.|_private\.Eq\.)|^Eq\.UseSealed\t(T\.|_private\.Eq\.(?!Defs\.0\.T\.hid\.))' "$work/exports.log" >&2; then
   echo "ISS-0085: an importer of an equation owner realizes the names above itself" >&2
   exit 1
@@ -625,11 +665,13 @@ expect_rejection package-violation "$(lines 'equation lemma NAME of Eq.Defs is e
 expect_rejection package-pair "exception row between unsealed owned modules at $pair: realize the definition's equations in one module both import" \
   census - "$work" "$work/no-sealed.txt" "$work/control.tsv" CensusReference CensusConsumer
 
-bounded_run -i /dev/null 120 -- lake env "${probe[@]}" census "$project_lib" "$dep_root" "$work/sealed.txt" \
+bounded_tool -c bounded_helper_class fidelity:census \
+  bounded_run -i /dev/null 120 -- "${probe[@]}" census "$project_lib" "$dep_root" "$work/sealed.txt" \
   scripts/checks/compiler/import_fidelity_exceptions.tsv "${roots[@]}"
 echo "ok   import fidelity (ISS-0085): every shared declaration of the lakefile's modules is one realization or a listed exception"
 pins=scripts/checks/compiler/import_fidelity_reseal.tsv
-bounded_run -i /dev/null 120 -- lake env "${probe[@]}" owners "$project_lib" "$dep_root" "$work/sealed.txt" "$pins" \
+bounded_tool -c bounded_helper_class fidelity:owners \
+  bounded_run -i /dev/null 120 -- "${probe[@]}" owners "$project_lib" "$dep_root" "$work/sealed.txt" "$pins" \
   "${roots[@]}" >"$work/owners.log"
 read -r checked sealed_pairs sealed_private own_definition matcher_support package_owned <"$work/owners.log"
 echo "ok   import fidelity (ISS-0085): each of the $checked equation lemmas of project definitions exported outside their definer (public, or private to the definer) is exported by its owner alone, except the $((sealed_pairs + sealed_private)) reseal items pinned in $pins ($sealed_pairs exported by one sealed module for another, $sealed_private private to a sealed definer); every equation lemma of a pinned-package definition is exported by its definer alone ($package_owned there); names private to their exporter are its own definitions' ($own_definition) or per-module matcher equations and splitters of another module's matcher ($matcher_support)"

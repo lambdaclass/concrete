@@ -118,6 +118,22 @@ structure Patch where
   old : String
   new : String
 
+/-- What a control's run of the registered rows (`tests.sh rows`) must show (`controlled`). -/
+inductive RowsRequirement where
+  /-- The rows pass. -/
+  | pass
+  /-- The rows stop, and fail for nothing else, at the compiler's refusal of a registered row's
+  public CLI build with exactly this class (`CliClass` as `cli_class` writes it: the rows field
+  `FAIL (exit 1): stopped at the compiler's refusal of row NAME (cli CLASS)`, `rowsStopped`). -/
+  | stoppedBy (cliClass : String)
+
+/-- A control's requirement: the prefix its verdict must have, a text its witness observation must
+contain, and what its registered rows must show. -/
+structure Control where
+  verdict : String
+  evidence : String
+  rows : RowsRequirement := .pass
+
 structure Mutant where
   id : String
   stage : String
@@ -129,12 +145,13 @@ structure Mutant where
   witnesses : List Witness := []
   /-- The theorem or check the catalogue expected to stop the mutant (the verdict is measured). -/
   expected : String
-  /-- For a control: the prefix its verdict must have and a text its witness observation must
-  contain, or the run fails (`CONTROL FAILED`, `controlled`). The pristine control must be
-  `control ok` with every witness the same; the planted survivor must be reported `SURVIVOR` with
-  the planted value; the replay-difference control must be refused by the replay comparison's own
-  refusal, not by an earlier check. -/
-  control : Option (String × String) := none
+  /-- For a control: its requirement (`Control`), or the run fails (`CONTROL FAILED`,
+  `controlled`). The pristine control must be `control ok` with every witness the same and the
+  rows passing; the planted survivor must be reported `SURVIVOR` with the planted value and the
+  rows passing; the replay-difference control must be refused by the replay comparison's own
+  refusal, on its CLI witness and on the registered rows, which it stops at a row's public CLI
+  build (`replay-differs`), not by an earlier check. -/
+  control : Option Control := none
 
 /-! ## Witness programs -/
 
@@ -269,7 +286,7 @@ def mutants : List Mutant := [
       residualTrap, residualFits, lit177, litPlusLocal, digitBinder, trapSlot2, selfAdd, manyAdds,
       checkedOverflow]
     expected := "nothing (positive control)"
-    control := some ("control ok", "same") },
+    control := some { verdict := "control ok", evidence := "same" } },
   -- Front end
   { id := "F1-lit-255-as-254", stage := "front end", intent := "the literal 255 is scanned as 254"
     patches := [⟨lex, "          positionalValue radix digits, typeSuffix, suffixOut.2⟩)", "          (if positionalValue radix digits = 255 then 254 else positionalValue radix digits), typeSuffix, suffixOut.2⟩)"⟩]
@@ -420,12 +437,13 @@ def mutants : List Mutant := [
       "    | .scalar (.int t n) => .immediate (.natural (toBitsAtWidth (Width.ofCore t).bits (if n = 177 then 178 else n)))"⟩]
     witnesses := [lit177]
     expected := "nothing: no row or fixture uses 177 and P_print covers the LLVM component; must be SURVIVOR"
-    control := some ("SURVIVOR", "llvm exit 178") },
+    control := some { verdict := "SURVIVOR", evidence := "llvm exit 178" } },
   { id := "C2-replay-differs", stage := "control", intent := "planted: the replay's linked executables get one extra byte"
     patches := [replayDiffers]
     witnesses := [chain]
-    expected := "the replay comparison (Native/Build.lean buildSelection) refuses every build"
-    control := some ("REFUSES A VALID PROGRAM", "native build differs from its pinned replay") },
+    expected := "the replay comparison (Native/Build.lean buildSelection) refuses every build, the registered rows' public CLI builds included"
+    control := some { verdict := "REFUSES A VALID PROGRAM", evidence := "native build differs from its pinned replay",
+                      rows := .stoppedBy "replay-differs" } },
   -- LLVM emitter (P_print), aimed at shapes the rows miss.
   { id := "V3-llvm-overflow-signed", stage := "LLVM", intent := "an unsigned residual add calls the signed overflow intrinsic"
     patches := [⟨emitLLVM, "pair (.overflow .add t) [(i, lhs'), (i, rhs')]",
@@ -645,7 +663,11 @@ Every nested tool the runner starts goes through one wrapper, `Exec.tool`, at a 
 (`toolSites`), and is read through a classifier that returns a `ToolClass`. A tool failure or a
 timeout at any site makes the verdict `INCOMPLETE`, never a kill, a refusal or a pass. The shell
 gates do the same through `bounded_tool` (`lib/bounded.sh`), with the same classes and the same
-injection: `CONCRETE_TOOL_FAULT=SITE` makes the tool at `SITE` fail without running. -/
+injection: `CONCRETE_TOOL_FAULT=SITE` makes the tool at `SITE` fail as `CONCRETE_TOOL_FAULT_KIND`
+says (`FaultKind`), and the site's own classifier classes that failure. Both wrappers name a
+fresh, absent answer file in `BOUNDED_ANSWER`; a check helper writes its status there
+(`Concrete.CheckAnswer`), and only a status written there is read as the helper's answer
+(`helperClass`). -/
 
 /-- How a tool ended, as its classifier reads it. -/
 inductive ToolClass where
@@ -681,15 +703,6 @@ def gateClass (r : Run) : ToolClass :=
   | .exited _ => .toolFailure
   | _ => .timeout
 
-/-- A helper that answers by its status (`bounded_helper_class`): 20 (the helpers' `toolFailure`),
-126, 127 and a signal (128 and above) are the tool's failure, any other status its answer. -/
-def helperClass (r : Run) : ToolClass :=
-  match r.outcome with
-  | .exited 0 => .ok
-  | .exited c =>
-    if c == 20 || c == 126 || c == 127 || c ≥ 128 then .toolFailure else .answer c.toNat
-  | _ => .timeout
-
 /-- Whether a line is the sources' own Lean error: at a source position (Lake's
 `error: FILE.lean:LINE:COL: …` or Lean's `FILE.lean:LINE:COL: error…`), or an import the sources
 name that does not exist (Lake's `error: FILE.lean: bad import '…'`); `lake_class`'s pattern. -/
@@ -706,12 +719,52 @@ def positionedError (line : String) : Bool :=
       | _ :: rest :: _ => rest.startsWith "error"
       | _ => false)
 
-/-- A Lake build or a Lean elaboration (`lake_class`): a failure with a Lean error at a source
-position is the sources' own outcome (`answer`); any other failure is the tool's. -/
+/-- Whether a line is Lean's error resolving an import from the build's outputs, at a source
+position or not (`unknown module prefix`, `object file … does not exist`, `failed to read file`,
+`unknown package`): a missing or unreadable `.olean` or search path, nothing about the sources;
+`lake_resolution_error` in `lib/slice0_sources.sh`. -/
+def resolutionError (line : String) : Bool :=
+  let isPosition (p : String) : Bool := match p.splitOn ":" with
+    | [file, l, c] => file.endsWith ".lean" && !l.isEmpty && l.all Char.isDigit && !c.isEmpty && c.all Char.isDigit
+    | _ => false
+  -- The text after the first `error: `, without Lake's leading `FILE.lean:LINE:COL: `.
+  let message := match line.splitOn "error: " with
+    | _ :: rest@(_ :: _) =>
+      let m := "error: ".intercalate rest
+      match m.splitOn ": " with
+      | p :: more@(_ :: _) => if isPosition p then ": ".intercalate more else m
+      | _ => m
+    | _ => ""
+  message.startsWith "unknown module prefix '" || message.startsWith "failed to read file '" ||
+    message.startsWith "unknown package '" ||
+    (message.startsWith "object file '" && (message.splitOn "' of module ").length == 2 &&
+      message.endsWith " does not exist")
+
+/-- Whether a Lake or Lean run's output shows the sources' own failure: a Lean error at a source
+position (`positionedError`) and no import-resolution error (`resolutionError`). -/
+def sourceFailure (out : String) : Bool :=
+  !(lines out).any resolutionError && (lines out).any positionedError
+
+/-- A Lake build or a Lean elaboration (`lake_class`): a failure that is the sources' own
+(`sourceFailure`) is their outcome (`answer`); any other failure is the tool's. -/
 def lakeClass (r : Run) : ToolClass :=
   match r.outcome with
   | .exited 0 => .ok
-  | .exited c => if (lines r.out).any positionedError then .answer c.toNat else .toolFailure
+  | .exited c => if sourceFailure r.out then .answer c.toNat else .toolFailure
+  | _ => .timeout
+
+/-- A check helper that answers by its status and reports it (`bounded_helper_class`): `answer` is
+what the helper wrote to its answer file (`Concrete.CheckAnswer`), if anything. A status the
+helper reported is its answer (20, the helpers' `toolFailure`, excepted); without that report
+(Lake or Lean failed before the helper answered, or it crashed), a failure that is the sources'
+own (`sourceFailure`) is theirs, and any other run is the tool's failure. -/
+def helperClass (answer : Option String) (r : Run) : ToolClass :=
+  match r.outcome with
+  | .exited c =>
+    if answer == some s!"{c}\n" then
+      if c == 0 then .ok else if c == 20 then .toolFailure else .answer c.toNat
+    else if c != 0 && sourceFailure r.out then .answer c.toNat
+    else .toolFailure
   | _ => .timeout
 
 /-- The first diagnostic line of a CLI run: the first non-empty line that is not the
@@ -741,13 +794,40 @@ def observedClass (r : Run) : ToolClass :=
   | .exited c => .answer c.toNat
   | _ => .timeout
 
-/-- A registered tool site: the file holding its one invocation and the command, from the
-repository root, whose run reaches it (`--tool-controls`; empty for the runner's own sites, whose
-controls run when this file elaborates, `Controls`). -/
+/-- How `CONCRETE_TOOL_FAULT=SITE` makes the tool at `SITE` fail (`CONCRETE_TOOL_FAULT_KIND`). The
+site's own classifier then classes the failure, as it classes a real one. -/
+inductive FaultKind where
+  /-- The tool does not run: status 127 and `command not found`, as when it is missing. -/
+  | missing
+  /-- The tool runs with `lake` on `PATH` replaced by the real Lake run from an empty directory,
+  any `-d DIR` dropped (`_bounded_lake_fault`, `lib/bounded.sh`): Lake's own failure against a
+  missing workspace (status 1, no source error, no answer). -/
+  | lake
+  /-- The run's watchdog reports no outcome: for the runner's runs of a built program, whose every
+  status is the program's observation (`observedClass`). The shell wrapper has no such kind. -/
+  | lost
+  deriving BEq, Repr
+
+def FaultKind.name : FaultKind → String
+  | .missing => "missing"
+  | .lake => "lake"
+  | .lost => "lost"
+
+def FaultKind.parse : String → Option FaultKind
+  | "missing" => some .missing
+  | "lake" => some .lake
+  | "lost" => some .lost
+  | _ => none
+
+/-- A registered tool site: the file holding its one invocation, the command, from the repository
+root, whose run reaches it (`--tool-controls`; empty for the runner's own sites, whose controls
+run when this file elaborates, `Controls`), and the failure its control injects: `lake` for a
+tool that runs Lake (directly, or a nested gate whose first tool does), `missing` otherwise. -/
 structure ToolSite where
   site : String
   file : String
   entry : String := ""
+  fault : FaultKind := .missing
 
 def runnerFile : String := "scripts/checks/compiler/wrong_compiler.lean"
 def testsFile : String := "scripts/checks/compiler/tests.sh"
@@ -755,53 +835,93 @@ def commonFile : String := "scripts/checks/lib/slice0_common.sh"
 def dualFile : String := "scripts/checks/compiler/dual_route_harness.sh"
 def dualLibFile : String := "scripts/checks/lib/slice0_dual_route.sh"
 def artifactsFile : String := "scripts/checks/compiler/slice0_artifacts.sh"
+def trustedFile : String := "scripts/checks/compiler/slice0_trusted_base.sh"
+def fidelityFile : String := "scripts/checks/compiler/import_fidelity.sh"
+def budgetFile : String := "scripts/checks/compiler/ssa_work_budget.sh"
 def rowsEntry : String := "bash scripts/checks/compiler/tests.sh rows"
 def gatesEntry : String := "bash scripts/checks/compiler/tests.sh gates"
 def dualEntry : String := "bash scripts/checks/compiler/dual_route_harness.sh"
 def artifactsEntry : String := "bash scripts/checks/compiler/slice0_artifacts.sh"
+def trustedEntry : String := "bash scripts/checks/compiler/slice0_trusted_base.sh"
+def fidelityEntry : String := "bash scripts/checks/compiler/import_fidelity.sh"
+def budgetEntry : String := "bash scripts/checks/compiler/ssa_work_budget.sh"
 
-/-- The shell files that invoke registered tools, each through `bounded_tool` (or `build`, which
-calls it) with the site as a literal. -/
-def toolFiles : List String := [testsFile, commonFile, dualFile, dualLibFile, artifactsFile]
-
-/-- Every nested tool invocation of the runner and of the gates (`tests.sh` with its shared
-library and the nested dual-route harness, which the runner's `tests.sh rows` reaches, and the
-other shard and gate whose `build` calls share the wrapper). -/
+/-- Every nested tool invocation of the runner and of the gates that go through the wrapper:
+`tests.sh` with its shared library and the nested dual-route harness, which the runner's
+`tests.sh rows` reaches; the gates shard's nested `import_fidelity.sh` and `ssa_work_budget.sh`;
+and the gates whose `build` calls share the wrapper (`slice0_artifacts.sh`,
+`slice0_trusted_base.sh`). A name is `lake:NAME` for a site whose control injects the `lake`
+failure (`FaultKind.lake`), else the `missing` one (`lost` for the runner's program runs). -/
 def toolSites : List ToolSite :=
   let at_ (prefix_ file entry : String) (names : List String) : List ToolSite :=
-    names.map fun n => { site := s!"{prefix_}:{n}", file, entry }
-  at_ "runner" runnerFile "" ["reset", "seal", "theorem-build", "build", "cli-build", "rows",
-    "witness-rows", "emitter", "emitter-run", "cli-witness", "witness-run"] ++
-  at_ "common" commonFile rowsEntry ["library-build", "emitter", "emitter-run", "manifest-validator"] ++
+    names.map fun n => match n.splitOn ":" with
+      | ["lake", name] => { site := s!"{prefix_}:{name}", file, entry, fault := .lake }
+      | ["lost", name] => { site := s!"{prefix_}:{name}", file, entry, fault := .lost }
+      | _ => { site := s!"{prefix_}:{n}", file, entry }
+  at_ "runner" runnerFile "" ["reset", "seal", "lake:theorem-build", "lake:build", "lake:cli-build",
+    "rows", "witness-rows", "lake:emitter", "lake:emitter-run", "cli-witness", "lost:witness-run"] ++
+  at_ "common" commonFile rowsEntry ["lake:library-build", "lake:emitter", "lake:emitter-run",
+    "manifest-validator"] ++
   at_ "tests" testsFile rowsEntry ["manifest-control-validator", "native-build", "backend-limit-build",
-    "backend-limit-lcb", "backend-limit-wrong-refusal", "cli-diagnostic", "emitter-full",
-    "emitter-full-run", "help", "cli-output-failure", "emitter-planted", "emitter-planted-run",
-    "dual-route-harness"] ++
-  at_ "tests" testsFile gatesEntry ["concrete-driver", "grammar-certificate", "rule-registry",
-    "local-binders", "artifact-encoding", "f31-census", "import-fidelity", "stage-interface-controls",
-    "stage-plant-baseline", "stage-plant-control", "stage-plant-repaired", "stage-plant-glob",
-    "stage-end-to-end-audit", "ssa-metering-helper", "ssa-metering", "ssa-metering-plant",
-    "ssa-metering-work-plant", "ssa-work-budget", "missing-import", "slice1-driver-controls",
-    "split-llvm-build", "span-scaling", "lexer-digit-limit", "lexer-stream", "pin-only-build",
-    "bound-launcher-build", "runtime-receipt"] ++
-  at_ "dual" dualFile dualEntry ["library-build", "runtime-receipt", "cli-answer",
-    "native-trace-check", "cli-refusal", "sigabrt-build", "control-build", "nested-harness"] ++
-  at_ "dual" dualLibFile dualEntry ["emitter", "emitter-run", "manifest-validator", "bound-build",
-    "verify-build"] ++
+    "backend-limit-lcb", "backend-limit-wrong-refusal", "cli-diagnostic", "lake:emitter-full",
+    "lake:emitter-full-run", "help", "cli-output-failure", "lake:emitter-planted",
+    "lake:emitter-planted-run", "lake:dual-route-harness"] ++
+  at_ "tests" testsFile gatesEntry ["lake:concrete-driver", "lake:grammar-certificate",
+    "lake:rule-registry", "lake:local-binders", "lake:artifact-encoding", "f31-census",
+    "lake:import-fidelity", "lake:stage-interface-controls", "lake:stage-plant-baseline",
+    "lake:stage-plant-control", "lake:stage-plant-repaired", "lake:stage-plant-glob",
+    "lake:stage-end-to-end-audit", "lake:ssa-metering-helper", "lake:ssa-metering",
+    "lake:ssa-metering-plant", "lake:ssa-metering-work-plant", "lake:ssa-work-budget",
+    "lake:missing-import", "lake:slice1-driver-controls", "split-llvm-build", "lake:span-scaling",
+    "lake:lexer-digit-limit", "lake:lexer-stream", "manifest-refusal", "ssa-default-limit",
+    "ssa-tight-limit", "ssa-override-build", "ssa-manifest-refusal", "pin-only-build",
+    "bound-launcher-build", "lake:runtime-receipt"] ++
+  at_ "dual" dualFile dualEntry ["lake:library-build", "lake:runtime-receipt", "cli-answer",
+    "lake:native-trace-check", "cli-refusal", "sigabrt-build", "lake:control-build",
+    "lake:nested-harness"] ++
+  at_ "dual" dualLibFile dualEntry ["lake:emitter", "lake:emitter-run", "manifest-validator",
+    "bound-build", "verify-build"] ++
   at_ "artifacts" artifactsFile artifactsEntry ["native-build", "sanitize-build", "control-build",
-    "control-sanitize-build"]
+    "control-sanitize-build"] ++
+  at_ "trusted" trustedFile trustedEntry ["lake:audit-tool", "audit-link", "audit-run"] ++
+  at_ "fidelity" fidelityFile fidelityEntry ["workspace-modules", "lake:library-build",
+    "packages-dir", "lake:probe-build", "lake:control-module", "lake:control-probe", "lake:control-census",
+    "lake:sealed-census", "lake:control-counts", "lake:exports", "lake:census", "lake:owners"] ++
+  at_ "budget" budgetFile budgetEntry ["lake:bench"]
 
-/-- The site literals of a shell file: every word of the form `PREFIX:NAME` with a registered
-prefix (`tests`, `common`, `dual`, `artifacts`) and a name of lowercase letters, digits and `-`. -/
+/-- The shell files that invoke registered tools, each through `bounded_tool` (or `build`, which
+calls it) with the site as a literal: the files of the registry's shell sites. -/
+def toolFiles : List String := ((toolSites.filter (·.file != runnerFile)).map (·.file)).eraseDups
+
+/-- The gate prefixes of the shell sites (`tests`, `common`, …). -/
+def sitePrefixes : List String :=
+  ((toolSites.filter (·.file != runnerFile)).map fun t => (t.site.splitOn ":").headD "").eraseDups
+
+/-- A shell line without its comment: the text before the first `#` that starts the line or
+follows whitespace (a `#` in `$#` or `${#…}` does not start a comment). -/
+def uncommented (line : String) : String :=
+  let cs := line.toList
+  let rec go : List Char → Option Char → List Char
+    | [], _ => []
+    | c :: rest, prev =>
+      if c == '#' && (prev.isNone || prev.any Char.isWhitespace) then [] else c :: go rest (some c)
+  String.ofList (go cs none)
+
+/-- The site literals of a shell file: outside comments (`uncommented`), every word of the form
+`PREFIX:NAME` with a registered prefix (`sitePrefixes`) and a name of lowercase letters, digits
+and `-`. -/
 def siteWords (text : String) : List String :=
-  let words := (text.split fun c => c.isWhitespace || c == '(' || c == ')' || c == '"' || c == '\'').toList.map (·.toString)
+  let code := "\n".intercalate ((lines text).map uncommented)
+  let words := (code.split fun c => c.isWhitespace || c == '(' || c == ')' || c == '"' || c == '\'').toList.map (·.toString)
   words.filter fun w => match w.splitOn ":" with
-    | [p, n] => ["tests", "common", "dual", "artifacts"].contains p && !n.isEmpty &&
+    | [p, n] => sitePrefixes.contains p && !n.isEmpty &&
         n.all fun c => c.isLower || c.isDigit || c == '-'
     | _ => false
 
 /-- The registry against the shell files at `root`: every site of a file occurs there exactly
-once, and every site literal there is registered for it. -/
+once, every site literal there is registered for it, no shell site has a fault kind the shell
+wrapper lacks (`lost`), and every tracked shell file that calls `bounded_tool` is a registered
+file. -/
 def siteProblems (root : FilePath) : IO (List String) := do
   let mut bad := []
   for file in toolFiles do
@@ -814,29 +934,56 @@ def siteProblems (root : FilePath) : IO (List String) := do
       unless registered.contains w do bad := bad ++ [s!"{file}: unregistered site {w}"]
   let sites := toolSites.map (·.site)
   unless sites.eraseDups.length == sites.length do bad := bad ++ ["two registered sites share a name"]
+  for t in toolSites do
+    if t.file != runnerFile && t.fault == .lost then bad := bad ++ [s!"{t.site}: the shell wrapper has no `lost` fault"]
+  let tracked ← IO.Process.output { cmd := "git", args := #["ls-files", "--", "*.sh"], cwd := some root }
+  if tracked.exitCode != 0 then bad := bad ++ ["git ls-files failed"]
+  for file in (lines tracked.stdout).filter (!·.isEmpty) do
+    if file == "scripts/checks/lib/bounded.sh" || toolFiles.contains file then continue
+    let calls := (lines (← IO.FS.readFile (root / file))).any fun l =>
+      ((uncommented l).splitOn "bounded_tool ").length > 1
+    if calls then bad := bad ++ [s!"{file} calls bounded_tool but is not a registered file"]
   return bad
 
 /-- How the runner starts processes: `run SITE CWD SECS GRACE SCRIPT ENV` (the real one is
-`bounded`), and the site where a failure is injected (`CONCRETE_TOOL_FAULT`). Every process the
-runner starts during a measurement goes through `Exec.tool`. -/
+`bounded`), the site where a failure is injected and its kind (`CONCRETE_TOOL_FAULT`,
+`CONCRETE_TOOL_FAULT_KIND`), and `lakeFault`, the script run with Lake failing against a missing
+workspace (`FaultKind.lake`). Every process the runner starts during a measurement goes through
+`Exec.tool`. -/
 structure Exec where
   run : String → FilePath → Nat → Nat → String → Array (String × Option String) → IO Run
-  fault : Option String
+  fault : Option (String × FaultKind)
+  lakeFault : String → String
 
-/-- The real processes, under the gates' watchdog from the checkout `base`. -/
-def Exec.real (base : FilePath) (fault : Option String) : Exec :=
-  ⟨fun _ cwd secs grace script env => bounded base cwd secs grace script env, fault⟩
+/-- The real processes, under the gates' watchdog from the checkout `base`; a `lake` fault puts
+`bounded.sh`'s Lake against a missing workspace first on `PATH`. -/
+def Exec.real (base : FilePath) (fault : Option (String × FaultKind)) : Exec :=
+  { run := fun _ cwd secs grace script env => bounded base cwd secs grace script env, fault
+    lakeFault := fun script =>
+      s!"BOUNDED_PARENT=\"$\{TMPDIR:-/tmp}\" && source {quote (base / "scripts/checks/lib/bounded.sh").toString} && " ++
+      s!"PATH=\"$(_bounded_lake_fault):$PATH\" && {script}" }
 
-/-- The wrapper: run the tool at `site` (registered in `toolSites`) and class how it ended. An
-injected failure at `site` does not run it and is classed `toolFailure`, whatever the classifier.
-A site that is not registered is the runner's own error. -/
-def Exec.tool (x : Exec) (site : String) (classify : Run → ToolClass) (cwd : FilePath) (secs grace : Nat)
-    (script : String) (env : Array (String × Option String) := #[]) : IO (Run × ToolClass) := do
+/-- The wrapper: run the tool at `site` (registered in `toolSites`) and class how it ended, with
+`BOUNDED_ANSWER` naming a fresh, absent answer file next to `cwd`; `classify` reads what the
+tool wrote there (`helperClass`) and the run. An injected failure at `site` fails it as its kind
+says (`FaultKind`) and is classed by the same classifier. A site that is not registered is the
+runner's own error. -/
+def Exec.tool (x : Exec) (site : String) (classify : Option String → Run → ToolClass) (cwd : FilePath)
+    (secs grace : Nat) (script : String) (env : Array (String × Option String) := #[]) :
+    IO (Run × ToolClass) := do
   unless toolSites.any (·.site == site) do throw (IO.userError s!"unregistered tool site {site}")
-  if x.fault == some site then
-    return (⟨.exited 127, s!"bounded_tool: injected failure at {site}"⟩, .toolFailure)
-  let r ← x.run site cwd secs grace script env
-  return (r, classify r)
+  let answer : FilePath := cwd.toString ++ ".answer"
+  if ← answer.pathExists then IO.FS.removeFile answer
+  let env := env.push ("BOUNDED_ANSWER", some answer.toString)
+  let injected := x.fault.bind fun (s, kind) => if s == site then some kind else none
+  let r ← match injected with
+    | some .missing => pure ⟨.exited 127, s!"bounded_tool: injected failure at {site}: command not found"⟩
+    | some .lost => pure ⟨.lost, s!"bounded_tool: injected failure at {site}: no outcome"⟩
+    | some .lake => x.run site cwd secs grace (x.lakeFault script) env
+    | none => x.run site cwd secs grace script env
+  let reported ← if ← answer.pathExists then some <$> IO.FS.readFile answer else pure none
+  if ← answer.pathExists then IO.FS.removeFile answer
+  return (r, classify reported r)
 
 /-- The `concrete build` observation of one witness on both backends (`lcb exit S stderr N; llvm
 exit S stderr N`), or why it says nothing about the compiler (`.error`, an `INCOMPLETE` reason).
@@ -850,7 +997,7 @@ observation, whatever its status (a program may itself exit 124, 127 or 137); a 
 finish, or an executable the successful build did not publish, says nothing. -/
 def observeCli (x : Exec) (slot : FilePath) (name : String) (secs : Nat) : IO (Except String String) := do
   let out := s!"wc-out/{name}"
-  let (built, cls) ← x.tool "runner:cli-witness" cliClass slot secs 60
+  let (built, cls) ← x.tool "runner:cli-witness" (fun _ => cliClass) slot secs 60
     "rm -rf \"$WC_OUT\" && mkdir -p wc-out && exec .lake/build/bin/concrete build \"$WC_SOURCE\" -o \"$WC_OUT\""
     #[("WC_SOURCE", some (witnessPath name)), ("WC_OUT", some out)]
   if let some why := cls.unfinished then
@@ -861,7 +1008,7 @@ def observeCli (x : Exec) (slot : FilePath) (name : String) (secs : Nat) : IO (E
     let exe := slot / out / s!"{backend}.exe"
     let stderr := slot / out / s!"{backend}.stderr"
     unless ← exe.pathExists do return .error s!"{name}: the build published no {backend}.exe"
-    let (_, cls) ← x.tool "runner:witness-run" observedClass slot 10 5
+    let (_, cls) ← x.tool "runner:witness-run" (fun _ => observedClass) slot 10 5
       "exec \"$WC_EXE\" 2>\"$WC_STDERR\" >/dev/null"
       #[("WC_EXE", some exe.toString), ("WC_STDERR", some stderr.toString)]
     let status ← match cls with
@@ -916,7 +1063,7 @@ def emitterRows (x : Exec) (slot : FilePath) (m : Mutant) : IO (Except String (L
   let rows := m.witnesses.filterMap fun | .row n src e => some (n, src, e) | .cli .. => none
   if rows.isEmpty then return .ok []
   let dir := "wc-out/emitter"
-  let (elaborate, cls) ← x.tool "runner:emitter" lakeClass slot 900 60
+  let (elaborate, cls) ← x.tool "runner:emitter" (fun _ => lakeClass) slot 900 60
     (s!"mkdir -p {dir} && cp scripts/checks/compiler/slice0_bir.lean {dir}/Emitter.lean && " ++
     s!"echo 'import Emitter' >{dir}/Run.lean && exec lake env lean -DwarningAsError=true --root={dir} -o {dir}/Emitter.olean {dir}/Emitter.lean")
   if let some why := cls.unfinished then return .error s!"the narrow emitter's elaboration: {why}"
@@ -1097,9 +1244,10 @@ structure RowsRun where
   failFlag : Bool
   /-- Each row with records, and its class. -/
   rows : List (String × RowClass)
-  /-- The run stopped at a row the compiler refuses: its emit exited 19 or its public CLI build's
-  class is a refusal (`CliClass.refusal` or `.replayDiffers`), and that is the last record. -/
-  stoppedByRefusal : Option String
+  /-- The run stopped at a row the compiler refuses, and that is the last record: the row's name and
+  the record that shows the refusal (`emit 19`, or `cli CLASS` for its public CLI build's class,
+  `CliClass.refusal` or `.replayDiffers`). -/
+  stoppedByRefusal : Option (String × String)
 
 /-- Read a `tests.sh rows` run that exited `code`, 0 or 1: any other status, the gate's
 INCOMPLETE (3) included, has already made the verdict `INCOMPLETE` (`gateClass`). The status must
@@ -1107,6 +1255,12 @@ be the one it recorded. A row whose records show a timeout or a tool failure mak
 incomplete too, and so does a public CLI build whose class (`CliClass`) is a tool failure or a
 timeout. -/
 def readRows (code : Nat) (records : List Record) : Except (String × String) RowsRun := do
+  -- Each step of each name is recorded once: a second record (two `gate exit` records that differ,
+  -- say) is not a run of this gate.
+  let keys := records.map fun r => (r.name, r.step)
+  unless keys.eraseDups.length == keys.length do
+    let dup := (keys.filter fun k => (keys.filter (· == k)).length > 1).headD ("", "")
+    throw ("HARNESS ERROR", s!"two records of {dup.1} {dup.2}")
   let some exit := recorded records "gate" "exit" | throw ("HARNESS ERROR", s!"exited {code} without recording its exit")
   unless exit == code do throw ("HARNESS ERROR", s!"exited {code}, recorded {exit}")
   let some library := recorded records "library" "build" | throw ("HARNESS ERROR", "no record of the library build")
@@ -1134,7 +1288,8 @@ def readRows (code : Nat) (records : List Record) : Except (String × String) Ro
       | _ => false
   let stoppedByRefusal := match last with
     | some r =>
-      if exit != 0 && ((r.step == "emit" && r.value == "19") || refusedByCli r) then some r.name else none
+      if exit != 0 && ((r.step == "emit" && r.value == "19") || refusedByCli r) then some (r.name, s!"{r.step} {r.value}")
+      else none
     | none => none
   let failFlag := recorded records "gate" "fail" == some 1
   let runnable := library == 0
@@ -1142,6 +1297,21 @@ def readRows (code : Nat) (records : List Record) : Except (String × String) Ro
   if runnable && exit != 0 && !failFlag && !differs && stoppedByRefusal.isNone then
     throw ("HARNESS ERROR", s!"exited {exit} with no recorded failure")
   return { runnable, exit, failFlag, rows, stoppedByRefusal }
+
+/-- The rows field's part for a run stopped at the compiler's refusal of row `name`, shown by
+`record` (`RowsRun.stoppedByRefusal`). -/
+def rowsStopped (name record : String) : String :=
+  s!"stopped at the compiler's refusal of row {name} ({record})"
+
+/-- Whether a rows field meets a control's requirement: `pass`, or exactly one part, the stop at
+the refusal of some row whose public CLI build has the required class (`rowsStopped`). -/
+def RowsRequirement.met : RowsRequirement → String → Bool
+  | .pass, rows => rows == "pass"
+  | .stoppedBy cls, rows =>
+    let pre := "FAIL (exit 1): stopped at the compiler's refusal of row "
+    let post := s!" (cli {cls})"
+    rows.startsWith pre && rows.endsWith post && (rows.splitOn "; ").length == 1 &&
+      rows.length > pre.length + post.length
 
 /-- The verdict of one mutant before its control requirement is applied (`runMutant`). -/
 def measure (x : Exec) (base slot out : FilePath) (m : Mutant) : IO Verdict := do
@@ -1153,24 +1323,24 @@ def measure (x : Exec) (base slot out : FilePath) (m : Mutant) : IO Verdict := d
       witness := "?", verdict }
   -- A tool failure or a timeout at any site: `INCOMPLETE`, before anything reads the tool's run.
   let incomplete (step : String) (cls : ToolClass) := unfinished s!"INCOMPLETE: {step}: {(cls.unfinished).getD "?"}"
-  let (reset, resetClass) ← x.tool "runner:reset" toolClass slot sealLimit 60
+  let (reset, resetClass) ← x.tool "runner:reset" (fun _ => toolClass) slot sealLimit 60
     s!"git reset -q --hard HEAD && git clean -fdxq -e .lake && rsync -a --delete --exclude /wrong-compiler {quote (base / ".lake").toString}/ .lake/"
   if resetClass.unfinished.isSome then
     return unfinished s!"INCOMPLETE: the reset of the worktree: {(resetClass.unfinished).getD "?"}: {clip 200 (tailLines 1 reset.out)}"
   applyPatches slot m
-  let (sealRun, sealClass) ← x.tool "runner:seal" gateClass slot sealLimit 60 "bash scripts/checks/stage_interfaces.sh"
+  let (sealRun, sealClass) ← x.tool "runner:seal" (fun _ => gateClass) slot sealLimit 60 "bash scripts/checks/stage_interfaces.sh"
   IO.FS.writeFile (logs / "seal.log") sealRun.out
   if sealClass.unfinished.isSome then return incomplete "seal" sealClass
   let sealOk := sealClass == .ok
   -- The theorem build runs first, for every mutant: a kill is attributed to a theorem only when
   -- the modules of the headline theorems themselves stop building, at a theorem. A failure
   -- without a Lean error at a source position is the tool's (`lakeClass`).
-  let (theorems, theoremClass) ← x.tool "runner:theorem-build" lakeClass slot buildLimit 60 s!"lake build {theoremTargets}"
+  let (theorems, theoremClass) ← x.tool "runner:theorem-build" (fun _ => lakeClass) slot buildLimit 60 s!"lake build {theoremTargets}"
   IO.FS.writeFile (logs / "theorem-build.log") theorems.out
   if theoremClass.unfinished.isSome then return incomplete "theorem build" theoremClass
   let theoremOk := theoremClass == .ok
   -- The default targets add the fixtures; they run only when the theorems build.
-  let (build, buildClass) ← if theoremOk then x.tool "runner:build" lakeClass slot buildLimit 60 "lake build"
+  let (build, buildClass) ← if theoremOk then x.tool "runner:build" (fun _ => lakeClass) slot buildLimit 60 "lake build"
     else pure (theorems, theoremClass)
   IO.FS.writeFile (logs / "build.log") build.out
   if buildClass.unfinished.isSome then return incomplete "lake build" buildClass
@@ -1194,14 +1364,14 @@ def measure (x : Exec) (base slot out : FilePath) (m : Mutant) : IO Verdict := d
     IO.FS.writeFile (logs / "witness.log") "not run"
     return verdictOf "not run (the default build fails)" "not run" "CONTROL FAILED: the default build fails"
   -- The CLI the witnesses run. The theorem build has built it, so a failure here is a tool's.
-  let (cli, cliClass) ← x.tool "runner:cli-build" toolClass slot cliLimit 60 "lake build concrete"
+  let (cli, cliClass) ← x.tool "runner:cli-build" (fun _ => toolClass) slot cliLimit 60 "lake build concrete"
   if cliClass.unfinished.isSome then
     return verdictOf "not run" "not run"
       s!"INCOMPLETE: lake build concrete after the theorem build passed: {(cliClass.unfinished).getD "?"}: {clip 200 (tailLines 1 cli.out)}"
   -- The registered rows, on the checkout's own manifest and `tests/`.
   let registeredRecords := logs / "rows-outcomes.tsv"
   if ← registeredRecords.pathExists then IO.FS.removeFile registeredRecords
-  let (registered, rowsClass) ← x.tool "runner:rows" gateClass slot rowsLimit 60 "bash scripts/checks/compiler/tests.sh rows"
+  let (registered, rowsClass) ← x.tool "runner:rows" (fun _ => gateClass) slot rowsLimit 60 "bash scripts/checks/compiler/tests.sh rows"
     #[("CONCRETE_TEST_OUTCOMES", some registeredRecords.toString)]
   IO.FS.writeFile (logs / "rows.log") registered.out
   if rowsClass.unfinished.isSome then return incomplete "tests.sh rows" rowsClass
@@ -1226,12 +1396,12 @@ def measure (x : Exec) (base slot out : FilePath) (m : Mutant) : IO Verdict := d
       let parts := (if rowDiffers.isEmpty then [] else [s!"rows differ: {", ".intercalate rowDiffers}"]) ++
         (if rowsRun.failFlag then ["a registered check failed (rows.log)"] else []) ++
         (match rowsRun.stoppedByRefusal with
-         | some n => [s!"stopped at the compiler's refusal of row {n}"]
+         | some (n, record) => [rowsStopped n record]
          | none => [])
       s!"FAIL (exit {rowsRun.exit}): {"; ".intercalate parts}"
   -- A registered row the mutant refuses to build is that effect, not a check that stops it.
   let mut effects : List (Effect × String) := match rowsRun.stoppedByRefusal with
-    | some n => [(.refuses, s!"registered row {n}: {clip 200 (tailLines 3 (registered.out.splitOn "\nBounded runs:").head!)}")]
+    | some (n, _) => [(.refuses, s!"registered row {n}: {clip 200 (tailLines 3 (registered.out.splitOn "\nBounded runs:").head!)}")]
     | none => []
   -- The witnesses, after the registered rows.
   writeWitnesses slot m
@@ -1241,7 +1411,7 @@ def measure (x : Exec) (base slot out : FilePath) (m : Mutant) : IO Verdict := d
     if rowsRun.runnable then
       let witnessRecords := logs / "witness-rows-outcomes.tsv"
       if ← witnessRecords.pathExists then IO.FS.removeFile witnessRecords
-      let (pass, passClass) ← x.tool "runner:witness-rows" gateClass slot rowsLimit 60 "bash scripts/checks/compiler/tests.sh rows"
+      let (pass, passClass) ← x.tool "runner:witness-rows" (fun _ => gateClass) slot rowsLimit 60 "bash scripts/checks/compiler/tests.sh rows"
         #[("CONCRETE_TEST_MANIFEST", some witnessManifest), ("CONCRETE_TEST_MANIFEST_SKIP_CONTROLS", some "1"),
           ("CONCRETE_TEST_OUTCOMES", some witnessRecords.toString)]
       IO.FS.writeFile (logs / "witness-rows.log") pass.out
@@ -1311,14 +1481,15 @@ def evidenced (witness evidence : String) : Bool :=
   if evidence == "same" then witness == "same" else (witness.splitOn evidence).length > 1
 
 /-- A control's requirement, on every verdict `measure` returns: a final verdict must have passed
-the seal, every build and the registered rows, have the control's required prefix and its witness
-text the required evidence (`evidenced`), or it is `CONTROL FAILED` (the run then exits 2 and
-`--resume` reruns it). A control's verdict is never a kill. -/
+the seal and every build, have its rows field meet the control's rows requirement
+(`RowsRequirement.met`), have the control's required prefix and its witness text the required
+evidence (`evidenced`), or it is `CONTROL FAILED` (the run then exits 2 and `--resume` reruns it).
+A control's verdict is never a kill. -/
 def controlled (m : Mutant) (v : Verdict) : Verdict :=
   match m.control with
-  | some (required, evidence) =>
-    if final v.verdict && !(v.sealCheck == "pass" && v.build == "pass" && v.rows == "pass" &&
-        v.verdict.startsWith required && evidenced v.witness evidence) then
+  | some c =>
+    if final v.verdict && !(v.sealCheck == "pass" && v.build == "pass" && c.rows.met v.rows &&
+        v.verdict.startsWith c.verdict && evidenced v.witness c.evidence) then
       { v with verdict := s!"CONTROL FAILED: {v.verdict}" }
     else v
   | none => v
@@ -1438,18 +1609,39 @@ reaches the fake through the wrapper and is recorded with its site. The probes a
 control's witnesses (CLI and row witnesses both) with no patches, in an empty worktree whose
 manifest has no row. -/
 
-/-- How the fake processes end: the theorem build's and the default build's runs, and the status
-`tests.sh` records for the library build (not 0: the fixtures fail, no row runs). -/
+/-- How the fake processes end: the theorem build's and the default build's runs; the status
+`tests.sh` records for the library build (not 0: the fixtures fail, no row runs); the class of
+the public CLI build at which the registered rows stop (`tests.sh rows` then exits 1 after
+recording it), if they stop; the CLI witnesses' build (a failed one publishes nothing); and the
+narrow emitter's run of a witness row, which reports its status as its answer when
+`emitterAnswers` (`Concrete.CheckAnswer`). -/
 structure Script where
   theorems : Run := ⟨.exited 0, ""⟩
   build : Run := ⟨.exited 0, ""⟩
   library : Nat := 0
+  rowsStop : Option String := none
+  cliWitness : Run := ⟨.exited 0, ""⟩
+  emitterRun : Run := ⟨.exited 0, ""⟩
+  emitterAnswers : Bool := true
 
 /-- A Lean error at a source position (`lakeClass` reads it as the sources' own failure). -/
 def sourceError : Run := ⟨.exited 1, "error: Concrete/Probe.lean:1:1: unknown identifier 'probe'\nerror: build failed"⟩
 
 /-- A Lake failure without a source error (`lakeClass` reads it as the tool's). -/
 def lakeFailure : Run := ⟨.exited 1, "error: could not resolve the workspace\nerror: build failed"⟩
+
+/-- Lake against a missing workspace, as Lake 4.35 prints it (`FaultKind.lake`): exit 1, no source
+error, no answer. -/
+def lakeMissingWorkspace : Run :=
+  ⟨.exited 1, "error: [root]: no configuration file with a supported extension:\n/tmp/empty/lakefile.lean\n/tmp/empty/lakefile.toml"⟩
+
+/-- Lean resolving an import from a search path without the module, as Lean 4.35 prints it: at a
+source position, but not the sources' error (`resolutionError`). -/
+def missingModule : Run :=
+  ⟨.exited 1, "Run.lean:1:0: error: unknown module prefix 'Emitter'\n\nNo directory 'Emitter' or file 'Emitter.olean' in the search path entries:\n/lib/lean"⟩
+
+/-- The marker the fake's `lakeFault` puts before a script (`FaultKind.lake`). -/
+def lakeFaultMark : String := "fake lake fault\n"
 
 def envOf (env : Array (String × Option String)) (k : String) : Option String :=
   (env.find? (·.1 == k)).bind (·.2)
@@ -1458,8 +1650,9 @@ def envOf (env : Array (String × Option String)) (k : String) : Option String :
 manifest (`CONCRETE_TEST_MANIFEST`), or of a run stopped by the library build; a CLI build
 publishes both executables; a program run exits 0 with empty stderr. -/
 def fake (script : Script) (calls : IO.Ref (List String)) (site : String) (cwd : FilePath) (_ _ : Nat)
-    (_ : String) (env : Array (String × Option String)) : IO Run := do
+    (text : String) (env : Array (String × Option String)) : IO Run := do
   calls.modify (· ++ [site])
+  if text.startsWith lakeFaultMark then return lakeMissingWorkspace
   match site with
   | "runner:theorem-build" => pure script.theorems
   | "runner:build" => pure script.build
@@ -1471,11 +1664,15 @@ def fake (script : Script) (calls : IO.Ref (List String)) (site : String) (cwd :
     let rows := if script.library == 0 then
         String.join (ids.map fun id => s!"{id}\temit\t0\n{id}\tbuild\t0\n{id}\tllvm\tok\n{id}\tlcb\tok\n")
       else ""
-    let exit := if script.library == 0 then 0 else 1
+    let (rows, exit) := match script.rowsStop, site with
+      | some cls, "runner:rows" =>
+        (rows ++ s!"tests/slice0/lcb_value_limit.con [llvm]\tcli\t{cls}\n", 1)
+      | _, _ => (rows, if script.library == 0 then 0 else 1)
     let some records := envOf env "CONCRETE_TEST_OUTCOMES" | throw (IO.userError "fake: no records file")
     IO.FS.writeFile records (s!"library\tbuild\t{script.library}\n" ++ rows ++ s!"gate\tfail\t0\ngate\texit\t{exit}\n")
     pure ⟨.exited exit.toUInt32, ""⟩
   | "runner:cli-witness" =>
+    if script.cliWitness.code != some 0 then return script.cliWitness
     let some out := envOf env "WC_OUT" | throw (IO.userError "fake: no output directory")
     IO.FS.createDirAll (cwd / out)
     for b in ["lcb", "llvm"] do IO.FS.writeFile (cwd / out / s!"{b}.exe") ""
@@ -1484,31 +1681,37 @@ def fake (script : Script) (calls : IO.Ref (List String)) (site : String) (cwd :
     let some stderr := envOf env "WC_STDERR" | throw (IO.userError "fake: no stderr file")
     IO.FS.writeFile stderr ""
     pure ⟨.exited 0, ""⟩
+  | "runner:emitter-run" =>
+    if script.emitterAnswers then
+      let some answer := envOf env "BOUNDED_ANSWER" | throw (IO.userError "fake: no answer file")
+      IO.FS.writeFile answer s!"{(script.emitterRun.code).getD 0}\n"
+    pure script.emitterRun
   | _ => pure ⟨.exited 0, ""⟩
 
 def pristine : Mutant := (mutants.find? (·.id == "pristine")).getD c2
 
 /-- The probe: the pristine control's witnesses, no patches; `control` its requirement, if any. -/
-def probe (control : Option (String × String) := none) : Mutant :=
+def probe (control : Option Control := none) : Mutant :=
   { pristine with id := if control.isSome then "probe-control" else "probe", control }
 
 /-- `measure` (and `controlled`) on the probe, with the fake processes ending as `script` and a
 failure injected at `fault`: the verdict and the sites called, in order. -/
-def dispatch (m : Mutant) (script : Script) (fault : Option String) : IO (Verdict × List String) := do
+def dispatch (m : Mutant) (script : Script) (fault : Option (String × FaultKind)) : IO (Verdict × List String) := do
   let dir ← IO.FS.createTempDir
   try
     let slot := dir / "slot"
     IO.FS.createDirAll (slot / "tests")
     IO.FS.writeFile (slot / "tests/manifest.tsv") "id\tprogram\texpect\tslice\n"
     let calls ← IO.mkRef []
-    let v ← runMutant ⟨fake script calls, fault⟩ dir slot (dir / "out") m
+    let v ← runMutant { run := fake script calls, fault, lakeFault := (lakeFaultMark ++ ·) } dir slot (dir / "out") m
     return (v, ← calls.get)
   finally
     IO.FS.removeDirAll dir
 
 /-- The fault controls: for each runner site, the probe's verdict is final without a fault and
-`INCOMPLETE` with the failure injected there; the emitter's sites are reached when the fixtures
-fail (`emitterRows`), the others on a passing run. -/
+`INCOMPLETE` with the site's registered failure injected there (`ToolSite.fault`, classed by the
+site's own classifier); the emitter's sites are reached when the fixtures fail (`emitterRows`),
+the others on a passing run. -/
 def faultControls : IO Unit := do
   let fixturesFail : Script := { build := sourceError, library := 1 }
   for site in toolSites.filter (·.file == runnerFile) do
@@ -1516,11 +1719,49 @@ def faultControls : IO Unit := do
     let (baseline, calls) ← dispatch (probe) script none
     unless final baseline.verdict && calls.contains site.site do
       throw (IO.userError s!"fault control {site.site}: the baseline is `{baseline.verdict}`, calls {calls}")
-    let (v, _) ← dispatch (probe) script (some site.site)
+    let (v, _) ← dispatch (probe) script (some (site.site, site.fault))
     unless v.verdict.startsWith "INCOMPLETE: " do
-      throw (IO.userError s!"fault control {site.site}: an injected failure gives `{v.verdict}`")
+      throw (IO.userError s!"fault control {site.site} ({site.fault.name}): an injected failure gives `{v.verdict}`")
 
 #eval faultControls
+
+/-- The emitter's answer, through the dispatch (the fixtures fail, so the narrow emitter runs the
+witness rows): its exit 1 is an observation that differs only when the emitter reported it
+(`Concrete.CheckAnswer`); the same exit 1 from Lake against a missing workspace, or from Lean
+missing the compiled emitter's module, reports nothing and is `INCOMPLETE`. -/
+def answerControls : IO Unit := do
+  let fixturesFail : Script := { build := sourceError, library := 1 }
+  let (v, _) ← dispatch (probe) { fixturesFail with emitterRun := ⟨.exited 1, "differs"⟩ } none
+  unless final v.verdict && (v.witness.splitOn "(exit 1)").length > 1 do
+    throw (IO.userError s!"answer control: a reported exit 1 gives `{v.verdict}`: {v.witness}")
+  for (what, run) in [("Lake against a missing workspace", lakeMissingWorkspace), ("a missing module", missingModule)] do
+    let (v, _) ← dispatch (probe) { fixturesFail with emitterRun := run, emitterAnswers := false } none
+    unless v.verdict.startsWith "INCOMPLETE: the narrow emitter on " do
+      throw (IO.userError s!"answer control: {what} gives `{v.verdict}`")
+
+#eval answerControls
+
+/-- The replay-difference control (C2) through the dispatch, on C2's own witnesses and
+requirement: the registered rows stop at the replay comparison's refusal of a row's public CLI
+build, and the CLI witnesses are refused with its line. C2's requirement holds (its verdict is the measured one); the same run under the
+requirement that the rows pass, or rows stopped by another refusal class, is `CONTROL FAILED`. -/
+def replayControl : IO Unit := do
+  let line := "TOOL-FAILURE: incomplete (llvm native build differs from its pinned replay)"
+  let replay : Script := { rowsStop := some "replay-differs", cliWitness := ⟨.exited 2, line⟩ }
+  let some required := c2.control | throw (IO.userError "replay control: C2 has no requirement")
+  -- C2's own witnesses and requirement, without its patch (the fake processes plant its effect).
+  let control (c : Control) : Mutant := { c2 with patches := [], control := some c }
+  let (v, _) ← dispatch (control required) replay none
+  unless v.verdict.startsWith "REFUSES A VALID PROGRAM" && required.rows.met v.rows do
+    throw (IO.userError s!"replay control: C2's run gives `{v.verdict}`, rows `{v.rows}`")
+  let (v, _) ← dispatch (control { required with rows := .pass }) replay none
+  unless v.verdict.startsWith "CONTROL FAILED: REFUSES A VALID PROGRAM" do
+    throw (IO.userError s!"replay control: under passing rows C2's run gives `{v.verdict}`")
+  let (v, _) ← dispatch (control required) { replay with rowsStop := some "refusal BACKEND-LIMIT" } none
+  unless v.verdict.startsWith "CONTROL FAILED: REFUSES A VALID PROGRAM" do
+    throw (IO.userError s!"replay control: rows stopped by a limit give `{v.verdict}`")
+
+#eval replayControl
 
 /-- The build controls: a Lake failure without a source error, in the theorem build or in the
 default build, is `INCOMPLETE`; the same build failing at a source position is a kill by the build
@@ -1541,7 +1782,7 @@ def buildControls : IO Unit := do
 FAILED` and no later step runs (the CLI build, the rows, the witnesses). The same control with
 the build passing runs every step. -/
 def buildGuardControl : IO Unit := do
-  let control := probe (some ("SURVIVOR", "lit255"))
+  let control := probe (some { verdict := "SURVIVOR", evidence := "lit255" })
   let (v, calls) ← dispatch control { build := sourceError } none
   let later := ["runner:cli-build", "runner:rows", "runner:witness-rows", "runner:cli-witness",
     "runner:witness-run", "runner:emitter", "runner:emitter-run"]
@@ -1564,6 +1805,13 @@ def rowsOutcome (cli : String) : String :=
 
 -- A failed link (`TOOL-FAILURE`, exit 2) is INCOMPLETE; the replay comparison's refusal and a
 -- limit stop the run at the compiler's refusal; an unknown class is a harness error.
+-- Each step of each name is recorded once: a second gate exit, even an equal one, is refused.
+#guard (match readRows 1 (recordsWith "replay-differs" ++ [⟨"gate", "exit", "0"⟩]) with
+  | .error ("HARNESS ERROR", _) => true
+  | _ => false)
+#guard (match readRows 1 (recordsWith "replay-differs" ++ [⟨"gate", "exit", "1"⟩]) with
+  | .error ("HARNESS ERROR", _) => true
+  | _ => false)
 #guard rowsOutcome "tool-failure" == "INCOMPLETE"
 #guard rowsOutcome "timeout" == "INCOMPLETE"
 #guard rowsOutcome "replay-differs" == "ok true"
@@ -1590,9 +1838,21 @@ def rowsOutcome (cli : String) : String :=
 #guard lakeClass ⟨.exited 1, "Concrete/A.lean:3:4: error: unknown identifier 'x'"⟩ == .answer 1
 #guard lakeClass ⟨.exited 1, "error: Concrete/A.lean: no such file"⟩ == .toolFailure
 #guard lakeClass ⟨.exited 1, "error: /tmp/mi.lean: bad import 'ConcreteSpec.NoSuchControlModule'"⟩ == .answer 1
--- Helpers and gates: 20, 126, 127 and signals are the tool's; a gate's 2 and 3 are incomplete.
-#guard helperClass ⟨.exited 20, ""⟩ == .toolFailure && helperClass ⟨.exited 137, ""⟩ == .toolFailure &&
-  helperClass ⟨.exited 19, ""⟩ == .answer 19
+-- Lean resolving an import from the build's outputs, at a source position or not, is the tool's.
+#guard lakeClass missingModule == .toolFailure
+#guard lakeClass ⟨.exited 1, "/tmp/b.lean:1:0: error: object file '/x/A.olean' of module A does not exist"⟩ == .toolFailure
+#guard lakeClass ⟨.exited 1, "error: Concrete/A.lean:1:0: unknown module prefix 'Foo'"⟩ == .toolFailure
+#guard lakeClass ⟨.exited 1, "/tmp/c.lean:1:0: error: failed to read file '/x/A.olean', invalid header"⟩ == .toolFailure
+#guard lakeClass lakeMissingWorkspace == .toolFailure
+-- Helpers: a status is the helper's answer only when it reported it; 20 is its own failure. Lake's
+-- or Lean's exit 1 without a report is the tool's, unless it shows the sources' own error.
+#guard helperClass (some "19\n") ⟨.exited 19, ""⟩ == .answer 19 && helperClass (some "1\n") ⟨.exited 1, ""⟩ == .answer 1
+#guard helperClass (some "20\n") ⟨.exited 20, ""⟩ == .toolFailure && helperClass (some "0\n") ⟨.exited 0, ""⟩ == .ok
+#guard helperClass none lakeMissingWorkspace == .toolFailure && helperClass none missingModule == .toolFailure
+#guard helperClass none ⟨.exited 0, ""⟩ == .toolFailure && helperClass (some "1\n") ⟨.exited 137, ""⟩ == .toolFailure
+#guard helperClass (some "1") ⟨.exited 1, ""⟩ == .toolFailure
+#guard helperClass none sourceError == .answer 1 && helperClass none ⟨.timedOut, ""⟩ == .timeout
+-- Gates: a gate's 2 and 3 are incomplete.
 #guard gateClass ⟨.exited 1, ""⟩ == .answer 1 && gateClass ⟨.exited 3, ""⟩ == .toolFailure &&
   gateClass ⟨.exited 2, ""⟩ == .toolFailure
 -- A program's status is its observation, 127 and 137 included.
@@ -1601,6 +1861,9 @@ def rowsOutcome (cli : String) : String :=
 -- The registry's reading of a shell file: site literals only, not the `GATE:NAME` of a comment.
 #guard siteWords "  build tests:native-build \"$name\" x\n  bounded_tool -c y (dual:cli-answer)\n# GATE:NAME tests:" ==
   ["tests:native-build", "dual:cli-answer"]
+-- A site literal in a comment, at the start of a line or after code, is not an invocation; `$#`
+-- and `${#a}` do not start a comment.
+#guard siteWords "# build tests:help\n  x=$# ${#a} tests:help # see dual:cli-answer\n" == ["tests:help"]
 
 def key : Key := ⟨String.ofList (List.replicate 40 'a'), String.ofList (List.replicate 40 'b'),
   "x86_64-linux", String.ofList (List.replicate 64 'c')⟩
@@ -1678,10 +1941,11 @@ def check (base : FilePath) : IO UInt32 := do
   return if bad == 0 then 0 else 1
 
 /-- The fault controls of the shell sites: for each site (all, or those named), its entry runs
-from the checkout with `CONCRETE_TOOL_FAULT` naming it, and must exit 3 (INCOMPLETE) with the
-gate's `tool-failed SITE` record in its output. A run that does not finish within its bound is
-neither a pass nor a failure of the control (exit 2). The runner's own sites are controlled when
-this file elaborates (`Controls.faultControls`). -/
+from the checkout with `CONCRETE_TOOL_FAULT` naming it and `CONCRETE_TOOL_FAULT_KIND` its
+registered failure (`ToolSite.fault`), which the site's own classifier classes, and must exit 3
+(INCOMPLETE) with the gate's `tool-failed SITE` record in its output. A run that does not finish
+within its bound is neither a pass nor a failure of the control (exit 2). The runner's own sites
+are controlled when this file elaborates (`Controls.faultControls`). -/
 def toolControls (base : FilePath) (names : List String) : IO UInt32 := do
   let shell := toolSites.filter (·.file != runnerFile)
   let unknown := names.filter fun n => !shell.any (·.site == n)
@@ -1696,12 +1960,12 @@ def toolControls (base : FilePath) (names : List String) : IO UInt32 := do
       let cwd := dir / "run"
       IO.FS.createDirAll cwd
       let r ← bounded base cwd 7200 60 s!"cd {quote base.toString} && exec {t.entry}"
-        #[("CONCRETE_TOOL_FAULT", some t.site)]
+        #[("CONCRETE_TOOL_FAULT", some t.site), ("CONCRETE_TOOL_FAULT_KIND", some t.fault.name)]
       match r.code with
       | none => IO.eprintln s!"INCOMPLETE {t.site}: {t.entry} did not finish"; unfinished := unfinished + 1
       | some code =>
         let recorded := (lines r.out).any fun l => l.trimAscii.toString.startsWith s!"tool-failed {t.site} "
-        if code == 3 && recorded then IO.println s!"ok   {t.site}: an injected failure makes {t.entry} INCOMPLETE"
+        if code == 3 && recorded then IO.println s!"ok   {t.site}: an injected {t.fault.name} failure makes {t.entry} INCOMPLETE"
         else
           IO.eprintln s!"FAIL {t.site}: {t.entry} exited {code}{if recorded then "" else ", no tool-failed record"}"
           failed := failed + 1
@@ -1763,7 +2027,12 @@ def main (args : List String) : IO UInt32 := do
       return 2
     let out := dir / "results"
     IO.FS.createDirAll out
-    let x := Exec.real base (← IO.getEnv "CONCRETE_TOOL_FAULT")
+    let kind ← match ← IO.getEnv "CONCRETE_TOOL_FAULT_KIND" with
+      | none => pure FaultKind.missing
+      | some k => match FaultKind.parse k with
+        | some kind => pure kind
+        | none => IO.eprintln s!"unknown CONCRETE_TOOL_FAULT_KIND {k}"; return 2
+    let x := Exec.real base ((← IO.getEnv "CONCRETE_TOOL_FAULT").map (·, kind))
     let identity ← toolIdentity base
     IO.FS.writeFile (out / "tools.txt") identity
     let digest ← sh out "sha256sum tools.txt"

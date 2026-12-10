@@ -2,6 +2,7 @@ import ConcreteSpec.Spec.TableVerifier
 import ConcreteSpec.Spec.GrammarData
 import ConcreteSpec.Spec.EarlyProposal
 import ConcreteSpec.Proofs.EarlyProposal
+import Concrete.CheckAnswer
 
 open ConcreteSpec.GrammarVerification ConcreteSpec.GrammarData
 open Concrete.LL1
@@ -106,7 +107,7 @@ private def matchesExpectedTable (l : Layout) (expectedCells : Array (Option Nat
       let addr := l.cell n col
       candidateCells[addr]? == expectedCells[addr]?
 
-def main (args : List String) : IO Unit := do
+def main (args : List String) : IO UInt32 := Concrete.CheckAnswer.check do
   if args == ["--export"] then IO.print (exportRows catalog); return
   -- Byte-exact reproducibility: regenerate twice from scripts/spec/grammar_proposal.py
   -- and confirm both match ConcreteSpec.Spec.EarlyProposal.earlyProposal identically.

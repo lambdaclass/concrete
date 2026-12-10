@@ -7,6 +7,7 @@ import Concrete.SSA
 import Concrete.Memory.Evaluate
 import Concrete.BIR.Evaluate
 import Concrete.BIR.Text
+import Concrete.CheckAnswer
 
 /-!
 Emitter for the manifest-driven test gate (`scripts/checks/compiler/tests.sh`). PROVISIONAL.
@@ -925,11 +926,13 @@ def dispatch (args : List String) : IO UInt32 := do
   | _ => IO.eprintln "usage: slice0_bir.lean list | backend-profile | emit NAME DIR TARGET EXPECT... | source PATH FILE DIR TARGET EXPECT... | control-memory-oracle PATH FILE TARGET STATUS | control-bir-oracle PATH FILE TARGET ROUTE EXPECT... | control-comment-offsets TARGET | control-mixed-residual TARGET | control-pinned-bir TARGET | (loop | invalid) DIR TARGET"; return 2
 
 /-- The command line. An exception that escapes a command exits `toolFailure`, never 1, so a
-failure of the emitter is not read as an observation that differs. -/
+failure of the emitter is not read as an observation that differs. The status is reported as the
+emitter's answer (`Concrete.CheckAnswer`): a status the emitter did not report (Lake's or Lean's
+own failure) is never read as one. -/
 def main (args : List String) : IO UInt32 := do
-  try dispatch args catch e =>
+  Concrete.CheckAnswer.report (← try dispatch args catch e =>
     IO.eprintln s!"slice0_bir: tool failure: {e}"
-    return toolFailure
+    pure toolFailure)
 
 -- A checked-add continuation must carry the newest write to a reused slot.
 private def overwrittenSlot : Concrete.Memory.Program :=

@@ -1,13 +1,14 @@
 import Concrete.Admission
 import Concrete.Lex
 import Concrete.Parse
+import Concrete.CheckAnswer
 
 open Concrete ConcreteSpec.Surface0
 
 private def bindingSource (name : String) :=
   s!"fn main() -> u8 \{ let {name}: u8 = 7; return {name}; }"
 
-def main : IO Unit := do
+def main : IO UInt32 := Concrete.CheckAnswer.check do
   -- These named ballot types and traits pass the lexer and parser as identifiers.
   let named := ["Option", "Result", "ArithmeticError", "OutOfRange", "Destroy", "StaticStr",
     "StdIn", "StdOut", "StdErr", "Heap", "HeapArray", "Vec", "String", "f32", "f64"]

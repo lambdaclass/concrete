@@ -1,4 +1,5 @@
 import Concrete.Artifact.Encoding
+import Concrete.CheckAnswer
 
 open Concrete.Artifact
 
@@ -45,7 +46,7 @@ private def check (condition : Bool) (label : String) : IO Unit := do
   unless condition do
     throw (IO.userError label)
 
-def main : IO Unit := do
+def main : IO UInt32 := Concrete.CheckAnswer.check do
   let payload : ByteArray := ⟨#[0, 58, 255, 13, 10]⟩
   let replacement : ByteArray := ⟨#[0, 58, 254, 13, 10]⟩
   check (RecordKind.all.map RecordKind.label == ["certificate", "receipt", "facts"])

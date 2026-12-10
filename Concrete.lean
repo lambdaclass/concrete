@@ -18,6 +18,7 @@ import Concrete.Native.Handoff
 import Concrete.Native.Build
 import Concrete.Lex
 import Concrete.Refusal
+import Concrete.CheckAnswer
 import Concrete.Profile
 import Concrete.Parse
 import Concrete.Core

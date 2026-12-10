@@ -39,6 +39,7 @@ import ConcreteSpec.Spec.Rules
 import ConcreteSpecEvidence.ExecExamples
 import ConcreteSpecEvidence.Rules
 import ConcreteSpecEvidence.Slice1Source
+import Concrete.CheckAnswer
 
 open ConcreteSpec.Core (PremiseId)
 open ConcreteSpec.Project
@@ -798,7 +799,7 @@ def run : IO Unit := do
 
 end Slice1Corpus
 
-def main (args : List String) : IO Unit := do
+def main (args : List String) : IO UInt32 := Concrete.CheckAnswer.check do
   let [dir] := args | throw (IO.userError "expected a scratch directory")
   let dir := System.FilePath.mk dir
   Slice1Corpus.run

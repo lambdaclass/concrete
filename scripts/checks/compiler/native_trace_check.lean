@@ -1,4 +1,5 @@
 import Concrete.Native.Build
+import Concrete.CheckAnswer
 
 /-! Check the published diagnostic traces against their stage-file inventories. -/
 
@@ -94,7 +95,7 @@ private def checkTrace (stage : FilePath) (backend : String) (steps : List Step)
       checkRecord files step record
       checkControls files step record
 
-def main (args : List String) : IO Unit := do
+def main (args : List String) : IO UInt32 := Concrete.CheckAnswer.check do
   let [stage, source] := args | throw (IO.userError "expected the published artifact directory and source")
   let some targetName ← IO.getEnv "CONCRETE_NATIVE_TARGET"
     | throw (IO.userError "missing CONCRETE_NATIVE_TARGET")

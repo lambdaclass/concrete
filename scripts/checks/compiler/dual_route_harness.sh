@@ -59,7 +59,7 @@ cd -- "$root"
 
 work=$(mktemp -d)
 trap 'rc=$?; bounded_summary >&"${BOUNDED_STDOUT:-1}" || true
-  if grep -Eqs "^(incomplete|runner-failed|tool-failed) " "${BOUNDED_GATE_LOG:-/nonexistent}"; then
+  if declare -F bounded_incomplete >/dev/null && bounded_incomplete; then
     echo "INCOMPLETE: a bounded run timed out twice or lost its runner, or a tool failed (status $rc); not a pass" >&"${BOUNDED_STDOUT:-1}"; rc=3
   fi
   rm -rf "${work:?}"; exit "$rc"' EXIT
@@ -155,7 +155,7 @@ dual_route_compile_emitter 2>"$work/emitter.log" ||
 # stdout never becomes receipt bytes.
 receipt_lean=scripts/checks/compiler/runtime_premises.lean
 rm -f -- "$DUAL_ROUTE_RUNTIME_PREMISES"
-if ! bounded_tool -c bounded_helper_class dual:runtime-receipt \
+if ! bounded_tool -c bounded_helper_class -l "$work/runtime-premises.log" dual:runtime-receipt \
     dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake lean "$receipt_lean" -- --run "$receipt_lean" \
     "$DUAL_ROUTE_RUNTIME_PREMISES" >"$work/runtime-premises.log" 2>&1; then
   setup_failed "$work/runtime-premises.log" "writing the expected runtime receipt"

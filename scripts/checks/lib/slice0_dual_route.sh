@@ -166,6 +166,7 @@ import Concrete.Backend.LCBWordLemmas
 import Concrete.Backend.LLVMIR
 import Concrete.Backend.Runtime
 import Concrete.BIR.Evaluate
+import Concrete.CheckAnswer
 
 /-!
 Every route emission below comes from the registered pipeline: the checked route is
@@ -1205,7 +1206,7 @@ private def emitSigabrtControl (stderrPath outDir : String) : IO UInt32 := do
   IO.FS.writeFile (dir / "llvm.ll") (LLVM.render items)
   return 0
 
-def main (args : List String) : IO UInt32 := do
+def dispatch (args : List String) : IO UInt32 := do
   match args with
   | ["emit", route, relPath, srcPath, outDir, targetName, backend] =>
     emitOne route relPath srcPath outDir targetName backend
@@ -1279,6 +1280,11 @@ def main (args : List String) : IO UInt32 := do
   | _ =>
     IO.eprintln "usage: dual_route_emit.lean emit|emit-unchecked-after-admission|verify-checked|verify-unchecked|verify-observation|verify-separation|site-line|emit-sigabrt|control-bir-oracle|control-admission-evidence|batch|ops-batch ..."
     return 2
+
+/-- `dispatch`, its status reported as the emitter's answer (`Concrete.CheckAnswer`); an exception
+that escapes it is the emitter's own failure, which reports nothing. -/
+def main (args : List String) : IO UInt32 := do
+  Concrete.CheckAnswer.report (← dispatch args)
 LEAN
 }
 
@@ -1336,8 +1342,9 @@ dual_route_bounded() {
 
 # dual_route_emitter_run ARGS...: the once-elaborated emitter's `main` on ARGS, from the repository
 # root, through bounded_tool (lib/bounded.sh) at the one site of every emitter run: its status is
-# its answer, except its own `toolFailure` (20), a missing tool or a signal (bounded_helper_class),
-# which make the run INCOMPLETE.
+# its answer when the emitter reported it (Concrete.CheckAnswer; bounded_helper_class); a status it
+# did not report (Lake's or Lean's own failure, an exception that escaped it) or 20 makes the run
+# INCOMPLETE.
 dual_route_emitter_run() {
   (
     cd -- "$DUAL_ROUTE_ROOT"

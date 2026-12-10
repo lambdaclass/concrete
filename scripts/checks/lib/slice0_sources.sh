@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The tracked inputs of a slice-0 build: what slice0_repro.sh copies and build_identity.sh digests,
-# and the slice-0 classifiers of lib/bounded.sh's bounded_tool (cli_class, lake_class), shared by
+# and the slice-0 classifiers of lib/bounded.sh's bounded_tool (cli_class, lake_class, native_class), shared by
 # tests.sh, the dual-route harness and the wrong-compiler runner. Sourcing it has no other effect.
 # shellcheck disable=SC2034
 slice0_sources=(Concrete Concrete.lean ConcreteChecks ConcreteSpec Main.lean scripts/checks tests lakefile.toml lean-toolchain
@@ -57,14 +57,19 @@ cli_class() {
 
 # lake_class RC LOG: the class of a Lake build (or a Lean elaboration) that exited RC with its
 # output in LOG, for bounded_tool (lib/bounded.sh): `ok`; `timeout` (bounded_is_incomplete);
-# `failed` when LOG holds a Lean error at a source position (Lake's `error: FILE.lean:LINE:COL: …`
-# or Lean's `FILE.lean:LINE:COL: error: …`, or Lake's `error: FILE.lean: bad import '…'`, an import
-# the sources name that does not exist): the
+# `tool-failure` when LOG holds a Lean error resolving an import from the build's outputs (`unknown
+# module prefix`, `object file … does not exist`, `failed to read file`, `unknown package`, at a
+# source position or not: a missing or unreadable `.olean` or search path, which says nothing about
+# the sources); else `failed` when LOG holds a Lean error at a source position (Lake's
+# `error: FILE.lean:LINE:COL: …` or Lean's `FILE.lean:LINE:COL: error: …`, or Lake's
+# `error: FILE.lean: bad import '…'`, an import the sources name whose source does not exist): the
 # sources do not build, which is the code's own outcome; `tool-failure` otherwise (Lake or Lean
-# failed without a source error: a crash, a lost process, a missing tool).
+# failed without a source error: a crash, a lost process, a missing tool or workspace).
+lake_resolution_error="(error: |^[^ ]+\.lean:[0-9]+:[0-9]+: error: )([^ ]+\.lean:[0-9]+:[0-9]+: )?(unknown module prefix '|object file '.*' of module .* does not exist|failed to read file '|unknown package ')"
 lake_class() {
   if [ "$1" = 0 ]; then echo ok; return; fi
   if bounded_is_incomplete "$1"; then echo timeout; return; fi
+  if grep -Eqs "$lake_resolution_error" "$2"; then echo tool-failure; return; fi
   if grep -Eqs "^(error: [^ ]+\.lean:[0-9]+:[0-9]+: |[^ ]+\.lean:[0-9]+:[0-9]+: error|error: [^ ]+\.lean: bad import ')" "$2"; then
     echo failed; return
   fi

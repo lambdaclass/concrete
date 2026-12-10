@@ -1,5 +1,6 @@
 import Concrete.Lex
 import ConcreteSpec.Proofs.Ident
+import Concrete.CheckAnswer
 
 open Concrete ConcreteSpec.Surface0
 open ConcreteSpec.Core (FileId SourcePath SourceText)
@@ -126,7 +127,7 @@ private def bridgeControl (filePath : SourcePath) : IO Unit := do
       (Refusal.source cause).code == "RESOURCE" && (Refusal.source cause).exitCode == 2 do
     throw (IO.userError "wrong digit limit")
 
-def main : IO Unit := do
+def main : IO UInt32 := Concrete.CheckAnswer.check do
   let first ← path "a.con"
   bridgeControl first
   let second ← path "b.con"

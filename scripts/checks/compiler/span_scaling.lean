@@ -2,6 +2,7 @@ import Concrete.Driver.Registry
 import ConcreteSpecEvidence.Ident
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
+import Concrete.CheckAnswer
 
 open ConcreteSpec.Core SourcePathSpan
 
@@ -351,7 +352,7 @@ private def checkDuplicateEdges (count : Nat) : IO Unit := do
   unless slot == some count && work == count + 1 && work > 2 do
     throw (IO.userError s!"duplicate-prefix edge scan charged {work}, expected {count + 1}")
 
-def main : IO Unit := do
+def main : IO UInt32 := Concrete.CheckAnswer.check do
   checkLexer
   checkCompilerFiles
   checkSingleFile

@@ -45,27 +45,41 @@
 #   bounded_tool [-c CLASSIFY] [-l LOG] SITE CMD...
 #     The one wrapper for a tool a gate needs rather than the code it tests: a Lake build, a Lean
 #     elaboration or helper, the linker and the native toolchain, a control's build, a nested gate.
-#     Runs CMD (normally through bounded_run, so its timeout is recorded) and classes how it ended:
-#     `CLASSIFY RC LOG` prints the class (default bounded_tool_class). The classes `tool-failure`,
-#     `timeout` and `incomplete` say nothing about the code under test: bounded_tool then appends
-#     `tool-failed SITE CLASS` to the gate's log (BOUNDED_GATE_LOG, which a caller's local
-#     BOUNDED_LOG does not replace) and exits 3, the gate's INCOMPLETE, from the shell it runs in;
-#     a gate whose log holds such a line exits 3 whatever it concluded (its EXIT trap), and
-#     bounded_summary lists it (the gates' traps print it on BOUNDED_STDOUT, the stdout the gate
-#     had when it sourced this file). Any other class (`ok`, or the command's own outcome a classifier
-#     names, such as the public CLI's refusal) is the caller's: bounded_tool returns RC. SITE is a
-#     registered literal `GATE:NAME` (scripts/checks/compiler/wrong_compiler.lean, `toolSites`).
-#     CONCRETE_TOOL_FAULT=SITE injects a failure at SITE: CMD does not run, and the tool is
-#     classed `tool-failure` (status 127), whatever CLASSIFY.
+#     Runs CMD (normally through bounded_run, so its timeout is recorded) with BOUNDED_ANSWER naming
+#     a fresh, absent file (the answer channel of a check helper, Concrete/CheckAnswer.lean), and
+#     classes how it ended: `CLASSIFY RC LOG` prints the class (default bounded_tool_class), with
+#     BOUNDED_TOOL_ANSWER naming that file. The classes `tool-failure`, `timeout` and `incomplete`
+#     say nothing about the code under test: bounded_tool then appends `tool-failed SITE CLASS` to
+#     the gate's log (BOUNDED_GATE_LOG, which a caller's local BOUNDED_LOG does not replace) and
+#     exits 3, the gate's INCOMPLETE, from the shell it runs in; a gate whose log holds such a line
+#     exits 3 whatever it concluded (its EXIT trap, through bounded_incomplete), and bounded_summary
+#     lists it (the gates' traps print it on BOUNDED_STDOUT, the stdout the gate had when it sourced
+#     this file). Any other class (`ok`, or the command's own outcome a classifier names, such as
+#     the public CLI's refusal) is the caller's: bounded_tool returns RC. SITE is a registered
+#     literal `GATE:NAME` (scripts/checks/compiler/wrong_compiler.lean, `toolSites`).
+#     CONCRETE_TOOL_FAULT=SITE injects a failure at SITE, of the kind CONCRETE_TOOL_FAULT_KIND
+#     names, and the site's own classifier classes it:
+#       missing (the default)  CMD does not run; status 127 and `command not found` on stderr, as
+#                              when the tool is missing;
+#       lake                   CMD runs with `lake` on PATH replaced by the real Lake run from an
+#                              empty directory, any `-d DIR` dropped: Lake's own failure against a
+#                              missing workspace (status 1, no source error, no answer).
 #   Classifiers (CLASSIFY RC LOG prints one class):
 #     bounded_tool_class: `ok` for RC 0, `timeout` for an incomplete bounded run, else
 #       `tool-failure`;
 #     bounded_gate_class, for a nested gate: `ok` for 0, `failed` (its checks failed) for 1, else
 #       `incomplete` (3, its INCOMPLETE; 2, it could not set up; any other status);
-#     bounded_helper_class, for a helper that answers by its status (a Lean emitter or verifier,
-#       the native policy's replay): `ok`, `timeout`, `tool-failure` for 20 (the helpers'
-#       `toolFailure`), 126, 127 or a signal (128 and above), else `exit RC`, its answer.
-#
+#     bounded_helper_class, for a check helper that answers by its status and reports it (a Lean
+#       helper through Concrete.CheckAnswer, a Python helper through bounded_exec.py's `answer`):
+#       `timeout`; when the answer file holds exactly RC and a newline, `ok` for 0, `tool-failure`
+#       for 20 (the helpers' `toolFailure`), else `exit RC`, the helper's answer; with no such
+#       answer (Lake or Lean failed before the helper's `main` answered, or the helper crashed),
+#       `failed` when lake_class (lib/slice0_sources.sh, when sourced) finds the sources' own error
+#       in LOG, else `tool-failure`;
+#     bounded_program_class, for a run of the program under test (the public CLI) whose status is
+#       its answer: `ok`, `timeout`, `tool-failure` for 126, 127 (it could not be run) or a signal
+#       (128 and above), else `exit RC`.
+
 # If the runner itself fails (no outcome reported), the command's output is discarded and the run
 # is incomplete (status 124, a "runner-failed" log line): never a pass. If the runner is cancelled (the
 # gate is interrupted or terminated), it kills the command's group first.
@@ -84,6 +98,8 @@ _bounded_mul() { awk -v s="$1" -v f="$2" 'BEGIN { r = sprintf("%.6f", s * f); su
 BOUNDED_SH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 BOUNDED_EXEC="$(dirname "$BOUNDED_SH")/bounded_exec.py"
 BOUNDED_DIR="$(mktemp -d "${BOUNDED_PARENT:-${TMPDIR:-/tmp}}/bounded.XXXXXX")"
+# Absolute, so a tool that changes directory still finds its answer file.
+BOUNDED_DIR="$(cd "$BOUNDED_DIR" && pwd)"
 BOUNDED_OUTCOME_FILE="$BOUNDED_DIR/outcome"
 BOUNDED_LOG="$BOUNDED_DIR/log"
 BOUNDED_GATE_LOG="$BOUNDED_LOG"
@@ -173,8 +189,8 @@ bounded_summary() {
   sed 's/^/  /' "$BOUNDED_LOG"
 }
 
-# bounded_incomplete: whether the gate's log records an incomplete run or a failed tool (the EXIT
-# traps of the gates that source this file read it).
+# bounded_incomplete: whether the gate's log records an incomplete run or a failed tool. The EXIT
+# traps of the gates that source this file call it to exit 3 (INCOMPLETE).
 bounded_incomplete() {
   grep -Eqs '^(incomplete|runner-failed|tool-failed) ' "$BOUNDED_GATE_LOG"
 }
@@ -194,10 +210,52 @@ bounded_gate_class() {
 }
 
 bounded_helper_class() {
+  if bounded_is_incomplete "$1"; then echo timeout; return; fi
+  if [ -n "${BOUNDED_TOOL_ANSWER:-}" ] && printf '%s\n' "$1" | cmp -s - "$BOUNDED_TOOL_ANSWER"; then
+    case "$1" in
+      0) echo ok ;;
+      20) echo tool-failure ;;
+      *) echo "exit $1" ;;
+    esac
+  elif [ "$1" != 0 ] && declare -F lake_class >/dev/null && [ "$(lake_class "$1" "$2")" = failed ]; then
+    echo failed
+  else
+    echo tool-failure
+  fi
+}
+
+bounded_program_class() {
   if [ "$1" = 0 ]; then echo ok
   elif bounded_is_incomplete "$1"; then echo timeout
-  elif [ "$1" = 20 ] || [ "$1" = 126 ] || [ "$1" = 127 ] || [ "$1" -ge 128 ]; then echo tool-failure
+  elif [ "$1" = 126 ] || [ "$1" = 127 ] || [ "$1" -ge 128 ]; then echo tool-failure
   else echo "exit $1"; fi
+}
+
+# _bounded_lake_fault: a directory holding `lake`, which runs the real Lake from an empty directory
+# with any workspace option dropped (CONCRETE_TOOL_FAULT_KIND=lake).
+_bounded_lake_fault() {
+  local dir="$BOUNDED_DIR/fault-lake"
+  local real
+  real=$(command -v lake) || return 1
+  mkdir -p "$dir/empty"
+  {
+    printf '#!%s\n' "$(command -v bash)"
+    printf 'real=%q\nempty=%q\n' "$real" "$dir/empty"
+    cat <<'SHIM'
+args=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --) args+=("$@"); break ;;
+    -d|--dir) shift 2 || shift ;;
+    --dir=*) shift ;;
+    *) args+=("$1"); shift ;;
+  esac
+done
+cd "$empty" && exec "$real" "${args[@]}"
+SHIM
+  } >"$dir/lake"
+  chmod +x "$dir/lake"
+  printf '%s\n' "$dir"
 }
 
 bounded_tool() {
@@ -206,6 +264,8 @@ bounded_tool() {
   local site
   local rc=0
   local class
+  local answer
+  local fault_path
   while [ $# -gt 0 ]; do
     case "$1" in
       -c) classify=$2; shift 2 ;;
@@ -219,14 +279,25 @@ bounded_tool() {
     echo "bounded_tool: usage: bounded_tool [-c CLASSIFY] [-l LOG] GATE:NAME CMD..." >&2
     exit 2
   fi
-  if [ "${CONCRETE_TOOL_FAULT:-}" = "$site" ]; then
-    echo "bounded_tool: injected failure at $site" >&2
-    rc=127
-    class=tool-failure
+  answer=$(mktemp -u "$BOUNDED_DIR/answer.XXXXXX")
+  if [ "${CONCRETE_TOOL_FAULT:-}" != "$site" ]; then
+    BOUNDED_ANSWER=$answer "$@" || rc=$?
   else
-    "$@" || rc=$?
-    class=$("$classify" "$rc" "$log") || class=tool-failure
+    case "${CONCRETE_TOOL_FAULT_KIND:-missing}" in
+      missing)
+        echo "bounded_tool: injected failure at $site: command not found" >&2
+        rc=127 ;;
+      lake)
+        echo "bounded_tool: injected failure at $site: lake against a missing workspace" >&2
+        fault_path=$(_bounded_lake_fault) || { echo "bounded_tool: no lake to inject a failure with" >&2; exit 2; }
+        PATH="$fault_path:$PATH" BOUNDED_ANSWER=$answer "$@" || rc=$? ;;
+      *)
+        echo "bounded_tool: unknown CONCRETE_TOOL_FAULT_KIND ${CONCRETE_TOOL_FAULT_KIND}" >&2
+        exit 2 ;;
+    esac
   fi
+  class=$(BOUNDED_TOOL_ANSWER=$answer "$classify" "$rc" "$log") || class=tool-failure
+  rm -f "$answer"
   case "$class" in
     tool-failure|timeout|incomplete)
       printf 'tool-failed %s %s (status %s): %s\n' "$site" "$class" "$rc" "$*" >>"$BOUNDED_GATE_LOG"

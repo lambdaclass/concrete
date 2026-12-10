@@ -53,7 +53,7 @@ record_outcome() {
 # status would have been: INCOMPLETE is never a pass, and a failure after a run that timed out or
 # a tool that failed is not a determinate one.
 trap 'rc=$?; bounded_summary >&"${BOUNDED_STDOUT:-1}" || true
-  if grep -Eqs "^(incomplete|runner-failed|tool-failed) " "${BOUNDED_GATE_LOG:-/nonexistent}"; then
+  if declare -F bounded_incomplete >/dev/null && bounded_incomplete; then
     echo "INCOMPLETE: a bounded run timed out twice or lost its runner, or a tool failed (gate status $rc); not a pass" >&"${BOUNDED_STDOUT:-1}"; rc=3
   fi
   record_outcome gate fail "${fail:-0}"; record_outcome gate exit "$rc"
@@ -101,8 +101,9 @@ native_secs=300
 # under DIR with the package's options (`lake lean` applies `warningAsError`), so its examples and
 # guards are checked once (a Lean error there fails the gate; any other failure is a tool's); then
 # set `compiled` to the command that runs its `main` from that olean (`lean --run` on a file that
-# only imports it), as the tool RUN-SITE: its status is its answer, except the emitter's own
-# `toolFailure` (20), a missing tool or a signal (bounded_helper_class). Every run of an emitter
+# only imports it), as the tool RUN-SITE: its status is its answer when the emitter reported it
+# (Concrete.CheckAnswer), except its own `toolFailure` (20); a status it did not report (Lake's or
+# Lean's own failure) makes the gate INCOMPLETE (bounded_helper_class). Every run of an emitter
 # goes through such a compiled copy, never a fresh elaboration of its source.
 compiled_emitter() {
   local site=$1

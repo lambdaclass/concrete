@@ -15,6 +15,9 @@ When the command finishes within its budget its group is left alone, as timeout(
 Both durations must be finite numbers, the budget positive and the grace nonnegative.
 This process exits 0 once FILE is written and 2 on a usage error. If it is itself cancelled
 (SIGTERM, SIGHUP, SIGINT), it kills the command's group, writes no outcome, and exits 128+signal.
+
+Imported, it gives the Python check helpers `answer` (Concrete.CheckAnswer's protocol: lib/bounded.sh's
+bounded_tool reads a helper's status as its answer only when the helper wrote it to BOUNDED_ANSWER).
 """
 import math
 import os
@@ -22,6 +25,17 @@ import signal
 import subprocess
 import sys
 import time
+
+
+def answer(code):
+    """Report CODE as this helper's answer: write it and a newline to the file BOUNDED_ANSWER names
+    (nothing when the variable is unset or empty) and return it, for sys.exit. A failed write
+    raises, so the helper then exits without an answer."""
+    path = os.environ.get("BOUNDED_ANSWER", "")
+    if path:
+        with open(path, "w", encoding="ascii") as out:
+            out.write(f"{code}\n")
+    return code
 
 
 class Cancelled(Exception):
