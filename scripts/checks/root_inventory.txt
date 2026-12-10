@@ -37,6 +37,7 @@ nix
 required-checks.txt
 scripts
 tests
+vendor
 docs/LANDING.md
 docs/PHILOSOPHY.md
 docs/REVIEW.md

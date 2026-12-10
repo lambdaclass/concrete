@@ -210,6 +210,54 @@ GAP=$(comm -23 "$TMP/compiler-modules.txt" <(sort -u "$TMP/compiler-imported.txt
 [ -z "$GAP" ] && ok "all compiler modules are in the checked import closure" \
   || no "compiler modules outside checked closure: $GAP"
 
+# The vendored DeepMind AArch64 model (R-0754): exactly the six files PROVENANCE records, byte for
+# byte (scripts/proofs/vendor_bytes.lean, Concrete's SHA-256), and their sources obey the compiler's
+# ban under the one header shape they keep (lean_lex.py scan-vendored).
+VENDOR=vendor/deepmind-arm64
+vendor_bytes() { "$LAKE" env lean --run "$PROOFS_DIR/vendor_bytes.lean" "$1"; }
+scan_vendored() { python3 "$PROOFS_DIR/lean_lex.py" scan-vendored --code-re "$CODE_TRUST_WORD_RE" "$COMPILER_WORD_RE|$EXTENSION_RE" "$@"; }
+V=$(vendor_bytes "$VENDOR" 2>&1); RC=$?
+[ "$RC" = 0 ] && ok "vendored files: $V" || no "vendored bytes (rc=$RC): $(printf '%s\n' "$V" | head -5 | tr '\n' '|')"
+mapfile -t VENDOR_SRC < <(find "$VENDOR" -name '*.lean' | sort)
+W=$(scan_vendored "${VENDOR_SRC[@]}"); RC=$?
+[ "$RC" = 0 ] && [ -z "$W" ] && [ "${#VENDOR_SRC[@]}" = 6 ] && ok "all ${#VENDOR_SRC[@]} vendored sources obey the trust ban under their module header" \
+  || no "vendored source scan (rc=$RC, ${#VENDOR_SRC[@]} files): $(printf '%s\n' "$W" | head -5 | tr '\n' '|')"
+# Controls on copies: each changes one thing, and the byte check or the scan reports exactly it.
+vendor_copy() { rm -rf "$TMP/vc"; cp -R "$VENDOR" "$TMP/vc"; }
+VE="$TMP/vc/Arm64/Trusted/ISA"
+vendor_copy; printf ' ' >> "$VE/Eval.lean"
+V=$(vendor_bytes "$TMP/vc" 2>&1); case "$V" in "bytes differ: Arm64/Trusted/ISA/Eval.lean "*) ok "control: one byte appended to a vendored file is reported" ;; *) no "control: a changed vendored file gave '$V'" ;; esac
+vendor_copy; printf 'x\n' > "$VE/Semantics.lean"
+V=$(vendor_bytes "$TMP/vc" 2>&1); [ "$V" = "not listed: Arm64/Trusted/ISA/Semantics.lean" ] && ok "control: an unlisted file beside the vendored files is reported" || no "control: an extra vendored file gave '$V'"
+vendor_copy; rm "$VE/Float.lean"
+V=$(vendor_bytes "$TMP/vc" 2>&1); [ "$V" = "missing: Arm64/Trusted/ISA/Float.lean" ] && ok "control: a missing vendored file is reported" || no "control: a missing vendored file gave '$V'"
+vendor_copy; ln -s Eval.lean "$VE/Link.lean"
+V=$(vendor_bytes "$TMP/vc" 2>&1); [ "$V" = "not a regular file or directory: Arm64/Trusted/ISA/Link.lean" ] && ok "control: a symbolic link among the vendored files is reported" || no "control: a vendored symlink gave '$V'"
+vendor_copy; grep -m1 'Syntax.lean$' "$VENDOR/PROVENANCE" >> "$TMP/vc/PROVENANCE"
+V=$(vendor_bytes "$TMP/vc" 2>&1); [ "$V" = "listed twice: Arm64/Trusted/ISA/Syntax.lean" ] && ok "control: a path listed twice in PROVENANCE is reported" || no "control: a duplicate PROVENANCE row gave '$V'"
+vendor_copy; printf 'deadbeef  ../escape\n' >> "$TMP/vc/PROVENANCE"
+V=$(vendor_bytes "$TMP/vc" 2>&1); [ "$V" = "malformed row: deadbeef  ../escape" ] && ok "control: a malformed PROVENANCE row is reported" || no "control: a malformed PROVENANCE row gave '$V'"
+vendor_copy; printf '%064d  ../escape\n' 0 >> "$TMP/vc/PROVENANCE"
+V=$(vendor_bytes "$TMP/vc" 2>&1); [ "$V" = "invalid path in row: $(printf '%064d' 0)  ../escape" ] && ok "control: a PROVENANCE path leaving the directory is reported" || no "control: an escaping PROVENANCE path gave '$V'"
+# Scan controls: the real header passes (above); each of these changes one line of a copy.
+vendor_copy
+sed 's/^public import Arm64.Trusted.ISA.Syntax$/public import Arm64.Trusted.ISA.Syntax\npublic import Lean/' "$VENDOR/Arm64/Trusted/ISA/Memory.lean" > "$VE/Memory.lean"
+sed '0,/^module$/{/^module$/d}' "$VENDOR/Arm64/Trusted/ISA/Decode.lean" > "$VE/Decode.lean"
+sed 's/^public import Arm64.Trusted.ISA.Syntax$/import Arm64.Trusted.ISA.Syntax/' "$VENDOR/Arm64/Trusted/ISA/State.lean" > "$VE/State.lean"
+sed 's/^namespace Arm64$/set_option maxHeartbeats 0\nnamespace Arm64/' "$VENDOR/Arm64/Trusted/ISA/Syntax.lean" > "$VE/Syntax.lean"
+sed 's/^namespace Arm64$/@[init] def initControl : IO Unit := pure ()\nnamespace Arm64/' "$VENDOR/Arm64/Trusted/ISA/Float.lean" > "$VE/Float.lean"
+for c in Memory:"public import Lean" Decode:"a vendored source must start with the line" State:"import Arm64.Trusted.ISA.Syntax" Syntax:"set_option maxHeartbeats 0" Float:"@[init] def initControl"; do
+  W=$(scan_vendored "$VE/${c%%:*}.lean")
+  has_match -F "${c#*:}" <<<"$W" && ok "control: the vendored scan reports ${c#*:} in ${c%%:*}.lean" \
+    || no "control: the vendored scan missed '${c#*:}' in ${c%%:*}.lean: '$W'"
+done
+W=$(scan_vendored "$VENDOR/Arm64/Trusted/ISA/Eval.lean" "$VE/Eval.lean")
+[ -z "$W" ] && ok "control: an unchanged vendored copy passes the scan" || no "control: an unchanged vendored copy was reported: $W"
+printf 'module\n\npublic import Concrete\n\n@[expose] public section\n' > "$TMP/module-compiler.lean"
+W=$(scan_compiler "$TMP/module-compiler.lean")
+[ -n "$W" ] && ok "control: the module-system header stays refused in compiler sources" \
+  || no "control: a compiler source with a module header passed the compiler scan"
+
 # lake_options LAKEFILE → empty when the specification library builds from ConcreteSpec.lean and
 # ConcreteSpec/ (Lake's defaults: no srcDir, roots or globs) with warningAsError, and nothing can turn
 # it off. The stage-control library builds every module under its fixed glob. The compiler
@@ -261,6 +309,15 @@ if [l for l in libs if l.get("name") == controls] != [stage_library]:
 if controls not in cfg.get("defaultTargets", []):
     bad.append("the default build omits the stage-interface controls")
 libs = [l for l in libs if l.get("name") != controls]
+# The vendored DeepMind AArch64 model (R-0754) is the one library with its own source directory:
+# exactly its six modules, under the library options of the compiler.
+vendored = "Arm64"
+vendored_library = {"name": vendored, "srcDir": "vendor/deepmind-arm64",
+                    "globs": [f"Arm64.Trusted.ISA.{m}" for m in ("Syntax", "Decode", "Memory", "State", "Float", "Eval")],
+                    "leanOptions": {"autoImplicit": False}}
+if [l for l in libs if l.get("name") == vendored] != [vendored_library]:
+    bad.append("the vendored Arm64 library configuration differs")
+libs = [l for l in libs if l.get("name") != vendored]
 if [l.get("name") for l in libs] != ["ConcreteSpec", "ConcreteSpecEvidence", "Concrete"]: bad.append(f"libraries {[l.get('name') for l in libs]}")
 for l in libs:
     extra = set(l) - {"name", "leanOptions"}
@@ -562,8 +619,13 @@ lake_variant extralib 'p="lakefile.toml"; s=open(p).read(); open(p,"w").write(s 
 lake_variant extraexe 'p="lakefile.toml"; s=open(p).read(); open(p,"w").write(s + "\n[[lean_exe]]\nname = \"Other\"\n")'
 lake_variant stageglob 'p="lakefile.toml"; s=open(p).read(); open(p,"w").write(s.replace("ConcreteChecks.+", "ConcreteChecks.StageInterfaces.+"))'
 lake_variant stagedefault 'p="lakefile.toml"; s=open(p).read(); open(p,"w").write(s.replace(", \"ConcreteChecks.StageInterfaces\"]", "]"))'
+# The vendored library: one more module, another source directory, or warnings no longer errors.
+lake_variant vendorglob 'p="lakefile.toml"; s=open(p).read(); open(p,"w").write(s.replace("\"Arm64.Trusted.ISA.Eval\"]", "\"Arm64.Trusted.ISA.Eval\", \"Arm64.Trusted.ISA.Semantics\"]"))'
+lake_variant vendorsrc 'p="lakefile.toml"; s=open(p).read(); open(p,"w").write(s.replace("srcDir = \"vendor/deepmind-arm64\"", "srcDir = \"vendor\""))'
+lake_variant vendoropt 'p="lakefile.toml"; s=open(p).read(); open(p,"w").write(s.replace("\"Arm64.Trusted.ISA.Eval\"]\nleanOptions = { autoImplicit = false }", "\"Arm64.Trusted.ISA.Eval\"]\nleanOptions = { autoImplicit = false, warningAsError = false }"))'
 for v in short:"not pinned to a full commit" branch:"not pinned to a full commit" drift:"does not record the require" subdir:"sets ['subDir']" extralib:"libraries ['ConcreteSpec', 'ConcreteSpecEvidence', 'Concrete', 'Other']" extraexe:"the executable configuration differs" \
-         stageglob:"the stage-interface controls library configuration differs" stagedefault:"the default build omits the stage-interface controls"; do
+         stageglob:"the stage-interface controls library configuration differs" stagedefault:"the default build omits the stage-interface controls" \
+         vendorglob:"the vendored Arm64 library configuration differs" vendorsrc:"the vendored Arm64 library configuration differs" vendoropt:"the vendored Arm64 library configuration differs"; do
   L=$(lake_options "$TMP/lk/${v%%:*}/lakefile.toml")
   case "$L" in *"${v#*:}"*) ok "control: a lakefile whose dependency or library set is changed (${v%%:*}) is refused ($L)" ;;
     *) no "control: the ${v%%:*} lakefile was not refused for '${v#*:}': '$L'" ;; esac

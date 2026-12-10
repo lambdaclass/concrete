@@ -22,6 +22,9 @@ Commands (exit 3 when a source cannot be read or lexed):
                            reported at the line where it starts) and for every `import` outside
                            the header, which must be lines `import ConcreteSpec[.M…]`, one
                            module each, ended by a command at column 0
+  scan-vendored RE FILE...  `scan` for the vendored DeepMind files: the header is the line
+                           `module` and `public import Arm64.Trusted.ISA.<sibling>` lines, ended
+                           by `@[expose] public section`; initialization attributes are refused
   examples SRC DST FILE... copies each FILE (a path relative to SRC) to DST with every `example`
                            command turned into `noncomputable abbrev «⟪example⟫FILE:LINE»` (no space,
                            so listings split on spaces stay sound), so the kernel's view of it
@@ -282,10 +285,25 @@ def compiler_header():
     if not source.is_file():
         raise LexError(f"missing approved module: {source}")
     modules.add(hash_map_lemmas)
+    # The vendored DeepMind AArch64 ISA model (R-0754): its six modules, and nothing else under Arm64.
+    for name in VENDORED_MODULES:
+        source = Path("vendor/deepmind-arm64/Arm64/Trusted/ISA") / (name + ".lean")
+        if not source.is_file():
+            raise LexError(f"missing vendored module: {source}")
+        modules.add("Arm64.Trusted.ISA." + name)
     return ModuleHeader(modules)
 
 
 FIRST_COMMAND = re.compile(r"(namespace|open|section|def|theorem|structure|inductive|abbrev|#guard_msgs)\b")
+
+# The vendored DeepMind AArch64 ISA model (vendor/deepmind-arm64, ROADMAP R-0754) is copied
+# unmodified, so it keeps Lean 4.35's module-system header, which no other source may use: the
+# line `module`, then `public import` of its sibling modules only, then `@[expose] public section`
+# as the first command. `scan_vendored` admits exactly that shape and scans the rest as compiler
+# sources are scanned.
+VENDORED_MODULES = ("Syntax", "Decode", "Memory", "State", "Float", "Eval")
+VENDORED_IMPORT = re.compile(r"public import Arm64\.Trusted\.ISA\.(" + "|".join(VENDORED_MODULES) + r")\s*$")
+VENDORED_FIRST_COMMAND = re.compile(r"@\[expose\] public section\s*$")
 FIRST_COMMAND_TACTICS = re.compile(r"(namespace|syntax|macro|macro_rules)\b")
 
 # Whitelist grammar for `ConcreteSpec/Tactics/*.lean` (pure tactic templates only):
@@ -914,6 +932,35 @@ def scan_compiler(pattern, paths, code_pattern=None):
     return rc
 
 
+class VendoredHeader:
+    """`module` on the first non-blank line, then only `public import` of a sibling vendored module."""
+    def __init__(self):
+        self.seen_module = False
+
+    def match(self, line):
+        if not self.seen_module:
+            self.seen_module = line.rstrip() == "module"
+            return self.seen_module
+        return VENDORED_IMPORT.match(line) is not None
+
+
+def scan_vendored(pattern, paths, code_pattern=None):
+    rc = 0
+    for path in paths:
+        try:
+            lines = lex(Path(path).read_text(encoding="utf-8")).split("\n")
+        except (OSError, UnicodeDecodeError, LexError) as e:
+            print(f"error: {path}: {e}", file=sys.stderr); rc = 3; continue
+        first = next((k for k, line in enumerate(lines) if line.strip()), None)
+        if first is None or lines[first].rstrip() != "module":
+            k = first if first is not None else 0
+            text = lines[k].strip() if lines else ""
+            print(f"{path}:{k + 1}: {text} (a vendored source must start with the line `module`)")
+        rc |= scan(pattern, [path], VendoredHeader(), code_pattern=code_pattern,
+                   first_command=VENDORED_FIRST_COMMAND, init_attributes=True)
+    return rc
+
+
 def scan_tactics(pattern, paths, code_pattern=None):
     return scan(
         pattern, paths,
@@ -980,6 +1027,9 @@ if __name__ == "__main__":
         if sys.argv[1] == "scan-compiler":
             code_re, pat, files = _parse_scan_args(sys.argv)
             sys.exit(scan_compiler(pat, files, code_pattern=code_re))
+        if sys.argv[1] == "scan-vendored":
+            code_re, pat, files = _parse_scan_args(sys.argv)
+            sys.exit(scan_vendored(pat, files, code_pattern=code_re))
         if sys.argv[1] == "scan-evidence":
             code_re, pat, files = _parse_scan_args(sys.argv)
             sys.exit(scan(pat, files, EVIDENCE_HEADER, code_pattern=code_re))

@@ -26,6 +26,7 @@ docs/project/AGENTS.md AGENTS.md	process	retained	AGENTS.md (root; CLAUDE.md poi
 CLAUDE.md	process	retained	CLAUDE.md (pointer to AGENTS.md)	R-0558	root: never; legacy/ copy: at LD (R-0590) (a frozen duplicate of the live root file)	open
 LICENSE	legal	retained	LICENSE	R-0558	root: never; legacy/ copy: at LD (R-0590) (a frozen duplicate of the live root file)	open
 NOTICE	legal	retained	NOTICE (attribution of adapted Apache-2.0 material, R-0754)	R-0754	root: never while adapted material remains; legacy/ copy: no archived counterpart	open
+vendor/deepmind-arm64	vendored	retained	vendor/deepmind-arm64 (six unmodified DeepMind Arm64 ISA files, their Apache-2.0 LICENSE and PROVENANCE, R-0754)	R-0754	root: never while the aarch64 checker uses the model; replaced only by a new vendored commit with its own PROVENANCE; legacy/ copy: no archived counterpart	open
 required-checks.txt required-checks-transition.tsv	landing	retained	required-checks.txt and GitHub rules for main	R-0563	root: keep required-checks.txt; transition table retired; legacy/ copy: at LD (R-0590) (a frozen duplicate of the live root file)	open
 RETENTION.tsv	landing	retained	RETENTION.tsv	R-0562	root: never; survives the deletion of legacy/; legacy/ copy: at LD (R-0590) (a frozen duplicate of the live root file)	open
 ISSUES.tsv	issue record	retained	ISSUES.tsv (minimal issue record, P12)	R-0558	root: never; the full ledger joins it with slice 1; legacy/ copy: at LD (R-0590) (a frozen duplicate of the live root file)	open

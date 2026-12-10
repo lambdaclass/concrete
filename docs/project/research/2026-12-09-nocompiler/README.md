@@ -220,3 +220,29 @@ Concrete's pin.
    self-hosted aarch64-linux runner exists, so heavier native observation work (R-0746's
    hardware vectors on the aarch64 server, the exhaustive run's bound) runs on a 4-vCPU hosted
    runner or by hand on the aarch64 server.
+
+## Vendored into Concrete
+
+After the gate, R-0754 round 5 copied the six files and upstream's `LICENSE`, byte for byte, into
+[`vendor/deepmind-arm64/`](../../../../vendor/deepmind-arm64/PROVENANCE), kept apart from Concrete's
+own sources and built as the Lake library `Arm64` under their own module names
+(`Arm64.Trusted.ISA.*`, `autoImplicit = false`, warnings as errors). Nothing was changed in them:
+no header edit is needed at Concrete's pin.
+
+- `PROVENANCE` names the upstream repository, commit and path, the NoCompiler commit that vendors
+  the same bytes, the licence, and each file's SHA-256.
+- `scripts/proofs/vendor_bytes.lean` checks, with Concrete's own SHA-256, that the directory holds
+  exactly the listed files with exactly those bytes; `scripts/proofs/trust_ban.sh` runs it, with
+  negative controls (a changed byte, an extra file, a missing file, a symbolic link, a duplicate
+  row, a malformed row, a path leaving the directory).
+- The trust ban's source scan admits the Lean 4.35 module-system header for these six files only:
+  `module`, then `public import` of a sibling vendored module, then `@[expose] public section`
+  (`lean_lex.py scan-vendored`); the rest of each file is scanned as compiler sources are. Its
+  controls refuse an outside import, a plain `import`, a missing `module` line, an option and an
+  initialization attribute, and the compiler scan still refuses a module header in Concrete's own
+  sources. The trust ban's lakefile check pins the library's entry exactly (source directory, the
+  six modules, options), with three controls.
+- `RETENTION.tsv`, the root inventory and the repository's `NOTICE` list the directory.
+
+Copied lines: 6,930 (`Syntax` 631, `Decode` 1,299, `Memory` 397, `State` 738, `Float` 793, `Eval`
+3,072), counted against slice 0's size budget apart from Concrete's own, as R-0754 requires.
