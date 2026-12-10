@@ -14,6 +14,32 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
+<a id="decided-2026-12-10-vendored-import-fidelity"></a>
+## Decided 2026-12-10 — Vendored definitions under import fidelity
+
+Source: coordinator default under the [risk rule](#decided-2026-11-20-tooling-review-risk)
+(a tooling default, not an owner decision), ruling on finding 1 of R-0754 round 5; applied by the
+round-6 writer.
+
+The import-fidelity gate (ISS-0085, `scripts/checks/compiler/import_fidelity.sh`) requires every
+equation lemma of a project definition to be exported by its equation owner alone. The vendored
+DeepMind Arm64 modules cannot carry owner lines, because they are copied unmodified.
+
+1. The gate treats the modules under `vendor/deepmind-arm64` as their own defining modules. The
+   equation lemmas Lean realizes for their definitions in Concrete modules are allowed, and the
+   gate counts them.
+2. The exemption is keyed to that exact path and file list. The vendored modules are exactly the
+   `.lean` rows of `vendor/deepmind-arm64/PROVENANCE`, built by the lakefile's `Arm64` library
+   from `srcDir = "vendor/deepmind-arm64"`. The gate fails if that `srcDir` changes, if the list
+   is not six files, or if a listed module is not part of the build.
+3. Controls in the gate: `vendored-definer` (a listed definer's realizations pass and are
+   counted), `non-vendored-definer` (with another module listed, the same realizations are still
+   refused) and `stale-vendored` (a listed module outside the build is refused).
+4. The gate's census mode is unchanged. Two modules that realize one vendored lemma with
+   different bodies still fail it, so such lemmas belong in one module that the others import.
+
+After this, Concrete proofs may use `simp`, `rw` and `unfold` on vendored names.
+
 <a id="decided-2026-12-10-libc-target"></a>
 ## Decided 2026-12-10 — Slice 0's checked Linux images link no libc; aarch64-linux is the first checked target
 
