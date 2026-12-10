@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# bounded_tool -l LOG reads LOG only after CMD, which writes it, has finished.
+# shellcheck disable=SC2094
 # Dual-route native process-run harness (LLVM + LCB, checked + unchecked).
 #
 # Exercises bound native builds and independent pinned replay verification
@@ -57,8 +59,8 @@ cd -- "$root"
 
 work=$(mktemp -d)
 trap 'rc=$?; bounded_summary || true
-  if grep -Eqs "^(incomplete|runner-failed)" "${BOUNDED_LOG:-/nonexistent}"; then
-    echo "INCOMPLETE: a bounded run timed out twice or lost its runner (status $rc); not a pass"; rc=3
+  if grep -Eqs "^(incomplete|runner-failed|tool-failed) " "${BOUNDED_GATE_LOG:-/nonexistent}"; then
+    echo "INCOMPLETE: a bounded run timed out twice or lost its runner, or a tool failed (status $rc); not a pass"; rc=3
   fi
   rm -rf "${work:?}"; exit "$rc"' EXIT
 
@@ -66,11 +68,21 @@ BOUNDED_PARENT="$work"
 # shellcheck source=scripts/checks/lib/bounded.sh
 source "$root/scripts/checks/lib/bounded.sh"
 [ "$BOUNDED_HAVE_WATCHDOG" = 1 ] || { echo "dual_route_harness: python3 is required" >&2; exit 2; }
+# The classifiers of bounded_tool (cli_class, lake_class, native_class).
+# shellcheck source=scripts/checks/lib/slice0_sources.sh
+source "$root/scripts/checks/lib/slice0_sources.sh"
 gate_limits "${SLICE0_GATE_MEM_GB:-64}" 40000
 
 # shellcheck source=scripts/checks/lib/slice0_dual_route.sh
 source "$root/scripts/checks/lib/slice0_dual_route.sh"
 dual_route_init "$root" "$work"
+
+# nested_harness SECS CMD...: this harness run again as a control (CMD, under dual_route_bounded),
+# with the caller's assignments in its environment: its status is returned (1, its checks failed),
+# and its INCOMPLETE (3), a failure to set up (2) or any other status makes this run INCOMPLETE.
+nested_harness() {
+  bounded_tool -c bounded_gate_class dual:nested-harness dual_route_bounded "$@"
+}
 
 pass=0
 fail=0
@@ -121,28 +133,32 @@ if [ "$first_root" != "$answer_root" ] || [ "$second_root" != "$answer_root" ] |
 fi
 ok "manifest rows: resolved con: sources and expectations inside $manifest_tests_dir/$manifest_name"
 
-# setup_incomplete LOG WHAT: a setup tool (Lake, Lean) failed before any check ran. That says
-# nothing about the compiler under test: the run is INCOMPLETE (exit 3, as for a run that did not
-# finish), never a failed check (tests.sh records a nested exit 3 as INCOMPLETE).
-setup_incomplete() {
+# Every tool runs through bounded_tool (lib/bounded.sh) at a registered site
+# (scripts/checks/compiler/wrong_compiler.lean, `toolSites`): its failure as a tool (Lake or Lean
+# without a source error, the linker, a missing CLI, a nested harness's INCOMPLETE) makes this run
+# INCOMPLETE (exit 3), never a failed check. setup_failed LOG WHAT: a setup step failed with the
+# sources' own error (a Lean error at a source position): a failed check.
+setup_failed() {
   tail -n 200 "$1" >&2
-  echo "dual_route_harness: INCOMPLETE: $2 failed; not a pass" >&2
-  exit 3
+  echo "dual_route_harness: $2 failed" >&2
+  exit 1
 }
 
 # Ensure the Lean library, public CLI, and LCB tool are built.
-dual_route_bounded 1800 lake build Concrete concrete lean-compiler-backend/lcb \
-  >"$work/lake-build.log" 2>&1 || setup_incomplete "$work/lake-build.log" "lake build"
+bounded_tool -c lake_class -l "$work/lake-build.log" dual:library-build \
+  dual_route_bounded 1800 lake build Concrete concrete lean-compiler-backend/lcb \
+  >"$work/lake-build.log" 2>&1 || setup_failed "$work/lake-build.log" "lake build"
 dual_route_compile_emitter 2>"$work/emitter.log" ||
-  setup_incomplete "$work/emitter.log" "elaborating the dual-route emitter"
+  setup_failed "$work/emitter.log" "elaborating the dual-route emitter"
 
 # The catalog projection writes the expected receipt to its own output file, so Lake's or Lean's
 # stdout never becomes receipt bytes.
 receipt_lean=scripts/checks/compiler/runtime_premises.lean
 rm -f -- "$DUAL_ROUTE_RUNTIME_PREMISES"
-if ! dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake lean "$receipt_lean" -- --run "$receipt_lean" \
+if ! bounded_tool -c bounded_helper_class dual:runtime-receipt \
+    dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake lean "$receipt_lean" -- --run "$receipt_lean" \
     "$DUAL_ROUTE_RUNTIME_PREMISES" >"$work/runtime-premises.log" 2>&1; then
-  setup_incomplete "$work/runtime-premises.log" "writing the expected runtime receipt"
+  setup_failed "$work/runtime-premises.log" "writing the expected runtime receipt"
 fi
 if [ ! -s "$DUAL_ROUTE_RUNTIME_PREMISES" ]; then
   cat "$work/runtime-premises.log" >&2
@@ -218,8 +234,11 @@ run_and_check_stage() {
 # Public CLI checked route for source_answer from the selected manifest's project root.
 cli_answer="$work/cli/answer"
 mkdir -p "$work/cli"
+# The public CLI's build is classed as the gates class it (cli_class): its refusal is a failed
+# check; any other failure (a failed link, a missing CLI) is a tool's, INCOMPLETE.
 if (cd -- "$answer_root" &&
-    dual_route_bounded "$DUAL_ROUTE_NATIVE_SECS" \
+    bounded_tool -c cli_class -l "$work/cli/answer.stderr" dual:cli-answer \
+      dual_route_bounded "$DUAL_ROUTE_NATIVE_SECS" \
       "$DUAL_ROUTE_CLI" build "$answer_rel" -o "$cli_answer") \
     >"$work/cli/answer.stdout" 2>"$work/cli/answer.stderr"; then
   # Each condition is checked and reported on its own, with the captured evidence, so a failing
@@ -240,7 +259,8 @@ if (cd -- "$answer_root" &&
     no "CLI checked answer: published inventory or runtime receipt check failed"
     cli_answer_ok=0
   fi
-  if ! dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake env bash -c \
+  if ! bounded_tool -c bounded_helper_class dual:native-trace-check \
+    dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake env bash -c \
     'cd "$1" && shift && exec lean --run "$@"' _ "$answer_root" \
     "$root/scripts/checks/compiler/native_trace_check.lean" "$cli_answer" "$answer_rel"; then
     no "CLI checked answer: published native traces failed validation"
@@ -383,7 +403,8 @@ check_cli_checked_refusal() {
   local out_dir="$work/cli/$label-out"
   local rc=0
   (cd -- "$project_root" &&
-    dual_route_bounded "$DUAL_ROUTE_NATIVE_SECS" \
+    bounded_tool -c cli_class -l "$work/cli/$label.stderr" dual:cli-refusal \
+      dual_route_bounded "$DUAL_ROUTE_NATIVE_SECS" \
       "$DUAL_ROUTE_CLI" build "$rel_path" -o "$out_dir") \
     >"$work/cli/$label.stdout" 2>"$work/cli/$label.stderr" || rc=$?
   if [ "$rc" = 1 ] && [ ! -s "$work/cli/$label.stdout" ] &&
@@ -455,7 +476,7 @@ run_copied_manifest_20_21_control() {
   if ! cmp -s "$answer_src" "$ctl_20_21/project/$answer_rel"; then
     CONCRETE_TEST_MANIFEST="$ctl_20_21/project/tests/$manifest_name" \
       CONCRETE_DUAL_ROUTE_SKIP_CONTROLS=1 \
-      dual_route_bounded "$DUAL_ROUTE_NATIVE_SECS" \
+      nested_harness "$DUAL_ROUTE_NATIVE_SECS" \
       bash "$root/scripts/checks/compiler/dual_route_harness.sh" \
       >"$ctl_20_21/harness.stdout" 2>"$ctl_20_21/harness.stderr" || rc_20_21=$?
     if [ "$rc_20_21" -ne 0 ] &&
@@ -762,7 +783,7 @@ sigabrt_num=$(python3 -I -c 'import signal; print(int(signal.SIGABRT))')
 
 # 5a. Native SIGABRT executable: writes the exact site-0 diagnostic and calls abort().
 sigabrt_dir="$work/ctl/sigabrt-exe"
-if dual_route_bounded "$DUAL_ROUTE_NATIVE_SECS" \
+if bounded_tool dual:sigabrt-build dual_route_bounded "$DUAL_ROUTE_NATIVE_SECS" \
     bash "$DUAL_ROUTE_NATIVE" "$sigabrt_dir" - llvm >"$sigabrt_dir/build.log" 2>&1; then
   dual_route_observe "$sigabrt_dir/llvm.exe" "$sigabrt_dir/run"
   if [ "$(cat "$sigabrt_dir/run.reason")" = signal ] &&
@@ -872,7 +893,8 @@ ln -s -- "$root" "$mut_cli_dir/workspace"
 cp -- "$root/scripts/checks/compiler/native_unchecked_control.lean" "$mut_cli_dir/Main.lean"
 cp -- "$root/scripts/checks/compiler/native_unchecked_control.toml" "$mut_cli_dir/lakefile.toml"
 cp -- "$root/lean-toolchain" "$mut_cli_dir/lean-toolchain"
-if ! dual_route_bounded 1800 lake -d "$mut_cli_dir" build >"$mut_cli_dir/build.log" 2>&1; then
+if ! bounded_tool -c lake_class -l "$mut_cli_dir/build.log" dual:control-build \
+    dual_route_bounded 1800 lake -d "$mut_cli_dir" build >"$mut_cli_dir/build.log" 2>&1; then
   cat "$mut_cli_dir/build.log" >&2
   echo "dual_route_harness: could not build the checked-publication control" >&2
   exit 1
@@ -883,7 +905,7 @@ mut_rc=0
 CONCRETE_DUAL_ROUTE_CLI="$mut_cli" \
   CONCRETE_TEST_MANIFEST="$manifest" \
   CONCRETE_DUAL_ROUTE_SKIP_CONTROLS=1 \
-  dual_route_bounded "$DUAL_ROUTE_NATIVE_SECS" \
+  nested_harness "$DUAL_ROUTE_NATIVE_SECS" \
   bash "$root/scripts/checks/compiler/dual_route_harness.sh" \
   >"$mut_cli_dir/harness.stdout" 2>"$mut_cli_dir/harness.stderr" || mut_rc=$?
 if [ "$mut_rc" -ne 0 ] &&
@@ -951,20 +973,20 @@ if [ ! -e "$ctl_renamed/project/tests/manifest.tsv" ] && [ -f "$ctl_renamed/proj
   rc_renamed_ok=0
   CONCRETE_TEST_MANIFEST="$ctl_renamed/project/tests/$renamed_name" \
     CONCRETE_DUAL_ROUTE_SKIP_CONTROLS=only-copied-manifest \
-    dual_route_bounded "$DUAL_ROUTE_NATIVE_SECS" \
+    nested_harness "$DUAL_ROUTE_NATIVE_SECS" \
     bash "$root/scripts/checks/compiler/dual_route_harness.sh" \
     >"$ctl_renamed/carry.stdout" 2>"$ctl_renamed/carry.stderr" || rc_renamed_ok=$?
   rc_missing_default=0
   CONCRETE_TEST_MANIFEST="$ctl_renamed/project/tests/manifest.tsv" \
     CONCRETE_DUAL_ROUTE_SKIP_CONTROLS=1 \
-    dual_route_bounded 60 \
+    nested_harness 60 \
     bash "$root/scripts/checks/compiler/dual_route_harness.sh" \
     >"$ctl_renamed/default.stdout" 2>"$ctl_renamed/default.stderr" || rc_missing_default=$?
   printf 'fn main() -> u8 { return 20 + 21; }\n' >"$ctl_renamed/project/$answer_rel"
   rc_renamed_fail=0
   CONCRETE_TEST_MANIFEST="$ctl_renamed/project/tests/$renamed_name" \
     CONCRETE_DUAL_ROUTE_SKIP_CONTROLS=1 \
-    dual_route_bounded "$DUAL_ROUTE_NATIVE_SECS" \
+    nested_harness "$DUAL_ROUTE_NATIVE_SECS" \
     bash "$root/scripts/checks/compiler/dual_route_harness.sh" \
     >"$ctl_renamed/fail.stdout" 2>"$ctl_renamed/fail.stderr" || rc_renamed_fail=$?
   if [ "$rc_renamed_ok" -eq 0 ] &&
@@ -1000,7 +1022,7 @@ if ! cmp -s "$manifest_tests_dir/$manifest_name" "$ctl_trap_idx/project/tests/$m
   rc_trap_idx=0
   CONCRETE_TEST_MANIFEST="$ctl_trap_idx/project/tests/$manifest_name" \
     CONCRETE_DUAL_ROUTE_SKIP_CONTROLS=1 \
-    dual_route_bounded "$DUAL_ROUTE_NATIVE_SECS" \
+    nested_harness "$DUAL_ROUTE_NATIVE_SECS" \
     bash "$root/scripts/checks/compiler/dual_route_harness.sh" \
     >"$ctl_trap_idx/harness.stdout" 2>"$ctl_trap_idx/harness.stderr" || rc_trap_idx=$?
   if [ "$rc_trap_idx" -ne 0 ] &&
@@ -1032,7 +1054,7 @@ if ! cmp -s "$manifest_tests_dir/$manifest_name" "$ctl_trap_kind/project/tests/$
   rc_trap_kind=0
   CONCRETE_TEST_MANIFEST="$ctl_trap_kind/project/tests/$manifest_name" \
     CONCRETE_DUAL_ROUTE_SKIP_CONTROLS=1 \
-    dual_route_bounded "$DUAL_ROUTE_NATIVE_SECS" \
+    nested_harness "$DUAL_ROUTE_NATIVE_SECS" \
     bash "$root/scripts/checks/compiler/dual_route_harness.sh" \
     >"$ctl_trap_kind/harness.stdout" 2>"$ctl_trap_kind/harness.stderr" || rc_trap_kind=$?
   if [ "$rc_trap_kind" -ne 0 ] &&
@@ -1066,7 +1088,7 @@ if ! cmp -s "$first_src" "$ctl_one_site/project/$first_rel"; then
   rc_one_site=0
   CONCRETE_TEST_MANIFEST="$ctl_one_site/project/tests/$manifest_name" \
     CONCRETE_DUAL_ROUTE_SKIP_CONTROLS=1 \
-    dual_route_bounded "$DUAL_ROUTE_NATIVE_SECS" \
+    nested_harness "$DUAL_ROUTE_NATIVE_SECS" \
     bash "$root/scripts/checks/compiler/dual_route_harness.sh" \
     >"$ctl_one_site/harness.stdout" 2>"$ctl_one_site/harness.stderr" || rc_one_site=$?
   if [ "$rc_one_site" -ne 0 ] &&
@@ -1108,7 +1130,7 @@ if ! cmp -s "$second_src" "$ctl_three_sites/project/$second_rel"; then
   rc_three_sites=0
   CONCRETE_TEST_MANIFEST="$ctl_three_sites/project/tests/$manifest_name" \
     CONCRETE_DUAL_ROUTE_SKIP_CONTROLS=1 \
-    dual_route_bounded "$DUAL_ROUTE_NATIVE_SECS" \
+    nested_harness "$DUAL_ROUTE_NATIVE_SECS" \
     bash "$root/scripts/checks/compiler/dual_route_harness.sh" \
     >"$ctl_three_sites/harness.stdout" 2>"$ctl_three_sites/harness.stderr" || rc_three_sites=$?
   if [ "$rc_three_sites" -ne 0 ] &&
@@ -1137,7 +1159,7 @@ manifest_refusal_control() {
   mkdir -p "$log_dir"
   CONCRETE_TEST_MANIFEST="$target_manifest" \
     CONCRETE_DUAL_ROUTE_SKIP_CONTROLS=1 \
-    dual_route_bounded 60 \
+    nested_harness 60 \
     bash "$root/scripts/checks/compiler/dual_route_harness.sh" \
     >"$log_dir/harness.stdout" 2>"$log_dir/harness.stderr" || mrc=$?
   if [ "$mrc" -ne 0 ] && has_match -F "$expected_err" <"$log_dir/harness.stderr"; then

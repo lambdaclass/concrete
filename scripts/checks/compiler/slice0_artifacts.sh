@@ -178,10 +178,10 @@ while IFS=$'\t' read -r name program expect; do
   if [[ "$expect" == "refuse "* || "$expect" == "pending-refusal "* ]]; then continue; fi
   if [ -z "$first_name" ]; then first_name=$name first_program=$program first_expect=$expect; fi
   t1=$(now_ms)
-  build "$name" "$d/build.log" bounded "$native_secs" bash "$root/scripts/checks/lib/slice0_native.sh" "$d" "$lcb"
+  build artifacts:native-build "$name" "$d/build.log" bounded "$native_secs" bash "$root/scripts/checks/lib/slice0_native.sh" "$d" "$lcb"
   t2=$(now_ms)
   printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$target" $((t1 - t0)) $((emit_secs * 1000)) $((t2 - t1)) $((native_secs * 1000)) >>"$times"
-  build "$name" "$d/build-san.log" \
+  build artifacts:sanitize-build "$name" "$d/build-san.log" \
     bounded "$native_secs" bash "$root/scripts/checks/lib/slice0_native.sh" "$d" "$lcb" sanitize
   observe "$d/llvm.san.exe" "$d/san" 30 30 0 "${san_env[@]}"
   if judge "$d" "$d/san"; then
@@ -213,8 +213,8 @@ entry:
   ret i32 %r
 }
 LL
-build control-asan "$c/build.log" bounded "$native_secs" bash "$root/scripts/checks/lib/slice0_native.sh" "$c" "$lcb"
-build control-asan "$c/build-san.log" \
+build artifacts:control-build control-asan "$c/build.log" bounded "$native_secs" bash "$root/scripts/checks/lib/slice0_native.sh" "$c" "$lcb"
+build artifacts:control-sanitize-build control-asan "$c/build-san.log" \
   bounded "$native_secs" bash "$root/scripts/checks/lib/slice0_native.sh" "$c" "$lcb" sanitize
 observe "$c/llvm.san.exe" "$c/san" 30 30 0 "${san_env[@]}"
 if ! judge "$c" "$c/san" && grep -q 'AddressSanitizer' "$c/san.stderr"; then

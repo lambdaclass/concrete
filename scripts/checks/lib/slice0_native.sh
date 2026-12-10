@@ -30,6 +30,14 @@ if [ "${3:-}" = sanitize ] && { [ "$bound" = 1 ] || [ "$verify" = 1 ]; }; then
 fi
 lcb=$2
 lib=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+# check_failed MESSAGE: a bound or verify check rejects the build (a digest, an inventory or the
+# retained file set differs): exit 9 with a `slice0_native: check failed:` line, the one outcome
+# that is the build's own (native_class in slice0_sources.sh); any other failure (the compiler,
+# the linker, LCB, a copy) keeps its tool's status and is a tool failure.
+check_failed() {
+  echo "slice0_native: check failed: $1" >&2
+  exit 9
+}
 writer="$lib/slice0_write.py"
 if [ "$verify" = 1 ]; then
   # The caller supplies the catalog receipt on stdin for the exact directory comparison.
@@ -57,18 +65,18 @@ if [ "$verify" = 1 ]; then
   for backend in "${backends[@]}"; do
     inventory="$backend.link.sha256"
     if ! cmp -s -- "$replay/$inventory" "$inventory"; then
-      echo "slice0_native: $backend retained build differs from pinned replay" >&2
-      exit 1
+      check_failed "$backend retained build differs from pinned replay"
     fi
-    sha256sum --quiet -c "$replay/$inventory"
+    sha256sum --quiet -c "$replay/$inventory" || check_failed "$backend retained files differ from their inventory"
     if [ ! -x "$backend.exe" ]; then
-      echo "slice0_native: $backend image is not executable" >&2
-      exit 1
+      check_failed "$backend image is not executable"
     fi
   done
   # Enforce the retained file set as well as the digests, including rejecting symlinks.
-  diff -qr --no-dereference -- "$replay" "$stage" >&2
-  exit
+  diff_rc=0
+  diff -qr --no-dereference -- "$replay" "$stage" >&2 || diff_rc=$?
+  [ "$diff_rc" != 1 ] || check_failed "the retained file set differs from the pinned replay"
+  exit "$diff_rc"
 fi
 cd -- "$1"
 # Fixed epoch rather than wall clock or caller environment. No debug data is requested, and
@@ -113,9 +121,9 @@ if [ "${3:-}" != lcb ]; then
     sha256sum component.o >>llvm.link.sha256
     "${cc[@]}" -c launcher.ll -o launcher.o
     sha256sum launcher.o >>llvm.link.sha256
-    sha256sum --quiet -c llvm.link.sha256
+    sha256sum --quiet -c llvm.link.sha256 || check_failed "an llvm link input changed during the build"
     "${cc[@]}" "${link[@]}" component.o launcher.o -o llvm.exe
-    sha256sum --quiet -c llvm.link.sha256
+    sha256sum --quiet -c llvm.link.sha256 || check_failed "an llvm link input changed during the link"
     sha256sum llvm.exe >>llvm.link.sha256
   else
     objects=()
@@ -136,11 +144,11 @@ if [ "${3:-}" != llvm ]; then
   "${cc[@]}" -c lcb_rt.s -o lcb_rt.o
   if [ "$bound" = 1 ]; then
     sha256sum lcb_rt.o >>lcb.link.sha256
-    sha256sum --quiet -c lcb.link.sha256
+    sha256sum --quiet -c lcb.link.sha256 || check_failed "an lcb link input changed during the build"
   fi
   "${cc[@]}" "${link[@]}" lcb_body.o lcb_rt.o -o lcb.exe
   if [ "$bound" = 1 ]; then
-    sha256sum --quiet -c lcb.link.sha256
+    sha256sum --quiet -c lcb.link.sha256 || check_failed "an lcb link input changed during the link"
     sha256sum lcb.exe >>lcb.link.sha256
   fi
 fi

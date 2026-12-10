@@ -1,4 +1,6 @@
 # shellcheck shell=bash
+# bounded_tool -l LOG reads LOG only after CMD, which writes it, has finished.
+# shellcheck disable=SC2094
 # Reusable dual-route native build, pinned replay, process observation,
 # checked-publication verification, and fault-injection helpers extending
 # scripts/checks/lib/slice0_native.sh.
@@ -1309,7 +1311,8 @@ dual_route_compile_emitter() {
   echo 'import DualRouteEmit' >"$dir/Run.lean"
   (
     cd -- "$DUAL_ROUTE_ROOT"
-    dual_route_bounded 600 lake env lean --root="$dir" -o "$dir/DualRouteEmit.olean" "$dir/DualRouteEmit.lean"
+    bounded_tool -c lake_class -l "$dir/elaborate.log" dual:emitter \
+      dual_route_bounded 600 lake env lean --root="$dir" -o "$dir/DualRouteEmit.olean" "$dir/DualRouteEmit.lean"
   ) >"$dir/elaborate.log" 2>&1 || {
     cat "$dir/elaborate.log" >&2
     echo "slice0_dual_route: elaborating the emitter failed" >&2
@@ -1331,6 +1334,18 @@ dual_route_bounded() {
   return "$rc"
 }
 
+# dual_route_emitter_run ARGS...: the once-elaborated emitter's `main` on ARGS, from the repository
+# root, through bounded_tool (lib/bounded.sh) at the one site of every emitter run: its status is
+# its answer, except its own `toolFailure` (20), a missing tool or a signal (bounded_helper_class),
+# which make the run INCOMPLETE.
+dual_route_emitter_run() {
+  (
+    cd -- "$DUAL_ROUTE_ROOT"
+    bounded_tool -c bounded_helper_class dual:emitter-run \
+      dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake env lean --run "$DUAL_ROUTE_EMITTER_LEAN" "$@"
+  )
+}
+
 # dual_route_emit ROUTE REL_PATH SRC_PATH STAGE_DIR BACKEND
 # ROUTE is checked|unchecked; BACKEND is llvm|lcb|both.
 dual_route_emit() {
@@ -1339,33 +1354,21 @@ dual_route_emit() {
   local src_path=$3
   local stage_dir=$4
   local backend=${5:-both}
-  (
-    cd -- "$DUAL_ROUTE_ROOT"
-    dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake env lean --run "$DUAL_ROUTE_EMITTER_LEAN" \
-      emit "$route" "$rel_path" "$src_path" "$stage_dir" "$DUAL_ROUTE_TARGET" "$backend"
-  )
+  dual_route_emitter_run emit "$route" "$rel_path" "$src_path" "$stage_dir" "$DUAL_ROUTE_TARGET" "$backend"
 }
 
 # dual_route_emit_batch SPEC_FILE
 # Each TSV line: ROUTE  REL_PATH  SRC_PATH  STAGE_DIR  TARGET  BACKEND  EXPECTED_RC
 dual_route_emit_batch() {
   local spec_file=$1
-  (
-    cd -- "$DUAL_ROUTE_ROOT"
-    dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake env lean --run "$DUAL_ROUTE_EMITTER_LEAN" \
-      batch "$spec_file"
-  )
+  dual_route_emitter_run batch "$spec_file"
 }
 
 # dual_route_ops_batch SPEC_FILE RESULTS_FILE
 dual_route_ops_batch() {
   local spec_file=$1
   local results_file=$2
-  (
-    cd -- "$DUAL_ROUTE_ROOT"
-    dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake env lean --run "$DUAL_ROUTE_EMITTER_LEAN" \
-      ops-batch "$spec_file" "$results_file"
-  )
+  dual_route_emitter_run ops-batch "$spec_file" "$results_file"
 }
 
 # dual_route_verify_checked REL_PATH SRC_PATH PUB_DIR [BACKEND]
@@ -1374,11 +1377,7 @@ dual_route_verify_checked() {
   local src_path=$2
   local pub_dir=$3
   local backend=${4:-both}
-  (
-    cd -- "$DUAL_ROUTE_ROOT"
-    dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake env lean --run "$DUAL_ROUTE_EMITTER_LEAN" \
-      verify-checked "$rel_path" "$src_path" "$pub_dir" "$DUAL_ROUTE_TARGET" "$backend"
-  )
+  dual_route_emitter_run verify-checked "$rel_path" "$src_path" "$pub_dir" "$DUAL_ROUTE_TARGET" "$backend"
 }
 
 # dual_route_verify_unchecked REL_PATH SRC_PATH STAGE_DIR [BACKEND [EXPECTED_SITES]]
@@ -1388,11 +1387,7 @@ dual_route_verify_unchecked() {
   local stage_dir=$3
   local backend=${4:-both}
   local expected_sites=${5:--}
-  (
-    cd -- "$DUAL_ROUTE_ROOT"
-    dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake env lean --run "$DUAL_ROUTE_EMITTER_LEAN" \
-      verify-unchecked "$rel_path" "$src_path" "$stage_dir" "$DUAL_ROUTE_TARGET" "$backend" "$expected_sites"
-  )
+  dual_route_emitter_run verify-unchecked "$rel_path" "$src_path" "$stage_dir" "$DUAL_ROUTE_TARGET" "$backend" "$expected_sites"
 }
 
 # dual_route_verify_observation ROUTE REL_PATH SRC_PATH EXPECT_DIR
@@ -1401,11 +1396,7 @@ dual_route_verify_observation() {
   local rel_path=$2
   local src_path=$3
   local expect_dir=$4
-  (
-    cd -- "$DUAL_ROUTE_ROOT"
-    dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake env lean --run "$DUAL_ROUTE_EMITTER_LEAN" \
-      verify-observation "$route" "$rel_path" "$src_path" "$expect_dir" "$DUAL_ROUTE_TARGET"
-  )
+  dual_route_emitter_run verify-observation "$route" "$rel_path" "$src_path" "$expect_dir" "$DUAL_ROUTE_TARGET"
 }
 
 # dual_route_verify_route_separation REL_PATH SRC_PATH CHECKED_DIR UNCHECKED_DIR
@@ -1414,11 +1405,7 @@ dual_route_verify_route_separation() {
   local src_path=$2
   local checked_dir=$3
   local unchecked_dir=$4
-  (
-    cd -- "$DUAL_ROUTE_ROOT"
-    dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake env lean --run "$DUAL_ROUTE_EMITTER_LEAN" \
-      verify-separation "$rel_path" "$src_path" "$checked_dir" "$unchecked_dir" "$DUAL_ROUTE_TARGET"
-  )
+  dual_route_emitter_run verify-separation "$rel_path" "$src_path" "$checked_dir" "$unchecked_dir" "$DUAL_ROUTE_TARGET"
 }
 
 # dual_route_emit_unchecked_after_admission MODE REL_PATH SRC_PATH OUT_DIR
@@ -1427,11 +1414,7 @@ dual_route_emit_unchecked_after_admission() {
   local rel_path=$2
   local src_path=$3
   local out_dir=$4
-  (
-    cd -- "$DUAL_ROUTE_ROOT"
-    dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake env lean --run "$DUAL_ROUTE_EMITTER_LEAN" \
-      emit-unchecked-after-admission "$mode" "$rel_path" "$src_path" "$out_dir" "$DUAL_ROUTE_TARGET"
-  )
+  dual_route_emitter_run emit-unchecked-after-admission "$mode" "$rel_path" "$src_path" "$out_dir" "$DUAL_ROUTE_TARGET"
 }
 
 # dual_route_materialize_expect TEST_ID OUT_DIR [MANIFEST]
@@ -1439,7 +1422,8 @@ dual_route_materialize_expect() {
   local test_id=$1
   local out_dir=$2
   local manifest=${3:-"$DUAL_ROUTE_ROOT/tests/manifest.tsv"}
-  dual_route_bounded 30 python3 -I "$DUAL_ROUTE_MANIFEST_PY" expect "$test_id" "$out_dir" "$manifest"
+  bounded_tool -c bounded_helper_class dual:manifest-validator \
+    dual_route_bounded 30 python3 -I "$DUAL_ROUTE_MANIFEST_PY" expect "$test_id" "$out_dir" "$manifest"
 }
 
 # dual_route_load_con_row TEST_ID OUT_DIR MANIFEST EXPECTED_KIND
@@ -1615,7 +1599,10 @@ dual_route_check_inventory() {
   fi
 }
 
-# dual_route_bound_build STAGE BACKEND LOG_FILE [CANDIDATE_CLANG]
+# dual_route_bound_build STAGE BACKEND LOG_FILE [CANDIDATE_CLANG] and dual_route_verify_build STAGE
+# BACKEND LOG_FILE: slice0_native.sh's bound build and pinned replay, through bounded_tool: the
+# script's own rejection (native_class `check-failed`, exit 9) is returned; any other failure (the
+# compiler, the linker, LCB) makes the run INCOMPLETE.
 dual_route_bound_build() {
   local stage=$1
   local backend=$2
@@ -1631,6 +1618,7 @@ dual_route_bound_build() {
   fi
   cp -- "$DUAL_ROUTE_RUNTIME_PREMISES" "$stage/runtime-premises.txt" || return
   CONCRETE_SLICE0_CLANG="$candidate_clang" \
+    bounded_tool -c native_class -l "$log_file" dual:bound-build \
     dual_route_bounded "$DUAL_ROUTE_NATIVE_SECS" \
     bash "$DUAL_ROUTE_NATIVE" bound "$stage" "$lcb_arg" \
     ${backend_args[@]+"${backend_args[@]}"} >"$log_file" 2>&1
@@ -1649,7 +1637,8 @@ dual_route_verify_build() {
   if [ "$backend" != both ]; then
     backend_args=("$backend")
   fi
-  dual_route_bounded "$DUAL_ROUTE_NATIVE_SECS" \
+  bounded_tool -c native_class -l "$log_file" dual:verify-build \
+    dual_route_bounded "$DUAL_ROUTE_NATIVE_SECS" \
     bash -c 'receipt=$1; shift; exec "$@" <"$receipt"' _ "$DUAL_ROUTE_RUNTIME_PREMISES" \
     bash "$DUAL_ROUTE_NATIVE" verify "$stage" "$lcb_arg" \
     ${backend_args[@]+"${backend_args[@]}"} >"$log_file" 2>&1

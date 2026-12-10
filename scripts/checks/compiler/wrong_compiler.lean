@@ -738,28 +738,67 @@ def testsFile : String := "scripts/checks/compiler/tests.sh"
 def commonFile : String := "scripts/checks/lib/slice0_common.sh"
 def dualFile : String := "scripts/checks/compiler/dual_route_harness.sh"
 def dualLibFile : String := "scripts/checks/lib/slice0_dual_route.sh"
+def artifactsFile : String := "scripts/checks/compiler/slice0_artifacts.sh"
 def rowsEntry : String := "bash scripts/checks/compiler/tests.sh rows"
 def gatesEntry : String := "bash scripts/checks/compiler/tests.sh gates"
 def dualEntry : String := "bash scripts/checks/compiler/dual_route_harness.sh"
+def artifactsEntry : String := "bash scripts/checks/compiler/slice0_artifacts.sh"
 
-/-- Every nested tool invocation of the runner and of the gates it runs. -/
+/-- The shell files that invoke registered tools, each through `bounded_tool` (or `build`, which
+calls it) with the site as a literal. -/
+def toolFiles : List String := [testsFile, commonFile, dualFile, dualLibFile, artifactsFile]
+
+/-- Every nested tool invocation of the runner and of the gates (`tests.sh` with its shared
+library and the nested dual-route harness, which the runner's `tests.sh rows` reaches, and the
+other shard and gate whose `build` calls share the wrapper). -/
 def toolSites : List ToolSite :=
-  (["reset", "seal", "theorem-build", "build", "cli-build", "rows", "witness-rows", "emitter",
-    "emitter-run", "cli-witness", "witness-run"].map fun n => { site := s!"runner:{n}", file := runnerFile }) ++
-  (["library-build", "emitter", "emitter-run", "manifest-validator"].map fun n =>
-    { site := s!"common:{n}", file := commonFile, entry := rowsEntry }) ++
-  (["native-build", "backend-limit-build", "emitter-full", "emitter-full-run", "emitter-planted",
-    "emitter-planted-run", "dual-route-harness"].map fun n =>
-    { site := s!"tests:{n}", file := testsFile, entry := rowsEntry }) ++
-  (["concrete-driver", "grammar-certificate", "rule-registry", "local-binders",
-    "stage-interface-controls", "stage-end-to-end-audit", "ssa-metering-helper",
-    "ssa-metering-work-plant", "slice1-driver-controls", "split-llvm-build", "lexer-digit-limit",
-    "lexer-stream"].map fun n => { site := s!"tests:{n}", file := testsFile, entry := gatesEntry }) ++
-  (["library-build", "runtime-receipt", "cli-answer", "native-trace-check",
-    "control-build", "control-harness"].map fun n =>
-    { site := s!"dual:{n}", file := dualFile, entry := dualEntry }) ++
-  (["emitter", "emitter-run", "bound-build", "verify-build"].map fun n =>
-    { site := s!"dual:{n}", file := dualLibFile, entry := dualEntry })
+  let at_ (prefix_ file entry : String) (names : List String) : List ToolSite :=
+    names.map fun n => { site := s!"{prefix_}:{n}", file, entry }
+  at_ "runner" runnerFile "" ["reset", "seal", "theorem-build", "build", "cli-build", "rows",
+    "witness-rows", "emitter", "emitter-run", "cli-witness", "witness-run"] ++
+  at_ "common" commonFile rowsEntry ["library-build", "emitter", "emitter-run", "manifest-validator"] ++
+  at_ "tests" testsFile rowsEntry ["manifest-control-validator", "native-build", "backend-limit-build",
+    "backend-limit-lcb", "backend-limit-wrong-refusal", "cli-diagnostic", "emitter-full",
+    "emitter-full-run", "help", "cli-output-failure", "emitter-planted", "emitter-planted-run",
+    "dual-route-harness"] ++
+  at_ "tests" testsFile gatesEntry ["concrete-driver", "grammar-certificate", "rule-registry",
+    "local-binders", "artifact-encoding", "f31-census", "import-fidelity", "stage-interface-controls",
+    "stage-plant-baseline", "stage-plant-control", "stage-plant-repaired", "stage-plant-glob",
+    "stage-end-to-end-audit", "ssa-metering-helper", "ssa-metering", "ssa-metering-plant",
+    "ssa-metering-work-plant", "ssa-work-budget", "missing-import", "slice1-driver-controls",
+    "split-llvm-build", "span-scaling", "lexer-digit-limit", "lexer-stream", "pin-only-build",
+    "bound-launcher-build", "runtime-receipt"] ++
+  at_ "dual" dualFile dualEntry ["library-build", "runtime-receipt", "cli-answer",
+    "native-trace-check", "cli-refusal", "sigabrt-build", "control-build", "nested-harness"] ++
+  at_ "dual" dualLibFile dualEntry ["emitter", "emitter-run", "manifest-validator", "bound-build",
+    "verify-build"] ++
+  at_ "artifacts" artifactsFile artifactsEntry ["native-build", "sanitize-build", "control-build",
+    "control-sanitize-build"]
+
+/-- The site literals of a shell file: every word of the form `PREFIX:NAME` with a registered
+prefix (`tests`, `common`, `dual`, `artifacts`) and a name of lowercase letters, digits and `-`. -/
+def siteWords (text : String) : List String :=
+  let words := (text.split fun c => c.isWhitespace || c == '(' || c == ')' || c == '"' || c == '\'').toList.map (·.toString)
+  words.filter fun w => match w.splitOn ":" with
+    | [p, n] => ["tests", "common", "dual", "artifacts"].contains p && !n.isEmpty &&
+        n.all fun c => c.isLower || c.isDigit || c == '-'
+    | _ => false
+
+/-- The registry against the shell files at `root`: every site of a file occurs there exactly
+once, and every site literal there is registered for it. -/
+def siteProblems (root : FilePath) : IO (List String) := do
+  let mut bad := []
+  for file in toolFiles do
+    let words := siteWords (← IO.FS.readFile (root / file))
+    let registered := (toolSites.filter (·.file == file)).map (·.site)
+    for site in registered do
+      let n := (words.filter (· == site)).length
+      if n != 1 then bad := bad ++ [s!"{file}: {n} invocations of the site {site}"]
+    for w in words.eraseDups do
+      unless registered.contains w do bad := bad ++ [s!"{file}: unregistered site {w}"]
+  let sites := toolSites.map (·.site)
+  unless sites.eraseDups.length == sites.length do bad := bad ++ ["two registered sites share a name"]
+  return bad
 
 /-- How the runner starts processes: `run SITE CWD SECS GRACE SCRIPT ENV` (the real one is
 `bounded`), and the site where a failure is injected (`CONCRETE_TOOL_FAULT`). Every process the
@@ -1520,6 +1559,32 @@ def rowsOutcome (cli : String) : String :=
 #guard replayRefusal "TOOL-FAILURE: incomplete (llvm native build differs from its pinned replay)"
 #guard !replayRefusal "TOOL-FAILURE: incomplete (llvm native build rejected: the link failed)"
 
+-- The classifiers: a CLI that is missing (127) or fails a link is a tool failure, never a crash
+-- or a refusal of the compiler; its coded refusal and the replay comparison's line are answers;
+-- the version report is not a diagnostic.
+#guard cliClass ⟨.exited 127, "bash: .lake/build/bin/concrete: No such file or directory"⟩ == .toolFailure
+#guard cliClass ⟨.exited 2, "TOOL-FAILURE: incomplete (llvm native build rejected: the link failed)"⟩ == .toolFailure
+#guard cliClass ⟨.exited 2, "TOOL-FAILURE: incomplete (llvm native build differs from its pinned replay)"⟩ == .answer 2
+#guard cliClass ⟨.exited 1, "language-rules version 0.1\nCORE-CHECK: refused"⟩ == .answer 1
+#guard cliClass ⟨.exited 1, "uncaught exception: boom"⟩ == .toolFailure
+#guard cliClass ⟨.timedOut, ""⟩ == .timeout
+-- Lake: a failure is the sources' only with a Lean error at a source position.
+#guard lakeClass ⟨.exited 1, "error: build failed"⟩ == .toolFailure
+#guard lakeClass ⟨.exited 1, "error: Concrete/A.lean:3:4: unknown identifier 'x'"⟩ == .answer 1
+#guard lakeClass ⟨.exited 1, "Concrete/A.lean:3:4: error: unknown identifier 'x'"⟩ == .answer 1
+#guard lakeClass ⟨.exited 1, "error: Concrete/A.lean: no such file"⟩ == .toolFailure
+-- Helpers and gates: 20, 126, 127 and signals are the tool's; a gate's 2 and 3 are incomplete.
+#guard helperClass ⟨.exited 20, ""⟩ == .toolFailure && helperClass ⟨.exited 137, ""⟩ == .toolFailure &&
+  helperClass ⟨.exited 19, ""⟩ == .answer 19
+#guard gateClass ⟨.exited 1, ""⟩ == .answer 1 && gateClass ⟨.exited 3, ""⟩ == .toolFailure &&
+  gateClass ⟨.exited 2, ""⟩ == .toolFailure
+-- A program's status is its observation, 127 and 137 included.
+#guard observedClass ⟨.exited 127, ""⟩ == .answer 127 && observedClass ⟨.lost, ""⟩ == .timeout
+
+-- The registry's reading of a shell file: site literals only, not the `GATE:NAME` of a comment.
+#guard siteWords "  build tests:native-build \"$name\" x\n  bounded_tool -c y (dual:cli-answer)\n# GATE:NAME tests:" ==
+  ["tests:native-build", "dual:cli-answer"]
+
 def key : Key := ⟨String.ofList (List.replicate 40 'a'), String.ofList (List.replicate 40 'b'),
   "x86_64-linux", String.ofList (List.replicate 64 'c')⟩
 
@@ -1584,11 +1649,48 @@ def check (base : FilePath) : IO UInt32 := do
     IO.eprintln "two mutants share an id"; bad := bad + 1
   let controls := (mutants.filter (·.control.isSome)).length
   IO.println s!"{mutants.length - controls} mutants, {controls - 1} controls and the pristine control"
+  let problems ← siteProblems base
+  for p in problems do IO.eprintln p
+  if problems.isEmpty then
+    IO.println s!"ok   {toolSites.length} tool sites, each invoked once through the wrapper at its registered file"
+  else bad := bad + 1
   if ← toolIdentityControl base then
     IO.println "ok   the tool identity changes with the CLI's environment inputs and the policy's contents"
   else
     IO.eprintln "the tool identity does not change with the CLI's environment inputs"; bad := bad + 1
   return if bad == 0 then 0 else 1
+
+/-- The fault controls of the shell sites: for each site (all, or those named), its entry runs
+from the checkout with `CONCRETE_TOOL_FAULT` naming it, and must exit 3 (INCOMPLETE) with the
+gate's `tool-failed SITE` record in its output. A run that does not finish within its bound is
+neither a pass nor a failure of the control (exit 2). The runner's own sites are controlled when
+this file elaborates (`Controls.faultControls`). -/
+def toolControls (base : FilePath) (names : List String) : IO UInt32 := do
+  let shell := toolSites.filter (·.file != runnerFile)
+  let unknown := names.filter fun n => !shell.any (·.site == n)
+  unless unknown.isEmpty do
+    IO.eprintln s!"not a shell tool site: {unknown}"; return 2
+  let chosen := if names.isEmpty then shell else shell.filter (names.contains ·.site)
+  let dir ← IO.FS.createTempDir
+  let mut failed := 0
+  let mut unfinished := 0
+  try
+    for t in chosen do
+      let cwd := dir / "run"
+      IO.FS.createDirAll cwd
+      let r ← bounded base cwd 7200 60 s!"cd {quote base.toString} && exec {t.entry}"
+        #[("CONCRETE_TOOL_FAULT", some t.site)]
+      match r.code with
+      | none => IO.eprintln s!"INCOMPLETE {t.site}: {t.entry} did not finish"; unfinished := unfinished + 1
+      | some code =>
+        let recorded := (lines r.out).any fun l => l.trimAscii.toString.startsWith s!"tool-failed {t.site} "
+        if code == 3 && recorded then IO.println s!"ok   {t.site}: an injected failure makes {t.entry} INCOMPLETE"
+        else
+          IO.eprintln s!"FAIL {t.site}: {t.entry} exited {code}{if recorded then "" else ", no tool-failed record"}"
+          failed := failed + 1
+  finally
+    IO.FS.removeDirAll dir
+  return if failed > 0 then 1 else if unfinished > 0 then 2 else 0
 
 /-- A scratch worktree of the checkout at `rev`, created once and reused. -/
 def worktree (base slot : FilePath) (rev : String) : IO Unit := do
@@ -1615,6 +1717,7 @@ def main (args : List String) : IO UInt32 := do
   let base ← IO.currentDir
   match args with
   | ["--check"] => check base
+  | "--tool-controls" :: names => toolControls base names
   | ["--list"] =>
     for m in mutants do
       IO.println s!"{m.id}\t{m.stage}\t{", ".intercalate (m.patches.map (·.file))}\t{m.intent}\t{m.expected}"

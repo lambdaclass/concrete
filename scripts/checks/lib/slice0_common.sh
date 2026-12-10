@@ -1,4 +1,6 @@
 # shellcheck shell=bash
+# bounded_tool -l LOG reads LOG only after CMD, which writes it, has finished.
+# shellcheck disable=SC2094
 # Shared machinery of the slice-0 example gates (PROVISIONAL): tests.sh (gates 4, 6, 6a)
 # and slice0_artifacts.sh (gates 10, 11, 12). Source it from the repository root, inside the nix
 # devshell, with `set -euo pipefail`. It builds the compiler and LCB's command line under the
@@ -8,14 +10,19 @@
 #     every build and analysis command is capped whatever the gate's cap;
 #   bounded SECS CMD...: CMD under capped and bounded_run (the gates' only time bound);
 #   root, work (removed on exit), lcb, target, emitter (the Lean emitter command, an array, run
-#     from its once-elaborated olean; compiled_emitter compiles a variant the same way);
+#     from its once-elaborated olean through bounded_tool; compiled_emitter compiles a variant the
+#     same way);
 #   expected_timeout CMD...: CMD with its bounded runs logged apart (a control expecting a timeout);
 #   observe EXE OUT SECS RETRY [MEM_MB [ENV...]]: run EXE under bounded_run (and limited_exec.sh
 #     MEM_MB, default 1024) with ENV assignments; OUT.status (exit status, timeout or runner failure),
 #     OUT.stdout, OUT.stderr;
 #   judge EXPECTED_DIR OBS: the observation OBS.* equals the expectation, byte for byte;
-#   build NAME LOG CMD...: run CMD, or print LOG and fail the gate (recorded as step build_step,
-#     default `build`; `cli` for a public CLI build, recorded by its class, cli_class);
+#   build SITE [-c CLASSIFY] NAME LOG CMD...: run CMD through bounded_tool SITE CLASSIFY
+#     (lib/bounded.sh; default bounded_tool_class, every failure a tool's) with its output in LOG:
+#     a failure CLASSIFY calls the tool's makes the gate INCOMPLETE (exit 3); any other failure
+#     (a check script's answer, a Lean error in the sources, the compiler's refusal) prints LOG and
+#     fails the gate. Recorded `NAME build RC`, or `NAME cli CLASS` for a public CLI build
+#     (-c cli_class);
 #   manifest_rows: validated rows, with the bir: inventory checked against the emitter;
 #   cap_out: copy stdin to stdout, failing above 1 MiB: every command output a gate captures
 #     into a variable goes through it, so no producer can grow the gate's shell (which may run
@@ -40,14 +47,14 @@ unset CONCRETE_TEST_OUTCOMES
 record_outcome() {
   [ -z "$test_outcomes" ] || printf '%s\t%s\t%s\n' "$1" "$2" "$3" >>"$test_outcomes"
 }
-# On every exit, the bounded-run summary (recovered and INCOMPLETE runs, whatever a caller did
-# with a command's stderr) goes to the gate's stdout before the scratch directory is removed, and a
-# gate with an INCOMPLETE run exits 3, whatever its status would have been: INCOMPLETE is never a
-# pass, and a failure after a run that timed out (a wrapper such as `build` turns 124 into 1) is
-# not a determinate one.
+# On every exit, the bounded-run summary (recovered and INCOMPLETE runs and failed tools, whatever
+# a caller did with a command's stderr) goes to the gate's stdout before the scratch directory is
+# removed, and a gate with an INCOMPLETE run or a failed tool (bounded_tool) exits 3, whatever its
+# status would have been: INCOMPLETE is never a pass, and a failure after a run that timed out or
+# a tool that failed is not a determinate one.
 trap 'rc=$?; bounded_summary || true
-  if grep -Eqs "^(incomplete|runner-failed)" "${BOUNDED_LOG:-/nonexistent}"; then
-    echo "INCOMPLETE: a bounded run timed out twice or lost its runner (gate status $rc); not a pass"; rc=3
+  if grep -Eqs "^(incomplete|runner-failed|tool-failed) " "${BOUNDED_GATE_LOG:-/nonexistent}"; then
+    echo "INCOMPLETE: a bounded run timed out twice or lost its runner, or a tool failed (gate status $rc); not a pass"; rc=3
   fi
   record_outcome gate fail "${fail:-0}"; record_outcome gate exit "$rc"
   rm -rf "${work:?}"; exit "$rc"' EXIT
@@ -72,9 +79,11 @@ bounded() {
   fi
   return "$rc"
 }
-# The build's output is kept and shown on failure: lake prints only "error: build failed" last.
+# The build's output is kept and shown on failure: lake prints only "error: build failed" last. A
+# Lean error in the sources (lake_class `failed`) fails the gate; any other failure is a tool's.
 library_rc=0
-bounded 1800 lake build Concrete lean-compiler-backend/lcb >"$work/lake-build.log" 2>&1 || library_rc=$?
+bounded_tool -c lake_class -l "$work/lake-build.log" common:library-build \
+  bounded 1800 lake build Concrete lean-compiler-backend/lcb >"$work/lake-build.log" 2>&1 || library_rc=$?
 record_outcome library build "$library_rc"
 [ "$library_rc" = 0 ] ||
   { tail -n 200 "$work/lake-build.log" >&2; echo "slice0: lake build Concrete failed" >&2; exit 1; }
@@ -88,24 +97,29 @@ esac
 # The time bounds of the emit step (the Lean emitter) and the native step (slice0_native.sh).
 emit_secs=120
 native_secs=300
-# compiled_emitter DIR FILE: elaborate FILE once, as module `Emitter` under DIR with the package's
-# options (`lake lean` applies `warningAsError`), so its examples and guards are checked once; then
+# compiled_emitter SITE RUN-SITE DIR FILE: elaborate FILE once (the tool SITE), as module `Emitter`
+# under DIR with the package's options (`lake lean` applies `warningAsError`), so its examples and
+# guards are checked once (a Lean error there fails the gate; any other failure is a tool's); then
 # set `compiled` to the command that runs its `main` from that olean (`lean --run` on a file that
-# only imports it). Every run of an emitter goes through such a compiled copy, never a fresh
-# elaboration of its source.
+# only imports it), as the tool RUN-SITE: its status is its answer, except the emitter's own
+# `toolFailure` (20), a missing tool or a signal (bounded_helper_class). Every run of an emitter
+# goes through such a compiled copy, never a fresh elaboration of its source.
 compiled_emitter() {
-  local dir=$1
-  local file=$2
+  local site=$1
+  local run_site=$2
+  local dir=$3
+  local file=$4
   mkdir -p "$dir"
   cp "$file" "$dir/Emitter.lean"
   echo 'import Emitter' >"$dir/Run.lean"
-  bounded 600 lake env lean -DwarningAsError=true --root="$dir" -o "$dir/Emitter.olean" \
+  bounded_tool -c lake_class -l "$dir/elaborate.log" "$site" \
+    bounded 600 lake env lean -DwarningAsError=true --root="$dir" -o "$dir/Emitter.olean" \
     "$dir/Emitter.lean" >"$dir/elaborate.log" 2>&1 ||
-    { cat "$dir/elaborate.log" >&2; echo "slice0: elaborating $file failed" >&2; exit 1; }
-  compiled=(bounded "$emit_secs" lake env bash -c \
+    { cat "$dir/elaborate.log" >&2; echo "slice0: elaborating $file failed" >&2; fail=1; exit 1; }
+  compiled=(bounded_tool -c bounded_helper_class "$run_site" bounded "$emit_secs" lake env bash -c \
     'LEAN_PATH="$1:$LEAN_PATH" exec lean --run "$1/Run.lean" "${@:2}"' _ "$dir")
 }
-compiled_emitter "$work/emitter" scripts/checks/compiler/slice0_bir.lean
+compiled_emitter common:emitter common:emitter-run "$work/emitter" scripts/checks/compiler/slice0_bir.lean
 emitter=("${compiled[@]}")
 
 # expected_timeout CMD...: run CMD (a function or command) with its bounded runs logged apart, for
@@ -140,43 +154,22 @@ judge() {
     cmp -s "$1/status" "$2.status" && cmp -s "$1/stderr" "$2.stderr" && [ ! -s "$2.stdout" ]
 }
 
-# cli_class RC LOG: the class of a public CLI build that exited RC with its streams in LOG, read
-# from the bounded run's outcome and the CLI's first diagnostic line, never from the status alone
-# (exit 2 is both a limit and a tool failure, `Refusal.exitCode`):
-#   ok              RC 0;
-#   timeout         the bounded run did not finish (bounded_is_incomplete);
-#   replay-differs  the comparison of a native build's outputs with its pinned replay
-#                   (`Native.buildSelection`) refused the build: exit 2 and exactly that diagnostic
-#                   line (a difference in the tools' pins is a tool failure);
-#   refusal CODE    exit 1 to 4 with a public code other than TOOL-FAILURE: the compiler refuses;
-#   tool-failure    anything else: a TOOL-FAILURE diagnostic (a failed link, an unavailable tool),
-#                   a status outside 1 to 4 or no coded diagnostic.
-cli_class() {
-  local rc=$1
-  local first code
-  if [ "$rc" = 0 ]; then echo ok; return; fi
-  if bounded_is_incomplete "$rc"; then echo timeout; return; fi
-  first=$(head -n 1 "$2" | cap_out) || { echo tool-failure; return; }
-  if [ "$rc" = 2 ] && [[ "$first" =~ ^TOOL-FAILURE:\ incomplete\ \((llvm|lcb)\ native\ build\ differs\ from\ its\ pinned\ replay\)$ ]]; then
-    echo replay-differs; return
-  fi
-  if [[ "$rc" =~ ^[1-4]$ && "$first" =~ ^([A-Z][A-Z0-9]*(-[A-Z0-9]+)*):\ . ]]; then
-    code=${BASH_REMATCH[1]}
-    if [ "$code" != TOOL-FAILURE ]; then echo "refusal $code"; return; fi
-  fi
-  echo tool-failure
-}
-
 build() {
-  local name=$1
-  local log=$2
+  local site=$1
+  local classify=bounded_tool_class
+  local name
+  local log
   local rc=0
+  shift
+  if [ "${1:-}" = -c ]; then classify=$2; shift 2; fi
+  name=$1
+  log=$2
   shift 2
-  "$@" >"$log" 2>&1 || rc=$?
-  if [ "${build_step:-build}" = cli ]; then
+  bounded_tool -c "$classify" -l "$log" "$site" "$@" >"$log" 2>&1 || rc=$?
+  if [ "$classify" = cli_class ]; then
     record_outcome "$name" cli "$(cli_class "$rc" "$log")"
   else
-    record_outcome "$name" "${build_step:-build}" "$rc"
+    record_outcome "$name" build "$rc"
   fi
   [ "$rc" = 0 ] || { cat "$log" >&2; echo "slice0: $name: build failed: $*" >&2; exit 1; }
 }
@@ -192,7 +185,8 @@ cap_out() {
 test_manifest=${CONCRETE_TEST_MANIFEST:-tests/manifest.tsv}
 manifest_rows() {
   local rows emitter_names name
-  rows=$(bounded 30 python3 -I "$root/scripts/checks/lib/test_manifest.py" rows "$test_manifest" | cap_out) ||
+  rows=$(bounded_tool -c bounded_helper_class common:manifest-validator \
+    bounded 30 python3 -I "$root/scripts/checks/lib/test_manifest.py" rows "$test_manifest" | cap_out) ||
     { echo "slice0: reading $test_manifest failed" >&2; exit 1; }
   [ -n "$rows" ] || { echo "slice0: no tests listed in $test_manifest" >&2; exit 1; }
   printf '%s\n' "$rows" | awk -F '\t' '$2 ~ /^bir:/ {sub(/^bir:/, "", $2); print $2}' |

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# bounded_tool -l LOG reads LOG only after CMD, which writes it, has finished.
+# shellcheck disable=SC2094
 # Manifest-driven slice-0 test gate (Concrete/README.md gates 4 and 6).
 # Hand-written BIR and accepted or unchecked source go through the LLVM path (clang) and the LCB path: the
 # adapted body assembled by LCB in process (no text on the proved path), linked with the runtime
@@ -15,7 +17,10 @@
 # The emitter imports the narrow Concrete.Stages; every output it writes must equal the output of
 # the same emitter under `import Concrete` (the library root), row by row.
 # CONCRETE_TEST_OUTCOMES names a file for the gate's outcome records (lib/slice0_common.sh's
-# record_outcome); exit status 3 is INCOMPLETE, including a nested dual-route harness's.
+# record_outcome); exit status 3 is INCOMPLETE. Every tool the gate needs (a Lake build, a Lean
+# helper, the linker, a control's build, the public CLI, a nested gate) runs through bounded_tool
+# (lib/bounded.sh) at a registered site (scripts/checks/compiler/wrong_compiler.lean, `toolSites`):
+# its failure as a tool makes the gate INCOMPLETE, never a failed check.
 #
 # Shards (the CI Tests matrix, one job per platform and shard): `tests.sh gates` runs the builds
 # and the standalone controls (rule registry through the lexer controls, import fidelity, stage
@@ -47,16 +52,16 @@ fi
 # Lean also needs the file as the argument to --run.
 # Emit-only runs validate fixture expectations without building native executables.
 if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 ]]; then
-  build "concrete driver" "$work/cli-build.log" bounded 1800 lake build concrete
+  build tests:concrete-driver -c lake_class "concrete driver" "$work/cli-build.log" bounded 1800 lake build concrete
 fi
 if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 && $shard != rows ]]; then
   # Exercise the standalone certificate before the census builds the full spec.
-  build grammar-certificate "$work/grammar-certificate.log" bounded 240 \
+  build tests:grammar-certificate -c bounded_helper_class grammar-certificate "$work/grammar-certificate.log" bounded 240 \
     lake lean scripts/spec/grammar_certificate.lean -- --run scripts/spec/grammar_certificate.lean
-  build rule-registry "$work/rule-registry.log" bounded 1800 \
+  build tests:rule-registry -c lake_class rule-registry "$work/rule-registry.log" bounded 1800 \
     lake lean scripts/checks/compiler/rule_registry.lean
   echo "ok   slice-0 rule references and layout controls"
-  build local-binders "$work/local-binders.log" bounded 120 \
+  build tests:local-binders -c bounded_helper_class local-binders "$work/local-binders.log" bounded 120 \
     lake lean scripts/checks/compiler/local_binders.lean -- --run scripts/checks/compiler/local_binders.lean
   echo "ok   builtin type and trait binder refusals through lexing, parsing and elaboration"
   # Exercise one golden in independent process environments, with distinct cwd and TMPDIR.
@@ -70,7 +75,7 @@ if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 && $shard != rows ]]; then
     else
       encoding_tz=PST8
     fi
-    build "artifact encoding ($encoding_env)" "$encoding_dir/vectors" bounded 120 \
+    build tests:artifact-encoding -c bounded_helper_class "artifact encoding ($encoding_env)" "$encoding_dir/vectors" bounded 120 \
       env "TMPDIR=$encoding_dir/tmp" "TZ=$encoding_tz" bash -c \
       'cd "$1" && exec lake -d "$2" lean "$3" -- --run "$3"' _ \
       "$encoding_dir" "$root" "$encoding_control"
@@ -78,11 +83,11 @@ if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 && $shard != rows ]]; then
   test -s "$work/artifact-utc/vectors"
   cmp "$work/artifact-utc/vectors" "$work/artifact-pacific/vectors"
   echo "ok   canonical artifact bytes and SHA-256 goldens in two environments, payload substitutions"
-  bash scripts/checks/compiler/f31_census.sh
-  bash scripts/checks/compiler/import_fidelity.sh
+  bounded_tool -c bounded_gate_class tests:f31-census bash scripts/checks/compiler/f31_census.sh
+  bounded_tool -c bounded_gate_class tests:import-fidelity bash scripts/checks/compiler/import_fidelity.sh
   # Lake reuses each topic's checked olean. Allow for a cold native runner.
   stage_controls=(python3 -I "$root/scripts/checks/compiler/stage_controls.py")
-  build stage-interface-controls "$work/stage-interface-controls.log" bounded 360 \
+  build tests:stage-interface-controls -c bounded_helper_class stage-interface-controls "$work/stage-interface-controls.log" bounded 360 \
     "${stage_controls[@]}"
   # Use the real configuration for both the developer build and this CI gate.
   probe="$work/stage-interface-plant"
@@ -101,12 +106,12 @@ if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 && $shard != rows ]]; then
       echo "$good" >ConcreteChecks.lean
       placements+=(ConcreteChecks.lean)
     fi
-    build stage-interface-plant-baseline "$work/plant-baseline.log" bounded 60 "${stage_controls[@]}"
+    build tests:stage-plant-baseline -c bounded_helper_class stage-interface-plant-baseline "$work/plant-baseline.log" bounded 60 "${stage_controls[@]}"
     reject_false_control() {
       local module=$1
       local rc=0
       shift
-      bounded 60 "$@" >"$work/plant.log" 2>&1 || rc=$?
+      bounded_tool -c lake_class -l "$work/plant.log" tests:stage-plant-control bounded 60 "$@" >"$work/plant.log" 2>&1 || rc=$?
       if [[ $rc != 1 ]] || ! has_match -F "$module:1:" <"$work/plant.log" ||
           ! has_match -F '0 = 1' <"$work/plant.log"; then
         cat "$work/plant.log" >&2
@@ -121,13 +126,13 @@ if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 && $shard != rows ]]; then
       reject_false_control "$module" "${stage_controls[@]}"
       echo "$good" >"$module"
     done
-    build stage-interface-plant-repaired "$work/plant-repaired.log" bounded 60 "${stage_controls[@]}"
+    build tests:stage-plant-repaired -c bounded_helper_class stage-interface-plant-repaired "$work/plant-repaired.log" bounded 60 "${stage_controls[@]}"
     # Restore the old glob. The live root and sibling are still cached.
     test -s .lake/build/lib/lean/ConcreteChecks/StageInterfaces.olean
     test -s .lake/build/lib/lean/ConcreteChecks/Unlisted.olean
     sed -i 's/"ConcreteChecks\.+"/"ConcreteChecks.StageInterfaces.+"/' lakefile.toml
     rc=0
-    bounded 60 "${stage_controls[@]}" >"$work/plant.log" 2>&1 || rc=$?
+    bounded_tool -c bounded_helper_class tests:stage-plant-glob bounded 60 "${stage_controls[@]}" >"$work/plant.log" 2>&1 || rc=$?
     if [[ $rc != 1 ]] || ! has_match -Fx "missing from ConcreteChecks.StageInterfaces: $root_module" <"$work/plant.log" ||
         ! has_match -Fx 'missing from ConcreteChecks.StageInterfaces: ConcreteChecks/Unlisted.lean' <"$work/plant.log"; then
       cat "$work/plant.log" >&2
@@ -137,14 +142,14 @@ if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 && $shard != rows ]]; then
   )
   echo "ok   default and native builds reject false stage controls in the root, a new nested file and a sibling"
   echo "ok   stage-interface inventory detects omissions with a warm cache"
-  build stage-end-to-end-audit "$work/stage-end-to-end-audit.log" bounded 60 \
+  build tests:stage-end-to-end-audit -c lake_class stage-end-to-end-audit "$work/stage-end-to-end-audit.log" bounded 60 \
     lake lean scripts/checks/compiler/stage_end_to_end_audit.lean -- -DwarningAsError=true -DautoImplicit=false
   metering="$work/ssa-metering.lean"
   metering_helper="$work/SSAMeteringFixture.lean"
   cat >"$metering_helper" <<'LEAN'
 def SSAMeteringFixture.traverse (rows : List Nat) := rows.map Nat.succ
 LEAN
-  build ssa-metering-helper "$work/ssa-metering-helper.log" bounded 60 \
+  build tests:ssa-metering-helper -c lake_class ssa-metering-helper "$work/ssa-metering-helper.log" bounded 60 \
     lake env lean --root="$work" -o "$work/SSAMeteringFixture.olean" "$metering_helper"
   printf '%s\n' 'import Concrete.Memory.SSARenamingCheck.Program' 'import SSAMeteringFixture' >"$metering"
   cat scripts/checks/compiler/ssa_metering.lean >>"$metering"
@@ -207,7 +212,7 @@ LEAN
   printf '%s\n' '#ssa_metering' '#ssa_metering_plant meteredControl' >>"$metering_positive"
   metering_lean=(lake env bash -c
     'LEAN_PATH="$1:$LEAN_PATH" lean -DwarningAsError=true -DautoImplicit=false "$2"' _ "$work")
-  build ssa-metering "$work/ssa-metering.log" bounded 60 "${metering_lean[@]}" "$metering_positive"
+  build tests:ssa-metering -c lake_class ssa-metering "$work/ssa-metering.log" bounded 60 "${metering_lean[@]}" "$metering_positive"
   metering_plant() {
     local root=$1
     local operations=$2
@@ -216,7 +221,7 @@ LEAN
     local rc=0
     cp "$metering" "$file"
     printf '#ssa_metering_plant %s\n' "$root" >>"$file"
-    bounded 60 "${metering_lean[@]}" "$file" >"$log" 2>&1 || rc=$?
+    bounded_tool -c lake_class -l "$log" tests:ssa-metering-plant bounded 60 "${metering_lean[@]}" "$file" >"$log" 2>&1 || rc=$?
     if [[ $rc != 1 ]] ||
         [[ $(awk '/error:/ { count++ } END { print count + 0 }' "$log") != 1 ]] ||
         ! has_match -E "unmetered SSA traversal in $root: $operations" <"$log"; then
@@ -260,7 +265,7 @@ LEAN
 def Concrete.Memory.SSARenamingCheck.underchargedHelper (rows : List Nat) :=
   rows.map Nat.succ
 LEAN
-  build ssa-metering-work-plant "$work/ssa-metering-work-plant.log" bounded 60 \
+  build tests:ssa-metering-work-plant -c lake_class ssa-metering-work-plant "$work/ssa-metering-work-plant.log" bounded 60 \
     lake env lean --root="$work_plant" -o "$work_plant/$work_module.olean" "$work_plant/$work_module.lean"
   metering="$work/ssa-metering-work.lean"
   printf '%s\n' 'import Concrete.Memory.SSARenamingCheck.Work' >"$metering"
@@ -274,13 +279,14 @@ LEAN
     'LEAN_PATH="$1:$LEAN_PATH" lean -DwarningAsError=true -DautoImplicit=false "$2"' _ "$work_plant")
   metering_plant workWrapper 'Concrete\.Memory\.SSARenamingCheck\.underchargedHelper → List\.map'
   echo "ok   SSA metering rejects planted traversals, recursive eliminators and structural equality"
-  bash scripts/checks/compiler/ssa_work_budget.sh
+  bounded_tool -c bounded_gate_class tests:ssa-work-budget bash scripts/checks/compiler/ssa_work_budget.sh
   # The specification and interface mutation controls run no native code: they are the Linux-only
   # legs of scripts/checks/compiler/mutation_controls.sh (CI jobs "Mutation controls (Lean, shard K of 2)").
   missing_import="$work/missing_import.lean"
   printf '%s\n' 'import ConcreteSpec.NoSuchControlModule' >"$missing_import"
   missing_rc=0
-  bounded 60 lake lean "$missing_import" >"$work/missing_import.log" 2>&1 || missing_rc=$?
+  bounded_tool -c lake_class -l "$work/missing_import.log" tests:missing-import \
+    bounded 60 lake lean "$missing_import" >"$work/missing_import.log" 2>&1 || missing_rc=$?
   if [[ $missing_rc != 1 ]] ||
       ! has_match -F "bad import 'ConcreteSpec.NoSuchControlModule'" <"$work/missing_import.log"; then
     cat "$work/missing_import.log" >&2
@@ -289,11 +295,11 @@ LEAN
   fi
   echo "ok   Lean control rejects a nonexistent import"
   echo "ok   stage interface controls and end-to-end semantic parameter audit"
-  build slice1-driver-controls "$work/slice1-driver-controls.log" bounded 120 \
+  build tests:slice1-driver-controls -c bounded_helper_class slice1-driver-controls "$work/slice1-driver-controls.log" bounded 120 \
     lake lean scripts/checks/compiler/slice1_driver.lean -- --run scripts/checks/compiler/slice1_driver.lean "$work/slice1-link"
   for case_name in answer trap; do
     case_dir="$work/slice1-link/$case_name"
-    build "split LLVM $case_name" "$case_dir/build.log" bounded "$native_secs" \
+    build tests:split-llvm-build "split LLVM $case_name" "$case_dir/build.log" bounded "$native_secs" \
       bash "$root/scripts/checks/lib/slice0_native.sh" bound "$case_dir" - llvm
     observe "$case_dir/llvm.exe" "$case_dir/native" 10 20
     test ! -s "$case_dir/native.stdout"
@@ -307,11 +313,12 @@ LEAN
     fi
   done
   echo "ok   slice 1 driver controls"
-  bounded 1800 lake lean scripts/checks/compiler/span_scaling.lean -- --run scripts/checks/compiler/span_scaling.lean
-  build lexer-digit-limit "$work/lexer-digit-limit.log" bounded 120 \
+  bounded_tool -c bounded_helper_class tests:span-scaling \
+    bounded 1800 lake lean scripts/checks/compiler/span_scaling.lean -- --run scripts/checks/compiler/span_scaling.lean
+  build tests:lexer-digit-limit -c bounded_helper_class lexer-digit-limit "$work/lexer-digit-limit.log" bounded 120 \
     lake lean scripts/checks/compiler/lexer_digit_limit.lean -- --run scripts/checks/compiler/lexer_digit_limit.lean
   echo "ok   lexer digit limit controls"
-  build lexer-stream "$work/lexer-stream.log" bounded 120 \
+  build tests:lexer-stream -c bounded_helper_class lexer-stream "$work/lexer-stream.log" bounded 120 \
     lake lean scripts/checks/compiler/lexer_stream.lean -- --run scripts/checks/compiler/lexer_stream.lean
   echo "ok   lexer stream controls"
   # The LLVM printer mutants run native executables on every platform, in their own CI job
@@ -326,7 +333,7 @@ check() {
   local name=$1
   local d=$2
   local backend
-  build "$name" "$d/build.log" bounded "$native_secs" bash "$root/scripts/checks/lib/slice0_native.sh" "$d" "$lcb"
+  build tests:native-build "$name" "$d/build.log" bounded "$native_secs" bash "$root/scripts/checks/lib/slice0_native.sh" "$d" "$lcb"
   for backend in llvm lcb; do
     observe "$d/$backend.exe" "$d/$backend" "$3" "$4"
     count=$((count + 1))
@@ -360,7 +367,9 @@ check_cli_diagnostic() {
   local status code message
   local rc=0
   read -r _ status code message <<<"$expectation"
-  bounded "$native_secs" "$@" >"$output.stdout" 2>"$output.stderr" || rc=$?
+  cli_expected_code=$code
+  bounded_tool -c cli_diagnostic_class -l "$output.stderr" tests:cli-diagnostic \
+    bounded "$native_secs" "$@" >"$output.stdout" 2>"$output.stderr" || rc=$?
   count=$((count + 1))
   local -a expected=(has_match -E "^$code: .+$")
   if [ -n "$message" ]; then
@@ -384,7 +393,7 @@ check_cli_output_failure() {
   shift 2
   local rc=0
   local diagnostic="$work/ctl/$label.stderr"
-  bounded "$native_secs" bash -c '
+  bounded_tool -c bounded_helper_class tests:cli-output-failure bounded "$native_secs" bash -c '
     fd=$1
     shift
     if [ -c /dev/full ]; then
@@ -530,7 +539,7 @@ check_backend_limit() {
     "$resource" "$measured" "$bound" >"$d/lcb-expected.stderr"
   printf '%s\n' "$status" >"$d/expected/status"
   : >"$d/expected/stderr"
-  build_step=cli build "$path [llvm]" "$d/llvm-build.log" bounded "$native_secs" "${cli[@]}" \
+  build tests:backend-limit-build -c cli_class "$path [llvm]" "$d/llvm-build.log" bounded "$native_secs" "${cli[@]}" \
     build "$path" -o "$d/llvm" --backend llvm
   observe "$d/llvm/llvm.exe" "$d/llvm-run" 10 20
   count=$((count + 1))
@@ -542,7 +551,7 @@ check_backend_limit() {
   fi
 
   local rc=0
-  bounded "$native_secs" "${cli[@]}" \
+  bounded_tool -c cli_class -l "$d/lcb.stderr" tests:backend-limit-lcb bounded "$native_secs" "${cli[@]}" \
     build "$path" -o "$d/lcb" --backend lcb \
     >"$d/lcb.stdout" 2>"$d/lcb.stderr" || rc=$?
   # The expected limit refusal, recorded by its class apart from a `cli` build (a tool failure or
@@ -572,7 +581,8 @@ check_backend_limit() {
     control="$d/cli-wrong-refusal"
     mkdir -p "$control"
     rc=0
-    bounded "$native_secs" "${cli[@]}" build "wrong-extension.txt" -o "$control/lcb" --backend lcb \
+    bounded_tool -c cli_class -l "$control/lcb.stderr" tests:backend-limit-wrong-refusal \
+      bounded "$native_secs" "${cli[@]}" build "wrong-extension.txt" -o "$control/lcb" --backend lcb \
       >"$control/lcb.stdout" 2>"$control/lcb.stderr" || rc=$?
     if [ "$rc" = 3 ] && [ ! -s "$control/lcb.stdout" ] && [ ! -e "$control/lcb" ] &&
         has_match -Fx 'USAGE: expected a project-relative .con path' <"$control/lcb.stderr" &&
@@ -627,7 +637,8 @@ manifest_control() {
   if [ -n "$inventory_message" ]; then
     (test_manifest=$copy; manifest_rows) >"$work/ctl/$label.log" 2>&1 || rc=$?
   else
-    selected=$(bounded 30 python3 -I "$root/scripts/checks/lib/test_manifest.py" rows "$copy" |
+    selected=$(bounded_tool -c bounded_helper_class tests:manifest-control-validator \
+      bounded 30 python3 -I "$root/scripts/checks/lib/test_manifest.py" rows "$copy" |
       awk -F '\t' -v id="$row_id" '$1 == id') || { fail=1; return; }
     if [ -z "$selected" ]; then
       echo "FAIL manifest control $label: missing mutated row $row_id" >&2
@@ -1099,7 +1110,7 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
   printf "$pin" >"$pinned_dir/Concrete.toml"
   printf 'fn main() -> u8 { return 42; }\n' >"$pinned_dir/answer.con"
   for backend in llvm lcb; do
-    build "pin-only manifest ($backend)" "$pinned_dir/pin-only-$backend.log" bounded "$native_secs" \
+    build tests:pin-only-build -c cli_class "pin-only manifest ($backend)" "$pinned_dir/pin-only-$backend.log" bounded "$native_secs" \
       "${pinned_cli[@]}" build answer.con -o "pin-only-$backend/" --backend "$backend"
     has_match -Fx 'language-rules version 0.1' <"$pinned_dir/pin-only-$backend.log"
     (cd "$pinned_dir/pin-only-$backend" && sha256sum -c "$backend.link.sha256")
@@ -1112,14 +1123,15 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
   check_bound_build() {
     local dest=$1
     shift
-    build "standalone bound launcher ($dest)" "$project_dir/$dest.log" bounded "$native_secs" "${cli[@]}" \
+    build tests:bound-launcher-build -c cli_class "standalone bound launcher ($dest)" "$project_dir/$dest.log" bounded "$native_secs" "${cli[@]}" \
       build answer.con -o "$dest/" "$@"
     has_match -Fx 'language-rules version 0.1' <"$project_dir/$dest.log"
   }
   expected_receipt="$project_dir/runtime-premises.expected"
   # The catalog projection writes the receipt to its own output file, never through stdout.
   receipt_lean=scripts/checks/compiler/runtime_premises.lean
-  if ! bounded "$emit_secs" lake lean "$receipt_lean" -- --run "$receipt_lean" "$expected_receipt" \
+  if ! bounded_tool -c bounded_helper_class tests:runtime-receipt \
+      bounded "$emit_secs" lake lean "$receipt_lean" -- --run "$receipt_lean" "$expected_receipt" \
       >"$project_dir/runtime-premises.log" 2>&1; then
     cat "$project_dir/runtime-premises.log" >&2
     echo "FAIL writing the expected runtime receipt" >&2
@@ -1290,7 +1302,7 @@ sed '1s/^import Concrete\.Stages$/import Concrete/' "$emitter_file" >"$full_emit
 [ "$(head -1 "$full_emitter_file")" = "import Concrete" ] &&
   cmp -s <(tail -n +2 "$emitter_file") <(tail -n +2 "$full_emitter_file") ||
   { echo "FAIL emitter import: the full-import variant differs beyond its import"; fail=1; exit 1; }
-compiled_emitter "$work/emitter-full" "$full_emitter_file"
+compiled_emitter tests:emitter-full tests:emitter-full-run "$work/emitter-full" "$full_emitter_file"
 full_emitter=("${compiled[@]}")
 emit_compared=0
 # emit_twice NAME NARROW-DIR FULL-DIR CMD...: run CMD (an emit through the `emitter` array) with the
@@ -1377,7 +1389,7 @@ while IFS=$'\t' read -r name program expect; do
 done <<<"$rows"
 if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" = 1 ]; then exit "$fail"; fi
 help_rc=0
-bounded "$native_secs" "$cli_bin" help >"$work/ctl/help.stdout" 2>"$work/ctl/help.stderr" || help_rc=$?
+bounded_tool -c bounded_helper_class tests:help bounded "$native_secs" "$cli_bin" help >"$work/ctl/help.stdout" 2>"$work/ctl/help.stderr" || help_rc=$?
 count=$((count + 1))
 # The canonical invalid-backend row also specifies the successful help text.
 awk -F '\t' '$2 == "cli:invalid-backend" && sub(/^diagnostic 3 USAGE /, "", $3) {
@@ -1431,7 +1443,7 @@ IFS=$'\t' read -r _ answer_program answer_expect < <(grep -P '^answer\t' <<<"$ro
 planted_rc=0
 (
   fail=0
-  compiled_emitter "$work/emitter-planted" "$planted_emitter_file"
+  compiled_emitter tests:emitter-planted tests:emitter-planted-run "$work/emitter-planted" "$planted_emitter_file"
   full_emitter=("${compiled[@]}")
   emit_twice control-planted "$work/ctl/planted" "$work/full/control-planted" emit_row_into \
     "$test_manifest" "$answer_program" "$target" "$answer_expect"
@@ -1490,14 +1502,13 @@ done
 # selected manifest. Manifest control runs (CONCRETE_TEST_MANIFEST_SKIP_CONTROLS=1) skip it: the
 # harness carries its own manifest controls.
 if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ]; then
-  # Its own INCOMPLETE (exit 3) makes this gate incomplete, not failed.
+  # A nested gate (bounded_gate_class): its failed checks (exit 1) fail this gate; its INCOMPLETE
+  # (3), a failure to set up (2) or any other status makes this gate INCOMPLETE.
   dual_route_rc=0
-  CONCRETE_TEST_MANIFEST="$test_manifest" bash scripts/checks/compiler/dual_route_harness.sh || dual_route_rc=$?
+  CONCRETE_TEST_MANIFEST="$test_manifest" bounded_tool -c bounded_gate_class tests:dual-route-harness \
+    bash scripts/checks/compiler/dual_route_harness.sh || dual_route_rc=$?
   if [ "$dual_route_rc" = 0 ]; then
     echo "ok   dual-route harness"
-  elif [ "$dual_route_rc" = 3 ]; then
-    echo "incomplete nested dual_route_harness.sh (exit 3)" >>"$BOUNDED_LOG"
-    echo "INCOMPLETE dual-route harness"
   else
     echo "FAIL dual-route harness"
     fail=1
