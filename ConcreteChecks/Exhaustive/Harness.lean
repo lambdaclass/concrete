@@ -1685,14 +1685,14 @@ def selftest (args : List String) : IO UInt32 := do
   -- multicall executable's `--coreutils-prog`) sets SIGTERM to be ignored and executes `sleep`,
   -- whose name is not the token (the multicall executable names itself `env` as it starts), so the
   -- call refuses it. The lookup waits (at most 60 s) until `/proc/PID/status` shows SIGTERM ignored
-  -- (bit 14 of `SigIgn`), so the refusal comes after it is. With the grace period cut to 300 ms, the
+  -- (bit 14 of the `SigIgn` mask), so the refusal comes after it is. With the grace period cut to 300 ms, the
   -- call sends SIGKILL and reaps the child rather than leave it running for the 30 s it sleeps.
   let ignoresTerm (pid : UInt32) : IO Bool := do
     let status ← try IO.FS.readFile s!"/proc/{pid}/status" catch _ => pure ""
     let some line := (status.splitOn "\n").find? (·.startsWith "SigIgn:") | return false
-    let mask := ((line.drop "SigIgn:".length).toString.trimAscii).toString.foldl (fun n c =>
-      n * 16 + (if c.isDigit then c.toNat - '0'.toNat else c.toNat - 'a'.toNat + 10)) 0
-    return mask / 16384 % 2 == 1
+    -- Sixteen hexadecimal digits, most significant first: signal 15 is bit 6 of the seventh byte.
+    let mask := bytesOfHex? ((line.drop "SigIgn:".length).toString.trimAscii).toString
+    return mask.any fun m => m.size == 8 && (m.get! 6).toNat / 64 % 2 == 1
   let termIgnored ← IO.mkRef false
   let stubbornBegan ← IO.monoMsNow
   let stubborn ← try
