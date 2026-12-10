@@ -8034,6 +8034,7 @@ _private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeCallGr
 _private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeCallGraph_ok_inv	Classical.choice Quot.sound propext
 _private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeWithSource.match_1.eq_1	
 _private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeWithSource.match_1.eq_2	
+_private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.analyzeWithSource_ok_inv	Quot.sound propext
 _private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.array_getD_eq_of_getElem?	propext
 _private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.array_getD_push_eq	propext
 _private.Concrete.Backend.StackBound.0.Concrete.Backend.StackBound.array_getD_push_lt	propext
