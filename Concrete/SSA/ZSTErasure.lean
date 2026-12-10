@@ -382,32 +382,43 @@ Every edge of both routes is validated (`validated`) and, on an LCB profile, tru
        run with `c.bir = bir`;
    (c) the evidence graph ordering the endpoints of the selected run: a constructor
        `Obligation.ssaPass` (with its wire tag in the evidence codecs and its `factsFromEvidence`
-       case), and, at a Slice 1 selection `sel` with
+       case); a reader of SSA-pass evidence registered with the Slice 1 claim,
+       `sel.codec.ssaPass : Digest .evidence → Driver.Slice1.SSAPassEvidence sel.profile.val → Prop`,
+       holding when the digest is that of the canonical encoding of the evidence's two endpoints
+       and of the kernel-checked term of its `exact` field; and, at a Slice 1 selection `sel` with
        `graph := r.certificate.evidenceGraph ++ r.evidenceGraph`, the conjuncts of
        `RegistryReceiptChecks`
-       `Replays sel.codec.evidence graph .ssaPass
-          (∃ c, Driver.carriersFor sel.inst sel.profile (input.stageSourceFor sliceOne) = .ok c ∧
-            c.bir = bir ∧ c.output = output ∧
-            Driver.Slice1.SSAPassExact sel.profile.val c.ssaBuilt c.ssa) ∧
+       `(∃ d evidence, HasEvidence graph .ssaPass (.kernelChecked d) ∧
+          sel.codec.ssaPass d evidence ∧
+          ∃ c, Driver.carriersFor sel.inst sel.profile (input.stageSourceFor sliceOne) = .ok c ∧
+            c.bir = bir ∧ c.output = output ∧ evidence.Replays c.ssaBuilt c.ssa) ∧
         (∃ node ∈ graph, node.obligation = .frontend) ∧
         (∃ node ∈ graph, node.obligation = .ssaPass) ∧
         (∃ node ∈ graph, node.obligation = .bir) ∧
         HasDependencies graph .ssaPass [] ∧
         HasDependencies graph .bir [.frontend, .ssaPass]`
-       The replayed proposition names the selected run's own SSA endpoints: `c` is the run of the
-       recorded input at the selected instance and profile that ends in the recorded `bir` and
-       `output`, the run `InstanceRunAt sel.inst sel.profile input bir output` fixes
-       (`InstanceRunAt.unique`). Its kernel-checked evidence is `Driver.Slice1.ssaPasses_exact`
-       applied to the `buildSSA` and `ssaPasses` equations of `carriers_ssa` (a) at
-       `slice1Instance route` (b); `.ssaPass` has no graph prerequisite, because the input's
-       formation comes from `buildSSA_wf`. Evidence about another run does not discharge it:
-       `ConcreteChecks/StageInterfaces/ZSTErasure.otherRun_ssaPassExact_refused` shows that what
-       the registered SSA passes hand on in the run of one program is not related to the carrier
-       `buildSSA` hands off in the run of another. Today `ReceiptGraphChecks` checks dependencies
-       only of `.external` premises and `.finalImage`. `HasDependencies graph goal required` holds
-       vacuously when no node has obligation `goal`, and it constrains only nodes present in
-       `graph`, so it requires no node for any obligation in `required`: the presence conjuncts
-       for `.frontend`, `.ssaPass` and `.bir` are required.
+       `c` is the run of the recorded input at the selected instance and profile that ends in the
+       recorded `bir` and `output`, the run `InstanceRunAt sel.inst sel.profile input bir output`
+       fixes (`InstanceRunAt.unique`), and `Driver.Slice1.SSAPassEvidence.Replays` requires the
+       evidence to be about exactly that run's SSA endpoints; its `exact` field then relates them
+       by `SSAPassExact`, which determines `c.ssa` from `c.ssaBuilt` (`SSAPassExact.run_eq`). The
+       producer issues `Driver.Slice1.ssaPassEvidence` from the `buildSSA` and `ssaPasses`
+       equations of `carriers_ssa` (a) at `slice1Instance route` (b), and that evidence replays at
+       its run (`ssaPassEvidence_replays`). `.ssaPass` has no graph prerequisite, because the
+       input's formation comes from `buildSSA_wf`. The replay cannot instead be
+       `Replays sel.codec.evidence graph .ssaPass P` for a proposition `P` about the selected run:
+       `Replays` checks `P` and the reader's `read d P`, and propositions that hold are equal, so a
+       reader that accepts evidence for one run's proposition accepts it for every other run's
+       that holds (`ConcreteChecks/StageInterfaces/ZSTErasure.propReplays_accepts_otherRun`, stated
+       against this branch's `Certificate.Replays`, whose `Checked` has the same shape on
+       `wip/slice0-step7d4`). `ConcreteChecks/StageInterfaces/ZSTErasure.otherRun_ssaPassEvidence_refused`
+       shows, at the unchecked run of `move-chain`, the producer's own evidence replaying and the
+       producer's evidence for the checked run of the same program, in the same project and at the
+       same profile, refused. Today `ReceiptGraphChecks` checks dependencies only of `.external`
+       premises and `.finalImage`. `HasDependencies graph goal required` holds vacuously when no
+       node has obligation `goal`, and it constrains only nodes present in `graph`, so it requires
+       no node for any obligation in `required`: the presence conjuncts for `.frontend`,
+       `.ssaPass` and `.bir` are required.
 -/
 
 namespace Concrete.SSA.ZSTErasure

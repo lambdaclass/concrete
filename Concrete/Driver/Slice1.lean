@@ -21,8 +21,11 @@ erasure's returned account witnesses the pass postcondition from a well-formed i
 budget (`zst_exactAccount`, from `SSA.ZSTErasure.pass_exactAccount`; `zst_certified` follows),
 and a declined one falls back to its input. On one run, the carrier `buildSSA` hands off and what
 the SSA passes hand on from it are related by `SSAPassExact` (`ssaPasses_exact`), the returned
-or identity account witnessing the postcondition between exactly these two carriers. Every edge of both routes is therefore validated (`validated`), and on an LCB
-profile every edge has trivial trust (`trusted`).
+or identity account witnessing the postcondition between exactly these two carriers; the relation
+determines what the passes hand on (`SSAPassExact.run_eq`). The producer's evidence for a run
+(`ssaPassEvidence`) names both endpoints and replays at exactly that run
+(`SSAPassEvidence.Replays`, `ssaPassEvidence_replays`). Every edge of both routes is therefore
+validated (`validated`), and on an LCB profile every edge has trivial trust (`trusted`).
 
 When the BIR of the carrier `buildSSA` hands off lies in the fragment of the certificate discovery
 proposed (`SSA.ZSTErasure.UnsupportedOnlyErased`, a premise on that certificate, not a
@@ -237,15 +240,6 @@ theorem ssaPasses_exact (profile : Profile)
     exact .inl ⟨witness, rfl,
       Concrete.SSA.ZSTErasure.pass_postLang (language := sliceLanguage sliceOne) released formed⟩
 
-/-- Related endpoints share the issuing project, so evidence for a run of another program never
-relates a run's endpoints. -/
-theorem SSAPassExact.project_eq {profile : Profile}
-    {built passed : SSA (sliceLoweringLanguage sliceOne) profile × Nat}
-    (exact : SSAPassExact profile built passed) : passed.1.project = built.1.project := by
-  rcases exact.2.2 with ⟨_, _, post⟩ | ⟨_, same, _⟩
-  · exact post.2.1
-  · rw [same]
-
 /-- **Related endpoints are the run's.** What `SSAPassExact` relates to `built` is what the
 registered SSA passes hand on from `built`: the relation determines both the output and the work
 left, so it holds of no other pair. -/
@@ -262,6 +256,40 @@ theorem SSAPassExact.run_eq {profile : Profile}
   rcases outcome with ⟨_, released, -⟩ | ⟨declined, same, -⟩
   · rw [released]; rfl
   · rw [declined, same]; rfl
+
+/-- **The SSA-pass evidence of one run**: the endpoints it is about, `built` what `buildSSA`
+handed off with the work beside it and `passed` what the registered SSA passes handed on, and the
+proof that they are related. -/
+structure SSAPassEvidence (profile : Profile) where
+  built : SSA (sliceLoweringLanguage sliceOne) profile × Nat
+  passed : SSA (sliceLoweringLanguage sliceOne) profile × Nat
+  exact : SSAPassExact profile built passed
+
+/-- The evidence the producer issues for a registered run, from the run's `buildSSA` and SSA-pass
+equations (`ssaPasses_exact`). -/
+def ssaPassEvidence (profile : Profile)
+    {memory : Memory (sliceLoweringLanguage sliceOne) profile}
+    {built passed : SSA (sliceLoweringLanguage sliceOne) profile × Nat}
+    (ssaBuilt : (registry (passes profile)).buildSSA.run memory = .ok built)
+    (ran : (registry (passes profile)).ssaPasses.run built = .ok passed) :
+    SSAPassEvidence profile :=
+  ⟨built, passed, ssaPasses_exact profile ssaBuilt ran⟩
+
+/-- **Replay of the SSA-pass obligation at one run.** `evidence` replays at the run whose
+`buildSSA` handed off `built` and whose SSA passes handed on `passed` when it is about exactly
+those endpoints. -/
+def SSAPassEvidence.Replays {profile : Profile} (evidence : SSAPassEvidence profile)
+    (built passed : SSA (sliceLoweringLanguage sliceOne) profile × Nat) : Prop :=
+  evidence.built = built ∧ evidence.passed = passed
+
+/-- The evidence the producer issues for a run replays at that run. -/
+theorem ssaPassEvidence_replays (profile : Profile)
+    {memory : Memory (sliceLoweringLanguage sliceOne) profile}
+    {built passed : SSA (sliceLoweringLanguage sliceOne) profile × Nat}
+    (ssaBuilt : (registry (passes profile)).buildSSA.run memory = .ok built)
+    (ran : (registry (passes profile)).ssaPasses.run built = .ok passed) :
+    (ssaPassEvidence profile ssaBuilt ran).Replays built passed :=
+  ⟨rfl, rfl⟩
 
 /-- The erasure is certified at every budget, with its returned accounts as witnesses
 (`zst_exactAccount`). -/

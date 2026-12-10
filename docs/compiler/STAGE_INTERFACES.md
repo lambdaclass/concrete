@@ -1783,9 +1783,13 @@ Controls (`ConcreteChecks/StageInterfaces/ZSTErasure.lean`) use carriers from by
   the account check accepts every release with a well-formed output, from any input, so no release
   fails the account guard alone.
 - `consume_ssaPassExact` relates the two SSA endpoints of the registered run of `consume` by
-  `Driver/Slice1.SSAPassExact`; `otherRun_ssaPassExact_refused` proves that the carrier the SSA
-  passes hand on in the run of `move-chain` is not related to the carrier `buildSSA` hands off in
-  the run of `consume`.
+  `Driver/Slice1.SSAPassExact`. `otherRun_ssaPassEvidence_refused` proves, at the run of
+  `move-chain` on the unchecked route, that the producer's evidence for that run
+  (`Driver/Slice1.ssaPassEvidence`) replays (`SSAPassEvidence.Replays`) and that its evidence for
+  the run of the same program on the checked route, in the same project and at the same profile,
+  does not. `propReplays_accepts_otherRun` proves that `Certificate.Replays` against the
+  proposition `SSAPassExact` of one run accepts whatever evidence it accepts for that of another:
+  propositions that hold are equal, so the replay binds the endpoints the evidence names.
 - On `move-chain` the renaming check spends 13363 units and discovery 725 of one budget. At
   13362 `buildSSA` refuses. At 14087 discovery has 724 units left, the checker refuses it by its
   tick rule and the registered bundle keeps the carrier, so the feature scan refuses the BIR; at

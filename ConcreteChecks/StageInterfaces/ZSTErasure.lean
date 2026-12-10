@@ -1,4 +1,5 @@
 import ConcreteChecks.StageInterfaces.ZSTCertificate
+import Concrete.Certificate
 
 /-! Controls for the zero-sized representation projection (brief-v2 step 8, first part).
 
@@ -257,7 +258,8 @@ theorem duplicateBlocks_released_unaccounted :
 /-! ### The SSA endpoints of one run
 
 `Driver.Slice1.SSAPassExact` relates the carrier `buildSSA` hands off to what the registered SSA
-passes hand on from it. The controls take both endpoints from the registered route. -/
+passes hand on from it, and the producer's evidence (`Driver.Slice1.ssaPassEvidence`) names both.
+The controls take both endpoints from the registered route. -/
 
 /-- The endpoints of one run of `consume` on the registered route are related. -/
 theorem consume_ssaPassExact :
@@ -271,28 +273,51 @@ theorem consume_ssaPassExact :
   exact ⟨_, found, _, Driver.Slice1.ssaPasses_run profile ssa remaining,
     Driver.Slice1.ssaPasses_exact profile ran (Driver.Slice1.ssaPasses_run profile ssa remaining)⟩
 
-/-- The two programs' carriers come from different projects. -/
-private theorem consume_moveChain_projects :
-    ((ssaOf .checked consume).map fun built => built.1.project.entries) ≠
-      ((ssaOf .checked moveChain).map fun built => built.1.project.entries) := by
+/-- The checked and unchecked runs of `move-chain` leave different work beside the carrier
+`buildSSA` hands off, so their endpoints differ. -/
+private theorem moveChain_routes_work :
+    ((ssaOf .checked moveChain).map fun built => built.2) ≠
+      ((ssaOf .unchecked moveChain).map fun built => built.2) := by
   rw [ssaOf_eq_sparse, ssaOf_eq_sparse]; decide +kernel
 
-/-- **Evidence for another run is refused.** What the registered SSA passes hand on in the run of
-`move-chain` is not related to the carrier `buildSSA` hands off in the run of `consume`: the
-relation binds each run's own endpoints (`Driver.Slice1.SSAPassExact.project_eq`), so a proof
-about one run does not discharge the obligation of another. -/
-theorem otherRun_ssaPassExact_refused
-    {built other passed : SSA (sliceLoweringLanguage sliceOne) profile × Nat}
-    (consumeBuilt : ssaOf .checked consume = some built)
-    (moveChainBuilt : ssaOf .checked moveChain = some other)
-    (ran : (registry passes).ssaPasses.run other = .ok passed) :
-    ¬ Driver.Slice1.SSAPassExact profile built passed := by
-  intro related
-  obtain ⟨memory, otherRan⟩ := ssaOf_built moveChainBuilt
-  have own := (Driver.Slice1.ssaPasses_exact profile otherRan ran).project_eq
-  apply consume_moveChain_projects
-  rw [consumeBuilt, moveChainBuilt]
-  simp only [Option.map_some, Option.some.injEq]
-  rw [← own, related.project_eq]
+/-- **Evidence for another run is refused.** Both runs are of `move-chain`, in the same project
+and at the same profile, on the checked and the unchecked route. At the selected unchecked run
+the producer's own evidence replays (`Driver.Slice1.SSAPassEvidence.Replays`), and the evidence
+the producer issues for the checked run does not: it is about the checked run's endpoints. Were
+replay to ignore the evidence's endpoints, as a run-independent proposition does, the second
+conjunct would fail. -/
+theorem otherRun_ssaPassEvidence_refused
+    {checked unchecked passed passed' : SSA (sliceLoweringLanguage sliceOne) profile × Nat}
+    {memory memory' : Memory (sliceLoweringLanguage sliceOne) profile}
+    (checkedSource : ssaOf .checked moveChain = some checked)
+    (uncheckedSource : ssaOf .unchecked moveChain = some unchecked)
+    (built : (registry passes).buildSSA.run memory = .ok checked)
+    (ran : (registry passes).ssaPasses.run checked = .ok passed)
+    (built' : (registry passes).buildSSA.run memory' = .ok unchecked)
+    (ran' : (registry passes).ssaPasses.run unchecked = .ok passed') :
+    (Driver.Slice1.ssaPassEvidence profile built' ran').Replays unchecked passed' ∧
+      ¬ (Driver.Slice1.ssaPassEvidence profile built ran).Replays unchecked passed' := by
+  refine ⟨Driver.Slice1.ssaPassEvidence_replays profile built' ran', fun replays => ?_⟩
+  apply moveChain_routes_work
+  rw [checkedSource, uncheckedSource]
+  exact congrArg (fun built => some built.2) replays.1
+
+/-- **A proposition does not name its run.** `Certificate.Replays` reads evidence against a
+proposition, and propositions that hold are equal (`propext`), so whatever evidence it accepts
+for the endpoints of one run it accepts for those of any other: no reader of
+`Certificate.Codec.evidence` can refuse it. The SSA-pass obligation is therefore replayed against
+the endpoints its evidence names (`otherRun_ssaPassEvidence_refused`). -/
+theorem propReplays_accepts_otherRun (codec : Certificate.Codec)
+    (graph : List Certificate.EvidenceNode) (goal : Certificate.Obligation)
+    (issued other : Driver.Slice1.SSAPassEvidence profile)
+    (accepted : Certificate.Replays codec graph goal
+      (Driver.Slice1.SSAPassExact profile issued.built issued.passed)) :
+    Certificate.Replays codec graph goal
+      (Driver.Slice1.SSAPassExact profile other.built other.passed) := by
+  have same : Driver.Slice1.SSAPassExact profile other.built other.passed =
+      Driver.Slice1.SSAPassExact profile issued.built issued.passed :=
+    propext ⟨fun _ => issued.exact, fun _ => other.exact⟩
+  rw [same]
+  exact accepted
 
 end ConcreteChecks.StageInterfaces.ZSTErasureControls
