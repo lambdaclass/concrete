@@ -7,8 +7,9 @@ import Concrete.Memory.SSARenamingCheck.BindingWork
 binding-requirement evaluators take a query with the indices of the graph, or the cache, they
 evaluate on. The positive control evaluates a reserved query on its own graph's cache. The
 negative controls reserve on one graph (or under one `isCopy`) and evaluate on another's cache:
-each is refused by elaboration with the index mismatch, for every pair of graphs and of `isCopy`
-functions, before the metering audit (`scripts/checks/compiler/ssa_metering.lean`) runs.
+each is refused by elaboration with the index mismatch. The graphs and `isCopy` functions are
+variables, so the controls cover every pair that is not definitionally equal, before the metering
+audit (`scripts/checks/compiler/ssa_metering.lean`) runs.
 -/
 
 namespace Concrete.SSARenamingControls.BindingQueryIndex

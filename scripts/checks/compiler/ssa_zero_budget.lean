@@ -10,8 +10,8 @@ reservation tally) while it charges. The metered reference (`checkIncomingWith s
 (meteredTable site graph)`) builds no cache. Both spend the same ticks and give the same verdicts
 (`checkIncoming_eq_checkIncomingFast`), so the checker's ticks cannot tell where a cache is built;
 this control counts the Lean runtime's heartbeats instead (`IO.getNumHeartbeats`: the small
-allocations of this thread), which are deterministic for a run once its constants are evaluated.
-Each count is taken in three rounds; the first is a warm-up and the other two must agree.
+allocations of this thread). Each count is taken in three rounds; the first evaluates the
+constants the run uses, and the control refuses a count whose other two rounds differ.
 
 It runs registered fixtures (by default `lcb_value_limit.con` and `bindings.con`) through the
 production pipeline and, for every Memory function graph, measures the allocations of building the
