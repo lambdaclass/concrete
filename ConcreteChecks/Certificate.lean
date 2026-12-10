@@ -135,10 +135,10 @@ private def substitutedContext : ReplayContext :=
 open Interfaces in
 /-- Substituting the resolver and the recorded tool digests together still satisfies the pin check,
 but the original handoff cannot attest the substituted binaries, for every LCB certificate of the
-test build and every registered output and build. -/
-example (id : BuildIdentity) (bir : Digest .bir) (inputs : LCBInputs) (output : LCBInput lcbSample)
-    (build : Premises.RegistryLCBBuild) :
-    let substituted : PreLinkCertificate := { lcbShape .checked id bir inputs with
+test build of every route and every registered output and build. -/
+example (route : Route) (id : BuildIdentity) (bir : Digest .bir) (inputs : LCBInputs)
+    (output : LCBInput lcbSample) (build : Premises.RegistryLCBBuild) :
+    let substituted : PreLinkCertificate := { lcbShape route id bir inputs with
       tools := sampleProfile.tools.map fun pin => ⟨pin, Digest.of .tool substitutedBinary⟩ }
     ToolPinsMatch substitutedContext substituted ∧
       ¬ PreLinkToolsMatch substitutedContext testTools substituted output build := by
