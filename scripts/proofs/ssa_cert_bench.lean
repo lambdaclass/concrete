@@ -174,6 +174,22 @@ private def grouped (n : Nat) : String :=
     | short => short
   String.ofList (go digits.reverse).reverse
 
+/-- The number `s` writes as `grouped` writes it (digits in groups of three from the right, separated
+by commas, no leading zero), if any: an empty or comma-only value, a misplaced comma, a leading zero
+and any other character are refused. -/
+private def ungrouped (s : String) : Option Nat := do
+  let n ← (String.ofList (s.toList.filter (· != ','))).toNat?
+  if grouped n == s then some n else none
+
+/-- The tick cell of `line` if it is the canonical row of `name` and `size`
+(`| name | size | ticks |`, the ticks as `grouped` writes them), else `none`. -/
+private def rowTicks (name : String) (size : Nat) (line : String) : Option Nat := do
+  let start := s!"| {name} | {size} | "
+  unless line.startsWith start && line.endsWith " |" do none
+  let cell := String.ofList ((line.toList.drop start.length).dropLast.dropLast)
+  unless line == start ++ cell ++ " |" do none
+  ungrouped cell
+
 private def ticksOf (family : String) (functions diamonds width : Nat) : Except String Nat := do
   let some memory := benchInput family functions diamonds width
     | throw s!"could not construct {family} {functions} {diamonds} {width}"
@@ -189,10 +205,13 @@ private def sentencePrefix := s!"The {gatedFunctions}-function benchmark uses"
 private def sentenceSuffix := " ticks"
 
 /-- `text` with the table's tick column from `rows` (each row's family name, size and ticks) and
-the sentence's ticks from `gated`. Refuses a document without exactly one table header followed by
-its rule and one row per element of `rows`, with the same family names and sizes in the same order,
-or without exactly one occurrence of `sentencePrefix`, followed by a space or a line break, digits
-and commas, and `sentenceSuffix`. -/
+the sentence's ticks from `gated`. The table is read whole: every line after its rule up to the first
+blank line or the end of the text (where a Markdown table ends; a line without a pipe there is
+still a row). Refuses a document without exactly one table header followed by its rule and then
+exactly one canonical row (`rowTicks`) per element of `rows`, with the same family names and sizes in
+the same order, so an extra, missing, reordered or compact row (`|Functions|161|99|`) is refused;
+or without exactly one occurrence of `sentencePrefix`, followed by a space or a line break, a number
+as `grouped` writes it (`ungrouped`), and `sentenceSuffix`. -/
 private def rewrite (text : String) (rows : List (String × Nat × Nat)) (gated : Nat) :
     Except String String := do
   let lines := text.splitOn "\n"
@@ -202,12 +221,12 @@ private def rewrite (text : String) (rows : List (String × Nat × Nat)) (gated 
   unless lines[header + 1]? == some tableRule do
     throw s!"expected {tableRule.quote} after the table header"
   let start := header + 2
-  let old := (lines.drop start).takeWhile (·.startsWith "| ")
+  let old := (lines.drop start).takeWhile fun line => !line.all Char.isWhitespace
   unless old.length == rows.length do
     throw s!"the table has {old.length} rows, expected {rows.length}"
   for (line, (name, size, _)) in old.zip rows do
-    unless line.startsWith s!"| {name} | {size} | " do
-      throw s!"expected a row for {name} {size}, found {line.quote}"
+    unless (rowTicks name size line).isSome do
+      throw s!"expected the row {s!"| {name} | {size} | <ticks> |".quote}, found {line.quote}"
   let fresh := rows.map fun (name, size, ticks) => s!"| {name} | {size} | {grouped ticks} |"
   let lines := lines.take start ++ fresh ++ lines.drop (start + rows.length)
   let text := "\n".intercalate lines
@@ -218,9 +237,39 @@ private def rewrite (text : String) (rows : List (String × Nat × Nat)) (gated 
     throw s!"expected a space or a line break after {sentencePrefix.quote}"
   let number :: rest@(_ :: _) := (after.drop 1).toString.splitOn sentenceSuffix
     | throw s!"expected {sentenceSuffix.quote} after {sentencePrefix.quote}"
-  unless !number.isEmpty && number.all (fun c => c.isDigit || c == ',') do
+  unless (ungrouped number).isSome do
     throw s!"expected the ticks after {sentencePrefix.quote}, found {number.quote}"
   return s!"{before}{sentencePrefix}{space}{grouped gated}{sentenceSuffix}{sentenceSuffix.intercalate rest}"
+
+/-! Controls, on a two-row table: the canonical document is rewritten; each of the others is refused
+for the one defect it plants. -/
+
+private def controlRows : List (String × Nat × Nat) := [("Functions", 4, 1234), ("CFG chain", 32, 5)]
+
+private def controlDoc (rows sentence : String) : String :=
+  s!"text\n\n{tableHeader}\n{tableRule}\n{rows}\nmore\n\n{sentencePrefix} {sentence}{sentenceSuffix}.\n"
+
+private def rewritten (rows sentence : String) : Option String :=
+  match rewrite (controlDoc rows sentence) controlRows 1000 with
+  | .ok text => some text
+  | .error _ => none
+
+private def canonicalRows := "| Functions | 4 | 1 |\n| CFG chain | 32 | 0 |\n"
+
+#guard rewritten canonicalRows "7" ==
+  some (controlDoc "| Functions | 4 | 1,234 |\n| CFG chain | 32 | 5 |\n" "1,000")
+-- A compact extra row, an extra line without a pipe, a missing row and a compact row in place.
+#guard rewritten (canonicalRows ++ "|Functions|161|99|\n") "7" == none
+#guard rewritten (canonicalRows ++ "Functions 161\n") "7" == none
+#guard rewritten "| Functions | 4 | 1 |\n" "7" == none
+#guard rewritten "|Functions|4|1|\n| CFG chain | 32 | 0 |\n" "7" == none
+-- Tick cells and sentence values that are not a number as `grouped` writes it.
+#guard rewritten "| Functions | 4 | , |\n| CFG chain | 32 | 0 |\n" "7" == none
+#guard rewritten "| Functions | 4 | 01 |\n| CFG chain | 32 | 0 |\n" "7" == none
+#guard rewritten canonicalRows "," == none
+#guard rewritten canonicalRows ",,," == none
+#guard rewritten canonicalRows "1,0" == none
+#guard rewritten canonicalRows "1000" == none
 
 end Concrete.Validation.SSACertBench
 
