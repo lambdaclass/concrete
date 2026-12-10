@@ -101,6 +101,26 @@ name the step: `svc #0` making a `write` to fd 2 of more than 7 readable bytes, 
 (`RunControls.fullReady_no_short`). The `EPIPE` and `EAGAIN` controls name their failed step
 (`Arm64Run.FailedWrite`, return word `2^64 - errno`).
 
+Revised 2026-12-10 (round 10 of R-0754, coordinator brief, items 1 and 2): the round-9 bullet
+above overstated `StderrReady` in two ways, and the premise is now published as the Lean statement
+says it, in the same words in `Arm64Run.StderrReady`'s documentation, the `P_stderr_exit` catalog
+statement (with the generated stage-interface table and the trusted-base golden) and the
+changelog:
+
+- Progress is required only at a qualifying `write`: `svc #0` making `write(2, buf, count)` with
+  `count > 0` and all `count` bytes at `buf` readable. A `write` of `0` bytes, or one whose buffer
+  is not all readable, is not constrained, nor is any other step.
+- At a qualifying `write` the premise excludes every `-errno` return and `SIGPIPE`. Separately, the
+  launch assumes that no signal is sent to the process from outside it; the relation models no
+  externally delivered signal. Synchronous faults the image raises itself, `SIGILL` at a UDF word
+  (`Arm64Svc.Step.undefined`), are steps the premise allows: the parsed UDF control
+  (`RunControls.udf_patched_executes`) is an execution under the premise ending in `SIGILL`.
+
+`Arm64Run.FailedWrite` now requires `1 ≤ errno ≤ MAX_ERRNO` itself (the failure clause of
+`Syscall.WriteOutcome.Allowed`): without it, `FailedWrite 0` held of a successful write of no
+bytes, whose return word `0` equals that of `.failed 0`. `FailedWrite.not_delivered` is the control.
+`ShortWrite` and `FailedWrite` also require a running predecessor.
+
 <a id="decided-2026-12-10-vendored-import-fidelity"></a>
 ## Decided 2026-12-10 — Vendored definitions under import fidelity
 

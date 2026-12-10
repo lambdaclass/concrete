@@ -260,15 +260,22 @@ It is discharged in step 5 below (binding to the source), per backend:
     LLVM image's concrete_body into main (a state s with Arm64Run.Steps page s₀ s, entered by
     concrete_body's final `ret`), there is a reachable terminal BIR state σ of b for the same
     input (a BIR execution of b from its initial state to σ, σ with no BIR step) such that:
-    (a) σ's block ends in `.ret (some v)`, v the u8 scalar `.int .u8 n`, BIR's observation at σ is
-        `.returned status _` with status = UInt8.ofNat n.toNat, and w0 = BitVec.ofNat 32
-        status.toNat (EmitLLVM's `zext i8 to i32`, Concrete/Backend/EmitLLVM.lean:274-276), so
-        w0.toNat < 256; or
+    (a) σ's block ends in `.ret (some ⟨ty, arg⟩)`, ty the u8 integer type and
+        arg : SSARead Ty lang.literal ty the typed operand (the one EmitLLVM lowers,
+        Concrete/Backend/EmitLLVM.lean:266); the read of arg at σ (the read
+        RegView.terminalObservation performs, Concrete/Interfaces/Contracts.lean:3265) yields
+        (.int .u8 n, afterRead) for some n, a value and not the operand; BIR's observation at σ
+        is `.returned status _` with status = UInt8.ofNat n.toNat; and
+        w0.toNat = status.toNat (EmitLLVM's `zext i8 to i32`, Concrete/Backend/EmitLLVM.lean:274-276),
+        so w0.toNat < 256; or
     (b) σ's block ends in `.trap slot` with bir.sites[slot.index]? = some entry, BIR's
-        observation at σ is the trap of that site, and w0 = toBits .u32 (256 + slot.index)
-        (EmitLLVM's `.trap slot` terminator, Concrete/Backend/EmitLLVM.lean:282), where
-        256 + bir.sites.size ≤ 2^32, so the encoding does not wrap and
-        w0.toNat - 256 = slot.index < bir.sites.size = diagnostics.length.
+        observation at σ is the trap of that site, and
+        w0.toNat = toBits .u32 (Int.ofNat (256 + slot.index)), a Nat compared with a Nat
+        (toBits, ConcreteSpec/Spec/Scalar.lean:128, returns the bit pattern as a Nat; EmitLLVM's
+        `.trap slot` terminator, Concrete/Backend/EmitLLVM.lean:282-283), where
+        256 + bir.sites.size ≤ 2^32, so toBits .u32 (Int.ofNat (256 + slot.index)) =
+        256 + slot.index (no wrap) and w0.toNat - 256 = slot.index < bir.sites.size =
+        diagnostics.length.
     Where w0 is x0 at s truncated to 32 bits.
   The other arms of EmitLLVM's return lowering (`.ret none`, a u32, u64, other-width or flag
   value) have no BIR observation (BIR's terminal projection is none there), so a native return
@@ -304,9 +311,10 @@ theorem check_sound (bytes : LEBytes) (cert : Certificate) (ok : check bytes cer
   with stderr equal to `o`'s;
 - **terminates**: every execution whose steps satisfy `StderrReady` stops within `cert.bound`
   steps. `StderrReady` is the aarch64-linux statement of `P_stderr_exit`, the stderr-and-exit
-  part of `RunReady` (`Concrete/Theorem.lean:317`): every `write` of `count > 0` readable bytes to
-  fd 2 returns some `k`, `0 < k ≤ count`, delivering the first `k` bytes, and never fails, blocks
-  forever or is ended by a signal. `RunReady` must be read with that content on this target:
+  part of `RunReady` (`Concrete/Theorem.lean:317`): every `write` at `svc #0` to fd 2 of
+  `count > 0` bytes, all readable, returns some `k`, `0 < k ≤ count`, delivering the first `k`
+  bytes, and never fails, blocks forever or is ended by `SIGPIPE`; a `write` of `0` bytes or of a
+  buffer not all readable is not constrained, and `SIGILL` at a UDF word is a step it allows. `RunReady` must be read with that content on this target:
   short writes are within it, so a claim that needs whole-buffer writes from it is not.
 
 The proof route, each step a lemma proved once, not per image:
