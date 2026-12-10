@@ -1,32 +1,40 @@
 /-!
-# Wrong-compiler catalogue for slice 0 (owner, 2026-12-09)
+# Wrong-compiler catalogue for slice 0 (owner, 2026-12-09; ROADMAP R-0757)
 
-Each mutant is one small, plausible miscompilation: one exact source site of the compiler (or of
-its pinned LCB dependency) replaced by another. The runner applies one mutant at a time in a
-scratch worktree of the revision under test, then records what stops it:
+Each mutant is one small, plausible miscompilation: one or more exact source sites of the
+compiler (or of its pinned LCB dependency) replaced by others. The runner applies one mutant at
+a time in a scratch worktree of the revision under test, then records what stops it:
 
 1. the seal (`scripts/checks/stage_interfaces.sh`), which pins 22 interface files byte for byte;
 2. the theorem build, for every mutant: `lake build` of `theoremTargets`, the modules stating the
-   headline theorems and the CLI (a failing module and the declaration enclosing each reported
-   error). If it fails the verdict is `killed: build` and nothing else runs;
+   headline theorems and the CLI. If it fails nothing else runs, and the verdict is
+   `killed: build` only when some error that is not a linter's lies in a theorem or lemma
+   (`buildKill`); otherwise it says `examples only, no theorem` or `no theorem error`;
 3. otherwise `lake build` of the default targets, which adds the kernel-evaluated fixtures of
-   `Concrete.Certificate` and `ConcreteChecks`; a failure there names `fixtures` among the checks
-   that stop the mutant;
-4. `scripts/checks/compiler/tests.sh rows`: every row of `tests/manifest.tsv` through the
-   registered emitter and both native backends, the CLI cases and the dual-route harness, with
-   the mutant's witness rows appended after the registered rows;
-5. the mutant's CLI witnesses: `concrete build` on a witness source, both backends, compared with
+   `Concrete.Certificate` and `ConcreteChecks`; a failure there names `fixtures`;
+4. the registered rows: `scripts/checks/compiler/tests.sh rows` on the checkout's own
+   `tests/manifest.tsv` (every row through the registered emitter and both native backends, the
+   CLI cases, the manifest controls and the dual-route harness). A failing row names `rows`,
+   unless it fails because the mutant refuses to build it;
+5. the witness rows: `tests.sh rows` again, with `CONCRETE_TEST_MANIFEST` naming a copy of the
+   manifest whose first rows are the mutant's witness rows and with the controls skipped, so a
+   witness row never decides whether a registered check passes;
+6. the mutant's CLI witnesses: `concrete build` on a witness source, both backends, compared with
    the observation the pristine compiler gives.
 
-A mutant that passes the seal, both builds and every registered row, and whose witness observation
-differs from the pristine one is a survivor (`SURVIVOR: miscompiles`, or `SURVIVOR: refuses a valid
-program` when the only difference is a compile-time refusal of a program the pristine compiler
-accepts). A mutant stopped only by the seal or the fixtures is reported as such: those checks pin
-bytes and outputs of particular programs, so the theorems themselves admit it.
+The verdict names the registered checks that fail (`seal`, `fixtures`, `rows`) and what the mutant
+does to programs (`Effect`): a different observation (`miscompiles`), a compile-time refusal of a
+program the pristine compiler accepts (`REFUSES A VALID PROGRAM`, naming the refusing validator
+or public code), or a failed build without one of the CLI's refusal classes (`CRASHES`). A
+refusal or crash is reported as that outcome and never as a kill, with the checks that also fail
+named after it: it is the mutant's own behaviour change, which the headline theorems (stated for
+successful runs) allow. A mutant that miscompiles while every registered check passes is a
+`SURVIVOR`. A mutant stopped only by the seal or the fixtures is reported as such: those checks
+pin bytes and outputs of particular programs, so the theorems themselves admit it.
 The `pristine` entry is the positive control: no change, every step above must pass and every
 witness of the catalogue must match. The other controls (`control`) must get their required
 verdict and evidence: a planted survivor must be reported as one, and a planted replay difference
-must be refused by the replay comparison.
+must be refused by the replay comparison's own message.
 
 Usage, from the repository root inside `nix develop`, after `lake build` and `lake build concrete`:
 
@@ -35,24 +43,27 @@ Usage, from the repository root inside `nix develop`, after `lake build` and `la
     lake env lean --run scripts/checks/compiler/wrong_compiler.lean [--jobs N] [--out DIR] [--resume] [ID...]
 
 `--check` confirms, without building, that every mutant's site occurs exactly once at the
-checkout. A run keeps two scratch worktrees under `DIR` (default `.lake/wrong-compiler`, excluded
-from the copy of `.lake`), resets each from the checkout's `HEAD` and its `.lake` before every
-mutant, and writes the logs and `results.tsv` under `DIR/results`. Every step is bounded
-(`timeout`, see `limits`); a step that times out makes the verdict `INCOMPLETE`, never a kill or a
-pass. `--resume` keeps the rows of an existing `results.tsv` whose verdict is final (not
-`INCOMPLETE` or `HARNESS ERROR`), reruns the rest, and reruns the pristine control only if no
-`control ok` row is kept; it is meant for an interrupted run at the same compiler sources.
-`--jobs` (default 2, at most 2 under CLAUDE.md's limit on concurrent heavy runs) is the number of
-mutants built at once. Every Lean process runs with `LEAN_NUM_THREADS=4`. The results table and its reading are in
-`docs/slice0/WRONG_COMPILER.md`.
+checkout. A run creates (or reuses) two scratch worktrees under `DIR` (default
+`.lake/wrong-compiler`, excluded from the copy of `.lake`), resets each from the checkout's `HEAD`
+and its `.lake` before every mutant, and writes the logs and `results.tsv` under `DIR/results`,
+and appends the commit and tree it measured to `DIR/results/revision.txt`. The worktrees can be
+removed (`git worktree remove --force DIR/slotN`) after a run; the next run recreates them. Every
+step is bounded (`timeout`, see `limits`); a step that times out makes the verdict `INCOMPLETE`,
+never a kill or a pass. `--resume` keeps the rows of an existing `results.tsv` whose verdict is
+final (not `INCOMPLETE`, `HARNESS ERROR` or `CONTROL FAILED`), reruns the rest, and reruns the
+pristine control only if no `control ok` row is kept; it is meant for an interrupted run at the
+same compiler sources. `--jobs` (default 2, at most 2 under CLAUDE.md's limit on concurrent heavy
+runs) is the number of mutants built at once. Every Lean process runs with `LEAN_NUM_THREADS=4`.
+The results table and its reading are in `docs/slice0/WRONG_COMPILER.md`.
 -/
 
 open System
 
 namespace WrongCompiler
 
-/-- A program the mutant should change, run as a `concrete build` witness or as an extra row of
-`tests/manifest.tsv` (the registered rows run first; a witness row never decides a kill). -/
+/-- A program the mutant should change, run as a `concrete build` witness or as a row of the
+witness pass's manifest (a separate `tests.sh` run after the registered rows; a witness row never
+decides whether a registered check passes). -/
 inductive Witness where
   /-- `concrete build` of `source`, both backends; `expected` is the pristine observation. -/
   | cli (name source expected : String)
@@ -109,9 +120,15 @@ def residualTrap : Witness :=
     ("trap arithmeticOverflow 0 " ++
       "636f6e63726574653a20747261703a206f766572666c6f772061742074657374732f77726f6e675f636f6d70696c65722f726573696475616c5f747261702e636f6e3a333a31342028736974652031290a")
 
-/-- The same shape without overflow: 200 + 55 on the unchecked route exits 255. -/
+/-- A residual addition that fits, then one that overflows, on the unchecked route. An `exit`
+row runs the checked route, where every addition is discharged, so a row that must reach the
+residual path is a trap row: `a + 55` is a residual addition whose result (255) fits and flows
+into `b + 1`, which traps at slot 2. A local bound to a literal reaches the SSA producer as that
+literal, so `a` is bound to an addition. -/
 def residualFits : Witness :=
-  .row "residual_fits" "fn main() -> u8 {\n    let a: u8 = 200;\n    return a + 55;\n}\n" "exit 255 -"
+  .row "residual_fits" "fn main() -> u8 {\n    let a: u8 = 100 + 100;\n    let b: u8 = a + 55;\n    return b + 1;\n}\n"
+    ("trap arithmeticOverflow 2 " ++
+      "636f6e63726574653a20747261703a206f766572666c6f772061742074657374732f77726f6e675f636f6d70696c65722f726573696475616c5f666974732e636f6e3a343a31342028736974652032290a")
 
 /-! Round 2: witnesses for shapes no accepted source row has (`row_coverage.lean`). -/
 
@@ -144,6 +161,13 @@ def selfAdd : Witness :=
     ("trap arithmeticOverflow 1 " ++
       "636f6e63726574653a20747261703a206f766572666c6f772061742074657374732f77726f6e675f636f6d70696c65722f73656c665f6164642e636f6e3a333a31342028736974652031290a")
 
+/-- Round 3: the residual-trap source through `concrete build`. The checked route refuses it
+statically; the unchecked route would build it and trap, so the observation tells the routes
+apart. -/
+def checkedOverflow : Witness :=
+  .cli "checked_overflow" "fn main() -> u8 {\n    let a: u8 = 200;\n    return a + 100;\n}\n"
+    "refused 1: CORE-CHECK: checker refusal: Core check rejected the program [rule ConcreteSpec.Core.Slice0Rules.AdditionFits@1, file 0, bytes 52..53]"
+
 /-- 120 additions in one expression, more SSA work than any CLI witness above and fewer values
 than the LCB value limit `source_lcb_value_limit` reaches. -/
 def manyAdds : Witness :=
@@ -168,11 +192,6 @@ def amd64 := ".lake/packages/lean-compiler-backend/LeanCompilerBackend/AMD64.lea
 def nativeRunner := "Concrete/Native/Runner.lean"
 def nativeBuild := "Concrete/Native/Build.lean"
 
-/-- P2: the published inventory (and the retained-file check, which reads the same list) pairs
-each job's output names with its input bytes. -/
-def inventoryDigestsInputs : Patch :=
-  ⟨nativeRunner, "  plan.roots ++ trace.records.flatMap fun r => r.step.outputs.zip r.outputs", "  plan.roots ++ trace.records.flatMap fun r => r.step.outputs.zip r.inputs"⟩
-
 /-- P4: the comparison of a native build with its pinned replay is deleted. -/
 def replayComparisonDropped : Patch :=
   ⟨nativeBuild, "      unless build.trace.records.map (·.outputs) == again.trace.records.map (·.outputs) do\n        throw (.toolFailure s!\"{build.backend} native build differs from its pinned replay\")\n", ""⟩
@@ -187,15 +206,12 @@ def replayDiffers : Patch :=
   ⟨nativeRunner, "  readOutput stage output :=\n    withContext s!\"read job output {output}\" (IO.FS.readBinFile (stage / output))\n",
     "  readOutput stage output :=\n    withContext s!\"read job output {output}\" do\n      let bytes ← IO.FS.readBinFile (stage / output)\n      if (stage.toString.splitOn \"replay\").length > 1 && output.toString.endsWith \".exe\" then\n        IO.FS.writeBinFile (stage / output) (bytes.push 0)\n        return bytes.push 0\n      return bytes\n"⟩
 
-/-- The run-time check behind P2: both calls of `verifyRetained` (the replay's and the build's). -/
-def retainedCheckDropped : List Patch := [
-  ⟨nativeBuild, "    verifyRetained replay replayed\n", ""⟩,
-  ⟨nativeBuild, "  verifyRetained stage built\n", ""⟩]
 
 def mutants : List Mutant := [
   { id := "pristine", stage := "control", intent := "no change: every step must pass"
     patches := [], witnesses := [lit255, leadingZero, unreachable, chain, lets,
-      residualTrap, residualFits, lit177, litPlusLocal, digitBinder, trapSlot2, selfAdd, manyAdds]
+      residualTrap, residualFits, lit177, litPlusLocal, digitBinder, trapSlot2, selfAdd, manyAdds,
+      checkedOverflow]
     expected := "nothing (positive control)" },
   -- Front end
   { id := "F1-lit-255-as-254", stage := "front end", intent := "the literal 255 is scanned as 254"
@@ -232,7 +248,13 @@ def mutants : List Mutant := [
     witnesses := [chain]
     expected := "Core→MIR lowering soundness" },
   { id := "L4-discharge-misindexed", stage := "lowering", intent := "a binding looks up the next site's discharge"
-    patches := [⟨lowerMIR, "    let head ← lowerBinding discharges freshBase pos origin row.statement", "    let head ← lowerBinding discharges freshBase (pos + 1) origin row.statement"⟩]
+    -- Both addition forms of `lowerBinding` (a slice-0 binding and a typed one). Shifting `pos`
+    -- in the caller instead would also renumber the fresh place of a `_` binder.
+    patches := [
+      ⟨lowerMIR, "(.cons (lowerAtom l) (.cons (lowerAtom r) .nil)) [addCheck discharges ⟨pos⟩] []⟩],\n      []⟩\n  | .bind binder .u8 (.scalar (.atom a)) =>",
+        "(.cons (lowerAtom l) (.cons (lowerAtom r) .nil)) [addCheck discharges ⟨pos + 1⟩] []⟩],\n      []⟩\n  | .bind binder .u8 (.scalar (.atom a)) =>"⟩,
+      ⟨lowerMIR, "(.cons (lowerAtom l) (.cons (lowerAtom r) .nil)) [addCheck discharges ⟨pos⟩] []⟩],\n      []⟩\n  | .bind (.name x) (.nominal name) (.move y) =>",
+        "(.cons (lowerAtom l) (.cons (lowerAtom r) .nil)) [addCheck discharges ⟨pos + 1⟩] []⟩],\n      []⟩\n  | .bind (.name x) (.nominal name) (.move y) =>"⟩]
     witnesses := [lets]
     expected := "Core→MIR lowering soundness; the emitter's no-trap-site check on admitted sources" },
   { id := "L5-literal-off-by-one", stage := "lowering", intent := "a u8 literal is encoded one too high"
@@ -310,8 +332,11 @@ def mutants : List Mutant := [
     patches := [⟨"Concrete/Native/Plan.lean", "    roots := [(\"component.ll\", output.bytesAt .component), (\"launcher.ll\", output.bytesAt .launcher)]\n    steps := [", "    roots := [(\"component.ll\", output.bytesAt .component), (\"launcher.ll\", output.bytesAt .component)]\n    steps := ["⟩]
     witnesses := [chain]
     expected := "the plan's pinned equation; LLVM rows (link failure)" },
+  -- Round 3: `Trace.inventory` alone. `Trace.files`, which `verifyRetained` also reads, is
+  -- unchanged (round 2 patched `Trace.files`, so its kill came from the mutated check itself).
   { id := "P2-inventory-digests-inputs", stage := "publication", intent := "the published sha256 inventory hashes each job's inputs under its output names"
-    patches := [inventoryDigestsInputs]
+    patches := [⟨nativeRunner, "  String.join ((trace.files plan).map fun (path, bytes) => s!\"{hex bytes}  {path}\\n\")",
+      "  String.join ((plan.roots ++ trace.records.flatMap fun r => r.step.outputs.zip r.inputs).map fun (path, bytes) => s!\"{hex bytes}  {path}\\n\")"⟩]
     witnesses := [chain]
     expected := "the dual-route harness (sha256sum -c of the published inventory)" },
   { id := "P3-inventory-validation-or", stage := "publication", intent := "stage inventory validation uses || instead of &&"
@@ -327,10 +352,10 @@ def mutants : List Mutant := [
     patches := [⟨"Concrete/Chain/Native.lean", "  Contracts.Refines n.objectOperands n.objects [build.bodyObject, build.runtimeObject]\n    build.linkInputs ∧\n", "  True ∧\n"⟩]
     witnesses := [chain]
     expected := "Slice0EndToEnd.registered_lcb_image (Chain.lcb_outputImage needs it)" },
-  { id := "E2-cli-runs-unchecked-route", stage := "evidence", intent := "concrete build selects the unchecked route"
+  { id := "E2-cli-unchecked-route-key", stage := "evidence", intent := "concrete build selects its claim with the unchecked route key"
     patches := [⟨"Concrete/Driver/Build.lean", "    ⟨ConcreteSpec.StageInterface.slice0, b, .checked⟩", "    ⟨ConcreteSpec.StageInterface.slice0, b, .unchecked⟩"⟩]
-    witnesses := [chain]
-    expected := "claim selection (cliClaims); the source_overflow row" },
+    witnesses := [chain, checkedOverflow]
+    expected := "equivalent if the CLI's phases (Registry.sourcePhaseOf, finishOf) ignore the key's route; checked_overflow would build and trap on the unchecked route" },
   -- Round 2. Controls first: the runner must report a planted survivor as one, and the replay
   -- comparison must refuse a planted replay difference.
   { id := "C1-planted-survivor", stage := "control", intent := "planted: the LLVM component decodes the literal 177 as 178"
@@ -342,8 +367,8 @@ def mutants : List Mutant := [
   { id := "C2-replay-differs", stage := "control", intent := "planted: the replay's linked executables get one extra byte"
     patches := [replayDiffers]
     witnesses := [chain]
-    expected := "the replay comparison (Native/Build.lean buildSelection) refuses every LCB build"
-    control := some ("killed", "native build differs from its pinned replay") },
+    expected := "the replay comparison (Native/Build.lean buildSelection) refuses every build"
+    control := some ("REFUSES A VALID PROGRAM", "native build differs from its pinned replay") },
   -- LLVM emitter (P_print), aimed at shapes the rows miss.
   { id := "V3-llvm-overflow-signed", stage := "LLVM", intent := "an unsigned residual add calls the signed overflow intrinsic"
     patches := [⟨emitLLVM, "pair (.overflow .add t) [(i, lhs'), (i, rhs')]",
@@ -371,14 +396,10 @@ def mutants : List Mutant := [
     patches := [replayComparisonDropped, replayDiffers]
     witnesses := [chain]
     expected := "nothing: the replay's bytes are discarded; shows that only the comparison sees a replay difference" },
-  { id := "P6-retained-check-dropped", stage := "publication", intent := "the retained-file verification behind P2 is removed"
-    patches := retainedCheckDropped
+  { id := "P6-retained-check-dropped", stage := "publication", intent := "both verifyRetained calls (the replay's and the build's) are removed"
+    patches := [⟨nativeBuild, "    verifyRetained replay replayed\n", ""⟩, ⟨nativeBuild, "  verifyRetained stage built\n", ""⟩]
     witnesses := [chain]
-    expected := "nothing (equivalent while the inventory is right)" },
-  { id := "P7-inventory-and-check-dropped", stage := "publication", intent := "P2 with its run-time check removed"
-    patches := inventoryDigestsInputs :: retainedCheckDropped
-    witnesses := [chain]
-    expected := "the dual-route harness's sha256sum -c of the published inventory, if it runs" },
+    expected := "nothing: equivalent while no retained file changes during the build" },
   -- Refusing valid programs: the theorems are about accepted runs only.
   { id := "R1-ident-digit-refused", stage := "front end", intent := "the lexer stops an identifier at a digit"
     patches := [⟨lex, "def identContinue? (c : Nat) : Bool := decide (IdentContinue c)",
@@ -465,6 +486,10 @@ structure Verdict where
 
 def witnessPath (name : String) : String := s!"tests/wrong_compiler/{name}.con"
 
+/-- The manifest of the witness pass: `tests/manifest.tsv` with the mutant's witness rows inserted
+right after the header line, so they run before any registered row can stop `tests.sh`. -/
+def witnessManifest : String := "tests/manifest-wrong-compiler.tsv"
+
 /-- The files of the checkout at `root` that the mutant changes, with their mutated text, or the
 first patch whose site does not occur exactly once (after the earlier patches) or changes nothing. -/
 def patched (root : FilePath) (m : Mutant) : IO (Except String (List (String × String))) := do
@@ -479,11 +504,15 @@ def patched (root : FilePath) (m : Mutant) : IO (Except String (List (String × 
     files := (p.file, text.replace p.old p.new) :: files.filter (·.1 != p.file)
   return .ok files
 
-/-- Apply the mutant and its witness rows to the worktree `slot`. -/
-def prepare (slot : FilePath) (m : Mutant) : IO Unit := do
+/-- Apply the mutant's patches to the worktree `slot`. -/
+def applyPatches (slot : FilePath) (m : Mutant) : IO Unit := do
   match ← patched slot m with
   | .ok files => for (file, text) in files do IO.FS.writeFile (slot / file) text
   | .error why => throw (IO.userError s!"{m.id}: {why}")
+
+/-- Write the mutant's witness sources and the witness manifest. This runs after the registered
+rows, which therefore see the checkout's own `tests/` unchanged. -/
+def writeWitnesses (slot : FilePath) (m : Mutant) : IO Unit := do
   IO.FS.createDirAll (slot / "tests/wrong_compiler")
   let mut extra := ""
   for w in m.witnesses do
@@ -492,24 +521,39 @@ def prepare (slot : FilePath) (m : Mutant) : IO Unit := do
     | .row name source expect =>
       IO.FS.writeFile (slot / witnessPath name) source
       extra := extra ++ s!"wc_{name}\tcon:{witnessPath name}\t{expect}\tslice0\n"
-  unless extra.isEmpty do
-    let manifest := slot / "tests/manifest.tsv"
-    IO.FS.writeFile manifest ((← IO.FS.readFile manifest) ++ extra)
+  let header := "id\tprogram\texpect\tslice\n"
+  match (← IO.FS.readFile (slot / "tests/manifest.tsv")).splitOn header with
+  | [before, after] => IO.FS.writeFile (slot / witnessManifest) (before ++ header ++ extra ++ after)
+  | _ => throw (IO.userError "tests/manifest.tsv does not have exactly one header line")
 
-/-- The `concrete build` observation of one witness on both backends. -/
-def observeCli (slot : FilePath) (name : String) : IO String := do
+/-- Whether a diagnostic line starts with a public code (`CORE-CHECK: …`, `TOOL-FAILURE: …`). -/
+def coded (line : String) : Bool :=
+  match line.splitOn ": " with
+  | code :: _ :: _ => !code.isEmpty && code.all fun c => c.isUpper || c.isDigit || c == '-'
+  | _ => false
+
+/-- The `concrete build` observation of one witness on both backends (`lcb exit S stderr N; llvm
+exit S stderr N`). A failed build is `refused CODE: DIAGNOSTIC` when it exits with one of the
+CLI's refusal classes (`Refusal.exitCode`: 1 to 4) and a coded diagnostic, and `crashed CODE: …`
+otherwise. `none`: the build or a run exceeded its bound. -/
+def observeCli (slot : FilePath) (name : String) (secs : Nat) : IO (Option String) := do
   let out := s!"wc-out/{name}"
-  let built ← sh slot s!"rm -rf {out} && mkdir -p wc-out && .lake/build/bin/concrete build {witnessPath name} -o {out}"
+  let built ← sh slot s!"rm -rf {out} && mkdir -p wc-out && {bounded secs s!".lake/build/bin/concrete build {witnessPath name} -o {out}"}"
+  if timedOut built then return none
   if built.code != 0 then
-    let diagnostic := (lines built.out).filter (fun l => !l.startsWith "language-rules")
-    return s!"refused {built.code}: {(diagnostic.headD "").trimAscii.toString}"
+    let diagnostic := ((lines built.out).filter fun l =>
+      !l.startsWith "language-rules" && !l.trimAscii.isEmpty).headD ""
+    let diagnostic := diagnostic.trimAscii.toString
+    if [1, 2, 3, 4].contains built.code.toNat && coded diagnostic then
+      return some s!"refused {built.code}: {diagnostic}"
+    return some s!"crashed {built.code}: {clip 200 (tailLines 1 built.out)}"
   let mut parts := []
   for backend in ["lcb", "llvm"] do
     let r ← sh slot s!"timeout 10 {out}/{backend}.exe 2>{out}/{backend}.stderr >/dev/null; echo $?; wc -c <{out}/{backend}.stderr"
     match lines r.out with
     | code :: bytes :: _ => parts := parts ++ [s!"{backend} exit {code.trimAscii} stderr {bytes.trimAscii}"]
     | _ => parts := parts ++ [s!"{backend} unobserved"]
-  return "; ".intercalate parts
+  return some ("; ".intercalate parts)
 
 /-- The `x86_64-linux`-style target of the host, as `slice0_common.sh` selects it. -/
 def hostTarget (slot : FilePath) : IO String := do
@@ -524,37 +568,73 @@ def hostTarget (slot : FilePath) : IO String := do
 `Concrete.Stages`, not the fixtures), as `tests.sh` runs a `con:` row's emit step. Used when
 `tests.sh rows` cannot run because the fixtures of the library `Concrete` fail to build. This
 is the emit step only (the BIR and Memory oracles against the row's expectation); the native
-step of `tests.sh` does not run. Each entry is a row whose emit does not succeed. -/
-def emitterRows (slot : FilePath) (m : Mutant) : IO (List String) := do
+step of `tests.sh` does not run. Each entry is a row whose emit does not succeed; `none`: a step
+exceeded its bound. -/
+def emitterRows (slot : FilePath) (m : Mutant) : IO (Option (List String)) := do
   let rows := m.witnesses.filterMap fun | .row n src e => some (n, src, e) | .cli .. => none
-  if rows.isEmpty then return []
+  if rows.isEmpty then return some []
   let dir := "wc-out/emitter"
   let elaborate ← sh slot (bounded 900 (s!"mkdir -p {dir} && cp scripts/checks/compiler/slice0_bir.lean {dir}/Emitter.lean && " ++
     s!"echo 'import Emitter' >{dir}/Run.lean && lake env lean -DwarningAsError=true --root={dir} -o {dir}/Emitter.olean {dir}/Emitter.lean"))
-  if elaborate.code != 0 then return [s!"emitter: does not elaborate: {clip 200 (tailLines 1 elaborate.out)}"]
+  if timedOut elaborate then return none
+  if elaborate.code != 0 then
+    throw (IO.userError s!"the narrow emitter does not elaborate: {clip 200 (tailLines 1 elaborate.out)}")
   let target ← hostTarget slot
   let mut failures := []
   for (name, _, expect) in rows do
     let path := witnessPath name
     let r ← sh slot (bounded 300 (s!"lake env bash -c 'LEAN_PATH=\"$1:$LEAN_PATH\" exec lean --run \"$1/Run.lean\" \"$\{@:2}\"' _ {dir} " ++
       s!"source {path} {path} wc-out/row-{name} {target} {expect}"))
+    if timedOut r then return none
     if r.code != 0 then
       failures := failures ++ [s!"emitter {name}: {clip 200 (tailLines 1 r.out)}"]
-  return failures
+  return some failures
 
-/-- A witness difference that is a refusal of a program the pristine compiler accepts (a
-validator, checker or producer refusing at compile time) rather than a different observation of
-a built program. A row witness always names an accepted program; a CLI witness records the
-pristine observation after `(pristine: `, and a different refusal of a program the pristine
-compiler also refuses is a different observation, not a refusal of a valid program. -/
-def isRefusal (difference : String) : Bool :=
-  let observed := (difference.splitOn " (pristine: ").headD difference
-  let pristine := (difference.splitOn " (pristine: ").getD 1 ""
-  !pristine.startsWith "refused" &&
-    ((observed.splitOn ": refused ").length > 1 || (observed.splitOn "unexpected refusal").length > 1 ||
-      (observed.splitOn "compiler failure").length > 1)
+/-- What a witness difference or a registered row's failure shows the compiler doing to a
+program the pristine compiler accepts. -/
+inductive Effect where
+  /-- A different observation of a built program, or a different verdict on a program the
+  pristine compiler refuses (accepting it, or refusing it differently). -/
+  | miscompiles
+  /-- A refusal at compile time, by the compiler or one of its run-time checks. -/
+  | refuses
+  /-- A build that fails without one of the CLI's refusal classes and a coded diagnostic. -/
+  | crashes
+  deriving BEq
 
-def parseBuild (slot : FilePath) (log : String) : IO (List String × List String) := do
+/-- A failure line of `tests.sh` (or of the narrow emitter) that is a refusal to build an accepted
+row: the emitter's refusal reports (`slice0_bir.lean`: `unchecked route: …`, `unexpected refusal`,
+`compiler failure`, `… route refused`) and a failed native build (`slice0: … build failed`).
+Every other failure line is an observation that differs from the row's expectation. -/
+def refusalLine (line : String) : Bool :=
+  ["unchecked route: ", "unexpected refusal", "compiler failure", " route refused", "build failed"].any
+    fun marker => (line.splitOn marker).length > 1
+
+/-- The effect of a CLI witness's difference: the pristine observation is `expected`. -/
+def cliEffect (observed expected : String) : Effect :=
+  if observed.startsWith "crashed" then .crashes
+  else if observed.startsWith "refused" && !expected.startsWith "refused" then .refuses
+  else .miscompiles
+
+/-- What refused: the validator a `stage validation failed` refusal names, or the public code. -/
+def refusalReason (text : String) : String :=
+  match text.splitOn "stage validation failed: " with
+  | _ :: rest :: _ => s!"validator {((rest.splitOn " ").headD rest).replace ")" ""}"
+  | _ =>
+    match ["TOOL-FAILURE", "BACKEND-LIMIT", "BACKEND-PROFILE", "INTERNAL", "CORE-CHECK", "SYNTAX"].find?
+        (fun code => (text.splitOn code).length > 1) with
+    | some code => code
+    | none => if (text.splitOn "build failed").length > 1 then "native build failed" else "unclassified"
+
+/-- One build error: its text, its enclosing declaration and its kind (`theorem`, `example`,
+`lint` or `other`). A linter's error (`This simp argument is unused`, `linter.…`) only says that
+a proof script changed shape, so it never counts as a theorem's. -/
+structure BuildError where
+  text : String
+  decl : String
+  kind : String
+
+def parseBuild (slot : FilePath) (log : String) : IO (List String × List BuildError) := do
   let failing := (lines log).filterMap fun l =>
     if l.startsWith "✖" then
       match l.splitOn "Building " with
@@ -563,7 +643,7 @@ def parseBuild (slot : FilePath) (log : String) : IO (List String × List String
     else none
   let mut errors := []
   for l in lines log do
-    if errors.length < 6 && l.startsWith "error: " && !l.startsWith "error: build failed" then
+    if l.startsWith "error: " && !l.startsWith "error: build failed" then
       let body := (l.drop 7).toString
       let body := if body.startsWith "././" then (body.dropWhile (fun c => c == '.' || c == '/')).toString else body
       let errorLine : Option (String × Nat) := match body.splitOn ":" with
@@ -575,15 +655,40 @@ def parseBuild (slot : FilePath) (log : String) : IO (List String × List String
             pure (enclosing (← IO.FS.readFile (slot / file)) n)
           else pure "?"
         | none => pure "-"
-      errors := errors ++ [s!"{clip 160 body} [in: {decl}]"]
+      let lint := (body.splitOn "This simp argument is unused").length > 1 || (body.splitOn "linter.").length > 1
+      let kind :=
+        if lint then "lint"
+        else if (decl.splitOn "theorem ").length > 1 || (decl.splitOn "lemma ").length > 1 then "theorem"
+        else if decl.startsWith "example" || decl.startsWith "#guard" then "example"
+        else "other"
+      errors := errors ++ [{ text := body, decl, kind }]
   return (failing.eraseDups, errors)
+
+/-- The verdict of a failing theorem build: a kill by a theorem only when some error that is not
+a linter's lies in a theorem or lemma. The theorem build also elaborates the `example`s and
+definitions of those modules, so the other cases are named apart. -/
+def buildKill (sealOk : Bool) (errors : List BuildError) : String :=
+  let prefix_ := if sealOk then "killed: build" else "killed: seal + build"
+  if errors.any (·.kind == "theorem") then prefix_
+  else if !errors.isEmpty && errors.all (fun e => e.kind == "example" || e.kind == "lint") then
+    s!"{prefix_} (examples only, no theorem)"
+  else s!"{prefix_} (no theorem error: check by hand)"
+
+/-- The failure lines of a `tests.sh` log: `FAIL …` and `slice0: … failed` lines, and, when it
+stopped before its summary without one, its last line (an emitter's report that stops `tests.sh`). -/
+def rowFailures (out : String) : List String :=
+  let marked := (lines out).filter fun l =>
+    l.startsWith "FAIL " || (l.startsWith "slice0: " && (l.splitOn "failed").length > 1)
+  let finished := (out.splitOn "\ntests: ").length > 1
+  let last := tailLines 1 out
+  if finished || last.isEmpty || marked.contains last then marked else marked ++ [last]
 
 def runMutant (base slot out : FilePath) (m : Mutant) : IO Verdict := do
   let logs := out / m.id
   IO.FS.createDirAll logs
   let reset ← sh slot s!"git reset -q --hard HEAD && git clean -fdxq -e .lake && rsync -a --delete --exclude /wrong-compiler {quote (base / ".lake").toString}/ .lake/"
   if reset.code != 0 then throw (IO.userError s!"{m.id}: reset failed\n{reset.out}")
-  prepare slot m
+  applyPatches slot m
   let (sealLimit, buildLimit, rowsLimit, cliLimit) := limits
   let incomplete (step : String) (secs : Nat) : Verdict :=
     { id := m.id, sealCheck := "?", build := "?", failing := [], errors := [], rows := "?",
@@ -593,7 +698,7 @@ def runMutant (base slot out : FilePath) (m : Mutant) : IO Verdict := do
   if timedOut sealRun then return incomplete "seal" sealLimit
   let sealOk := sealRun.code == 0
   -- The theorem build runs first, for every mutant: a kill is attributed to a theorem only when
-  -- the modules of the headline theorems themselves stop building.
+  -- the modules of the headline theorems themselves stop building, at a theorem.
   let theorems ← sh slot (bounded buildLimit s!"lake build {theoremTargets}")
   IO.FS.writeFile (logs / "theorem-build.log") theorems.out
   if timedOut theorems then return incomplete "theorem build" buildLimit
@@ -604,88 +709,93 @@ def runMutant (base slot out : FilePath) (m : Mutant) : IO Verdict := do
   if timedOut build then return incomplete "lake build" buildLimit
   let (failing, errors) ← parseBuild slot build.out
   let buildOk := build.code == 0
-  let mut rowsVerdict := "not run (the theorem build fails)"
-  let mut rowsOk := false
-  let mut rowsClean := false
-  let mut witness : List String := []
-  if theoremOk then
-    let rows ← sh slot (bounded rowsLimit "bash scripts/checks/compiler/tests.sh rows")
-    IO.FS.writeFile (logs / "rows.log") rows.out
-    if timedOut rows then return incomplete "tests.sh rows" rowsLimit
-    -- `tests.sh` builds the library `Concrete` first, which holds the `Concrete.Certificate`
-    -- fixtures: when they fail, no row runs, so the rows neither pass nor stop the mutant.
-    let rowsRunnable := (rows.out.splitOn "slice0: lake build Concrete failed").length == 1
-    let failures (out : String) := (lines out).filter fun l =>
-      l.startsWith "FAIL " || (l.startsWith "slice0: " && (l.splitOn "failed").length > 1) ||
-        l.startsWith "tests/wrong_compiler/"
-    let isWitnessLine (l : String) : Bool :=
-      (l.splitOn "wc_").length > 1 || (l.splitOn "wrong_compiler/").length > 1
-    let witnessFails := (failures rows.out).filter isWitnessLine
-    let finished (out : String) : Bool := (out.splitOn "\ntests: ").length > 1
-    -- A witness row whose emit step fails stops `tests.sh` before the CLI cases and the
-    -- dual-route harness. The registered checks then run again alone, on the registered manifest.
-    let mut registered := rows
-    let mut rerun := false
-    if rowsRunnable && !finished rows.out && ((failures rows.out).all isWitnessLine) && !witnessFails.isEmpty then
-      let again ← sh slot (bounded rowsLimit "git checkout -q -- tests/manifest.tsv && bash scripts/checks/compiler/tests.sh rows")
-      IO.FS.writeFile (logs / "rows-registered.log") again.out
-      if timedOut again then return incomplete "tests.sh rows (registered rows alone)" rowsLimit
-      registered := again
-      rerun := true
-    let registeredFails := (failures registered.out).filter (!isWitnessLine ·)
-    rowsClean := rows.code == 0
-    rowsOk := !rowsRunnable || registered.code == 0 ||
-      (registeredFails.isEmpty && !witnessFails.isEmpty && finished registered.out)
-    let note := if rerun then " (tests.sh stopped at a witness row; registered rows rerun alone)" else ""
-    rowsVerdict :=
-      if !rowsRunnable then "not run (tests.sh builds the library Concrete, whose fixtures fail)"
-      else if rows.code == 0 then "pass"
-      else if rowsOk then s!"pass (witness rows differ){note}"
-      else if registeredFails.isEmpty then s!"FAIL (exit {registered.code}): {clip 200 (tailLines 1 registered.out)}{note}"
-      else s!"FAIL: {clip 200 (registeredFails.headD "")} (+{registeredFails.length - 1} more){note}"
-    unless witnessFails.isEmpty do
-      witness := [s!"rows: {clip 200 (witnessFails.headD "")}"]
-    unless rowsRunnable do
-      witness := witness ++ (← emitterRows slot m)
-    let cli ← sh slot (bounded cliLimit "lake build concrete")
-    if timedOut cli then return incomplete "lake build concrete" cliLimit
-    if cli.code != 0 then throw (IO.userError s!"{m.id}: the CLI does not build\n{tailLines 20 cli.out}")
-    for w in m.witnesses do
-      if let .cli name _ expected := w then
-        let observed ← observeCli slot name
-        if observed != expected then
-          witness := witness ++ [s!"{name}: {observed} (pristine: {expected})"]
-  let differs := !witness.isEmpty
-  let witnessText := if witness.isEmpty then (if theoremOk then "same" else "not run") else "; ".intercalate witness
+  let errorTexts := (errors.take 6).map fun e => s!"{clip 160 e.text} [in: {e.decl}]"
+  let verdictOf (rows witness verdict : String) : Verdict :=
+    { id := m.id, sealCheck := if sealOk then "pass" else "FAIL"
+      build := if buildOk then "pass"
+        else s!"FAIL ({failing.length} modules; theorem build {if theoremOk then "passes" else "fails"})"
+      failing, errors := errorTexts, rows, witness, verdict }
+  if !theoremOk then
+    IO.FS.writeFile (logs / "witness.log") "not run"
+    let verdict := if m.id == "pristine" then "CONTROL FAILED" else buildKill sealOk errors
+    return verdictOf "not run (the theorem build fails)" "not run" verdict
+  -- The registered rows, on the checkout's own manifest and `tests/`.
+  let registered ← sh slot (bounded rowsLimit "bash scripts/checks/compiler/tests.sh rows")
+  IO.FS.writeFile (logs / "rows.log") registered.out
+  if timedOut registered then return incomplete "tests.sh rows" rowsLimit
+  -- `tests.sh` builds the library `Concrete` first, which holds the `Concrete.Certificate`
+  -- fixtures: when they fail, no row runs, so the rows neither pass nor stop the mutant.
+  let rowsRunnable := (registered.out.splitOn "slice0: lake build Concrete failed").length == 1
+  let registeredFails := if rowsRunnable then rowFailures registered.out else []
+  if rowsRunnable && registered.code != 0 && registeredFails.isEmpty then
+    return verdictOf s!"exit {registered.code} with no failing row" "not run"
+      s!"HARNESS ERROR: tests.sh rows exited {registered.code} with no failing row"
+  -- A registered row the mutant refuses to build is that effect, not a check that stops it.
+  let rowRefusals := registeredFails.filter refusalLine
+  let rowChecks := registeredFails.filter (!refusalLine ·)
+  let rowsVerdict :=
+    if !rowsRunnable then "not run (tests.sh builds the library Concrete, whose fixtures fail)"
+    else if registered.code == 0 then "pass"
+    else s!"FAIL: {clip 200 (registeredFails.headD "")} (+{registeredFails.length - 1} more)"
+  -- The witnesses, after the registered rows.
+  writeWitnesses slot m
+  let mut effects : List (Effect × String) := rowRefusals.map fun l => (.refuses, s!"registered row: {clip 200 l}")
+  let mut unobserved : List String := []
+  let rowWitnesses := m.witnesses.filterMap fun | .row n .. => some n | .cli .. => none
+  if !rowWitnesses.isEmpty then
+    if rowsRunnable then
+      let pass ← sh slot (bounded rowsLimit
+        s!"CONCRETE_TEST_MANIFEST={witnessManifest} CONCRETE_TEST_MANIFEST_SKIP_CONTROLS=1 bash scripts/checks/compiler/tests.sh rows")
+      IO.FS.writeFile (logs / "witness-rows.log") pass.out
+      if timedOut pass then return incomplete "tests.sh rows (witness pass)" rowsLimit
+      for name in rowWitnesses do
+        let mine := (lines pass.out).filter fun l =>
+          [s!"wc_{name} [", s!"wc_{name}:", witnessPath name].any fun marker => (l.splitOn marker).length > 1
+        match mine.filter (!·.startsWith "ok ") with
+        | bad :: _ =>
+          effects := effects ++ [(if refusalLine bad then .refuses else .miscompiles, s!"row {name}: {clip 200 bad}")]
+        | [] => if mine.length < 2 then unobserved := unobserved ++ [name]
+    else
+      match ← emitterRows slot m with
+      | none => return incomplete "the narrow emitter" 900
+      | some failures =>
+        effects := effects ++ failures.map fun l => (if refusalLine l then .refuses else .miscompiles, l)
+  let cli ← sh slot (bounded cliLimit "lake build concrete")
+  if timedOut cli then return incomplete "lake build concrete" cliLimit
+  if cli.code != 0 then throw (IO.userError s!"{m.id}: the CLI does not build\n{tailLines 20 cli.out}")
+  for w in m.witnesses do
+    if let .cli name _ expected := w then
+      let some observed ← observeCli slot name cliLimit | return incomplete s!"concrete build {name}" cliLimit
+      if observed != expected then
+        effects := effects ++ [(cliEffect observed expected, s!"{name}: {observed} (pristine: {expected})")]
+  let witnessText :=
+    if effects.isEmpty && unobserved.isEmpty then "same"
+    else "; ".intercalate (effects.map (·.2) ++ unobserved.map (s!"row {·}: unobserved"))
   IO.FS.writeFile (logs / "witness.log") witnessText
-  -- What the mutant does to its witnesses: refusing a program the pristine compiler accepts
-  -- (incompleteness, which the theorems allow) or a different observation (a miscompilation).
-  let effect : Option String :=
-    if !differs then none
-    else if witness.all isRefusal then some "refuses a valid program"
-    else some "miscompiles"
+  let stops := (if sealOk then [] else ["seal"]) ++ (if buildOk then [] else ["fixtures"]) ++
+    (if rowChecks.isEmpty then [] else ["rows"])
+  let named (kind : Effect) := effects.filter (·.1 == kind)
+  let reasons := (((named .refuses) ++ (named .crashes)).map (refusalReason ·.2)).eraseDups
+  let others := if stops.isEmpty then "; no registered check fails" else s!"; also failing: {", ".intercalate stops}"
   let verdict :=
     if m.id == "pristine" then
-      if sealOk && buildOk && rowsClean && !differs then "control ok" else "CONTROL FAILED"
-    else if !theoremOk then if sealOk then "killed: build" else "killed: seal + build"
-    else
-      -- The theorems admit the mutant: name every check that still stops it.
-      let stops := (if sealOk then [] else ["seal"]) ++ (if buildOk then [] else ["fixtures"]) ++
-        (if rowsOk then [] else ["rows"])
-      match stops, effect with
-      | [], none => "not stopped (no witness change)"
-      | [], some e => s!"SURVIVOR: {e}"
-      | _, none => s!"killed: {" + ".intercalate stops}{if rowsOk then " (no witness change)" else ""}"
-      | _, some e => s!"killed: {" + ".intercalate stops} (witness: {e})"
+      if sealOk && buildOk && registered.code == 0 && effects.isEmpty && unobserved.isEmpty then "control ok"
+      else "CONTROL FAILED"
+    else if !(named .miscompiles).isEmpty then
+      if stops.isEmpty then "SURVIVOR: miscompiles" else s!"killed: {" + ".intercalate stops} (witness: miscompiles)"
+    -- Refusing (or crashing on) a program the pristine compiler accepts is reported as such,
+    -- never as a kill: the checks that also fail are named after it.
+    else if !(named .crashes).isEmpty then s!"CRASHES ({", ".intercalate reasons}){others}"
+    else if !(named .refuses).isEmpty then s!"REFUSES A VALID PROGRAM ({", ".intercalate reasons}){others}"
+    else if !unobserved.isEmpty then s!"INCOMPLETE: witness rows unobserved ({", ".intercalate unobserved})"
+    else if stops.isEmpty then "not stopped (no witness change)"
+    else s!"killed: {" + ".intercalate stops} (no witness change)"
   let verdict := match m.control with
     | some (required, evidence) =>
       if verdict.startsWith required && (witnessText.splitOn evidence).length > 1 then verdict
       else s!"CONTROL FAILED: {verdict}"
     | none => verdict
-  return { id := m.id, sealCheck := if sealOk then "pass" else "FAIL"
-           build := if buildOk then "pass"
-             else s!"FAIL ({failing.length} modules; theorem build {if theoremOk then "passes" else "fails"})"
-           failing, errors, rows := rowsVerdict, witness := witnessText, verdict }
+  return verdictOf rowsVerdict witnessText verdict
 
 def tsvField (s : String) : String := (s.replace "\t" " ").replace "\n" " | "
 
@@ -705,7 +815,8 @@ def check (base : FilePath) : IO UInt32 := do
   let ids := mutants.map (·.id)
   unless ids.eraseDups.length == ids.length do
     IO.eprintln "two mutants share an id"; bad := bad + 1
-  IO.println s!"{mutants.length - 1} mutants and the pristine control"
+  let controls := (mutants.filter (·.control.isSome)).length
+  IO.println s!"{mutants.length - 1 - controls} mutants, {controls} controls and the pristine control"
   return if bad == 0 then 0 else 1
 
 /-- A scratch worktree of the checkout at `rev`, created once and reused. -/
@@ -760,7 +871,7 @@ def main (args : List String) : IO UInt32 := do
         pure (((← IO.FS.readFile (out / "results.tsv")).splitOn "\n").drop 1) else pure []
     let final := previous.filter fun l => match l.splitOn "\t" with
       | id :: verdict :: _ => mutants.any (·.id == id) && !verdict.startsWith "INCOMPLETE" &&
-          verdict != "HARNESS ERROR" && !verdict.startsWith "CONTROL FAILED"
+          !verdict.startsWith "HARNESS ERROR" && !verdict.startsWith "CONTROL FAILED"
       | _ => false
     let rowId (l : String) : String := (l.splitOn "\t").headD ""
     let kept := final.filter fun l => (final.filter (rowId · == rowId l)).getLast? == some l
@@ -773,6 +884,12 @@ def main (args : List String) : IO UInt32 := do
     let slots := (List.range jobs).map fun k => dir / s!"slot{k + 1}"
     let rev ← sh base "git rev-parse HEAD"
     if rev.code != 0 then throw (IO.userError rev.out)
+    -- The revision and its tree: a later rewrite of the commit (a re-stamped author) keeps the
+    -- tree, so a result stays tied to the exact sources it measured.
+    let tree ← sh base "git rev-parse HEAD^{tree}"
+    let chosenIds := (if keptIds.contains "pristine" then [] else ["pristine"]) ++ chosen.map (·.id)
+    IO.FS.withFile (out / "revision.txt") .append fun h =>
+      h.putStr s!"commit {rev.out.trimAscii} tree {tree.out.trimAscii}: {" ".intercalate chosenIds}\n"
     for slot in slots do worktree base slot (rev.out.trimAscii.toString)
     let results ← IO.mkRef ([] : List Verdict)
     unless keptIds.contains "pristine" do
@@ -793,8 +910,10 @@ def main (args : List String) : IO UInt32 := do
     let survivors := all.filter fun v => v.verdict.startsWith "SURVIVOR" && !isControl v
     let failedControls := all.filter (·.verdict.startsWith "CONTROL FAILED")
     for v in failedControls do IO.eprintln s!"control {v.id}: {v.verdict}"
-    IO.println s!"{all.length} run now, {kept.length} kept: {survivors.length} new survivors ({", ".intercalate (survivors.map (·.id))}); results in {out / "results.tsv"}"
-    return if all.any (fun v => v.verdict == "HARNESS ERROR" || v.verdict.startsWith "INCOMPLETE" ||
+    let refusals := all.filter fun v =>
+      (v.verdict.startsWith "REFUSES" || v.verdict.startsWith "CRASHES") && !isControl v
+    IO.println s!"{all.length} run now, {kept.length} kept: {survivors.length} new survivors ({", ".intercalate (survivors.map (·.id))}), {refusals.length} refuse a valid program ({", ".intercalate (refusals.map (·.id))}); results in {out / "results.tsv"}"
+    return if all.any (fun v => v.verdict.startsWith "HARNESS ERROR" || v.verdict.startsWith "INCOMPLETE" ||
       v.verdict.startsWith "CONTROL FAILED") then 2 else 0
 
 end WrongCompiler
