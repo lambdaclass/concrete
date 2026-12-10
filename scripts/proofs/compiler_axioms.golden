@@ -5426,7 +5426,6 @@ Concrete.Memory.SSARenamingCheck.SegmentExit.mk.injEq	Quot.sound propext
 Concrete.Memory.SSARenamingCheck.SegmentExit.mk.sizeOf_spec	Quot.sound propext
 Concrete.Memory.SSARenamingCheck.SegmentRenames.brecOn	Quot.sound propext
 Concrete.Memory.SSARenamingCheck.SlotsRead.brecOn	Quot.sound propext
-Concrete.Memory.SSARenamingCheck.Spends.charge	Quot.sound propext
 Concrete.Memory.SSARenamingCheck.Spends.eq	Quot.sound
 Concrete.Memory.SSARenamingCheck.Spends.of_units	
 Concrete.Memory.SSARenamingCheck.Terminal.buildWitness.eq_1	Classical.choice Quot.sound propext

@@ -138,8 +138,8 @@ def bindingRequirementsMetered {lang : LoweringLanguage EarlyTy} (site : Occurre
 
 `bindingRequirementsMetered` reserves, for every queried fact, one unit per root and per block,
 and walks every block's events (`chargeBlock`) to compare each with the fact. All of it is charged
-at one site, so it is one `chargeCount` (`Spends.charge`) of an amount linear in two per-fact
-quantities: the units of comparing the fact's root and of comparing its type. `bindingTally`
+at one site, so it spends the same as one `chargeCount` (`Spends.eq`) of an amount linear in two
+per-fact quantities: the units of comparing the fact's root and of comparing its type. `bindingTally`
 collects the rest of that amount from one pass over the graph, and `bindingRequirementsCharged`
 reserves the same total with one `chargeCount`; `bindingRequirementsMetered_eq_charged` proves the
 two checks equal (same result, same units, same out-of-budget failure). -/

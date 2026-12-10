@@ -782,8 +782,9 @@ end WorkPlan
 /-! ## Charges at one site
 
 The metered steps below fail only out of budget, at their one site, so a run of them at one site
-spends a single amount: it equals one `chargeCount` of the sum (`Spends.charge`). Compiled checks
-that precompute such a sum use these equations to keep the reference's exact budget behaviour. -/
+spends a single amount, as one `chargeCount` of the sum does; two checks that spend the same
+amount with the same value are equal (`Spends.eq`). Compiled checks that precompute such a sum
+use these equations to keep the reference's exact budget behaviour. -/
 
 /-- `check` returns `value` after spending exactly `units` at `site`, and fails out of budget at
 `site` exactly when fewer than `units` remain. -/
@@ -837,12 +838,6 @@ theorem Spends.of_units {site : Occurrence} {check : CheckM α} {units other : N
     (spends : Spends site check units value) (same : units = other) :
     Spends site check other value :=
   same ▸ spends
-
-/-- A check spending `units` at `site` is one `chargeCount` of `units`. -/
-theorem Spends.charge {site : Occurrence} {check : CheckM α} {units : Nat} {value : α}
-    (spends : Spends site check units value) :
-    check = (do chargeCount site units; pure value) :=
-  spends.eq (spends_bind (spends_chargeCount site units) (spends_pure site rfl) (Nat.add_zero _))
 
 private theorem spends_forIn {site : Occurrence} (f : α → Unit → CheckM (ForInStep Unit))
     (units : α → Nat) (rows : List α)
