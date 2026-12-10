@@ -673,7 +673,9 @@ theorem account_isSome (certificate : List ZSTComponent) (ir : SSA lang profile)
 
 /-- Every eliminated occurrence of the account is a zero-sized occurrence of a valid component. -/
 theorem account_eliminated_justified {certificate : List ZSTComponent} {ir : SSA lang profile} {witness : Account}
-    (formed : SSA.WF (language := language) ir) (valid : ZSTValid language ir certificate)
+    (fnsUnique : (List.map Prod.fst ir.functions).Nodup)
+    (blocksUnique : ∀ entry ∈ ir.functions, (entry.2.2.blocks.toList.map Block.id).Nodup)
+    (valid : ZSTValid language ir certificate)
     (accounted : account (language := language) certificate ir = some witness)
     {occ : Occurrence} {reason : EliminationReason}
     (eliminated : AList.lookup witness.eliminated occ = some reason) :
@@ -691,17 +693,11 @@ theorem account_eliminated_justified {certificate : List ZSTComponent} {ir : SSA
   obtain ⟨hcert, hcfn, hment⟩ := owner_some hown
   have hvalid := valid.1 component hcert
   obtain ⟨locals, graph, ty, hlook, hty, hin⟩ := hvalid
-  have fnsNodup := (SSA.RegisterFormation.formed formed.1).functionsNodup
-  have hlook' : AList.lookup ir.functions fn = some (locals0, graph0) := AList.lookup_of_mem fnsNodup ha
+  have hlook' : AList.lookup ir.functions fn = some (locals0, graph0) := AList.lookup_of_mem fnsUnique ha
   rw [hcfn, hlook'] at hlook
   simp only [Option.some.injEq, Prod.mk.injEq] at hlook
   obtain ⟨rfl, rfl⟩ := hlook
-  have hblocks : (graph0.blocks.toList.map Block.id).Nodup := by
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, graphFormed⟩ := formed.1
-    obtain ⟨_, _, nodes, _, _, _, _, _, _⟩ := graphFormed _
-      (List.mem_map_of_mem (f := fun (x : FnId × LocalTypes language.operands.Ty × SSAGraph lang) =>
-        (x.1, x.2.1, normalizeSSAGraph x.2.2)) ha)
-    simpa [normalizeSSAGraph, List.map_map, Function.comp_def] using nodes
+  have hblocks : (graph0.blocks.toList.map Block.id).Nodup := blocksUnique _ ha
   have hopmem : (RegOp.located o inst : SSAOp lang) ∈ b.body := List.mem_of_getElem? hbody
   have hsome := (hin.2.2.2.2.1 b hb).2.1 _ hopmem hment
   obtain ⟨action, hact⟩ := Option.isSome_iff_exists.mp hsome
@@ -713,23 +709,30 @@ theorem account_eliminated_justified {certificate : List ZSTComponent} {ir : SSA
   simp only [hcfn, hlook', hty, hfind, hbody, Option.bind_eq_bind, Option.bind_some]
   exact hact
 
-/-- **The account accounts for the projection.** On a well-formed carrier with a valid certificate,
-the projection's account exists and satisfies `AccountsForLang` for `erase certificate ir`: it
-eliminates exactly the removed located instructions, each with the zero-sized reason of its
-certified owner, and maps every other occurrence to its source. -/
-theorem account_accountsFor {certificate : List ZSTComponent} {ir : SSA lang profile}
-    (formed : SSA.WF (language := language) ir) (valid : ZSTValid language ir certificate) :
+/-- Function names and each function's block ids are unique in a well-formed carrier. -/
+theorem keys_unique_of_formed {ir : SSA lang profile} (formed : SSA.WF (language := language) ir) :
+    (List.map Prod.fst ir.functions).Nodup ∧
+      ∀ entry ∈ ir.functions, (entry.2.2.blocks.toList.map Block.id).Nodup := by
+  refine ⟨(SSA.RegisterFormation.formed formed.1).functionsNodup, ?_⟩
+  intro entry ha
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, graphFormed⟩ := formed.1
+  obtain ⟨_, _, nodes, _, _, _, _, _, _⟩ := graphFormed _
+    (List.mem_map_of_mem (f := fun (x : FnId × LocalTypes language.operands.Ty × SSAGraph lang) =>
+      (x.1, x.2.1, normalizeSSAGraph x.2.2)) ha)
+  simpa [normalizeSSAGraph, List.map_map, Function.comp_def] using nodes
+
+/-- **The account accounts for the projection**, given only unique function names and unique
+block ids in each function, with a valid certificate: the projection's account exists and
+satisfies `AccountsForLang` for `erase certificate ir`. It eliminates exactly the removed located
+instructions, each with the zero-sized reason of its certified owner, and maps every other
+occurrence to its source. -/
+theorem account_accountsFor_of_keys {certificate : List ZSTComponent} {ir : SSA lang profile}
+    (fnsNodup : (List.map Prod.fst ir.functions).Nodup)
+    (blocksNodup : ∀ entry ∈ ir.functions, (entry.2.2.blocks.toList.map Block.id).Nodup)
+    (valid : ZSTValid language ir certificate) :
     ∃ witness, account (language := language) certificate ir = some witness ∧
       AccountsForLang (language := language) (point := .ssa) ir
         (erase (language := language) certificate ir) witness := by
-  have fnsNodup := (SSA.RegisterFormation.formed formed.1).functionsNodup
-  have blocksNodup : ∀ entry ∈ ir.functions, (entry.2.2.blocks.toList.map Block.id).Nodup := by
-    intro entry ha
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, graphFormed⟩ := formed.1
-    obtain ⟨_, _, nodes, _, _, _, _, _, _⟩ := graphFormed _
-      (List.mem_map_of_mem (f := fun (x : FnId × LocalTypes language.operands.Ty × SSAGraph lang) =>
-        (x.1, x.2.1, normalizeSSAGraph x.2.2)) ha)
-    simpa [normalizeSSAGraph, List.map_map, Function.comp_def] using nodes
   obtain ⟨witness, hw⟩ := Option.isSome_iff_exists.mp (account_isSome (language := language) certificate ir fnsNodup blocksNodup)
   refine ⟨witness, hw, ?_⟩
   have hw' := hw
@@ -882,7 +885,18 @@ theorem account_accountsFor {certificate : List ZSTComponent} {ir : SSA lang pro
     rfl
   case elims =>
     intro src reason h
-    obtain ⟨component, rfl, hz⟩ := account_eliminated_justified formed valid hw h
+    obtain ⟨component, rfl, hz⟩ := account_eliminated_justified fnsNodup blocksNodup valid hw h
     exact .zeroSizedRepresentation hz
+
+/-- **The account accounts for the projection.** On a well-formed carrier with a valid
+certificate, the projection's account exists and satisfies `AccountsForLang` for
+`erase certificate ir` (`account_accountsFor_of_keys`, which uses only the unique function names
+and block ids formation gives). -/
+theorem account_accountsFor {certificate : List ZSTComponent} {ir : SSA lang profile}
+    (formed : SSA.WF (language := language) ir) (valid : ZSTValid language ir certificate) :
+    ∃ witness, account (language := language) certificate ir = some witness ∧
+      AccountsForLang (language := language) (point := .ssa) ir
+        (erase (language := language) certificate ir) witness :=
+  account_accountsFor_of_keys (keys_unique_of_formed formed).1 (keys_unique_of_formed formed).2 valid
 
 end Concrete.SSA.ZSTErasure

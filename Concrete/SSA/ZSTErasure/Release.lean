@@ -57,6 +57,54 @@ theorem release_sound {input output : SSA lang profile} {certificate : List ZSTC
         exact ⟨srcRoots, source, (List.mem_filter.mp kept).1⟩
       · cases released
 
+/-- The projection keeps every function name and block id, so they are unique in the input when
+they are unique in the projection. -/
+theorem keys_unique_of_erase {certificate : List ZSTComponent} {ir : SSA lang profile}
+    (fnsUnique : (List.map Prod.fst (erase (language := language) certificate ir).functions).Nodup)
+    (blocksUnique : ∀ entry ∈ (erase (language := language) certificate ir).functions,
+      (entry.2.2.blocks.toList.map Block.id).Nodup) :
+    (List.map Prod.fst ir.functions).Nodup ∧
+      ∀ entry ∈ ir.functions, (entry.2.2.blocks.toList.map Block.id).Nodup := by
+  refine ⟨by simpa [erase, List.map_map, Function.comp_def] using fnsUnique, ?_⟩
+  intro entry member
+  have := blocksUnique _ (List.mem_map_of_mem (f := fun
+    (x : FnId × LocalTypes language.operands.Ty × SSAGraph lang) =>
+      (x.1, x.2.1.filter (fun local_ => !(erasedRoots certificate x.1).contains local_.1),
+        { x.2.2 with blocks := x.2.2.blocks.map (eraseBlock (language := language) certificate x.1) }))
+    member)
+  simpa [eraseBlock, List.map_map, Function.comp_def] using this
+
+/-- **A well-formed release passes the account check, whatever its input.** When `release`
+releases a well-formed output, `checkAccountsForLang` accepts the returned account, with no
+premise on the input: the account uses formation only through unique function names and block
+ids (`account_accountsFor_of_keys`), and the projection keeps both (`keys_unique_of_erase`). So
+the former account guard of `release`, restored alone, declines only releases whose output the
+former output-formation guard declines too (the fixture `duplicateBlocks` in
+`ConcreteChecks/StageInterfaces/ZSTErasure` is one). -/
+theorem release_accounted_of_formed {input output : SSA lang profile}
+    {certificate : List ZSTComponent} {witness : Account}
+    (released : release language input certificate = some (output, witness))
+    (outputFormed : SSA.WF (language := language) output) :
+    checkAccountsForLang (language := language) (point := .ssa) input output witness = true := by
+  unfold release at released
+  dsimp only at released
+  split at released
+  · cases released
+  · split at released
+    · cases released
+    · rename_i accounted
+      split at released
+      · rename_i certified
+        cases released
+        obtain ⟨fns, blocks⟩ := keys_unique_of_erase (keys_unique_of_formed outputFormed).1
+          (keys_unique_of_formed outputFormed).2
+        obtain ⟨returned, returnedEq, accounts⟩ :=
+          account_accountsFor_of_keys fns blocks (checkZST_sound certified)
+        rw [accounted, Option.some.injEq] at returnedEq
+        subst returnedEq
+        exact (checkAccountsForLang_eq_true_iff _ _ _).mpr accounts
+      · cases released
+
 /-- A released projection of a well-formed input within the BIR frame limit reaches the BIR
 builder's formed output. The output and its well-formedness are obtained from the two producers. -/
 theorem release_buildBIR {input output : SSA lang profile} {certificate : List ZSTComponent}

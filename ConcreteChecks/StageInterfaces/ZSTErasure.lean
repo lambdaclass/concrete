@@ -222,12 +222,36 @@ def absentEntry (ssa : SSA (sliceLoweringLanguage sliceOne) profile) :
     SSA (sliceLoweringLanguage sliceOne) profile :=
   { ssa with entry := { ssa.entry with name := ⟨"absent"⟩ } }
 
-/-- **The formation premise of `release_sound` is needed.** With its entry renamed, `move-chain`
+/-- **The output-formation guard is caught on the pass path.** With its entry renamed, `move-chain`
 is ill formed but its certificate still checks, so the pass releases an ill-formed projection
-(whose account still checks). With the output formation check restored in `release`, the pass
-declines here. -/
+whose account still checks. Restoring the former output-formation guard (`SSA.checkHandoff` on
+the output) in `release` makes the pass decline here, so this control fails; restoring the
+former account guard (`checkAccountsForLang`) alone leaves it passing. -/
 theorem absentEntry_released_illFormed :
     releasedChecks .checked moveChain absentEntry = some (some (false, false, true)) := by
   unfold releasedChecks absentEntry; rw [ssaOf_eq_sparse]; decide +kernel
+
+/-- The carrier with an empty copy of every block, under the same id and ending in `ret`, put
+before the blocks of its function. The copies add no occurrence, so the account's keys stay
+unique, but each block id now repeats, so the carrier is ill formed, and the component's actions
+are looked up in the empty copies. -/
+def duplicateBlocks (ssa : SSA (sliceLoweringLanguage sliceOne) profile) :
+    SSA (sliceLoweringLanguage sliceOne) profile :=
+  let copied (entry : ConcreteSpec.Core.FnId × LocalTypes language.operands.Ty × SSAGraph (sliceLoweringLanguage sliceOne)) :=
+    (entry.1, entry.2.1, { entry.2.2 with
+      blocks := entry.2.2.blocks.map (fun block =>
+        { block with body := [], boundaryOrigins := [], ending := .ret none }) ++ entry.2.2.blocks })
+  { ssa with functions := List.map copied ssa.functions }
+
+/-- **The account guard is caught on the pass path.** With every block id of `move-chain`
+repeated, the certificate still checks and the pass releases, but `checkAccountsForLang` rejects
+the returned account (the eliminations are not justified against the empty copies the lookups
+find first). Restoring the former account guard in `release` makes the pass decline here, so this
+control fails. The output is ill formed too, so restoring the output-formation guard alone also
+fails it: `ZSTErasure/Release.release_accounted_of_formed` proves that the account guard rejects
+a release only when its output is ill formed, so no release fails the account guard alone. -/
+theorem duplicateBlocks_released_unaccounted :
+    releasedChecks .checked moveChain duplicateBlocks = some (some (false, false, false)) := by
+  unfold releasedChecks duplicateBlocks; rw [ssaOf_eq_sparse]; decide +kernel
 
 end ConcreteChecks.StageInterfaces.ZSTErasureControls
