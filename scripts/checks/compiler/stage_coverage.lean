@@ -14,12 +14,23 @@ private def soundEdge (edge : Edge)
   ∀ {slice : Slice} {profile : Concrete.Interfaces.Profile} (passes : Passes slice profile),
     wiring passes → Stage.Sound passes edge
 
-private def passCertified {slice : Slice} {profile : Concrete.Interfaces.Profile}
-    (passes : Passes slice profile) (k : IRPoint) : Prop :=
-  ∀ pass ∈ passes.passesAt k, ∀ input candidate account,
+-- An unmetered point (MIR, Memory, BIR): every pass releasing a candidate from a well-formed
+-- input witnesses the pass postcondition.
+private def passCertified {slice : Slice} {profile : Concrete.Interfaces.Profile} {k : IRPoint}
+    (passes : List (IRPass (sliceLoweringLanguage slice) profile k)) : Prop :=
+  ∀ pass ∈ passes, ∀ input candidate account,
     AtLang.WF (language := sliceLanguage slice) input →
     pass input = some (candidate, account) →
     ∃ acc, PassPostLang (language := sliceLanguage slice) input candidate acc
+
+-- The metered SSA point: at every budget a pass leaves at most the work it received, and every
+-- candidate it releases from a well-formed input witnesses the pass postcondition.
+private def meteredCertified {slice : Slice} {profile : Concrete.Interfaces.Profile}
+    (passes : List (MeteredPass (sliceLoweringLanguage slice) profile)) : Prop :=
+  ∀ pass ∈ passes, ∀ input budget, (pass input budget).2 ≤ budget ∧
+    ∀ candidate account, AtLang.WF (language := sliceLanguage slice) input →
+      (pass input budget).1 = some (candidate, account) →
+      ∃ acc, PassPostLang (language := sliceLanguage slice) input candidate acc
 
 private def lexerWitness := soundEdge .lexer (fun p => p.lex = Concrete.Lex.lexStream)
 private def parserWitness : Prop :=
@@ -35,20 +46,30 @@ private def lowerCoreWitness := soundEdge .lowerCore (fun p => p.lowerCore = Con
 private def lowerUncheckedWitness := soundEdge .lowerUnchecked (fun p => p.lowerUnchecked = Concrete.Core.LowerMIR.lowerUnchecked)
 private def lowerMemoryWitness := soundEdge .lowerMemory (fun p => p.lowerMemory = Concrete.Memory.Validate.lowerMemory)
 private def buildSSAWitness :=
-  soundEdge .buildSSA (fun p => p.buildSSA = Concrete.Memory.ReferenceSSA.buildSSA)
+  soundEdge .buildSSA (fun p => p.buildSSA = Concrete.Memory.ReferenceSSA.buildSSAWithWork)
 private def buildBIRWitness := soundEdge .buildBIR (fun p => p.buildBIR = Concrete.BIR.Build.build)
 private def mirWitness : Prop :=
   ∀ {s : Slice} {p : Concrete.Interfaces.Profile} (passes : Passes s p),
-    passCertified passes .mir → (registry passes).mirPasses.Validated
+    passCertified (passes.passesAt .mir) → (registry passes).mirPasses.Validated
 private def memoryWitness : Prop :=
   ∀ {s : Slice} {p : Concrete.Interfaces.Profile} (passes : Passes s p),
-    passCertified passes .memory → (registry passes).memoryPasses.Validated
+    passCertified (passes.passesAt .memory) → (registry passes).memoryPasses.Validated
 private def ssaWitness : Prop :=
   ∀ {s : Slice} {p : Concrete.Interfaces.Profile} (passes : Passes s p),
-    passCertified passes .ssa → (registry passes).ssaPasses.Validated
+    meteredCertified (passes.passesAt .ssa) → (registry passes).ssaPasses.Validated
+-- Control: the SSA point certified without its work bound, as at an unmetered point.
+private def unboundedCertified {slice : Slice} {profile : Concrete.Interfaces.Profile}
+    (passes : List (MeteredPass (sliceLoweringLanguage slice) profile)) : Prop :=
+  ∀ pass ∈ passes, ∀ input budget candidate account,
+    AtLang.WF (language := sliceLanguage slice) input →
+    (pass input budget).1 = some (candidate, account) →
+    ∃ acc, PassPostLang (language := sliceLanguage slice) input candidate acc
+private def ssaUnboundedWitness : Prop :=
+  ∀ {s : Slice} {p : Concrete.Interfaces.Profile} (passes : Passes s p),
+    unboundedCertified (passes.passesAt .ssa) → (registry passes).ssaPasses.Validated
 private def birWitness : Prop :=
   ∀ {s : Slice} {p : Concrete.Interfaces.Profile} (passes : Passes s p),
-    passCertified passes .bir → (registry passes).birPasses.Validated
+    passCertified (passes.passesAt .bir) → (registry passes).birPasses.Validated
 private def lcbWitness : Prop :=
   ∀ {s : Slice} {p : Concrete.Interfaces.Profile} (passes : Passes s p),
     p.backend = .lcb → passes.emit = Concrete.Backend.ValidateEmit.emit (language := sliceLanguage s) →
@@ -80,7 +101,9 @@ private def expected : List (Name × List Name × Option Name) := [
 ]
 
 private def sameContract (actual expected : Expr) : MetaM Bool := do
-  let unfoldWiring := fun name => name == ``soundEdge || name == ``passCertified || name == ``Concrete.Backend.ValidateEmit.LLVMPrintContract ||
+  let unfoldWiring := fun name => name == ``soundEdge || name == ``passCertified || name == ``meteredCertified ||
+    name == ``unboundedCertified ||
+    name == ``PassAt.Certified || name == ``MeteredPass.Certified || name == ``Concrete.Backend.ValidateEmit.LLVMPrintContract ||
     privateToUserName? name == some `Concrete.Premises.PassesCertified
   let actual ← deltaExpand actual unfoldWiring
   let expected ← deltaExpand expected unfoldWiring
@@ -173,4 +196,8 @@ private def falsePrint {s : Slice} {t : Concrete.Backend.LCB.Target} {slots stac
   unless (← checkCoverage (fields.push `planted) extra all) ==
       .error "planted: no expected contract" do
     throwError "stage coverage accepted an unclassified stage"
+  let .thmInfo ssaTheorem ← getConstInfo ``registeredSsaPasses_validated | unreachable!
+  let .defnInfo unbounded ← getConstInfo ``ssaUnboundedWitness | unreachable!
+  if ← sameContract ssaTheorem.type unbounded.value then
+    throwError "stage coverage accepted SSA pass certification without the work bound"
   IO.println "ok   exact registry stage contracts and coverage controls"
