@@ -27,8 +27,9 @@ loop once, for every schedule, by following the vendored evaluator on symbolic s
 - `exit_tail`: from the return, `mov w0, #code; bl _exit; mov x8, #94; svc #0` exits with `code`;
   `udf_tail`: the same with a UDF word at `_exit`, killed by `SIGILL`.
 - `callsWriteAll`: the caller's `bl`, fetched and decoded at the state a run reaches, whose step
-  lands at its target where `writeAllCall` holds (`callsWriteAll_step`), so the entry of
-  `write_all` is the decoded call's target, not a supplied address.
+  `next` takes (the successor `callsWriteAll_step` returns) lands at its target where
+  `writeAllCall` holds, so the entry of `write_all` is the decoded call's target, not a supplied
+  address.
 - `writeAllCall`, `tailAt`: the conditions on a concrete state that these theorems need, as checks
   a kernel evaluation decides on the state a run reaches (`ConcreteChecks.NativeImage.RunControls`):
   the code (decoded from the state's memory, so the `bl` targets are read, not supplied), the stack
@@ -718,11 +719,11 @@ def callsWriteAll (be : Backend) (page : Nat) (s : State) : Bool :=
       | _ => false
     | none => false
 
-/-- **What `callsWriteAll` establishes**: the step from `s` is determined, and the state it lands
-in is the target of the `bl` decoded at `s`, where `writeAllCall` holds. -/
-theorem callsWriteAll_step {be : Backend} {s t : State} (h : callsWriteAll be page s = true)
-    (hn : next page .full s = some t) :
-    detAt s = true ∧ writeAllCall be page t = true ∧
+/-- **What `callsWriteAll` establishes**: the step from `s` is determined, `next` takes a step from
+`s` (the successor is part of the check, not an input), and the state `t` it lands in is the target
+of the `bl` decoded at `s`, where `writeAllCall` holds. -/
+theorem callsWriteAll_step {be : Backend} {s : State} (h : callsWriteAll be page s = true) :
+    detAt s = true ∧ ∃ t, next page .full s = some t ∧ writeAllCall be page t = true ∧
       ∃ w off, fetch s = some w ∧ udfWord w = false ∧ Arm64.decode w = some (.bl off) ∧
         t.pc = s.pc + off := by
   unfold callsWriteAll at h
@@ -734,9 +735,11 @@ theorem callsWriteAll_step {be : Backend} {s t : State} (h : callsWriteAll be pa
     obtain ⟨hu, h⟩ := h
     split at h
     · next off hd =>
-      rw [hn] at h
-      simp only [Bool.and_eq_true, beq_iff_eq] at h
-      exact ⟨hdet, h.2, w, off, hf, hu, hd, h.1⟩
+      split at h
+      · next t hn =>
+        simp only [Bool.and_eq_true, beq_iff_eq] at h
+        exact ⟨hdet, t, hn, h.2, w, off, hf, hu, hd, h.1⟩
+      · cases h
     · cases h
   · cases h
 

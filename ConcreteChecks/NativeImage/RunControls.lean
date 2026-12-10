@@ -47,8 +47,9 @@ reaches stderr (`trap_sigpipe_possible`) or after the first ten (`trap_sigpipe_p
 and ones whose write returns `-EPIPE` (`trap_epipe_possible`) or, as on a full pipe with
 `O_NONBLOCK` set or a socket whose `SO_SNDTIMEO` expires, `-EAGAIN` (`trap_eagain_possible`), after
 which the runtime stops writing and exits 134 with stderr empty. Each names its failed step
-(`Arm64Run.FailedWrite errno`, whose return word is `2^64 - errno`), so the two statements differ
-(`epipe_ne_eagain`).
+(`Arm64Run.FailedWrite errno`, whose return word is `2^64 - errno`, `1 ≤ errno ≤ MAX_ERRNO`), so
+the two statements differ (`epipe_ne_eagain`), and a successful write of no bytes, a legal step at
+the same state, is neither (`delivered_zero_not_failed`).
 
 **Short writes are admitted by the premise, and the loop finishes the line.** For each `trap` image,
 an execution under the premise from the parsed entry state to a step that is `svc #0` making a
@@ -257,7 +258,8 @@ theorem returns_sound {be : Backend} {tail : Tail} {code : Nat} {goal : State �
     · next s₁ hn =>
       rw [Bool.and_eq_true] at h
       obtain ⟨ht, hr⟩ := h
-      obtain ⟨hdet, hw, -⟩ := callsWriteAll_step (detRun_sound hd).1 hn
+      obtain ⟨hdet, t, hn', hw, -⟩ := callsWriteAll_step (detRun_sound hd).1
+      rw [hn] at hn'; cases hn'
       split at hr
       · next bytes hb =>
         rw [Bool.and_eq_true, decide_eq_true_eq] at hr
@@ -472,6 +474,21 @@ theorem epipe_ne_eagain {s t : State} (h₁ : FailedWrite Syscall.epipe s t)
     (h₂ : FailedWrite Syscall.eagain s t) : False := by
   exact absurd (h₁.ret.symm.trans h₂.ret) (by decide)
 
+/-- **A successful write of no bytes is a legal step, and not a failed write**: at every running
+state at `svc #0` making a `write` to fd 2 (the state `atWrite2` stops the `EPIPE` and `EAGAIN` runs
+at), the machine may return `0` having delivered nothing (`.delivered 0`, allowed for every count),
+and that step satisfies `FailedWrite errno` for no `errno` (`FailedWrite.not_delivered`). Dropping
+`FailedWrite`'s bound `1 ≤ errno ≤ MAX_ERRNO` makes the second conjunct false at `errno = 0`, whose
+return word `2^64 - 0` is the word `0`. -/
+theorem delivered_zero_not_failed {s : State} (hs : atWrite2 s = true) :
+    Step page s (afterWrite s 2 [] (.delivered 0)) ∧
+      ∀ errno, ¬ FailedWrite errno s (afterWrite s 2 [] (.delivered 0)) := by
+  obtain ⟨⟨buf, count⟩, hw⟩ := Option.isSome_iff_exists.mp hs
+  obtain ⟨w, run, hf, hu, hd, hc⟩ := write2At_some hw
+  exact ⟨.svc run hf hu hd (.write hc (.delivered 0) ⟨Nat.zero_le _, Nat.zero_le _⟩ [] rfl
+      (Syscall.delivers_nil _ (Nat.le_of_lt (call_write_buf hc)))),
+    fun _ h => FailedWrite.not_delivered h⟩
+
 /-- **`via` refuses a policy that does not make progress**: the run `trap_eagain_possible`
 evaluates, checked by `via`, is refused, because `.failed` is not a progressing policy; removing the
 `pol.progress` test from `via` makes this `true`. -/
@@ -520,7 +537,7 @@ above. -/
 theorem fullReady_no_short {page k : Nat} {s t : State} (hf : FullReady page s t)
     (hs : ShortWrite k s t) : False := by
   have hret := hs.ret
-  obtain ⟨w, buf, count, _, hw, hu, hd, hc, hr, _, hk, _, -⟩ := hs
+  obtain ⟨w, buf, count, _, -, hw, hu, hd, hc, hr, _, hk, _, -⟩ := hs
   obtain ⟨_, hmax, _, rfl⟩ := hf w buf count hw hu hd hc (by omega) hr
   rw [(write_frame s 2 _ _).2.2.2.2.1] at hret
   have hlt : count < 2 ^ 64 :=
