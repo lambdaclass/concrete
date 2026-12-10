@@ -22,16 +22,18 @@ the first statement whose judgment fails, or of the return:
 * `Core.Slice0Rules.LocalsUsed@1`: the return's literal fits and `LocalsUsed (Γ, ret)` fails at the
   return (the decisions' "statements left-to-right, then terminator discharge").
 
-Theorems, for every program surface preparation accepts (`Prepared`, the scoping facts of
-`SurfacePreparation.prepareSurface0_spec`):
+Theorems, for every program surface preparation produces (`Scoped`, from the scoping facts of
+`SurfacePreparation.prepareSurface0_spec`; `scoped_of_prepared`):
 
 * `check_first`: every refusal of `checkProgramWith policy` renders, at any location, under the
-  rule `CoreFirst` selects.
-* `check_complete`: a program `CoreFirst` forbids under some rule is refused by the checker.
+  rule `CoreFirst` selects; `rendered_first`: the registered renderer's cause cites that rule.
+* `check_complete`: a program `CoreFirst` forbids under `rule` is refused by the checker under the
+  same policy, with a refusal that renders under exactly `rule`.
 * `CoreFirst.unique`: `CoreFirst` selects at most one rule.
+* `CoreFirst.rule_cases`: it selects only the three rules above, so with `check_first` the
+  checker's other rules (ownership rules, `ProgramPermitted@1`) are never reported on slice 0.
 * `coreFirst_iff_not_admitted`: on the static policy, `CoreFirst` selects a rule exactly when
-  `Core.Slice0Rules.Admitted` fails, so `Admitted@1` is the umbrella judgment the three rules refine;
-  the checker's fallback rules (ownership rules, `ProgramPermitted@1`) are never selected.
+  `Core.Slice0Rules.Admitted` fails; `Admitted@1` is the conjunction the three rules refine.
 -/
 
 namespace Concrete.Frontend.CoreRefusals

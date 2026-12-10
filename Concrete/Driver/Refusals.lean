@@ -17,60 +17,71 @@ states the other half at the same entry, `Driver.run (Driver.production profile)
   relations only: the lexical relation `Surface0.Lexes` of the entry file's bytes (`LexesTo`,
   `Slice0Rules.Lexed@2`), the shared recognition grammar (`Derives`, `DerivesTrace`) over tokens
   whose lexical projection is that relation's token list, the payload-level slice-0 grammar
-  `Surface0.Derives` (`Slice0Rules.Parsed@1`), and the `Slice0Rules` judgments. Neither the
-  registered lexer nor the frozen decoder appears in it.
+  `Surface0.Derives` (`Slice0Rules.Parsed@1`), the `Slice0Rules` judgments, surface
+  preparation's translation to A-normal form (`SurfacePreparation.prepareSurface0`), and the
+  declarative Core typing judgment `StmtOkWith` (`Frontend.CoreRefusals.CoreFirst`). Neither the
+  registered lexer, the frozen decoder nor the Core checker appears in it.
 * `Failure.sourceCause` is the cause a driver failure reports; its rendered diagnostic cites
   exactly `cause.rule` (`Failure.diagnosticAt_iff`).
 * `Verdict profile route input failure` classifies a refusal: outside the slice-0 domain;
   forbidden by the specification under exactly the reported rule; the scanner's digit limit (a
-  resource limit, the program may be valid); a Core-checker refusal transported with the
-  checker's verdict; or a backend stage refusing a program the front end accepts.
+  resource limit, the program may be valid), with the measured digit run that
+  `Slice0Rules.WithinLimit@1` refuses (`DigitLimitMeasured`); or a backend stage refusing a
+  program the front end accepts, with a failure that reports no source cause.
 
 Theorems (every profile, both routes):
 
-* `refusal_sound`: every refusal of the production run satisfies `Verdict`; a lexical, parser or
-  surface refusal is forbidden by the specification under exactly its reported rule. `Verdict`
-  records the class, not the failing stage; that the elaborator, an internal parser step
-  (`ParserCanStep@1`) and stream-coordinate validation never refuse a slice-0 source with an
-  entry file is shown inside the proof, not stated.
+* `refusal_sound`: every refusal of the production run satisfies `Verdict`. Every lexical refusal
+  other than the digit limit, and every parser, surface and Core-checker refusal, is forbidden by
+  the specification under exactly its reported rule. `Verdict` records the class, not the
+  failing stage; that the elaborator, an internal parser step (`ParserCanStep@1`) and
+  stream-coordinate validation never refuse a slice-0 source with an entry file is shown inside
+  the proof, not stated.
 * `forbids_unique`: the specification forbids an input under at most one rule. Stage order fixes
-  the stage; within the parser stage the first out-of-slice event of the derivation fixes the
-  rule (`parse_forbids_unique`), within the surface stage the first violation in source order
-  (`Frontend.SurfaceRefusals.FirstViolation`; a program violating several surface rules is
-  forbidden under the first, and `first_of_violation` gives one whenever any is violated).
+  the stage. Within the parser stage the first out-of-slice event of the derivation fixes the
+  rule (`parse_forbids_unique`); within the surface stage, the first violation in source order
+  (`Frontend.SurfaceRefusals.FirstViolation`); within the Core stage, the first statement in
+  source order without a typing derivation, then the return (`Frontend.CoreRefusals.CoreFirst`).
 * `refusal_complete`: every input `Forbids` names under `rule` is refused with a reported cause
   whose rule is exactly `rule`, or the run stops first at the scanner's digit limit
-  (`DigitLimited`). The resource refusal precedes every later stage and can preempt any rule; a
-  slice-0 program with a literal over the limit is also forbidden under `LiteralTyped@1`, which
-  the run therefore never reports for it.
+  (`DigitLimited`). The resource refusal precedes every later stage and can preempt any rule.
 * `not_forbids_of_ok`: an accepted input is forbidden under no rule.
 
-Rules with a specification judgment here: `Slice0Rules.Lexed@2`, including a decimal leading
-zero (the entry file has no `Surface0.Lexes` derivation; scanner completeness,
-`Concrete.Lex.lexLossless_complete`); `Parsed@1` (no derivation in any slice);
-`AdmittedProduction@3` and `DecimalLiteral@1` (the first out-of-slice event of a derivation cites
-a production `GrammarData.AdmittedAt 0` refuses, or a radix `Slice0Rules.DecimalLiteral` refuses;
-`trace_outOfSlice_refused` shows every such event does); `EntryName@1`, `NamedBinding@1`,
-`FreshLocal@1`, `UnreservedLocal@2`, `LocalBound@1`, `ExpectedTypeLiteral@1`, `ReachableBody@1`
-and `Returns@1` (through `Frontend.SurfaceRefusals.FirstViolation`). The slice-0 grammar has no
-wildcard binding, so the parser refuses one under `AdmittedProduction@3` before `NamedBinding@1`
-could be reported.
+The theorems fix the reported rule, not its primary span. The precedence decision also asks for
+the earliest primary occurrence within the stage; no theorem here states it.
 
-Not yet linked to a specification judgment (the next round's obligations):
+Rules with a specification judgment here:
 
-* `LiteralTyped@1`, `AdditionFits@1` (checked-overflow admission), `LocalsUsed@1`, `Admitted@1`
-  and the ownership fallback: `Verdict.core` carries the checker's verdict (`CoreRefuses`). The
-  obligation is a `Forbids.core` constructor stating, over the prepared program, the first
-  statement in source order whose judgment fails (`¬ LiteralTyped n` for a literal it reads,
-  `¬ AdditionFits` for its operands on the checked route), then `¬ LocalsUsed` at the return,
-  then `¬ Admitted` with the ownership rules; and the checker reporting exactly that rule. The
-  existing evidence is `SurfacePreparation.prepareSurface0_checkProgramWith_first_bad_literal`:
-  the runtime-policy check reports the first literal out of range under `LiteralTyped@1`, and the
-  static check either does too or reports an unproven addition at an earlier statement.
-* Backend-stage refusals (`Verdict.backend`): resource limits, backend policy and validator
-  incompleteness are not yet told apart.
-* Manifest and project refusals occur before a `Source` exists (`Driver/Project.lean`), outside
-  this entry's root.
+* `Slice0Rules.Lexed@2`, including a decimal leading zero: the entry file has no
+  `Surface0.Lexes` derivation (scanner completeness, `Concrete.Lex.lexLossless_complete`).
+* `Parsed@1`: no derivation in any slice.
+* `AdmittedProduction@3` and `DecimalLiteral@1`: the first out-of-slice event of a derivation
+  cites a production `GrammarData.AdmittedAt 0` refuses, or a radix `Slice0Rules.DecimalLiteral`
+  refuses. `trace_outOfSlice_refused` shows that every such event does.
+* `EntryName@1`, `FreshLocal@1`, `UnreservedLocal@2`, `LocalBound@1`, `ExpectedTypeLiteral@1`,
+  `ReachableBody@1` and `Returns@1`, through `Frontend.SurfaceRefusals.FirstViolation`.
+* `LiteralTyped@1`, `AdditionFits@1` (the checked route's static arithmetic policy) and
+  `LocalsUsed@1`, through `Frontend.CoreRefusals.CoreFirst` over the program surface preparation
+  produces.
+  * Every checker refusal of such a program renders under the rule `CoreFirst` selects
+    (`Frontend.CoreRefusals.check_first`, `rendered_first`).
+  * Every rule it selects is refused (`check_complete`).
+  * It selects only these three rules (`CoreFirst.rule_cases`), so the checker reports no
+    ownership rule on slice 0.
+  * `Admitted@1` is their conjunction on the checked route: `CoreFirst` selects a rule exactly
+    when `Slice0Rules.Admitted` fails (`coreFirst_iff_not_admitted`). It is never itself the
+    reported rule.
+
+`NamedBinding@1` has a `FirstViolation` case, but no slice-0 derivation decodes a binding named
+`_`: the slice-0 grammar has no wildcard binding, and the parser refuses one under
+`AdmittedProduction@3`. The case is therefore vacuous and is not counted as covered; that no
+parsed program reaches it is not proved here.
+
+Outside this entry:
+
+* Within the backend class (`Verdict.backend`), resource limits, backend policy and validator
+  incompleteness are not told apart.
+* Manifest and project refusals occur before a `Source` exists (`Driver/Project.lean`).
 
 `WithinLimit@1` is a resource class (`Verdict.digitLimit`, `DigitLimited`), not a language rule.
 `Predictive@1` is a property of the grammar, not of a program.
@@ -1048,11 +1059,12 @@ private theorem admission_verdict {profile : Profile} {input : Source} {stream :
   | missingLocation | unmappedEvidence => exact (clause : False).elim
 
 /-- **Refusal soundness at the driver entry.** Every refusal of the production run, on either
-route and at every profile, is classified by `Verdict`: the input is outside the slice-0 domain;
-the specification forbids it under exactly the reported rule (parser and surface rules); it is a
-lexical or Core-checker refusal (transported, with the stage's own verdict); it exceeds the
-scanner's digit limit (a resource limit); or a backend stage refuses a program the front end
-accepts. No other front-end failure occurs. -/
+route and at every profile, is classified by `Verdict`. The input is outside the slice-0 domain;
+or the specification forbids it under exactly the reported rule (every lexical refusal other than
+the digit limit, and every parser, surface and Core-checker refusal); or it exceeds the scanner's
+digit limit, a resource limit carrying the measured digit run; or a backend stage refuses a
+program the front end accepts, with a failure that reports no source cause. No other front-end
+failure occurs. -/
 theorem refusal_sound {profile : Profile} {route : Route} {input : Source} {f : Failure}
     (ran : run (production profile) route input = .error f) : Verdict profile route input f := by
   by_cases domain : Source.WF input ∧ input.slice = slice0

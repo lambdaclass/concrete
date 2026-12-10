@@ -2,18 +2,32 @@ import Concrete.Driver.Refusals
 import ConcreteChecks.StageInterfaces.DriverRefusals
 
 /-!
-Controls for `Concrete.Driver.Refusals`: for each lexical, parser and surface rule, one program
-the production run refuses under that rule, which the specification forbids under that rule
-alone (`forbids_unique`), and a near-miss it accepts; and programs with two surface violations,
-refused under the first in source order alone. Evidence comes from the
-driver's own run (the kernel evaluates the chain with the parser run taken from the certified
-sparse engine, `Driver.KernelEval.run_of_sparse`) and the module's theorems: the specification's
-verdict on a lexical refusal is `lexical_forbids` applied to the registered lexer's refusal, on a
-parser refusal `parse_refusal_sound` applied to that run, on a surface refusal `surface_forbids`
-applied to the same lexer and parser outputs, and the near-miss is forbidden under no rule by
-`not_forbids_of_ok`. Each near-miss changes only the violating text, plus, where
-removing the violation leaves a local unused or unbound, the one use or binding that keeps the
-near-miss inside slice 0.
+Controls for `Concrete.Driver.Refusals`.
+
+* For each lexical, parser, surface and Core rule: one program the production run refuses under
+  that rule, which the specification forbids under that rule alone (`forbids_unique`), and a
+  near-miss it accepts.
+* Programs with two surface violations, refused under the first in source order alone.
+* For the resource and domain classes:
+  * the digit limit, with its measurement and a malformed token that no digit-limit verdict
+    can cover;
+  * a missing entry file;
+  * a backend resource refusal.
+
+Evidence comes from the driver's own run. The kernel evaluates the chain with the parser run
+taken from the certified sparse engine (`Driver.KernelEval.run_of_sparse`). The module's
+theorems supply the specification's verdict:
+
+* on a lexical refusal, `lexical_forbids` applied to the registered lexer's refusal;
+* on a parser refusal, `parse_refusal_sound` applied to that run;
+* on a surface refusal, `surface_forbids` applied to the same lexer and parser outputs;
+* on a Core refusal, `refusal_sound` applied to that run, whose other classes the reported
+  cause excludes;
+* for the near-miss, `not_forbids_of_ok`, which forbids it under no rule.
+
+Each near-miss changes only the violating text. Where removing the violation would leave a
+local unused or unbound, it also adds the one use or binding that keeps the near-miss inside
+slice 0.
 -/
 
 namespace ConcreteChecks.StageInterfaces.RefusalSpec
@@ -335,41 +349,73 @@ example : SurfaceRefusedUnder .checked r"fn main() -> u8 { return 042; }" ⟨``S
     accepted_of_ok (Driver.KernelEval.ok_of_sparse (backend := .lcb) (by decide +kernel)),
     accepted_of_ok (Driver.KernelEval.ok_of_sparse (backend := .lcb) (by decide +kernel))⟩
 
-/-! ### Transported and resource classes
+/-- A refusal the run reports under a rule other than the digit limit's is forbidden by the
+specification under exactly that rule: of `refusal_sound`'s classes, the source is in the slice-0
+domain, the reported rule is not the digit limit's, and a backend failure reports no source cause. -/
+private theorem exactRefusedUnder {route : Route} {text : String} {rule : RuleId}
+    (reported : sourceRuleSparse route text = some rule)
+    (notLimit : rule ≠ ⟨``Slice0Rules.WithinLimit, 1⟩) : SurfaceRefusedUnder route text rule := by
+  obtain ⟨failure, cause, ran, some, sameRule⟩ := reported_of_sparse reported
+  refine ⟨⟨failure, cause, ran, some, sameRule⟩, ?_⟩
+  cases refusal_sound ran with
+  | outsideDomain outside => exact (outside ⟨rfl, rfl⟩).elim
+  | forbidden some' forbidden =>
+    rw [some] at some'
+    cases some'
+    rw [← sameRule]
+    exact only forbidden
+  | digitLimit _ _ =>
+    cases some
+    exact (notLimit (by rw [← sameRule]; rfl)).elim
+  | backend _ none =>
+    rw [some] at none
+    cases none
 
-For a Core-checker or resource refusal, the control shows the rule the run reports and the verdict
-`refusal_sound` assigns that run; the specification link for the Core checker is the next round's
-(the module header of `Concrete.Driver.Refusals` lists it). -/
+/-! ### Core rules -/
 
--- Slice0Rules.LocalsUsed@1 (Core checker, transported): a local never read.
-example : ReportedUnder .checked r"fn main() -> u8 { let x: u8 = 42; return 42; }"
+-- Slice0Rules.LocalsUsed@1: a local never read.
+example : SurfaceRefusedUnder .checked r"fn main() -> u8 { let x: u8 = 42; return 42; }"
       ⟨``Slice0Rules.LocalsUsed, 1⟩ ∧
-    ReportedUnder .unchecked r"fn main() -> u8 { let x: u8 = 42; return 42; }"
+    SurfaceRefusedUnder .unchecked r"fn main() -> u8 { let x: u8 = 42; return 42; }"
       ⟨``Slice0Rules.LocalsUsed, 1⟩ ∧
     Accepted .checked r"fn main() -> u8 { let x: u8 = 42; return x; }" ∧
     Accepted .unchecked r"fn main() -> u8 { let x: u8 = 42; return x; }" :=
-  ⟨reportedUnder_of_sparse (by decide +kernel), reportedUnder_of_sparse (by decide +kernel),
+  ⟨exactRefusedUnder (by decide +kernel) (by decide), exactRefusedUnder (by decide +kernel) (by decide),
     accepted_of_ok (Driver.KernelEval.ok_of_sparse (backend := .lcb) (by decide +kernel)),
     accepted_of_ok (Driver.KernelEval.ok_of_sparse (backend := .lcb) (by decide +kernel))⟩
 
--- Slice0Rules.LiteralTyped@1 (Core checker, transported): a literal outside `u8`.
-example : ReportedUnder .checked r"fn main() -> u8 { return 256; }" ⟨``Slice0Rules.LiteralTyped, 1⟩ ∧
-    ReportedUnder .unchecked r"fn main() -> u8 { return 256; }" ⟨``Slice0Rules.LiteralTyped, 1⟩ ∧
+-- Slice0Rules.LiteralTyped@1: a literal outside `u8`.
+example : SurfaceRefusedUnder .checked r"fn main() -> u8 { return 256; }" ⟨``Slice0Rules.LiteralTyped, 1⟩ ∧
+    SurfaceRefusedUnder .unchecked r"fn main() -> u8 { return 256; }" ⟨``Slice0Rules.LiteralTyped, 1⟩ ∧
     Accepted .checked r"fn main() -> u8 { return 255; }" ∧
     Accepted .unchecked r"fn main() -> u8 { return 255; }" :=
-  ⟨reportedUnder_of_sparse (by decide +kernel), reportedUnder_of_sparse (by decide +kernel),
+  ⟨exactRefusedUnder (by decide +kernel) (by decide), exactRefusedUnder (by decide +kernel) (by decide),
     accepted_of_ok (Driver.KernelEval.ok_of_sparse (backend := .lcb) (by decide +kernel)),
     accepted_of_ok (Driver.KernelEval.ok_of_sparse (backend := .lcb) (by decide +kernel))⟩
 
--- Slice0Rules.AdditionFits@1 (checked-overflow admission, transported): the checked route
--- refuses a constant sum outside `u8`; the near-miss fits, and the unchecked route, which wraps,
--- accepts the overflowing sum itself.
-example : ReportedUnder .checked r"fn main() -> u8 { return 200 + 56; }" ⟨``Slice0Rules.AdditionFits, 1⟩ ∧
+-- Precedence within the Core stage: a literal outside `u8` in the first statement precedes the
+-- local the return leaves unused.
+example : SurfaceRefusedUnder .checked r"fn main() -> u8 { let x: u8 = 256; return 42; }"
+      ⟨``Slice0Rules.LiteralTyped, 1⟩ ∧
+    SurfaceRefusedUnder .unchecked r"fn main() -> u8 { let x: u8 = 256; return 42; }"
+      ⟨``Slice0Rules.LiteralTyped, 1⟩ :=
+  ⟨exactRefusedUnder (by decide +kernel) (by decide), exactRefusedUnder (by decide +kernel) (by decide)⟩
+
+-- Slice0Rules.AdditionFits@1 (the checked route's static arithmetic policy): the checked route
+-- refuses a constant sum outside `u8`, and the near-miss fits. The unchecked route checks the sum
+-- at run time (it traps on overflow), so it accepts the overflowing sum itself and the
+-- specification forbids it there under no rule.
+example : SurfaceRefusedUnder .checked r"fn main() -> u8 { return 200 + 56; }" ⟨``Slice0Rules.AdditionFits, 1⟩ ∧
     Accepted .checked r"fn main() -> u8 { return 200 + 55; }" ∧
     Accepted .unchecked r"fn main() -> u8 { return 200 + 56; }" :=
-  ⟨reportedUnder_of_sparse (by decide +kernel),
+  ⟨exactRefusedUnder (by decide +kernel) (by decide),
     accepted_of_ok (Driver.KernelEval.ok_of_sparse (backend := .lcb) (by decide +kernel)),
     accepted_of_ok (Driver.KernelEval.ok_of_sparse (backend := .lcb) (by decide +kernel))⟩
+
+/-! ### Resource and domain classes
+
+For these refusals the control shows the run's failure and the verdict `refusal_sound` assigns it.
+-/
 
 /-- A decimal literal of exactly the scanner's digit bound (`Lex.integerDigitLimit`). -/
 private def boundDigits : String := String.ofList (List.replicate Concrete.Lex.integerDigitLimit '9')
@@ -386,5 +432,143 @@ example : ReportedUnder .checked ("fn main() -> u8 { return 9" ++ boundDigits ++
       true :=
   ⟨reportedUnder_of_sparse (by decide +kernel), reportedUnder_of_sparse (by decide +kernel),
     by decide +kernel⟩
+
+/-- The limit of the registered lexer's digit-limit refusal of `text`, if it refuses with one. -/
+private def digitLimitTag (text : String) : Option Nat :=
+  match Concrete.Lex.lexStream (sourceOf text) with
+  | .error (.source (.lexical (.digitLimit limit) _)) => some limit
+  | _ => none
+
+/-- The registered lexer's digit-limit refusal carries the measurement (`measured_of_lexStream`). -/
+private theorem measured_of_tag {text : String} {limit : Nat} (tagged : digitLimitTag text = some limit) :
+    DigitLimitMeasured (sourceOf text) limit := by
+  unfold digitLimitTag at tagged
+  split at tagged
+  · rename_i limit' span refused
+    cases tagged
+    exact measured_of_lexStream refused
+  · cases tagged
+
+/-- No digit-limit measurement holds for a source whose entry file decodes to at most
+`Lex.integerDigitLimit` scalars: the measured run lies in the decoded scalars
+(`Lex.digitRunExceeds_length`). -/
+private theorem not_measured {text : String}
+    (short : (match (sourceOf text).project.fileAt (sourceOf text).entryFile with
+      | some file =>
+        match Concrete.Lex.decodeUtf8 (ByteArray.mk file.source.toBytes.toArray).data.toList with
+        | .ok scalars => decide (scalars.length ≤ Concrete.Lex.integerDigitLimit)
+        | .error _ => true
+      | none => true) = true) (limit : Nat) :
+    ¬ DigitLimitMeasured (sourceOf text) limit := by
+  rintro ⟨rfl, file, found, exceeds⟩
+  obtain ⟨scalars, decodes, over⟩ := Concrete.Lex.digitRunExceeds_length exceeds
+  rw [found] at short
+  dsimp only at short
+  rw [Concrete.Lex.decode_ok_iff.mpr decodes] at short
+  exact absurd (of_decide_eq_true short) (Nat.not_le.mpr over)
+
+-- The digit limit is a measurement, not a tag. The registered lexer's digit-limit refusal of the
+-- over-limit literal carries a digit run `WithinLimit@1` refuses. A radix prefix with no digits
+-- is a malformed token: no digit-limit verdict covers it, whatever limit a scanner tagged it with,
+-- and the run refuses it under `Lexed@2`, exactly.
+set_option maxHeartbeats 1000000 in
+example : DigitLimitMeasured (sourceOf ("fn main() -> u8 { return 9" ++ boundDigits ++ "; }"))
+      Concrete.Lex.integerDigitLimit ∧
+    (∀ limit, ¬ DigitLimitMeasured (sourceOf r"fn main() -> u8 { return 0x; }") limit) ∧
+    SurfaceRefusedUnder .checked r"fn main() -> u8 { return 0x; }" ⟨``Slice0Rules.Lexed, 2⟩ :=
+  ⟨measured_of_tag (by decide +kernel), not_measured (by decide +kernel),
+    exactRefusedUnder (by decide +kernel) (by decide)⟩
+
+/-- A source whose entry file is missing. -/
+private def missingEntry (text : String) : Source := { sourceOf text with entryFile := ⟨1⟩ }
+
+/-- A missing entry file is outside the slice-0 domain, and the specification forbids the source
+under no rule: every `Forbids` constructor reads the entry file. -/
+private theorem not_forbids_missing {route : Route} {input : Source} {rule : RuleId}
+    (missing : (input.project.fileAt input.entryFile).isSome = false) : ¬ Forbids route input rule := by
+  intro forbidden
+  have file : ∃ file, input.project.fileAt input.entryFile = some file := by
+    cases forbidden with
+    | lexical _ found _ => exact ⟨_, found⟩
+    | parse parseForbidden =>
+      cases parseForbidden with
+      | malformed _ lexes _ | outsideProduction _ lexes _ _ _ _ | nonDecimal _ lexes _ _ _ _ =>
+        obtain ⟨file, found, -⟩ := lexes
+        exact ⟨file, found⟩
+    | surface _ lexes _ _ | core _ lexes _ _ _ =>
+      obtain ⟨file, found, -⟩ := lexes
+      exact ⟨file, found⟩
+  obtain ⟨_, found⟩ := file
+  rw [found] at missing
+  cases missing
+
+/-- The run on `input` stops at the registered lexer with a missing entry file. -/
+private def missingSparse (route : Route) (input : Source) : Bool :=
+  match Driver.KernelEval.runSparse (Driver.production profile) route input with
+  | some (.error (.lex (.missingFile _))) => true
+  | _ => false
+
+private theorem missing_of_sparse {route : Route} {input : Source} (h : missingSparse route input = true) :
+    ∃ file, Driver.run (Driver.production profile) route input = .error (.lex (.missingFile file)) := by
+  unfold missingSparse at h
+  split at h
+  · rename_i file sparse
+    exact ⟨file, Driver.KernelEval.run_of_sparse sparse⟩
+  · cases h
+
+/-- The entry file of `missingEntry` is missing. -/
+private theorem missing :
+    ((missingEntry r"fn main() -> u8 { return 42; }").project.fileAt
+      (missingEntry r"fn main() -> u8 { return 42; }").entryFile).isSome = false := by
+  decide +kernel
+
+-- Outside the domain: with the entry file missing, the run refuses before lexing, the input is
+-- outside the slice-0 domain (`Verdict.outsideDomain`'s premise), and the specification forbids
+-- it under no rule. The same text as the entry file is accepted.
+example : (∃ file, Driver.run (Driver.production profile) .checked (missingEntry r"fn main() -> u8 { return 42; }") =
+        .error (.lex (.missingFile file))) ∧
+    ¬ (Source.WF (missingEntry r"fn main() -> u8 { return 42; }") ∧
+      (missingEntry r"fn main() -> u8 { return 42; }").slice = slice0) ∧
+    (∀ rule, ¬ Forbids .checked (missingEntry r"fn main() -> u8 { return 42; }") rule) ∧
+    Accepted .checked r"fn main() -> u8 { return 42; }" :=
+  ⟨missing_of_sparse (by decide +kernel), fun ⟨wf, _⟩ => Bool.false_ne_true (missing.symm.trans wf),
+    fun _ => not_forbids_missing missing,
+    accepted_of_ok (Driver.KernelEval.ok_of_sparse (backend := .lcb) (by decide +kernel))⟩
+
+/-- The production profile with no SSA validation budget. -/
+private abbrev noWork : Profile := { profile with maxSSAWork := 0 }
+
+/-- The run at `noWork` stops at a backend stage with a resource refusal. -/
+private def resourceSparse (route : Route) (text : String) : Bool :=
+  match Driver.KernelEval.runSparse (Driver.production noWork) route (sourceOf text) with
+  | some (.error (.stage (.resource _))) => true
+  | _ => false
+
+/-- A backend resource refusal is classified as a backend refusal, so the front end accepts the
+program: of `refusal_sound`'s classes, the source is in the slice-0 domain and a backend failure
+reports no source cause. -/
+private theorem backend_of_sparse {route : Route} {text : String} (h : resourceSparse route text = true) :
+    ∃ bound, Driver.run (Driver.production noWork) route (sourceOf text) = .error (.stage (.resource bound)) ∧
+      (Failure.stage (.resource bound)).sourceCause = none ∧ FrontAccepts noWork route (sourceOf text) := by
+  unfold resourceSparse at h
+  split at h
+  · rename_i bound sparse
+    have ran := Driver.KernelEval.run_of_sparse sparse
+    refine ⟨bound, ran, rfl, ?_⟩
+    cases refusal_sound ran with
+    | outsideDomain outside => exact (outside ⟨rfl, rfl⟩).elim
+    | forbidden reported _ => cases reported
+    | backend accepted _ => exact accepted
+  · cases h
+
+-- A backend refusal: with no SSA validation budget, the run refuses a program the front end accepts
+-- with a resource limit that reports no source cause (`Verdict.backend`). At the production
+-- profile the run accepts the program, so the specification forbids it under no rule.
+example : (∃ bound, Driver.run (Driver.production noWork) .checked (sourceOf r"fn main() -> u8 { return 42; }") =
+        .error (.stage (.resource bound)) ∧ (Failure.stage (.resource bound)).sourceCause = none ∧
+        FrontAccepts noWork .checked (sourceOf r"fn main() -> u8 { return 42; }")) ∧
+    Accepted .checked r"fn main() -> u8 { return 42; }" :=
+  ⟨backend_of_sparse (by decide +kernel),
+    accepted_of_ok (Driver.KernelEval.ok_of_sparse (backend := .lcb) (by decide +kernel))⟩
 
 end ConcreteChecks.StageInterfaces.RefusalSpec
