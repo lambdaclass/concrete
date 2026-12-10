@@ -108,8 +108,13 @@ its session; at the deadline the whole group is killed (`kill -KILL -- -PGID`). 
 ended is read from `/proc/PID/stat` (field 52, its wait status) while it is a zombie, before it
 is reaped, because Lean's `Child.wait` reports a death by signal `s` as `128 + s`, the same value
 as `exit (128 + s)`: a SIGABRT death would otherwise read as the trap status 134. This needs
-Linux 3.5 or later. The process id is read through `childPid`, not Lean's `Child.pid`, which
-leaks the child and its two pipe descriptors on every call (Lean 4.35). In CI run 48467509245
+Linux 3.17 or later (`/proc/thread-self`). Each child executes its program through a link named
+by a token fresh for that child (`Spawner`), which the kernel records as the process name, and an
+ending is taken only from a zombie under the call's own token (`watch`), so a call never takes
+another child's ending. A child that renames itself or executes another program loses its token
+and is refused (`INFRA`); the builders and images do neither. The process id is read through
+`childPid`, not Lean's `Child.pid`, which leaks the child and its two pipe descriptors on every
+call (Lean 4.35). In CI run 48467509245
 (aarch64, bound 4) that exhausted the descriptor limit: shard 6 of 8 recorded 31,273 passes, then
 every later case was `INFRA` (`too many open files`). One leak remains by design: a process that
 leaves its session and holds the pipes past the grace period keeps them, and the thread reading
@@ -150,23 +155,70 @@ structure Run where
   group was killed for that; the run then counts as timed out. -/
   heldOpen : Bool := false
 
-/-- The ending recorded in `/proc/PID/stat` when `pid` is an unreaped zombie, else `none`.
-Field 52 (`exit_code`) is the wait status: the low seven bits are the terminating signal, or
-zero and bits 8 to 15 are the exit status. Refused: a process whose parent (field 4) is not
-`parent`, and a zombie that does not lead its own session and process group (fields 5 and 6),
-as every process `runProcess` starts does. -/
-def zombieEnding (parent pid : UInt32) : IO (Option Ending) := do
-  let stat ← IO.FS.readFile s!"/proc/{pid}/stat"
-  -- The command name (field 2) is parenthesized and may contain spaces and parentheses.
-  let fields := ((stat.splitOn ")").getLastD "").trimAscii.toString.splitOn " "
-  unless fields.length ≥ 50 do throw (IO.userError s!"/proc/{pid}/stat has {fields.length + 2} fields")
-  unless fields[1]! == toString parent do
-    throw (IO.userError s!"/proc/{pid}/stat: parent {fields[1]!}, not this process ({parent})")
-  unless fields[0]! == "Z" do return none
-  unless fields[2]! == toString pid && fields[3]! == toString pid do
-    throw (IO.userError s!"/proc/{pid}/stat: group {fields[2]!}, session {fields[3]!}, not its own")
-  let some status := fields[49]!.toNat? | throw (IO.userError s!"/proc/{pid}/stat exit_code {fields[49]!}")
-  return some (if status % 128 == 0 then .exited (status / 256 % 256) else .signaled (status % 128))
+/-- The first file named `name` in a directory of `PATH`. -/
+def onPath (name : String) : IO FilePath := do
+  for d in ((← IO.getEnv "PATH").getD "").splitOn ":" do
+    let path := FilePath.mk d / name
+    if !d.isEmpty && (← path.pathExists) then return path
+  throw (IO.userError s!"no {name} on PATH")
+
+/-- The fields of `/proc/PID/stat` that `runProcess` reads. -/
+structure Stat where
+  /-- Field 2, the command name: what the kernel set at the process's last `execve`, the last
+  component of the path it executed (at most 15 bytes), or before any `execve` the name of the
+  thread that forked it. -/
+  name : String
+  /-- Fields 3 to 6. -/
+  state : String
+  parent : String
+  group : String
+  session : String
+  /-- Field 52 (`exit_code`): a zombie's wait status. -/
+  exitCode : String
+
+/-- Read `/proc/PID/stat`. Refused: a file that does not start with `PID (`, has no `)` after the
+name, or has fewer than 52 fields. -/
+def readStat (pid : UInt32) : IO Stat := do
+  let path := s!"/proc/{pid}/stat"
+  let text ← IO.FS.readFile path
+  let malformed := IO.userError s!"{path}: {text.quote}"
+  -- The name is parenthesized and may contain spaces and parentheses: it ends at the last `)`.
+  let some afterPid := text.dropPrefix? s!"{pid} (" | throw malformed
+  let parts := afterPid.toString.splitOn ")"
+  let fields := (parts.getLastD "").trimAscii.toString.splitOn " "
+  unless parts.length ≥ 2 && fields.length ≥ 50 do throw malformed
+  return ⟨")".intercalate parts.dropLast, fields[0]!, fields[1]!, fields[2]!, fields[3]!, fields[49]!⟩
+
+/-- How `runProcess` sees its child. -/
+inductive Seen where
+  /-- Forked but not yet executing its program: it still has the forking thread's name. -/
+  | starting
+  /-- Running its program, under its token. -/
+  | running
+  /-- A zombie under its token, with this wait status decoded. -/
+  | ended (e : Ending)
+
+/-- What `/proc/PID/stat` shows of `pid`, taken as the child that the calling `runProcess` forked
+from the thread named `forker` of this process (`parent`) and that executes its program under the
+name `token`, which no other process this harness starts has. Refused: a process whose parent is
+not `parent`; a process named neither `token` nor `forker`, or a zombie not named `token` (in either
+case it is not this call's child, or this call's child never executed its program); a zombie under
+`token` that does not lead its own session and process group, as every child `runProcess` starts
+does. A zombie's wait status (field 52) has the terminating signal in its low seven bits, or zero
+there and the exit status in bits 8 to 15. -/
+def watch (parent : UInt32) (forker token : String) (pid : UInt32) : IO Seen := do
+  let s ← readStat pid
+  unless s.parent == toString parent do
+    throw (IO.userError s!"/proc/{pid}/stat: parent {s.parent}, not this process ({parent})")
+  if s.name == token then
+    unless s.state == "Z" do return .running
+    unless s.group == toString pid && s.session == toString pid do
+      throw (IO.userError s!"/proc/{pid}/stat: group {s.group}, session {s.session}, not its own")
+    let some status := s.exitCode.toNat? | throw (IO.userError s!"/proc/{pid}/stat exit_code {s.exitCode}")
+    return .ended (if status % 128 == 0 then .exited (status / 256 % 256) else .signaled (status % 128))
+  if s.name == forker && s.state != "Z" then return .starting
+  throw (IO.userError s!"process {pid} is named {s.name.quote} (state {s.state}), not {token}: it is not \
+    the child this runProcess call started, or that child never executed its program")
 
 /-- How the runtime lays out an `IO.Process.Child`: its three standard stream fields (a handle,
 or `()` for a stream that is not piped), then the process id as a 32-bit scalar, which is where
@@ -186,34 +238,43 @@ field and never releases the child, so every call leaks the `Child` and the hand
 `stdout` and `stderr` piped, two open descriptors per process. `lean --run` cannot bind a new
 `@[extern]` to that function with a borrowed child (the interpreter finds only the symbols of
 compiled declarations), so this reads the field through `ChildLayout`, which depends on the
-runtime's private object layout. Three checks guard it: `selftest` compares this with `Child.pid`
-on one process (leaking that one); `zombieEnding` refuses a process id whose `/proc` entry is not
-a child of this process; and `Children.claim` refuses an id another `runProcess` call is waiting
-on. Lean fixed `Child.pid` upstream (leanprover/lean4#15653, first released in v4.37.0-rc1, which
-borrows the child); this function and `ChildLayout` go when the toolchain reaches a release with
-that fix (docs/project/upstream/lean-process-pid-leak.md). -/
+runtime's private object layout. `selftest` compares this with `Child.pid` on one process (leaking
+that one). Whatever id this returns, `runProcess` takes nothing from it unless `/proc` shows that
+id under the token of the call's own child (`watch`). Lean fixed `Child.pid` upstream
+(leanprover/lean4#15653, first released in v4.37.0-rc1, which borrows the child); this function
+and `ChildLayout` go when the toolchain reaches a release with that fix
+(docs/project/upstream/lean-process-pid-leak.md). -/
 @[implemented_by childPidUnsafe]
 opaque childPid {cfg : IO.Process.StdioConfig} (child : @& IO.Process.Child cfg) : UInt32
 
-/-- The process ids of the children that `runProcess` calls sharing this value are waiting on.
-Every worker of a run shares its stage's (`Config.children`). A call claims its child's id before
-it reads `/proc` and releases it before it reaps the child, so while the id is claimed the zombie
-or the live child still holds it and the kernel cannot have given it to another process. A call
-whose id is already claimed is refused: that id is another call's child, so `childPid` did not
-read this call's, and `zombieEnding` must not take that child's ending for this one's. -/
-structure Children where
-  ids : IO.Ref (Std.HashSet UInt32)
+/-- The names `runProcess` gives its children. Each child executes a symbolic link to its program
+in `dir`, renamed to the child's token `child-N` (N from `next`, so no two children of one spawner
+share a token) while the child runs, so the kernel records the token as the child's name, and its
+zombie keeps it. A link is made once per program path (`ln -s`) and kept idle between children
+(`idle`, by target path). -/
+structure Spawner where
+  dir : FilePath
+  next : IO.Ref Nat
+  idle : IO.Ref (Std.HashMap String (List FilePath))
 
-def Children.new : IO Children := return ⟨← IO.mkRef {}⟩
+def Spawner.new (dir : FilePath) : IO Spawner := return ⟨dir, ← IO.mkRef 0, ← IO.mkRef {}⟩
 
-/-- Claim `pid` for the calling `runProcess`, or refuse it if another call holds it. -/
-def Children.claim (c : Children) (pid : UInt32) : IO Unit := do
-  let fresh ← c.ids.modifyGet fun s => (!s.contains pid, s.insert pid)
-  unless fresh do
-    throw (IO.userError s!"process {pid} is already another runProcess call's child; the process id \
-      read for this child is not its own")
+def Spawner.fresh (s : Spawner) : IO Nat := s.next.modifyGet fun n => (n, n + 1)
 
-def Children.release (c : Children) (pid : UInt32) : IO Unit := c.ids.modify (·.erase pid)
+/-- An idle link to `target`, or a new one. -/
+def Spawner.take (s : Spawner) (target : FilePath) : IO FilePath := do
+  let key := target.toString
+  let idle ← s.idle.modifyGet fun m => match m.getD key [] with
+    | l :: rest => (some l, m.insert key rest)
+    | [] => (none, m)
+  if let some l := idle then return l
+  let link := s.dir / s!"link-{← s.fresh}"
+  let out ← IO.Process.output { cmd := "ln", args := #["-s", "--", key, link.toString] }
+  unless out.exitCode == 0 do throw (IO.userError s!"ln -s {key} {link}: exit {out.exitCode}, {out.stderr.quote}")
+  return link
+
+def Spawner.give (s : Spawner) (target link : FilePath) : IO Unit :=
+  s.idle.modify fun m => m.insert target.toString (link :: m.getD target.toString [])
 
 /-- Kill every process of the group `pgid`. -/
 def killGroup (pgid : UInt32) (signal : String := "KILL") : IO Unit := do
@@ -221,34 +282,49 @@ def killGroup (pgid : UInt32) (signal : String := "KILL") : IO Unit := do
     { cmd := "kill", args := #[s!"-{signal}", "--", s!"-{pgid}"], stdin := .null, stdout := .null, stderr := .null }
   discard kill.wait
 
-/-- Run a process in its own session with a deadline, reading both pipes concurrently. Its id is
-claimed in `children` (`Children.claim`) until its ending is read. `started` receives the process
-id once it runs (the signal and ownership controls use it). -/
-def runProcess (children : Children) (cmd : String) (args : Array String) (cwd : FilePath)
-    (timeoutMs : Nat) (started : UInt32 → IO Unit := fun _ => pure ()) : IO Run := do
+/-- Watch `pid` (`watch`) until it ends under `token` or `deadline` passes; at the deadline, kill
+its group, but only if `/proc` has shown it running under `token`, else refuse it. `started`
+receives `pid` once it is seen running. -/
+def awaitEnding (self : UInt32) (forker token : String) (pid : UInt32) (deadline : Nat)
+    (started : UInt32 → IO Unit) : IO Ending := do
+  let mut delay := 1
+  let mut running := false
+  repeat
+    match ← watch self forker token pid with
+    | .ended e => return e
+    | .running => unless running do
+        running := true
+        started pid
+    | .starting => pure ()
+    if (← IO.monoMsNow) > deadline then
+      unless running do throw (IO.userError s!"process {pid}: not running under {token} by the deadline")
+      killGroup pid
+      return .timedOut
+    IO.sleep delay.toUInt32
+    delay := min (delay * 2) 20
+  return .timedOut
+
+/-- `runProcess` once its link is named `token`: start `named` and read how it ended. -/
+def runChild (cmd : String) (named : FilePath) (token : String) (args : Array String) (cwd : FilePath)
+    (timeoutMs : Nat) (started : UInt32 → IO Unit) (watched : UInt32 → IO UInt32) : IO Run := do
+  -- The name the child has between `fork` and `execve`: that of this thread, which forks it.
+  let forker := ((← IO.FS.readFile "/proc/thread-self/comm").dropEndWhile (· == '\n')).toString
   let child ← IO.Process.spawn
-    { cmd, args, cwd, stdin := .null, stdout := .piped, stderr := .piped, setsid := true }
-  let pid := childPid child
+    { cmd := named.toString, args, cwd, stdin := .null, stdout := .piped, stderr := .piped, setsid := true }
+  let read := childPid child
   let self ← IO.Process.getPID
   let out ← IO.asTask child.stdout.readBinToEnd .dedicated
   let err ← IO.asTask child.stderr.readBinToEnd .dedicated
-  children.claim pid
-  let (ending, deadline) ← tryFinally (do
-      started pid
-      let deadline := (← IO.monoMsNow) + timeoutMs
-      let mut delay := 1
-      let mut ending := Ending.timedOut
-      repeat
-        if let some e ← zombieEnding self pid then
-          ending := e
-          break
-        if (← IO.monoMsNow) > deadline then
-          killGroup pid
-          break
-        IO.sleep delay.toUInt32
-        delay := min (delay * 2) 20
-      return (ending, deadline))
-    (children.release pid)
+  let deadline := (← IO.monoMsNow) + timeoutMs
+  let seen ← (do
+      let pid ← watched read
+      return (pid, ← awaitEnding self forker token pid deadline started)).toBaseIO
+  let (pid, ending) ← match seen with
+    | .ok r => pure r
+    | .error e =>
+      -- A refused id: stop this call's own child through the runtime, which knows its id.
+      child.kill
+      throw e
   let mut ending := ending
   -- The zombie keeps the group's id from being reused while the stragglers are killed.
   let reaped ← child.wait
@@ -275,6 +351,30 @@ def runProcess (children : Children) (cmd : String) (args : Array String) (cwd :
     unless ← drained () do return ⟨.timedOut, .empty, .empty, true⟩
   return ⟨ending, ← IO.ofExcept out.get, ← IO.ofExcept err.get, heldOpen⟩
 
+/-- Run a process in its own session with a deadline, reading both pipes concurrently. `cmd` is
+an absolute path or a name looked up on `PATH` (`onPath`); a relative path is refused. The child
+executes `cmd` through a link named by its own token (`Spawner`), so its program sees that link's
+path as `argv[0]`. Its ending is read from `/proc` (`watch`) under that token, before it is
+reaped. `started` receives the process id once `/proc` shows the child running under its token
+(the signal and pairing controls use it). `watched` gives the id to watch from the one `childPid`
+read; `run` passes it through, and the ownership control substitutes another call's child. A call
+whose watched id does not show its token is refused; its own child is then sent `SIGTERM` by the
+runtime (`Child.kill`, which uses the runtime's id) and left unreaped. -/
+def runProcess (spawner : Spawner) (cmd : String) (args : Array String) (cwd : FilePath)
+    (timeoutMs : Nat) (started : UInt32 → IO Unit := fun _ => pure ())
+    (watched : UInt32 → IO UInt32 := pure) : IO Run := do
+  let target ← if !cmd.contains '/' then onPath cmd
+    else if (FilePath.mk cmd).isAbsolute then pure (FilePath.mk cmd)
+    else throw (IO.userError s!"runProcess {cmd}: a relative path")
+  let token := s!"child-{← spawner.fresh}"
+  -- The kernel keeps 15 bytes of a name (`TASK_COMM_LEN`).
+  unless token.utf8ByteSize ≤ 15 do throw (IO.userError s!"token {token} is longer than 15 bytes")
+  let link ← spawner.take target
+  let named := spawner.dir / token
+  IO.FS.rename link named
+  tryFinally (runChild cmd named token args cwd timeoutMs started watched)
+    (do IO.FS.rename named link; spawner.give target link)
+
 /-! ## Observations and verdicts -/
 
 /-- The staged builders (`stage`). -/
@@ -284,8 +384,8 @@ structure Config where
   /-- The dynamic loader that runs both builders, and the one directory it maps libraries from. -/
   loader : FilePath
   libraryPath : FilePath
-  /-- The process ids the run's `runProcess` calls are waiting on. -/
-  children : Children
+  /-- What names the processes `runProcess` starts (`Spawner`). -/
+  spawner : Spawner
   buildTimeoutMs : Nat := 300000
   imageTimeoutMs : Nat := 20000
 
@@ -316,13 +416,13 @@ write is `missing`, a finding rather than a harness failure. -/
 def observe (cfg : Config) (dir : FilePath) (c : Case) : IO Observation := do
   IO.FS.writeFile (dir / "main.con") c.program.text
   if ← (dir / "out").pathExists then IO.FS.removeDirAll (dir / "out")
-  let build ← runProcess cfg.children cfg.loader.toString #["--library-path", cfg.libraryPath.toString,
+  let build ← runProcess cfg.spawner cfg.loader.toString #["--library-path", cfg.libraryPath.toString,
     (cfg.builder c.route).toString, "build", "main.con", "-o", "out"] dir cfg.buildTimeoutMs
   let mut images := []
   if build.ending == .exited 0 then
     for b in backends do
       let image := dir / "out" / s!"{b}.exe"
-      let r ← if ← image.pathExists then runProcess cfg.children image.toString #[] dir cfg.imageTimeoutMs
+      let r ← if ← image.pathExists then runProcess cfg.spawner image.toString #[] dir cfg.imageTimeoutMs
         else pure ⟨.missing, .empty, .empty, false⟩
       images := images ++ [(b, r)]
   let outputExists ← (dir / "out").pathExists
@@ -473,6 +573,9 @@ def runtimeDigest (files : Array (String × String)) : String :=
 /-- The two builders' file names in a stage and a bundle; every other staged file is the runtime. -/
 def builderNames : List String := ["concrete", "unchecked"]
 
+/-- The writable directory of a stage that holds `runProcess`'s links (`Spawner`); no staged file has its name. -/
+def spawnDir : String := "spawn"
+
 /-- Builders copied to a private, read-only directory, with their identity. -/
 structure Staged where
   dir : FilePath
@@ -490,8 +593,9 @@ def unstage (dir : FilePath) : IO Unit := do
   IO.FS.removeDirAll dir
 
 /-- Copy `b`'s builders, the policy's dynamic loader and every library it maps for them into a
-fresh private directory; make the copies and the directory read-only; check that the loader maps
-every library from that directory and is the policy's; hash the copies. A bundle must reproduce its
+fresh private directory; make the copies and the directory read-only, except an empty writable
+subdirectory `spawnDir` for `runProcess`'s links; check that the loader maps every library from
+that directory and is the policy's; hash the copies. A bundle must reproduce its
 manifest exactly. -/
 def stage (b : Builders) : IO Staged := do
   for v in ["LD_PRELOAD", "LD_AUDIT"] do
@@ -518,7 +622,7 @@ def stage (b : Builders) : IO Staged := do
     let mut libs : Std.HashMap String FilePath := {}
     for exe in builderNames do
       for (name, path) in ← mappedLibraries (dir / loaderName) (dir / exe) libraryPath do
-        if builderNames.contains name || name == loaderName || name == "manifest" then
+        if builderNames.contains name || name == loaderName || name == "manifest" || name == spawnDir then
           throw (IO.userError s!"{exe} needs a library named {name}")
         if let some other := libs[name]? then
           unless other == path do throw (IO.userError s!"{name} resolves to {other} and to {path}")
@@ -528,6 +632,8 @@ def stage (b : Builders) : IO Staged := do
       for (name, path) in ← mappedLibraries (dir / loaderName) (dir / exe) dir do
         unless path == dir / name do
           throw (IO.userError s!"{exe}: the staged loader maps {name} from {path}, outside the stage")
+    -- The one writable directory of the stage: the links `runProcess` starts its children through.
+    IO.FS.createDir (dir / spawnDir)
     IO.setAccessRights dir { user := { read := true, execution := true } }
     let names : List String := builderNames ++ [loaderName] ++ libs.keys
     let files : Array (String × String) ← names.toArray.mapM fun (name : String) => do
@@ -539,7 +645,7 @@ def stage (b : Builders) : IO Staged := do
       runtimeDigest (files.filter (!builderNames.contains ·.1)), ← fileDigest policyPath, target⟩
     let config : Config :=
       { concrete := dir / "concrete", unchecked := dir / "unchecked", loader := dir / loaderName, libraryPath := dir,
-        children := ← Children.new }
+        spawner := ← Spawner.new (dir / spawnDir) }
     let staged : Staged := ⟨dir, config, identity, files⟩
     if let .bundle d := b then
       let recorded ← IO.FS.readFile (d / "manifest")
@@ -808,6 +914,15 @@ structure Ledger where
   next : Nat := 0
   infra : Option String := none
 
+/-- Where `selftest` observes and schedules the workers of `runShard`. Each hook runs in the worker
+that reached it, outside the `Ledger` mutex. -/
+structure Hooks where
+  /-- Worker `k` tried to claim a case and got this position (`none`: refused). -/
+  claimed : Nat → Option Nat → IO Unit := fun _ _ => pure ()
+  /-- Worker `k` left the critical section that wrote the line of case `id`; it has done nothing
+  since. -/
+  recorded : Nat → Nat → IO Unit := fun _ _ => pure ()
+
 /-- What one `run` of a shard did. -/
 structure Outcome where
   header : Header
@@ -831,10 +946,10 @@ def expectedText : Except String Expected → String
 
 /-- Stage `builders` (`stage`) and run the cases of shard `index/shards` that have no final line
 under the stage's identity, appending to the shard's log in `logDir`. Lines of other identities are
-not counted, so a changed binary, runtime closure or toolchain runs every case again. `recorded`
-receives each id once its line is written (the mid-run replacement control uses it). -/
+not counted, so a changed binary, runtime closure or toolchain runs every case again. `hooks` observe
+and schedule the workers (`Hooks`; `run` passes none). -/
 def runShard (builders : Builders) (atoms index shards jobs seconds : Nat) (logDir : FilePath)
-    (work? : Option FilePath) (recorded : Nat → IO Unit := fun _ => pure ()) : IO Outcome := do
+    (work? : Option FilePath) (hooks : Hooks := {}) : IO Outcome := do
   unless index < shards do throw (IO.userError "--shard I/N needs I < N")
   withStage builders fun staged => do
   let cfg := staged.config
@@ -880,6 +995,7 @@ def runShard (builders : Builders) (atoms index shards jobs seconds : Nat) (logD
         if l.infra.isSome then return none
         set { l with next := l.next + 1 }
         return some l.next
+      hooks.claimed k claim
       let some slot := claim | break
       let some id := todo[slot]? | break
       let some c := cases[id]? | break
@@ -898,8 +1014,8 @@ def runShard (builders : Builders) (atoms index shards jobs seconds : Nat) (logD
         l.log.putStrLn line
         l.log.flush
         if verdict == .infra && l.infra.isNone then set { l with infra := some line }
+      hooks.recorded k id
       entries.modify fun m => m.insert id ⟨verdict, e, line⟩
-      recorded id
   let tasks ← (List.range (max jobs 1)).mapM fun k => IO.asTask (worker k) .dedicated
   for t in tasks do IO.ofExcept t.get
   let elapsedMs := (← IO.monoMsNow) - start
@@ -1032,24 +1148,37 @@ def summary (args : List String) : IO UInt32 := do
   r.standing.print
   return r.standing.status
 
-/-- The first file named `name` in a directory of `PATH`. -/
-def onPath (name : String) : IO FilePath := do
-  for d in ((← IO.getEnv "PATH").getD "").splitOn ":" do
-    let path := FilePath.mk d / name
-    if !d.isEmpty && (← path.pathExists) then return path
-  throw (IO.userError s!"no {name} on PATH")
+/-- The stand-in image of `selftest`'s process controls, run by `lean --run`: it writes the file
+named by its first argument to stderr, waits until the file named by its second exists, and then
+exits with the status its third argument gives or, for a signal name, sends itself that signal. -/
+def imageSource : String := "def main (args : List String) : IO UInt32 := do
+  let [text, barrier, ending] := args | return 2
+  let err ← IO.getStderr
+  err.write (← IO.FS.readBinFile text)
+  err.flush
+  while !(← System.FilePath.pathExists barrier) do IO.sleep 1
+  match ending.toNat? with
+  | some n => return n.toUInt32
+  | none =>
+    let kill ← IO.Process.spawn { cmd := \"kill\", args := #[\"-\" ++ ending, toString (← IO.Process.getPID)] }
+    discard kill.wait
+    IO.sleep 60000
+    return 3
+"
 
 /-- Positive and negative controls through the same route as `run`: the specification's answers
 for five cases, their real observations, planted wrong answers on the expectation side, planted
 faults on the observation side (each one field of a real observation changed), the process
-endings `runProcess` must tell apart, and a process id another `runProcess` call holds; the
+endings `runProcess` must tell apart (a stand-in image that writes the trap line and exits 134
+or dies by SIGABRT, alone and two at once), a process id that is another call's child, a builder
+that renames itself, and a build that exits 0 without images; the
 enumeration's distinct source texts; through `stage` and `runShard`: resume under an unchanged and
 a changed binary, a builder replaced at its path mid-run, a bundle's round trip, a tampered bundle
 and a forged loader; and through `summarize`, on a fixture with two identities of different
 coverage and conflicting verdicts: identity selection, a changed recorded expectation, and missing,
 duplicate, miscounted and empty shard layouts; through `runShard` again: a run stops at its first
-`INFRA` line, two workers failing at once claim no case after the first `INFRA` line and the run
-names that line, and every case at atoms 3 (32,790, one process each) runs under a soft limit of
+`INFRA` line, two workers that both claimed a case and failed (the interleaving forced through
+`Hooks`) claim no case after the first `INFRA` line and the run names that line, and every case at atoms 3 (32,790, one process each) runs under a soft limit of
 256 open descriptors without the count of open descriptors growing. -/
 def selftest (args : List String) : IO UInt32 := do
   let .paths concrete unchecked ← buildersOf args
@@ -1136,26 +1265,97 @@ def selftest (args : List String) : IO UInt32 := do
   discard probe.wait
   check s!"childPid reads the process id Child.pid returns: {viaLayout}" (viaLayout == viaLean && viaLayout != 0)
   -- Process endings.
-  let abrt ← runProcess cfg.children "sleep" #["30"] work 20000 fun pid => killGroup pid "ABRT"
-  check s!"a process killed by SIGABRT ends {abrt.ending.render}, not exit 134" (abrt.ending == .signaled 6)
   let began ← IO.monoMsNow
-  let group ← runProcess cfg.children "find" #[".", "-maxdepth", "0", "-exec", "sleep", "60", ";"] work 300
+  let group ← runProcess cfg.spawner "find" #[".", "-maxdepth", "0", "-exec", "sleep", "60", ";"] work 300
   let took := (← IO.monoMsNow) - began
   check s!"a deadline kills the whole group (find and its sleep): {group.summary} after {took} ms"
     (group.ending == .timedOut && !group.heldOpen && took < 10000)
-  -- A process id another `runProcess` call is waiting on is refused: while `sleep` runs, its id
-  -- (the one `runProcess` claimed) is claimed again, as a second worker reading it would.
-  let second ← IO.mkRef "not tried"
-  let owned ← runProcess cfg.children "sleep" #["30"] work 20000 fun pid => do
-    second.set (← try cfg.children.claim pid; pure "claimed" catch e => pure (toString e))
-    killGroup pid
-  let second ← second.get
-  check s!"a process id another runProcess call is waiting on is refused: {second}"
-    (owned.ending == .signaled 9 && (second.splitOn "already another runProcess call's child").length == 2)
-  -- `true` (coreutils dispatches on the name it is run as, so it is run by its own name here).
-  let truePath ← onPath "true"
-  let none_ ← observe { cfg with concrete := truePath } work ⟨.checked, accepted⟩
+  -- A stand-in image (`imageSource`, run by this `lean`) through `runProcess` and `judge`, against
+  -- the trapping program's answer. Lean's `Child.wait` reports 134 both for `exit 134` and for a
+  -- death by SIGABRT.
+  let leanPath ← IO.appPath
+  unless leanPath.fileName == some "lean" do
+    throw (IO.userError s!"selftest runs under lean --run (the stand-in image runs this lean), not {leanPath}")
+  let imageScript := work / "image.lean"
+  IO.FS.writeFile imageScript imageSource
+  let trapFile := work / "trap-line"
+  IO.FS.writeBinFile trapFile trapBytes
+  let standIn (barrier : FilePath) (ending : String) (started : UInt32 → IO Unit := fun _ => pure ())
+      (watched : UInt32 → IO UInt32 := pure) : IO Run :=
+    runProcess cfg.spawner leanPath.toString #["--run", imageScript.toString, trapFile.toString, barrier.toString, ending]
+      work 60000 started watched
+  let open_ := work / "open"
+  IO.FS.writeFile open_ ""
+  let withImages (r : Run) : Observation := { ot with images := ot.images.map fun (n, _) => (n, r) }
+  let exited ← standIn open_ "134"
+  check s!"a stand-in image that writes the trap line and exits 134 passes as the trapping program: {exited.summary}"
+    (exited.ending == .exited 134 && judge et (withImages exited) == .pass)
+  let aborted ← standIn open_ "ABRT"
+  check s!"a stand-in image that writes the trap line and dies by SIGABRT is a mismatch: {aborted.summary}"
+    (aborted.ending == .signaled 6 && aborted.stderr.data == trapBytes.data && judge et (withImages aborted) == .mismatch)
+  -- Wait (at most 60 s) until `ready`.
+  let await (ready : IO Bool) : IO Unit := do
+    let limit := (← IO.monoMsNow) + 60000
+    while !(← ready) && (← IO.monoMsNow) < limit do IO.sleep 1
+  -- Two calls at once, ten times: one stand-in exits 134, the other dies by SIGABRT, both after
+  -- writing the trap line and both released by one barrier file once `/proc` shows both running.
+  let mut swaps : Array String := #[]
+  for trial in [0:10] do
+    let barrier := work / s!"barrier-{trial}"
+    let running ← IO.mkRef 0
+    let up := fun (_ : UInt32) => running.modify (· + 1)
+    let byExit ← IO.asTask (standIn barrier "134" up) .dedicated
+    let bySignal ← IO.asTask (standIn barrier "ABRT" up) .dedicated
+    await (return (← running.get) == 2)
+    IO.FS.writeFile barrier ""
+    let byExit ← IO.ofExcept byExit.get
+    let bySignal ← IO.ofExcept bySignal.get
+    unless byExit.ending == .exited 134 && bySignal.ending == .signaled 6 do
+      swaps := swaps.push s!"trial {trial}: {byExit.summary} and {bySignal.summary}"
+  check s!"two calls whose stand-ins end at once, by exit 134 and by SIGABRT, each read their own ending (10 runs): {swaps}"
+    swaps.isEmpty
+  -- A misread process id: a call that dies by SIGABRT is given, as its child's id, the id of
+  -- another call's child that exits 134. Both stand-ins are released together once the other
+  -- child runs and the first call has its misread id. The first call must refuse that id (its
+  -- token is not that child's) rather than report the other's exit 134 as its own.
+  let barrier := work / "barrier-misread"
+  let otherPid ← IO.mkRef (none : Option UInt32)
+  let misread ← IO.mkRef false
+  let other ← IO.asTask (standIn barrier "134" (fun pid => otherPid.set (some pid))) .dedicated
+  let first ← IO.asTask (do
+      try
+        let r ← standIn barrier "ABRT" (watched := fun _ => do
+          await (return (← otherPid.get).isSome)
+          misread.set true
+          return (← otherPid.get).getD 0)
+        pure s!"accepted {r.summary}"
+      catch e => pure (toString e)) .dedicated
+  await (return (← otherPid.get).isSome && (← misread.get))
+  IO.FS.writeFile barrier ""
+  let first ← IO.ofExcept first.get
+  let other ← IO.ofExcept other.get
+  check s!"a call given another call's child id refuses it, and that call reads its own ending ({other.summary}): {first}"
+    ((first.splitOn "it is not the child this runProcess call started").length == 2 && other.ending == .exited 134)
+  -- A build that exits 0 and writes no images: the llvm image `concrete build` makes of `return 0`
+  -- (built in its own directory), which exits 0 whatever its arguments, run in the loader's place.
+  -- (Run by the loader it would be executed again: glibc's loader re-executes a static program.)
+  let zeroDir := work / "zero"
+  IO.FS.createDirAll zeroDir
+  IO.FS.writeFile (zeroDir / "main.con") (program ["0"]).text
+  let zeroBuild ← runProcess cfg.spawner cfg.loader.toString #["--library-path", cfg.libraryPath.toString,
+    cfg.concrete.toString, "build", "main.con", "-o", "out"] zeroDir cfg.buildTimeoutMs
+  let zero := zeroDir / "out" / "llvm.exe"
+  let zeroRun ← runProcess cfg.spawner zero.toString #["build", "main.con", "-o", "out"] work cfg.imageTimeoutMs
+  check s!"return 0 builds ({zeroBuild.summary}) to an image that exits 0 with no output: {zeroRun.summary}"
+    (zeroBuild.ending == .exited 0 && zeroRun.ending == .exited 0 && zeroRun.stdout.isEmpty && zeroRun.stderr.isEmpty)
+  let none_ ← observe { cfg with loader := zero } work ⟨.checked, accepted⟩
   check s!"a build that exits 0 without images is a mismatch: {none_.render}" (judge ea none_ == .mismatch)
+  -- A child that renames itself before `/proc` shows its token is refused, not judged: coreutils'
+  -- multicall executable sets its name to its `argv[0]` (`prctl (PR_SET_NAME)`) as it starts.
+  let truePath ← onPath "true"
+  let renamed ← try pure s!"judged {(← observe { cfg with concrete := truePath } work ⟨.checked, accepted⟩).render}"
+    catch e => pure (toString e)
+  check s!"a builder that renames itself is refused: {renamed}" ((renamed.splitOn "it is not the child").length == 2)
   -- The toolchain digest: `sha256sum` agrees with the registered SHA-256 on the policy file.
   if let some policy ← IO.getEnv "CONCRETE_NATIVE_POLICY" then
     let viaTool ← fileDigest policy
@@ -1199,11 +1399,11 @@ def selftest (args : List String) : IO UInt32 := do
   let swapPath := work / "concrete-swapped"
   writeExecutable swapPath (← IO.FS.readBinFile concrete)
   let swapped ← IO.mkRef false
-  let swap ← runShard (.paths swapPath unchecked) atoms 0 shards 1 0 (work / "swap") jobsDir fun _ => do
+  let swap ← runShard (.paths swapPath unchecked) atoms 0 shards 1 0 (work / "swap") jobsDir { recorded := fun _ _ => do
     unless ← swapped.get do
       writeExecutable (work / "concrete-swapped.new") notCompiler
       IO.FS.rename (work / "concrete-swapped.new") swapPath
-      swapped.set true
+      swapped.set true }
   check s!"a concrete binary replaced at its path after the first case changes nothing the run executes: \
     {swap.ran} of {swap.todo} under {swap.identity.key}, {swap.standing.failures.size} failing"
     ((← swapped.get) && swap.identity == first.identity && swap.ran == swap.ids.size &&
@@ -1314,25 +1514,39 @@ def selftest (args : List String) : IO UInt32 := do
     exit {infra.standing.status}, {infra.infra}"
     (infra.ids.size > 1 && infra.ran == 1 && infra.standing.notRun + 1 == infra.ids.size &&
       infra.standing.status == 1 && (infra.infra.any fun l => (l.splitOn "\tINFRA\t").length == 2))
-  -- Two workers whose `main.con` are both directories fail at once on shard 0's four cases, twenty
-  -- times. Each run's log holds one line per claimed case (`ran`), at most one per worker (no case
-  -- is claimed after the first INFRA line is written), and the line the run names is the first
-  -- line of its log. `both` counts the runs in which both workers took a case.
+  -- Two workers whose `main.con` are both directories, on shard 0's four cases, five times, with
+  -- the interleaving forced by `Hooks`: each worker's first claim waits until both have claimed,
+  -- so both run a case; the first worker to reach `Hooks.recorded` after writing its INFRA line
+  -- (it has done nothing since that critical section) is held there until the other has written its own line and tried another claim. That
+  -- claim comes after the first INFRA line was written and must be refused. Each run must write
+  -- two lines, the first INFRA line first, and name it.
   let pairJobs := work / "pair-jobs"
   for k in [0, 1] do IO.FS.createDirAll (pairJobs / s!"job{k}" / "main.con")
   let mut pairFailures : Array String := #[]
-  let mut both := 0
-  for trial in [0:20] do
+  for trial in [0:5] do
     let pairLogs := work / s!"pair-{trial}"
-    let pair ← runShard sources atoms 0 shards 2 0 pairLogs (some pairJobs)
+    let claims ← IO.mkRef 0
+    let first ← IO.mkRef (none : Option Nat)
+    let afterFirst ← IO.mkRef (#[] : Array (Nat × Option Nat))
+    let hooks : Hooks := {
+      claimed := fun k slot => do
+        if (← first.get).isSome then afterFirst.modify (·.push (k, slot))
+        if slot.isSome then
+          if (← claims.modifyGet fun n => (n, n + 1)) < 2 then await (return (← claims.get) ≥ 2)
+      recorded := fun k _ => do
+        let isFirst ← first.modifyGet fun f => if f.isNone then (true, some k) else (false, f)
+        if isFirst then await (return (← afterFirst.get).any (·.1 != k)) }
+    let pair ← runShard sources atoms 0 shards 2 0 pairLogs (some pairJobs) hooks
     let rows := ((← IO.FS.readFile (pairLogs / pair.header.fileName)).splitOn "\n").filter
       fun l => !l.isEmpty && !l.startsWith "#"
-    if pair.ran == 2 then both := both + 1
-    unless pair.ids.size > 2 && pair.ran ≤ 2 && rows.length == pair.ran && pair.infra == rows.head? &&
+    let afterFirst ← afterFirst.get
+    unless pair.ids.size > 2 && pair.ran == 2 && (← claims.get) == 2 && rows.length == 2 &&
+        afterFirst.all (·.2.isNone) && afterFirst.size == 2 && pair.infra == rows.head? &&
         rows.all (fun l => (l.splitOn "\tINFRA\t").length == 2) && pair.standing.status == 1 do
-      pairFailures := pairFailures.push s!"trial {trial}: ran {pair.ran}, {rows.length} lines, named {pair.infra}"
-  check s!"two workers failing at once claim no case after the first INFRA line and name that line \
-    (20 runs, both workers took a case in {both}): {pairFailures}" pairFailures.isEmpty
+      pairFailures := pairFailures.push s!"trial {trial}: ran {pair.ran}, {rows.length} lines, claims after the \
+        first INFRA line {afterFirst}, named {pair.infra}"
+  check s!"two workers that both claimed a case, then failed, take no case after the first INFRA line is \
+    written and name that line (5 runs, interleaving forced): {pairFailures}" pairFailures.isEmpty
   -- Descriptors: every case of atoms 3 (one shard) through `runShard` with four jobs, under a soft
   -- limit of 256 open descriptors (`prlimit`, util-linux like `setsid` below). The builders are
   -- `notCompiler`, so each case runs one process through `runProcess`. The open descriptors
@@ -1360,7 +1574,7 @@ def selftest (args : List String) : IO UInt32 := do
   let peak ← IO.mkRef before
   let fdRun ← tryFinally
     (runShard (.paths notCompilerPath notCompilerPath) fdAtoms 0 1 fdJobs 0 (work / "fds")
-      (some (work / "fd-jobs")) fun _ => do let n ← openFds; peak.modify (max n))
+      (some (work / "fd-jobs")) { recorded := fun _ _ => do let n ← openFds; peak.modify (max n) })
     (setSoftLimit previousLimit)
   let after ← openFds
   let peak ← peak.get
@@ -1373,7 +1587,7 @@ def selftest (args : List String) : IO UInt32 := do
   -- A process that leaves the session and holds the pipes: its pipes, and the threads reading
   -- them, stay open until its `sleep` ends, 20 s later.
   let began ← IO.monoMsNow
-  let escaped ← runProcess cfg.children "setsid" #["-f", "sleep", "20"] work 300
+  let escaped ← runProcess cfg.spawner "setsid" #["-f", "sleep", "20"] work 300
   let took := (← IO.monoMsNow) - began
   check s!"a process that leaves the session holding the pipes does not hang the harness: {escaped.summary} after {took} ms"
     (escaped.ending == .timedOut && escaped.heldOpen && took < 10000)

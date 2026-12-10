@@ -23,10 +23,11 @@ stdout and stderr.
 The programs come from four families: `+` trees over the boundary literals
 `0 1 42 127 128 254 255 256` and the locals `a`, `b`, extra parenthesization, surface defects and
 single-token mutations, each source text once (a repeated text keeps its first row in family
-order). With the default bound of four leaves there are 286,395 programs, so 572,790 cases.
-5,484 programs build on the checked route. On the unchecked route, 5,484 build and exit and 17,655
-build and trap. The bound of three has 32,790 cases, and 1,883 of them trap. The
-specification answers every case (`count` fails otherwise). No checked case traps, because checked
+order). With the default bound of four leaves there are 286,395 programs, so 572,790 cases. The
+expected outcomes below are the specification's predictions (`count`), not observed results: 5,484
+programs are predicted to build on the checked route, and on the unchecked route 5,484 to build and
+exit and 17,655 to build and trap. The bound of three has 32,790 cases, of which 1,883 are
+predicted to trap. The specification answers every case (`count` fails otherwise). No checked case traps, because checked
 admission refuses every addition that can overflow (`AdditionFits`). The unchecked route is what
 puts the trap comparison into the space.
 

@@ -83,3 +83,59 @@ The aarch64 bound-4 run of the `slice0-exhaustive` workflow (CI run 48467509245)
 (`too many open files`) for every case after 31,273 passes in shard 6 of 8. The harness called
 `Child.pid` once per process it started, each with piped `stdout` and `stderr`
 (`changelog.d/2026-12-10-slice0-exhaustive-descriptors.md`).
+
+# `IO.Process.Child.wait` reports a death by signal as an exit status (Lean 4.35.0)
+
+Status: written up for upstream on 2026-12-10, not filed, and not checked against an existing
+issue or a later release. It is a separate defect from the leak above.
+
+## Report
+
+**Title.** `IO.Process.Child.wait` and `Child.tryWait` return `128 + signal` for a child killed
+by a signal, the same value as `exit (128 + signal)`: a caller cannot tell the two apart.
+
+**Affected version.** Lean 4.35.0 on POSIX systems (checked on x86_64 Linux).
+
+**Cause.** In `src/runtime/process.cpp` (POSIX branch) of v4.35.0, `lean_io_process_child_wait`
+decodes the status of `waitpid` as follows (`lean_io_process_child_try_wait` does the same):
+
+```cpp
+    if (WIFEXITED(status)) {
+        return lean_io_result_mk_ok(box_uint32(static_cast<unsigned>(WEXITSTATUS(status))));
+    } else {
+        lean_assert(WIFSIGNALED(status));
+        // use bash's convention
+        return lean_io_result_mk_ok(box_uint32(128 + static_cast<unsigned>(WTERMSIG(status))));
+    }
+```
+
+The result is a `UInt32`, but exit statuses fit in 8 bits, so the signal could be reported
+without a collision (for example, above 255), or the API could return a sum of an exit status and
+a signal. Because the child has been reaped, the caller cannot ask the kernel afterwards.
+
+**Minimal reproducer.** `Repro.lean`:
+
+```lean
+def main : IO Unit := do
+  let byExit ← IO.Process.spawn { cmd := "sh", args := #["-c", "exit 134"] }
+  let bySignal ← IO.Process.spawn { cmd := "sh", args := #["-c", "kill -ABRT $$"] }
+  IO.println s!"exit 134: {← byExit.wait}; killed by SIGABRT: {← bySignal.wait}"
+```
+
+`lean --run Repro.lean` prints `exit 134: 134; killed by SIGABRT: 134`.
+
+**Expected.** The two endings are distinguishable: a process that called `exit (134)` and one that
+SIGABRT killed are different outcomes (the second is a crash).
+
+**Actual.** Both read as 134.
+
+**Workaround.** The exhaustive harness reads each child's wait status from `/proc/PID/stat`
+(field 52, `exit_code`) while the child is an unreaped zombie, and only then calls `Child.wait`.
+It needs the child's process id for that (`childPid`, because of the leak above), and it takes the
+status only from a zombie that `/proc` shows under the child's own name (`watch`).
+
+## Where it was found
+
+Review of the exhaustive harness (round 6): an image that writes the slice-0 trap line and then
+dies by SIGABRT would read as the trap status 134 and pass. The `selftest` control that runs such
+an image is now a `MISMATCH`.
