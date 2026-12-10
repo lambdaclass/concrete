@@ -25,13 +25,18 @@ Usage, from the repository root inside `nix develop`, after `lake build`:
     lake env lean --run scripts/checks/compiler/row_coverage.lean [MANIFEST]
 
 It prints one line per shape (`hit` with the rows, or `MISS`) and the count; a missed shape is a
-measurement, not a failure. It exits 1, and a row is not counted, when the manifest is malformed
-(a line that is not four tab-separated fields, a row before the header, an empty or duplicate id),
-when a `con:` row is not a slice-0 row or its expectation is none of the manifest header's forms,
-or when an accepted row's expectation is not what the registered compiler gives: the front end
-refuses it, the Core evaluator does not exit with its status, or, for a trap row, the registered
-unchecked LCB run does not trap at its slot, or the registered trap table's entry at that slot
-has another kind or another trap line. An expectation is never credited on its own word.
+measurement, not a failure. It exits 1 and credits nothing when the registered manifest validator
+(`scripts/checks/lib/test_manifest.py validate`, the one every gate reads the manifest through)
+refuses the manifest: an unknown trap, refusal or pending-refusal kind, a malformed status, rule,
+origin, stderr or resource field, a resource measurement not above its bound, a duplicate id or
+source, and the rest of its rules. It also exits 1, and a row is not counted, when a line is not
+four tab-separated fields, when a `con:` row is not a slice-0 row or its expectation is none of
+the manifest header's forms, when a refusal row cites a rule the rule registry does not register
+(`registeredRules`), or when an accepted row's expectation is not what the registered compiler
+gives: the front end refuses it, the Core evaluator does not exit with its status, or, for a trap
+row, the registered unchecked LCB run does not trap at its slot, or the registered trap table's
+entry at that slot has another kind (so a trap kind is checked against `TrapKind`) or another
+trap line. An expectation is never credited on its own word.
 -/
 
 open ConcreteSpec ConcreteSpec.StageInterface Concrete
@@ -177,6 +182,19 @@ inductive Claim where
   /-- `refuse STATUS KIND RULE PRIMARY RELATED` or `pending-refusal STATUS KIND`: not counted. -/
   | refusal
 
+/-- The registered rule a refusal row cites as `NAME@REV`, as `slice0_bir.lean`'s
+`checkSourceRefusal` reads it (`STMT-14` names `Slice0Rules.ReachableBody`; a script cannot import
+another script, so it is repeated here), or `none` when the rule registry does not register it. -/
+def citedRule (text : String) : Option ConcreteSpec.Core.RuleId :=
+  match text.splitOn "@" with
+  | [rule, rev] => do
+    let rev ← rev.toNat?
+    let name := if rule == "STMT-14" then ``ConcreteSpec.Core.Slice0Rules.ReachableBody
+      else Lean.Name.str `ConcreteSpec.Core.Slice0Rules rule
+    let cited : ConcreteSpec.Core.RuleId := ⟨name, rev⟩
+    if ConcreteSpec.Core.registeredRules.contains cited then some cited else none
+  | _ => none
+
 /-- The claim of an expectation, or why it is malformed. -/
 def claim : List String → Except String Claim
   | ["exit", status, stderr] =>
@@ -194,8 +212,10 @@ def claim : List String → Except String Claim
       else .error "a resource row with a malformed resource, bound or measurement"
     | none => .error "an exit status that is not a number at most 255"
   | ["refuse", status, kind, rule, primary, related] =>
-    if status.toNat?.isSome && ![kind, rule, primary, related].any (·.isEmpty) then .ok .refusal
-    else .error "a refusal row with a malformed field"
+    if status.toNat?.isNone || [kind, primary, related].any (·.isEmpty) then
+      .error "a refusal row with a malformed field"
+    else if (citedRule rule).isNone then .error s!"a refusal row citing the unregistered rule `{rule}`"
+    else .ok .refusal
   | ["pending-refusal", status, kind] =>
     if status.toNat?.isSome && !kind.isEmpty then .ok .refusal else .error "a refusal row with a malformed field"
   | _ => .error "none of the manifest header's forms"
@@ -242,6 +262,12 @@ def verify (src : Source) : Claim → Except String Unit
 
 def main (args : List String) : IO UInt32 := do
   let manifest := args.headD "tests/manifest.tsv"
+  let validated ← IO.Process.output
+    { cmd := "python3", args := #["-I", "scripts/checks/lib/test_manifest.py", "validate", manifest] }
+  if validated.exitCode != 0 then
+    IO.eprint (validated.stdout ++ validated.stderr)
+    IO.eprintln s!"{manifest}: refused by the manifest validator; nothing is credited"
+    return 1
   let mut rows : Array Row := #[]
   let mut seen : List String := []
   let mut bad := 0

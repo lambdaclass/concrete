@@ -298,7 +298,18 @@ registered unchecked body must trap at its slot, and the registered trap table's
 slot must have its kind and render its stderr line. Round 3 credited `trap madeUp 999 ff` on
 `answer.con` to the slot-2 bucket and dropped a bare `exit`; both are now refused.
 
-At `e1a1738a7` (the round-4 measure; the manifest is unchanged since `d8592d70b`):
+Round 5 runs the registered manifest validator (`scripts/checks/lib/test_manifest.py validate`,
+which every gate reads the manifest through) first and credits nothing when it refuses the
+manifest: it checks trap, refusal and pending-refusal kinds against its tables, the refusal
+status, rule, origin and stderr forms, and that a resource measurement exceeds its bound. Round 4
+accepted `pending-refusal 999 madeUp`, `refuse 999 madeUp nope bogus bogus` and, crediting six
+shapes on `answer.con`, `llvm exit 42 lcb resource bogus 10 0`; all three are now refused. A
+refusal row's rule must also be one the rule registry registers (`registeredRules`, read as
+`slice0_bir.lean` reads it): `refuse 1 integer_suffix MadeUpRule@1 …`, which the validator's rule
+pattern admits, is refused.
+
+At `e1a1738a7` (the round-4 measure; the manifest is unchanged since `d8592d70b`), and again with
+the round-5 script at `31ab3e301`'s manifest:
 **30 of 36 shapes are hit by 12 accepted source rows.** Missed:
 
 | shape | what could hide there | witness in the catalogue |
