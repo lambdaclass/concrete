@@ -1602,7 +1602,7 @@ theorem decoder_interruption_1_leading_bom :
 
 -- 2. Embedded UTF-8 BOM after syntax error `;` -> `Lexed@2` (`.encoding .bom`) at [27,28) 1:28.
 theorem decoder_interruption_2_embedded_bom_beats_parse :
-    LexRefusalPrecedence (bytesWith "fn main() -> u8 { return ; " [0xEF, 0xBB, 0xBF] " }")
+    LexRefusalPrecedence (bytesWith r"fn main() -> u8 { return ; " [0xEF, 0xBB, 0xBF] " }")
       (.lexical (.encoding .bom) ⟨27, 28, 1, 28, ⟨0⟩⟩)
       ⟨``Slice0Rules.Lexed, 2⟩ :=
   lexRefusalPrecedence_of_sparse
@@ -1610,7 +1610,7 @@ theorem decoder_interruption_2_embedded_bom_beats_parse :
 
 -- 3. Embedded NUL after syntax error `;` -> `Lexed@2` (`.encoding .nul`) at [27,28) 1:28.
 theorem decoder_interruption_3_embedded_nul_beats_parse :
-    LexRefusalPrecedence (bytesWith "fn main() -> u8 { return ; " [0x00] " }")
+    LexRefusalPrecedence (bytesWith r"fn main() -> u8 { return ; " [0x00] " }")
       (.lexical (.encoding .nul) ⟨27, 28, 1, 28, ⟨0⟩⟩)
       ⟨``Slice0Rules.Lexed, 2⟩ :=
   lexRefusalPrecedence_of_sparse
@@ -1619,7 +1619,7 @@ theorem decoder_interruption_3_embedded_nul_beats_parse :
 -- 4. Embedded NUL inside comment after overflow `255 + 1;` -> `Lexed@2` (`.encoding .nul`) at [37,38),
 -- beating Core `AdditionFits@1`.
 theorem decoder_interruption_4_nul_in_comment_beats_core :
-    LexRefusalPrecedence (bytesWith "fn main() -> u8 { return 255 + 1; // " [0x00] "\n}")
+    LexRefusalPrecedence (bytesWith r"fn main() -> u8 { return 255 + 1; // " [0x00] "\n}")
       (.lexical (.encoding .nul) ⟨37, 38, 1, 38, ⟨0⟩⟩)
       ⟨``Slice0Rules.Lexed, 2⟩ :=
   lexRefusalPrecedence_of_sparse
@@ -1627,7 +1627,7 @@ theorem decoder_interruption_4_nul_in_comment_beats_core :
 
 -- 5. Unexpected continuation byte `0x80` after `;` -> `Lexed@2` (`.encoding .unexpectedContinuation`) at [27,28).
 theorem decoder_interruption_5_unexpected_continuation :
-    LexRefusalPrecedence (bytesWith "fn main() -> u8 { return ; " [0x80] " }")
+    LexRefusalPrecedence (bytesWith r"fn main() -> u8 { return ; " [0x80] " }")
       (.lexical (.encoding .unexpectedContinuation) ⟨27, 28, 1, 28, ⟨0⟩⟩)
       ⟨``Slice0Rules.Lexed, 2⟩ :=
   lexRefusalPrecedence_of_sparse
@@ -1635,7 +1635,7 @@ theorem decoder_interruption_5_unexpected_continuation :
 
 -- 6. Overlong UTF-8 `0xC0 0x80` after `;` -> `Lexed@2` (`.encoding .overlong`) at [27,28).
 theorem decoder_interruption_6_overlong :
-    LexRefusalPrecedence (bytesWith "fn main() -> u8 { return ; " [0xC0, 0x80] " }")
+    LexRefusalPrecedence (bytesWith r"fn main() -> u8 { return ; " [0xC0, 0x80] " }")
       (.lexical (.encoding .overlong) ⟨27, 28, 1, 28, ⟨0⟩⟩)
       ⟨``Slice0Rules.Lexed, 2⟩ :=
   lexRefusalPrecedence_of_sparse
@@ -1643,7 +1643,7 @@ theorem decoder_interruption_6_overlong :
 
 -- 7. Surrogate UTF-8 `0xED 0xA0 0x80` after `;` -> `Lexed@2` (`.encoding .surrogate`) at [28,29).
 theorem decoder_interruption_7_surrogate :
-    LexRefusalPrecedence (bytesWith "fn main() -> u8 { return ; " [0xED, 0xA0, 0x80] " }")
+    LexRefusalPrecedence (bytesWith r"fn main() -> u8 { return ; " [0xED, 0xA0, 0x80] " }")
       (.lexical (.encoding .surrogate) ⟨28, 29, 1, 29, ⟨0⟩⟩)
       ⟨``Slice0Rules.Lexed, 2⟩ :=
   lexRefusalPrecedence_of_sparse
@@ -1651,7 +1651,7 @@ theorem decoder_interruption_7_surrogate :
 
 -- 8. Code point > U+10FFFF (`0xF4 0x90 0x80 0x80`) -> `Lexed@2` (`.encoding .tooLarge`) at [28,29).
 theorem decoder_interruption_8_too_large :
-    LexRefusalPrecedence (bytesWith "fn main() -> u8 { return ; " [0xF4, 0x90, 0x80, 0x80] " }")
+    LexRefusalPrecedence (bytesWith r"fn main() -> u8 { return ; " [0xF4, 0x90, 0x80, 0x80] " }")
       (.lexical (.encoding .tooLarge) ⟨28, 29, 1, 29, ⟨0⟩⟩)
       ⟨``Slice0Rules.Lexed, 2⟩ :=
   lexRefusalPrecedence_of_sparse
@@ -1659,7 +1659,7 @@ theorem decoder_interruption_8_too_large :
 
 -- 9. Invalid continuation `0xC2 0x41` -> `Lexed@2` (`.encoding .invalidContinuation`) at [28,29).
 theorem decoder_interruption_9_invalid_continuation :
-    LexRefusalPrecedence (bytesWith "fn main() -> u8 { return ; " [0xC2, 0x41] " }")
+    LexRefusalPrecedence (bytesWith r"fn main() -> u8 { return ; " [0xC2, 0x41] " }")
       (.lexical (.encoding .invalidContinuation) ⟨28, 29, 1, 29, ⟨0⟩⟩)
       ⟨``Slice0Rules.Lexed, 2⟩ :=
   lexRefusalPrecedence_of_sparse
@@ -1667,7 +1667,7 @@ theorem decoder_interruption_9_invalid_continuation :
 
 -- 10. Truncated multi-byte UTF-8 `0xE2 0x82` at EOF -> `Lexed@2` (`.encoding .truncated`) at EOF [29,29).
 theorem decoder_interruption_10_truncated_eof :
-    LexRefusalPrecedence (bytesWith "fn main() -> u8 { return ; " [0xE2, 0x82] "")
+    LexRefusalPrecedence (bytesWith r"fn main() -> u8 { return ; " [0xE2, 0x82] "")
       (.lexical (.encoding .truncated) ⟨29, 29, 1, 30, ⟨0⟩⟩)
       ⟨``Slice0Rules.Lexed, 2⟩ :=
   lexRefusalPrecedence_of_sparse

@@ -88,7 +88,7 @@ private theorem qbeDiagnostics_short (s bytes : String)
     (hBytes : qbeBytes s = bytes) (hSize : s.utf8ByteSize = 2) :
     qbeDiagnostics [s] = expectedShortQBE bytes := by
   have hHead : (s!"data $site{(0 : Nat)} = \{ {bytes} }\n") = s!"data $site0 = \{ {bytes} }\n" := by
-    change toString "data $site" ++ toString (0 : Nat) ++ toString " = { " ++ toString bytes ++ toString " }\n" = _
+    change toString "data $site" ++ toString (0 : Nat) ++ toString r" = { " ++ toString bytes ++ toString " }\n" = _
     have h0 : toString (0 : Nat) = "0" := by decide
     rw [h0]
     simp only [toString, String.append_assoc]

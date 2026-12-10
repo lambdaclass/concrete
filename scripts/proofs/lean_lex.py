@@ -22,11 +22,16 @@ Commands (exit 3 when a source cannot be read or lexed):
                            reported at the line where it starts) and for every `import` outside
                            the header, which must be lines `import ConcreteSpec[.M…]`, one
                            module each, ended by a command at column 0
+  scan-checks RE FILE...   `scan` for the controls and fixtures library (`ConcreteChecks/`), which
+                           runs meta code: syntax quotations and both string readings are lexed
+                           (`lex`), and its header may import the compiler, evidence, its own,
+                           Lean's and Std's modules
   examples SRC DST FILE... copies each FILE (a path relative to SRC) to DST with every `example`
                            command turned into `noncomputable abbrev «⟪example⟫FILE:LINE»` (no space,
                            so listings split on spaces stay sound), so the kernel's view of it
-                           stays in the environment; prints the count. Every
-                           `example` token must start a line.
+                           stays in the environment, except a refusal control (`refused`); prints
+                           the number renamed and the number left, and lists the latter
+                           (`FILE:LINE`) on stderr. Every `example` token must start a line.
 """
 import os, re, sys, subprocess
 from pathlib import Path
@@ -48,6 +53,12 @@ class LexError(Exception):
 QUOTE_TOKENS = frozenset({"]'", "Σ'", "×'", "⊕'"})
 
 
+def is_checks_path(path):
+    """True for modules of the controls and fixtures library under `ConcreteChecks/`."""
+    parts = Path(path).parts
+    return len(parts) >= 2 and parts[0] == "ConcreteChecks"
+
+
 def is_tactics_path(path):
     """True for tactic-family modules under `ConcreteSpec/Tactics/` (not the root barrel)."""
     parts = Path(path).parts
@@ -66,14 +77,22 @@ def _is_lean_ident_rest(ch):
         0xc0 <= v <= 0xff and v not in (0xd7, 0xf7) or v == 0x2c7c)
 
 
-def lex(src, spans=None, literals=True, allow_quotations=False, quot_spans=None, keep_quoted_names=False):
+def lex(src, spans=None, literals=True, allow_quotations=False, quot_spans=None, keep_quoted_names=False,
+        two_readings=False):
     """`src` with its comments blanked; when `spans` is a list, each top-level comment's
     (start, end) offsets are appended to it (a comment nested in another is part of that one).
     With `literals=False`, string, character and name literals are blanked too (code tokens only).
     With `allow_quotations=True` (used only for `ConcreteSpec/Tactics/`), balanced syntax
     quotations `` `(…) `` and ``` ``(…) ``` are lexed with their code tokens kept visible and
     comments inside quotations refused fail-closed; when `quot_spans` is a list, each top-level
-    quotation's exact `(start, end)` offsets are appended to it."""
+    quotation's exact `(start, end)` offsets are appended to it.
+    With `two_readings=True` (used only for `ConcreteChecks/`, whose meta code takes interpolated
+    strings without a prefix, as `throwError "…{x}"` does), an unprefixed string holding `{` is read
+    both as a plain and as an interpolated string. It is accepted only when both readings succeed
+    and end at the same quote, so the rest of the source lexes the same under either (a string with
+    an unbalanced brace is refused: write it as a raw string). The plain reading is kept for
+    `literals=True` (every character a literal, so a scan of literals sees all of it) and the
+    interpolated one for `literals=False` (the code between braces kept as code)."""
     n, out = len(src), []
 
     def emit(text, literal=False):
@@ -115,7 +134,16 @@ def lex(src, spans=None, literals=True, allow_quotations=False, quot_spans=None,
             return j
         raise LexError("invalid escape")
 
-    def string(i, interp=False):                      # at '"'
+    def string(i, interp=False, braces=False):        # at '"'; braces: `{` is a plain character
+        if two_readings and not interp and not braces and "{" in src[i + 1:plain_end(i)]:
+            mark, comments = len(out), None if spans is None else len(spans)
+            plain = string(i, braces=True); plain_out = out[mark:]; del out[mark:]
+            interpolated = string(i, True); interpolated_out = out[mark:]; del out[mark:]
+            if comments is not None: del spans[comments:]
+            if plain != interpolated:
+                raise LexError(f"line {src.count(chr(10), 0, i) + 1}: a string whose plain and interpolated readings end apart")
+            out.extend(plain_out if literals else interpolated_out)
+            return plain
         emit('"', True); i += 1
         while i < n:
             c = src[i]
@@ -123,9 +151,14 @@ def lex(src, spans=None, literals=True, allow_quotations=False, quot_spans=None,
                 j = escape(i, True, interp); emit(src[i:j], True); i = j
             elif c == '"': emit(c, True); return i + 1
             elif c == "{" and interp: emit(c, True); i = code(i + 1, True)
-            elif c == "{": raise LexError("ambiguous interpolation in an ordinary string; use a raw string")
+            elif c == "{" and not braces: raise LexError("ambiguous interpolation in an ordinary string; use a raw string")
             else: emit(c, True); i += 1
         raise LexError("unterminated string")
+
+    def plain_end(i):                                # at '"': the offset after its plain closing quote
+        j = i + 1
+        while j < n and src[j] != '"': j += 2 if src[j] == "\\" else 1
+        return min(j + 1, n)
 
     def raw(i):                                       # at 'r' of r#*"
         j = i + 1
@@ -264,28 +297,60 @@ def module_imports(source, modules, allow_quotations=False, first_command=None):
     return deps, spans, offset
 
 
-def compiler_header():
-    prefix = Path(subprocess.check_output(["lean", "--print-prefix"], text=True).strip())
+def module_graph(roots):
+    """Every module of the given (base directory, root) source trees, the roots included."""
     modules = set()
-    for base, root in ((Path("."), "ConcreteSpec"), (Path("."), "Concrete"),
-                       (prefix / "src/lean", "Lean"),
-                       (Path(".lake/packages/lean-compiler-backend"), "LeanCompilerBackend")):
+    for base, root in roots:
         if not (base / (root + ".lean")).is_file() or not (base / root).is_dir():
             raise LexError(f"missing approved module graph: {base / root}")
         modules.add(root)
         modules.update(".".join(p.relative_to(base).with_suffix("").parts)
                        for p in (base / root).rglob("*.lean"))
+    return modules
+
+
+def toolchain_sources():
+    return Path(subprocess.check_output(["lean", "--print-prefix"], text=True).strip()) / "src/lean"
+
+
+COMPILER_ROOTS = ((Path("."), "ConcreteSpec"), (Path("."), "Concrete"),
+                  (Path(".lake/packages/lean-compiler-backend"), "LeanCompilerBackend"))
+
+
+def compiler_header():
+    prefix = toolchain_sources()
+    modules = module_graph(COMPILER_ROOTS + ((prefix, "Lean"),))
     # SSA's indexed slot correspondence uses this proof-bearing container from
     # the pinned toolchain. Permit this module in compiler sources only.
     hash_map_lemmas = "Std.Data.HashMap.Lemmas"
-    source = prefix / "src/lean" / (hash_map_lemmas.replace(".", "/") + ".lean")
+    source = prefix / (hash_map_lemmas.replace(".", "/") + ".lean")
     if not source.is_file():
         raise LexError(f"missing approved module: {source}")
     modules.add(hash_map_lemmas)
     return ModuleHeader(modules)
 
 
+def checks_header():
+    """The controls and fixtures library imports the compiler's modules, the evidence library, its
+    own modules, and Lean's and Std's (it runs meta code: elaborators and evaluated checks)."""
+    prefix = toolchain_sources()
+    # The library has no root module, so its graph is its directory's sources alone.
+    checks = Path("ConcreteChecks")
+    if not checks.is_dir():
+        raise LexError(f"missing approved module graph: {checks}")
+    return ModuleHeader(module_graph(COMPILER_ROOTS + (
+        (Path("."), "ConcreteSpecEvidence"), (prefix, "Lean"), (prefix, "Std")))
+        | {".".join(p.with_suffix("").parts) for p in checks.rglob("*.lean")})
+
+
+def scan_checks(pattern, paths, code_pattern=None):
+    return scan(pattern, paths, checks_header(), code_pattern=code_pattern, allow_quotations=True,
+                first_command=FIRST_COMMAND_CHECKS, init_attributes=True, two_readings=True)
+
+
 FIRST_COMMAND = re.compile(r"(namespace|open|section|def|theorem|structure|inductive|abbrev|#guard_msgs)\b")
+# A source of the checks library may open with any of these commands, at column 0.
+FIRST_COMMAND_CHECKS = re.compile(r"(namespace|open|section|def|theorem|structure|inductive|abbrev|#guard_msgs|private|noncomputable|set_option|example|elab|local|@\[|variable|universe|instance|lemma|macro|syntax|notation|attribute)\b")
 FIRST_COMMAND_TACTICS = re.compile(r"(namespace|syntax|macro|macro_rules)\b")
 
 # Whitelist grammar for `ConcreteSpec/Tactics/*.lean` (pure tactic templates only):
@@ -846,17 +911,21 @@ def check_tactics_whitelist(text, header_end_line, quot_spans):
 
 
 def scan(pattern, paths, header=HEADER, code_pattern=None, allow_quotations=False,
-         first_command=FIRST_COMMAND, tactics_whitelist=False, init_attributes=False):
+         first_command=FIRST_COMMAND, tactics_whitelist=False, init_attributes=False,
+         two_readings=False):
     word, rc = re.compile(pattern, re.M), 0
     code_word = re.compile(code_pattern, re.M) if code_pattern else None
     for path in paths:
         try:
             source = Path(path).read_text(encoding="utf-8")
             quot_spans = [] if tactics_whitelist else None
-            text = lex(source, allow_quotations=allow_quotations, quot_spans=quot_spans)
-            code_text = lex(source, literals=False, allow_quotations=allow_quotations)
+            text = lex(source, allow_quotations=allow_quotations, quot_spans=quot_spans,
+                       two_readings=two_readings)
+            code_text = lex(source, literals=False, allow_quotations=allow_quotations,
+                            two_readings=two_readings)
             if init_attributes:
-                attribute_text = lex(source, literals=False, keep_quoted_names=True)
+                attribute_text = lex(source, literals=False, keep_quoted_names=True,
+                                     allow_quotations=allow_quotations, two_readings=two_readings)
             code_lines = code_text.split("\n")
         except (OSError, UnicodeDecodeError, LexError) as e:
             print(f"error: {path}: {e}", file=sys.stderr); rc = 3; continue
@@ -929,19 +998,50 @@ def scan_tactics(pattern, paths, code_pattern=None):
 EXAMPLE = re.compile(r"(?<![\w.'!?])example(?![\w'!?])")
 
 
-def count_examples(src, allow_quotations=False):
+def lex_options(path):
+    """The lexer options a library source is read with: syntax quotations in `ConcreteSpec/Tactics/`
+    and `ConcreteChecks/`, and both string readings in `ConcreteChecks/` (see `lex`)."""
+    checks = is_checks_path(path)
+    return {"allow_quotations": checks or is_tactics_path(path), "two_readings": checks}
+
+
+def count_examples(src, **options):
     """The number of `example` commands in a source (code tokens only, not literal contents)."""
-    return len(EXAMPLE.findall(lex(src, literals=False, allow_quotations=allow_quotations)))
+    return len(EXAMPLE.findall(lex(src, literals=False, **options)))
 
 
-def rename_examples(src, name, allow_quotations=False):
-    """Retain examples as abbreviations; name maps each source line to a fresh name."""
-    text = lex(src, literals=False, allow_quotations=allow_quotations)
+# `#guard_msgs in` right before an `example`, nothing but whitespace (or comments) between them.
+GUARDED = re.compile(r"#guard_msgs\s+in\s*$")
+
+
+def refused(src, text, spans, start):
+    """True when the `example` at `start` is the command of a plain `#guard_msgs in` whose expected
+    messages begin with an error. `#guard_msgs` then passes only if elaborating the example logs that
+    error, and Lean refuses a declaration whose elaboration logs an error: such an example is a
+    refusal control and proves nothing, so it is left anonymous (as a declaration it would be kept
+    with the `sorryAx` Lean puts in place of what it refused)."""
+    guard = GUARDED.search(text, 0, start)
+    if guard is None or (guard.start() > 0 and text[guard.start() - 1] != "\n"):
+        return False
+    before = src[:guard.start()].rstrip()
+    for a, b in spans:
+        if b == len(before) and src.startswith("/--", a):
+            return src[a + 3:b - 2].lstrip().startswith("error:")
+    return False
+
+
+def rename_examples(src, name, skipped=None, **options):
+    """Retain examples as abbreviations; name maps each source line to a fresh name. When `skipped`
+    is a list, the lines of refused examples (`refused`) are appended to it and they stay examples."""
+    spans = []
+    text = lex(src, spans, literals=False, **options)
     out, last = [], 0
     for m in EXAMPLE.finditer(text):
         line = text.count("\n", 0, m.start()) + 1
         if m.start() > 0 and text[m.start() - 1] != "\n":
             raise LexError(f"{line}: an `example` that does not start its line")
+        if skipped is not None and refused(src, text, spans, m.start()):
+            skipped.append(line); continue
         out.append(src[last:m.start()])
         out.append(f"noncomputable abbrev «{name(line)}»")
         last = m.end()
@@ -950,20 +1050,22 @@ def rename_examples(src, name, allow_quotations=False):
 
 
 def examples(src_dir, dst_dir, paths):
-    count = 0
+    count, skipped = 0, []
     for rel in paths:
         src = (Path(src_dir) / rel).read_text(encoding="utf-8")
-        allow_q = is_tactics_path(rel)
+        options, refusals = lex_options(rel), []
         try:
-            renamed = rename_examples(src, lambda line: f"{EXAMPLE_MARK}{rel}:{line}",
-                                      allow_quotations=allow_q)
+            renamed = rename_examples(src, lambda line: f"{EXAMPLE_MARK}{rel}:{line}", refusals,
+                                      **options)
         except LexError as e:
             raise LexError(f"{rel}:{e}") from e
-        count += count_examples(src, allow_quotations=allow_q)
+        count += count_examples(src, **options) - len(refusals)
+        skipped += [f"{rel}:{line}" for line in refusals]
         dst = os.path.join(dst_dir, rel)
         os.makedirs(os.path.dirname(dst) or ".", exist_ok=True)
         Path(dst).write_text(renamed, encoding="utf-8")
-    print(count)
+    print(count, len(skipped))
+    for refusal in skipped: print(refusal, file=sys.stderr)
 
 
 def _parse_scan_args(argv):
@@ -983,6 +1085,9 @@ if __name__ == "__main__":
         if sys.argv[1] == "scan-evidence":
             code_re, pat, files = _parse_scan_args(sys.argv)
             sys.exit(scan(pat, files, EVIDENCE_HEADER, code_pattern=code_re))
+        if sys.argv[1] == "scan-checks":
+            code_re, pat, files = _parse_scan_args(sys.argv)
+            sys.exit(scan_checks(pat, files, code_pattern=code_re))
         if sys.argv[1] == "scan-tactics":
             code_re, pat, files = _parse_scan_args(sys.argv)
             sys.exit(scan_tactics(pat, files, code_pattern=code_re))
@@ -993,5 +1098,5 @@ if __name__ == "__main__":
             examples(sys.argv[2], sys.argv[3], sys.argv[4:]); sys.exit(0)
     except (OSError, UnicodeDecodeError, LexError, subprocess.SubprocessError) as e:
         print(f"error: {e}", file=sys.stderr); sys.exit(3)
-    print(f"usage: {sys.argv[0]} scan [--code-re RE] RE FILE... | scan-tactics [--code-re RE] RE FILE... | examples SRC DST FILE...", file=sys.stderr)
+    print(f"usage: {sys.argv[0]} scan [--code-re RE] RE FILE... | scan-checks [--code-re RE] RE FILE... | scan-tactics [--code-re RE] RE FILE... | examples SRC DST FILE...", file=sys.stderr)
     sys.exit(2)

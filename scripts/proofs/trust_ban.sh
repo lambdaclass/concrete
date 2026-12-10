@@ -11,16 +11,20 @@
 #      checks library (ConcreteChecks: controls and fixtures, imported module by module);
 #   D  none of the libraries, ConcreteChecks included, declares an axiom of its own;
 #   X  every `example`, which the kernel checks and Lean then discards (so E and D never see it),
-#      depends only on the standard axioms: in a copy of the library each `example` becomes a
-#      named declaration (scripts/proofs/lean_lex.py), the copy is built, and its axioms are
-#      collected as E collects a theorem's;
+#      ConcreteChecks' included, depends only on the standard axioms: in a copy of the libraries
+#      each `example` becomes a named declaration (scripts/proofs/lean_lex.py), the copy is built,
+#      and its axioms are collected as E collects a theorem's. A refusal control, an `example`
+#      under a plain `#guard_msgs in` whose expected messages begin with an error, is left
+#      anonymous and counted apart: it passes only if Lean refuses the example, so it proves nothing;
 #   S  defence in depth, lexical: the library builds with warningAsError and nothing in lakefile.toml
 #      can change that or point the build at other sources; the sources, comments stripped and
 #      string literals kept, never spell sorry, sorryAx, admit, native_decide, +native, an
 #      option on `decide` (the compiler may use a single `+kernel`), ofReduceBool, ofReduceNat,
 #      trustCompiler or skipKernelTC, and define no
 #      syntax extension, run no meta code, set no option and import nothing outside the library
-#      (the lexer reads what Lean reads only for syntax it knows).
+#      (the lexer reads what Lean reads only for syntax it knows). Every source under ConcreteChecks/
+#      (found on disk, not listed) obeys the compiler's word ban; that library runs meta code
+#      (elaborators, evaluated checks) and sets options, so for it E and X are what hold.
 #
 # IMPORT CONTROLS: unused and transitive-only imports, open namespaces, recursive/nonempty
 # populations, and comment/EOL-preserving idempotent header rewrites are checked by imports.py.
@@ -29,7 +33,10 @@
 # it), a theorem proved by native_decide and a declared axiom each fail E or D naming the constant;
 # a source with an `example` proved by native_decide or a sorry hidden in an interpolation fails S,
 # the same words inside comments do not, and an unreadable or unlexable source fails S; examples
-# proved by `decide +native` and by `stop` fail X, and one proved by rfl does not.
+# proved by `decide +native` and by `stop` fail X, and one proved by rfl does not; a refusal
+# control is left anonymous and an `example` under a #guard_msgs expecting no error is not; an
+# `example` proved by `decide +native` planted in a module under ConcreteChecks/Certificate/
+# fails S and X through the same source inventory and rewrite as the libraries.
 set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/../checks/lib/gate_env.sh" || exit 2
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -170,6 +177,15 @@ scan_compiler() { python3 "$PROOFS_DIR/lean_lex.py" scan-compiler --code-re "$CO
 W=$(scan_compiler "${COMPILER_SRC[@]}"); RC=$?
 [ "$RC" = 0 ] && [ -z "$W" ] && ok "all compiler sources obey the trust ban" \
   || no "compiler source scan (rc=$RC): $(printf '%s\n' "$W" | head -5 | tr '\n' '|')"
+# The controls and fixtures library: every source under ConcreteChecks/ (DIR's, found on disk, so a
+# module moved there stays covered), scanned for the compiler's trust words.
+checks_sources() { (cd "$1" && find ConcreteChecks -name '*.lean' | LC_ALL=C sort); }
+scan_checks() { python3 "$PROOFS_DIR/lean_lex.py" scan-checks --code-re "$CODE_TRUST_WORD_RE" "$COMPILER_WORD_RE" "$@"; }
+mapfile -t CHECKS_SRC < <(checks_sources .)
+W=$(scan_checks "${CHECKS_SRC[@]}"); RC=$?
+[ "$RC" = 0 ] && [ "${#CHECKS_SRC[@]}" -ge 100 ] && [ -z "$W" ] \
+  && ok "none of the ${#CHECKS_SRC[@]} ConcreteChecks sources spells a banned word" \
+  || no "ConcreteChecks source scan (rc=$RC) of ${#CHECKS_SRC[@]} files: $(printf '%s\n' "$W" | head -5 | tr '\n' '|')"
 
 cat > "$TMP/kernel-decide.lean" <<'EOF'
 namespace KernelDecideControl
@@ -406,11 +422,20 @@ EX="$TMP/ex"; mkdir -p "$EX" || { no "could not create examples workspace"; fini
 cp lakefile.toml lean-toolchain lake-manifest.json "$EX"/ || { no "could not copy the Lake files"; finish; }
 sed -i 's/^warningAsError = true$/warningAsError = false/' "$EX/lakefile.toml" \
   || { no "could not update scratch lakefile.toml"; finish; }
-cp "$ENUMERATOR" "$TMP/examples-enumerator.lean" || { no "could not copy examples enumerator"; finish; }
-NEX=$(python3 "$PROOFS_DIR/lean_lex.py" examples . "$EX" "${SRC[@]}" "${EVIDENCE_SRC[@]}" "${COMPILER_SRC[@]}") \
-  || { no "the examples could not be rewritten: $NEX"; finish; }
+# The enumerator imports every ConcreteChecks module too (lib.sh), so their examples are read.
+CHECKS_ENUMERATOR=$(checks_enumerator) && cp "$CHECKS_ENUMERATOR" "$TMP/examples-enumerator.lean" \
+  || { no "could not copy examples enumerator"; finish; }
+# rewrite SRC-DIR FILE...: the examples of FILE... (paths relative to SRC-DIR) rewritten into $EX;
+# sets NEX (renamed) and NREF (refusal controls left anonymous, listed in $TMP/ex-refused.txt)
+rewrite() {
+  local counts
+  counts=$(python3 "$PROOFS_DIR/lean_lex.py" examples "$@" 2> "$TMP/ex-refused.txt") \
+    || { no "the examples could not be rewritten: $counts $(head -3 "$TMP/ex-refused.txt")"; finish; }
+  read -r NEX NREF <<<"$counts"
+}
+rewrite . "$EX" "${SRC[@]}" "${EVIDENCE_SRC[@]}" "${COMPILER_SRC[@]}" "${CHECKS_SRC[@]}"
 EX_BUILD_RC=0
-build_verified_scratch "$ROOT_DIR/.lake/packages" "$EX" "$TMP/ex-packages.log" "$TMP/ex-build.log" ConcreteSpec ConcreteSpecEvidence Concrete || EX_BUILD_RC=$?
+build_verified_scratch "$ROOT_DIR/.lake/packages" "$EX" "$TMP/ex-packages.log" "$TMP/ex-build.log" ConcreteSpec ConcreteSpecEvidence Concrete ConcreteChecks.StageInterfaces || EX_BUILD_RC=$?
 if [ "$EX_BUILD_RC" -eq 10 ]; then
   no "could not prepare verified pinned packages for examples workspace: $(tail -5 "$TMP/ex-packages.log" | tr '\n' ' ')"
   finish
@@ -427,9 +452,10 @@ nonstandard() {
     for (i = 1; i <= n; i++) if (index(std, " " a[i] " ") == 0) { print $1 " (" a[i] ")"; break } }' "$1"
 }
 NE=$(grep -c . "$TMP/examples.tsv"); X=$(nonstandard "$TMP/examples.tsv")
-[ "$NEX" -ge 100 ] && [ "$NE" = "$NEX" ] && [ -z "$X" ] \
-  && ok "all $NEX spec, evidence and compiler examples, kept as declarations, depend only on the standard axioms" \
-  || no "examples: $NEX rewritten, $NE in the environment; on other axioms: $(echo $X | cut -c1-300)"
+NCHECKS=$(grep -c "⟪example⟫ConcreteChecks/" "$TMP/examples.tsv")
+[ "$NEX" -ge 100 ] && [ "$NE" = "$NEX" ] && [ "$NCHECKS" -ge 100 ] && [ -z "$X" ] \
+  && ok "all $NEX spec, evidence, compiler and ConcreteChecks examples ($NCHECKS of ConcreteChecks), kept as declarations, depend only on the standard axioms; $NREF refusal controls left anonymous" \
+  || no "examples: $NEX rewritten ($NCHECKS of ConcreteChecks), $NE in the environment; on other axioms: $(echo $X | cut -c1-300)"
 
 echo "=== negative controls ==="
 python3 "$PROOFS_DIR/test_lean_lex.py" > "$TMP/lexer-tests.log" 2>&1; RC=$?
@@ -593,15 +619,49 @@ for pkg in ConcreteSpec ConcreteSpecEvidence; do
 done
 # The example leg's own controls: examples rewritten as that leg rewrites them, then enumerated.
 mkdir -p "$TMP/exc-src" "$TMP/exc"
-printf 'example : 2 + 2 = 4 := by decide +native\nexample : 1 = 2 := by stop skip\nexample : 1 = 1 := rfl\ndef w : String := "example"\n' > "$TMP/exc-src/C.lean"
-N=$(python3 "$PROOFS_DIR/lean_lex.py" examples "$TMP/exc-src" "$TMP/exc" C.lean)
+cat > "$TMP/exc-src/C.lean" <<'EOF'
+example : 2 + 2 = 4 := by decide +native
+example : 1 = 2 := by stop skip
+example : 1 = 1 := rfl
+def w : String := "example"
+/-- error: Unknown identifier `nope` -/
+#guard_msgs in
+example : Nat := nope
+/-- warning: declaration uses `sorry` -/
+#guard_msgs in
+example : 1 = 2 := by stop skip
+EOF
+read -r N NR <<<"$(python3 "$PROOFS_DIR/lean_lex.py" examples "$TMP/exc-src" "$TMP/exc" C.lean 2> "$TMP/exc-refused.txt")"
 # (Lean prints the warnings of the inserted declarations on stdout too; the rows are the tab lines.)
 population examples "$TMP/exc/C.lean" 2>/dev/null | grep -P '\t' > "$TMP/exc.tsv"
 X=$(nonstandard "$TMP/exc.tsv")
-[ "$N" = 3 ] && [ "$(grep -c . "$TMP/exc.tsv")" = 3 ] && has_match -F "C.lean:1» (" <<<"$X" && has_match -F "C.lean:2» (sorryAx)" <<<"$X" \
-  && ! has_match -F "C.lean:3»" <<<"$X" \
-  && ok "control: an example proved by decide +native and one closed by stop are reported, rfl is not, and the word example in a string is no example ($(echo $X | tr '\n' ' '))" \
-  || no "control: rewritten examples: $N, rows $(grep -c . "$TMP/exc.tsv"), reported '$X'"
+[ "$N" = 4 ] && [ "$NR" = 1 ] && [ "$(cat "$TMP/exc-refused.txt")" = C.lean:7 ] && [ "$(grep -c . "$TMP/exc.tsv")" = 4 ] \
+  && has_match -F "C.lean:1» (" <<<"$X" && has_match -F "C.lean:2» (sorryAx)" <<<"$X" \
+  && ! has_match -F "C.lean:3»" <<<"$X" && has_match -F "C.lean:10» (sorryAx)" <<<"$X" \
+  && ok "control: an example proved by decide +native and ones closed by stop, under a #guard_msgs expecting a warning or none, are reported, rfl is not, a refusal control is left anonymous, and the word example in a string is no example ($(echo $X | tr '\n' ' '))" \
+  || no "control: rewritten examples: $N, left $NR ($(cat "$TMP/exc-refused.txt")), rows $(grep -c . "$TMP/exc.tsv"), reported '$X'"
+# The same in a copy of ConcreteChecks/: an `example` proved by `decide +native` planted at the end
+# of a certificate control module fails S and X through the production inventory (checks_sources),
+# scan (scan_checks) and rewrite (rewrite), in the examples workspace already built.
+PLANT="$TMP/plant"; PLANTED=ConcreteChecks/Certificate/ManifestDecode.lean
+mkdir -p "$PLANT" && cp -r ConcreteChecks "$PLANT"/ \
+  && printf '\nexample : 2 + 2 = 4 := by decide +native\n' >> "$PLANT/$PLANTED" \
+  || { no "could not plant the ConcreteChecks control"; finish; }
+LINE=$(wc -l < "$PLANT/$PLANTED")
+mapfile -t PLANT_SRC < <(checks_sources "$PLANT")
+W=$(scan_checks "${PLANT_SRC[@]/#/$PLANT/}"); RC=$?
+[ "$RC" = 0 ] && [ "$W" = "$PLANT/$PLANTED:$LINE: example : 2 + 2 = 4 := by decide +native" ] \
+  && ok "control: S reports the planted ConcreteChecks example, and only it" \
+  || no "control: the ConcreteChecks scan (rc=$RC) of the planted copy reported '$W'"
+rewrite "$PLANT" "$EX" "${PLANT_SRC[@]}"
+(cd "$EX" && "$LAKE" build ConcreteChecks.StageInterfaces) > "$TMP/plant-build.log" 2>&1 \
+  && (cd "$EX" && PROOF_MODE=examples run_enumerator "$TMP/examples-enumerator.lean") 2>/dev/null \
+    | grep -P '\t' > "$TMP/plant.tsv"
+X=$(nonstandard "$TMP/plant.tsv")
+[ "$NEX" = $((NCHECKS + 1)) ] && [ "$(grep -c . <<<"$X")" = 1 ] \
+  && has_match -F "«⟪example⟫$PLANTED:$LINE» (" <<<"$X" \
+  && ok "control: X reports the planted ConcreteChecks example, and only it ($X)" \
+  || no "control: planted ConcreteChecks rewrite: $NEX renamed (expected $((NCHECKS + 1))), reported '$X' $(grep -m3 error "$TMP/plant-build.log" | tr '\n' ' ')"
 # Narrowed tactic-ban controls (R-0724 item 2, 2026-11-28 owner decision):
 # a macro in Spec still fails, a macro in Tactics passes, and unsafe/trust-bypassing
 # declarations in Tactics still fail.

@@ -1,5 +1,3 @@
-import Lean.Elab.Command
-import Lean.Util.CollectAxioms
 import ConcreteChecks.Certificate.Receipt
 import ConcreteChecks.Certificate.Carriers
 import ConcreteChecks.Certificate.CarriersSubstitution
@@ -42,35 +40,8 @@ are split by topic and cost, each module importing only the modules whose helper
   `ProfileCarriers` and `Manifest`);
 - `Note`: driver-attested replay with and without a non-loaded note (imports `Receipt`).
 
-`ConcreteChecks` is outside the axiom inventory of `scripts/proofs/axioms.sh`, which covered these
-controls while they were in `Concrete`. The command below keeps that check for them: every
-constant the modules under `ConcreteChecks/Certificate/` declare (theorems, definitions and
-generated helpers, private ones included) depends only on `propext`, `Quot.sound` and
-`Classical.choice` (`Lean.collectAxioms`), and every `.lean` file under `ConcreteChecks/Certificate/` is imported here, so none escapes the
-check. An `example` is discarded after the kernel checks it, so it is not among the constants this
-command sees.
+`scripts/proofs/trust_ban.sh` covers these modules as it covers every source under
+`ConcreteChecks/`: no constant they declare depends on `sorryAx`, a native-evaluation axiom or
+`Lean.trustCompiler`, and none is an axiom (E, D); each `example` that Lean accepts depends only on
+`propext`, `Quot.sound` and `Classical.choice` (X); and no source spells a banned trust word (S).
 -/
-
-open Lean Elab Command in
-run_cmd do
-  let env ← getEnv
-  let standard := [``propext, ``Quot.sound, ``Classical.choice]
-  let dir := (System.FilePath.mk (← getFileName)).withExtension ""
-  let mut modules : Array Name := #[]
-  for entry in ← dir.readDir do
-    if let (some stem, some "lean") := (entry.path.fileStem, entry.path.extension) then
-      modules := modules.push (.str `ConcreteChecks.Certificate stem)
-  for module in modules do
-    unless env.header.moduleNames.contains module do
-      throwError m!"{module} is not imported here, so its constants are not checked"
-  let mut checked : Nat := 0
-  for (name, _) in env.constants.map₁ do
-    let some index := env.getModuleIdxFor? name | continue
-    let module := env.header.moduleNames[index.toNat]!
-    unless modules.contains module do continue
-    checked := checked + 1
-    for ax in ← collectAxioms name do
-      unless standard.contains ax do
-        throwError m!"{name} ({module}) depends on the axiom {ax}"
-  if modules.isEmpty || checked == 0 then
-    throwError m!"found {modules.size} modules and {checked} constants under {dir}"

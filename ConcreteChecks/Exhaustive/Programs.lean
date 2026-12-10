@@ -62,7 +62,7 @@ def Program.text (p : Program) : String := Id.run do
   for t in p.tokens do
     out := out ++ match prev with
       | none => ""
-      | some "{" | some ";" => if t == "}" then "\n" else "\n    "
+      | some r"{" | some ";" => if t == "}" then "\n" else "\n    "
       | some _ => " "
     out := out ++ t
     prev := some t
@@ -105,7 +105,7 @@ def compositions : Nat → Nat → List (List Nat)
     (List.range total).flatMap fun i =>
       (compositions k (total - (i + 1))).map fun rest => (i + 1) :: rest
 
-def header : List String := ["fn", "main", "(", ")", "->", "u8", "{"]
+def header : List String := ["fn", "main", "(", ")", "->", "u8", r"{"]
 
 def binding (name : String) (rhs : List String) : List String :=
   ["let", name, ":", "u8", "="] ++ rhs ++ [";"]
@@ -176,7 +176,7 @@ def familyS : List (List String) :=
 
 /-- Tokens inserted or substituted by family T. -/
 def alphabetT : List String :=
-  ["fn", "main", "(", ")", "->", "u8", "{", "}", "let", ":", "=", ";", "return", "+",
+  ["fn", "main", "(", ")", "->", "u8", r"{", "}", "let", ":", "=", ";", "return", "+",
    "a", "1", "f", "_", "Option", "1u8", "0x1", "*"]
 
 def basesT : List (List String) :=
