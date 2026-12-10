@@ -30,8 +30,8 @@ image is the only input: `write_all`'s entry is the target of the `bl` the run d
 
 `runsQuiet_sound` and `runsThrough_sound` turn that evaluation into the statement `Runs`, for every file whose bytes are the
 image's: **every** execution from the entry state whose steps satisfy the launch premise
-`Arm64Run.StderrReady` (`Arm64Run.ReadyRun`: every `write` of `n > 0` bytes to fd 2 returns some
-`k`, `0 < k ≤ n`, delivering the first `k`) takes at most `bound` steps, is never stuck at a running
+`Arm64Run.StderrReady` (`Arm64Run.ReadyRun`; the premise is stated in `StderrReady`'s
+documentation) takes at most `bound` steps, is never stuck at a running
 state, and stops only in the expected state; and one such execution stops (`AllReady.stops`).
 Nothing in the trace is written by hand: the states are what the vendored evaluator computes from
 the parsed image, and the loop's are what it computes on every state the loop can reach.
@@ -48,8 +48,9 @@ and ones whose write returns `-EPIPE` (`trap_epipe_possible`) or, as on a full p
 `O_NONBLOCK` set or a socket whose `SO_SNDTIMEO` expires, `-EAGAIN` (`trap_eagain_possible`), after
 which the runtime stops writing and exits 134 with stderr empty. Each names its failed step
 (`Arm64Run.FailedWrite errno`, whose return word is `2^64 - errno`, `1 ≤ errno ≤ MAX_ERRNO`), so
-the two statements differ (`epipe_ne_eagain`), and a successful write of no bytes, a legal step at
-the same state, is neither (`delivered_zero_not_failed`).
+the two statements differ (`epipe_ne_eagain`). A successful write of no bytes is neither
+(`delivered_zero_not_failed`: the `trap` LLVM image with `write_all`'s count load replaced by
+`movz x2, #0`, run by the executor to that `write` and through it).
 
 **Short writes are admitted by the premise, and the loop finishes the line.** For each `trap` image,
 an execution under the premise from the parsed entry state to a step that is `svc #0` making a
@@ -474,21 +475,6 @@ theorem epipe_ne_eagain {s t : State} (h₁ : FailedWrite Syscall.epipe s t)
     (h₂ : FailedWrite Syscall.eagain s t) : False := by
   exact absurd (h₁.ret.symm.trans h₂.ret) (by decide)
 
-/-- **A successful write of no bytes is a legal step, and not a failed write**: at every running
-state at `svc #0` making a `write` to fd 2 (the state `atWrite2` stops the `EPIPE` and `EAGAIN` runs
-at), the machine may return `0` having delivered nothing (`.delivered 0`, allowed for every count),
-and that step satisfies `FailedWrite errno` for no `errno` (`FailedWrite.not_delivered`). Dropping
-`FailedWrite`'s bound `1 ≤ errno ≤ MAX_ERRNO` makes the second conjunct false at `errno = 0`, whose
-return word `2^64 - 0` is the word `0`. -/
-theorem delivered_zero_not_failed {s : State} (hs : atWrite2 s = true) :
-    Step page s (afterWrite s 2 [] (.delivered 0)) ∧
-      ∀ errno, ¬ FailedWrite errno s (afterWrite s 2 [] (.delivered 0)) := by
-  obtain ⟨⟨buf, count⟩, hw⟩ := Option.isSome_iff_exists.mp hs
-  obtain ⟨w, run, hf, hu, hd, hc⟩ := write2At_some hw
-  exact ⟨.svc run hf hu hd (.write hc (.delivered 0) ⟨Nat.zero_le _, Nat.zero_le _⟩ [] rfl
-      (Syscall.delivers_nil _ (Nat.le_of_lt (call_write_buf hc)))),
-    fun _ h => FailedWrite.not_delivered h⟩
-
 /-- **`via` refuses a policy that does not make progress**: the run `trap_eagain_possible`
 evaluates, checked by `via`, is refused, because `.failed` is not a progressing policy; removing the
 `pol.progress` test from `via` makes this `true`. -/
@@ -633,6 +619,61 @@ theorem udf_patched_sigill :
   launched_sound (k := returns .llvm .udf 134 (ends sigillStatus trapLine))
     (fun _ h => everyReadyRun_of (returns_sound
       (fun _ _ hs ht hv => ends_sound ((ends_congr hs ht).trans hv)) h)) (by decide +kernel)
+
+/-! ## A `write` of no bytes, through the parsed image -/
+
+/-- File offset of `write_all`'s `ldr x2, [sp, #0x10]` (the count it passes to `write`, offset
+`0x2c` of `llvmBody`) in the `trap` LLVM image: `write_all` runs at `0x210388`, file offset
+`0x388`. -/
+def countLdrOffset : Nat := 0x3b4
+
+/-- `movz x2, #0`. -/
+def movzX2Zero : Nat := 0xd2800002
+
+theorem count_ldr_word :
+    readLEFrom aarch64Linux_trap_llvm.get countLdrOffset 4 = 0xf9400be2 ∧
+    Arm64.decode (BitVec.ofNat 32 movzX2Zero) = some (.moveWide .W64 .MOVZ (.gpr 2#5) 0#16 0) := by
+  decide +kernel
+
+/-- A running state at `svc #0` making a `write` to fd 2 of no bytes. -/
+def atZeroWrite2 (s : State) : Bool :=
+  match write2At s with
+  | some (_, count) => count == 0
+  | none => false
+
+/-- **Where `atZeroWrite2` holds, the step `next` takes under `.full` delivers no bytes and returns
+`0`, and is not a failed write.** -/
+theorem next_full_zero {s t : State} (hs : atZeroWrite2 s = true) (hn : next page .full s = some t) :
+    t = afterWrite s 2 [] (.delivered 0) ∧ ∀ errno, ¬ FailedWrite errno s t := by
+  unfold atZeroWrite2 at hs
+  split at hs
+  · next buf count hw =>
+    obtain ⟨w, run, hf, hu, hd, hc⟩ := write2At_some hw
+    have h0 : count = 0 := by simpa using hs
+    subst h0
+    rw [next_svc run hf hu hd] at hn
+    unfold svcNext at hn
+    rw [hc] at hn
+    simp only [Nat.zero_le, ↓reduceIte, readBytes, Option.map_some, Option.some.injEq] at hn
+    subst hn
+    exact ⟨rfl, fun _ h => FailedWrite.not_delivered h⟩
+  · cases hs
+
+/-- **A successful write of no bytes, executed, is not a failed write**: the `trap` LLVM image with
+`write_all`'s count load replaced by `movz x2, #0` (the only word changed) runs from its parsed entry
+state under the executor's `.full` policy to `svc #0` making `write(2, buf, 0)`; `next` takes the
+machine step (`next_step`) that returns `0` having delivered nothing (`.delivered 0`), a step
+satisfying `StderrReady`, which does not constrain a `write` of no bytes, and that step is
+`FailedWrite errno` for no `errno` (`FailedWrite.not_delivered`); the loop then stops on the return
+`≤ 0` and the run exits 134 with stderr empty. Dropping `FailedWrite`'s bound
+(`Syscall.ErrnoValid`) makes the last conjunct false at `errno = 0`, whose return word `2^64 - 0` is
+the word `0`. -/
+theorem delivered_zero_not_failed :
+    ReadyVia (trapPatched countLdrOffset movzX2Zero) (armLaunch trapName)
+      (fun s t => t = afterWrite s 2 [] (.delivered 0) ∧ ∀ errno, ¬ FailedWrite errno s t)
+      (Exits 134 [] []) :=
+  via_sound (pol := .full) (here := atZeroWrite2) (fun _ _ hs hn => next_full_zero hs hn)
+    (fun _ => exits_sound) (by decide +kernel)
 
 /-! ## `NOP`, the allow-list's one entry, through the parsed image -/
 
