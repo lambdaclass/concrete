@@ -2,45 +2,53 @@ import Lean
 import Concrete.Core.LowerMIR
 import ConcreteChecks.StageInterfaces.D5Core
 
-/-! # Core → MIR A/B spike: the validator arm's checker and its kernel replay
+/-! # Core → MIR A/B spike: a partial validator prototype and its measurements
 
 Step 9, part 1 of the reseal (docs/compiler/STAGE_INTERFACES.md, "Before the seal"). The protocol
-and replay budget were fixed before this file was run.
+and replay budget were fixed before this file was run. The current direct arm stays, on the
+structural argument recorded there, not on these measurements.
 
-`checkLowering` is the validator arm's checker. It reads a lowered module against the straight-line
-program it came from: the module has the single-block shape `lowerProgram` produces, no mutable
-locals, every instruction matches the Core row its origin names (`InstMatchesRow`, the relation
-the current proof's simulation consumes), the instruction sites are distinct, and no Core binder is
-mutable, so no MIR root retains a mutable binder through `retainedOwners` (the corrected owner
-correspondence).
-`walk_sound` proves that acceptance gives `InstMatchesRow` for every instruction, at distinct sites,
-and `retainsMutableOwner_false` that the owner check gives no MIR root a mutable owner.
+This file is not a second arm. `checkLowering` is a partial prototype of a validator arm's
+checker. It checks that the module has the single-block shape `lowerProgram` produces and no
+mutable locals. It checks that every instruction matches the Core row its origin names
+(`InstMatchesRow`, the relation the current proof's simulation consumes), at distinct sites. And
+it checks that no Core binder is mutable. `walk_sound` proves that acceptance gives
+`InstMatchesRow` for every instruction, at distinct sites. `retainsMutableOwner_false` proves that
+the owner check leaves no MIR root retaining a mutable owner through `retainedOwners`.
 
-This is a measurement, not a validator arm on the registered route: no stage theorem is proved
-from the checker, and nothing imports this file. It measures the two things the arm would add to
-the current proof under the sealed contract, whose refusal predicate is `False`: the checker with
-its soundness (the closure report at the end), and the kernel work each program's replay repeats.
+It does not check exact owner resolution, `MIR.HandoffWF` or refinement (`LowersCore`,
+`LowersUnchecked`), and it has no completeness proof. It accepts wrong modules: the walk lets a
+row lower to no instruction, so a block with no instructions passes. No stage theorem is proved
+from it, and nothing imports this file.
 
-The last `#eval` times the kernel's acceptance of `Eq.refl true` against the checker on the
-producer's output (`validated`), at 8 and 64 generated rows in three pairs, then at 128. Each
-kernel declaration evaluates the generator and `lowerProgram` as well. `producerOnly` times those
-alone, so the checker's share is the difference. `walkOnly`, `ownerOnly` and `originsOnly` time
-the instruction walk, the owner check and the origin list alone. Run from the repository root
-inside `nix develop`:
+The first `#eval` reports dependency-closure Lean lines: the current arm's, the prototype's
+lines outside it, and their union, with each declaration range counted once.
+
+The last `#eval` is a timing probe on generated Slice 1 addition chains, at 8 and 64 rows in three
+pairs, then at 128. It is not the protocol's replay measurement, which needs the registered
+Slice 0 corpus and replay against already-produced MIR. Each kernel declaration evaluates the
+generator and `lowerProgram` (with empty discharges) as well as the check. The baselines
+`producerOnly` and `originsOnly` force only list lengths, so subtracting them does not isolate
+the check's replay cost. Run from the repository root inside `nix develop`:
 
     LEAN_NUM_THREADS=4 lake env lean scripts/proofs/core_mir_ab.lean
 -/
 
--- The relation the current proof's row simulation consumes is private to its module; the spike
--- names it here so the checker's soundness concludes exactly that relation.
+-- The relation the current proof's row simulation consumes, and its shift lemma, are private to
+-- their module; the spike names them here so the checker's soundness concludes exactly that
+-- relation and reuses the current proof's lemma instead of restating it.
 open Lean Elab Command in
 #eval show CommandElabM Unit from do
-  let hidden := Name.num `_private.Concrete.Core.LowerMIR 0 ++ `Concrete.Core.LowerMIR.InstMatchesRow
-  let info ← getConstInfo hidden
+  let hidden (n : Name) := Name.num `_private.Concrete.Core.LowerMIR 0 ++ `Concrete.Core.LowerMIR ++ n
+  let relation ← getConstInfo (hidden `InstMatchesRow)
   liftCoreM <| addDecl <| .defnDecl {
-    name := `Concrete.Validation.CoreMIRSpike.InstMatchesRow, levelParams := info.levelParams,
-    type := info.type, value := mkConst hidden (info.levelParams.map Level.param),
+    name := `Concrete.Validation.CoreMIRSpike.InstMatchesRow, levelParams := relation.levelParams,
+    type := relation.type, value := mkConst relation.name (relation.levelParams.map Level.param),
     hints := .abbrev, safety := .safe }
+  let shift ← getConstInfo (hidden `instMatchesRow_shift)
+  liftCoreM <| addDecl <| .thmDecl {
+    name := `Concrete.Validation.CoreMIRSpike.instMatchesRow_shift, levelParams := shift.levelParams,
+    type := shift.type, value := mkConst shift.name (shift.levelParams.map Level.param) }
 
 namespace Concrete.Validation.CoreMIRSpike
 
@@ -154,19 +162,6 @@ def walk {slice : Slice} (discharges : Discharges (sliceLanguage slice)) :
   | _ :: rows, _ :: origins, pos, [] => walk discharges rows origins (pos + 1) []
   | _, _, _, _ => false
 
-private theorem instMatchesRow_cons {slice : Slice} {p : StraightProgram}
-    {discharges : Discharges (sliceLanguage slice)} {pos : Nat}
-    {row : LocatedStraightBinding} {rows : List LocatedStraightBinding}
-    {origin : SiteId × Origin} {origins : List (SiteId × Origin)}
-    {inst : LocatedOp (MIRInst (sliceLoweringLanguage slice))}
-    (h : InstMatchesRow p discharges (pos + 1) rows origins inst) :
-    InstMatchesRow p discharges pos (row :: rows) (origin :: origins) inst := by
-  obtain ⟨k, hk, row', orig, hrow, horig, heq, hop, hinst⟩ := h
-  refine ⟨k + 1, Nat.succ_lt_succ hk, row', orig, hrow, ?_, heq, ?_, ?_⟩
-  · simpa [Nat.add_assoc, Nat.add_comm 1 k] using horig
-  · simpa [Nat.add_assoc, Nat.add_comm 1 k] using hop
-  · simpa [Nat.add_assoc, Nat.add_comm 1 k] using hinst
-
 /-- An accepted walk matches every instruction to its row, at sites from `pos` on, all distinct. -/
 theorem walk_sound {slice : Slice} {p : StraightProgram} {discharges : Discharges (sliceLanguage slice)} :
     ∀ {rows : List LocatedStraightBinding} {origins : List (SiteId × Origin)} {pos : Nat}
@@ -190,7 +185,7 @@ theorem walk_sound {slice : Slice} {p : StraightProgram} {discharges : Discharge
         rcases List.mem_cons.mp member with rfl | inTail
         · exact ⟨instOk_sound ok.1, Nat.le_of_eq here.symm⟩
         · obtain ⟨m, le⟩ := tailMatch i inTail
-          exact ⟨instMatchesRow_cons m, Nat.le_of_succ_le le⟩
+          exact ⟨instMatchesRow_shift m, Nat.le_of_succ_le le⟩
       · rw [List.map_cons, List.nodup_cons]
         refine ⟨?_, tailNodup⟩
         intro inMap
@@ -200,7 +195,7 @@ theorem walk_sound {slice : Slice} {p : StraightProgram} {discharges : Discharge
         exact Nat.lt_irrefl _ le
     · obtain ⟨tailMatch, tailNodup⟩ := walk_sound (p := p) ok
       exact ⟨fun i member => let ⟨m, le⟩ := tailMatch i member;
-        ⟨instMatchesRow_cons m, Nat.le_of_succ_le le⟩, tailNodup⟩
+        ⟨instMatchesRow_shift m, Nat.le_of_succ_le le⟩, tailNodup⟩
   | _ :: rows, _ :: origins, pos, [], _ => by
     exact ⟨(fun _ h => nomatch h), List.nodup_nil⟩
   | [], _ :: _, _, _, ok => by simp [walk] at ok
@@ -223,7 +218,8 @@ theorem retainsMutableOwner_false {slice : Slice} {core : CoreInput (sliceLangua
     have := List.all_eq_true.mp immutable _ member
     simpa using this
 
-/-- The validator arm's checker on a lowered module. -/
+/-- The prototype checker on a lowered module: shape, instruction correspondence and owner
+mutability only (see the header). -/
 def checkLowering {slice : Slice} {profile : Profile} (core : CoreInput (sliceLanguage slice))
     (p : StraightProgram) (discharges : Discharges (sliceLanguage slice))
     (mir : MIR (sliceLoweringLanguage slice) profile) : Bool :=
@@ -260,7 +256,7 @@ def benchCore (n : Nat) : CoreInput (sliceLanguage sliceOne) :=
 def lowered (n : Nat) : Except StageFailure (MIR (sliceLoweringLanguage sliceOne) benchProfile) :=
   lowerProgram ConcreteChecks.StageInterfaces.D5Core.fixtureProject (benchProgram n) []
 
-/-- The producer runs and the checker accepts its output. -/
+/-- The producer runs and the prototype checker accepts its output. -/
 def validated (n : Nat) : Bool :=
   match lowered n with
   | .ok mir => checkLowering (benchCore n) (benchProgram n) [] mir
@@ -379,6 +375,7 @@ open Concrete.Validation.CoreMIRSpike in
   let checker := closure env [``checkLowering, ``walk_sound, ``retainsMutableOwner_false]
   let added := checker.fold (fun acc name => if current.contains name then acc else acc.insert name) ({} : Std.HashSet Lean.Name)
   reportClosure "validator checker and soundness, outside the current arm's closure" added
+  reportClosure "union of the current arm and the prototype checker" (checker.fold (·.insert ·) current)
 
 open Concrete.Validation.CoreMIRSpike in
 #eval show Lean.Elab.Command.CommandElabM Unit from do

@@ -1924,7 +1924,8 @@ differ from the manifest, all edited by earlier reseal steps: `Concrete/Backend/
 
 #### Before the seal (step 9)
 
-Step 9 has four parts, in this order. Part 1 is done. Part 2's axiom trace is done, and so is
+Step 9 has four parts, in this order. Part 1 is settled: the current arm stays, and the spike
+built only a partial validator prototype (below). Part 2's axiom trace is done, and so is
 part 4's port of the two check files. The seal (the rest of part 2), the re-pin and the golden
 remain.
 
@@ -1960,44 +1961,64 @@ remain.
      arm's and it meets the budget. Otherwise, or if neither is clearly better, the current arm
      stays.
 
-   *Result (2026-12-10): the current arm stays.* It was measured with
-   `scripts/proofs/core_mir_ab.lean` on the tree of the commit that adds it. The machine was an
-   AMD Ryzen 9 9950X3D with Lean 4.35.0, shared with other jobs (load average 20–30), so the timings
-   are noisy.
-   - **Current arm.** The closure of `lowerCore_sound` and `lowerUnchecked_sound` is 27,993 lines in
-     74 repository modules. 5,046 of them are in `Concrete.Core.LowerMIR`, the arm's own module.
-     `leanchecker` replays `Concrete.Core.LowerMIR` in 2.04, 1.48 and 1.91 s (median 1.91 s) and
-     `Concrete.Core.OwnerCorrespondence` in 0.66, 0.78 and 0.62 s (median 0.66 s). The maximum RSS
-     is 0.88 GiB. Both times include loading the imports. The arm replays nothing per program.
-   - **Validator arm.** The file defines the checker `checkLowering`. It checks the single-block
-     shape, an instruction walk in lockstep with the rows, and an owner check. The walk is
-     `walk_sound`: every instruction satisfies the current proof's `InstMatchesRow`, at distinct
-     sites. The owner check reads Core's ownership table once. By `retainsMutableOwner_false`,
-     no MIR root then retains a mutable Core binder.
-     - The checker and its soundness lemmas add 270 lines outside the current arm's closure.
-     - `leanchecker` replays the file's declarations in 1.00, 1.11 and 0.98 s, at 1.50 GiB.
-     - Per-program replay was timed as `Eq.refl true` against acceptance of the producer's output
-       on generated straight-line programs (`x0 = 1`, then `x(i) = x(i-1) + 1`). The checker's
-       share is the time with the producer minus the producer alone.
-     - At 8 and 64 rows the checker took 37.9/541.0, 39.2/493.9 and 33.6/493.8 ms. The ratios
-       are 14.3×, 12.6× and 14.7×; the median, 14.3×, is above the 10.5× limit. At 64 rows the
-       median is 7.7 ms per row, above the 3 ms limit. At 128 rows it was 1,793 ms, or 14.0 ms
-       per row.
-     - Nearly all of that time is the walk; the owner check and the origin list stay under 10 ms
-       at 64 rows. The process took 9.8 s at 2.10 GiB.
-     - **The validator arm misses the replay budget.**
-     - These timings evaluate the producer inside the kernel, not a stored module, and why the
-       walk grows faster than linearly was not diagnosed.
-   - **Why the closure criterion fails too.** The sealed refusal predicate is `False`, so a
-     validator arm must also prove that the producer's output passes the check for every valid
-     input. Given such an arm, chaining that completeness proof with its soundness proof is
-     already a direct proof of the same contract, and it is no longer than the arm. So no
-     validator arm for this contract is smaller than the best direct proof. An arm built on the
-     current proof, which supplies its completeness, has the current closure plus the checker:
-     27,993 + 270 = 28,263 lines.
+   *Result (2026-12-10): the current arm stays. The spike did not build a second arm.*
+   - **Deviation from the decision.** The [2026-12-06
+     agreement](../decisions.md#decided-2026-12-06-before-slice1) asks for two spike arms. Only
+     the current arm is complete. `scripts/proofs/core_mir_ab.lean` is a partial prototype of a
+     validator arm, not a second arm:
+     - Its checker `checkLowering` covers two things. One is instruction correspondence:
+       `walk_sound` gives the current proof's `InstMatchesRow` for every instruction of the single
+       block, at distinct sites. The other is that no MIR root retains a mutable Core binder:
+       `retainsMutableOwner_false` derives that from Core's ownership table alone.
+     - It does not cover exact owner resolution, the well-formedness of the MIR handoff
+       (`MIR.HandoffWF`), or refinement (`LowersCore`, `LowersUnchecked`). No stage theorem is
+       proved from it, and it has no completeness proof. It accepts wrong modules. Its walk
+       lets a row lower to no instruction, so it accepts a block with no instructions at all.
+       The 49th review found that it accepts the registered unchecked Slice 0 lowering of
+       `overflowCore` both before and after that lowering's instruction body is erased.
+   - **Why the current arm stays.** The decision rests on a structural argument and on the fact
+     that no validator arm was adopted. It does not rest on the prototype's measurements.
+     - The sealed refusal predicate is `False`, so a complete validator arm must also prove
+       that the producer's output passes its check for every valid input.
+     - That completeness proof, chained with the arm's soundness proof, is already a direct proof
+       of the same contract, and it is no longer than the arm. So no complete validator arm for
+       this contract is smaller than the best direct proof, and it cannot meet the adoption rule.
      - An arm that may refuse admitted programs proves a weaker contract (its stage would lose
-       `Stage.TotalSuccess`), so it is outside this A/B.
-     - Changing the contract would need its own decision.
+       `Stage.TotalSuccess`), so it is outside this A/B. Changing the contract would need its own
+       decision.
+   - **Measurements, and what they show.** They come from `scripts/proofs/core_mir_ab.lean`.
+     The machine was an AMD Ryzen 9 9950X3D running Lean 4.35.0. It was shared with other jobs
+     (load average 20–30), so the timings are noisy.
+     - *Current arm.* The closure of `lowerCore_sound` and `lowerUnchecked_sound` is 27,993 lines
+       in 74 repository modules. Of these, 5,046 are in `Concrete.Core.LowerMIR`, the arm's own
+       module; the count is the same at `5c5aa174c` and here. At `5c5aa174c`, `leanchecker`
+       replayed `Concrete.Core.LowerMIR` in 2.04, 1.48 and 1.91 s (median
+       1.91 s), and `Concrete.Core.OwnerCorrespondence` in 0.66, 0.78 and 0.62 s (median 0.66 s).
+       The maximum RSS is 0.88 GiB. Both times include loading the imports. The arm's theorems
+       quantify over every program, so it replays nothing per program.
+     - *Prototype closure.* The prototype's checker and its two soundness lemmas add 259 lines
+       outside the current arm's closure. The union of the two closures is 28,174 lines in 75
+       modules, with each declaration range counted once (the script's third report). At
+       `5c5aa174c` the prototype restated the current proof's `instMatchesRow_shift` as an
+       11-line duplicate. It added 270 lines then and the union was 28,185; the record there
+       summed them to 28,263 instead, which counted shared ranges twice. The prototype now
+       reuses `instMatchesRow_shift`. The union is the current arm plus a
+       prototype that covers two of the contract's parts. It is not the closure of a complete
+       validator arm, which was not built or measured.
+     - *Prototype timing.* This is not the protocol's replay measurement, and it says nothing
+       about the replay budget:
+       - It runs on generated Slice 1 addition chains (`x0 = 1`, then `x(i) = x(i-1) + 1`)
+         through `lowerProgram`, with empty discharges, not on the registered Slice 0 corpus.
+       - It evaluates the producer inside the kernel, not a stored module.
+       - The baseline it subtracts forces only the length of the function list. The origin
+         probe forces only the length of the origin list, while the walk compares origins whose
+         definition walks sibling prefixes that grow with the row. So the difference does not
+         isolate the checker's replay cost.
+       - In the run on the tree of the commit that records this (load average about 10), the
+         difference at 8 and 64 rows was 24.6/358.2, 21.2/325.4 and 22.4/314.5 ms. At 128 rows
+         it was 1,246 ms. The cause of the superlinear growth was not diagnosed.
+       - At `5c5aa174c`, `leanchecker` replayed the prototype file's declarations in 1.00, 1.11
+         and 0.98 s, at 1.50 GiB. That was not rerun after the duplicate lemma was removed.
    - **Pinned files.** The spike changes none. The arm stays at `.directProof`, and Core → MIR
      is re-decided at slice 2.
 2. **The seal.** The 22 pinned files of `scripts/checks/lib/stage_interfaces.sha256` are final
