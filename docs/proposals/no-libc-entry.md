@@ -126,10 +126,11 @@ The sealed loop (`concrete_rt_write_all`) advances by `k` on `k > 0` and stops o
   and the loop resumes at `p + k`.
 - **`EINTR`** is returned by Linux only when a signal handler ran. The entry object installs none.
   `SvcStep` is wider: it admits every `-errno` with `1 ≤ errno ≤ 4095`, `EINTR` included.
-- **Permanent failure** (`EBADF`, `ENOSPC`, `EAGAIN` on a full non-blocking pipe, `EPIPE` when
-  `SIGPIPE` is ignored) or a zero-count return stops the loop; the process then exits 134 with a
-  truncated line (`RunControls.trap_epipe_possible` runs this for the `trap` image: stderr empty,
-  exit 134).
+- **Permanent failure** (`EBADF`, `ENOSPC`, `EAGAIN` on a full non-blocking pipe or when a
+  socket's `SO_SNDTIMEO` expires, `EPIPE` when `SIGPIPE` is ignored) or a zero-count return stops
+  the loop; the process then exits 134 with a truncated line (`RunControls.trap_epipe_possible` and
+  `RunControls.trap_eagain_possible` run the `trap` image's write returning `-EPIPE` and `-EAGAIN`:
+  stderr empty, exit 134).
 - **`SIGPIPE`.** With no libc, `SIGPIPE` keeps its default disposition, so a `write` to a pipe or
   socket whose reader has closed kills the process with signal 13 before `_exit(134)` is reached.
   `SvcStep.sigpipe` models it, after a delivered prefix of the buffer, possibly empty
@@ -146,22 +147,23 @@ every `write(2, buf, count)` with `count > 0` and the `count` bytes at `buf` rea
 returns `-errno` (`EAGAIN`, `EINTR`, `EPIPE`, `ENOSPC` or any other), never blocks forever and is
 never ended by a signal; short writes are admitted, and the loop above delivers the whole line
 under every schedule of them, a theorem for both backends (`Concrete/NativeImage/Arm64WriteAll.lean`).
-The launch condition under which it is taken to hold (an environment premise, not a theorem): fd 2
-is open for writing with `O_NONBLOCK` clear (blocking mode); it is a terminal, a pipe or a stream
-socket that stays open and whose reader eventually drains it, or a regular file or device that
-accepts every write (not `/dev/full`, a full disk or a file at its `RLIMIT_FSIZE` limit); `SIGPIPE`
-has its default disposition; and no signal is delivered to the process. With `O_NONBLOCK` set, a
-full pipe returns `EAGAIN` even while its reader drains it, so the premise can fail; it also fails
-for `/dev/full` or a full disk (`ENOSPC`), a closed reader (`SIGPIPE`, or `EPIPE` when `SIGPIPE` is
-ignored) and a reader that stops reading (the write blocks forever). Nothing else in the relation excludes the other outcomes above;
+The launch assumes this behaviour, and that no signal is delivered to the process; it is an
+environment premise, not a theorem, and no property of the descriptor is claimed sufficient for it.
+Examples of launches that usually satisfy it (examples, not guarantees): fd 2 a terminal, a regular
+file on a filesystem with space, or a blocking pipe its reader reads to the end. Examples that
+violate it: fd 2 with `O_NONBLOCK` set (a full pipe or socket returns `EAGAIN`), a socket with
+`SO_SNDTIMEO` (`EAGAIN` when the timeout expires), `/dev/full` or a full disk (`ENOSPC`), a file at
+its `RLIMIT_FSIZE` limit (`SIGXFSZ`, or `EFBIG` when it is ignored), a closed pipe or socket
+(`SIGPIPE`, or `EPIPE` when `SIGPIPE` is ignored), a reader that stops reading (the write blocks
+forever), and a signal sent to the process. Nothing else in the relation excludes the other outcomes above;
 `RunControls` proves, for each committed image, that every execution satisfying the premise
 exits with the expected status and streams. Slice 0 adds no `sigaction` call to the entry object.
 
 The qualification launcher runs a compiled image through `child` and `harnessChild`
 (nix/QualifyPolicy.lean:10-12, nix/PolicyHarness.lean:8-12), which use `IO.Process.output`: fd 2
 is a pipe the harness reads to the end, created without `O_NONBLOCK` (`setup_stdio` in Lean's
-`src/runtime/process.cpp` calls `pipe2(fds, O_CLOEXEC)`), so it meets the launch condition on hardware, as an observation of
-that launcher, not as a theorem. Retrying on `-EINTR` would remove a case Linux never produces
+`src/runtime/process.cpp` calls `pipe2(fds, O_CLOEXEC)`): one of the examples above that usually
+satisfy the premise, an observation of that launcher, not a guarantee and not a theorem. Retrying on `-EINTR` would remove a case Linux never produces
 here, at the cost of a sealed edit (below), so it is not recommended.
 
 ## Stack alignment

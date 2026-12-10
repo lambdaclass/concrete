@@ -8,7 +8,8 @@ evaluator alone ends as an exit, has no step; a UDF word steps to `SIGILL`, and 
 the process by `SIGPIPE` after delivering part of its buffer. The trap observation is conditional
 on the launch premise `StderrReady` (a coordinator default in `docs/decisions.md`, catalogued as
 `P_stderr_exit`): every `write` of a nonempty buffer to fd 2 delivers at least one byte and
-returns, and never fails or ends in a signal. Short writes are admitted, and the runtime's write
+returns, and never fails or ends in a signal; that behaviour is the assumption, and descriptor cases are
+examples, not sufficient conditions. Short writes are admitted, and the runtime's write
 loop is proved, for both backends, to deliver the whole buffer under every schedule of them; the
 four whole-image runs cover every execution under the premise. The fetch lemma needs the memory to
 agree with the entry state only on executable bytes. The entry object carries an empty

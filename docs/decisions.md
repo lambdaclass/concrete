@@ -47,10 +47,8 @@ readable bytes to fd 2 returns some `k`, `0 < k ≤ count` (and `k ≤ MAX_RW_CO
 bytes delivered in order, and never fails, blocks forever or is ended by a signal. Short writes are
 admitted; the runtime's write loop delivers the whole buffer under every schedule of them, a
 theorem for both backends (`Concrete/NativeImage/Arm64WriteAll.lean`), and the four fixture runs
-are proved under this premise. `P_stderr_exit` states when Linux satisfies it (fd 2 a terminal, a
-regular file with space, or a pipe or socket whose reader keeps reading, and no signal sent to the
-process) and where it fails (`/dev/full`, a full disk, a closed pipe, a reader that stops
-reading). Point 2 now also covers death by `SIGPIPE` after a delivered prefix
+are proved under this premise. (Round 7 also listed descriptors under which Linux satisfies it;
+that list was withdrawn in round 9, below.) Point 2 now also covers death by `SIGPIPE` after a delivered prefix
 (`SvcStep.sigpipe`).
 
 Revised 2026-12-10 (round 8 of R-0754, coordinator default, applied by the round-8 writer; a
@@ -64,14 +62,9 @@ and its launch condition are now, in the same words in `Arm64Run.StderrReady`'s 
   delivered in order: it never returns `-errno` (`EAGAIN`, `EINTR`, `EPIPE`, `ENOSPC` or any
   other), never blocks forever and is never ended by a signal; short writes are admitted, and the
   runtime's write loop delivers the whole buffer under every schedule of them.
-- Launch condition under which it is taken to hold (an environment premise, not a theorem): fd 2
-  is open for writing with `O_NONBLOCK` clear (blocking mode); it is a terminal, a pipe or a stream
-  socket that stays open and whose reader eventually drains it, or a regular file or device that
-  accepts every write (not `/dev/full`, a full disk or a file at its `RLIMIT_FSIZE` limit);
-  `SIGPIPE` has its default disposition; and no signal is delivered to the process. With
-  `O_NONBLOCK` set, a full pipe returns `EAGAIN` even while its reader drains it, so the premise
-  can fail; it also fails for `/dev/full` or a full disk (`ENOSPC`), a closed reader (`SIGPIPE`,
-  or `EPIPE` when `SIGPIPE` is ignored) and a reader that stops reading (the write blocks forever).
+- Launch condition: a list of descriptor properties (blocking mode, a reader that eventually
+  drains fd 2, …) stated as sufficient for the premise. Withdrawn in round 9, below: a blocking
+  socket with `SO_SNDTIMEO` met it and can still return `EAGAIN`.
 
 Every `-errno` return, `EAGAIN` included, is an outcome of the relation
 (`Syscall.WriteOutcome.failed`), so the premise alone excludes it; `RunControls` runs the `trap`
@@ -79,6 +72,34 @@ image's write failing with `EAGAIN` and with `EPIPE` without the premise. Point 
 control is now an execution under the premise from the parsed image in which a write returns fewer
 bytes than it asked for, followed by the loop delivering the rest
 (`RunControls.trap_llvm_short_write_ready`, `RunControls.trap_lcb_short_write_ready`).
+
+Revised 2026-12-10 (round 9 of R-0754, coordinator ruling): three rounds stated descriptor
+properties as sufficient for the premise (a draining reader, `O_NONBLOCK` clear), and each list
+admitted a launch that violates it, the last a blocking socket with `SO_SNDTIMEO`, which returns
+`EAGAIN` when its timeout expires. No list of Linux descriptor properties is stated as sufficient
+any more. The premise is stated only behaviourally, as `Arm64Run.StderrReady` states it:
+
+- The launch assumption: every `write` to fd 2 of `n > 0` readable bytes returns some `k` with
+  `0 < k ≤ n` (and `k ≤ MAX_RW_COUNT`), the first `k` bytes delivered in order, and no signal is
+  delivered to the process. `StderrReady` states the first part for each step and excludes
+  `SIGPIPE` at the write; the relation models no signal sent from outside the process, so the rest
+  is the relation's scope.
+- Examples of launches that usually satisfy it, examples and not guarantees: fd 2 a terminal, a
+  regular file on a filesystem with space, or a blocking pipe its reader reads to the end (the
+  qualification launcher's, `docs/proposals/no-libc-entry.md`).
+- Examples that violate it: fd 2 with `O_NONBLOCK` set (a full pipe or socket returns `EAGAIN`),
+  a socket with `SO_SNDTIMEO` (`EAGAIN` when the timeout expires), `/dev/full` or a full disk
+  (`ENOSPC`), a file at its `RLIMIT_FSIZE` limit (`SIGXFSZ`, or `EFBIG` when it is ignored), a
+  closed pipe or socket (`SIGPIPE`, or `EPIPE` when `SIGPIPE` is ignored), a reader that stops
+  reading (the write blocks forever), and a signal sent to the process.
+
+The `P_stderr_exit` catalog statement (`Concrete/PremiseCatalog.lean`) carries the same premise
+and examples; the `StderrReady` documentation (`Concrete/NativeImage/Arm64Run.lean`) the same
+premise, and points to the catalog for the examples. The short-write controls now
+name the step: `svc #0` making a `write` to fd 2 of more than 7 readable bytes, returning 7
+(`Arm64Run.ShortWrite 7`); the premise restricted to full writes admits no such step
+(`RunControls.fullReady_no_short`). The `EPIPE` and `EAGAIN` controls name their failed step
+(`Arm64Run.FailedWrite`, return word `2^64 - errno`).
 
 <a id="decided-2026-12-10-vendored-import-fidelity"></a>
 ## Decided 2026-12-10 — Vendored definitions under import fidelity

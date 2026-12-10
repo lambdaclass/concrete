@@ -469,8 +469,7 @@ theorem trap_eagain_possible :
 /-- The two failed writes are distinct steps: no step returns both `-EPIPE` and `-EAGAIN`. -/
 theorem epipe_ne_eagain {s t : State} (h₁ : FailedWrite Syscall.epipe s t)
     (h₂ : FailedWrite Syscall.eagain s t) : False := by
-  have := h₁.ret.symm.trans h₂.ret
-  simp [Syscall.epipe, Syscall.eagain] at this
+  exact absurd (h₁.ret.symm.trans h₂.ret) (by decide)
 
 /-! ## Under the premise: a short write, then the rest -/
 

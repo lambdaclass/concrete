@@ -159,7 +159,10 @@ Built in round 6:
   while running, and stops exited with status 42 (answer) or 134 (trap) having written exactly
   nothing or exactly the trap line to stderr, and that one such execution stops. Without the
   premise it runs the trap's other outcomes (killed by `SIGPIPE` before the line and after ten of
-  its bytes; `EPIPE`, and since round 8 `EAGAIN`, then exit 134 with stderr empty). `Concrete/NativeImage/EntryWords.lean`
+  its bytes; a write returning `-EPIPE`, and since round 8 `-EAGAIN`, then exit 134 with stderr
+  empty: `FailedWrite`), and under it a write returning 7 of its bytes (`ShortWrite 7`) followed
+  by the loop delivering the rest; the entry of `write_all` is the target of the `bl` the run
+  decodes (`Arm64WriteAll.callsWriteAll`). `Concrete/NativeImage/EntryWords.lean`
   checks the entry stubs' words decode to the intended instructions.
 - The census's vendored-coverage rows: every word of each executable segment that the census
   reaches decodes under `Arm64.decode` to an instruction in the checked Linux domain
@@ -246,19 +249,35 @@ It is discharged in step 5 below (binding to the source), per backend:
   and source safety) excluding an unobserved return by the argument of the LCB case; or a proof
   that the LLVM image's body computes, for every input, the word the LCB image's body computes for
   the same source, after which the LCB argument applies. Which one is taken is decided when step 4
-  is built; neither is available yet. Either route must also state, as its own obligation, the
-  relation between BIR's observation and the native `w0` the emitter encodes, because the ABI
-  encoding happens in `Concrete/Backend/EmitLLVM.lean` and no proved stage carries it:
+  is built; neither is available yet. The equivalence route needs only that equality of the two
+  images' `w0` for every input, after which the LCB case applies. The direct route must state, as
+  its own obligation, both that every native return has a matching BIR terminal execution and the
+  relation between that execution's observation and the native `w0` the emitter encodes, because
+  the ABI encoding happens in `Concrete/Backend/EmitLLVM.lean` and no proved stage carries it:
 
   ```text
-  O-IW-LLVM-ABI: for every registered BIR body b, every reachable return of the LLVM image's
-    concrete_body into main, with BIR execution of b ending in observation o, the native
-    w0 (x0 truncated to 32 bits) equals
-      the returned value converted as EmitLLVM's return lowering does (zext or trunc to u32)
-        when o is a return, and
-      toBits .u32 (256 + slot.index) when o is the trap of site slot
-        (EmitLLVM's `.trap slot` terminator, Concrete/Backend/EmitLLVM.lean:282);
-  consumed by O-IW's LLVM discharge, with BIR's target safety giving that o exists.
+  O-IW-LLVM-ABI: for every registered BIR body b, every launch, and every reachable return of the
+    LLVM image's concrete_body into main (a state s with Arm64Run.Steps page s₀ s, entered by
+    concrete_body's final `ret`), there is a reachable terminal BIR state σ of b for the same
+    input (a BIR execution of b from its initial state to σ, σ with no BIR step) such that:
+    (a) σ's block ends in `.ret (some v)`, v the u8 scalar `.int .u8 n`, BIR's observation at σ is
+        `.returned status _` with status = UInt8.ofNat n.toNat, and w0 = BitVec.ofNat 32
+        status.toNat (EmitLLVM's `zext i8 to i32`, Concrete/Backend/EmitLLVM.lean:274-276), so
+        w0.toNat < 256; or
+    (b) σ's block ends in `.trap slot` with bir.sites[slot.index]? = some entry, BIR's
+        observation at σ is the trap of that site, and w0 = toBits .u32 (256 + slot.index)
+        (EmitLLVM's `.trap slot` terminator, Concrete/Backend/EmitLLVM.lean:282), where
+        256 + bir.sites.size ≤ 2^32, so the encoding does not wrap and
+        w0.toNat - 256 = slot.index < bir.sites.size = diagnostics.length.
+    Where w0 is x0 at s truncated to 32 bits.
+  The other arms of EmitLLVM's return lowering (`.ret none`, a u32, u64, other-width or flag
+  value) have no BIR observation (BIR's terminal projection is none there), so a native return
+  from one of them would match a stuck BIR state; the clause is what excludes them.
+  Consumed by O-IW's LLVM discharge. Where each part comes from: the existence of σ for each
+  native return is the body simulation's (step 4, native-to-BIR direction); BIR's target safety
+  (ProgramSafe, Concrete/Interfaces/Behavior.lean:8, from the registered BIR refinement and
+  source safety) says σ is not stuck, so it has an observation and is in case (a) or (b), and
+  does not on its own give σ; the encodings of w0 are EmitLLVM's, carried by the simulation.
   ```
 
 ### The general theorem for any slice-0 aarch64-linux image
@@ -304,7 +323,8 @@ The proof route, each step a lemma proved once, not per image:
    whole buffer under every schedule of short writes and returns: proved once for each backend's
    loop words (`Concrete/NativeImage/Arm64WriteAll.lean`, `writeAllCall_sound`), for every buffer
    of at most `MAX_RW_COUNT` bytes apart from the stack frame, which the certificate must locate.
-   Without the premise the loop may also stop on a return `≤ 0` (`RunControls.trap_epipe_possible`)
+   Without the premise the loop may also stop on a return `≤ 0` (`RunControls.trap_epipe_possible`,
+   `trap_eagain_possible`)
    or the process die by `SIGPIPE` after a delivered prefix (`trap_sigpipe_prefix_possible`).
 4. **Per-image certificate.** The certificate lists the reachable instruction addresses, their
    decoded forms, a loop bound and the call targets of `write`, `_exit` and `abort`; `check`

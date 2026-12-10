@@ -206,8 +206,8 @@ def sigpipe : Nat := 13
 /-- `EPIPE`, returned instead when `SIGPIPE` is ignored or blocked. -/
 def epipe : Nat := 32
 
-/-- `EAGAIN`, returned by a `write` to a descriptor with `O_NONBLOCK` set that cannot take a byte
-now, such as a full pipe, even while its reader drains it. -/
+/-- `EAGAIN`, returned by a `write` that cannot take a byte now: for example to a full pipe with
+`O_NONBLOCK` set, even while its reader drains it, or to a socket whose `SO_SNDTIMEO` expires. -/
 def eagain : Nat := 11
 
 /-- The exit status a parent observes after `exit_group(code)` (`WEXITSTATUS`). -/
