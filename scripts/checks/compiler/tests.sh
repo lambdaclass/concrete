@@ -14,6 +14,8 @@
 # its only CI entry point.
 # The emitter imports the narrow Concrete.Stages; every output it writes must equal the output of
 # the same emitter under `import Concrete` (the library root), row by row.
+# CONCRETE_TEST_OUTCOMES names a file for the gate's outcome records (lib/slice0_common.sh's
+# record_outcome); exit status 3 is INCOMPLETE, including a nested dual-route harness's.
 #
 # Shards (the CI Tests matrix, one job per platform and shard): `tests.sh gates` runs the builds
 # and the standalone controls (rule registry through the lexer controls, import fidelity, stage
@@ -329,8 +331,13 @@ check() {
     observe "$d/$backend.exe" "$d/$backend" "$3" "$4"
     count=$((count + 1))
     if judge "$d" "$d/$backend"; then
+      record_outcome "$name" "$backend" ok
       echo "ok   $name [$backend]: status $(cat "$d/$backend.status")"
     else
+      case "$(cat "$d/$backend.status")" in
+        incomplete|runner-failed) record_outcome "$name" "$backend" incomplete ;;
+        *) record_outcome "$name" "$backend" differs ;;
+      esac
       echo "FAIL $name [$backend]: status $(cat "$d/$backend.status") (expected $(cat "$d/status"))," \
         "stderr $(od -An -c "$d/$backend.stderr" | tr -s ' ' | head -c 300)," \
         "stdout $(wc -c <"$d/$backend.stdout") bytes"
@@ -1275,11 +1282,11 @@ fi
 emitter_file=scripts/checks/compiler/slice0_bir.lean
 full_emitter_file="$work/slice0_bir_full.lean"
 [ "$(head -1 "$emitter_file")" = "import Concrete.Stages" ] ||
-  { echo "FAIL emitter import: the first line of $emitter_file is not 'import Concrete.Stages'"; exit 1; }
+  { echo "FAIL emitter import: the first line of $emitter_file is not 'import Concrete.Stages'"; fail=1; exit 1; }
 sed '1s/^import Concrete\.Stages$/import Concrete/' "$emitter_file" >"$full_emitter_file"
 [ "$(head -1 "$full_emitter_file")" = "import Concrete" ] &&
   cmp -s <(tail -n +2 "$emitter_file") <(tail -n +2 "$full_emitter_file") ||
-  { echo "FAIL emitter import: the full-import variant differs beyond its import"; exit 1; }
+  { echo "FAIL emitter import: the full-import variant differs beyond its import"; fail=1; exit 1; }
 compiled_emitter "$work/emitter-full" "$full_emitter_file"
 full_emitter=("${compiled[@]}")
 emit_compared=0
@@ -1297,6 +1304,7 @@ emit_twice() {
   mkdir -p "$streams/narrow" "$streams/full"
   "$@" "$narrow" >"$streams/narrow/stdout" 2>"$streams/narrow/stderr" || rc=$?
   echo "$rc" >"$streams/narrow/status"
+  record_outcome "$name" emit "$rc"
   cat "$streams/narrow/stdout"
   cat "$streams/narrow/stderr" >&2
   [ "$rc" = 0 ] || exit "$rc"
@@ -1414,7 +1422,7 @@ sed '/IO\.FS\.writeFile (dir \/ "status")/s/(status ++ "\\n")/(status ++ "\\n\\n
   "$full_emitter_file" >"$planted_emitter_file"
 if [ "$(diff "$full_emitter_file" "$planted_emitter_file" | grep -c '^>')" != 1 ] ||
     ! grep -qF 'IO.FS.writeFile (dir / "status") (status ++ "\n\n")' "$planted_emitter_file"; then
-  echo "FAIL emitter import control planted: the one-byte variant of the status write did not apply"; exit 1
+  echo "FAIL emitter import control planted: the one-byte variant of the status write did not apply"; fail=1; exit 1
 fi
 IFS=$'\t' read -r _ answer_program answer_expect < <(grep -P '^answer\t' <<<"$rows")
 planted_rc=0
@@ -1479,8 +1487,14 @@ done
 # selected manifest. Manifest control runs (CONCRETE_TEST_MANIFEST_SKIP_CONTROLS=1) skip it: the
 # harness carries its own manifest controls.
 if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ]; then
-  if CONCRETE_TEST_MANIFEST="$test_manifest" bash scripts/checks/compiler/dual_route_harness.sh; then
+  # Its own INCOMPLETE (exit 3) makes this gate incomplete, not failed.
+  dual_route_rc=0
+  CONCRETE_TEST_MANIFEST="$test_manifest" bash scripts/checks/compiler/dual_route_harness.sh || dual_route_rc=$?
+  if [ "$dual_route_rc" = 0 ]; then
     echo "ok   dual-route harness"
+  elif [ "$dual_route_rc" = 3 ]; then
+    echo "incomplete nested dual_route_harness.sh (exit 3)" >>"$BOUNDED_LOG"
+    echo "INCOMPLETE dual-route harness"
   else
     echo "FAIL dual-route harness"
     fail=1

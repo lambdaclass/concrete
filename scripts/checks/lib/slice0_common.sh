@@ -19,17 +19,33 @@
 #   cap_out: copy stdin to stdout, failing above 1 MiB: every command output a gate captures
 #     into a variable goes through it, so no producer can grow the gate's shell (which may run
 #     with no address-space cap, see SLICE0_GATE_MEM_GB) without bound.
+#   record_outcome NAME STEP VALUE: append one tab-separated record to the file named by
+#     CONCRETE_TEST_OUTCOMES (nothing when it is unset), for a caller that classifies a run from
+#     statuses the gate controls instead of its output (scripts/checks/compiler/wrong_compiler.lean).
+#     The gate records `library build RC` (the build of Concrete), `NAME build RC` for each `build`
+#     (a row's native build among them), `NAME emit RC` for each source or BIR row's emit,
+#     `NAME llvm|lcb ok|differs|incomplete` for each judged run, and on exit `gate fail F` (the
+#     gate's `fail` flag) and `gate exit RC` (its final status). The variable is not passed on to
+#     nested gates, which report through their exit status.
 root=$(pwd)
 # shellcheck source=scripts/checks/lib/slice0_sources.sh
 source "$root/scripts/checks/lib/slice0_sources.sh"
 work=$(mktemp -d)
+test_outcomes=${CONCRETE_TEST_OUTCOMES:-}
+unset CONCRETE_TEST_OUTCOMES
+record_outcome() {
+  [ -z "$test_outcomes" ] || printf '%s\t%s\t%s\n' "$1" "$2" "$3" >>"$test_outcomes"
+}
 # On every exit, the bounded-run summary (recovered and INCOMPLETE runs, whatever a caller did
 # with a command's stderr) goes to the gate's stdout before the scratch directory is removed, and a
-# gate that would pass with an INCOMPLETE run exits 3 instead (INCOMPLETE is never a pass).
+# gate with an INCOMPLETE run exits 3, whatever its status would have been: INCOMPLETE is never a
+# pass, and a failure after a run that timed out (a wrapper such as `build` turns 124 into 1) is
+# not a determinate one.
 trap 'rc=$?; bounded_summary || true
-  if [ "$rc" = 0 ] && grep -Eqs "^(incomplete|runner-failed)" "${BOUNDED_LOG:-/nonexistent}"; then
-    echo "INCOMPLETE: a bounded run timed out twice or lost its runner; not a pass"; rc=3
+  if grep -Eqs "^(incomplete|runner-failed)" "${BOUNDED_LOG:-/nonexistent}"; then
+    echo "INCOMPLETE: a bounded run timed out twice or lost its runner (gate status $rc); not a pass"; rc=3
   fi
+  record_outcome gate fail "${fail:-0}"; record_outcome gate exit "$rc"
   rm -rf "${work:?}"; exit "$rc"' EXIT
 BOUNDED_PARENT="$work"
 # shellcheck source=scripts/checks/lib/bounded.sh
@@ -53,8 +69,11 @@ bounded() {
   return "$rc"
 }
 # The build's output is kept and shown on failure: lake prints only "error: build failed" last.
-bounded 1800 lake build Concrete lean-compiler-backend/lcb >"$work/lake-build.log" 2>&1 \
-  || { tail -n 200 "$work/lake-build.log" >&2; echo "slice0: lake build Concrete failed" >&2; exit 1; }
+library_rc=0
+bounded 1800 lake build Concrete lean-compiler-backend/lcb >"$work/lake-build.log" 2>&1 || library_rc=$?
+record_outcome library build "$library_rc"
+[ "$library_rc" = 0 ] ||
+  { tail -n 200 "$work/lake-build.log" >&2; echo "slice0: lake build Concrete failed" >&2; exit 1; }
 lcb="$root/.lake/packages/lean-compiler-backend/.lake/build/bin/lcb"
 case "$(uname -s)-$(uname -m)" in
   Linux-x86_64) target=x86_64-linux ;;
@@ -119,8 +138,12 @@ judge() {
 
 build() {
   local name=$1
-  local log=$2; shift 2
-  "$@" >"$log" 2>&1 || { cat "$log" >&2; echo "slice0: $name: build failed: $*" >&2; exit 1; }
+  local log=$2
+  local rc=0
+  shift 2
+  "$@" >"$log" 2>&1 || rc=$?
+  record_outcome "$name" build "$rc"
+  [ "$rc" = 0 ] || { cat "$log" >&2; echo "slice0: $name: build failed: $*" >&2; exit 1; }
 }
 
 cap_out() {

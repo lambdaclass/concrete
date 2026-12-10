@@ -57,8 +57,8 @@ cd -- "$root"
 
 work=$(mktemp -d)
 trap 'rc=$?; bounded_summary || true
-  if [ "$rc" = 0 ] && grep -Eqs "^(incomplete|runner-failed)" "${BOUNDED_LOG:-/nonexistent}"; then
-    echo "INCOMPLETE: a bounded run timed out twice or lost its runner; not a pass"; rc=3
+  if grep -Eqs "^(incomplete|runner-failed)" "${BOUNDED_LOG:-/nonexistent}"; then
+    echo "INCOMPLETE: a bounded run timed out twice or lost its runner (status $rc); not a pass"; rc=3
   fi
   rm -rf "${work:?}"; exit "$rc"' EXIT
 
