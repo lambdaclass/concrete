@@ -211,13 +211,16 @@ GAP=$(comm -23 "$TMP/compiler-modules.txt" <(sort -u "$TMP/compiler-imported.txt
   || no "compiler modules outside checked closure: $GAP"
 
 # The vendored DeepMind AArch64 model (R-0754): exactly the six files PROVENANCE records, byte for
-# byte (scripts/proofs/vendor_bytes.lean, Concrete's SHA-256); their sources obey the compiler's
-# ban under the one header shape they keep (lean_lex.py scan-vendored); every constant they declare
-# obeys the axiom ban, and all six are in the compiler's import closure.
+# byte (scripts/proofs/vendor_bytes.lean, Concrete's SHA-256), and the git blobs the upstream commit
+# that docs/decisions.md's owner decision pins records for them (the same program, through the git
+# objects in UPSTREAM); their sources obey the compiler's ban under the one header shape they keep
+# (lean_lex.py scan-vendored); every constant they declare obeys the axiom ban, and all six are in
+# the compiler's import closure.
 VENDOR=vendor/deepmind-arm64
-vendor_bytes() { "$LAKE" env lean --run "$PROOFS_DIR/vendor_bytes.lean" "$1"; }
+DECISIONS=docs/decisions.md
+vendor_bytes() { "$LAKE" env lean --run "$PROOFS_DIR/vendor_bytes.lean" "$@"; }
 scan_vendored() { python3 "$PROOFS_DIR/lean_lex.py" scan-vendored --code-re "$CODE_TRUST_WORD_RE" "$COMPILER_WORD_RE|$EXTENSION_RE" "$@"; }
-V=$(vendor_bytes "$VENDOR" 2>&1); RC=$?
+V=$(vendor_bytes "$VENDOR" "$DECISIONS" 2>&1); RC=$?
 [ "$RC" = 0 ] && ok "vendored files: $V" || no "vendored bytes (rc=$RC): $(printf '%s\n' "$V" | head -5 | tr '\n' '|')"
 mapfile -t VENDOR_SRC < <(find "$VENDOR" -name '*.lean' | sort)
 W=$(scan_vendored "${VENDOR_SRC[@]}"); RC=$?
@@ -234,23 +237,57 @@ PROOF_PKG=Concrete PROOF_LIST_ROOT=Arm64 population imported > "$TMP/vendor-impo
 GAP=$(printf 'Arm64.Trusted.ISA.%s\n' Syntax Decode Memory State Float Eval | sort | comm -23 - <(sort -u "$TMP/vendor-imported.txt"))
 [ -z "$GAP" ] && ok "all six vendored modules are in the compiler's import closure" \
   || no "vendored modules outside the compiler's closure: $GAP"
-# Controls on copies: each changes one thing, and the byte check or the scan reports exactly it.
-vendor_copy() { rm -rf "$TMP/vc"; cp -R "$VENDOR" "$TMP/vc"; }
+# Controls on copies: each changes one thing, and the byte check (exit 1) or the scan (exit 0, one
+# report) reports exactly it.
+vendor_copy() { rm -rf "$TMP/vc"; cp -R "$VENDOR" "$TMP/vc"; cp "$DECISIONS" "$TMP/vc-decisions.md"; }
 VE="$TMP/vc/Arm64/Trusted/ISA"
+# vendor_control LABEL EXPECTED: run the byte check on the copy; pass when it exits 1 and its output
+# is exactly EXPECTED (a glob).
+vendor_control() {
+  local V RC
+  V=$(vendor_bytes "$TMP/vc" "$TMP/vc-decisions.md" 2>&1); RC=$?
+  # shellcheck disable=SC2053
+  [ "$RC" = 1 ] && [[ "$V" == $2 ]] && ok "control: $1 is reported" || no "control: $1 gave rc=$RC '$V'"
+}
+# SHA-1 of the FIPS 180 test vectors (empty, "abc", the 56-byte two-block message): TEXT:DIGEST.
+for v in ':da39a3ee5e6b4b0d3255bfef95601890afd80709' 'abc:a9993e364706816aba3e25717850c26c9cd0d89d' \
+    'abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq:84983e441c3bd26ebaae4aa1f95129e5e54670f1'; do
+  t=${v%%:*}; d=${v#*:}
+  V=$(vendor_bytes --sha1 "$t" 2>&1); RC=$?
+  [ "$RC" = 0 ] && [ "$V" = "$d" ] && ok "control: SHA-1 of the ${#t}-byte FIPS 180 vector" || no "control: SHA-1 of '$t' gave rc=$RC '$V'"
+done
 vendor_copy; printf ' ' >> "$VE/Eval.lean"
-V=$(vendor_bytes "$TMP/vc" 2>&1); case "$V" in "bytes differ: Arm64/Trusted/ISA/Eval.lean "*) ok "control: one byte appended to a vendored file is reported" ;; *) no "control: a changed vendored file gave '$V'" ;; esac
+vendor_control "one byte appended to a vendored file" "bytes differ: Arm64/Trusted/ISA/Eval.lean *"
 vendor_copy; printf 'x\n' > "$VE/Semantics.lean"
-V=$(vendor_bytes "$TMP/vc" 2>&1); [ "$V" = "not listed: Arm64/Trusted/ISA/Semantics.lean" ] && ok "control: an unlisted file beside the vendored files is reported" || no "control: an extra vendored file gave '$V'"
+vendor_control "an unlisted file beside the vendored files" "not listed: Arm64/Trusted/ISA/Semantics.lean"
 vendor_copy; rm "$VE/Float.lean"
-V=$(vendor_bytes "$TMP/vc" 2>&1); [ "$V" = "missing: Arm64/Trusted/ISA/Float.lean" ] && ok "control: a missing vendored file is reported" || no "control: a missing vendored file gave '$V'"
+vendor_control "a missing vendored file" "missing: Arm64/Trusted/ISA/Float.lean"
 vendor_copy; ln -s Eval.lean "$VE/Link.lean"
-V=$(vendor_bytes "$TMP/vc" 2>&1); [ "$V" = "not a regular file or directory: Arm64/Trusted/ISA/Link.lean" ] && ok "control: a symbolic link among the vendored files is reported" || no "control: a vendored symlink gave '$V'"
+vendor_control "a symbolic link among the vendored files" "not a regular file or directory: Arm64/Trusted/ISA/Link.lean"
 vendor_copy; grep -m1 'Syntax.lean$' "$VENDOR/PROVENANCE" >> "$TMP/vc/PROVENANCE"
-V=$(vendor_bytes "$TMP/vc" 2>&1); [ "$V" = "listed twice: Arm64/Trusted/ISA/Syntax.lean" ] && ok "control: a path listed twice in PROVENANCE is reported" || no "control: a duplicate PROVENANCE row gave '$V'"
+vendor_control "a path listed twice in PROVENANCE" "listed twice: Arm64/Trusted/ISA/Syntax.lean"
 vendor_copy; printf 'deadbeef  ../escape\n' >> "$TMP/vc/PROVENANCE"
-V=$(vendor_bytes "$TMP/vc" 2>&1); [ "$V" = "malformed row: deadbeef  ../escape" ] && ok "control: a malformed PROVENANCE row is reported" || no "control: a malformed PROVENANCE row gave '$V'"
+vendor_control "a malformed PROVENANCE row" "malformed row: deadbeef  ../escape"
 vendor_copy; printf '%064d  ../escape\n' 0 >> "$TMP/vc/PROVENANCE"
-V=$(vendor_bytes "$TMP/vc" 2>&1); [ "$V" = "invalid path in row: $(printf '%064d' 0)  ../escape" ] && ok "control: a PROVENANCE path leaving the directory is reported" || no "control: an escaping PROVENANCE path gave '$V'"
+vendor_control "a PROVENANCE path leaving the directory" "invalid path in row: $(printf '%064d' 0)  ../escape"
+# Changed semantics with PROVENANCE refreshed to match: breakpoint #1 exits 134 instead of 101.
+vendor_copy; sed -i 's/s.setStatus (.Exited 101#64)/s.setStatus (.Exited 134#64)/' "$VE/Eval.lean"
+D=$(sha256sum "$VE/Eval.lean" | cut -d' ' -f1)
+sed -i "s#^[0-9a-f]\{64\}  Arm64/Trusted/ISA/Eval.lean\$#$D  Arm64/Trusted/ISA/Eval.lean#" "$TMP/vc/PROVENANCE"
+if cmp -s "$VENDOR/Arm64/Trusted/ISA/Eval.lean" "$VE/Eval.lean" || cmp -s "$VENDOR/PROVENANCE" "$TMP/vc/PROVENANCE"; then
+  no "control: the changed-semantics copy did not change Eval.lean and its PROVENANCE row"
+else
+  vendor_control "changed vendored semantics with a refreshed PROVENANCE" \
+    "differs from upstream: Arm64/Trusted/ISA/Eval.lean has git blob * the pinned commit d1d52e17b00606ee4a3a73855b410b23187b8914"
+fi
+# The decisions record pinning another commit (one digit changed): the objects do not contain it.
+vendor_copy; sed -i 's/google-deepmind\/code-verification at `8c8d371f/google-deepmind\/code-verification at `9c8d371f/' "$TMP/vc-decisions.md"
+vendor_control "a decisions record pinning another upstream commit" \
+  "UPSTREAM: the pinned commit 9c8d371f1962ac73435c8eb148678991f5c3470d is not among the objects"
+# One hex digit of the ISA tree object changed (the last row): its id changes, so the walk from the
+# commit no longer finds it, and the altered object is on no path.
+vendor_copy; L=$(grep -c . "$TMP/vc/UPSTREAM"); sed -i "${L}s/0$/1/; t; ${L}s/.$/0/" "$TMP/vc/UPSTREAM"
+vendor_control "an altered upstream tree object" "*upstream tree ae51dcbc296f401786e467a39256d8439c3446d7 is not among the objects*UPSTREAM: object * is not on any vendored path"
 # Scan controls: the real header passes (above); each of these changes one line of a copy.
 vendor_copy
 sed 's/^public import Arm64.Trusted.ISA.Syntax$/public import Arm64.Trusted.ISA.Syntax\npublic import Lean/' "$VENDOR/Arm64/Trusted/ISA/Memory.lean" > "$VE/Memory.lean"
@@ -258,13 +295,16 @@ sed '0,/^module$/{/^module$/d}' "$VENDOR/Arm64/Trusted/ISA/Decode.lean" > "$VE/D
 sed 's/^public import Arm64.Trusted.ISA.Syntax$/import Arm64.Trusted.ISA.Syntax/' "$VENDOR/Arm64/Trusted/ISA/State.lean" > "$VE/State.lean"
 sed 's/^namespace Arm64$/set_option maxHeartbeats 0\nnamespace Arm64/' "$VENDOR/Arm64/Trusted/ISA/Syntax.lean" > "$VE/Syntax.lean"
 sed 's/^namespace Arm64$/@[init] def initControl : IO Unit := pure ()\nnamespace Arm64/' "$VENDOR/Arm64/Trusted/ISA/Float.lean" > "$VE/Float.lean"
-for c in Memory:"public import Lean" Decode:"a vendored source must start with the line" State:"import Arm64.Trusted.ISA.Syntax" Syntax:"set_option maxHeartbeats 0" Float:"@[init] def initControl"; do
-  W=$(scan_vendored "$VE/${c%%:*}.lean")
-  has_match -F "${c#*:}" <<<"$W" && ok "control: the vendored scan reports ${c#*:} in ${c%%:*}.lean" \
-    || no "control: the vendored scan missed '${c#*:}' in ${c%%:*}.lean: '$W'"
+cp "$VENDOR/Arm64/Trusted/ISA/Eval.lean" "$TMP/vc/Eval.lean"
+for c in Arm64/Trusted/ISA/Memory:"public import Lean" Arm64/Trusted/ISA/Decode:"a vendored source must start with the line" \
+    Arm64/Trusted/ISA/State:"import Arm64.Trusted.ISA.Syntax" Arm64/Trusted/ISA/Syntax:"set_option maxHeartbeats 0" \
+    Arm64/Trusted/ISA/Float:"@[init] def initControl" Eval:"not a vendored module path"; do
+  W=$(scan_vendored "$TMP/vc/${c%%:*}.lean"); RC=$?
+  [ "$RC" = 0 ] && has_match -F "${c#*:}" <<<"$W" && ok "control: the vendored scan reports ${c#*:} in ${c%%:*}.lean" \
+    || no "control: the vendored scan missed '${c#*:}' in ${c%%:*}.lean (rc=$RC): '$W'"
 done
-W=$(scan_vendored "$VENDOR/Arm64/Trusted/ISA/Eval.lean" "$VE/Eval.lean")
-[ -z "$W" ] && ok "control: an unchanged vendored copy passes the scan" || no "control: an unchanged vendored copy was reported: $W"
+W=$(scan_vendored "$VENDOR/Arm64/Trusted/ISA/Eval.lean" "$VE/Eval.lean"); RC=$?
+[ "$RC" = 0 ] && [ -z "$W" ] && ok "control: an unchanged vendored copy passes the scan" || no "control: an unchanged vendored copy was reported (rc=$RC): $W"
 printf 'module\n\npublic import Concrete\n\n@[expose] public section\n' > "$TMP/module-compiler.lean"
 W=$(scan_compiler "$TMP/module-compiler.lean")
 [ -n "$W" ] && ok "control: the module-system header stays refused in compiler sources" \

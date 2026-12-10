@@ -24,7 +24,9 @@ Commands (exit 3 when a source cannot be read or lexed):
                            module each, ended by a command at column 0
   scan-vendored RE FILE...  `scan` for the vendored DeepMind files: the header is the line
                            `module` and `public import Arm64.Trusted.ISA.<sibling>` lines, ended
-                           by `@[expose] public section`; initialization attributes are refused
+                           by `@[expose] public section`; initialization attributes are refused.
+                           Only a path ending in `Arm64/Trusted/ISA/<one of the six>.lean` is
+                           scanned under this header; any other path is reported, not scanned
   examples SRC DST FILE... copies each FILE (a path relative to SRC) to DST with every `example`
                            command turned into `noncomputable abbrev «⟪example⟫FILE:LINE»` (no space,
                            so listings split on spaces stay sound), so the kernel's view of it
@@ -947,6 +949,11 @@ class VendoredHeader:
 def scan_vendored(pattern, paths, code_pattern=None):
     rc = 0
     for path in paths:
+        parts = Path(path).parts
+        if parts[-4:-1] != ("Arm64", "Trusted", "ISA") or parts[-1] not in {m + ".lean" for m in VENDORED_MODULES}:
+            print(f"{path}:1: not a vendored module path (the header policy applies only to "
+                  f"Arm64/Trusted/ISA/<{'|'.join(VENDORED_MODULES)}>.lean)")
+            continue
         try:
             lines = lex(Path(path).read_text(encoding="utf-8")).split("\n")
         except (OSError, UnicodeDecodeError, LexError) as e:

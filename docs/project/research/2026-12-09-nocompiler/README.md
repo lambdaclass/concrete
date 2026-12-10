@@ -160,8 +160,9 @@ from the Linux v6.12 sources it cites; nothing in it comes from NoCompiler (in p
 The [2026-12-10 decision](../../../decisions.md#decided-2026-12-10-libc-target) made aarch64-linux
 the first checked target, using the six DeepMind ISA files `Arm64/Trusted/ISA/{Syntax,Decode,
 Memory,State,Float,Eval}.lean`. Before vendoring them, R-0754 round 5 ran the one-day gate both
-recommendations asked for, on Concrete commit `0e7e69c5f` (the branch after merging `main` at
-`738819ae4`), toolchain `leanprover/lean4:v4.35.0`, inside `nix develop`, `LEAN_NUM_THREADS=4`.
+recommendations asked for, on Concrete commit `55a6ae7ae` (the branch after merging `main` at
+`738819ae4`; the gate ran on that merge before the writer round stamped it, as `0e7e69c5f`, which
+is not on the branch), toolchain `leanprover/lean4:v4.35.0`, inside `nix develop`, `LEAN_NUM_THREADS=4`.
 
 Identity. Fresh shallow fetches of google-deepmind/code-verification at
 `8c8d371f1962ac73435c8eb148678991f5c3470d` (`arm64-semantics/Arm64/Trusted/ISA/`) and h5i-dev/NoCompiler
@@ -187,7 +188,9 @@ Concrete's pin.
    at this pin. A file without a `module` header (as all of Concrete's are) imports them and
    reduces through them in the kernel: `(Arm64.decode 0xd4000001#32).isSome = true` (`svc #0`)
    holds by `decide +kernel`.
-2. Trust ban and lexer: the bodies pass; the header grammar did not. `lean_lex.py` in its
+2. Trust ban and lexer: the bodies pass; the header grammar did not. As the gate was specified
+   (the existing lexer modes), this item failed; it passed only after a new scoped mode was added.
+   The two are separate results: `lean_lex.py` in its
    `scan`, `scan-compiler` and `scan-evidence` modes, with `trust_ban.sh`'s patterns, reports no
    trust word, syntax extension, option, meta command or initialization attribute in the six
    files (no `sorry`, `axiom`, `native_decide`, `bv_decide`, `unsafe`, `implemented_by`, `extern`,
@@ -195,9 +198,11 @@ Concrete's pin.
    header grammar did not know: the `module` line (the header must end in a command at column 0),
    each `public import` line (an `import` outside the header), and in `Syntax.lean`, which imports
    nothing, `@[expose] public section` as the first command. That is a gap in the gate's grammar,
-   not a finding in the files; round 5 closes it with a vendored-header policy that admits
-   exactly that header shape for exactly the six vendored files and has its own negative controls
-   (see "Vendored into Concrete" below).
+   not a finding in the files. The scoped check that passed is round 5's vendored-header policy
+   (`lean_lex.py scan-vendored`), which admits exactly that header shape; since round 6 the mode
+   itself refuses any path but `Arm64/Trusted/ISA/<one of the six>.lean`, so the scope no longer
+   rests on the caller alone, and it has its own negative controls in `trust_ban.sh` (see
+   "Vendored into Concrete" below).
 3. External re-check: passed. The 3,412 constants the six modules declare (every constant except
    42 `_private` and 2 hygienic names, which the exporter cannot take on its command line and
    which enter through the dependency closure where used; 15 of the 3,456 are compiler-generated
@@ -234,13 +239,20 @@ no header edit is needed at Concrete's pin.
 - `scripts/proofs/vendor_bytes.lean` checks, with Concrete's own SHA-256, that the directory holds
   exactly the listed files with exactly those bytes; `scripts/proofs/trust_ban.sh` runs it, with
   negative controls (a changed byte, an extra file, a missing file, a symbolic link, a duplicate
-  row, a malformed row, a path leaving the directory).
+  row, a malformed row, a path leaving the directory), each requiring exit status 1.
+- Since round 6 the same program also checks every listed file against the upstream commit
+  itself, so a `PROVENANCE` refreshed together with changed bytes cannot pass. `UPSTREAM` holds
+  the commit's raw git objects down to the files' trees; the check recomputes their ids (SHA-1,
+  `vendor_bytes.lean`'s own, checked on the FIPS 180 vectors), starts from the commit id the owner
+  decision names in `docs/decisions.md`, and requires each file's git blob id to be the one the
+  upstream tree records. Controls: changed semantics in `Eval.lean` with its `PROVENANCE` row
+  refreshed, a decisions record naming another commit, and an altered tree object.
 - The trust ban's source scan admits the Lean 4.35 module-system header for these six files only:
   `module`, then `public import` of a sibling vendored module, then `@[expose] public section`
   (`lean_lex.py scan-vendored`); the rest of each file is scanned as compiler sources are. Its
   controls refuse an outside import, a plain `import`, a missing `module` line, an option and an
-  initialization attribute, and the compiler scan still refuses a module header in Concrete's own
-  sources. The trust ban's lakefile check pins the library's entry exactly (source directory, the
+  initialization attribute, and a path outside `Arm64/Trusted/ISA/` (the mode refuses it itself),
+  and the compiler scan still refuses a module header in Concrete's own sources. The trust ban's lakefile check pins the library's entry exactly (source directory, the
   six modules, options), with three controls.
 - `RETENTION.tsv`, the root inventory and the repository's `NOTICE` list the directory.
 
