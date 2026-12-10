@@ -582,6 +582,9 @@ end Codec
 end Concrete.Evidence.Wire
 
 -- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
--- `Concrete.Evidence.Tree` unfolds `Codec.bytes` and rewrites under `Codec.mk`, so these are realized here.
+-- `Concrete.Evidence.Tree` unfolds `Codec.bytes`, `Codec.nat` and `Codec.ofRoundTrip` and rewrites under
+-- `Codec.mk`, so these are realized here.
 #guard_msgs (drop info) in #print axioms Concrete.Evidence.Wire.Codec.bytes.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Evidence.Wire.Codec.nat.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Evidence.Wire.Codec.ofRoundTrip.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Evidence.Wire.Codec.mk.congr_simp

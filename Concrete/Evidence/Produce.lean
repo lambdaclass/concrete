@@ -571,4 +571,8 @@ theorem refusal_check {i : RefusalBuildInputs} {c : RefusalCertificate} (produce
     rw [hselection, hm, hr]
   · cases recorded
 
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- `ConcreteChecks.Certificate.Fixtures` unfolds `receiptOf`, so it is realized here.
+#guard_msgs (drop info) in #print axioms Concrete.Evidence.Produce.receiptOf.eq_1
+
 end Concrete.Evidence.Produce
