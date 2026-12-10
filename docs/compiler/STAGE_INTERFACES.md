@@ -1924,7 +1924,7 @@ differ from the manifest, all edited by earlier reseal steps: `Concrete/Backend/
 
 #### Before the seal (step 9)
 
-Step 9 has four parts left, in this order. None has started on this branch.
+Step 9 has four parts left, in this order.
 
 1. **The Core → MIR A/B spike.** This is item 5 of the
    [before-slice-1 gates](../decisions.md#decided-2026-12-06-before-slice1). Both spike arms use
@@ -1933,6 +1933,30 @@ Step 9 has four parts left, in this order. None has started on this branch.
    The validator arm is adopted only if it is smaller and meets that budget. Core → MIR is
    re-decided at slice 2. If the spike changes a pinned file, that edit lands here, before the
    seal.
+
+   *Protocol and replay budget, fixed on 2026-12-10 before either arm was measured:*
+   - **Claim.** Both arms prove the sealed `lowerCore` and `lowerUnchecked` contracts of
+     `registry`: from `Admitted.Valid` (or `CoreInput.UncheckedWF`), a successful run gives
+     `MIR.HandoffWF` and `LowersCore` (or `LowersUnchecked`), and the refusal predicate is
+     `False`. Owner mutability is read through `RetainsOwner` (`retainedOwners`), the corrected
+     owner-correspondence proposition. Neither arm changes the contract.
+   - **Dependency-closure Lean lines.** For each arm, the constants reachable from its two stage
+     theorems (`lowerCore_sound` and `lowerUnchecked_sound` for the current arm) through types and
+     values. The count is the source lines of the declaration ranges of those constants that live
+     in `Concrete.*` or `ConcreteSpec.*` modules.
+   - **Kernel time and peak memory.** `leanchecker` replays each arm's own modules on top of their
+     imports, with `LEAN_NUM_THREADS=4`, three runs, median wall time and maximum RSS. This is
+     measured apart from elaboration.
+   - **Replay budget.** It applies to work the kernel repeats for each program. A validator arm
+     replays its checker's acceptance (`Eq.refl true` against `check … = true`) on the producer's
+     output. That is measured at n and 8n Core rows in three pairs. It meets the budget when the
+     median 8n/n kernel-time ratio is at most 10.5× (the [R-0550](../../ROADMAP.md#r-0550)
+     reference the SSA certificate spike used), the kernel spends at most 3 ms per Core row at 8n,
+     and each measuring process stays under 4 GiB and 120 s. The current arm's theorem quantifies
+     over every program, so it replays nothing per program.
+   - **Adoption.** The validator arm is adopted only if its closure is smaller than the current
+     arm's and it meets the budget. Otherwise, or if neither is clearly better, the current arm
+     stays.
 2. **The seal.** The 22 pinned files of `scripts/checks/lib/stage_interfaces.sha256` are final
    when no further edit to them is planned. Ten differ from the manifest today, all edited by
    earlier reseal steps (listed above, under "Equation ownership and manifest"). The SSA-pass
