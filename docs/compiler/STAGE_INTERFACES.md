@@ -1960,7 +1960,10 @@ Step 9 has four parts left, in this order. None has started on this branch.
    unpinned modules (`Concrete/Admission.lean`, `Concrete/MIR.lean`, `Concrete/Memory.lean`). If
    the trace finds that removing the growth needs a pinned file edited, that edit is made in part
    2, before the seal and the re-pin. Then the golden is regenerated with
-   `slice0_trusted_base.sh update` and its diff is reviewed.
+   `slice0_trusted_base.sh update` and its diff is reviewed. The reseal procedure's "Re-pin
+   last" rule names the checks the re-pin follows; the trusted-base check is not one of them,
+   and this part changes neither a pinned file nor the manifest, so the re-pinned manifest
+   still matches the tree after it.
 
 ## Writer ownership
 
