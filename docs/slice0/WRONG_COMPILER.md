@@ -1,4 +1,4 @@
-# Wrong-compiler catalogue for slice 0, rounds 1 to 6
+# Wrong-compiler catalogue for slice 0, rounds 1 to 7
 
 Owner goal (2026-12-09): check that the theorems are strong enough, not only that the checks
 run. Each mutant is one small, plausible miscompilation: one or more exact source sites of the
@@ -10,7 +10,7 @@ The registry and runner are
 [`scripts/checks/compiler/wrong_compiler.lean`](../../scripts/checks/compiler/wrong_compiler.lean).
 Each mutant's `patches` there are its exact edits. `--check` confirms that every site occurs
 exactly once at the checkout (after the mutant's earlier patches) and that the registry of tool
-sites matches the shell files ([Tool failures](#tool-failures-round-6)). The measure of the accepted
+sites matches the shell files ([Tool failures](#tool-failures-round-6), [round 7](#tool-failures-round-7)). The measure of the accepted
 language is
 [`scripts/checks/compiler/row_coverage.lean`](../../scripts/checks/compiler/row_coverage.lean).
 The exact statements of the theorems whose absence lets the test-only mutants through are in
@@ -115,8 +115,10 @@ through a classifier that returns a structured class; a tool failure or a timeou
   their executables' runs. The classes (`ToolClass`) are `ok`, `answer` (the status is the code
   under test's: a Lean error at a source position, a check that failed, an emit status, the
   compiler's refusal, a program's exit), `toolFailure` and `timeout`. The classifiers are
-  `lakeClass`, `gateClass` (0, 1, anything else incomplete), `helperClass` (20, 126, 127 and
-  signals are the tool's), `cliClass`, `observedClass` and `toolClass` (every failure the tool's);
+  `lakeClass`, `gateClass` (0, 1, anything else incomplete), `helperClass` (round 6: 20, 126,
+  127 and signals are the tool's, any other status the helper's answer; round 7 replaces this
+  rule, [below](#tool-failures-round-7)), `cliClass`, `observedClass` and `toolClass` (every
+  failure the tool's);
 - the shell gates' tools go through `bounded_tool SITE` (`scripts/checks/lib/bounded.sh`) with the
   same classes (`bounded_tool_class`, `bounded_gate_class`, `bounded_helper_class`, and in
   `slice0_sources.sh` `lake_class`, `cli_class`, `cli_diagnostic_class` and `native_class`). A
@@ -134,11 +136,13 @@ through a classifier that returns a structured class; a tool failure or a timeou
   status otherwise, so `native_class` tells the pinned replay's rejection, which the harness's
   controls expect, from a failed link, which is the tool's.
 
-The sites are registered in `toolSites`: 11 in the runner and 61 in the shell files (`tests.sh`,
-`slice0_common.sh`, `dual_route_harness.sh`, `slice0_dual_route.sh` and, because it shares
-`build`, `slice0_artifacts.sh`). `--check` refuses a registered site that its file does not
-invoke exactly once and a site literal there that is not registered. `CONCRETE_TOOL_FAULT=SITE`
-makes the tool at SITE fail without running, in both wrappers. The controls:
+The sites are registered in `toolSites`: in round 6, 11 in the runner and 61 in the shell files
+(`tests.sh`, `slice0_common.sh`, `dual_route_harness.sh`, `slice0_dual_route.sh` and, because it
+shares `build`, `slice0_artifacts.sh`); round 7 has 11 and 83 ([below](#tool-failures-round-7)).
+`--check` refuses a registered site that its file does not invoke exactly once and a site literal
+there that is not registered. In round 6, `CONCRETE_TOOL_FAULT=SITE` made the tool at SITE fail
+without running and forced its class, in both wrappers; round 7 classes the injected failure by
+the site's own classifier. The controls:
 
 - for each runner site, `Controls.faultControls` (run when the runner elaborates) runs `measure`
   through the real wrapper and dispatch with the processes replaced (`Controls.fake`): the verdict
@@ -149,6 +153,88 @@ makes the tool at SITE fail without running, in both wrappers. The controls:
   `tests.sh gates`, the dual-route harness or `slice0_artifacts.sh`) with the fault injected
   there, and requires exit 3 and the site's `tool-failed` record in the output. Which of these
   were run for this round is under [Revision measured](#revision-measured).
+
+### Tool failures (round 7)
+
+The round-6 review found that one nested tool failure still earned a row kill: Lake against a
+missing workspace exits 1, and `bounded_helper_class` read any status but 20, 126, 127 and a
+signal as the helper's answer, so the runtime-receipt step's Lake failure failed the dual-route
+harness (exit 1) and `tests.sh rows` with it. It also found that Lean reports a missing `.olean`
+at a source position, which both Lake classifiers read as the sources' own error, and that the
+site controls forced the failure class before any classifier ran, so they could not see either.
+Round 7:
+
+- **A helper's status is its answer only when the helper reports it.** `bounded_tool` and
+  `Exec.tool` run every tool with `BOUNDED_ANSWER` naming a fresh, absent file. Each check helper
+  writes its status there just before it exits: the Lean helpers through
+  [`Concrete/CheckAnswer.lean`](../../Concrete/CheckAnswer.lean) (`report`; `check` and `run` for
+  a helper whose checks fail by throwing, an escaped exception being answer 1 as before), which
+  the compiler's `concrete` executable does not import; the Python helpers (`test_manifest.py`,
+  `stage_controls.py`) through `answer` in `scripts/checks/lib/bounded_exec.py`. The helpers are
+  the narrow and full emitters (`slice0_bir.lean`), the dual-route emitter, `runtime_premises`,
+  `native_trace_check`, `grammar_certificate`, `local_binders`, `artifact_encoding`,
+  `slice1_driver`, `span_scaling`, `lexer_digit_limit`, `lexer_stream`, the import-fidelity probe
+  and the two Python scripts. `bounded_helper_class` and `helperClass` read a status as the
+  helper's answer only when the answer file holds exactly that status and a newline (20 is still
+  the helper's own failure); a status the helper did not report is Lake's or Lean's, and is the
+  sources' failure only when the output shows the sources' own error (below), else a tool
+  failure. A helper's subprocesses inherit `BOUNDED_ANSWER`; no registered helper site runs
+  another helper. The import-fidelity probe is a Lean `module` (for `import all`), which cannot
+  import a non-module file, so `import_fidelity.sh` compiles it once and runs it through a
+  non-module file that reports its status. The public CLI's runs at `tests:help` and
+  `tests:cli-output-failure` are the program under test, not a helper: they are classed by
+  `bounded_program_class` (126, 127 and signals the tool's, any other status the CLI's answer).
+- **Lean's import-resolution errors are the tool's.** `lake_class`, `lakeClass` and the helper
+  classes read a failure as the sources' own only when its output has a Lean error at a source
+  position and no error resolving an import from the build's outputs (`unknown module prefix`,
+  `object file … does not exist`, `failed to read file`, `unknown package`; `resolutionError`,
+  `lake_resolution_error`), at a position or not.
+- **Faults go through the real classifier.** `CONCRETE_TOOL_FAULT=SITE` now fails the tool as
+  `CONCRETE_TOOL_FAULT_KIND` says (`FaultKind`) and the site's own classifier classes the result:
+  `missing` (the tool does not run; status 127 and `command not found`), `lake` (the command runs
+  with `lake` on `PATH` replaced by the real Lake run from an empty directory with any `-d DIR`
+  dropped: Lake's own exit 1 against a missing workspace, no answer, no source error) and, for the
+  runner's program runs only, `lost` (no outcome). Each site has one registered kind
+  (`ToolSite.fault`): `lake` for every site whose command runs Lake, or is a nested gate whose
+  first tool does; `missing` otherwise. `--tool-controls` injects that kind. The runner's
+  `faultControls` inject the registered kind through the fake process layer, which returns Lake's
+  missing-workspace output for a `lake` fault; `answerControls` require the narrow emitter's
+  reported exit 1 to be an observation that differs and the same exit 1 from Lake against a
+  missing workspace, or from Lean missing the compiled emitter's module, to be `INCOMPLETE`.
+- **More invocations through the wrapper.** `import_fidelity.sh` (the workspace-module listing,
+  the Lake build of the roots, the packages directory, the probe's and the disposable modules'
+  elaboration, and its nine probe runs at seven sites) and `ssa_work_budget.sh` (the bench's
+  elaboration) now run their tools through `bounded_tool` and exit 3 on a tool's failure (their
+  EXIT traps); the gates shard's SSA-override, SSA-limit and manifest-refusal CLI builds go
+  through it with `cli_class`; `slice0_trusted_base.sh`'s three `build` calls pass their sites
+  (`trusted:audit-tool`, `trusted:audit-link`, `trusted:audit-run`), which round 6's new leading
+  site argument broke. Not through the wrapper, in the gates shard only (the runner does not reach
+  it): `refusal_cli.py` and the publication controls' CLI builds (`tests.sh`, the occupied and
+  invalid outputs and the coprocess control), and `slice0_trusted_base.sh`'s other steps
+  (`print_lean`, the premise scans, its `lake build concrete`), whose failures still fail their
+  gates. The dual-route harness's observer (`dual:observe`, `dual_route_observer_class`) is a
+  tool too: its own failure (a usage error, an unexpected wait status, a crash) is now
+  `INCOMPLETE`, where round 6 recorded it as the observation `runner-failed`, which the harness
+  judged a failed check; an executable it cannot start (its `exec failed`, 126) and a run that
+  does not finish stay the observation's.
+- **The registry.** 11 runner sites and 83 shell sites, in `tests.sh`, `slice0_common.sh`,
+  `dual_route_harness.sh`, `slice0_dual_route.sh`, `slice0_artifacts.sh`,
+  `slice0_trusted_base.sh`, `import_fidelity.sh` and `ssa_work_budget.sh`. `--check` reads site
+  literals outside shell comments only (round 6 counted a literal in a comment), derives the
+  files and prefixes from the registry, refuses a shell site registered with the `lost` kind, and
+  refuses a tracked shell file that calls `bounded_tool` without being a registered file.
+- **Records.** `readRows` refuses (`HARNESS ERROR`) a records file in which any name records the
+  same step twice, so two `gate exit` records, equal or not, are refused.
+- **C2's requirement.** A control's requirement now includes its rows (`Control.rows`,
+  `RowsRequirement`). The pristine control and C1 require the rows to pass. C2 requires them to
+  stop, and fail for nothing else, at the compiler's refusal of a registered row's public CLI
+  build with class `replay-differs`: its plant makes every native build refuse, the registered
+  `lcb_value_limit [llvm]` build included, which round 6's predicate (rows `pass` for every
+  control) turned into `CONTROL FAILED`. The rows field now names the record that shows the stop
+  (`stopped at the compiler's refusal of row NAME (cli replay-differs)`).
+  `Controls.replayControl` runs C2's witnesses and requirement through the dispatch with the
+  fake processes planting its effect: C2's requirement holds, the same run under a passing-rows
+  requirement is `CONTROL FAILED`, and rows stopped by a `BACKEND-LIMIT` refusal are too.
 
 The verdict names the registered checks that fail (`seal`, `fixtures`, `rows`) and what the mutant
 does to programs:
@@ -187,8 +273,10 @@ rerun.
 
 Controls. A control's verdict must have a required prefix, its witness must show the required
 evidence (`evidenced`: the pristine control's `same` as the whole witness text, any other
-evidence as a part of it; round 6), and its seal, both builds and the registered rows must pass
-(round 6 adds the rows), on every path a measurement can end, or the runner reports
+evidence as a part of it; round 6), its seal and both builds must pass, and its registered rows
+must meet its rows requirement (round 6 required every control's rows to pass; round 7 makes the
+requirement per control: C2's rows must stop at the replay refusal), on every path a measurement
+can end, or the runner reports
 `CONTROL FAILED` and exits 2. `--resume` reuses a control's row only when it still meets this, so
 a pristine row whose rows failed or whose witness only contains `same` is rerun (round 6). A
 control that does not build, the default build included (round 5), is `CONTROL FAILED`, never
@@ -216,7 +304,8 @@ fails when its rule is reverted (checked by reverting each rule in a copy of the
   refuses every build with the comparison's `TOOL-FAILURE` line, which the runner reads as the
   compiler's refusal (class `replay-differs`, not a tool failure) and reports as
   `REFUSES A VALID PROGRAM`. The control requires
-  that verdict with the comparison's own message, `native build differs from its pinned replay`.
+  that verdict with the comparison's own message, `native build differs from its pinned replay`,
+  and (round 7) the registered rows stopped by that refusal of a row's public CLI build.
   Round 2 planted the byte in `readOutput` for any stage path containing `replay`, which a
   checkout or `--out` path could also match (round-2 review). Round 3 moves the plant to the
   replay run itself.
@@ -494,10 +583,13 @@ For each target R-0754 checks, and each image claim (`conditionalStack`, `proved
    inputs; the checker is only its decision.
 2. **Production evidence.** Each registered witness image is the production output of the
    registered backend and route for its program, as a Lean relation between the witness record
-   and the registered producer, not a label the entry asserts: its admitted Core is the one the
-   registered pipeline (`Driver.run (production profile) route`) admits for the witness's source,
-   and its bytes are the image the registered native build of that backend and route publishes
-   for that Core on the target.
+   and the registered producer, not a label the entry asserts. Its Core is the registered
+   producer's for the witness's source and route, named per route: on the checked route the
+   admitted Core `Driver.front` produces (`Concrete/Driver/Registry.lean:473`), on the unchecked
+   route the typed Core `Driver.uncheckedCore` produces (`Concrete/Driver/Registry.lean:656`);
+   `Driver.run (production profile) route` (`Concrete/Driver/Registry.lean:153`) returns the
+   backend's output, not a Core. Its bytes are the image the registered native build of that
+   backend and route publishes for that Core on the target.
 3. **No relabelled payloads.** The witnesses are indexed by backend, route and program, with
    exactly one witness per index, and each witness's payload is the one clause 2 derives for its
    own index, so one Core and image relabelled under several backends or routes does not
@@ -536,9 +628,9 @@ it in Lean; the coordinator hands it to the image-checker stream.
   `literal + local`, `local + itself` through an added local, and a dead `let` whose addition traps
   on the unchecked route.
 - A dead-code mutant in the SSA producer for the `named binding never read` shape.
-- **The catalogue under the round-6 runner.** Not run in rounds 4 to 6: while round 4 was
+- **The catalogue under the round-7 runner.** Not run in rounds 4 to 7: while round 4 was
   written the host ran many other sessions' builds, far past the limit of two heavy runs per
-  machine, and rounds 5 and 6 changed the runner again. Run it with round 3's `results.tsv` moved
+  machine, and rounds 5 to 7 changed the runner again. Run it with round 3's `results.tsv` moved
   away (its header is refused).
 - **Statement or proof script, for the other 17 theorem-build kills.** For each, repair only the
   failing proof under the mutant and check whether the unchanged statement still elaborates, as
