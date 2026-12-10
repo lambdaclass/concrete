@@ -712,6 +712,10 @@ they declare). These definitions are trusted: once registered as the target's ma
 `P_isa` states agrees with the hardware, and R-0746 qualifies them. Concrete's own `svc #0` relation
 over them (`Concrete.NativeImage.Arm64Svc`) is part of the process and system-call model, whose
 fidelity to Linux is the separate process-model premise R-0754 names; it is not registered either.
+The freestanding aarch64-linux images link Concrete's entry object (`Concrete.NativeEntry`,
+rendered as assembly and assembled by the pinned clang) in place of libc; it is a pinned input of
+the native policy like `crt1.o`, so the linker hand-off is unchanged. Its words are not trusted:
+the image checker reads them from the image bytes (`Concrete.NativeImage.EntryWords`).
 
 The production platform reference registry is empty (LP0 / R-0505). The Lean kernel, Lean compiler, and Lean
 runtime assumptions apply to checking proofs and executing the distributed tool.

@@ -1,7 +1,11 @@
 # R-0754 round 5: the no-libc entry for checked aarch64-linux images
 
-Status: design, written in round 5 (2026-12-10). Nothing here is implemented; no sealed file is
-edited. It carries out item 1 of the [2026-12-10 owner decision](../decisions.md#decided-2026-12-10-libc-target):
+Status: designed in round 5 and implemented in round 6 (2026-12-10) as recommended, with no sealed
+file edited: `Concrete/Native/Entry.lean` renders the entry object, `Concrete/Native/Policy.lean`
+has the freestanding aarch64-linux platform, and the committed aarch64-linux images are built
+with it. The checker obligations below stay open; the
+[decoder plan](final-image-decoder-plan.md#round-6-2026-12-10-what-exists-the-general-theorem-and-the-re-pin)
+places them. It carries out item 1 of the [2026-12-10 owner decision](../decisions.md#decided-2026-12-10-libc-target):
 checked slice-0 Linux images link no libc, but a Concrete-owned `_start` with direct `write` and
 `exit_group` system calls. Static musl stays pinned for development comparison and later hosted
 slices ([R-0621](../../ROADMAP.md#r-0621), R-0705). The system-call relation the checker reasons

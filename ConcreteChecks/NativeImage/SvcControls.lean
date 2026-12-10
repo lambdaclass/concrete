@@ -7,9 +7,9 @@ Each control fails if exactly the property it names is lost from `Concrete.Nativ
 `Concrete.NativeImage.Arm64Svc`:
 
 - the two accepted numbers stay accepted, and on x86-64 the port's numbers are its own;
-- `exit` (93) and `rt_sigprocmask` (135), both of which the committed musl-linked aarch64 images
-  reach (`tests/golden/native_image/census-aarch64-linux.txt`), are refused on aarch64: adding
-  either to `Syscall.decode` breaks exactly that control.
+- `exit` (93) and `rt_sigprocmask` (135), both of which the musl-linked aarch64 images of rounds 2
+  to 5 reached (the musl comparison builds still do), are refused on aarch64: adding either to
+  `Syscall.decode` breaks exactly that control.
 
 How much a `write` may deliver and what it returns are theorems for every input
 (`Syscall.WriteOutcome.count_le`, `ret_failed_gt`, `Arm64Svc.write_step`), so they have no fixture

@@ -129,3 +129,93 @@ Owed by the next round:
    statement uses, with the rest of its closure.
 4. **The entry object and the freestanding link profile** as [designed](no-libc-entry.md), with
    the checker obligations listed there.
+
+## Round 6 (2026-12-10): what exists, the general theorem, and the re-pin
+
+Built in round 6:
+
+- Item 1 of round 5's list is settled by a
+  [coordinator default](../decisions.md#decided-2026-12-10-vendored-import-fidelity): the
+  import-fidelity gate counts the six `vendor/deepmind-arm64` modules, read from `PROVENANCE`, as
+  their own definers, with controls that a non-vendored definition is still caught and that a
+  stale vendored entry is refused. `simp`, `rw` and `unfold` on vendored names are allowed.
+- Item 4 is implemented as [designed](no-libc-entry.md): `Concrete/Native/Entry.lean` renders
+  the entry object, the policy's freestanding aarch64-linux platform links it with
+  `-nostdlib -e _start`, and the committed aarch64 images are freestanding. `QualifyPolicy`
+  compares each freestanding build with the musl build on the `ubuntu-24.04-arm` job (identical
+  objects, then exit code, stdout and stderr).
+- `Concrete/NativeImage/Arm64Run.lean`: a fuelled executor (`runToExit`) over the vendored step and
+  `svc #0`, delivering every write in full, with `runToExit_steps` and `atExit_step` relating it to
+  `Arm64Svc.Step`. `ConcreteChecks/NativeImage/RunControls.lean` proves, by `decide +kernel`, that
+  each of the four committed images parses, launches (`armLaunch`, vDSO base 0), runs to
+  `exit_group` with status 42 (answer) or 134 (trap) and writes exactly nothing or exactly the trap
+  line to stderr. `Concrete/NativeImage/EntryWords.lean` checks the entry stubs' words decode to
+  the intended instructions.
+- The census's vendored-coverage rows: every word of each executable segment that the census
+  reaches decodes under `Arm64.decode`, except `udf #0`, which must not decode.
+
+These are fixture theorems: one launch, one vDSO placement, one scheduling of writes. The checker's
+theorem quantifies over all three.
+
+### The general theorem for any slice-0 aarch64-linux image
+
+The checker is a function `check : ByteArray → Certificate → Bool`, run by kernel evaluation on the
+exact image bytes, with one soundness theorem, stated over the vendored model:
+
+```text
+theorem check_sound (bytes : LEBytes) (cert : Certificate) (ok : check bytes cert = true) :
+  ∀ p ∈ arm64Profiles, ∃ h, parseWith p bytes.length (readLEFrom bytes.get) = .ok h ∧
+  ∀ l vdso, Admissible .aarch64 p h l →
+    RunsRefine p.pageSize (ofEntry (entryState .aarch64 p h bytes.get l) vdso) cert.observation
+```
+
+`arm64Profiles` are `aarch64Linux`, `aarch64Linux16k` and `aarch64Linux64k` (`Elf64.lean:262-268`). `RunsRefine page s₀ o` says,
+for every `Arm64Svc.Step page`-execution from `s₀`:
+
+- **safe**: a running state always has a successor (no undecodable fetch, no refused `svc`, no
+  access outside the mapped segments and the stack);
+- **effects**: stdout stays empty and stderr is always a prefix of `o`'s stderr;
+- **ends**: an `Exited c` state has `c = o.status` and stderr equal to `o`'s;
+- **terminates**: under `RunReady`'s stderr-and-exit availability, every execution reaches
+  `Exited` within `cert.bound` steps.
+
+The proof route, each step a lemma proved once, not per image:
+
+1. **Symbolic launch.** The entry state depends on the launch only through `sp`, the auxiliary
+   vector and the vDSO bytes. A non-interference lemma shows the image's code reads none of those
+   bytes and uses `sp` only relative to itself (checked per image from the certificate's
+   per-instruction footprint), so one run covers every admissible launch.
+2. **Determinism up to write outcomes.** `Arm64Svc.Step` is deterministic except for the number of
+   bytes a `write` returns; the lemma splits each execution at its `svc` sites.
+3. **The write loop.** The sealed runtime's `concrete_rt_write_all` loop, with any allowed
+   `WriteOutcome`, ends with the whole buffer delivered or the loop stopped on `k ≤ 0`; with
+   `RunReady` it delivers the whole buffer. Proved once over the loop's words, which the
+   certificate locates.
+4. **Per-image certificate.** The certificate lists the reachable instruction addresses, their
+   decoded forms, a loop bound and the call targets of `write`, `_exit` and `abort`; `check`
+   verifies each entry against `Arm64.decode` of the image's bytes and against the entry object's
+   words (`EntryWords`), so the evidence comes from the parser and the decoder, not the
+   certificate.
+5. **Binding to the source.** `cert.observation` is the observation `ImageClaim.proposition`
+   names for the frontend output; `nativeReference .aarch64Linux` is registered with the
+   vendored model as `TargetReference.machine`, so `check_sound` discharges `ImagePremises.decoder`
+   and `decodedExecution` for the checked image.
+
+`RunControls`'s `reaches` is the degenerate case of `check` (one concrete launch, full writes) and
+stays as the regression control for steps 1 to 3.
+
+### What the reseal's single re-pin must carry
+
+Nothing from R-0754 so far. The implemented design keeps every sealed file's bytes:
+`Concrete/Backend/Runtime.lean`, `Concrete/Backend/LLVMIR.lean` and
+`Concrete/Interfaces/Contracts.lean` still render and pin `write`, `_exit` and `abort`, which the
+entry object defines. `Concrete/Theorem.lean` (`nativeReference`, `RunReady`),
+`Concrete/Certificate.lean` (`ImageClaim`) and `Concrete/PremiseCatalog.lean` (`ImagePremiseUse`)
+are not sealed, so registering the reference and reclassifying the residual image premises in
+step 5 need no re-pin. Only the two alternatives the [entry design](no-libc-entry.md) rejects
+(renaming the libc symbols; retrying on `-EINTR`) would add rows for `Runtime.lean`, `LLVMIR.lean`
+and `Interfaces/Contracts.lean` to `scripts/checks/lib/stage_interfaces.sha256` and
+`scripts/checks/compiler/import_fidelity_reseal.tsv`. If the reseal adopts either, those rows go
+into its one re-pin, and `RunControls` and the census must be regenerated on its images.
+
+Owed by the next round: items 2 and 3 of round 5's list, and steps 1 to 5 above.
