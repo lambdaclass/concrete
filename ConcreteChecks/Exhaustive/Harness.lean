@@ -1683,18 +1683,28 @@ def selftest (args : List String) : IO UInt32 := do
   check s!"a builder that renames itself is refused: {renamed}" ((renamed.splitOn "it is not the child").length == 2)
   -- A refused child that ignores SIGTERM: coreutils' `env` (run under its token through the
   -- multicall executable's `--coreutils-prog`) sets SIGTERM to be ignored and executes `sleep`,
-  -- whose name is not the token, so the call refuses it. With the grace period cut to 300 ms, the
-  -- call sends SIGKILL and reaps it rather than leave it running for the 30 s it sleeps.
+  -- whose name is not the token (the multicall executable names itself `env` as it starts), so the
+  -- call refuses it. The lookup waits (at most 60 s) until `/proc/PID/status` shows SIGTERM ignored
+  -- (bit 14 of `SigIgn`), so the refusal comes after it is. With the grace period cut to 300 ms, the
+  -- call sends SIGKILL and reaps the child rather than leave it running for the 30 s it sleeps.
+  let ignoresTerm (pid : UInt32) : IO Bool := do
+    let status ← try IO.FS.readFile s!"/proc/{pid}/status" catch _ => pure ""
+    let some line := (status.splitOn "\n").find? (·.startsWith "SigIgn:") | return false
+    let mask := ((line.drop "SigIgn:".length).toString.trimAscii).toString.foldl (fun n c =>
+      n * 16 + (if c.isDigit then c.toNat - '0'.toNat else c.toNat - 'a'.toNat + 10)) 0
+    return mask / 16384 % 2 == 1
+  let termIgnored ← IO.mkRef false
   let stubbornBegan ← IO.monoMsNow
   let stubborn ← try
       let r ← runProcess cfg.spawner "env" #["--coreutils-prog=env", "--ignore-signal=TERM", "sleep", "30"]
-        work 60000 (graceMs := 300)
+        work 60000 (watched := fun pid => do termIgnored.set (← await (ignoresTerm pid)); return pid)
+        (graceMs := 300)
       pure s!"accepted {r.summary}"
     catch e => pure (toString e)
   let stubbornTook := (← IO.monoMsNow) - stubbornBegan
   check s!"a refused child that ignores SIGTERM is killed and reaped after the grace period \
-    ({stubbornTook} ms): {stubborn}"
-    ((stubborn.splitOn "it is not the child").length == 2 &&
+    ({stubbornTook} ms, SIGTERM ignored in time {← termIgnored.get}): {stubborn}"
+    ((← termIgnored.get) && (stubborn.splitOn "it is not the child").length == 2 &&
       (stubborn.splitOn "sent SIGKILL and reaped").length == 2 && stubbornTook < 10000)
   -- After the refused calls above (the two misread controls, the renamed builder and the child that
   -- ignores SIGTERM), no child process of this one remains, and so none is a zombie: a refused call
