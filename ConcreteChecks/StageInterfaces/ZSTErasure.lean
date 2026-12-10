@@ -261,8 +261,8 @@ theorem duplicateBlocks_released_unaccounted :
 `Driver.Slice1.SSAPassExact` relates the carrier `buildSSA` hands off to what the registered SSA
 passes hand on from it. The receipt's evidence for it is the data `Driver.Slice1.SSAPassPayload`,
 recorded in the receipt's payload list and bound to the graph node by its digest
-(`Driver.Slice1.PayloadRecorded`), and checked against the endpoints of the selected instance's
-run (`Driver.Slice1.RecordedReplays`). The controls take both endpoints from the registered route
+(`Driver.Slice1.PayloadRecorded`), and checked against the endpoints of the run
+(`Driver.Slice1.RecordedReplays`). The controls take both endpoints from the registered route
 and derive every run equation they use. -/
 
 /-- The endpoints of one run of `bytes` on the checked registered route are related. -/
@@ -290,8 +290,8 @@ Slice 0 decoder accepts it. -/
 def answer : ByteArray := "fn main() -> u8 { return 20 + 22; }".toUTF8
 
 /-- **The Slice 1 route runs the Slice 0 answer program**, and its SSA endpoints are related.
-One source therefore has both a Slice 0 and a Slice 1 run, the pairing the 7d.4 graph controls
-use (obligation 3(d) item 7 of `Concrete.SSA.ZSTErasure`). -/
+One source therefore has both a Slice 0 and a Slice 1 run, the pairing the 7d.4 receipt controls
+use (`docs/compiler/STAGE_INTERFACES.md`, "SSA-pass receipt contract for 7d.4", item 8). -/
 theorem answer_ssaPassExact :
     ∃ built, ssaOf .checked answer = some built ∧
       ∃ passed, (registry passes).ssaPasses.run built = .ok passed ∧
@@ -468,11 +468,11 @@ theorem trueReader_refused {G D : Type}
   rw [found, found']
   exact congrArg some (given.symm.trans ((congrArg (·.given) same).trans given'))
 
-/-! ### A registration whose instance differs
+/-! ### A bundle other than the Slice 1 bundle
 
-The receipt's selection may run an instance other than the Slice 1 bundle: a registration is a
-parameter of replay. `otherPasses` differs from `Driver.Slice1.passes` only in its SSA passes: it
-runs the erasure and hands on the same carrier, but leaves no work. -/
+`otherPasses` differs from `Driver.Slice1.passes` only in its SSA passes: it runs the erasure and
+hands on the same carrier, but leaves no work. Its run's endpoints are not related by
+`SSAPassExact`, so an SSA-pass correspondence is concluded only at the Slice 1 bundle's run. -/
 
 /-- The Slice 1 bundle with SSA passes that hand on the erasure's carrier and leave no work. -/
 private def otherPasses : Passes sliceOne profile :=
@@ -502,16 +502,17 @@ private theorem moveChain_leaves_work :
       (fun built => (Concrete.SSA.ZSTErasure.pass language built.1 built.2).2 == 0) = some false := by
   rw [ssaOf_eq_sparse]; decide +kernel
 
-/-- **The payload is checked against the selected instance's run.** On the checked run of
+/-- **The payload is checked against the run's endpoints, and only the Slice 1 bundle's run is
+exact.** On the checked run of
 `move-chain`, the other bundle's `buildSSA` hands off the Slice 1 bundle's carrier `built`, and
 its SSA passes hand on `other`, with the Slice 1 bundle's output carrier but different work.
 For every payload digest and every carrier digest defined on all carriers, let `p` be the payload
 the producer issues for the Slice 1 bundle's endpoints and `d` its digest. The round-44 clause
-(`BundleReplays`), which reruns the hard-coded bundle, accepts `d` from `[p]` whichever instance
-was selected, so with the other instance selected it certifies endpoints that are not the run's.
-The clause at the selected run's endpoints (`Driver.Slice1.RecordedReplays`) refuses `d` from
-`[p]`, and `SSAPassExact` does not hold of the other run's endpoints, so it is concluded only at
-the Slice 1 bundle (`Driver.Slice1.RecordedReplays.sound`, premise `bundle`). -/
+(`BundleReplays`), which reruns the hard-coded bundle, accepts `d` from `[p]` whichever bundle
+ran, so at the other bundle's run it certifies endpoints that are not the run's. The clause at the
+run's endpoints (`Driver.Slice1.RecordedReplays`) refuses `d` from `[p]`, and `SSAPassExact` does
+not hold of the other run's endpoints, which is why `Driver.Slice1.RecordedReplays.sound` is
+stated at the Slice 1 bundle's run and why 7d.4 binds admission to that bundle. -/
 theorem otherInstance_refused {G D : Type}
     (hash : Driver.Slice1.SSAPassPayload G → Option D)
     (ssaDigest : SSA (sliceLoweringLanguage sliceOne) profile → Option G)

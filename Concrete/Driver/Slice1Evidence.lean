@@ -9,31 +9,31 @@ of the carrier the registered SSA passes hand on and the work they leave. It car
 term. A proof term in `Prop` has no bytes to hash, and propositions that hold are equal, so a
 digest stated over one would bind nothing.
 
-**Which run.** The payload is checked against the endpoints of the run the receipt's selected
-instance makes, as the kernel reruns it: the carrier its `buildSSA` hands off and what its SSA
-passes hand on (`RecordedReplays`). The check runs no pass bundle of its own, so a registration
-whose instance differs from the Slice 1 bundle is checked against that instance's run, not
-against `passes`. `SSAPassExact` between the endpoints comes from the run, not from the evidence,
-and only when the selected bundle is the Slice 1 bundle (`RecordedReplays.sound`, premise
-`bundle`).
+**Which run.** The payload is checked against the endpoints of a run of the Slice 1 bundle: the
+carrier its `buildSSA` hands off and what its SSA passes hand on (`RecordedReplays`). The check
+runs no pass bundle of its own; it reads the endpoints it is given. `RecordedReplays.sound` states
+replay soundness at a run of the Slice 1 bundle `passes profile`, with no premise on which bundle
+ran, and `RecordedReplays.sound_run` at every successful driver run of that bundle
+(`Driver.carriers (passes profile) route input = .ok c`), whose endpoints `Driver.carriers_ssa`
+extracts. Both conclude `SSAPassExact`: no correspondence is concluded without it. That the run a
+receipt's selection makes is this run is the registration contract of `wip/slice0-step7d4`
+(`docs/compiler/STAGE_INTERFACES.md`, "SSA-pass receipt contract for 7d.4").
 
-**Wire form.** This module defines no encoding of the payload. Its wire form is the canonical
-tree format of `Concrete.Evidence.Tree` on `wip/slice0-step7d4`, the one format in which evidence
-records or hashes a structured value: a structure is written through a bijection onto the
-right-nested tuple of its fields in declaration order, so with the carrier digest type
-`Digest .ssa` the payload's tree is
+**Wire form.** The payload's encoder input is its fields in declaration order
+(`SSAPassPayload.toFields`, decoded by `ofFields`, a bijection by `ofFields_toFields` and
+`toFields_ofFields`), the tuple the canonical tree format of `Concrete.Evidence.Tree` on
+`wip/slice0-step7d4` writes a structure through (`Canonical.ofEquiv`). With the carrier digest
+type `Digest .ssa` the payload's tree is
 `node 0 [bytes built, node 0 [nat given, node 0 [bytes passed, nat left]]]`: each digest a
-byte-string leaf of exactly 32 bytes and each work field a `nat` leaf. A receipt records the
-payloads as a typed field of its own tree, not as byte strings, so the record limits
-(`Codecs.recordLimits`, ten LEB128 bytes per number) bound the work fields like every other number
-in the record. That instance and field are items 3 and 4 of obligation 3(d) of
-`Concrete.SSA.ZSTErasure`. The producer's work fields are at most the profile's SSA work limit
-(`ssaPassPayload_work_le`), which the receipt records as a number under the same limit.
+byte-string leaf of exactly 32 bytes and each work field a `nat` leaf. This module defines no
+other encoding; the tree, its bytes and the receipt field that records the payloads belong to
+7d.4 and are on its contract. The producer's work fields are at most the profile's SSA work limit
+(`ssaPassPayload_work_le`).
 
 **Digests.** Three things stay parameters, because their implementations belong to 7d.4: the
 carrier digest type `G`, the carrier digest `ssaDigest` (partial, so that it can fail closed), and
-the payload's evidence digest `hash` (on 7d.4, the evidence hash of the payload's canonical
-encoding). The receipt-scoped check is `PayloadRecorded hash payloads d p`: the payload `p` is a
+the payload's evidence digest `hash` (on 7d.4, `Digest.shaList .evidence` of the payload's
+canonical encoding). The receipt-scoped check is `PayloadRecorded hash payloads d p`: the payload `p` is a
 member of the receipt's payload list `payloads` and its digest is `d`; under an injective encoding
 this is membership of `p`'s canonical bytes in `payloadBytes`, the list's bytes
 (`PayloadRecorded.bytes_iff`). The node's digest `d` replays at a run when a payload recorded with
@@ -43,7 +43,7 @@ appears only where it is used: `Binding hash`, under which equal digests come fr
 **List policy.** The receipt's payload list must be used, once and in order (`PayloadsUsed`): the
 payloads' digests, in list order, are a sublist of the SSA-pass nodes' digests in graph order. A
 payload no node names is refused, a payload repeated is refused when the nodes' digests are
-distinct (`PayloadsUsed.nodup`; on 7d.4 a receipt has at most one SSA-pass node), and the order
+distinct (`PayloadsUsed.nodup`), and the order
 is the nodes'. That every node has a payload is the separate check `RecordedReplays`, so a
 receipt missing its payload and a receipt with an extra one are refused by different checks. Two
 distinct payloads with one digest cannot both be recorded for one node, because the sublist
@@ -65,6 +65,25 @@ structure SSAPassPayload (G : Type) where
   deriving DecidableEq
 
 variable {G : Type} {profile : Profile}
+
+/-- **The payload's encoder input**: its fields in declaration order, as the right-nested tuple
+the canonical tree format writes a structure through (`Canonical.ofEquiv` on
+`wip/slice0-step7d4`, over `ofFields`, `toFields` and `ofFields_toFields`). With `G := Digest .ssa`
+the payload's tree is `node 0 [bytes built, node 0 [nat given, node 0 [bytes passed, nat left]]]`. -/
+def SSAPassPayload.toFields (p : SSAPassPayload G) : G × Nat × G × Nat :=
+  (p.built, p.given, p.passed, p.left)
+
+/-- The payload whose fields are `fields`: the decoder's last step, after the tuple is read. -/
+def SSAPassPayload.ofFields (fields : G × Nat × G × Nat) : SSAPassPayload G :=
+  ⟨fields.1, fields.2.1, fields.2.2.1, fields.2.2.2⟩
+
+/-- Decoding a payload's fields gives the payload back. -/
+theorem SSAPassPayload.ofFields_toFields (p : SSAPassPayload G) : ofFields p.toFields = p := rfl
+
+/-- Every tuple is the fields of the payload decoded from it, so the decoder accepts no tuple the
+encoder does not write. -/
+theorem SSAPassPayload.toFields_ofFields (fields : G × Nat × G × Nat) :
+    (ofFields fields).toFields = fields := rfl
 
 /-- **What a payload says of a run's SSA endpoints**: the carrier digests and the work, field by
 field. -/
@@ -129,7 +148,7 @@ def PayloadRecorded {D : Type} (hash : SSAPassPayload G → Option D)
   p ∈ payloads ∧ hash p = some d
 
 /-- **The canonical bytes of the receipt's payloads**, under the payload encoding `encode` (on
-7d.4, `Canonical.payload`): a view of the typed list, computed from it, not a second list. -/
+7d.4, `Canonical.encode`): a view of the typed list, computed from it, not a second list. -/
 def payloadBytes {B : Type} (encode : SSAPassPayload G → B) (payloads : List (SSAPassPayload G)) :
     List B :=
   payloads.map encode
@@ -147,10 +166,10 @@ theorem PayloadRecorded.bytes_iff {B D : Type} {encode : SSAPassPayload G → B}
   · exact fun ⟨member, hashed⟩ => ⟨⟨p, member, rfl⟩, hashed⟩
   · exact fun ⟨⟨q, member, same⟩, hashed⟩ => ⟨injective same ▸ member, hashed⟩
 
-/-- **The node digest replays at the selected run, from the receipt's payloads.** A payload
-recorded in `payloads` with digest `d` names `built` and `passed`, the endpoints of the run the
-receipt's selected instance makes: what its `buildSSA` hands off and what its SSA passes hand on
-from that. The check reads the endpoints the kernel reran; it runs no pass bundle of its own. -/
+/-- **The node digest replays at a run, from the receipt's payloads.** A payload recorded in
+`payloads` with digest `d` names `built` and `passed`, the endpoints of the run being checked:
+what its `buildSSA` hands off and what its SSA passes hand on from that. The check reads the
+endpoints it is given; it runs no pass bundle of its own. -/
 def RecordedReplays {D : Type} (hash : SSAPassPayload G → Option D)
     (ssaDigest : SSA (sliceLoweringLanguage sliceOne) profile → Option G)
     (payloads : List (SSAPassPayload G)) (d : D)
@@ -167,26 +186,45 @@ instance [DecidableEq G] {D : Type} [DecidableEq D] (hash : SSAPassPayload G →
     ⟨fun ⟨p, member, hashed, names⟩ => ⟨p, ⟨member, hashed⟩, names⟩,
       fun ⟨p, ⟨member, hashed⟩, names⟩ => ⟨p, member, hashed, names⟩⟩
 
-/-- **Replay soundness at the Slice 1 bundle.** Let `passes` be the bundle the receipt's selection
-ran, equal to the Slice 1 bundle (on 7d.4, from `selectClaim_ok` and the registration's instance
-for the key), with `built` its `buildSSA` output and `passed` what its SSA passes hand on from
-`built`. When the node digest `d` replays from the receipt's payloads at these endpoints, some
-payload `p` is recorded in `payloads` with digest `d`, names both, and they are related by
-`SSAPassExact`. -/
+/-- **Replay soundness at a Slice 1 run.** Let `built` be what the Slice 1 bundle's `buildSSA`
+hands off and `passed` what its SSA passes hand on from `built`. When the node digest `d` replays
+from the payload list `payloads` at these endpoints, some payload `p` is recorded in `payloads`
+with digest `d`, names both, and they are related by `SSAPassExact`. The theorem has no premise on
+which bundle ran: its run is the Slice 1 bundle's (`passes profile`), and `SSAPassExact` holds of
+that run's endpoints only (`ConcreteChecks/StageInterfaces/ZSTErasure.otherInstance_refused`). -/
 theorem RecordedReplays.sound {D : Type} {hash : SSAPassPayload G → Option D}
     {ssaDigest : SSA (sliceLoweringLanguage sliceOne) profile → Option G}
-    {payloads : List (SSAPassPayload G)} {d : D} {passes : Passes sliceOne profile}
-    (bundle : passes = Driver.Slice1.passes profile)
+    {payloads : List (SSAPassPayload G)} {d : D}
     {memory : Memory (sliceLoweringLanguage sliceOne) profile}
     {built passed : SSA (sliceLoweringLanguage sliceOne) profile × Nat}
-    (ssaBuilt : (registry passes).buildSSA.run memory = .ok built)
-    (ran : (registry passes).ssaPasses.run built = .ok passed)
+    (ssaBuilt : (registry (passes profile)).buildSSA.run memory = .ok built)
+    (ran : (registry (passes profile)).ssaPasses.run built = .ok passed)
     (accepted : RecordedReplays hash ssaDigest payloads d built passed) :
     ∃ p, PayloadRecorded hash payloads d p ∧ p.Names ssaDigest built passed ∧
       SSAPassExact profile built passed := by
-  subst bundle
   obtain ⟨p, recorded, names⟩ := accepted
   exact ⟨p, recorded, names, ssaPasses_exact profile ssaBuilt ran⟩
+
+/-- **Replay soundness at a driver run of the Slice 1 bundle**, on either route. Every successful
+run `Driver.carriers (passes profile) route input = .ok c` has SSA endpoints `built` and `passed`
+(`Driver.carriers_ssa`): `built.1` is the run's carrier `c.ssa`, the SSA passes hand on `passed`
+from `built`, and `buildBIR` builds the run's `c.bir` from `passed`. `SSAPassExact` relates them,
+and a node digest that replays from any payload list at them has a recorded payload with that
+digest naming both. -/
+theorem RecordedReplays.sound_run {D : Type} {hash : SSAPassPayload G → Option D}
+    {ssaDigest : SSA (sliceLoweringLanguage sliceOne) profile → Option G} {route : Route}
+    {input : Source} {c : Driver.Carriers sliceOne profile}
+    (ran : Driver.carriers (passes profile) route input = .ok c) :
+    ∃ built passed, built.1 = c.ssa ∧ (registry (passes profile)).ssaPasses.run built = .ok passed ∧
+      (registry (passes profile)).buildBIR.run passed = .ok c.bir ∧
+      SSAPassExact profile built passed ∧
+      ∀ (payloads : List (SSAPassPayload G)) (d : D),
+        RecordedReplays hash ssaDigest payloads d built passed →
+        ∃ p, PayloadRecorded hash payloads d p ∧ p.Names ssaDigest built passed := by
+  obtain ⟨memory, built, passed, ssaBuilt, carrier, passedRan, birBuilt⟩ :=
+    Driver.carriers_ssa (passes profile) route input ran
+  exact ⟨built, passed, carrier, passedRan, birBuilt, ssaPasses_exact profile ssaBuilt passedRan,
+    fun _ _ accepted => accepted⟩
 
 /-- **The receipt's payload list is used, once, in order.** The payloads' digests, in list order,
 form a sublist of `digests`, the digests of the receipt's SSA-pass nodes in graph order. So every

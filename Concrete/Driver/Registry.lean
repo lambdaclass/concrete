@@ -513,6 +513,65 @@ theorem carriers_output {slice : Slice} {profile : Profile} (passes : Passes sli
     iterate 13 refine bind_congr' fun _ => ?_
     cases (registry passes).emit.run _ <;> rfl
 
+/-- A successful bind after a stage whose failure is wrapped: the stage succeeded, and the rest
+of the run succeeded from its output. -/
+theorem mapError_bind_ok {ε ε' α β : Type _} {x : Except ε α} {f : ε → ε'}
+    {g : α → Except ε' β} {c : β} (h : (x.mapError f).bind g = .ok c) :
+    ∃ a, x = .ok a ∧ g a = .ok c := by
+  cases x with
+  | error => cases h
+  | ok a => exact ⟨a, rfl, h⟩
+
+/-- **The SSA endpoints of a run**, on either route: some Memory carrier from which `buildSSA`
+hands off `built`, whose carrier is the run's `c.ssa`, the SSA passes hand on `passed` from
+`built`, and `buildBIR` builds the run's `c.bir` from `passed`. -/
+theorem carriers_ssa {slice : Slice} {profile : Profile} (passes : Passes slice profile)
+    (route : Route) (input : Source) {c : Carriers slice profile}
+    (ran : carriers passes route input = .ok c) :
+    ∃ memory built passed, (registry passes).buildSSA.run memory = .ok built ∧ built.1 = c.ssa ∧
+      (registry passes).ssaPasses.run built = .ok passed ∧
+      (registry passes).buildBIR.run passed = .ok c.bir := by
+  let r := registry passes
+  have tail : ∀ {lowered : MIR (sliceLoweringLanguage slice) profile},
+      ((r.mirPasses.run lowered).mapError Failure.pass).bind (fun mir =>
+        ((r.lowerMemory.run mir).mapError Failure.stage).bind fun memory =>
+        ((r.memoryPasses.run memory).mapError Failure.pass).bind fun memory' =>
+        ((r.buildSSA.run memory').mapError Failure.stage).bind fun ssa =>
+        ((r.ssaPasses.run ssa).mapError Failure.pass).bind fun ssa' =>
+        ((r.buildBIR.run ssa').mapError Failure.stage).bind fun bir =>
+        ((r.birPasses.run bir).mapError Failure.pass).bind fun bir' =>
+        ((r.emit.run bir').mapError Failure.stage).bind fun output =>
+          pure ⟨lowered, memory, ssa.1, bir, output⟩) = .ok c →
+      ∃ memory built passed, r.buildSSA.run memory = .ok built ∧ built.1 = c.ssa ∧
+        r.ssaPasses.run built = .ok passed ∧ r.buildBIR.run passed = .ok c.bir := by
+    intro lowered ran
+    obtain ⟨_, _, ran⟩ := mapError_bind_ok ran
+    obtain ⟨_, _, ran⟩ := mapError_bind_ok ran
+    obtain ⟨memory', _, ran⟩ := mapError_bind_ok ran
+    obtain ⟨built, buildSSA, ran⟩ := mapError_bind_ok ran
+    obtain ⟨passed, ssaPasses, ran⟩ := mapError_bind_ok ran
+    obtain ⟨bir, buildBIR, ran⟩ := mapError_bind_ok ran
+    obtain ⟨_, _, ran⟩ := mapError_bind_ok ran
+    obtain ⟨_, _, ran⟩ := mapError_bind_ok ran
+    cases ran
+    exact ⟨memory', built, passed, buildSSA, rfl, ssaPasses, buildBIR⟩
+  simp only [carriers, bind_eq] at ran
+  obtain ⟨_, _, ran⟩ := mapError_bind_ok ran
+  obtain ⟨_, _, ran⟩ := mapError_bind_ok ran
+  obtain ⟨_, _, ran⟩ := mapError_bind_ok ran
+  cases route with
+  | checked =>
+    dsimp only at ran
+    obtain ⟨_, _, ran⟩ := mapError_bind_ok ran
+    obtain ⟨_, _, ran⟩ := mapError_bind_ok ran
+    exact tail ran
+  | unchecked =>
+    dsimp only at ran
+    obtain ⟨_, _, ran⟩ := mapError_bind_ok ran
+    obtain ⟨_, _, ran⟩ := mapError_bind_ok ran
+    obtain ⟨_, _, ran⟩ := mapError_bind_ok ran
+    exact tail ran
+
 /-- `carriers` after the parser: elaboration, the route's lowering and the shared tail. -/
 def carriersAfterParse {slice : Slice} {profile : Profile} (passes : Passes slice profile)
     (route : Route) (ast : Parsed ((sliceGrammar slice).value (sliceGrammar slice).start)) :

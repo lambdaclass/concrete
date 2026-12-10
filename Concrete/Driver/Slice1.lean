@@ -25,8 +25,8 @@ or identity account witnessing the postcondition between exactly these two carri
 determines what the passes hand on (`SSAPassExact.run_eq`). Every edge of both routes is
 therefore validated (`validated`), and on an LCB profile every edge has trivial trust (`trusted`).
 The evidence a receipt records for the SSA passes is the data `SSAPassPayload`, not a proof of
-`SSAPassExact`; replay checks it against the endpoints of the selected instance's run (module
-`Concrete.Driver.Slice1Evidence`).
+`SSAPassExact`; replay checks it against the endpoints of the run, and `SSAPassExact` holds of
+those endpoints at every run of this bundle (module `Concrete.Driver.Slice1Evidence`).
 
 When the BIR of the carrier `buildSSA` hands off lies in the fragment of the certificate discovery
 proposed (`SSA.ZSTErasure.UnsupportedOnlyErased`, a premise on that certificate, not a

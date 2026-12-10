@@ -46,13 +46,6 @@ theorem run_refines {target : Backend.LCB.Target} {maxSlots maxStack maxWork : N
   rw [ran] at erased
   exact Slice0EndToEnd.registered_refines route erased.symm
 
-private theorem mapError_bind_ok {ε ε' α β : Type _} {x : Except ε α} {f : ε → ε'}
-    {g : α → Except ε' β} {c : β} (h : (x.mapError f).bind g = .ok c) :
-    ∃ a, x = .ok a ∧ g a = .ok c := by
-  cases x with
-  | error => cases h
-  | ok a => exact ⟨a, rfl, h⟩
-
 private theorem stage_output {A R B : Type} {stage : Stage A R B} (valid : stage.Validated)
     {a : A} {b : B} (ready : stage.inputInvariant a) (ran : stage.run a = .ok b) :
     stage.outputInvariant b :=

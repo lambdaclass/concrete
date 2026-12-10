@@ -1762,10 +1762,13 @@ Concrete.Driver.Slice1.PayloadRecorded.bytes_iff	Quot.sound propext
 Concrete.Driver.Slice1.PayloadsUsed.nodup	Quot.sound propext
 Concrete.Driver.Slice1.PayloadsUsed.used	Quot.sound propext
 Concrete.Driver.Slice1.RecordedReplays.sound	Classical.choice Quot.sound propext
+Concrete.Driver.Slice1.RecordedReplays.sound_run	Classical.choice Quot.sound propext
 Concrete.Driver.Slice1.SSAPassExact.run_eq	Classical.choice Quot.sound propext
 Concrete.Driver.Slice1.SSAPassPayload.mk.inj	
 Concrete.Driver.Slice1.SSAPassPayload.mk.injEq	propext
 Concrete.Driver.Slice1.SSAPassPayload.mk.sizeOf_spec	
+Concrete.Driver.Slice1.SSAPassPayload.ofFields_toFields	
+Concrete.Driver.Slice1.SSAPassPayload.toFields_ofFields	
 Concrete.Driver.Slice1.instDecidableEqSSAPassPayload.decEq._proof_1	
 Concrete.Driver.Slice1.instDecidableEqSSAPassPayload.decEq._proof_2	
 Concrete.Driver.Slice1.instDecidableEqSSAPassPayload.decEq._proof_3	
@@ -1816,6 +1819,7 @@ Concrete.Driver.carriers_bir_wf	Classical.choice Quot.sound propext
 Concrete.Driver.carriers_checked	Classical.choice Quot.sound propext
 Concrete.Driver.carriers_eq_afterParse	Classical.choice Quot.sound propext
 Concrete.Driver.carriers_output	Classical.choice Quot.sound propext
+Concrete.Driver.carriers_ssa	Classical.choice Quot.sound propext
 Concrete.Driver.carriers_unchecked_mir	Classical.choice Quot.sound propext
 Concrete.Driver.finish_lcb_ran	Classical.choice Quot.sound propext
 Concrete.Driver.front.eq_1	Classical.choice Quot.sound propext
@@ -1823,6 +1827,7 @@ Concrete.Driver.front_fromFront	Classical.choice Quot.sound propext
 Concrete.Driver.front_production	Classical.choice Quot.sound propext
 Concrete.Driver.instDecidableEqTargetStage._proof_1	
 Concrete.Driver.instDecidableEqTargetStage._proof_2	
+Concrete.Driver.mapError_bind_ok	
 Concrete.Driver.production_eq	Classical.choice Quot.sound propext
 Concrete.Driver.production_wired	Classical.choice Quot.sound propext
 Concrete.Driver.run.eq_1	Classical.choice Quot.sound propext
@@ -8372,7 +8377,6 @@ _private.Concrete.Driver.Refines.0.Concrete.Driver.afterParse.match_1.eq_1
 _private.Concrete.Driver.Refines.0.Concrete.Driver.afterParse.match_1.eq_2	
 _private.Concrete.Driver.Refines.0.Concrete.Driver.bind_eq	
 _private.Concrete.Driver.Refines.0.Concrete.Driver.lowerMemory_ne_control	Quot.sound propext
-_private.Concrete.Driver.Refines.0.Concrete.Driver.mapError_bind_ok	
 _private.Concrete.Driver.Refines.0.Concrete.Driver.stage_output	
 _private.Concrete.Driver.Refines.0.Concrete.Memory.Validate.lowerMemory.match_1.eq_1	Quot.sound propext
 _private.Concrete.Driver.Refines.0.Concrete.Memory.Validate.lowerMemory.match_1.eq_2	Quot.sound propext
@@ -8388,6 +8392,8 @@ _private.Concrete.Driver.Registry.0.Concrete.Driver.KernelEval.phasesSparse.matc
 _private.Concrete.Driver.Registry.0.Concrete.Driver.KernelEval.phasesSparse.match_1.eq_2	
 _private.Concrete.Driver.Registry.0.Concrete.Driver.KernelEval.phasesSparse.match_3.eq_1	Quot.sound propext
 _private.Concrete.Driver.Registry.0.Concrete.Driver.KernelEval.phasesSparse.match_3.eq_2	Quot.sound propext
+_private.Concrete.Driver.Registry.0.Concrete.Driver.afterParse.match_1.eq_1	
+_private.Concrete.Driver.Registry.0.Concrete.Driver.afterParse.match_1.eq_2	
 _private.Concrete.Driver.Registry.0.Concrete.Driver.append_run	
 _private.Concrete.Driver.Registry.0.Concrete.Driver.bind_assoc'	
 _private.Concrete.Driver.Registry.0.Concrete.Driver.bind_congr'	
