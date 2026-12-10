@@ -96,24 +96,13 @@ theorem lookup_filter_not_removed {β : Type} (removed : List PlaceId) (k : Plac
       · rfl
       · exact ih
 
-theorem lookup_map_keyed {κ α β : Type} [DecidableEq κ] (f : κ → α → β) (k : κ) :
-    ∀ l : AList κ α, AList.lookup (List.map (fun e => (e.1, f e.1 e.2)) l) k = (AList.lookup l k).map (f k) := by
-  intro l
-  induction l with
-  | nil => rfl
-  | cons a l ih =>
-    obtain ⟨k', v⟩ := a
-    simp only [List.map_cons, AList.lookup]
-    by_cases h : k' = k
-    · subst h; simp
-    · simp [h, ih]
-
 theorem erase_layout_lookup (certificate : List ZSTComponent) (ir : SSA lang profile) (fn : FnId)
     (layouts : AList PlaceId Layout) (found : AList.lookup ir.layouts fn = some layouts) :
     AList.lookup (erase (language := language) certificate ir).layouts fn =
       some (layouts.filter fun entry => !(erasedRoots certificate fn).contains entry.1) := by
-  have := lookup_map_keyed (fun fn (layouts : AList PlaceId Layout) =>
-    layouts.filter fun entry => !(erasedRoots certificate fn).contains entry.1) fn ir.layouts
+  have := Concrete.Memory.lookup_map_of_key (fun (e : FnId × AList PlaceId Layout) =>
+    (e.1, e.2.filter fun entry => !(erasedRoots certificate e.1).contains entry.1)) (fun _ => rfl)
+    ir.layouts fn
   simp only [found, Option.map_some] at this
   exact this
 
@@ -122,17 +111,23 @@ theorem erase_normalize_function_lookup (certificate : List ZSTComponent) (ir : 
       (AList.lookup ir.functions fn).map fun row =>
         (row.1.filter (fun entry => !(erasedRoots certificate fn).contains entry.1),
           normalizeSSAGraph { row.2 with blocks := row.2.blocks.map (eraseBlock (language := language) certificate fn) }) := by
-  have := lookup_map_keyed (fun fn (row : LocalTypes language.operands.Ty × SSAGraph lang) =>
-    (row.1.filter (fun entry => !(erasedRoots certificate fn).contains entry.1),
-          normalizeSSAGraph { row.2 with blocks := row.2.blocks.map (eraseBlock (language := language) certificate fn) })) fn ir.functions
+  have := Concrete.Memory.lookup_map_of_key
+    (fun (e : FnId × LocalTypes language.operands.Ty × SSAGraph lang) =>
+      (e.1, e.2.1.filter (fun entry => !(erasedRoots certificate e.1).contains entry.1),
+        normalizeSSAGraph { e.2.2 with
+          blocks := e.2.2.blocks.map (eraseBlock (language := language) certificate e.1) }))
+    (fun _ => rfl) ir.functions fn
+  dsimp only at this
   rw [← this]
   simp only [RegisterIR.normalize, AList.map, erase, List.map_map, Function.comp_def]
 
 theorem normalize_function_lookup (ir : SSA lang profile) (fn : FnId) :
     AList.lookup ((RegisterIR.ssa ir).normalize).functions fn =
       (AList.lookup ir.functions fn).map fun row => (row.1, normalizeSSAGraph row.2) := by
-  have := lookup_map_keyed (fun _ (row : LocalTypes language.operands.Ty × SSAGraph lang) =>
-    (row.1, normalizeSSAGraph row.2)) fn ir.functions
+  have := Concrete.Memory.lookup_map_of_key
+    (fun (e : FnId × LocalTypes language.operands.Ty × SSAGraph lang) =>
+      (e.1, e.2.1, normalizeSSAGraph e.2.2)) (fun _ => rfl) ir.functions fn
+  dsimp only at this
   rw [← this]
   simp only [RegisterIR.normalize, AList.map]
 

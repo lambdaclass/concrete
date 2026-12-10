@@ -745,20 +745,6 @@ theorem account_accountsFor {certificate : List ZSTComponent} {ir : SSA lang pro
     intro e
     rw [hE]
     simp only [List.flatMap_assoc, List.flatMap_map, List.mem_flatMap]
-  have mapsTo : ∀ out src, witness.MapsTo out src ↔ ∃ e ∈ witness.mapped, e.1 = out ∧ src ∈ e.2 := by
-    intro out src
-    constructor
-    · intro h
-      unfold Account.MapsTo Account.sourcesOf at h
-      cases hl : AList.lookup witness.mapped out with
-      | none => rw [hl] at h; simp at h
-      | some srcs =>
-        rw [hl] at h
-        exact ⟨(out, srcs), AList.lookup_mem hl, rfl, h⟩
-    · rintro ⟨⟨k, srcs⟩, he, rfl, hs⟩
-      unfold Account.MapsTo Account.sourcesOf
-      rw [AList.lookup_of_mem witness.mappedKeysNodup he]
-      exact hs
   have occA : AtLang.occurrences (point := .ssa) ir = ir.functions.flatMap (fun x =>
       x.2.2.blocks.toList.flatMap (fun b => Block.occurrences x.1 b Terminator.trapOrigin)) := by
     simp [AtLang.occurrences, SSA.occurrences, CFG.occurrences]
@@ -831,12 +817,12 @@ theorem account_accountsFor {certificate : List ZSTComponent} {ir : SSA lang pro
       rw [blockAccount_outputs]; exact List.mem_map_of_mem hp
     obtain ⟨e, he, hep⟩ := List.mem_map.mp hk
     obtain ⟨src, hs, _⟩ := blockAccount_sources_singleton certificate x.1 b e he
-    exact ⟨src, (mapsTo _ _).mpr ⟨e, (memM e).mpr ⟨x, hx, b, hb, he⟩, hep, by simp [hs]⟩⟩
+    exact ⟨src, (Account.mapsTo_iff_mem_mapped _ _ _).mpr ⟨e.2, by rw [← hep]; exact (memM e).mpr ⟨x, hx, b, hb, he⟩, by simp [hs]⟩⟩
   case v3 =>
     intro out src h
-    obtain ⟨e, he, rfl, hs⟩ := (mapsTo _ _).mp h
-    obtain ⟨x, hx, b, hb, heb⟩ := (memM e).mp he
-    obtain ⟨p, hp, rfl⟩ := List.mem_map.mp ((blockAccount_sources_are_inputs certificate x.1 b).1 e heb src hs)
+    obtain ⟨srcs, he, hs⟩ := (Account.mapsTo_iff_mem_mapped _ _ _).mp h
+    obtain ⟨x, hx, b, hb, heb⟩ := (memM _).mp he
+    obtain ⟨p, hp, rfl⟩ := List.mem_map.mp ((blockAccount_sources_are_inputs certificate x.1 b).1 _ heb src hs)
     exact List.mem_map_of_mem (liftA x hx b hb p hp)
   case v4 =>
     intro src hsrc
@@ -852,7 +838,7 @@ theorem account_accountsFor {certificate : List ZSTComponent} {ir : SSA lang pro
     obtain ⟨b, hb, hp⟩ := List.mem_flatMap.mp hp
     rcases blockAccount_covers certificate x.1 b p.1 (List.mem_map_of_mem hp) with ⟨e, he, hs⟩ | hk
     · left
-      exact ⟨e.1, (mapsTo _ _).mpr ⟨e, (memM e).mpr ⟨x, hx, b, hb, he⟩, rfl, hs⟩⟩
+      exact ⟨e.1, (Account.mapsTo_iff_mem_mapped _ _ _).mpr ⟨e.2, (memM e).mpr ⟨x, hx, b, hb, he⟩, hs⟩⟩
     · right
       obtain ⟨⟨k, r⟩, he', hkey⟩ := List.mem_map.mp hk
       simp only at hkey
@@ -869,7 +855,7 @@ theorem account_accountsFor {certificate : List ZSTComponent} {ir : SSA lang pro
     obtain ⟨e, he, hep⟩ := List.mem_map.mp hk
     obtain ⟨src, hs, _⟩ := blockAccount_sources_singleton certificate x.1 b e he
     have hsrc : src ∈ e.2 := by simp [hs]
-    refine ⟨src, (mapsTo _ _).mpr ⟨e, (memM e).mpr ⟨x, hx, b, hb, he⟩, hep, hsrc⟩, ?_⟩
+    refine ⟨src, (Account.mapsTo_iff_mem_mapped _ _ _).mpr ⟨e.2, by rw [← hep]; exact (memM e).mpr ⟨x, hx, b, hb, he⟩, hsrc⟩, ?_⟩
     obtain ⟨⟨qk, qo⟩, hq, hqk⟩ := List.mem_map.mp ((blockAccount_sources_are_inputs certificate x.1 b).1 e he src hsrc)
     simp only at hqk
     subst hqk
@@ -881,13 +867,14 @@ theorem account_accountsFor {certificate : List ZSTComponent} {ir : SSA lang pro
     rw [← hep, AList.lookup_of_mem ndB (liftB x hx b hb _ hm1), AList.lookup_of_mem ndA (liftA x hx b hb _ hq)]
   case traps =>
     intro out src h
-    obtain ⟨e, he, rfl, hs⟩ := (mapsTo _ _).mp h
-    obtain ⟨x, hx, b, hb, heb⟩ := (memM e).mp he
-    obtain ⟨src', hs', hfn, hblk, hefn, heblk, hiff⟩ := blockAccount_sources_singleton certificate x.1 b e heb
+    obtain ⟨srcs, he, hs⟩ := (Account.mapsTo_iff_mem_mapped _ _ _).mp h
+    obtain ⟨x, hx, b, hb, heb⟩ := (memM _).mp he
+    obtain ⟨src', hs', hfn, hblk, hefn, heblk, hiff⟩ := blockAccount_sources_singleton certificate x.1 b _ heb
+    dsimp only at hs' hefn heblk hiff
     rw [hs', List.mem_singleton] at hs
     subst hs
     refine ⟨hiff, fun htrap => ?_⟩
-    have heq : e.1 = src := occurrence_eq (hefn.trans hfn.symm) (heblk.trans hblk.symm)
+    have heq : out = src := occurrence_eq (hefn.trans hfn.symm) (heblk.trans hblk.symm)
       (htrap.trans (hiff.mp htrap).symm)
     rw [heq]
     unfold AtLang.trapIdentityOf AtLang.trapEntryOf
