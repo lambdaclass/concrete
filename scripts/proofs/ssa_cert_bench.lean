@@ -86,6 +86,14 @@ private def runBenchSSA :=
 def accepted (family : String) (functions diamonds width : Nat) : Bool :=
   ((benchInput family functions diamonds width).map fun memory => (runBenchSSA memory).isOk).getD false
 
+/-- The ticks the renaming checker spends on `ssa`, the producer's output for `memory`, or `none`
+if it refuses. -/
+private def checkerTicks {profile : Profile} (memory : EarlyMem slice0 profile)
+    (ssa : EarlySSA slice0 profile) : Option Nat :=
+  match checkProducerRenaming memory ssa with
+  | .ok (_, remaining) => some (profile.maxSSAWork - remaining)
+  | .error _ => none
+
 private def measure {profile : Profile} (label : String) (memory : EarlyMem slice0 profile)
     (produce : EarlyMem slice0 profile → Except StageFailure (EarlySSA slice0 profile))
     (verdict : Expr) (kernel : Bool) (maxTicks : Option Nat := none) : Elab.Command.CommandElabM Unit := do
@@ -93,10 +101,9 @@ private def measure {profile : Profile} (label : String) (memory : EarlyMem slic
   let .ok ssa := produce memory
     | throwError "registered SSA producer refused {label}"
   let compiled ← IO.monoNanosNow
-  let .ok (_, remaining) := checkProducerRenaming memory ssa
+  let some spent := checkerTicks memory ssa
     | throwError "renaming checker refused {label}"
   let checked ← IO.monoNanosNow
-  let spent := profile.maxSSAWork - remaining
   if let some limit := maxTicks then
     if spent > limit then
       throwError "{label}: checker used {spent} ticks (maximum {limit})"
@@ -141,4 +148,109 @@ def benchRegistered (fixture : String) (kernel : Bool) : Elab.Command.CommandEla
   measure s!"{fixture},,," memory ConcreteChecks.SSARenaming.edge.run
     (mkApp (mkConst ``registeredAccepted) (toExpr fixture)) kernel
 
+/-! ## The benchmark table in `docs/compiler/STAGE_INTERFACES.md`
+
+`main` computes the checker ticks of every row of the table (the family, the size, and the
+benchmark input) and of the sentence naming the 160-function benchmark's ticks, from the
+registered producer and the renaming checker (`checkProducerRenaming`). With `--write PATH` it rewrites them in the document
+at `PATH`; with `--check PATH` it exits 1 if they differ. Run it with
+`lake lean scripts/proofs/ssa_cert_bench.lean -- --run scripts/proofs/ssa_cert_bench.lean
+--check docs/compiler/STAGE_INTERFACES.md`. -/
+
+/-- The table's rows: the family's name in the table, the size, and the benchmark input
+(`benchInput`'s family, functions, diamonds or chain blocks, and live-root width). -/
+private def tableRows : List (String × Nat × String × Nat × Nat × Nat) :=
+  ([4, 32, 64, 128, 160].map fun n => ("Functions", n, "functions", n, 2, 4)) ++
+    ([32, 64, 128, 256].map fun n => ("CFG chain", n, "cfg", 1, n, 1))
+
+/-- The function count of the benchmark the gate (`ssa_work_budget.sh`) and the sentence name. -/
+private def gatedFunctions := 160
+
+/-- `n` in decimal, with a comma between each group of three digits. -/
+private def grouped (n : Nat) : String :=
+  let digits := (toString n).toList
+  let rec go : List Char → List Char
+    | a :: b :: c :: d :: rest => a :: b :: c :: ',' :: go (d :: rest)
+    | short => short
+  String.ofList (go digits.reverse).reverse
+
+private def ticksOf (family : String) (functions diamonds width : Nat) : Except String Nat := do
+  let some memory := benchInput family functions diamonds width
+    | throw s!"could not construct {family} {functions} {diamonds} {width}"
+  let .ok ssa := runBenchSSA memory
+    | throw s!"registered SSA producer refused {family} {functions} {diamonds} {width}"
+  let some spent := checkerTicks memory ssa
+    | throw s!"renaming checker refused {family} {functions} {diamonds} {width}"
+  return spent
+
+private def tableHeader := "| Family | Size | Checker ticks |"
+private def tableRule := "| --- | ---: | ---: |"
+private def sentencePrefix := s!"The {gatedFunctions}-function benchmark uses"
+private def sentenceSuffix := " ticks"
+
+/-- `text` with the table's tick column from `rows` (each row's family name, size and ticks) and
+the sentence's ticks from `gated`. Refuses a document without exactly one table header followed by
+its rule and one row per element of `rows`, with the same family names and sizes in the same order,
+or without exactly one occurrence of `sentencePrefix`, followed by a space or a line break, digits
+and commas, and `sentenceSuffix`. -/
+private def rewrite (text : String) (rows : List (String × Nat × Nat)) (gated : Nat) :
+    Except String String := do
+  let lines := text.splitOn "\n"
+  let headers := (List.range lines.length).filter fun i => lines[i]! == tableHeader
+  let [header] := headers
+    | throw s!"expected one line {tableHeader.quote}, found {headers.length}"
+  unless lines[header + 1]? == some tableRule do
+    throw s!"expected {tableRule.quote} after the table header"
+  let start := header + 2
+  let old := (lines.drop start).takeWhile (·.startsWith "| ")
+  unless old.length == rows.length do
+    throw s!"the table has {old.length} rows, expected {rows.length}"
+  for (line, (name, size, _)) in old.zip rows do
+    unless line.startsWith s!"| {name} | {size} | " do
+      throw s!"expected a row for {name} {size}, found {line.quote}"
+  let fresh := rows.map fun (name, size, ticks) => s!"| {name} | {size} | {grouped ticks} |"
+  let lines := lines.take start ++ fresh ++ lines.drop (start + rows.length)
+  let text := "\n".intercalate lines
+  let [before, after] := text.splitOn sentencePrefix
+    | throw s!"expected {sentencePrefix.quote} once, found it {(text.splitOn sentencePrefix).length - 1} times"
+  let some space := after.front? | throw s!"expected the ticks after {sentencePrefix.quote}"
+  unless space == ' ' || space == '\n' do
+    throw s!"expected a space or a line break after {sentencePrefix.quote}"
+  let number :: rest@(_ :: _) := (after.drop 1).toString.splitOn sentenceSuffix
+    | throw s!"expected {sentenceSuffix.quote} after {sentencePrefix.quote}"
+  unless !number.isEmpty && number.all (fun c => c.isDigit || c == ',') do
+    throw s!"expected the ticks after {sentencePrefix.quote}, found {number.quote}"
+  return s!"{before}{sentencePrefix}{space}{grouped gated}{sentenceSuffix}{sentenceSuffix.intercalate rest}"
+
 end Concrete.Validation.SSACertBench
+
+open Concrete.Validation.SSACertBench in
+def main (args : List String) : IO UInt32 := do
+  let (write, path) ← match args with
+    | ["--write", path] => pure (true, path)
+    | ["--check", path] => pure (false, path)
+    | _ =>
+      IO.eprintln "usage: --write PATH | --check PATH"
+      return 2
+  let mut rows := #[]
+  let mut gatedTicks := none
+  for (name, size, family, functions, diamonds, width) in tableRows do
+    let ticks ← IO.ofExcept (ticksOf family functions diamonds width |>.mapError IO.userError)
+    rows := rows.push (name, size, ticks)
+    if family == "functions" && functions == gatedFunctions then gatedTicks := some ticks
+  let some gated := gatedTicks
+    | throw (IO.userError s!"the table has no {gatedFunctions}-function row")
+  let text ← IO.FS.readFile path
+  let updated ← IO.ofExcept (rewrite text rows.toList gated |>.mapError IO.userError)
+  if write then
+    if updated != text then IO.FS.writeFile path updated
+    IO.println s!"wrote {rows.size} rows and the {gatedFunctions}-function sentence to {path}"
+    return 0
+  if updated == text then
+    IO.println s!"ok   {path}: the benchmark table and the {gatedFunctions}-function sentence match the checker"
+    return 0
+  IO.eprintln s!"{path}: the benchmark table or the {gatedFunctions}-function sentence differs from the \
+    checker; regenerate with --write. Expected rows:"
+  for (name, size, ticks) in rows do IO.eprintln s!"| {name} | {size} | {grouped ticks} |"
+  IO.eprintln s!"and {grouped gated} ticks for the {gatedFunctions}-function benchmark"
+  return 1
