@@ -1,7 +1,7 @@
 import Concrete.NativeImage.Census
 import Concrete.Artifact.Sha256
 import Concrete.Native.Build
-import Arm64.Trusted.ISA.Decode
+import Concrete.NativeImage.Arm64Svc
 
 /-!
 # The opcode census check (ROADMAP R-0754)
@@ -369,29 +369,49 @@ def wordAt (bytes : ByteArray) (seg : Segment) (i : Insn) : Nat :=
   let o := seg.fileOffset + (i.address - seg.address)
   (List.range 4).foldl (fun acc k => acc + (bytes.get! (o + k)).toNat * 256 ^ k) 0
 
-/-- Per instruction of an aarch64 image: its form, whether the census reaches it, and whether the
-vendored DeepMind decoder (`Arm64.decode`, the decoder of the checker's machine) decodes its word. -/
-def vendoredDecodes (bytes : ByteArray) (c : ImageCensus) : List (String × Bool × Bool) :=
-  c.code.flatMap fun code => code.insns.map fun i =>
-    (i.form, c.reach.reachable.contains i.address,
-      (Arm64.decode (BitVec.ofNat 32 (wordAt bytes code.segment i))).isSome)
+/-- How the checker's machine (`Arm64Svc.Step`) treats a word: a UDF word (`SIGILL`,
+`Arm64Svc.udfWord`), `svc #0`, a decoded instruction inside the checked Linux domain
+(`Arm64Svc.inDomain`) or outside it (no step), or a word the vendored decoder refuses (no step). -/
+inductive MachineWord where
+  | udf | svc | inDomain | outside | refused
+  deriving DecidableEq
 
-/-- The coverage rows (`vendored` form, swept words decoded and refused, reachable words decoded
-and refused, over the target's images) and the violations: a reachable word of a form other than
-`udf` the vendored decoder refuses, or a `udf` word it decodes. `udf #0` is the entry object's
-permanently undefined word (`Concrete.NativeEntry.udf0`); the machine has no step there. -/
-def vendoredCoverage (rows : List (String × Bool × Bool)) : String × List String := Id.run do
+def machineWord (w : BitVec 32) : MachineWord :=
+  if Arm64Svc.udfWord w then .udf
+  else match Arm64.decode w with
+    | none => .refused
+    | some i => if i = Arm64Svc.svc0 then .svc else if Arm64Svc.inDomain i then .inDomain else .outside
+
+/-- Per instruction of an aarch64 image: its form, whether the census reaches it, and how the
+machine of the checker treats its word (`machineWord`: the vendored DeepMind decoder, `Arm64.decode`,
+and the domain). -/
+def vendoredDecodes (bytes : ByteArray) (c : ImageCensus) : List (String × Bool × MachineWord) :=
+  c.code.flatMap fun code => code.insns.map fun i =>
+    (i.form, c.reach.reachable.contains i.address, machineWord (BitVec.ofNat 32 (wordAt bytes code.segment i)))
+
+/-- The coverage rows (`vendored` form, then swept words the vendored decoder decodes and refuses,
+then reachable words it decodes, refuses, and decodes to an instruction outside the domain, over the
+target's images) and the violations: a reachable word of a form other than `udf` that the machine
+has no step for (refused, or outside the domain), a `udf` word that is not a UDF word, or a UDF word
+of another form. `udf #0` is the entry object's permanently undefined word
+(`Concrete.NativeEntry.udf0`); the machine's step there is `SIGILL`. -/
+def vendoredCoverage (rows : List (String × Bool × MachineWord)) : String × List String := Id.run do
   let forms := (rows.map (·.1)).foldl (fun acc k => bump k acc) []
-  let mut text := s!"vendored-decoder words={rows.length} refused={(rows.filter (!·.2.2)).length}\n"
+  let decoded (m : MachineWord) := m == .svc || m == .inDomain || m == .outside
+  let mut text := s!"vendored-decoder words={rows.length} refused={(rows.filter (!decoded ·.2.2)).length} " ++
+    s!"udf={(rows.filter (·.2.2 == .udf)).length} outside-domain={(rows.filter (·.2.2 == .outside)).length}\n"
   let mut errors := []
   for (form, _) in forms do
     let mine := rows.filter (·.1 == form)
-    let n (p : Bool × Bool → Bool) := (mine.filter fun r => p r.2).length
-    text := text ++ s!"vendored\t{n (·.2)}\t{n (!·.2)}\t{n fun r => r.1 && r.2}\t{n fun r => r.1 && !r.2}\t{form}\n"
+    let n (p : Bool × MachineWord → Bool) := (mine.filter fun r => p r.2).length
+    text := text ++ s!"vendored\t{n (decoded ·.2)}\t{n (!decoded ·.2)}\t{n fun r => r.1 && decoded r.2}\t" ++
+      s!"{n fun r => r.1 && !decoded r.2}\t{n fun r => r.1 && r.2 == .outside}\t{form}\n"
     if form == "udf" then
-      if n (·.2) != 0 then errors := errors ++ [s!"the vendored decoder decodes a udf word"]
-    else if n (fun r => r.1 && !r.2) != 0 then
-      errors := errors ++ [s!"the vendored decoder refuses a reachable {form} word"]
+      if n (·.2 != .udf) != 0 then errors := errors ++ [s!"a udf word is not in the UDF space"]
+    else
+      if n (·.2 == .udf) != 0 then errors := errors ++ [s!"a {form} word is in the UDF space"]
+      if n (fun r => r.1 && (r.2 == .refused || r.2 == .outside)) != 0 then
+        errors := errors ++ [s!"the machine has no step at a reachable {form} word"]
   return (text, errors)
 
 /-- The census of one target, its fixture definitions, and the objdump form/mnemonic pairs. -/
@@ -407,7 +427,7 @@ def renderTarget (t : Target) : IO (String × String × List String) := do
   let mut columns : List (List (String × Nat) × List (String × Nat)) := []
   let mut pairs : List (String × String) := []
   let mut errors : List String := []
-  let mut vendored : List (String × Bool × Bool) := []
+  let mut vendored : List (String × Bool × MachineWord) := []
   for (program, backend) in images do
     let name := imageName program backend
     let path := imageRoot / t.name / (name ++ ".exe")
@@ -437,8 +457,11 @@ def renderTarget (t : Target) : IO (String × String × List String) := do
   if t == .aarch64Linux then
     let (rows, violations) := vendoredCoverage vendored
     text := text ++ "# `vendored` rows: per form, over the four images, swept words the vendored DeepMind decoder\n" ++
-      "# (Arm64.decode) decodes and refuses, then reachable words it decodes and refuses. Only `udf`\n" ++
-      "# (the entry object's `udf #0`) may be refused, and it must be.\n" ++ rows
+      "# (Arm64.decode) decodes and refuses (a UDF word counts as refused: the machine never decodes\n" ++
+      "# it), then reachable words it decodes, refuses, and decodes to an\n" ++
+      "# instruction outside the checked Linux domain (Arm64Svc.inDomain). Every reachable word but a\n" ++
+      "# `udf` must decode inside the domain or be `svc #0`; every `udf` word, and no other, is a UDF\n" ++
+      "# word, where the machine's step is SIGILL.\n" ++ rows
     errors := errors ++ violations.map (s!"{t.name}: " ++ ·)
   return (text, fixtures, errors)
 
@@ -519,7 +542,15 @@ def decoderControls : List (String × Bool) := [
     AArch64.classify 0x52c00028 == none && AArch64.classify 0xd2c00028 != none),
   ("A64 aliases of one instruction share a form; of two instructions they do not",
     formsFunctional .aarch64Linux [("f", "lsl"), ("f", "lsr"), ("f", "ubfx")] == [] &&
-    formsFunctional .aarch64Linux [("f", "lsl"), ("f", "asr")] != [])]
+    formsFunctional .aarch64Linux [("f", "lsl"), ("f", "asr")] != []),
+  ("a reachable brk #1 (which the vendored evaluator alone exits 101 on) has no machine step; unreached, it passes",
+    machineWord 0xd4200020#32 == .outside &&
+    (vendoredCoverage [("brk", true, machineWord 0xd4200020#32)]).2 != [] &&
+    (vendoredCoverage [("brk", false, machineWord 0xd4200020#32)]).2 == []),
+  ("udf #0 is a UDF word (SIGILL); a udf form word outside the UDF space, and a UDF word of another form, are reported",
+    machineWord 0#32 == .udf && (vendoredCoverage [("udf", true, machineWord 0#32)]).2 == [] &&
+    (vendoredCoverage [("udf", false, machineWord 0xd4000001#32)]).2 != [] &&
+    (vendoredCoverage [("nop", false, machineWord 0#32)]).2 != [])]
 
 /-- The census controls on the first image of a target (see the module comment). -/
 def imageControls (t : Target) : IO Bool := do

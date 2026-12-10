@@ -9,33 +9,50 @@ slice 0's checked Linux images no libc: a Concrete-owned `_start` makes exactly 
 shared by every Linux architecture `LinuxEntry` knows (`Arch`); `Concrete.NativeImage.Arm64Svc`
 binds it to AArch64's `svc #0`, and the x86-64 port binds it to `syscall`.
 
-- `decode` reads a raw call (number and the first three argument registers) as a `Call`, and
-  refuses every other number (`decode_none_iff`).
-- `WriteOutcome.Allowed` is every return Linux may give `write(fd, buf, count)`: `k` bytes
+- `decode` reads a raw call (the number register and the first three argument registers, as
+  unsigned 64-bit values) as a `Call`, at the widths Linux gives them: the number is the low 32
+  bits (an `int`), `write`'s descriptor the low 32 bits (`unsigned int`), `exit_group`'s code the
+  low 32 bits (`int`), and `write`'s buffer and count all 64 (`const char *`, `size_t`). Every other
+  number is refused (`decode_none_iff`).
+- `WriteOutcome.Allowed` is every value Linux may return from `write(fd, buf, count)`: `k` bytes
   delivered, `k ≤ count` and `k ≤ MAX_RW_COUNT`, with `k = 0` admitted (a call that makes no
   progress is not excluded), or a failure `-errno` with `1 ≤ errno ≤ 4095` and nothing delivered.
-  A short write, an interruption (`EINTR`), a full pipe (`EAGAIN`), a closed reader (`EPIPE`) and a
-  bad descriptor (`EBADF`) are all among them; the model never chooses for the OS.
+  A short write, an interruption (`EINTR`), a full non-blocking pipe (`EAGAIN`), a closed reader
+  with `SIGPIPE` ignored (`EPIPE`) and a bad descriptor (`EBADF`) are all among them; the model
+  never chooses for the OS. A `write` can also not return: the process is killed by `SIGPIPE`
+  (`sigpipe`) when the reader has closed and the signal has its default disposition, which the
+  ISA binding models as its own outcome (`Arm64Svc.SvcStep.sigpipe`), or it blocks forever, which
+  a relation of steps represents as a run that never ends. Neither is excluded here: excluding
+  them is the launch premise `Arm64Run.StderrReady`.
 - `Delivers` is what delivering `k` bytes reads: the buffer's first `k` bytes as the process can
   read them, without wrapping past `2^64`.
 - `exitStatus` is the status a parent observes after `exit_group(code)`: `code mod 256`.
 
-This model admits every outcome these two calls have on Linux v6.12 for a single-threaded process
-(and some it never produces, such as `k = 0` for a positive count on most files); that it admits
-all of them is the process-model fidelity premise R-0754 names, not a theorem.
+Not modelled: a signal delivered from outside the process, at any instruction. The launch premise
+`StderrReady` states that none is delivered. Apart from that, that this model admits every outcome
+these two calls have on Linux v6.12 for a single-threaded process (it admits some Linux never
+produces, such as `k = 0` for a positive count on most files) is the process-model fidelity
+premise R-0754 names, not a theorem.
 
 Sources (tag `v6.12`): the generic system-call table `include/uapi/asm-generic/unistd.h`
 (`__NR_write` 64, `__NR_exit_group` 94, used by arm64), x86-64's
-`arch/x86/entry/syscalls/syscall_64.tbl` (`write` 1, `exit_group` 231), `MAX_RW_COUNT` in
-`include/linux/fs.h` (`INT_MAX & PAGE_MASK`), `MAX_ERRNO` in `include/linux/err.h` (4095), and
-`do_group_exit`'s `(exit_code & 0xff) << 8` in `kernel/exit.c`.
+`arch/x86/entry/syscalls/syscall_64.tbl` (`write` 1, `exit_group` 231); the number's width in
+`arch/arm64/kernel/syscall.c` (`el0_svc_common(regs, regs->regs[8], ...)` takes `int scno`) and
+`arch/x86/entry/common.c` (`do_syscall_64(regs, int nr)`); the arguments' widths in
+`fs/read_write.c` (`SYSCALL_DEFINE3(write, unsigned int, fd, const char __user *, buf, size_t,
+count)`) and `kernel/exit.c` (`SYSCALL_DEFINE1(exit_group, int, error_code)`), whose
+`SYSCALL_DEFINE` wrappers convert each 64-bit register to the declared type; `MAX_RW_COUNT` in
+`include/linux/fs.h` (`INT_MAX & PAGE_MASK`), `MAX_ERRNO` in `include/linux/err.h` (4095),
+`do_group_exit`'s `(exit_code & 0xff) << 8` in `kernel/exit.c`, and `SIGPIPE` (13) and `SIGILL`
+(4) in `include/uapi/asm-generic/signal.h`.
 -/
 
 namespace Concrete.NativeImage.Syscall
 
 open Concrete.NativeImage.LinuxEntry
 
-/-- The calls a checked slice-0 image may make, with their arguments as unsigned register values. -/
+/-- The calls a checked slice-0 image may make, with their arguments at the widths Linux reads
+them (`decode`). -/
 inductive Call where
   | write (fd buf count : Nat)
   | exitGroup (code : Nat)
@@ -54,24 +71,31 @@ def nrExitGroup : Arch → Nat
 theorem nrWrite_ne_nrExitGroup (a : Arch) : nrWrite a ≠ nrExitGroup a := by
   cases a <;> decide
 
-/-- The call a raw system call makes: its number `nr` and its first three argument registers.
-Every number other than `write`'s and `exit_group`'s is refused (`none`). -/
+/-- The width of a C `int` or `unsigned int` argument: Linux reads the register's low 32 bits. -/
+def low32 (v : Nat) : Nat := v % 2 ^ 32
+
+/-- The call a raw system call makes, from its number register `nr` and its first three argument
+registers, each an unsigned 64-bit value. Linux reads the number and `write`'s descriptor and
+`exit_group`'s code as 32-bit values (`low32`), and `write`'s buffer and count whole. Every number
+other than `write`'s and `exit_group`'s is refused (`none`). -/
 def decode (a : Arch) (nr a0 a1 a2 : Nat) : Option Call :=
-  if nr = nrWrite a then some (.write a0 a1 a2)
-  else if nr = nrExitGroup a then some (.exitGroup a0)
+  if low32 nr = nrWrite a then some (.write (low32 a0) a1 a2)
+  else if low32 nr = nrExitGroup a then some (.exitGroup (low32 a0))
   else none
 
 theorem decode_write (a : Arch) (a0 a1 a2 : Nat) :
-    decode a (nrWrite a) a0 a1 a2 = some (.write a0 a1 a2) := by
-  simp [decode]
+    decode a (nrWrite a) a0 a1 a2 = some (.write (low32 a0) a1 a2) := by
+  have : nrWrite a < 2 ^ 32 := by cases a <;> decide
+  simp [decode, low32, Nat.mod_eq_of_lt this]
 
 theorem decode_exitGroup (a : Arch) (a0 a1 a2 : Nat) :
-    decode a (nrExitGroup a) a0 a1 a2 = some (.exitGroup a0) := by
-  simp [decode, Ne.symm (nrWrite_ne_nrExitGroup a)]
+    decode a (nrExitGroup a) a0 a1 a2 = some (.exitGroup (low32 a0)) := by
+  have : nrExitGroup a < 2 ^ 32 := by cases a <;> decide
+  simp [decode, low32, Nat.mod_eq_of_lt this, Ne.symm (nrWrite_ne_nrExitGroup a)]
 
-/-- **Exactly two numbers are accepted**: every other call is refused. -/
+/-- **Exactly two numbers are accepted**, read as 32-bit values: every other call is refused. -/
 theorem decode_none_iff {a : Arch} {nr a0 a1 a2 : Nat} :
-    decode a nr a0 a1 a2 = none ↔ nr ≠ nrWrite a ∧ nr ≠ nrExitGroup a := by
+    decode a nr a0 a1 a2 = none ↔ low32 nr ≠ nrWrite a ∧ low32 nr ≠ nrExitGroup a := by
   unfold decode
   split
   · simp_all
@@ -79,17 +103,18 @@ theorem decode_none_iff {a : Arch} {nr a0 a1 a2 : Nat} :
 
 theorem decode_some_iff {a : Arch} {nr a0 a1 a2 : Nat} {c : Call} :
     decode a nr a0 a1 a2 = some c ↔
-      (nr = nrWrite a ∧ c = .write a0 a1 a2) ∨ (nr = nrExitGroup a ∧ c = .exitGroup a0) := by
+      (low32 nr = nrWrite a ∧ c = .write (low32 a0) a1 a2) ∨
+        (low32 nr = nrExitGroup a ∧ c = .exitGroup (low32 a0)) := by
   have hne := nrWrite_ne_nrExitGroup a
   unfold decode
-  by_cases h₁ : nr = nrWrite a
+  by_cases h₁ : low32 nr = nrWrite a
   · rw [ite_eq_left h₁]; constructor
     · intro e; cases e; exact .inl ⟨h₁, rfl⟩
     · rintro (⟨-, rfl⟩ | ⟨e, -⟩)
       · rfl
       · exact absurd (h₁.symm.trans e) hne
   · rw [ite_eq_right h₁]
-    by_cases h₂ : nr = nrExitGroup a
+    by_cases h₂ : low32 nr = nrExitGroup a
     · rw [ite_eq_left h₂]; constructor
       · intro e; cases e; exact .inr ⟨h₂, rfl⟩
       · rintro (⟨e, -⟩ | ⟨-, rfl⟩)
@@ -132,10 +157,6 @@ def ret : WriteOutcome → Nat
   | .delivered k => k
   | .failed errno => 2 ^ 64 - errno
 
-/-- `EINTR`: always an allowed outcome, so a `write` call always has one. -/
-theorem allowed_eintr (page count : Nat) : Allowed page count (.failed 4) := by
-  simp [Allowed, maxErrno]
-
 theorem count_le {page n : Nat} {o : WriteOutcome} (h : o.Allowed page n) : o.count ≤ n := by
   cases o with
   | delivered k => exact h.1
@@ -175,10 +196,23 @@ theorem delivers_unique {get : Nat → Option UInt8} {buf : Nat} {b₁ b₂ : Li
   have e₁ := h₁.2 i hi₁; have e₂ := h₂.2 i hi₂
   rw [e₁] at e₂; exact Option.some.inj e₂
 
+/-- `SIGILL`, delivered for a permanently undefined instruction. -/
+def sigill : Nat := 4
+
+/-- `SIGPIPE`, delivered by a `write` to a pipe or socket whose reader has closed. -/
+def sigpipe : Nat := 13
+
+/-- `EPIPE`, returned instead when `SIGPIPE` is ignored or blocked. -/
+def epipe : Nat := 32
+
 /-- The exit status a parent observes after `exit_group(code)` (`WEXITSTATUS`). -/
 def exitStatus (code : Nat) : Nat := code % 256
 
 theorem exitStatus_lt (code : Nat) : exitStatus code < 256 := Nat.mod_lt _ (by decide)
+
+/-- `exit_group`'s 32-bit code and the whole register give the same status. -/
+theorem exitStatus_low32 (code : Nat) : exitStatus (low32 code) = exitStatus code := by
+  unfold exitStatus low32; omega
 
 /-- A result word below 256 is its own exit status, as the no-libc entry passes it. -/
 theorem exitStatus_of_lt {code : Nat} (h : code < 256) : exitStatus code = code := Nat.mod_eq_of_lt h

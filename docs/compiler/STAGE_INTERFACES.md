@@ -694,7 +694,7 @@ intermediate Memory program
 | `P_image_stack` | environment | Concrete.ImageTheorem.ImageStackAdequate; Concrete.ImageTheorem.LaunchReady | each admitted launch of the exact image has adequate stack at its target profile's byte bound; driver-attested receipts assume it per launch environment (LaunchReady), and the proved-stack replay establishes it for all admitted launches | R-0505 | discharged for proved-stack receipts by Concrete.Certificate.ImageClaim.checkedStackAdequate |
 | `P_launch` | environment | Concrete.ImageTheorem.LaunchReady | the OS admits the launch of the exact image | Continuing environment premise | open on image-validated receipts |
 | `P_live` | environment | Concrete.ImageTheorem.RunReady; Concrete.ImageTheorem.ImagePremises.liveness | the OS schedules the launch and a safe nondiverging execution reaches an observation | Continuing environment premise | open on image-validated receipts |
-| `P_stderr_exit` | environment | Concrete.ImageTheorem.RunReady | stderr writes and exit can make progress | Continuing environment premise | open on image-validated receipts |
+| `P_stderr_exit` | environment | Concrete.ImageTheorem.RunReady; Concrete.NativeImage.Arm64Run.StderrReady | stderr writes and exit can make progress; on aarch64-linux (StderrReady): fd 2 is open and writable and every write to it completes without blocking, SIGPIPE has its default disposition, and no signal is delivered, so a step at svc #0 making write(2, buf, count) with count at most MAX_RW_COUNT and the count bytes at buf readable delivers all of them and returns count | Continuing environment premise | open on image-validated receipts |
 | `P_isa` | environment | Concrete.ImageTheorem.TargetReference.machine | the selected machine model agrees with the target ISA and hardware | R-0746 | open on image-validated receipts |
 | `P_build_orchestration` | implementation | Concrete.Native.run; Concrete.Native.buildSelection; Concrete.Native.Publication.publishNew; Concrete.NativePolicy.verifyFiles; Concrete.ImageTheorem.ToolResolver; Concrete.NativePolicy.AuthorizedJob.start; Concrete.NativePolicy.AuthorizedJob.spawnArgs_dispatch; Concrete.Native.run_spawns_authorized | the Lean runner records the actual native invocations and bytes; accepted traces establish the exact build handoffs (Concrete.Native.llvm_handoffs, Concrete.Native.lcb_handoffs); every child-process start by either pinned CLI, including at startup, dispatches an exact policy-authorized job through Concrete.NativePolicy.AuthorizedJob.start. The audit checks for accidental process creation and dynamic loading by exhaustively scanning linked project and dependency modules and their initializer records. It follows sysroot IR from references and trusts startup code in the sysroot archives. The linked binary and adversarial repository code are outside the audit evidence. Pin reads assume store paths are not replaced during the build. Replacement or a stalled filesystem can make the sweep wait. Acceptance still requires the digest of the bytes read to match the pin. | LP0 / R-0505 | open on image-validated receipts |
 | `P_digest_binding` | implementation | Concrete.Certificate.Codec.hash; Concrete.Native.check; Concrete.Native.Trace.inventory | digest-based replay and published inventories rely on collision resistance over canonical, domain-specific inputs | Continuing artifact identity premise | open on image-validated receipts |
@@ -707,11 +707,17 @@ The aarch64-linux machine model R-0754's checker will register is vendored, unmo
 `vendor/deepmind-arm64/`: google-deepmind/code-verification's
 `Arm64/Trusted/ISA/{Syntax,Decode,Memory,State,Float,Eval}.lean` at commit
 `8c8d371f1962ac73435c8eb148678991f5c3470d` (Apache-2.0; `PROVENANCE` holds each file's SHA-256,
-which the trust ban checks, and the trust ban scans the sources and the axioms of every constant
-they declare). These definitions are trusted: once registered as the target's machine they are what
+which the trust ban checks, together with each file's git blob id against that commit's own
+objects, from the commit id the owner decision names; the trust ban also scans the sources and the
+axioms of every constant they declare). These definitions are trusted: once registered as the target's machine they are what
 `P_isa` states agrees with the hardware, and R-0746 qualifies them. Concrete's own `svc #0` relation
 over them (`Concrete.NativeImage.Arm64Svc`) is part of the process and system-call model, whose
 fidelity to Linux is the separate process-model premise R-0754 names; it is not registered either.
+Its machine step runs a vendored instruction only inside the checked Linux domain
+(`Arm64Svc.inDomain`: no system or exception-generating instruction but `svc #0`, so a `brk`,
+which the vendored evaluator alone would end as an exit, has no step), takes a UDF word to
+`SIGILL`, and admits death by `SIGPIPE` at a `write`; the launch premise `StderrReady`
+(`P_stderr_exit` above) is what excludes that and the other non-delivering `write` outcomes.
 The freestanding aarch64-linux images link Concrete's entry object (`Concrete.NativeEntry`,
 rendered as assembly and assembled by the pinned clang) in place of libc; it is a pinned input of
 the native policy like `crt1.o`, so the linker hand-off is unchanged. Its words are not trusted:

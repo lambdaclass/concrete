@@ -8,9 +8,13 @@ checks `census-<target>.txt` and `ConcreteChecks/NativeImage/Fixtures.lean` (eac
 every image's SHA-256, program headers, `AT_PHDR` and `PT_TLS`, per-form instruction counts of
 the swept and of the reachable code, the reachable indirect transfers and the system call number at
 each reachable `syscall`/`svc` (or `unknown`). The aarch64-linux golden also records, per form, how
-many of its words the vendored DeepMind decoder (`Arm64.decode`) decodes and refuses, swept and
-reachable; the check fails if it refuses a reachable word of any form but `udf`, or decodes a
-`udf`.
+the checker's machine (`Concrete.NativeImage.Arm64Svc.Step`) treats its words: how many the
+vendored DeepMind decoder (`Arm64.decode`) decodes and refuses, swept and reachable (a UDF word,
+`0x0000xxxx`, counts as refused: the machine's step there is `SIGILL`), and how many reachable
+ones decode to an instruction outside the checked Linux domain (`Arm64Svc.inDomain`: every system
+or exception-generating instruction but `svc #0`, such as `brk`). The check fails if the machine
+has no step at a reachable word of any form but `udf` (refused, or outside the domain), if a `udf`
+word is not a UDF word, or if a word of another form is.
 
 | File | Program | Route | Backend |
 | --- | --- | --- | --- |

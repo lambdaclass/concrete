@@ -3,6 +3,7 @@ import Concrete.Certificate
 import Concrete.Premises
 import Concrete.Native.Build
 import ConcreteChecks.NativeBoundary
+import Concrete.NativeImage.Arm64Run
 
 open Lean Elab Command Concrete.Premises Concrete.ImageTheorem Concrete.Certificate
 

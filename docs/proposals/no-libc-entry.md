@@ -84,10 +84,11 @@ differ from libc in three places, none visible to the runtime:
   two are the same.
 - `abort` executes an undefined instruction (Linux delivers `SIGILL`), not `raise(SIGABRT)`. It
   is reached only on a result word that encodes nothing, which the producer must never return:
-  the image theorem carries the obligation that this arm is unreachable. `SIGILL` keeps it
-  distinguishable from every defined outcome (all defined outcomes are exits), and the vendored
-  machine `Arm64Svc.Step` has no successor there, so a run that reached it is stuck, never a
-  silent success.
+  the image theorem carries the obligation that this arm is unreachable (obligation O-IW in the
+  [decoder plan](final-image-decoder-plan.md); `RuntimeMatches` alone does not establish it).
+  `SIGILL` keeps it distinguishable from every defined outcome (all defined outcomes are exits),
+  and the machine models it as that signal: `Arm64Svc.Step.undefined` takes every UDF word
+  (`0x0000xxxx`) to status `.Signaled 4`, never an exit.
 
 **Failure of the link instead of a silent libc.** With `-nostdlib`, any symbol neither the body,
 the runtime nor the entry object defines (an LLVM `memcpy`/`memset` lowering, a compiler-rt
@@ -109,29 +110,47 @@ entry docstring):
    (ConcreteSpec/Spec/Observation.lean:47), so a trap and the program's own `abort()` are exits
    with status 134, never a signal. Diagnostics reach fd 2 in program order: there is one line per
    run, and the loop writes it front to back.
-3. Any other word: `invalidLine` to fd 2, then `abort` (above). Unreachable for a producer that
-   satisfies `LCBInput.RuntimeMatches`; the image theorem states it.
+3. Any other word: `invalidLine` to fd 2, then `abort` (above), which ends in `SIGILL`. Nothing
+   proved so far makes this arm unreachable: `LCBInput.RuntimeMatches` constrains the diagnostic
+   table and the rendered runtime input, not the word the body returns (replacing the whole body
+   preserves it). The obligation that ties the body's result word to the linked table on both
+   backends, and the step that discharges it, are O-IW in the
+   [decoder plan](final-image-decoder-plan.md).
 
-## Writes to fd 2: short writes, `EINTR`, permanent failure
+## Writes to fd 2: short writes, `EINTR`, permanent failure, `SIGPIPE`, blocking
 
 The sealed loop (`concrete_rt_write_all`) advances by `k` on `k > 0` and stops on `k ≤ 0`.
 
 - **Short writes** are handled: `SvcStep` admits any `0 < k ≤ count` (`WriteOutcome.Allowed`),
   and the loop resumes at `p + k`.
-- **`EINTR`** is returned by Linux only when a signal handler ran. The entry object installs none,
-  and a signal with the default action either kills the process or is ignored with the call
-  restarted (`-ERESTARTSYS` without a handler). `SvcStep` is wider: it admits `EINTR` always
-  (`WriteOutcome.allowed_eintr`), so the relation stays a superset of Linux.
-- **Permanent failure** (`EPIPE`, `EBADF`, `ENOSPC`, `EAGAIN` on a full non-blocking pipe) or a
-  zero-count return stops the loop; the process still exits 134, with a truncated line.
+- **`EINTR`** is returned by Linux only when a signal handler ran. The entry object installs none.
+  `SvcStep` is wider: it admits every `-errno` with `1 ≤ errno ≤ 4095`, `EINTR` included.
+- **Permanent failure** (`EBADF`, `ENOSPC`, `EAGAIN` on a full non-blocking pipe, `EPIPE` when
+  `SIGPIPE` is ignored) or a zero-count return stops the loop; the process then exits 134 with a
+  truncated line (`RunControls.trap_epipe_possible` runs this for the `trap` image: stderr empty,
+  exit 134).
+- **`SIGPIPE`.** With no libc, `SIGPIPE` keeps its default disposition, so a `write` to a pipe or
+  socket whose reader has closed kills the process with signal 13 before `_exit(134)` is reached.
+  `SvcStep.sigpipe` models it (`RunControls.trap_sigpipe_possible`).
+- **Blocking.** A blocking write to a full pipe nobody reads never returns; a relation of steps
+  represents that as a run that never ends.
 
-So the image theorem's stderr conclusion takes a **stderr-readiness premise**: every `write` on
-fd 2 during the run returns `delivered k` with `k > 0`. The qualification launcher meets it by
-starting the image with fd 2 on a blocking pipe that it reads to the end (`stderr := .piped`,
-nix/QualifyPolicy.lean:420-434), so a write there blocks rather than fails. The status
-conclusion (exit 134 after a trap) needs no premise, because the loop ends on every outcome.
-Retrying on `-EINTR` would remove a case Linux never produces here, at the cost of a sealed edit
-(below), so it is not recommended.
+So neither the stderr conclusion nor the status conclusion of a trap holds unconditionally. Both
+are conditional on the launch premise `StderrReady` (`Concrete/NativeImage/Arm64Run.lean`;
+catalogued as `P_stderr_exit` in `Concrete/PremiseCatalog.lean`), a
+[writer-applied coordinator default](../decisions.md#decided-2026-12-10-stderr-ready-premise):
+fd 2 is open and writable and every write to it completes without blocking, `SIGPIPE` has its
+default disposition, and no signal is delivered. In the relation it says that a step at `svc #0`
+making `write(2, buf, count)`, with `count ≤ MAX_RW_COUNT` and the buffer readable, delivers the
+whole buffer and returns `count`. Nothing else in the relation excludes the other outcomes above;
+`RunControls` proves, for each committed image, that every execution satisfying the premise
+exits with the expected status and streams. Slice 0 adds no `sigaction` call to the entry object.
+
+The qualification launcher runs a compiled image through `child` and `harnessChild`
+(nix/QualifyPolicy.lean:10-12, nix/PolicyHarness.lean:8-12), which use `IO.Process.output`: fd 2
+is a pipe the harness reads to the end, so it meets the premise on hardware, as an observation of
+that launcher, not as a theorem. Retrying on `-EINTR` would remove a case Linux never produces
+here, at the cost of a sealed edit (below), so it is not recommended.
 
 ## Stack alignment
 
@@ -172,8 +191,8 @@ why it is left unchanged:
 | Sealed file | What it pins | Under this design |
 |---|---|---|
 | `Concrete/Backend/Runtime.lean` | `qbeDiagnostics`/`llvmDiagnostics` call `write`, `_exit`, `abort` (lines 133-155 and 69-127) | unchanged bytes; the entry object defines the three symbols |
-| `Concrete/Backend/LLVMIR.lean` | `Global.write/.exit/.abort` render `@write`, `@_exit`, `@abort` (lines 197-198) | unchanged |
-| `Concrete/Interfaces/Contracts.lean` | `LCBInput.RuntimeMatches` pins `qbeDiagnostics` (line 2946-2949); the launcher-item lemmas unfold `llvmDiagnostics` (3822-3990) | unchanged |
+| `Concrete/Backend/LLVMIR.lean` | `Global.write/.exit/.abort` render `@write`, `@_exit`, `@abort` (lines 196-198) | unchanged |
+| `Concrete/Interfaces/Contracts.lean` | `LCBInput.RuntimeMatches` pins `qbeDiagnostics` (line 2946-2949); the launcher-item lemmas unfold `llvmDiagnostics` (3822-4075, through `LauncherMatches.body_decl_matches_define`) | unchanged |
 | `Concrete/Interfaces/Pipeline.lean` | `LCBInput`'s carriers, `runtimeInput` | unchanged: the entry object is a per-target constant, not per-program carrier data |
 | `Concrete/Backend/Observation.lean`, `Concrete/Backend/LCBJob.lean` | the body's observation and symbol | unchanged |
 
@@ -193,7 +212,10 @@ reseal under one ISS-XXXX, with new SHA-256 rows for exactly the listed files in
 
 1. The image's `e_entry` holds the `_start` words, and every runtime call to `write`, `_exit` and
    `abort` targets the matching stub (R-0754 done-when (1)).
-2. The image has no `PT_INTERP` and no `PT_DYNAMIC` (the ELF reader already refuses both) and no
-   instruction other than `svc #0` that enters the kernel.
-3. The invalid-word arm is unreachable for images whose `LCBInput` satisfies `RuntimeMatches`.
-4. The stderr-readiness premise above, stated as part of the launch premise.
+2. The image has no `PT_INTERP` and no `PT_DYNAMIC` (the ELF reader already refuses both), and no
+   run reaches an instruction outside the checked Linux domain (`Arm64Svc.inDomain`: every system
+   or exception-generating instruction but `svc #0`, so no `brk`, `hlt` or `svc #imm` with
+   `imm ≠ 0`); the machine has no step there, so the checker's safety clause refuses such an image.
+3. The invalid-word arm is unreachable: obligation O-IW of the
+   [decoder plan](final-image-decoder-plan.md), on both backends.
+4. The launch premise `StderrReady` above.

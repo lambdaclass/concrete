@@ -14,6 +14,32 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
+<a id="decided-2026-12-10-stderr-ready-premise"></a>
+## Decided 2026-12-10 — The trap claim is conditional on the launch premise `StderrReady`
+
+Source: coordinator default (a default the owner may revise, not an owner decision), ruling on
+blocking finding 3 of agy's and Codex's reviews of R-0754 round 5; applied by the round-6 writer.
+
+Context: with no libc, `SIGPIPE` keeps its default disposition, so a trap's `write` to fd 2 can
+kill the process (signal 13) before `_exit(134)` when the reader has closed; with `SIGPIPE`
+ignored it returns `-EPIPE` and the line is lost; and a blocking write to a full pipe nobody reads
+never returns. Round 5's design claimed exit 134 after a trap with no premise, and its
+`svcStep_total` (every `svc #0` has a successor, by choosing `EINTR`) read as a progress
+guarantee, which it is not.
+
+1. The trap claim (the diagnostic line on stderr, then exit 134) is conditional on a named launch
+   premise, `StderrReady`: fd 2 is open and writable and every write to it completes without
+   blocking, `SIGPIPE` has its default disposition, and no signal is delivered. It is stated
+   exactly in `Concrete/NativeImage/Arm64Run.lean` (`Arm64Run.StderrReady`) and catalogued as
+   `P_stderr_exit` in `Concrete/PremiseCatalog.lean`, whose statement names it.
+2. The relation models the alternative outcomes, so the premise is all that excludes them:
+   `Arm64Svc.SvcStep.sigpipe` (killed by `SIGPIPE`) and every `-errno` return, `EPIPE` included
+   (`Syscall.WriteOutcome.Allowed`). `ConcreteChecks/NativeImage/RunControls.lean` runs both on the
+   `trap` image without the premise.
+3. Slice 0 adds no `sigaction` call to the entry object.
+4. No theorem is presented as a progress guarantee: `svcStep_total` is removed, and the relation's
+   header says that it makes no progress claim.
+
 <a id="decided-2026-12-10-vendored-import-fidelity"></a>
 ## Decided 2026-12-10 — Vendored definitions under import fidelity
 
@@ -80,9 +106,11 @@ The pre-commit gate both answers required before vendoring the six files (round 
 recorded with its evidence in
 [the NoCompiler research notes](project/research/2026-12-09-nocompiler/README.md#deepmind-arm64-gate-2026-12-10).
 
-Consequence for the [bar decision](#decided-2026-12-09-top-bar)'s item 7 (the coordinator's
-reading, not the owner's words): since slice 0 closes on aarch64-linux, the x86 host's hardware
-conformance run needs an x86-64 Lean model and so waits for the x86_64-linux target.
+Consequence for the [bar decision](#decided-2026-12-09-top-bar)'s item 7, proposed by the
+coordinator and not decided: since slice 0 closes on aarch64-linux, the x86 host's hardware
+conformance run needs an x86-64 Lean model and so would wait for the x86_64-linux target. The
+owner has not ruled on it. Until the owner does, item 7 as the owner set it applies, and slice 0's
+closure includes the x86 host's run ([R-0746](../ROADMAP.md#r-0746) says the same).
 
 <a id="decided-2026-12-09-top-bar"></a>
 ## Decided 2026-12-09 — Slice 0 meets the CakeML/seL4 bar
@@ -245,10 +273,11 @@ Open, not decided:
   x86_64-linux first, then aarch64-linux, then aarch64-macos. Starting with aarch64-linux is
   proposed, because NoCompiler's AArch64 model can be reused and NoCompiler has no Lean x86-64
   ISA model; it awaits the owner.
-- Whether slice 0's Linux images drop libc for a direct-syscall start. Until the owner answers,
-  static linking against pinned Nix musl (owner, 2026-12-07, verbatim: "i think i prefer static")
-  stays the baseline, and the checker covers the musl start-up code the image contains. R-0584
-  and R-0621 keep their schedules.
+- Answered on 2026-12-10 ([record](#decided-2026-12-10-libc-target)): checked slice-0 Linux
+  images link no libc. The question as it stood: whether slice 0's Linux images drop libc for a
+  direct-syscall start. Until the owner answered, static linking against pinned Nix musl (owner,
+  2026-12-07, verbatim: "i think i prefer static") was the baseline, and the checker was to cover
+  the musl start-up code the image contains.
 
 Claude recorded this as coordinator. The roadmap change had four review rounds: Codex and agy
 reviewed the first draft, Claude and agy the second and the third, and Claude and agy gave the

@@ -31,8 +31,8 @@ def movzX8Instr (n : BitVec 16) : Instr := .moveWide .W64 .MOVZ (.gpr 8#5) n 0
 
 /-- **The fixed words of the aarch64-linux stubs, in object order**: `_start`'s
 `movz x8, #94; svc #0; udf #0`, `write`'s `movz x8, #64; svc #0; ret`, `_exit`'s
-`movz x8, #94; svc #0; udf #0` and `abort`'s `udf #0`. `udf #0` decodes to nothing: the machine has
-no step there. -/
+`movz x8, #94; svc #0; udf #0` and `abort`'s `udf #0`. `udf #0` decodes to nothing; the machine
+takes it, as every UDF word, to `SIGILL` (`Arm64Svc.Step.undefined`). -/
 theorem fixedWords_decode :
     (fixedWords aarch64Linux).map decodeWord =
       [some (movzX8Instr 94#16), some Arm64Svc.svc0, none,

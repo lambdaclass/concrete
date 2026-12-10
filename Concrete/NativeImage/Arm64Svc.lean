@@ -8,33 +8,51 @@ import Arm64.Trusted.ISA.Decode
 The vendored evaluator (`Arm64.execInstWithSvc`, `vendor/deepmind-arm64`) hands `svc #0` to a
 handler `State → State`; this file supplies the handler as a relation, so the OS's choices stay
 open: `SvcStep page s s'` holds when `s'` is a state Linux can leave after the `svc #0` at `s`, on
-a profile with page size `page`. The call is read from the registers Linux reads (`x8` the number,
-`x0`–`x2` the arguments; `Syscall.decode`), and:
+a profile with page size `page`. The call is read from the registers Linux reads, at the widths it
+reads them (`x8`'s low 32 bits the number, `x0`–`x2` the arguments; `Syscall.decode`), and:
 
-- `write(fd, buf, count)`: an allowed outcome (`Syscall.WriteOutcome.Allowed`) delivers the bytes
-  the process can read at `buf` (`readable`, `Syscall.Delivers`), appends one
+- `write(fd, buf, count)`: either an allowed return (`Syscall.WriteOutcome.Allowed`), which
+  delivers the bytes the process can read at `buf` (`readable`, `Syscall.Delivers`), appends one
   `TraceEvent.writeByte (OutputStream.ofFd fd)` per byte to the trace, puts the return word in
-  `x0` and advances the program counter; nothing else changes (`write_frame`).
-- `exit_group(code)`: the status becomes `.Exited x0`, as upstream's `execExit` records it; the
-  status a parent observes is `Syscall.exitStatus` of it.
+  `x0` and advances the program counter, nothing else changing (`write_frame`); or the process is
+  killed by `SIGPIPE` (`SvcStep.sigpipe`: status `.Signaled 13`, nothing delivered), as Linux does
+  for a pipe or socket whose reader has closed when the signal has its default disposition.
+- `exit_group(code)`: the status becomes `.Exited x0` (set directly; the vendored model has no exit
+  handler of its own); the status a parent observes is `Syscall.exitStatus` of it.
 - any other number: the status becomes the vendored `noSyscalls` exception, so the process is
   refused, never continued (`refuse_status`).
 
+The relation makes no progress claim. That a run's `write` returns at all, and returns all its
+bytes, is the launch premise `Arm64Run.StderrReady`, not a property of `SvcStep`.
+
 `Step` places this relation in the machine: from a running state, fetch the 4-byte-aligned
-executable word at the program counter, decode it with the vendored decoder, and run it with
-`execInstWithSvc noSyscalls` unless it is `svc #0`, which takes `SvcStep`. A fetch that fails or a
-word the decoder refuses has no successor here.
+executable word at the program counter, then
+
+- a word in the permanently undefined space `0x0000xxxx` (`UDF #imm16`, `udfWord`) kills the
+  process with `SIGILL` (`Step.undefined`: status `.Signaled 4`), as Linux does;
+- otherwise decode it with the vendored decoder; `svc #0` takes `SvcStep`, and any other
+  instruction runs by `execInstWithSvc noSyscalls` only if it is in the checked Linux domain
+  (`inDomain`): every exception-generating or system instruction but `svc #0` is outside it, so
+  `brk` (which the vendored evaluator turns into `.Exited 101` or `.Halted`, where Linux delivers
+  `SIGTRAP`), `hlt` and `svc #imm` with `imm ≠ 0` have no successor, and neither has a vendored
+  `udf`.
+
+A fetch that fails, a word the decoder refuses and an instruction outside the domain have no
+successor. Such a state is stuck: the checker's theorem must prove no run reaches one
+(`docs/proposals/final-image-decoder-plan.md`, `RunsRefine`'s safety clause), so the relation never
+gives such an instruction an outcome Linux does not have.
 
 Linking to the process model of `LinuxEntry`: `Agrees` relates its entry state to a vendored
 `State`, `ofEntry` builds one for every entry state (`ofEntry_agrees`), and for an accepted image and
 an admissible launch the program counter and stack pointer are the entry state's
-(`launch_pc_sp`) and the instruction the machine fetches at an aligned image address is the word the
-ELF reader fetches from the file there (`fetch_image`).
+(`launch_pc_sp`), and in every state whose memory agrees with the entry state's (`CellsAgree`) the
+instruction the machine fetches at an aligned image address is the word the ELF reader fetches from
+the file there (`fetch_image`).
 
-Not modelled: signals, other threads, and what Linux does on a fetch fault, an undefined
-instruction or `svc` with a nonzero immediate (Linux treats any immediate as a system call; the
-vendored model raises an exception, which is stricter). Whether this relation admits every behavior
-Linux has is the process-model fidelity premise R-0754 names.
+Not modelled: signals sent from outside the process, other threads, what Linux does on a fetch
+fault, and `svc` with a nonzero immediate (Linux treats any immediate as a system call; here it
+is outside the domain, which is stricter). Whether this relation admits every behavior Linux has
+is the process-model fidelity premise R-0754 names.
 -/
 
 namespace Concrete.NativeImage.Arm64Svc
@@ -79,6 +97,9 @@ inductive SvcStep (page : Nat) : State → State → Prop where
       (o : WriteOutcome) (ho : o.Allowed page count) (bytes : List UInt8)
       (hn : bytes.length = o.count) (hd : Delivers (readable s.mem) buf bytes) :
       SvcStep page s (afterWrite s fd bytes o)
+  /-- The `write` does not return: `SIGPIPE`, default disposition, kills the process. -/
+  | sigpipe {s : State} {fd buf count : Nat} (hc : call s = some (.write fd buf count)) :
+      SvcStep page s (s.setStatus (.Signaled (BitVec.ofNat 7 Syscall.sigpipe)))
   | exitGroup {s : State} {code : Nat} (hc : call s = some (.exitGroup code)) :
       SvcStep page s (s.setStatus (.Exited (s.readReg64 x0)))
   | refuse {s : State} (hc : call s = none) : SvcStep page s (noSyscalls s)
@@ -87,12 +108,32 @@ inductive SvcStep (page : Nat) : State → State → Prop where
 def fetch (s : State) : Option (BitVec 32) :=
   if s.pc.toNat % 4 = 0 ∧ s.mem.canExec s.pc 4 = true then some (s.mem.read32 s.pc) else none
 
+/-- A word in A64's permanently undefined space `0x0000xxxx` (`UDF #imm16`). -/
+def udfWord (w : BitVec 32) : Bool := w.toNat < 2 ^ 16
+
+/-- **The checked Linux instruction domain**: the decoded instructions the machine runs with the
+vendored evaluator. Every system or exception-generating instruction is outside it (`svc #0` has
+its own rule, `Step.svc`), and so is a vendored `udf` (UDF words have their own rule,
+`Step.undefined`). -/
+def inDomain : Instr → Bool
+  | .system .. => false
+  | .udf _ => false
+  | _ => true
+
+/-- The status of a process killed by `SIGILL`. -/
+def sigillStatus : ExecStatus := .Signaled (BitVec.ofNat 7 Syscall.sigill)
+
 /-- One machine step of a running process on a profile with page size `page`. -/
 inductive Step (page : Nat) : State → State → Prop where
   | svc {s s' : State} {w : BitVec 32} (run : s.status = .Running) (hf : fetch s = some w)
-      (hd : Arm64.decode w = some svc0) (h : SvcStep page s s') : Step page s s'
+      (hu : udfWord w = false) (hd : Arm64.decode w = some svc0) (h : SvcStep page s s') :
+      Step page s s'
   | inst {s : State} {w : BitVec 32} {i : Instr} (run : s.status = .Running) (hf : fetch s = some w)
-      (hd : Arm64.decode w = some i) (hi : i ≠ svc0) : Step page s (execInstWithSvc noSyscalls i s)
+      (hu : udfWord w = false) (hd : Arm64.decode w = some i) (hi : i ≠ svc0)
+      (hdom : inDomain i = true) : Step page s (execInstWithSvc noSyscalls i s)
+  /-- A permanently undefined word: Linux delivers `SIGILL`, which kills the process. -/
+  | undefined {s : State} {w : BitVec 32} (run : s.status = .Running) (hf : fetch s = some w)
+      (hu : udfWord w = true) : Step page s (s.setStatus sigillStatus)
 
 /-! ## The relation's properties -/
 
@@ -102,49 +143,31 @@ theorem refuse_status {page : Nat} {s s' : State} (h : SvcStep page s s') (hc : 
     s' = noSyscalls s ∧ s'.status = .Exception "unmodeled syscall (svc)" := by
   cases h with
   | write hc' => rw [hc] at hc'; cases hc'
+  | sigpipe hc' => rw [hc] at hc'; cases hc'
   | exitGroup hc' => rw [hc] at hc'; cases hc'
   | refuse => exact ⟨rfl, rfl⟩
 
 theorem call_none_iff {s : State} :
-    call s = none ↔ (s.readReg64 x8).toNat ≠ 64 ∧ (s.readReg64 x8).toNat ≠ 94 := by
+    call s = none ↔
+      Syscall.low32 (s.readReg64 x8).toNat ≠ 64 ∧ Syscall.low32 (s.readReg64 x8).toNat ≠ 94 := by
   rw [call, Syscall.decode_none_iff]; rfl
 
-/-- **The relation never blocks**: every `svc #0` has a successor (a `write` can always fail with
-`EINTR`), so no run stops for lack of an OS choice. -/
-theorem svcStep_total (page : Nat) (s : State) : ∃ s', SvcStep page s s' := by
-  cases hc : call s with
-  | none => exact ⟨_, .refuse hc⟩
-  | some c =>
-    cases c with
-    | write fd buf count =>
-      have hbuf : buf ≤ 2 ^ 64 := by
-        have hd := hc; simp only [call] at hd
-        obtain (⟨-, e⟩ | ⟨-, e⟩) := Syscall.decode_some_iff.mp hd
-        · cases e; exact Nat.le_of_lt (s.readReg64 x1).isLt
-        · cases e
-      exact ⟨_, .write hc (.failed 4) (WriteOutcome.allowed_eintr page count) [] rfl
-        (Syscall.delivers_nil _ hbuf)⟩
-    | exitGroup code => exact ⟨_, .exitGroup hc⟩
-
-/-- **What a `write` step does**: it read the call from the registers, the bytes delivered are
-the buffer's as the process can read them, at most `count` of them, and the trace grows by
-exactly their events. -/
+/-- **What a `write` step does**: either it returns, having read the call from the registers,
+delivered the buffer's bytes as the process can read them, at most `count` of them, and grown the
+trace by exactly their events; or `SIGPIPE` kills the process. -/
 theorem write_step {page : Nat} {s s' : State} {fd buf count : Nat} (h : SvcStep page s s')
     (hc : call s = some (.write fd buf count)) :
-    ∃ o bytes, o.Allowed page count ∧ bytes.length = o.count ∧ bytes.length ≤ count ∧
+    (∃ o bytes, o.Allowed page count ∧ bytes.length = o.count ∧ bytes.length ≤ count ∧
       Delivers (readable s.mem) buf bytes ∧ s' = afterWrite s fd bytes o ∧
-      s'.trace = s.trace ++ writeEvents fd bytes := by
+      s'.trace = s.trace ++ writeEvents fd bytes) ∨
+    s' = s.setStatus (.Signaled (BitVec.ofNat 7 Syscall.sigpipe)) := by
   cases h with
   | write hc' o ho bytes hn hd =>
     rw [hc] at hc'; cases hc'
-    exact ⟨o, bytes, ho, hn, hn ▸ WriteOutcome.count_le ho, hd, rfl, rfl⟩
+    exact .inl ⟨o, bytes, ho, hn, hn ▸ WriteOutcome.count_le ho, hd, rfl, rfl⟩
+  | sigpipe => exact .inr rfl
   | exitGroup hc' => rw [hc] at hc'; cases hc'
   | refuse hc' => rw [hc] at hc'; cases hc'
-
-/-! The proofs below about vendored definitions go by definitional unfolding (`rfl`, `delta`,
-`exact` up to defeq) and never by `simp`/`rw`/`unfold` of a vendored definition: those would realize
-the vendored modules' equation lemmas here, and the import-fidelity gate (ISS-0085) lets only a
-definition's own module export them. -/
 
 /-- `write` changes only the trace, `x0` and the program counter. -/
 theorem write_frame (s : State) (fd : Nat) (bytes : List UInt8) (o : WriteOutcome) :
@@ -251,13 +274,15 @@ theorem write_streams (s : State) (fd : Nat) (bytes : List UInt8) (o : WriteOutc
     · rw [hfd, stdout_events_other s (.fd _) nofun bytes, List.append_nil]
     · rw [hfd, stderr_events_other s (.fd _) nofun bytes, List.append_nil]
 
-/-- **`exit_group` ends the run** with the code in `x0`; a parent observes it modulo 256. -/
+/-- **`exit_group` ends the run** with `x0` as the status; the call's code is its low 32 bits, and
+a parent observes either modulo 256 (`exitStatus_low32`). -/
 theorem exit_step {page : Nat} {s s' : State} {code : Nat} (h : SvcStep page s s')
     (hc : call s = some (.exitGroup code)) :
-    s' = s.setStatus (.Exited (s.readReg64 x0)) ∧ code = (s.readReg64 x0).toNat ∧
+    s' = s.setStatus (.Exited (s.readReg64 x0)) ∧ code = Syscall.low32 (s.readReg64 x0).toNat ∧
       s'.trace = s.trace := by
   cases h with
   | write hc' => rw [hc] at hc'; cases hc'
+  | sigpipe hc' => rw [hc] at hc'; cases hc'
   | exitGroup hc' =>
     rw [hc] at hc'; cases hc'
     refine ⟨rfl, ?_, rfl⟩
@@ -267,16 +292,30 @@ theorem exit_step {page : Nat} {s s' : State} {code : Nat} (h : SvcStep page s s
   | refuse hc' => rw [hc] at hc'; cases hc'
 
 /-- A step of the machine at `svc #0` is a `SvcStep`; any other instruction never reaches a
-system-call handler, so it is the vendored evaluator's step with every `svc` refused. -/
+system-call handler. -/
 theorem step_svc_iff {page : Nat} {s s' : State} {w : BitVec 32} (hf : fetch s = some w)
-    (hd : Arm64.decode w = some svc0) : Step page s s' ↔ s.status = .Running ∧ SvcStep page s s' := by
+    (hu : udfWord w = false) (hd : Arm64.decode w = some svc0) :
+    Step page s s' ↔ s.status = .Running ∧ SvcStep page s s' := by
   constructor
   · intro h
     cases h with
-    | svc run _ _ h => exact ⟨run, h⟩
-    | inst _ hf' hd' hi =>
+    | svc run _ _ _ h => exact ⟨run, h⟩
+    | inst _ hf' _ hd' hi =>
       rw [hf] at hf'; cases hf'; rw [hd] at hd'; cases hd'; exact absurd rfl hi
-  · rintro ⟨run, h⟩; exact .svc run hf hd h
+    | undefined _ hf' hu' => rw [hf] at hf'; cases hf'; rw [hu] at hu'; cases hu'
+  · rintro ⟨run, h⟩; exact .svc run hf hu hd h
+
+/-- **No system instruction but `svc #0` ends a run as an exit**: at a running state whose fetched
+word the vendored decoder reads as `.system h imm` other than `svc #0` (a `brk`, which the vendored
+evaluator turns into `.Exited 101` or `.Halted`, or `svc #imm` with `imm ≠ 0`), the only step is
+`SIGILL`, and only if the word is in the UDF space; otherwise there is none. -/
+theorem system_step {page : Nat} {s s' : State} {w : BitVec 32} {h : Bool} {imm : BitVec 16}
+    (hf : fetch s = some w) (hd : Arm64.decode w = some (.system h imm)) (hne : Instr.system h imm ≠ svc0)
+    (hs : Step page s s') : udfWord w = true ∧ s' = s.setStatus sigillStatus := by
+  cases hs with
+  | svc _ hf' _ hd' => rw [hf] at hf'; cases hf'; rw [hd] at hd'; cases hd'; exact absurd rfl hne
+  | inst _ hf' _ hd' _ hdom => rw [hf] at hf'; cases hf'; rw [hd] at hd'; cases hd'; cases hdom
+  | undefined _ hf' hu => rw [hf] at hf'; cases hf'; exact ⟨hu, rfl⟩
 
 /-! ## Linking to the entry state -/
 
@@ -288,6 +327,10 @@ def CellAgrees : Cell → Option (Option Perm × BitVec 8) → Prop
       p.lazyFree = false
   | .opaque, c => ∃ p : Perm, ∃ v, c = some (some p, v) ∧ p.r = true ∧ p.w = false ∧ p.lazyFree = false
 
+/-- Every address's cell of a vendored memory agrees with the entry state's. -/
+def CellsAgree (st : EntryState) (m : Memory) : Prop :=
+  ∀ a : BitVec 64, CellAgrees (st.cell a.toNat) (m.cells a)
+
 /-- **A vendored state is at an entry state**: running, empty trace, the entry's program counter
 and stack pointer, and every address's cell agreeing with the entry's. Every other register is
 left free: the theorem about a run must hold whatever they hold. -/
@@ -296,7 +339,7 @@ structure Agrees (st : EntryState) (s : State) : Prop where
   sp : s.sp.toNat = st.sp
   status : s.status = .Running
   trace : s.trace = []
-  cells : ∀ a : BitVec 64, CellAgrees (st.cell a.toNat) (s.mem.cells a)
+  cells : CellsAgree st s.mem
 
 /-- The permission of an entry byte. -/
 def cellPerm (w x : Bool) : Perm := { r := true, w := w, x := x, lazyFree := false }
@@ -349,27 +392,28 @@ theorem launch_pc_sp (ok : parse p bytes = .ok img) (adm : LinuxEntry.Admissible
     have := (parse_profile ok).below64
     omega
 
-/-- A code byte of an accepted image, at a state at its entry state: the machine reads the file's
-byte there, and the byte is executable. -/
+/-- A code byte of an accepted image, in a state whose memory agrees with its entry state's: the
+machine reads the file's byte there, and the byte is executable. -/
 theorem codeByte_cell (ok : parse p bytes = .ok img) (adm : LinuxEntry.Admissible a p img.headers l)
-    {s : State} (hs : Agrees (LinuxEntry.launch img a l) s) {addr : Nat} {b : UInt8}
+    {s : State} (hs : CellsAgree (LinuxEntry.launch img a l) s.mem) {addr : Nat} {b : UInt8}
     (hc : img.codeByte addr = some b) {v : BitVec 64} (hv : v.toNat = addr) :
     s.mem.read8 v = b.toBitVec ∧ (s.mem.perm v).x = true := by
   have ⟨hx, hb⟩ := codeByte_some hc
   obtain ⟨seg, hat, hcell⟩ := LinuxEntry.cell_of_byteAt ok adm hb
   have hxs : seg.executable = true := by rw [Image.executableAt_def, hat] at hx; simpa using hx
-  have hag := hs.cells v
+  have hag := hs v
   rw [hv, hcell] at hag
   obtain ⟨q, hq, -, -, hqx, -⟩ := hag
   refine ⟨?_, ?_⟩
   · delta Memory.read8; rw [hq]
   · delta Memory.perm; rw [hq]; exact hqx.trans hxs
 
-/-- **The word the machine fetches is the file's**: at a state at the entry state of an accepted
-image under an admissible launch, where the program counter is 4-byte aligned and the ELF reader
-fetches the four code bytes `b0 b1 b2 b3` there, `fetch` returns their little-endian word. -/
+/-- **The word the machine fetches is the file's**: in a state whose memory agrees with the entry
+state of an accepted image under an admissible launch, where the program counter is 4-byte aligned
+and the ELF reader fetches the four code bytes `b0 b1 b2 b3` there, `fetch` returns their
+little-endian word. -/
 theorem fetch_image (ok : parse p bytes = .ok img) (adm : LinuxEntry.Admissible a p img.headers l)
-    {s : State} (hs : Agrees (LinuxEntry.launch img a l) s) (hal : s.pc.toNat % 4 = 0)
+    {s : State} (hs : CellsAgree (LinuxEntry.launch img a l) s.mem) (hal : s.pc.toNat % 4 = 0)
     {b0 b1 b2 b3 : UInt8} (hf : img.fetch s.pc.toNat 4 = some [b0, b1, b2, b3]) :
     fetch s = some (b3.toBitVec ++ b2.toBitVec ++ b1.toBitVec ++ b0.toBitVec) := by
   obtain ⟨-, hk⟩ := fetch_some hf

@@ -151,8 +151,8 @@ def image : ExternalPremise → ImagePremise
     "the OS schedules the launch and a safe nondiverging execution reaches an observation", none⟩⟩
   | .stderrProgress => ⟨"stderr and exit progress", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_stderr_exit", .environment, "Continuing environment premise",
-    [.declaration `Concrete.ImageTheorem.RunReady],
-    "stderr writes and exit can make progress", none⟩⟩
+    [.declaration `Concrete.ImageTheorem.RunReady, .declaration `Concrete.NativeImage.Arm64Run.StderrReady],
+    "stderr writes and exit can make progress; on aarch64-linux (StderrReady): fd 2 is open and writable and every write to it completes without blocking, SIGPIPE has its default disposition, and no signal is delivered, so a step at svc #0 making write(2, buf, count) with count at most MAX_RW_COUNT and the count bytes at buf readable delivers all of them and returns count", none⟩⟩
   | .isa => ⟨"target ISA model", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_isa", .environment, "R-0746",
     [.declaration `Concrete.ImageTheorem.TargetReference.machine],
