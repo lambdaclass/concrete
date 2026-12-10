@@ -1,5 +1,6 @@
 import Concrete.Driver.Refines
 import Concrete.Frontend.SurfaceRefusals
+import Concrete.Frontend.CoreRefusals
 import Concrete.Frontend.GrammarTransport
 import Concrete.Parse
 
@@ -160,6 +161,13 @@ inductive ParseForbids (input : Source) : RuleId → Prop
       ¬ Slice0Rules.DecimalLiteral radix →
       ParseForbids input ⟨``Slice0Rules.DecimalLiteral, 1⟩
 
+/-- The arithmetic policy of a route's Core check: the checked route admits the program
+(`checkProgram`, the static policy, which requires proof that an addition fits); the unchecked
+route types it with runtime-checked arithmetic (`checkProgramWith .runtime`). -/
+def routePolicy : Route → ConcreteSpec.ArithmeticPolicy
+  | .checked => .static
+  | .unchecked => .runtime
+
 /-- The specification forbids the slice-0 source `input` under the registered rule `rule`. Each
 constructor states that the earlier stages accept the input. -/
 inductive Forbids (route : Route) (input : Source) : RuleId → Prop
@@ -177,21 +185,18 @@ inductive Forbids (route : Route) (input : Source) : RuleId → Prop
       {rule : RuleId} :
       input.slice = slice0 → LexesTo input toks → Slice0Rules.Parsed (toks, program) →
       Frontend.SurfaceRefusals.FirstViolation program rule → Forbids route input rule
-
-/-- Core checking refuses the program after surface preparation accepts it: on the checked route
-the declarative `Checked` judgment fails (`CoreInput.CheckerRefuses`), on the unchecked route
-static typing fails (`CoreInput.StaticRefuses`); `cause` is the checker's rendered refusal. That
-the specification forbids the program under exactly `cause.rule` is the next round's obligation
-(the module header lists it). -/
-inductive CoreRefuses (route : Route) (input : Source) (cause : RefusalCause) : Prop
-  | intro {toks : List ConcreteSpec.Surface0.Token} {program : ConcreteSpec.Surface0.Program}
-      {core : CoreInput (sliceLanguage slice0)} :
+  /-- A Core rule: surface preparation (`SurfacePreparation.prepareSurface0`, the specification's
+  translation to A-normal form) accepts the program, and `Frontend.CoreRefusals.CoreFirst`
+  selects `rule` under the route's arithmetic policy (`routePolicy`): the first statement in
+  source order without a `StmtOkWith` derivation, refused under `LiteralTyped@1` (a literal it
+  reads) or `AdditionFits@1` (a static addition of known operands); otherwise the return,
+  refused under `LiteralTyped@1` (a literal it returns) or `LocalsUsed@1`. -/
+  | core {toks : List ConcreteSpec.Surface0.Token} {program : ConcreteSpec.Surface0.Program}
+      {p : EarlyProgram} {rule : RuleId} :
       input.slice = slice0 → LexesTo input toks → Slice0Rules.Parsed (toks, program) →
-      (AdmissionInput.pending input.project (.zero program) rfl).prepare = .ok core →
-      (match route with
-        | .checked => core.CheckerRefuses cause
-        | .unchecked => core.StaticRefuses cause) →
-      CoreRefuses route input cause
+      SurfacePreparation.prepareSurface0 program .admission = .ok p →
+      Frontend.CoreRefusals.CoreFirst (routePolicy route) [] (p.bindings.map (·.statement)) p.ret rule →
+      Forbids route input rule
 
 /-- The digit-limit measurement of the entry file: `limit` is the scanner's configured limit, and
 reading the file as trivia and complete tokens reaches an integer literal whose digit run
@@ -223,14 +228,13 @@ inductive Verdict (profile : Profile) (route : Route) (input : Source) : Failure
   | digitLimit {limit : Nat} {span : ConcreteSpec.Surface0.Span} :
       input.slice = slice0 → DigitLimitMeasured input limit →
       Verdict profile route input (.lex (.source (.lexical (.digitLimit limit) span)))
-  /-- Core checking refuses the program (`CoreRefuses`). -/
-  | core {failure : Failure} {cause : RefusalCause} :
-      failure.sourceCause = some cause → CoreRefuses route input cause →
-      Verdict profile route input failure
-  /-- A backend stage refuses a program the front end accepts. Its classification (resource
-  limits, backend policy, validator incompleteness) is the next round's obligation. -/
+  /-- A backend stage refuses a program the front end accepts, and the failure reports no
+  source cause: each backend stage's refusal contract excludes a checker refusal
+  (`backend_failure`). Resource limits, backend policy and validator incompleteness are not told
+  apart within this class. -/
   | backend {failure : StageFailure} :
-      FrontAccepts profile route input → Verdict profile route input (.stage failure)
+      FrontAccepts profile route input → (Failure.stage failure).sourceCause = none →
+      Verdict profile route input (.stage failure)
 
 /-- The production run stops at the scanner's digit limit, with the measurement that
 `Slice0Rules.WithinLimit@1` fails (`DigitLimitMeasured`): a resource refusal that precedes every
@@ -844,10 +848,38 @@ private theorem pending_ready {profile : Profile} {input : Source} {stream : Tok
   exact ((Frontend.Validate.elaborator_validated (production profile) rfl).1 _ _ astWF
     (elaborate_program slice parsedTo.2)).1
 
-/-- The chain from a route's Core-to-MIR lowering to the emitter reports only backend-stage
-failures: the production bundle registers no intra-IR pass. -/
-private theorem lowered_stage {profile : Profile}
+/-- A backend-stage failure other than a checker refusal reports no source cause. -/
+private theorem stage_sourceCause {failure : StageFailure}
+    (notChecker : ∀ cause, failure ≠ .admission (.refused cause)) :
+    (Failure.stage failure).sourceCause = none := by
+  cases failure with
+  | admission failure =>
+    cases failure with
+    | refused cause => exact (notChecker cause rfl).elim
+    | _ => rfl
+  | _ => rfl
+
+/-- The registered emitter's refusal contract, on either backend, excludes a checker refusal. -/
+private theorem emit_refusal {profile : Profile} {bir : BIR (sliceLoweringLanguage slice0) profile}
+    {failure : StageFailure} (clause : (registry (production profile)).emit.refusal bir failure) :
+    (Failure.stage failure).sourceCause = none := by
+  obtain ⟨backend, target, maxSlots, maxStack, maxWork⟩ := profile
+  cases backend with
+  | llvm =>
+    obtain ⟨_, -, rfl⟩ := clause
+    rfl
+  | lcb =>
+    rcases clause with ⟨-, rfl⟩ | ⟨-, -, rfl⟩ | ⟨-, -, _, -, rfl⟩ | ⟨-, -, -, _, _, -, -, -, rfl⟩ <;> rfl
+
+/-- **Backend failures carry no source cause.** From a well-formed MIR program, the chain from
+the MIR passes to the emitter reports only backend-stage failures, each satisfying its stage's
+refusal contract (`lowerMemory` refuses no well-formed input; `buildSSA` reports a resource
+limit, a validation failure or unsupported residual checks; `buildBIR` a frame-slot limit; the
+emitter an unsupported feature, a trap capacity, unavailable linking or an invalid job), none of
+which is a checker refusal. The production bundle registers no intra-IR pass. -/
+private theorem backend_failure {profile : Profile} {mir : MIR (sliceLoweringLanguage slice0) profile}
     {lowered : Except StageFailure (MIR (sliceLoweringLanguage slice0) profile)} {f : Failure}
+    (lowerOk : lowered = .ok mir) (mirWF : MIR.HandoffWF (language := sliceLanguage slice0) mir)
     (h : (do
       let r := registry (production profile)
       let mir ← lowered.mapError Failure.stage
@@ -859,25 +891,43 @@ private theorem lowered_stage {profile : Profile}
       let bir ← (r.buildBIR.run ssa).mapError .stage
       let bir ← (r.birPasses.run bir).mapError .pass
       (r.emit.run bir).mapError .stage : Except Failure (BackendOutput profile)) = .error f) :
-    ∃ failure, f = .stage failure := by
-  rcases step h with ⟨e, -, rfl⟩ | ⟨_, -, h⟩
-  · exact ⟨e, rfl⟩
-  rcases step h with ⟨_, impossible, -⟩ | ⟨_, -, h⟩
+    ∃ failure, f = .stage failure ∧ (Failure.stage failure).sourceCause = none := by
+  subst lowerOk
+  rcases step h with ⟨_, impossible, -⟩ | ⟨_, same, h⟩
   · nomatch impossible
-  rcases step h with ⟨e, -, rfl⟩ | ⟨_, -, h⟩
-  · exact ⟨e, rfl⟩
-  rcases step h with ⟨_, impossible, -⟩ | ⟨_, -, h⟩
+  cases same
+  rcases step h with ⟨_, impossible, -⟩ | ⟨mir', passed, h⟩
   · nomatch impossible
-  rcases step h with ⟨e, -, rfl⟩ | ⟨_, -, h⟩
-  · exact ⟨e, rfl⟩
-  rcases step h with ⟨_, impossible, -⟩ | ⟨_, -, h⟩
+  obtain rfl : mir = mir' := Except.ok.inj (passed : Except.ok mir = Except.ok mir')
+  have lowerMemory := Memory.Validate.lowerMemory_validated (production profile) rfl
+  rcases step h with ⟨e, failed, rfl⟩ | ⟨memory, lowered, h⟩
+  · exact (lowerMemory.2 _ e mirWF failed : False).elim
+  have memoryWF := (lowerMemory.1 _ memory mirWF lowered).1
+  rcases step h with ⟨_, impossible, -⟩ | ⟨memory', passed, h⟩
   · nomatch impossible
-  rcases step h with ⟨e, -, rfl⟩ | ⟨_, -, h⟩
-  · exact ⟨e, rfl⟩
-  rcases step h with ⟨_, impossible, -⟩ | ⟨_, -, h⟩
+  obtain rfl : memory = memory' := Except.ok.inj (passed : Except.ok memory = Except.ok memory')
+  have buildSSA := Memory.ReferenceSSA.buildSSA_validated (production profile) rfl
+  rcases step h with ⟨e, failed, rfl⟩ | ⟨ssa, built, h⟩
+  · refine ⟨e, rfl, stage_sourceCause ?_⟩
+    rintro cause rfl
+    rcases buildSSA.2 _ _ memoryWF failed with ⟨_, impossible, -⟩ | ⟨_, _, impossible⟩ | ⟨impossible, -⟩ <;>
+      cases impossible
+  have ssaWF := (buildSSA.1 _ ssa memoryWF built).1
+  rcases step h with ⟨_, impossible, -⟩ | ⟨ssa', passed, h⟩
   · nomatch impossible
-  obtain ⟨e, -, rfl⟩ := last h
-  exact ⟨e, rfl⟩
+  obtain rfl : ssa = ssa' := Except.ok.inj (passed : Except.ok ssa = Except.ok ssa')
+  have buildBIR := BIR.Build.build_registered_validated (production profile) rfl
+  rcases step h with ⟨e, failed, rfl⟩ | ⟨bir, built, h⟩
+  · refine ⟨e, rfl, stage_sourceCause ?_⟩
+    rintro cause rfl
+    exact buildBIR.2 _ _ ssaWF failed
+  have birWF := (buildBIR.1 _ bir ssaWF built).1
+  rcases step h with ⟨_, impossible, -⟩ | ⟨bir', passed, h⟩
+  · nomatch impossible
+  obtain rfl : bir = bir' := Except.ok.inj (passed : Except.ok bir = Except.ok bir')
+  obtain ⟨e, failed, rfl⟩ := last h
+  exact ⟨e, rfl, emit_refusal ((Backend.ValidateEmit.emit_validated (production profile) rfl).2 _ e
+    (((production profile).emitEntry_inputInvariant bir).mpr birWF) failed)⟩
 
 private theorem mapError_ok {ε ε' α : Type _} {a : α} {g : ε → ε'} :
     (Except.ok a : Except ε α).mapError g = .ok a := rfl
@@ -929,6 +979,40 @@ private theorem lex_verdict {profile : Profile} {route : Route} {input : Source}
         exact .forbidden rfl (lexical_forbids slice refused fun _ different => by cases different)
     | parser | surface | core => exact (scanner : False).elim
 
+/-- The checker refusal behind a route's Core-stage refusal of a prepared slice-0 program: the
+checker under the route's policy refuses the program's view, and the registered renderer reports
+the refusal as `cause`. -/
+private theorem refused_view {route : Route} {project : ConcreteSpec.Core.SourcePathSpan.Project}
+    {p : EarlyProgram} {cause : RefusalCause}
+    (refuses : match route with
+      | .checked => (⟨project, slice0, .straightLine (.zero p) rfl⟩ : CoreInput (sliceLanguage slice0)).CheckerRefuses cause
+      | .unchecked => (⟨project, slice0, .straightLine (.zero p) rfl⟩ : CoreInput (sliceLanguage slice0)).StaticRefuses cause) :
+    ∃ reason, ConcreteSpec.checkProgramWith (routePolicy route) (AdmissionView.zero p).program = .error reason ∧
+      (AdmissionView.zero p).render reason = some cause := by
+  have represents : (AdmissionView.zero p).Represents
+      (⟨project, slice0, .straightLine (.zero p) rfl⟩ : CoreInput (sliceLanguage slice0)) := ⟨rfl, rfl, rfl⟩
+  cases route with
+  | checked =>
+    obtain ⟨-, v, reason, view, checked, rendered⟩ := refuses
+    cases AdmissionView.unique view represents
+    exact ⟨reason, checked, rendered⟩
+  | unchecked =>
+    obtain ⟨-, v, reason, view, checked, rendered⟩ := refuses
+    cases AdmissionView.unique view represents
+    exact ⟨reason, checked, rendered⟩
+
+/-- **Core refusal soundness.** A checker refusal of a prepared slice-0 program, under the route's
+policy and rendered by the registered renderer, is forbidden by the specification under exactly
+the reported rule (`Frontend.CoreRefusals.rendered_first`). -/
+theorem core_forbids {route : Route} {input : Source} {toks : List ConcreteSpec.Surface0.Token}
+    {program : ConcreteSpec.Surface0.Program} {p : EarlyProgram}
+    {reason : ConcreteSpec.Admission.Refusal} {cause : RefusalCause} (slice : input.slice = slice0)
+    (spec : LexesTo input toks) (parsed : Slice0Rules.Parsed (toks, program))
+    (prepared : SurfacePreparation.prepareSurface0 program .admission = .ok p)
+    (refused : ConcreteSpec.checkProgramWith (routePolicy route) (AdmissionView.zero p).program = .error reason)
+    (rendered : (AdmissionView.zero p).render reason = some cause) : Forbids route input cause.rule :=
+  .core slice spec parsed prepared (Frontend.CoreRefusals.rendered_first _ prepared refused rendered)
+
 /-- The checked route's admission refusal of a prepared slice-0 program. -/
 private theorem admission_verdict {profile : Profile} {input : Source} {stream : TokenStream}
     {tree : SyntaxTree} {program : ConcreteSpec.Surface0.Program} {e : AdmissionFailure}
@@ -955,8 +1039,8 @@ private theorem admission_verdict {profile : Profile} {input : Source} {stream :
         (Frontend.SurfaceRefusals.prepare_first program .admission prepared))
     | ok body =>
       rw [prepared] at refuses
-      refine .core rfl (.intro slice spec parsed ?_ refuses)
-      rw [prepare_pending, prepared]
+      obtain ⟨reason, checked, rendered⟩ := refused_view (route := .checked) refuses
+      exact .forbidden rfl (core_forbids slice spec parsed prepared checked rendered)
   | fragment reason =>
     cases reason with
     | sliceMismatch expected actual => exact (clause.2.2 (clause.2.1.trans clause.1.symm)).elim
@@ -1001,9 +1085,23 @@ theorem refusal_sound {profile : Profile} {route : Route} {input : Source} {f : 
       simp only [mapError_ok, ok_bind, elaborated] at frontFail
       obtain ⟨e, admissionFail, rfl⟩ := last frontFail
       exact admission_verdict slice lexed parsedTo admissionFail
-    · unfold afterAdmission at after
-      obtain ⟨failure, rfl⟩ := lowered_stage after
-      exact .backend ⟨admitted, frontRan⟩
+    · have accepted := frontRan
+      simp only [front] at frontRan
+      change (Concrete.Lex.lexStream input).mapError Failure.lex >>= _ = _ at frontRan
+      rw [lexed] at frontRan
+      change ((parserEntry (sliceParser slice0) (sliceParser_nonExhausted slice0)).run stream).mapError
+        Failure.parse >>= _ = _ at frontRan
+      rw [parsed] at frontRan
+      simp only [mapError_ok, ok_bind, elaborated] at frontRan
+      have admission := IntegratedCore.admission_validated (production profile) rfl
+      have valid := (admission.1 _ admitted ready (mapError_eq_ok.mp frontRan)).1
+      have lowerCore := IntegratedCore.lowerCore_validated (production profile) rfl
+      unfold afterAdmission at after
+      cases lowerRan : (registry (production profile)).lowerCore.run admitted with
+      | error e => exact (lowerCore.2 _ e valid lowerRan : False).elim
+      | ok mir =>
+        obtain ⟨failure, rfl, none⟩ := backend_failure lowerRan (lowerCore.1 _ mir valid lowerRan).1 after
+        exact .backend ⟨admitted, accepted⟩ none
   | unchecked =>
     simp only [afterParse] at ran
     rcases step ran with ⟨e, elabFail, rfl⟩ | ⟨pending, elabRan, ran⟩
@@ -1034,15 +1132,23 @@ theorem refusal_sound {profile : Profile} {route : Route} {input : Source} {f : 
       split at clause
       case isFalse differ => exact (differ sliceEq).elim
       obtain ⟨cause, -, refuses, rfl⟩ := clause
-      have prep : (AdmissionInput.pending input.project (.zero program) rfl :
-          AdmissionInput (sliceLanguage slice0)).prepare .admission = .ok prepared := by
-        rw [prepare_pending]
-        have := eligible.2.2
-        rw [prepare_pending] at this
-        exact this
-      exact .core rfl (.intro slice spec specParsed prep refuses)
-    obtain ⟨failure, rfl⟩ := lowered_stage ran
-    refine .backend ⟨core, ?_⟩
+      have prep := eligible.2.2
+      rw [prepare_pending] at prep
+      cases preparedBody : SurfacePreparation.prepareSurface0 program .admission with
+      | error _ => rw [preparedBody] at prep; cases prep
+      | ok p =>
+        rw [preparedBody] at prep
+        cases prep
+        obtain ⟨reason, checked, rendered⟩ := refused_view (route := .unchecked) refuses
+        exact .forbidden rfl (core_forbids slice spec specParsed preparedBody checked rendered)
+    have coreWF := ((IntegratedCore.typingEntry_validated (sliceLanguage slice0) slice0).1 _ _ eligible.1
+      typed).1.2
+    have lowerUnchecked := IntegratedCore.lowerUnchecked_validated (production profile) rfl
+    cases lowerRan : (registry (production profile)).lowerUnchecked.run core with
+    | error e => exact (lowerUnchecked.2 _ e coreWF lowerRan : False).elim
+    | ok mir =>
+    obtain ⟨failure, rfl, none⟩ := backend_failure lowerRan (lowerUnchecked.1 _ mir coreWF lowerRan).1 ran
+    refine .backend ⟨core, ?_⟩ none
     simp only [uncheckedCore]
     change (Concrete.Lex.lexStream input).mapError Failure.lex >>= _ = _
     rw [lexed]
@@ -1176,6 +1282,110 @@ theorem refusal_complete {profile : Profile} {route : Route} {input : Source} {r
         simp only [mapError_ok, ok_bind, afterParse, elaborated, eligible]
         rfl
     · exact .inr (run_of_digitLimit route limited)
+  | @core toks program p _ slice spec specParsed prepared first =>
+    rcases lexStream_of_lexesTo spec with ⟨stream, lexed, tokens⟩ | limited
+    · subst tokens
+      obtain ⟨tree, parsedTo⟩ := parsedTo_iff.mpr specParsed
+      have lexes := Concrete.Lex.Bridge.lexStream_lexes lexed
+      have parsed := parse_of_parsedTo slice lexes parsedTo
+      have elaborated := elaborate_program (profile := profile) (input := input) slice parsedTo.2
+      have ready := pending_ready (profile := profile) slice lexed parsedTo
+      obtain ⟨_, refused, -⟩ := Frontend.CoreRefusals.check_complete (routePolicy route) prepared first
+      have sameRule : ∀ {reason cause},
+          ConcreteSpec.checkProgramWith (routePolicy route) (AdmissionView.zero p).program = .error reason →
+          (AdmissionView.zero p).render reason = some cause → cause.rule = rule := fun checked rendered =>
+        Frontend.CoreRefusals.CoreFirst.unique (Frontend.CoreRefusals.slice0Ctx_nil _)
+          (Frontend.CoreRefusals.rendered_first _ prepared checked rendered) first
+      have represents : (AdmissionView.zero p).Represents
+          (⟨input.project, slice0, .straightLine (.zero p) rfl⟩ : CoreInput (sliceLanguage slice0)) :=
+        ⟨rfl, rfl, rfl⟩
+      refine .inl ?_
+      cases route with
+      | checked =>
+        have admission := IntegratedCore.admission_validated (production profile) rfl
+        cases admitRan : (registry (production profile)).admission.run
+            (.pending input.project (.zero program) rfl) with
+        | ok admitted =>
+          obtain ⟨-, core, prep, same, valid⟩ := (admission.1 _ admitted ready admitRan).2
+          rw [prepare_pending, prepared] at prep
+          cases prep
+          obtain ⟨-, v, view, checked⟩ := same ▸ valid.1
+          cases AdmissionView.unique view represents
+          obtain ⟨_, ok⟩ := (ConcreteSpec.checkProgram_iff _).mpr checked
+          change ConcreteSpec.checkProgram (AdmissionView.zero p).program = _ at refused
+          rw [ok] at refused
+          cases refused
+        | error e =>
+          have clause := admission.2 _ e ready admitRan
+          cases e with
+          | refused cause =>
+            have refuses : AdmissionInput.CheckerRefuses _ cause := clause.2
+            unfold AdmissionInput.CheckerRefuses at refuses
+            rw [prepare_pending, prepared] at refuses
+            obtain ⟨reason, checked, rendered⟩ := refused_view (route := .checked) refuses
+            refine ⟨.admission (.refused cause), cause, ?_, rfl, sameRule checked rendered⟩
+            have frontRefused : front (production profile) input = .error (.admission (.refused cause)) := by
+              simp only [front]
+              change (Concrete.Lex.lexStream input).mapError Failure.lex >>= _ = _
+              rw [lexed]
+              change ((parserEntry (sliceParser slice0) (sliceParser_nonExhausted slice0)).run stream).mapError
+                Failure.parse >>= _ = _
+              rw [parsed]
+              simp only [mapError_ok, ok_bind, elaborated, admitRan]
+              rfl
+            rw [run_checked, frontRefused]
+            rfl
+          | fragment reason =>
+            cases reason with
+            | sliceMismatch expected actual => exact (clause.2.2 (clause.2.1.trans clause.1.symm)).elim
+            | _ => exact (clause : False).elim
+          | missingLocation | unmappedEvidence => exact (clause : False).elim
+      | unchecked =>
+        have eligibility := eligibilityEntry_validated (sliceLanguage slice0) slice0
+        cases eligRan : (registry (production profile)).eligibility.run
+            (.pending input.project (.zero program) rfl) with
+        | error e =>
+          obtain ⟨_, prep, -⟩ : ∃ reported, (AdmissionInput.pending input.project (.zero program) rfl :
+              AdmissionInput (sliceLanguage slice0)).prepare .eligibility = .error reported ∧
+              e = .admission (.refused reported) := eligibility.2 _ e ready eligRan
+          rw [prepare_pending, prepared] at prep
+          cases prep
+        | ok core =>
+          have eligible := eligibility.1 _ core ready eligRan
+          have prep := eligible.2.2
+          rw [prepare_pending, prepared] at prep
+          cases prep
+          have typing := IntegratedCore.typingEntry_validated (sliceLanguage slice0) slice0
+          cases typeRan : (registry (production profile)).typing.run
+              ⟨input.project, slice0, .straightLine (.zero p) rfl⟩ with
+          | ok typed =>
+            obtain ⟨⟨-, -, -, v, view, body⟩, same⟩ := typing.1 _ typed eligible.1 typeRan
+            change _ = typed at same
+            subst same
+            cases AdmissionView.unique view represents
+            obtain ⟨_, ok⟩ := (ConcreteSpec.checkProgramWith_iff .runtime _).mpr
+              ⟨(ConcreteSpec.checkDecls_iff _).mp rfl, body⟩
+            change ConcreteSpec.checkProgramWith .runtime (AdmissionView.zero p).program = _ at refused
+            rw [ok] at refused
+            cases refused
+          | error e =>
+            have clause := typing.2 _ e eligible.1 typeRan
+            change if slice0 = slice0 then ∃ cause, _ ∧
+              (⟨input.project, slice0, .straightLine (.zero p) rfl⟩ : CoreInput (sliceLanguage slice0)).StaticRefuses
+                cause ∧ e = .admission (.refused cause)
+              else e = .invalidInput ⟨``CoreInput.slice, 1⟩ at clause
+            split at clause
+            case isFalse differ => exact (differ rfl).elim
+            obtain ⟨cause, -, refuses, rfl⟩ := clause
+            obtain ⟨reason, checked, rendered⟩ := refused_view (route := .unchecked) refuses
+            refine ⟨.stage (.admission (.refused cause)), cause, ?_, rfl, sameRule checked rendered⟩
+            rw [run_eq, lexed]
+            change ((parserEntry (sliceParser slice0) (sliceParser_nonExhausted slice0)).run stream).mapError
+              Failure.parse >>= _ = _
+            rw [parsed]
+            simp only [mapError_ok, ok_bind, afterParse, elaborated, eligRan, typeRan]
+            rfl
+    · exact .inr (run_of_digitLimit route limited)
 
 /-- A source the production run accepts on a route is forbidden under no rule there. -/
 theorem not_forbids_of_ok {profile : Profile} {route : Route} {input : Source}
@@ -1199,7 +1409,7 @@ theorem forbids_of_parse_unique {route : Route} {input : Source} {rule rule' : R
   cases forbidden' with
   | lexical _ found noDerivation => exact (noDerivation (lexed_of_lexesTo found lexes)).elim
   | parse parseForbidden => exact parse_forbids_unique parseForbidden forbidden
-  | surface _ spec specParsed _ =>
+  | surface _ spec specParsed _ | core _ spec specParsed _ _ =>
     have same := lexesTo_unique spec lexes
     subst same
     obtain ⟨tree, steps, derived, -⟩ := (earlyGrammar_slice0_equiv toks _).mpr specParsed
@@ -1229,7 +1439,7 @@ theorem forbids_unique {route : Route} {input : Source} {rule rule' : RuleId}
     | lexical => rfl
     | parse parseForbidden' =>
       exact forbids_of_parse_unique (route := route) parseForbidden' (.lexical slice found noDerivation)
-    | surface _ spec _ _ => exact (noDerivation (lexed_of_lexesTo found spec)).elim
+    | surface _ spec _ _ | core _ spec _ _ _ => exact (noDerivation (lexed_of_lexesTo found spec)).elim
   | surface slice spec parsed first =>
     cases forbidden' with
     | lexical _ found noDerivation => exact (noDerivation (lexed_of_lexesTo found spec)).elim
@@ -1239,6 +1449,29 @@ theorem forbids_unique {route : Route} {input : Source} {rule rule' : RuleId}
       cases lexesTo_unique spec spec'
       cases parsed_unique parsed parsed'
       exact first.unique first'
+    | core _ spec' parsed' prepared _ =>
+      cases lexesTo_unique spec spec'
+      cases parsed_unique parsed parsed'
+      obtain ⟨_, refused, -⟩ := Frontend.SurfaceRefusals.prepare_first_complete first .admission
+      rw [prepared] at refused
+      cases refused
+  | core slice spec parsed prepared first =>
+    cases forbidden' with
+    | lexical _ found noDerivation => exact (noDerivation (lexed_of_lexesTo found spec)).elim
+    | parse parseForbidden' =>
+      exact forbids_of_parse_unique (route := route) parseForbidden' (.core slice spec parsed prepared first)
+    | surface _ spec' parsed' first' =>
+      cases lexesTo_unique spec spec'
+      cases parsed_unique parsed parsed'
+      obtain ⟨_, refused, -⟩ := Frontend.SurfaceRefusals.prepare_first_complete first' .admission
+      rw [prepared] at refused
+      cases refused
+    | core _ spec' parsed' prepared' first' =>
+      cases lexesTo_unique spec spec'
+      cases parsed_unique parsed parsed'
+      rw [prepared] at prepared'
+      cases prepared'
+      exact Frontend.CoreRefusals.CoreFirst.unique (Frontend.CoreRefusals.slice0Ctx_nil _) first first'
 
 /-- Surface preparation's verdict on the program the registered front end reads from a parse
 tree; `none` off the surface form. -/
