@@ -4288,8 +4288,8 @@ Concrete.Lex.decode_ok_iff	Classical.choice Quot.sound propext
 Concrete.Lex.decoded_width	Classical.choice Quot.sound propext
 Concrete.Lex.digitRunExceeds_length	Classical.choice Quot.sound propext
 Concrete.Lex.digitRunExceeds_length._proof_1_1	Quot.sound propext
-Concrete.Lex.digitRunExceeds_start	Classical.choice Quot.sound propext
-Concrete.Lex.digitRunExceeds_start._proof_1_2	Quot.sound propext
+Concrete.Lex.digitRunExceeds_located	Classical.choice Quot.sound propext
+Concrete.Lex.digitRunExceeds_located._proof_1_1	Quot.sound propext
 Concrete.Lex.digitRun_split	propext
 Concrete.Lex.excessDigitSpan.eq_1	
 Concrete.Lex.identContinue?.eq_1	
@@ -9760,12 +9760,6 @@ _private.Concrete.Lex.0.Concrete.Lex.finishIntegerDigits.match_1.eq_2
 _private.Concrete.Lex.0.Concrete.Lex.finishIntegerDigits.match_3.eq_1	propext
 _private.Concrete.Lex.0.Concrete.Lex.finishIntegerDigits.match_3.eq_2	propext
 _private.Concrete.Lex.0.Concrete.Lex.finishIntegerDigits_nil	propext
-_private.Concrete.Lex.0.Concrete.Lex.foldl_advance_byte	Quot.sound propext
-_private.Concrete.Lex.0.Concrete.Lex.foldl_advance_byte._proof_1_1	Quot.sound propext
-_private.Concrete.Lex.0.Concrete.Lex.foldl_advance_byte._proof_1_2	Quot.sound propext
-_private.Concrete.Lex.0.Concrete.Lex.foldl_advance_byte._proof_1_3	Quot.sound propext
-_private.Concrete.Lex.0.Concrete.Lex.foldl_advance_byte._proof_1_4	Quot.sound propext
-_private.Concrete.Lex.0.Concrete.Lex.foldl_advance_byte._proof_1_5	Quot.sound propext
 _private.Concrete.Lex.0.Concrete.Lex.identBody_split	propext
 _private.Concrete.Lex.0.Concrete.Lex.identifier_of_not_start	propext
 _private.Concrete.Lex.0.Concrete.Lex.instReprLosslessValue.repr.match_1.eq_1	
