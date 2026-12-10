@@ -153,6 +153,13 @@ def meteredControl (site : Concrete.Interfaces.Occurrence) (rows : List Nat) :=
     (Concrete.Memory.SSARenamingCheck.meteredSucc site) rows
 
 def directTraversal (rows : List Nat) := rows.map Nat.succ
+-- `let` in `do` and `have` bind a non-dependent `let`; its value is scanned where it is used.
+def letTraversal (rows : List Nat) : List Nat := Id.run do
+  let mapped := rows.map Nat.succ
+  return mapped
+def haveTraversal (rows : List Nat) : List Nat :=
+  have mapped := rows.map Nat.succ
+  mapped
 def traversalWrapper (rows : List Nat) := SSAMeteringFixture.traverse rows
 def indirectTraversal (rows : List Nat) := traversalWrapper rows
 def structuralEquality (left right : List Bool) := decide (left = right)
@@ -224,6 +231,8 @@ LEAN
     fi
   }
   metering_plant directTraversal 'List\.map'
+  metering_plant letTraversal 'List\.map'
+  metering_plant haveTraversal 'List\.map'
   metering_plant indirectTraversal 'traversalWrapper → SSAMeteringFixture\.traverse → List\.map'
   metering_plant structuralEquality '(instDecidableEqList|.*List\.(hasDecEq|beq|decEq))'
   metering_plant listRecursion '.*List\.(brecOn|rec)'

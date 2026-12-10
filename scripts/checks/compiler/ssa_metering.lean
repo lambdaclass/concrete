@@ -141,8 +141,11 @@ private partial def scan (term : Expr) (seen : List Name := []) : MetaM (List Na
     withLocalDecl name info type fun arg => scan (body.instantiate1 arg) seen
   | .letE name type value body nondep =>
     withLetDecl name type value (fun arg => scan (body.instantiate1 arg) seen) nondep
+  -- A local definition is scanned where it is used. `let` in `do` elaborates to a
+  -- non-dependent `let`, whose value `value?` hides unless asked for it.
   | .fvar id =>
-    if let some value := (← id.getDecl).value? then scan value seen else return seen
+    if let some value := (← id.getDecl).value? (allowNondep := true) then scan value seen
+    else return seen
   | .mdata _ body => scan body seen
   | .proj _ _ body =>
     let reduced ← withTransparency .default (whnf term)
@@ -198,7 +201,9 @@ private def toolchainPrimitive (name : Name) : Bool :=
   [`Nat.ble, `Nat.add, `Nat.sub, `Lean.Name.hash, `Nat.log2, `Array.size, `String.utf8ByteSize].contains name
 
 /-- The recursive definitions below pay per step, including loops paid by
-their callees. Literal operands are reserved later in checkOperands.
+their callees. Literal operands are reserved later in checkOperands. `checkArgs` ticks once per
+argument and `checkBindings` once per binding; each step of `checkPlaces` starts with
+`checkPlace`, which ticks first.
 Generated case projections are listed separately in boundedDependency. -/
 private def reviewedRecursion (parent name : Name) : Bool :=
   let check := `Concrete.Memory.SSARenamingCheck
@@ -206,13 +211,14 @@ private def reviewedRecursion (parent name : Name) : Bool :=
   let parent := privateToUserName parent
   (name == `List.brecOn &&
     ([static ++ `matchFunctionAdds, static ++ `checkFrameRows].contains parent ||
-      [`checkBlocks, `checkFunctions, `checkPlanRows, `walk, `indexClosureRows,
+      [`checkBlocks, `checkFunctions, `checkPlanRows, `walk, `indexClosureRows, `checkBindings,
        `CheckEnv.checkBindings, `CheckEnv.ofSlotsMetered, `checkOperands,
-       `Terminal.checkParams, `Terminal.checkSlots, `Terminal.checkPlaces
+       `Terminal.checkParams, `Terminal.checkSlots, `checkPlaces
       ].any (fun op => parent == check ++ op))) ||
   (parent == static ++ `equalLayout && name == `ConcreteSpec.StageInterface.Layout.brecOn) ||
   (parent == check ++ `flood && name == `Nat.brecOn) ||
-  (parent == check ++ `argumentEvents && name == `Concrete.Interfaces.Args.brecOn)
+  ((parent == check ++ `argumentEvents || parent == check ++ `checkArgs) &&
+    name == `Concrete.Interfaces.Args.brecOn)
 
 /-- Generated case projections consume one constructor. Plain-add
 classification uses a fixed pattern of two Args constructors and a list shape
@@ -247,8 +253,9 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
       `Concrete.Memory.SSAStaticCheck.equalFields._sparseCasesOn_2].contains parent &&
       name == `ConcreteSpec.StageInterface.LayoutFields.rec) ||
     (name == `List.rec &&
+      -- checkLifetime._sparseCasesOn_3 is also the head test of checkAssign.match_1.
       ([`Terminal.checkParams._sparseCasesOn_3, `Terminal.checkParams._sparseCasesOn_4,
-        `checkLoad._sparseCasesOn_1, `supportedInstruction._sparseCasesOn_1,
+        `checkLifetime._sparseCasesOn_3, `checkBindings._sparseCasesOn_3, `checkLoad._sparseCasesOn_1, `supportedInstruction._sparseCasesOn_1,
         `supportedInstruction._sparseCasesOn_4].any (fun op => parent == check ++ op) ||
        [`Concrete.Memory.ReferenceSSA.classifyPlainAdd._sparseCasesOn_3,
         `Concrete.Memory.ReferenceSSA.classifyPlainAdd._sparseCasesOn_6].contains parent)) ||
