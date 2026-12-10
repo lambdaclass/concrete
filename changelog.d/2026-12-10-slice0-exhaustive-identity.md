@@ -30,7 +30,8 @@ headers must be `I/N` with `I < N`, written without leading zeros), a missing sh
 one shard and a case count other than the enumeration's own. It also checks every counted line's
 recorded expectation against the specification's current answer (`expect`, the oracle `run` uses)
 and refuses a line recorded against another answer. At bound 4 this evaluates the specification on
-all 573,980 cases, which took about 5 minutes locally (`count --atoms 4`, 306 s).
+all 572,790 cases, which took about 5 minutes locally (`count --atoms 4`, 306 s, measured on the
+573,980 cases before repeated texts were dropped).
 
 The `slice0-exhaustive` workflow now builds both builders once per run in a `builders` job. That
 job runs the controls and uploads the bundle. Every shard downloads it, builds only the harness
