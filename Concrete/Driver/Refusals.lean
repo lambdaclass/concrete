@@ -139,13 +139,13 @@ inductive ParseForbids (input : Source) : RuleId → Prop
       input.slice = slice0 → LexesTo input (toks.map toSurface0Token) →
       (¬ ∃ tree required steps, Derives grammar required grammar.start toks tree steps) →
       ParseForbids input ⟨``Slice0Rules.Parsed, 1⟩
-  /-- `Slice0Rules.AdmittedProduction@3`: the stream has a complete derivation, none in slice 0,
-  and the first out-of-slice event of a derivation, in source order, cites a production that
-  `Slice0Rules.AdmittedProduction` (`GrammarData.AdmittedAt 0`) refuses. -/
+  /-- `Slice0Rules.AdmittedProduction@3`: the stream has a complete derivation whose first
+  out-of-slice event, in source order, cites a production that `Slice0Rules.AdmittedProduction`
+  (`GrammarData.AdmittedAt 0`) refuses. Such a stream has no slice-0 derivation
+  (`no_slice0_of_trace`). -/
   | outsideProduction {toks : List SurfaceToken} {required : Slice} {tree steps events}
       {hit : SliceEvent} {production : ConcreteSpec.GrammarData.ProductionId} :
       input.slice = slice0 → LexesTo input (toks.map toSurface0Token) →
-      (¬ ∃ tree steps, Derives grammar slice0 grammar.start toks tree steps) →
       DerivesTrace grammar required (eofFileSpan input) grammar.start 0 toks [] tree steps events →
       firstOutOfSlice slice0 events = some hit → hit.cause = .production production →
       ¬ Slice0Rules.AdmittedProduction production →
@@ -155,7 +155,6 @@ inductive ParseForbids (input : Source) : RuleId → Prop
   | nonDecimal {toks : List SurfaceToken} {required : Slice} {tree steps events}
       {hit : SliceEvent} {radix : ConcreteSpec.Surface0.Radix} :
       input.slice = slice0 → LexesTo input (toks.map toSurface0Token) →
-      (¬ ∃ tree steps, Derives grammar slice0 grammar.start toks tree steps) →
       DerivesTrace grammar required (eofFileSpan input) grammar.start 0 toks [] tree steps events →
       firstOutOfSlice slice0 events = some hit → hit.cause = .nonDecimal radix →
       ¬ Slice0Rules.DecimalLiteral radix →
@@ -473,6 +472,24 @@ theorem trace_outOfSlice_refused {slice : Slice} {eof : FileSpan} {n : Fin _} {p
 
 /-! ## Parser stage -/
 
+/-- A stream whose complete derivation has an event beyond slice 0 has no slice-0 derivation:
+a slice-0 derivation would have a trace (`derives_exists_trace`), the certified table makes it
+the given one (`derivesTrace_unique`), and its events are all dated within slice 0
+(`derivesTrace_props`). -/
+theorem no_slice0_of_trace {eof : FileSpan} {toks : List SurfaceToken} {required : Slice}
+    {tree steps events} {hit : SliceEvent}
+    (trace : DerivesTrace grammar required eof grammar.start 0 toks [] tree steps events)
+    (first : firstOutOfSlice slice0 events = some hit) :
+    ¬ ∃ tree steps, Derives grammar slice0 grammar.start toks tree steps := by
+  rintro ⟨_, _, derived⟩
+  obtain ⟨events', trace'⟩ := derives_exists_trace eof derived 0 []
+  have same := (derivesTrace_unique (sliceParser slice0).table trace trace').2.2
+  subst same
+  obtain ⟨pre, post, decomposed, -, later⟩ := (firstOutOfSlice_eq_some_iff slice0 events hit).mp first
+  have member : hit ∈ events := decomposed ▸ List.mem_append_right pre List.mem_cons_self
+  have bounded := ((derivesTrace_props trace').2.1 hit member).2.2
+  exact Nat.lt_irrefl _ (Nat.lt_of_lt_of_le later bounded)
+
 /-- A slice with a derivation has a least such slice. -/
 private theorem least_slice {P : Slice → Prop} {s : Slice} (holds : P s) :
     ∃ least, P least ∧ ∀ earlier : Slice, earlier.val < least.val → ¬ P earlier := by
@@ -513,39 +530,34 @@ theorem parse_refusal_sound {profile : Profile} {route : Route} {input : Source}
     refine ⟨_, reported, rule ▸ ?_⟩
     exact .malformed slice spec ((sliceParser_malformed_iff slice0 _ wf).mp ⟨_, _, _, parsed⟩)
   | unsupported rule cause span required =>
-    obtain ⟨-, -, earlierNone⟩ :=
-      (sliceParser_unsupported_iff slice0 _ wf required).mp ⟨_, _, _, parsed⟩
-    obtain ⟨-, -, lt, ⟨tree, steps, events, trace⟩, every⟩ :=
+    obtain ⟨-, -, -, ⟨tree, steps, events, trace⟩, every⟩ :=
       parserEngine_unsupported_first_witness (sliceParser slice0) _ rule cause span required parsed
-    rw [source, slice] at lt
     rw [source] at every trace
     rw [slice] at every
     obtain ⟨-, -, -, -, hit, -, -, -, -, -, hitCause, first, -⟩ := every required tree steps events trace
-    have none0 := earlierNone slice0 lt
     obtain ⟨pre, post, decomposed, -, later⟩ := (firstOutOfSlice_eq_some_iff slice0 events hit).mp first
     have member : hit ∈ events := decomposed ▸ List.mem_append_right pre List.mem_cons_self
     have judged := trace_outOfSlice_refused trace hit member later
     cases cause with
     | production id =>
       obtain ⟨reported, rule, -⟩ := RefusalCause.ofParseRefusal?_unsupported_production rule id span required
-      exact ⟨_, reported, rule ▸ .outsideProduction slice spec none0 trace first hitCause
+      exact ⟨_, reported, rule ▸ .outsideProduction slice spec trace first hitCause
         (judged.1 id hitCause)⟩
     | nonDecimal radix =>
       obtain ⟨reported, rule, -⟩ := RefusalCause.ofParseRefusal?_unsupported_nonDecimal rule radix span required
-      exact ⟨_, reported, rule ▸ .nonDecimal slice spec none0 trace first hitCause
+      exact ⟨_, reported, rule ▸ .nonDecimal slice spec trace first hitCause
         (judged.2 radix hitCause)⟩
 
 /-- The registered parser's unsupported refusal of a stream whose derivation's first
 out-of-slice event is `hit`, from that derivation. -/
 private theorem unsupported_of_trace {input : Source} {stream : TokenStream} {required : Slice}
     {tree steps events} {hit : SliceEvent} (slice : input.slice = slice0) (lexes : Lexes input stream)
-    (none0 : ¬ ∃ tree steps,
-      Derives grammar slice0 grammar.start stream.parserView.tokens.toList tree steps)
     (trace : DerivesTrace grammar required (eofFileSpan input) grammar.start 0
       stream.parserView.tokens.toList [] tree steps events)
     (first : firstOutOfSlice slice0 events = some hit) :
     ∃ rule span least, ((sliceParser slice0).run stream.parserView).2 =
       some (.error (.unsupported rule hit.cause span least)) := by
+  have none0 := no_slice0_of_trace trace first
   have source : stream.parserView.source = input := lexes.1
   have wf : stream.parserView.WF := lexes.2.1
   obtain ⟨least, ⟨tree', steps', derives⟩, minimal⟩ :=
@@ -615,27 +627,21 @@ theorem parse_refusal_complete {profile : Profile} {route : Route} {input : Sour
       obtain ⟨issue, reported, citation, -⟩ := RefusalCause.ofParseRefusal?_malformed malformedRule cause span
       exact .inl ⟨_, _, run_of_parse route lexed parsed, reported, citation⟩
     · exact .inr (run_of_digitLimit route limited)
-  | outsideProduction slice spec none0 trace first hitCause _ =>
+  | outsideProduction slice spec trace first hitCause _ =>
     rcases registered_tokens spec with ⟨stream, lexed, same⟩ | limited
     · have lexes := Concrete.Lex.Bridge.lexStream_lexes lexed
       obtain ⟨_, _, trace'⟩ := derivesTrace_transport trace same rfl
-      have none0' : ¬ ∃ tree steps,
-          Derives grammar slice0 grammar.start stream.parserView.tokens.toList tree steps :=
-        fun ⟨_, _, derived⟩ => none0 (derives_transport derived same.symm)
-      obtain ⟨unsupportedRule, span, least, parsed⟩ := unsupported_of_trace slice lexes none0' trace' first
+      obtain ⟨unsupportedRule, span, least, parsed⟩ := unsupported_of_trace slice lexes trace' first
       rw [hitCause] at parsed
       obtain ⟨reported, citation, -⟩ :=
         RefusalCause.ofParseRefusal?_unsupported_production unsupportedRule _ span least
       exact .inl ⟨_, _, run_of_parse route lexed parsed, reported, citation⟩
     · exact .inr (run_of_digitLimit route limited)
-  | nonDecimal slice spec none0 trace first hitCause _ =>
+  | nonDecimal slice spec trace first hitCause _ =>
     rcases registered_tokens spec with ⟨stream, lexed, same⟩ | limited
     · have lexes := Concrete.Lex.Bridge.lexStream_lexes lexed
       obtain ⟨_, _, trace'⟩ := derivesTrace_transport trace same rfl
-      have none0' : ¬ ∃ tree steps,
-          Derives grammar slice0 grammar.start stream.parserView.tokens.toList tree steps :=
-        fun ⟨_, _, derived⟩ => none0 (derives_transport derived same.symm)
-      obtain ⟨unsupportedRule, span, least, parsed⟩ := unsupported_of_trace slice lexes none0' trace' first
+      obtain ⟨unsupportedRule, span, least, parsed⟩ := unsupported_of_trace slice lexes trace' first
       rw [hitCause] at parsed
       obtain ⟨reported, citation, -⟩ :=
         RefusalCause.ofParseRefusal?_unsupported_nonDecimal unsupportedRule _ span least
@@ -676,20 +682,20 @@ theorem parse_forbids_unique {input : Source} {rule rule' : RuleId}
   | malformed _ lexes none =>
     cases forbidden' with
     | malformed => rfl
-    | outsideProduction _ lexes' _ trace' => exact (malformed_conflict lexes lexes' none trace').elim
-    | nonDecimal _ lexes' _ trace' => exact (malformed_conflict lexes lexes' none trace').elim
-  | outsideProduction _ lexes _ trace first cause =>
+    | outsideProduction _ lexes' trace' => exact (malformed_conflict lexes lexes' none trace').elim
+    | nonDecimal _ lexes' trace' => exact (malformed_conflict lexes lexes' none trace').elim
+  | outsideProduction _ lexes trace first cause =>
     cases forbidden' with
     | malformed _ lexes' none => exact (malformed_conflict lexes' lexes none trace).elim
     | outsideProduction => rfl
-    | nonDecimal _ lexes' _ trace' first' cause' =>
+    | nonDecimal _ lexes' trace' first' cause' =>
       cases first_unique lexes lexes' trace trace' first first'
       rw [cause] at cause'
       cases cause'
-  | nonDecimal _ lexes _ trace first cause =>
+  | nonDecimal _ lexes trace first cause =>
     cases forbidden' with
     | malformed _ lexes' none => exact (malformed_conflict lexes' lexes none trace).elim
-    | outsideProduction _ lexes' _ trace' first' cause' =>
+    | outsideProduction _ lexes' trace' first' cause' =>
       cases first_unique lexes lexes' trace trace' first first'
       rw [cause] at cause'
       cases cause'
@@ -1162,7 +1168,8 @@ theorem forbids_of_parse_unique {route : Route} {input : Source} {rule rule' : R
       ¬ ∃ tree steps, Derives grammar slice0 grammar.start toks tree steps := by
     cases forbidden with
     | malformed _ lexes none => exact ⟨_, lexes, fun ⟨tree, steps, derived⟩ => none ⟨tree, slice0, steps, derived⟩⟩
-    | outsideProduction _ lexes none0 | nonDecimal _ lexes none0 => exact ⟨_, lexes, none0⟩
+    | outsideProduction _ lexes trace first | nonDecimal _ lexes trace first =>
+      exact ⟨_, lexes, no_slice0_of_trace trace first⟩
   obtain ⟨toks, lexes, none0⟩ := lexes
   cases forbidden' with
   | lexical _ found noDerivation => exact (noDerivation (lexed_of_lexesTo found lexes)).elim
