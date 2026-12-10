@@ -1,5 +1,6 @@
 import Concrete.Stages
 import Concrete.Driver.Registry
+import Concrete.Backend.LCBWordLemmas
 
 /-!
 # How much of slice 0's accepted language the source rows cover (owner, 2026-12-09)
@@ -23,9 +24,14 @@ Usage, from the repository root inside `nix develop`, after `lake build`:
 
     lake env lean --run scripts/checks/compiler/row_coverage.lean [MANIFEST]
 
-It prints one line per shape (`hit` with the rows, or `MISS`) and the count. It exits 1 if a row
-the manifest marks accepted is refused by the front end, 0 otherwise; a missed shape is a
-measurement, not a failure.
+It prints one line per shape (`hit` with the rows, or `MISS`) and the count; a missed shape is a
+measurement, not a failure. It exits 1, and a row is not counted, when the manifest is malformed
+(a line that is not four tab-separated fields, a row before the header, an empty or duplicate id),
+when a `con:` row is not a slice-0 row or its expectation is none of the manifest header's forms,
+or when an accepted row's expectation is not what the registered compiler gives: the front end
+refuses it, the Core evaluator does not exit with its status, or, for a trap row, the registered
+unchecked LCB run does not trap at its slot, or the registered trap table's entry at that slot
+has another kind or another trap line. An expectation is never credited on its own word.
 -/
 
 open ConcreteSpec ConcreteSpec.StageInterface Concrete
@@ -152,25 +158,87 @@ def stderrField (text : String) : Bool :=
 /-- An exit status field: a decimal number at most 255. -/
 def status? (text : String) : Option Nat := text.toNat?.filter (· ≤ 255)
 
-/-- The observation of an accepted row's expectation, `(exit status, trap slot)`, in the exact
-forms of the manifest header: `exit STATUS STDERR`, `trap KIND INDEX STDERR` (non-empty stderr),
-`llvm exit STATUS lcb resource RESOURCE BOUND MEASURED`. `none`: an expectation of another form
-(a refusal, which this measure does not count) or a malformed accepted one (`malformed`). -/
-def observation : List String → Option (Option Nat × Option Nat)
-  | ["exit", status, stderr] =>
-    if stderrField stderr then (status? status).map fun n => (some n, none) else none
-  | ["trap", kind, slot, stderr] =>
-    if !kind.isEmpty && stderr != "-" && stderrField stderr then slot.toNat?.map fun k => (none, some k) else none
-  | ["llvm", "exit", status, "lcb", "resource", resource, bound, measured] =>
-    if !resource.isEmpty && bound.toNat?.isSome && measured.toNat?.isSome then
-      (status? status).map fun n => (some n, none)
-    else none
-  | _ => none
+/-- The bytes of a stderr field (`stderrField`): `-` is empty. -/
+def stderrBytes (text : String) : List UInt8 :=
+  if text == "-" then [] else
+    let digit (c : Char) : Nat := if c.isDigit then c.toNat - '0'.toNat else c.toNat - 'a'.toNat + 10
+    let rec pairs : List Char → List UInt8
+      | a :: b :: rest => UInt8.ofNat (16 * digit a + digit b) :: pairs rest
+      | _ => []
+    pairs text.toList
 
-/-- Whether an expectation claims an accepted run (its first word), so a malformed one is refused
-rather than skipped. -/
-def claimsAcceptance (expect : String) : Bool :=
-  ["exit ", "trap ", "llvm "].any fun (w : String) => expect.startsWith w
+/-- What a `con:` row's expectation claims, in the exact forms of the manifest header. -/
+inductive Claim where
+  /-- `exit STATUS STDERR` (stderr empty: an accepted run prints nothing) or
+  `llvm exit STATUS lcb resource RESOURCE BOUND MEASURED`. -/
+  | exit (status : Nat)
+  /-- `trap KIND INDEX STDERR`, with non-empty stderr. -/
+  | trap (kind : String) (slot : Nat) (stderr : List UInt8)
+  /-- `refuse STATUS KIND RULE PRIMARY RELATED` or `pending-refusal STATUS KIND`: not counted. -/
+  | refusal
+
+/-- The claim of an expectation, or why it is malformed. -/
+def claim : List String → Except String Claim
+  | ["exit", status, stderr] =>
+    match status? status with
+    | some n => if stderr == "-" then .ok (.exit n) else .error "an exit row with stderr bytes"
+    | none => .error "an exit status that is not a number at most 255"
+  | ["trap", kind, slot, stderr] =>
+    match slot.toNat? with
+    | some k => if !kind.isEmpty && stderr != "-" && stderrField stderr then .ok (.trap kind k (stderrBytes stderr))
+      else .error "a trap row without a kind or with empty or malformed stderr"
+    | none => .error "a trap slot that is not a number"
+  | ["llvm", "exit", status, "lcb", "resource", resource, bound, measured] =>
+    match status? status with
+    | some n => if !resource.isEmpty && bound.toNat?.isSome && measured.toNat?.isSome then .ok (.exit n)
+      else .error "a resource row with a malformed resource, bound or measurement"
+    | none => .error "an exit status that is not a number at most 255"
+  | ["refuse", status, kind, rule, primary, related] =>
+    if status.toNat?.isSome && ![kind, rule, primary, related].any (·.isEmpty) then .ok .refusal
+    else .error "a refusal row with a malformed field"
+  | ["pending-refusal", status, kind] =>
+    if status.toNat?.isSome && !kind.isEmpty then .ok .refusal else .error "a refusal row with a malformed field"
+  | _ => .error "none of the manifest header's forms"
+
+/-- The registered production profile at a fixed target. The front end, the Core evaluator, the
+LCB body and its trap table do not depend on the target; LCB's assembly, which this measure does
+not use, does. -/
+def profile := Concrete.Driver.productionProfile .lcb Backend.LCB.Target.x86_64Linux
+  Concrete.Driver.productionSSAWork
+
+/-- The name a manifest row gives a trap kind: `arithmeticOverflow` for overflow, the trap line's
+name otherwise. The same mapping as `registeredTrapKind` in `slice0_bir.lean`, which tests.sh
+checks every trap row with; a script cannot import another script, so it is repeated here. -/
+def trapKindName : ConcreteSpec.Core.TrapKind → String
+  | .overflow => "arithmeticOverflow"
+  | k => k.name
+
+/-- Check an accepted row's claim against the registered compiler: an exit status against the
+Core evaluator on the admitted program (as `slice0_bir.lean` checks it); a trap against the
+registered unchecked LCB run: LCB's evaluator on its body must trap at the claimed slot (the
+registered return-word ABI), and the registered trap table's entry at that slot must have the
+claimed kind and render the claimed trap line. -/
+def verify (src : Source) : Claim → Except String Unit
+  | .refusal => .ok ()
+  | .exit status => do
+    let .ok ast := Concrete.Parse.parseForDriver src | throw "the parser refuses it"
+    let .ok core := Concrete.Admission.prepareParsed .admission ast | throw "admission refuses it"
+    let p := Concrete.Core.toCore core.program
+    unless Concrete.Core.run p (p.body.length + 1) == .exit status do
+      throw s!"the Core evaluator does not exit with {status}"
+  | .trap kind slot stderr => do
+    let .ok carriers := Concrete.Driver.carriers (Concrete.Driver.production profile) .unchecked src
+      | throw "the registered unchecked route refuses it"
+    let lcb := carriers.output
+    let .returned (.word word) := LeanCompilerBackend.Verified.Source.evaluateFunction lcb.body #[] 100000
+      | throw "LCB's evaluator does not return a word on the registered body"
+    unless Concrete.Backend.LCBWordLemmas.decodeReturnWord word == .trap slot do
+      throw s!"the registered run does not trap at slot {slot}"
+    let some entry := lcb.sites[slot]? | throw s!"the registered trap table has no slot {slot}"
+    unless trapKindName entry.kind == kind do
+      throw s!"the registered trap table's slot {slot} has kind {trapKindName entry.kind}, not {kind}"
+    unless (entry.diagnosticLine src.project).map (·.toUTF8.toList) == some stderr do
+      throw s!"the registered trap line of slot {slot} differs from the row's stderr"
 
 def main (args : List String) : IO UInt32 := do
   let manifest := args.headD "tests/manifest.tsv"
@@ -183,17 +251,29 @@ def main (args : List String) : IO UInt32 := do
     if !header then
       if line == "id\tprogram\texpect\tslice" then header := true; continue
       IO.eprintln s!"{manifest}: a row before the header line: {line}"; bad := bad + 1; continue
-    let [id, program, expect, _slice] := line.splitOn "\t"
+    let [id, program, expect, slice] := line.splitOn "\t"
       | IO.eprintln s!"{manifest}: not four tab-separated fields: {line}"; bad := bad + 1; continue
     if id.isEmpty || seen.contains id then
       IO.eprintln s!"{manifest}: empty or duplicate row id `{id}`"; bad := bad + 1; continue
     seen := id :: seen
-    unless program.startsWith "con:" && claimsAcceptance expect do continue
-    let some (exit, trapSlot) := observation (expect.splitOn " ")
-      | IO.eprintln s!"{id}: malformed expectation `{expect}`"; bad := bad + 1; continue
+    unless program.startsWith "con:" do continue
+    if slice != "slice0" then
+      IO.eprintln s!"{id}: a con: row of slice `{slice}`, not slice0"; bad := bad + 1; continue
+    let claimed ← match claim (expect.splitOn " ") with
+      | .ok c => pure c
+      | .error why => IO.eprintln s!"{id}: malformed expectation `{expect}`: {why}"; bad := bad + 1; continue
+    if claimed matches .refusal then continue
     let path := (program.drop 4).toString
+    unless ← (path : System.FilePath).pathExists do
+      IO.eprintln s!"{id}: no file {path}"; bad := bad + 1; continue
     let .ok input := Concrete.Stages.Input.load path (← IO.FS.readBinFile path)
       | IO.eprintln s!"{id}: invalid project path {path}"; bad := bad + 1; continue
+    if let .error why := verify input.stageSource claimed then
+      IO.eprintln s!"{id}: the expectation `{expect}` is not the registered compiler's: {why}"; bad := bad + 1; continue
+    let (exit, trapSlot) := match claimed with
+      | .exit n => (some n, none)
+      | .trap _ k _ => (none, some k)
+      | .refusal => (none, none)
     match frontEnd input.stageSource with
     | .ok program => rows := rows.push ⟨id, program, exit, trapSlot⟩
     | .error why => IO.eprintln s!"{id}: accepted by the manifest, refused here: {why}"; bad := bad + 1
