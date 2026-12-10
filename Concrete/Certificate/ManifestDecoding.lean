@@ -6,7 +6,10 @@ import Concrete.Certificate
 The manifest-decoding examples of `Concrete/Certificate.lean`'s `Sanity` section (each evaluates the
 resolver with `cbv`, the digest with `decide +kernel`). Nothing else uses them, so they build here,
 in parallel with the rest of the certificate controls. The manifest fixtures they share with the
-replay controls (`pinned`, `recorded`, `projectMatches_of`) stay in `Concrete.Certificate`.
+replay controls (`pinned`, `recorded`, `projectMatches_of`) stay in `Concrete.Certificate`. This
+module belongs to the `Concrete` library and only its root imports it, so the library's axiom
+inventory (`scripts/proofs/axioms.sh`) and the trust gate's source and example scans
+(`scripts/proofs/trust_ban.sh`) cover it as they covered these examples in `Concrete.Certificate`.
 -/
 
 namespace Concrete.Certificate
@@ -76,10 +79,18 @@ example : manifestSelection inlineZero = none := by cbv
 example : manifestSelection (pinned "budgets.ssa-work-ticks = 1__0\n") = none := by cbv
 example : manifestSelection (pinned "budgets.ssa-work-ticks = 01\n") = none := by cbv
 
-/-- A manifest pinning 0.2 with a table only a later version could define is refused, by the pin
-gate, before its tables are read. -/
-example : manifestSelection (some "language-rules-version = \"0.2\"\n[policy]\nx = 1\n".toUTF8) = none := by
-  cbv
+open Driver.Project (decodeManifest) in
+/-- A manifest pinning 0.2 with a table only a later version could define is refused, and the
+refusal is the pin gate's, for its pin: under the 0.1 pin the same table is refused by the schema,
+as an unknown table, so the 0.2 manifest's refusal comes from the pin, before its tables are read. -/
+example : manifestSelection (some "language-rules-version = \"0.2\"\n[policy]\nx = 1\n".toUTF8) = none ∧
+    (match decodeManifest "language-rules-version = \"0.2\"\n[policy]\nx = 1\n".toUTF8 with
+      | .error (.languagePin (.unsupported ⟨0, 2⟩ ⟨0, 1⟩) ⟨25, 30⟩) => true
+      | _ => false) = true ∧
+    (match decodeManifest "language-rules-version = \"0.1\"\n[policy]\nx = 1\n".toUTF8 with
+      | .error (.schema (.unknown (.table ["policy"]) ⟨32, 38⟩)) => true
+      | _ => false) = true :=
+  ⟨by cbv, by cbv, by cbv⟩
 
 /-! The bounded parse reads the whole TOML 1.0.0 grammar before the pin gate (ISS-0162 closed): a
 0.2 pin beside a float, a date-time or an array of tables is refused at the pin gate, for its pin,

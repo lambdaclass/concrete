@@ -1466,7 +1466,7 @@ has one entry, against the registered checked run of `return 20 + 22`, whose tra
 empty. The test codec's encodings of a trap table and of a BIR carrier begin with the table's
 entry count (`trapTableBytes_count`), which the kernel evaluates on both runs. The fixtures are
 here; the controls, with the kernel runs of the whole compiler they use, are in
-`ConcreteChecks/Certificate/CarrierSubstitution.lean`. -/
+`Concrete/Certificate/CarrierSubstitution.lean`. -/
 
 /-- The overflow program of the registered unchecked-route controls. -/
 def overflowInput : Stages.Input :=
@@ -2208,7 +2208,7 @@ it, the certificate passes. The version controls change only the recorded versio
 certificate that passes, and the identity controls only the manifest's bytes or their presence.
 Each control records the identity of the manifest it is replayed against unless the identity is
 what it changes. The manifest-decoding examples are in
-`ConcreteChecks/Certificate/ManifestDecoding.lean`; the fixtures they share with the replay controls
+`Concrete/Certificate/ManifestDecoding.lean`; the fixtures they share with the replay controls
 are here. -/
 
 open Driver.Project (ManifestIdentity) in

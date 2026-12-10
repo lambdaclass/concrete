@@ -7,7 +7,10 @@ The controls below were the part of `Concrete/Certificate.lean`'s `Sanity` secti
 whole compiler in the kernel (`answerPairLCB`, `overflowPairLCB`) and the controls built on those
 runs. Nothing else uses them, so they build here, in parallel with the rest of the certificate
 controls, instead of on the build's critical path. The fixtures they share with those controls stay
-in `Concrete.Certificate`.
+in `Concrete.Certificate`. This module belongs to the `Concrete` library and only its root imports
+it, so the library's axiom inventory (`scripts/proofs/axioms.sh`) and the trust gate's source and
+example scans (`scripts/proofs/trust_ban.sh`) cover it as they covered these controls in
+`Concrete.Certificate`.
 -/
 
 namespace Concrete.Certificate

@@ -62,6 +62,8 @@ import Concrete.SSA
 import Concrete.Stages
 import Concrete.Theorem
 import Concrete.Certificate
+import Concrete.Certificate.CarrierSubstitution
+import Concrete.Certificate.ManifestDecoding
 
 import Concrete.Interfaces.Carriers
 import Concrete.SealedEquations.Interfaces.Carriers
