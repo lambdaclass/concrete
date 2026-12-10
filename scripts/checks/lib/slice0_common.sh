@@ -14,7 +14,8 @@
 #     MEM_MB, default 1024) with ENV assignments; OUT.status (exit status, timeout or runner failure),
 #     OUT.stdout, OUT.stderr;
 #   judge EXPECTED_DIR OBS: the observation OBS.* equals the expectation, byte for byte;
-#   build NAME LOG CMD...: run CMD, or print LOG and fail the gate;
+#   build NAME LOG CMD...: run CMD, or print LOG and fail the gate (recorded as step build_step,
+#     default `build`; `cli` for a public CLI build, whose status is the CLI's);
 #   manifest_rows: validated rows, with the bir: inventory checked against the emitter;
 #   cap_out: copy stdin to stdout, failing above 1 MiB: every command output a gate captures
 #     into a variable goes through it, so no producer can grow the gate's shell (which may run
@@ -23,7 +24,8 @@
 #     CONCRETE_TEST_OUTCOMES (nothing when it is unset), for a caller that classifies a run from
 #     statuses the gate controls instead of its output (scripts/checks/compiler/wrong_compiler.lean).
 #     The gate records `library build RC` (the build of Concrete), `NAME build RC` for each `build`
-#     (a row's native build among them), `NAME emit RC` for each source or BIR row's emit,
+#     (a row's native build among them; `NAME cli RC` for a public CLI build of a row),
+#     `NAME emit RC` for each source or BIR row's emit,
 #     `NAME llvm|lcb ok|differs|incomplete` for each judged run, and on exit `gate fail F` (the
 #     gate's `fail` flag) and `gate exit RC` (its final status). The variable is not passed on to
 #     nested gates, which report through their exit status.
@@ -142,7 +144,7 @@ build() {
   local rc=0
   shift 2
   "$@" >"$log" 2>&1 || rc=$?
-  record_outcome "$name" build "$rc"
+  record_outcome "$name" "${build_step:-build}" "$rc"
   [ "$rc" = 0 ] || { cat "$log" >&2; echo "slice0: $name: build failed: $*" >&2; exit 1; }
 }
 

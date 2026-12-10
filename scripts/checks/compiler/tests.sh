@@ -530,7 +530,7 @@ check_backend_limit() {
     "$resource" "$measured" "$bound" >"$d/lcb-expected.stderr"
   printf '%s\n' "$status" >"$d/expected/status"
   : >"$d/expected/stderr"
-  build "$path [llvm]" "$d/llvm-build.log" bounded "$native_secs" "${cli[@]}" \
+  build_step=cli build "$path [llvm]" "$d/llvm-build.log" bounded "$native_secs" "${cli[@]}" \
     build "$path" -o "$d/llvm" --backend llvm
   observe "$d/llvm/llvm.exe" "$d/llvm-run" 10 20
   count=$((count + 1))

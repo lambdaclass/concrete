@@ -829,7 +829,8 @@ structure RowsRun where
   failFlag : Bool
   /-- Each row with records, and its class. -/
   rows : List (String × RowClass)
-  /-- The run stopped at a row's emit refused by the compiler (that row's emit is the last record). -/
+  /-- The run stopped at a row the compiler refuses: its emit exited 19 or its public CLI build
+  with a refusal class, and that is the last record. -/
   stoppedByRefusal : Option String
 
 /-- Read a `tests.sh rows` run. Its exit status 3 is the gate's INCOMPLETE (a bounded run, or a
@@ -845,9 +846,20 @@ def readRows (r : Run) (records : List Record) : Except (String × String) RowsR
   let rows := names.map fun n => (n, rowClass records n)
   for (n, c) in rows do
     if let .incomplete why := c then throw ("INCOMPLETE", s!"row {n}: {why}")
+  -- Another build the gate needs (the CLI's `lake build`, say) that fails is a tool failure.
+  for r in records do
+    if r.step == "build" && r.name != "library" && !names.contains r.name && r.value != "0" then
+      throw ("INCOMPLETE", s!"{r.name}: build exited {r.value}")
+  -- A public CLI build of a row (`cli`) exits with one of the CLI's refusal classes (1 to 4,
+  -- `Refusal.exitCode`) when the compiler refuses it; any other failure is a crash or a tool's.
+  for r in records do
+    if r.step == "cli" && !(["0", "1", "2", "3", "4"].contains r.value) then
+      throw ("INCOMPLETE", s!"{r.name}: the CLI exited {r.value}")
   let last := (records.filter (·.name != "gate")).getLast?
   let stoppedByRefusal := match last with
-    | some r => if exit != 0 && r.step == "emit" && r.value == "19" then some r.name else none
+    | some r =>
+      if exit != 0 && ((r.step == "emit" && r.value == "19") || (r.step == "cli" && r.value != "0"))
+      then some r.name else none
     | none => none
   let failFlag := recorded records "gate" "fail" == some 1
   let runnable := library == 0
@@ -924,7 +936,7 @@ def measure (base slot out : FilePath) (m : Mutant) : IO Verdict := do
       s!"FAIL (exit {rowsRun.exit}): {"; ".intercalate parts}"
   -- A registered row the mutant refuses to build is that effect, not a check that stops it.
   let mut effects : List (Effect × String) := match rowsRun.stoppedByRefusal with
-    | some n => [(.refuses, s!"registered row {n}: {clip 200 (tailLines 1 (registered.out.splitOn "\nBounded runs:").head!)}")]
+    | some n => [(.refuses, s!"registered row {n}: {clip 200 (tailLines 3 (registered.out.splitOn "\nBounded runs:").head!)}")]
     | none => []
   -- The witnesses, after the registered rows.
   writeWitnesses slot m
@@ -953,7 +965,7 @@ def measure (base slot out : FilePath) (m : Mutant) : IO Verdict := do
         match rowClass records s!"wc_{name}" with
         | .ok => pure ()
         | .refused =>
-          effects := effects ++ [(.refuses, s!"row {name}: {clip 200 (tailLines 1 (pass.out.splitOn "\nBounded runs:").head!)}")]
+          effects := effects ++ [(.refuses, s!"row {name}: {clip 200 (tailLines 3 (pass.out.splitOn "\nBounded runs:").head!)}")]
         | .differs => effects := effects ++ [(.miscompiles, s!"row {name}: {clip 200 failLine}")]
         | .incomplete why => return verdictOf rowsVerdict "?" s!"INCOMPLETE: witness row {name}: {why}"
         | .unobserved => unobserved := unobserved ++ [name]
