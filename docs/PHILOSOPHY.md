@@ -21,9 +21,9 @@ Contents:
 
 ## What Concrete is for
 
-**Concrete is a fully proven systems programming language with no garbage collector, where you can
-know everything a program does: what it does, what it may touch, whether it can fail or stop, and
-what is proved about it.** "Fully proven" means compiler correctness proved end to end, with every
+**The goal: Concrete is a fully proven systems programming language with no garbage collector,
+where you can know everything a program does: what it does, what it may touch, whether it can fail
+or stop, and what is proved about it.** "Fully proven" means compiler correctness proved end to end, with every
 unproven step named as an explicit assumption and never silently trusted, and a program's own
 correctness proved by Lean theorems about it. This states the project's goal: each guarantee holds
 only as its evidence lands, and native claims remain conditional on their named assumptions

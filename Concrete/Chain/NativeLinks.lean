@@ -17,8 +17,8 @@ and from the Slice 0 source semantics, so that they are proved here rather than 
   (`linkInputs_image_launch`, `linkInputs_image_run`);
 * on LLVM, `P_llvm_module_wf`, `P_toolchain[llvm]` and `P_link_inputs` compose from the run's
   exact module pair to its ordered link inputs (`llvm_modules_linkInputs`);
-* the source program corresponds with the image (`Premises.SourceImageObservations`) once an
-  upper execution that the source matches refines the image's process (`sourceImage_of`); on
+* the source program corresponds with the image (`Premises.SourceImageObservations`) once the
+  image's process refines an upper execution that the source matches (`sourceImage_of`); on
   LLVM that execution is the native module model of the exact module pair, matched to the source
   by ISS-0156 through `P_llvm_module_semantics` (`llvm_sourceImage`); on LCB it is the registered
   output's execution, matched to the source by the run conclusion (`lcb_sourceImage`).
@@ -207,8 +207,8 @@ end Image
 
 /-! ## The source program and the image -/
 
-/-- The source program corresponds with the image once an upper execution `upper` at `u`, whose
-terminations and divergences the source program matches, refines the image's process under the
+/-- The source program corresponds with the image once the image's process refines an upper
+execution `upper` at `u`, whose terminations and divergences the source program matches, under the
 launch and run conditions, and the image observes something under the run conditions whenever
 the source program does. -/
 theorem sourceImage_of {Env : Type} {profile : ImageTheorem.Profile}
@@ -248,9 +248,9 @@ theorem llvm_modules_linkInputs {Env : Type} {profile : ImageTheorem.Profile}
 /-- **LLVM source to image.** A safe source program that ISS-0156's conclusion matches with every
 behavior the trusted LLVM interpretation gives the exact module pair corresponds with the image
 of every build satisfying the named LLVM-path premises at that pair: `P_llvm_module_semantics`
-relates the native module model to that interpretation, the module pair refines the link inputs
-(`llvm_modules_linkInputs`) and the link inputs the image (`linkInputs_image_launch`,
-`linkInputs_image_run`), and observation progress follows from the liveness premises because
+relates the native module model to that interpretation, the link inputs refine the module pair
+(`llvm_modules_linkInputs`) and the image's process refines the link inputs
+(`linkInputs_image_launch`, `linkInputs_image_run`), and observation progress follows from the liveness premises because
 neither the module model nor the source program diverges (`source_not_diverges`). -/
 theorem llvm_sourceImage {Env : Type} {profile : ImageTheorem.Profile}
     {platform : TargetReference Env profile.target} {n : NativeModels Env profile platform}
@@ -335,9 +335,9 @@ theorem lcb_output_linkInputs {Env : Type} {profile : ImageTheorem.Profile}
   exact refines_trans body (refines_trans premises.2.2.1
     (refines_trans premises.2.2.2.1 premises.2.2.2.2.1))
 
-/-- **LCB output to image** (`Premises.LCBOutputImage`): the output refines the link inputs
-(`lcb_output_linkInputs`) and the link inputs the image's process (`linkInputs_image_launch`,
-`linkInputs_image_run`); an output whose execution observes something never diverges
+/-- **LCB output to image** (`Premises.LCBOutputImage`): the link inputs refine the output
+(`lcb_output_linkInputs`) and the image's process refines the link inputs
+(`linkInputs_image_launch`, `linkInputs_image_run`); an output whose execution observes something never diverges
 (`lcb_not_diverges_of_observes`), so neither does the image's decoded process, and the image
 observes something under the run conditions (`image_observes`). -/
 theorem lcb_outputImage {passes : Premises.Bundle} {route : Route} {profile : ImageTheorem.Profile}
@@ -355,8 +355,8 @@ theorem lcb_outputImage {passes : Premises.Bundle} {route : Route} {profile : Im
   exact lcb_not_diverges_of_observes _ _ observes m mDiverges
 
 /-- **LCB source to image.** The run conclusion's source program, refined by the registered output
-(`SourceLCBRefines`), corresponds with the image of a build whenever the output's execution
-refines the image's process under the launch and run conditions and the image observes something
+(`SourceLCBRefines`), corresponds with the image of a build whenever the image's process
+refines the output's execution under the launch and run conditions and the image observes something
 when the output does (`lcb_outputImage`): the output's execution is never stuck
 (`BehaviorRefinement`'s target safety) and never diverges, since a divergence would be a source
 divergence (`source_not_diverges`), so it observes something. -/
