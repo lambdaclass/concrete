@@ -745,9 +745,12 @@ def runMutant (base slot out : FilePath) (m : Mutant) : IO Verdict := do
   if !rowWitnesses.isEmpty then
     if rowsRunnable then
       let pass ← sh slot (bounded rowsLimit
-        s!"CONCRETE_TEST_MANIFEST={witnessManifest} CONCRETE_TEST_MANIFEST_SKIP_CONTROLS=1 bash scripts/checks/compiler/tests.sh rows")
+        s!"env CONCRETE_TEST_MANIFEST={witnessManifest} CONCRETE_TEST_MANIFEST_SKIP_CONTROLS=1 bash scripts/checks/compiler/tests.sh rows")
       IO.FS.writeFile (logs / "witness-rows.log") pass.out
       if timedOut pass then return incomplete "tests.sh rows (witness pass)" rowsLimit
+      unless (pass.out.splitOn "wc_").length > 1 || (pass.out.splitOn "tests/wrong_compiler/").length > 1 do
+        return verdictOf rowsVerdict "not run"
+          s!"HARNESS ERROR: the witness pass printed no witness row (exit {pass.code}): {clip 200 (tailLines 1 pass.out)}"
       for name in rowWitnesses do
         let mine := (lines pass.out).filter fun l =>
           [s!"wc_{name} [", s!"wc_{name}:", witnessPath name].any fun marker => (l.splitOn marker).length > 1
