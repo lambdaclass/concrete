@@ -350,8 +350,8 @@ def scan_checks(pattern, paths, code_pattern=None):
 
 
 FIRST_COMMAND = re.compile(r"(namespace|open|section|def|theorem|structure|inductive|abbrev|#guard_msgs)\b")
-# A source of the checks library may open with any of these commands, at column 0.
-FIRST_COMMAND_CHECKS = re.compile(r"(namespace|open|section|def|theorem|structure|inductive|abbrev|#guard_msgs|private|noncomputable|set_option|example|elab|local|@\[|variable|universe|instance|lemma|macro|syntax|notation|attribute)\b")
+# The checks library's sources may also open with an option (`set_option maxRecDepth …`).
+FIRST_COMMAND_CHECKS = re.compile(r"(namespace|open|section|def|theorem|structure|inductive|abbrev|#guard_msgs|set_option)\b")
 FIRST_COMMAND_TACTICS = re.compile(r"(namespace|syntax|macro|macro_rules)\b")
 
 # Whitelist grammar for `ConcreteSpec/Tactics/*.lean` (pure tactic templates only):
