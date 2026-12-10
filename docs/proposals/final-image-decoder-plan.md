@@ -1,8 +1,10 @@
 # R-0754 round 4 plan: the checker's instruction decoder
 
 Status: plan, written in round 3 (2026-12-09). Nothing here is decided. The first checked target
-is still an open owner question ([R-0754](../../ROADMAP.md#r-0754),
-[record](../decisions.md#decided-2026-12-09-final-image-checker)), so the plan covers both choices.
+was then an open owner question ([R-0754](../../ROADMAP.md#r-0754),
+[record](../decisions.md#decided-2026-12-09-final-image-checker)), so the plan covers both choices;
+the owner chose aarch64-linux, with no libc in checked images, on 2026-12-10
+([record](../decisions.md#decided-2026-12-10-libc-target)).
 It answers the round-1 review's finding N2: the census decoders accept undefined x86 `0F` opcodes
 as forms (`Concrete/NativeImage/Census/X86_64.lean`, the `else some (true, .none)` arm of the
 `0F` table), so their "0 undecoded" count describes their tables, not the ISA, and the checker's

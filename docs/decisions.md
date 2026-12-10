@@ -14,6 +14,50 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
+<a id="decided-2026-12-10-libc-target"></a>
+## Decided 2026-12-10 — Slice 0's checked Linux images link no libc; aarch64-linux is the first checked target
+
+Source: owner
+
+Context: the [final-image checker decision](#decided-2026-12-09-final-image-checker) left two
+questions open: whether slice 0's Linux images drop libc for a direct-syscall start, and which
+target the checker covers first (with, raised in review, whether slice 0 waits for the later
+targets). Codex and agy answered both independently and agreed on every point. Their answers are
+kept outside the repository, in the coordinator's decision workspace
+`concrete-coord/decision-libc-target/`: `agy.out` (whole file) and `codex.out` (the final answer,
+from line 3949 to the end).
+
+Owner, 2026-12-10, verbatim: "okay go ahead with their decisions".
+
+Decided by the owner, adopting that recommendation:
+
+1. Slice 0's checked Linux images link no libc. They start at a Concrete-owned `_start` and make
+   the `write` and `exit_group` system calls directly. Static musl stays pinned for development
+   comparisons and for later hosted slices ([R-0621](../ROADMAP.md#r-0621) and R-0705).
+2. aarch64-linux is the first checked target. The checker uses the six DeepMind Arm64 ISA files
+   (`Syntax`, `Decode`, `Memory`, `State`, `Float`, `Eval` under `Arm64/Trusted/ISA/`),
+   unmodified: google-deepmind/code-verification at `8c8d371f1962ac73435c8eb148678991f5c3470d`,
+   as vendored by upstream NoCompiler (h5i-dev) at `3b788e97279253f0fe925c74255aa281d9b0831c`.
+3. Slice 0 closes on that one target. x86_64-linux comes second, adapted from the private
+   LambdaClass `nocompiler-x86` once its decoder's prefix bugs are fixed, and aarch64-macos third.
+   Both land alongside slice 1 under [R-0505](../ROADMAP.md#r-0505), before LP0.
+
+This amends two earlier records. The 2026-12-07 baseline of static linking against pinned Nix
+musl (owner, verbatim: "i think i prefer static") stays for unchecked development builds and for
+later hosted profiles; a checked slice-0 Linux image is still static and has no `PT_INTERP`, but
+contains no musl code. It also answers the open questions of the
+[final-image checker decision](#decided-2026-12-09-final-image-checker) on the first target and
+the libc start-up, and replaces the order recorded there (x86_64-linux, then aarch64-linux, then
+aarch64-macos).
+
+The pre-commit gate both answers required before vendoring the six files (round 5 of R-0754) is
+recorded with its evidence in
+[the NoCompiler research notes](project/research/2026-12-09-nocompiler/README.md#deepmind-arm64-gate-2026-12-10).
+
+Consequence for the [bar decision](#decided-2026-12-09-top-bar)'s item 7 (the coordinator's
+reading, not the owner's words): since slice 0 closes on aarch64-linux, the x86 host's hardware
+conformance run needs an x86-64 Lean model and so waits for the x86_64-linux target.
+
 <a id="decided-2026-12-09-top-bar"></a>
 ## Decided 2026-12-09 — Slice 0 meets the CakeML/seL4 bar
 
@@ -103,7 +147,8 @@ Coordinator's proposals (not the owner's words; open to owner review):
 
 Open, not decided:
 
-- Item 7 on the x86 host: an x86 host can only test an x86-64 model. No Lean x86-64 ISA model
+- Item 7 on the x86 host (the target question it waited on was answered on 2026-12-10,
+  [record](#decided-2026-12-10-libc-target)): an x86 host can only test an x86-64 model. No Lean x86-64 ISA model
   exists today: LCB's verified first path covers only `aarch64-apple-darwin` leaf functions and
   `x86_64-linux` goes through LCB's unverified compatibility backend, and NoCompiler has no Lean
   x86-64 model. If the first checked target is aarch64-linux (the
@@ -167,7 +212,9 @@ functions, observes no system calls and rejects `svc`, so it covers only the bod
 
 Open, not decided:
 
-- Which target the checker covers first, and (a question raised in review, not by the owner)
+- Answered on 2026-12-10 ([record](#decided-2026-12-10-libc-target)): aarch64-linux first, and
+  slice 0 closes on it; the libc question below is answered there too. The question as it stood:
+  which target the checker covers first, and (a question raised in review, not by the owner)
   whether slice 0 waits for the later targets. The coordinator's record of the answer lists
   x86_64-linux first, then aarch64-linux, then aarch64-macos. Starting with aarch64-linux is
   proposed, because NoCompiler's AArch64 model can be reused and NoCompiler has no Lean x86-64

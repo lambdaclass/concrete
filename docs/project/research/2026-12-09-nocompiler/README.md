@@ -153,3 +153,70 @@ These lines count against slice 0's size budget separately from Concrete's own, 
 The Linux entry state (`Concrete/NativeImage/LinuxEntry.lean`, round 3) is Concrete's own, written
 from the Linux v6.12 sources it cites; nothing in it comes from NoCompiler (in particular not from
 `Linux/Handoff.lean`).
+
+<a id="deepmind-arm64-gate-2026-12-10"></a>
+## DeepMind Arm64 pre-commit gate (2026-12-10)
+
+The [2026-12-10 decision](../../../decisions.md#decided-2026-12-10-libc-target) made aarch64-linux
+the first checked target, using the six DeepMind ISA files `Arm64/Trusted/ISA/{Syntax,Decode,
+Memory,State,Float,Eval}.lean`. Before vendoring them, R-0754 round 5 ran the one-day gate both
+recommendations asked for, on Concrete commit `0e7e69c5f` (the branch after merging `main` at
+`738819ae4`), toolchain `leanprover/lean4:v4.35.0`, inside `nix develop`, `LEAN_NUM_THREADS=4`.
+
+Identity. Fresh shallow fetches of google-deepmind/code-verification at
+`8c8d371f1962ac73435c8eb148678991f5c3470d` (`arm64-semantics/Arm64/Trusted/ISA/`) and h5i-dev/NoCompiler
+at `3b788e97279253f0fe925c74255aa281d9b0831c` (`lean/isa/aarch64/Arm64/Trusted/ISA/`) hold the same six
+files byte for byte, and so does the private `nocompiler-x86` clone at `4586253`. The upstream
+`LICENSE` (Apache-2.0 text) is identical in all three. DeepMind's own pin is `leanprover/lean4:v4.35.0`,
+Concrete's pin.
+
+| File | Lines | SHA-256 |
+| --- | ---: | --- |
+| `Syntax.lean` | 631 | `dedc1859608b75d8fe10576fd43c8eb2041f14011145a21e5aed42b6cf50c809` |
+| `Decode.lean` | 1299 | `f224b85fecc5477ccc36efe52039e75180aa88e6ff32fa718c24cf3e8f73741d` |
+| `Memory.lean` | 397 | `afada0134896ef7fe6da00905711ca29372dbfd8ec49767276209a112dd615ba` |
+| `State.lean` | 738 | `6461e39d412ee4e461771ed33f43b59a8ceed1a835af70292cc52fda224678d1` |
+| `Float.lean` | 793 | `e2b27d5f7aa3e6199b5839cbaa945a9db9ab4fc45450e2e63fd740a361fdf689` |
+| `Eval.lean` | 3072 | `557e7ba80faaab39e9217eac86313b7efa7680705989916f27a58ee9c2125abd` |
+| `LICENSE` | | `cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30` |
+
+1. Build under Concrete's pin and flags: passed with no edit. A scratch Lake package with the six
+   files under their own module names (`Arm64.Trusted.ISA.*`), library options
+   `warningAsError = true` and `autoImplicit = false`, built all six (about 12 s). The Lean 4.35
+   module-system headers (`module`, `public import`, `@[expose] public section`) need no change
+   at this pin. A file without a `module` header (as all of Concrete's are) imports them and
+   reduces through them in the kernel: `(Arm64.decode 0xd4000001#32).isSome = true` (`svc #0`)
+   holds by `decide +kernel`.
+2. Trust ban and lexer: the bodies pass; the header grammar did not. `lean_lex.py` in its
+   `scan`, `scan-compiler` and `scan-evidence` modes, with `trust_ban.sh`'s patterns, reports no
+   trust word, syntax extension, option, meta command or initialization attribute in the six
+   files (no `sorry`, `axiom`, `native_decide`, `bv_decide`, `unsafe`, `implemented_by`, `extern`,
+   `set_option`, `macro`, `syntax` or `elab`). It reports only the module-system header, which its
+   header grammar did not know: the `module` line (the header must end in a command at column 0),
+   each `public import` line (an `import` outside the header), and in `Syntax.lean`, which imports
+   nothing, `@[expose] public section` as the first command. That is a gap in the gate's grammar,
+   not a finding in the files; round 5 closes it with a vendored-header policy that admits
+   exactly that header shape for exactly the six vendored files and has its own negative controls
+   (see "Vendored into Concrete" below).
+3. External re-check: passed. The 3,412 constants the six modules declare (every constant except
+   42 `_private` and 2 hygienic names, which the exporter cannot take on its command line and
+   which enter through the dependency closure where used; 15 of the 3,456 are compiler-generated
+   `_unsafe_rec` definitions) were exported with their dependency closure by the pinned
+   lean4export (`5a9a355d`, 31.7 MB, no diagnostics). The pinned con-leche (`ae1f3198`) in
+   `--verified --jobs=1` accepted 7,022 declarations; the pinned nanoda (`998e0a84`), with only
+   the standard axioms permitted, checked 7,656 declarations with no errors. The export declares
+   exactly three axioms: `propext`, `Quot.sound` and `Classical.choice`. The six files state no
+   theorem of their own; the 1,275 theorems are generated (equation lemmas, `sizeOf` and
+   `noConfusion` facts).
+4. Licence: Apache-2.0. Each file carries Google LLC's copyright and licence header, and the
+   Apache-2.0 text is upstream's `LICENSE`. Only the six files and that `LICENSE` are copied,
+   never as a git dependency. Nothing from NoCompiler's `lean/LPS/` (LGPL and MIT material) or
+   its GPL-3.0 history is copied.
+5. aarch64-linux runner: GitHub's hosted `ubuntu-24.04-arm` runs the required landing job
+   "Nix package (aarch64-linux)" (`.github/workflows/lean_action_ci.yml`), which builds the
+   package natively, rebuilds the committed aarch64-linux slice-0 images and runs them, checking
+   exit status, stdout and stderr (`nix/QualifyPolicy.lean`). The on-demand exhaustive
+   differential run uses the same runner for aarch64 (`slice0-exhaustive.yml`). The gap: no
+   self-hosted aarch64-linux runner exists, so heavier native observation work (R-0746's
+   hardware vectors on the aarch64 server, the exhaustive run's bound) runs on a 4-vCPU hosted
+   runner or by hand on the aarch64 server.
