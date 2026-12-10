@@ -214,11 +214,13 @@ the kernel) takes about 3.6 s by the list form against 138 s and 25 GB by the ar
 takes 26 s against 0.3 s for the byte lists, so the terms compare lists. A receipt near the record
 limits is far costlier: the limit scan alone of a receipt with `2 ^ 16 + 1` execution-trust
 entries took 24.6 s and 7.6 GB, and the whole term on it did not finish in 147 s and 30 GB. So the
-replay-level limit controls (`ConcreteChecks/Evidence/ReplayLimits.lean`) evaluate in the kernel the
-checked term on the width controls' receipts, the limits on the files of 64 and 65 nested nodes, and
-the run and a base record once; what the count and length bounds decide of the receipts with large
-execution-trust lists is proved from the base record's tree and the lists' lengths
-(`Wire.Tree.within_encode`), and the checked term is not evaluated on those files. Re-running the
+replay-level limit controls (`ConcreteChecks/Evidence/ReplayLimits.lean`) reduce the checked term on
+each control receipt to the record limits on its file (the receipt the producer records from one run
+and base record, evaluated once), and the kernel evaluates the limits on the width controls' files
+and on the files of 64 and 65 nested nodes; what the count and length bounds decide of the receipts
+with large execution-trust lists is proved from the base record's tree and the lists' lengths
+(`Wire.Tree.within_encode`), and neither the checked term nor the limits are evaluated on those
+files. Re-running the
 compiler by reduction is Slice 0's method; per-pass witnesses (R-0582) replace it after Slice 0
 without changing the schema (graph nodes) or this procedure (step 3 checks the witnesses instead).
 
@@ -246,10 +248,11 @@ reads numbers of at most 70 bits, and the recursion of the reader and the re-enc
 `Concrete.Evidence.Tree` ("Limits") accounts. The controls at each bound, accepted at the bound
 and refused one past it, are in `ConcreteChecks/Evidence/Codecs.lean`, the byte bound at the
 production 1 MiB. `ConcreteChecks/Evidence/ReplayLimits.lean` controls the limits on the checked
-terms themselves. The width and count controls are on `Replay.check`: each takes two receipts that
-the guard-free term (`Replay.checkWith Records.receiptFile.read`) accepts, one at the bound, which
-replay accepts, and one past it, which replay refuses. A term that bypassed the guard would accept
-both, so the controls fail. The byte bound is stated for all three terms: each refuses every file
+terms themselves. The width, count and byte controls are on `Replay.check`: each takes two produced
+receipts that the guard-free term (`Replay.checkWith Records.receiptFile.read`) accepts, one at the
+bound, which replay accepts, and one past it, which replay refuses (for bytes, the receipt whose file
+is the magic and 1 MiB, and one a byte longer). A term that bypassed the guard would accept both, so
+the controls fail. The byte bound is also stated for all three terms: each refuses every file
 longer than the magic and 1 MiB. No receipt nests more than 21 nodes and no refusal certificate more
 than 37 (`Records.receipt_depth`, `Records.refusalCertificate_depth`), so the depth bound refuses no
 record a guard-free term accepts (`Records.within_receipt`, `Records.within_refusal`) and no control

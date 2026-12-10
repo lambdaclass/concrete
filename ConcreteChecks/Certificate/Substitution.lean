@@ -21,8 +21,8 @@ open Controls
 
 /-! #### Substitution between registered carriers
 
-The controls above record a digest other than the producer's. These record the producer's digest
-of another registered program's carrier instead (that program's certificate's, `lcbCertificateOf`).
+The digest controls of `ConcreteChecks.Certificate` record a digest other than the producer's. These
+record the producer's digest of another registered program's carrier instead (that program's certificate's, `lcbCertificateOf`).
 Every carrier digest hashes the carrier's canonical encoding
 (`Wire.Canonical.payload`), which is injective (`payload_injective`), so a substitution is refused
 as soon as the two carriers differ; the kernel evaluates, on both registered runs, which part of

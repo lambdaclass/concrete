@@ -459,7 +459,7 @@ output `output`. For Slice 0 this is the checked route of the production bundle,
   certificate recording any bound the program still fits describes the same run and passes.
 * The image stack bound is not read by the run at all: it only indexes the carriers' types, so this
   check does not bind it, and a certificate recording any image stack bound passes with the same
-  run (`registeredLLVMPreLinkChecks` holds at every native profile). It constrains the produced
+  run (`llvmChecksAt` in `ConcreteChecks.Certificate.Fixtures` holds at every native profile). It constrains the produced
   image, so it belongs to the image step (`Premises.Slice0LCBImage`'s stack premise
   `P_image_stack` and the receipt's image binding, ISS-0157). -/
 def InstanceRunAt {key : Driver.InstanceKey} (inst : Driver.ExecutableInstance key)

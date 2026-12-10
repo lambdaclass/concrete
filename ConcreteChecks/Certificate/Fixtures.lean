@@ -693,13 +693,6 @@ theorem refusalChecksAt (input : Stages.Input) {manifest : Option ByteArray} {st
   exact Evidence.Replay.registryRefusalChecks_of (i := refusalInputs input manifest backend target) version
     identity graph (stageProject selected limit) replayed testEnv_identity trivial
 
-/-- A refusal certificate of the test build exists wherever the kernel evaluates the producer to
-one. -/
-theorem refusalOf_eval {input : Stages.Input} {stage : RefusalStage} {refusal : Refusal}
-    {manifest : Option ByteArray} (h : (refusalOf input stage refusal manifest).isSome = true) :
-    ∃ c, refusalOf input stage refusal manifest = some c :=
-  Option.isSome_iff_exists.mp h
-
 /-! ### Profiles
 
 The LLVM production profile of `concrete build --backend llvm` on x86_64 Linux and its variants,
