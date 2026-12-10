@@ -5,8 +5,9 @@ import ConcreteChecks.StageInterfaces.Backend.StackBound.CallGraph
 # Analyzer results at scale
 
 Control 3 of `ConcreteChecks.StageInterfaces.Backend.StackBound`: a 30-layer diamond chain
-(`2^30` call paths) evaluated by the kernel, and 4,000-function graphs evaluated by compiled code.
-These check results at scale; they measure no running time.
+(`2^30` call paths), whose analysis the kernel evaluates once, and 4,000-function graphs evaluated
+by `run_cmd` (the Lean evaluator, not the kernel). These check results at scale; they measure no
+running time.
 -/
 
 namespace ConcreteChecks.StageInterfaces.Backend.StackBound

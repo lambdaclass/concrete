@@ -6,10 +6,11 @@ import ConcreteChecks.StageInterfaces.Backend.StackBound.BodyFrame
 # Interim Coordinator Ruling controls for `[policy] max-stack-bytes`
 
 Control 5 of `ConcreteChecks.StageInterfaces.Backend.StackBound`: the 2026-12-09 interim
-Coordinator Ruling. `[policy] max-stack-bytes` resolves through `Driver.Project.resolve` and
-`Driver.imageStackBytesOf`; `Driver.productionProfile` keeps `maxImageStackBytes` at
-`Driver.productionImageStackBytes` on both backends; `Driver.build` succeeds on both; both
-backends' stack facts report `notEstablished` for every budget.
+Coordinator Ruling. `[policy] max-stack-bytes` of `1`, `31`, `32` and `8388608` resolves through
+`Driver.Project.resolve` and `Driver.imageStackBytesOf`; `Driver.productionProfile` keeps
+`maxImageStackBytes` at `Driver.productionImageStackBytes` (8 MiB) on both backends;
+`Driver.build` succeeds on both for `fn main() -> u8 { return 20 + 22; }`; and both backends'
+stack facts report `notEstablished` at each of those four budgets.
 -/
 
 namespace ConcreteChecks.StageInterfaces.Backend.StackBound

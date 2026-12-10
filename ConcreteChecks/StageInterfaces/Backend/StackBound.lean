@@ -59,7 +59,8 @@ Controls covered:
      different function array accept a graph whose direct call is unresolved; `certValid`, which
      builds its own index, refuses it, as does `analyzeCallGraph`
 3. Scaling controls (B1):
-   - 30-layer diamond chain (62 functions, 120 edges, `2^30` paths) verified by `decide +kernel`
+   - 30-layer diamond chain (62 functions, 120 edges, `2^30` paths): the analysis evaluated once by
+     `decide +kernel`, and both budget checks decided on that report
    - 4,000-function graphs (chain, ring SCC, star SCC, 2,000 chained 2-node SCCs, duplicate-at-end)
      and a leaf with 4,000 distinct premises each occurring twice, each checked for its exact
      result, plus a deterministic hash-index bucket-spread check on `buildFnIndex`. These check
