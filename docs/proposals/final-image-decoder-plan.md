@@ -279,8 +279,12 @@ It is discharged in step 5 below (binding to the source), per backend:
         diagnostics.length.
     Where w0 is x0 at s truncated to 32 bits.
   The other arms of EmitLLVM's return lowering (`.ret none`, a u32, u64, other-width or flag
-  value) have no BIR observation (BIR's terminal projection is none there), so a native return
-  from one of them would match a stuck BIR state; the clause is what excludes them.
+  value) have no BIR observation from the projection's return arm: at a state that is not
+  resource-exhausted, whose PC is past its block's ops, RegView.terminalObservation reaches the
+  block's terminator and gives none for them. It gives an observation before examining the
+  terminator in two cases, `.resourceExhausted` when the state is resource-exhausted and an
+  instruction trap when `opTrap` holds at the op under the PC; the simulation excludes those
+  (below), and the clause is what excludes the other return arms.
   Consumed by O-IW's LLVM discharge. Where each part comes from: the existence of σ for each
   native return is the body simulation's (step 4, native-to-BIR direction); BIR's target safety
   (ProgramSafe, Concrete/Interfaces/Behavior.lean:8, from the registered BIR refinement and
@@ -317,11 +321,11 @@ theorem check_sound (bytes : LEBytes) (cert : Certificate) (ok : check bytes cer
   with stderr equal to `o`'s;
 - **terminates**: every execution whose steps satisfy `StderrReady` stops within `cert.bound`
   steps. `StderrReady` is the aarch64-linux statement of `P_stderr_exit`, the stderr-and-exit
-  part of `RunReady` (`Concrete/Theorem.lean:317`): every `write` at `svc #0` to fd 2 of
-  `count > 0` bytes, all readable, returns some `k`, `0 < k ≤ count`, delivering the first `k`
-  bytes, and never fails, blocks forever or is ended by `SIGPIPE`; a `write` of `0` bytes or of a
-  buffer not all readable is not constrained, and `SIGILL` at a UDF word is a step it allows. `RunReady` must be read with that content on this target:
-  short writes are within it, so a claim that needs whole-buffer writes from it is not.
+  part of `RunReady` (`Concrete/Theorem.lean:317`); its documentation in
+  `Concrete/NativeImage/Arm64Run.lean` is the one statement of the premise, which this plan cites
+  and does not restate. `RunReady` must be read with that content on this target: short writes
+  are within it, so a claim that needs whole-buffer writes from it is not; whole-buffer delivery
+  is step 3's loop theorem, under that theorem's own conditions.
 
 The proof route, each step a lemma proved once, not per image:
 
@@ -335,8 +339,11 @@ The proof route, each step a lemma proved once, not per image:
    and `Arm64Run.AllReady.write2` branches on every `k` at a `write`.
 3. **The write loop.** The runtime's `concrete_rt_write_all` loop under `StderrReady` delivers the
    whole buffer under every schedule of short writes and returns: proved once for each backend's
-   loop words (`Concrete/NativeImage/Arm64WriteAll.lean`, `writeAllCall_sound`), for every buffer
-   of at most `MAX_RW_COUNT` bytes apart from the stack frame, which the certificate must locate.
+   loop words (`Concrete/NativeImage/Arm64WriteAll.lean`, `writeAllCall_sound`), under the
+   conditions `writeAllCall` checks at the call: a running state, the loop's and the `write` stub's code in place,
+   an aligned stack frame below the stack pointer that the state can read and write, and a
+   readable buffer apart from the frame of at most `MAX_RW_COUNT` bytes; the certificate must
+   locate the frame.
    Without the premise the loop may also stop on a return `≤ 0` (`RunControls.trap_epipe_possible`,
    `trap_eagain_possible`)
    or the process die by `SIGPIPE` after a delivered prefix (`trap_sigpipe_prefix_possible`).
