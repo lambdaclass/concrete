@@ -485,8 +485,9 @@ private theorem escapes_eq_contains (mir : MIR lang profile) (fn : FnId) (root :
 
 /-- A hash of every field of a function identity (its name, its package's name and version, and
 its module path), for `addressTakenTable` only. Equal identities hash equally, which is all the
-table's lookup lemma needs; hashing every field keeps same-named functions of different modules
-or packages in different buckets. -/
+table's lookup lemma needs. Hashing every field lets same-named functions of different modules or
+packages hash differently; where their hashes collide they share a bucket, which costs lookup
+time, not correctness. -/
 private instance : Hashable FnId :=
   ⟨fun fn => fn.module.path.foldl (fun h name => mixHash h (hash name.text))
     (mixHash (mixHash (hash fn.name.text) (hash fn.module.package.name.text))
