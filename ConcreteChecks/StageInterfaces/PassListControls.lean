@@ -2,6 +2,7 @@ import Concrete.SealedEquations.Interfaces.Carriers
 import ConcreteChecks.StageInterfaces.EmptyJump
 import ConcreteChecks.StageInterfaces.SSAFixtures
 import Concrete.Memory
+import Concrete.BIR.Evaluate
 import Concrete.Interfaces.Pipeline
 import Concrete.Lex.StreamProofs
 import Concrete.IntegratedCore
@@ -2399,10 +2400,11 @@ private theorem birSharedOriginDropped_wf : birSharedOriginDropped.WF (language 
     cases List.mem_singleton.mp ho
     exact ⟨rfl, span0_binds⟩
 
-/-! The executions behind `shared_origin_drop_refines`, one computed fact per lemma: the dropped
+/-! The executions behind `shared_origin_drop_refines`, one fact per lemma: the dropped
 program's single step and its uniqueness, the two-operation program's two steps, both initial
 states, both programs' results and the two final traces. Each is checked on its own, so
-the kernel never unfolds the two executions side by side. -/
+the kernel never unfolds the two executions side by side. The three steps are the BIR
+evaluator's (`Concrete.BIR.Evaluate.step`), carried to the execution by its `step_sound`. -/
 
 private abbrev sharedExec :=
   BIR.Execution (language := s0Core) (lang := s0Lang) (profile := llvmProfile)
@@ -2413,32 +2415,22 @@ private abbrev sharedQ1 :=
 private abbrev sharedP2 := mkRegState llvmProfile ctrlMain 0 2 [⟨1⟩, ⟨0⟩] [⟨1⟩, ⟨0⟩]
   [(⟨1⟩, .scalar (.int .u8 7)), (⟨0⟩, .scalar (.int .u8 42))]
 
-private theorem sharedDropped_step : sharedExec.step birSharedOriginDropped sharedQ0 sharedQ1 := by
-  with_unfolding_all
-    refine ⟨rfl, ⟨_, _, rfl, rfl, [.scalar (.int .u8 42)], sharedQ0, [], .scalar (.int .u8 42), [],
-      _, {sharedQ1 with instruction := 0}, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, ?_, rfl⟩, [], rfl⟩
-  apply Memory.WriteParams.cons (started := {sharedQ0 with live := [⟨0⟩]})
-  · exact ⟨nofun, Or.inl ⟨rfl, rfl⟩⟩
-  · exact ⟨⟨rfl, nofun⟩, nofun, rfl, rfl, nofun⟩
-  · exact .nil _
+/-- A step the BIR evaluator computes (`Concrete.BIR.Evaluate.step`) is a step of the execution
+(`Concrete.BIR.Evaluate.step_sound`, `BIR.execution_step_iff`). -/
+private theorem sharedExec_step_of_evaluated {bir : BIR s0Lang llvmProfile}
+    {state next : MemoryRegisters s0Core llvmProfile}
+    (computed : Concrete.BIR.Evaluate.step (slice := slice0) (bir.regView (language := s0Core)) state = some next) :
+    sharedExec.step bir state next :=
+  BIR.execution_step_iff.mpr (Concrete.BIR.Evaluate.step_sound computed)
 
-private theorem sharedTwoOps_step0 : sharedExec.step birSharedOriginTwoOps sharedQ0 sharedQ1 := by
-  with_unfolding_all
-    refine ⟨rfl, ⟨_, _, rfl, rfl, [.scalar (.int .u8 42)], sharedQ0, [], .scalar (.int .u8 42), [],
-      _, {sharedQ1 with instruction := 0}, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, ?_, rfl⟩, [], rfl⟩
-  apply Memory.WriteParams.cons (started := {sharedQ0 with live := [⟨0⟩]})
-  · exact ⟨nofun, Or.inl ⟨rfl, rfl⟩⟩
-  · exact ⟨⟨rfl, nofun⟩, nofun, rfl, rfl, nofun⟩
-  · exact .nil _
+private theorem sharedDropped_step : sharedExec.step birSharedOriginDropped sharedQ0 sharedQ1 :=
+  sharedExec_step_of_evaluated (by with_unfolding_all rfl)
 
-private theorem sharedTwoOps_step1 : sharedExec.step birSharedOriginTwoOps sharedQ1 sharedP2 := by
-  with_unfolding_all
-    refine ⟨rfl, ⟨_, _, rfl, rfl, [.scalar (.int .u8 7)], sharedQ1, [], .scalar (.int .u8 7), [],
-      _, {sharedP2 with instruction := 1}, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, ?_, rfl⟩, [], rfl⟩
-  apply Memory.WriteParams.cons (started := {sharedQ1 with live := [⟨1⟩, ⟨0⟩]})
-  · exact ⟨by decide, Or.inl ⟨rfl, rfl⟩⟩
-  · exact ⟨⟨rfl, nofun⟩, nofun, rfl, rfl, nofun⟩
-  · exact .nil _
+private theorem sharedTwoOps_step0 : sharedExec.step birSharedOriginTwoOps sharedQ0 sharedQ1 :=
+  sharedExec_step_of_evaluated (by with_unfolding_all rfl)
+
+private theorem sharedTwoOps_step1 : sharedExec.step birSharedOriginTwoOps sharedQ1 sharedP2 :=
+  sharedExec_step_of_evaluated (by with_unfolding_all rfl)
 
 private theorem sharedDropped_step_unique :
     ∀ next, sharedExec.step birSharedOriginDropped sharedQ0 next → next = sharedQ1 := by
