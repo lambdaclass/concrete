@@ -25,11 +25,10 @@ on a verified target (round 6, agy finding 2). -/
 published (`recordFor`). -/
 private def downgraded : Option Receipt := recordFor .checked .x86_64Linux otherBody
 
-/-- The kernel evaluates the run on `x86_64-linux`, the record and the limits: the record is within
+/-- The kernel evaluates the record of the run on `x86_64-linux` and the limits: the record is within
 the limits. -/
 private theorem downgraded_within :
-    withRun .x86_64Linux false (fun _ => true) = true ∧
-      (downgraded.map fun r => Records.within (Records.receiptFile.encode r)) = some true := by
+    (downgraded.map fun r => Records.within (Records.receiptFile.encode r)) = some true := by
   decide +kernel
 
 -- Replayed for the target it records it passes: on a recorded receipt within the limits the checked
@@ -40,14 +39,14 @@ private theorem downgraded_within :
 -- emitter that assembling the recorded run's output for the verified path would reach).
 example : (downgraded.map (replay (build .checked .x86_64Linux otherBody))) = some true ∧
     (downgraded.map (replay (build .checked .aarch64Macos otherBody))) = some false := by
-  obtain ⟨ran, within⟩ := downgraded_within
+  have within := downgraded_within
   cases recorded : downgraded with
   | none => rw [recorded] at within; cases within
   | some r =>
     rw [recorded] at within
     simp only [Option.map_some, Option.some.injEq] at within ⊢
-    refine ⟨(recordFor_check ran claimFor_format.1 recorded within).trans ran, ?_⟩
-    have target := (recordFor_certificate ran recorded).2
+    refine ⟨(recordFor_check recorded within).trans (recordFor_ran recorded), ?_⟩
+    have target := (recordFor_certificate recorded).2
     exact Replay.check_refused fun _ _ checks => nomatch target ▸ checks.2.2.2.2.2.1
 
 /-! ## The verifier's route -/

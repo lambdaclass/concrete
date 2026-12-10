@@ -96,28 +96,52 @@ private theorem withFormatOne_claim (c : PreLinkCertificate) :
 digest is that certificate's (`Produce.receipt`). -/
 private def oldFormat : Option Receipt := Produce.receipt env native.executable (withFormatOne receipt.certificate)
 
-/-- The library's format is `2`, the produced claim's is too, the old-format receipt is recorded, and
-the registration selects no claim in format `1` at the checked key. -/
-private theorem oldFormat_unselected :
-    Records.format = 2 ∧ claim.format = 2 ∧ oldFormat.isSome = true ∧
-      (Driver.selectClaim registry (key .checked) ⟨Premises.RegistryLCBProfile (profile .aarch64Macos), rfl⟩
-        { claim with format := 1 } matches .error _) = true := by
+/-- The library's format is `2`, the produced claim's is too, and the old-format receipt is recorded. -/
+private theorem oldFormat_recorded : Records.format = 2 ∧ claim.format = 2 ∧ oldFormat.isSome = true := by
   decide +kernel
 
--- The kernel refuses the old-format receipt, by selection: claim selection admits only the registered
--- claim, which is in the library's format. Every other field is the produced receipt's.
+/-- The registration selects no claim in format `1` at the checked key. -/
+private theorem oldFormat_unselected :
+    (Driver.selectClaim registry (key .checked) ⟨Premises.RegistryLCBProfile (profile .aarch64Macos), rfl⟩
+      { claim with format := 1 } matches .error _) = true := by
+  decide +kernel
+
+/-- The old-format receipt: the producer's receipt of the produced certificate with only its claim's
+format changed, to `1`. -/
+private theorem oldFormat_spec : ∃ r, oldFormat = some r ∧
+    r.certificate.claim = { claim with format := 1 } ∧ r.certificate.profile = profile .aarch64Macos := by
+  obtain ⟨claimed, profiled⟩ := Produce.lcbPublish_certificate publication_eq
+  obtain ⟨r, recorded⟩ := Option.isSome_iff_exists.mp oldFormat_recorded.2.2
+  obtain ⟨cd, -, rfl⟩ := Produce.receipt_spec recorded
+  exact ⟨_, recorded, (withFormatOne_claim receipt.certificate).1.trans (by rw [claimed]; rfl),
+    (withFormatOne_claim receipt.certificate).2.trans profiled⟩
+
+-- The old format has two boundaries, each refusing it on its own; one control each, so removing one
+-- check leaves the other control passing and fails only its own.
+
+-- **Claim selection.** The kernel refuses the old-format receipt at selection: the registration
+-- admits only the registered claim, which is in the library's format (`Replay.check_unselected`).
+-- The proof reads no other check.
 example : receipt.certificate.claim.format = 2 ∧
     (oldFormat.map (replay (build .checked .aarch64Macos bodyFile))) = some false := by
-  obtain ⟨claimed, profiled⟩ := Produce.lcbPublish_certificate publication_eq
-  obtain ⟨-, format, recorded, unselected⟩ := oldFormat_unselected
-  refine ⟨claimed ▸ format, ?_⟩
-  obtain ⟨r, recorded⟩ := Option.isSome_iff_exists.mp recorded
+  obtain ⟨r, recorded, claimed, profiled⟩ := oldFormat_spec
+  refine ⟨(Produce.lcbPublish_certificate publication_eq).1 ▸ oldFormat_recorded.2.1, ?_⟩
   rw [recorded]
-  obtain ⟨cd, -, rfl⟩ := Produce.receipt_spec recorded
   simp only [Option.map_some, Option.some.injEq]
-  obtain ⟨formatOne, sameProfile⟩ := withFormatOne_claim receipt.certificate
-  rw [claimed] at formatOne
-  exact Replay.check_unselected (sameProfile.trans profiled) formatOne unselected
+  exact Replay.check_unselected profiled claimed oldFormat_unselected
+
+-- **Receipt envelope.** The kernel refuses the old-format receipt at the envelope's format check
+-- (`Replay.EnvelopeChecks`: the claim's format is the library's), at every run's carriers
+-- (`Replay.check_refused`). The proof reads no selection.
+example : (oldFormat.map (replay (build .checked .aarch64Macos bodyFile))) = some false := by
+  obtain ⟨library, -⟩ := oldFormat_recorded
+  obtain ⟨r, recorded, claimed, -⟩ := oldFormat_spec
+  rw [recorded]
+  simp only [Option.map_some, Option.some.injEq]
+  refine Replay.check_refused fun _ _ checks => ?_
+  have format : r.certificate.claim.format = Records.format := checks.1.1
+  rw [claimed, library] at format
+  cases format
 
 /-! ## The replay environment -/
 

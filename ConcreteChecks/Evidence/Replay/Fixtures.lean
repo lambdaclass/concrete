@@ -142,29 +142,45 @@ def recordFor (route : Interfaces.Route) (target : Backend.LCB.Target) (body : B
   withRun target none (fun c =>
     Produce.lcbRecord (build route target body) (claimFor route) (profile target) [] c.bir c.output) route
 
+/-- The registration records a claim in the library's record format for the LCB key of every route. -/
+theorem claimFor_format_of (route : Interfaces.Route) : (claimFor route).format = Records.format := by
+  cases route
+  · exact claimFor_format.1
+  · exact claimFor_format.2.1
+
+/-- A recorded receipt comes from a successful registered run. -/
+theorem recordFor_ran {route : Interfaces.Route} {target : Backend.LCB.Target} {body : ByteArray} {r : Receipt}
+    (recorded : recordFor route target body = some r) : withRun target false (fun _ => true) route = true := by
+  unfold recordFor withRun at recorded
+  unfold withRun
+  split at recorded
+  · rename_i sel selected
+    split at recorded
+    · rename_i c sparse
+      simp_all
+    · cases recorded
+  · cases recorded
+
 /-- **What the checked term decides of a recorded receipt** (`Produce.lcbRecord_check`): on the
 inputs it was recorded for, within the record limits, exactly `kernelBody` of the run's output and the
-published body. -/
+published body. The run and the claim's format are the record's (`recordFor_ran`, `claimFor_format_of`). -/
 theorem recordFor_check {route : Interfaces.Route} {target : Backend.LCB.Target} {body : ByteArray}
-    (ran : withRun target false (fun _ => true) route = true)
-    (format : (claimFor route).format = Records.format) {r : Receipt}
-    (recorded : recordFor route target body = some r)
+    {r : Receipt} (recorded : recordFor route target body = some r)
     (within : Records.within (Records.receiptFile.encode r) = true) :
     replay (build route target body) r =
       withRun target false (fun c => Replay.kernelBody (lcbPath target) c.output body) route := by
-  obtain ⟨sel, selected, c, sparse, eval⟩ := withRun_eval ran
+  obtain ⟨sel, selected, c, sparse, eval⟩ := withRun_eval (recordFor_ran recorded)
   unfold recordFor at recorded
   rw [eval] at recorded
   rw [eval]
-  exact Produce.lcbRecord_check (i := build route target body) selected sparse rfl format claimFor_format.2.2
-    recorded within
+  exact Produce.lcbRecord_check (i := build route target body) selected sparse rfl (claimFor_format_of route)
+    claimFor_format.2.2 recorded within
 
 /-- A recorded receipt records the claim of its route and the profile of its target. -/
 theorem recordFor_certificate {route : Interfaces.Route} {target : Backend.LCB.Target} {body : ByteArray}
-    (ran : withRun target false (fun _ => true) route = true) {r : Receipt}
-    (recorded : recordFor route target body = some r) :
+    {r : Receipt} (recorded : recordFor route target body = some r) :
     r.certificate.claim = claimFor route ∧ r.certificate.profile = profile target := by
-  obtain ⟨_, _, c, _, eval⟩ := withRun_eval ran
+  obtain ⟨_, _, c, _, eval⟩ := withRun_eval (recordFor_ran recorded)
   unfold recordFor at recorded
   rw [eval] at recorded
   exact Produce.lcbRecord_certificate recorded

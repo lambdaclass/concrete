@@ -41,9 +41,8 @@ private def certificate : PreLinkCertificate :=
     [fixture .linkInput 15], [⟨tool, fixture .tool 16⟩],
     [⟨0, .frontend, .driverAttested, []⟩, ⟨1, .external .linker, .openPremise "P_linker", [0]⟩], claim⟩
 
-/-- The format controls' receipt: the registered claim and fixture payloads (module header). The
-name-component controls on the record path (`ConcreteChecks.Evidence.Replay.Names`) splice its file. -/
-def sampleReceipt : Receipt :=
+/-- The format controls' receipt: the registered claim and fixture payloads (module header). -/
+private def sampleReceipt : Receipt :=
   ⟨fixture .executable 17, none, certificate, fixture .preLinkCertificate 18, .driverAttested,
     [⟨0, .finalImage, .driverAttested, []⟩], [⟨.imageCorrespondence, .conditional, [0]⟩], [.linker],
     ["fixture"], []⟩
@@ -53,7 +52,7 @@ private def refusal : RefusalCertificate :=
     .backendResource "lcb" "slots" 9 8, []⟩
 
 /-- The format controls' receipt file. -/
-def sampleFile : List UInt8 := receiptFile.encode sampleReceipt
+private def sampleFile : List UInt8 := receiptFile.encode sampleReceipt
 
 -- The recorded claim comes from its producer.
 example : (Driver.cliClaims.claims key).map (·.claim) = some claim := by decide +kernel
