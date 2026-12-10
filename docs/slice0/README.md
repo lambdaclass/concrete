@@ -138,9 +138,10 @@ declarations match Lean's environment.
   and `P_isa` for link inputs, linking, exact image decoding and execution in
   the decoded model, loading and machine-model fidelity. `P_rt` covers
   runtime entry and `P_trap_site` covers trap rendering on stderr.
-- `P_launch`, `P_image_stack`, `P_live` and `P_stderr_exit` cover launch
-  admission, stack availability, scheduling and stderr/exit progress. Real OS
-  fidelity remains an open assumption. On macOS, the release must name
+- `P_launch`, `P_image_stack` and `P_live` cover launch admission, stack
+  availability and scheduling, and a fourth environment premise covers stderr and exit.
+  The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.
+  Real OS fidelity remains an open assumption. On macOS, the release must name
   `dyld` and `libSystem` fidelity explicitly.
 - `P_build_orchestration` binds the driver's actual invocations and retained
   inputs to the build handoffs: the Lean runner records the native invocations

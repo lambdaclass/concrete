@@ -22,16 +22,14 @@ binds it to AArch64's `svc #0`, and the x86-64 port binds it to `syscall`.
   never chooses for the OS. A `write` can also not return: the process is killed by `SIGPIPE`
   (`sigpipe`) when the reader has closed and the signal has its default disposition, which the
   ISA binding models as its own outcome (`Arm64Svc.SvcStep.sigpipe`), or it blocks forever, which
-  a relation of steps represents as a run that never ends. Neither is excluded here: excluding
-  them, at the `write`s it constrains, is the launch premise `Arm64Run.StderrReady` (stated in its
-  documentation).
+  a relation of steps represents as a run that never ends. Neither is excluded here.
+  The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.
 - `Delivers` is what delivering `k` bytes reads: the buffer's first `k` bytes as the process can
   read them, without wrapping past `2^64`.
 - `exitStatus` is the status a parent observes after `exit_group(code)`: `code mod 256`.
 
-Not modelled: a signal delivered from outside the process, at any instruction. The catalogued
-premise `P_stderr_exit`, whose aarch64-linux statement is `StderrReady`, includes that none is sent. Apart from that, that this model admits every outcome
-these two calls have on Linux v6.12 for a single-threaded process (it admits some Linux never
+Not modelled: a signal delivered from outside the process, at any instruction. Apart from that,
+that this model admits every outcome these two calls have on Linux v6.12 for a single-threaded process (it admits some Linux never
 produces, such as `k = 0` for a positive count on most files) is the process-model fidelity
 premise R-0754 names, not a theorem.
 

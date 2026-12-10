@@ -152,7 +152,7 @@ def image : ExternalPremise → ImagePremise
   | .stderrProgress => ⟨"stderr and exit progress", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_stderr_exit", .environment, "Continuing environment premise",
     [.declaration `Concrete.ImageTheorem.RunReady, .declaration `Concrete.NativeImage.Arm64Run.StderrReady],
-    "stderr writes and exit can make progress. On aarch64-linux the premise is Concrete.NativeImage.Arm64Run.StderrReady, stated once, in that definition's documentation, which this entry cites and does not restate. It is an environment premise, not a theorem, and no property of the descriptor is claimed sufficient for it. Examples of launches that usually satisfy it (examples, not guarantees): fd 2 a terminal, a regular file on a filesystem with space, or a blocking pipe its reader reads to the end. Examples that violate it: fd 2 with O_NONBLOCK set (a full pipe or socket returns EAGAIN), a socket with SO_SNDTIMEO (EAGAIN when the timeout expires), /dev/full or a full disk (ENOSPC), a file at its RLIMIT_FSIZE limit (SIGXFSZ, or EFBIG when it is ignored), a closed pipe or socket (SIGPIPE, or EPIPE when SIGPIPE is ignored), a reader that stops reading (the write blocks forever), and a signal sent to the process", none⟩⟩
+    "the stderrAndExitAvailable conjunct of Concrete.ImageTheorem.RunReady; on aarch64-linux the premise is Concrete.NativeImage.Arm64Run.StderrReady, stated only in its documentation", none⟩⟩
   | .isa => ⟨"target ISA model", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_isa", .environment, "R-0746",
     [.declaration `Concrete.ImageTheorem.TargetReference.machine],

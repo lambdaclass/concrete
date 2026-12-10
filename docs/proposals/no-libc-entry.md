@@ -122,10 +122,10 @@ entry docstring):
 
 The sealed loop (`concrete_rt_write_all`) advances by `k` on `k > 0` and stops on `k ≤ 0`.
 
-- **Short writes** are handled: `SvcStep` admits any `0 < k ≤ count` (`WriteOutcome.Allowed`),
-  and the loop resumes at `p + k`.
+- **Short writes** are handled: `SvcStep` admits every `k ≤ count` with `k ≤ MAX_RW_COUNT`, `0`
+  included (`WriteOutcome.Allowed`), and on `k > 0` the loop resumes at `p + k`.
 - **`EINTR`** is returned by Linux only when a signal handler ran. The entry object installs none.
-  `SvcStep` is wider: it admits every `-errno` with `1 ≤ errno ≤ 4095`, `EINTR` included.
+  `SvcStep` is wider: it admits every `-errno` that `Syscall.ErrnoValid` admits, `EINTR` included.
 - **Permanent failure** (`EBADF`, `ENOSPC`, `EAGAIN` on a full non-blocking pipe or when a
   socket's `SO_SNDTIMEO` expires, `EPIPE` when `SIGPIPE` is ignored) or a zero-count return stops
   the loop; the process then exits 134 with a truncated line (`RunControls.trap_epipe_possible` and
@@ -138,24 +138,13 @@ The sealed loop (`concrete_rt_write_all`) advances by `k` on `k > 0` and stops o
 - **Blocking.** A blocking write to a full pipe nobody reads never returns; a relation of steps
   represents that as a run that never ends.
 
-So neither the stderr conclusion nor the status conclusion of a trap holds unconditionally. Both
-are conditional on the launch premise `StderrReady` (`Concrete/NativeImage/Arm64Run.lean`;
-catalogued as `P_stderr_exit` in `Concrete/PremiseCatalog.lean`), a
-[writer-applied coordinator default](../decisions.md#decided-2026-12-10-stderr-ready-premise):
-the premise is stated once, in `StderrReady`'s documentation, which this proposal cites and does
-not restate. It admits short writes; that the loop above delivers the whole line under every
-schedule of them is `Arm64WriteAll.writeAllCall_sound` for both backends, under the conditions
-`Arm64WriteAll.writeAllCall` checks at the call. It is an environment premise, not a theorem, and
-no property of the descriptor is claimed sufficient for it.
-Examples of launches that usually satisfy it (examples, not guarantees): fd 2 a terminal, a regular
-file on a filesystem with space, or a blocking pipe its reader reads to the end. Examples that
-violate it: fd 2 with `O_NONBLOCK` set (a full pipe or socket returns `EAGAIN`), a socket with
-`SO_SNDTIMEO` (`EAGAIN` when the timeout expires), `/dev/full` or a full disk (`ENOSPC`), a file at
-its `RLIMIT_FSIZE` limit (`SIGXFSZ`, or `EFBIG` when it is ignored), a closed pipe or socket
-(`SIGPIPE`, or `EPIPE` when `SIGPIPE` is ignored), a reader that stops reading (the write blocks
-forever), and a signal sent to the process. Nothing else in the relation excludes the other outcomes above;
-`RunControls` proves, for each committed image, that every execution satisfying the premise
-exits with the expected status and streams. Slice 0 adds no `sigaction` call to the entry object.
+So neither the stderr conclusion nor the status conclusion of a trap holds unconditionally; making
+both conditional is a
+[writer-applied coordinator default](../decisions.md#decided-2026-12-10-stderr-ready-premise).
+The trap claim is conditional on the launch premise `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.
+The write loop's theorem is `Arm64WriteAll.writeAllCall_sound`, whose premises are the check `Arm64WriteAll.writeAllCall`, the buffer's readability and a continuation for the states it returns in.
+`RunControls` proves, for each committed image, that every execution satisfying the premise exits
+with the expected status and streams. Slice 0 adds no `sigaction` call to the entry object.
 
 The qualification launcher runs a compiled image through `child` and `harnessChild`
 (nix/QualifyPolicy.lean:10-12, nix/PolicyHarness.lean:8-12), which use `IO.Process.output`: fd 2
@@ -231,4 +220,4 @@ reseal under one ISS-XXXX, with new SHA-256 rows for exactly the listed files in
    the machine has no step there, so the checker's safety clause refuses such an image.
 3. The invalid-word arm is unreachable: obligation O-IW of the
    [decoder plan](final-image-decoder-plan.md), on both backends.
-4. The launch premise `StderrReady` above.
+4. The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.

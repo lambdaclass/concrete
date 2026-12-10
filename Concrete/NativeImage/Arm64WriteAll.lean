@@ -5,8 +5,8 @@ import Concrete.NativeImage.Arm64Sym
 
 `concrete_rt_write_all(buf, n)` is the runtime's loop that writes a buffer to stderr: it calls the
 `write` stub with what is left and advances by what each call returns, until nothing is left or a
-call returns `≤ 0`. The launch premise `Arm64Run.StderrReady` admits every count `k`, `0 < k ≤ left`,
-for each call, so the executions of one call of `write_all` branch at every `write`; there are
+call returns `≤ 0`. The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.
+It admits several counts at a `write`, so the executions of one call of `write_all` branch there; there are
 exponentially many schedules, and a kernel evaluation can follow only one. This file proves the
 loop once, for every schedule, by following the vendored evaluator on symbolic states
 (`Concrete.NativeImage.Arm64Sym`), for the code each backend emits:
@@ -26,15 +26,11 @@ loop once, for every schedule, by following the vendored evaluator on symbolic s
   `llvm_writeAll`, `lcb_writeAll`: from the entry, through the prologue, to the head at `0`.
 - `exit_tail`: from the return, `mov w0, #code; bl _exit; mov x8, #94; svc #0` exits with `code`;
   `udf_tail`: the same with a UDF word at `_exit`, killed by `SIGILL`.
-- `callsWriteAll`: the caller's `bl`, fetched and decoded at the state a run reaches, whose step
-  `next` takes (the successor `callsWriteAll_step` returns) lands at its target where
-  `writeAllCall` holds, so the entry of `write_all` is the decoded call's target, not a supplied
-  address.
-- `writeAllCall`, `tailAt`: the conditions on a concrete state that these theorems need, as checks
-  a kernel evaluation decides on the state a run reaches (`ConcreteChecks.NativeImage.RunControls`):
-  the code (decoded from the state's memory, so the `bl` targets are read, not supplied), the stack
-  frame (aligned, readable and writable), and the buffer (readable, apart from the frame, at most
-  `MAX_RW_COUNT` bytes). `writeAllCall_sound` and `tailAt_sound` are the theorems.
+- `tailAt`: a check a kernel evaluation decides on the state a run reaches
+  (`ConcreteChecks.NativeImage.RunControls`), consumed by `tailAt_sound`.
+
+The entry of `write_all` is the target of the `bl` that `Arm64WriteAll.callsWriteAll` checks, stated in its documentation.
+The write loop's theorem is `Arm64WriteAll.writeAllCall_sound`, whose premises are the check `Arm64WriteAll.writeAllCall`, the buffer's readability and a continuation for the states it returns in.
 
 The step bound is linear in `n`: 25 steps an iteration for LLVM, 42 for LCB (`Backend.cost`).
 -/
@@ -658,8 +654,10 @@ def blAt (M : Memory) (a : BitVec 64) : Option (BitVec 64) :=
 
 /-- **A call of `write_all` at `s`, checked**: `s` is running at the entry of `be`'s `write_all`
 (its code checked at `s.pc`, and the `write` stub's at the target of its `bl`), with an aligned
-stack frame below the stack pointer that `s` can read and write, and the buffer `x0`, `x1`
-readable, apart from the frame and of at most `MAX_RW_COUNT` bytes. -/
+stack frame of `be.frame` bytes below the stack pointer that `s` can read and write, ending at or
+below `2^64`; and the buffer `x0`, `x1` lies apart from that frame (`buf + n ≤ S` or
+`S + be.frame ≤ buf`, as numbers) and has at most `MAX_RW_COUNT` bytes. It does not check that the
+buffer is readable: that is the separate premise `hb` of `writeAllCall_sound`. -/
 def writeAllCall (be : Backend) (page : Nat) (s : State) : Bool :=
   let S := s.sp - BitVec.ofNat 64 be.frame
   let buf := (s.readReg64 (.gpr 0#5)).toNat
@@ -673,9 +671,11 @@ def writeAllCall (be : Backend) (page : Nat) (s : State) : Bool :=
       s.mem.canRead S be.frame && s.mem.canWrite S be.frame
   | none => false
 
-/-- **What `writeAllCall` establishes**: every execution under the premise from `s` delivers the
-whole buffer, under every schedule of short writes, and returns to `x30` with the frame popped;
-the claim of every state it returns in is the claim of `s`. -/
+/-- **The write loop from a checked call**: from `writeAllCall be page s` (`h`), the `n = x1`
+bytes at `x0` readable at `s` as `bytes` (`hb`, which `writeAllCall` does not check), and a
+continuation `hk` giving `AllReady page bk P` at every state `write_all` can return in
+(`Returned`: running at the return address `x30`, the frame popped, the trace `s.trace` followed by
+the writes of `bytes` to fd 2), `s` satisfies `AllReady page (bk + be.cost n) P`. -/
 theorem writeAllCall_sound {be : Backend} {bk : Nat} {bytes : List UInt8}
     (h : writeAllCall be page s = true)
     (hb : readBytes s.mem (s.readReg64 (.gpr 0#5)).toNat (s.readReg64 (.gpr 1#5)).toNat = some bytes)

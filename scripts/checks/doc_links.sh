@@ -11,6 +11,13 @@
 #
 # The controls below run the same checker on throwaway trees, so a checker that accepts everything,
 # skips anchors, or resolves fragments against the wrong directory fails here before the real run.
+#
+# POINTERS, NOT RESTATEMENTS (R-0754 round 12). Prose that restated the launch premise and the
+# write-loop theorem drifted from the Lean for four review rounds. The checker also refuses a line
+# of Markdown or of a Lean module header that names one of those declarations (WATCHED in
+# lib/doc_links.py) outside an allow-listed pointer sentence (POINTERS), and a pointer whose Lean
+# file does not declare what it cites. The pointer controls below plant restatements and check
+# that each fails.
 set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/gate_env.sh" || exit 2
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -143,6 +150,50 @@ printf 'Notes.\n' > "$TMP/newline/changelog.d/2099-01-01-control.md
 "
 expect newline 1 'FAIL changelog.d/2099-01-01-control\.md\\n: a fragment is named YYYY-MM-DD-<slug>\.md' \
   "a fragment name with a trailing newline after .md fails"
+
+# pointers NAME: a tree whose Lean files declare what the pointers cite.
+pointers() {
+  tree "$1"
+  mkdir -p "$TMP/$1/Concrete/NativeImage"
+  printf 'def StderrReady : Prop := True\n' > "$TMP/$1/Concrete/NativeImage/Arm64Run.lean"
+  printf 'def c := "P_stderr_exit"\n' > "$TMP/$1/Concrete/PremiseCatalog.lean"
+}
+PREMISE='The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.'
+pointers pointer
+printf -- '- %s\n' "$PREMISE" > "$TMP/pointer/docs/LINKS.md"
+printf '/-!\n# Header\n\n%s\n-/\n/-- `StderrReady` in a declaration docstring is not scanned. -/\ndef x := 0\n' \
+  "$PREMISE" > "$TMP/pointer/Concrete/Header.lean"
+expect pointer 0 'DOC-LINKS: PASS' "positive control: the premise pointer in Markdown and in a Lean module header passes"
+
+pointers restate
+printf -- '- %s\n`Arm64Run.StderrReady` excludes `SIGPIPE` after a delivered prefix.\n' "$PREMISE" \
+  > "$TMP/restate/docs/LINKS.md"
+expect restate 1 'LINKS.md:2: names StderrReady outside an allow-listed pointer sentence' \
+  "a planted restatement citing the premise as a code reference fails"
+
+pointers plain
+printf 'Under P_stderr_exit every write returns.\n' > "$TMP/plain/docs/LINKS.md"
+expect plain 1 'LINKS.md:1: names P_stderr_exit outside' "a planted restatement naming the catalog id in plain text fails"
+
+pointers tail
+printf '%s It also excludes `EAGAIN` (`StderrReady`).\n' "$PREMISE" > "$TMP/tail/docs/LINKS.md"
+expect tail 1 'LINKS.md:1: names StderrReady outside' "a restatement appended to a pointer on its line fails"
+
+pointers header
+printf '/-!\n# Header\n\n`Arm64Run.FailedWrite` holds of every failed `write`.\n-/\n' \
+  > "$TMP/header/Concrete/Header.lean"
+expect header 1 'Header.lean:4: names FailedWrite outside' "a planted restatement in a Lean module header fails"
+
+pointers split
+printf 'The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in\nits documentation.\n' \
+  > "$TMP/split/docs/LINKS.md"
+expect split 1 'LINKS.md:1: names StderrReady outside' "a pointer broken across two lines fails"
+
+pointers unresolved
+printf 'def Other : Prop := True\n' > "$TMP/unresolved/Concrete/NativeImage/Arm64Run.lean"
+printf -- '- %s\n' "$PREMISE" > "$TMP/unresolved/docs/LINKS.md"
+expect unresolved 1 'cites StderrReady, which Concrete/NativeImage/Arm64Run.lean does not declare' \
+  "a pointer whose Lean file does not declare what it cites fails"
 
 echo "=== the repository ==="
 out="$(bounded_run -i /dev/null 60 -- python3 -I "$CHECK" 2>&1)"; rc=$?

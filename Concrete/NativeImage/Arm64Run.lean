@@ -6,23 +6,16 @@ import Concrete.NativeImage.Arm64Svc
 `Steps page s s'` is the reflexive-transitive closure of the machine step `Arm64Svc.Step`: the
 states a run from `s` can reach, under every choice the relation leaves to Linux.
 
-**The launch premise `StderrReady`.** Whether a `write` returns, and how much it delivers, is the
-environment's: `SvcStep` admits a short write, a write that delivers nothing, every `-errno` return
-(`EAGAIN`, `EINTR`, `EPIPE`, `ENOSPC`, …: `Syscall.WriteOutcome.failed`) and death by `SIGPIPE`
-after a delivered prefix, and a blocking write may never return, which a relation of steps
-represents as a run that never ends. `StderrReady` is the premise that excludes the outcomes
-that make no progress at the `write`s it constrains; its documentation, below, is the one statement
-of the premise, and the rest of this header does not restate it. Nothing in the relation besides
-the premise excludes those outcomes (`ConcreteChecks.NativeImage.RunControls` runs them). It is
-catalogued as `P_stderr_exit` (`Concrete.Premises.image .stderrProgress`, in
-`Concrete/PremiseCatalog.lean`), an environment premise and not a theorem, with examples, labelled
-as examples and not guarantees, of launches that usually satisfy it and of launches that violate it.
+**The launch premise.** Whether a `write` returns, and how much it delivers, is the environment's:
+`SvcStep` admits several outcomes at a `write` (`Syscall.WriteOutcome`, `SvcStep.sigpipe`), and a
+blocking write may never return, which a relation of steps represents as a run that never ends.
+The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.
+`ConcreteChecks.NativeImage.RunControls` runs other outcomes of the `trap` image's `write`.
 
 **Every execution under the premise.** `ReadyRun page n s u` is an execution of `n` steps from `s`
-to `u`, each a machine step satisfying `StderrReady`. `AllReady page b P s` says that every such
-execution from `s` takes at most `b` steps, never reaches a running state without a step that
-satisfies the premise, and stops only in states satisfying `P`; `AllReady.stops` derives from it
-that one such execution stops. Its rules follow the machine one step at a time: `AllReady.inst` (an
+to `u`, each a machine step satisfying the premise. `AllReady page b P s` is the claim about every
+such execution from `s` (its documentation states it); `AllReady.stops` derives from it that one
+such execution stops. Its rules follow the machine one step at a time: `AllReady.inst` (an
 instruction in the domain, whose step is unique), `AllReady.exit` (`exit_group`) and
 `AllReady.write2` (a `write` to fd 2, one branch for every count the premise admits).
 
@@ -32,15 +25,12 @@ follows `next` from `s` until a state satisfying `stop`, refusing any `write` on
 premise leaves a choice); `detRun_sound` turns a kernel evaluation of it into `AllReady` of `s` from
 `AllReady` of the state it stops at. `runTo page pol stop fuel s` follows one policy to the first state
 satisfying `stop`; `runTo_steps` proves that state reachable, so a kernel evaluation of `runTo`
-proves that the image can reach it (the controls of outcomes the premise excludes), and under a
+proves that the image can reach it (the controls of those other outcomes), and under a
 policy whose writes make progress (`WritePolicy.progress`: full delivery or short writes)
 `runTo_ready` proves it reached by an execution under the premise. `write2At s` is the `write`
-to fd 2 the instruction at `s` makes. `ShortWrite k s t` says that `s` is running and the step from
-`s` to `t` is that `write`, at `svc #0`, of `count` readable bytes, returning `k` with
-`0 < k < count`; where `shortAt k s` holds, `next` under `.upTo k` takes one (`next_upTo_short`).
-`FailedWrite errno s t` says that it returned `-errno` with `Syscall.ErrnoValid errno`, so a
-successful write of no bytes is not one (`FailedWrite.not_delivered`); `next` under
-`.failed errno` takes one at a `write` to fd 2 (`next_failed`).
+to fd 2 the instruction at `s` makes; `next_upTo_short` and `next_failed` give the step `next` takes
+there under `.upTo k` and `.failed errno`.
+The write steps `Arm64Run.ShortWrite` and `Arm64Run.FailedWrite` are stated in their documentation.
 -/
 
 namespace Concrete.NativeImage.Arm64Run
@@ -146,8 +136,8 @@ theorem call_write_buf {s : State} {fd buf count : Nat} (hc : call s = some (.wr
 /-! ## The launch premise and every execution under it -/
 
 /-- **Launch premise `StderrReady`**, catalogued as `P_stderr_exit` (`Concrete/PremiseCatalog.lean`).
-This documentation is the one statement of the premise: the catalog, the decoder plan, the decision
-record and the changelog cite it by name and do not restate it.
+This documentation is the one statement of the premise. Other text cites it through a pointer
+sentence, which `scripts/checks/doc_links.sh` enforces for Markdown and Lean module headers.
 
 The definition constrains one step, from `s` to `s'`. The step is a *qualifying write* when the word
 fetched at `s` is not a UDF word and decodes to `svc #0`, the call is `write(2, buf, count)`,
@@ -168,10 +158,18 @@ Two parts of the launch assumption are outside this per-step definition:
   The relation models no externally delivered signal, so this is the relation's scope, not a
   conjunct of the definition.
 
-The premise is behavioural: no property of the descriptor is claimed sufficient for it (the
-catalog's descriptor cases are examples, not guarantees). It does not say that a buffer is
-delivered whole; that is the runtime's write loop, `Arm64WriteAll.writeAllCall_sound`, under that
-theorem's own conditions (`Arm64WriteAll.writeAllCall`). -/
+It is an environment premise, not a theorem, and it is behavioural: no property of the descriptor
+is claimed sufficient for it. Examples of launches that usually satisfy it (examples, not
+guarantees): fd 2 a terminal, a regular file on a filesystem with space, or a blocking pipe its
+reader reads to the end. Examples that violate the launch assumption, through this definition, its
+progress part or a signal the relation does not model: fd 2 with `O_NONBLOCK` set (a full pipe or
+socket returns `EAGAIN`), a socket with `SO_SNDTIMEO` (`EAGAIN` when the timeout expires),
+`/dev/full` or a full disk (`ENOSPC`), a file at its `RLIMIT_FSIZE` limit (`SIGXFSZ`, or `EFBIG`
+when it is ignored), a closed pipe or socket (`SIGPIPE`, or `EPIPE` when `SIGPIPE` is ignored), a
+reader that stops reading (the write blocks forever), and a signal sent to the process.
+
+It does not say that a buffer is delivered whole; that is the runtime's write loop,
+`Arm64WriteAll.writeAllCall_sound`, whose own premises are stated in its documentation. -/
 def StderrReady (page : Nat) (s s' : State) : Prop :=
   ∀ w buf count, fetch s = some w → udfWord w = false → Arm64.decode w = some svc0 →
     call s = some (.write 2 buf count) → 0 < count → (readBytes s.mem buf count).isSome = true →

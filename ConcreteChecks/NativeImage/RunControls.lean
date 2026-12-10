@@ -20,19 +20,19 @@ For each committed freestanding image (`tests/golden/native_image/aarch64-linux/
    `trap` to the caller's `bl` to the runtime's `concrete_rt_write_all`, then one step through it.
 
 For `trap`, the rest is proved once for every schedule of short writes, not evaluated. `detRun`
-stops at the first state where `Arm64WriteAll.callsWriteAll` holds: the word fetched there decodes
-to a `bl`, the machine's step from it lands at the `bl`'s target, and the conditions of
-`Arm64WriteAll.writeAllCall` (the code of `write_all` and of the `write` stub, the stack frame, the
-buffer) hold at that target; the kernel also checks `Arm64WriteAll.tailAt` (the `_exit` call at the
-return address), and `writeAllCall_sound` and `tailAt_sound` give every execution from there. The
-image is the only input: `write_all`'s entry is the target of the `bl` the run decodes
-(`callsWriteAll_step`), an output of the run, not a supplied constant.
+stops at the first state where the caller's `bl` into `write_all` is checked; the kernel also checks
+`Arm64WriteAll.tailAt` (the `_exit` call at the return address), and the loop theorem and
+`tailAt_sound` give every execution from there.
+The entry of `write_all` is the target of the `bl` that `Arm64WriteAll.callsWriteAll` checks, stated in its documentation.
+The write loop's theorem is `Arm64WriteAll.writeAllCall_sound`, whose premises are the check `Arm64WriteAll.writeAllCall`, the buffer's readability and a continuation for the states it returns in.
+Here the readability is `readBytes` evaluated on the reached state, and the continuation is
+`tailAt_sound`'s. The image is the only input: `write_all`'s entry is an output of the run, not a
+supplied constant.
 
-`runsQuiet_sound` and `runsThrough_sound` turn that evaluation into the statement `Runs`, for every file whose bytes are the
-image's: **every** execution from the entry state whose steps satisfy the launch premise
-`Arm64Run.StderrReady` (`Arm64Run.ReadyRun`; the premise is stated in `StderrReady`'s
-documentation) takes at most `bound` steps, is never stuck at a running
-state, and stops only in the expected state; and one such execution stops (`AllReady.stops`).
+`runsQuiet_sound` and `runsThrough_sound` turn that evaluation into the statement `Runs`, for every
+file whose bytes are the image's, about every execution from the entry state under the launch
+premise (`Arm64Run.ReadyRun`); `Runs` and `Arm64Run.AllReady` state what is claimed.
+The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.
 Nothing in the trace is written by hand: the states are what the vendored evaluator computes from
 the parsed image, and the loop's are what it computes on every state the loop can reach.
 
@@ -41,26 +41,23 @@ Expected observations: `answer` (`tests/slice0/answer.con`) exits 42 with empty 
 the Nix package check requires of the same images on hardware (`nix/QualifyPolicy.lean`, `smoke`).
 The `answer` images make no `write`, so for them the premise constrains nothing.
 
-**The premise is all that excludes the other outcomes of the trap's write.** Without it, the
-relation admits, and these controls run, a `trap` execution killed by `SIGPIPE` before any byte
-reaches stderr (`trap_sigpipe_possible`) or after the first ten (`trap_sigpipe_prefix_possible`),
-and ones whose write returns `-EPIPE` (`trap_epipe_possible`) or, as on a full pipe with
-`O_NONBLOCK` set or a socket whose `SO_SNDTIMEO` expires, `-EAGAIN` (`trap_eagain_possible`), after
-which the runtime stops writing and exits 134 with stderr empty. Each names its failed step
-(`Arm64Run.FailedWrite errno`, whose return word is `2^64 - errno`, `1 ≤ errno ≤ MAX_ERRNO`), so
-the two statements differ (`epipe_ne_eagain`). A successful write of no bytes is neither
+**Other outcomes of the trap's write, without the premise.** These controls run, from the parsed
+image, a `trap` execution killed by `SIGPIPE` before any byte reaches stderr
+(`trap_sigpipe_possible`) or after the first ten (`trap_sigpipe_prefix_possible`), and ones whose
+write returns `-EPIPE` (`trap_epipe_possible`) or `-EAGAIN` (`trap_eagain_possible`), after which
+the runtime stops writing and exits 134 with stderr empty; the two statements differ
+(`epipe_ne_eagain`). A successful write of no bytes is not a failed write
 (`delivered_zero_not_failed`: the `trap` LLVM image with `write_all`'s count load replaced by
 `movz x2, #0`, run by the executor to that `write` and through it).
+The write steps `Arm64Run.ShortWrite` and `Arm64Run.FailedWrite` are stated in their documentation.
 
-**Short writes are admitted by the premise, and the loop finishes the line.** For each `trap` image,
-an execution under the premise from the parsed entry state to a step that is `svc #0` making a
-`write` to fd 2 of more than 7 readable bytes and returning 7 (`Arm64Run.ShortWrite 7`, a step
-satisfying `StderrReady`), continued under the premise to exit 134 with the whole line on stderr
-(`trap_llvm_short_write_ready`, `trap_lcb_short_write_ready`: `ReadyVia`, evaluated by `via` under
-the policy `.upTo 7`; `via` itself refuses a policy that does not make progress,
-`via_refuses_failed`). The premise
-restricted to full writes (`FullReady`) admits no such step (`fullReady_no_short`): with it in
-place of `StderrReady` at that step, no execution meets the statements' step clause.
+**A short write under the premise, then the rest of the line.** For each `trap` image,
+`trap_llvm_short_write_ready` and `trap_lcb_short_write_ready` give an execution under the premise
+whose step at the trap's `write` returns 7 bytes, continued under the premise to exit 134 with the
+whole line on stderr, evaluated by `via` under the policy `.upTo 7` (`via` refuses a policy that
+does not make progress, `via_refuses_failed`).
+The step predicate of a `RunControls.ReadyVia` control is in its statement.
+The premise restricted to full writes (`FullReady`) admits no such step (`fullReady_no_short`).
 
 Scope (the general theorem is the plan's, `docs/proposals/final-image-decoder-plan.md`): one
 launch, the `setarch -R` launch of `EntryControls.armLaunch`; one choice of the vDSO's bytes
@@ -641,10 +638,11 @@ def atZeroWrite2 (s : State) : Bool :=
   | some (_, count) => count == 0
   | none => false
 
-/-- **Where `atZeroWrite2` holds, the step `next` takes under `.full` delivers no bytes and returns
-`0`, and is not a failed write.** -/
+/-- **Where `atZeroWrite2` holds, `s` is at a `write(2, buf, 0)`, and the step `next` takes under
+`.full` delivers no bytes, returns `0`, and is not a failed write.** -/
 theorem next_full_zero {s t : State} (hs : atZeroWrite2 s = true) (hn : next page .full s = some t) :
-    t = afterWrite s 2 [] (.delivered 0) ∧ ∀ errno, ¬ FailedWrite errno s t := by
+    (∃ buf, write2At s = some (buf, 0)) ∧ t = afterWrite s 2 [] (.delivered 0) ∧
+      ∀ errno, ¬ FailedWrite errno s t := by
   unfold atZeroWrite2 at hs
   split at hs
   · next buf count hw =>
@@ -656,21 +654,21 @@ theorem next_full_zero {s t : State} (hs : atZeroWrite2 s = true) (hn : next pag
     rw [hc] at hn
     simp only [Nat.zero_le, ↓reduceIte, readBytes, Option.map_some, Option.some.injEq] at hn
     subst hn
-    exact ⟨rfl, fun _ h => FailedWrite.not_delivered h⟩
+    exact ⟨⟨buf, hw⟩, rfl, fun _ h => FailedWrite.not_delivered h⟩
   · cases hs
 
 /-- **A successful write of no bytes, executed, is not a failed write**: the `trap` LLVM image with
-`write_all`'s count load replaced by `movz x2, #0` (the only word changed) runs from its parsed entry
-state under the executor's `.full` policy to `svc #0` making `write(2, buf, 0)`; `next` takes the
-machine step (`next_step`) that returns `0` having delivered nothing (`.delivered 0`), a step
-satisfying `StderrReady`, which does not constrain a `write` of no bytes, and that step is
-`FailedWrite errno` for no `errno` (`FailedWrite.not_delivered`); the loop then stops on the return
-`≤ 0` and the run exits 134 with stderr empty. Dropping `FailedWrite`'s bound
-(`Syscall.ErrnoValid`) makes the last conjunct false at `errno = 0`, whose return word `2^64 - 0` is
-the word `0`. -/
+`write_all`'s count load replaced by `movz x2, #0` (the only word changed) has an execution under
+the premise from its parsed entry state to a state `s` at `write(2, buf, 0)` (`write2At`, the
+step's first conjunct), whose step to `t` delivers nothing and returns `0` (`.delivered 0`), is
+`FailedWrite errno` for no `errno` (`FailedWrite.not_delivered`), and is followed by an execution
+under the premise exiting 134 with stderr empty. `via` evaluates it under the executor's `.full`
+policy. Dropping `FailedWrite`'s bound (`Syscall.ErrnoValid`) makes the last conjunct false at
+`errno = 0`, whose return word `2^64 - 0` is the word `0`. -/
 theorem delivered_zero_not_failed :
     ReadyVia (trapPatched countLdrOffset movzX2Zero) (armLaunch trapName)
-      (fun s t => t = afterWrite s 2 [] (.delivered 0) ∧ ∀ errno, ¬ FailedWrite errno s t)
+      (fun s t => (∃ buf, write2At s = some (buf, 0)) ∧ t = afterWrite s 2 [] (.delivered 0) ∧
+        ∀ errno, ¬ FailedWrite errno s t)
       (Exits 134 [] []) :=
   via_sound (pol := .full) (here := atZeroWrite2) (fun _ _ hs hn => next_full_zero hs hn)
     (fun _ => exits_sound) (by decide +kernel)

@@ -26,6 +26,15 @@ HTML comments, fenced code and code spans hold no headings, ids or links.
 A heading slug is compared case-insensitively (GitHub lowercases the fragment before its lookup);
 a fragment is URL-decoded first. An anchor into a file that is not Markdown (`Foo.lean#L10`) or into
 a directory is not checked: GitHub's line anchors are not headings.
+
+POINTERS, NOT RESTATEMENTS (R-0754). The declarations in WATCHED (the launch premise of the
+aarch64-linux image model, its catalog id, the write-loop theorem and its checks, the write-step
+predicates) are each stated once, in their Lean documentation; prose that restated them drifted
+from the Lean for four review rounds. So a line that names one of them, in a Markdown file or in a
+Lean module header (`/-! ... -/`; declaration docstrings and `--` comments are not scanned), must
+name it only inside one of the POINTERS sentences, verbatim and on one line, which cite each
+declaration as a code span `Module.name`. A pointer a scanned file uses must resolve: the module's
+Lean file declares the name (for the catalog id, holds it as a string literal).
 """
 
 import argparse
@@ -51,6 +60,44 @@ HTML_ID = re.compile(r"<[a-zA-Z][^>]*?\s(?:id|name)\s*=\s*[\"']([^\"']+)[\"']")
 # A code span: a backtick run, then the same run again, never across a blank line (a paragraph ends).
 CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`)((?:(?!\n[ \t]*\n).)+?)(?<!`)\1(?!`)", re.DOTALL)
 COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+LEAN_HEADER = re.compile(r"/-!.*?-/", re.DOTALL)
+
+# name: (Lean file, the module qualifier its pointers use, whether it is a catalog id string).
+WATCHED = {
+    "StderrReady": ("Concrete/NativeImage/Arm64Run.lean", "Arm64Run", False),
+    "ShortWrite": ("Concrete/NativeImage/Arm64Run.lean", "Arm64Run", False),
+    "FailedWrite": ("Concrete/NativeImage/Arm64Run.lean", "Arm64Run", False),
+    "writeAllCall": ("Concrete/NativeImage/Arm64WriteAll.lean", "Arm64WriteAll", False),
+    "writeAllCall_sound": ("Concrete/NativeImage/Arm64WriteAll.lean", "Arm64WriteAll", False),
+    "callsWriteAll": ("Concrete/NativeImage/Arm64WriteAll.lean", "Arm64WriteAll", False),
+    "ReadyVia": ("ConcreteChecks/NativeImage/RunControls.lean", "RunControls", False),
+    "P_stderr_exit": ("Concrete/PremiseCatalog.lean", None, True),
+}
+# A Lean identifier character: a watched name is a whole identifier component (`FailedWrite.ret`
+# names `FailedWrite`; `llvm_writeAll` and `callsWriteAll_step` name none).
+WATCH = re.compile(r"(?<![A-Za-z0-9_'!?])(" + "|".join(sorted(WATCHED, key=len, reverse=True))
+                   + r")(?![A-Za-z0-9_'!?])")
+POINTERS = (
+    "The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its"
+    " documentation.",
+    "The trap claim is conditional on the launch premise `Arm64Run.StderrReady` (catalog id"
+    " `P_stderr_exit`), stated only in its documentation.",
+    "The write loop's theorem is `Arm64WriteAll.writeAllCall_sound`, whose premises are the check"
+    " `Arm64WriteAll.writeAllCall`, the buffer's readability and a continuation for the states it"
+    " returns in.",
+    "The entry of `write_all` is the target of the `bl` that `Arm64WriteAll.callsWriteAll` checks,"
+    " stated in its documentation.",
+    "The write steps `Arm64Run.ShortWrite` and `Arm64Run.FailedWrite` are stated in their"
+    " documentation.",
+    "The step predicate of a `RunControls.ReadyVia` control is in its statement.",
+    # The trusted-base table row, generated from Concrete/PremiseCatalog.lean and checked equal to
+    # it by scripts/checks/compiler/slice0_trusted_base.sh.
+    "| `P_stderr_exit` | environment | Concrete.ImageTheorem.RunReady;"
+    " Concrete.NativeImage.Arm64Run.StderrReady | the stderrAndExitAvailable conjunct of"
+    " Concrete.ImageTheorem.RunReady; on aarch64-linux the premise is"
+    " Concrete.NativeImage.Arm64Run.StderrReady, stated only in its documentation |"
+    " Continuing environment premise | open on image-validated receipts |",
+)
 
 
 def _spaces(m):
@@ -182,6 +229,94 @@ def folded_changelog(root, pending):
     return "\n\n".join(texts + [path.read_text(errors="replace")])
 
 
+def pointer_refs(pointer):
+    """The (name, qualifier) of every watched name a pointer cites, or an error: each must be cited
+    as a code span `Qualifier.name` (the generated table row, which renders the catalog's plain
+    names, is exempt from the code-span form)."""
+    if pointer.startswith("|"):
+        return [(m.group(1), None) for m in WATCH.finditer(pointer)], None
+    spans = [m.group(2) for m in CODE_SPAN.finditer(pointer)]
+    bare = WATCH.search(CODE_SPAN.sub(_spaces, pointer))
+    if bare:
+        return [], f"names {bare.group(1)} outside a code span"
+    refs = []
+    for span in spans:
+        for m in WATCH.finditer(span):
+            name = m.group(1)
+            _, qual, is_id = WATCHED[name]
+            want = name if is_id else f"{qual}.{name}"
+            if span != want:
+                return [], f"cites {name} as `{span}`, not `{want}`"
+            refs.append((name, qual))
+    return refs, None
+
+
+DECL = r"^\s*(?:@\[[^\]]*\]\s*)?(?:(?:private|protected|noncomputable)\s+)*" \
+    r"(?:def|theorem|structure|inductive|abbrev|class)\s+{}(?![A-Za-z0-9_'])"
+
+
+def resolves(root, name):
+    """Whether the Lean file WATCHED names declares `name` (or, for a catalog id, holds it)."""
+    path = root / WATCHED[name][0]
+    if not path.is_file():
+        return False
+    text = path.read_text(errors="replace")
+    if WATCHED[name][2]:
+        return f'"{name}"' in text
+    return re.search(DECL.format(re.escape(name)), text, re.MULTILINE) is not None
+
+
+def restatements(root, md_files, lean_files):
+    """Lines of Markdown files and Lean module headers that name a watched declaration outside an
+    allow-listed pointer sentence, and pointers used whose citations are malformed or unresolved."""
+    failures, used = [], set()
+
+    def scan(rel, lines):
+        for line_no, line in lines:
+            rest = line
+            for i, pointer in enumerate(POINTERS):
+                if pointer in rest:
+                    used.add(i)
+                    rest = rest.replace(pointer, " ")
+            for m in WATCH.finditer(rest):
+                failures.append(f"{rel}:{line_no}: names {m.group(1)} outside an allow-listed pointer"
+                                " sentence (scripts/checks/lib/doc_links.py, POINTERS)")
+                break
+
+    for path in md_files:
+        text = path.read_text(errors="replace")
+        scan(path.relative_to(root), enumerate(text.split("\n"), 1))
+    for path in lean_files:
+        text = path.read_text(errors="replace")
+        lines = []
+        for m in LEAN_HEADER.finditer(text):
+            first = text.count("\n", 0, m.start()) + 1
+            lines += list(enumerate(m.group(0).split("\n"), first))
+        scan(path.relative_to(root), lines)
+    for i in sorted(used):
+        refs, err = pointer_refs(POINTERS[i])
+        if err:
+            failures.append(f"pointer {i + 1} {err}")
+        for name, _ in refs:
+            if not resolves(root, name):
+                failures.append(f"pointer {i + 1} cites {name}, which {WATCHED[name][0]} does not declare")
+    return failures
+
+
+def lean_files(root):
+    """The Lean sources whose module headers are scanned: all but legacy/ and vendor/."""
+    if (root / ".git").exists():
+        r = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--cached", "--others",
+                            "--exclude-standard", "--", "*.lean"], capture_output=True)
+        if r.returncode == 0:
+            names = [n for n in r.stdout.decode().split("\0") if n]
+            return sorted(root / n for n in names if (root / n).is_file()
+                          and not n.startswith(("legacy/", "vendor/")))
+    return sorted(p for p in root.rglob("*.lean")
+                  if not any(part in SKIP_PARTS | {"legacy", "vendor"}
+                             for part in p.relative_to(root).parts))
+
+
 def markdown_files(root):
     if (root / ".git").exists():
         r = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--cached", "--others",
@@ -216,8 +351,10 @@ def main():
         f"{str(rel).encode('unicode_escape').decode()}: a fragment is named YYYY-MM-DD-<slug>.md"
         for rel in misnamed
     ]
+    md = markdown_files(root)
+    failures += restatements(root, md, lean_files(root))
     links, frags = 0, 0
-    for path in markdown_files(root):
+    for path in md:
         rel = path.relative_to(root)
         text = path.read_text(errors="replace")
         scan = blank_code(text)

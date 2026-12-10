@@ -147,23 +147,24 @@ Built in round 6:
 - `Concrete/NativeImage/Arm64Run.lean`: a fuelled executor (`runTo`, since round 8; `run` before)
   over the machine step, with a policy for every `write` (full delivery, a short write, a failure
   `-errno`, or death by `SIGPIPE` after a prefix), and `runTo_steps` relating it to
-  `Arm64Svc.Step`; the launch premise
-  `StderrReady`; `ReadyRun`, the executions under it; `AllReady`, the claim about every one of
-  them, with its step rules; and `detRun`, a kernel-evaluated deterministic stretch
+  `Arm64Svc.Step`; the launch premise; `ReadyRun`, the executions under it; `AllReady`, the claim
+  about every one of them, with its step rules; and `detRun`, a kernel-evaluated deterministic stretch
   (`detRun_sound`). `Concrete/NativeImage/Arm64WriteAll.lean` proves the runtime's write loop for
   both backends under every schedule of short writes, over symbolic states
   (`Concrete/NativeImage/Arm64Sym.lean`). `ConcreteChecks/NativeImage/RunControls.lean` proves,
   by `decide +kernel` up to the loop and by those theorems from there, that each of the four
   committed images parses and launches (`armLaunch`, vDSO bytes all zero) and that every
-  execution from the entry state satisfying `StderrReady` takes at most 4000 steps, is never stuck
+  execution from the entry state under the launch premise takes at most 4000 steps, is never stuck
   while running, and stops exited with status 42 (answer) or 134 (trap) having written exactly
   nothing or exactly the trap line to stderr, and that one such execution stops. Without the
   premise it runs the trap's other outcomes (killed by `SIGPIPE` before the line and after ten of
   its bytes; a write returning `-EPIPE`, and since round 8 `-EAGAIN`, then exit 134 with stderr
-  empty: `FailedWrite`), and under it a write returning 7 of its bytes (`ShortWrite 7`) followed
-  by the loop delivering the rest; the entry of `write_all` is the target of the `bl` the run
-  decodes (`Arm64WriteAll.callsWriteAll`). `Concrete/NativeImage/EntryWords.lean`
-  checks the entry stubs' words decode to the intended instructions.
+  empty), and under it a write returning 7 of its bytes followed by the loop delivering the rest.
+  The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.
+  The write steps `Arm64Run.ShortWrite` and `Arm64Run.FailedWrite` are stated in their documentation.
+  The entry of `write_all` is the target of the `bl` that `Arm64WriteAll.callsWriteAll` checks, stated in its documentation.
+  `Concrete/NativeImage/EntryWords.lean` checks the entry stubs' words decode to the intended
+  instructions.
 - The census's vendored-coverage rows: every word of each executable segment that the census
   reaches decodes under `Arm64.decode` to an instruction in the checked Linux domain
   (`Arm64Svc.inDomain`) or to `svc #0`, except `udf #0`, a UDF word, where the machine's step is
@@ -193,9 +194,10 @@ over both.
 - **`udf` is `SIGILL`** (`Arm64Svc.Step.undefined`, status `.Signaled 4`), an explicit outcome,
   not a missing successor. `RunControls.udf_patched_executes` (the executor's step on the parsed
   patched image) and `RunControls.udf_patched_sigill` (every execution).
-- **`SIGPIPE`, blocking and `EINTR`**: `SvcStep.sigpipe`; the launch premise `StderrReady`
+- **`SIGPIPE`, blocking and `EINTR`**: `SvcStep.sigpipe`; a launch premise
   ([coordinator default](../decisions.md#decided-2026-12-10-stderr-ready-premise));
   `svcStep_total` removed.
+  The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.
 - **The vendored-byte gate** checks the files against the git blobs of the upstream commit that
   the owner decision names, not only against `PROVENANCE`.
 
@@ -280,11 +282,11 @@ It is discharged in step 5 below (binding to the source), per backend:
     Where w0 is x0 at s truncated to 32 bits.
   The other arms of EmitLLVM's return lowering (`.ret none`, a u32, u64, other-width or flag
   value) have no BIR observation from the projection's return arm: at a state that is not
-  resource-exhausted, whose PC is past its block's ops, RegView.terminalObservation reaches the
-  block's terminator and gives none for them. It gives an observation before examining the
-  terminator in two cases, `.resourceExhausted` when the state is resource-exhausted and an
-  instruction trap when `opTrap` holds at the op under the PC; the simulation excludes those
-  (below), and the clause is what excludes the other return arms.
+  resource-exhausted, whose PC equals the length of its block's body (a PC past it gives none),
+  RegView.terminalObservation reaches the block's terminator and gives none for them. It gives an
+  observation before examining the terminator in two cases, `.resourceExhausted` when the state
+  is resource-exhausted and an instruction trap when `opTrap` holds at the op under the PC; the
+  simulation excludes those (below), and the clause is what excludes the other return arms.
   Consumed by O-IW's LLVM discharge. Where each part comes from: the existence of σ for each
   native return is the body simulation's (step 4, native-to-BIR direction); BIR's target safety
   (ProgramSafe, Concrete/Interfaces/Behavior.lean:8, from the registered BIR refinement and
@@ -317,15 +319,14 @@ theorem check_sound (bytes : LEBytes) (cert : Certificate) (ok : check bytes cer
   and the stack), and no run reaches a UDF word (`SIGILL`; for `abort`, obligation O-IW);
 - **effects**: stdout stays empty and stderr is always a prefix of `o`'s stderr;
 - **ends**: every stopped state is `Exited c` with `exitStatus c = o.status`, or the process
-  killed by `SIGPIPE` at a `write` after a delivered prefix; under `StderrReady`, only the former,
-  with stderr equal to `o`'s;
-- **terminates**: every execution whose steps satisfy `StderrReady` stops within `cert.bound`
-  steps. `StderrReady` is the aarch64-linux statement of `P_stderr_exit`, the stderr-and-exit
-  part of `RunReady` (`Concrete/Theorem.lean:317`); its documentation in
-  `Concrete/NativeImage/Arm64Run.lean` is the one statement of the premise, which this plan cites
-  and does not restate. `RunReady` must be read with that content on this target: short writes
-  are within it, so a claim that needs whole-buffer writes from it is not; whole-buffer delivery
-  is step 3's loop theorem, under that theorem's own conditions.
+  killed by `SIGPIPE` at a `write` after a delivered prefix; under the launch premise, only the
+  former, with stderr equal to `o`'s;
+- **terminates**: every execution whose steps satisfy the launch premise stops within
+  `cert.bound` steps.
+
+The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.
+The catalog lists it with `RunReady` (`Concrete/Theorem.lean:317`); whole-buffer delivery is
+step 3's loop theorem, not the premise.
 
 The proof route, each step a lemma proved once, not per image:
 
@@ -334,16 +335,15 @@ The proof route, each step a lemma proved once, not per image:
    bytes and uses `sp` only relative to itself (checked per image from the certificate's
    per-instruction footprint), so one run covers every admissible launch.
 2. **Determinism up to write outcomes.** `Arm64Svc.Step` is deterministic except at a `write`
-   (how many bytes it returns, or `SIGPIPE`); `StderrReady` leaves a choice there too, the count
-   `k` of a short write. `Arm64Run.detRun_sound` carries a claim across a deterministic stretch,
+   (how many bytes it returns, or `SIGPIPE`); the launch premise leaves a choice there too, the
+   count of a short write. `Arm64Run.detRun_sound` carries a claim across a deterministic stretch,
    and `Arm64Run.AllReady.write2` branches on every `k` at a `write`.
-3. **The write loop.** The runtime's `concrete_rt_write_all` loop under `StderrReady` delivers the
-   whole buffer under every schedule of short writes and returns: proved once for each backend's
-   loop words (`Concrete/NativeImage/Arm64WriteAll.lean`, `writeAllCall_sound`), under the
-   conditions `writeAllCall` checks at the call: a running state, the loop's and the `write` stub's code in place,
-   an aligned stack frame below the stack pointer that the state can read and write, and a
-   readable buffer apart from the frame of at most `MAX_RW_COUNT` bytes; the certificate must
-   locate the frame.
+3. **The write loop.** The runtime's `concrete_rt_write_all` loop, proved once for each backend's
+   loop words over every schedule of short writes (`Concrete/NativeImage/Arm64WriteAll.lean`).
+   The write loop's theorem is `Arm64WriteAll.writeAllCall_sound`, whose premises are the check `Arm64WriteAll.writeAllCall`, the buffer's readability and a continuation for the states it returns in.
+   Composing it, `check` must discharge all three at the call: the certificate locates the frame
+   the check needs, the buffer's readability comes from the image's memory at that state, and the
+   continuation is the claim about the code after the loop returns (for the trap, the `_exit` call).
    Without the premise the loop may also stop on a return `≤ 0` (`RunControls.trap_epipe_possible`,
    `trap_eagain_possible`)
    or the process die by `SIGPIPE` after a delivered prefix (`trap_sigpipe_prefix_possible`).
@@ -358,7 +358,7 @@ The proof route, each step a lemma proved once, not per image:
    and `decodedExecution` for the checked image.
 
 `RunControls`'s `runsQuiet` and `runsThrough` are the degenerate case of `check` (one concrete
-launch, every execution under `StderrReady`) and stay as the regression control for steps 1 to 3.
+launch, every execution under the launch premise) and stay as the regression control for steps 1 to 3.
 
 ### What the reseal's single re-pin must carry
 
