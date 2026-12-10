@@ -13,8 +13,9 @@ they are handed, with the evidence graph of a driver-attested image (`graph`). `
 records the refusal of `concrete build` at the backend and target the verifier's inputs name and
 the project's effective SSA work limit (`Driver.productionProfile`, run by
 `Driver.KernelEval.phasesSparse`), at the stage that refuses, with the evidence graph of a
-kernel-replayed refusal. They take the same inputs the verifier hands the checked term, record
-bytes excepted, so they record exactly what replay will compare.
+kernel-replayed refusal. Each takes the inputs the verifier hands its checked term, record bytes
+excepted, and the receipt producers also take what a build chooses and records: the claim, the
+profile and the tool pins. So they record exactly what replay will compare.
 
 **Completeness** (`lcbReceipt_check`, `llvmReceipt_check`, `refusal_check`): for every registry,
 claim, profile, tool pins and inputs, a record a producer returns passes its checked term on its
@@ -23,11 +24,10 @@ equation taken as a hypothesis.
 
 The producers return `none` on a claim the registry does not select at the key, a profile whose
 target is not the verifier's, a failed run (or, for a refusal, a run that does not refuse), a
-published body other than the kernel's assembly on
-the verified path (`Replay.KernelBody`), a claim outside the library's record format, a project
-whose manifest does not resolve (or, for a receipt, does not resolve to the profile's SSA work
-limit), a payload outside SHA-256's domain, and a record file outside the record limits
-(`Records.within`). Each is a check the checked term makes, which is what completeness needs; no
+published body other than the kernel's assembly on the verified path (`Replay.KernelBody`), a
+claim outside the library's record format, a project whose manifest does not resolve (or, for a
+receipt, does not resolve to the profile's SSA work limit), a payload outside SHA-256's domain, and
+a record file outside the record limits (`Records.within`). Each is a check the checked term makes, which is what completeness needs; no
 theorem states the converse (that the term accepts only records a producer returns), and none is
 claimed.
 `lcbRecord` is the LCB producer without its guards: it records whatever run and files it is
