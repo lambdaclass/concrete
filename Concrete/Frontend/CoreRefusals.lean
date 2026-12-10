@@ -667,7 +667,7 @@ theorem scoped_of_prepared {ast : Surface0.Program} {purpose : SurfacePreparatio
   obtain ⟨wf, reads, -⟩ := SurfacePreparation.prepareSurface0_spec ast purpose prepared
   exact scoped_of_wellScoped wf (by rw [List.append_nil]; exact reads)
 
-private theorem slice0Ctx_nil (policy : ArithmeticPolicy) : Slice0Ctx policy [] := fun _ m => nomatch m
+theorem slice0Ctx_nil (policy : ArithmeticPolicy) : Slice0Ctx policy [] := fun _ m => nomatch m
 
 private theorem checkProgram_body (policy : ArithmeticPolicy) (p : EarlyProgram) :
     checkProgramWith policy (Slice0.toCore p.eraseLocations) =
@@ -730,5 +730,42 @@ theorem coreFirst_iff_not_admitted {ast : Surface0.Program} {purpose : SurfacePr
       obtain ⟨rule, first, -⟩ := check_first .static prepared checked
       exact ⟨rule, first⟩
     | ok discharges => exact (refused ((checkProgram_iff _).mp ⟨discharges, checked⟩)).elim
+
+/-! ## The rendered refusal -/
+
+/-- The checked-in renderer reports a slice-0 checker refusal as a Core cause of the slice-0
+context carrying the checker's refusal; only the spans are computed. -/
+theorem render_zero {p : EarlyProgram} {reason : Refusal} {cause : RefusalCause}
+    (rendered : (AdmissionView.zero p).render reason = some cause) :
+    ∃ primary related, cause = .core .slice0 primary related reason := by
+  unfold AdmissionView.render at rendered
+  cases reason with
+  | atPosition pos r =>
+    cases r <;>
+    · simp only [Option.bind_eq_some_iff, bind, pure, Option.some.injEq] at rendered
+      try split at rendered
+      all_goals
+        try simp only [Option.bind_eq_some_iff, Option.some.injEq] at rendered
+        repeat obtain ⟨_, _, rendered⟩ := rendered
+        try subst rendered
+        exact ⟨_, _, rfl⟩
+  | duplicateStructName index _ | reservedStructName index _ | duplicateDeclaredField index _ _ =>
+    obtain ⟨_, -, rendered⟩ := Option.bind_eq_some_iff.mp rendered
+    cases rendered
+    exact ⟨_, [], rfl⟩
+
+/-- **The reported rule is the selected rule.** A checker refusal of a prepared slice-0 program,
+rendered by the registered renderer, cites the rule `CoreFirst` selects. -/
+theorem rendered_first (policy : ArithmeticPolicy) {ast : Surface0.Program}
+    {purpose : SurfacePreparation.Purpose} {p : EarlyProgram}
+    (prepared : SurfacePreparation.prepareSurface0 ast purpose = .ok p) {reason : Refusal}
+    {cause : RefusalCause}
+    (refused : checkProgramWith policy (AdmissionView.zero p).program = .error reason)
+    (rendered : (AdmissionView.zero p).render reason = some cause) :
+    CoreFirst policy [] (p.bindings.map (·.statement)) p.ret cause.rule := by
+  obtain ⟨rule, first, renders⟩ := check_first policy prepared refused
+  obtain ⟨primary, related, rfl⟩ := render_zero rendered
+  rw [renders primary related]
+  exact first
 
 end Concrete.Frontend.CoreRefusals
