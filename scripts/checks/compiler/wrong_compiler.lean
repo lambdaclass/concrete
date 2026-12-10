@@ -45,15 +45,19 @@ Usage, from the repository root inside `nix develop`, after `lake build` and `la
 `--check` confirms, without building, that every mutant's site occurs exactly once at the
 checkout. A run creates (or reuses) two scratch worktrees under `DIR` (default
 `.lake/wrong-compiler`, excluded from the copy of `.lake`), resets each from the checkout's `HEAD`
-and its `.lake` before every mutant, and writes the logs and `results.tsv` under `DIR/results`,
-and appends the commit and tree it measured to `DIR/results/revision.txt`. The worktrees can be
-removed (`git worktree remove --force DIR/slotN`) after a run; the next run recreates them. Every
-step is bounded (`timeout`, see `limits`); a step that times out makes the verdict `INCOMPLETE`,
-never a kill or a pass. `--resume` keeps the rows of an existing `results.tsv` whose verdict is
-final (not `INCOMPLETE`, `HARNESS ERROR` or `CONTROL FAILED`), reruns the rest, and reruns the
-pristine control only if no `control ok` row is kept; it is meant for an interrupted run at the
-same compiler sources. `--jobs` (default 2, at most 2 under CLAUDE.md's limit on concurrent heavy
-runs) is the number of mutants built at once. Every Lean process runs with `LEAN_NUM_THREADS=4`.
+and its `.lake` before every mutant, and writes the logs under `DIR/results`. Every result is
+appended to `DIR/results/results.tsv` as one row carrying the commit and the tree it measured; the
+file is never rewritten, and a file with another header is refused. A run refuses to start when a
+tracked file differs from `HEAD`: the worktrees measure `HEAD`, and the registry and the runner
+are files of that tree, so the tree fixes the compiler, the mutant definitions and the verdict
+rules a row was measured with. The worktrees can be removed (`git worktree remove --force
+DIR/slotN`) after a run; the next run recreates them. Every step is bounded (`timeout`, see
+`limits`); a step that times out makes the verdict `INCOMPLETE`, never a kill or a pass.
+`--resume` takes, for each mutant, its latest row in `results.tsv` (failed attempts included) and
+skips the mutant only when that row was measured at the current tree and its verdict is final
+(not `INCOMPLETE`, `HARNESS ERROR` or `CONTROL FAILED`); the pristine control is rerun unless it is
+skipped so. `--jobs` (default 2, at most 2 under CLAUDE.md's limit on concurrent heavy runs) is
+the number of mutants built at once. Every Lean process runs with `LEAN_NUM_THREADS=4`.
 The results table and its reading are in `docs/slice0/WRONG_COMPILER.md`.
 -/
 
@@ -196,16 +200,29 @@ def nativeBuild := "Concrete/Native/Build.lean"
 def replayComparisonDropped : Patch :=
   ⟨nativeBuild, "      unless build.trace.records.map (·.outputs) == again.trace.records.map (·.outputs) do\n        throw (.toolFailure s!\"{build.backend} native build differs from its pinned replay\")\n", ""⟩
 
-/-- The replay-difference plant: when a process job's linked executable (`*.exe`) is read back in
-the replay directory (`buildSelection` names it `.concrete-replay-…`), one zero byte is appended
-to the file and to the bytes recorded for it. Each run's retained files still match its own
-trace, and trace acceptance does not pin a linker's output bytes, so only the comparison of the
-build with its replay can see it. (An in-process runtime-lowering plant is refused earlier, by
-trace acceptance: `job 1's output is not the pinned backend's lowering of its input`.) -/
+/-- The replay-difference plant, at the replay run of `buildSelection` itself: after the replay
+runs, one zero byte is appended to each linked executable (`*.exe`) it wrote and to the bytes its
+trace records for that file, and the altered trace is accepted again (`check`). The replay's
+retained files still match its own trace, and trace acceptance does not pin a linker's output
+bytes, so only the comparison of the build with its replay can see it. The original run is not
+touched, whatever the paths. (Round 2 planted this in `readOutput` for any stage path containing
+`replay`, which a checkout path could match; an in-process runtime-lowering plant is refused
+earlier, by trace acceptance.) -/
 def replayDiffers : Patch :=
-  ⟨nativeRunner, "  readOutput stage output :=\n    withContext s!\"read job output {output}\" (IO.FS.readBinFile (stage / output))\n",
-    "  readOutput stage output :=\n    withContext s!\"read job output {output}\" do\n      let bytes ← IO.FS.readBinFile (stage / output)\n      if (stage.toString.splitOn \"replay\").length > 1 && output.toString.endsWith \".exe\" then\n        IO.FS.writeBinFile (stage / output) (bytes.push 0)\n        return bytes.push 0\n      return bytes\n"⟩
-
+  ⟨nativeBuild, "    let replayed ← runAccepted p replay (← liftExcept (selectionPlans selection p replay))\n",
+    "    let replayed ← runAccepted p replay (← liftExcept (selectionPlans selection p replay))\n" ++
+    "    let replayed ← replayed.mapM fun build => do\n" ++
+    "      let records ← build.trace.records.mapM fun r => do\n" ++
+    "        let outputs ← (r.step.outputs.zip r.outputs).mapM fun (path, bytes) => do\n" ++
+    "          if path.toString.endsWith \".exe\" then\n" ++
+    "            toolIO \"plant\" (IO.FS.writeBinFile (replay / path) (bytes.push 0))\n" ++
+    "            pure (bytes.push 0)\n" ++
+    "          else pure bytes\n" ++
+    "        pure { r with outputs }\n" ++
+    "      let trace : Trace := ⟨records⟩\n" ++
+    "      match accepted : check build.plan trace with\n" ++
+    "      | .ok () => pure (⟨build.backend, build.plan, trace, accepted⟩ : AcceptedBuild)\n" ++
+    "      | .error _ => throw (.toolFailure \"plant: the altered replay trace is not accepted\")\n"⟩
 
 def mutants : List Mutant := [
   { id := "pristine", stage := "control", intent := "no change: every step must pass"
@@ -338,7 +355,7 @@ def mutants : List Mutant := [
     patches := [⟨nativeRunner, "  String.join ((trace.files plan).map fun (path, bytes) => s!\"{hex bytes}  {path}\\n\")",
       "  String.join ((plan.roots ++ trace.records.flatMap fun r => r.step.outputs.zip r.inputs).map fun (path, bytes) => s!\"{hex bytes}  {path}\\n\")"⟩]
     witnesses := [chain]
-    expected := "the dual-route harness (sha256sum -c of the published inventory)" },
+    expected := "the dual-route harness, twice: sha256sum -c of the published inventory and native_trace_check's ordered-output digests" },
   { id := "P3-inventory-validation-or", stage := "publication", intent := "stage inventory validation uses || instead of &&"
     patches := [⟨"Concrete/Native/Publication.lean", "  actual.all (·.regular) && expected.mergeSort == (actual.map (·.name)).mergeSort", "  actual.all (·.regular) || expected.mergeSort == (actual.map (·.name)).mergeSort"⟩]
     witnesses := [chain]
@@ -401,11 +418,14 @@ def mutants : List Mutant := [
     witnesses := [chain]
     expected := "nothing: equivalent while no retained file changes during the build" },
   -- Refusing valid programs: the theorems are about accepted runs only.
-  { id := "R1-ident-digit-refused", stage := "front end", intent := "the lexer stops an identifier at a digit"
-    patches := [⟨lex, "def identContinue? (c : Nat) : Bool := decide (IdentContinue c)",
-      "def identContinue? (c : Nat) : Bool := decide (IdentContinue c) && !(48 ≤ c && c ≤ 57)"⟩]
+  -- Round 3: the production scanner itself (round 2 patched `identContinue?`, which only the
+  -- lemma `identContinue?_iff` and an example read). `scanIdentBody` also scans every keyword and
+  -- type name, so `u8` splits as well and every program is refused.
+  { id := "R1-ident-digit-refused", stage := "front end", intent := "the identifier scanner stops an identifier body at a digit"
+    patches := [⟨lex, "    if IdentContinue c then let (body, rest) := scanIdentBody cs; (c :: body, rest)",
+      "    if IdentContinue c ∧ ¬(48 ≤ c ∧ c ≤ 57) then let (body, rest) := scanIdentBody cs; (c :: body, rest)"⟩]
     witnesses := [digitBinder]
-    expected := "Lex.identContinue?_iff / lex_correct (the lexer is proved complete)" },
+    expected := "Lex.scanIdentBody_sound / scanIdentBody_complete / identifier_complete (per-token soundness and completeness; lex_correct is soundness only)" },
   { id := "R2-ssa-self-add-refused", stage := "SSA", intent := "the SSA producer refuses a residual add of a value to itself"
     patches := [⟨ssaLowering, "        let (rhsLoads, sRhs, nr2) ← lowerRead (operandSite 1) afterLhs mRhs nr1\n",
       "        let (rhsLoads, sRhs, nr2) ← lowerRead (operandSite 1) afterLhs mRhs nr1\n        if (match sLhs, sRhs with | .value a, .value b => a.id == b.id | _, _ => false) then throw invalidMemoryRule\n"⟩]
@@ -535,7 +555,9 @@ def coded (line : String) : Bool :=
 /-- The `concrete build` observation of one witness on both backends (`lcb exit S stderr N; llvm
 exit S stderr N`). A failed build is `refused CODE: DIAGNOSTIC` when it exits with one of the
 CLI's refusal classes (`Refusal.exitCode`: 1 to 4) and a coded diagnostic, and `crashed CODE: …`
-otherwise. `none`: the build or a run exceeded its bound. -/
+otherwise. `none`: the build or a run exceeded its bound. A program may itself exit 124 or 137, so
+a run's timeout is read from `timeout --verbose`'s own report (on the runner's stream, apart from
+the program's redirected stderr), not from the status. -/
 def observeCli (slot : FilePath) (name : String) (secs : Nat) : IO (Option String) := do
   let out := s!"wc-out/{name}"
   let built ← sh slot s!"rm -rf {out} && mkdir -p wc-out && {bounded secs s!".lake/build/bin/concrete build {witnessPath name} -o {out}"}"
@@ -549,10 +571,13 @@ def observeCli (slot : FilePath) (name : String) (secs : Nat) : IO (Option Strin
     return some s!"crashed {built.code}: {clip 200 (tailLines 1 built.out)}"
   let mut parts := []
   for backend in ["lcb", "llvm"] do
-    let r ← sh slot s!"timeout 10 {out}/{backend}.exe 2>{out}/{backend}.stderr >/dev/null; echo $?; wc -c <{out}/{backend}.stderr"
-    match lines r.out with
-    | code :: bytes :: _ => parts := parts ++ [s!"{backend} exit {code.trimAscii} stderr {bytes.trimAscii}"]
-    | _ => parts := parts ++ [s!"{backend} unobserved"]
+    let r ← sh slot (s!"timeout --verbose -k 5 10 bash -c 'exec \"$1\" 2>\"$2\" >/dev/null' _ {out}/{backend}.exe {out}/{backend}.stderr; " ++
+      s!"echo \"status $?\"; echo \"bytes $(wc -c <{out}/{backend}.stderr)\"")
+    if (r.out.splitOn "timeout: sending signal").length > 1 then return none
+    match (lines r.out).filter (fun l => l.startsWith "status " || l.startsWith "bytes ") with
+    | [code, bytes] =>
+      parts := parts ++ [s!"{backend} exit {(code.drop 7).trimAscii} stderr {(bytes.drop 6).trimAscii}"]
+    | _ => throw (IO.userError s!"{name} [{backend}]: no status and stderr size observed: {clip 200 r.out}")
   return some ("; ".intercalate parts)
 
 /-- The `x86_64-linux`-style target of the host, as `slice0_common.sh` selects it. -/
@@ -802,8 +827,16 @@ def runMutant (base slot out : FilePath) (m : Mutant) : IO Verdict := do
 
 def tsvField (s : String) : String := (s.replace "\t" " ").replace "\n" " | "
 
-def tsvRow (v : Verdict) : String :=
-  "\t".intercalate ([v.id, v.verdict, v.sealCheck, v.build, ", ".intercalate v.failing,
+/-- The commit and tree a run measures (`HEAD` of the checkout). -/
+structure Revision where
+  commit : String
+  tree : String
+
+def resultsHeader : String :=
+  "id\tverdict\tcommit\ttree\tseal\tbuild\tfailing modules\tfirst errors [enclosing declaration]\trows\twitness\n"
+
+def tsvRow (rev : Revision) (v : Verdict) : String :=
+  "\t".intercalate ([v.id, v.verdict, rev.commit, rev.tree, v.sealCheck, v.build, ", ".intercalate v.failing,
     " || ".intercalate v.errors, v.rows, v.witness].map tsvField) ++ "\n"
 
 /-! ## Driver -/
@@ -830,7 +863,7 @@ def worktree (base slot : FilePath) (rev : String) : IO Unit := do
   let r ← sh slot s!"git checkout -q -f --detach {rev}"
   if r.code != 0 then throw (IO.userError s!"checkout of {rev} failed\n{r.out}")
 
-partial def worker (base slot out : FilePath) (queue : IO.Ref (List Mutant))
+partial def worker (rev : Revision) (base slot out : FilePath) (queue : IO.Ref (List Mutant))
     (results : IO.Ref (List Verdict)) : IO Unit := do
   let next ← queue.modifyGet fun q => (q.head?, q.drop 1)
   let some m := next | return
@@ -839,9 +872,9 @@ partial def worker (base slot out : FilePath) (queue : IO.Ref (List Mutant))
     pure { id := m.id, sealCheck := "?", build := "?", failing := [], errors := [toString e], rows := "?",
            witness := "?", verdict := "HARNESS ERROR" }
   IO.println s!"done  {m.id}: {v.verdict}"
-  IO.FS.withFile (out / "results.tsv") .append fun h => h.putStr (tsvRow v)
+  IO.FS.withFile (out / "results.tsv") .append fun h => h.putStr (tsvRow rev v)
   results.modify (· ++ [v])
-  worker base slot out queue results
+  worker rev base slot out queue results
 
 def main (args : List String) : IO UInt32 := do
   let base ← IO.currentDir
@@ -865,45 +898,57 @@ def main (args : List String) : IO UInt32 := do
     let unknown := ids.filter fun i => !(mutants.any (·.id == i))
     unless unknown.isEmpty do
       IO.eprintln s!"unknown mutants: {unknown}"; return 2
-    -- The pristine control always runs first and alone.
+    let git (args : String) : IO String := do
+      let r ← sh base s!"git {args}"
+      if r.code != 0 then throw (IO.userError s!"git {args} failed\n{r.out}")
+      return r.out.trimAscii.toString
+    let dirty ← sh base "git diff --quiet HEAD --"
+    if dirty.code != 0 then
+      IO.eprintln "a tracked file differs from HEAD: commit it first (the worktrees measure HEAD)"
+      return 2
+    let rev : Revision := ⟨← git "rev-parse HEAD", ← git "rev-parse HEAD^{tree}"⟩
     let out := dir / "results"
     IO.FS.createDirAll out
-    let header := "id\tverdict\tseal\tbuild\tfailing modules\tfirst errors [enclosing declaration]\trows\twitness\n"
-    -- `--resume`: keep the final rows of the previous run (the latest row of each mutant).
-    let previous ← if resume && (← (out / "results.tsv").pathExists) then
-        pure (((← IO.FS.readFile (out / "results.tsv")).splitOn "\n").drop 1) else pure []
-    let final := previous.filter fun l => match l.splitOn "\t" with
-      | id :: verdict :: _ => mutants.any (·.id == id) && !verdict.startsWith "INCOMPLETE" &&
-          !verdict.startsWith "HARNESS ERROR" && !verdict.startsWith "CONTROL FAILED"
-      | _ => false
-    let rowId (l : String) : String := (l.splitOn "\t").headD ""
-    let kept := final.filter fun l => (final.filter (rowId · == rowId l)).getLast? == some l
-    let keptIds := kept.map rowId
-    IO.FS.writeFile (out / "results.tsv") (header ++ String.join (kept.map (· ++ "\n")))
-    -- The other controls run before the mutants, so a broken runner shows early.
+    let table := out / "results.tsv"
+    let previous ← if ← table.pathExists then
+        match (← IO.FS.readFile table).splitOn "\n" with
+        | first :: rest =>
+          unless first ++ "\n" == resultsHeader do
+            throw (IO.userError s!"{table} has another header; move it away first")
+          pure (rest.filter (!·.isEmpty))
+        | [] => pure []
+      else
+        IO.FS.writeFile table resultsHeader
+        pure []
+    -- `--resume`: the latest row of each mutant, whatever its verdict, decides; the mutant is
+    -- skipped only if that row is final and was measured at this tree.
+    let rowFields (l : String) : IO (String × String × String) := match l.splitOn "\t" with
+      | id :: verdict :: _ :: tree :: _ => pure (id, verdict, tree)
+      | _ => throw (IO.userError s!"{table}: malformed row: {clip 80 l}")
+    let rows ← previous.mapM rowFields
+    let final (verdict : String) : Bool := !verdict.startsWith "INCOMPLETE" &&
+      !verdict.startsWith "HARNESS ERROR" && !verdict.startsWith "CONTROL FAILED"
+    let keptIds := if !resume then [] else (mutants.map (·.id)).filter fun id =>
+      match (rows.filter (·.1 == id)).getLast? with
+      | some (_, verdict, tree) => tree == rev.tree && final verdict
+      | none => false
+    -- The pristine control runs first and alone; the other controls run before the mutants, so
+    -- a broken runner shows early.
     let chosen := mutants.filter fun m =>
       m.id != "pristine" && (ids.isEmpty || ids.contains m.id) && !keptIds.contains m.id
     let chosen := chosen.filter (·.control.isSome) ++ chosen.filter (·.control.isNone)
     let slots := (List.range jobs).map fun k => dir / s!"slot{k + 1}"
-    let rev ← sh base "git rev-parse HEAD"
-    if rev.code != 0 then throw (IO.userError rev.out)
-    -- The revision and its tree: a later rewrite of the commit (a re-stamped author) keeps the
-    -- tree, so a result stays tied to the exact sources it measured.
-    let tree ← sh base "git rev-parse HEAD^{tree}"
-    let chosenIds := (if keptIds.contains "pristine" then [] else ["pristine"]) ++ chosen.map (·.id)
-    IO.FS.withFile (out / "revision.txt") .append fun h =>
-      h.putStr s!"commit {rev.out.trimAscii} tree {tree.out.trimAscii}: {" ".intercalate chosenIds}\n"
-    for slot in slots do worktree base slot (rev.out.trimAscii.toString)
+    for slot in slots do worktree base slot rev.commit
     let results ← IO.mkRef ([] : List Verdict)
     unless keptIds.contains "pristine" do
       let control ← IO.mkRef (mutants.filter (·.id == "pristine"))
-      worker base (slots.headD (dir / "slot1")) out control results
+      worker rev base (slots.headD (dir / "slot1")) out control results
       let some pristine := (← results.get).head? | return 2
       if pristine.verdict != "control ok" then
         IO.eprintln s!"the pristine control failed: {pristine.build} {pristine.rows} {pristine.witness}"
         return 2
     let queue ← IO.mkRef chosen
-    let tasks ← slots.mapM fun slot => IO.asTask (worker base slot out queue results) .dedicated
+    let tasks ← slots.mapM fun slot => IO.asTask (worker rev base slot out queue results) .dedicated
     for t in tasks do
       match ← IO.wait t with
       | .ok () => pure ()
@@ -915,7 +960,7 @@ def main (args : List String) : IO UInt32 := do
     for v in failedControls do IO.eprintln s!"control {v.id}: {v.verdict}"
     let refusals := all.filter fun v =>
       (v.verdict.startsWith "REFUSES" || v.verdict.startsWith "CRASHES") && !isControl v
-    IO.println s!"{all.length} run now, {kept.length} kept: {survivors.length} new survivors ({", ".intercalate (survivors.map (·.id))}), {refusals.length} refuse a valid program ({", ".intercalate (refusals.map (·.id))}); results in {out / "results.tsv"}"
+    IO.println s!"{all.length} run now, {keptIds.length} kept at tree {rev.tree}: {survivors.length} new survivors ({", ".intercalate (survivors.map (·.id))}), {refusals.length} refuse a valid program ({", ".intercalate (refusals.map (·.id))}); results in {out / "results.tsv"}"
     return if all.any (fun v => v.verdict.startsWith "HARNESS ERROR" || v.verdict.startsWith "INCOMPLETE" ||
       v.verdict.startsWith "CONTROL FAILED") then 2 else 0
 

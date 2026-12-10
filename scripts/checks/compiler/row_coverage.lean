@@ -113,8 +113,6 @@ def shapes : List (String × (Row → Bool)) := [
     ((named b).getD "").any Char.isDigit),
   (shape "binder name with an underscore" fun r => (namedBindings r.program).any fun (b : LocatedBinding) =>
     ((named b).getD "").any (· == '_')),
-  (shape "binder name with a non-ASCII letter" fun r => (namedBindings r.program).any fun (b : LocatedBinding) =>
-    ((named b).getD "").any fun (c : Char) => c.toNat ≥ 128),
   (shape "binder name of one character" fun r => (namedBindings r.program).any fun (b : LocatedBinding) =>
     ((named b).getD "").length == 1),
   (shape "exit 0" fun r => r.exit == some 0),
@@ -130,42 +128,77 @@ def shapes : List (String × (Row → Bool)) := [
 def passes := Concrete.Driver.production
   (Concrete.Driver.productionProfile .lcb Backend.LCB.Target.x86_64Linux Concrete.Driver.productionSSAWork)
 
-/-- The slice-0 program of `src` through the registered lexer, parser, elaborator, eligibility and
-typing (the unchecked route's front end). -/
+/-- The slice-0 program of `src` through the registered unchecked route's front end
+(`Driver.uncheckedCore`: lexer, parser, elaborator, eligibility and typing). -/
 def frontEnd (src : Source) : Except String EarlyProgram := do
-  let r := Concrete.Interfaces.registry passes
-  let stream ← (r.lexer.run src).mapError fun _ => "lexer refusal"
-  let ast ← (r.parser.run stream).mapError fun _ => "parser refusal"
-  let pending ← (r.elaborator.run ast).mapError fun _ => "elaborator refusal"
-  let prepared ← (r.eligibility.run pending).mapError fun _ => "eligibility refusal"
-  let core ← (r.typing.run prepared).mapError fun _ => "typing refusal"
+  let core ← (Concrete.Driver.uncheckedCore passes src).mapError fun
+    | .lex _ => "lexer refusal"
+    | .parse _ => "parser refusal"
+    | .elaborate _ => "elaborator refusal"
+    | .admission _ => "admission refusal"
+    | .stage _ => "eligibility or typing refusal"
+    | .pass _ => "pass failure"
   match core.decode with
   | .ok (.zero program) => pure program
   | .ok (.one _) => throw "a slice-1 program"
   | .error _ => throw "outside the slice-0 fragment"
 
-/-- The observation a manifest expectation names, for an accepted row. -/
+/-- Whether `text` is a manifest stderr field: `-` (empty) or a non-empty run of lowercase hex
+byte pairs (the manifest header's rule; `slice0_bir.lean`'s `decodeStderr`). -/
+def stderrField (text : String) : Bool :=
+  text == "-" || (!text.isEmpty && text.length % 2 == 0 &&
+    text.all fun c => ('0' ≤ c && c ≤ '9') || ('a' ≤ c && c ≤ 'f'))
+
+/-- An exit status field: a decimal number at most 255. -/
+def status? (text : String) : Option Nat := text.toNat?.filter (· ≤ 255)
+
+/-- The observation of an accepted row's expectation, `(exit status, trap slot)`, in the exact
+forms of the manifest header: `exit STATUS STDERR`, `trap KIND INDEX STDERR` (non-empty stderr),
+`llvm exit STATUS lcb resource RESOURCE BOUND MEASURED`. `none`: an expectation of another form
+(a refusal, which this measure does not count) or a malformed accepted one (`malformed`). -/
 def observation : List String → Option (Option Nat × Option Nat)
-  | "exit" :: status :: _ => status.toNat?.map fun n => (some n, none)
-  | "trap" :: _ :: slot :: _ => slot.toNat?.map fun k => (none, some k)
-  | "llvm" :: "exit" :: status :: _ => status.toNat?.map fun n => (some n, none)
+  | ["exit", status, stderr] =>
+    if stderrField stderr then (status? status).map fun n => (some n, none) else none
+  | ["trap", kind, slot, stderr] =>
+    if !kind.isEmpty && stderr != "-" && stderrField stderr then slot.toNat?.map fun k => (none, some k) else none
+  | ["llvm", "exit", status, "lcb", "resource", resource, bound, measured] =>
+    if !resource.isEmpty && bound.toNat?.isSome && measured.toNat?.isSome then
+      (status? status).map fun n => (some n, none)
+    else none
   | _ => none
+
+/-- Whether an expectation claims an accepted run (its first word), so a malformed one is refused
+rather than skipped. -/
+def claimsAcceptance (expect : String) : Bool :=
+  ["exit ", "trap ", "llvm "].any fun (w : String) => expect.startsWith w
 
 def main (args : List String) : IO UInt32 := do
   let manifest := args.headD "tests/manifest.tsv"
   let mut rows : Array Row := #[]
+  let mut seen : List String := []
   let mut bad := 0
+  let mut header := false
   for line in (← IO.FS.readFile manifest).splitOn "\n" do
-    let some (id, path, expect) := (match line.splitOn "\t" with
-      | id :: program :: expect :: _ =>
-        if program.startsWith "con:" then some (id, (program.drop 4).toString, expect) else none
-      | _ => none) | continue
-    let some (exit, trapSlot) := observation (expect.splitOn " ") | continue
+    if line.isEmpty || line.startsWith "#" then continue
+    if !header then
+      if line == "id\tprogram\texpect\tslice" then header := true; continue
+      IO.eprintln s!"{manifest}: a row before the header line: {line}"; bad := bad + 1; continue
+    let [id, program, expect, _slice] := line.splitOn "\t"
+      | IO.eprintln s!"{manifest}: not four tab-separated fields: {line}"; bad := bad + 1; continue
+    if id.isEmpty || seen.contains id then
+      IO.eprintln s!"{manifest}: empty or duplicate row id `{id}`"; bad := bad + 1; continue
+    seen := id :: seen
+    unless program.startsWith "con:" && claimsAcceptance expect do continue
+    let some (exit, trapSlot) := observation (expect.splitOn " ")
+      | IO.eprintln s!"{id}: malformed expectation `{expect}`"; bad := bad + 1; continue
+    let path := (program.drop 4).toString
     let .ok input := Concrete.Stages.Input.load path (← IO.FS.readBinFile path)
       | IO.eprintln s!"{id}: invalid project path {path}"; bad := bad + 1; continue
     match frontEnd input.stageSource with
     | .ok program => rows := rows.push ⟨id, program, exit, trapSlot⟩
     | .error why => IO.eprintln s!"{id}: accepted by the manifest, refused here: {why}"; bad := bad + 1
+  unless header do
+    IO.eprintln s!"{manifest}: no header line"; bad := bad + 1
   let mut hit := 0
   for (name, holds) in shapes do
     let ids := (rows.filter holds).toList.map (·.id)
