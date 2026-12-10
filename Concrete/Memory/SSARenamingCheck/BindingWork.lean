@@ -79,6 +79,131 @@ def bindingSpec {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty} :
   intro graph isCopy id
   dsimp [MemoryGraph.incomingBindings]
   rfl
+
+/-! ## Binding event rows, computed once per block
+
+The sealed `MemoryGraph.bindingRequirements` evaluates, for every queried fact, the requirements
+of every block, and each block's evaluation rebuilds the block's event lists: the parameter
+writes and instruction events of its prefix, its terminator's reads and each edge's argument
+reads. `BlockRows` holds those lists; `blockRows` computes them once per block, independently of
+the fact. `ScanParts.requirements` evaluates a block's requirements from its rows with the
+sealed specification's own fact scan, source states and edge transfer, which `scanParts`
+recovers by definitional equality (they are private to the sealed module), so
+`bindingRequirements_eq_rows` holds by unfolding: every graph's requirements are its rows'. -/
+
+/-- The argument reads of one CFG edge, and its target. -/
+structure EdgeRows (Ty : Type) where
+  target : BlockId
+  events : List (BindingEvent Ty)
+
+/-- The reads of a block's terminator that the requirement scan follows, by terminator shape. -/
+inductive EndingRows (Ty : Type) where
+  | ret (events : List (BindingEvent Ty))
+  | jump (edge : EdgeRows Ty)
+  | branch (test : List (BindingEvent Ty)) (yes no : EdgeRows Ty)
+  | stop
+
+/-- A block's binding events: its prefix (parameter writes in reverse, then instruction events)
+and its ending's reads. -/
+structure BlockRows (Ty : Type) where
+  id : BlockId
+  body : List (BindingEvent Ty)
+  ending : EndingRows Ty
+
+def edgeRows {Ty : Type} {Lit : Ty → Type} (edge : CFGEdge (Sigma (MemoryRead Ty Lit))) : EdgeRows Ty :=
+  ⟨edge.target, edge.arguments.flatMap fun p => p.2.bindingEvents⟩
+
+/-- The event lists the sealed `MemoryBlock.requirements` builds for `block`. -/
+def blockRows {Ty : Type} {lang : LoweringLanguage Ty} (isCopy : Ty → Bool) (block : MemoryBlock lang) :
+    BlockRows Ty :=
+  ⟨block.id, block.params.reverse.flatMap (fun p => MemoryPlace.bindingWrites p.2) ++
+      block.body.flatMap (fun op => op.instruction.bindingEvents isCopy),
+    match block.ending with
+    | .ret arg => .ret (arg.toList.flatMap fun p => p.2.bindingEvents)
+    | .jump edge => .jump (edgeRows edge)
+    | .branch test yes no => .branch test.bindingEvents (edgeRows yes) (edgeRows no)
+    | .trap .. | .invalid => .stop⟩
+
+/-- The sealed requirement scan's parts: its per-fact source states, the scan of an event list,
+and the case split of the edge transfer on a source (inherited, present, absent). -/
+structure ScanParts (Ty : Type) where
+  Source : Type
+  inherited : Source
+  scan : BlockId → PlaceId → Ty → List (BindingEvent Ty) → Source → Source × List BindingRequirement
+  transferCases : Source → (Unit → List BindingRequirement) → (Unit → List BindingRequirement) →
+    (Unit → List BindingRequirement) → List BindingRequirement
+
+/-- A block's requirements for one fact, from the block's rows. The shape is the sealed
+`MemoryBlock.requirements`, with each event list read from `rows`. -/
+def ScanParts.requirements {Ty : Type} (parts : ScanParts Ty) (rows : BlockRows Ty) (root : PlaceId)
+    (ty : Ty) : List BindingRequirement :=
+  let scan := parts.scan rows.id root ty
+  let (bodyOut, bodyNeeds) := scan rows.body parts.inherited
+  let edgeNeeds := fun (out : parts.Source) (edge : EdgeRows Ty) =>
+    let (argOut, needs) := scan edge.events out
+    needs ++ parts.transferCases argOut (fun _ => [.implies edge.target rows.id]) (fun _ => [])
+      (fun _ => [.forbid edge.target])
+  bodyNeeds ++ match rows.ending with
+    | .ret events => (scan events bodyOut).2
+    | .jump edge => edgeNeeds bodyOut edge
+    | .branch test yes no =>
+      let (out, testNeeds) := scan test bodyOut
+      testNeeds ++ edgeNeeds out yes ++ edgeNeeds out no
+    | .stop => []
+
+/-- The sealed per-block requirements, which `bindingSpec`'s `reqs` concatenates. -/
+private def blockRequirementsPart {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty} :
+    { block : (Ty → Bool) → MemoryBlock lang → PlaceId → Ty → List BindingRequirement //
+      ∀ graph isCopy starts root ty,
+        (bindingSpec (lang := lang)).val.reqs graph isCopy starts root ty =
+          starts.map BindingRequirement.forbid ++
+            graph.blocks.toList.flatMap fun b => block isCopy b root ty } := by
+  refine' ⟨_, _⟩
+  rotate_left
+  intro graph isCopy starts root ty
+  with_unfolding_all rfl
+
+/-- The sealed scan's parts, pinned by the requirements of a block of each terminator shape.
+The transfer is recovered as its case split, since first-order unification meets the sealed
+transfer already unfolded. -/
+def scanParts {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty} :
+    { parts : ScanParts Ty // ∀ isCopy id params body origins root ty,
+      let reqs := fun ending => (blockRequirementsPart (lang := lang)).val isCopy
+        ⟨id, params, body, ending, origins⟩ root ty
+      let rows := fun ending => parts.requirements
+        (blockRows isCopy (⟨id, params, body, ending, origins⟩ : MemoryBlock lang)) root ty
+      (∀ arg, reqs (.ret arg) = rows (.ret arg)) ∧
+      (∀ edge, reqs (.jump edge) = rows (.jump edge)) ∧
+      (∀ test yes no, reqs (.branch test yes no) = rows (.branch test yes no)) ∧
+      (∀ kind origin, reqs (.trap kind origin) = rows (.trap kind origin)) ∧
+      reqs .invalid = rows .invalid } := by
+  refine' ⟨⟨_, _, _, _⟩, _⟩
+  rotate_left 4
+  intro isCopy id params body origins root ty
+  refine ⟨fun _ => ?_, fun _ => ?_, fun _ _ _ => ?_, fun _ _ => ?_, ?_⟩
+  · with_unfolding_all exact rfl
+  all_goals exact rfl
+
+/-- Every graph's binding requirements for a fact are its blocks' rows' requirements. -/
+theorem bindingRequirements_eq_rows {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty}
+    (graph : MemoryGraph lang) (isCopy : Ty → Bool) (starts : List BlockId) (root : PlaceId) (ty : Ty) :
+    (bindingSpec (lang := lang)).val.reqs graph isCopy starts root ty =
+      starts.map BindingRequirement.forbid ++
+        (graph.blocks.toList.map (blockRows isCopy)).flatMap fun rows =>
+          (scanParts (lang := lang)).val.requirements rows root ty := by
+  rw [blockRequirementsPart.property, List.flatMap_map]
+  congr 1
+  congr 1
+  funext block
+  obtain ⟨id, params, body, ending, origins⟩ := block
+  have parts := (scanParts (lang := lang)).property isCopy id params body origins root ty
+  cases ending with
+  | ret arg => exact parts.1 arg
+  | jump edge => exact parts.2.1 edge
+  | branch test yes no => exact parts.2.2.1 test yes no
+  | trap kind origin => exact parts.2.2.2.1 kind origin
+  | invalid => exact parts.2.2.2.2
+
 abbrev BindingNode :=
   (bindingSpec (Ty := EarlyTy) (lang := sliceLoweringLanguage slice0)).val.Node
 
@@ -140,9 +265,10 @@ def bindingRequirementsMetered {lang : LoweringLanguage EarlyTy} (site : Occurre
 and walks every block's events (`chargeBlock`) to compare each with the fact. All of it is charged
 at one site, so it spends the same as one `chargeCount` (`Spends.eq`) of an amount linear in two
 per-fact quantities: the units of comparing the fact's root and of comparing its type. `bindingTally`
-collects the rest of that amount from one pass over the graph, and `bindingRequirementsCharged`
-reserves the same total with one `chargeCount`; `bindingRequirementsMetered_eq_charged` proves the
-two checks equal (same result, same units, same out-of-budget failure). -/
+collects the rest of that amount from one pass over the graph. `bindingRequirementsCharged`
+reserves the same total with `chargeRows` and two `chargeCount`s and reads the requirements from the cached block
+rows (`BindingCache`); `bindingRequirementsMetered_eq_charged` proves the two checks equal (same
+result, same units, same out-of-budget failure) for every cache of the graph. -/
 
 /-- Units of the equality reservation of a place root. -/
 def placeUnits (root : PlaceId) : Nat := root.id.log2 + 1
@@ -304,22 +430,48 @@ def bindingTally {lang : LoweringLanguage EarlyTy} (graph : MemoryGraph lang)
     (isCopy : EarlyTy → Bool) : BindingTally :=
   rowsTally (blockTally isCopy) graph.blocks.toList
 
-/-- `bindingRequirementsMetered` with its reservation from `tally` in one `chargeCount`. -/
+/-- A graph's fact-independent binding data: the tally of every reservation and every block's
+event rows, each pinned to its definition. -/
+structure BindingCache {lang : LoweringLanguage EarlyTy} (graph : MemoryGraph lang)
+    (isCopy : EarlyTy → Bool) where
+  tally : BindingTally
+  rows : List (BlockRows EarlyTy)
+  tallyEq : tally = bindingTally graph isCopy
+  rowsEq : rows = graph.blocks.toList.map (blockRows isCopy)
+
+/-- One pass over `graph` for its `BindingCache`. -/
+def bindingCache {lang : LoweringLanguage EarlyTy} (graph : MemoryGraph lang)
+    (isCopy : EarlyTy → Bool) : BindingCache graph isCopy :=
+  ⟨bindingTally graph isCopy, graph.blocks.toList.map (blockRows isCopy), rfl, rfl⟩
+
+-- The requirements from the cached rows are evaluated after the cached reservation.
+-- Keep this dependency distinct from the code which computes that reservation.
+private def evaluateCachedRequirements {lang : LoweringLanguage EarlyTy} {graph : MemoryGraph lang}
+    {isCopy : EarlyTy → Bool} (cache : BindingCache graph isCopy) (roots : List BlockId)
+    (root : PlaceId) (ty : EarlyTy) : List BindingRequirement :=
+  roots.map BindingRequirement.forbid ++ cache.rows.flatMap fun rows =>
+    (scanParts (lang := lang)).val.requirements rows root ty
+
+/-- `bindingRequirementsMetered` from `cache`: the reservation charges the roots, then the blocks
+and the cached tally each in one `chargeCount`, and the requirements are the cached rows'. -/
 def bindingRequirementsCharged {lang : LoweringLanguage EarlyTy} (site : Occurrence)
-    (tally : BindingTally) (graph : MemoryGraph lang) (isCopy : EarlyTy → Bool)
+    (graph : MemoryGraph lang) (isCopy : EarlyTy → Bool) (cache : BindingCache graph isCopy)
     (roots : List BlockId) (root : PlaceId) (ty : EarlyTy) :
     CheckM { result : List BindingRequirement //
       result = (bindingSpec (lang := lang)).val.reqs graph isCopy roots root ty } := do
-  chargeCount site (roots.length + graph.blocks.size + tally.units root ty)
-  return ⟨evaluateBindingRequirements graph isCopy roots root ty, rfl⟩
+  chargeRows site roots
+  chargeCount site graph.blocks.size
+  chargeCount site (cache.tally.units root ty)
+  return ⟨evaluateCachedRequirements cache roots root ty, by
+    rw [evaluateCachedRequirements, cache.rowsEq, bindingRequirements_eq_rows]⟩
 
-/-- Charging the graph's tally once spends exactly what the per-block reservation spends, with
-the same result and the same out-of-budget failure. -/
+/-- Reserving from any cache of `graph` spends exactly what the per-block reservation spends,
+with the same result and the same out-of-budget failure. -/
 theorem bindingRequirementsMetered_eq_charged {lang : LoweringLanguage EarlyTy}
     (site : Occurrence) (graph : MemoryGraph lang) (isCopy : EarlyTy → Bool)
-    (roots : List BlockId) (root : PlaceId) (ty : EarlyTy) :
+    (cache : BindingCache graph isCopy) (roots : List BlockId) (root : PlaceId) (ty : EarlyTy) :
     bindingRequirementsMetered site graph isCopy roots root ty =
-      bindingRequirementsCharged site (bindingTally graph isCopy) graph isCopy roots root ty := by
+      bindingRequirementsCharged site graph isCopy cache roots root ty := by
   have metered : Spends site (bindingRequirementsMetered site graph isCopy roots root ty)
       (roots.length + graph.blocks.size + (bindingTally graph isCopy).units root ty)
       ⟨evaluateBindingRequirements graph isCopy roots root ty, rfl⟩ := by
@@ -328,6 +480,10 @@ theorem bindingRequirementsMetered_eq_charged {lang : LoweringLanguage EarlyTy}
       (spends_bind (spends_eachRow_tally _ root ty _ fun block _ =>
         spends_chargeBlock site isCopy root ty block) (spends_pure_eq site _ _) rfl) rfl)
       (by simp [bindingTally, Nat.add_assoc])
-  exact metered.eq (spends_bind (spends_chargeCount site _) (spends_pure_eq site _ _) rfl)
+  refine metered.eq ?_
+  unfold bindingRequirementsCharged
+  exact spends_bind (spends_chargeRows site roots) (spends_bind (spends_chargeCount site _)
+    (spends_bind (spends_chargeCount site _) (spends_pure_eq site _ _) rfl) rfl)
+    (by rw [cache.tallyEq, Nat.add_zero, Nat.add_assoc])
 
 end Concrete.Memory.SSARenamingCheck

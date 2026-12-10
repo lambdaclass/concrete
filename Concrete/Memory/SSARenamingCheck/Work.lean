@@ -778,6 +778,9 @@ end WorkPlan
 #guard_msgs (drop info) in #print axioms argsRows.eq_1
 #guard_msgs (drop info) in #print axioms argsRows.eq_2
 #guard_msgs (drop info) in #print axioms argsRows.eq_def
+#guard_msgs (drop info) in #print axioms meteredMap.eq_1
+#guard_msgs (drop info) in #print axioms meteredMap.eq_2
+#guard_msgs (drop info) in #print axioms meteredMap.eq_def
 
 /-! ## Charges at one site
 

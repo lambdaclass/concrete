@@ -240,6 +240,9 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
   singleCase || paidEquality || (tagEquality && name == `instDecidableEqNat) ||
     (parent == `Concrete.Memory.SSAStaticCheck.orderSources && name == `Nat.beq) ||
     (parent == check ++ `reachUsing && name == `Nat.mul) ||
+    -- A cached reservation's units: two runtime products, and the units of the fact's type,
+    -- which walk its module path once; the reservation charges at least that many units.
+    (parent == check ++ `BindingTally.units && [`Nat.mul, check ++ `tyUnits].contains name) ||
     ([`Concrete.Memory.SSAStaticCheck.equalFields._sparseCasesOn_1,
       `Concrete.Memory.SSAStaticCheck.equalFields._sparseCasesOn_2].contains parent &&
       name == `ConcreteSpec.StageInterface.LayoutFields.rec) ||
@@ -266,6 +269,18 @@ private partial def traversals (names : List Name) (seen : NameSet := {}) (path 
         (path.head?.any (fun parent => reviewedRecursion parent name)) then continue
     if privateToUserName name == `Concrete.Memory.SSARenamingCheck.evaluateBindingRequirements then
       if path.head? != some `Concrete.Memory.SSARenamingCheck.bindingRequirementsMetered then
+        findings := (name :: path).reverse :: findings
+      continue
+    -- The cached evaluation of the same requirements follows the same reservation, charged in
+    -- one sum (`bindingRequirementsMetered_eq_charged`).
+    if privateToUserName name == `Concrete.Memory.SSARenamingCheck.evaluateCachedRequirements then
+      if path.head? != some `Concrete.Memory.SSARenamingCheck.bindingRequirementsCharged then
+        findings := (name :: path).reverse :: findings
+      continue
+    -- The cache is built after the first fact's `bindingRequirementsMetered` succeeds, which
+    -- charged at least one unit for every row the cache holds or tallies.
+    if name == `Concrete.Memory.SSARenamingCheck.bindingCache then
+      if path.head?.map privateToUserName != some `Concrete.Memory.SSARenamingCheck.cachedTable then
         findings := (name :: path).reverse :: findings
       continue
     if seen.contains name then continue
