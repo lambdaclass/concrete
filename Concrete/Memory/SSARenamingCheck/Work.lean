@@ -915,4 +915,89 @@ theorem spends_meteredArrayRows (site : Occurrence) (rows : Array α) :
   exact spends_bind (spends_arrayRowsFrom site rows 0) (spends_pure site (Subtype.ext (by simp)))
     (by simp)
 
+/-- `check`, also returning the units it spent: on success, the budget it consumed. `spends`
+pins the value and the units, so a caller reads a proved amount without recomputing it. -/
+def measured {check : CheckM α} {units : Nat} {value : α} (site : Occurrence)
+    (spends : Spends site check units value) : CheckM { result : α × Nat // result = (value, units) } :=
+  fun remaining =>
+    match run : check remaining with
+    | .ok (result, rest) => .ok (⟨(result, remaining - rest), by
+        rw [spends remaining] at run
+        by_cases enough : units ≤ remaining
+        · simp only [enough, ↓reduceIte, Except.ok.injEq, Prod.mk.injEq] at run
+          obtain ⟨rfl, rfl⟩ := run
+          simp only [Prod.mk.injEq, true_and]
+          omega
+        · simp only [enough, ↓reduceIte, reduceCtorEq] at run⟩, rest)
+    | .error failure => .error failure
+
+theorem spends_measured {check : CheckM α} {units : Nat} {value : α} (site : Occurrence)
+    (spends : Spends site check units value) :
+    Spends site (measured site spends) units ⟨(value, units), rfl⟩ := by
+  intro remaining
+  have run := spends remaining
+  unfold measured
+  split
+  · next result rest same =>
+    rw [run] at same
+    by_cases enough : units ≤ remaining
+    · simp only [enough, ↓reduceIte, Except.ok.injEq, Prod.mk.injEq] at same ⊢
+      obtain ⟨rfl, rfl⟩ := same
+      exact ⟨Subtype.ext (by simp only [Prod.mk.injEq, true_and]; omega), rfl⟩
+    · simp only [enough, ↓reduceIte, reduceCtorEq] at same
+  · next failure same =>
+    rw [run] at same
+    by_cases enough : units ≤ remaining
+    · simp only [enough, ↓reduceIte, reduceCtorEq] at same
+    · simp only [enough, ↓reduceIte, Except.error.injEq] at same ⊢
+      exact same.symm
+
+/-- `rows.foldr f init`: one unit per row, then `visit` for each row, last row first. -/
+def meteredFoldr (site : Occurrence) (f : α → β → β) (init : β)
+    (visit : (a : α) → (acc : β) → CheckM { result : β // result = f a acc }) :
+    (rows : List α) → CheckM { result : β // result = rows.foldr f init }
+  | [] => pure ⟨init, rfl⟩
+  | a :: rest => do
+    tick site
+    let tail ← meteredFoldr site f init visit rest
+    let head ← visit a tail.val
+    return ⟨head.val, by rw [head.property, tail.property]; rfl⟩
+
+/-- `rows.foldl f init`: one unit per row, then `visit` for each row, first row first. -/
+def meteredFoldl (site : Occurrence) (f : β → α → β)
+    (visit : (acc : β) → (a : α) → CheckM { result : β // result = f acc a }) :
+    (init : β) → (rows : List α) → CheckM { result : β // result = rows.foldl f init }
+  | init, [] => pure ⟨init, rfl⟩
+  | init, a :: rest => do
+    tick site
+    let head ← visit init a
+    let tail ← meteredFoldl site f visit head.val rest
+    return ⟨tail.val, by rw [tail.property, head.property]; rfl⟩
+
+theorem spends_meteredFoldr (site : Occurrence) (f : α → β → β) (init : β)
+    {visit : (a : α) → (acc : β) → CheckM { result : β // result = f a acc }} (units : α → Nat)
+    (rows : List α) (each : ∀ a ∈ rows, ∀ acc, Spends site (visit a acc) (units a) ⟨f a acc, rfl⟩) :
+    Spends site (meteredFoldr site f init visit rows) (rows.map fun a => 1 + units a).sum
+      ⟨rows.foldr f init, rfl⟩ := by
+  induction rows with
+  | nil => exact spends_pure site rfl
+  | cons a rest ih =>
+    unfold meteredFoldr
+    exact spends_bind (spends_tick site) (spends_bind (ih fun b member => each b (List.mem_cons_of_mem _ member))
+      (spends_bind (each a List.mem_cons_self _) (spends_pure_eq site _ _) rfl) rfl)
+      (by simp only [List.map_cons, List.sum_cons]; omega)
+
+theorem spends_meteredFoldl (site : Occurrence) (f : β → α → β)
+    {visit : (acc : β) → (a : α) → CheckM { result : β // result = f acc a }} (units : α → Nat)
+    (init : β) (rows : List α) (each : ∀ a ∈ rows, ∀ acc, Spends site (visit acc a) (units a) ⟨f acc a, rfl⟩) :
+    Spends site (meteredFoldl site f visit init rows) (rows.map fun a => 1 + units a).sum
+      ⟨rows.foldl f init, rfl⟩ := by
+  induction rows generalizing init with
+  | nil => exact spends_pure site rfl
+  | cons a rest ih =>
+    unfold meteredFoldl
+    exact spends_bind (spends_tick site) (spends_bind (each a List.mem_cons_self init)
+      (spends_bind (ih _ fun b member => each b (List.mem_cons_of_mem _ member)) (spends_pure_eq site _ _) rfl)
+      rfl) (by simp only [List.map_cons, List.sum_cons]; omega)
+
 end Concrete.Memory.SSARenamingCheck

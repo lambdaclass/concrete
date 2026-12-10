@@ -77,8 +77,11 @@ private def specificationArgument (name : Name) (binder : Name) : Bool :=
     (name == ns ++ `DistinctKey.mk && binder == `path) ||
     (privateToUserName name == ns ++ `PathCodec.mk && binder == `prepend) ||
     (privateToUserName name == ns ++ `listKeyM && binder == `encode) ||
+    -- `measured` reads neither: they only pin its result, and compiled code calls
+    -- `measured._redArg` with the check and the budget alone.
+    (name == ns ++ `measured && (binder == `units || binder == `value)) ||
     ([ `meteredMap, `meteredFilter, `meteredFilterMapWith, `meteredFilterMapOption,
-       `meteredFlatMap, `meteredAll, `meteredAny, `requireEach].any (fun op => name == ns ++ op) &&
+       `meteredFlatMap, `meteredAll, `meteredAny, `requireEach, `meteredFoldr, `meteredFoldl].any (fun op => name == ns ++ op) &&
       (binder == `f || binder == `p))
 
 /-- Equality transport compiles to its transported value. -/
@@ -106,7 +109,7 @@ private def reviewedPrimitive (env : Environment) (name : Name) : Bool :=
      `stripPrefix, `meteredFilterMapWith, `meteredFilterMap, `meteredFlatMap,
      `meteredOpDefs, `meteredLength, `meteredGet, `meteredFindWith, `attachRows,
      `meteredListEq, `meteredZipIdx, `meteredFilterMapOption, `requireAbsent,
-     `meteredDedup, `meteredDedupFacts,
+     `meteredDedup, `meteredDedupFacts, `meteredFoldr, `meteredFoldl, `measured,
      `WorkPlan.all, `WorkPlan.any, `WorkPlan.arrayFind, `WorkPlan.disjoint, `WorkPlan.equal,
      `WorkPlan.findWith, `WorkPlan.get, `WorkPlan.instMonad, `WorkPlan.length,
      `WorkPlan.listEq, `WorkPlan.map, `WorkPlan.observe, `WorkPlan.reserve, `WorkPlan.zipIdx,
@@ -278,16 +281,12 @@ private partial def traversals (names : List Name) (seen : NameSet := {}) (path 
       if path.head? != some `Concrete.Memory.SSARenamingCheck.bindingRequirementsMetered then
         findings := (name :: path).reverse :: findings
       continue
-    -- The cached evaluation of the same requirements follows the same reservation, charged in
-    -- one sum (`bindingRequirementsMetered_eq_charged`).
+    -- The evaluation of the same requirements from cached rows follows a reservation of the
+    -- reference's units: in one pass that builds the rows (`bindingRequirementsMetered_eq_first`),
+    -- or in one sum from the cache (`bindingRequirementsMetered_eq_charged`).
     if privateToUserName name == `Concrete.Memory.SSARenamingCheck.evaluateCachedRequirements then
-      if path.head? != some `Concrete.Memory.SSARenamingCheck.bindingRequirementsCharged then
-        findings := (name :: path).reverse :: findings
-      continue
-    -- The cache is built after the first fact's `bindingRequirementsMetered` succeeds, which
-    -- charged at least one unit for every row the cache holds or tallies.
-    if name == `Concrete.Memory.SSARenamingCheck.bindingCache then
-      if path.head?.map privateToUserName != some `Concrete.Memory.SSARenamingCheck.cachedTable then
+      unless [`Concrete.Memory.SSARenamingCheck.bindingRequirementsFirst,
+          `Concrete.Memory.SSARenamingCheck.bindingRequirementsCharged].any (path.head? == some ·) do
         findings := (name :: path).reverse :: findings
       continue
     if seen.contains name then continue

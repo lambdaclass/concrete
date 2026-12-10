@@ -113,16 +113,18 @@ structure BlockRows (Ty : Type) where
 def edgeRows {Ty : Type} {Lit : Ty → Type} (edge : CFGEdge (Sigma (MemoryRead Ty Lit))) : EdgeRows Ty :=
   ⟨edge.target, edge.arguments.flatMap fun p => p.2.bindingEvents⟩
 
+/-- The reads of `ending` that the sealed `MemoryBlock.requirements` scans. -/
+def endingRows {Ty : Type} {lang : LoweringLanguage Ty} : MemoryTerm lang → EndingRows Ty
+  | .ret arg => .ret (arg.toList.flatMap fun p => p.2.bindingEvents)
+  | .jump edge => .jump (edgeRows edge)
+  | .branch test yes no => .branch test.bindingEvents (edgeRows yes) (edgeRows no)
+  | .trap .. | .invalid => .stop
+
 /-- The event lists the sealed `MemoryBlock.requirements` builds for `block`. -/
 def blockRows {Ty : Type} {lang : LoweringLanguage Ty} (isCopy : Ty → Bool) (block : MemoryBlock lang) :
     BlockRows Ty :=
   ⟨block.id, block.params.reverse.flatMap (fun p => MemoryPlace.bindingWrites p.2) ++
-      block.body.flatMap (fun op => op.instruction.bindingEvents isCopy),
-    match block.ending with
-    | .ret arg => .ret (arg.toList.flatMap fun p => p.2.bindingEvents)
-    | .jump edge => .jump (edgeRows edge)
-    | .branch test yes no => .branch test.bindingEvents (edgeRows yes) (edgeRows no)
-    | .trap .. | .invalid => .stop⟩
+      block.body.flatMap (fun op => op.instruction.bindingEvents isCopy), endingRows block.ending⟩
 
 /-- The sealed requirement scan's parts: its per-fact source states, the scan of an event list,
 and the case split of the edge transfer on a source (inherited, present, absent). -/
@@ -265,10 +267,13 @@ def bindingRequirementsMetered {lang : LoweringLanguage EarlyTy} (site : Occurre
 and walks every block's events (`chargeBlock`) to compare each with the fact. All of it is charged
 at one site, so it spends the same as one `chargeCount` (`Spends.eq`) of an amount linear in two
 per-fact quantities: the units of comparing the fact's root and of comparing its type. `bindingTally`
-collects the rest of that amount from one pass over the graph. `bindingRequirementsCharged`
-reserves the same total with `chargeRows` and two `chargeCount`s and reads the requirements from the cached block
-rows (`BindingCache`); `bindingRequirementsMetered_eq_charged` proves the two checks equal (same
-result, same units, same out-of-budget failure) for every cache of the graph. -/
+is the rest of that amount. `bindingRequirementsFirst` reserves it for the first fact in one pass
+that builds every block's event rows and the tally (`BindingCache`);
+`bindingRequirementsCharged` reserves the same total for a later fact with `chargeRows` and two
+`chargeCount`s and reads the requirements from the cached block rows.
+`bindingRequirementsMetered_eq_first` and `bindingRequirementsMetered_eq_charged` (for every cache
+of the graph) prove each equal to `bindingRequirementsMetered`: same result, same units, same
+out-of-budget failure. -/
 
 /-- Units of the equality reservation of a place root. -/
 def placeUnits (root : PlaceId) : Nat := root.id.log2 + 1
@@ -331,17 +336,20 @@ private def rowsTally {α : Type} (tally : α → BindingTally) : List α → Bi
   | [] => ⟨0, 0, 0⟩
   | row :: rest => ⟨1, 0, 0⟩ + tally row + rowsTally tally rest
 
+private theorem rowsTally_units {α : Type} (tally : α → BindingTally) (root : PlaceId) (ty : EarlyTy)
+    (rows : List α) :
+    (rows.map fun row => 1 + (tally row).units root ty).sum = (rowsTally tally rows).units root ty := by
+  induction rows with
+  | nil => simp [rowsTally, BindingTally.units]
+  | cons row rest ih =>
+    rw [List.map_cons, List.sum_cons, ih, rowsTally, BindingTally.units_add, BindingTally.units_add]
+    simp [BindingTally.units]
+
 private theorem spends_eachRow_tally {α : Type} {site : Occurrence} {visit : α → CheckM Unit}
     (tally : α → BindingTally) (root : PlaceId) (ty : EarlyTy) (rows : List α)
     (each : ∀ row ∈ rows, Spends site (visit row) ((tally row).units root ty) ()) :
     Spends site (eachRow site visit rows) ((rowsTally tally rows).units root ty) () := by
-  refine (spends_eachRow _ rows each).of_units ?_
-  induction rows with
-  | nil => simp [rowsTally, BindingTally.units]
-  | cons row rest ih =>
-    rw [List.map_cons, List.sum_cons, ih fun r member => each r (List.mem_cons_of_mem _ member),
-      rowsTally, BindingTally.units_add, BindingTally.units_add]
-    simp [BindingTally.units]
+  exact (spends_eachRow _ rows each).of_units (rowsTally_units tally root ty rows)
 
 private theorem spends_chargeBindingEvent (site : Occurrence) (root : PlaceId) (ty : EarlyTy)
     (event : BindingEvent EarlyTy) :
@@ -394,17 +402,28 @@ private theorem spends_instructionEvents {Ty : Type} {lang : LoweringLanguage Ty
       (by simp [instructionUnits])
   all_goals exact spends_pure_eq site _ _
 
+/-- The tally of an edge's argument reads, as `chargeBlock` visits them. -/
+private def edgeTally {Lit : EarlyTy → Type} (edge : CFGEdge (Sigma (MemoryRead EarlyTy Lit))) :
+    BindingTally :=
+  rowsTally (fun (arg : Sigma (MemoryRead EarlyTy Lit)) => rowsTally eventTally arg.2.bindingEvents)
+    edge.arguments
+
+/-- The tally of a terminator's reads and its edges' argument reads. -/
+private def endingTally {lang : LoweringLanguage EarlyTy} (ending : MemoryTerm lang) : BindingTally :=
+  rowsTally eventTally (terminatorEvents ending) + rowsTally edgeTally ending.successors
+
+/-- The tally of an instruction: the units of building its events, and its events. -/
+private def instructionTally {lang : LoweringLanguage EarlyTy} (isCopy : EarlyTy → Bool)
+    (op : LocatedOp (MemoryInst lang)) : BindingTally :=
+  ⟨instructionUnits op.instruction, 0, 0⟩ + rowsTally eventTally (op.instruction.bindingEvents isCopy)
+
 /-- The tally of `chargeBlock` on `block`: its parameters' writes, its instructions' events and
 their construction, its terminator's reads and its edge arguments' reads. -/
 private def blockTally {lang : LoweringLanguage EarlyTy} (isCopy : EarlyTy → Bool)
     (block : MemoryBlock lang) : BindingTally :=
   rowsTally (fun (p : Sigma (MemoryPlace EarlyTy)) =>
       rowsTally eventTally (MemoryPlace.bindingWrites p.2)) block.params +
-    rowsTally (fun op => ⟨instructionUnits op.instruction, 0, 0⟩ +
-      rowsTally eventTally (op.instruction.bindingEvents isCopy)) block.body +
-    rowsTally eventTally (terminatorEvents block.ending) +
-    rowsTally (fun edge => rowsTally (fun (arg : Sigma (MemoryRead EarlyTy lang.literal)) =>
-      rowsTally eventTally arg.2.bindingEvents) edge.arguments) block.ending.successors
+    rowsTally (instructionTally isCopy) block.body + endingTally block.ending
 
 private theorem spends_chargeBlock {lang : LoweringLanguage EarlyTy} (site : Occurrence)
     (isCopy : EarlyTy → Bool) (root : PlaceId) (ty : EarlyTy) (block : MemoryBlock lang) :
@@ -414,18 +433,15 @@ private theorem spends_chargeBlock {lang : LoweringLanguage EarlyTy} (site : Occ
   unfold chargeBlock
   refine spends_bind (spends_eachRow_tally (fun (p : Sigma (MemoryPlace EarlyTy)) =>
       rowsTally eventTally (MemoryPlace.bindingWrites p.2)) root ty _ fun p _ => events _)
-    (spends_bind (spends_eachRow_tally (fun (op : LocatedOp (MemoryInst lang)) =>
-        ⟨instructionUnits op.instruction, 0, 0⟩ + rowsTally eventTally (op.instruction.bindingEvents isCopy))
+    (spends_bind (spends_eachRow_tally (instructionTally isCopy)
         root ty _ fun op _ => spends_bind (spends_instructionEvents site isCopy op.instruction) (events _)
-          (by rw [BindingTally.units_add]; simp [BindingTally.units]))
-    (spends_bind (events _) (spends_eachRow_tally (fun edge => rowsTally
-        (fun (arg : Sigma (MemoryRead EarlyTy lang.literal)) => rowsTally eventTally arg.2.bindingEvents)
-        edge.arguments) root ty _ fun edge _ =>
+          (by rw [instructionTally, BindingTally.units_add]; simp [BindingTally.units]))
+    (spends_bind (events _) (spends_eachRow_tally edgeTally root ty _ fun edge _ =>
       spends_eachRow_tally _ root ty _ fun arg _ => events _) rfl) rfl) ?_
-  simp only [blockTally, BindingTally.units_add]
+  simp only [blockTally, endingTally, BindingTally.units_add]
   omega
 
-/-- The fact-independent part of every binding reservation in `graph`, from one pass. -/
+/-- The fact-independent part of every binding reservation in `graph`. -/
 def bindingTally {lang : LoweringLanguage EarlyTy} (graph : MemoryGraph lang)
     (isCopy : EarlyTy → Bool) : BindingTally :=
   rowsTally (blockTally isCopy) graph.blocks.toList
@@ -439,18 +455,322 @@ structure BindingCache {lang : LoweringLanguage EarlyTy} (graph : MemoryGraph la
   tallyEq : tally = bindingTally graph isCopy
   rowsEq : rows = graph.blocks.toList.map (blockRows isCopy)
 
-/-- One pass over `graph` for its `BindingCache`. -/
+instance {lang : LoweringLanguage EarlyTy} (graph : MemoryGraph lang) (isCopy : EarlyTy → Bool) :
+    Subsingleton (BindingCache graph isCopy) :=
+  ⟨fun ⟨_, _, tally, rows⟩ ⟨_, _, tally', rows'⟩ => by subst tally rows tally' rows'; rfl⟩
+
+/-- The graph's `BindingCache` by definition: the specification of the cache that
+`bindingRequirementsFirst` builds while it reserves. -/
 def bindingCache {lang : LoweringLanguage EarlyTy} (graph : MemoryGraph lang)
     (isCopy : EarlyTy → Bool) : BindingCache graph isCopy :=
   ⟨bindingTally graph isCopy, graph.blocks.toList.map (blockRows isCopy), rfl, rfl⟩
 
--- The requirements from the cached rows are evaluated after the cached reservation.
+/-! ## The first reservation builds the cache
+
+`bindingRequirementsFirst` reserves exactly what `bindingRequirementsMetered` reserves, in one pass
+over the graph that builds every event list once and charges each event as it is placed in its
+block's rows. The pass returns the rows and the tally together: each event's own units and each
+instruction's construction units are the units its charge spent (`measured`), so no amount is
+recomputed. The requirements are then evaluated from the rows, the same way later facts evaluate
+them from the cache. -/
+
+@[simp] private theorem BindingTally.add_fixed (a b : BindingTally) : (a + b).fixed = a.fixed + b.fixed := rfl
+@[simp] private theorem BindingTally.add_events (a b : BindingTally) : (a + b).events = a.events + b.events := rfl
+@[simp] private theorem BindingTally.add_typed (a b : BindingTally) : (a + b).typed = a.typed + b.typed := rfl
+
+private theorem BindingTally.eq {a b : BindingTally} (fixed : a.fixed = b.fixed)
+    (events : a.events = b.events) (typed : a.typed = b.typed) : a = b := by
+  cases a; cases b; simp_all
+
+/-- A row of a pass: its events prepended to the rows built so far, its tally (with the row's
+own unit) added to theirs. -/
+private def passStep {α : Type} (part : α → List (BindingEvent EarlyTy)) (tally : α → BindingTally)
+    (row : α) (acc : List (BindingEvent EarlyTy) × BindingTally) : List (BindingEvent EarlyTy) × BindingTally :=
+  (part row ++ acc.1, ⟨1, 0, 0⟩ + tally row + acc.2)
+
+private theorem foldr_passStep {α : Type} (part : α → List (BindingEvent EarlyTy))
+    (tally : α → BindingTally) (init : List (BindingEvent EarlyTy)) (rows : List α) :
+    rows.foldr (passStep part tally) (init, ⟨0, 0, 0⟩) = (rows.flatMap part ++ init, rowsTally tally rows) := by
+  induction rows with
+  | nil => rfl
+  | cons row rest ih => rw [List.foldr_cons, ih, passStep, List.flatMap_cons, List.append_assoc]; rfl
+
+/-- A row of a pass in reverse: its events prepended, its tally added after the others'. -/
+private def passStepLeft {α : Type} (part : α → List (BindingEvent EarlyTy)) (tally : α → BindingTally)
+    (acc : List (BindingEvent EarlyTy) × BindingTally) (row : α) : List (BindingEvent EarlyTy) × BindingTally :=
+  (part row ++ acc.1, acc.2 + (⟨1, 0, 0⟩ + tally row))
+
+private theorem foldl_passStepLeft {α : Type} (part : α → List (BindingEvent EarlyTy))
+    (tally : α → BindingTally) (init : List (BindingEvent EarlyTy)) (start : BindingTally) (rows : List α) :
+    rows.foldl (passStepLeft part tally) (init, start) =
+      (rows.reverse.flatMap part ++ init, start + rowsTally tally rows) := by
+  induction rows generalizing init start with
+  | nil => exact Prod.ext rfl (BindingTally.eq (by simp [rowsTally]) (by simp [rowsTally]) (by simp [rowsTally]))
+  | cons row rest ih =>
+    rw [List.foldl_cons, passStepLeft, ih, List.reverse_cons, List.flatMap_append, List.append_assoc]
+    refine Prod.ext (by simp) (BindingTally.eq ?_ ?_ ?_) <;> simp [rowsTally] <;> omega
+
+private theorem spends_charge_own (site : Occurrence) (root : PlaceId) (ty : EarlyTy) :
+    Spends site (do EqualityWork.charge site root; EqualityWork.charge site ty)
+      (placeUnits root + tyUnits ty) () :=
+  spends_bind (spends_charge_place site root) (spends_charge_ty site ty) rfl
+
+/-- `chargeBindingEvent`, also returning the event's tally. The units of the event's own root and
+type are the units their charge spent. -/
+private def chargeEvent (site : Occurrence) (checkedRoot : PlaceId) (target : EarlyTy) :
+    (event : BindingEvent EarlyTy) → CheckM { tally : BindingTally // tally = eventTally event }
+  | .read root ty => do
+    EqualityWork.charge site checkedRoot
+    let own ← measured site (spends_charge_own site root ty)
+    EqualityWork.charge site target
+    return ⟨⟨own.val.2, 1, 1⟩, by rw [own.property]; rfl⟩
+  | .write root ty => do
+    EqualityWork.charge site checkedRoot
+    let own ← measured site (spends_charge_own site root ty)
+    EqualityWork.charge site target
+    return ⟨⟨own.val.2, 1, 1⟩, by rw [own.property]; rfl⟩
+  | .forget root => do
+    EqualityWork.charge site checkedRoot
+    let own ← measured site (spends_charge_place site root)
+    return ⟨⟨own.val.2, 1, 0⟩, by rw [own.property]; rfl⟩
+
+private theorem spends_chargeEvent (site : Occurrence) (root : PlaceId) (ty : EarlyTy)
+    (event : BindingEvent EarlyTy) :
+    Spends site (chargeEvent site root ty event) ((eventTally event).units root ty) ⟨eventTally event, rfl⟩ := by
+  cases event <;> unfold chargeEvent
+  case read r t | write r t =>
+    exact spends_bind (spends_charge_place site root) (spends_bind (spends_measured site _)
+      (spends_bind (spends_charge_ty site ty) (spends_pure_eq site _ _) rfl) rfl)
+      (by simp [eventTally, BindingTally.units]; omega)
+  case forget r =>
+    exact spends_bind (spends_charge_place site root) (spends_bind (spends_measured site _)
+      (spends_pure_eq site _ _) rfl) (by simp [eventTally, BindingTally.units]; omega)
+
+/-- `events ++ acc`, charging each event once as it is placed, and the tally of `events`. -/
+private def chargeEvents (site : Occurrence) (checkedRoot : PlaceId) (target : EarlyTy)
+    (acc : List (BindingEvent EarlyTy)) (events : List (BindingEvent EarlyTy)) :
+    CheckM { pass : List (BindingEvent EarlyTy) × BindingTally //
+      pass = (events ++ acc, rowsTally eventTally events) } := do
+  let pass ← meteredFoldr site (passStep (fun event => [event]) eventTally) (acc, ⟨0, 0, 0⟩)
+    (fun event rest => do
+      let tally ← chargeEvent site checkedRoot target event
+      return ⟨(event :: rest.1, ⟨1, 0, 0⟩ + tally.val + rest.2), by rw [tally.property]; rfl⟩) events
+  return ⟨pass.val, by rw [pass.property, foldr_passStep, List.flatMap_singleton']⟩
+
+private theorem spends_chargeEvents (site : Occurrence) (root : PlaceId) (ty : EarlyTy)
+    (acc events : List (BindingEvent EarlyTy)) :
+    Spends site (chargeEvents site root ty acc events) ((rowsTally eventTally events).units root ty)
+      ⟨(events ++ acc, rowsTally eventTally events), rfl⟩ := by
+  unfold chargeEvents
+  exact spends_bind (spends_meteredFoldr site _ _ (fun event => (eventTally event).units root ty) events
+    fun event _ rest => spends_bind (spends_chargeEvent site root ty event) (spends_pure_eq site _ _) rfl)
+    (spends_pure_eq site _ _) (by rw [rowsTally_units, Nat.add_zero])
+
+/-- An edge's rows and tally: its argument reads, each charged once as it is placed. -/
+private def edgePass {Lit : EarlyTy → Type} (site : Occurrence) (root : PlaceId) (target : EarlyTy)
+    (edge : CFGEdge (Sigma (MemoryRead EarlyTy Lit))) :
+    CheckM { pass : EdgeRows EarlyTy × BindingTally // pass = (edgeRows edge, edgeTally edge) } := do
+  let args ← meteredFoldr site (passStep (fun (arg : Sigma (MemoryRead EarlyTy Lit)) => arg.2.bindingEvents)
+      (fun arg => rowsTally eventTally arg.2.bindingEvents)) ([], ⟨0, 0, 0⟩)
+    (fun arg rest => do
+      let events ← chargeEvents site root target rest.1 arg.2.bindingEvents
+      return ⟨(events.val.1, ⟨1, 0, 0⟩ + events.val.2 + rest.2), by rw [events.property]; rfl⟩)
+    edge.arguments
+  return ⟨(⟨edge.target, args.val.1⟩, args.val.2), by
+    rw [args.property, foldr_passStep, List.append_nil]; rfl⟩
+
+private theorem spends_edgePass {Lit : EarlyTy → Type} (site : Occurrence) (root : PlaceId)
+    (ty : EarlyTy) (edge : CFGEdge (Sigma (MemoryRead EarlyTy Lit))) :
+    Spends site (edgePass site root ty edge) ((edgeTally edge).units root ty) ⟨(edgeRows edge, edgeTally edge), rfl⟩ := by
+  unfold edgePass
+  exact spends_bind (spends_meteredFoldr site _ _
+    (fun (arg : Sigma (MemoryRead EarlyTy Lit)) => (rowsTally eventTally arg.2.bindingEvents).units root ty)
+    edge.arguments fun arg _ rest =>
+    spends_bind (spends_chargeEvents site root ty _ _) (spends_pure_eq site _ _) rfl)
+    (spends_pure_eq site _ _) (by rw [rowsTally_units, Nat.add_zero]; rfl)
+
+/-- A terminator's rows and tally: its reads, then each edge's argument reads. -/
+private def endingPass {lang : LoweringLanguage EarlyTy} (site : Occurrence) (root : PlaceId)
+    (target : EarlyTy) : (ending : MemoryTerm lang) →
+    CheckM { pass : EndingRows EarlyTy × BindingTally // pass = (endingRows ending, endingTally ending) }
+  | .ret arg => do
+    let events ← chargeEvents site root target [] (terminatorEvents (.ret arg : MemoryTerm lang))
+    return ⟨(.ret events.val.1, events.val.2 + ⟨0, 0, 0⟩), by
+      rw [events.property, List.append_nil]; rfl⟩
+  | .jump edge => do
+    tick site
+    let rows ← edgePass site root target edge
+    return ⟨(.jump rows.val.1, ⟨0, 0, 0⟩ + (⟨1, 0, 0⟩ + rows.val.2 + ⟨0, 0, 0⟩)), by
+      rw [rows.property]; rfl⟩
+  | .branch test yes no => do
+    let reads ← chargeEvents site root target [] test.bindingEvents
+    tick site
+    let first ← edgePass site root target yes
+    tick site
+    let second ← edgePass site root target no
+    return ⟨(.branch reads.val.1 first.val.1 second.val.1,
+        reads.val.2 + (⟨1, 0, 0⟩ + first.val.2 + (⟨1, 0, 0⟩ + second.val.2 + ⟨0, 0, 0⟩))), by
+      rw [reads.property, first.property, second.property, List.append_nil]; rfl⟩
+  | .trap .. | .invalid => pure ⟨(.stop, ⟨0, 0, 0⟩ + ⟨0, 0, 0⟩), rfl⟩
+
+private theorem spends_endingPass {lang : LoweringLanguage EarlyTy} (site : Occurrence) (root : PlaceId)
+    (ty : EarlyTy) (ending : MemoryTerm lang) :
+    Spends site (endingPass site root ty ending) ((endingTally ending).units root ty)
+      ⟨(endingRows ending, endingTally ending), rfl⟩ := by
+  cases ending <;> unfold endingPass
+  case ret arg =>
+    exact spends_bind (spends_chargeEvents site root ty _ _) (spends_pure_eq site _ _)
+      (by simp only [endingTally, terminatorEvents, Terminator.successors, rowsTally,
+        BindingTally.units_add]; simp only [BindingTally.units]; omega)
+  case jump edge =>
+    exact spends_bind (spends_tick site) (spends_bind (spends_edgePass site root ty edge)
+      (spends_pure_eq site _ _) rfl)
+      (by simp only [endingTally, terminatorEvents, Terminator.successors, rowsTally,
+        BindingTally.units_add]; simp only [BindingTally.units]; omega)
+  case branch test yes no =>
+    exact spends_bind (spends_chargeEvents site root ty _ _) (spends_bind (spends_tick site)
+      (spends_bind (spends_edgePass site root ty yes) (spends_bind (spends_tick site)
+        (spends_bind (spends_edgePass site root ty no) (spends_pure_eq site _ _) rfl) rfl) rfl) rfl)
+      (by simp only [endingTally, terminatorEvents, Terminator.successors, rowsTally,
+        BindingTally.units_add]; simp only [BindingTally.units]; omega)
+  all_goals exact (spends_pure site rfl).of_units
+                  (by simp only [endingTally, terminatorEvents, Terminator.successors, rowsTally,
+                    BindingTally.units_add]; simp only [BindingTally.units]; omega)
+
+/-- A block's rows and tally, building each event list once: the instructions' events (their
+construction units measured), the parameters' writes in reverse ahead of them, and the
+terminator's. Every event is charged as it is placed. -/
+private def blockPass {lang : LoweringLanguage EarlyTy} (site : Occurrence) (isCopy : EarlyTy → Bool)
+    (root : PlaceId) (target : EarlyTy) (block : MemoryBlock lang) :
+    CheckM { pass : BlockRows EarlyTy × BindingTally // pass = (blockRows isCopy block, blockTally isCopy block) } := do
+  let ops ← meteredFoldr site (passStep (fun op : LocatedOp (MemoryInst lang) => op.instruction.bindingEvents isCopy)
+      (instructionTally isCopy)) ([], ⟨0, 0, 0⟩)
+    (fun op rest => do
+      let built ← measured site (spends_instructionEvents site isCopy op.instruction)
+      let events ← chargeEvents site root target rest.1 built.val.1.val
+      return ⟨(events.val.1, ⟨1, 0, 0⟩ + (⟨built.val.2, 0, 0⟩ + events.val.2) + rest.2), by
+        rw [events.property, built.property]; rfl⟩)
+    block.body
+  let body ← meteredFoldl site (passStepLeft (fun (p : Sigma (MemoryPlace EarlyTy)) => MemoryPlace.bindingWrites p.2)
+      (fun p => rowsTally eventTally (MemoryPlace.bindingWrites p.2)))
+    (fun rest p => do
+      let events ← chargeEvents site root target rest.1 (MemoryPlace.bindingWrites p.2)
+      return ⟨(events.val.1, rest.2 + (⟨1, 0, 0⟩ + events.val.2)), by rw [events.property]; rfl⟩)
+    (ops.val.1, ⟨0, 0, 0⟩) block.params
+  let ending ← endingPass site root target block.ending
+  return ⟨(⟨block.id, body.val.1, ending.val.1⟩, body.val.2 + ops.val.2 + ending.val.2), by
+    rw [ending.property, body.property, ops.property, foldl_passStepLeft, foldr_passStep, List.append_nil]
+    refine Prod.ext rfl (BindingTally.eq ?_ ?_ ?_) <;> simp [blockTally]⟩
+
+private theorem spends_blockPass {lang : LoweringLanguage EarlyTy} (site : Occurrence)
+    (isCopy : EarlyTy → Bool) (root : PlaceId) (ty : EarlyTy) (block : MemoryBlock lang) :
+    Spends site (blockPass site isCopy root ty block) ((blockTally isCopy block).units root ty)
+      ⟨(blockRows isCopy block, blockTally isCopy block), rfl⟩ := by
+  unfold blockPass
+  refine spends_bind (spends_meteredFoldr site _ _ (fun op => (instructionTally isCopy op).units root ty) _
+      fun op _ rest => spends_bind (spends_measured site _) (spends_bind (spends_chargeEvents site root ty _ _)
+        (spends_pure_eq site _ _) rfl)
+        (by rw [instructionTally, BindingTally.units_add]; simp only [BindingTally.units]; omega))
+    (spends_bind (spends_meteredFoldl site _
+        (fun (p : Sigma (MemoryPlace EarlyTy)) => (rowsTally eventTally (MemoryPlace.bindingWrites p.2)).units root ty)
+        _ _ fun p _ rest => spends_bind (spends_chargeEvents site root ty _ _) (spends_pure_eq site _ _) rfl)
+      (spends_bind (spends_endingPass site root ty block.ending) (spends_pure_eq site _ _) rfl) rfl) ?_
+  rw [rowsTally_units, rowsTally_units]
+  simp only [blockTally, BindingTally.units_add]
+  omega
+
+private def graphStep {lang : LoweringLanguage EarlyTy} (isCopy : EarlyTy → Bool) (block : MemoryBlock lang)
+    (rest : List (BlockRows EarlyTy) × BindingTally) : List (BlockRows EarlyTy) × BindingTally :=
+  (blockRows isCopy block :: rest.1, ⟨1, 0, 0⟩ + blockTally isCopy block + rest.2)
+
+/-- Every block's rows and the graph's tally, one block at a time. -/
+private def graphPass {lang : LoweringLanguage EarlyTy} (site : Occurrence) (isCopy : EarlyTy → Bool)
+    (root : PlaceId) (target : EarlyTy) (blocks : List (MemoryBlock lang)) :
+    CheckM { pass : List (BlockRows EarlyTy) × BindingTally //
+      pass = (blocks.map (blockRows isCopy), rowsTally (blockTally isCopy) blocks) } := do
+  let pass ← meteredFoldr site (graphStep isCopy) ([], ⟨0, 0, 0⟩)
+    (fun block rest => do
+      let rows ← blockPass site isCopy root target block
+      return ⟨(rows.val.1 :: rest.1, ⟨1, 0, 0⟩ + rows.val.2 + rest.2), by rw [rows.property]; rfl⟩) blocks
+  return ⟨pass.val, by
+    rw [pass.property]
+    clear pass
+    induction blocks with
+    | nil => rfl
+    | cons block rest ih => rw [List.foldr_cons, ih]; rfl⟩
+
+private theorem spends_graphPass {lang : LoweringLanguage EarlyTy} (site : Occurrence)
+    (isCopy : EarlyTy → Bool) (root : PlaceId) (ty : EarlyTy) (blocks : List (MemoryBlock lang)) :
+    Spends site (graphPass site isCopy root ty blocks) ((rowsTally (blockTally isCopy) blocks).units root ty)
+      ⟨(blocks.map (blockRows isCopy), rowsTally (blockTally isCopy) blocks), rfl⟩ := by
+  unfold graphPass
+  exact spends_bind (spends_meteredFoldr site _ _ (fun block => (blockTally isCopy block).units root ty) blocks
+    fun block _ rest => spends_bind (spends_blockPass site isCopy root ty block) (spends_pure_eq site _ _) rfl)
+    (spends_pure_eq site _ _) (by rw [rowsTally_units, Nat.add_zero])
+
+-- The requirements from the cached rows are evaluated after the reservation that charged them.
 -- Keep this dependency distinct from the code which computes that reservation.
 private def evaluateCachedRequirements {lang : LoweringLanguage EarlyTy} {graph : MemoryGraph lang}
     {isCopy : EarlyTy → Bool} (cache : BindingCache graph isCopy) (roots : List BlockId)
     (root : PlaceId) (ty : EarlyTy) : List BindingRequirement :=
   roots.map BindingRequirement.forbid ++ cache.rows.flatMap fun rows =>
     (scanParts (lang := lang)).val.requirements rows root ty
+
+private theorem evaluateCachedRequirements_eq {lang : LoweringLanguage EarlyTy} {graph : MemoryGraph lang}
+    {isCopy : EarlyTy → Bool} (cache : BindingCache graph isCopy) (roots : List BlockId)
+    (root : PlaceId) (ty : EarlyTy) :
+    evaluateCachedRequirements cache roots root ty = (bindingSpec (lang := lang)).val.reqs graph isCopy roots root ty := by
+  rw [evaluateCachedRequirements, cache.rowsEq, bindingRequirements_eq_rows]
+
+/-- The first fact's reservation, building the graph's `BindingCache` while it charges: the units
+of `bindingRequirementsMetered` (`bindingRequirementsMetered_eq_first`), from one pass that builds
+each block's event lists once, and the requirements read from the rows it built. -/
+def bindingRequirementsFirst {lang : LoweringLanguage EarlyTy} (site : Occurrence)
+    (graph : MemoryGraph lang) (isCopy : EarlyTy → Bool) (roots : List BlockId)
+    (root : PlaceId) (ty : EarlyTy) :
+    CheckM { first : List BindingRequirement × BindingCache graph isCopy //
+      first.1 = (bindingSpec (lang := lang)).val.reqs graph isCopy roots root ty } := do
+  chargeRows site roots
+  let blocks ← meteredArrayRows site graph.blocks
+  let pass ← graphPass site isCopy root ty blocks.val
+  let cache : BindingCache graph isCopy := ⟨pass.val.2, pass.val.1,
+    by rw [pass.property, blocks.property]; rfl, by rw [pass.property, blocks.property]⟩
+  return ⟨(evaluateCachedRequirements cache roots root ty, cache), evaluateCachedRequirements_eq cache roots root ty⟩
+
+private theorem spends_bindingRequirementsFirst {lang : LoweringLanguage EarlyTy} (site : Occurrence)
+    (graph : MemoryGraph lang) (isCopy : EarlyTy → Bool) (roots : List BlockId) (root : PlaceId) (ty : EarlyTy) :
+    Spends site (bindingRequirementsFirst site graph isCopy roots root ty)
+      (roots.length + graph.blocks.size + (bindingTally graph isCopy).units root ty)
+      ⟨(evaluateCachedRequirements (bindingCache graph isCopy) roots root ty, bindingCache graph isCopy),
+        evaluateCachedRequirements_eq _ roots root ty⟩ := by
+  unfold bindingRequirementsFirst
+  exact spends_bind (spends_chargeRows site roots) (spends_bind (spends_meteredArrayRows site _)
+    (spends_bind (spends_graphPass site isCopy root ty _)
+      (spends_pure site (Subtype.ext (congrArg (fun cache => (evaluateCachedRequirements cache roots root ty, cache))
+        (Subsingleton.elim _ _)))) rfl) rfl)
+    (by rw [bindingTally, Nat.add_zero, Nat.add_assoc])
+
+private theorem spends_bindingRequirementsMetered {lang : LoweringLanguage EarlyTy} (site : Occurrence)
+    (graph : MemoryGraph lang) (isCopy : EarlyTy → Bool) (roots : List BlockId) (root : PlaceId) (ty : EarlyTy) :
+    Spends site (bindingRequirementsMetered site graph isCopy roots root ty)
+      (roots.length + graph.blocks.size + (bindingTally graph isCopy).units root ty)
+      ⟨evaluateBindingRequirements graph isCopy roots root ty, rfl⟩ := by
+  unfold bindingRequirementsMetered
+  exact spends_bind (spends_chargeRows site roots) (spends_bind (spends_meteredArrayRows site _)
+    (spends_bind (spends_eachRow_tally _ root ty _ fun block _ =>
+      spends_chargeBlock site isCopy root ty block) (spends_pure_eq site _ _) rfl) rfl)
+    (by simp [bindingTally, Nat.add_assoc])
+
+/-- The first reservation, building the cache, spends exactly what the per-block reservation
+spends, with the same requirements and the same out-of-budget failure. -/
+theorem bindingRequirementsMetered_eq_first {lang : LoweringLanguage EarlyTy} (site : Occurrence)
+    (graph : MemoryGraph lang) (isCopy : EarlyTy → Bool) (roots : List BlockId) (root : PlaceId) (ty : EarlyTy) :
+    bindingRequirementsMetered site graph isCopy roots root ty =
+      (fun first => ⟨first.val.1, first.property⟩) <$> bindingRequirementsFirst site graph isCopy roots root ty := by
+  refine (spends_bindingRequirementsMetered site graph isCopy roots root ty).eq ?_
+  rw [← bind_pure_comp]
+  exact spends_bind (spends_bindingRequirementsFirst site graph isCopy roots root ty) (spends_pure_eq site _ _)
+    (Nat.add_zero _)
 
 /-- `bindingRequirementsMetered` from `cache`: the reservation charges the roots, then the blocks
 and the cached tally each in one `chargeCount`, and the requirements are the cached rows'. -/
@@ -462,25 +782,17 @@ def bindingRequirementsCharged {lang : LoweringLanguage EarlyTy} (site : Occurre
   chargeRows site roots
   chargeCount site graph.blocks.size
   chargeCount site (cache.tally.units root ty)
-  return ⟨evaluateCachedRequirements cache roots root ty, by
-    rw [evaluateCachedRequirements, cache.rowsEq, bindingRequirements_eq_rows]⟩
+  return ⟨evaluateCachedRequirements cache roots root ty, evaluateCachedRequirements_eq cache roots root ty⟩
 
 /-- Reserving from any cache of `graph` spends exactly what the per-block reservation spends,
 with the same result and the same out-of-budget failure. -/
 theorem bindingRequirementsMetered_eq_charged {lang : LoweringLanguage EarlyTy}
     (site : Occurrence) (graph : MemoryGraph lang) (isCopy : EarlyTy → Bool)
-    (cache : BindingCache graph isCopy) (roots : List BlockId) (root : PlaceId) (ty : EarlyTy) :
-    bindingRequirementsMetered site graph isCopy roots root ty =
-      bindingRequirementsCharged site graph isCopy cache roots root ty := by
-  have metered : Spends site (bindingRequirementsMetered site graph isCopy roots root ty)
-      (roots.length + graph.blocks.size + (bindingTally graph isCopy).units root ty)
-      ⟨evaluateBindingRequirements graph isCopy roots root ty, rfl⟩ := by
-    unfold bindingRequirementsMetered
-    exact spends_bind (spends_chargeRows site roots) (spends_bind (spends_meteredArrayRows site _)
-      (spends_bind (spends_eachRow_tally _ root ty _ fun block _ =>
-        spends_chargeBlock site isCopy root ty block) (spends_pure_eq site _ _) rfl) rfl)
-      (by simp [bindingTally, Nat.add_assoc])
-  refine metered.eq ?_
+    (cache : BindingCache graph isCopy) (roots : List BlockId) :
+    bindingRequirementsMetered site graph isCopy roots =
+      bindingRequirementsCharged site graph isCopy cache roots := by
+  funext root ty
+  refine (spends_bindingRequirementsMetered site graph isCopy roots root ty).eq ?_
   unfold bindingRequirementsCharged
   exact spends_bind (spends_chargeRows site roots) (spends_bind (spends_chargeCount site _)
     (spends_bind (spends_chargeCount site _) (spends_pure_eq site _ _) rfl) rfl)

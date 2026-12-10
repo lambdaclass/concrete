@@ -356,9 +356,10 @@ private def closure (site : Occurrence) (reqs : List BindingRequirement) :
 
 private abbrev Fact := PlaceId × EarlyTy
 
-private def closures (graph : EarlyMemGraph slice) (isCopy : EarlyTy → Bool) (facts : List Fact) :=
-  let roots := graph.bindingStarts
-  facts.map fun fact => (fact, bindingClosure (requirements graph isCopy roots fact.1 fact.2))
+/-- The closure table of `facts`: each fact with the closure of its requirements from `roots`. -/
+private abbrev closureTable (graph : EarlyMemGraph slice) (roots : List BlockId) (facts : List Fact) :=
+  facts.map fun (fact : Fact) =>
+    (fact, bindingClosure (requirements graph (sliceLanguage slice).operands.isCopy roots fact.1 fact.2))
 
 private theorem observedEvents_eq {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty}
     (block : MemoryBlock lang) (isCopy : Ty → Bool) :
@@ -405,7 +406,7 @@ private def CheckedClosureRows.original (rows : CheckedClosureRows) : List (Fact
 uses its projection, which agrees with the sealed incoming-binding specification. -/
 structure IncomingAnalysis (graph : EarlyMemGraph slice) where
   rows : List (Fact × List BindingNode)
-  exactRows : rows = closures graph (sliceLanguage slice).operands.isCopy
+  exactRows : rows = closureTable graph graph.bindingStarts
     (readFacts graph (sliceLanguage slice).operands.isCopy)
   indexed : Option { index : CheckedClosureRows // index.original = rows } := none
 
@@ -421,7 +422,7 @@ theorem IncomingAnalysis.bindings_eq {graph : EarlyMemGraph slice} (analysis : I
     (id : BlockId) :
     analysis.bindings id = graph.incomingBindings (sliceLanguage slice).operands.isCopy id := by
   rw [IncomingAnalysis.bindings, analysis.exactRows]
-  simp [closures, MemoryGraph.incomingBindings, List.filter_map, List.map_map, Function.comp_def]
+  simp [closureTable, MemoryGraph.incomingBindings, List.filter_map, List.map_map, Function.comp_def]
   with_unfolding_all rfl
 
 private def indexClosureRows (site : Occurrence) :
@@ -435,11 +436,6 @@ private def indexClosureRows (site : Occurrence) :
     return ⟨(fact, ⟨keys, index⟩) :: tail.val, by
       change (fact, keys) :: tail.val.original = _
       rw [tail.property]⟩
-
-/-- The closure table of `facts`: each fact with the closure of its requirements from `roots`. -/
-private abbrev closureTable (graph : EarlyMemGraph slice) (roots : List BlockId) (facts : List Fact) :=
-  facts.map fun (fact : Fact) =>
-    (fact, bindingClosure (requirements graph (sliceLanguage slice).operands.isCopy roots fact.1 fact.2))
 
 /-- One row of the closure table, with the fact's requirements and their reservation from
 `reserve`. -/
@@ -488,26 +484,44 @@ def meteredTable (site : Occurrence) (graph : EarlyMemGraph slice) (roots : List
 def checkIncoming (site : Occurrence) (graph : EarlyMemGraph slice) : CheckM (IncomingAnalysis graph) :=
   checkIncomingWith site graph (meteredTable site graph)
 
+/-- The first fact's closure row, reserving with `bindingRequirementsFirst`, and the
+`BindingCache` that reservation built. -/
+private def firstRow (site : Occurrence) (graph : EarlyMemGraph slice) (roots : List BlockId)
+    (fact : Fact) :
+    CheckM ({ row : Fact × List BindingNode // row =
+      (fact, bindingClosure (requirements graph (sliceLanguage slice).operands.isCopy roots fact.1 fact.2)) } ×
+      BindingCache graph (sliceLanguage slice).operands.isCopy) := do
+  let first ← bindingRequirementsFirst site graph (sliceLanguage slice).operands.isCopy roots fact.1 fact.2
+  let result ← closure site first.val.1
+  return (⟨(fact, result.val), by rw [result.property, first.property]⟩, first.val.2)
+
+private theorem firstRow_row (site : Occurrence) (graph : EarlyMemGraph slice) (roots : List BlockId)
+    (fact : Fact) :
+    Prod.fst <$> firstRow site graph roots fact = closureRow site graph roots
+      (bindingRequirementsMetered site graph (sliceLanguage slice).operands.isCopy roots) fact := by
+  unfold firstRow closureRow
+  simp only [bindingRequirementsMetered_eq_first site graph (sliceLanguage slice).operands.isCopy roots,
+    map_bind, map_pure, bind_map_left]
+
 /-- `meteredTable` with one pass over the graph's binding events. The first fact reserves with
-`bindingRequirementsMetered`, which walks and charges every block's parameter writes, instruction
-events, terminator reads and edge arguments; the `bindingCache` is bound after that reservation, so
-compiled code builds it, from the same rows the walk charged, only once the reservation has
-succeeded. Every later fact reserves the same units from the cache (`bindingRequirementsCharged`)
-and reads its requirements from the cached rows. `meteredTable_eq_cachedTable` proves the two
-tables equal; that an exhausted budget refuses before the cache is built is an evaluation-order
-property of the compiled code, checked by `scripts/checks/compiler/ssa_zero_budget.lean`. -/
-private def cachedTable (site : Occurrence) (graph : EarlyMemGraph slice) (roots : List BlockId) :
+`bindingRequirementsFirst`, which charges what `bindingRequirementsMetered` charges while it builds
+every block's event rows and the reservation tally, each event list once, and returns them as the
+graph's `BindingCache`. Every later fact reserves the same units from the cache
+(`bindingRequirementsCharged`) and reads its requirements from the cached rows.
+`meteredTable_eq_cachedTable` proves the two tables equal. `checkIncomingFast` passes exactly this
+table to `checkIncomingWith`. That no cache is built before the first reservation is an
+evaluation-order property of the compiled code, checked (not proved) by
+`scripts/checks/compiler/ssa_zero_budget.lean`, which also times this table on its own. -/
+def cachedTable (site : Occurrence) (graph : EarlyMemGraph slice) (roots : List BlockId) :
     (facts : List Fact) →
     CheckM { rows : List (Fact × List BindingNode) // rows = closureTable graph roots facts }
   | [] => pure ⟨[], rfl⟩
   | fact :: rest => do
-    let isCopy := (sliceLanguage slice).operands.isCopy
     tick site
-    let first ← closureRow site graph roots (bindingRequirementsMetered site graph isCopy roots) fact
-    let cache := bindingCache graph isCopy
-    let tail ← meteredMap site _
-      (closureRow site graph roots (bindingRequirementsCharged site graph isCopy cache roots)) rest
-    return ⟨first.val :: tail.val, by rw [first.property, tail.property]; rfl⟩
+    let first ← firstRow site graph roots fact
+    let tail ← meteredMap site _ (closureRow site graph roots
+      (bindingRequirementsCharged site graph (sliceLanguage slice).operands.isCopy first.2 roots)) rest
+    return ⟨first.1.val :: tail.val, by rw [first.1.property, tail.property]; rfl⟩
 
 private theorem meteredTable_eq_cachedTable (site : Occurrence) (graph : EarlyMemGraph slice)
     (roots : List BlockId) (facts : List Fact) :
@@ -515,23 +529,15 @@ private theorem meteredTable_eq_cachedTable (site : Occurrence) (graph : EarlyMe
   cases facts with
   | nil => rfl
   | cons fact rest =>
-    have visits : closureRow site graph roots
-          (bindingRequirementsMetered site graph (sliceLanguage slice).operands.isCopy roots) =
-        closureRow site graph roots (bindingRequirementsCharged site graph _
-          (bindingCache graph (sliceLanguage slice).operands.isCopy) roots) := by
-      congr 1
-      funext root ty
-      exact bindingRequirementsMetered_eq_charged site graph _ _ roots root ty
     unfold meteredTable cachedTable
     rw [meteredMap]
+    simp only [← bindingRequirementsMetered_eq_charged site graph (sliceLanguage slice).operands.isCopy]
     congr 1
     funext _
-    congr 1
-    funext _
-    rw [visits]
+    rw [← firstRow_row, bind_map_left]
 
-/-- `checkIncoming` with each fact after the first reserving from one `bindingCache` per graph
-(`cachedTable`). `checkIncoming_eq_checkIncomingFast` proves the two checks equal (same
+/-- `checkIncoming` with the closure table `cachedTable`: the first fact's reservation builds the
+graph's `BindingCache`, and every later fact reserves from it. `checkIncoming_eq_checkIncomingFast` proves the two checks equal (same
 analysis, same units, same failures) and is `@[csimp]`, so no theorem mentions this one. -/
 private def checkIncomingFast (site : Occurrence) (graph : EarlyMemGraph slice) :
     CheckM (IncomingAnalysis graph) :=
