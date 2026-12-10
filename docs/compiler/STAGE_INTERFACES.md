@@ -1924,7 +1924,9 @@ differ from the manifest, all edited by earlier reseal steps: `Concrete/Backend/
 
 #### Before the seal (step 9)
 
-Step 9 has four parts left, in this order.
+Step 9 has four parts, in this order. Part 1 is done. Part 2's axiom trace is done, and so is
+part 4's port of the two check files. The seal (the rest of part 2), the re-pin and the golden
+remain.
 
 1. **The Core → MIR A/B spike.** This is item 5 of the
    [before-slice-1 gates](../decisions.md#decided-2026-12-06-before-slice1). Both spike arms use
@@ -1957,6 +1959,47 @@ Step 9 has four parts left, in this order.
    - **Adoption.** The validator arm is adopted only if its closure is smaller than the current
      arm's and it meets the budget. Otherwise, or if neither is clearly better, the current arm
      stays.
+
+   *Result (2026-12-10): the current arm stays.* It was measured with
+   `scripts/proofs/core_mir_ab.lean` on the tree of the commit that adds it. The machine was an
+   AMD Ryzen 9 9950X3D with Lean 4.35.0, shared with other jobs (load average 20–30), so the timings
+   are noisy.
+   - **Current arm.** The closure of `lowerCore_sound` and `lowerUnchecked_sound` is 27,993 lines in
+     74 repository modules. 5,046 of them are in `Concrete.Core.LowerMIR`, the arm's own module.
+     `leanchecker` replays `Concrete.Core.LowerMIR` in 2.04, 1.48 and 1.91 s (median 1.91 s) and
+     `Concrete.Core.OwnerCorrespondence` in 0.66, 0.78 and 0.62 s (median 0.66 s). The maximum RSS
+     is 0.88 GiB. Both times include loading the imports. The arm replays nothing per program.
+   - **Validator arm.** The file defines the checker `checkLowering`. It checks the single-block
+     shape, an instruction walk in lockstep with the rows, and an owner check. The walk is
+     `walk_sound`: every instruction satisfies the current proof's `InstMatchesRow`, at distinct
+     sites. The owner check reads Core's ownership table once. By `retainsMutableOwner_false`,
+     no MIR root then retains a mutable Core binder.
+     - The checker and its soundness lemmas add 270 lines outside the current arm's closure.
+     - `leanchecker` replays the file's declarations in 1.00, 1.11 and 0.98 s, at 1.50 GiB.
+     - Per-program replay was timed as `Eq.refl true` against acceptance of the producer's output
+       on generated straight-line programs (`x0 = 1`, then `x(i) = x(i-1) + 1`). The checker's
+       share is the time with the producer minus the producer alone.
+     - At 8 and 64 rows the checker took 37.9/541.0, 39.2/493.9 and 33.6/493.8 ms. The ratios
+       are 14.3×, 12.6× and 14.7×; the median, 14.3×, is above the 10.5× limit. At 64 rows the
+       median is 7.7 ms per row, above the 3 ms limit. At 128 rows it was 1,793 ms, or 14.0 ms
+       per row.
+     - Nearly all of that time is the walk; the owner check and the origin list stay under 10 ms
+       at 64 rows. The process took 9.8 s at 2.10 GiB.
+     - **The validator arm misses the replay budget.**
+     - These timings evaluate the producer inside the kernel, not a stored module, and why the
+       walk grows faster than linearly was not diagnosed.
+   - **Why the closure criterion fails too.** The sealed refusal predicate is `False`, so a
+     validator arm must also prove that the producer's output passes the check for every valid
+     input. Given such an arm, chaining that completeness proof with its soundness proof is
+     already a direct proof of the same contract, and it is no longer than the arm. So no
+     validator arm for this contract is smaller than the best direct proof. An arm built on the
+     current proof, which supplies its completeness, has the current closure plus the checker:
+     27,993 + 270 = 28,263 lines.
+     - An arm that may refuse admitted programs proves a weaker contract (its stage would lose
+       `Stage.TotalSuccess`), so it is outside this A/B.
+     - Changing the contract would need its own decision.
+   - **Pinned files.** The spike changes none. The arm stays at `.directProof`, and Core → MIR
+     is re-decided at slice 2.
 2. **The seal.** The 22 pinned files of `scripts/checks/lib/stage_interfaces.sha256` are final
    when no further edit to them is planned. Ten differ from the manifest today, all edited by
    earlier reseal steps (listed above, under "Equation ownership and manifest"). The SSA-pass
@@ -1973,29 +2016,71 @@ Step 9 has four parts left, in this order.
    five theorems are in unpinned modules (`Concrete/Admission.lean`, `Concrete/MIR.lean`,
    `Concrete/Memory.lean`), but the growth may enter through a pinned dependency. If removing it
    needs a pinned file edited, that edit lands here, before the seal is final.
+
+   *Axiom trace (2026-12-10).* The last seal is `aed55377d`, the most recent commit that changed
+   the manifest. At that seal the golden recorded `propext, Quot.sound` for `admit_checked`,
+   `admit_never_traps`, `lower_correct` and `lower_admitted_correct`, and `propext` for
+   `check_evidence`. Each axiom was traced by walking the constants each theorem's type and value
+   use. The trace lists every repository declaration that uses a constant from outside the
+   repository which carries the axiom. No pinned file is involved, and no pinned file was edited.
+   - **`Classical.choice` (removed).** It reached the four theorems through two private proofs
+     in `ConcreteSpec/Spec/Slice1Context.lean`, both added by `fd6a03fdd` ("Meter balanced key
+     splits by their operand widths"):
+     - `IndexedContext.split_fits` ran `omega` on a conjunction, and that proof uses
+       `Classical.propDecidable`.
+     - `IndexedContext.bits_split` simplified with `Nat.and_two_pow_sub_one_eq_mod`, whose proof
+       uses `Classical.choice`.
+     - The path from the theorems is `admit_checked` → `Admission.checkWith_eq` →
+       `checkProgramIndexed_eq` → `IndexedContext.checkCoreBodyWith_eq` → `checkStmt_agrees` →
+       `Represents.bind` → `lookup_bind` → `key_inj` → `decode_key` → `key_eq_bits` →
+       `bitsWork_result` → `split_fits`. The shortest paths from the other three theorems pass
+       through `admit_checked`.
+     - Now `split_fits` runs one `omega` per conjunct. `bits_split` rewrites with a new
+       induction lemma, `testBit_two_pow_sub_one_of_lt`. None of the four theorems uses
+       `Classical.choice` anymore, and no repository declaration in their closure takes it from
+       outside.
+   - **`Quot.sound` in `check_evidence` (accepted).** It enters through the checker's
+     definition, not a proof about it:
+     - `check_evidence` → `Admission.checkWith` → `AdmissionView.checkIndexedWithWork` (from
+       `95afbd65e`, "Run Core admission through the metered checker") → `checkLocatedWork`.
+     - `checkLocatedWork` stores two proofs in the declaration index it builds:
+       `checkedDeclIndex_represents` (from `20475b190`) and `convertedDecls_emptyLinear`. Both
+       use `List.mem_map`, which is proved with `funext`.
+     - Seven repository declarations take `Quot.sound` from outside: those two, plus
+       `WorkM.reverseInto_cost`, `NameTrie.bits_inj` (twice) and `NameTrie.byteBits_inj` (twice),
+       through `omega` and `Nat.eq_of_testBit_eq`.
+     - It is accepted because it is a standard axiom. The [2026-11-28
+       ruling](../decisions.md#decided-2026-11-28-proof-tactics) asks proofs to use only `propext` and
+       `Quot.sound`. The other four headline theorems already carried `Quot.sound` at the last
+       seal.
 3. **The single re-pin.** `scripts/checks/lib/stage_interfaces.sha256` is regenerated once, after
    the seal, when `lake build`, `axioms.sh`, the trust ban (`scripts/proofs/trust_ban.sh`),
    `import_fidelity` and `stage_end_to_end_audit` pass on the sealed files, as the reseal
    procedure's "Re-pin last" rule requires. `stage_interfaces.sh` then passes. `import_fidelity_reseal.tsv` stays empty.
    The re-pin adds no no-libc row while the recommended design stands. No pinned file changes
    after it.
-4. **The trusted-base golden.** `scripts/checks/compiler/slice0_trusted_base.sh` fails on this
-   branch at `2fb6197f0`. When each failure was introduced is not established: the check was not
-   rerun at earlier commits. Three of its parts fail:
-   - `tests/golden/slice0_trusted_base.txt` lists five headline theorems with fewer axioms than
-     they now have. `Concrete.Admission.admit_checked`, `Concrete.Admission.admit_never_traps`,
-     `Concrete.MIR.lower_correct` and `Concrete.Memory.lower_admitted_correct` gain
-     `Classical.choice`. `Concrete.Admission.check_evidence` gains `Quot.sound`.
+4. **The trusted-base golden.** `scripts/checks/compiler/slice0_trusted_base.sh` failed on this
+   branch at `2fb6197f0` in three parts. When each failure was introduced was not established,
+   because the check was not rerun at earlier commits. Two of the three are fixed on 2026-12-10:
+   - The golden listed five headline theorems with fewer axioms than they had. Part 2's trace
+     removed `Classical.choice`. One line still differs: `Concrete.Admission.check_evidence` now
+     has `propext, Quot.sound`, the accepted growth.
    - `scripts/checks/compiler/stage_coverage.lean` and
-     `scripts/checks/compiler/premise_catalog.lean` do not elaborate. They still type `buildSSA`
-     and the SSA pass list without the work beside the carrier (`SSA … × Nat`, step 8).
-   - Because the catalog fails, the premise-reference scan and its controls fail.
-   None of the three is a pinned file, so this part comes after the re-pin and does not change
-   the manifest. The axiom growth has been traced and disposed of before the seal (part 2). The
-   two check files are ported to the metered SSA point. Then the golden is regenerated with
-   `slice0_trusted_base.sh update`, recording the disposed axiom sets, and its diff is reviewed.
-   The reseal procedure's "Re-pin last" rule names the checks the re-pin follows; the
-   trusted-base check is not one of them, and this part changes neither a pinned file nor the
+     `scripts/checks/compiler/premise_catalog.lean` did not elaborate. They typed `buildSSA` and the
+     SSA pass list without the work beside the carrier (`SSA … × Nat`, step 8). Both are now
+     ported to the metered SSA point.
+     - `buildSSAWithWork` is the registered producer, and `P_memory_ssa`'s contract reads the
+       carrier as `ssa.1`.
+     - The coverage check states SSA pass certification with its work bound
+       (`meteredCertified`). A new control refuses certification without that bound.
+     - The port went in with part 1, ahead of this part's place in the order. It touches no
+       pinned file, so the re-pin is unaffected.
+   - The premise-reference scan and its controls failed only because the catalog failed. They
+     pass now.
+   The golden is a generated file and is not pinned. It is regenerated after the re-pin with
+   `slice0_trusted_base.sh update`, which records `check_evidence`'s accepted set, and its diff is
+   reviewed. The reseal procedure's "Re-pin last" rule names the checks the re-pin follows, and
+   the trusted-base check is not one of them. This part changes neither a pinned file nor the
    manifest, so the re-pinned manifest still matches the tree after it.
 
 ## Writer ownership
