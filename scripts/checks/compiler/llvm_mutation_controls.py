@@ -1,6 +1,7 @@
 """Qualify exact LLVM output and the BIR oracle against isolated printer mutations.
 
-Run with `lake env python3 -B` after building Concrete, inside the Nix devshell
+Run with `lake env python3 -B` after building the import closure of FIXTURES (mutation_controls.sh
+does), inside the Nix devshell
 and under the compiler test gate's time and memory bounds. Each mutant rebuilds the mutated
 module and every module the fixtures load that imports it, from Lean's import graph; all mutants
 share one bounded build pool (scripts/checks/lib/mutant_build.py). A mutant whose loaded modules

@@ -509,9 +509,10 @@ jobs:
       - name: Mutation controls (${{ matrix.legs }})
         run: nix develop --command bash scripts/checks/compiler/mutation_controls.sh ${{ matrix.legs }}
 
-  # The LLVM printer mutants (scripts/checks/compiler/mutation_controls.sh llvm): each mutant rebuilds
-  # the modules the fixtures load that import the mutated printer module, and the differential
-  # controls run the emitted LLVM natively, so the job runs on both platforms. It is separate from
+  # The LLVM printer mutants (scripts/checks/compiler/mutation_controls.sh llvm): the job first builds
+  # only the import closure of the fixtures (llvm_rendering.lean), not the default targets; each
+  # mutant rebuilds the modules the fixtures load that import the mutated printer module, and the
+  # differential controls run the emitted LLVM natively, so the job runs on both platforms. It is separate from
   # Tests so that each keeps its run under 80% of its time limit on the macOS runner.
   llvm-mutation-controls:
     name: LLVM mutation controls (${{ matrix.arch }})

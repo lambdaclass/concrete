@@ -57,7 +57,15 @@ gate_limits 64 40000
 python3 -I scripts/checks/lib/mutant_build.py peak-control \
   || { echo "mutation_controls: the peak conversion control failed" >&2; exit 2; }
 
-bounded_run -i /dev/null 1800 -- lake build >"$work/lake-build.log" 2>&1 \
+# The modules the legs load must be built first. The LLVM leg loads only its fixture's import
+# closure (scripts/checks/compiler/llvm_rendering.lean), which holds every module it mutates (the
+# harness refuses a mutation outside it), so a run of that leg alone builds that closure (`lake lean`
+# builds a file's imports, then elaborates it) and no unrelated module; other legs build the
+# default targets. The path is the harness's FIXTURES: if they differ, in a clean checkout the
+# harness finds an unbuilt `.olean` and stops with a harness error.
+build=(lake build)
+if [ "$*" = llvm ]; then build=(lake lean scripts/checks/compiler/llvm_rendering.lean); fi
+bounded_run -i /dev/null 1800 -- "${build[@]}" >"$work/lake-build.log" 2>&1 \
   || { tail -n 200 "$work/lake-build.log" >&2; echo "mutation_controls: lake build failed" >&2; exit 1; }
 
 failed=0
