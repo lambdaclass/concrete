@@ -29,7 +29,9 @@ Controls covered:
    - `let a..c` multi-let phi-staging (64 B `.checked`, 192 B `.unchecked` with 4 phi-staging slots)
 2. Entry-order invariance, OD82 SCC, and rule-ID controls:
    - `a ↔ b` reproducer (`a: .bounded 3`, `b: .forbidden`) from `a`, `b`, wrapper `[a, b]`,
-     wrapper `[b, a]`, wrapper `[a]`, and wrapper `[b]` — all yielding identical verdict & bound
+     wrapper `[b, a]`, wrapper `[a]`, and wrapper `[b]`: `272` bytes from `a` and from `b`, `304`
+     (the component bound plus the wrapper's 16-byte frame and 16-byte call overhead) from each
+     wrapper
    - Tight canonical `CallStack` witness on `a ↔ b` starting from `b`
    - Two-variant-in-same-SCC refusal (`.multipleComponentVariants`) from both entries
    - Distinct nested recursive SCCs (`{main}` calling `{f}`)
@@ -37,13 +39,21 @@ Controls covered:
    - Direct self-recursion (forbidden & bounded), indirect, unresolved, foreign (unmodelled &
      premise-isolated), duplicate function, and unique rule ID `ConcreteSpec.Project.ClauseAccepted@1`
    - Premise collection (`premise_collection_exact`): exactly the reachable foreign-site premises,
-     once each, in walk order, unreachable premises excluded, source premises merged without
-     duplicates
+     once each, entry's component first, unreachable premises excluded, source premises merged
+     without duplicates
+   - Dropped premise (`dropped_premise_flips_acceptance`, `dropped_premise_caught_by_completeness`):
+     a recursive function with a declared bound and a modelled foreign call reports its premise;
+     the same policy route accepts the report with that premise dropped, and the general theorem
+     `checkStackBudget_refuses_unaccepted_premise` refuses the graph for every budget
    - Certificate header (`padded_certificate_refused_by_header`): the producer's certificate
      passes `certHeaderOk` and `certValid`; padded with empty components beyond `|V|` it fails
      `certHeaderOk`, so `certValid` refuses it before any walk (`certValid_eq_false_of_header`)
+   - Certificate operands (`shifted_depths_refused_by_operands`, `huge_depths_refused_by_operands`):
+     the producer's certificate with every depth shifted by the same amount keeps every depth
+     comparison's outcome; it is accepted while depths stay below `|V|` and refused by
+     `certOperandsOk` from the first shift reaching `|V|`, including a shift by `2^1000000`
 3. Scaling controls (B1):
-   - 30-layer diamond chain (62 functions, 122 edges, `2^31` paths) verified by `decide +kernel`
+   - 30-layer diamond chain (62 functions, 120 edges, `2^30` paths) verified by `decide +kernel`
    - 4,000-function graphs (chain, ring SCC, star SCC, 2,000 chained 2-node SCCs, duplicate-at-end)
      plus deterministic hash-index bucket-spread check on `buildFnIndex`
    - Growth check: best-of-3 analysis time on each topology at 4x size (16,000 functions; 8,000
@@ -396,8 +406,9 @@ OD82 measure `.bounded 3` and `b` is `.forbidden`, with exit `b → h`.
 * `maxInEdge({a, b}) = max(32 + 16, 48 + 16) = 64`
 * `maxExit({a, b}) = max(32, 48 + 16 + 16) = 80`
 * `compBound({a, b}) = 3 * 64 + 80 = 272` bytes
-Every entry order (`a`, `b`, `wrap [a, b]`, `wrap [b, a]`, `wrap [a]`, `wrap [b]`) produces
-the exact same verdict and bound. -/
+Entering at `a` or `b` gives `272`; each wrapper (`wrap [a, b]`, `wrap [b, a]`, `wrap [a]`,
+`wrap [b]`: frame `16`, call overhead `16`) gives `16 + 16 + 272 = 304`, whichever member it calls
+and in whichever order. -/
 private def mutualOrderGraph : CallGraph :=
   { functions :=
       [ { id := fnA, frameBytes := 32, recursion := .bounded 3,
@@ -767,10 +778,11 @@ theorem modelled_foreign_premise_isolation :
   decide +kernel
 
 /-- Premise collection: the report carries exactly the premises of the modelled foreign call sites
-on functions reachable from `entry`, once each, in first-occurrence order of the reachability walk
-(`main`, `a`, `c`, `b`). `p1` occurs three times and `p2`, `p3` twice on reachable sites; `p4` sits
-only on the unreachable `z` and must not appear. `analyzeWithSource` then merges the source's
-premises (`p3` again, new `p5`) without duplicates. -/
+on functions reachable from `entry`, once each, in first-occurrence order over the certified
+components from the entry's component to the sinks (`main` first, `h` last). `p1` occurs three
+times and `p2`, `p3` twice on reachable sites; `p4` sits only on the unreachable `z` and must not
+appear. `analyzeWithSource` then merges the source's premises (`p3` again, new `p5`) without
+duplicates. -/
 private def premAt (key : String) : PremiseId :=
   ⟨.foreignFunction, .package slice0EntryId.module.package ⟨⟨key⟩⟩⟩
 
@@ -823,7 +835,7 @@ private def paddedCertVerdicts (g : CallGraph) (entry : FnId) (pad : Nat) :
     | some entryIdx =>
       match buildCondensation fns idx entryIdx with
       | .error _ => none
-      | .ok (cert, _) =>
+      | .ok cert =>
         let padded := { cert with
           comps := cert.comps ++ Array.replicate pad []
           isCyclic := cert.isCyclic ++ Array.replicate pad false }
@@ -833,6 +845,78 @@ private def paddedCertVerdicts (g : CallGraph) (entry : FnId) (pad : Nat) :
 theorem padded_certificate_refused_by_header :
     paddedCertVerdicts premiseDiamondGraph fnMain 2 = some (true, true, false, false) := by
   decide +kernel
+
+/-- `certValid` refuses certificate depths `≥ |V|` in `certOperandsOk`, before any walk. The
+certificate comes from the producer (`buildCondensation` on `mutualOrderGraph` from `wrap_ab`,
+7 functions, one 2-node component whose spanning-tree depths are compared). Adding the same
+`shift` to every `fwdDepth` and `bwdDepth` entry keeps every depth comparison's outcome, so only
+the operand bound can refuse the shifted certificate: the verdicts are (producer certificate
+accepted, shifted header ok, shifted operands ok, shifted certificate accepted). The producer's
+depths are at most `1`, so `shift = 5` keeps every depth below `|V| = 7` and is accepted, and
+`shift = 6` is the smallest shift that reaches `|V|`; `2^1000000` is the review's operand. -/
+private def shiftedCertVerdicts (g : CallGraph) (entry : FnId) (shift : Nat) :
+    Option (Bool × Bool × Bool × Bool) :=
+  let fns := g.functions.toArray
+  match buildFnIndex fns with
+  | .error _ => none
+  | .ok idx =>
+    match idx.lookup entry with
+    | none => none
+    | some entryIdx =>
+      match buildCondensation fns idx entryIdx with
+      | .error _ => none
+      | .ok cert =>
+        let shifted := { cert with
+          fwdDepth := cert.fwdDepth.map (· + shift)
+          bwdDepth := cert.bwdDepth.map (· + shift) }
+        some (certValid fns idx entry cert, certHeaderOk fns entry shifted,
+          certOperandsOk fns shifted, certValid fns idx entry shifted)
+
+theorem shifted_depths_refused_by_operands :
+    shiftedCertVerdicts mutualOrderGraph fnWrapAB 5 = some (true, true, true, true) ∧
+    shiftedCertVerdicts mutualOrderGraph fnWrapAB 6 = some (true, true, false, false) := by
+  decide +kernel
+
+theorem huge_depths_refused_by_operands :
+    shiftedCertVerdicts mutualOrderGraph fnWrapAB (2 ^ 1000000) = some (true, true, false, false) := by
+  decide +kernel
+
+/-- Dropped-premise control (the review's round-5 mutation): `r` declares the component's bound
+(`.bounded 2`), calls itself, and makes one modelled foreign call carrying `premAt "pr"`.
+`compBound({r}) = 2 * 16 + (16 + 8) = 56`, so `main` (16 B) has bound `72`. The analysis reports
+the premise; the policy accepts at `72` only when `premAt "pr"` is acceptable, and refuses with
+`.unacceptedAssumption` otherwise. The last conjunct runs the same policy route
+(`checkAnalysisBudget`) on the same report with that one premise dropped: it would accept, so an
+analyzer that dropped the premise flips the verdict, and this theorem and
+`dropped_premise_caught_by_completeness` fail to elaborate. -/
+private def recForeignMain : FunctionSummary :=
+  { id := fnMain, frameBytes := 16, recursion := .forbidden, calls := [.direct (fnId "r") 0] }
+
+private def recForeignR : FunctionSummary :=
+  { id := fnId "r", frameBytes := 16, recursion := .bounded 2,
+    calls := [.direct (fnId "r") 0, .foreign "ext" 0 (some (8, premAt "pr"))] }
+
+private def recForeignGraph : CallGraph := { functions := [recForeignMain, recForeignR] }
+
+theorem dropped_premise_flips_acceptance :
+    analyzeCallGraph recForeignGraph fnMain = .ok ⟨fnMain, 72, [premAt "pr"]⟩ ∧
+    checkStackBudget recForeignGraph fnMain 72 [premAt "pr"] =
+      .ok ⟨fnMain, 72, 72, [premAt "pr"]⟩ ∧
+    checkStackBudget recForeignGraph fnMain 72 [] =
+      .error ⟨⟨fnMain, .maxStackBytes 72, .function, .unacceptedAssumption (premAt "pr")⟩,
+        some 72, none⟩ ∧
+    checkAnalysisBudget fnMain 72 [] (.ok ⟨fnMain, 72, []⟩) = .ok ⟨fnMain, 72, 72, []⟩ := by
+  decide +kernel
+
+/-- The same refusal derived from the general theorem `checkStackBudget_refuses_unaccepted_premise`
+(premise completeness consumed by the policy), for every budget: `r` is reachable from `main`
+and carries `premAt "pr"`. -/
+theorem dropped_premise_caught_by_completeness (budget : Nat) :
+    (checkStackBudget recForeignGraph fnMain budget []).isOk = false :=
+  checkStackBudget_refuses_unaccepted_premise (p := premAt "pr")
+    ⟨fnId "r", recForeignR, "ext", 0, 8,
+      .step ⟨recForeignMain, 0, by decide, List.Mem.head _⟩ (.refl _), by decide, by decide⟩
+    (by simp)
 
 /-- Duplicate function entry in `CallGraph` refuses fail-closed. -/
 private def duplicateFnGraph : CallGraph :=
@@ -849,7 +933,7 @@ theorem duplicate_fn_refused :
 /-! ## 5. B1 Expected-Linear-Time Scaling Controls (Diamond Chain + 4,000-Function Graphs) -/
 
 /-- Build an `N`-layer diamond chain: `root (16)` → `(L_0, R_0)` → ... → `(L_{N-1}, R_{N-1})`
-→ `sink (16)` with `2 * N + 2` nodes, `4 * N + 2` edges, and `2^(N + 1)` distinct call paths.
+→ `sink (16)` with `2 * N + 2` nodes and, for `N ≥ 1`, `4 * N` edges and `2^N` distinct call paths.
 Each `L_i` has frame `16` and each `R_i` has frame `32`, all call overheads `16`.
 Exact worst-case bound = `16 + 16 + N * (32 + 16) + 16 = 48 * N + 48`. -/
 private def diamondChain (layers : Nat) : CallGraph :=
@@ -872,8 +956,8 @@ private def diamondChain (layers : Nat) : CallGraph :=
   { functions := rootNode :: ((List.range layers).flatMap layerNodes) ++ [sinkNode] }
 
 set_option maxRecDepth 16384 in
-/-- Exponential-path DAG control: 30-layer diamond chain (62 functions, 122 edges,
-`2^31 > 2.1 billion` paths) computes the exact bound `48 * 30 + 48 = 1488` bytes. -/
+/-- Exponential-path DAG control: 30-layer diamond chain (62 functions, 120 edges,
+`2^30 > 1.07 billion` paths) computes the exact bound `48 * 30 + 48 = 1488` bytes. -/
 theorem f5_diamond_chain_30_fast :
     analyzeCallGraph (diamondChain 30) fnMain = .ok ⟨fnMain, 1488, []⟩ ∧
     checkStackBudget (diamondChain 30) fnMain 1488 [] = .ok ⟨fnMain, 1488, 1488, []⟩ ∧

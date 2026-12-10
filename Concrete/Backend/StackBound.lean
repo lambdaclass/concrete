@@ -73,30 +73,62 @@ permission per recursive component"):
    and topological ordering (`u → v` implies `compOf v ≤ compOf u`, strictly `<` for acyclic
    singletons).
 
-   Cost model. Every bound in this file that goes through a bucketed hash table (`FnIndex` for
-   function identifiers, `dedupPremises` for premise identifiers) counts hashing and comparing
-   one identifier as unit cost and holds on **non-colliding identifiers**, i.e. when every bucket
-   chain has `O(1)` length. `hashFnId` and `hashPremiseId` are deterministic and unseeded
-   (FNV-1a-style), so the worst case is not probabilistic: identifiers chosen to collide put all
-   keys in one bucket. Write `S ≤ |E|` for the number of modelled foreign call sites on functions
-   reachable from `entry` and `d ≤ S` for the number of distinct premises among them. Then:
-   - non-colliding identifiers: the whole of `analyzeCallGraph` is `O(|V| + |E|)` (premises
-     included: the `S` premise occurrences are collected once by the reachability walk and
-     deduplicated once in `O(S)`; no premise set is merged per edge or per component);
-   - worst case: each `FnIndex` lookup is `O(|V|)`, `buildFnIndex` `O(|V|^2)`, `dedupPremises`
-     `O(S * d)`, so the whole analysis is `O(|V| * (|V| + |E|) + S * d)`.
-   `analyzeWithSource` adds `O(|V| + |E|)` for `instantiateCallGraph` and one `dedupPremises`
-   over `d + |sourcePremises|` premises. Collisions affect only time, never the verdict, the
-   bound, or the premise set (the proofs do not depend on bucket placement;
-   `mem_dedupPremises` states that deduplication keeps exactly the input's members).
-   The certificate validator `certValid`, run standalone on an arbitrary (possibly hostile)
-   certificate, refuses `comps.size > |V|` and every array of the wrong size before any walk;
-   after that it visits at most `|V| + 1` member entries (`markCompMembers` stops at the first
-   out-of-range or repeated member) and each accepted member's calls once, so it is
-   `O(|V| + |E|)` on non-colliding identifiers regardless of certificate content.
-   What is proved about premises: only `mem_dedupPremises`. That the report's premises are
-   exactly those of the reachable modelled foreign sites, and that they are duplicate-free, is
-   checked by controls (`ConcreteChecks/StageInterfaces/Backend/StackBound.lean`), not proved.
+   Cost model. This paragraph is an accounting argument, not a Lean theorem. Write `n = |V|`,
+   `e = |E|`, and:
+   - `K` for the largest encoded length of a function or premise identifier. Hashing an
+     identifier (`hashFnId`, `hashPremiseId`) and comparing two identifiers cost `O(K)`.
+   - `L_F` for the longest bucket chain of `FnIndex` and `L_P` for the longest bucket chain of the
+     `dedupPremises` table. Both tables have load factor `≤ 0.5`, but `hashFnId` and
+     `hashPremiseId` are deterministic and unseeded (FNV-1a style), so chain lengths are a function
+     of the identifiers, not of chance: identifiers chosen to collide give `L_F = n` and `L_P = d`,
+     the number of distinct premises. One lookup or insertion scans one chain, `O(K * L)`.
+   - `B` for the largest bit length among the `frameBytes`, call overheads, foreign `boundBytes`
+     and declared `maxDepth` of the functions in the graph. Lean `Nat` is arbitrary precision:
+     an addition, `max` or comparison on `b`-bit operands costs `O(b)` and the one multiplication
+     per recursive component, `maxDepth * maxInEdge`, costs `O(B^2)` (schoolbook bound). Every
+     bound `evalComps` computes is a sum, along one path of at most `n` components, of terms
+     `maxDepth * maxInEdge + edge cost` each below `2^(2B + 2)`, so it has at most
+     `2B + 2 + ⌈log2 (n + 1)⌉` bits (derived here, not proved). Array indices, component numbers,
+     depths, parents and counts are `< n + e + 4` and are counted as unit cost.
+   Under these terms:
+   - `analyzeCallGraph` costs `O(K * ((n + e) * L_F + S * L_P) + (n + e) * (B + log n) + n * B^2)`,
+     where `S ≤ e` is the number of modelled foreign call sites of the certified components'
+     members: `buildFnIndex` hashes `n` identifiers and scans `n` chains; each direct call site is
+     looked up once by the reachability walk, once by `certValid` and once by `evalComps`; Tarjan,
+     the spanning-tree BFS, member marking, the coverage and operand checks and `certPremiseOccs`
+     are `O(n + e)` unit steps; `evalComps` does `O(n + e)` additions, maxima and comparisons on
+     bounds and one multiplication per recursive component; `dedupPremises` hashes `S` premises
+     and scans `S` chains. With `K`, `L_F`, `L_P` and `B` bounded by constants this is
+     `O(n + e)`; no premise set is merged per edge or per component.
+   - `analyzeWithSource` adds `instantiateCallGraph`, which calls `source.frameBytes` once per
+     function, `source.callOverhead` once per direct call site and `source.foreignCallOverhead`
+     once per foreign call site. These are arbitrary Lean functions this module does not bound:
+     write `T_src` for the total time of those calls; their results enter `B`. The total is the
+     `analyzeCallGraph` cost on the instantiated graph plus `T_src + O(n + e)` plus one
+     `dedupPremises` over `d + |sourcePremises|` premises, `O(K * (d + |sourcePremises|) * L_P)`.
+   - `certValid`, run standalone on an arbitrary (possibly hostile) certificate, first runs the
+     `O(1)` header (`certHeaderOk`: `comps.size ≤ n`, array sizes, entry fields) and then
+     `certOperandsOk`, which refuses any depth or parent index `≥ n` (`O(n)` comparisons of a
+     certificate number against `n`). Every other certificate number is compared against `n` or
+     `comps.size` before use, so all arithmetic and ordering after these checks is on numbers
+     `< n`. The walk then reads at most `n + 1` member entries (`markCompMembers` stops at the
+     first out-of-range or repeated member) and each accepted member's calls once:
+     `O(n + e + K * e * L_F)`, plus the cost of the comparisons against `n`, each at most linear
+     in the compared number's bit length. `huge_depths_refused_by_operands` in the controls file
+     refuses a producer certificate whose depths are shifted by `2^1000000`.
+   Collisions affect only time, never the verdict, the bound, or the premise set: the proofs do
+   not depend on bucket placement.
+   What is proved about premises: `analyzeCallGraph_premises_complete` (every premise of a
+   modelled foreign call site reachable from `entry`, `ReachableForeignPremise`, is in the
+   report), `analyzeCallGraph_premises_declared` (every reported premise is on a modelled foreign
+   call site of some function of `g`), `analyzeWithSource_premises_complete`, `mem_dedupPremises`,
+   and the policy consequences `checkStackBudget_premises_accepted`,
+   `checkStackBudget_refuses_unaccepted_premise`, `checkStackBudget_callStack_sound` and
+   `checkBudgetWithSource_sound`. Not proved, checked by `premise_collection_exact` in the controls
+   file: that every reported premise is on a site reachable from `entry` (the report collects over
+   the certificate's components; the producer only puts reachable functions there, but
+   `certValid` does not check that every component is reachable, so an over-approximation could
+   only add refusals), and that the report has no duplicates.
    Scaling evidence is not a proof of these bounds: the growth controls in that file compare
    best-of-3 wall-clock times at `n` and `4n`, which depends on machine load. Finding (deferred,
    2026-12-10 review item 3): replacing them with a deterministic count of the analyzer's own
@@ -117,8 +149,10 @@ permission per recursive component"):
        and `maxExit(C) = max_{u ∈ C} (frameBytes(u) + max outgoing non-C edge cost)`.
 3. Because SCCs, canonical member lists, `maxInEdge`, `maxExit`, and variant counts depend only
    on the strongly connected components of the reachable subgraph and never on DFS entry order,
-   entering a mutual recursion cycle `a ↔ b` at `a`, at `b`, or from any wrapper yields the exact
-   same verdict and byte bound.
+   entering a mutual recursion cycle `a ↔ b` at `a` or at `b` yields the same verdict and the same
+   component bound, and a wrapper entering it at either member, in either order, gets that
+   component bound plus its own frame and call overhead (in the controls' `mutualOrderGraph`:
+   `272` bytes from `a` or `b`, `304 = 16 + 16 + 272` from each of the four wrappers).
 
 ### 3. Policy comparison and registered Rule ID (`ConcreteSpec.Project.ClauseAccepted@1`)
 
@@ -446,50 +480,48 @@ def dedupPremises (ps : List PremiseId) : List PremiseId :=
       else go rest (seen.set! b (p :: chain)) (p :: revAcc)
   go ps (Array.replicate cap []) []
 
-/-- Check outgoing call sites of reachable node `idx`, resolve direct callees via `fnIdx`, and
-prepend each modelled foreign call's premise to `prems` (O(outdeg) on non-colliding identifiers). -/
-private def resolveNodeCalls (fns : Array FunctionSummary) (fnIdx : FnIndex) (idx : Nat)
-    (prems : List PremiseId) : Except StackBoundError (List Nat × List PremiseId) :=
+/-- Check outgoing call sites of reachable node `idx` and resolve direct callees via `fnIdx`
+(O(outdeg) on non-colliding identifiers). -/
+private def resolveNodeCalls (fns : Array FunctionSummary) (fnIdx : FnIndex) (idx : Nat) :
+    Except StackBoundError (List Nat) :=
   match fns[idx]? with
   | none => .error (.invalidCondensation ⟨⟨⟨⟨""⟩, ⟨⟨""⟩⟩⟩, [⟨""⟩], by decide⟩, ⟨""⟩⟩)
   | some fn =>
-    let rec go : List CallSite → List Nat → List PremiseId →
-        Except StackBoundError (List Nat × List PremiseId)
-      | [], acc, ps => .ok (acc.reverse, ps)
-      | .indirect :: _, _, _ => .error (.indirectCall fn.id)
-      | .foreign sym _ none :: _, _, _ => .error (.foreignCall fn.id sym)
-      | .foreign _ _ (some (_, prem)) :: rest, acc, ps => go rest acc (prem :: ps)
-      | .direct callee _ :: rest, acc, ps =>
+    let rec go : List CallSite → List Nat → Except StackBoundError (List Nat)
+      | [], acc => .ok acc.reverse
+      | .indirect :: _, _ => .error (.indirectCall fn.id)
+      | .foreign sym _ none :: _, _ => .error (.foreignCall fn.id sym)
+      | .foreign _ _ (some _) :: rest, acc => go rest acc
+      | .direct callee _ :: rest, acc =>
         match fnIdx.lookup callee with
         | none => .error (.unresolvedCallee (some fn.id) callee)
-        | some j => go rest (j :: acc) ps
-    go fn.calls [] prems
+        | some j => go rest (j :: acc)
+    go fn.calls []
 
 /-- Build resolved adjacency lists for nodes reachable from `entryIdx` in O(|V| + |E|) time
 on non-colliding identifiers, failing closed on unresolved callees, indirect calls, or
-unmodelled foreign calls. Also returns the premise of every modelled foreign call site of every
-visited node, in reverse visit order with repetitions (at most one entry per foreign site). -/
+unmodelled foreign calls. -/
 private def resolveReachable (fns : Array FunctionSummary) (fnIdx : FnIndex) (entryIdx : Nat) :
-    Except StackBoundError (Array (List Nat) × Nat × List PremiseId) :=
+    Except StackBoundError (Array (List Nat) × Nat) :=
   let n := fns.size
   let rec loop (fuel : Nat) (work : List Nat) (visited : Array Bool)
-      (adj : Array (List Nat)) (edgeCount : Nat) (prems : List PremiseId) :
-      Except StackBoundError (Array (List Nat) × Nat × List PremiseId) :=
+      (adj : Array (List Nat)) (edgeCount : Nat) :
+      Except StackBoundError (Array (List Nat) × Nat) :=
     match fuel, work with
-    | _, [] => .ok (adj, edgeCount, prems)
-    | 0, _ => .ok (adj, edgeCount, prems)
+    | _, [] => .ok (adj, edgeCount)
+    | 0, _ => .ok (adj, edgeCount)
     | fuel' + 1, u :: rest =>
       if visited.getD u false then
-        loop fuel' rest visited adj edgeCount prems
+        loop fuel' rest visited adj edgeCount
       else
-        match resolveNodeCalls fns fnIdx u prems with
+        match resolveNodeCalls fns fnIdx u with
         | .error e => .error e
-        | .ok (nbrs, prems') =>
+        | .ok nbrs =>
           let visited' := visited.set! u true
           let adj' := adj.set! u nbrs
-          loop fuel' (nbrs ++ rest) visited' adj' (edgeCount + nbrs.length) prems'
+          loop fuel' (nbrs ++ rest) visited' adj' (edgeCount + nbrs.length)
   let fuel := fns.foldl (fun acc fn => acc + fn.calls.length + 1) 1
-  loop fuel [entryIdx] (Array.replicate n false) (Array.replicate n []) 0 []
+  loop fuel [entryIdx] (Array.replicate n false) (Array.replicate n []) 0
 
 /-- State of iterative Tarjan's strongly connected components algorithm. -/
 private structure TarjanState where
@@ -674,14 +706,13 @@ private def buildCompMeta (adj revAdj : Array (List Nat)) (compOf : Array (Optio
       buildCompMeta adj revAdj compOf comps (c + 1) fuel isCyc' fVis bVis fd fp bd bp
 
 /-- Build the SCC condensation certificate from `entryIdx` in O(|V| + |E|) time on non-colliding
-identifiers (hash-indexed callee resolution, linear Tarjan and shared-visited BFS), together with
-the modelled foreign-call premise occurrences of the reachable subgraph (see `resolveReachable`). -/
+identifiers (hash-indexed callee resolution, linear Tarjan and shared-visited BFS). -/
 def buildCondensation (fns : Array FunctionSummary) (fnIdx : FnIndex) (entryIdx : Nat) :
-    Except StackBoundError (CondensationCert × List PremiseId) :=
+    Except StackBoundError CondensationCert :=
   let n := fns.size
   match resolveReachable fns fnIdx entryIdx with
   | .error e => .error e
-  | .ok (adj, edgeCount, premOccs) =>
+  | .ok (adj, edgeCount) =>
     let init : TarjanState :=
       { nextDisc := 1
         disc := (Array.replicate n none).set! entryIdx (some 0)
@@ -706,7 +737,7 @@ def buildCondensation (fns : Array FunctionSummary) (fnIdx : FnIndex) (entryIdx 
           (Array.replicate n 0) (Array.replicate n none)
           (Array.replicate n 0) (Array.replicate n none)
       .ok ({ entryIdx, entryComp, comps, compOf, isCyclic, fwdDepth, fwdParent, bwdDepth,
-             bwdParent }, premOccs)
+             bwdParent })
 
 /-- Tail-recursive range check `∀ i < n, p i = true` in O(n) time and O(1) space. -/
 def allRange (n : Nat) (p : Nat → Bool) : Bool :=
@@ -819,12 +850,30 @@ def certHeaderOk (fns : Array FunctionSummary) (entry : FnId) (cert : Condensati
     (match fns[cert.entryIdx]? with | some fn => fn.id == entry | none => false) &&
     (cert.compOf[cert.entryIdx]? == some (some cert.entryComp))
 
+/-- Operand-range check `certValid` runs after `certHeaderOk` and before any walk: every
+`fwdDepth` and `bwdDepth` entry and every `fwdParent` and `bwdParent` index is `< |V|`. The
+producer's certificate meets these bounds (BFS depths inside a component are below its size and
+parents are node indices). Every other certificate number is compared only against `|V|` or
+`comps.size` before use (`certHeaderOk`, `markCompMembers`, the `compOf` coverage check), so
+after this check every number `certValid` does arithmetic or ordering on is `< |V|`; a hostile
+certificate cannot make one comparison cost more than a comparison of two values below `|V|`.
+The check is `O(|V|)` comparisons, each between a certificate number and `|V|`. -/
+def certOperandsOk (fns : Array FunctionSummary) (cert : CondensationCert) : Bool :=
+  let n := fns.size
+  let parentOk : Option Nat → Bool
+    | some p => p < n
+    | none => true
+  allRange n fun u =>
+    cert.fwdDepth.getD u 0 < n && cert.bwdDepth.getD u 0 < n &&
+      parentOk (cert.fwdParent.getD u none) && parentOk (cert.bwdParent.getD u none)
+
 /-- Validator of a `CondensationCert` against `fns`, `fnIdx`, and `entry`, in O(|V| + |E|) on
 non-colliding identifiers for every certificate, including hostile ones: it first refuses
-`comps.size > |V|` and any array of the wrong size, then `markCompMembers` stops at the first
-out-of-range or repeated member (so at most `|V| + 1` member entries are read), and each accepted
-member's calls are verified once (single-pass spanning-tree edge verification rather than
-quadratic list membership or repeated adjacency scans).
+`comps.size > |V|` and any array of the wrong size (`certHeaderOk`), then any depth or parent
+index `≥ |V|` (`certOperandsOk`), then `markCompMembers` stops at the first out-of-range or
+repeated member (so at most `|V| + 1` member entries are read), and each accepted member's calls
+are verified once (single-pass spanning-tree edge verification rather than quadratic list
+membership or repeated adjacency scans).
 Acceptance guarantees:
 1. `entryIdx` is `entry` and belongs to `entryComp`;
 2. every component is nonempty, member lists are disjoint, and `compOf[u] = some c ↔ u ∈ comps[c]`;
@@ -838,6 +887,8 @@ def certValid (fns : Array FunctionSummary) (fnIdx : FnIndex) (entry : FnId)
   let n := fns.size
   let m := cert.comps.size
   if !certHeaderOk fns entry cert then
+    false
+  else if !certOperandsOk fns cert then
     false
   else
     match markCompMembers n cert.comps with
@@ -867,10 +918,18 @@ theorem certValid_eq_false_of_header {fns : Array FunctionSummary} {fnIdx : FnIn
   unfold certValid
   simp [h]
 
+/-- A certificate failing `certOperandsOk` (a depth or parent index `≥ |V|`) is refused by
+`certValid` before `markCompMembers` or any other walk runs. -/
+theorem certValid_eq_false_of_operands {fns : Array FunctionSummary} {fnIdx : FnIndex}
+    {entry : FnId} {cert : CondensationCert} (h : certOperandsOk fns cert = false) :
+    certValid fns fnIdx entry cert = false := by
+  unfold certValid
+  simp [h]
+
 /-- Fold one node's outgoing calls against already-computed downstream component bounds using the
 prebuilt `fnIdx` (O(outdeg) on non-colliding identifiers), accumulating
 `(maxExitAfterFrame, maxInEdgeCost)`. Premises are not propagated here: `analyzeCallGraph` collects
-them once over the reachable subgraph (`resolveReachable`, `dedupPremises`). -/
+them once over the certified components (`certPremiseOccs`, `dedupPremises`). -/
 def scanNodeCalls (fnIdx : FnIndex) (compOf : Array (Option Nat))
     (bounds : Array Nat) (c frameBytes : Nat) :
     List CallSite → Nat → Nat → Nat × Nat
@@ -951,12 +1010,30 @@ def evalComps (fns : Array FunctionSummary) (fnIdx : FnIndex) (cert : Condensati
     | .error e => .error e
     | .ok cb => evalComps fns fnIdx cert (c + 1) fuel (bounds.push cb)
 
+/-- Premises of the modelled foreign call sites in `calls`, in call order (one entry per site). -/
+def sitePremises (calls : List CallSite) : List PremiseId :=
+  calls.filterMap fun
+    | .foreign _ _ (some (_, p)) => some p
+    | _ => none
+
+/-- Premise occurrences of the modelled foreign call sites of every member of every component of
+`comps`, from the last component to the first (for the producer's certificate, which numbers
+components sinks first, this is the entry's component first), then member order, then call order
+(one entry per site, so `O(|V| + |E|)` entries and time for a certificate `certValid` accepted). -/
+def certPremiseOccs (fns : Array FunctionSummary) (comps : Array (List Nat)) : List PremiseId :=
+  comps.toList.reverse.flatMap fun members => members.flatMap fun u =>
+    match fns[u]? with
+    | some fn => sitePremises fn.calls
+    | none => []
+
 /-- Compute the worst-case compile-time stack bound for `entry` over `g` in O(|V| + |E|) time on
 non-colliding identifiers (builds `FnIndex` once for duplicate detection and all callee lookups;
 see the module header's cost model). Rejects duplicate functions, unresolved callees, indirect
 calls, unmodelled foreign calls, and any recursive SCC without exactly one declared `.bounded`
 measure (OD82). The report's premises are the deduplicated premises of the modelled foreign call
-sites of the functions reachable from `entry`, in first-occurrence order of the reachability walk. -/
+sites of the members of the validated certificate's components (`certPremiseOccs`), in
+first-occurrence order; `analyzeCallGraph_premises_complete` proves every premise of a reachable
+modelled foreign call site is among them. -/
 def analyzeCallGraph (g : CallGraph) (entry : FnId) : Except StackBoundError StackBoundReport :=
   let fns := g.functions.toArray
   match buildFnIndex fns with
@@ -967,12 +1044,12 @@ def analyzeCallGraph (g : CallGraph) (entry : FnId) : Except StackBoundError Sta
     | some entryIdx =>
       match buildCondensation fns fnIdx entryIdx with
       | .error e => .error e
-      | .ok (cert, premOccs) =>
+      | .ok cert =>
         if certValid fns fnIdx entry cert then
           match evalComps fns fnIdx cert 0 cert.comps.size #[] with
           | .error e => .error e
           | .ok bounds =>
-            .ok ⟨entry, bounds.getD cert.entryComp 0, dedupPremises premOccs.reverse⟩
+            .ok ⟨entry, bounds.getD cert.entryComp 0, dedupPremises (certPremiseOccs fns cert.comps)⟩
         else
           .error (.invalidCondensation entry)
 
@@ -1020,6 +1097,13 @@ theorem SameSCC.symm {g : CallGraph} {u v : FnId} (h : SameSCC g u v) : SameSCC 
 theorem SameSCC.trans {g : CallGraph} {u v w : FnId}
     (h1 : SameSCC g u v) (h2 : SameSCC g v w) : SameSCC g u w :=
   ⟨h1.1.trans h2.1, h2.2.trans h1.2⟩
+
+/-- `p` is the premise of a modelled foreign call site of a function reachable from `entry` along
+direct internal calls: the premises a successful analysis must report (completeness:
+`analyzeCallGraph_premises_complete`). -/
+def ReachableForeignPremise (g : CallGraph) (entry : FnId) (p : PremiseId) : Prop :=
+  ∃ u fn sym ov fb, Reachable g entry u ∧ g.lookup u = some fn ∧
+    CallSite.foreign sym ov (some (fb, p)) ∈ fn.calls
 
 /-- A dynamic call-stack configuration along a call graph: either a single active leaf frame,
 a frame suspended at a bounded foreign call, or a frame suspended at a direct internal call
@@ -1676,6 +1760,11 @@ private theorem certValid_facts {fns : Array FunctionSummary} {fnIdx : FnIndex}
     simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hHdr
     obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨_, hCompOfSz⟩, hCycSz⟩, _⟩, _⟩, _⟩, _⟩, hEntLt⟩, hEntCompLt⟩, hEntId⟩, hEntComp⟩ :=
       hHdr
+    have hOps : certOperandsOk fns cert = true := by
+      cases hO : certOperandsOk fns cert with
+      | false => simp [hO] at h
+      | true => rfl
+    simp only [hOps, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
     cases hMark : markCompMembers fns.size cert.comps with
     | none => simp [hMark] at h
     | some seen =>
@@ -2486,8 +2575,7 @@ theorem analyzeCallGraph_sound {g : CallGraph} {entry : FnId} {report : StackBou
       simp only [hEnt] at hAnalyze
       cases hBuild : buildCondensation g.functions.toArray fnIdx entryIdx with
       | error e => simp [hBuild] at hAnalyze
-      | ok built =>
-        rcases built with ⟨cert, premOccs⟩
+      | ok cert =>
         simp only [hBuild] at hAnalyze
         cases hCert : certValid g.functions.toArray fnIdx entry cert with
         | false => simp [hCert] at hAnalyze
@@ -2571,6 +2659,118 @@ theorem mem_dedupPremises (ps : List PremiseId) (p : PremiseId) :
   rw [dedupPremises_go_mem _ ps _ [] (fun _ _ hx => (mem_getD_replicate hx).elim) p]
   simp
 
+theorem mem_sitePremises {calls : List CallSite} {p : PremiseId} :
+    p ∈ sitePremises calls ↔ ∃ sym ov fb, CallSite.foreign sym ov (some (fb, p)) ∈ calls := by
+  unfold sitePremises
+  rw [List.mem_filterMap]
+  constructor
+  · rintro ⟨site, hMem, hEq⟩
+    rcases site with ⟨_, _⟩ | _ | ⟨sym, ov, _ | ⟨fb, q⟩⟩
+    · simp at hEq
+    · simp at hEq
+    · simp at hEq
+    · simp only [Option.some.injEq] at hEq
+      subst hEq
+      exact ⟨sym, ov, fb, hMem⟩
+  · rintro ⟨sym, ov, fb, h⟩
+    exact ⟨_, h, rfl⟩
+
+/-- Every modelled foreign call site of every member of component `c` contributes its premise. -/
+private theorem mem_certPremiseOccs_of_member {fns : Array FunctionSummary}
+    {comps : Array (List Nat)} {c u : Nat} {fn : FunctionSummary} {sym : String} {ov fb : Nat}
+    {p : PremiseId} (hc : c < comps.size) (hu : u ∈ comps.getD c []) (hGet : fns[u]? = some fn)
+    (hSite : CallSite.foreign sym ov (some (fb, p)) ∈ fn.calls) :
+    p ∈ certPremiseOccs fns comps := by
+  unfold certPremiseOccs
+  rw [List.mem_flatMap]
+  refine ⟨comps.getD c [], ?_, ?_⟩
+  · rw [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hc, Option.getD_some]
+    exact List.mem_reverse.mpr (Array.getElem_mem_toList hc)
+  · rw [List.mem_flatMap]
+    refine ⟨u, hu, ?_⟩
+    simp only [hGet]
+    exact mem_sitePremises.mpr ⟨sym, ov, fb, hSite⟩
+
+/-- Every entry of `certPremiseOccs` is the premise of a modelled foreign call site of some
+function of `fns`. -/
+private theorem certPremiseOccs_declared {fns : Array FunctionSummary} {comps : Array (List Nat)}
+    {p : PremiseId} (h : p ∈ certPremiseOccs fns comps) :
+    ∃ u : Nat, ∃ fn : FunctionSummary, ∃ sym ov fb, fns[u]? = some fn ∧
+      CallSite.foreign sym ov (some (fb, p)) ∈ fn.calls := by
+  unfold certPremiseOccs at h
+  obtain ⟨members, _, hm⟩ := List.mem_flatMap.mp h
+  obtain ⟨u, _, hu⟩ := List.mem_flatMap.mp hm
+  cases hGet : fns[u]? with
+  | none => simp [hGet] at hu
+  | some fn =>
+    simp only [hGet] at hu
+    obtain ⟨sym, ov, fb, hS⟩ := mem_sitePremises.mp hu
+    exact ⟨u, fn, sym, ov, fb, hGet, hS⟩
+
+/-- What a successful `analyzeCallGraph` run establishes about its certificate and premises. -/
+private theorem analyzeCallGraph_ok_inv {g : CallGraph} {entry : FnId} {report : StackBoundReport}
+    (hAnalyze : analyzeCallGraph g entry = .ok report) :
+    ∃ fnIdx cert, (g.functions.map FunctionSummary.id).Nodup ∧
+      CertFacts g.functions.toArray fnIdx entry cert ∧
+      report.premises = dedupPremises (certPremiseOccs g.functions.toArray cert.comps) := by
+  unfold analyzeCallGraph at hAnalyze
+  cases hIdx : buildFnIndex g.functions.toArray with
+  | error dup => simp [hIdx] at hAnalyze
+  | ok fnIdx =>
+    simp only [hIdx] at hAnalyze
+    obtain ⟨hNodup, hIdxSound⟩ := buildFnIndex_ok hIdx
+    cases hEnt : fnIdx.lookup entry with
+    | none => simp [hEnt] at hAnalyze
+    | some entryIdx =>
+      simp only [hEnt] at hAnalyze
+      cases hBuild : buildCondensation g.functions.toArray fnIdx entryIdx with
+      | error e => simp [hBuild] at hAnalyze
+      | ok cert =>
+        simp only [hBuild] at hAnalyze
+        cases hCert : certValid g.functions.toArray fnIdx entry cert with
+        | false => simp [hCert] at hAnalyze
+        | true =>
+          simp only [hCert, ↓reduceIte] at hAnalyze
+          cases hEval : evalComps g.functions.toArray fnIdx cert 0 cert.comps.size #[] with
+          | error e => simp [hEval] at hAnalyze
+          | ok bFinal =>
+            simp only [hEval, Except.ok.injEq] at hAnalyze
+            subst hAnalyze
+            exact ⟨fnIdx, cert, hNodup, certValid_facts hIdxSound hCert, rfl⟩
+
+/-- Premise completeness, for every call graph: a successful analysis reports the premise of every
+modelled foreign call site of every function reachable from `entry`. -/
+theorem analyzeCallGraph_premises_complete {g : CallGraph} {entry : FnId}
+    {report : StackBoundReport} (hAnalyze : analyzeCallGraph g entry = .ok report)
+    {p : PremiseId} (hP : ReachableForeignPremise g entry p) : p ∈ report.premises := by
+  obtain ⟨fnIdx, cert, hNodup, hf, hPrem⟩ := analyzeCallGraph_ok_inv hAnalyze
+  obtain ⟨uId, fn, sym, ov, fb, hReach, hLook, hSite⟩ := hP
+  rw [hPrem, mem_dedupPremises]
+  obtain ⟨fnE, hGetE, hIdE⟩ := hf.entry_id
+  obtain ⟨v, fnV, cv, hGetV, hIdV, hCompV, _⟩ :=
+    certFacts_reachable_le hNodup hf hReach cert.entryIdx fnE cert.entryComp hGetE hIdE
+      hf.entry_comp
+  have hvLt : v < g.functions.toArray.size := (Array.getElem?_eq_some_iff.mp hGetV).1
+  obtain ⟨hcv, hvMem⟩ := hf.compOf_mem v hvLt cv hCompV
+  have hLookV := lookup_of_getElem? hNodup hGetV
+  rw [hIdV, hLook] at hLookV
+  cases hLookV
+  exact mem_certPremiseOccs_of_member hcv hvMem hGetV hSite
+
+/-- Every premise a successful analysis reports is the premise of a modelled foreign call site of
+some function of `g`. (Not proved: that the function is reachable from `entry`. The producer only
+puts reachable functions in its certificate, but `certValid` does not check reachability of every
+component, so this direction is stated over `g`.) -/
+theorem analyzeCallGraph_premises_declared {g : CallGraph} {entry : FnId}
+    {report : StackBoundReport} (hAnalyze : analyzeCallGraph g entry = .ok report)
+    {p : PremiseId} (hp : p ∈ report.premises) :
+    ∃ fn ∈ g.functions, ∃ sym ov fb, CallSite.foreign sym ov (some (fb, p)) ∈ fn.calls := by
+  obtain ⟨_, cert, _, _, hPrem⟩ := analyzeCallGraph_ok_inv hAnalyze
+  rw [hPrem, mem_dedupPremises] at hp
+  obtain ⟨u, fn, sym, ov, fb, hGet, hS⟩ := certPremiseOccs_declared hp
+  rw [array_getElem?_toArray] at hGet
+  exact ⟨fn, List.mem_of_getElem? hGet, sym, ov, fb, hS⟩
+
 /-- Backend-parametric soundness corollary: if `analyzeWithSource source skeleton entry = .ok report`,
 then for the instantiated call graph `g`, every valid recursion-respecting `CallStack` rooted at
 `entry` uses at most `report.boundBytes` bytes. -/
@@ -2592,6 +2792,31 @@ theorem analyzeWithSource_sound {Fn : Type} {source : FrameSizeSource Fn}
       subst hAnalyze
       exact ⟨g, rfl, fun cs hRoot hValid hRec => analyzeCallGraph_sound hGraph hRoot hValid hRec⟩
 
+/-- Backend-parametric premise completeness: a successful `analyzeWithSource` report carries every
+premise of a modelled foreign call site reachable from `entry` in the instantiated call graph and
+every premise of `source.sourcePremises`. -/
+theorem analyzeWithSource_premises_complete {Fn : Type} {source : FrameSizeSource Fn}
+    {skeleton : CallGraphSkeleton Fn} {entry : FnId} {report : StackBoundReport}
+    (hAnalyze : analyzeWithSource source skeleton entry = .ok report) :
+    ∃ g, instantiateCallGraph source skeleton = .ok g ∧
+      ∀ p, ReachableForeignPremise g entry p ∨ p ∈ source.sourcePremises →
+        p ∈ report.premises := by
+  unfold analyzeWithSource at hAnalyze
+  cases hInst : instantiateCallGraph source skeleton with
+  | error e => simp [hInst] at hAnalyze
+  | ok g =>
+    simp only [hInst] at hAnalyze
+    cases hGraph : analyzeCallGraph g entry with
+    | error e => simp [hGraph] at hAnalyze
+    | ok raw =>
+      simp only [hGraph, Except.ok.injEq] at hAnalyze
+      subst hAnalyze
+      refine ⟨g, rfl, fun p hp => ?_⟩
+      rw [mem_dedupPremises, List.mem_append]
+      rcases hp with hp | hp
+      · exact .inl (analyzeCallGraph_premises_complete hGraph hp)
+      · exact .inr hp
+
 /-- Closed-form specialization for a single leaf function (e.g. internal Slice 0 `concrete_body`):
 `analyzeCallGraph ⟨[fn]⟩ fn.id = .ok ⟨fn.id, fn.frameBytes, []⟩`. -/
 theorem analyzeCallGraph_singleton_leaf (fn : FunctionSummary) (hNoCalls : fn.calls = []) :
@@ -2608,7 +2833,8 @@ theorem analyzeCallGraph_singleton_leaf (fn : FunctionSummary) (hNoCalls : fn.ca
     canonicalizeComps.go, buildRevInCompAdj, buildRevInCompAdj.go,
     buildRevInCompAdj.addEdges, certValid, certHeaderOk, markCompMembers, markCompMembers.go,
     markCompMembers.markList, allRange, allRange.go, verifyAllComps, verifyCompMembers,
-    verifyNodeCalls, evalComps, evalOneComp, scanCompMembers, scanNodeCalls,
+    verifyNodeCalls, evalComps, evalOneComp, scanCompMembers, scanNodeCalls, certOperandsOk,
+    certPremiseOccs, sitePremises,
     dedupPremises, dedupPremises.go]
 
 /-! ## 4. Project Policy Comparison (`ConcreteSpec.Project.ClauseAccepted@1`) -/
@@ -2765,23 +2991,46 @@ theorem checkStackBudget_spec {g : CallGraph} {entry : FnId} {maxStackBytes : Na
         stackOnlyFacts entry (analyzeCallGraph g entry)) :=
   checkAnalysisBudget_ok h
 
+/-- Policy acceptance consumes premise completeness: if `checkStackBudget` accepts `g`, the premise
+of every modelled foreign call site reachable from `entry` is among `acceptableAssumptions`. -/
+theorem checkStackBudget_premises_accepted {g : CallGraph} {entry : FnId} {maxStackBytes : Nat}
+    {acceptableAssumptions : List PremiseId} {cert : StackBudgetCertificate}
+    (h : checkStackBudget g entry maxStackBytes acceptableAssumptions = .ok cert)
+    {p : PremiseId} (hP : ReachableForeignPremise g entry p) : p ∈ acceptableAssumptions := by
+  obtain ⟨report, hAnalyze, hCertEq, _, hAccAll, _⟩ := checkStackBudget_spec h
+  exact hAccAll p (hCertEq ▸ analyzeCallGraph_premises_complete hAnalyze hP)
+
+/-- `checkStackBudget` refuses every call graph with a reachable modelled foreign call whose
+premise is not among `acceptableAssumptions`, whatever the budget. -/
+theorem checkStackBudget_refuses_unaccepted_premise {g : CallGraph} {entry : FnId}
+    {maxStackBytes : Nat} {acceptableAssumptions : List PremiseId} {p : PremiseId}
+    (hP : ReachableForeignPremise g entry p) (hNot : p ∉ acceptableAssumptions) :
+    (checkStackBudget g entry maxStackBytes acceptableAssumptions).isOk = false := by
+  cases h : checkStackBudget g entry maxStackBytes acceptableAssumptions with
+  | error _ => rfl
+  | ok cert => exact absurd (checkStackBudget_premises_accepted h hP) hNot
+
 /-- End-to-end call-stack policy soundness: if `checkStackBudget` accepts `g`, then every valid
 OD82-recursion-respecting dynamic `CallStack` rooted at `entry` fits within `cert.boundBytes`
-and within the configured `maxStackBytes` budget. -/
+and within the configured `maxStackBytes` budget, and the premise of every modelled foreign call
+site reachable from `entry` is among `acceptableAssumptions`. -/
 theorem checkStackBudget_callStack_sound {g : CallGraph} {entry : FnId} {maxStackBytes : Nat}
     {acceptableAssumptions : List PremiseId} {cert : StackBudgetCertificate}
     (h : checkStackBudget g entry maxStackBytes acceptableAssumptions = .ok cert)
     {cs : CallStack} (hRoot : cs.root = entry)
     (hValid : cs.Valid g) (hRec : cs.RespectsRecursion g) :
-    cs.totalBytes ≤ cert.boundBytes ∧ cert.boundBytes ≤ maxStackBytes := by
+    cs.totalBytes ≤ cert.boundBytes ∧ cert.boundBytes ≤ maxStackBytes ∧
+      ∀ p, ReachableForeignPremise g entry p → p ∈ acceptableAssumptions := by
   obtain ⟨report, hAnalyze, hCertEq, hBoundLe, _, _⟩ := checkStackBudget_spec h
   have hStack := analyzeCallGraph_sound hAnalyze hRoot hValid hRec
   rw [hCertEq] at hBoundLe ⊢
-  exact ⟨hStack, hBoundLe⟩
+  exact ⟨hStack, hBoundLe, fun _ hP => checkStackBudget_premises_accepted h hP⟩
 
 /-- Backend-parametric policy soundness: if `checkBudgetWithSource` accepts `skeleton`, then for
 the instantiated call graph `g`, every valid recursion-respecting `CallStack` fits within
-`cert.boundBytes ≤ maxStackBytes` and satisfies `ClauseAccepted@1` for `Clause.maxStackBytes`. -/
+`cert.boundBytes ≤ maxStackBytes`, `ClauseAccepted@1` holds for `Clause.maxStackBytes`, and every
+premise of a modelled foreign call site reachable from `entry` in `g`, and every premise of
+`source.sourcePremises`, is among `acceptableAssumptions`. -/
 theorem checkBudgetWithSource_sound {Fn : Type} {source : FrameSizeSource Fn}
     {skeleton : CallGraphSkeleton Fn} {entry : FnId} {maxStackBytes : Nat}
     {acceptableAssumptions : List PremiseId} {cert : StackBudgetCertificate}
@@ -2790,11 +3039,16 @@ theorem checkBudgetWithSource_sound {Fn : Type} {source : FrameSizeSource Fn}
       stackOnlyFacts entry (analyzeWithSource source skeleton entry)) ∧
     cert.boundBytes ≤ maxStackBytes ∧
     ∃ g, instantiateCallGraph source skeleton = .ok g ∧
-      ∀ cs : CallStack, cs.root = entry → cs.Valid g → cs.RespectsRecursion g →
-        cs.totalBytes ≤ cert.boundBytes := by
-  obtain ⟨report, hAnalyze, hCertEq, hBoundLe, _, hAcc⟩ := checkAnalysisBudget_ok h
+      (∀ cs : CallStack, cs.root = entry → cs.Valid g → cs.RespectsRecursion g →
+        cs.totalBytes ≤ cert.boundBytes) ∧
+      ∀ p, ReachableForeignPremise g entry p ∨ p ∈ source.sourcePremises →
+        p ∈ acceptableAssumptions := by
+  obtain ⟨report, hAnalyze, hCertEq, hBoundLe, hAccAll, hAcc⟩ := checkAnalysisBudget_ok h
   obtain ⟨g, hInst, hSound⟩ := analyzeWithSource_sound hAnalyze
-  refine ⟨hAcc, hBoundLe, g, hInst, ?_⟩
+  obtain ⟨g', hInst', hPrem⟩ := analyzeWithSource_premises_complete hAnalyze
+  rw [hInst] at hInst'
+  cases hInst'
+  refine ⟨hAcc, hBoundLe, g, hInst, ?_, fun p hp => hAccAll p (hCertEq ▸ hPrem p hp)⟩
   rw [hCertEq]
   exact hSound
 
