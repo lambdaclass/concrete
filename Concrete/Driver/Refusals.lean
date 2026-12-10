@@ -193,6 +193,14 @@ inductive CoreRefuses (route : Route) (input : Source) (cause : RefusalCause) : 
         | .unchecked => core.StaticRefuses cause) →
       CoreRefuses route input cause
 
+/-- The digit-limit measurement of the entry file: `limit` is the scanner's configured limit, and
+reading the file as trivia and complete tokens reaches an integer literal whose digit run
+`Slice0Rules.WithinLimit` refuses against it (`Concrete.Lex.DigitRunExceeds`, stated with the
+lexical relation's judgments, not the scanner's tag). -/
+def DigitLimitMeasured (input : Source) (limit : Nat) : Prop :=
+  limit = Concrete.Lex.integerDigitLimit ∧ ∃ file, input.project.fileAt input.entryFile = some file ∧
+    Concrete.Lex.DigitRunExceeds ⟨file.source.toBytes.toArray⟩ limit
+
 /-- The front end accepts the input: on the checked route through admission (Core checking
 included), on the unchecked route through static typing. -/
 def FrontAccepts (profile : Profile) : Route → Source → Prop
@@ -209,10 +217,11 @@ inductive Verdict (profile : Profile) (route : Route) (input : Source) : Failure
   | forbidden {failure : Failure} {cause : RefusalCause} :
       failure.sourceCause = some cause → Forbids route input cause.rule →
       Verdict profile route input failure
-  /-- A resource limit, not a language rule: an integer literal's digit run exceeds the
-  scanner's configured limit (`Slice0Rules.WithinLimit@1`). The program may be valid. -/
+  /-- A resource limit, not a language rule: the reported limit is the configured one and the
+  entry file has a digit run that `Slice0Rules.WithinLimit@1` refuses against it
+  (`DigitLimitMeasured`). The program may be valid. -/
   | digitLimit {limit : Nat} {span : ConcreteSpec.Surface0.Span} :
-      input.slice = slice0 → LexRefuses input (.source (.lexical (.digitLimit limit) span)) →
+      input.slice = slice0 → DigitLimitMeasured input limit →
       Verdict profile route input (.lex (.source (.lexical (.digitLimit limit) span)))
   /-- Core checking refuses the program (`CoreRefuses`). -/
   | core {failure : Failure} {cause : RefusalCause} :
@@ -223,11 +232,12 @@ inductive Verdict (profile : Profile) (route : Route) (input : Source) : Failure
   | backend {failure : StageFailure} :
       FrontAccepts profile route input → Verdict profile route input (.stage failure)
 
-/-- The production run stops at the scanner's digit limit (`Slice0Rules.WithinLimit@1`), a
-resource refusal that precedes every later stage and may preempt any language rule. -/
+/-- The production run stops at the scanner's digit limit, with the measurement that
+`Slice0Rules.WithinLimit@1` fails (`DigitLimitMeasured`): a resource refusal that precedes every
+later stage and may preempt any language rule. -/
 def DigitLimited (profile : Profile) (route : Route) (input : Source) : Prop :=
   ∃ limit span, run (production profile) route input =
-    .error (.lex (.source (.lexical (.digitLimit limit) span)))
+    .error (.lex (.source (.lexical (.digitLimit limit) span))) ∧ DigitLimitMeasured input limit
 
 /-! ## The lexical stage -/
 
@@ -308,6 +318,22 @@ private theorem lexed_of_lexesTo {input : Source} {file : ConcreteSpec.Core.Sour
   rw [found] at found'
   cases found'
   exact ⟨_, Concrete.Lex.lexes_relabel derivation ⟨0⟩⟩
+
+/-- A digit-limit refusal of the registered lexer carries the measurement
+(`Concrete.Lex.lexLossless_digitLimit`). -/
+theorem measured_of_lexStream {input : Source} {limit : Nat} {span : ConcreteSpec.Surface0.Span}
+    (refused : Concrete.Lex.lexStream input = .error (.source (.lexical (.digitLimit limit) span))) :
+    DigitLimitMeasured input limit := by
+  have refuses := (Concrete.Lex.Bridge.lexStream_refuses input _).mp refused
+  unfold LexRefuses at refuses
+  cases found : input.project.fileAt input.entryFile with
+  | none =>
+    rw [found] at refuses
+    cases refuses
+  | some file =>
+    rw [found] at refuses
+    obtain ⟨same, measured⟩ := Concrete.Lex.lexLossless_digitLimit refuses
+    exact ⟨same, file, found, measured⟩
 
 /-! ## The production run, stage by stage -/
 
@@ -600,7 +626,7 @@ private theorem run_of_digitLimit {profile : Profile} (route : Route) {input : S
     (limited : ∃ limit span, Concrete.Lex.lexStream input = .error (.source (.lexical (.digitLimit limit) span))) :
     DigitLimited profile route input := by
   obtain ⟨limit, span, lexed⟩ := limited
-  refine ⟨limit, span, ?_⟩
+  refine ⟨limit, span, ?_, measured_of_lexStream lexed⟩
   rw [run_eq, lexed]
   rfl
 
@@ -898,8 +924,7 @@ private theorem lex_verdict {profile : Profile} {route : Route} {input : Source}
     cases cause with
     | lexical issue span =>
       cases issue with
-      | digitLimit limit =>
-        exact .digitLimit slice ((Concrete.Lex.Bridge.lexStream_refuses input _).mp refused)
+      | digitLimit limit => exact .digitLimit slice (measured_of_lexStream refused)
       | encoding | integer | string | byte | character | comment =>
         exact .forbidden rfl (lexical_forbids slice refused fun _ different => by cases different)
     | parser | surface | core => exact (scanner : False).elim
@@ -1107,7 +1132,7 @@ theorem refusal_complete {profile : Profile} {route : Route} {input : Source} {r
         cases cause with
         | lexical issue span =>
           cases issue with
-          | digitLimit limit => exact .inr ⟨limit, span, ran⟩
+          | digitLimit limit => exact .inr ⟨limit, span, ran, measured_of_lexStream lexed⟩
           | encoding | integer | string | byte | character | comment =>
             exact .inl ⟨_, _, ran, rfl, rfl⟩
         | parser | surface | core => exact (scanner : False).elim
@@ -1156,7 +1181,7 @@ theorem refusal_complete {profile : Profile} {route : Route} {input : Source} {r
 theorem not_forbids_of_ok {profile : Profile} {route : Route} {input : Source}
     {output : BackendOutput profile} (ran : run (production profile) route input = .ok output)
     {rule : RuleId} : ¬Forbids route input rule := fun forbidden => by
-  rcases refusal_complete (profile := profile) forbidden with ⟨f, -, refused, -⟩ | ⟨_, _, refused⟩ <;>
+  rcases refusal_complete (profile := profile) forbidden with ⟨f, -, refused, -⟩ | ⟨_, _, refused, -⟩ <;>
   · rw [ran] at refused
     cases refused
 

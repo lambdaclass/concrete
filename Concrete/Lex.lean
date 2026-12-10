@@ -3436,6 +3436,260 @@ theorem lexLossless_refuses_not_lexes {src : ByteArray} {fileId : ConcreteSpec.C
     cases limited
     exact notLimit limit rfl
 
+/-! ## The digit limit is a measurement
+
+The scanner's `.digitLimit` refusal is not taken on its tag. `DigitRunExceeds` states, with the
+lexical relation's own judgments, what the scanner measures: reading the decoded scalars as
+trivia and complete tokens (`ScannedTo`) reaches an integer literal's radix prefix and its maximal
+digit run (`DigitRun`), and the run's length is not within the limit
+(`¬ Slice0Rules.WithinLimit`). The scan may stop there, so nothing after the run is read.
+`lexLossless_digitLimit` proves that every digit-limit refusal of the scanner satisfies it, with
+the configured limit `integerDigitLimit`. -/
+
+/-- Reading `input` from a token start as trivia and complete tokens reaches `remaining`, a token
+start that no trivia precedes (`Trivia.stop`). Unlike `TokenStream`, it need not reach the end of
+the input. -/
+inductive ScannedTo : List Nat → List Nat → Prop
+  | here {trivia remaining : List Nat} :
+      Trivia (trivia ++ remaining) remaining → ScannedTo (trivia ++ remaining) remaining
+  | token {trivia remaining lexeme rest final : List Nat} {value : TokenValue} :
+      Trivia (trivia ++ remaining) remaining → Tokenizes remaining lexeme rest value →
+      ScannedTo rest final → ScannedTo (trivia ++ remaining) final
+
+/-- **The digit-limit measurement.** The bytes decode to permitted scalars, and reading them as
+trivia and complete tokens reaches an integer literal whose maximal digit run in its radix has a
+length that `Slice0Rules.WithinLimit` refuses against `limit`. -/
+def DigitRunExceeds (src : ByteArray) (limit : Nat) : Prop :=
+  ∃ scalars, Utf8.Decodes src.data.toList scalars ∧ (∀ c ∈ scalars, c ≠ 0 ∧ c ≠ 0xFEFF) ∧
+    ∃ radix digitInput digits rest, ScannedTo scalars (radix.basePrefix ++ digitInput) ∧
+      DigitRun radix digitInput digits rest ∧
+      ¬ ConcreteSpec.Core.Slice0Rules.WithinLimit (digits.length, limit)
+
+private theorem scannedTo_prepend {taken input remaining : List Nat}
+    (prepend : ∀ {rest}, Trivia input rest → Trivia (taken ++ input) rest)
+    (h : ScannedTo input remaining) : ScannedTo (taken ++ input) remaining := by
+  cases h with
+  | @here trivia remaining ht =>
+    have ht' : Trivia ((taken ++ trivia) ++ remaining) remaining := by
+      rw [List.append_assoc]
+      exact prepend ht
+    rw [← List.append_assoc]
+    exact .here ht'
+  | @token trivia remaining' lexeme rest final value ht htkn hs =>
+    have ht' : Trivia ((taken ++ trivia) ++ remaining') remaining' := by
+      rw [List.append_assoc]
+      exact prepend ht
+    rw [← List.append_assoc]
+    exact .token ht' htkn hs
+
+private theorem literalFailure_issue {fileId : ConcreteSpec.Core.FileId} {pos : Position}
+    {input : List Nat} {offset width : Nat} {issue issue' : ConcreteSpec.StageInterface.LexIssue}
+    {span : Span} (h : literalFailure fileId pos input offset width issue = .source (.lexical issue' span)) :
+    issue' = issue := by
+  unfold literalFailure at h
+  injection h with h
+  injection h with h
+  exact h.symm
+
+private theorem lexFailure_issue {fileId : ConcreteSpec.Core.FileId} {pos : Position}
+    {input : List Nat} {issue issue' : ConcreteSpec.StageInterface.LexIssue} {span : Span}
+    (h : lexFailure fileId pos input issue = .source (.lexical issue' span)) : issue' = issue := by
+  unfold lexFailure at h
+  injection h with h
+  injection h with h
+  exact h.symm
+
+/-- A digit-limit refusal of one token measures a maximal digit run longer than the configured
+limit, after the radix prefix the token starts with. -/
+private theorem nextToken_digitLimit {fileId : ConcreteSpec.Core.FileId} {input : List Nat}
+    {pos : Position} {limit : Nat} {span : Span}
+    (h : nextToken fileId input pos = .error (.source (.lexical (.digitLimit limit) span))) :
+    limit = integerDigitLimit ∧ ∃ radix digitInput digits rest, input = radix.basePrefix ++ digitInput ∧
+      DigitRun radix digitInput digits rest ∧ limit < digits.length := by
+  unfold nextToken at h
+  split at h
+  · cases h
+  rcases hsplit : splitRadix input with ⟨radix, digitInput⟩
+  simp only [hsplit] at h
+  cases bounded : boundedDigits radix integerDigitLimit digitInput with
+  | none =>
+    simp only [bounded] at h
+    have long : integerDigitLimit < (scanDigits radix digitInput).1.length := by
+      have := boundedDigits_spec radix integerDigitLimit digitInput
+      rw [bounded] at this
+      split at this
+      · cases this
+      · exact Nat.lt_of_not_le ‹_›
+    simp only [throw, throwThe, MonadExceptOf.throw, Except.error.injEq] at h
+    unfold digitRunFailure at h
+    split at h
+    · unfold integerFailure at h
+      simp only at h
+      cases literalFailure_issue h
+    · cases literalFailure_issue h
+      refine ⟨rfl, radix, digitInput, _, _, ?_, scanDigits_sound radix digitInput, long⟩
+      have := splitRadix_spec input
+      rw [hsplit] at this
+      exact this
+  | some digits =>
+    simp only [bounded] at h
+    split at h
+    · cases h
+    · rename_i reason _
+      simp only [throw, throwThe, MonadExceptOf.throw, Except.error.injEq] at h
+      cases reason <;> cases literalFailure_issue h
+    · split at h
+      · cases h
+      split at h
+      · split at h
+        · cases h
+        · simp only [throw, throwThe, MonadExceptOf.throw, bind, Except.bind, Except.error.injEq] at h
+          cases literalFailure_issue h
+      split at h
+      · rename_i reason _
+        simp only [throw, throwThe, MonadExceptOf.throw, Except.error.injEq] at h
+        cases reason <;> cases literalFailure_issue h
+      · cases h
+      · split at h
+        · cases h
+        · simp only [throw, throwThe, MonadExceptOf.throw, Except.error.injEq] at h
+          unfold unrecognizedToken at h
+          split at h
+          · split at h
+            · cases literalFailure_issue h
+            · unfold byteFailure at h
+              cases literalFailure_issue h
+          · cases literalFailure_issue h
+          · cases lexFailure_issue h
+
+/-- A digit-limit refusal of the token loop measures an over-long digit run at a token start the
+loop reaches by trivia and complete tokens. Inside a comment the comment body comes first. -/
+private theorem tokens_digitLimit (fileId : ConcreteSpec.Core.FileId) (fuel : Nat) (input : List Nat)
+    (pos : Position) (comment : Bool) (acc : List Piece) {limit : Nat} {span : Span}
+    (h : tokens fileId fuel input pos comment acc = .error (.source (.lexical (.digitLimit limit) span))) :
+    limit = integerDigitLimit ∧ ∃ radix digitInput digits rest,
+      DigitRun radix digitInput digits rest ∧ limit < digits.length ∧
+      if comment then ∃ body rest', input = body ++ rest' ∧ CommentBody input rest' ∧
+        ScannedTo rest' (radix.basePrefix ++ digitInput)
+      else ScannedTo input (radix.basePrefix ++ digitInput) := by
+  induction fuel generalizing input pos comment acc with
+  | zero =>
+    cases input with
+    | nil => cases h
+    | cons c cs => cases h
+  | succ fuel ih =>
+    cases input with
+    | nil => cases h
+    | cons c cs =>
+      cases comment
+      · simp only [tokens, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
+        split at h
+        · rename_i hw
+          obtain ⟨same, radix, digitInput, digits, rest, run, long, scanned⟩ := ih cs (pos.advance c) false _ h
+          exact ⟨same, radix, digitInput, digits, rest, run, long,
+            scannedTo_prepend (taken := [c]) (Trivia.whitespace ((whitespace?_iff c).mp hw)) scanned⟩
+        · rename_i hw
+          split at h
+          · rename_i tail heq
+            cases heq
+            obtain ⟨same, radix, digitInput, digits, rest, run, long, body, rest', hb, hc, scanned⟩ :=
+              ih tail ((pos.advance 47).advance 47) true _ h
+            refine ⟨same, radix, digitInput, digits, rest, run, long, ?_⟩
+            have scanned' : ScannedTo ((47 :: 47 :: body) ++ rest') (radix.basePrefix ++ digitInput) :=
+              scannedTo_prepend (fun ht => by
+                simp only [List.cons_append, ← hb]
+                exact .comment (.intro hc) ht) scanned
+            simpa only [Bool.false_eq_true, ↓reduceIte, List.cons_append, ← hb] using scanned'
+          · rename_i hn
+            have start : Trivia (c :: cs) (c :: cs) :=
+              .stop _ (by intro d ds heq; cases heq; simpa [whitespace?_iff] using hw) hn
+            cases ht : nextToken fileId (c :: cs) pos with
+            | error e =>
+              simp only [ht, bind, Except.bind] at h
+              cases h
+              obtain ⟨same, radix, digitInput, digits, rest, split, run, long⟩ := nextToken_digitLimit ht
+              refine ⟨same, radix, digitInput, digits, rest, run, long, ?_⟩
+              have start' : Trivia ([] ++ (radix.basePrefix ++ digitInput)) (radix.basePrefix ++ digitInput) := by
+                rw [List.nil_append, ← split]
+                exact start
+              have here := ScannedTo.here start'
+              rw [List.nil_append, ← split] at here
+              simpa only [Bool.false_eq_true, ↓reduceIte, split] using here
+            | ok triple =>
+              obtain ⟨value, lexeme, tail⟩ := triple
+              simp only [ht, bind, Except.bind] at h
+              obtain ⟨same, radix, digitInput, digits, rest, run, long, scanned⟩ := ih tail _ false _ h
+              exact ⟨same, radix, digitInput, digits, rest, run, long,
+                ScannedTo.token (trivia := []) start (nextToken_sound ht) scanned⟩
+      · simp only [tokens, Bool.true_and] at h
+        by_cases hc : c ≠ 10 ∧ c ≠ 13
+        · have hcontinue : (c != 10 && c != 13) = true := by simpa using hc
+          simp only [hcontinue, ↓reduceIte] at h
+          split at h
+          · rename_i hraw
+            obtain ⟨same, radix, digitInput, digits, rest, run, long, body, rest', hb, hbody, scanned⟩ :=
+              ih cs (pos.advance c) true _ h
+            exact ⟨same, radix, digitInput, digits, rest, run, long, c :: body, rest', congrArg (c :: ·) hb,
+              .cons hc.1 hc.2 (of_decide_eq_true ‹_›) hbody, scanned⟩
+          · simp only [throw, throwThe, MonadExceptOf.throw, Except.error.injEq] at h
+            cases lexFailure_issue h
+        · have hstop : c = 10 ∨ c = 13 := by omega
+          have hcontinue : (c != 10 && c != 13) = false := by
+            rcases hstop with rfl | rfl <;> decide
+          have hw : Whitespace c := by rcases hstop with rfl | rfl <;> decide
+          simp only [hcontinue, Bool.false_eq_true, ↓reduceIte, (whitespace?_iff c).mpr hw] at h
+          obtain ⟨same, radix, digitInput, digits, rest, run, long, scanned⟩ := ih cs (pos.advance c) false _ h
+          refine ⟨same, radix, digitInput, digits, rest, run, long, [], c :: cs, rfl, ?_,
+            scannedTo_prepend (taken := [c]) (Trivia.whitespace hw) scanned⟩
+          rcases hstop with rfl | rfl
+          · exact .lf cs
+          · exact .cr cs
+
+/-- **Digit-limit soundness.** Every digit-limit refusal of the scanner reports the configured
+limit and measures a digit run that `Slice0Rules.WithinLimit` refuses against it
+(`DigitRunExceeds`), whatever follows the run. -/
+theorem lexLossless_digitLimit {src : ByteArray} {fileId : ConcreteSpec.Core.FileId} {limit : Nat}
+    {span : Span} (h : lexLossless src fileId = .error (.source (.lexical (.digitLimit limit) span))) :
+    limit = integerDigitLimit ∧ DigitRunExceeds src limit := by
+  unfold lexLossless at h
+  split at h
+  · rename_i e _
+    unfold encodingFailure at h
+    injection h with h
+    injection h with h
+    cases h
+  · rename_i cs checked
+    split at h
+    · rename_i e scanned
+      cases h
+      obtain ⟨decodes, allowed, -⟩ := checkSource_sound checked
+      obtain ⟨same, radix, digitInput, digits, rest, run, long, scanned⟩ :=
+        tokens_digitLimit fileId cs.length cs {} false [] scanned
+      exact ⟨same, cs, decodes, allowed, radix, digitInput, digits, rest, scanned, run,
+        Nat.not_le.mpr long⟩
+    · cases h
+
+private theorem scannedTo_length {input remaining : List Nat} (h : ScannedTo input remaining) :
+    remaining.length ≤ input.length := by
+  induction h with
+  | here => simp
+  | token _ token _ ih =>
+    rw [(token_split token).1] at *
+    simp only [List.length_append] at *
+    omega
+
+/-- The measured digit run lies in the decoded scalars, so it is no longer than they are: a
+source of at most `limit` scalars never exceeds the digit limit. -/
+theorem digitRunExceeds_length {src : ByteArray} {limit : Nat} (h : DigitRunExceeds src limit) :
+    ∃ scalars, Utf8.Decodes src.data.toList scalars ∧ limit < scalars.length := by
+  obtain ⟨scalars, decodes, -, radix, digitInput, digits, rest, scanned, run, over⟩ := h
+  refine ⟨scalars, decodes, ?_⟩
+  have reached := scannedTo_length scanned
+  rw [digitRun_split run] at reached
+  have over : limit < digits.length := Nat.lt_of_not_le over
+  simp only [List.length_append] at reached
+  omega
+
 private theorem tokenStream_relabel {fileId : ConcreteSpec.Core.FileId} {pos : Position}
     {input : List Nat} {toks : List Token} (h : TokenStream fileId pos input toks)
     (other : ConcreteSpec.Core.FileId) :
