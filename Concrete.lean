@@ -89,6 +89,7 @@ import Concrete.Premises.Print
 import Concrete.Premises.Statements
 import Concrete.Driver.Registry
 import Concrete.Driver.Refines
+import Concrete.Driver.Refusals
 import Concrete.Driver.Slice0Registration
 import Concrete.IntegratedCore
 import Concrete.IntegratedCore.Controls

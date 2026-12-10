@@ -22,10 +22,12 @@ stdout and stderr.
 
 The programs come from four families: `+` trees over the boundary literals
 `0 1 42 127 128 254 255 256` and the locals `a`, `b`, extra parenthesization, surface defects and
-single-token mutations. With the default bound of four leaves there are 286,990 programs, so
-573,980 cases. 5,507 programs build on the checked route. On the unchecked route, 5,507 build and
-exit and 17,699 build and trap. The bound of three has 33,980 cases, and 1,927 of them trap. The
-specification answers every case (`count` fails otherwise). No checked case traps, because checked
+single-token mutations, each source text once (a repeated text keeps its first row in family
+order). With the default bound of four leaves there are 286,395 programs, so 572,790 cases. The
+expected outcomes below are the specification's predictions (`count`), not observed results: 5,484
+programs are predicted to build on the checked route, and on the unchecked route 5,484 to build and
+exit and 17,655 to build and trap. The bound of three has 32,790 cases, of which 1,883 are
+predicted to trap. The specification answers every case (`count` fails otherwise). No checked case traps, because checked
 admission refuses every addition that can overflow (`AdditionFits`). The unchecked route is what
 puts the trap comparison into the space.
 
@@ -45,7 +47,8 @@ stdout, stderr or the status, read a signal death as an exit, or missed an absen
 The on-demand workflow `.github/workflows/slice0-exhaustive.yml` runs the shards on concrete-ci-2
 or on GitHub's aarch64 Linux runner.
 
-A local run of the bound of three on x86_64 Linux, at commit c49f84505, ran all 33,980 cases in
+A local run of the bound of three on x86_64 Linux, at commit c49f84505 (before repeated texts were
+dropped: 595 more programs on each route), ran all 33,980 cases in
 1,895 s with 8 jobs at the lowest priority on a shared machine. Every case passed: 16,990 checked
 cases (958 exits, 16,032 refusals) and 16,990 unchecked cases (958 exits, 1,927 traps, 14,105
 refusals). There were no mismatches, gaps, timeouts or harness failures.
