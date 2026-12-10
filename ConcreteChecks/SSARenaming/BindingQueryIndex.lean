@@ -9,7 +9,10 @@ evaluate on. The positive control evaluates a reserved query on its own graph's 
 negative controls reserve on one graph (or under one `isCopy`) and evaluate on another's cache:
 each is refused by elaboration with the index mismatch. The graphs and `isCopy` functions are
 variables, so the controls cover every pair that is not definitionally equal, before the metering
-audit (`scripts/checks/compiler/ssa_metering.lean`) runs.
+audit (`scripts/checks/compiler/ssa_metering.lean`) runs. The negative controls are anonymous
+`example`s: Lean's error recovery would add a named declaration whose body is `sorryAx` to the
+module, and `scripts/proofs/axioms.sh` and `trust_ban.sh` refuse any `ConcreteChecks` declaration
+that depends on it.
 -/
 
 namespace Concrete.SSARenamingControls.BindingQueryIndex
@@ -42,7 +45,7 @@ in the application
   evaluateCachedRequirements largeCache query.val
 -/
 #guard_msgs in
-def otherGraph {lang : LoweringLanguage EarlyTy} (site : Occurrence) {small large : MemoryGraph lang}
+example {lang : LoweringLanguage EarlyTy} (site : Occurrence) {small large : MemoryGraph lang}
     {isCopy : EarlyTy → Bool} (smallCache : BindingCache small isCopy)
     (largeCache : BindingCache large isCopy) (roots : List BlockId) (root : PlaceId) (ty : EarlyTy) :
     CheckM (List BindingRequirement) := do
@@ -61,7 +64,7 @@ in the application
   evaluateCachedRequirements largeCache first.val.fst
 -/
 #guard_msgs in
-def otherGraphFirst {lang : LoweringLanguage EarlyTy} (site : Occurrence) (small : MemoryGraph lang)
+example {lang : LoweringLanguage EarlyTy} (site : Occurrence) (small : MemoryGraph lang)
     {large : MemoryGraph lang} {isCopy : EarlyTy → Bool} (largeCache : BindingCache large isCopy)
     (roots : List BlockId) (root : PlaceId) (ty : EarlyTy) : CheckM (List BindingRequirement) := do
   let first ← reserveFirst site small isCopy roots root ty
@@ -79,7 +82,7 @@ in the application
   evaluateCachedRequirements otherCache query.val
 -/
 #guard_msgs in
-def otherCopy {lang : LoweringLanguage EarlyTy} (site : Occurrence) {graph : MemoryGraph lang}
+example {lang : LoweringLanguage EarlyTy} (site : Occurrence) {graph : MemoryGraph lang}
     {isCopy other : EarlyTy → Bool} (cache : BindingCache graph isCopy)
     (otherCache : BindingCache graph other) (roots : List BlockId) (root : PlaceId) (ty : EarlyTy) :
     CheckM (List BindingRequirement) := do
