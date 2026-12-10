@@ -490,10 +490,12 @@ def checkIncoming (site : Occurrence) (graph : EarlyMemGraph slice) : CheckM (In
 
 /-- `meteredTable` with one pass over the graph's binding events. The first fact reserves with
 `bindingRequirementsMetered`, which walks and charges every block's parameter writes, instruction
-events, terminator reads and edge arguments; only after that reservation succeeds is the
-`bindingCache` built, from the same rows the walk charged. Every later fact reserves the same
-units from the cache (`bindingRequirementsCharged`) and reads its requirements from the cached
-rows. An exhausted budget therefore stops before the graph's events are scanned. -/
+events, terminator reads and edge arguments; the `bindingCache` is bound after that reservation, so
+compiled code builds it, from the same rows the walk charged, only once the reservation has
+succeeded. Every later fact reserves the same units from the cache (`bindingRequirementsCharged`)
+and reads its requirements from the cached rows. `meteredTable_eq_cachedTable` proves the two
+tables equal; that an exhausted budget refuses before the cache is built is an evaluation-order
+property of the compiled code, checked by `scripts/checks/compiler/ssa_zero_budget.lean`. -/
 private def cachedTable (site : Occurrence) (graph : EarlyMemGraph slice) (roots : List BlockId) :
     (facts : List Fact) →
     CheckM { rows : List (Fact × List BindingNode) // rows = closureTable graph roots facts }
