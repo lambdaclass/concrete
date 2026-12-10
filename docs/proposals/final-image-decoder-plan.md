@@ -144,9 +144,10 @@ Built in round 6:
   `-nostdlib -e _start`, and the committed aarch64 images are freestanding. `QualifyPolicy`
   compares each freestanding build with the musl build on the `ubuntu-24.04-arm` job (identical
   objects, then exit code, stdout and stderr).
-- `Concrete/NativeImage/Arm64Run.lean`: a fuelled executor (`run`) over the machine step, with a
-  policy for every `write` (full delivery, a short write, a failure `-errno`, or death by
-  `SIGPIPE` after a prefix), and `run_steps` relating it to `Arm64Svc.Step`; the launch premise
+- `Concrete/NativeImage/Arm64Run.lean`: a fuelled executor (`runTo`, since round 8; `run` before)
+  over the machine step, with a policy for every `write` (full delivery, a short write, a failure
+  `-errno`, or death by `SIGPIPE` after a prefix), and `runTo_steps` relating it to
+  `Arm64Svc.Step`; the launch premise
   `StderrReady`; `ReadyRun`, the executions under it; `AllReady`, the claim about every one of
   them, with its step rules; and `detRun`, a kernel-evaluated deterministic stretch
   (`detRun_sound`). `Concrete/NativeImage/Arm64WriteAll.lean` proves the runtime's write loop for
@@ -158,7 +159,7 @@ Built in round 6:
   while running, and stops exited with status 42 (answer) or 134 (trap) having written exactly
   nothing or exactly the trap line to stderr, and that one such execution stops. Without the
   premise it runs the trap's other outcomes (killed by `SIGPIPE` before the line and after ten of
-  its bytes; `EPIPE`, then exit 134 with stderr empty). `Concrete/NativeImage/EntryWords.lean`
+  its bytes; `EPIPE`, and since round 8 `EAGAIN`, then exit 134 with stderr empty). `Concrete/NativeImage/EntryWords.lean`
   checks the entry stubs' words decode to the intended instructions.
 - The census's vendored-coverage rows: every word of each executable segment that the census
   reaches decodes under `Arm64.decode` to an instruction in the checked Linux domain
@@ -174,17 +175,21 @@ over both.
   `write`'s descriptor and `exit_group`'s code `x0`'s low 32 bits; buffer and count stay 64-bit.
   Controls: `x8 = 0x100000040` is `write`, `x0 = 0x100000002` writes to stderr
   (`SvcControls.wide_nr_write`, `wide_fd`, `wide_fd_stderr`).
-- **The checked Linux instruction domain** (`Arm64Svc.inDomain`): the whole system-instruction
-  class (`Arm64Svc.systemClass`: exception generation, hints, barriers, system-register moves,
-  `DC ZVA`, `UDF`) has no step except the allow-list (`Arm64Svc.systemAllowed`: `NOP` only), and
-  `svc #0` has its own rule. So a `brk` (which the vendored evaluator turns into `.Exited 101` or
+- **The checked Linux instruction domain** (`Arm64Svc.inDomain`): the system-instruction class
+  (`Arm64Svc.systemClass`: exception generation, hints, barriers, system-register moves,
+  `DC ZVA`, `UDF`) is outside the domain except the allow-list (`Arm64Svc.systemAllowed`: `NOP`
+  only). Two members have their own rules: `svc #0` (`Step.svc`) and `UDF`, whose words, the only
+  words the vendored decoder reads as `udf`, step to `SIGILL` before decoding (`Step.undefined`).
+  Every other member has no step. So a `brk` (which the vendored evaluator turns into `.Exited 101` or
   `.Halted`, where Linux delivers `SIGTRAP`) can never be a normal exit, and `WFI`, `DC ZVA` and
   `MRS Xt, DCZID_EL0`, whose vendored semantics fix what the CPU leaves open, never run; the
   checker must prove that no run reaches one (`RunsRefine`'s safety clause).
   `Arm64Svc.outside_no_step`, `SvcControls.brk1_no_step`, `SvcControls.systemWords_no_step`,
-  `SvcControls.nop_steps`, `RunControls.brk_patched_refused` and the census's domain column.
+  `RunControls.answer_nop_steps` (on the parsed `answer` LCB image with a `b #4` replaced by `NOP`), `RunControls.brk_patched_refused`
+  and the census's domain column.
 - **`udf` is `SIGILL`** (`Arm64Svc.Step.undefined`, status `.Signaled 4`), an explicit outcome,
-  not a missing successor. `SvcControls.udf0_sigill`, `RunControls.udf_patched_sigill`.
+  not a missing successor. `RunControls.udf_patched_executes` (the executor's step on the parsed
+  patched image) and `RunControls.udf_patched_sigill` (every execution).
 - **`SIGPIPE`, blocking and `EINTR`**: `SvcStep.sigpipe`; the launch premise `StderrReady`
   ([coordinator default](../decisions.md#decided-2026-12-10-stderr-ready-premise));
   `svcStep_total` removed.
@@ -241,7 +246,20 @@ It is discharged in step 5 below (binding to the source), per backend:
   and source safety) excluding an unobserved return by the argument of the LCB case; or a proof
   that the LLVM image's body computes, for every input, the word the LCB image's body computes for
   the same source, after which the LCB argument applies. Which one is taken is decided when step 4
-  is built; neither is available yet.
+  is built; neither is available yet. Either route must also state, as its own obligation, the
+  relation between BIR's observation and the native `w0` the emitter encodes, because the ABI
+  encoding happens in `Concrete/Backend/EmitLLVM.lean` and no proved stage carries it:
+
+  ```text
+  O-IW-LLVM-ABI: for every registered BIR body b, every reachable return of the LLVM image's
+    concrete_body into main, with BIR execution of b ending in observation o, the native
+    w0 (x0 truncated to 32 bits) equals
+      the returned value converted as EmitLLVM's return lowering does (zext or trunc to u32)
+        when o is a return, and
+      toBits .u32 (256 + slot.index) when o is the trap of site slot
+        (EmitLLVM's `.trap slot` terminator, Concrete/Backend/EmitLLVM.lean:282);
+  consumed by O-IW's LLVM discharge, with BIR's target safety giving that o exists.
+  ```
 
 ### The general theorem for any slice-0 aarch64-linux image
 
