@@ -20,9 +20,17 @@ trap 'bounded_summary; rm -rf "$work"' EXIT
 # The probed roots are every module the lakefile's targets build (libraries' roots and globs, the
 # executable's root), read from lakefile.toml by mutant_build, never a hand-written list. Dynamic
 # imports are invisible to Lake's import scan, so build exactly these roots first.
+# The census and owners modes read every .olean under the pinned packages' library directories, so
+# this script builds the package population it must cover instead of relying on an earlier step
+# (on a clean build directory that is the whole population): the modules of
+# each pinned package's default targets (mutant_build package-targets, from the package's
+# lakefile.toml; for lean-compiler-backend the lcb executable's root and its imports, without
+# linking it).
 mapfile -t roots < <(python3 -I scripts/checks/lib/mutant_build.py workspace-modules)
 [ "${#roots[@]}" -gt 0 ] || { echo "import fidelity: lakefile.toml names no module" >&2; exit 1; }
-bounded_run -i /dev/null 1800 -- lake build "${roots[@]}"
+mapfile -t package_targets < <(python3 -I scripts/checks/lib/mutant_build.py package-targets)
+[ "${#package_targets[@]}" -gt 0 ] || { echo "import fidelity: no pinned package target" >&2; exit 1; }
+bounded_run -i /dev/null 1800 -- lake build "${roots[@]}" "${package_targets[@]}"
 # Sealed modules: the pinned stage-interface manifest (scripts/checks/stage_interfaces.sh).
 awk '{ sub(/\.lean$/, "", $2); gsub("/", ".", $2); print $2 }' scripts/checks/lib/stage_interfaces.sha256 \
   >"$work/sealed.txt"

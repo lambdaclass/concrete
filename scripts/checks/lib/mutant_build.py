@@ -279,6 +279,42 @@ def workspace_modules():
     return sorted(found)
 
 
+def package_targets():
+    """Lake target specs for the Lean modules of every pinned package's default targets, which the
+    package's `lake build` builds: a library as `pkg/lib`, an executable as its root module
+    `@pkg/+root` (its modules, without compiling or linking the executable). Packages come from
+    lake-manifest.json, each configured by its lakefile.toml; a package without one, a default target
+    it does not declare and a duplicated target name are refused."""
+    manifest = json.loads((ROOT / "lake-manifest.json").read_text(encoding="utf-8"))
+    directory = ROOT / manifest.get("packagesDir", ".lake/packages")
+    specs = []
+    for entry in manifest["packages"]:
+        name = entry["name"].removeprefix("\u00ab").removesuffix("\u00bb")
+        lakefile = directory / name / "lakefile.toml"
+        if not lakefile.is_file():
+            raise HarnessError(f"pinned package {name} has no {lakefile.relative_to(ROOT)}")
+        config = tomllib.loads(lakefile.read_text(encoding="utf-8"))
+        declared = {}
+        for kind in ("lean_lib", "lean_exe"):
+            for target in config.get(kind, []):
+                if target["name"] in declared:
+                    raise HarnessError(f"{lakefile.relative_to(ROOT)}: target {target['name']} is declared twice")
+                declared[target["name"]] = (kind, target)
+        defaults = config.get("defaultTargets", [])
+        if not defaults:
+            raise HarnessError(f"{lakefile.relative_to(ROOT)}: no default targets")
+        for default in defaults:
+            if default not in declared:
+                raise HarnessError(f"{lakefile.relative_to(ROOT)}: default target {default} is not a "
+                                   "lean_lib or lean_exe it declares")
+            kind, target = declared[default]
+            if kind == "lean_lib":
+                specs.append(f"{name}/{default}")
+            else:
+                specs.append(f"@{name}/+{target.get('root', default)}")
+    return specs
+
+
 def _prefix(root, module):
     return module == root or module.startswith(root + ".")
 
@@ -721,12 +757,16 @@ def build_variants(variants, observe, env=None, jobs=None):
 
 if __name__ == "__main__":
     # `python3 -I mutant_build.py workspace-modules`: the modules the lakefile's targets build.
+    # `python3 -I mutant_build.py package-targets`: Lake specs of the pinned packages' default
+    # targets' modules (`package_targets`).
     # `python3 -I mutant_build.py peak-control`: the peak conversion control (`peak_control`).
-    if sys.argv[1:] not in (["workspace-modules"], ["peak-control"]):
-        sys.exit("usage: mutant_build.py workspace-modules | peak-control")
+    if sys.argv[1:] not in (["workspace-modules"], ["package-targets"], ["peak-control"]):
+        sys.exit("usage: mutant_build.py workspace-modules | package-targets | peak-control")
     try:
         if sys.argv[1] == "peak-control":
             peak_control()
+        elif sys.argv[1] == "package-targets":
+            print("\n".join(package_targets()))
         else:
             print("\n".join(workspace_modules()))
     except HarnessError as error:
