@@ -430,11 +430,14 @@ jobs:
   # every build stage reproduced in distinct directories and on distinct machines. Each runs natively
   # on x86-64 Linux and on AArch64 macOS (LCB's first native proof profile is Apple AArch64), and every
   # matrix leg is a required job of its own name.
-  # tests.sh runs in two shards per platform (`gates`: builds, import fidelity and standalone
-  # controls; `rows`: manifest controls and rows, CLI publication and emitter-equality controls,
-  # the dual-route harness), which partition it so that each job stays under 80% of its limit on
-  # the macOS runner; the rows must run both shards on both platforms exactly once
-  # (scripts/checks/lib/workflow_checks.py, check_test_shards).
+  # tests.sh runs in two shards per platform (`gates`: builds and standalone controls; `rows`:
+  # manifest controls and rows, CLI publication and emitter-equality controls, the dual-route
+  # harness), which partition its native checks so that each job stays under 80% of its limit on
+  # the macOS runner, and a third shard on Linux only (`workspace`: import fidelity and the
+  # stage-interface controls, which build every module of the workspace and run no native code).
+  # No macOS job builds the whole workspace; on Linux the "Lean build" job also builds every
+  # library. The rows must run `gates` and `rows` on both platforms and `workspace` on x86-64,
+  # each exactly once (scripts/checks/lib/workflow_checks.py, check_test_shards).
   tests:
     name: Tests (${{ matrix.arch }}, ${{ matrix.shard }})
     # The compiler's devshell (flake.nix default: Lean, clang, LLVM, gdb/lldb), entered per step;
@@ -452,6 +455,9 @@ jobs:
           - arch: x86-64
             runner: ubuntu-latest
             shard: rows
+          - arch: x86-64
+            runner: ubuntu-latest
+            shard: workspace
           - arch: aarch64-macos
             runner: macos-15
             shard: gates
@@ -509,9 +515,10 @@ jobs:
       - name: Mutation controls (${{ matrix.legs }})
         run: nix develop --command bash scripts/checks/compiler/mutation_controls.sh ${{ matrix.legs }}
 
-  # The LLVM printer mutants (scripts/checks/compiler/mutation_controls.sh llvm): each mutant rebuilds
-  # the modules the fixtures load that import the mutated printer module, and the differential
-  # controls run the emitted LLVM natively, so the job runs on both platforms. It is separate from
+  # The LLVM printer mutants (scripts/checks/compiler/mutation_controls.sh llvm): the job builds only
+  # the fixtures' import closure, each mutant rebuilds the modules the fixtures load that import the
+  # mutated printer module, and the differential controls run the emitted LLVM natively, so the job
+  # runs on both platforms. It is separate from
   # Tests so that each keeps its run under 80% of its time limit on the macOS runner.
   llvm-mutation-controls:
     name: LLVM mutation controls (${{ matrix.arch }})

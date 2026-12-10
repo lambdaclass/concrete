@@ -16,67 +16,30 @@
 # the same emitter under `import Concrete` (the library root), row by row.
 #
 # Shards (the CI Tests matrix, one job per platform and shard): `tests.sh gates` runs the builds
-# and the standalone controls (rule registry through the lexer controls, import fidelity, stage
-# interfaces, CLI input and native split builds); `tests.sh rows` runs the manifest
-# controls, every manifest row, the emitter-equality controls and the dual-route harness. The reserved-binder fixture comparison runs in `gates`, the manifest/emitter
-# inventory check in `rows`. Both build the driver. With no argument (`all`) it runs both in one process.
-# The two shards partition the gate: every check runs in exactly one of them.
+# and the standalone controls (rule registry through the lexer controls, CLI input and native
+# split builds); `tests.sh rows` runs the manifest controls, every manifest row, the
+# emitter-equality controls and the dual-route harness; `tests.sh workspace` runs the
+# whole-workspace Lean gates (import fidelity and the stage-interface controls), which build every
+# module and run no native code, so CI runs that shard on Linux only. The reserved-binder fixture
+# comparison runs in `gates`, the manifest/emitter inventory check in `rows`. `gates` and `rows`
+# build the driver; `workspace` does not. With no argument (`all`) it runs all three in one process.
+# The three shards partition the gate: every check runs in exactly one of them.
 set -euo pipefail
 shard=${1:-all}
 case "$shard" in
-  all|gates|rows) ;;
-  *) echo "usage: tests.sh [all|gates|rows]" >&2; exit 2 ;;
+  all|gates|rows|workspace) ;;
+  *) echo "usage: tests.sh [all|gates|rows|workspace]" >&2; exit 2 ;;
 esac
 # shellcheck source=scripts/checks/lib/slice0_common.sh
 source scripts/checks/lib/slice0_common.sh
 # shellcheck source=scripts/checks/lib/has_match.sh
 source scripts/checks/lib/has_match.sh
 
-# The trap row exercises exactly the expression masked by the reserved-binder refusal
-# (gates shard).
-fixture_dir=$(dirname "$test_manifest")
-if [[ $shard != rows ]]; then
-  sed 's/\bOption\b/number/g' "$fixture_dir/slice0/reserved_binder_trap.con" >"$work/legal-binder-trap.con"
-  diff -u "$work/legal-binder-trap.con" "$fixture_dir/slice0/legal_binder_trap.con"
-  echo "ok   reserved-binder trap fixture masks exactly the legal-binder expression"
-fi
-
-# Lake builds each control's imports from its header. For executable controls,
-# Lean also needs the file as the argument to --run.
-# Emit-only runs validate fixture expectations without building native executables.
-if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 ]]; then
-  build "concrete driver" "$work/cli-build.log" bounded 1800 lake build concrete
-fi
-if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 && $shard != rows ]]; then
-  # Exercise the standalone certificate before the census builds the full spec.
-  build grammar-certificate "$work/grammar-certificate.log" bounded 240 \
-    lake lean scripts/spec/grammar_certificate.lean -- --run scripts/spec/grammar_certificate.lean
-  build rule-registry "$work/rule-registry.log" bounded 1800 \
-    lake lean scripts/checks/compiler/rule_registry.lean
-  echo "ok   slice-0 rule references and layout controls"
-  build local-binders "$work/local-binders.log" bounded 120 \
-    lake lean scripts/checks/compiler/local_binders.lean -- --run scripts/checks/compiler/local_binders.lean
-  echo "ok   builtin type and trait binder refusals through lexing, parsing and elaboration"
-  # Exercise one golden in independent process environments, with distinct cwd and TMPDIR.
-  encoding_control="$root/scripts/checks/compiler/artifact_encoding.lean"
-  for encoding_env in utc pacific; do
-    encoding_dir="$work/artifact-$encoding_env"
-    mkdir -p "$encoding_dir/tmp"
-    cp "$root/lean-toolchain" "$encoding_dir/"
-    if [[ $encoding_env == utc ]]; then
-      encoding_tz=UTC0
-    else
-      encoding_tz=PST8
-    fi
-    build "artifact encoding ($encoding_env)" "$encoding_dir/vectors" bounded 120 \
-      env "TMPDIR=$encoding_dir/tmp" "TZ=$encoding_tz" bash -c \
-      'cd "$1" && exec lake -d "$2" lean "$3" -- --run "$3"' _ \
-      "$encoding_dir" "$root" "$encoding_control"
-  done
-  test -s "$work/artifact-utc/vectors"
-  cmp "$work/artifact-utc/vectors" "$work/artifact-pacific/vectors"
-  echo "ok   canonical artifact bytes and SHA-256 goldens in two environments, payload substitutions"
-  bash scripts/checks/compiler/f31_census.sh
+# The whole-workspace Lean gates (workspace shard): import fidelity over every module the
+# lakefile's targets build, and the stage-interface controls with their inventory of every Lean
+# file under ConcreteChecks/. Both build every module and run no native code, so CI runs them
+# once, on Linux (job "Tests (x86-64, workspace)"); the shard builds no driver.
+if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 && ( $shard == all || $shard == workspace ) ]]; then
   bash scripts/checks/compiler/import_fidelity.sh
   # Lake reuses each topic's checked olean. Allow for a cold native runner.
   stage_controls=(python3 -I "$root/scripts/checks/compiler/stage_controls.py")
@@ -135,6 +98,57 @@ if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 && $shard != rows ]]; then
   )
   echo "ok   default and native builds reject false stage controls in the root, a new nested file and a sibling"
   echo "ok   stage-interface inventory detects omissions with a warm cache"
+fi
+if [[ $shard == workspace ]]; then
+  echo "tests: workspace shard"
+  exit 0
+fi
+
+# The trap row exercises exactly the expression masked by the reserved-binder refusal
+# (gates shard).
+fixture_dir=$(dirname "$test_manifest")
+if [[ $shard != rows ]]; then
+  sed 's/\bOption\b/number/g' "$fixture_dir/slice0/reserved_binder_trap.con" >"$work/legal-binder-trap.con"
+  diff -u "$work/legal-binder-trap.con" "$fixture_dir/slice0/legal_binder_trap.con"
+  echo "ok   reserved-binder trap fixture masks exactly the legal-binder expression"
+fi
+
+# Lake builds each control's imports from its header. For executable controls,
+# Lean also needs the file as the argument to --run.
+# Emit-only runs validate fixture expectations without building native executables.
+if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 ]]; then
+  build "concrete driver" "$work/cli-build.log" bounded 1800 lake build concrete
+fi
+if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 && $shard != rows ]]; then
+  # Exercise the standalone certificate before the census builds the full spec.
+  build grammar-certificate "$work/grammar-certificate.log" bounded 240 \
+    lake lean scripts/spec/grammar_certificate.lean -- --run scripts/spec/grammar_certificate.lean
+  build rule-registry "$work/rule-registry.log" bounded 1800 \
+    lake lean scripts/checks/compiler/rule_registry.lean
+  echo "ok   slice-0 rule references and layout controls"
+  build local-binders "$work/local-binders.log" bounded 120 \
+    lake lean scripts/checks/compiler/local_binders.lean -- --run scripts/checks/compiler/local_binders.lean
+  echo "ok   builtin type and trait binder refusals through lexing, parsing and elaboration"
+  # Exercise one golden in independent process environments, with distinct cwd and TMPDIR.
+  encoding_control="$root/scripts/checks/compiler/artifact_encoding.lean"
+  for encoding_env in utc pacific; do
+    encoding_dir="$work/artifact-$encoding_env"
+    mkdir -p "$encoding_dir/tmp"
+    cp "$root/lean-toolchain" "$encoding_dir/"
+    if [[ $encoding_env == utc ]]; then
+      encoding_tz=UTC0
+    else
+      encoding_tz=PST8
+    fi
+    build "artifact encoding ($encoding_env)" "$encoding_dir/vectors" bounded 120 \
+      env "TMPDIR=$encoding_dir/tmp" "TZ=$encoding_tz" bash -c \
+      'cd "$1" && exec lake -d "$2" lean "$3" -- --run "$3"' _ \
+      "$encoding_dir" "$root" "$encoding_control"
+  done
+  test -s "$work/artifact-utc/vectors"
+  cmp "$work/artifact-utc/vectors" "$work/artifact-pacific/vectors"
+  echo "ok   canonical artifact bytes and SHA-256 goldens in two environments, payload substitutions"
+  bash scripts/checks/compiler/f31_census.sh
   build stage-end-to-end-audit "$work/stage-end-to-end-audit.log" bounded 60 \
     lake lean scripts/checks/compiler/stage_end_to_end_audit.lean -- -DwarningAsError=true -DautoImplicit=false
   metering="$work/ssa-metering.lean"
