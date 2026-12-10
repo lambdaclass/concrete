@@ -26,6 +26,9 @@ loop once, for every schedule, by following the vendored evaluator on symbolic s
   `llvm_writeAll`, `lcb_writeAll`: from the entry, through the prologue, to the head at `0`.
 - `exit_tail`: from the return, `mov w0, #code; bl _exit; mov x8, #94; svc #0` exits with `code`;
   `udf_tail`: the same with a UDF word at `_exit`, killed by `SIGILL`.
+- `callsWriteAll`: the caller's `bl`, fetched and decoded at the state a run reaches, whose step
+  lands at its target where `writeAllCall` holds (`callsWriteAll_step`), so the entry of
+  `write_all` is the decoded call's target, not a supplied address.
 - `writeAllCall`, `tailAt`: the conditions on a concrete state that these theorems need, as checks
   a kernel evaluation decides on the state a run reaches (`ConcreteChecks.NativeImage.RunControls`):
   the code (decoded from the state's memory, so the `bl` targets are read, not supplied), the stack
@@ -701,6 +704,40 @@ theorem writeAllCall_sound {be : Backend} {bk : Nat} {bytes : List UInt8}
       have := lcb_writeAll (bk := bk) (s := s) (P := P)
         ⟨hcode, hstub, hal, hb, apart, hmax, hrd, hwr⟩ run rfl rfl hsp (by simp) (by simp) rfl hk
       simpa only [Backend.cost, Nat.add_assoc] using this
+  · cases h
+
+/-- **A call of `write_all` from its caller, checked**: the instruction at `s` is a `bl` (the word
+fetched at `s.pc` and decoded by the vendored decoder), the step is determined there (`detAt`), the
+step `next` takes lands at the `bl`'s target, and `writeAllCall` holds at the state it lands in. -/
+def callsWriteAll (be : Backend) (page : Nat) (s : State) : Bool :=
+  detAt s && match fetch s with
+    | some w => !udfWord w && match Arm64.decode w with
+      | some (.bl off) => match next page .full s with
+        | some t => t.pc == s.pc + off && writeAllCall be page t
+        | none => false
+      | _ => false
+    | none => false
+
+/-- **What `callsWriteAll` establishes**: the step from `s` is determined, and the state it lands
+in is the target of the `bl` decoded at `s`, where `writeAllCall` holds. -/
+theorem callsWriteAll_step {be : Backend} {s t : State} (h : callsWriteAll be page s = true)
+    (hn : next page .full s = some t) :
+    detAt s = true ∧ writeAllCall be page t = true ∧
+      ∃ w off, fetch s = some w ∧ udfWord w = false ∧ Arm64.decode w = some (.bl off) ∧
+        t.pc = s.pc + off := by
+  unfold callsWriteAll at h
+  rw [Bool.and_eq_true] at h
+  obtain ⟨hdet, h⟩ := h
+  split at h
+  · next w hf =>
+    rw [Bool.and_eq_true, Bool.not_eq_true'] at h
+    obtain ⟨hu, h⟩ := h
+    split at h
+    · next off hd =>
+      rw [hn] at h
+      simp only [Bool.and_eq_true, beq_iff_eq] at h
+      exact ⟨hdet, h.2, w, off, hf, hu, hd, h.1⟩
+    · cases h
   · cases h
 
 /-- What follows the return of `write_all`. -/

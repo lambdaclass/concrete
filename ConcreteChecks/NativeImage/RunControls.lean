@@ -16,16 +16,17 @@ For each committed freestanding image (`tests/golden/native_image/aarch64-linux/
    the vendored machine state there (`Agrees` with it, `Arm64Svc.ofEntry_agrees`);
 3. `Arm64Run.detRun` follows the machine (`Arm64Svc.Step`: the vendored DeepMind step, `SvcStep`
    at `svc #0`, `SIGILL` at a UDF word, nothing outside the domain) from there while its step is
-   determined, which it is everywhere but at a `write`: to the stopped state for `answer`, and to
-   the entry of the runtime's `concrete_rt_write_all` for `trap`.
+   determined, which it is everywhere but at a `write`: to the stopped state for `answer`, and for
+   `trap` to the caller's `bl` to the runtime's `concrete_rt_write_all`, then one step through it.
 
-For `trap`, the rest is proved once for every schedule of short writes, not evaluated: at the state
-`detRun` reaches, the kernel checks the conditions of `Arm64WriteAll.writeAllCall` (the code of
-`write_all` and of the `write` stub, the stack frame, the buffer) and of `Arm64WriteAll.tailAt` (the
-`_exit` call at the return address), and `writeAllCall_sound` and `tailAt_sound` give every
-execution from there. The image is the only input: `detRun` stops at the first state where
-`writeAllCall` holds, which is where the run's `bl` to `write_all` lands, so `write_all`'s address is
-an output of the run, not a supplied constant.
+For `trap`, the rest is proved once for every schedule of short writes, not evaluated. `detRun`
+stops at the first state where `Arm64WriteAll.callsWriteAll` holds: the word fetched there decodes
+to a `bl`, the machine's step from it lands at the `bl`'s target, and the conditions of
+`Arm64WriteAll.writeAllCall` (the code of `write_all` and of the `write` stub, the stack frame, the
+buffer) hold at that target; the kernel also checks `Arm64WriteAll.tailAt` (the `_exit` call at the
+return address), and `writeAllCall_sound` and `tailAt_sound` give every execution from there. The
+image is the only input: `write_all`'s entry is the target of the `bl` the run decodes
+(`callsWriteAll_step`), an output of the run, not a supplied constant.
 
 `runsQuiet_sound` and `runsThrough_sound` turn that evaluation into the statement `Runs`, for every file whose bytes are the
 image's: **every** execution from the entry state whose steps satisfy the launch premise
@@ -43,16 +44,20 @@ The `answer` images make no `write`, so for them the premise constrains nothing.
 **The premise is all that excludes the other outcomes of the trap's write.** Without it, the
 relation admits, and these controls run, a `trap` execution killed by `SIGPIPE` before any byte
 reaches stderr (`trap_sigpipe_possible`) or after the first ten (`trap_sigpipe_prefix_possible`),
-and ones whose write fails with `EPIPE` (`trap_epipe_possible`) or, as on a full pipe with
-`O_NONBLOCK` set, `EAGAIN` (`trap_eagain_possible`), after which the runtime stops writing and exits
-134 with stderr empty.
+and ones whose write returns `-EPIPE` (`trap_epipe_possible`) or, as on a full pipe with
+`O_NONBLOCK` set or a socket whose `SO_SNDTIMEO` expires, `-EAGAIN` (`trap_eagain_possible`), after
+which the runtime stops writing and exits 134 with stderr empty. Each names its failed step
+(`Arm64Run.FailedWrite errno`, whose return word is `2^64 - errno`), so the two statements differ
+(`epipe_ne_eagain`).
 
 **Short writes are admitted by the premise, and the loop finishes the line.** For each `trap` image,
-an execution under the premise from the parsed entry state in which the first `write` returns 7 of
-its bytes (`Arm64Run.ShortWrite`, a step satisfying `StderrReady`), continued under the premise to
-exit 134 with the whole line on stderr (`trap_llvm_short_write_ready`, `trap_lcb_short_write_ready`:
-`ReadyVia`, evaluated by `via` under the policy `.upTo 7`). A premise that excluded short writes
-would make both false.
+an execution under the premise from the parsed entry state to a step that is `svc #0` making a
+`write` to fd 2 of more than 7 readable bytes and returning 7 (`Arm64Run.ShortWrite 7`, a step
+satisfying `StderrReady`), continued under the premise to exit 134 with the whole line on stderr
+(`trap_llvm_short_write_ready`, `trap_lcb_short_write_ready`: `ReadyVia`, evaluated by `via` under
+the policy `.upTo 7`; `via` itself refuses a policy that does not make progress). The premise
+restricted to full writes (`FullReady`) admits no such step (`fullReady_no_short`): with it in
+place of `StderrReady` at that step, no execution meets the statements' step clause.
 
 Scope (the general theorem is the plan's, `docs/proposals/final-image-decoder-plan.md`): one
 launch, the `setarch -R` launch of `EntryControls.armLaunch`; one choice of the vDSO's bytes
@@ -222,19 +227,23 @@ theorem stops_sound {goal : State → Bool} {P : State → Prop} (hg : ∀ u, go
   · cases h
 
 /-- **A run through `write_all`, checked**: the only execution from `s₀` reaches, within `fuel`
-steps, a state where `writeAllCall` holds (the code of `be`'s `write_all` and its `write` stub at the
-program counter, the stack frame and the buffer), and `tailAt` holds at its return address; the
-state the tail stops in, with every byte of the buffer written, satisfies `goal`; and the steps fit
-in `bound`. The entry of `write_all` is where the run's call to it lands, not an input. -/
+steps, a caller's `bl` whose step lands where `writeAllCall` holds (`callsWriteAll`: the code of
+`be`'s `write_all` and its `write` stub at the `bl`'s decoded target, the stack frame and the
+buffer), and `tailAt` holds at its return address; the state the tail stops in, with every byte of
+the buffer written, satisfies `goal`; and the steps fit in `bound`. The entry of `write_all` is the
+target of the `bl` the run decodes, not an input. -/
 def returns (be : Backend) (tail : Tail) (code : Nat) (goal : State → Bool) (s₀ : State) : Bool :=
-  match detRun page (writeAllCall be page) fuel s₀ with
-  | some (m, s₁) =>
+  match detRun page (callsWriteAll be page) fuel s₀ with
+  | some (m, c) =>
+    match next page .full c with
+    | some s₁ =>
       tailAt tail (BitVec.ofNat 16 code) s₁.mem (s₁.readReg64 (.gpr 0x1e#5)) &&
       match readBytes s₁.mem (s₁.readReg64 (.gpr 0#5)).toNat (s₁.readReg64 (.gpr 1#5)).toNat with
       | some bytes =>
         goal ((s₁.appendTrace (writeEvents 2 bytes)).setStatus (tail.status (BitVec.ofNat 16 code))) &&
-          decide (tail.cost + be.cost (s₁.readReg64 (.gpr 1#5)).toNat + m ≤ bound)
+          decide (tail.cost + be.cost (s₁.readReg64 (.gpr 1#5)).toNat + (m + 1) ≤ bound)
       | none => false
+    | none => false
   | none => false
 
 theorem returns_sound {be : Backend} {tail : Tail} {code : Nat} {goal : State → Bool}
@@ -242,17 +251,25 @@ theorem returns_sound {be : Backend} {tail : Tail} {code : Nat} {goal : State �
     {s₀ : State} (h : returns be tail code goal s₀ = true) : AllReady page bound P s₀ := by
   unfold returns at h
   split at h
-  · next m s₁ hd =>
-    rw [Bool.and_eq_true] at h
-    obtain ⟨ht, hr⟩ := h
-    have hw := (detRun_sound hd).1
-    split at hr
-    · next bytes hb =>
-      rw [Bool.and_eq_true, decide_eq_true_eq] at hr
-      have := writeAllCall_sound (P := P) (bk := tail.cost) hw hb fun t hret =>
-        (tailAt_sound ht hret).mono (Nat.le_refl _) fun u ⟨hs, htr⟩ => hg u _ hs htr hr.1
-      exact ((detRun_sound hd).2 this).mono hr.2 (fun _ h => h)
-    · cases hr
+  · next m c hd =>
+    split at h
+    · next s₁ hn =>
+      rw [Bool.and_eq_true] at h
+      obtain ⟨ht, hr⟩ := h
+      obtain ⟨hdet, hw, -⟩ := callsWriteAll_step (detRun_sound hd).1 hn
+      split at hr
+      · next bytes hb =>
+        rw [Bool.and_eq_true, decide_eq_true_eq] at hr
+        have h₁ := writeAllCall_sound (P := P) (bk := tail.cost) hw hb fun t hret =>
+          (tailAt_sound ht hret).mono (Nat.le_refl _) fun u ⟨hs, htr⟩ => hg u _ hs htr hr.1
+        obtain ⟨hstep, hready, huniq⟩ := det_step hdet hn
+        have run : c.status = .Running := by
+          unfold detAt at hdet; rw [Bool.and_eq_true, decide_eq_true_eq] at hdet; exact hdet.1
+        have hc : AllReady page (tail.cost + be.cost (s₁.readReg64 (.gpr 1#5)).toNat + 1) P c :=
+          AllReady.step run ⟨_, hstep, hready⟩ fun v hv _ => by rw [huniq v hv]; exact h₁
+        exact ((detRun_sound hd).2 hc).mono (by omega) (fun _ h => h)
+      · cases hr
+    · cases h
   · cases h
 
 /-- **What a run of `image` under launch `l` establishes**: `Launched`, and every execution from the
@@ -353,33 +370,68 @@ def ReadyVia (image : LEBytes) (l : Launch) (E : State → State → Prop) (P : 
   Launched image l fun s₀ => ∃ n s t m u, ReadyRun page n s₀ s ∧ Step page s t ∧
     StderrReady page s t ∧ E s t ∧ ReadyRun page m t u ∧ u.status ≠ .Running ∧ P u
 
-/-- The check behind `ReadyVia`: under `pol`, the run from the entry state reaches a state
+/-- The run behind `via` and `possibleVia`: under `pol`, the run from `s₀` reaches a state
 satisfying `here` within `bound` steps, `next` steps from it, and the run from there stops in a state
 satisfying `goal`. -/
-def via (image : LEBytes) (l : Launch) (pol : WritePolicy) (here : State → Bool) (goal : State → Bool) :
-    Bool :=
-  launched image l fun s₀ => match runTo page pol here bound s₀ with
-    | some s => match next page pol s with
-      | some t => (runTo page pol stopped bound t).any goal
-      | none => false
+def viaRun (pol : WritePolicy) (here goal : State → Bool) (s₀ : State) : Bool :=
+  match runTo page pol here bound s₀ with
+  | some s => match next page pol s with
+    | some t => (runTo page pol stopped bound t).any goal
     | none => false
+  | none => false
 
-theorem via_sound {image : LEBytes} {l : Launch} {pol : WritePolicy} {here goal : State → Bool}
-    {E : State → State → Prop} {P : State → Prop} (hp : pol.progress = true)
-    (hE : ∀ s t, here s = true → next page pol s = some t → E s t) (hg : ∀ u, goal u = true → P u)
-    (decided : via image l pol here goal = true) : ReadyVia image l E P := by
-  refine launched_sound (fun s₀ h => ?_) decided
+theorem viaRun_some {pol : WritePolicy} {here goal : State → Bool} {s₀ : State}
+    (h : viaRun pol here goal s₀ = true) : ∃ s t u, runTo page pol here bound s₀ = some s ∧
+      next page pol s = some t ∧ runTo page pol stopped bound t = some u ∧ goal u = true := by
+  unfold viaRun at h
   split at h
   · next s hs =>
     split at h
     · next t ht =>
       obtain ⟨u, hu, hgu⟩ := (Option.any_eq_true _ _).mp h
-      obtain ⟨n, hr, hhere⟩ := runTo_ready hp hs
-      obtain ⟨m, hr', hstop⟩ := runTo_ready hp hu
-      exact ⟨n, s, t, m, u, hr, next_step ht, next_ready hp ht, hE s t hhere ht, hr',
-        stopped_iff.mp hstop, hg u hgu⟩
+      exact ⟨s, t, u, hs, ht, hu, hgu⟩
     · cases h
   · cases h
+
+/-- The check behind `ReadyVia`: `pol` makes progress at every `write` (`WritePolicy.progress`),
+and `viaRun` holds from the entry state. -/
+def via (image : LEBytes) (l : Launch) (pol : WritePolicy) (here goal : State → Bool) : Bool :=
+  pol.progress && launched image l (viaRun pol here goal)
+
+theorem via_sound {image : LEBytes} {l : Launch} {pol : WritePolicy} {here goal : State → Bool}
+    {E : State → State → Prop} {P : State → Prop}
+    (hE : ∀ s t, here s = true → next page pol s = some t → E s t) (hg : ∀ u, goal u = true → P u)
+    (decided : via image l pol here goal = true) : ReadyVia image l E P := by
+  unfold via at decided
+  rw [Bool.and_eq_true] at decided
+  obtain ⟨hp, decided⟩ := decided
+  refine launched_sound (fun s₀ h => ?_) decided
+  obtain ⟨s, t, u, hs, ht, hu, hgu⟩ := viaRun_some h
+  obtain ⟨n, hr, hhere⟩ := runTo_ready hp hs
+  obtain ⟨m, hr', hstop⟩ := runTo_ready hp hu
+  exact ⟨n, s, t, m, u, hr, next_step ht, next_ready hp ht, hE s t hhere ht, hr',
+    stopped_iff.mp hstop, hg u hgu⟩
+
+/-- **A run takes a step `E` and then stops in a state satisfying `P`**, the premise not assumed:
+from the entry state, a run to `s`, a step from `s` to `t` satisfying `E`, and a run from `t` to a
+stopped state satisfying `P`. -/
+def PossibleVia (image : LEBytes) (l : Launch) (E : State → State → Prop) (P : State → Prop) : Prop :=
+  Launched image l fun s₀ => ∃ s t u, Steps page s₀ s ∧ Step page s t ∧ E s t ∧ Steps page t u ∧
+    u.status ≠ .Running ∧ P u
+
+/-- The check behind `PossibleVia`: `viaRun` from the entry state, under any policy. -/
+def possibleVia (image : LEBytes) (l : Launch) (pol : WritePolicy) (here goal : State → Bool) : Bool :=
+  launched image l (viaRun pol here goal)
+
+theorem possibleVia_sound {image : LEBytes} {l : Launch} {pol : WritePolicy}
+    {here goal : State → Bool} {E : State → State → Prop} {P : State → Prop}
+    (hE : ∀ s t, here s = true → next page pol s = some t → E s t) (hg : ∀ u, goal u = true → P u)
+    (decided : possibleVia image l pol here goal = true) : PossibleVia image l E P := by
+  refine launched_sound (fun s₀ h => ?_) decided
+  obtain ⟨s, t, u, hs, ht, hu, hgu⟩ := viaRun_some h
+  obtain ⟨hss, hhere⟩ := runTo_steps hs
+  obtain ⟨htu, hstop⟩ := runTo_steps hu
+  exact ⟨s, t, u, hss, next_step ht, hE s t hhere ht, htu, stopped_iff.mp hstop, hg u hgu⟩
 
 /-! ## Without the premise: the trap's other outcomes -/
 
@@ -393,34 +445,82 @@ theorem trap_sigpipe_prefix_possible :
     Possible aarch64Linux_trap_llvm (armLaunch trapName) (Ends sigpipeStatus (trapLine.take 10)) :=
   possible_sound (pol := .sigpipeAfter 10) (fun _ => ends_sound) (by decide +kernel)
 
-/-- **Without the premise, a failed write (`EPIPE`) leaves stderr empty**, and the runtime still
-exits 134. -/
-theorem trap_epipe_possible :
-    Possible aarch64Linux_trap_llvm (armLaunch trapName) (Exits 134 [] []) :=
-  possible_sound (pol := .failed Syscall.epipe) (fun _ => exits_sound) (by decide +kernel)
+/-- A running state at `svc #0` making a `write` to fd 2. -/
+def atWrite2 (s : State) : Bool := (write2At s).isSome
 
-/-- **Without the premise, a write to a full non-blocking pipe (`EAGAIN`) leaves stderr empty**, and
-the runtime still exits 134. -/
+/-- **Without the premise, the trap's `write` can return `-EPIPE`** (`FailedWrite`: its return word
+is `2^64 - 32`, `FailedWrite.ret`), after which the runtime stops writing and exits 134 with stderr
+empty. -/
+theorem trap_epipe_possible :
+    PossibleVia aarch64Linux_trap_llvm (armLaunch trapName) (FailedWrite Syscall.epipe)
+      (Exits 134 [] []) :=
+  possibleVia_sound (pol := .failed Syscall.epipe) (here := atWrite2)
+    (fun _ _ hs hn => next_failed hs hn) (fun _ => exits_sound) (by decide +kernel)
+
+/-- **Without the premise, the trap's `write` can return `-EAGAIN`** (return word `2^64 - 11`), as
+on a full pipe with `O_NONBLOCK` set or a socket whose `SO_SNDTIMEO` expires; the runtime then exits
+134 with stderr empty. -/
 theorem trap_eagain_possible :
-    Possible aarch64Linux_trap_llvm (armLaunch trapName) (Exits 134 [] []) :=
-  possible_sound (pol := .failed Syscall.eagain) (fun _ => exits_sound) (by decide +kernel)
+    PossibleVia aarch64Linux_trap_llvm (armLaunch trapName) (FailedWrite Syscall.eagain)
+      (Exits 134 [] []) :=
+  possibleVia_sound (pol := .failed Syscall.eagain) (here := atWrite2)
+    (fun _ _ hs hn => next_failed hs hn) (fun _ => exits_sound) (by decide +kernel)
+
+/-- The two failed writes are distinct steps: no step returns both `-EPIPE` and `-EAGAIN`. -/
+theorem epipe_ne_eagain {s t : State} (h₁ : FailedWrite Syscall.epipe s t)
+    (h₂ : FailedWrite Syscall.eagain s t) : False := by
+  have := h₁.ret.symm.trans h₂.ret
+  simp [Syscall.epipe, Syscall.eagain] at this
 
 /-! ## Under the premise: a short write, then the rest -/
 
-/-- **A write returns fewer bytes than it asked for, under the premise, and the loop delivers the
-rest**: an execution under the premise from the parsed `trap` LLVM image whose first `write` returns
-7 of its bytes (`ShortWrite`), continued under the premise to exit 134 with the whole line on
-stderr. A premise that excluded short writes would make it false. -/
+/-- **A write returns 7 of the bytes it asked for, under the premise, and the loop delivers the
+rest**: from the parsed `trap` LLVM image, an execution under the premise to a state at `svc #0`
+making a `write` to fd 2 of more than 7 readable bytes, the step from it returning 7
+(`ShortWrite 7`, a step satisfying `StderrReady`), and an execution under the premise from there to
+exit 134 with the whole line on stderr. `fullReady_no_short` shows that no step satisfies both
+`ShortWrite 7` and the premise restricted to full writes. -/
 theorem trap_llvm_short_write_ready :
-    ReadyVia aarch64Linux_trap_llvm (armLaunch trapName) ShortWrite (Exits 134 [] trapLine) :=
-  via_sound (pol := .upTo 7) (here := shortAt 7) rfl (fun _ _ hs hn => next_upTo_short hs hn)
+    ReadyVia aarch64Linux_trap_llvm (armLaunch trapName) (ShortWrite 7) (Exits 134 [] trapLine) :=
+  via_sound (pol := .upTo 7) (here := shortAt 7) (fun _ _ hs hn => next_upTo_short hs hn)
     (fun _ => exits_sound) (by decide +kernel)
 
 /-- The same for the `trap` LCB image. -/
 theorem trap_lcb_short_write_ready :
-    ReadyVia aarch64Linux_trap_lcb (armLaunch trapName) ShortWrite (Exits 134 [] trapLine) :=
-  via_sound (pol := .upTo 7) (here := shortAt 7) rfl (fun _ _ hs hn => next_upTo_short hs hn)
+    ReadyVia aarch64Linux_trap_lcb (armLaunch trapName) (ShortWrite 7) (Exits 134 [] trapLine) :=
+  via_sound (pol := .upTo 7) (here := shortAt 7) (fun _ _ hs hn => next_upTo_short hs hn)
     (fun _ => exits_sound) (by decide +kernel)
+
+/-- **The premise restricted to full writes** (a control, assumed by nothing): `StderrReady` with
+the returned count fixed at `count`. -/
+def FullReady (page : Nat) (s s' : State) : Prop :=
+  ∀ w buf count, fetch s = some w → udfWord w = false → Arm64.decode w = some svc0 →
+    call s = some (.write 2 buf count) → 0 < count → (readBytes s.mem buf count).isSome = true →
+    ∃ bytes, count ≤ Syscall.maxRwCount page ∧ readBytes s.mem buf count = some bytes ∧
+      s' = afterWrite s 2 bytes (.delivered count)
+
+/-- `FullReady` restricts `StderrReady`. -/
+theorem fullReady_ready {page : Nat} {s s' : State} (h : FullReady page s s') : StderrReady page s s' :=
+  fun w buf count hf hu hd hc hpos hr =>
+    let ⟨bytes, hmax, hb, he⟩ := h w buf count hf hu hd hc hpos hr
+    ⟨count, bytes, hpos, Nat.le_refl _, hmax, hb, he⟩
+
+/-- **Restricting the premise to full writes excludes every short write**: no step satisfies both
+`FullReady` and `ShortWrite k`, for every page size, `k` and states, so with `FullReady` in place
+of `StderrReady` at their step no execution meets the step clause of the short-write controls
+above. -/
+theorem fullReady_no_short {page k : Nat} {s t : State} (hf : FullReady page s t)
+    (hs : ShortWrite k s t) : False := by
+  have hret := hs.ret
+  obtain ⟨w, buf, count, _, hw, hu, hd, hc, hr, _, hk, _, -⟩ := hs
+  obtain ⟨_, hmax, _, rfl⟩ := hf w buf count hw hu hd hc (by omega) hr
+  rw [(write_frame s 2 _ _).2.2.2.2.1] at hret
+  have hlt : count < 2 ^ 64 :=
+    Nat.lt_of_le_of_lt (Nat.le_trans hmax (Nat.div_mul_le_self _ _)) (by decide)
+  have := congrArg BitVec.toNat hret
+  simp only [BitVec.toNat_ofNat, Syscall.WriteOutcome.ret] at this
+  rw [Nat.mod_eq_of_lt hlt, Nat.mod_eq_of_lt (by omega)] at this
+  omega
 
 /-! ## Negative controls -/
 
@@ -490,7 +590,7 @@ state under the premise, writes the trap line, and at the UDF word takes the ste
 theorem udf_patched_executes :
     ReadyVia (trapPatched exitMovzOffset Concrete.NativeEntry.udf0) (armLaunch trapName)
       (fun s _ => ∃ w, fetch s = some w ∧ udfWord w = true) (Ends sigillStatus trapLine) :=
-  via_sound (pol := .full) (here := atUdf) rfl
+  via_sound (pol := .full) (here := atUdf)
     (fun s _ h _ => by
       unfold atUdf at h
       rw [Bool.and_eq_true] at h
@@ -534,7 +634,7 @@ exits 42. Removing `NOP` from `Arm64Svc.systemAllowed` leaves that state with no
 theorem answer_nop_steps :
     ReadyVia answerNopPatched (armLaunch answerName) (fun s _ => fetch s = some nopWord)
       (Exits 42 [] []) :=
-  via_sound (pol := .full) (here := atNop) rfl
+  via_sound (pol := .full) (here := atNop)
     (fun _ _ h _ => by simp [atNop] at h; exact h.2) (fun _ => exits_sound) (by decide +kernel)
 
 end ConcreteChecks.NativeImage.RunControls

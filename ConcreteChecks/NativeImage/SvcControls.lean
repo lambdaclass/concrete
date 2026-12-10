@@ -1,4 +1,4 @@
-import Concrete.NativeImage.Arm64Run
+import Concrete.NativeImage.Arm64Svc
 
 /-!
 # Controls for the aarch64-linux `svc #0` relation (R-0754)

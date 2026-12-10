@@ -19,16 +19,13 @@ admitted, and the runtime's write loop delivers the whole buffer under every sch
 (`Concrete.NativeImage.Arm64WriteAll`). The premise constrains nothing else, and nothing in the
 relation besides it excludes the other outcomes (`ConcreteChecks.NativeImage.RunControls` runs
 them). It is catalogued as `P_stderr_exit` (`Concrete.Premises.image .stderrProgress`, in
-`Concrete/PremiseCatalog.lean`) with the launch condition under which it is taken to hold, an
-environment premise and not a theorem: fd 2 is open for writing with `O_NONBLOCK` clear (blocking
-mode); it is a terminal, a pipe or a stream socket that stays open and whose reader eventually
-drains it, or a regular file or device that accepts every write (not `/dev/full`, a full disk or a
-file at its `RLIMIT_FSIZE` limit); `SIGPIPE` has its default disposition; and no signal is
-delivered to the process. With `O_NONBLOCK` set, a full pipe returns `EAGAIN` even while its reader
-drains it, so the premise can fail; it also fails for `/dev/full` or a full disk (`ENOSPC`), a
-closed reader (`SIGPIPE`, or `EPIPE` when `SIGPIPE` is ignored) and a reader that stops reading (the
-write blocks forever). The relation models no signal sent from outside the process; that none is
-sent is part of the launch condition.
+`Concrete/PremiseCatalog.lean`), an environment premise and not a theorem. The launch assumption is
+this behaviour itself: every `write` to fd 2 of `count > 0` readable bytes returns some `k`,
+`0 < k ≤ count`, and no signal is delivered to the process (the relation models none sent from
+outside it, so that part is the relation's scope; `StderrReady` excludes `SIGPIPE` at the write).
+No property of the descriptor is claimed sufficient for it. The catalog gives examples, labelled
+as examples and not guarantees, of launches that usually satisfy it and of launches that violate it
+(`O_NONBLOCK` set, a socket with `SO_SNDTIMEO`, `/dev/full` or a full disk, a closed pipe).
 
 **Every execution under the premise.** `ReadyRun page n s u` is an execution of `n` steps from `s`
 to `u`, each a machine step satisfying `StderrReady`. `AllReady page b P s` says that every such
@@ -46,9 +43,12 @@ premise leaves a choice); `detRun_sound` turns a kernel evaluation of it into `A
 satisfying `stop`; `runTo_steps` proves that state reachable, so a kernel evaluation of `runTo`
 proves that the image can reach it (the controls of outcomes the premise excludes), and under a
 policy whose writes make progress (`WritePolicy.progress`: full delivery or short writes)
-`runTo_ready` proves it reached by an execution under the premise. `ShortWrite s t` says that the
-step from `s` to `t` is a `write` to fd 2 that returned fewer bytes than it asked for; where
-`shortAt k s` holds, `next` under `.upTo k` takes one (`next_upTo_short`).
+`runTo_ready` proves it reached by an execution under the premise. `write2At s` is the `write`
+to fd 2 the instruction at `s` makes. `ShortWrite k s t` says that the step from `s` to `t` is that
+`write`, at `svc #0`, of `count` readable bytes, returning `k` with `0 < k < count`; where
+`shortAt k s` holds, `next` under `.upTo k` takes one (`next_upTo_short`). `FailedWrite errno s t`
+says that it returned `-errno`; `next` under `.failed errno` takes one at a `write` to fd 2
+(`next_failed`).
 -/
 
 namespace Concrete.NativeImage.Arm64Run
@@ -160,8 +160,9 @@ returns `-errno` (`EAGAIN`, `EINTR`, `EPIPE`, `ENOSPC` or any other), never bloc
 never ended by a signal; short writes are admitted. For a step from `s` to `s'`: if the instruction
 at `s` is `svc #0` making such a `write`, then `s'` is `afterWrite s 2 bytes (.delivered k)` for
 such a `k`, `bytes` the buffer's first `k` (so no `.failed` outcome and no `SvcStep.sigpipe`), and
-a step exists (`AllReady`'s progress clause: no blocking forever). The launch condition under which
-it is taken to hold, and where it fails, is stated in this file's header and in the catalog. -/
+a step exists (`AllReady`'s progress clause: no blocking forever). The launch assumes this
+behaviour, and that no signal is delivered; no property of the descriptor is claimed sufficient for
+it (the catalog's descriptor cases are examples, not guarantees). -/
 def StderrReady (page : Nat) (s s' : State) : Prop :=
   ∀ w buf count, fetch s = some w → udfWord w = false → Arm64.decode w = some svc0 →
     call s = some (.write 2 buf count) → 0 < count → (readBytes s.mem buf count).isSome = true →
@@ -648,49 +649,115 @@ theorem detRun_sound {page : Nat} {stop : State → Bool} : ∀ {fuel : Nat} {s 
       · cases h
 
 
-/-! ## Short writes -/
+/-! ## Short and failed writes -/
 
-/-- **A short write to fd 2**: the step from `s` to `t` is a `write(2, buf, count)` that returned
-some `k < count`, having delivered `bytes`. -/
-def ShortWrite (s t : State) : Prop :=
-  ∃ buf count k bytes, call s = some (.write 2 buf count) ∧ k < count ∧
-    t = afterWrite s 2 bytes (.delivered k)
-
-/-- A running state at `svc #0` making a `write` to fd 2 of more than `max k 1` bytes: where `next`
-under `.upTo k` takes a short write. -/
-def shortAt (k : Nat) (s : State) : Bool :=
-  decide (s.status = .Running) &&
+/-- The `write` to fd 2 that the instruction at `s` makes, as `(buf, count)`: `s` is running at
+`svc #0` and the call is `write(2, buf, count)`. -/
+def write2At (s : State) : Option (Nat × Nat) :=
+  if s.status = .Running then
     match fetch s with
-    | none => false
-    | some w => !udfWord w && decide (Arm64.decode w = some svc0) &&
-      match call s with
-      | some (.write fd _ count) => fd == 2 && decide (max k 1 < count)
-      | _ => false
+    | some w =>
+      if udfWord w = false ∧ Arm64.decode w = some svc0 then
+        match call s with
+        | some (.write fd buf count) => if fd = 2 then some (buf, count) else none
+        | _ => none
+      else none
+    | none => none
+  else none
 
-/-- **Where `shortAt k` holds, the step `next` takes under `.upTo k` is a short write.** -/
+theorem write2At_some {s : State} {buf count : Nat} (h : write2At s = some (buf, count)) :
+    ∃ w, s.status = .Running ∧ fetch s = some w ∧ udfWord w = false ∧
+      Arm64.decode w = some svc0 ∧ call s = some (.write 2 buf count) := by
+  unfold write2At at h
+  split at h
+  · next run =>
+    split at h
+    · next w hf =>
+      split at h
+      · next hw =>
+        split at h
+        · next fd b c hc =>
+          split at h
+          · next hfd => cases h; subst hfd; exact ⟨w, run, hf, hw.1, hw.2, hc⟩
+          · cases h
+        · cases h
+      · cases h
+    · cases h
+  · cases h
+
+/-- At a running state whose instruction is `svc #0`, `next` takes `svcNext`'s step. -/
+theorem next_svc {page : Nat} {pol : WritePolicy} {s : State} {w : BitVec 32}
+    (run : s.status = .Running) (hf : fetch s = some w) (hu : udfWord w = false)
+    (hd : Arm64.decode w = some svc0) : next page pol s = svcNext page pol s := by
+  unfold next
+  simp only [run, ↓reduceIte, hf, hu, Bool.false_eq_true, hd]
+
+/-- **A short write to fd 2 returning `k`**: the instruction at `s` is `svc #0` making a
+`write(2, buf, count)` whose `count` bytes at `buf` are readable (the antecedents of `StderrReady`,
+so the premise constrains this step), and `t` is the state after that call returned `k`,
+`0 < k < count`, having delivered the first `k` bytes (`t`'s `x0` is `k`: `ShortWrite.ret`). -/
+def ShortWrite (k : Nat) (s t : State) : Prop :=
+  ∃ w buf count bytes, fetch s = some w ∧ udfWord w = false ∧ Arm64.decode w = some svc0 ∧
+    call s = some (.write 2 buf count) ∧ (readBytes s.mem buf count).isSome = true ∧
+    0 < k ∧ k < count ∧ readBytes s.mem buf k = some bytes ∧ t = afterWrite s 2 bytes (.delivered k)
+
+/-- The return word of a short write is the count it returned. -/
+theorem ShortWrite.ret {k : Nat} {s t : State} (h : ShortWrite k s t) :
+    t.readReg64 x0 = BitVec.ofNat 64 k := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, rfl⟩ := h
+  exact (write_frame s 2 _ _).2.2.2.2.1
+
+/-- A `write` to fd 2 of more than `k` readable bytes, `0 < k`: where `next` under `.upTo k` takes a
+short write returning `k`. -/
+def shortAt (k : Nat) (s : State) : Bool :=
+  match write2At s with
+  | some (buf, count) => decide (0 < k ∧ k < count) && (readBytes s.mem buf count).isSome
+  | none => false
+
+/-- **Where `shortAt k` holds, the step `next` takes under `.upTo k` is a short write returning
+`k`.** -/
 theorem next_upTo_short {page k : Nat} {s t : State} (hs : shortAt k s = true)
-    (hn : next page (.upTo k) s = some t) : ShortWrite s t := by
+    (hn : next page (.upTo k) s = some t) : ShortWrite k s t := by
   unfold shortAt at hs
-  rw [Bool.and_eq_true, decide_eq_true_eq] at hs
-  obtain ⟨run, hs⟩ := hs
   split at hs
+  · next buf count hw =>
+    obtain ⟨w, run, hf, hu, hd, hc⟩ := write2At_some hw
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hs
+    obtain ⟨⟨hk0, hlt⟩, hread⟩ := hs
+    rw [next_svc run hf hu hd] at hn
+    unfold svcNext at hn
+    rw [hc] at hn
+    simp only [show min (max k 1) count = k by omega] at hn
+    split at hn
+    · obtain ⟨bytes, hb, rfl⟩ := Option.map_eq_some_iff.mp hn
+      exact ⟨w, buf, count, bytes, hf, hu, hd, hc, hread, hk0, hlt, hb, rfl⟩
+    · cases hn
   · cases hs
-  · next w hf =>
-    simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hs
-    obtain ⟨⟨hu, hd⟩, hs⟩ := hs
-    split at hs
-    · next fd buf count hc =>
-      simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hs
-      obtain ⟨rfl, hlt⟩ := hs
-      unfold next at hn
-      simp only [run, ↓reduceIte, hf, hu, Bool.false_eq_true, hd] at hn
-      unfold svcNext at hn
-      rw [hc] at hn
-      simp only at hn
-      split at hn
-      · obtain ⟨bytes, -, rfl⟩ := Option.map_eq_some_iff.mp hn
-        exact ⟨buf, count, _, bytes, hc, by omega, rfl⟩
-      · cases hn
-    · cases hs
+
+/-- **A failed write to fd 2**: the instruction at `s` is `svc #0` making a `write(2, buf, count)`,
+and `t` is the state after it returned `-errno`, delivering nothing (`t`'s `x0` is the word
+`2^64 - errno`: `FailedWrite.ret`). -/
+def FailedWrite (errno : Nat) (s t : State) : Prop :=
+  ∃ w buf count, fetch s = some w ∧ udfWord w = false ∧ Arm64.decode w = some svc0 ∧
+    call s = some (.write 2 buf count) ∧ t = afterWrite s 2 [] (.failed errno)
+
+/-- The return word of a failed write is `-errno`. -/
+theorem FailedWrite.ret {errno : Nat} {s t : State} (h : FailedWrite errno s t) :
+    t.readReg64 x0 = BitVec.ofNat 64 (2 ^ 64 - errno) := by
+  obtain ⟨_, _, _, _, _, _, _, rfl⟩ := h
+  exact (write_frame s 2 _ _).2.2.2.2.1
+
+/-- **At a `write` to fd 2, the step `next` takes under `.failed errno` is a failed write.** -/
+theorem next_failed {page errno : Nat} {s t : State} (hs : (write2At s).isSome = true)
+    (hn : next page (.failed errno) s = some t) : FailedWrite errno s t := by
+  obtain ⟨⟨buf, count⟩, hw⟩ := Option.isSome_iff_exists.mp hs
+  obtain ⟨w, run, hf, hu, hd, hc⟩ := write2At_some hw
+  rw [next_svc run hf hu hd] at hn
+  unfold svcNext at hn
+  rw [hc] at hn
+  simp only at hn
+  split at hn
+  · cases hn; exact ⟨w, buf, count, hf, hu, hd, hc, rfl⟩
+  · cases hn
 
 end Concrete.NativeImage.Arm64Run
