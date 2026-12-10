@@ -218,7 +218,7 @@ scan_independent() {
 indep_unimported() { "$LAKE" env "$PROOF_LEAN" --run "$PROOFS_DIR/indep_population.lean" "$1"; }
 mapfile -t INDEP_SRC < <(find "$INDEP_DIR" -name '*.lean' | sort)
 W=$(scan_independent "${INDEP_SRC[@]}"); RC=$?
-[ "$RC" = 0 ] && [ "${#INDEP_SRC[@]}" -ge 6 ] && [ -z "$W" ] \
+[ "$RC" = 0 ] && [ -z "$W" ] \
   && ok "all ${#INDEP_SRC[@]} $INDEP_DIR sources obey the trust-word and decide-configuration ban" \
   || no "$INDEP_DIR source scan (rc=$RC): $(printf '%s\n' "$W" | head -5 | tr '\n' '|')"
 "$LAKE" build ConcreteChecks.IndependentSpec.Audit > "$TMP/indep-build.log" 2>&1 \

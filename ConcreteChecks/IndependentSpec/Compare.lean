@@ -22,17 +22,20 @@ as `RuleId` values (declaration name and revision), not as rendered text.
   end's admission); whole files agree on both routes on a bounded fragment of 139 distinct files
   (`fragment_agrees`, by kernel evaluation of the existing sparse parser).
 * `Equivalent` (same outcome, same rule, same offset, on every file and route) is false. Every
-  disagreement in the corpora is explained by the smallest sets of findings whose counterfactual
-  reading (`Reading`) reproduces the existing outcome exactly (rule, offset and `required` all
-  equal), or, for an existing lexical refusal, by the lexical findings' reading
-  (`lexicalReading`), which predicts the existing refusal's exact offset from the independent
-  tokens and refusal under the existing lexical rules, and requires the refusal to carry no
-  `required`. When two smallest sets both reproduce it, both are reported. A disagreement no set
+  disagreement in the corpora is explained in stage order, checked once for every finding
+  (`explain`): the lexical findings' reading (`lexicalReading`) first predicts how the existing
+  lexer ends the file, from the independent tokens and refusal under the existing lexical rules.
+  An existing lexical refusal is explained only by the finding that predicts it at its exact
+  offset, and only when it carries no `required`. Any other existing outcome is explained only
+  when the existing lexer reads the whole file, by the smallest sets of findings whose
+  counterfactual reading (`Reading`) reproduces the outcome exactly (rule, offset and `required`
+  all equal). When two smallest sets both reproduce it, both are reported. A disagreement no set
   reproduces is unexplained and fails the build (`#guard` below).
-  There is no catch-all class. Outside the corpora, an integer of more than 1,024 digits is a
-  disagreement no finding explains: the existing side refuses it with `WithinLimit@1`, and the
-  independent semantics has no resource limit (Slice0.lean interpretation 4; control
-  `overLimit`).
+  There is no catch-all class. Outside the corpora, a file whose first existing lexical stop is
+  an integer of more than 1,024 digits is a disagreement no finding explains: the existing side
+  refuses it with `WithinLimit@1`, and the independent semantics has no resource limit
+  (Slice0.lean interpretation 4; controls `overLimit`, `overLimitSuffix`, `overLimitEqual`). A
+  file with an earlier lexical stop (`zeroOverLimit`: a leading zero) is refused there.
 * `AcceptedEquivalent` (same accepted files, same exit status, same trap site) beyond the proved
   parts is tested, not proved: `acceptedAgree` holds on the build corpus (`buildCorpus`: 3,731
   entries, 3,699 distinct byte strings, both routes, `#guard` on every build; 156 checked exits,
@@ -684,23 +687,35 @@ def literalStop (eof : Nat) (s : List Slice0.Scalar) : LiteralEnd :=
     else if c.code == 0x27 then ofStop (quoteStop eof s)
     else .read
 
-/-- The existing lexical refusal the findings predict for a file: its offset and the finding.
-The file is decoded first: a sequence the independent decoder refuses at `p` is refused by the
-existing side at `utf8Stop` (F3 when that is not `p`). Otherwise the first independent token the
-existing side cannot read gives the offset: a punctuation token at the index where
-`existingSplit` stops (F4), a literal at `literalStop` (F5: the independent side reads it). With
-no such token, the unit the independent lexer refuses at `p` is refused by the existing side at
-`literalStop` for a literal and at `p` otherwise (F3 when that is not `p`). An integer the
-existing side refuses at its digit limit, as a token or as the refused unit, ends the reading:
-that refusal is `WithinLimit@1`, not a lexical one. `none`: no finding predicts a lexical refusal
-at another offset.
+/-- How the existing lexer ends a file, as the lexical findings read it (`lexicalReading`). -/
+inductive LexicalEnd where
+  /-- It reads every independent token: the file reaches the parser, and later stages decide. -/
+  | reads
+  /-- It refuses lexically (`Lexed@2`) at the offset; the finding that moves the refusal off the
+  independent one, `none` when no finding does (the refusal is the independent one's). -/
+  | refused (offset : Nat) (finding : Option FindingClass)
+  /-- It stops at its digit limit (`WithinLimit@1`): no finding explains a resource stop. -/
+  | limit
+  /-- The independent lexer refuses a unit the existing rules read: no finding states what the
+  existing side does next. -/
+  | unstated
+  deriving DecidableEq, Repr
+
+/-- How the existing lexer ends a file, as the findings predict it. The file is decoded first: a
+sequence the independent decoder refuses at `p` is refused by the existing side at `utf8Stop`
+(F3 when that is not `p`). Otherwise the first independent token the existing side cannot read
+ends the reading: a punctuation token at the index where `existingSplit` stops (F4), a literal at
+`literalStop` (F5: the independent side reads it), or at the digit limit. With no such token, the
+unit the independent lexer refuses at `p` ends it: at `literalStop` for a literal (F3 when that is
+not `p`; or the digit limit), at `p` otherwise; and a file the independent lexer reads whole is
+read whole.
 
 The file is decoded and lexed once. When the lexer refuses at `p`, the tokens before `p` are
 those of the decoded scalars before `p`, lexed again: `Slice0.lex` returns none with a refusal. -/
-def lexicalReading (bytes : List UInt8) : Option (Nat × FindingClass) :=
+def lexicalReading (bytes : List UInt8) : LexicalEnd :=
   let eof := bytes.length
-  let located (p q : Nat) : Option (Nat × FindingClass) :=
-    if q == p then none else some (q, .lexicalLocation)
+  let located (p q : Nat) : LexicalEnd :=
+    .refused q (if q == p then none else some .lexicalLocation)
   match Slice0.decode 0 bytes with
   | .error p => located p (utf8Stop bytes p)
   | .ok scalars =>
@@ -709,39 +724,45 @@ def lexicalReading (bytes : List UInt8) : Option (Nat × FindingClass) :=
     let tokens := match lexed with
       | .ok toks => toks
       | .error (p, _) => (Slice0.lex p (scalars.takeWhile (·.pos < p))).toOption.getD []
-    let tokenStop (t : Slice0.Token) : Option (LiteralEnd × FindingClass) :=
+    let tokenStop (t : Slice0.Token) : Option LexicalEnd :=
       match t.tok with
       | .punct q =>
         let stop := (existingSplit q).2
-        if stop < q.length then some (.refused (t.pos + stop), .laterPunctuation) else none
+        if stop < q.length then some (.refused (t.pos + stop) (some .laterPunctuation)) else none
       | _ =>
         match literalStop eof (from_ t.pos) with
         | .read => none
-        | e => some (e, .laterLiteral)
+        | .refused q => some (.refused q (some .laterLiteral))
+        | .limit => some .limit
     match tokens.findSome? tokenStop, lexed with
-    | some (.refused q, finding), _ => some (q, finding)
-    | some _, _ => none
-    | none, .ok _ => none
+    | some e, _ => e
+    | none, .ok _ => .reads
     | none, .error (p, _) =>
       match literalStop eof (from_ p) with
       | .refused q => located p q
-      | _ => none
+      | .limit => .limit
+      | .read => .unstated
 
 /-- The explanations of one disagreement: every smallest set of findings whose readings reproduce
 the existing outcome exactly (rule, offset and `required` all equal; a missing `required` on
 either side matches only a missing one). One set: a single explanation; several: the
-disagreement is ambiguous and all are reported; none: unexplained (`[]`). An existing lexical
-refusal is explained only by `lexicalReading`: the same offset, and no `required`. -/
+disagreement is ambiguous and all are reported; none: unexplained (`[]`).
+
+The stage order (decisions.md:1228: lexer, then parser, then checker) is checked here, once, for
+every finding: `lexicalReading` decides how the existing lexer ends the file. A lexical refusal is
+explained only by the lexical finding that predicts it, at the same offset and with no
+`required`; any other outcome (a parser or checker refusal, an exit, a trap) only when the
+existing lexer reads the whole file, and then only by the later-stage readings (`byReading`).
+A file the existing lexer stops at its digit limit, or whose end no finding states, is explained
+by nothing. -/
 def explain (bytes : List UInt8) (route : Slice0.Route) (theirs : Existing) :
     List (List FindingClass) :=
-  match theirs with
-  | .refused r q req =>
-    if r == ruleId .lexed then
-      match req, lexicalReading bytes with
-      | none, some (q', finding) => if q' == q then [[finding]] else []
-      | _, _ => []
-    else byReading
-  | _ => byReading
+  match lexicalReading bytes, theirs with
+  | .refused q (some finding), .refused r q' none =>
+    if r == ruleId .lexed && q == q' then [[finding]] else []
+  | .reads, .refused r _ _ => if r == ruleId .lexed then [] else byReading
+  | .reads, _ => byReading
+  | _, _ => []
 where
   byReading : List (List FindingClass) :=
     match readings.filter (fun rd => reread rd route bytes == some theirs) with
@@ -820,8 +841,10 @@ def distinct (corpus : List (List UInt8)) : Nat :=
 
 /-! ## Controls of the classifier
 
-Each control takes the existing outcome of a file from `existing` (the registered front end) and
-changes exactly one field; the classifier must then refuse to explain it. -/
+Each control takes an existing outcome from `existing` (the registered front end): the file's
+own with exactly one field changed, or, for the stage-order controls, another file's, chosen so
+that a reading would reproduce it if the stage order were not checked first; the classifier must
+then refuse to explain it. -/
 
 /-- The existing outcome with its primary offset moved by `d`. -/
 def shift (d : Int) : Existing → Existing
@@ -889,8 +912,9 @@ def fatArrow : List UInt8 := Slice0.ascii r"fn main() -> u8 { return 1 => 1; }"
 
 /-- The digit limit. `return` then 1,025 `9`s then `_0`: the existing lexer refuses the
 1,025th digit, at 1049, with `WithinLimit@1`, before the suffix. With the first `9` a space, the
-existing lexer reads the 1,024 digits and refuses the suffix `_0` at 1050 (`Lexed@2`); that
-refusal, given for the original file, is not explained: no lexical refusal follows a digit limit.
+existing lexer reads the 1,024 digits and refuses the suffix `_0` at 1050 (`Lexed@2`), explained
+as F5 (the limit is inclusive: a run of exactly 1,024 digits is read); that refusal, given for
+the original file, is not explained: no lexical refusal follows a digit limit.
 The disagreement on the original file itself (the independent semantics has no limit,
 Slice0.lean interpretation 4) is not explained either; it is outside the corpora. -/
 def nines (n : Nat) : String := String.ofList (List.replicate n '9')
@@ -901,6 +925,7 @@ def underLimit : List UInt8 :=
 #guard existing .checked overLimit ==
   .refused ⟨``ConcreteSpec.Core.Slice0Rules.WithinLimit, 1⟩ 1049 none
 #guard existing .checked underLimit == .refused (ruleId .lexed) 1050 none
+#guard explain underLimit .checked (existing .checked underLimit) == [[.laterLiteral]]
 #guard explain overLimit .checked (existing .checked underLimit) == []
 #guard explain overLimit .checked (existing .checked overLimit) == []
 
@@ -941,5 +966,38 @@ def doubleEqual : List UInt8 := Slice0.ascii r"fn main() -> u8 { return 1 == 1; 
 #guard existing .checked doubleEqual == .refused (ruleId .malformed) 27 none
 #guard explain doubleEqual .checked (existing .checked doubleEqual) ==
   [[.earlyGrammar], [.laterPunctuation]]
+
+/-! The digit limit precedes every later stage: a file the existing lexer stops at its limit is
+explained by no parser or checker reading. Each control gives an over-limit file the refusal a
+later finding would explain for it if the limit were not checked first (checked against the
+round-5 classifier). -/
+
+/-- `return` then 1,025 `9`s then `u8` (F6's case): the existing lexer refuses the 1,025th digit
+at 1049 with `WithinLimit@1`; the refusal of `return 1u8;` (`ExpectedTypeLiteral@1` at 25, the
+literal's start in both files) is not explained for it. -/
+def overLimitSuffix : List UInt8 :=
+  Slice0.ascii (r"fn main() -> u8 { return " ++ nines 1025 ++ r"u8; }")
+#guard existing .checked overLimitSuffix ==
+  .refused ⟨``ConcreteSpec.Core.Slice0Rules.WithinLimit, 1⟩ 1049 none
+#guard explain overLimitSuffix .checked (existing .checked suffixed) == []
+
+/-- `return` then 1,025 `9`s then `== 1` (F2 and F4's case): the existing lexer stops at the
+limit; the `Parsed@1` at the `==` (1051) of the same file with its first `9` a space is not
+explained for it. -/
+def overLimitEqual : List UInt8 :=
+  Slice0.ascii (r"fn main() -> u8 { return " ++ nines 1025 ++ r" == 1; }")
+def underLimitEqual : List UInt8 :=
+  Slice0.ascii (r"fn main() -> u8 { return  " ++ nines 1024 ++ r" == 1; }")
+#guard existing .checked overLimitEqual ==
+  .refused ⟨``ConcreteSpec.Core.Slice0Rules.WithinLimit, 1⟩ 1049 none
+#guard existing .checked underLimitEqual == .refused (ruleId .malformed) 1051 none
+#guard explain underLimitEqual .checked (existing .checked underLimitEqual) ==
+  [[.earlyGrammar], [.laterPunctuation]]
+#guard explain overLimitEqual .checked (existing .checked underLimitEqual) == []
+
+/- A lexical refusal precedes the parser in the same way: `=>` (F4) is refused by the existing
+lexer at 28, so the `Parsed@1` at 27 of `1 == 1`, which the F1, F2 and F6 readings each reproduce for
+this file (the independent parser refuses `=>` there), is not explained for it. -/
+#guard explain fatArrow .checked (existing .checked doubleEqual) == []
 
 end ConcreteChecks.IndependentSpec.Compare
