@@ -256,15 +256,16 @@ It is discharged in step 5 below (binding to the source), per backend:
   the ABI encoding happens in `Concrete/Backend/EmitLLVM.lean` and no proved stage carries it:
 
   ```text
-  O-IW-LLVM-ABI: for every registered BIR body b, every launch, and every reachable return of the
+  O-IW-LLVM-ABI: for every registered BIR program bir, every launch, and every reachable return of the
     LLVM image's concrete_body into main (a state s with Arm64Run.Steps page s₀ s, entered by
-    concrete_body's final `ret`), there is a reachable terminal BIR state σ of b for the same
-    input (a BIR execution of b from its initial state to σ, σ with no BIR step) such that:
+    concrete_body's final `ret`), there is a reachable terminal BIR state σ of bir for the same
+    input (a BIR execution of bir from its initial state to σ, σ with no BIR step) such that:
     (a) σ's block ends in `.ret (some ⟨ty, arg⟩)`, ty the u8 integer type and
         arg : SSARead Ty lang.literal ty the typed operand (the one EmitLLVM lowers,
         Concrete/Backend/EmitLLVM.lean:266); the read of arg at σ (the read
         RegView.terminalObservation performs, Concrete/Interfaces/Contracts.lean:3265) yields
-        (.int .u8 n, afterRead) for some n, a value and not the operand; BIR's observation at σ
+        (.scalar (.int .u8 n), afterRead) for some n with IntTy.u8.InRange n, a value and not
+        the operand (the form Concrete/Backend/ValidateEmit.lean:3553 derives); BIR's observation at σ
         is `.returned status _` with status = UInt8.ofNat n.toNat; and
         w0.toNat = status.toNat (EmitLLVM's `zext i8 to i32`, Concrete/Backend/EmitLLVM.lean:274-276),
         so w0.toNat < 256; or
@@ -283,8 +284,13 @@ It is discharged in step 5 below (binding to the source), per backend:
   Consumed by O-IW's LLVM discharge. Where each part comes from: the existence of σ for each
   native return is the body simulation's (step 4, native-to-BIR direction); BIR's target safety
   (ProgramSafe, Concrete/Interfaces/Behavior.lean:8, from the registered BIR refinement and
-  source safety) says σ is not stuck, so it has an observation and is in case (a) or (b), and
-  does not on its own give σ; the encodings of w0 are EmitLLVM's, carried by the simulation.
+  source safety) says σ is not stuck, so it has an observation, and does not on its own give σ.
+  That the observation is in case (a) or (b), and not the `resourceExhausted` or instruction-trap
+  (`opTrap`) arm of RegView.terminalObservation (Concrete/Interfaces/Contracts.lean:3249-3273),
+  is part of this obligation, not ProgramSafe's: the simulation excludes the `opTrap` arm from
+  EmitLLVM's accepted subset, which refuses residual checks and addresses
+  (Concrete/Backend/EmitLLVM.lean:212-214), and a native return is not resource exhaustion.
+  The encodings of w0 are EmitLLVM's, carried by the simulation.
   ```
 
 ### The general theorem for any slice-0 aarch64-linux image
