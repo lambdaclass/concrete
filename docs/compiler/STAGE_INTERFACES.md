@@ -1796,17 +1796,23 @@ Controls (`ConcreteChecks/StageInterfaces/ZSTErasure.lean`) use carriers from by
   successful driver run `Driver.carriers (Driver.Slice1.passes profile) route input = .ok c` on
   either route, that the run has endpoints `built` and `passed` read from what it stores
   (`Driver.carriers_ssa`): the Memory passes hand on `memory` from `c.memory`, `buildSSA` hands off
-  `built` from `memory` with `built.1 = c.ssa`, the SSA passes hand on `passed` from `built`, and
-  `buildBIR`, the BIR passes and `emit` produce `c.output` from `passed`. Every payload naming
-  `built` and `passed` carries `SSAPassExact profile built passed`. The bundle's equations come from
-  the run, not from a premise. `SSAPassExact` holds of those endpoints whatever the payload. The
-  theorem does not name `c.bir`. On this branch `c.bir` is what `buildBIR` hands off. On `main`
-  since `9c6d25c7d` the carriers are the post-pass programs, so `c.bir` is the emitter's input; the
-  Memory and SSA conjuncts are restated against `main`'s carriers at the rebase.
-  `ssaPassPayload_names` proves that the producer's payload names its endpoints, and
-  `ssaPassPayload_work_le` bounds its work fields by the profile's `maxSSAWork`.
+  `built` from `memory` with `built.1 = c.ssa`, the SSA passes hand on `passed` from `built`,
+  `buildBIR` hands off the run's BIR carrier `c.bir` from `passed`, and `emit` produces `c.output`
+  from what the BIR passes hand on from `c.bir`. On this branch the run stores in `c.bir` what
+  `buildBIR` hands off, before the BIR passes. Every payload naming `built` and `passed` carries
+  `SSAPassExact profile built passed`. The bundle's equations come from the run, not from a
+  premise. `SSAPassExact` holds of those endpoints whatever the payload. On `main` since
+  `9c6d25c7d` the carriers are the post-pass programs, so `c.memory`, `c.ssa` and `c.bir` are
+  what the Memory, SSA and BIR passes hand on; the Memory, SSA and BIR conjuncts are restated
+  against `main`'s carriers at the rebase. `ssaPassPayload_names` proves that the producer's
+  payload names its endpoints. `ssaPassPayload_work_le` bounds its work fields by the profile's
+  `maxSSAWork` for a payload the producer issues at a successful `buildSSA` run and the
+  registered SSA passes' run from it (its premises `ssaBuilt` and `ran`); the producer alone
+  packages whatever work its arguments carry.
   The payload controls take the run from the bytes through `Driver.carriers`, evaluated by the
-  kernel (`Driver.KernelEval.carriers_of_test`), and every payload from the producer.
+  kernel (`Driver.KernelEval.carriers_of_test`), and every payload from the producer. The Slice 1
+  controls read the run's endpoints through `exact_of_names`; `otherBundle_notExact` reads them
+  through `Driver.carriers_ssa`, since `exact_of_names` is not stated for its bundle.
   `moveChain_payload_exact` proves on both routes of `move-chain`, for every carrier digest defined
   on all carriers, that the producer's payload names the run's endpoints and that `SSAPassExact`
   relates them. `moveChain_field_refused` proves at the checked run that the producer's payload
@@ -1938,9 +1944,15 @@ Step 9 has four parts left, in this order. None has started on this branch.
    `Concrete/Interfaces/Contracts.lean`. Retrying on `-EINTR` would edit `Runtime.lean` and
    `Contracts.lean` (the same `Concrete/Interfaces/Contracts.lean`). If the owner adopts either
    before the seal, it lands here.
+   The seal is not final until the axiom growth that part 4 records in the trusted-base golden
+   (below) is traced to the step that introduced it and disposed of: accepted, or removed. The
+   five theorems are in unpinned modules (`Concrete/Admission.lean`, `Concrete/MIR.lean`,
+   `Concrete/Memory.lean`), but the growth may enter through a pinned dependency. If removing it
+   needs a pinned file edited, that edit lands here, before the seal is final.
 3. **The single re-pin.** `scripts/checks/lib/stage_interfaces.sha256` is regenerated once, after
-   the seal, when `lake build`, `axioms.sh`, `import_fidelity` and `stage_end_to_end_audit` pass on
-   the sealed files. `stage_interfaces.sh` then passes. `import_fidelity_reseal.tsv` stays empty.
+   the seal, when `lake build`, `axioms.sh`, the trust ban (`scripts/proofs/trust_ban.sh`),
+   `import_fidelity` and `stage_end_to_end_audit` pass on the sealed files, as the reseal
+   procedure's "Re-pin last" rule requires. `stage_interfaces.sh` then passes. `import_fidelity_reseal.tsv` stays empty.
    The re-pin adds no no-libc row while the recommended design stands. No pinned file changes
    after it.
 4. **The trusted-base golden.** `scripts/checks/compiler/slice0_trusted_base.sh` fails on this
@@ -1955,15 +1967,12 @@ Step 9 has four parts left, in this order. None has started on this branch.
      and the SSA pass list without the work beside the carrier (`SSA … × Nat`, step 8).
    - Because the catalog fails, the premise-reference scan and its controls fail.
    None of the three is a pinned file, so this part comes after the re-pin and does not change
-   the manifest. The two check files are ported to the metered SSA point. The axiom growth is
-   traced to the step that introduced it and accepted or removed. The five theorems are in
-   unpinned modules (`Concrete/Admission.lean`, `Concrete/MIR.lean`, `Concrete/Memory.lean`). If
-   the trace finds that removing the growth needs a pinned file edited, that edit is made in part
-   2, before the seal and the re-pin. Then the golden is regenerated with
-   `slice0_trusted_base.sh update` and its diff is reviewed. The reseal procedure's "Re-pin
-   last" rule names the checks the re-pin follows; the trusted-base check is not one of them,
-   and this part changes neither a pinned file nor the manifest, so the re-pinned manifest
-   still matches the tree after it.
+   the manifest. The axiom growth has been traced and disposed of before the seal (part 2). The
+   two check files are ported to the metered SSA point. Then the golden is regenerated with
+   `slice0_trusted_base.sh update`, recording the disposed axiom sets, and its diff is reviewed.
+   The reseal procedure's "Re-pin last" rule names the checks the re-pin follows; the
+   trusted-base check is not one of them, and this part changes neither a pinned file nor the
+   manifest, so the re-pinned manifest still matches the tree after it.
 
 ## Writer ownership
 

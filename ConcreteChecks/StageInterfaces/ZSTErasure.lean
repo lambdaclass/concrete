@@ -261,8 +261,11 @@ theorem duplicateBlocks_released_unaccounted :
 `Driver.Slice1.SSAPassExact` relates the carrier `buildSSA` hands off to what the registered SSA
 passes hand on from it. Its evidence is the data `Driver.Slice1.SSAPassPayload`, whose fields are
 checked against the run's fields (`SSAPassPayload.Names`). The payload controls take the run from
-the bytes through the driver (`Driver.carriers`, evaluated by the kernel), its endpoints from
-`SSAPassPayload.exact_of_names`, and each payload from the producer (`ssaPassPayload`). -/
+the bytes through the driver (`Driver.carriers`, evaluated by the kernel) and each payload from
+the producer (`ssaPassPayload`). The run's endpoints come from `SSAPassPayload.exact_of_names` at
+the Slice 1 bundle's run (`moveChain_payload_exact`, `moveChain_field_refused`), and from
+`Driver.carriers_ssa` at the other bundle's run (`otherBundle_notExact`), where
+`exact_of_names` is not stated. -/
 
 /-- The endpoints of one run of `bytes` on the checked registered route are related. -/
 private theorem ssaPassExact_of_found {bytes : ByteArray}
@@ -332,7 +335,7 @@ theorem moveChain_payload_exact {G : Type}
         Driver.Slice1.ssaPassPayload ssaDigest built passed = some p ∧
         p.Names ssaDigest built passed ∧ Driver.Slice1.SSAPassExact profile built passed := by
   obtain ⟨c, ran⟩ := moveChain_ran route
-  obtain ⟨memory, built, passed, memoryRan, ssaBuilt, carrier, passedRan, -, exact⟩ :=
+  obtain ⟨memory, built, passed, memoryRan, ssaBuilt, carrier, passedRan, -, -, exact⟩ :=
     Driver.Slice1.SSAPassPayload.exact_of_names (ssaDigest := ssaDigest) ran
   obtain ⟨p, issued⟩ := issued_of_defined defined built passed
   have names := Driver.Slice1.ssaPassPayload_names issued
@@ -369,7 +372,7 @@ theorem moveChain_field_refused {G : Type}
             ssaDigest passed.1 = some q.passed ∧ q.left ≠ passed.2 ∧
             ¬ q.Names ssaDigest built passed) := by
   obtain ⟨c, ran⟩ := moveChain_ran .checked
-  obtain ⟨memory, built, passed, memoryRan, ssaBuilt, carrier, passedRan, -, -⟩ :=
+  obtain ⟨memory, built, passed, memoryRan, ssaBuilt, carrier, passedRan, -, -, -⟩ :=
     Driver.Slice1.SSAPassPayload.exact_of_names (ssaDigest := ssaDigest) ran
   obtain ⟨p, issued⟩ := issued_of_defined defined built passed
   obtain ⟨hb, hg, hq, hl⟩ := Driver.Slice1.SSAPassPayload.Names_iff.mp
@@ -445,7 +448,7 @@ theorem otherBundle_notExact {G : Type}
         p.Names ssaDigest built other ∧ ¬ Driver.Slice1.SSAPassExact profile built other := by
   obtain ⟨c, ran, leaves⟩ := Driver.KernelEval.carriers_of_test (test := otherLeavesWork)
     (passes := otherPasses) (route := .checked) (input := mkSource moveChain) (by decide +kernel)
-  obtain ⟨memory, built, other, -, -, memoryRan, ssaBuilt, carrier, otherRan, -, -, -⟩ :=
+  obtain ⟨memory, built, other, -, memoryRan, ssaBuilt, carrier, otherRan, -, -, -⟩ :=
     Driver.carriers_ssa otherPasses .checked (mkSource moveChain) ran
   obtain ⟨p, issued⟩ := issued_of_defined defined built other
   refine ⟨c, ran, memory, built, other, p, memoryRan, ssaBuilt, carrier, otherRan, issued,

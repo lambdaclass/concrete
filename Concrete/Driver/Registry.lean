@@ -525,22 +525,22 @@ theorem mapError_bind_ok {ε ε' α β : Type _} {x : Except ε α} {f : ε → 
 /-- **The SSA endpoints of a run**, on either route, read from what the run stores. The Memory
 passes hand on `memory` from the run's Memory carrier `c.memory`, `buildSSA` hands off `built`
 from `memory`, and `built`'s carrier is the run's `c.ssa`. The SSA passes hand on `passed` from
-`built`. `buildBIR` builds `bir` from `passed`, the BIR passes hand on `bir'`, and the emitter's
-output from `bir'` is the run's output `c.output`. Every stage is a function, so the run
-determines each carrier named here. The run's `c.bir` is not named. On this branch it is `bir`,
-what `buildBIR` hands off. On `main` since `9c6d25c7d` the carriers are the post-pass programs, so
-`c.bir` is the emitter's input `bir'`, `c.memory` is `memory` and `c.ssa` is `passed.1`: the
-Memory and SSA conjuncts are restated against those when this branch is rebased, and the
-emitter conjunct is unchanged. -/
+`built`. `buildBIR` hands off the run's BIR carrier `c.bir` from `passed` (on this branch the run
+stores what `buildBIR` hands off, before the BIR passes), the BIR passes hand on `bir'` from
+`c.bir`, and the emitter's output from `bir'` is the run's output `c.output`. Every stage is a
+function, so the run determines each carrier named here. On `main` since `9c6d25c7d` the carriers
+are the post-pass programs, so `c.memory` is `memory`, `c.ssa` is `passed.1` and `c.bir` is the
+emitter's input `bir'`: when this branch is rebased the Memory, SSA and BIR conjuncts are restated
+against those, and the emitter conjunct is unchanged. -/
 theorem carriers_ssa {slice : Slice} {profile : Profile} (passes : Passes slice profile)
     (route : Route) (input : Source) {c : Carriers slice profile}
     (ran : carriers passes route input = .ok c) :
-    ∃ memory built passed bir bir',
+    ∃ memory built passed bir',
       (registry passes).memoryPasses.run c.memory = .ok memory ∧
       (registry passes).buildSSA.run memory = .ok built ∧ built.1 = c.ssa ∧
       (registry passes).ssaPasses.run built = .ok passed ∧
-      (registry passes).buildBIR.run passed = .ok bir ∧
-      (registry passes).birPasses.run bir = .ok bir' ∧
+      (registry passes).buildBIR.run passed = .ok c.bir ∧
+      (registry passes).birPasses.run c.bir = .ok bir' ∧
       (registry passes).emit.run bir' = .ok c.output := by
   let r := registry passes
   have tail : ∀ {lowered : MIR (sliceLoweringLanguage slice) profile},
@@ -553,10 +553,10 @@ theorem carriers_ssa {slice : Slice} {profile : Profile} (passes : Passes slice 
         ((r.birPasses.run bir).mapError Failure.pass).bind fun bir' =>
         ((r.emit.run bir').mapError Failure.stage).bind fun output =>
           pure ⟨lowered, memory, ssa.1, bir, output⟩) = .ok c →
-      ∃ memory built passed bir bir', r.memoryPasses.run c.memory = .ok memory ∧
+      ∃ memory built passed bir', r.memoryPasses.run c.memory = .ok memory ∧
         r.buildSSA.run memory = .ok built ∧ built.1 = c.ssa ∧
-        r.ssaPasses.run built = .ok passed ∧ r.buildBIR.run passed = .ok bir ∧
-        r.birPasses.run bir = .ok bir' ∧ r.emit.run bir' = .ok c.output := by
+        r.ssaPasses.run built = .ok passed ∧ r.buildBIR.run passed = .ok c.bir ∧
+        r.birPasses.run c.bir = .ok bir' ∧ r.emit.run bir' = .ok c.output := by
     intro lowered ran
     obtain ⟨_, _, ran⟩ := mapError_bind_ok ran
     obtain ⟨_, _, ran⟩ := mapError_bind_ok ran
@@ -567,7 +567,7 @@ theorem carriers_ssa {slice : Slice} {profile : Profile} (passes : Passes slice 
     obtain ⟨bir', birPasses, ran⟩ := mapError_bind_ok ran
     obtain ⟨_, emitted, ran⟩ := mapError_bind_ok ran
     cases ran
-    exact ⟨memory', built, passed, bir, bir', memoryPasses, buildSSA, rfl, ssaPasses, buildBIR,
+    exact ⟨memory', built, passed, bir', memoryPasses, buildSSA, rfl, ssaPasses, buildBIR,
       birPasses, emitted⟩
   simp only [carriers, bind_eq] at ran
   obtain ⟨_, _, ran⟩ := mapError_bind_ok ran
