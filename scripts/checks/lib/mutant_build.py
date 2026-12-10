@@ -230,12 +230,13 @@ def _flags(options, where):
     return flags
 
 
-def _targets():
-    """[(owner, roots, globs, {option: value})] in Lake's lookup order: libraries, then executables."""
-    config = tomllib.loads(LAKEFILE.read_text(encoding="utf-8"))
+def _targets(lakefile=LAKEFILE):
+    """[(owner, roots, globs, {option: value})] of a lakefile.toml in Lake's lookup order: libraries,
+    then executables. A field mutant_build does not model (srcDir, buildDir, ...) is refused."""
+    config = tomllib.loads(lakefile.read_text(encoding="utf-8"))
     unknown = config.keys() - PACKAGE_FIELDS
     if unknown:
-        raise HarnessError(f"{LAKEFILE}: package fields {sorted(unknown)} are not modelled by mutant_build")
+        raise HarnessError(f"{lakefile}: package fields {sorted(unknown)} are not modelled by mutant_build")
     package = _flags(config.get("leanOptions", {}), "package")
     targets = []
     for kind, fields, entries in (("lean_lib", LIBRARY_FIELDS, config.get("lean_lib", [])),
@@ -243,7 +244,7 @@ def _targets():
         for entry in entries:
             unknown = entry.keys() - fields
             if unknown:
-                raise HarnessError(f"{LAKEFILE}: {kind} {entry.get('name')} fields {sorted(unknown)} "
+                raise HarnessError(f"{lakefile}: {kind} {entry.get('name')} fields {sorted(unknown)} "
                                    "are not modelled by mutant_build")
             if kind == "lean_lib":
                 roots = entry.get("roots", [entry["name"]])
@@ -257,62 +258,74 @@ def _targets():
     return targets
 
 
+def _glob_modules(directory, globs, lakefile):
+    """The modules Lake builds for a target's globs, with sources under `directory`: `X` itself,
+    `X.*` for X and every module below it, `X.+` for every module below it."""
+    found = set()
+    for glob in globs:
+        base = glob[:-2] if glob.endswith((".*", ".+")) else glob
+        if not glob.endswith(".+"):
+            if not (directory / source_path(base)).is_file():
+                raise HarnessError(f"{lakefile}: target module {base} has no source file")
+            found.add(base)
+        if glob.endswith((".*", ".+")):
+            below = sorted(".".join(path.relative_to(directory).with_suffix("").parts)
+                           for path in (directory / Path(*base.split("."))).rglob("*.lean"))
+            if not below:
+                raise HarnessError(f"{lakefile}: glob {glob} matches no module")
+            found.update(below)
+    return found
+
+
 def workspace_modules():
     """Every module Lake builds for the lakefile's targets, sorted: each library's glob modules
-    (`X` itself, `X.*` for X and every module below it, `X.+` for every module below it, found
-    as source files under the repository) and each executable's root module."""
+    (found as source files under the repository) and each executable's root module."""
     found = set()
     for _, _, globs, _ in _targets():
-        for glob in globs:
-            base = glob[:-2] if glob.endswith((".*", ".+")) else glob
-            if not glob.endswith(".+"):
-                if not (ROOT / source_path(base)).is_file():
-                    raise HarnessError(f"{LAKEFILE}: target module {base} has no source file")
-                found.add(base)
-            if glob.endswith((".*", ".+")):
-                directory = ROOT / Path(*base.split("."))
-                below = sorted(".".join(path.relative_to(ROOT).with_suffix("").parts)
-                               for path in directory.rglob("*.lean"))
-                if not below:
-                    raise HarnessError(f"{LAKEFILE}: glob {glob} matches no module")
-                found.update(below)
+        found |= _glob_modules(ROOT, globs, LAKEFILE)
     return sorted(found)
 
 
 def package_targets():
-    """Lake target specs for the Lean modules of every pinned package's default targets, which the
-    package's `lake build` builds: a library as `pkg/lib`, an executable as its root module
-    `@pkg/+root` (its modules, without compiling or linking the executable). Packages come from
-    lake-manifest.json, each configured by its lakefile.toml; a package without one, a default target
-    it does not declare and a duplicated target name are refused."""
+    """Rows `spec<TAB>library<TAB>module`, one per Lean module of every pinned package's default
+    targets, which the package's `lake build` builds. `spec` is the Lake target that builds the
+    module: a library as `pkg/lib`, an executable as its root module `@pkg/+root` (its modules,
+    without compiling or linking the executable). `library` is the absolute directory of the
+    package's .olean files (Lake's default build directory: a lakefile that moves it or its
+    sources is refused by `_targets`), where `module` must be looked up: a package module can
+    share its name with a project module (`Main`). Packages come from lake-manifest.json, each
+    configured by its lakefile.toml; a package without one, no default target, a default target
+    it does not declare, a default listed twice and a duplicated target name are refused."""
     manifest = json.loads((ROOT / "lake-manifest.json").read_text(encoding="utf-8"))
     directory = ROOT / manifest.get("packagesDir", ".lake/packages")
-    specs = []
+    rows = []
     for entry in manifest["packages"]:
         name = entry["name"].removeprefix("\u00ab").removesuffix("\u00bb")
-        lakefile = directory / name / "lakefile.toml"
+        source = directory / name
+        lakefile = source / "lakefile.toml"
         if not lakefile.is_file():
             raise HarnessError(f"pinned package {name} has no {lakefile.relative_to(ROOT)}")
         config = tomllib.loads(lakefile.read_text(encoding="utf-8"))
         declared = {}
-        for kind in ("lean_lib", "lean_exe"):
-            for target in config.get(kind, []):
-                if target["name"] in declared:
-                    raise HarnessError(f"{lakefile.relative_to(ROOT)}: target {target['name']} is declared twice")
-                declared[target["name"]] = (kind, target)
+        for target, roots, globs, _ in _targets(lakefile):
+            if target in declared:
+                raise HarnessError(f"{lakefile.relative_to(ROOT)}: target {target} is declared twice")
+            declared[target] = (roots, globs)
         defaults = config.get("defaultTargets", [])
         if not defaults:
             raise HarnessError(f"{lakefile.relative_to(ROOT)}: no default targets")
+        if len(set(defaults)) != len(defaults):
+            raise HarnessError(f"{lakefile.relative_to(ROOT)}: a default target is listed twice in {defaults}")
         for default in defaults:
             if default not in declared:
                 raise HarnessError(f"{lakefile.relative_to(ROOT)}: default target {default} is not a "
                                    "lean_lib or lean_exe it declares")
-            kind, target = declared[default]
-            if kind == "lean_lib":
-                specs.append(f"{name}/{default}")
-            else:
-                specs.append(f"@{name}/+{target.get('root', default)}")
-    return specs
+            roots, globs = declared[default]
+            # `_targets` gives an executable no library roots and its root module as its one glob.
+            spec = f"{name}/{default}" if roots else f"@{name}/+{globs[0]}"
+            library = source / ".lake/build/lib/lean"
+            rows += [f"{spec}\t{library}\t{module}" for module in sorted(_glob_modules(source, globs, lakefile))]
+    return rows
 
 
 def _prefix(root, module):
@@ -757,8 +770,8 @@ def build_variants(variants, observe, env=None, jobs=None):
 
 if __name__ == "__main__":
     # `python3 -I mutant_build.py workspace-modules`: the modules the lakefile's targets build.
-    # `python3 -I mutant_build.py package-targets`: Lake specs of the pinned packages' default
-    # targets' modules (`package_targets`).
+    # `python3 -I mutant_build.py package-targets`: the pinned packages' default targets' modules,
+    # with the Lake spec that builds each and the library holding it (`package_targets`).
     # `python3 -I mutant_build.py peak-control`: the peak conversion control (`peak_control`).
     if sys.argv[1:] not in (["workspace-modules"], ["package-targets"], ["peak-control"]):
         sys.exit("usage: mutant_build.py workspace-modules | package-targets | peak-control")

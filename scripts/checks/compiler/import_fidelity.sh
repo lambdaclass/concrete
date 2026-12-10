@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Import fidelity (ISS-0085), over every module the lakefile's targets build:
+# Import fidelity (ISS-0085), over every module the lakefile's targets build and every module of
+# each pinned Lake package's default targets, with everything they import (a module is its .olean
+# file: the project's `Main` and lean-compiler-backend's `Main` are two modules):
 # - census: no two modules export one declaration with different bodies, except the rows of
 #   import_fidelity_exceptions.tsv; no row is stale, and no row pairs two unsealed modules this
 #   project owns (its own, or a pinned Lake package's);
@@ -17,20 +19,25 @@ work=$(mktemp -d)
 BOUNDED_PARENT="$work"
 source scripts/checks/lib/bounded.sh
 trap 'bounded_summary; rm -rf "$work"' EXIT
-# The probed roots are every module the lakefile's targets build (libraries' roots and globs, the
-# executable's root), read from lakefile.toml by mutant_build, never a hand-written list. Dynamic
-# imports are invisible to Lake's import scan, so build exactly these roots first.
-# The census and owners modes read every .olean under the pinned packages' library directories, so
-# this script builds the package population it must cover instead of relying on an earlier step
-# (on a clean build directory that is the whole population): the modules of
-# each pinned package's default targets (mutant_build package-targets, from the package's
-# lakefile.toml; for lean-compiler-backend the lcb executable's root and its imports, without
-# linking it).
+# The audited roots, read by mutant_build, never a hand-written list: every module the lakefile's
+# targets build (libraries' roots and globs, the executable's root; workspace-modules) and every
+# module of each pinned package's default targets (package-targets, from the package's
+# lakefile.toml; for lean-compiler-backend the lcb executable's root `Main` and its imports,
+# without linking it). Both checks read these roots and everything they import, and nothing else.
+# Dynamic imports are invisible to Lake's import scan, so build exactly these roots first.
+# A package module is looked up in its package's library first (the probe's `+DIR` argument): the
+# project and lean-compiler-backend each have a module `Main`, and `lake env`'s LEAN_PATH, which
+# lists the package library first, finds only the package's. The project's roots are therefore
+# looked up in the project library first.
 mapfile -t roots < <(python3 -I scripts/checks/lib/mutant_build.py workspace-modules)
 [ "${#roots[@]}" -gt 0 ] || { echo "import fidelity: lakefile.toml names no module" >&2; exit 1; }
-mapfile -t package_targets < <(python3 -I scripts/checks/lib/mutant_build.py package-targets)
-[ "${#package_targets[@]}" -gt 0 ] || { echo "import fidelity: no pinned package target" >&2; exit 1; }
-bounded_run -i /dev/null 1800 -- lake build "${roots[@]}" "${package_targets[@]}"
+mapfile -t package_rows < <(python3 -I scripts/checks/lib/mutant_build.py package-targets)
+[ "${#package_rows[@]}" -gt 0 ] || { echo "import fidelity: no pinned package target" >&2; exit 1; }
+mapfile -t package_specs < <(printf '%s\n' "${package_rows[@]}" | cut -f1 | sort -u)
+# `+LIBRARY MODULE...` per package library, in mutant_build's order.
+mapfile -t package_roots < <(printf '%s\n' "${package_rows[@]}" |
+  awk -F '\t' '$2 != last { print "+" $2; last = $2 } { print $3 }')
+bounded_run -i /dev/null 1800 -- lake build "${roots[@]}" "${package_specs[@]}"
 # Sealed modules: the pinned stage-interface manifest (scripts/checks/stage_interfaces.sh).
 awk '{ sub(/\.lean$/, "", $2); gsub("/", ".", $2); print $2 }' scripts/checks/lib/stage_interfaces.sha256 \
   >"$work/sealed.txt"
@@ -87,8 +94,7 @@ open Lean
 -- Use the private kernel data, as Lean does for a non-module import.
 -- Read it directly so duplicate realizations are still attributed to their
 -- exporting modules. Older, non-module files store all declarations in one part.
-def readDeclarations (moduleName : Name) : IO ModuleData := do
-  let path ← findOLean moduleName
+def readDeclarations (moduleName : Name) (path : System.FilePath) : IO ModuleData := do
   let (data, _) ← readModuleData path
   if !data.isModule then
     return data
@@ -118,15 +124,42 @@ def sameTheoremStatement : ConstantInfo → ConstantInfo → Bool
   | .thmInfo left, .thmInfo right => left.levelParams == right.levelParams && left.type == right.type
   | _, _ => false
 
-/-- A project module is one whose `.olean` Lean finds under the project library (`-`: none). -/
-def isProjectModule (projectLib : String) (moduleName : Name) : IO Bool := do
-  if projectLib == "-" then
-    return false
-  try
-    let path ← findOLean moduleName
-    return path.toString.startsWith (projectLib ++ "/")
-  catch _ =>
-    return false
+/-- Where search path `sp` finds a module's `.olean` (Lean's `findOLean` over a given path). -/
+def findOLeanIn (sp : SearchPath) (moduleName : Name) : IO System.FilePath := do
+  let some path ← sp.findWithExt "olean" moduleName
+    | throw (IO.userError s!"no .olean of {moduleName} in {sp}")
+  unless ← path.pathExists do
+    throw (IO.userError s!"no .olean of {moduleName} at {path}")
+  return path
+
+/-- A file under library directory `lib` (`-`: none): a project module's `.olean` under the project
+library, a pinned package's under the packages directory. -/
+def isUnder (lib path : String) : Bool :=
+  lib != "-" && path.startsWith (lib ++ "/")
+
+/-- The roots grouped by the search path they are looked up in, with their imports. A root `M` is
+looked up in the search path the probe starts with (the toolchain's and `LEAN_PATH`); after an
+argument `+DIR`, the roots are looked up in `DIR` first, then in that path. A module is identified
+by its `.olean` file, not by its name: two packages can each have a module of one name (the
+project's executable root `Main` and lean-compiler-backend's), and `LEAN_PATH` alone finds only
+one of them. A `+DIR` that is no directory or has no root after it is refused. -/
+def populations (base : SearchPath) (roots : List String) : IO (Array (SearchPath × Array Name)) := do
+  let mut groups : Array (SearchPath × Array Name) := #[(base, #[])]
+  for root in roots do
+    if root.startsWith "+" then
+      let directory : System.FilePath := s!"{root.drop 1}"
+      unless ← directory.isDir do
+        throw (IO.userError s!"root directory {directory} is not a directory")
+      if groups.size > 1 && groups.back!.2.isEmpty then
+        throw (IO.userError s!"no root after +{groups.back!.1.head!}")
+      groups := groups.push (directory :: base, #[])
+    else if root.isEmpty then
+      throw (IO.userError "empty root module name")
+    else
+      groups := groups.modify (groups.size - 1) fun (sp, names) => (sp, names.push root.toName)
+  if groups.back!.2.isEmpty then
+    throw (IO.userError "no root module after the last search-path argument")
+  return groups.filter (!·.2.isEmpty)
 
 /-- `A.B.C ↦ A.SealedEquations.B.C`: the equation owner of a sealed definer. -/
 def sealedOwner (definer : Name) : Option Name :=
@@ -148,7 +181,9 @@ partial def baseOf (env : Environment) : Name → Option Name
 
 def census (projectLib depRoot : String) (sealed : NameSet) (exceptions : String)
     (roots : List String) : IO UInt32 := do
+  let base ← searchPathRef.get
   let mut pending : Std.HashSet String := {}
+  let mut rows : Array (String × String × String) := #[]
   let mut status : UInt32 := 0
   -- Each row names the declaration, the sorted module pair, and their respective
   -- body digests, followed by the tracking issue and an explanation.
@@ -159,29 +194,31 @@ def census (projectLib depRoot : String) (sealed : NameSet) (exceptions : String
     if decl.isEmpty || left.isEmpty || left >= right || !isDigest leftDigest ||
         !isDigest rightDigest || cause.trimAscii.isEmpty || pending.contains key then
       throw (IO.userError s!"invalid or duplicate ISS-0085 exception in {exceptions}: {line}")
-    -- A module this project changes: its own, or one of a pinned Lake package (`owners`).
-    let unsealedOwned (m : String) : IO Bool := do
-      return ((← isProjectModule projectLib m.toName) || (← isProjectModule depRoot m.toName)) &&
-        !sealed.contains m.toName
-    if (← unsealedOwned left) && (← unsealedOwned right) then
-      IO.eprintln s!"exception row between unsealed owned modules at {key}: realize the definition's equations in one module both import"
-      status := 1
     pending := pending.insert key
-  let mut seen : NameSet := {}
-  let mut todo := roots.map String.toName
+    rows := rows.push (key, left, right)
+  -- Every module file the roots reach, each looked up in its root's search path; `files` lists the
+  -- files found for each module name.
+  let mut seen : Std.HashSet String := {}
+  let mut files : Std.HashMap Name (List System.FilePath) := {}
+  let mut todo : List (Name × SearchPath) := []
+  for (sp, names) in ← populations base roots do
+    todo := todo ++ names.toList.map (·, sp)
   let mut declarations : Std.HashMap Name (List (String × ConstantInfo)) := {}
-  while let moduleName :: rest := todo do
+  while let (moduleName, sp) :: rest := todo do
     todo := rest
-    if seen.contains moduleName then
+    let path ← findOLeanIn sp moduleName
+    if seen.contains path.toString then
       continue
-    seen := seen.insert moduleName
-    let data ← readDeclarations moduleName
-    todo := data.imports.toList.map (·.module) ++ todo
+    seen := seen.insert path.toString
+    files := files.insert moduleName (path :: (files[moduleName]?.getD []))
+    let data ← readDeclarations moduleName path
+    todo := data.imports.toList.map (·.module, sp) ++ todo
     let moduleLabel := moduleName.toString
     for decl in data.constants do
       let previous := declarations[decl.name]?.getD []
       for (otherLabel, other) in previous do
-        if decl == other then
+        -- Two files of one module name (each package's `Main`) are never imported together.
+        if decl == other || otherLabel == moduleLabel then
           continue
         let ((left, leftDecl), (right, rightDecl)) :=
           if moduleLabel < otherLabel then ((moduleLabel, decl), (otherLabel, other))
@@ -194,9 +231,32 @@ def census (projectLib depRoot : String) (sealed : NameSet) (exceptions : String
           IO.eprintln s!"shared declaration differs at {key}"
           status := 1
       declarations := declarations.insert decl.name ((moduleLabel, decl) :: previous)
+  -- A row names modules by name, so it may not name one of two files; a row between two unsealed
+  -- modules this project changes (its own, or a pinned Lake package's, as in `owners`) is refused.
+  -- A module no root reaches (a stale row's) is looked up as Lean would; one that has no file is
+  -- not owned.
+  let unsealedOwned (m : String) : IO Bool := do
+    let path? ← match files[m.toName]? with
+      | some [path] => pure (some path)
+      | _ => try pure (some (← findOLeanIn base m.toName)) catch _ => pure none
+    let some path := path? | return false
+    return (isUnder projectLib path.toString || isUnder depRoot path.toString) && !sealed.contains m.toName
+  for (key, left, right) in rows do
+    for m in [left, right] do
+      if let some (_ :: _ :: _) := files[m.toName]? then
+        IO.eprintln s!"exception row at {key} names {m}, which is more than one module file"
+        status := 1
+    if (← unsealedOwned left) && (← unsealedOwned right) then
+      IO.eprintln s!"exception row between unsealed owned modules at {key}: realize the definition's equations in one module both import"
+      status := 1
   for key in pending do
     IO.eprintln s!"stale ISS-0085 exception at {key}"
     status := 1
+  -- A passing run prints the module files it read: all, the project's, the pinned packages', and
+  -- the module names with more than one file.
+  if status == 0 then
+    let paths := seen.toList
+    IO.println s!"{paths.length} {(paths.filter (isUnder projectLib ·)).length} {(paths.filter (isUnder depRoot ·)).length} {(files.toList.filter (·.2.length > 1)).length}"
   return status
 
 /-- `_private.A.B.0.rest ↦ A.B`: the module whose private scope a private name belongs to. -/
@@ -262,16 +322,6 @@ def owners (projectLib depRoot : String) (sealed : NameSet) (pins : String)
     pinnedNames := pinnedNames.insert name line
   -- Load the environment extensions: some reserved-name predicates read them (matcher info for
   -- `match_<n>.congr_eq_<m>`, sparse-casesOn info for `else_eq`).
-  unsafe enableInitializersExecution
-  let env ← importModules (roots.toArray.map ({ module := ·.toName })) {} (loadExts := true)
-  let names := env.header.moduleNames
-  let mut project : NameSet := {}
-  let mut package : NameSet := {}
-  for moduleName in names do
-    if ← isProjectModule projectLib moduleName then
-      project := project.insert moduleName
-    else if ← isProjectModule depRoot moduleName then
-      package := package.insert moduleName
   let mut status : UInt32 := 0
   let mut checked := 0
   let mut packageOwned := 0
@@ -279,72 +329,100 @@ def owners (projectLib depRoot : String) (sealed : NameSet) (pins : String)
   let mut sealedPrivate := 0
   let mut ownDefinition := 0
   let mut matcherSupport := 0
-  for h : index in [0:names.size] do
-    let moduleName := names[index]
-    unless project.contains moduleName || package.contains moduleName do
-      continue
-    if let some definer := ownerFor? moduleName then
-      unless sealed.contains definer && project.contains definer do
-        IO.eprintln s!"{moduleName} is an equation-owner module, but {definer} is not a sealed project module"
-        status := 1
+  -- The project and package module files checked, over all populations: a file two populations
+  -- import is checked once.
+  let mut done : Std.HashSet String := {}
+  let mut projectFiles := 0
+  let mut packageFiles := 0
+  -- One environment per population: two modules of one name cannot be imported together.
+  for (sp, rootNames) in ← populations (← searchPathRef.get) roots do
+    searchPathRef.set sp
+    -- Each import consumes the permission.
+    unsafe enableInitializersExecution
+    let env ← importModules (rootNames.map ({ module := · })) {} (loadExts := true)
+    let names := env.header.moduleNames
+    let mut project : NameSet := {}
+    let mut package : NameSet := {}
+    let mut fresh : NameSet := {}
+    for moduleName in names do
+      let path := (← findOLeanIn sp moduleName).toString
+      if isUnder projectLib path then
+        project := project.insert moduleName
+      else if isUnder depRoot path then
+        package := package.insert moduleName
+      else
         continue
-    for name in env.header.moduleData[index]!.constNames do
-      -- A name private to its exporter is reserved when its user name is: Lean's predicates miss
-      -- `_private.<E>.0.f.eq_1` of an imported `f` (its prefix is no declaration), the
-      -- realization this check exists to catch.
-      let own := privateModule? name == some moduleName
-      unless isReservedName env name || (own && isReservedName env (privateToUserName name)) do
+      unless done.contains path do
+        done := done.insert path
+        fresh := fresh.insert moduleName
+        if project.contains moduleName then projectFiles := projectFiles + 1
+        else packageFiles := packageFiles + 1
+    for h : index in [0:names.size] do
+      let moduleName := names[index]
+      unless fresh.contains moduleName do
         continue
-      if own then
-        match ← classifyOwn env moduleName name with
-        | .definition => ownDefinition := ownDefinition + 1
-        | .matcherSupport => matcherSupport := matcherSupport + 1
-        | .other base definer =>
-          IO.eprintln s!"reserved name {name} private to {moduleName} belongs to {base} of {definer}: neither {moduleName}'s own definition nor matcher support"
+      if let some definer := ownerFor? moduleName then
+        unless sealed.contains definer && project.contains definer do
+          IO.eprintln s!"{moduleName} is an equation-owner module, but {definer} is not a sealed project module"
           status := 1
-        continue
-      let some base := baseOf env name
-        | throw (IO.userError s!"reserved name {name} of {moduleName} has no base declaration")
-      let some definerIndex := env.getModuleIdxFor? base
-        | continue
-      let definer := names[definerIndex.toNat]!
-      if definer == moduleName then
-        if package.contains definer then packageOwned := packageOwned + 1
-        continue
-      if package.contains definer then
-        IO.eprintln s!"equation lemma {name} of {definer} is exported by {moduleName}, not by its owner {definer}"
-        status := 1
-        continue
-      unless project.contains definer do
-        continue
-      checked := checked + 1
-      let owner := if sealed.contains definer then (sealedOwner definer).getD definer else definer
-      if moduleName == owner then
-        continue
-      if sealed.contains definer && (sealed.contains moduleName || isPrivateName name) then
-        let key := s!"{definer}\t{moduleName}\t{name}"
-        if pending.contains key then
-          pending := pending.erase key
-          if sealed.contains moduleName then sealedPairs := sealedPairs + 1
-          else sealedPrivate := sealedPrivate + 1
-        else
-          IO.eprintln s!"reseal item {name} of {definer} exported by {moduleName} is not pinned"
+          continue
+      for name in env.header.moduleData[index]!.constNames do
+        -- A name private to its exporter is reserved when its user name is: Lean's predicates miss
+        -- `_private.<E>.0.f.eq_1` of an imported `f` (its prefix is no declaration), the
+        -- realization this check exists to catch.
+        let own := privateModule? name == some moduleName
+        unless isReservedName env name || (own && isReservedName env (privateToUserName name)) do
+          continue
+        if own then
+          match ← classifyOwn env moduleName name with
+          | .definition => ownDefinition := ownDefinition + 1
+          | .matcherSupport => matcherSupport := matcherSupport + 1
+          | .other base definer =>
+            IO.eprintln s!"reserved name {name} private to {moduleName} belongs to {base} of {definer}: neither {moduleName}'s own definition nor matcher support"
+            status := 1
+          continue
+        let some base := baseOf env name
+          | throw (IO.userError s!"reserved name {name} of {moduleName} has no base declaration")
+        let some definerIndex := env.getModuleIdxFor? base
+          | continue
+        let definer := names[definerIndex.toNat]!
+        if definer == moduleName then
+          if package.contains definer then packageOwned := packageOwned + 1
+          continue
+        if package.contains definer then
+          IO.eprintln s!"equation lemma {name} of {definer} is exported by {moduleName}, not by its owner {definer}"
           status := 1
-        continue
-      IO.eprintln s!"equation lemma {name} of {definer} is exported by {moduleName}, not by its owner {owner}"
-      status := 1
+          continue
+        unless project.contains definer do
+          continue
+        checked := checked + 1
+        let owner := if sealed.contains definer then (sealedOwner definer).getD definer else definer
+        if moduleName == owner then
+          continue
+        if sealed.contains definer && (sealed.contains moduleName || isPrivateName name) then
+          let key := s!"{definer}\t{moduleName}\t{name}"
+          if pending.contains key then
+            pending := pending.erase key
+            if sealed.contains moduleName then sealedPairs := sealedPairs + 1
+            else sealedPrivate := sealedPrivate + 1
+          else
+            IO.eprintln s!"reseal item {name} of {definer} exported by {moduleName} is not pinned"
+            status := 1
+          continue
+        IO.eprintln s!"equation lemma {name} of {definer} is exported by {moduleName}, not by its owner {owner}"
+        status := 1
   for key in pending do
     IO.eprintln s!"stale reseal item {key}"
     status := 1
   if status == 0 then
-    IO.println s!"{checked} {sealedPairs} {sealedPrivate} {ownDefinition} {matcherSupport} {packageOwned}"
+    IO.println s!"{checked} {sealedPairs} {sealedPrivate} {ownDefinition} {matcherSupport} {packageOwned} {projectFiles} {packageFiles}"
   return status
 
 /-- The declarations each root module exports itself, except those private to the root (the
 toolchain-bump fixture). -/
 def exports (roots : List String) : IO UInt32 := do
   for root in roots do
-    let data ← readDeclarations root.toName
+    let data ← readDeclarations root.toName (← findOLean root.toName)
     for name in data.constNames do
       unless privateModule? name == some root.toName do
         IO.println s!"{root}\t{name}"
@@ -467,12 +545,28 @@ run_cmd liftCoreM do
     addDecl (.thmDecl { name, levelParams := [], type := mkConst ``True, value := mkConst ``True.intro })
 LEAN
 
+# Two more modules named Main, each in its own library as a pinned package's executable root is:
+# one realizes countOperand.eq_2 (census), the other uses Eq.Defs without an owner (owners). Both
+# share the declaration `sameName` with the disposable project's Main, with another body.
+mkdir -p "$work/census-package" "$work/owners-package"
+main_module() {
+  printf 'prelude\nimport CensusNeither\n%s\ndef sameName : Bool := %s\n' "$1" "$2"
+}
+main_module "" true >"$work/Main.lean"
+{ main_module "" false
+  echo 'theorem Main_countOperand : countOperand .wrapping = false := by simp only [countOperand]'
+} >"$work/census-package/Main.lean"
+{ main_module "import Eq.Defs" false; uses T; } >"$work/owners-package/Main.lean"
+
 for module in CensusNeither CensusReference CensusConsumer CensusThird Eq/Defs Eq/Owned \
-    Eq/SealedEquations/Defs Eq/UseBare Eq/UseOwned Eq/UseSealed Eq/UsePlant; do
+    Eq/SealedEquations/Defs Eq/UseBare Eq/UseOwned Eq/UseSealed Eq/UsePlant Main \
+    census-package/Main owners-package/Main; do
+  library=$work
+  case $module in */Main) library=$work/${module%/Main}; module=Main ;; esac
   bounded_run -i /dev/null 120 -- lake env bash -c '
-    export LEAN_PATH="$1:$LEAN_PATH"
-    exec lean --root="$1" -DwarningAsError=true -DautoImplicit=false -o "$1/$2.olean" "$1/$2.lean"
-  ' _ "$work" "$module"
+    export LEAN_PATH="$1:$2:$LEAN_PATH"
+    exec lean --root="$1" -DwarningAsError=true -DautoImplicit=false -o "$1/$3.olean" "$1/$3.lean"
+  ' _ "$library" "$work" "$module"
 done
 
 # Lake supplies the dependency search path. Add the disposable modules to it
@@ -503,6 +597,7 @@ equation=countOperand.eq_2
 consumer_digest=2a9aac725ce467f0dd2c721c4923f78acfb51b2221ba2913f279f7f36131e5df
 reference_digest=81be9b010655cb7d05c6230fd127addffeaad7ae4f7087f2fa0f0366b8e7b918
 third_digest=bad5bcfdfcdbb00532fac6438e536ca37fbbb819df29da92238821f66b2007d0
+package_digest=7ba29b8c227e7f5b61f40e0be944f72669d63dad03e610ffc19b9365eaac6040
 pair="$equation"$'\t'"CensusConsumer"$'\t'"CensusReference"$'\t'"$consumer_digest"$'\t'"$reference_digest"
 expect_rejection unlisted "shared declaration differs at $pair" \
   "${census[@]}" "$work/empty.tsv" CensusReference CensusConsumer
@@ -556,7 +651,7 @@ expect_counts() {
   fi
   echo "ISS-0085 control: $control"
 }
-expect_counts owned "0 0 0 10 4 0" owners "$work" - "$work/no-sealed.txt" "$work/empty.tsv" Eq.UseOwned
+expect_counts owned "0 0 0 10 4 0 2 0" owners "$work" - "$work/no-sealed.txt" "$work/empty.tsv" Eq.UseOwned
 # The names Lean 4.35 realizes for these uses; a toolchain bump that changes them fails below.
 private_names="_private.Eq.Defs.0.T.hid.eq_1 _private.Eq.Defs.0.T.hid.eq_2 _private.Eq.Defs.0.T.hid.eq_def"
 public_names="T.len.eq_1 T.len.eq_2 T.len.eq_def T.len.induct T.len.induct_unfolding
@@ -578,7 +673,7 @@ lines() {
 }
 # shellcheck disable=SC2086
 rows Eq.UseSealed $private_names >"$work/pins-private.tsv"
-expect_counts sealed-owner "30 0 3 0 14 0" owners "$work" - "$work/sealed-defs.txt" "$work/pins-private.tsv" Eq.UseSealed
+expect_counts sealed-owner "30 0 3 0 14 0 3 0" owners "$work" - "$work/sealed-defs.txt" "$work/pins-private.tsv" Eq.UseSealed
 # shellcheck disable=SC2086
 expect_rejection unpinned-private-of-sealed "$(lines 'reseal item NAME of Eq.Defs exported by Eq.UseSealed is not pinned' $private_names)" \
   owners "$work" - "$work/sealed-defs.txt" "$work/empty.tsv" Eq.UseSealed
@@ -610,7 +705,7 @@ expect_rejection unpinned-sealed-to-sealed "$(lines 'reseal item NAME of Eq.Defs
   owners "$work" - "$work/sealed-both.txt" "$work/empty.tsv" Eq.UseBare
 # shellcheck disable=SC2086
 rows Eq.UseBare $public_names $private_names >"$work/pins-both.tsv"
-expect_counts pinned-sealed-to-sealed "22 22 0 0 7 0" owners "$work" - "$work/sealed-both.txt" "$work/pins-both.tsv" Eq.UseBare
+expect_counts pinned-sealed-to-sealed "22 22 0 0 7 0 2 0" owners "$work" - "$work/sealed-both.txt" "$work/pins-both.tsv" Eq.UseBare
 expect_rejection owner-of-unsealed "Eq.SealedEquations.Defs is an equation-owner module, but Eq.Defs is not a sealed project module" \
   owners "$work" - "$work/no-sealed.txt" "$work/empty.tsv" Eq.SealedEquations.Defs
 # A reserved name of another module's definition, private to its exporter, is neither the
@@ -626,18 +721,47 @@ expect_rejection name-pinned-twice "uncaught exception: reseal item _private.Eq.
 # is the definer, so an owned definition leaves its importer nothing and the ownerless one's
 # importer is refused for every name, public or private; an exception row between two package
 # modules is refused like one between two project modules.
-expect_counts package-owned "0 0 0 10 4 28" owners - "$work" "$work/no-sealed.txt" "$work/empty.tsv" Eq.UseOwned
+expect_counts package-owned "0 0 0 10 4 28 0 2" owners - "$work" "$work/no-sealed.txt" "$work/empty.tsv" Eq.UseOwned
 # shellcheck disable=SC2086
 expect_rejection package-violation "$(lines 'equation lemma NAME of Eq.Defs is exported by Eq.UseBare, not by its owner Eq.Defs' $public_names $private_names)" \
   owners - "$work" "$work/no-sealed.txt" "$work/empty.tsv" Eq.UseBare
 expect_rejection package-pair "exception row between unsealed owned modules at $pair: realize the definition's equations in one module both import" \
   census - "$work" "$work/no-sealed.txt" "$work/control.tsv" CensusReference CensusConsumer
+# Package-aware module identity. A bare `Main` is the disposable project's (first on LEAN_PATH);
+# `+DIR Main` is the package's, outside the project roots' closure, and its only violation is
+# covered only when it is a root. Census and owners print the module files they read last.
+expect_counts census-project-main "10 3 0 0" census "$work" - "$work/no-sealed.txt" "$work/empty.tsv" \
+  CensusReference Main
+package_pair="$equation"$'\t'"CensusReference"$'\t'"Main"$'\t'"$reference_digest"$'\t'"$package_digest"
+expect_rejection census-package-main "shared declaration differs at $package_pair" \
+  census "$work" - "$work/no-sealed.txt" "$work/empty.tsv" CensusReference Main +"$work/census-package" Main
+# The two Mains' `sameName` bodies differ, but no environment imports both: counted, not compared.
+expect_counts census-shared-name "10 3 0 1" census "$work" - "$work/no-sealed.txt" "$work/empty.tsv" \
+  Main +"$work/census-package" Main
+# An exception row names modules by name, so it may not name one of two files.
+printf '%s\tISS-0085\tThe package Main realizes the equation.\n' "$package_pair" >"$work/main-row.tsv"
+expect_rejection census-ambiguous-row "exception row at $package_pair names Main, which is more than one module file" \
+  census - - "$work/no-sealed.txt" "$work/main-row.tsv" CensusReference Main +"$work/census-package" Main
+expect_counts owners-project-main "0 0 0 0 0 0 2 0" owners "$work" - "$work/no-sealed.txt" "$work/empty.tsv" Main
+# shellcheck disable=SC2086
+expect_rejection owners-package-main "$(lines 'equation lemma NAME of Eq.Defs is exported by Main, not by its owner Eq.Defs' $public_names $private_names)" \
+  owners "$work" - "$work/no-sealed.txt" "$work/empty.tsv" Main +"$work/owners-package" Main
+expect_rejection root-directory "uncaught exception: root directory $work/absent is not a directory" \
+  census "$work" - "$work/no-sealed.txt" "$work/empty.tsv" Main +"$work/absent" Main
+expect_rejection empty-root-group "uncaught exception: no root after +$work/census-package" \
+  census "$work" - "$work/no-sealed.txt" "$work/empty.tsv" Main +"$work/census-package" +"$work/owners-package" Main
 
+audit_roots=("+$project_lib" "${roots[@]}" "${package_roots[@]}")
 bounded_run -i /dev/null 120 -- lake env "${probe[@]}" census "$project_lib" "$dep_root" "$work/sealed.txt" \
-  scripts/checks/compiler/import_fidelity_exceptions.tsv "${roots[@]}"
-echo "ok   import fidelity (ISS-0085): every shared declaration of the lakefile's modules is one realization or a listed exception"
+  scripts/checks/compiler/import_fidelity_exceptions.tsv "${audit_roots[@]}" >"$work/census.log"
+read -r census_files census_project census_package census_shared <"$work/census.log"
+echo "ok   import fidelity (ISS-0085): every shared declaration of the $census_files module files that the ${#roots[@]} lakefile modules and the ${#package_rows[@]} pinned-package default-target modules import (with themselves: $census_project project, $census_package pinned-package, the rest Lean's) is one realization or a listed exception; $census_shared module names have two files, which no environment imports together and which are not compared with each other"
 pins=scripts/checks/compiler/import_fidelity_reseal.tsv
 bounded_run -i /dev/null 120 -- lake env "${probe[@]}" owners "$project_lib" "$dep_root" "$work/sealed.txt" "$pins" \
-  "${roots[@]}" >"$work/owners.log"
-read -r checked sealed_pairs sealed_private own_definition matcher_support package_owned <"$work/owners.log"
-echo "ok   import fidelity (ISS-0085): each of the $checked equation lemmas of project definitions exported outside their definer (public, or private to the definer) is exported by its owner alone, except the $((sealed_pairs + sealed_private)) reseal items pinned in $pins ($sealed_pairs exported by one sealed module for another, $sealed_private private to a sealed definer); every equation lemma of a pinned-package definition is exported by its definer alone ($package_owned there); names private to their exporter are its own definitions' ($own_definition) or per-module matcher equations and splitters of another module's matcher ($matcher_support)"
+  "${audit_roots[@]}" >"$work/owners.log"
+read -r checked sealed_pairs sealed_private own_definition matcher_support package_owned owners_project owners_package <"$work/owners.log"
+if [ "$owners_project" != "$census_project" ] || [ "$owners_package" != "$census_package" ]; then
+  echo "import fidelity: owners checked $owners_project project and $owners_package package module files, census read $census_project and $census_package" >&2
+  exit 1
+fi
+echo "ok   import fidelity (ISS-0085): over the same $owners_project project and $owners_package pinned-package module files, each of the $checked equation lemmas of project definitions exported outside their definer (public, or private to the definer) is exported by its owner alone, except the $((sealed_pairs + sealed_private)) reseal items pinned in $pins ($sealed_pairs exported by one sealed module for another, $sealed_private private to a sealed definer); every equation lemma of a pinned-package definition is exported by its definer alone ($package_owned there); names private to their exporter are its own definitions' ($own_definition) or per-module matcher equations and splitters of another module's matcher ($matcher_support)"
