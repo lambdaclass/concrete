@@ -1,11 +1,13 @@
 import Concrete.Evidence.Wire
 
 /-!
-# Canonical trees: the wire form of structured carriers (R-0743 step 7d.4, ISS-0160)
+# Canonical trees: the one structured wire form (R-0743 step 7d.4, ISS-0160)
 
-The carriers whose digests a certificate records (the BIR, the LCB source function and job, the
-trap table, the LCB input, the LLVM modules) are recursive, indexed families with many
-constructors. Each is written through one self-delimiting form, a `Tree`:
+Every structured value evidence records or hashes is written as a `Tree`: the records of
+`Concrete.Evidence.Records`, their components (`Concrete.Evidence.Codecs`: digests, identities,
+profiles, claims) and the carriers whose digests a certificate records
+(`Concrete.Evidence.Carriers`: the BIR, the LCB source function and job, the trap table, the LCB
+input, the LLVM modules). Its leaves are the two primitives of `Concrete.Evidence.Wire`:
 
 * `nat n` is the tag byte `0`, then `n` (`Codec.nat`);
 * `bytes bs` is the tag byte `1`, then `bs` as a byte string (`Codec.bytes`);
@@ -13,55 +15,56 @@ constructors. Each is written through one self-delimiting form, a `Tree`:
   child in order.
 
 A type is written as a tree by `Canonical.toTree` and read back by `Canonical.ofTree`, with one
-proof obligation, the round trip `ofTree (toTree a) = some a`. A structure is a `node 0` of its
-fields in declaration order; an inductive type is a `node` whose tag is the constructor's index,
-with the constructor's arguments, implicit indices included, in order; a finite enumeration is
-`nat` of its constructor index; text is `bytes` of its UTF-8. Every index a constructor of an
-indexed family fixes (a value's type, an operation's signature) is written, so two values that
-differ only in a type, a name or a layout have different trees.
+proof obligation, the round trip `ofTree (toTree a) = some a`. A pair is `node 0 [first, second]`,
+so a tuple is right-nested pairs, and a structure is written through a bijection onto the tuple of
+its fields in declaration order (`ofEquiv`); an inductive type is a `node` whose tag is the
+constructor's index, with the constructor's arguments, implicit indices included, in order, or a
+bijection onto a sum; a finite enumeration is `nat` of its constructor index; a byte string and
+text are `bytes` (text as its UTF-8), and a digest is `bytes` of exactly its 32 bytes. Every index a
+constructor of an indexed family fixes (a value's type, an operation's signature) is written, so
+two values that differ only in a type, a name or a layout have different trees. Each type has one
+instance: in particular there is no `Canonical UInt8`, so a `List UInt8` is always a byte string,
+never a list of numbers.
 
 `Canonical.codec` is a `Wire.Codec`, so it has the codec's exact law (`Codec.exact`) and everything
 that follows from it: round trip, injectivity, canonicity and prefix freedom. Its decoder reads a
 tree, reads the value from the tree, and accepts only if re-encoding the value gives exactly the
 bytes read (`Codec.ofRoundTrip`). Canonicity therefore needs no per-type proof: a byte string some
 lenient reader would accept but that is not the encoding of what it reads is refused by the
-comparison. The decoder is structural (fuel bounded by the input length), so the kernel evaluates
-it; replay never decodes a carrier, only encodes the recomputed one and hashes it.
+comparison. The tree reader is structural recursion (fuel bounded by the input length) whose
+siblings and list elements are read by loops with accumulators (`readChildren`, `readAll`), so the
+kernel evaluates it and only the nesting of nodes nests calls.
+
+## Limits
+
+An untrusted tree is decoded only within explicit `Limits` (`within`, used through
+`Codec.readBounded`): its length, the width of every number in it (tags, counts and lengths
+included), the number of children of every node, and the nesting of nodes. `within` is a single
+tail-recursive scan with an explicit stack of the children still to read; it only refuses, so a
+bound adds no proof obligation and a decoder's acceptance stays exactly canonicity. Below the
+limits every number a decoder reads is below `128 ^ width` and every node has at most `count`
+children. The recursion sites a bounded decode runs, and what bounds their nesting (informal
+accounting, not a theorem; the controls are `ConcreteChecks/Evidence/Tree.lean` and
+`ConcreteChecks/Evidence/Codecs.lean`):
+
+* `within` and `scan`, `dropExact`, the LEB128 reader `natRead`, `stripPrefix`, `utf8Valid`,
+  `readChildren` and `readAll`: loops (tail calls), no nesting;
+* `readFuel`: one call per level of node nesting, so at most `depth + 1`;
+* each instance's `ofTree`: structural over the tree, one call per level, at most `depth + 1`
+  (the elements of a list are read by `readAll`);
+* the re-encoding `ofRoundTrip` compares against (`encode`, `encodeAll`, and each instance's
+  `toTree`): `encodeAll` recurses once per sibling and is not a tail call, so it nests up to
+  `count + 1` calls per level, at most `(depth + 1) * (count + 1)` in all; the LEB128 encoder
+  `natBytesAux` nests once per byte, at most `width`; `Lean.Name`'s `nameParts` once per
+  component, at most `count`.
+
+The kernel evaluates these terms without a native stack, so the nesting bounds matter to
+compiled callers only; no compiled caller decodes untrusted records yet (the CLI's `concrete
+verify` is the next round's).
 -/
 
 namespace Concrete.Evidence.Wire
 
-namespace Codec
-
-variable {α : Type}
-
-/-- A codec from an encoder and a prefix reader that is its left inverse. The decoder accepts what
-the reader returns only if re-encoding it gives exactly the bytes consumed, so it is exact with no
-proof that the reader itself is canonical. -/
-def ofRoundTrip (enc : α → List UInt8) (dec : List UInt8 → Option (α × List UInt8))
-    (roundTrip : ∀ a rest, dec (enc a ++ rest) = some (a, rest)) (nonempty : ∀ a, enc a ≠ []) :
-    Codec α where
-  encode := enc
-  decode bytes := match dec bytes with
-    | some (a, rest) => if enc a ++ rest = bytes then some (a, rest) else none
-    | none => none
-  exact bytes a rest := by
-    constructor
-    · intro h
-      split at h
-      · rename_i a' rest' _
-        split at h
-        · rename_i same
-          cases h
-          exact same.symm
-        · cases h
-      · cases h
-    · rintro rfl
-      rw [roundTrip]
-      simp
-  nonempty := nonempty
-
-end Codec
 
 /-- The self-delimiting form of structured carriers. -/
 inductive Tree where
@@ -86,14 +89,13 @@ def encodeAll : List Tree → List UInt8
   | t :: ts => encode t ++ encodeAll ts
 end
 
-/-- Read `count` trees in order with the reader `read`. -/
+/-- Read `count` trees in order with the reader `read`, after the trees `acc` (reversed) already
+read: a loop over the siblings, with the trees accumulated. -/
 def readChildren (read : List UInt8 → Option (Tree × List UInt8)) :
-    Nat → List UInt8 → Option (List Tree × List UInt8)
-  | 0, input => some ([], input)
-  | count + 1, input => match read input with
-    | some (t, rest) => match readChildren read count rest with
-      | some (ts, rest') => some (t :: ts, rest')
-      | none => none
+    Nat → List UInt8 → List Tree → Option (List Tree × List UInt8)
+  | 0, input, acc => some (acc.reverse, input)
+  | count + 1, input, acc => match read input with
+    | some (t, rest) => readChildren read count rest (t :: acc)
     | none => none
 
 /-- Read one tree with at most `fuel` levels of nesting. -/
@@ -107,7 +109,7 @@ def readFuel : Nat → List UInt8 → Option (Tree × List UInt8)
     | none => none
   | fuel + 1, 2 :: rest => match Codec.nat.decode rest with
     | some (tag, r) => match Codec.nat.decode r with
-      | some (count, r') => match readChildren (readFuel fuel) count r' with
+      | some (count, r') => match readChildren (readFuel fuel) count r' [] with
         | some (children, r'') => some (.node tag children, r'')
         | none => none
       | none => none
@@ -134,19 +136,21 @@ theorem readFuel_encode : ∀ (t : Tree) (fuel : Nat) (rest : List UInt8),
       simp only [encode, List.length_cons, List.length_append] at h
       omega
     simp only [encode, List.cons_append, List.append_assoc, readFuel, Codec.decode_encode]
-    rw [readChildren_encodeAll cs fuel rest bound]
+    rw [readChildren_encodeAll cs fuel rest [] bound]
+    rfl
 
-theorem readChildren_encodeAll : ∀ (cs : List Tree) (fuel : Nat) (rest : List UInt8),
+theorem readChildren_encodeAll : ∀ (cs : List Tree) (fuel : Nat) (rest : List UInt8) (acc : List Tree),
     (encodeAll cs).length ≤ fuel →
-      readChildren (readFuel fuel) cs.length (encodeAll cs ++ rest) = some (cs, rest)
-  | [], _, _, _ => by simp [encodeAll, readChildren]
-  | t :: ts, fuel, rest, h => by
+      readChildren (readFuel fuel) cs.length (encodeAll cs ++ rest) acc = some (acc.reverse ++ cs, rest)
+  | [], _, _, _, _ => by simp [encodeAll, readChildren]
+  | t :: ts, fuel, rest, acc, h => by
     have bounds : t.encode.length ≤ fuel ∧ (encodeAll ts).length ≤ fuel := by
       simp only [encodeAll, List.length_append] at h
       omega
     simp only [encodeAll, List.append_assoc, List.length_cons, readChildren]
     rw [readFuel_encode t fuel _ bounds.1]
-    simp only [readChildren_encodeAll ts fuel rest bounds.2]
+    simp only [readChildren_encodeAll ts fuel rest (t :: acc) bounds.2, List.reverse_cons,
+      List.append_assoc, List.singleton_append]
 end
 
 theorem read_encode (t : Tree) (rest : List UInt8) : read (t.encode ++ rest) = some (t, rest) :=
@@ -154,6 +158,53 @@ theorem read_encode (t : Tree) (rest : List UInt8) : read (t.encode ++ rest) = s
 
 /-- The tree codec. -/
 def codec : Codec Tree := ofRoundTrip encode read read_encode encode_ne_nil
+
+/-- Bounds on an untrusted tree's encoding, checked before it is decoded (`within`). -/
+structure Limits where
+  /-- The encoding's length, in bytes. -/
+  bytes : Nat
+  /-- The LEB128 width of every number in it (tags, counts and byte-string lengths included), in
+  bytes: every number is below `128 ^ width`. -/
+  width : Nat
+  /-- The number of children of every node. -/
+  count : Nat
+  /-- The nesting of nodes: a node enclosed by `n` nodes is accepted only when `n < depth`. -/
+  depth : Nat
+
+/-- `bytes` without its first `n` bytes, if it has that many: a loop. -/
+def dropExact : Nat → List UInt8 → Option (List UInt8)
+  | 0, input => some input
+  | _ + 1, [] => none
+  | n + 1, _ :: input => dropExact n input
+
+/-- Scan trees within `L`: `pending` holds, innermost first, the number of trees still to scan in
+each enclosing node (the root's entry is `1`). A loop: every step consumes a byte or closes a node,
+so `fuel` steps suffice for twice the input's length. It refuses a number wider than `L.width`, a
+node with more than `L.count` children or enclosed by `L.depth` nodes, an unknown tree tag, an input
+that ends early (a byte string included), and anything after the root. -/
+def scan (L : Limits) : Nat → List Nat → List UInt8 → Bool
+  | 0, _, _ => false
+  | _ + 1, [], rest => rest.isEmpty
+  | fuel + 1, 0 :: pending, rest => scan L fuel pending rest
+  | fuel + 1, (k + 1) :: pending, 0 :: rest => match Codec.natRead 0 1 L.width rest with
+    | some (_, r) => scan L fuel (k :: pending) r
+    | none => false
+  | fuel + 1, (k + 1) :: pending, 1 :: rest => match Codec.natRead 0 1 L.width rest with
+    | some (n, r) => match dropExact n r with
+      | some r' => scan L fuel (k :: pending) r'
+      | none => false
+    | none => false
+  | fuel + 1, (k + 1) :: pending, 2 :: rest => match Codec.natRead 0 1 L.width rest with
+    | some (_, r) => match Codec.natRead 0 1 L.width r with
+      | some (count, r') => count ≤ L.count && pending.length < L.depth && scan L fuel (count :: k :: pending) r'
+      | none => false
+    | none => false
+  | _ + 1, _ :: _, _ => false
+
+/-- **The bound.** `bytes` is at most `L.bytes` long and is one tree within `L`'s width, count and
+depth. -/
+def within (L : Limits) (bytes : List UInt8) : Bool :=
+  bytes.length ≤ L.bytes && scan L (2 * bytes.length + 2) [1] bytes
 
 end Tree
 
@@ -243,6 +294,7 @@ instance : Canonical Nat where
 
 instance : Canonical Bool := ofEnum (fun b => if b then 1 else 0) [false, true] (by decide)
 
+/-- A byte string, as `bytes`: the only instance for `List UInt8` (there is no `Canonical UInt8`). -/
 instance : Canonical (List UInt8) where
   toTree := .bytes
   ofTree
@@ -250,22 +302,12 @@ instance : Canonical (List UInt8) where
     | _ => none
   ofTree_toTree _ := rfl
 
-/-- A type that has its own `Wire.Codec`, written as `bytes` of that codec's encoding: the same
-encoding framed as a byte string, so the type keeps exactly one encoding (the schema's component
-types, `Concrete.Evidence.Codecs`). -/
-@[reducible] def ofCodec (c : Codec α) : Canonical α :=
-  ofEmbedding (β := List UInt8) c.read c.encode c.read_encode
-
 instance : Canonical ByteArray := ofEquiv (β := List UInt8) (fun bs => ⟨bs.toArray⟩)
   (fun b => b.data.toList) (fun _ => rfl)
 
 /-- Text, as `bytes` of its UTF-8; reading refuses invalid UTF-8 (`Codec.utf8Decode`). -/
 instance : Canonical String :=
   ofEmbedding (β := List UInt8) Codec.utf8Decode (fun s => s.toUTF8.data.toList) Codec.utf8Decode_toUTF8
-
-instance : Canonical UInt8 :=
-  ofEmbedding (β := Nat) (fun n => if n < 256 then some (UInt8.ofNat n) else none) UInt8.toNat
-    (fun b => by simp [b.toNat_lt])
 
 /-- A bit vector, as its value below `2 ^ width`. -/
 instance (width : Nat) : Canonical (BitVec width) :=
@@ -279,25 +321,26 @@ instance : Canonical Unit where
     | _ => none
   ofTree_toTree _ := rfl
 
-/-- The elements of a list, written with `f`, read with `g`. -/
-def readAll (g : Tree → Option α) : List Tree → Option (List α)
-  | [] => some []
-  | t :: ts => match g t, readAll g ts with
-    | some a, some as => some (a :: as)
-    | _, _ => none
+/-- The elements of a list, read with `g` after the elements `acc` (reversed) already read: a loop,
+with the elements accumulated. -/
+def readAll (g : Tree → Option α) : List Tree → List α → Option (List α)
+  | [], acc => some acc.reverse
+  | t :: ts, acc => match g t with
+    | some a => readAll g ts (a :: acc)
+    | none => none
 
 theorem readAll_map {f : α → Tree} {g : Tree → Option α} (h : ∀ a, g (f a) = some a) :
-    ∀ as : List α, readAll g (as.map f) = some as
-  | [] => rfl
-  | a :: as => by simp [readAll, h, readAll_map h as]
+    ∀ (as acc : List α), readAll g (as.map f) acc = some (acc.reverse ++ as)
+  | [], acc => by simp [readAll]
+  | a :: as, acc => by simp [readAll, h, readAll_map h as]
 
 /-- A list, as a `node 0` of its elements. -/
 instance [Canonical α] : Canonical (List α) where
   toTree as := .node 0 (as.map toTree)
   ofTree
-    | .node 0 ts => readAll ofTree ts
+    | .node 0 ts => readAll ofTree ts []
     | _ => none
-  ofTree_toTree as := readAll_map ofTree_toTree as
+  ofTree_toTree as := by simpa using readAll_map ofTree_toTree as []
 
 instance [Canonical α] : Canonical (Array α) :=
   ofEquiv (β := List α) List.toArray Array.toList (fun _ => rfl)
@@ -369,10 +412,31 @@ theorem nameParts_nameOfParts (parts : List (String ⊕ Nat)) : nameParts (nameO
   | nil => rfl
   | cons part parts ih => cases part <;> simp only [nameOfParts, nameParts, ih]
 
-/-- A Lean name, as the list of its components from the root. -/
+/-- One component appended to a name. -/
+def nameExtend (n : Lean.Name) : String ⊕ Nat → Lean.Name
+  | .inl s => .str n s
+  | .inr k => .num n k
+
+/-- A name from its components from the root, extended left to right: a loop, equal to
+`nameOfParts` of the reversed components (`nameOfRootParts_eq`). -/
+def nameOfRootParts (parts : List (String ⊕ Nat)) : Lean.Name :=
+  parts.foldl nameExtend .anonymous
+
+theorem nameOfRootParts_eq (parts : List (String ⊕ Nat)) :
+    nameOfRootParts parts = nameOfParts parts.reverse := by
+  have foldr : ∀ ps : List (String ⊕ Nat),
+      nameOfParts ps = ps.foldr (fun p n => nameExtend n p) .anonymous := by
+    intro ps
+    induction ps with
+    | nil => rfl
+    | cons p ps ih => cases p <;> simp [nameOfParts, nameExtend, ih]
+  rw [nameOfRootParts, foldr, List.foldr_reverse]
+
+/-- A Lean name (a claim's root statement), as the list of its components from the root: a string
+component on the left of a sum, a numeric one on the right. The one encoding of names. -/
 instance : Canonical Lean.Name :=
-  ofEquiv (β := List (String ⊕ Nat)) (fun parts => nameOfParts parts.reverse)
-    (fun n => (nameParts n).reverse) (fun n => by simp [nameOfParts_nameParts])
+  ofEquiv (β := List (String ⊕ Nat)) nameOfRootParts
+    (fun n => (nameParts n).reverse) (fun n => by simp [nameOfRootParts_eq, nameOfParts_nameParts])
 
 end Canonical
 

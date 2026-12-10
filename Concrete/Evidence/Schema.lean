@@ -35,14 +35,14 @@ structure BuildIdentity where
   /-- The effective language-rules version the build selected (`Driver.Project.resolve`), recorded
   in single-file mode as well, typed (docs/decisions.md#decided-2026-12-06-language-rules-pin, item
   5). The canonical wire format writes its major and minor components as numbers
-  (`Concrete.Evidence.Codecs.languageRulesCodec`); `"0.1"` is the text a manifest pins. -/
+  (its canonical tree, `Concrete.Evidence.Codecs`); `"0.1"` is the text a manifest pins. -/
   languageRules : ConcreteSpec.Project.LanguageRulesVersion
   /-- The project's root manifest the build resolved (`Driver.Project.Resolution.identity`): the
   fixed marker `absent` in single-file mode, otherwise the evidence digest of the manifest's exact
   bytes in the `manifest` domain (`Evidence.Digest.sha`, role `manifest`, slot 0), not of a
   normalized form, so a change of whitespace or comments is another manifest. The canonical wire
-  format encodes `absent` as its own tag, distinct from every digest
-  (`Concrete.Evidence.Codecs.manifestCodec`). -/
+  format writes `absent` as `none` and a present manifest as `some` of its digest, distinct from every
+  digest (`Concrete.Evidence.Codecs`). -/
   manifest : Driver.Project.ManifestIdentity
   deriving DecidableEq
 

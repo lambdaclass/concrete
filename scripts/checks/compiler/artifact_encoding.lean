@@ -1,4 +1,4 @@
-import Concrete.Evidence.Digest
+import Concrete.Evidence.Codecs
 
 open Concrete.Artifact
 open Concrete.Evidence (Digest DigestDomain)
@@ -137,7 +137,7 @@ def main : IO Unit := do
     checkHash s!"SHA-256 length {size}" message expected
   for size in [0, 31, 33, 64] do
     let malformed : List UInt8 := List.replicate size 0x30
-    check ((Digest.codec .source).read malformed).isNone s!"accepted {size}-byte digest"
+    check ((Concrete.Evidence.Wire.Canonical.codec (Digest .source)).read (Concrete.Evidence.Wire.Canonical.encode malformed)).isNone s!"accepted {size}-byte digest"
   for domain in DigestDomain.all do
     let some original := Digest.sha domain payload
       | throw (IO.userError s!"SHA-256 refused domain {repr domain}")

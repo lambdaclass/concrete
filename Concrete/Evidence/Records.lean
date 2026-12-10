@@ -5,17 +5,17 @@ import Concrete.Evidence.Refusals
 
 The canonical codecs of the four schema records (`Concrete.Evidence.Schema`): the pre-link
 certificate, the refusal certificate, the executable note and the receipt. Each is a
-`Canonical.codec`, written by the rule of `Concrete.Evidence.Carriers`. The schema's component
-types that have their own codec (`Concrete.Evidence.Codecs`: a digest, a build identity, a backend
-profile, a claim, a target) are written as that codec's bytes (`Canonical.ofCodec`), so each keeps
-one encoding and its controls (`ConcreteChecks.Evidence.Codecs`) cover it here too.
+`Canonical.codec`, a tree written by the rule of `Concrete.Evidence.Tree`, and so are its
+components (`Concrete.Evidence.Codecs`: digests, build identity, backend profile, claim, target):
+a record is one tree, with no component framed in another format.
 
 A record's fields are written in declaration order, except that the pre-link certificate writes
-its claim first: the claim carries the format (`ClaimId.format`), the one place a record stores its
-format version, so a reader finds the format at the start of the record. A record file is the
-envelope (`Codecs.envelope`, the magic `concrete-evidence`) followed by the record
-(`receiptFile`, `refusalFile`); a digest of a record (`Receipt.certificateDigest`, the note's
-certificate digest) hashes the record's encoding without the envelope (`Canonical.payload`).
+its claim first, so the format (`ClaimId.format`, the one place a record stores its format version)
+is the first field of the certificate; a receipt writes its executable and note digests before its
+certificate. A record file is the magic `concrete-evidence` (`Codecs.magic`) followed by the
+record's tree (`file`, `receiptFile`, `refusalFile`), read only within `Codecs.recordLimits`
+(`within`); a digest of a record (`Receipt.certificateDigest`, the note's certificate digest)
+hashes the record's encoding without the magic (`Canonical.payload`).
 
 These codecs replaced the encoder fields of the retired `Certificate.Codec`: every check hashes these
 fixed encodings, and a registration supplies only an evidence reader (`Certificate.ClaimEvidence`).
@@ -34,12 +34,6 @@ or carrier codec is a new format; replay's claim selection refuses every other
 def format : Nat := 1
 
 /-! ## Components -/
-
-instance (d : DigestDomain) : Canonical (Digest d) := ofCodec (Digest.codec d)
-instance : Canonical BuildIdentity := ofCodec Codecs.identityCodec
-instance : Canonical Interfaces.Profile := ofCodec Codecs.profileCodec
-instance : Canonical Driver.ClaimId := ofCodec Codecs.claimCodec
-instance : Canonical Backend.LCB.Target := ofCodec Codecs.targetCodec
 
 instance : Canonical Certificate.Backend := ofEnum (·.ctorIdx) [.llvm, .lcb] (fun b => by cases b <;> rfl)
 instance : Canonical LoweringPath :=
@@ -173,9 +167,28 @@ abbrev note : Codec ExecutableNote := codec _
 /-- The receipt's codec. -/
 abbrev receipt : Codec Receipt := codec _
 
-/-- A record file: the envelope, then the record. -/
-def file {α : Type} (c : Codec α) : Codec α :=
-  (Codec.pair Codecs.envelope c).map (·.2) ((), ·) (fun _ => rfl) (fun _ => rfl)
+/-- A record file: the magic, then the record. -/
+def file {α : Type} (c : Codec α) : Codec α where
+  encode a := Codecs.magic ++ c.encode a
+  decode bytes := match Codec.stripPrefix Codecs.magic bytes with
+    | some r => c.decode r
+    | none => none
+  exact bytes a rest := by
+    constructor
+    · intro h
+      split at h
+      · rename_i r stripped
+        rw [Codec.stripPrefix_eq_some_iff.1 stripped, (c.exact _ _ _).1 h, List.append_assoc]
+      · cases h
+    · rintro rfl
+      rw [List.append_assoc, Codec.stripPrefix_eq_some_iff.2 rfl]
+      exact c.decode_encode a rest
+  nonempty a h := c.nonempty a (List.append_eq_nil_iff.mp h).2
+
+/-- The bound replay reads a record file within: the record after the magic is one tree within
+`Codecs.recordLimits`. -/
+def within (bytes : List UInt8) : Bool :=
+  Tree.within Codecs.recordLimits (bytes.drop Codecs.magic.length)
 
 /-- A receipt file. -/
 abbrev receiptFile : Codec Receipt := file receipt

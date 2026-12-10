@@ -284,8 +284,9 @@ def all : List Premise :=
     "the Lean runtime faithfully runs concrete, including executing IO.Process.output with AuthorizedJob.spawnArgs without unmodeled process creation or dynamic loading in startup or runtime libraries, the publication filesystem and stream effects in LeanRuntimePublication, and complete successful readDir enumeration", none⟩,
   outputDirectoryExclusive,
   ⟨"P_replay_identity", .environment, "Continuing replay environment premise",
-    [.declaration `Concrete.Evidence.Replay.IdentityOf, .declaration `Concrete.Evidence.Replay.sound],
-    "the compiler and specification digests a replay hands the kernel's checked term (Concrete.Evidence.Replay.Inputs) are Concrete.Evidence.Digest.sha of the build identity bytes of the pinned Concrete library in whose environment the kernel evaluates Concrete.Evidence.Replay.check, and its replay commands and execution-trust list are those of that replay environment; Concrete.Evidence.Replay.sound takes this as the hypothesis Concrete.Evidence.Replay.IdentityOf", none⟩
+    [.declaration `Concrete.Evidence.Replay.IdentityOf, .declaration `Concrete.Evidence.Replay.sound,
+      .declaration `Concrete.Evidence.Replay.soundLLVM, .declaration `Concrete.Evidence.Replay.soundRefusal],
+    "the compiler and specification digests a replay hands the kernel's checked terms (Concrete.Evidence.Replay.Environment) are Concrete.Evidence.Digest.sha of the build identity bytes of the pinned Concrete library in whose environment the kernel evaluates Concrete.Evidence.Replay.check, checkLLVM and checkRefusal, and its replay commands and execution-trust list are those of that replay environment; Concrete.Evidence.Replay.sound, soundLLVM and soundRefusal take this as the hypothesis Concrete.Evidence.Replay.IdentityOf", none⟩
 ]
 
 /-- The environment assumptions left open even after image validation and stack proof. -/

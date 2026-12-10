@@ -13,21 +13,29 @@ and payload (`Artifact.digestInput_injective`), with one payload role per domain
 differently and no second preimage scheme inside the evidence records. (The native build's tool
 pins and its published `sha256sum` inventory are a separate, external format: raw hex SHA-256 of
 the tool and output bytes, `Native.Policy`, `Native.Build`; they are inputs of the native runner,
-not evidence digests, and replay relates them to the evidence only through the certificate's own
-`tool` and `executable` digests, which it checks by this route.)
+not evidence digests, and replay never compares them with evidence digests. Replay checks the
+executable digest by this route; the certificate's tool digests it does not check, they are
+premises of the native handoff, `PreLinkToolsMatch`.)
+
+**Kernel route.** `Digest.shaList` computes the same digest of a payload given as a byte list, by
+the list-structured SHA-256 `Artifact.Sha256.hashList`, which the kernel evaluates in seconds where
+the array form takes minutes on a computed payload; `Digest.shaList_eq` proves it equal to
+`Digest.sha`, so the checked replay terms (`Concrete.Evidence.Replay`) use it and their soundness
+theorems conclude with `Digest.sha`.
 
 **Fail closed.** SHA-256 is defined only below 2^61 bytes, so `Digest.sha` is partial (`Option`).
 Every check is the equation `Digest.sha d payload = some recorded`: a payload outside SHA-256's
 domain has no digest and is refused by every check; no value stands for a refused hash.
 `Digest.defined_iff` characterizes the domain exactly (the preimage below 2^61 bytes, with the
 32-byte output length `Sha256.hash_size`), and `Digest.defined_of_size` gives it for every payload
-below 2^60 bytes, far above the evidence limits (`Codecs.receiptLimit`). The binding theorem
+below 2^60 bytes, far above the evidence limits (`Codecs.recordLimits`). The binding theorem
 (`Digest.binding`) has two outcomes for two checked payloads with equal digests: the same domain
 and payload, or a SHA-256 collision (`Sha256Collision`, the content of the catalog premise
 `P_digest_binding`).
 
-On the wire a digest is its 32 bytes with no length prefix (`Digest.codec`, over
-`Wire.Codec.fixed`): a 0-, 31- or 33-byte digest is not a digest and is refused by decoding.
+On the wire a digest is a byte-string leaf of exactly its 32 bytes (its canonical tree,
+`Concrete.Evidence.Codecs`), and nothing else: a byte string of any other length is not a digest and is refused by
+decoding.
 -/
 namespace Concrete.Evidence
 
@@ -88,9 +96,15 @@ structure Digest (_domain : DigestDomain) where
   bytes : ByteArray
   size_eq : bytes.size = digestWidth
 
+/-- Digests are compared as lists of bytes, which the kernel evaluates directly (its evaluation of
+`ByteArray` equality is far slower). -/
 instance {d : DigestDomain} : DecidableEq (Digest d) := fun a b =>
-  if h : a.bytes = b.bytes then
-    .isTrue (by cases a; cases b; cases h; rfl)
+  if h : a.bytes.data.toList = b.bytes.data.toList then
+    .isTrue (by
+      obtain ⟨⟨a⟩, _⟩ := a
+      obtain ⟨⟨b⟩, _⟩ := b
+      cases Array.toList_inj.mp h
+      rfl)
   else .isFalse (fun e => h (e ▸ rfl))
 
 /-- **The one evidence hash.** SHA-256 of `payload`'s preimage in domain `d`, or `none` when
@@ -194,12 +208,37 @@ theorem Digest.sha_ne {d : DigestDomain} {payload payload' : ByteArray} {x : Dig
   · exact absurd eq differ
   · exact collision
 
-/-- A digest, as its 32 bytes with no length prefix. -/
-def Digest.codec (d : DigestDomain) : Codec (Digest d) :=
-  (Codec.fixed digestWidth (by decide)).map
-    (fun bs => ⟨⟨bs.val.toArray⟩, by rw [ByteArray.size, List.size_toArray, bs.property]⟩)
-    (fun g => ⟨g.bytes.data.toList, by rw [Array.length_toList]; exact g.size_eq⟩)
-    (fun g => by cases g; rfl)
-    (fun bs => by cases bs; rfl)
+/-- **The evidence hash over a payload given as a list of bytes**: SHA-256 in its list form
+(`Artifact.Sha256.hashList`, which the kernel evaluates in time linear in the message) over the same
+preimage, its header (`Artifact.digestHeader`) followed by the payload. It is `Digest.sha` of the
+same bytes (`Digest.shaList_eq`); the checked replay terms hash with it
+(`Concrete.Evidence.Replay`). -/
+def Digest.shaList (d : DigestDomain) (payload : List UInt8) : Option (Digest d) :=
+  match Artifact.Sha256.hashList ((Artifact.digestHeader d.role 0 payload.length).data.toList ++ payload) with
+  | some value =>
+    if h : value.length = digestWidth then some ⟨⟨value.toArray⟩, by simpa [ByteArray.size] using h⟩
+    else none
+  | none => none
+
+theorem Digest.shaList_eq (d : DigestDomain) (payload : List UInt8) :
+    Digest.shaList d payload = Digest.sha d ⟨payload.toArray⟩ := by
+  have preimage : (⟨((Artifact.digestHeader d.role 0 payload.length).data.toList ++ payload).toArray⟩ :
+      ByteArray) = Artifact.digestInput d.role 0 ⟨payload.toArray⟩ := by
+    rw [Artifact.digestInput_eq_header]
+    apply ByteArray.ext
+    simp [ByteArray.data_append, ByteArray.size]
+  unfold Digest.shaList Digest.sha
+  rw [Artifact.Sha256.hashList_eq, preimage, Artifact.Sha256.hashStreaming_eq_hash]
+  cases Artifact.Sha256.hash (Artifact.digestInput d.role 0 ⟨payload.toArray⟩) with
+  | none => rfl
+  | some value =>
+    simp only [Option.map_some, Array.length_toList]
+    have size : value.data.size = value.size := rfl
+    split <;> split <;> simp_all
+
+/-- `Digest.shaList` of a byte array's bytes is its `Digest.sha`. -/
+theorem Digest.shaList_bytes (d : DigestDomain) (payload : ByteArray) :
+    Digest.shaList d payload.data.toList = Digest.sha d payload := by
+  rw [Digest.shaList_eq]
 
 end Concrete.Evidence

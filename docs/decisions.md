@@ -600,7 +600,7 @@ at the whole token. A syntactically valid float, date-time or array assigned to
 
 `Certificate.BuildIdentity.languageRules` records the effective version typed, including for
 single-file builds; the canonical evidence wire format writes its major and minor components as
-numbers (`Concrete.Evidence.Codecs.languageRulesCodec`), and `"0.1"` is only the text a manifest
+numbers (its canonical tree, `Concrete.Evidence.Codecs`), and `"0.1"` is only the text a manifest
 pins. `Certificate.BuildIdentity.manifest` records `absent` or the evidence digest of the exact
 bytes in the `manifest` domain (`Concrete.Evidence.Digest`, role `manifest`, slot 0).
 `Certificate.ProjectMatches` binds these fields and the SSA work limit to `Driver.Project.resolve`

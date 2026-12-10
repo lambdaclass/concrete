@@ -9,9 +9,8 @@ The kernel reads a receipt file and a refusal-certificate file back from their c
 encodings, and refuses a wrong magic, a trailing byte, a truncation, a component digest of the
 wrong width and a refusal whose path location breaks its invariant. The claim is the one the
 CLI's registration records (`Driver.cliClaims`), the profile the production profile, and every
-digest `Digest.of` of its payload; the compiler, specification and executable payloads are
-fixture bytes until the receipt producer exists, so these controls test the format, not a build's
-binding.
+digest `Digest.of` of its payload; the other payloads are fixture bytes, so these controls test
+the format, not a build's binding (the producers' records are `ConcreteChecks.Evidence.Replay`'s).
 -/
 
 namespace ConcreteChecks.Evidence.Records
@@ -78,15 +77,22 @@ example : receiptFile.read bytes.dropLast = none := by decide +kernel
 -- Replay refuses a truncated receipt file at its first step, decoding: the checked term returns
 -- `false` before selection, whatever the registry and the other inputs.
 example : Replay.check (slice0Claims ⟨fun _ _ => True⟩)
-    ⟨bytes.dropLast, ImageTheorem.Sanity.answerInput, none, ByteArray.empty, ByteArray.empty,
-      identity.compiler, identity.spec, [], ["fixture"], ⟨Digest.of .objectFile "o".toUTF8,
-        Digest.of .objectFile "p".toUTF8, [], receipt.executable⟩⟩ = false := by
+    ⟨⟨key.slice, key.route, ImageTheorem.Sanity.answerInput, none, ByteArray.empty, ByteArray.empty,
+      ⟨identity.compiler, identity.spec, [], ["fixture"]⟩,
+      ⟨Digest.of .objectFile "o".toUTF8, Digest.of .objectFile "p".toUTF8, [], receipt.executable⟩⟩,
+      bytes.dropLast⟩ = false := by
   decide +kernel
 
--- A digest whose bytes are one short inside the tree is refused.
-example : (Canonical.codec (Digest .bir)).read [1, 31] = none ∧
+-- A digest is a byte string of exactly 32 bytes: one byte short is refused.
+example : (Canonical.codec (Digest .bir)).read (Canonical.encode (List.replicate 31 (0 : UInt8))) = none ∧
     ((Canonical.codec (Digest .bir)).read (Canonical.encode (Digest.of .bir "x".toUTF8))).isSome := by
   decide +kernel
+
+-- An obligation index outside the fixed obligations (the reader's `getD` fallback would read it as
+-- `.refusal`, index 7) is refused: index 8 re-encodes as 7.
+example : (Canonical.codec Obligation).read (Canonical.encode (Sum.inl 8 : Nat ⊕ ExternalPremise)) = none ∧
+    (Canonical.codec Obligation).read (Canonical.encode (Sum.inl 7 : Nat ⊕ ExternalPremise)) =
+      some .refusal := by decide +kernel
 
 -- A path refusal whose location has its offset past its stop is refused.
 example : (Canonical.codec (ConcreteSpec.Core.SourcePath.Location 4)).read

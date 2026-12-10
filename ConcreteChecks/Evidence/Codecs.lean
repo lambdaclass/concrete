@@ -1,32 +1,38 @@
-import Concrete.Evidence.Codecs
+import Concrete.Evidence.Records
 import Concrete.Driver.Slice0Registration
 
 /-!
-# Evidence codec controls (R-0743 step 7d.4)
+# Evidence component controls (R-0743 step 7d.4)
 
-The kernel evaluates the canonical decoders of the evidence schema's component codecs
-(`Concrete.Evidence.Codecs`) on a sample record (the envelope, a claim, a profile and a build
-identity, in that order) and on mutants of it. Each mutant changes the representation of one
-field so that a decoder lenient in exactly that rule (an overlong number, an overlong or
-out-of-range enumeration index, an unknown tag, invalid UTF-8, a length-prefixed or short digest,
-a wrong magic, slack or truncation) would read the original record back: for each, a check
-confirms the mutated segment differs from the canonical one while a lenient reading of it gives
-the same value. The canonical decoder refuses each. Two controls are not leniency controls and
-say so: an excessive count, which tests that decoding stops when the input runs out, and the
-size limit, which refuses a canonical record only because it is longer than the limit.
+The kernel reads back the canonical trees of the evidence schema's component types
+(`Concrete.Evidence.Codecs`: a claim, a profile and a build identity) in a sample record file, read
+as replay reads a record (`Codec.readBounded` within `Records.within`), and refuses mutants of it.
+Each mutant changes the representation of one field so that a reader lenient in exactly that rule
+(an overlong number, an overlong or out-of-range enumeration index, an unknown tag, a digest of
+the wrong width or not written as bytes, invalid UTF-8, a wrong magic, slack or truncation) would
+read the original value back; for the number mutants, the lenient LEB128 reader (`Codec.natRead`)
+is shown to read the same number. The canonical decoder refuses each. The mutants are built from
+the sample's own segments (`node`, `natLeaf`, `bytesLeaf`), and a control first checks that those
+segments reassemble the sample's exact encoding.
+
+The record limits (`Codecs.recordLimits`) are controlled at their own values for the width of a
+number, the count of a node's children and the nesting of nodes: a tree exactly at the bound is
+accepted and one past it refused, and each refused tree is within every other bound. The length
+bound (1 MiB) is the same scan's first conjunct; `ConcreteChecks.Evidence.Tree` controls it, with
+the other three, at small limits.
 
 The sample takes every value that has a producer from it: the claim from the registration
 `concrete build` selects through (`Driver.cliClaims`), the production profile
 (`Driver.productionProfile`), the supported language-rules version, the manifest identity
-`Driver.Project.ManifestIdentity.of?` computes, and every digest from `Digest.of` over its payload.
-The compiler and specification payloads have no producer before the receipt producer (round 3);
-they are fixture bytes, and these controls test the format, not a build's binding.
+`Driver.Project.ManifestIdentity.of?` computes, and the source digest from `Digest.of` over the
+answer program. The compiler and specification digests are the replay environment's
+(`P_replay_identity`) and are fixture bytes here: these controls test the format, not a build's
+binding (`ConcreteChecks.Evidence.Replay` tests the producer's records).
 -/
 
 namespace ConcreteChecks.Evidence.Codecs
 
 open Concrete Concrete.Evidence Concrete.Evidence.Wire Concrete.Evidence.Wire.Codec
-open Concrete.Evidence.Codecs
 
 private def answerSource : ByteArray := "fn main() -> u8 { return 20 + 22; }".toUTF8
 
@@ -41,9 +47,11 @@ private def claim : Driver.ClaimId :=
 private def profile : Interfaces.Profile :=
   Driver.productionProfile .lcb .x86_64Linux Driver.productionSSAWork
 
+/-- A fixture digest of the replay environment: 32 copies of `b`. -/
+private def fixture (d : DigestDomain) (b : UInt8) : Digest d := ⟨⟨(List.replicate 32 b).toArray⟩, rfl⟩
+
 private def identityWith (manifest : Driver.Project.ManifestIdentity) : Certificate.BuildIdentity :=
-  ⟨Digest.of .source answerSource, Digest.of .compiler "fixture compiler".toUTF8,
-   Digest.of .spec "fixture specification".toUTF8, "answer.con",
+  ⟨Digest.of .source answerSource, fixture .compiler 1, fixture .spec 2, "answer.con",
    ConcreteSpec.Project.supportedLanguage, manifest⟩
 
 private def identity : Certificate.BuildIdentity :=
@@ -52,14 +60,16 @@ private def identity : Certificate.BuildIdentity :=
 private def presentIdentity : Certificate.BuildIdentity :=
   identityWith ((Driver.Project.ManifestIdentity.of? (some manifestBytes)).getD .absent)
 
-/-- The sample record's codec: the envelope, a claim, a profile, a build identity. -/
-private def sampleCodec : Codec (Unit × Driver.ClaimId × Interfaces.Profile × Certificate.BuildIdentity) :=
-  pair envelope (pair claimCodec (pair profileCodec identityCodec))
+private abbrev Sample := Driver.ClaimId × Interfaces.Profile × Certificate.BuildIdentity
 
-private def sample := ((), claim, profile, identity)
-private def presentSample := ((), claim, profile, presentIdentity)
+/-- The sample record file: the magic, then the tree of a claim, a profile and a build identity. -/
+private def sampleFile : Codec Sample := Records.file (Canonical.codec Sample)
 
-private def read (bytes : List UInt8) := sampleCodec.readWithin receiptLimit bytes
+private def sample : Sample := (claim, profile, identity)
+private def presentSample : Sample := (claim, profile, presentIdentity)
+
+/-- Read as replay reads a record file. -/
+private def read (bytes : List UInt8) : Option Sample := sampleFile.readBounded Records.within bytes
 
 /-! ## Positive controls -/
 
@@ -68,23 +78,57 @@ example : (Driver.cliClaims.claims key).map (·.claim) = some claim := by decide
 example : claim.statement = ``Concrete.Premises.Slice0SourceToLCB := by decide +kernel
 example : identity.manifest = .absent := by decide +kernel
 example : ∃ d, presentIdentity.manifest = .present d := ⟨_, rfl⟩
-example : Digest.Defined .source answerSource := by decide +kernel
 
--- The kernel decodes the canonical encoding back, with an absent and with a present manifest.
-example : read (sampleCodec.encode sample) = some sample := by decide +kernel
-example : read (sampleCodec.encode presentSample) = some presentSample := by decide +kernel
+-- The kernel reads the canonical encoding back, with an absent and with a present manifest.
+example : read (sampleFile.encode sample) = some sample := by decide +kernel
+example : read (sampleFile.encode presentSample) = some presentSample := by decide +kernel
 
-/-- The sample's encoding is its segments' encodings, in order. -/
-private def fields (header claim profile identity : List UInt8) : List UInt8 :=
-  header ++ claim ++ profile ++ identity
+/-! ## Segments -/
 
-private def headerBytes : List UInt8 := envelope.encode ()
-private def claimBytes : List UInt8 := claimCodec.encode claim
-private def profileBytes : List UInt8 := profileCodec.encode profile
-private def identityBytes : List UInt8 := identityCodec.encode identity
+/-- A `nat` leaf with the number's bytes `n`. -/
+private def natLeaf (n : List UInt8) : List UInt8 := 0 :: n
 
-/-- The mutants below replace one segment of this alignment. -/
-example : fields headerBytes claimBytes profileBytes identityBytes = sampleCodec.encode sample := by
+/-- A `bytes` leaf. -/
+private def bytesLeaf (bs : List UInt8) : List UInt8 := 1 :: bytes.encode bs
+
+/-- A `node` with `tag` and the encoded children. -/
+private def node (tag : Nat) (children : List (List UInt8)) : List UInt8 :=
+  2 :: nat.encode tag ++ nat.encode children.length ++ children.flatten
+
+/-- A pair. -/
+private def pair (a b : List UInt8) : List UInt8 := node 0 [a, b]
+
+private def file (claim profile identity : List UInt8) : List UInt8 :=
+  Codecs.magic ++ pair claim (pair profile identity)
+
+/-- The profile with `backend`, `target` and `work` as the bytes of those fields. -/
+private def profileAs (backend target work : List UInt8) : List UInt8 :=
+  pair backend (pair target (pair (natLeaf (nat.encode profile.maxBIRSlots))
+    (pair (natLeaf (nat.encode profile.maxImageStackBytes)) work)))
+
+/-- The claim with `slice` as the slice's bytes and `statement` as the root statement's. -/
+private def claimAs (slice statement : List UInt8) : List UInt8 :=
+  pair (natLeaf (nat.encode claim.format))
+    (pair (pair slice (pair (natLeaf [1]) (natLeaf [0]))) (pair statement (natLeaf (nat.encode claim.evidenceVersion))))
+
+/-- The identity with `source`, `path` and `manifest` as those fields' bytes. -/
+private def identityAs (source path manifest : List UInt8) : List UInt8 :=
+  pair source (pair (bytesLeaf (List.replicate 32 1)) (pair (bytesLeaf (List.replicate 32 2))
+    (pair path (pair (pair (natLeaf [0]) (natLeaf [1])) manifest))))
+
+private def claimBytes : List UInt8 := Canonical.encode claim
+private def profileBytes : List UInt8 := Canonical.encode profile
+private def identityBytes : List UInt8 := Canonical.encode identity
+private def statementBytes : List UInt8 := Canonical.encode claim.statement
+private def sourceBytes : List UInt8 := identity.source.bytes.data.toList
+private def pathBytes : List UInt8 := bytesLeaf identity.sourcePath.toUTF8.data.toList
+private def absentBytes : List UInt8 := node 0 []
+
+/-- The segments reassemble the sample's exact encoding, so each mutant below changes one field. -/
+example : file claimBytes profileBytes identityBytes = sampleFile.encode sample ∧
+    profileAs (natLeaf [1]) (natLeaf [0]) (natLeaf (nat.encode profile.maxSSAWork)) = profileBytes ∧
+    claimAs (natLeaf [0]) statementBytes = claimBytes ∧
+    identityAs (bytesLeaf sourceBytes) pathBytes absentBytes = identityBytes := by
   decide +kernel
 
 /-! ## Non-canonical encodings -/
@@ -93,124 +137,96 @@ example : fields headerBytes claimBytes profileBytes identityBytes = sampleCodec
 private def overlong (canonical : List UInt8) : List UInt8 :=
   canonical.dropLast ++ [canonical.getLastD 0 + 128, 0]
 
-/-- The value of LEB128 bytes with no canonicity check. -/
-private def lenientValue (bytes : List UInt8) : Nat :=
-  bytes.foldr (fun b value => b.toNat % 128 + 128 * value) 0
-
--- The overlong forms differ from the canonical ones and denote the same numbers to a lenient reader.
-example : overlong (nat.encode Driver.productionSSAWork) ≠ nat.encode Driver.productionSSAWork ∧
-    lenientValue (overlong (nat.encode Driver.productionSSAWork)) = Driver.productionSSAWork ∧
-    overlong (nat.encode 0) ≠ nat.encode 0 ∧ lenientValue (overlong (nat.encode 0)) = 0 := by
+-- The overlong forms differ from the canonical ones, and the lenient reader reads the same numbers.
+example : overlong (nat.encode profile.maxSSAWork) ≠ nat.encode profile.maxSSAWork ∧
+    natRead 0 1 10 (overlong (nat.encode profile.maxSSAWork)) = some (profile.maxSSAWork, []) ∧
+    overlong (nat.encode 0) ≠ nat.encode 0 ∧ natRead 0 1 10 (overlong (nat.encode 0)) = some (0, []) := by
   decide +kernel
 
-/-- Slack: a byte after the record. -/
-example : read (sampleCodec.encode sample ++ [0]) = none := by decide +kernel
+-- Slack, truncation, and another magic of the same length.
+example : read (sampleFile.encode sample ++ [0]) = none ∧ read (sampleFile.encode sample).dropLast = none ∧
+    read ("concrete-evidencE".toUTF8.data.toList ++ (sampleFile.encode sample).drop Codecs.magic.length) =
+      none := by
+  decide +kernel
 
-/-- Truncation: the record without its last byte. -/
-example : read (sampleCodec.encode sample).dropLast = none := by decide +kernel
+-- An overlong number: the SSA work limit.
+example : read (file claimBytes (profileAs (natLeaf [1]) (natLeaf [0])
+    (natLeaf (overlong (nat.encode profile.maxSSAWork)))) identityBytes) = none := by decide +kernel
 
-/-- Envelope: another magic of the same length. -/
-example : read (fields "concrete-evidencE".toUTF8.data.toList claimBytes profileBytes identityBytes) =
+-- An overlong enumeration index: the target (index 0, so its overlong form reads as 0).
+example : read (file claimBytes (profileAs (natLeaf [1]) (natLeaf (overlong [0]))
+    (natLeaf (nat.encode profile.maxSSAWork))) identityBytes) = none := by decide +kernel
+
+-- An enumeration index outside the enumeration: a third backend.
+example : read (file claimBytes (profileAs (natLeaf [2]) (natLeaf [0])
+    (natLeaf (nat.encode profile.maxSSAWork))) identityBytes) = none := by decide +kernel
+
+-- A slice index outside the agreed slices.
+example : read (file (claimAs (natLeaf [22]) statementBytes) profileBytes identityBytes) = none := by
+  decide +kernel
+
+-- An unknown tag: the manifest identity as `node 2`, neither absent (`node 0`) nor present (`node 1`).
+example : read (file claimBytes profileBytes (identityAs (bytesLeaf sourceBytes) pathBytes (node 2 []))) =
     none := by decide +kernel
 
-/-- An overlong number: the SSA work limit. -/
-example : read (fields headerBytes claimBytes
-    (backendCodec.encode profile.backend ++ targetCodec.encode profile.backendTarget ++
-      nat.encode profile.maxBIRSlots ++ nat.encode profile.maxImageStackBytes ++
-      overlong (nat.encode profile.maxSSAWork))
-    identityBytes) = none := by decide +kernel
-
--- The same profile segment with the canonical number is the record's.
-example : backendCodec.encode profile.backend ++ targetCodec.encode profile.backendTarget ++
-      nat.encode profile.maxBIRSlots ++ nat.encode profile.maxImageStackBytes ++
-      nat.encode profile.maxSSAWork = profileBytes := by decide +kernel
-
-/-- An overlong enumeration index: the target (index 0, so its overlong form reads as 0). -/
-example : read (fields headerBytes claimBytes
-    (backendCodec.encode profile.backend ++ overlong (targetCodec.encode profile.backendTarget) ++
-      nat.encode profile.maxBIRSlots ++ nat.encode profile.maxImageStackBytes ++
-      nat.encode profile.maxSSAWork)
-    identityBytes) = none := by decide +kernel
-
-example : targetCodec.encode profile.backendTarget = nat.encode 0 := by decide +kernel
-
-/-- An enumeration index outside the enumeration: a third backend. -/
-example : read (fields headerBytes claimBytes
-    (nat.encode 2 ++ targetCodec.encode profile.backendTarget ++
-      nat.encode profile.maxBIRSlots ++ nat.encode profile.maxImageStackBytes ++
-      nat.encode profile.maxSSAWork)
-    identityBytes) = none := by decide +kernel
-
-/-- A slice index outside the agreed slices. -/
-example : read (fields headerBytes
-    (nat.encode claim.format ++ nat.encode 22 ++ backendCodec.encode claim.key.backend ++
-      routeCodec.encode claim.key.route ++ nameCodec.encode claim.statement ++
-      nat.encode claim.evidenceVersion)
-    profileBytes identityBytes) = none := by decide +kernel
-
--- The same claim segment with the registered slice index is the record's.
-example : nat.encode claim.format ++ nat.encode 0 ++ backendCodec.encode claim.key.backend ++
-      routeCodec.encode claim.key.route ++ nameCodec.encode claim.statement ++
-      nat.encode claim.evidenceVersion = claimBytes := by decide +kernel
-
-/-- An excessive count (a termination control, not a leniency control): the statement's name
-announces `2 ^ 40` components and carries its own. Decoding stops when the input runs out. -/
-example : read (fields headerBytes
-    (nat.encode claim.format ++ keyCodec.encode claim.key ++
-      nat.encode (2 ^ 40) ++ (nameCodec.encode claim.statement).tail ++
-      nat.encode claim.evidenceVersion)
-    profileBytes identityBytes) = none := by decide +kernel
-
-/-- The identity segment with `source` as the source digest's bytes, `path` as the path's
-bytes and `manifest` as the manifest identity's bytes. -/
-private def identityAs (source path manifest : List UInt8) : List UInt8 :=
-  source ++ (Digest.codec .compiler).encode identity.compiler ++
-    (Digest.codec .spec).encode identity.spec ++ bytes.encode path ++
-    languageRulesCodec.encode identity.languageRules ++ manifest
-
-private def sourceDigest : List UInt8 := (Digest.codec .source).encode identity.source
-private def pathBytes : List UInt8 := identity.sourcePath.toUTF8.data.toList
-private def manifestIdentityBytes : List UInt8 := manifestCodec.encode identity.manifest
-
-example : identityAs sourceDigest pathBytes manifestIdentityBytes = identityBytes := by decide +kernel
-
-/-- An unknown tag: the manifest identity tagged `2`, neither absent (`0`) nor present (`1`). -/
-example : read (fields headerBytes claimBytes profileBytes
-    (identityAs sourceDigest pathBytes [2])) = none := by decide +kernel
-
-/-- A length-prefixed digest: the source digest preceded by its length, as a byte string. -/
-example : read (fields headerBytes claimBytes profileBytes
-    (identityAs (bytes.encode sourceDigest) pathBytes manifestIdentityBytes)) = none := by
+-- An unknown tree tag, `3`, in place of the manifest identity.
+example : read (file claimBytes profileBytes (identityAs (bytesLeaf sourceBytes) pathBytes [3])) = none := by
   decide +kernel
 
-/-- A short digest: the source digest without its last byte. -/
-example : read (fields headerBytes claimBytes profileBytes
-    (identityAs sourceDigest.dropLast pathBytes manifestIdentityBytes)) = none := by decide +kernel
-
--- The digest is exactly 32 bytes, with no prefix.
-example : sourceDigest.length = 32 := by decide +kernel
-
-/-- Invalid UTF-8 in the path: `/` in the overlong two-byte form `C0 AF`. -/
-example : read (fields headerBytes claimBytes profileBytes
-    (identityAs sourceDigest [0xC0, 0xAF] manifestIdentityBytes)) = none := by decide +kernel
-
-/-- Invalid UTF-8 in the path: a UTF-16 surrogate, U+D800, as `ED A0 80`. -/
-example : read (fields headerBytes claimBytes profileBytes
-    (identityAs sourceDigest [0xED, 0xA0, 0x80] manifestIdentityBytes)) = none := by decide +kernel
-
-/-- Invalid UTF-8 in the path: a code point beyond U+10FFFF, as `F4 90 80 80`. -/
-example : read (fields headerBytes claimBytes profileBytes
-    (identityAs sourceDigest [0xF4, 0x90, 0x80, 0x80] manifestIdentityBytes)) = none := by
+-- A digest one byte short, one byte long, and as a list of numbers instead of a byte string.
+example : read (file claimBytes profileBytes
+      (identityAs (bytesLeaf sourceBytes.dropLast) pathBytes absentBytes)) = none ∧
+    read (file claimBytes profileBytes
+      (identityAs (bytesLeaf (sourceBytes ++ [0])) pathBytes absentBytes)) = none ∧
+    read (file claimBytes profileBytes
+      (identityAs (node 0 (sourceBytes.map fun b => natLeaf (nat.encode b.toNat))) pathBytes absentBytes)) =
+      none := by
   decide +kernel
 
-/-! ## The size limit -/
+-- Invalid UTF-8 in the path: `/` overlong (`C0 AF`), a surrogate (`ED A0 80`), beyond U+10FFFF
+-- (`F4 90 80 80`).
+example : read (file claimBytes profileBytes (identityAs (bytesLeaf sourceBytes) (bytesLeaf [0xC0, 0xAF])
+      absentBytes)) = none ∧
+    read (file claimBytes profileBytes (identityAs (bytesLeaf sourceBytes) (bytesLeaf [0xED, 0xA0, 0x80])
+      absentBytes)) = none ∧
+    read (file claimBytes profileBytes (identityAs (bytesLeaf sourceBytes)
+      (bytesLeaf [0xF4, 0x90, 0x80, 0x80]) absentBytes)) = none := by
+  decide +kernel
 
-/-- The limit refuses a canonical record one byte longer than the limit allows, and accepts it at
-its own length. -/
-example : sampleCodec.readWithin ((sampleCodec.encode sample).length - 1) (sampleCodec.encode sample) =
-      none ∧
-    sampleCodec.readWithin (sampleCodec.encode sample).length (sampleCodec.encode sample) =
-      some sample := by
+-- An excessive count: the statement's name announces `2 ^ 40` components and carries its own. The
+-- record limits refuse it (a count above `2 ^ 16`), and so does the reader alone, which stops when
+-- the input runs out.
+private def excessive : List UInt8 :=
+  file (claimAs (natLeaf [0]) (2 :: nat.encode 0 ++ nat.encode (2 ^ 40) ++
+    (statementBytes.drop (1 + (nat.encode 0).length + (nat.encode (Canonical.nameParts claim.statement).length).length))))
+    profileBytes identityBytes
+
+example : Records.within excessive = false ∧ sampleFile.read excessive = none := by decide +kernel
+
+/-! ## The record limits -/
+
+/-- A record file whose tree is `tree`. -/
+private def raw (tree : List UInt8) : List UInt8 := Codecs.magic ++ tree
+
+-- Width: a number of ten LEB128 bytes is within the limits, one of eleven is not.
+example : (nat.encode (2 ^ 70 - 1)).length = 10 ∧ (nat.encode (2 ^ 70)).length = 11 ∧
+    Records.within (raw (natLeaf (nat.encode (2 ^ 70 - 1)))) = true ∧
+    Records.within (raw (natLeaf (nat.encode (2 ^ 70)))) = false := by decide +kernel
+
+/-- `n` nested nodes, each with one child, around a number. -/
+private def nested : Nat → List UInt8
+  | 0 => natLeaf [0]
+  | n + 1 => node 0 [nested n]
+
+-- Depth: 64 nested nodes are within the limits, 65 are not.
+example : Records.within (raw (nested 64)) = true ∧ Records.within (raw (nested 65)) = false := by
+  decide +kernel
+
+/-- A node with `n` number children. -/
+private def wide (n : Nat) : List UInt8 := node 0 (List.replicate n (natLeaf [0]))
+
+-- Count: a node with `2 ^ 16` children is within the limits, one with `2 ^ 16 + 1` is not.
+example : Records.within (raw (wide (2 ^ 16))) = true ∧ Records.within (raw (wide (2 ^ 16 + 1))) = false := by
   decide +kernel
 
 /-! ## Digest domains -/

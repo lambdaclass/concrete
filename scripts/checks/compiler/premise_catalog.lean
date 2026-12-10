@@ -883,7 +883,8 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
   let [replayIdentity] := all.filter (·.id == "P_replay_identity")
     | throwError "expected exactly one replay identity premise"
   unless replayIdentity.trust == .environment && replayIdentity.locations.map Location.render ==
-      ["Concrete.Evidence.Replay.IdentityOf", "Concrete.Evidence.Replay.sound"] do
+      ["Concrete.Evidence.Replay.IdentityOf", "Concrete.Evidence.Replay.sound",
+        "Concrete.Evidence.Replay.soundLLVM", "Concrete.Evidence.Replay.soundRefusal"] do
     throwError "wrong replay identity premise citations"
   for p in all do
     if p.locations.isEmpty then

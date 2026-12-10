@@ -9,9 +9,8 @@ A refusal certificate records the typed refusal (`Concrete.Refusal`) the build r
 vocabulary (lexical, parser, surface and Core causes, path admission refusals, manifest
 refusals) is written by the rule of `Concrete.Evidence.Carriers`: structures as nested pairs,
 constructors as nested sums, invariant-carrying values (a path refusal's byte location) read back
-through their decision procedure. A language-rules version, which has its own component codec
-(`Codecs.languageRulesCodec`), is written as that codec's bytes (`Canonical.ofCodec`), so it keeps
-one encoding.
+through their decision procedure. A language-rules version is written by its one instance
+(`Concrete.Evidence.Codecs`).
 -/
 
 namespace Concrete.Evidence.Refusals
@@ -217,7 +216,6 @@ section Manifest
 
 open ConcreteSpec.Project ConcreteSpec.Project.Manifest
 
-instance : Canonical LanguageRulesVersion := ofCodec Codecs.languageRulesCodec
 instance : Canonical ByteSpan :=
   ofEquiv (β := Nat × Nat) (fun (s, e) => ⟨s, e⟩) (fun s => (s.start, s.stop)) (fun _ => rfl)
 instance : Canonical Manifest.Error :=

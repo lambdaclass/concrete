@@ -3,8 +3,14 @@
 
 Every value that distributed evidence records or hashes (a receipt and its records, and the BIR,
 LCB source-function, LCB job, trap-table, LCB input and LLVM module carriers whose digests a
-certificate records, ISS-0160) is written in one binary format. A `Codec α` pairs an encoder with a prefix decoder and carries
-one proof obligation, `Codec.exact`:
+certificate records, ISS-0160) is written in one binary format: a canonical tree
+(`Concrete.Evidence.Tree`) whose leaves are the two primitives of this module, natural numbers and
+byte strings. There is no second structured format: records, their components (digests,
+identities, profiles, claims, names) and carriers are all trees, and a record file is the magic
+`concrete-evidence` followed by the record's tree (`Concrete.Evidence.Records.file`).
+
+A `Codec α` pairs an encoder with a prefix decoder and carries one proof obligation,
+`Codec.exact`:
 
   `decode bytes = some (a, rest) ↔ bytes = encode a ++ rest`.
 
@@ -19,40 +25,38 @@ a whole byte string):
   that is not exactly some value's encoding is refused;
 * prefix freedom: `encode a ++ r = encode b ++ r' → a = b ∧ r = r'` (`Codec.encode_append_inj`).
 
-Every encoding is nonempty (`Codec.nonempty`), so a decoder consumes at least one byte per value
-and a list decoder runs at most once per input byte whatever count it reads.
+Every encoding is nonempty (`Codec.nonempty`), so a decoder consumes at least one byte per value.
 
-## The format
+## The primitives
 
 * A natural number is unsigned LEB128: seven bits per byte, least significant first, the high bit
-  set on every byte but the last, and the last byte nonzero unless it is the only one. The
-  decoder refuses an overlong form, so each number has one encoding.
-* A byte string is its length, then its bytes. A string is its UTF-8 bytes as a byte string; the
-  decoder refuses invalid UTF-8.
-* A pair is its components in order. A sum, an option and a Boolean carry one tag byte, `0` or
-  `1`; any other tag is refused. A list is its length, then its elements in order. A value of a
-  finite enumeration is its index in the enumeration's fixed list, as a natural number.
-* A structure or inductive type is written through a bijection with a composite of the above
-  (`Codec.map`), or a partial bijection where only some composites denote a value
-  (`Codec.ofPartial`): a slice index below the number of slices, a bit vector below its bound.
-* A digest is its fixed number of bytes with no length prefix (`Codec.fixed`).
-* A structured carrier (BIR, LCB function and job, trap table, LCB input, LLVM module) is a
-  canonical tree (`Concrete.Evidence.Tree`): one self-delimiting form for recursive and indexed
-  families, whose codec is a `Codec` like every other.
+  set on every byte but the last, and the last byte nonzero unless it is the only one. Each
+  number has one encoding.
+* A byte string is its length, then its bytes.
+* Text is a byte string of its UTF-8; reading it refuses invalid UTF-8 (`utf8Decode`).
 
-Decoders are structural recursions over the byte list or over a count, with no `partial`
-definition, so the kernel evaluates them: `concrete verify`'s kernel replay decodes a receipt
-inside the kernel (`Concrete.Evidence.Codecs`, "Kernel replay"). Text is validated structurally
+## Decoders
+
+A codec built by `Codec.ofRoundTrip` reads with a lenient reader that is only required to read
+encodings back, then accepts only if re-encoding the value gives exactly the bytes at the front of
+the input (`stripPrefix`, which inspects only those bytes). Canonicity therefore needs no proof
+about the reader. The LEB128 reader (`natRead`) is a loop with an accumulator, the value so far
+and the scale of the next byte, so it neither nests nor builds an intermediate list. Every decoder
+is structural recursion over the byte list or a count, with no `partial` definition, so the kernel
+evaluates it: `concrete verify`'s kernel replay decodes a receipt inside the kernel
+(`Concrete.Evidence.Codecs`, "Kernel replay"). Text is validated by a tail-recursive loop
 (`utf8Valid`; `utf8Decode` is proved equal to `String.fromUTF8?`, whose own validator is
 well-founded recursion), in linear time, and the decoded text is the validated bytes themselves.
-Byte strings and fixed-width fields are split with `List.take` and `List.drop` (`takeExact`), so
-only their own bytes are inspected. Compiled code runs `take` and `drop` as loops (their
-tail-recursive `csimp` implementations); the kernel unfolds their structural definitions, whose
-nesting is the field's length.
+Byte strings are split with `List.take` and `List.drop` (`takeExact`), so only their own bytes are
+inspected.
+
+An untrusted record is read only through `Codec.readBounded`, with a decidable bound on its bytes
+that the schema states (`Concrete.Evidence.Tree.Limits`: the whole length, every number's width,
+every node's count and the nesting depth).
 
 This module has no notion of schema version: a record stores its format once, in its claim
-(`Concrete.Evidence.Codecs.claimCodec`), and a new field is a new version, never an optional or
-skippable one, since a canonical decoder must refuse content it does not know.
+(`Driver.ClaimId.format`), and a new field is a new version, never an optional or skippable one,
+since a canonical decoder must refuse content it does not know.
 -/
 
 namespace Concrete.Evidence.Wire
@@ -128,81 +132,83 @@ theorem read_eq_none_of {c : Codec α} {bytes : List UInt8} (h : ∀ a, bytes �
   | none => rfl
   | some a => exact absurd (c.read_eq_some_iff.1 r) (h a)
 
-/-! ## Explicit size limit
+/-! ## Bounded reads
 
-An untrusted record is decoded only below an explicit byte limit (`readWithin`). Every value's
-encoding is nonempty, so the limit bounds everything a decoder reads: no list count, byte-string
-length or string length exceeds it, every number it reads has at most that many LEB128 bytes, so
-is below `128 ^ limit` (`natBytes_length_lt`), and every decoder's recursion depth is at most the
-limit. A schema states its own limit (`Concrete.Evidence.Codecs.receiptLimit`). -/
+An untrusted byte string is decoded only if a decidable bound `within` accepts it
+(`readBounded`). The bound is the schema's: `Concrete.Evidence.Tree.Limits` bounds the length,
+every number's width in bytes, every node's count and the nesting depth, so the decoders' work and
+recursion depth are bounded before they run. A bound only refuses: what `readBounded` accepts is
+exactly an encoding the bound accepts (`readBounded_eq_some_iff`). -/
 
-/-- Decode a whole byte string of at most `limit` bytes. -/
-def readWithin (c : Codec α) (limit : Nat) (bytes : List UInt8) : Option α :=
-  if bytes.length ≤ limit then c.read bytes else none
+/-- Decode a whole byte string that the bound `within` accepts. -/
+def readBounded (c : Codec α) (within : List UInt8 → Bool) (bytes : List UInt8) : Option α :=
+  if within bytes then c.read bytes else none
 
 /-- **Bounded canonicity.** -/
-theorem readWithin_eq_some_iff (c : Codec α) {limit : Nat} {bytes : List UInt8} {a : α} :
-    c.readWithin limit bytes = some a ↔ bytes = c.encode a ∧ (c.encode a).length ≤ limit := by
-  unfold readWithin
+theorem readBounded_eq_some_iff (c : Codec α) {within : List UInt8 → Bool} {bytes : List UInt8}
+    {a : α} : c.readBounded within bytes = some a ↔ bytes = c.encode a ∧ within (c.encode a) = true := by
+  unfold readBounded
   split
-  · rename_i within
+  · rename_i ok
     rw [c.read_eq_some_iff]
-    exact ⟨fun h => ⟨h, h ▸ within⟩, fun h => h.1⟩
+    exact ⟨fun h => ⟨h, h ▸ ok⟩, fun h => h.1⟩
   · rename_i over
     simp only [reduceCtorEq, false_iff, not_and]
     rintro rfl
-    exact over
+    simpa using over
 
-/-- A byte string over the limit is refused, whatever it encodes. -/
-theorem readWithin_over (c : Codec α) {limit : Nat} {bytes : List UInt8} (over : limit < bytes.length) :
-    c.readWithin limit bytes = none := by
-  unfold readWithin
-  rw [ite_eq_right_iff.2 (fun h => absurd h (by omega))]
+/-- A byte string the bound refuses is refused, whatever it encodes. -/
+theorem readBounded_refused (c : Codec α) {within : List UInt8 → Bool} {bytes : List UInt8}
+    (refused : within bytes = false) : c.readBounded within bytes = none := by
+  simp [readBounded, refused]
 
-/-! ## Combinators -/
+/-! ## Codecs from a reader -/
 
-/-- A codec through a partial bijection: `into` reads a value back from its representation,
-`outOf` writes it, and only representations `into` accepts denote values. -/
-def ofPartial (c : Codec α) (into : α → Option β) (outOf : β → α)
-    (into_outOf : ∀ b, into (outOf b) = some b)
-    (outOf_into : ∀ a b, into a = some b → outOf b = a) : Codec β where
-  encode b := c.encode (outOf b)
-  decode bytes := match c.decode bytes with
-    | some (a, rest) => (into a).map fun b => (b, rest)
+/-- `bytes` without the prefix `pre`, if it starts with it; inspects only `pre.length` bytes. -/
+def stripPrefix : List UInt8 → List UInt8 → Option (List UInt8)
+  | [], bytes => some bytes
+  | _ :: _, [] => none
+  | p :: pre, b :: bytes => if p = b then stripPrefix pre bytes else none
+
+theorem stripPrefix_eq_some_iff {pre bytes rest : List UInt8} :
+    stripPrefix pre bytes = some rest ↔ bytes = pre ++ rest := by
+  induction pre generalizing bytes with
+  | nil => simp [stripPrefix, eq_comm]
+  | cons p pre ih =>
+    cases bytes with
+    | nil => simp [stripPrefix]
+    | cons b bytes =>
+      simp only [stripPrefix, List.cons_append, List.cons.injEq]
+      split
+      · rename_i same; subst same; simp [ih]
+      · rename_i differ; simp only [reduceCtorEq, false_iff, not_and]; exact fun h => absurd h.symm differ
+
+/-- A codec from an encoder and a prefix reader that reads every encoding back. The decoder
+accepts what the reader returns only if the input starts with exactly its re-encoding, and returns
+the input after it, so it is exact with no proof that the reader itself is canonical. -/
+def ofRoundTrip (enc : α → List UInt8) (dec : List UInt8 → Option (α × List UInt8))
+    (roundTrip : ∀ a rest, dec (enc a ++ rest) = some (a, rest)) (nonempty : ∀ a, enc a ≠ []) :
+    Codec α where
+  encode := enc
+  decode bytes := match dec bytes with
+    | some (a, _) => (stripPrefix (enc a) bytes).map fun rest => (a, rest)
     | none => none
-  exact bytes b rest := by
+  exact bytes a rest := by
     constructor
     · intro h
       split at h
-      · rename_i a rest' decoded
-        cases hi : into a with
-        | none => rw [hi] at h; cases h
-        | some b' =>
-          rw [hi] at h
+      · rename_i a' _ _
+        cases stripped : stripPrefix (enc a') bytes with
+        | none => rw [stripped] at h; cases h
+        | some r =>
+          rw [stripped] at h
           cases h
-          rw [(c.exact _ _ _).1 decoded, outOf_into _ _ hi]
+          exact stripPrefix_eq_some_iff.1 stripped
       · cases h
     · rintro rfl
-      simp only [c.decode_encode, into_outOf, Option.map_some]
-  nonempty b := c.nonempty _
-
-/-- A codec through a bijection. -/
-def map (c : Codec α) (into : α → β) (outOf : β → α) (into_outOf : ∀ b, into (outOf b) = b)
-    (outOf_into : ∀ a, outOf (into a) = a) : Codec β :=
-  c.ofPartial (fun a => some (into a)) outOf (fun b => by rw [into_outOf])
-    (fun a b h => by cases h; exact outOf_into a)
-
-/-- One byte. -/
-def byte : Codec UInt8 where
-  encode b := [b]
-  decode
-    | b :: rest => some (b, rest)
-    | [] => none
-  exact bytes b rest := by
-    cases bytes with
-    | nil => simp
-    | cons x xs => simp [eq_comm]
-  nonempty _ := List.cons_ne_nil _ _
+      rw [roundTrip]
+      simp [stripPrefix_eq_some_iff.2 rfl]
+  nonempty := nonempty
 
 /-! ### Natural numbers: canonical unsigned LEB128 -/
 
@@ -259,255 +265,57 @@ theorem natBytes_length_lt (n : Nat) : n < 128 ^ (natBytes n).length := by
       simp only [List.length_cons, Nat.pow_succ]
       omega
 
-/-- Decode canonical LEB128: a continuation byte must be followed by a nonzero remainder. -/
-def natDecode : List UInt8 → Option (Nat × List UInt8)
-  | [] => none
-  | b :: rest =>
-    if b.toNat < 128 then some (b.toNat, rest)
-    else match natDecode rest with
-      | some (m, rest') => if m = 0 then none else some (b.toNat - 128 + 128 * m, rest')
-      | none => none
+/-- Read LEB128 at most `fuel` bytes long, with an accumulator: `value` is the number read so far
+and `scale` the weight of the next byte's seven bits. A loop: it neither nests nor builds a list.
+It is lenient (it reads overlong forms); `nat` refuses them by re-encoding. -/
+def natRead (value scale : Nat) : Nat → List UInt8 → Option (Nat × List UInt8)
+  | 0, _ => none
+  | _ + 1, [] => none
+  | fuel + 1, b :: rest =>
+    if b.toNat < 128 then some (value + b.toNat * scale, rest)
+    else natRead (value + (b.toNat - 128) * scale) (128 * scale) fuel rest
 
 private theorem toUInt8_toNat_of_lt {n : Nat} (h : n < 256) : n.toUInt8.toNat = n := by
   simp [Nat.toUInt8, Nat.mod_eq_of_lt h]
 
-private theorem uint8_eq_of_toNat {a : UInt8} {n : Nat} (h : n = a.toNat) : n.toUInt8 = a := by
-  apply UInt8.toNat_inj.mp
-  rw [toUInt8_toNat_of_lt (h ▸ a.toNat_lt), h]
-
-private theorem natDecode_complete (n : Nat) (rest : List UInt8) :
-    natDecode (natBytes n ++ rest) = some (n, rest) := by
-  induction n using Nat.strongRecOn with
+/-- The reader reads every canonical encoding back within its length. -/
+theorem natRead_natBytes (n : Nat) {value scale fuel : Nat} (rest : List UInt8)
+    (enough : (natBytes n).length ≤ fuel) :
+    natRead value scale fuel (natBytes n ++ rest) = some (value + n * scale, rest) := by
+  induction n using Nat.strongRecOn generalizing value scale fuel with
   | _ n ih =>
-    rw [natBytes_eq]
+    rw [natBytes_eq] at enough ⊢
+    obtain ⟨fuel, rfl⟩ : ∃ f, fuel = f + 1 := ⟨fuel - 1, by split at enough <;> simp at enough <;> omega⟩
     split
     · rename_i small
-      simp [natDecode, toUInt8_toNat_of_lt (by omega : n < 256), small]
+      simp [natRead, toUInt8_toNat_of_lt (by omega : n < 256), small]
     · rename_i big
-      have hb : (n % 128 + 128).toUInt8.toNat = n % 128 + 128 :=
-        toUInt8_toNat_of_lt (by omega)
+      have hb : (n % 128 + 128).toUInt8.toNat = n % 128 + 128 := toUInt8_toNat_of_lt (by omega)
       have lt : n / 128 < n := Nat.div_lt_self (by omega) (by decide)
-      simp only [List.cons_append, natDecode, hb, ih _ lt]
-      have : ¬ (n % 128 + 128 < 128) := by omega
-      have nz : n / 128 ≠ 0 := by omega
-      simp only [this, ↓reduceIte, nz, Option.some.injEq, Prod.mk.injEq, and_true]
-      omega
+      simp only [big, ↓reduceIte, List.length_cons] at enough
+      have split : n % 128 + 128 * (n / 128) = n := Nat.mod_add_div n 128
+      have sum : value + n % 128 * scale + n / 128 * (128 * scale) = value + n * scale := by
+        conv => rhs; rw [← split]
+        rw [Nat.add_mul, Nat.mul_assoc, Nat.mul_comm (n / 128) (128 * scale), Nat.mul_assoc,
+          Nat.mul_comm scale (n / 128), Nat.add_assoc]
+      have inner := ih (n / 128) lt (value := value + n % 128 * scale) (scale := 128 * scale)
+        (fuel := fuel) (by omega)
+      simp only [List.cons_append, natRead, hb, show ¬ (n % 128 + 128 < 128) by omega, ↓reduceIte,
+        Nat.add_sub_cancel, inner, sum]
 
-private theorem natDecode_sound {bytes rest : List UInt8} {n : Nat}
-    (h : natDecode bytes = some (n, rest)) : bytes = natBytes n ++ rest := by
-  induction bytes generalizing n with
-  | nil => cases h
-  | cons b tail ih =>
-    simp only [natDecode] at h
-    split at h
-    · rename_i small
-      cases h
-      rw [natBytes_eq]
-      simp only [small, ↓reduceIte, uint8_eq_of_toNat rfl, List.singleton_append]
-    · rename_i big
-      split at h
-      · rename_i m rest' decoded
-        split at h
-        · cases h
-        · rename_i nz
-          cases h
-          have hb := b.toNat_lt
-          rw [ih decoded, natBytes_eq (b.toNat - 128 + 128 * m)]
-          have notSmall : ¬ (b.toNat - 128 + 128 * m < 128) := by
-            have : 1 ≤ m := Nat.pos_of_ne_zero nz
-            omega
-          simp only [notSmall, ↓reduceIte]
-          have hmod : (b.toNat - 128 + 128 * m) % 128 + 128 = b.toNat := by omega
-          have hdiv : (b.toNat - 128 + 128 * m) / 128 = m := by omega
-          rw [hmod, hdiv, uint8_eq_of_toNat rfl]
-          rfl
-      · cases h
+private theorem natBytes_ne_nil (n : Nat) : natBytes n ≠ [] := by
+  rw [natBytes_eq]
+  split <;> exact List.cons_ne_nil _ _
 
-/-- Natural numbers in canonical unsigned LEB128. -/
-def nat : Codec Nat where
-  encode := natBytes
-  decode := natDecode
-  exact bytes n rest := ⟨natDecode_sound, fun h => h ▸ natDecode_complete n rest⟩
-  nonempty n := by
-    rw [natBytes_eq]
-    split <;> exact List.cons_ne_nil _ _
-
-/-! ### Products, sums and options -/
-
-/-- Two values in order. -/
-def pair (ca : Codec α) (cb : Codec β) : Codec (α × β) where
-  encode p := ca.encode p.1 ++ cb.encode p.2
-  decode bytes := match ca.decode bytes with
-    | some (a, rest) => match cb.decode rest with
-      | some (b, rest') => some ((a, b), rest')
-      | none => none
-    | none => none
-  exact bytes p rest := by
-    constructor
-    · intro h
-      split at h
-      · rename_i a r da
-        split at h
-        · rename_i b r' db
-          cases h
-          rw [(ca.exact _ _ _).1 da, (cb.exact _ _ _).1 db, List.append_assoc]
-        · cases h
-      · cases h
-    · rintro rfl
-      simp only [List.append_assoc, ca.decode_encode, cb.decode_encode]
-  nonempty p h := ca.nonempty p.1 (List.append_eq_nil_iff.mp h).1
-
-/-- A tag byte, `0` for the left and `1` for the right, then the value. -/
-def sum (ca : Codec α) (cb : Codec β) : Codec (α ⊕ β) where
-  encode
-    | .inl a => 0 :: ca.encode a
-    | .inr b => 1 :: cb.encode b
-  decode
-    | 0 :: rest => (ca.decode rest).map fun (a, r) => (.inl a, r)
-    | 1 :: rest => (cb.decode rest).map fun (b, r) => (.inr b, r)
-    | _ => none
-  exact bytes s rest := by
-    constructor
-    · intro h
-      split at h
-      · rename_i tail
-        cases d : ca.decode tail with
-        | none => rw [d] at h; cases h
-        | some p =>
-          rw [d] at h
-          cases h
-          simp [(ca.exact _ _ _).1 d]
-      · rename_i tail
-        cases d : cb.decode tail with
-        | none => rw [d] at h; cases h
-        | some p =>
-          rw [d] at h
-          cases h
-          simp [(cb.exact _ _ _).1 d]
-      · cases h
-    · rintro rfl
-      cases s with
-      | inl a => simp [ca.decode_encode]
-      | inr b => simp [cb.decode_encode]
-  nonempty s := by cases s <;> exact List.cons_ne_nil _ _
-
-/-- Booleans: one tag byte, `0` or `1`. -/
-def bool : Codec Bool where
-  encode b := [if b then 1 else 0]
-  decode
-    | 0 :: rest => some (false, rest)
-    | 1 :: rest => some (true, rest)
-    | _ => none
-  exact bytes b rest := by
-    constructor
-    · intro h
-      split at h <;> cases h <;> rfl
-    · rintro rfl
-      cases b <;> rfl
-  nonempty _ := List.cons_ne_nil _ _
-
-/-- `none` is the tag `0`; `some a` is the tag `1`, then `a`. -/
-def option (c : Codec α) : Codec (Option α) where
-  encode
-    | none => [0]
-    | some a => 1 :: c.encode a
-  decode
-    | 0 :: rest => some (none, rest)
-    | 1 :: rest => (c.decode rest).map fun (a, r) => (some a, r)
-    | _ => none
-  exact bytes o rest := by
-    constructor
-    · intro h
-      split at h
-      · cases h; rfl
-      · rename_i tail
-        cases d : c.decode tail with
-        | none => rw [d] at h; cases h
-        | some p =>
-          rw [d] at h
-          cases h
-          simp [(c.exact _ _ _).1 d]
-      · cases h
-    · rintro rfl
-      cases o with
-      | none => rfl
-      | some a => simp [c.decode_encode]
-  nonempty o := by cases o <;> exact List.cons_ne_nil _ _
-
-/-! ### Lists -/
-
-/-- Decode exactly `count` elements in order. Each element consumes at least one byte, so the
-recursion fails once the input runs out, whatever `count` is. -/
-def elements (c : Codec α) : Nat → List UInt8 → Option (List α × List UInt8)
-  | 0, bytes => some ([], bytes)
-  | count + 1, bytes => match c.decode bytes with
-    | some (a, rest) => match elements c count rest with
-      | some (as, rest') => some (a :: as, rest')
-      | none => none
-    | none => none
-
-/-- The elements' encodings, concatenated. -/
-def concat (c : Codec α) (as : List α) : List UInt8 := as.flatMap c.encode
-
-private theorem elements_exact (c : Codec α) (count : Nat) (bytes : List UInt8) (as : List α)
-    (rest : List UInt8) :
-    elements c count bytes = some (as, rest) ↔ as.length = count ∧ bytes = concat c as ++ rest := by
-  induction count generalizing bytes as with
-  | zero =>
-    cases as with
-    | nil => simp [elements, concat, eq_comm]
-    | cons a as => simp [elements]
-  | succ count ih =>
-    constructor
-    · intro h
-      simp only [elements] at h
-      split at h
-      · rename_i a r da
-        split at h
-        · rename_i as' r' de
-          cases h
-          obtain ⟨len, rfl⟩ := (ih _ _).1 de
-          refine ⟨by simp [len], ?_⟩
-          rw [(c.exact _ _ _).1 da]
-          simp [concat, List.append_assoc]
-        · cases h
-      · cases h
-    · rintro ⟨len, rfl⟩
-      cases as with
-      | nil => cases len
-      | cons a as =>
-        simp only [List.length_cons, Nat.add_right_cancel_iff] at len
-        have de := (ih (concat c as ++ rest) as).2 ⟨len, rfl⟩
-        simp only [concat, List.flatMap_cons, List.append_assoc] at de ⊢
-        simp only [elements, c.decode_encode, de]
-
-/-- A list: its length, then its elements in order. -/
-def list (c : Codec α) : Codec (List α) where
-  encode as := natBytes as.length ++ concat c as
-  decode bytes := match nat.decode bytes with
-    | some (count, rest) => elements c count rest
-    | none => none
-  exact bytes as rest := by
-    constructor
-    · intro h
-      split at h
-      · rename_i count r dn
-        obtain ⟨len, rfl⟩ := (elements_exact c _ _ _ _).1 h
-        rw [(nat.exact _ _ _).1 dn, List.append_assoc, len]
-        rfl
-      · cases h
-    · rintro rfl
-      rw [List.append_assoc]
-      change (match natDecode (natBytes as.length ++ (concat c as ++ rest)) with
-        | some (count, rest) => elements c count rest
-        | none => none) = _
-      rw [natDecode_complete]
-      exact (elements_exact c _ _ _ _).2 ⟨rfl, rfl⟩
-  nonempty as h := nat.nonempty as.length (List.append_eq_nil_iff.mp h).1
-
-/-- An array, as the list of its elements. -/
-def array (c : Codec α) : Codec (Array α) :=
-  (list c).map List.toArray Array.toList (fun _ => rfl) (fun _ => rfl)
+/-- Natural numbers in canonical unsigned LEB128: read by the loop `natRead`, accepted only when
+re-encoding gives the bytes read. -/
+def nat : Codec Nat :=
+  ofRoundTrip natBytes (fun bytes => natRead 0 1 bytes.length bytes)
+    (fun n rest => by
+      have := natRead_natBytes n (value := 0) (scale := 1) (fuel := (natBytes n ++ rest).length) rest
+        (by simp)
+      simpa using this)
+    natBytes_ne_nil
 
 /-! ### Byte strings and text -/
 
@@ -533,10 +341,11 @@ theorem takeExact_eq_some_iff {n : Nat} {bytes pre rest : List UInt8} :
     subst len
     simp
 
+
 /-- A byte string: its length, then its bytes. -/
 def bytes : Codec (List UInt8) where
   encode bs := natBytes bs.length ++ bs
-  decode input := match natDecode input with
+  decode input := match nat.decode input with
     | some (n, rest) => takeExact n rest
     | none => none
   exact input bs rest := by
@@ -545,22 +354,19 @@ def bytes : Codec (List UInt8) where
       split at h
       · rename_i n r dn
         obtain ⟨len, rfl⟩ := takeExact_eq_some_iff.1 h
-        rw [natDecode_sound dn, len, List.append_assoc]
+        rw [(nat.exact _ _ _).1 dn, len, List.append_assoc]
+        rfl
       · cases h
     · rintro rfl
       rw [List.append_assoc]
-      change (match natDecode (natBytes bs.length ++ (bs ++ rest)) with
+      change (match nat.decode (nat.encode bs.length ++ (bs ++ rest)) with
         | some (n, rest) => takeExact n rest
         | none => none) = _
-      rw [natDecode_complete]
+      rw [decode_encode]
       exact takeExact_eq_some_iff.2 ⟨rfl, rfl⟩
   nonempty bs h := nat.nonempty bs.length (List.append_eq_nil_iff.mp h).1
 
 theorem bytes_encode (bs : List UInt8) : bytes.encode bs = natBytes bs.length ++ bs := rfl
-
-/-- A `ByteArray`, as a byte string. -/
-def byteArray : Codec ByteArray :=
-  bytes.map (fun bs => ⟨bs.toArray⟩) (fun b => b.data.toList) (fun _ => rfl) (fun _ => rfl)
 
 /-! ### Text
 
@@ -743,66 +549,6 @@ theorem utf8Decode_eq_fromUTF8? (bytes : List UInt8) :
   · have invalid : ¬ utf8Valid bytes.length bytes = true := fun h => valid (isValidUTF8_of_utf8Valid h)
     simp only [invalid, valid, ↓reduceDIte]
     rfl
-
-/-- Text: its UTF-8 bytes, as a byte string. The decoder refuses invalid UTF-8 (`utf8Decode`, equal
-to `String.fromUTF8?`). -/
-def string : Codec String :=
-  bytes.ofPartial utf8Decode (fun s => s.toUTF8.data.toList) utf8Decode_toUTF8
-    (fun _ _ h => toUTF8_of_utf8Decode h)
-
-/-- Exactly `width` bytes, with no length prefix (a digest). Decoding inspects only those bytes. -/
-def fixed (width : Nat) (pos : 0 < width) : Codec {bs : List UInt8 // bs.length = width} where
-  encode bs := bs.val
-  decode input := match h : takeExact width input with
-    | some (pre, rest) => some (⟨pre, (takeExact_eq_some_iff.1 h).1⟩, rest)
-    | none => none
-  exact input bs rest := by
-    obtain ⟨bs, len⟩ := bs
-    constructor
-    · intro h
-      split at h
-      · rename_i pre rest' taken
-        cases h
-        exact (takeExact_eq_some_iff.1 taken).2
-      · cases h
-    · rintro rfl
-      split
-      · rename_i pre rest' taken
-        obtain ⟨len', same⟩ := takeExact_eq_some_iff.1 taken
-        have := List.append_inj same.symm (by rw [len, len'])
-        obtain ⟨rfl, rfl⟩ := this
-        rfl
-      · rename_i none
-        rw [takeExact_eq_some_iff.2 ⟨len, rfl⟩] at none
-        cases none
-  nonempty bs h := by
-    have := bs.property
-    rw [h] at this
-    simp at this
-    omega
-
-/-! ### Finite enumerations -/
-
-/-- A value of a finite type, as its index in the type's fixed list of values. -/
-def enum [DecidableEq α] (values : List α) (complete : ∀ a, a ∈ values) (nodup : values.Nodup) :
-    Codec α :=
-  nat.ofPartial (fun i => values[i]?) (fun a => values.idxOf a)
-    (fun a => List.getElem?_eq_some_iff.mpr
-      ⟨List.idxOf_lt_length_iff.mpr (complete a), List.getElem_idxOf _⟩)
-    (fun i a h => by
-      obtain ⟨lt, rfl⟩ := List.getElem?_eq_some_iff.mp h
-      exact nodup.idxOf_getElem i lt)
-
-/-- A bit vector, as its value below `2 ^ width`. -/
-def bitVec (width : Nat) : Codec (BitVec width) :=
-  nat.ofPartial (fun n => if n < 2 ^ width then some (BitVec.ofNat width n) else none) BitVec.toNat
-    (fun v => by simp [v.isLt])
-    (fun n v h => by
-      split at h
-      · cases h
-        rename_i lt
-        simp [Nat.mod_eq_of_lt lt]
-      · cases h)
 
 end Codec
 

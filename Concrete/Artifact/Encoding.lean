@@ -12,14 +12,16 @@ surrogate for the payload bytes.
 
 This module is the preimage layer of the one evidence hash route: `Concrete.Evidence.Digest`
 hashes each evidence domain in its own role (`DigestDomain.role`, injective), slot 0, and owns
-the one digest type. The payload is a structured value's canonical encoding
-(`Concrete.Evidence.Wire`, `Concrete.Evidence.Tree`: carriers and records) or, for the domains
+the one digest type. The payload is a structured value's canonical tree (`Concrete.Evidence.Tree`:
+carriers, records and their components) or, for the domains
 that bind files (source, manifest, compiler, specification, LLVM modules, runtime input,
 assemblies, objects, link inputs, tools, executables), the file's exact bytes. `digestInput_size_lt`
 bounds the preimage of a payload below 2^60 bytes under SHA-256's message bound.
-The provisional record envelope this module used to define (`RecordKind`, `encode`) and its
-second digest type are removed: evidence records are written by `Concrete.Evidence.Codecs`
-(`envelope`).
+`digestHeader` is the preimage without its payload (`digestInput_eq_header`), so the
+kernel-evaluable route `Evidence.Digest.shaList` hashes the header's bytes followed by a payload
+given as a list. The provisional record envelope this module used to define (`RecordKind`,
+`encode`) and its second digest type are removed: an evidence record file is the magic and the
+record's tree (`Concrete.Evidence.Records.file`).
 D4/E3 remains open pending a recorded unanimous verdict on the exact plan-v4 step.
 A future local-variable codec must satisfy ISS-0060 for both encoding and decoding.
 -/
@@ -99,6 +101,17 @@ theorem PayloadRole.mem_all (role : PayloadRole) : role ∈ all := by
 /-- The byte sequence hashed for a payload in its schema-assigned role and slot. -/
 def digestInput (role : PayloadRole) (slot : Nat) (payload : ByteArray) : ByteArray :=
   encodeDomain "digest" [role.label.toByteArray, slot.repr.toByteArray, payload]
+
+/-- The preimage bytes before the payload: the literal prefix, the framed domain, role label and
+slot, and the frame header of a payload of `size` bytes. -/
+def digestHeader (role : PayloadRole) (slot size : Nat) : ByteArray :=
+  appendFrames "Concrete/0-dev:".toByteArray
+    ["digest".toByteArray, role.label.toByteArray, slot.repr.toByteArray] ++ frameHeader size
+
+/-- The preimage is its header followed by the payload's exact bytes. -/
+theorem digestInput_eq_header (role : PayloadRole) (slot : Nat) (payload : ByteArray) :
+    digestInput role slot payload = digestHeader role slot payload.size ++ payload := by
+  simp [digestInput, encodeDomain, appendFrames, appendFrame, digestHeader, ByteArray.append_assoc]
 
 private theorem decimal_injective {a b : Nat} (h : a.repr.toByteArray = b.repr.toByteArray) :
     a = b := by

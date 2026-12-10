@@ -654,6 +654,298 @@ theorem hash_isSome_iff {msg : ByteArray} : (hash msg).isSome ↔ msg.size < 2^6
   unfold hash
   split <;> simp_all
 
+/-! ## The list form
+
+`hashList` is SHA-256 over a message given as a list of bytes, written with lists and structural
+recursion only, so the Lean kernel evaluates it in time linear in the message: the message is read
+once, front to back, four bytes to a word, and each block's schedule and rounds are lists of
+words. It is `hash` of the same bytes (`hashList_eq`). -/
+
+private def kList : List UInt32 := k.toList
+
+private def sigma0 (x : UInt32) : UInt32 := rotr x 7 ^^^ rotr x 18 ^^^ (x >>> 3)
+private def sigma1 (y : UInt32) : UInt32 := rotr y 17 ^^^ rotr y 19 ^^^ (y >>> 10)
+
+/-- One round on the working registers. -/
+private def listStep (r : ChainingState) (kw w : UInt32) : ChainingState :=
+  let t1 := r.hh + (rotr r.e 6 ^^^ rotr r.e 11 ^^^ rotr r.e 25) + ((r.e &&& r.f) ^^^ ((~~~r.e) &&& r.g))
+            + kw + w
+  let t2 := (rotr r.a 2 ^^^ rotr r.a 13 ^^^ rotr r.a 22) + ((r.a &&& r.b) ^^^ (r.a &&& r.c) ^^^ (r.b &&& r.c))
+  ⟨t1 + t2, r.a, r.b, r.c, r.d + t1, r.e, r.f, r.g⟩
+
+/-- The rounds, one per constant and schedule word, in order. -/
+private def listRounds : ChainingState → List UInt32 → List UInt32 → ChainingState
+  | r, kw :: ks, w :: ws => listRounds (listStep r kw w) ks ws
+  | r, _, _ => r
+
+/-- The next schedule word from the words so far, latest first. -/
+private def listNext (rev : List UInt32) : UInt32 :=
+  sigma1 (rev.getD 1 0) + rev.getD 6 0 + sigma0 (rev.getD 14 0) + rev.getD 15 0
+
+/-- Extend the schedule by `n` words; `rev` holds the words so far, latest first. -/
+private def listSchedule : Nat → List UInt32 → List UInt32
+  | 0, rev => rev
+  | n + 1, rev => listSchedule n (listNext rev :: rev)
+
+private def wordOf (a b c d : UInt8) : UInt32 :=
+  (a.toUInt32 <<< 24) ||| (b.toUInt32 <<< 16) ||| (c.toUInt32 <<< 8) ||| d.toUInt32
+
+/-- Read `n` big-endian words, the latest first onto `rev`, and the bytes after them. -/
+private def listWords : Nat → List UInt8 → List UInt32 → Option (List UInt32 × List UInt8)
+  | 0, rest, rev => some (rev, rest)
+  | n + 1, a :: b :: c :: d :: rest, rev => listWords n rest (wordOf a b c d :: rev)
+  | _ + 1, _, _ => none
+
+/-- Compress one block, given its 16 words latest first. -/
+private def listCompress (h : ChainingState) (rev : List UInt32) : ChainingState :=
+  let r := listRounds h kList (listSchedule 48 rev).reverse
+  ⟨h.a + r.a, h.b + r.b, h.c + r.c, h.d + r.d, h.e + r.e, h.f + r.f, h.g + r.g, h.hh + r.hh⟩
+
+/-- Compress the blocks of a padded message in order, at most `fuel` of them. -/
+private def listBlocks : Nat → ChainingState → List UInt8 → ChainingState
+  | 0, h, _ => h
+  | fuel + 1, h, bytes =>
+    match listWords 16 bytes [] with
+    | some (rev, rest) => listBlocks fuel (listCompress h rev) rest
+    | none => h
+
+/-- The eight bytes of a message's length in bits, most significant first. -/
+private def lengthBytes (len : Nat) : List UInt8 :=
+  (List.range 8).map fun i => (((len * 8) >>> (8 * (7 - i))) % 256).toUInt8
+
+/-- FIPS 180-4 § 5.1.1 padding, as a list. -/
+private def listPad (msg : List UInt8) (len : Nat) : List UInt8 :=
+  msg ++ 0x80 :: (List.replicate (((len + 9 + 63) / 64) * 64 - len - 9) 0 ++ lengthBytes len)
+
+private def wordBytes (x : UInt32) : List UInt8 :=
+  [(x >>> 24).toUInt8, (x >>> 16).toUInt8, (x >>> 8).toUInt8, x.toUInt8]
+
+private def listSerialize (h : ChainingState) : List UInt8 :=
+  wordBytes h.a ++ wordBytes h.b ++ wordBytes h.c ++ wordBytes h.d ++ wordBytes h.e ++
+    wordBytes h.f ++ wordBytes h.g ++ wordBytes h.hh
+
+/-- **SHA-256 over a list of bytes**, refusing lengths outside the FIPS 180-4 64-bit bit length. -/
+def hashList (msg : List UInt8) : Option (List UInt8) :=
+  let len := msg.length
+  if len ≥ 2^61 then none else
+    some (listSerialize (listBlocks (len / 64 + 2) (.ofArray initial) (listPad msg len)))
+
+
+/-! ### `hashList` is `hash` -/
+
+private theorem kList_length : kList.length = 64 := rfl
+
+private theorem scalarRounds_list (h : ChainingState) (w : Array UInt32) (size : w.size = 64) :
+    ∀ n i, i + n = 64 → ∀ a b c d e f g hh : UInt32,
+      scalarRounds h w i n a b c d e f g hh =
+        let r := listRounds ⟨a, b, c, d, e, f, g, hh⟩ (kList.drop i) (w.toList.drop i)
+        ⟨h.a + r.a, h.b + r.b, h.c + r.c, h.d + r.d, h.e + r.e, h.f + r.f, h.g + r.g, h.hh + r.hh⟩ := by
+  intro n
+  induction n with
+  | zero =>
+    intro i hi a b c d e f g hh
+    subst hi
+    have : List.drop 64 kList = [] := rfl
+    rw [this, scalarRounds]
+    rfl
+  | succ n ih =>
+    intro i hi a b c d e f g hh
+    have ik : i < kList.length := by rw [kList_length]; omega
+    have iw : i < w.toList.length := by simp [size]; omega
+    rw [List.drop_eq_getElem_cons ik, List.drop_eq_getElem_cons iw, scalarRounds, ih (i + 1) (by omega)]
+    have kk : k[i]! = kList[i] := by
+      rw [getElem!_pos k i (by simpa [kList] using ik)]
+      simp only [kList, Array.getElem_toList]
+      rfl
+    have ww : w[i]! = w.toList[i] := by
+      rw [getElem!_pos w i (by simpa using iw)]
+      simp
+    simp only [listRounds, listStep, kk, ww]
+
+
+private theorem overwrite_take (word : Array UInt32 → Nat → UInt32) (x : Array UInt32) (s : Nat)
+    (hs : s < x.size) :
+    (overwrite word x s).toList.take (s + 1) = x.toList.take s ++ [word x s] := by
+  apply List.ext_getElem
+  · simp [overwrite]; omega
+  · intro j h1 h2
+    simp only [overwrite, Array.set!_eq_setIfInBounds, Array.toList_setIfInBounds, List.getElem_take]
+    by_cases js : j < s
+    · rw [List.getElem_append_left (by simp; omega), List.getElem_take, List.getElem_set_ne (by omega)]
+    · have : j = s := by simp at h1; omega
+      subst this
+      rw [List.getElem_append_right (by simp; omega)]
+      simp
+
+private theorem fill_take (f : Nat → UInt32) : ∀ (n s : Nat) (x : Array UInt32), s + n ≤ x.size →
+    ((List.range' s n).foldl (overwrite fun _ => f) x).toList.take (s + n) =
+      x.toList.take s ++ (List.range' s n).map f := by
+  intro n
+  induction n with
+  | zero => intro s x _; simp
+  | succ n ih =>
+    intro s x hx
+    rw [List.range'_succ, List.foldl_cons, show s + (n + 1) = s + 1 + n by omega,
+      ih (s + 1) _ (by simp [overwrite]; omega), overwrite_take _ _ _ (by omega)]
+    simp
+
+/-- An entry of `x` below `s`, read from the words so far latest first. -/
+private theorem getBang_rev (x : Array UInt32) (rev : List UInt32) (s j : Nat) (hs : s ≤ x.size)
+    (prefix_ : x.toList.take s = rev.reverse) (hj : j < s) : x[j]! = rev.getD (s - 1 - j) 0 := by
+  have len : rev.length = s := by
+    have := congrArg List.length prefix_
+    simp at this; omega
+  rw [getElem!_pos x j (by omega), ← List.getElem_eq_getD (h := by omega) 0]
+  have h1 : x[j] = (x.toList.take s)[j]'(by simp; omega) := by simp
+  rw [h1]
+  simp only [prefix_, List.getElem_reverse, len]
+
+private theorem schedule_take : ∀ (n s : Nat) (x : Array UInt32) (rev : List UInt32), 16 ≤ s →
+    s + n ≤ x.size → x.toList.take s = rev.reverse →
+    ((List.range' s n).foldl (overwrite scheduleWord) x).toList.take (s + n) = (listSchedule n rev).reverse := by
+  intro n
+  induction n with
+  | zero => intro s x rev _ _ pre; simpa [listSchedule] using pre
+  | succ n ih =>
+    intro s x rev hs hx pre
+    have next : scheduleWord x s = listNext rev := by
+      simp only [scheduleWord, listNext, sigma0, sigma1]
+      rw [getBang_rev x rev s (s - 15) (by omega) pre (by omega),
+        getBang_rev x rev s (s - 2) (by omega) pre (by omega),
+        getBang_rev x rev s (s - 7) (by omega) pre (by omega),
+        getBang_rev x rev s (s - 16) (by omega) pre (by omega)]
+      rw [show s - 1 - (s - 15) = 14 by omega, show s - 1 - (s - 2) = 1 by omega,
+        show s - 1 - (s - 7) = 6 by omega, show s - 1 - (s - 16) = 15 by omega]
+    rw [List.range'_succ, List.foldl_cons, show s + (n + 1) = s + 1 + n by omega, listSchedule]
+    apply ih (s + 1) _ _ (by omega) (by simp [overwrite]; omega)
+    rw [overwrite_take _ _ _ (by omega), pre, next]
+    simp
+
+
+/-- The `j`-th big-endian word of a block. -/
+private def blockWord (blk : List UInt8) (j : Nat) : UInt32 :=
+  wordOf blk[4 * j]! blk[4 * j + 1]! blk[4 * j + 2]! blk[4 * j + 3]!
+
+private theorem listWords_append : ∀ (n : Nat) (blk rest : List UInt8) (rev : List UInt32),
+    blk.length = 4 * n →
+    listWords n (blk ++ rest) rev = some (((List.range n).map (blockWord blk)).reverse ++ rev, rest) := by
+  intro n
+  induction n with
+  | zero => intro blk rest rev len; cases blk with
+    | nil => simp [listWords]
+    | cons _ _ => simp at len
+  | succ n ih =>
+    intro blk rest rev len
+    match blk, len with
+    | a :: b :: c :: d :: blk', len =>
+      simp only [List.length_cons] at len
+      simp only [List.cons_append, listWords]
+      rw [ih blk' rest _ (by omega), List.range_succ_eq_map]
+      simp only [List.map_cons, List.map_map, List.reverse_cons, List.append_assoc, List.singleton_append]
+      congr 3
+
+private theorem inputWord_block (blk : List UInt8) (j : Nat) :
+    inputWord ⟨blk.toArray⟩ 0 j = blockWord blk j := by
+  simp [inputWord, blockWord, wordOf, ByteArray.get!]
+
+
+/-- One block: the list compression of its words is `compress`. -/
+private theorem listCompress_eq (h : ChainingState) (blk : List UInt8) :
+    listCompress h ((List.range 16).map (blockWord blk)).reverse =
+      .ofArray (compress h.toArray ⟨blk.toArray⟩ 0) := by
+  have loadedSize : (loadWords ⟨blk.toArray⟩ 0).size = 64 := by
+    rw [loadWords, fillWords_fold, overwriteFold_size, Array.size_replicate]
+  have loadedPrefix : (loadWords ⟨blk.toArray⟩ 0).toList.take 16 =
+      ((List.range 16).map (blockWord blk)).reverse.reverse := by
+    rw [List.reverse_reverse, loadWords, fillWords_fold]
+    have := fill_take (inputWord ⟨blk.toArray⟩ 0) 16 0 (Array.replicate 64 0) (by simp)
+    rw [Nat.zero_add] at this
+    rw [this, List.take_zero, List.nil_append, ← List.range_eq_range']
+    exact List.map_congr_left fun j _ => inputWord_block blk j
+  have scheduled : (extendSchedule (loadWords ⟨blk.toArray⟩ 0)).toList =
+      (listSchedule 48 ((List.range 16).map (blockWord blk)).reverse).reverse := by
+    have := schedule_take 48 16 _ _ (by omega) (by omega) loadedPrefix
+    rw [← extendSchedule_fold] at this
+    rw [← this, List.take_of_length_le]
+    rw [Array.length_toList, loadWords, filledSize, Array.size_replicate]
+    omega
+  have scheduledSize : (extendSchedule (loadWords ⟨blk.toArray⟩ 0)).size = 64 := by
+    rw [loadWords, filledSize, Array.size_replicate]
+  rw [compress, rounds_eq_scalar, ChainingState.of_to,
+    scalarRounds_list h _ scheduledSize 64 0 rfl, List.drop_zero, List.drop_zero, scheduled]
+  rfl
+
+
+private theorem size_ofList (l : List UInt8) : (⟨l.toArray⟩ : ByteArray).size = l.length := by
+  simp [ByteArray.size]
+
+private theorem foldPush_data (f : Nat → UInt8) : ∀ (xs : List Nat) (b : ByteArray),
+    (xs.foldl (fun b a => b.push (f a)) b).data.toList = b.data.toList ++ xs.map f := by
+  intro xs
+  induction xs with
+  | nil => simp
+  | cons x xs ih => intro b; simp [ih, ByteArray.data_push]
+
+private theorem listBlocks_eq : ∀ (m fuel : Nat) (h : ChainingState) (p : List UInt8),
+    p.length = 64 * m → m ≤ fuel → listBlocks fuel h p = .ofArray (blocks h.toArray ⟨p.toArray⟩ m) := by
+  intro m
+  induction m with
+  | zero =>
+    intro fuel h p len _
+    have empty : p = [] := List.eq_nil_of_length_eq_zero (by omega)
+    subst empty
+    rw [blocks_fold, List.range_zero, List.foldl_nil, ChainingState.of_to]
+    cases fuel <;> rfl
+  | succ m ih =>
+    intro fuel h p len enough
+    obtain ⟨fuel, rfl⟩ : ∃ f, fuel = f + 1 := ⟨fuel - 1, by omega⟩
+    have blkLen : (p.take 64).length = 4 * 16 := by simp; omega
+    have split : (⟨p.toArray⟩ : ByteArray) = ⟨(p.take 64).toArray⟩ ++ ⟨(p.drop 64).toArray⟩ := by
+      simp [ByteArray.ext_iff, ByteArray.data_append]
+    have words := listWords_append 16 (p.take 64) (p.drop 64) [] blkLen
+    rw [List.take_append_drop, List.append_nil] at words
+    rw [listBlocks, words]
+    dsimp only
+    rw [ih fuel _ (p.drop 64) (by simp; omega) (by omega), listCompress_eq,
+      ChainingState.to_of _ (compress_size _ _ _), split, Nat.add_comm m 1,
+      blocks_append _ _ _ 1 m (by rw [size_ofList]; simp; omega) (by rw [size_ofList]; simp; omega)]
+    congr 2
+    rw [blocks_fold]
+    rfl
+
+private theorem lengthBytes_eq (len : Nat) :
+    lengthBytes len = (List.range 8).map fun i => (((len * 8) >>> (8 * (7 - i))) % 256).toUInt8 := rfl
+
+private theorem pad_list (msg : List UInt8) :
+    (pad ⟨msg.toArray⟩).data.toList = listPad msg msg.length := by
+  simp only [pad, padWithLength, size_ofList]
+  simp [foldPush_data, ByteArray.data_push, listPad, lengthBytes, List.range_eq_range', List.map_const']
+
+
+private theorem serialize_list (h : ChainingState) : (serialize h.toArray).data.toList = listSerialize h := by
+  simp [serialize_fold, ChainingState.toArray, ByteArray.data_push, listSerialize, wordBytes]
+  rfl
+
+/-- **The list form is SHA-256**: `hashList` of a list of bytes is `hash` of the same bytes. -/
+theorem hashList_eq (msg : List UInt8) : hashList msg = (hash ⟨msg.toArray⟩).map (·.data.toList) := by
+  unfold hashList hash
+  simp only [size_ofList]
+  split
+  · rfl
+  · rename_i small
+    simp only [Option.map_some, Option.some.injEq]
+    let m := (msg.length + 9 + 63) / 64
+    have padLen : (listPad msg msg.length).length = 64 * m := by
+      simp only [listPad, lengthBytes, List.length_append, List.length_cons, List.length_replicate,
+        List.length_map, List.length_range, m]
+      omega
+    have padded : pad ⟨msg.toArray⟩ = ⟨(listPad msg msg.length).toArray⟩ := by
+      rw [ByteArray.ext_iff, ← pad_list]
+    have initialSize : initial.size = 8 := rfl
+    rw [hashBytes, padded, size_ofList, padLen, Nat.mul_div_cancel_left _ (by decide),
+      listBlocks_eq m _ _ _ padLen (by omega), ChainingState.to_of _ initialSize,
+      ← serialize_list, ChainingState.to_of _ (blocks_size _ _ _ initialSize)]
+
 /-! ## Digest records
 
 A digest record lists files by SHA-256 in `sha256sum`'s format: per file, the 64 lowercase hex

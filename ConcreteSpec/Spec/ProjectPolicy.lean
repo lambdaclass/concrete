@@ -22,7 +22,7 @@ def supportedLanguage : LanguageRulesVersion := ⟨0, 1⟩
 /-- The canonical text of a version, `MAJOR.MINOR` in decimal, as in `"0.1"`: the value of the
 manifest's `language-rules-version` key (docs/decisions.md#decided-2026-12-06-language-rules-pin).
 A certificate records the version typed; the evidence wire format writes its two components as
-numbers (`Concrete.Evidence.Codecs.languageRulesCodec`). -/
+numbers (its canonical tree, `Concrete.Evidence.Codecs`). -/
 def LanguageRulesVersion.canonical (v : LanguageRulesVersion) : String :=
   s!"{v.major}.{v.minor}"
 

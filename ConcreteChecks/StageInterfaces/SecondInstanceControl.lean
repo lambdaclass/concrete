@@ -238,7 +238,7 @@ theorem declining_selected : decliningSelect lcbKey = .ok decliningInstance := r
 
 /-- The test evidence reader of the second registration, which accepts every claim's evidence.
 Records are encoded by the library's fixed codecs (`Evidence.Records`, `Evidence.Carriers`) and
-digested by the one evidence hash (`Evidence.Digest.of`). -/
+digested by the one evidence hash (`Evidence.Digest.sha`). -/
 def codec : Certificate.ClaimEvidence slice0 := ⟨fun _ _ => True⟩
 
 /-- The selection build and replay share: the second registration's claim at the LCB checked key
