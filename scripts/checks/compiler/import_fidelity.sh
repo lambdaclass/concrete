@@ -438,7 +438,7 @@ public def main (args : List String) : IO UInt32 := do
     let sealed := (← IO.FS.lines sealedList).foldl (fun set line => set.insert line.toName) {}
     owners projectLib depRoot sealed pins (root :: others)
   | "exports" :: root :: others => exports (root :: others)
-  | _ => throw (IO.userError "usage: census LIB DEPS SEALED EXCEPTIONS ROOT... | owners LIB DEPS SEALED PINS ROOT... | exports ROOT...")
+  | _ => throw (IO.userError "usage: census LIB DEPS SEALED EXCEPTIONS ROOT... | owners LIB DEPS SEALED PINS ROOT... | exports MODULE... (ROOT: MODULE, or +DIR to look the following roots up in DIR first)")
 LEAN
 probe=(lean -DwarningAsError=true -DautoImplicit=false --run "$work/import_fidelity.lean")
 
@@ -755,7 +755,7 @@ audit_roots=("+$project_lib" "${roots[@]}" "${package_roots[@]}")
 bounded_run -i /dev/null 120 -- lake env "${probe[@]}" census "$project_lib" "$dep_root" "$work/sealed.txt" \
   scripts/checks/compiler/import_fidelity_exceptions.tsv "${audit_roots[@]}" >"$work/census.log"
 read -r census_files census_project census_package census_shared <"$work/census.log"
-echo "ok   import fidelity (ISS-0085): every shared declaration of the $census_files module files that the ${#roots[@]} lakefile modules and the ${#package_rows[@]} pinned-package default-target modules import (with themselves: $census_project project, $census_package pinned-package, the rest Lean's) is one realization or a listed exception; $census_shared module names have two files, which no environment imports together and which are not compared with each other"
+echo "ok   import fidelity (ISS-0085): every shared declaration of the $census_files module files that the ${#roots[@]} lakefile modules and the ${#package_rows[@]} pinned-package default-target modules import (with themselves: $census_project project, $census_package pinned-package, the rest Lean's) is one realization or a listed exception; $census_shared module names have more than one file; no environment imports two files of one name, so those are not compared with each other"
 pins=scripts/checks/compiler/import_fidelity_reseal.tsv
 bounded_run -i /dev/null 120 -- lake env "${probe[@]}" owners "$project_lib" "$dep_root" "$work/sealed.txt" "$pins" \
   "${audit_roots[@]}" >"$work/owners.log"
