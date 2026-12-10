@@ -43,7 +43,11 @@ the verdict `INCOMPLETE`, never a refusal or a kill. The same holds for the CLI 
 Every process the runner starts during a measurement goes through one wrapper, `Exec.tool`, at a
 site registered in `toolSites`, and is read through a classifier (`ToolClass`); a tool failure or
 a timeout at any site is `INCOMPLETE`. The shell gates do the same through `bounded_tool`, at the
-shell sites of the same registry. `CONCRETE_TOOL_FAULT=SITE` injects a failure at SITE in both.
+shell sites of the same registry. Both name a fresh answer file in `BOUNDED_ANSWER`, and a check
+helper's status is its answer only when the helper wrote it there (`Concrete.CheckAnswer`,
+`helperClass`). `CONCRETE_TOOL_FAULT=SITE` injects a failure of the kind
+`CONCRETE_TOOL_FAULT_KIND` names (`FaultKind`) at SITE in both, classed by the site's own
+classifier.
 
 The verdict names the registered checks that fail (`seal`, `fixtures`, `rows`) and what the mutant
 does to programs (`Effect`): a different observation (`miscompiles`), a compile-time refusal of a
@@ -57,7 +61,8 @@ successful runs) allow. A mutant that miscompiles while every registered check p
 pin bytes and outputs of particular programs, so the theorems themselves admit it.
 The `pristine` entry is the positive control: no change, every step above must pass and every
 witness of the catalogue must match. Every control (`control`, the pristine one included) must
-get its required verdict and evidence (`evidenced`), with the seal, both builds and the rows passing, on every path a
+get its required verdict and evidence (`evidenced`), with the seal and both builds passing and the rows meeting its
+rows requirement (`RowsRequirement`: passing, or for C2 stopped by the replay refusal), on every path a
 measurement can end (`controlled`): a planted survivor must be reported as one, and a planted
 replay difference must be refused by the replay comparison's own message. A control whose seal or
 build fails, or that ends with any other final verdict, is `CONTROL FAILED`, and the run exits 2.
@@ -94,8 +99,9 @@ row still meets the control's requirement (`reusable`); the pristine control is 
 is skipped so. `--jobs` (default 2, at most 2 under CLAUDE.md's limit on concurrent heavy runs) is
 the number of mutants built at once. Every Lean process runs with `LEAN_NUM_THREADS=4`.
 `--tool-controls` runs, for each shell tool site (or those named), the gate entry that reaches it
-with the failure injected there, and requires exit 3 with the site's `tool-failed` record
-(`toolControls`); the runner's own sites are controlled when this file elaborates.
+with its registered failure (`ToolSite.fault`) injected there, and requires exit 3 with the site's
+`tool-failed` record (`toolControls`); the runner's own sites are controlled when this file
+elaborates.
 The results table and its reading are in `docs/slice0/WRONG_COMPILER.md`.
 -/
 
@@ -880,7 +886,7 @@ def toolSites : List ToolSite :=
     "lake:native-trace-check", "cli-refusal", "sigabrt-build", "lake:control-build",
     "lake:nested-harness"] ++
   at_ "dual" dualLibFile dualEntry ["lake:emitter", "lake:emitter-run", "manifest-validator",
-    "bound-build", "verify-build"] ++
+    "bound-build", "verify-build", "observe"] ++
   at_ "artifacts" artifactsFile artifactsEntry ["native-build", "sanitize-build", "control-build",
     "control-sanitize-build"] ++
   at_ "trusted" trustedFile trustedEntry ["lake:audit-tool", "audit-link", "audit-run"] ++

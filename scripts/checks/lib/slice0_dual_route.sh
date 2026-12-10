@@ -1698,7 +1698,11 @@ dual_route_observe() {
   local extra=""
   rm -f -- "$meta" "$out_prefix.reason" "$out_prefix.status" "$out_prefix.signal" \
     "$out_prefix.stdout" "$out_prefix.stderr"
-  bounded_run -i /dev/null -r "$retry" "$secs" -- \
+  # The observer is a tool (bounded_tool, dual_route_observer_class): its own failure makes the
+  # harness INCOMPLETE; a run that did not finish, or an executable it could not start, is the
+  # observation's, recorded below.
+  bounded_tool -c dual_route_observer_class -l "$meta" dual:observe \
+    bounded_run -i /dev/null -r "$retry" "$secs" -- \
     "${DUAL_ROUTE_CAPPED[@]}" python3 -I "$DUAL_ROUTE_OBSERVER_PY" \
     --meta "$meta" --mem-mb "$mem_mb" -- "$exe" \
     >"$out_prefix.stdout" 2>"$out_prefix.stderr" || rc=$?
@@ -1757,6 +1761,20 @@ _dual_route_valid_term() {
       return 1
       ;;
   esac
+}
+
+# dual_route_observer_class RC META: the class of an observer run for bounded_tool: `ok` when it
+# exited 0 and wrote META (a regular file); `exit 124` when the bounded run did not finish (a
+# timeout or a lost watchdog, which bounded_run has logged and the caller records as the
+# observation `incomplete` or `runner-failed`); `exit 126` when the observer could not start the
+# executable under test (its own report, `exec failed`), the caller's `runner-failed`;
+# `tool-failure` otherwise (the observer failed: a usage error, an unexpected wait status, a
+# crash, a missing python3).
+dual_route_observer_class() {
+  if [ "$1" = 0 ] && [ -f "$2" ] && [ ! -L "$2" ]; then echo ok
+  elif bounded_is_incomplete "$1"; then echo "exit 124"
+  elif [ "$1" = 126 ]; then echo "exit 126"
+  else echo tool-failure; fi
 }
 
 # dual_route_judge EXPECTED_DIR OBS_PREFIX
