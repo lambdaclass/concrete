@@ -31,21 +31,39 @@ count [--atoms N]
 show ID [--atoms N]
 prepare
 selftest [--concrete PATH] [--unchecked PATH]
+bundle --out DIR [--concrete PATH] [--unchecked PATH]
 run --shard I/N --log DIR [--atoms N] [--jobs J] [--seconds S]
-    [--concrete PATH] [--unchecked PATH] [--work DIR]
+    [--concrete PATH] [--unchecked PATH] [--builders DIR] [--work DIR]
 summary DIR [--identity KEY]
 ```
 
 `prepare` writes the unchecked builder's project to `.lake/slice0-exhaustive-unchecked` and
 builds it with `lake`; `--unchecked` defaults to its executable.
 
+The builders a run executes (`stage`). Before it hashes anything, `run` (and `selftest`, and
+`bundle`) copies both builders into a fresh private directory (`IO.FS.createTempDir`, mode 0700),
+together with the dynamic loader the native tool policy pins among its runtime libraries and every
+library that loader maps for either builder (`ld.so --list`). It then makes every copy and the
+directory read-only, checks that the loader maps every library from the directory itself and that
+the loader's digest is the policy's, and hashes the copies. Every case runs
+`LOADER --library-path DIR BUILDER build main.con -o out` from those copies, so a builder replaced
+at its original path during a run changes nothing the run executes, and the host's C library is
+not used. `LD_PRELOAD` and `LD_AUDIT` are refused, because the loader would map code the identity
+does not name. Other environment variables are inherited and are not part of the identity.
+`--builders DIR` takes the builders and their runtime closure from a directory `bundle` wrote
+(`concrete`, `unchecked`, the loader, the libraries and `manifest`: the identity declaration and
+one `DIGEST  NAME` line for each file, sorted by name). The run stages that directory as above and
+refuses it unless the staged manifest is exactly the bundle's. This also refuses a bundle built for
+another native tool policy or target.
+
 `run` handles the ids `≡ I (mod N)` and appends one line per case to `DIR/shard-I-of-N.tsv`
 (`id, family, route, verdict, identity, expected`, followed by the observation and the source when
 the verdict is not `pass`). The log's header names the harness version, the bound, the number of
 cases and a hash of every case (route and bytes), so a log written by another enumeration is
 refused. Every line is bound to the identity of what produced it (`Identity`): the SHA-256 of the
-`concrete` executable, of the unchecked builder and of the native tool policy file, and the native
-target. Each run declares its identity in the log (`# identity KEY components`, KEY the SHA-256
+staged `concrete` executable, of the staged unchecked builder, of the staged runtime closure (the
+loader and its libraries, as the manifest lists them) and of the native tool policy file, and the
+native target. Each run declares its identity in the log (`# identity KEY components`, KEY the SHA-256
 of the components) unless the log already does, and every line carries KEY. A rerun with the same
 arguments counts only the lines of its own identity: it discards the others, says how many, and
 runs their cases again. Among its own lines it skips every id whose last line has a final verdict
@@ -60,9 +78,11 @@ cases after that many seconds, so a slice can be resumed later.
 enumerations or harness versions, a case count other than the enumeration's own, two logs of one
 shard, and a missing shard. It counts the lines of one identity: `--identity KEY`, or else the only
 identity with lines (with no line anywhere, the only declared identity); with several, it lists
-them and refuses. Lines of other identities are not counted, and their number is reported. Shards
-run with different binaries (for example built separately on several CI runners) therefore count
-as one qualification only if those binaries are byte-identical.
+them and refuses. Lines of other identities are not counted, and their number is reported. Every
+counted line's recorded expectation must be the current specification's answer for its case
+(`expect`, the same oracle `run` uses); a line recorded against another answer is refused. Shards
+run with different binaries or runtime closures therefore count as one qualification only if those
+are byte-identical; the `slice0-exhaustive` workflow builds them once and distributes one bundle.
 
 Verdicts. `pass`: the observation is the specification's answer. `MISMATCH`: it is not (a
 finding). `GAP`: the specification gives no comparable answer (`Expected.gap`). `TIMEOUT`: the
@@ -75,7 +95,7 @@ lines recorded by an earlier run); 3 when no case failed but some case has not r
 qualification, not a pass). `count` fails when the specification leaves any case without an
 answer (`gap`) or `lex` cannot represent one.
 
-Processes. Each case runs its builder as `BUILDER build main.con -o out` in its worker's
+Processes. Each case runs its staged builder as `build main.con -o out` in its worker's
 directory, so the source path is the specification's `mainSourcePath` and there is no
 `Concrete.toml`. Every process starts in its own session (`setsid`), so its process group is
 its session; at the deadline the whole group is killed (`kill -KILL -- -PGID`). How a process
@@ -186,9 +206,13 @@ def runProcess (cmd : String) (args : Array String) (cwd : FilePath) (timeoutMs 
 
 /-! ## Observations and verdicts -/
 
+/-- The staged builders (`stage`). -/
 structure Config where
   concrete : FilePath
   unchecked : FilePath
+  /-- The dynamic loader that runs both builders, and the one directory it maps libraries from. -/
+  loader : FilePath
+  libraryPath : FilePath
   buildTimeoutMs : Nat := 300000
   imageTimeoutMs : Nat := 20000
 
@@ -219,8 +243,8 @@ write is `missing`, a finding rather than a harness failure. -/
 def observe (cfg : Config) (dir : FilePath) (c : Case) : IO Observation := do
   IO.FS.writeFile (dir / "main.con") c.program.text
   if ← (dir / "out").pathExists then IO.FS.removeDirAll (dir / "out")
-  let build ← runProcess (cfg.builder c.route).toString #["build", "main.con", "-o", "out"] dir
-    cfg.buildTimeoutMs
+  let build ← runProcess cfg.loader.toString #["--library-path", cfg.libraryPath.toString,
+    (cfg.builder c.route).toString, "build", "main.con", "-o", "out"] dir cfg.buildTimeoutMs
   let mut images := []
   if build.ending == .exited 0 then
     for b in backends do
@@ -272,21 +296,22 @@ def judge (e : Expected) (o : Observation) : Verdict :=
 
 /-! ## Identity of the binaries and toolchain under test -/
 
-/-- What a recorded verdict was obtained with: the SHA-256 of each builder executable's bytes
-(their loader and shared-library paths are among those bytes), and the native toolchain both
-builders run, named by the SHA-256 of the native tool policy file (`CONCRETE_NATIVE_POLICY`,
+/-- What a recorded verdict was obtained with: the SHA-256 of each staged builder executable's
+bytes, of the staged runtime closure (`runtimeDigest`: the dynamic loader and every library it maps
+for the builders), and of the native tool policy file both builders run (`CONCRETE_NATIVE_POLICY`,
 which pins every tool, runtime library and store path by digest; each builder checks the tools
-against it before it uses them, `NativePolicy.verifyFiles`) and by its target
+against it before it uses them, `NativePolicy.verifyFiles`), and the native target
 (`CONCRETE_NATIVE_TARGET`). -/
 structure Identity where
   concrete : String
   unchecked : String
+  runtime : String
   policy : String
   target : String
   deriving BEq
 
 def Identity.components (i : Identity) : String :=
-  s!"concrete={i.concrete} unchecked={i.unchecked} policy={i.policy} target={i.target}"
+  s!"concrete={i.concrete} unchecked={i.unchecked} runtime={i.runtime} policy={i.policy} target={i.target}"
 
 /-- The key every line of a log carries: the SHA-256 of the components. They are at most a few
 hundred bytes, far below SHA-256's length bound, so `hexDigest` always answers. -/
@@ -296,16 +321,17 @@ def Identity.key (i : Identity) : String :=
 /-- The line that declares an identity in a log. -/
 def Identity.render (i : Identity) : String := s!"# identity {i.key} {i.components}"
 
-/-- Parse a declaration: three lowercase SHA-256 digests, a supported target, and the key of
+/-- Parse a declaration: four lowercase SHA-256 digests, a supported target, and the key of
 exactly those components, in exactly the rendered form. -/
 def Identity.parse? (line : String) : Option Identity := do
-  let ["#", "identity", _, c, u, p, t] := line.splitOn " " | none
+  let ["#", "identity", _, c, u, r, p, t] := line.splitOn " " | none
   let some concrete := (c.dropPrefix? "concrete=").map (·.toString) | none
   let some unchecked := (u.dropPrefix? "unchecked=").map (·.toString) | none
+  let some runtime := (r.dropPrefix? "runtime=").map (·.toString) | none
   let some policy := (p.dropPrefix? "policy=").map (·.toString) | none
   let some target := (t.dropPrefix? "target=").map (·.toString) | none
-  let i : Identity := ⟨concrete, unchecked, policy, target⟩
-  unless [concrete, unchecked, policy].all Concrete.NativePolicy.validDigest &&
+  let i : Identity := ⟨concrete, unchecked, runtime, policy, target⟩
+  unless [concrete, unchecked, runtime, policy].all Concrete.NativePolicy.validDigest &&
     (Concrete.NativePolicy.Target.decode target).toOption.isSome && i.render == line do none
   return i
 
@@ -319,17 +345,141 @@ def fileDigest (path : FilePath) : IO String := do
     throw (IO.userError s!"sha256sum {path}: exit {out.exitCode}, {out.stdout.quote}, {out.stderr.quote}")
   return digest
 
-/-- The identity of `cfg`'s builders and of the toolchain in this process's environment, which
-every builder process inherits. -/
-def identify (cfg : Config) : IO Identity := do
-  let env (name : String) : IO String := do
-    let some value ← IO.getEnv name
-      | throw (IO.userError s!"{name} is missing; run the harness in the Nix development shell")
-    return value
-  let policy ← env "CONCRETE_NATIVE_POLICY"
-  let target ← env "CONCRETE_NATIVE_TARGET"
-  discard (IO.ofExcept (Concrete.NativePolicy.Target.decode target))
-  return ⟨← fileDigest cfg.concrete, ← fileDigest cfg.unchecked, ← fileDigest policy, target⟩
+/-! ## The staged builders -/
+
+/-- Where a run takes its builders from. -/
+inductive Builders where
+  /-- These two executables, with the runtime closure of the loader the native tool policy pins. -/
+  | paths (concrete unchecked : FilePath)
+  /-- A directory `bundle` wrote: both builders, their runtime closure and `manifest`. -/
+  | bundle (dir : FilePath)
+
+def requiredEnv (name : String) : IO String := do
+  let some value ← IO.getEnv name
+    | throw (IO.userError s!"{name} is missing; run the harness in the Nix development shell")
+  return value
+
+/-- The dynamic loader among the policy's runtime libraries: its one `ld-linux*` entry. -/
+def policyLoader (p : Concrete.NativePolicy.Policy) : Except String Concrete.NativePolicy.Identity :=
+  match p.runtimeLibraries.filter (·.path.fileName.any (·.startsWith "ld-linux")) with
+  | #[l] => pure l
+  | ls => throw s!"the native tool policy pins {ls.size} dynamic loaders (ld-linux*), not one"
+
+/-- The libraries `loader` maps for `exe` when it searches `libraryPath` first, by `ld.so --list`:
+each requested name with the file it resolved to. The vDSO maps no file. Refused: a library not
+found, the interpreter resolved to a file other than `loader`, and any other line. -/
+def mappedLibraries (loader exe libraryPath : FilePath) : IO (Array (String × FilePath)) := do
+  let out ← IO.Process.output
+    { cmd := loader.toString, args := #["--list", "--library-path", libraryPath.toString, exe.toString] }
+  unless out.exitCode == 0 && out.stderr.isEmpty do
+    throw (IO.userError s!"{loader} --list {exe}: exit {out.exitCode}, {out.stderr.quote}")
+  let mut libs := #[]
+  for line in out.stdout.splitOn "\n" do
+    let line := line.trimAscii.toString
+    if line.isEmpty then continue
+    let malformed := IO.userError s!"{loader} --list {exe}: unexpected line {line.quote}"
+    match line.splitOn " => " with
+    | [vdso] => unless vdso.startsWith "linux-vdso.so.1 (" do throw malformed
+    | [name, rest] =>
+      let [path, _] := rest.splitOn " (" | throw malformed
+      if name.startsWith "/" then
+        unless path == loader.toString do throw malformed
+      else
+        unless !name.isEmpty && !name.contains '/' && name != "." && name != ".." do throw malformed
+        libs := libs.push (name, FilePath.mk path)
+    | _ => throw malformed
+  return libs
+
+/-- The digest of a runtime closure: the SHA-256 of its manifest lines (`DIGEST  NAME`, by name). -/
+def manifestLines (files : Array (String × String)) : String :=
+  (files.qsort (·.1 < ·.1)).foldl (fun s (name, digest) => s ++ s!"{digest}  {name}\n") ""
+
+def runtimeDigest (files : Array (String × String)) : String :=
+  (Concrete.NativePolicy.hexDigest (manifestLines files).toUTF8).getD ""
+
+/-- The two builders' file names in a stage and a bundle; every other staged file is the runtime. -/
+def builderNames : List String := ["concrete", "unchecked"]
+
+/-- Builders copied to a private, read-only directory, with their identity. -/
+structure Staged where
+  dir : FilePath
+  config : Config
+  identity : Identity
+  /-- Every staged file by name with its digest: both builders, the loader and its libraries. -/
+  files : Array (String × String)
+
+/-- The manifest of a stage: its identity declaration, then one `DIGEST  NAME` line per file. -/
+def Staged.manifest (s : Staged) : String := s!"{s.identity.render}\n{manifestLines s.files}"
+
+/-- Remove a stage (its directory is read-only). -/
+def unstage (dir : FilePath) : IO Unit := do
+  IO.setAccessRights dir { user := { read := true, write := true, execution := true } }
+  IO.FS.removeDirAll dir
+
+/-- Copy `b`'s builders, the policy's dynamic loader and every library it maps for them into a
+fresh private directory; make the copies and the directory read-only; check that the loader maps
+every library from that directory and is the policy's; hash the copies. A bundle must reproduce its
+manifest exactly. -/
+def stage (b : Builders) : IO Staged := do
+  for v in ["LD_PRELOAD", "LD_AUDIT"] do
+    if let some value ← IO.getEnv v then
+      unless value.isEmpty do throw (IO.userError s!"{v} is set; the loader would map code the identity does not name")
+  let policyPath ← requiredEnv "CONCRETE_NATIVE_POLICY"
+  let target ← requiredEnv "CONCRETE_NATIVE_TARGET"
+  let policy ← IO.ofExcept (Concrete.NativePolicy.decode
+    (← IO.ofExcept (Concrete.NativePolicy.Target.decode target)) (← IO.FS.readFile policyPath))
+  let pinned ← IO.ofExcept (policyLoader policy)
+  let (some loaderName, some pinnedDir) := (pinned.path.fileName, pinned.path.parent)
+    | throw (IO.userError s!"policy loader {pinned.path}")
+  let (concrete, unchecked, loader, libraryPath) := match b with
+    | .paths c u => (c, u, pinned.path, pinnedDir)
+    | .bundle d => (d / "concrete", d / "unchecked", d / loaderName, d)
+  let dir ← IO.FS.createTempDir
+  try
+    let copy (src : FilePath) (name : String) : IO Unit := do
+      IO.FS.writeBinFile (dir / name) (← IO.FS.readBinFile src)
+      IO.setAccessRights (dir / name) { user := { read := true, execution := true } }
+    copy concrete "concrete"
+    copy unchecked "unchecked"
+    copy loader loaderName
+    let mut libs : Std.HashMap String FilePath := {}
+    for exe in builderNames do
+      for (name, path) in ← mappedLibraries (dir / loaderName) (dir / exe) libraryPath do
+        if builderNames.contains name || name == loaderName || name == "manifest" then
+          throw (IO.userError s!"{exe} needs a library named {name}")
+        if let some other := libs[name]? then
+          unless other == path do throw (IO.userError s!"{name} resolves to {other} and to {path}")
+        libs := libs.insert name path
+    for (name, path) in libs do copy path name
+    for exe in builderNames do
+      for (name, path) in ← mappedLibraries (dir / loaderName) (dir / exe) dir do
+        unless path == dir / name do
+          throw (IO.userError s!"{exe}: the staged loader maps {name} from {path}, outside the stage")
+    IO.setAccessRights dir { user := { read := true, execution := true } }
+    let names : List String := builderNames ++ [loaderName] ++ libs.keys
+    let files : Array (String × String) ← names.toArray.mapM fun (name : String) => do
+      return (name, ← fileDigest (dir / name))
+    let digestOf (name : String) : String := ((files.find? (·.1 == name)).map (·.2)).getD ""
+    unless digestOf loaderName == pinned.digest do
+      throw (IO.userError s!"{loader} is not the dynamic loader the native tool policy pins ({pinned.digest})")
+    let identity : Identity := ⟨digestOf "concrete", digestOf "unchecked",
+      runtimeDigest (files.filter (!builderNames.contains ·.1)), ← fileDigest policyPath, target⟩
+    let config : Config :=
+      { concrete := dir / "concrete", unchecked := dir / "unchecked", loader := dir / loaderName, libraryPath := dir }
+    let staged : Staged := ⟨dir, config, identity, files⟩
+    if let .bundle d := b then
+      let recorded ← IO.FS.readFile (d / "manifest")
+      unless recorded == staged.manifest do
+        throw (IO.userError s!"{d}: the staged builders differ from its manifest:\n{recorded}staged:\n{staged.manifest}")
+    return staged
+  catch e =>
+    unstage dir
+    throw e
+
+/-- Stage `b`, run `act` on the stage, and remove it. -/
+def withStage {α : Type} (b : Builders) (act : Staged → IO α) : IO α := do
+  let s ← stage b
+  try act s finally unstage s.dir
 
 /-! ## Logs -/
 
@@ -484,16 +634,22 @@ def defaultAtoms : Nat := 4
 def uncheckedProject : FilePath := ".lake" / "slice0-exhaustive-unchecked"
 
 def existingPath (path : FilePath) (hint : String) : IO FilePath := do
-  unless ← path.pathExists do throw (IO.userError s!"no executable at {path}; {hint}")
+  unless ← path.pathExists do throw (IO.userError s!"nothing at {path}; {hint}")
   IO.FS.realPath path
 
-def config (args : List String) : IO Config := do
+/-- The builders the arguments name: `--builders DIR`, or else `--concrete` and `--unchecked`
+(by default this workspace's builds). -/
+def buildersOf (args : List String) : IO Builders := do
+  if let some dir := flag args "--builders" then
+    if (flag args "--concrete").isSome || (flag args "--unchecked").isSome then
+      throw (IO.userError "--builders excludes --concrete and --unchecked")
+    return .bundle (← existingPath dir "run the `bundle` subcommand")
   let concrete ← existingPath ((flag args "--concrete").getD ".lake/build/bin/concrete")
     "run `lake build concrete`"
   let unchecked ← existingPath ((flag args "--unchecked").getD
     (uncheckedProject / ".lake" / "build" / "bin" / "slice0-exhaustive-unchecked").toString)
     "run the `prepare` subcommand"
-  return { concrete, unchecked }
+  return .paths concrete unchecked
 
 /-! ## Subcommands -/
 
@@ -582,13 +738,21 @@ structure Outcome where
   elapsedMs : Nat
   standing : Standing
 
-/-- Run the cases of shard `index/shards` that have no final line under the identity of `cfg`
-and of this environment's toolchain (`identify`), appending to the shard's log in `logDir`.
-Lines of other identities are not counted, so a changed binary or toolchain runs every case again. -/
-def runShard (cfg : Config) (atoms index shards jobs seconds : Nat) (logDir : FilePath)
-    (work? : Option FilePath) : IO Outcome := do
+/-- How a line records the specification's answer, or why the harness has none. -/
+def expectedText : Except String Expected → String
+  | .ok e => e.render
+  | .error why => s!"harness {why.quote}"
+
+/-- Stage `builders` (`stage`) and run the cases of shard `index/shards` that have no final line
+under the stage's identity, appending to the shard's log in `logDir`. Lines of other identities are
+not counted, so a changed binary, runtime closure or toolchain runs every case again. `recorded`
+receives each id once its line is written (the mid-run replacement control uses it). -/
+def runShard (builders : Builders) (atoms index shards jobs seconds : Nat) (logDir : FilePath)
+    (work? : Option FilePath) (recorded : Nat → IO Unit := fun _ => pure ()) : IO Outcome := do
   unless index < shards do throw (IO.userError "--shard I/N needs I < N")
-  let identity ← identify cfg
+  withStage builders fun staged => do
+  let cfg := staged.config
+  let identity := staged.identity
   let cases := enumerate atoms
   let header : Header := ⟨version, atoms, cases.size, hex (spaceHash cases), index, shards⟩
   IO.FS.createDirAll logDir
@@ -604,10 +768,9 @@ def runShard (cfg : Config) (atoms index shards jobs seconds : Nat) (logDir : Fi
     let e := expect c
     expected := expected.insert id e
     if let some entry := prior[id]? then
-      let now := match e with | .ok e => e.render | .error why => s!"harness {why.quote}"
-      if entry.verdict.final && entry.expected != now then
+      if entry.verdict.final && entry.expected != expectedText e then
         throw (IO.userError s!"{path}: id {id} was recorded against {entry.expected.quote}, \
-          the specification now answers {now.quote}; use a fresh log directory")
+          the specification now answers {(expectedText e).quote}; use a fresh log directory")
   let todo := ids.filter fun id => !(prior[id]?.any (·.verdict.final))
   let work ← match work? with
     | some w => do IO.FS.createDirAll w; IO.FS.realPath w
@@ -631,19 +794,22 @@ def runShard (cfg : Config) (atoms index shards jobs seconds : Nat) (logDir : Fi
       let slot ← next.modifyGet fun n => (n, n + 1)
       let some id := todo[slot]? | break
       let some c := cases[id]? | break
-      let (verdict, e, o) ← match expected.getD id (.error "no expectation") with
-        | .error why => pure (Verdict.infra, s!"harness {why.quote}", "-")
-        | .ok e => do
+      let answer := expected.getD id (.error "no expectation")
+      let e := expectedText answer
+      let (verdict, o) ← match answer with
+        | .error _ => pure (Verdict.infra, "-")
+        | .ok answer => do
           try
             let o ← observe cfg dir c
-            pure (judge e o, e.render, o.render)
-          catch err => pure (Verdict.infra, e.render, (toString err).quote)
+            pure (judge answer o, o.render)
+          catch err => pure (Verdict.infra, (toString err).quote)
       let line := lineFor id c verdict identity.key e o
       sink.atomically do
         let h ← get
         h.putStrLn line
         h.flush
       entries.modify fun m => m.insert id ⟨verdict, e, line⟩
+      recorded id
   let tasks ← (List.range (max jobs 1)).mapM fun k => IO.asTask (worker k) .dedicated
   for t in tasks do IO.ofExcept t.get
   let elapsedMs := (← IO.monoMsNow) - start
@@ -660,7 +826,7 @@ def run (args : List String) : IO UInt32 := do
       | some i, some n => pure (i, n)
       | _, _ => throw (IO.userError "--shard I/N")
     | _ => throw (IO.userError "--shard I/N")
-  let o ← runShard (← config args) (← natFlag args "--atoms" defaultAtoms) index shards
+  let o ← runShard (← buildersOf args) (← natFlag args "--atoms" defaultAtoms) index shards
     (← natFlag args "--jobs" 1) (← natFlag args "--seconds" 0) log (flag args "--work")
   let perSecond := if o.elapsedMs == 0 then 0 else o.ran * 1000000 / o.elapsedMs
   IO.println s!"{o.header.render}: ran {o.ran} of {o.todo} in {o.elapsedMs / 1000}.{(o.elapsedMs % 1000) / 100} s, \
@@ -682,8 +848,10 @@ structure Report where
 shard's; headers that differ in anything but the shard index; another harness version; a case
 count or space hash other than the current enumeration's; two logs of one shard (a directory
 cannot hold two files of one name, so only a caller that passes a list can reach this); a missing
-shard; and no single identity to count (`key?` chooses one; without it, the one identity with lines,
-or with no lines anywhere, the one declared identity). Lines of other identities are not counted. -/
+shard; no single identity to count (`key?` chooses one; without it, the one identity with lines,
+or with no lines anywhere, the one declared identity); and a counted line whose recorded
+expectation is not the specification's current answer for its case (`expect`). Lines of other
+identities are not counted. -/
 def summarize (logs : Array (String × Log)) (key? : Option String) : Except String Report := do
   let some (_, first) := logs[0]? | throw "no shard log"
   let f := first.header
@@ -721,10 +889,16 @@ def summarize (logs : Array (String × Log)) (key? : Option String) : Except Str
     byIndex.fold (fun m i (_, log) => m.insert i (log.entries key)) {}
   let mut standing : Standing := {}
   let mut owned : Std.HashMap Nat Nat := {}
-  for id in List.range f.cases do
+  for c in cases, id in [0:cases.size] do
     let i := id % f.shards
+    let name := ({ f with index := i }).fileName
+    let shard := entries.getD i {}
+    if let some e := shard[id]? then
+      let now := expectedText (expect c)
+      unless e.expected == now do
+        throw s!"{name}: id {id} was recorded against {e.expected.quote}; the specification now answers {now.quote}"
     owned := owned.insert i (owned.getD i 0 + 1)
-    standing := standing.add id (entries.getD i {}) s!"{({ f with index := i }).fileName}\t"
+    standing := standing.add id shard s!"{name}\t"
   let shards := (List.range f.shards).toArray.map fun i =>
     s!"{({ f with index := i }).fileName}: {(entries.getD i {}).size} of {owned.getD i 0} cases recorded"
   let discarded := logs.foldl (fun n (_, log) => n + log.discarded identity.key) 0
@@ -737,6 +911,22 @@ def readLogs (dir : FilePath) : IO (Array (String × Log)) := do
     if entry.fileName.endsWith ".tsv" then logs := logs.push (entry.fileName, ← readLog entry.path)
   return logs
 
+/-- Stage the builders the arguments name and write them, their runtime closure and the stage's
+manifest to `--out DIR` (which must not exist), then check that `DIR` stages to the same manifest. -/
+def bundle (args : List String) : IO UInt32 := do
+  let some out := flag args "--out" | throw (IO.userError "bundle needs --out DIR")
+  let out : FilePath := out
+  if ← out.pathExists then throw (IO.userError s!"{out} exists; bundle writes a fresh directory")
+  let manifest ← withStage (← buildersOf args) fun s => do
+    IO.FS.createDirAll out
+    for (name, _) in s.files do IO.FS.writeBinFile (out / name) (← IO.FS.readBinFile (s.dir / name))
+    IO.FS.writeFile (out / "manifest") s.manifest
+    return s.manifest
+  let again ← withStage (.bundle out) fun s => pure s.manifest
+  unless again == manifest do throw (IO.userError s!"{out} does not stage to its manifest")
+  IO.print manifest
+  return 0
+
 def summary (args : List String) : IO UInt32 := do
   let some dir := args.head? | throw (IO.userError "summary expects a log directory")
   let r ← IO.ofExcept (summarize (← readLogs dir) (flag args "--identity"))
@@ -747,12 +937,23 @@ def summary (args : List String) : IO UInt32 := do
   r.standing.print
   return r.standing.status
 
+/-- The first file named `name` in a directory of `PATH`. -/
+def onPath (name : String) : IO FilePath := do
+  for d in ((← IO.getEnv "PATH").getD "").splitOn ":" do
+    let path := FilePath.mk d / name
+    if !d.isEmpty && (← path.pathExists) then return path
+  throw (IO.userError s!"no {name} on PATH")
+
 /-- Positive and negative controls through the same route as `run`: the specification's answers
 for five cases, their real observations, planted wrong answers on the expectation side, planted
 faults on the observation side (each one field of a real observation changed), and the process
 endings `runProcess` must tell apart. -/
 def selftest (args : List String) : IO UInt32 := do
-  let cfg ← config args
+  let .paths concrete unchecked ← buildersOf args
+    | throw (IO.userError "selftest takes --concrete and --unchecked, not --builders")
+  let sources := Builders.paths concrete unchecked
+  withStage sources fun staged => do
+  let cfg := staged.config
   let program (rhs : List String) : Program := ⟨'A', (header ++ ret rhs ++ ["}"]).toArray⟩
   let accepted := program ["20", "+", "22"]
   let overflow := program ["200", "+", "100"]
@@ -837,7 +1038,9 @@ def selftest (args : List String) : IO UInt32 := do
   let took := (← IO.monoMsNow) - began
   check s!"a process that leaves the session holding the pipes does not hang the harness: {escaped.summary} after {took} ms"
     (escaped.ending == .timedOut && escaped.heldOpen && took < 10000)
-  let none_ ← observe { cfg with concrete := "true" } work ⟨.checked, accepted⟩
+  -- `true` (coreutils dispatches on the name it is run as, so it is run by its own name here).
+  let truePath ← onPath "true"
+  let none_ ← observe { cfg with concrete := truePath } work ⟨.checked, accepted⟩
   check s!"a build that exits 0 without images is a mismatch: {none_.render}" (judge ea none_ == .mismatch)
   -- The toolchain digest: `sha256sum` agrees with the registered SHA-256 on the policy file.
   if let some policy ← IO.getEnv "CONCRETE_NATIVE_POLICY" then
@@ -845,43 +1048,120 @@ def selftest (args : List String) : IO UInt32 := do
     check s!"sha256sum and NativePolicy.hexDigest agree on the native tool policy ({viaTool})"
       (some viaTool == Concrete.NativePolicy.hexDigest (← IO.FS.readBinFile policy))
   else check "CONCRETE_NATIVE_POLICY is set" false
-  -- Resume, through `runShard` on shard 0 of 3340 at atoms 0 (four cases).
+  -- Runs through `runShard` on shard 0 (and 1) of 3340 at atoms 0 (four cases a shard).
   let atoms := 0
   let shards := 3340
-  let logs := work / "logs"
-  let first ← runShard cfg atoms 0 shards 1 0 logs (some (work / "jobs"))
+  let jobsDir := some (work / "jobs")
+  -- An executable that is not a compiler: a copy of the coreutils executable `true` names, which
+  -- refuses to run under any other name.
+  let notCompiler ← IO.FS.readBinFile (← IO.FS.realPath truePath)
+  let writeExecutable (path : FilePath) (bytes : ByteArray) : IO Unit := do
+    IO.FS.writeBinFile path bytes
+    IO.setAccessRights path { user := { read := true, write := true, execution := true } }
+  -- Resume.
+  let logs := work / "resume"
+  let first ← runShard sources atoms 0 shards 1 0 logs jobsDir
   check s!"a first run runs every case of its shard: {first.ran} of {first.ids.size}"
     (first.ids.size > 0 && first.todo == first.ids.size && first.ran == first.ids.size && first.discarded == 0)
-  let again ← runShard cfg atoms 0 shards 1 0 logs (some (work / "jobs"))
+  check s!"a run's identity is its stage's: {first.identity.render}" (first.identity == staged.identity)
+  let again ← runShard sources atoms 0 shards 1 0 logs jobsDir
   check s!"a resumed run with the same binaries runs nothing: {again.ran} of {again.todo}"
     (again.todo == 0 && again.discarded == 0)
   let changedPath := work / "concrete-changed"
-  IO.FS.writeBinFile changedPath ((← IO.FS.readBinFile cfg.concrete).push 0)
-  IO.setAccessRights changedPath { user := { read := true, write := true, execution := true } }
-  let changed ← runShard { cfg with concrete := changedPath } atoms 0 shards 1 0 logs (some (work / "jobs"))
+  writeExecutable changedPath ((← IO.FS.readBinFile concrete).push 0)
+  let changed ← runShard (.paths changedPath unchecked) atoms 0 shards 1 0 logs jobsDir
   check s!"a resumed run with a changed concrete binary runs every case again: {changed.ran} of \
     {changed.todo}, {changed.discarded} earlier lines discarded"
     (changed.identity.key != first.identity.key && changed.todo == first.ids.size &&
       changed.ran == first.ids.size && changed.discarded == first.ids.size)
-  -- Summary, through `readLogs` and `summarize`: every other shard's log opened by `openLog`, as `run` opens it.
-  for index in [1:shards] do discard (openLog logs { first.header with index } first.identity)
-  let all ← readLogs logs
+  -- A builder replaced at its path during a run: after the first case's line, the path names
+  -- another executable (written beside it and renamed over it, as an installer replaces a file).
+  let swapPath := work / "concrete-swapped"
+  writeExecutable swapPath (← IO.FS.readBinFile concrete)
+  let swapped ← IO.mkRef false
+  let swap ← runShard (.paths swapPath unchecked) atoms 0 shards 1 0 (work / "swap") jobsDir fun _ => do
+    unless ← swapped.get do
+      writeExecutable (work / "concrete-swapped.new") notCompiler
+      IO.FS.rename (work / "concrete-swapped.new") swapPath
+      swapped.set true
+  check s!"a concrete binary replaced at its path after the first case changes nothing the run executes: \
+    {swap.ran} of {swap.todo} under {swap.identity.key}, {swap.standing.failures.size} failing"
+    ((← swapped.get) && swap.identity == first.identity && swap.ran == swap.ids.size &&
+      swap.standing.failures.isEmpty && swap.standing.notRun == 0)
+  -- Bundles: a bundle stages to the identity it was written from; one changed byte is refused.
+  let bundled := work / "bundle"
+  discard (bundle ["--out", bundled.toString, "--concrete", concrete.toString, "--unchecked", unchecked.toString])
+  let fromBundle ← withStage (.bundle bundled) fun s => pure s.identity
+  check s!"a bundle stages to the identity of the builders it was written from" (fromBundle == staged.identity)
+  writeExecutable (bundled / "unchecked") ((← IO.FS.readBinFile (bundled / "unchecked")).push 0)
+  let tampered ← try withStage (.bundle bundled) fun _ => pure "accepted" catch e => pure (toString e)
+  check s!"a bundle whose unchecked builder has one byte appended is refused against its manifest"
+    ((tampered.splitOn "differ from its manifest").length > 1)
+  -- A bundle whose loader is not the policy's, with a manifest that names that loader.
+  let forged := work / "forged"
+  discard (bundle ["--out", forged.toString, "--concrete", concrete.toString, "--unchecked", unchecked.toString])
+  let some loaderName := staged.config.loader.fileName | throw (IO.userError "no loader name")
+  writeExecutable (forged / loaderName) ((← IO.FS.readBinFile (forged / loaderName)).push 0)
+  let loaderDigest ← fileDigest (forged / loaderName)
+  let files := staged.files.map fun (n, d) => (n, if n == loaderName then loaderDigest else d)
+  let runtime := runtimeDigest (files.filter (!builderNames.contains ·.1))
+  IO.FS.writeFile (forged / "manifest") ({ staged with identity := { staged.identity with runtime }, files }).manifest
+  let forgedLoader ← try withStage (.bundle forged) fun _ => pure "accepted" catch e => pure (toString e)
+  check s!"a bundle whose loader is not the policy's is refused even when its manifest names that loader"
+    ((forgedLoader.splitOn "the native tool policy pins").length > 1)
+  -- Summary, through `readLogs` and `summarize`, on its own logs: under identity A (the builders
+  -- under test) shard 0's four cases pass; under identity B (`notCompiler` as both builders) shard
+  -- 0's four cases (the same ids, a conflicting verdict) and shard 1's four (other coverage) are
+  -- mismatches. Every other shard's log is opened by `openLog`, as `run` opens it.
+  let fixture := work / "summary"
+  let a ← runShard sources atoms 0 shards 1 0 fixture jobsDir
+  let notCompilerPath := work / "not-a-compiler"
+  writeExecutable notCompilerPath notCompiler
+  let b0 ← runShard (.paths notCompilerPath notCompilerPath) atoms 0 shards 1 0 fixture jobsDir
+  let b1 ← runShard (.paths notCompilerPath notCompilerPath) atoms 1 shards 1 0 fixture jobsDir
+  check s!"the summary fixture: A passes {a.ids.size} cases, B fails {b0.standing.failures.size} + \
+    {b1.standing.failures.size}"
+    (a.identity == staged.identity && b0.identity == b1.identity && a.identity != b0.identity &&
+      a.standing.failures.isEmpty && a.standing.notRun == 0 &&
+      b0.standing.failures.size == b0.ids.size && b1.standing.failures.size == b1.ids.size)
+  for index in [2:shards] do discard (openLog fixture { a.header with index } a.identity)
+  let all ← readLogs fixture
   let refusedWith (r : Except String Report) (phrase : String) : Bool :=
     match r with | .error e => (e.splitOn phrase).length > 1 | .ok _ => false
   let errorOf (r : Except String Report) : String := match r with | .error e => e | .ok _ => "accepted"
   let mixed := summarize all none
   check s!"summary refuses to choose between two identities with lines: {errorOf mixed}"
     (refusedWith mixed "identities to choose from")
-  let key := some changed.identity.key
-  let chosen := summarize all key
-  let chosenOk := match chosen with
-    | .ok r => r.identity == changed.identity && r.standing.failures.isEmpty &&
-      r.standing.notRun + first.ids.size == first.header.cases && r.discarded == first.ids.size &&
-      r.standing.status == 3
-    | .error _ => false
-  check s!"summary under the changed binary's identity counts only its {first.ids.size} lines, \
-    the rest not run: {errorOf chosen}" chosenOk
-  let missing := summarize (all.filter (·.1 != "shard-1-of-3340.tsv")) key
+  let underA := summarize all (some a.identity.key)
+  check s!"summary under A counts shard 0's {a.ids.size} passes, none of B's lines, the rest not run: {errorOf underA}"
+    (match underA with
+      | .ok r => r.identity == a.identity && r.standing.failures.isEmpty &&
+        r.standing.counts.toList == [("pass", a.ids.size)] && r.standing.notRun + a.ids.size == a.header.cases &&
+        r.discarded == b0.ids.size + b1.ids.size && r.standing.status == 3
+      | .error _ => false)
+  let underB := summarize all (some b0.identity.key)
+  check s!"summary under B counts its {b0.ids.size + b1.ids.size} mismatches, none of A's passes: {errorOf underB}"
+    (match underB with
+      | .ok r => r.identity == b0.identity && r.standing.failures.size == b0.ids.size + b1.ids.size &&
+        r.standing.counts.toList == [("MISMATCH", b0.ids.size + b1.ids.size)] &&
+        r.standing.notRun + b0.ids.size + b1.ids.size == a.header.cases && r.discarded == a.ids.size &&
+        r.standing.status == 1
+      | .error _ => false)
+  let key := some a.identity.key
+  let text0 ← IO.FS.readFile (fixture / "shard-0-of-3340.tsv")
+  -- One recorded expectation changed: A's line for id 0, verdict `pass` kept.
+  let isA0 (l : String) : Bool := l.startsWith "0\t" && (l.splitOn "\t")[4]? == some a.identity.key
+  let stale ← match text0.splitOn "\n" |>.find? isA0 with
+    | some line => match line.splitOn "\t" with
+      | id :: fam :: route :: v :: k :: e :: rest =>
+        let changedLine := "\t".intercalate (id :: fam :: route :: v :: k :: s!"{e} changed" :: rest)
+        IO.ofExcept (parseLog "shard-0-of-3340.tsv" (text0.replace line changedLine))
+      | _ => throw (IO.userError s!"malformed fixture line {line.quote}")
+    | none => throw (IO.userError "no line for id 0 in the summary fixture")
+  let staleSummary := summarize (all.map fun (n, l) => (n, if n == "shard-0-of-3340.tsv" then stale else l)) key
+  check s!"summary refuses a line recorded against another expectation: {errorOf staleSummary}"
+    (refusedWith staleSummary "was recorded against")
+  let missing := summarize (all.filter (·.1 != "shard-2-of-3340.tsv")) key
   check s!"summary refuses a missing shard: {errorOf missing}" (refusedWith missing "missing")
   let some shard0 := all.find? (·.1 == "shard-0-of-3340.tsv") | throw (IO.userError "no shard 0 log")
   let dup := summarize (all.push shard0) key
@@ -890,15 +1170,14 @@ def selftest (args : List String) : IO UInt32 := do
   check s!"summary refuses a case count other than the enumeration's: {errorOf count}" (refusedWith count "the logs count")
   let zero := work / "zero"
   IO.FS.createDirAll zero
-  let zh : Header := { first.header with index := 0, shards := 0 }
-  IO.FS.writeFile (zero / zh.fileName) (zh.render ++ "\n" ++ first.identity.render ++ "\n")
+  let zh : Header := { a.header with index := 0, shards := 0 }
+  IO.FS.writeFile (zero / zh.fileName) (zh.render ++ "\n" ++ a.identity.render ++ "\n")
   let zeroSummary ← try pure (summarize (← readLogs zero) none) catch e => pure (.error (toString e))
   check s!"summary refuses a 0/0 shard header: {errorOf zeroSummary}" (refusedWith zeroSummary "no header")
-  let text0 ← IO.FS.readFile (logs / "shard-0-of-3340.tsv")
   let refusedLog (text phrase : String) : Bool :=
     match parseLog "log" text with | .error e => (e.splitOn phrase).length > 1 | .ok _ => false
   check "a log line under an undeclared identity is refused"
-    (refusedLog (text0.replace (first.identity.render ++ "\n") "") "undeclared identity")
+    (refusedLog (text0.replace (a.identity.render ++ "\n") "") "undeclared identity")
   check "a header with a leading zero in its shard index is refused"
     (refusedLog (text0.replace "shard=0/3340" "shard=00/3340") "no header")
   IO.FS.removeDirAll work
@@ -910,11 +1189,12 @@ def main (args : List String) : IO UInt32 := do
   | "count" :: rest => count rest
   | "show" :: rest => showCase rest
   | "prepare" :: rest => prepare rest
+  | "bundle" :: rest => bundle rest
   | "run" :: rest => run rest
   | "summary" :: rest => summary rest
   | "selftest" :: rest => selftest rest
   | _ =>
-    IO.eprintln "usage: slice0_exhaustive.lean count|show ID|prepare|run|summary DIR|selftest \
+    IO.eprintln "usage: slice0_exhaustive.lean count|show ID|prepare|bundle|run|summary DIR|selftest \
       (see ConcreteChecks/Exhaustive/Harness.lean)"
     return 2
 
