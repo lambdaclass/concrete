@@ -6,33 +6,36 @@ import Concrete.NativeImage.Arm64Svc
 `Steps page s s'` is the reflexive-transitive closure of the machine step `Arm64Svc.Step`: the
 states a run from `s` can reach, under every choice the relation leaves to Linux.
 
-**Computed runs.** `run page pol fuel s` is one run, computed: at most `fuel` steps of
-`next page pol`, which fetches, decodes and executes exactly as `Step` does and, at a `write`, takes
-the outcome the policy `pol` names (`WritePolicy`: deliver the whole buffer, fail with an `errno`,
-or be killed by `SIGPIPE`). It returns the first state that is no longer running. `run_steps`
-proves that state reachable (`Steps`), for every policy, fuel and start state, so a kernel
-evaluation of `run` on a concrete image proves that the image can stop in the state it computes.
-
 **The launch premise `StderrReady`.** Whether a `write` returns, and how much it delivers, is the
-environment's: `SvcStep` admits a short write, a failure (`EPIPE`, `EINTR`, …) and death by
-`SIGPIPE`, and a blocking write may never return, which a relation of steps represents as a run
-that never ends. `StderrReady page s s'` is the premise that excludes all of them for the trap
-line: fd 2 is open and writable and every write to it completes without blocking, `SIGPIPE` has its
-default disposition, and no signal is delivered. In the relation it says: a step from `s` at
-`svc #0` making `write(2, buf, count)`, with `count ≤ MAX_RW_COUNT` and the whole buffer readable,
-delivers the whole buffer and returns `count`. It constrains nothing else, and nothing in the
-relation besides it excludes the other outcomes (`ConcreteChecks.NativeImage.RunControls` runs
-them). It is catalogued as `Concrete.PremiseCatalog.stderrReady`. The "no signal is delivered"
-part has no counterpart in the relation, which models no signal sent from outside the process:
-that part is what makes the relation's omission of them faithful.
+environment's: `SvcStep` admits a short write, a write that delivers nothing, a failure (`EPIPE`,
+`EINTR`, `ENOSPC`, …) and death by `SIGPIPE` after a delivered prefix, and a blocking write may never
+return, which a relation of steps represents as a run that never ends. `StderrReady page s s'` is
+the premise that excludes the outcomes that make no progress, and only those: a step from `s` at
+`svc #0` making `write(2, buf, count)` with `0 < count` and the `count` bytes at `buf` readable
+returns some `k` with `0 < k ≤ count` (and `k ≤ MAX_RW_COUNT`), the first `k` bytes delivered in
+order; it never fails, never blocks forever and is never ended by a signal. Short writes are
+admitted: the runtime's write loop (`Concrete.NativeImage.Arm64WriteAll`) proves that the whole
+buffer is delivered under every schedule of them. The premise constrains nothing else, and nothing
+in the relation besides it excludes the other outcomes (`ConcreteChecks.NativeImage.RunControls`
+runs them). It is catalogued as `P_stderr_exit` (`Concrete.Premises.image .stderrProgress`, in
+`Concrete/PremiseCatalog.lean`), which also states when Linux satisfies it. The relation models
+no signal sent from outside the process; that none is sent is part of the catalogued premise.
 
-**Every run under the premise.** `ReadyRun page n s u` is an execution of `n` steps from `s` to
-`u`, each a machine step satisfying `StderrReady`. `allRuns page goal fuel s` is a kernel-evaluable
-check that holds only when, from `s`, every such execution is determined: each running state's
-next instruction is in the domain, a `write` it makes is to fd 2 with at most `MAX_RW_COUNT` bytes,
-and the full-delivery step exists. `allRuns_sound` turns it into a statement about every execution
-satisfying the premise: each takes at most `fuel` steps, never reaches a running state without a
-successor, and every state it stops in satisfies `goal`; and one execution does stop.
+**Every execution under the premise.** `ReadyRun page n s u` is an execution of `n` steps from `s`
+to `u`, each a machine step satisfying `StderrReady`. `AllReady page b P s` says that every such
+execution from `s` takes at most `b` steps, never reaches a running state without a step that
+satisfies the premise, and stops only in states satisfying `P`; `AllReady.stops` derives from it
+that one such execution stops. Its rules follow the machine one step at a time: `AllReady.inst` (an
+instruction in the domain, whose step is unique), `AllReady.exit` (`exit_group`) and
+`AllReady.write2` (a `write` to fd 2, one branch for every count the premise admits).
+
+**Deterministic stretches, computed.** `next page pol s` computes one step exactly as `Step` takes
+it, with the policy `pol` choosing a `write`'s outcome (`WritePolicy`). `detRun page stop fuel s`
+follows `next` from `s` until a state satisfying `stop`, refusing any `write` on the way (where the
+premise leaves a choice); `detRun_sound` turns a kernel evaluation of it into `AllReady` of `s` from
+`AllReady` of the state it stops at. `run page pol fuel s` follows one policy to the first stopped
+state; `run_steps` proves that state reachable, so a kernel evaluation of `run` proves that the
+image can stop there (the controls of outcomes the premise excludes).
 -/
 
 namespace Concrete.NativeImage.Arm64Run
@@ -60,61 +63,6 @@ def readBytes (m : Memory) (buf : Nat) : Nat → Option (List UInt8)
     let b ← readable m buf
     let rest ← readBytes m (buf + 1) n
     pure (b :: rest)
-
-/-- The outcome a computed run gives every `write`. -/
-inductive WritePolicy where
-  /-- Deliver the whole buffer and return its length. -/
-  | full
-  /-- Fail with this `errno`, delivering nothing. -/
-  | failed (errno : Nat)
-  /-- Do not return: `SIGPIPE` kills the process. -/
-  | sigpipe
-  deriving DecidableEq, Repr
-
-/-- The successor `run` takes at `svc #0` under policy `pol`. -/
-def svcNext (page : Nat) (pol : WritePolicy) (s : State) : Option State :=
-  match call s with
-  | some (.write fd buf count) =>
-    match pol with
-    | .full =>
-      if count ≤ Syscall.maxRwCount page then
-        (readBytes s.mem buf count).map fun bytes => afterWrite s fd bytes (.delivered count)
-      else none
-    | .failed errno =>
-      if 1 ≤ errno ∧ errno ≤ Syscall.maxErrno then some (afterWrite s fd [] (.failed errno)) else none
-    | .sigpipe => some (s.setStatus (.Signaled (BitVec.ofNat 7 Syscall.sigpipe)))
-  | some (.exitGroup _) => some (s.setStatus (.Exited (s.readReg64 x0)))
-  | none => some (noSyscalls s)
-
-/-- The successor `run` takes: none once the process stops running, at a fetch that fails, at a
-word the vendored decoder refuses, or at an instruction outside the domain. -/
-def next (page : Nat) (pol : WritePolicy) (s : State) : Option State :=
-  if s.status = .Running then
-    match fetch s with
-    | none => none
-    | some w =>
-      if udfWord w then some (s.setStatus sigillStatus)
-      else
-        match Arm64.decode w with
-        | none => none
-        | some i =>
-          if i = svc0 then svcNext page pol s
-          else if inDomain i then some (execInstWithSvc noSyscalls i s)
-          else none
-  else none
-
-/-- The first state, within `fuel` steps of `next page pol` from `s`, that is not running; `none`
-if the run is stuck first or the fuel runs out. -/
-def run (page : Nat) (pol : WritePolicy) : Nat → State → Option State
-  | 0, s => if s.status = .Running then none else some s
-  | fuel + 1, s =>
-    if s.status = .Running then
-      match next page pol s with
-      | some t => run page pol fuel t
-      | none => none
-    else some s
-
-/-! ## Soundness of computed runs -/
 
 theorem readable_lt {m : Memory} {addr : Nat} {b : UInt8} (h : readable m addr = some b) :
     addr < 2 ^ 64 := by
@@ -148,12 +96,254 @@ theorem readBytes_some : ∀ {m : Memory} {buf n : Nat} {bytes : List UInt8},
         have := hi i (by simp at hi'; omega)
         simpa [Nat.add_assoc, Nat.add_comm 1 i] using this
 
+/-- **Reading fewer bytes reads a prefix.** -/
+theorem readBytes_take : ∀ {m : Memory} {buf n k : Nat} {bytes bs : List UInt8},
+    readBytes m buf n = some bytes → k ≤ n → readBytes m buf k = some bs → bs = bytes.take k
+  | _, _, _, 0, _, bs, _, _, hk => by simp only [readBytes, Option.some.injEq] at hk; simp [hk]
+  | m, buf, n + 1, k + 1, bytes, bs, hn, hle, hk => by
+    simp only [readBytes, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at hn hk
+    obtain ⟨b, hb, rest, hr, rfl⟩ := hn
+    obtain ⟨b', hb', rest', hr', rfl⟩ := hk
+    rw [hb] at hb'; cases hb'
+    rw [readBytes_take hr (by omega) hr']; rfl
+  | _, _, 0, _ + 1, _, _, _, hle, _ => absurd hle (by omega)
+
+/-- **The rest of the buffer, after its first `k` bytes.** -/
+theorem readBytes_drop : ∀ {m : Memory} {buf n : Nat} {bytes : List UInt8} (k : Nat),
+    readBytes m buf n = some bytes → k ≤ n → readBytes m (buf + k) (n - k) = some (bytes.drop k)
+  | _, _, _, _, 0, h, _ => by simpa using h
+  | m, buf, n + 1, bytes, k + 1, h, hle => by
+    simp only [readBytes, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at h
+    obtain ⟨b, _, rest, hr, rfl⟩ := h
+    have := readBytes_drop k hr (by omega)
+    rw [show buf + (k + 1) = buf + 1 + k by omega, show n + 1 - (k + 1) = n - k by omega]
+    simpa using this
+  | _, _, 0, _, _ + 1, _, hle => absurd hle (by omega)
+
+/-- `readBytes` delivers what `Delivers` reads. -/
+theorem delivers_of_readBytes {m : Memory} {buf n : Nat} {bytes : List UInt8} (hbuf : buf < 2 ^ 64)
+    (h : readBytes m buf n = some bytes) : Delivers (readable m) buf bytes := by
+  obtain ⟨hl, hlt, hi⟩ := readBytes_some h
+  refine ⟨?_, hi⟩
+  cases n with
+  | zero => simp [hl]; omega
+  | succ n => rw [hl]; exact hlt (Nat.succ_pos n)
+
 /-- The buffer argument of a `write` is a 64-bit register value. -/
 theorem call_write_buf {s : State} {fd buf count : Nat} (hc : call s = some (.write fd buf count)) :
     buf < 2 ^ 64 := by
   obtain (⟨-, e⟩ | ⟨-, e⟩) := Syscall.decode_some_iff.mp hc
   · cases e; exact (s.readReg64 x1).isLt
   · cases e
+
+/-! ## The launch premise and every execution under it -/
+
+/-- **Launch premise `StderrReady`** (catalogued as `P_stderr_exit`, `Concrete/PremiseCatalog.lean`):
+every `write` to fd 2 of `count > 0` readable bytes makes progress. For a step from `s` to `s'`: if
+the instruction at `s` is `svc #0` making `write(2, buf, count)` with `0 < count` and the `count`
+bytes at `buf` readable, then `s'` is the state after a return of some `k`, `0 < k ≤ count` and
+`k ≤ MAX_RW_COUNT`, having delivered the buffer's first `k` bytes: no failure, no `SIGPIPE`, and a
+step exists (no blocking forever). -/
+def StderrReady (page : Nat) (s s' : State) : Prop :=
+  ∀ w buf count, fetch s = some w → udfWord w = false → Arm64.decode w = some svc0 →
+    call s = some (.write 2 buf count) → 0 < count → (readBytes s.mem buf count).isSome = true →
+    ∃ k bytes, 0 < k ∧ k ≤ count ∧ k ≤ Syscall.maxRwCount page ∧ readBytes s.mem buf k = some bytes ∧
+      s' = afterWrite s 2 bytes (.delivered k)
+
+/-- A step from an instruction other than `svc #0` satisfies the premise: it constrains only
+`write`s. -/
+theorem ready_of_not_svc {page : Nat} {s s' : State} {w : BitVec 32} {i : Instr}
+    (hf : fetch s = some w) (hd : Arm64.decode w = some i) (hi : i ≠ svc0) : StderrReady page s s' := by
+  intro w' _ _ hf' _ hd'
+  rw [hf] at hf'; cases hf'; rw [hd] at hd'; cases hd'; exact absurd rfl hi
+
+theorem ne_svc0_of_inDomain {i : Instr} (h : inDomain i = true) : i ≠ svc0 := by
+  rintro rfl; cases h
+
+/-- A step at `svc #0` whose call is not a `write` to fd 2 satisfies the premise. -/
+theorem ready_of_call {page : Nat} {s s' : State}
+    (hc : ∀ buf count, call s ≠ some (.write 2 buf count)) : StderrReady page s s' :=
+  fun _ buf count _ _ _ hc' => absurd hc' (hc buf count)
+
+/-- **An execution of `n` steps under the premise**: each a machine step satisfying `StderrReady`. -/
+inductive ReadyRun (page : Nat) : Nat → State → State → Prop where
+  | refl (s : State) : ReadyRun page 0 s s
+  | head {n : Nat} {s t u : State} (h : Step page s t) (hr : StderrReady page s t)
+      (rest : ReadyRun page n t u) : ReadyRun page (n + 1) s u
+
+/-- A stopped state has no step. -/
+theorem not_step_of_stopped {page : Nat} {s t : State} (hs : s.status ≠ .Running) : ¬ Step page s t := by
+  intro h
+  cases h with
+  | svc run => exact hs run
+  | inst run => exact hs run
+  | undefined run => exact hs run
+
+/-- **Every execution from `s` under the premise** takes at most `b` steps, never reaches a running
+state without a step satisfying the premise, and stops only in states satisfying `P`. -/
+def AllReady (page b : Nat) (P : State → Prop) (s : State) : Prop :=
+  ∀ n u, ReadyRun page n s u → n ≤ b ∧
+    (u.status = .Running → ∃ v, Step page u v ∧ StderrReady page u v) ∧ (u.status ≠ .Running → P u)
+
+namespace AllReady
+
+variable {page b : Nat} {P : State → Prop} {s : State}
+
+/-- A stopped state satisfying `P`. -/
+theorem stop (hs : s.status ≠ .Running) (hp : P s) : AllReady page b P s := by
+  intro n u hu
+  cases hu with
+  | refl => exact ⟨Nat.zero_le _, fun e => absurd e hs, fun _ => hp⟩
+  | head h => exact absurd h (not_step_of_stopped hs)
+
+/-- **One step, every outcome the premise admits**: a running state with a step satisfying the
+premise, every such step leading to a state whose executions satisfy the claim. -/
+theorem step (run : s.status = .Running) (hex : ∃ v, Step page s v ∧ StderrReady page s v)
+    (hall : ∀ v, Step page s v → StderrReady page s v → AllReady page b P v) :
+    AllReady page (b + 1) P s := by
+  intro n u hu
+  cases hu with
+  | refl => exact ⟨Nat.zero_le _, fun _ => hex, fun e => absurd run e⟩
+  | head h hr rest =>
+    obtain ⟨hle, hrun, hp⟩ := hall _ h hr _ _ rest
+    exact ⟨Nat.succ_le_succ hle, hrun, hp⟩
+
+theorem mono {b' : Nat} {Q : State → Prop} (hb : b ≤ b') (hq : ∀ u, P u → Q u)
+    (h : AllReady page b P s) : AllReady page b' Q s := fun n u hu =>
+  let ⟨hle, hrun, hp⟩ := h n u hu
+  ⟨Nat.le_trans hle hb, hrun, fun e => hq u (hp e)⟩
+
+/-- The claim of a state after a step it makes, with one step fewer. -/
+theorem after (h : AllReady page b P s) {v : State} (hs : Step page s v) (hr : StderrReady page s v) :
+    AllReady page (b - 1) P v := by
+  intro n u hu
+  obtain ⟨hle, hrun, hp⟩ := h (n + 1) u (.head hs hr hu)
+  exact ⟨by omega, hrun, hp⟩
+
+/-- **Some execution under the premise stops.** -/
+theorem stops : ∀ {b : Nat} {s : State}, AllReady page b P s →
+    ∃ n u, ReadyRun page n s u ∧ u.status ≠ .Running
+  | b, s, h => by
+    by_cases hs : s.status = .Running
+    · obtain ⟨v, hv, hr⟩ := (h 0 s (.refl s)).2.1 hs
+      have hb : 1 ≤ b := (h 1 v (.head hv hr (.refl v))).1
+      have : b - 1 < b := by omega
+      obtain ⟨n, u, hu, hstop⟩ := stops (h.after hv hr)
+      exact ⟨n + 1, u, .head hv hr hu, hstop⟩
+    · exact ⟨0, s, .refl s, hs⟩
+  termination_by b => b
+
+/-- **An instruction in the domain**: its step is the vendored evaluator's, and it is the only one. -/
+theorem inst {w : BitVec 32} {i : Instr} (run : s.status = .Running) (hf : fetch s = some w)
+    (hu : udfWord w = false) (hd : Arm64.decode w = some i) (hdom : inDomain i = true)
+    (h : AllReady page b P (execInstWithSvc noSyscalls i s)) : AllReady page (b + 1) P s := by
+  have hi := ne_svc0_of_inDomain hdom
+  refine step run ⟨_, .inst run hf hu hd hdom, ready_of_not_svc hf hd hi⟩ fun v hv _ => ?_
+  cases hv with
+  | svc _ hf' _ hd' => rw [hf] at hf'; cases hf'; rw [hd] at hd'; cases hd'; exact absurd rfl hi
+  | inst _ hf' _ hd' => rw [hf] at hf'; cases hf'; rw [hd] at hd'; cases hd'; exact h
+  | undefined _ hf' hu' => rw [hf] at hf'; cases hf'; rw [hu] at hu'; cases hu'
+
+/-- **`exit_group`**: the only step sets the status to `.Exited x0`. -/
+theorem exit {w : BitVec 32} {code : Nat} (run : s.status = .Running) (hf : fetch s = some w)
+    (hu : udfWord w = false) (hd : Arm64.decode w = some svc0) (hc : call s = some (.exitGroup code))
+    (hp : P (s.setStatus (.Exited (s.readReg64 x0)))) : AllReady page 1 P s := by
+  have hready : ∀ v, StderrReady page s v := fun _ => ready_of_call fun _ _ e => by
+    rw [hc] at e; cases e
+  refine step run ⟨_, .svc run hf hu hd (.exitGroup hc), hready _⟩ fun v hv _ => ?_
+  have := (step_svc_iff hf hu hd).mp hv
+  exact stop (by rw [(exit_step this.2 hc).1]; nofun) (by rw [(exit_step this.2 hc).1]; exact hp)
+
+/-- **A UDF word**: the only step kills the process with `SIGILL`. -/
+theorem undefined {w : BitVec 32} (run : s.status = .Running) (hf : fetch s = some w)
+    (hu : udfWord w = true) (hp : P (s.setStatus sigillStatus)) : AllReady page 1 P s := by
+  have hready : ∀ v, StderrReady page s v := fun _ w' _ _ hf' hu' => by
+    rw [hf] at hf'; cases hf'; rw [hu] at hu'; cases hu'
+  refine step run ⟨_, .undefined run hf hu, hready _⟩ fun v hv _ => ?_
+  cases hv with
+  | svc _ hf' hu' => rw [hf] at hf'; cases hf'; rw [hu] at hu'; cases hu'
+  | inst _ hf' hu' => rw [hf] at hf'; cases hf'; rw [hu] at hu'; cases hu'
+  | undefined => exact stop (by nofun) hp
+
+/-- **A `write` to fd 2 under the premise**: one branch for every count `k`, `0 < k ≤ count`, the
+first `k` bytes delivered; full delivery is one of them, so a step exists. -/
+theorem write2 {w : BitVec 32} {buf count : Nat} {bytes : List UInt8} (run : s.status = .Running)
+    (hf : fetch s = some w) (hu : udfWord w = false) (hd : Arm64.decode w = some svc0)
+    (hc : call s = some (.write 2 buf count)) (hpos : 0 < count)
+    (hmax : count ≤ Syscall.maxRwCount page) (hb : readBytes s.mem buf count = some bytes)
+    (h : ∀ k, 0 < k → k ≤ count → AllReady page b P (afterWrite s 2 (bytes.take k) (.delivered k))) :
+    AllReady page (b + 1) P s := by
+  have hbuf := call_write_buf hc
+  have hl := (readBytes_some hb).1
+  have hfull : Step page s (afterWrite s 2 bytes (.delivered count)) :=
+    .svc run hf hu hd (.write hc (.delivered count) ⟨Nat.le_refl _, hmax⟩ bytes hl
+      (delivers_of_readBytes hbuf hb))
+  have hready : StderrReady page s (afterWrite s 2 bytes (.delivered count)) := by
+    intro w' buf' count' hf' _ _ hc' _ _
+    rw [hc] at hc'; cases hc'
+    exact ⟨count, bytes, hpos, Nat.le_refl _, hmax, hb, rfl⟩
+  refine step run ⟨_, hfull, hready⟩ fun v _ hr => ?_
+  obtain ⟨k, bs, hk, hkc, _, hbs, rfl⟩ := hr w buf count hf hu hd hc hpos (by rw [hb]; rfl)
+  rw [readBytes_take hb hkc hbs]
+  exact h k hk hkc
+
+end AllReady
+
+/-! ## Computed steps -/
+
+/-- The outcome a computed step gives a `write`. -/
+inductive WritePolicy where
+  /-- Deliver the whole buffer and return its length. -/
+  | full
+  /-- Deliver at most this many bytes, and at least one if the call asks for any (a short write). -/
+  | upTo (k : Nat)
+  /-- Fail with this `errno`, delivering nothing. -/
+  | failed (errno : Nat)
+  /-- Deliver at most this many bytes, then be killed by `SIGPIPE`. -/
+  | sigpipeAfter (k : Nat)
+  deriving DecidableEq, Repr
+
+/-- The successor `next` takes at `svc #0` under policy `pol`. -/
+def svcNext (page : Nat) (pol : WritePolicy) (s : State) : Option State :=
+  match call s with
+  | some (.write fd buf count) =>
+    match pol with
+    | .full =>
+      if count ≤ Syscall.maxRwCount page then
+        (readBytes s.mem buf count).map fun bytes => afterWrite s fd bytes (.delivered count)
+      else none
+    | .upTo k =>
+      if min (max k 1) count ≤ Syscall.maxRwCount page then
+        (readBytes s.mem buf (min (max k 1) count)).map fun bytes =>
+          afterWrite s fd bytes (.delivered (min (max k 1) count))
+      else none
+    | .failed errno =>
+      if 1 ≤ errno ∧ errno ≤ Syscall.maxErrno then some (afterWrite s fd [] (.failed errno)) else none
+    | .sigpipeAfter k =>
+      if min k count ≤ Syscall.maxRwCount page then
+        (readBytes s.mem buf (min k count)).map fun bytes => killedAfter s fd bytes
+      else none
+  | some (.exitGroup _) => some (s.setStatus (.Exited (s.readReg64 x0)))
+  | none => some (noSyscalls s)
+
+/-- The successor `next` takes: none once the process stops running, at a fetch that fails, at a
+word the vendored decoder refuses, or at an instruction outside the domain. -/
+def next (page : Nat) (pol : WritePolicy) (s : State) : Option State :=
+  if s.status = .Running then
+    match fetch s with
+    | none => none
+    | some w =>
+      if udfWord w then some (s.setStatus sigillStatus)
+      else
+        match Arm64.decode w with
+        | none => none
+        | some i =>
+          if i = svc0 then svcNext page pol s
+          else if inDomain i then some (execInstWithSvc noSyscalls i s)
+          else none
+  else none
 
 /-- **`svcNext` takes a `SvcStep`**, under every policy. -/
 theorem svcNext_step {page : Nat} {pol : WritePolicy} {s s' : State} (h : svcNext page pol s = some s') :
@@ -166,18 +356,28 @@ theorem svcNext_step {page : Nat} {pol : WritePolicy} {s s' : State} (h : svcNex
     · split at h
       · next hmax =>
         obtain ⟨bytes, hb, rfl⟩ := Option.map_eq_some_iff.mp h
-        obtain ⟨hl, hlt, hi⟩ := readBytes_some hb
-        refine .write hc (.delivered count) ⟨Nat.le_refl _, hmax⟩ bytes hl ⟨?_, hi⟩
-        cases count with
-        | zero => simp [hl]; omega
-        | succ n => rw [hl]; exact hlt (Nat.succ_pos n)
+        exact .write hc (.delivered count) ⟨Nat.le_refl _, hmax⟩ bytes (readBytes_some hb).1
+          (delivers_of_readBytes hbuf hb)
+      · cases h
+    · next k =>
+      split at h
+      · next hmax =>
+        obtain ⟨bytes, hb, rfl⟩ := Option.map_eq_some_iff.mp h
+        exact .write hc (.delivered _) ⟨Nat.min_le_right _ _, hmax⟩ bytes (readBytes_some hb).1
+          (delivers_of_readBytes hbuf hb)
       · cases h
     · split at h
       · next errno he =>
         cases h
         exact .write hc (.failed errno) he [] rfl (Syscall.delivers_nil _ (Nat.le_of_lt hbuf))
       · cases h
-    · cases h; exact .sigpipe hc
+    · next k =>
+      split at h
+      · next hmax =>
+        obtain ⟨bytes, hb, rfl⟩ := Option.map_eq_some_iff.mp h
+        have hl := (readBytes_some hb).1
+        exact .sigpipe hc bytes (hl ▸ Nat.min_le_right _ _) (hl ▸ hmax) (delivers_of_readBytes hbuf hb)
+      · cases h
   · next code hc => cases h; exact .exitGroup hc
   · next hc => cases h; exact .refuse hc
 
@@ -199,11 +399,28 @@ theorem next_step {page : Nat} {pol : WritePolicy} {s s' : State} (h : next page
         · next i hd =>
           split at h
           · next hi => subst hi; exact .svc run hf hu hd (svcNext_step h)
-          · next hi =>
-            split at h
+          · split at h
             · next hdom => cases h; exact .inst run hf hu hd hdom
             · cases h
   · cases h
+
+/-- **`next` at a UDF word** stops with `SIGILL`, under every policy. -/
+theorem next_udf {page : Nat} {pol : WritePolicy} {s : State} {w : BitVec 32}
+    (run : s.status = .Running) (hf : fetch s = some w) (hu : udfWord w = true) :
+    next page pol s = some (s.setStatus sigillStatus) := by
+  unfold next
+  simp only [run, hf, hu, ↓reduceIte]
+
+/-- The first state, within `fuel` steps of `next page pol` from `s`, that is not running; `none`
+if the run is stuck first or the fuel runs out. -/
+def run (page : Nat) (pol : WritePolicy) : Nat → State → Option State
+  | 0, s => if s.status = .Running then none else some s
+  | fuel + 1, s =>
+    if s.status = .Running then
+      match next page pol s with
+      | some t => run page pol fuel t
+      | none => none
+    else some s
 
 /-- **The state `run` returns is reachable and stopped**, for every page size, policy, fuel and start
 state. -/
@@ -224,157 +441,211 @@ theorem run_steps {page : Nat} {pol : WritePolicy} : ∀ {fuel : Nat} {s t : Sta
       · cases h
     · next hs => cases h; exact ⟨.refl s, hs⟩
 
-/-! ## The launch premise and every run under it -/
-
-/-- **Launch premise `StderrReady`** (catalogued as `Concrete.PremiseCatalog.stderrReady`): fd 2 is
-open and writable and every write to it completes without blocking, `SIGPIPE` has its default
-disposition, and no signal is delivered. For a step from `s` to `s'`: if the instruction at `s` is
-`svc #0` making `write(2, buf, count)` with `count ≤ MAX_RW_COUNT` and the `count` bytes at `buf`
-readable, then `s'` is the state after delivering all of them. -/
-def StderrReady (page : Nat) (s s' : State) : Prop :=
-  ∀ w buf count bytes, fetch s = some w → udfWord w = false → Arm64.decode w = some svc0 →
-    call s = some (.write 2 buf count) → count ≤ Syscall.maxRwCount page →
-    readBytes s.mem buf count = some bytes → s' = afterWrite s 2 bytes (.delivered count)
-
-/-- **An execution of `n` steps under the premise**: each a machine step satisfying `StderrReady`. -/
-inductive ReadyRun (page : Nat) : Nat → State → State → Prop where
-  | refl (s : State) : ReadyRun page 0 s s
-  | head {n : Nat} {s t u : State} (h : Step page s t) (hr : StderrReady page s t)
-      (rest : ReadyRun page n t u) : ReadyRun page (n + 1) s u
-
-/-- Where the premise leaves no choice at `s`: if the instruction is `svc #0` making a `write`, the
-write is to fd 2 of at most `MAX_RW_COUNT` bytes. -/
-def readyAt (page : Nat) (s : State) : Bool :=
-  match fetch s with
-  | none => true
-  | some w =>
-    if udfWord w = false ∧ Arm64.decode w = some svc0 then
-      match call s with
-      | some (.write fd _ count) => fd = 2 ∧ count ≤ Syscall.maxRwCount page
-      | _ => true
-    else true
-
-/-- The full-delivery step satisfies the premise. -/
-theorem next_ready {page : Nat} {s t : State} (h : next page .full s = some t) : StderrReady page s t := by
-  intro w buf count bytes hf hu hd hc hmax hb
+/-- **A full write satisfies the premise**: every step `next page .full` takes does. -/
+theorem next_full_ready {page : Nat} {s t : State} (h : next page .full s = some t) :
+    StderrReady page s t := by
+  intro w buf count hf hu hd hc hpos _
   unfold next at h
   split at h
   · rw [hf] at h
     simp only [hu, Bool.false_eq_true, ↓reduceIte, hd] at h
     unfold svcNext at h
     rw [hc] at h
-    simp only [hmax, ↓reduceIte, hb, Option.map_some, Option.some.injEq] at h
-    exact h.symm
+    simp only at h
+    split at h
+    · next hmax =>
+      obtain ⟨bytes, hb, rfl⟩ := Option.map_eq_some_iff.mp h
+      exact ⟨count, bytes, hpos, Nat.le_refl _, hmax, hb, rfl⟩
+    · cases h
   · cases h
 
-/-- **Under the premise, the step where `readyAt` holds is the full-delivery step.** -/
-theorem ready_step_eq {page : Nat} {s t u : State} (hr : readyAt page s = true)
-    (hn : next page .full s = some t) (hs : Step page s u) (hp : StderrReady page s u) : u = t := by
-  cases hs with
-  | svc run hf hu hd hsvc =>
-    unfold next at hn
-    rw [ite_eq_left_of_eq_true _ _ (eq_true run), hf] at hn
-    simp only [hu, Bool.false_eq_true, ↓reduceIte, hd] at hn
-    unfold readyAt at hr
-    rw [hf] at hr
-    simp only [hu, hd, and_self, ↓reduceIte] at hr
-    cases hsvc with
-    | write hc =>
-      rw [hc] at hr
-      simp only [decide_eq_true_eq] at hr
-      obtain ⟨rfl, hmax⟩ := hr
-      unfold svcNext at hn
-      rw [hc] at hn
-      simp only [hmax, ↓reduceIte] at hn
-      obtain ⟨bytes, hb, rfl⟩ := Option.map_eq_some_iff.mp hn
-      exact hp _ _ _ _ hf hu hd hc hmax hb
-    | sigpipe hc =>
-      rw [hc] at hr
-      simp only [decide_eq_true_eq] at hr
-      obtain ⟨rfl, hmax⟩ := hr
-      unfold svcNext at hn
-      rw [hc] at hn
-      simp only [hmax, ↓reduceIte] at hn
-      obtain ⟨bytes, hb, rfl⟩ := Option.map_eq_some_iff.mp hn
-      exact hp _ _ _ _ hf hu hd hc hmax hb
-    | exitGroup hc =>
-      unfold svcNext at hn; rw [hc] at hn; cases hn; rfl
-    | refuse hc =>
-      unfold svcNext at hn; rw [hc] at hn; cases hn; rfl
-  | inst run hf hu hd hdom =>
-    unfold next at hn
-    rw [ite_eq_left_of_eq_true _ _ (eq_true run), hf] at hn
-    simp only [hu, Bool.false_eq_true, ↓reduceIte, hd, hdom] at hn
-    split at hn
-    · next e => subst e; cases hdom
-    · cases hn; rfl
-  | undefined run hf hu =>
-    unfold next at hn
-    rw [ite_eq_left_of_eq_true _ _ (eq_true run), hf] at hn
-    simp only [hu, ↓reduceIte] at hn
-    cases hn; rfl
-
-/-- The check that every execution from `s` under the premise is determined, takes at most `fuel`
-steps, and stops only in states satisfying `goal`. -/
-def allRuns (page : Nat) (goal : State → Bool) : Nat → State → Bool
-  | 0, s => if s.status = .Running then false else goal s
-  | fuel + 1, s =>
-    if s.status = .Running then
-      readyAt page s &&
-        match next page .full s with
-        | some t => allRuns page goal fuel t
-        | none => false
-    else goal s
-
-/-- A stopped state has no step. -/
-theorem not_step_of_stopped {page : Nat} {s t : State} (hs : s.status ≠ .Running) : ¬ Step page s t := by
-  intro h
-  cases h with
-  | svc run => exact hs run
-  | inst run => exact hs run
-  | undefined run => exact hs run
-
-/-- **What `allRuns` establishes, for every execution under the premise**: each takes at most
-`fuel` steps; a running state it reaches has a step satisfying the premise (it is never stuck);
-a state it reaches that is not running satisfies `goal`; and some execution stops. -/
-theorem allRuns_sound {page : Nat} {goal : State → Bool} : ∀ {fuel : Nat} {s : State},
-    allRuns page goal fuel s = true →
-      (∀ n u, ReadyRun page n s u → n ≤ fuel ∧
-        (u.status = .Running → ∃ v, Step page u v ∧ StderrReady page u v) ∧
-        (u.status ≠ .Running → goal u = true)) ∧
-      ∃ n u, ReadyRun page n s u ∧ u.status ≠ .Running
-  | 0, s, h => by
-    unfold allRuns at h
+/-- **The state `run page .full` returns is reached by an execution under the premise.** -/
+theorem run_full_ready {page : Nat} : ∀ {fuel : Nat} {s t : State},
+    run page .full fuel s = some t → ∃ n, ReadyRun page n s t ∧ t.status ≠ .Running
+  | 0, s, t, h => by
+    unfold run at h
     split at h
     · cases h
-    · next hs =>
-      refine ⟨fun n u hu => ?_, ⟨0, s, .refl s, hs⟩⟩
-      cases hu with
-      | refl => exact ⟨Nat.le_refl _, fun e => absurd e hs, fun _ => h⟩
-      | head hstep => exact absurd hstep (not_step_of_stopped hs)
-  | fuel + 1, s, h => by
-    unfold allRuns at h
+    · next hs => cases h; exact ⟨0, .refl s, hs⟩
+  | fuel + 1, s, t, h => by
+    unfold run at h
     split at h
-    · next hs =>
-      rw [Bool.and_eq_true] at h
-      obtain ⟨hr, h⟩ := h
-      split at h
-      · next t hn =>
-        obtain ⟨hall, n', u', hu', hstop⟩ := allRuns_sound h
-        refine ⟨fun n u hu => ?_, ⟨n' + 1, u', .head (next_step hn) (next_ready hn) hu', hstop⟩⟩
-        cases hu with
-        | refl =>
-          exact ⟨Nat.zero_le _, fun _ => ⟨t, next_step hn, next_ready hn⟩, fun e => absurd hs e⟩
-        | head hstep hp rest =>
-          have := ready_step_eq hr hn hstep hp
-          subst this
-          obtain ⟨hle, hrun, hgoal⟩ := hall _ _ rest
-          exact ⟨Nat.succ_le_succ hle, hrun, hgoal⟩
+    · split at h
+      · next s' hs =>
+        obtain ⟨n, hr, hstop⟩ := run_full_ready h
+        exact ⟨n + 1, .head (next_step hs) (next_full_ready hs) hr, hstop⟩
       · cases h
-    · next hs =>
-      refine ⟨fun n u hu => ?_, ⟨0, s, .refl s, hs⟩⟩
-      cases hu with
-      | refl => exact ⟨Nat.zero_le _, fun e => absurd e hs, fun _ => h⟩
-      | head hstep => exact absurd hstep (not_step_of_stopped hs)
+    · next hs => cases h; exact ⟨0, .refl s, hs⟩
+
+/-- A running state with no step: the fetch fails, or the word is not a UDF word and is either
+refused by the decoder or decodes outside the domain to an instruction other than `svc #0`. -/
+def noStep (s : State) : Bool :=
+  decide (s.status = .Running) &&
+    match fetch s with
+    | none => true
+    | some w => !udfWord w && match Arm64.decode w with
+      | none => true
+      | some i => !inDomain i && decide (i ≠ svc0) && match i with | .udf _ => false | _ => true
+
+theorem noStep_sound {page : Nat} {s : State} (h : noStep s = true) : ∀ v, ¬ Step page s v := by
+  intro v hv
+  unfold noStep at h
+  rw [Bool.and_eq_true] at h
+  obtain ⟨-, h'⟩ := h
+  split at h'
+  · next hf =>
+    cases hv with
+    | svc _ hf' => rw [hf] at hf'; cases hf'
+    | inst _ hf' => rw [hf] at hf'; cases hf'
+    | undefined _ hf' => rw [hf] at hf'; cases hf'
+  · next w hf =>
+    rw [Bool.and_eq_true, Bool.not_eq_true'] at h'
+    obtain ⟨hu, h''⟩ := h'
+    split at h''
+    · next hd =>
+      cases hv with
+      | svc _ hf' _ hd' => rw [hf] at hf'; cases hf'; rw [hd] at hd'; cases hd'
+      | inst _ hf' _ hd' => rw [hf] at hf'; cases hf'; rw [hd] at hd'; cases hd'
+      | undefined _ hf' hu' => rw [hf] at hf'; cases hf'; rw [hu] at hu'; cases hu'
+    · next i hd =>
+      simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h''
+      obtain ⟨⟨hdom, hi⟩, hudf⟩ := h''
+      exact outside_no_step hf hd hdom hi (by rintro imm rfl; cases hudf) hv
+
+/-- The first state, within `fuel` steps of `next page .full` from `s`, that is running with no step
+(`noStep`); `none` if the run stops, is stuck at a `write` or the fuel runs out first. -/
+def runToStuck (page : Nat) : Nat → State → Option State
+  | 0, s => if noStep s then some s else none
+  | fuel + 1, s =>
+    if noStep s then some s
+    else match next page .full s with
+      | some t => runToStuck page fuel t
+      | none => none
+
+/-- **The state `runToStuck` returns is reached by an execution under the premise, running, with no
+step.** -/
+theorem runToStuck_sound {page : Nat} : ∀ {fuel : Nat} {s u : State}, runToStuck page fuel s = some u →
+    ∃ n, ReadyRun page n s u ∧ u.status = .Running ∧ ∀ v, ¬ Step page u v
+  | 0, s, u, h => by
+    unfold runToStuck at h
+    split at h
+    · next hn =>
+      cases h
+      have := hn; unfold noStep at this; rw [Bool.and_eq_true, decide_eq_true_eq] at this
+      exact ⟨0, .refl s, this.1, noStep_sound hn⟩
+    · cases h
+  | fuel + 1, s, u, h => by
+    unfold runToStuck at h
+    split at h
+    · next hn =>
+      cases h
+      have := hn; unfold noStep at this; rw [Bool.and_eq_true, decide_eq_true_eq] at this
+      exact ⟨0, .refl s, this.1, noStep_sound hn⟩
+    · split at h
+      · next t ht =>
+        obtain ⟨n, hr, hrun, hno⟩ := runToStuck_sound h
+        exact ⟨n + 1, .head (next_step ht) (next_full_ready ht) hr, hrun, hno⟩
+      · cases h
+
+/-! ## Deterministic stretches -/
+
+/-- Where the step is determined without the premise: a running state whose instruction is not
+`svc #0` making a `write`. -/
+def detAt (s : State) : Bool :=
+  s.status = .Running &&
+    match fetch s with
+    | none => true
+    | some w =>
+      if udfWord w = false ∧ Arm64.decode w = some svc0 then
+        match call s with
+        | some (.write ..) => false
+        | _ => true
+      else true
+
+/-- **Where `detAt` holds, `next` takes the only step, and it satisfies the premise.** -/
+theorem det_step {page : Nat} {s t : State} (hr : detAt s = true) (hn : next page .full s = some t) :
+    Step page s t ∧ StderrReady page s t ∧ ∀ u, Step page s u → u = t := by
+  have hstep := next_step hn
+  unfold detAt at hr
+  rw [Bool.and_eq_true, decide_eq_true_eq] at hr
+  obtain ⟨run, hr⟩ := hr
+  unfold next at hn
+  rw [ite_eq_left_of_eq_true _ _ (eq_true run)] at hn
+  cases hs : hstep with
+  | svc _ hf hu hd hsvc =>
+    rw [hf] at hr hn
+    simp only [hu, hd, and_self, ↓reduceIte, Bool.false_eq_true] at hr hn
+    have hnw : ∀ buf count, call s ≠ some (.write 2 buf count) := fun buf count e => by
+      rw [e] at hr; cases hr
+    refine ⟨hstep, ready_of_call hnw, fun u hu' => ?_⟩
+    have hsvc' := ((step_svc_iff hf hu hd).mp hu').2
+    unfold svcNext at hn
+    cases hsvc' with
+    | write hc => rw [hc] at hr; cases hr
+    | sigpipe hc => rw [hc] at hr; cases hr
+    | exitGroup hc => rw [hc] at hn; cases hn; rfl
+    | refuse hc => rw [hc] at hn; cases hn; rfl
+  | inst _ hf hu hd hdom =>
+    have hi := ne_svc0_of_inDomain hdom
+    refine ⟨hstep, ready_of_not_svc hf hd hi, fun u hu' => ?_⟩
+    rw [hf] at hn
+    simp only [hu, Bool.false_eq_true, ↓reduceIte, hd, hi, hdom] at hn
+    cases hn
+    cases hu' with
+    | svc _ hf' _ hd' => rw [hf] at hf'; cases hf'; rw [hd] at hd'; cases hd'; exact absurd rfl hi
+    | inst _ hf' _ hd' => rw [hf] at hf'; cases hf'; rw [hd] at hd'; cases hd'; rfl
+    | undefined _ hf' hu' => rw [hf] at hf'; cases hf'; rw [hu] at hu'; cases hu'
+  | undefined _ hf hu =>
+    clear hn
+    refine ⟨hstep, ?_, fun u hu' => ?_⟩
+    · intro w' _ _ hf' hu' _
+      rw [hf] at hf'; cases hf'; rw [hu] at hu'; cases hu'
+    · cases hu' with
+      | svc _ hf' hu' => rw [hf] at hf'; cases hf'; rw [hu] at hu'; cases hu'
+      | inst _ hf' hu' => rw [hf] at hf'; cases hf'; rw [hu] at hu'; cases hu'
+      | undefined => rfl
+
+/-- Follow the only step from `s` until a state satisfying `stop`, within `fuel` steps; return how
+many steps that took and the state. `none` at a state that is not running or not `detAt` (a
+`write`), at a stuck state, or when the fuel runs out. -/
+def detRun (page : Nat) (stop : State → Bool) : Nat → State → Option (Nat × State)
+  | 0, s => if stop s then some (0, s) else none
+  | fuel + 1, s =>
+    if stop s then some (0, s)
+    else if detAt s then
+      match next page .full s with
+      | some t => (detRun page stop fuel t).map fun p => (p.1 + 1, p.2)
+      | none => none
+    else none
+
+/-- **What `detRun` establishes**: the state it stops at is reached from `s` by every execution, so
+every claim about the executions from there is one about the executions from `s`, `m` steps longer. -/
+theorem detRun_sound {page : Nat} {stop : State → Bool} : ∀ {fuel : Nat} {s t : State} {m : Nat},
+    detRun page stop fuel s = some (m, t) → stop t = true ∧
+      ∀ {b : Nat} {P : State → Prop}, AllReady page b P t → AllReady page (b + m) P s
+  | 0, s, t, m, h => by
+    unfold detRun at h
+    split at h
+    · next hs => cases h; exact ⟨hs, fun h => h⟩
+    · cases h
+  | fuel + 1, s, t, m, h => by
+    unfold detRun at h
+    split at h
+    · next hs => cases h; exact ⟨hs, fun h => h⟩
+    · split at h
+      · next hr =>
+        split at h
+        · next t' hn =>
+          obtain ⟨⟨m', t''⟩, hrest, he⟩ := Option.map_eq_some_iff.mp h
+          cases he
+          obtain ⟨hstop, hall⟩ := detRun_sound hrest
+          refine ⟨hstop, fun {b P} hP => ?_⟩
+          obtain ⟨hstep, hready, huniq⟩ := det_step hr hn
+          have run : s.status = .Running := by
+            unfold detAt at hr; rw [Bool.and_eq_true, decide_eq_true_eq] at hr; exact hr.1
+          have := AllReady.step run ⟨_, hstep, hready⟩ fun v hv _ => (huniq v hv) ▸ hall hP
+          simpa [Nat.add_assoc] using this
+        · cases h
+      · cases h
 
 end Concrete.NativeImage.Arm64Run

@@ -1,4 +1,4 @@
-import Concrete.NativeImage.Arm64Svc
+import Concrete.NativeImage.Arm64Run
 
 /-!
 # Controls for the aarch64-linux `svc #0` relation (R-0754)
@@ -12,11 +12,12 @@ Each control fails if exactly the property it names is lost from `Concrete.Nativ
   `Syscall.decode` breaks exactly that control;
 - the widths Linux reads: `x8 = 0x100000040` is `write` (the number is an `int`), and
   `x0 = 0x100000002` writes to fd 2 (the descriptor is an `unsigned int`), whose bytes therefore
-  extend stderr (`wide_fd_stderr`); reading either register whole breaks exactly that control;
+  extend stderr, whether the call returns or `SIGPIPE` kills the process after them
+  (`wide_fd_stderr`); reading either register whole breaks exactly that control;
 - `brk #1`, which the vendored evaluator turns into `.Exited 101`, has no machine step
   (`brk1_no_step`), nor have `DC ZVA`, `MRS x0, DCZID_EL0`, `WFI` and `DMB ISH`
   (`systemWords_no_step`), while `NOP`, the allow-list's one entry, steps (`nop_steps`); and
-  `udf #0` steps only to `SIGILL` (`udf0_sigill`).
+  `udf #0` steps only to `SIGILL`, the step the executor `Arm64Run.next` takes (`udf0_sigill`).
 
 How much a `write` may deliver and what it returns are theorems for every input
 (`Syscall.WriteOutcome.count_le`, `ret_failed_gt`, `Arm64Svc.write_step`), so they have no fixture
@@ -52,14 +53,13 @@ theorem wide_fd (s : State) (h8 : s.readReg64 x8 = 64#64) (h0 : s.readReg64 x0 =
     call s = some (.write 2 (s.readReg64 .x1).toNat (s.readReg64 .x2).toNat) := by
   simp only [call, h8, h0]; rfl
 
-/-- **So its bytes extend stderr.** -/
+/-- **So its bytes extend stderr**, whether the call returns or `SIGPIPE` kills the process after
+them. -/
 theorem wide_fd_stderr (s : State) (h8 : s.readReg64 x8 = 64#64) (h0 : s.readReg64 x0 = 0x100000002#64)
     {page : Nat} {s' : State} (h : SvcStep page s s') :
-    (∃ o bytes, s' = afterWrite s 2 bytes o ∧ s'.stderrBytes = s.stderrBytes ++ bytes.map (·.toBitVec)) ∨
-      s' = s.setStatus (.Signaled (BitVec.ofNat 7 Syscall.sigpipe)) := by
-  rcases write_step h (wide_fd s h8 h0) with ⟨o, bytes, -, -, -, -, rfl, -⟩ | e
-  · exact .inl ⟨o, bytes, rfl, ((write_streams s 2 bytes o).2.1 rfl).1⟩
-  · exact .inr e
+    ∃ bytes : List UInt8, s'.trace = s.trace ++ bytes.map fun b => .writeByte .stderr b.toBitVec := by
+  rcases write_step h (wide_fd s h8 h0) with ⟨_, bytes, -, -, -, -, -, ht⟩ | ⟨bytes, -, -, -, -, ht, -⟩ <;>
+    exact ⟨bytes, ht⟩
 
 /-- **`brk #1` has no machine step**, though the vendored evaluator alone exits 101 there. -/
 theorem brk1_no_step {page : Nat} (s s' : State) (hf : fetch s = some 0xd4200020#32) :
@@ -93,11 +93,16 @@ theorem nop_steps {page : Nat} (s : State) (run : s.status = .Running)
     (hf : fetch s = some 0xd503201f#32) : Step page s s.advancePC :=
   .inst (i := .nop) run hf (by decide) (by decide +kernel) rfl
 
-/-- **`udf #0` kills the process with `SIGILL`**, and nothing else. -/
-theorem udf0_sigill {page : Nat} (s : State) (run : s.status = .Running) (hf : fetch s = some 0#32) :
-    Step page s (s.setStatus sigillStatus) ∧
+/-- **`udf #0` kills the process with `SIGILL`**, and nothing else: the executor takes that step
+under every write policy, and every step of the relation is it. (Through the ELF reader, on a
+patched image: `RunControls.udf_patched_sigill`.) -/
+theorem udf0_sigill {page : Nat} (pol : Arm64Run.WritePolicy) (s : State) (run : s.status = .Running)
+    (hf : fetch s = some 0#32) :
+    Arm64Run.next page pol s = some (s.setStatus sigillStatus) ∧
       ∀ s', Step page s s' → s' = s.setStatus sigillStatus := by
-  refine ⟨.undefined run hf rfl, fun s' h => ?_⟩
+  have hn : Arm64Run.next page pol s = some (s.setStatus sigillStatus) :=
+    Arm64Run.next_udf run hf rfl
+  refine ⟨hn, fun s' h => ?_⟩
   cases h with
   | svc _ hf' hu => rw [hf] at hf'; cases hf'; cases hu
   | inst _ hf' hu => rw [hf] at hf'; cases hf'; cases hu

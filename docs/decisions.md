@@ -40,6 +40,19 @@ guarantee, which it is not.
 4. No theorem is presented as a progress guarantee: `svcStep_total` is removed, and the relation's
    header says that it makes no progress claim.
 
+Revised 2026-12-10 (round 7 of R-0754, coordinator brief, item 1): the premise of point 1 asked
+more than the claim needs and implied, falsely, that Linux delivers a whole buffer whenever the
+write does not block. `StderrReady` now states only progress: every `write` of `count > 0`
+readable bytes to fd 2 returns some `k`, `0 < k ≤ count` (and `k ≤ MAX_RW_COUNT`), the first `k`
+bytes delivered in order, and never fails, blocks forever or is ended by a signal. Short writes are
+admitted; the runtime's write loop delivers the whole buffer under every schedule of them, a
+theorem for both backends (`Concrete/NativeImage/Arm64WriteAll.lean`), and the four fixture runs
+are proved under this premise. `P_stderr_exit` states when Linux satisfies it (fd 2 a terminal, a
+regular file with space, or a pipe or socket whose reader keeps reading, and no signal sent to the
+process) and where it fails (`/dev/full`, a full disk, a closed pipe, a reader that stops
+reading). Point 2 now also covers death by `SIGPIPE` after a delivered prefix
+(`SvcStep.sigpipe`).
+
 <a id="decided-2026-12-10-vendored-import-fidelity"></a>
 ## Decided 2026-12-10 — Vendored definitions under import fidelity
 

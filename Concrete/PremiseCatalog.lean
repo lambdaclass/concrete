@@ -152,7 +152,7 @@ def image : ExternalPremise → ImagePremise
   | .stderrProgress => ⟨"stderr and exit progress", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_stderr_exit", .environment, "Continuing environment premise",
     [.declaration `Concrete.ImageTheorem.RunReady, .declaration `Concrete.NativeImage.Arm64Run.StderrReady],
-    "stderr writes and exit can make progress; on aarch64-linux (StderrReady): fd 2 is open and writable and every write to it completes without blocking, SIGPIPE has its default disposition, and no signal is delivered, so a step at svc #0 making write(2, buf, count) with count at most MAX_RW_COUNT and the count bytes at buf readable delivers all of them and returns count", none⟩⟩
+    "stderr writes and exit can make progress; on aarch64-linux (StderrReady): every write(2, buf, count) with count > 0 and the count bytes at buf readable returns some k with 0 < k <= count and k <= MAX_RW_COUNT, the first k bytes delivered in order, and never fails, blocks forever or is ended by a signal (short writes are admitted: the runtime's write loop delivers the whole buffer under every schedule of them); Linux satisfies it when fd 2 is a terminal, a regular file with space or a pipe or socket whose reader keeps reading, and no signal is sent to the process; it does not hold for /dev/full (ENOSPC), a full disk, a closed pipe (SIGPIPE or EPIPE) or a reader that stops reading", none⟩⟩
   | .isa => ⟨"target ISA model", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_isa", .environment, "R-0746",
     [.declaration `Concrete.ImageTheorem.TargetReference.machine],

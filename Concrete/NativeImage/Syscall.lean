@@ -28,8 +28,8 @@ binds it to AArch64's `svc #0`, and the x86-64 port binds it to `syscall`.
   read them, without wrapping past `2^64`.
 - `exitStatus` is the status a parent observes after `exit_group(code)`: `code mod 256`.
 
-Not modelled: a signal delivered from outside the process, at any instruction. The launch premise
-`StderrReady` states that none is delivered. Apart from that, that this model admits every outcome
+Not modelled: a signal delivered from outside the process, at any instruction. The catalogued
+premise `P_stderr_exit`, whose aarch64-linux statement is `StderrReady`, includes that none is sent. Apart from that, that this model admits every outcome
 these two calls have on Linux v6.12 for a single-threaded process (it admits some Linux never
 produces, such as `k = 0` for a positive count on most files) is the process-model fidelity
 premise R-0754 names, not a theorem.

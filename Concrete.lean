@@ -68,6 +68,8 @@ import Concrete.NativeImage.LinuxEntry
 import Concrete.NativeImage.Syscall
 import Concrete.NativeImage.Arm64Svc
 import Concrete.NativeImage.Arm64Run
+import Concrete.NativeImage.Arm64Sym
+import Concrete.NativeImage.Arm64WriteAll
 import Concrete.NativeImage.EntryWords
 
 import Concrete.Interfaces.Carriers

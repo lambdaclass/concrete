@@ -145,17 +145,21 @@ Built in round 6:
   compares each freestanding build with the musl build on the `ubuntu-24.04-arm` job (identical
   objects, then exit code, stdout and stderr).
 - `Concrete/NativeImage/Arm64Run.lean`: a fuelled executor (`run`) over the machine step, with a
-  policy for every `write` (full delivery, a failure `-errno`, or death by `SIGPIPE`), and
-  `run_steps` relating it to `Arm64Svc.Step`; the launch premise `StderrReady`; `ReadyRun`, the
-  executions under it; and `allRuns`, whose soundness theorem (`allRuns_sound`) speaks of every
-  such execution. `ConcreteChecks/NativeImage/RunControls.lean` proves, by `decide +kernel`, that
-  each of the four committed images parses and launches (`armLaunch`, vDSO bytes all zero) and
-  that every execution from the entry state satisfying `StderrReady` takes at most 1000 steps, is
-  never stuck while running, and stops exited with status 42 (answer) or 134 (trap) having written
-  exactly nothing or exactly the trap line to stderr, and that one such execution stops. Without
-  the premise it runs the trap's other outcomes (killed by `SIGPIPE`; `EPIPE`, then exit 134 with
-  stderr empty). `Concrete/NativeImage/EntryWords.lean` checks the entry stubs' words decode to
-  the intended instructions.
+  policy for every `write` (full delivery, a short write, a failure `-errno`, or death by
+  `SIGPIPE` after a prefix), and `run_steps` relating it to `Arm64Svc.Step`; the launch premise
+  `StderrReady`; `ReadyRun`, the executions under it; `AllReady`, the claim about every one of
+  them, with its step rules; and `detRun`, a kernel-evaluated deterministic stretch
+  (`detRun_sound`). `Concrete/NativeImage/Arm64WriteAll.lean` proves the runtime's write loop for
+  both backends under every schedule of short writes, over symbolic states
+  (`Concrete/NativeImage/Arm64Sym.lean`). `ConcreteChecks/NativeImage/RunControls.lean` proves,
+  by `decide +kernel` up to the loop and by those theorems from there, that each of the four
+  committed images parses and launches (`armLaunch`, vDSO bytes all zero) and that every
+  execution from the entry state satisfying `StderrReady` takes at most 4000 steps, is never stuck
+  while running, and stops exited with status 42 (answer) or 134 (trap) having written exactly
+  nothing or exactly the trap line to stderr, and that one such execution stops. Without the
+  premise it runs the trap's other outcomes (killed by `SIGPIPE` before the line and after ten of
+  its bytes; `EPIPE`, then exit 134 with stderr empty). `Concrete/NativeImage/EntryWords.lean`
+  checks the entry stubs' words decode to the intended instructions.
 - The census's vendored-coverage rows: every word of each executable segment that the census
   reaches decodes under `Arm64.decode` to an instruction in the checked Linux domain
   (`Arm64Svc.inDomain`) or to `svc #0`, except `udf #0`, a UDF word, where the machine's step is
@@ -191,37 +195,53 @@ over both.
 
 The runtime's `main` reaches `invalidLine` and `abort` (now `SIGILL`) exactly when the body's result
 word `w` satisfies `w ≥ 256 + n`, `n` the number of lines in the diagnostic table linked into the
-image. Nothing proved so far excludes it: `LCBInput.RuntimeMatches` (Contracts.lean:2946) fixes the
-table and the rendered runtime input, not the word, and holds for any body. The obligation, for
-each backend and each image built from a registered output:
+image. Nothing proved so far excludes it: `LCBInput.RuntimeMatches`
+(`Concrete/Interfaces/Contracts.lean:2946`) fixes the table and the rendered runtime input, not the
+word, and holds for any body. The obligation, for each backend and each image built from a
+registered output, is an invariant of every reachable return to `main`, in **every** execution of
+the machine relation, not only those satisfying a launch premise:
 
 ```text
-O-IW: for every launch and every execution from the entry state whose steps satisfy StderrReady,
-  if concrete_body returns to main with w0 = w, then
+O-IW: for every launch, every state s with Arm64Run.Steps page s₀ s from the entry state s₀,
+  and every step of concrete_body's final `ret` into s (s.pc the return address of main's
+  `bl concrete_body`), w := s.readReg64 x0 truncated to 32 bits satisfies
   w.toNat < 256 ∨ w.toNat - 256 < diagnostics.length
 where diagnostics is
   LCB:  the list RuntimeMatches gives (output.sites mapped by diagnosticLine; mapM keeps the
         length, so diagnostics.length = output.sites.size), rendered by qbeDiagnostics;
   LLVM: the list LauncherMatches gives (bir.sites mapped by diagnosticLine), rendered by
-        llvmDiagnostics (launcherItems, Contracts.lean:3889).
+        llvmDiagnostics (launcherItems, Concrete/Interfaces/Contracts.lean:3889).
 ```
 
-It is consumed by `check_sound`'s safety and ends clauses: a run that reaches `abort` ends in
-`SIGILL`, which no expected observation has. It is discharged in step 5 below (binding to the
-source), per backend:
+Every execution, because the premise is not needed: if the body makes no `svc` (step 4's
+certificate checks it; the runtime's writes are in `main`, after the body returns), every
+execution follows the same steps up to the return, and quantifying over `Steps` costs nothing; a
+body that writes needs the argument at each of its write's outcomes instead. It is consumed by `check_sound`'s safety
+and ends clauses: a run that reaches `abort` ends in `SIGILL`, which no expected observation has.
+It is discharged in step 5 below (binding to the source), per backend:
 
-- **LCB.** `LCBInput.Execution` observes a terminating body only through
-  `LCBInput.runtimeResult` (Contracts.lean:2951), which is `none` on exactly the words O-IW
-  excludes (`output.sites[w - 256]? = none`). The registered refinement
-  (`Concrete.Slice0EndToEnd.registered_refines`, with source safety) must therefore be shown to
-  exclude a terminating LCB execution without an observation; with `RuntimeMatches`'s length
-  equation that gives O-IW at the LCB level, and the body simulation of step 4 carries it to `w0`
-  in the image. Whether `registered_refines`'s statement already excludes an unobserved
-  termination is the first thing that step checks; if it does not, the step proves it from the
-  `lcbInvocationSemantics` definition.
-- **LLVM.** Under `P_print`, the LLVM body's returned word is the BIR program's result word, which
-  `bir.sites` indexes the same way; the LLVM transfer of R-0754 (equivalence to the LCB image) or
-  a direct body simulation carries it to `w0`.
+- **LCB, through the registered refinement's target safety.** `registered_refines`
+  (`Concrete/Slice0EndToEnd.lean:185`) gives `SourceLCBRefines`
+  (`Concrete/Chain/Compose.lean:35`): the source is safe and `BehaviorRefinement` holds, whose
+  last clause, given source safety, is `ProgramSafe` of the target, `LCBInput.Execution`
+  (`Concrete/Interfaces/Behavior.lean:8`). That execution is `lcbInvocationSemantics`
+  (`Concrete/Backend/Observation.lean:20`): a state is safe only if it steps or
+  `lcbTerminalFor` projects an observation, and a state at which the body has returned does not
+  step. So every reachable return of the LCB body has a projected observation:
+  `LCBInput.runtimeResult` (`Concrete/Interfaces/Contracts.lean:2951`) is `some`, which for a
+  word `w ≥ 256` needs `output.sites[w - 256]? ≠ none`. With `RuntimeMatches`'s length equation
+  this is O-IW at the LCB level for every reachable return, and the body simulation of step 4,
+  which relates every image execution of `concrete_body` to an LCB execution, carries it to `w0`
+  at every return to `main`.
+- **LLVM, by a direct body simulation or exact-image equivalence.** `P_print` relates the
+  observations of the opaque LLVM package (a process's exit status and streams), not the body's
+  word, so it cannot discharge O-IW. Two routes, either sufficient: a direct simulation of the
+  LLVM image's `concrete_body` against the BIR body, whose returned word `bir.sites` indexes as
+  `output.sites` does for LCB, with the BIR stage's target safety (from its registered refinement
+  and source safety) excluding an unobserved return by the argument of the LCB case; or a proof
+  that the LLVM image's body computes, for every input, the word the LCB image's body computes for
+  the same source, after which the LCB argument applies. Which one is taken is decided when step 4
+  is built; neither is available yet.
 
 ### The general theorem for any slice-0 aarch64-linux image
 
@@ -235,18 +255,22 @@ theorem check_sound (bytes : LEBytes) (cert : Certificate) (ok : check bytes cer
     RunsRefine p.pageSize (ofEntry (entryState .aarch64 p h bytes.get l) vdso) cert.observation
 ```
 
-`arm64Profiles` are `aarch64Linux`, `aarch64Linux16k` and `aarch64Linux64k` (`Elf64.lean:262-268`). `RunsRefine page s₀ o` says,
-for every `Arm64Svc.Step page`-execution from `s₀`:
+`arm64Profiles` are `aarch64Linux`, `aarch64Linux16k` and `aarch64Linux64k`
+(`Concrete/NativeImage/Elf64.lean:262-268`). `RunsRefine page s₀ o` says, for every `Arm64Svc.Step page`-execution from `s₀`:
 
 - **safe**: a running state always has a successor (no undecodable fetch, no instruction outside
   the checked Linux domain such as `brk`, no refused `svc`, no access outside the mapped segments
   and the stack), and no run reaches a UDF word (`SIGILL`; for `abort`, obligation O-IW);
 - **effects**: stdout stays empty and stderr is always a prefix of `o`'s stderr;
 - **ends**: every stopped state is `Exited c` with `exitStatus c = o.status`, or the process
-  killed by `SIGPIPE` at a `write`; under `StderrReady`, only the former, with stderr equal to
-  `o`'s;
-- **terminates**: every execution whose steps satisfy `StderrReady` (the aarch64-linux statement
-  of `RunReady`'s stderr-and-exit availability) stops within `cert.bound` steps.
+  killed by `SIGPIPE` at a `write` after a delivered prefix; under `StderrReady`, only the former,
+  with stderr equal to `o`'s;
+- **terminates**: every execution whose steps satisfy `StderrReady` stops within `cert.bound`
+  steps. `StderrReady` is the aarch64-linux statement of `P_stderr_exit`, the stderr-and-exit
+  part of `RunReady` (`Concrete/Theorem.lean:317`): every `write` of `count > 0` readable bytes to
+  fd 2 returns some `k`, `0 < k ≤ count`, delivering the first `k` bytes, and never fails, blocks
+  forever or is ended by a signal. `RunReady` must be read with that content on this target:
+  short writes are within it, so a claim that needs whole-buffer writes from it is not.
 
 The proof route, each step a lemma proved once, not per image:
 
@@ -255,13 +279,15 @@ The proof route, each step a lemma proved once, not per image:
    bytes and uses `sp` only relative to itself (checked per image from the certificate's
    per-instruction footprint), so one run covers every admissible launch.
 2. **Determinism up to write outcomes.** `Arm64Svc.Step` is deterministic except at a `write`
-   (how many bytes it returns, or `SIGPIPE`); under `StderrReady` a `write` to fd 2 is
-   deterministic too (`Arm64Run.ready_step_eq`, proved for every state). The lemma splits each
-   execution at its `svc` sites.
-3. **The write loop.** The sealed runtime's `concrete_rt_write_all` loop, with any allowed
-   `WriteOutcome`, ends with the whole buffer delivered or the loop stopped on `k ≤ 0`; with
-   `StderrReady` it delivers the whole buffer. Proved once over the loop's words, which the
-   certificate locates.
+   (how many bytes it returns, or `SIGPIPE`); `StderrReady` leaves a choice there too, the count
+   `k` of a short write. `Arm64Run.detRun_sound` carries a claim across a deterministic stretch,
+   and `Arm64Run.AllReady.write2` branches on every `k` at a `write`.
+3. **The write loop.** The runtime's `concrete_rt_write_all` loop under `StderrReady` delivers the
+   whole buffer under every schedule of short writes and returns: proved once for each backend's
+   loop words (`Concrete/NativeImage/Arm64WriteAll.lean`, `writeAllCall_sound`), for every buffer
+   of at most `MAX_RW_COUNT` bytes apart from the stack frame, which the certificate must locate.
+   Without the premise the loop may also stop on a return `≤ 0` (`RunControls.trap_epipe_possible`)
+   or the process die by `SIGPIPE` after a delivered prefix (`trap_sigpipe_prefix_possible`).
 4. **Per-image certificate.** The certificate lists the reachable instruction addresses, their
    decoded forms, a loop bound and the call targets of `write`, `_exit` and `abort`; `check`
    verifies each entry against `Arm64.decode` of the image's bytes and against the entry object's
@@ -272,8 +298,8 @@ The proof route, each step a lemma proved once, not per image:
    vendored model as `TargetReference.machine`, so `check_sound` discharges `ImagePremises.decoder`
    and `decodedExecution` for the checked image.
 
-`RunControls`'s `runs` is the degenerate case of `check` (one concrete launch, every execution
-under `StderrReady`) and stays as the regression control for steps 1 to 3.
+`RunControls`'s `runsQuiet` and `runsThrough` are the degenerate case of `check` (one concrete
+launch, every execution under `StderrReady`) and stay as the regression control for steps 1 to 3.
 
 ### What the reseal's single re-pin must carry
 
@@ -283,12 +309,13 @@ Nothing from R-0754 so far. The implemented design keeps every sealed file's byt
 entry object defines. `Concrete/Theorem.lean` (`nativeReference`, `RunReady`),
 `Concrete/Certificate.lean` (`ImageClaim`) and `Concrete/PremiseCatalog.lean` (`ImagePremiseUse`)
 are not sealed, so registering the reference and reclassifying the residual image premises in
-step 5 need no re-pin. The vendored model's pin needs none either: `vendor_bytes.lean` checks the
-files against the upstream commit the owner decision names in `docs/decisions.md`. If the owner
-wants that commit id under the seal as well, the re-pin would carry one row for a file holding
-it; nothing requires it. Only the two alternatives the [entry design](no-libc-entry.md) rejects
-(renaming the libc symbols; retrying on `-EINTR`) would add rows for `Runtime.lean`, `LLVMIR.lean`
-and `Interfaces/Contracts.lean` to `scripts/checks/lib/stage_interfaces.sha256` and
+step 5 need no re-pin. The vendored model's pin needs none either:
+`scripts/proofs/vendor_bytes.lean` checks the files against the upstream commit the owner decision
+names in `docs/decisions.md`. If the owner wants that commit id under the seal as well, the re-pin
+would carry one row for a file holding it; nothing requires it. Only the two alternatives the [entry design](no-libc-entry.md) rejects
+(renaming the libc symbols; retrying on `-EINTR`) would add rows for
+`Concrete/Backend/Runtime.lean`, `Concrete/Backend/LLVMIR.lean` and
+`Concrete/Interfaces/Contracts.lean` to `scripts/checks/lib/stage_interfaces.sha256` and
 `scripts/checks/compiler/import_fidelity_reseal.tsv`. If the reseal adopts either, those rows go
 into its one re-pin, and `RunControls` and the census must be regenerated on its images.
 

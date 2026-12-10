@@ -15,15 +15,17 @@ reads them (`x8`'s low 32 bits the number, `x0`–`x2` the arguments; `Syscall.d
   delivers the bytes the process can read at `buf` (`readable`, `Syscall.Delivers`), appends one
   `TraceEvent.writeByte (OutputStream.ofFd fd)` per byte to the trace, puts the return word in
   `x0` and advances the program counter, nothing else changing (`write_frame`); or the process is
-  killed by `SIGPIPE` (`SvcStep.sigpipe`: status `.Signaled 13`, nothing delivered), as Linux does
-  for a pipe or socket whose reader has closed when the signal has its default disposition.
+  killed by `SIGPIPE` (`SvcStep.sigpipe`: status `.Signaled 13`) after delivering a prefix of the
+  buffer, possibly empty, as Linux does for a pipe or socket whose last reader closes, when the
+  signal has its default disposition: `pipe_write` can copy part of the buffer, wait for room, and
+  then find no reader (`fs/pipe.c`, `pipe_write`).
 - `exit_group(code)`: the status becomes `.Exited x0` (set directly; the vendored model has no exit
   handler of its own); the status a parent observes is `Syscall.exitStatus` of it.
 - any other number: the status becomes the vendored `noSyscalls` exception, so the process is
   refused, never continued (`refuse_status`).
 
-The relation makes no progress claim. That a run's `write` returns at all, and returns all its
-bytes, is the launch premise `Arm64Run.StderrReady`, not a property of `SvcStep`.
+The relation makes no progress claim. That a run's `write` to fd 2 returns, with at least one
+byte delivered, is the launch premise `Arm64Run.StderrReady`, not a property of `SvcStep`.
 
 `Step` places this relation in the machine: from a running state, fetch the 4-byte-aligned
 executable word at the program counter, then
@@ -47,9 +49,10 @@ gives such an instruction an outcome Linux does not have.
 Linking to the process model of `LinuxEntry`: `Agrees` relates its entry state to a vendored
 `State`, `ofEntry` builds one for every entry state (`ofEntry_agrees`), and for an accepted image and
 an admissible launch the program counter and stack pointer are the entry state's
-(`launch_pc_sp`), and in every state whose memory agrees with the entry state's (`CellsAgree`) the
-instruction the machine fetches at an aligned image address is the word the ELF reader fetches from
-the file there (`fetch_image`).
+(`launch_pc_sp`), and in every state whose memory agrees with the entry state's on the executable
+bytes (`CodeAgrees`, which `CellsAgree` implies: `CellsAgree.code`) the instruction the machine
+fetches at an aligned image address is the word the ELF reader fetches from the file there
+(`fetch_image`).
 
 Not modelled: signals sent from outside the process, other threads, what Linux does on a fetch
 fault, and `svc` with a nonzero immediate (Linux treats any immediate as a system call; here it
@@ -93,15 +96,37 @@ def writeEvents (fd : Nat) (bytes : List UInt8) : List TraceEvent :=
 def afterWrite (s : State) (fd : Nat) (bytes : List UInt8) (o : WriteOutcome) : State :=
   ((s.appendTrace (writeEvents fd bytes)).writeReg64 x0 (BitVec.ofNat 64 o.ret)).advancePC
 
+/-- A delivered write, written out: `x0` holds the count. -/
+theorem afterWrite_delivered (s : State) (fd : Nat) (bytes : List UInt8) (k : Nat) :
+    afterWrite s fd bytes (.delivered k) =
+      ((s.appendTrace (writeEvents fd bytes)).writeReg64 (.gpr 0#5) (BitVec.ofNat 64 k)).advancePC :=
+  rfl
+
+theorem writeEvents_nil (fd : Nat) : writeEvents fd [] = [] := rfl
+
+theorem writeEvents_append (fd : Nat) (a b : List UInt8) :
+    writeEvents fd (a ++ b) = writeEvents fd a ++ writeEvents fd b := by
+  simp only [writeEvents, List.map_append]
+
+/-- The status of a process killed by `SIGPIPE`. -/
+def sigpipeStatus : ExecStatus := .Signaled (BitVec.ofNat 7 Syscall.sigpipe)
+
+/-- The state after a `write` to `fd` killed by `SIGPIPE`, having delivered `bytes` first. -/
+def killedAfter (s : State) (fd : Nat) (bytes : List UInt8) : State :=
+  (s.appendTrace (writeEvents fd bytes)).setStatus sigpipeStatus
+
 /-- **The states Linux can leave after `svc #0`** at `s`, on a profile with page size `page`. -/
 inductive SvcStep (page : Nat) : State → State → Prop where
   | write {s : State} {fd buf count : Nat} (hc : call s = some (.write fd buf count))
       (o : WriteOutcome) (ho : o.Allowed page count) (bytes : List UInt8)
       (hn : bytes.length = o.count) (hd : Delivers (readable s.mem) buf bytes) :
       SvcStep page s (afterWrite s fd bytes o)
-  /-- The `write` does not return: `SIGPIPE`, default disposition, kills the process. -/
-  | sigpipe {s : State} {fd buf count : Nat} (hc : call s = some (.write fd buf count)) :
-      SvcStep page s (s.setStatus (.Signaled (BitVec.ofNat 7 Syscall.sigpipe)))
+  /-- The `write` does not return: it delivers a prefix of the buffer, possibly empty, then
+  `SIGPIPE`, default disposition, kills the process. -/
+  | sigpipe {s : State} {fd buf count : Nat} (hc : call s = some (.write fd buf count))
+      (bytes : List UInt8) (hn : bytes.length ≤ count) (hmax : bytes.length ≤ Syscall.maxRwCount page)
+      (hd : Delivers (readable s.mem) buf bytes) :
+      SvcStep page s (killedAfter s fd bytes)
   | exitGroup {s : State} {code : Nat} (hc : call s = some (.exitGroup code)) :
       SvcStep page s (s.setStatus (.Exited (s.readReg64 x0)))
   | refuse {s : State} (hc : call s = none) : SvcStep page s (noSyscalls s)
@@ -171,18 +196,23 @@ theorem call_none_iff {s : State} :
 
 /-- **What a `write` step does**: either it returns, having read the call from the registers,
 delivered the buffer's bytes as the process can read them, at most `count` of them, and grown the
-trace by exactly their events; or `SIGPIPE` kills the process. -/
+trace by exactly their events; or it delivers such a prefix, possibly empty, and `SIGPIPE` kills the
+process. -/
 theorem write_step {page : Nat} {s s' : State} {fd buf count : Nat} (h : SvcStep page s s')
     (hc : call s = some (.write fd buf count)) :
     (∃ o bytes, o.Allowed page count ∧ bytes.length = o.count ∧ bytes.length ≤ count ∧
       Delivers (readable s.mem) buf bytes ∧ s' = afterWrite s fd bytes o ∧
       s'.trace = s.trace ++ writeEvents fd bytes) ∨
-    s' = s.setStatus (.Signaled (BitVec.ofNat 7 Syscall.sigpipe)) := by
+    (∃ bytes, bytes.length ≤ count ∧ bytes.length ≤ Syscall.maxRwCount page ∧
+      Delivers (readable s.mem) buf bytes ∧ s' = killedAfter s fd bytes ∧
+      s'.trace = s.trace ++ writeEvents fd bytes ∧ s'.status = sigpipeStatus) := by
   cases h with
   | write hc' o ho bytes hn hd =>
     rw [hc] at hc'; cases hc'
     exact .inl ⟨o, bytes, ho, hn, hn ▸ WriteOutcome.count_le ho, hd, rfl, rfl⟩
-  | sigpipe => exact .inr rfl
+  | sigpipe hc' bytes hn hmax hd =>
+    rw [hc] at hc'; cases hc'
+    exact .inr ⟨bytes, hn, hmax, hd, rfl, rfl, rfl⟩
   | exitGroup hc' => rw [hc] at hc'; cases hc'
   | refuse hc' => rw [hc] at hc'; cases hc'
 
@@ -387,6 +417,15 @@ def CellAgrees : Cell → Option (Option Perm × BitVec 8) → Prop
 def CellsAgree (st : EntryState) (m : Memory) : Prop :=
   ∀ a : BitVec 64, CellAgrees (st.cell a.toNat) (m.cells a)
 
+/-- Every executable byte of the entry state agrees with the vendored memory's cell: what a fetch
+reads (`fetch_image`) and no more. -/
+def CodeAgrees (st : EntryState) (m : Memory) : Prop :=
+  ∀ (a : BitVec 64) (b : UInt8) (w : Bool), st.cell a.toNat = .data b w true →
+    CellAgrees (.data b w true) (m.cells a)
+
+theorem CellsAgree.code {st : EntryState} {m : Memory} (h : CellsAgree st m) : CodeAgrees st m :=
+  fun a _ _ hc => hc ▸ h a
+
 /-- **A vendored state is at an entry state**: running, empty trace, the entry's program counter
 and stack pointer, and every address's cell agreeing with the entry's. Every other register is
 left free: the theorem about a run must hold whatever they hold. -/
@@ -448,28 +487,27 @@ theorem launch_pc_sp (ok : parse p bytes = .ok img) (adm : LinuxEntry.Admissible
     have := (parse_profile ok).below64
     omega
 
-/-- A code byte of an accepted image, in a state whose memory agrees with its entry state's: the
-machine reads the file's byte there, and the byte is executable. -/
+/-- A code byte of an accepted image, in a state whose memory agrees with its entry state's on the
+executable bytes: the machine reads the file's byte there, and the byte is executable. -/
 theorem codeByte_cell (ok : parse p bytes = .ok img) (adm : LinuxEntry.Admissible a p img.headers l)
-    {s : State} (hs : CellsAgree (LinuxEntry.launch img a l) s.mem) {addr : Nat} {b : UInt8}
+    {s : State} (hs : CodeAgrees (LinuxEntry.launch img a l) s.mem) {addr : Nat} {b : UInt8}
     (hc : img.codeByte addr = some b) {v : BitVec 64} (hv : v.toNat = addr) :
     s.mem.read8 v = b.toBitVec ∧ (s.mem.perm v).x = true := by
   have ⟨hx, hb⟩ := codeByte_some hc
   obtain ⟨seg, hat, hcell⟩ := LinuxEntry.cell_of_byteAt ok adm hb
   have hxs : seg.executable = true := by rw [Image.executableAt_def, hat] at hx; simpa using hx
-  have hag := hs v
-  rw [hv, hcell] at hag
-  obtain ⟨q, hq, -, -, hqx, -⟩ := hag
+  rw [hxs] at hcell
+  obtain ⟨q, hq, -, -, hqx, -⟩ := hs v b seg.writable (hv ▸ hcell)
   refine ⟨?_, ?_⟩
   · delta Memory.read8; rw [hq]
-  · delta Memory.perm; rw [hq]; exact hqx.trans hxs
+  · delta Memory.perm; rw [hq]; exact hqx
 
 /-- **The word the machine fetches is the file's**: in a state whose memory agrees with the entry
-state of an accepted image under an admissible launch, where the program counter is 4-byte aligned
+state of an accepted image under an admissible launch on the executable bytes, where the program counter is 4-byte aligned
 and the ELF reader fetches the four code bytes `b0 b1 b2 b3` there, `fetch` returns their
 little-endian word. -/
 theorem fetch_image (ok : parse p bytes = .ok img) (adm : LinuxEntry.Admissible a p img.headers l)
-    {s : State} (hs : CellsAgree (LinuxEntry.launch img a l) s.mem) (hal : s.pc.toNat % 4 = 0)
+    {s : State} (hs : CodeAgrees (LinuxEntry.launch img a l) s.mem) (hal : s.pc.toNat % 4 = 0)
     {b0 b1 b2 b3 : UInt8} (hf : img.fetch s.pc.toNat 4 = some [b0, b1, b2, b3]) :
     fetch s = some (b3.toBitVec ++ b2.toBitVec ++ b1.toBitVec ++ b0.toBitVec) := by
   obtain ⟨-, hk⟩ := fetch_some hf
