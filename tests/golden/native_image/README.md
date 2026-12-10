@@ -7,7 +7,10 @@ checks `census-<target>.txt` and `ConcreteChecks/NativeImage/Fixtures.lean` (eac
 `ConcreteChecks/NativeImage/` read the images through that file. Each census golden records
 every image's SHA-256, program headers, `AT_PHDR` and `PT_TLS`, per-form instruction counts of
 the swept and of the reachable code, the reachable indirect transfers and the system call number at
-each reachable `syscall`/`svc` (or `unknown`).
+each reachable `syscall`/`svc` (or `unknown`). The aarch64-linux golden also records, per form, how
+many of its words the vendored DeepMind decoder (`Arm64.decode`) decodes and refuses, swept and
+reachable; the check fails if it refuses a reachable word of any form but `udf`, or decodes a
+`udf`.
 
 | File | Program | Route | Backend |
 | --- | --- | --- | --- |
@@ -17,7 +20,28 @@ each reachable `syscall`/`svc` (or `unknown`).
 These are the two programs and routes the Nix package's fixtures output builds
 (`nix/EmitPolicyFixtures.lean`, called from `nix/BuildPackage.lean`).
 
-## How they were built (2026-12-09, tree `5fb6bbee6`)
+The `aarch64-linux/` images are **freestanding** (round 6, owner decision 2026-12-10,
+`docs/decisions.md#decided-2026-12-10-libc-target`): no libc, linked `-static --build-id=none
+-nostdlib -e _start` from the backend's objects and the entry object (`Concrete/Native/Entry.lean`:
+`_start`, `write`, `_exit`, `abort` as bare system-call stubs; `NativePolicy.Platform.armLinuxFreestanding`).
+The `x86_64-linux/` images stay statically linked against musl until that target's round.
+
+## aarch64-linux: how they were built (2026-12-10, round 6)
+
+`scripts/checks/compiler/native_image_census.lean --update` on an x86-64 Linux host, through the
+real driver (`Driver.loadRun` at the production profile, `Native.llvmPlan`/`Native.lcbPlan`, run by
+`Native.runAccepted`) under the aarch64-linux freestanding policy built from that host's pinned LLVM
+(`CONCRETE_NATIVE_POLICY_AARCH64_LINUX`, `nix/native-policy.nix`'s `aarch64FreestandingPolicy`).
+The native aarch64-linux policy differs only in its tool paths (clang, lld and llvm 21.1.8 built for
+aarch64); the Nix package check on that system requires its build to equal these files byte for byte.
+
+Checks made when they were committed: all four ran under `qemu-aarch64` (qemu-user 11.1.2) on the
+x86-64 host. `answer` exits 42 with empty streams; `trap` writes
+`concrete: trap: overflow at tests/slice0/trap.con:4:14 (site 2)` and a newline to stderr and exits
+134. The Nix package check runs them natively on the `ubuntu-24.04-arm` CI runner and compares each with its
+static-musl build (below).
+
+## x86_64-linux, and the aarch64-linux images before round 6: how they were built (2026-12-09, tree `5fb6bbee6`)
 
 1. Backend outputs: `lake env lean --run nix/EmitPolicyFixtures.lean <target> tests/slice0/answer.con
    tests/slice0/trap.con <dir>` for `x86_64-linux` and `aarch64-linux`, on an x86-64 Linux host.
@@ -48,16 +72,21 @@ Checks made when the images were committed:
 
 ## How they are kept current (round 2)
 
-- Host target: the census check rebuilds the four images of the host's target from
-  `tests/slice0/` through the build route (`Driver.loadRun` at the production profile, then
-  `Native.llvmPlan`/`Native.lcbPlan` run by `Native.runAccepted` under `CONCRETE_NATIVE_POLICY`)
-  and requires them byte-identical to the files here; `--update` rewrites them. On an x86-64 host
-  this covers `x86_64-linux/`.
+- Fresh builds: the census check rebuilds images from `tests/slice0/` through the build route
+  (`Driver.loadRun` at the production profile, then `Native.llvmPlan`/`Native.lcbPlan` run by
+  `Native.runAccepted`) and requires them byte-identical to the files here; `--update` rewrites
+  them. On an x86-64 Linux host it rebuilds `x86_64-linux/` under `CONCRETE_NATIVE_POLICY`, and on
+  every Linux host it rebuilds `aarch64-linux/` under the freestanding policy
+  `CONCRETE_NATIVE_POLICY_AARCH64_LINUX`.
 - Each Linux system's own native build: the Nix package check (`nix/QualifyPolicy.lean`, run by
   `nix flake check` and the `nix-package` CI job on each system) requires the images its first
   build directory links from the package's fixtures to equal `tests/golden/native_image/<system>/`
   byte for byte (`nix/native-policy.nix` passes the directory). On aarch64-linux this compares the
-  cross-linked aarch64 images with the native aarch64 toolchain's output.
+  cross-linked aarch64 images with the native aarch64 toolchain's output. There, the check also
+  re-assembles the entry text with the policy's assembler and requires the pinned entry object's
+  bytes. It builds each image again with the static-musl comparison policy, from the same object
+  bytes, and requires both builds to exit with the same status and write the same stdout and stderr
+  (`compareWithMusl`).
 - `llvm-objdump` (LLVM 21, `$CONCRETE_SLICE0_LLVM`) cross-checks the census decoders on every
   image: inside the executable sections, the same instruction boundaries and lengths and the same
   undecoded words; outside them, no reachable census instruction; and one instruction per census

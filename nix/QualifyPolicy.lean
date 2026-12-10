@@ -311,6 +311,24 @@ private def policyDigest (hex : String) : Nat := Id.run do
     sum := sum + (hi * 16 + lo) * 256^i
   return sum
 
+/-- The freestanding profile's pinned entry object is the policy's own assembly of the Lean-rendered
+entry text (`Concrete.NativeEntry.render`), byte for byte. Control: the same text with one stub's
+body changed assembles to other bytes, so the comparison reads the text. -/
+private def entryControls (p : Policy) (fs : Freestanding) (work : FilePath) : IO Unit := do
+  let cwd := work / "entry-object"
+  IO.FS.createDirAll cwd
+  let pinned ← readPinned fs.entry
+  let assemble (stubs : List Concrete.NativeEntry.Stub) (name : String) : IO ByteArray := do
+    IO.FS.writeFile (cwd / (name ++ ".s")) (Concrete.NativeEntry.render stubs)
+    discard ((p.assemble cwd (FilePath.mk (name ++ ".s")) (FilePath.mk (name ++ ".o"))).runChecked p)
+    IO.FS.readBinFile (cwd / (name ++ ".o"))
+  ensure ((← assemble Concrete.NativeEntry.aarch64Linux "entry") == pinned)
+    "the pinned entry object is not the policy's assembly of the Lean-rendered entry text"
+  let changed := Concrete.NativeEntry.aarch64Linux.map fun s =>
+    if s.name == "abort" then { s with body := [.word Concrete.NativeEntry.ret] } else s
+  ensure ((← assemble changed "changed") != pinned)
+    "entry object control: a changed entry text assembled to the pinned bytes"
+
 private def graphCheck (p : Policy) (attrs : Json) : IO Unit := do
   let native ← graphDigests attrs "nativeClosure"
   let installed ← graphDigests attrs "packageClosure"
@@ -341,14 +359,17 @@ private def graphCheck (p : Policy) (attrs : Json) : IO Unit := do
     let stubs := (← sdkOrder p.sysroot).toList.drop 1 |>.toArray
     ensure (sdk.stubs.map (·.path) == stubs)
       s!"policy differs from the SDK reexport order of {sdk.libSystem.path}"
-  | .x86Linux m | .armLinux m =>
-    ensure (m.readelf.identity.path == llvm / "bin/llvm-readelf" && m.readelf.revision == revision)
+  | .x86Linux _ | .armLinux _ | .armLinuxFreestanding _ =>
+    let some readelf := p.platform.readelf? | throw (IO.userError "Linux policy without an ELF inspector")
+    ensure (readelf.identity.path == llvm / "bin/llvm-readelf" && readelf.revision == revision)
       "incorrect ELF inspector"
-    let libs ← elfLibraries m.readelf.identity.path
-      #[p.clang.identity.path, p.linker.identity.path, p.objdump.identity.path, m.readelf.identity.path]
+    let libs ← elfLibraries readelf.identity.path
+      #[p.clang.identity.path, p.linker.identity.path, p.objdump.identity.path, readelf.identity.path]
       (← IO.currentDir)
     ensure (p.runtimeLibraries.map (·.path) == libs) "policy differs from the resolved ELF dependency set"
-    elfControls p m.readelf.identity.path (← root "patchelf") (← IO.currentDir)
+    elfControls p readelf.identity.path (← root "patchelf") (← IO.currentDir)
+    if let .armLinuxFreestanding fs := p.platform then
+      entryControls p fs (← IO.currentDir)
 
 private def schemaControls (target : Target) (raw : String) : IO Unit := do
   let parsed ← IO.ofExcept (Json.parse raw)
@@ -361,8 +382,16 @@ private def schemaControls (target : Target) (raw : String) : IO Unit := do
   refuse (.obj (obj.insert "target" (.str "unsupported"))) "native tool policy target mismatch"
   refuse (.obj (obj.insert "extra" .null)) "expected fields"
   let platform ← IO.ofExcept (field (α := Json) parsed "platform" >>= Json.getObj?)
+  let freestanding := platform.contains "entry"
   refuse (.obj (obj.insert "platform" (.obj (platform.erase
-    (if target == .armDarwin then "libSystem" else "crt1"))))) "expected fields"
+    (if target == .armDarwin then "libSystem" else if freestanding then "readelf" else "crt1")))))
+    "expected fields"
+  if freestanding then
+    let entry ← IO.ofExcept ((Json.obj platform).getObjVal? "entry" >>= Json.getObj?)
+    let path : String ← IO.ofExcept (field (.obj entry) "path")
+    refuse (.obj (obj.insert "platform" (.obj (platform.insert "entry"
+      (.obj (entry.insert "path" (.str (path.replace "/lib/entry.o" "/lib/crt1.o"))))))))
+      "invalid entry object input"
   let tool ← IO.ofExcept (field (α := Json) parsed "clang" >>= Json.getObj?)
   let file ← IO.ofExcept (parsed.getObjVal? "clang" >>= (·.getObjVal? "file") >>= Json.getObj?)
   refuse (.obj (obj.insert "clang" (.obj (tool.insert "file"
@@ -519,12 +548,10 @@ private def installedControls (p : Policy) (cli copy redirfd ln : FilePath) (raw
     else
       discard (checkedOutput s!"{cli} with loader override {name}" result)
       ensure result.stderr.isEmpty s!"installed Linux executable consulted {name}: {result.stderr}"
-  match p.platform with
-  | .x86Linux m | .armLinux m =>
-    let headers ← checkedChild m.readelf.identity.path #["-l", "-d", "-W", cli.toString] work
+  if let some readelf := p.platform.readelf? then
+    let headers ← checkedChild readelf.identity.path #["-l", "-d", "-W", cli.toString] work
     for bad in ["INTERP", "(NEEDED)", "(RPATH)", "(RUNPATH)"] do
       ensure (!has headers bad) s!"installed Linux executable contains {bad}"
-  | .armDarwin _ => pure ()
   let version ← checkedChild cli #["--version"] work poison
   ensure (version == "0.1.0\n") "incorrect installed Concrete version"
   -- The installed build runs the typed plan through the Lean runner: no shell, no PATH lookup and
@@ -656,7 +683,7 @@ private def inspectMachO (image : ByteArray) : IO Unit := do
 private def inspect (p : Policy) (cwd image : FilePath) : IO Unit := do
   let headers ← (p.inspect cwd image).runChecked p
   match p.platform with
-  | .x86Linux _ | .armLinux _ =>
+  | .x86Linux _ | .armLinux _ | .armLinuxFreestanding _ =>
     for bad in ["INTERP", "DYNAMIC", ".interp", ".dynamic", ".note.gnu.build-id"] do
       ensure (!has headers bad) s!"static ELF contains {bad}"
   | .armDarwin _ =>
@@ -684,18 +711,19 @@ private def auditLink (p : Policy) (job : Job) (image : FilePath)
     (objects : Array FilePath) : IO Unit := do
   let dep := image.toString ++ ".deps"
   let inspectArgv := match p.platform with
-    | .x86Linux _ | .armLinux _ => #["--dependency-file=" ++ dep]
+    | .x86Linux _ | .armLinux _ | .armLinuxFreestanding _ => #["--dependency-file=" ++ dep]
     | .armDarwin _ => #["-dependency_info", dep, "-t"]
   let original ← IO.FS.readBinFile (job.cwd / image)
   let trace ← ({ job with argv := job.argv ++ inspectArgv }).runChecked p
   ensure ((← IO.FS.readBinFile (job.cwd / image)) == original) "dependency auditing changed the image"
-  let expected := match p.target with
-    | .armDarwin => objects.push (p.sysroot / "usr/lib/libSystem.tbd")
-    | .x86Linux | .armLinux =>
+  let expected := match p.platform with
+    | .armDarwin _ => objects.push (p.sysroot / "usr/lib/libSystem.tbd")
+    | .armLinuxFreestanding _ => objects.push (p.sysroot / "lib" / Concrete.NativeEntry.objectName)
+    | .x86Linux _ | .armLinux _ =>
       let lib := p.sysroot / "lib"
       #[lib / "crt1.o", lib / "crti.o"] ++ objects ++ #[lib / "libc.a", lib / "crtn.o"]
   match p.platform with
-  | .x86Linux _ | .armLinux _ =>
+  | .x86Linux _ | .armLinux _ | .armLinuxFreestanding _ =>
     let raw ← IO.FS.readFile (job.cwd / dep)
     let rule := (raw.splitOn "\n\n").head!
     let paths := (rule.splitOn "\n").tail.map fun line =>
@@ -714,11 +742,40 @@ private def auditLink (p : Policy) (job : Job) (image : FilePath)
     ensure (job.orderedInputs.map (·.path.toString) == opened)
       "Mach-O linker opened inputs outside the ordered plan"
 
+/-- The static-musl comparison of a freestanding image (owner decision 2026-12-10, item 1): no input
+of the musl policy's sysroot reaches the freestanding link; the musl policy compiles or assembles
+the same inputs to the same object bytes and links them with musl's start files and `libc.a`
+(audited like every link); and both images, run the same way, exit with the same status and write
+the same stdout and stderr. -/
+private def compareWithMusl (c : Policy) (cwd : FilePath) (backend : String)
+    (objects : Array String) (job : Job) (result : IO.Process.Output) : IO Unit := do
+  let musl := c.sysroot.toString ++ "/"
+  ensure (!job.argv.any (·.startsWith musl) && job.orderedInputs.all (!·.path.toString.startsWith musl))
+    s!"the freestanding link names an input of the musl sysroot {c.sysroot}"
+  let mcwd := cwd / s!"musl-{backend}"
+  IO.FS.createDirAll mcwd
+  for name in objects do
+    let (input, build) := if backend == "llvm" then (name ++ ".ll", c.compile) else (name ++ ".s", c.assemble)
+    IO.FS.writeBinFile (mcwd / input) (← IO.FS.readBinFile (cwd / input))
+    discard ((build mcwd (FilePath.mk input) (FilePath.mk (name ++ ".o"))).runChecked c)
+    ensure ((← IO.FS.readBinFile (mcwd / (name ++ ".o"))) == (← IO.FS.readBinFile (cwd / (name ++ ".o"))))
+      s!"the static-musl build's {name}.o differs from the freestanding build's"
+  let image := FilePath.mk (backend ++ ".exe")
+  let objectPaths := objects.map fun n => FilePath.mk (n ++ ".o")
+  let link := c.link mcwd objectPaths image
+  discard (link.runChecked c)
+  withContext s!"audit static-musl link for {mcwd / image}" (auditLink c link image objectPaths)
+  let other ← child (mcwd / image) #[] mcwd
+  ensure (other.exitCode == result.exitCode && other.stdout == result.stdout &&
+    other.stderr == result.stderr)
+    s!"{cwd / image} and its static-musl build differ: exit {result.exitCode} vs {other.exitCode}, stdout {repr result.stdout} vs {repr other.stdout}, stderr {repr result.stderr} vs {repr other.stderr}"
+  IO.println s!"ok   {cwd / image}: exit {result.exitCode}, stdout and stderr equal to its static-musl build"
+
 /-- `golden`: the committed images of this system (`tests/golden/native_image/<system>`), which the
 first directory's images must equal byte for byte. The opcode census and the ELF reader controls
 read those images (ROADMAP R-0754); this check ties them to a native build on their own system. -/
-private def smoke (p : Policy) (fixtures work : FilePath) (golden : Option FilePath) :
-    IO Unit := do
+private def smoke (p : Policy) (fixtures work : FilePath) (golden : Option FilePath)
+    (comparison : Option Policy) : IO Unit := do
   let llvm := #["component", "launcher"]
   let lcb := #["lcb_body", "lcb_rt"]
   let mut baseline : Array (String × ByteArray) := #[]
@@ -771,6 +828,9 @@ private def smoke (p : Policy) (fixtures work : FilePath) (golden : Option FileP
             let committed := g / s!"{fixture}-{backend}.exe"
             ensure ((← IO.FS.readBinFile (cwd / image)) == (← IO.FS.readBinFile committed))
               s!"{cwd / image} differs from the committed {committed}"
+        if let some c := comparison then
+          if dir == "first" then
+            compareWithMusl c cwd backend objects job result
       for name in inputs ++ ((llvm ++ lcb).map (· ++ ".o")) ++ #["llvm.exe", "lcb.exe"] do
         let key := fixture ++ "/" ++ name
         let bytes ← IO.FS.readBinFile (cwd / name)
@@ -854,8 +914,19 @@ private def qualify (attrsPath out : String) : IO Unit := do
     catch e => pure (some e.toString)
     ensure (diagnostic == some "static ELF contains INTERP") "image inspection accepted a dynamic ELF"
   let golden ← if target == .armDarwin then pure none else some <$> path "goldenImages"
-  smoke p (← path "fixtures") work golden
-  IO.FS.writeFile out s!"{target.name}: installed policy, substitution controls, and two-directory native builds passed{if golden.isSome then ", equal to the committed images" else ""}\n"
+  -- The freestanding profile is compared with the static-musl build of the same objects.
+  let comparison ← match p.platform with
+    | .armLinuxFreestanding _ => do
+      let file ← path "comparisonPolicy"
+      let c ← withContext s!"decode comparison policy {file}" (IO.ofExcept (decode target (← IO.FS.readFile file)))
+      let .armLinux _ := c.platform
+        | throw (IO.userError s!"comparison policy {file} is not the static-musl profile")
+      ensure (c.clang == p.clang && c.linker == p.linker) "comparison policy names other tools"
+      verifyFiles c
+      pure (some c)
+    | _ => pure none
+  smoke p (← path "fixtures") work golden comparison
+  IO.FS.writeFile out s!"{target.name}: installed policy, substitution controls, and two-directory native builds passed{if golden.isSome then ", equal to the committed images" else ""}{if comparison.isSome then ", observed equal to their static-musl builds" else ""}\n"
 
 def main (args : List String) : IO Unit := do
   let [attrsPath, out] := args | throw (IO.userError "usage: qualify-policy NIX_ATTRIBUTES OUTPUT")

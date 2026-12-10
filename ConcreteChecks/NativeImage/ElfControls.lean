@@ -365,26 +365,29 @@ theorem tls_controls : tlsControls.all Control.holds = true := by decide +kernel
 
 /-! ### aarch64 and page sizes -/
 
-/-- The aarch64 `answer` LCB image: row 1 `PT_LOAD` R at `0x200000` (`0x5e8` bytes), row 2
-`PT_LOAD` R+X at `0x2105f0` (file offset `0x5f0`), entry `0x2105f0`, alignment 64 KiB. -/
+/-- The aarch64 `answer` LCB image (freestanding): row 1 `PT_LOAD` R at `0x200000` (`0x158` bytes),
+row 2 `PT_LOAD` R+X at `0x210158` (file offset `0x158`, `0x1e4` bytes), entry `0x210310` (the entry
+object's `_start`, `0x1b8` into the text), alignment 64 KiB; row 4 is `PT_GNU_STACK`. -/
 abbrev armImg := aarch64Linux_answer_lcb
 abbrev armSize := aarch64Linux_answer_lcb.length
 
 theorem arm_layout :
-    phdrAt (readLEFrom armImg.get) (row 1) = ⟨PT_LOAD, 4, 0, 0x200000, 0x5e8, 0x5e8, 0x10000⟩ ∧
-    phdrAt (readLEFrom armImg.get) (row 2) = ⟨PT_LOAD, 5, 0x5f0, 0x2105f0, 0x10d4, 0x10d4, 0x10000⟩ ∧
-    readLEFrom armImg.get 24 8 = 0x2105f0 := by
+    phdrAt (readLEFrom armImg.get) (row 1) = ⟨PT_LOAD, 4, 0, 0x200000, 0x158, 0x158, 0x10000⟩ ∧
+    phdrAt (readLEFrom armImg.get) (row 2) = ⟨PT_LOAD, 5, 0x158, 0x210158, 0x1e4, 0x1e4, 0x10000⟩ ∧
+    phdrAt (readLEFrom armImg.get) (row 4) = ⟨PT_GNU_STACK, 6, 0, 0, 0, 0, 0⟩ ∧
+    readLEFrom armImg.get 24 8 = 0x210310 := by
   decide +kernel
 
-/-- Text (and entry) moved to `0x2015f0` with 4 KiB alignment: congruent with its file offset
-modulo 4 KiB, so a 4 KiB kernel accepts it, but not modulo 16 or 64 KiB, which refuse it. -/
+/-- Text moved to `0x201158` (entry with it, to `0x201310`) with 4 KiB alignment: congruent with its
+file offset modulo 4 KiB, so a 4 KiB kernel accepts it, but not modulo 16 or 64 KiB, which refuse
+it. -/
 def armSmallPages : LEBytes :=
-  patch (patch (patch armImg (row 2 + 16) 8 0x2015f0) (row 2 + 48) 8 0x1000) 24 8 0x2015f0
+  patch (patch (patch armImg (row 2 + 16) 8 0x201158) (row 2 + 48) 8 0x1000) 24 8 0x201310
 
 def armControls : List Control := [
-  -- The text segment moved to `0x2005f0` (still congruent modulo 64 KiB) shares the read-only
+  -- The text segment moved to `0x200158` (still congruent modulo 64 KiB) shares the read-only
   -- segment's page under every page size.
-  { name := "arm_overlap", header := patch armImg (row 2 + 16) 8 0x2005f0, fileSize := armSize,
+  { name := "arm_overlap", header := patch armImg (row 2 + 16) 8 0x200158, fileSize := armSize,
     profile := aarch64Linux, verdict := some (.overlap 0 1) },
   { name := "arm_small_pages_4k", header := armSmallPages, fileSize := armSize,
     profile := aarch64Linux, verdict := none },
@@ -395,15 +398,15 @@ def armControls : List Control := [
   -- The 64 KiB-aligned image's 64 KiB `p_align` must agree with the offsets: a misaligned offset
   -- congruent modulo 4 KiB is refused by the alignment rule alone.
   { name := "arm_align_disagrees",
-    header := patch (patch armImg (row 2 + 16) 8 0x2015f0) 24 8 0x2015f0, fileSize := armSize,
+    header := patch (patch armImg (row 2 + 16) 8 0x201158) 24 8 0x201310, fileSize := armSize,
     profile := aarch64Linux, verdict := some (.badSegment 2 .badAlignment) },
   { name := "arm_writable_text", header := patch armImg (row 2 + 4) 4 7, fileSize := armSize,
     profile := aarch64Linux, verdict := some (.badSegment 2 .writableExecutable) },
   { name := "arm_entry_in_rodata", header := patch armImg 24 8 0x200000, fileSize := armSize,
     profile := aarch64Linux, verdict := some (.entryNotExecutable 0x200000) },
-  { name := "arm_gnu_property", header := patch armImg (row 5) 4 PT_GNU_PROPERTY,
+  { name := "arm_gnu_property", header := patch armImg (row 4) 4 PT_GNU_PROPERTY,
     fileSize := armSize, profile := aarch64Linux,
-    verdict := some (.unsupportedHeader 5 PT_GNU_PROPERTY) }]
+    verdict := some (.unsupportedHeader 4 PT_GNU_PROPERTY) }]
 
 theorem arm_controls : armControls.all Control.holds = true := by decide +kernel
 

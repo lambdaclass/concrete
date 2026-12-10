@@ -78,9 +78,16 @@ private def generate (attrsFile output : String) : IO Unit := do
   let graph ← IO.ofExcept (Concrete.PolicyGraph.read attrs "nativeClosure")
   let revision : String ← IO.ofExcept (field inputs "revision")
   let sysroot ← path "sysroot"
+  let freestanding := (inputs.getObjVal? "entry").toOption.isSome
   let platform ← if target == .armDarwin then do
     let stubs ← (← sdkInputs (← path "linker") sysroot).mapM identityJson
     pure [("launcher", ← identityJson (← path "launcher")), ("libSystem", ← identityJson (sysroot / "usr/lib/libSystem.tbd")), ("stubs", .arr stubs)]
+  else if freestanding then do
+    -- The freestanding profile (R-0754): the entry object `render-entry` assembled, no libc.
+    let entry ← path "entry"
+    unless entry == sysroot / "lib" / Concrete.NativeEntry.objectName do
+      throw (IO.userError s!"entry object {entry} is not under the sysroot {sysroot}")
+    pure [("readelf", ← toolJson (← path "readelf") revision), ("entry", ← identityJson entry)]
   else
     pure [("readelf", ← toolJson (← path "readelf") revision),
       ("crt1", ← identityJson (sysroot / "lib/crt1.o")),

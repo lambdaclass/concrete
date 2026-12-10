@@ -1,6 +1,7 @@
 import Concrete.NativeImage.Census
 import Concrete.Artifact.Sha256
 import Concrete.Native.Build
+import Arm64.Trusted.ISA.Decode
 
 /-!
 # The opcode census check (ROADMAP R-0754)
@@ -113,43 +114,60 @@ def buildProgram (t : Target) (policy : NativePolicy.Policy) (program : String)
   return [("lcb", ← IO.FS.readBinFile (stage / "lcb.exe")),
     ("llvm", ← IO.FS.readBinFile (stage / "llvm.exe"))]
 
-/-- The host's census target and pinned policy, if the host builds one. -/
-def hostTarget : IO (Option (Target × NativePolicy.Policy)) := do
-  let some name ← IO.getEnv "CONCRETE_NATIVE_TARGET"
-    | fail "CONCRETE_NATIVE_TARGET is unset: run inside nix develop"
-  let some t := targets.find? (·.name == name) | return none
-  let some path ← IO.getEnv "CONCRETE_NATIVE_POLICY"
-    | fail "CONCRETE_NATIVE_POLICY is unset: run inside nix develop"
+/-- The pinned policy in environment variable `var` for census target `t`: decoded for `t`, its files verified. -/
+def policyFrom (t : Target) (var : String) : IO NativePolicy.Policy := do
+  let some path ← IO.getEnv var | fail s!"{var} is unset: run inside nix develop"
   discard (IO.ofExcept (NativePolicy.storeRoot path))
   let policy ← IO.ofExcept (NativePolicy.decode (policyTarget t) (← IO.FS.readFile path))
   NativePolicy.verifyFiles policy
-  return some (t, policy)
+  return policy
 
-/-- Rebuild the host target's images and compare them with (or, under `--update`, write them
-over) the committed ones. -/
+/-- The census targets this host rebuilds, each with its policy. The aarch64-linux images are
+freestanding (owner decision 2026-12-10): their policy (`CONCRETE_NATIVE_POLICY_AARCH64_LINUX`,
+from this host's pinned LLVM) needs no target libc, so every Linux host rebuilds them, and the
+policy must be the freestanding profile. The x86_64-linux images (static musl) are rebuilt on an
+x86_64-linux host with its own policy. -/
+def builtTargets : IO (List (Target × NativePolicy.Policy)) := do
+  let some host ← IO.getEnv "CONCRETE_NATIVE_TARGET"
+    | fail "CONCRETE_NATIVE_TARGET is unset: run inside nix develop"
+  let x86 ← if host == Target.x86_64Linux.name then
+      pure [(Target.x86_64Linux, ← policyFrom .x86_64Linux "CONCRETE_NATIVE_POLICY")]
+    else pure []
+  let arm ← if host == Target.x86_64Linux.name || host == Target.aarch64Linux.name then do
+      let policy : NativePolicy.Policy ← policyFrom .aarch64Linux "CONCRETE_NATIVE_POLICY_AARCH64_LINUX"
+      let .armLinuxFreestanding _ := policy.platform
+        | fail "CONCRETE_NATIVE_POLICY_AARCH64_LINUX is not the freestanding aarch64-linux policy"
+      pure [(Target.aarch64Linux, policy)]
+    else pure []
+  return x86 ++ arm
+
+/-- Rebuild the images of every target this host builds and compare them with (or, under
+`--update`, write them over) the committed ones. -/
 def freshBuild (update : Bool) : IO Bool := do
-  let some (t, policy) ← hostTarget
-    | IO.println s!"skip fresh build: this host builds neither census target; the nix-package job of each target builds and compares its images"
-      return true
-  let work ← IO.FS.createTempDir
-  let built ← try
-      let answer ← buildProgram t policy "answer" .checked (work / "answer")
-      let trap ← buildProgram t policy "trap" .unchecked (work / "trap")
-      pure (answer.map (fun (b, x) => (imageName "answer" b, x)) ++
-        trap.map (fun (b, x) => (imageName "trap" b, x)))
-    finally IO.FS.removeDirAll work
+  let built ← builtTargets
+  if built.isEmpty then
+    IO.println s!"skip fresh build: this host builds neither census target; the nix-package job of each target builds and compares its images"
+    return true
   let mut ok := true
-  for (name, fresh) in built do
-    let path := imageRoot / t.name / (name ++ ".exe")
-    if update then
-      IO.FS.writeBinFile path fresh
-      IO.println s!"wrote {path} (sha256 {sha256 fresh})"
-    else
-      let committed ← IO.FS.readBinFile path
-      if committed == fresh then IO.println s!"ok   {path} is the current tree's build"
+  for (t, policy) in built do
+    let work ← IO.FS.createTempDir
+    let images ← try
+        let answer ← buildProgram t policy "answer" .checked (work / "answer")
+        let trap ← buildProgram t policy "trap" .unchecked (work / "trap")
+        pure (answer.map (fun (b, x) => (imageName "answer" b, x)) ++
+          trap.map (fun (b, x) => (imageName "trap" b, x)))
+      finally IO.FS.removeDirAll work
+    for (name, fresh) in images do
+      let path := imageRoot / t.name / (name ++ ".exe")
+      if update then
+        IO.FS.writeBinFile path fresh
+        IO.println s!"wrote {path} (sha256 {sha256 fresh})"
       else
-        IO.eprintln s!"FAIL {path} differs from the current tree's build: committed sha256 {sha256 committed}, built {sha256 fresh}; regenerate with --update"
-        ok := false
+        let committed ← IO.FS.readBinFile path
+        if committed == fresh then IO.println s!"ok   {path} is the current tree's build"
+        else
+          IO.eprintln s!"FAIL {path} differs from the current tree's build: committed sha256 {sha256 committed}, built {sha256 fresh}; regenerate with --update"
+          ok := false
   return ok
 
 /-! ## Cross-check against llvm-objdump -/
@@ -344,6 +362,38 @@ def renderImage (name : String) (bytes : ByteArray) (c : ImageCensus) : IO Strin
     out := out ++ s!"  syscall {hex a} nr={renderNumber n}\n"
   return out
 
+/-! ## Vendored decoder coverage (aarch64-linux) -/
+
+/-- The little-endian 32-bit word of `bytes` at a census instruction of segment `seg`. -/
+def wordAt (bytes : ByteArray) (seg : Segment) (i : Insn) : Nat :=
+  let o := seg.fileOffset + (i.address - seg.address)
+  (List.range 4).foldl (fun acc k => acc + (bytes.get! (o + k)).toNat * 256 ^ k) 0
+
+/-- Per instruction of an aarch64 image: its form, whether the census reaches it, and whether the
+vendored DeepMind decoder (`Arm64.decode`, the decoder of the checker's machine) decodes its word. -/
+def vendoredDecodes (bytes : ByteArray) (c : ImageCensus) : List (String × Bool × Bool) :=
+  c.code.flatMap fun code => code.insns.map fun i =>
+    (i.form, c.reach.reachable.contains i.address,
+      (Arm64.decode (BitVec.ofNat 32 (wordAt bytes code.segment i))).isSome)
+
+/-- The coverage rows (`vendored` form, swept words decoded and refused, reachable words decoded
+and refused, over the target's images) and the violations: a reachable word of a form other than
+`udf` the vendored decoder refuses, or a `udf` word it decodes. `udf #0` is the entry object's
+permanently undefined word (`Concrete.NativeEntry.udf0`); the machine has no step there. -/
+def vendoredCoverage (rows : List (String × Bool × Bool)) : String × List String := Id.run do
+  let forms := (rows.map (·.1)).foldl (fun acc k => bump k acc) []
+  let mut text := s!"vendored-decoder words={rows.length} refused={(rows.filter (!·.2.2)).length}\n"
+  let mut errors := []
+  for (form, _) in forms do
+    let mine := rows.filter (·.1 == form)
+    let n (p : Bool × Bool → Bool) := (mine.filter fun r => p r.2).length
+    text := text ++ s!"vendored\t{n (·.2)}\t{n (!·.2)}\t{n fun r => r.1 && r.2}\t{n fun r => r.1 && !r.2}\t{form}\n"
+    if form == "udf" then
+      if n (·.2) != 0 then errors := errors ++ [s!"the vendored decoder decodes a udf word"]
+    else if n (fun r => r.1 && !r.2) != 0 then
+      errors := errors ++ [s!"the vendored decoder refuses a reachable {form} word"]
+  return (text, errors)
+
 /-- The census of one target, its fixture definitions, and the objdump form/mnemonic pairs. -/
 def renderTarget (t : Target) : IO (String × String × List String) := do
   let mut text := s!"# Opcode census, {t.name} (ROADMAP R-0754). Generated by\n" ++
@@ -357,6 +407,7 @@ def renderTarget (t : Target) : IO (String × String × List String) := do
   let mut columns : List (List (String × Nat) × List (String × Nat)) := []
   let mut pairs : List (String × String) := []
   let mut errors : List String := []
+  let mut vendored : List (String × Bool × Bool) := []
   for (program, backend) in images do
     let name := imageName program backend
     let path := imageRoot / t.name / (name ++ ".exe")
@@ -365,6 +416,7 @@ def renderTarget (t : Target) : IO (String × String × List String) := do
       | .ok c => pure c
       | .error e => fail s!"{path}: the ELF reader refuses the image: {repr e}"
     text := text ++ (← renderImage name bytes c)
+    if t == .aarch64Linux then vendored := vendored ++ vendoredDecodes bytes c
     columns := columns ++ [(tally c.forms, tally (c.reachableInsns.map (·.form)))]
     match ← crossCheck t path c with
     | .ok ps => pairs := pairs ++ ps
@@ -382,6 +434,12 @@ def renderTarget (t : Target) : IO (String × String × List String) := do
     let reach := columns.map fun (_, r) => count r
     text := text ++ "form\t" ++ "\t".intercalate (all.map toString) ++ s!"\t{all.foldl (· + ·) 0}\t" ++
       "\t".intercalate (reach.map toString) ++ s!"\t{reach.foldl (· + ·) 0}\t{k}\n"
+  if t == .aarch64Linux then
+    let (rows, violations) := vendoredCoverage vendored
+    text := text ++ "# `vendored` rows: per form, over the four images, swept words the vendored DeepMind decoder\n" ++
+      "# (Arm64.decode) decodes and refuses, then reachable words it decodes and refuses. Only `udf`\n" ++
+      "# (the entry object's `udf #0`) may be refused, and it must be.\n" ++ rows
+    errors := errors ++ violations.map (s!"{t.name}: " ++ ·)
   return (text, fixtures, errors)
 
 def fixtureModule (defs : String) : String :=

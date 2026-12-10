@@ -12,17 +12,20 @@ every image (`Elf64.codeByte_file`); these controls measure what a kernel pays t
 whole-image fetch, the cost the round-4 decoder's kernel-checked runs build on.
 
 The walk is a flat `List.all` over the addresses: one `Headers.fetch` of a whole code segment nests
-one kernel reduction per byte: the x86-64 `answer` LCB text (3061 bytes) replays, the arm64 `trap`
-LCB text (5296 bytes) exceeds the kernel's recursion limit, so whole-image walks must not recurse
-through `fetch`.
+one kernel reduction per byte: the x86-64 `answer` LCB text (3061 bytes) replays, while the
+5296-byte text of the musl-linked arm64 `trap` LCB image of rounds 2 to 5 exceeded the kernel's
+recursion limit, so whole-image walks must not recurse through `fetch`.
 
-Measured on 2026-12-09 (`lake build`, `LEAN_NUM_THREADS=4`, x86-64 Linux workstation): the eight
-controls take 19 s, about 0.6 ms per code byte (x86-64: 3061, 2805, 4158 and 3134 code bytes, 1.4 to
-2.4 s each; arm64: 4308, 4068, 5296 and 4480 bytes, 2.5 to 3.8 s). The parse is about 30 ms of
-that. Fetching alone (`isSome`) is about 0.22 ms per byte, most of it the segment lookup;
-comparing each fetched `UInt8` with the file's adds about 0.5 ms per byte. For comparison, the
-same x86-64 image as a `ByteArray` literal needs `maxRecDepth` raised just to elaborate (an
+Measured on 2026-12-09 (`lake build`, `LEAN_NUM_THREADS=4`, x86-64 Linux workstation), with the
+musl-linked images of that date: the eight controls took 19 s, about 0.6 ms per code byte. The parse
+is about 30 ms of that. Fetching alone (`isSome`) is about 0.22 ms per byte, most of it the segment
+lookup; comparing each fetched `UInt8` with the file's adds about 0.5 ms per byte. For comparison,
+the same x86-64 image as a `ByteArray` literal needs `maxRecDepth` raised just to elaborate (an
 option, which the trust rules ban), then 3.5 s to parse instead of 30 ms.
+
+Measured again on 2026-12-10 (same setup, Lean's profiler), after the arm64 images became
+freestanding (round 6): x86-64 (3061, 2805, 4158 and 3134 code bytes) 1.9, 1.7, 3.7 and 2.3 s;
+arm64 (484, 244, 1460 and 636 code bytes) 0.20, 0.13, 0.73 and 0.20 s.
 -/
 
 namespace ConcreteChecks.NativeImage.FetchControls
