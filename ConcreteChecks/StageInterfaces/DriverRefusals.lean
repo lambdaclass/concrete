@@ -12,10 +12,10 @@ namespace ConcreteChecks.StageInterfaces.DriverRefusals
 open Concrete Concrete.Interfaces
 open ConcreteSpec.Core ConcreteSpec.Core.SourcePathSpan ConcreteSpec.StageInterface
 
-/-- A single-file project holding the UTF-8 bytes of `text` as `main.con`, as `Stages.Input.load`
-builds it (`Parse.sourceOfBytes`). The bytes are read through `ByteArray.data`, which the kernel
-reduces in linear time; `ByteArray.toList` builds the same list by an indexed loop whose kernel
-reduction of a 1053-byte text needs about 10 GiB. -/
+/-- A single-file project holding the UTF-8 bytes of `text` as `main.con`, read through
+`ByteArray.data` as `Stages.Input.load` reads a file's bytes (`Parse.sourceOfBytes`). The kernel
+reduces `ByteArray.data` in linear time; `ByteArray.toList` is defined by well-founded recursion,
+and a kernel check that reduced it on a 1053-byte text peaked at about 10 GiB. -/
 def sourceOf (text : String) : Source := Parse.sourceOfBytes text.toUTF8
 
 abbrev profile : Profile := Driver.productionProfile .lcb .x86_64Linux Concrete.Driver.productionSSAWork

@@ -2005,6 +2005,7 @@ Concrete.Driver.Refusals.lexical_forbids	Classical.choice Quot.sound propext
 Concrete.Driver.Refusals.measured_of_lexStream	Classical.choice Quot.sound propext
 Concrete.Driver.Refusals.no_slice0_of_trace	Quot.sound propext
 Concrete.Driver.Refusals.not_forbids_of_ok	Classical.choice Quot.sound propext
+Concrete.Driver.Refusals.not_parseForbids_of_parsed	Classical.choice Quot.sound propext
 Concrete.Driver.Refusals.parse_forbids_unique	Classical.choice Quot.sound propext
 Concrete.Driver.Refusals.parse_refusal_complete	Classical.choice Quot.sound propext
 Concrete.Driver.Refusals.parse_refusal_sound	Classical.choice Quot.sound propext
@@ -8533,6 +8534,7 @@ _private.Concrete.Driver.Refusals.0.Concrete.Driver.Refusals.mapError_eq_ok	prop
 _private.Concrete.Driver.Refusals.0.Concrete.Driver.Refusals.mapError_ok	
 _private.Concrete.Driver.Refusals.0.Concrete.Driver.Refusals.mem_productions	Quot.sound propext
 _private.Concrete.Driver.Refusals.0.Concrete.Driver.Refusals.ok_bind	
+_private.Concrete.Driver.Refusals.0.Concrete.Driver.Refusals.parseForbids_no_slice0	Classical.choice Quot.sound propext
 _private.Concrete.Driver.Refusals.0.Concrete.Driver.Refusals.parse_of_parsedTo	Classical.choice Quot.sound propext
 _private.Concrete.Driver.Refusals.0.Concrete.Driver.Refusals.parsedTo_iff	Quot.sound propext
 _private.Concrete.Driver.Refusals.0.Concrete.Driver.Refusals.parsed_program	Classical.choice Quot.sound propext
