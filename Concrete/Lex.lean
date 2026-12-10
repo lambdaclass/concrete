@@ -3449,8 +3449,13 @@ lexical relation's judgments, what the scanner measures and where it reports it:
   starts with two zeros is a malformed token, not a measurement;
 * the reported span is that digit's (`excessDigitSpan`).
 
-Nothing after the run is read. `lexLossless_digitLimit` proves that every digit-limit refusal of
-the scanner satisfies it, with the configured limit `integerDigitLimit` and the reported span. -/
+Token recognition stops at the first digit past the limit. The measurement still reads the rest of
+the input: the whole file decodes to permitted scalars (`Utf8.Decodes`, checked before any token
+is read), and the maximal-run judgment `DigitRun` covers the rest of the run and checks that the
+scalar after it, when present, is no digit of the radix. The reported span depends only on the
+radix prefix and the first `limit + 1` digits (`digitRunExceeds_located`). `lexLossless_digitLimit`
+proves that every digit-limit refusal of the scanner satisfies it, with the configured limit
+`integerDigitLimit` and the reported span. -/
 
 /-- Reading `input` from a token start as trivia and complete tokens reaches `remaining`, a token
 start that no trivia precedes (`Trivia.stop`). Unlike `TokenStream`, it need not reach the end of
@@ -3798,29 +3803,27 @@ theorem lexLossless_digitLimit {src : ByteArray} {fileId : ConcreteSpec.Core.Fil
       decide
     · cases h
 
-/-- Each scalar advances a position by at least one byte. -/
-private theorem foldl_advance_byte (cs : List Nat) (pos : Position) :
-    pos.byte + cs.length ≤ (cs.foldl Position.advance pos).byte := by
-  induction cs generalizing pos with
-  | nil => simp
-  | cons c cs ih =>
-    have step : pos.byte + 1 ≤ (pos.advance c).byte := by
-      unfold Position.advance ConcreteSpec.Core.Position.step
-      split <;> (try split) <;> dsimp only <;> (try split) <;> (try split) <;> (try split) <;> omega
-    have := ih (pos.advance c)
-    simp only [List.foldl_cons, List.length_cons] at *
-    omega
-
-/-- The reported span starts after the first `limit` digits of the run: no span that starts
-within the first `limit` bytes of the source is a digit-limit location. -/
-theorem digitRunExceeds_start {src : ByteArray} {fileId : ConcreteSpec.Core.FileId} {limit : Nat}
-    {span : Span} (h : DigitRunExceeds src fileId limit span) : limit ≤ span.start := by
-  obtain ⟨-, -, -, before, radix, -, digits, -, -, -, -, over, -, rfl⟩ := h
+/-- **The measured location.** The reported span is determined by the decoded scalars, the
+literal's start, its radix and its first `limit + 1` digits: a radix prefix followed by
+`limit + 1` digits of that radix starts after `before`, the whole lies in the decoded scalars, and
+the span is the last of those digits', the first past the limit. Nothing past that digit fixes it. -/
+theorem digitRunExceeds_located {src : ByteArray} {fileId : ConcreteSpec.Core.FileId} {limit : Nat}
+    {span : Span} (h : DigitRunExceeds src fileId limit span) :
+    ∃ scalars, Utf8.Decodes src.data.toList scalars ∧ ∃ before radix excess,
+      before ++ (radix.basePrefix ++ excess) <+: scalars ∧ excess.length = limit + 1 ∧
+      (∀ d ∈ excess, BaseDigit radix d) ∧
+      span = excessDigitSpan fileId (before.foldl Position.advance {}) radix excess limit := by
+  obtain ⟨scalars, decodes, -, before, radix, digitInput, digits, rest, split, -, run, over, -, rfl⟩ := h
   have over : limit < digits.length := Nat.lt_of_not_le over
-  have := foldl_advance_byte (radix.basePrefix ++ digits.take limit)
-    (before.foldl Position.advance {})
-  simp only [excessDigitSpan, Position.span, List.length_append, List.length_take] at *
-  omega
+  refine ⟨scalars, decodes, before, radix, digits.take (limit + 1), ?_, ?_,
+    fun d member => digitRun_digits run d (List.mem_of_mem_take member), ?_⟩
+  · refine ⟨digits.drop (limit + 1) ++ rest, ?_⟩
+    rw [split, digitRun_split run]
+    simp only [List.append_assoc, List.take_append_drop, ← List.append_assoc (List.take _ _)]
+  · simp only [List.length_take]
+    omega
+  · simp only [excessDigitSpan, List.take_take, List.drop_take]
+    simp [Nat.min_eq_left (Nat.le_succ limit), Nat.add_sub_cancel_left]
 
 private theorem scannedTo_length {input remaining : List Nat} (h : ScannedTo input remaining) :
     remaining.length ≤ input.length := by

@@ -24,10 +24,12 @@ domain. For a source in the domain:
 * a backend refusal reports no source cause, and is classified as a resource limit, backend
   policy or a validator refusal by the failure's form.
 
-`forbids_unique` shows the specification forbids a source under at most one rule, following the
-refusal-precedence decision. `refusal_complete` shows that every forbidden source is refused
-under exactly its rule, unless the run stops first at the scanner's digit limit, a resource
-limit that can preempt any rule.
+`forbids_unique` shows the specification forbids a source under at most one rule per route,
+following the refusal-precedence decision. The two routes can forbid the same source under
+different rules: `let x: u8 = 200 + 56;` with an unused `x` is forbidden under `AdditionFits@1` on
+the checked route and under `LocalsUsed@1` on the unchecked route. `refusal_complete` shows that
+every forbidden source is refused under exactly its rule, unless the run stops first at the
+scanner's digit limit, a resource limit that can preempt any rule.
 
 Supporting proofs:
 

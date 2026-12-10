@@ -133,8 +133,13 @@ as one of:
 For a source in the domain, every lexical refusal other than the digit limit, and every parser,
 surface and Core-checker refusal, falls in the second class.
 
-The specification forbids a source under at most one rule (`Driver.Refusals.forbids_unique`).
-Stage order decides first. Within a stage, the deciding violation is:
+On a fixed route, the specification forbids a source under at most one rule
+(`Driver.Refusals.forbids_unique`): at most one rule per route. The two routes can differ. A
+control in `ConcreteChecks/StageInterfaces/RefusalSpec.lean` shows that
+`fn main() -> u8 { let x: u8 = 200 + 56; return 42; }` is refused and forbidden under
+`AdditionFits@1` alone on the checked route, and under `LocalsUsed@1` alone on the unchecked route,
+which checks the sum at run time. Stage order decides first. Within a stage, the deciding
+violation is:
 
 * at the parser stage, the first out-of-slice event;
 * at surface preparation, the first violation in source order, of which the rule is identified;

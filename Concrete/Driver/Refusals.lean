@@ -42,10 +42,11 @@ Theorems (every profile, both routes):
   failing stage; that the elaborator, an internal parser step (`ParserCanStep@1`) and
   stream-coordinate validation never refuse a slice-0 source with an entry file is shown inside
   the proof, not stated.
-* `forbids_unique`: the specification forbids an input under at most one rule. Stage order fixes
-  the stage. Within the parser stage the first out-of-slice event of the derivation fixes the
-  rule (`parse_forbids_unique`); within the surface stage, the rule of the first violation in
-  source order (`Frontend.SurfaceRefusals.FirstViolation`); within the Core stage, the first
+* `forbids_unique`: on a fixed route, the specification forbids an input under at most one rule
+  (at most one rule per route; the two routes can differ). Stage order fixes the stage.
+  Within the parser stage the first out-of-slice event of the derivation fixes the rule
+  (`parse_forbids_unique`); within the surface stage, the rule of the first violation in source
+  order (`Frontend.SurfaceRefusals.FirstViolation`); within the Core stage, the first
   statement in source order without a typing derivation, then the return
   (`Frontend.CoreRefusals.CoreFirst`).
 * `refusal_complete`: every input `Forbids` names under `rule` is refused with a reported cause
@@ -1530,7 +1531,8 @@ private theorem parsed_unique {toks : List ConcreteSpec.Surface0.Token}
   rw [decoded] at decoded'
   exact Option.some.inj decoded'
 
-/-- **The specification forbids a source under at most one rule**: stage order, the parser stage's
+/-- **On a fixed route, the specification forbids a source under at most one rule** (the two routes
+can forbid it under different rules): stage order, the parser stage's
 first out-of-slice event, and the surface stage's first violation in source order fix it. -/
 theorem forbids_unique {route : Route} {input : Source} {rule rule' : RuleId}
     (forbidden : Forbids route input rule) (forbidden' : Forbids route input rule') : rule = rule' := by

@@ -8,10 +8,14 @@ Controls for `Concrete.Driver.Refusals`.
   that rule, which the specification forbids under that rule alone (`forbids_unique`), and a
   near-miss it accepts.
 * Programs with two surface violations, refused under the first in source order alone.
+* A struct pattern and a typed name in programs that differ only in the binding form, compared
+  by their parser-stage judgments alone.
+* A program the two routes forbid under different rules: at most one rule per route.
 * For the resource and domain classes:
-  * the digit limit, with its measurement at the reported span, a span the measurement excludes,
-    and two malformed tokens that no digit-limit verdict covers: a radix prefix with no digits,
-    and a zero run one digit past the limit, which the lexer reports as a leading zero;
+  * the digit limit, with its measurement at exactly the reported span, the span of the first
+    digit past the limit; the adjacent digit's span, which the measurement excludes and a
+    weakening that keeps only a lower bound admits; and two malformed tokens that no digit-limit verdict covers: a radix prefix with
+    no digits, and a zero run one digit past the limit, which the lexer reports as a leading zero;
   * a missing entry file;
   * a backend resource refusal, in the resource class;
   * a stage failure that carries a checker refusal, which the backend classes exclude.
@@ -51,23 +55,31 @@ def RefusedUnder (route : Route) (text : String) (rule : RuleId) : Prop :=
     (Failure.parse refusal).sourceCause = some cause ∧ cause.rule = rule) ∧
   Forbids route (sourceOf text) rule ∧ ∀ other, Forbids route (sourceOf text) other → other = rule
 
-private theorem refusedUnder_of_sparse {route : Route} {text : String} {rule : RuleId}
-    (h : parseRuleSparse route text = some rule) : RefusedUnder route text rule := by
+/-- The parser stage of the specification forbids `text` under the rule a sparse run reports
+through a parser failure (`parse_refusal_sound`). -/
+private theorem parseForbids_of_sparse {route : Route} {text : String} {rule : RuleId}
+    (h : parseRuleSparse route text = some rule) :
+    ∃ refusal cause, Driver.run (Driver.production profile) route (sourceOf text) = .error (.parse refusal) ∧
+      (Failure.parse refusal).sourceCause = some cause ∧ cause.rule = rule ∧
+      ParseForbids (sourceOf text) rule := by
   unfold parseRuleSparse at h
   split at h
   · rename_i refusal sparse
     have ran := Driver.KernelEval.run_of_sparse sparse
     obtain ⟨cause, reported, parseForbidden⟩ := parse_refusal_sound rfl ran
-    have forbidden : Forbids route (sourceOf text) cause.rule := .parse parseForbidden
     have citation : cause.rule = rule := by
       change (RefusalCause.ofParseRefusal? refusal).map (·.rule) = some rule at h
       change RefusalCause.ofParseRefusal? refusal = some cause at reported
       rw [reported] at h
       exact Option.some.inj h
-    rw [citation] at forbidden parseForbidden
-    exact ⟨⟨refusal, cause, ran, reported, citation⟩, forbidden,
-      fun _ other => forbids_of_parse_unique parseForbidden other⟩
+    exact ⟨refusal, cause, ran, reported, citation, citation ▸ parseForbidden⟩
   · cases h
+
+private theorem refusedUnder_of_sparse {route : Route} {text : String} {rule : RuleId}
+    (h : parseRuleSparse route text = some rule) : RefusedUnder route text rule := by
+  obtain ⟨refusal, cause, ran, reported, citation, parseForbidden⟩ := parseForbids_of_sparse h
+  exact ⟨⟨refusal, cause, ran, reported, citation⟩, .parse parseForbidden,
+    fun _ other => forbids_of_parse_unique parseForbidden other⟩
 
 /-- The production run accepts `text`, and the specification forbids it under no rule. -/
 def Accepted (route : Route) (text : String) : Prop :=
@@ -92,7 +104,8 @@ example : RefusedUnder .checked r"fn main() -> u8 { return 42 }" ⟨``Slice0Rule
     accepted_of_ok (Driver.KernelEval.ok_of_sparse (backend := .lcb) (by decide +kernel))⟩
 
 -- Slice0Rules.AdmittedProduction@3: a struct pattern derives only in a later slice. The near-miss
--- changes only the binding form, to a typed name.
+-- changes only the binding form, to a typed name, which also binds the `x` the return reads; the
+-- eligibility control in the Core rules compares the parser-stage judgments alone.
 example : RefusedUnder .checked r"fn main() -> u8 { let x {} = 42; return x; }"
       ⟨``Slice0Rules.AdmittedProduction, 3⟩ ∧
     RefusedUnder .unchecked r"fn main() -> u8 { let x {} = 42; return x; }"
@@ -387,6 +400,23 @@ example : SurfaceRefusedUnder .checked r"fn main() -> u8 { let x: u8 = 42; retur
     accepted_of_ok (Driver.KernelEval.ok_of_sparse (backend := .lcb) (by decide +kernel)),
     accepted_of_ok (Driver.KernelEval.ok_of_sparse (backend := .lcb) (by decide +kernel))⟩
 
+-- Slice0Rules.AdmittedProduction@3, eligibility alone: the parser-stage judgments of a struct
+-- pattern and of a typed name, in programs that differ only in the binding form. The parser stage
+-- forbids the struct pattern under `AdmittedProduction@3`, and forbids the typed name under no
+-- rule: the run refuses the typed name only at the Core stage, under `LocalsUsed@1`, since
+-- `return 42` leaves `x` unread.
+example : ParseForbids (sourceOf r"fn main() -> u8 { let x {} = 42; return 42; }")
+      ⟨``Slice0Rules.AdmittedProduction, 3⟩ ∧
+    ∀ rule, ¬ ParseForbids (sourceOf r"fn main() -> u8 { let x: u8 = 42; return 42; }") rule := by
+  obtain ⟨-, -, -, -, -, forbidden⟩ := parseForbids_of_sparse (route := .checked)
+    (rule := ⟨``Slice0Rules.AdmittedProduction, 3⟩)
+    (text := r"fn main() -> u8 { let x {} = 42; return 42; }") (by decide +kernel)
+  have typed : SurfaceRefusedUnder .checked r"fn main() -> u8 { let x: u8 = 42; return 42; }"
+      ⟨``Slice0Rules.LocalsUsed, 1⟩ := exactRefusedUnder (by decide +kernel) (by decide)
+  refine ⟨forbidden, fun rule parseForbidden => ?_⟩
+  have same := typed.2.2 rule (.parse parseForbidden)
+  cases parseForbidden <;> exact absurd same (by decide)
+
 -- Slice0Rules.LiteralTyped@1: a literal outside `u8`.
 example : SurfaceRefusedUnder .checked r"fn main() -> u8 { return 256; }" ⟨``Slice0Rules.LiteralTyped, 1⟩ ∧
     SurfaceRefusedUnder .unchecked r"fn main() -> u8 { return 256; }" ⟨``Slice0Rules.LiteralTyped, 1⟩ ∧
@@ -414,6 +444,18 @@ example : SurfaceRefusedUnder .checked r"fn main() -> u8 { return 200 + 56; }" �
   ⟨exactRefusedUnder (by decide +kernel) (by decide),
     accepted_of_ok (Driver.KernelEval.ok_of_sparse (backend := .lcb) (by decide +kernel)),
     accepted_of_ok (Driver.KernelEval.ok_of_sparse (backend := .lcb) (by decide +kernel))⟩
+
+-- At most one rule per route (`forbids_unique` fixes the route): the two routes forbid the same
+-- program under different rules. The checked route refuses the overflowing constant sum under
+-- `AdditionFits@1` alone; the unchecked route checks the sum at run time and refuses the local
+-- the return leaves unread, under `LocalsUsed@1` alone. The rules differ.
+example : SurfaceRefusedUnder .checked r"fn main() -> u8 { let x: u8 = 200 + 56; return 42; }"
+      ⟨``Slice0Rules.AdditionFits, 1⟩ ∧
+    SurfaceRefusedUnder .unchecked r"fn main() -> u8 { let x: u8 = 200 + 56; return 42; }"
+      ⟨``Slice0Rules.LocalsUsed, 1⟩ ∧
+    (⟨``Slice0Rules.AdditionFits, 1⟩ : RuleId) ≠ ⟨``Slice0Rules.LocalsUsed, 1⟩ :=
+  ⟨exactRefusedUnder (by decide +kernel) (by decide), exactRefusedUnder (by decide +kernel) (by decide),
+    by decide⟩
 
 /-! ### Resource and domain classes
 
@@ -443,17 +485,17 @@ private def digitLimitTag (text : String) : Option (Nat × ConcreteSpec.Surface0
   | .error (.source (.lexical (.digitLimit limit) span)) => some (limit, span)
   | _ => none
 
-/-- The registered lexer's digit-limit refusal carries the measurement at its reported span
-(`measured_of_lexStream`). -/
-private theorem measured_of_tag {text : String} {limit : Nat}
-    (tagged : (digitLimitTag text).map Prod.fst = some limit) :
-    ∃ span, Concrete.Lex.lexStream (sourceOf text) = .error (.source (.lexical (.digitLimit limit) span)) ∧
+/-- The registered lexer's digit-limit refusal at the span it reports carries the measurement
+there (`measured_of_lexStream`). -/
+private theorem measured_of_tag {text : String} {limit : Nat} {span : ConcreteSpec.Surface0.Span}
+    (tagged : digitLimitTag text = some (limit, span)) :
+    Concrete.Lex.lexStream (sourceOf text) = .error (.source (.lexical (.digitLimit limit) span)) ∧
       DigitLimitMeasured (sourceOf text) limit span := by
   unfold digitLimitTag at tagged
   split at tagged
-  · rename_i limit' span refused
+  · rename_i limit' span' refused
     cases tagged
-    exact ⟨span, refused, measured_of_lexStream refused⟩
+    exact ⟨refused, measured_of_lexStream refused⟩
   · cases tagged
 
 /-- No digit-limit measurement holds for a source whose entry file decodes to at most
@@ -511,25 +553,99 @@ private theorem not_measured_zeros {text : String}
 /-- A source span of one digit, starting at byte `start`. -/
 private def digitAt (start : Nat) : ConcreteSpec.Surface0.Span := ⟨start, start + 1, 1, start + 1, ⟨0⟩⟩
 
-/-- The over-limit literal: one digit past the scanner's digit bound, at byte 25. -/
+/-- Every way to read `scalars` as a radix prefix followed by `Lex.integerDigitLimit + 1` digits of
+that radix, starting at scalar `k`, places the first digit past the limit at `target` in file
+`fileId`. -/
+private def LocatedAt (fileId : ConcreteSpec.Core.FileId) (scalars : List Nat) (target : ConcreteSpec.Surface0.Span) : Prop :=
+  ∀ k < scalars.length - Concrete.Lex.integerDigitLimit,
+    ∀ radix ∈ [ConcreteSpec.Surface0.Radix.decimal, .binary, .octal, .hexadecimal],
+      (scalars.drop k).take radix.basePrefix.length = radix.basePrefix →
+      ((scalars.drop (k + radix.basePrefix.length)).take (Concrete.Lex.integerDigitLimit + 1)).length =
+        Concrete.Lex.integerDigitLimit + 1 →
+      (∀ d ∈ (scalars.drop (k + radix.basePrefix.length)).take (Concrete.Lex.integerDigitLimit + 1),
+        ConcreteSpec.Surface0.BaseDigit radix d) →
+      Concrete.Lex.excessDigitSpan fileId ((scalars.take k).foldl ConcreteSpec.Surface0.Position.advance {})
+        radix ((scalars.drop (k + radix.basePrefix.length)).take (Concrete.Lex.integerDigitLimit + 1))
+        Concrete.Lex.integerDigitLimit = target
+
+private instance (fileId : ConcreteSpec.Core.FileId) (scalars : List Nat) (target : ConcreteSpec.Surface0.Span) :
+    Decidable (LocatedAt fileId scalars target) := by
+  unfold LocatedAt
+  infer_instance
+
+/-- Every digit-limit measurement of `text` is at `target`, when every reading of its decoded entry
+file as a radix prefix and `Lex.integerDigitLimit + 1` digits locates the first digit past the
+limit there (`Lex.digitRunExceeds_located`). -/
+private theorem measured_at {text : String} {target : ConcreteSpec.Surface0.Span}
+    (located : (match (sourceOf text).project.fileAt (sourceOf text).entryFile with
+      | some file =>
+        match Concrete.Lex.decodeUtf8 (ByteArray.mk file.source.toBytes.toArray).data.toList with
+        | .ok scalars => decide (LocatedAt (sourceOf text).entryFile scalars target)
+        | .error _ => false
+      | none => false) = true) {limit : Nat} {span : ConcreteSpec.Surface0.Span}
+    (measured : DigitLimitMeasured (sourceOf text) limit span) : span = target := by
+  obtain ⟨rfl, file, found, exceeds⟩ := measured
+  obtain ⟨scalars, decodes, before, radix, excess, ⟨tail, split⟩, length, digits, rfl⟩ :=
+    Concrete.Lex.digitRunExceeds_located exceeds
+  rw [found] at located
+  dsimp only at located
+  rw [Concrete.Lex.decode_ok_iff.mpr decodes] at located
+  have located := of_decide_eq_true located
+  subst split
+  have within : before.length < (before ++ (radix.basePrefix ++ excess) ++ tail).length -
+      Concrete.Lex.integerDigitLimit := by
+    simp only [List.length_append, length]
+    omega
+  have listed : radix ∈ [ConcreteSpec.Surface0.Radix.decimal, .binary, .octal, .hexadecimal] := by
+    cases radix <;> simp
+  have regroup : before ++ (radix.basePrefix ++ excess) ++ tail = before ++ (radix.basePrefix ++ (excess ++ tail)) := by
+    simp
+  have regroup' : before ++ (radix.basePrefix ++ excess) ++ tail = (before ++ radix.basePrefix) ++ (excess ++ tail) := by
+    simp
+  have prefixed : ((before ++ (radix.basePrefix ++ excess) ++ tail).drop before.length).take
+      radix.basePrefix.length = radix.basePrefix := by
+    rw [regroup, List.drop_left, List.take_left]
+  have reading : (List.drop (before.length + radix.basePrefix.length)
+      (before ++ (radix.basePrefix ++ excess) ++ tail)).take (Concrete.Lex.integerDigitLimit + 1) = excess := by
+    rw [regroup', ← List.length_append, List.drop_left, ← length, List.take_left]
+  have result := located before.length within radix listed prefixed (by rw [reading, length])
+    (by rw [reading]; exact digits)
+  rw [reading, regroup, List.take_left] at result
+  exact result
+
+/-- The over-limit literal: it starts at byte 25 and has one digit more than the scanner's digit
+bound. -/
 private def overLimit : String := "fn main() -> u8 { return 9" ++ boundDigits ++ "; }"
 
--- The digit limit is a measurement, not a tag. The registered lexer's digit-limit refusal of the
--- over-limit literal carries a digit run `WithinLimit@1` refuses, at the reported span. The
--- measurement fixes the location: a span starting at the literal's first digit (byte 25), within
--- the first `Lex.integerDigitLimit` bytes, is no digit-limit location
--- (`Lex.digitRunExceeds_start`). A radix prefix with no digits is a malformed token: no digit-limit
--- verdict covers it, whatever limit and span a scanner tagged it with, and the run refuses it under
+/-- A weakening of the digit-limit measurement: some span of the source is measured, and `span`
+starts no earlier than `limit`. It admits spans the measurement excludes. -/
+private def WeakMeasured (input : Source) (limit : Nat) (span : ConcreteSpec.Surface0.Span) : Prop :=
+  (∃ measured, DigitLimitMeasured input limit measured) ∧ limit ≤ span.start
+
+-- The digit limit is a measurement, not a tag. The over-limit literal's digits run from byte 25
+-- through byte 1049, so its first digit past the limit is at [1049, 1050). The registered lexer's
+-- digit-limit refusal reports exactly that span and carries the measurement there, and every
+-- digit-limit measurement of the source is at that span (`measured_at`): the adjacent digit at
+-- [1048, 1049) is no measured location. The weakening `WeakMeasured` admits [1048, 1049), so it
+-- fails this control. A radix prefix with no digits is a malformed token: no digit-limit verdict
+-- covers it, whatever limit and span a scanner tagged it with, and the run refuses it under
 -- `Lexed@2`, exactly.
 set_option maxHeartbeats 1000000 in
-example : (∃ span, Concrete.Lex.lexStream (sourceOf overLimit) =
-        .error (.source (.lexical (.digitLimit Concrete.Lex.integerDigitLimit) span)) ∧
-        DigitLimitMeasured (sourceOf overLimit) Concrete.Lex.integerDigitLimit span) ∧
-    ¬ DigitLimitMeasured (sourceOf overLimit) Concrete.Lex.integerDigitLimit (digitAt 25) ∧
+example : (Concrete.Lex.lexStream (sourceOf overLimit) =
+        .error (.source (.lexical (.digitLimit Concrete.Lex.integerDigitLimit) (digitAt 1049))) ∧
+        DigitLimitMeasured (sourceOf overLimit) Concrete.Lex.integerDigitLimit (digitAt 1049)) ∧
+    (∀ limit span, DigitLimitMeasured (sourceOf overLimit) limit span → span = digitAt 1049) ∧
+    ¬ DigitLimitMeasured (sourceOf overLimit) Concrete.Lex.integerDigitLimit (digitAt 1048) ∧
+    WeakMeasured (sourceOf overLimit) Concrete.Lex.integerDigitLimit (digitAt 1048) ∧
     (∀ limit span, ¬ DigitLimitMeasured (sourceOf r"fn main() -> u8 { return 0x; }") limit span) ∧
-    SurfaceRefusedUnder .checked r"fn main() -> u8 { return 0x; }" ⟨``Slice0Rules.Lexed, 2⟩ :=
-  ⟨measured_of_tag (by decide +kernel),
-    fun ⟨_, _, _, exceeds⟩ => absurd (Concrete.Lex.digitRunExceeds_start exceeds) (by decide),
+    SurfaceRefusedUnder .checked r"fn main() -> u8 { return 0x; }" ⟨``Slice0Rules.Lexed, 2⟩ := by
+  have reported := measured_of_tag (text := overLimit) (limit := Concrete.Lex.integerDigitLimit)
+    (span := digitAt 1049) (by decide +kernel)
+  have located : ∀ limit span, DigitLimitMeasured (sourceOf overLimit) limit span → span = digitAt 1049 :=
+    fun _ _ => measured_at (by decide +kernel)
+  exact ⟨reported, located,
+    fun adjacent => absurd (located _ _ adjacent) (by decide),
+    ⟨⟨_, reported.2⟩, by decide⟩,
     not_measured (by decide +kernel), exactRefusedUnder (by decide +kernel) (by decide)⟩
 
 /-- `Lex.integerDigitLimit + 1` zero digits: a decimal run longer than the limit whose first two
