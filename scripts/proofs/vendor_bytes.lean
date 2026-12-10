@@ -13,7 +13,9 @@ twice, against two records that change independently.
   two spaces, a relative path of non-empty components other than `.` and `..`; no path twice;
 - each listed path is a regular file under `DIR` whose SHA-256 is `HEX`;
 - `DIR` holds no other file and no symbolic link (`PROVENANCE` and `UPSTREAM` themselves
-  excepted), so nothing is added beside the vendored files unnoticed.
+  excepted), so nothing is added beside the vendored files unnoticed;
+- `LICENSE`, the upstream licence text (Apache-2.0, which requires it to travel with the files),
+  is among the listed files, so removing it with its row is refused too.
 
 **Against the upstream commit the owner pinned.** `DECISIONS` is `docs/decisions.md`; its owner
 decision names the commit, in exactly one place, as ``google-deepmind/code-verification at
@@ -233,6 +235,8 @@ def main (args : List String) : IO UInt32 := do
         if actual != digest then problems := problems.push s!"bytes differ: {path} has {actual}, recorded {digest}"
       | none => problems := problems.push s!"too large to hash: {path}"
   if rows.isEmpty then problems := problems.push "PROVENANCE lists no file"
+  unless rows.any (·.2 == "LICENSE") do
+    problems := problems.push "LICENSE is not listed: the vendored files' licence text must be kept beside them"
   if problems.isEmpty then
     match pinnedCommit (← IO.FS.readFile decisionsPath) with
     | .error e => problems := problems.push s!"{decisionsPath}: {e}"

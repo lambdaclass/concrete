@@ -46,6 +46,7 @@ _exit:  movz  x8, #94           // 0xd2800bc8
         svc   #0                // 0xd4000001
         udf   #0                // 0x00000000   never reached
 abort:  udf   #0                // 0x00000000
+        .section .note.GNU-stack,"",%progbits   // no executable stack (empty)
 ```
 
 Every word above except `bl`'s relocated offset is fixed. The vendored decoder was run on them in
@@ -131,7 +132,8 @@ The sealed loop (`concrete_rt_write_all`) advances by `k` on `k > 0` and stops o
   exit 134).
 - **`SIGPIPE`.** With no libc, `SIGPIPE` keeps its default disposition, so a `write` to a pipe or
   socket whose reader has closed kills the process with signal 13 before `_exit(134)` is reached.
-  `SvcStep.sigpipe` models it (`RunControls.trap_sigpipe_possible`).
+  `SvcStep.sigpipe` models it, after a delivered prefix of the buffer, possibly empty
+  (`RunControls.trap_sigpipe_possible`, `trap_sigpipe_prefix_possible`).
 - **Blocking.** A blocking write to a full pipe nobody reads never returns; a relation of steps
   represents that as a run that never ends.
 
@@ -139,10 +141,13 @@ So neither the stderr conclusion nor the status conclusion of a trap holds uncon
 are conditional on the launch premise `StderrReady` (`Concrete/NativeImage/Arm64Run.lean`;
 catalogued as `P_stderr_exit` in `Concrete/PremiseCatalog.lean`), a
 [writer-applied coordinator default](../decisions.md#decided-2026-12-10-stderr-ready-premise):
-fd 2 is open and writable and every write to it completes without blocking, `SIGPIPE` has its
-default disposition, and no signal is delivered. In the relation it says that a step at `svc #0`
-making `write(2, buf, count)`, with `count ≤ MAX_RW_COUNT` and the buffer readable, delivers the
-whole buffer and returns `count`. Nothing else in the relation excludes the other outcomes above;
+every `write` of `count > 0` readable bytes to fd 2 returns some `k`, `0 < k ≤ count` (and
+`k ≤ MAX_RW_COUNT`), having delivered the first `k` bytes in order, and never fails, blocks forever
+or is ended by a signal. Short writes are admitted: the loop above delivers the whole line under
+every schedule of them, a theorem for both backends (`Concrete/NativeImage/Arm64WriteAll.lean`).
+Linux satisfies the premise when fd 2 is a terminal, a regular file with space, or a pipe or
+socket whose reader keeps reading, and no signal is sent to the process; it does not hold for
+`/dev/full`, a full disk, a closed pipe or a reader that stops reading. Nothing else in the relation excludes the other outcomes above;
 `RunControls` proves, for each committed image, that every execution satisfying the premise
 exits with the expected status and streams. Slice 0 adds no `sigaction` call to the entry object.
 

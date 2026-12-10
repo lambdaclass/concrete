@@ -77,9 +77,11 @@ private def renderStub (s : Stub) : String :=
   s!"\t.globl {s.name}\n\t.type {s.name}, %function\n\t.p2align 2\n{s.name}:\n" ++
     String.join (s.body.map renderInsn) ++ s!"\t.size {s.name}, .-{s.name}\n"
 
-/-- The assembly text of the entry object: one `.text` section holding the stubs. -/
+/-- The assembly text of the entry object: one `.text` section holding the stubs, and an empty
+`.note.GNU-stack` section, the GNU marking of an object that needs no executable stack. The pinned
+`ld.lld` makes the stack non-executable with or without it, so the linked image does not change. -/
 def render (stubs : List Stub) : String :=
-  "\t.text\n" ++ String.join (stubs.map renderStub)
+  "\t.text\n" ++ String.join (stubs.map renderStub) ++ "\t.section .note.GNU-stack,\"\",%progbits\n"
 
 /-- The stage and pinned file names of the entry object. -/
 def sourceName : String := "entry.s"

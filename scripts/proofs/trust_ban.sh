@@ -262,6 +262,8 @@ vendor_copy; printf 'x\n' > "$VE/Semantics.lean"
 vendor_control "an unlisted file beside the vendored files" "not listed: Arm64/Trusted/ISA/Semantics.lean"
 vendor_copy; rm "$VE/Float.lean"
 vendor_control "a missing vendored file" "missing: Arm64/Trusted/ISA/Float.lean"
+vendor_copy; rm "$TMP/vc/LICENSE"; grep -v '  LICENSE$' "$VENDOR/PROVENANCE" > "$TMP/vc/PROVENANCE"
+vendor_control "the licence text removed with its row" "LICENSE is not listed: *"
 vendor_copy; ln -s Eval.lean "$VE/Link.lean"
 vendor_control "a symbolic link among the vendored files" "not a regular file or directory: Arm64/Trusted/ISA/Link.lean"
 vendor_copy; grep -m1 'Syntax.lean$' "$VENDOR/PROVENANCE" >> "$TMP/vc/PROVENANCE"
@@ -306,9 +308,9 @@ done
 W=$(scan_vendored "$VENDOR/Arm64/Trusted/ISA/Eval.lean" "$VE/Eval.lean"); RC=$?
 [ "$RC" = 0 ] && [ -z "$W" ] && ok "control: an unchanged vendored copy passes the scan" || no "control: an unchanged vendored copy was reported (rc=$RC): $W"
 printf 'module\n\npublic import Concrete\n\n@[expose] public section\n' > "$TMP/module-compiler.lean"
-W=$(scan_compiler "$TMP/module-compiler.lean")
-[ -n "$W" ] && ok "control: the module-system header stays refused in compiler sources" \
-  || no "control: a compiler source with a module header passed the compiler scan"
+W=$(scan_compiler "$TMP/module-compiler.lean"); RC=$?
+[ "$RC" = 0 ] && [ -n "$W" ] && ok "control: the module-system header stays refused in compiler sources" \
+  || no "control: a compiler source with a module header passed the compiler scan (rc=$RC): '$W'"
 
 # lake_options LAKEFILE → empty when the specification library builds from ConcreteSpec.lean and
 # ConcreteSpec/ (Lake's defaults: no srcDir, roots or globs) with warningAsError, and nothing can turn
