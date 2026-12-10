@@ -374,6 +374,40 @@ reading of the table, not a measurement. Measured for round 6, on `x86_64-linux`
   classifier) and no passing run's log contains. The rows-shard batch was running when
   `fc2a4c9b5`'s edit of `slice0_sources.sh` landed, so its later runs read either version.
 
+Round 7 changes the runner's rules again ([tool failures](#tool-failures-round-7): the answer
+channel, import-resolution errors, faults through the site's own classifier, the per-control
+rows requirement, duplicate records; the runner also refuses to start under `lake env`) and the
+harness files `bounded.sh`, `bounded_exec.py`, `slice0_sources.sh`, `slice0_common.sh`,
+`slice0_dual_route.sh`, `tests.sh`, `dual_route_harness.sh`, `import_fidelity.sh`,
+`ssa_work_budget.sh`, `slice0_trusted_base.sh`, `test_manifest.py`, `stage_controls.py` and the
+Lean helpers, and it does not re-measure the catalogue. Whether a round-3 kill that came from a
+helper's status still counts depends on the helper reporting that status, which round 3's logs
+cannot show; this is an open item, not a reading. Measured for round 7, on `x86_64-linux`:
+
+- `tests.sh rows` passes at `686d133b8` and at `c5be7d503` (83 examples, 135 backend runs,
+  `dual_route_harness: PASS=79 FAIL=0`; 219 outcome records, no name recording a step twice);
+  `tests.sh gates`, `slice0_trusted_base.sh`, `stage_interfaces.sh` and `axioms.sh` (29 passed)
+  pass at `c5be7d503`;
+- the runner's 11 sites: `faultControls`, `answerControls`, `replayControl` and the build
+  controls pass whenever the runner elaborates (`--check` at `aa25e1746`);
+- the 83 shell sites, each by `--tool-controls`, exit 3 with their `tool-failed` record: the 4
+  `common:` sites, the 13 rows-shard `tests:` sites and 17 gates-shard `tests:` sites at
+  `f2c849238`; the other 15 gates-shard `tests:` sites, the 14 `dual:`, 4 `artifacts:`, 3
+  `trusted:` sites, 10 `fidelity:` sites and `budget:bench` at `c2bb9eed2`; `fidelity:probe-build`
+  and `fidelity:control-module` on the working tree committed as `aa25e1746`. The controls found
+  three faults on the way. At `7ce94bde2`, `common:emitter`'s `lake` fault passed: the runner ran
+  under `lake env`, whose `LEAN_PATH` every gate inherited, so Lake without a workspace still
+  found the checkout's modules (`f2c849238` refuses `lake env`). At `f2c849238`,
+  `tests:ssa-work-budget` exited 1: `ssa_work_budget.sh`'s exit trap ran inside the redirection
+  into `bench.log` and copied that file onto itself, and `import_fidelity.sh`'s trap wrote its
+  summary into a log the same way (`c2bb9eed2` writes both to the gate's saved stdout). At
+  `f2c849238` and `c2bb9eed2`, `tests:ssa-metering-helper`, `fidelity:probe-build` and
+  `fidelity:control-module` passed under the `lake` fault, which cannot fail a core-only file;
+  their registered kind is `missing` from `c2bb9eed2` and `aa25e1746`. The `f2c849238` results
+  stand at `aa25e1746`: the later commits change the two traps (which a passing nested gate's
+  output does not depend on, and which the rows shard does not run), the runner's registered
+  kinds of those three sites (each rerun) and this document.
+
 The pristine control passed the seal, the theorem build (491 jobs), `lake build` (378 jobs) and
 `tests.sh rows` (83 examples, 135 backend runs, `dual_route_harness: PASS=79 FAIL=0`), and all 14
 witnesses matched. (Round 2's 87 examples and 143 backend runs counted the witness rows, which
