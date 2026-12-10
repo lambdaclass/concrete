@@ -1758,24 +1758,28 @@ Concrete.Driver.Reference.Replay.startupRefused.sizeOf_spec
 Concrete.Driver.Reference.Run.mk.inj	
 Concrete.Driver.Reference.Run.mk.injEq	propext
 Concrete.Driver.Reference.Run.mk.sizeOf_spec	
+Concrete.Driver.Slice1.PayloadRecorded.bytes_iff	Quot.sound propext
+Concrete.Driver.Slice1.PayloadsUsed.nodup	Quot.sound propext
+Concrete.Driver.Slice1.PayloadsUsed.used	Quot.sound propext
 Concrete.Driver.Slice1.RecordedReplays.sound	Classical.choice Quot.sound propext
 Concrete.Driver.Slice1.SSAPassExact.run_eq	Classical.choice Quot.sound propext
 Concrete.Driver.Slice1.SSAPassPayload.mk.inj	
 Concrete.Driver.Slice1.SSAPassPayload.mk.injEq	propext
 Concrete.Driver.Slice1.SSAPassPayload.mk.sizeOf_spec	
-Concrete.Driver.Slice1.SSAPassPayload.replay.congr_simp	Classical.choice Quot.sound propext
 Concrete.Driver.Slice1.instDecidableEqSSAPassPayload.decEq._proof_1	
 Concrete.Driver.Slice1.instDecidableEqSSAPassPayload.decEq._proof_2	
 Concrete.Driver.Slice1.instDecidableEqSSAPassPayload.decEq._proof_3	
 Concrete.Driver.Slice1.instDecidableEqSSAPassPayload.decEq._proof_4	
 Concrete.Driver.Slice1.instDecidableEqSSAPassPayload.decEq._proof_5	
-Concrete.Driver.Slice1.instDecidableNames._proof_1	Quot.sound propext
+Concrete.Driver.Slice1.instDecidableNamesOfDecidableEq._proof_1	Quot.sound propext
+Concrete.Driver.Slice1.instDecidablePayloadsUsedOfDecidableEq._proof_1	Classical.choice Quot.sound propext
+Concrete.Driver.Slice1.instDecidableRecordedReplaysOfDecidableEq._proof_1	Quot.sound propext
 Concrete.Driver.Slice1.registered_once	Classical.choice Quot.sound propext
 Concrete.Driver.Slice1.release_complete_of_covers	Classical.choice Quot.sound propext
 Concrete.Driver.Slice1.release_complete_of_supported	Classical.choice Quot.sound propext
 Concrete.Driver.Slice1.release_supported	Classical.choice Quot.sound propext
 Concrete.Driver.Slice1.ssaPassPayload._sparseCasesOn_1.else_eq	propext
-Concrete.Driver.Slice1.ssaPassPayload_replays	Classical.choice Quot.sound propext
+Concrete.Driver.Slice1.ssaPassPayload_names	Quot.sound propext
 Concrete.Driver.Slice1.ssaPassPayload_work_le	Classical.choice Quot.sound propext
 Concrete.Driver.Slice1.ssaPasses_exact	Classical.choice Quot.sound propext
 Concrete.Driver.Slice1.ssaPasses_run	Classical.choice Quot.sound propext
@@ -8398,8 +8402,6 @@ _private.Concrete.Driver.Registry.0.Concrete.Driver.tagged_bind
 _private.Concrete.Driver.Registry.0.Concrete.Driver.tagged_last	
 _private.Concrete.Driver.Slice1.0.Concrete.Driver.Slice1.buildSSA_formed	Classical.choice Quot.sound propext
 _private.Concrete.Driver.Slice1.0.Concrete.Driver.Slice1.ssaPasses_certified	Classical.choice Quot.sound propext
-_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.SSAPassPayload.replay.match_1.eq_1	Quot.sound propext
-_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.SSAPassPayload.replay.match_1.eq_2	Quot.sound propext
 _private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.ssaPassPayload.match_1.eq_1	propext
 _private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.ssaPassPayload.match_1.eq_2	propext
 _private.Concrete.Frontend.Validate.0.Concrete.Frontend.Validate.Rhs1.asAtom_inv	Quot.sound propext

@@ -7,10 +7,15 @@ The receipt's SSA-pass node names its evidence by a digest. The evidence is the 
 `SSAPassPayload`: the digest of the carrier `buildSSA` hands off, the work beside it, the digest
 of the carrier the registered SSA passes hand on and the work they leave. It carries no proof
 term. A proof term in `Prop` has no bytes to hash, and propositions that hold are equal, so a
-digest stated over one would bind nothing. The replay instead reruns the registered SSA passes
-from the run's own `buildSSA` output and compares the payload with what they hand on
-(`SSAPassPayload.replay`). `SSAPassExact` then comes from the run, not from the evidence
-(`RecordedReplays.sound`).
+digest stated over one would bind nothing.
+
+**Which run.** The payload is checked against the endpoints of the run the receipt's selected
+instance makes, as the kernel reruns it: the carrier its `buildSSA` hands off and what its SSA
+passes hand on (`RecordedReplays`). The check runs no pass bundle of its own, so a registration
+whose instance differs from the Slice 1 bundle is checked against that instance's run, not
+against `passes`. `SSAPassExact` between the endpoints comes from the run, not from the evidence,
+and only when the selected bundle is the Slice 1 bundle (`RecordedReplays.sound`, premise
+`bundle`).
 
 **Wire form.** This module defines no encoding of the payload. Its wire form is the canonical
 tree format of `Concrete.Evidence.Tree` on `wip/slice0-step7d4`, the one format in which evidence
@@ -29,10 +34,20 @@ in the record. That instance and field are items 3 and 4 of obligation 3(d) of
 carrier digest type `G`, the carrier digest `ssaDigest` (partial, so that it can fail closed), and
 the payload's evidence digest `hash` (on 7d.4, the evidence hash of the payload's canonical
 encoding). The receipt-scoped check is `PayloadRecorded hash payloads d p`: the payload `p` is a
-member of the receipt's payload list `payloads` and its digest is `d`. The node's digest `d`
-replays at a run when a payload recorded for it replays there (`RecordedReplays`), and
-`RecordedReplays.sound` returns that membership. The hash assumption is explicit and appears only
-where it is used: `Binding hash`, under which equal digests come from equal payloads.
+member of the receipt's payload list `payloads` and its digest is `d`; under an injective encoding
+this is membership of `p`'s canonical bytes in `payloadBytes`, the list's bytes
+(`PayloadRecorded.bytes_iff`). The node's digest `d` replays at a run when a payload recorded with
+digest `d` names the run's endpoints (`RecordedReplays`). The hash assumption is explicit and
+appears only where it is used: `Binding hash`, under which equal digests come from equal payloads.
+
+**List policy.** The receipt's payload list must be used, once and in order (`PayloadsUsed`): the
+payloads' digests, in list order, are a sublist of the SSA-pass nodes' digests in graph order. A
+payload no node names is refused, a payload repeated is refused when the nodes' digests are
+distinct (`PayloadsUsed.nodup`; on 7d.4 a receipt has at most one SSA-pass node), and the order
+is the nodes'. That every node has a payload is the separate check `RecordedReplays`, so a
+receipt missing its payload and a receipt with an extra one are refused by different checks. Two
+distinct payloads with one digest cannot both be recorded for one node, because the sublist
+matches each node digest once; whether they could exist at all is `Binding`.
 -/
 
 namespace Concrete.Driver.Slice1
@@ -49,7 +64,7 @@ structure SSAPassPayload (G : Type) where
   left : Nat
   deriving DecidableEq
 
-variable {G : Type} [DecidableEq G] {profile : Profile}
+variable {G : Type} {profile : Profile}
 
 /-- **What a payload says of a run's SSA endpoints**: the carrier digests and the work, field by
 field. -/
@@ -60,20 +75,10 @@ def SSAPassPayload.Names
   ssaDigest built.1 = some p.built ∧ p.given = built.2 ∧ ssaDigest passed.1 = some p.passed ∧
     p.left = passed.2
 
-instance (ssaDigest : SSA (sliceLoweringLanguage sliceOne) profile → Option G)
+instance [DecidableEq G] (ssaDigest : SSA (sliceLoweringLanguage sliceOne) profile → Option G)
     (p : SSAPassPayload G) (built passed : SSA (sliceLoweringLanguage sliceOne) profile × Nat) :
     Decidable (p.Names ssaDigest built passed) :=
   inferInstanceAs (Decidable (_ ∧ _))
-
-/-- **Replay of a payload at a run.** Rerun the registered SSA passes from `built`, the run's
-`buildSSA` output with the work beside it, and check that the payload names `built` and what the
-passes hand on. -/
-def SSAPassPayload.replay
-    (ssaDigest : SSA (sliceLoweringLanguage sliceOne) profile → Option G)
-    (p : SSAPassPayload G) (built : SSA (sliceLoweringLanguage sliceOne) profile × Nat) : Bool :=
-  match (registry (passes profile)).ssaPasses.run built with
-  | .ok passed => decide (p.Names ssaDigest built passed)
-  | .error _ => false
 
 /-- The payload the producer issues for a run's endpoints, or `none` when a carrier has no
 digest. -/
@@ -84,23 +89,19 @@ def ssaPassPayload (ssaDigest : SSA (sliceLoweringLanguage sliceOne) profile →
   | some b, some q => some ⟨b, built.2, q, passed.2⟩
   | _, _ => none
 
-/-- The payload the producer issues for a run replays at that run. -/
-theorem ssaPassPayload_replays
+/-- The payload the producer issues for a run's endpoints names them. -/
+theorem ssaPassPayload_names
     {ssaDigest : SSA (sliceLoweringLanguage sliceOne) profile → Option G}
     {built passed : SSA (sliceLoweringLanguage sliceOne) profile × Nat} {p : SSAPassPayload G}
-    (ran : (registry (passes profile)).ssaPasses.run built = .ok passed)
     (issued : ssaPassPayload ssaDigest built passed = some p) :
-    p.replay ssaDigest built = true := by
+    p.Names ssaDigest built passed := by
   unfold ssaPassPayload at issued
   split at issued
   · rename_i b q hb hq
     cases issued
-    unfold SSAPassPayload.replay
-    rw [ran]
-    exact decide_eq_true ⟨hb, rfl, hq, rfl⟩
+    exact ⟨hb, rfl, hq, rfl⟩
   · cases issued
 
-omit [DecidableEq G] in
 /-- **The producer's work fields are within the profile's SSA work limit.** For a payload the
 producer issues at a run of `buildSSA` and the registered SSA passes, the work left is at most the
 work given, which is at most `profile.maxSSAWork` (`ssaStage_one_budget`). -/
@@ -127,36 +128,96 @@ def PayloadRecorded {D : Type} (hash : SSAPassPayload G → Option D)
     (payloads : List (SSAPassPayload G)) (d : D) (p : SSAPassPayload G) : Prop :=
   p ∈ payloads ∧ hash p = some d
 
-/-- **The node digest replays at a run, from the receipt's payloads.** A payload recorded in
-`payloads` with digest `d` replays at the run whose `buildSSA` handed off `built`. -/
+/-- **The canonical bytes of the receipt's payloads**, under the payload encoding `encode` (on
+7d.4, `Canonical.payload`): a view of the typed list, computed from it, not a second list. -/
+def payloadBytes {B : Type} (encode : SSAPassPayload G → B) (payloads : List (SSAPassPayload G)) :
+    List B :=
+  payloads.map encode
+
+/-- **Membership by canonical bytes.** Under an injective encoding, a payload is recorded exactly
+when its canonical bytes are among the canonical bytes of the receipt's payloads and its digest is
+`d`. -/
+theorem PayloadRecorded.bytes_iff {B D : Type} {encode : SSAPassPayload G → B}
+    (injective : Function.Injective encode) {hash : SSAPassPayload G → Option D}
+    {payloads : List (SSAPassPayload G)} {d : D} {p : SSAPassPayload G} :
+    PayloadRecorded hash payloads d p ↔ encode p ∈ payloadBytes encode payloads ∧ hash p = some d := by
+  unfold PayloadRecorded payloadBytes
+  rw [List.mem_map]
+  constructor
+  · exact fun ⟨member, hashed⟩ => ⟨⟨p, member, rfl⟩, hashed⟩
+  · exact fun ⟨⟨q, member, same⟩, hashed⟩ => ⟨injective same ▸ member, hashed⟩
+
+/-- **The node digest replays at the selected run, from the receipt's payloads.** A payload
+recorded in `payloads` with digest `d` names `built` and `passed`, the endpoints of the run the
+receipt's selected instance makes: what its `buildSSA` hands off and what its SSA passes hand on
+from that. The check reads the endpoints the kernel reran; it runs no pass bundle of its own. -/
 def RecordedReplays {D : Type} (hash : SSAPassPayload G → Option D)
     (ssaDigest : SSA (sliceLoweringLanguage sliceOne) profile → Option G)
     (payloads : List (SSAPassPayload G)) (d : D)
-    (built : SSA (sliceLoweringLanguage sliceOne) profile × Nat) : Prop :=
-  ∃ p, PayloadRecorded hash payloads d p ∧ p.replay ssaDigest built = true
+    (built passed : SSA (sliceLoweringLanguage sliceOne) profile × Nat) : Prop :=
+  ∃ p, PayloadRecorded hash payloads d p ∧ p.Names ssaDigest built passed
 
-/-- **Replay soundness.** When a node digest `d` replays from the receipt's payloads at the run
-whose `buildSSA` handed off `built`, some payload `p` is recorded in `payloads` with digest `d` and
-names the run's endpoints. These are `built` and what the registered SSA passes hand on from it,
-and they are related by `SSAPassExact`. -/
+/-- `RecordedReplays` is decided by the bounded existential over the payload list. -/
+instance [DecidableEq G] {D : Type} [DecidableEq D] (hash : SSAPassPayload G → Option D)
+    (ssaDigest : SSA (sliceLoweringLanguage sliceOne) profile → Option G)
+    (payloads : List (SSAPassPayload G)) (d : D)
+    (built passed : SSA (sliceLoweringLanguage sliceOne) profile × Nat) :
+    Decidable (RecordedReplays hash ssaDigest payloads d built passed) :=
+  decidable_of_iff (∃ p ∈ payloads, hash p = some d ∧ p.Names ssaDigest built passed)
+    ⟨fun ⟨p, member, hashed, names⟩ => ⟨p, ⟨member, hashed⟩, names⟩,
+      fun ⟨p, ⟨member, hashed⟩, names⟩ => ⟨p, member, hashed, names⟩⟩
+
+/-- **Replay soundness at the Slice 1 bundle.** Let `passes` be the bundle the receipt's selection
+ran, equal to the Slice 1 bundle (on 7d.4, from `selectClaim_ok` and the registration's instance
+for the key), with `built` its `buildSSA` output and `passed` what its SSA passes hand on from
+`built`. When the node digest `d` replays from the receipt's payloads at these endpoints, some
+payload `p` is recorded in `payloads` with digest `d`, names both, and they are related by
+`SSAPassExact`. -/
 theorem RecordedReplays.sound {D : Type} {hash : SSAPassPayload G → Option D}
     {ssaDigest : SSA (sliceLoweringLanguage sliceOne) profile → Option G}
-    {payloads : List (SSAPassPayload G)} {d : D}
+    {payloads : List (SSAPassPayload G)} {d : D} {passes : Passes sliceOne profile}
+    (bundle : passes = Driver.Slice1.passes profile)
     {memory : Memory (sliceLoweringLanguage sliceOne) profile}
-    {built : SSA (sliceLoweringLanguage sliceOne) profile × Nat}
-    (ssaBuilt : (registry (passes profile)).buildSSA.run memory = .ok built)
-    (accepted : RecordedReplays hash ssaDigest payloads d built) :
-    ∃ (p : SSAPassPayload G) (passed : SSA (sliceLoweringLanguage sliceOne) profile × Nat),
-      PayloadRecorded hash payloads d p ∧
-      (registry (passes profile)).ssaPasses.run built = .ok passed ∧
-      SSAPassExact profile built passed ∧ p.Names ssaDigest built passed := by
-  obtain ⟨p, recorded, replayed⟩ := accepted
-  unfold SSAPassPayload.replay at replayed
-  split at replayed
-  · rename_i passed ran
-    exact ⟨p, passed, recorded, ran, ssaPasses_exact profile ssaBuilt ran,
-      of_decide_eq_true replayed⟩
-  · cases replayed
+    {built passed : SSA (sliceLoweringLanguage sliceOne) profile × Nat}
+    (ssaBuilt : (registry passes).buildSSA.run memory = .ok built)
+    (ran : (registry passes).ssaPasses.run built = .ok passed)
+    (accepted : RecordedReplays hash ssaDigest payloads d built passed) :
+    ∃ p, PayloadRecorded hash payloads d p ∧ p.Names ssaDigest built passed ∧
+      SSAPassExact profile built passed := by
+  subst bundle
+  obtain ⟨p, recorded, names⟩ := accepted
+  exact ⟨p, recorded, names, ssaPasses_exact profile ssaBuilt ran⟩
+
+/-- **The receipt's payload list is used, once, in order.** The payloads' digests, in list order,
+form a sublist of `digests`, the digests of the receipt's SSA-pass nodes in graph order. So every
+payload is the payload of some node (no unused payload), no node's digest is matched by more
+payloads than it occurs (`PayloadsUsed.nodup`: no duplicate payload), and the payloads follow the
+nodes' order. That every node's digest has a payload is `RecordedReplays`, not this check. -/
+def PayloadsUsed {D : Type} (hash : SSAPassPayload G → Option D)
+    (payloads : List (SSAPassPayload G)) (digests : List D) : Prop :=
+  (payloads.map hash).Sublist (digests.map some)
+
+instance {D : Type} [DecidableEq D] (hash : SSAPassPayload G → Option D)
+    (payloads : List (SSAPassPayload G)) (digests : List D) :
+    Decidable (PayloadsUsed hash payloads digests) :=
+  inferInstanceAs (Decidable (List.Sublist _ _))
+
+/-- Every payload of a used list has the digest of some node. -/
+theorem PayloadsUsed.used {D : Type} {hash : SSAPassPayload G → Option D}
+    {payloads : List (SSAPassPayload G)} {digests : List D}
+    (used : PayloadsUsed hash payloads digests) {p : SSAPassPayload G} (member : p ∈ payloads) :
+    ∃ d ∈ digests, hash p = some d := by
+  obtain ⟨d, member', hashed⟩ := List.mem_map.mp (List.Sublist.mem (List.mem_map_of_mem member) used)
+  exact ⟨d, member', hashed.symm⟩
+
+/-- A used list has no duplicate payload when the nodes' digests are distinct (on 7d.4 there is
+at most one SSA-pass node, since `OrderedGraph` makes obligations unique). -/
+theorem PayloadsUsed.nodup {D : Type} {hash : SSAPassPayload G → Option D}
+    {payloads : List (SSAPassPayload G)} {digests : List D}
+    (used : PayloadsUsed hash payloads digests) (distinct : digests.Nodup) : payloads.Nodup := by
+  have hashes : (payloads.map hash).Nodup :=
+    List.Sublist.nodup used (List.Pairwise.map some (fun _ _ ne same => ne (Option.some.inj same)) distinct)
+  exact List.Pairwise.of_map hash (fun _ _ ne same => ne (congrArg hash same)) hashes
 
 /-- The payload digest binds: two payloads with the same digest are equal. On 7d.4 it follows,
 for the evidence hash of the payload's canonical encoding, from the injectivity of that encoding

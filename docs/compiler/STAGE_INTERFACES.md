@@ -1790,26 +1790,40 @@ Controls (`ConcreteChecks/StageInterfaces/ZSTErasure.lean`) use carriers from by
   `Concrete.Evidence.Tree` on `wip/slice0-step7d4`, recorded as a typed receipt field so that its
   work fields are numbers of the record under the record limits (obligation 3(c.1) of
   `Concrete/SSA/ZSTErasure`). `PayloadRecorded hash payloads d p` states that `p` is a member of
-  the receipt's payload list and its digest is `d`. A graph node's digest `d` replays at a run
-  when a payload recorded with digest `d` replays there (`RecordedReplays`), and
-  `RecordedReplays.sound` returns that membership with `SSAPassExact` between the run's
-  `buildSSA` output and what the passes hand on from it. `ssaPassPayload_work_le` bounds the
-  producer's work fields by the profile's `maxSSAWork`. `ssaPassPayload_accepted` proves, at the
-  run of `move-chain` on the unchecked route and for every payload digest and carrier digest
-  defined on all carriers, that the producer's payload `p` replays there and that, for every `d`
-  with `hash p = some d`, the digest `d` replays from the payload list `[p]`.
-  `emptyPayloads_refused` proves at the same run that for every such `d` the clause without the
-  receipt accepts `d` while `RecordedReplays` refuses it from the empty payload list.
-  `trueReader_refused` proves that a clause gating the payload by a reader returning `True`
-  accepts every digest at both the checked and the unchecked run of `move-chain`. Under
-  `Binding` of the payload digest, `RecordedReplays` accepts no digest at both runs, from any two
-  payload lists. The three controls derive the route successes and pass equations from the
-  fixture's bytes. `propReplays_accepts_otherRun` proves that a digest `Certificate.Checked`
-  against the proposition `SSAPassExact` of one run's endpoints is checked against that of any
-  other run's, by every reader, so `Certificate.Replays` accepts the same node for both. The graph
-  rules under which a receipt with an `.ssaPass` node passes `Attested` and `ReceiptGraphChecks`,
-  and the kernel controls of `Replay.check` (a passing receipt with an `.ssaPass` node among them),
-  are obligations 3(c.2) and 3(d) on the 7d.4 list; none is built here.
+  the receipt's payload list and its digest is `d`; under an injective encoding it is membership
+  of `p`'s canonical bytes in the list's bytes (`PayloadRecorded.bytes_iff`, over `payloadBytes`,
+  a view of the typed list). A graph node's digest `d` replays at a run when a payload recorded
+  with digest `d` names the run's two endpoints (`RecordedReplays`): the endpoints of the run of
+  the selected instance, not of a bundle the check reruns. `RecordedReplays.sound` returns that
+  payload, and `SSAPassExact` between the endpoints when the selected bundle is the Slice 1 bundle
+  (premise `bundle`). `PayloadsUsed` is the list policy: the payloads' digests, in order, are a
+  sublist of the SSA-pass node digests, so an unused payload is refused, a repeated one is refused
+  when the node digests are distinct (`PayloadsUsed.nodup`), and the order is the nodes'.
+  `ssaPassPayload_work_le` bounds the producer's work fields by the profile's `maxSSAWork`, and
+  `ssaPassPayload_names` proves the producer's payload names its endpoints.
+  `ssaPassPayload_accepted` proves, at the run of `move-chain` on the unchecked route and for
+  every payload digest and carrier digest defined on all carriers, that for every `d` with
+  `hash p = some d` for the producer's payload `p`, the digest `d` replays from `[p]` and `[p]` is
+  used for `[d]`. `emptyPayloads_refused` proves at the same run that for every such `d` the
+  clause without the receipt accepts `d`, the list policy accepts the empty list, and
+  `RecordedReplays` refuses `d` from it. `extraPayloads_refused` proves at the checked run that
+  `[p, p']`, with `p'` the unchecked run's payload, and `[p, p]` let `d` replay while
+  `PayloadsUsed` refuses both for `[d]`. `trueReader_refused` proves that a clause gating the
+  payload by a reader returning `True` accepts every digest at both the checked and the unchecked
+  run of `move-chain`. Under `Binding` of the payload digest, `RecordedReplays` accepts no digest
+  at both runs, from any two payload lists. `otherInstance_refused` takes a bundle whose SSA
+  passes hand on the Slice 1 bundle's carrier with no work left: on the checked run of
+  `move-chain` the round-44 clause, which reruns the hard-coded Slice 1 bundle, accepts the Slice
+  1 bundle's payload, while `RecordedReplays` at the other bundle's run refuses it and
+  `SSAPassExact` fails there. `answer_ssaPassExact` proves the Slice 1 route runs the Slice 0
+  answer program and relates its endpoints. The controls derive the route successes and pass
+  equations from the fixtures' bytes. `propReplays_accepts_otherRun` proves that a digest
+  `Certificate.Checked` against the proposition `SSAPassExact` of one run's endpoints is checked
+  against that of any other run's, by every reader, so `Certificate.Replays` accepts the same node
+  for both. The graph rules, in which admitting an `.ssaPass` node is replaying its payload at the
+  run of every backend's checker, their version literal, and the kernel controls of
+  `Replay.check` (each refused by exactly one named conjunct) are obligations 3(c.2), 3(c.4) and
+  3(d) on the 7d.4 list; none is built here.
 - On `move-chain` the renaming check spends 13363 units and discovery 725 of one budget. At
   13362 `buildSSA` refuses. At 14087 discovery has 724 units left, the checker refuses it by its
   tick rule and the registered bundle keeps the carrier, so the feature scan refuses the BIR; at
