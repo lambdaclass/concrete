@@ -436,7 +436,13 @@ private def indexClosureRows (site : Occurrence) :
       change (fact, keys) :: tail.val.original = _
       rw [tail.property]⟩
 
-def checkIncoming (site : Occurrence) (graph : EarlyMemGraph slice) : CheckM (IncomingAnalysis graph) := do
+/-- The incoming-binding analysis of `graph`, with each fact's requirements and their reservation
+from `reserve`. -/
+def checkIncomingWith (site : Occurrence) (graph : EarlyMemGraph slice)
+    (reserve : (roots : List BlockId) → (root : PlaceId) → (ty : EarlyTy) →
+      CheckM { result : List BindingRequirement // result =
+        requirements graph (sliceLanguage slice).operands.isCopy roots root ty }) :
+    CheckM (IncomingAnalysis graph) := do
   let isCopy := (sliceLanguage slice).operands.isCopy
   let graphRows ← meteredArrayRows site graph.blocks
   let blocks := graphRows.val
@@ -447,7 +453,7 @@ def checkIncoming (site : Occurrence) (graph : EarlyMemGraph slice) : CheckM (In
   let roots ← starts site ids.val edges.val graph.entry
   let table ← meteredMap site (fun (fact : Fact) =>
     (fact, bindingClosure (requirements graph isCopy graph.bindingStarts fact.1 fact.2))) (fun (fact : Fact) => do
-    let required ← bindingRequirementsMetered site graph isCopy roots.val fact.1 fact.2
+    let required ← reserve roots.val fact.1 fact.2
     let result ← closure site required.val
     return ⟨(fact, result.val), by
       rw [result.property, required.property, roots.property, ids.property, edges.property]
@@ -455,6 +461,30 @@ def checkIncoming (site : Occurrence) (graph : EarlyMemGraph slice) : CheckM (In
       rfl⟩) facts.val
   let index ← indexClosureRows site table.val
   return ⟨table.val, by rw [table.property, facts.property]; rfl, some index⟩
+
+/-- The incoming-binding analysis, reserving each fact's requirements with
+`bindingRequirementsMetered`. -/
+def checkIncoming (site : Occurrence) (graph : EarlyMemGraph slice) : CheckM (IncomingAnalysis graph) :=
+  checkIncomingWith site graph
+    (bindingRequirementsMetered site graph (sliceLanguage slice).operands.isCopy)
+
+/-- `checkIncoming` with the fact-independent part of every binding reservation tallied once per
+graph: each fact reserves with one `chargeCount` (`bindingRequirementsCharged`) instead of walking
+every block's events. `checkIncoming_eq_checkIncomingFast` proves the two checks equal (same
+analysis, same units, same failures) and is `@[csimp]`, so no theorem mentions this one. -/
+private def checkIncomingFast (site : Occurrence) (graph : EarlyMemGraph slice) :
+    CheckM (IncomingAnalysis graph) :=
+  let isCopy := (sliceLanguage slice).operands.isCopy
+  checkIncomingWith site graph
+    (bindingRequirementsCharged site (bindingTally graph isCopy) graph isCopy)
+
+@[csimp] private theorem checkIncoming_eq_checkIncomingFast :
+    @checkIncoming = @checkIncomingFast := by
+  funext slice site graph
+  unfold checkIncoming checkIncomingFast
+  congr 1
+  funext roots root ty
+  exact bindingRequirementsMetered_eq_charged site graph _ roots root ty
 
 def IncomingAnalysis.atBlock {graph : EarlyMemGraph slice} (analysis : IncomingAnalysis graph)
     (site : Occurrence) (id : BlockId) :

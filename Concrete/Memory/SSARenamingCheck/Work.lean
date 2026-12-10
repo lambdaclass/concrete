@@ -779,4 +779,142 @@ end WorkPlan
 #guard_msgs (drop info) in #print axioms argsRows.eq_2
 #guard_msgs (drop info) in #print axioms argsRows.eq_def
 
+/-! ## Charges at one site
+
+The metered steps below fail only out of budget, at their one site, so a run of them at one site
+spends a single amount: it equals one `chargeCount` of the sum (`Spends.charge`). Compiled checks
+that precompute such a sum use these equations to keep the reference's exact budget behaviour. -/
+
+/-- `check` returns `value` after spending exactly `units` at `site`, and fails out of budget at
+`site` exactly when fewer than `units` remain. -/
+def Spends (site : Occurrence) (check : CheckM α) (units : Nat) (value : α) : Prop :=
+  ∀ remaining, check remaining =
+    if units ≤ remaining then .ok (value, remaining - units)
+    else .error ⟨⟨``Validation.Checker.tick, 1⟩, site⟩
+
+theorem Spends.eq {site : Occurrence} {check other : CheckM α} {units : Nat} {value : α}
+    (spends : Spends site check units value) (same : Spends site other units value) :
+    check = other :=
+  funext fun remaining => (spends remaining).trans (same remaining).symm
+
+theorem spends_chargeCount (site : Occurrence) (units : Nat) :
+    Spends site (chargeCount site units) units () := fun _ => rfl
+
+theorem spends_pure (site : Occurrence) {value result : α} (same : value = result) :
+    Spends site (pure value) 0 result := by
+  intro remaining
+  subst same
+  simp only [Nat.zero_le, ↓reduceIte, Nat.sub_zero]
+  rfl
+
+/-- Every value of a subtype fixed by an equation is the same value. -/
+theorem spends_pure_eq {β : Type} (site : Occurrence) {spec : β} (value result : { x // x = spec }) :
+    Spends site (pure value) 0 result :=
+  spends_pure site (Subtype.ext (value.property.trans result.property.symm))
+
+theorem spends_tick (site : Occurrence) : Spends site (tick site) 1 () := by
+  intro remaining
+  cases remaining <;> rfl
+
+/-- Sequencing adds the units; `total` names the sum in the form the caller states it. -/
+theorem spends_bind {site : Occurrence} {check : CheckM α} {next : α → CheckM β}
+    {first second total : Nat} {value : α} {result : β}
+    (spends : Spends site check first value) (rest : Spends site (next value) second result)
+    (sum : first + second = total) :
+    Spends site (check >>= next) total result := by
+  subst sum
+  intro remaining
+  change StateT.bind check next remaining = _
+  simp only [StateT.bind, spends remaining]
+  by_cases enough : first ≤ remaining
+  · simp only [enough, ↓reduceIte, bind, Except.bind, rest (remaining - first)]
+    by_cases more : second ≤ remaining - first
+    · simp only [more, ↓reduceIte, show first + second ≤ remaining by omega, Nat.sub_add_eq]
+    · simp only [more, ↓reduceIte, show ¬first + second ≤ remaining by omega]
+  · simp only [enough, ↓reduceIte, bind, Except.bind, show ¬first + second ≤ remaining by omega]
+
+theorem Spends.of_units {site : Occurrence} {check : CheckM α} {units other : Nat} {value : α}
+    (spends : Spends site check units value) (same : units = other) :
+    Spends site check other value :=
+  same ▸ spends
+
+/-- A check spending `units` at `site` is one `chargeCount` of `units`. -/
+theorem Spends.charge {site : Occurrence} {check : CheckM α} {units : Nat} {value : α}
+    (spends : Spends site check units value) :
+    check = (do chargeCount site units; pure value) :=
+  spends.eq (spends_bind (spends_chargeCount site units) (spends_pure site rfl) (Nat.add_zero _))
+
+private theorem spends_forIn {site : Occurrence} (f : α → Unit → CheckM (ForInStep Unit))
+    (units : α → Nat) (rows : List α)
+    (each : ∀ row ∈ rows, Spends site (f row ()) (units row) (.yield ())) :
+    Spends site (forIn rows () f) (rows.map units).sum () := by
+  induction rows with
+  | nil => exact spends_pure site rfl
+  | cons row rows ih =>
+    rw [List.forIn_cons]
+    exact spends_bind (each row List.mem_cons_self)
+      (ih fun r member => each r (List.mem_cons_of_mem _ member)) (by simp)
+
+theorem spends_chargeRows (site : Occurrence) (rows : List α) :
+    Spends site (chargeRows site rows) rows.length () := by
+  unfold chargeRows
+  have count : (rows.map fun _ => 1).sum = rows.length := by
+    induction rows with
+    | nil => rfl
+    | cons _ rest ih => rw [List.map_cons, List.sum_cons, ih, List.length_cons, Nat.add_comm]
+  refine spends_bind (spends_forIn _ (fun _ => 1) rows fun _ _ => ?_) (spends_pure site rfl)
+    (by rw [count, Nat.add_zero])
+  exact spends_bind (spends_tick site) (spends_pure site rfl) rfl
+
+theorem spends_eachRow {site : Occurrence} {visit : α → CheckM Unit} (units : α → Nat)
+    (rows : List α) (each : ∀ row ∈ rows, Spends site (visit row) (units row) ()) :
+    Spends site (eachRow site visit rows) (rows.map fun row => 1 + units row).sum () := by
+  unfold eachRow
+  refine spends_bind (spends_forIn _ _ rows fun row member => ?_) (spends_pure site rfl)
+    (Nat.add_zero _)
+  exact spends_bind (spends_tick site)
+    (spends_bind (each row member) (spends_pure site rfl) rfl) (Nat.add_zero _ ▸ rfl)
+
+theorem spends_meteredAppend (site : Occurrence) (right : List α) (left : List α) :
+    Spends site (meteredAppend site right left) left.length ⟨left ++ right, rfl⟩ := by
+  induction left with
+  | nil => exact spends_pure site rfl
+  | cons a rest ih =>
+    unfold meteredAppend
+    exact spends_bind (spends_tick site) (spends_bind ih (spends_pure site rfl) rfl)
+      (by simp [Nat.add_comm])
+
+theorem spends_meteredFlatMap (site : Occurrence) (f : α → List β) (rows : List α) :
+    Spends site (meteredFlatMap site f (fun a => pure ⟨f a, rfl⟩) rows)
+      (rows.map fun a => 1 + (f a).length).sum ⟨rows.flatMap f, rfl⟩ := by
+  induction rows with
+  | nil => exact spends_pure site rfl
+  | cons a rest ih =>
+    unfold meteredFlatMap
+    exact spends_bind (spends_tick site) (spends_bind (spends_pure site rfl)
+      (spends_bind ih (spends_bind (spends_meteredAppend site _ _)
+        (spends_pure site (by simp)) rfl) rfl) rfl) (by simp; omega)
+
+private theorem spends_arrayRowsFrom (site : Occurrence) (rows : Array α) (index : Nat) :
+    Spends site (arrayRowsFrom site rows index) (rows.size - index)
+      ⟨rows.toList.drop index, rfl⟩ := by
+  induction h : rows.size - index generalizing index with
+  | zero =>
+    unfold arrayRowsFrom
+    simp only [show ¬index < rows.size by omega, ↓reduceDIte]
+    exact spends_pure site (Subtype.ext (List.drop_eq_nil_iff.mpr (by simp only [Array.length_toList]; omega)).symm)
+  | succ n ih =>
+    unfold arrayRowsFrom
+    simp only [show index < rows.size by omega, ↓reduceDIte]
+    exact spends_bind (spends_tick site)
+      (spends_bind (ih (index + 1) (by omega)) (spends_pure site
+        (Subtype.ext (List.drop_eq_getElem_cons (by simp only [Array.length_toList]; omega)).symm))
+        rfl) (by omega)
+
+theorem spends_meteredArrayRows (site : Occurrence) (rows : Array α) :
+    Spends site (meteredArrayRows site rows) rows.size ⟨rows.toList, rfl⟩ := by
+  unfold meteredArrayRows
+  exact spends_bind (spends_arrayRowsFrom site rows 0) (spends_pure site (Subtype.ext (by simp)))
+    (by simp)
+
 end Concrete.Memory.SSARenamingCheck
