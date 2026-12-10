@@ -211,8 +211,9 @@ GAP=$(comm -23 "$TMP/compiler-modules.txt" <(sort -u "$TMP/compiler-imported.txt
   || no "compiler modules outside checked closure: $GAP"
 
 # The vendored DeepMind AArch64 model (R-0754): exactly the six files PROVENANCE records, byte for
-# byte (scripts/proofs/vendor_bytes.lean, Concrete's SHA-256), and their sources obey the compiler's
-# ban under the one header shape they keep (lean_lex.py scan-vendored).
+# byte (scripts/proofs/vendor_bytes.lean, Concrete's SHA-256); their sources obey the compiler's
+# ban under the one header shape they keep (lean_lex.py scan-vendored); every constant they declare
+# obeys the axiom ban, and all six are in the compiler's import closure.
 VENDOR=vendor/deepmind-arm64
 vendor_bytes() { "$LAKE" env lean --run "$PROOFS_DIR/vendor_bytes.lean" "$1"; }
 scan_vendored() { python3 "$PROOFS_DIR/lean_lex.py" scan-vendored --code-re "$CODE_TRUST_WORD_RE" "$COMPILER_WORD_RE|$EXTENSION_RE" "$@"; }
@@ -222,6 +223,17 @@ mapfile -t VENDOR_SRC < <(find "$VENDOR" -name '*.lean' | sort)
 W=$(scan_vendored "${VENDOR_SRC[@]}"); RC=$?
 [ "$RC" = 0 ] && [ -z "$W" ] && [ "${#VENDOR_SRC[@]}" = 6 ] && ok "all ${#VENDOR_SRC[@]} vendored sources obey the trust ban under their module header" \
   || no "vendored source scan (rc=$RC, ${#VENDOR_SRC[@]} files): $(printf '%s\n' "$W" | head -5 | tr '\n' '|')"
+PROOF_PKG=Arm64 population constants > "$TMP/vendor-consts.tsv" \
+  || { no "vendored constant enumeration failed"; finish; }
+B=$(banned "$TMP/vendor-consts.tsv"); A=$(declared "$TMP/vendor-consts.tsv")
+[ -s "$TMP/vendor-consts.tsv" ] && [ -z "$B$A" ] \
+  && ok "all $(wc -l < "$TMP/vendor-consts.tsv") vendored constants obey the axiom ban" \
+  || no "vendored banned dependencies: $B; declared axioms: $A"
+PROOF_PKG=Concrete PROOF_LIST_ROOT=Arm64 population imported > "$TMP/vendor-imported.txt" \
+  || { no "vendored import enumeration failed"; finish; }
+GAP=$(printf 'Arm64.Trusted.ISA.%s\n' Syntax Decode Memory State Float Eval | sort | comm -23 - <(sort -u "$TMP/vendor-imported.txt"))
+[ -z "$GAP" ] && ok "all six vendored modules are in the compiler's import closure" \
+  || no "vendored modules outside the compiler's closure: $GAP"
 # Controls on copies: each changes one thing, and the byte check or the scan reports exactly it.
 vendor_copy() { rm -rf "$TMP/vc"; cp -R "$VENDOR" "$TMP/vc"; }
 VE="$TMP/vc/Arm64/Trusted/ISA"
@@ -453,6 +465,8 @@ build_verified_scratch() {
 
 EX="$TMP/ex"; mkdir -p "$EX" || { no "could not create examples workspace"; finish; }
 cp lakefile.toml lean-toolchain lake-manifest.json "$EX"/ || { no "could not copy the Lake files"; finish; }
+# The vendored library has no examples; it is copied unchanged so the scratch library builds.
+mkdir -p "$EX/vendor" && cp -R "$VENDOR" "$EX/vendor/" || { no "could not copy the vendored library"; finish; }
 sed -i 's/^warningAsError = true$/warningAsError = false/' "$EX/lakefile.toml" \
   || { no "could not update scratch lakefile.toml"; finish; }
 cp "$ENUMERATOR" "$TMP/examples-enumerator.lean" || { no "could not copy examples enumerator"; finish; }

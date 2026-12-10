@@ -11,6 +11,8 @@ source): every constant in the selected library. The proof-integrity checks
   PROOF_PKG=Concrete …
       selects compiler constants/imported modules; the default is ConcreteSpec. ConcreteSpecEvidence
       selects evidence only, and SpecAndEvidence selects both specification and evidence for export.
+      Arm64 selects the vendored DeepMind AArch64 model (vendor/deepmind-arm64), for the trust ban's
+      axiom leg.
       An unknown package fails before any row is written.
   PROOF_MODE=encoded …
       one line per theorem: `<name as Lean writes it>\t<encoded name>` (encoding below). The first is
@@ -29,7 +31,8 @@ source): every constant in the selected library. The proof-integrity checks
       generated (simp auxiliaries `_simp_<i>_<j>`, equation lemmas), never one written in a source
       file, whatever its name. scripts/proofs/axioms.sh folds only these into their parents.
   PROOF_MODE=imported …
-      the selected source modules in the actual import closure of the selected root.
+      the selected source modules in the actual import closure of the selected root. With
+      PROOF_LIST_ROOT=Arm64 (the only other value), the vendored modules in that closure instead.
   PROOF_MODE=environment …
       the selected source modules in the environment used for constant and theorem queries.
   PROOF_MODE=decls PROOF_NAMES=<file> PROOF_OUT=<out> …
@@ -200,7 +203,7 @@ def rowSafe : Name → Bool
 #eval show CoreM Unit from do
   let env ← getEnv
   let pkgString := (← IO.getEnv "PROOF_PKG").getD "ConcreteSpec"
-  unless ["ConcreteSpec", "ConcreteSpecEvidence", "Concrete", "SpecAndEvidence"].contains pkgString do
+  unless ["ConcreteSpec", "ConcreteSpecEvidence", "Concrete", "SpecAndEvidence", "Arm64"].contains pkgString do
     throwError s!"unknown PROOF_PKG '{pkgString}'"
   let pkg := Name.mkSimple pkgString
   let mode := (← IO.getEnv "PROOF_MODE").getD "theorems"
@@ -257,8 +260,12 @@ def rowSafe : Name → Bool
         if s.startsWith "⟪example⟫" then
           rows := rows.push s!"{n}\t{" ".intercalate (((← collectAxioms n).map toString).qsort (· < ·)).toList}"
   else if mode == "imported" || mode == "environment" then
+    let listRoot ← match ← IO.getEnv "PROOF_LIST_ROOT" with
+      | none => pure pkg
+      | some "Arm64" => pure `Arm64
+      | some other => throwError s!"unknown PROOF_LIST_ROOT '{other}'"
     for m in env.header.moduleNames do
-      if m.getRoot == pkg || (pkg == `SpecAndEvidence &&
+      if m.getRoot == listRoot || (listRoot == `SpecAndEvidence &&
           (m.getRoot == `ConcreteSpec || m.getRoot == `ConcreteSpecEvidence)) then
         rows := rows.push (nm m)
   else

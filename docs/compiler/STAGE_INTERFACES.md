@@ -703,6 +703,16 @@ intermediate Memory program
 | `P_lean_runtime` | environment | external; Concrete.Native.LeanRuntimePublication; Concrete.Native.publicationIO_contract | the Lean runtime faithfully runs concrete, including executing IO.Process.output with AuthorizedJob.spawnArgs without unmodeled process creation or dynamic loading in startup or runtime libraries, the publication filesystem and stream effects in LeanRuntimePublication, and complete successful readDir enumeration | R-0521 / R-0552 (artifact correspondence) | — |
 | `P_output_directory_exclusive` | environment | Concrete.Premises.P_output_directory_exclusive; Concrete.Native.Publication.publishNew; Concrete.Native.Publication.commit; Concrete.Native.Publication.transaction; Concrete.Native.Publication.Contracts; Concrete.Native.Publication.commit_contract; Concrete.Native.Publication.transaction_contract; Concrete.Native.buildSelection; Concrete.Native.publicationIO; Concrete.Native.LeanRuntimePublication; Concrete.Native.publicationIO_contract; Concrete.Native.buildInto | other processes preserve the resolved destination and its ancestor entries from destination resolution through rename or cleanup, and likewise the owned stage from acquisition, including edits through filesystem aliases | Continuing build environment premise | — |
 
+The aarch64-linux machine model R-0754's checker will register is vendored, unmodified, under
+`vendor/deepmind-arm64/`: google-deepmind/code-verification's
+`Arm64/Trusted/ISA/{Syntax,Decode,Memory,State,Float,Eval}.lean` at commit
+`8c8d371f1962ac73435c8eb148678991f5c3470d` (Apache-2.0; `PROVENANCE` holds each file's SHA-256,
+which the trust ban checks, and the trust ban scans the sources and the axioms of every constant
+they declare). These definitions are trusted: once registered as the target's machine they are what
+`P_isa` states agrees with the hardware, and R-0746 qualifies them. Concrete's own `svc #0` relation
+over them (`Concrete.NativeImage.Arm64Svc`) is part of the process and system-call model, whose
+fidelity to Linux is the separate process-model premise R-0754 names; it is not registered either.
+
 The production platform reference registry is empty (LP0 / R-0505). The Lean kernel, Lean compiler, and Lean
 runtime assumptions apply to checking proofs and executing the distributed tool.
 Per-compilation correspondence evidence can reduce execution trust for the

@@ -246,3 +246,9 @@ no header edit is needed at Concrete's pin.
 
 Copied lines: 6,930 (`Syntax` 631, `Decode` 1,299, `Memory` 397, `State` 738, `Float` 793, `Eval`
 3,072), counted against slice 0's size budget apart from Concrete's own, as R-0754 requires.
+
+Concrete's `svc #0` relation over the vendored `State` (`Concrete/NativeImage/Syscall.lean`,
+`Concrete/NativeImage/Arm64Svc.lean`) is Concrete's own, written from the Linux v6.12 sources it
+cites; nothing in it comes from NoCompiler's or DeepMind's system-call handlers. The trust ban also
+reads every vendored constant's axioms (`PROOF_PKG=Arm64`) and checks that all six modules are in
+the compiler's import closure.

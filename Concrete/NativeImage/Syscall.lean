@@ -1,0 +1,192 @@
+import Concrete.NativeImage.LinuxEntry
+
+/-!
+# The Linux system calls of slice 0's checked images (R-0754)
+
+The owner's [2026-12-10 decision](../../docs/decisions.md#decided-2026-12-10-libc-target) gives
+slice 0's checked Linux images no libc: a Concrete-owned `_start` makes exactly two system calls,
+`write` and `exit_group`. This file is the part of their model that does not depend on the ISA,
+shared by every Linux architecture `LinuxEntry` knows (`Arch`); `Concrete.NativeImage.Arm64Svc`
+binds it to AArch64's `svc #0`, and the x86-64 port binds it to `syscall`.
+
+- `decode` reads a raw call (number and the first three argument registers) as a `Call`, and
+  refuses every other number (`decode_none_iff`).
+- `WriteOutcome.Allowed` is every return Linux may give `write(fd, buf, count)`: `k` bytes
+  delivered, `k ≤ count` and `k ≤ MAX_RW_COUNT`, with `k = 0` admitted (a call that makes no
+  progress is not excluded), or a failure `-errno` with `1 ≤ errno ≤ 4095` and nothing delivered.
+  A short write, an interruption (`EINTR`), a full pipe (`EAGAIN`), a closed reader (`EPIPE`) and a
+  bad descriptor (`EBADF`) are all among them; the model never chooses for the OS.
+- `Delivers` is what delivering `k` bytes reads: the buffer's first `k` bytes as the process can
+  read them, without wrapping past `2^64`.
+- `exitStatus` is the status a parent observes after `exit_group(code)`: `code mod 256`.
+
+This model admits every outcome these two calls have on Linux v6.12 for a single-threaded process
+(and some it never produces, such as `k = 0` for a positive count on most files); that it admits
+all of them is the process-model fidelity premise R-0754 names, not a theorem.
+
+Sources (tag `v6.12`): the generic system-call table `include/uapi/asm-generic/unistd.h`
+(`__NR_write` 64, `__NR_exit_group` 94, used by arm64), x86-64's
+`arch/x86/entry/syscalls/syscall_64.tbl` (`write` 1, `exit_group` 231), `MAX_RW_COUNT` in
+`include/linux/fs.h` (`INT_MAX & PAGE_MASK`), `MAX_ERRNO` in `include/linux/err.h` (4095), and
+`do_group_exit`'s `(exit_code & 0xff) << 8` in `kernel/exit.c`.
+-/
+
+namespace Concrete.NativeImage.Syscall
+
+open Concrete.NativeImage.LinuxEntry
+
+/-- The calls a checked slice-0 image may make, with their arguments as unsigned register values. -/
+inductive Call where
+  | write (fd buf count : Nat)
+  | exitGroup (code : Nat)
+  deriving DecidableEq, Repr
+
+/-- `__NR_write`. -/
+def nrWrite : Arch → Nat
+  | .aarch64 => 64
+  | .x86_64 => 1
+
+/-- `__NR_exit_group`. -/
+def nrExitGroup : Arch → Nat
+  | .aarch64 => 94
+  | .x86_64 => 231
+
+theorem nrWrite_ne_nrExitGroup (a : Arch) : nrWrite a ≠ nrExitGroup a := by
+  cases a <;> decide
+
+/-- The call a raw system call makes: its number `nr` and its first three argument registers.
+Every number other than `write`'s and `exit_group`'s is refused (`none`). -/
+def decode (a : Arch) (nr a0 a1 a2 : Nat) : Option Call :=
+  if nr = nrWrite a then some (.write a0 a1 a2)
+  else if nr = nrExitGroup a then some (.exitGroup a0)
+  else none
+
+theorem decode_write (a : Arch) (a0 a1 a2 : Nat) :
+    decode a (nrWrite a) a0 a1 a2 = some (.write a0 a1 a2) := by
+  simp [decode]
+
+theorem decode_exitGroup (a : Arch) (a0 a1 a2 : Nat) :
+    decode a (nrExitGroup a) a0 a1 a2 = some (.exitGroup a0) := by
+  simp [decode, Ne.symm (nrWrite_ne_nrExitGroup a)]
+
+/-- **Exactly two numbers are accepted**: every other call is refused. -/
+theorem decode_none_iff {a : Arch} {nr a0 a1 a2 : Nat} :
+    decode a nr a0 a1 a2 = none ↔ nr ≠ nrWrite a ∧ nr ≠ nrExitGroup a := by
+  unfold decode
+  split
+  · simp_all
+  · split <;> simp_all
+
+theorem decode_some_iff {a : Arch} {nr a0 a1 a2 : Nat} {c : Call} :
+    decode a nr a0 a1 a2 = some c ↔
+      (nr = nrWrite a ∧ c = .write a0 a1 a2) ∨ (nr = nrExitGroup a ∧ c = .exitGroup a0) := by
+  have hne := nrWrite_ne_nrExitGroup a
+  unfold decode
+  by_cases h₁ : nr = nrWrite a
+  · rw [ite_eq_left h₁]; constructor
+    · intro e; cases e; exact .inl ⟨h₁, rfl⟩
+    · rintro (⟨-, rfl⟩ | ⟨e, -⟩)
+      · rfl
+      · exact absurd (h₁.symm.trans e) hne
+  · rw [ite_eq_right h₁]
+    by_cases h₂ : nr = nrExitGroup a
+    · rw [ite_eq_left h₂]; constructor
+      · intro e; cases e; exact .inr ⟨h₂, rfl⟩
+      · rintro (⟨e, -⟩ | ⟨-, rfl⟩)
+        · exact absurd e h₁
+        · rfl
+    · rw [ite_eq_right h₂]; constructor
+      · intro e; cases e
+      · rintro (⟨e, -⟩ | ⟨e, -⟩)
+        · exact absurd e h₁
+        · exact absurd e h₂
+
+/-- `MAX_RW_COUNT` for a page size: `INT_MAX & PAGE_MASK`. -/
+def maxRwCount (page : Nat) : Nat := (2 ^ 31 - 1) / page * page
+
+/-- `MAX_ERRNO`: a return word in `[2^64 - 4095, 2^64)` is `-errno`. -/
+def maxErrno : Nat := 4095
+
+/-- What a `write` call returns. -/
+inductive WriteOutcome where
+  /-- `k` bytes delivered, in order, from the start of the buffer. -/
+  | delivered (k : Nat)
+  /-- Failure with this `errno`; nothing delivered. -/
+  | failed (errno : Nat)
+  deriving DecidableEq, Repr
+
+namespace WriteOutcome
+
+/-- The outcomes Linux allows for `write(fd, buf, count)` on a profile with this page size. -/
+def Allowed (page count : Nat) : WriteOutcome → Prop
+  | .delivered k => k ≤ count ∧ k ≤ maxRwCount page
+  | .failed errno => 1 ≤ errno ∧ errno ≤ maxErrno
+
+/-- The number of bytes delivered. -/
+def count : WriteOutcome → Nat
+  | .delivered k => k
+  | .failed _ => 0
+
+/-- The 64-bit return word: the count, or `-errno` in two's complement. -/
+def ret : WriteOutcome → Nat
+  | .delivered k => k
+  | .failed errno => 2 ^ 64 - errno
+
+/-- `EINTR`: always an allowed outcome, so a `write` call always has one. -/
+theorem allowed_eintr (page count : Nat) : Allowed page count (.failed 4) := by
+  simp [Allowed, maxErrno]
+
+theorem count_le {page n : Nat} {o : WriteOutcome} (h : o.Allowed page n) : o.count ≤ n := by
+  cases o with
+  | delivered k => exact h.1
+  | failed => exact Nat.zero_le _
+
+/-- The return word is a 64-bit value. -/
+theorem ret_lt {page n : Nat} {o : WriteOutcome} (h : o.Allowed page n) : o.ret < 2 ^ 64 := by
+  cases o with
+  | delivered k =>
+    have := h.2; have : maxRwCount page ≤ 2 ^ 31 - 1 := Nat.div_mul_le_self _ _
+    simp only [ret]; omega
+  | failed e => have := h.1; simp only [ret]; omega
+
+/-- A failure's return word is never a count Linux can deliver, so the caller can tell them apart. -/
+theorem ret_failed_gt {page n e : Nat} (h : (WriteOutcome.failed e).Allowed page n) :
+    maxRwCount page < (WriteOutcome.failed e).ret := by
+  have := h.2; have : maxRwCount page ≤ 2 ^ 31 - 1 := Nat.div_mul_le_self _ _
+  simp only [ret, maxErrno] at *; omega
+
+end WriteOutcome
+
+/-- `bytes` are the bytes at `buf`, `buf + 1`, …, each readable to the process (`get`), the last
+below `2^64`. -/
+def Delivers (get : Nat → Option UInt8) (buf : Nat) (bytes : List UInt8) : Prop :=
+  buf + bytes.length ≤ 2 ^ 64 ∧ ∀ i (h : i < bytes.length), get (buf + i) = some bytes[i]
+
+/-- Delivering nothing reads nothing. -/
+theorem delivers_nil (get : Nat → Option UInt8) {buf : Nat} (h : buf ≤ 2 ^ 64) :
+    Delivers get buf [] :=
+  ⟨by simpa using h, fun _ h => absurd h (Nat.not_lt_zero _)⟩
+
+/-- The bytes delivered are determined by the memory: two deliveries of the same length agree. -/
+theorem delivers_unique {get : Nat → Option UInt8} {buf : Nat} {b₁ b₂ : List UInt8}
+    (h₁ : Delivers get buf b₁) (h₂ : Delivers get buf b₂) (hl : b₁.length = b₂.length) : b₁ = b₂ := by
+  apply List.ext_getElem hl
+  intro i hi₁ hi₂
+  have e₁ := h₁.2 i hi₁; have e₂ := h₂.2 i hi₂
+  rw [e₁] at e₂; exact Option.some.inj e₂
+
+/-- The exit status a parent observes after `exit_group(code)` (`WEXITSTATUS`). -/
+def exitStatus (code : Nat) : Nat := code % 256
+
+theorem exitStatus_lt (code : Nat) : exitStatus code < 256 := Nat.mod_lt _ (by decide)
+
+/-- A result word below 256 is its own exit status, as the no-libc entry passes it. -/
+theorem exitStatus_of_lt {code : Nat} (h : code < 256) : exitStatus code = code := Nat.mod_eq_of_lt h
+
+/-- On the page sizes the reader admits, `MAX_RW_COUNT` is `2^31 - page`: `0x7ffff000` for 4 KiB
+pages. -/
+theorem maxRwCount_wf {p : Elf64.Profile} (wf : p.WellFormed) :
+    maxRwCount p.pageSize = 2 ^ 31 - p.pageSize := by
+  rcases wf.pageSize with h | h | h <;> rw [h] <;> decide
+
+end Concrete.NativeImage.Syscall
