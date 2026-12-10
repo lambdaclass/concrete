@@ -1832,6 +1832,18 @@ completeness on the erasable fragment (`ErasableFragment`, a predicate on SSA ca
 remaining lemma is `release_covers`), and receipt replay bound to the ordered endpoints, stated as
 Lean signatures for the 7d.4 branch.
 
+Size against the plan (rule 10, a recorded overrun). Brief-v2 estimated step 8 at 750–1,350
+lines. Measured with `git diff --shortstat` from `bfbdd3e87`, the parent of the step's first
+commit `06762c53b`, to `b36ef4a66`: the step's modules (`Concrete/SSA/ZSTErasure.lean` and
+`Concrete/SSA/ZSTErasure/`) add 12,354 and remove 91 lines, net +12,263, and the registration and
+controls (`Concrete/Driver/Slice1.lean`, `ConcreteChecks/StageInterfaces/ZSTErasure.lean`,
+`ConcreteChecks/StageInterfaces/ZSTCertificate.lean`) add 722 and remove 37, net +685. The port of
+the formation and account proofs in `035dcfc9a` (`ZSTErasure/WF.lean`, `ZSTErasure/Account.lean`)
+alone adds 2,046 lines, above the estimate's upper end. The step's modules alone net about nine
+times its upper estimate, mostly from the two-way stuttering simulation and its projection lemmas,
+so the overrun is large: under rule 10 it is a non-blocking finding escalated to the coordinator and the owner. The
+figures exclude goldens and documentation.
+
 #### Equation ownership and manifest
 
 The equation-owner lines of the Contracts and Pipeline definitions move back into their
