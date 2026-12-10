@@ -121,14 +121,20 @@ if [ "$first_root" != "$answer_root" ] || [ "$second_root" != "$answer_root" ] |
 fi
 ok "manifest rows: resolved con: sources and expectations inside $manifest_tests_dir/$manifest_name"
 
+# setup_incomplete LOG WHAT: a setup tool (Lake, Lean) failed before any check ran. That says
+# nothing about the compiler under test: the run is INCOMPLETE (exit 3, as for a run that did not
+# finish), never a failed check (tests.sh records a nested exit 3 as INCOMPLETE).
+setup_incomplete() {
+  tail -n 200 "$1" >&2
+  echo "dual_route_harness: INCOMPLETE: $2 failed; not a pass" >&2
+  exit 3
+}
+
 # Ensure the Lean library, public CLI, and LCB tool are built.
 dual_route_bounded 1800 lake build Concrete concrete lean-compiler-backend/lcb \
-  >"$work/lake-build.log" 2>&1 || {
-  tail -n 200 "$work/lake-build.log" >&2
-  echo "dual_route_harness: lake build failed" >&2
-  exit 1
-}
-dual_route_compile_emitter
+  >"$work/lake-build.log" 2>&1 || setup_incomplete "$work/lake-build.log" "lake build"
+dual_route_compile_emitter 2>"$work/emitter.log" ||
+  setup_incomplete "$work/emitter.log" "elaborating the dual-route emitter"
 
 # The catalog projection writes the expected receipt to its own output file, so Lake's or Lean's
 # stdout never becomes receipt bytes.
@@ -136,9 +142,7 @@ receipt_lean=scripts/checks/compiler/runtime_premises.lean
 rm -f -- "$DUAL_ROUTE_RUNTIME_PREMISES"
 if ! dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake lean "$receipt_lean" -- --run "$receipt_lean" \
     "$DUAL_ROUTE_RUNTIME_PREMISES" >"$work/runtime-premises.log" 2>&1; then
-  cat "$work/runtime-premises.log" >&2
-  echo "dual_route_harness: writing the expected runtime receipt failed" >&2
-  exit 1
+  setup_incomplete "$work/runtime-premises.log" "writing the expected runtime receipt"
 fi
 if [ ! -s "$DUAL_ROUTE_RUNTIME_PREMISES" ]; then
   cat "$work/runtime-premises.log" >&2

@@ -15,7 +15,7 @@
 #     OUT.stdout, OUT.stderr;
 #   judge EXPECTED_DIR OBS: the observation OBS.* equals the expectation, byte for byte;
 #   build NAME LOG CMD...: run CMD, or print LOG and fail the gate (recorded as step build_step,
-#     default `build`; `cli` for a public CLI build, whose status is the CLI's);
+#     default `build`; `cli` for a public CLI build, recorded by its class, cli_class);
 #   manifest_rows: validated rows, with the bir: inventory checked against the emitter;
 #   cap_out: copy stdin to stdout, failing above 1 MiB: every command output a gate captures
 #     into a variable goes through it, so no producer can grow the gate's shell (which may run
@@ -24,7 +24,9 @@
 #     CONCRETE_TEST_OUTCOMES (nothing when it is unset), for a caller that classifies a run from
 #     statuses the gate controls instead of its output (scripts/checks/compiler/wrong_compiler.lean).
 #     The gate records `library build RC` (the build of Concrete), `NAME build RC` for each `build`
-#     (a row's native build among them; `NAME cli RC` for a public CLI build of a row),
+#     (a row's native build among them; `NAME cli CLASS` for a public CLI build of a row, CLASS
+#     from cli_class: `ok`, `refusal CODE`, `replay-differs`, `tool-failure` or `timeout`; `NAME
+#     cli-limit CLASS` for a CLI build that a row expects the compiler to refuse at a limit),
 #     `NAME emit RC` for each source or BIR row's emit,
 #     `NAME llvm|lcb ok|differs|incomplete` for each judged run, and on exit `gate fail F` (the
 #     gate's `fail` flag) and `gate exit RC` (its final status). The variable is not passed on to
@@ -138,13 +140,43 @@ judge() {
     cmp -s "$1/status" "$2.status" && cmp -s "$1/stderr" "$2.stderr" && [ ! -s "$2.stdout" ]
 }
 
+# cli_class RC LOG: the class of a public CLI build that exited RC with its streams in LOG, read
+# from the bounded run's outcome and the CLI's first diagnostic line, never from the status alone
+# (exit 2 is both a limit and a tool failure, `Refusal.exitCode`):
+#   ok              RC 0;
+#   timeout         the bounded run did not finish (bounded_is_incomplete);
+#   replay-differs  the comparison of a native build's outputs with its pinned replay
+#                   (`Native.buildSelection`) refused the build: exit 2 and exactly that diagnostic
+#                   line (a difference in the tools' pins is a tool failure);
+#   refusal CODE    exit 1 to 4 with a public code other than TOOL-FAILURE: the compiler refuses;
+#   tool-failure    anything else: a TOOL-FAILURE diagnostic (a failed link, an unavailable tool),
+#                   a status outside 1 to 4 or no coded diagnostic.
+cli_class() {
+  local rc=$1 first code
+  if [ "$rc" = 0 ]; then echo ok; return; fi
+  if bounded_is_incomplete "$rc"; then echo timeout; return; fi
+  first=$(head -n 1 "$2" | cap_out) || { echo tool-failure; return; }
+  if [ "$rc" = 2 ] && [[ "$first" =~ ^TOOL-FAILURE:\ incomplete\ \((llvm|lcb)\ native\ build\ differs\ from\ its\ pinned\ replay\)$ ]]; then
+    echo replay-differs; return
+  fi
+  if [[ "$rc" =~ ^[1-4]$ && "$first" =~ ^([A-Z][A-Z0-9]*(-[A-Z0-9]+)*):\ . ]]; then
+    code=${BASH_REMATCH[1]}
+    if [ "$code" != TOOL-FAILURE ]; then echo "refusal $code"; return; fi
+  fi
+  echo tool-failure
+}
+
 build() {
   local name=$1
   local log=$2
   local rc=0
   shift 2
   "$@" >"$log" 2>&1 || rc=$?
-  record_outcome "$name" "${build_step:-build}" "$rc"
+  if [ "${build_step:-build}" = cli ]; then
+    record_outcome "$name" cli "$(cli_class "$rc" "$log")"
+  else
+    record_outcome "$name" "${build_step:-build}" "$rc"
+  fi
   [ "$rc" = 0 ] || { cat "$log" >&2; echo "slice0: $name: build failed: $*" >&2; exit 1; }
 }
 

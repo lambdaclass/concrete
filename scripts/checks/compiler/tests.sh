@@ -545,6 +545,9 @@ check_backend_limit() {
   bounded "$native_secs" "${cli[@]}" \
     build "$path" -o "$d/lcb" --backend lcb \
     >"$d/lcb.stdout" 2>"$d/lcb.stderr" || rc=$?
+  # The expected limit refusal, recorded by its class apart from a `cli` build (a tool failure or
+  # a timeout here is not the compiler's refusal; scripts/checks/compiler/wrong_compiler.lean).
+  record_outcome "$path [lcb]" cli-limit "$(cli_class "$rc" "$d/lcb.stderr")"
   count=$((count + 1))
   if cli_resource_refused "$d" "$rc" "$d/lcb-expected.stderr"; then
     echo "ok   $path [lcb]: $(cat "$d/lcb.stderr")"

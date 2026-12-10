@@ -12,7 +12,9 @@ a time in a scratch worktree of the revision under test, then records what stops
    lies in a theorem or lemma (`buildKill`), and `examples only, no theorem` or `no theorem error`
    otherwise;
 3. otherwise `lake build` of the default targets, which adds the kernel-evaluated fixtures of
-   `Concrete.Certificate` and `ConcreteChecks`; a failure there names `fixtures`;
+   `Concrete.Certificate` and `ConcreteChecks`; a failure there names `fixtures`, and for a
+   control it is `CONTROL FAILED` before any row or witness runs. Then `lake build concrete`,
+   which the theorem build has already built: a failure there is a tool's (`INCOMPLETE`);
 4. the registered rows: `scripts/checks/compiler/tests.sh rows` on the checkout's own
    `tests/manifest.tsv` (every row through the registered emitter and both native backends, the
    CLI cases, the manifest controls and the dual-route harness). A failing check names `rows`,
@@ -23,13 +25,19 @@ a time in a scratch worktree of the revision under test, then records what stops
 6. the mutant's CLI witnesses: `concrete build` on a witness source, both backends, compared with
    the observation the pristine compiler gives.
 
-`tests.sh` is read from statuses it controls, never from its output: it appends outcome records
-to the file `CONCRETE_TEST_OUTCOMES` names (`record_outcome`, `lib/slice0_common.sh`), and its
-exit status 3 means INCOMPLETE (a bounded run or a nested gate did not finish). A row's emit
-status (`slice0_bir.lean`: 19 the compiler refuses, 1 and 10 to 18 an observation differs, any
-other a tool failure; `emitClass`), its native build status and its judged runs decide its class
-(`rowClass`). A timeout, a lost run, a tool failure or a native build that fails makes the verdict
-`INCOMPLETE`, never a refusal or a kill.
+`tests.sh` is read from statuses and classes it records, never from its output: it appends outcome
+records to the file `CONCRETE_TEST_OUTCOMES` names (`record_outcome`, `lib/slice0_common.sh`),
+and its exit status 3 means INCOMPLETE (a bounded run or a nested gate did not finish, or the
+nested dual-route harness's Lake or Lean setup failed). A row's emit status (`slice0_bir.lean`:
+19 the compiler refuses, 1 and 10 to 18 an observation differs, any other a tool failure;
+`emitClass`), its native build status and its judged runs decide its class (`rowClass`). A public
+CLI build of a row is recorded by its class (`cli_class` in `lib/slice0_common.sh`, read as
+`CliClass`), never by its exit status, which is 2 for a limit and for a tool failure alike: a
+refusal with a public code other than `TOOL-FAILURE`, the replay comparison's refusal, a tool
+failure (any other `TOOL-FAILURE`, such as a failed link, or a failure without a coded
+diagnostic) or a timeout. A timeout, a lost run, a tool failure or a native build that fails makes
+the verdict `INCOMPLETE`, never a refusal or a kill. The same holds for the CLI witnesses
+(`observeCli`).
 
 The verdict names the registered checks that fail (`seal`, `fixtures`, `rows`) and what the mutant
 does to programs (`Effect`): a different observation (`miscompiles`), a compile-time refusal of a
@@ -42,10 +50,11 @@ successful runs) allow. A mutant that miscompiles while every registered check p
 pin bytes and outputs of particular programs, so the theorems themselves admit it.
 The `pristine` entry is the positive control: no change, every step above must pass and every
 witness of the catalogue must match. Every control (`control`, the pristine one included) must
-get its required verdict and evidence on every path a measurement can end (`controlled`): a
-planted survivor must be reported as one, and a planted replay difference must be refused by the
-replay comparison's own message. A control that does not build, or ends with any other final
-verdict, is `CONTROL FAILED`, and the run exits 2.
+get its required verdict and evidence, with the seal and both builds passing, on every path a
+measurement can end (`controlled`): a planted survivor must be reported as one, and a planted
+replay difference must be refused by the replay comparison's own message. A control whose seal or
+build fails, or that ends with any other final verdict, is `CONTROL FAILED`, and the run exits 2.
+The rules are checked by controls when this file elaborates (`Controls`).
 
 Usage, from the repository root inside `nix develop`, after `lake build` and `lake build concrete`:
 
@@ -54,23 +63,26 @@ Usage, from the repository root inside `nix develop`, after `lake build` and `la
     lake env lean --run scripts/checks/compiler/wrong_compiler.lean [--jobs N] [--out DIR] [--resume] [ID...]
 
 `--check` confirms, without building, that every mutant's site occurs exactly once at the
-checkout. A run creates (or reuses) two scratch worktrees under `DIR` (default
+checkout, and that the tool identity changes with the CLI's environment inputs
+(`toolIdentityControl`). A run creates (or reuses) two scratch worktrees under `DIR` (default
 `.lake/wrong-compiler`, excluded from the copy of `.lake`), resets each from the checkout's `HEAD`
 and its `.lake` before every mutant, and writes the logs under `DIR/results`. Every result is
 appended to `DIR/results/results.tsv` as one row carrying its key: the commit and tree it
 measured, the host target and the SHA-256 of the tool identity (`toolIdentity`, written to
-`DIR/results/tools-DIGEST.txt`). The file is never rewritten. It is refused, and the run does not
-start, when its header differs, when its last row has no newline (an interrupted append) or when
-any row is malformed (`parseResult`). A run refuses to start when a tracked file differs from
+`DIR/results/tools-DIGEST.txt`; it covers the CLI's environment inputs and the native tool
+policy's contents). The file is never rewritten. It is refused, and the run does not start, when
+its header differs, when its last row has no newline (an interrupted append) or when any row is
+malformed (`parseResult`: twelve fields, a verdict of a form the runner writes). A run refuses to start when a tracked file differs from
 `HEAD`: the worktrees measure `HEAD`, and the registry and the runner are files of that tree, so
 the tree fixes the compiler, the mutant definitions and the verdict rules a row was measured with.
 The worktrees can be removed (`git worktree remove --force DIR/slotN`) after a run; the next run
 recreates them. Every step runs under the gates' watchdog (`bounded`, see `limits`); a step that
 does not finish makes the verdict `INCOMPLETE`, never a kill or a pass.
 `--resume` takes, for each mutant, its latest row in `results.tsv` (failed attempts included) and
-skips the mutant only when that row has the current tree, host and tool identity and its verdict
-is final (not `INCOMPLETE`, `HARNESS ERROR` or `CONTROL FAILED`); the pristine control is rerun
-unless it is skipped so. `--jobs` (default 2, at most 2 under CLAUDE.md's limit on concurrent heavy runs) is
+skips the mutant only when that row has the current commit, tree, host and tool identity, its
+verdict is final (not `INCOMPLETE`, `HARNESS ERROR` or `CONTROL FAILED`) and, for a control, the
+row still meets the control's requirement (`reusable`); the pristine control is rerun unless it
+is skipped so. `--jobs` (default 2, at most 2 under CLAUDE.md's limit on concurrent heavy runs) is
 the number of mutants built at once. Every Lean process runs with `LEAN_NUM_THREADS=4`.
 The results table and its reading are in `docs/slice0/WRONG_COMPILER.md`.
 -/
@@ -597,36 +609,56 @@ def writeWitnesses (slot : FilePath) (m : Mutant) : IO Unit := do
   | [before, after] => IO.FS.writeFile (slot / witnessManifest) (before ++ header ++ extra ++ after)
   | _ => throw (IO.userError "tests/manifest.tsv does not have exactly one header line")
 
+/-- Whether `code` has the form of a public code (`CORE-CHECK`, `TOOL-FAILURE`). -/
+def publicCode (code : String) : Bool :=
+  !code.isEmpty && code.all fun c => c.isUpper || c.isDigit || c == '-'
+
 /-- Whether a diagnostic line starts with a public code (`CORE-CHECK: …`, `TOOL-FAILURE: …`). -/
 def coded (line : String) : Bool :=
   match line.splitOn ": " with
-  | code :: _ :: _ => !code.isEmpty && code.all fun c => c.isUpper || c.isDigit || c == '-'
+  | code :: _ :: _ => publicCode code
   | _ => false
 
+/-- The diagnostic line of the native build's replay comparison (`Native.buildSelection`) when
+a build's outputs differ from its pinned replay: the one `TOOL-FAILURE` the runner reads as the
+compiler's own refusal (the C2 control plants it). `cli_class` in `lib/slice0_common.sh` matches
+the same line for the gate's `cli` records. -/
+def replayRefusal (line : String) : Bool :=
+  ["llvm", "lcb"].any fun b =>
+    line == s!"TOOL-FAILURE: incomplete ({b} native build differs from its pinned replay)"
+
 /-- The `concrete build` observation of one witness on both backends (`lcb exit S stderr N; llvm
-exit S stderr N`). A failed build is `refused CODE: DIAGNOSTIC` when it exits with one of the
-CLI's refusal classes (`Refusal.exitCode`: 1 to 4) and a coded diagnostic, and `crashed CODE: …`
-otherwise. `none`: the build or a run did not finish within its bound (the watchdog's status, not
-the program's: a program may itself exit 124 or 137). -/
-def observeCli (base slot : FilePath) (name : String) (secs : Nat) : IO (Option String) := do
+exit S stderr N`), or why it says nothing about the compiler (`.error`, an `INCOMPLETE`
+reason). A failed build is `refused CODE: DIAGNOSTIC` when it exits with one of the CLI's refusal
+classes (`Refusal.exitCode`: 1 to 4) and a coded diagnostic whose code is not `TOOL-FAILURE`, or
+when the diagnostic is the replay comparison's (`replayRefusal`). Any other `TOOL-FAILURE` (a
+failed link, an unavailable tool) is a tool failure, an error. A build that fails without a refusal
+class and a coded diagnostic is `crashed CODE: …`: the CLI runs here directly, not through a
+wrapper, so that is the compiler's own failure. A build or run that does not finish within its
+bound is an error too (the watchdog's status, not the program's: a program may itself exit 124 or
+137). -/
+def observeCli (base slot : FilePath) (name : String) (secs : Nat) : IO (Except String String) := do
   let out := s!"wc-out/{name}"
   let built ← bounded base slot secs 60
     s!"rm -rf {out} && mkdir -p wc-out && exec .lake/build/bin/concrete build {witnessPath name} -o {out}"
-  let some code := built.code | return none
+  let some code := built.code | return .error s!"concrete build {name} did not finish within {secs} s"
   if code != 0 then
     let diagnostic := ((lines built.out).filter fun l =>
       !l.startsWith "language-rules" && !l.trimAscii.isEmpty).headD ""
     let diagnostic := diagnostic.trimAscii.toString
+    if code == 2 && replayRefusal diagnostic then return .ok s!"refused {code}: {diagnostic}"
     if [1, 2, 3, 4].contains code.toNat && coded diagnostic then
-      return some s!"refused {code}: {diagnostic}"
-    return some s!"crashed {code}: {clip 200 (tailLines 1 built.out)}"
+      if diagnostic.startsWith "TOOL-FAILURE: " then
+        return .error s!"concrete build {name}: a tool failure: {clip 200 diagnostic}"
+      return .ok s!"refused {code}: {diagnostic}"
+    return .ok s!"crashed {code}: {clip 200 (tailLines 1 built.out)}"
   let mut parts := []
   for backend in ["lcb", "llvm"] do
     let r ← bounded base slot 10 5 s!"exec {out}/{backend}.exe 2>{out}/{backend}.stderr >/dev/null"
-    let some status := r.code | return none
+    let some status := r.code | return .error s!"{name}: the {backend} executable did not finish within 10 s"
     let bytes := (← IO.FS.readBinFile (slot / out / s!"{backend}.stderr")).size
     parts := parts ++ [s!"{backend} exit {status} stderr {bytes}"]
-  return some ("; ".intercalate parts)
+  return .ok ("; ".intercalate parts)
 
 /-- The `x86_64-linux`-style target of the host, as `slice0_common.sh` selects it. -/
 def hostTarget (slot : FilePath) : IO String := do
@@ -817,6 +849,30 @@ def rowClass (records : List Record) (name : String) : RowClass :=
       | some c => .incomplete s!"the native build exited {c} (a tool failure or a crash of the mutated LCB command line; not classified)"
     | some c => c
 
+/-- The class `cli_class` (`lib/slice0_common.sh`) records for a public CLI build of a row (step
+`cli`) or for the CLI build a row expects to be refused at a limit (step `cli-limit`). -/
+inductive CliClass where
+  | ok
+  /-- The compiler refuses: exit 1 to 4 with this public code, never `TOOL-FAILURE`. -/
+  | refusal (code : String)
+  /-- The replay comparison's refusal (`replayRefusal`). -/
+  | replayDiffers
+  /-- A `TOOL-FAILURE` other than the replay comparison's, or a failure without a refusal class
+  and a coded diagnostic: nothing about the compiler. -/
+  | toolFailure
+  /-- The bounded build did not finish. -/
+  | timeout
+
+/-- A recorded class, or `none` for a value `cli_class` never writes. -/
+def CliClass.parse : String → Option CliClass
+  | "ok" => some .ok
+  | "replay-differs" => some .replayDiffers
+  | "tool-failure" => some .toolFailure
+  | "timeout" => some .timeout
+  | value => match value.splitOn " " with
+    | ["refusal", code] => if publicCode code && code != "TOOL-FAILURE" then some (.refusal code) else none
+    | _ => none
+
 /-- A `tests.sh rows` run read from its exit status and records: `.error` says why it is
 `INCOMPLETE` or a `HARNESS ERROR`. -/
 structure RowsRun where
@@ -827,13 +883,14 @@ structure RowsRun where
   failFlag : Bool
   /-- Each row with records, and its class. -/
   rows : List (String × RowClass)
-  /-- The run stopped at a row the compiler refuses: its emit exited 19 or its public CLI build
-  with a refusal class, and that is the last record. -/
+  /-- The run stopped at a row the compiler refuses: its emit exited 19 or its public CLI build's
+  class is a refusal (`CliClass.refusal` or `.replayDiffers`), and that is the last record. -/
   stoppedByRefusal : Option String
 
 /-- Read a `tests.sh rows` run. Its exit status 3 is the gate's INCOMPLETE (a bounded run, or a
-nested gate, did not finish), and the status must be the one it recorded. A row whose records
-show a timeout or a tool failure makes the run incomplete too. -/
+nested gate, did not finish or could not set up), and the status must be the one it recorded. A
+row whose records show a timeout or a tool failure makes the run incomplete too, and so does a
+public CLI build whose class (`CliClass`) is a tool failure or a timeout. -/
 def readRows (r : Run) (records : List Record) : Except (String × String) RowsRun := do
   let some code := r.code | throw ("INCOMPLETE", "did not finish within its bound")
   let some exit := recorded records "gate" "exit" | throw ("HARNESS ERROR", s!"exited {code} without recording its exit")
@@ -848,16 +905,23 @@ def readRows (r : Run) (records : List Record) : Except (String × String) RowsR
   for r in records do
     if r.step == "build" && r.name != "library" && !names.contains r.name && r.value != "0" then
       throw ("INCOMPLETE", s!"{r.name}: build exited {r.value}")
-  -- A public CLI build of a row (`cli`) exits with one of the CLI's refusal classes (1 to 4,
-  -- `Refusal.exitCode`) when the compiler refuses it; any other failure is a crash or a tool's.
+  -- A public CLI build is read by its recorded class, never by its exit status (exit 2 is both a
+  -- limit and a tool failure, `Refusal.exitCode`).
   for r in records do
-    if r.step == "cli" && !(["0", "1", "2", "3", "4"].contains r.value) then
-      throw ("INCOMPLETE", s!"{r.name}: the CLI exited {r.value}")
+    if r.step == "cli" || r.step == "cli-limit" then
+      match CliClass.parse r.value with
+      | none => throw ("HARNESS ERROR", s!"{r.name}: an unknown CLI class `{clip 40 r.value}`")
+      | some .toolFailure => throw ("INCOMPLETE", s!"{r.name}: the CLI build failed with a tool failure")
+      | some .timeout => throw ("INCOMPLETE", s!"{r.name}: the CLI build did not finish")
+      | some _ => pure ()
   let last := (records.filter (·.name != "gate")).getLast?
+  let refusedByCli (r : Record) : Bool :=
+    r.step == "cli" && match CliClass.parse r.value with
+      | some (.refusal _) | some .replayDiffers => true
+      | _ => false
   let stoppedByRefusal := match last with
     | some r =>
-      if exit != 0 && ((r.step == "emit" && r.value == "19") || (r.step == "cli" && r.value != "0"))
-      then some r.name else none
+      if exit != 0 && ((r.step == "emit" && r.value == "19") || refusedByCli r) then some r.name else none
     | none => none
   let failFlag := recorded records "gate" "fail" == some 1
   let runnable := library == 0
@@ -905,6 +969,18 @@ def measure (base slot out : FilePath) (m : Mutant) : IO Verdict := do
     -- A control must build: its required verdict needs the steps below.
     let verdict := if m.control.isSome then "CONTROL FAILED: the theorem build fails" else buildKill sealOk errors
     return verdictOf "not run (the theorem build fails)" "not run" verdict
+  -- A control's required verdict is read only after every build passes: a failed default build
+  -- stops it here, before the rows and the witnesses (`controlled` also refuses, on every path,
+  -- a control verdict whose seal or build failed).
+  if m.control.isSome && !buildOk then
+    IO.FS.writeFile (logs / "witness.log") "not run"
+    return verdictOf "not run (the default build fails)" "not run" "CONTROL FAILED: the default build fails"
+  -- The CLI the witnesses run. The theorem build has built it, so a failure here is a tool's.
+  let cli ← bounded base slot cliLimit 60 "lake build concrete"
+  let some cliCode := cli.code | return incomplete "lake build concrete" cliLimit
+  if cliCode != 0 then
+    return verdictOf "not run" "not run"
+      s!"INCOMPLETE: lake build concrete failed after the theorem build passed: {clip 200 (tailLines 1 cli.out)}"
   -- The registered rows, on the checkout's own manifest and `tests/`.
   let registeredRecords := logs / "rows-outcomes.tsv"
   if ← registeredRecords.pathExists then IO.FS.removeFile registeredRecords
@@ -918,6 +994,10 @@ def measure (base slot out : FilePath) (m : Mutant) : IO Verdict := do
   let rowsRun ← match readRows registered records with
     | .ok run => pure run
     | .error (kind, why) => return verdictOf "?" "not run" s!"{kind}: tests.sh rows {why}"
+  -- `tests.sh` builds the library `Concrete`, which the default build has built.
+  if buildOk && !rowsRun.runnable then
+    return verdictOf "?" "not run"
+      "INCOMPLETE: tests.sh's build of the library Concrete failed after the default build passed"
   -- `tests.sh` builds the library `Concrete` first, which holds the `Concrete.Certificate`
   -- fixtures: when they fail, no row runs, so the rows neither pass nor stop the mutant.
   let rowDiffers := (rowsRun.rows.filter fun (_, c) => c matches .differs).map (·.1)
@@ -972,12 +1052,11 @@ def measure (base slot out : FilePath) (m : Mutant) : IO Verdict := do
       | .error why => return verdictOf rowsVerdict "?" s!"INCOMPLETE: {why}"
       | .ok failures =>
         effects := effects ++ failures.map fun (c, l) => (if c matches .refused then .refuses else .miscompiles, l)
-  let cli ← bounded base slot cliLimit 60 "lake build concrete"
-  let some cliCode := cli.code | return incomplete "lake build concrete" cliLimit
-  if cliCode != 0 then throw (IO.userError s!"{m.id}: the CLI does not build\n{tailLines 20 cli.out}")
   for w in m.witnesses do
     if let .cli name _ expected := w then
-      let some observed ← observeCli base slot name cliLimit | return incomplete s!"concrete build {name}" cliLimit
+      let observed ← match ← observeCli base slot name cliLimit with
+        | .ok observed => pure observed
+        | .error why => return verdictOf rowsVerdict "?" s!"INCOMPLETE: {why}"
       if observed != expected then
         effects := effects ++ [(cliEffect observed expected, s!"{name}: {observed} (pristine: {expected})")]
   let witnessText :=
@@ -1010,13 +1089,15 @@ def final (verdict : String) : Bool :=
   !verdict.startsWith "INCOMPLETE" && !verdict.startsWith "HARNESS ERROR" &&
     !verdict.startsWith "CONTROL FAILED"
 
-/-- A control's requirement, on every verdict `measure` returns: a final verdict must have the
-control's required prefix and its witness text the required evidence, or it is `CONTROL FAILED`
-(the run then exits 2 and `--resume` reruns it). A control's verdict is never a kill. -/
+/-- A control's requirement, on every verdict `measure` returns: a final verdict must have passed
+the seal and every build, have the control's required prefix and its witness text the required
+evidence, or it is `CONTROL FAILED` (the run then exits 2 and `--resume` reruns it). A control's
+verdict is never a kill. -/
 def controlled (m : Mutant) (v : Verdict) : Verdict :=
   match m.control with
   | some (required, evidence) =>
-    if final v.verdict && !(v.verdict.startsWith required && (v.witness.splitOn evidence).length > 1) then
+    if final v.verdict && !(v.sealCheck == "pass" && v.build == "pass" &&
+        v.verdict.startsWith required && (v.witness.splitOn evidence).length > 1) then
       { v with verdict := s!"CONTROL FAILED: {v.verdict}" }
     else v
   | none => v
@@ -1032,6 +1113,7 @@ structure Key where
   tree : String
   host : String
   tools : String
+  deriving BEq
 
 def resultsHeader : String :=
   "id\tverdict\tcommit\ttree\thost\ttools\tseal\tbuild\tfailing modules\tfirst errors [enclosing declaration]\trows\twitness\n"
@@ -1051,31 +1133,45 @@ def lowerHex (n : Nat) (s : String) : Bool :=
 
 def hosts : List String := ["x86_64-linux", "aarch64-linux", "aarch64-macos"]
 
-/-- The first words a verdict can have. -/
-def verdictPrefixes : List String :=
-  ["control ok", "CONTROL FAILED", "SURVIVOR", "killed: ", "CRASHES", "REFUSES A VALID PROGRAM",
-    "INCOMPLETE", "not stopped", "HARNESS ERROR"]
+/-- Whether `verdict` has one of the forms the runner writes (`measure`, `controlled`, `worker`):
+a whole verdict for the fixed ones, the first words followed by their detail for the others. -/
+def verdictForm (verdict : String) : Bool :=
+  ["control ok", "CONTROL FAILED", "SURVIVOR: miscompiles", "not stopped (no witness change)",
+    "HARNESS ERROR"].contains verdict ||
+  ["CONTROL FAILED: ", "killed: ", "CRASHES (", "REFUSES A VALID PROGRAM (", "INCOMPLETE: ",
+    "HARNESS ERROR: "].any fun (w : String) => verdict.startsWith w && verdict.length > w.length
 
-/-- A result row read back: its mutant, verdict and key. A row is refused unless it has exactly
-the header's twelve fields, every one non-empty, a registered mutant id, a verdict with a known
-first word, a 40-digit lowercase hexadecimal commit and tree (SHA-1 object names), a known host
-and a 64-digit tool identity. -/
-def parseResult (line : String) : Except String (String × String × Key) := do
+/-- A result row read back, as its verdict and key. A row is refused unless it has exactly the
+header's twelve fields, every one non-empty, a registered mutant id, a verdict of a form the runner
+writes (`verdictForm`), a 40-digit lowercase hexadecimal commit and tree (SHA-1 object names), a
+known host, a 64-digit tool identity, a seal field `pass`, `FAIL` or `?` and a build field `pass`,
+`FAIL (…)` or `?`. The module and error fields are kept as written, one entry each. -/
+def parseResult (line : String) : Except String (Verdict × Key) := do
   let fields := line.splitOn "\t"
-  let [id, verdict, commit, tree, host, tools, _, _, _, _, _, _] := fields
+  let [id, verdict, commit, tree, host, tools, sealCheck, build, failing, errors, rows, witness] := fields
     | throw s!"{fields.length} fields, not 12"
   if fields.any (·.isEmpty) then throw "an empty field"
   unless mutants.any (·.id == id) do throw s!"unknown mutant `{clip 40 id}`"
-  unless verdictPrefixes.any (fun (w : String) => verdict.startsWith w) do throw s!"unknown verdict `{clip 40 verdict}`"
+  unless verdictForm verdict do throw s!"unknown verdict `{clip 40 verdict}`"
   unless lowerHex 40 commit && lowerHex 40 tree do throw "a malformed commit or tree"
   unless hosts.contains host do throw s!"unknown host `{clip 40 host}`"
   unless lowerHex 64 tools do throw "a malformed tool identity"
-  return (id, verdict, ⟨commit, tree, host, tools⟩)
+  unless ["pass", "FAIL", "?"].contains sealCheck do throw s!"a malformed seal field `{clip 40 sealCheck}`"
+  unless build == "pass" || build == "?" || (build.startsWith "FAIL (" && build.endsWith ")") do
+    throw s!"a malformed build field `{clip 40 build}`"
+  return ({ id, verdict, sealCheck, build, failing := [failing], errors := [errors], rows, witness },
+    ⟨commit, tree, host, tools⟩)
+
+/-- Whether `--resume` may keep a mutant's latest result row: measured with the whole current key
+(commit, tree, host and tool identity), final, and, for a control, still meeting its requirement
+(`controlled` leaves it unchanged: seal and builds passed, the required verdict and evidence). -/
+def reusable (key : Key) (m : Mutant) (row : Verdict × Key) : Bool :=
+  row.2 == key && final row.1.verdict && (controlled m row.1).verdict == row.1.verdict
 
 /-- The results recorded so far: refused (an error) if the header differs, if the file does not
 end with a newline (an interrupted append leaves a truncated last row) or if any row is
 malformed (`parseResult`). -/
-def readResults (table : FilePath) : IO (List (String × String × Key)) := do
+def readResults (table : FilePath) : IO (List (Verdict × Key)) := do
   let text ← IO.FS.readFile table
   let refuse {α : Type} (why : String) : IO α :=
     throw (IO.userError s!"{table}: {why}; move it away first (results.tsv is never rewritten)")
@@ -1087,15 +1183,113 @@ def readResults (table : FilePath) : IO (List (String × String × Key)) := do
     | .error why => refuse s!"malformed row ({why}): {clip 80 l}"
 
 /-- The tools a run uses, beyond the tree: the host kernel and machine, the resolved paths of
-the shell tools, Lean and Lake, the C toolchain of the dev shell (`CONCRETE_SLICE0_*`, which name
-Nix store paths), and Lean's version. Nix store paths name their contents, so a host with other
-tools gets another identity. -/
-def toolIdentity (base : FilePath) : IO String := do
-  let r ← sh base ("uname -srm; for t in bash python3 git lean lake clang cc ld as; do " ++
+the shell tools, Lean and Lake, every `CONCRETE_*` and `SLICE0_*` variable of the environment
+(the dev shell's C toolchain `CONCRETE_SLICE0_*`; the public CLI's inputs `CONCRETE_NATIVE_TARGET`,
+`CONCRETE_NATIVE_POLICY` and `CONCRETE_PUBLICATION_CONTROL`, the only variables `Main.lean` and
+the compiler read; the gates' `SLICE0_GATE_MEM_GB`), the SHA-256 of the native tool policy file
+`CONCRETE_NATIVE_POLICY` names, and Lean's version. Nix store paths name their contents, so a host
+with other tools gets another identity. -/
+def toolIdentity (base : FilePath) (env : Array (String × Option String) := #[]) : IO String := do
+  let r ← sh base (env := env) ("uname -srm; for t in bash python3 git lean lake clang cc ld as; do " ++
     "p=$(command -v \"$t\" || true); printf '%s %s\\n' \"$t\" \"${p:+$(readlink -f \"$p\")}\"; done; " ++
-    "env | LC_ALL=C grep '^CONCRETE_SLICE0_' | LC_ALL=C sort; lean --version")
+    "env | LC_ALL=C grep -E '^(CONCRETE_|SLICE0_)' | LC_ALL=C sort; " ++
+    "if [ -n \"${CONCRETE_NATIVE_POLICY:-}\" ]; then h=$(sha256sum < \"$CONCRETE_NATIVE_POLICY\") || exit 1; " ++
+    "printf 'policy %s\\n' \"${h%% *}\"; fi; " ++
+    "lean --version")
   if r.code != some 0 then throw (IO.userError s!"the tool identity failed\n{r.out}")
   return r.out
+
+/-! ## Controls of the runner's rules
+
+Checked when this file elaborates (every run and `--check`): each case changes one input of one
+rule and expects the rule's answer to change with it. -/
+
+namespace Controls
+
+def c2 : Mutant := (mutants.find? (·.id == "C2-replay-differs")).getD (mutants.headD
+  { id := "?", stage := "", intent := "", patches := [], expected := "" })
+
+/-- C2's verdict as the round-4 review measured it after a failed default build, and the same
+verdict after a passing one. -/
+def c2Verdict (build : String) : Verdict :=
+  { id := c2.id, sealCheck := "pass", build, failing := [], errors := [], rows := "?",
+    witness := "chain: refused 2: TOOL-FAILURE: incomplete (llvm native build differs from its pinned replay) (pristine: lcb exit 8 stderr 0; llvm exit 8 stderr 0)",
+    verdict := "REFUSES A VALID PROGRAM (TOOL-FAILURE); no registered check fails" }
+
+-- A control whose default build failed fails, whatever its witnesses show; the same verdict with
+-- the build passing meets C2's requirement.
+#guard (controlled c2 (c2Verdict "FAIL (2 modules; theorem build passes)")).verdict.startsWith "CONTROL FAILED"
+#guard (controlled c2 (c2Verdict "pass")).verdict == (c2Verdict "pass").verdict
+
+def recordsWith (cli : String) : List Record :=
+  [⟨"library", "build", "0"⟩, ⟨"tests/slice0/lcb_value_limit.con [llvm]", "cli", cli⟩,
+    ⟨"gate", "fail", "0"⟩, ⟨"gate", "exit", "1"⟩]
+
+def rowsOutcome (cli : String) : String :=
+  match readRows ⟨.exited 1, ""⟩ (recordsWith cli) with
+  | .ok run => s!"ok {run.stoppedByRefusal.isSome}"
+  | .error (kind, _) => kind
+
+-- A failed link (`TOOL-FAILURE`, exit 2) is INCOMPLETE; the replay comparison's refusal and a
+-- limit stop the run at the compiler's refusal; an unknown class is a harness error.
+#guard rowsOutcome "tool-failure" == "INCOMPLETE"
+#guard rowsOutcome "timeout" == "INCOMPLETE"
+#guard rowsOutcome "replay-differs" == "ok true"
+#guard rowsOutcome "refusal BACKEND-LIMIT" == "ok true"
+#guard rowsOutcome "refusal TOOL-FAILURE" == "HARNESS ERROR"
+#guard rowsOutcome "2" == "HARNESS ERROR"
+
+-- The CLI witnesses: only the replay comparison's `TOOL-FAILURE` is a refusal.
+#guard replayRefusal "TOOL-FAILURE: incomplete (llvm native build differs from its pinned replay)"
+#guard !replayRefusal "TOOL-FAILURE: incomplete (llvm native build rejected: the link failed)"
+
+def key : Key := ⟨String.ofList (List.replicate 40 'a'), String.ofList (List.replicate 40 'b'),
+  "x86_64-linux", String.ofList (List.replicate 64 'c')⟩
+
+def row (verdict witness : String) (k : Key := key) (extra : List String := []) : String :=
+  "\t".intercalate (["pristine", verdict, k.commit, k.tree, k.host, k.tools, "pass", "pass", "-", "-",
+    "pass", witness] ++ extra)
+
+def parsed (line : String) : Bool := (parseResult line).toOption.isSome
+
+-- A well-formed row parses; an extra column, an unknown verdict form and a malformed seal field
+-- are refused.
+#guard parsed (row "control ok" "same")
+#guard !parsed (row "control ok" "same" (extra := ["x"]))
+#guard !parsed (row "control okay" "same")
+#guard !parsed ((row "control ok" "same").replace "\tpass\tpass\t" "\tmaybe\tpass\t")
+
+def pristine : Mutant := (mutants.find? (·.id == "pristine")).getD c2
+
+def reusableRow (line : String) (k : Key := key) : Bool :=
+  match parseResult line with
+  | .ok r => reusable k pristine r
+  | .error _ => false
+
+-- Resume keeps a row of the current key only: another commit (same tree, host and tools) is
+-- rerun, and so is a pristine row without its evidence.
+#guard reusableRow (row "control ok" "same")
+#guard !reusableRow (row "control ok" "same" { key with commit := String.ofList (List.replicate 40 'd') })
+#guard !reusableRow (row "control ok" "witness changed")
+
+end Controls
+
+/-- Control of `toolIdentity`: the CLI's environment inputs change the identity. Run by `--check`:
+the identity with `CONCRETE_PUBLICATION_CONTROL` set, and with `CONCRETE_NATIVE_POLICY` naming
+files of different contents, must differ from the identity without them. -/
+def toolIdentityControl (base : FilePath) : IO Bool := do
+  let dir ← IO.FS.createTempDir
+  try
+    IO.FS.writeFile (dir / "a") "a\n"
+    let plain ← toolIdentity base #[("CONCRETE_PUBLICATION_CONTROL", none), ("CONCRETE_NATIVE_POLICY", none)]
+    let control ← toolIdentity base #[("CONCRETE_PUBLICATION_CONTROL", some "wait"), ("CONCRETE_NATIVE_POLICY", none)]
+    let a ← toolIdentity base #[("CONCRETE_PUBLICATION_CONTROL", none), ("CONCRETE_NATIVE_POLICY", some (dir / "a").toString)]
+    let a' ← toolIdentity base #[("CONCRETE_PUBLICATION_CONTROL", none), ("CONCRETE_NATIVE_POLICY", some (dir / "a").toString)]
+    IO.FS.writeFile (dir / "a") "b\n"
+    let b ← toolIdentity base #[("CONCRETE_PUBLICATION_CONTROL", none), ("CONCRETE_NATIVE_POLICY", some (dir / "a").toString)]
+    return plain != control && plain != a && a == a' && a != b
+  finally
+    IO.FS.removeDirAll dir
 
 /-! ## Driver -/
 
@@ -1111,6 +1305,10 @@ def check (base : FilePath) : IO UInt32 := do
     IO.eprintln "two mutants share an id"; bad := bad + 1
   let controls := (mutants.filter (·.control.isSome)).length
   IO.println s!"{mutants.length - controls} mutants, {controls - 1} controls and the pristine control"
+  if ← toolIdentityControl base then
+    IO.println "ok   the tool identity changes with the CLI's environment inputs and the policy's contents"
+  else
+    IO.eprintln "the tool identity does not change with the CLI's environment inputs"; bad := bad + 1
   return if bad == 0 then 0 else 1
 
 /-- A scratch worktree of the checkout at `rev`, created once and reused. -/
@@ -1180,11 +1378,11 @@ def main (args : List String) : IO UInt32 := do
         IO.FS.writeFile table resultsHeader
         pure []
     -- `--resume`: the latest row of each mutant, whatever its verdict, decides; the mutant is
-    -- skipped only if that row is final and was measured with this key (tree, host and tools).
-    let keptIds := if !resume then [] else (mutants.map (·.id)).filter fun id =>
-      match (previous.filter (·.1 == id)).getLast? with
-      | some (_, verdict, k) => k.tree == key.tree && k.host == key.host && k.tools == key.tools && final verdict
-      | none => false
+    -- skipped only if that row is reusable (`reusable`).
+    let keptIds := if !resume then [] else (mutants.filter fun m =>
+      match (previous.filter (·.1.id == m.id)).getLast? with
+      | some row => reusable key m row
+      | none => false).map (·.id)
     -- The pristine control runs first and alone; the other controls run before the mutants, so
     -- a broken runner shows early.
     let chosen := mutants.filter fun m =>
@@ -1213,7 +1411,7 @@ def main (args : List String) : IO UInt32 := do
     for v in failedControls do IO.eprintln s!"control {v.id}: {v.verdict}"
     let refusals := all.filter fun v =>
       (v.verdict.startsWith "REFUSES" || v.verdict.startsWith "CRASHES") && !isControl v
-    IO.println s!"{all.length} run now, {keptIds.length} kept at tree {key.tree} on {key.host} with tools {key.tools}: {survivors.length} new survivors ({", ".intercalate (survivors.map (·.id))}), {refusals.length} refuse a valid program ({", ".intercalate (refusals.map (·.id))}); results in {table}"
+    IO.println s!"{all.length} run now, {keptIds.length} kept at commit {key.commit} (tree {key.tree}) on {key.host} with tools {key.tools}: {survivors.length} new survivors ({", ".intercalate (survivors.map (·.id))}), {refusals.length} refuse a valid program ({", ".intercalate (refusals.map (·.id))}); results in {table}"
     return if all.any (fun v => !final v.verdict) then 2 else 0
 
 end WrongCompiler
