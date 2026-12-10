@@ -43,7 +43,8 @@ Sources (tag `v6.12`): the generic system-call table `include/uapi/asm-generic/u
 count)`) and `kernel/exit.c` (`SYSCALL_DEFINE1(exit_group, int, error_code)`), whose
 `SYSCALL_DEFINE` wrappers convert each 64-bit register to the declared type; `MAX_RW_COUNT` in
 `include/linux/fs.h` (`INT_MAX & PAGE_MASK`), `MAX_ERRNO` in `include/linux/err.h` (4095),
-`do_group_exit`'s `(exit_code & 0xff) << 8` in `kernel/exit.c`, and `SIGPIPE` (13) and `SIGILL`
+`do_group_exit`'s `(exit_code & 0xff) << 8` in `kernel/exit.c`, `EAGAIN` (11) and `EPIPE` (32) in
+`include/uapi/asm-generic/errno-base.h`, and `SIGPIPE` (13) and `SIGILL`
 (4) in `include/uapi/asm-generic/signal.h`.
 -/
 
@@ -204,6 +205,10 @@ def sigpipe : Nat := 13
 
 /-- `EPIPE`, returned instead when `SIGPIPE` is ignored or blocked. -/
 def epipe : Nat := 32
+
+/-- `EAGAIN`, returned by a `write` to a descriptor with `O_NONBLOCK` set that cannot take a byte
+now, such as a full pipe, even while its reader drains it. -/
+def eagain : Nat := 11
 
 /-- The exit status a parent observes after `exit_group(code)` (`WEXITSTATUS`). -/
 def exitStatus (code : Nat) : Nat := code % 256

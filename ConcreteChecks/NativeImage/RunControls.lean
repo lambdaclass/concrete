@@ -23,10 +23,11 @@ For `trap`, the rest is proved once for every schedule of short writes, not eval
 `detRun` reaches, the kernel checks the conditions of `Arm64WriteAll.writeAllCall` (the code of
 `write_all` and of the `write` stub, the stack frame, the buffer) and of `Arm64WriteAll.tailAt` (the
 `_exit` call at the return address), and `writeAllCall_sound` and `tailAt_sound` give every
-execution from there. `write_all`'s address is the only input besides the image: the census places
-it (`tests/golden/native_image/census-aarch64-linux.txt`), and the code check refuses any other.
+execution from there. The image is the only input: `detRun` stops at the first state where
+`writeAllCall` holds, which is where the run's `bl` to `write_all` lands, so `write_all`'s address is
+an output of the run, not a supplied constant.
 
-`runs_sound` turns that evaluation into the statement `Runs`, for every file whose bytes are the
+`runsQuiet_sound` and `runsThrough_sound` turn that evaluation into the statement `Runs`, for every file whose bytes are the
 image's: **every** execution from the entry state whose steps satisfy the launch premise
 `Arm64Run.StderrReady` (`Arm64Run.ReadyRun`: every `write` of `n > 0` bytes to fd 2 returns some
 `k`, `0 < k ≤ n`, delivering the first `k`) takes at most `bound` steps, is never stuck at a running
@@ -42,9 +43,16 @@ The `answer` images make no `write`, so for them the premise constrains nothing.
 **The premise is all that excludes the other outcomes of the trap's write.** Without it, the
 relation admits, and these controls run, a `trap` execution killed by `SIGPIPE` before any byte
 reaches stderr (`trap_sigpipe_possible`) or after the first ten (`trap_sigpipe_prefix_possible`),
-and one whose write fails with `EPIPE`, after which the runtime stops writing and exits 134 with
-stderr empty (`trap_epipe_possible`). Short writes the premise admits, seven bytes at a time, still
-deliver the whole line (`trap_short_writes_possible`, one schedule the theorem covers, evaluated).
+and ones whose write fails with `EPIPE` (`trap_epipe_possible`) or, as on a full pipe with
+`O_NONBLOCK` set, `EAGAIN` (`trap_eagain_possible`), after which the runtime stops writing and exits
+134 with stderr empty.
+
+**Short writes are admitted by the premise, and the loop finishes the line.** For each `trap` image,
+an execution under the premise from the parsed entry state in which the first `write` returns 7 of
+its bytes (`Arm64Run.ShortWrite`, a step satisfying `StderrReady`), continued under the premise to
+exit 134 with the whole line on stderr (`trap_llvm_short_write_ready`, `trap_lcb_short_write_ready`:
+`ReadyVia`, evaluated by `via` under the policy `.upTo 7`). A premise that excluded short writes
+would make both false.
 
 Scope (the general theorem is the plan's, `docs/proposals/final-image-decoder-plan.md`): one
 launch, the `setarch -R` launch of `EntryControls.armLaunch`; one choice of the vDSO's bytes
@@ -56,13 +64,20 @@ Negative controls, each isolating one comparison, one input or one rule of the r
 - `exit_stub_patched_refused`: the `trap` LLVM image with the `_exit` stub's `movz x8, #94`
   replaced by `movz x8, #93` (`exit`, which `SvcStep` refuses), the only word changed; the patched
   image still parses with an admissible launch (`patched_admitted`), and an execution under the
-  premise stops in the vendored model's exception, which `Runs` excludes (`EveryReadyRun.stopped`);
+  premise writes the trap line and stops in the refused call's exception (`refusedStatus`, the
+  status `noSyscalls` sets), which `Runs` excludes (`EveryReadyRun.stopped`);
 - `brk_patched_refused`: the same image with `_exit`'s `svc #0` replaced by `brk #1`, which the
   vendored evaluator alone would turn into `.Exited 101` after the trap line; an execution under
   the premise reaches it running with no step (`Arm64Svc.inDomain`), which `Runs` excludes
   (`EveryReadyRun.progress`);
-- `udf_patched_sigill`: the same image with `_exit`'s `movz x8, #94` replaced by `udf #0`: every
-  execution writes the trap line and is then killed by `SIGILL` (`Arm64Svc.Step.undefined`).
+- `udf_patched_executes`, `udf_patched_sigill`: the same image with `_exit`'s `movz x8, #94`
+  replaced by `udf #0`: the executor runs it from the parsed entry state under the premise, writes
+  the trap line and steps at the UDF word to `SIGILL` (`Arm64Svc.Step.undefined`); and every
+  execution does that.
+
+Positive control of the allow-list: `answer_nop_steps`, the `answer` LCB image with a `b #4` on its
+executed path replaced by `NOP` (the only word changed): an execution under the premise from the
+parsed image reaches the `NOP`, the machine steps from it, and the run exits 42.
 -/
 
 namespace ConcreteChecks.NativeImage.RunControls
@@ -206,15 +221,14 @@ theorem stops_sound {goal : State → Bool} {P : State → Prop} (hg : ∀ u, go
     exact (hall (b := 0) (AllReady.stop hs (hg t h.1))).mono (by omega) (fun _ h => h)
   · cases h
 
-/-- **A run through `write_all`, checked**: the only execution from `s₀` reaches the entry `B` of
-`be`'s `write_all` within `fuel` steps, where `writeAllCall` holds, and `tailAt` at its return
-address; the state the tail stops in, with every byte of the buffer written, satisfies `goal`; and
-the steps fit in `bound`. -/
-def returns (be : Backend) (B : BitVec 64) (tail : Tail) (code : Nat) (goal : State → Bool)
-    (s₀ : State) : Bool :=
-  match detRun page (fun s => s.pc == B) fuel s₀ with
+/-- **A run through `write_all`, checked**: the only execution from `s₀` reaches, within `fuel`
+steps, a state where `writeAllCall` holds (the code of `be`'s `write_all` and its `write` stub at the
+program counter, the stack frame and the buffer), and `tailAt` holds at its return address; the
+state the tail stops in, with every byte of the buffer written, satisfies `goal`; and the steps fit
+in `bound`. The entry of `write_all` is where the run's call to it lands, not an input. -/
+def returns (be : Backend) (tail : Tail) (code : Nat) (goal : State → Bool) (s₀ : State) : Bool :=
+  match detRun page (writeAllCall be page) fuel s₀ with
   | some (m, s₁) =>
-    writeAllCall be page s₁ &&
       tailAt tail (BitVec.ofNat 16 code) s₁.mem (s₁.readReg64 (.gpr 0x1e#5)) &&
       match readBytes s₁.mem (s₁.readReg64 (.gpr 0#5)).toNat (s₁.readReg64 (.gpr 1#5)).toNat with
       | some bytes =>
@@ -223,14 +237,15 @@ def returns (be : Backend) (B : BitVec 64) (tail : Tail) (code : Nat) (goal : St
       | none => false
   | none => false
 
-theorem returns_sound {be : Backend} {B : BitVec 64} {tail : Tail} {code : Nat} {goal : State → Bool}
+theorem returns_sound {be : Backend} {tail : Tail} {code : Nat} {goal : State → Bool}
     {P : State → Prop} (hg : ∀ u v, u.status = v.status → u.trace = v.trace → goal v = true → P u)
-    {s₀ : State} (h : returns be B tail code goal s₀ = true) : AllReady page bound P s₀ := by
+    {s₀ : State} (h : returns be tail code goal s₀ = true) : AllReady page bound P s₀ := by
   unfold returns at h
   split at h
   · next m s₁ hd =>
-    rw [Bool.and_eq_true, Bool.and_eq_true] at h
-    obtain ⟨⟨hw, ht⟩, hr⟩ := h
+    rw [Bool.and_eq_true] at h
+    obtain ⟨ht, hr⟩ := h
+    have hw := (detRun_sound hd).1
     split at hr
     · next bytes hb =>
       rw [Bool.and_eq_true, decide_eq_true_eq] at hr
@@ -253,14 +268,14 @@ theorem runsQuiet_sound {image : LEBytes} {l : Launch} {code : Nat} {stdout stde
     (decided : runsQuiet image l code stdout stderr = true) : Runs image l code stdout stderr :=
   launched_sound (fun _ h => everyReadyRun_of (stops_sound (fun _ => exits_sound) h)) decided
 
-/-- The check behind `Runs` for an image that writes its buffer through `be`'s `write_all` at `B`
-and then exits. -/
-def runsThrough (be : Backend) (B : BitVec 64) (image : LEBytes) (l : Launch) (code : Nat)
+/-- The check behind `Runs` for an image that writes its buffer through `be`'s `write_all` and then
+exits. -/
+def runsThrough (be : Backend) (image : LEBytes) (l : Launch) (code : Nat)
     (stdout stderr : List UInt8) : Bool :=
-  launched image l (returns be B .exit code (exits code stdout stderr))
+  launched image l (returns be .exit code (exits code stdout stderr))
 
-theorem runsThrough_sound {be : Backend} {B : BitVec 64} {image : LEBytes} {l : Launch} {code : Nat}
-    {stdout stderr : List UInt8} (decided : runsThrough be B image l code stdout stderr = true) :
+theorem runsThrough_sound {be : Backend} {image : LEBytes} {l : Launch} {code : Nat}
+    {stdout stderr : List UInt8} (decided : runsThrough be image l code stdout stderr = true) :
     Runs image l code stdout stderr :=
   launched_sound (fun _ h => everyReadyRun_of (returns_sound
     (fun _ _ hs ht hv => exits_sound ((exits_congr hs ht).trans hv)) h)) decided
@@ -268,12 +283,6 @@ theorem runsThrough_sound {be : Backend} {B : BitVec 64} {image : LEBytes} {l : 
 /-- The trap fixture's diagnostic line, newline included. -/
 def trapLine : List UInt8 :=
   "concrete: trap: overflow at tests/slice0/trap.con:4:14 (site 2)\n".toUTF8.toList
-
-/-- `concrete_rt_write_all` in the `trap` LLVM image (`census-aarch64-linux.txt`). -/
-def llvmWriteAll : BitVec 64 := 0x210388
-
-/-- `concrete_rt_write_all` in the `trap` LCB image. -/
-def lcbWriteAll : BitVec 64 := 0x21044c
 
 /-! ## The four images -/
 
@@ -285,10 +294,10 @@ theorem aarch64Linux_answer_llvm_runs :
   runsQuiet_sound (by decide +kernel)
 
 theorem aarch64Linux_trap_lcb_runs : Runs aarch64Linux_trap_lcb (armLaunch trapName) 134 [] trapLine :=
-  runsThrough_sound (be := .lcb) (B := lcbWriteAll) (by decide +kernel)
+  runsThrough_sound (be := .lcb) (by decide +kernel)
 
 theorem aarch64Linux_trap_llvm_runs : Runs aarch64Linux_trap_llvm (armLaunch trapName) 134 [] trapLine :=
-  runsThrough_sound (be := .llvm) (B := llvmWriteAll) (by decide +kernel)
+  runsThrough_sound (be := .llvm) (by decide +kernel)
 
 /-- The exit codes are the statuses a parent observes (`Syscall.exitStatus`, code mod 256). -/
 theorem exit_statuses : Syscall.exitStatus 42 = 42 ∧ Syscall.exitStatus 134 = 134 := ⟨rfl, rfl⟩
@@ -299,43 +308,78 @@ theorem exit_statuses : Syscall.exitStatus 42 = 42 ∧ Syscall.exitStatus 134 = 
 def Possible (image : LEBytes) (l : Launch) (P : State → Prop) : Prop :=
   Launched image l fun s₀ => ∃ u, Steps page s₀ u ∧ u.status ≠ .Running ∧ P u
 
-/-- The check behind `Possible`. -/
-def possible (image : LEBytes) (l : Launch) (pol : WritePolicy) (goal : State → Bool) : Bool :=
-  launched image l fun s₀ => match run page pol bound s₀ with
-    | some u => goal u
-    | none => false
+/-- The check behind `Possible`, `ReadyPossible` and `ReadyStuck`: the first state within `bound`
+steps of `pol` from the entry state that satisfies `stop` satisfies `goal`. -/
+def possible (image : LEBytes) (l : Launch) (pol : WritePolicy) (stop goal : State → Bool) : Bool :=
+  launched image l fun s₀ => (runTo page pol stop bound s₀).any goal
 
 theorem possible_sound {image : LEBytes} {l : Launch} {pol : WritePolicy} {goal : State → Bool}
-    {P : State → Prop} (hg : ∀ u, goal u = true → P u) (decided : possible image l pol goal = true) :
-    Possible image l P := by
+    {P : State → Prop} (hg : ∀ u, goal u = true → P u)
+    (decided : possible image l pol stopped goal = true) : Possible image l P := by
   refine launched_sound (fun s₀ h => ?_) decided
-  split at h
-  · next u hu => obtain ⟨hs, hstop⟩ := run_steps hu; exact ⟨u, hs, hstop, hg u h⟩
-  · cases h
+  obtain ⟨u, hu, hgu⟩ := (Option.any_eq_true _ _).mp h
+  obtain ⟨hs, hstop⟩ := runTo_steps hu
+  exact ⟨u, hs, stopped_iff.mp hstop, hg u hgu⟩
 
 /-- **An execution under the premise stops in a state satisfying `P`.** -/
 def ReadyPossible (image : LEBytes) (l : Launch) (P : State → Prop) : Prop :=
   Launched image l fun s₀ => ∃ n u, ReadyRun page n s₀ u ∧ u.status ≠ .Running ∧ P u
 
 theorem readyPossible_sound {image : LEBytes} {l : Launch} {goal : State → Bool} {P : State → Prop}
-    (hg : ∀ u, goal u = true → P u) (decided : possible image l .full goal = true) :
+    (hg : ∀ u, goal u = true → P u) (decided : possible image l .full stopped goal = true) :
     ReadyPossible image l P := by
   refine launched_sound (fun s₀ h => ?_) decided
-  split at h
-  · next u hu => obtain ⟨n, hr, hstop⟩ := run_full_ready hu; exact ⟨n, u, hr, hstop, hg u h⟩
-  · cases h
+  obtain ⟨u, hu, hgu⟩ := (Option.any_eq_true _ _).mp h
+  obtain ⟨n, hr, hstop⟩ := runTo_ready rfl hu
+  exact ⟨n, u, hr, stopped_iff.mp hstop, hg u hgu⟩
 
 /-- **An execution under the premise reaches a running state with no step.** -/
 def ReadyStuck (image : LEBytes) (l : Launch) : Prop :=
   Launched image l fun s₀ => ∃ n u, ReadyRun page n s₀ u ∧ u.status = .Running ∧ ∀ v, ¬ Step page u v
 
 theorem readyStuck_sound {image : LEBytes} {l : Launch}
-    (decided : launched image l (fun s₀ => (runToStuck page bound s₀).isSome) = true) :
-    ReadyStuck image l := by
+    (decided : possible image l .full noStep (fun _ => true) = true) : ReadyStuck image l := by
   refine launched_sound (fun s₀ h => ?_) decided
-  obtain ⟨u, hu⟩ := Option.isSome_iff_exists.mp h
-  obtain ⟨n, hr, hrun, hno⟩ := runToStuck_sound hu
-  exact ⟨n, u, hr, hrun, hno⟩
+  obtain ⟨u, hu, -⟩ := (Option.any_eq_true _ _).mp h
+  obtain ⟨n, hr, hno⟩ := runTo_ready rfl hu
+  have hrun := hno
+  unfold noStep at hrun; rw [Bool.and_eq_true, decide_eq_true_eq] at hrun
+  exact ⟨n, u, hr, hrun.1, noStep_sound hno⟩
+
+/-- **An execution under the premise takes a step `E` and then stops in a state satisfying `P`**:
+from the entry state, an execution under the premise to `s`, a step from `s` to `t` satisfying the
+premise and `E`, and an execution under the premise from `t` to a stopped state satisfying `P`. -/
+def ReadyVia (image : LEBytes) (l : Launch) (E : State → State → Prop) (P : State → Prop) : Prop :=
+  Launched image l fun s₀ => ∃ n s t m u, ReadyRun page n s₀ s ∧ Step page s t ∧
+    StderrReady page s t ∧ E s t ∧ ReadyRun page m t u ∧ u.status ≠ .Running ∧ P u
+
+/-- The check behind `ReadyVia`: under `pol`, the run from the entry state reaches a state
+satisfying `here` within `bound` steps, `next` steps from it, and the run from there stops in a state
+satisfying `goal`. -/
+def via (image : LEBytes) (l : Launch) (pol : WritePolicy) (here : State → Bool) (goal : State → Bool) :
+    Bool :=
+  launched image l fun s₀ => match runTo page pol here bound s₀ with
+    | some s => match next page pol s with
+      | some t => (runTo page pol stopped bound t).any goal
+      | none => false
+    | none => false
+
+theorem via_sound {image : LEBytes} {l : Launch} {pol : WritePolicy} {here goal : State → Bool}
+    {E : State → State → Prop} {P : State → Prop} (hp : pol.progress = true)
+    (hE : ∀ s t, here s = true → next page pol s = some t → E s t) (hg : ∀ u, goal u = true → P u)
+    (decided : via image l pol here goal = true) : ReadyVia image l E P := by
+  refine launched_sound (fun s₀ h => ?_) decided
+  split at h
+  · next s hs =>
+    split at h
+    · next t ht =>
+      obtain ⟨u, hu, hgu⟩ := (Option.any_eq_true _ _).mp h
+      obtain ⟨n, hr, hhere⟩ := runTo_ready hp hs
+      obtain ⟨m, hr', hstop⟩ := runTo_ready hp hu
+      exact ⟨n, s, t, m, u, hr, next_step ht, next_ready hp ht, hE s t hhere ht, hr',
+        stopped_iff.mp hstop, hg u hgu⟩
+    · cases h
+  · cases h
 
 /-! ## Without the premise: the trap's other outcomes -/
 
@@ -355,10 +399,28 @@ theorem trap_epipe_possible :
     Possible aarch64Linux_trap_llvm (armLaunch trapName) (Exits 134 [] []) :=
   possible_sound (pol := .failed Syscall.epipe) (fun _ => exits_sound) (by decide +kernel)
 
-/-- **Short writes of seven bytes deliver the whole line**: one schedule the premise admits, run. -/
-theorem trap_short_writes_possible :
-    Possible aarch64Linux_trap_llvm (armLaunch trapName) (Exits 134 [] trapLine) :=
-  possible_sound (pol := .upTo 7) (fun _ => exits_sound) (by decide +kernel)
+/-- **Without the premise, a write to a full non-blocking pipe (`EAGAIN`) leaves stderr empty**, and
+the runtime still exits 134. -/
+theorem trap_eagain_possible :
+    Possible aarch64Linux_trap_llvm (armLaunch trapName) (Exits 134 [] []) :=
+  possible_sound (pol := .failed Syscall.eagain) (fun _ => exits_sound) (by decide +kernel)
+
+/-! ## Under the premise: a short write, then the rest -/
+
+/-- **A write returns fewer bytes than it asked for, under the premise, and the loop delivers the
+rest**: an execution under the premise from the parsed `trap` LLVM image whose first `write` returns
+7 of its bytes (`ShortWrite`), continued under the premise to exit 134 with the whole line on
+stderr. A premise that excluded short writes would make it false. -/
+theorem trap_llvm_short_write_ready :
+    ReadyVia aarch64Linux_trap_llvm (armLaunch trapName) ShortWrite (Exits 134 [] trapLine) :=
+  via_sound (pol := .upTo 7) (here := shortAt 7) rfl (fun _ _ hs hn => next_upTo_short hs hn)
+    (fun _ => exits_sound) (by decide +kernel)
+
+/-- The same for the `trap` LCB image. -/
+theorem trap_lcb_short_write_ready :
+    ReadyVia aarch64Linux_trap_lcb (armLaunch trapName) ShortWrite (Exits 134 [] trapLine) :=
+  via_sound (pol := .upTo 7) (here := shortAt 7) rfl (fun _ _ hs hn => next_upTo_short hs hn)
+    (fun _ => exits_sound) (by decide +kernel)
 
 /-! ## Negative controls -/
 
@@ -367,7 +429,7 @@ theorem wrong_code_refused :
   decide +kernel
 
 theorem stderr_byte_refused :
-    runsThrough .lcb lcbWriteAll aarch64Linux_trap_lcb (armLaunch trapName) 134 []
+    runsThrough .lcb aarch64Linux_trap_lcb (armLaunch trapName) 134 []
       (trapLine.dropLast ++ [0x20]) = false := by
   decide +kernel
 
@@ -399,29 +461,80 @@ theorem patched_admitted :
       (armLaunch trapName) = true := by
   decide +kernel
 
-/-- **The `exit` patch is refused**: an execution under the premise stops in the vendored model's
-exception (`noSyscalls`), which `Runs … 134 [] trapLine` excludes (`EveryReadyRun.stopped`). -/
+/-- The status the vendored `noSyscalls` sets at a refused system call (`Arm64Svc.SvcStep.refuse`). -/
+def refusedStatus : ExecStatus := .Exception "unmodeled syscall (svc)"
+
+theorem refusedStatus_eq (s : State) : (noSyscalls s).status = refusedStatus := rfl
+
+/-- **The `exit` patch is refused**: an execution under the premise writes the trap line and stops
+in the exception of the refused system call (`SvcStep.refuse`), which `Runs … 134 [] trapLine`
+excludes (`EveryReadyRun.stopped`). -/
 theorem exit_stub_patched_refused :
     ReadyPossible (trapPatched exitMovzOffset (Concrete.NativeEntry.movzX8 93)) (armLaunch trapName)
-      fun u => ¬ Exits 134 [] trapLine u :=
-  readyPossible_sound (goal := fun u => !exits 134 [] trapLine u)
-    (fun u h e => by
-      obtain ⟨c, hc, hcode, hout, herr⟩ := e
-      simp only [exits, hc, hcode, hout, herr, beq_self_eq_true, Bool.and_self, Bool.not_true] at h
-      cases h)
-    (by decide +kernel)
+      (Ends refusedStatus trapLine) :=
+  readyPossible_sound (fun _ => ends_sound) (by decide +kernel)
 
 /-- **The `brk` patch is refused**: an execution under the premise reaches `brk #1` running with no
 step, which `Runs` excludes (`EveryReadyRun.progress`). -/
 theorem brk_patched_refused : ReadyStuck (trapPatched exitSvcOffset brk1) (armLaunch trapName) :=
   readyStuck_sound (by decide +kernel)
 
+/-- A running state whose fetched word is a UDF word. -/
+def atUdf (s : State) : Bool :=
+  decide (s.status = .Running) && match fetch s with
+    | some w => udfWord w
+    | none => false
+
+/-- **The `udf` patch, executed**: the executor `next` runs the patched image from its parsed entry
+state under the premise, writes the trap line, and at the UDF word takes the step to `SIGILL`. -/
+theorem udf_patched_executes :
+    ReadyVia (trapPatched exitMovzOffset Concrete.NativeEntry.udf0) (armLaunch trapName)
+      (fun s _ => ∃ w, fetch s = some w ∧ udfWord w = true) (Ends sigillStatus trapLine) :=
+  via_sound (pol := .full) (here := atUdf) rfl
+    (fun s _ h _ => by
+      unfold atUdf at h
+      rw [Bool.and_eq_true] at h
+      split at h
+      · next w hf => exact ⟨w, hf, h.2⟩
+      · simp at h)
+    (fun _ => ends_sound) (by decide +kernel)
+
 /-- **The `udf` patch**: every execution writes the trap line, then is killed by `SIGILL`. -/
 theorem udf_patched_sigill :
     Launched (trapPatched exitMovzOffset Concrete.NativeEntry.udf0) (armLaunch trapName)
       (EveryReadyRun (Ends sigillStatus trapLine)) :=
-  launched_sound (k := returns .llvm llvmWriteAll .udf 134 (ends sigillStatus trapLine))
+  launched_sound (k := returns .llvm .udf 134 (ends sigillStatus trapLine))
     (fun _ h => everyReadyRun_of (returns_sound
       (fun _ _ hs ht hv => ends_sound ((ends_congr hs ht).trans hv)) h)) (by decide +kernel)
+
+/-! ## `NOP`, the allow-list's one entry, through the parsed image -/
+
+/-- `NOP` (`HINT #0`). -/
+def nopWord : BitVec 32 := 0xd503201f#32
+
+/-- A running state whose fetched word is `NOP`. -/
+def atNop (s : State) : Bool := decide (s.status = .Running) && fetch s == some nopWord
+
+/-- File offset of a `b #4` (a branch to the next instruction) on the executed path of the `answer`
+LCB image: the text is mapped at `0x210158` from file offset `0x158`, so it runs at `0x21015c`, in
+the function `main` calls. None of the images executes its own `NOP` (alignment padding), so the
+control patches this word, whose effect `NOP` has too. -/
+def answerB4Offset : Nat := 0x15c
+
+theorem answer_b4_word : readLEFrom aarch64Linux_answer_lcb.get answerB4Offset 4 = 0x14000001 := by
+  decide +kernel
+
+/-- The `answer` LCB image with that `b #4` replaced by `NOP`, the only word changed. -/
+def answerNopPatched : LEBytes :=
+  ElfControls.patch aarch64Linux_answer_lcb answerB4Offset 4 nopWord.toNat
+
+/-- **`NOP` steps**: an execution under the premise from the parsed patched `answer` LCB image
+reaches the `NOP`, the machine steps from it (`Step.inst`, by the vendored evaluator), and the run
+exits 42. Removing `NOP` from `Arm64Svc.systemAllowed` leaves that state with no step. -/
+theorem answer_nop_steps :
+    ReadyVia answerNopPatched (armLaunch answerName) (fun s _ => fetch s = some nopWord)
+      (Exits 42 [] []) :=
+  via_sound (pol := .full) (here := atNop) rfl
+    (fun _ _ h _ => by simp [atNop] at h; exact h.2) (fun _ => exits_sound) (by decide +kernel)
 
 end ConcreteChecks.NativeImage.RunControls

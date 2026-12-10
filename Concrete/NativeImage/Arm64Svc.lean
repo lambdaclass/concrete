@@ -39,7 +39,9 @@ executable word at the program counter, then
   (`systemAllowed`: only `NOP`). So `brk` (which the vendored evaluator turns into `.Exited 101` or
   `.Halted`, where Linux delivers `SIGTRAP`), `hlt`, `svc #imm` with `imm ≠ 0`, `WFI`, `DC ZVA`
   (64 bytes in the vendored model, `4 << DCZID_EL0.BS` on the CPU), `MRS Xt, DCZID_EL0` and the
-  barriers have no successor (`outside_no_step`), and neither has a vendored `udf`.
+  barriers have no successor (`outside_no_step`). A vendored `udf` is the exception: the decoder
+  reads only UDF words as `udf` (`0x0000xxxx` less `0`), so its step is the `SIGILL` above, taken
+  before decoding, never the vendored evaluator's.
 
 A fetch that fails, a word the decoder refuses and an instruction outside the domain have no
 successor. Such a state is stuck: the checker's theorem must prove no run reaches one
@@ -50,7 +52,7 @@ Linking to the process model of `LinuxEntry`: `Agrees` relates its entry state t
 `State`, `ofEntry` builds one for every entry state (`ofEntry_agrees`), and for an accepted image and
 an admissible launch the program counter and stack pointer are the entry state's
 (`launch_pc_sp`), and in every state whose memory agrees with the entry state's on the executable
-bytes (`CodeAgrees`, which `CellsAgree` implies: `CellsAgree.code`) the instruction the machine
+bytes (`CodeAgrees`) the instruction the machine
 fetches at an aligned image address is the word the ELF reader fetches from the file there
 (`fetch_image`).
 
@@ -422,9 +424,6 @@ reads (`fetch_image`) and no more. -/
 def CodeAgrees (st : EntryState) (m : Memory) : Prop :=
   ∀ (a : BitVec 64) (b : UInt8) (w : Bool), st.cell a.toNat = .data b w true →
     CellAgrees (.data b w true) (m.cells a)
-
-theorem CellsAgree.code {st : EntryState} {m : Memory} (h : CellsAgree st m) : CodeAgrees st m :=
-  fun a _ _ hc => hc ▸ h a
 
 /-- **A vendored state is at an entry state**: running, empty trace, the entry's program counter
 and stack pointer, and every address's cell agreeing with the entry's. Every other register is

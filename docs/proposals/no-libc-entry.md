@@ -141,19 +141,26 @@ So neither the stderr conclusion nor the status conclusion of a trap holds uncon
 are conditional on the launch premise `StderrReady` (`Concrete/NativeImage/Arm64Run.lean`;
 catalogued as `P_stderr_exit` in `Concrete/PremiseCatalog.lean`), a
 [writer-applied coordinator default](../decisions.md#decided-2026-12-10-stderr-ready-premise):
-every `write` of `count > 0` readable bytes to fd 2 returns some `k`, `0 < k ≤ count` (and
-`k ≤ MAX_RW_COUNT`), having delivered the first `k` bytes in order, and never fails, blocks forever
-or is ended by a signal. Short writes are admitted: the loop above delivers the whole line under
-every schedule of them, a theorem for both backends (`Concrete/NativeImage/Arm64WriteAll.lean`).
-Linux satisfies the premise when fd 2 is a terminal, a regular file with space, or a pipe or
-socket whose reader keeps reading, and no signal is sent to the process; it does not hold for
-`/dev/full`, a full disk, a closed pipe or a reader that stops reading. Nothing else in the relation excludes the other outcomes above;
+every `write(2, buf, count)` with `count > 0` and the `count` bytes at `buf` readable returns some
+`k` with `0 < k ≤ count` and `k ≤ MAX_RW_COUNT`, the first `k` bytes delivered in order: it never
+returns `-errno` (`EAGAIN`, `EINTR`, `EPIPE`, `ENOSPC` or any other), never blocks forever and is
+never ended by a signal; short writes are admitted, and the loop above delivers the whole line
+under every schedule of them, a theorem for both backends (`Concrete/NativeImage/Arm64WriteAll.lean`).
+The launch condition under which it is taken to hold (an environment premise, not a theorem): fd 2
+is open for writing with `O_NONBLOCK` clear (blocking mode); it is a terminal, a pipe or a stream
+socket that stays open and whose reader eventually drains it, or a regular file or device that
+accepts every write (not `/dev/full`, a full disk or a file at its `RLIMIT_FSIZE` limit); `SIGPIPE`
+has its default disposition; and no signal is delivered to the process. With `O_NONBLOCK` set, a
+full pipe returns `EAGAIN` even while its reader drains it, so the premise can fail; it also fails
+for `/dev/full` or a full disk (`ENOSPC`), a closed reader (`SIGPIPE`, or `EPIPE` when `SIGPIPE` is
+ignored) and a reader that stops reading (the write blocks forever). Nothing else in the relation excludes the other outcomes above;
 `RunControls` proves, for each committed image, that every execution satisfying the premise
 exits with the expected status and streams. Slice 0 adds no `sigaction` call to the entry object.
 
 The qualification launcher runs a compiled image through `child` and `harnessChild`
 (nix/QualifyPolicy.lean:10-12, nix/PolicyHarness.lean:8-12), which use `IO.Process.output`: fd 2
-is a pipe the harness reads to the end, so it meets the premise on hardware, as an observation of
+is a pipe the harness reads to the end, created without `O_NONBLOCK` (`setup_stdio` in Lean's
+`src/runtime/process.cpp` calls `pipe2(fds, O_CLOEXEC)`), so it meets the launch condition on hardware, as an observation of
 that launcher, not as a theorem. Retrying on `-EINTR` would remove a case Linux never produces
 here, at the cost of a sealed edit (below), so it is not recommended.
 

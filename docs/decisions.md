@@ -53,6 +53,33 @@ process) and where it fails (`/dev/full`, a full disk, a closed pipe, a reader t
 reading). Point 2 now also covers death by `SIGPIPE` after a delivered prefix
 (`SvcStep.sigpipe`).
 
+Revised 2026-12-10 (round 8 of R-0754, coordinator default, applied by the round-8 writer; a
+default the owner may revise): the round-7 launch condition was false for a descriptor with
+`O_NONBLOCK` set, where a full pipe returns `EAGAIN` even while its reader drains it. The premise
+and its launch condition are now, in the same words in `Arm64Run.StderrReady`'s documentation, the
+`P_stderr_exit` catalog statement and this record:
+
+- `StderrReady`: every `write(2, buf, count)` with `count > 0` and the `count` bytes at `buf`
+  readable returns some `k` with `0 < k ≤ count` and `k ≤ MAX_RW_COUNT`, the first `k` bytes
+  delivered in order: it never returns `-errno` (`EAGAIN`, `EINTR`, `EPIPE`, `ENOSPC` or any
+  other), never blocks forever and is never ended by a signal; short writes are admitted, and the
+  runtime's write loop delivers the whole buffer under every schedule of them.
+- Launch condition under which it is taken to hold (an environment premise, not a theorem): fd 2
+  is open for writing with `O_NONBLOCK` clear (blocking mode); it is a terminal, a pipe or a stream
+  socket that stays open and whose reader eventually drains it, or a regular file or device that
+  accepts every write (not `/dev/full`, a full disk or a file at its `RLIMIT_FSIZE` limit);
+  `SIGPIPE` has its default disposition; and no signal is delivered to the process. With
+  `O_NONBLOCK` set, a full pipe returns `EAGAIN` even while its reader drains it, so the premise
+  can fail; it also fails for `/dev/full` or a full disk (`ENOSPC`), a closed reader (`SIGPIPE`,
+  or `EPIPE` when `SIGPIPE` is ignored) and a reader that stops reading (the write blocks forever).
+
+Every `-errno` return, `EAGAIN` included, is an outcome of the relation
+(`Syscall.WriteOutcome.failed`), so the premise alone excludes it; `RunControls` runs the `trap`
+image's write failing with `EAGAIN` and with `EPIPE` without the premise. Point 2's short-write
+control is now an execution under the premise from the parsed image in which a write returns fewer
+bytes than it asked for, followed by the loop delivering the rest
+(`RunControls.trap_llvm_short_write_ready`, `RunControls.trap_lcb_short_write_ready`).
+
 <a id="decided-2026-12-10-vendored-import-fidelity"></a>
 ## Decided 2026-12-10 — Vendored definitions under import fidelity
 

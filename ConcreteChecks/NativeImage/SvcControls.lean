@@ -16,8 +16,9 @@ Each control fails if exactly the property it names is lost from `Concrete.Nativ
   (`wide_fd_stderr`); reading either register whole breaks exactly that control;
 - `brk #1`, which the vendored evaluator turns into `.Exited 101`, has no machine step
   (`brk1_no_step`), nor have `DC ZVA`, `MRS x0, DCZID_EL0`, `WFI` and `DMB ISH`
-  (`systemWords_no_step`), while `NOP`, the allow-list's one entry, steps (`nop_steps`); and
-  `udf #0` steps only to `SIGILL`, the step the executor `Arm64Run.next` takes (`udf0_sigill`).
+  (`systemWords_no_step`). That `NOP`, the allow-list's one entry, steps, and that a UDF word steps
+  only to `SIGILL`, are controlled on parsed executions instead (`RunControls.answer_nop_steps`,
+  `RunControls.udf_patched_executes`, `RunControls.udf_patched_sigill`).
 
 How much a `write` may deliver and what it returns are theorems for every input
 (`Syscall.WriteOutcome.count_le`, `ret_failed_gt`, `Arm64Svc.write_step`), so they have no fixture
@@ -86,26 +87,5 @@ theorem systemWords_no_step {page : Nat} (s s' : State) :
       ⟨by decide +kernel, rfl, by decide, nofun⟩, ⟨by decide +kernel, rfl, by decide, nofun⟩⟩
   obtain ⟨h1, h2, h3, h4⟩ := hd p hp
   exact outside_no_step hf h1 h2 h3 h4
-
-/-- **`NOP`, the allow-list's one entry, does step**, by the vendored evaluator: removing it from
-`systemAllowed` breaks exactly this control. -/
-theorem nop_steps {page : Nat} (s : State) (run : s.status = .Running)
-    (hf : fetch s = some 0xd503201f#32) : Step page s s.advancePC :=
-  .inst (i := .nop) run hf (by decide) (by decide +kernel) rfl
-
-/-- **`udf #0` kills the process with `SIGILL`**, and nothing else: the executor takes that step
-under every write policy, and every step of the relation is it. (Through the ELF reader, on a
-patched image: `RunControls.udf_patched_sigill`.) -/
-theorem udf0_sigill {page : Nat} (pol : Arm64Run.WritePolicy) (s : State) (run : s.status = .Running)
-    (hf : fetch s = some 0#32) :
-    Arm64Run.next page pol s = some (s.setStatus sigillStatus) ∧
-      ∀ s', Step page s s' → s' = s.setStatus sigillStatus := by
-  have hn : Arm64Run.next page pol s = some (s.setStatus sigillStatus) :=
-    Arm64Run.next_udf run hf rfl
-  refine ⟨hn, fun s' h => ?_⟩
-  cases h with
-  | svc _ hf' hu => rw [hf] at hf'; cases hf'; cases hu
-  | inst _ hf' hu => rw [hf] at hf'; cases hf'; cases hu
-  | undefined => rfl
 
 end ConcreteChecks.NativeImage.SvcControls
