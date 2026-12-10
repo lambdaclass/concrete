@@ -316,7 +316,7 @@ example :
     (∃ c r, freeRoute run assembly .checked = some c ∧ c.claim = testClaim .lcb .checked ∧ receiptFor c = some r ∧
       ¬ checksOf run.route run.input run.carriers.bir run.carriers.output assembly r) := by
   intro freeRoute
-  obtain ⟨run, route, input, produced⟩ := run_of_eval (route := .unchecked) (input := overflowInput)
+  obtain ⟨run, route, input, produced⟩ := run_of_eval (profile := lcbSample) (route := .unchecked) (input := overflowInput)
     (test := fun run => match Backend.EmitLCB.assemble run.carriers.output with
       | .ok assembly =>
         ((lcbCertificateOf run assembly).bind receiptFor).isSome &&

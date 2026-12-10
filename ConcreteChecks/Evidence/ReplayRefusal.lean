@@ -81,7 +81,7 @@ private def answer : Replay.RefusalBuildInputs := build Sanity.answerInput none
 at the no-slot profile: it refuses at BIR construction. -/
 private def forgedStage : Option RefusalCertificate := Produce.refusalAt answer noSlot
 
--- The kernel refuses it. The recorded refusal replays at its recorded stage, the record is within
+-- The checked term refuses it. The recorded refusal replays at its recorded stage, the record is within
 -- the limits, and every check but the stage's selection passes: only the binding of the stage to the
 -- verifier's backend and target (`Replay.StageSelected`) refuses it.
 example : (forgedStage.map fun c => c.stage matches .target _ .birSlots) = some true ∧
@@ -114,7 +114,7 @@ produced certificate with the refusal changed and its evidence recorded for the 
 private def otherRefusal : Option RefusalCertificate :=
   Produce.refusalRecord shared sharedCertificate.stage (.internal "another refusal")
 
--- Another refusal at the same stage does not replay. The kernel refuses it: the record is within
+-- Another refusal at the same stage does not replay. The checked term refuses it: the record is within
 -- the limits and every check of the certificate passes (`Replay.RefusalChecks`: format, identity,
 -- the evidence graph of its own stage and refusal, project, stage selection), so only the replay of
 -- its refusal at its stage (`Replay.replayRefusal`) refuses it.

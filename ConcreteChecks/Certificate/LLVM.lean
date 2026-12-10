@@ -24,17 +24,17 @@ kernel evaluates the registered checked run and the producer's certificate of it
 LLVM pre-link checks at the shared selection: the run's BIR carrier and its ordered module bytes
 (`LLVMInput.bytesAt`) bind to the selected claim and codec. Nothing is assumed of the run or of a
 digest, so `llvmChecksAt` is not vacuous. -/
-example : ∃ (c : Driver.Carriers ConcreteSpec.StageInterface.slice0 (Premises.RegistryLLVMProfile nativeProduction))
+example : ∃ (run : Run (Premises.RegistryLLVMProfile nativeProduction))
     (id : BuildIdentity) (b : Digest .bir) (inputs : LLVMInputs) (pins : List PinnedInvocation),
-    Driver.carriers (Driver.production (Premises.RegistryLLVMProfile nativeProduction)) .checked
-      answerInput.stageSource = .ok c ∧
-    llvmCertificateOf nativeProduction answerInput c.bir c.output = some (llvmShape nativeProduction id b inputs pins) ∧
-    SelectedLLVMPreLinkChecks testClaims .checked testContext answerInput none
-      (llvmShape nativeProduction id b inputs pins) c.bir c.output registeredLLVMBuild := by
-  obtain ⟨c, id, b, inputs, pins, ran, certified⟩ := llvmCertified_of_eval (native := nativeProduction)
-    (input := answerInput) (manifest := none) (carriers_of_eval (by decide +kernel))
-  exact ⟨c, id, b, inputs, pins, ran, certified, testSelection .llvm .checked, rfl,
-    llvmChecksAt nativeProduction answerInput ran rfl certified⟩
+    run.route = .checked ∧ run.input = answerInput ∧
+    llvmCertificateOf nativeProduction run = some (llvmShape nativeProduction run.route id b inputs pins) ∧
+    SelectedLLVMPreLinkChecks testClaims run.route testContext run.input none
+      (llvmShape nativeProduction run.route id b inputs pins) run.carriers.bir run.carriers.output
+      registeredLLVMBuild := by
+  obtain ⟨run, id, b, inputs, pins, route, input, certified⟩ := llvmCertified_of_eval (native := nativeProduction)
+    (route := .checked) (input := answerInput) (manifest := none) (by decide +kernel)
+  exact ⟨run, id, b, inputs, pins, route, input, certified, testSelection .llvm run.route,
+    by cases run.route <;> rfl, llvmChecksAt nativeProduction run rfl certified⟩
 
 /-! #### Shared claim and codec selection
 
@@ -83,43 +83,36 @@ example (native : ImageTheorem.Profile) :
   ⟨rfl, rfl, rfl⟩
 
 open Interfaces in
-/-- **Positive LLVM pre-link replay at the shared selection.** For every native profile, successful
-registered checked run and manifest that selects the profile's limit, the producer's certificate's
+/-- **Positive LLVM pre-link replay at the shared selection.** For every native profile, registered
+run and manifest that selects the profile's limit, the producer's certificate's
 claim and profile select the build's instance and the registered codec, and pass the checks. -/
-example (native : ImageTheorem.Profile) (input : Stages.Input)
-    {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 (Premises.RegistryLLVMProfile native)}
-    (ran : Driver.carriers (Driver.production (Premises.RegistryLLVMProfile native))
-      .checked input.stageSource = .ok c)
+example (native : ImageTheorem.Profile) (run : Run (Premises.RegistryLLVMProfile native))
     {manifest : Option ByteArray} (work : (manifestSelection manifest).map (·.2.2) = some native.maxSSAWork)
     {id : BuildIdentity} {b : Digest .bir} {inputs : LLVMInputs} {pins : List PinnedInvocation}
-    (certified : llvmCertificateOf native input c.bir c.output manifest = some (llvmShape native id b inputs pins)) :
-    SelectedLLVMPreLinkChecks testClaims .checked testContext input manifest
-      (llvmShape native id b inputs pins) c.bir c.output registeredLLVMBuild :=
-  ⟨testSelection .llvm .checked, rfl, llvmChecksAt native input ran work certified⟩
+    (certified : llvmCertificateOf native run manifest = some (llvmShape native run.route id b inputs pins)) :
+    SelectedLLVMPreLinkChecks testClaims run.route testContext run.input manifest
+      (llvmShape native run.route id b inputs pins) run.carriers.bir run.carriers.output registeredLLVMBuild :=
+  ⟨testSelection .llvm run.route, by cases run.route <;> rfl, llvmChecksAt native run work certified⟩
 
 /-- The producer's certificate recording the registered claim at another evidence version is
-refused at the shared selection, for every BIR carrier and output. -/
-example (native : ImageTheorem.Profile) (input : Stages.Input)
-    (bir : RegistryBIR (Premises.RegistryLLVMProfile native))
-    (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile native))
+refused at the shared selection of its run's route, for every registered run. -/
+example (native : ImageTheorem.Profile) (run : Run (Premises.RegistryLLVMProfile native))
     {id : BuildIdentity} {b : Digest .bir} {inputs : LLVMInputs} {pins : List PinnedInvocation}
-    (_certified : llvmCertificateOf native input bir output = some (llvmShape native id b inputs pins)) :
-    ¬ SelectedLLVMPreLinkChecks testClaims .checked testContext input none
-      { llvmShape native id b inputs pins with
-        claim := { testClaim .llvm .checked with evidenceVersion := Driver.slice0EvidenceVersion + 1 } }
-      bir output registeredLLVMBuild := by
-  rintro ⟨_, selected, _⟩
-  cases selected
+    (_certified : llvmCertificateOf native run = some (llvmShape native run.route id b inputs pins)) :
+    ¬ SelectedLLVMPreLinkChecks testClaims run.route testContext run.input none
+      { llvmShape native run.route id b inputs pins with
+        claim := { testClaim .llvm run.route with evidenceVersion := Driver.slice0EvidenceVersion + 1 } }
+      run.carriers.bir run.carriers.output registeredLLVMBuild := by
+  rcases run with ⟨_ | _, input, carriers, ran⟩ <;> rintro ⟨_, selected, _⟩ <;> cases selected
 
 /-- At a selection, the producer's certificate recording another claim than the selected one is
 refused. -/
-example (native : ImageTheorem.Profile) (input : Stages.Input)
-    (bir : RegistryBIR (Premises.RegistryLLVMProfile native))
-    (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile native))
+example (native : ImageTheorem.Profile) (run : Run (Premises.RegistryLLVMProfile native))
     {id : BuildIdentity} {b : Digest .bir} {inputs : LLVMInputs} {pins : List PinnedInvocation}
-    (_certified : llvmCertificateOf native input bir output = some (llvmShape native id b inputs pins)) :
-    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm .checked) testContext input none
-      { llvmShape native id b inputs pins with claim := testClaim .lcb .checked } bir output registeredLLVMBuild :=
+    (_certified : llvmCertificateOf native run = some (llvmShape native run.route id b inputs pins)) :
+    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm run.route) testContext run.input none
+      { llvmShape native run.route id b inputs pins with claim := testClaim .lcb .checked } run.carriers.bir
+      run.carriers.output registeredLLVMBuild :=
   fun h => by cases h.2.2.2.2.2.2.2.2.2
 
 /-! #### LLVM input digests
@@ -135,85 +128,73 @@ private abbrev llvmChange (f : LLVMInputs → LLVMInputs) (c : PreLinkCertificat
     | other => other }
 
 /-- A certificate that differs from the producer's only in its BIR digest is refused. -/
-example (native : ImageTheorem.Profile) (input : Stages.Input)
-    (bir : RegistryBIR (Premises.RegistryLLVMProfile native))
-    (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile native))
+example (native : ImageTheorem.Profile) (run : Run (Premises.RegistryLLVMProfile native))
     {id : BuildIdentity} {b : Digest .bir} {inputs : LLVMInputs} {pins : List PinnedInvocation}
-    (certified : llvmCertificateOf native input bir output = some (llvmShape native id b inputs pins))
+    (certified : llvmCertificateOf native run = some (llvmShape native run.route id b inputs pins))
     (x : Digest .bir) (other : x ≠ b) :
-    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm .checked) testContext input none
-      { llvmShape native id b inputs pins with bir := x } bir output registeredLLVMBuild :=
+    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm run.route) testContext run.input none
+      { llvmShape native run.route id b inputs pins with bir := x } run.carriers.bir run.carriers.output registeredLLVMBuild :=
   fun h => other (Option.some.inj (h.2.2.2.1.symm.trans (llvmShape_sha certified).1))
 
 /-- A certificate that differs from the producer's only in its component-module digest is refused. -/
-example (native : ImageTheorem.Profile) (input : Stages.Input)
-    (bir : RegistryBIR (Premises.RegistryLLVMProfile native))
-    (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile native))
+example (native : ImageTheorem.Profile) (run : Run (Premises.RegistryLLVMProfile native))
     {id : BuildIdentity} {b : Digest .bir} {inputs : LLVMInputs} {pins : List PinnedInvocation}
-    (certified : llvmCertificateOf native input bir output = some (llvmShape native id b inputs pins))
+    (certified : llvmCertificateOf native run = some (llvmShape native run.route id b inputs pins))
     (x : Digest .llvmModule) (other : x ≠ inputs.componentModule) :
-    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm .checked) testContext input none
-      (llvmChange ({ · with componentModule := x }) (llvmShape native id b inputs pins)) bir output
+    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm run.route) testContext run.input none
+      (llvmChange ({ · with componentModule := x }) (llvmShape native run.route id b inputs pins)) run.carriers.bir run.carriers.output
       registeredLLVMBuild :=
   fun h => other (Option.some.inj (h.2.2.2.2.1.1.symm.trans (llvmShape_sha certified).2.1))
 
 /-- A certificate that differs from the producer's only in its launcher-module digest is refused. -/
-example (native : ImageTheorem.Profile) (input : Stages.Input)
-    (bir : RegistryBIR (Premises.RegistryLLVMProfile native))
-    (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile native))
+example (native : ImageTheorem.Profile) (run : Run (Premises.RegistryLLVMProfile native))
     {id : BuildIdentity} {b : Digest .bir} {inputs : LLVMInputs} {pins : List PinnedInvocation}
-    (certified : llvmCertificateOf native input bir output = some (llvmShape native id b inputs pins))
+    (certified : llvmCertificateOf native run = some (llvmShape native run.route id b inputs pins))
     (x : Digest .llvmModule) (other : x ≠ inputs.launcherModule) :
-    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm .checked) testContext input none
-      (llvmChange ({ · with launcherModule := x }) (llvmShape native id b inputs pins)) bir output
+    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm run.route) testContext run.input none
+      (llvmChange ({ · with launcherModule := x }) (llvmShape native run.route id b inputs pins)) run.carriers.bir run.carriers.output
       registeredLLVMBuild :=
   fun h => other (Option.some.inj (h.2.2.2.2.1.2.1.symm.trans (llvmShape_sha certified).2.2.1))
 
 /-- A certificate that differs from the producer's only in its component-object digest is refused:
 the producer records the verifier's digest of the build's component object. -/
-example (native : ImageTheorem.Profile) (input : Stages.Input)
-    (bir : RegistryBIR (Premises.RegistryLLVMProfile native))
-    (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile native))
+example (native : ImageTheorem.Profile) (run : Run (Premises.RegistryLLVMProfile native))
     {id : BuildIdentity} {b : Digest .bir} {inputs : LLVMInputs} {pins : List PinnedInvocation}
-    (certified : llvmCertificateOf native input bir output = some (llvmShape native id b inputs pins))
+    (certified : llvmCertificateOf native run = some (llvmShape native run.route id b inputs pins))
     (x : Digest .objectFile) (other : x ≠ inputs.componentObject) :
-    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm .checked) testContext input none
-      (llvmChange ({ · with componentObject := x }) (llvmShape native id b inputs pins)) bir output
+    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm run.route) testContext run.input none
+      (llvmChange ({ · with componentObject := x }) (llvmShape native run.route id b inputs pins)) run.carriers.bir run.carriers.output
       registeredLLVMBuild := by
   intro h
   obtain ⟨-, -, -, object, -⟩ := llvmShape_sha certified
   have read : Digest.sha .objectFile registeredLLVMBuild.componentObject = some inputs.componentObject := by
-    rw [object]; exact (llvmInputs_reads input native.target none).1
+    rw [object]; exact (llvmInputs_reads run native.target none).1
   exact other (Option.some.inj (h.2.2.2.2.1.2.2.1.symm.trans read))
 
 /-- A certificate that differs from the producer's only in its launcher-object digest is refused. -/
-example (native : ImageTheorem.Profile) (input : Stages.Input)
-    (bir : RegistryBIR (Premises.RegistryLLVMProfile native))
-    (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile native))
+example (native : ImageTheorem.Profile) (run : Run (Premises.RegistryLLVMProfile native))
     {id : BuildIdentity} {b : Digest .bir} {inputs : LLVMInputs} {pins : List PinnedInvocation}
-    (certified : llvmCertificateOf native input bir output = some (llvmShape native id b inputs pins))
+    (certified : llvmCertificateOf native run = some (llvmShape native run.route id b inputs pins))
     (x : Digest .objectFile) (other : x ≠ inputs.launcherObject) :
-    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm .checked) testContext input none
-      (llvmChange ({ · with launcherObject := x }) (llvmShape native id b inputs pins)) bir output
+    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm run.route) testContext run.input none
+      (llvmChange ({ · with launcherObject := x }) (llvmShape native run.route id b inputs pins)) run.carriers.bir run.carriers.output
       registeredLLVMBuild := by
   intro h
   obtain ⟨-, -, -, -, object, -⟩ := llvmShape_sha certified
   have read : Digest.sha .objectFile registeredLLVMBuild.launcherObject = some inputs.launcherObject := by
-    rw [object]; exact (llvmInputs_reads input native.target none).2.1
+    rw [object]; exact (llvmInputs_reads run native.target none).2.1
   exact other (Option.some.inj (h.2.2.2.2.1.2.2.2.symm.trans read))
 
 /-- Swapping the producer's two module digests is refused whenever the output's two modules differ,
 unless SHA-256 collides: the launcher digest the producer records is then the component module's
 too. -/
-example (native : ImageTheorem.Profile) (input : Stages.Input)
-    (bir : RegistryBIR (Premises.RegistryLLVMProfile native))
-    (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile native))
-    (differ : output.bytesAt .component ≠ output.bytesAt .launcher)
+example (native : ImageTheorem.Profile) (run : Run (Premises.RegistryLLVMProfile native))
+    (differ : run.carriers.output.bytesAt .component ≠ run.carriers.output.bytesAt .launcher)
     {id : BuildIdentity} {b : Digest .bir} {inputs : LLVMInputs} {pins : List PinnedInvocation}
-    (certified : llvmCertificateOf native input bir output = some (llvmShape native id b inputs pins)) :
-    RegistryLLVMPreLinkChecks (sel := testSelection .llvm .checked) testContext input none
+    (certified : llvmCertificateOf native run = some (llvmShape native run.route id b inputs pins)) :
+    RegistryLLVMPreLinkChecks (sel := testSelection .llvm run.route) testContext run.input none
       (llvmChange (fun i => { i with componentModule := i.launcherModule, launcherModule := i.componentModule })
-        (llvmShape native id b inputs pins)) bir output registeredLLVMBuild →
+        (llvmShape native run.route id b inputs pins)) run.carriers.bir run.carriers.output registeredLLVMBuild →
       Sha256Collision :=
   fun h => Digest.sha_ne differ h.2.2.2.2.1.1 (llvmShape_sha certified).2.2.1
 
@@ -249,13 +230,14 @@ example {answer overflow : Driver.Carriers ConcreteSpec.StageInterface.slice0 ll
     (ranOverflow : Driver.carriers (Driver.production llvmProduction) .unchecked overflowInput.stageSource =
       .ok overflow)
     {id : BuildIdentity} {b : Digest .bir} {inputs : LLVMInputs} {pins : List PinnedInvocation}
-    (_certified : llvmCertificateOf nativeProduction answerInput answer.bir answer.output =
-      some (llvmShape nativeProduction id b inputs pins))
+    (_certified : llvmCertificateOf nativeProduction ⟨.checked, answerInput, answer, ran⟩ =
+      some (llvmShape nativeProduction .checked id b inputs pins))
     {id' : BuildIdentity} {b' : Digest .bir} {inputs' : LLVMInputs} {pins' : List PinnedInvocation}
-    (certifiedOverflow : llvmCertificateOf nativeProduction overflowInput overflow.bir overflow.output =
-      some (llvmShape nativeProduction id' b' inputs' pins')) :
+    (certifiedOverflow : llvmCertificateOf nativeProduction ⟨.unchecked, overflowInput, overflow, ranOverflow⟩ =
+      some (llvmShape nativeProduction .unchecked id' b' inputs' pins')) :
     RegistryLLVMPreLinkChecks (sel := testSelection .llvm .checked) testContext answerInput none
-      { llvmShape nativeProduction id b inputs pins with bir := b' } answer.bir answer.output registeredLLVMBuild →
+      { llvmShape nativeProduction .checked id b inputs pins with bir := b' } answer.bir answer.output
+        registeredLLVMBuild →
       Sha256Collision := by
   intro h
   obtain ⟨a, _, ranA, _, sizeA, -⟩ := answerPairLLVM
@@ -263,7 +245,7 @@ example {answer overflow : Driver.Carriers ConcreteSpec.StageInterface.slice0 ll
   obtain rfl := carriers_unique ran ranA
   obtain rfl := carriers_unique ranOverflow ranO
   simp only [beq_iff_eq] at sizeO
-  exact Digest.sha_ne (payload_ne_of (·.sites) (sites_payload_ne (by omega)))
+  exact Digest.sha_ne (payload_ne_of (·.sites) (sites_payload_ne (by simp only; omega)))
     (llvmShape_sha certifiedOverflow).1 h.2.2.2.1
 
 /-- **BIR content substitution (LLVM).** The producer's certificate of the registered answer run,
@@ -275,13 +257,14 @@ example {answer other : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmP
     (ranOther : Driver.carriers (Driver.production llvmProduction) .checked answerOtherInput.stageSource =
       .ok other)
     {id : BuildIdentity} {b : Digest .bir} {inputs : LLVMInputs} {pins : List PinnedInvocation}
-    (_certified : llvmCertificateOf nativeProduction answerInput answer.bir answer.output =
-      some (llvmShape nativeProduction id b inputs pins))
+    (_certified : llvmCertificateOf nativeProduction ⟨.checked, answerInput, answer, ran⟩ =
+      some (llvmShape nativeProduction .checked id b inputs pins))
     {id' : BuildIdentity} {b' : Digest .bir} {inputs' : LLVMInputs} {pins' : List PinnedInvocation}
-    (certifiedOther : llvmCertificateOf nativeProduction answerOtherInput other.bir other.output =
-      some (llvmShape nativeProduction id' b' inputs' pins')) :
+    (certifiedOther : llvmCertificateOf nativeProduction ⟨.checked, answerOtherInput, other, ranOther⟩ =
+      some (llvmShape nativeProduction .checked id' b' inputs' pins')) :
     RegistryLLVMPreLinkChecks (sel := testSelection .llvm .checked) testContext answerInput none
-      { llvmShape nativeProduction id b inputs pins with bir := b' } answer.bir answer.output registeredLLVMBuild →
+      { llvmShape nativeProduction .checked id b inputs pins with bir := b' } answer.bir answer.output
+        registeredLLVMBuild →
       Sha256Collision := by
   intro h
   obtain ⟨a, b, ranA, ranB, -, -, functions⟩ := answerPairLLVM
@@ -341,56 +324,56 @@ private theorem bytesAt_x86_ne_macos {p q : Interfaces.Profile} (x86 : p.backend
 production profile, with only its recorded target changed to aarch64 macOS, is refused for every BIR
 carrier and output at the profile it then records, unless SHA-256 collides: its module digests are
 the producer's, of bytes rendered for x86-64 Linux. -/
-example (input : Stages.Input) (bir₀ : RegistryBIR (Premises.RegistryLLVMProfile nativeProduction))
-    (output₀ : Interfaces.LLVMInput (Premises.RegistryLLVMProfile nativeProduction))
+example (run : Run (Premises.RegistryLLVMProfile nativeProduction))
     {id : BuildIdentity} {b : Digest .bir} {inputs : LLVMInputs} {pins : List PinnedInvocation}
-    (certified : llvmCertificateOf nativeProduction input bir₀ output₀ = some (llvmShape nativeProduction id b inputs pins))
+    (certified : llvmCertificateOf nativeProduction run = some (llvmShape nativeProduction run.route id b inputs pins))
     (bir : RegistryBIR (Premises.RegistryLLVMProfile nativeMacos))
     (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile nativeMacos)) :
-    RegistryLLVMPreLinkChecks (sel := testSelection .llvm .checked) testContext input none
-      { llvmShape nativeProduction id b inputs pins with profile := nativeMacos } bir output registeredLLVMBuild →
-      Sha256Collision :=
-  fun h => Digest.sha_ne (bytesAt_x86_ne_macos rfl rfl output₀ output .component .component)
+    RegistryLLVMPreLinkChecks (sel := testSelection .llvm run.route) testContext run.input none
+      { llvmShape nativeProduction run.route id b inputs pins with profile := nativeMacos } bir output
+      registeredLLVMBuild → Sha256Collision :=
+  fun h => Digest.sha_ne (bytesAt_x86_ne_macos rfl rfl run.carriers.output output .component .component)
     (llvmShape_sha certified).2.1 h.2.2.2.2.1.1
 
 /-- **Profile only, the slot bound alone.** The producer's certificate of a registered answer run at
 the production profile, with only its recorded slot bound changed to zero, is refused for every BIR
 carrier and output, because the registered run at the zero-slot profile refuses. -/
 example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction}
-    {cert : PreLinkCertificate} (_certified : llvmCertificateOf nativeProduction answerInput c.bir c.output = some cert)
+    (ran : Driver.carriers (Driver.production llvmProduction) .checked answerInput.stageSource = .ok c)
+    {cert : PreLinkCertificate} (_certified : llvmCertificateOf nativeProduction ⟨.checked, answerInput, c, ran⟩ = some cert)
     (bir : RegistryBIR llvmNoSlot) (output : Interfaces.LLVMInput llvmNoSlot) :
     ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm .checked) testContext answerInput none
       { cert with profile := nativeNoSlot } bir output registeredLLVMBuild := by
   intro h
-  obtain ⟨run, ran, _⟩ := h.2.2.2.2.2.2.2.1
+  obtain ⟨other, ranOther, _⟩ := h.2.2.2.2.2.2.2.1
   obtain ⟨_, _, source, staged, _⟩ := answerNoSlot
-  exact no_carriers_of_refusal source staged run ran
+  exact no_carriers_of_refusal source staged other ranOther
 
 /-- The producer's certificate of the registered one-slot answer run at the one-slot profile
 passes, run and certificate evaluated by the kernel. -/
-example : ∃ (c : Driver.Carriers ConcreteSpec.StageInterface.slice0 (Premises.RegistryLLVMProfile nativeOneSlot))
+example : ∃ (run : Run (Premises.RegistryLLVMProfile nativeOneSlot))
     (id : BuildIdentity) (b : Digest .bir) (inputs : LLVMInputs) (pins : List PinnedInvocation),
-    Driver.carriers (Driver.production (Premises.RegistryLLVMProfile nativeOneSlot)) .checked
-      answerInput.stageSource = .ok c ∧
-    llvmCertificateOf nativeOneSlot answerInput c.bir c.output = some (llvmShape nativeOneSlot id b inputs pins) ∧
-    RegistryLLVMPreLinkChecks (sel := testSelection .llvm .checked) testContext answerInput none
-      (llvmShape nativeOneSlot id b inputs pins) c.bir c.output registeredLLVMBuild := by
-  obtain ⟨c, id, b, inputs, pins, ran, certified⟩ := llvmCertified_of_eval (native := nativeOneSlot)
-    (input := answerInput) (manifest := none) (carriers_of_eval (by decide +kernel))
-  exact ⟨c, id, b, inputs, pins, ran, certified, llvmChecksAt nativeOneSlot answerInput ran rfl certified⟩
+    run.route = .checked ∧ run.input = answerInput ∧
+    llvmCertificateOf nativeOneSlot run = some (llvmShape nativeOneSlot run.route id b inputs pins) ∧
+    RegistryLLVMPreLinkChecks (sel := testSelection .llvm run.route) testContext run.input none
+      (llvmShape nativeOneSlot run.route id b inputs pins) run.carriers.bir run.carriers.output registeredLLVMBuild := by
+  obtain ⟨run, id, b, inputs, pins, route, input, certified⟩ := llvmCertified_of_eval (native := nativeOneSlot)
+    (route := .checked) (input := answerInput) (manifest := none) (by decide +kernel)
+  exact ⟨run, id, b, inputs, pins, route, input, certified, llvmChecksAt nativeOneSlot run rfl certified⟩
 
 /-- **The one-slot output with a zero-slot certificate.** The producer's certificate of the
 registered answer run at the one-slot profile, with its recorded profile the zero-slot profile that
 the registered driver refuses, is refused for every BIR carrier and output. -/
 example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmOneSlot}
-    {cert : PreLinkCertificate} (_certified : llvmCertificateOf nativeOneSlot answerInput c.bir c.output = some cert)
+    (ran : Driver.carriers (Driver.production llvmOneSlot) .checked answerInput.stageSource = .ok c)
+    {cert : PreLinkCertificate} (_certified : llvmCertificateOf nativeOneSlot ⟨.checked, answerInput, c, ran⟩ = some cert)
     (bir : RegistryBIR llvmNoSlot) (output : Interfaces.LLVMInput llvmNoSlot) :
     ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm .checked) testContext answerInput none
       { cert with profile := nativeNoSlot } bir output registeredLLVMBuild := by
   intro h
-  obtain ⟨run, ran, _⟩ := h.2.2.2.2.2.2.2.1
+  obtain ⟨other, ranOther, _⟩ := h.2.2.2.2.2.2.2.1
   obtain ⟨_, _, source, staged, _⟩ := answerNoSlot
-  exact no_carriers_of_refusal source staged run ran
+  exact no_carriers_of_refusal source staged other ranOther
 
 /-! #### Manifest identity, language-rules version and SSA work limit binding
 
@@ -410,9 +393,9 @@ is produced against selects. -/
 private theorem selected_identity {manifest : Option ByteArray} {identity : Driver.Project.ManifestIdentity}
     {version : ConcreteSpec.Project.LanguageRulesVersion} {work : Nat}
     (resolved : ProjectMatches manifest identity version work) {native : ImageTheorem.Profile}
-    {input : Stages.Input} {p : Interfaces.Profile} {bir : RegistryBIR p} {output : Interfaces.LLVMInput p}
+    {run : Run (Premises.RegistryLLVMProfile native)}
     {id : BuildIdentity} {b : Digest .bir} {inputs : LLVMInputs} {pins : List PinnedInvocation}
-    (certified : llvmCertificateOf native input bir output manifest = some (llvmShape native id b inputs pins)) :
+    (certified : llvmCertificateOf native run manifest = some (llvmShape native run.route id b inputs pins)) :
     id.manifest = identity ∧ id.languageRules = version := by
   obtain ⟨w, id', b', inputs', pins', -, selected, -, -, -, same⟩ := llvmCertificateOf_spec certified
   simp only [llvmShape, PreLinkCertificate.mk.injEq, BackendInputs.llvm.injEq, and_true, true_and] at same
@@ -422,70 +405,66 @@ private theorem selected_identity {manifest : Option ByteArray} {identity : Driv
 
 /-- At the raised limit, the producer's certificate produced against a manifest that selects it
 passes, run and certificate evaluated by the kernel. -/
-example : ∃ (c : Driver.Carriers ConcreteSpec.StageInterface.slice0 (Premises.RegistryLLVMProfile nativeRaised))
+example : ∃ (run : Run (Premises.RegistryLLVMProfile nativeRaised))
     (id : BuildIdentity) (b : Digest .bir) (inputs : LLVMInputs) (pins : List PinnedInvocation),
-    Driver.carriers (Driver.production (Premises.RegistryLLVMProfile nativeRaised)) .checked
-      answerInput.stageSource = .ok c ∧
-    llvmCertificateOf nativeRaised answerInput c.bir c.output raisedManifest =
-      some (llvmShape nativeRaised id b inputs pins) ∧
-    RegistryLLVMPreLinkChecks (sel := testSelection .llvm .checked) testContext answerInput raisedManifest
-      (llvmShape nativeRaised id b inputs pins) c.bir c.output registeredLLVMBuild := by
-  obtain ⟨c, id, b, inputs, pins, ran, certified⟩ := llvmCertified_of_eval (native := nativeRaised)
-    (input := answerInput) (manifest := raisedManifest) (carriers_of_eval (by decide +kernel))
+    run.route = .checked ∧ run.input = answerInput ∧
+    llvmCertificateOf nativeRaised run raisedManifest = some (llvmShape nativeRaised run.route id b inputs pins) ∧
+    RegistryLLVMPreLinkChecks (sel := testSelection .llvm run.route) testContext run.input raisedManifest
+      (llvmShape nativeRaised run.route id b inputs pins) run.carriers.bir run.carriers.output registeredLLVMBuild := by
+  obtain ⟨run, id, b, inputs, pins, route, input, certified⟩ := llvmCertified_of_eval (native := nativeRaised)
+    (route := .checked) (input := answerInput) (manifest := raisedManifest) (by decide +kernel)
   have selected : manifestSelection raisedManifest = _ := raisedManifest_project
-  exact ⟨c, id, b, inputs, pins, ran, certified,
-    llvmChecksAt nativeRaised answerInput ran (by rw [selected]; rfl) certified⟩
+  exact ⟨run, id, b, inputs, pins, route, input, certified,
+    llvmChecksAt nativeRaised run (by rw [selected]; rfl) certified⟩
 
-/-- **Recorded limit only.** The producer's certificate at the raised limit, produced in single-file
-mode, is refused there, with the default limit, although both limits admit the program. -/
-example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmRaised}
+/-- **Recorded limit only.** The producer's certificate of every registered run at the raised limit,
+produced in single-file mode, is refused there, with the default limit (the closed witness above
+shows the answer program's run there passes against a manifest selecting the raised limit). -/
+example (run : Run llvmRaised)
     {id : BuildIdentity} {b : Digest .bir} {inputs : LLVMInputs} {pins : List PinnedInvocation}
-    (_certified : llvmCertificateOf nativeRaised answerInput c.bir c.output = some (llvmShape nativeRaised id b inputs pins)) :
-    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm .checked) testContext answerInput none
-      (llvmShape nativeRaised id b inputs pins) c.bir c.output registeredLLVMBuild :=
+    (_certified : llvmCertificateOf nativeRaised run = some (llvmShape nativeRaised run.route id b inputs pins)) :
+    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm run.route) testContext run.input none
+      (llvmShape nativeRaised run.route id b inputs pins) run.carriers.bir run.carriers.output registeredLLVMBuild :=
   fun h => projectMatches_standalone.ne (limit_ne (Nat.ne_of_lt (Nat.lt_succ_self _))) h.2.2.2.2.2.2.2.2.1
 
-/-- **Manifest limit only.** The producer's certificate of the registered answer run at the
-production profile, produced against the raising manifest, is refused against it, although that run
-passes against the default. -/
-example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction}
+/-- **Manifest limit only.** The producer's certificate of every registered run at the production
+profile, produced against the raising manifest, is refused against it, although that run passes
+against the default (`llvmChecksAt`). -/
+example (run : Run llvmProduction)
     {id : BuildIdentity} {b : Digest .bir} {inputs : LLVMInputs} {pins : List PinnedInvocation}
-    (_certified : llvmCertificateOf nativeProduction answerInput c.bir c.output raisedManifest =
-      some (llvmShape nativeProduction id b inputs pins)) :
-    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm .checked) testContext answerInput raisedManifest
-      (llvmShape nativeProduction id b inputs pins) c.bir c.output registeredLLVMBuild :=
+    (_certified : llvmCertificateOf nativeProduction run raisedManifest = some (llvmShape nativeProduction run.route id b inputs pins)) :
+    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm run.route) testContext run.input raisedManifest
+      (llvmShape nativeProduction run.route id b inputs pins) run.carriers.bir run.carriers.output registeredLLVMBuild :=
   fun h => raisedManifest_project.ne (limit_ne (Nat.succ_ne_self _)) h.2.2.2.2.2.2.2.2.1
 
 /-- **Missing or unsupported pin.** The producer's certificate that passes against the raising
 manifest is refused when that manifest lacks its pin or pins version 0.2, even recording that
 manifest's identity: the resolver refuses both. -/
-example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmRaised}
+example (run : Run llvmRaised)
     {id : BuildIdentity} {b : Digest .bir} {inputs : LLVMInputs} {pins : List PinnedInvocation}
-    (_certified : llvmCertificateOf nativeRaised answerInput c.bir c.output raisedManifest =
-      some (llvmShape nativeRaised id b inputs pins)) :
-    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm .checked) testContext answerInput unpinnedRaised
-      { llvmShape nativeRaised id b inputs pins with identity := { id with manifest := recorded unpinnedRaised } }
-      c.bir c.output registeredLLVMBuild ∧
-    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm .checked) testContext answerInput unsupportedRaised
-      { llvmShape nativeRaised id b inputs pins with identity := { id with manifest := recorded unsupportedRaised } }
-      c.bir c.output registeredLLVMBuild :=
+    (_certified : llvmCertificateOf nativeRaised run raisedManifest = some (llvmShape nativeRaised run.route id b inputs pins)) :
+    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm run.route) testContext run.input unpinnedRaised
+      { llvmShape nativeRaised run.route id b inputs pins with identity := { id with manifest := recorded unpinnedRaised } }
+      run.carriers.bir run.carriers.output registeredLLVMBuild ∧
+    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm run.route) testContext run.input unsupportedRaised
+      { llvmShape nativeRaised run.route id b inputs pins with identity := { id with manifest := recorded unsupportedRaised } }
+      run.carriers.bir run.carriers.output registeredLLVMBuild :=
   ⟨fun h => ProjectMatches.refused unpinnedRaised_refused h.2.2.2.2.2.2.2.2.1,
    fun h => ProjectMatches.refused unsupportedRaised_refused h.2.2.2.2.2.2.2.2.1⟩
 
-/-- **Recorded version only.** The producer's certificate of the registered answer run at the
-production profile, which passes in single-file mode, is refused there once it records version 0.2,
-although the program still compiles at the recorded profile. -/
-example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction}
+/-- **Recorded version only.** The producer's certificate of every registered run at the production
+profile, which passes in single-file mode (`llvmChecksAt`), is refused there once it records version
+0.2, although the run still exists at the recorded profile. -/
+example (run : Run llvmProduction)
     {id : BuildIdentity} {b : Digest .bir} {inputs : LLVMInputs} {pins : List PinnedInvocation}
-    (_certified : llvmCertificateOf nativeProduction answerInput c.bir c.output =
-      some (llvmShape nativeProduction id b inputs pins)) :
-    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm .checked) testContext answerInput none
-      { llvmShape nativeProduction id b inputs pins with identity := { id with languageRules := ⟨0, 2⟩ } }
-      c.bir c.output registeredLLVMBuild :=
+    (_certified : llvmCertificateOf nativeProduction run = some (llvmShape nativeProduction run.route id b inputs pins)) :
+    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm run.route) testContext run.input none
+      { llvmShape nativeProduction run.route id b inputs pins with identity := { id with languageRules := ⟨0, 2⟩ } }
+      run.carriers.bir run.carriers.output registeredLLVMBuild :=
   fun h => absurd h.2.2.2.2.2.2.2.2.1 (projectMatches_standalone.ne fun same =>
     (by decide : ConcreteSpec.Project.supportedLanguage ≠ ⟨0, 2⟩) (congrArg (·.2.1) same))
 
-/-! The identity controls produce the registered answer run's certificate at the production
+/-! The identity controls produce a registered run's certificate at the production
 profile against the pin-only manifest `pinnedOnly` or in single-file mode, and replay it against
 `pinnedOnly`, its copy `spacedOnly` with one space before the line break, and single-file mode. All
 three select version 0.1 and the default limit, so only the recorded manifest identity tells them
@@ -493,42 +472,40 @@ apart. -/
 
 /-- The producer's certificate produced against the pin-only manifest passes against that manifest,
 run and certificate evaluated by the kernel. -/
-example : ∃ (c : Driver.Carriers ConcreteSpec.StageInterface.slice0 (Premises.RegistryLLVMProfile nativeProduction))
+example : ∃ (run : Run (Premises.RegistryLLVMProfile nativeProduction))
     (id : BuildIdentity) (b : Digest .bir) (inputs : LLVMInputs) (pins : List PinnedInvocation),
-    Driver.carriers (Driver.production (Premises.RegistryLLVMProfile nativeProduction)) .checked
-      answerInput.stageSource = .ok c ∧
-    llvmCertificateOf nativeProduction answerInput c.bir c.output pinnedOnly =
-      some (llvmShape nativeProduction id b inputs pins) ∧
-    RegistryLLVMPreLinkChecks (sel := testSelection .llvm .checked) testContext answerInput pinnedOnly
-      (llvmShape nativeProduction id b inputs pins) c.bir c.output registeredLLVMBuild := by
-  obtain ⟨c, id, b, inputs, pins, ran, certified⟩ := llvmCertified_of_eval (native := nativeProduction)
-    (input := answerInput) (manifest := pinnedOnly) (carriers_of_eval (by decide +kernel))
+    run.route = .checked ∧ run.input = answerInput ∧
+    llvmCertificateOf nativeProduction run pinnedOnly = some (llvmShape nativeProduction run.route id b inputs pins) ∧
+    RegistryLLVMPreLinkChecks (sel := testSelection .llvm run.route) testContext run.input pinnedOnly
+      (llvmShape nativeProduction run.route id b inputs pins) run.carriers.bir run.carriers.output registeredLLVMBuild := by
+  obtain ⟨run, id, b, inputs, pins, route, input, certified⟩ := llvmCertified_of_eval (native := nativeProduction)
+    (route := .checked) (input := answerInput) (manifest := pinnedOnly) (by decide +kernel)
   have selected : manifestSelection pinnedOnly = _ := pinnedOnly_project
-  exact ⟨c, id, b, inputs, pins, ran, certified,
-    llvmChecksAt nativeProduction answerInput ran (by rw [selected]; rfl) certified⟩
+  exact ⟨run, id, b, inputs, pins, route, input, certified,
+    llvmChecksAt nativeProduction run (by rw [selected]; rfl) certified⟩
 
-/-- **Manifest bytes only, absence only and tampered digest.** For every BIR carrier and output, the
+/-- **Manifest bytes only, absence only and tampered digest.** For every registered run, the
 producer's certificate produced against the pin-only manifest is refused against the
 whitespace-only variant, which selects the same version and limit, and in single-file mode; with its
 recorded identity replaced by the tampered digest it is refused against the pin-only manifest; and
 the certificate produced in single-file mode is refused against the pin-only manifest: absence is
 bound. -/
-example (bir : RegistryBIR llvmProduction) (output : Interfaces.LLVMInput llvmProduction)
+example (run : Run llvmProduction)
     {id : BuildIdentity} {b : Digest .bir} {inputs : LLVMInputs} {pins : List PinnedInvocation}
-    (certified : llvmCertificateOf nativeProduction answerInput bir output pinnedOnly =
-      some (llvmShape nativeProduction id b inputs pins))
+    (certified : llvmCertificateOf nativeProduction run pinnedOnly =
+      some (llvmShape nativeProduction run.route id b inputs pins))
     {id' : BuildIdentity} {b' : Digest .bir} {inputs' : LLVMInputs} {pins' : List PinnedInvocation}
-    (certifiedAbsent : llvmCertificateOf nativeProduction answerInput bir output =
-      some (llvmShape nativeProduction id' b' inputs' pins')) :
-    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm .checked) testContext answerInput spacedOnly
-      (llvmShape nativeProduction id b inputs pins) bir output registeredLLVMBuild ∧
-    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm .checked) testContext answerInput none
-      (llvmShape nativeProduction id b inputs pins) bir output registeredLLVMBuild ∧
-    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm .checked) testContext answerInput pinnedOnly
-      { llvmShape nativeProduction id b inputs pins with identity := { id with manifest := tamperedDigest } }
-      bir output registeredLLVMBuild ∧
-    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm .checked) testContext answerInput pinnedOnly
-      (llvmShape nativeProduction id' b' inputs' pins') bir output registeredLLVMBuild := by
+    (certifiedAbsent : llvmCertificateOf nativeProduction run =
+      some (llvmShape nativeProduction run.route id' b' inputs' pins')) :
+    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm run.route) testContext run.input spacedOnly
+      (llvmShape nativeProduction run.route id b inputs pins) run.carriers.bir run.carriers.output registeredLLVMBuild ∧
+    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm run.route) testContext run.input none
+      (llvmShape nativeProduction run.route id b inputs pins) run.carriers.bir run.carriers.output registeredLLVMBuild ∧
+    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm run.route) testContext run.input pinnedOnly
+      { llvmShape nativeProduction run.route id b inputs pins with identity := { id with manifest := tamperedDigest } }
+      run.carriers.bir run.carriers.output registeredLLVMBuild ∧
+    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm run.route) testContext run.input pinnedOnly
+      (llvmShape nativeProduction run.route id' b' inputs' pins') run.carriers.bir run.carriers.output registeredLLVMBuild := by
   have pinned := (selected_identity pinnedOnly_project certified).1
   have absent := (selected_identity projectMatches_standalone certifiedAbsent).1
   refine ⟨fun h => ?_, fun h => ?_, fun h => ?_, fun h => ?_⟩

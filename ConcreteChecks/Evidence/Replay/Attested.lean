@@ -47,7 +47,7 @@ private theorem forgedBinding_fields :
       forgedBinding.openPremises.length < receipt.openPremises.length ∧ ¬ Replay.Attested forgedBinding := by
   decide +kernel
 
--- The kernel refuses it, and by the attestation check alone: it has the produced receipt's certificate
+-- The checked term refuses it, and by the attestation check alone: it has the produced receipt's certificate
 -- and certificate digest, so the checked term on it is exactly the record limits and its own fields
 -- (`replay_fields`, from `Produce.lcbPublish_check_fields`), and of those only the attestation (`Replay.Attested`, a
 -- driver-attested binding) fails.
@@ -72,7 +72,7 @@ private theorem forgedGraph_graph :
       (forgedGraph.map fun r => decide (⟨.birCorrespondence, .established, [100]⟩ ∈ r.facts)) = some true := by
   decide +kernel
 
--- The kernel refuses it, by the attestation check (an empty certificate graph): the receipt's
+-- The checked term refuses it, by the attestation check (an empty certificate graph): the receipt's
 -- certificate is the forged one (`Produce.receipt_spec`), whose graph has a node.
 example : (forgedGraph.map (replay (build .checked .aarch64Macos bodyFile))) = some false := by
   cases recorded : forgedGraph with
@@ -119,7 +119,7 @@ private theorem oldFormat_spec : ∃ r, oldFormat = some r ∧
 -- The old format has two boundaries, each refusing it on its own; one control each, so removing one
 -- check leaves the other control passing and fails only its own.
 
--- **Claim selection.** The kernel refuses the old-format receipt at selection: the registration
+-- **Claim selection.** The checked term refuses the old-format receipt at selection: the registration
 -- admits only the registered claim, which is in the library's format (`Replay.check_unselected`).
 -- The proof reads no other check.
 example : receipt.certificate.claim.format = 2 ∧
@@ -130,7 +130,7 @@ example : receipt.certificate.claim.format = 2 ∧
   simp only [Option.map_some, Option.some.injEq]
   exact Replay.check_unselected profiled claimed oldFormat_unselected
 
--- **Receipt envelope.** The kernel refuses the old-format receipt at the envelope's format check
+-- **Receipt envelope.** The checked term refuses the old-format receipt at the envelope's format check
 -- (`Replay.EnvelopeChecks`: the claim's format is the library's), at every run's carriers
 -- (`Replay.check_refused`). The proof reads no selection.
 example : (oldFormat.map (replay (build .checked .aarch64Macos bodyFile))) = some false := by

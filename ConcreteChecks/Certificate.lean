@@ -384,7 +384,7 @@ example : ∃ run : LCBRun, run.route = .checked ∧ run.input = answerInput ∧
     ∃ assembly cert r, Backend.EmitLCB.assemble run.carriers.output = .ok assembly ∧
       lcbCertificateOf run assembly = some cert ∧ receiptFor cert = some r ∧
       checksOf run.route run.input run.carriers.bir run.carriers.output assembly r := by
-  obtain ⟨run, route, input, produced⟩ := run_of_eval (route := .checked) (input := answerInput)
+  obtain ⟨run, route, input, produced⟩ := run_of_eval (profile := lcbSample) (route := .checked) (input := answerInput)
     (test := fun run => match Backend.EmitLCB.assemble run.carriers.output with
       | .ok assembly => ((lcbCertificateOf run assembly).bind receiptFor).isSome
       | .error _ => false)

@@ -80,7 +80,7 @@ private theorem otherBody_refused :
     withRun .aarch64Macos false (fun c => Replay.kernelBody .lcbVerified c.output otherBody) = false := by
   decide +kernel
 
--- The kernel refuses it, and by the body check alone: on a recorded receipt within the limits the
+-- The checked term refuses it, and by the body check alone: on a recorded receipt within the limits the
 -- checked term is exactly `kernelBody` (`recordFor_check`, from `Produce.lcbRecord_check`), and every
 -- other check passes.
 example : (otherReceipt.map (replay (build .checked .aarch64Macos otherBody))) = some false := by

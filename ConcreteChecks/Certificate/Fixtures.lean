@@ -34,8 +34,8 @@ abbrev testKey (backend : Interfaces.BackendKind) (route : Interfaces.Route) : D
   ⟨ConcreteSpec.StageInterface.slice0, backend, route⟩
 
 /-- The claim a Slice 0 build of `backend` on `route` records: the CLI's registered claim
-(`slice0Claims`, here with the test evidence reader), in the library's record format. The route is
-always the run's: no fixture defaults it. -/
+(`slice0Claims`, here with the test evidence reader), in the library's record format. The
+certificate fixtures take the route from the run (`Run`): no fixture defaults it. -/
 abbrev testClaim (backend : Interfaces.BackendKind) (route : Interfaces.Route) : Driver.ClaimId :=
   Driver.slice0Claim Evidence.Records.format (testKey backend route)
 
@@ -141,30 +141,34 @@ def lcbNative : Evidence.Replay.NativeDigests :=
 abbrev lcbSample : Interfaces.Profile :=
   Premises.RegistryLCBProfile sampleProfile
 
-/-- **A registered LCB run of the test build**: a route and an input, and the carriers the registered
-pipeline produces from them at the sample LCB profile (`ran`). The controls take every LCB
-certificate of a run (`lcbCertificateOf`), so the claim it records is the one the registration
-records for the run's own route and the carriers it certifies are that route's: no caller chooses a
-claim apart from the run. -/
-structure LCBRun where
+/-- **A registered run of a test build at `profile`**: a route and an input, and the carriers the
+registered pipeline produces from them there (`ran`). The controls take every LCB and LLVM
+certificate of a run (`lcbCertificateOf`, `llvmCertificateOf`), so the claim it records is the one the
+registration records for the run's own route and the carriers it certifies are that route's: no
+caller chooses a claim apart from the run. -/
+structure Run (profile : Interfaces.Profile) where
   route : Interfaces.Route
   input : Stages.Input
-  carriers : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample
-  ran : Driver.carriers (Driver.production lcbSample) route input.stageSource = .ok carriers
+  carriers : Driver.Carriers ConcreteSpec.StageInterface.slice0 profile
+  ran : Driver.carriers (Driver.production profile) route input.stageSource = .ok carriers
 
-/-- The registered run of `input` on `route`, as the kernel evaluates it: the parse from the
-certified sparse engine (`Driver.KernelEval.carriers_of_sparse`). -/
-def LCBRun.eval (route : Interfaces.Route) (input : Stages.Input) : Option LCBRun :=
-  match sparse : Driver.KernelEval.carriersSparse (Driver.production lcbSample) route input.stageSource with
+/-- A registered LCB run of the test build, at the sample LCB profile. -/
+abbrev LCBRun := Run lcbSample
+
+/-- The registered run of `input` on `route` at `profile`, as the kernel evaluates it: the parse from
+the certified sparse engine (`Driver.KernelEval.carriers_of_sparse`). -/
+def Run.eval (profile : Interfaces.Profile) (route : Interfaces.Route) (input : Stages.Input) :
+    Option (Run profile) :=
+  match sparse : Driver.KernelEval.carriersSparse (Driver.production profile) route input.stageSource with
   | some (.ok c) => some ⟨route, input, c, Driver.KernelEval.carriers_of_sparse sparse⟩
   | _ => none
 
-/-- A registered run the kernel evaluates (`LCBRun.eval`) to one satisfying `test`. -/
-theorem run_of_eval {route : Interfaces.Route} {input : Stages.Input} {test : LCBRun → Bool}
-    (h : (LCBRun.eval route input).map test = some true) :
-    ∃ run : LCBRun, run.route = route ∧ run.input = input ∧ test run = true := by
+/-- A registered run the kernel evaluates (`Run.eval`) to one satisfying `test`. -/
+theorem run_of_eval {profile : Interfaces.Profile} {route : Interfaces.Route} {input : Stages.Input}
+    {test : Run profile → Bool} (h : (Run.eval profile route input).map test = some true) :
+    ∃ run : Run profile, run.route = route ∧ run.input = input ∧ test run = true := by
   revert h
-  unfold LCBRun.eval
+  unfold Run.eval
   split
   · intro h
     exact ⟨_, rfl, rfl, Option.some.inj h⟩
@@ -522,15 +526,16 @@ def llvmNative : Evidence.Replay.LLVMNativeDigests :=
   ⟨Digest.of .objectFile ⟨#[1]⟩, Digest.of .objectFile ⟨#[2]⟩,
     [Digest.of .linkInput ⟨#[1]⟩, Digest.of .linkInput ⟨#[2]⟩], Digest.of .executable answerImage⟩
 
-/-- The verifier's inputs of the test LLVM build of `input` for `target`, against the root manifest
-`manifest`: the checked Slice 0 key, the test environment and the native digests. -/
-def llvmInputs (input : Stages.Input) (target : Backend.LCB.Target) (manifest : Option ByteArray := none) :
-    Evidence.Replay.LLVMBuildInputs :=
-  ⟨ConcreteSpec.StageInterface.slice0, .checked, target, input, manifest, testEnv, llvmNative⟩
+/-- The verifier's inputs of the test LLVM build of `run` for `target`, against the root manifest
+`manifest`: the run's route and input, the test environment and the native digests. -/
+def llvmInputs {p : Interfaces.Profile} (run : Run p) (target : Backend.LCB.Target)
+    (manifest : Option ByteArray := none) : Evidence.Replay.LLVMBuildInputs :=
+  ⟨ConcreteSpec.StageInterface.slice0, run.route, target, run.input, manifest, testEnv, llvmNative⟩
 
 /-- The verifier read the test LLVM build. -/
-theorem llvmInputs_reads (input : Stages.Input) (target : Backend.LCB.Target) (manifest : Option ByteArray) :
-    Evidence.Replay.ReadsLLVMBuild (llvmInputs input target manifest) registeredLLVMBuild answerImage := by
+theorem llvmInputs_reads {p : Interfaces.Profile} (run : Run p) (target : Backend.LCB.Target)
+    (manifest : Option ByteArray) :
+    Evidence.Replay.ReadsLLVMBuild (llvmInputs run target manifest) registeredLLVMBuild answerImage := by
   have first : Digest.sha .linkInput ⟨#[1]⟩ = some (Digest.of .linkInput ⟨#[1]⟩) := Digest.sha_of _
   have second : Digest.sha .linkInput ⟨#[2]⟩ = some (Digest.of .linkInput ⟨#[2]⟩) := Digest.sha_of _
   refine ⟨Digest.sha_of _, Digest.sha_of _, ?_, Digest.sha_of _⟩
@@ -562,30 +567,31 @@ theorem pinsOf_match : ∀ {tools : List ToolInvocation} {pins : List PinnedInvo
     · exact ⟨tool.tool.toUTF8, rfl, Digest.shaList_bytes .tool _ ▸ hbinary⟩
     · exact resolved pin member
 
-/-- The shape of an LLVM certificate of the test build (`llvmCertificateOf_spec`). -/
-abbrev llvmShape (native : Profile) (id : BuildIdentity) (bir : Digest .bir) (inputs : LLVMInputs)
-    (pins : List PinnedInvocation) : PreLinkCertificate :=
-  ⟨id, native, .llvm, bir, .llvm inputs, llvmNative.linkInputs, pins, [], testClaim .llvm .checked⟩
+/-- The shape of an LLVM certificate of a test build on `route` (`llvmCertificateOf_spec`). -/
+abbrev llvmShape (native : Profile) (route : Interfaces.Route) (id : BuildIdentity) (bir : Digest .bir)
+    (inputs : LLVMInputs) (pins : List PinnedInvocation) : PreLinkCertificate :=
+  ⟨id, native, .llvm, bir, .llvm inputs, llvmNative.linkInputs, pins, [], testClaim .llvm route⟩
 
-/-- **The LLVM certificate of the test build** at the native profile `native`: the producer's
-(`Evidence.Produce.llvmCertificate`) on the verifier's inputs, with the registered claim and the
-profile's pins (`pinsOf`). -/
-def llvmCertificateOf (native : Profile) (input : Stages.Input) {p : Interfaces.Profile} (bir : RegistryBIR p)
-    (output : Interfaces.LLVMInput p) (manifest : Option ByteArray := none) : Option PreLinkCertificate := do
+/-- **The LLVM certificate of the test build of `run`** at the native profile `native`: the
+producer's (`Evidence.Produce.llvmCertificate`) on the verifier's inputs of the run, of the run's
+carriers, with the claim the registration records for the run's route and the profile's pins
+(`pinsOf`). As for `lcbCertificateOf`, the claim is derived from the run. -/
+def llvmCertificateOf (native : Profile) (run : Run (Premises.RegistryLLVMProfile native))
+    (manifest : Option ByteArray := none) : Option PreLinkCertificate := do
   let pins ← pinsOf native.tools
-  Evidence.Produce.llvmCertificate (llvmInputs input native.target manifest) (testClaim .llvm .checked) native pins bir output
+  Evidence.Produce.llvmCertificate (llvmInputs run native.target manifest) (testClaim .llvm run.route) native pins
+    run.carriers.bir run.carriers.output
 
 /-- What the LLVM certificate of the test build records (`Evidence.Produce.llvmCertificate_spec`). -/
-theorem llvmCertificateOf_spec {native : Profile} {input : Stages.Input} {p : Interfaces.Profile}
-    {bir : RegistryBIR p} {output : Interfaces.LLVMInput p} {manifest : Option ByteArray}
-    {c : PreLinkCertificate} (certified : llvmCertificateOf native input bir output manifest = some c) :
+theorem llvmCertificateOf_spec {native : Profile} {run : Run (Premises.RegistryLLVMProfile native)}
+    {manifest : Option ByteArray} {c : PreLinkCertificate} (certified : llvmCertificateOf native run manifest = some c) :
     ∃ work id birDigest inputs pins, pinsOf native.tools = some pins ∧
       manifestSelection manifest = some (id.manifest, id.languageRules, work) ∧
-      Evidence.Replay.IdentityChecks testEnv input id ∧
-      Digest.shaList .bir (Evidence.Wire.Canonical.encode bir) = some birDigest ∧
-      Evidence.Replay.LLVMInputsAt (llvmInputs input native.target manifest) (testClaim .llvm .checked) output
-        (.llvm inputs) ∧
-      c = llvmShape native id birDigest inputs pins := by
+      Evidence.Replay.IdentityChecks testEnv run.input id ∧
+      Digest.shaList .bir (Evidence.Wire.Canonical.encode run.carriers.bir) = some birDigest ∧
+      Evidence.Replay.LLVMInputsAt (llvmInputs run native.target manifest) (testClaim .llvm run.route)
+        run.carriers.output (.llvm inputs) ∧
+      c = llvmShape native run.route id birDigest inputs pins := by
   simp only [llvmCertificateOf, bind, Option.bind_eq_some_iff] at certified
   obtain ⟨pins, hpins, produced⟩ := certified
   obtain ⟨work, id, birDigest, inputs, selected, identity, hbir, hinputs, rfl⟩ :=
@@ -595,13 +601,13 @@ theorem llvmCertificateOf_spec {native : Profile} {input : Stages.Input} {p : In
 /-- What the checks recompute of an LLVM certificate of the test build, named by its shape: the BIR
 digest and the two module digests are `Digest.sha` of the run's carrier and modules, the object
 digests are the native ones, and the pins pass the pin check. -/
-theorem llvmShape_sha {native : Profile} {input : Stages.Input} {p : Interfaces.Profile}
-    {bir : RegistryBIR p} {output : Interfaces.LLVMInput p} {manifest : Option ByteArray}
-    {id : BuildIdentity} {b : Digest .bir} {inputs : LLVMInputs} {pins : List PinnedInvocation}
-    (certified : llvmCertificateOf native input bir output manifest = some (llvmShape native id b inputs pins)) :
-    Digest.sha .bir (payload bir) = some b ∧
-      Digest.sha .llvmModule (output.bytesAt .component) = some inputs.componentModule ∧
-      Digest.sha .llvmModule (output.bytesAt .launcher) = some inputs.launcherModule ∧
+theorem llvmShape_sha {native : Profile} {run : Run (Premises.RegistryLLVMProfile native)}
+    {manifest : Option ByteArray} {id : BuildIdentity} {b : Digest .bir} {inputs : LLVMInputs}
+    {pins : List PinnedInvocation}
+    (certified : llvmCertificateOf native run manifest = some (llvmShape native run.route id b inputs pins)) :
+    Digest.sha .bir (payload run.carriers.bir) = some b ∧
+      Digest.sha .llvmModule (run.carriers.output.bytesAt .component) = some inputs.componentModule ∧
+      Digest.sha .llvmModule (run.carriers.output.bytesAt .launcher) = some inputs.launcherModule ∧
       inputs.componentObject = llvmNative.componentObject ∧ inputs.launcherObject = llvmNative.launcherObject ∧
       pinsOf native.tools = some pins := by
   obtain ⟨-, id', b', inputs', pins', hpins, -, -, hbir, hinputs, same⟩ := llvmCertificateOf_spec certified
@@ -613,20 +619,17 @@ theorem llvmShape_sha {native : Profile} {input : Stages.Input} {p : Interfaces.
 
 open Interfaces in
 /-- **Positive LLVM pre-link witness at the registered boundary.** For every native profile, every
-successful registered checked run on the LLVM profile it selects and every project manifest that
-selects the profile's SSA work limit, the producer's certificate of the run's BIR carrier and output
-passes the LLVM pre-link checks against the test context: the identity, project, lowering path, BIR
-digest, LLVM inputs, link inputs, run and claim from the producer's records
+successful registered run on the LLVM profile it selects and every project manifest that selects the
+profile's SSA work limit, the producer's certificate of the run passes the LLVM pre-link checks
+against the test context at the selection of the run's route: the identity, project, lowering path,
+BIR digest, LLVM inputs, link inputs, run and claim from the producer's records
 (`Evidence.Replay.registryLLVMPreLinkChecks_of`, `llvmCertificateOf_spec`). -/
-theorem llvmChecksAt (native : ImageTheorem.Profile) (input : Stages.Input)
-    {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 (Premises.RegistryLLVMProfile native)}
-    (ran : Driver.carriers (Driver.production (Premises.RegistryLLVMProfile native))
-      .checked input.stageSource = .ok c)
+theorem llvmChecksAt (native : ImageTheorem.Profile) (run : Run (Premises.RegistryLLVMProfile native))
     {manifest : Option ByteArray} (work : (manifestSelection manifest).map (·.2.2) = some native.maxSSAWork)
     {id : BuildIdentity} {b : Digest .bir} {inputs : LLVMInputs} {pins : List PinnedInvocation}
-    (certified : llvmCertificateOf native input c.bir c.output manifest = some (llvmShape native id b inputs pins)) :
-    RegistryLLVMPreLinkChecks (sel := testSelection .llvm .checked) testContext input manifest
-      (llvmShape native id b inputs pins) c.bir c.output registeredLLVMBuild := by
+    (certified : llvmCertificateOf native run manifest = some (llvmShape native run.route id b inputs pins)) :
+    RegistryLLVMPreLinkChecks (sel := testSelection .llvm run.route) testContext run.input manifest
+      (llvmShape native run.route id b inputs pins) run.carriers.bir run.carriers.output registeredLLVMBuild := by
   obtain ⟨w, id', b', inputs', pins', hpins, selected, identity, hbir, hinputs, same⟩ :=
     llvmCertificateOf_spec certified
   simp only [llvmShape, PreLinkCertificate.mk.injEq, BackendInputs.llvm.injEq, and_true, true_and] at same
@@ -635,25 +638,25 @@ theorem llvmChecksAt (native : ImageTheorem.Profile) (input : Stages.Input)
     simp only [selected, Option.map_some, Option.some.injEq] at work
     rw [← work]
     exact selected
-  exact Evidence.Replay.registryLLVMPreLinkChecks_of (i := llvmInputs input native.target manifest)
-    (c := llvmShape native id b inputs pins) (sel := testSelection .llvm .checked) rfl identity project rfl hbir hinputs
-    rfl ⟨c, ran, rfl, rfl⟩ rfl testEnv_identity (llvmInputs_reads input native.target manifest)
-    (pinsOf_match hpins)
+  exact Evidence.Replay.registryLLVMPreLinkChecks_of (i := llvmInputs run native.target manifest)
+    (c := llvmShape native run.route id b inputs pins) (sel := testSelection .llvm run.route) rfl identity project
+    rfl hbir hinputs rfl ⟨run.carriers, run.ran, rfl, rfl⟩ rfl testEnv_identity
+    (llvmInputs_reads run native.target manifest) (pinsOf_match hpins)
 
-/-- A registered checked LLVM run of `input` at the native profile `native` that the kernel
-evaluates, with the producer's certificate of it against `manifest`: nothing is assumed of the
-run or of a digest. -/
-theorem llvmCertified_of_eval {native : Profile} {input : Stages.Input} {manifest : Option ByteArray}
-    (h : ∃ c : Driver.Carriers ConcreteSpec.StageInterface.slice0 (Premises.RegistryLLVMProfile native),
-      Driver.carriers (Driver.production (Premises.RegistryLLVMProfile native)) .checked
-        input.stageSource = .ok c ∧ (llvmCertificateOf native input c.bir c.output manifest).isSome = true) :
-    ∃ c id b inputs pins, Driver.carriers (Driver.production (Premises.RegistryLLVMProfile native)) .checked
-        input.stageSource = .ok c ∧
-      llvmCertificateOf native input c.bir c.output manifest = some (llvmShape native id b inputs pins) := by
-  obtain ⟨c, ran, produced⟩ := h
+/-- A registered LLVM run of `input` on `route` at the native profile `native` that the kernel
+evaluates (`Run.eval`), with the producer's certificate of it against `manifest`: nothing is assumed
+of the run or of a digest. -/
+theorem llvmCertified_of_eval {native : Profile} {route : Interfaces.Route} {input : Stages.Input}
+    {manifest : Option ByteArray}
+    (h : (Run.eval (Premises.RegistryLLVMProfile native) route input).map
+      (fun run => (llvmCertificateOf native run manifest).isSome) = some true) :
+    ∃ (run : Run (Premises.RegistryLLVMProfile native)) (id : BuildIdentity) (b : Digest .bir) (inputs : LLVMInputs)
+      (pins : List PinnedInvocation), run.route = route ∧
+      run.input = input ∧ llvmCertificateOf native run manifest = some (llvmShape native run.route id b inputs pins) := by
+  obtain ⟨run, route, input, produced⟩ := run_of_eval h
   obtain ⟨cert, certified⟩ := Option.isSome_iff_exists.mp produced
   obtain ⟨-, id, b, inputs, pins, -, -, -, -, -, rfl⟩ := llvmCertificateOf_spec certified
-  exact ⟨c, id, b, inputs, pins, ran, certified⟩
+  exact ⟨run, id, b, inputs, pins, route, input, certified⟩
 
 /-! ### Refusal fixtures
 
