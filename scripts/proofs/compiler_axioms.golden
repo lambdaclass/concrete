@@ -1987,9 +1987,17 @@ Concrete.Driver.Reference.Run.mk.sizeOf_spec
 Concrete.Driver.Reference.instDecidableEqRun.decEq._proof_1	
 Concrete.Driver.Reference.instDecidableEqRun.decEq._proof_2	
 Concrete.Driver.Reference.instDecidableEqRun.decEq._proof_3	
+Concrete.Driver.Refusals.BackendClass.ofNat_ctorIdx	
+Concrete.Driver.Refusals.BackendClass.policy.sizeOf_spec	
+Concrete.Driver.Refusals.BackendClass.resource.sizeOf_spec	
+Concrete.Driver.Refusals.BackendClass.validator.sizeOf_spec	
+Concrete.Driver.Refusals.Verdict.backend	Classical.choice Quot.sound propext
 Concrete.Driver.Refusals.core_forbids	Classical.choice Quot.sound propext
+Concrete.Driver.Refusals.firstOutOfSlice_refused	Quot.sound propext
 Concrete.Driver.Refusals.forbids_of_parse_unique	Classical.choice Quot.sound propext
 Concrete.Driver.Refusals.forbids_unique	Classical.choice Quot.sound propext
+Concrete.Driver.Refusals.instDecidableEqBackendClass._proof_1	
+Concrete.Driver.Refusals.instDecidableEqBackendClass._proof_2	
 Concrete.Driver.Refusals.lexStream_of_lexesTo	Classical.choice Quot.sound propext
 Concrete.Driver.Refusals.lexesTo_of_lexStream	Classical.choice Quot.sound propext
 Concrete.Driver.Refusals.lexesTo_unique	Classical.choice Quot.sound propext
@@ -2005,6 +2013,7 @@ Concrete.Driver.Refusals.refusal_sound	Classical.choice Quot.sound propext
 Concrete.Driver.Refusals.surface_forbids	Classical.choice Quot.sound propext
 Concrete.Driver.Refusals.trace_outOfSlice_refused	Quot.sound propext	+1 simp auxiliaries
 Concrete.Driver.Refusals.trace_outOfSlice_refused._proof_1_6	Quot.sound propext
+Concrete.Driver.Refusals.unsupported_refusal_primary	Classical.choice Quot.sound propext
 Concrete.Driver.Selection.mk.inj	Classical.choice Quot.sound propext
 Concrete.Driver.Selection.mk.injEq	Classical.choice Quot.sound propext
 Concrete.Driver.Selection.mk.sizeOf_spec	Classical.choice Quot.sound propext
@@ -4279,6 +4288,10 @@ Concrete.Lex.decode_ok_iff	Classical.choice Quot.sound propext
 Concrete.Lex.decoded_width	Classical.choice Quot.sound propext
 Concrete.Lex.digitRunExceeds_length	Classical.choice Quot.sound propext
 Concrete.Lex.digitRunExceeds_length._proof_1_1	Quot.sound propext
+Concrete.Lex.digitRunExceeds_start	Classical.choice Quot.sound propext
+Concrete.Lex.digitRunExceeds_start._proof_1_2	Quot.sound propext
+Concrete.Lex.digitRun_split	propext
+Concrete.Lex.excessDigitSpan.eq_1	
 Concrete.Lex.identContinue?.eq_1	
 Concrete.Lex.identContinue?_iff	propext
 Concrete.Lex.identStart?.eq_1	
@@ -4337,6 +4350,7 @@ Concrete.Lex.integerDigits.eq_1	propext
 Concrete.Lex.integerDigits_complete	Quot.sound propext
 Concrete.Lex.integerDigits_sound	propext
 Concrete.Lex.integerLiteral_complete	Quot.sound propext
+Concrete.Lex.integerLiteral_not_zero_zero	propext
 Concrete.Lex.integerLiteral_sound	propext
 Concrete.Lex.integerLiteral_unique	Quot.sound propext
 Concrete.Lex.label.eq_1	propext
@@ -8582,9 +8596,9 @@ _private.Concrete.Frontend.CoreRefusals.0.Concrete.Frontend.CoreRefusals.core_u8
 _private.Concrete.Frontend.CoreRefusals.0.Concrete.Frontend.CoreRefusals.finishChecks_unused	propext
 _private.Concrete.Frontend.CoreRefusals.0.Concrete.Frontend.CoreRefusals.hasType_literals	
 _private.Concrete.Frontend.CoreRefusals.0.Concrete.Frontend.CoreRefusals.inferAddOperand_slice0	Quot.sound propext
-_private.Concrete.Frontend.CoreRefusals.0.Concrete.Frontend.CoreRefusals.keys_update	
+_private.Concrete.Frontend.CoreRefusals.0.Concrete.Frontend.CoreRefusals.keys_update	propext
 _private.Concrete.Frontend.CoreRefusals.0.Concrete.Frontend.CoreRefusals.literalTyped_iff	
-_private.Concrete.Frontend.CoreRefusals.0.Concrete.Frontend.CoreRefusals.lookup_none_of_not_mem	propext	+2 simp auxiliaries
+_private.Concrete.Frontend.CoreRefusals.0.Concrete.Frontend.CoreRefusals.lookup_none_of_not_mem	Quot.sound propext
 _private.Concrete.Frontend.CoreRefusals.0.Concrete.Frontend.CoreRefusals.lookup_of_mem	Quot.sound propext
 _private.Concrete.Frontend.CoreRefusals.0.Concrete.Frontend.CoreRefusals.mem_update	propext
 _private.Concrete.Frontend.CoreRefusals.0.Concrete.Frontend.CoreRefusals.not_stmtOk_of_addition	Quot.sound propext
@@ -9729,7 +9743,9 @@ _private.Concrete.Lex.0.Concrete.Lex.decodeLoop_eq_spec	Quot.sound propext
 _private.Concrete.Lex.0.Concrete.Lex.decodeStep.match_1.eq_1	
 _private.Concrete.Lex.0.Concrete.Lex.decodeStep.match_1.eq_2	
 _private.Concrete.Lex.0.Concrete.Lex.digitRunFailure.eq_1	propext
-_private.Concrete.Lex.0.Concrete.Lex.digitRun_split	propext
+_private.Concrete.Lex.0.Concrete.Lex.digitRun_digits	Quot.sound propext
+_private.Concrete.Lex.0.Concrete.Lex.digitRun_whole	
+_private.Concrete.Lex.0.Concrete.Lex.digitsAccepted_of_take_two	propext
 _private.Concrete.Lex.0.Concrete.Lex.digitsAccepted_take_two	propext
 _private.Concrete.Lex.0.Concrete.Lex.extendComment._sparseCasesOn_1.else_eq	propext
 _private.Concrete.Lex.0.Concrete.Lex.extendComment.eq_1	propext
@@ -9744,6 +9760,12 @@ _private.Concrete.Lex.0.Concrete.Lex.finishIntegerDigits.match_1.eq_2
 _private.Concrete.Lex.0.Concrete.Lex.finishIntegerDigits.match_3.eq_1	propext
 _private.Concrete.Lex.0.Concrete.Lex.finishIntegerDigits.match_3.eq_2	propext
 _private.Concrete.Lex.0.Concrete.Lex.finishIntegerDigits_nil	propext
+_private.Concrete.Lex.0.Concrete.Lex.foldl_advance_byte	Quot.sound propext
+_private.Concrete.Lex.0.Concrete.Lex.foldl_advance_byte._proof_1_1	Quot.sound propext
+_private.Concrete.Lex.0.Concrete.Lex.foldl_advance_byte._proof_1_2	Quot.sound propext
+_private.Concrete.Lex.0.Concrete.Lex.foldl_advance_byte._proof_1_3	Quot.sound propext
+_private.Concrete.Lex.0.Concrete.Lex.foldl_advance_byte._proof_1_4	Quot.sound propext
+_private.Concrete.Lex.0.Concrete.Lex.foldl_advance_byte._proof_1_5	Quot.sound propext
 _private.Concrete.Lex.0.Concrete.Lex.identBody_split	propext
 _private.Concrete.Lex.0.Concrete.Lex.identifier_of_not_start	propext
 _private.Concrete.Lex.0.Concrete.Lex.instReprLosslessValue.repr.match_1.eq_1	
@@ -9751,6 +9773,9 @@ _private.Concrete.Lex.0.Concrete.Lex.instReprLosslessValue.repr.match_1.eq_2
 _private.Concrete.Lex.0.Concrete.Lex.instReprLosslessValue.repr.match_1.eq_3	
 _private.Concrete.Lex.0.Concrete.Lex.instReprLosslessValue.repr.match_1.eq_4	
 _private.Concrete.Lex.0.Concrete.Lex.integerDigits_witness	propext
+_private.Concrete.Lex.0.Concrete.Lex.integerLiteral_through	Quot.sound propext
+_private.Concrete.Lex.0.Concrete.Lex.integerLiteral_through._proof_1_1	Quot.sound propext
+_private.Concrete.Lex.0.Concrete.Lex.integerLiteral_through._proof_1_2	Quot.sound propext
 _private.Concrete.Lex.0.Concrete.Lex.label.match_1.eq_1	
 _private.Concrete.Lex.0.Concrete.Lex.label.match_1.eq_2	
 _private.Concrete.Lex.0.Concrete.Lex.label.match_3.eq_1	propext
@@ -9762,6 +9787,9 @@ _private.Concrete.Lex.0.Concrete.Lex.lexLossless.match_3.eq_1
 _private.Concrete.Lex.0.Concrete.Lex.lexLossless.match_3.eq_2	
 _private.Concrete.Lex.0.Concrete.Lex.lineComment.match_3.eq_1	propext
 _private.Concrete.Lex.0.Concrete.Lex.lineComment.match_3.eq_2	propext
+_private.Concrete.Lex.0.Concrete.Lex.literalFailure.eq_1	
+_private.Concrete.Lex.0.Concrete.Lex.literalFailure_excess	Quot.sound propext
+_private.Concrete.Lex.0.Concrete.Lex.literalFailure_excess._proof_1_2	Quot.sound propext
 _private.Concrete.Lex.0.Concrete.Lex.literalFailure_issue	
 _private.Concrete.Lex.0.Concrete.Lex.longestMatchAux.match_1.eq_1	
 _private.Concrete.Lex.0.Concrete.Lex.longestMatchAux.match_1.eq_2	
@@ -9794,6 +9822,7 @@ _private.Concrete.Lex.0.Concrete.Lex.nextToken_complete._proof_1_18	Classical.ch
 _private.Concrete.Lex.0.Concrete.Lex.nextToken_complete._proof_1_2	Quot.sound propext
 _private.Concrete.Lex.0.Concrete.Lex.nextToken_complete._proof_1_3	Quot.sound propext
 _private.Concrete.Lex.0.Concrete.Lex.nextToken_digitLimit	Classical.choice Quot.sound propext
+_private.Concrete.Lex.0.Concrete.Lex.nextToken_digitLimit._proof_1_8	Quot.sound propext
 _private.Concrete.Lex.0.Concrete.Lex.nextToken_failure	Classical.choice Quot.sound propext
 _private.Concrete.Lex.0.Concrete.Lex.nextToken_payload	Classical.choice Quot.sound propext
 _private.Concrete.Lex.0.Concrete.Lex.nextToken_projects	Classical.choice Quot.sound propext
