@@ -833,7 +833,9 @@ def FaultKind.parse : String → Option FaultKind
 /-- A registered tool site: the file holding its one invocation, the command, from the repository
 root, whose run reaches it (`--tool-controls`; empty for the runner's own sites, whose controls
 run when this file elaborates, `Controls`), and the failure its control injects: `lake` for a
-tool that runs Lake (directly, or a nested gate whose first tool does), `missing` otherwise. -/
+tool that runs Lake on the workspace (directly, or a nested gate whose first tool does), `missing`
+otherwise (`tests:ssa-metering-helper` runs `lake env lean` on a file importing only Lean's core,
+which Lake without a workspace still elaborates). -/
 structure ToolSite where
   site : String
   file : String
@@ -881,7 +883,7 @@ def toolSites : List ToolSite :=
     "lake:rule-registry", "lake:local-binders", "lake:artifact-encoding", "f31-census",
     "lake:import-fidelity", "lake:stage-interface-controls", "lake:stage-plant-baseline",
     "lake:stage-plant-control", "lake:stage-plant-repaired", "lake:stage-plant-glob",
-    "lake:stage-end-to-end-audit", "lake:ssa-metering-helper", "lake:ssa-metering",
+    "lake:stage-end-to-end-audit", "ssa-metering-helper", "lake:ssa-metering",
     "lake:ssa-metering-plant", "lake:ssa-metering-work-plant", "lake:ssa-work-budget",
     "lake:missing-import", "lake:slice1-driver-controls", "split-llvm-build", "lake:span-scaling",
     "lake:lexer-digit-limit", "lake:lexer-stream", "manifest-refusal", "ssa-default-limit",

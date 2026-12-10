@@ -17,10 +17,11 @@ work=$(mktemp -d)
 # Every tool runs through bounded_tool (lib/bounded.sh) at a registered site
 # (scripts/checks/compiler/wrong_compiler.lean, `toolSites`): a tool's failure (Lake or Lean without
 # a source error, a probe run that reports no answer, a failed helper) makes this gate INCOMPLETE
-# (exit 3), never a failed check.
-trap 'rc=$?; bounded_summary || true
+# (exit 3), never a failed check. The trap writes to the gate's saved stdout: a tool's failure
+# exits inside bounded_tool, while its caller's redirection into a log is still in effect.
+trap 'rc=$?; bounded_summary >&"${BOUNDED_STDOUT:-1}" || true
   if declare -F bounded_incomplete >/dev/null && bounded_incomplete; then
-    echo "INCOMPLETE: a bounded run timed out twice or lost its runner, or a tool failed (status $rc); not a pass"; rc=3
+    echo "INCOMPLETE: a bounded run timed out twice or lost its runner, or a tool failed (status $rc); not a pass" >&"${BOUNDED_STDOUT:-1}"; rc=3
   fi
   rm -rf "$work"; exit "$rc"' EXIT
 BOUNDED_PARENT="$work"

@@ -8,9 +8,11 @@ work=$(mktemp -d)
 # The bench's elaboration runs through bounded_tool (lib/bounded.sh) at a registered site
 # (scripts/checks/compiler/wrong_compiler.lean, `toolSites`): a Lean error at a source position (the
 # bench over its budget) fails this gate; Lake's or Lean's own failure makes it INCOMPLETE (exit 3).
-trap 'rc=$?; [ ! -s "$work/bench.log" ] || cat "$work/bench.log"; bounded_summary || true
+# The trap writes to the gate's saved stdout: a tool's failure exits inside bounded_tool, while the
+# redirection into bench.log is still in effect.
+trap 'rc=$?; { [ ! -s "$work/bench.log" ] || cat "$work/bench.log"; bounded_summary; } >&"${BOUNDED_STDOUT:-1}" || true
   if declare -F bounded_incomplete >/dev/null && bounded_incomplete; then
-    echo "INCOMPLETE: a bounded run timed out twice or lost its runner, or a tool failed (status $rc); not a pass"; rc=3
+    echo "INCOMPLETE: a bounded run timed out twice or lost its runner, or a tool failed (status $rc); not a pass" >&"${BOUNDED_STDOUT:-1}"; rc=3
   fi
   rm -rf "$work"; exit "$rc"' EXIT
 BOUNDED_PARENT="$work"

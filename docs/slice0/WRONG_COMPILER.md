@@ -195,8 +195,10 @@ Round 7:
   with `lake` on `PATH` replaced by the real Lake run from an empty directory with any `-d DIR`
   dropped: Lake's own exit 1 against a missing workspace, no answer, no source error) and, for the
   runner's program runs only, `lost` (no outcome). Each site has one registered kind
-  (`ToolSite.fault`): `lake` for every site whose command runs Lake, or is a nested gate whose
-  first tool does; `missing` otherwise. `--tool-controls` injects that kind. The runner's
+  (`ToolSite.fault`): `lake` for every site whose command runs Lake on the workspace, or is a
+  nested gate whose first tool does; `missing` otherwise (`tests:ssa-metering-helper` runs
+  `lake env lean` on a file importing only Lean's core, which Lake without a workspace still
+  elaborates). `--tool-controls` injects that kind. The runner's
   `faultControls` inject the registered kind through the fake process layer, which returns Lake's
   missing-workspace output for a `lake` fault; `answerControls` require the narrow emitter's
   reported exit 1 to be an observation that differs and the same exit 1 from Lake against a
