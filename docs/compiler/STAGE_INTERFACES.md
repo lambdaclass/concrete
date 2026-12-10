@@ -1785,20 +1785,31 @@ Controls (`ConcreteChecks/StageInterfaces/ZSTErasure.lean`) use carriers from by
   fails the account guard alone.
 - `consume_ssaPassExact` relates the two SSA endpoints of the registered run of `consume` by
   `Driver/Slice1.SSAPassExact`. The receipt's evidence for that relation is the data
-  `Driver/Slice1Evidence.SSAPassPayload` (the carrier digests and the work at both endpoints),
-  with a canonical codec (`SSAPassPayload.read_eq_some_iff`). A graph node's digest replays at a
-  run when some bytes hash to it, decode to a payload, and the payload replays at the run
-  (`DigestReplays`). `DigestReplays.sound` derives `SSAPassExact` between the run's `buildSSA`
-  output and what the passes hand on from it. `ssaPassPayload_accepted` proves, at the run of
-  `move-chain` on the unchecked route and for every evidence hash and carrier digest defined on
-  all carriers, that the producer's payload replays there and its digest is accepted.
+  `Driver/Slice1Evidence.SSAPassPayload` (the carrier digests and the work at both endpoints).
+  This branch defines no encoding of it: its wire form is the canonical tree of
+  `Concrete.Evidence.Tree` on `wip/slice0-step7d4`, recorded as a typed receipt field so that its
+  work fields are numbers of the record under the record limits (obligation 3(c.1) of
+  `Concrete/SSA/ZSTErasure`). `PayloadRecorded hash payloads d p` states that `p` is a member of
+  the receipt's payload list and its digest is `d`. A graph node's digest `d` replays at a run
+  when a payload recorded with digest `d` replays there (`RecordedReplays`), and
+  `RecordedReplays.sound` returns that membership with `SSAPassExact` between the run's
+  `buildSSA` output and what the passes hand on from it. `ssaPassPayload_work_le` bounds the
+  producer's work fields by the profile's `maxSSAWork`. `ssaPassPayload_accepted` proves, at the
+  run of `move-chain` on the unchecked route and for every payload digest and carrier digest
+  defined on all carriers, that the producer's payload `p` replays there and that, for every `d`
+  with `hash p = some d`, the digest `d` replays from the payload list `[p]`.
+  `emptyPayloads_refused` proves at the same run that for every such `d` the clause without the
+  receipt accepts `d` while `RecordedReplays` refuses it from the empty payload list.
   `trueReader_refused` proves that a clause gating the payload by a reader returning `True`
   accepts every digest at both the checked and the unchecked run of `move-chain`. Under
-  `Binding` of the evidence hash, `DigestReplays` accepts no digest at both runs. Both controls
-  derive the route successes and pass equations from the fixture's bytes.
-  `propReplays_accepts_otherRun` proves that a digest `Certificate.Checked` against the
-  proposition `SSAPassExact` of one run's endpoints is checked against that of any other run's, by
-  every reader, so `Certificate.Replays` accepts the same node for both.
+  `Binding` of the payload digest, `RecordedReplays` accepts no digest at both runs, from any two
+  payload lists. The three controls derive the route successes and pass equations from the
+  fixture's bytes. `propReplays_accepts_otherRun` proves that a digest `Certificate.Checked`
+  against the proposition `SSAPassExact` of one run's endpoints is checked against that of any
+  other run's, by every reader, so `Certificate.Replays` accepts the same node for both. The graph
+  rules under which a receipt with an `.ssaPass` node passes `Attested` and `ReceiptGraphChecks`,
+  and the kernel controls of `Replay.check` (a passing receipt with an `.ssaPass` node among them),
+  are obligations 3(c.2) and 3(d) on the 7d.4 list; none is built here.
 - On `move-chain` the renaming check spends 13363 units and discovery 725 of one budget. At
   13362 `buildSSA` refuses. At 14087 discovery has 724 units left, the checker refuses it by its
   tick rule and the registered bundle keeps the carrier, so the feature scan refuses the BIR; at
@@ -1861,7 +1872,12 @@ Formation and Carriers owner lines into their definers as well and deletes
 `Concrete.SealedEquations.Interfaces.{Formation,Carriers}`. `ConcreteSpec/Spec/Transition.lean` owns the equations of its
 definitions.
 `scripts/checks/lib/stage_interfaces.sha256` is re-pinned once, in the last commit, after the
-dependent checks pass.
+dependent checks pass. Until then `stage_interfaces.sh` reports ten pinned files whose digests
+differ from the manifest, all edited by earlier reseal steps: `Concrete/Backend/Observation.lean`,
+`Concrete/Backend/Runtime.lean`, `Concrete/Contracts.lean`, `Concrete/Interfaces/Behavior.lean`,
+`Concrete/Interfaces/Carriers.lean`, `Concrete/Interfaces/Contracts.lean`,
+`Concrete/Interfaces/Formation.lean`, `Concrete/Interfaces/Pipeline.lean`,
+`ConcreteSpec/Spec/SliceGrammar.lean` and `ConcreteSpec/StageInterface.lean`.
 
 ## Writer ownership
 

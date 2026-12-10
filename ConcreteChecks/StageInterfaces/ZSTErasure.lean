@@ -260,7 +260,8 @@ theorem duplicateBlocks_released_unaccounted :
 
 `Driver.Slice1.SSAPassExact` relates the carrier `buildSSA` hands off to what the registered SSA
 passes hand on from it. The receipt's evidence for it is the data `Driver.Slice1.SSAPassPayload`,
-bound to the graph node by its digest (`Driver.Slice1.DigestReplays`). The controls take both
+recorded in the receipt's payload list and bound to the graph node by its digest
+(`Driver.Slice1.PayloadRecorded`, `Driver.Slice1.RecordedReplays`). The controls take both
 endpoints from the registered route and derive every run equation they use. -/
 
 /-- The endpoints of one run of `consume` on the registered route are related. -/
@@ -295,14 +296,23 @@ private theorem moveChain_run (route : Route) :
 
 /-- The round-42 form of the receipt clause: a payload is accepted for the node digest `d` when a
 reader `read` accepts it for `d` and it replays at the run. -/
-private def ReaderReplays {D : Type} (read : D → Driver.Slice1.SSAPassPayload → Prop)
-    (ssaDigest : SSA (sliceLoweringLanguage sliceOne) profile → Option Driver.Slice1.DigestBytes)
+private def ReaderReplays {G D : Type} [DecidableEq G]
+    (read : D → Driver.Slice1.SSAPassPayload G → Prop)
+    (ssaDigest : SSA (sliceLoweringLanguage sliceOne) profile → Option G)
     (d : D) (built : SSA (sliceLoweringLanguage sliceOne) profile × Nat) : Prop :=
   ∃ p, read d p ∧ p.replay ssaDigest built = true
 
+/-- The round-43 form of the receipt clause, without the receipt: a payload whose digest is `d`
+replays at the run, wherever the payload comes from. -/
+private def UnscopedReplays {G D : Type} [DecidableEq G]
+    (hash : Driver.Slice1.SSAPassPayload G → Option D)
+    (ssaDigest : SSA (sliceLoweringLanguage sliceOne) profile → Option G)
+    (d : D) (built : SSA (sliceLoweringLanguage sliceOne) profile × Nat) : Prop :=
+  ∃ p, hash p = some d ∧ p.replay ssaDigest built = true
+
 /-- The producer issues a payload for every run whose carriers all have digests. -/
-private theorem issued_of_defined
-    {ssaDigest : SSA (sliceLoweringLanguage sliceOne) profile → Option Driver.Slice1.DigestBytes}
+private theorem issued_of_defined {G : Type}
+    {ssaDigest : SSA (sliceLoweringLanguage sliceOne) profile → Option G}
     (defined : ∀ ssa, (ssaDigest ssa).isSome)
     (built passed : SSA (sliceLoweringLanguage sliceOne) profile × Nat) :
     ∃ p, Driver.Slice1.ssaPassPayload ssaDigest built passed = some p := by
@@ -310,47 +320,71 @@ private theorem issued_of_defined
   obtain ⟨q, hq⟩ := Option.isSome_iff_exists.mp (defined passed.1)
   exact ⟨_, by unfold Driver.Slice1.ssaPassPayload; rw [hb, hq]⟩
 
-/-- **The producer's payload is accepted at its run.** At the unchecked run of `move-chain`, for
-every evidence hash and every carrier digest defined on all carriers, the payload the producer
-issues replays, and its digest, when the hash defines one, replays at the run. -/
-theorem ssaPassPayload_accepted {D : Type} (hash : List UInt8 → Option D)
-    (ssaDigest : SSA (sliceLoweringLanguage sliceOne) profile → Option Driver.Slice1.DigestBytes)
+/-- **The producer's payload, recorded, is accepted at its run.** At the unchecked run of
+`move-chain`, for every payload digest and every carrier digest defined on all carriers, the
+payload `p` the producer issues replays, and for every `d` with `hash p = some d`, the node digest
+`d` replays from the payload list `[p]`. -/
+theorem ssaPassPayload_accepted {G D : Type} [DecidableEq G]
+    (hash : Driver.Slice1.SSAPassPayload G → Option D)
+    (ssaDigest : SSA (sliceLoweringLanguage sliceOne) profile → Option G)
     (defined : ∀ ssa, (ssaDigest ssa).isSome) :
     ∃ built passed p, ssaOf .unchecked moveChain = some built ∧
       (registry passes).ssaPasses.run built = .ok passed ∧
       Driver.Slice1.ssaPassPayload ssaDigest built passed = some p ∧
-      ∀ d, hash p.encode = some d → Driver.Slice1.DigestReplays hash ssaDigest d built := by
+      ∀ d, hash p = some d → Driver.Slice1.RecordedReplays hash ssaDigest [p] d built := by
   obtain ⟨built, found, -, passed, ran⟩ := moveChain_run .unchecked
   obtain ⟨p, issued⟩ := issued_of_defined defined built passed
   exact ⟨built, passed, p, found, ran, issued, fun d hashed =>
-    ⟨p.encode, p, hashed, Driver.Slice1.SSAPassPayload.read_eq_some_iff.mpr rfl,
-      Driver.Slice1.ssaPassPayload_replays ran issued⟩⟩
+    ⟨p, ⟨List.mem_singleton_self p, hashed⟩, Driver.Slice1.ssaPassPayload_replays ran issued⟩⟩
+
+/-- **An empty payload list is refused.** At the unchecked run of `move-chain`, for every payload
+digest and every carrier digest defined on all carriers, the producer's payload `p` replays, so for
+every `d` with `hash p = some d` the clause without the receipt (`UnscopedReplays`) accepts `d`.
+The receipt-scoped clause (`Driver.Slice1.RecordedReplays`) refuses `d` from the empty payload
+list, because no payload is a member of it. -/
+theorem emptyPayloads_refused {G D : Type} [DecidableEq G]
+    (hash : Driver.Slice1.SSAPassPayload G → Option D)
+    (ssaDigest : SSA (sliceLoweringLanguage sliceOne) profile → Option G)
+    (defined : ∀ ssa, (ssaDigest ssa).isSome) :
+    ∃ built passed p, ssaOf .unchecked moveChain = some built ∧
+      (registry passes).ssaPasses.run built = .ok passed ∧
+      Driver.Slice1.ssaPassPayload ssaDigest built passed = some p ∧
+      ∀ d, hash p = some d →
+        UnscopedReplays hash ssaDigest d built ∧
+        ¬ Driver.Slice1.RecordedReplays hash ssaDigest [] d built := by
+  obtain ⟨built, found, -, passed, ran⟩ := moveChain_run .unchecked
+  obtain ⟨p, issued⟩ := issued_of_defined defined built passed
+  exact ⟨built, passed, p, found, ran, issued, fun d hashed =>
+    ⟨⟨p, hashed, Driver.Slice1.ssaPassPayload_replays ran issued⟩,
+      fun ⟨_, ⟨member, _⟩, _⟩ => List.not_mem_nil member⟩⟩
 
 /-- **A reader that ignores the digest is refused.** With the reader that returns `True`, the
 round-42 clause (`ReaderReplays`) accepts every digest `d` at both the checked and the unchecked
-run of `move-chain`, in the same project and at the same profile. The payload clause
-(`Driver.Slice1.DigestReplays`) requires the payload's encoding to hash to `d`. When the evidence
-hash binds (`Driver.Slice1.Binding`), it accepts no digest at both runs, because the payload a
-digest names records the work beside its run's `buildSSA` output, and that work differs between
-the runs. -/
-theorem trueReader_refused {D : Type} (hash : List UInt8 → Option D) (binding : Driver.Slice1.Binding hash)
-    (ssaDigest : SSA (sliceLoweringLanguage sliceOne) profile → Option Driver.Slice1.DigestBytes)
+run of `move-chain`, in the same project and at the same profile. The receipt-scoped clause
+(`Driver.Slice1.RecordedReplays`) requires a recorded payload whose digest is `d`. When the payload
+digest binds (`Driver.Slice1.Binding`), it accepts no digest at both runs, from any two payload
+lists, because the payload a digest names records the work beside its run's `buildSSA` output,
+and that work differs between the runs. -/
+theorem trueReader_refused {G D : Type} [DecidableEq G]
+    (hash : Driver.Slice1.SSAPassPayload G → Option D) (binding : Driver.Slice1.Binding hash)
+    (ssaDigest : SSA (sliceLoweringLanguage sliceOne) profile → Option G)
     (defined : ∀ ssa, (ssaDigest ssa).isSome) (d : D) :
     ∃ checked unchecked, ssaOf .checked moveChain = some checked ∧
       ssaOf .unchecked moveChain = some unchecked ∧
       ReaderReplays (fun _ _ => True) ssaDigest d checked ∧
       ReaderReplays (fun _ _ => True) ssaDigest d unchecked ∧
-      ¬ (Driver.Slice1.DigestReplays hash ssaDigest d checked ∧
-        Driver.Slice1.DigestReplays hash ssaDigest d unchecked) := by
+      ∀ payloads payloads', ¬ (Driver.Slice1.RecordedReplays hash ssaDigest payloads d checked ∧
+        Driver.Slice1.RecordedReplays hash ssaDigest payloads' d unchecked) := by
   obtain ⟨checked, found, ⟨memory, built⟩, passed, ran⟩ := moveChain_run .checked
   obtain ⟨unchecked, found', ⟨memory', built'⟩, passed', ran'⟩ := moveChain_run .unchecked
   obtain ⟨p, issued⟩ := issued_of_defined defined checked passed
   obtain ⟨p', issued'⟩ := issued_of_defined defined unchecked passed'
   refine ⟨checked, unchecked, found, found', ⟨p, trivial, Driver.Slice1.ssaPassPayload_replays ran issued⟩,
-    ⟨p', trivial, Driver.Slice1.ssaPassPayload_replays ran' issued'⟩, fun ⟨accepted, accepted'⟩ => ?_⟩
-  obtain ⟨q, _, hashed, -, -, ⟨-, given, -⟩⟩ := accepted.sound built
-  obtain ⟨q', _, hashed', -, -, ⟨-, given', -⟩⟩ := accepted'.sound built'
-  have same := Driver.Slice1.DigestReplays.payload_eq binding hashed hashed'
+    ⟨p', trivial, Driver.Slice1.ssaPassPayload_replays ran' issued'⟩,
+    fun payloads payloads' ⟨accepted, accepted'⟩ => ?_⟩
+  obtain ⟨q, _, ⟨-, hashed⟩, -, -, ⟨-, given, -⟩⟩ := accepted.sound built
+  obtain ⟨q', _, ⟨-, hashed'⟩, -, -, ⟨-, given', -⟩⟩ := accepted'.sound built'
+  have same := binding _ _ _ hashed hashed'
   apply moveChain_routes_work
   rw [found, found']
   exact congrArg some (given.symm.trans ((congrArg (·.given) same).trans given'))
@@ -360,7 +394,8 @@ kernel-checked digest `d` when `Certificate.Checked` holds of `d` and the propos
 propositions that hold are equal (`propext`): a digest checked against the proposition
 `SSAPassExact` of one run's endpoints is checked against that of any other run's, by every reader
 `Certificate.Codec.evidence`. So `Replays` accepts the same node for both, and the receipt binds
-its SSA-pass node to the data `Driver.Slice1.SSAPassPayload` instead (`trueReader_refused`). -/
+its SSA-pass node to the data `Driver.Slice1.SSAPassPayload` recorded in the receipt instead
+(`trueReader_refused`). -/
 theorem propReplays_accepts_otherRun (codec : Certificate.Codec)
     (d : Certificate.Digest .evidence)
     {built passed built' passed' : SSA (sliceLoweringLanguage sliceOne) profile × Nat}
