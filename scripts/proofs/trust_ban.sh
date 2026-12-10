@@ -14,8 +14,9 @@
 #      ConcreteChecks' included, depends only on the standard axioms: in a copy of the libraries
 #      each `example` becomes a named declaration (scripts/proofs/lean_lex.py), the copy is built,
 #      and its axioms are collected as E collects a theorem's. A refusal control, an `example`
-#      under a plain `#guard_msgs in` whose expected messages begin with an error, is left
-#      anonymous and counted apart: it passes only if Lean refuses the example, so it proves nothing;
+#      under a plain `#guard_msgs in` whose expected messages begin with an error, passes only if
+#      Lean refuses it, and Lean keeps it with `sorryAx` in place of what it refused: it may depend
+#      on sorryAx as well, and on no other axiom;
 #   S  defence in depth, lexical: the library builds with warningAsError and nothing in lakefile.toml
 #      can change that or point the build at other sources; the sources, comments stripped and
 #      string literals kept, never spell sorry, sorryAx, admit, native_decide, +native, an
@@ -34,7 +35,8 @@
 # a source with an `example` proved by native_decide or a sorry hidden in an interpolation fails S,
 # the same words inside comments do not, and an unreadable or unlexable source fails S; examples
 # proved by `decide +native` and by `stop` fail X, and one proved by rfl does not; a refusal
-# control is left anonymous and an `example` under a #guard_msgs expecting no error is not; an
+# control may depend on sorryAx but not on a native axiom, and an `example` under a #guard_msgs
+# expecting a warning may not depend on sorryAx; an
 # `example` proved by `decide +native` planted in a module under ConcreteChecks/Certificate/
 # fails S and X through the same source inventory and rewrite as the libraries.
 set -uo pipefail
@@ -426,7 +428,7 @@ sed -i 's/^warningAsError = true$/warningAsError = false/' "$EX/lakefile.toml" \
 CHECKS_ENUMERATOR=$(checks_enumerator) && cp "$CHECKS_ENUMERATOR" "$TMP/examples-enumerator.lean" \
   || { no "could not copy examples enumerator"; finish; }
 # rewrite SRC-DIR FILE...: the examples of FILE... (paths relative to SRC-DIR) rewritten into $EX;
-# sets NEX (renamed) and NREF (refusal controls left anonymous, listed in $TMP/ex-refused.txt)
+# sets NEX (renamed) and NREF (refusal controls among them, listed in $TMP/ex-refused.txt)
 rewrite() {
   local counts
   counts=$(python3 "$PROOFS_DIR/lean_lex.py" examples "$@" 2> "$TMP/ex-refused.txt") \
@@ -446,15 +448,20 @@ fi
 (cd "$EX" && PROOF_MODE=examples run_enumerator "$TMP/examples-enumerator.lean") > "$TMP/examples.out" 2> "$TMP/examples.err" \
   || { no "PROOF_MODE=examples failed: $(head -2 "$TMP/examples.err" | tr '\n' ' ')"; finish; }
 grep -P '\t' "$TMP/examples.out" > "$TMP/examples.tsv"
-# nonstandard FILE → `<name> (<axiom>)` for every row whose axioms are not among the standard three
+# nonstandard FILE [REFUSALS] → `<name> (<axiom>)` for every row whose axioms are not among the
+# standard three; a refusal control listed in REFUSALS (`⟪example⟫FILE:LINE` per line) may also
+# depend on sorryAx
 nonstandard() {
-  awk -F'\t' -v std=" $STANDARD_AXIOMS " '{ n = split($2, a, " ")
-    for (i = 1; i <= n; i++) if (index(std, " " a[i] " ") == 0) { print $1 " (" a[i] ")"; break } }' "$1"
+  awk -F'\t' -v std=" $STANDARD_AXIOMS " -v listed="${2:-/dev/null}" '
+    BEGIN { while ((getline r < listed) > 0) refusal["«" r "»"] = 1 }
+    { allowed = std; for (r in refusal) if (index($1, r)) allowed = allowed "sorryAx "
+      n = split($2, a, " ")
+      for (i = 1; i <= n; i++) if (index(allowed, " " a[i] " ") == 0) { print $1 " (" a[i] ")"; break } }' "$1"
 }
-NE=$(grep -c . "$TMP/examples.tsv"); X=$(nonstandard "$TMP/examples.tsv")
+NE=$(grep -c . "$TMP/examples.tsv"); X=$(nonstandard "$TMP/examples.tsv" "$TMP/ex-refused.txt")
 NCHECKS=$(grep -c "⟪example⟫ConcreteChecks/" "$TMP/examples.tsv")
 [ "$NEX" -ge 100 ] && [ "$NE" = "$NEX" ] && [ "$NCHECKS" -ge 100 ] && [ -z "$X" ] \
-  && ok "all $NEX spec, evidence, compiler and ConcreteChecks examples ($NCHECKS of ConcreteChecks), kept as declarations, depend only on the standard axioms; $NREF refusal controls left anonymous" \
+  && ok "all $NEX spec, evidence, compiler and ConcreteChecks examples ($NCHECKS of ConcreteChecks), kept as declarations, depend only on the standard axioms, the $NREF refusal controls among them on sorryAx too" \
   || no "examples: $NEX rewritten ($NCHECKS of ConcreteChecks), $NE in the environment; on other axioms: $(echo $X | cut -c1-300)"
 
 echo "=== negative controls ==="
@@ -630,16 +637,21 @@ example : Nat := nope
 /-- warning: declaration uses `sorry` -/
 #guard_msgs in
 example : 1 = 2 := by stop skip
+/-- error: Unknown identifier `nope` -/
+#guard_msgs in
+example : 2 + 2 = 4 ∧ True := ⟨by decide +native, nope⟩
 EOF
 read -r N NR <<<"$(python3 "$PROOFS_DIR/lean_lex.py" examples "$TMP/exc-src" "$TMP/exc" C.lean 2> "$TMP/exc-refused.txt")"
 # (Lean prints the warnings of the inserted declarations on stdout too; the rows are the tab lines.)
 population examples "$TMP/exc/C.lean" 2>/dev/null | grep -P '\t' > "$TMP/exc.tsv"
-X=$(nonstandard "$TMP/exc.tsv")
-[ "$N" = 4 ] && [ "$NR" = 1 ] && [ "$(cat "$TMP/exc-refused.txt")" = C.lean:7 ] && [ "$(grep -c . "$TMP/exc.tsv")" = 4 ] \
+X=$(nonstandard "$TMP/exc.tsv" "$TMP/exc-refused.txt")
+[ "$N" = 6 ] && [ "$NR" = 2 ] && [ "$(tr '\n' ' ' < "$TMP/exc-refused.txt")" = "⟪example⟫C.lean:7 ⟪example⟫C.lean:13 " ] \
+  && [ "$(grep -c . "$TMP/exc.tsv")" = 6 ] && [ "$(grep -c . <<<"$X")" = 4 ] \
   && has_match -F "C.lean:1» (" <<<"$X" && has_match -F "C.lean:2» (sorryAx)" <<<"$X" \
-  && ! has_match -F "C.lean:3»" <<<"$X" && has_match -F "C.lean:10» (sorryAx)" <<<"$X" \
-  && ok "control: an example proved by decide +native and ones closed by stop, under a #guard_msgs expecting a warning or none, are reported, rfl is not, a refusal control is left anonymous, and the word example in a string is no example ($(echo $X | tr '\n' ' '))" \
-  || no "control: rewritten examples: $N, left $NR ($(cat "$TMP/exc-refused.txt")), rows $(grep -c . "$TMP/exc.tsv"), reported '$X'"
+  && has_match -F "C.lean:10» (sorryAx)" <<<"$X" && has_match -F "C.lean:13» (" <<<"$X" \
+  && ! has_match -F "C.lean:13» (sorryAx)" <<<"$X" \
+  && ok "control: examples proved by decide +native, a refusal control's included, and ones closed by stop, under a #guard_msgs expecting a warning or none, are reported; rfl and a refusal control's sorryAx are not, and the word example in a string is no example ($(echo $X | tr '\n' ' '))" \
+  || no "control: rewritten examples: $N, refusal controls $NR ($(tr '\n' ' ' < "$TMP/exc-refused.txt")), rows $(grep -c . "$TMP/exc.tsv"), reported '$X'"
 # The same in a copy of ConcreteChecks/: an `example` proved by `decide +native` planted at the end
 # of a certificate control module fails S and X through the production inventory (checks_sources),
 # scan (scan_checks) and rewrite (rewrite), in the examples workspace already built.
@@ -657,7 +669,7 @@ rewrite "$PLANT" "$EX" "${PLANT_SRC[@]}"
 (cd "$EX" && "$LAKE" build ConcreteChecks.StageInterfaces) > "$TMP/plant-build.log" 2>&1 \
   && (cd "$EX" && PROOF_MODE=examples run_enumerator "$TMP/examples-enumerator.lean") 2>/dev/null \
     | grep -P '\t' > "$TMP/plant.tsv"
-X=$(nonstandard "$TMP/plant.tsv")
+X=$(nonstandard "$TMP/plant.tsv" "$TMP/ex-refused.txt")
 [ "$NEX" = $((NCHECKS + 1)) ] && [ "$(grep -c . <<<"$X")" = 1 ] \
   && has_match -F "«⟪example⟫$PLANTED:$LINE» (" <<<"$X" \
   && ok "control: X reports the planted ConcreteChecks example, and only it ($X)" \

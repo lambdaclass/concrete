@@ -29,9 +29,10 @@ Commands (exit 3 when a source cannot be read or lexed):
   examples SRC DST FILE... copies each FILE (a path relative to SRC) to DST with every `example`
                            command turned into `noncomputable abbrev «⟪example⟫FILE:LINE»` (no space,
                            so listings split on spaces stay sound), so the kernel's view of it
-                           stays in the environment, except a refusal control (`refused`); prints
-                           the number renamed and the number left, and lists the latter
-                           (`FILE:LINE`) on stderr. Every `example` token must start a line.
+                           stays in the environment; prints the number renamed and the number of
+                           refusal controls among them (`refused`), and lists those
+                           (`⟪example⟫FILE:LINE`) on stderr. Every `example` token must start a
+                           line.
 """
 import os, re, sys, subprocess
 from pathlib import Path
@@ -1016,10 +1017,9 @@ GUARDED = re.compile(r"#guard_msgs\s+in\s*$")
 
 def refused(src, text, spans, start):
     """True when the `example` at `start` is the command of a plain `#guard_msgs in` whose expected
-    messages begin with an error. `#guard_msgs` then passes only if elaborating the example logs that
-    error, and Lean refuses a declaration whose elaboration logs an error: such an example is a
-    refusal control and proves nothing, so it is left anonymous (as a declaration it would be kept
-    with the `sorryAx` Lean puts in place of what it refused)."""
+    messages begin with an error: a refusal control. `#guard_msgs` then passes only if elaborating
+    the example logs that error, so Lean refuses it and keeps, as a declaration, the term with
+    `sorryAx` in place of what it refused."""
     guard = GUARDED.search(text, 0, start)
     if guard is None or (guard.start() > 0 and text[guard.start() - 1] != "\n"):
         return False
@@ -1030,9 +1030,9 @@ def refused(src, text, spans, start):
     return False
 
 
-def rename_examples(src, name, skipped=None, **options):
-    """Retain examples as abbreviations; name maps each source line to a fresh name. When `skipped`
-    is a list, the lines of refused examples (`refused`) are appended to it and they stay examples."""
+def rename_examples(src, name, refusals=None, **options):
+    """Retain examples as abbreviations; name maps each source line to a fresh name. When `refusals`
+    is a list, the lines of the refusal controls (`refused`) are appended to it."""
     spans = []
     text = lex(src, spans, literals=False, **options)
     out, last = [], 0
@@ -1040,8 +1040,8 @@ def rename_examples(src, name, skipped=None, **options):
         line = text.count("\n", 0, m.start()) + 1
         if m.start() > 0 and text[m.start() - 1] != "\n":
             raise LexError(f"{line}: an `example` that does not start its line")
-        if skipped is not None and refused(src, text, spans, m.start()):
-            skipped.append(line); continue
+        if refusals is not None and refused(src, text, spans, m.start()):
+            refusals.append(line)
         out.append(src[last:m.start()])
         out.append(f"noncomputable abbrev «{name(line)}»")
         last = m.end()
@@ -1050,7 +1050,7 @@ def rename_examples(src, name, skipped=None, **options):
 
 
 def examples(src_dir, dst_dir, paths):
-    count, skipped = 0, []
+    count, listed = 0, []
     for rel in paths:
         src = (Path(src_dir) / rel).read_text(encoding="utf-8")
         options, refusals = lex_options(rel), []
@@ -1059,13 +1059,13 @@ def examples(src_dir, dst_dir, paths):
                                       **options)
         except LexError as e:
             raise LexError(f"{rel}:{e}") from e
-        count += count_examples(src, **options) - len(refusals)
-        skipped += [f"{rel}:{line}" for line in refusals]
+        count += count_examples(src, **options)
+        listed += [f"{EXAMPLE_MARK}{rel}:{line}" for line in refusals]
         dst = os.path.join(dst_dir, rel)
         os.makedirs(os.path.dirname(dst) or ".", exist_ok=True)
         Path(dst).write_text(renamed, encoding="utf-8")
-    print(count, len(skipped))
-    for refusal in skipped: print(refusal, file=sys.stderr)
+    print(count, len(listed))
+    for refusal in listed: print(refusal, file=sys.stderr)
 
 
 def _parse_scan_args(argv):

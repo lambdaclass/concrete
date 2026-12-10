@@ -177,7 +177,7 @@ end Witness{index}
         self.assertEqual(lexer.lex_options("Concrete/Certificate.lean"),
                          {"allow_quotations": False, "two_readings": False})
 
-    def test_refusal_controls_stay_examples(self):
+    def test_refusal_controls_are_listed(self):
         source = ('/-- error: Unknown identifier `nope` -/\n#guard_msgs in\nexample : Nat := nope\n'
                   '/-- warning: declaration uses `sorry` -/\n#guard_msgs in\nexample : 1 = 2 := sorry\n'
                   '/-- error: e -/\n#guard_msgs (drop warning) in\nexample : True := trivial\n'
@@ -185,13 +185,12 @@ end Witness{index}
                   '/-- error: e -/ -- a comment between\n#guard_msgs in\nexample : True := trivial\n'
                   '#guard_msgs in\nexample : True := trivial\n'
                   'def s : String := "/-- error: e -/\n#guard_msgs in\n"\nexample : True := trivial\n')
-        skipped = []
-        renamed = lexer.rename_examples(source, lambda line: f"probe{line}", skipped)
-        self.assertEqual(skipped, [3])
-        self.assertIn("#guard_msgs in\nexample : Nat := nope\n", renamed)
-        self.assertEqual(renamed.count("noncomputable abbrev «probe"), 6)
-        # Without a list to report them in, every example is renamed (imports.py's probes).
-        self.assertEqual(lexer.rename_examples(source, lambda line: f"probe{line}").count("noncomputable abbrev"), 7)
+        refusals = []
+        renamed = lexer.rename_examples(source, lambda line: f"probe{line}", refusals)
+        self.assertEqual(refusals, [3])
+        self.assertIn("#guard_msgs in\nnoncomputable abbrev «probe3» : Nat := nope\n", renamed)
+        self.assertEqual(renamed.count("noncomputable abbrev «probe"), 7)
+        self.assertEqual(lexer.rename_examples(source, lambda line: f"probe{line}"), renamed)
 
     def test_examples_command_error_names_file(self):
         with tempfile.TemporaryDirectory() as tmp:
