@@ -72,12 +72,11 @@ run_cmd do
   expect "implemented_by" (violations env ``Array.foldlM #[]) 1
   expect "clean constant" (violations env ``Nat.zero (← liftCoreM (collectAxioms ``Nat.zero))) 0
 
-/- The audit: every constant of every audited module in the import closure. -/
+/- The audit: every constant of every audited module in the import closure. Which modules the
+closure must hold is checked from the files present, by `scripts/proofs/indep_population.lean`
+(every module of the directory but this one), not pinned here. -/
 run_cmd do
   let env ← getEnv
-  let modules := env.header.moduleNames.filter audited
-  unless modules.size == 5 do
-    throwError m!"trust audit: expected the five other modules of the directory, found {modules}"
   let mut count := 0
   for (c, _) in env.constants.map₁.toList do
     let some idx := env.getModuleIdxFor? c | continue

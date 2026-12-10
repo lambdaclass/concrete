@@ -29,7 +29,10 @@ as `RuleId` values (declaration name and revision), not as rendered text.
   tokens and refusal under the existing lexical rules, and requires the refusal to carry no
   `required`. When two smallest sets both reproduce it, both are reported. A disagreement no set
   reproduces is unexplained and fails the build (`#guard` below).
-  There is no catch-all class.
+  There is no catch-all class. Outside the corpora, an integer of more than 1,024 digits is a
+  disagreement no finding explains: the existing side refuses it with `WithinLimit@1`, and the
+  independent semantics has no resource limit (Slice0.lean interpretation 4; control
+  `overLimit`).
 * `AcceptedEquivalent` (same accepted files, same exit status, same trap site) beyond the proved
   parts is tested, not proved: `acceptedAgree` holds on the build corpus (`buildCorpus`: 3,731
   entries, 3,699 distinct byte strings, both routes, `#guard` on every build; 156 checked exits,
@@ -566,19 +569,6 @@ def reread (rd : Reading) (route : Slice0.Route) (bytes : List UInt8) : Option E
         | .trap pos => some (.trap pos)
         | .refused why pos => some (refusal why pos)
 
-/-- The tokens the independent lexer produces before its first refusal (all of them if none). -/
-def tokensBefore (bytes : List UInt8) : List Slice0.Token :=
-  let upTo (n : Nat) : List Slice0.Token :=
-    match Slice0.decode 0 (bytes.take n) with
-    | .ok s => (Slice0.lex n s).toOption.getD []
-    | .error _ => []
-  match Slice0.decode 0 bytes with
-  | .error p => upTo p
-  | .ok s =>
-    match Slice0.lex bytes.length s with
-    | .ok toks => toks
-    | .error (p, _) => upTo p
-
 /-! ### The existing lexical reading (F3, F4, F5)
 
 The existing side refuses a file lexically at one offset; the rules below state where, for each
@@ -611,14 +601,24 @@ def utf8Stop (bytes : List UInt8) (p : Nat) : Nat :=
       !((bytes[p + 1 + i]?).any fun c => Slice0.contIn c lo hi)).map fun (_, i) => p + 1 + i
     bad.getD p
 
+/-- How the existing lexer ends a literal: it reads it, refuses it lexically (`Lexed@2`) at an
+offset, or refuses it at its digit limit (`WithinLimit@1`, a resource refusal, not a lexical
+one). -/
+inductive LiteralEnd where
+  | read
+  | refused (offset : Nat)
+  | limit
+  deriving DecidableEq, Repr
+
 /-- F3 and F5's reading of an integer at the scalars `s` (the existing rule): an optional
 lowercase radix prefix `0b`, `0o` or `0x`; the maximal run of the radix's digits (`0-9`, `0-1`,
 `0-7`, `0-9a-f`; no `_`); then the identifier characters after it as a suffix. The existing side
 refuses after the prefix when the run is empty, at the second digit of a decimal run of two or
-more starting with `0`, and at the suffix when it is not empty and not one of the eight integer
-suffixes; else it reads the token (`none`). The offset is relative to `s`. The existing lexer's
-digit limit (1,024 digits) is not a finding: a run longer than that gives no prediction here. -/
-def integerStop (s : List Nat) : Option Nat :=
+more starting with `0`, at its digit limit when the run is longer than
+`Concrete.Lex.integerDigitLimit` (1,024; the existing constant, used as is: the records decide no
+limit, Slice0.lean interpretation 4), and at the suffix when it is not empty and not one of the
+eight integer suffixes, in that order; else it reads the token. The offset is relative to `s`. -/
+def integerStop (s : List Nat) : LiteralEnd :=
   let (prefixLen, digit) : Nat × (Nat → Bool) := match s with
     | 0x30 :: 0x62 :: _ => (2, fun c => c == 0x30 || c == 0x31)
     | 0x30 :: 0x6F :: _ => (2, fun c => 0x30 ≤ c && c ≤ 0x37)
@@ -626,10 +626,11 @@ def integerStop (s : List Nat) : Option Nat :=
     | _ => (0, Slice0.isDigit)
   let digits := (s.drop prefixLen).takeWhile digit
   let suffix := (s.drop (prefixLen + digits.length)).takeWhile Slice0.identCont
-  if digits.isEmpty then (if prefixLen == 0 then none else some prefixLen)
-  else if prefixLen == 0 && digits.length > 1 && digits.head? == some 0x30 then some 1
-  else if suffix.isEmpty || Slice0.suffixes.contains suffix then none
-  else some (prefixLen + digits.length)
+  if digits.isEmpty then (if prefixLen == 0 then .read else .refused prefixLen)
+  else if prefixLen == 0 && digits.length > 1 && digits.head? == some 0x30 then .refused 1
+  else if digits.length > Concrete.Lex.integerDigitLimit then .limit
+  else if suffix.isEmpty || Slice0.suffixes.contains suffix then .read
+  else .refused (prefixLen + digits.length)
 
 /-- F3 and F5's reading of a string body (the scalars after the opening quote; the existing
 rule): the escapes `\n \t \r \0 \\ \"` only (no `\u{…}`, no `\x`); refused at the scalar after
@@ -668,17 +669,20 @@ def quoteStop (eof : Nat) (s : List Slice0.Scalar) : Option Nat :=
   | [0x27] => some (at_ 1)
   | _ => none
 
-/-- The existing refusal offset of a literal starting at the scalars `s` (`integerStop`,
-`stringStop`, `quoteStop`), or `none` if the existing side reads it or `s` starts no literal. -/
-def literalStop (eof : Nat) (s : List Slice0.Scalar) : Option Nat :=
+/-- How the existing side ends a literal starting at the scalars `s` (`integerStop`,
+`stringStop`, `quoteStop`), with a file offset; `.read` also when `s` starts no literal. -/
+def literalStop (eof : Nat) (s : List Slice0.Scalar) : LiteralEnd :=
+  let ofStop : Option Nat → LiteralEnd := fun | some q => .refused q | none => .read
   match s with
-  | [] => none
+  | [] => .read
   | c :: rest =>
     if Slice0.isDigit c.code then
-      (integerStop (s.map (·.code))).map fun k => Slice0.startOf eof (s.drop k)
-    else if c.code == 0x22 then stringStop eof rest
-    else if c.code == 0x27 then quoteStop eof s
-    else none
+      match integerStop (s.map (·.code)) with
+      | .refused k => .refused (Slice0.startOf eof (s.drop k))
+      | e => e
+    else if c.code == 0x22 then ofStop (stringStop eof rest)
+    else if c.code == 0x27 then ofStop (quoteStop eof s)
+    else .read
 
 /-- The existing lexical refusal the findings predict for a file: its offset and the finding.
 The file is decoded first: a sequence the independent decoder refuses at `p` is refused by the
@@ -686,8 +690,13 @@ existing side at `utf8Stop` (F3 when that is not `p`). Otherwise the first indep
 existing side cannot read gives the offset: a punctuation token at the index where
 `existingSplit` stops (F4), a literal at `literalStop` (F5: the independent side reads it). With
 no such token, the unit the independent lexer refuses at `p` is refused by the existing side at
-`literalStop` for a literal and at `p` otherwise (F3 when that is not `p`). `none`: no finding
-predicts a lexical refusal at another offset. -/
+`literalStop` for a literal and at `p` otherwise (F3 when that is not `p`). An integer the
+existing side refuses at its digit limit, as a token or as the refused unit, ends the reading:
+that refusal is `WithinLimit@1`, not a lexical one. `none`: no finding predicts a lexical refusal
+at another offset.
+
+The file is decoded and lexed once. When the lexer refuses at `p`, the tokens before `p` are
+those of the decoded scalars before `p`, lexed again: `Slice0.lex` returns none with a refusal. -/
 def lexicalReading (bytes : List UInt8) : Option (Nat × FindingClass) :=
   let eof := bytes.length
   let located (p q : Nat) : Option (Nat × FindingClass) :=
@@ -696,18 +705,27 @@ def lexicalReading (bytes : List UInt8) : Option (Nat × FindingClass) :=
   | .error p => located p (utf8Stop bytes p)
   | .ok scalars =>
     let from_ (pos : Nat) := scalars.dropWhile (·.pos < pos)
-    let tokenStop (t : Slice0.Token) : Option (Nat × FindingClass) :=
+    let lexed := Slice0.lex eof scalars
+    let tokens := match lexed with
+      | .ok toks => toks
+      | .error (p, _) => (Slice0.lex p (scalars.takeWhile (·.pos < p))).toOption.getD []
+    let tokenStop (t : Slice0.Token) : Option (LiteralEnd × FindingClass) :=
       match t.tok with
       | .punct q =>
         let stop := (existingSplit q).2
-        if stop < q.length then some (t.pos + stop, .laterPunctuation) else none
-      | _ => (literalStop eof (from_ t.pos)).map (·, .laterLiteral)
-    match (tokensBefore bytes).findSome? tokenStop with
-    | some found => some found
-    | none =>
-      match Slice0.lex eof scalars with
-      | .ok _ => none
-      | .error (p, _) => located p ((literalStop eof (from_ p)).getD p)
+        if stop < q.length then some (.refused (t.pos + stop), .laterPunctuation) else none
+      | _ =>
+        match literalStop eof (from_ t.pos) with
+        | .read => none
+        | e => some (e, .laterLiteral)
+    match tokens.findSome? tokenStop, lexed with
+    | some (.refused q, finding), _ => some (q, finding)
+    | some _, _ => none
+    | none, .ok _ => none
+    | none, .error (p, _) =>
+      match literalStop eof (from_ p) with
+      | .refused q => located p q
+      | _ => none
 
 /-- The explanations of one disagreement: every smallest set of findings whose readings reproduce
 the existing outcome exactly (rule, offset and `required` all equal; a missing `required` on
@@ -861,6 +879,38 @@ def cutSequence : List UInt8 := Slice0.ascii r"fn main() -> u8 { return 1; } //"
 #guard existing .checked cutSequence == .refused (ruleId .lexed) 34 none
 #guard explain cutSequence .checked (existing .checked cutSequence) == [[.lexicalLocation]]
 #guard offByOne cutSequence
+
+/-- `=>` (F4): the existing lexer reads `=` and refuses the `>` at 28, the second byte of the
+independent token; 27, the token's start, is not explained. -/
+def fatArrow : List UInt8 := Slice0.ascii r"fn main() -> u8 { return 1 => 1; }"
+#guard existing .checked fatArrow == .refused (ruleId .lexed) 28 none
+#guard explain fatArrow .checked (existing .checked fatArrow) == [[.laterPunctuation]]
+#guard offByOne fatArrow
+
+/-- The digit limit. `return` then 1,025 `9`s then `_0`: the existing lexer refuses the
+1,025th digit, at 1049, with `WithinLimit@1`, before the suffix. With the first `9` a space, the
+existing lexer reads the 1,024 digits and refuses the suffix `_0` at 1050 (`Lexed@2`); that
+refusal, given for the original file, is not explained: no lexical refusal follows a digit limit.
+The disagreement on the original file itself (the independent semantics has no limit,
+Slice0.lean interpretation 4) is not explained either; it is outside the corpora. -/
+def nines (n : Nat) : String := String.ofList (List.replicate n '9')
+def overLimit : List UInt8 :=
+  Slice0.ascii (r"fn main() -> u8 { return " ++ nines 1025 ++ r"_0; }")
+def underLimit : List UInt8 :=
+  Slice0.ascii (r"fn main() -> u8 { return  " ++ nines 1024 ++ r"_0; }")
+#guard existing .checked overLimit ==
+  .refused ⟨``ConcreteSpec.Core.Slice0Rules.WithinLimit, 1⟩ 1049 none
+#guard existing .checked underLimit == .refused (ruleId .lexed) 1050 none
+#guard explain overLimit .checked (existing .checked underLimit) == []
+#guard explain overLimit .checked (existing .checked overLimit) == []
+
+/-- A leading zero precedes the digit limit: `0` then 1,025 `9`s is refused by the existing lexer
+at the second digit, 26 (F3), and that offset is predicted exactly. -/
+def zeroOverLimit : List UInt8 :=
+  Slice0.ascii (r"fn main() -> u8 { return 0" ++ nines 1025 ++ r"; }")
+#guard existing .checked zeroOverLimit == .refused (ruleId .lexed) 26 none
+#guard explain zeroOverLimit .checked (existing .checked zeroOverLimit) == [[.lexicalLocation]]
+#guard offByOne zeroOverLimit
 
 /-- `abort(); return 1u8;` (F6): the existing `required` is 1; the same refusal with any other
 `required`, or none, is not explained. -/
