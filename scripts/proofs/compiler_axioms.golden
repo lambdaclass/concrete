@@ -1758,16 +1758,27 @@ Concrete.Driver.Reference.Replay.startupRefused.sizeOf_spec
 Concrete.Driver.Reference.Run.mk.inj	
 Concrete.Driver.Reference.Run.mk.injEq	propext
 Concrete.Driver.Reference.Run.mk.sizeOf_spec	
-Concrete.Driver.Slice1.SSAPassEvidence.exact	Classical.choice Quot.sound propext
-Concrete.Driver.Slice1.SSAPassEvidence.mk.inj	Classical.choice Quot.sound propext
-Concrete.Driver.Slice1.SSAPassEvidence.mk.injEq	Classical.choice Quot.sound propext
-Concrete.Driver.Slice1.SSAPassEvidence.mk.sizeOf_spec	Classical.choice Quot.sound propext
+Concrete.Driver.Slice1.DigestReplays.payload_eq	Quot.sound propext
+Concrete.Driver.Slice1.DigestReplays.sound	Classical.choice Quot.sound propext
 Concrete.Driver.Slice1.SSAPassExact.run_eq	Classical.choice Quot.sound propext
+Concrete.Driver.Slice1.SSAPassPayload.encode.eq_1	
+Concrete.Driver.Slice1.SSAPassPayload.mk.inj	
+Concrete.Driver.Slice1.SSAPassPayload.mk.injEq	propext
+Concrete.Driver.Slice1.SSAPassPayload.mk.sizeOf_spec	
+Concrete.Driver.Slice1.SSAPassPayload.read._sparseCasesOn_1.else_eq	propext
+Concrete.Driver.Slice1.SSAPassPayload.read._sparseCasesOn_2.else_eq	propext
+Concrete.Driver.Slice1.SSAPassPayload.read_eq_some_iff	Quot.sound propext
+Concrete.Driver.Slice1.instDecidableEqSSAPassPayload.decEq._proof_1	
+Concrete.Driver.Slice1.instDecidableEqSSAPassPayload.decEq._proof_2	
+Concrete.Driver.Slice1.instDecidableEqSSAPassPayload.decEq._proof_3	
+Concrete.Driver.Slice1.instDecidableEqSSAPassPayload.decEq._proof_4	
+Concrete.Driver.Slice1.instDecidableEqSSAPassPayload.decEq._proof_5	
+Concrete.Driver.Slice1.instDecidableNames._proof_1	Quot.sound propext
 Concrete.Driver.Slice1.registered_once	Classical.choice Quot.sound propext
 Concrete.Driver.Slice1.release_complete_of_covers	Classical.choice Quot.sound propext
 Concrete.Driver.Slice1.release_complete_of_supported	Classical.choice Quot.sound propext
 Concrete.Driver.Slice1.release_supported	Classical.choice Quot.sound propext
-Concrete.Driver.Slice1.ssaPassEvidence_replays	Classical.choice Quot.sound propext
+Concrete.Driver.Slice1.ssaPassPayload_replays	Classical.choice Quot.sound propext
 Concrete.Driver.Slice1.ssaPasses_exact	Classical.choice Quot.sound propext
 Concrete.Driver.Slice1.ssaPasses_run	Classical.choice Quot.sound propext
 Concrete.Driver.Slice1.ssaStage_one_budget	Classical.choice Quot.sound propext
@@ -8389,6 +8400,53 @@ _private.Concrete.Driver.Registry.0.Concrete.Driver.tagged_bind
 _private.Concrete.Driver.Registry.0.Concrete.Driver.tagged_last	
 _private.Concrete.Driver.Slice1.0.Concrete.Driver.Slice1.buildSSA_formed	Classical.choice Quot.sound propext
 _private.Concrete.Driver.Slice1.0.Concrete.Driver.Slice1.ssaPasses_certified	Classical.choice Quot.sound propext
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.SSAPassPayload.decode.match_1.eq_1	
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.SSAPassPayload.decode.match_1.eq_2	
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.SSAPassPayload.decode.match_3.eq_1	
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.SSAPassPayload.decode.match_3.eq_2	
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.SSAPassPayload.decode_encode	Quot.sound propext
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.SSAPassPayload.decode_sound	Quot.sound propext
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.SSAPassPayload.read.match_1.eq_1	propext
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.SSAPassPayload.read.match_1.eq_2	propext
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.SSAPassPayload.replay.match_1.eq_1	Quot.sound propext
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.SSAPassPayload.replay.match_1.eq_2	Quot.sound propext
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.digestDecode_complete	Quot.sound propext
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.digestDecode_complete._proof_1_1	Quot.sound propext
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.digestDecode_complete._proof_1_2	Quot.sound propext
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.digestDecode_sound	
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.natBytesAux.eq_1	
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.natBytesAux.eq_2	
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.natBytesAux.eq_def	
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.natBytesAux.match_1.eq_1	
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.natBytesAux.match_1.eq_2	
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.natBytesAux_fuel	Quot.sound propext
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.natBytesAux_fuel._proof_1_4	Quot.sound propext
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.natBytesAux_fuel._proof_1_5	Quot.sound propext
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.natBytesAux_fuel._proof_1_6	Quot.sound propext
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.natBytes_eq	Quot.sound propext
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.natBytes_eq._proof_1_4	Quot.sound propext
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.natDecode.eq_1	
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.natDecode.eq_2	
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.natDecode.eq_def	
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.natDecode.match_1.eq_1	
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.natDecode.match_1.eq_2	
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.natDecode.match_3.eq_1	
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.natDecode.match_3.eq_2	
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.natDecode_complete	Quot.sound propext
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.natDecode_complete._proof_1_4	Quot.sound propext
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.natDecode_complete._proof_1_5	Quot.sound propext
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.natDecode_complete._proof_1_6	Quot.sound propext
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.natDecode_complete._proof_1_7	Quot.sound propext
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.natDecode_complete._proof_1_8	Quot.sound propext
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.natDecode_complete._proof_1_9	Quot.sound propext
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.natDecode_sound	Quot.sound propext
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.natDecode_sound._proof_1_4	Quot.sound propext
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.natDecode_sound._proof_1_5	Quot.sound propext
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.natDecode_sound._proof_1_6	Quot.sound propext
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.ssaPassPayload.match_1.eq_1	propext
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.ssaPassPayload.match_1.eq_2	propext
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.toUInt8_toNat_of_lt	propext
+_private.Concrete.Driver.Slice1Evidence.0.Concrete.Driver.Slice1.uint8_eq_of_toNat	propext
 _private.Concrete.Frontend.Validate.0.Concrete.Frontend.Validate.Rhs1.asAtom_inv	Quot.sound propext
 _private.Concrete.Frontend.Validate.0.Concrete.Frontend.Validate.Rhs1.bindTemp_inv	Quot.sound propext
 _private.Concrete.Frontend.Validate.0.Concrete.Frontend.Validate.State1Inv.emit_named	Quot.sound propext

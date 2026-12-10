@@ -1784,14 +1784,21 @@ Controls (`ConcreteChecks/StageInterfaces/ZSTErasure.lean`) use carriers from by
   the account check accepts every release with a well-formed output, from any input, so no release
   fails the account guard alone.
 - `consume_ssaPassExact` relates the two SSA endpoints of the registered run of `consume` by
-  `Driver/Slice1.SSAPassExact`. `otherRun_ssaPassEvidence_refused` proves, at the run of
-  `move-chain` on the unchecked route, that the producer's evidence for that run
-  (`Driver/Slice1.ssaPassEvidence`) replays (`SSAPassEvidence.Replays`) and that its evidence for
-  the run of the same program on the checked route, in the same project and at the same profile,
-  does not. `propReplays_accepts_otherRun` proves that a digest `Certificate.Checked` against the
+  `Driver/Slice1.SSAPassExact`. The receipt's evidence for that relation is the data
+  `Driver/Slice1Evidence.SSAPassPayload` (the carrier digests and the work at both endpoints),
+  with a canonical codec (`SSAPassPayload.read_eq_some_iff`). A graph node's digest replays at a
+  run when some bytes hash to it, decode to a payload, and the payload replays at the run
+  (`DigestReplays`). `DigestReplays.sound` derives `SSAPassExact` between the run's `buildSSA`
+  output and what the passes hand on from it. `ssaPassPayload_accepted` proves, at the run of
+  `move-chain` on the unchecked route and for every evidence hash and carrier digest defined on
+  all carriers, that the producer's payload replays there and its digest is accepted.
+  `trueReader_refused` proves that a clause gating the payload by a reader returning `True`
+  accepts every digest at both the checked and the unchecked run of `move-chain`. Under
+  `Binding` of the evidence hash, `DigestReplays` accepts no digest at both runs. Both controls
+  derive the route successes and pass equations from the fixture's bytes.
+  `propReplays_accepts_otherRun` proves that a digest `Certificate.Checked` against the
   proposition `SSAPassExact` of one run's endpoints is checked against that of any other run's, by
-  every reader, so `Certificate.Replays` accepts the same node for both: propositions that hold are
-  equal, so the replay binds the endpoints the evidence names.
+  every reader, so `Certificate.Replays` accepts the same node for both.
 - On `move-chain` the renaming check spends 13363 units and discovery 725 of one budget. At
   13362 `buildSSA` refuses. At 14087 discovery has 724 units left, the checker refuses it by its
   tick rule and the registered bundle keeps the carrier, so the feature scan refuses the BIR; at
