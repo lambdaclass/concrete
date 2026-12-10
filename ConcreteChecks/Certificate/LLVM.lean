@@ -39,8 +39,8 @@ example : ∃ (c : Driver.Carriers ConcreteSpec.StageInterface.slice0 (Premises.
 /-! #### Shared claim and codec selection
 
 The certificate's recorded claim and profile select the instance and the codec from the
-registration (`Driver.selectClaim`). The checked Slice 0 LLVM claim selects the build's instance and the
-test codec; a claim in another format, at another evidence version, for another statement or
+registration (`Driver.selectClaim`). The checked Slice 0 LLVM claim selects the build's instance and
+the registered codec (the carriers' canonical encoding); a claim in another format, at another evidence version, for another statement or
 key, a profile of the other backend and an unregistered slice are refused at selection, and a
 certificate recording such a claim fails the selected checks. -/
 

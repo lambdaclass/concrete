@@ -33,7 +33,8 @@ def testClaims : ClaimRegistry := slice0Claims testEvidenceReader
 abbrev checkedKey (backend : Interfaces.BackendKind) : Driver.InstanceKey :=
   ⟨ConcreteSpec.StageInterface.slice0, backend, .checked⟩
 
-/-- The claim a checked Slice 0 build of `backend` records under the test codec. -/
+/-- The claim a checked Slice 0 build of `backend` records: the CLI's registered claim (`slice0Claims`,
+here with the test evidence reader), in the library's record format. -/
 abbrev testClaim (backend : Interfaces.BackendKind) : Driver.ClaimId :=
   Driver.slice0Claim Evidence.Records.format (checkedKey backend)
 
