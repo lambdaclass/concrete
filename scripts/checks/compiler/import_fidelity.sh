@@ -10,6 +10,9 @@
 #   equation owner and by no other module, except the reseal items pinned in
 #   import_fidelity_reseal.tsv (one row per name); no pin is stale. A name private to its exporter
 #   is skipped only as the exporter's own definition's or as another module's matcher support.
+# Two files of one module name are never imported together, so the census does not compare them.
+# The census must read as many pinned-package module files as module_graph finds in the closure of
+# the packages' default targets, so that a package module the gate builds cannot go unaudited.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/gate_env.sh"
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
@@ -751,11 +754,59 @@ expect_rejection root-directory "uncaught exception: root directory $work/absent
 expect_rejection empty-root-group "uncaught exception: no root after +$work/census-package" \
   census "$work" - "$work/no-sealed.txt" "$work/empty.tsv" Main +"$work/census-package" +"$work/owners-package" Main
 
-audit_roots=("+$project_lib" "${roots[@]}" "${package_roots[@]}")
-bounded_run -i /dev/null 120 -- lake env "${probe[@]}" census "$project_lib" "$dep_root" "$work/sealed.txt" \
-  scripts/checks/compiler/import_fidelity_exceptions.tsv "${audit_roots[@]}" >"$work/census.log"
+# The closure of the pinned packages' default targets, computed apart from the probe: the .olean
+# files under the package libraries that module_graph (Lean's own lookup) reaches from the package
+# roots, each library's roots looked up in it first, then in every package library (a package
+# imports no project module). The census must read exactly as many package module files. With
+# every package root audited it reads this closure and any package file a project module imports,
+# so a package root missing from the audit fails here, and so does a project import of a package
+# module outside the closure (widen this comparison before adding one).
+mapfile -t package_libraries < <(printf '%s\n' "${package_rows[@]}" | cut -f2 | awk '!seen[$0]++')
+package_path=$(IFS=:; echo "${package_libraries[*]}")
+: >"$work/package-graph.tsv"
+for library in "${package_libraries[@]}"; do
+  mapfile -t library_modules < <(printf '%s\n' "${package_rows[@]}" | awk -F '\t' -v lib="$library" '$2 == lib { print $3 }')
+  bounded_run -i /dev/null 120 -- lake env env LEAN_PATH="$library:$package_path" \
+    lean --run scripts/checks/lib/module_graph.lean "$package_path" "${library_modules[@]}" >>"$work/package-graph.tsv"
+done
+package_closure=$(cut -f2 "$work/package-graph.tsv" | sort -u | wc -l)
+[ "$package_closure" -gt 0 ] || { echo "import fidelity: the pinned packages' default targets reach no package module file" >&2; exit 1; }
+
+# run_census LOG ROOT...: the census over ROOT..., its counts in LOG.
+run_census() {
+  local log=$1
+  shift
+  bounded_run -i /dev/null 120 -- lake env "${probe[@]}" census "$project_lib" "$dep_root" "$work/sealed.txt" \
+    scripts/checks/compiler/import_fidelity_exceptions.tsv "$@" >"$log"
+}
+# check_package_closure LOG: the census in LOG read as many package module files as the closure has.
+check_package_closure() {
+  local files project package shared
+  read -r files project package shared <"$1"
+  if [ "$package" != "$package_closure" ]; then
+    echo "import fidelity: the census read $package pinned-package module files, the closure of the pinned packages' default targets has $package_closure" >&2
+    return 1
+  fi
+}
+project_audit_roots=("+$project_lib" "${roots[@]}")
+audit_roots=("${project_audit_roots[@]}" "${package_roots[@]}")
+# Control: without the package roots the census itself passes (it reads only the package files
+# project modules import: fewer than the closure today), and the closure check alone refuses it.
+# Were the project to import the whole closure, dropping the roots would lose no coverage and this
+# control would fail, asking for a different one.
+run_census "$work/census-project.log" "${project_audit_roots[@]}"
+read -r _ _ project_only_package _ <"$work/census-project.log"
+rc=0
+check_package_closure "$work/census-project.log" 2>"$work/closure.err" || rc=$?
+if [ "$rc" = 0 ] || [ "$(cat "$work/closure.err")" != "import fidelity: the census read $project_only_package pinned-package module files, the closure of the pinned packages' default targets has $package_closure" ]; then
+  echo "ISS-0085: control package-roots-missing was not refused by the closure check (exit $rc): $(cat "$work/closure.err")" >&2
+  exit 1
+fi
+echo "ISS-0085 control: package-roots-missing"
+run_census "$work/census.log" "${audit_roots[@]}"
+check_package_closure "$work/census.log"
 read -r census_files census_project census_package census_shared <"$work/census.log"
-echo "ok   import fidelity (ISS-0085): every shared declaration of the $census_files module files that the ${#roots[@]} lakefile modules and the ${#package_rows[@]} pinned-package default-target modules import (with themselves: $census_project project, $census_package pinned-package, the rest Lean's) is one realization or a listed exception; $census_shared module names have more than one file; no environment imports two files of one name, so those are not compared with each other"
+echo "ok   import fidelity (ISS-0085): every shared declaration of the $census_files module files that the ${#roots[@]} lakefile modules and the ${#package_rows[@]} pinned-package default-target modules import (with themselves: $census_project project, $census_package pinned-package, the rest Lean's) is one realization or a listed exception; the $census_package pinned-package files are as many as module_graph finds in the default targets' closure; $census_shared module names have more than one file; no environment imports two files of one name, so those are not compared with each other"
 pins=scripts/checks/compiler/import_fidelity_reseal.tsv
 bounded_run -i /dev/null 120 -- lake env "${probe[@]}" owners "$project_lib" "$dep_root" "$work/sealed.txt" "$pins" \
   "${audit_roots[@]}" >"$work/owners.log"

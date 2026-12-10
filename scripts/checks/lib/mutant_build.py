@@ -231,8 +231,8 @@ def _flags(options, where):
 
 
 def _targets(lakefile=LAKEFILE):
-    """[(owner, roots, globs, {option: value})] of a lakefile.toml in Lake's lookup order: libraries,
-    then executables. A field mutant_build does not model (srcDir, buildDir, ...) is refused."""
+    """[(kind, owner, roots, globs, {option: value})] of a lakefile.toml in Lake's lookup order:
+    libraries (kind `lean_lib`), then executables (`lean_exe`, no roots, the root module its glob). A field mutant_build does not model (srcDir, buildDir, ...) is refused."""
     config = tomllib.loads(lakefile.read_text(encoding="utf-8"))
     unknown = config.keys() - PACKAGE_FIELDS
     if unknown:
@@ -254,7 +254,7 @@ def _targets(lakefile=LAKEFILE):
                 globs = [entry.get("root", entry["name"])]
             options = dict(package)
             options.update(_flags(entry.get("leanOptions", {}), entry["name"]))
-            targets.append((entry["name"], roots, globs, options))
+            targets.append((kind, entry["name"], roots, globs, options))
     return targets
 
 
@@ -281,7 +281,7 @@ def workspace_modules():
     """Every module Lake builds for the lakefile's targets, sorted: each library's glob modules
     (found as source files under the repository) and each executable's root module."""
     found = set()
-    for _, _, globs, _ in _targets():
+    for _, _, _, globs, _ in _targets():
         found |= _glob_modules(ROOT, globs, LAKEFILE)
     return sorted(found)
 
@@ -295,7 +295,8 @@ def package_targets():
     sources is refused by `_targets`), where `module` must be looked up: a package module can
     share its name with a project module (`Main`). Packages come from lake-manifest.json, each
     configured by its lakefile.toml; a package without one, no default target, a default target
-    it does not declare, a default listed twice and a duplicated target name are refused."""
+    it does not declare or that builds no module, a default listed twice and a duplicated target
+    name are refused."""
     manifest = json.loads((ROOT / "lake-manifest.json").read_text(encoding="utf-8"))
     directory = ROOT / manifest.get("packagesDir", ".lake/packages")
     rows = []
@@ -307,10 +308,10 @@ def package_targets():
             raise HarnessError(f"pinned package {name} has no {lakefile.relative_to(ROOT)}")
         config = tomllib.loads(lakefile.read_text(encoding="utf-8"))
         declared = {}
-        for target, roots, globs, _ in _targets(lakefile):
+        for kind, target, _, globs, _ in _targets(lakefile):
             if target in declared:
                 raise HarnessError(f"{lakefile.relative_to(ROOT)}: target {target} is declared twice")
-            declared[target] = (roots, globs)
+            declared[target] = (kind, globs)
         defaults = config.get("defaultTargets", [])
         if not defaults:
             raise HarnessError(f"{lakefile.relative_to(ROOT)}: no default targets")
@@ -320,11 +321,15 @@ def package_targets():
             if default not in declared:
                 raise HarnessError(f"{lakefile.relative_to(ROOT)}: default target {default} is not a "
                                    "lean_lib or lean_exe it declares")
-            roots, globs = declared[default]
-            # `_targets` gives an executable no library roots and its root module as its one glob.
-            spec = f"{name}/{default}" if roots else f"@{name}/+{globs[0]}"
+            kind, globs = declared[default]
+            modules = sorted(_glob_modules(source, globs, lakefile))
+            if not modules:
+                raise HarnessError(f"{lakefile.relative_to(ROOT)}: default target {default} builds no module")
+            # A library by its declared kind (also one with `roots = []`); an executable's one glob
+            # is its root module.
+            spec = f"{name}/{default}" if kind == "lean_lib" else f"@{name}/+{globs[0]}"
             library = source / ".lake/build/lib/lean"
-            rows += [f"{spec}\t{library}\t{module}" for module in sorted(_glob_modules(source, globs, lakefile))]
+            rows += [f"{spec}\t{library}\t{module}" for module in modules]
     return rows
 
 
@@ -390,7 +395,7 @@ def module_graph(roots, env=None, libraries=None):
 
 
 def _owner_options(module):
-    for _, roots, globs, options in _targets():
+    for _, _, roots, globs, options in _targets():
         if any(_prefix(root, module) for root in roots) or any(_glob(glob, module) for glob in globs):
             return [f"-D{key}={value}" for key, value in sorted(options.items())]
     return None
