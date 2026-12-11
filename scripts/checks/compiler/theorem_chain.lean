@@ -120,9 +120,10 @@ inspects, and require the targeted diagnostic next to a passing baseline. A seco
 (`ConcreteChecks.StageInterfaces.SecondInstanceControl`: its own selector, chains, root and
 statement) runs through the same checker unedited.
 
-13. Trust report (R-0763): the one-page report `docs/slice0/TRUST_REPORT.txt`, generated from these
-   chains, the composed theorem and the premise catalog, equals what `ConcreteChecks.TrustReport`
-   generates, with its own controls (`ConcreteChecks.TrustReport.main`, run last; it never writes).
+13. Trust report (R-0763): the summary `docs/slice0/TRUST_REPORT.txt` and its appendix
+   `docs/slice0/TRUST_REPORT_APPENDIX.txt`, generated from these chains, the composed theorem and the
+   premise catalog, equal what `ConcreteChecks.TrustReport` generates, with its own controls
+   (`ConcreteChecks.TrustReport.main`, run last; it never writes).
 -/
 
 /-! ## The gate's contracts
