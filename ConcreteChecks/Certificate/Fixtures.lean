@@ -152,6 +152,14 @@ structure Run (profile : Interfaces.Profile) where
   carriers : Driver.Carriers ConcreteSpec.StageInterface.slice0 profile
   ran : Driver.carriers (Driver.production profile) route input.stageSource = .ok carriers
 
+/-- The SSA-pass fields of a run, as the producer computes them (`Certificate.ssaFieldsOf`). -/
+abbrev Run.fields {profile : Interfaces.Profile} (run : Run profile) : SSAFields :=
+  ssaFieldsOf (Driver.production profile) run.carriers
+
+/-- A Slice 0 run has no SSA-pass fields (`Certificate.ssaFieldsOf_other`). -/
+theorem Run.fields_none {profile : Interfaces.Profile} (run : Run profile) : run.fields = none :=
+  ssaFieldsOf_other run.carriers (by decide)
+
 /-- A registered LCB run of the test build, at the sample LCB profile. -/
 abbrev LCBRun := Run lcbSample
 
@@ -221,7 +229,8 @@ keeps the free-route form as a local copy in a negative control). -/
 def lcbCertificateOf (run : LCBRun) (assembly : String) (manifest : Option ByteArray := none) :
     Option PreLinkCertificate :=
   (Evidence.Produce.lcbCertificate (lcbInputs run assembly manifest) (testClaim .lcb run.route)
-    sampleProfile samplePins run.carriers.bir run.carriers.output).map ({ · with evidenceGraph := certificateGraph })
+    sampleProfile samplePins run.carriers.bir run.carriers.output run.fields).map
+    ({ · with evidenceGraph := certificateGraph })
 
 /-- What the LCB certificate of the test build records (`Evidence.Produce.lcbCertificate_spec`). -/
 theorem lcbCertificateOf_spec {run : LCBRun} {assembly : String} {manifest : Option ByteArray}
@@ -239,10 +248,20 @@ theorem lcbCertificateOf_spec {run : LCBRun} {assembly : String} {manifest : Opt
     Evidence.Produce.lcbCertificate_spec produced
   exact ⟨work, stack, id, birDigest, inputs, selected, identity, hbir, hinputs, rfl⟩
 
+/-- The certificate evidence has no SSA-pass node, so it is admitted against every run's fields. -/
+theorem certificateGraph_admitted (fields : SSAFields) : SSAPassAdmitted fields certificateGraph :=
+  SSAPassAdmitted.of_none (by decide)
+
 def conditionalGraph (deps : List Nat) : List EvidenceNode :=
   testOpenNodes ++
     [⟨11, .external .imageStack, .openPremise ExternalPremise.imageStack.name, []⟩,
      ⟨12, .finalImage, .kernelChecked testEvidence, deps⟩]
+
+/-- The conditional-stack receipt graph has no SSA-pass node, so it is admitted against every run's
+fields. -/
+theorem conditionalGraph_admitted (fields : SSAFields) (deps : List Nat) :
+    SSAPassAdmitted fields (conditionalGraph deps) :=
+  SSAPassAdmitted.of_none (by simp [conditionalGraph, testOpenNodes_eq, EdgeEvidence.isSSAPass])
 
 /-- Every dependency the final image of the conditional-stack graph needs. -/
 abbrev allDeps : List Nat := [0, 4, 5, 6, 7, 8, 9, 10, 11]
@@ -359,7 +378,8 @@ theorem receiptChecksAt (run : LCBRun)
   refine ⟨rfl, ?_⟩
   exact Evidence.Replay.registryReceiptChecks_of (i := lcbInputs run assembly manifest)
     (sel := testSelection .lcb run.route) envelope (validated_graph run.route id birDigest inputs stack cd) identity
-    project rfl rfl hbir hinputs rfl instRun rfl receiptEnv_identity (lcbInputs_reads run assembly manifest) handoff
+    project rfl rfl hbir hinputs rfl
+    ⟨fun _ _ => certificateGraph_admitted _, fun _ _ => conditionalGraph_admitted _ _⟩ instRun rfl receiptEnv_identity (lcbInputs_reads run assembly manifest) handoff
     ⟨rfl, rfl⟩
 
 /-- What the checks recompute of the LCB certificate of the test build: its BIR digest and its LCB
@@ -565,7 +585,7 @@ def llvmCertificateOf (native : Profile) (run : Run (Premises.RegistryLLVMProfil
     (manifest : Option ByteArray := none) : Option PreLinkCertificate := do
   let pins ← pinsOf native.tools
   Evidence.Produce.llvmCertificate (llvmInputs run native.target manifest) (testClaim .llvm run.route) native pins
-    run.carriers.bir run.carriers.output
+    run.carriers.bir run.carriers.output run.fields
 
 /-- What the LLVM certificate of the test build records (`Evidence.Produce.llvmCertificate_spec`). -/
 theorem llvmCertificateOf_spec {native : Profile} {run : Run (Premises.RegistryLLVMProfile native)}
@@ -581,6 +601,7 @@ theorem llvmCertificateOf_spec {native : Profile} {run : Run (Premises.RegistryL
   obtain ⟨pins, hpins, produced⟩ := certified
   obtain ⟨work, stack, id, birDigest, inputs, selected, identity, hbir, hinputs, rfl⟩ :=
     Evidence.Produce.llvmCertificate_spec produced
+  rw [run.fields_none]
   exact ⟨work, stack, id, birDigest, inputs, pins, hpins, selected, identity, hbir, hinputs, rfl⟩
 
 /-- What the checks recompute of an LLVM certificate of the test build, named by its shape: the BIR

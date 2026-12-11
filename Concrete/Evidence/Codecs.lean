@@ -253,7 +253,7 @@ receipts that the guard-free term (`Replay.checkWith Records.receiptFile.read`) 
 bound, which replay accepts, and one past it, which replay refuses (for bytes, the receipt whose file
 is the magic and 1 MiB, and one a byte longer). A term that bypassed the guard would accept both, so
 the controls fail. The byte bound is also stated for all three terms: each refuses every file
-longer than the magic and 1 MiB. No receipt nests more than 21 nodes and no refusal certificate more
+longer than the magic and 1 MiB. No receipt nests more than 22 nodes and no refusal certificate more
 than 38 (`Records.receipt_depth`, `Records.refusalCertificate_depth`), so the depth bound refuses no
 record a guard-free term accepts (`Records.within_receipt`, `Records.within_refusal`) and no control
 can show it refusing a well-formed record. The depth controls are on the files of 64 and 65 nested

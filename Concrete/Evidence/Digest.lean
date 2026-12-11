@@ -50,6 +50,9 @@ inductive DigestDomain where
   /-- A project's root `Concrete.toml`, whose exact bytes a build identity records
   (`Driver.Project.ManifestIdentity`). -/
   | manifest
+  /-- An SSA carrier's canonical encoding (`Concrete.Evidence.Carriers`), named by a Slice 1
+  SSA-pass payload (`Concrete.Driver.Slice1.SSAPassPayload`). -/
+  | ssa
   deriving DecidableEq, Repr
 
 /-- The payload role of each digest domain in the digest preimage. -/
@@ -74,12 +77,13 @@ def DigestDomain.role : DigestDomain → Artifact.PayloadRole
   | .evidence => .evidence
   | .receipt => .receipt
   | .manifest => .manifest
+  | .ssa => .ssa
 
 /-- Every digest domain, once. -/
 def DigestDomain.all : List DigestDomain :=
   [.source, .compiler, .spec, .bir, .llvmModule, .lcbFunction, .lcbJob, .siteTable, .runtimeInput,
    .assembly, .objectFile, .linkInput, .tool, .executable, .executableNote, .preLinkCertificate,
-   .refusalCertificate, .evidence, .receipt, .manifest]
+   .refusalCertificate, .evidence, .receipt, .manifest, .ssa]
 
 theorem DigestDomain.mem_all (d : DigestDomain) : d ∈ DigestDomain.all := by
   cases d <;> decide

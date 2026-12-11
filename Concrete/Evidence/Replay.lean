@@ -127,18 +127,36 @@ theorem EnvelopeChecks.envelope {env : Environment} {executable : Digest .execut
   exact ⟨format, hashed, Digest.shaList_eq .preLinkCertificate _ ▸ certificate,
     commands.trans env_id.2.2.1.symm, trust.trans env_id.2.2.2.symm⟩
 
-/-- **What the record format attests.** The library's record format (`Evidence.Records.format`, the
-only one) records no per-build witness: a receipt's image is driver-attested and its certificate
-records no evidence node of its own. A checked term accepts nothing else, on every slice, since it
-has no checker for anything else: an image-validation binding (`ImageBinding.imageValidated`, with
-the image claim's smaller set of open premises) or a certificate node carrying kernel-checked
-evidence would be accepted unexamined. `GraphChecks` stays general; per-edge evidence (R-0582, and
-the Slice 1 SSA pass node, an obligation `.bir` depends on) comes with a new format and the checks
-that read it. -/
+/-- **What the record format attests.** The library's record format (`Evidence.Records.format`)
+records one kind of per-build evidence: the Slice 1 SSA-pass node (`Obligation.ssaPasses`), whose
+payload the terms check against the selected run (`Admits`). Apart from it, a receipt's image is
+driver-attested and its certificate records no evidence node of its own. A checked term accepts
+nothing else, on every slice, since it has no checker for anything else: an image-validation
+binding (`ImageBinding.imageValidated`, with the image claim's smaller set of open premises) or a
+certificate node carrying kernel-checked evidence would be accepted unexamined. `GraphChecks`
+stays general; other per-edge evidence (R-0582) comes with a new format and the checks that read
+it. -/
 def Attested (r : Receipt) : Prop :=
-  r.binding = .driverAttested ∧ r.certificate.evidenceGraph = []
+  r.binding = .driverAttested ∧ ∀ node ∈ r.certificate.evidenceGraph, node.obligation = .ssaPasses
 
 instance (r : Receipt) : Decidable (Attested r) := inferInstanceAs (Decidable (_ ∧ _))
+
+/-- **Admission in both graphs, decided** (`Certificate.ReceiptSSAPassAdmission` at the run whose
+SSA-pass fields are `fields`): the SSA-pass nodes of the certificate's graph and of the receipt's
+graph are admitted against `fields` by the same rule (`Certificate.SSAPassAdmitted`). The terms
+compute `fields` from the selected run (`Certificate.ssaFieldsOf`). -/
+def Admits (fields : SSAFields) (r : Receipt) : Prop :=
+  SSAPassAdmitted fields r.certificate.evidenceGraph ∧ SSAPassAdmitted fields r.evidenceGraph
+
+instance (fields : SSAFields) (r : Receipt) : Decidable (Admits fields r) :=
+  inferInstanceAs (Decidable (_ ∧ _))
+
+/-- Admission decided at the run whose carriers are `c` is admission at the selected run. -/
+theorem Admits.admission {key : Driver.InstanceKey} {inst : Driver.ExecutableInstance key}
+    {p : Driver.ProfileFor key.backend} {input : Stages.Input} {c : Driver.Carriers key.slice p.val}
+    (ran : Driver.carriersFor inst p (input.stageSourceFor key.slice) = .ok c) {r : Receipt}
+    (admits : Admits (ssaFieldsOf (inst.passes p) c) r) : ReceiptSSAPassAdmission inst p input r :=
+  ⟨(SSAPassAdmission.iff ran).mpr admits.1, (SSAPassAdmission.iff ran).mpr admits.2⟩
 
 /-- The recorded note digest, if any, is the digest of the certificate's expected note for
 `backend`, recomputed by the kernel (`Certificate.NoteDigest`). -/
@@ -301,8 +319,8 @@ at the LCB profile the recorded profile selects, with the recorded claim, rerun 
 instance on the source with the parse taken from the certified sparse engine
 (`Driver.KernelEval.carriersSparse`: the registered parser is impractical to evaluate in the
 kernel, and the two agree, `KernelEval.carriers_of_sparse`), assemble the body on the verified
-path of the verifier's target (`kernelBody`) and check (`Checks`, which binds the recorded target to
-the verifier's). -/
+path of the verifier's target (`kernelBody`), check (`Checks`, which binds the recorded target to
+the verifier's), and admit the SSA-pass nodes of both graphs against the run (`Admits`). -/
 def checkWith (read : List UInt8 → Option Receipt) (registry : ClaimRegistry) (i : Inputs) : Bool :=
   match read i.receipt with
   | none => false
@@ -316,7 +334,8 @@ def checkWith (read : List UInt8 → Option Receipt) (registry : ClaimRegistry) 
             (i.input.stageSourceFor i.slice) with
         | some (.ok c) =>
           kernelBody (lcbPath i.target) c.output i.bodyAssemblyFile &&
-            @decide _ (Checks.decidable i.toBuildInputs r c.bir c.output)
+            @decide _ (Checks.decidable i.toBuildInputs r c.bir c.output) &&
+            decide (Admits (ssaFieldsOf (sel.inst.passes sel.profile) c) r)
         | _ => false
     else false
 
@@ -339,7 +358,7 @@ theorem check_sound {registry : ClaimRegistry} {i : Inputs} (passed : check regi
         ⟨Premises.RegistryLCBProfile r.certificate.profile, rfl⟩ r.certificate.claim = .ok sel ∧
     ∃ bir output, InstanceRunAt sel.inst sel.profile i.input bir output ∧
       KernelBody (lcbPath i.target) output i.bodyAssemblyFile ∧
-      Checks i.toBuildInputs r bir output := by
+      Checks i.toBuildInputs r bir output ∧ ReceiptSSAPassAdmission sel.inst sel.profile i.input r := by
   unfold check checkWith at passed
   split at passed
   · cases passed
@@ -350,29 +369,49 @@ theorem check_sound {registry : ClaimRegistry} {i : Inputs} (passed : check regi
       · rename_i sel selected
         split at passed
         · rename_i c ran
-          obtain ⟨body, checks⟩ := Bool.and_eq_true_iff.mp passed
+          obtain ⟨⟨body, checks⟩, admits⟩ := by simpa only [Bool.and_eq_true] using passed
           exact ⟨r, decoded, sel, selected, c.bir, c.output,
             ⟨c, Driver.KernelEval.carriers_of_sparse ran, rfl, rfl⟩, kernelBody_sound body,
-            @of_decide_eq_true _ (Checks.decidable i.toBuildInputs r c.bir c.output) checks⟩
+            @of_decide_eq_true _ (Checks.decidable i.toBuildInputs r c.bir c.output) checks,
+            Admits.admission (Driver.KernelEval.carriers_of_sparse ran) (of_decide_eq_true admits)⟩
         · cases passed
     · cases passed
 
+/-- **`r'` regraphs `r`**: `r'`'s certificate is `r`'s with its own evidence graph, and `r'`'s
+certificate digest is the digest of its certificate's canonical encoding (as the producer computes
+it, `Produce.receipt`). A receipt with `r`'s certificate and certificate digest regraphs `r` when
+`r`'s digest is its certificate's (`Regraphs.of_same`). -/
+def Regraphs (r r' : Receipt) : Prop :=
+  r'.certificate = { r.certificate with evidenceGraph := r'.certificate.evidenceGraph } ∧
+    Digest.shaList .preLinkCertificate (Canonical.encode r'.certificate) = some r'.certificateDigest
+
+/-- A receipt with the certificate and certificate digest of a receipt whose certificate digest is
+its certificate's regraphs it. -/
+theorem Regraphs.of_same {r r' : Receipt}
+    (hashed : Digest.shaList .preLinkCertificate (Canonical.encode r.certificate) = some r.certificateDigest)
+    (cert : r'.certificate = r.certificate) (digest : r'.certificateDigest = r.certificateDigest) :
+    Regraphs r r' :=
+  ⟨by rw [cert], by rw [cert, digest]; exact hashed⟩
+
 /-- **The receipt's own fields.** Where the checks hold of a receipt `r`, they hold of a receipt
-with `r`'s certificate and certificate digest exactly when its own fields pass
-(`ReceiptFieldChecks`): every other check reads only the certificate and its digest. -/
+that regraphs `r` (`Regraphs`: `r`'s certificate with another evidence graph, and the digest of that
+certificate) exactly when its own fields pass (`ReceiptFieldChecks`): every other check reads only
+the certificate's other fields and the digest of the certificate. -/
 theorem Checks.iff_fields {i : BuildInputs} {r r' : Receipt} {slice : ConcreteSpec.StageInterface.Slice}
     {profile : Interfaces.Profile} {bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage slice) profile}
-    {output : Interfaces.LCBInput profile} (checks : Checks i r bir output)
-    (cert : r'.certificate = r.certificate) (digest : r'.certificateDigest = r.certificateDigest) :
+    {output : Interfaces.LCBInput profile} (checks : Checks i r bir output) (regraphs : Regraphs r r') :
     Checks i r' bir output ↔ ReceiptFieldChecks i.env i.native.executable r' .lcb := by
-  obtain ⟨⟨format, -, sha, -, -⟩, -, -, identity, project, stackFixed, target, path, hbir, inputs, links, -⟩ :=
+  obtain ⟨⟨format, -, -, -, -⟩, -, -, identity, project, stackFixed, target, path, hbir, inputs, links, -⟩ :=
     checks
+  obtain ⟨cert, sha⟩ := regraphs
+  obtain ⟨_, _, ⟨_, _, _, _, _, _, _, _, _, _⟩, _, _, _, _, _, _, _⟩ := r
+  obtain ⟨_, _, ⟨_, _, _, _, _, _, _, _, _, _⟩, _, _, _, _, _, _, _⟩ := r'
+  simp only [PreLinkCertificate.mk.injEq] at cert
+  obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, -, rfl, rfl⟩ := cert
   constructor
   · rintro ⟨⟨-, exe, -, commands, trust⟩, attested, graph, -, -, -, -, -, -, -, -, note⟩
     exact ⟨exe, commands, trust, attested, graph, note⟩
   · rintro ⟨exe, commands, trust, attested, graph, note⟩
-    rw [← cert] at format sha identity project stackFixed target path hbir inputs links
-    rw [← digest] at sha
     exact ⟨⟨format, exe, sha, commands, trust⟩, attested, graph, identity, project, stackFixed, target, path,
       hbir, inputs, links, note⟩
 
@@ -386,11 +425,29 @@ theorem check_refused {registry : ClaimRegistry} {i : BuildInputs} {r : Receipt}
   cases passed : check registry ⟨i, Records.receiptFile.encode r⟩ with
   | false => rfl
   | true =>
-    obtain ⟨r', decoded, _, _, bir, output, _, _, checks⟩ := check_sound passed
+    obtain ⟨r', decoded, _, _, bir, output, _, _, checks, _⟩ := check_sound passed
     have same : r' = r :=
       Records.receiptFile.encode_injective ((Wire.Codec.readBounded_eq_some_iff _).1 decoded).1.symm
     subst same
     exact absurd checks (refuses bir output)
+
+/-- **Refusal by admission.** The file of a receipt whose SSA-pass nodes are not admitted at the
+selected run is refused, for every registry: at every selection at the verifier's key and every run
+of the selected instance, `Admits` fails of the run's fields. -/
+theorem check_unadmitted {registry : ClaimRegistry} {i : BuildInputs} {r : Receipt}
+    (refuses : ∀ (sel : ClaimSelection i.key ⟨Premises.RegistryLCBProfile r.certificate.profile, rfl⟩)
+      (c : Driver.Carriers i.slice (Premises.RegistryLCBProfile r.certificate.profile)),
+      Driver.carriersFor sel.inst sel.profile (i.input.stageSourceFor i.slice) = .ok c →
+      ¬ Admits (ssaFieldsOf (sel.inst.passes sel.profile) c) r) :
+    check registry ⟨i, Records.receiptFile.encode r⟩ = false := by
+  cases passed : check registry ⟨i, Records.receiptFile.encode r⟩ with
+  | false => rfl
+  | true =>
+    obtain ⟨r', decoded, sel, _, _, _, ⟨c, ran, -, -⟩, _, _, admitted⟩ := check_sound passed
+    have same : r' = r :=
+      Records.receiptFile.encode_injective ((Wire.Codec.readBounded_eq_some_iff _).1 decoded).1.symm
+    subst same
+    exact (refuses sel c ran ⟨admitted.1 c ran, admitted.2 c ran⟩).elim
 
 /-- **Refusal by selection.** The file of a receipt whose recorded claim the registry does not
 select at the verifier's key and the LCB profile its recorded profile selects is refused. -/
@@ -496,6 +553,7 @@ theorem registryReceiptChecks_of {i : BuildInputs} {r : Receipt}
     (birDigest : Digest.shaList .bir (Canonical.encode bir) = some r.certificate.bir)
     (inputs : LCBInputsAt i r.certificate.claim output r.certificate.inputs)
     (note : NoteDigestChecks r .lcb)
+    (admitted : ReceiptSSAPassAdmission sel.inst sel.profile i.input r)
     (ran : InstanceRunAt sel.inst sel.profile i.input bir output) (claim : r.certificate.claim = sel.claim)
     {ctx : ReplayContext} (env_id : IdentityOf ctx i.env)
     {build : Premises.RegistryLCBBuild} {exe : ByteArray} (reads : ReadsBuild i build exe)
@@ -506,7 +564,7 @@ theorem registryReceiptChecks_of {i : BuildInputs} {r : Receipt}
   ⟨envelope.envelope env_id reads.2.2.2.2,
     preLinkEnvelope_of envelope.1 identity lowering birDigest inputs env_id reads handoff.2.2.1
       handoff.2.2.2.1,
-    handoff, ⟨note.digest, placed⟩, graph, ran, project, claim, stackFixed⟩
+    handoff, ⟨note.digest, placed⟩, graph, admitted, ran, project, claim, stackFixed⟩
 
 /-- **The checks give every conjunct of `RegistryReceiptChecks` but the native tools' and the
 note's placement** at every replay context the environment identifies and every native build the
@@ -518,7 +576,8 @@ theorem Checks.registry {i : BuildInputs} {r : Receipt}
     {bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage i.slice)
       (Premises.RegistryLCBProfile r.certificate.profile)}
     {output : Interfaces.LCBInput (Premises.RegistryLCBProfile r.certificate.profile)}
-    (checks : Checks i r bir output) (ran : InstanceRunAt sel.inst sel.profile i.input bir output)
+    (checks : Checks i r bir output) (admitted : ReceiptSSAPassAdmission sel.inst sel.profile i.input r)
+    (ran : InstanceRunAt sel.inst sel.profile i.input bir output)
     (claim : r.certificate.claim = sel.claim)
     {ctx : ReplayContext} (env_id : IdentityOf ctx i.env)
     {build : Premises.RegistryLCBBuild} {exe : ByteArray} (reads : ReadsBuild i build exe)
@@ -527,8 +586,8 @@ theorem Checks.registry {i : BuildInputs} {r : Receipt}
     (placed : NotePlaced format r.certificate r.certificateDigest .lcb build.image exe r.note) :
     RegistryReceiptChecks ctx tools format i.input i.manifest r sel bir output build exe :=
   let ⟨envelope, _, graph, identity, project, stackFixed, _, lowering, birDigest, inputs, _, note⟩ := checks
-  registryReceiptChecks_of envelope graph identity project stackFixed lowering birDigest inputs note ran claim env_id
-    reads handoff placed
+  registryReceiptChecks_of envelope graph identity project stackFixed lowering birDigest inputs note admitted ran
+    claim env_id reads handoff placed
 
 /-- **LCB replay soundness.** A passing check decodes the receipt file within the record limits to
 a receipt whose recorded claim selects an instance at the verifier's slice and route
@@ -550,11 +609,11 @@ theorem sound {registry : ClaimRegistry} {i : Inputs} (passed : check registry i
         PreLinkToolsMatch ctx tools r.certificate output build →
         NotePlaced format r.certificate r.certificateDigest .lcb build.image exe r.note →
         RegistryReceiptChecks ctx tools format i.input i.manifest r sel bir output build exe := by
-  obtain ⟨r, decoded, sel, selected, bir, output, ran, body, checks⟩ := check_sound passed
+  obtain ⟨r, decoded, sel, selected, bir, output, ran, body, checks, admitted⟩ := check_sound passed
   have ⟨_, attested, _, _, _, _, target, _⟩ := checks
   exact ⟨r, decoded, sel, selected, attested, target, bir, output, body,
     fun _ env_id _ _ reads _ _ handoff placed =>
-      checks.registry ran (Driver.selectClaim_ok selected).2.2.1.symm env_id reads handoff placed⟩
+      checks.registry admitted ran (Driver.selectClaim_ok selected).2.2.1.symm env_id reads handoff placed⟩
 
 /-! ## LLVM receipts -/
 
@@ -633,7 +692,8 @@ instance LLVMChecks.decidable (i : LLVMBuildInputs) (r : Receipt) {slice : Concr
 limits). Decode the receipt file, refuse a recorded target other than the verifier's or a lowering
 path other than LLVM before anything runs (both are conjuncts of `LLVMChecks`, compared first because
 they are cheap), select the verifier's slice and route at the LLVM profile the recorded profile
-selects, rerun the instance on the source through the sparse parse, and check (`LLVMChecks`). -/
+selects, rerun the instance on the source through the sparse parse, check (`LLVMChecks`), and admit
+the SSA-pass nodes of both graphs against the run (`Admits`). -/
 def checkLLVMWith (read : List UInt8 → Option Receipt) (registry : ClaimRegistry) (i : LLVMInputs) : Bool :=
   match read i.receipt with
   | none => false
@@ -645,7 +705,9 @@ def checkLLVMWith (read : List UInt8 → Option Receipt) (registry : ClaimRegist
       | .ok sel =>
         match Driver.KernelEval.carriersSparse (sel.inst.passes sel.profile) i.route
             (i.input.stageSourceFor i.slice) with
-        | some (.ok c) => @decide _ (LLVMChecks.decidable i.toLLVMBuildInputs r c.bir c.output)
+        | some (.ok c) =>
+          @decide _ (LLVMChecks.decidable i.toLLVMBuildInputs r c.bir c.output) &&
+            decide (Admits (ssaFieldsOf (sel.inst.passes sel.profile) c) r)
         | _ => false
     else false
 
@@ -665,7 +727,7 @@ theorem checkLLVM_sound {registry : ClaimRegistry} {i : LLVMInputs} (passed : ch
     ∃ sel, Driver.selectClaim registry i.key
         ⟨Premises.RegistryLLVMProfile r.certificate.profile, rfl⟩ r.certificate.claim = .ok sel ∧
     ∃ bir output, InstanceRunAt sel.inst sel.profile i.input bir output ∧
-      LLVMChecks i.toLLVMBuildInputs r bir output := by
+      LLVMChecks i.toLLVMBuildInputs r bir output ∧ ReceiptSSAPassAdmission sel.inst sel.profile i.input r := by
   unfold checkLLVM checkLLVMWith at passed
   split at passed
   · cases passed
@@ -677,9 +739,11 @@ theorem checkLLVM_sound {registry : ClaimRegistry} {i : LLVMInputs} (passed : ch
     · rename_i sel selected
       split at passed
       · rename_i c ran
+        obtain ⟨checks, admits⟩ := Bool.and_eq_true_iff.mp passed
         exact ⟨r, decoded, sel, selected, c.bir, c.output,
           ⟨c, Driver.KernelEval.carriers_of_sparse ran, rfl, rfl⟩,
-          @of_decide_eq_true _ (LLVMChecks.decidable i.toLLVMBuildInputs r c.bir c.output) passed⟩
+          @of_decide_eq_true _ (LLVMChecks.decidable i.toLLVMBuildInputs r c.bir c.output) checks,
+          Admits.admission (Driver.KernelEval.carriers_of_sparse ran) (of_decide_eq_true admits)⟩
       · cases passed
 
 /-- **The receipt's own fields** (`Checks.iff_fields`, for the LLVM checks). -/
@@ -709,7 +773,7 @@ theorem checkLLVM_refused {registry : ClaimRegistry} {i : LLVMBuildInputs} {r : 
   cases passed : checkLLVM registry ⟨i, Records.receiptFile.encode r⟩ with
   | false => rfl
   | true =>
-    obtain ⟨r', decoded, _, _, bir, output, _, checks⟩ := checkLLVM_sound passed
+    obtain ⟨r', decoded, _, _, bir, output, _, checks, _⟩ := checkLLVM_sound passed
     have same : r' = r :=
       Records.receiptFile.encode_injective ((Wire.Codec.readBounded_eq_some_iff _).1 decoded).1.symm
     subst same
@@ -781,7 +845,8 @@ to a receipt whose recorded claim selects an instance at the verifier's slice an
 recorded target is the verifier's and whose recorded note digest, if any, is that of its expected
 note (`NoteDigest`); that instance's run at the LLVM profile the recorded profile selects gives a
 BIR carrier and output, and at every replay context the environment identifies and every native
-build the verifier read, the receipt passes the receipt envelope and the evidence graph, and its
+build the verifier read, the receipt passes the receipt envelope, the evidence graph and the
+admission of SSA-pass nodes in both graphs at the selected run (`ReceiptSSAPassAdmission`), and its
 certificate passes `RegistryLLVMPreLinkChecks` whenever its tool pins pass `ToolPinsMatch`. -/
 theorem soundLLVM {registry : ClaimRegistry} {i : LLVMInputs} (passed : checkLLVM registry i = true) :
     ∃ r, Records.receiptFile.readBounded Records.within i.receipt = some r ∧
@@ -793,13 +858,14 @@ theorem soundLLVM {registry : ClaimRegistry} {i : LLVMInputs} (passed : checkLLV
       ∀ (ctx : ReplayContext), IdentityOf ctx i.env →
       ∀ (build : Premises.RegistryLLVMBuild) (exe : ByteArray), ReadsLLVMBuild i.toLLVMBuildInputs build exe →
         ReceiptEnvelope ctx exe r ∧ ReceiptGraphChecks r ∧
+        ReceiptSSAPassAdmission sel.inst sel.profile i.input r ∧
         (ToolPinsMatch ctx r.certificate →
           RegistryLLVMPreLinkChecks ctx i.input i.manifest r.certificate sel bir output build) := by
-  obtain ⟨r, decoded, sel, selected, bir, output, ran, checks⟩ := checkLLVM_sound passed
+  obtain ⟨r, decoded, sel, selected, bir, output, ran, checks, admitted⟩ := checkLLVM_sound passed
   obtain ⟨envelope, attested, graph, identity, project, stackFixed, target, lowering, birDigest, inputs, links,
     note⟩ := checks
   exact ⟨r, decoded, sel, selected, attested, target, note.digest, bir, output,
-    fun ctx env_id build exe reads => ⟨envelope.envelope env_id reads.2.2.2, graph, fun pins =>
+    fun ctx env_id build exe reads => ⟨envelope.envelope env_id reads.2.2.2, graph, admitted, fun pins =>
       registryLLVMPreLinkChecks_of envelope.1 identity project stackFixed lowering birDigest inputs links ran
         (Driver.selectClaim_ok selected).2.2.1.symm env_id reads pins⟩⟩
 

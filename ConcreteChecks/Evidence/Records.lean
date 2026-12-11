@@ -86,10 +86,13 @@ example : (Canonical.codec (Digest .bir)).read (Canonical.encode (List.replicate
   decide +kernel
 
 -- An obligation index outside the fixed obligations (the reader's `getD` fallback would read it as
--- `.refusal`, index 7) is refused: index 8 re-encodes as 7.
-example : (Canonical.codec Obligation).read (Canonical.encode (Sum.inl 8 : Nat ⊕ ExternalPremise)) = none ∧
+-- `.refusal`, index 7) is refused: index 9 re-encodes as 7. Index 8, the last fixed one, is the SSA
+-- passes (format 5).
+example : (Canonical.codec Obligation).read (Canonical.encode (Sum.inl 9 : Nat ⊕ ExternalPremise)) = none ∧
     (Canonical.codec Obligation).read (Canonical.encode (Sum.inl 7 : Nat ⊕ ExternalPremise)) =
-      some .refusal := by decide +kernel
+      some .refusal ∧
+    (Canonical.codec Obligation).read (Canonical.encode (Sum.inl 8 : Nat ⊕ ExternalPremise)) =
+      some .ssaPasses := by decide +kernel
 
 -- A path refusal whose location has its offset past its stop is refused.
 example : (Canonical.codec (ConcreteSpec.Core.SourcePath.Location 4)).read

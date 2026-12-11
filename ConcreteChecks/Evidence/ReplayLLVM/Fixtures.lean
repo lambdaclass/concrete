@@ -64,19 +64,32 @@ theorem receipt_eq : Produce.llvmReceipt registry claim profile [] (build .check
   (Option.some_get produced).symm
 
 /-- **What the checked term decides of a receipt with the produced certificate**
-(`Produce.llvmReceipt_check_fields`): exactly the record limits and the receipt's own fields. -/
+(`Produce.llvmReceipt_check_fields`): exactly the record limits, the receipt's own fields and the
+admission of its two graphs against a Slice 0 run, which has no SSA-pass fields
+(`Certificate.ssaFieldsOf_other`), so neither graph may hold an SSA-pass node. -/
 theorem replay_fields {r : Receipt} (cert : r.certificate = receipt.certificate)
     (digest : r.certificateDigest = receipt.certificateDigest) :
     replay (build .checked) r =
-      (Records.within (Records.receiptFile.encode r) && decide (Replay.ReceiptFieldChecks env native.executable r .llvm)) := by
-  have decided := Produce.llvmReceipt_check_fields receipt_eq cert digest
-  exact decided
+      (Records.within (Records.receiptFile.encode r) &&
+        (decide (Replay.ReceiptFieldChecks env native.executable r .llvm) && decide (Replay.Admits none r))) := by
+  obtain ⟨fields, other, -, decided⟩ := Produce.llvmReceipt_check_fields receipt_eq
+  rw [other (by decide)] at decided
+  exact decided cert digest
 
 /-- The produced receipt passes its own field checks (`Produce.receiptOf_fields`). -/
 theorem receipt_fields : Replay.ReceiptFieldChecks env native.executable receipt .llvm := by
-  obtain ⟨_, _, _, _, _, _, _, _, cert, cd, certified, -, recorded, -⟩ := Produce.llvmReceipt_spec receipt_eq
-  rw [recorded]
-  obtain ⟨-, -, -, -, -, -, -, -, -, rfl⟩ := Produce.llvmCertificate_spec certified
-  exact Produce.receiptOf_fields rfl .llvm
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, -, -, recorded, -⟩ := Produce.llvmReceipt_spec receipt_eq
+  obtain ⟨_, -, graph, -⟩ := Produce.llvmReceipt_check_fields receipt_eq
+  rw [recorded] at graph ⊢
+  exact Produce.receiptOf_fields graph .llvm
+
+/-- The produced receipt's two graphs are admitted against a Slice 0 run, which has no SSA-pass fields
+(`Produce.receiptOf_attested`, `Certificate.ssaFieldsOf_other`). -/
+theorem receipt_admits : Replay.Admits none receipt := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, -, -, recorded, -⟩ := Produce.llvmReceipt_spec receipt_eq
+  obtain ⟨_, other, graph, -⟩ := Produce.llvmReceipt_check_fields receipt_eq
+  obtain rfl := other (by decide)
+  rw [recorded] at graph ⊢
+  exact (Produce.receiptOf_attested graph).2.2
 
 end ConcreteChecks.Evidence.ReplayLLVM

@@ -1,4 +1,5 @@
 import Concrete.Driver.Slice1
+import Concrete.Driver.Slice1Payload
 
 /-!
 # The SSA-pass evidence payload of a Slice 1 run
@@ -9,10 +10,12 @@ passes hand on and the work they leave. It carries no proof term. A proof term i
 bytes to hash, and propositions that hold are equal, so a digest stated over one would bind
 nothing (`ConcreteChecks/StageInterfaces/ZSTErasure.propReplays_accepts_otherRun`).
 
-**Fields.** The payload's fields in declaration order are `SSAPassPayload.toFields`, decoded by
-`ofFields`; the two are inverse (`ofFields_toFields`, `toFields_ofFields`). A run's fields are
-`runFields`: the digests of its two SSA carriers and the work beside each, or `none` when a
-carrier has no digest. The producer's payload is the run's fields decoded (`ssaPassPayload`).
+**Fields.** The payload (`Concrete.Driver.Slice1Payload`, with its canonical encoding) has its
+fields in declaration order as `SSAPassPayload.toFields`, decoded by `ofFields`; the two are
+inverse (`ofFields_toFields`, `toFields_ofFields`). A run's fields are `runFields`: the digests of
+its two SSA carriers and the work beside each, or `none` when a carrier has no digest. It is stated
+for the carriers of every slice, so that replay computes it at whichever run it selects
+(`Certificate.ssaFieldsOf`), and refuses an SSA-pass node at a run of any other slice. The producer's payload is the run's fields decoded (`ssaPassPayload`).
 
 **The check and the theorem.** A payload names a run's endpoints when its fields are the run's
 fields (`SSAPassPayload.Names`; field by field, `Names_iff`). `SSAPassPayload.exact_of_names`
@@ -33,38 +36,13 @@ namespace Concrete.Driver.Slice1
 
 open Concrete.Interfaces ConcreteSpec.StageInterface
 
-/-- **The SSA-pass evidence payload**, over the carrier digest type `G`. `built` and `given` are
-the digest of the carrier `buildSSA` hands off and the work beside it. `passed` and `left` are the
-digest of the carrier the registered SSA passes hand on and the work they leave. -/
-structure SSAPassPayload (G : Type) where
-  built : G
-  given : Nat
-  passed : G
-  left : Nat
-  deriving DecidableEq
-
 variable {G : Type} {profile : Profile}
-
-/-- **The payload's fields** in declaration order. -/
-def SSAPassPayload.toFields (p : SSAPassPayload G) : G × Nat × G × Nat :=
-  (p.built, p.given, p.passed, p.left)
-
-/-- The payload whose fields are `fields`. -/
-def SSAPassPayload.ofFields (fields : G × Nat × G × Nat) : SSAPassPayload G :=
-  ⟨fields.1, fields.2.1, fields.2.2.1, fields.2.2.2⟩
-
-/-- Decoding a payload's fields gives the payload back. -/
-theorem SSAPassPayload.ofFields_toFields (p : SSAPassPayload G) : ofFields p.toFields = p := rfl
-
-/-- Every tuple is the fields of the payload decoded from it. -/
-theorem SSAPassPayload.toFields_ofFields (fields : G × Nat × G × Nat) :
-    (ofFields fields).toFields = fields := rfl
 
 /-- **A run's fields**: the digest of the carrier `buildSSA` hands off and the work beside it,
 then the digest of what the SSA passes hand on and the work they leave; `none` when a carrier has
 no digest. -/
-def runFields (ssaDigest : SSA (sliceLoweringLanguage sliceOne) profile → Option G)
-    (built passed : SSA (sliceLoweringLanguage sliceOne) profile × Nat) :
+def runFields {slice : Slice} (ssaDigest : SSA (sliceLoweringLanguage slice) profile → Option G)
+    (built passed : SSA (sliceLoweringLanguage slice) profile × Nat) :
     Option (G × Nat × G × Nat) :=
   match ssaDigest built.1, ssaDigest passed.1 with
   | some b, some q => some (b, built.2, q, passed.2)

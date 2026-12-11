@@ -76,7 +76,8 @@ private def recordOn (trust : List String) (slots : Nat) : Option Receipt :=
   | .ok sel =>
     match Driver.KernelEval.carriersSparse (sel.inst.passes sel.profile) .checked
         (Sanity.answerInput.stageSourceFor ConcreteSpec.StageInterface.slice0) with
-    | some (.ok c) => Produce.lcbRecord (build trust) claim (profile slots) [] c.bir c.output
+    | some (.ok c) =>
+      Produce.lcbRecord (build trust) claim (profile slots) [] c.bir c.output (ssaFieldsOf (sel.inst.passes sel.profile) c)
     | _ => none
   | .error _ => none
 
@@ -126,14 +127,15 @@ lengths, never evaluated. -/
 execution-trust list is, and puts the list in the receipt. -/
 private theorem lcbRecord_trust (trust : List String) (p : ImageTheorem.Profile)
     {slice : ConcreteSpec.StageInterface.Slice} {q : Interfaces.Profile}
-    (bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage slice) q) (output : Interfaces.LCBInput q) :
-    Produce.lcbRecord (build trust) claim p [] bir output =
-      (Produce.lcbRecord (build []) claim p [] bir output).map ({ · with executionTrust := trust }) := by
-  have same : Produce.lcbCertificate (build trust) claim p [] bir output =
-      Produce.lcbCertificate (build []) claim p [] bir output := rfl
+    (bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage slice) q) (output : Interfaces.LCBInput q)
+    (fields : SSAFields) :
+    Produce.lcbRecord (build trust) claim p [] bir output fields =
+      (Produce.lcbRecord (build []) claim p [] bir output fields).map ({ · with executionTrust := trust }) := by
+  have same : Produce.lcbCertificate (build trust) claim p [] bir output fields =
+      Produce.lcbCertificate (build []) claim p [] bir output fields := rfl
   unfold Produce.lcbRecord
   rw [same]
-  cases Produce.lcbCertificate (build []) claim p [] bir output with
+  cases Produce.lcbCertificate (build []) claim p [] bir output fields with
   | none => rfl
   | some c =>
     show (Produce.receipt _ _ c) = (Produce.receipt _ _ c).map _
@@ -147,7 +149,7 @@ private theorem recordOn_trust (trust : List String) (slots : Nat) :
   unfold recordOn
   split
   · split
-    · exact lcbRecord_trust trust _ _ _
+    · exact lcbRecord_trust trust _ _ _ _
     · rfl
   · rfl
 

@@ -308,7 +308,7 @@ the run, the assembly or a digest. -/
 example :
     let freeRoute (run : LCBRun) (assembly : String) (route : Interfaces.Route) : Option PreLinkCertificate :=
       (Evidence.Produce.lcbCertificate { lcbInputs run assembly with route } (testClaim .lcb route) sampleProfile
-        samplePins run.carriers.bir run.carriers.output).map ({ · with evidenceGraph := certificateGraph })
+        samplePins run.carriers.bir run.carriers.output run.fields).map ({ · with evidenceGraph := certificateGraph })
     ∃ run : LCBRun, run.route = .unchecked ∧ run.input = overflowInput ∧
     ∃ assembly, Backend.EmitLCB.assemble run.carriers.output = .ok assembly ∧
     (∃ c r, lcbCertificateOf run assembly = some c ∧ c.claim = testClaim .lcb .unchecked ∧ receiptFor c = some r ∧
@@ -343,7 +343,7 @@ example :
       ⟨_, r', certified', rfl, recorded', ?_⟩⟩
     obtain ⟨cd, -, rfl⟩ := receiptFor_spec recorded'
     rintro ⟨_, h⟩
-    have claimed := congrArg (·.key.route) h.2.2.2.2.2.2.2.1
+    have claimed := congrArg (·.key.route) h.2.2.2.2.2.2.2.2.1
     rw [route] at claimed
     exact absurd claimed nofun
 
@@ -400,7 +400,8 @@ example {answer overflow : Driver.Carriers ConcreteSpec.StageInterface.slice0 lc
     {c : PreLinkCertificate} (_certified : lcbCertificateOf ⟨.checked, answerInput, answer, ran⟩ assembly = some c)
     {hybrid : PreLinkCertificate} (certifiedHybrid :
       Evidence.Produce.lcbCertificate (lcbInputs ⟨.checked, answerInput, answer, ran⟩ assembly) (testClaim .lcb .checked)
-        sampleProfile samplePins { answer.bir with sites := overflow.bir.sites } answer.output = some hybrid) :
+        sampleProfile samplePins { answer.bir with sites := overflow.bir.sites } answer.output
+        (ssaFieldsOf (Driver.production lcbSample) answer) = some hybrid) :
     PreLinkEnvelope receiptContext answerInput { c with bir := hybrid.bir } answer.bir answer.output
       (registeredBuild answer.output assembly) → Sha256Collision := by
   intro h

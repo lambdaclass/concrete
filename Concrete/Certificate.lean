@@ -1,5 +1,6 @@
 import Concrete.Evidence.Schema
 import Concrete.Evidence.Records
+import Concrete.Driver.Slice1Registration
 import ConcreteSpec.CoreEquations
 
 /-!
@@ -52,6 +53,11 @@ the library's record format. -/
 def slice0Claims (reader : ClaimEvidence ConcreteSpec.StageInterface.slice0) : ClaimRegistry :=
   Driver.slice0Claims ClaimEvidence.format reader
 
+/-- The Slice 1 registration over a Slice 1 evidence reader (`Driver.slice1Claims`): the Slice 1
+bundle at every Slice 1 key, every claim in the library's record format. -/
+def slice1Claims (reader : ClaimEvidence ConcreteSpec.StageInterface.sliceOne) : ClaimRegistry :=
+  Driver.slice1Claims ClaimEvidence.format reader
+
 /-- Build identity and binary resolution are supplied by the replay environment, which
 must verify the exact compiler, spec and external tool binaries. -/
 structure ReplayContext where
@@ -102,20 +108,176 @@ def Fact.currentlyAccepted (fact : Fact) (revoked : Obligation → Prop)
   (fact.productionStatus = .established ∨ fact.productionStatus = .conditional) ∧
   ∀ id ∈ fact.dependencies, StillAccepted revoked graph id
 
+/-- The fact a node projects, if any: its judgment and production status, depending on the node
+itself. -/
+def EvidenceNode.fact (node : EvidenceNode) : Option Fact :=
+  let fact judgment status := some ⟨judgment, status, [node.id]⟩
+  match node.obligation with
+  | .frontend => fact .sourceCorrespondence .established
+  | .bir => fact .birCorrespondence .established
+  | .llvmPrint => fact .llvmModuleCorrespondence .established
+  | .lcbAdapter => fact .lcbAdapterCorrespondence .established
+  | .lcbProfile => fact .lcbProfileValidation .established
+  | .toolHandoffs => fact .buildHandoffs .conditional
+  | .finalImage => fact .imageCorrespondence .conditional
+  | .ssaPasses => fact .ssaPassCorrespondence .established
+  | .external _ | .refusal => none
+
 /-- The catalog is the projection of the validated obligations. Each fact depends on
-its own node, so revocation also follows that node's transitive dependencies. -/
+its own node, so revocation also follows that node's transitive dependencies.
+
+**Fact order** (obligation 4 of "Obligations for 7d.4", `docs/compiler/STAGE_INTERFACES.md`).
+The checks project the facts of one list, the certificate's graph followed by the receipt's
+(`GraphChecks`), so the facts follow the nodes in that order: the certificate's nodes first, each
+graph in its list order, one fact per node that projects one (`factsFromEvidence_append`). -/
 def factsFromEvidence (graph : List EvidenceNode) : List Fact :=
-  graph.filterMap fun node =>
-    let fact judgment status := some ⟨judgment, status, [node.id]⟩
-    match node.obligation with
-    | .frontend => fact .sourceCorrespondence .established
-    | .bir => fact .birCorrespondence .established
-    | .llvmPrint => fact .llvmModuleCorrespondence .established
-    | .lcbAdapter => fact .lcbAdapterCorrespondence .established
-    | .lcbProfile => fact .lcbProfileValidation .established
-    | .toolHandoffs => fact .buildHandoffs .conditional
-    | .finalImage => fact .imageCorrespondence .conditional
-    | .external _ | .refusal => none
+  graph.filterMap EvidenceNode.fact
+
+/-- The facts of the certificate's graph followed by the receipt's are the certificate graph's
+facts followed by the receipt graph's. -/
+theorem factsFromEvidence_append (certificateGraph graph : List EvidenceNode) :
+    factsFromEvidence (certificateGraph ++ graph) =
+      factsFromEvidence certificateGraph ++ factsFromEvidence graph :=
+  List.filterMap_append
+
+/-! ## The SSA-pass node
+
+A Slice 1 run's SSA-pass evidence is a payload (`Driver.Slice1.SSAPassPayload`) naming the
+digests of the run's two SSA carriers and the work beside each, carried by a node with the
+obligation `.ssaPasses` and the evidence `.ssaPass` (obligation 2 of "Obligations for 7d.4",
+`docs/compiler/STAGE_INTERFACES.md`). The node is admitted only when its payload's fields are the
+selected run's fields (`SSAPassAdmitted`). The rule is the same in the certificate's graph and in
+the receipt's (`SSAPassAdmission`, applied to each by `ReceiptSSAPassAdmission`) at every boundary
+that validates the facts projected from them: `RegistryReceiptChecks`, and the LCB and LLVM replay
+terms of `Concrete.Evidence.Replay` with their soundness theorems. The selected run's fields are
+computed only at a Slice 1 run (`ssaFieldsOf`, `none` at every other slice), so the node is refused
+at the run of any other slice. An `ssaPassCorrespondence` fact means `Driver.Slice1.SSAPassExact`
+between the selected run's endpoints only through `Driver.Slice1.SSAPassPayload.exact_of_names`,
+at the run the Slice 1 registration selects (`ssaPassCorrespondence_of_fact`,
+`SelectedReceiptChecks.ssaPassCorrespondence`). -/
+
+section SSAPass
+
+open Concrete.Interfaces ConcreteSpec.StageInterface
+
+/-- The digest of an SSA carrier: of its canonical encoding (`Evidence.Carriers.ssaCanonical`), in
+the `ssa` domain, by the kernel-evaluable route (`Digest.shaList`, which is `Digest.sha` of the
+payload, `Digest.shaList_eq`). -/
+def ssaDigest {slice : Slice} {profile : Interfaces.Profile} (ssa : SSA (sliceLoweringLanguage slice) profile) :
+    Option (Digest .ssa) :=
+  Digest.shaList .ssa (Evidence.Wire.Canonical.encode ssa)
+
+/-- The fields of an SSA-pass payload: two carrier digests and the work beside each. -/
+abbrev SSAFields := Option (Digest .ssa × Nat × Digest .ssa × Nat)
+
+/-- **The selected run's fields.** At a Slice 1 run with carriers `c` under the bundle `passes`:
+`buildSSA` from the run's Memory carrier, the SSA passes from what it hands off, and the fields of
+those two endpoints (`Driver.Slice1.runFields` under `ssaDigest`). At every other slice, and where a
+stage fails or a carrier has no digest, `none`. -/
+def ssaFieldsOf {slice : Slice} {profile : Interfaces.Profile} (passes : Passes slice profile)
+    (c : Driver.Carriers slice profile) : SSAFields :=
+  if slice = sliceOne then
+    match (registry passes).buildSSA.run c.memory with
+    | .ok built =>
+      match (registry passes).ssaPasses.run built with
+      | .ok passed => Driver.Slice1.runFields ssaDigest built passed
+      | .error _ => none
+    | .error _ => none
+  else none
+
+/-- Whether evidence is an SSA-pass payload. -/
+def EdgeEvidence.isSSAPass : EdgeEvidence → Bool
+  | .ssaPass _ => true
+  | _ => false
+
+/-- The payload of evidence `e` names the fields `fields`: `e` is an SSA-pass payload whose fields
+are `fields`. -/
+def PayloadAdmitted (fields : SSAFields) : EdgeEvidence → Prop
+  | .ssaPass p => fields = some p.toFields
+  | _ => False
+
+instance (fields : SSAFields) (e : EdgeEvidence) : Decidable (PayloadAdmitted fields e) :=
+  match e with
+  | .ssaPass _ => inferInstanceAs (Decidable (_ = _))
+  | .kernelChecked _ | .driverAttested | .openPremise _ => isFalse id
+
+/-- **Admission of SSA-pass nodes in one graph**, against the selected run's fields `fields`: every
+node whose obligation is the SSA passes or whose evidence is an SSA-pass payload has both, depends
+on no node, and its payload's fields are `fields`. With `fields = none` (a run of another slice)
+the graph has no such node. -/
+def SSAPassAdmitted (fields : SSAFields) (graph : List EvidenceNode) : Prop :=
+  ∀ node ∈ graph, (node.obligation = .ssaPasses ∨ node.evidence.isSSAPass = true) →
+    node.obligation = .ssaPasses ∧ node.dependencies = [] ∧ PayloadAdmitted fields node.evidence
+
+instance (fields : SSAFields) (graph : List EvidenceNode) : Decidable (SSAPassAdmitted fields graph) :=
+  inferInstanceAs (Decidable (∀ node ∈ graph, _))
+
+/-- **Admission at the selected run**: at every run of the selected instance `inst` at `p` on the
+input (there is at most one), the graph's SSA-pass nodes are admitted against that run's fields. -/
+def SSAPassAdmission {key : Driver.InstanceKey} (inst : Driver.ExecutableInstance key)
+    (p : Driver.ProfileFor key.backend) (input : Stages.Input) (graph : List EvidenceNode) : Prop :=
+  ∀ c, Driver.carriersFor inst p (input.stageSourceFor key.slice) = .ok c →
+    SSAPassAdmitted (ssaFieldsOf (inst.passes p) c) graph
+
+/-- At a run whose carriers are `c`, admission at the selected run is admission against `c`'s
+fields. -/
+theorem SSAPassAdmission.iff {key : Driver.InstanceKey} {inst : Driver.ExecutableInstance key}
+    {p : Driver.ProfileFor key.backend} {input : Stages.Input} {graph : List EvidenceNode}
+    {c : Driver.Carriers key.slice p.val}
+    (ran : Driver.carriersFor inst p (input.stageSourceFor key.slice) = .ok c) :
+    SSAPassAdmission inst p input graph ↔ SSAPassAdmitted (ssaFieldsOf (inst.passes p) c) graph :=
+  ⟨fun admitted => admitted c ran, fun admitted c' ran' => by
+    cases ran.symm.trans ran'
+    exact admitted⟩
+
+/-- An admitted SSA-pass node's payload names the fields. -/
+theorem SSAPassAdmitted.payload {fields : SSAFields} {graph : List EvidenceNode}
+    (admitted : SSAPassAdmitted fields graph) {node : EvidenceNode} (member : node ∈ graph)
+    (obligation : node.obligation = .ssaPasses) :
+    ∃ q, node.evidence = .ssaPass q ∧ fields = some q.toFields := by
+  obtain ⟨-, -, payload⟩ := admitted node member (.inl obligation)
+  revert payload
+  cases node.evidence with
+  | ssaPass q => exact fun names => ⟨q, rfl, names⟩
+  | _ => exact False.elim
+
+/-- **No SSA-pass node at a run of another slice**: a run outside Slice 1 has no fields, so a
+graph admitted against it has no node with the SSA-pass obligation. -/
+theorem ssaFieldsOf_other {slice : Slice} {profile : Interfaces.Profile} {passes : Passes slice profile}
+    (c : Driver.Carriers slice profile) (other : slice ≠ sliceOne) : ssaFieldsOf passes c = none := by
+  simp [ssaFieldsOf, other]
+
+/-- A graph with no SSA-pass node (by obligation or by evidence) is admitted against every run's
+fields: the rule constrains SSA-pass nodes only. -/
+theorem SSAPassAdmitted.of_none {fields : SSAFields} {graph : List EvidenceNode}
+    (no : ∀ node ∈ graph, node.obligation ≠ .ssaPasses ∧ node.evidence.isSSAPass = false) :
+    SSAPassAdmitted fields graph := fun node member ssa =>
+  (ssa.elim (no node member).1 fun evidence => Bool.false_ne_true ((no node member).2.symm.trans evidence)).elim
+
+/-- A graph admitted with no fields has no node with the SSA-pass obligation. -/
+theorem SSAPassAdmitted.none {graph : List EvidenceNode} (admitted : SSAPassAdmitted none graph)
+    {node : EvidenceNode} (member : node ∈ graph) : node.obligation ≠ .ssaPasses := fun obligation => by
+  obtain ⟨q, -, h⟩ := admitted.payload member obligation
+  cases h
+
+/-- **The fields of a Slice 1 run are its endpoints' fields**: where `ssaFieldsOf` gives fields at
+a Slice 1 run, `buildSSA` hands off `built` from the run's Memory carrier, the SSA passes hand on
+`passed` from it, and every payload with those fields names them (`SSAPassPayload.Names`). -/
+theorem ssaFieldsOf_names {profile : Interfaces.Profile} {passes : Passes sliceOne profile}
+    {c : Driver.Carriers sliceOne profile} {q : Driver.Slice1.SSAPassPayload (Digest .ssa)}
+    (fields : ssaFieldsOf passes c = some q.toFields) :
+    ∃ built passed, (registry passes).buildSSA.run c.memory = .ok built ∧
+      (registry passes).ssaPasses.run built = .ok passed ∧ q.Names ssaDigest built passed := by
+  simp only [ssaFieldsOf, ↓reduceIte] at fields
+  split at fields
+  · rename_i built ssaBuilt
+    split at fields
+    · rename_i passed passedRan
+      exact ⟨built, passed, ssaBuilt, passedRan, fields⟩
+    · cases fields
+  · cases fields
+
+end SSAPass
 
 /-- List dependencies of the checked final-image claim. An omitted intermediate
 contract is bypassed by the final-image proof. Only the proved-stack claim
@@ -312,16 +474,20 @@ def DriverAttestedReplay {Env : Type} {profile : Profile}
 
 /-- The evidence-graph validation of a receipt with certificate graph `certificateGraph`, receipt
 graph `graph`, facts `facts`, open premises `openPremises` and image binding `binding` on lowering
-path `path`: one acyclic graph over the certificate and receipt nodes, facts projected from it,
-the binding's open premises each with exactly one open-premise node, and the final image
-depending on exactly the obligations its binding requires. -/
+path `path`: one acyclic graph over the certificate and receipt nodes, facts projected from it in
+its order (`factsFromEvidence`: the certificate's nodes, then the receipt's), the binding's open
+premises each with exactly one open-premise node, every receipt node the final image, an SSA-pass
+node or an open premise, and the final image depending on exactly the obligations its binding
+requires. An SSA-pass node's payload is checked against the selected run by `SSAPassAdmission`,
+in either graph, at the boundaries that select the run. -/
 def GraphChecks (certificateGraph graph : List EvidenceNode) (facts : List Fact)
     (openPremises : List ExternalPremise) (binding : ImageBinding) (path : LoweringPath) : Prop :=
   OrderedGraph (certificateGraph ++ graph) ∧
   facts = factsFromEvidence (certificateGraph ++ graph) ∧
   openPremises = binding.openPremises path ∧
   (∀ p, p ∈ openPremises ↔ HasEvidence graph (.external p) (.openPremise p.name)) ∧
-  (∀ node ∈ graph, node.obligation = .finalImage ∨ ∃ p ∈ openPremises, node.obligation = .external p) ∧
+  (∀ node ∈ graph, node.obligation = .finalImage ∨ node.obligation = .ssaPasses ∨
+    ∃ p ∈ openPremises, node.obligation = .external p) ∧
   (∀ p, HasDependencies (certificateGraph ++ graph) (.external p) []) ∧
   HasDependencies (certificateGraph ++ graph) .finalImage (ImageDependencies path binding) ∧
   HasEvidence graph .finalImage binding.finalEvidence
@@ -358,7 +524,8 @@ instance GraphChecks.decidable (certificateGraph graph : List EvidenceNode) (fac
       openPremises = binding.openPremises path ∧
       (∀ p ∈ Premises.external,
         (p ∈ openPremises ↔ HasEvidence graph (.external p) (.openPremise p.name))) ∧
-      (∀ node ∈ graph, node.obligation = .finalImage ∨ ∃ p ∈ openPremises, node.obligation = .external p) ∧
+      (∀ node ∈ graph, node.obligation = .finalImage ∨ node.obligation = .ssaPasses ∨
+        ∃ p ∈ openPremises, node.obligation = .external p) ∧
       (∀ p ∈ Premises.external, HasDependencies (certificateGraph ++ graph) (.external p) []) ∧
       HasDependencies (certificateGraph ++ graph) .finalImage (ImageDependencies path binding) ∧
       HasEvidence graph .finalImage binding.finalEvidence)
@@ -693,11 +860,18 @@ def ReceiptEnvelope (ctx : ReplayContext) (exe : ByteArray) (r : Receipt) : Prop
   r.replay = ctx.commands ∧
   r.executionTrust = ctx.executionTrust
 
+/-- **Admission in both graphs**: the SSA-pass nodes of the receipt's certificate graph and of its
+own graph are admitted against the selected run (`SSAPassAdmission`), by the same rule. -/
+def ReceiptSSAPassAdmission {key : Driver.InstanceKey} (inst : Driver.ExecutableInstance key)
+    (p : Driver.ProfileFor key.backend) (input : Stages.Input) (r : Receipt) : Prop :=
+  SSAPassAdmission inst p input r.certificate.evidenceGraph ∧ SSAPassAdmission inst p input r.evidenceGraph
+
 /-- Receipt validation at the registered LCB boundary: every conjunct of the retired scalar
 `ReceiptChecks` (and of its `PreLinkValid`) that does not name the scalar run. The receipt
 envelope, the certificate's envelope (`PreLinkEnvelope`), its tool pins and the handoff from
 the exact registered output (`PreLinkToolsMatch`), the note over the build's linked image
-(`NoteMatches`), the evidence graph (`ReceiptGraphChecks`), and the BIR carrier and output
+(`NoteMatches`), the evidence graph (`ReceiptGraphChecks`), the admission of SSA-pass nodes in both
+graphs against the selected run (`ReceiptSSAPassAdmission`), and the BIR carrier and output
 being those of the selected instance's run at the certificate's recorded profile
 (`InstanceRunAt`), which
 restores `PreLinkValid`'s `BIRSlotsFit c.profile out.bir` and binds the rest of the profile to
@@ -721,6 +895,7 @@ def RegistryReceiptChecks {slice : ConcreteSpec.StageInterface.Slice} {route : I
   PreLinkToolsMatch ctx tools r.certificate output build ∧
   NoteMatches format r.certificate r.certificateDigest .lcb build.image exe r.note ∧
   ReceiptGraphChecks r ∧
+  ReceiptSSAPassAdmission sel.inst sel.profile input r ∧
   InstanceRunAt sel.inst sel.profile input bir output ∧
   ProjectMatches manifest r.certificate.identity.manifest r.certificate.identity.languageRules
     r.certificate.profile.maxSSAWork r.certificate.policyMaxStackBytes ∧
@@ -740,6 +915,116 @@ def SelectedReceiptChecks (registry : ClaimRegistry) {slice : ConcreteSpec.Stage
   ∃ sel, Driver.selectClaim registry ⟨slice, .lcb, route⟩
       ⟨Premises.RegistryLCBProfile r.certificate.profile, rfl⟩ r.certificate.claim = .ok sel ∧
     RegistryReceiptChecks ctx tools format input manifest r sel bir output build exe
+
+/-! ## What an SSA-pass correspondence fact establishes (obligation 3 of "Obligations for 7d.4") -/
+
+/-- A fact the graph checks project with the judgment `ssaPassCorrespondence` comes from a node
+with the SSA-pass obligation, in the certificate's graph or the receipt's. -/
+theorem GraphChecks.ssaPassNode {certificateGraph graph : List EvidenceNode} {facts : List Fact}
+    {openPremises : List ExternalPremise} {binding : ImageBinding} {path : LoweringPath}
+    (checks : GraphChecks certificateGraph graph facts openPremises binding path) {fact : Fact}
+    (member : fact ∈ facts) (judgment : fact.judgment = .ssaPassCorrespondence) :
+    ∃ node, (node ∈ certificateGraph ∨ node ∈ graph) ∧ node.obligation = .ssaPasses := by
+  rw [checks.2.1] at member
+  obtain ⟨node, inGraph, projected⟩ := List.mem_filterMap.mp member
+  refine ⟨node, List.mem_append.mp inGraph, ?_⟩
+  unfold EvidenceNode.fact at projected
+  split at projected <;> (try cases projected) <;> first | assumption | cases judgment
+
+/-- **An SSA-pass correspondence fact at another slice's run is refused**: at a selected run of an
+instance outside Slice 1, admission in both graphs and the graph checks leave no
+`ssaPassCorrespondence` fact. -/
+theorem ssaPassCorrespondence_other {key : Driver.InstanceKey} {inst : Driver.ExecutableInstance key}
+    {p : Driver.ProfileFor key.backend} {input : Stages.Input}
+    {bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage key.slice) p.val}
+    {output : Interfaces.BackendOutput p.val} (other : key.slice ≠ ConcreteSpec.StageInterface.sliceOne)
+    (ran : InstanceRunAt inst p input bir output) {r : Receipt} (graph : ReceiptGraphChecks r)
+    (admitted : ReceiptSSAPassAdmission inst p input r) {fact : Fact} (member : fact ∈ r.facts) :
+    fact.judgment ≠ .ssaPassCorrespondence := fun judgment => by
+  obtain ⟨c, carried, -, -⟩ := ran
+  obtain ⟨node, inGraph, obligation⟩ := graph.ssaPassNode member judgment
+  have none := ssaFieldsOf_other (passes := inst.passes p) c other
+  rcases inGraph with inCertificate | inReceipt
+  · exact SSAPassAdmitted.none (none ▸ admitted.1 c carried) inCertificate obligation
+  · exact SSAPassAdmitted.none (none ▸ admitted.2 c carried) inReceipt obligation
+
+/-- **An SSA-pass correspondence fact at the Slice 1 registration's selected run.** Let the Slice 1
+registration (`slice1Claims`) select `sel` at a Slice 1 key and profile `p`, and let a receipt pass
+the graph checks and admission in both graphs at that selection's run on the input, with carriers
+`bir` and `output` (`InstanceRunAt`). Every `ssaPassCorrespondence` fact of the receipt then means
+what `Driver.Slice1.SSAPassPayload.exact_of_names` gives at that run: the run is the Slice 1
+bundle's (derived from the registration, `Driver.slice1Claims_carriers`), `buildSSA` hands off
+`built` from its Memory carrier, the SSA passes hand on `passed` from it, which is the run's SSA
+carrier, an admitted node's payload `q` names those endpoints, and they are related by
+`Driver.Slice1.SSAPassExact`. -/
+theorem ssaPassCorrespondence_of_fact {reader : ClaimEvidence ConcreteSpec.StageInterface.sliceOne}
+    {backend : Interfaces.BackendKind} {route : Interfaces.Route} {p : Driver.ProfileFor backend}
+    {claim : Driver.ClaimId}
+    {sel : ClaimSelection ⟨ConcreteSpec.StageInterface.sliceOne, backend, route⟩ p}
+    (selected : Driver.selectClaim (slice1Claims reader) ⟨ConcreteSpec.StageInterface.sliceOne, backend, route⟩
+      p claim = .ok sel)
+    {input : Stages.Input}
+    {bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage ConcreteSpec.StageInterface.sliceOne) p.val}
+    {output : Interfaces.BackendOutput p.val}
+    (ran : InstanceRunAt sel.inst p input bir output) {r : Receipt} (graph : ReceiptGraphChecks r)
+    (admitted : ReceiptSSAPassAdmission sel.inst p input r) {fact : Fact} (member : fact ∈ r.facts)
+    (judgment : fact.judgment = .ssaPassCorrespondence) :
+    ∃ c, Driver.carriers (Driver.Slice1.passes p.val) route
+        (input.stageSourceFor ConcreteSpec.StageInterface.sliceOne) = .ok c ∧ c.bir = bir ∧ c.output = output ∧
+      ∃ built passed, ∃ q : Driver.Slice1.SSAPassPayload (Digest .ssa),
+        (Interfaces.registry (Driver.Slice1.passes p.val)).buildSSA.run c.memory = .ok built ∧
+        (Interfaces.registry (Driver.Slice1.passes p.val)).ssaPasses.run built = .ok passed ∧
+        passed.1 = c.ssa ∧ q.Names ssaDigest built passed ∧
+        Driver.Slice1.SSAPassExact p.val built passed := by
+  obtain ⟨c, carried, rfl, rfl⟩ := ran
+  obtain ⟨node, inGraph, obligation⟩ := graph.ssaPassNode member judgment
+  have fieldsAdmitted : SSAPassAdmitted (ssaFieldsOf (sel.inst.passes p) c)
+      (if node ∈ r.certificate.evidenceGraph then r.certificate.evidenceGraph else r.evidenceGraph) := by
+    split
+    · exact admitted.1 c carried
+    · exact admitted.2 c carried
+  have inChosen : node ∈ (if node ∈ r.certificate.evidenceGraph then r.certificate.evidenceGraph
+      else r.evidenceGraph) := by
+    split
+    · assumption
+    · rename_i notCertificate
+      exact inGraph.resolve_left notCertificate
+  obtain ⟨q, -, fields⟩ := fieldsAdmitted.payload inChosen obligation
+  have slice1Run := (Driver.slice1Claims_carriers selected _).symm.trans carried
+  rw [Driver.slice1Claims_inst selected] at fields
+  obtain ⟨built, passed, ssaBuilt, passedRan, names⟩ := ssaFieldsOf_names fields
+  obtain ⟨built', passed', ssaBuilt', passedRan', carrier, -, -, exact⟩ :=
+    Driver.Slice1.SSAPassPayload.exact_of_names (ssaDigest := ssaDigest) slice1Run
+  cases ssaBuilt.symm.trans ssaBuilt'
+  cases passedRan.symm.trans passedRan'
+  exact ⟨c, slice1Run, rfl, rfl, built, passed, q, ssaBuilt, passedRan, carrier, names, exact q names⟩
+
+/-- **The SSA-pass correspondence at a selected receipt** (`ssaPassCorrespondence_of_fact` at the LCB
+boundary): a receipt passing `SelectedReceiptChecks` of the Slice 1 registration on a Slice 1 run
+has, for each `ssaPassCorrespondence` fact, the Slice 1 run of the recorded profile with carriers
+`bir` and `output`, its SSA endpoints, a payload naming them and `SSAPassExact` between them. -/
+theorem SelectedReceiptChecks.ssaPassCorrespondence
+    {reader : ClaimEvidence ConcreteSpec.StageInterface.sliceOne} {route : Interfaces.Route}
+    {ctx : ReplayContext} {tools : NativeTools} {format : NoteFormat} {input : Stages.Input}
+    {manifest : Option ByteArray} {r : Receipt}
+    {bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage ConcreteSpec.StageInterface.sliceOne)
+      (Premises.RegistryLCBProfile r.certificate.profile)}
+    {output : Interfaces.LCBInput (Premises.RegistryLCBProfile r.certificate.profile)}
+    {build : Premises.RegistryLCBBuild} {exe : ByteArray}
+    (checks : SelectedReceiptChecks (slice1Claims reader) route ctx tools format input manifest r bir output build
+      exe) {fact : Fact} (member : fact ∈ r.facts) (judgment : fact.judgment = .ssaPassCorrespondence) :
+    ∃ c, Driver.carriers (Driver.Slice1.passes (Premises.RegistryLCBProfile r.certificate.profile)) route
+        (input.stageSourceFor ConcreteSpec.StageInterface.sliceOne) = .ok c ∧ c.bir = bir ∧
+      c.output = output ∧
+      ∃ built passed, ∃ q : Driver.Slice1.SSAPassPayload (Digest .ssa),
+        (Interfaces.registry (Driver.Slice1.passes (Premises.RegistryLCBProfile r.certificate.profile))).buildSSA.run
+          c.memory = .ok built ∧
+        (Interfaces.registry (Driver.Slice1.passes (Premises.RegistryLCBProfile r.certificate.profile))).ssaPasses.run
+          built = .ok passed ∧
+        passed.1 = c.ssa ∧ q.Names ssaDigest built passed ∧
+        Driver.Slice1.SSAPassExact (Premises.RegistryLCBProfile r.certificate.profile) built passed := by
+  obtain ⟨sel, selected, -, -, -, -, graph, admitted, ran, -⟩ := checks
+  exact ssaPassCorrespondence_of_fact selected ran graph admitted member judgment
 
 example : OrderedGraph [⟨0, .frontend, .driverAttested, []⟩,
     ⟨1, .bir, .driverAttested, [0]⟩] := by

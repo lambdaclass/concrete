@@ -36,8 +36,12 @@ project's `[policy] max-stack-bytes` budget in the pre-link certificate
 (`PreLinkCertificate.policyMaxStackBytes`) and in a target-phase refusal stage, and the stack-budget
 refusal (`Refusal.stackBudget`) and the `policy.max-stack-bytes` value refusal
 (`SchemaError.maxStackBytes`), which format `3` did not
-(docs/decisions.md#amendment-2026-12-06-stack-budget). -/
-def format : Nat := 4
+(docs/decisions.md#amendment-2026-12-06-stack-budget). Format `5` adds the Slice 1 SSA-pass node:
+the obligation `.ssaPasses`, its payload evidence `EdgeEvidence.ssaPass` and the fact judgment
+`.ssaPassCorrespondence` (obligation 5 of "Obligations for 7d.4",
+`docs/compiler/STAGE_INTERFACES.md`); no earlier schema used `5` (the record formats before it are
+`1` to `4`, and the CLI's registration records `0`, `Driver.cliClaims`). -/
+def format : Nat := 5
 
 /-! ## Components -/
 
@@ -68,16 +72,20 @@ right. -/
 instance : Canonical Obligation :=
   ofEquiv (β := Nat ⊕ ExternalPremise)
     (fun | .inl k => ([.frontend, .bir, .llvmPrint, .lcbAdapter, .lcbProfile, .toolHandoffs, .finalImage,
-             .refusal][k]?).getD .refusal
+             .refusal, .ssaPasses][k]?).getD .refusal
          | .inr p => .external p)
     (fun | .frontend => .inl 0 | .bir => .inl 1 | .llvmPrint => .inl 2 | .lcbAdapter => .inl 3
          | .lcbProfile => .inl 4 | .toolHandoffs => .inl 5 | .finalImage => .inl 6 | .refusal => .inl 7
-         | .external p => .inr p)
+         | .ssaPasses => .inl 8 | .external p => .inr p)
     (fun o => by cases o <;> rfl)
+/-- Edge evidence: a kernel-checked evidence digest, driver attestation, an open premise's name, or
+an SSA-pass payload (its canonical tree, `Driver.Slice1Payload`). -/
 instance : Canonical EdgeEvidence :=
-  ofEquiv (β := Digest .evidence ⊕ Unit ⊕ String)
-    (fun | .inl d => .kernelChecked d | .inr (.inl ()) => .driverAttested | .inr (.inr n) => .openPremise n)
-    (fun | .kernelChecked d => .inl d | .driverAttested => .inr (.inl ()) | .openPremise n => .inr (.inr n))
+  ofEquiv (β := Digest .evidence ⊕ Unit ⊕ String ⊕ Driver.Slice1.SSAPassPayload (Digest .ssa))
+    (fun | .inl d => .kernelChecked d | .inr (.inl ()) => .driverAttested
+         | .inr (.inr (.inl n)) => .openPremise n | .inr (.inr (.inr p)) => .ssaPass p)
+    (fun | .kernelChecked d => .inl d | .driverAttested => .inr (.inl ())
+         | .openPremise n => .inr (.inr (.inl n)) | .ssaPass p => .inr (.inr (.inr p)))
     (fun e => by cases e <;> rfl)
 instance : Canonical EvidenceNode :=
   ofEquiv (β := Nat × Obligation × EdgeEvidence × List Nat) (fun (i, o, e, d) => ⟨i, o, e, d⟩)
@@ -118,7 +126,8 @@ instance : Canonical FactStatus :=
     (fun s => by cases s <;> rfl)
 instance : Canonical FactJudgment :=
   ofEnum (·.ctorIdx) [.sourceCorrespondence, .birCorrespondence, .llvmModuleCorrespondence,
-    .lcbAdapterCorrespondence, .lcbProfileValidation, .buildHandoffs, .imageCorrespondence]
+    .lcbAdapterCorrespondence, .lcbProfileValidation, .buildHandoffs, .imageCorrespondence,
+    .ssaPassCorrespondence]
     (fun j => by cases j <;> rfl)
 instance : Canonical Fact :=
   ofEquiv (β := FactJudgment × FactStatus × List Nat) (fun (j, s, d) => ⟨j, s, d⟩)
@@ -212,12 +221,12 @@ theorem within_file {α : Type} (c : Codec α) (a : α) :
 /-! ## Nesting
 
 The schema bounds how deep a record nests (read off the instances by applying the
-`Wire.Canonical.depth_le_*` lemmas): no receipt nests more than 21 nodes and no refusal certificate more than 38, both below
+`Wire.Canonical.depth_le_*` lemmas): no receipt nests more than 22 nodes and no refusal certificate more than 38, both below
 the record limits' 64. So the depth bound refuses no record file the guard-free checks accept (those
 accept only a record's canonical encoding): it bounds the decoder's work on hostile input only. -/
 
-/-- **No receipt nests more than 21 nodes.** -/
-theorem receipt_depth : ∀ r : Receipt, (toTree r).depth ≤ 21 := by
+/-- **No receipt nests more than 22 nodes.** -/
+theorem receipt_depth : ∀ r : Receipt, (toTree r).depth ≤ 22 := by
   repeat' first
     | exact depth_le_nat | exact depth_le_bytes | exact depth_le_ofEnum
     | apply depth_le_list | apply depth_le_option | apply depth_le_prod | apply depth_le_sum
@@ -231,8 +240,8 @@ theorem refusalCertificate_depth : ∀ c : RefusalCertificate, (toTree c).depth 
     | apply depth_le_sigma | exact depth_le_unit | apply depth_le_written | intro _
 
 /-- **The depth bound refuses no receipt**: the record limits decide every receipt's file as the
-same limits with any depth bound of at least 21 decide its encoding. -/
-theorem within_receipt (r : Receipt) {depth : Nat} (deep : 21 ≤ depth) :
+same limits with any depth bound of at least 22 decide its encoding. -/
+theorem within_receipt (r : Receipt) {depth : Nat} (deep : 22 ≤ depth) :
     within (receiptFile.encode r) = Tree.within { Codecs.recordLimits with depth } (Canonical.encode r) := by
   rw [within_file]
   change Tree.within _ (Canonical.encode r) = _

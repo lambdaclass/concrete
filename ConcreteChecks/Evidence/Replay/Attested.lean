@@ -23,11 +23,11 @@ private def withBinding (r : Receipt) : Receipt :=
   let path := r.certificate.loweringPath
   let forged : ImageBinding := .imageValidated .provedStack (fixture .evidence 8)
   let premises := forged.openPremises path
-  let nodes := Produce.graphOf premises forged.finalEvidence
+  let nodes := Produce.graphOf r.certificate.evidenceGraph.length premises forged.finalEvidence
   { r with
     binding := forged
     evidenceGraph := nodes
-    facts := factsFromEvidence ([] ++ nodes)
+    facts := factsFromEvidence (r.certificate.evidenceGraph ++ nodes)
     openPremises := premises }
 
 private theorem withBinding_certificate (r : Receipt) :
@@ -54,7 +54,7 @@ private theorem forgedBinding_fields :
 example : replay (build .checked .aarch64Macos bodyFile) forgedBinding = false := by
   obtain ⟨-, -, -, -, -, -, unattested⟩ := forgedBinding_fields
   rw [replay_fields (withBinding_certificate receipt).1 (withBinding_certificate receipt).2,
-    decide_eq_false (fun fields => unattested fields.2.2.2.1), Bool.and_false]
+    decide_eq_false (fun fields => unattested fields.2.2.2.1), Bool.false_and, Bool.and_false]
 
 /-- A certificate with one node of its own: a kernel-checked BIR correspondence with any evidence
 digest, which the facts then record as established. -/
@@ -72,15 +72,15 @@ private theorem forgedGraph_graph :
       (forgedGraph.map fun r => decide (⟨.birCorrespondence, .established, [100]⟩ ∈ r.facts)) = some true := by
   decide +kernel
 
--- The checked term refuses it, by the attestation check (an empty certificate graph): the receipt's
--- certificate is the forged one (`Produce.receipt_spec`), whose graph has a node.
+-- The checked term refuses it, by the attestation check (every certificate node an SSA-pass node): the
+-- receipt's certificate is the forged one (`Produce.receipt_spec`), whose graph has a BIR node.
 example : (forgedGraph.map (replay (build .checked .aarch64Macos bodyFile))) = some false := by
   cases recorded : forgedGraph with
   | none => have := forgedGraph_graph.1; rw [recorded] at this; cases this
   | some r =>
     obtain ⟨cd, -, rfl⟩ := Produce.receipt_spec recorded
     simp only [Option.map_some, Option.some.injEq]
-    exact Replay.check_refused fun _ _ checks => nomatch checks.2.1.2
+    exact Replay.check_refused fun _ _ checks => nomatch checks.2.1.2 _ (List.mem_singleton.mpr rfl)
 
 /-! ## The record format -/
 
@@ -96,17 +96,18 @@ verifier's native inputs. -/
 private def oldFormat : Option Receipt :=
   withRun .aarch64Macos none fun c =>
     Produce.lcbRecord (build .checked .aarch64Macos bodyFile) claimTwo (profile .aarch64Macos) [] c.bir c.output
+      none
 
 /-- The checks (`Replay.Checks`) of that receipt, decided at the run it was recorded from. -/
 private def oldFormatChecks : Option Bool :=
   withRun .aarch64Macos none fun c =>
     (Produce.lcbRecord (build .checked .aarch64Macos bodyFile) claimTwo (profile .aarch64Macos) [] c.bir
-      c.output).map fun r =>
+      c.output none).map fun r =>
         @decide _ (Replay.Checks.decidable (build .checked .aarch64Macos bodyFile) r c.bir c.output)
 
-/-- The library's format is `4`, the registered claim's is too, and the old-format receipt is
+/-- The library's format is `5`, the registered claim's is too, and the old-format receipt is
 recorded. -/
-private theorem oldFormat_recorded : Records.format = 4 ∧ claim.format = 4 ∧ oldFormat.isSome = true := by
+private theorem oldFormat_recorded : Records.format = 5 ∧ claim.format = 5 ∧ oldFormat.isSome = true := by
   decide +kernel
 
 /-- Whether the registration refuses to select claim `c` at the checked key and the LCB profile
@@ -173,7 +174,7 @@ example (registry : ClaimRegistry) (i : Replay.BuildInputs) (r : Receipt)
   cases passed : Replay.check registry ⟨{ i with env := { i.env with commands } }, Records.receiptFile.encode r⟩ with
   | false => rfl
   | true =>
-    obtain ⟨r', decoded, _, _, _, _, _, _, checks⟩ := Replay.check_sound passed
+    obtain ⟨r', decoded, _, _, _, _, _, _, checks, _⟩ := Replay.check_sound passed
     cases Produce.decode_receipt decoded
     exact absurd checks.1.2.2.2.1.symm other
 
