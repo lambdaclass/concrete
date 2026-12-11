@@ -615,6 +615,37 @@ theorem sound {registry : ClaimRegistry} {i : Inputs} (passed : check registry i
     fun _ env_id _ _ reads _ _ handoff placed =>
       checks.registry admitted ran (Driver.selectClaim_ok selected).2.2.1.symm env_id reads handoff placed⟩
 
+/-- **What a replayed SSA-pass correspondence fact establishes** (obligation 3 of "Obligations for
+7d.4", `docs/compiler/STAGE_INTERFACES.md`, at the LCB term). A passing check under the Slice 1
+registration (`Certificate.slice1Claims`, any evidence reader) at a Slice 1 verifier decodes the
+receipt file to a receipt every `ssaPassCorrespondence` fact of which gives the Slice 1 bundle's run
+of the input at the recorded profile, its SSA endpoints, a payload naming them and `SSAPassExact`
+between them (`Certificate.ssaPassCorrespondence_of_fact`, through
+`Driver.Slice1.SSAPassPayload.exact_of_names`). -/
+theorem check_ssaPassCorrespondence {reader : ClaimEvidence ConcreteSpec.StageInterface.sliceOne} {i : Inputs}
+    (slice : i.slice = ConcreteSpec.StageInterface.sliceOne) (passed : check (slice1Claims reader) i = true) :
+    ∃ r, Records.receiptFile.readBounded Records.within i.receipt = some r ∧
+      ∀ fact ∈ r.facts, fact.judgment = .ssaPassCorrespondence →
+      ∃ c, Driver.carriers (Driver.Slice1.passes (Premises.RegistryLCBProfile r.certificate.profile)) i.route
+          (i.input.stageSourceFor ConcreteSpec.StageInterface.sliceOne) = .ok c ∧
+        ∃ built passed, ∃ q : Driver.Slice1.SSAPassPayload (Digest .ssa),
+          (Interfaces.registry (Driver.Slice1.passes (Premises.RegistryLCBProfile r.certificate.profile))).buildSSA.run
+            c.memory = .ok built ∧
+          (Interfaces.registry (Driver.Slice1.passes (Premises.RegistryLCBProfile r.certificate.profile))).ssaPasses.run
+            built = .ok passed ∧
+          passed.1 = c.ssa ∧ q.Names ssaDigest built passed ∧
+          Driver.Slice1.SSAPassExact (Premises.RegistryLCBProfile r.certificate.profile) built passed := by
+  cases i with | mk build file =>
+  cases build with | mk run body =>
+  cases run with | mk sl route target input manifest runtime env native =>
+  dsimp only at slice
+  subst slice
+  obtain ⟨r, decoded, sel, selected, bir, output, ran, -, checks, admitted⟩ := check_sound passed
+  refine ⟨r, decoded, fun fact member judgment => ?_⟩
+  obtain ⟨c, carried, -, -, rest⟩ :=
+    ssaPassCorrespondence_of_fact selected ran checks.2.2.1 admitted member judgment
+  exact ⟨c, carried, rest⟩
+
 /-! ## LLVM receipts -/
 
 /-- The digests of the files only the native tools produce on the LLVM path, computed outside the

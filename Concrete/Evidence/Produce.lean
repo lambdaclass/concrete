@@ -145,6 +145,14 @@ theorem receipt_spec {env : Environment} {executable : Digest .executable} {c : 
   obtain ⟨cd, hcd, rfl⟩ := recorded
   exact ⟨cd, hcd, rfl⟩
 
+/-- The receipt the producer records of a receipt's certificate with another evidence graph
+regraphs that receipt (`Regraphs`). -/
+theorem receipt_regraphs {env : Environment} {executable : Digest .executable} {r : Receipt}
+    {graph : List EvidenceNode} {r' : Receipt}
+    (recorded : receipt env executable { r.certificate with evidenceGraph := graph } = some r') : Regraphs r r' := by
+  obtain ⟨cd, hashed, rfl⟩ := receipt_spec recorded
+  exact ⟨rfl, hashed⟩
+
 /-- The envelope of the receipt of certificate `c` with its digest holds exactly when `c`'s claim is in
 the library's record format: the receipt records the verifier's executable, replay commands and
 execution-trust list and the certificate's digest. -/
@@ -513,6 +521,60 @@ theorem lcbOn_check {registry : ClaimRegistry} {claim : Driver.ClaimId}
   obtain ⟨target, body, format, work, stackFixed, recorded, within⟩ := lcbOn_spec produced
   rw [lcbRecord_check selected sparse target format work stackFixed recorded within, body]
 
+/-- **What replay decides of a receipt regraphing a guarded record.** A receipt `lcbOn` records at a
+selected claim and a run records the SSA-pass graph of the run's fields (`ssaGraph`; no fields
+outside Slice 1, `ssaFieldsOf_other`) and the digest of its certificate. The checked term on the file
+of a receipt `r'` that regraphs it (`Regraphs`) is exactly the record limits, the receipt's own fields
+(`ReceiptFieldChecks`) and the admission of its graphs against those fields (`Admits`): every other
+check of the certificate, the selection, the run and the body pass. -/
+theorem lcbOn_check_fields {registry : ClaimRegistry} {claim : Driver.ClaimId}
+    {profile : ImageTheorem.Profile} {tools : List PinnedInvocation} {i : BuildInputs}
+    {sel : ClaimSelection i.key ⟨Premises.RegistryLCBProfile profile, rfl⟩}
+    (selected : Driver.selectClaim registry i.key ⟨Premises.RegistryLCBProfile profile, rfl⟩ claim = .ok sel)
+    {c : Driver.Carriers i.slice sel.profile.1}
+    (sparse : Driver.KernelEval.carriersSparse (sel.inst.passes sel.profile) i.route
+      (i.input.stageSourceFor i.slice) = some (.ok c))
+    {r : Receipt}
+    (produced : lcbOn i claim profile tools c.bir c.output (ssaFieldsOf (sel.inst.passes sel.profile) c) = some r) :
+    ∃ fields, (i.slice ≠ ConcreteSpec.StageInterface.sliceOne → fields = none) ∧
+    r.certificate.evidenceGraph = ssaGraph fields ∧
+    Digest.shaList .preLinkCertificate (Canonical.encode r.certificate) = some r.certificateDigest ∧
+    ∀ {r' : Receipt}, Regraphs r r' →
+    check registry ⟨i, Records.receiptFile.encode r'⟩ =
+      (Records.within (Records.receiptFile.encode r') &&
+        (decide (ReceiptFieldChecks i.env i.native.executable r' .lcb) && decide (Admits fields r'))) := by
+  obtain ⟨target, kbody, format, work, stackFixed, recorded, -⟩ := lcbOn_spec produced
+  have graph : r.certificate.evidenceGraph = ssaGraph (ssaFieldsOf (sel.inst.passes sel.profile) c) ∧
+      Digest.shaList .preLinkCertificate (Canonical.encode r.certificate) = some r.certificateDigest := by
+    obtain ⟨cert₀, cd, certified, hcd, rfl⟩ := lcbRecord_spec recorded
+    obtain ⟨_, _, _, _, _, -, -, -, -, rfl⟩ := lcbCertificate_spec certified
+    exact ⟨rfl, hcd⟩
+  refine ⟨ssaFieldsOf (sel.inst.passes sel.profile) c, ssaFieldsOf_other c, graph.1, graph.2,
+    fun regraphs => ?_⟩
+  rw [lcbRecord_check_fields selected sparse target format work stackFixed recorded regraphs, kbody,
+    Bool.true_and]
+
+/-- **What replay decides of a receipt regraphing a produced receipt** (`lcbOn_check_fields` at the
+producer's selection and run). -/
+theorem lcbReceipt_check_fields {registry : ClaimRegistry} {claim : Driver.ClaimId}
+    {profile : ImageTheorem.Profile} {tools : List PinnedInvocation} {i : BuildInputs} {r : Receipt}
+    (produced : lcbReceipt registry claim profile tools i = some r) :
+    ∃ fields, (i.slice ≠ ConcreteSpec.StageInterface.sliceOne → fields = none) ∧
+    r.certificate.evidenceGraph = ssaGraph fields ∧
+    Digest.shaList .preLinkCertificate (Canonical.encode r.certificate) = some r.certificateDigest ∧
+    ∀ {r' : Receipt}, Regraphs r r' →
+    check registry ⟨i, Records.receiptFile.encode r'⟩ =
+      (Records.within (Records.receiptFile.encode r') &&
+        (decide (ReceiptFieldChecks i.env i.native.executable r' .lcb) && decide (Admits fields r'))) := by
+  unfold lcbReceipt at produced
+  split at produced
+  · cases produced
+  rename_i sel selected
+  split at produced
+  case h_2 => cases produced
+  rename_i c sparse
+  exact lcbOn_check_fields selected sparse produced
+
 /-- **Completeness of LCB replay for produced receipts.** Every receipt the producer returns passes
 the checked term on its own file encoding, with the inputs it was produced from. -/
 theorem lcbReceipt_check {registry : ClaimRegistry} {claim : Driver.ClaimId}
@@ -562,13 +624,8 @@ theorem lcbPublish_check {registry : ClaimRegistry} {claim : Driver.ClaimId}
   obtain ⟨sel, selected, c, sparse, -, -, -, produced⟩ := lcbPublish_spec published
   exact lcbOn_check (i := ⟨i, body⟩) selected sparse produced
 
-/-- **What replay decides of a receipt regraphing a publication's.** A publication's receipt
-records the SSA-pass graph of the selected run's fields (`ssaGraph`; no fields outside Slice 1,
-`ssaFieldsOf_other`) and the digest of its certificate. The checked term on the file of a receipt
-`r'` that regraphs it (`Regraphs`: its certificate with any evidence graph, and the digest of that
-certificate), with the body published, is exactly the record limits, the receipt's own fields
-(`ReceiptFieldChecks`) and the admission of its graphs against those fields (`Admits`): every other
-check of the certificate, the selection, the run and the body pass. -/
+/-- **What replay decides of a receipt regraphing a publication's** (`lcbOn_check_fields` at the
+publication's selection and run, with the body published). -/
 theorem lcbPublish_check_fields {registry : ClaimRegistry} {claim : Driver.ClaimId}
     {profile : ImageTheorem.Profile} {tools : List PinnedInvocation} {i : RunInputs} {body : ByteArray}
     {r : Receipt} (published : lcbPublish registry claim profile tools i = some (body, r)) :
@@ -580,16 +637,7 @@ theorem lcbPublish_check_fields {registry : ClaimRegistry} {claim : Driver.Claim
       (Records.within (Records.receiptFile.encode r') &&
         (decide (ReceiptFieldChecks i.env i.native.executable r' .lcb) && decide (Admits fields r'))) := by
   obtain ⟨sel, selected, c, sparse, -, -, -, produced⟩ := lcbPublish_spec published
-  obtain ⟨target, kbody, format, work, stackFixed, recorded, -⟩ := lcbOn_spec produced
-  have graph : r.certificate.evidenceGraph = ssaGraph (ssaFieldsOf (sel.inst.passes sel.profile) c) ∧
-      Digest.shaList .preLinkCertificate (Canonical.encode r.certificate) = some r.certificateDigest := by
-    obtain ⟨cert₀, cd, certified, hcd, rfl⟩ := lcbRecord_spec recorded
-    obtain ⟨_, _, _, _, _, -, -, -, -, rfl⟩ := lcbCertificate_spec certified
-    exact ⟨rfl, hcd⟩
-  refine ⟨ssaFieldsOf (sel.inst.passes sel.profile) c, ssaFieldsOf_other c, graph.1, graph.2,
-    fun regraphs => ?_⟩
-  rw [lcbRecord_check_fields (i := ⟨i, body⟩) selected sparse target format work stackFixed
-    recorded regraphs, kbody, Bool.true_and]
+  exact lcbOn_check_fields (i := ⟨i, body⟩) selected sparse produced
 
 /-- A publication's receipt records the claim and the profile it was published with. -/
 theorem lcbPublish_certificate {registry : ClaimRegistry} {claim : Driver.ClaimId}
