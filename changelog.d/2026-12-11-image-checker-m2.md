@@ -44,14 +44,29 @@ a 4 KiB stack rlimit, whose mapping starts at the stack pointer, faults at its f
 `Concrete.NativeImage.Arm64Process` is a separate specification of the aarch64-linux process: its
 own reading of the image's program headers, the bytes each load segment maps (file pages, the
 zeroed tail of the last file page, anonymous pages), the stack and the vDSO, the initial state,
-the vendored machine's steps and the observation read from the exit status and stderr bytes.
-`Arm64ProcessLink` proves that for every image the reference's decoder accepts, the process starts
-in the decoded execution's initial state and has exactly its executions. `nativeReference
-.aarch64Linux` now registers it, and `Arm64Claim.imageClaim` proves the conditional-stack image
-claim for an image `check` accepts, given a run-ready launch and that the certificate's
-observation reads as the admitted evaluator's observation of the source.
-`ConcreteChecks.NativeImage.ImageClaims` proves it for the two `answer` images; the trap images
-are not covered, because the site their diagnostic names is not the one the admitted evaluator
-observes. The fidelity of the specification to a real Linux process is the new residual premise
-`P_process_fidelity`. `concrete build` does not run the checker, so no build's receipt is
-image-validated yet.
+the vendored machine's steps and the observation read from the exit status and stderr bytes. That
+reading is a function (`Reads.unique`). `Arm64ProcessLink` proves that for every image the
+reference's decoder accepts, the process starts in the decoded execution's initial state and has
+exactly its executions. The verifier's reference registry now pairs each target's reference with
+its execution policy, and `nativeReference .aarch64Linux` registers this process under
+`aarch64LinuxPolicy`; the reference exists only at the aarch64-linux target.
+
+`Arm64Claim.imageClaim` proves the conditional-stack image claim for an image `check` accepts,
+over the Slice 0 source semantics that `registered_refines` is stated against, whose trap names
+the structural diagnostic slot the compiler emits. The claim's stack demand is the certificate's
+checked window, bounded separately by the profile's image stack bound: no launch's initial stack
+mapping provides the production profile's 8 MiB, so readiness is asked at the image's demand
+(`LaunchReadyAt`, `RunReadyAt`). Its premises are a launch ready at the window and that the
+certificate's observation reads as the source's; uniqueness of the reading is derived.
+`ConcreteChecks.NativeImage.ImageClaims` proves the claim for all four images, `answer` and
+`trap` on both backends, on the production profile, with each source program read by the
+registered frontend. An image-validated receipt binding now replays its claim through the
+registry (`Certificate.ImageBindingReplays`, checked by `RegistryReceiptChecks`), and a replayed
+claim gives the image step's source-to-image correspondence (`Premises.SourceImageObservations`).
+
+`Slice0EndToEnd.registered_returnWords` proves that every reachable return of a registered LCB
+output's body returns a success word or an index into its trap table. Carrying it to the native
+image's returned word needs a body simulation that does not exist yet, so at the image it holds per
+checked image (`noAbort`). The fidelity of the process specification to a real Linux process is the
+residual premise `P_process_fidelity`. `concrete build` does not run the checker, so no build's
+receipt is image-validated yet.

@@ -394,7 +394,7 @@ The proof route, each step a lemma proved once, not per image:
    certificate.
 5. **Binding to the source.** `cert.observation` is the observation `ImageClaim.proposition`
    names for the frontend output; `nativeReference .aarch64Linux` is registered with the
-   vendored model as `TargetReference.machine`, so `check_sound` discharges `ImagePremises.decoder`
+   vendored model as `TargetReference.machine` (`Concrete/NativeImage/Reference.lean`), so `check_sound` discharges `ImagePremises.decoder`
    and `decodedExecution` for the checked image.
 
 `RunControls`'s `runsQuiet` and `runsThrough` are the degenerate case of `check` (one concrete
@@ -405,7 +405,8 @@ launch, every execution under the launch premise) and stay as the regression con
 Nothing from R-0754 so far. The implemented design keeps every sealed file's bytes:
 `Concrete/Backend/Runtime.lean`, `Concrete/Backend/LLVMIR.lean` and
 `Concrete/Interfaces/Contracts.lean` still render and pin `write`, `_exit` and `abort`, which the
-entry object defines. `Concrete/Theorem.lean` (`nativeReference`, `RunReady`),
+entry object defines. `Concrete/Theorem.lean` (`NativeReferenceRegistry`, `RunReady`),
+`Concrete/NativeImage/Reference.lean` (`nativeReference`),
 `Concrete/Certificate.lean` (`ImageClaim`) and `Concrete/PremiseCatalog.lean` (`ImagePremiseUse`)
 are not sealed, so registering the reference and reclassifying the residual image premises in
 step 5 need no re-pin. The vendored model's pin needs none either:
@@ -463,10 +464,15 @@ Owed by the next round: items 2 and 3 of round 5's list, steps 1 to 5 above, and
    `stack_expand` and the frame below the argument pages plus the window fit in it. `check`
    refuses a window larger than `stack_expand`. `CheckWitnesses.starved_launch` and
    `starved_faults` show the premise is needed.
-2. **O-IW is discharged per checked image, not per program.** `noAbort` shows no execution of a
-   checked image reaches a UDF word. The obligation as stated (every reachable return of every
-   image built from a registered output) needs the body simulation; it stays owed for images the
-   checker has not run on.
+2. **O-IW: proved at the LCB level for every registered output; at the image, per checked image.**
+   `Slice0EndToEnd.registered_returnWords` proves, for every successful registered run on an LCB
+   profile, that at every reachable return of the output's body the returned value is a word below
+   256 or one whose offset from 256 indexes `output.sites`, from the target safety of
+   `registered_refines` (`returnWord_of_safe`); `RuntimeMatches.length` equates that table's
+   length with the rendered diagnostics'. At the image, `noAbort` shows no execution of a checked
+   image reaches a UDF word. Carrying the LCB-level result to `w0` at every return into `main` of
+   an image the checker has not run on needs the body simulation (native `concrete_body` against
+   the LCB body), which does not exist; it stays owed (milestone 3).
 3. **Step 5: the process specification and its registration**
    ([2026-12-11 ruling A](../decisions.md#decided-2026-12-11-image-process-spec-and-stack-provision)).
    `Concrete/NativeImage/Arm64Process.lean` states the aarch64-linux process from the image's bytes
@@ -480,28 +486,41 @@ Owed by the next round: items 2 and 3 of round 5's list, steps 1 to 5 above, and
    (`Concrete/NativeImage/Reference.lean`, kept out of the executable's imports),
    `aarch64LinuxPolicy` gives the launch predicates (`StackProvision`, `Admissible`, stderr
    readiness), and `Arm64Claim.imageClaim` proves `ImageClaim.conditionalStack.proposition` for an
-   image `check` accepts, given a run-ready launch and that the certificate's observation reads as
-   the admitted evaluator's observation of the source. `ConcreteChecks.NativeImage.ImageClaims`
-   proves the claim for the two `answer` images, with the observation computed by the registered
-   evaluator (`Sanity.answerObserves`) and the run-ready launch exhibited; its controls show the
-   proved-stack claim unavailable (P_stack_provision is residual) and a policy that suppresses
-   stderr readiness or launch admission refused. Fidelity of the specification to a real Linux
+   image `check` accepts, given a launch ready at the certificate's window, the window's bound by
+   the profile's image stack bound, and that the certificate's observation reads as the Slice 0
+   source semantics' observation of the program (`Slice0Source.Execution`, the semantics
+   `registered_refines` is stated against). The reading is a function (`Arm64Process.Reads.unique`),
+   so no uniqueness premise remains. The reference exists only at the aarch64-linux target, and the
+   registry entry carries its policy (`RegisteredReference`). An image-validated receipt binding
+   replays its claim through the registry (`ImageBindingReplays`, a conjunct of
+   `RegistryReceiptChecks`), and a replayed claim transports to the image step's
+   `Premises.SourceImageObservations` (`ImageClaim.sourceImageObservations`,
+   `RegistryReceiptChecks.sourceImageObservations`). `ConcreteChecks.NativeImage.ImageClaims`
+   proves the claim for all four images on the production profile (8 MiB bound), with the source
+   program read by the registered frontend and its observation computed by the kernel, replays it
+   through the registry and exhibits the binding replay; its controls show the proved-stack claim
+   unavailable (P_stack_provision is residual), a policy that suppresses stderr readiness or launch
+   admission refused, and no claim on a target without a reference. Fidelity of the specification to a real Linux
    process is the residual premise `P_process_fidelity`, separate from `P_isa`; the R-0505 owner
    references the R-0754 row lists are re-pointed.
-4. **No image claim for the trap images.** Each trap image prints
-   `concrete: trap: overflow at tests/slice0/trap.con:4:14 (site 2)`, but the admitted evaluator
-   observes the trap of `trap.con`'s admission core at site 0 (its admitted layout index), so the
-   certificate's observation does not read as the source's and `imageClaim` cannot be instantiated.
-   Which numbering the diagnostic carries (the Core outcome's statement index, the layout index of
-   the core semantics, or the admitted layout index) is a compiler and specification decision, not
-   taken here; done-when (1) needs it for the trap images.
+4. **Trap images: resolved by stating the claim over the Slice 0 source semantics.** Each trap
+   image prints `concrete: trap: overflow at tests/slice0/trap.con:4:14 (site 2)`. Round 2's claim
+   was stated over the admitted evaluator, which numbers the trap by its admitted layout index
+   (site 0). The registered refinement is stated over `Slice0Source.Execution`, whose trap names
+   the structural diagnostic slot the compiler emits (2 for `trap.con`), so the claim now uses that
+   semantics and both trap images are claimed. No compiler or specification change was needed.
+   Readiness is at the image's checked demand: the profile's 8 MiB bound is above what any
+   launch's initial stack mapping provides under the model (which does not grow the stack on a
+   fault), so readiness at the bound (`LaunchReady`, `RunReady`, which the driver-attested
+   `ImagePremises` and R-0508's `SourceImageObservations` assume) is unsatisfiable on aarch64-linux;
+   the claim instead asks for the certificate's window and bounds it by the profile's separately.
 5. **Not covered by step 5.** `P_loader` stays residual: the checked claim is over
    `platform.process`, not the `loaded` view, so the step does not discharge it. The specification
    reuses the vendored syscall model (`Arm64Svc.Step`) and the launch model of `LinuxEntry`
    (`stackPointer`, `stackBytes`, `Admissible`); its independence from the checker is in the reader,
    the loading relation and the initial state, and `P_process_fidelity` covers the reused models'
    fidelity. `aarch64LinuxPolicy.osLive` is `True`; OS liveness stays the residual `P_live`.
-   O-IW stays per checked image (finding 2).
+   O-IW at the image stays per checked image (finding 2).
 6. **Kernel cost.** `check` on a certificate passed as `certify`'s unevaluated result recomputes
    the certificate's fields at every lookup (a 30-step run took 75 s and 6.6 GB); the witnesses pin
    each certificate as a literal and prove it equal to `certify`'s output. The witness module
@@ -509,8 +528,12 @@ Owed by the next round: items 2 and 3 of round 5's list, steps 1 to 5 above, and
 
 ### Milestone 3
 
-- **Trap images and per-program O-IW**: the site numbering of finding 4, then trap image claims;
-  O-IW for every image built from a registered output (finding 2), by the body simulation.
+- **Per-program O-IW at the image**: carry `registered_returnWords` to `w0` at every return into
+  `main` of every image built from a registered output (finding 2), by the body simulation.
+- **Readiness at the profile's bound**: `LaunchReady`/`RunReady` at the whole bound are
+  unsatisfiable on aarch64-linux under the model (finding 4); the driver-attested premises and
+  R-0508's image-transport statement need restating at the image's demand, or the model needs
+  Linux's stack growth on fault (R-0508 owner).
 - **LLVM image equivalence (done-when (4), LLVM half).** Both images are checked by `check` with
   their own certificates, so each has its own `RunsRefine`; what is owed is that the LLVM image
   gets every conclusion the LCB image gets for every input, not only the one fixed input of
