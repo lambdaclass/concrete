@@ -1748,7 +1748,10 @@ passes the selected checks with every conjunct supplied by the producer: the run
 kernel evaluates (`carriers_of_eval`), the frontend's program and the claim's proof
 (`answerReceipt_selected`). The paired control changes only the source: the receipt of the
 registered run of `answerOtherInput` (`return 20 + 21`, which exits 41) at the same image is refused,
-by its replay alone (`otherSource_replay_refused`, `otherSource_receipt_refused`). -/
+by its replay alone (`otherSource_replay_refused`, `otherSource_receipt_refused`). Changing only
+the registry to one without the target's reference, or only the codec to one whose evidence check
+accepts nothing, refuses the same replay (`unregistered_replay_refused`,
+`refusedEvidence_replay_refused`). -/
 
 /-- The program the registered frontend reads from `answerInput`. -/
 @[irreducible] private def answerSourceProgram : ConcreteSpec.Surface0.Program :=
@@ -1857,6 +1860,23 @@ private theorem otherSource_replay_refused :
   have observed := ConcreteSpec.Slice0Source.observes_iff.mp ⟨p, pfin, pres⟩
   exact absurd (congrArg (exitsWith 41) (answerOther_sourceObservation.symm.trans observed))
     (by decide)
+
+/-- **Unregistered target (replay).** `answer_replay` with only the registry changed to one with no
+reference for the sample profile's target is refused. -/
+private theorem unregistered_replay_refused :
+    ¬ ImageBindingReplays testCodec (fun _ => none) ConcreteSpec.StageInterface.slice0 answerInput
+      sampleProfile answerImage (.imageValidated .conditionalStack testEvidence) := by
+  rintro ⟨-, _, -, ⟨_, registered, -⟩, -⟩
+  cases registered
+
+/-- **Refused evidence (replay).** `answer_replay` with only the codec's evidence check changed to
+one that accepts nothing at the binding's digest is refused. -/
+private theorem refusedEvidence_replay_refused :
+    ¬ ImageBindingReplays { testCodec with evidence := fun _ _ => False } testRegistry
+      ConcreteSpec.StageInterface.slice0 answerInput sampleProfile answerImage
+      (.imageValidated .conditionalStack testEvidence) := by
+  rintro ⟨-, _, -, -, accepted⟩
+  exact accepted
 
 /-- **Wrong source (receipt).** The receipt of any registered run of `answerOtherInput` with an
 image-validated binding of `answerImage` is refused by its replay; every other conjunct is the one
