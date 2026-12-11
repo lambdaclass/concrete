@@ -42,7 +42,9 @@
 #     (a row's native build among them; `NAME cli CLASS` for a public CLI build of a row, CLASS
 #     from cli_class: `ok`, `refusal CODE`, `replay-differs`, `tool-failure` or `timeout`; `NAME
 #     cli-limit CLASS` for a CLI build that a row expects the compiler to refuse at a limit),
-#     `NAME emit RC` for each source or BIR row's emit,
+#     `NAME expect runs|emit-only` before each row's emit (tests.sh's emit_twice: whether a
+#     native build and both runs follow under NAME), `NAME emit RC` for each source or BIR row's
+#     emit,
 #     `NAME llvm|lcb ok|differs|incomplete` for each judged run, and on exit `gate fail F` (the
 #     gate's `fail` flag) and `gate exit RC` (its final status). The variable is not passed on to
 #     nested gates, which report through their exit status.

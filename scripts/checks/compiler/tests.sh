@@ -1325,7 +1325,10 @@ tail -n +2 "$full_emitter_file" >"$work/emitter-full.body"
 compiled_emitter tests:emitter-full tests:emitter-full-run "$work/emitter-full" "$full_emitter_file"
 full_emitter=("${compiled[@]}")
 emit_compared=0
-# emit_twice NAME NARROW-DIR FULL-DIR CMD...: run CMD (an emit through the `emitter` array) with the
+# emit_twice NAME FORM NARROW-DIR FULL-DIR CMD...: record the row's FORM (`runs`: its emit is followed
+# by a native build and both backends' runs under NAME; `emit-only`: nothing runs under NAME after
+# its emit; wrong_compiler.lean's `rowClass` reads the row's other records by it), then run CMD (an
+# emit through the `emitter` array) with the
 # narrow emitter into NARROW-DIR and with the full-import emitter into FULL-DIR, capturing each run's
 # exit status and streams; replay the narrow run's streams and fail as it did; then require the two
 # runs' statuses, streams and written files (a refused source writes none) to be equal byte for byte.
@@ -1334,10 +1337,11 @@ emit_compared=0
 # not.
 emit_twice() {
   local name=$1
-  local narrow=$2
-  local full=$3
+  local narrow=$3
+  local full=$4
   local rc=0
-  shift 3
+  record_outcome "$name" expect "$2"
+  shift 4
   local streams="$work/emit-streams/$name"
   mkdir -p "$streams/narrow" "$streams/full"
   "$@" "$narrow" >"$streams/narrow/stdout" 2>"$streams/narrow/stderr" || rc=$?
@@ -1378,7 +1382,8 @@ while IFS=$'\t' read -r name program expect; do
     fi
     continue
   fi
-  emit_twice "$name" "$d" "$work/full/$name" emit_row_into "$test_manifest" "$program" "$target" "$expect"
+  case "$expect" in "exit "*|"trap "*) form=runs ;; *) form=emit-only ;; esac
+  emit_twice "$name" "$form" "$d" "$work/full/$name" emit_row_into "$test_manifest" "$program" "$target" "$expect"
   # An exit or trap row writes its artifacts, so the comparison above is never between two empty
   # runs; every other form (refuse, pending-refusal, llvm: a backend-limit refusal) is observed
   # through status and streams alone and writes none (the downstream checks, which see this too,
@@ -1437,9 +1442,9 @@ check_cli_output_failure cli-help-stdout 1 "$cli_bin" help
 check_cli_output_failure cli-usage-stderr 2 "$cli_bin" invalid-command
 
 "${emitter[@]}" backend-profile
-emit_twice control-loop "$work/ctl/loop" "$work/full/control-loop" emit_control_into loop "$target"
+emit_twice control-loop runs "$work/ctl/loop" "$work/full/control-loop" emit_control_into loop "$target"
 expected_timeout check control-loop "$work/ctl/loop" 1 1
-emit_twice control-invalid "$work/ctl/invalid" "$work/full/control-invalid" emit_control_into invalid "$target"
+emit_twice control-invalid emit-only "$work/ctl/invalid" "$work/full/control-invalid" emit_control_into invalid "$target"
 check control-invalid-word "$work/ctl/invalid" 10 20
 # The comparison distinguishes: two rows' outputs differ, and a single changed byte is reported.
 # `diff` must report a difference (exit 1) between two existing directories: a missing directory
@@ -1477,7 +1482,7 @@ planted_rc=0
   test_outcomes=
   compiled_emitter tests:emitter-planted tests:emitter-planted-run "$work/emitter-planted" "$planted_emitter_file"
   full_emitter=("${compiled[@]}")
-  emit_twice control-planted "$work/ctl/planted" "$work/full/control-planted" emit_row_into \
+  emit_twice control-planted runs "$work/ctl/planted" "$work/full/control-planted" emit_row_into \
     "$test_manifest" "$answer_program" "$target" "$answer_expect"
   [ "$fail" = 1 ]
 ) >"$work/ctl/planted.log" 2>&1 || planted_rc=$?
