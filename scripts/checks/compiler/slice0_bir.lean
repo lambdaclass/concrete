@@ -7,6 +7,7 @@ import Concrete.SSA
 import Concrete.Memory.Evaluate
 import Concrete.BIR.Evaluate
 import Concrete.BIR.Text
+import Concrete.CheckAnswer
 
 /-!
 Emitter for the manifest-driven test gate (`scripts/checks/compiler/tests.sh`). PROVISIONAL.
@@ -24,6 +25,10 @@ bytes on descriptor 2; descriptor 1 must stay empty).
 `... source PATH FILE DIR TARGET EXPECT...` checks a source fixture through the registered run;
 for an exit expectation this includes the Memory carrier of that run, evaluated by
 `Concrete.Memory.Evaluate.evaluate` (sound for `Interfaces.Memory.Execution`).
+Its exit status says which: 0 the expectation holds, 19 (`compilerRefused`) the registered
+compiler refuses the source, 1 and 10 to 18 an observation differs (17: the backend profile is
+unavailable), 2 an unusable input or expectation; each is reported as the emitter's answer
+(`Concrete.CheckAnswer`), and a failure of the emitter itself (an exception) reports nothing.
 `... control-memory-oracle PATH FILE TARGET STATUS` checks that the Memory comparison rejects a
 different expectation and a carrier returning a different literal.
 
@@ -552,10 +557,18 @@ private def referenceCore (input : Concrete.Stages.Input) (purpose : ConcreteSpe
   let .ok core := Concrete.Admission.prepareParsed purpose ast | none
   return (ast, Concrete.Core.toCore core.program)
 
+/-- The exit status of a source check when the registered compiler (its front end or a registered
+route) refuses a source whose expectation it must accept or refuse differently. A caller tells it
+from an observation that differs from the expectation (1 and 10 to 18), an unusable input or
+expectation (2) and an unavailable backend profile (17) by this status alone, when the emitter
+reported it (`Concrete.CheckAnswer`; `tests.sh` records it, `wrong_compiler.lean` reads it). A
+failure of the emitter itself reports nothing. -/
+def compilerRefused : UInt32 := 19
+
 def emitSource (path actual : String) (dir : System.FilePath) (expectation : List String)
     (target : LCB.Target) : IO UInt32 := do
   let .ok input := Concrete.Stages.Input.load path (← IO.FS.readBinFile actual)
-    | IO.eprintln s!"invalid project path: {path}"; return 1
+    | IO.eprintln s!"invalid project path: {path}"; return 2
   let src := input.stageSource
   match expectation, registeredLCBCarriers .checked target src with
   | ["pending-refusal", status, kind], .error refusal =>
@@ -569,12 +582,12 @@ def emitSource (path actual : String) (dir : System.FilePath) (expectation : Lis
     checkSourceRefusal input target expected actual
   | "refuse" :: _, _ | "pending-refusal" :: _, _ => return 13
   | ["llvm", "exit", status, "lcb", "resource", resource, bound, measurement], result =>
-    let some (_, p) := referenceCore input .admission | IO.eprintln s!"{path}: reference front end refused"; return 1
+    let some (_, p) := referenceCore input .admission | IO.eprintln s!"{path}: reference front end refused"; return compilerRefused
     unless status.toNat?.any (returnsCode (Concrete.Core.run p (p.body.length + 1))) do
       return 10
     -- One registered LLVM run: its success, and its Memory carrier for the Memory oracle.
     let .ok llvmCarriers := registeredLLVMCarriers .checked target src
-      | IO.eprintln s!"{path}: the registered LLVM route refused"; return 1
+      | IO.eprintln s!"{path}: the registered LLVM route refused"; return compilerRefused
     let some n := status.toNat? | return 2
     let memoryStatus ← checkMemoryExit path llvmCarriers.memory n
     unless memoryStatus == 0 do return memoryStatus
@@ -587,19 +600,19 @@ def emitSource (path actual : String) (dir : System.FilePath) (expectation : Lis
     | .error (.backendProfile ..) => return 17
     | _ => return 15
   | ["trap", kind, _, _], .error (.source (.core ..)) =>
-    let some (_, p) := referenceCore input .eligibility | IO.eprintln "elaboration failed"; return 1
+    let some (_, p) := referenceCore input .eligibility | IO.eprintln "elaboration failed"; return compilerRefused
     let .done (.trapped actualKind _) := Concrete.Core.run p (p.body.length + 1)
       | IO.eprintln s!"{path}: Core evaluator did not trap"; return 10
     unless coreTrapKind actualKind == kind do
       IO.eprintln s!"{path}: Core evaluator trap kind mismatch"; return 12
     match registeredLCBCarriers .unchecked target src, registeredLLVM .unchecked target src with
     | .ok carriers, .ok llvm => emitRegistered path src target carriers llvm dir expectation
-    | .error e, _ | _, .error e => IO.eprintln s!"{path}: unchecked route: {e.message}"; return 1
+    | .error e, _ | _, .error e => IO.eprintln s!"{path}: unchecked route: {e.message}"; return compilerRefused
   | "exit" :: _, .ok carriers =>
     let some expected := parseExpectation expectation | IO.eprintln "invalid source expectation"; return 2
     let .exit n stderr := expected | IO.eprintln "expected source exit"; return 2
     unless stderr.isEmpty do return 16
-    let some (ast, p) := referenceCore input .admission | IO.eprintln s!"{path}: reference front end refused"; return 1
+    let some (ast, p) := referenceCore input .admission | IO.eprintln s!"{path}: reference front end refused"; return compilerRefused
     unless returnsCode (Concrete.Core.run p (p.body.length + 1)) n do
       IO.eprintln s!"{path}: Core evaluator did not exit with {n}"; return 10
     unless returnsCode (ConcreteSpec.Slice0Source.outcome (ConcreteSpec.Slice0Source.eval ast)) n do
@@ -611,10 +624,10 @@ def emitSource (path actual : String) (dir : System.FilePath) (expectation : Lis
       IO.eprintln s!"{path}: admitted slice-0 additions retained trap sites"; return 1
     match registeredLLVM .checked target src with
     | .ok llvm => emitRegistered path src target carriers llvm dir expectation
-    | .error e => IO.eprintln s!"{path}: {e.code}: {e.message}"; return 1
+    | .error e => IO.eprintln s!"{path}: {e.code}: {e.message}"; return compilerRefused
   | _, .error (.backendProfile ..) => return 17
   | _, .error e =>
-    IO.eprintln s!"{path}: unexpected refusal {e.code}: {e.message}"; return 1
+    IO.eprintln s!"{path}: unexpected refusal {e.code}: {e.message}"; return compilerRefused
   | _, .ok _ =>
     IO.eprintln s!"{path}: invalid expectation or trapping source passed admission"; return 1
 
@@ -662,7 +675,7 @@ private def reorderTrapTable (p : Program) : Program :=
       | .trap index => { block with term := .trap (1 - index) }
       | _ => block }
 
-def main (args : List String) : IO UInt32 := do
+def dispatch (args : List String) : IO UInt32 := do
   match args with
   | ["list"] => do
     for (n, _) in Examples.all do IO.println n
@@ -920,6 +933,14 @@ def main (args : List String) : IO UInt32 := do
   | ["loop", dir, t] => withTarget t (emitLoop dir)
   | ["invalid", dir, t] => withTarget t (emitInvalid dir)
   | _ => IO.eprintln "usage: slice0_bir.lean list | backend-profile | emit NAME DIR TARGET EXPECT... | source PATH FILE DIR TARGET EXPECT... | control-memory-oracle PATH FILE TARGET STATUS | control-bir-oracle PATH FILE TARGET ROUTE EXPECT... | control-comment-offsets TARGET | control-mixed-residual TARGET | control-pinned-bir TARGET | (loop | invalid) DIR TARGET"; return 2
+
+/-- The command line. A command's status is reported as the emitter's answer
+(`Concrete.CheckAnswer`) only when the command returns it. An exception escapes unreported: Lean's
+runtime exits 1 without an answer, which the classifiers read as a tool failure, never as an
+observation that differs; so does a status the emitter did not report (Lake's or Lean's own
+failure). -/
+def main (args : List String) : IO UInt32 := do
+  Concrete.CheckAnswer.report (← dispatch args)
 
 -- A checked-add continuation must carry the newest write to a reused slot.
 private def overwrittenSlot : Concrete.Memory.Program :=

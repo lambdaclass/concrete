@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# bounded_tool -l LOG reads LOG only after CMD, which writes it, has finished.
+# shellcheck disable=SC2094
 # Dual-route native process-run harness (LLVM + LCB, checked + unchecked).
 #
 # Exercises bound native builds and independent pinned replay verification
@@ -56,9 +58,20 @@ fi
 cd -- "$root"
 
 work=$(mktemp -d)
-trap 'rc=$?; bounded_summary || true
-  if [ "$rc" = 0 ] && grep -Eqs "^(incomplete|runner-failed)" "${BOUNDED_LOG:-/nonexistent}"; then
-    echo "INCOMPLETE: a bounded run timed out twice or lost its runner; not a pass"; rc=3
+# The harness's verdict: exit 0, every check passed; exit 1, a check failed, and each failed
+# check's label (`no`) is a line of the file CONCRETE_DUAL_ROUTE_FAILURES names, when set (a
+# caller's structured record: tests.sh reads it, bounded_nested_class); exit 3, INCOMPLETE. An
+# exit 1 with no failed check (a command that failed under `set -e` outside every check, a setup
+# step that is not a check) is no verdict: the EXIT trap makes it 3. The variable is not passed on
+# to the harness's own nested runs, which report through their exit status and output.
+failures_file=${CONCRETE_DUAL_ROUTE_FAILURES:-}
+unset CONCRETE_DUAL_ROUTE_FAILURES
+fail=0
+trap 'rc=$?; bounded_summary >&"${BOUNDED_STDOUT:-1}" || true
+  if declare -F bounded_incomplete >/dev/null && bounded_incomplete; then
+    echo "INCOMPLETE: a bounded run timed out twice or lost its runner, or a tool failed (status $rc); not a pass" >&"${BOUNDED_STDOUT:-1}"; rc=3
+  elif [ "$rc" = 1 ] && [ "$fail" = 0 ]; then
+    echo "INCOMPLETE: exited 1 with no failed check (a command failed outside every check); not a pass and not a failed check" >&"${BOUNDED_STDOUT:-1}"; rc=3
   fi
   rm -rf "${work:?}"; exit "$rc"' EXIT
 
@@ -66,16 +79,30 @@ BOUNDED_PARENT="$work"
 # shellcheck source=scripts/checks/lib/bounded.sh
 source "$root/scripts/checks/lib/bounded.sh"
 [ "$BOUNDED_HAVE_WATCHDOG" = 1 ] || { echo "dual_route_harness: python3 is required" >&2; exit 2; }
+# The classifiers of bounded_tool (cli_class, lake_class, native_class).
+# shellcheck source=scripts/checks/lib/slice0_sources.sh
+source "$root/scripts/checks/lib/slice0_sources.sh"
 gate_limits "${SLICE0_GATE_MEM_GB:-64}" 40000
 
 # shellcheck source=scripts/checks/lib/slice0_dual_route.sh
 source "$root/scripts/checks/lib/slice0_dual_route.sh"
 dual_route_init "$root" "$work"
 
+# nested_harness SECS CMD...: this harness run again as a control (CMD, under dual_route_bounded),
+# with the caller's assignments in its environment: its status is returned (1, its checks failed),
+# and its INCOMPLETE (3), a failure to set up (2) or any other status makes this run INCOMPLETE.
+nested_harness() {
+  bounded_tool -c bounded_gate_class dual:nested-harness dual_route_bounded "$@"
+}
+
 pass=0
-fail=0
 ok() { echo "  ok   $1"; pass=$((pass + 1)); }
-no() { echo "  FAIL $1"; fail=$((fail + 1)); }
+no() {
+  echo "  FAIL $1"
+  fail=$((fail + 1))
+  local label=${1//$'\n'/ }
+  [ -z "$failures_file" ] || printf '%s\n' "${label//$'\t'/ }" >>"$failures_file"
+}
 
 # Resolve every program path, project root, and expectation from the same
 # selected manifest row before compiling anything, refusing sources outside it.
@@ -86,8 +113,11 @@ for row_spec in \
     "source_two_site_first_trap|trap" \
     "source_two_site_second_trap|trap"; do
   IFS='|' read -r test_id expect_kind <<<"$row_spec"
+  # A refusal is the manifest validator's reported answer 1 (its tool failures exit 3 at
+  # dual:manifest-validator) or the row's own containment check: this harness's failed check.
   if ! dual_route_load_con_row "$test_id" "$work/expect/$test_id" "$manifest" "$expect_kind"; then
     echo "dual_route_harness: refused manifest row '$test_id' in $manifest" >&2
+    no "manifest row $test_id refused"
     exit 1
   fi
 done
@@ -121,24 +151,33 @@ if [ "$first_root" != "$answer_root" ] || [ "$second_root" != "$answer_root" ] |
 fi
 ok "manifest rows: resolved con: sources and expectations inside $manifest_tests_dir/$manifest_name"
 
-# Ensure the Lean library, public CLI, and LCB tool are built.
-dual_route_bounded 1800 lake build Concrete concrete lean-compiler-backend/lcb \
-  >"$work/lake-build.log" 2>&1 || {
-  tail -n 200 "$work/lake-build.log" >&2
-  echo "dual_route_harness: lake build failed" >&2
+# Every tool runs through bounded_tool (lib/bounded.sh) at a registered site
+# (scripts/checks/compiler/wrong_compiler.lean, `toolSites`): its failure as a tool (Lake or Lean
+# without a source error, the linker, a missing CLI, a nested harness's INCOMPLETE) makes this run
+# INCOMPLETE (exit 3), never a failed check. setup_failed LOG WHAT: a setup step failed with the
+# sources' own error (a Lean error at a source position, or a helper's reported answer): a failed
+# check, recorded (`no`).
+setup_failed() {
+  tail -n 200 "$1" >&2
+  no "setup: $2 failed"
   exit 1
 }
-dual_route_compile_emitter
+
+# Ensure the Lean library, public CLI, and LCB tool are built.
+bounded_tool -c lake_class -l "$work/lake-build.log" dual:library-build \
+  dual_route_bounded 1800 lake build Concrete concrete lean-compiler-backend/lcb \
+  >"$work/lake-build.log" 2>&1 || setup_failed "$work/lake-build.log" "lake build"
+dual_route_compile_emitter 2>"$work/emitter.log" ||
+  setup_failed "$work/emitter.log" "elaborating the dual-route emitter"
 
 # The catalog projection writes the expected receipt to its own output file, so Lake's or Lean's
 # stdout never becomes receipt bytes.
 receipt_lean=scripts/checks/compiler/runtime_premises.lean
 rm -f -- "$DUAL_ROUTE_RUNTIME_PREMISES"
-if ! dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake lean "$receipt_lean" -- --run "$receipt_lean" \
+if ! bounded_tool -c bounded_answer_class -l "$work/runtime-premises.log" dual:runtime-receipt \
+    dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake lean "$receipt_lean" -- --run "$receipt_lean" \
     "$DUAL_ROUTE_RUNTIME_PREMISES" >"$work/runtime-premises.log" 2>&1; then
-  cat "$work/runtime-premises.log" >&2
-  echo "dual_route_harness: writing the expected runtime receipt failed" >&2
-  exit 1
+  setup_failed "$work/runtime-premises.log" "writing the expected runtime receipt"
 fi
 if [ ! -s "$DUAL_ROUTE_RUNTIME_PREMISES" ]; then
   cat "$work/runtime-premises.log" >&2
@@ -213,9 +252,20 @@ run_and_check_stage() {
 
 # Public CLI checked route for source_answer from the selected manifest's project root.
 cli_answer="$work/cli/answer"
+# native_trace_check: the published native traces of the CLI's answer build against their
+# inventories (native_trace_check.lean), its status read only as the answer it reported.
+native_trace_check() {
+  bounded_tool -c bounded_answer_class dual:native-trace-check \
+    dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake env bash -c \
+    'cd "$1" && shift && exec lean --run "$@"' _ "$answer_root" \
+    "$root/scripts/checks/compiler/native_trace_check.lean" "$cli_answer" "$answer_rel"
+}
 mkdir -p "$work/cli"
+# The public CLI's build is classed as the gates class it (cli_class): its refusal is a failed
+# check; any other failure (a failed link, a missing CLI) is a tool's, INCOMPLETE.
 if (cd -- "$answer_root" &&
-    dual_route_bounded "$DUAL_ROUTE_NATIVE_SECS" \
+    bounded_tool -c cli_class -l "$work/cli/answer.stderr" dual:cli-answer \
+      dual_route_bounded "$DUAL_ROUTE_NATIVE_SECS" \
       "$DUAL_ROUTE_CLI" build "$answer_rel" -o "$cli_answer") \
     >"$work/cli/answer.stdout" 2>"$work/cli/answer.stderr"; then
   # Each condition is checked and reported on its own, with the captured evidence, so a failing
@@ -236,11 +286,70 @@ if (cd -- "$answer_root" &&
     no "CLI checked answer: published inventory or runtime receipt check failed"
     cli_answer_ok=0
   fi
-  if ! dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake env bash -c \
-    'cd "$1" && shift && exec lean --run "$@"' _ "$answer_root" \
-    "$root/scripts/checks/compiler/native_trace_check.lean" "$cli_answer" "$answer_rel"; then
+  if ! native_trace_check; then
     no "CLI checked answer: published native traces failed validation"
     cli_answer_ok=0
+  fi
+  # The trace check answers only when its check ran (Concrete.CheckAnswer): with the policy file
+  # it reads unavailable, its exception is a tool failure (exit 3 and the site's `tool-failed`
+  # record, here in a log of the control's own), never a failed validation.
+  trace_rc=0
+  (
+    BOUNDED_GATE_LOG="$work/cli/trace-exception.log"
+    : >"$BOUNDED_GATE_LOG"
+    CONCRETE_NATIVE_POLICY="$work/cli/absent-policy.toml" native_trace_check
+  ) >"$work/cli/trace-exception.out" 2>&1 || trace_rc=$?
+  if [ "$trace_rc" = 3 ] && has_match -E '^tool-failed dual:native-trace-check tool-failure ' <"$work/cli/trace-exception.log"; then
+    ok "native trace check: an unreadable policy file is a tool failure, not a failed validation"
+  else
+    dual_route_show "native trace check with an absent policy" "$work/cli/trace-exception.out"
+    no "native trace check: an unreadable policy file gave status $trace_rc, not a tool failure"
+  fi
+  # The observer records only a run of an executable it started: an absent one never ran, a tool
+  # failure (exit 3 and the observer's `tool-failed` record, here in a log of the control's own)
+  # that leaves no observation for a judge to compare.
+  observe_rc=0
+  (
+    BOUNDED_GATE_LOG="$work/cli/observe-absent.log"
+    : >"$BOUNDED_GATE_LOG"
+    dual_route_observe "$work/cli/absent.exe" "$work/cli/observe-absent"
+  ) >"$work/cli/observe-absent.out" 2>&1 || observe_rc=$?
+  if [ "$observe_rc" = 3 ] && has_match -E '^tool-failed dual:observe tool-failure ' <"$work/cli/observe-absent.log" &&
+      [ ! -e "$work/cli/observe-absent.reason" ]; then
+    ok "observer: an absent executable is a tool failure, not an observation"
+  else
+    dual_route_show "observer on an absent executable" "$work/cli/observe-absent.out"
+    no "observer: an absent executable gave status $observe_rc, not a tool failure"
+  fi
+  # The observer classes the raw wait status (bounded_exec.py's `termination`): a SIGKILL it did not
+  # send (here the program's own `kill -KILL`, which the observer sees exactly as one from the host)
+  # and exit 127 of a program started through an interpreter (here /bin/sh, as a missing shared
+  # library makes the dynamic loader exit 127) are not the program's own end: a tool failure, no
+  # observation. SIGABRT, which a program raises itself, is its observation `signal 6`.
+  printf '#!/bin/sh\nkill -KILL $$\n' >"$work/cli/killed.exe"
+  printf '#!/bin/sh\nexit 127\n' >"$work/cli/loader127.exe"
+  printf '#!/bin/sh\nkill -ABRT $$\n' >"$work/cli/aborts.exe"
+  chmod +x "$work/cli/killed.exe" "$work/cli/loader127.exe" "$work/cli/aborts.exe"
+  for unowned in killed loader127; do
+    observe_rc=0
+    (
+      BOUNDED_GATE_LOG="$work/cli/observe-$unowned.log"
+      : >"$BOUNDED_GATE_LOG"
+      dual_route_observe "$work/cli/$unowned.exe" "$work/cli/observe-$unowned"
+    ) >"$work/cli/observe-$unowned.out" 2>&1 || observe_rc=$?
+    if [ "$observe_rc" = 3 ] && has_match -E '^tool-failed dual:observe tool-failure ' <"$work/cli/observe-$unowned.log" &&
+        [ ! -e "$work/cli/observe-$unowned.reason" ]; then
+      ok "observer: $unowned.exe's end is not its own: a tool failure, not an observation"
+    else
+      dual_route_show "observer on $unowned.exe" "$work/cli/observe-$unowned.out"
+      no "observer: $unowned.exe gave status $observe_rc, not a tool failure"
+    fi
+  done
+  dual_route_observe "$work/cli/aborts.exe" "$work/cli/observe-aborts"
+  if [ "$(cat "$work/cli/observe-aborts.reason")" = signal ] && [ "$(cat "$work/cli/observe-aborts.signal")" = 6 ]; then
+    ok "observer: a program's own SIGABRT is its observation (signal 6)"
+  else
+    no "observer: a program's own SIGABRT gave $(format_term "$work/cli/observe-aborts")"
   fi
   if [ "$cli_answer_ok" = 1 ]; then
     for backend in llvm lcb; do
@@ -379,7 +488,8 @@ check_cli_checked_refusal() {
   local out_dir="$work/cli/$label-out"
   local rc=0
   (cd -- "$project_root" &&
-    dual_route_bounded "$DUAL_ROUTE_NATIVE_SECS" \
+    bounded_tool -c cli_class -l "$work/cli/$label.stderr" dual:cli-refusal \
+      dual_route_bounded "$DUAL_ROUTE_NATIVE_SECS" \
       "$DUAL_ROUTE_CLI" build "$rel_path" -o "$out_dir") \
     >"$work/cli/$label.stdout" 2>"$work/cli/$label.stderr" || rc=$?
   if [ "$rc" = 1 ] && [ ! -s "$work/cli/$label.stdout" ] &&
@@ -448,10 +558,10 @@ run_copied_manifest_20_21_control() {
   mkdir -p "$ctl_20_21/project"
   cp -R -- "$manifest_tests_dir" "$ctl_20_21/project/tests"
   printf 'fn main() -> u8 { return 20 + 21; }\n' >"$ctl_20_21/project/$answer_rel"
-  if ! cmp -s "$answer_src" "$ctl_20_21/project/$answer_rel"; then
+  if ! bounded_compare cmp -s "$answer_src" "$ctl_20_21/project/$answer_rel"; then
     CONCRETE_TEST_MANIFEST="$ctl_20_21/project/tests/$manifest_name" \
       CONCRETE_DUAL_ROUTE_SKIP_CONTROLS=1 \
-      dual_route_bounded "$DUAL_ROUTE_NATIVE_SECS" \
+      nested_harness "$DUAL_ROUTE_NATIVE_SECS" \
       bash "$root/scripts/checks/compiler/dual_route_harness.sh" \
       >"$ctl_20_21/harness.stdout" 2>"$ctl_20_21/harness.stderr" || rc_20_21=$?
     if [ "$rc_20_21" -ne 0 ] &&
@@ -528,7 +638,7 @@ link_order_control() {
     no "link-order control ($label): clang wrapper never intercepted the link step"
     return
   fi
-  if cmp -s "$canonical_stage/$backend.exe" "$stage/$backend.exe"; then
+  if bounded_compare cmp -s "$canonical_stage/$backend.exe" "$stage/$backend.exe"; then
     no "link-order control ($label): reversed link order produced an identical executable"
     return
   fi
@@ -583,7 +693,7 @@ silent_object_sub_control() {
     no "silent object substitution ($label): wrapper did not trigger"
     return
   fi
-  if ! (cd -- "$stage" && sha256sum --quiet --strict -c "$backend.link.sha256"); then
+  if ! dual_route_inventory_holds "$stage" "$backend"; then
     no "silent object substitution ($label): self-hash failed before replay"
     return
   fi
@@ -595,7 +705,7 @@ silent_object_sub_control() {
       [ ! -s "$ctl_dir/run.stdout" ]; then
     if [ -z "$planted_stderr" ]; then
       [ ! -s "$ctl_dir/run.stderr" ] && planted_ok=1
-    elif printf '%s\n' "$planted_stderr" | cmp -s - "$ctl_dir/run.stderr"; then
+    elif bounded_compare cmp -s - "$ctl_dir/run.stderr" <<<"$planted_stderr"; then
       planted_ok=1
     fi
   fi
@@ -717,7 +827,7 @@ post_bound_control() {
     runtime-premise-id)
       sed '1s/^premise P_loader /premise P_lean_runtime /' "$stage/runtime-premises.txt" \
         >"$ctl_dir/runtime-premises.txt"
-      if cmp -s "$stage/runtime-premises.txt" "$ctl_dir/runtime-premises.txt"; then
+      if bounded_compare cmp -s "$stage/runtime-premises.txt" "$ctl_dir/runtime-premises.txt"; then
         echo "runtime premise substitution did not change the receipt" >&2
         exit 1
       fi
@@ -758,13 +868,13 @@ sigabrt_num=$(python3 -I -c 'import signal; print(int(signal.SIGABRT))')
 
 # 5a. Native SIGABRT executable: writes the exact site-0 diagnostic and calls abort().
 sigabrt_dir="$work/ctl/sigabrt-exe"
-if dual_route_bounded "$DUAL_ROUTE_NATIVE_SECS" \
+if bounded_tool dual:sigabrt-build dual_route_bounded "$DUAL_ROUTE_NATIVE_SECS" \
     bash "$DUAL_ROUTE_NATIVE" "$sigabrt_dir" - llvm >"$sigabrt_dir/build.log" 2>&1; then
   dual_route_observe "$sigabrt_dir/llvm.exe" "$sigabrt_dir/run"
   if [ "$(cat "$sigabrt_dir/run.reason")" = signal ] &&
       [ "$(cat "$sigabrt_dir/run.status")" = none ] &&
       [ "$(cat "$sigabrt_dir/run.signal")" = "$sigabrt_num" ] &&
-      cmp -s "$work/expect/source_two_site_first_trap/stderr" "$sigabrt_dir/run.stderr" &&
+      bounded_compare cmp -s "$work/expect/source_two_site_first_trap/stderr" "$sigabrt_dir/run.stderr" &&
       [ ! -s "$sigabrt_dir/run.stdout" ] &&
       ! dual_route_judge "$work/expect/source_two_site_first_trap" "$sigabrt_dir/run"; then
     ok "SIGABRT control (standalone executable): observed signal $sigabrt_num (status=none, not 134) and rejected by trap judge"
@@ -784,13 +894,13 @@ mkdir -p "$work/ctl/sigabrt-launcher"
 copy_stage_inputs "$work/stage/first-unchecked" "$sigabrt_stage" llvm
 sed 's/call void @_exit(i32 134)/call void @abort()/g' \
   "$work/stage/first-unchecked/launcher.ll" >"$sigabrt_stage/launcher.ll"
-if ! cmp -s "$work/stage/first-unchecked/launcher.ll" "$sigabrt_stage/launcher.ll" &&
+if ! bounded_compare cmp -s "$work/stage/first-unchecked/launcher.ll" "$sigabrt_stage/launcher.ll" &&
     dual_route_build_and_verify "$sigabrt_stage" llvm "$work/ctl/sigabrt-launcher/build"; then
   dual_route_observe "$sigabrt_stage/llvm.exe" "$work/ctl/sigabrt-launcher/run"
   if [ "$(cat "$work/ctl/sigabrt-launcher/run.reason")" = signal ] &&
       [ "$(cat "$work/ctl/sigabrt-launcher/run.status")" = none ] &&
       [ "$(cat "$work/ctl/sigabrt-launcher/run.signal")" = "$sigabrt_num" ] &&
-      cmp -s "$work/expect/source_two_site_first_trap/stderr" "$work/ctl/sigabrt-launcher/run.stderr" &&
+      bounded_compare cmp -s "$work/expect/source_two_site_first_trap/stderr" "$work/ctl/sigabrt-launcher/run.stderr" &&
       [ ! -s "$work/ctl/sigabrt-launcher/run.stdout" ] &&
       ! dual_route_judge "$work/expect/source_two_site_first_trap" "$work/ctl/sigabrt-launcher/run"; then
     ok "SIGABRT control (aborting trap launcher): observed signal $sigabrt_num and rejected despite passing replay"
@@ -832,9 +942,6 @@ fi
 for spec in \
     "wrong-status|exit|0|none|$exact_trap_line\n|" \
     "signal-sigabrt|signal|none|$sigabrt_num|$exact_trap_line\n|" \
-    "inconsistent-signal-status|signal|134|$sigabrt_num|$exact_trap_line\n|" \
-    "inconsistent-exit-signal|exit|134|$sigabrt_num|$exact_trap_line\n|" \
-    "status-out-of-range|exit|256|none|$exact_trap_line\n|" \
     "no-newline|exit|134|none|$exact_trap_line|" \
     "extra-newline|exit|134|none|$exact_trap_line\n\n|" \
     "wrong-site|exit|134|none|$wrong_site_line\n|" \
@@ -849,6 +956,91 @@ for spec in \
     ok "judge rejects forged observation: $cname"
   fi
 done
+
+# The judge reads only a whole observation (bounded_observed, bounded_record,
+# _dual_route_whole_term): with one of the files dual_route_observe writes missing (an observer
+# killed before it wrote it, a disk that filled), its status empty or written with a leading zero,
+# or a termination no run has (an exit with a signal, among them status 0 with signal 6; a signal
+# with a status; status 256; signal 127), it judges nothing: exit 3 and a `tool-failed
+# observation` record naming those files (here in a log of the control's own), never a pass or a
+# difference. Each starts from the exact observation the judge accepts above.
+for whole in reason status signal stdout stderr empty-status zero-status exit-signal \
+    exit-0-signal-6 signal-status status-256 signal-127; do
+  wprefix=$(forge_obs "whole-$whole" exit 134 none "$exact_trap_line\n" '')
+  terms="$wprefix.{reason,status,signal}"
+  case "$whole" in
+    empty-status) : >"$wprefix.status"; record="malformed: $wprefix.status"; what="an empty status" ;;
+    zero-status) echo 0134 >"$wprefix.status"; record="malformed: $wprefix.status"; what="status 0134" ;;
+    exit-signal)
+      echo "$sigabrt_num" >"$wprefix.signal"
+      record="malformed: $terms (exit 134 $sigabrt_num)"; what="an exit 134 with signal $sigabrt_num" ;;
+    exit-0-signal-6)
+      echo 0 >"$wprefix.status"; echo 6 >"$wprefix.signal"
+      record="malformed: $terms (exit 0 6)"; what="an exit 0 with signal 6" ;;
+    signal-status)
+      echo signal >"$wprefix.reason"; echo "$sigabrt_num" >"$wprefix.signal"
+      record="malformed: $terms (signal 134 $sigabrt_num)"; what="a signal with status 134" ;;
+    status-256) echo 256 >"$wprefix.status"; record="malformed: $wprefix.status"; what="status 256" ;;
+    signal-127)
+      echo signal >"$wprefix.reason"; echo none >"$wprefix.status"; echo 127 >"$wprefix.signal"
+      record="malformed: $terms (signal none 127)"; what="signal 127" ;;
+    *) rm -- "$wprefix.$whole"; record="missing: $wprefix.$whole"; what="a missing $whole file" ;;
+  esac
+  judge_rc=0
+  (
+    BOUNDED_GATE_LOG="$judge_ctl/whole-$whole.log"
+    : >"$BOUNDED_GATE_LOG"
+    dual_route_judge "$work/expect/source_two_site_first_trap" "$wprefix" || true
+    echo judged
+  ) >"$judge_ctl/whole-$whole.out" 2>&1 || judge_rc=$?
+  if [ "$judge_rc" = 3 ] && has_match -Fx "tool-failed observation $record" <"$judge_ctl/whole-$whole.log" &&
+      ! has_match -Fx judged <"$judge_ctl/whole-$whole.out"; then
+    ok "judge: an observation with $what is INCOMPLETE, not a pass or a difference"
+  else
+    dual_route_show "judge on an observation with $what" "$judge_ctl/whole-$whole.out"
+    no "judge: an observation with $what gave status $judge_rc, not INCOMPLETE"
+  fi
+done
+
+# A capture that is not delivered whole is no observation (bounded_run, dual_route_observe): an
+# executable that writes one byte on stdout and exits 0, observed with bounded_run's copy of its
+# stdout sent to /dev/full (a full disk: `cat` fails with ENOSPC; the shim changes only that
+# destination), leaves no observation and a `capture-failed` record in the gate's log (here a log
+# of the control's own), and the judge is INCOMPLETE (exit 3, its stderr missing); observed
+# without the shim, the same run is judged a difference (its stray stdout byte).
+capture_ctl="$work/ctl/capture"
+mkdir -p "$capture_ctl/expect"
+printf '#!/bin/sh\nprintf x\n' >"$capture_ctl/stdout-byte"
+chmod +x "$capture_ctl/stdout-byte"
+printf 'exit\n' >"$capture_ctl/expect/reason"
+printf '0\n' >"$capture_ctl/expect/status"
+printf 'none\n' >"$capture_ctl/expect/signal"
+: >"$capture_ctl/expect/stderr"
+capture_rc=0
+(
+  BOUNDED_GATE_LOG="$capture_ctl/full.log"
+  : >"$BOUNDED_GATE_LOG"
+  cat() {
+    case "${1:-}" in
+      "$BOUNDED_DIR"/run.*/out) command cat "$@" >/dev/full ;;
+      *) command cat "$@" ;;
+    esac
+  }
+  dual_route_observe "$capture_ctl/stdout-byte" "$capture_ctl/full"
+  dual_route_judge "$capture_ctl/expect" "$capture_ctl/full" || true
+  echo judged
+) >"$capture_ctl/full.out" 2>&1 || capture_rc=$?
+delivered_rc=0
+dual_route_observe "$capture_ctl/stdout-byte" "$capture_ctl/delivered"
+dual_route_judge "$capture_ctl/expect" "$capture_ctl/delivered" || delivered_rc=$?
+if [ "$capture_rc" = 3 ] && has_match -E '^capture-failed .*\(exit 0\)' <"$capture_ctl/full.log" &&
+    has_match -Fx "tool-failed observation missing: $capture_ctl/full.stderr" <"$capture_ctl/full.log" &&
+    ! has_match -Fx judged <"$capture_ctl/full.out" && [ "$delivered_rc" = 1 ]; then
+  ok "judge: a stdout whose copy fails (a full disk) is INCOMPLETE; delivered, the same run differs"
+else
+  dual_route_show "judge on an observation whose stdout copy failed" "$capture_ctl/full.out"
+  no "judge: a failed stdout copy gave status $capture_rc (delivered: $delivered_rc), not INCOMPLETE"
+fi
 
 printf 'runner-failed\n' >"$judge_ctl/reason"
 printf 'none\n' >"$judge_ctl/status"
@@ -868,10 +1060,9 @@ ln -s -- "$root" "$mut_cli_dir/workspace"
 cp -- "$root/scripts/checks/compiler/native_unchecked_control.lean" "$mut_cli_dir/Main.lean"
 cp -- "$root/scripts/checks/compiler/native_unchecked_control.toml" "$mut_cli_dir/lakefile.toml"
 cp -- "$root/lean-toolchain" "$mut_cli_dir/lean-toolchain"
-if ! dual_route_bounded 1800 lake -d "$mut_cli_dir" build >"$mut_cli_dir/build.log" 2>&1; then
-  cat "$mut_cli_dir/build.log" >&2
-  echo "dual_route_harness: could not build the checked-publication control" >&2
-  exit 1
+if ! bounded_tool -c lake_class -l "$mut_cli_dir/build.log" dual:control-build \
+    dual_route_bounded 1800 lake -d "$mut_cli_dir" build >"$mut_cli_dir/build.log" 2>&1; then
+  setup_failed "$mut_cli_dir/build.log" "building the checked-publication control"
 fi
 mut_cli="$mut_cli_dir/.lake/build/bin/native-unchecked-control"
 
@@ -879,7 +1070,7 @@ mut_rc=0
 CONCRETE_DUAL_ROUTE_CLI="$mut_cli" \
   CONCRETE_TEST_MANIFEST="$manifest" \
   CONCRETE_DUAL_ROUTE_SKIP_CONTROLS=1 \
-  dual_route_bounded "$DUAL_ROUTE_NATIVE_SECS" \
+  nested_harness "$DUAL_ROUTE_NATIVE_SECS" \
   bash "$root/scripts/checks/compiler/dual_route_harness.sh" \
   >"$mut_cli_dir/harness.stdout" 2>"$mut_cli_dir/harness.stderr" || mut_rc=$?
 if [ "$mut_rc" -ne 0 ] &&
@@ -947,20 +1138,20 @@ if [ ! -e "$ctl_renamed/project/tests/manifest.tsv" ] && [ -f "$ctl_renamed/proj
   rc_renamed_ok=0
   CONCRETE_TEST_MANIFEST="$ctl_renamed/project/tests/$renamed_name" \
     CONCRETE_DUAL_ROUTE_SKIP_CONTROLS=only-copied-manifest \
-    dual_route_bounded "$DUAL_ROUTE_NATIVE_SECS" \
+    nested_harness "$DUAL_ROUTE_NATIVE_SECS" \
     bash "$root/scripts/checks/compiler/dual_route_harness.sh" \
     >"$ctl_renamed/carry.stdout" 2>"$ctl_renamed/carry.stderr" || rc_renamed_ok=$?
   rc_missing_default=0
   CONCRETE_TEST_MANIFEST="$ctl_renamed/project/tests/manifest.tsv" \
     CONCRETE_DUAL_ROUTE_SKIP_CONTROLS=1 \
-    dual_route_bounded 60 \
+    nested_harness 60 \
     bash "$root/scripts/checks/compiler/dual_route_harness.sh" \
     >"$ctl_renamed/default.stdout" 2>"$ctl_renamed/default.stderr" || rc_missing_default=$?
   printf 'fn main() -> u8 { return 20 + 21; }\n' >"$ctl_renamed/project/$answer_rel"
   rc_renamed_fail=0
   CONCRETE_TEST_MANIFEST="$ctl_renamed/project/tests/$renamed_name" \
     CONCRETE_DUAL_ROUTE_SKIP_CONTROLS=1 \
-    dual_route_bounded "$DUAL_ROUTE_NATIVE_SECS" \
+    nested_harness "$DUAL_ROUTE_NATIVE_SECS" \
     bash "$root/scripts/checks/compiler/dual_route_harness.sh" \
     >"$ctl_renamed/fail.stdout" 2>"$ctl_renamed/fail.stderr" || rc_renamed_fail=$?
   if [ "$rc_renamed_ok" -eq 0 ] &&
@@ -992,11 +1183,11 @@ awk -F '\t' -v OFS='\t' \
   '$1 == "source_two_site_second_trap" { sub(/^trap arithmeticOverflow 1 /, "trap arithmeticOverflow 0 ", $3) } { print }' \
   "$ctl_trap_idx/project/tests/$manifest_name" >"$ctl_trap_idx/project/tests/$manifest_name.new"
 mv -- "$ctl_trap_idx/project/tests/$manifest_name.new" "$ctl_trap_idx/project/tests/$manifest_name"
-if ! cmp -s "$manifest_tests_dir/$manifest_name" "$ctl_trap_idx/project/tests/$manifest_name"; then
+if ! bounded_compare cmp -s "$manifest_tests_dir/$manifest_name" "$ctl_trap_idx/project/tests/$manifest_name"; then
   rc_trap_idx=0
   CONCRETE_TEST_MANIFEST="$ctl_trap_idx/project/tests/$manifest_name" \
     CONCRETE_DUAL_ROUTE_SKIP_CONTROLS=1 \
-    dual_route_bounded "$DUAL_ROUTE_NATIVE_SECS" \
+    nested_harness "$DUAL_ROUTE_NATIVE_SECS" \
     bash "$root/scripts/checks/compiler/dual_route_harness.sh" \
     >"$ctl_trap_idx/harness.stdout" 2>"$ctl_trap_idx/harness.stderr" || rc_trap_idx=$?
   if [ "$rc_trap_idx" -ne 0 ] &&
@@ -1024,11 +1215,11 @@ awk -F '\t' -v OFS='\t' \
   '$1 == "source_two_site_second_trap" { sub(/^trap arithmeticOverflow 1 /, "trap abort 1 ", $3) } { print }' \
   "$ctl_trap_kind/project/tests/$manifest_name" >"$ctl_trap_kind/project/tests/$manifest_name.new"
 mv -- "$ctl_trap_kind/project/tests/$manifest_name.new" "$ctl_trap_kind/project/tests/$manifest_name"
-if ! cmp -s "$manifest_tests_dir/$manifest_name" "$ctl_trap_kind/project/tests/$manifest_name"; then
+if ! bounded_compare cmp -s "$manifest_tests_dir/$manifest_name" "$ctl_trap_kind/project/tests/$manifest_name"; then
   rc_trap_kind=0
   CONCRETE_TEST_MANIFEST="$ctl_trap_kind/project/tests/$manifest_name" \
     CONCRETE_DUAL_ROUTE_SKIP_CONTROLS=1 \
-    dual_route_bounded "$DUAL_ROUTE_NATIVE_SECS" \
+    nested_harness "$DUAL_ROUTE_NATIVE_SECS" \
     bash "$root/scripts/checks/compiler/dual_route_harness.sh" \
     >"$ctl_trap_kind/harness.stdout" 2>"$ctl_trap_kind/harness.stderr" || rc_trap_kind=$?
   if [ "$rc_trap_kind" -ne 0 ] &&
@@ -1058,11 +1249,11 @@ fn main() -> u8 {
     return a;
 }
 CON
-if ! cmp -s "$first_src" "$ctl_one_site/project/$first_rel"; then
+if ! bounded_compare cmp -s "$first_src" "$ctl_one_site/project/$first_rel"; then
   rc_one_site=0
   CONCRETE_TEST_MANIFEST="$ctl_one_site/project/tests/$manifest_name" \
     CONCRETE_DUAL_ROUTE_SKIP_CONTROLS=1 \
-    dual_route_bounded "$DUAL_ROUTE_NATIVE_SECS" \
+    nested_harness "$DUAL_ROUTE_NATIVE_SECS" \
     bash "$root/scripts/checks/compiler/dual_route_harness.sh" \
     >"$ctl_one_site/harness.stdout" 2>"$ctl_one_site/harness.stderr" || rc_one_site=$?
   if [ "$rc_one_site" -ne 0 ] &&
@@ -1100,11 +1291,11 @@ awk -F '\t' -v OFS='\t' -v hex="$three_site_hex" \
   '$1 == "source_two_site_second_trap" { $3 = "trap arithmeticOverflow 1 " hex } { print }' \
   "$ctl_three_sites/project/tests/$manifest_name" >"$ctl_three_sites/project/tests/$manifest_name.new"
 mv -- "$ctl_three_sites/project/tests/$manifest_name.new" "$ctl_three_sites/project/tests/$manifest_name"
-if ! cmp -s "$second_src" "$ctl_three_sites/project/$second_rel"; then
+if ! bounded_compare cmp -s "$second_src" "$ctl_three_sites/project/$second_rel"; then
   rc_three_sites=0
   CONCRETE_TEST_MANIFEST="$ctl_three_sites/project/tests/$manifest_name" \
     CONCRETE_DUAL_ROUTE_SKIP_CONTROLS=1 \
-    dual_route_bounded "$DUAL_ROUTE_NATIVE_SECS" \
+    nested_harness "$DUAL_ROUTE_NATIVE_SECS" \
     bash "$root/scripts/checks/compiler/dual_route_harness.sh" \
     >"$ctl_three_sites/harness.stdout" 2>"$ctl_three_sites/harness.stderr" || rc_three_sites=$?
   if [ "$rc_three_sites" -ne 0 ] &&
@@ -1133,7 +1324,7 @@ manifest_refusal_control() {
   mkdir -p "$log_dir"
   CONCRETE_TEST_MANIFEST="$target_manifest" \
     CONCRETE_DUAL_ROUTE_SKIP_CONTROLS=1 \
-    dual_route_bounded 60 \
+    nested_harness 60 \
     bash "$root/scripts/checks/compiler/dual_route_harness.sh" \
     >"$log_dir/harness.stdout" 2>"$log_dir/harness.stderr" || mrc=$?
   if [ "$mrc" -ne 0 ] && has_match -F "$expected_err" <"$log_dir/harness.stderr"; then
