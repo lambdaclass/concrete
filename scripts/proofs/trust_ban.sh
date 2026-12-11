@@ -25,7 +25,14 @@
 #      syntax extension, run no meta code, set no option and import nothing outside the library
 #      (the lexer reads what Lean reads only for syntax it knows). Every source under ConcreteChecks/
 #      (found on disk, not listed) obeys the compiler's word ban; that library runs meta code
-#      (elaborators, evaluated checks) and sets options, so for it E and X are what hold.
+#      (elaborators, evaluated checks) and sets options, so for it E and X are what hold. One
+#      exemption, keyed to two exact lines of ConcreteChecks/Exhaustive/Harness.lean (the unsafe
+#      `childPidUnsafe` and the `implemented_by` binding it to the opaque `childPid`; justified at
+#      where CHECKS_EXEMPT_FILE is set), withholds those lines only, each reported exactly once;
+#   U  for that exemption, in the examples workspace: `childPid` is implemented by `childPidUnsafe`,
+#      no other constant that can mention either is implemented by either, and no theorem, `example`
+#      or proposition-typed constant reaches either through the constants its type and value
+#      mention (theorems.lean, PROOF_MODE=dependents).
 #
 # IMPORT CONTROLS: unused and transitive-only imports, open namespaces, recursive/nonempty
 # populations, and comment/EOL-preserving idempotent header rewrites are checked by imports.py.
@@ -38,7 +45,10 @@
 # control may depend on sorryAx but not on a native axiom, and an `example` under a #guard_msgs
 # expecting a warning may not depend on sorryAx; an
 # `example` proved by `decide +native` planted in a module under ConcreteChecks/Certificate/
-# fails S and X through the same source inventory and rewrite as the libraries.
+# fails S and X through the same source inventory and rewrite as the libraries; an exempt line
+# written into another module, or a second time into its own file, fails S; a theorem, a
+# proposition-typed definition and an `example` reaching `childPid`, directly or through a
+# definition, and a second `implemented_by childPidUnsafe` fail U, and clean ones do not.
 set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/../checks/lib/gate_env.sh" || exit 2
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -183,10 +193,42 @@ W=$(scan_compiler "${COMPILER_SRC[@]}"); RC=$?
 # module moved there stays covered), scanned for the compiler's trust words.
 checks_sources() { (cd "$1" && find ConcreteChecks -name '*.lean' | LC_ALL=C sort); }
 scan_checks() { python3 "$PROOFS_DIR/lean_lex.py" scan-checks --code-re "$CODE_TRUST_WORD_RE" "$COMPILER_WORD_RE" "$@"; }
+# THE ONE EXEMPTION (coordinator ruling, 2026-12-11: an executable-only test harness may use
+# unsafe/implemented_by, provided no proof can depend on it). The exhaustive harness reads a child's
+# process id through `Exhaustive.Harness.childPid`, an opaque implemented by the unsafe
+# `childPidUnsafe`, because Lean 4.35's `IO.Process.Child.pid` leaks the child and its pipes on every
+# call (docs/project/upstream/lean-process-pid-leak.md; both go when the toolchain has the upstream
+# fix). The kernel sees `childPid` as an opaque constant with no definition to unfold, so nothing
+# can be proved about the value it returns, and no safe declaration can mention `childPidUnsafe`. What is exempt is
+# exactly these two source lines of that file, compared after the scan's whitespace trim: each must
+# be reported exactly once there, so a stale, moved or duplicated line fails the scan. The same
+# words anywhere else, in that file included, are still reported. The environment half of the
+# ruling is checked below (dependents): `childPid` is implemented by `childPidUnsafe` and by
+# nothing else, no other candidate is implemented by either, and no theorem, `example` or
+# proposition-typed constant of the workspace reaches either of them.
+CHECKS_EXEMPT_FILE=ConcreteChecks/Exhaustive/Harness.lean
+CHECKS_EXEMPT_LINES='unsafe def childPidUnsafe {cfg : IO.Process.StdioConfig} (child : @& IO.Process.Child cfg) : UInt32 :=
+@[implemented_by childPidUnsafe]'
+CHECKS_EXEMPT_DECLS='Exhaustive.Harness.childPid Exhaustive.Harness.childPidUnsafe'
+CHECKS_EXEMPT_IMPL=$'impl\tExhaustive.Harness.childPid\tExhaustive.Harness.childPidUnsafe'
+# unexempted PREFIX → the scan_checks report on stdin (sources named PREFIX + ConcreteChecks/…)
+# without the exempt lines of CHECKS_EXEMPT_FILE; an exempt line reported there other than exactly
+# once is reported, with every occurrence of it
+unexempted() {
+  EXEMPT="$CHECKS_EXEMPT_LINES" awk -v f="$1$CHECKS_EXEMPT_FILE" '
+    BEGIN { n = split(ENVIRON["EXEMPT"], ex, "\n"); for (i = 1; i <= n; i++) { want[ex[i]] = 1; seen[ex[i]] = 0 } }
+    { if (index($0, f ":") == 1) {
+        rest = substr($0, length(f) + 2)
+        if (match(rest, /^[0-9]+: /)) {
+          t = substr(rest, RLENGTH + 1)
+          if (t in want) { seen[t]++; held[t] = held[t] $0 "\n"; next } } }
+      print }
+    END { for (t in want) if (seen[t] != 1) printf "%s%s: the exempt line is reported %d times, not once: %s\n", held[t], f, seen[t], t }'
+}
 mapfile -t CHECKS_SRC < <(checks_sources .)
-W=$(scan_checks "${CHECKS_SRC[@]}"); RC=$?
+W=$(scan_checks "${CHECKS_SRC[@]}" | unexempted ""); RC=$?
 [ "$RC" = 0 ] && [ "${#CHECKS_SRC[@]}" -ge 100 ] && [ -z "$W" ] \
-  && ok "none of the ${#CHECKS_SRC[@]} ConcreteChecks sources spells a banned word" \
+  && ok "none of the ${#CHECKS_SRC[@]} ConcreteChecks sources spells a banned word, but for the exempt lines of $CHECKS_EXEMPT_FILE" \
   || no "ConcreteChecks source scan (rc=$RC) of ${#CHECKS_SRC[@]} files: $(printf '%s\n' "$W" | head -5 | tr '\n' '|')"
 
 cat > "$TMP/kernel-decide.lean" <<'EOF'
@@ -463,6 +505,13 @@ NCHECKS=$(grep -c "⟪example⟫ConcreteChecks/" "$TMP/examples.tsv")
 [ "$NEX" -ge 100 ] && [ "$NE" = "$NEX" ] && [ "$NCHECKS" -ge 100 ] && [ -z "$X" ] \
   && ok "all $NEX spec, evidence, compiler and ConcreteChecks examples ($NCHECKS of ConcreteChecks), kept as declarations, depend only on the standard axioms, the $NREF refusal controls among them on sorryAx too" \
   || no "examples: $NEX rewritten ($NCHECKS of ConcreteChecks), $NE in the environment; on other axioms: $(echo $X | cut -c1-300)"
+# The exemption's environment half, in the same workspace (every library and ConcreteChecks module,
+# examples kept as declarations): the exempt pair is bound as written, and no proof reaches it.
+D=$(cd "$EX" && PROOF_PKG=ConcreteChecks PROOF_MODE=dependents PROOF_TARGETS="$CHECKS_EXEMPT_DECLS" \
+  run_enumerator "$TMP/examples-enumerator.lean" 2> "$TMP/dependents.err" | grep -P '\t'); RC=$?
+[ "$RC" = 0 ] && [ "$D" = "$CHECKS_EXEMPT_IMPL" ] \
+  && ok "the exempt $CHECKS_EXEMPT_DECLS: one implemented_by pair, and no theorem, example or proposition reaches either" \
+  || no "exempt declarations (rc=$RC): expected only '$CHECKS_EXEMPT_IMPL', got '$(echo $D | cut -c1-300)' $(head -2 "$TMP/dependents.err" | tr '\n' ' ')"
 
 echo "=== negative controls ==="
 python3 "$PROOFS_DIR/test_lean_lex.py" > "$TMP/lexer-tests.log" 2>&1; RC=$?
@@ -661,7 +710,7 @@ mkdir -p "$PLANT" && cp -r ConcreteChecks "$PLANT"/ \
   || { no "could not plant the ConcreteChecks control"; finish; }
 LINE=$(wc -l < "$PLANT/$PLANTED")
 mapfile -t PLANT_SRC < <(checks_sources "$PLANT")
-W=$(scan_checks "${PLANT_SRC[@]/#/$PLANT/}"); RC=$?
+W=$(scan_checks "${PLANT_SRC[@]/#/$PLANT/}" | unexempted "$PLANT/"); RC=$?
 [ "$RC" = 0 ] && [ "$W" = "$PLANT/$PLANTED:$LINE: example : 2 + 2 = 4 := by decide +native" ] \
   && ok "control: S reports the planted ConcreteChecks example, and only it" \
   || no "control: the ConcreteChecks scan (rc=$RC) of the planted copy reported '$W'"
@@ -674,6 +723,60 @@ X=$(nonstandard "$TMP/plant.tsv" "$TMP/ex-refused.txt")
   && has_match -F "«⟪example⟫$PLANTED:$LINE» (" <<<"$X" \
   && ok "control: X reports the planted ConcreteChecks example, and only it ($X)" \
   || no "control: planted ConcreteChecks rewrite: $NEX renamed (expected $((NCHECKS + 1))), reported '$X' $(grep -m3 error "$TMP/plant-build.log" | tr '\n' ' ')"
+# The exemption is keyed to its lines in its file: in a copy of that file and of another module, an
+# exempt line written into the other module, or written a second time into the exempt file, is
+# reported (each copy changes one thing; the exempt file's own two lines stay withheld otherwise).
+exempt_control() { # NAME FILE TEXT EXPECTED: TEXT appended to the copy of FILE, then the two copies scanned
+  local dir="$TMP/exempt-$1/" other=ConcreteChecks/Certificate/ManifestDecode.lean w rc
+  mkdir -p "$dir$(dirname "$CHECKS_EXEMPT_FILE")" "$dir$(dirname "$other")"
+  cp "$CHECKS_EXEMPT_FILE" "$dir$CHECKS_EXEMPT_FILE" && cp "$other" "$dir$other" \
+    && printf '%s\n' "$3" >> "$dir$2" || { no "control: could not write the $1 exemption control"; return; }
+  w=$(scan_checks "$dir$CHECKS_EXEMPT_FILE" "$dir$other" | unexempted "$dir"); rc=$?
+  local expected=${4//@DIR@/$dir}; expected=${expected//@LINE@/$(wc -l < "$dir$2")}
+  [ "$rc" = 0 ] && [ "$w" = "$expected" ] && ok "control: the exemption does not cover $1" \
+    || no "control: the exemption with $1 (rc=$rc) reported '$w', not '$expected'"
+}
+EXEMPT_IMPL_LINE=$(sed -n 2p <<<"$CHECKS_EXEMPT_LINES")
+EXEMPT_IMPL_AT=$(grep -nxF "$EXEMPT_IMPL_LINE" "$CHECKS_EXEMPT_FILE" | cut -d: -f1)
+exempt_control "an exempt line in another module" ConcreteChecks/Certificate/ManifestDecode.lean \
+  "$(head -1 <<<"$CHECKS_EXEMPT_LINES")" \
+  "@DIR@ConcreteChecks/Certificate/ManifestDecode.lean:@LINE@: $(head -1 <<<"$CHECKS_EXEMPT_LINES")"
+exempt_control "a second copy of an exempt line in its file" "$CHECKS_EXEMPT_FILE" "$EXEMPT_IMPL_LINE" \
+  "@DIR@$CHECKS_EXEMPT_FILE:$EXEMPT_IMPL_AT: $EXEMPT_IMPL_LINE
+@DIR@$CHECKS_EXEMPT_FILE:@LINE@: $EXEMPT_IMPL_LINE
+@DIR@$CHECKS_EXEMPT_FILE: the exempt line is reported 2 times, not once: $EXEMPT_IMPL_LINE"
+# The dependents leg's own control, through the production route (the checks enumerator, examples
+# rewritten by lean_lex.py): a theorem, a proposition-typed definition, an `example` and a theorem
+# about a definition that uses the exempt opaque are reported, and so is a second implemented_by
+# naming the unsafe implementation; a theorem and an `example` that use neither, and a definition
+# computing with the opaque, are not.
+mkdir -p "$TMP/dep-src" "$TMP/dep"
+cat > "$TMP/dep-src/C.lean" <<'EOF'
+theorem ConcreteChecksControl.usesPid {cfg : IO.Process.StdioConfig} (c : IO.Process.Child cfg) :
+    Exhaustive.Harness.childPid c = Exhaustive.Harness.childPid c := rfl
+def ConcreteChecksControl.propPid {cfg : IO.Process.StdioConfig} (c : IO.Process.Child cfg) :
+    Exhaustive.Harness.childPid c = Exhaustive.Harness.childPid c := rfl
+def ConcreteChecksControl.dataPid {cfg : IO.Process.StdioConfig} (c : IO.Process.Child cfg) : UInt32 :=
+  Exhaustive.Harness.childPid c + 1
+theorem ConcreteChecksControl.viaData {cfg : IO.Process.StdioConfig} (c : IO.Process.Child cfg) :
+    ConcreteChecksControl.dataPid c = ConcreteChecksControl.dataPid c := rfl
+example {cfg : IO.Process.StdioConfig} (c : IO.Process.Child cfg) :
+    Exhaustive.Harness.childPid c = Exhaustive.Harness.childPid c := rfl
+@[implemented_by Exhaustive.Harness.childPidUnsafe]
+opaque ConcreteChecksControl.otherPid {cfg : IO.Process.StdioConfig} (child : @& IO.Process.Child cfg) : UInt32
+theorem ConcreteChecksControl.clean : 1 = 1 := rfl
+example : 1 = 1 := rfl
+EOF
+python3 "$PROOFS_DIR/lean_lex.py" examples "$TMP/dep-src" "$TMP/dep" C.lean > /dev/null 2>&1
+D=$(PROOF_PKG=ConcreteChecks PROOF_TARGETS="$CHECKS_EXEMPT_DECLS" population dependents "$TMP/dep/C.lean" 2> "$TMP/dep.err" \
+  | grep -P '\t' | LC_ALL=C sort); RC=$?
+EXPECT=$(printf '%s\n' "$CHECKS_EXEMPT_IMPL" \
+  $'impl\tConcreteChecksControl.otherPid\tExhaustive.Harness.childPidUnsafe' \
+  $'uses\tConcreteChecksControl.propPid' $'uses\tConcreteChecksControl.usesPid' \
+  $'uses\tConcreteChecksControl.viaData' $'uses\t«⟪example⟫C.lean:9»' | LC_ALL=C sort)
+[ "$RC" = 0 ] && [ "$D" = "$EXPECT" ] \
+  && ok "control: theorems, a proposition and an example reaching the exempt declarations, directly or through a definition, and a second implemented_by are reported; clean ones and a computing definition are not" \
+  || no "control: dependents (rc=$RC) reported '$(echo $D)', not '$(echo $EXPECT)' $(grep -m2 error "$TMP/dep.err" | tr '\n' ' ')"
 # Narrowed tactic-ban controls (R-0724 item 2, 2026-11-28 owner decision):
 # a macro in Spec still fails, a macro in Tactics passes, and unsafe/trust-bypassing
 # declarations in Tactics still fail.
