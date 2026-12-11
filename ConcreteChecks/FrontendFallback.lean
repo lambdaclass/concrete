@@ -120,7 +120,8 @@ def closure (env : Environment) (start : List Name) (exempt : List Name) :
           seen := seen.insert c
           parent := parent.insert c n
           queue := queue.push c
-    | some (.extern ..) => pure ()
+    -- A declaration the runtime implements natively has no body to walk.
+    | some _ => pure ()
     | none => if start.contains n then throw s!"{n}: no compiled code"
   return (queue, parent)
 
