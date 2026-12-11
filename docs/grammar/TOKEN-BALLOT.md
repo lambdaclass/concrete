@@ -77,7 +77,7 @@ The draft checks the statement boundary of a body-leading `match`, including its
 ## Slice 2 literals
 
 The draft scanner exercises these decisions from slice 2. The production lexer currently refuses
-`1_000` and `'\xff'`. R-0722 owns their implementation. [Slice 2 literal work](../../ROADMAP.md#r-0722)
+`1_000`, `'\x41'`, `'\xff'` and `"\u{41}"`. R-0722 owns their implementation. [Slice 2 literal work](../../ROADMAP.md#r-0722)
 
 Digit separators may occur between digits, including in nondecimal integers. `0xff_ff` is accepted. Uppercase hex digits, `0x_ff`, adjacent separators and trailing separators are refused. A suffix supplies a type only where the surrounding expression supplies none. `255u8` is redundant in a `u8` return or initializer. [Suffix typing](../decisions.md#decided-2026-11-08-language-literals)
 
