@@ -7,7 +7,7 @@ import ConcreteSpec.Proofs.Memory
 namespace Concrete.Memory
 
 open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
-open Concrete.Contracts (Steps Semantics)
+open ConcreteSpec.Transition (Steps Semantics)
 
 namespace BindReturn
 
@@ -41,7 +41,7 @@ private def start : State := ⟨⟨mir.entry, ⟨0⟩, 0, [], [], [], [], [], []
 private def opened : State := {start with live := [⟨0⟩]}
 private def value : Language.operands.Val := .scalar (.int .u8 42)
 private def stored : State := {opened with initialized := [⟨0⟩], virtualValues := [(⟨0⟩, value)]}
-private def result : Concrete.Contracts.Observation := .returned 42 ByteArray.empty
+private def result : ConcreteSpec.Transition.Observation := .returned 42 ByteArray.empty
 
 /-- The entry has the same fresh bind as the returning control; its successor
 is a silent self-loop. -/
@@ -457,7 +457,7 @@ private theorem loop_correspondence : LocalCorrespondence (language := Language)
 /-- The correspondence constructs a cofinal MIR run through the inserted begin. -/
 theorem looping_diverges : ∃ m, lowerGraph (language := Language) looping = .ok m ∧
     target.diverges m physicalLoop ∧ ∃ matching, source.diverges looping matching ∧
-      Concrete.Contracts.SameInfiniteTrace (fun i => source.trace looping (matching i))
+      ConcreteSpec.Transition.SameInfiniteTrace (fun i => source.trace looping (matching i))
         (fun i => target.trace m (physicalLoop i)) :=
   ⟨loopMemory, by with_unfolding_all rfl, physicalLoop_run, loop_correspondence.divergence physicalLoop_run⟩
 

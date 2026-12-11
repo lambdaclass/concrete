@@ -12,7 +12,8 @@ A realized chain (`SlotSeq.Realizes`, obtained from a chain witness by
 and accepted contract. This module composes those handoffs into source safety and
 behavioral refinement by the emitted LCB output, for every Slice 0 bundle and on any pass
 lists, from the realized handoffs alone: each pass block's postcondition (`PassPostLang`) preserves the project
-and refines its input (`foldPasses_refines`).
+and refines its input (`foldPasses_refines`; at the metered SSA point, on the carried program,
+`foldMeteredPasses_refines`).
 
 The LCB observation model has no exhaustion observation (`lcbResult_ne_resourceExhausted`),
 so the Memory execution matched to a terminating LCB execution does not end in exhaustion
@@ -22,7 +23,7 @@ exhaust their resources; the composition says nothing about them.
 
 namespace Concrete.Slice0EndToEnd
 
-open Concrete.Contracts Concrete.Interfaces
+open Concrete.Contracts ConcreteSpec.Transition Concrete.Interfaces
 open ConcreteSpec.Core ConcreteSpec.Core.SourcePathSpan ConcreteSpec.StageInterface
 open ConcreteSpec.StageGrammar
 
@@ -56,12 +57,12 @@ theorem lcbResult_ne_resourceExhausted {profile : Profile} {E : Type} {project :
       | long bits => cases result
       | word bits =>
         change (if bits.toNat < 256 then
-            some (Contracts.Observation.returned (UInt8.ofNat bits.toNat) ByteArray.empty)
+            some (ConcreteSpec.Transition.Observation.returned (UInt8.ofNat bits.toNat) ByteArray.empty)
           else
             (output.sites[bits.toNat - 256]?).bind fun entry =>
               (runtimeSite project entry.origin).bind fun site =>
-                some (Contracts.Observation.trapped 134 entry.kind site
-                  (renderTrapLine entry.kind site).toUTF8)) = some o at result
+                some (ConcreteSpec.Transition.Observation.trapped 134 entry.kind site
+                  (ConcreteSpec.Transition.renderTrapLine entry.kind site).toUTF8)) = some o at result
         split at result
         · cases result
           intro h
@@ -86,7 +87,7 @@ target results are never `.resourceExhausted`. The MIR → Memory contract match
 ordinary Memory result, so no separate no-exhaustion premise is needed. -/
 theorem LowersMemory.refines_through {slice : Slice} {profile : Profile} {C : Type}
     {V : Semantics C (sliceLanguage slice).operands.Event}
-    {W : C → V.State → Contracts.Observation → Prop}
+    {W : C → V.State → ConcreteSpec.Transition.Observation → Prop}
     {mir : MIR (sliceLoweringLanguage slice) profile}
     {memory : Memory (sliceLoweringLanguage slice) profile} {c : C}
     (contract : LowersMemory (language := sliceLanguage slice) mir memory)
@@ -96,7 +97,7 @@ theorem LowersMemory.refines_through {slice : Slice} {profile : Profile} {C : Ty
     BehaviorRefinement (MIR.Execution (language := sliceLanguage slice)) V
       (MIR.Execution (language := sliceLanguage slice)).result W mir c := by
   intro safe
-  obtain ⟨leftTerm, leftDiv, safeMemory⟩ := contract.2.2.2.2.2.2.2.2.2.2.1 safe
+  obtain ⟨leftTerm, leftDiv, safeMemory⟩ := contract.2.2.2.2.2.2.2.2.2.2 safe
   obtain ⟨rightTerm, rightDiv, safeTarget⟩ := right safeMemory
   refine ⟨?_, ?_, safeTarget⟩
   · intro q o reached finished
@@ -114,7 +115,7 @@ end Concrete.Slice0EndToEnd
 
 namespace Concrete.Chain
 
-open Concrete.Contracts Concrete.Interfaces
+open Concrete.Contracts ConcreteSpec.Transition Concrete.Interfaces
 open ConcreteSpec.Core ConcreteSpec.Core.SourcePathSpan ConcreteSpec.StageInterface
 open ConcreteSpec.StageGrammar
 open Concrete.Slice0EndToEnd (LCBProfile SourceLCBRefines)
@@ -148,6 +149,26 @@ theorem foldPasses_refines {language : CoreLanguage} {lang : LoweringLanguage la
     have after := foldPasses_refines rest tail
     exact ⟨after.1.trans post.2.1, behaviorTrans post.2.2.2.2.2.2 after.2⟩
 
+/-- A realized metered SSA pass block preserves the project and refines its input program, on
+any pass list: each member's accepted postcondition (`PassPostLang`) on the carried program does.
+The work beside the program is not observed. -/
+theorem foldMeteredPasses_refines {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile} :
+    (passes : List (MeteredPass lang profile)) → {x y : AtLang lang profile .ssa × Nat} →
+      (foldMeteredPasses (language := language) passes).Corresponds x y →
+      AtLang.project y.1 = AtLang.project x.1 ∧
+        BehaviorRefinement (AtLang.Execution (language := language) .ssa)
+          (AtLang.Execution (language := language) .ssa)
+          (AtLang.Execution (language := language) .ssa).result
+          (AtLang.Execution (language := language) .ssa).result x.1 y.1
+  | [], x, _, same => by
+    cases (same : x = _)
+    exact ⟨rfl, behaviorRefl x.1⟩
+  | _ :: rest, _, _, corresponds => by
+    obtain ⟨_, _, ⟨_, ⟨⟨_, post⟩, _⟩, _⟩, tail⟩ := corresponds
+    have after := foldMeteredPasses_refines rest tail
+    exact ⟨after.1.trans post.2.1, behaviorTrans post.2.2.2.2.2.2 after.2⟩
+
 private theorem stage_corresponds {A R B : Type} {edge : Stage A R B} {x : A} {y : B}
     (h : (Pipeline.next edge .done).Corresponds x y) :
     Graph edge.run x y ∧ edge.Accepts x y := by
@@ -171,7 +192,7 @@ theorem lowering_refines {target : Backend.LCB.Target} {maxSlots maxStack maxWor
   cases (last : emitted = output)
   have mirPasses := foldPasses_refines _ mirBlock
   have memoryPasses := foldPasses_refines _ memoryBlock
-  have ssaPasses := foldPasses_refines _ ssaBlock
+  have ssaPasses := foldMeteredPasses_refines _ ssaBlock
   have birPasses := foldPasses_refines _ birBlock
   have lowersMemory := (stage_corresponds lowered).2.2.1.1
   have buildsSSA := (stage_corresponds built).2.2.1.1

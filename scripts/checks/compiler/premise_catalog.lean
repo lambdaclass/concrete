@@ -588,16 +588,17 @@ private def stageDischargeMatches (proposition theoremName : Name) : MetaM Bool 
     let expected ← Meta.mkForallFVars args (contract.value.beta args)
     Meta.withReducible <| Meta.isDefEq proof.type expected
 
--- The SSA edge discharge: the behavior conjunct of BuildsSSA on the reference producer.
+-- The SSA edge discharge: the behavior conjunct of BuildsSSA on the reference producer, at the
+-- SSA carrier it hands on beside the work it left (`SSA … × Nat`).
 private def memoryContract : Prop :=
   ∀ {slice : Slice} {profile : Concrete.Interfaces.Profile} (passes : Passes slice profile),
-    passes.buildSSA = Concrete.Memory.ReferenceSSA.buildSSA →
+    passes.buildSSA = Concrete.Memory.ReferenceSSA.buildSSAWithWork →
     ∀ memory ssa, memory.HandoffWF (language := sliceLanguage slice) →
       (registry passes).buildSSA.run memory = .ok ssa →
       BehaviorRefinement (Memory.Execution (language := sliceLanguage slice))
         (SSA.Execution (language := sliceLanguage slice))
         (Memory.Execution (language := sliceLanguage slice)).result
-        (SSA.Execution (language := sliceLanguage slice)).result memory ssa
+        (SSA.Execution (language := sliceLanguage slice)).result memory ssa.1
 
 -- The composed Slice 0 theorem, written against an independently assembled production bundle.
 private def checkerPasses (profile : Concrete.Interfaces.Profile) : Passes slice0 profile where
@@ -607,7 +608,7 @@ private def checkerPasses (profile : Concrete.Interfaces.Profile) : Passes slice
   lowerCore := Concrete.Core.LowerMIR.lowerCore
   lowerUnchecked := Concrete.Core.LowerMIR.lowerUnchecked
   lowerMemory := Concrete.Memory.Validate.lowerMemory
-  buildSSA := Concrete.Memory.ReferenceSSA.buildSSA
+  buildSSA := Concrete.Memory.ReferenceSSA.buildSSAWithWork
   buildBIR := Concrete.BIR.Build.build
   emit := Concrete.Backend.ValidateEmit.emit (language := sliceLanguage slice0)
 

@@ -1,3 +1,4 @@
+import Concrete.Core.OwnerCorrespondence
 import Concrete.BIR.Build
 import Concrete.Memory.ReferenceSSAValidation
 import ConcreteChecks.KernelRefl
@@ -19,7 +20,7 @@ example :
     let core := elaboratedReturn 256
     edge.inputInvariant (.core core) ∧
       ∃ failure, edge.run (.core core) = .error failure ∧ edge.refusal (.core core) failure := by
-  let reason := ConcreteSpec.Admission.Refusal.atPosition 0 (.literalOutOfRange .u8 256)
+  let reason := ConcreteSpec.Admission.Refusal.atPosition 0 (.operand 0) (.literalOutOfRange .u8 256)
   refine ⟨⟨rfl, returnedCoreWF 256, _, representsReturn 256⟩, _, rfl, rfl, ?_, _, reason, representsReturn 256, rfl, rfl⟩
   exact fun accepted => return256IllTyped accepted.1.2.1
 
@@ -174,7 +175,7 @@ private def literalBIR : BIR returnLowering testProfile :=
 private def literalRegisters : MemoryRegisters earlyFixtureLanguage testProfile :=
   {ownerFixtureStart with frame := earlyEntry}
 
-private def literalResult : Concrete.Contracts.Observation := .returned 42 ByteArray.empty
+private def literalResult : ConcreteSpec.Transition.Observation := .returned 42 ByteArray.empty
 
 private def literalRegisterSSA : SSA returnLowering testProfile :=
   ⟨elaborationSource.project, earlyEntry, literalSignatures,
@@ -229,7 +230,7 @@ private theorem literalCoreReaches :
         change Option.bind p.final? _ = none
         rw [active]
         rfl
-    · change Concrete.Contracts.TracePrefix (literalCoreExecution.trace literalCore (frame p))
+    · change ConcreteSpec.Transition.TracePrefix (literalCoreExecution.trace literalCore (frame p))
           (literalCoreExecution.trace literalCore (frame (next p)))
       rw [trace, afterTrace]
       exact ⟨[], rfl⟩
@@ -290,10 +291,7 @@ private theorem literalUnchecked :
     LowersUnchecked (language := earlyFixtureLanguage) literalCore literalMIR := by
   with_unfolding_all
     obtain ⟨reached, finite, result, trace⟩ := literalCoreReaches
-    refine ⟨(ConcreteSpec.Admission.checkStatic_iff (returnedCoreWF 42)).1 rfl, rfl, rfl, ⟨fun _ h => h, fun _ h => h⟩, literalConsumes, ⟨⟨?_, nofun⟩, rfl⟩, ?_⟩
-    · intro fn locals graph present
-      cases List.mem_singleton.mp present
-      exact nofun
+    refine ⟨(ConcreteSpec.Admission.checkStatic_iff (returnedCoreWF 42)).1 rfl, rfl, rfl, ⟨fun _ h => h, fun _ h => h⟩, literalConsumes, ⟨checkOwnerMutability_iff.mp (by decide +kernel), rfl⟩, ?_⟩
     apply refinesToTerminal literalCoreExecution literalMIRExecution reached literalRegisters literalResult
       finite result
     · with_unfolding_all rfl
@@ -311,7 +309,9 @@ private theorem literalMemory_functions :
   with_unfolding_all rfl
 
 set_option maxRecDepth 4096 in
-private theorem literalMemoryContract : LowersMemory (language := earlyFixtureLanguage) literalMIR literalMemory := by
+private theorem literalMemoryContract :
+    LowersMemory (language := earlyFixtureLanguage) literalMIR literalMemory ∧
+      literalMemory.CheckpointRefinement (language := earlyFixtureLanguage) literalMIR := by
   have retains : RetainsTypedRoots literalMIR literalMemory :=
     ⟨.cons nofun .nil, by rw [literalMemory_functions]; exact .cons nofun .nil,
      fun _ _ _ h => by cases List.mem_singleton.mp h; exact .nil,
@@ -340,10 +340,10 @@ private theorem literalMemoryContract : LowersMemory (language := earlyFixtureLa
       · intro fn classes place present member
         cases List.mem_singleton.mp present
         cases member
-    refine ⟨rfl, rfl, ⟨fun _ h => h, fun _ h => h⟩, layout, ⟨rfl, rfl⟩, promotes, retains, nofun,
+    refine ⟨⟨rfl, rfl, ⟨fun _ h => h, fun _ h => h⟩, layout, ⟨rfl, rfl⟩, promotes, retains, nofun,
       literalTables, literalTables,
       matchingRefinement (language := earlyFixtureLanguage) (refinesToTerminal literalMIRExecution literalMemoryExecution literalRegisters literalRegisters literalResult
-        ⟨literalRegisters, by with_unfolding_all rfl, .nil _⟩ sourceFinal targetFinal (fun _ h => h) (fun _ h => (Option.some.inj h).symm) rfl), ?_⟩
+        ⟨literalRegisters, by with_unfolding_all rfl, .nil _⟩ sourceFinal targetFinal (fun _ h => h) (fun _ h => (Option.some.inj h).symm) rfl)⟩, ?_⟩
     intro _
     refine ⟨⟨fun p q => p = q, fun _ _ => 0, ?_, ?_, ?_⟩, ?_⟩
     · intro q atEntry
@@ -428,7 +428,7 @@ example (route : Route) :
   have lowerCore : LowersCore (language := earlyFixtureLanguage) ⟨literalCore, []⟩ literalMIR := literalUnchecked.2
   have back :
       (Pipeline.next (registry literalReturnPasses).buildBIR
-        (.next (registry literalReturnPasses).emit .done)).Corresponds literalSSA (lcbReturnJob 42) := by
+        (.next (registry literalReturnPasses).emit .done)).Corresponds (literalSSA, testProfile.maxSSAWork) (lcbReturnJob 42) := by
     exact ⟨literalBIR, by with_unfolding_all rfl, ⟨birWF, ⟨literalBIRContract, rfl⟩, trivial⟩,
       lcbReturnJob 42, by with_unfolding_all rfl,
       ⟨⟨literalBIR, literalLCBContract⟩, ⟨by decide, literalLCBContract⟩, trivial⟩, rfl⟩
@@ -438,15 +438,17 @@ example (route : Route) :
       pendingReturn, rfl, ⟨parsedReturnDomain.2.2.2.2 _ elaborates, elaborates, trivial⟩,
       ⟨literalCore, []⟩, by with_unfolding_all rfl, ⟨admitted, ⟨rfl, _, rfl, checked⟩, trivial⟩,
       literalMIR, rfl, ⟨literalMIRHandoff, lowerCore, trivial⟩,
-      literalMemory, rfl, ⟨literalHandoff, ⟨literalMemoryContract, rfl⟩, trivial⟩,
-      literalSSA, by with_unfolding_all rfl, ⟨ssaWF, ⟨literalSSAContract, rfl⟩, trivial⟩, back⟩
+      literalMemory, rfl, ⟨literalHandoff, ⟨literalMemoryContract.1, rfl⟩, trivial⟩,
+      (literalSSA, testProfile.maxSSAWork), by with_unfolding_all rfl,
+      ⟨⟨ssaWF, Nat.le_refl _⟩, ⟨literalSSAContract, rfl⟩, trivial⟩, back⟩
   · exact ⟨ready, returnStream, rfl, ⟨⟨front.2.1, front.tokensOrdered, rfl⟩, front, trivial⟩,
       parsedReturn, literalParserRun literalReturnPasses, ⟨parsedReturnDomain, parse, trivial⟩,
       pendingReturn, rfl, ⟨parsedReturnDomain.2.2.2.2 _ elaborates, elaborates, trivial⟩,
       literalCore, rfl, ⟨⟨rfl, returnedCoreWF 42, fragment⟩, ⟨rfl, rfl⟩, trivial⟩,
       literalCore, by with_unfolding_all rfl, ⟨⟨rfl, static⟩, rfl, trivial⟩,
       literalMIR, rfl, ⟨literalMIRHandoff, literalUnchecked, trivial⟩,
-      literalMemory, rfl, ⟨literalHandoff, ⟨literalMemoryContract, rfl⟩, trivial⟩,
-      literalSSA, by with_unfolding_all rfl, ⟨ssaWF, ⟨literalSSAContract, rfl⟩, trivial⟩, back⟩
+      literalMemory, rfl, ⟨literalHandoff, ⟨literalMemoryContract.1, rfl⟩, trivial⟩,
+      (literalSSA, testProfile.maxSSAWork), by with_unfolding_all rfl,
+      ⟨⟨ssaWF, Nat.le_refl _⟩, ⟨literalSSAContract, rfl⟩, trivial⟩, back⟩
 
 end StageInterfaceControls

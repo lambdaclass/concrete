@@ -8,7 +8,7 @@ lemmas for every stage's refinement proof. -/
 
 namespace Concrete.Memory
 
-open Concrete.Contracts (Steps Semantics TracePrefix)
+open ConcreteSpec.Transition (Steps Semantics TracePrefix)
 
 theorem finite_invariant {A E : Type} (sem : Semantics A E) (program : A) (P : sem.State → Prop)
     (initial : ∀ q, sem.initial program q → P q)

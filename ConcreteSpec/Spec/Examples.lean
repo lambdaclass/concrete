@@ -92,7 +92,7 @@ def moveThenConsume : Program :=
 
 example : check moveThenConsume = true := by decide
 
-example : run moveThenConsume 10 = .exit 42 := by decide
+example : run moveThenConsume 10 = .done (.returned 42) := by decide
 
 /-- Refused: `t` is used after it was moved into `u` (OWN-1).
 ```
@@ -169,7 +169,7 @@ def copyTwice : Program :=
 
 example : check copyTwice = true := by decide
 
-example : run copyTwice 10 = .exit 0 := by decide
+example : run copyTwice 10 = .done (.returned 0) := by decide
 
 /-- Refused: `x` is bound and never used (OWN-5).
 ```
@@ -201,7 +201,7 @@ def destructureAdd : Program :=
 
 example : check destructureAdd = true := by decide
 
-example : run destructureAdd 10 = .exit 42 := by decide
+example : run destructureAdd 10 = .done (.returned 42) := by decide
 
 /-- Refused: the pattern does not name field `b` (PAT-5).
 ```
@@ -233,7 +233,7 @@ def wildcardField : Program :=
 
 example : check wildcardField = true := by decide
 
-example : run wildcardField 10 = .exit 42 := by decide
+example : run wildcardField 10 = .done (.returned 42) := by decide
 
 /-- Refused (Q6.1, Q6.2, Q6.4; ARITH-13, OD118): `a` and `b` are immutable `let`s of literals, so
 they are statically known, and `a + b` is known to overflow `u8`. The refusal is justified: run
@@ -253,7 +253,8 @@ def overflowTrap : Program :=
 
 example : check overflowTrap = false := by decide
 
-example : run overflowTrap 10 = .trap .arithmeticOverflow := by decide
+example : run overflowTrap 10 =
+    .done (.trapped .overflow ⟨2⟩) := by decide
 
 /-- Refused for the same reason in a position whose value is never used (Q6.4: all written code
 is checked): the known overflow is dropped by `_`, and the program would otherwise exit 42.
@@ -287,7 +288,8 @@ def fieldOverflowTrap : Program :=
 
 example : check fieldOverflowTrap = false := by decide
 
-example : run fieldOverflowTrap 10 = .trap .arithmeticOverflow := by decide
+example : run fieldOverflowTrap 10 =
+    .done (.trapped .overflow ⟨2⟩) := by decide
 
 /-- Refused: an ownership transfer keeps the facts for the receiving binding (Q6.2 as amended).
 `p` is moved into `q`, which may no longer read `p` (OWN-1), and `q` carries `p`'s field facts.
@@ -308,7 +310,8 @@ def fieldOverflowMoved : Program :=
 
 example : check fieldOverflowMoved = false := by decide
 
-example : run fieldOverflowMoved 10 = .trap .arithmeticOverflow := by decide
+example : run fieldOverflowMoved 10 =
+    .done (.trapped .overflow ⟨3⟩) := by decide
 
 /-- Accepted with the facts in range: the known sum fits, and the program exits with it. The
 known field values make no program with a fitting sum fail to check. -/
@@ -320,7 +323,7 @@ def fieldSumFits : Program :=
 
 example : check fieldSumFits = true := by decide
 
-example : run fieldSumFits 10 = .exit 255 := by decide
+example : run fieldSumFits 10 = .done (.returned 255) := by decide
 
 /-- **An overflow from an input is refused** (no hidden traps, decision of 2026-11-06, Q1). The
 checker does not know an input's value, so it bounds `x` by its type, `0 ≤ x ≤ 255`, and `x + 100`
@@ -343,9 +346,10 @@ def add100 : List Stmt := [.let_ (.name s₂) u8 (.add (.copy x₀) (.int .u8 10
 
 example : bodyOkB decls inputCtx add100 (.ret (.copy s₂)) = false := by decide
 
-example : runBody decls 10 (inputEnv 200) add100 (.ret (.copy s₂)) = .trap .arithmeticOverflow := by decide
+example : runBody decls 10 0 (inputEnv 200) add100 (.ret (.copy s₂)) =
+    .done (.trapped .overflow ⟨0⟩) := by decide
 
-example : runBody decls 10 (inputEnv 1) add100 (.ret (.copy s₂)) = .exit 101 := by decide
+example : runBody decls 10 0 (inputEnv 1) add100 (.ret (.copy s₂)) = .done (.returned 101) := by decide
 
 /-- Accepted: the type bound of the input is evidence enough when the sum always fits.
 ```
@@ -357,7 +361,7 @@ def add0 : List Stmt := [.let_ (.name s₂) u8 (.add (.copy x₀) (.int .u8 0))]
 
 example : bodyOkB decls inputCtx add0 (.ret (.copy s₂)) = true := by decide
 
-example : runBody decls 10 (inputEnv 255) add0 (.ret (.copy s₂)) = .exit 255 := by decide
+example : runBody decls 10 0 (inputEnv 255) add0 (.ret (.copy s₂)) = .done (.returned 255) := by decide
 
 /-- **Partial facts** (Q6.2 as amended): an unknown field does not discard a known sibling. `p`'s
 field `a` comes from the input `x` and is unknown; field `b` is `200` and is known. Adding `100` to
@@ -397,10 +401,10 @@ def partialUnknownRefused : List Stmt :=
 
 example : bodyOkB decls inputCtx partialUnknownRefused (.ret (.copy s₂)) = false := by decide
 
-example : runBody decls 10 (inputEnv 55) partialUnknownRefused (.ret (.copy s₂)) = .exit 255 := by decide
+example : runBody decls 10 0 (inputEnv 55) partialUnknownRefused (.ret (.copy s₂)) = .done (.returned 255) := by decide
 
-example : runBody decls 10 (inputEnv 56) partialUnknownRefused (.ret (.copy s₂)) = .trap .arithmeticOverflow := by
-  decide
+example : runBody decls 10 0 (inputEnv 56) partialUnknownRefused (.ret (.copy s₂)) =
+    .done (.trapped .overflow ⟨2⟩) := by decide
 
 /-- Refused: `300` does not fit `u8` (ARITH-2). -/
 def literalTooBig : Program :=
@@ -446,7 +450,7 @@ def wildCopy : Program :=
 
 example : check wildCopy = true := by decide
 
-example : run wildCopy 10 = .exit 42 := by decide
+example : run wildCopy 10 = .done (.returned 42) := by decide
 
 /-- Refused: `_` never discards a linear value (OWN-5).
 ```
@@ -472,18 +476,23 @@ example : check wrongReturnType = false := by decide
 example : Rep.encodeVal (.struct ⟨"Token"⟩ []) = [] ∧
     Rep.decodeVal decls (.struct ⟨"Token"⟩) [] = some (.struct ⟨"Token"⟩ []) := by decide
 
-/-- `moveThenConsume` exits with status 42 (Part 7). -/
-example : (Observe.observe true (run moveThenConsume 10)).map Observe.Observation.status = some 42 := by
-  decide
+/-- `moveThenConsume` exits with status 42 and empty stderr (Part 7). -/
+example : Observe.observe (fun _ => none) true (run moveThenConsume 10) =
+    some (.returned 42 ByteArray.empty) := by
+  rw [show run moveThenConsume 10 = .done (.returned 42) by decide]; rfl
 
-/-- The refused body `add100`, run anyway on input 200, traps: the trap message goes to descriptor
-2 and the status is 134. -/
-example : Observe.observe true (runBody decls 10 (inputEnv 200) add100 (.ret (.copy s₂))) =
-    some (.trapped .arithmeticOverflow) := by decide
+/-- The refused body `add100`, run anyway on input 200, traps at its first statement's site: the
+trap line goes to descriptor 2 and the status is 134. -/
+example :
+    let site : Transition.DiagnosticSite := ⟨⟨0⟩, ⟨"main.con", 1, 9⟩⟩
+    Observe.observe (fun _ => some site) true (runBody decls 10 0 (inputEnv 200) add100 (.ret (.copy s₂))) =
+      some (.trapped 134 .overflow site "concrete: trap: overflow at main.con:1:9 (site 0)\n".toUTF8) := by
+  rw [show runBody decls 10 0 (inputEnv 200) add100 (.ret (.copy s₂)) = .done (.trapped .overflow ⟨0⟩)
+    by decide]; rfl
 
 /-- A missing configured grant: status 125, and `main` does not run. -/
-example : (Observe.observe false (run moveThenConsume 10)).map Observe.Observation.status =
-    some 125 := by decide
+example : Observe.observe (fun _ => none) false (run moveThenConsume 10) =
+    some (.startupRefused 125 ByteArray.empty) := rfl
 
 /-- The identities bound by a pattern; for example, `.name ⟨7⟩` binds local 7. -/
 def binderLocals : Binder → List Var

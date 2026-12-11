@@ -112,16 +112,17 @@ private def boundaryFailure (file fn : String) (firstReservation : Nat) : Option
     some s!"{file} {fn}: the first reservation is reached at {firstReservation} ticks, pinned at {pinned}"
   | none => none
 
-/-- Reads `cache`, so a caller's argument is built before the call; spends nothing. -/
-@[noinline] private def keep {graph : EarlyMemGraph slice0} {isCopy : EarlyTy → Bool}
+/-- Reads `cache`, so a caller's argument is built before the call; spends nothing (a charge of
+zero units, which no budget refuses). -/
+@[noinline] private def keep (site : Occurrence) {graph : EarlyMemGraph slice0} {isCopy : EarlyTy → Bool}
     (cache : BindingCache graph isCopy) : CheckM Unit :=
-  fun remaining => .ok ((), remaining + cache.rows.length - cache.rows.length)
+  chargeCount site (cache.rows.length - cache.rows.length)
 
 /-- The negative control: `cachedTable` after building the graph's cache at table entry, before
 the table's first tick. Same ticks and verdicts as `cachedTable`. -/
 private def forcedTable (site : Occurrence) (graph : EarlyMemGraph slice0) (roots : List BlockId)
     facts := do
-  keep (bindingCache graph (sliceLanguage slice0).operands.isCopy)
+  keep site (bindingCache graph (sliceLanguage slice0).operands.isCopy)
   cachedTable site graph roots facts
 
 /-- One graph's fixture: the closure table's inputs, its first reservation's units, the budget at

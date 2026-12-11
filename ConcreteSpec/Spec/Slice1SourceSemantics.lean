@@ -33,13 +33,21 @@ inductive Fault where
   | stuck (reason : Stuck)
   deriving DecidableEq, Repr
 
+/-- The result of a source run: a source terminal, whose sites are written spans (the trapping
+operator, or the abort call), or a stuck state. -/
 inductive Result where
-  | exit (code : Nat)
-  | aborted (call : Span)
-  | failed (fault : Fault)
+  | done (outcome : Transition.SourceOutcome Span)
+  | stuck (reason : Stuck)
   deriving DecidableEq, Repr
 
-private def read (env : Env) (name : String) (move : Bool) : Except Fault (Value × Env) :=
+/-- A fault ends the run: a defined trap of its kind at its written operator, or a stuck state. -/
+def Fault.result : Fault → Result
+  | .trap kind operator => .done (.trapped kind.kind operator)
+  | .stuck reason => .stuck reason
+
+/-- Read a local by its written name: a byte is copied, an empty struct is moved out, and a moved
+slot, an unbound name or the wrong mode is stuck. -/
+def read (env : Env) (name : String) (move : Bool) : Except Fault (Value × Env) :=
   match AList.lookup env name with
   | none => .error (.stuck .unbound)
   | some none => .error (.stuck .movedRead)
@@ -49,7 +57,8 @@ private def read (env : Env) (name : String) (move : Bool) : Except Fault (Value
     if move then .ok (.emptyStruct tag, AList.update env name (fun _ => none))
     else .error (.stuck .wrongMode)
 
-private def add (site : Span) (lhs rhs : Int) : Except Fault Value :=
+/-- Checked `u8` addition: a byte, or a trap at the written operator. -/
+def add (site : Span) (lhs rhs : Int) : Except Fault Value :=
   match checkedAdd .u8 lhs rhs with
   | .ok (.scalar (.int .u8 n)) => .ok (.byte n)
   | .trap kind => .error (.trap kind site)
@@ -59,11 +68,11 @@ private def add (site : Span) (lhs rhs : Int) : Except Fault Value :=
 failed operand determines the result, before the enclosing addition is attempted. -/
 def evalExpr (decls : List String) (env : Env) :
     Surface1.Expr → Except Fault (Value × Env)
-  | .integer n suffix =>
+  | .integer n suffix _ =>
     if suffix.isNone then .ok (.byte n, env) else .error (.stuck .typeError)
-  | .local name => read env name false
-  | .move name => read env name true
-  | .construct name =>
+  | .local name _ => read env name false
+  | .move name _ _ => read env name true
+  | .construct name _ _ =>
     if decls.contains name then .ok (.emptyStruct name, env)
     else .error (.stuck .typeError)
   | .add lhs rhs site => do
@@ -77,28 +86,48 @@ def execBind (decls : List String) (env : Env) (name : String)
     (tail : Surface1.LetTail) (rhs : Surface1.Expr) : Except Fault Env := do
   let (value, next) ← evalExpr decls env rhs
   match tail with
-  | .destructure =>
+  | .destructure _ =>
     if value.ty = .struct ⟨name⟩ then return next else throw (.stuck .typeError)
-  | .typed ty =>
+  | .typed ty _ =>
     unless value.ty = ty do throw (.stuck .typeError)
     return if name = "_" then next else (name, some value) :: next
 
-/-- A final return evaluates its operand. A final abort reports the written call
-span and performs no further evaluation. -/
+/-- A final return evaluates its operand; its exit code is the value, which must lie in `0..255`.
+A final abort traps at the written call span and performs no further evaluation. -/
 def evalBody (decls : List String) (env : Env) : List Statement → Result
-  | .bind name tail rhs _ :: rest =>
+  | .bind name tail rhs _ _ _ :: rest =>
     match execBind decls env name tail rhs with
     | .ok next => evalBody decls next rest
-    | .error fault => .failed fault
-  | [.ret rhs] =>
+    | .error fault => fault.result
+  | [.ret rhs _ _] =>
     match evalExpr decls env rhs with
-    | .ok (.byte value, _) => .exit value.toNat
-    | .ok _ => .failed (.stuck .typeError)
-    | .error fault => .failed fault
-  | [.call name span] =>
-    if name = "abort" then .aborted span else .failed (.stuck .typeError)
-  | _ => .failed (.stuck .typeError)
+    | .ok (.byte value, _) =>
+      if h : 0 ≤ value ∧ value < 256 then .done (.returned ⟨value.toNat, by omega⟩)
+      else .stuck .typeError
+    | .ok _ => .stuck .typeError
+    | .error fault => fault.result
+  | [.call name span _] =>
+    if name = "abort" then .done (.trapped .abort span) else .stuck .typeError
+  | _ => .stuck .typeError
 
-def run (src : SourceProgram) : Result := evalBody src.decls [] src.body
+def run (src : SourceProgram) : Result := evalBody src.declNames [] src.body
 
 end ConcreteSpec.Slice1Source
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice1Source.Value.ty.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice1Source.read.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice1Source.add.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice1Source.add._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice1Source.add._sparseCasesOn_2.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice1Source.add._sparseCasesOn_3.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice1Source.add._sparseCasesOn_4.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice1Source.evalExpr.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice1Source.evalExpr.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice1Source.evalExpr._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice1Source.execBind.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice1Source.evalBody.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice1Source.evalBody.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice1Source.evalBody._sparseCasesOn_5.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice1Source.evalBody._sparseCasesOn_6.else_eq

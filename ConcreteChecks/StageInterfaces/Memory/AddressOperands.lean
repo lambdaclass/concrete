@@ -8,6 +8,8 @@ namespace StageInterfaceControls
 
 private abbrev nonzeroAddressLanguage : CoreLanguage :=
   {erasureLanguage with
+    zeroSizedConstructor := fun _ _ _ _ => false
+    zeroSizedConstructorSound := fun _ _ _ _ h => absurd h Bool.false_ne_true
     operation := fun _ _ _ _ _ _ operands before result effects after =>
       (∃ address, operands = [address] ∧ address.root = shadowRoot) ∧
       result = .scalar (.int .u8 17) ∧ effects = [] ∧ after = before

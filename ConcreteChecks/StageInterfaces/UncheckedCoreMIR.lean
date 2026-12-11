@@ -32,7 +32,7 @@ private def plusOrigin : Origin :=
 
 /-- The overflow observation the source specifies: exit 134, the overflow trap at
 `main.con:1:30` naming site 0, and its diagnostic line. -/
-private def overflowAnswer : Concrete.Contracts.Observation :=
+private def overflowAnswer : ConcreteSpec.Transition.Observation :=
   .trapped 134 .overflow ⟨⟨0⟩, ⟨"main.con", 1, 30⟩⟩
     "concrete: trap: overflow at main.con:1:30 (site 0)\n".toUTF8
 
@@ -53,12 +53,12 @@ private def residualOrigins {Ty : Type} {lang : LoweringLanguage Ty} {profile : 
 
 /-- The observation of a MIR carrier from its entry state, if it has one there. -/
 private def entryObservation (mir : MIR (sliceLoweringLanguage slice0) profile) :
-    Option Concrete.Contracts.Observation :=
+    Option ConcreteSpec.Transition.Observation :=
   Memory.hostedResult (language := sliceLanguage slice0) (mir.logicalView (language := sliceLanguage slice0))
     (Memory.entryState (language := sliceLanguage slice0) (mir.logicalView (language := sliceLanguage slice0)))
 
 /-- Whether an observation is `overflowAnswer`, field by field. -/
-private def isOverflowAnswer : Option Concrete.Contracts.Observation → Bool
+private def isOverflowAnswer : Option ConcreteSpec.Transition.Observation → Bool
   | some (.trapped status kind site stderr) =>
     status == 134 && kind == .overflow && site == ⟨⟨0⟩, ⟨"main.con", 1, 30⟩⟩ &&
       stderr.data == ("concrete: trap: overflow at main.con:1:30 (site 0)\n".toUTF8).data
@@ -77,7 +77,7 @@ private def edgeCheck : Bool :=
     | .error _ => false
   | _ => false
 
-private theorem isOverflowAnswer_eq {o : Option Concrete.Contracts.Observation}
+private theorem isOverflowAnswer_eq {o : Option ConcreteSpec.Transition.Observation}
     (h : isOverflowAnswer o = true) : o = some overflowAnswer := by
   match o, h with
   | some (.trapped status kind site stderr), h =>

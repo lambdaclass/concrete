@@ -24,9 +24,13 @@ open ConcreteSpec.StageInterface.SurfacePreparation
 open ConcreteSpec.StageGrammar
 open ConcreteSpec.Surface0
 
-/-! ## Section 1: Transparent mirror of `SurfacePreparation.prepareSurface0` -/
+/-! ## Section 1: Transparent mirror of `SurfacePreparation.prepareSurface0`
 
-private def mirrorRhsBind (rhs : Rhs) (s : State) (decl : Option ConcreteSpec.Surface0.Span := none)
+The sealed `prepareSurface0` is defined through private helpers. The mirror restates it with
+public definitions so proofs elsewhere (`Concrete.Frontend.SurfaceRefusals`) can unfold it;
+`prepareSurface0_eq_mirror` proves the two equal. -/
+
+def mirrorRhsBind (rhs : Rhs) (s : State) (decl : Option ConcreteSpec.Surface0.Span := none)
     (name : ConstructName := .unnamed none) : (ConcreteSpec.Var × ConcreteSpec.Surface0.Span) × State :=
   match s with
   | .mk next bindings =>
@@ -36,14 +40,14 @@ private def mirrorRhsBind (rhs : Rhs) (s : State) (decl : Option ConcreteSpec.Su
       | .add l r site => ⟨⟨x, .add l.atom r.atom⟩, site, decl.getD site, (l.span, r.span), name⟩
     ((x, b.operationSpan), .mk (next + 1) (b :: bindings))
 
-private def mirrorRhsAsAtom (rhs : Rhs) (s : State) : LocatedAtom × State :=
+def mirrorRhsAsAtom (rhs : Rhs) (s : State) : LocatedAtom × State :=
   match rhs with
   | .atom a => (a, s)
   | .add .. =>
     let ((x, site), s) := mirrorRhsBind rhs s
     (⟨.var x, site⟩, s)
 
-private def mirrorExpr (scope : Scope) (s : State) : Expr → Except RefusalCause (Rhs × State)
+def mirrorExpr (scope : Scope) (s : State) : Expr → Except RefusalCause (Rhs × State)
   | .integer n suffix span =>
     letI : Decidable (Slice0Rules.ExpectedTypeLiteral suffix) := inferInstanceAs (Decidable (suffix = none))
     if ¬ Slice0Rules.ExpectedTypeLiteral suffix then .error (.surface (.integerSuffix span))
@@ -63,7 +67,7 @@ private def mirrorExpr (scope : Scope) (s : State) : Expr → Except RefusalCaus
     let (b, s) := mirrorRhsAsAtom rhs s
     return (.add a b site, s)
 
-private def mirrorBody (scope : Scope) (s : State) (closeBrace : ConcreteSpec.Surface0.Span) :
+def mirrorBody (scope : Scope) (s : State) (closeBrace : ConcreteSpec.Surface0.Span) :
     List Statement → Except RefusalCause EarlyProgram
   | [] => .error (.surface (.fallthrough closeBrace))
   | .bind binding _ :: rest => do
@@ -83,7 +87,7 @@ private def mirrorBody (scope : Scope) (s : State) (closeBrace : ConcreteSpec.Su
     match s with
     | .mk _ bindings => return ⟨bindings.reverse, ret.atom, span, ret.span⟩
 
-private def mirrorPrepareSurface0 (ast : Program) : Except RefusalCause EarlyProgram := do
+def mirrorPrepareSurface0 (ast : Program) : Except RefusalCause EarlyProgram := do
   letI : Decidable (Slice0Rules.EntryName ast.name) := inferInstanceAs (Decidable (ast.name = "main"))
   unless Slice0Rules.EntryName ast.name do .error (.surface (.unexpectedEntry ast.nameSpan))
   mirrorBody [] (.mk 0 []) ast.closeBrace ast.body
@@ -96,9 +100,11 @@ private theorem except_bind_congr {ε α β : Type} {x y : Except ε α} {f g : 
   | error _ => rfl
   | ok a => exact hfg a
 
-private theorem prepareSurface0_eq_mirror (ast : Program) (purpose : Purpose) :
+/-- The mirror computes the sealed surface preparation exactly, for either purpose. -/
+theorem prepareSurface0_eq_mirror (ast : Program) (purpose : Purpose) :
     prepareSurface0 ast purpose = mirrorPrepareSurface0 ast := by
-  unfold prepareSurface0 mirrorPrepareSurface0
+  rw [prepareSurface0_eq_reference]
+  unfold prepareSurface0Reference mirrorPrepareSurface0
   letI : Decidable (Slice0Rules.EntryName ast.name) := inferInstanceAs (Decidable (ast.name = "main"))
   if hname : Slice0Rules.EntryName ast.name then
     simp only [hname, ↓reduceIte, Pure.pure, Except.pure, Bind.bind, Except.bind]
@@ -959,14 +965,34 @@ private theorem exec_steps_preserves_sitesBound {O : Exec.Operands} {P : Exec.Pr
   | refl _ => exact hc
   | step hstep _ ih => exact ih (exec_step_preserves_sitesBound hstep hc)
 
-private theorem earlyProgram_coreInput_wf {project : Project} {p : EarlyProgram}
-    (hspans : EarlyProgramSpansBind project p) (hnames : ValidBindingNames p.bindings) :
-    CoreInput.WF (language := sliceLanguage slice0)
-      ⟨project, slice0, .straightLine (.zero p) rfl⟩ := by
-  let v : AdmissionView := .zero p
+private def StraightNamesValid (bindings : List LocatedStraightBinding) : Prop :=
+  (∀ b ∈ bindings, match b.name with
+    | .named _ | .unnamed none => True
+    | .unnamed (some _) => False) ∧
+  (bindings.filterMap (fun b => namedOf b.name)).Nodup
+
+private theorem ending_ops_fst {slice : Slice} {owners : AList ConcreteSpec.Var Own.Descriptor}
+    {decls : Declarations} (e : StraightEnd) (site : SiteId) :
+    List.map Prod.fst (stmtOperations (e.machine (slice := slice) (owners := owners) (decls := decls) site)) =
+      [site] := by
+  cases e <;> rfl
+
+private theorem ending_sitesBound {slice : Slice} {owners : AList ConcreteSpec.Var Own.Descriptor}
+    {decls : Declarations} (e : StraightEnd) (site : SiteId) (bound : Nat) (h : site.id ≤ bound) :
+    StmtSitesBound bound (e.machine (slice := slice) (owners := owners) (decls := decls) site) := by
+  cases e <;> exact h
+
+/-- Machine locations and arguments of any straight-line view: the binding names are valid and
+every operation and ending location binds in the project. -/
+private theorem straightView_wf {project : Project} (v : AdmissionView)
+    (hops : ∀ b ∈ v.located.bindings, SurfaceSpanBinds project b.operationSpan)
+    (hend : SurfaceSpanBinds project v.located.endSpan)
+    (hnames : StraightNamesValid v.located.bindings) :
+    CoreInput.LocationsWF (language := sliceLanguage v.slice) (CoreInput.ofPrepared project v rfl) ∧
+    CoreInput.ArgumentsWF (language := sliceLanguage v.slice) (CoreInput.ofPrepared project v rfl) := by
   let sp : StraightProgram := v.located
-  let n : Nat := p.bindings.length
-  have hspLen : sp.bindings.length = n := List.length_map _
+  let n : Nat := sp.bindings.length
+  have hspLen : sp.bindings.length = n := rfl
   have hrangeSucc : List.range' 0 n ++ [n] = List.range' 0 (n + 1) := by
     have h := range'_append_single 0 n
     rwa [Nat.zero_add] at h
@@ -987,14 +1013,14 @@ private theorem earlyProgram_coreInput_wf {project : Project} {p : EarlyProgram}
       change [⟨sp.bindings.length⟩] = [SiteId.mk n]
       rw [hspLen]
     rw [hendFst, ← List.map_singleton, ← List.map_append, hrangeSucc]
-  have hopSpec := machineBody_stmtOperations_spec (slice := slice0)
+  have hopSpec := machineBody_stmtOperations_spec (slice := v.slice)
     (owners := v.execution.ownership) (decls := v.execution.declarations) sp.freshBase
-    (sp.ending.machine (slice := slice0) (owners := v.execution.ownership)
+    (sp.ending.machine (slice := v.slice) (owners := v.execution.ownership)
       (decls := v.execution.declarations) sp.endingOrigin.1) sp.bindings 0
   have hopsFlat : v.execution.operations =
-      (stmtOperations (StraightProgram.machineBody (slice := slice0)
+      (stmtOperations (StraightProgram.machineBody (slice := v.slice)
         (owners := v.execution.ownership) (decls := v.execution.declarations) sp.freshBase
-        (sp.ending.machine (slice := slice0) (owners := v.execution.ownership)
+        (sp.ending.machine (slice := v.slice) (owners := v.execution.ownership)
           (decls := v.execution.declarations) sp.endingOrigin.1) sp.bindings 0)).map
       (fun pair => (pair.1, match pair.2 with
         | .expression e => CoreOperation.expression e
@@ -1011,11 +1037,10 @@ private theorem earlyProgram_coreInput_wf {project : Project} {p : EarlyProgram}
     rw [hopsFlat, List.map_map]
     change List.map Prod.fst (stmtOperations _) = _
     rw [hopSpec.1, hspLen]
-    have hendOps : List.map Prod.fst (stmtOperations (sp.ending.machine (slice := slice0)
+    have hendOps : List.map Prod.fst (stmtOperations (sp.ending.machine (slice := v.slice)
         (owners := v.execution.ownership) (decls := v.execution.declarations) sp.endingOrigin.1)) =
         [SiteId.mk n] := by
-      change [⟨sp.bindings.length⟩] = [SiteId.mk n]
-      rw [hspLen]
+      exact ending_ops_fst _ _
     rw [hendOps, ← List.map_singleton, ← List.map_append, hrangeSucc]
   have hSiteMem : ∀ site : SiteId, site.id ≤ n → site ∈ List.map Prod.fst v.execution.origins := by
     intro site hle
@@ -1033,33 +1058,32 @@ private theorem earlyProgram_coreInput_wf {project : Project} {p : EarlyProgram}
       have hfstMem : item.1 ∈ sp.bindings := by
         have h1 : item.1 ∈ (sp.bindings.zipIdx 0).map Prod.fst := List.mem_map.mpr ⟨item, hmem, rfl⟩
         simpa [List.zipIdx_map_fst] using h1
-      obtain ⟨b, hb, hitemEq⟩ := List.mem_map.mp hfstMem
-      rw [← hitemEq]
-      exact hnames.1 b hb
+      exact hnames.1 item.1 hfstMem
     have hzipFilter : (sp.bindings.zipIdx 0).filterMap (fun item => namedOf item.1.name) =
-        p.bindings.filterMap (fun b => namedOf b.name) := by
+        sp.bindings.filterMap (fun b => namedOf b.name) := by
       have h1 : (sp.bindings.zipIdx 0).filterMap (fun item => namedOf item.1.name) =
           ((sp.bindings.zipIdx 0).map Prod.fst).filterMap (fun (b : LocatedStraightBinding) => namedOf b.name) := by
         rw [List.filterMap_map]; rfl
       rw [h1, List.zipIdx_map_fst]
-      change (p.bindings.map (fun b : LocatedBinding =>
-        (⟨.slice0 b.statement, b.operationSpan, b.declarationSpan, b.name⟩ : LocatedStraightBinding))).filterMap
-        (fun b : LocatedStraightBinding => namedOf b.name) = _
-      rw [List.filterMap_map]
-      rfl
     have hzipNodup : ((sp.bindings.zipIdx 0).filterMap (fun item => namedOf item.1.name)).Nodup :=
       hzipFilter ▸ hnames.2
     obtain ⟨hbindKeysNodup, hbindKeysShape⟩ :=
       mapSiblingKeys_keys_spec (fun row : LocatedStraightBinding × Nat => row.1.name)
         (fun row => ⟨row.2⟩) (fun row => row.1.operationSpan) [] (sp.bindings.zipIdx 0)
         hzipValid hzipNodup
+    have hkind : (match v.located.ending with
+        | .ret .. => ConstructKind.return | .abort => ConstructKind.abort) ≠ .binding := by
+      cases v.located.ending <;> (intro h; cases h)
     refine List.nodup_append.mpr ⟨hbindKeysNodup, nodup_singleton _, fun a ha b hb => ?_⟩
     rcases List.mem_singleton.mp hb with rfl
     intro heq
     subst heq
     rcases hbindKeysShape _ ha with ⟨_, heq', _⟩ | ⟨_, _, heq'⟩ <;>
-      cases heq'
-  refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_⟩
+      (injections; rename_i hrel _ _ _
+       have hk := congrArg (fun k => k.path.head?.map (·.kind)) hrel
+       simp [KeyConstruct.key, KeyConstruct.segment, KeyConstruct.segmentAtOrdinal] at hk
+       exact hkind hk)
+  refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
   · -- Origins keys Nodup
     change (List.map Prod.fst v.execution.origins).Nodup
     rw [horigFst]
@@ -1079,22 +1103,22 @@ private theorem earlyProgram_coreInput_wf {project : Project} {p : EarlyProgram}
   · -- Every reachable trapped state has its site in origins
     intro state events kind site hsteps hfinal
     have hbodyBound : StmtSitesBound n
-        (StraightProgram.machineBody (slice := slice0)
+        (StraightProgram.machineBody (slice := v.slice)
           (owners := v.execution.ownership) (decls := v.execution.declarations) sp.freshBase
-          (sp.ending.machine (slice := slice0) (owners := v.execution.ownership)
+          (sp.ending.machine (slice := v.slice) (owners := v.execution.ownership)
             (decls := v.execution.declarations) sp.endingOrigin.1) sp.bindings 0) :=
-      machineBody_sitesBound sp.freshBase n _ (by
+      machineBody_sitesBound sp.freshBase n _ (ending_sitesBound _ _ _ (by
         change sp.bindings.length ≤ n
-        omega) sp.bindings 0 (by omega)
+        omega)) sp.bindings 0 (by omega)
     have hinitBound : ConfigSitesBound n v.execution.initial := by
       unfold MachineProgram.initial MachineProgram.initial?
       cases hlk : AList.lookup v.execution.body.fns v.execution.entry with
       | none => exact ⟨trivial, fun _ hm => nomatch hm⟩
       | some fn =>
         have hfnEq : fn = ⟨[], .scalar (.int .u8), ⟨0⟩,
-            StraightProgram.machineBody (slice := slice0)
+            StraightProgram.machineBody (slice := v.slice)
               (owners := v.execution.ownership) (decls := v.execution.declarations) sp.freshBase
-              (sp.ending.machine (slice := slice0) (owners := v.execution.ownership)
+              (sp.ending.machine (slice := v.slice) (owners := v.execution.ownership)
                 (decls := v.execution.declarations) sp.endingOrigin.1) sp.bindings 0⟩ := by
           unfold AdmissionView.execution at hlk
           simp [AList.lookup] at hlk
@@ -1103,9 +1127,9 @@ private theorem earlyProgram_coreInput_wf {project : Project} {p : EarlyProgram}
         simp only [Bind.bind, Option.bind, List.isEmpty_nil, ↓reduceIte, Exec.enter, List.map_nil, List.zip_nil_left]
         have hopt : ∀ (x : Option v.execution.machine.Store),
             ConfigSitesBound n ((Option.map (fun st' =>
-              ({ ctrl := .exec (StraightProgram.machineBody (slice := slice0)
+              ({ ctrl := .exec (StraightProgram.machineBody (slice := v.slice)
                   (owners := v.execution.ownership) (decls := v.execution.declarations) sp.freshBase
-                  (sp.ending.machine (slice := slice0) (owners := v.execution.ownership)
+                  (sp.ending.machine (slice := v.slice) (owners := v.execution.ownership)
                     (decls := v.execution.declarations) sp.endingOrigin.1) sp.bindings 0),
                  locals := [], store := st',
                  frames := [.scope ⟨0⟩ [] [], .functionEnd] } : Exec.Config v.execution.machine)) x).getD
@@ -1141,12 +1165,10 @@ private theorem earlyProgram_coreInput_wf {project : Project} {p : EarlyProgram}
       have hfstMem : item.1 ∈ sp.bindings := by
         have h1 : item.1 ∈ (sp.bindings.zipIdx 0).map Prod.fst := List.mem_map.mpr ⟨item, hitemMem, rfl⟩
         simpa [List.zipIdx_map_fst] using h1
-      obtain ⟨b, hb, hitemEq⟩ := List.mem_map.mp hfstMem
-      rw [← hitemEq] at hlexEq
-      exact ⟨hopEq.symm, hlexEq ▸ (hspans.1 b hb).1⟩
+      exact ⟨hopEq.symm, hlexEq ▸ hops item.1 hfstMem⟩
     · rcases List.mem_singleton.mp hendMem with hEq
       cases hEq
-      exact ⟨rfl, hspans.2.1⟩
+      exact ⟨rfl, hend⟩
   · -- ArgumentsWF: every operation is an expression
     intro site op hmem
     change (site, op) ∈ v.execution.operations at hmem
@@ -1155,38 +1177,65 @@ private theorem earlyProgram_coreInput_wf {project : Project} {p : EarlyProgram}
     cases hpair
     rcases hopSpec.2 site' op' hmem' with ⟨e, rfl⟩ | hendMem
     · trivial
-    · change (site', op') ∈ [(_, CoreOperation.expression _)] at hendMem
-      rcases List.mem_singleton.mp hendMem with hEq
-      cases hEq
-      trivial
-  · -- DiagnosticLocationsWF
-    intro loc hmem
-    change loc ∈ List.map Prod.snd sp.declarations ++ sp.bindings.map (·.declarationSpan) ++
-        (p.resultSpan :: p.bindings.flatMap (fun b =>
-          (match b with
-          | ⟨⟨_, .atom a⟩, span, _, _, _⟩ => [(a.toCore, span)]
-          | ⟨⟨_, .add l r⟩, _, _, (ls, rs), _⟩ => [(l.toCore, ls), (r.toCore, rs)]).map Prod.snd)) at hmem
-    rcases List.mem_append.mp hmem with hleft | hreads
-    · rcases List.mem_append.mp hleft with hdecls | hbindDecls
-      · cases hdecls
-      · obtain ⟨sb, hsb, rfl⟩ := List.mem_map.mp hbindDecls
-        obtain ⟨b, hb, rfl⟩ := List.mem_map.mp hsb
-        exact (hspans.1 b hb).2.1
-    · rcases List.mem_cons.mp hreads with rfl | hflat
-      · exact hspans.2.2
-      · obtain ⟨b, hb, hloc⟩ := List.mem_flatMap.mp hflat
-        have hbSpans := hspans.1 b hb
-        rcases b with ⟨⟨_, e⟩, opSpan, declSpan, opSpans, nm⟩
-        cases e with
-        | atom a =>
-          rcases List.mem_singleton.mp hloc with rfl
-          exact hbSpans.1
-        | add l r =>
-          rcases opSpans with ⟨ls, rs⟩
-          rcases List.mem_cons.mp hloc with rfl | hrest
-          · exact hbSpans.2.2.1
-          · rcases List.mem_singleton.mp hrest with rfl
-            exact hbSpans.2.2.2
+    · revert hendMem
+      generalize sp.ending = e
+      cases e <;> (intro hendMem; rcases List.mem_singleton.mp hendMem with hEq; cases hEq; trivial)
+
+private theorem earlyProgram_coreInput_wf {project : Project} {p : EarlyProgram}
+    (hspans : EarlyProgramSpansBind project p) (hnames : ValidBindingNames p.bindings) :
+    CoreInput.WF (language := sliceLanguage slice0)
+      (CoreInput.ofPrepared project (.zero p) rfl) := by
+  let v : AdmissionView := .zero p
+  let sp : StraightProgram := v.located
+  have hvalid : StraightNamesValid sp.bindings := by
+    refine ⟨fun b hb => ?_, ?_⟩
+    · obtain ⟨b', hb', rfl⟩ := List.mem_map.mp hb
+      exact hnames.1 b' hb'
+    · change (List.filterMap (fun b : LocatedStraightBinding => namedOf b.name)
+        (p.bindings.map fun b => (⟨.slice0 b.statement, b.operationSpan, b.declarationSpan,
+          b.readSpans.map Prod.snd, b.name, none⟩ : LocatedStraightBinding))).Nodup
+      rw [List.filterMap_map]
+      exact hnames.2
+  obtain ⟨hloc, hargs⟩ := straightView_wf v
+    (fun b hb => by
+      obtain ⟨b', hb', rfl⟩ := List.mem_map.mp hb
+      exact (hspans.1 b' hb').1)
+    hspans.2.1 hvalid
+  refine ⟨hloc, hargs, ?_, ?_⟩
+  -- DiagnosticLocationsWF: one operand slot per Core read
+  · exact AdmissionView.zero_slotsWF p
+  -- DiagnosticLocationsWF: every diagnostic span binds
+  · intro loc hmem
+    change loc ∈ sp.diagnosticSpans at hmem
+    simp only [StraightProgram.diagnosticSpans, List.mem_append, List.mem_flatMap] at hmem
+    rcases hmem with (((hdecls | hbindDecls) | hres) | ⟨sb, hsb, hloc⟩) | hctor
+    · cases hdecls
+    · obtain ⟨sb, hsb, rfl⟩ := List.mem_map.mp hbindDecls
+      obtain ⟨b, hb, rfl⟩ := List.mem_map.mp hsb
+      exact (hspans.1 b hb).2.1
+    · have : loc = p.resultSpan := by
+        simpa [sp, v, AdmissionView.located, StraightEnd.resultSpan] using hres
+      subst this
+      exact hspans.2.2
+    · obtain ⟨b, hb, rfl⟩ := List.mem_map.mp hsb
+      have hbSpans := hspans.1 b hb
+      rcases b with ⟨⟨_, e⟩, opSpan, declSpan, opSpans, nm⟩
+      cases e with
+      | atom a =>
+        simp only [LocatedBinding.readSpans, List.map_cons, List.map_nil,
+          List.mem_singleton] at hloc
+        subst hloc
+        exact hbSpans.1
+      | add l r =>
+        rcases opSpans with ⟨ls, rs⟩
+        simp only [LocatedBinding.readSpans, List.map_cons, List.map_nil, List.mem_cons,
+          List.not_mem_nil, or_false] at hloc
+        rcases hloc with rfl | rfl
+        · exact hbSpans.2.2.1
+        · exact hbSpans.2.2.2
+    · obtain ⟨sb, hsb, hsp⟩ := List.mem_filterMap.mp hctor
+      obtain ⟨b, -, rfl⟩ := List.mem_map.mp hsb
+      cases hsp
 
 /-! ## Section 4: `ProgramSpansBind` establishes `AdmissionInput.Ready slice0` -/
 
@@ -1195,8 +1244,8 @@ private theorem admissionInput_pending_prepare_eq (project : Project) (prog : Pr
     (AdmissionInput.pending (language := sliceLanguage slice0) project (.zero prog) rfl).prepare purpose =
       match prepareSurface0 prog purpose with
       | .error issue => .error issue
-      | .ok body => .ok ⟨project, slice0, .straightLine (.zero body) rfl⟩ := by
-  rfl
+      | .ok body => .ok (CoreInput.ofPrepared project (.zero body) rfl) :=
+  AdmissionInput.prepare_pending_zero project prog rfl purpose
 
 /-- Every Slice 0 surface program whose retained spans bind in `project` yields a
 ready pending `AdmissionInput` for both eligibility and admission preparation modes:
@@ -1215,6 +1264,448 @@ theorem programSpansBind_ready {project : Project} {prog : Program}
   | error refusal =>
     rw [hprep] at hinv
     exact hinv
+
+/-! ## Section 4b: located Slice 1 sources establish `AdmissionInput.Ready sliceOne` -/
+
+/-- Every location the Slice 1 source retains binds in `project`. -/
+def Surface1SpansBind (project : Project) (src : ConcreteSpec.Surface1.SourceProgram) : Prop :=
+  ∀ s ∈ src.spans, SurfaceSpanBinds project s
+
+/-- A prepared binding's operation, binder, operand slots and constructor name bind in `project`,
+with one operand slot per Core read and a constructor name for a constructor. -/
+private def BindingLocated (project : Project) (b : LocatedStraightBinding) : Prop :=
+  SurfaceSpanBinds project b.operationSpan ∧ SurfaceSpanBinds project b.declarationSpan ∧
+    (∀ sp ∈ b.operandSpans, SurfaceSpanBinds project sp) ∧
+    (∀ sp, b.constructorSpan = some sp → SurfaceSpanBinds project sp) ∧ b.SlotsWF
+
+private def State1Inv (project : Project) (scope : Scope) (s : State1) : Prop :=
+  (∀ b ∈ s.bindings, BindingLocated project b) ∧
+  (∀ b ∈ s.bindings, match b.name with
+    | .named n => n.text ∈ scope.map Prod.fst
+    | .unnamed none => True
+    | .unnamed (some _) => False) ∧
+  (s.bindings.filterMap (fun b => namedOf b.name)).Nodup
+
+private theorem State1Inv.fresh {project : Project} {scope : Scope} {s : State1}
+    (h : State1Inv project scope s) : State1Inv project scope s.fresh.2 := h
+
+private theorem State1Inv.emit_unnamed {project : Project} {scope : Scope} {s : State1}
+    (h : State1Inv project scope s) (statement : StraightBinding) {op decl : ConcreteSpec.Surface0.Span}
+    {operands : List ConcreteSpec.Surface0.Span}
+    (hop : SurfaceSpanBinds project op) (hdecl : SurfaceSpanBinds project decl)
+    (hoperands : ∀ sp ∈ operands, SurfaceSpanBinds project sp)
+    {constructor : Option ConcreteSpec.Surface0.Span}
+    (hctor : ∀ sp, constructor = some sp → SurfaceSpanBinds project sp)
+    (hslots : operands.length = statement.reads.length)
+    (hcons : statement.constructs = true → constructor.isSome) :
+    State1Inv project scope (s.emit statement op decl operands (.unnamed none) constructor) := by
+  obtain ⟨hspans, hnames, hnodup⟩ := h
+  refine ⟨fun b hb => ?_, fun b hb => ?_, ?_⟩
+  · rcases List.mem_cons.mp hb with rfl | hb
+    · exact ⟨hop, hdecl, hoperands, hctor, hslots, hcons⟩
+    · exact hspans b hb
+  · rcases List.mem_cons.mp hb with rfl | hb
+    · trivial
+    · exact hnames b hb
+  · simpa [State1.emit, namedOf] using hnodup
+
+private theorem State1Inv.widen {project : Project} {scope : Scope} {s : State1}
+    (h : State1Inv project scope s) (entry : String × ConcreteSpec.Var) :
+    State1Inv project (entry :: scope) s := by
+  obtain ⟨hspans, hnames, hnodup⟩ := h
+  refine ⟨hspans, fun b hb => ?_, hnodup⟩
+  have := hnames b hb
+  revert this
+  generalize b.name = nm
+  cases nm with
+  | named n => intro hn; exact List.mem_cons_of_mem _ hn
+  | unnamed l => cases l <;> exact id
+
+private theorem State1Inv.emit_named {project : Project} {scope : Scope} {s : State1}
+    (h : State1Inv project scope s) (statement : StraightBinding) (written : String)
+    (x : ConcreteSpec.Var) (fresh : written ∉ scope.map Prod.fst)
+    {op decl : ConcreteSpec.Surface0.Span} {operands : List ConcreteSpec.Surface0.Span}
+    (hop : SurfaceSpanBinds project op) (hdecl : SurfaceSpanBinds project decl)
+    (hoperands : ∀ sp ∈ operands, SurfaceSpanBinds project sp)
+    {constructor : Option ConcreteSpec.Surface0.Span}
+    (hctor : ∀ sp, constructor = some sp → SurfaceSpanBinds project sp)
+    (hslots : operands.length = statement.reads.length)
+    (hcons : statement.constructs = true → constructor.isSome) :
+    State1Inv project ((written, x) :: scope)
+      (s.emit statement op decl operands (.named ⟨written⟩) constructor) := by
+  obtain ⟨hspans, hnames, hnodup⟩ := (h.widen (written, x))
+  refine ⟨fun b hb => ?_, fun b hb => ?_, ?_⟩
+  · rcases List.mem_cons.mp hb with rfl | hb
+    · exact ⟨hop, hdecl, hoperands, hctor, hslots, hcons⟩
+    · exact hspans b hb
+  · rcases List.mem_cons.mp hb with rfl | hb
+    · exact List.mem_cons_self
+    · exact hnames b hb
+  · simp only [State1.emit, List.filterMap_cons, namedOf]
+    refine List.nodup_cons.mpr ⟨fun hmem => ?_, hnodup⟩
+    obtain ⟨b, hb, hname⟩ := List.mem_filterMap.mp hmem
+    have hin := h.2.1 b hb
+    revert hin hname
+    generalize b.name = nm
+    cases nm with
+    | named n =>
+      intro hname hin
+      have heq : n = ⟨written⟩ := Option.some.inj hname
+      subst heq
+      exact fresh hin
+    | unnamed l => intro hname _; exact absurd hname (fun h => by cases h)
+
+private theorem State1Inv.names_valid {project : Project} {scope : Scope} {s : State1}
+    (h : State1Inv project scope s) : StraightNamesValid s.bindings.reverse := by
+  refine ⟨fun b hb => ?_, ?_⟩
+  · have := h.2.1 b (List.mem_reverse.mp hb)
+    revert this
+    generalize b.name = nm
+    cases nm with
+    | named _ => intro _; trivial
+    | unnamed l => cases l <;> exact id
+  · rw [List.filterMap_reverse]
+    exact List.pairwise_reverse.mpr (h.2.2.imp fun hne => Ne.symm hne)
+
+private theorem surfaceRefusal1_binds {project : Project} {issue : Surface0Issue}
+    {span : ConcreteSpec.Surface0.Span} (hspan : SurfaceSpanBinds project span)
+    (hissue : (match issue with
+      | .unexpectedEntry s | .wildcard s | .fallthrough s | .unreachable s
+      | .integerSuffix s | .unknownLocal _ s | .duplicateBinder _ s | .reservedBinder _ s => s) = span) :
+    RefusalSpansBind project (.surface issue) :=
+  surfaceRefusal_binds (hissue ▸ hspan)
+
+private theorem coreRefusal1_binds {project : Project} {context : CoreContext}
+    {span : ConcreteSpec.Surface0.Span} {reason : ConcreteSpec.Admission.Refusal}
+    (hspan : SurfaceSpanBinds project span) :
+    RefusalSpansBind project (.core context (surfaceFileSpan span) [] reason) :=
+  ⟨hspan, fun _ hm => nomatch hm⟩
+
+/-- A lowered operand whose operation, operand slots and constructor name bind in `project`. -/
+private def Rhs1Located (project : Project) (rhs : Rhs1) : Prop :=
+  SurfaceSpanBinds project rhs.span ∧ (∀ sp ∈ rhs.operands, SurfaceSpanBinds project sp) ∧
+    ∀ sp, rhs.constructorSpan = some sp → SurfaceSpanBinds project sp
+
+/-- A binding of a lowered constructor keeps the constructor's name. -/
+private theorem rhs1_constructs_bind (rhs : Rhs1) (binder : ConcreteSpec.Binder) (ty : StraightType) :
+    (StraightBinding.bind binder ty rhs.expr).constructs = true → rhs.constructorSpan.isSome := by
+  rcases rhs with (⟨_⟩ | ⟨_, _, _⟩) | _ | _ <;> simp [StraightBinding.constructs, StraightBinding.rhs,
+    Rhs1.expr, Rhs1.constructorSpan]
+
+private theorem rhs1_constructs_destructure (rhs : Rhs1) (name : ConcreteSpec.Name) :
+    (StraightBinding.destructure name rhs.expr).constructs = true → rhs.constructorSpan.isSome := by
+  rcases rhs with (⟨_⟩ | ⟨_, _, _⟩) | _ | _ <;> simp [StraightBinding.constructs, StraightBinding.rhs,
+    Rhs1.expr, Rhs1.constructorSpan]
+
+private theorem Rhs1.bindTemp_inv {project : Project} {scope : Scope} {s : State1} {rhs : Rhs1}
+    (h : State1Inv project scope s) (hr : Rhs1Located project rhs) :
+    State1Inv project scope (rhs.bindTemp s).2 ∧ SurfaceSpanBinds project (rhs.bindTemp s).1.span :=
+  ⟨h.fresh.emit_unnamed _ hr.1 hr.1 hr.2.1 hr.2.2 (rhs.operands_bind _ _) (rhs1_constructs_bind _ _ _),
+    hr.1⟩
+
+private theorem Rhs1.asAtom_inv {project : Project} {scope : Scope} {s : State1} {rhs : Rhs1}
+    (h : State1Inv project scope s) (hr : Rhs1Located project rhs) :
+    State1Inv project scope (rhs.asAtom s).2 ∧ SurfaceSpanBinds project (rhs.asAtom s).1.span := by
+  unfold Rhs1.asAtom
+  split
+  · exact ⟨h, hr.1⟩
+  · exact Rhs1.bindTemp_inv h hr
+
+private theorem expr1_inv {project : Project} {scope : Scope} (e : ConcreteSpec.Surface1.Expr) :
+    ∀ (s : State1), State1Inv project scope s → (∀ sp ∈ e.spans, SurfaceSpanBinds project sp) →
+      match expr1 scope s e with
+      | .ok (rhs, s') => State1Inv project scope s' ∧ Rhs1Located project rhs
+      | .error r => RefusalSpansBind project r := by
+  induction e with
+  | integer n suffix span =>
+    intro s hs he
+    have hspan := he span (by simp [ConcreteSpec.Surface1.Expr.spans])
+    cases suffix with
+    | none => exact ⟨hs, hspan, by simpa [Rhs1.operands] using hspan, by simp [Rhs1.constructorSpan]⟩
+    | some _ => exact surfaceRefusal1_binds hspan rfl
+  | «local» name span =>
+    intro s hs he
+    have hspan := he span (by simp [ConcreteSpec.Surface1.Expr.spans])
+    simp only [expr1_equation]
+    cases scope.lookup name with
+    | some x => exact ⟨hs, hspan, by simpa [Rhs1.operands] using hspan, by simp [Rhs1.constructorSpan]⟩
+    | none => exact surfaceRefusal1_binds hspan rfl
+  | move name keyword nameSpan =>
+    intro s hs he
+    have hspan := he nameSpan (by simp [ConcreteSpec.Surface1.Expr.spans])
+    simp only [expr1_equation]
+    cases scope.lookup name with
+    | some x => exact ⟨hs, hspan, by simpa [Rhs1.operands] using hspan, by simp [Rhs1.constructorSpan]⟩
+    | none => exact surfaceRefusal1_binds hspan rfl
+  | construct name nameSpan extent =>
+    intro s hs he
+    refine ⟨hs, he extent (by simp [ConcreteSpec.Surface1.Expr.spans]), by simp [Rhs1.operands], ?_⟩
+    intro sp hsp
+    simp only [Rhs1.constructorSpan, Option.some.injEq] at hsp
+    exact hsp ▸ he nameSpan (by simp [ConcreteSpec.Surface1.Expr.spans])
+  | add left right site ihl ihr =>
+    intro s hs he
+    have hl : ∀ sp ∈ left.spans, SurfaceSpanBinds project sp :=
+      fun sp h => he sp (by simp [ConcreteSpec.Surface1.Expr.spans, h])
+    have hr : ∀ sp ∈ right.spans, SurfaceSpanBinds project sp :=
+      fun sp h => he sp (by simp [ConcreteSpec.Surface1.Expr.spans, h])
+    have hsite := he site (by simp [ConcreteSpec.Surface1.Expr.spans])
+    have ihl := ihl s hs hl
+    rw [expr1_equation]
+    simp only [Bind.bind, Except.bind, Pure.pure, Except.pure]
+    cases hL : expr1 scope s left with
+    | error r => rw [hL] at ihl; exact ihl
+    | ok pair =>
+      obtain ⟨lhs, s₁⟩ := pair
+      dsimp only
+      rw [hL] at ihl
+      obtain ⟨hs₁, hlspan⟩ := ihl
+      have hA : State1Inv project scope
+          (if right.materialized then lhs.bindTemp s₁ else lhs.asAtom s₁).2 ∧
+          SurfaceSpanBinds project (if right.materialized then lhs.bindTemp s₁ else lhs.asAtom s₁).1.span := by
+        split
+        · exact Rhs1.bindTemp_inv hs₁ hlspan
+        · exact Rhs1.asAtom_inv hs₁ hlspan
+      have ihr := ihr _ hA.1 hr
+      cases hR : expr1 scope (if right.materialized then lhs.bindTemp s₁ else lhs.asAtom s₁).2 right with
+      | error r => rw [hR] at ihr; dsimp only; exact ihr
+      | ok pair =>
+        obtain ⟨rhs, s₂⟩ := pair
+        rw [hR] at ihr
+        dsimp only
+        have hB := Rhs1.asAtom_inv ihr.1 ihr.2
+        refine ⟨hB.1, hsite, fun sp hsp => ?_, by simp [Rhs1.constructorSpan]⟩
+        simp only [Rhs1.operands, List.mem_cons, List.not_mem_nil, or_false] at hsp
+        rcases hsp with rfl | rfl
+        · exact hA.2
+        · exact hB.2
+
+private theorem Statement.span_mem_spans (st : ConcreteSpec.Surface1.Statement) :
+    st.span ∈ st.spans := by
+  cases st <;> simp [ConcreteSpec.Surface1.Statement.span, ConcreteSpec.Surface1.Statement.spans]
+
+/-- What a successful Slice 1 body preparation establishes for readiness. -/
+private def Prepared1Inv (project : Project) (declarations : List (ConcreteSpec.Name × ConcreteSpec.Surface0.Span))
+    (p : StraightProgram) : Prop :=
+  (∀ b ∈ p.bindings, BindingLocated project b) ∧
+  SurfaceSpanBinds project p.endSpan ∧ StraightNamesValid p.bindings ∧ p.declarations = declarations ∧
+  ∀ sp ∈ p.ending.resultSpan.toList, SurfaceSpanBinds project sp
+
+private theorem body1_inv {project : Project} {decls : List String}
+    {declarations : List (ConcreteSpec.Name × ConcreteSpec.Surface0.Span)} {context : CoreContext}
+    {closeBrace : ConcreteSpec.Surface0.Span} (hclose : SurfaceSpanBinds project closeBrace) :
+    ∀ (body : List ConcreteSpec.Surface1.Statement) (scope : Scope) (s : State1),
+      State1Inv project scope s → (∀ st ∈ body, ∀ sp ∈ st.spans, SurfaceSpanBinds project sp) →
+      match body1 decls declarations context closeBrace scope s body with
+      | .ok p => Prepared1Inv project declarations p
+      | .error r => RefusalSpansBind project r := by
+  intro body
+  induction body with
+  | nil => intro scope s _ _; exact surfaceRefusal1_binds hclose rfl
+  | cons st rest ih =>
+    intro scope s hs hbody
+    have hst : ∀ sp ∈ st.spans, SurfaceSpanBinds project sp := hbody st List.mem_cons_self
+    have hrest : ∀ st ∈ rest, ∀ sp ∈ st.spans, SurfaceSpanBinds project sp :=
+      fun st h => hbody st (List.mem_cons_of_mem _ h)
+    cases st with
+    | bind name tail rhs nameSpan rhsSpan span =>
+      have hname := hst nameSpan (by simp [ConcreteSpec.Surface1.Statement.spans])
+      have hrhs : ∀ sp ∈ rhs.spans, SurfaceSpanBinds project sp :=
+        fun sp h => hst sp (by simp [ConcreteSpec.Surface1.Statement.spans, h])
+      cases tail with
+      | typed ty tySpan =>
+        have hty := hst tySpan (by simp [ConcreteSpec.Surface1.Statement.spans,
+          ConcreteSpec.Surface1.LetTail.spans])
+        simp only [body1, body1Using, expr1Using_list, binderUsing_list, annotationUsing_list, State1.emitted_eq, Bind.bind, Except.bind]
+        cases hB : binder decls scope name nameSpan with
+        | error r =>
+          unfold binder at hB
+          split at hB
+          · cases hB
+          · split at hB
+            · cases hB; exact surfaceRefusal1_binds hname rfl
+            · split at hB
+              · cases hB; exact surfaceRefusal1_binds hname rfl
+              · cases hB
+        | ok bound =>
+          cases hT : annotation decls context s.bindings.length tySpan ty with
+          | error r =>
+            unfold annotation annotationUsing at hT
+            split at hT
+            · cases hT
+            · split at hT
+              · cases hT
+              · cases hT; exact coreRefusal1_binds hty
+            · cases hT; exact ⟨hty, fun _ hm => nomatch hm⟩
+          | ok sty =>
+            have he := expr1_inv rhs s hs hrhs
+            cases hE : expr1 scope s rhs with
+            | error r => rw [hE] at he; exact he
+            | ok pair =>
+              obtain ⟨lowered, s₁⟩ := pair
+              rw [hE] at he
+              obtain ⟨hs₁, hspan⟩ := he
+              cases bound with
+              | none =>
+                exact ih scope _ (hs₁.emit_unnamed _ hspan.1 hname hspan.2.1 hspan.2.2
+                  (lowered.operands_bind _ _) (rhs1_constructs_bind _ _ _)) hrest
+              | some written =>
+                have hfresh : written ∉ scope.map Prod.fst := by
+                  unfold binder at hB
+                  split at hB
+                  · cases hB
+                  · split at hB
+                    · cases hB
+                    · split at hB
+                      · cases hB
+                      · cases hB
+                        rename_i hf _
+                        intro hmem
+                        exact (Classical.not_not.mp hf) (List.mem_append_right _ hmem)
+                exact ih _ _ (hs₁.fresh.emit_named _ written _ hfresh hspan.1 hname hspan.2.1 hspan.2.2
+                  (lowered.operands_bind _ _) (rhs1_constructs_bind _ _ _)) hrest
+      | destructure close =>
+        simp only [body1, body1Using, expr1Using_list, decide_eq_true_eq, Bind.bind, Except.bind]
+        by_cases hd : name ∈ decls
+        · simp only [hd, ↓reduceIte]
+          have he := expr1_inv rhs s hs hrhs
+          cases hE : expr1 scope s rhs with
+          | error r => rw [hE] at he; exact he
+          | ok pair =>
+            obtain ⟨lowered, s₁⟩ := pair
+            rw [hE] at he
+            exact ih scope _ (he.1.emit_unnamed _ he.2.1 hname he.2.2.1 he.2.2.2
+              (lowered.operands_destructure _) (rhs1_constructs_destructure _ _)) hrest
+        · simp only [hd, ↓reduceIte, throw, throwThe, MonadExceptOf.throw]
+          exact coreRefusal1_binds hname
+    | ret value operand span =>
+      have hspan := hst span (by simp [ConcreteSpec.Surface1.Statement.spans])
+      have hv : ∀ sp ∈ value.spans, SurfaceSpanBinds project sp :=
+        fun sp h => hst sp (by simp [ConcreteSpec.Surface1.Statement.spans, h])
+      have he := expr1_inv value s hs hv
+      simp only [body1, body1Using, expr1Using_list, ConcreteSpec.WorkM.reverse_result, Bind.bind, Except.bind]
+      cases hE : expr1 scope s value with
+      | error r => rw [hE] at he; exact he
+      | ok pair =>
+        obtain ⟨lowered, s₁⟩ := pair
+        rw [hE] at he
+        have ha := Rhs1.asAtom_inv he.1 he.2
+        cases rest with
+        | nil =>
+          exact (show Prepared1Inv project declarations ⟨declarations,
+              (lowered.asAtom s₁).2.bindings.reverse,
+              .ret (lowered.asAtom s₁).1.atom (lowered.asAtom s₁).1.span, span⟩ from
+            ⟨fun b hb => ha.1.1 b (List.mem_reverse.mp hb), hspan, ha.1.names_valid, rfl,
+              by simpa [StraightEnd.resultSpan] using ha.2⟩)
+        | cons next _ =>
+          exact surfaceRefusal1_binds (hrest next List.mem_cons_self _ (Statement.span_mem_spans next)) rfl
+    | call name site span =>
+      have hsite := hst site (by simp [ConcreteSpec.Surface1.Statement.spans])
+      simp only [body1, body1Using, ConcreteSpec.WorkM.reverse_result, Bind.bind, Except.bind]
+      by_cases ha : name = "abort"
+      · simp only [ha, ↓reduceIte, Pure.pure, Except.pure]
+        cases rest with
+        | nil =>
+          exact (show Prepared1Inv project declarations ⟨declarations, s.bindings.reverse, .abort, site⟩ from
+            ⟨fun b hb => hs.1 b (List.mem_reverse.mp hb), hsite, hs.names_valid, rfl,
+              by simp [StraightEnd.resultSpan]⟩)
+        | cons next _ =>
+          exact surfaceRefusal1_binds (hrest next List.mem_cons_self _ (Statement.span_mem_spans next)) rfl
+      · simp only [ha, ↓reduceIte, throw, throwThe, MonadExceptOf.throw]
+        exact surfaceRefusal1_binds hsite rfl
+
+private theorem declsChecked_inv {project : Project} {context : CoreContext} :
+    ∀ (seen : ConcreteSpec.NameTrie Unit) (names : List String),
+      seen.Represents (names.map ConcreteSpec.Name.mk) → ∀ (index : Nat) (decls : List ConcreteSpec.Surface1.Decl),
+      (∀ d ∈ decls, SurfaceSpanBinds project d.nameSpan) →
+      match declsChecked context seen index decls with
+      | .ok () => True
+      | .error r => RefusalSpansBind project r := by
+  intro seen names represented index decls
+  induction decls generalizing seen names index with
+  | nil => intro _; trivial
+  | cons d rest ih =>
+    intro h
+    by_cases hd : d.name ∈ names
+    · simp only [declsChecked_cons context seen names represented, hd, ↓reduceIte]
+      exact coreRefusal1_binds (h d List.mem_cons_self)
+    · by_cases hu : UnreservedLocalName d.name
+      · simp only [declsChecked_cons context seen names represented, hd, hu, ↓reduceIte]
+        exact ih _ (d.name :: names) (represented.insert ⟨d.name⟩) (index + 1) (fun d' hd' => h d' (List.mem_cons_of_mem _ hd'))
+      · simp only [declsChecked_cons context seen names represented, hd, hu, ↓reduceIte]
+        exact coreRefusal1_binds (h d List.mem_cons_self)
+
+private theorem prepareSurface1_inv {project : Project} {src : ConcreteSpec.Surface1.SourceProgram}
+    (purpose : Purpose) (hspans : Surface1SpansBind project src) :
+    match prepareSurface1 src purpose with
+    | .ok p => Prepared1Inv project (src.decls.map fun d => (⟨d.name⟩, d.nameSpan)) p
+    | .error r => RefusalSpansBind project r := by
+  have hdecl : ∀ d ∈ src.decls, SurfaceSpanBinds project d.nameSpan := fun d hd =>
+    hspans _ (by
+      simp only [ConcreteSpec.Surface1.SourceProgram.spans, List.mem_append, List.mem_flatMap]
+      exact .inl (.inl ⟨d, hd, by simp [ConcreteSpec.Surface1.Decl.spans]⟩))
+  have hname : SurfaceSpanBinds project src.nameSpan :=
+    hspans _ (by simp [ConcreteSpec.Surface1.SourceProgram.spans])
+  have hclose : SurfaceSpanBinds project src.closeBrace :=
+    hspans _ (by simp [ConcreteSpec.Surface1.SourceProgram.spans])
+  have hbody : ∀ st ∈ src.body, ∀ sp ∈ st.spans, SurfaceSpanBinds project sp := fun st hst sp hsp =>
+    hspans _ (by
+      simp only [ConcreteSpec.Surface1.SourceProgram.spans, List.mem_append, List.mem_cons,
+        List.mem_flatMap]
+      exact .inl (.inr (.inr ⟨st, hst, hsp⟩)))
+  simp only [prepareSurface1_eq, declarationOrigins_result, List.reverse_nil, List.nil_append]
+  simp only [Bind.bind, Except.bind]
+  have hr := declsChecked_inv (context := bodyContext src.body) .empty [] ConcreteSpec.NameTrie.represents_empty 0 src.decls hdecl
+  cases hR : declsChecked (bodyContext src.body) .empty 0 src.decls with
+  | error r => rw [hR] at hr; exact hr
+  | ok _ =>
+    by_cases hmain : src.name = "main"
+    · have hentry : Slice0Rules.EntryName src.name := hmain
+      simp only [hentry, ↓reduceIte, Pure.pure, Except.pure]
+      exact body1_inv hclose src.body [] {}
+        (by refine ⟨fun _ hm => ?_, fun _ hm => ?_, List.nodup_nil⟩ <;> cases hm) hbody
+    · have hentry : ¬ Slice0Rules.EntryName src.name := hmain
+      simp only [hentry, ↓reduceIte, throw, throwThe, MonadExceptOf.throw]
+      exact surfaceRefusal1_binds hname rfl
+
+/-- Every located Slice 1 program whose retained spans bind in `project` yields a ready pending
+`AdmissionInput` in both preparation modes: successful preparation produces `CoreInput.WF`, and
+refused preparation carries project-bound primary and related spans. -/
+theorem surface1SpansBind_ready {project : Project} {src : ConcreteSpec.Surface1.SourceProgram}
+    (hspans : Surface1SpansBind project src) :
+    (AdmissionInput.pending (language := sliceLanguage sliceOne) project (.one src) rfl).Ready sliceOne := by
+  refine ⟨rfl, fun purpose => ?_⟩
+  have hinv := prepareSurface1_inv (project := project) purpose hspans
+  have hstep : (AdmissionInput.pending (language := sliceLanguage sliceOne) project (.one src) rfl).prepare
+      purpose = match prepareSurface1 src purpose with
+        | .error issue => .error issue
+        | .ok body => .ok (CoreInput.ofPrepared project (.one body) rfl) :=
+    AdmissionInput.prepare_pending_one project src rfl purpose
+  rw [hstep]
+  cases hprep : prepareSurface1 src purpose with
+  | error refusal =>
+    rw [hprep] at hinv
+    exact hinv
+  | ok p =>
+    rw [hprep] at hinv
+    obtain ⟨hbind, hend, hnames, hdecls, hresult⟩ := hinv
+    obtain ⟨hloc, hargs⟩ := straightView_wf (.one p) (fun b hb => (hbind b hb).1) hend hnames
+    refine ⟨hloc, hargs, fun b hb => (hbind b hb).2.2.2.2, ?_⟩
+    intro loc hmem
+    change loc ∈ p.diagnosticSpans at hmem
+    simp only [StraightProgram.diagnosticSpans, hdecls, List.map_map, List.mem_append,
+      List.mem_flatMap] at hmem
+    rcases hmem with (((hdeclMem | hbindMem) | hres) | ⟨b, hbMem, hop⟩) | hctor
+    · obtain ⟨d, hdMem, rfl⟩ := List.mem_map.mp hdeclMem
+      exact hspans _ (by
+        simp only [ConcreteSpec.Surface1.SourceProgram.spans, List.mem_append, List.mem_flatMap]
+        exact .inl (.inl ⟨d, hdMem, by simp [ConcreteSpec.Surface1.Decl.spans]⟩))
+    · obtain ⟨b, hbMem, rfl⟩ := List.mem_map.mp hbindMem
+      exact (hbind b hbMem).2.1
+    · exact hresult loc hres
+    · exact (hbind b hbMem).2.2.1 loc hop
+    · obtain ⟨b, hbMem, hsp⟩ := List.mem_filterMap.mp hctor
+      exact (hbind b hbMem).2.2.2.1 loc hsp
 
 /-! ## Section 5: Choice-free standalone parser and elaborator stage validation -/
 
@@ -1260,6 +1751,28 @@ theorem sliceParser_elaborationDomain {slice : Slice} {stream : TokenStream}
         Except.ok.inj hok
       subst hinEq
       exact programSpansBind_ready hspans
+  else if h1 : slice = sliceOne then
+    subst h1
+    obtain ⟨hsrc, tree, prog, htree, hdec, hspans⟩ :=
+      earlyParser_slice1_spansBind (sliceParser sliceOne) stream.parserView ast hslice hord hrun
+    have hentry : Source.WF ast.source := hsrc ▸ parserView_entryFile_isSome hwf
+    refine ⟨hentry, hsrc ▸ hslice, ⟨stream.parserView, hwf, hord, hrun⟩, ?_, ?_⟩
+    · refine ⟨.ok (.pending ast.source.project (.one prog) rfl), ?_⟩
+      unfold SliceElaboration
+      rw [dite_eq_right h0, dite_eq_left rfl]
+      simp only [sliceGrammarStartShape, htree]
+      exact ⟨prog, hdec, rfl⟩
+    · intro input hElab
+      unfold SliceElaboration at hElab
+      rw [dite_eq_right h0, dite_eq_left rfl] at hElab
+      simp only [sliceGrammarStartShape, htree] at hElab
+      obtain ⟨program, hdec', hok⟩ := hElab
+      have hprogEq : prog = program := Option.some.inj (hdec.symm.trans hdec')
+      subst hprogEq
+      have hinEq : AdmissionInput.pending ast.source.project (.one prog) rfl = input :=
+        Except.ok.inj hok
+      subst hinEq
+      exact surface1SpansBind_ready hspans
   else
     have hparses := (sliceParser_ok_iff slice stream.parserView ast).mp hrun
     have hsrc : ast.source = stream.parserView.source := hparses.1
@@ -1267,10 +1780,10 @@ theorem sliceParser_elaborationDomain {slice : Slice} {stream : TokenStream}
     refine ⟨hentry, hsrc ▸ hslice, ⟨stream.parserView, hwf, hord, hrun⟩, ?_, ?_⟩
     · refine ⟨.error (.unsupportedSlice slice), ?_⟩
       unfold SliceElaboration
-      rw [dite_eq_right h0]
+      rw [dite_eq_right h0, dite_eq_right h1]
     · intro input hElab
       unfold SliceElaboration at hElab
-      rw [dite_eq_right h0] at hElab
+      rw [dite_eq_right h0, dite_eq_right h1] at hElab
       cases hElab
 
 /-- Universal choice-free validation of the registered parser stage across every slice. -/
@@ -1349,11 +1862,37 @@ private theorem elaborate_corresponds (slice : Slice)
         unfold Concrete.IntegratedCore.elaborate at hstep
         rw [ite_eq_left domain.2.1] at hstep
         rw [← hcast, hstep, hdec]
+    else if h1 : slice = sliceOne then
+      rw [dite_eq_right h0, dite_eq_left h1] at href
+      cases hcast : cast (sliceGrammarStartShape slice) ast.tree with
+      | inr _ =>
+        rw [hcast] at href
+        exact False.elim href
+      | inl t =>
+        rw [hcast] at href
+        obtain ⟨prog, hdec, hres⟩ := href
+        subst h1
+        have htree : ast.tree = .inl t := hcast
+        rw [← hres]
+        have hstep : Concrete.IntegratedCore.elaborate sliceOne ast =
+            match decodeSurface1 t with
+            | some program => .ok (.pending ast.source.project (.one program) rfl)
+            | none => .error (.invalidTree ast.source.entryFile) := by
+          cases ast with
+          | mk src tr =>
+            dsimp only at htree
+            subst htree
+            exact Concrete.IntegratedCore.elaborate_sliceOne_inl src t domain.2.1
+        unfold Concrete.IntegratedCore.elaborate at hstep
+        rw [ite_eq_left domain.2.1] at hstep
+        rw [← hcast, hstep, hdec]
     else
-      rw [dite_eq_right h0] at href
+      rw [dite_eq_right h0, dite_eq_right h1] at href
       rw [href]
-      conv => lhs; whnf
-      exact bool_rec_const_false (decide_eq_false h0) _
+      have h := Concrete.IntegratedCore.elaborate_unsupported ast domain.2.1 h0 h1
+      unfold Concrete.IntegratedCore.elaborate at h
+      rw [ite_eq_left domain.2.1] at h
+      exact h
   rw [hEq]
   exact href
 

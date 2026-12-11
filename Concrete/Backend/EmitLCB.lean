@@ -1746,7 +1746,7 @@ theorem emitBIRUnvalidated_ok_of_wf {language : CoreLanguage}
     (fun site hs => by
       obtain ⟨span, hSpan⟩ := hWF.2.2.2.2.1 site hs
       obtain ⟨file, _, hSite⟩ := runtimeSite_of_binds hSpan
-      exact ⟨renderTrapLine site.kind ⟨site.origin.operation, ⟨file.path.render.text, site.origin.lexical.line, site.origin.lexical.col⟩⟩,
+      exact ⟨ConcreteSpec.Transition.renderTrapLine site.kind ⟨site.origin.operation, ⟨file.path.render.text, site.origin.lexical.line, site.origin.lexical.col⟩⟩,
         by simp [TrapEntry.diagnosticLine, hSite]⟩)
   have hEntry : (AList.lookup bir.functions bir.entry).isSome = true := by
     have h := hWF.1.2.2.2.2.2.1

@@ -32,7 +32,7 @@ output-to-image link is proved (`Concrete.Chain.lcb_outputImage`).
 
 namespace ConcreteChecks.StageInterfaces.NativeNonvacuity
 
-open Concrete Concrete.Contracts Concrete.Interfaces Concrete.ImageTheorem
+open Concrete Concrete.Contracts ConcreteSpec.Transition Concrete.Interfaces Concrete.ImageTheorem
 open ConcreteChecks.StageInterfaces.Slice0EndToEnd (source)
 
 /-- A tool invocation of `role` in the test profile. -/

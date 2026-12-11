@@ -227,6 +227,102 @@ theorem run_at_spent (check : Checker Rule Site α) (budget : Nat)
       rw [run_step_succ] at finished ⊢
       rw [run_step_succ, ih () budget finished]
 
+/-- The verdict a check reaches when its budget does not run out. -/
+def outcome : Checker Rule Site α → Verdict Rule Site α
+  | .pure value => .ok value
+  | .reject rule site => .reject rule site
+  | .step next => outcome (next ())
+termination_by structural check => check
+
+/-- The steps a check takes before it finishes: its exact cost under any sufficient budget
+(`run_of_cost_le`). -/
+def cost : Checker Rule Site α → Nat
+  | .pure _ | .reject .. => 0
+  | .step next => cost (next ()) + 1
+termination_by structural check => check
+
+theorem outcome_ne_outOfBudget (check : Checker Rule Site α) : check.outcome ≠ .outOfBudget := by
+  induction check with
+  | pure value => simp [outcome]
+  | reject rule site => simp [outcome]
+  | step next ih => simpa [outcome] using ih ()
+
+private theorem runRemaining_of_cost_le (check : Checker Rule Site α) (fuel : Nat)
+    (enough : check.cost ≤ fuel) : check.runRemaining fuel = (check.outcome, fuel - check.cost) := by
+  induction check generalizing fuel with
+  | pure value => simp [runRemaining, outcome, cost]
+  | reject rule site => simp [runRemaining, outcome, cost]
+  | step next ih =>
+    cases fuel with
+    | zero => simp [cost] at enough
+    | succ fuel =>
+      simp only [cost] at enough
+      simp only [runRemaining, outcome, cost]
+      rw [ih () fuel (by omega)]
+      congr 1
+      omega
+
+private theorem runRemaining_of_lt_cost (check : Checker Rule Site α) (fuel : Nat)
+    (short : fuel < check.cost) : (check.runRemaining fuel).1 = .outOfBudget := by
+  induction check generalizing fuel with
+  | pure value => simp [cost] at short
+  | reject rule site => simp [cost] at short
+  | step next ih =>
+    cases fuel with
+    | zero => simp [runRemaining]
+    | succ fuel =>
+      simp only [cost] at short
+      simp only [runRemaining]
+      exact ih () fuel (by omega)
+
+/-- Under a budget that covers its cost, a check reaches its outcome and reports its cost. -/
+theorem run_of_cost_le (check : Checker Rule Site α) {budget : Nat} (enough : check.cost ≤ budget) :
+    check.run budget = (check.outcome, check.cost) := by
+  unfold run
+  rw [runRemaining_of_cost_le check budget enough]
+  have := check.outcome_ne_outOfBudget
+  cases h : check.outcome <;> simp_all <;> omega
+
+/-- Under a budget below its cost, a check runs out. -/
+theorem run_of_lt_cost (check : Checker Rule Site α) {budget : Nat} (short : budget < check.cost) :
+    (check.run budget).1 = .outOfBudget := by
+  unfold run
+  simp [runRemaining_of_lt_cost check budget short]
+
+theorem outcome_bind (check : Checker Rule Site α) (next : α → Checker Rule Site β) :
+    (check.bind next).outcome =
+      match check.outcome with
+      | .ok value => (next value).outcome
+      | .reject rule site => .reject rule site
+      | .outOfBudget => .outOfBudget := by
+  induction check with
+  | pure value => simp [Checker.bind, outcome]
+  | reject rule site => simp [Checker.bind, outcome]
+  | step resume ih => simpa only [Checker.bind, outcome] using ih ()
+
+theorem cost_bind (check : Checker Rule Site α) (next : α → Checker Rule Site β) :
+    (check.bind next).cost =
+      check.cost + match check.outcome with
+      | .ok value => (next value).cost
+      | _ => 0 := by
+  induction check with
+  | pure value => simp [Checker.bind, outcome, cost]
+  | reject rule site => simp [Checker.bind, outcome, cost]
+  | step resume ih =>
+    simp only [Checker.bind, outcome, cost, ih ()]
+    omega
+
+/-- A bound on a sequence from bounds on its parts: the continuation's bound need only hold at
+the values the first check can succeed with. -/
+theorem cost_bind_le {check : Checker Rule Site α} {next : α → Checker Rule Site β} {first rest : Nat}
+    (hfirst : check.cost ≤ first) (hrest : ∀ value, check.outcome = .ok value → (next value).cost ≤ rest) :
+    (check.bind next).cost ≤ first + rest := by
+  rw [cost_bind]
+  cases h : check.outcome with
+  | ok value => have := hrest value h; simp only; omega
+  | reject => simp only; omega
+  | outOfBudget => simp only; omega
+
 /-- Spend one step before evaluating a Boolean rule. -/
 def guard (rule : Rule) (site : Site) (test : Unit → Bool) : Checker Rule Site Unit :=
   .step fun () => if test () then .pure () else .reject rule site

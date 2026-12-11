@@ -26,7 +26,9 @@ inductive Point where
   | mir | memory | ssa | bir | output
   deriving DecidableEq, Repr
 
-/-- The carrier at each point, at the repository-selected slice and full profile. -/
+/-- The carrier at each point, at the repository-selected slice and full profile. The SSA point
+carries the SSA work left beside the program (`buildSSA`'s output, the metered SSA passes'
+carrier). -/
 @[reducible] def Carrier (slice : Slice) (profile : Profile) : Point → Type
   | .source => Source
   | .tokens => TokenStream
@@ -37,7 +39,7 @@ inductive Point where
   | .typed => CoreInput (sliceLanguage slice)
   | .mir => MIR (sliceLoweringLanguage slice) profile
   | .memory => Memory (sliceLoweringLanguage slice) profile
-  | .ssa => SSA (sliceLoweringLanguage slice) profile
+  | .ssa => SSA (sliceLoweringLanguage slice) profile × Nat
   | .bir => BIR (sliceLoweringLanguage slice) profile
   | .output => BackendOutput profile
 

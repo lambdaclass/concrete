@@ -7,7 +7,7 @@ open ConcreteSpec Core Core.SourcePathSpan StageInterface StageGrammar
 
 namespace StageInterfaceControls
 
-def terminalModel (A : Type) (observed : Observation) (runtime : Concrete.Contracts.Observation)
+def terminalModel (A : Type) (observed : Observation) (runtime : ConcreteSpec.Transition.Observation)
     (same : observed.SameRuntimeResult runtime) : Model A Nat where
   execution := {
     State := Unit
@@ -26,7 +26,7 @@ def terminalModel (A : Type) (observed : Observation) (runtime : Concrete.Contra
       induction bytes with
       | nil => rfl
       | cons byte rest ih =>
-        change byte :: Concrete.Contracts.stderrBytes (rest.map .stderr) = byte :: rest
+        change byte :: ConcreteSpec.Transition.stderrBytes (rest.map .stderr) = byte :: rest
         rw [ih]
     traceGrows := fun _ _ _ h => False.elim h
   }
@@ -50,8 +50,8 @@ theorem terminalRefines {A B : Type} {a : A} {b : B} {o runtime}
   exact ⟨fun _ _ _ h => ⟨(), ⟨(), trivial, .nil ()⟩, h, rfl⟩,
     fun _ h => (h.2 0).elim, fun _ h => h.2.2 runtime rfl⟩
 
-theorem reachableTerminal {A E : Type} (s : Concrete.Contracts.Semantics A E)
-    (a : A) (entry : s.State) (o : Concrete.Contracts.Observation)
+theorem reachableTerminal {A E : Type} (s : ConcreteSpec.Transition.Semantics A E)
+    (a : A) (entry : s.State) (o : ConcreteSpec.Transition.Observation)
     (initial : ∀ p, s.initial a p → p = entry) (terminal : s.result a entry o)
     (p : s.State) (reach : s.finite a p) : p = entry := by
   obtain ⟨start, starts, path⟩ := reach
@@ -62,9 +62,9 @@ theorem reachableTerminal {A E : Type} (s : Concrete.Contracts.Semantics A E)
   | cons tick _ => exact (s.terminal a entry o terminal _ tick).elim
 
 theorem stationaryRefines {A B E O : Type} {a : A} {b : B}
-    (s : Concrete.Contracts.Semantics A E) (t : Concrete.Contracts.Semantics B E)
+    (s : ConcreteSpec.Transition.Semantics A E) (t : ConcreteSpec.Transition.Semantics B E)
     (sr : A → s.State → O → Prop) (tr : B → t.State → O → Prop)
-    (p : s.State) (q : t.State) (terminal : Concrete.Contracts.Observation) (raw : O)
+    (p : s.State) (q : t.State) (terminal : ConcreteSpec.Transition.Observation) (raw : O)
     (sInitial : ∀ x, s.initial a x ↔ x = p) (tInitial : ∀ x, t.initial b x ↔ x = q)
     (_sResult : s.result a p terminal) (tResult : t.result b q terminal)
     (sRaw : sr a p raw) (tRaw : ∀ o, tr b q o ↔ o = raw)
@@ -85,8 +85,8 @@ theorem stationaryRefines {A B E O : Type} {a : A} {b : B}
     obtain rfl := onlyT x stuck.1
     exact stuck.2.2 terminal tResult
 
-theorem stationarySafe {A E : Type} (s : Concrete.Contracts.Semantics A E)
-    (a : A) (q : s.State) (o : Concrete.Contracts.Observation)
+theorem stationarySafe {A E : Type} (s : ConcreteSpec.Transition.Semantics A E)
+    (a : A) (q : s.State) (o : ConcreteSpec.Transition.Observation)
     (initial : ∀ p, s.initial a p → p = q) (result : s.result a q o) :
     ProgramSafe s a := by
   intro state stuck
@@ -94,8 +94,8 @@ theorem stationarySafe {A E : Type} (s : Concrete.Contracts.Semantics A E)
   exact stuck.2.2 o result
 
 theorem stationaryRejects {A B E : Type} {a : A} {b : B}
-    (s : Concrete.Contracts.Semantics A E) (t : Concrete.Contracts.Semantics B E)
-    (tr : B → t.State → Concrete.Contracts.Observation → Prop) (p : s.State) (q : t.State) (expected actual : Concrete.Contracts.Observation)
+    (s : ConcreteSpec.Transition.Semantics A E) (t : ConcreteSpec.Transition.Semantics B E)
+    (tr : B → t.State → ConcreteSpec.Transition.Observation → Prop) (p : s.State) (q : t.State) (expected actual : ConcreteSpec.Transition.Observation)
     (initial : ∀ x, s.initial a x → x = p) (sResult : s.result a p expected)
     (tInitial : t.initial b q) (tResult : tr b q actual)
     (wrong : ¬ s.result a p actual) :
@@ -108,8 +108,8 @@ theorem stationaryRejects {A B E : Type} {a : A} {b : B}
   exact wrong observation
 
 theorem refinesToTerminal {A B E : Type} {a : A} {b : B}
-    (s : Concrete.Contracts.Semantics A E) (t : Concrete.Contracts.Semantics B E)
-    (p : s.State) (q : t.State) (result : Concrete.Contracts.Observation)
+    (s : ConcreteSpec.Transition.Semantics A E) (t : ConcreteSpec.Transition.Semantics B E)
+    (p : s.State) (q : t.State) (result : ConcreteSpec.Transition.Observation)
     (reached : s.finite a p) (sResult : s.result a p result) (tResult : t.result b q result)
     (tInitial : ∀ x, t.initial b x → x = q)
     (onlyResult : ∀ o, t.result b q o → o = result)
@@ -140,13 +140,13 @@ theorem matchingRefinement {language : CoreLanguage} {lang : LoweringLanguage la
 
 -- The finite phase analysis below certifies the registered executions. It
 -- covers every reachable machine state, including every legal allocation.
-theorem reachedPhase {A E P : Type} (exec : Concrete.Contracts.Semantics A E)
+theorem reachedPhase {A E P : Type} (exec : ConcreteSpec.Transition.Semantics A E)
     (input : A) (state : P → exec.State) (start : P)
     (initial : ∀ s, exec.initial input s → state start = s)
     (closed : ∀ p s, exec.step input (state p) s → ∃ q, state q = s)
     {s : exec.State} (finite : exec.finite input s) : ∃ p, state p = s := by
   obtain ⟨first, begins, steps⟩ := finite
-  have fromPhase {a b : exec.State} (path : Concrete.Contracts.Steps (exec.step input) a b) :
+  have fromPhase {a b : exec.State} (path : ConcreteSpec.Transition.Steps (exec.step input) a b) :
       (∃ p, state p = a) → ∃ p, state p = b := by
     induction path with
     | nil => exact id
@@ -155,9 +155,9 @@ theorem reachedPhase {A E P : Type} (exec : Concrete.Contracts.Semantics A E)
       exact ih (closed p _ step)
   exact fromPhase steps ⟨start, initial first begins⟩
 
-theorem finiteProgressRefines {A B E : Type} (source : Concrete.Contracts.Semantics A E)
-    (target : Concrete.Contracts.Semantics B E) (input : A) (output : B)
-    (result : Concrete.Contracts.Observation)
+theorem finiteProgressRefines {A B E : Type} (source : ConcreteSpec.Transition.Semantics A E)
+    (target : ConcreteSpec.Transition.Semantics B E) (input : A) (output : B)
+    (result : ConcreteSpec.Transition.Observation)
     (p : source.State) (pReach : source.finite input p) (pResult : source.result input p result)
     (progress : ∀ q, target.finite output q → (∃ q', target.step output q q') ∨ target.result output q result)
     (exactResult : ∀ q o, target.finite output q → target.result output q o →
@@ -172,8 +172,8 @@ theorem finiteProgressRefines {A B E : Type} (source : Concrete.Contracts.Semant
     exact ⟨p, pReach, pResult, trace⟩
   · intro run diverges
     have extend {a b c : target.State}
-        (path : Concrete.Contracts.Steps (target.step output) a b)
-        (tick : target.step output b c) : Concrete.Contracts.Steps (target.step output) a c := by
+        (path : ConcreteSpec.Transition.Steps (target.step output) a b)
+        (tick : target.step output b c) : ConcreteSpec.Transition.Steps (target.step output) a c := by
       induction path with
       | nil => exact .cons tick (.nil _)
       | cons first _ ih => exact .cons first (ih tick)

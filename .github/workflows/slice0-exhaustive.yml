@@ -11,6 +11,16 @@
 # (TIMEOUT and INFRA are retried). It never runs on a push, pull request or merge group, so it gates
 # no landing.
 #
+# Builders. One `builders` job per run (so per target and candidate) builds `concrete` and the
+# unchecked builder, runs the harness controls, and writes a bundle (the harness's `bundle`
+# subcommand): both executables, the dynamic loader the native tool policy pins with every library
+# it maps for them (their runtime closure), and a manifest (the identity declaration and the
+# SHA-256 of every file). Every shard downloads that one bundle and runs with `--builders`: the
+# harness copies it into a private read-only directory, hashes the copies, and refuses to run unless
+# they reproduce the manifest exactly, under the shard's own native tool policy and target. So every
+# shard of a run executes the same bytes and records the same identity. Rebuilding the builders
+# independently and comparing them is a separate reproducibility question this workflow does not ask.
+#
 # x86-64 runs on concrete-ci-2's `concrete` pool when CONCRETE_SELF_HOSTED is true. `max-parallel: 2`
 # limits only this run's matrix to two shards at once; it does not coordinate with other workflows on
 # the same machine (ROADMAP R-0543 asks for at most two heavy runs per machine, so dispatch this when
@@ -18,12 +28,14 @@
 # clang and the LCB toolchain twice (the CLI's pinned replay). aarch64 runs on GitHub's
 # ubuntu-24.04-arm runner (4 vCPUs; use jobs 4 there) until an aarch64 self-hosted runner exists.
 #
-# Time. Every shard first builds the compiler and the harness from scratch (Lake caches are off); a
+# Time. The builders job builds the compiler and the harness from scratch (Lake caches are off); a
 # build of every library took about 16 minutes on concrete-ci-2 (CI run 48356346424, "Lean build"),
-# and these targets are a subset. With 8 shards in 4 waves of 2 that build repeats 8 times. The
-# cases: a local run of bound 3 (33,980 cases, 3,843 accepted builds) took 1,895 s with 8 jobs at
-# nice 19 on a shared 30-core machine (load about 15). Bound 4 has 7.5 times its accepted builds
-# (28,713) and 18 times its refusals (545,267), so it takes between 4 and 9.5 hours at 8 jobs on
+# and these targets are a subset. Each shard then builds only the harness library (`lean --run`
+# needs its imports), a smaller subset whose time is not measured here. The cases: a local run of
+# bound 3 before repeated texts were dropped (33,980 cases, 3,843 accepted builds; now 32,790 and
+# 3,753) took 1,895 s with 8 jobs at
+# nice 19 on a shared 30-core machine (load about 15). Bound 4 has 7.4 times its accepted builds
+# (28,623) and 18 times its refusals (544,167), so it takes between 4 and 9.5 hours at 8 jobs on
 # such a machine: per shard of 8 at jobs 6, about 40 to 95 minutes plus its build, and
 # about 4 to 7.5 hours for the 4 waves. These are extrapolations, not measurements of concrete-ci-2 or of
 # the 4-vCPU arm runner (slower); the 360-minute job limit bounds each shard.
@@ -39,7 +51,7 @@ on:
         type: choice
         options: [x86-64, aarch64]
       atoms:
-        description: "Leaf bound of family A (4: 573,980 cases; 3: 33,980), each program on both routes"
+        description: "Leaf bound of family A (4: 572,790 cases; 3: 32,790), each program on both routes"
         required: true
         default: "4"
       shards:
@@ -67,15 +79,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  shard:
-    name: Slice 0 exhaustive (${{ inputs.arch }}, atoms ${{ inputs.atoms }}, shard ${{ matrix.shard }}/${{ inputs.shards }})
+  builders:
+    name: Slice 0 exhaustive builders (${{ inputs.arch }})
     runs-on: ${{ inputs.arch == 'aarch64' && 'ubuntu-24.04-arm' || (vars.CONCRETE_SELF_HOSTED == 'true' && fromJSON('["self-hosted","linux","x64","concrete"]') || 'ubuntu-latest') }}
-    timeout-minutes: 360
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        shard: ${{ fromJSON(inputs.shard-list) }}
+    timeout-minutes: 120
     defaults:
       run:
         shell: bash
@@ -98,7 +105,50 @@ jobs:
       - name: Harness controls (planted wrong answers and observation faults are reported)
         run: nix develop --command lake env lean --run scripts/checks/compiler/slice0_exhaustive.lean selftest
 
-      - name: Run the shard
+      - name: Bundle both builders with their runtime closure and a digest manifest
+        run: nix develop --command lake env lean --run scripts/checks/compiler/slice0_exhaustive.lean bundle --out "$RUNNER_TEMP/builders"
+
+      - name: Upload the bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: slice0-exhaustive-builders-${{ inputs.arch }}
+          path: ${{ runner.temp }}/builders
+          retention-days: 30
+          if-no-files-found: error
+
+  shard:
+    name: Slice 0 exhaustive (${{ inputs.arch }}, atoms ${{ inputs.atoms }}, shard ${{ matrix.shard }}/${{ inputs.shards }})
+    needs: builders
+    runs-on: ${{ inputs.arch == 'aarch64' && 'ubuntu-24.04-arm' || (vars.CONCRETE_SELF_HOSTED == 'true' && fromJSON('["self-hosted","linux","x64","concrete"]') || 'ubuntu-latest') }}
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        shard: ${{ fromJSON(inputs.shard-list) }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Nix (GitHub-hosted only)
+        if: runner.environment != 'self-hosted'
+        uses: ./.github/actions/install-nix
+
+      - name: Restore and verify pinned Lake dependency sources
+        uses: ./.github/actions/lake-packages
+
+      - name: Build the harness
+        run: nix develop --command env LEAN_NUM_THREADS=4 lake build ConcreteChecks.Exhaustive.Harness
+
+      - name: Download the bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: slice0-exhaustive-builders-${{ inputs.arch }}
+          path: ${{ runner.temp }}/builders
+
+      - name: Run the shard (the harness refuses a bundle that does not reproduce its manifest)
         env:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ inputs.shards }}
@@ -106,7 +156,8 @@ jobs:
           JOBS: ${{ inputs.jobs }}
         run: |
           nix develop --command lake env lean --run scripts/checks/compiler/slice0_exhaustive.lean run \
-            --shard "$SHARD/$SHARDS" --atoms "$ATOMS" --jobs "$JOBS" --log "$RUNNER_TEMP/exhaustive"
+            --shard "$SHARD/$SHARDS" --atoms "$ATOMS" --jobs "$JOBS" --builders "$RUNNER_TEMP/builders" \
+            --log "$RUNNER_TEMP/exhaustive"
 
       - name: Upload the shard log
         if: always()

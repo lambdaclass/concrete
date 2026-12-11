@@ -50,7 +50,9 @@ def literalReturnPasses : Passes slice0 testProfile :=
       let (bytes, origins) ← memoryLiteral memory
       let graph : SSAGraph returnLowering :=
         singleBlockGraph (.ret (some ⟨returnType, .literal ⟨bytes⟩⟩)) origins
-      return ⟨memory.project, memory.entry, memory.signatures, [(memory.entry, [], graph)], memory.layouts, [], memory.declarations⟩
+      -- The fixture meters no work, so it hands on the whole budget.
+      return (⟨memory.project, memory.entry, memory.signatures, [(memory.entry, [], graph)], memory.layouts, [], memory.declarations⟩,
+        testProfile.maxSSAWork)
     buildBIR := fun ssa => do
       let (bytes, origins) ← ssaLiteral ssa
       let graph : BIRGraph returnLowering :=

@@ -166,7 +166,7 @@ def expect (c : Case) : Except String Expected := do
     match SurfacePreparation.prepareSurface0 ast with
     | .error c => return .refuse (ruleText c.rule) c.primary.startOffset c.primary.endOffset
     | .ok prepared =>
-      let input : CoreInput (sliceLanguage slice0) := ⟨project, slice0, .straightLine (.zero prepared) rfl⟩
+      let input : CoreInput (sliceLanguage slice0) := CoreInput.ofPrepared project (.zero prepared) rfl
       let admitted := match c.route with
         | .checked => Admission.checkInput input |>.map fun _ => ()
         | .unchecked => input.checkStatic
@@ -174,9 +174,9 @@ def expect (c : Case) : Except String Expected := do
       | .error (.refused c) => return .refuse (ruleText c.rule) c.primary.startOffset c.primary.endOffset
       | .error _ => return .gap "admission failure without a located refusal"
       | .ok _ =>
-        if let .ok v := Slice0Source.run ast then
+        if let .ok v := Slice0Source.eval ast then
           unless 0 ≤ v ∧ v < 256 do return .gap s!"exit value {v}"
-        match Slice0Source.observe (project, ast) (.done (Slice0Source.run ast)) with
+        match Slice0Source.observe (project, ast) (.done (Slice0Source.eval ast)) with
         | some (.returned status stderr) =>
           if stderr.isEmpty then return .exit status.toNat else return .gap "a return that writes stderr"
         | some (.trapped status _ _ stderr) => return .trap status.toNat stderr

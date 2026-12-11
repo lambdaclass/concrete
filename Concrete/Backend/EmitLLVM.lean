@@ -1286,7 +1286,7 @@ theorem emitBIR_ok_of_wf {language : CoreLanguage} {lang : LoweringLanguage lang
     (fun site hs => by
       obtain ⟨span, hSpan⟩ := hWF.2.2.2.2.1 site hs
       obtain ⟨file, _, hSite⟩ := runtimeSite_of_binds hSpan
-      exact ⟨renderTrapLine site.kind ⟨site.origin.operation, ⟨file.path.render.text, site.origin.lexical.line, site.origin.lexical.col⟩⟩,
+      exact ⟨ConcreteSpec.Transition.renderTrapLine site.kind ⟨site.origin.operation, ⟨file.path.render.text, site.origin.lexical.line, site.origin.lexical.col⟩⟩,
         by simp [TrapEntry.diagnosticLine, hSite]⟩)
   have hEntry : (AList.lookup bir.functions bir.entry).isSome = true := by
     have h := hWF.1.2.2.2.2.2.1
@@ -1642,7 +1642,7 @@ def _root_.Concrete.Interfaces.BIR.P_print {language : CoreLanguage}
         ∃ p, source.finite bir p ∧ source.result bir p result ∧ source.trace bir p = trace
       | .diverges trace =>
         ∃ run, source.diverges bir run ∧
-          Concrete.Contracts.SameInfiniteTrace (fun i => source.trace bir (run i)) trace
+          ConcreteSpec.Transition.SameInfiniteTrace (fun i => source.trace bir (run i)) trace
       | .wrong => False
 
 /-! ## Focused kernel-checked controls -/

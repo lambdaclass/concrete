@@ -193,3 +193,4 @@ end ConcreteSpec
 #guard_msgs (drop info) in #print axioms ConcreteSpec.IntTy.min.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.IntTy.signed.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Ty.isCopy.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.findDecl.eq_1

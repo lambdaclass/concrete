@@ -1,5 +1,3 @@
-import Concrete.SealedEquations.Interfaces.Formation
-import Concrete.SealedEquations.Interfaces.Contracts
 import Concrete.Memory
 import ConcreteSpec.Tactics
 import Concrete.Interfaces.Contracts
@@ -17,30 +15,50 @@ private theorem slice_scalar_copy {slice : Slice} {ty : EarlyTy}
   | scalar => rfl
   | nominal => cases scalar
 
-/-- Each virtual root in the early MIR promotion inventory has a declared Copy type. -/
+/-- Looking up a key-preserving image of an association list reads the first entry for the key. -/
+theorem lookup_map_of_key {κ α β : Type} [DecidableEq κ] (f : κ × α → κ × β)
+    (key : ∀ e, (f e).1 = e.1) : ∀ (l : AList κ α) (k : κ),
+    AList.lookup (List.map f l) k = (AList.lookup l k).map fun a => (f (k, a)).2
+  | [], _ => rfl
+  | (k', a) :: rest, k => by
+    have same := key (k', a)
+    cases hfe : f (k', a) with
+    | mk k'' b =>
+      rw [hfe] at same
+      dsimp only at same
+      subst same
+      rw [List.map_cons, hfe, AList.lookup_cons, AList.lookup_cons]
+      by_cases hk : k'' = k
+      · subst hk
+        simp [hfe]
+      · simp only [hk, ite_false]
+        exact lookup_map_of_key f key rest k
+
+/-- Each virtual root in the early MIR promotion inventory has a declared Copy type. The class
+and the type are read through the same function row, so no table well-formedness is needed. -/
 theorem slice_promotionView_virtual_copy {slice : Slice} {profile : Profile}
-    (mir : MIR (sliceLoweringLanguage slice) profile) {fn : FnId} {classes} {root : PlaceId}
-    (table : (fn, classes) ∈ (mir.promotionView (language := sliceLanguage slice)).storage)
-    (virtual : (root, .virtual) ∈ classes) :
-    ∃ locals graph ty,
-      (fn, locals, graph) ∈ (mir.promotionView (language := sliceLanguage slice)).functions ∧
-      (root, ty) ∈ locals ∧
-      (sliceLanguage slice).operands.isCopy ty = true := by
-  simp only [MIR.promotionView, MIR.logicalView, AList.map, List.map_map, List.mem_map] at table
-  obtain ⟨⟨sourceFn, locals, graph⟩, member, same⟩ := table
-  simp only [Function.comp_apply, Prod.mk.injEq] at same
-  obtain ⟨rfl, rfl⟩ := same
-  obtain ⟨⟨place, ty⟩, declared, same⟩ := List.mem_map.mp virtual
-  simp only [Prod.mk.injEq] at same
-  obtain ⟨rfl, classified⟩ := same
-  have logicalMember : ∃ logicalGraph, (sourceFn, locals, logicalGraph) ∈ mir.logicalView.functions := by
-    unfold Interfaces.MIR.logicalView
-    rw [AList.map]
-    exact ⟨_, List.mem_map_of_mem member⟩
-  obtain ⟨logicalGraph, logicalMember⟩ := logicalMember
-  exact ⟨locals, classifyGraph (classifyLocals mir sourceFn locals) logicalGraph, ty,
-    List.mem_map_of_mem logicalMember, declared,
-    slice_scalar_copy ((storageClass_virtual_iff mir _ _ ty).mp classified).1⟩
+    (mir : MIR (sliceLoweringLanguage slice) profile) :
+    (mir.promotionView (language := sliceLanguage slice)).VirtualRootsCopy
+      (language := sliceLanguage slice) := by
+  intro fn root virtual
+  unfold Interfaces.Memory.classAt at virtual
+  unfold Interfaces.Memory.rootType
+  simp only [MIR.promotionView] at virtual ⊢
+  rw [lookup_map_of_key _ (fun ⟨_, _, _⟩ => rfl)] at virtual ⊢
+  cases row : AList.lookup (mir.logicalView (language := sliceLanguage slice)).functions fn with
+  | none => rw [row] at virtual; cases virtual
+  | some entry =>
+    obtain ⟨locals, graph⟩ := entry
+    rw [row] at virtual
+    simp only [Option.map_some, Option.bind_eq_bind, Option.bind_some] at virtual ⊢
+    unfold classifyLocals at virtual
+    rw [lookup_map_of_key _ (fun ⟨_, _⟩ => rfl)] at virtual
+    cases declared : AList.lookup locals root with
+    | none => rw [declared] at virtual; cases virtual
+    | some ty =>
+      rw [declared] at virtual
+      simp only [Option.map_some, Option.some.injEq] at virtual
+      exact ⟨ty, rfl, slice_scalar_copy ((storageClass_virtual_iff mir _ _ ty).mp virtual).1⟩
 
 /-- The same Copy restriction holds for the Memory inventory certified by the producer. -/
 theorem slice_promotionSound_virtual_copy {slice : Slice} {profile : Profile}

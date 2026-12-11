@@ -1,4 +1,3 @@
-import Concrete.SealedEquations.Interfaces.Pipeline
 import Concrete.Interfaces.Pipeline
 import Concrete.Backend.EmitLLVM
 import Concrete.Backend.EmitLCB
@@ -12,7 +11,7 @@ import ConcreteSpec.StageInterface
 namespace Concrete.Backend.ValidateEmit
 
 open ConcreteSpec.Core ConcreteSpec.Core.SourcePathSpan ConcreteSpec.StageInterface
-open Concrete.Contracts
+open Concrete.Contracts ConcreteSpec.Transition
 open Concrete.Interfaces
 open Concrete.Memory.Evaluate (execEarlyOp execEarlyOp_sound execEarlyOp_of_sliceOperation
   loadValue_of_writeValue_virtual)
@@ -82,7 +81,7 @@ theorem execution_result_iff_collapsed {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {bir : BIR lang profile} (wf : bir.WF (language := language))
     (supported : firstUnsupported (language := language) bir = none)
-    (state : MemoryRegisters language profile) (result : Concrete.Contracts.Observation) :
+    (state : MemoryRegisters language profile) (result : ConcreteSpec.Transition.Observation) :
     (BIR.Execution (language := language)).result bir state result ↔
       (Collapse.memory (bir.regView (language := language))).hostedResult state = some result := by
   rw [BIR.execution_result_iff, Collapse.hostedResult_eq wf supported]
@@ -106,7 +105,7 @@ theorem execution_finite_iff_collapsed {language : CoreLanguage}
     (q : MemoryRegisters language profile) :
     (BIR.Execution (language := language)).finite bir q ↔
       let m := Collapse.memory (bir.regView (language := language))
-      Concrete.Contracts.Steps (fun a b => m.Step a b true) m.entryState q := by
+      ConcreteSpec.Transition.Steps (fun a b => m.Step a b true) m.entryState q := by
   let m := Collapse.memory (bir.regView (language := language))
   let source := BIR.Execution (language := language) (lang := lang) (profile := profile)
   have step (a b : source.State) : source.step bir a b ↔ m.Step a b true :=
@@ -137,7 +136,7 @@ theorem execution_diverges_iff_collapsed {language : CoreLanguage}
     (BIR.Execution (language := language)).diverges bir run ↔
       let m := Collapse.memory (bir.regView (language := language))
       run 0 = m.entryState ∧ ∀ i, m.Step (run i) (run (i + 1)) true := by
-  unfold Concrete.Contracts.Semantics.diverges
+  unfold ConcreteSpec.Transition.Semantics.diverges
   simp only [execution_initial_iff_collapsed wf supported, execution_step_iff_collapsed wf supported]
 
 /-! ## 2. Value encoding, constructive range lemmas, and transparent semantic mirrors -/
@@ -240,19 +239,19 @@ private theorem decodeLiteralWord_slice {slice : Slice} {ty : (sliceLanguage sli
 
 /-- Transparent mirror of `LCBInput.runtimeResult`. -/
 private def lcbRuntimeResult {profile : Profile} (project : Project) (output : LCBInput profile) :
-    Source.Value → Option Concrete.Contracts.Observation
+    Source.Value → Option ConcreteSpec.Transition.Observation
   | .word w =>
     if w.toNat < 256 then
       some (.returned (UInt8.ofNat w.toNat) ByteArray.empty)
     else do
       let entry ← output.sites[w.toNat - 256]?
       let site ← runtimeSite project entry.origin
-      return .trapped 134 entry.kind site (renderTrapLine entry.kind site).toUTF8
+      return .trapped 134 entry.kind site (ConcreteSpec.Transition.renderTrapLine entry.kind site).toUTF8
   | _ => none
 
 private theorem lcbExecution_result_iff {E : Type} {profile : Profile}
     (project : Project) (output : LCBInput profile) (q : Option Source.State)
-    (o : Concrete.Contracts.Observation) :
+    (o : ConcreteSpec.Transition.Observation) :
     (LCBInput.Execution E project).result output q o ↔
       (do let state ← q
           match Source.step output.body state with
@@ -277,15 +276,15 @@ private theorem lcbExecution_trace_eq {E : Type} {profile : Profile}
       ((do let state ← q
            match Source.step output.body state with
            | .ok (.returned value) => lcbRuntimeResult project output value
-           | _ => none).map fun (o : Concrete.Contracts.Observation) =>
+           | _ => none).map fun (o : ConcreteSpec.Transition.Observation) =>
         o.stderr.data.toList.map ProcessEvent.stderr).getD [] := by
   cases q with
   | none => with_unfolding_all rfl
   | some s =>
     change ((match Source.step output.body s with | .ok (.returned v) => _ | _ => none).map
-        fun (o : Concrete.Contracts.Observation) => o.stderr.data.toList.map ProcessEvent.stderr).getD [] =
+        fun (o : ConcreteSpec.Transition.Observation) => o.stderr.data.toList.map ProcessEvent.stderr).getD [] =
       ((match Source.step output.body s with | .ok (.returned value) => lcbRuntimeResult project output value | _ => none).map
-        fun (o : Concrete.Contracts.Observation) => o.stderr.data.toList.map ProcessEvent.stderr).getD []
+        fun (o : ConcreteSpec.Transition.Observation) => o.stderr.data.toList.map ProcessEvent.stderr).getD []
     cases hSt : Source.step output.body s with
     | error _ => rfl
     | ok tr =>
@@ -298,7 +297,7 @@ private theorem lcbExecution_trace_eq {E : Type} {profile : Profile}
 
 private def birHostedResult {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (memory : Memory lang profile) (state : MemoryRegisters language profile) :
-    Option Concrete.Contracts.Observation := do
+    Option ConcreteSpec.Transition.Observation := do
   match ← memory.terminalObservation state with
   | .returned status bytes => return .returned status bytes
   | .trapped status kind _ bytes =>
@@ -3451,7 +3450,7 @@ private theorem sim_terminal {slice : Slice} {profile : Profile}
     {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
     (ctx : LCBCtx bir output)
     {p : MemoryRegisters (sliceLanguage slice) profile} {q : Source.State}
-    {obs : Concrete.Contracts.Observation}
+    {obs : ConcreteSpec.Transition.Observation}
     (hSim : SimInv ctx p q)
     (hRes : (BIR.Execution (language := sliceLanguage slice)).result bir p obs) :
     ∃ w, Source.step output.body q = .ok (.returned w) ∧
@@ -3545,13 +3544,13 @@ private theorem sim_terminal {slice : Slice} {profile : Profile}
           | some hr =>
             rw [hHost] at hTermUnf; dsimp only at hTermUnf
             cases hr with
-            | trapped _ _ _ => cases hTermUnf
-            | returned status =>
+            | trapped _ _ => cases hTermUnf
+            | returned code =>
               cases Option.some.inj hTermUnf
               rw [hTObs] at hObserved; dsimp only [bind, Option.bind] at hObserved
               cases Option.some.inj hObserved
               have hValU8 : ∃ n : Int, val = .scalar (.int .u8 n) ∧ IntTy.u8.InRange n ∧
-                  status = UInt8.ofNat n.toNat := by
+                  code.val = n.toNat := by
                 unfold CoreLanguage.hostedResult at hHost
                 cases val with
                 | other _ => cases hHost
@@ -3572,7 +3571,7 @@ private theorem sim_terminal {slice : Slice} {profile : Profile}
                       · cases hHost
                     | i8 | u16 | i16 | u32 | i32 | u64 | i64 => cases hHost
               obtain ⟨n, hValEq, hNRng, hStatEq⟩ := hValU8
-              subst hValEq; subst hStatEq
+              subst hValEq
               dsimp only [EmitLCB.normalizeTerm] at hNormTerm
               have hNbTerm : nb.term = .ret (some ⟨rty, arg⟩) := (Except.ok.inj hNormTerm).symm
               rw [hNbTerm] at hEmitTerm
@@ -3592,11 +3591,13 @@ private theorem sim_terminal {slice : Slice} {profile : Profile}
                   have hLt : (wordBits n).toNat < 256 := u8_wordBits_lt hNRng
                   rw [u8_wordBits_toNat hNRng] at hLt ⊢
                   simp only [hLt, ↓reduceIte]
+                rw [hStatEq]
                 refine ⟨word n, hStepRet, hRt, ?_⟩
                 rw [execution_trace_eq_collapsed ctx.wf ctx.hSup, Memory.execution_trace_eq,
                   lcbExecution_trace_eq, hResOrig, hSim.pure.effects]
                 simp only [bind, Option.bind, hStepRet, hRt, Option.map_some, Option.getD_some,
                   List.map_nil, List.nil_append]
+                rfl
   | trap slot =>
     rw [hEnd] at hTermUnf hNormTerm
     dsimp only [Collapse.birTerm] at hTermUnf
@@ -3605,7 +3606,7 @@ private theorem sim_terminal {slice : Slice} {profile : Profile}
     | some entry =>
       rw [hSite] at hTermUnf; dsimp only at hTermUnf
       have hHostTr : (sliceLanguage slice).hostedResult (.trapped entry.kind entry.origin.operation) =
-          some (.trapped 134 entry.kind entry.origin.operation) := rfl
+          some (.trapped entry.kind entry.origin.operation) := rfl
       rw [hHostTr] at hTermUnf; dsimp only at hTermUnf
       cases Option.some.inj hTermUnf
       rw [hTObs] at hObserved; dsimp only [bind, Option.bind] at hObserved
@@ -3622,7 +3623,7 @@ private theorem sim_terminal {slice : Slice} {profile : Profile}
         rw [hRtSite] at hObserved; dsimp only [pure] at hObserved
         cases Option.some.inj hObserved
         have hDiagEq : trapDiagnostic bir.project entry.kind entry.origin.operation entry.origin.lexical =
-            (renderTrapLine entry.kind resolved).toUTF8 := by
+            (ConcreteSpec.Transition.renderTrapLine entry.kind resolved).toUTF8 := by
           rw [trapDiagnostic_origin, hRtSite]; rfl
         dsimp only [EmitLCB.normalizeTerm] at hNormTerm
         have hNbTerm : nb.term = .trap slot := (Except.ok.inj hNormTerm).symm
@@ -3640,7 +3641,7 @@ private theorem sim_terminal {slice : Slice} {profile : Profile}
             change bir.sites.size ≤ LCBInput.trapCapacity; have := ctx.hCap; omega
           omega
         have hRt : lcbRuntimeResult bir.project output (trapWord slot.index) =
-            some (.trapped 134 entry.kind resolved (renderTrapLine entry.kind resolved).toUTF8) := by
+            some (.trapped 134 entry.kind resolved (ConcreteSpec.Transition.renderTrapLine entry.kind resolved).toUTF8) := by
           unfold lcbRuntimeResult trapWord
           dsimp only
           have hNotLt : ¬ (trapWordBits slot.index).toNat < 256 := trapWordBits_not_lt hSlotLt
@@ -3656,6 +3657,7 @@ private theorem sim_terminal {slice : Slice} {profile : Profile}
           lcbExecution_trace_eq, hResOrig, hSim.pure.effects]
         simp only [bind, Option.bind, hStepRet, hRtObs, Option.map_some, Option.getD_some,
           List.map_nil, List.nil_append]
+        rfl
 
 private theorem execWriteParams_of_writeParams {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}

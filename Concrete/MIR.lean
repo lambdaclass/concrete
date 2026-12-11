@@ -39,17 +39,26 @@ def lowerUnchecked (core : Elab.Output) : Except Refusal Program :=
   lowerWith core []
 
 
+/-- Why an assignment or the result read stops: a defined trap, or a stuck read. -/
+inductive Failure where
+  | trap (k : ConcreteSpec.Trap)
+  | stuck (w : ConcreteSpec.Stuck)
+
+/-- The Core outcome of a failure at body position `position`: a trap is stamped with that
+position's site. -/
+def Failure.outcome (position : Nat) : Failure → ConcreteSpec.Outcome
+  | .trap k => .done (.trapped k.kind ⟨position⟩)
+  | .stuck w => .stuck w
+
 /-- Read an atom in the current store, using the newest binding. -/
-def value (env : List (ConcreteSpec.Var × Int)) :
-    Core.Atom → Except ConcreteSpec.Outcome Int
+def value (env : List (ConcreteSpec.Var × Int)) : Core.Atom → Except Failure Int
   | .lit n => .ok n
   | .var x => match env.lookup x with
     | some n => .ok n
     | none => .error (.stuck .unbound)
 
 /-- Evaluate the right-hand side of one assignment. -/
-def evalOp (env : List (ConcreteSpec.Var × Int)) :
-    Op → Except ConcreteSpec.Outcome Int
+def evalOp (env : List (ConcreteSpec.Var × Int)) : Op → Except Failure Int
   | .copy a => value env a
   | .add lhs rhs _ discharged => do
     let a ← value env lhs
@@ -62,17 +71,22 @@ def evalOp (env : List (ConcreteSpec.Var × Int)) :
       | .trap k => throw (.trap k)
       | _ => throw (.stuck .typeError)
 
-def runFrom (env : List (ConcreteSpec.Var × Int)) (body : List Assignment)
-    (ret : Core.Atom) : ConcreteSpec.Outcome :=
-  match (do
-    let env ← body.foldlM (fun env stmt => do
-      let n ← evalOp env stmt.op
-      return (stmt.dest, n) :: env) env
-    value env ret : Except ConcreteSpec.Outcome Int) with
-  | .ok n => .exit n.toNat
-  | .error e => e
+/-- The outcome of returning `n`: an exit code when it is in `0..255`. -/
+def exitOutcome (n : Int) : ConcreteSpec.Outcome :=
+  if h : 0 ≤ n ∧ n < 256 then .done (.returned ⟨n.toNat, by omega⟩) else .stuck .typeError
 
-def run (p : Program) : ConcreteSpec.Outcome := runFrom [] p.body p.result
+/-- Run the assignments from body position `position`; a failing assignment stops at its
+position. -/
+def runFrom (position : Nat) (env : List (ConcreteSpec.Var × Int)) :
+    List Assignment → Core.Atom → ConcreteSpec.Outcome
+  | [], ret => match value env ret with
+    | .ok n => exitOutcome n
+    | .error e => e.outcome position
+  | stmt :: rest, ret => match evalOp env stmt.op with
+    | .ok n => runFrom (position + 1) ((stmt.dest, n) :: env) rest ret
+    | .error e => e.outcome position
+
+def run (p : Program) : ConcreteSpec.Outcome := runFrom 0 [] p.body p.result
 
 open ConcreteSpec (Env Outcome R Val IntTy)
 open ConcreteSpec.Core (AList)
@@ -107,8 +121,8 @@ private theorem evalAtom_coreEnv (env : List (ConcreteSpec.Var × Int)) (a : Cor
     cases env.lookup x <;> rfl
 
 
-/-- Decode an expression step into the MIR value, retaining Core's failure outcome. -/
-private def stepValue : R (Val × Env) → Except Outcome Int
+/-- Decode an expression step into the MIR value, retaining Core's failure. -/
+private def stepValue : R (Val × Env) → Except Failure Int
   | .ok (.scalar (.int .u8 n), _) => .ok n
   | .ok _ => .error (.stuck .typeError)
   | .trap k => .error (.trap k)
@@ -149,7 +163,7 @@ private theorem evalExpr_add (env : List (ConcreteSpec.Var × Int)) (lhs rhs : C
         simp [ConcreteSpec.checkedAdd, h]
 
 private theorem value_error {env a e} (h : value env a = .error e) :
-    e = .stuck .unbound := by
+    e = Failure.stuck .unbound := by
   cases a with
   | lit => contradiction
   | var x =>
@@ -238,23 +252,22 @@ private theorem evalExpr_shape (env : List (ConcreteSpec.Var × Int)) (expr : Co
 
 private theorem lowerBody_correct {sites tokens} {ss : List Core.Stmt} {body : List Assignment}
     (h : ss.mapM (lowerStmt sites tokens) = .ok body)
-    (env : List (ConcreteSpec.Var × Int)) (ret : Core.Atom)
-    (safe : tokens = [] ∨
-      ConcreteSpec.runBody [] (ss.length + 1) (coreEnv env) (ss.map ConcreteSpec.Slice0.Stmt.toCore)
-        (.ret ret.toCore) ≠ .trap .arithmeticOverflow) :
-    runFrom env body ret =
-      ConcreteSpec.runBody [] (ss.length + 1) (coreEnv env) (ss.map ConcreteSpec.Slice0.Stmt.toCore)
+    (position : Nat) (env : List (ConcreteSpec.Var × Int)) (ret : Core.Atom)
+    (safe : tokens = [] ∨ ∀ site,
+      ConcreteSpec.runBody [] (ss.length + 1) position (coreEnv env) (ss.map ConcreteSpec.Slice0.Stmt.toCore)
+        (.ret ret.toCore) ≠ .done (.trapped .overflow site)) :
+    runFrom position env body ret =
+      ConcreteSpec.runBody [] (ss.length + 1) position (coreEnv env) (ss.map ConcreteSpec.Slice0.Stmt.toCore)
         (.ret ret.toCore) := by
-  induction ss generalizing body env with
+  induction ss generalizing body position env with
   | nil =>
     change Except.ok [] = Except.ok body at h
     cases h
-    simp only [runFrom, List.foldlM_nil, pure, Except.pure, bind, Except.bind,
-      List.length_nil, List.map_nil, ConcreteSpec.runBody, ConcreteSpec.finish,
+    simp only [runFrom, List.length_nil, List.map_nil, ConcreteSpec.runBody, ConcreteSpec.finish,
       ConcreteSpec.retOutcome, evalAtom_coreEnv]
-    cases ret with
-    | lit => rfl
-    | var x => simp only [value]; cases env.lookup x <;> rfl
+    cases hv : value env ret with
+    | ok n => rfl
+    | error e => rw [value_error hv]; rfl
   | cons s ss ih =>
     obtain ⟨a, tail, ha, ht, rfl⟩ :
         ∃ a tail, lowerStmt sites tokens s = .ok a ∧
@@ -275,22 +288,22 @@ private theorem lowerBody_correct {sites tokens} {ss : List Core.Stmt} {body : L
     · rcases evalExpr_shape env s.e with ⟨n, hn⟩ | ⟨w, hw⟩ | ⟨k, hk⟩
       · rw [hn] at he safe ⊢
         change evalOp env a.op = .ok n at he
-        simp only [runFrom, List.foldlM_cons, bind, Except.bind, he, pure, Except.pure, hd]
-        exact ih ht ((s.x, n) :: env) safe
+        simp only [runFrom, he, hd]
+        exact ih ht (position + 1) ((s.x, n) :: env) safe
       · rw [hw] at he ⊢
         change evalOp env a.op = .error (.stuck w) at he
-        simp [runFrom, List.foldlM_cons, bind, Except.bind, he]
+        simp only [runFrom, he]; rfl
       · rw [hk] at he ⊢
         change evalOp env a.op = .error (.trap k) at he
-        simp [runFrom, List.foldlM_cons, bind, Except.bind, he]
+        simp only [runFrom, he]; rfl
     · rw [htrap] at safe
-      exact False.elim (safe.elim htokens (fun h => h rfl))
+      exact False.elim (safe.elim htokens (fun h => h ⟨position⟩ rfl))
 
 private theorem lowerWith_correct {source tokens mir}
     (h : lowerWith source tokens = .ok mir)
-    (safe : tokens = [] ∨
+    (safe : tokens = [] ∨ ∀ site,
       Core.run (Core.toCore source.program) (source.program.body.length + 1) ≠
-        .trap .arithmeticOverflow) :
+        .done (.trapped .overflow site)) :
     run mir = Core.run (Core.toCore source.program) ((Core.toCore source.program).body.length + 1) := by
   cases hb : source.program.body.mapM (lowerStmt source.sites tokens) with
   | error => simp [lowerWith, hb, bind, Except.bind] at h
@@ -298,7 +311,7 @@ private theorem lowerWith_correct {source tokens mir}
     simp [lowerWith, hb, bind, Except.bind, pure, Except.pure] at h
     subst mir
     rw [show (Core.toCore source.program).body.length = source.program.body.length from List.length_map _]
-    exact lowerBody_correct hb [] source.program.ret safe
+    exact lowerBody_correct hb 0 [] source.program.ret safe
 
 /-- Lowering without admission preserves the Core outcome, including overflow traps. -/
 theorem lowerUnchecked_correct {source mir} (h : lowerUnchecked source = .ok mir) :
@@ -321,4 +334,7 @@ end Concrete.MIR
 -- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
 -- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
 #guard_msgs (drop info) in #print axioms Concrete.MIR.evalOp.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.MIR.exitOutcome.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.MIR.Failure.outcome.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.MIR.runFrom.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.MIR.run.eq_1

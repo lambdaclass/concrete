@@ -1,7 +1,7 @@
 import Concrete.Interfaces.Behavior
 
 namespace StageInterfaceControls
-open Concrete.Contracts Concrete.Interfaces
+open Concrete.Contracts ConcreteSpec.Transition Concrete.Interfaces
 
 /-! ## Constructive deterministic-chain helpers (no `Classical.choice`) -/
 
@@ -22,7 +22,7 @@ theorem DetChain.toSteps {S : Type} {step : S → S → Prop} {a b : S}
   | cons hab _ _ ih => exact .cons hab ih
 
 theorem DetChain.progress {A E : Type} {S : Semantics A E} {a : A}
-    {p qEnd : S.State} {obs : Concrete.Contracts.Observation}
+    {p qEnd : S.State} {obs : ConcreteSpec.Transition.Observation}
     (h : DetChain (S.step a) p qEnd) (hEnd : S.result a qEnd obs)
     {q : S.State} (hSteps : Steps (S.step a) p q) :
     q = qEnd ∨ ∃ q', S.step a q q' := by
@@ -39,7 +39,7 @@ theorem DetChain.progress {A E : Type} {S : Semantics A E} {a : A}
       exact ih hEnd hrest
 
 theorem DetChain.noDiverge {A E : Type} {S : Semantics A E} {a : A}
-    {q0 qEnd : S.State} {obs : Concrete.Contracts.Observation}
+    {q0 qEnd : S.State} {obs : ConcreteSpec.Transition.Observation}
     (hInit : ∀ q, S.initial a q → q = q0)
     (h : DetChain (S.step a) q0 qEnd) (hEnd : S.result a qEnd obs) :
     ¬ ∃ run, S.diverges a run := by
@@ -57,7 +57,7 @@ theorem DetChain.noDiverge {A E : Type} {S : Semantics A E} {a : A}
   exact S.terminal a qEnd obs hEnd (run (n + 1)) (hn ▸ hstep n)
 
 theorem DetChain.safe {A E : Type} {S : Semantics A E} {a : A}
-    {q0 qEnd : S.State} {obs : Concrete.Contracts.Observation}
+    {q0 qEnd : S.State} {obs : ConcreteSpec.Transition.Observation}
     (hInit : ∀ q, S.initial a q → q = q0)
     (h : DetChain (S.step a) q0 qEnd) (hEnd : S.result a qEnd obs) :
     ProgramSafe S a := by
@@ -69,7 +69,7 @@ theorem DetChain.safe {A E : Type} {S : Semantics A E} {a : A}
   · exact hstuck.2.1 q' hst
 
 theorem DetChain.observes_iff {A E : Type} {S : Semantics A E} {a : A}
-    {q0 qEnd : S.State} {obs : Concrete.Contracts.Observation}
+    {q0 qEnd : S.State} {obs : ConcreteSpec.Transition.Observation}
     (hInit : S.initial a q0) (hInitUniq : ∀ q, S.initial a q → q = q0)
     (h : DetChain (S.step a) q0 qEnd)
     (hEnd : ∀ o, S.result a qEnd o ↔ o = obs) :
@@ -85,7 +85,7 @@ theorem DetChain.observes_iff {A E : Type} {S : Semantics A E} {a : A}
     exact ⟨qEnd, ⟨q0, hInit, h.toSteps⟩, (hEnd o).mpr rfl⟩
 
 theorem DetChain.refines {A B E : Type} {S : Semantics A E} {T : Semantics B E}
-    {a : A} {b : B} {pEnd : S.State} {q0 qEnd : T.State} {obs : Concrete.Contracts.Observation}
+    {a : A} {b : B} {pEnd : S.State} {q0 qEnd : T.State} {obs : ConcreteSpec.Transition.Observation}
     (hpFin : S.finite a pEnd) (hpRes : S.result a pEnd obs)
     (hqInitUniq : ∀ q, T.initial b q → q = q0)
     (hqChain : DetChain (T.step b) q0 qEnd)
@@ -105,7 +105,7 @@ theorem DetChain.refines {A B E : Type} {S : Semantics A E} {T : Semantics B E}
     exact (hqChain.noDiverge hqInitUniq ((hqEnd obs).mpr rfl) ⟨run, hdiv⟩).elim
 
 theorem DetChain.rejects_refinement {A B E : Type} {S : Semantics A E} {T : Semantics B E}
-    {a : A} {b : B} {p0 pEnd : S.State} {obsS obsT : Concrete.Contracts.Observation}
+    {a : A} {b : B} {p0 pEnd : S.State} {obsS obsT : ConcreteSpec.Transition.Observation}
     (hpInit : S.initial a p0) (hpInitUniq : ∀ p, S.initial a p → p = p0)
     (hpChain : DetChain (S.step a) p0 pEnd)
     (hpEnd : ∀ o, S.result a pEnd o ↔ o = obsS)

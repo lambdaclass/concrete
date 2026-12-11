@@ -98,7 +98,7 @@ example (project : Project) (m : LoweringModels testLanguage testLowering testPr
   intro lowers
   have trace := lowers.2.2.2.2.2.2.1.1.2 q reachable
   rw [forged, entry] at trace
-  exact (show ([.effect 7] : List (Concrete.Contracts.ProcessEvent Nat)) ≠ [] from nofun) trace
+  exact (show ([.effect 7] : List (ConcreteSpec.Transition.ProcessEvent Nat)) ≠ [] from nofun) trace
 
 private def twoCallMemory (project : Project) : Memory testLowering testProfile :=
   let caller : MemoryBlock testLowering :=
