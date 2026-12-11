@@ -3,7 +3,7 @@ import ConcreteChecks.SSARenaming.Execution
 namespace ConcreteChecks.SSARenaming
 
 open Concrete Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
-open Concrete.Contracts (Steps)
+open ConcreteSpec.Transition (Steps)
 open Concrete.Memory.ReferenceSSA Concrete.Memory.SSARenaming
 open StageInterfaceControls.EntryReentry (profile low L base origin u8)
 
@@ -140,7 +140,7 @@ private theorem dFinishLifetime : ∀ n mode, dView.StepOutcome dSplit n mode �
 
 /-- The registered destructure output has a closed run returning 42. -/
 theorem destructureRun :
-    ∃ output last, edge.run destructureInput = .ok output ∧
+    ∃ output last, buildSSA destructureInput = .ok output ∧
       ClosedRun ssaSem output (output.regView (language := L)).entryState last (returned 42) := by
   refine ⟨destructureOutput, dEnd, destructureBuilt.1, ?_⟩
   have step₀ := closedTick (s := destructureOutput) rfl rfl dPrologue

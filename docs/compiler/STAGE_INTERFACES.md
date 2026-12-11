@@ -25,7 +25,7 @@ The frozen inventory pins 22 files byte for byte across three layers:
   [executable signatures and registry](../../Concrete/Interfaces/Pipeline.lean), and
   [reference elaboration](../../Concrete/Interfaces/SurfaceElaboration.lean).
 
-The root check compares their exact SHA-256 digests with the [recorded manifest](../../scripts/checks/lib/stage_interfaces.sha256). Changing a frozen declaration takes a new interface round. Proof modules under `ConcreteSpec/Proofs/` close proof-irrelevant obligations without altering the frozen executable surface, and the frozen interface layer carries zero provisional `Concrete/BIR.lean` imports. The data modules can be imported by both a pass and its caller without importing the pass implementation.
+The root check compares their exact SHA-256 digests with the [recorded manifest](../../scripts/checks/lib/stage_interfaces.sha256). Changing a frozen declaration takes a new interface round or a [reseal](#reseal-procedure). Proof modules under `ConcreteSpec/Proofs/` close proof-irrelevant obligations without altering the frozen executable surface, and the frozen interface layer carries zero provisional `Concrete/BIR.lean` imports. The data modules can be imported by both a pass and its caller without importing the pass implementation.
 
 ## Source → Tokens
 
@@ -86,7 +86,7 @@ Fix (c) owns evidence validation and consumption and the empty-evidence entry. F
 
 `unchecked_programSafe` proves that every reachable configuration of an eligible input can step or has a defined hosted result. `unchecked_agreement` also proves that execution from the Core entry has exactly one observable result and that it agrees with the straight-line evaluator at fuel equal to the statement count plus one. A return supplies the same exit byte, arithmetic overflow traps at the executing operation’s source site, and explicit abort retains its site. The proof covers every eligible input in Slices 0 and 1. Its corollary `lowered_observations` gives MIR safety and preservation of every observable MIR result from `LowersUnchecked` alone. The controls reject the reviewed ownership and freshness violations for every candidate MIR, observe exit 7 from the MIR entry, and observe the residual overflow of `255 + 1` at its source operator. [Execution agreement](../../Concrete/IntegratedCore/Agreement.lean) · [Boundary controls](../../Concrete/IntegratedCore/Controls.lean)
 
-Both lowering routes preserve origins and compare the fixed Core and MIR executions on the exact input and emitted graph. Retained owners keep their fresh Core binding number as their MIR root number within the defining function. Both lowering contracts match each declared root’s mutability to its Core descriptor and require a source binding for every mutable root. Synthetic MIR roots use fresh numbers and are immutable. Block control boundaries carry origins for returns and other operations that emit no instruction. The boundary metadata cannot satisfy a required MIR check or replace a trap terminator. Replace the linear `MIR.Program` and its token-bearing operators.
+Both lowering routes preserve origins and compare the fixed Core and MIR executions on the exact input and emitted graph. `PreservesOwnerMutability` reads the Core binders that each MIR root retains from the binding occurrences (`retainedOwners`). The `i`-th Core parameter is retained by the root of the `i`-th MIR entry-block parameter. A binder that a Core function binds at a site is retained by the root that MIR instructions of the same function located at that site bind; block and instruction order are not read. `OwnersResolved` requires the occurrences to be exact: one entry parameter per Core parameter, at most one root per binding site, at most one binder per root, and a declared root for every mutable binder. Both lowering contracts match each declared root’s mutability to the one binder it retains and require a local declaration for every mutable root. A root that retains no binder is synthetic and immutable. The correspondence is fixed by the binding occurrences, so a lowering may number its roots freely. [Owner correspondence](../../Concrete/Core/OwnerCorrespondence.lean) Block control boundaries carry origins for returns and other operations that emit no instruction. The boundary metadata cannot satisfy a required MIR check or replace a trap terminator. Replace the linear `MIR.Program` and its token-bearing operators.
 
 ## MIR → Memory
 
@@ -105,8 +105,9 @@ use the fetched return operand or trap kind and origin. The trace records spec o
 effects and the fetched trap’s diagnostic bytes.
 
 The logical MIR evaluator holds roots as logical values. Both IRs retain residual operation
-and call checks and evaluate them before performing the instruction. For a safe MIR input, the simulation
-relates reachable activations, including suspended callers, to virtual values or live
+and call checks and evaluate them before performing the instruction. For a safe MIR input, the lowering's
+checkpoint simulation ([`Memory.CheckpointRefinement`](../../Concrete/Memory/Checkpoint.lean), a proof
+technique of the lowering, not part of `LowersMemory`) relates reachable activations, including suspended callers, to virtual values or live
 backing ranges and initialized bytes. Under ISS-0125, `CoreLanguage.preservesResidentHandles` requires every spec operation transition to preserve resident allocated handles (base address, size, alignment and liveness) across both active and suspended frames, ensuring an operation cannot silently deallocate or relocate backing storage beneath a resident handle. Target steps and terminal matches extend a related source execution, checking
 representation at each intermediate source state. The source path can follow the
 allocation decisions already made by the target. A target step that makes no
@@ -122,8 +123,10 @@ ceiling. Allocation, stores and readback share that ceiling, including empty
 runs at a one-past address. The handoff checks each declared layout against
 the physical target. An invalid write anywhere in the transfer prevents exhaustion.
 Memory, SSA and BIR retain the original PC, bytes, effects and ownership on exhaustion.
-`LowersMemory` matches ordinary terminal results and their traces, reflects divergence,
-and requires progress on a safe MIR input.
+`LowersMemory` states the static Memory facts and behavior refinement. It matches ordinary
+terminal results and their traces, reflects divergence, and requires progress on a safe MIR
+input. Representation at checkpoints is not part of the contract: the reachable-state
+corollaries (`lowerMemory_reachable_represents_resident`) take it from the lowering.
 The separate `Concrete.toml` memory-bound proof must exclude reachable exhaustion
 to recover strict matching of every terminal result.
 
@@ -190,17 +193,19 @@ table to equal Memory's materialized mutable-root table.
 
 `ResidualAddsMatch` (K7) uses a finite list of source and target occurrence
 pairs with duplicate-free projections. Each residual Memory plain add
-pairs with a same-function, same-width guard ending in a located
-`addWithOverflow` at the source origin. The guard defines distinct result
-and flag registers, branches on the flag to an empty overflow trap block
-at that origin, and passes the result to the continuation on the other
-edge. Two residual adds at one origin still need two guards. Every SSA
-`addWithOverflow` pairs with either a residual add through that guard
-shape or a Memory `addWithOverflow` of the same function, width and origin
-with disjoint target destinations. Each plain SSA add pairs with a
-non-residual Memory add of the same function, type and origin. Operand
-identity is part of the refinement obligation.
-[Checked-add contract](../../Concrete/Interfaces/Contracts.lean) · [Checked-add controls](../../ConcreteChecks/StageInterfaces/CheckedAddControls.lean)
+pairs with a located SSA `addWithOverflow` of the same function, width
+and origin whose result and flag destinations are disjoint. Two residual
+adds at one origin still need two such instructions. Every SSA
+`addWithOverflow` pairs in the same way with a residual add or a Memory
+`addWithOverflow`. Each plain SSA add pairs with a non-residual Memory
+add of the same function, type and origin. How the flag guards the
+overflow trap is not part of the contract: the trap's behavior is part
+of the refinement, and the exact guard shape (an empty overflow trap
+block at that origin on the flag edge, the result passed to the
+continuation as a block parameter) belongs to the Memory → SSA
+validator (`ResidualAddsGuarded`). Operand identity is part of the
+refinement obligation.
+[Checked-add contract](../../Concrete/Interfaces/Contracts.lean) · [Validator guard shape](../../Concrete/Memory/CheckedAddGuard.lean) · [Checked-add controls](../../ConcreteChecks/StageInterfaces/CheckedAddControls.lean)
 
 The shared declarative `RegisterFormation` checks function-wide register
 definition uniqueness, typed and dominating uses, layouts and place
@@ -217,7 +222,10 @@ and its correspondence theorem live in the unsealed validation module.
 
 For ISS-0145, the sealed `Concrete/Interfaces/Pipeline.lean` defines
 `Memory.VirtualRootsCopy` and adds it as the final conjunct of
-`Memory.PromotionWF`. This applies to the MIR promotion view and the
+`Memory.PromotionWF`. It reads each virtual root's class and declared type
+through `classAt` and `rootType`, the lookups execution uses. Under
+`TablesWF` this agrees with the membership reading
+(`virtualRootsCopy_iff_mem`). This applies to the MIR promotion view and the
 Memory-to-SSA input invariant. Early MIR and Memory producers establish
 the conjunct from their scalar classification. The SSA entry point uses
 the same executable check as `checkPromotion` and reports a program
@@ -225,7 +233,7 @@ validation failure for a non-Copy virtual root. The guard also applies to raw
 registered runs. ISS-0147 tracks metering the guard under `Profile.maxSSAWork`.
 Materialized destinations can still use non-Copy registers as temporary
 operands and parameters.
-[Promotion judgment](../../Concrete/Interfaces/Pipeline.lean#L493) · [Executable admission](../../Concrete/Memory.lean#L294)
+[Promotion judgment](../../Concrete/Interfaces/Pipeline.lean#L496) · [Executable admission](../../Concrete/Memory.lean#L296)
 
 Step 2 seals the `buildSSA` resource refusal clause. It requires
 `Profile.maxSSAWork` revision 1, the profile limit and a measurement above
@@ -283,18 +291,98 @@ charge.
 
 The metering audit follows project and toolchain dependencies from both
 checker entry points and inspects executable callbacks supplied to the metered
-primitives. It reports named collection operations, recursive eliminators, and
-equality dictionaries for recursive data encountered on those paths. It also
-reports direct Nat Boolean equality and String equality on those paths. Its
-exceptions name the declarations implementing metered primitives, the listed
-checker loops and bounded constructor matches, runtime operations that bypass
-logical recursion, and the sealed binding-requirement evaluator after its
-separate reservation. The plants include a wrapper calling an unmetered helper
-in the Work module and a recursive declaration nested under a reviewed name.
+primitives. Its world is closed: each constant a root reaches is a scanned
+definition (project code, a match or no-confusion auxiliary, a projection
+function, or a reviewed toolchain definition), a reviewed primitive, a
+constructor, a type former or a non-recursive case analysis. Anything else is
+reported, including `opaque` and `partial` constants, `while` and `repeat`
+loops, natively implemented constants not on the reviewed list, axioms and
+unlisted toolchain definitions. It also reports named collection operations,
+recursive eliminators, equality dictionaries for recursive data, direct Nat
+Boolean equality and String equality on those paths. Instance and typeclass
+arguments are scanned like other arguments; a metered equality pays only for a
+dictionary built from reviewed instances whose `EqualityWork` it charges. A
+budgeted action (`WorkM` or `CheckM`) held as data is reported: passed to a
+constructor (a structure field, a pair, `Sigma`, a list, also partially applied
+or through a `let`), to any callee at a parameter its own type declares as a
+type variable or container (`WorkM.pure`, `CheckM.pure`, the `pure` of a
+`WorkPlan`, a generic project helper), to a toolchain function other than a
+monad runner or conditional, to a definition other than a reviewed primitive at
+a parameter typed by its own monad parameter, or among the operands of a
+delayed partial application; and so is any value whose type holds an action as
+data (`Option (WorkM α)`, `Except ε (WorkM α)`, a list of checks), however it
+is built, such as by mapping an action-returning function. A specification
+action is strict, so one bound by a `let` or a closure parameter that some path
+of its scope does not read is reported too: it must be run on every path or not
+created. The code the audit reads is the code that runs: the case analysis and
+projections of natively represented types (`Array`, `String`, `ByteArray` and
+the like, which compile to a native conversion) are reported, and so are a
+reviewed leaf, a per-site allowance or a budget wrapper the compiler replaces
+through `@[csimp]` (except the toolchain's tail-recursive `List.append` and
+`List.flatMap`, reviewed at their bounded allowances). The
+trust ban refuses every `@[csimp]`, `@[implemented_by]` and `@[extern]` in the
+three libraries outside a reviewed list, read from the environment. Where a
+metered operation or constructor takes a specification function, the argument
+goes unscanned only when that is mechanical: the compiler drops the parameter
+at a saturated call (read from the compiled declaration), or the argument is a
+literal lambda, a local or a partial application (whose operands are scanned).
+At a constructor, the field's projection must be denied; at a reviewed
+operation's parameter, that the operation does not run a delayed argument
+unpaid rests on the operation's review, not on a mechanical check. Any other
+argument there is computed, and scanned. Its exceptions name the declarations implementing metered
+primitives, the listed checker loops and bounded constructor matches, runtime
+operations that bypass logical recursion, and the sealed binding-requirement
+evaluator after its separate reservation. The plants include a wrapper calling
+an unmetered helper in the Work module, a recursive declaration nested under a
+reviewed name, and, reached only through `candidates`, a `partial def`, `while`
+and `repeat` loops, an `implemented_by` definition, an `opaque` constant, an
+unlisted toolchain definition, a native allocator, unpaid equality
+dictionaries, an inline instance dictionary, computed specification arguments
+(`WorkPlan.mk`, `ProgramRenaming.mk`, `DistinctKey.mk`, a partial application of
+a metered map, a search's acceptance test), held actions (a structure field,
+`Sigma`, a constructor partially applied through `id` or a `let`, a held check,
+an instance operand, generic project helpers, `WorkM.pure`, `CheckM.pure`, a
+`WorkPlan` `pure`, an operand of a delayed partial application), containers of
+actions built by `Option.map`, `Except.map` and `mapRows`, a strict action
+dropped on one branch of an `if`, of a `match` or of a callee, case analysis and
+projection of arrays and strings, and replaced instances, leaves, wrappers and
+per-site allowances.
+
+The audit's threat model is accidental unmetered work: what an honest writer of
+the checker, of discovery or of the specification could write without noticing
+that it is not paid for. It is tooling over reviewed sources, so a hole can
+weaken the compiler's resource bound but cannot make a wrong theorem pass
+(owner risk rule 2026-11-20). Constructions that are deliberately adversarial
+under that model pass it, and are accepted and tracked as ISS-0175: a custom
+`OfNat` instance at the numeral capacity of an empty array; an inline
+`EqualityWork` that charges nothing, passed beside a reviewed equality
+dictionary; an under-applied `Lean.Name.mkStrN`; work in a closed expression
+whose projection the audit reduces (a constant cost, independent of the input);
+extra arguments of an equality transport; calls through a function-valued root
+parameter such as the carrier's operand evaluator; an instance in a tree of
+instances whose value is a non-constructor constant application, or a
+multi-field instance with a value parameter whose unselected fields do work
+(only the selected field is scanned); and a `@[csimp]` attribute added in a
+project module to a theorem declared outside the three libraries (the trust
+ban selects `@[csimp]` entries by the theorem's module), with `Main.lean`,
+outside the three libraries, checked for `@[implemented_by]` and `@[extern]`
+only lexically.
+The remaining budget is encapsulated: `SSARenamingCheck.CheckM` is a structure whose
+constructor and state-passing field are private to the Work module, exposing only `Monad`,
+`tick`, `chargeCount`, `reject` and the runner `CheckM.run`. It has no state, exception or
+control instance, so metered code cannot refund, refill or fork the budget by constructing a
+check; the eliminators `CheckM.casesOn`, `rec` and `recOn` stay public, and the audit reports
+them outside the Work module. The audit requires each reviewer reproducer (try/catch, `orElse`,
+`tryFinally`, state `set`/`modifyGet`, dictionary extraction, state-polymorphic runners and
+forgers) to fail to elaborate. Each budget wrapper has one pinned shape: a single `CheckM.run`
+from its own `profile.maxSSAWork`, or, for the handed wrapper `candidates`, from its `remaining`
+parameter, not under a lambda or `let`; any other run of a check,
+including one in a closure called twice, one from an updated profile and a runner handed to
+metered code, is reported.
 [Audit](../../scripts/checks/compiler/ssa_metering.lean)
 
 The default is a fixed 64,000,000 ticks. The 160-function benchmark uses
-28,243,094 ticks and must stay within 48,000,000, leaving at least 25% headroom.
+28,505,182 ticks and must stay within 48,000,000, leaving at least 25% headroom.
 A project sets its limit with `[budgets] ssa-work-ticks` in the root `Concrete.toml`, an
 integer from 1 through 9,223,372,036,854,775,807
 ([decision](../decisions.md#decided-2026-12-06-ssa-work-ticks)), beside the required pin
@@ -307,8 +395,8 @@ bytes or `absent` (`Certificate.BuildIdentity.manifest`), the effective version
 (`Certificate.BuildIdentity.languageRules`) and the limit (`ImageTheorem.Profile.maxSSAWork`), and
 replay binds all three to the same resolver on the replayed manifest (`Certificate.ProjectMatches`).
 The registered entry re-entry fixture
-accepts at 12,809 ticks and reports the first excess attempt when limited
-to 12,808. [Budget regression](../../scripts/checks/compiler/ssa_work_budget.sh)
+accepts at 12,976 ticks and reports the first excess attempt when limited
+to 12,975. [Budget regression](../../scripts/checks/compiler/ssa_work_budget.sh)
 
 The checker groups checked adds by function. It indexes per-local frame
 lookups, CFG block lookups, and adjacency. Reachability follows indexed
@@ -322,15 +410,15 @@ per function. Chain measurements use one function with a live root.
 
 | Family | Size | Checker ticks |
 | --- | ---: | ---: |
-| Functions | 4 | 355,538 |
-| Functions | 32 | 4,353,790 |
-| Functions | 64 | 9,499,071 |
-| Functions | 128 | 20,987,732 |
-| Functions | 160 | 28,243,094 |
-| CFG chain | 32 | 36,623 |
-| CFG chain | 64 | 78,273 |
-| CFG chain | 128 | 171,507 |
-| CFG chain | 256 | 378,277 |
+| Functions | 4 | 373,728 |
+| Functions | 32 | 4,587,504 |
+| Functions | 64 | 9,975,945 |
+| Functions | 128 | 21,960,446 |
+| Functions | 160 | 28,505,182 |
+| CFG chain | 32 | 41,521 |
+| CFG chain | 64 | 88,162 |
+| CFG chain | 128 | 191,443 |
+| CFG chain | 256 | 418,436 |
 
 
 [Benchmark](../../scripts/proofs/ssa-cert-bench.sh)
@@ -389,8 +477,11 @@ A BIR trap terminator holds a `TrapIndex` into `BIR.sites`, whose entries
 supply the trap kind and origin when building `BIR.regView`. An unresolved
 trap index has neither a successor nor a terminal result. `BuildsBIR`
 requires trap-slot validity, correspondence to SSA traps, origin
-preservation, equality of the decoded entry graph, and refinement of
-linked execution. Unreachable helpers can differ subject to the handoff
+preservation, the same entry and declarations (`BIR.EntryMatches`), and
+refinement of linked execution. The decoded entry graph is not compared:
+the producer's graph equality is its internal fact (`build_entryGraph_eq`),
+and a BIR program with the same behavior and a different graph satisfies
+the contract. Unreachable helpers can differ subject to the handoff
 conditions. In addition to register and view formation, `BIR.WF` requires
 valid trap slots, project-bound origins and sites, and the profile's
 frame-slot ceiling. The slot count is the largest function's number of
@@ -840,6 +931,1216 @@ The image premises of the LCB paths and the Lean kernel, compiler
 and runtime premises stay open beyond the theorem, as the catalog's
 `composed` entry lists. The LLVM profiles are outside the theorem. Their emitter
 edge remains under `P_print`.
+
+## Reseal procedure
+
+A reseal changes frozen contract propositions without a new interface round. Every change
+it makes is listed before it starts, and it changes nothing else in the 22 files.
+
+1. **One reviewed semantic diff per changed contract.** Each entry gives the old and new
+   propositions, the dependent proofs (producers, consumers and controls), the equation
+   ownership it restores, its negative controls and a named owner from the
+   [writer-ownership table](#writer-ownership). A relaxation moves each dropped shape
+   clause behind the proofs that use it: the producer proves the old shape as an internal
+   fact, and every consumer takes it from there. Downstream statements
+   (`registered_refines` and the stage theorems) keep their statements or get stronger.
+2. **Controls.** Existing controls stay, retargeted to the property that now refuses each
+   mutant. Each changed contract gets a negative control that the new proposition still
+   refuses what it must. Where a shape clause was dropped, it also gets a positive control
+   showing that a carrier with the same behavior and a different shape is accepted.
+3. **Equation ownership.** Each resealed definer takes back the equation-owner lines that
+   its `Concrete.SealedEquations.*` module held while it was sealed. The owner module is
+   deleted, its importers drop the import, and `import_fidelity_reseal.tsv` loses the rows
+   the reseal settles.
+4. **Stale exceptions.** Audit and gate exceptions that existed only for a removed clause
+   are removed in the same landing.
+5. **Re-pin last.** `scripts/checks/lib/stage_interfaces.sha256` is re-pinned once, after
+   every dependent check passes on the final tree: the build, the axiom inventory, the trust
+   ban, import fidelity and the end-to-end audit. The re-pin covers exactly the 22-file
+   manifest, and the stage seal check then runs on the re-pinned tree.
+
+### Reseal of 2026-12-06 (post-step-7)
+
+This reseal applies the R-0744 rulings recorded in
+[decisions](../decisions.md#decided-2026-12-04-r0744-rulings). Reviewers are Claude and Codex,
+and the findings of their round 1 reviews are folded in below. It is based on `ab680aada`
+(the R-0743 step 7c tip, not yet merged), so it lands after 7c. Only two of the 22 manifest
+files change: `Concrete/Interfaces/Contracts.lean` (§1–4 and equation-owner lines) and
+`Concrete/Interfaces/Pipeline.lean` (§5 and equation-owner lines). Paths below are from the
+repository root, and line numbers are at the branch tip.
+
+| Contract | New proposition | Shape fact moved to | Owner |
+| --- | --- | --- | --- |
+| `LowersMemory` | static facts and behavior refinement; the checkpoint conjunct is removed | `Memory.CheckpointRefinement` (`Concrete/Memory/Checkpoint.lean:70`) | (b) |
+| `ResidualAddsMatch` | each checked Memory add pairs with an SSA `addWithOverflow` of the same function, width and origin with disjoint destinations | `ResidualAddsGuarded` (`Concrete/Memory/CheckedAddGuard.lean:66`) | (b) |
+| `BIR.EntryMatches` | same entry and declarations | `build_entryGraph_eq` (`Concrete/BIR/Build.lean:553`) | (a) |
+| `PreservesOwnerMutability` | mutability follows the Core binders that each MIR root retains at its binding sites | none; the statement changes its numbering, not its strength | (b) |
+| `Memory.VirtualRootsCopy` | read through `classAt` and `rootType` | `virtualRootsCopy_iff_mem` (`Concrete/Memory.lean:334`) | (b) |
+
+#### 1. `LowersMemory` (`Contracts.lean:2917`)
+
+Old:
+
+```lean
+def LowersMemory (mir : MIR lang profile) (memory : Memory lang profile) : Prop :=
+  memory.project = mir.project ∧ memory.entry = mir.entry ∧
+  PreservesOrigins mir.origins memory.origins ∧ LayoutsMatch language.layout memory ∧
+  (memory.signatures = mir.signatures ∧ memory.declarations = mir.declarations) ∧
+  PromotionSound (language := language) mir memory ∧
+  RetainsTypedRoots mir memory ∧ memory.LayoutsWF ∧
+  memory.TablesWF ∧ mir.logicalView.TablesWF ∧
+  let source := MIR.Execution (language := language)
+  let target := Memory.Execution (language := language)
+  BehaviorRefinement source target source.result (Memory.MatchingResult (language := language)) mir memory ∧
+  (ProgramSafe source mir →
+    ∃ sim : CheckpointSimulation source target source.result (Memory.MatchingResult (language := language)) mir memory,
+      ∀ p q, source.finite mir p → target.finite memory q → sim.related p q →
+        memory.RepresentsCheckpoint p q ∧ p.effects = q.effects)
+```
+
+New: the same proposition without its last conjunct, so it ends at `BehaviorRefinement`. The
+removed conjunct is `Memory.CheckpointRefinement mir memory`. `CheckpointSimulation`,
+`Memory.RepresentsActivation`, `MemoryFrame.backingRanges`, `addressIdsMatch` and
+`Memory.RepresentsCheckpoint` move unchanged to `Concrete/Memory/Checkpoint.lean`, which is
+not sealed.
+
+Dependent proofs:
+
+- Producers prove the contract and the checkpoint refinement separately:
+  `lowerGraph_lowersMemory` and `lowerGraph_checkpointRefinement`
+  (`Concrete/Memory/StepSimulation.lean:8733`, `:8799`); `lowerGraph_refines` and
+  `checkpointRefinement_of_correspondence` (`Concrete/Memory/Refinement.lean:424`, `:448`);
+  `MIRCovering.compose_lowersMemory` and `compose_checkpointRefinement`
+  (`Concrete/Memory/Validate.lean:4296`, `:4344`); `lowerMemory_lowersMemory` and
+  `lowerMemory_checkpointRefinement` (`Validate.lean:4563`, `:4587`).
+- Consumers take the checkpoint refinement from the lowering:
+  `CheckpointRefinement.reachable_represents_resident` and
+  `LowersMemory.reachable_return_exhausted_iff` (`Refinement.lean:1549`, `:1641`). The stage
+  theorems `lowerMemory_reachable_represents_resident` and
+  `lowerMemory_reachable_return_exhausted_iff` (`Validate.lean:4670`, `:4691`) and
+  `registered_refines` keep their statements.
+- Fixtures that proved the old simulation (Materialization, AddressRefinement, Traps,
+  UncheckedAgreement) now prove `LowersMemory ∧ CheckpointRefinement`.
+
+The `MemoryFrame.backingRanges.eq_1` owner line moves to `Checkpoint.lean`. The end-to-end
+audit (`scripts/checks/compiler/stage_end_to_end_audit.lean`) loses its two
+`CheckpointSimulation` exceptions: the positive `sim` binder and the `.proj` projection.
+
+Controls:
+
+- Positive: `immediate_return_lowersMemory`
+  (`ConcreteChecks/StageInterfaces/D5Memory.lean:1552`). It starts from the registered
+  `lowerMemory` output for `return 42` and its `LowersMemory` evidence from
+  `lowerMemory_validated`, then changes only the graph: the block returns `42` without
+  beginning root 0. The relaxed contract accepts the mutant, and the checkpoint refinement
+  refuses it, which is the refusal the old contract gave.
+- Negative, still refused through behavior: the two `¬ LowersMemory` mutants in
+  `Concrete/Memory/TransferControl.lean`, the unplaced mutant (`D5Memory.lean:1124`), the
+  division-by-zero mutant in `Traps.lean`, the wrong return in `AddressRefinement.lean`, and
+  the invalid terminator in `Core/Lowering.lean` (through `TablesWF`).
+
+#### 2. `ResidualAddsMatch` (`Contracts.lean:5031`)
+
+The body of `ResidualAddsMatch` is unchanged. Its pair predicate `CheckedAddPair` changes.
+
+Old:
+
+```lean
+def CheckedAddPair (memory) (ssa) (source target : Occurrence) : Prop :=
+  source.fn = target.fn ∧ ∃ origin t,
+    (∃ inst, memory.InstructionAt source ⟨origin, inst⟩ ∧ inst.IsResidualPlainAdd t ∧
+      ssa.GuardAt target t origin) ∨
+    (∃ md mf ml mr dst flag lhs rhs,
+      memory.InstructionAt source ⟨origin, .addWithOverflow t md mf ml mr⟩ ∧
+      ssa.InstructionAt target (.located origin (.addWithOverflow t dst flag lhs rhs)) ∧
+      dst.Disjoint flag)
+```
+
+`SSA.GuardAt` required the following shape (`SSAGraph.BlockGuardsAddWithOverflow`): the add is
+the last instruction of its block, its result and flag registers are distinct, the block
+branches on the flag to an empty, parameterless `.trap .overflow origin` block, and the result
+is passed to the continuation as a block parameter.
+
+New (`Contracts.lean:5011`):
+
+```lean
+def CheckedAddPair (memory) (ssa) (source target : Occurrence) : Prop :=
+  source.fn = target.fn ∧ ∃ origin t,
+    ((∃ inst, memory.InstructionAt source ⟨origin, inst⟩ ∧ inst.IsResidualPlainAdd t) ∨
+      ∃ md mf ml mr, memory.InstructionAt source ⟨origin, .addWithOverflow t md mf ml mr⟩) ∧
+    ∃ dst flag lhs rhs,
+      ssa.InstructionAt target (.located origin (.addWithOverflow t dst flag lhs rhs)) ∧
+      dst.Disjoint flag
+```
+
+Dependent proofs. `SSAGraph.BlockGuardsAddWithOverflow` and `SSA.GuardAt` move unchanged to
+`Concrete/Memory/CheckedAddGuard.lean`, with `GuardedAddPair` (the old pair),
+`ResidualAddsGuarded` (the old correspondence) and `ResidualAddsGuarded.residualAddsMatch`
+(`:101`, the old shape implies the contract). The Memory → SSA validator
+(`Concrete/Memory/SSAStaticCheck.lean`: `Paired`, `eligible_sound`, `matching_sound`,
+`checkAdds`, `checkAddsMetered`, `StaticFacts.adds`) returns `ResidualAddsGuarded`, and
+`buildsSSAWith` proves the contract through `.residualAddsMatch`. The rule id stays
+`ResidualAddsMatch`. The `SSA.GuardAt.eq_1` and `BlockGuardsAddWithOverflow.eq_1` owner lines
+move to `CheckedAddGuard.lean`.
+
+Controls (`ConcreteChecks/StageInterfaces/CheckedAddControls.lean`):
+
+- Positive: `checkedAdd_direct_continuation_accepted` (`:1045`). It starts from the registered
+  producer: `buildSSA` accepts `memAdd` (`buildSSA_eq_candidate`), and `buildSSA_static` with
+  `ssaRenaming_refines` give `BuildsSSA` and the exact guard for the emitted program. The
+  mutant changes only the continuation, which reads the sum register directly instead of a
+  block parameter. It still observes `42`, meets `BuildsSSA`, and is refused by
+  `ResidualAddsGuarded`.
+- Negative: `checkedAdd_unchecked_lowering_refused` (`:1285`). It starts from the same
+  registered output and its `BuildsSSA` evidence. The edit `uncheck` (`:1110`) lowers the
+  residual add as an unchecked plain add of the same operands and turns the overflow branch
+  into a jump to its continuation; the trap block and boundary origins stay. The edit observes
+  `42` and keeps the project, entry, layouts, header, origin set and behavior refinement, and
+  `ResidualAddsMatch` alone refuses it: the residual add has no `addWithOverflow` partner.
+- Retained: in `SharedOrigin.lean`, two residual adds with one guard are refused by the
+  contract. Mutants 2a–2f are refused by `checkAdds`; 2d also fails formation and 2f also fails
+  `BuildsBIR` through `TrapsMatch`. The `SSARenaming/Fixtures.lean` wrong-guard fixture states
+  `GuardedAddPair`.
+
+#### 3. `BIR.EntryMatches` (`Contracts.lean:5068`)
+
+Old:
+
+```lean
+def BIR.EntryMatches (ssa) (bir) : Prop :=
+  bir.entry = ssa.entry ∧ bir.declarations = ssa.declarations ∧
+  (ssa.regView).metaView.graphAt ssa.entry = (bir.regView).metaView.graphAt bir.entry ∧
+  AList.lookup (ssa.regView).bodies ssa.entry = AList.lookup (bir.regView).bodies bir.entry
+```
+
+New:
+
+```lean
+def BIR.EntryMatches (ssa) (bir) : Prop :=
+  bir.entry = ssa.entry ∧ bir.declarations = ssa.declarations
+```
+
+`BuildsBIR` (`Contracts.lean:5082`) is unchanged in form:
+
+```lean
+bir.project = ssa.project ∧ bir.TrapSlotsWF ∧ bir.TrapsMatch ssa ∧ PreservesOrigins ssa.origins bir.origins ∧
+bir.frameSlots ≤ profile.maxBIRSlots ∧ BIR.EntryMatches ssa bir ∧ BIR.PreservesProgram ssa bir
+```
+
+The entry and declaration identities stay: they identify the carrier, and the LCB stage reads
+them. The graph and body equalities were shape facts that no proof outside the producer
+consumed.
+
+Dependent proofs. `build_entryGraph_eq` (`Concrete/BIR/Build.lean:553`) states the producer's
+graph and body equality, and `build_buildsBIR` (`:529`) proves the contract.
+
+Controls:
+
+- Positive (`ConcreteChecks/StageInterfaces/SSABIR.lean:1353`). It starts from the registered
+  builder's output and its `build_buildsBIR` evidence, then adds an unreachable block.
+  `BuildsBIR` accepts the mutant, and the identical-entry-graph clause refuses it.
+- Negative (`SSABIR.lean:1407`). It starts from the registered builder's output for
+  `returnSSA` (`returnBuilt`, `:1250`) and its `BuildsBIR` evidence. The edit `returnFortyTwo`
+  changes the returned literal from 0 to 42; the result meets all six static conjuncts, and
+  only `BIR.PreservesProgram` refuses it (`fortyTwo_refused`, `:1368`).
+- Negative (`SSABIR.lean:1199`). It starts from the registered builder's output for
+  `fullSplitSSA` (`fullSplitBuilt`, `:520`) and its `BuildsBIR` evidence. The edit
+  `dropSecondBindings` drops the destructure's second binding; the result meets every static
+  clause, and `BIR.PreservesProgram` refuses it (`dropped_refused`, `:1166`). The SSA source
+  is safe (`fullSplitSafe`, from the inversion of every normal step) and returns 42. The mutant
+  reaches the destructure that omits a linear field and gets stuck there (`dropped_stuck`).
+- Trap tables (`ConcreteChecks/StageInterfaces/D5BIR.lean`). The well-formed input
+  `trapPairSSA` (`:209`) returns 42 and carries both trap origins in unreachable blocks; the
+  registered builder gives it a two-entry table (`trapPair_built`, `:228`). Each control edits
+  that output in one place, proves every other `BuildsBIR` clause, and is refused by one clause,
+  also through the registered stage's `Validated`. Exchanging the table entries
+  (`reverseSites`, `:251`; control `:285`) keeps the origin set and every resolving slot, and
+  only `TrapsMatch` refuses it: the slot of the trap at `orig0` now names `orig1`. A block with
+  a dangling slot (`addDangling`, `:326`; control `:357`) keeps every SSA trap's matching slot,
+  and only `TrapSlotsWF` refuses it.
+- Retargeted (`D5BIR.lean`). The 42→43 literal substitution (`:161`) is refused through
+  behavior, and the trap-kind mutant (`:185`) through `TrapsMatch` (`trapsMatch_site`,
+  `ConcreteChecks/StageInterfaces/TrapsMatch.lean`). The substituted origin in
+  `CheckedAddControls` (2f) and the abort kind in `Traps.lean` are refused through `TrapsMatch`.
+
+#### 4. `PreservesOwnerMutability` (`Contracts.lean:2828–2899`)
+
+Old:
+
+```lean
+private def sourceMutable (core) (fn) (root : PlaceId) : Bool :=
+  let owner : Var := ⟨root.id⟩
+  ((AList.lookup core.machineProgram.ownership owner).any (·.mutable)) &&
+    (AList.lookup core.machineProgram.body.fns fn).any (fun function =>
+      function.params.any (·.1 == owner) || bindsOwner owner function.body)
+
+def PreservesOwnerMutability (core) (mir) : Prop :=
+  (∀ fn locals graph, (fn, locals, graph) ∈ mir.functions → ∀ root ty, (root, ty) ∈ locals →
+      ((AList.lookup mir.mutableLocals fn).getD []).contains root = sourceMutable core fn root) ∧
+  ∀ fn roots root, (fn, roots) ∈ mir.mutableLocals → root ∈ roots →
+    sourceMutable core fn root = true ∧
+    ∃ locals graph ty, (fn, locals, graph) ∈ mir.functions ∧ (root, ty) ∈ locals
+```
+
+The old statement identified MIR root `n` with Core binder `n`. A lowering that numbers roots
+differently could not meet it.
+
+New. The binders a MIR root retains are read from the binding occurrences, so they are fixed,
+not chosen:
+
+```lean
+def MIRGraph.rootsBoundAtSite (graph : MIRGraph lang) (site : SiteId) : List PlaceId :=
+  graph.blocks.toList.flatMap fun block => block.body.flatMap fun op =>
+    if op.origin.operation = site then op.instruction.boundRoots else []
+
+def MIRGraph.entryParamRoots (graph : MIRGraph lang) : List (List PlaceId) :=
+  (graph.blocks.toList.filter (·.id == graph.entry)).map fun block => block.params.map (·.2.root)
+
+def retainedOwners (core) (fn) (graph : MIRGraph lang) (root : PlaceId) : List Var :=
+  match AList.lookup core.machineProgram.body.fns fn with
+  | none => []
+  | some function =>
+    let parameters := graph.entryParamRoots.flatMap fun roots =>
+      ((function.params.map Prod.fst).zip roots).filterMap fun (owner, paramRoot) =>
+        if paramRoot == root then some owner else none
+    let bound := (stmtBindingSites function.body).filterMap fun (owner, site) =>
+      if (graph.rootsBoundAtSite site).contains root then some owner else none
+    parameters ++ bound
+
+def retainsMutableOwner (core) (fn) (graph) (root) : Bool :=
+  (retainedOwners core fn graph root).any (coreOwnerMutable core)
+
+def OwnersResolved (core) (fn) (locals) (graph : MIRGraph lang) : Prop :=
+  ∀ function, AList.lookup core.machineProgram.body.fns fn = some function →
+    (∀ roots ∈ graph.entryParamRoots, roots.length = function.params.length) ∧
+    (∀ owner site, (owner, site) ∈ stmtBindingSites function.body →
+      ∀ bound ∈ graph.rootsBoundAtSite site, ∀ other ∈ graph.rootsBoundAtSite site, bound = other) ∧
+    (∀ root, ∀ owner ∈ retainedOwners core fn graph root,
+      ∀ other ∈ retainedOwners core fn graph root, owner = other) ∧
+    ∀ owner ∈ function.params.map Prod.fst ++ (stmtBindingSites function.body).map Prod.fst,
+      coreOwnerMutable core owner = true →
+        ∃ root ty, (root, ty) ∈ locals ∧ owner ∈ retainedOwners core fn graph root
+
+def PreservesOwnerMutability (core) (mir) : Prop :=
+  (∀ fn locals graph, (fn, locals, graph) ∈ mir.functions →
+    OwnersResolved core fn locals graph ∧
+    ∀ root ty, (root, ty) ∈ locals →
+      ((AList.lookup mir.mutableLocals fn).getD []).contains root =
+        retainsMutableOwner core fn graph root) ∧
+  ∀ fn roots root, (fn, roots) ∈ mir.mutableLocals → root ∈ roots →
+    ∃ locals graph ty, (fn, locals, graph) ∈ mir.functions ∧ (root, ty) ∈ locals ∧
+      retainsMutableOwner core fn graph root = true
+```
+
+The `i`-th Core parameter is retained by the root of the `i`-th parameter of the MIR entry
+block. A binder that the Core function binds at site `site` (`stmtBindingSites`) is retained by
+the roots that MIR instructions of the same function located at that site bind
+(`rootsBoundAtSite`, from `MIRInst.boundRoots`; the instruction's origin `operation` is the
+Core site). Only membership is read, so block and instruction order cannot change the pairing.
+`OwnersResolved` makes the occurrences exact: the entry block has one parameter per Core
+parameter, so the parameter `zip` truncates nothing; each Core binding site binds at most one
+MIR root; each root retains at most one Core binder, so distinct binders never share a
+destination and a root's mutability is that of the one binder it retains; and every mutable Core
+binder is retained by a declared root, so no mutable binder is dropped. A root that retains no binder is synthetic and must be immutable. Both mutability
+directions are kept, and so is the rule that each mutable root is a local declaration. Only
+binders of the root's own function count, as before.
+
+The round 1 version quantified over a producer-chosen `OwnerMap`, constrained only by
+declaration, functionality and injectivity. That map accepted a same-function mutability swap,
+and the empty map accepted a dropped mutable binder. Review rejected it, and round 2 replaced
+it with a binding-site reading. Round 3 paired the `k`-th binder at an origin with the `k`-th
+root bound at that origin. Review rejected that too: the pairing depended on block order, and
+`List.zip` silently dropped unmatched binders and destinations. Round 5 ties retention to the
+binding occurrence (the Core site) and adds `OwnersResolved`. Review of round 5 found that two
+Core binders could still share one root, which `retainsMutableOwner` then marked mutable when
+either binder was: an unreachable immutable binding redirected onto a mutable binder's root
+passed. Round 6 adds the one-binder-per-root clause.
+
+Dependent proofs (`Concrete/Core/OwnerCorrespondence.lean`): `RetainsOwner` and
+`mem_retainedOwners` (`:29`, `:52`) characterize the retained binders. `SameBlocks` and
+`SameFunctionBlocks` (`:74`, `:131`) relate graphs with the same entry and a permutation of the
+same blocks, and `preservesOwnerMutability_congr_blocks` (`:176`) proves that such graphs get
+the same decision. The decision procedure is `checkOwnerMutability` with
+`checkOwnerMutability_iff` (`:259`, `:268`), over `checkOwnersResolved` and
+`checkOwnersResolved_iff` (`:209`, `:225`). The one-binder-per-root clause quantifies over every
+root; the check visits `MIRGraph.retainingRoots` (`:189`), the entry parameter roots and the
+roots instructions bind, which contain every root that retains a binder
+(`RetainsOwner.mem_retainingRoots`, `:194`). `ownership_immutable_of_all` and
+`preservesOwnerMutability_of_immutable` (`:295`, `:306`) prove the contract when no Core binder
+is mutable, no MIR root is marked mutable and the occurrences are exact. The slice 0/1 lowering
+proves the contract through `lowerWith_preservesOwnerMutability`
+(`Concrete/Core/LowerMIR.lean:2234`). Its one root per site comes from `rootsAtSite_unique`
+(`:2199`), which combines distinct instruction sites with at most one bound root per lowered
+binding (`lowerBindings_boundRoots`, `:2097`). Its one binder per root comes from the
+producer's naming: every root a lowered row binds is named after the Core binder that row
+targets (`lowerBinding_rootTarget`, `lowerBindings_rootTarget`, `:2125`, `:2140`), and the Core
+body binds the target of its `k`-th row at site `k` (`machineBody_bindingSites`, `:2174`), so a
+retained binder's number is its root's number. `Concrete/IntegratedCore/Controls.lean`,
+`ConcreteChecks/StageInterfaces/Core/Lowering.lean` and `UncheckedAgreement.lean` decide the
+contract with `checkOwnerMutability_iff`. The new public definitions get equation-owner lines in
+`Contracts.lean`.
+
+Controls (`ConcreteChecks/StageInterfaces/Core/Ownership.lean`):
+
+- Positive: `renumbered_lowering_lowersCore` (`:230`). The real lowering of
+  `let v0 = 255 + 1; return v0;` with every root renamed `n ↦ n + 10` meets the whole
+  `LowersCore`. The producer's conjuncts carry across the renaming, and behavior composes with
+  `renumbered_refines`.
+
+The mutable-binder controls use `ownerPairCore`, the admitted form of
+`let v0 = 255 + 1; let v1 = v0; return v1;` (`ConcreteChecks/StageInterfaces/D5Core.lean:440`,
+`:538`). It is in the registered unchecked stage's domain (`ownerPairCore_uncheckedWF`, `:540`),
+and every control takes its lowering and `LowersUnchecked` evidence from `lowerUnchecked_spec`
+(`producer`, `:383`). No slice 0 or slice 1 source declares a mutable binder, so `mutableCore`
+is the same admission machine with `v1` declared mutable (`withMutableOwner`, `:277`). Its Core
+execution traps at site 0 like the producer input's (`flagRefines`, `:338`). Each control
+mutates the registered output and proves every other `LowersCore` conjunct (`ExceptOwners`,
+`exceptOwners_of`, `:358`, `:393`), so that `LowersCore` is exactly the owner statement
+(`lowersCore_iff_owners`, `:366`):
+
+- Positive: `mutable_owner_lowersCore` (`:502`). The registered lowering, renumbered (`v0` to
+  root 10, `v1` to root 11), with root 11 mutable meets the whole `LowersCore`. The
+  identity-numbered statement refused it.
+- Negative: `mutable_owner_swapped_or_dropped_refused` (`:520`). The same lowering with root 10
+  mutable, or with no mutable root, is refused by the owner statement alone.
+- Changed pairing: `exchanged_roots_follow_binding` (`:558`). Exchanging the two roots (`v0` to
+  root 11, `v1` to root 10) changes the inferred pairing: root 10 must now be the mutable one,
+  and the marking `[11]` is refused.
+- Block order: `block_order_cannot_swap` (`:641`). The body split into two blocks, and the same
+  blocks in reverse array order, accept root 11 and refuse root 10; the reversed decisions
+  follow from `preservesOwnerMutability_congr_blocks`.
+- Unmatched binder: `unmatched_binder_refused` (`:732`). With `v1`'s binding instruction moved
+  to the return site, no declared root retains the mutable `v1`, and `OwnersResolved` refuses
+  the mutant. The round 3 positional reading (`positionalAccepts`) accepted it.
+- Unmatched destination: `unmatched_destination_refused` (`:752`). A second root bound at
+  `v1`'s site is refused whether both roots or only the first are marked mutable. The
+  positional reading accepted `[11]`.
+- Distinct binders on one root: `distinct_binders_one_root_refused` (`:835`). `v1`'s
+  unreachable binding instruction redirected from root 11 to `v0`'s root 10 (`redirectBind`,
+  `:781`), with only root 10 marked mutable, meets every other conjunct and is refused by the
+  owner statement alone: root 10 retains both binders. The round 5 statement (`round5Accepts`,
+  `:796`) accepted it. The legitimate marking, root 11 mutable, is still accepted.
+- Retained (`:881`): a Core program whose binders are all immutable cannot justify a mutable
+  MIR root, which refuses `LowersCore` and `LowersUnchecked`.
+
+#### 5. `Memory.VirtualRootsCopy` (`Pipeline.lean:496`)
+
+Old:
+
+```lean
+def Memory.VirtualRootsCopy (memory) : Prop :=
+  ∀ fn classes root, (fn, classes) ∈ memory.storage → (root, .virtual) ∈ classes →
+    ∃ locals graph ty, (fn, locals, graph) ∈ memory.functions ∧ (root, ty) ∈ locals ∧
+      language.operands.isCopy ty = true
+```
+
+New:
+
+```lean
+def Memory.VirtualRootsCopy (memory) : Prop :=
+  ∀ fn root, memory.classAt fn root = some .virtual →
+    ∃ ty, memory.rootType fn root = some ty ∧ language.operands.isCopy ty = true
+```
+
+Dependent proofs (`Concrete/Memory.lean`): `virtualRootsCopy_iff_mem` (`:334`) proves the two
+readings equivalent under `TablesWF`, `checkVirtualRootsCopy` iterates the storage rows through
+`classAt` and `rootType`, and `checkVirtualRootsCopy_iff` holds unconditionally.
+`slice_promotionView_virtual_copy` (`Concrete/Memory/Lowering.lean`) no longer needs a
+well-formedness hypothesis. `lowerGraph_handoff` (`Lifetimes.lean`) and `lowerMemory_handoff`
+(`Validate.lean`) convert through `virtualRootsCopy_iff_mem`. ISS-0153 is closed.
+
+Controls (`ConcreteChecks/StageInterfaces/Memory/VirtualRootsLookup.lean`). In `shadowed`, the
+first function row declares the virtual root non-Copy and a duplicate row declares it `u8`. The
+membership reading accepts it (`shadowed_membership_accepts`, `:42`). The contract and its check
+refuse it (`shadowed_lookup_refuses`, `:50`). The table is outside `TablesWF`
+(`shadowed_not_tablesWF`, `:67`). This change drops no shape clause, so it needs no positive
+control: every `TablesWF` carrier keeps its verdict.
+
+#### 6. The shared source semantic interface (`ConcreteSpec/Spec/Transition.lean`)
+
+Old: the observation and diagnostic vocabulary, process events, `Steps`, `Semantics` and trace
+prefixes were defined in `Concrete/Contracts.lean` (`Concrete.Contracts`), and `renderTrapLine` in
+`Carriers.lean`. The specification could not use them, so the Slice 0 source semantics kept its
+own `Path` and rebuilt the trap site after the run by replaying the slot-reporting evaluator
+(`sourceResult`).
+
+New: `ConcreteSpec/Spec/Transition.lean` (`ConcreteSpec.Transition`), a specification leaf that
+imports only identifiers and trap kinds, defines them once, adds `Steps.trans`, and adds the
+source terminal and its observation:
+
+```lean
+inductive SourceOutcome (Site : Type) where
+  | returned : Fin 256 → SourceOutcome Site
+  | trapped : TrapKind → Site → SourceOutcome Site
+
+def projectObservation {Site : Type} (resolve : Site → Option DiagnosticSite) :
+    SourceOutcome Site → Option Observation
+  | .returned code => some (.returned (UInt8.ofNat code.val) ByteArray.empty)
+  | .trapped kind site => (resolve site).map fun resolved =>
+      .trapped trapStatus kind resolved (renderTrapLine kind resolved).toUTF8
+```
+
+`projectObservation_returned_ne_trapped` proves that an ordinary return, 134 included, never
+observes as a trap; the module's examples check ordinary 134 with empty stderr against an
+overflow and an abort. The definitions keep their meaning; only their namespace changes, and
+every reference is renamed. `Concrete/Contracts.lean` keeps the refinement notions
+(`PrefixSafety`, `MaximalRefinement`, `Refines`, edge contracts, simulations).
+
+Core observation is the same projection, by definition. `HostedResult` is
+`Transition.SourceOutcome SiteId` (`StageInterface.lean`): `CoreLanguage.hostedResult` maps an
+in-range `u8` return to `.returned ⟨n, _⟩` and a trap to `.trapped kind site`, and carries no
+process status. `CoreInput.observeHosted core` is `projectObservation (CoreInput.siteResolver core)`
+(`Contracts.lean`), so the trap status (134) and the canonical line come from the one projection,
+with no premise about how the terminal was produced. `coreTrapDiagnostic` is the stderr of that
+projection, read through the same resolver.
+
+Slice 0 (`Spec/Slice0SmallStep.lean`, `Spec/Slice0Observation.lean`): the small-step states carry
+the structural slot of the written syntax (`operandSlots`, `leftSlots`, `bindingSlots`), and an
+addition carries its slot through its continuation. `eval_adequate` relates
+`Steps Step (start p) (.done r)` to `eval p = r` (the slot-reporting evaluator);
+`step_deterministic` and `done_unique` make the terminal unique; `eval_erases` recovers `run`.
+`terminal` maps a terminal to `SourceOutcome Site` (slot and operator span), guarded to exit codes
+`0..255`; stuck terminals have none. `observe` is `projectObservation` of it, so no observation
+replays the program. `Concrete/SourceCoreRefinement.lean` proves exact terminal agreement before
+projection (`prepareSurface0_terminal_agrees`: the source terminal, read with Core sites, is the
+Core observation through Core's resolver, and each source site resolves as its Core site,
+`resolver_agrees`) and the refinement through it. `Agreement.Observable`'s exit case now carries
+the bound `n < 256` that `located_agreement` already establishes; the source guard needs it
+together with `eval_nonneg`.
+
+Dependents: every module that named a moved declaration (renamed), the audit's three `Semantics`
+matches (`stage_end_to_end_audit.lean:826`, `:984`, `:1724`), `SourceExecution`,
+`SourceCoreRefinement`, `LowerMIR` (`hobsEq`), `D5Core`, `IntegratedCore/Controls`,
+`Slice0EndToEnd` and `Frontend/SourceCore`. Controls (`Spec/Slice0Observation.lean`): raw `-1`
+and `256` have no observation, `0` and `255` do; `(200 + 100) + 1` traps at slot 0,
+`1 + (200 + 100)` at slot 1 (the atomic left operand reserves slot 0), `(1 + 2) + (200 + 55)` at
+the outer slot 2, and a preceding binding shifts `255 + 1` to slot 1. The registered controls
+`swappedOperandsRejected` and `droppedOverflowCheckRejected` (`Frontend/SourceCore.lean`) now
+observe the stamped site directly. `Transition.lean` joins the sealed inventory (22 to 23) with
+the final re-pin.
+
+#### 7. The located Slice 1 decoder (brief-v2 step 4)
+
+Old: `Surface1.SourceProgram` held no locations past the statement keywords. `decodeSurface1`
+(`Spec/SliceGrammar.lean`) discarded the CST token spans. The `structDecl` and `letDestructure`
+grammar actions dropped the declaration name's, closing brace's and destructure pattern's leaves.
+The proved decoder statement covered only `Surface1.Derives` of the decoded program.
+
+New: the Slice 1 AST (`ConcreteSpec/Surface1.lean`) keeps the locations listed below, plus each
+construct's extent (`extent first last = statementSpan first last`):
+
+- declaration, binder, wildcard, type, literal, read, move keyword and name;
+- constructor name and extent;
+- operator, call, return operand and closing brace.
+
+`Surface1.Derives` fixes every location to its token. `ExprDerives`/`MoreDerives`/`AtomDerives`
+also yield the expression's extent, and `ExprDerives.extent_exact` and its siblings prove that the
+extent spans exactly the expression's tokens. The two grammar actions now keep their leaves
+(`Spec/SliceGrammar.lean:96`, `:117`), and the decoder returns the located AST (`decodeSurface1`,
+`:429`).
+
+`earlyParser_slice1_decodes` (`Proofs/SliceGrammar.lean:3288`) proves that an accepted Slice 1
+parse decodes to a program that is the unique program the token stream derives:
+`∀ other, Surface1.Derives toks other ↔ other = prog`, by `surface1_derives_unique` from the
+checked LL(1) table. It also proves that every retained location is an exact interval of the
+entry file (`SpanInFile`, `surface1_derives_spansIn`).
+
+`Concrete/Parse.lean:307` (`lexed_slice1_decodes`) discharges the two stream premises from the
+lexer contract: `Lexes.tokensOrdered`, and the new `Lexes.tokensInEntry`
+(`Interfaces/Pipeline.lean:318`, proved from `reconstruct`).
+
+`SourceProgram.writtenSites` (`Surface1.lean:292`) numbers addition and call sites in statement
+order with the `operandSlots` convention: a binding takes `bindingSlots` slots, and an atomic
+left operand under a compound right operand reserves its slot. Source evaluation does not read
+locations.
+
+Controls (`ConcreteChecks/StageInterfaces/Frontend/Slice1Decoder.lean`) run bytes through
+`Lex.lexStream`, `sliceParser sliceOne` and `decodeSurface1`, and compare the results with
+independently written byte offsets:
+
+- grouped and repeated reads, plus a negative control that swaps two read locations;
+- a multibyte comment and CRLF line endings;
+- an atomic left operand reserving a slot, and two compound operands;
+- struct, destructure and abort locations.
+
+#### 8. Located Slice 1 preparation and registered elaboration (brief-v2 step 5, first part)
+
+Old: `SourceForm` had only `.zero`. `SliceElaboration` (`Interfaces/Contracts.lean:374`) refused
+every slice but 0 with `.unsupportedSlice`, so a Slice 1 program accepted by `sliceParser
+sliceOne` stopped at the registered elaborator (`w7`).
+
+New:
+
+- `SourceForm.one (program : Surface1.SourceProgram) : SourceForm sliceOne`
+  (`StageInterface.lean:2422`), dispatched by `AdmissionInput.prepare` (`:2443`) to
+  `SurfacePreparation.prepareSurface1` (`:1592`), which yields the canonical straight-line view
+  `AdmissionView.one`.
+- `prepareSurface1` checks the struct declarations (round 13: `declsChecked`, by index, a repeated
+  name before a reserved one, Core's tie priority), then the entry name, then the body in one
+  left-to-right pass (`body1`, `:1552`). Within a binding it checks the binder
+  (`FreshLocal` over declared structs and earlier locals, then `UnreservedLocal@2`), the
+  annotation (`Surface1.StructDeclared@1` at the type), then resolves the right-hand side
+  (`expr1`, `:1496`; `LocalBound@1`, `ExpectedTypeLiteral@1`). A destructure checks
+  `StructDeclared@1` at the pattern name before its right-hand side. A call other than `abort`
+  is an unresolved name. Typing, read modes, ownership, literal range and arithmetic evidence are
+  left to Core. `StructDeclared` and repeated or reserved struct names are reported as `.core`
+  refusals in the context of the body's first terminator (`return` or `abort()`; any other call
+  terminates nothing), at the Core position of the statement being prepared. Since preparation
+  makes every declaration check Core makes, Core admits the declarations of every prepared program
+  (`Proofs/Surface1Execution.prepareSurface1_checkDecls`).
+- Operands other than integers and local reads are materialized; a scalar left operand is
+  materialized before a materialized right operand. `Surface1.operandSlots`/`leftSlots`
+  (`Surface1.lean:264`, `Expr.materialized`) count the same slots, so moves and constructors used
+  as addition operands (always refused by Core) keep their refusals in written order.
+- `SliceElaboration` (`Contracts.lean:382`) gives Slice 1 the rule "`decodeSurface1 tree = some
+  program` and the result is `.pending project (.one program)`"; slices above 1 stay unsupported.
+  `IntegratedCore.fromTree` implements it (`IntegratedCore.lean:24`).
+
+Proofs:
+
+- `straightView_wf` (`Frontend/Validate.lean:981`) proves `CoreInput.LocationsWF` and
+  `ArgumentsWF` for any straight-line view from its binding names and operation and ending
+  locations; the Slice 0 lemma now derives from it.
+- `prepareSurface1_inv` (`:1571`) and `surface1SpansBind_ready` (`:1607`): when every retained
+  location of the Slice 1 source binds, the pending input is `Ready sliceOne` for both purposes.
+- `earlyParser_slice1_spansBind` (`Proofs/SliceGrammar.lean:3319`) gives the binding from the
+  parser stage's own token-order premise, so `sliceParser_elaborationDomain` (`Validate.lean:1652`)
+  covers Slice 1 and `registeredElaboratorStage_validated` holds for every slice.
+
+Controls: `D5Frontend.w7_slice1_elaborates_and_prepare_refuses` (registered elaboration succeeds;
+preparation refuses `Option` with `StructDeclared@1` at `[22, 28)` on both purposes; mutant E4 still
+rejected) and `Frontend/Slice1Preparation.lean` (bytes through the registered route: fallthrough,
+post-terminal statement, unknown destructure after a binding with a swapped-span negative control,
+aborting context, binder/annotation/RHS order, unknown call, reserved struct name,
+`256 + (257 + 1)` at the written slots, `consume` admitted, use-after-move left to Core).
+
+Step 5, second part (round 9):
+
+- Exact successful preparation. `StraightProgram.trapSites` (`StageInterface.lean`, next to
+  `StraightBinding.traps`) lists every checked addition at its Core position and operation
+  location, then an abort at its position and callee token.
+  `Proofs.Surface1Preparation.prepareSurface1_trapSites`
+  (`ConcreteSpec/Proofs/Surface1Preparation.lean`) proves `prepareSurface1 src purpose = .ok p →
+  p.trapSites = src.writtenSites`: the traversal allocates sites exactly at the `operandSlots`
+  slots. The control `atomic_left_prepared` now reads `trapSites`.
+- `Surface1.elaborate` is the erasure of `prepareSurface1`. The second lowering in
+  `Surface1.lean` (`lowerExpr`, `lowerBodyChecked`, `ElaborationRefusal`) is deleted;
+  `ConcreteSpec/Surface1Elaboration.lean` defines `elaborateChecked src :=
+  (prepareSurface1 src).map Elaborated.ofPrepared` (refusals are the registered `RefusalCause`)
+  and `elaborate := (elaborateChecked src).toOption`, keeping `SourcePermitted`, `Admitted`,
+  `WrittenAbort` and `processResult` unchanged in statement. A site is now the Core position of
+  its statement (the written slot), so the `consume-abort` abort is site 2, and Core refusal
+  origins are operation locations (`use-after-move` at the moved name). `elaborate_abort` is
+  re-proved from preparation (`Proofs/Surface1Preparation.lean`).
+- Checked/unchecked agreement. `checkProgramWith_policy_split` (`ConcreteSpec/Proofs/Checker.lean`):
+  static success is runtime success with no discharges; a static refusal other than
+  `additionOverflowUnproven` is the runtime refusal verbatim; after a static evidence refusal at
+  position `k`, any runtime refusal is at a position `> k`, because the statement at `k` passes
+  every runtime check (`checkStmtWith_evidence_refusal`: the evidence test is the only source of
+  `additionOverflowUnproven`). `checkProgramWith_runtime_error` is the converse reading.
+
+Step 5, third part (round 10):
+
+- Ordered operand slots. `LocatedStraightBinding.operandSpans` holds the written operand of each
+  Core read of the operation, in the checker's read order (`StraightBinding.reads`), and
+  `StraightEnd.ret` carries its result span. `CoreInput.DiagnosticLocationsWF` now requires one
+  slot per read (`LocatedStraightBinding.SlotsWF`) and that every span of
+  `StraightProgram.diagnosticSpans` (declarations, binders, the result and every operand slot)
+  binds, on both slices. Readiness proves it from the source: `surface1SpansBind_ready`
+  (`Frontend/Validate.lean`) for Slice 1, `earlyProgram_coreInput_wf` for Slice 0
+  (`AdmissionView.zero_slotsWF`).
+- Typed refusal selectors. A Core refusal's spans are resolved at a `WrittenOccurrence`
+  (declaration, binder, operation, operand slot, or the binder of a local) by
+  `StraightProgram.locate`; `StraightProgram.primaryOccurrence` and `relatedOccurrences` select
+  them, and `AdmissionView.render` is their composition. A rejected literal is reported at the first
+  operand slot that reads it, on both slices: `StraightProgram.primaryOccurrence_operand` proves
+  that slot reads the literal and no earlier read does. `render_of_checkProgramWith_error`
+  (`IntegratedCore/DischargeTransfer.lean`) now takes the slot premise, which every well-formed
+  input supplies (`AdmissionView.Represents.slotsWF`). Controls in
+  `Frontend/Slice1Preparation.lean`: `1 + 256` is refused at `256`, `300 + 300` at the left
+  operand, and the right operand or the operator is rejected as a swapped span.
+- Selected occurrences (round 13). The literal selector above searched the operation's reads by
+  atom equality, and every other body refusal fell back to the operation. Both are replaced: each
+  position refusal carries an `Admission.Locus` (`Admission/Types.lean`) chosen by the obligation
+  that fails (`Admission.Fault` in `Spec/Slice1Checker.lean`): the operation, the binder, an
+  operand slot in read order (the returned operand is slot 0 of the ending), a constructor's
+  struct name, or, for preparation's `Surface1.StructDeclared` refusal, the annotation.
+  `primaryOccurrence` is the projection `occurrenceAt` of that locus; nothing searches.
+  `LocatedStraightBinding.constructorSpan` keeps a constructor's written name from
+  `Rhs1.construct`, and `SlotsWF` and `diagnosticSpans` now cover it.
+  `render_of_checkProgramWith_error` is re-proved from the located faults
+  (`checkStmtWith_straight_fault`, `checkEnd_error_spec`). Controls on the registered route:
+  `t + t` with `t : S` is refused at the left `t`, not the right `t` or `+`; `return t;` at `t`,
+  not the statement; an undeclared `T {}` at `T`, not the extent.
+- Declarative Core refusal (round 13). `CoreRefused policy p r` (`Spec/Slice1Refusal.lean`)
+  states the refusal Core owes with the judgments alone (`HasType`, `AtomTy`, `UseAtom`, `Uses`,
+  `StmtOkWith`, `PatOk`, `PatFresh`, `DeclsOk`), never the checker: per construct, the applicable
+  failures in tie priority, each later one assuming the earlier obligations (binder freshness,
+  then typing with atoms in operand order, then reads in operand order, then evidence, then
+  disposal or the pattern; a return's typing, read, then the finishing checks in context order;
+  declarations by index). `checkProgramWith_error_iff_refused` (`Proofs/CoreRefusal.lean`) proves
+  the checker refuses exactly with it, under either policy, layer by layer (`requireExprType`,
+  `readAtoms`, `checkStmtWith`, `checkEnd`, `checkDecls`). `FirstApplicableRefusal` now names
+  `CoreRefused`; `CoreFirstRefusal` remains the checker's own account, a proof step.
+- All admission errors (round 14). On a ready Slice 1 source,
+  `IntegratedCore.admissionEntry_one_failure_iff` and `IntegratedCore.unchecked_one_failure_iff`
+  characterize every error by `FirstApplicableRefusal src r` at the corresponding arithmetic
+  policy and recover the exact stage-error wrapper. Decoding cannot fail, every checker refusal
+  renders and issued evidence always encodes. `AdmissionView.RefusalAt` specifies the payload
+  from the selected occurrences, with `render_eq_some_iff` proving the rendering matches.
+  The written-order list specifies annotation refusals through `annotationCheck`, and
+  `annotationCheck_eq` relates this check to the preparation traversal.
+- Registered route agreement (round 13). `IntegratedCore.routes_one_agree`: the checked route
+  (`admission`) and the unchecked route (`eligibility` then `typing`) share preparation, so a
+  preparation refusal is the same payload on both; checked success is unchecked success on the
+  same Core input; a checked refusal owed for any reason other than missing evidence is the
+  unchecked refusal with the same rendered payload; after a checked evidence refusal at `k`, the
+  unchecked route succeeds or refuses with the `CoreRefused .runtime` refusal at `k' > k`.
+  Controls (`Frontend/Slice1Preparation.lean`): `1 + 256` refuses identically on both routes;
+  `255 + 1` then `256` is an evidence refusal at 0 on the checked route and the literal at 1 on
+  the unchecked route, with a negative control changing only the literal.
+
+Step 5, fourth part (round 11):
+
+- Refusal equivalence. `FirstApplicableRefusal src r` (`StageInterface.lean`) is the first failing
+  check of the written-order preparation specification `SurfacePreparation.preparationChecks`
+  (per declaration and statement, in written order; at one binder, freshness before the reserved
+  name), else, after a successful preparation, Core's first refusal (round 13: the declarative
+  `CoreRefused` of `Spec/Slice1Refusal.lean`; declarations, then the first refused statement
+  after an admitted prefix, then the end) rendered at its written occurrence. Preparation precedes Core.
+  `IntegratedCore.admissionEntry_one_error_iff` proves the registered Slice 1 admission entry
+  refuses with `r` exactly when `FirstApplicableRefusal src r`, from
+  `prepareSurface1_refusalOf` (`Proofs/Surface1Preparation.lean`) and
+  `checkProgramWith_error_iff_refused` (`Proofs/CoreRefusal.lean`). Controls: in `256 + y` the unbound `y`
+  is refused at preparation although Core would reject the earlier literal.
+- Structural work bounds. Slice 0 preparation uses a trie of written locals,
+  accumulates work through `WorkM` and reverses the emitted rows once. Its tick
+  bound is linear in visited syntax and written identifier bytes. Slice 1
+  preparation uses the measured declaration, expression and body traversals
+  in `StageInterface.lean`.
+  `SurfacePreparation.State1` tracks the number of emitted bindings for
+  annotation and destructure diagnostics. The registered Core admission
+  and static entries project positions through the same located checker in
+  `Admission/CheckerWork.lean`. The proof-facing issuer projects full
+  discharges from that traversal. Result equalities relate these projections
+  through `Spec/IndexedChecker.lean` to the reference list-context checker
+  in `Spec/Slice1Checker.lean`.
+  Core retains the declaration index for struct lookups. Evidence emission
+  consumes only positions and reverses its output once in `WorkM`. The diagnostic
+  renderer budgets candidate identity widths. Preparation is bounded by
+  `18000 * preparationWorkSize`, including key allocation and attachment.
+  The source producer proves that every binder and variable operand lies in
+  its dense allocation prefix. It builds the key array at an aggregate cost
+  of at most three ticks per emitted binding. It then attaches the canonical
+  keys to the located rows and returning operand. The packed body's
+  projection recovers the original located rows, including numeric
+  identities and spans.
+
+  Let `n = admissionWorkSize`, the sum of declaration and nominal-name byte
+  widths, variable and integer widths, and syntax overhead, including the
+  fixed scalar-width allowance. The proved static bound is
+  `106256 * n + 586` and the proved checked bound is `106363 * n + 653`.
+  These include the terminal operand and binding lookups, refusal rendering,
+  and, for the checked entry, evidence emission. The checker uses the
+  binder's key for both novelty and insertion and reuses the keys stored in
+  the context during finishing.
+
+  `CoreInput.packRawWithWork` adapts straight-line Core with arbitrary numeric
+  identities. Its exact charge is the located-view conversion, one visit and one reversal tick
+  per binding, and the sum of `IndexedContext.keyBudget` over variable
+  occurrences, including named binders and the terminal operand. This
+  adapter is separate from the registered source handoff and Core checking.
+
+#### 9. Slice 1 execution (brief-v2 step 6)
+
+Old: a Core run ended in `exit (code : Nat)`, `trap (k : Trap)` or `aborted site`. A returned
+value was converted with `toNat` (a negative value exited 0). A trap carried no position, so every
+consumer that needed the trapping statement replayed the body (`LowerMIR.firstTrapSite`) and
+compared the replay with the run. `Observe.Observation` had its own constructors and status
+table. The Slice 1 source evaluator returned `Except Fault Nat`.
+
+New (round 11):
+
+- Core terminals (`Spec/Slice1Semantics.lean`). `Outcome` is `done (Transition.SourceOutcome
+  Core.SiteId) | stuck | outOfFuel`. `runBody` and `Exec` carry the body position. A statement
+  that traps is stamped `.trapped k.kind ⟨position⟩` at that transition, and an explicit abort is
+  `.trapped .abort site` at its written site. `retOutcome` checks `0 ≤ k ∧ k < 256` before it
+  forms the `Fin 256` code; a value outside the range is stuck. `firstTrapSite`, the replay it
+  needed, and `execStmt_trap_is_overflow` are removed. `discharged_site_not_overflow` and
+  `mir_simulate_rows` (`Core/LowerMIR.lean`) take the stamped run directly.
+  `Agreement.Observable` is `projectObservation (CoreInput.siteResolver i)` of a terminal.
+  `Observe.observe` projects through a resolver (`Spec/Observation.lean`). A refused launch is
+  `.startupRefused 125` with empty stderr. Consumers updated: `Theorem.coreEvaluationWith`,
+  `MIR`, `Memory`, `SSA`, `SourcePreparationProof`, `SourceCoreRefinement`, `Driver/Reference`,
+  `IntegratedCore/{Agreement,Controls}`, the D5 and discharge fixtures, `ConcreteSpecEvidence`,
+  and the `slice0_bir` and `slice1_driver` scripts.
+- Source terminals (`Spec/Slice1SourceSemantics.lean`). `Result` is `done
+  (Transition.SourceOutcome Span) | stuck`, with sites the written spans: the trapping operator, or
+  the `abort()` call. `evalBody` applies the same return guard. `read` and `add` are public so the
+  agreement proof can name them.
+- Agreement (`Proofs/Surface1Execution.lean`). `execution_agrees` covers any program that
+  `Surface1.elaborate` (the erasure of `prepareSurface1`) elaborates and that Core types with any
+  arithmetic evidence, so it holds on both routes. On such a program, `run out.core
+  (body.length + 1)` and `Slice1Source.run src` both reach a terminal. The two terminals are equal
+  once each site is resolved, Core sites through `out.sites` and source sites as themselves:
+  `o.mapSite out.sites.lookup = so.mapSite some`. Both runs give the same code, or the same trap
+  kind with the Core site resolving to exactly the written span. `checked_execution_agrees` is the
+  static route (`Checked out.core`).
+  The proof simulates the run through the preparation scope: `Inv` relates each written name in
+  scope and its variable as related values or as both moved. `expr_sim` follows `expr1`: a
+  materialized operand is a `u8` temporary, the first trapping binding traps at its written
+  operation (`TrapIn`), and a moved slot is moved on both sides. `body_sim` follows `body1`.
+  Agreement for resolved locals, moved slots, single ownership transfer (a destructure consumes
+  its operand on both sides), exact overflow and abort sites (`trapSites_binding`,
+  `trapSites_abort`), and normal discharge (the guarded return) all follow from these two
+  lemmas. Core stuck states are excluded by `runBody_safe`, and `execStmt_safe`/`runBody_safe`
+  (`Proofs/Slice1.lean`) now hold for any evidence. Preparation supplies the declarations' linearity and
+  their agreement with the written structs (`prepared_decls`).
+  Core typing is a real premise. Core's `let` does not recheck its annotation at run time, and
+  Core does not check that a constructor's struct is declared. The source checks both
+  dynamically, so typing is what makes the two runs agree on such programs. Every other source
+  check is matched by a Core transition.
+- Controls (`ConcreteChecks/StageInterfaces/Frontend/Slice1Execution.lean`). These run bytes
+  through the registered lexer, parser and elaborator, then through the source evaluator, Core,
+  and a configured and an unconfigured launch. The expected values are written independently:
+  ordinary 134 is a return with empty stderr; `(1 + 2) + (200 + 56)` traps at the right operand's
+  `+` (byte 45, Core position 1); the other nested orders and `1 + (255 + 1)` trap at their own
+  operators and positions; `consume-abort` aborts at line 2, column 55, Core site 2. An
+  unconfigured launch is refused with status 125 and no trap line, even where the run would trap.
+  A Core site taken from another addition resolves to a different span and is rejected.
+
+#### Zero-sized representation certificate (brief-v2 step 7)
+
+Slice 1 SSA keeps each empty linear nominal in a materialized root with an empty layout:
+`beginLifetime`, the `constructEmpty` operation writing the whole root, whole-root move loads
+into registers and stores back, and an empty `destructure`. The backend scan refuses the
+lifetime starts, so `consume` and `move-chain` currently stop at emission. Step 7 adds the
+certificate that licenses erasing such a component; step 8 adds the erasure.
+
+- `CoreLanguage.zeroSizedConstructor env op inputs output` (`ConcreteSpec/StageInterface.lean`)
+  recognizes a constructor of a zero-sized linear nominal type. It defaults to `false`. Its law
+  `zeroSizedConstructorSound` says that a recognized constructor has no inputs, a non-Copy
+  result type, empty layouts at every target, and a unique empty value `unit`
+  (`activeFields env output unit = some []`). The law also says the operation is defined on every
+  store: it takes no values or addresses, returns `unit`, emits no effect and leaves the store
+  unchanged. `sliceLanguage` recognizes `constructEmpty` of a declared empty linear nominal and
+  proves the law from `earlyOperation`, `activeFields` and `layout`.
+- `ZSTComponent` (`Concrete/Interfaces/Carriers.lean`) is a data-only descriptor: a function, its
+  roots, its token registers, and the typestate claimed at the entry of each block the replay
+  reaches. `EliminationReason.zeroSizedRepresentation component` carries it.
+- `ZSTComponentValid language ssa c` (`Concrete/Interfaces/Formation.lean`) requires:
+  - the roots are nonempty and distinct, all of the first root's type, with empty layouts in the
+    SSA layout table;
+  - in every block, reachable or not, each operation naming the component is one of its actions
+    (`zstAction`), no block parameter is a token register, and the terminator reads no token
+    register;
+  - the entry block is claimed in the initial typestate, and every claimed block replays to a
+    typestate that meets its terminator obligation (`zstReplay`, `zstTerminatorOk`).
+
+  Lifetimes begin only on dead roots and end only on emptied roots. A constructor or store writes
+  only an emptied root, a load or destructure takes only an initialized root, and a token is
+  defined once and consumed once. A normal return requires every root emptied and every token
+  consumed. A successor must be claimed with exactly the outgoing typestate, and a trap may occur
+  in any typestate. The synthetic loads, which are not occurrences, are covered by the same
+  replay.
+- `ZSTValid language ssa cert` adds pairwise disjointness. `checkZST_iff` proves the executable
+  checker equivalent, and `checkZST_sound` gives the direction the pass uses.
+- `EliminationJustified` and `RegisterIR.EliminationJustified` take the Core language as an
+  implicit parameter, and so do `AccountsForLang`, `ComposedEliminationsJustified`, the checkers,
+  the decidability instances and the composition lemmas. A new constructor justifies
+  `.zeroSizedRepresentation c` for `occ` exactly when the carrier is SSA, `c` is valid there, and
+  `occ` is a located instruction of `c`'s function whose operation is an action of `c`
+  (`AtLang.ZSTEliminates`). The executable `checkAccountsForLang` reads the descriptor from the
+  reason and checks both conditions. `checkAccountsForLang_eq_true_iff`, monotonicity,
+  `compose_iff` and the pullback composition keep their statements.
+- Candidate discovery (`Concrete/SSA/ZSTErasure/Discovery.lean`) seeds components at
+  empty-layout roots, closes them under whole-root move links by an indexed search, and
+  propagates the claimed typestates over key tries. It runs in the SSA checker's budgeted
+  monad, charged against the work `buildSSA` left beside the carrier (`remaining`), not a fresh
+  `profile.maxSSAWork`, and an exhausted budget proposes nothing. It is
+  untrusted, because `checkZST` decides validity.
+- Controls (`ConcreteChecks/StageInterfaces/ZSTCertificate.lean`) take carriers from bytes
+  through the registered lexer, parser, elaborator, route lowering, `lowerMemory` and `buildSSA`,
+  and take certificates from discovery.
+  - Accepted: `move-chain` on both routes, `consume`, two components for two nominal types, and
+    a token live when an unchecked addition overflows.
+  - Refused carrier plants: a one-byte layout, a returned token, a retyped root, a residual
+    check on the constructor, a missing or repeated lifetime start, a destructure of an emptied
+    root, a token stored twice, an overwrite, a token defined twice, and a token never consumed.
+  - Refused certificate plants: a partial component, a missing token, a repeated component, and
+    a claim the incoming edge does not reach.
+  - The reason is accepted for the component's actions. It is refused for the addition, for the
+    synthetic load, which is not an occurrence, and for a partial descriptor. It is never
+    justified outside SSA.
+
+#### Zero-sized representation projection (brief-v2 step 8, first part)
+
+`Concrete/SSA/ZSTErasure.lean` adds the projection and the pass. `Concrete/Driver/Slice1.lean`
+registers it.
+
+- `erase certificate ir` removes every operation that names a certified component. It drops
+  the component roots from locals, layouts and mutable locals, and keeps boundary origins and
+  terminators.
+- `account` maps kept located instructions to their input indices, maps boundary and trap
+  occurrences to themselves, and eliminates removed located instructions with
+  `.zeroSizedRepresentation`.
+- `release` releases the projection with its account only when `checkZST` passes. Otherwise it
+  declines to the identity adapter. It does not run `SSA.checkHandoff` or `checkAccountsForLang`.
+  `pass` runs discovery from the work `buildSSA` left and then `release`.
+- `ZSTErasure/WF.erase_wf` proves that the projection of a well-formed carrier along a valid
+  certificate is well formed. `ZSTErasure/Account.account_accountsFor` proves that, on such a
+  carrier, `account` returns some witness and that it satisfies `AccountsForLang` for the
+  projection. The proofs decompose into 32 lemmas, produced with automated provers
+  (Goedel-Prover-V3) and Claude helpers and kernel-checked.
+- `ZSTErasure/Release.release_sound` proves that a released output of a well-formed input is
+  the projection along a valid certificate, is well formed, keeps the project, entry and
+  declarations, invents no mutable local, and is accounted for.
+
+Controls (`ConcreteChecks/StageInterfaces/ZSTErasure.lean`) use carriers from bytes:
+
+- Without the projection, `consume` builds BIR but the feature scan refuses it.
+- With the projection, `consume`, `move-chain` on both routes, `two-structs` and the
+  live-at-overflow program build BIR, pass the scan and emit.
+- The pass declines for a program without zero-sized roots and for an escaping token.
+- The `move-chain` account is checked exactly.
+- `released_checks_agree` decides that `SSA.checkHandoff` and `checkAccountsForLang`, which
+  `release` no longer runs, accept the release of each registered-route fixture that releases.
+  `absentEntry_released_illFormed` decides that `move-chain` with its entry renamed, which is ill
+  formed but keeps a valid certificate, is released ill formed with an account that checks: the
+  formation premise of `release_sound` is needed, and restoring the output-formation guard in
+  `release` makes this control fail while restoring the account guard alone does not.
+  `duplicateBlocks_released_unaccounted` decides that `move-chain` with every block id repeated is
+  released with an account `checkAccountsForLang` rejects, so restoring the account guard makes it
+  fail. Its output is ill formed too: `ZSTErasure/Release.release_accounted_of_formed` proves that
+  the account check accepts every release with a well-formed output, from any input, so no release
+  fails the account guard alone.
+- `consume_ssaPassExact` relates the two SSA endpoints of the registered run of `consume` by
+  `Driver/Slice1.SSAPassExact`. Its evidence is the data `Driver/Slice1Evidence.SSAPassPayload`:
+  the digest of the carrier `buildSSA` hands off, the work beside it, the digest of the carrier the
+  SSA passes hand on and the work they leave. `SSAPassPayload.toFields` lists its fields in
+  declaration order and `ofFields` decodes them; they are inverse (`ofFields_toFields`,
+  `toFields_ofFields`). This branch defines no tree or byte encoding of the payload. A run's
+  fields are `runFields ssaDigest built passed`, `none` when a carrier has no digest under the
+  parameter `ssaDigest`. The producer's payload `ssaPassPayload` is the run's fields decoded. The
+  check `SSAPassPayload.Names` is equality of the payload's fields with the run's fields;
+  `Names_iff` states it field by field. `SSAPassPayload.exact_of_names` proves, for every
+  successful driver run `Driver.carriers (Driver.Slice1.passes profile) route input = .ok c` on
+  either route, that the run has endpoints `built` and `passed` read from what it stores
+  (`Driver.carriers_ssa`). The run's carriers are the post-pass programs (since `9c6d25c7d`):
+  `buildSSA` hands off `built` from the run's Memory carrier `c.memory` (what the Memory passes
+  hand on), the SSA passes hand on `passed` from `built` with `passed.1 = c.ssa`, `buildBIR` hands
+  off `bir` from `passed`, the BIR passes hand on the run's BIR carrier `c.bir` from `bir`, and
+  `emit` produces `c.output` from `c.bir`. Every payload naming `built` and `passed` carries
+  `SSAPassExact profile built passed`. The bundle's equations come from the run, not from a
+  premise. `SSAPassExact` holds of those endpoints whatever the payload. `ssaPassPayload_names` proves that the producer's
+  payload names its endpoints. `ssaPassPayload_work_le` bounds its work fields by the profile's
+  `maxSSAWork` for a payload the producer issues at a successful `buildSSA` run and the
+  registered SSA passes' run from it (its premises `ssaBuilt` and `ran`); the producer alone
+  packages whatever work its arguments carry.
+  The payload controls take the run from the bytes through `Driver.carriers`, evaluated by the
+  kernel (`Driver.KernelEval.carriers_of_test`), and every payload from the producer. The Slice 1
+  controls read the run's endpoints through `exact_of_names`; `otherBundle_notExact` reads them
+  through `Driver.carriers_ssa`, since `exact_of_names` is not stated for its bundle.
+  `moveChain_payload_exact` proves on both routes of `move-chain`, for every carrier digest defined
+  on all carriers, that the producer's payload names the run's endpoints and that `SSAPassExact`
+  relates them. `moveChain_field_refused` proves at the checked run that the producer's payload
+  changed in one field fails exactly that field's conjunct of `Names_iff`, while the other three
+  hold. The changed field is either digest field, set to any other digest, or either work field,
+  set to one more than the run's. `otherBundle_notExact` takes the bundle `otherPasses`, whose SSA
+  passes hand on the erasure's carrier with no work left. At its checked driver run of
+  `move-chain`, the producer's payload names the run's endpoints and `SSAPassExact` does not hold,
+  so `exact_of_names` would be false for that bundle. `answer_ssaPassExact` proves that the Slice 1
+  route runs the Slice 0 answer program and relates its endpoints.
+  `propReplays_accepts_otherRun` proves that a digest `Certificate.Checked` against the
+  proposition `SSAPassExact` of one run's endpoints is checked against that of any other run's,
+  by every reader, so `Certificate.Replays` accepts the same node for both. No receipt field,
+  graph node, admission rule, record format or claim registration is built or checked here.
+  Those are 7d.4's (the obligations below).
+- On `move-chain` the renaming check spends 13363 units and discovery 725 of one budget. At
+  13362 `buildSSA` refuses. At 14087 discovery has 724 units left, the checker refuses it by its
+  tick rule and the registered bundle keeps the carrier, so the feature scan refuses the BIR; at
+  14088 the bundle releases the projection and emits.
+- `moveChain_inFragment` and `consume_inFragment` decide that the premise
+  `UnsupportedOnlyErased` of `Driver/Slice1.release_supported` holds for the certificate
+  discovered on the registered route; `consume_uncovered` decides that it fails for the empty
+  certificate.
+- `consume_covered` and `moveChain_covered` decide `ReleaseCovers`, the premise of
+  `Driver/Slice1.release_complete_of_covers`, on the registered route;
+  `moveChain_covered_threshold` decides that it fails at work 14087, where discovery is refused by
+  its tick rule, and holds at 14088; `addition_supported` decides that the addition program's BIR
+  has nothing unsupported and is covered.
+
+`ZSTErasure/Simulation.refines` proves the execution refinement by two-way finite stuttering, and
+`release_postLang` and `pass_postLang` the pass postcondition; `pass_exactAccount` states it for the
+account the pass returns from a well-formed input (`MeteredPass.ExactAccount`), and
+`Driver/Slice1.zst_exactAccount` at the registered pass. `Driver/Slice1.ssaPasses_exact` proves, on
+one registered run, that the returned account (or the identity account, when the erasure declines)
+witnesses the postcondition between the carrier `buildSSA` hands off and what the SSA passes hand
+on from it (`SSAPassExact`), with the input's formation from `buildSSA`; the relation determines
+the output and the work left (`SSAPassExact.run_eq`: what it relates to `built` is what the SSA
+passes hand on from `built`). `pass_exhausted` proves that the
+pass declines when discovery exhausts the budget. `buildSSA` hands the carrier with the work it
+left, and discovery runs from that work: `Driver/Slice1.ssaStage_one_budget` proves that the
+renaming check and discovery together spend at most `profile.maxSSAWork`; `release` is not
+metered. `Driver/Slice1.release_supported` proves that when the BIR of the carrier `buildSSA` hands off is
+in the fragment
+of the certificate discovery proposed (`UnsupportedOnlyErased`, a premise on that certificate) a
+released output builds BIR that is `BIR.WF` with `firstUnsupported = none`.
+`Driver/Slice1.release_complete_of_covers` proves the same for both outcomes, release and
+decline, when the discovered certificate covers the carrier's BIR (`ReleaseCovers`), and
+`release_complete_of_supported` when that BIR has no unsupported feature. The metering audit checks discovery from the root
+`candidates` under the strict discipline, with its budget pinned to the handed work. `Driver/Slice1.passes`
+registers the pass once, as the only SSA pass, between `buildSSA` and `buildBIR`. Both Slice 1 routes are validated
+(`Driver/Slice1.validated`). The controls project through that registered edge. The open
+obligations are listed in the module header: metering `release` in the same budget, release
+completeness on the erasable fragment (`ErasableFragment`, a predicate on SSA carriers; the
+remaining lemma is `release_covers`). Receipt replay of the SSA-pass evidence is on the
+obligations for 7d.4 below.
+
+Size against the plan (rule 10, a recorded overrun). Brief-v2 estimated step 8 at 750–1,350
+lines. Measured with `git diff --shortstat` from `bfbdd3e87`, the parent of the step's first
+commit `06762c53b`, to `b36ef4a66`: the step's modules (`Concrete/SSA/ZSTErasure.lean` and
+`Concrete/SSA/ZSTErasure/`) add 12,354 and remove 91 lines, net +12,263, and the registration and
+controls (`Concrete/Driver/Slice1.lean`, `ConcreteChecks/StageInterfaces/ZSTErasure.lean`,
+`ConcreteChecks/StageInterfaces/ZSTCertificate.lean`) add 722 and remove 37, net +685. The port of
+the formation and account proofs in `035dcfc9a` (`ZSTErasure/WF.lean`, `ZSTErasure/Account.lean`)
+alone adds 2,046 lines, above the estimate's upper end. The step's modules alone net about nine
+times its upper estimate, mostly from the two-way stuttering simulation and its projection lemmas,
+so the overrun is large: under rule 10 it is a non-blocking finding escalated to the coordinator and the owner. The
+figures exclude goldens and documentation.
+
+#### Obligations for 7d.4
+
+This branch ships the payload, its fields and `SSAPassPayload.exact_of_names`. It states no Lean
+for 7d.4. `wip/slice0-step7d4` states and proves its own Lean after this branch merges, and
+meets these obligations:
+
+1. **Encoding.** It encodes `SSAPassPayload` in its canonical tree format, through `toFields` and
+   `ofFields`, and proves a decode/round-trip theorem: decoding the encoding of a payload gives
+   that payload back, and a decoded payload re-encodes to the bytes it was decoded from.
+2. **Admission only with replay, in both graphs.** An SSA-pass node is admitted only when its
+   payload's fields equal the selected run's fields (`SSAPassPayload.Names`). The rule applies in
+   the receipt graph and in the certificate graph alike, at every boundary that validates the
+   facts projected from either graph.
+3. **Correspondence through this theorem only.** An `ssaPassCorrespondence` fact is established
+   only through `SSAPassPayload.exact_of_names`, at the run the receipt's selection makes. The
+   selected instance must run the Slice 1 bundle, and that is derived from the registration, not
+   assumed (`otherBundle_notExact` shows the conclusion fails for another bundle).
+4. **Fact order.** The projected facts follow one stated order of the nodes, and every control
+   that moves or adds a node recomputes the facts in that order, so a control fails only its
+   target check.
+5. **A fresh format number.** The record format that adds the payload uses a number no earlier
+   schema used.
+6. **Single-check controls.** Each control starts from a producer-built receipt and changes it
+   so that exactly one check fails.
+
+#### Equation ownership and manifest
+
+The equation-owner lines of the Contracts and Pipeline definitions move back into their
+definers. `Concrete.SealedEquations.Interfaces.{Contracts,Pipeline}` are deleted, and their
+five importers drop the import. `import_fidelity_reseal.tsv` stays empty. Step 7 moves the
+Formation and Carriers owner lines into their definers as well and deletes
+`Concrete.SealedEquations.Interfaces.{Formation,Carriers}`. `ConcreteSpec/Spec/Transition.lean` owns the equations of its
+definitions.
+`scripts/checks/lib/stage_interfaces.sha256` was re-pinned once, by `59c95b341`, the only commit
+of this reseal that changes it, after the seal (step 9 below). Before it, `stage_interfaces.sh`
+reported ten pinned files whose digests differed from the manifest, all edited by earlier reseal
+steps: `Concrete/Backend/Observation.lean`,
+`Concrete/Backend/Runtime.lean`, `Concrete/Contracts.lean`, `Concrete/Interfaces/Behavior.lean`,
+`Concrete/Interfaces/Carriers.lean`, `Concrete/Interfaces/Contracts.lean`,
+`Concrete/Interfaces/Formation.lean`, `Concrete/Interfaces/Pipeline.lean`,
+`ConcreteSpec/Spec/SliceGrammar.lean` and `ConcreteSpec/StageInterface.lean`.
+
+#### Before the seal (step 9)
+
+Step 9 has four parts, in this order. All four are done. Part 1 is settled: the current arm
+stays, and the spike built only a partial validator prototype (below). The seal, the re-pin
+(`59c95b341`) and the golden followed, in that order.
+
+1. **The Core → MIR A/B spike.** This is item 5 of the
+   [before-slice-1 gates](../decisions.md#decided-2026-12-06-before-slice1). Both spike arms use
+   the corrected owner-correspondence proposition. The replay budget is fixed before the run.
+   The arms are compared by dependency-closure Lean lines and kernel time, measured separately.
+   The validator arm is adopted only if it is smaller and meets that budget. Core → MIR is
+   re-decided at slice 2. If the spike changes a pinned file, that edit lands here, before the
+   seal.
+
+   *Protocol and replay budget, fixed on 2026-12-10 before either arm was measured:*
+   - **Claim.** Both arms prove the sealed `lowerCore` and `lowerUnchecked` contracts of
+     `registry`: from `Admitted.Valid` (or `CoreInput.UncheckedWF`), a successful run gives
+     `MIR.HandoffWF` and `LowersCore` (or `LowersUnchecked`), and the refusal predicate is
+     `False`. Owner mutability is read through `RetainsOwner` (`retainedOwners`), the corrected
+     owner-correspondence proposition. Neither arm changes the contract.
+   - **Dependency-closure Lean lines.** For each arm, the constants reachable from its two stage
+     theorems (`lowerCore_sound` and `lowerUnchecked_sound` for the current arm) through types and
+     values. The count is the source lines of the declaration ranges of those constants that live
+     in `Concrete.*` or `ConcreteSpec.*` modules.
+   - **Kernel time and peak memory.** `leanchecker` replays each arm's own modules on top of their
+     imports, with `LEAN_NUM_THREADS=4`, three runs, median wall time and maximum RSS. This is
+     measured apart from elaboration.
+   - **Replay budget.** It applies to work the kernel repeats for each program. A validator arm
+     replays its checker's acceptance (`Eq.refl true` against `check … = true`) on the producer's
+     output. That is measured at n and 8n Core rows in three pairs. It meets the budget when the
+     median 8n/n kernel-time ratio is at most 10.5× (the [R-0550](../../ROADMAP.md#r-0550)
+     reference the SSA certificate spike used), the kernel spends at most 3 ms per Core row at 8n,
+     and each measuring process stays under 4 GiB and 120 s. The current arm's theorem quantifies
+     over every program, so it replays nothing per program.
+   - **Adoption.** The validator arm is adopted only if its closure is smaller than the current
+     arm's and it meets the budget. Otherwise, or if neither is clearly better, the current arm
+     stays.
+
+   *Result (2026-12-10): the current arm stays. The spike did not build a second arm.*
+   - **Deviation from the decision.** The [2026-12-06
+     agreement](../decisions.md#decided-2026-12-06-before-slice1) asks for two spike arms. Only
+     the current arm is complete. `scripts/proofs/core_mir_ab.lean` is a partial prototype of a
+     validator arm, not a second arm:
+     - Its checker `checkLowering` covers two things. One is instruction correspondence:
+       `walk_sound` gives the current proof's `InstMatchesRow` for every instruction of the single
+       block, at distinct sites. The other is that no MIR root retains a mutable Core binder:
+       `retainsMutableOwner_false` derives that from Core's ownership table alone.
+     - It does not cover exact owner resolution, the well-formedness of the MIR handoff
+       (`MIR.HandoffWF`), or refinement (`LowersCore`, `LowersUnchecked`). No stage theorem is
+       proved from it, and it has no completeness proof. It accepts wrong modules. Its walk
+       lets a row lower to no instruction, so it accepts a block with no instructions at all.
+       The 49th review found that it accepts the registered unchecked Slice 0 lowering of
+       `overflowCore` both before and after that lowering's instruction body is erased.
+   - **Why the current arm stays.** The decision rests on a structural argument and on the fact
+     that no validator arm was adopted. It does not rest on the prototype's measurements.
+     - The sealed refusal predicate is `False`, so a complete validator arm must also prove
+       that the producer's output passes its check for every valid input.
+     - That completeness proof, chained with the arm's soundness proof, is already a direct proof
+       of the same contract, and it is no longer than the arm. So no complete validator arm for
+       this contract is smaller than the best direct proof, and it cannot meet the adoption rule.
+     - An arm that may refuse admitted programs proves a weaker contract (its stage would lose
+       `Stage.TotalSuccess`), so it is outside this A/B. Changing the contract would need its own
+       decision.
+   - **Measurements, and what they show.** They come from `scripts/proofs/core_mir_ab.lean`.
+     The machine was an AMD Ryzen 9 9950X3D running Lean 4.35.0. It was shared with other jobs
+     (load average 20–30), so the timings are noisy.
+     - *Current arm.* The closure of `lowerCore_sound` and `lowerUnchecked_sound` is 27,993 lines
+       in 74 repository modules. Of these, 5,046 are in `Concrete.Core.LowerMIR`, the arm's own
+       module; the count is the same at `5c5aa174c` and here. At `5c5aa174c`, `leanchecker`
+       replayed `Concrete.Core.LowerMIR` in 2.04, 1.48 and 1.91 s (median
+       1.91 s), and `Concrete.Core.OwnerCorrespondence` in 0.66, 0.78 and 0.62 s (median 0.66 s).
+       The maximum RSS is 0.88 GiB. Both times include loading the imports. The arm's theorems
+       quantify over every program, so it replays nothing per program.
+     - *Prototype closure.* The prototype's checker and its two soundness lemmas add 259 lines
+       outside the current arm's closure. The union of the two closures is 28,174 lines in 75
+       modules, with each declaration range counted once (the script's third report). At
+       `5c5aa174c` the prototype restated the current proof's `instMatchesRow_shift` as an
+       11-line duplicate. It added 270 lines then and the union was 28,185; the record there
+       summed them to 28,263 instead, which counted shared ranges twice. The prototype now
+       reuses `instMatchesRow_shift`. The union is the current arm plus a
+       prototype that covers two of the contract's parts. It is not the closure of a complete
+       validator arm, which was not built or measured.
+     - *Prototype timing.* This is not the protocol's replay measurement, and it says nothing
+       about the replay budget:
+       - It runs on generated Slice 1 addition chains (`x0 = 1`, then `x(i) = x(i-1) + 1`)
+         through `lowerProgram`, with empty discharges, not on the registered Slice 0 corpus.
+       - It evaluates the producer inside the kernel, not a stored module.
+       - The baseline it subtracts forces only the length of the function list. The origin
+         probe forces only the length of the origin list, while the walk compares origins whose
+         definition walks sibling prefixes that grow with the row. So the difference does not
+         isolate the checker's replay cost.
+       - In the run on the tree of the commit that records this (load average about 10), the
+         difference at 8 and 64 rows was 24.6/358.2, 21.2/325.4 and 22.4/314.5 ms. At 128 rows
+         it was 1,246 ms. The cause of the superlinear growth was not diagnosed.
+       - At `5c5aa174c`, `leanchecker` replayed the prototype file's declarations in 1.00, 1.11
+         and 0.98 s, at 1.50 GiB. That was not rerun after the duplicate lemma was removed.
+   - **Pinned files.** The spike changes none. The arm stays at `.directProof`, and Core → MIR
+     is re-decided at slice 2.
+2. **The seal.** The 22 pinned files of `scripts/checks/lib/stage_interfaces.sha256` are final
+   when no further edit to them is planned. Ten differ from the manifest today, all edited by
+   earlier reseal steps (listed above, under "Equation ownership and manifest"). The SSA-pass
+   payload adds no sealed edit, and the obligations for 7d.4 above name no pinned file. The
+   no-libc entry design (`docs/proposals/no-libc-entry.md`, on `wip/image-checker-m1` at
+   `7ac22d917`, where it is implemented as recommended) touches no sealed file. Its two alternatives would touch sealed files, and the
+   proposal recommends neither. Renaming the runtime's libc calls would edit
+   `Concrete/Backend/Runtime.lean`, `Concrete/Backend/LLVMIR.lean` and
+   `Concrete/Interfaces/Contracts.lean`. Retrying on `-EINTR` would edit `Runtime.lean` and
+   `Contracts.lean` (the same `Concrete/Interfaces/Contracts.lean`). If the owner adopts either
+   before the seal, it lands here.
+   The seal is not final until the axiom growth that part 4 records in the trusted-base golden
+   (below) is traced to the step that introduced it and disposed of: accepted, or removed. The
+   five theorems are in unpinned modules (`Concrete/Admission.lean`, `Concrete/MIR.lean`,
+   `Concrete/Memory.lean`), but the growth may enter through a pinned dependency. If removing it
+   needs a pinned file edited, that edit lands here, before the seal is final.
+
+   *Sealed (2026-12-10) at `39458c843`.* No further edit to a pinned file is planned. Part 1
+   changes none, and the no-libc alternatives are not adopted. On that commit, `lake build` (392
+   jobs), `axioms.sh --update` (no golden changed), `axioms.sh` (29 passed), `trust_ban.sh` (129
+   passed), `import_fidelity.sh` and `stage_end_to_end_audit.lean` all passed. Before the re-pin,
+   `stage_interfaces.sh` failed on exactly the ten files listed under "Equation ownership and
+   manifest".
+
+   *Axiom trace (2026-12-10).* The last seal is `aed55377d`, the most recent commit that changed
+   the manifest. At that seal the golden recorded `propext, Quot.sound` for `admit_checked`,
+   `admit_never_traps`, `lower_correct` and `lower_admitted_correct`, and `propext` for
+   `check_evidence`. Each axiom was traced by walking the constants each theorem's type and value
+   use. The trace lists every repository declaration that uses a constant from outside the
+   repository which carries the axiom. No pinned file is involved, and no pinned file was edited.
+   - **`Classical.choice` (removed).** It reached the four theorems through two private proofs
+     in `ConcreteSpec/Spec/Slice1Context.lean`, both added by `fd6a03fdd` ("Meter balanced key
+     splits by their operand widths"):
+     - `IndexedContext.split_fits` ran `omega` on a conjunction, and that proof uses
+       `Classical.propDecidable`.
+     - `IndexedContext.bits_split` simplified with `Nat.and_two_pow_sub_one_eq_mod`, whose proof
+       uses `Classical.choice`.
+     - The path from the theorems is `admit_checked` → `Admission.checkWith_eq` →
+       `checkProgramIndexed_eq` → `IndexedContext.checkCoreBodyWith_eq` → `checkStmt_agrees` →
+       `Represents.bind` → `lookup_bind` → `key_inj` → `decode_key` → `key_eq_bits` →
+       `bitsWork_result` → `split_fits`. The shortest paths from the other three theorems pass
+       through `admit_checked`.
+     - Now `split_fits` runs one `omega` per conjunct. `bits_split` rewrites with a new
+       induction lemma, `testBit_two_pow_sub_one_of_lt`. None of the four theorems uses
+       `Classical.choice` anymore, and no repository declaration in their closure takes it from
+       outside.
+   - **`Quot.sound` in `check_evidence` (accepted).** It enters through the checker's
+     definition, not a proof about it:
+     - `check_evidence` → `Admission.checkWith` → `AdmissionView.checkIndexedWithWork` (from
+       `95afbd65e`, "Run Core admission through the metered checker") → `checkLocatedWork`.
+     - `checkLocatedWork` stores two proofs in the declaration index it builds:
+       `checkedDeclIndex_represents` (from `20475b190`) and `convertedDecls_emptyLinear`. Both
+       use `List.mem_map`, which is proved with `funext`.
+     - Seven repository declarations take `Quot.sound` from outside: those two, plus
+       `WorkM.reverseInto_cost`, `NameTrie.bits_inj` (twice) and `NameTrie.byteBits_inj` (twice),
+       through `omega` and `Nat.eq_of_testBit_eq`.
+     - It is accepted because it is a standard axiom. The [2026-11-28
+       ruling](../decisions.md#decided-2026-11-28-proof-tactics) asks proofs to use only `propext` and
+       `Quot.sound`. The other four headline theorems already carried `Quot.sound` at the last
+       seal.
+3. **The single re-pin (done, `59c95b341`).** `scripts/checks/lib/stage_interfaces.sha256` is
+   regenerated once, after the seal, when `lake build`, `axioms.sh`, the trust ban (`scripts/proofs/trust_ban.sh`),
+   `import_fidelity` and `stage_end_to_end_audit` pass on the sealed files, as the reseal
+   procedure's "Re-pin last" rule requires. `stage_interfaces.sh` then passes. `import_fidelity_reseal.tsv` stays empty.
+   The re-pin adds no no-libc row while the recommended design stands. No pinned file changes
+   after it. `stage_interfaces.sh --update` changed exactly the ten digests listed above, and
+   `stage_interfaces.sh` then passed (22 pinned files and its mutation controls).
+4. **The trusted-base golden.** `scripts/checks/compiler/slice0_trusted_base.sh` failed on this
+   branch at `2fb6197f0` in three parts. When each failure was introduced was not established,
+   because the check was not rerun at earlier commits. Two of the three are fixed on 2026-12-10:
+   - The golden listed five headline theorems with fewer axioms than they had. Part 2's trace
+     removed `Classical.choice`. One line still differs: `Concrete.Admission.check_evidence` now
+     has `propext, Quot.sound`, the accepted growth.
+   - `scripts/checks/compiler/stage_coverage.lean` and
+     `scripts/checks/compiler/premise_catalog.lean` did not elaborate. They typed `buildSSA` and the
+     SSA pass list without the work beside the carrier (`SSA … × Nat`, step 8). Both are now
+     ported to the metered SSA point.
+     - `buildSSAWithWork` is the registered producer, and `P_memory_ssa`'s contract reads the
+       carrier as `ssa.1`.
+     - The coverage check states SSA pass certification with its work bound
+       (`meteredCertified`). A new control refuses certification without that bound.
+     - The port went in with part 1, ahead of this part's place in the order. It touches no
+       pinned file, so the re-pin is unaffected.
+   - The premise-reference scan and its controls failed only because the catalog failed. They
+     pass now.
+   The golden is a generated file and is not pinned. It was regenerated after the re-pin with
+   `slice0_trusted_base.sh update`. Its diff is one line of `tests/golden/slice0_trusted_base.txt`:
+   `theorem Concrete.Admission.check_evidence axioms: propext` became `… axioms: propext,
+   Quot.sound`, the accepted set. Before the update the check failed on that line alone. After
+   it, `slice0_trusted_base.sh` passed. The reseal procedure's "Re-pin last" rule names the checks the re-pin follows, and
+   the trusted-base check is not one of them. This part changes neither a pinned file nor the
+   manifest, so the re-pinned manifest still matches the tree after it.
 
 ## Writer ownership
 

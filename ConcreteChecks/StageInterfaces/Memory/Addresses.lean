@@ -15,6 +15,8 @@ def emptyStoreAddress : OperationAddress Unit :=
 
 abbrev addressLanguage : CoreLanguage :=
   {testLanguage with
+    zeroSizedConstructor := fun _ _ _ _ => false
+    zeroSizedConstructorSound := fun _ _ _ _ h => absurd h Bool.false_ne_true
     operation := fun _ opcode _ _ args target operands before result effects after =>
       match opcode with
       | .named operation =>

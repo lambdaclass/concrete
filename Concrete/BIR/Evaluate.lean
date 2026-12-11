@@ -28,7 +28,7 @@ namespace Concrete.BIR.Evaluate
 
 open ConcreteSpec.Core ConcreteSpec.StageInterface
 open Concrete.Interfaces
-open Concrete.Contracts (Steps)
+open ConcreteSpec.Transition (Steps)
 open Concrete.Memory.Evaluate (writeVirtual writeVirtual_sound beginVirtual beginVirtual_sound
   readArgs_exhausted execEarlyOp execEarlyOp_sound)
 
@@ -364,7 +364,7 @@ inductive Refusal where
 /-- Run from `state` for at most `fuel` steps: the semantics' hosted result if there is one,
 otherwise one evaluated step. -/
 def run (rv : View slice profile) :
-    Nat → State slice profile → Except Refusal Concrete.Contracts.Observation
+    Nat → State slice profile → Except Refusal ConcreteSpec.Transition.Observation
   | 0, _ => .error .fuel
   | fuel + 1, state =>
     match rv.hostedResult state with
@@ -376,12 +376,12 @@ def run (rv : View slice profile) :
 
 /-- Evaluate a BIR program from the entry state of its register view. -/
 def evaluate (bir : Program slice profile) (fuel : Nat) :
-    Except Refusal Concrete.Contracts.Observation :=
+    Except Refusal ConcreteSpec.Transition.Observation :=
   run (bir.regView (language := sliceLanguage slice)) fuel
     (bir.regView (language := sliceLanguage slice)).entryState
 
 theorem run_sound {bir : Program slice profile} :
-    ∀ {fuel : Nat} {state : State slice profile} {o : Concrete.Contracts.Observation},
+    ∀ {fuel : Nat} {state : State slice profile} {o : ConcreteSpec.Transition.Observation},
       run (bir.regView (language := sliceLanguage slice)) fuel state = .ok o →
       ∃ q, Steps ((Interfaces.BIR.Execution (language := sliceLanguage slice)).step bir) state q ∧
         (Interfaces.BIR.Execution (language := sliceLanguage slice)).result bir q o
@@ -406,7 +406,7 @@ theorem run_sound {bir : Program slice profile} :
 /-- **Soundness**: a successful evaluation is an execution of the registered BIR semantics
 with that observation. -/
 theorem evaluate_sound {bir : Program slice profile} {fuel : Nat}
-    {o : Concrete.Contracts.Observation}
+    {o : ConcreteSpec.Transition.Observation}
     (h : evaluate bir fuel = .ok o) :
     (Interfaces.BIR.Execution (language := sliceLanguage slice)).observes bir o := by
   obtain ⟨q, path, result⟩ := run_sound h
@@ -417,7 +417,7 @@ theorem evaluate_sound {bir : Program slice profile} {fuel : Nat}
 /-- The trap-table slot a trapped observation of `bir` names: the one entry of that kind whose
 origin resolves to the observed site (`runtimeSite`), or nothing if none or several do. -/
 def trapSlot (bir : Program slice profile) (kind : TrapKind)
-    (site : Concrete.Contracts.DiagnosticSite) : Option Nat :=
+    (site : ConcreteSpec.Transition.DiagnosticSite) : Option Nat :=
   match (List.range bir.sites.size).filter (fun slot =>
       match bir.sites[slot]? with
       | some entry => entry.kind == kind && runtimeSite bir.project entry.origin == some site
@@ -428,7 +428,7 @@ def trapSlot (bir : Program slice profile) (kind : TrapKind)
 /-- The LCB return word that encodes an observation of `bir` under the registered return-word
 ABI: an exit status as `LCBWordLemmas.exitWordBits`, a trap as `trapWordBits` of its slot.
 `LCBWordLemmas.decodeReturnWord` reads either back. -/
-def resultWord (bir : Program slice profile) : Concrete.Contracts.Observation → Option (BitVec 32)
+def resultWord (bir : Program slice profile) : ConcreteSpec.Transition.Observation → Option (BitVec 32)
   | .returned status _ => some (Backend.LCBWordLemmas.exitWordBits status.toNat)
   | .trapped _ kind site _ => (trapSlot bir kind site).map Backend.LCBWordLemmas.trapWordBits
   | _ => none

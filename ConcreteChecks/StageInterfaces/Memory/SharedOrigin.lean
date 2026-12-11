@@ -149,32 +149,20 @@ private def sourceAt (index : Nat) : Occurrence := ⟨mainFn, ⟨0⟩, .instruct
 private theorem soleGuardTarget {src dst : Occurrence}
     (paired : CheckedAddPair twoResidual soleGuardSSA src dst) :
     dst = sourceAt 0 := by
-  obtain ⟨_, _, _, guard | existing⟩ := paired
-  · obtain ⟨_, _, _, guarded⟩ := guard
-    obtain ⟨locals, g, block, idx, _, _, _, _, _, _, _, stored, inGraph, id, slot, _, fetched, _⟩ := guarded
-    have fn : dst.fn = mainFn := by
-      have eq := List.mem_singleton.mp stored
-      exact congrArg Prod.fst eq
-    have graphEq : g = soleGuardGraph := congrArg (fun row => row.2.2) (List.mem_singleton.mp stored)
-    subst g
-    change block ∈ [soleGuardBlock, (graph.blocks[2]'(by decide)), (graph.blocks[3]'(by decide))] at inGraph
-    rcases List.mem_cons.mp inGraph with rfl | other
-    · have index : idx = 0 := by cases idx <;> first | rfl | cases fetched
-      cases dst
-      simp_all [sourceAt, soleGuardBlock, graph]
-    · rcases List.mem_cons.mp other with rfl | last
-      · cases idx <;> cases fetched
-      · cases List.mem_singleton.mp last
-        cases idx <;> cases fetched
-  · obtain ⟨_, _, _, _, _, _, _, _, atOp, _, _⟩ := existing
-    obtain ⟨_, g, block, idx, stored, inGraph, _, _, fetched⟩ := atOp
-    have graphEq : g = (⟨⟨0⟩, #[residualBlock]⟩ : MemoryGraph low) :=
-      congrArg (fun row => row.2.2) (List.mem_singleton.mp stored)
-    subst g
-    cases List.mem_singleton.mp inGraph
-    have bound : idx < 4 := (List.getElem?_eq_some_iff.mp fetched).1
-    have which : idx = 0 ∨ idx = 1 ∨ idx = 2 ∨ idx = 3 := by omega
-    rcases which with rfl | rfl | rfl | rfl <;> cases fetched
+  obtain ⟨_, _, _, _, _, _, _, _, atOp, _⟩ := paired
+  obtain ⟨locals, g, block, idx, stored, inGraph, id, slot, fetched⟩ := atOp
+  have graphEq : g = soleGuardGraph := congrArg (fun row => row.2.2) (List.mem_singleton.mp stored)
+  subst g
+  change block ∈ [soleGuardBlock, (graph.blocks[2]'(by decide)), (graph.blocks[3]'(by decide))] at inGraph
+  rcases List.mem_cons.mp inGraph with rfl | other
+  · have index : idx = 0 := by cases idx <;> first | rfl | cases fetched
+    have fn : dst.fn = mainFn := congrArg Prod.fst (List.mem_singleton.mp stored)
+    cases dst
+    simp_all [sourceAt, soleGuardBlock, graph]
+  · rcases List.mem_cons.mp other with rfl | last
+    · cases idx <;> cases fetched
+    · cases List.mem_singleton.mp last
+      cases idx <;> cases fetched
 
 private theorem soleGuardExists : soleGuardSSA.GuardAt (sourceAt 0) .u8 origin := by
   let trap := graph.blocks[2]'(by decide)
@@ -197,8 +185,9 @@ theorem one_guard_rejected_by_residual_adds_match :
     ⟨_, _, residualBlock, 3, List.mem_cons_self, List.mem_cons_self, rfl, rfl, rfl⟩
   have check : ∃ c ∈ [residual], c.disposition = .residual ∧ c.trap = .overflow :=
     ⟨residual, List.mem_cons_self, rfl, rfl⟩
-  refine ⟨⟨rfl, origin, .u8, .inl ⟨add1 [residual], first, ⟨vp1, _, _, .mk check⟩, soleGuardExists⟩⟩,
-    ⟨rfl, origin, .u8, .inl ⟨add2, second, ⟨vp0, _, _, .mk check⟩, soleGuardExists⟩⟩, ?_⟩
+  refine ⟨⟨rfl, origin, .u8, .inl ⟨add1 [residual], first, ⟨vp1, _, _, .mk check⟩⟩,
+      soleGuardExists.instructionAt⟩,
+    ⟨rfl, origin, .u8, .inl ⟨add2, second, ⟨vp0, _, _, .mk check⟩⟩, soleGuardExists.instructionAt⟩, ?_⟩
   exact residual_adds_match_requires_distinct_guards (core := language) (by decide) first second
     ⟨residual, List.mem_cons_self, rfl, rfl⟩ ⟨residual, List.mem_cons_self, rfl, rfl⟩
     (fun _ => soleGuardTarget) (fun _ => soleGuardTarget)

@@ -1767,8 +1767,8 @@ ConcreteSpec.Core.typed_constant_closed_example_division	propext
 ConcreteSpec.Core.typed_constant_closed_planted_unit_binding_unitTypeConsts	propext
 ConcreteSpec.Core.typed_evalConsts_refusal_example_unused_div_zero	Classical.choice Quot.sound propext
 ConcreteSpec.Core.typed_evalConsts_refusal_planted_unused_div_zero_invalidRefusalEvalConsts	Classical.choice Quot.sound propext
-ConcreteSpecEvidence.Slice1Source.source_examples_agree	propext
-ConcreteSpecEvidence.Slice1Source.source_examples_without_core	propext
+ConcreteSpecEvidence.Slice1Source.source_examples_agree	Quot.sound propext
+ConcreteSpecEvidence.Slice1Source.source_examples_without_core	Quot.sound propext
 ConcreteSpecEvidence.Slice1Source.witness_agreement	Classical.choice Quot.sound propext
 Except.instMonad.eq_1	
 Fin.Internal.ofNat.eq_1	
@@ -1797,8 +1797,6 @@ List.decidableBAll.eq_2
 List.decidableBAll.eq_def	
 List.findFinIdx?.go.eq_1	
 List.findFinIdx?.go.eq_2	
-List.head?.eq_1	
-List.head?.eq_2	
 List.instBEq.eq_1	
 List.instMembership.eq_1	
 List.minOn?.eq_1	

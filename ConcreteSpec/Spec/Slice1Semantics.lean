@@ -1,4 +1,5 @@
 import ConcreteSpec.Spec.Slice1Syntax
+import ConcreteSpec.Spec.Transition
 
 /-!
 # Slice-1 values, evaluator and value typing
@@ -50,12 +51,16 @@ inductive R (α : Type) where
   | stuck (w : Stuck)
   deriving Repr
 
-/-- How a run ends (STMT-1): exit with a status, abort at a defined trap (STMT-2), stuck, or the
-evaluator's fuel ran out. Running out of fuel is inconclusive; it is not divergence. -/
+/-- The trap kind a defined trap reports. -/
+def Trap.kind : Trap → Core.TrapKind
+  | .arithmeticOverflow => .overflow
+
+/-- How a run ends (STMT-1): a terminal (`Transition.SourceOutcome` over Core sites: an exit code
+in `0..255`, or a trap of a kind at the site of the statement that trapped, an explicit abort at its
+written site), stuck, or the evaluator's fuel ran out. Running out of fuel is inconclusive; it is
+not divergence. Stuck and out-of-fuel runs are not terminals. -/
 inductive Outcome where
-  | exit (code : Nat)
-  | trap (k : Trap)
-  | aborted (site : Core.SiteId)
+  | done (outcome : Transition.SourceOutcome Core.SiteId)
   | stuck (w : Stuck)
   | outOfFuel
   deriving DecidableEq, Repr
@@ -157,38 +162,43 @@ def execStmt (Δ : Decls) (env : Env) : Stmt → R Env
     | .trap k => .trap k
     | .stuck w => .stuck w
 
-/-- The outcome of `return a`: the `u8` value is the exit status (STMT-7). -/
-def retOutcome (Δ : Decls) (env : Env) (r : Atom) : Outcome :=
+/-- The outcome of `return a` at body position `position`: the `u8` value is the exit status
+(STMT-7). The range is checked before the code is formed; a value outside it is stuck. -/
+def retOutcome (Δ : Decls) (position : Nat) (env : Env) (r : Atom) : Outcome :=
   match evalAtom Δ env r with
-  | .ok (.int .u8 k, _) => .exit k.toNat
+  | .ok (.int .u8 k, _) =>
+    if h : 0 ≤ k ∧ k < 256 then .done (.returned ⟨k.toNat, by omega⟩) else .stuck .typeError
   | .ok _ => .stuck .typeError
-  | .trap k => .trap k
+  | .trap k => .done (.trapped k.kind ⟨position⟩)
   | .stuck w => .stuck w
 
-/-- Abort bypasses return evaluation and any cleanup. -/
-def finish (Δ : Decls) (env : Env) : Terminator → Outcome
-  | .ret r => retOutcome Δ env r
-  | .abort site => .aborted site
+/-- The end of a body at position `position`. Abort traps at its written site, bypassing return
+evaluation and any cleanup. -/
+def finish (Δ : Decls) (position : Nat) (env : Env) : Terminator → Outcome
+  | .ret r => retOutcome Δ position env r
+  | .abort site => .done (.trapped .abort site)
 
-/-- The fuel-indexed evaluator: each statement and the final action costs one unit of fuel. -/
-def runBody (Δ : Decls) : Nat → Env → List Stmt → Terminator → Outcome
-  | 0, _, _, _ => .outOfFuel
-  | _ + 1, env, [], r => finish Δ env r
-  | n + 1, env, s :: ss, r => match execStmt Δ env s with
-    | .ok env' => runBody Δ n env' ss r
-    | .trap k => .trap k
+/-- The fuel-indexed evaluator from body position `position`: each statement and the final
+action costs one unit of fuel. A statement that traps is stamped with its position's site. -/
+def runBody (Δ : Decls) : Nat → Nat → Env → List Stmt → Terminator → Outcome
+  | 0, _, _, _, _ => .outOfFuel
+  | _ + 1, position, env, [], r => finish Δ position env r
+  | n + 1, position, env, s :: ss, r => match execStmt Δ env s with
+    | .ok env' => runBody Δ n (position + 1) env' ss r
+    | .trap k => .done (.trapped k.kind ⟨position⟩)
     | .stuck w => .stuck w
 
-/-- Run a program with the given fuel, from an empty environment. -/
-def run (p : Program) (fuel : Nat) : Outcome := runBody p.decls fuel [] p.body p.ending
+/-- Run a program with the given fuel, from an empty environment at position 0. -/
+def run (p : Program) (fuel : Nat) : Outcome := runBody p.decls fuel 0 [] p.body p.ending
 
-/-- The fuel-free semantics: the outcome a body reaches. -/
-inductive Exec (Δ : Decls) : Env → List Stmt → Terminator → Outcome → Prop where
-  | finish {env r} : Exec Δ env [] r (finish Δ env r)
-  | step {env env' s ss r o} : execStmt Δ env s = .ok env' → Exec Δ env' ss r o →
-      Exec Δ env (s :: ss) r o
-  | trap {env s ss r k} : execStmt Δ env s = .trap k → Exec Δ env (s :: ss) r (.trap k)
-  | stuck {env s ss r w} : execStmt Δ env s = .stuck w → Exec Δ env (s :: ss) r (.stuck w)
+/-- The fuel-free semantics: the outcome a body reaches from body position `position`. -/
+inductive Exec (Δ : Decls) : Nat → Env → List Stmt → Terminator → Outcome → Prop where
+  | finish {position env r} : Exec Δ position env [] r (finish Δ position env r)
+  | step {position env env' s ss r o} : execStmt Δ env s = .ok env' → Exec Δ (position + 1) env' ss r o →
+      Exec Δ position env (s :: ss) r o
+  | trap {position env s ss r k} : execStmt Δ env s = .trap k →
+      Exec Δ position env (s :: ss) r (.done (.trapped k.kind ⟨position⟩))
+  | stuck {position env s ss r w} : execStmt Δ env s = .stuck w → Exec Δ position env (s :: ss) r (.stuck w)
 
 /-! ### Value typing
 
@@ -213,6 +223,7 @@ end ConcreteSpec
 -- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
 -- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
 -- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Trap.kind.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Val.isCopy.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.checkedAdd.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.destructure.eq_1

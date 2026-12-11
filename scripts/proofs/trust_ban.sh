@@ -17,6 +17,10 @@
 #      under a plain `#guard_msgs in` whose expected messages begin with an error, passes only if
 #      Lean refuses it, and Lean keeps it with `sorryAx` in place of what it refused: it may depend
 #      on sorryAx as well, and on no other axiom;
+#   A  the code the compiler runs for a constant of the three libraries, or of ConcreteChecks, is its
+#      kernel value: no `@[csimp]`, `@[implemented_by]` or `@[extern]` substitution outside a reviewed
+#      list, read from the environment (the SSA metering audit reads kernel values; ConcreteChecks'
+#      one reviewed row is the exempt `implemented_by` pair of U);
 #   S  defence in depth, lexical: the library builds with warningAsError and nothing in lakefile.toml
 #      can change that or point the build at other sources; the sources, comments stripped and
 #      string literals kept, never spell sorry, sorryAx, admit, native_decide, +native, an
@@ -48,7 +52,9 @@
 # fails S and X through the same source inventory and rewrite as the libraries; an exempt line
 # written into another module, or a second time into its own file, fails S; a theorem, a
 # proposition-typed definition and an `example` reaching `childPid`, directly or through a
-# definition, and a second `implemented_by childPidUnsafe` fail U, and clean ones do not.
+# definition, and a second `implemented_by childPidUnsafe` fail U, and clean ones do not; a
+# `@[csimp]` theorem (by attribute or a later `attribute` command), an `@[implemented_by]` and an
+# `@[extern]` declared in ConcreteSpec, Concrete or ConcreteChecks each fail A.
 set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/../checks/lib/gate_env.sh" || exit 2
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -254,6 +260,64 @@ $B:9: example : 2 + 2 = 4 := by decide (config := ⟨false, true, true, false⟩
   && ok "control: the compiler scan permits a single +kernel and rejects native and other configurations" \
   || no "control: compiler decide scan (rc=$RC) reported '$W'"
 
+# The independent slice-0 semantics (ConcreteChecks/IndependentSpec, outside the three libraries).
+# Its sources obey the compiler scan's trust-word, code-word and decide-configuration ban (a
+# single +kernel allowed); they run #guard, set options and (Audit.lean) meta code, so the
+# extension, option and import clauses do not apply. The scan reads a copy whose leading import
+# lines are blank (line numbers kept): its header grammar names the specification's roots only.
+# Every constant's axioms are checked in Lean by ConcreteChecks/IndependentSpec/Audit.lean, which
+# is built here; scripts/proofs/indep_population.lean then checks, on the files present, that
+# every module of the directory at any depth is in the audit's import closure.
+INDEP_DIR=ConcreteChecks/IndependentSpec
+scan_independent() {
+  local f rc=0
+  rm -rf "$TMP/indep-scan" && mkdir -p "$TMP/indep-scan" || return 3
+  for f in "$@"; do
+    mkdir -p "$TMP/indep-scan/$(dirname "$f")" || return 3
+    awk 'h && /^(import [A-Za-z0-9_.]+)?[[:space:]]*$/ { print ""; next } { h = 0; print }' h=1 \
+      "$f" > "$TMP/indep-scan/$f" || return 3
+  done
+  (cd "$TMP/indep-scan" && python3 "$PROOFS_DIR/lean_lex.py" scan --code-re "$CODE_TRUST_WORD_RE" \
+    "$COMPILER_WORD_RE" "$@") || rc=$?
+  return $rc
+}
+# indep_unimported ROOT → every module of ROOT/$INDEP_DIR outside the audit's import closure
+indep_unimported() { "$LAKE" env "$PROOF_LEAN" --run "$PROOFS_DIR/indep_population.lean" "$1"; }
+mapfile -t INDEP_SRC < <(find "$INDEP_DIR" -name '*.lean' | sort)
+W=$(scan_independent "${INDEP_SRC[@]}"); RC=$?
+[ "$RC" = 0 ] && [ -z "$W" ] \
+  && ok "all ${#INDEP_SRC[@]} $INDEP_DIR sources obey the trust-word and decide-configuration ban" \
+  || no "$INDEP_DIR source scan (rc=$RC): $(printf '%s\n' "$W" | head -5 | tr '\n' '|')"
+"$LAKE" build ConcreteChecks.IndependentSpec.Audit > "$TMP/indep-build.log" 2>&1 \
+  && ok "$INDEP_DIR/Audit.lean builds: no audited constant declares or depends on a non-standard axiom, or is @[extern] or @[implemented_by]" \
+  || { tail -20 "$TMP/indep-build.log" >&2; no "$INDEP_DIR trust audit failed"; }
+U=$(indep_unimported .); RC=$?
+[ "$RC" = 0 ] && [ -z "$U" ] && ok "every module of $INDEP_DIR, at any depth, is in the trust audit's import closure" \
+  || no "$INDEP_DIR modules outside the trust audit's import closure (rc=$RC): $(echo $U)"
+# Controls: an anonymous example proved by a native decide configuration, or by +native, fails
+# the scan; the same file with a single +kernel passes; an unimported module, at the top of the
+# directory or nested below it, fails the population.
+mkdir -p "$TMP/indep-ctl/$INDEP_DIR/Nested" || { no "could not create the independent-spec controls"; finish; }
+printf '%s\n' 'import ConcreteChecks.IndependentSpec.Slice0' '' 'namespace Ctl' \
+  'example : 2 + 2 = 4 := by decide (config := { native := true })' \
+  'example : 2 + 2 = 4 := by decide +native' 'example : 2 + 2 = 4 := by decide +kernel' 'end Ctl' \
+  > "$TMP/indep-ctl/Native.lean"
+W=$(cd "$TMP/indep-ctl" && scan_independent Native.lean); RC=$?
+EXPECT="Native.lean:4: example : 2 + 2 = 4 := by decide (config := { native := true })
+Native.lean:5: example : 2 + 2 = 4 := by decide +native"
+[ "$RC" = 0 ] && [ "$W" = "$EXPECT" ] \
+  && ok "control: the $INDEP_DIR scan rejects a native decide configuration and +native in anonymous examples and permits +kernel" \
+  || no "control: $INDEP_DIR scan (rc=$RC) reported '$W'"
+cp -R "$INDEP_DIR/." "$TMP/indep-ctl/$INDEP_DIR/" && : > "$TMP/indep-ctl/$INDEP_DIR/Extra.lean" \
+  && : > "$TMP/indep-ctl/$INDEP_DIR/Nested/Extra.lean" \
+  || { no "could not copy the independent-spec sources"; finish; }
+U=$(indep_unimported "$TMP/indep-ctl" 2>/dev/null); RC=$?
+EXPECT="ConcreteChecks.IndependentSpec.Extra
+ConcreteChecks.IndependentSpec.Nested.Extra"
+[ "$RC" = 1 ] && [ "$U" = "$EXPECT" ] \
+  && ok "control: an unimported module, at the top of the directory or nested, fails the population check" \
+  || no "control: the population check (rc=$RC) reported '$U' for unimported modules"
+
 # Read every compiler constant as well, including declarations not reachable from
 # the headline theorem registry. The compiler root must import every source module.
 "$LAKE" build Concrete > "$TMP/compiler-build.log" 2>&1 \
@@ -277,6 +341,57 @@ PROOF_PKG=Concrete population imported > "$TMP/compiler-imported.txt" \
 GAP=$(comm -23 "$TMP/compiler-modules.txt" <(sort -u "$TMP/compiler-imported.txt"))
 [ -z "$GAP" ] && ok "all compiler modules are in the checked import closure" \
   || no "compiler modules outside checked closure: $GAP"
+
+echo "=== A: compiler substitutions ==="
+# The code the compiler runs for a constant is its kernel value, except for the reviewed
+# substitutions below: the SSA metering audit (scripts/checks/compiler/ssa_metering.lean) reads
+# kernel values, so an unreviewed `@[csimp]`, `@[implemented_by]` or `@[extern]` would make it
+# audit code that does not run. The environment is read, not the spelling, so `attribute [csimp]`
+# and every other way of adding one is covered (S also refuses spelling implemented_by and extern).
+#   csimp  mapSiblingKeys → mapSiblingKeysImpl: the implementation is proved equal
+#          (ConcreteSpec/Spec/Ident.lean, KeyConstruct.mapSiblingKeys_eq), and the metering audit
+#          scans the replacement wherever a root reaches the definition (`dependencies`).
+#   implemented_by  Exhaustive.Harness.childPid → childPidUnsafe (ConcreteChecks): the one exemption
+#          (CHECKS_EXEMPT_FILE above), executable-only; U checks that no proof reaches either.
+REVIEWED_SUBSTITUTIONS=$'csimp\tConcreteSpec.Core.KeyConstruct.mapSiblingKeys\tConcreteSpec.Core.KeyConstruct.mapSiblingKeysImpl\nimplemented_by\tExhaustive.Harness.childPid\tExhaustive.Harness.childPidUnsafe'
+# substitutions PACKAGE [CONTROL-FILE] → the package's compiler substitution rows
+substitutions() { PROOF_PKG=$1 population attributes ${2:+"$2"}; }
+# unreviewed FILE → the substitution rows of FILE that are not on the reviewed list
+unreviewed() { grep -vxF -f <(printf '%s\n' "$REVIEWED_SUBSTITUTIONS") "$1"; }
+: > "$TMP/substitutions.tsv"
+for pkg in ConcreteSpec ConcreteSpecEvidence Concrete ConcreteChecks; do
+  substitutions "$pkg" >> "$TMP/substitutions.tsv" \
+    || { no "$pkg compiler substitution enumeration failed"; finish; }
+done
+W=$(unreviewed "$TMP/substitutions.tsv")
+MISSING=$(grep -vxF -f "$TMP/substitutions.tsv" <<<"$REVIEWED_SUBSTITUTIONS")
+[ -z "$W" ] && [ -z "$MISSING" ] \
+  && ok "the compiler substitutions of the three libraries and ConcreteChecks are exactly the reviewed ones" \
+  || no "unreviewed compiler substitutions: $(tr '\t\n' ' |' <<<"$W"); reviewed but absent: $(tr '\t\n' ' |' <<<"$MISSING")"
+# Controls: a substitution declared in a library, by attribute or by a later `attribute`
+# command, is refused by the same comparison. ConcreteSpecControl, ConcreteControl and
+# ConcreteChecksControl declarations belong to the corresponding package (scripts/proofs/theorems.lean).
+for pkg in ConcreteSpec Concrete ConcreteChecks; do
+  printf '%s\n' "def ${pkg}Control.slow (n : Nat) : Nat := n" \
+    "def ${pkg}Control.fast (n : Nat) : Nat := n" \
+    "@[csimp] theorem ${pkg}Control.slow_eq : @${pkg}Control.slow = @${pkg}Control.fast := rfl" \
+    "def ${pkg}Control.later (n : Nat) : Nat := n" \
+    "theorem ${pkg}Control.later_eq : @${pkg}Control.later = @${pkg}Control.fast := rfl" \
+    "attribute [csimp] ${pkg}Control.later_eq" \
+    "@[implemented_by ${pkg}Control.fast] def ${pkg}Control.replaced (n : Nat) : Nat := n" \
+    "@[extern \"c_control\"] opaque ${pkg}Control.native : Nat → Nat" > "$TMP/substitution-control.lean"
+  if substitutions "$pkg" "$TMP/substitution-control.lean" > "$TMP/substitution-control.tsv" 2> "$TMP/substitution-control.err"; then
+    W=$(unreviewed "$TMP/substitution-control.tsv")
+    for row in "csimp	${pkg}Control.slow	${pkg}Control.fast" "csimp	${pkg}Control.later	${pkg}Control.fast" \
+        "implemented_by	${pkg}Control.replaced	${pkg}Control.fast" "extern	${pkg}Control.native"; do
+      grep -qxF "$row" <<<"$W" \
+        && ok "control: a $pkg substitution is refused ($(tr '\t' ' ' <<<"$row"))" \
+        || no "control: $pkg substitution '$(tr '\t' ' ' <<<"$row")' was not refused: $(tr '\t\n' ' |' <<<"$W")"
+    done
+  else
+    no "control: $pkg substitution enumeration failed: $(head -3 "$TMP/substitution-control.err" | tr '\n' ' ')"
+  fi
+done
 
 # lake_options LAKEFILE → empty when the specification library builds from ConcreteSpec.lean and
 # ConcreteSpec/ (Lake's defaults: no srcDir, roots or globs) with warningAsError, and nothing can turn

@@ -2,7 +2,7 @@ import Concrete.Memory.Execution
 import ConcreteChecks.StageInterfaces.DetChain
 
 namespace StageInterfaceControls
-open Concrete Concrete.Interfaces Concrete.Contracts ConcreteSpec.Core ConcreteSpec.StageInterface
+open Concrete Concrete.Interfaces Concrete.Contracts ConcreteSpec.Transition ConcreteSpec.Core ConcreteSpec.StageInterface
 
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
 

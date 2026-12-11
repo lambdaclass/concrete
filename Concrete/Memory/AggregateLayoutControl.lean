@@ -40,6 +40,8 @@ private def bytes (s : Scenario) (fixed : Bool) : List Mem.MByte :=
     .init (if i = 0 ∨ i = s.offset fixed then 42 else 0) none
 
 private abbrev language (s : Scenario) (fixed : Bool) : CoreLanguage := {baseLang with
+  zeroSizedConstructor := fun _ _ _ _ => false
+  zeroSizedConstructorSound := fun _ _ _ _ h => absurd h Bool.false_ne_true
   operands := {baseLang.operands with isCopy := fun ty => ty == aggregateTy || ty == backingTy || baseLang.operands.isCopy ty}
   safety := fun op => match op with
     | .expression expr => baseLang.safety (.expression expr)
@@ -259,6 +261,8 @@ example :
     let overlap : Layout := ⟨8, 4, .cons fld 0 (.scalar 4 4) (.cons fld2 2 (.scalar 4 2) .nil)⟩
     let adjacent : Layout := ⟨8, 4, .cons fld 0 (.scalar 4 4) (.cons fld2 4 (.scalar 4 4) .nil)⟩
     let overlapLang : CoreLanguage := {language .full true with
+      zeroSizedConstructor := fun _ _ _ _ => false
+      zeroSizedConstructorSound := fun _ _ _ _ h => absurd h Bool.false_ne_true
       layout := fun env target ty =>
         if ty == aggregateTy then some overlap else (language .full true).layout env target ty}
     let overlapMem : Interfaces.Memory lowering profile := {memory .full true with

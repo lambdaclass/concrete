@@ -10,7 +10,8 @@ evaluations of the registered runs and the controls are in `CarriersSubstitution
 
 Moved from `Concrete.Certificate` (2026-12-10) so that the production module elaborates without
 its controls. Statements and proofs are unchanged; the helpers another module of
-`ConcreteChecks.Certificate` uses are no longer `private`.
+`ConcreteChecks.Certificate` uses are no longer `private`. `carriers_of_eval` takes main's later form (#339:
+`Driver.KernelEval.carriersTest`, `carriers_of_test`), as `Concrete.Certificate` had it.
 -/
 
 namespace ConcreteChecks.Certificate
@@ -35,21 +36,13 @@ return 250 + 6;
 }
 "#.toUTF8).toOption.get (by rfl)
 
-/-- A registered run the kernel evaluates, with the parser run from the certified sparse engine
-(`Driver.KernelEval.carriers_of_sparse`), to carriers satisfying `test`. -/
+/-- A registered run of the production bundle the kernel evaluates to carriers satisfying `test`
+(`Driver.KernelEval.carriers_of_test`). -/
 theorem carriers_of_eval {profile : Interfaces.Profile} {route : Interfaces.Route}
     {input : Stages.Input} {test : Driver.Carriers ConcreteSpec.StageInterface.slice0 profile → Bool}
-    (h : (match Driver.KernelEval.carriersSparse (Driver.production profile) route input.stageSource with
-      | some (.ok c) => test c
-      | _ => false) = true) :
-    ∃ c, Driver.carriers (Driver.production profile) route input.stageSource = .ok c ∧ test c = true := by
-  revert h
-  cases sparse : Driver.KernelEval.carriersSparse (Driver.production profile) route input.stageSource with
-  | none => intro h; cases h
-  | some result =>
-    cases result with
-    | error _ => intro h; cases h
-    | ok c => intro h; exact ⟨c, Driver.KernelEval.carriers_of_sparse sparse, h⟩
+    (h : Driver.KernelEval.carriersTest (Driver.production profile) route input.stageSource test = true) :
+    ∃ c, Driver.carriers (Driver.production profile) route input.stageSource = .ok c ∧ test c = true :=
+  Driver.KernelEval.carriers_of_test h
 
 /-- The carriers of a successful run are determined by it. -/
 theorem carriers_unique {profile : Interfaces.Profile} {route : Interfaces.Route}

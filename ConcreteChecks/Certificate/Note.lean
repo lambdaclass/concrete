@@ -12,7 +12,9 @@ adequacy open on both images (refused on admission).
 
 Moved from `Concrete.Certificate` (2026-12-10) so that the production module elaborates without
 its controls. Statements and proofs are unchanged; the helpers another module of
-`ConcreteChecks.Certificate` uses are no longer `private`.
+`ConcreteChecks.Certificate` uses are no longer `private`. The `returned.inj` of the
+exit-status control (`changedByNote`) names main's `ConcreteSpec.Transition.Observation` (#339), as
+`Concrete.Certificate` had it.
 -/
 
 namespace ConcreteChecks.Certificate
@@ -66,7 +68,7 @@ example : changedByNote.decode noteBytes = changedByNote.decode answerImage ∧
     instantObserves _ _
   obtain ⟨state, finite, returned⟩ := observed
   obtain ⟨_, _, linkedResult, _⟩ := refines.1 state _ finite returned
-  have conflict : (42 : UInt8) = 1 := (Contracts.Observation.returned.inj linkedResult).1
+  have conflict : (42 : UInt8) = 1 := (ConcreteSpec.Transition.Observation.returned.inj linkedResult).1
   exact (by decide : (42 : UInt8) ≠ 1) conflict
 
 /-- Suppressing launch admission in the model cannot make replay vacuous. -/

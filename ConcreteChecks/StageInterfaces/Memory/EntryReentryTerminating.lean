@@ -1,6 +1,6 @@
 import ConcreteChecks.KernelRefl
 import ConcreteChecks.StageInterfaces.Memory.EntryReentry
-open Concrete Concrete.Memory Concrete.Interfaces Concrete.Contracts ConcreteSpec.Core ConcreteSpec.StageInterface
+open Concrete Concrete.Memory Concrete.Interfaces Concrete.Contracts ConcreteSpec.Transition ConcreteSpec.Core ConcreteSpec.StageInterface
 open Concrete.Memory.ReferenceSSA Concrete.Memory.ReferenceSSA.Register
 /-! The helper branches on overflow of `p + 255`. At 7 it re-enters with 0.
 At 0 the add yields 255 without overflow, the helper returns, and main returns 42. -/
@@ -47,7 +47,7 @@ private theorem mainLowered : mainLowering.toOption.isSome = true := by decide +
 def targetProgram : EarlySSA slice0 profile :=
   candidate input (mainLowering.toOption.get mainLowered ++ [(helper,[(⟨0⟩,u8)],targetGraph)])
 
-theorem constructed : (registry referencePasses).buildSSA.run input = .ok targetProgram := by
+theorem constructed : Prod.fst <$> (registry referencePasses).buildSSA.run input = .ok targetProgram := by
   have lowered : lowerFunctions input.storage input.functions = .ok targetProgram.functions := by
     kernel_rfl
   have accepted : (buildSSA input).isOk = true := by decide +kernel
@@ -72,7 +72,7 @@ private def setByte (s : S) (v : Fin 256) : S :=
   {s with initialized := if s.initialized.contains ⟨0⟩ then s.initialized else ⟨0⟩ :: s.initialized,
           bytes := ⟨[(⟨0⟩,{Mem.candidate ⟨0⟩ 1 1 1 with bytes := [.init v none]})],1⟩}
 private def finish : S := {s0.advance with bytes := ((setByte arrived 0).bytes.free ⟨0⟩).getD Mem.Memory.empty}
-abbrev result42 := Concrete.Contracts.Observation.returned 42 ByteArray.empty
+abbrev result42 := ConcreteSpec.Transition.Observation.returned 42 ByteArray.empty
 
 private def mEntry := E ⟨0⟩ 1
 private def mSumOpen := (opens mEntry 2).advance

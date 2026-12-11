@@ -719,6 +719,7 @@ theorem lowerGraph_handoff {mir : MIR lowering profile} {memory : Interfaces.Mem
   refine { formed with handoff := ⟨formed.viewWF, lowerGraph_instructionsFormed ok promotion.1,
     lowerGraph_virtualParamsWF ok promotion.2.1, lowerGraph_definitelyBound ok promotion.2.2.1,
     lowerGraph_promotionPlacesWF ok promotion.2.2.2.1, ?_⟩ }
+  apply (virtualRootsCopy_iff_mem formed.viewWF.tablesWF).mpr
   intro fn classes root table virtual
   obtain ⟨ty, locals, graph, targetLocals, targetGraph, member, declared, targetMember, targetDeclared, scalar, noEscape⟩ :=
     formed.promotion.2 fn classes root table virtual
@@ -727,25 +728,26 @@ theorem lowerGraph_handoff {mir : MIR lowering profile} {memory : Interfaces.Mem
     rw [AList.map]
     exact ⟨_, List.mem_map_of_mem member⟩
   obtain ⟨logicalGraph, logicalMember⟩ := logicalMember
-  let classified := classifyLocals (language := language) mir fn locals
-  have tableMember : (fn, classified) ∈ mir.promotionView.storage :=
-    List.mem_map_of_mem logicalMember
-  have inClass : (root, .virtual) ∈ classified :=
-    List.mem_map.mpr ⟨(root, ty), declared, by
-      exact congrArg (root, ·) ((storageClass_virtual_iff mir fn root ty).mpr ⟨scalar, noEscape⟩)⟩
-  obtain ⟨copyLocals, copyGraph, copyTy, copyMember, copyDeclared, copy⟩ :=
-    promotion.2.2.2.2 fn classified root tableMember inClass
-  change (fn, copyLocals, copyGraph) ∈ List.map _ mir.logicalView.functions at copyMember
-  obtain ⟨⟨_, _, _⟩, copyLogicalMember, mapped⟩ := List.mem_map.mp copyMember
-  simp only [Prod.mk.injEq] at mapped
-  obtain ⟨rfl, rfl, _⟩ := mapped
-  have same := Option.some.inj ((AList.lookup_of_mem source.tablesWF.1 logicalMember).symm.trans
-    (AList.lookup_of_mem source.tablesWF.1 copyLogicalMember))
-  obtain ⟨rfl, _⟩ := Prod.mk.inj same
+  have row := AList.lookup_of_mem source.tablesWF.1 logicalMember
   have unique := (source.tablesWF.2.2.2.2.2.2 _ _ _ logicalMember).1
-  have sameTy := Option.some.inj ((AList.lookup_of_mem unique declared).symm.trans
-    (AList.lookup_of_mem unique copyDeclared))
-  exact ⟨targetLocals, targetGraph, ty, targetMember, targetDeclared, sameTy.symm ▸ copy⟩
+  have typed := AList.lookup_of_mem unique declared
+  have classified : mir.promotionView.classAt fn root = some .virtual := by
+    unfold Interfaces.Memory.classAt
+    simp only [MIR.promotionView]
+    rw [lookup_map_of_key _ (fun ⟨_, _, _⟩ => rfl), row]
+    simp only [Option.map_some, Option.bind_eq_bind, Option.bind_some]
+    unfold classifyLocals
+    rw [lookup_map_of_key _ (fun ⟨_, _⟩ => rfl), typed]
+    simp only [Option.map_some]
+    exact congrArg some ((storageClass_virtual_iff mir fn root ty).mpr ⟨scalar, noEscape⟩)
+  obtain ⟨copyTy, copyDeclared, copy⟩ := promotion.2.2.2.2 fn root classified
+  have rooted : mir.promotionView.rootType fn root = some ty := by
+    unfold Interfaces.Memory.rootType
+    simp only [MIR.promotionView]
+    rw [lookup_map_of_key _ (fun ⟨_, _, _⟩ => rfl), row]
+    exact typed
+  cases rooted.symm.trans copyDeclared
+  exact ⟨targetLocals, targetGraph, ty, targetMember, targetDeclared, copy⟩
 
 section UnambiguousPlacement
 

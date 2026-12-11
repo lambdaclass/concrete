@@ -42,6 +42,11 @@ source): every constant in the selected library. The proof-integrity checks
       declaration (`⟪example⟫…`), or any other constant whose type is a proposition; and one line
       `impl\t<name>\t<implementation>` per candidate whose `implemented_by` names a target or that
       is one. An unknown or empty target list fails before any row is written. PROOF_PKG is ignored.
+  PROOF_MODE=attributes …
+      one line per compiler substitution the population declares, so that the code the compiler
+      runs for a constant is its kernel value except where reviewed (scripts/proofs/trust_ban.sh):
+      `csimp\t<from>\t<to>` for each `@[csimp]` theorem, `implemented_by\t<name>\t<target>` and
+      `extern\t<name>`, with private names in their user-facing form.
   PROOF_MODE=imported …
       the selected source modules in the actual import closure of the selected root.
   PROOF_MODE=environment …
@@ -221,7 +226,7 @@ def rowSafe : Name → Bool
   let pkg := Name.mkSimple pkgString
   let mode := (← IO.getEnv "PROOF_MODE").getD "theorems"
   unless ["theorems", "encoded", "constants", "modules", "generated", "imported", "environment", "decls", "heads",
-      "examples", "dependents"].contains mode do
+      "examples", "dependents", "attributes"].contains mode do
     throwError s!"unknown PROOF_MODE '{mode}'"
   -- The checks library has no root module: its population is read only from the copy lib.sh
   -- writes, which imports every ConcreteChecks module, and an environment without one is refused.
@@ -319,6 +324,16 @@ def rowSafe : Name → Bool
           rows := rows.push s!"uses\t{n}"
       if let some i := Compiler.getImplementedBy? env n then
         if isTarget n || isTarget i then rows := rows.push s!"impl\t{n}\t{i}"
+  else if mode == "attributes" then
+    for (_, entry) in (Compiler.CSimp.ext.getState env).map.toList do
+      if inPopulation env entry.thmName pkg then
+        rows := rows.push s!"csimp\t{privateToUserName entry.fromDeclName}\t{privateToUserName entry.toDeclName}"
+    for (n, _) in env.constants.map₁.toList ++ env.constants.map₂.toList do
+      if !inPopulation env n pkg then continue
+      if let some target := Compiler.getImplementedBy? env n then
+        rows := rows.push s!"implemented_by\t{privateToUserName n}\t{privateToUserName target}"
+      if isExtern env n then
+        rows := rows.push s!"extern\t{privateToUserName n}"
   else if mode == "imported" || mode == "environment" then
     for m in env.header.moduleNames do
       if m.getRoot == pkg || (pkg == `SpecAndEvidence &&

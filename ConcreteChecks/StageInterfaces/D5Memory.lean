@@ -40,7 +40,7 @@ pass through the registered `(registry passes).lowerMemory` stage:
 namespace StageInterfaceControls.D5Memory
 
 open Concrete Concrete.Memory Concrete.Memory.Validate
-open Concrete.Contracts (Steps Semantics)
+open ConcreteSpec.Transition (Steps Semantics)
 open Concrete.Interfaces
 open ConcreteSpec Core Core.SourcePathSpan StageInterface
 
@@ -77,7 +77,7 @@ private def val42 : s0Lang.operands.Val := .scalar (.int .u8 42)
 private def startState : State :=
   ⟨⟨mainFn, ⟨0⟩, 0, [], [], [], [], [], [], []⟩, .empty, [], [], {}, 0, false⟩
 
-private def overflowTrapObs : Concrete.Contracts.Observation :=
+private def overflowTrapObs : ConcreteSpec.Transition.Observation :=
   .trapped 134 .overflow
     ⟨⟨orig.operation.id⟩, ⟨mainSourcePath.render.text, orig.lexical.line, orig.lexical.col⟩⟩
     (trapDiagnostic base.project .overflow orig.operation orig.lexical)
@@ -1112,10 +1112,10 @@ example :
             cases bad
       · exact (Src.terminal base _ (.returned 42 ByteArray.empty) (by with_unfolding_all rfl) next tick).elim
     rcases hCases with rfl | rfl
-    · have bad : none = some (Concrete.Contracts.Observation.returned 43 ByteArray.empty) := by with_unfolding_all exact hpRes
+    · have bad : none = some (ConcreteSpec.Transition.Observation.returned 43 ByteArray.empty) := by with_unfolding_all exact hpRes
       cases bad
-    · have bad : some (Concrete.Contracts.Observation.returned 42 ByteArray.empty) =
-          some (Concrete.Contracts.Observation.returned 43 ByteArray.empty) := by
+    · have bad : some (ConcreteSpec.Transition.Observation.returned 42 ByteArray.empty) =
+          some (ConcreteSpec.Transition.Observation.returned 43 ByteArray.empty) := by
         with_unfolding_all exact hpRes
       cases bad
   · cases hBad
@@ -1128,7 +1128,7 @@ example :
   intro unplaced mutant hVal
   have hLow := (hVal.1 base unplaced base_wf rfl).2.1
   obtain ⟨_, _, hSafe, _, _, _⟩ := Concrete.Memory.BindReturn.refines_42
-  exact (hLow.2.2.2.2.2.2.2.2.2.2.1 hSafe).2.2 startState Concrete.Memory.BindReturn.unplaced_stuck
+  exact (hLow.2.2.2.2.2.2.2.2.2.2 hSafe).2.2 startState Concrete.Memory.BindReturn.unplaced_stuck
 
 -- Mutant 3: drops declared local root `⟨0⟩` from `mem.functions`, violating frozen `RetainsTypedRoots`.
 example :
@@ -1330,5 +1330,235 @@ example :
       rfl
     rw [hTrue] at hBadMatch
     cases Option.some.inj hBadMatch
+
+
+/-! ### Relaxed `LowersMemory`: a differently shaped carrier derived from the registered output
+
+The 2026-12-06 reseal removed the checkpoint simulation from `LowersMemory`; it is now the
+internal proof technique `Memory.CheckpointRefinement`. The control starts from the registered
+`lowerMemory` output for `return 42` (`bindReturnControl`) and its `LowersMemory` evidence, and
+mutates only the graph: every block returns the literal `42` directly, and the eliminated
+instructions' origins move to the block's control-boundary metadata. The facts that read only
+the function and locals tables carry over from the producer; the graph facts and the behavior
+are proved for the mutant. The relaxed contract accepts it, and the checkpoint refinement
+refuses it: the source binds root 0, which the carrier never begins. -/
+
+/-- The registered `lowerMemory` output for `bindReturnControl` (checked by
+`bindReturn_lowered`). -/
+private def bindReturnMemory : M :=
+  let root : MemoryPlace s0Lang.operands.Ty u8Ty := ⟨⟨⟨0⟩, []⟩, .virtual⟩
+  { project := base.project, entry := base.entry, signatures := base.signatures
+    functions := [(base.entry, [(⟨0⟩, u8Ty)], ⟨⟨0⟩, #[⟨⟨0⟩, [],
+      [⟨orig, .beginLifetime ⟨0⟩⟩, ⟨orig, .bind root (.literal ⟨[42]⟩)⟩],
+      .ret (some ⟨u8Ty, .copy root⟩), []⟩]⟩)]
+    storage := [(base.entry, [(⟨0⟩, .virtual)])], layouts := [(base.entry, [])] }
+
+private theorem bindReturn_lowered : lowerMemory base = .ok bindReturnMemory := by
+  kernel_rfl
+
+/-- `LowersMemory` for the registered output, from the registered stage's validation. -/
+private theorem bindReturn_lowersMemory : LowersMemory (language := s0Lang) base bindReturnMemory :=
+  ((lowerMemory_validated (prodPasses lcbProfile) rfl).1 base bindReturnMemory base_wf
+    bindReturn_lowered).2.1
+
+/-- Replace every graph of `m` by `f` of it; every other table stays. -/
+private def mapGraphs (f : MemoryGraph s0Low → MemoryGraph s0Low) (m : M) : M :=
+  { m with functions := List.map (fun (row : FnId × LocalTypes s0Lang.operands.Ty × MemoryGraph s0Low) =>
+      (row.1, row.2.1, f row.2.2)) m.functions }
+
+private theorem mem_mapGraphs {f : MemoryGraph s0Low → MemoryGraph s0Low} {m : M} {fn locals graph} :
+    (fn, locals, graph) ∈ (mapGraphs f m).functions ↔
+      ∃ original, (fn, locals, original) ∈ m.functions ∧ graph = f original := by
+  simp only [mapGraphs, List.mem_map, Prod.mk.injEq]
+  constructor
+  · rintro ⟨⟨fn', locals', original⟩, member, rfl, rfl, rfl⟩
+    exact ⟨original, member, rfl⟩
+  · rintro ⟨original, member, rfl⟩
+    exact ⟨(fn, locals, original), member, rfl, rfl, rfl⟩
+
+private theorem mapGraphs_keys (f : MemoryGraph s0Low → MemoryGraph s0Low) (m : M) :
+    List.map Prod.fst (mapGraphs f m).functions = List.map Prod.fst m.functions := by
+  simp [mapGraphs, List.map_map, Function.comp_def]
+
+/-- The facts of `LowersMemory` that read the function table only through its locals carry
+over to any graph mutation. -/
+private theorem mapGraphs_tables {mir : MIR s0Low lcbProfile} {m : M} (f : MemoryGraph s0Low → MemoryGraph s0Low)
+    (lowered : LowersMemory (language := s0Lang) mir m) :
+    LayoutsMatch s0Lang.layout (mapGraphs f m) ∧
+    PromotionSound (language := s0Lang) mir (mapGraphs f m) ∧
+    RetainsTypedRoots mir (mapGraphs f m) ∧ (mapGraphs f m).LayoutsWF := by
+  obtain ⟨_, _, _, ⟨layoutsLocal, layoutsSlot⟩, _, ⟨promoted, virtual⟩,
+    ⟨mirKeys, memKeys, mirLocals, memLocals, forward, backward⟩, layoutsWF, _⟩ := lowered
+  refine ⟨⟨fun fn locals graph member => ?_, fun fn slots place d row slot => ?_⟩,
+    ⟨promoted, fun fn classes place row slot => ?_⟩,
+    ⟨mirKeys, (mapGraphs_keys f m).symm ▸ memKeys, mirLocals, fun fn locals graph member => ?_,
+      fun fn locals graph member => ?_, fun fn locals graph member => ?_⟩, layoutsWF⟩
+  · obtain ⟨original, member, -⟩ := mem_mapGraphs.mp member
+    exact layoutsLocal fn locals original member
+  · obtain ⟨locals, graph, ty, classes, member, rest⟩ := layoutsSlot fn slots place d row slot
+    exact ⟨locals, f graph, ty, classes, mem_mapGraphs.mpr ⟨graph, member, rfl⟩, rest⟩
+  · obtain ⟨ty, source, sourceGraph, target, targetGraph, sourceMember, sourceSlot, member, rest⟩ :=
+      virtual fn classes place row slot
+    exact ⟨ty, source, sourceGraph, target, f targetGraph, sourceMember, sourceSlot,
+      mem_mapGraphs.mpr ⟨targetGraph, member, rfl⟩, rest⟩
+  · obtain ⟨original, member, -⟩ := mem_mapGraphs.mp member
+    exact memLocals fn locals original member
+  · obtain ⟨target, targetGraph, member, same⟩ := forward fn locals graph member
+    exact ⟨target, f targetGraph, mem_mapGraphs.mpr ⟨targetGraph, member, rfl⟩, same⟩
+  · obtain ⟨original, member, -⟩ := mem_mapGraphs.mp member
+    exact backward fn locals original member
+
+/-- The mutation: each block returns the literal `42`; its instructions' origins become
+control-boundary metadata. -/
+private def returnImmediately (graph : MemoryGraph s0Low) : MemoryGraph s0Low :=
+  ⟨graph.entry, graph.blocks.map fun block =>
+    ⟨block.id, block.params, [], .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩),
+      block.body.map LocatedOp.origin ++ block.boundaryOrigins⟩⟩
+
+private abbrev immediateMemory : M := mapGraphs returnImmediately bindReturnMemory
+
+private abbrev opened : State := {startState with live := [⟨0⟩]}
+private abbrev bound : State :=
+  {opened with initialized := [⟨0⟩], virtualValues := [(⟨0⟩, val42)]}
+
+/-- The source binds root 0 and reaches its return. -/
+private theorem base_binds : Src.step base startState bound.advance := by
+  with_unfolding_all
+    refine ⟨rfl, ⟨rfl, val42, startState, bound, rfl, ?_, rfl⟩, [], rfl⟩
+    exact .cons (started := opened) (stored := bound) ⟨by decide, Or.inl ⟨rfl, rfl⟩⟩
+      ⟨⟨rfl, fun _ => rfl⟩, nofun, rfl, rfl, nofun⟩ (.nil _)
+
+/-- The bind is the only source step from the entry. -/
+private theorem base_binds_only {q : State} (tick : Src.step base startState q) : q = bound.advance := by
+  have step : base.logicalView.InstructionStep startState q true (.bind (⟨⟨⟨0⟩, []⟩, .virtual⟩ : MemoryPlace s0Lang.operands.Ty u8Ty) (.literal ⟨[42]⟩)) := by
+    with_unfolding_all exact tick.2.1.2
+  obtain ⟨v, afterRead, s, read, writes, rfl⟩ := step
+  have e : some (val42, startState) = some (v, afterRead) := by with_unfolding_all exact read
+  cases e
+  cases writes with
+  | cons openedHere written tail =>
+    cases tail
+    rcases openedHere.2 with ⟨_, rfl⟩ | ⟨materialized, _⟩
+    · have eq : some bound = some s := by with_unfolding_all exact written.2.2.1
+      cases eq
+      rfl
+    · have no : some StorageClass.virtual = some StorageClass.materialized := by
+        with_unfolding_all exact materialized
+      contradiction
+
+private def immediateBlock : MemoryBlock s0Low :=
+  ⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩), [orig, orig]⟩
+
+private theorem immediate_shape :
+    immediateMemory = { bindReturnMemory with
+      functions := [(base.entry, [(⟨0⟩, u8Ty)], ⟨⟨0⟩, #[immediateBlock]⟩)] } := by
+  kernel_rfl
+
+private theorem immediate_origins : immediateMemory.origins = bindReturnMemory.origins := by
+  kernel_rfl
+
+private theorem immediate_tables : immediateMemory.TablesWF := by
+  rw [immediate_shape]
+  have signature : AList.lookup base.signatures base.entry = some ⟨[], some u8Ty⟩ := by kernel_rfl
+  have single {α β : Type} (a : α) (b : β) : (List.map Prod.fst [(a, b)]).Nodup :=
+    List.nodup_cons.mpr ⟨List.not_mem_nil, List.nodup_nil⟩
+  refine ⟨single _ _, single _ _, single _ _, single _ _, ?_, ?_, ?_⟩
+  · intro fn classes h
+    cases List.mem_singleton.mp h
+    exact List.nodup_cons.mpr ⟨List.not_mem_nil, List.nodup_nil⟩
+  · intro fn slots h
+    cases List.mem_singleton.mp h
+    exact List.nodup_nil
+  · intro fn locals graph member
+    cases List.mem_singleton.mp member
+    refine ⟨List.nodup_cons.mpr ⟨List.not_mem_nil, List.nodup_nil⟩,
+      ⟨List.nodup_cons.mpr ⟨List.not_mem_nil, List.nodup_nil⟩,
+        ⟨immediateBlock, List.mem_singleton_self _, rfl⟩, ?_⟩,
+      _, signature, ⟨immediateBlock, List.mem_singleton_self _, rfl, rfl⟩, ?_⟩
+    · intro block included
+      cases List.mem_singleton.mp included
+      exact fun _ => nofun
+    · intro block included
+      cases List.mem_singleton.mp included
+      constructor
+      · rfl
+      · intro op member
+        cases member
+
+private theorem base_starts : Src.initial base startState := by with_unfolding_all rfl
+
+private theorem immediate_returns :
+    Dst.result immediateMemory startState (.returned 42 ByteArray.empty) := by
+  change Interfaces.Memory.hostedResult immediateMemory startState = some (.returned 42 ByteArray.empty)
+  kernel_rfl
+
+private theorem immediate_initial : immediateMemory.entryState = startState := by
+  kernel_rfl
+
+private theorem base_returns : Src.result base bound.advance (.returned 42 ByteArray.empty) := by
+  with_unfolding_all rfl
+
+private theorem base_trace : Src.trace base bound.advance = [] := by
+  with_unfolding_all rfl
+
+private theorem immediate_start_trace : Dst.trace immediateMemory startState = [] := by
+  with_unfolding_all rfl
+
+private theorem immediate_trace : Src.trace base bound.advance = Dst.trace immediateMemory startState :=
+  base_trace.trans immediate_start_trace.symm
+
+private theorem immediate_behavior :
+    BehaviorRefinement Src Dst Src.result (Memory.MatchingResult (language := s0Lang))
+      base immediateMemory := by
+  apply StageInterfaceControls.matchingRefinement (language := s0Lang)
+  refine StageInterfaceControls.refinesToTerminal Src Dst bound.advance startState
+    (.returned 42 ByteArray.empty) ⟨startState, base_starts, .cons base_binds (.nil _)⟩
+    base_returns immediate_returns
+    (fun x h => by with_unfolding_all exact h.trans immediate_initial) ?_
+    immediate_trace
+  intro o observed
+  exact (Option.some.inj (immediate_returns.symm.trans observed)).symm
+
+/-- The checkpoint refinement refuses the mutant: after the source's bind, root 0 is live in
+the source and never begun in the carrier. -/
+private theorem immediate_no_checkpoints :
+    ¬ immediateMemory.CheckpointRefinement (language := s0Lang) base := by
+  intro checkpoints
+  obtain ⟨_, _, safe, _⟩ := Concrete.Memory.BindReturn.refines_42
+  obtain ⟨sim, represents⟩ := checkpoints safe
+  have targetInitial : Dst.initial immediateMemory startState := by
+    with_unfolding_all exact immediate_initial
+  have targetReach : Dst.finite immediateMemory startState := ⟨_, targetInitial, .nil _⟩
+  obtain ⟨p, pInitial, related⟩ := sim.targetInitial startState targetInitial
+  have initial : p = startState := by with_unfolding_all exact pInitial
+  rw [initial] at related
+  obtain ⟨finish, path, result, _⟩ := sim.targetFinish startState startState _
+    ⟨_, base_starts, .nil _⟩ targetReach related immediate_returns
+  cases path with
+  | nil =>
+    have absent : none = some (ConcreteSpec.Transition.Observation.returned 42 ByteArray.empty) := by
+      with_unfolding_all exact result
+    cases absent
+  | @cons _ next _ tick _ =>
+    have stepped := base_binds_only tick.1
+    have physical := (represents next startState ⟨_, base_starts, .cons tick.1 (.nil _)⟩
+      targetReach tick.2).1.1
+    rw [stepped] at physical
+    exact List.not_mem_nil (physical.2.2.1 ⟨0⟩ (List.mem_cons_self ..))
+
+/-- Positive control for the relaxed `LowersMemory`: the registered output meets it, and so
+does its mutant `immediateMemory`, which returns `42` without beginning root 0. The checkpoint
+refinement, the internal technique of the MIR→Memory proof, refuses the mutant. -/
+theorem immediate_return_lowersMemory :
+    lowerMemory base = .ok bindReturnMemory ∧
+    LowersMemory (language := s0Lang) base bindReturnMemory ∧
+    LowersMemory (language := s0Lang) base immediateMemory ∧
+    ¬ immediateMemory.CheckpointRefinement (language := s0Lang) base := by
+  have producer := bindReturn_lowersMemory
+  obtain ⟨project, entry, origins, _, header, _, _, _, _, logicalTables, _⟩ := id producer
+  obtain ⟨layouts, promotion, retains, layoutsWF⟩ := mapGraphs_tables returnImmediately producer
+  exact ⟨bindReturn_lowered, producer, ⟨project, entry, immediate_origins ▸ origins, layouts, header,
+    promotion, retains, layoutsWF, immediate_tables, logicalTables, immediate_behavior⟩,
+    immediate_no_checkpoints⟩
 
 end StageInterfaceControls.D5Memory

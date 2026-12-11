@@ -1,3 +1,5 @@
+import ConcreteSpec.Spec.Outcome
+import ConcreteSpec.Spec.Transition
 import ConcreteSpec.Proofs.Surface1
 import ConcreteSpec.Spec.Basics
 import ConcreteSpec.Spec.Ident
@@ -6,21 +8,27 @@ import ConcreteSpec.Spec.Slice1SourceSemantics
 import ConcreteSpec.Spec.Slice1Syntax
 import ConcreteSpec.Spec.Surface0
 import ConcreteSpec.Surface1
+import ConcreteSpec.Surface1Elaboration
 
 namespace ConcreteSpecEvidence.Slice1Source
 open ConcreteSpec
-open ConcreteSpec.Surface1 (Elaborated SourceProgram elaborate)
+open ConcreteSpec.Surface1 (Elaborated SourceProgram SourcePermitted elaborate)
 open ConcreteSpec.Core (AList SiteId)
 open ConcreteSpec.Slice1Source (Result)
 
-/-- Core outcomes retain an abort site ID. Compare its written span and retain
-the overflow kind, since Core does not report a location for arithmetic traps. -/
+/-- Source and Core terminals agree when their exit codes are equal, or when they trap with the
+same kind at the same written operation: the Core site resolves through the elaboration's site
+table to the source's span. Stuck states agree on their reason. -/
+def agreesTerminal (sites : List (SiteId × Surface0.Span)) :
+    Transition.SourceOutcome Surface0.Span → Transition.SourceOutcome SiteId → Bool
+  | .returned a, .returned b => decide (a = b)
+  | .trapped ka span, .trapped kb site => decide (ka = kb) && decide (sites.lookup site = some span)
+  | _, _ => false
+
 def agreesOutcome (source : Result) (sites : List (SiteId × Surface0.Span)) (core : Outcome) : Bool :=
   match source, core with
-  | .exit a, .exit b => a == b
-  | .aborted span, .aborted site => decide (sites.lookup site = some span)
-  | .failed (.trap a _), .trap b => decide (a = b)
-  | .failed (.stuck a), .stuck b => decide (a = b)
+  | .done s, .done c => agreesTerminal sites s c
+  | .stuck a, .stuck b => decide (a = b)
   | _, _ => false
 
 def coreOutcome (out : Elaborated) : Outcome :=
@@ -29,40 +37,28 @@ def coreOutcome (out : Elaborated) : Outcome :=
 def agrees (source : Result) (out : Elaborated) : Bool :=
   agreesOutcome source out.sites (coreOutcome out)
 
-/-- Follow Core execution through its emitted statements to recover the first
-trapping operator from the producer's origin table. -/
-def firstOverflow (out : Elaborated) : Option Surface0.Span :=
-  let rec find (env : Env) : List (Stmt × Surface0.Span) → Option Surface0.Span
-    | [] => none
-    | (stmt, span) :: rest =>
-      match execStmt out.core.decls env stmt with
-      | .ok next => find next rest
-      | .trap .arithmeticOverflow => some span
-      | .stuck _ => none
-  find [] (out.core.body.zip out.origins)
-
-def locatedOverflowAgrees (source : Result) (out : Elaborated) : Bool :=
-  agrees source out && match source with
-    | .failed (.trap .arithmeticOverflow span) => decide (firstOverflow out = some span)
-    | _ => false
-
-/-- The order control exchanges the two independent operand computations,
-carrying each computation's origin with it. -/
+/-- The order control exchanges the two independent operand computations. Each computation
+carries its written origin and its trap site with it: a site is its statement's position, so the
+first two site keys exchange too. -/
 def swapFirstOperands (out : Elaborated) : Option Elaborated := do
   let left :: right :: rest := out.core.body | none
   let lhs :: rhs :: origins := out.origins | none
-  return { out with core := { out.core with body := right :: left :: rest }
-                    origins := rhs :: lhs :: origins }
+  let swap (site : SiteId) : SiteId :=
+    if site = ⟨0⟩ then ⟨1⟩ else if site = ⟨1⟩ then ⟨0⟩ else site
+  return { core := { out.core with body := right :: left :: rest }
+           sites := out.sites.map fun (site, span) => (swap site, span)
+           origins := rhs :: lhs :: origins }
 
 /-- Keep the value and all effects of the first destructure except for the
-transition of its source slot to moved. Resume with the ordinary Core runner. -/
+transition of its source slot to moved. Resume with the ordinary Core runner at the next
+statement position. -/
 def dropFirstConsumption (out : Elaborated) : Option Outcome := do
   let init :: (take@(.letStruct _ _ (.atom (.move binding)))) :: rest := out.core.body | none
   let .ok before := execStmt out.core.decls [] init | none
   let some slot := AList.lookup before binding | none
   let .ok after := execStmt out.core.decls before take | none
   let retained := AList.update after binding fun _ => slot
-  return runBody out.core.decls (rest.length + 1) retained rest out.core.ending
+  return runBody out.core.decls (rest.length + 1) 2 retained rest out.core.ending
 
 private def agreement (src : SourceProgram) : Bool :=
   (elaborate src).any (agrees (Slice1Source.run src))
@@ -77,16 +73,16 @@ theorem source_examples_agree :
       liveLinearAtReturnInput, useAfterMoveInput, wildcardLinearInput].all agreement = true := by
   decide
 
-/-- These syntax trees were already refused by elaboration. There is no Core
-program to run. The execution judgment remains independent of that refusal. -/
+/-- These syntax trees are refused before execution, by preparation or by the Core checker. There
+is no admitted Core program to run. The execution judgment remains independent of that refusal. -/
 theorem source_examples_without_core :
     ([codeAfterAbortInput, otherCallInput, reservedAbortInput, localCannotShadowStructInput,
       nominalMismatchInput, bareLinearReadInput, moveCopyInput, nonSliceTypeInput].map
-        (fun src => ((elaborate src).isNone, Slice1Source.run src))) =
-      [(true, .failed (.stuck .typeError)), (true, .failed (.stuck .typeError)),
-       (true, .exit 1), (true, .exit 1), (true, .failed (.stuck .typeError)),
-       (true, .failed (.stuck .wrongMode)), (true, .failed (.stuck .wrongMode)),
-       (true, .failed (.stuck .typeError))] := by
+        (fun src => (!decide (SourcePermitted src), Slice1Source.run src))) =
+      [(true, .stuck .typeError), (true, .stuck .typeError),
+       (true, .done (.returned 1)), (true, .done (.returned 1)), (true, .stuck .typeError),
+       (true, .stuck .wrongMode), (true, .stuck .wrongMode),
+       (true, .stuck .typeError)] := by
   decide
 
 end ConcreteSpecEvidence.Slice1Source

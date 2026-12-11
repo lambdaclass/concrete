@@ -40,7 +40,7 @@ namespace Concrete.Frontend.CoreRefusals
 
 open ConcreteSpec ConcreteSpec.StageInterface
 open ConcreteSpec.Core (AList RuleId)
-open ConcreteSpec.Admission (Reason Refusal)
+open ConcreteSpec.Admission (Reason Refusal Locus)
 open ConcreteSpec.StageInterface.SurfacePreparation (atomBoundIn exprBoundIn)
 
 /-! ## The judgment -/
@@ -465,10 +465,12 @@ private theorem inferAddOperand_slice0 {policy : ArithmeticPolicy} {Γ : Ctx} {a
 /-- **One statement.** On a slice-0 context, a scoped statement the checker refuses is refused under
 the rule `CoreFirst` selects for it. -/
 private theorem check_stmt {policy : ArithmeticPolicy} {Γ : Ctx} {s : Slice0.Stmt}
-    {rest : List Slice0.Stmt} {ret : Slice0.Atom} {reason : Reason} (hΓ : Slice0Ctx policy Γ)
+    {rest : List Slice0.Stmt} {ret : Slice0.Atom} {locus : Locus} {reason : Reason}
+    (hΓ : Slice0Ctx policy Γ)
     (fresh : s.x ∉ List.map Prod.fst Γ) (bound : exprBoundIn (List.map Prod.fst Γ) s.e)
-    (refused : checkStmtWith policy.permits [] Γ s.toCore = .error reason) :
-    ∃ rule, CoreFirst policy Γ (s :: rest) ret rule ∧ ∀ pos, RendersUnder (.atPosition pos reason) rule := by
+    (refused : checkStmtWith policy.permits [] Γ s.toCore = .error (locus, reason)) :
+    ∃ rule, CoreFirst policy Γ (s :: rest) ret rule ∧
+      ∀ pos, RendersUnder (.atPosition pos locus reason) rule := by
   have hf : Fresh Γ s.x := lookup_none_of_not_mem fresh
   obtain ⟨x, e⟩ := s
   cases e with
@@ -484,7 +486,7 @@ private theorem check_stmt {policy : ArithmeticPolicy} {Γ : Ctx} {s : Slice0.St
       · simp [Slice0.Stmt.toCore, Slice0.Expr.toCore, Slice0.Atom.toCore, checkStmtWith, hf,
           checkStmtExprWith, requireExprType, inferExprType, inferAtomType, fits, Except.mapError,
           bind, Except.bind] at refused
-        subst refused
+        obtain ⟨rfl, rfl⟩ := refused
         exact ⟨_, .literal fun typed => fits (literalTyped_iff.mp typed), fun _ _ _ => rfl⟩
     | var y =>
       obtain ⟨entry, look⟩ := lookup_of_mem (show y ∈ List.map Prod.fst Γ from bound)
@@ -508,30 +510,30 @@ private theorem check_stmt {policy : ArithmeticPolicy} {Γ : Ctx} {s : Slice0.St
         | runtime =>
           simp [Slice0.Stmt.toCore, Slice0.Expr.toCore, checkStmtWith, hf, checkStmtExprWith,
             requireExprType, inferExprType, okL, okR, Expr.atoms, readAtoms, usedL, usedR,
-            ArithmeticPolicy.permits, bind, Except.bind] at refused
+            ArithmeticPolicy.permits, Except.mapError, bind, Except.bind] at refused
         | static =>
           cases evidence : admitted Γ (.add l.toCore r.toCore) with
           | true =>
             simp [Slice0.Stmt.toCore, Slice0.Expr.toCore, checkStmtWith, hf, checkStmtExprWith,
               requireExprType, inferExprType, okL, okR, Expr.atoms, readAtoms, usedL, usedR,
-              ArithmeticPolicy.permits, evidence, bind, Except.bind] at refused
+              ArithmeticPolicy.permits, evidence, Except.mapError, bind, Except.bind] at refused
           | false =>
             simp [Slice0.Stmt.toCore, Slice0.Expr.toCore, checkStmtWith, hf, checkStmtExprWith,
               requireExprType, inferExprType, okL, okR, Expr.atoms, readAtoms, usedL, usedR,
-              ArithmeticPolicy.permits, evidence, bind, Except.bind] at refused
-            subst refused
+              ArithmeticPolicy.permits, evidence, Except.mapError, bind, Except.bind] at refused
+            obtain ⟨rfl, rfl⟩ := refused
             obtain ⟨a, ka, ba, fa⟩ := atom_value hΓ boundL typedL
             obtain ⟨b, kb, bb, fb⟩ := atom_value hΓ boundR typedR
             refine ⟨_, .addition rfl rfl ⟨typedL, typedR⟩ ka kb fun fits => ?_, fun _ _ _ => rfl⟩
             rw [(admitted_iff ba bb fa fb).mpr fits] at evidence
             cases evidence
       · simp [Slice0.Stmt.toCore, Slice0.Expr.toCore, checkStmtWith, hf, checkStmtExprWith,
-          requireExprType, inferExprType, okL, errR, bind, Except.bind] at refused
-        subst refused
+          requireExprType, inferExprType, okL, errR, Except.mapError, bind, Except.bind] at refused
+        obtain ⟨rfl, rfl⟩ := refused
         exact ⟨_, .literal fun typed => badR typed.2, fun _ _ _ => rfl⟩
     · simp [Slice0.Stmt.toCore, Slice0.Expr.toCore, checkStmtWith, hf, checkStmtExprWith,
-        requireExprType, inferExprType, errL, bind, Except.bind] at refused
-      subst refused
+        requireExprType, inferExprType, errL, Except.mapError, bind, Except.bind] at refused
+      obtain ⟨rfl, rfl⟩ := refused
       exact ⟨_, .literal fun typed => badL typed.1, fun _ _ _ => rfl⟩
 
 /-- At a return, the checker's discharge refuses a slice-0 context only for an unused local
@@ -556,10 +558,12 @@ private theorem finishChecks_unused {policy : ArithmeticPolicy} {Γ : Ctx} {reas
 
 /-- **The return.** On a slice-0 context, a bound return atom the checker refuses is refused under
 the rule `CoreFirst` selects at the return. -/
-private theorem check_return {policy : ArithmeticPolicy} {Γ : Ctx} {ret : Slice0.Atom} {reason : Reason}
+private theorem check_return {policy : ArithmeticPolicy} {Γ : Ctx} {ret : Slice0.Atom}
+    {locus : Locus} {reason : Reason}
     (hΓ : Slice0Ctx policy Γ) (bound : atomBoundIn (List.map Prod.fst Γ) ret)
-    (refused : checkEnd [] Γ (.ret ret.toCore) = .error reason) :
-    ∃ rule, CoreFirst policy Γ [] ret rule ∧ ∀ pos, RendersUnder (.atPosition pos reason) rule := by
+    (refused : checkEnd [] Γ (.ret ret.toCore) = .error (locus, reason)) :
+    ∃ rule, CoreFirst policy Γ [] ret rule ∧
+      ∀ pos, RendersUnder (.atPosition pos locus reason) rule := by
   have typedRet : AtomLiteralTyped ret →
       HasType [] (Ctx.tys Γ) (.atom ret.toCore) (.scalar (.int .u8)) ∧
       requireExprType [] (Ctx.tys Γ) (.scalar (.int .u8)) (.atom ret.toCore) = .ok () := by
@@ -580,19 +584,24 @@ private theorem check_return {policy : ArithmeticPolicy} {Γ : Ctx} {ret : Slice
   by_cases typed : AtomLiteralTyped ret
   · obtain ⟨ty, required⟩ := typedRet typed
     obtain ⟨Γ', used, use⟩ := useAtom_ok hΓ bound
-    have discharge : finishChecks [] true Γ' = .error reason := by
-      simpa [checkEnd, required, used, bind, Except.bind] using refused
-    obtain ⟨x, rfl⟩ := finishChecks_unused (useAtom_inv use hΓ).1 discharge
-    refine ⟨_, .unused typed fun ⟨final, uses, discharged⟩ => ?_, fun _ _ _ => rfl⟩
-    rw [checkEndWith_iff (evidence := policy.permits) |>.mpr (.ret ty uses discharged)] at refused
-    cases refused
+    have ending := refused
+    cases discharge : finishChecks [] true Γ' with
+    | ok _ =>
+      simp [checkEnd, required, used, discharge, Except.mapError, bind, Except.bind] at refused
+    | error r =>
+      simp [checkEnd, required, used, discharge, Except.mapError, bind, Except.bind] at refused
+      obtain ⟨rfl, rfl⟩ := refused
+      obtain ⟨x, rfl⟩ := finishChecks_unused (useAtom_inv use hΓ).1 discharge
+      refine ⟨_, .unused typed fun ⟨final, uses, discharged⟩ => ?_, fun _ _ _ => rfl⟩
+      rw [checkEndWith_iff (evidence := policy.permits) |>.mpr (.ret ty uses discharged)] at ending
+      cases ending
   · cases ret with
     | var _ => exact (typed trivial).elim
     | lit n =>
       have fits : ¬ IntTy.u8.inRange n = true := fun fits => typed (literalTyped_iff.mpr fits)
       simp [checkEnd, Slice0.Atom.toCore, requireExprType, inferExprType, inferAtomType, fits,
         Except.mapError, bind, Except.bind] at refused
-      subst refused
+      obtain ⟨rfl, rfl⟩ := refused
       exact ⟨_, .returnLiteral typed, fun _ _ _ => rfl⟩
 
 private theorem check_body {policy : ArithmeticPolicy} {Γ : Ctx} {pos : Nat}
@@ -606,7 +615,7 @@ private theorem check_body {policy : ArithmeticPolicy} {Γ : Ctx} {pos : Nat}
     simp only [List.map_nil, checkCoreBodyWith] at refused
     split at refused
     · cases refused
-    · rename_i reason ending
+    · rename_i locus reason ending
       cases refused
       obtain ⟨rule, first, renders⟩ := check_return hΓ scope ending
       exact ⟨rule, first, renders pos⟩
@@ -614,7 +623,7 @@ private theorem check_body {policy : ArithmeticPolicy} {Γ : Ctx} {pos : Nat}
     obtain ⟨fresh, bound, scopedRest⟩ := scope
     simp only [List.map_cons, checkCoreBodyWith] at refused
     split at refused
-    · rename_i reason stmt
+    · rename_i locus reason stmt
       cases refused
       obtain ⟨rule, first, renders⟩ := check_stmt (rest := rest) (ret := ret) hΓ fresh bound stmt
       exact ⟨rule, first, renders pos⟩
@@ -667,7 +676,7 @@ private theorem checkProgram_body (policy : ArithmeticPolicy) (p : EarlyProgram)
         (.ret p.ret.toCore) := by
   change checkProgramWith policy ⟨[], (p.bindings.map (·.statement)).map Slice0.Stmt.toCore,
     .ret p.ret.toCore⟩ = _
-  simp only [checkProgramWith, checkDecls, checkDeclsFrom]
+  simp only [checkProgramWith, checkDecls_nil]
 
 /-- **Core-checking soundness.** On a program surface preparation produced, every refusal of the
 checker under either policy renders, at every location, under the rule `CoreFirst` selects. -/
@@ -730,21 +739,10 @@ context carrying the checker's refusal; only the spans are computed. -/
 theorem render_zero {p : EarlyProgram} {reason : Refusal} {cause : RefusalCause}
     (rendered : (AdmissionView.zero p).render reason = some cause) :
     ∃ primary related, cause = .core .slice0 primary related reason := by
-  unfold AdmissionView.render at rendered
-  cases reason with
-  | atPosition pos r =>
-    cases r <;>
-    · simp only [Option.bind_eq_some_iff, bind, pure, Option.some.injEq] at rendered
-      try split at rendered
-      all_goals
-        try simp only [Option.bind_eq_some_iff, Option.some.injEq] at rendered
-        repeat obtain ⟨_, _, rendered⟩ := rendered
-        try subst rendered
-        exact ⟨_, _, rfl⟩
-  | duplicateStructName index _ | reservedStructName index _ | duplicateDeclaredField index _ _ =>
-    obtain ⟨_, -, rendered⟩ := Option.bind_eq_some_iff.mp rendered
-    cases rendered
-    exact ⟨_, [], rfl⟩
+  rw [AdmissionView.render_eq] at rendered
+  simp only [Option.bind_eq_some_iff, bind, pure, Option.some.injEq] at rendered
+  obtain ⟨_, -, _, -, rfl⟩ := rendered
+  exact ⟨_, _, rfl⟩
 
 /-- **The reported rule is the selected rule.** A checker refusal of a prepared slice-0 program,
 rendered by the registered renderer, cites the rule `CoreFirst` selects. -/

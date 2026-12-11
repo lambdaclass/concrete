@@ -274,7 +274,7 @@ theorem return256IllTyped : ¬ (elaboratedReturn 256).StaticallyTyped := by
 
 example :
     let failure : StageFailure := .admission (.refused (.core .slice0 (surfaceFileSpan resultSpan) []
-      (.atPosition 0 (.literalOutOfRange .u8 256))))
+      (.atPosition 0 (.operand 0) (.literalOutOfRange .u8 256))))
     let passes := returnPasses fixtureElaborate
     let edge := (registry passes).typing
     edge.inputInvariant (elaboratedReturn 256) ∧
@@ -290,7 +290,7 @@ example :
 -- typing refusal. A literal-only checker suffices for this fixture.
 example :
     let failure : StageFailure := .admission (.refused (.core .slice0 ⟨⟨0⟩, 25, 28, 1, 26⟩ []
-      (.atPosition 0 (.literalOutOfRange .u8 256))))
+      (.atPosition 0 (.operand 0) (.literalOutOfRange .u8 256))))
     let passes := {returnPasses fixtureElaborate with lex := fun _ => .ok (returnStream 256)}
     (Registry.pipeline passes .unchecked).run (literalSource 256) = .error ⟨StageFailure, failure⟩ := by
   dsimp only
@@ -311,8 +311,7 @@ example :
   let pending256 : AdmissionInput earlyFixtureLanguage :=
     .pending (literalSource 256).project (.zero prog256) rfl
   let core256 : CoreInput earlyFixtureLanguage :=
-    ⟨(literalSource 256).project, slice0,
-      .straightLine (.zero ⟨[], .lit 256, ⟨18, 29, 1, 19, ⟨0⟩⟩, ⟨25, 28, 1, 26, ⟨0⟩⟩⟩) rfl⟩
+    (CoreInput.ofPrepared (literalSource 256).project (.zero ⟨[], .lit 256, ⟨18, 29, 1, 19, ⟨0⟩⟩, ⟨25, 28, 1, 26, ⟨0⟩⟩⟩) rfl)
   exact registry_pipeline_unchecked_run_to_typing passes (literalSource 256)
     (stream := returnStream 256) (ast := ast256) (elabIn := pending256) (core := core256)
     rfl hparse rfl rfl rfl
@@ -322,10 +321,10 @@ example :
     let program : EarlyProgram :=
       ⟨[⟨⟨⟨0⟩, .add (.lit 255) (.lit 1)⟩, resultSpan, resultSpan, (resultSpan, resultSpan), .unnamed none⟩], .var ⟨0⟩, resultSpan, resultSpan⟩
     let core : CoreInput earlyFixtureLanguage :=
-      ⟨elaborationSource.project, slice0,  .straightLine (.zero program) rfl⟩
+      (CoreInput.ofPrepared elaborationSource.project (.zero program) rfl)
     let typing := (registry (returnPasses fixtureElaborate)).typing
     typing.run core = .ok core ∧
-    ConcreteSpec.run (AdmissionView.zero program).program 3 = .trap .arithmeticOverflow ∧
+    ConcreteSpec.run (AdmissionView.zero program).program 3 = .done (.trapped .overflow ⟨0⟩) ∧
     ∀ failure, ¬ typing.refusal core failure := by
   refine ⟨rfl, rfl, ?_⟩
   rintro _ ⟨_, impossible, _⟩

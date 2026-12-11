@@ -1,5 +1,6 @@
 import ConcreteChecks.StageInterfaces.BackendFixtures
 import ConcreteChecks.StageInterfaces.Core.Lowering
+import ConcreteChecks.StageInterfaces.TrapsMatch
 
 open Concrete
 open Concrete.Interfaces
@@ -67,7 +68,8 @@ private theorem abortMemoryCheckpoint :
 set_option maxRecDepth 4096 in
 set_option maxHeartbeats 1500000 in
 example :
-    LowersMemory (language := testLanguage) (abortMIR .abort) (abortMemory .abort) ∧
+    (LowersMemory (language := testLanguage) (abortMIR .abort) (abortMemory .abort) ∧
+      (abortMemory .abort).CheckpointRefinement (language := testLanguage) (abortMIR .abort)) ∧
     ¬ LowersMemory (language := testLanguage) (abortMIR .abort) (abortMemory .divisionByZero) := by
   have source : mirExecution.result (abortMIR .abort) storeInitial (helperTrap .abort) :=
     by with_unfolding_all rfl
@@ -89,7 +91,7 @@ example :
         exact ⟨_, _, by rw [hMemFns]; exact List.mem_singleton_self _, fun _ _ => Iff.rfl⟩
       · intro _ _ _ h; rw [hMemFns] at h; cases List.mem_singleton.mp h
         exact ⟨_, _, List.mem_singleton_self _, fun _ _ => Iff.rfl⟩
-    refine ⟨rfl, rfl, ?_, ?_, ⟨rfl, rfl⟩, ?_, hretains, nofun, abortTables _, abortTables _, ?_, ?_⟩
+    refine ⟨⟨rfl, rfl, ?_, ?_, ⟨rfl, rfl⟩, ?_, hretains, nofun, abortTables _, abortTables _, ?_⟩, ?_⟩
     · with_unfolding_all exact ⟨fun _ x => x, fun _ x => x⟩
     · refine ⟨?_, nofun⟩
       intro fn ls graph included place ty member
@@ -133,13 +135,13 @@ example :
       (Memory.MatchingResult (language := testLanguage)) storeInitial storeInitial
       (helperTrap .abort) (helperTrap .divisionByZero) atSource source
       (by with_unfolding_all rfl) (by with_unfolding_all rfl) ?_
-      lowered.2.2.2.2.2.2.2.2.2.2.1
+      lowered.2.2.2.2.2.2.2.2.2.2
     intro observes
     have wrong : some (helperTrap .abort) = some (helperTrap .divisionByZero) := by
       with_unfolding_all exact observes
     have equal := Option.some.inj wrong
-    change Concrete.Contracts.Observation.trapped _ .abort _ _ =
-      Concrete.Contracts.Observation.trapped _ .divisionByZero _ _ at equal
+    change ConcreteSpec.Transition.Observation.trapped _ .abort _ _ =
+      ConcreteSpec.Transition.Observation.trapped _ .divisionByZero _ _ at equal
     cases equal
 
 set_option maxRecDepth 4096 in
@@ -193,8 +195,8 @@ example :
     have wrong : some (helperTrap .abort) = some (helperTrap .divisionByZero) := by
       with_unfolding_all exact observes
     have equal := Option.some.inj wrong
-    change Concrete.Contracts.Observation.trapped _ .abort _ _ =
-      Concrete.Contracts.Observation.trapped _ .divisionByZero _ _ at equal
+    change ConcreteSpec.Transition.Observation.trapped _ .abort _ _ =
+      ConcreteSpec.Transition.Observation.trapped _ .divisionByZero _ _ at equal
     cases equal
 
 set_option maxRecDepth 4096 in
@@ -202,7 +204,7 @@ example :
     BuildsBIR (language := testLanguage) (abortSSA .abort) (abortBIR .abort) ∧
     ¬ BuildsBIR (language := testLanguage) (abortSSA .abort) (abortBIR .divisionByZero) := by
   constructor
-  · refine ⟨rfl, ?_, ?_, ?_, by decide, ⟨rfl, rfl, by with_unfolding_all exact ⟨rfl,rfl⟩⟩,
+  · refine ⟨rfl, ?_, ?_, ?_, by decide, ⟨rfl, rfl⟩,
       BIR.refinesOfViewEq (by with_unfolding_all rfl)⟩
     · intro fn member block included slot trapped
       cases List.mem_singleton.mp member
@@ -220,14 +222,11 @@ example :
           ⟨0⟩, rfl, ⟨.abort, testOrigin⟩, rfl, rfl, rfl⟩
     · with_unfolding_all exact ⟨fun _ h => h, fun _ h => h⟩
   · intro formed
-    have same := congrArg (fun block => do
-      let graph ← block
-      let entry ← graph.blocks[0]?
-      match entry.ending with
-      | Terminator.trap kind _ => some kind
-      | _ => none) formed.2.2.2.2.2.1.2.2.1
-    have wrong : some TrapKind.abort = some TrapKind.divisionByZero := by with_unfolding_all exact same
-    cases wrong
+    obtain ⟨entry, site, kinds, _⟩ := trapsMatch_site (slot := ⟨0⟩) formed.2.2.1
+      (List.mem_singleton_self _) (List.mem_singleton_self _) rfl rfl (by decide) rfl rfl
+    have substituted : some TrapKind.divisionByZero = some entry.kind := by
+      with_unfolding_all exact congrArg (Option.map (·.kind)) site
+    cases (Option.some.inj substituted).trans kinds
 
 set_option maxRecDepth 4096 in
 example :
@@ -262,8 +261,8 @@ example :
     have wrong : some (helperTrap .abort) = some (.returned 0 ByteArray.empty) := by
       with_unfolding_all exact observed
     have equal := Option.some.inj wrong
-    change Concrete.Contracts.Observation.trapped _ .abort _ _ =
-      Concrete.Contracts.Observation.returned 0 _ at equal
+    change ConcreteSpec.Transition.Observation.trapped _ .abort _ _ =
+      ConcreteSpec.Transition.Observation.returned 0 _ at equal
     cases equal
 
 end StageInterfaceControls

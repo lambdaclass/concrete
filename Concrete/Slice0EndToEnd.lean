@@ -29,7 +29,7 @@ Scope: `concrete build` runs the checked route of `passes` (`Driver.production_e
 
 namespace Concrete.Slice0EndToEnd
 
-open Concrete.Contracts Concrete.Interfaces Concrete.Chain
+open Concrete.Contracts ConcreteSpec.Transition Concrete.Interfaces Concrete.Chain
 open ConcreteSpec.Core ConcreteSpec.Core.SourcePathSpan ConcreteSpec.StageInterface
 open ConcreteSpec.StageGrammar
 

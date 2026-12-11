@@ -1,7 +1,7 @@
 import Concrete.Memory.ReferenceSSAAnalysis
 import Concrete.Memory.Lowering
 import Concrete.Memory.Refinement
-open Concrete Concrete.Memory Concrete.Interfaces Concrete.Contracts ConcreteSpec.Core ConcreteSpec.StageInterface
+open Concrete Concrete.Memory Concrete.Interfaces Concrete.Contracts ConcreteSpec.Transition ConcreteSpec.Core ConcreteSpec.StageInterface
 open Concrete.Memory.ReferenceSSA
 set_option maxRecDepth 8000
 set_option maxHeartbeats 4000000
@@ -242,7 +242,7 @@ theorem source_reach {q : S} (h : sem.finite src q) : q = s0 ∨ ∃ sp b, q = E
   obtain ⟨start, hinit, steps⟩ := h
   have hs : start = s0 := (hinit : start = _).trans (initial_is : s0 = _).symm
   subst hs
-  have reach : ∀ {a c}, Contracts.Steps (sem.step src) a c →
+  have reach : ∀ {a c}, ConcreteSpec.Transition.Steps (sem.step src) a c →
       (a = s0 ∨ ∃ sp b, a = E sp b) → (c = s0 ∨ ∃ sp b, c = E sp b) := by
     intro a c h
     induction h with

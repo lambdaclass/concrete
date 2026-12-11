@@ -130,3 +130,6 @@ end ConcreteSpec.Core.Slice0Rules
 -- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
 -- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Slice0Rules.ExpectedTypeLiteral.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Slice0Rules.EntryName.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Slice0Rules.FreshLocal.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Slice0Rules.UnreservedLocal.eq_1
