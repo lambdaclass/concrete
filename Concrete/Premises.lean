@@ -23,6 +23,7 @@ import Concrete.Memory.ReferenceSSAStage
 import Concrete.Slice0EndToEnd
 import Concrete.Driver.Refines
 import Concrete.Driver.BytesRefines
+import Concrete.Driver.BytesFront
 import Concrete.Premises.Statements
 import Concrete.Driver.Slice0Registration
 
@@ -272,9 +273,12 @@ def theorems : List Lean.Name := [
   ``Concrete.Lex.decimal_prefixed_refused,
   ``Concrete.Lex.integerLiteral_complete,
   ``Concrete.Lex.integerLiteral_unique,
-  -- The source-byte roots (R-0760): the driver theorems from the bytes `concrete build` reads.
+  -- The source-byte roots (R-0760): the driver theorems from the bytes `concrete build` reads,
+  -- the CLI's loading as the loading they state, and the front end's verdict on every byte input.
   ``Concrete.Driver.bytes_refines,
   ``Concrete.Driver.bytes_realizes_llvm,
+  ``Concrete.Driver.BuildBytes.loadVia_reads,
+  ``Concrete.Driver.BuildBytes.front_total,
   -- F30 representation correspondences: retain all existing headlines and audit the bridge too.
   ``Concrete.BIR.ScalarBridge.fromCore_toCore,
   ``Concrete.BIR.ScalarBridge.toCore_fromCore,

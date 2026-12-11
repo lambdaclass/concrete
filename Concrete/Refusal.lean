@@ -59,7 +59,7 @@ def ManifestRefusal.code : ManifestRefusal → String
   | .languagePin .. => "MANIFEST-PIN"
 
 /-- Manifest diagnostics cite the exact registered rule for the refusal. -/
-private def ManifestRefusal.reference : ManifestRefusal → Option (RegisteredRule × Manifest.ByteSpan)
+def ManifestRefusal.reference : ManifestRefusal → Option (RegisteredRule × Manifest.ByteSpan)
   | .size => some (⟨Manifest.sizeRule, by decide⟩, ⟨Manifest.byteLimit, Manifest.byteLimit + 1⟩)
   | .encoding span => some (⟨Manifest.encodingRule, by decide⟩, span)
   | .invalid (.depth span) => some (⟨Manifest.depthRule, by decide⟩, span)
@@ -232,13 +232,17 @@ structure Diagnostic where
 instance : Repr Refusal where
   reprPrec refusal prec := reprPrec refusal.message prec
 
-private inductive DiagnosticLocation where
+/-- Where a refusal's citation points: a span of a source file, bytes of the `SOURCE` path, bytes of
+`Concrete.toml`, or a backend's policy check. -/
+inductive Refusal.Site where
   | file (span : ConcreteSpec.StageInterface.FileSpan)
   | path (start stop : Nat)
   | manifest (span : Manifest.ByteSpan)
   | policy (backend : String)
 
-private def Refusal.reference : Refusal → Option (RegisteredRule × DiagnosticLocation)
+/-- The registered rule a refusal cites and where, as `render` prints them; `none` for a refusal
+with no rule (a tool failure, a usage error, a resource limit, an internal error). -/
+def Refusal.reference : Refusal → Option (RegisteredRule × Refusal.Site)
   | .source cause => some (cause.citation, .file cause.primary)
   | .path failure =>
     let reason := failure.violation.reason
