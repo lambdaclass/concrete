@@ -47,6 +47,11 @@ def firstOverLimit (limit : Nat) : List (Located TokenValue) → Nat → Option 
     let next := nestingStep depth token.value.kind
     if limit < next then some token.span else firstOverLimit limit rest next
 
+/-- `WithinLimit` by its definition, proved by `Iff.rfl` so that this module realizes none of the
+rule's equation lemmas (their owner is `ConcreteSpec.Spec.Slice0Rules`; `import_fidelity.sh`). -/
+private theorem withinLimit_iff (measured limit : Nat) :
+    WithinLimit (measured, limit) ↔ measured ≤ limit := Iff.rfl
+
 private theorem start_mem_scanl (f : Nat → Terminal → Nat) (start : Nat) :
     ∀ kinds : List Terminal, start ∈ kinds.scanl f start
   | [] => by simp
@@ -59,7 +64,7 @@ theorem firstOverLimit_eq_none_iff (limit : Nat) :
         ∀ reached ∈ (tokens.map (·.value.kind)).scanl nestingStep depth,
           WithinLimit (reached, limit))
   | [], depth, within => by
-    simp [firstOverLimit, WithinLimit, within]
+    simp [firstOverLimit, withinLimit_iff, within]
   | token :: rest, depth, within => by
     have tail := firstOverLimit_eq_none_iff limit rest (nestingStep depth token.value.kind)
     simp only [firstOverLimit, List.map_cons, List.scanl_cons, List.mem_cons, forall_eq_or_imp]
@@ -67,11 +72,11 @@ theorem firstOverLimit_eq_none_iff (limit : Nat) :
     · simp only [over, ite_true, reduceCtorEq, false_iff, not_and]
       intro _ all
       have := all _ (start_mem_scanl _ _ _)
-      simp only [WithinLimit] at this
+      simp only [withinLimit_iff] at this
       omega
     · simp only [over, ite_false]
       rw [tail (by omega)]
-      simp only [WithinLimit] at ⊢
+      simp only [withinLimit_iff] at ⊢
       exact ⟨fun h => ⟨within, h⟩, fun h => h.2⟩
 
 /-- A span the scan reports is the span of one of the scanned tokens. -/
