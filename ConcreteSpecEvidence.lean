@@ -18,4 +18,5 @@ import ConcreteSpecEvidence.OwnExamples
 import ConcreteSpecEvidence.Rules
 import ConcreteSpecEvidence.Scalar
 import ConcreteSpecEvidence.ScalarDiagnostics
+import ConcreteSpecEvidence.Slice1Mutations
 import ConcreteSpecEvidence.Slice1Source
