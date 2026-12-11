@@ -37,7 +37,8 @@ pair the kernel shows accepted:
   `nop`, with the original certificate; with `certify`'s certificate for it, it is accepted
   (`nop_checked`);
 - `planted_svc_refused`, `planted_svc_listed_refused`: `svc #0` there instead, with `certify`'s
-  certificate for that image and with the `nop` certificate listing `svc`;
+  certificate for that image (ending `.stop`, the ending its run reaches) and with the `nop`
+  certificate listing `svc`;
 - `runtime_udf_altered_refused`, `runtime_altered_refused`: `_exit`'s `udf #0` or its
   `movz x8, #94` changed (`RunControls.trapPatched`), with the original certificate;
 - `other_program_refused`: the `answer` LLVM certificate with the `trap` program's observation;
@@ -454,19 +455,23 @@ theorem altered_instruction_refused : check nopImage trapLlvmCert = false := by 
 `certify`'s certificate for it, while the image with `nop` there is accepted (`nop_checked`). -/
 def svcImage : LEBytes := trapPatched plantOffset Concrete.NativeEntry.svc0
 
-/-- `certify`'s certificate for `svcImage`: its reference run stops at the planted call. -/
+/-- `certify`'s certificate for `svcImage` with the ending its reference run reaches: the run stops
+at the planted call (an unmodeled-syscall exception), so the ending is `.stop`. -/
 def svcCert : Certificate := ⟨trapObs, 64, 6, [
     (2163960, Form.bl 0xffffffffffffff08#64),
     (2163712, Form.spSub 0x020#12 false),
     (2163716, Form.str (MemWidth.X64) (GReg.gpr 0x1e#5) (Base.sp) 0x0000000000000010#64),
     (2163720, Form.bl 0xfffffffffffffea0#64),
     (2163368, Form.spSub 0x020#12 false),
-    (2163372, Form.svc)], .writeAll .llvm 134#16⟩
+    (2163372, Form.svc)], .stop⟩
 
 theorem svc_certified :
-    certify svcImage trapObs (.writeAll .llvm 134#16) probe certFuel = some svcCert := by
+    certify svcImage trapObs .stop probe certFuel = some svcCert := by
   decide +kernel
 
+/-- The certificate's rows, window, bound and ending are those of the reference run `certify`
+follows (`svc_certified`), so they are not what is refused: the run stops in the unmodeled-syscall
+exception at the planted call, which no expected observation has. -/
 theorem planted_svc_refused : check svcImage svcCert = false := by decide +kernel
 
 /-- The same image, with the original certificate's rows but `svc` listed at `plantAddr`. -/
