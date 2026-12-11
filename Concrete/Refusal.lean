@@ -164,6 +164,9 @@ inductive Refusal where
   /-- Post-link / policy stack-budget refusal (`[policy] max-stack-bytes`,
   `ConcreteSpec.Project.ClauseAccepted@1`, exit 1). -/
   | stackBudget (backend : String) (measured : Option Nat) (limit : Nat) (detail : String)
+  /-- The source's delimiter nesting reaches `limit + 1` at the open delimiter `span`
+  (`Slice0Rules.WithinLimit@1`, `RESOURCE`, exit 2; `Driver.nestingRefusal`). -/
+  | nesting (span : ConcreteSpec.StageInterface.FileSpan) (limit : Nat)
   | backendProfile (backend reason : String)
   | toolFailure (reason : String)
   | manifest (refusal : ManifestRefusal)
@@ -177,6 +180,7 @@ def Refusal.code : Refusal → String
   | .missingLocation _ => "INTERNAL"
   | .backendResource .. | .ssaWork .. => "BACKEND-LIMIT"
   | .stackBudget .. => "POLICY"
+  | .nesting .. => "RESOURCE"
   | .backendProfile .. => "BACKEND-PROFILE"
   | .toolFailure _ => "TOOL-FAILURE"
   | .manifest refusal => refusal.code
@@ -185,7 +189,7 @@ def Refusal.code : Refusal → String
 
 def Refusal.exitCode : Refusal → UInt32
   | .source (.parser (.internal _) _) | .missingLocation _ => 4
-  | .source (.lexical (.digitLimit _) _) => 2
+  | .source (.lexical (.digitLimit _) _) | .nesting .. => 2
   | .source _ | .path .. | .manifest .. | .stackBudget .. => 1
   | .backendResource .. | .ssaWork .. | .backendProfile .. | .toolFailure _ => 2
   | .usageError _ => 3
@@ -217,6 +221,7 @@ def Refusal.message : Refusal → String
   | .stackBudget backend none limit detail =>
     s!"{backend} backend: static stack bound not established ({detail}) against \
       `{".".intercalate Manifest.maxStackBytesPath}` = {groupedDigits limit} bytes"
+  | .nesting span limit => s!"delimiter nesting at byte {span.startOffset} exceeds limit {limit}"
   | .backendProfile backend reason => s!"incomplete ({backend} backend: {reason})"
   | .toolFailure reason => s!"incomplete ({reason})"
   | .manifest refusal => refusal.message
@@ -248,6 +253,8 @@ private def Refusal.reference : Refusal → Option (RegisteredRule × Diagnostic
   | .manifest detail => detail.reference.map fun (rule, span) => (rule, .manifest span)
   | .stackBudget backend .. =>
     some (⟨ConcreteSpec.Project.clauseRule, by decide⟩, .policy backend)
+  | .nesting span _ =>
+    some (⟨⟨``ConcreteSpec.Core.Slice0Rules.WithinLimit, 1⟩, by decide⟩, .file span)
   | .missingLocation _ | .backendResource .. | .ssaWork .. | .backendProfile .. | .toolFailure _
   | .usageError _ | .internal _ => none
 

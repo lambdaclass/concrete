@@ -194,7 +194,15 @@ rule, unless the run stops first at the scanner's digit limit. This covers:
 The theorems fix the rule. They fix the primary span only for `AdmittedProduction@3` and
 `DecimalLiteral@1`, as the span of the first out-of-slice event
 (`Driver.Refusals.unsupported_refusal_primary`). Manifest refusals precede the driver entry and
-are not covered. `NamedBinding@1` is not counted: the slice-0 grammar has no wildcard binding.
+are not covered. Neither does the delimiter-nesting limit: before the driver entry,
+`concrete build` lexes the source and refuses one whose `(` and `{` nest deeper than 256
+(`Driver.nestingLimit`) as a resource limit under `Slice0Rules.WithinLimit@1` (`RESOURCE`, exit 2),
+citing the first delimiter past the limit, for example
+`RESOURCE: delimiter nesting at byte 280 exceeds limit 256 [rule ConcreteSpec.Core.Slice0Rules.WithinLimit@1, file 0, bytes 280..281]`.
+The registered parser's stack grows with nesting, so without the limit a deep enough source
+aborted the process (status 134); `Driver.nestingRefusal_spec` states which sources the limit
+refuses. A source the lexer refuses is not measured, and the limit preempts every later refusal
+of the sources it refuses. `NamedBinding@1` is not counted: the slice-0 grammar has no wildcard binding.
 The [module header](../../Concrete/Driver/Refusals.lean) lists the open links.
 
 CI independently re-checks all theorems of `ConcreteSpec`,

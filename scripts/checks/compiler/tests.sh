@@ -1185,6 +1185,47 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     done
   done
   rm -f -- "$project_dir/Concrete.toml" "$project_dir/comment.con"
+  # Delimiter nesting is a resource limit (Driver.nestingLimit = 256, Slice0Rules.WithinLimit@1,
+  # exit 2) checked before the parser, whose stack grows with it (audit 2026-12-11 B6): the
+  # function body's `{` and 255 parentheses build; one more parenthesis, and 899,999 more, are
+  # refused at the 256th parenthesis. On 1ccd0d32 the deepest aborted with a stack overflow (134).
+  nested_source() {
+    printf 'fn main() -> u8 { return '
+    head -c "$1" /dev/zero | tr '\0' '('
+    printf 1
+    head -c "$1" /dev/zero | tr '\0' ')'
+    printf '; }\n'
+  }
+  printf 'RESOURCE: delimiter nesting at byte 280 exceeds limit 256 [rule ConcreteSpec.Core.Slice0Rules.WithinLimit@1, file 0, bytes 280..281]\n' \
+    >"$project_dir/expected-nesting"
+  for parens in 255 256 899999; do
+    nested_source "$parens" >"$project_dir/nested.con"
+    for backend in llvm lcb; do
+      rc=0
+      bounded_tool -c cli_class -l "$project_dir/stderr" tests:nesting-limit \
+        bounded "$native_secs" "${cli[@]}" build nested.con -o "nested-$backend/" --backend "$backend" \
+        >"$project_dir/stdout" 2>"$project_dir/stderr" || rc=$?
+      count=$((count + 1))
+      if [ "$parens" = 255 ]; then
+        if [ "$rc" = 0 ] && [ -f "$project_dir/nested-$backend/$backend.exe" ]; then
+          echo "ok   CLI nesting depth 256 [$backend]: built"
+        else
+          echo "FAIL CLI nesting depth 256 [$backend]: expected status 0, got $rc"
+          cat "$project_dir/stderr"
+          check_failed "CLI nesting depth 256 [$backend]"
+        fi
+        rm -r -- "$project_dir/nested-$backend"
+      elif [ "$rc" = 2 ] && [ ! -e "$project_dir/nested-$backend" ] && [ ! -s "$project_dir/stdout" ] &&
+          bounded_compare cmp -s "$project_dir/expected-nesting" "$project_dir/stderr"; then
+        echo "ok   CLI nesting $parens parentheses [$backend]: refused at the limit with status 2"
+      else
+        echo "FAIL CLI nesting $parens parentheses [$backend]: expected status 2 and the RESOURCE refusal, got $rc"
+        cat "$project_dir/stderr"
+        check_failed "CLI nesting $parens [$backend]"
+      fi
+    done
+  done
+  rm -f -- "$project_dir/nested.con" "$project_dir/expected-nesting"
   # The SSA work limit override through the CLI (docs/decisions.md#decided-2026-12-06-language-rules-pin),
   # on each backend with the same over-default program: a tight override trips Profile.maxSSAWork
   # (status 2, the attempted tick and the configured limit); a sufficient one above the default,
