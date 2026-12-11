@@ -447,7 +447,15 @@ structure Stream where
   tail : ByteArray
   length : Nat
 
-def Stream.empty : Stream := ⟨.ofArray initial, ByteArray.empty, 0⟩
+/-- The initial chaining state, written field by field so the compiled code reads no array
+(`ChainingState.ofArray` reads with `h[i]!`, a panicking accessor the front-end fallback ban
+refuses). It is `.ofArray initial` (`initialState_eq`). -/
+private def initialState : ChainingState :=
+  ⟨0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19⟩
+
+private theorem initialState_eq : initialState = .ofArray initial := rfl
+
+def Stream.empty : Stream := ⟨initialState, ByteArray.empty, 0⟩
 
 def Stream.update (s : Stream) (chunk : ByteArray) : Stream :=
   let length := s.length + chunk.size
@@ -553,7 +561,7 @@ theorem hashStreaming_eq_hash (msg : ByteArray) : hashStreaming msg = hash msg :
   by_cases bound : msg.size ≥ 2^61
   · simp [hashStreaming, hash, bound]
   · rw [hashStreaming, ite_eq_right bound, update_spec _ _ (by decide)]
-    simp only [hash, bound, ite_false, Stream.empty,
+    simp only [hash, bound, ite_false, Stream.empty, initialState_eq,
       Stream.finish, fastBlocks_eq, ByteArray.empty_append, Nat.zero_add]
     simp (disch := simp [initial]) only [ChainingState.to_of]
     rw [finishFrom msg _ _ rfl rfl]
@@ -577,12 +585,12 @@ private theorem update_bytes (msg chunk : ByteArray) :
   have firstUpdate : Stream.empty.update msg =
       ⟨.ofArray (blocks initial msg m), rest, msg.size⟩ := by
     rw [update_spec _ _ (by decide)]
-    simp [Stream.empty, initial, m, rest]
+    simp [Stream.empty, initialState_eq, initial, m, rest]
   have tailBound : rest.size < 64 := by
     simp [rest, ByteArray.size_extract]
     omega
   rw [firstUpdate, update_spec _ _ tailBound, update_spec Stream.empty _ (by decide)]
-  simp only [Stream.empty, ByteArray.empty_append, Nat.zero_add]
+  simp only [Stream.empty, initialState_eq, ByteArray.empty_append, Nat.zero_add]
   simp (disch := simp [initial]) only [ChainingState.to_of]
   rw [count, total]
   have state : blocks initial (msg ++ chunk) (m + n) =
@@ -609,7 +617,7 @@ theorem updateChunks_eq (chunks : List ByteArray) :
       simp only [List.foldl_cons, update_bytes, ih]
   have empty : Stream.empty.update ByteArray.empty = Stream.empty := by
     rw [update_spec _ _ (by decide)]
-    simp [Stream.empty, initial, blocks_fold, ByteArray.size_empty]
+    simp [Stream.empty, initialState_eq, initial, blocks_fold, ByteArray.size_empty]
   simpa only [empty] using invariant ByteArray.empty
 
 /-- Finalization agrees with the specification for any sequence of chunks. -/
@@ -728,7 +736,7 @@ private def listSerialize (h : ChainingState) : List UInt8 :=
 def hashList (msg : List UInt8) : Option (List UInt8) :=
   let len := msg.length
   if len ≥ 2^61 then none else
-    some (listSerialize (listBlocks (len / 64 + 2) (.ofArray initial) (listPad msg len)))
+    some (listSerialize (listBlocks (len / 64 + 2) initialState (listPad msg len)))
 
 
 /-! ### `hashList` is `hash` -/
@@ -940,7 +948,7 @@ theorem hashList_eq (msg : List UInt8) : hashList msg = (hash ⟨msg.toArray⟩)
       rw [ByteArray.ext_iff, ← pad_list]
     have initialSize : initial.size = 8 := rfl
     rw [hashBytes, padded, size_ofList, padLen, Nat.mul_div_cancel_left _ (by decide),
-      listBlocks_eq m _ _ _ padLen (by omega), ChainingState.to_of _ initialSize,
+      initialState_eq, listBlocks_eq m _ _ _ padLen (by omega), ChainingState.to_of _ initialSize,
       ← serialize_list, ChainingState.to_of _ (blocks_size _ _ _ initialSize)]
 
 /-! ## Digest records
