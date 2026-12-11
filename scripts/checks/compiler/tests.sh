@@ -885,7 +885,7 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     case "$manifest_case" in
       policy)
         printf "$pin"'[policy]\n[assumptions]\n' >"$project_file"
-        expected="Concrete.toml has unknown table '[policy]'" ;;
+        expected="Concrete.toml has unknown table '[assumptions]'" ;;
       package)
         printf "$pin"'[package]\n' >"$project_file"
         expected="Concrete.toml has unknown table '[package]'" ;;
@@ -1022,20 +1022,20 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     case "$manifest_case" in
       # The pin line is 31 bytes; a value is cited from its first byte through its last, a string
       # with its delimiters.
-      policy) span=32..38; rule=SchemaItemKnown; revision=3 ;;
-      reserved_inline) span=31..43; rule=SchemaItemKnown; revision=3 ;;
-      reserved_dotted) span=31..40; rule=SchemaItemKnown; revision=3 ;;
+      policy) span=41..52; rule=SchemaItemKnown; revision=4 ;;
+      reserved_inline) span=31..43; rule=SchemaItemKnown; revision=4 ;;
+      reserved_dotted) span=31..40; rule=SchemaItemKnown; revision=4 ;;
       pin_gate|pin_gate_float|pin_gate_datetime|pin_gate_array|pin_gate_array_table)
         span=25..30; rule=LanguagePinAccepted; namespace=ConcreteSpec.Project ;;
       pin_float) span=25..28; rule=LanguageRulesVersionValueAccepted ;;
-      array_table) span=33..40; rule=SchemaItemKnown; revision=3 ;;
+      array_table) span=33..40; rule=SchemaItemKnown; revision=4 ;;
       budget_type:*) value=${manifest_case#budget_type:}; value=${value%:*}
         span=58..$((58 + ${#value})); rule=SSAWorkTicksAccepted ;;
       syntax:*) value=${manifest_case#syntax:}; span=58..$((58 + ${#value})); rule=SyntaxAccepted; revision=3 ;;
       pin_gate_leap) span=47..67; rule=SyntaxAccepted; revision=3 ;;
       pin_gate_value) span=25..31; rule=LanguageRulesVersionValueAccepted ;;
-      package) span=32..39; rule=SchemaItemKnown; revision=3 ;;
-      tool) span=32..36; rule=SchemaItemKnown; revision=3 ;;
+      package) span=32..39; rule=SchemaItemKnown; revision=4 ;;
+      tool) span=32..36; rule=SchemaItemKnown; revision=4 ;;
       pin_missing) span=0..0; rule=LanguagePinAccepted; namespace=ConcreteSpec.Project ;;
       pin_unsupported) span=25..30; rule=LanguagePinAccepted; namespace=ConcreteSpec.Project ;;
       pin_value) span=25..31; rule=LanguageRulesVersionValueAccepted ;;
@@ -1044,8 +1044,8 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
       budget_value) span=58..59; rule=SSAWorkTicksAccepted ;;
       budget_string) span=58..68; rule=SSAWorkTicksAccepted ;;
       integer:*) value=${manifest_case#integer:}; span=58..$((58 + ${#value})); rule=SyntaxAccepted; revision=3 ;;
-      budget_key) span=41..54; rule=SchemaItemKnown; revision=3 ;;
-      budget_table) span=32..38; rule=SchemaItemKnown; revision=3 ;;
+      budget_key) span=41..54; rule=SchemaItemKnown; revision=4 ;;
+      budget_table) span=32..38; rule=SchemaItemKnown; revision=4 ;;
       budget_duplicate) span=60..74; rule=SyntaxAccepted; revision=3 ;;
       malformed) span=9..10; rule=SyntaxAccepted; revision=3 ;;
       comment) span=37..38; rule=SyntaxAccepted; revision=3 ;;
@@ -1189,8 +1189,8 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
             printf 'language-rules-version = "0.1.0"\n[budgets]\nssa-work-ticks = 200000000\n' >"$pinned_dir/Concrete.toml"
             expected="MANIFEST-VALUE: Concrete.toml key 'language-rules-version' must be a string in canonical MAJOR.MINOR form, for example \"0.1\" [rule ConcreteSpec.Project.Manifest.LanguageRulesVersionValueAccepted@1, Concrete.toml, bytes 25..32]" ;;
           unknown)
-            printf "$pin"'[budgets]\nssa-work-ticks = 200000000\n[policy]\n' >"$pinned_dir/Concrete.toml"
-            expected="MANIFEST-KEY: Concrete.toml has unknown table '[policy]' [rule ConcreteSpec.Project.Manifest.SchemaItemKnown@3, Concrete.toml, bytes 69..75]" ;;
+            printf "$pin"'[budgets]\nssa-work-ticks = 200000000\n[assumptions]\n' >"$pinned_dir/Concrete.toml"
+            expected="MANIFEST-KEY: Concrete.toml has unknown table '[assumptions]' [rule ConcreteSpec.Project.Manifest.SchemaItemKnown@4, Concrete.toml, bytes 69..80]" ;;
         esac
         rc=0
         bounded_tool -c cli_class -l "$pinned_dir/stderr" tests:ssa-manifest-refusal \

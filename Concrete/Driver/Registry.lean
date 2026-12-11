@@ -81,10 +81,10 @@ def ssaWorkOf (settings : ConcreteSpec.Project.Manifest.Settings) : Nat :=
   settings.ssaWorkTicks.getD productionSSAWork
 
 /-- An omitted key and the explicit default give the same effective limit. -/
-theorem ssaWorkOf_default (pin : Option ConcreteSpec.Project.Manifest.Pin) :
-    ssaWorkOf ⟨pin, none⟩ = ssaWorkOf ⟨pin, some productionSSAWork⟩ := rfl
+theorem ssaWorkOf_default (pin : Option ConcreteSpec.Project.Manifest.Pin) (stack : Option Nat) :
+    ssaWorkOf ⟨pin, none, stack⟩ = ssaWorkOf ⟨pin, some productionSSAWork, stack⟩ := rfl
 
--- Realize the equation lemma here, its owner (`Concrete.Certificate` evaluates it in the kernel).
+-- Realize the equation lemma here, its owner (`ConcreteChecks.Certificate` evaluates it in the kernel).
 #guard_msgs (drop info) in #print axioms ssaWorkOf.eq_1
 
 /-- No pre-cutover check limited BIR frame slots. The bound is chosen to be far above
@@ -93,12 +93,31 @@ pre-cutover CLI accepted (unverified, ISS-0155); production values await an owne
 decision. -/
 def productionBIRSlots : Nat := 2 ^ 32
 
-/-- No Slice 0 stage consults the image stack budget. It is the default main-thread
-stack limit on the supported hosts (ISS-0155). -/
+/-- Decided 2026-12-06 (stack-budget amendment): the default whole-program image stack budget
+(8 MiB) when the manifest, `[policy]` table, or `policy.max-stack-bytes` key is absent. -/
 def productionImageStackBytes : Nat := 8 * 1024 * 1024
 
-/-- The profile of a `concrete build` for one backend at the selected native target, at the
-effective SSA work limit `ssaWork` of the project's manifest (`ssaWorkOf`). -/
+/-- The effective image stack budget of a decoded manifest: its `policy.max-stack-bytes`, or
+`productionImageStackBytes` (8 MiB) when the manifest, table, or key is absent
+(`docs/decisions.md#amendment-2026-12-06-stack-budget`). -/
+def imageStackBytesOf (settings : ConcreteSpec.Project.Manifest.Settings) : Nat :=
+  settings.maxStackBytes.getD productionImageStackBytes
+
+/-- An omitted `policy.max-stack-bytes` key and the explicit 8 MiB default give the same effective
+stack budget. -/
+theorem imageStackBytesOf_default (pin : Option ConcreteSpec.Project.Manifest.Pin)
+    (ticks : Option Nat) :
+    imageStackBytesOf ⟨pin, ticks, none⟩ =
+      imageStackBytesOf ⟨pin, ticks, some productionImageStackBytes⟩ := rfl
+
+-- Realize the equation lemma here, its owner (`ConcreteChecks.Certificate` evaluates it in the kernel).
+#guard_msgs (drop info) in #print axioms imageStackBytesOf.eq_1
+
+/-- The profile of a `concrete build` for one backend at the selected native target and the
+effective SSA work limit `ssaWork` (`ssaWorkOf`). Its `maxImageStackBytes` stays fixed at the
+8 MiB OS-provisioning allowance (`productionImageStackBytes`) so `P_image_stack` is never
+instantiated with a user-chosen `[policy] max-stack-bytes` budget
+(2026-12-09 interim Coordinator Ruling under Amendment 2026-12-06). -/
 abbrev productionProfile (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork : Nat) :
     Profile :=
   ⟨backend, target, productionBIRSlots, productionImageStackBytes, ssaWork⟩
@@ -438,7 +457,8 @@ def runFor {key : InstanceKey} (inst : ExecutableInstance key) (p : ProfileFor k
 of the Slice 0 checked instance of `backend` at the production profile. -/
 def build (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork : Nat) (input : Source) :
     Except Refusal (BackendOutput (productionProfile backend target ssaWork)) :=
-  (runFor (slice0Instance backend .checked) ⟨productionProfile backend target ssaWork, rfl⟩
+  (runFor (slice0Instance backend .checked)
+    ⟨productionProfile backend target ssaWork, rfl⟩
     input).mapError (Failure.toRefusal backend)
 
 /-- `build` runs the production bundle on the checked route. -/
@@ -449,7 +469,8 @@ theorem build_eq_run (backend : BackendKind) (target : Backend.LCB.Target) (ssaW
         (Failure.toRefusal backend) := rfl
 
 /-- A successful LCB build is the output of a successful registered run. -/
-theorem build_lcb_ran {target : Backend.LCB.Target} {ssaWork : Nat} {input : Source}
+theorem build_lcb_ran {target : Backend.LCB.Target} {ssaWork : Nat}
+    {input : Source}
     {output : LCBInput (productionProfile .lcb target ssaWork)}
     (built : build .lcb target ssaWork input = .ok output) :
     run (production (productionProfile .lcb target ssaWork)) .checked input = .ok output := by
@@ -909,12 +930,14 @@ the profile of `backend` on `target`. -/
 def finish (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork : Nat)
     (admitted : Admitted (sliceLanguage slice0)) :
     Except Refusal (BackendOutput (productionProfile backend target ssaWork)) :=
-  finishOf (slice0Instance backend .checked) ⟨productionProfile backend target ssaWork, rfl⟩ admitted
+  finishOf (slice0Instance backend .checked)
+    ⟨productionProfile backend target ssaWork, rfl⟩ admitted
 
 /-- Running the source phase, then the target phase, is exactly `build`. -/
 theorem build_eq_phases (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork : Nat)
     (input : Source) :
-    build backend target ssaWork input = (sourcePhase input).bind (finish backend target ssaWork) := by
+    build backend target ssaWork input =
+      (sourcePhase input).bind (fun admitted => finish backend target ssaWork admitted) := by
   rw [← sourcePhaseOf_slice0 backend]
   exact runFor_eq_phases _ (slice0Instance_uniform backend .checked) rfl _ _ input
 
@@ -1054,8 +1077,10 @@ theorem ClaimSelection.shared_phases_eq_run {Codec : Slice → Type} {slice : Sl
 
 /-- The LCB output of the CLI's two phases is the output of a successful registered run,
 so `run_refines` covers it. -/
-theorem finish_lcb_ran {target : Backend.LCB.Target} {ssaWork : Nat} {input : Source}
-    {admitted : Admitted (sliceLanguage slice0)} {output : LCBInput (productionProfile .lcb target ssaWork)}
+theorem finish_lcb_ran {target : Backend.LCB.Target} {ssaWork : Nat}
+    {input : Source}
+    {admitted : Admitted (sliceLanguage slice0)}
+    {output : LCBInput (productionProfile .lcb target ssaWork)}
     (source : sourcePhase input = .ok admitted)
     (finished : finish .lcb target ssaWork admitted = .ok output) :
     run (production (productionProfile .lcb target ssaWork)) .checked input = .ok output :=

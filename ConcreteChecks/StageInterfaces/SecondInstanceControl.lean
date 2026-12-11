@@ -17,8 +17,9 @@ Reuse of the registered-instance engine without engine edits (R-0743 step 7d.1).
   replay-facing run binding; a profile of the other backend is rejected at selection, and one
   run binds one BIR carrier and one output. Under the printer premise its run is realized by
   the route's LLVM witness. The binding of a concrete LLVM run's BIR carrier and ordered module
-  bytes to the selected claim and codec is in `Concrete.Certificate` (the answer run at the
-  production profile, `SelectedLLVMPreLinkChecks`), whose test codec and certificate are there.
+  bytes to the selected claim and codec is in `ConcreteChecks.Certificate.Selection` (the answer run
+  at the production profile, `SelectedLLVMPreLinkChecks`), with the test codec and certificate of
+  `ConcreteChecks.Certificate.Receipt`.
 * A distinct slice has no registered instance: a registration with a claim for it, whose codec
   encodes that slice's BIR carrier, is refused at selection by the real unsupported-slice
   refusal, and the registered pipeline refuses a source tagged with it.

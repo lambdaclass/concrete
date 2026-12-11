@@ -13,6 +13,9 @@ import Concrete.Backend.LCB
 import Concrete.Backend.LCBRefusal
 import Concrete.Backend.LCBWordLemmas
 import Concrete.Backend.ValidateEmit
+import Concrete.Backend.StackBound
+import Concrete.Backend.StackBound.Slice0Check
+import Concrete.Backend.StackBound.Slice0
 import Concrete.Premises
 import Concrete.Native.Handoff
 import Concrete.Native.Build
@@ -85,8 +88,6 @@ import Concrete.Driver.Slice1Evidence
 import Concrete.Stages
 import Concrete.Theorem
 import Concrete.Certificate
-import Concrete.Certificate.CarrierSubstitution
-import Concrete.Certificate.ManifestDecoding
 import Concrete.NativeImage.Elf64
 import Concrete.NativeImage.Census
 import Concrete.NativeImage.LinuxEntry

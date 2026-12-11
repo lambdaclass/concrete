@@ -112,7 +112,7 @@ work limit to this same function of the replayed manifest's bytes. -/
 def resolve : Option ByteArray → Except ManifestRefusal Resolution
   | none => do
     let version ← (selectLanguage supportedLanguage .standalone).mapError (.languagePin · ⟨0, 0⟩)
-    return ⟨.absent, version, ⟨none, none⟩⟩
+    return ⟨.absent, version, ⟨none, none, none⟩⟩
   | some bytes => do
     let (version, decoded) ← decodeManifest bytes
     let some identity := ManifestIdentity.of? (some bytes) | throw .size
@@ -256,7 +256,7 @@ where
 end Concrete.Driver.Project
 
 -- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
--- `Concrete.Certificate` evaluates `resolve` in the kernel, so its equation lemmas are realized here.
+-- `ConcreteChecks.Certificate` evaluates `resolve` in the kernel, so its equation lemmas are realized here.
 #guard_msgs (drop info) in #print axioms Concrete.Driver.Project.manifestDocument.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Driver.Project.manifestText.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Driver.Project.ManifestIdentity.of?.eq_1
