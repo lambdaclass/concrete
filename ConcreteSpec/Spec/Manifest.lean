@@ -403,14 +403,14 @@ theorem leapSecondLocalTime (minute : Nat) (h : minute < 1440) :
   ⟨(minute : Int) - 1439, by omega, by omega, by simp [leapSecondAt, daysInMonth]; omega⟩
 
 /-- The classified value of an assignment, as far as the typed schema inspects it: an integer's
-value (`integer?`), a string's decoded contents (escapes applied, delimiters removed) whatever its
-TOML quoting, and otherwise only the value's type: a float (`float?`), one of the four TOML
-date-time types (`dateTime?`), a boolean, an array or an inline table. An inline table's
+value (`integer?`), a boolean's value, a string's decoded contents (escapes applied, delimiters
+removed) whatever its TOML quoting, and otherwise only the value's type: a float (`float?`), one of
+the four TOML date-time types (`dateTime?`), an array or an inline table. An inline table's
 assignments are entries of their own (`Entry`). -/
 inductive Value where
   | integer (value : Int)
   | float
-  | boolean
+  | boolean (value : Bool)
   | string (contents : String)
   | offsetDateTime
   | localDateTime
@@ -455,7 +455,8 @@ def dateTime? (text : String) : Option Value :=
 table): `true` or `false`, an integer (`integer?`), a float (`float?`) or a date-time
 (`dateTime?`), or none if `text` is no TOML value. The four grammars are disjoint. -/
 def scalar? (text : String) : Option Value :=
-  if text == "true" || text == "false" then some .boolean
+  if text == "true" then some (.boolean true)
+  else if text == "false" then some (.boolean false)
   else match integer? text with
     | some n => some (.integer n)
     | none => if float? text then some .float else dateTime? text

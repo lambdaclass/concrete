@@ -1906,9 +1906,12 @@ structure SpecVersion where
   minor : Nat
   deriving DecidableEq, Repr
 
-/-- The initial pre-freeze schema version every output carries in one header.
-This extraction starts the schema at 0.1; it does not claim foundation freeze. -/
-def specVersion : SpecVersion := ⟨0, 1⟩
+/-- The pre-freeze specification version every output carries in one header. It does not claim
+foundation freeze. 0.1 started the schema; 0.2 adds slice 1's `[policy]` table to the
+language-rules 0.1 manifest schema with its rules (`Manifest.PolicyItemKnown@1`,
+`PolicyClauseValueAccepted@1`, `MaxStackBytesAccepted@1`;
+docs/decisions.md#decided-2026-12-11-slice1-manifest-and-suite). -/
+def specVersion : SpecVersion := ⟨0, 2⟩
 
 /-- A premise record as stored in the versioned evidence schema. -/
 structure PremiseRecord where

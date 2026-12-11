@@ -996,6 +996,38 @@ theorem ssaWorkTicksFloatRefused : RuleRefused Project.Manifest.SSAWorkTicksAcce
   unfold RuleRefused
   decide
 
+theorem policyItemAccepted : RuleAccepted Project.Manifest.PolicyItemKnown
+    (.key ["policy", "no-foreign-calls"]) := by
+  unfold RuleAccepted
+  decide
+
+/-- No alias: the snake_case spelling is an unknown key. -/
+theorem policyItemAliasRefused : RuleRefused Project.Manifest.PolicyItemKnown
+    (.key ["policy", "no_alloc"]) := by
+  unfold RuleRefused
+  decide
+
+theorem policyClauseValueAccepted : RuleAccepted Project.Manifest.PolicyClauseValueAccepted
+    (.boolean false) := by
+  unfold RuleAccepted
+  decide
+
+/-- A clause is a boolean, not the string `"true"`. -/
+theorem policyClauseValueRefused : RuleRefused Project.Manifest.PolicyClauseValueAccepted
+    (.string "true") := by
+  unfold RuleRefused
+  decide
+
+theorem maxStackBytesAccepted : RuleAccepted Project.Manifest.MaxStackBytesAccepted
+    (.integer 8388608) := by
+  unfold RuleAccepted
+  decide
+
+theorem maxStackBytesRefused : RuleRefused Project.Manifest.MaxStackBytesAccepted
+    (.integer 0) := by
+  unfold RuleRefused
+  decide
+
 end ProjectRegistry
 
 namespace BackendPolicyRegistry
@@ -1209,7 +1241,13 @@ def registeredRuleExamples : List RuleExample :=
    ⟨``Project.Manifest.LanguageRulesVersionValueAccepted, ``ProjectRegistry.languageRulesVersionRefused⟩,
    ⟨``Project.Manifest.SSAWorkTicksAccepted, ``ProjectRegistry.ssaWorkTicksAccepted⟩,
    ⟨``Project.Manifest.SSAWorkTicksAccepted, ``ProjectRegistry.ssaWorkTicksRefused⟩,
-   ⟨``Project.Manifest.SSAWorkTicksAccepted, ``ProjectRegistry.ssaWorkTicksFloatRefused⟩] ++
+   ⟨``Project.Manifest.SSAWorkTicksAccepted, ``ProjectRegistry.ssaWorkTicksFloatRefused⟩,
+   ⟨``Project.Manifest.PolicyItemKnown, ``ProjectRegistry.policyItemAccepted⟩,
+   ⟨``Project.Manifest.PolicyItemKnown, ``ProjectRegistry.policyItemAliasRefused⟩,
+   ⟨``Project.Manifest.PolicyClauseValueAccepted, ``ProjectRegistry.policyClauseValueAccepted⟩,
+   ⟨``Project.Manifest.PolicyClauseValueAccepted, ``ProjectRegistry.policyClauseValueRefused⟩,
+   ⟨``Project.Manifest.MaxStackBytesAccepted, ``ProjectRegistry.maxStackBytesAccepted⟩,
+   ⟨``Project.Manifest.MaxStackBytesAccepted, ``ProjectRegistry.maxStackBytesRefused⟩] ++
   [⟨``Slice0Rules.Lexed, ``Slice0Rules.lexAccepted⟩,
    ⟨``Slice0Rules.Lexed, ``Slice0Rules.lexRefused⟩,
    ⟨``Slice0Rules.ParserCanStep, ``Slice0Rules.parserStepAccepted⟩,

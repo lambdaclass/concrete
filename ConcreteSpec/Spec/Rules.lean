@@ -1,4 +1,5 @@
 import ConcreteSpec.Spec.Manifest
+import ConcreteSpec.Spec.ManifestPolicy
 import ConcreteSpec.Spec.ProjectPolicy
 import ConcreteSpec.Spec.BackendPolicy
 import ConcreteSpec.Spec.Accounting
@@ -70,6 +71,22 @@ def slice0Rules : List RuleId :=
    ⟨``Slice0Rules.AdditionFits, 1⟩,
    ⟨``Slice0Rules.WithinLimit, 1⟩]
 
+/-- The rule identities slice 1 adds to slice 0's, a segment of `registeredRules`, so registering
+a slice 1 rule is adding it here: the ownership, wildcard, abort-readiness and whole-program
+admission rules its Core refusals cite (`StageInterface.CoreContext.rule` for the returning and
+aborting contexts), the struct declaration rule of its preparation, the mandatory language-rules
+pin with its value rule (R-0603), the predictable policy's clause judgment (R-0576) and the rules of
+its `[policy]` table (`Manifest.PolicyItemKnown`, `PolicyClauseValueAccepted`,
+`MaxStackBytesAccepted`; R-0589). -/
+def slice1Rules : List RuleId :=
+  [⟨``OwnershipRule.FreshBinder, 1⟩, ⟨``OwnershipRule.FreshPattern, 1⟩,
+   ⟨``OwnershipRule.ReadAllowed, 1⟩, ⟨``OwnershipRule.ReturnDischarged, 1⟩,
+   ⟨``WildcardPermitted, 1⟩, ⟨``AbortReady, 1⟩, ⟨``ProgramPermitted, 1⟩,
+   Surface1.structDeclaredRule, Project.languagePinRule,
+   Project.Manifest.languageRulesVersionValueRule, Project.clauseRule,
+   Project.Manifest.policyItemRule, Project.Manifest.policyClauseValueRule,
+   Project.Manifest.maxStackBytesRule]
+
 /-- Diagnostic rule identities, in specification order. Each judgment delegates to its owning
 definition; registration adds no language policy. -/
 def registeredRules : List RuleId :=
@@ -78,20 +95,16 @@ def registeredRules : List RuleId :=
    ⟨``Own.DropPermitted, 1⟩, ⟨``Own.LeavePermitted, 1⟩,
    ⟨``Leak.Account.WF, 1⟩, ⟨``Leak.ResetConserved, 1⟩, ⟨``Leak.SignedNetSound, 1⟩,
    ⟨``Leak.ByteBoundSound, 1⟩, ⟨``Leak.ByteBoundSoundOptional, 1⟩, ⟨``Leak.ReportSound, 1⟩,
-   ⟨``AbortReady, 1⟩, ⟨``ProgramPermitted, 1⟩,
-   ⟨``OwnershipRule.FreshBinder, 1⟩, ⟨``OwnershipRule.FreshPattern, 1⟩,
-   ⟨``OwnershipRule.ReadAllowed, 1⟩, ⟨``OwnershipRule.ReturnDischarged, 1⟩, ⟨``WildcardPermitted, 1⟩,
-   Surface1.structDeclaredRule,
    ⟨``Leak.FiniteActionPermitted, 1⟩, ⟨``Leak.FiniteSequencePermitted, 1⟩] ++ SourcePath.Reason.inOrder.map SourcePath.Reason.ruleId ++
   [SourcePath.Project.Reason.caseCollision, .fileDirectoryConflict, .duplicate].map
     SourcePath.Project.Reason.ruleId ++
   [⟨``SourcePathSpan.FilePresent, 2⟩, ⟨``SourcePathSpan.SlotResolves, 1⟩,
    ⟨``SourcePathSpan.OrderedOffsets, 2⟩,
    ⟨``SourcePathSpan.EndInSource, 2⟩, ⟨``SourcePathSpan.LineMatches, 2⟩,
-   ⟨``SourcePathSpan.ColumnMatches, 2⟩, Project.languagePinRule, Project.clauseRule,
+   ⟨``SourcePathSpan.ColumnMatches, 2⟩,
    Project.Manifest.sizeRule, Project.Manifest.encodingRule,
    Project.Manifest.depthRule, Project.Manifest.syntaxRule, Project.Manifest.schemaItemRule,
-   Project.Manifest.languageRulesVersionValueRule, Project.Manifest.ssaWorkTicksRule] ++ slice0Rules ++ BackendPolicy.rules
+   Project.Manifest.ssaWorkTicksRule] ++ slice0Rules ++ slice1Rules ++ BackendPolicy.rules
 
 /-- Historical diagnostic IDs retained when a dependency changed the judgment.
 DepthAccepted@2 checks path depth in source order, including before later malformed text.
@@ -127,26 +140,19 @@ def validateRule (rule : RuleId) : Option RegisteredRule :=
 def referenceRule (name : Lean.Name) : Option RegisteredRule :=
   (registeredRules.find? (fun rule => rule.name == name)).bind validateRule
 
-/-- The rule identities slice 1 adds to slice 0's: the ownership, wildcard, abort-readiness and
-whole-program admission rules its refusals cite (`StageInterface.CoreContext.rule` for the
-returning and aborting contexts), the struct declaration rule of its preparation, and the
-mandatory language-rules pin with its value rule (R-0603). -/
-def slice1Rules : List RuleId :=
-  [⟨``OwnershipRule.FreshBinder, 1⟩, ⟨``OwnershipRule.FreshPattern, 1⟩,
-   ⟨``OwnershipRule.ReadAllowed, 1⟩, ⟨``OwnershipRule.ReturnDischarged, 1⟩,
-   ⟨``WildcardPermitted, 1⟩, ⟨``AbortReady, 1⟩, ⟨``ProgramPermitted, 1⟩,
-   Surface1.structDeclaredRule, Project.languagePinRule,
-   Project.Manifest.languageRulesVersionValueRule]
-
 /-- Rule references required for the slice's conformance coverage. Coverage is cumulative: slice 1
 requires slice 0's rules, in their order, and then its own additions. An unregistered slice has
 no coverage claim. -/
 def rulesForSlice (slice : SliceId) : Option (List RegisteredRule) :=
   if slice.n.val = 0 then
     some (slice0Rules.attach.map fun entry =>
-      ⟨entry.val, List.mem_append_left _ (List.mem_append_right _ entry.property)⟩)
+      ⟨entry.val, List.mem_append_left _ (List.mem_append_left _ (List.mem_append_right _ entry.property))⟩)
   else if slice.n.val = 1 then
-    have registered : ∀ rule ∈ slice0Rules ++ slice1Rules, rule ∈ registeredRules := by decide
+    have registered : ∀ rule ∈ slice0Rules ++ slice1Rules, rule ∈ registeredRules := fun rule h => by
+      unfold registeredRules
+      rcases List.mem_append.mp h with h | h
+      · exact List.mem_append_left _ (List.mem_append_left _ (List.mem_append_right _ h))
+      · exact List.mem_append_left _ (List.mem_append_right _ h)
     some ((slice0Rules ++ slice1Rules).attach.map fun entry =>
       ⟨entry.val, registered _ entry.property⟩)
   else none

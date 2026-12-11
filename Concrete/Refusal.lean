@@ -38,7 +38,7 @@ private def dotted (path : List String) : String := ".".intercalate path
 private def describeValue : Manifest.Value → String
   | .integer value => toString value
   | .float => "a float"
-  | .boolean => "a boolean"
+  | .boolean _ => "a boolean"
   | .string _ => "a string"
   | .offsetDateTime => "an offset date-time"
   | .localDateTime => "a local date-time"

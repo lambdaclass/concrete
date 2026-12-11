@@ -114,7 +114,7 @@ scheduled after step 6. R-0118, R-0700 and R-0698 are tooling rows that consume 
   build lexing and parsing derivations by hand. The producer route (`Concrete.Lex` soundness and
   `sliceParser_ok_derives_iff`) should supply them; plan step 6 moves them.
 
-## 7. Owner or agreement questions (not work)
+## 7. Owner or agreement questions (answered 2026-12-11)
 
 - **Q1. Predictable policy keys.** The stack amendment admits later `[policy]` keys "only when their
   slice lands, after their schema is approved". The explicit-clauses decision lists snake_case

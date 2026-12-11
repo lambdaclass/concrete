@@ -464,7 +464,7 @@ open ConcreteSpec.Core.Exec in
   valueRefused "one above the ceiling, in hexadecimal" "0x8000000000000000" (.integer 9223372036854775808)
   valueRefused "a negative integer with separators" "-1_000" (.integer (-1000))
   valueRefused "a string" "\"64000000\"" (.string "64000000")
-  valueRefused "a boolean" "true" .boolean
+  valueRefused "a boolean" "true" (.boolean true)
   valueRefused "an array" "[1]" .array
   valueRefused "an inline table" "{ a = 1 }" .inlineTable
   -- Every other TOML 1.0.0 value is well-formed, so it is a value refusal at its whole value.

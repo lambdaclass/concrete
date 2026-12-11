@@ -4230,7 +4230,7 @@ ConcreteSpec.Core.refChain.eq_3
 ConcreteSpec.Core.refChain.eq_def	
 ConcreteSpec.Core.resultSatisfies_iff	Quot.sound propext
 ConcreteSpec.Core.rulesForSlice._proof_1	
-ConcreteSpec.Core.rulesForSlice._proof_2	Quot.sound propext
+ConcreteSpec.Core.rulesForSlice._proof_2	propext
 ConcreteSpec.Core.rulesForSlice._proof_3	
 ConcreteSpec.Core.sameInt._sparseCasesOn_1.else_eq	propext
 ConcreteSpec.Core.sameInt._sparseCasesOn_2.else_eq	propext
@@ -5359,6 +5359,43 @@ ConcreteSpec.Project.Manifest.Pin.mk.injEq	propext
 ConcreteSpec.Project.Manifest.Pin.mk.sizeOf_spec	
 ConcreteSpec.Project.Manifest.Pin.span.eq_1	
 ConcreteSpec.Project.Manifest.Pin.version.eq_1	
+ConcreteSpec.Project.Manifest.Policy.mk.inj	
+ConcreteSpec.Project.Manifest.Policy.mk.injEq	propext
+ConcreteSpec.Project.Manifest.Policy.mk.sizeOf_spec	
+ConcreteSpec.Project.Manifest.PolicyKey.maxStackBytes.sizeOf_spec	
+ConcreteSpec.Project.Manifest.PolicyKey.noAlloc.sizeOf_spec	
+ConcreteSpec.Project.Manifest.PolicyKey.noBlocking.sizeOf_spec	
+ConcreteSpec.Project.Manifest.PolicyKey.noForeignCalls.sizeOf_spec	
+ConcreteSpec.Project.Manifest.PolicyKey.ofNat_ctorIdx	
+ConcreteSpec.Project.Manifest.PolicyKey.ofSpelling?_spelling	
+ConcreteSpec.Project.Manifest.PolicyKey.spelling_ofSpelling?	propext
+ConcreteSpec.Project.Manifest.PolicyKey.stackBound.sizeOf_spec	
+ConcreteSpec.Project.Manifest.PolicyKey.terminates.sizeOf_spec	
+ConcreteSpec.Project.Manifest.PolicyManifestRefusal.pin.inj	
+ConcreteSpec.Project.Manifest.PolicyManifestRefusal.pin.injEq	propext
+ConcreteSpec.Project.Manifest.PolicyManifestRefusal.pin.sizeOf_spec	
+ConcreteSpec.Project.Manifest.PolicyManifestRefusal.schema.inj	
+ConcreteSpec.Project.Manifest.PolicyManifestRefusal.schema.injEq	propext
+ConcreteSpec.Project.Manifest.PolicyManifestRefusal.schema.sizeOf_spec	
+ConcreteSpec.Project.Manifest.PolicyManifestRefusal.size.sizeOf_spec	
+ConcreteSpec.Project.Manifest.PolicyManifestRefusal.syntax.inj	
+ConcreteSpec.Project.Manifest.PolicyManifestRefusal.syntax.injEq	propext
+ConcreteSpec.Project.Manifest.PolicyManifestRefusal.syntax.sizeOf_spec	
+ConcreteSpec.Project.Manifest.PolicySchemaError.base.inj	
+ConcreteSpec.Project.Manifest.PolicySchemaError.base.injEq	propext
+ConcreteSpec.Project.Manifest.PolicySchemaError.base.sizeOf_spec	
+ConcreteSpec.Project.Manifest.PolicySchemaError.clauseValue.inj	
+ConcreteSpec.Project.Manifest.PolicySchemaError.clauseValue.injEq	propext
+ConcreteSpec.Project.Manifest.PolicySchemaError.clauseValue.sizeOf_spec	
+ConcreteSpec.Project.Manifest.PolicySchemaError.maxStackBytes.inj	
+ConcreteSpec.Project.Manifest.PolicySchemaError.maxStackBytes.injEq	propext
+ConcreteSpec.Project.Manifest.PolicySchemaError.maxStackBytes.sizeOf_spec	
+ConcreteSpec.Project.Manifest.PolicySchemaError.unknown.inj	
+ConcreteSpec.Project.Manifest.PolicySchemaError.unknown.injEq	propext
+ConcreteSpec.Project.Manifest.PolicySchemaError.unknown.sizeOf_spec	
+ConcreteSpec.Project.Manifest.PolicySettings.mk.inj	
+ConcreteSpec.Project.Manifest.PolicySettings.mk.injEq	propext
+ConcreteSpec.Project.Manifest.PolicySettings.mk.sizeOf_spec	
 ConcreteSpec.Project.Manifest.SchemaError.languageRulesVersion.inj	
 ConcreteSpec.Project.Manifest.SchemaError.languageRulesVersion.injEq	propext
 ConcreteSpec.Project.Manifest.SchemaError.languageRulesVersion.sizeOf_spec	
@@ -5379,6 +5416,8 @@ ConcreteSpec.Project.Manifest.Settings.ssaWorkTicks.eq_1
 ConcreteSpec.Project.Manifest.SizeAccepted.eq_1	
 ConcreteSpec.Project.Manifest.SyntaxAccepted.eq_1	Classical.choice Quot.sound propext
 ConcreteSpec.Project.Manifest.Value.array.sizeOf_spec	
+ConcreteSpec.Project.Manifest.Value.boolean.inj	
+ConcreteSpec.Project.Manifest.Value.boolean.injEq	propext
 ConcreteSpec.Project.Manifest.Value.boolean.sizeOf_spec	
 ConcreteSpec.Project.Manifest.Value.float.sizeOf_spec	
 ConcreteSpec.Project.Manifest.Value.inlineTable.sizeOf_spec	
@@ -5447,6 +5486,57 @@ ConcreteSpec.Project.Manifest.instDecidableEqItem.decEq._proof_9
 ConcreteSpec.Project.Manifest.instDecidableEqPin.decEq._proof_1	
 ConcreteSpec.Project.Manifest.instDecidableEqPin.decEq._proof_2	
 ConcreteSpec.Project.Manifest.instDecidableEqPin.decEq._proof_3	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicy.decEq._proof_1	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicy.decEq._proof_2	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicy.decEq._proof_3	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicyKey._proof_1	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicyKey._proof_2	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicyManifestRefusal.decEq._proof_1	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicyManifestRefusal.decEq._proof_10	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicyManifestRefusal.decEq._proof_11	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicyManifestRefusal.decEq._proof_12	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicyManifestRefusal.decEq._proof_13	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicyManifestRefusal.decEq._proof_14	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicyManifestRefusal.decEq._proof_15	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicyManifestRefusal.decEq._proof_16	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicyManifestRefusal.decEq._proof_17	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicyManifestRefusal.decEq._proof_18	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicyManifestRefusal.decEq._proof_19	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicyManifestRefusal.decEq._proof_2	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicyManifestRefusal.decEq._proof_3	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicyManifestRefusal.decEq._proof_4	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicyManifestRefusal.decEq._proof_5	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicyManifestRefusal.decEq._proof_6	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicyManifestRefusal.decEq._proof_7	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicyManifestRefusal.decEq._proof_8	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicyManifestRefusal.decEq._proof_9	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicySchemaError.decEq._proof_1	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicySchemaError.decEq._proof_10	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicySchemaError.decEq._proof_11	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicySchemaError.decEq._proof_12	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicySchemaError.decEq._proof_13	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicySchemaError.decEq._proof_14	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicySchemaError.decEq._proof_15	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicySchemaError.decEq._proof_16	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicySchemaError.decEq._proof_17	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicySchemaError.decEq._proof_18	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicySchemaError.decEq._proof_19	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicySchemaError.decEq._proof_2	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicySchemaError.decEq._proof_20	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicySchemaError.decEq._proof_21	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicySchemaError.decEq._proof_22	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicySchemaError.decEq._proof_23	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicySchemaError.decEq._proof_24	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicySchemaError.decEq._proof_3	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicySchemaError.decEq._proof_4	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicySchemaError.decEq._proof_5	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicySchemaError.decEq._proof_6	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicySchemaError.decEq._proof_7	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicySchemaError.decEq._proof_8	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicySchemaError.decEq._proof_9	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicySettings.decEq._proof_1	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicySettings.decEq._proof_2	
+ConcreteSpec.Project.Manifest.instDecidableEqPolicySettings.decEq._proof_3	
 ConcreteSpec.Project.Manifest.instDecidableEqSchemaError.decEq._proof_1	
 ConcreteSpec.Project.Manifest.instDecidableEqSchemaError.decEq._proof_10	
 ConcreteSpec.Project.Manifest.instDecidableEqSchemaError.decEq._proof_11	
@@ -5470,6 +5560,9 @@ ConcreteSpec.Project.Manifest.instDecidableEqValue.decEq._proof_2
 ConcreteSpec.Project.Manifest.instDecidableEqValue.decEq._proof_3	
 ConcreteSpec.Project.Manifest.instDecidableEqValue.decEq._proof_4	
 ConcreteSpec.Project.Manifest.instDecidableEqValue.decEq._proof_5	
+ConcreteSpec.Project.Manifest.instDecidableEqValue.decEq._proof_6	
+ConcreteSpec.Project.Manifest.instDecidableEqValue.decEq._proof_7	
+ConcreteSpec.Project.Manifest.instDecidablePolicyItemKnown._proof_3	propext
 ConcreteSpec.Project.Manifest.instDecidableSchemaItemKnown._aux_1.eq_1	
 ConcreteSpec.Project.Manifest.instDecidableSchemaItemKnown._proof_3	
 ConcreteSpec.Project.Manifest.instDecidableSchemaItemKnown._proof_4	
@@ -5509,6 +5602,7 @@ ConcreteSpec.Project.Manifest.leapSecondLocal_iff._proof_1_7	Quot.sound propext
 ConcreteSpec.Project.Manifest.leapSecondLocal_iff._proof_1_8	Quot.sound propext
 ConcreteSpec.Project.Manifest.parse.eq_1	Classical.choice Quot.sound propext
 ConcreteSpec.Project.Manifest.pin?.eq_1	Classical.choice Quot.sound propext
+ConcreteSpec.Project.Manifest.policyKey?_path	propext
 ConcreteSpec.Project.Manifest.scalar?.eq_1	Classical.choice Quot.sound propext
 ConcreteSpec.Project.Manifest.schemaOf?.eq_1	propext
 ConcreteSpec.Project.Manifest.schemaOf?_supported	propext
