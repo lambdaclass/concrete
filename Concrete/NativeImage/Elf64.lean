@@ -28,10 +28,12 @@ without `PT_INTERP`; line numbers below are that file's at tag `v6.12`. The prof
 architecture's parameters: `elf_check_arch` (`e_machine`), `ELF_MIN_ALIGN` (the page size),
 `TASK_SIZE` (the user limit) and `vm.mmap_min_addr` (the lowest mappable address).
 
-Accepted images: ELF64, little-endian, version 1, `ET_EXEC`, the profile's `e_machine`, a
-program-header table of 56-byte entries inside the file whose size `56 * e_phnum` is nonzero and at
-most `min 65536 ELF_MIN_ALIGN` (`load_elf_phdrs`, lines 517-524), starting at or after offset 64
-(`checkHeader`). Program headers: at least one `PT_LOAD`, each satisfying `Segment.Valid`
+Accepted images, under a profile satisfying `Profile.WellFormed` (`checkHeader` refuses any image
+under another with `.badProfile`): at least 64 bytes, the ELF magic, ELF64, little-endian,
+`e_ident[EI_VERSION] = 1`, `ET_EXEC`, the profile's `e_machine`, `e_version = 1`,
+`e_ehsize = 64` and `e_phentsize = 56`, a program-header table inside the file whose size
+`56 * e_phnum` is nonzero and at most `min 65536 ELF_MIN_ALIGN` (`load_elf_phdrs`, lines
+517-524), starting at or after offset 64 (`checkHeader`, in that order). Program headers: at least one `PT_LOAD`, each satisfying `Segment.Valid`
 (nonempty in memory, `p_filesz ≤ p_memsz`, file bytes inside the file, `p_flags` below 8, readable,
 writable if it has BSS, never writable and executable at once, `p_vaddr ≡ p_offset` modulo the
 page size, `alignOk` for `p_align`, mapped at or above the lowest mappable address and ending at or

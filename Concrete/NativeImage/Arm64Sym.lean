@@ -659,8 +659,9 @@ open Arm64Run (AllReady)
 
 /-! ## Code
 
-`decodedAt M a`: the instruction the machine runs at a program counter `a` of memory `M`, if the word
-there is fetched (`codeWord`), not a UDF word and decoded. `codeAt M B tbl` checks a table of
+`decodedAt M a`: the vendored decode of the word at a program counter `a` of memory `M`, if the word
+there is fetched (`codeWord`), not a UDF word and decoded; it may be outside `inDomain`, where the
+machine has no step. `codeAt M B tbl` checks a table of
 instructions at offsets from `B`; `AllReady.code` takes the step of one. -/
 
 /-- The vendored decode of the word at `a` in `M` when `codeWord` fetches it (aligned, executable)

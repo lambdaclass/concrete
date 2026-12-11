@@ -515,7 +515,9 @@ theorem launch_pc_sp (ok : parse p bytes = .ok img) (adm : LinuxEntry.Admissible
     omega
 
 /-- A code byte of an accepted image, in a state whose memory agrees with its entry state's on the
-executable bytes: the machine reads the file's byte there, and the byte is executable. -/
+executable bytes: the machine reads there the loaded byte `img.codeByte` returns (`Segment.loadedByte`:
+the file's byte, or zero fill where the segment's pages have no file byte), and the byte is
+executable. -/
 theorem codeByte_cell (ok : parse p bytes = .ok img) (adm : LinuxEntry.Admissible a p img.headers l)
     {s : State} (hs : CodeAgrees (LinuxEntry.launch img a l) s.mem) {addr : Nat} {b : UInt8}
     (hc : img.codeByte addr = some b) {v : BitVec 64} (hv : v.toNat = addr) :

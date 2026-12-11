@@ -326,15 +326,24 @@ theorem check_sound (bytes : LEBytes) (cert : Certificate) (ok : check bytes cer
 `arm64Profiles` are `aarch64Linux`, `aarch64Linux16k` and `aarch64Linux64k`
 (`Concrete/NativeImage/Elf64.lean:262-268`). `RunsRefine page bound s₀ o` says, for every `Arm64Svc.Step page`-execution from `s₀`:
 
-- **safe**: a running state always has a successor (no undecodable fetch, no instruction outside
-  the checked Linux domain such as `brk`, no refused `svc`, no access outside the mapped segments
-  and the stack), and no run reaches a UDF word (`SIGILL`; for `abort`, obligation O-IW);
+- **safe**: two separate parts, since having a successor does not exclude a fault. (i) *Progress*:
+  every running state an execution reaches has a `Step` successor, so no fetch fails and no word
+  decodes to nothing or to an instruction outside the checked Linux domain such as `brk`. (ii)
+  *Fault exclusion*: no execution reaches a state whose status is `.Exception _`; this excludes a
+  refused `svc` (`Step.svc` with `SvcStep.refuse`, whose successor has status
+  `.Exception "unmodeled syscall (svc)"`, `Arm64Svc.refuse_status`) and the vendored evaluator's
+  data faults (`.Exception "permission fault"`, `"alignment fault"`, `"SP alignment fault"`), each
+  of which is a successor, so (i) does not exclude it. Nor does any execution reach a UDF word
+  (`Step.undefined`, `SIGILL`; for `abort`, obligation O-IW);
 - **effects**: stdout stays empty and stderr is always a prefix of `o`'s stderr;
 - **ends**: every stopped state is `Exited c` with `exitStatus c = o.status`, or the process
   killed by `SIGPIPE` at a `write` after a delivered prefix; under the launch premise, only the
   former, with stderr equal to `o`'s;
-- **terminates**: every execution whose steps satisfy the launch premise stops within `bound`
-  steps.
+- **terminates**: two cases, for executions whose steps all satisfy the launch premise
+  (`ReadyRun`). Every finite such execution, whether or not it has stopped, has at most `bound`
+  steps; and a maximal one (one no step satisfying the premise extends) ends in a stopped state,
+  because a running state such an execution reaches has a step satisfying the premise. So no
+  such execution is infinite, and every maximal one stops within `bound` steps.
 
 `Arm64Run.AllReady`, which steps 2 and 3 below produce, gives the ready-run bound, a ready step at
 every running state a ready run reaches and the claim at every stopped state one reaches; the
@@ -359,7 +368,8 @@ The proof route, each step a lemma proved once, not per image:
    across a deterministic stretch, and `Arm64Run.AllReady.write2`, at a `write` to fd 2 of a
    positive readable count at most `MAX_RW_COUNT`, branches on every delivered count `k`.
 3. **The write loop.** The runtime's `concrete_rt_write_all` loop, proved once for each backend's
-   loop words over every schedule of short writes (`Concrete/NativeImage/Arm64WriteAll.lean`).
+   loop words for every positive delivered count at each `write` to fd 2 under the launch premise
+   (`Concrete/NativeImage/Arm64WriteAll.lean`).
    The write loop's theorem is `Arm64WriteAll.writeAllCall_sound`, stated with its premises in its documentation.
    Composing it, `check` must discharge each of its premises at the call: the certificate locates the frame
    the check needs, the buffer's readability comes from the image's memory at that state, and the

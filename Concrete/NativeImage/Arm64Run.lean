@@ -449,11 +449,14 @@ theorem next_step {page : Nat} {pol : WritePolicy} {s s' : State} (h : next page
   · cases h
 
 /-- Selects `.full` and `.upTo`, the policies whose computed successors satisfy `StderrReady`
-(`next_ready`); `.upTo k` requests `min (max k 1) count` bytes. Where `svcNext` computes a
-successor at a `write` (the bytes to deliver are readable and their count is within `MAX_RW_COUNT`),
-that successor delivers at least one byte when the call asks for any. The flag promises no
-successor: at a `write` whose bytes are unreadable or whose delivery count exceeds `MAX_RW_COUNT`,
-`svcNext` returns `none` under these policies too. -/
+(`next_ready`). Each policy selects the bytes it delivers: `.full` all `count`, `.upTo k` the first
+`min (max k 1) count`. Where `svcNext` computes a successor at a `write` (the selected bytes are
+readable and their number is within `MAX_RW_COUNT`), that successor delivers at least one byte when
+the call asks for any. The flag promises no successor: `svcNext` returns `none` at a `write` whose
+selected bytes are not all readable or whose selected number exceeds `MAX_RW_COUNT`. Readability is
+of the selected bytes only, so on one partly readable buffer the policies can differ: a write of
+two bytes with only the first readable has no successor under `.full` and a one-byte delivery under
+`.upTo 1`. -/
 def WritePolicy.progress : WritePolicy → Bool
   | .full | .upTo _ => true
   | .failed _ | .sigpipeAfter _ => false

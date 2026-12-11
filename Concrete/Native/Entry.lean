@@ -17,7 +17,8 @@ runtime's bytes do not change.
 Every word is a fixed A64 encoding written as `.inst`, so the assembler copies it and chooses
 nothing, except `bl main`, whose offset the linker fills (`R_AARCH64_CALL26`). The words decode,
 under the vendored DeepMind decoder, to the instructions named in the table
-(`Concrete.NativeImage.EntryWords`, by kernel evaluation); a change here fails those lemmas.
+(`Concrete.NativeImage.EntryWords`, by kernel evaluation); a change to a listed word whose decode
+then differs from the table fails those lemmas.
 
 `render` is the assembly text. The policy pins its assembled object as a link input of the
 freestanding platform (`NativePolicy.Platform.armLinuxFreestanding`, `entry`): `nix/RenderEntry.lean`

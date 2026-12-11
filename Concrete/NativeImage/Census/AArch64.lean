@@ -210,7 +210,8 @@ def word (get : Nat → Option Nat) (i : Nat) : Option Nat := do
   let b3 ← get (i + 3)
   pure (b0 + 256 * (b1 + 256 * (b2 + 256 * b3)))
 
-/-- The word at `addr`, given the `adrp` pages last loaded into each register. -/
+/-- The word at `addr`, given for each register the page of the last `adrp` the sweep met that
+targets it (`sweep`), not the register's value in any execution. -/
 def decode (w addr : Nat) (pages : List (Nat × Nat)) : Insn :=
   let flow := flowOf w addr
   let adr := adrTarget w addr

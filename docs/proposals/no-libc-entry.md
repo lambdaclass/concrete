@@ -114,8 +114,15 @@ entry docstring):
    `_exit(134)`. 134 is `ConcreteSpec.Observe.Observation.status` of `trapped` and `aborted`
    (ConcreteSpec/Spec/Observation.lean:47), so a trap and the program's own `abort()` end in
    `_exit(134)`, not in a signal the runtime raises (the `write` before it can still end in
-   `SIGPIPE`, below). Diagnostics reach fd 2 in program order: there is one line per
-   run, and the loop writes it front to back.
+   `SIGPIPE`, below). Attempting the diagnostic and delivering it differ. Every run that
+   reaches this arm *attempts* one line: `main` calls `concrete_rt_write_all` once, and the loop
+   issues its `write`s front to back. *Delivery* of the whole line is claimed only under the
+   launch premise, through the write loop's theorem (the section on writes to fd 2, below, names
+   both). Without
+   it the line can be cut short or never appear: a `write` returning `-EPIPE` or `-EAGAIN` stops
+   the loop and the process exits 134 with stderr empty
+   (`RunControls.trap_epipe_possible`, `RunControls.trap_eagain_possible`), and `SIGPIPE` can
+   kill it after a prefix (below).
 3. Any other word: `invalidLine` to fd 2, then `abort` (above), which ends in `SIGILL`. Nothing
    proved so far makes this arm unreachable: `LCBInput.RuntimeMatches` constrains the diagnostic
    table and the rendered runtime input, not the word the body returns (replacing the whole body
@@ -134,7 +141,7 @@ The sealed loop (`concrete_rt_write_all`) advances by `k` on `k > 0` and stops o
   `SvcStep` is wider: it admits every `-errno` that `Syscall.ErrnoValid` admits, `EINTR` included.
 - **Permanent failure** (`EBADF`, `ENOSPC`, `EAGAIN` on a full non-blocking pipe or when a
   socket's `SO_SNDTIMEO` expires, `EPIPE` when `SIGPIPE` is ignored) or a zero-count return stops
-  the loop; the process then exits 134 with a truncated line (`RunControls.trap_epipe_possible` and
+  the loop; the process then exits 134 with a truncated, possibly empty, line (`RunControls.trap_epipe_possible` and
   `RunControls.trap_eagain_possible` run the `trap` image's write returning `-EPIPE` and `-EAGAIN`:
   stderr empty, exit 134).
 - **`SIGPIPE`.** The entry object installs no handler, so under the default disposition a `write`

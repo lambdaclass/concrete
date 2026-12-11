@@ -43,19 +43,23 @@ theorem refuses_exit (s : State) (h : s.readReg64 x8 = 93#64) : call s = none :=
 theorem refuses_rt_sigprocmask (s : State) (h : s.readReg64 x8 = 135#64) : call s = none := by
   rw [call_none_iff, h]; decide
 
-/-- A number register with upper bits set still selects `write`. -/
+/-- With `x8 = 0x100000040` (bit 32 set above the `write` number 64), `call` decodes `write`: the
+number is truncated to its low 32 bits. One fixed register value, not every upper-bit pattern. -/
 theorem wide_nr_write (s : State) (h : s.readReg64 x8 = 0x100000040#64) :
     call s = some (.write (Syscall.low32 (s.readReg64 x0).toNat) (s.readReg64 .x1).toNat
       (s.readReg64 .x2).toNat) := by
   simp only [call, h]; rfl
 
-/-- A descriptor register with upper bits set writes to the descriptor in its low 32 bits. -/
+/-- With `x8 = 64` and `x0 = 0x100000002` (bit 32 set above the descriptor 2), `call` decodes a
+`write` call to fd 2: the descriptor is truncated to its low 32 bits. One fixed register value, not
+every upper-bit pattern; this decodes the call and executes no write (`wide_fd_stderr` follows a
+`SvcStep` from it). -/
 theorem wide_fd (s : State) (h8 : s.readReg64 x8 = 64#64) (h0 : s.readReg64 x0 = 0x100000002#64) :
     call s = some (.write 2 (s.readReg64 .x1).toNat (s.readReg64 .x2).toNat) := by
   simp only [call, h8, h0]; rfl
 
-/-- **So its bytes extend stderr**, whether the call returns or `SIGPIPE` kills the process after
-them. -/
+/-- **So, for the same fixed `x8` and `x0`, every `SvcStep` successor's trace extends the state's
+by bytes written to stderr**, whether the call returns or `SIGPIPE` kills the process after them. -/
 theorem wide_fd_stderr (s : State) (h8 : s.readReg64 x8 = 64#64) (h0 : s.readReg64 x0 = 0x100000002#64)
     {page : Nat} {s' : State} (h : SvcStep page s s') :
     ∃ bytes : List UInt8, s'.trace = s.trace ++ bytes.map fun b => .writeByte .stderr b.toBitVec := by

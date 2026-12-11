@@ -4,11 +4,14 @@ import ConcreteChecks.NativeImage.Fixtures
 /-!
 # ELF64 reader controls on the real slice-0 images (R-0754)
 
-Every control evaluates the reader the checker uses (`Elf64.parseWith`) on bytes derived from a
+Every control evaluates the reader the checker uses (`Elf64.parseWith`) on one of three inputs: a
 committed fixture image, the compiler's real output (`ConcreteChecks.NativeImage.Fixtures`, which
-`scripts/checks/compiler/native_image_census.lean` checks against the image files, which in turn
-are checked against a fresh build of the current tree): the whole image, the image with header
-fields patched, or, for the two reviewers' reproducers, a synthetic header; some controls supply
+`scripts/checks/compiler/native_image_census.lean` checks against the image files; the images are
+compared with a fresh build of the current tree by that script on a host that builds a census
+target, and otherwise by each target's nix-package job, as `Concrete.NativeImage.Census` states);
+such an image with header fields patched;
+or, for the two reviewers' reproducers only (`claudeB1`, `agy1`), a synthetic header built from
+field values (`ehdr`, `phdrRow`), not derived from any fixture's bytes. Some controls supply
 another file size or profile. The positive controls carry the parse to any `ByteArray` holding
 the image (`Accepts`, through `Elf64.parse_ok_of_get`). The kernel decides each parse
 (`decide +kernel`); nothing is assumed. Images are `LEBytes` (one little-endian number), so the
@@ -19,10 +22,13 @@ their target, the four aarch64 images also for 16 and 64 KiB pages (they are lin
 pages), and for the accepted x86-64 `answer` LCB image the soundness lemmas give an executable
 entry, W^X, the kernel's `AT_PHDR` and the header table's bytes in memory.
 
-Negative controls patch a real image's header (one field, or the fields one rule reads
-together, such as a row's `p_filesz` and `p_memsz`), or read it with another profile or file size,
-and require the reader's exact verdict: the first refusal `parseWith` reaches. An exact first
-refusal does not show that no later rule would also refuse the input. The two reviewers'
+Negative controls other than the two reproducers patch a real image's header, or read it with
+another profile or file size, and require the reader's exact verdict: the first refusal
+`parseWith` reaches. A patch can change one field or several, in one row or across rows and
+header fields read by different rules: `extraLoad` and `tls` rewrite a whole row, its type
+included; `tls_duplicate` also changes row 0's type; `armSmallPages` and `arm_align_disagrees`
+move the text row and `e_entry` together. An exact first refusal does not show that no later rule
+would also refuse the input. The two reviewers'
 `AT_PHDR` reproducers are replayed verbatim and refused.
 -/
 
@@ -296,7 +302,7 @@ def phdrRow (acc i type flags offset vaddr filesz memsz align : Nat) : Nat :=
     (row i + 16) 8 vaddr) (row i + 32) 8 filesz) (row i + 40) 8 memsz) (row i + 48) 8 align
 
 /-- Claude round-1 reproducer B1, verbatim: A `PT_LOAD` R at `0x200000` (file 0..`0x200`, holds the
-table at 64..288); B `PT_LOAD` R at `0x300000` (file 0..100, contains `e_phoff` only); C `PT_LOAD`
+table at 64..288); B `PT_LOAD` R at `0x300000` (file 0..100, contains `e_phoff` and only part of the table); C `PT_LOAD`
 R+X at `0x401000`; `PT_GNU_STACK`. Linux's `AT_PHDR` is B's `0x300040`; round 1 accepted the image
 with `0x200040`. -/
 def claudeB1 : LEBytes :=
@@ -305,7 +311,7 @@ def claudeB1 : LEBytes :=
     3 PT_GNU_STACK 6 0 0 0 0 0, 288⟩
 
 /-- agy round-1 reproducer 1, verbatim: row 0 `PT_LOAD` R at `0x200000` (file 0..`0x200`), row 1
-`PT_LOAD` R+X at `0x201000` (file 0..`0x80`, contains `e_phoff` only), `PT_GNU_STACK`, `PT_NULL`,
+`PT_LOAD` R+X at `0x201000` (file 0..`0x80`, contains `e_phoff` and only part of the table), `PT_GNU_STACK`, `PT_NULL`,
 entry `0x201000`, 512 bytes. -/
 def agy1 : LEBytes :=
   ⟨phdrRow (phdrRow (phdrRow (ehdr 0x201000 4) 0 PT_LOAD 4 0 0x200000 0x200 0x200 0x1000)

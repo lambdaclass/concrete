@@ -106,6 +106,24 @@ the Lean definition; the statements are withdrawn, and this list records only wh
   the trusted-base row says that the launch premise is indexed by page size and restricts the
   executions the controls quantify over, rather than being their premise. No definition or theorem
   changed.
+- Round 18 (coordinator brief): the write-loop header states the premises of `inst_at` and
+  `exit_at` (the code check, a running status, `Frame` and the program counter; no alignment); the
+  `WritePolicy.progress` documentation says that readability is of the bytes each policy selects,
+  so `.full` and `.upTo` can differ on a partly readable buffer; the `RunControls.returns`
+  documentation describes the step sequence `detRun` computes and the uniqueness of each step when
+  taken, not a prefix every execution shares; the ELF reader's accepted-image list includes the
+  profile check, the magic, `e_ident[EI_VERSION]`, `e_version`, `e_ehsize` and `e_phentsize`; the
+  ELF controls header separates the two synthetic reproducers from fixture-derived inputs; the
+  width controls' comments give their fixed register values; the decoder plan's `safe` clause
+  separates progress from fault exclusion and its `terminates` clause separates finite executions
+  from maximal ones; the no-libc proposal separates attempting the trap diagnostic from delivering
+  it. A second pass over the 62 audit entries corrected the remaining spots: the `codeByte_cell`
+  documentation says that the machine reads the loaded byte; `decodedAt`, `llvmBody` and `lcbBody`
+  are described as a decode and expected tables; the ELF controls header states how far patches
+  reach and where the images are rebuilt; the run controls' `vdso0` and `runsQuiet` comments; the
+  census script's per-target policies and what its `crossCheck` compares; the census's `adrp`
+  page map; the decoder plan's step 3; and the entry module's claim about its lemmas. No
+  definition or theorem changed.
 
 <a id="decided-2026-12-10-vendored-import-fidelity"></a>
 ## Decided 2026-12-10 — Vendored definitions under import fidelity

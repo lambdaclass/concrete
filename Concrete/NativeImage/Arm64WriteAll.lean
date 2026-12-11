@@ -19,8 +19,9 @@ loop once, for every schedule, by following the vendored evaluator on symbolic s
   `writeStub` is the `write` stub, `exitCall` and `exitStub` the return path to `_exit`.
 - `Body`: a table checked in memory (`codeAt`) and a 16-byte-aligned frame base; `Body.inst`,
   `Body.ldr64`, … conclude `AllReady` at a state at one instruction of it from `AllReady` at its
-  successors, the state's frame (`Frame`) a separate premise (`inst_at`, `exit_at` take the code
-  check alone, without `Body`'s alignment).
+  successors, the state's frame (`Frame`) a separate premise. `inst_at` and `exit_at` take the
+  code check `codeAt M B tbl = true` in place of `Body` and no alignment premise; their `ha` is the
+  state's running status, `Frame M S F s.mem` and program counter `B + off`.
 - `LlvmHead`, `LcbHead`: the loop head with `j` of the `n` bytes delivered: the frame slots holding
   `buf + j`, `n - j` and the return address, the trace extended by the first `j` bytes.
 - `llvm_iter`, `lcb_iter`: one iteration: from a continuation giving bounded `AllReady` at the
@@ -48,7 +49,8 @@ namespace Concrete.NativeImage.Arm64WriteAll
 open Arm64
 open Concrete.NativeImage.Arm64Svc Concrete.NativeImage.Arm64Run Concrete.NativeImage.Arm64Sym
 
-/-- The LLVM backend's `concrete_rt_write_all`, offsets from its entry; `wr` is the `bl` to `write`. -/
+/-- The expected instruction table of the LLVM backend's `concrete_rt_write_all`, offsets from its
+entry, which `codeAt` compares with memory; `wr` is the `bl` to `write`. -/
 def llvmBody (wr : BitVec 64) : List (Nat × Instr) := [
   (0x00, .addSubImm .W64 .SUB .sp .sp 0x040#12 false),
   (0x04, .str .X64 (.gpr 0x1e#5) (.Offset .sp 0x30#64)),
@@ -368,7 +370,8 @@ theorem llvm_writeAll {R wr : BitVec 64} {buf n bk : Nat} {bytes : List UInt8}
   refine llvm_loop cx hk 0 _ (Nat.zero_le _) ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals simp (maxDischargeDepth := 16) [*, writeEvents_nil]
 
-/-- The LCB backend's `concrete_rt_write_all`, offsets from its entry; `wr` is the `bl` to `write`. -/
+/-- The expected instruction table of the LCB backend's `concrete_rt_write_all`, offsets from its
+entry, which `codeAt` compares with memory; `wr` is the `bl` to `write`. -/
 def lcbBody (wr : BitVec 64) : List (Nat × Instr) := [
   (0x00, .addSubImm .W64 .SUB .sp .sp 0x060#12 false),
   (0x04, .str .X64 (.gpr 0x1e#5) (.Offset .sp 0x58#64)),

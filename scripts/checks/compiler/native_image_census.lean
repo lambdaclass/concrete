@@ -28,12 +28,14 @@ instruction address), an incomplete closure and any difference fail.
 
 **The images are the ones the current tree builds.** By the host's `CONCRETE_NATIVE_TARGET` (set
 by `nix develop`), the check rebuilds the four images of each target `builtTargets` selects (both
-targets on `x86_64-linux`, aarch64-linux only on `aarch64-linux`, none on another host) from
+targets on an `x86_64-linux` host, only aarch64-linux on an `aarch64-linux` host, none on another
+host) from
 `tests/slice0/answer.con` (checked route) and `tests/slice0/trap.con` (unchecked route) the way
 `concrete build` does: the registered backend outputs (`Driver.loadRun` at the production
 profile, as the Nix package's fixtures are emitted) through the native plans (`Native.llvmPlan`,
-`Native.lcbPlan`) run by the build runner under the pinned policy (`Native.runAccepted`,
-`CONCRETE_NATIVE_POLICY`), and requires them byte-identical to the committed images. `--update`
+`Native.lcbPlan`) run by the build runner (`Native.runAccepted`) under the target's pinned policy
+(`CONCRETE_NATIVE_POLICY` for x86-64; `CONCRETE_NATIVE_POLICY_AARCH64_LINUX` for aarch64, which
+must be the freestanding policy; `builtTargets`), and requires them byte-identical to the committed images. `--update`
 writes the rebuilt images first. A target's images this host does not rebuild are compared with a
 fresh native build by the Nix package check of that target (`nix/QualifyPolicy.lean`, the `nix-package` CI job).
 
@@ -263,8 +265,10 @@ def parseTextSections (text : String) : List (Nat × Nat) :=
     | _ => none
 
 /-- Cross-check one image's census with objdump's disassembly. Inside the executable sections
-objdump disassembles, the census and objdump have the same instruction boundaries, lengths and
-unknown words; the census decodes the file bytes of executable segments outside those sections too
+objdump disassembles, the census's instruction addresses and objdump's are the same; at each,
+the census's length equals objdump's parsed length (on x86-64 the number of bytes objdump prints,
+on aarch64 the constant 4, so there it checks nothing), the two agree on whether the word is
+known, and on aarch64 on whether it is `udf`; the census decodes the file bytes of executable segments outside those sections too
 (padding, and headers a segment maps), which objdump does not print, and none of them may be
 reachable. Returns the form → mnemonics observed, for the per-target functional check, or an error
 message. -/

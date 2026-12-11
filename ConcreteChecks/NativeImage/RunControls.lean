@@ -100,7 +100,7 @@ open Concrete.NativeImage.Arm64Svc Concrete.NativeImage.Arm64Run Concrete.Native
 open Concrete.NativeImage.Arm64WriteAll
 open ConcreteChecks.NativeImage.Fixtures ConcreteChecks.NativeImage.EntryControls
 
-/-- The vDSO's bytes in the run's start state (the machine never reads them here). -/
+/-- The vDSO's bytes in the run's start state: zero at every address, a fixed model choice. -/
 def vdso0 : BitVec 64 → BitVec 8 := fun _ => 0#8
 
 /-- The fuel of a deterministic stretch: more steps than any here takes. -/
@@ -235,8 +235,11 @@ theorem stops_sound {goal : State → Bool} {P : State → Prop} (hg : ∀ u, go
     exact (hall (b := 0) (AllReady.stop hs (hg t h.1))).mono (by omega) (fun _ h => h)
   · cases h
 
-/-- **A run through `write_all`, checked**: the executions from `s₀` share one prefix (`detRun`),
-which reaches, within `fuel` steps, a caller's `bl` whose step lands where `writeAllCall` holds
+/-- **A run through `write_all`, checked**: `detRun` computes from `s₀`, under `next page .full`,
+a sequence of steps through states where `detAt` holds, each the only `Step` successor of its state
+when that step is taken (`det_step`); executions from `s₀` need not take all of them (a `ReadyRun`
+of zero steps is one). The sequence reaches, within `fuel` steps, a caller's `bl` whose step lands
+where `writeAllCall` holds
 (`callsWriteAll`: the code of `be`'s `write_all` and its `write` stub at the `bl`'s decoded target,
 the stack frame, and the buffer's separation from that frame and its `MAX_RW_COUNT` bound), and
 `tailAt` holds at its return address; separately, the buffer's `x1` bytes at `x0` are readable in
@@ -248,8 +251,8 @@ trace as writes to fd 2 and its status set to the tail's status for `code`; and 
 its premise `hg` asks that `P` hold of every state with the same status and trace as a state
 satisfying `goal`, so a `goal` that reads registers, memory or the program counter checks the
 constructed state, not the stopped one. The entry of `write_all` is the target of the `bl` the run
-decodes, not an input. Uniqueness covers that prefix through the `bl` only: past it, executions can
-differ (at a `write` to fd 2, `StderrReady` can admit more than one delivery count). -/
+decodes, not an input. Uniqueness covers the steps of that sequence through the `bl` only: past it,
+executions can differ (at a `write` to fd 2, `StderrReady` can admit more than one delivery count). -/
 def returns (be : Backend) (tail : Tail) (code : Nat) (goal : State → Bool) (s₀ : State) : Bool :=
   match detRun page (callsWriteAll be page) fuel s₀ with
   | some (m, c) =>
@@ -298,7 +301,9 @@ reach has a step under the premise, every stopped state they reach exited as `co
 def Runs (image : LEBytes) (l : Launch) (code : Nat) (stdout stderr : List UInt8) : Prop :=
   Launched image l (EveryReadyRun (Exits code stdout stderr))
 
-/-- The check behind `Runs` for an image that makes no `write`. -/
+/-- The check behind `Runs` by `stops`: it holds only when `detRun` follows the run to a stopped
+state without meeting a `write` (`detAt` is false there), so it is used for images whose fixture run
+makes none. -/
 def runsQuiet (image : LEBytes) (l : Launch) (code : Nat) (stdout stderr : List UInt8) : Bool :=
   launched image l (stops (exits code stdout stderr))
 
