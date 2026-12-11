@@ -40,3 +40,5 @@ import ConcreteSpec.Admission
 import ConcreteSpec.Admission.Controls
 import ConcreteSpec.IntegratedCore
 import ConcreteSpec.CoreEquations
+import ConcreteSpec.Conformance
+import ConcreteSpec.Conformance.Slice1

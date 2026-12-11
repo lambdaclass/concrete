@@ -1037,6 +1037,89 @@ ConcreteSpec.Cleanup.unwound.eq_4
 ConcreteSpec.Cleanup.unwound.eq_5	
 ConcreteSpec.Cleanup.unwound.eq_6	
 ConcreteSpec.Cleanup.unwound_prefix	propext
+ConcreteSpec.Conformance.Case.holds_first_refusal	Classical.choice Quot.sound propext
+ConcreteSpec.Conformance.Case.holds_refused	Classical.choice Quot.sound propext	+1 simp auxiliaries
+ConcreteSpec.Conformance.Case.mk.inj	
+ConcreteSpec.Conformance.Case.mk.injEq	propext
+ConcreteSpec.Conformance.Case.mk.sizeOf_spec	
+ConcreteSpec.Conformance.Case.refusedRule?.eq_1	propext
+ConcreteSpec.Conformance.Expectation.aborts.inj	
+ConcreteSpec.Conformance.Expectation.aborts.injEq	propext
+ConcreteSpec.Conformance.Expectation.aborts.sizeOf_spec	
+ConcreteSpec.Conformance.Expectation.refused.inj	
+ConcreteSpec.Conformance.Expectation.refused.injEq	propext
+ConcreteSpec.Conformance.Expectation.refused.sizeOf_spec	
+ConcreteSpec.Conformance.Expectation.returns.inj	
+ConcreteSpec.Conformance.Expectation.returns.injEq	propext
+ConcreteSpec.Conformance.Expectation.returns.sizeOf_spec	
+ConcreteSpec.Conformance.File.manifest.sizeOf_spec	
+ConcreteSpec.Conformance.File.ofNat_ctorIdx	
+ConcreteSpec.Conformance.File.source.sizeOf_spec	
+ConcreteSpec.Conformance.Related.mk.inj	
+ConcreteSpec.Conformance.Related.mk.injEq	propext
+ConcreteSpec.Conformance.Related.mk.sizeOf_spec	
+ConcreteSpec.Conformance.Slice1.cases._proof_1	Quot.sound propext
+ConcreteSpec.Conformance.Slice1.cases._proof_10	Quot.sound propext
+ConcreteSpec.Conformance.Slice1.cases._proof_11	Quot.sound propext
+ConcreteSpec.Conformance.Slice1.cases._proof_12	Quot.sound propext
+ConcreteSpec.Conformance.Slice1.cases._proof_2	Quot.sound propext
+ConcreteSpec.Conformance.Slice1.cases._proof_3	Quot.sound propext
+ConcreteSpec.Conformance.Slice1.cases._proof_4	Quot.sound propext
+ConcreteSpec.Conformance.Slice1.cases._proof_5	Quot.sound propext
+ConcreteSpec.Conformance.Slice1.cases._proof_6	Quot.sound propext
+ConcreteSpec.Conformance.Slice1.cases._proof_7	Quot.sound propext
+ConcreteSpec.Conformance.Slice1.cases._proof_8	Quot.sound propext
+ConcreteSpec.Conformance.Slice1.cases._proof_9	Quot.sound propext
+ConcreteSpec.Conformance.Slice1.suite_cites_required	Quot.sound propext
+ConcreteSpec.Conformance.Slice1.suite_wellFormed	Classical.choice Quot.sound propext
+ConcreteSpec.Conformance.Span.mk.inj	
+ConcreteSpec.Conformance.Span.mk.injEq	propext
+ConcreteSpec.Conformance.Span.mk.sizeOf_spec	
+ConcreteSpec.Conformance.Suite.mk.inj	
+ConcreteSpec.Conformance.Suite.mk.injEq	propext
+ConcreteSpec.Conformance.Suite.mk.sizeOf_spec	
+ConcreteSpec.Conformance.Verdict.admitted.sizeOf_spec	
+ConcreteSpec.Conformance.Verdict.refused.inj	
+ConcreteSpec.Conformance.Verdict.refused.injEq	propext
+ConcreteSpec.Conformance.Verdict.refused.sizeOf_spec	
+ConcreteSpec.Conformance.Verdict.unlocated.inj	
+ConcreteSpec.Conformance.Verdict.unlocated.injEq	propext
+ConcreteSpec.Conformance.Verdict.unlocated.sizeOf_spec	
+ConcreteSpec.Conformance.instDecidableEqCase.decEq._proof_1	
+ConcreteSpec.Conformance.instDecidableEqCase.decEq._proof_2	
+ConcreteSpec.Conformance.instDecidableEqCase.decEq._proof_3	
+ConcreteSpec.Conformance.instDecidableEqCase.decEq._proof_4	
+ConcreteSpec.Conformance.instDecidableEqCase.decEq._proof_5	
+ConcreteSpec.Conformance.instDecidableEqCase.decEq._proof_6	
+ConcreteSpec.Conformance.instDecidableEqExpectation.decEq._proof_1	
+ConcreteSpec.Conformance.instDecidableEqExpectation.decEq._proof_10	
+ConcreteSpec.Conformance.instDecidableEqExpectation.decEq._proof_11	
+ConcreteSpec.Conformance.instDecidableEqExpectation.decEq._proof_12	
+ConcreteSpec.Conformance.instDecidableEqExpectation.decEq._proof_13	
+ConcreteSpec.Conformance.instDecidableEqExpectation.decEq._proof_14	
+ConcreteSpec.Conformance.instDecidableEqExpectation.decEq._proof_15	
+ConcreteSpec.Conformance.instDecidableEqExpectation.decEq._proof_2	
+ConcreteSpec.Conformance.instDecidableEqExpectation.decEq._proof_3	
+ConcreteSpec.Conformance.instDecidableEqExpectation.decEq._proof_4	
+ConcreteSpec.Conformance.instDecidableEqExpectation.decEq._proof_5	
+ConcreteSpec.Conformance.instDecidableEqExpectation.decEq._proof_6	
+ConcreteSpec.Conformance.instDecidableEqExpectation.decEq._proof_7	
+ConcreteSpec.Conformance.instDecidableEqExpectation.decEq._proof_8	
+ConcreteSpec.Conformance.instDecidableEqExpectation.decEq._proof_9	
+ConcreteSpec.Conformance.instDecidableEqFile._proof_1	
+ConcreteSpec.Conformance.instDecidableEqFile._proof_2	
+ConcreteSpec.Conformance.instDecidableEqRelated.decEq._proof_1	
+ConcreteSpec.Conformance.instDecidableEqRelated.decEq._proof_2	
+ConcreteSpec.Conformance.instDecidableEqRelated.decEq._proof_3	
+ConcreteSpec.Conformance.instDecidableEqSpan.decEq._proof_1	
+ConcreteSpec.Conformance.instDecidableEqSpan.decEq._proof_2	
+ConcreteSpec.Conformance.instDecidableEqSpan.decEq._proof_3	
+ConcreteSpec.Conformance.instDecidableEqSpan.decEq._proof_4	
+ConcreteSpec.Conformance.owed_admitted	propext
+ConcreteSpec.Conformance.owed_sound	Classical.choice Quot.sound propext
+ConcreteSpec.Conformance.refusalMatches._sparseCasesOn_3.else_eq	propext
+ConcreteSpec.Conformance.refusalMatches.eq_1	Quot.sound propext
+ConcreteSpec.Conformance.refusalMatches.eq_2	Quot.sound propext
 ConcreteSpec.Core.AList.erase.eq_1	
 ConcreteSpec.Core.AList.erase.eq_2	
 ConcreteSpec.Core.AList.erase.eq_def	
@@ -9591,6 +9674,14 @@ _private.ConcreteSpec.Admission.Statics.0.ConcreteSpec.Admission.bindTypes.match
 _private.ConcreteSpec.Admission.Statics.0.ConcreteSpec.Admission.bindTypes.match_3.eq_1	
 _private.ConcreteSpec.Admission.Statics.0.ConcreteSpec.Admission.bindTypes.match_3.eq_2	
 _private.ConcreteSpec.Admission.Statics.0.ConcreteSpec.Admission.bindTypes.match_3.eq_3	
+_private.ConcreteSpec.Conformance.0.ConcreteSpec.Conformance.owed.match_1.eq_1	
+_private.ConcreteSpec.Conformance.0.ConcreteSpec.Conformance.owed.match_1.eq_2	
+_private.ConcreteSpec.Conformance.0.ConcreteSpec.Conformance.owed.match_3.eq_1	
+_private.ConcreteSpec.Conformance.0.ConcreteSpec.Conformance.owed.match_3.eq_2	
+_private.ConcreteSpec.Conformance.0.ConcreteSpec.Conformance.owed.match_5.eq_1	
+_private.ConcreteSpec.Conformance.0.ConcreteSpec.Conformance.owed.match_5.eq_2	
+_private.ConcreteSpec.Conformance.0.ConcreteSpec.Conformance.refusalMatches.match_3.eq_1	propext
+_private.ConcreteSpec.Conformance.0.ConcreteSpec.Conformance.refusalMatches.match_3.eq_2	propext
 _private.ConcreteSpec.CoreEquations.0.List.any.match_1.eq_1	
 _private.ConcreteSpec.CoreEquations.0.List.any.match_1.eq_2	
 _private.ConcreteSpec.CoreEquations.0.List.scanAuxM.go.match_1.eq_1	

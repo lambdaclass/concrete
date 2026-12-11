@@ -40,6 +40,7 @@ import ConcreteSpec.Spec.Rules
 import ConcreteSpecEvidence.ExecExamples
 import ConcreteSpecEvidence.Rules
 import ConcreteSpecEvidence.Slice1Source
+import ConcreteChecks.Conformance.Export
 
 open ConcreteSpec.Core (PremiseId)
 open ConcreteSpec.Project
@@ -673,33 +674,29 @@ private theorem admitted {input : Concrete.Stages.Input} (parsed : ParsedSource 
   ⟨⟨parsed.tokens, parsed.ast, parsed.lexed, parsed.derives, lowered⟩,
     (ConcreteSpec.check_iff _).mp checked⟩
 
-private inductive Expected where
-  | exit (code : Nat)
-  | abort (line column : Nat) (site : Nat)
-  | unknownStruct (name : String) (line column : Nat)
-  | moved (position binding line column : Nat)
-  | overflow (position line column : Nat) (orderControl : Bool := false)
+/-- The checked-in published suite, which the Lean semantics runner reads. -/
+private def suitePath : System.FilePath := "conformance/slice1.jsonl"
 
-private def cases : List (String × Expected) :=
-  [("zero", .exit 0), ("ordinary-134", .exit 134), ("maximum", .exit 255),
-   ("addition", .exit 42), ("nested-addition", .exit 10), ("copy-reuse", .exit 42),
-   ("wildcard-copy", .exit 0), ("fresh-destructure", .exit 1), ("consume", .exit 2),
-   ("move-chain", .exit 42), ("two-structs", .exit 3), ("abort", .abort 2 3 0),
-   ("consume-abort", .abort 5 3 2), ("add-abort", .abort 3 3 1),
-   ("overflow", .overflow 0 2 14), ("bound-overflow", .overflow 0 2 19),
-   ("right-overflow", .overflow 1 2 25), ("first-overflow", .overflow 0 2 15 true),
-   ("use-after-move", .moved 2 0 5 19),
-   ("unknown-destructure", .unknownStruct "S" 2 7),
-   ("unknown-destructure-after-bind", .unknownStruct "T" 3 7)]
+/-- The source file name every case's source is loaded as. -/
+private def sourcePath : String := Conformance.File.source.name
 
-private def atLocation (input : Concrete.Stages.Input) (span : ConcreteSpec.Surface0.Span)
-    (line column width : Nat) : Bool :=
-  if h : span.start ≤ input.file.length then
-    let pos := input.file.positionAt span.start h
-    span.fileId == input.fileId && span.line == line && span.column == column &&
-      span.stop == span.start + width && span.stop ≤ input.file.length &&
-      pos.line == line && pos.column == column
-  else false
+private def load (text : String) : Option Concrete.Stages.Input :=
+  match Concrete.Stages.Input.load sourcePath text.toUTF8 with
+  | .ok input => some input
+  | .error _ => none
+
+/-- The registered front end, as the source program a case's bytes denote. -/
+private def frontEnd (text : String) : Option Surface1.SourceProgram := do
+  let input ← load text
+  return (← parse input).ast
+
+/-- A produced span is the expected byte range of the case's source, at the line and column its
+text gives the start. -/
+private def atSpan (text : ConcreteSpec.Core.SourceText) (input : Concrete.Stages.Input)
+    (span : ConcreteSpec.Surface0.Span) (expected : Conformance.Span) : Bool :=
+  expected.file == .source && span.fileId == input.fileId && span.start == expected.start &&
+    span.stop == expected.stop && span.line == text.lineAt expected.start &&
+    span.column == text.columnAt expected.start
 
 private def checkOrderControl (source : Slice1Source.Result) (out : Surface1.Elaborated) : IO Unit := do
   let some swapped := swapFirstOperands out | throw (IO.userError "missing arithmetic temporaries")
@@ -710,101 +707,133 @@ private def checkOrderControl (source : Slice1Source.Result) (out : Surface1.Ela
       swapped.sites.lookup ⟨0⟩ = some rhs ∧ lhs ≠ rhs))
   expect "swapped order refused by the located comparison" (!agrees source swapped)
 
-private def checkMoveControl (source : Slice1Source.Result) (out : Surface1.Elaborated) : IO Unit := do
+/-- Without its first consumption, the use-after-move program's Core runs to its base's return. -/
+private def checkMoveControl (source : Slice1Source.Result) (out : Surface1.Elaborated)
+    (status : Nat) : IO Unit := do
   let some skipped := dropFirstConsumption out | throw (IO.userError "missing consuming destructure")
   expect "move control original agrees" (agreesOutcome source out.sites (coreOutcome out))
-  expect "omitting move consumption lets Core reach return" (decide (skipped = .done (.returned 0)))
+  expect "omitting move consumption lets Core reach the base's return"
+    (match skipped with
+     | .done (.returned value) => value.val == status
+     | _ => false)
   expect "dropped consumption refused by the same comparison" (!agreesOutcome source out.sites skipped)
 
-private def checkCoreRefusal (input : Concrete.Stages.Input) (out : Surface1.Elaborated)
-    (position : Nat) (locus : ConcreteSpec.Admission.Locus) (reason : ConcreteSpec.Admission.Reason)
-    (rule : RuleId) (line column : Nat) : IO Unit := do
-  let some cause@(.core _ _ _ refusal) := Reference.slice1OperationRefusal out
-    | throw (IO.userError "expected located Core admission refusal")
-  expect "Core refusal kind and position" (decide (refusal = .atPosition position locus reason))
-  expect "Core refusal rule and revision" (decide (cause.rule = rule))
-  expect "Core refusal primary location" (atLocation input cause.primary.surface line column 1)
-  expect "planted wrong primary location refused" (!atLocation input cause.primary.surface line (column + 1) 1)
+/-- The reference driver's located Core refusal (`Reference.slice1OperationRefusal`, which locates
+unproven additions and moved reads) agrees with the case, and a planted wrong location does not. -/
+private def checkReferenceRefusal (text : ConcreteSpec.Core.SourceText) (input : Concrete.Stages.Input)
+    (out : Surface1.Elaborated) (rule : RuleId) (primary : Conformance.Span) : IO Unit := do
+  let some cause := Reference.slice1OperationRefusal out
+    | throw (IO.userError "expected the reference driver's located Core refusal")
+  expect "reference refusal rule and revision" (decide (cause.rule = rule))
+  expect "reference refusal primary location" (atSpan text input cause.primary.surface primary)
+  expect "planted wrong primary location refused"
+    (!atSpan text input cause.primary.surface { primary with start := primary.start + 1 })
 
-private def checkLowered (path : String) (expected : Expected) (input : Concrete.Stages.Input)
-    (parsed : ParsedSource input) (out : Surface1.Elaborated)
-    (lowered : Surface1.elaborateChecked parsed.ast = .ok out) : IO Unit := do
-  let source := Slice1Source.run parsed.ast
-  expect "source agrees with Core execution" (agrees source out)
+/-- The compiler reference's run of an admitted case: the launcher executes the same Core, and its
+observation is the expected exit or abort. -/
+private def checkReferenceRun (text : ConcreteSpec.Core.SourceText) (input : Concrete.Stages.Input)
+    (parsed : ParsedSource input)
+    (out : Surface1.Elaborated) (lowered : Surface1.elaborateChecked parsed.ast = .ok out)
+    (expected : Conformance.Expectation) : IO Unit := do
+  if hc : ConcreteSpec.check out.core = true then
+    have helab : Surface1.elaborate parsed.ast = some out := congrArg Except.toOption lowered
+    have _admission := admitted parsed out helab hc
+    pure ()
+  else throw (IO.userError "expected admission")
+  let some component := Reference.Component.ofChecked out.core
+    | throw (IO.userError "reference launcher refused admission")
+  let launcher : Reference.Launcher := ⟨component⟩
+  let observed := launcher.run (out.resolveSite input.file.path) (out.core.body.length + 1)
+  expect "reference driver executes the same Core" (decide (observed.outcome = coreOutcome out))
   match expected with
-  | .overflow position line column orderControl =>
-    checkCoreRefusal input out position .operation .additionOverflowUnproven
-      ⟨``ConcreteSpec.ProgramPermitted, 1⟩ line column
-    expect "unchecked overflow agrees at its operator" (agrees source out)
-    if orderControl then checkOrderControl source out
-  | .moved position binding line column =>
-    checkCoreRefusal input out position (.operand 0) (.movedBinding ⟨binding⟩)
-      ⟨``ConcreteSpec.Core.OwnershipRule.ReadAllowed, 1⟩ line column
-    expect "source observes the consumed slot" (decide (source = .stuck .movedRead))
-    checkMoveControl source out
-  | .exit _ | .abort .. =>
-    if hc : ConcreteSpec.check out.core = true then
-      have helab : Surface1.elaborate parsed.ast = some out :=
-        congrArg Except.toOption lowered
-      have _admission := admitted parsed out helab hc
-      pure ()
-    else throw (IO.userError "expected admission")
-    let some component := Reference.Component.ofChecked out.core
-      | throw (IO.userError "reference launcher refused admission")
-    let launcher : Reference.Launcher := ⟨component⟩
-    let observed := launcher.run (out.resolveSite input.file.path) (out.core.body.length + 1)
-    expect "reference driver executes the same Core" (decide (observed.outcome = coreOutcome out))
-    match expected with
-    | .exit code =>
-      expect "normal exit observation"
-        (match observed.observation with
-         | some (.returned status stderr) => status.toNat == code && stderr.isEmpty
-         | _ => false)
-    | .abort line column id =>
-      let .done (.trapped .abort span) := source | throw (IO.userError "expected source abort")
-      expect "explicit abort observation"
-        (match observed.observation with
-         | some (.trapped 134 .abort site _) => site.id == ⟨id⟩
-         | _ => false)
-      expect "abort call location" (atLocation input span line column 5)
-      let some result := Surface1.processResult input.file.path out observed.outcome
-        | throw (IO.userError "reference abort result has no site")
-      expect "abort process result"
-        (result.status == 134 && result.stdout.isEmpty &&
-          result.stderr.data ==
-            s!"concrete: trap: abort at {path}:{line}:{column} (site {id})\n".toUTF8.data)
-    | _ => unreachable!
-  | .unknownStruct .. => unreachable!
+  | .returns status =>
+    expect "normal exit observation"
+      (match observed.observation with
+       | some (.returned code stderr) => code.toNat == status && stderr.isEmpty
+       | _ => false)
+  | .aborts call =>
+    let .abort site := out.core.ending | throw (IO.userError "expected an aborting body")
+    let line := text.lineAt call.start
+    let column := text.columnAt call.start
+    expect "explicit abort observation"
+      (match observed.observation with
+       | some (.trapped 134 .abort observedSite _) => observedSite.id == site
+       | _ => false)
+    let some result := Surface1.processResult input.file.path out observed.outcome
+      | throw (IO.userError "reference abort result has no site")
+    expect "abort process result"
+      (result.status == 134 && result.stdout.isEmpty &&
+        result.stderr.data ==
+          s!"concrete: trap: abort at {sourcePath}:{line}:{column} (site {site.id})\n".toUTF8.data)
+  | .refused .. => throw (IO.userError "an admitted case expects a refusal")
 
-private def checkFile (name : String) (expected : Expected) : IO Unit := do
-  let path := s!"tests/slice1/{name}.con"
-  let bytes ← IO.FS.readBinFile path
-  let .ok input := Concrete.Stages.Input.load path bytes
-    | throw (IO.userError "source could not be loaded")
+/-- Run one case: the Lean semantics' verdict (`Case.holds` through the registered front end), then
+the compiler reference's agreement where it applies. -/
+private def runCase (c : Conformance.Case) : IO Unit := do
+  expect "the Lean semantics gives the expected outcome" (c.holds frontEnd)
+  if let .refused rule kind primary related := c.expect then
+    let shifted := { primary with start := primary.start + 1 }
+    expect "a planted wrong primary location does not hold"
+      (!{ c with expect := .refused rule kind shifted related }.holds frontEnd)
+    expect "a planted wrong refusal kind does not hold"
+      (!{ c with expect := .refused rule (kind ++ "-planted") primary related }.holds frontEnd)
+  if let some manifest := c.manifest then
+    if (Project.Manifest.decodeV0_1Policy manifest).toBool = false then return
+  let some input := load c.source | throw (IO.userError "source could not be loaded")
   let some parsed := parse input | throw (IO.userError "registered front end refused source")
-  let lowering := Surface1.elaborateChecked parsed.ast
-  if let .unknownStruct tag line column := expected then
-    let .error refusal@(.core _ primary _ (.atPosition _ _ (.unknownStruct actual))) := lowering
-      | throw (IO.userError "expected unknown destructured struct")
-    expect "unknown-struct refusal kind and subject" (actual.text == tag)
-    expect "unknown-struct refusal rule and revision"
-      (decide (refusal.rule = ⟨``Surface1.StructDeclared, 1⟩))
-    expect "unknown-struct refusal primary location"
-      (atLocation input primary.surface line column tag.length)
-    return
   match hl : Surface1.elaborateChecked parsed.ast with
-  | .error _ => throw (IO.userError "reference elaboration refused source")
-  | .ok out => checkLowered path expected input parsed out hl
+  | .error _ =>
+    expect "only a preparation refusal stops elaboration"
+      (match c.expect with
+       | .refused rule .. => rule.val == Surface1.structDeclaredRule
+       | _ => false)
+  | .ok out =>
+    let source := Slice1Source.run parsed.ast
+    expect "source agrees with Core execution" (agrees source out)
+    let text := Conformance.sourceText c.source
+    match c.expect with
+    | .refused rule kind primary _ =>
+      -- The reference driver locates unproven additions and moved reads.
+      if kind == "addition-overflow-unproven" || kind == "moved-binding" then
+        checkReferenceRefusal text input out rule.val primary
+      if c.id == "first-overflow" then checkOrderControl source out
+      if c.id == "use-after-move" then
+        expect "source observes the consumed slot" (decide (source = .stuck .movedRead))
+        let some base := c.base.bind fun id => Conformance.Slice1.suite.cases.find? (·.id == id)
+          | throw (IO.userError "use-after-move has no base case")
+        let .returns status := base.expect | throw (IO.userError "the base case does not return")
+        checkMoveControl source out status
+    | expected => checkReferenceRun text input parsed out hl expected
+
+/-- The rules a list of executed cases' refusals cite. -/
+private def cited (cases : List Conformance.Case) : List RuleId :=
+  (Conformance.Suite.refusedRules ⟨1, cases⟩)
 
 def run : IO Unit := do
-  let files ← (System.FilePath.mk "tests/slice1").readDir
-  let actual := files.toList.map (·.fileName)
-  let expected := cases.map (fun (name, _) => name ++ ".con")
-  expect "exact Slice 1 fixture inventory" (actual.mergeSort == expected.mergeSort)
-  for (name, outcome) in cases do
-    try checkFile name outcome
-    catch err => throw (IO.userError s!"tests/slice1/{name}.con: {err}")
-  IO.println s!"checked {cases.length} Slice 1 source fixtures"
+  let text ← IO.FS.readFile suitePath
+  expect "conformance/slice1.jsonl is the export of the Lean suite \
+    (regenerate: lake env lean --run scripts/spec/conformance.lean conformance/slice1.jsonl)"
+    (text == ConcreteChecks.Conformance.render Conformance.Slice1.suite)
+  let (header, records) ← IO.ofExcept (ConcreteChecks.Conformance.decode text)
+  let spec := ConcreteSpec.Core.specVersion
+  expect "suite header" (header == ⟨Conformance.suiteSchema, s!"{spec.major}.{spec.minor}",
+    ConcreteSpec.Project.supportedLanguage.canonical, 1, Conformance.Slice1.suite.cases.length⟩)
+  let cases := records.map (·.case)
+  let suite : Conformance.Suite := ⟨header.slice, cases⟩
+  expect "the published cases are the Lean suite's" (cases == Conformance.Slice1.suite.cases)
+  expect "distinct ids, and every mutant a one-line edit of an admitted base" suite.wellFormed
+  for record in records do
+    expect s!"{record.case.id}: listed rules are the rules it exercises"
+      (record.rules == suite.exercised record.case)
+    try runCase record.case
+    catch err => throw (IO.userError s!"{record.case.id}: {err}")
+  -- Every case ran and held, so each refused case's rule was cited by an executed refusal.
+  expect "every slice 1 rule is exercised" (Conformance.slice1Missing (cited cases) == [])
+  -- A removed exercise is reported: without its one case, the wildcard rule is missing.
+  expect "removing linear-wildcard leaves exactly WildcardPermitted@1 unexercised"
+    (Conformance.slice1Missing (cited (cases.filter (·.id != "linear-wildcard"))) ==
+      [⟨``ConcreteSpec.WildcardPermitted, 1⟩])
+  IO.println s!"checked {records.length} slice 1 conformance cases"
 
 end Slice1Corpus
 

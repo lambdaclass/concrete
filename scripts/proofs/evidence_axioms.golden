@@ -1760,28 +1760,6 @@ ConcreteSpec.Core.typed_constant_closed_example_division	propext
 ConcreteSpec.Core.typed_constant_closed_planted_unit_binding_unitTypeConsts	propext
 ConcreteSpec.Core.typed_evalConsts_refusal_example_unused_div_zero	Classical.choice Quot.sound propext
 ConcreteSpec.Core.typed_evalConsts_refusal_planted_unused_div_zero_invalidRefusalEvalConsts	Classical.choice Quot.sound propext
-ConcreteSpecEvidence.Slice1Mutations.Control.holds.eq_1	Quot.sound propext
-ConcreteSpecEvidence.Slice1Mutations.Control.mk.inj	
-ConcreteSpecEvidence.Slice1Mutations.Control.mk.injEq	propext
-ConcreteSpecEvidence.Slice1Mutations.Control.mk.sizeOf_spec	
-ConcreteSpecEvidence.Slice1Mutations.Edit.erase.inj	
-ConcreteSpecEvidence.Slice1Mutations.Edit.erase.injEq	propext
-ConcreteSpecEvidence.Slice1Mutations.Edit.erase.sizeOf_spec	
-ConcreteSpecEvidence.Slice1Mutations.Edit.insert.inj	
-ConcreteSpecEvidence.Slice1Mutations.Edit.insert.injEq	propext
-ConcreteSpecEvidence.Slice1Mutations.Edit.insert.sizeOf_spec	
-ConcreteSpecEvidence.Slice1Mutations.Edit.replace.inj	
-ConcreteSpecEvidence.Slice1Mutations.Edit.replace.injEq	propext
-ConcreteSpecEvidence.Slice1Mutations.Edit.replace.sizeOf_spec	
-ConcreteSpecEvidence.Slice1Mutations.aborting_permitted	propext
-ConcreteSpecEvidence.Slice1Mutations.controls_distinct	Quot.sound propext
-ConcreteSpecEvidence.Slice1Mutations.controls_hold	Quot.sound propext
-ConcreteSpecEvidence.Slice1Mutations.controls_refused	Classical.choice Quot.sound propext
-ConcreteSpecEvidence.Slice1Mutations.liveAtReturn._proof_1	propext
-ConcreteSpecEvidence.Slice1Mutations.positives_run	Quot.sound propext
-ConcreteSpecEvidence.Slice1Mutations.refusedWith_sound	Classical.choice Quot.sound propext
-ConcreteSpecEvidence.Slice1Mutations.returning_permitted	propext
-ConcreteSpecEvidence.Slice1Mutations.undeclaredStruct	Quot.sound propext
 ConcreteSpecEvidence.Slice1Source.source_examples_agree	Quot.sound propext
 ConcreteSpecEvidence.Slice1Source.source_examples_without_core	Quot.sound propext
 ConcreteSpecEvidence.Slice1Source.witness_agreement	Classical.choice Quot.sound propext
@@ -2195,10 +2173,6 @@ _private.ConcreteSpecEvidence.Rules.0.Option.instBEq.beq.match_1.eq_2
 _private.ConcreteSpecEvidence.Rules.0.Option.instBEq.beq.match_1.eq_3	
 _private.ConcreteSpecEvidence.Rules.0.String.Slice.instDecidableEqPos.decEq.match_1.eq_1	
 _private.ConcreteSpecEvidence.Scalar.0.ConcreteSpec.Core.ScalarEvidence.empty_width_env	propext
-_private.ConcreteSpecEvidence.Slice1Mutations.0.ConcreteSpecEvidence.Slice1Mutations.refusedWith.match_1.eq_1	
-_private.ConcreteSpecEvidence.Slice1Mutations.0.ConcreteSpecEvidence.Slice1Mutations.refusedWith.match_1.eq_2	
-_private.ConcreteSpecEvidence.Slice1Mutations.0.ConcreteSpecEvidence.Slice1Mutations.refusedWith.match_3.eq_1	
-_private.ConcreteSpecEvidence.Slice1Mutations.0.ConcreteSpecEvidence.Slice1Mutations.refusedWith.match_3.eq_2	
 instHAdd.eq_1	
 instHMul.eq_1	
 instHSub.eq_1	

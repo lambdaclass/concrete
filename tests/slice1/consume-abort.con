@@ -1,6 +1,0 @@
-struct S {}
-fn main() -> u8 {
-  let t: S = S {};
-  let S {} = move t;
-  abort();
-}

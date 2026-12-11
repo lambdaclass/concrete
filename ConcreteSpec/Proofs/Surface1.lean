@@ -106,7 +106,7 @@ open Surface0 (Span Token TokenValue Terminal TokenStream Tokenizes Position Lex
 open Core (SiteId SourcePath SourceText)
 
 private def s : Name := ⟨"S"⟩
-def sTy : Ty := .struct s
+private def sTy : Ty := .struct s
 private def decls : Decls := [⟨s, false, []⟩]
 private def slot : Slot := .val (.struct s [])
 private def abortSite : SiteId := ⟨0⟩
@@ -484,20 +484,20 @@ theorem nonempty_payload_outside_slice (a b c d e f g : Span) (names : List Decl
   intro h
   cases h
 
-def span : Span := ⟨0, 5, 1, 1, ⟨0⟩⟩
+private def span : Span := ⟨0, 5, 1, 1, ⟨0⟩⟩
 
 /-- A written program whose locations all sit at `span`; only names and structure matter to
 `SourcePermitted`. -/
-def program (decls : List String) (body : List Statement) : SourceProgram :=
+private def program (decls : List String) (body : List Statement) : SourceProgram :=
   ⟨decls.map (⟨·, span, span⟩), "main", span, body, span⟩
 
-def int (n : Nat) : Expr := .integer n none span
-def bind (name : String) (tail : LetTail) (rhs : Expr) : Statement :=
+private def int (n : Nat) : Expr := .integer n none span
+private def bind (name : String) (tail : LetTail) (rhs : Expr) : Statement :=
   .bind name tail rhs span span span
-def typed (ty : Ty) : LetTail := .typed ty span
-def destructureTail : LetTail := .destructure span
-def retAst (rhs : Expr) : Statement := .ret rhs span span
-def call (name : String) : Statement := .call name span span
+private def typed (ty : Ty) : LetTail := .typed ty span
+private def destructureTail : LetTail := .destructure span
+private def retAst (rhs : Expr) : Statement := .ret rhs span span
+private def call (name : String) : Statement := .call name span span
 private def bindingS : Statement := bind "t" (typed sTy) (.construct "S" span span)
 private def takeS : Statement := bind "S" destructureTail (.move "t" span span)
 private def ret : Statement := retAst (int 0)

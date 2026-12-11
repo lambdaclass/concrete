@@ -1,7 +1,0 @@
-struct S {}
-fn main() -> u8 {
-  let t: S = S {};
-  let u: S = move t;
-  let S {} = move u;
-  return 20 + 22;
-}
