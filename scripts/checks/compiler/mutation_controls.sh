@@ -13,8 +13,9 @@
 # (job "LLVM mutation controls (ARCH)"), in its own job so that neither it nor the manifest tests
 # crowd the other's time limit.
 #
-# Run from the repository root inside the compiler's devshell (`nix develop`). Each leg builds its
-# mutants in one bounded pool (scripts/checks/lib/mutant_build.py): as many Lean processes as the
+# Run from the repository root inside the compiler's devshell (`nix develop`). The named legs'
+# base builds run first (below: the default targets, or for llvm only its fixtures' import
+# closure). Each leg builds its mutants in one bounded pool (scripts/checks/lib/mutant_build.py): as many Lean processes as the
 # CPUs and the available memory allow under the leg's measured per-process budget
 # (CONCRETE_MUTANT_JOBS overrides the count), each with the CPUs left per process as threads. A leg
 # exits 1 on a wrong verdict and 2 on a harness error; a timeout is INCOMPLETE
@@ -57,16 +58,28 @@ gate_limits 64 40000
 python3 -I scripts/checks/lib/mutant_build.py peak-control \
   || { echo "mutation_controls: the peak conversion control failed" >&2; exit 2; }
 
-# The modules the legs load must be built first. The LLVM leg loads only its fixture's import
-# closure (scripts/checks/compiler/llvm_rendering.lean), which holds every module it mutates (the
-# harness refuses a mutation outside it), so a run of that leg alone builds that closure (`lake lean`
-# builds a file's imports, then elaborates it) and no unrelated module; other legs build the
-# default targets. The path is the harness's FIXTURES: if they differ, in a clean checkout the
-# harness finds an unbuilt `.olean` and stops with a harness error.
-build=(lake build)
-if [ "$*" = llvm ]; then build=(lake lean scripts/checks/compiler/llvm_rendering.lean); fi
-bounded_run -i /dev/null 1800 -- "${build[@]}" >"$work/lake-build.log" 2>&1 \
-  || { tail -n 200 "$work/lake-build.log" >&2; echo "mutation_controls: lake build failed" >&2; exit 1; }
+# Each leg's base build is the import closure of the files it observes, and no more. The refusal
+# and memory-exhaustion legs observe modules of every default target (ConcreteSpec, Concrete and
+# ConcreteChecks.StageInterfaces), so they build the default targets. The llvm leg observes one
+# file, llvm_fixtures (this script is its one owner and passes it to the leg), and its module graph
+# is that file's import closure: `lake setup-file` builds the closure that Lean reads from the
+# file's header, and nothing else. A base short of a module a leg loads is a harness error, never
+# a verdict: module_graph.lean refuses a missing .olean and Lean a missing import.
+# base_build NAME CMD...: CMD under the base build's bound, its log printed on failure.
+base_build() {
+  local name=$1
+  shift
+  bounded_run -i /dev/null 1800 -- "$@" >"$work/$name.log" 2>&1 \
+    || { tail -n 200 "$work/$name.log" >&2; echo "mutation_controls: $* failed" >&2; exit 1; }
+}
+llvm_fixtures=scripts/checks/compiler/llvm_rendering.lean
+default_base=0
+llvm_base=0
+for name in "$@"; do
+  if [ "$name" = llvm ]; then llvm_base=1; else default_base=1; fi
+done
+[ "$default_base" = 0 ] || base_build lake-build lake build
+[ "$llvm_base" = 0 ] || base_build llvm-base lake setup-file "$llvm_fixtures"
 
 failed=0
 # leg NAME SECS SCRIPT [ARG...]: run one leg, print its log and wall time.
@@ -97,7 +110,7 @@ for name in "$@"; do
     refusal) leg refusal 1500 scripts/checks/compiler/refusal_mutation_controls.py ;;
     refusal:*) leg "$name" 1500 scripts/checks/compiler/refusal_mutation_controls.py --shard "${name#refusal:}" ;;
     memory-exhaustion) leg memory-exhaustion 300 scripts/checks/compiler/memory_exhaustion_mutation.py ;;
-    llvm) leg llvm 900 scripts/checks/compiler/llvm_mutation_controls.py ;;
+    llvm) leg llvm 900 scripts/checks/compiler/llvm_mutation_controls.py "$llvm_fixtures" ;;
   esac
 done
 exit "$failed"
