@@ -53,7 +53,7 @@ open Lean Elab Command Meta Concrete
 
 FINDING (R-0763's "the report fits on one page"): rendering every claim's docstring and every
 catalog statement verbatim, which the round-2 review requires so that the gate detects a change of
-meaning, takes 176 lines of 150 columns, about one and a half A4 pages of 6-point monospace text.
+meaning, takes 177 lines of 150 columns, about one and a half A4 pages of 6-point monospace text.
 One page would need hand-written summaries, which that ruling rejects. The coordinator decides;
 until then this budget bounds the page's growth. -/
 def pageLines : Nat := 180
@@ -68,13 +68,12 @@ def pagePath : System.FilePath := "docs/slice0/TRUST_REPORT.txt"
 structure Claim where
   theoremName : Name
   statement : Option Name
-  deriving BEq
 
 /-- The theorems the registry names, with their registered statements, in page order: chain roots
-and driver theorems (`Driver.chains`), the composed theorem's image step, the discharges. -/
+and driver theorems (`Driver.chains`), the composed theorem and its image step, the discharges. -/
 def registeredClaims : List Claim :=
   ((Driver.chains.flatMap fun c => [(c.root, c.rootStatement), (c.driver.1, c.driver.2)]) ++
-    Premises.composed.map (fun c => (c.imageTheorem, c.imageStatement)) ++
+    Premises.composed.flatMap (fun c => [(c.theoremName, c.proposition), (c.imageTheorem, c.imageStatement)]) ++
     Premises.discharges.map (fun d => (d.theoremName, d.proposition))).eraseDups.map
     fun (t, s) => ⟨t, some s⟩
 
@@ -222,8 +221,8 @@ def notCovered : List (String × String) := [
     "R-0760"),
   ("resource exhaustion at run time: LCB has no exhaustion observation; `[policy] max-stack-bytes` is not enforced",
     "R-0754"),
-  ("no over-refusal: a valid program may still stop at the digit limit or a backend limit; the primary span of " ++
-    "every refusal rule but two", "R-0759"),
+  ("that a valid program is never refused (it may stop at the digit limit or a backend limit), and the primary " ++
+    "span of every refusal rule but the two above", "R-0759"),
   ("offline replay of a build in the kernel (`concrete verify`); builds record no receipt",
     "ISS-0160, R-0743 7d.4")
 ]
@@ -250,7 +249,8 @@ def audit : String := "2026-12-11 red-team audit (agy), confirmed independently"
 
 def openIssues : List Finding := [
   ⟨"B1", .confirmed, "LLVM trap codes wrap at 2^32-255 trap sites and launcher switch labels repeat at 2^32+1 " ++
-    "sites, so `P_print` and `P_llvm_module_wf` are false there (no slice-0 source reaches it)"⟩,
+    "sites, so `P_print` and `P_llvm_module_wf` are false there (reaching it from source takes about 4.3e9 checked " ++
+    "additions)"⟩,
   ⟨"B2", .confirmed, "no theorem binds the published `lcb.exe` or `llvm.exe` to the specification (open closure work)"⟩,
   ⟨"B3", .confirmed, "no receipt is published; replay `check` accepts contradictory tool pins (its soundness " ++
     "theorem is then vacuous) and does not pin `maxBIRSlots` to the production value"⟩,
@@ -751,9 +751,12 @@ def main : CommandElabM Unit := do
   else
     throwError "trust report:\n{"\n".intercalate failures.toList}"
 
-/-- Write the generated page, then check it as `main` does. -/
+/-- Write the generated page, then check it as `main` does. Writes nothing when the generated page
+would fail a check other than staleness (the gate run on it as committed). -/
 def regenerate : CommandElabM Unit := do
-  let (page, _) ← liftTermElabM (gate Gate.real)
+  let (page, failures) ← liftTermElabM do gate (← regenerated Gate.real)
+  unless failures.isEmpty do
+    throwError "trust report: not written; the generated page fails:\n{"\n".intercalate failures}"
   IO.FS.writeFile pagePath page
   IO.println s!"trust report: wrote {pagePath}; review the diff"
   main

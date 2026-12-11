@@ -12,7 +12,7 @@ claim and premise carries a fingerprint of its Lean statement and of every propo
 it reaches, so a change of meaning makes the committed page stale. The page also states which
 libraries each independent proof checker replays and in which CI job, what else is trusted, the
 tests with their recorded results, what is not covered, and the confirmed findings of the
-2026-12-11 red-team audit, recorded, not fixed. The page is 176 lines of 150 columns, more than one
+2026-12-11 red-team audit, recorded, not fixed. The page is 177 lines of 150 columns, more than one
 page; whether to keep the verbatim derivation or return to one page is open for the coordinator.
 
 Gate 9's theorem-chain gate runs the check (`ConcreteChecks.TrustReport.main`, read-only). It fails
