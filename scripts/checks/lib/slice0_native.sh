@@ -38,6 +38,36 @@ check_failed() {
   echo "slice0_native: check failed: $1" >&2
   exit 9
 }
+# differs CMD...: whether CMD (cmp or diff) read its inputs and found them different (its exit 1);
+# its exit 0 is false. Any other status is no comparison (a missing or unreadable input): this
+# script exits 2, a tool failure for native_class, never `check failed`. (The gates' own
+# bounded_compare, lib/bounded.sh, records in the calling gate's log; this script runs as a
+# separate process of a gate, read only through its status and native_class.)
+differs() {
+  local rc=0
+  "$@" || rc=$?
+  case "$rc" in
+    0) return 1 ;;
+    1) return 0 ;;
+  esac
+  echo "slice0_native: $1 exited $rc: no comparison" >&2
+  exit 2
+}
+# inventory_differs INVENTORY: whether the files INVENTORY lists (relative to the current
+# directory) are missing, not regular files, or have other SHA-256 digests than it records, as
+# sha256sum writes them. Digests that cannot be computed exit 2 (a tool failure). `sha256sum -c`,
+# whose exit 1 is both a digest that differs and a file it cannot read, is not used.
+inventory_differs() {
+  local name
+  local digests
+  local -a names=()
+  while read -r _ name; do names+=("$name"); done <"$1"
+  for name in "${names[@]}"; do
+    if [ ! -f "$name" ] || [ -L "$name" ]; then return 0; fi
+  done
+  digests=$(sha256sum -- "${names[@]}") || { echo "slice0_native: sha256sum failed: no digests" >&2; exit 2; }
+  differs cmp -s -- "$1" - <<<"$digests"
+}
 writer="$lib/slice0_write.py"
 if [ "$verify" = 1 ]; then
   # The caller supplies the catalog receipt on stdin for the exact directory comparison.
@@ -64,10 +94,10 @@ if [ "$verify" = 1 ]; then
   cd -- "$stage"
   for backend in "${backends[@]}"; do
     inventory="$backend.link.sha256"
-    if ! cmp -s -- "$replay/$inventory" "$inventory"; then
+    if differs cmp -s -- "$replay/$inventory" "$inventory"; then
       check_failed "$backend retained build differs from pinned replay"
     fi
-    sha256sum --quiet -c "$replay/$inventory" || check_failed "$backend retained files differ from their inventory"
+    if inventory_differs "$replay/$inventory"; then check_failed "$backend retained files differ from their inventory"; fi
     if [ ! -x "$backend.exe" ]; then
       check_failed "$backend image is not executable"
     fi
@@ -121,9 +151,9 @@ if [ "${3:-}" != lcb ]; then
     sha256sum component.o >>llvm.link.sha256
     "${cc[@]}" -c launcher.ll -o launcher.o
     sha256sum launcher.o >>llvm.link.sha256
-    sha256sum --quiet -c llvm.link.sha256 || check_failed "an llvm link input changed during the build"
+    if inventory_differs llvm.link.sha256; then check_failed "an llvm link input changed during the build"; fi
     "${cc[@]}" "${link[@]}" component.o launcher.o -o llvm.exe
-    sha256sum --quiet -c llvm.link.sha256 || check_failed "an llvm link input changed during the link"
+    if inventory_differs llvm.link.sha256; then check_failed "an llvm link input changed during the link"; fi
     sha256sum llvm.exe >>llvm.link.sha256
   else
     objects=()
@@ -144,11 +174,11 @@ if [ "${3:-}" != llvm ]; then
   "${cc[@]}" -c lcb_rt.s -o lcb_rt.o
   if [ "$bound" = 1 ]; then
     sha256sum lcb_rt.o >>lcb.link.sha256
-    sha256sum --quiet -c lcb.link.sha256 || check_failed "an lcb link input changed during the build"
+    if inventory_differs lcb.link.sha256; then check_failed "an lcb link input changed during the build"; fi
   fi
   "${cc[@]}" "${link[@]}" lcb_body.o lcb_rt.o -o lcb.exe
   if [ "$bound" = 1 ]; then
-    sha256sum --quiet -c lcb.link.sha256 || check_failed "an lcb link input changed during the link"
+    if inventory_differs lcb.link.sha256; then check_failed "an lcb link input changed during the link"; fi
     sha256sum lcb.exe >>lcb.link.sha256
   fi
 fi

@@ -14,11 +14,14 @@
 #     same way);
 #   expected_timeout CMD...: CMD with its bounded runs logged apart (a control expecting a timeout);
 #   observe EXE OUT SECS RETRY [MEM_MB [ENV...]]: run EXE under bounded_run, which starts it under
-#     its limits (-m MEM_MB, default 1024) with ENV assignments; OUT.status (EXE's exit status;
-#     `incomplete` for a timeout, `runner-failed` for a lost runner, `launch-failed` when EXE never
-#     ran, which bounded_run logs in the gate's log so the gate is INCOMPLETE), OUT.stdout,
-#     OUT.stderr;
-#   judge EXPECTED_DIR OBS: the observation OBS.* equals the expectation, byte for byte;
+#     its limits (-m MEM_MB, default 1024) with ENV assignments; OUT.status (EXE's exit status,
+#     128+S for a signal S it raised itself; `incomplete` for a timeout, `runner-failed` for a lost
+#     runner, `launch-failed` when EXE never ran, `interrupted` when its end was not its own: a
+#     signal from outside, or exit 126 or 127 through a loader or interpreter; bounded_run logs
+#     the last two in the gate's log, so the gate is INCOMPLETE), OUT.stdout, OUT.stderr;
+#   judge EXPECTED_DIR OBS: the observation OBS.* equals the expectation, byte for byte: 0 equal,
+#     1 different (bounded_compare: a comparison that could not read its inputs makes the gate
+#     INCOMPLETE);
 #   build SITE [-c CLASSIFY] NAME LOG CMD...: run CMD through bounded_tool SITE CLASSIFY
 #     (lib/bounded.sh; default bounded_tool_class, every failure a tool's) with its output in LOG:
 #     a failure CLASSIFY calls the tool's makes the gate INCOMPLETE (exit 3); any other failure
@@ -151,13 +154,7 @@ observe() {
     bounded_run -i /dev/null -m "$mem" -r "$4" "$3" -- "$1"
   ) >"$2.stdout" 2>"$2.stderr" || rc=$?
   if bounded_is_incomplete "$rc"; then
-    if bounded_launch_failed; then echo launch-failed >"$2.status"
-    else
-      case "$(tail -n 1 "$BOUNDED_LOG")" in
-        "incomplete "*) echo incomplete >"$2.status" ;;
-        *) echo runner-failed >"$2.status" ;;
-      esac
-    fi
+    bounded_outcome >"$2.status"
   else
     echo "$rc" >"$2.status"
   fi
@@ -167,7 +164,8 @@ judge() {
   local status
   status=$(cat "$2.status") || return 1
   [[ "$status" = incomplete || "$status" =~ ^[0-9]+$ ]] &&
-    cmp -s "$1/status" "$2.status" && cmp -s "$1/stderr" "$2.stderr" && [ ! -s "$2.stdout" ]
+    bounded_compare cmp -s "$1/status" "$2.status" && bounded_compare cmp -s "$1/stderr" "$2.stderr" &&
+    [ ! -s "$2.stdout" ]
 }
 
 build() {

@@ -26,16 +26,48 @@
 #     command inherits stdin, which a re-run cannot replay: callers that feed input pass -i. With
 #     -m, the runner starts CMD under its limits (bounded_exec.py --limits: no core, an address-space
 #     cap of MEM_MB MiB on Linux, none for 0).
-#     Returns CMD's status, or 124 when it timed out on both attempts, the runner reported no
-#     outcome or CMD never ran (the runner's `launch-failed`: a missing or unexecutable CMD, or a
-#     limit it could not set). A launch failure is logged `launch-failed` in the gate's log
-#     (BOUNDED_GATE_LOG, whatever BOUNDED_LOG a caller set), so the gate is INCOMPLETE: a status
-#     is CMD's only when CMD ran. SECS and RETRY_SECS are positive decimal seconds. A command may itself exit
+#     Returns CMD's status (128+S when a signal S that CMD raises against itself ended it: the
+#     runner's `signal S`), or 124 when it timed out on both attempts, the runner reported no
+#     outcome, CMD never ran (the runner's `launch-failed`: a missing or unexecutable CMD, or a
+#     limit it could not set), or the runner reports an end that is not CMD's own (its
+#     `interrupted S`: a signal from outside, which the runner did not send; its `loader N`: exit
+#     126 or 127 of an executable started through a dynamic loader or an interpreter, which may
+#     be theirs). A launch failure and an interruption are logged (`launch-failed`,
+#     `interrupted`) in the gate's log (BOUNDED_GATE_LOG, whatever BOUNDED_LOG a caller set), so
+#     the gate is INCOMPLETE: a status is CMD's only when CMD ran and ended by itself. SECS and RETRY_SECS are positive decimal seconds. A command may itself exit
 #     124, so test with `bounded_is_incomplete "$rc"`, which also reads the outcome bounded_run
-#     recorded (`bounded_launch_failed` tells a command that never ran apart) (this works across `( cd dir && bounded_run ... )` subshells; run one bounded_run
+#     recorded (`bounded_outcome` names which: `done`, `incomplete`, `runner-failed`,
+#     `launch-failed` or `interrupted`) (this works across `( cd dir && bounded_run ... )` subshells; run one bounded_run
 #     at a time per sourcing). RETRY_SECS defaults to BOUNDED_RETRY_FACTOR (2) times SECS.
 #   bounded_summary
 #     Lists this gate's recovered and incomplete runs; gates print it before their final tally.
+#
+#   bounded_compare CMD...
+#     A comparison that decides a check: CMD is `diff`, `cmp` or `grep` (or a command with their
+#     status convention), run in this shell with its streams as given. Returns 0 when CMD exited 0
+#     (equal; for grep, a line matched) and 1 when it exited 1 (it read both inputs and found a
+#     difference; for grep, read all input and matched nothing). Any other status (2: a missing or
+#     unreadable input, an invalid option; a signal) is no comparison at all: bounded_compare
+#     appends `tool-failed compare CLASS (status RC): CMD` to the gate's log and exits 3, the
+#     gate's INCOMPLETE, from the shell it runs in, as bounded_tool does (from a subshell, the
+#     record still makes the gate INCOMPLETE through its EXIT trap). A check records its failure
+#     only from a 1 returned here. Its inputs are files or here-strings whose producers' statuses
+#     the caller has already checked, never a process substitution, whose failure diff would read
+#     as a short input.
+#
+#   bounded_digests DIR NAME...
+#     The SHA-256 digests of the files NAME... of DIR, in that order, as sha256sum writes them
+#     (`DIGEST  NAME`, one line each), on stdout. Digests that cannot be computed are no
+#     observation: `tool-failed digest ...` in the gate's log and exit 3, as bounded_compare.
+#
+#   bounded_inventory_holds DIR INVENTORY [NAME...]
+#     Whether the regular file INVENTORY (a path) is byte for byte the SHA-256 inventory of the
+#     regular files NAME... of DIR in that order (without NAME, the names INVENTORY lists, as
+#     `sha256sum -c` reads them). 0 it holds; 1 it does not: a file missing or not regular (DIR's
+#     own content, a positive observation), or digests that differ (bounded_compare). Digests or
+#     a comparison that cannot run make the gate INCOMPLETE (bounded_digests, bounded_compare).
+#     `sha256sum -c` exits 1 both for a digest that differs and for a file it cannot read, so it
+#     never decides a check.
 #   bounded_watchdog SECS  -> sets the array TO for the watchdog form: "${TO[@]}" CMD [ARGS...]
 #     runs CMD through `bash bounded.sh SECS` in a separate process with the same retry; on a second
 #     timeout it writes no command output, prints "INCOMPLETE: ..." on stderr and exits 124. Its
@@ -74,6 +106,10 @@
 #       `tool-failure`;
 #     bounded_gate_class, for a nested gate: `ok` for 0, `failed` (its checks failed) for 1, else
 #       `incomplete` (3, its INCOMPLETE; 2, it could not set up; any other status);
+#     bounded_nested_class, for a nested gate that writes the label of each check that failed to
+#       the file LOG (the dual-route harness, CONCRETE_DUAL_ROUTE_FAILURES): `ok` for 0 with LOG
+#       empty; `failed` for 1 with LOG holding at least one label, the nested checks' own verdict;
+#       else `incomplete` (an exit 1 without a recorded check, a 0 with one, 3, 2, any other);
 #     bounded_answer_class, for a check that answers by its status and reports it (a Lean helper
 #       through Concrete.CheckAnswer, a Python helper through bounded_exec.py's `answer`, a
 #       compiled emitter, the seal): `timeout`; when the answer file holds exactly RC and a
@@ -129,14 +165,16 @@ fi
 bounded_is_incomplete() {
   [ "$1" = 124 ] || return 1
   case "$(cat "$BOUNDED_OUTCOME_FILE" 2>/dev/null)" in
-    incomplete|launch-failed) return 0 ;;
+    incomplete|runner-failed|launch-failed|interrupted) return 0 ;;
     *) return 1 ;;
   esac
 }
 
-# bounded_launch_failed: whether the last bounded_run's command never ran (`launch-failed`).
-bounded_launch_failed() {
-  [ "$(cat "$BOUNDED_OUTCOME_FILE" 2>/dev/null)" = launch-failed ]
+# bounded_outcome: how the last bounded_run ended: `done` (CMD ran and ended by itself: its
+# status is its own), `incomplete` (timed out twice), `runner-failed` (no outcome reported),
+# `launch-failed` (CMD never ran) or `interrupted` (a signal from outside or a loader's status).
+bounded_outcome() {
+  cat "$BOUNDED_OUTCOME_FILE" 2>/dev/null || echo runner-failed
 }
 
 bounded_run() {
@@ -175,9 +213,9 @@ bounded_run() {
     fi
     outcome="$(cat "$tmp/status" 2>/dev/null)"
     case "$outcome" in
-      "exit "*) break ;;
+      "exit "*|"signal "*) break ;;
       timeout) [ "$tries" = 1 ] || break; budget="$retry" ;;
-      launch-failed) break ;;
+      launch-failed|"interrupted "*|"loader "*) break ;;
       *) outcome=runner-failed; break ;;
     esac
   done
@@ -191,16 +229,26 @@ bounded_run() {
     echo launch-failed > "$BOUNDED_OUTCOME_FILE"
     echo "launch-failed ${secs}s $*" >> "$BOUNDED_GATE_LOG"
     rc=124
+  elif [[ "$outcome" == "interrupted "* || "$outcome" == "loader "* ]]; then
+    # CMD ran, but its end is not its own: a signal the runner did not send, or a status its
+    # loader or interpreter may have written. No observation, and not a timeout either.
+    cat "$tmp/err" >&2
+    echo interrupted > "$BOUNDED_OUTCOME_FILE"
+    echo "interrupted ${secs}s ($outcome) $*" >> "$BOUNDED_GATE_LOG"
+    rc=124
   elif [ "$outcome" = runner-failed ]; then
     # The runner reported nothing (it failed or was cancelled): no observation, so the run is
     # incomplete exactly as a double timeout is (status 124, bounded_is_incomplete true).
     echo "bounded_run: the runner reported no outcome for: $*" >&2
-    echo incomplete > "$BOUNDED_OUTCOME_FILE"
+    echo runner-failed > "$BOUNDED_OUTCOME_FILE"
     echo "runner-failed ${secs}s $*" >> "$BOUNDED_LOG"
     rc=124
   else
     cat "$tmp/out"; cat "$tmp/err" >&2
-    rc="${outcome#exit }"
+    case "$outcome" in
+      "signal "*) rc=$((128 + ${outcome#signal })) ;;
+      *) rc="${outcome#exit }" ;;
+    esac
     [ "$tries" = 2 ] && echo "recovered ${secs}s $*" >> "$BOUNDED_LOG"
   fi
   rm -rf "$tmp"
@@ -210,17 +258,17 @@ bounded_run() {
 bounded_summary() {
   local nrec ninc
   nrec=$(grep -c '^recovered' "$BOUNDED_LOG" 2>/dev/null || true); nrec=${nrec:-0}
-  ninc=$(grep -c '^incomplete\|^runner-failed\|^launch-failed\|^tool-failed' "$BOUNDED_LOG" 2>/dev/null || true); ninc=${ninc:-0}
+  ninc=$(grep -c '^incomplete\|^runner-failed\|^launch-failed\|^interrupted\|^tool-failed' "$BOUNDED_LOG" 2>/dev/null || true); ninc=${ninc:-0}
   [ "$nrec" -gt 0 ] || [ "$ninc" -gt 0 ] || return 0
-  echo "Bounded runs: $nrec recovered (timed out, then completed alone), $ninc incomplete (timed out twice, the runner failed, a command never ran, or a tool failed):"
+  echo "Bounded runs: $nrec recovered (timed out, then completed alone), $ninc incomplete (timed out twice, the runner failed, a command never ran or was interrupted, or a tool failed):"
   sed 's/^/  /' "$BOUNDED_LOG"
 }
 
 # bounded_incomplete: whether the gate's log records an incomplete run, a command that never ran
-# or a failed tool. The EXIT traps of the gates that source this file call it to exit 3
+# or was interrupted, or a failed tool. The EXIT traps of the gates that source this file call it to exit 3
 # (INCOMPLETE).
 bounded_incomplete() {
-  grep -Eqs '^(incomplete|runner-failed|launch-failed|tool-failed) ' "$BOUNDED_GATE_LOG"
+  grep -Eqs '^(incomplete|runner-failed|launch-failed|interrupted|tool-failed) ' "$BOUNDED_GATE_LOG"
 }
 
 bounded_tool_class() {
@@ -229,10 +277,73 @@ bounded_tool_class() {
   else echo tool-failure; fi
 }
 
+bounded_compare() {
+  local rc=0
+  local class
+  [ $# -gt 0 ] || { echo "bounded_compare: usage: bounded_compare CMD..." >&2; exit 2; }
+  "$@" || rc=$?
+  case "$rc" in
+    0|1) return "$rc" ;;
+  esac
+  if [ "$rc" -ge 128 ]; then class=signal; else class=tool-failure; fi
+  printf 'tool-failed compare %s (status %s): %s\n' "$class" "$rc" "$*" >>"$BOUNDED_GATE_LOG"
+  echo "INCOMPLETE: comparison $1 exited $rc: no comparison, not a pass and not a failed check" >&2
+  exit 3
+}
+
+bounded_digests() {
+  local dir=$1
+  local rc=0
+  shift
+  (cd -- "$dir" && exec sha256sum -- "$@") || rc=$?
+  [ "$rc" != 0 ] || return 0
+  printf 'tool-failed digest tool-failure (status %s): sha256sum in %s: %s\n' "$rc" "$dir" "$*" >>"$BOUNDED_GATE_LOG"
+  echo "INCOMPLETE: sha256sum exited $rc in $dir: no digests, not a pass and not a failed check" >&2
+  exit 3
+}
+
+bounded_inventory_holds() {
+  local dir=$1
+  local inventory=$2
+  local name
+  local digests
+  shift 2
+  if [ ! -f "$inventory" ] || [ -L "$inventory" ]; then
+    echo "bounded_inventory_holds: $inventory is missing or not a regular file" >&2
+    return 1
+  fi
+  if [ $# = 0 ]; then
+    while read -r _ name; do set -- "$@" "$name"; done <"$inventory"
+  fi
+  for name in "$@"; do
+    if [ ! -f "$dir/$name" ] || [ -L "$dir/$name" ]; then
+      echo "bounded_inventory_holds: $name is missing from $dir or not a regular file" >&2
+      return 1
+    fi
+  done
+  digests=$(mktemp "$BOUNDED_DIR/digests.XXXXXX")
+  bounded_digests "$dir" "$@" >"$digests"
+  if ! bounded_compare cmp -s -- "$inventory" "$digests"; then
+    echo "bounded_inventory_holds: $inventory is not the inventory of the files of $dir (listed, then computed):" >&2
+    cat -- "$inventory" "$digests" >&2
+    rm -f -- "$digests"
+    return 1
+  fi
+  rm -f -- "$digests"
+}
+
 bounded_gate_class() {
   case "$1" in
     0) echo ok ;;
     1) echo failed ;;
+    *) echo incomplete ;;
+  esac
+}
+
+bounded_nested_class() {
+  case "$1" in
+    0) if [ -s "$2" ]; then echo incomplete; else echo ok; fi ;;
+    1) if [ -s "$2" ]; then echo failed; else echo incomplete; fi ;;
     *) echo incomplete ;;
   esac
 }
@@ -349,7 +460,7 @@ bounded_watchdog() {
 bounded_gate_status() {
   local ninc
   bounded_summary
-  ninc=$(grep -c '^incomplete\|^runner-failed\|^launch-failed\|^tool-failed' "$BOUNDED_LOG" 2>/dev/null || true); ninc=${ninc:-0}
+  ninc=$(grep -c '^incomplete\|^runner-failed\|^launch-failed\|^interrupted\|^tool-failed' "$BOUNDED_LOG" 2>/dev/null || true); ninc=${ninc:-0}
   [ "$ninc" -eq 0 ] || echo "INCOMPLETE: $ninc command(s) timed out twice, lost their runner, never ran or failed as tools: this run is incomplete, not passed"
   rm -rf "$BOUNDED_DIR"
   [ "$ninc" -eq 0 ]

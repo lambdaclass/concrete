@@ -44,7 +44,7 @@ source scripts/checks/lib/has_match.sh
 fixture_dir=$(dirname "$test_manifest")
 if [[ $shard != rows ]]; then
   sed 's/\bOption\b/number/g' "$fixture_dir/slice0/reserved_binder_trap.con" >"$work/legal-binder-trap.con"
-  diff -u "$work/legal-binder-trap.con" "$fixture_dir/slice0/legal_binder_trap.con"
+  bounded_compare diff -u "$work/legal-binder-trap.con" "$fixture_dir/slice0/legal_binder_trap.con"
   echo "ok   reserved-binder trap fixture masks exactly the legal-binder expression"
 fi
 
@@ -308,8 +308,7 @@ LEAN
       test ! -s "$case_dir/native.stderr"
     else
       test "$(cat "$case_dir/native.status")" = 134
-      printf '%s\n' 'concrete: trap: overflow at tests/slice0/sum.con:3:12 (site 0)' |
-        cmp -s - "$case_dir/native.stderr"
+      bounded_compare cmp -s - "$case_dir/native.stderr" <<<'concrete: trap: overflow at tests/slice0/sum.con:3:12 (site 0)'
     fi
   done
   echo "ok   slice 1 driver controls"
@@ -342,7 +341,7 @@ check() {
       echo "ok   $name [$backend]: status $(cat "$d/$backend.status")"
     else
       case "$(cat "$d/$backend.status")" in
-        incomplete|runner-failed|launch-failed) record_outcome "$name" "$backend" incomplete ;;
+        incomplete|runner-failed|launch-failed|interrupted) record_outcome "$name" "$backend" incomplete ;;
         *) record_outcome "$name" "$backend" differs ;;
       esac
       echo "FAIL $name [$backend]: status $(cat "$d/$backend.status") (expected $(cat "$d/status"))," \
@@ -373,10 +372,11 @@ check_cli_diagnostic() {
   count=$((count + 1))
   local -a expected=(has_match -E "^$code: .+$")
   if [ -n "$message" ]; then
-    expected=(cmp -s "$output.expected" -)
+    expected=(bounded_compare cmp -s "$output.expected" -)
     printf '%s: %s\n' "$code" "$message" >"$output.expected"
   fi
-  if [ "$rc" = "$status" ] && printf '%s' "$version_report" | cmp -s - "$output.stdout" &&
+  printf '%s' "$version_report" >"$output.version"
+  if [ "$rc" = "$status" ] && bounded_compare cmp -s "$output.version" "$output.stdout" &&
       "${expected[@]}" <"$output.stderr"; then
     echo "ok   $label: status $rc ($code)"
   else
@@ -500,7 +500,7 @@ cli_resource_refused() {
   local dir=$1
   [ "$2" = 2 ] && [ ! -s "$dir/lcb.stdout" ] &&
     [ ! -e "$dir/lcb" ] && [ ! -L "$dir/lcb" ] &&
-    cmp -s "$3" "$dir/lcb.stderr"
+    bounded_compare cmp -s "$3" "$dir/lcb.stderr"
 }
 
 # A valid slice 0 program whose SSA check needs more than the default 64,000,000 ticks and
@@ -571,7 +571,7 @@ check_backend_limit() {
     mkdir -p "$control"
     cp "$d/lcb.stdout" "$control/lcb.stdout"
     sed 's/^BACKEND-LIMIT:/CORE-CHECK:/' "$d/lcb.stderr" >"$control/lcb.stderr"
-    if [ "$rc" = 2 ] && ! cmp -s "$d/lcb.stderr" "$control/lcb.stderr" &&
+    if [ "$rc" = 2 ] && ! bounded_compare cmp -s "$d/lcb.stderr" "$control/lcb.stderr" &&
         ! cli_resource_refused "$control" "$rc" "$d/lcb-expected.stderr"; then
       echo "ok   CLI control: wrong public resource code rejected"
     else
@@ -632,7 +632,7 @@ manifest_control() {
   cp -R "$(dirname "$test_manifest")" "$dir/tests"
   copy="$dir/tests/$(basename "$test_manifest")"
   "$mutation" "$copy" "$row_id" "$@"
-  if cmp -s "$test_manifest" "$copy"; then
+  if bounded_compare cmp -s "$test_manifest" "$copy"; then
     echo "FAIL manifest control $label: mutation changed nothing" >&2; check_failed "manifest control $label"; return
   fi
   if [ -n "$inventory_message" ]; then
@@ -640,7 +640,8 @@ manifest_control() {
   else
     selected=$(bounded_tool -c bounded_answer_class tests:manifest-control-validator \
       bounded 30 python3 -I "$root/scripts/checks/lib/test_manifest.py" rows "$copy" |
-      awk -F '\t' -v id="$row_id" '$1 == id') || { check_failed "manifest control $label"; return; }
+      awk -F '\t' -v id="$row_id" '$1 == id') ||
+      { echo "INCOMPLETE: manifest control $label: reading the mutated manifest failed" >&2; exit 3; }
     if [ -z "$selected" ]; then
       echo "FAIL manifest control $label: missing mutated row $row_id" >&2
       check_failed "manifest control $label"
@@ -1008,7 +1009,7 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     printf 'BACKEND-LIMIT: incomplete (%s backend: SSA checking: attempted tick 64,000,001 exceeds `budgets.ssa-work-ticks` = 64,000,000 in `Concrete.toml`)\n' \
       "$display" >"$project_dir/expected-stderr"
     if [ "$rc" = 2 ] && [ ! -e "$project_dir/budget-$backend" ] && [ ! -s "$project_dir/stdout" ] &&
-        cmp -s "$project_dir/expected-stderr" "$project_dir/stderr"; then
+        bounded_compare cmp -s "$project_dir/expected-stderr" "$project_dir/stderr"; then
       echo "ok   CLI SSA work limit [$backend]: over the default refused with status 2 naming the key"
     else
       echo "FAIL CLI SSA work limit [$backend]: expected status 2 and the SSA refusal, got $rc"
@@ -1026,6 +1027,16 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
   # before compilation, leaving that published output unchanged.
   pinned_dir="$work/project-pinned"
   mkdir -p "$pinned_dir"
+  # published_files DIR: the SHA-256 digests of every regular file under DIR, in byte order of
+  # their paths (bounded_digests); a listing or digests that cannot be made are INCOMPLETE.
+  published_files() {
+    local -a files=()
+    local f
+    (cd -- "$1" && find . -type f -print0) >"$work/published.list" ||
+      { echo "INCOMPLETE: listing $1 failed" >&2; exit 3; }
+    while IFS= read -r -d '' f; do files+=("$f"); done < <(LC_ALL=C sort -z "$work/published.list")
+    [ ${#files[@]} = 0 ] || bounded_digests "$1" "${files[@]}"
+  }
   write_ssa_budget_program "$pinned_dir/budget.con"
   pinned_cli=(bash -c 'cd "$1" && shift && exec "$@"' _ "$pinned_dir" "$root/.lake/build/bin/concrete")
   pin='language-rules-version = "0.1"\n'
@@ -1044,7 +1055,7 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
       printf 'BACKEND-LIMIT: incomplete (%s backend: SSA checking: attempted tick 1,001 exceeds `budgets.ssa-work-ticks` = 1,000 in `Concrete.toml`)\n' \
         "$display" >"$pinned_dir/expected-stderr"
       if [ "$rc" = 2 ] && [ ! -e "$pinned_dir/$out" ] && [ ! -s "$pinned_dir/stdout" ] &&
-          cmp -s "$pinned_dir/expected-stderr" "$pinned_dir/stderr"; then
+          bounded_compare cmp -s "$pinned_dir/expected-stderr" "$pinned_dir/stderr"; then
         echo "ok   CLI SSA work override [$backend]: a tight budgets.ssa-work-ticks ($form) refuses with status 2"
       else
         echo "FAIL CLI SSA work override [$backend]: expected status 2 at 1,000 ticks ($form), got $rc"
@@ -1065,7 +1076,7 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     fi
     if [ "$rc" = 0 ] && [ ! -s "$pinned_dir/stderr" ] &&
         [ "$(cat "$pinned_dir/stdout")" = 'language-rules version 0.1' ] &&
-        (cd "$pinned_dir/$out" && sha256sum --quiet -c "$backend.link.sha256") &&
+        bounded_inventory_holds "$pinned_dir/$out" "$pinned_dir/$out/$backend.link.sha256" &&
         [ "$status" = 40 ] && [ ! -s "$pinned_dir/native.stdout" ] && [ ! -s "$pinned_dir/native.stderr" ]; then
       echo "ok   CLI SSA work override [$backend]: budgets.ssa-work-ticks above the default publishes a runnable executable"
     else
@@ -1074,7 +1085,7 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
       check_failed "CLI SSA work override [$backend]"
     fi
     if [ "$rc" = 0 ]; then
-      (cd "$pinned_dir/$out" && find . -type f -print0 | sort -z | xargs -0 sha256sum) >"$pinned_dir/published"
+      published_files "$pinned_dir/$out" >"$pinned_dir/published"
       for refused in missing unsupported future future_values malformed unknown; do
         case "$refused" in
           missing)
@@ -1101,9 +1112,9 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
           bounded "$native_secs" "${pinned_cli[@]}" build budget.con -o "$out/" --backend "$backend" \
           >"$pinned_dir/stdout" 2>"$pinned_dir/stderr" || rc=$?
         printf '%s\n' "$expected" >"$pinned_dir/expected-stderr"
-        if [ "$rc" = 1 ] && [ ! -s "$pinned_dir/stdout" ] && cmp -s "$pinned_dir/expected-stderr" "$pinned_dir/stderr" &&
-            (cd "$pinned_dir/$out" && find . -type f -print0 | sort -z | xargs -0 sha256sum) |
-              cmp -s "$pinned_dir/published" -; then
+        published_files "$pinned_dir/$out" >"$pinned_dir/published-after"
+        if [ "$rc" = 1 ] && [ ! -s "$pinned_dir/stdout" ] && bounded_compare cmp -s "$pinned_dir/expected-stderr" "$pinned_dir/stderr" &&
+            bounded_compare cmp -s "$pinned_dir/published" "$pinned_dir/published-after"; then
           echo "ok   CLI manifest refusal [$backend]: $refused pin or table refuses with status 1, publishing nothing"
         else
           echo "FAIL CLI manifest refusal [$backend]: $refused: expected status 1 and the diagnostic, got $rc"
@@ -1120,7 +1131,7 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     build tests:pin-only-build -c cli_class "pin-only manifest ($backend)" "$pinned_dir/pin-only-$backend.log" bounded "$native_secs" \
       "${pinned_cli[@]}" build answer.con -o "pin-only-$backend/" --backend "$backend"
     has_match -Fx 'language-rules version 0.1' <"$pinned_dir/pin-only-$backend.log"
-    (cd "$pinned_dir/pin-only-$backend" && sha256sum -c "$backend.link.sha256")
+    bounded_inventory_holds "$pinned_dir/pin-only-$backend" "$pinned_dir/pin-only-$backend/$backend.link.sha256"
     observe "$pinned_dir/pin-only-$backend/$backend.exe" "$pinned_dir/native" 10 20
     test "$(cat "$pinned_dir/native.status")" = 42
     test ! -s "$pinned_dir/native.stdout"
@@ -1150,12 +1161,12 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     exit 1
   fi
   check_runtime_receipt() {
-    cmp -s "$expected_receipt" "$1"
+    bounded_compare cmp -s "$expected_receipt" "$1"
   }
   check_bound_image() {
     local dest=$1
     local backend=$2
-    (cd "$project_dir/$dest" && sha256sum -c "$backend.link.sha256")
+    bounded_inventory_holds "$project_dir/$dest" "$project_dir/$dest/$backend.link.sha256"
     if ! check_runtime_receipt "$project_dir/$dest/runtime-premises.txt"; then
       echo "FAIL $dest: missing or mismatched runtime-premises.txt" >&2
       exit 1
@@ -1171,7 +1182,7 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
   receipt="$project_dir/output/runtime-premises.txt"
   sed '1s/^premise P_loader /premise P_lean_runtime /' "$receipt" \
     >"$project_dir/runtime-premises.substituted"
-  if cmp -s "$receipt" "$project_dir/runtime-premises.substituted"; then
+  if bounded_compare cmp -s "$receipt" "$project_dir/runtime-premises.substituted"; then
     echo "FAIL runtime premise substitution did not change the receipt" >&2
     exit 1
   fi
@@ -1306,8 +1317,10 @@ full_emitter_file="$work/slice0_bir_full.lean"
 [ "$(head -1 "$emitter_file")" = "import Concrete.Stages" ] ||
   { echo "FAIL emitter import: the first line of $emitter_file is not 'import Concrete.Stages'"; check_failed "emitter import"; exit 1; }
 sed '1s/^import Concrete\.Stages$/import Concrete/' "$emitter_file" >"$full_emitter_file"
+tail -n +2 "$emitter_file" >"$work/emitter.body"
+tail -n +2 "$full_emitter_file" >"$work/emitter-full.body"
 [ "$(head -1 "$full_emitter_file")" = "import Concrete" ] &&
-  cmp -s <(tail -n +2 "$emitter_file") <(tail -n +2 "$full_emitter_file") ||
+  bounded_compare cmp -s "$work/emitter.body" "$work/emitter-full.body" ||
   { echo "FAIL emitter import: the full-import variant differs beyond its import"; check_failed "emitter import"; exit 1; }
 compiled_emitter tests:emitter-full tests:emitter-full-run "$work/emitter-full" "$full_emitter_file"
 full_emitter=("${compiled[@]}")
@@ -1316,6 +1329,9 @@ emit_compared=0
 # narrow emitter into NARROW-DIR and with the full-import emitter into FULL-DIR, capturing each run's
 # exit status and streams; replay the narrow run's streams and fail as it did; then require the two
 # runs' statuses, streams and written files (a refused source writes none) to be equal byte for byte.
+# A difference is recorded only from a comparison that ran: `diff -r` exit 1 (bounded_compare: any
+# other status makes the gate INCOMPLETE), or an output directory one run wrote and the other did
+# not.
 emit_twice() {
   local name=$1
   local narrow=$2
@@ -1336,9 +1352,12 @@ emit_twice() {
   (emitter=("${full_emitter[@]}"); "$@" "$full") >"$streams/full/stdout" 2>"$streams/full/stderr" || rc=$?
   echo "$rc" >"$streams/full/status"
   local differs=0
-  diff -r "$streams/narrow" "$streams/full" >"$work/full-import.diff" || differs=1
-  if [ -e "$narrow" ] || [ -e "$full" ]; then
-    diff -r "$narrow" "$full" >>"$work/full-import.diff" || differs=1
+  bounded_compare diff -r "$streams/narrow" "$streams/full" >"$work/full-import.diff" || differs=1
+  if [ -e "$narrow" ] && [ -e "$full" ]; then
+    bounded_compare diff -r "$narrow" "$full" >>"$work/full-import.diff" || differs=1
+  elif [ -e "$narrow" ] || [ -e "$full" ]; then
+    echo "only one run wrote its output directory: narrow $([ -e "$narrow" ] && echo yes || echo no), full $([ -e "$full" ] && echo yes || echo no)" >>"$work/full-import.diff"
+    differs=1
   fi
   if [ "$differs" = 1 ]; then
     head -40 "$work/full-import.diff"
@@ -1408,7 +1427,7 @@ awk -F '\t' '$2 == "cli:invalid-backend" && sub(/^diagnostic 3 USAGE /, "", $3) 
 END { if (count != 1) exit 1 }
 ' "$root/tests/manifest.tsv" >"$work/ctl/help.expected"
 if [ "$help_rc" = 0 ] && [ ! -s "$work/ctl/help.stderr" ] &&
-    cmp -s "$work/ctl/help.expected" "$work/ctl/help.stdout"; then
+    bounded_compare cmp -s "$work/ctl/help.expected" "$work/ctl/help.stdout"; then
   echo "ok   CLI help: status 0"
 else
   echo "FAIL CLI help: expected status 0, usage on stdout, and empty stderr" >&2
@@ -1424,14 +1443,11 @@ emit_twice control-invalid "$work/ctl/invalid" "$work/full/control-invalid" emit
 check control-invalid-word "$work/ctl/invalid" 10 20
 # The comparison distinguishes: two rows' outputs differ, and a single changed byte is reported.
 # `diff` must report a difference (exit 1) between two existing directories: a missing directory
-# (exit 2) proves nothing.
+# is no comparison (INCOMPLETE), and so is any other status (bounded_compare).
 differ_exactly() { # differ_exactly CONTROL LEFT RIGHT
-  local rc=0
-  if [ ! -d "$2" ] || [ ! -d "$3" ]; then
-    echo "FAIL emitter import control $1: missing $2 or $3"; check_failed "emitter import control $1"; return
+  if bounded_compare diff -rq "$2" "$3" >/dev/null; then
+    echo "FAIL emitter import control $1: diff found no difference"; check_failed "emitter import control $1"
   fi
-  diff -rq "$2" "$3" >/dev/null || rc=$?
-  [ "$rc" = 1 ] || { echo "FAIL emitter import control $1: diff exited $rc, expected 1"; check_failed "emitter import control $1"; }
 }
 differ_exactly two-rows "$work/full/answer" "$work/full/boundary"
 cp -R "$work/full/control-invalid" "$work/full/control-invalid-changed"
@@ -1444,8 +1460,12 @@ differ_exactly changed-status "$work/full/control-invalid" "$work/full/control-i
 planted_emitter_file="$work/slice0_bir_planted.lean"
 sed '/IO\.FS\.writeFile (dir \/ "status")/s/(status ++ "\\n")/(status ++ "\\n\\n")/' \
   "$full_emitter_file" >"$planted_emitter_file"
-if [ "$(diff "$full_emitter_file" "$planted_emitter_file" | grep -c '^>')" != 1 ] ||
-    ! grep -qF 'IO.FS.writeFile (dir / "status") (status ++ "\n\n")' "$planted_emitter_file"; then
+planted_lines=0
+if ! bounded_compare diff "$full_emitter_file" "$planted_emitter_file" >"$work/planted.diff"; then
+  planted_lines=$(awk '/^>/ { n++ } END { print n + 0 }' "$work/planted.diff")
+fi
+if [ "$planted_lines" != 1 ] ||
+    ! has_match -F 'IO.FS.writeFile (dir / "status") (status ++ "\n\n")' <"$planted_emitter_file"; then
   echo "FAIL emitter import control planted: the one-byte variant of the status write did not apply"; check_failed "emitter import control planted"; exit 1
 fi
 IFS=$'\t' read -r _ answer_program answer_expect < <(grep -P '^answer\t' <<<"$rows")
@@ -1462,7 +1482,7 @@ planted_rc=0
   [ "$fail" = 1 ]
 ) >"$work/ctl/planted.log" 2>&1 || planted_rc=$?
 if [ "$planted_rc" != 0 ] ||
-    ! grep -qF "FAIL control-planted: the emitter's output under import Concrete.Stages differs from import Concrete" "$work/ctl/planted.log"; then
+    ! has_match -F "FAIL control-planted: the emitter's output under import Concrete.Stages differs from import Concrete" <"$work/ctl/planted.log"; then
   cat "$work/ctl/planted.log"
   echo "FAIL emitter import control planted: a one-byte difference in the full-import output was not reported"; check_failed "emitter import control planted"
 fi
@@ -1498,13 +1518,20 @@ done
 ) && echo "ok   observe distinguishes a failed watchdog from timeout" ||
   { echo "FAIL observe: watchdog failure was not classified separately"; check_failed "observe: failed watchdog"; }
 
-# A status is the executable's only when it ran (bounded_run -m, bounded_exec.py): an absent
-# executable, and one whose address-space cap cannot be set under a lower hard limit (Linux, which
-# alone enforces the cap), never ran. Each is `launch-failed`, logged in the gate's log (here a
-# log of the control's own, so the gate itself stays complete), never a status a judge compares;
-# a program that ran and exited 127 is its observation.
+# A status is the executable's only when it ran and ended by itself (bounded_run -m,
+# bounded_exec.py): an absent executable, and one whose address-space cap cannot be set under a
+# lower hard limit (Linux, which alone enforces the cap), never ran (`launch-failed`); a SIGKILL
+# the watchdog did not send (here the program's own `kill -KILL`, which the watchdog sees exactly
+# as one from the host), exit 127 of a script (its interpreter's status, as a loader's), and on
+# Linux exit 127 of a dynamically linked program whose loader cannot load it (a copy of a built
+# row executable whose needed `libc.so.6` is renamed) are not its own end (`interrupted`). Each is
+# logged in the gate's log (here a log of the control's own, so the gate itself stays complete),
+# never a status a judge compares. A program's own SIGABRT is its observation, 134 as a shell
+# reports it; a dynamically linked program's own exit 127 is the observation of the row w_i16_sub.
 printf '#!/bin/sh\nexit 127\n' >"$work/ctl/exits127"
-chmod +x "$work/ctl/exits127"
+printf '#!/bin/sh\nkill -KILL $$\n' >"$work/ctl/killed"
+printf '#!/bin/sh\nkill -ABRT $$\n' >"$work/ctl/aborts"
+chmod +x "$work/ctl/exits127" "$work/ctl/killed" "$work/ctl/aborts"
 launch_control() { # launch_control LABEL EXE EXPECTED-STATUS [HARD-LIMIT-KB]
   (
     BOUNDED_LOG="$work/ctl/launch-$1.log"
@@ -1513,18 +1540,46 @@ launch_control() { # launch_control LABEL EXE EXPECTED-STATUS [HARD-LIMIT-KB]
     if [ -n "${4:-}" ]; then ulimit -v "$4"; fi
     observe "$2" "$work/ctl/launch-$1" 10 20
     [ "$(cat "$work/ctl/launch-$1.status")" = "$3" ] || exit 1
-    if [ "$3" = launch-failed ]; then
-      bounded_incomplete && ! judge "$work/ctl/loop" "$work/ctl/launch-$1"
-    else
-      ! bounded_incomplete
-    fi
+    case "$3" in
+      launch-failed|interrupted) bounded_incomplete && ! judge "$work/ctl/loop" "$work/ctl/launch-$1" ;;
+      *) ! bounded_incomplete ;;
+    esac
   ) && echo "ok   observe: $1 gives $3" ||
     { echo "FAIL observe: $1 does not give $3"; check_failed "observe: $1"; }
 }
 launch_control "an absent executable" "$work/ctl/absent.exe" launch-failed
-launch_control "a program that exits 127" "$work/ctl/exits127" 127
+launch_control "a script that exits 127" "$work/ctl/exits127" interrupted
+launch_control "a SIGKILL the watchdog did not send" "$work/ctl/killed" interrupted
+launch_control "a program's own SIGABRT" "$work/ctl/aborts" 134
 if [ "$(uname -s)" = Linux ]; then
   launch_control "a hard limit below the cap" "$work/ctl/exits127" launch-failed 600000
+  LC_ALL=C sed 's/libc\.so\.6/libQ.so.6/' "$work/ctl/invalid/llvm.exe" >"$work/ctl/no-libc.exe"
+  chmod +x "$work/ctl/no-libc.exe"
+  if bounded_compare cmp -s "$work/ctl/invalid/llvm.exe" "$work/ctl/no-libc.exe"; then
+    echo "FAIL observe: the loader control's executable needs no libc.so.6"; check_failed "observe: loader control"
+  else
+    launch_control "a program its loader cannot load" "$work/ctl/no-libc.exe" interrupted
+  fi
+fi
+
+# A comparison decides a check only when it ran (bounded_compare): `diff` that cannot read an input
+# (exit 2) is no comparison, exit 3 and a `tool-failed compare` record (here in a log of the
+# control's own), never a difference; the same `diff` between two inputs it reads reports one.
+compare_rc=0
+(
+  BOUNDED_GATE_LOG="$work/ctl/compare.log"
+  : >"$BOUNDED_GATE_LOG"
+  bounded_compare diff -r "$work/ctl/loop" "$work/ctl/absent-directory"
+  echo "compared"
+) >"$work/ctl/compare.out" 2>&1 || compare_rc=$?
+differ_rc=0
+bounded_compare diff -r "$work/ctl/loop" "$work/ctl/invalid" >/dev/null || differ_rc=$?
+if [ "$compare_rc" = 3 ] && has_match -E '^tool-failed compare tool-failure \(status 2\): diff ' <"$work/ctl/compare.log" &&
+    ! has_match -Fx compared <"$work/ctl/compare.out" && [ "$differ_rc" = 1 ]; then
+  echo "ok   compare: a diff that cannot read an input is INCOMPLETE; one that reads both reports a difference"
+else
+  echo "FAIL compare: an unreadable input gave status $compare_rc, two readable inputs $differ_rc"
+  check_failed "compare: unreadable input"
 fi
 
 for unavailable in runner-failed unsupported-profile; do
@@ -1543,16 +1598,53 @@ done
 # selected manifest. Manifest control runs (CONCRETE_TEST_MANIFEST_SKIP_CONTROLS=1) skip it: the
 # harness carries its own manifest controls.
 if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ]; then
-  # A nested gate (bounded_gate_class): its failed checks (exit 1) fail this gate; its INCOMPLETE
-  # (3), a failure to set up (2) or any other status makes this gate INCOMPLETE.
+  # The nested boundary's control: the harness on a manifest that does not exist refuses before
+  # any check runs, so its exit 1 is no verdict: it exits 3 (INCOMPLETE) with no failed check
+  # recorded, and the classifier reads an exit 1 without a recorded check, and a 0 with one, as
+  # incomplete. nested_control_class: the harness's 3 is this control's expected outcome, its 0 or
+  # 1 its answer (the control fails), anything else a tool's.
+  nested_control_class() {
+    case "$1" in
+      3) echo ok ;;
+      0|1) echo "exit $1" ;;
+      *) echo tool-failure ;;
+    esac
+  }
+  nested_rc=0
+  : >"$work/ctl/nested-failures"
+  CONCRETE_TEST_MANIFEST="$work/ctl/absent-manifest.tsv" CONCRETE_DUAL_ROUTE_FAILURES="$work/ctl/nested-failures" \
+    bounded_tool -c nested_control_class tests:nested-control \
+    bash scripts/checks/compiler/dual_route_harness.sh >"$work/ctl/nested.log" 2>&1 || nested_rc=$?
+  : >"$work/ctl/no-failures"
+  printf 'a check\n' >"$work/ctl/one-failure"
+  if [ "$nested_rc" = 3 ] && [ ! -s "$work/ctl/nested-failures" ] &&
+      [ "$(bounded_nested_class 1 "$work/ctl/no-failures")" = incomplete ] &&
+      [ "$(bounded_nested_class 0 "$work/ctl/one-failure")" = incomplete ] &&
+      [ "$(bounded_nested_class 1 "$work/ctl/one-failure")" = failed ] &&
+      [ "$(bounded_nested_class 0 "$work/ctl/no-failures")" = ok ]; then
+    echo "ok   nested harness: an exit 1 is a failed check only with the checks it records"
+  else
+    cat "$work/ctl/nested.log"
+    echo "FAIL nested harness: a refusal before any check gave status $nested_rc"
+    check_failed "nested harness: exit without a check"
+  fi
+  # A nested gate (bounded_nested_class): it fails this gate only with its own verdict, exit 1 and
+  # the label of each of its checks that failed (CONCRETE_DUAL_ROUTE_FAILURES), each recorded here
+  # as this gate's failed check; an exit 1 without one, its INCOMPLETE (3), a failure to set up (2)
+  # or any other status makes this gate INCOMPLETE.
   dual_route_rc=0
-  CONCRETE_TEST_MANIFEST="$test_manifest" bounded_tool -c bounded_gate_class tests:dual-route-harness \
+  dual_route_failures="$work/dual-route-failures"
+  : >"$dual_route_failures"
+  CONCRETE_TEST_MANIFEST="$test_manifest" CONCRETE_DUAL_ROUTE_FAILURES="$dual_route_failures" \
+    bounded_tool -c bounded_nested_class -l "$dual_route_failures" tests:dual-route-harness \
     bash scripts/checks/compiler/dual_route_harness.sh || dual_route_rc=$?
   if [ "$dual_route_rc" = 0 ]; then
     echo "ok   dual-route harness"
   else
-    echo "FAIL dual-route harness"
-    check_failed "dual-route harness"
+    while IFS= read -r label; do
+      echo "FAIL dual-route harness: $label"
+      check_failed "dual-route harness: $label"
+    done <"$dual_route_failures"
   fi
 fi
 
