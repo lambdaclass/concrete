@@ -37,7 +37,14 @@ same enumerator version and bound.
 * **T, token mutations.** Four base programs (`return 1;`, `return 1 + 1;`,
   `let a: u8 = 1; return a;`, `let a: u8 = 1; return a + 1;`), each with one
   token deleted, one alphabet token inserted at any position, or one token
-  replaced by another alphabet token. Duplicate spellings within T are dropped.
+  replaced by another alphabet token.
+
+Each source text (`Program.text`) is enumerated once: a repeated text keeps its first occurrence
+in the order A, G, S, T, and its family is that occurrence's. The families produce repeats: G's
+66 programs without extra parentheses are A's once `atoms ≥ 3`; S and T each repeat texts among
+their own programs (one defect or mutation applied to different bases or positions can give one
+text); and some T mutations spell an S or an A program. At `atoms` 3 that leaves 16,395 of the
+families' 17,057 programs, and at `atoms` 4 286,395 of 287,057.
 
 Lexical failures (encoding, comments, string literals, unknown characters), other
 layouts and backend resource limits are outside this space.
@@ -190,19 +197,21 @@ def mutations (base : List String) : List (List String) :=
   ((List.range (n + 1)).flatMap fun i => alphabetT.map fun t => base.take i ++ [t] ++ base.drop i) ++
   ((List.range n).flatMap fun i => (alphabetT.filter (· != base[i]!)).map fun t => base.set i t)
 
-def familyT : List (List String) := Id.run do
-  let mut seen : Std.HashSet (List String) := {}
-  let mut out := #[]
-  for m in basesT.flatMap mutations do
-    unless seen.contains m do
-      seen := seen.insert m
-      out := out.push m
-  return out.toList
+def familyT : List (List String) := basesT.flatMap mutations
 
-/-- Every program for a bound, in the order A, G, S, T. -/
-def programs (atoms : Nat) : Array Program :=
-  let tag (c : Char) (ps : List (List String)) := ps.map fun ts => (⟨c, ts.toArray⟩ : Program)
-  (tag 'A' (familyA atoms) ++ tag 'G' familyG ++ tag 'S' familyS ++ tag 'T' familyT).toArray
+/-- Every program for a bound, in the order A, G, S, T, each source text once: a text that a
+family produces again, or that an earlier family already produced, is dropped, so it keeps the
+family and position of its first occurrence. -/
+def programs (atoms : Nat) : Array Program := Id.run do
+  let mut seen : Std.HashSet String := {}
+  let mut out := #[]
+  for (family, ps) in [('A', familyA atoms), ('G', familyG), ('S', familyS), ('T', familyT)] do
+    for ts in ps do
+      let p : Program := ⟨family, ts.toArray⟩
+      unless seen.contains p.text do
+        seen := seen.insert p.text
+        out := out.push p
+  return out
 
 /-- The two registered routes of slice 0. `concrete build` runs the checked one; the unchecked
 one is built by `Exhaustive.Unchecked`. -/

@@ -138,6 +138,21 @@ def isProjectModule (projectLib : String) (moduleName : Name) : IO Bool := do
   catch _ =>
     return false
 
+/-- Whether every root is read from the project library (`-`: no check). A pinned package may have
+a module of the same name (LCB's executable root `Main`, like the compiler's), which Lean would
+find first on a search path listing the package library first; the audit would then read the
+package's module in place of the project's. Each root read from elsewhere is named on stderr, and
+the mode that asked answers 1 (refused), as for a malformed input. -/
+def projectRootsHold (projectLib : String) (roots : List String) : IO Bool := do
+  if projectLib == "-" then
+    return true
+  let mut holds := true
+  for root in roots do
+    unless ← isProjectModule projectLib root.toName do
+      IO.eprintln s!"root {root} is read from {← findOLean root.toName}, outside the project library {projectLib}"
+      holds := false
+  return holds
+
 /-- `A.B.C ↦ A.SealedEquations.B.C`: the equation owner of a sealed definer. -/
 def sealedOwner (definer : Name) : Option Name :=
   match definer.components with
@@ -158,6 +173,7 @@ partial def baseOf (env : Environment) : Name → Option Name
 
 def census (projectLib depRoot : String) (sealed : NameSet) (exceptions : String)
     (roots : List String) : IO UInt32 := do
+  unless ← projectRootsHold projectLib roots do return 1
   let mut pending : Std.HashSet String := {}
   let mut status : UInt32 := 0
   -- Each row names the declaration, the sorted module pair, and their respective
@@ -258,6 +274,7 @@ name exported by another sealed module (both import lists are frozen), or privat
 definer (its owner module cannot name it). A package definition's owner is its definer. -/
 def owners (projectLib depRoot : String) (sealed : NameSet) (pins : String)
     (roots : List String) : IO UInt32 := do
+  unless ← projectRootsHold projectLib roots do return 1
   let mut pending : Std.HashSet String := {}
   let mut pinnedNames : Std.HashMap String String := {}
   for line in (← IO.FS.lines pins) do
@@ -506,12 +523,16 @@ for module in CensusNeither CensusReference CensusConsumer CensusThird Eq/Defs E
     { cat "$work/module.log" >&2; echo "import fidelity: elaborating $module failed" >&2; exit 1; }
 done
 
-# Lake supplies the dependency search path. Add the compiled probe, and for the controls the
-# disposable modules, to it inside the Lake environment, leaving the repository build untouched.
+# Lake supplies the dependency search path, package libraries first. Put directories ahead of it
+# inside the Lake environment, leaving the repository build untouched: the compiled probe always,
+# and the disposable modules for the controls, or the project library for the audit itself (a
+# package module of a root's name, LCB's executable root `Main`, would otherwise be read in place
+# of the root; the probe refuses that).
 probe=(lake env bash -c 'export LEAN_PATH="$1:$LEAN_PATH"; shift; exec lean --run "$@"' _ "$work/probe"
   "$work/probe/ImportFidelityRun.lean")
-control_probe=(lake env bash -c 'export LEAN_PATH="$1:$2:$LEAN_PATH"; shift 2; exec lean --run "$@"' _ "$work"
-  "$work/probe" "$work/probe/ImportFidelityRun.lean")
+first_on_path='export LEAN_PATH="$1:$2:$LEAN_PATH"; shift 2; exec lean --run "$@"'
+control_probe=(lake env bash -c "$first_on_path" _ "$work" "$work/probe" "$work/probe/ImportFidelityRun.lean")
+project_probe=(lake env bash -c "$first_on_path" _ "$project_lib" "$work/probe" "$work/probe/ImportFidelityRun.lean")
 expect_rejection() {
   local control=$1
   local expected=$2
@@ -672,13 +693,41 @@ expect_rejection package-violation "$(lines 'equation lemma NAME of Eq.Defs is e
 expect_rejection package-pair "exception row between unsealed owned modules at $pair: realize the definition's equations in one module both import" \
   census - "$work" "$work/no-sealed.txt" "$work/control.tsv" CensusReference CensusConsumer
 
-bounded_tool -c bounded_helper_class fidelity:census \
+# The audit: the census and the owners check over every root, each read from the project library.
+audit() {
+  bounded_tool -c bounded_helper_class fidelity:census \
+    bounded_run -i /dev/null 120 -- "${project_probe[@]}" census "$project_lib" "$dep_root" "$work/sealed.txt" \
+    scripts/checks/compiler/import_fidelity_exceptions.tsv "${roots[@]}"
+  echo "ok   import fidelity (ISS-0085): every shared declaration of the lakefile's modules is one realization or a listed exception"
+  pins=scripts/checks/compiler/import_fidelity_reseal.tsv
+  bounded_tool -c bounded_helper_class fidelity:owners \
+    bounded_run -i /dev/null 120 -- "${project_probe[@]}" owners "$project_lib" "$dep_root" "$work/sealed.txt" "$pins" \
+    "${roots[@]}" >"$work/owners.log"
+  read -r checked sealed_pairs sealed_private own_definition matcher_support package_owned <"$work/owners.log"
+  echo "ok   import fidelity (ISS-0085): each of the $checked equation lemmas of project definitions exported outside their definer (public, or private to the definer) is exported by its owner alone, except the $((sealed_pairs + sealed_private)) reseal items pinned in $pins ($sealed_pairs exported by one sealed module for another, $sealed_private private to a sealed definer); every equation lemma of a pinned-package definition is exported by its definer alone ($package_owned there); names private to their exporter are its own definitions' ($own_definition) or per-module matcher equations and splitters of another module's matcher ($matcher_support)"
+}
+audit
+# Control: LCB's executable root is also a module named `Main`. Built after the audit (this gate
+# builds no LCB executable before it), its .olean sits in the package library, which Lake's search
+# path lists first: read through that path, the census refuses the root `Main` (its answer 1);
+# read through the audit's path, the whole audit passes again with both files present, so it
+# audits the compiler's `Main`.
+lcb_main=$dep_root/lean-compiler-backend/.lake/build/lib/lean/Main.olean
+bounded_tool -c lake_class -l "$work/lcb-main.log" fidelity:lcb-main-build \
+  bounded_run -i /dev/null 1800 -- lake build lean-compiler-backend/+Main >"$work/lcb-main.log" 2>&1 ||
+  { cat "$work/lcb-main.log" >&2; echo "import fidelity: building LCB's Main failed" >&2; exit 1; }
+test -s "$project_lib/Main.olean"
+test -s "$lcb_main"
+rc=0
+bounded_tool -c bounded_helper_class -l "$work/control.log" fidelity:main-shadow \
   bounded_run -i /dev/null 120 -- "${probe[@]}" census "$project_lib" "$dep_root" "$work/sealed.txt" \
-  scripts/checks/compiler/import_fidelity_exceptions.tsv "${roots[@]}"
-echo "ok   import fidelity (ISS-0085): every shared declaration of the lakefile's modules is one realization or a listed exception"
-pins=scripts/checks/compiler/import_fidelity_reseal.tsv
-bounded_tool -c bounded_helper_class fidelity:owners \
-  bounded_run -i /dev/null 120 -- "${probe[@]}" owners "$project_lib" "$dep_root" "$work/sealed.txt" "$pins" \
-  "${roots[@]}" >"$work/owners.log"
-read -r checked sealed_pairs sealed_private own_definition matcher_support package_owned <"$work/owners.log"
-echo "ok   import fidelity (ISS-0085): each of the $checked equation lemmas of project definitions exported outside their definer (public, or private to the definer) is exported by its owner alone, except the $((sealed_pairs + sealed_private)) reseal items pinned in $pins ($sealed_pairs exported by one sealed module for another, $sealed_private private to a sealed definer); every equation lemma of a pinned-package definition is exported by its definer alone ($package_owned there); names private to their exporter are its own definitions' ($own_definition) or per-module matcher equations and splitters of another module's matcher ($matcher_support)"
+  scripts/checks/compiler/import_fidelity_exceptions.tsv Main >"$work/control.log" 2>&1 || rc=$?
+expected="root Main is read from $lcb_main, outside the project library $project_lib"
+if [ "$rc" != 1 ] || [ "$(cat "$work/control.log")" != "$expected" ]; then
+  cat "$work/control.log" >&2
+  echo "ISS-0085: expected '$expected' (status $rc)" >&2
+  exit 1
+fi
+echo "ISS-0085 control: the package library first on the search path shadows the root Main, refused"
+audit
+echo "ok   import fidelity (ISS-0085): the audit reads the compiler's Main with LCB's Main.olean present"

@@ -984,6 +984,7 @@ def fidelityFile : String := "scripts/checks/compiler/import_fidelity.sh"
 def budgetFile : String := "scripts/checks/compiler/ssa_work_budget.sh"
 def rowsEntry : String := "bash scripts/checks/compiler/tests.sh rows"
 def gatesEntry : String := "bash scripts/checks/compiler/tests.sh gates"
+def workspaceEntry : String := "bash scripts/checks/compiler/tests.sh workspace"
 def dualEntry : String := "bash scripts/checks/compiler/dual_route_harness.sh"
 def artifactsEntry : String := "bash scripts/checks/compiler/slice0_artifacts.sh"
 def trustedEntry : String := "bash scripts/checks/compiler/slice0_trusted_base.sh"
@@ -992,7 +993,8 @@ def budgetEntry : String := "bash scripts/checks/compiler/ssa_work_budget.sh"
 
 /-- Every nested tool invocation of the runner and of the gates that go through the wrapper:
 `tests.sh` with its shared library and the nested dual-route harness, which the runner's
-`tests.sh rows` reaches; the gates shard's nested `import_fidelity.sh` and `ssa_work_budget.sh`;
+`tests.sh rows` reaches; the workspace shard's nested `import_fidelity.sh` and the gates shard's
+nested `ssa_work_budget.sh`;
 and the gates whose `build` calls share the wrapper (`slice0_artifacts.sh`,
 `slice0_trusted_base.sh`). A name is `lake:NAME` for a site whose control injects the `lake`
 failure (`FaultKind.lake`), else the `missing` one (`lost` for the runner's program runs). -/
@@ -1004,17 +1006,18 @@ def toolSites : List ToolSite :=
       | _ => { site := s!"{prefix_}:{n}", file, entry }
   at_ "runner" runnerFile "" ["reset", "seal", "lake:theorem-build", "lake:build", "lake:cli-build",
     "rows", "witness-rows", "lake:emitter", "lake:emitter-run", "cli-witness", "lost:witness-run", "lake:ranges"] ++
-  at_ "common" commonFile rowsEntry ["lake:library-build", "lake:emitter", "lake:emitter-run",
-    "manifest-validator"] ++
+  at_ "common" commonFile rowsEntry ["lake:library-build", "lake:emitter-imports", "lake:emitter",
+    "lake:emitter-run", "manifest-validator"] ++
   at_ "tests" testsFile rowsEntry ["manifest-control-validator", "native-build", "backend-limit-build",
-    "backend-limit-lcb", "backend-limit-wrong-refusal", "cli-diagnostic", "lake:emitter-full",
-    "lake:emitter-full-run", "help", "cli-output-failure", "lake:emitter-planted",
-    "lake:emitter-planted-run", "nested-control", "lake:dual-route-harness"] ++
+    "backend-limit-lcb", "backend-limit-wrong-refusal", "cli-diagnostic", "lake:emitter-full-imports",
+    "lake:emitter-full", "lake:emitter-full-run", "help", "cli-output-failure",
+    "lake:emitter-planted-imports", "lake:emitter-planted", "lake:emitter-planted-run", "nested-control", "lake:dual-route-harness"] ++
+  at_ "tests" testsFile workspaceEntry ["lake:import-fidelity", "lake:stage-interface-controls",
+    "lake:stage-plant-baseline", "lake:stage-plant-control", "lake:stage-plant-repaired",
+    "lake:stage-plant-glob"] ++
   at_ "tests" testsFile gatesEntry ["lake:concrete-driver", "lake:grammar-certificate",
     "lake:rule-registry", "lake:local-binders", "lake:artifact-encoding", "f31-census",
-    "lake:import-fidelity", "lake:stage-interface-controls", "lake:stage-plant-baseline",
-    "lake:stage-plant-control", "lake:stage-plant-repaired", "lake:stage-plant-glob",
-    "lake:stage-end-to-end-audit", "ssa-metering-helper", "lake:ssa-metering",
+    "lake:stage-end-to-end-audit", "lake:ssa-metering-imports", "ssa-metering-helper", "lake:ssa-metering",
     "lake:ssa-metering-plant", "lake:ssa-metering-work-plant", "lake:ssa-work-budget",
     "lake:missing-import", "lake:slice1-driver-controls", "split-llvm-build", "lake:span-scaling",
     "lake:lexer-digit-limit", "lake:lexer-stream", "manifest-refusal", "ssa-default-limit",
@@ -1030,7 +1033,8 @@ def toolSites : List ToolSite :=
   at_ "trusted" trustedFile trustedEntry ["lake:audit-tool", "audit-link", "audit-run"] ++
   at_ "fidelity" fidelityFile fidelityEntry ["workspace-modules", "lake:library-build",
     "packages-dir", "probe-build", "control-module", "lake:control-probe", "lake:control-census",
-    "lake:sealed-census", "lake:control-counts", "lake:exports", "lake:census", "lake:owners"] ++
+    "lake:sealed-census", "lake:control-counts", "lake:exports", "lake:census", "lake:owners",
+    "lake:lcb-main-build", "lake:main-shadow"] ++
   at_ "budget" budgetFile budgetEntry ["lake:bench"]
 
 /-- The shell files that invoke registered tools, each through `bounded_tool` (or `build`, which
