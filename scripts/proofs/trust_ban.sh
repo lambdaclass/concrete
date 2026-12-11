@@ -727,7 +727,9 @@ X=$(nonstandard "$TMP/plant.tsv" "$TMP/ex-refused.txt")
 # exempt line written into the other module, or written a second time into the exempt file, is
 # reported (each copy changes one thing; the exempt file's own two lines stay withheld otherwise).
 exempt_control() { # NAME FILE TEXT EXPECTED: TEXT appended to the copy of FILE, then the two copies scanned
-  local dir="$TMP/exempt-$1/" other=ConcreteChecks/Certificate/ManifestDecode.lean w rc
+  local dir="$TMP/exempt-$1/"
+  local other=ConcreteChecks/Certificate/ManifestDecode.lean
+  local w rc
   mkdir -p "$dir$(dirname "$CHECKS_EXEMPT_FILE")" "$dir$(dirname "$other")"
   cp "$CHECKS_EXEMPT_FILE" "$dir$CHECKS_EXEMPT_FILE" && cp "$other" "$dir$other" \
     && printf '%s\n' "$3" >> "$dir$2" || { no "control: could not write the $1 exemption control"; return; }
