@@ -201,16 +201,24 @@ theorem within_file {α : Type} (c : Codec α) (a : α) :
 
 /-! ## Nesting
 
-The schema bounds how deep a record nests (`canonical_depth`, which reads the bound off the
-instances): no receipt nests more than 21 nodes and no refusal certificate more than 37, both below
+The schema bounds how deep a record nests (read off the instances by applying the
+`Wire.Canonical.depth_le_*` lemmas): no receipt nests more than 21 nodes and no refusal certificate more than 37, both below
 the record limits' 64. So the depth bound refuses no record file the guard-free checks accept (those
 accept only a record's canonical encoding): it bounds the decoder's work on hostile input only. -/
 
 /-- **No receipt nests more than 21 nodes.** -/
-theorem receipt_depth : ∀ r : Receipt, (toTree r).depth ≤ 21 := by canonical_depth
+theorem receipt_depth : ∀ r : Receipt, (toTree r).depth ≤ 21 := by
+  repeat' first
+    | exact depth_le_nat | exact depth_le_bytes | exact depth_le_ofEnum
+    | apply depth_le_list | apply depth_le_option | apply depth_le_prod | apply depth_le_sum
+    | apply depth_le_sigma | exact depth_le_unit | apply depth_le_written | intro _
 
 /-- **No refusal certificate nests more than 37 nodes.** -/
-theorem refusalCertificate_depth : ∀ c : RefusalCertificate, (toTree c).depth ≤ 37 := by canonical_depth
+theorem refusalCertificate_depth : ∀ c : RefusalCertificate, (toTree c).depth ≤ 37 := by
+  repeat' first
+    | exact depth_le_nat | exact depth_le_bytes | exact depth_le_ofEnum
+    | apply depth_le_list | apply depth_le_option | apply depth_le_prod | apply depth_le_sum
+    | apply depth_le_sigma | exact depth_le_unit | apply depth_le_written | intro _
 
 /-- **The depth bound refuses no receipt**: the record limits decide every receipt's file as the
 same limits with any depth bound of at least 21 decide its encoding. -/

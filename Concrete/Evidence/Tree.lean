@@ -681,9 +681,9 @@ instance : Canonical Lean.Name :=
 How deep a type's trees nest follows from how its instance is built: a leaf instance (`Nat`, a byte
 string, an enumeration) nests no node; a list, an option, a pair, a sum and a dependent pair nest
 one level more than their components; a type written through `ofEquiv` or `ofEmbedding` nests as
-the type it is written through (`depth_le_written`). The tactic `canonical_depth` proves a bound
-`∀ a, (toTree a).depth ≤ d` by following the instances, so a record's bound is read off its
-instances rather than restated (`Records.receipt_depth`, `Records.refusalCertificate_depth`). -/
+the type it is written through (`depth_le_written`). A bound `∀ a, (toTree a).depth ≤ d` follows
+by applying these lemmas along the instances, so a record's bound is read off its instances rather
+than restated (`Records.receipt_depth`, `Records.refusalCertificate_depth`). -/
 
 theorem depthAll_le {ts : List Tree} {d : Nat} (each : ∀ t ∈ ts, t.depth ≤ d) : Tree.depthAll ts ≤ d := by
   induction ts with
@@ -733,13 +733,6 @@ theorem depth_le_sigma {β : α → Type} [Canonical α] [∀ a, Canonical (β a
     (index : ∀ a : α, (toTree a).depth ≤ d) (value : ∀ a, ∀ b : β a, (toTree b).depth ≤ d) :
     ∀ p : Sigma β, (toTree p).depth ≤ d + 1 := fun p => by
   simpa [toTree, Tree.depth, Tree.depthAll] using Nat.max_le.mpr ⟨index p.1, value p.1 p.2⟩
-
-/-- Prove `∀ a, (toTree a).depth ≤ d` by following the instances (the lemmas above); fails if `d`
-is below what the instances give. -/
-macro "canonical_depth" : tactic => `(tactic| repeat' first
-  | exact depth_le_nat | exact depth_le_bytes | exact depth_le_ofEnum
-  | apply depth_le_list | apply depth_le_option | apply depth_le_prod | apply depth_le_sum
-  | apply depth_le_sigma | exact depth_le_unit | apply depth_le_written | intro _)
 
 end Canonical
 

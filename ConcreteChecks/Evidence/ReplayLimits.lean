@@ -26,7 +26,7 @@ guard-free term accepts each is `Produce.lcbRecord_checkWith`.
   its tree to exactly `2 ^ 20` bytes, and one whose entry is one byte longer.
 * **Depth** (at most 64 nested nodes): no receipt nests more than 21 nodes nor any refusal
   certificate more than 37 (`Records.receipt_depth`, `Records.refusalCertificate_depth`, read off
-  the instances by `Wire.Canonical.canonical_depth`), so the depth bound decides every record file
+  the instances by the `Wire.Canonical.depth_le_*` lemmas), so the depth bound decides every record file
   as any bound of at least that depth does (`Records.within_receipt`, `Records.within_refusal`): it
   refuses no record a guard-free term accepts, and no replay-level control can show it refusing one.
   The controls here show that each checked term refuses a file of 65 nested nodes, for every
