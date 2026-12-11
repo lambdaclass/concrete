@@ -56,8 +56,9 @@ bytes (`CodeAgrees`) the instruction the machine
 fetches at an aligned image address is the word the ELF reader fetches from the file there
 (`fetch_image`).
 
-Not modelled: signals sent from outside the process, other threads, what Linux does on a fetch
-fault, and `svc` with a nonzero immediate (Linux treats any immediate as a system call; here it
+Not modelled: signals sent from outside the process, other threads, a call that blocks forever
+(the relation has no waiting transition), what Linux does on a fetch fault, and `svc` with a nonzero
+immediate (Linux treats any immediate as a system call; here it
 is outside the domain, which is stricter). Whether this relation admits every behavior Linux has
 is the process-model fidelity premise R-0754 names.
 -/

@@ -106,7 +106,9 @@ POINTERS = (
     " Concrete.ImageTheorem.RunReady, a predicate on the exact image and launch environment;"
     " separately, Concrete.NativeImage.Arm64Run.StderrReady, a predicate on pairs of aarch64-linux"
     " machine states stated only in its documentation, is the premise of the aarch64-linux model's run"
-    " controls (ConcreteChecks.NativeImage.RunControls); connecting the two is planned (R-0754), not"
+    " controls stated with Runs, EveryReadyRun, ReadyPossible, ReadyStuck or ReadyVia in"
+    " ConcreteChecks.NativeImage.RunControls, not of its controls stated with Possible or PossibleVia"
+    " (the SIGPIPE and errno outcomes); connecting the two is planned (R-0754), not"
     " implemented: Concrete.ImageTheorem.nativeReference has no aarch64-linux entry |"
     " Continuing environment premise | open on image-validated receipts |",
 )

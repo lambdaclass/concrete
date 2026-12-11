@@ -67,11 +67,18 @@ the Lean definition; the statements are withdrawn, and this list records only wh
   sentence (`POINTERS`), both in `scripts/checks/lib/doc_links.py`.
 - Round 13 (coordinator brief, items 1 to 3): the premise's documentation says that the relation
   has no waiting transition, so a `write` that blocks forever is outside the model's executions and
-  the launch assumption excludes it. The trusted-base row states the `RunReady` conjunct and the
+  the launch assumption excludes it at a qualifying write. The trusted-base row states the `RunReady` conjunct and the
   aarch64-linux premise as separate predicates, their connection planned under R-0754 and not
   implemented. A line naming a watched declaration must be exactly a pointer sentence once its
   list, blockquote and comment markers are stripped, and the write-loop pointer no longer lists the
   theorem's premises.
+- Round 14 (coordinator brief, items 1 and 2): the module headers of `Syscall`, `Arm64Svc` and
+  `Arm64Run` no longer describe the launch assumption beyond the pointer sentence. The launch
+  assumption's progress part covers qualifying writes only, as the premise's documentation states;
+  `Syscall`'s fidelity statement excepts both an externally delivered signal and a call that blocks
+  forever, which the relation has no transition for. The trusted-base row names the controls stated
+  under the premise, and the `RunControls.returns` documentation names its separate `readBytes`
+  check.
 
 <a id="decided-2026-12-10-vendored-import-fidelity"></a>
 ## Decided 2026-12-10 — Vendored definitions under import fidelity

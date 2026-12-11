@@ -137,8 +137,7 @@ The sealed loop (`concrete_rt_write_all`) advances by `k` on `k > 0` and stops o
   (`RunControls.trap_sigpipe_possible`, `trap_sigpipe_prefix_possible`).
 - **Blocking.** A blocking write to a full pipe nobody reads never returns. `SvcStep` has
   completion and `SIGPIPE` outcomes at a `write` and no waiting transition, so blocking is outside
-  the model's executions; the progress part of the launch assumption, documented with the launch
-  premise outside its per-step definition, excludes it.
+  the model's executions.
 
 So neither the stderr conclusion nor the status conclusion of a trap holds unconditionally; making
 both conditional is a

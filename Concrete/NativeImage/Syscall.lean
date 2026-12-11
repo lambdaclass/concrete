@@ -22,18 +22,16 @@ binds it to AArch64's `svc #0`, and the x86-64 port binds it to `syscall`.
   never chooses for the OS. A `write` can also not return: the process is killed by `SIGPIPE`
   (`sigpipe`) when the reader has closed and the signal has its default disposition, which the
   ISA binding models as its own outcome (`Arm64Svc.SvcStep.sigpipe`), which is not excluded here.
-  A `write` can also block forever; the ISA binding has no waiting transition, so blocking is
-  outside the model's executions, and the launch assumption's progress part, documented with the
-  launch premise, excludes it.
   The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.
 - `Delivers` is what delivering `k` bytes reads: the buffer's first `k` bytes as the process can
   read them, without wrapping past `2^64`.
 - `exitStatus` is the status a parent observes after `exit_group(code)`: `code mod 256`.
 
-Not modelled: a signal delivered from outside the process, at any instruction. Apart from that,
-that this model admits every outcome these two calls have on Linux v6.12 for a single-threaded process (it admits some Linux never
-produces, such as `k = 0` for a positive count on most files) is the process-model fidelity
-premise R-0754 names, not a theorem.
+Not modelled: a signal delivered from outside the process, at any instruction, and a call that
+blocks forever (the ISA binding has no waiting transition, so such a call is outside the model's
+executions). Apart from those, that this model admits every outcome these two calls have on Linux
+v6.12 for a single-threaded process (it admits some Linux never produces, such as `k = 0` for a
+positive count on most files) is the process-model fidelity premise R-0754 names, not a theorem.
 
 Sources (tag `v6.12`): the generic system-call table `include/uapi/asm-generic/unistd.h`
 (`__NR_write` 64, `__NR_exit_group` 94, used by arm64), x86-64's

@@ -228,10 +228,13 @@ theorem stops_sound {goal : State → Bool} {P : State → Prop} (hg : ∀ u, go
 
 /-- **A run through `write_all`, checked**: the only execution from `s₀` reaches, within `fuel`
 steps, a caller's `bl` whose step lands where `writeAllCall` holds (`callsWriteAll`: the code of
-`be`'s `write_all` and its `write` stub at the `bl`'s decoded target, the stack frame and the
-buffer), and `tailAt` holds at its return address; the state the tail stops in, with every byte of
-the buffer written, satisfies `goal`; and the steps fit in `bound`. The entry of `write_all` is the
-target of the `bl` the run decodes, not an input. -/
+`be`'s `write_all` and its `write` stub at the `bl`'s decoded target, the stack frame, and the
+buffer's separation from that frame and its `MAX_RW_COUNT` bound), and `tailAt` holds at its return
+address; separately, the buffer's `x1` bytes at `x0` are readable in the state the `bl` lands in
+(`readBytes`, the premise `hb` of `Arm64WriteAll.writeAllCall_sound`, which `callsWriteAll` does not
+check); the state the tail stops in, with every one of those bytes written, satisfies `goal`; and
+the steps fit in `bound`. The entry of `write_all` is the target of the `bl` the run decodes, not an
+input. -/
 def returns (be : Backend) (tail : Tail) (code : Nat) (goal : State → Bool) (s₀ : State) : Bool :=
   match detRun page (callsWriteAll be page) fuel s₀ with
   | some (m, c) =>

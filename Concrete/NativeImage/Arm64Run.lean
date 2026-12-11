@@ -9,9 +9,7 @@ states a run from `s` can reach, under every choice the relation leaves to Linux
 **The launch premise.** Whether a `write` returns, and how much it delivers, is the environment's:
 `SvcStep` admits several outcomes at a `write`: completion (`SvcStep.write`, every
 `Syscall.WriteOutcome` it allows) and death by `SIGPIPE` (`SvcStep.sigpipe`). It has no waiting
-transition, so a `write` that blocks forever is not an execution of the model. The launch excludes
-it by assumption: the progress part of the launch assumption, stated with the premise outside its
-per-step definition.
+transition, so a `write` that blocks forever is not an execution of the model.
 The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.
 `ConcreteChecks.NativeImage.RunControls` runs other outcomes of the `trap` image's `write`.
 
