@@ -1985,6 +1985,131 @@ meets these obligations:
 6. **Single-check controls.** Each control starts from a producer-built receipt and changes it
    so that exactly one check fails.
 
+#### The obligations for 7d.4 on `wip/slice0-7d4-ssa`
+
+`wip/slice0-7d4-ssa` states and proves the Lean for the six obligations above. Line numbers are
+at the branch's last commit.
+
+1. **Encoding.** `SSAPassPayload` and its canonical tree (`Concrete/Driver/Slice1Payload.lean:56`)
+   are in their own module, so the evidence schema carries a payload without importing the Slice 1
+   bundle. `SSAPassPayload.decode_encode` (`:66`) reads back the payload from its encoding and
+   `SSAPassPayload.encode_of_decode` (`:71`) re-encodes a decoded payload to the bytes it was read
+   from. The payload is the evidence `EdgeEvidence.ssaPass` of the obligation `Obligation.ssaPasses`
+   (`Concrete/Evidence/Schema.lean`), in the record codec (`Concrete/Evidence/Records.lean`), and an
+   SSA carrier's digest is `Digest.shaList` in the new `ssa` domain of its canonical encoding
+   (`Concrete/Certificate.lean`, `ssaDigest`; codec in `Concrete/Evidence/Carriers.lean`).
+2. **Admission only with replay, in both graphs.** `SSAPassAdmitted` (`Concrete/Certificate.lean:208`)
+   admits a node with the SSA-pass obligation or SSA-pass evidence only when it has both, no
+   dependency, and a payload whose fields are the selected run's (`ssaFieldsOf`, `:177`: `none`
+   outside Slice 1, so no SSA-pass node is admitted at another slice's run). The same rule applies to
+   the certificate's graph and the receipt's (`ReceiptSSAPassAdmission`, `:865`) at every boundary
+   that validates projected facts: `RegistryReceiptChecks` (`:898`), the LCB term
+   (`Concrete/Evidence/Replay.lean:338`) and the LLVM term (`:735`), with `check_sound`, `sound`,
+   `soundLLVM` and `check_unadmitted` (`:437`). The record format admits SSA-pass nodes as the only
+   certificate nodes (`Replay.Attested`, `:139`).
+3. **Correspondence through `exact_of_names` only.** `ssaPassCorrespondence_of_fact`
+   (`Concrete/Certificate.lean:970`) is the one route from an `ssaPassCorrespondence` fact to
+   `SSAPassExact`: at a selection of the Slice 1 registration (`Driver.slice1Claims`,
+   `Concrete/Driver/Slice1Registration.lean:49`), the selected instance is the Slice 1 bundle's,
+   derived from the registration (`slice1Claims_inst`, `:73`), and the theorem applies
+   `SSAPassPayload.exact_of_names` at that run. `ssaPassCorrespondence_other` (`Concrete/Certificate.lean:937`) refuses the fact at another
+   slice's run. Its conclusion is `SSAPassEndpoints` (`:956`). `Replay.check_ssaPassCorrespondence`
+   (`Concrete/Evidence/Replay.lean:625`) and `Replay.checkLLVM_ssaPassCorrespondence` (`:779`) carry
+   it to a passing LCB or LLVM check, and
+   `ConcreteChecks/Evidence/SSAPass.lean:50` (`receipt_correspondence`) applies it to the producer's
+   Slice 1 receipt.
+4. **Fact order.** The facts are those of the certificate's graph followed by the receipt's, in list
+   order, one per projecting node (`factsFromEvidence`, `Concrete/Certificate.lean:133`;
+   `factsFromEvidence_append`, `:138`). The controls that move or add a node recompute the facts in
+   that order (`ConcreteChecks/Evidence/SSAPass/Moved.lean`, `moveIn`;
+   `ConcreteChecks/Evidence/Replay/Attested.lean`, `withBinding`), and one control reorders the facts
+   and fails the graph checks alone (`ConcreteChecks/Evidence/SSAPass.lean:85`).
+5. **A fresh format number.** `Records.format` is `5` (`Concrete/Evidence/Records.lean:44`). The
+   record formats before it are `1` to `4`, and the CLI's registration records format `0`
+   (`Driver.cliClaims`). The refusal-certificate controls refuse formats `1`, `3` and `4`
+   (`ConcreteChecks/Evidence/ReplayRefusal.lean`).
+6. **Single-check controls.** Each control starts from the producer's receipt of `move-chain` under
+   the Slice 1 registration (`ConcreteChecks/Evidence/SSAPass/Fixtures.lean:64`, evaluated once by the
+   kernel) and states every conjunct the checked term decides (`outcome`): a payload field changed in
+   the certificate's graph (`SSAPass.lean:70`) or in the receipt's (`SSAPass/Moved.lean:54`) fails
+   admission in that graph alone; the node moved into the receipt's graph is accepted
+   (`SSAPass/Moved.lean:43`); reordered facts fail the graph checks alone; the node carried into the
+   Slice 0 publication's certificate fails admission in the certificate's graph alone
+   (`SSAPass/OtherSlice.lean:31`).
+
+*Accepted and refused inputs.* A graph may hold more than one SSA-pass node, with distinct ids;
+each is admitted against the same fields, so each projects an `ssaPassCorrespondence` fact with the
+same meaning, and they are accepted. A node with SSA-pass
+evidence under another obligation, an SSA-pass node with a dependency or with other evidence, and a
+certificate node of any other obligation are refused.
+
+*Kernel cost.* The kernel evaluates the producer's Slice 1 receipt of `move-chain` in about 14 s and
+3.1 GB; deciding the checked term on its file takes about 53 s more and peaks at 11 GB (one Lean
+process, `LEAN_NUM_THREADS=2`, measured on 2026-12-11). The controls avoid evaluating the checked
+term: each derives it from `Produce.lcbReceipt_check_fields`. The largest control module takes 63 s
+and 4.7 GB.
+
+#### What 7d.4 still requires after `wip/slice0-7d4-ssa`
+
+The [7d.4 text](../decisions.md#step-7d-implementation-and-whole-path-gate) and the owner's
+[bar decision](../decisions.md#decided-2026-12-09-top-bar), item 4, ask for `concrete verify`: a
+command that replays each build in the Lean kernel, re-running the registered compiler on the exact
+source and comparing the result with the exact published carrier bytes, so that a replayed output
+does not depend on `P_lean_compiler`. The library pieces exist; the command and the build-side
+receipt do not.
+
+What exists:
+
+* The Lean SHA-256 and canonical framing (`Concrete/Artifact/Sha256.lean`,
+  `Concrete/Artifact/Encoding.lean`), domain-separated digests with a kernel route proved equal to
+  the executable one (`Digest.shaList_eq`, `Concrete/Evidence/Digest.lean:227`), and kernel-evaluable
+  carrier codecs (`Concrete/Evidence/Carriers.lean`).
+* The checked replay terms and their soundness: LCB (`Replay.check`, `Concrete/Evidence/Replay.lean:343`;
+  `sound`, `:600`), LLVM (`soundLLVM`, `:899`) and refusals (`checkRefusal`, `:1044`). Each re-runs
+  the selected registered instance on the source by kernel evaluation through the certified sparse
+  parse (`KernelEval.carriers_of_sparse`, `Concrete/Driver/Registry.lean:719`) and compares the
+  recomputed digests, and on the verified LCB path the kernel's assembly, with the recorded ones.
+* The producer and completeness for its receipts (`Produce.lcbPublish`,
+  `Concrete/Evidence/Produce.lean:279`; `lcbPublish_check`, `:620`; `llvmReceipt_check`, `:854`).
+* A planted difference between a published body and the kernel's assembly is refused by the body
+  check alone (`ConcreteChecks/Evidence/Replay.lean`, `otherBody_refused`), and the carrier
+  substitution controls (`ConcreteChecks/Certificate/Substitution.lean`).
+
+What is missing, with estimates (Lean lines unless stated):
+
+1. **`concrete verify`** (`Main.lean:45` has only `help`, `facts` and `build`). It reads a published
+   directory, computes the native digests, and has the Lean kernel check `Replay.check registry i =
+   true` for the inputs as literals, either by adding the declaration in process to an environment
+   imported from the compiler's oleans or by running `lean` on a generated module. A refusal names
+   the failing check. Estimate 1,500–3,000 lines with controls, beyond the ~1k-line limit for this
+   branch. Open question for the coordinator: the kernel cost above (11 GB for one small Slice 1
+   program) needs a budget before the command is specified.
+2. **Receipt writing in `concrete build`.** The CLI publishes the native outputs, traces and the
+   runtime premise receipt (`Concrete/Native/Build.lean:13`) but no evidence receipt: no CLI path
+   calls `Produce.lcbPublish` or `Produce.llvmReceipt`, and `Driver.cliClaims` records format `0`
+   (`Concrete/Driver/Slice0Registration.lean:163`), not `Records.format`. Wiring the producer into
+   the publication transaction, with the native digests of the published files and the inventory
+   and golden updates, is estimated at 800–1,500 lines; the cutover is pending for ISS-0157 and
+   ISS-0160 (both open in `ISSUES.tsv`).
+3. **Slice 1 in the CLI.** `Driver.slice1Claims` is a library registration only; `concrete build`
+   selects Slice 0, and no Slice 1 chain is registered for the trusted-base report (`Driver.chains`,
+   `Concrete/Driver/Slice0Registration.lean:138`). Estimate 300–800 lines, after item 2.
+4. **The pinned-rebuild replay through the same Lean runner**: the verifier takes the native object
+   and executable digests as inputs (`Replay.NativeDigests`) and does not rebuild them. Estimate
+   600–1,200 lines over the 7d.2 runner.
+5. **Per-edge kernel-checked evidence** (R-0582; ISS-0157): the record format refuses every
+   certificate node but the SSA-pass node (`Replay.Attested`), so kernel-checked evidence for the
+   frontend, BIR, print and LCB edges is not recorded or replayed. Estimate 1,000–2,000 lines.
+6. **Premise narrowing**: `P_build_orchestration` narrows to the runtime and OS contract and the
+   broad premise retires once the trace proof covers handoff and publication; `P_lean_compiler` stays
+   only for the executable and unreplayed outputs. These follow items 1, 2 and 4; catalog and chain
+   edits are estimated at 200–500 lines.
+
+Built on this branch beyond the six obligations: the LLVM term's counterpart of obligation 3
+(`Replay.checkLLVM_ssaPassCorrespondence`), stated with the shared conclusion `SSAPassEndpoints`.
+Every item of the list above is estimated at more than this branch's ~1k-line limit or depends on
+another item first, so none is built here.
+
 #### Equation ownership and manifest
 
 The equation-owner lines of the Contracts and Pipeline definitions move back into their
