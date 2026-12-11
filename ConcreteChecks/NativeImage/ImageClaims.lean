@@ -77,22 +77,6 @@ theorem registered : nativeReference .aarch64Linux = some ⟨_, aarch64LinuxRefe
 
 /-! ## The sources -/
 
-/-- The surface program the registered frontend reads from a loaded input: the registered lexer's
-token stream, the certified sparse engine's parse (the registered parser's,
-`Parse.KernelEval.parserEntry_run_of_sparse`) and its decoded surface program. -/
-def frontend (input : Stages.Input) : Option ConcreteSpec.Surface0.Program := do
-  let stream ← (Lex.lexStream input.stageSource).toOption
-  let ast ← (Parse.KernelEval.runEarlySparse stream.parserView).2.bind (·.toOption)
-  match cast (sliceGrammarStartShape slice0) ast.tree with
-  | .inl tree => Elab.surfaceProgram tree
-  | .inr _ => none
-
-/-- The Slice 0 source semantics' observation of a program in a project: that of its final state. -/
-def sourceObservation (project : ConcreteSpec.Core.SourcePathSpan.Project)
-    (program : ConcreteSpec.Surface0.Program) : Option ConcreteSpec.Transition.Observation :=
-  ConcreteSpec.Slice0Source.observe (project, program)
-    (.done (ConcreteSpec.Slice0Source.eval program))
-
 /-- `tests/slice0/answer.con`, byte for byte. -/
 def answerText : String := "fn main() -> u8 { return 20 + 22; }\n"
 
@@ -105,26 +89,20 @@ def trapText : String :=
 @[irreducible] def trapInput : Stages.Input :=
   (Stages.Input.load "tests/slice0/trap.con" trapText.toUTF8).toOption.get (by decide +kernel)
 
-@[irreducible] def answerProgram : ConcreteSpec.Surface0.Program := (frontend answerInput).get (by decide +kernel)
-@[irreducible] def trapProgram : ConcreteSpec.Surface0.Program := (frontend trapInput).get (by decide +kernel)
+@[irreducible] def answerProgram : ConcreteSpec.Surface0.Program := (Certificate.frontend answerInput).get (by decide +kernel)
+@[irreducible] def trapProgram : ConcreteSpec.Surface0.Program := (Certificate.frontend trapInput).get (by decide +kernel)
 
 @[irreducible] def answerObservation : ConcreteSpec.Transition.Observation :=
-  (sourceObservation answerInput.project answerProgram).get (by decide +kernel)
+  (Certificate.sourceObservation answerInput.project answerProgram).get (by decide +kernel)
 @[irreducible] def trapObservation : ConcreteSpec.Transition.Observation :=
-  (sourceObservation trapInput.project trapProgram).get (by decide +kernel)
-
-theorem observes_of {project : ConcreteSpec.Core.SourcePathSpan.Project}
-    {program : ConcreteSpec.Surface0.Program} (h : (sourceObservation project program).isSome) :
-    ConcreteSpec.Slice0Source.Execution.observes (project, program)
-      ((sourceObservation project program).get h) :=
-  ConcreteSpec.Slice0Source.observes_iff.mpr (Option.some_get h).symm
+  (Certificate.sourceObservation trapInput.project trapProgram).get (by decide +kernel)
 
 theorem answer_observes :
     ConcreteSpec.Slice0Source.Execution.observes (answerInput.project, answerProgram) answerObservation := by
-  unfold answerObservation; exact observes_of _
+  unfold answerObservation; exact Certificate.observes_of _
 theorem trap_observes :
     ConcreteSpec.Slice0Source.Execution.observes (trapInput.project, trapProgram) trapObservation := by
-  unfold trapObservation; exact observes_of _
+  unfold trapObservation; exact Certificate.observes_of _
 
 /-- The certificates' expected observations read as the source's. -/
 theorem answer_reads : Reads answerObs.status answerObs.stderr answerObservation := by decide +kernel
@@ -262,32 +240,12 @@ theorem answerLcb_decodedPremises (views : Models productionProfile rfl) :
   decodedPremises views (production_claims views).1
 
 /-- The registered frontend reads `answerProgram` and `trapProgram` from their inputs
-(`Certificate.SourceProgram`, the program an image-validated receipt's replay is over): the sparse
-engine's parse is the registered parser's (`Parse.KernelEval.parserEntry_run_of_sparse`). -/
-theorem sourceProgram_of_frontend {input : Stages.Input} {program : ConcreteSpec.Surface0.Program}
-    (h : frontend input = some program) : Certificate.SourceProgram input program := by
-  unfold frontend at h
-  obtain ⟨stream, lexed, h⟩ := Option.bind_eq_some_iff.mp h
-  obtain ⟨ast, parsed, h⟩ := Option.bind_eq_some_iff.mp h
-  obtain ⟨res, hres, hast⟩ := Option.bind_eq_some_iff.mp parsed
-  have entry := Parse.KernelEval.parserEntry_run_of_sparse (slice := slice0) hres
-  cases res with
-  | error _ => cases hast
-  | ok _ =>
-    cases hast
-    cases hlex : Lex.lexStream input.stageSource with
-    | error _ => rw [hlex] at lexed; cases lexed
-    | ok _ =>
-      rw [hlex] at lexed
-      cases lexed
-      split at h
-      · next tree shape => exact ⟨stream, _, tree, hlex, entry, shape, h⟩
-      · cases h
-
+(`Certificate.SourceProgram`, the program an image-validated receipt's replay is over;
+`Certificate.sourceProgram_of_frontend`). -/
 theorem answer_source : Certificate.SourceProgram answerInput answerProgram :=
-  sourceProgram_of_frontend (by unfold answerProgram; exact Option.some_get _ |>.symm)
+  Certificate.sourceProgram_of_frontend (by unfold answerProgram; exact Option.some_get _ |>.symm)
 theorem trap_source : Certificate.SourceProgram trapInput trapProgram :=
-  sourceProgram_of_frontend (by unfold trapProgram; exact Option.some_get _ |>.symm)
+  Certificate.sourceProgram_of_frontend (by unfold trapProgram; exact Option.some_get _ |>.symm)
 
 /-- **An image-validated receipt binding replays** (`Certificate.ImageBindingReplays`, the
 conjunct `RegistryReceiptChecks` adds) for each of the four images on the production profile

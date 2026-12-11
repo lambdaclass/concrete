@@ -249,7 +249,7 @@ theorem facts : ProgramSafe execution answerRun.lcb ∧
   obtain ⟨_, divergent, targetSafe⟩ := refinement safe
   refine ⟨targetSafe, fun run diverges => ?_⟩
   obtain ⟨matching, sourceDiverges, _⟩ := divergent run diverges
-  exact Concrete.Chain.source_not_diverges _ matching sourceDiverges
+  exact ConcreteSpec.Slice0Source.not_diverges _ matching sourceDiverges
 
 /-! ## The witness -/
 

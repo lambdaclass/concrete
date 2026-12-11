@@ -8,8 +8,8 @@ and from the Slice 0 source semantics, so that they are proved here rather than 
 
 * the execution judgments compose: prefix safety, maximal refinement and refinement are
   transitive (`prefixSafety_trans`, `maximalRefinement_trans`, `refines_trans`);
-* a Slice 0 source program never diverges (`source_not_diverges`): its transition is a function
-  and every program reaches its final state (`Slice0Source.eval_reachable`);
+* a Slice 0 source program never diverges (`Slice0Source.not_diverges`): its transition is a
+  function and every program reaches its final state;
 * a program that is never stuck and never diverges observes something
   (`observes_of_safe_of_not_diverges`);
 * the image premises (`ImageTheorem.ImagePremises`: linker, loader, runtime, trap rendering and
@@ -92,32 +92,6 @@ theorem observes_of_safe_of_not_diverges {A E : Type} (s : Semantics A E) (a : A
     Nat.rec start (fun _ q => Classical.choose (next q)) i
   refine total (fun i => (run i).1) ⟨?_, fun i => Classical.choose_spec (next (run i))⟩
   exact Classical.choose_spec (s.initialized a)
-
-/-- A Slice 0 source program never diverges: its transition is a function
-(`Slice0Source.Step`), every program reaches its final state (`Slice0Source.eval_reachable`), and
-the final state has no successor. -/
-theorem source_not_diverges (a : ConcreteSpec.Core.SourcePathSpan.Project × ConcreteSpec.Surface0.Program)
-    (run : Nat → ConcreteSpec.Slice0Source.State) :
-    ¬ ConcreteSpec.Slice0Source.Execution.diverges a run := by
-  rintro ⟨initial, steps⟩
-  have follow : ∀ {s t : ConcreteSpec.Slice0Source.State}, ConcreteSpec.Transition.Steps ConcreteSpec.Slice0Source.Step s t →
-      ∀ (r : Except (Nat × ConcreteSpec.Slice0Source.Fault) Int), t = .done r →
-      ∀ (run : Nat → ConcreteSpec.Slice0Source.State), run 0 = s →
-      (∀ i, ConcreteSpec.Slice0Source.Step (run i) (run (i + 1))) → False := by
-    intro s t path
-    induction path with
-    | nil s =>
-      intro r final run start steps
-      have h := steps 0
-      rw [start, final] at h
-      cases h
-    | cons tick _ ih =>
-      intro r final run start steps
-      have first := steps 0
-      rw [start] at first
-      exact ih r final (fun i => run (i + 1)) (Option.some.inj (tick.symm.trans first)).symm
-        fun i => steps (i + 1)
-  exact follow (ConcreteSpec.Slice0Source.eval_reachable a.2) _ rfl run initial steps
 
 /-- A semantics with one initial state and a deterministic step: a program that observes
 something never diverges, since its divergent execution would pass through the observing state,
@@ -251,7 +225,7 @@ of every build satisfying the named LLVM-path premises at that pair: `P_llvm_mod
 relates the native module model to that interpretation, the link inputs refine the module pair
 (`llvm_modules_linkInputs`) and the image's process refines the link inputs
 (`linkInputs_image_launch`, `linkInputs_image_run`), and observation progress follows from the liveness premises because
-neither the module model nor the source program diverges (`source_not_diverges`). -/
+neither the module model nor the source program diverges (`Slice0Source.not_diverges`). -/
 theorem llvm_sourceImage {Env : Type} {profile : ImageTheorem.Profile}
     {platform : TargetReference Env profile.target} {n : NativeModels Env profile platform}
     {output : LLVMInput (Premises.RegistryLLVMProfile profile)} {build : Premises.RegistryLLVMBuild}
@@ -294,7 +268,7 @@ theorem llvm_sourceImage {Env : Type} {profile : ImageTheorem.Profile}
     obtain ⟨m, mDiverges, _⟩ :=
       (maximalRefinement_trans modules.2 (linkInputs_decoded_run image ready)).2.1 run divergent
     obtain ⟨source, sourceDiverges⟩ := moduleDiverges m mDiverges rfl
-    exact source_not_diverges _ source sourceDiverges
+    exact ConcreteSpec.Slice0Source.not_diverges _ source sourceDiverges
 
 /-- The handoff's in-process assembly of an LCB output's body validates the body's job: on the
 verified path `compileFunction` starts by validating it, and on the compatibility paths the
@@ -359,7 +333,7 @@ theorem lcb_outputImage {passes : Premises.Bundle} {route : Route} {profile : Im
 refines the output's execution under the launch and run conditions and the image observes something
 when the output does (`lcb_outputImage`): the output's execution is never stuck
 (`BehaviorRefinement`'s target safety) and never diverges, since a divergence would be a source
-divergence (`source_not_diverges`), so it observes something. -/
+divergence (`Slice0Source.not_diverges`), so it observes something. -/
 theorem lcb_sourceImage {Env : Type} {profile : ImageTheorem.Profile}
     {platform : TargetReference Env profile.target} {n : NativeModels Env profile platform}
     {output : LCBInput (Premises.RegistryLCBProfile profile)} {image : ByteArray}
@@ -383,6 +357,6 @@ theorem lcb_sourceImage {Env : Type} {profile : ImageTheorem.Profile}
   · intro _ env ready
     refine progress (observes_of_safe_of_not_diverges _ _ behavior.2.2 fun r divergent => ?_) env ready
     obtain ⟨source, sourceDiverges, _⟩ := behavior.2.1 r divergent
-    exact source_not_diverges _ source sourceDiverges
+    exact ConcreteSpec.Slice0Source.not_diverges _ source sourceDiverges
 
 end Concrete.Chain
