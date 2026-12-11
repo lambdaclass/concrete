@@ -8,6 +8,14 @@
 #   equation owner and by no other module, except the reseal items pinned in
 #   import_fidelity_reseal.tsv (one row per name); no pin is stale. A name private to its exporter
 #   is skipped only as the exporter's own definition's or as another module's matcher support.
+# - vendored definers: the modules of the vendored DeepMind Arm64 model (the .lean rows of
+#   vendor/deepmind-arm64/PROVENANCE, built by the lakefile's Arm64 library from that directory) are
+#   their own defining modules and cannot be edited to carry owner lines, so the equation lemmas Lean
+#   realizes for their definitions in other project modules are admitted and counted, not refused.
+#   Coordinator default under the owner risk rule, writer-applied 2026-12-10 (docs/decisions.md,
+#   "Vendored definitions under import fidelity"); controls vendored-definer, non-vendored-definer
+#   and stale-vendored. The census mode is unchanged: two modules realizing one vendored lemma with
+#   different bodies still fail it, so such lemmas belong in one module the others import.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/gate_env.sh"
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
@@ -272,7 +280,7 @@ its definer, is checked. The reseal items, which no owner line can remove before
 pinned in `pins` (rows `definer<TAB>exporter<TAB>name`, one row per name): a sealed definer's
 name exported by another sealed module (both import lists are frozen), or private to a sealed
 definer (its owner module cannot name it). A package definition's owner is its definer. -/
-def owners (projectLib depRoot : String) (sealed : NameSet) (pins : String)
+def owners (projectLib depRoot : String) (sealed vendored : NameSet) (pins : String)
     (roots : List String) : IO UInt32 := do
   unless ← projectRootsHold projectLib roots do return 1
   let mut pending : Std.HashSet String := {}
@@ -303,7 +311,13 @@ def owners (projectLib depRoot : String) (sealed : NameSet) (pins : String)
     else if ← isProjectModule depRoot moduleName then
       package := package.insert moduleName
   let mut status : UInt32 := 0
+  -- Every vendored definer must be a module of this project's build (a stale list fails).
+  for definer in vendored do
+    unless project.contains definer do
+      IO.eprintln s!"vendored module {definer} is not a project module of this build"
+      status := 1
   let mut checked := 0
+  let mut vendoredRealized := 0
   let mut packageOwned := 0
   let mut sealedPairs := 0
   let mut sealedPrivate := 0
@@ -330,6 +344,9 @@ def owners (projectLib depRoot : String) (sealed : NameSet) (pins : String)
         | .definition => ownDefinition := ownDefinition + 1
         | .matcherSupport => matcherSupport := matcherSupport + 1
         | .other base definer =>
+          if vendored.contains definer then
+            vendoredRealized := vendoredRealized + 1
+            continue
           IO.eprintln s!"reserved name {name} private to {moduleName} belongs to {base} of {definer}: neither {moduleName}'s own definition nor matcher support"
           status := 1
         continue
@@ -340,6 +357,9 @@ def owners (projectLib depRoot : String) (sealed : NameSet) (pins : String)
       let definer := names[definerIndex.toNat]!
       if definer == moduleName then
         if package.contains definer then packageOwned := packageOwned + 1
+        continue
+      if vendored.contains definer then
+        vendoredRealized := vendoredRealized + 1
         continue
       if package.contains definer then
         IO.eprintln s!"equation lemma {name} of {definer} is exported by {moduleName}, not by its owner {definer}"
@@ -367,7 +387,7 @@ def owners (projectLib depRoot : String) (sealed : NameSet) (pins : String)
     IO.eprintln s!"stale reseal item {key}"
     status := 1
   if status == 0 then
-    IO.println s!"{checked} {sealedPairs} {sealedPrivate} {ownDefinition} {matcherSupport} {packageOwned}"
+    IO.println s!"{checked} {sealedPairs} {sealedPrivate} {ownDefinition} {matcherSupport} {packageOwned} {vendoredRealized}"
   return status
 
 /-- The declarations each root module exports itself, except those private to the root (the
@@ -386,11 +406,12 @@ public def probeMain (args : List String) : IO UInt32 := do
   | "census" :: projectLib :: depRoot :: sealedList :: exceptions :: root :: others =>
     let sealed := (← IO.FS.lines sealedList).foldl (fun set line => set.insert line.toName) {}
     census projectLib depRoot sealed exceptions (root :: others)
-  | "owners" :: projectLib :: depRoot :: sealedList :: pins :: root :: others =>
+  | "owners" :: projectLib :: depRoot :: sealedList :: vendoredList :: pins :: root :: others =>
     let sealed := (← IO.FS.lines sealedList).foldl (fun set line => set.insert line.toName) {}
-    owners projectLib depRoot sealed pins (root :: others)
+    let vendored := (← IO.FS.lines vendoredList).foldl (fun set line => set.insert line.toName) {}
+    owners projectLib depRoot sealed vendored pins (root :: others)
   | "exports" :: root :: others => exports (root :: others)
-  | _ => throw (IO.userError "usage: census LIB DEPS SEALED EXCEPTIONS ROOT... | owners LIB DEPS SEALED PINS ROOT... | exports ROOT...")
+  | _ => throw (IO.userError "usage: census LIB DEPS SEALED EXCEPTIONS ROOT... | owners LIB DEPS SEALED VENDORED PINS ROOT... | exports ROOT...")
 LEAN
 # The probe is a `module` (for `import all`), which cannot import the non-module
 # Concrete.CheckAnswer: it is compiled once, and run through a non-module file that reports the
@@ -554,6 +575,7 @@ expect_rejection() {
 # modules are; the exception-row control below counts them as project modules.
 : >"$work/empty.tsv"
 : >"$work/no-sealed.txt"
+: >"$work/no-vendored.txt"
 census=(census - - "$work/no-sealed.txt")
 equation=countOperand.eq_2
 consumer_digest=2a9aac725ce467f0dd2c721c4923f78acfb51b2221ba2913f279f7f36131e5df
@@ -615,7 +637,7 @@ expect_counts() {
   fi
   echo "ISS-0085 control: $control"
 }
-expect_counts owned "0 0 0 10 4 0" owners "$work" - "$work/no-sealed.txt" "$work/empty.tsv" Eq.UseOwned
+expect_counts owned "0 0 0 10 4 0 0" owners "$work" - "$work/no-sealed.txt" "$work/no-vendored.txt" "$work/empty.tsv" Eq.UseOwned
 # The names Lean 4.35 realizes for these uses; a toolchain bump that changes them fails below.
 private_names="_private.Eq.Defs.0.T.hid.eq_1 _private.Eq.Defs.0.T.hid.eq_2 _private.Eq.Defs.0.T.hid.eq_def"
 public_names="T.len.eq_1 T.len.eq_2 T.len.eq_def T.len.induct T.len.induct_unfolding
@@ -637,13 +659,13 @@ lines() {
 }
 # shellcheck disable=SC2086
 rows Eq.UseSealed $private_names >"$work/pins-private.tsv"
-expect_counts sealed-owner "30 0 3 0 14 0" owners "$work" - "$work/sealed-defs.txt" "$work/pins-private.tsv" Eq.UseSealed
+expect_counts sealed-owner "30 0 3 0 14 0 0" owners "$work" - "$work/sealed-defs.txt" "$work/no-vendored.txt" "$work/pins-private.tsv" Eq.UseSealed
 # shellcheck disable=SC2086
 expect_rejection unpinned-private-of-sealed "$(lines 'reseal item NAME of Eq.Defs exported by Eq.UseSealed is not pinned' $private_names)" \
-  owners "$work" - "$work/sealed-defs.txt" "$work/empty.tsv" Eq.UseSealed
+  owners "$work" - "$work/sealed-defs.txt" "$work/no-vendored.txt" "$work/empty.tsv" Eq.UseSealed
 { cat "$work/pins-private.tsv"; printf 'Eq.Defs\tEq.UseSealed\tT.len.eq_1\n'; } >"$work/pins-stale.tsv"
 expect_rejection stale-reseal-item "stale reseal item Eq.Defs"$'\t'"Eq.UseSealed"$'\t'"T.len.eq_1" \
-  owners "$work" - "$work/sealed-defs.txt" "$work/pins-stale.tsv" Eq.UseSealed
+  owners "$work" - "$work/sealed-defs.txt" "$work/no-vendored.txt" "$work/pins-stale.tsv" Eq.UseSealed
 # Toolchain-bump fixture: the decided owner form must keep realizing every name the downstream uses
 # need, so the importers export no declaration of the definitions' namespace, whatever Lean
 # reserves; only the sealed owner's importer realizes the private names, exactly those pinned above.
@@ -658,41 +680,64 @@ grep -qP '^Eq.UseOwned\tU_wf$' "$work/exports.log" || { echo "ISS-0085: exports 
 # and the private definition's names alike; the matcher support private to the importer is its own.
 # shellcheck disable=SC2086
 expect_rejection planted-violation "$(lines 'equation lemma NAME of Eq.Defs is exported by Eq.UseBare, not by its owner Eq.Defs' $public_names $private_names)" \
-  owners "$work" - "$work/no-sealed.txt" "$work/empty.tsv" Eq.UseBare
+  owners "$work" - "$work/no-sealed.txt" "$work/no-vendored.txt" "$work/empty.tsv" Eq.UseBare
 # shellcheck disable=SC2086
 expect_rejection sealed-definer-without-owner "$(lines 'equation lemma NAME of Eq.Defs is exported by Eq.UseBare, not by its owner Eq.SealedEquations.Defs' $public_names)
 $(lines 'reseal item NAME of Eq.Defs exported by Eq.UseBare is not pinned' $private_names)" \
-  owners "$work" - "$work/sealed-defs.txt" "$work/empty.tsv" Eq.UseBare
+  owners "$work" - "$work/sealed-defs.txt" "$work/no-vendored.txt" "$work/empty.tsv" Eq.UseBare
+# Vendored definers (coordinator default, 2026-12-10; docs/decisions.md): with Eq.Defs listed as
+# vendored, every name the importer realizes for it is admitted and counted (last column), public
+# and private-to-the-definer alike. Listing another module (Eq.Owned) instead leaves the same
+# realizations refused exactly as in planted-violation: the exemption covers the listed definers
+# only. A listed module the build does not contain is refused.
+echo Eq.Defs >"$work/vendored-defs.txt"
+expect_counts vendored-definer "0 0 0 0 7 0 22" owners "$work" - "$work/no-sealed.txt" "$work/vendored-defs.txt" "$work/empty.tsv" Eq.UseBare
+echo Eq.Owned >"$work/vendored-other.txt"
+# shellcheck disable=SC2086
+expect_rejection non-vendored-definer "$(lines 'equation lemma NAME of Eq.Defs is exported by Eq.UseBare, not by its owner Eq.Defs' $public_names $private_names)" \
+  owners "$work" - "$work/no-sealed.txt" "$work/vendored-other.txt" "$work/empty.tsv" Eq.UseBare Eq.UseOwned
+echo Eq.Absent >"$work/vendored-absent.txt"
+expect_rejection stale-vendored "vendored module Eq.Absent is not a project module of this build" \
+  owners "$work" - "$work/no-sealed.txt" "$work/vendored-absent.txt" "$work/empty.tsv" Eq.UseOwned
 # Two sealed modules: every name is a reseal item; pinned, the check passes.
 printf 'Eq.Defs\nEq.UseBare\n' >"$work/sealed-both.txt"
 # shellcheck disable=SC2086
 expect_rejection unpinned-sealed-to-sealed "$(lines 'reseal item NAME of Eq.Defs exported by Eq.UseBare is not pinned' $public_names $private_names)" \
-  owners "$work" - "$work/sealed-both.txt" "$work/empty.tsv" Eq.UseBare
+  owners "$work" - "$work/sealed-both.txt" "$work/no-vendored.txt" "$work/empty.tsv" Eq.UseBare
 # shellcheck disable=SC2086
 rows Eq.UseBare $public_names $private_names >"$work/pins-both.tsv"
-expect_counts pinned-sealed-to-sealed "22 22 0 0 7 0" owners "$work" - "$work/sealed-both.txt" "$work/pins-both.tsv" Eq.UseBare
+expect_counts pinned-sealed-to-sealed "22 22 0 0 7 0 0" owners "$work" - "$work/sealed-both.txt" "$work/no-vendored.txt" "$work/pins-both.tsv" Eq.UseBare
 expect_rejection owner-of-unsealed "Eq.SealedEquations.Defs is an equation-owner module, but Eq.Defs is not a sealed project module" \
-  owners "$work" - "$work/no-sealed.txt" "$work/empty.tsv" Eq.SealedEquations.Defs
+  owners "$work" - "$work/no-sealed.txt" "$work/no-vendored.txt" "$work/empty.tsv" Eq.SealedEquations.Defs
 # A reserved name of another module's definition, private to its exporter, is neither the
 # exporter's own nor matcher support: refused, not skipped.
 expect_rejection private-realization "$(lines 'reserved name _private.Eq.UsePlant.0.NAME private to Eq.UsePlant belongs to T.len of Eq.Defs: neither Eq.UsePlant'"'"'s own definition nor matcher support' T.len.eq_1 T.len.eq_def T.len.induct)" \
-  owners "$work" - "$work/no-sealed.txt" "$work/empty.tsv" Eq.UsePlant
+  owners "$work" - "$work/no-sealed.txt" "$work/no-vendored.txt" "$work/empty.tsv" Eq.UsePlant
 # One pin per name: a name pinned under two exporters is two realizers (ISS-0085), never a reseal
 # item.
 { cat "$work/pins-private.tsv"; printf 'Eq.Defs\tEq.UseBare\t_private.Eq.Defs.0.T.hid.eq_1\n'; } >"$work/pins-twice.tsv"
 expect_rejection name-pinned-twice "reseal item _private.Eq.Defs.0.T.hid.eq_1 is pinned twice in $work/pins-twice.tsv: Eq.Defs"$'\t'"Eq.UseSealed"$'\t'"_private.Eq.Defs.0.T.hid.eq_1 and Eq.Defs"$'\t'"Eq.UseBare"$'\t'"_private.Eq.Defs.0.T.hid.eq_1" \
-  owners "$work" - "$work/sealed-defs.txt" "$work/pins-twice.tsv" Eq.UseSealed
+  owners "$work" - "$work/sealed-defs.txt" "$work/no-vendored.txt" "$work/pins-twice.tsv" Eq.UseSealed
 # Pinned-package definitions (the disposable modules as a package, `-` for the project): the owner
 # is the definer, so an owned definition leaves its importer nothing and the ownerless one's
 # importer is refused for every name, public or private; an exception row between two package
 # modules is refused like one between two project modules.
-expect_counts package-owned "0 0 0 10 4 28" owners - "$work" "$work/no-sealed.txt" "$work/empty.tsv" Eq.UseOwned
+expect_counts package-owned "0 0 0 10 4 28 0" owners - "$work" "$work/no-sealed.txt" "$work/no-vendored.txt" "$work/empty.tsv" Eq.UseOwned
 # shellcheck disable=SC2086
 expect_rejection package-violation "$(lines 'equation lemma NAME of Eq.Defs is exported by Eq.UseBare, not by its owner Eq.Defs' $public_names $private_names)" \
-  owners - "$work" "$work/no-sealed.txt" "$work/empty.tsv" Eq.UseBare
+  owners - "$work" "$work/no-sealed.txt" "$work/no-vendored.txt" "$work/empty.tsv" Eq.UseBare
 expect_rejection package-pair "exception row between unsealed owned modules at $pair: realize the definition's equations in one module both import" \
   census - "$work" "$work/no-sealed.txt" "$work/control.tsv" CensusReference CensusConsumer
 
+# Vendored definers: exactly the .lean rows of vendor/deepmind-arm64/PROVENANCE (whose bytes
+# scripts/proofs/vendor_bytes.lean checks), as modules of the Arm64 library built from that exact
+# directory. Six files today; any other count fails.
+grep -qx 'srcDir = "vendor/deepmind-arm64"' lakefile.toml ||
+  { echo "import fidelity: the Arm64 library is not built from vendor/deepmind-arm64" >&2; exit 1; }
+awk 'length($1) == 64 && NF == 2 && $2 ~ /^Arm64\/.*\.lean$/ { m = $2; sub(/\.lean$/, "", m); gsub("/", ".", m); print m }' \
+  vendor/deepmind-arm64/PROVENANCE >"$work/vendored.txt"
+[ "$(wc -l <"$work/vendored.txt")" = 6 ] ||
+  { echo "import fidelity: vendor/deepmind-arm64/PROVENANCE does not list 6 Lean files" >&2; exit 1; }
 # The audit: the census and the owners check over every root, each read from the project library.
 audit() {
   bounded_tool -c bounded_helper_class fidelity:census \
@@ -701,10 +746,10 @@ audit() {
   echo "ok   import fidelity (ISS-0085): every shared declaration of the lakefile's modules is one realization or a listed exception"
   pins=scripts/checks/compiler/import_fidelity_reseal.tsv
   bounded_tool -c bounded_helper_class fidelity:owners \
-    bounded_run -i /dev/null 120 -- "${project_probe[@]}" owners "$project_lib" "$dep_root" "$work/sealed.txt" "$pins" \
-    "${roots[@]}" >"$work/owners.log"
-  read -r checked sealed_pairs sealed_private own_definition matcher_support package_owned <"$work/owners.log"
-  echo "ok   import fidelity (ISS-0085): each of the $checked equation lemmas of project definitions exported outside their definer (public, or private to the definer) is exported by its owner alone, except the $((sealed_pairs + sealed_private)) reseal items pinned in $pins ($sealed_pairs exported by one sealed module for another, $sealed_private private to a sealed definer); every equation lemma of a pinned-package definition is exported by its definer alone ($package_owned there); names private to their exporter are its own definitions' ($own_definition) or per-module matcher equations and splitters of another module's matcher ($matcher_support)"
+    bounded_run -i /dev/null 120 -- "${project_probe[@]}" owners "$project_lib" "$dep_root" "$work/sealed.txt" \
+    "$work/vendored.txt" "$pins" "${roots[@]}" >"$work/owners.log"
+  read -r checked sealed_pairs sealed_private own_definition matcher_support package_owned vendored_realized <"$work/owners.log"
+  echo "ok   import fidelity (ISS-0085): each of the $checked equation lemmas of project definitions exported outside their definer (public, or private to the definer) is exported by its owner alone, except the $((sealed_pairs + sealed_private)) reseal items pinned in $pins ($sealed_pairs exported by one sealed module for another, $sealed_private private to a sealed definer); every equation lemma of a pinned-package definition is exported by its definer alone ($package_owned there); names private to their exporter are its own definitions' ($own_definition) or per-module matcher equations and splitters of another module's matcher ($matcher_support); $vendored_realized equation lemmas of vendored definitions (vendor/deepmind-arm64/PROVENANCE) are realized outside their definer, as the coordinator default allows"
 }
 audit
 # Control: LCB's executable root is also a module named `Main`. Built after the audit (this gate

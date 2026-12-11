@@ -1019,7 +1019,8 @@ def toolSites : List ToolSite :=
     "lake:stage-plant-glob"] ++
   at_ "tests" testsFile gatesEntry ["lake:concrete-driver", "lake:grammar-certificate",
     "lake:rule-registry", "lake:local-binders", "lake:artifact-encoding", "f31-census",
-    "lake:stage-end-to-end-audit", "lake:ssa-metering-imports", "ssa-metering-helper", "lake:ssa-metering",
+    "lake:stage-end-to-end-audit", "lake:native-image-census-exe", "native-image-census",
+    "lake:ssa-metering-imports", "ssa-metering-helper", "lake:ssa-metering",
     "lake:ssa-metering-plant", "lake:ssa-metering-work-plant", "lake:ssa-work-budget",
     "lake:missing-import", "lake:slice1-driver-controls", "split-llvm-build", "lake:span-scaling",
     "lake:lexer-digit-limit", "lake:ssa-zero-budget", "lake:lexer-stream", "manifest-refusal", "ssa-default-limit",

@@ -14,6 +14,212 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
+<a id="decided-2026-12-10-stderr-ready-premise"></a>
+## Decided 2026-12-10 — The trap claim is conditional on a launch premise
+
+Source: coordinator default (a default the owner may revise, not an owner decision), ruling on
+blocking finding 3 of agy's and Codex's reviews of R-0754 round 5; applied by the round-6 writer.
+
+Context: with no libc, nothing in the process changes the `SIGPIPE` disposition it inherits; under
+the default disposition a trap's `write` to fd 2 can kill the process (signal 13) before
+`_exit(134)` when the reader has closed; with `SIGPIPE`
+ignored it returns `-EPIPE` and the line is lost; and a blocking write to a full pipe nobody reads
+never returns. Round 5's design claimed exit 134 after a trap with no premise, and its
+`svcStep_total` (every `svc #0` has a successor, by choosing `EINTR`) read as a progress
+guarantee, which it is not.
+
+1. The trap claim is the diagnostic line on stderr, then exit 134. It rests on an environment
+   premise, not on a theorem.
+   The trap claim is conditional on the launch premise `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.
+2. The relation models the alternative outcomes of a `write` (`Arm64Svc.SvcStep.sigpipe` and every
+   `-errno` return of `Syscall.WriteOutcome.Allowed`); `ConcreteChecks/NativeImage/RunControls.lean`
+   exercises four of them on the LLVM `trap` image without the premise: `SIGPIPE` after an empty
+   and after a ten-byte prefix, and `-EPIPE` and `-EAGAIN` returns.
+3. Slice 0 adds no `sigaction` call to the entry object.
+4. No theorem is presented as a progress guarantee: `svcStep_total` is removed, and the relation's
+   header says that it makes no progress claim.
+
+Revisions, all 2026-12-10, during R-0754. Each round's prose statement of the premise drifted from
+the Lean definition; the statements are withdrawn, and this list records only what changed.
+
+- Round 7 (coordinator brief, item 1): the premise was narrowed so that it admits short writes;
+  delivery of a whole buffer moved to the runtime's write loop, proved for both backends.
+  The write loop's theorem is `Arm64WriteAll.writeAllCall_sound`, stated with its premises in its documentation.
+- Round 8 (coordinator default, applied by the round-8 writer): a descriptor property stated as
+  sufficient for the premise was false for `O_NONBLOCK` (a full pipe returns `EAGAIN`) and was
+  replaced; `RunControls` gained the `-EAGAIN` control and the short-write controls from the parsed
+  images (`RunControls.trap_llvm_short_write_ready`, `RunControls.trap_lcb_short_write_ready`).
+- Round 9 (coordinator ruling): no list of Linux descriptor properties is stated as sufficient
+  any more (round 8's list admitted a socket with `SO_SNDTIMEO`); the premise is behavioural, and
+  descriptor cases are examples, not guarantees. The premise restricted to full writes admits no
+  short write (`RunControls.fullReady_no_short`).
+- Round 10 (coordinator brief, items 1 and 2): the failed-write step predicate gained the errno
+  bound, so a successful write of no bytes is not a failed write, and a running predecessor; the
+  parsed UDF control (`RunControls.udf_patched_executes`) became an execution under
+  the premise ending in `SIGILL`.
+  The write steps `Arm64Run.ShortWrite` and `Arm64Run.FailedWrite` are stated in their documentation.
+- Round 11 (coordinator brief, item 1): the premise has one statement, its Lean documentation, and
+  every other text cites it. The errno validity rule is one predicate, `Syscall.ErrnoValid`, used by
+  `Syscall.WriteOutcome.Allowed`, `Arm64Run.svcNext` and the failed-write step predicate. The
+  zero-count control (`RunControls.delivered_zero_not_failed`) runs the parsed image's zero-count
+  write through the executor (`Arm64Run.next_step`).
+- Round 12 (coordinator brief): the descriptor examples moved from the catalog statement into the
+  premise's documentation, and `scripts/checks/doc_links.sh` refuses a line of Markdown or of a
+  Lean module header that names a watched declaration (`WATCHED`) outside an allow-listed pointer
+  sentence (`POINTERS`), both in `scripts/checks/lib/doc_links.py`.
+- Round 13 (coordinator brief, items 1 to 3): the premise's documentation says that the relation
+  has no waiting transition, so a `write` that blocks forever is outside the model's executions and
+  the launch assumption excludes it at a qualifying write. The trusted-base row states the `RunReady` conjunct and the
+  aarch64-linux premise as separate predicates, their connection planned under R-0754 and not
+  implemented. A line naming a watched declaration must be exactly a pointer sentence once its
+  list, blockquote and comment markers are stripped, and the write-loop pointer no longer lists the
+  theorem's premises.
+- Round 14 (coordinator brief, items 1 and 2): the module headers of `Syscall` and `Arm64Run` and
+  the no-libc proposal no longer describe the launch assumption beyond the pointer sentence. The
+  launch assumption's progress part covers qualifying writes only, as the premise's documentation
+  states. The fidelity statements of `Syscall` and `Arm64Svc` except both a signal sent from outside
+  the process and a call that blocks forever, which the relation has no transition for. The trusted-base row names the controls stated
+  under the premise, and the `RunControls.returns` documentation names its separate `readBytes`
+  check.
+- Round 15 (coordinator brief, items 1 and 2): the fidelity statements of `Syscall` and `Arm64Svc`
+  also except a signal a `write` generates other than `SIGPIPE`, such as `SIGXFSZ` at the file's
+  `RLIMIT_FSIZE` limit, which `SvcStep` has no outcome for, a seccomp filter or `ptrace` tracer, and
+  (in `Arm64Svc`) a data-access fault. They list the exceptions themselves rather than pointing to
+  the premise's documentation, which states the launch assumption, not the model's fidelity, and
+  covers only the writes to fd 2 it calls qualifying; the changelog and the decoder plan point to the two module headers.
+  The `RunControls.returns` documentation says that `goal` is evaluated on a constructed state (the
+  `bl`'s landing state with the written bytes and the tail's status) and that `returns_sound`
+  transfers it only through status and trace. A reread of every docstring in
+  `Concrete/NativeImage/` corrected the overstatements it found in the ELF reader, the census, the
+  `svc #0` relation, the executor and the symbolic-step lemmas; the census's `rax` analysis now
+  counts `getsec` as an implicit `rax` writer.
+- Round 16 (coordinator brief): the `WritePolicy.progress` documentation says that it selects the
+  policies whose successors computed by `next` satisfy the premise; the `RunControls.returns`
+  documentation states its uniqueness for the prefix through the `bl`; the `fetch_image`
+  documentation says that it reads loaded executable bytes; the `SvcStep` fidelity statement runs
+  in one direction; the census comments state what `formsFunctional` and `xmmReg` check.
+- Round 17 (coordinator brief): an independent documentation audit listed 62 places where prose
+  under `Concrete/NativeImage/`, `ConcreteChecks/NativeImage/`, the census script, the decoder plan,
+  the no-libc proposal, this record, the trusted-base row and the image-checker changelog claimed
+  more than, or something other than, the Lean states; each was reworded to the Lean statement or
+  replaced by a pointer. Context item 2 above now names the four outcomes the controls exercise, and
+  the trusted-base row says that the launch premise is indexed by page size and restricts the
+  executions the controls quantify over, rather than being their premise. No definition or theorem
+  changed.
+- Round 18 (coordinator brief): the write-loop header states the premises of `inst_at` and
+  `exit_at` (the code check, a running status, `Frame` and the program counter; no alignment); the
+  `WritePolicy.progress` documentation says that readability is of the bytes each policy selects,
+  so `.full` and `.upTo` can differ on a partly readable buffer; the `RunControls.returns`
+  documentation describes the step sequence `detRun` computes and the uniqueness of each step when
+  taken, not a prefix every execution shares; the ELF reader's accepted-image list includes the
+  profile check, the magic, `e_ident[EI_VERSION]`, `e_version`, `e_ehsize` and `e_phentsize`; the
+  ELF controls header separates the two synthetic reproducers from fixture-derived inputs; the
+  width controls' comments give their fixed register values; the decoder plan's `safe` clause
+  separates progress from fault exclusion and its `terminates` clause separates finite executions
+  from maximal ones; the no-libc proposal separates attempting the trap diagnostic from delivering
+  it. A second pass over the 62 audit entries corrected the remaining spots: the `codeByte_cell`
+  documentation says that the machine reads the loaded byte; `decodedAt`, `llvmBody` and `lcbBody`
+  are described as a decode and expected tables; the ELF controls header states how far patches
+  reach and where the images are rebuilt; the run controls' `vdso0` and `runsQuiet` comments; the
+  census script's per-target policies and what its `crossCheck` compares; the census's `adrp`
+  page map; the decoder plan's step 3; and the entry module's claim about its lemmas. No
+  definition or theorem changed.
+- Round 19 (coordinator brief): the decoder plan's `safe` clause states progress through the
+  three `Step` rules (a successor rules out a failed fetch, a refused non-UDF word and an
+  instruction outside `inDomain` other than `svc #0`, and not a UDF word, `svc #0` or a fault) and
+  lists the refused call, the vendored evaluator's faults and a UDF word as separate exclusions;
+  the `decodedAt` documentation says that `svc #0` steps by its own rule; the run controls credit
+  the deterministic stretch to the composed executor `Arm64Run.next`; the overlap controls move
+  `e_entry` with the text, and `ElfControls.overlap_isolated` checks that the reader's rules after
+  the overlap rule accept both inputs and that the text move alone would also break the entry rule;
+  the truncation control is labelled a precedence check; the no-libc proposal and the failed-write
+  controls state that a failed write keeps the prefix already delivered and that the controls'
+  empty-stderr runs are particular runs, and the invalid-word arm reaches `SIGILL` only when its
+  diagnostic does not end the process first; the failed-write step's and `systemClass`'s
+  documentation and the census's length, word-class wording and `mov` control (now
+  `== some .clobbers`) state what they check. New definitions: `ElfControls.laterRulesAccept`, `overlapping`, `armOverlapping`;
+  new theorem: `ElfControls.overlap_isolated`.
+- Round 20 (coordinator brief, on Codex's round-19 blocking finding): `laterRulesAccept` repeated
+  part of `parseWith`, so `overlap_isolated` could stay green while the reader refused the overlap
+  inputs for a second reason. The reader's body is now `Elf64.parseUnder overlapRule`, and
+  `parseWith` is `parseUnder true`; no rule or rule order changed. `overlap_isolated` states, for
+  each overlap input, that `parseWith` refuses it with `.overlap 0 1` and that `parseUnder false`
+  accepts it, and for each text-only move that `parseWith` refuses it with `.overlap 0 1` and
+  `parseUnder false` with `.entryNotExecutable` at the unmoved entry. `laterRulesAccept` is
+  deleted; new definitions: `Elf64.parseUnder`, `ElfControls.checkWithoutOverlap`.
+
+<a id="decided-2026-12-10-vendored-import-fidelity"></a>
+## Decided 2026-12-10 — Vendored definitions under import fidelity
+
+Source: coordinator default under the [risk rule](#decided-2026-11-20-tooling-review-risk)
+(a tooling default, not an owner decision), ruling on finding 1 of R-0754 round 5; applied by the
+round-6 writer.
+
+The import-fidelity gate (ISS-0085, `scripts/checks/compiler/import_fidelity.sh`) requires every
+equation lemma of a project definition to be exported by its equation owner alone. The vendored
+DeepMind Arm64 modules cannot carry owner lines, because they are copied unmodified.
+
+1. The gate treats the modules under `vendor/deepmind-arm64` as their own defining modules. The
+   equation lemmas Lean realizes for their definitions in Concrete modules are allowed, and the
+   gate counts them.
+2. The exemption is keyed to that exact path and file list. The vendored modules are exactly the
+   `.lean` rows of `vendor/deepmind-arm64/PROVENANCE`, built by the lakefile's `Arm64` library
+   from `srcDir = "vendor/deepmind-arm64"`. The gate fails if that `srcDir` changes, if the list
+   is not six files, or if a listed module is not part of the build.
+3. Controls in the gate: `vendored-definer` (a listed definer's realizations pass and are
+   counted), `non-vendored-definer` (with another module listed, the same realizations are still
+   refused) and `stale-vendored` (a listed module outside the build is refused).
+4. The gate's census mode is unchanged. Two modules that realize one vendored lemma with
+   different bodies still fail it, so such lemmas belong in one module that the others import.
+
+After this, Concrete proofs may use `simp`, `rw` and `unfold` on vendored names.
+
+<a id="decided-2026-12-10-libc-target"></a>
+## Decided 2026-12-10 — Slice 0's checked Linux images link no libc; aarch64-linux is the first checked target
+
+Source: owner
+
+Context: the [final-image checker decision](#decided-2026-12-09-final-image-checker) left two
+questions open: whether slice 0's Linux images drop libc for a direct-syscall start, and which
+target the checker covers first (with, raised in review, whether slice 0 waits for the later
+targets). Codex and agy answered both independently and agreed on every point. Their answers are
+kept outside the repository, in the coordinator's decision workspace
+`concrete-coord/decision-libc-target/`: `agy.out` (whole file) and `codex.out` (the final answer,
+from line 3949 to the end).
+
+Owner, 2026-12-10, verbatim: "okay go ahead with their decisions".
+
+Decided by the owner, adopting that recommendation:
+
+1. Slice 0's checked Linux images link no libc. They start at a Concrete-owned `_start` and make
+   the `write` and `exit_group` system calls directly. Static musl stays pinned for development
+   comparisons and for later hosted slices ([R-0621](../ROADMAP.md#r-0621) and R-0705).
+2. aarch64-linux is the first checked target. The checker uses the six DeepMind Arm64 ISA files
+   (`Syntax`, `Decode`, `Memory`, `State`, `Float`, `Eval` under `Arm64/Trusted/ISA/`),
+   unmodified: google-deepmind/code-verification at `8c8d371f1962ac73435c8eb148678991f5c3470d`,
+   as vendored by upstream NoCompiler (h5i-dev) at `3b788e97279253f0fe925c74255aa281d9b0831c`.
+3. Slice 0 closes on that one target. x86_64-linux comes second, adapted from the private
+   LambdaClass `nocompiler-x86` once its decoder's prefix bugs are fixed, and aarch64-macos third.
+   Both land alongside slice 1 under [R-0505](../ROADMAP.md#r-0505), before LP0.
+
+This amends two earlier records. The 2026-12-07 baseline of static linking against pinned Nix
+musl (owner, verbatim: "i think i prefer static") stays for unchecked development builds and for
+later hosted profiles; a checked slice-0 Linux image is still static and has no `PT_INTERP`, but
+contains no musl code. It also answers the open questions of the
+[final-image checker decision](#decided-2026-12-09-final-image-checker) on the first target and
+the libc start-up, and replaces the order recorded there (x86_64-linux, then aarch64-linux, then
+aarch64-macos).
+
+The pre-commit gate both answers required before vendoring the six files (round 5 of R-0754) is
+recorded with its evidence in
+[the NoCompiler research notes](project/research/2026-12-09-nocompiler/README.md#deepmind-arm64-gate-2026-12-10).
+
+Consequence for the [bar decision](#decided-2026-12-09-top-bar)'s item 7, proposed by the
+coordinator and not decided: since slice 0 closes on aarch64-linux, the x86 host's hardware
+conformance run needs an x86-64 Lean model and so would wait for the x86_64-linux target. The
+owner has not ruled on it. Until the owner does, item 7 as the owner set it applies, and slice 0's
+closure includes the x86 host's run ([R-0746](../ROADMAP.md#r-0746) says the same).
+
 <a id="decided-2026-12-09-top-bar"></a>
 ## Decided 2026-12-09 — Slice 0 meets the CakeML/seL4 bar
 
@@ -103,7 +309,8 @@ Coordinator's proposals (not the owner's words; open to owner review):
 
 Open, not decided:
 
-- Item 7 on the x86 host: an x86 host can only test an x86-64 model. No Lean x86-64 ISA model
+- Item 7 on the x86 host (the target question it waited on was answered on 2026-12-10,
+  [record](#decided-2026-12-10-libc-target)): an x86 host can only test an x86-64 model. No Lean x86-64 ISA model
   exists today: LCB's verified first path covers only `aarch64-apple-darwin` leaf functions and
   `x86_64-linux` goes through LCB's unverified compatibility backend, and NoCompiler has no Lean
   x86-64 model. If the first checked target is aarch64-linux (the
@@ -167,15 +374,18 @@ functions, observes no system calls and rejects `svc`, so it covers only the bod
 
 Open, not decided:
 
-- Which target the checker covers first, and (a question raised in review, not by the owner)
+- Answered on 2026-12-10 ([record](#decided-2026-12-10-libc-target)): aarch64-linux first, and
+  slice 0 closes on it; the libc question below is answered there too. The question as it stood:
+  which target the checker covers first, and (a question raised in review, not by the owner)
   whether slice 0 waits for the later targets. The coordinator's record of the answer lists
   x86_64-linux first, then aarch64-linux, then aarch64-macos. Starting with aarch64-linux is
   proposed, because NoCompiler's AArch64 model can be reused and NoCompiler has no Lean x86-64
   ISA model; it awaits the owner.
-- Whether slice 0's Linux images drop libc for a direct-syscall start. Until the owner answers,
-  static linking against pinned Nix musl (owner, 2026-12-07, verbatim: "i think i prefer static")
-  stays the baseline, and the checker covers the musl start-up code the image contains. R-0584
-  and R-0621 keep their schedules.
+- Answered on 2026-12-10 ([record](#decided-2026-12-10-libc-target)): checked slice-0 Linux
+  images link no libc. The question as it stood: whether slice 0's Linux images drop libc for a
+  direct-syscall start. Until the owner answered, static linking against pinned Nix musl (owner,
+  2026-12-07, verbatim: "i think i prefer static") was the baseline, and the checker was to cover
+  the musl start-up code the image contains.
 
 Claude recorded this as coordinator. The roadmap change had four review rounds: Codex and agy
 reviewed the first draft, Claude and agy the second and the third, and Claude and agy gave the

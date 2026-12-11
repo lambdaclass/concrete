@@ -95,7 +95,7 @@ private def checkLinkEvidence (selection : Selection) (p : Policy) (backend : St
     ensure (launcher.digest != pin.digest) "control requires distinct launcher and input digests"
     let changed := processStep linkStep { link with launcher := some { launcher with digest := pin.digest } }
     expectReason s!"{backend} launcher bytes" (inPlan plan index changed) trace (.launcherBytes index)
-  | .x86Linux _ | .armLinux _ =>
+  | .x86Linux _ | .armLinux _ | .armLinuxFreestanding _ =>
     ensure link.launcher.isNone "expected no Linux link launcher"
     IO.println s!"ok   {backend}: Linux link has no launcher for the launcherBytes control"
   let withInvocation := processStep linkStep { link with env := link.env.push ("CONTROL", "1") }

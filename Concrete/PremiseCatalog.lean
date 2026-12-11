@@ -151,8 +151,8 @@ def image : ExternalPremise → ImagePremise
     "the OS schedules the launch and a safe nondiverging execution reaches an observation", none⟩⟩
   | .stderrProgress => ⟨"stderr and exit progress", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_stderr_exit", .environment, "Continuing environment premise",
-    [.declaration `Concrete.ImageTheorem.RunReady],
-    "stderr writes and exit can make progress", none⟩⟩
+    [.declaration `Concrete.ImageTheorem.RunReady, .declaration `Concrete.NativeImage.Arm64Run.StderrReady],
+    "the stderrAndExitAvailable conjunct of Concrete.ImageTheorem.RunReady, the selected native models' predicate on the exact image and launch environment; separately, Concrete.NativeImage.Arm64Run.StderrReady, a page-size-indexed predicate on pairs of aarch64-linux machine states stated only in its documentation, restricts the executions that the aarch64-linux model's run controls stated with Runs, EveryReadyRun, ReadyPossible, ReadyStuck or ReadyVia in ConcreteChecks.NativeImage.RunControls quantify over or exhibit, not those of its controls stated with Possible or PossibleVia (the SIGPIPE and errno outcomes, over unrestricted steps); connecting the two is planned (R-0754), not implemented: Concrete.ImageTheorem.nativeReference has no aarch64-linux entry", none⟩⟩
   | .isa => ⟨"target ISA model", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_isa", .environment, "R-0746",
     [.declaration `Concrete.ImageTheorem.TargetReference.machine],

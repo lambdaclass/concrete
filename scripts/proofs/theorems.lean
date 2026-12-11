@@ -15,6 +15,8 @@ source): every constant in the selected library. The proof-integrity checks
       checks library (`ConcreteChecks.StageInterfaces`, every module under ConcreteChecks/). That
       library has no root module, so this file does not import it: scripts/proofs/lib.sh runs a
       temporary copy with an import of every ConcreteChecks source module added after the header.
+      Arm64 selects the vendored DeepMind AArch64 model (vendor/deepmind-arm64), for the trust ban's
+      axiom leg.
   PROOF_MODE=encoded …
       one line per theorem: `<name as Lean writes it>\t<encoded name>` (encoding below). The first is
       what lean4export reads on its command line; the second is what the stream is compared by.
@@ -37,7 +39,8 @@ source): every constant in the selected library. The proof-integrity checks
       `csimp\t<from>\t<to>` for each `@[csimp]` theorem, `implemented_by\t<name>\t<target>` and
       `extern\t<name>`, with private names in their user-facing form.
   PROOF_MODE=imported …
-      the selected source modules in the actual import closure of the selected root.
+      the selected source modules in the actual import closure of the selected root. With
+      PROOF_LIST_ROOT=Arm64 (the only other value), the vendored modules in that closure instead.
   PROOF_MODE=environment …
       the selected source modules in the environment used for constant and theorem queries.
   PROOF_MODE=decls PROOF_NAMES=<file> PROOF_OUT=<out> …
@@ -209,8 +212,8 @@ def rowSafe : Name → Bool
 #eval show CoreM Unit from do
   let env ← getEnv
   let pkgString := (← IO.getEnv "PROOF_PKG").getD "ConcreteSpec"
-  unless ["ConcreteSpec", "ConcreteSpecEvidence", "Concrete", "ConcreteChecks", "SpecAndEvidence"].contains
-      pkgString do
+  unless ["ConcreteSpec", "ConcreteSpecEvidence", "Concrete", "ConcreteChecks", "SpecAndEvidence",
+      "Arm64"].contains pkgString do
     throwError s!"unknown PROOF_PKG '{pkgString}'"
   let pkg := Name.mkSimple pkgString
   let mode := (← IO.getEnv "PROOF_MODE").getD "theorems"
@@ -284,8 +287,12 @@ def rowSafe : Name → Bool
       if isExtern env n then
         rows := rows.push s!"extern\t{privateToUserName n}"
   else if mode == "imported" || mode == "environment" then
+    let listRoot ← match ← IO.getEnv "PROOF_LIST_ROOT" with
+      | none => pure pkg
+      | some "Arm64" => pure `Arm64
+      | some other => throwError s!"unknown PROOF_LIST_ROOT '{other}'"
     for m in env.header.moduleNames do
-      if m.getRoot == pkg || (pkg == `SpecAndEvidence &&
+      if m.getRoot == listRoot || (listRoot == `SpecAndEvidence &&
           (m.getRoot == `ConcreteSpec || m.getRoot == `ConcreteSpecEvidence)) then
         rows := rows.push (nm m)
   else

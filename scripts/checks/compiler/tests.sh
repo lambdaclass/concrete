@@ -173,6 +173,18 @@ if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 && $shard != rows ]]; then
   bounded_tool -c bounded_gate_class tests:f31-census bash scripts/checks/compiler/f31_census.sh
   build tests:stage-end-to-end-audit -c lake_class stage-end-to-end-audit "$work/stage-end-to-end-audit.log" bounded 60 \
     lake lean scripts/checks/compiler/stage_end_to_end_audit.lean -- -DwarningAsError=true -DautoImplicit=false
+  # R-0754 M1 opcode census of the images the tree builds, against the committed images and
+  # llvm-objdump, with controls. Compiled in its own workspace: interpreted, it takes minutes.
+  census_dir="$work/native-image-census"
+  mkdir -p "$census_dir"
+  ln -s -- "$PWD" "$census_dir/workspace"
+  cp -- scripts/checks/compiler/native_image_census.lean "$census_dir/Main.lean"
+  cp -- scripts/checks/compiler/native_image_census.toml "$census_dir/lakefile.toml"
+  cp -- lean-toolchain "$census_dir/lean-toolchain"
+  build tests:native-image-census-exe -c lake_class native-image-census-exe "$work/native-image-census-exe.log" \
+    bounded 1800 lake -d "$census_dir" build
+  build tests:native-image-census -c bounded_helper_class native-image-census "$work/native-image-census.log" bounded 300 \
+    "$census_dir/.lake/build/bin/native-image-census"
   # The metering files import the checked program module, the zero-sized discovery module it
   # meters against the same work budget and, through the work plant below, a copy of the Work
   # module compiled against the built imports of Work: Lake builds those three modules (with their
