@@ -1603,15 +1603,16 @@ done
 # selected manifest. Manifest control runs (CONCRETE_TEST_MANIFEST_SKIP_CONTROLS=1) skip it: the
 # harness carries its own manifest controls.
 if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ]; then
-  # The nested boundary's control: the harness on a manifest that does not exist refuses before
-  # any check runs, so its exit 1 is no verdict: it exits 3 (INCOMPLETE) with no failed check
-  # recorded, and the classifier reads an exit 1 without a recorded check, and a 0 with one, as
-  # incomplete. nested_control_class: the harness's 3 is this control's expected outcome, its 0 or
-  # 1 its answer (the control fails), anything else a tool's.
+  # The nested boundary's control: the harness on a manifest that does not exist is refused by
+  # the manifest validator's reported answer, its own failed check: it exits 1 with exactly that
+  # check's label recorded (`manifest row source_answer refused`). The classifier reads an exit 1
+  # without a recorded check, and a 0 with one, as incomplete (the harness turns its own exit 1
+  # without a failed check into 3). nested_control_class: the harness's 1 is this control's
+  # expected outcome, its 0 an answer (the control fails), anything else (its 3 included) a tool's.
   nested_control_class() {
     case "$1" in
-      3) echo ok ;;
-      0|1) echo "exit $1" ;;
+      1) echo ok ;;
+      0) echo "exit 0" ;;
       *) echo tool-failure ;;
     esac
   }
@@ -1622,7 +1623,7 @@ if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ]; then
     bash scripts/checks/compiler/dual_route_harness.sh >"$work/ctl/nested.log" 2>&1 || nested_rc=$?
   : >"$work/ctl/no-failures"
   printf 'a check\n' >"$work/ctl/one-failure"
-  if [ "$nested_rc" = 3 ] && [ ! -s "$work/ctl/nested-failures" ] &&
+  if [ "$nested_rc" = 1 ] && [ "$(cat "$work/ctl/nested-failures")" = "manifest row source_answer refused" ] &&
       [ "$(bounded_nested_class 1 "$work/ctl/no-failures")" = incomplete ] &&
       [ "$(bounded_nested_class 0 "$work/ctl/one-failure")" = incomplete ] &&
       [ "$(bounded_nested_class 1 "$work/ctl/one-failure")" = failed ] &&
@@ -1630,7 +1631,7 @@ if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ]; then
     echo "ok   nested harness: an exit 1 is a failed check only with the checks it records"
   else
     cat "$work/ctl/nested.log"
-    echo "FAIL nested harness: a refusal before any check gave status $nested_rc"
+    echo "FAIL nested harness: an absent manifest gave status $nested_rc and labels: $(tr '\n' ';' <"$work/ctl/nested-failures")"
     check_failed "nested harness: exit without a check"
   fi
   # A nested gate (bounded_nested_class): it fails this gate only with its own verdict, exit 1 and

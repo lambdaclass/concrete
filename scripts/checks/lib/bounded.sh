@@ -67,7 +67,11 @@
 #     own content, a positive observation), or digests that differ (bounded_compare). Digests or
 #     a comparison that cannot run make the gate INCOMPLETE (bounded_digests, bounded_compare).
 #     `sha256sum -c` exits 1 both for a digest that differs and for a file it cannot read, so it
-#     never decides a check.
+#     never decides a check. When it does not hold it names on stderr, as `sha256sum -c` does,
+#     each file whose digest is not the one INVENTORY lists (`NAME: FAILED`; a missing file:
+#     `NAME: FAILED open or read`) and, with NAME..., an INVENTORY that lists other names or
+#     another order (`unexpected INVENTORY inventory order`); a caller's controls read these. The
+#     names alone are also appended to the file BOUNDED_INVENTORY_FAILED names, if set.
 #   bounded_watchdog SECS  -> sets the array TO for the watchdog form: "${TO[@]}" CMD [ARGS...]
 #     runs CMD through `bash bounded.sh SECS` in a separate process with the same retry; on a second
 #     timeout it writes no command output, prints "INCOMPLETE: ..." on stderr and exits 124. Its
@@ -317,15 +321,23 @@ bounded_inventory_holds() {
   fi
   for name in "$@"; do
     if [ ! -f "$dir/$name" ] || [ -L "$dir/$name" ]; then
-      echo "bounded_inventory_holds: $name is missing from $dir or not a regular file" >&2
+      echo "$name: FAILED open or read" >&2
+      [ -z "${BOUNDED_INVENTORY_FAILED:-}" ] || printf '%s\n' "$name" >>"$BOUNDED_INVENTORY_FAILED"
       return 1
     fi
   done
   digests=$(mktemp "$BOUNDED_DIR/digests.XXXXXX")
   bounded_digests "$dir" "$@" >"$digests"
   if ! bounded_compare cmp -s -- "$inventory" "$digests"; then
-    echo "bounded_inventory_holds: $inventory is not the inventory of the files of $dir (listed, then computed):" >&2
-    cat -- "$inventory" "$digests" >&2
+    # The decision is cmp's; what follows only names the difference.
+    local listed computed
+    listed=$(awk '{ print $2 }' "$inventory" || true)
+    computed=$(awk '{ print $2 }' "$digests" || true)
+    [ "$listed" = "$computed" ] || echo "unexpected ${inventory##*/} inventory order (expected, then listed): $(echo $computed) / $(echo $listed)" >&2
+    while read -r name; do
+      echo "$name: FAILED" >&2
+      [ -z "${BOUNDED_INVENTORY_FAILED:-}" ] || printf '%s\n' "$name" >>"$BOUNDED_INVENTORY_FAILED"
+    done < <(awk 'NR == FNR { listed[$2] = $1; next } listed[$2] != $1 { print $2 }' "$inventory" "$digests" || true)
     rm -f -- "$digests"
     return 1
   fi

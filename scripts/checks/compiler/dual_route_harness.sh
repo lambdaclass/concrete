@@ -113,8 +113,11 @@ for row_spec in \
     "source_two_site_first_trap|trap" \
     "source_two_site_second_trap|trap"; do
   IFS='|' read -r test_id expect_kind <<<"$row_spec"
+  # A refusal is the manifest validator's reported answer 1 (its tool failures exit 3 at
+  # dual:manifest-validator) or the row's own containment check: this harness's failed check.
   if ! dual_route_load_con_row "$test_id" "$work/expect/$test_id" "$manifest" "$expect_kind"; then
     echo "dual_route_harness: refused manifest row '$test_id' in $manifest" >&2
+    no "manifest row $test_id refused"
     exit 1
   fi
 done

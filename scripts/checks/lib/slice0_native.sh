@@ -55,18 +55,21 @@ differs() {
 }
 # inventory_differs INVENTORY: whether the files INVENTORY lists (relative to the current
 # directory) are missing, not regular files, or have other SHA-256 digests than it records, as
-# sha256sum writes them. Digests that cannot be computed exit 2 (a tool failure). `sha256sum -c`,
-# whose exit 1 is both a digest that differs and a file it cannot read, is not used.
+# sha256sum writes them, naming each such file on stderr as `sha256sum -c` does (`NAME: FAILED`).
+# Digests that cannot be computed exit 2 (a tool failure). `sha256sum -c`, whose exit 1 is both a
+# digest that differs and a file it cannot read, is not used.
 inventory_differs() {
   local name
   local digests
   local -a names=()
   while read -r _ name; do names+=("$name"); done <"$1"
   for name in "${names[@]}"; do
-    if [ ! -f "$name" ] || [ -L "$name" ]; then return 0; fi
+    if [ ! -f "$name" ] || [ -L "$name" ]; then echo "$name: FAILED open or read" >&2; return 0; fi
   done
   digests=$(sha256sum -- "${names[@]}") || { echo "slice0_native: sha256sum failed: no digests" >&2; exit 2; }
-  differs cmp -s -- "$1" - <<<"$digests"
+  differs cmp -s -- "$1" - <<<"$digests" || return 1
+  # The decision is cmp's; this only names the files whose digests differ.
+  awk 'NR == FNR { listed[$2] = $1; next } listed[$2] != $1 { print $2 ": FAILED" }' "$1" - <<<"$digests" >&2 || true
 }
 writer="$lib/slice0_write.py"
 if [ "$verify" = 1 ]; then

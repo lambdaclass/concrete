@@ -1568,10 +1568,17 @@ dual_route_snapshot_inputs() {
 # Confirms every staged input is byte-for-byte unchanged after native compilation: the snapshot
 # (dual_route_snapshot_inputs, the inputs' digests) still holds of STAGE (bounded_inventory_holds).
 dual_route_check_inputs() {
-  if ! bounded_inventory_holds "$1" "$2"; then
-    echo "slice0_dual_route: a staged link input changed during native build" >&2
+  local failed
+  local name
+  failed=$(mktemp "$BOUNDED_DIR/inputs-failed.XXXXXX")
+  if ! BOUNDED_INVENTORY_FAILED=$failed bounded_inventory_holds "$1" "$2"; then
+    while read -r name; do
+      echo "slice0_dual_route: staged link input changed during native build: $name" >&2
+    done <"$failed"
+    rm -f -- "$failed"
     return 1
   fi
+  rm -f -- "$failed"
 }
 
 # dual_route_check_inventory STAGE BACKEND
