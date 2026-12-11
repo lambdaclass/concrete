@@ -6,7 +6,7 @@ import Concrete.Native.Build
 
 `run` is the whole development CLI (`Main.lean`) except the publication step, which it takes as a
 parameter: `Main.lean` passes `Native.buildInto`, and the publication qualification entry point
-(`PublicationControl.lean`) passes `Native.buildIntoControlled`. Both entry points therefore
+(`scripts/checks/compiler/publication_control.lean`) passes `Native.buildIntoControlled`. Both entry points therefore
 select, build and verify a program by the same code and differ only in the qualification barrier.
 -/
 

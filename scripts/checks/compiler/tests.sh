@@ -139,7 +139,17 @@ fi
 # Lean also needs the file as the argument to --run.
 # Emit-only runs validate fixture expectations without building native executables.
 if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 ]]; then
-  build tests:concrete-driver -c lake_class "concrete driver" "$work/cli-build.log" bounded 1800 lake build concrete concrete-publication-control
+  build tests:concrete-driver -c lake_class "concrete driver" "$work/cli-build.log" bounded 1800 lake build concrete
+  # The publication qualification entry point (scripts/checks/compiler/publication_control.lean)
+  # is no target of lakefile.toml: a second root defining `main` would share that name with `Main`
+  # (import_fidelity.sh). It is built from a copy of lakefile.toml that adds only its executable,
+  # over the same package directory and build artifacts.
+  { cat lakefile.toml
+    printf '\n[[lean_exe]]\nname = "concrete-publication-control"\nroot = "publication_control"\n'
+    printf 'srcDir = "scripts/checks/compiler"\nleanOptions = { autoImplicit = false }\n'
+  } >"$work/publication-control.toml"
+  build tests:publication-control -c lake_class "publication control" "$work/control-build.log" bounded 1800 \
+    lake -d "$root" -f "$work/publication-control.toml" build concrete-publication-control
 fi
 if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 && $shard != rows ]]; then
   # Exercise the standalone certificate before the census builds the full spec.
@@ -1478,9 +1488,9 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     cat "$publication_work/env.stderr" >&2
     check_failed "CLI publication barrier"
   fi
-  # The qualification entry point (Concrete/Native/PublicationControl.lean: the development CLI's
-  # code over the same transaction, with a stdin barrier after its receipt) waits after validating
-  # the stage.
+  # The qualification entry point (scripts/checks/compiler/publication_control.lean: the
+  # development CLI's code over the same transaction, with a stdin barrier after its receipt) waits
+  # after validating the stage.
   control_bin="$root/.lake/build/bin/concrete-publication-control"
   for control in inject interrupt; do
     rc=0

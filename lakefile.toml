@@ -49,10 +49,3 @@ leanOptions = { warningAsError = true, autoImplicit = false }
 name = "concrete"
 root = "Main"
 leanOptions = { autoImplicit = false }
-
-# Publication qualification only (scripts/checks/compiler/tests.sh): the development CLI with the
-# stdin barrier before rename (Concrete/Native/PublicationControl.lean). Never installed.
-[[lean_exe]]
-name = "concrete-publication-control"
-root = "PublicationControl"
-leanOptions = { autoImplicit = false }

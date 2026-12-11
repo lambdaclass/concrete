@@ -10,7 +10,7 @@ rename: inject an entry at the destination, or terminate the process with its st
 `publish`.
 
 Neither CLI imports this module (`Main.lean`, `nix/PackageMain.lean`), so neither has the barrier.
-Only the qualification entry points do: `PublicationControl.lean` (the development CLI's
+Only the qualification entry points do: `scripts/checks/compiler/publication_control.lean` (the development CLI's
 operations, used by `scripts/checks/compiler/tests.sh`) and `nix/PackagePublicationControl.lean`
 (the installed CLI's operations, used by `nix/QualifyPolicy.lean`). Both run the same
 `buildIntoWith` transaction as their CLI, so the qualified transaction is the published one.
