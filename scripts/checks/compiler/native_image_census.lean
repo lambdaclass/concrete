@@ -40,11 +40,14 @@ LLVM 21, pinned by `nix develop`; run as a subprocess here, in a test, never by 
 Inside the executable sections objdump disassembles (`llvm-objdump -h`), the census and objdump
 have the same instruction boundaries and lengths; an encoding the census does not know is exactly
 one objdump does not know; `udf` agrees. The census also decodes the file bytes of executable
-segments outside those sections, which objdump does not print; none of them may be reachable. No
-census form covers two instructions: on x86-64 each form has exactly one objdump mnemonic, and on
-AArch64 all of a form's mnemonics name one instruction once each alias is read as the instructions
-it is an alias of (`a64Bases`; objdump prints aliases such as `mov` for `orr`/`movz`, and LLVM 21
-still prints some, such as `mov`, `lsr` and `sxtw`, under `-M no-aliases`).
+segments outside those sections, which objdump does not print; none of them may be reachable. A
+form whose words in an image objdump prints with mnemonics of two instructions is refused: on x86-64
+each form may have only one objdump mnemonic, and on AArch64 all of a form's mnemonics must name one
+instruction once each alias is read as the instructions it is an alias of (`a64Bases`; objdump
+prints aliases such as `mov` for `orr`/`movz`, and LLVM 21 still prints some, such as `mov`, `lsr`
+and `sxtw`, under `-M no-aliases`). The check sees mnemonics only, so a form can still cover two
+instructions that print with one mnemonic: on AArch64 `fcmp s0, s0` and `fcmp s0, #0.0` share a
+form and pass (`Census.AArch64`'s header).
 
 Controls run first, on altered copies of a real image of each target, and require the failure:
 a flipped code byte changes the census, a broken magic number is refused, an unknown encoding
@@ -296,8 +299,10 @@ def crossCheck (t : Target) (path : FilePath) (c : ImageCensus) :
     if i.known then pairs := pairs.push (i.form, l.mnemonic)
   return .ok pairs.toList
 
-/-- No census form covers two instructions (see the module comment): on x86-64 every form prints
-as one mnemonic; on AArch64 the mnemonics of a form all name one instruction (`a64Bases`). -/
+/-- The forms whose objdump mnemonics name two instructions (see the module comment): on x86-64 a
+form printed with two mnemonics; on AArch64 a form whose mnemonics name no common instruction
+(`a64Bases`). Instructions that print with one mnemonic, such as `fcmp` with a register and with
+`#0.0`, are not told apart. -/
 def formsFunctional (t : Target) (pairs : List (String × String)) : List String := Id.run do
   let mut byForm : Std.HashMap String (List String) := {}
   for (f, m) in pairs do

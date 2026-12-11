@@ -27,10 +27,10 @@ premise leaves a choice); `detRun_sound` turns a kernel evaluation of it into `A
 `AllReady` of the state it stops at. `runTo page pol stop fuel s` follows one policy to the first state
 satisfying `stop`; `runTo_steps` proves that state reachable, so a kernel evaluation of `runTo`
 proves that the image can reach it (the controls of those other outcomes), and under a
-policy whose writes make progress (`WritePolicy.progress`: full delivery or short writes)
-`runTo_ready` proves it reached by an execution under the premise. `write2At s` is the `write`
-to fd 2 the instruction at `s` makes; `next_upTo_short` and `next_failed` give the step `next` takes
-there under `.upTo k` and `.failed errno`.
+policy whose computed successors satisfy the premise (`WritePolicy.progress`: full delivery or
+short writes) `runTo_ready` proves it reached by an execution under the premise. `write2At s` is the
+`write` to fd 2 the instruction at `s` makes; `next_upTo_short` and `next_failed` give the step
+`next` takes there under `.upTo k` and `.failed errno`.
 The write steps `Arm64Run.ShortWrite` and `Arm64Run.FailedWrite` are stated in their documentation.
 -/
 
@@ -438,14 +438,18 @@ theorem next_step {page : Nat} {pol : WritePolicy} {s s' : State} (h : next page
             · cases h
   · cases h
 
-/-- The policies under which every `write` to fd 2 makes progress: full delivery and `upTo`'s short
-writes (`min (max k 1) count` bytes). -/
+/-- The delivery policies whose computed successors satisfy `StderrReady` (`next_ready`): full
+delivery and `upTo`'s short writes (`min (max k 1) count` bytes). Where `svcNext` computes a
+successor at a `write` (the bytes to deliver are readable and their count is within `MAX_RW_COUNT`),
+that successor delivers at least one byte when the call asks for any. The flag promises no
+successor: at a `write` whose bytes are unreadable or whose delivery count exceeds `MAX_RW_COUNT`,
+`svcNext` returns `none` under these policies too. -/
 def WritePolicy.progress : WritePolicy → Bool
   | .full | .upTo _ => true
   | .failed _ | .sigpipeAfter _ => false
 
-/-- **A step of a progressing policy satisfies the premise**: every step `next page pol` takes under
-full delivery or short writes does. -/
+/-- **A computed step under a `WritePolicy.progress` policy satisfies the premise**: every step
+`next page pol` takes under full delivery or short writes does. -/
 theorem next_ready {page : Nat} {pol : WritePolicy} {s t : State} (hp : pol.progress = true)
     (h : next page pol s = some t) : StderrReady page s t := by
   intro w buf count hf hu hd hc hpos _
@@ -503,8 +507,8 @@ theorem runTo_steps {page : Nat} {pol : WritePolicy} {stop : State → Bool} :
         exact ⟨(Steps.tail (.refl s) (next_step hs)).trans ht, hstop⟩
       · cases h
 
-/-- **Under a progressing policy, the state `runTo` returns is reached by an execution under the
-premise.** -/
+/-- **Under a policy whose computed successors satisfy the premise, the state `runTo` returns is
+reached by an execution under the premise.** -/
 theorem runTo_ready {page : Nat} {pol : WritePolicy} {stop : State → Bool} (hp : pol.progress = true) :
     ∀ {fuel : Nat} {s t : State}, runTo page pol stop fuel s = some t →
       ∃ n, ReadyRun page n s t ∧ stop t = true

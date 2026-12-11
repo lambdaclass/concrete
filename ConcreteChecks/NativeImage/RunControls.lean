@@ -54,8 +54,8 @@ The write steps `Arm64Run.ShortWrite` and `Arm64Run.FailedWrite` are stated in t
 **A short write under the premise, then the rest of the line.** For each `trap` image,
 `trap_llvm_short_write_ready` and `trap_lcb_short_write_ready` give an execution under the premise
 whose step at the trap's `write` returns 7 bytes, continued under the premise to exit 134 with the
-whole line on stderr, evaluated by `via` under the policy `.upTo 7` (`via` refuses a policy that
-does not make progress, `via_refuses_failed`).
+whole line on stderr, evaluated by `via` under the policy `.upTo 7` (`via` refuses a policy outside
+`WritePolicy.progress`, `via_refuses_failed`).
 The step predicate of a `RunControls.ReadyVia` control is in its statement.
 The premise restricted to full writes (`FullReady`) admits no such step (`fullReady_no_short`).
 
@@ -226,19 +226,21 @@ theorem stops_sound {goal : State → Bool} {P : State → Prop} (hg : ∀ u, go
     exact (hall (b := 0) (AllReady.stop hs (hg t h.1))).mono (by omega) (fun _ h => h)
   · cases h
 
-/-- **A run through `write_all`, checked**: the only execution from `s₀` reaches, within `fuel`
-steps, a caller's `bl` whose step lands where `writeAllCall` holds (`callsWriteAll`: the code of
-`be`'s `write_all` and its `write` stub at the `bl`'s decoded target, the stack frame, and the
-buffer's separation from that frame and its `MAX_RW_COUNT` bound), and `tailAt` holds at its return
-address; separately, the buffer's `x1` bytes at `x0` are readable in the state the `bl` lands in
-(`readBytes`, the premise `hb` of `Arm64WriteAll.writeAllCall_sound`, which `callsWriteAll` does not
-check); `goal` holds of a constructed state, not of a state the run reaches: the state the `bl`
-lands in (the entry of `write_all`) with those bytes appended to its trace as writes to fd 2 and its
-status set to the tail's status for `code`; and the steps fit in `bound`. `returns_sound` carries
-`goal` to the run's stopped states only through status and trace: its premise `hg` asks that `P`
-hold of every state with the same status and trace as a state satisfying `goal`, so a `goal` that
-reads registers, memory or the program counter checks the constructed state, not the stopped one.
-The entry of `write_all` is the target of the `bl` the run decodes, not an input. -/
+/-- **A run through `write_all`, checked**: the executions from `s₀` share one prefix (`detRun`),
+which reaches, within `fuel` steps, a caller's `bl` whose step lands where `writeAllCall` holds
+(`callsWriteAll`: the code of `be`'s `write_all` and its `write` stub at the `bl`'s decoded target,
+the stack frame, and the buffer's separation from that frame and its `MAX_RW_COUNT` bound), and
+`tailAt` holds at its return address; separately, the buffer's `x1` bytes at `x0` are readable in
+the state the `bl` lands in (`readBytes`, the premise `hb` of `Arm64WriteAll.writeAllCall_sound`,
+which `callsWriteAll` does not check); `goal` holds of a constructed state, not of a state the run
+reaches: the state the `bl` lands in (the entry of `write_all`) with those bytes appended to its
+trace as writes to fd 2 and its status set to the tail's status for `code`; and the steps fit in
+`bound`. `returns_sound` carries `goal` to the run's stopped states only through status and trace:
+its premise `hg` asks that `P` hold of every state with the same status and trace as a state
+satisfying `goal`, so a `goal` that reads registers, memory or the program counter checks the
+constructed state, not the stopped one. The entry of `write_all` is the target of the `bl` the run
+decodes, not an input. Uniqueness covers that prefix through the `bl` only: past it, executions can
+differ (at a `write` to fd 2, `StderrReady` can admit more than one delivery count). -/
 def returns (be : Backend) (tail : Tail) (code : Nat) (goal : State → Bool) (s₀ : State) : Bool :=
   match detRun page (callsWriteAll be page) fuel s₀ with
   | some (m, c) =>
@@ -401,8 +403,8 @@ theorem viaRun_some {pol : WritePolicy} {here goal : State → Bool} {s₀ : Sta
     · cases h
   · cases h
 
-/-- The check behind `ReadyVia`: `pol` makes progress at every `write` (`WritePolicy.progress`),
-and `viaRun` holds from the entry state. -/
+/-- The check behind `ReadyVia`: `pol` is a policy whose computed successors satisfy the premise
+(`WritePolicy.progress`), and `viaRun` holds from the entry state. -/
 def via (image : LEBytes) (l : Launch) (pol : WritePolicy) (here goal : State → Bool) : Bool :=
   pol.progress && launched image l (viaRun pol here goal)
 
@@ -479,9 +481,9 @@ theorem epipe_ne_eagain {s t : State} (h₁ : FailedWrite Syscall.epipe s t)
     (h₂ : FailedWrite Syscall.eagain s t) : False := by
   exact absurd (h₁.ret.symm.trans h₂.ret) (by decide)
 
-/-- **`via` refuses a policy that does not make progress**: the run `trap_eagain_possible`
-evaluates, checked by `via`, is refused, because `.failed` is not a progressing policy; removing the
-`pol.progress` test from `via` makes this `true`. -/
+/-- **`via` refuses a policy outside `WritePolicy.progress`**: the run `trap_eagain_possible`
+evaluates, checked by `via`, is refused, because `.failed` is not in `WritePolicy.progress`; removing
+the `pol.progress` test from `via` makes this `true`. -/
 theorem via_refuses_failed :
     via aarch64Linux_trap_llvm (armLaunch trapName) (.failed Syscall.eagain) atWrite2
       (exits 134 [] []) = false := by

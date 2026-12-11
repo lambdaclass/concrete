@@ -236,8 +236,9 @@ def byteRm (map : Map) (op : Nat) : Bool :=
   | .twoByte => (0x90 ≤ op && op < 0xa0) || op == 0xb6 || op == 0xbe
   | _ => false
 
-/-- Two-byte opcodes whose `ModRM.reg` names an XMM register (with any of the `66`, `f2`, `f3`
-prefixes), or a general register the instruction only reads: `78`/`79` without a prefix are
+/-- Two-byte opcodes whose `ModRM.reg` names a vector register, XMM or MMX by the prefix (MMX for
+some without one, such as `movd %eax, %mm0`, `0f 6e c0`, and for `movdq2q`, `f2 0f d6`), or a
+general register the instruction only reads: `78`/`79` without a prefix are
 `vmread`/`vmwrite`, whose `reg` is a source. Excluded are those whose `reg` is a general register
 the instruction writes (`cvttss2si`/`cvtss2si` `2c`/`2d`, `movmskps` `50`, `pextrw` `c5`,
 `pmovmskb` `d7`). -/
@@ -249,8 +250,9 @@ def xmmReg (map : Map) (op : Nat) : Bool :=
 /-- The effect on `rax`. `mov $imm, %eax` (`b8`, `c7 /0` on `eax`) and a 32- or 64-bit `xor`/`sub`
 of `eax` with itself set it (with the `66` prefix they write `ax` only, and keep `rax`'s upper bits);
 any instruction naming `rax` in `ModRM` (register 0 in `reg` unless the opcode is a group or `reg`
-is an XMM register, in `rm` in register form; or `ah`, register 4 of a byte operand without a
-`REX` prefix) or in the opcode, any implicit `rax` use, any call and any system call may change it.
+is a vector register (`xmmReg`), in `rm` in register form; or `ah`, register 4 of a byte operand
+without a `REX` prefix) or in the opcode, any implicit `rax` use, any call and any system call may
+change it.
 `rex` is `none` without a `REX` prefix. -/
 def numberOf (map : Map) (op : Nat) (opsize16 : Bool) (rex : Option Nat) (m : Option ModRM)
     (flow : Flow) (imm n : Nat) : NumberEffect :=

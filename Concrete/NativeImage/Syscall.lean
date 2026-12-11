@@ -14,7 +14,8 @@ binds it to AArch64's `svc #0`; no binding to x86-64's `syscall` exists yet.
   bits (an `int`), `write`'s descriptor the low 32 bits (`unsigned int`), `exit_group`'s code the
   low 32 bits (`int`), and `write`'s buffer and count all 64 (`const char *`, `size_t`). Every other
   number is refused (`decode_none_iff`).
-- `WriteOutcome.Allowed` is every value Linux may return from `write(fd, buf, count)`: `k` bytes
+- `WriteOutcome.Allowed` admits every value Linux may return from `write(fd, buf, count)`, and
+  some it never returns (the fidelity premise below runs in that one direction): `k` bytes
   delivered, `k ≤ count` and `k ≤ MAX_RW_COUNT`, with `k = 0` admitted (a call that makes no
   progress is not excluded), or a failure `-errno` with `1 ≤ errno ≤ 4095` and nothing delivered.
   A short write, an interruption (`EINTR`), a full non-blocking pipe (`EAGAIN`), a closed reader
@@ -155,7 +156,8 @@ inductive WriteOutcome where
 
 namespace WriteOutcome
 
-/-- The outcomes Linux allows for `write(fd, buf, count)` on a profile with this page size. -/
+/-- The outcomes the model admits for `write(fd, buf, count)` on a profile with this page size:
+every outcome Linux allows, and more (such as `k = 0` for a positive count on most files). -/
 def Allowed (page count : Nat) : WriteOutcome → Prop
   | .delivered k => k ≤ count ∧ k ≤ maxRwCount page
   | .failed errno => ErrnoValid errno

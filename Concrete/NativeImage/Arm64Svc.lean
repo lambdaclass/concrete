@@ -7,8 +7,11 @@ import Arm64.Trusted.ISA.Decode
 
 The vendored evaluator (`Arm64.execInstWithSvc`, `vendor/deepmind-arm64`) hands `svc #0` to a
 handler `State → State`; this file supplies the handler as a relation, so the OS's choices stay
-open: `SvcStep page s s'` holds when `s'` is a state Linux can leave after the `svc #0` at `s`, on
-a profile with page size `page`. The call is read from the registers Linux reads, at the widths it
+open: `SvcStep page s s'` holds when `s'` is a state the model admits after the `svc #0` at `s`, on
+a profile with page size `page`. Its fidelity obligation runs in one direction: every state Linux
+can leave after an in-scope call is one the relation admits; the relation may admit more (an
+over-approximation, such as a zero-byte success for a positive count; the premise is stated in
+`Syscall`'s header). The call is read from the registers Linux reads, at the widths it
 reads them (`x8`'s low 32 bits the number, `x0`–`x2` the arguments; `Syscall.decode`), and:
 
 - `write(fd, buf, count)`: either an allowed return (`Syscall.WriteOutcome.Allowed`), which
@@ -56,8 +59,10 @@ Linking to the process model of `LinuxEntry`: `Agrees` relates its entry state t
 below `2^64` (`ofEntry_agrees`), and for an accepted image and an admissible launch the entry
 state's program counter and stack pointer are below `2^64` (`launch_pc_sp`), and in every state whose memory agrees with the entry state's on the executable
 bytes (`CodeAgrees`) the instruction the machine
-fetches at an aligned image address is the word the ELF reader fetches from the file there
-(`fetch_image`).
+fetches at an aligned image address is the word of the four executable bytes the ELF reader's loaded
+image holds there (`fetch_image`). These are loaded bytes (`Image.fetch`, `Segment.loadedByte`), not
+the file's bytes: past the end of the file, and past a segment's file size where it is less than its
+memory size, the loaded image holds zero fill.
 
 Not modelled: signals sent from outside the process; a signal a `write` itself generates other
 than `SIGPIPE`, such as `SIGXFSZ` with its default disposition at the file's `RLIMIT_FSIZE` limit
@@ -124,7 +129,9 @@ def sigpipeStatus : ExecStatus := .Signaled (BitVec.ofNat 7 Syscall.sigpipe)
 def killedAfter (s : State) (fd : Nat) (bytes : List UInt8) : State :=
   (s.appendTrace (writeEvents fd bytes)).setStatus sigpipeStatus
 
-/-- **The states Linux can leave after `svc #0`** at `s`, on a profile with page size `page`. -/
+/-- **The states the model admits after `svc #0`** at `s`, on a profile with page size `page`: they
+must include every state Linux can leave after an in-scope call (the fidelity premise in
+`Syscall`'s header), and they may include more (an over-approximation). -/
 inductive SvcStep (page : Nat) : State → State → Prop where
   | write {s : State} {fd buf count : Nat} (hc : call s = some (.write fd buf count))
       (o : WriteOutcome) (ho : o.Allowed page count) (bytes : List UInt8)
@@ -509,10 +516,12 @@ theorem codeByte_cell (ok : parse p bytes = .ok img) (adm : LinuxEntry.Admissibl
   · delta Memory.read8; rw [hq]
   · delta Memory.perm; rw [hq]; exact hqx
 
-/-- **The word the machine fetches is the file's**: in a state whose memory agrees with the entry
-state of an accepted image under an admissible launch on the executable bytes, where the program counter is 4-byte aligned
-and the ELF reader fetches the four code bytes `b0 b1 b2 b3` there, `fetch` returns their
-little-endian word. -/
+/-- **The word the machine fetches is the loaded image's**: in a state whose memory agrees with the
+entry state of an accepted image under an admissible launch on the executable bytes, where the
+program counter is 4-byte aligned and the ELF reader's loaded image holds the four executable bytes
+`b0 b1 b2 b3` there (`Image.fetch`), `fetch` returns their little-endian word. These are loaded
+bytes, not file bytes: where the loaded image holds zero fill (`Segment.loadedByte`), so does the
+word. -/
 theorem fetch_image (ok : parse p bytes = .ok img) (adm : LinuxEntry.Admissible a p img.headers l)
     {s : State} (hs : CodeAgrees (LinuxEntry.launch img a l) s.mem) (hal : s.pc.toNat % 4 = 0)
     {b0 b1 b2 b3 : UInt8} (hf : img.fetch s.pc.toNat 4 = some [b0, b1, b2, b3]) :
