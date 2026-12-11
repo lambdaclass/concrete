@@ -4,7 +4,7 @@ import Concrete.Memory.SSARenamingSim.Call
 namespace Concrete.Memory.SSARenaming
 
 open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
-open Concrete.Contracts (Steps)
+open ConcreteSpec.Transition (Steps)
 open SSARenamingCheck
 
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
@@ -15,8 +15,8 @@ private def returnObservation (memory : Memory lang profile)
   if !q.callers.isEmpty || q.frame != memory.entry then none else
   let (value, afterRead) ← memory.readValue q operand
   if !(afterRead.live.all (memory.canEnd afterRead)) then none else
-  let .returned status ← language.hostedResult (.returned value) | none
-  return .returned status ByteArray.empty
+  let .returned code ← language.hostedResult (.returned value) | none
+  return .returned (UInt8.ofNat code.val) ByteArray.empty
 
 private theorem memoryReturnObservation {memory : Memory lang profile}
     {q : MemoryRegisters language profile} {block ty} {operand : MemoryRead _ lang.literal ty}
@@ -65,9 +65,9 @@ private theorem returnObservation_shape {memory : Memory lang profile}
     · cases done
     · obtain ⟨final, _, returned⟩ := Option.bind_eq_some_iff.mp done
       cases final with
-      | returned status =>
-        exact ⟨status, (Option.some.inj returned).symm⟩
-      | trapped _ _ _ => cases returned
+      | returned code =>
+        exact ⟨_, (Option.some.inj returned).symm⟩
+      | trapped _ _ => cases returned
 
 /-- An entry return has the same hosted value after the stored operand
 loads. Cleanup permissions include every live target register. -/

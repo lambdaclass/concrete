@@ -671,10 +671,6 @@ theorem earlyTable_rank_le_max (n : Fin Nonterminal.count) :
 
 /-! ## Section 3: Token bridge and bidirectional `Surface0.Derives` equivalence -/
 
-/-- Project a `FileSpan` to a `Surface0.Span` (matching `SliceGrammar`'s internal span helper). -/
-def toSurfaceSpan (span : FileSpan) : Surface0.Span :=
-  ⟨span.startOffset, span.endOffset, span.line, span.col, span.file⟩
-
 /-- Project a stage token value to the surface token value vocabulary. -/
 def toSurface0TokenValue : TokenValue → Surface0.TokenValue
   | .fixed kind plain =>
@@ -995,7 +991,6 @@ private theorem earlyDerives_slice0_inv {steps : Nat} :
         dsimp only at hvName hvu8 hvRb
         subst hvName; subst hvu8; subst hvRb
         simp only [decodeSurface0, hdecBody]
-        rfl
       · have htoks :
             (([] ++ tFn :: tName :: tLp :: tRp :: tArrow :: ([u8Tok] ++ tLb :: (tBody ++ [tRb]))).map
               toSurface0Token) =
@@ -1059,7 +1054,6 @@ private theorem earlyDerives_slice0_inv {steps : Nat} :
         dsimp only at hvLet hvName hvU8 hvSemi
         subst hvLet; subst hvName; subst hvU8; subst hvSemi
         simp only [decodeBody0, decodeStatement0, hdecExpr, hdecRest]
-        rfl
       · have htoks :
             ((tLet :: ([tName, tColon, tU8] ++ tEq :: (tExpr ++ tSemi :: (tRest ++ [])))).map
               toSurface0Token) =
@@ -1100,7 +1094,6 @@ private theorem earlyDerives_slice0_inv {steps : Nat} :
         dsimp only at hvRet hvSemi
         subst hvRet; subst hvSemi
         simp only [decodeBody0, decodeStatement0, hdecExpr, hdecRest]
-        rfl
       · have htoks :
             ((tRet :: (tExpr ++ tSemi :: (tRest ++ []))).map toSurface0Token) =
             ⟨.fixed .return_ (by decide), toSurfaceSpan tRet.span⟩ ::
@@ -1421,7 +1414,6 @@ private theorem surface0_body_complete {toks : List Surface0.Token} {stmts : Lis
         dsimp only at hvRet hspRet hvSemi hspSemi
         subst hvRet; subst hspRet; subst hvSemi; subst hspSemi
         simp only [decodeBody0, decodeStatement0, hdecExpr, hdecBody]
-        rfl
   | @bind head tail rhs rest name keyword binder colon ty eq semi hExpr _ ihBody =>
     intro stoks hmap
     simp only [List.cons_append, List.nil_append, List.append_assoc] at hmap
@@ -1475,7 +1467,6 @@ private theorem surface0_body_complete {toks : List Surface0.Token} {stmts : Lis
         dsimp only at hvLet hspLet hvName hspName hvU8 hvSemi hspSemi
         subst hvLet; subst hspLet; subst hvName; subst hspName; subst hvU8; subst hvSemi; subst hspSemi
         simp only [decodeBody0, decodeStatement0, hdecExpr, hdecBody]
-        rfl
     | [] | [_] | [_, _] | [_, _, _] | [_, _, _, _] =>
       have hlen := congrArg List.length hmap
       simp only [List.length_map, List.length_cons, List.length_nil, List.length_append] at hlen; exfalso; omega
@@ -1538,7 +1529,6 @@ private theorem surface0_derives_complete {toks : List Surface0.Token} {prog : S
       dsimp only at hvName hspName hvU8 hvRb hspRb
       subst hvName; subst hspName; subst hvU8; subst hvRb; subst hspRb
       simp only [decodeSurface0, hdecBody]
-      rfl
     | [] | [_] | [_, _] | [_, _, _] | [_, _, _, _] | [_, _, _, _, _] | [_, _, _, _, _, _] =>
       have hlen := congrArg List.length hmap
       simp only [List.length_map, List.length_cons, List.length_nil, List.length_append] at hlen; exfalso; omega
@@ -1599,8 +1589,11 @@ private def Slice1Inv : (n : Fin Nonterminal.count) → List SurfaceToken → ea
       tName.value = .name name ∧
       Surface1.LetTailDerives (tailToks.map toSurface0Token) tail ∧
       match tail with
-      | .typed ty => ∃ tyTree, tailTree = .node .letAnnotated [tyTree] ∧ decodeType1 tyTree = some ty
-      | .destructure => tailTree = .node .letDestructure []) ∨
+      | .typed ty tySpan => ∃ tyTree, tailTree = .node .letAnnotated [tyTree] ∧
+          decodeType1 tyTree = some ty ∧ leafSpan tyTree = some tySpan
+      | .destructure close => ∃ tLb tRb, tailTree = .node .letDestructure [.leaf tLb, .leaf tRb] ∧
+          tLb.value = .fixed .lbrace rfl ∧ tRb.value = .fixed .rbrace rfl ∧
+          close = toSurfaceSpan tRb.span) ∨
     (∃ tWild tColon tTy ty,
       val = .node .letHead [.leaf tWild, .node .letAnnotated [.leaf tTy]] ∧
       tokens = [tWild, tColon, tTy] ∧
@@ -1616,24 +1609,24 @@ private def Slice1Inv : (n : Fin Nonterminal.count) → List SurfaceToken → ea
       decodeType1 (.leaf tTy) = some ty ∧
       Surface1.TypeDerives (toSurface0Token tTy) ty) ∨
     (∃ tLb tRb,
-      val = .node .letDestructure [] ∧
+      val = .node .letDestructure [.leaf tLb, .leaf tRb] ∧
       tokens = [tLb, tRb] ∧
       tLb.value = .fixed .lbrace rfl ∧
       tRb.value = .fixed .rbrace rfl)
   | ⟨10, _⟩, tokens, val =>
-    ∃ e, decodeExpr1 val = some e ∧
-      Surface1.ExprDerives (tokens.map toSurface0Token) e
+    ∃ e span, decodeExpr1 val = some (e, span) ∧
+      Surface1.ExprDerives (tokens.map toSurface0Token) e span
   | ⟨11, _⟩, tokens, val =>
-    ∀ lhs, ∃ res, decodeSumTail1 lhs val = some res ∧
-      Surface1.MoreDerives lhs (tokens.map toSurface0Token) res
+    ∀ lhs lhsSpan, ∃ res span, decodeSumTail1 lhs lhsSpan val = some (res, span) ∧
+      Surface1.MoreDerives lhs lhsSpan (tokens.map toSurface0Token) res span
   | ⟨12, _⟩, tokens, val =>
-    ∃ e, decodeProduct1 val = some e ∧
-      Surface1.AtomDerives (tokens.map toSurface0Token) e
+    ∃ e span, decodeProduct1 val = some (e, span) ∧
+      Surface1.AtomDerives (tokens.map toSurface0Token) e span
   | ⟨13, _⟩, tokens, val =>
     val = .node .productTail [] ∧ tokens = []
   | ⟨14, _⟩, tokens, val =>
-    ∃ e, decodeAtom1 val = some e ∧
-      Surface1.AtomDerives (tokens.map toSurface0Token) e
+    ∃ e span, decodeAtom1 val = some (e, span) ∧
+      Surface1.AtomDerives (tokens.map toSurface0Token) e span
   | ⟨20, _⟩, tokens, val =>
     (val = .node .construct [] ∧ tokens = []) ∨
     (∃ tLb tRb, val = .node .construct [.leaf tLb, .leaf tRb] ∧
@@ -1676,7 +1669,7 @@ private theorem earlyDerives_slice1_inv :
     have ⟨stmts, hdecBody, hderBody⟩ := ih sBody (by omega) hBody
     obtain ⟨name, hvName⟩ := tokenValue_eq_name_of_kind hkName
     subst htRet
-    refine ⟨_, ⟨decls, name, stmts⟩, rfl, ?_, ?_⟩
+    refine ⟨_, ⟨decls, name, toSurfaceSpan tName.span, stmts, toSurfaceSpan tRb.span⟩, rfl, ?_, ?_⟩
     · change decodeSurface1 (.node .program [vDecls, .leaf tName, vRet, vBody, .leaf tRb]) = some _
       rw [hvRet]
       have hvRb := tokenValue_eq_fixed_of_kind hkRb rfl
@@ -1705,13 +1698,21 @@ private theorem earlyDerives_slice1_inv :
     obtain ⟨tRest, r4, vRest, a4, sRest, s4, rfl, rfl, rfl, hRest, hargs⟩ :=
       derivesArgs_child_inv hargs
     obtain ⟨rfl, rfl, rfl⟩ := derivesArgs_nil_inv hargs
-    have ⟨names, hdecRest, hderRest⟩ := ih sRest (by omega) hRest
+    have ⟨decls, hdecRest, hderRest⟩ := ih sRest (by omega) hRest
     obtain ⟨name, hvName⟩ := tokenValue_eq_name_of_kind hkName
-    refine ⟨name :: names, ?_, ?_⟩
-    · change decodeDecls1 (.node .declList [.node .structDecl [.leaf tName], vRest]) = some _
+    refine ⟨⟨name, toSurfaceSpan tName.span,
+      Surface1.extent (toSurfaceSpan tStruct.span) (toSurfaceSpan tRb.span)⟩ :: decls, ?_, ?_⟩
+    · change decodeDecls1 (.node .declList [.node .structDecl
+        [.leaf tStruct, .leaf tName, .leaf tLb, .leaf tRb], vRest]) = some _
+      have hvStruct := tokenValue_eq_fixed_of_kind hkStruct rfl
+      have hvLb := tokenValue_eq_fixed_of_kind hkLb rfl
+      have hvRb := tokenValue_eq_fixed_of_kind hkRb rfl
+      rcases tStruct with ⟨spStruct, vStruct⟩
       rcases tName with ⟨spName, vName⟩
-      dsimp only at hvName
-      subst hvName
+      rcases tLb with ⟨spLb, vLb⟩
+      rcases tRb with ⟨spRb, vRb⟩
+      dsimp only at hvName hvStruct hvLb hvRb
+      subst hvName; subst hvStruct; subst hvLb; subst hvRb
       simp only [decodeDecls1, hdecRest]
     · have hder := Surface1.DeclsDerive.cons name
         (toSurfaceSpan tStruct.span) (toSurfaceSpan tName.span)
@@ -1757,7 +1758,7 @@ private theorem earlyDerives_slice1_inv :
       derivesArgs_child_inv hargs
     obtain ⟨rfl, rfl, rfl⟩ := derivesArgs_nil_inv hargs
     have hHeadInv := ih sHead (by omega) hHead
-    have ⟨rhs, hdecRhs, hderRhs⟩ := ih sRhs (by omega) hRhs
+    have ⟨rhs, rhsSpan, hdecRhs, hderRhs⟩ := ih sRhs (by omega) hRhs
     have ⟨stmts, hdecRest, hderRest⟩ := ih sRest (by omega) hRest
     have hvLet := tokenValue_eq_fixed_of_kind hkLet rfl
     have hvSemi := tokenValue_eq_fixed_of_kind hkSemi rfl
@@ -1765,7 +1766,8 @@ private theorem earlyDerives_slice1_inv :
       ⟨tName, tailTree, name, tail, tailToks, hvHead, htHead, hvName, hderTail, htailMatch⟩ |
       ⟨tWild, tColon, tTy, ty, hvHead, htHead, hvWild, hvColon, hdecTy, hderTy⟩
     · subst htHead
-      refine ⟨.bind name tail rhs (toSurfaceSpan tName.span) :: stmts, ?_, ?_⟩
+      refine ⟨.bind name tail rhs (toSurfaceSpan tName.span) rhsSpan
+        (Surface1.extent (toSurfaceSpan tLet.span) (toSurfaceSpan tSemi.span)) :: stmts, ?_, ?_⟩
       · change decodeBody1 (.node .body [.node .binding [.leaf tLet, vHead, vRhs, .leaf tSemi], vRest]) = some _
         rw [hvHead]
         rcases tLet with ⟨spLet, vLet⟩
@@ -1774,14 +1776,16 @@ private theorem earlyDerives_slice1_inv :
         dsimp only at hvLet hvName hvSemi
         subst hvLet; subst hvName; subst hvSemi
         cases tail with
-        | typed ty =>
-          obtain ⟨tyTree, rfl, hdecTy⟩ := htailMatch
-          simp only [decodeBody1, decodeStatement1, hdecTy, hdecRhs, hdecRest]
-          rfl
-        | destructure =>
-          subst htailMatch
+        | typed ty tySpan =>
+          obtain ⟨tyTree, rfl, hdecTy, hspanTy⟩ := htailMatch
+          simp only [decodeBody1, decodeStatement1, hdecTy, hspanTy, hdecRhs, hdecRest]
+        | destructure close =>
+          obtain ⟨tLb, tRb, rfl, hvLb, hvRb, rfl⟩ := htailMatch
+          rcases tLb with ⟨spLb, vLb⟩
+          rcases tRb with ⟨spRb, vRb⟩
+          dsimp only at hvLb hvRb
+          subst hvLb; subst hvRb
           simp only [decodeBody1, decodeStatement1, hdecRhs, hdecRest]
-          rfl
       · have hder := Surface1.BodyDerives.bind (name := name)
           (toSurfaceSpan tLet.span) (toSurfaceSpan tName.span)
           (toSurfaceSpan tEq.span) (toSurfaceSpan tSemi.span) hderTail hderRhs hderRest
@@ -1793,7 +1797,8 @@ private theorem earlyDerives_slice1_inv :
         simp only [toSurface0Token, toSurface0TokenValue, hvName]
         exact hder
     · subst htHead
-      refine ⟨.bind "_" (.typed ty) rhs (toSurfaceSpan tWild.span) :: stmts, ?_, ?_⟩
+      refine ⟨.bind "_" (.typed ty (toSurfaceSpan tTy.span)) rhs (toSurfaceSpan tWild.span) rhsSpan
+        (Surface1.extent (toSurfaceSpan tLet.span) (toSurfaceSpan tSemi.span)) :: stmts, ?_, ?_⟩
       · change decodeBody1 (.node .body [.node .binding [.leaf tLet, vHead, vRhs, .leaf tSemi], vRest]) = some _
         rw [hvHead]
         rcases tLet with ⟨spLet, vLet⟩
@@ -1801,8 +1806,7 @@ private theorem earlyDerives_slice1_inv :
         rcases tSemi with ⟨spSemi, vSemi⟩
         dsimp only at hvLet hvWild hvSemi
         subst hvLet; subst hvWild; subst hvSemi
-        simp only [decodeBody1, decodeStatement1, hdecTy, hdecRhs, hdecRest]
-        rfl
+        simp only [decodeBody1, decodeStatement1, hdecTy, leafSpan, hdecRhs, hdecRest]
       · have hder := Surface1.BodyDerives.wildcard
           (toSurfaceSpan tLet.span) (toSurfaceSpan tWild.span)
           (toSurfaceSpan tColon.span) (toSurfaceSpan tEq.span)
@@ -1821,11 +1825,12 @@ private theorem earlyDerives_slice1_inv :
     obtain ⟨tRest, r3, vRest, a3, sRest, s3, rfl, rfl, rfl, hRest, hargs⟩ :=
       derivesArgs_child_inv hargs
     obtain ⟨rfl, rfl, rfl⟩ := derivesArgs_nil_inv hargs
-    have ⟨e, hdecVal, hderVal⟩ := ih sVal (by omega) hVal
+    have ⟨e, operand, hdecVal, hderVal⟩ := ih sVal (by omega) hVal
     have ⟨stmts, hdecRest, hderRest⟩ := ih sRest (by omega) hRest
     have hvRet := tokenValue_eq_fixed_of_kind hkRet rfl
     have hvSemi := tokenValue_eq_fixed_of_kind hkSemi rfl
-    refine ⟨.ret e :: stmts, ?_, ?_⟩
+    refine ⟨.ret e operand (Surface1.extent (toSurfaceSpan tRet.span) (toSurfaceSpan tSemi.span))
+      :: stmts, ?_, ?_⟩
     · change decodeBody1 (.node .body [.node .return_ [.leaf tRet, vVal, .leaf tSemi], vRest]) = some _
       rcases tRet with ⟨spRet, vRet⟩
       rcases tSemi with ⟨spSemi, vSemi⟩
@@ -1849,14 +1854,14 @@ private theorem earlyDerives_slice1_inv :
     have ⟨stmts, hdecRest, hderRest⟩ := ih sRest (by omega) hRest
     obtain ⟨name, hvName⟩ := tokenValue_eq_name_of_kind hkName
     have hvSemi := tokenValue_eq_fixed_of_kind hkSemi rfl
-    refine ⟨.call name (toSurfaceSpan tName.span) :: stmts, ?_, ?_⟩
+    refine ⟨.call name (toSurfaceSpan tName.span)
+      (Surface1.extent (toSurfaceSpan tName.span) (toSurfaceSpan tSemi.span)) :: stmts, ?_, ?_⟩
     · change decodeBody1 (.node .body [.node .callStmt [.leaf tName, .leaf tSemi], vRest]) = some _
       rcases tName with ⟨spName, vName⟩
       rcases tSemi with ⟨spSemi, vSemi⟩
       dsimp only at hvName hvSemi
       subst hvName; subst hvSemi
       simp only [decodeBody1, decodeStatement1, hdecRest]
-      rfl
     · have hder := Surface1.BodyDerives.call (name := name)
         (toSurfaceSpan tName.span) (toSurfaceSpan tLp.span)
         (toSurfaceSpan tRp.span) (toSurfaceSpan tSemi.span) hderRest
@@ -1881,11 +1886,13 @@ private theorem earlyDerives_slice1_inv :
       ⟨tColon, tTy, ty, hvTail, htTail, hvColon, hdecTy, hderTy⟩ |
       ⟨tLb, tRb, hvTail, htTail, hvLb, hvRb⟩
     · subst htTail
-      refine ⟨tName, vTail, name, .typed ty, [tColon, tTy], rfl, by simp, hvName, ?_, .leaf tTy, hvTail, hdecTy⟩
+      refine ⟨tName, vTail, name, .typed ty (toSurfaceSpan tTy.span), [tColon, tTy], rfl, by simp,
+        hvName, ?_, .leaf tTy, hvTail, hdecTy, rfl⟩
       simp only [List.map_cons, List.map_nil, toSurface0Token, toSurface0TokenValue, hvColon]
       exact Surface1.LetTailDerives.typed (toSurfaceSpan tColon.span) hderTy
     · subst htTail
-      refine ⟨tName, vTail, name, .destructure, [tLb, tRb], rfl, by simp, hvName, ?_, hvTail⟩
+      refine ⟨tName, vTail, name, .destructure (toSurfaceSpan tRb.span), [tLb, tRb], rfl, by simp,
+        hvName, ?_, tLb, tRb, hvTail, hvLb, hvRb, rfl⟩
       simp only [List.map_cons, List.map_nil, toSurface0Token, toSurface0TokenValue, hvLb, hvRb]
       exact Surface1.LetTailDerives.destructure (toSurfaceSpan tLb.span) (toSurfaceSpan tRb.span)
   · -- .wildcard
@@ -1926,10 +1933,10 @@ private theorem earlyDerives_slice1_inv :
     obtain ⟨tTail, r1, vTail, a1, sTail, s1, rfl, rfl, rfl, hTail, hargs⟩ :=
       derivesArgs_child_inv hargs
     obtain ⟨rfl, rfl, rfl⟩ := derivesArgs_nil_inv hargs
-    have ⟨head, hdecProd, hderProd⟩ := ih sProd (by omega) hProd
-    have ⟨res, hdecTail, hderTail⟩ := ih sTail (by omega) hTail head
-    refine ⟨res, ?_, ?_⟩
-    · change decodeExpr1 (.node .expr [vProd, vTail]) = some res
+    have ⟨head, headSpan, hdecProd, hderProd⟩ := ih sProd (by omega) hProd
+    have ⟨res, span, hdecTail, hderTail⟩ := ih sTail (by omega) hTail head headSpan
+    refine ⟨res, span, ?_, ?_⟩
+    · change decodeExpr1 (.node .expr [vProd, vTail]) = some (res, span)
       simp [decodeExpr1, hdecProd, hdecTail]
     · simp only [List.append_nil, List.map_append]
       exact Surface1.ExprDerives.expr hderProd hderTail
@@ -1940,13 +1947,14 @@ private theorem earlyDerives_slice1_inv :
     obtain ⟨tRest, r2, vRest, a2, sRest, s2, rfl, rfl, rfl, hRest, hargs⟩ :=
       derivesArgs_child_inv hargs
     obtain ⟨rfl, rfl, rfl⟩ := derivesArgs_nil_inv hargs
-    have ⟨rhs, hdecProd, hderProd⟩ := ih sProd (by omega) hProd
+    have ⟨rhs, rhsSpan, hdecProd, hderProd⟩ := ih sProd (by omega) hProd
     have hRestInv := ih sRest (by omega) hRest
     have hvPlus := tokenValue_eq_fixed_of_kind hkPlus rfl
-    intro lhs
-    have ⟨res, hdecRest, hderRest⟩ := hRestInv (.add lhs rhs (toSurfaceSpan tPlus.span))
-    refine ⟨res, ?_, ?_⟩
-    · change decodeSumTail1 lhs (.node .sumTail [.leaf tPlus, vProd, vRest]) = some res
+    intro lhs lhsSpan
+    have ⟨res, span, hdecRest, hderRest⟩ :=
+      hRestInv (.add lhs rhs (toSurfaceSpan tPlus.span)) (Surface1.extent lhsSpan rhsSpan)
+    refine ⟨res, span, ?_, ?_⟩
+    · change decodeSumTail1 lhs lhsSpan (.node .sumTail [.leaf tPlus, vProd, vRest]) = some (res, span)
       rcases tPlus with ⟨spPlus, vPlus⟩
       dsimp only at hvPlus
       subst hvPlus
@@ -1957,19 +1965,19 @@ private theorem earlyDerives_slice1_inv :
       exact Surface1.MoreDerives.more hderProd hderRest
   · -- .endSum
     obtain ⟨rfl, rfl, rfl⟩ := derivesArgs_nil_inv hargs
-    intro lhs
-    exact ⟨lhs, rfl, Surface1.MoreDerives.nil lhs⟩
+    intro lhs lhsSpan
+    exact ⟨lhs, lhsSpan, rfl, Surface1.MoreDerives.nil lhs lhsSpan⟩
   · -- .product
     obtain ⟨tAtom, r0, vAtom, a0, sAtom, s0, rfl, rfl, rfl, hAtom, hargs⟩ :=
       derivesArgs_child_inv hargs
     obtain ⟨tTail, r1, vTail, a1, sTail, s1, rfl, rfl, rfl, hTail, hargs⟩ :=
       derivesArgs_child_inv hargs
     obtain ⟨rfl, rfl, rfl⟩ := derivesArgs_nil_inv hargs
-    have ⟨e, hdecAtom, hderAtom⟩ := ih sAtom (by omega) hAtom
+    have ⟨e, span, hdecAtom, hderAtom⟩ := ih sAtom (by omega) hAtom
     have ⟨hvTail, htTail⟩ := ih sTail (by omega) hTail
     subst htTail
-    refine ⟨e, ?_, ?_⟩
-    · change decodeProduct1 (.node .product [vAtom, vTail]) = some e
+    refine ⟨e, span, ?_, ?_⟩
+    · change decodeProduct1 (.node .product [vAtom, vTail]) = some (e, span)
       rw [hvTail]
       exact hdecAtom
     · simp only [List.append_nil]
@@ -1981,7 +1989,7 @@ private theorem earlyDerives_slice1_inv :
     obtain ⟨tInt, r0, a0, s0, rfl, rfl, rfl, hkInt, hreqInt, hargs⟩ := derivesArgs_token_inv hargs
     obtain ⟨rfl, rfl, rfl⟩ := derivesArgs_nil_inv hargs
     obtain ⟨n, suf, hvInt⟩ := tokenValue_eq_decimal_of_kind (s := sliceOne) (by decide) hkInt hreqInt
-    refine ⟨.integer n suf, ?_, ?_⟩
+    refine ⟨.integer n suf (toSurfaceSpan tInt.span), toSurfaceSpan tInt.span, ?_, ?_⟩
     · change decodeAtom1 (.leaf tInt) = some _
       rcases tInt with ⟨spInt, vInt⟩
       dsimp only at hvInt
@@ -1997,7 +2005,7 @@ private theorem earlyDerives_slice1_inv :
     obtain ⟨name, hvName⟩ := tokenValue_eq_name_of_kind hkName
     rcases ih sTail (by omega) hTail with ⟨hvTail, htTail⟩ | ⟨tLb, tRb, hvTail, htTail, hvLb, hvRb⟩
     · subst htTail
-      refine ⟨.local name, ?_, ?_⟩
+      refine ⟨.local name (toSurfaceSpan tName.span), toSurfaceSpan tName.span, ?_, ?_⟩
       · change decodeAtom1 (.node .construct [.leaf tName, vTail]) = some _
         rw [hvTail]
         rcases tName with ⟨spName, vName⟩; dsimp only at hvName; subst hvName; rfl
@@ -2005,7 +2013,9 @@ private theorem earlyDerives_slice1_inv :
           toSurface0TokenValue, hvName]
         exact Surface1.AtomDerives.local name (toSurfaceSpan tName.span)
     · subst htTail
-      refine ⟨.construct name, ?_, ?_⟩
+      refine ⟨.construct name (toSurfaceSpan tName.span)
+        (Surface1.extent (toSurfaceSpan tName.span) (toSurfaceSpan tRb.span)),
+        Surface1.extent (toSurfaceSpan tName.span) (toSurfaceSpan tRb.span), ?_, ?_⟩
       · change decodeAtom1 (.node .construct [.leaf tName, vTail]) = some _
         rw [hvTail]
         rcases tName with ⟨spName, vName⟩
@@ -2024,10 +2034,10 @@ private theorem earlyDerives_slice1_inv :
       derivesArgs_child_inv hargs
     obtain ⟨tRp, r2, a2, s2, rfl, rfl, rfl, hkRp, _, hargs⟩ := derivesArgs_token_inv hargs
     obtain ⟨rfl, rfl, rfl⟩ := derivesArgs_nil_inv hargs
-    have ⟨e, hdecInner, hderInner⟩ := ih sInner (by omega) hInner
+    have ⟨e, innerSpan, hdecInner, hderInner⟩ := ih sInner (by omega) hInner
     have hvLp := tokenValue_eq_fixed_of_kind hkLp rfl
     have hvRp := tokenValue_eq_fixed_of_kind hkRp rfl
-    refine ⟨e, ?_, ?_⟩
+    refine ⟨e, Surface1.extent (toSurfaceSpan tLp.span) (toSurfaceSpan tRp.span), ?_, ?_⟩
     · change decodeAtom1 (.node .group [.leaf tLp, vInner, .leaf tRp]) = some _
       rcases tLp with ⟨spLp, vLp⟩
       rcases tRp with ⟨spRp, vRp⟩
@@ -2043,7 +2053,8 @@ private theorem earlyDerives_slice1_inv :
     obtain ⟨rfl, rfl, rfl⟩ := derivesArgs_nil_inv hargs
     have hvMove := tokenValue_eq_fixed_of_kind hkMove rfl
     obtain ⟨name, hvName⟩ := tokenValue_eq_name_of_kind hkName
-    refine ⟨.move name, ?_, ?_⟩
+    refine ⟨.move name (toSurfaceSpan tMove.span) (toSurfaceSpan tName.span),
+      Surface1.extent (toSurfaceSpan tMove.span) (toSurfaceSpan tName.span), ?_, ?_⟩
     · change decodeAtom1 (.node .move_ [.leaf tMove, .leaf tName]) = some _
       rcases tMove with ⟨spMove, vMove⟩
       rcases tName with ⟨spName, vName⟩
@@ -2087,12 +2098,13 @@ private theorem mk_product1 {tokens : List SurfaceToken} {atomTree : SyntaxTree}
   exact ⟨_, _, hprod, rfl⟩
 
 mutual
-  private theorem surface1_expr_complete : ∀ {toks : List Surface0.Token} {e : Surface1.Expr},
-      Surface1.ExprDerives toks e → ∀ (stoks : List SurfaceToken),
+  private theorem surface1_expr_complete : ∀ {toks : List Surface0.Token} {e : Surface1.Expr}
+      {span : Surface0.Span},
+      Surface1.ExprDerives toks e span → ∀ (stoks : List SurfaceToken),
       stoks.map toSurface0Token = toks →
       ∃ tree steps, Derives earlySharedGrammar sliceOne (earlyNt .expr) stoks tree steps ∧
-        decodeExpr1 tree = some e
-    | _, _, .expr hAtom hMore => by
+        decodeExpr1 tree = some (e, span)
+    | _, _, _, .expr hAtom hMore => by
       intro stoks hmap
       obtain ⟨sHead, sTail, rfl, hHead, hTailMap⟩ := List.map_eq_append_iff.mp hmap
       obtain ⟨aTree, _, hAtomDer, hdecAtom⟩ := surface1_atom_complete hAtom sHead hHead
@@ -2105,17 +2117,19 @@ mutual
       change decodeExpr1 (.node .expr [pTree, tTree]) = some _
       simp [decodeExpr1, hdecProd, hdecAtom, hdecTail]
 
-  private theorem surface1_more_complete : ∀ {lhs : Surface1.Expr} {toks : List Surface0.Token}
-      {res : Surface1.Expr}, Surface1.MoreDerives lhs toks res → ∀ (stoks : List SurfaceToken),
+  private theorem surface1_more_complete : ∀ {lhs : Surface1.Expr} {lhsSpan : Surface0.Span}
+      {toks : List Surface0.Token} {res : Surface1.Expr} {span : Surface0.Span},
+      Surface1.MoreDerives lhs lhsSpan toks res span → ∀ (stoks : List SurfaceToken),
       stoks.map toSurface0Token = toks →
       ∃ tree steps, Derives earlySharedGrammar sliceOne (earlyNt .sumTail) stoks tree steps ∧
-        decodeSumTail1 lhs tree = some res
-    | lhs, _, _, .nil _ => by
+        decodeSumTail1 lhs lhsSpan tree = some (res, span)
+    | lhs, _, _, _, _, .nil _ _ => by
       intro stoks hmap
       have hnil : stoks = [] := List.map_eq_nil_iff.mp hmap
       subst hnil
       exact ⟨_, _, earlyDerives_apply .endSum (slice := sliceOne) (by decide) .nil, rfl⟩
-    | lhs, _, _, @Surface1.MoreDerives.more _ rhs _ site head tail hAtom hMore => by
+    | lhs, lhsSpan, _, _, _,
+        @Surface1.MoreDerives.more _ _ rhs rhsSpan _ _ site head tail hAtom hMore => by
       intro stoks hmap
       cases stoks with
       | nil => cases hmap
@@ -2133,39 +2147,42 @@ mutual
           (derivesArgs_fixed hvPlus (by decide) (.child hProdDer (.child hTailDer .nil)))
         simp only [List.append_nil] at hder
         refine ⟨_, _, hder, ?_⟩
-        change decodeSumTail1 lhs (.node .sumTail [.leaf tPlus, pTree, tTree]) = some _
+        change decodeSumTail1 lhs lhsSpan (.node .sumTail [.leaf tPlus, pTree, tTree]) = some _
         rcases tPlus with ⟨spPlus, vPlus⟩
         dsimp only at hvPlus hspPlus
         subst hvPlus; subst hspPlus
         simp only [decodeSumTail1, hdecProd, hdecAtom]
         exact hdecTail
 
-  private theorem surface1_atom_complete : ∀ {toks : List Surface0.Token} {e : Surface1.Expr},
-      Surface1.AtomDerives toks e → ∀ (stoks : List SurfaceToken),
+  private theorem surface1_atom_complete : ∀ {toks : List Surface0.Token} {e : Surface1.Expr}
+      {span : Surface0.Span},
+      Surface1.AtomDerives toks e span → ∀ (stoks : List SurfaceToken),
       stoks.map toSurface0Token = toks →
       ∃ tree steps, Derives earlySharedGrammar sliceOne (earlyNt .atom) stoks tree steps ∧
-        decodeAtom1 tree = some e
-    | _, _, .integer value suffix span => by
+        decodeAtom1 tree = some (e, span)
+    | _, _, _, .integer value suffix span => by
       intro stoks hmap
       obtain ⟨tok, rfl, hEq⟩ := singleton_map_eq hmap
       have hv : tok.value = .integer value .decimal suffix :=
         toSurface0TokenValue_eq_integer (congrArg Surface0.Token.value hEq)
+      have hsp : toSurfaceSpan tok.span = span := congrArg Surface0.Token.span hEq
       have hder := earlyDerives_apply .integer (slice := sliceOne) (by decide)
         (derivesArgs_decimal hv .nil)
       refine ⟨_, _, hder, ?_⟩
-      rcases tok with ⟨spTok, vTok⟩; dsimp only at hv; subst hv; rfl
-    | _, _, .local name span => by
+      rcases tok with ⟨spTok, vTok⟩; dsimp only at hv hsp; subst hv; subst hsp; rfl
+    | _, _, _, .local name span => by
       intro stoks hmap
       obtain ⟨tok, rfl, hEq⟩ := singleton_map_eq hmap
       have hv : tok.value = .name name :=
         toSurface0TokenValue_eq_name (congrArg Surface0.Token.value hEq)
+      have hsp : toSurfaceSpan tok.span = span := congrArg Surface0.Token.span hEq
       have hEndName := earlyDerives_apply .endName (slice := sliceOne) (by decide) .nil
       have hder := earlyDerives_apply .name (slice := sliceOne) (by decide)
         (derivesArgs_name hv (.child hEndName .nil))
       simp only [List.append_nil] at hder
       refine ⟨_, _, hder, ?_⟩
-      rcases tok with ⟨spTok, vTok⟩; dsimp only at hv; subst hv; rfl
-    | _, _, .construct name span lb rb => by
+      rcases tok with ⟨spTok, vTok⟩; dsimp only at hv hsp; subst hv; subst hsp; rfl
+    | _, _, _, .construct name span lb rb => by
       intro stoks hmap
       match stoks with
       | [tName, tLb, tRb] =>
@@ -2177,6 +2194,8 @@ mutual
           toSurface0TokenValue_eq_fixed rfl (congrArg Surface0.Token.value hLbEq)
         have hvRb : tRb.value = .fixed .rbrace rfl :=
           toSurface0TokenValue_eq_fixed rfl (congrArg Surface0.Token.value hRbEq)
+        have hspName : toSurfaceSpan tName.span = span := congrArg Surface0.Token.span hNameEq
+        have hspRb : toSurfaceSpan tRb.span = rb := congrArg Surface0.Token.span hRbEq
         have hLit := earlyDerives_apply .literal (slice := sliceOne) (by decide)
           (derivesArgs_fixed hvLb (by decide) (derivesArgs_fixed hvRb (by decide) .nil))
         have hder := earlyDerives_apply .name (slice := sliceOne) (by decide)
@@ -2187,13 +2206,13 @@ mutual
         rcases tName with ⟨spName, vName⟩
         rcases tLb with ⟨spLb, vLb⟩
         rcases tRb with ⟨spRb, vRb⟩
-        dsimp only at hvName hvLb hvRb
-        subst hvName; subst hvLb; subst hvRb
+        dsimp only at hvName hvLb hvRb hspName hspRb
+        subst hvName; subst hvLb; subst hvRb; subst hspName; subst hspRb
         rfl
       | [] | [_] | [_, _] | _ :: _ :: _ :: _ :: _ =>
         have hlen := congrArg List.length hmap
         simp only [List.length_map, List.length_cons, List.length_nil] at hlen; exfalso; omega
-    | _, _, .move name keyword span => by
+    | _, _, _, .move name keyword span => by
       intro stoks hmap
       match stoks with
       | [tMove, tName] =>
@@ -2203,19 +2222,21 @@ mutual
           toSurface0TokenValue_eq_fixed rfl (congrArg Surface0.Token.value hMoveEq)
         have hvName : tName.value = .name name :=
           toSurface0TokenValue_eq_name (congrArg Surface0.Token.value hNameEq)
+        have hspMove : toSurfaceSpan tMove.span = keyword := congrArg Surface0.Token.span hMoveEq
+        have hspName : toSurfaceSpan tName.span = span := congrArg Surface0.Token.span hNameEq
         have hder := earlyDerives_apply .move (slice := sliceOne) (by decide)
           (derivesArgs_fixed hvMove (by decide) (derivesArgs_name hvName .nil))
         refine ⟨_, _, hder, ?_⟩
         change decodeAtom1 (.node .move_ [.leaf tMove, .leaf tName]) = some _
         rcases tMove with ⟨spMove, vMove⟩
         rcases tName with ⟨spName, vName⟩
-        dsimp only at hvMove hvName
-        subst hvMove; subst hvName
+        dsimp only at hvMove hvName hspMove hspName
+        subst hvMove; subst hvName; subst hspMove; subst hspName
         rfl
       | [] | [_] | _ :: _ :: _ :: _ =>
         have hlen := congrArg List.length hmap
         simp only [List.length_map, List.length_cons, List.length_nil] at hlen; exfalso; omega
-    | _, _, .group lp rp hInner => by
+    | _, _, _, .group lp rp hInner => by
       intro stoks hmap
       cases stoks with
       | nil => cases hmap
@@ -2228,6 +2249,8 @@ mutual
           toSurface0TokenValue_eq_fixed rfl (congrArg Surface0.Token.value hLpEq)
         have hvRp : tRp.value = .fixed .rparen rfl :=
           toSurface0TokenValue_eq_fixed rfl (congrArg Surface0.Token.value hRpEq)
+        have hspLp : toSurfaceSpan tLp.span = lp := congrArg Surface0.Token.span hLpEq
+        have hspRp : toSurfaceSpan tRp.span = rp := congrArg Surface0.Token.span hRpEq
         obtain ⟨iTree, _, hInnerDer, hdecInner⟩ := surface1_expr_complete hInner sInner hInnerMap
         have hder := earlyDerives_apply .group (slice := sliceOne) (by decide)
           (derivesArgs_fixed hvLp (by decide)
@@ -2236,32 +2259,34 @@ mutual
         change decodeAtom1 (.node .group [.leaf tLp, iTree, .leaf tRp]) = some _
         rcases tLp with ⟨spLp, vLp⟩
         rcases tRp with ⟨spRp, vRp⟩
-        dsimp only at hvLp hvRp
-        subst hvLp; subst hvRp
+        dsimp only at hvLp hvRp hspLp hspRp
+        subst hvLp; subst hvRp; subst hspLp; subst hspRp
         simp [decodeAtom1, hdecInner]
 end
 
 private theorem surface1_type_complete {tok : Surface0.Token} {ty : ConcreteSpec.Ty}
     (h : Surface1.TypeDerives tok ty) (stok : SurfaceToken) (hEq : toSurface0Token stok = tok) :
     ∃ tree steps, Derives earlySharedGrammar sliceOne (earlyNt .localType) [stok] tree steps ∧
-      decodeType1 tree = some ty := by
+      decodeType1 tree = some ty ∧ leafSpan tree = some tok.span := by
   cases h with
   | u8 span =>
     have hv : stok.value = .fixed .u8 rfl :=
       toSurface0TokenValue_eq_fixed rfl (congrArg Surface0.Token.value hEq)
     have hder := earlyDerives_apply .localU8 (slice := sliceOne) (by decide)
       (derivesArgs_fixed hv (by decide) .nil)
-    refine ⟨_, _, hder, ?_⟩
-    rcases stok with ⟨spTok, vTok⟩; dsimp only at hv; subst hv; rfl
+    refine ⟨_, _, hder, ?_, ?_⟩
+    · rcases stok with ⟨spTok, vTok⟩; dsimp only at hv; subst hv; rfl
+    · exact congrArg some (congrArg Surface0.Token.span hEq)
   | struct name span =>
     have hv : stok.value = .name name :=
       toSurface0TokenValue_eq_name (congrArg Surface0.Token.value hEq)
     have hder := earlyDerives_apply .localNamed (slice := sliceOne) (by decide)
       (derivesArgs_name hv .nil)
-    refine ⟨_, _, hder, ?_⟩
-    rcases stok with ⟨spTok, vTok⟩; dsimp only at hv; subst hv; rfl
+    refine ⟨_, _, hder, ?_, ?_⟩
+    · rcases stok with ⟨spTok, vTok⟩; dsimp only at hv; subst hv; rfl
+    · exact congrArg some (congrArg Surface0.Token.span hEq)
 
-private theorem surface1_decls_complete {toks : List Surface0.Token} {decls : List String}
+private theorem surface1_decls_complete {toks : List Surface0.Token} {decls : List Surface1.Decl}
     (h : Surface1.DeclsDerive toks decls) :
     ∀ (stoks : List SurfaceToken), stoks.map toSurface0Token = toks →
       ∃ tree steps, Derives earlySharedGrammar sliceOne (earlyNt .structs) stoks tree steps ∧
@@ -2287,6 +2312,9 @@ private theorem surface1_decls_complete {toks : List Surface0.Token} {decls : Li
         toSurface0TokenValue_eq_fixed rfl (congrArg Surface0.Token.value hLbEq)
       have hvRb : tRb.value = .fixed .rbrace rfl :=
         toSurface0TokenValue_eq_fixed rfl (congrArg Surface0.Token.value hRbEq)
+      have hspStruct : toSurfaceSpan tStruct.span = kw := congrArg Surface0.Token.span hStructEq
+      have hspName : toSurfaceSpan tName.span = nameSpan := congrArg Surface0.Token.span hNameEq
+      have hspRb : toSurfaceSpan tRb.span = rb := congrArg Surface0.Token.span hRbEq
       obtain ⟨rTree, _, hRestDer, hdecRest⟩ := ih sRest hRestMap
       have hder := earlyDerives_apply .emptyStruct (slice := sliceOne) (by decide)
         (derivesArgs_fixed hvStruct (by decide)
@@ -2295,8 +2323,14 @@ private theorem surface1_decls_complete {toks : List Surface0.Token} {decls : Li
               (derivesArgs_fixed hvRb (by decide) (.child hRestDer .nil)))))
       simp only [List.append_nil] at hder
       refine ⟨_, _, hder, ?_⟩
-      change decodeDecls1 (.node .declList [.node .structDecl [.leaf tName], rTree]) = some _
-      rcases tName with ⟨spName, vName⟩; dsimp only at hvName; subst hvName
+      change decodeDecls1 (.node .declList [.node .structDecl
+        [.leaf tStruct, .leaf tName, .leaf tLb, .leaf tRb], rTree]) = some _
+      rcases tStruct with ⟨spStruct, vStruct⟩
+      rcases tName with ⟨spName, vName⟩
+      rcases tLb with ⟨spLb, vLb⟩
+      rcases tRb with ⟨spRb, vRb⟩
+      dsimp only at hvStruct hvName hvLb hvRb hspStruct hspName hspRb
+      subst hvStruct; subst hvName; subst hvLb; subst hvRb; subst hspStruct; subst hspName; subst hspRb
       simp only [decodeDecls1, hdecRest]
     | [] | [_] | [_, _] | [_, _, _] =>
       have hlen := congrArg List.length hmap
@@ -2313,7 +2347,7 @@ private theorem surface1_body_complete {toks : List Surface0.Token} {stmts : Lis
     have hnil : stoks = [] := List.map_eq_nil_iff.mp hmap
     subst hnil
     exact ⟨_, _, earlyDerives_apply .endBody (slice := sliceOne) (by decide) .nil, rfl⟩
-  | @ret expr tail rhs rest keyword semi hExpr _ ihBody =>
+  | @ret expr tail rhs operand rest keyword semi hExpr _ ihBody =>
     intro stoks hmap
     simp only [List.cons_append, List.nil_append, List.append_assoc] at hmap
     cases stoks with
@@ -2331,6 +2365,8 @@ private theorem surface1_body_complete {toks : List Surface0.Token} {stmts : Lis
           toSurface0TokenValue_eq_fixed rfl (congrArg Surface0.Token.value hRetEq)
         have hvSemi : tSemi.value = .fixed .semi rfl :=
           toSurface0TokenValue_eq_fixed rfl (congrArg Surface0.Token.value hSemiEq)
+        have hspRet : toSurfaceSpan tRet.span = keyword := congrArg Surface0.Token.span hRetEq
+        have hspSemi : toSurfaceSpan tSemi.span = semi := congrArg Surface0.Token.span hSemiEq
         obtain ⟨eTree, _, hExprDer, hdecExpr⟩ := surface1_expr_complete hExpr sExpr hExprMap
         obtain ⟨bTree, _, hBodyDer, hdecBody⟩ := ihBody sTail hTailMap
         have hder := earlyDerives_apply .retStmt (slice := sliceOne) (by decide)
@@ -2341,10 +2377,10 @@ private theorem surface1_body_complete {toks : List Surface0.Token} {stmts : Lis
         change decodeBody1 (.node .body [.node .return_ [.leaf tRet, eTree, .leaf tSemi], bTree]) = some _
         rcases tRet with ⟨spRet, vRet⟩
         rcases tSemi with ⟨spSemi, vSemi⟩
-        dsimp only at hvRet hvSemi
-        subst hvRet; subst hvSemi
+        dsimp only at hvRet hvSemi hspRet hspSemi
+        subst hvRet; subst hvSemi; subst hspRet; subst hspSemi
         simp only [decodeBody1, decodeStatement1, hdecExpr, hdecBody]
-  | @bind head expr tail name binder rhs rest keyword nameSpan eq semi hTail hExpr _ ihBody =>
+  | @bind head expr tail name binder rhs rhsSpan rest keyword nameSpan eq semi hTail hExpr _ ihBody =>
     intro stoks hmap
     simp only [List.cons_append, List.nil_append, List.append_assoc] at hmap
     match stoks with
@@ -2368,6 +2404,8 @@ private theorem surface1_body_complete {toks : List Surface0.Token} {stmts : Lis
           have hvName : tName.value = .name name :=
             toSurface0TokenValue_eq_name (congrArg Surface0.Token.value hNameEq)
           have hspName : toSurfaceSpan tName.span = nameSpan := congrArg Surface0.Token.span hNameEq
+          have hspLet : toSurfaceSpan tLet.span = keyword := congrArg Surface0.Token.span hLetEq
+          have hspSemi : toSurfaceSpan tSemi.span = semi := congrArg Surface0.Token.span hSemiEq
           have hvEq : tEq.value = .fixed .equal rfl :=
             toSurface0TokenValue_eq_fixed rfl (congrArg Surface0.Token.value hEqEq)
           have hvSemi : tSemi.value = .fixed .semi rfl :=
@@ -2382,7 +2420,7 @@ private theorem surface1_body_complete {toks : List Surface0.Token} {stmts : Lis
               obtain ⟨hColonEq, hTyEq⟩ := hHeadMap
               have hvColon : tColon.value = .fixed .colon rfl :=
                 toSurface0TokenValue_eq_fixed rfl (congrArg Surface0.Token.value hColonEq)
-              obtain ⟨tyTree, _, hTyDer, hdecTy⟩ := surface1_type_complete hTy tTy hTyEq
+              obtain ⟨tyTree, _, hTyDer, hdecTy, hspTy⟩ := surface1_type_complete hTy tTy hTyEq
               have hTailDer := earlyDerives_apply .annotated (slice := sliceOne) (by decide)
                 (derivesArgs_fixed hvColon (by decide) (.child hTyDer .nil))
               have hHeadDer := earlyDerives_apply .named (slice := sliceOne) (by decide)
@@ -2400,10 +2438,9 @@ private theorem surface1_body_complete {toks : List Surface0.Token} {stmts : Lis
               rcases tLet with ⟨spLet, vLet⟩
               rcases tName with ⟨spName, vName⟩
               rcases tSemi with ⟨spSemi, vSemi⟩
-              dsimp only at hvLet hvName hspName hvSemi
-              subst hvLet; subst hvName; subst hspName; subst hvSemi
-              simp only [decodeBody1, decodeStatement1, hdecTy, hdecExpr, hdecBody]
-              rfl
+              dsimp only at hvLet hvName hspName hvSemi hspLet hspSemi
+              subst hvLet; subst hvName; subst hspName; subst hvSemi; subst hspLet; subst hspSemi
+              simp only [decodeBody1, decodeStatement1, hdecTy, hspTy, hdecExpr, hdecBody]
             | [] | [_] | _ :: _ :: _ :: _ =>
               have hlen := congrArg List.length hHeadMap
               simp only [List.length_map, List.length_cons, List.length_nil] at hlen; exfalso; omega
@@ -2416,6 +2453,7 @@ private theorem surface1_body_complete {toks : List Surface0.Token} {stmts : Lis
                 toSurface0TokenValue_eq_fixed rfl (congrArg Surface0.Token.value hLbEq)
               have hvRb : tRb.value = .fixed .rbrace rfl :=
                 toSurface0TokenValue_eq_fixed rfl (congrArg Surface0.Token.value hRbEq)
+              have hspRb : toSurfaceSpan tRb.span = rb := congrArg Surface0.Token.span hRbEq
               have hTailDer := earlyDerives_apply .destructure (slice := sliceOne) (by decide)
                 (derivesArgs_fixed hvLb (by decide) (derivesArgs_fixed hvRb (by decide) .nil))
               have hHeadDer := earlyDerives_apply .named (slice := sliceOne) (by decide)
@@ -2429,21 +2467,24 @@ private theorem surface1_body_complete {toks : List Surface0.Token} {stmts : Lis
               simp only [List.append_nil, List.cons_append, List.nil_append] at hder
               refine ⟨_, _, hder, ?_⟩
               change decodeBody1 (.node .body [.node .binding [.leaf tLet,
-                .node .letHead [.leaf tName, .node .letDestructure []], eTree, .leaf tSemi], bTree]) = some _
+                .node .letHead [.leaf tName, .node .letDestructure [.leaf tLb, .leaf tRb]], eTree,
+                .leaf tSemi], bTree]) = some _
               rcases tLet with ⟨spLet, vLet⟩
               rcases tName with ⟨spName, vName⟩
               rcases tSemi with ⟨spSemi, vSemi⟩
-              dsimp only at hvLet hvName hspName hvSemi
-              subst hvLet; subst hvName; subst hspName; subst hvSemi
+              rcases tLb with ⟨spLb, vLb⟩
+              rcases tRb with ⟨spRb, vRb⟩
+              dsimp only at hvLet hvName hspName hvSemi hspLet hspSemi hvLb hvRb hspRb
+              subst hvLet; subst hvName; subst hspName; subst hvSemi; subst hspLet; subst hspSemi
+              subst hvLb; subst hvRb; subst hspRb
               simp only [decodeBody1, decodeStatement1, hdecExpr, hdecBody]
-              rfl
             | [] | [_] | _ :: _ :: _ :: _ =>
               have hlen := congrArg List.length hHeadMap
               simp only [List.length_map, List.length_cons, List.length_nil] at hlen; exfalso; omega
     | [] | [_] =>
       have hlen := congrArg List.length hmap
       simp only [List.length_map, List.length_cons, List.length_nil, List.length_append] at hlen; exfalso; omega
-  | @wildcard token expr tail ty rhs rest keyword mark colon eq semi hTy hExpr _ ihBody =>
+  | @wildcard token expr tail ty rhs rhsSpan rest keyword mark colon eq semi hTy hExpr _ ihBody =>
     intro stoks hmap
     simp only [List.cons_append, List.nil_append, List.append_assoc] at hmap
     match stoks with
@@ -2461,13 +2502,15 @@ private theorem surface1_body_complete {toks : List Surface0.Token} {stmts : Lis
         have hvWild : tWild.value = .fixed .wildcard rfl :=
           toSurface0TokenValue_eq_fixed rfl (congrArg Surface0.Token.value hWildEq)
         have hspWild : toSurfaceSpan tWild.span = mark := congrArg Surface0.Token.span hWildEq
+        have hspLet : toSurfaceSpan tLet.span = keyword := congrArg Surface0.Token.span hLetEq
+        have hspSemi : toSurfaceSpan tSemi.span = semi := congrArg Surface0.Token.span hSemiEq
         have hvColon : tColon.value = .fixed .colon rfl :=
           toSurface0TokenValue_eq_fixed rfl (congrArg Surface0.Token.value hColonEq)
         have hvEq : tEq.value = .fixed .equal rfl :=
           toSurface0TokenValue_eq_fixed rfl (congrArg Surface0.Token.value hEqEq)
         have hvSemi : tSemi.value = .fixed .semi rfl :=
           toSurface0TokenValue_eq_fixed rfl (congrArg Surface0.Token.value hSemiEq)
-        obtain ⟨tyTree, _, hTyDer, hdecTy⟩ := surface1_type_complete hTy tTy hTyEq
+        obtain ⟨tyTree, _, hTyDer, hdecTy, hspTy⟩ := surface1_type_complete hTy tTy hTyEq
         obtain ⟨eTree, _, hExprDer, hdecExpr⟩ := surface1_expr_complete hExpr sExpr hExprMap
         obtain ⟨bTree, _, hBodyDer, hdecBody⟩ := ihBody sTail hTailMap
         have hHeadDer := earlyDerives_apply .wildcard (slice := sliceOne) (by decide)
@@ -2486,10 +2529,9 @@ private theorem surface1_body_complete {toks : List Surface0.Token} {stmts : Lis
         rcases tLet with ⟨spLet, vLet⟩
         rcases tWild with ⟨spWild, vWild⟩
         rcases tSemi with ⟨spSemi, vSemi⟩
-        dsimp only at hvLet hvWild hspWild hvSemi
-        subst hvLet; subst hvWild; subst hspWild; subst hvSemi
-        simp only [decodeBody1, decodeStatement1, hdecTy, hdecExpr, hdecBody]
-        rfl
+        dsimp only at hvLet hvWild hspWild hvSemi hspLet hspSemi
+        subst hvLet; subst hvWild; subst hspWild; subst hvSemi; subst hspLet; subst hspSemi
+        simp only [decodeBody1, decodeStatement1, hdecTy, hspTy, hdecExpr, hdecBody]
     | [] | [_] | [_, _] | [_, _, _] | [_, _, _, _] =>
       have hlen := congrArg List.length hmap
       simp only [List.length_map, List.length_cons, List.length_nil, List.length_append] at hlen; exfalso; omega
@@ -2509,6 +2551,7 @@ private theorem surface1_body_complete {toks : List Surface0.Token} {stmts : Lis
         toSurface0TokenValue_eq_fixed rfl (congrArg Surface0.Token.value hRpEq)
       have hvSemi : tSemi.value = .fixed .semi rfl :=
         toSurface0TokenValue_eq_fixed rfl (congrArg Surface0.Token.value hSemiEq)
+      have hspSemi : toSurfaceSpan tSemi.span = semi := congrArg Surface0.Token.span hSemiEq
       obtain ⟨bTree, _, hBodyDer, hdecBody⟩ := ihBody sTail hTailMap
       have hder := earlyDerives_apply .callStmt (slice := sliceOne) (by decide)
         (derivesArgs_name hvName
@@ -2520,10 +2563,9 @@ private theorem surface1_body_complete {toks : List Surface0.Token} {stmts : Lis
       change decodeBody1 (.node .body [.node .callStmt [.leaf tName, .leaf tSemi], bTree]) = some _
       rcases tName with ⟨spName, vName⟩
       rcases tSemi with ⟨spSemi, vSemi⟩
-      dsimp only at hvName hspName hvSemi
-      subst hvName; subst hspName; subst hvSemi
+      dsimp only at hvName hspName hvSemi hspSemi
+      subst hvName; subst hspName; subst hvSemi; subst hspSemi
       simp only [decodeBody1, decodeStatement1, hdecBody]
-      rfl
     | [] | [_] | [_, _] | [_, _, _] =>
       have hlen := congrArg List.length hmap
       simp only [List.length_map, List.length_cons, List.length_nil] at hlen; exfalso; omega
@@ -2561,6 +2603,8 @@ private theorem surface1_derives_complete {toks : List Surface0.Token}
         toSurface0TokenValue_eq_fixed rfl (congrArg Surface0.Token.value hLbEq)
       have hvRb : tRb.value = .fixed .rbrace rfl :=
         toSurface0TokenValue_eq_fixed rfl (congrArg Surface0.Token.value hRbEq)
+      have hspName : toSurfaceSpan tName.span = nameSpan := congrArg Surface0.Token.span hNameEq
+      have hspRb : toSurfaceSpan tRb.span = rb := congrArg Surface0.Token.span hRbEq
       obtain ⟨dTree, _, hDeclsDer, hdecDecls⟩ := surface1_decls_complete hDecls sDecls hDeclsMap
       obtain ⟨bTree, _, hBodyDer, hdecBody⟩ := surface1_body_complete hBody sBody hBodyMap
       have hRetTy := earlyDerives_apply .retU8 (slice := sliceOne) (by decide)
@@ -2583,8 +2627,8 @@ private theorem surface1_derives_complete {toks : List Surface0.Token}
       rcases tName with ⟨spName, vName⟩
       rcases tU8 with ⟨spU8, vU8⟩
       rcases tRb with ⟨spRb, vRb⟩
-      dsimp only at hvName hvU8 hvRb
-      subst hvName; subst hvU8; subst hvRb
+      dsimp only at hvName hvU8 hvRb hspName hspRb
+      subst hvName; subst hvU8; subst hvRb; subst hspName; subst hspRb
       simp only [decodeSurface1, hdecDecls, hdecBody]
     | [] | [_] | [_, _] | [_, _, _] | [_, _, _, _] | [_, _, _, _, _] | [_, _, _, _, _, _] =>
       have hlen := congrArg List.length hAfterDeclsMap
@@ -2980,6 +3024,332 @@ theorem earlyParser_elaborationDomain (parser : ParserEngine earlySharedGrammar)
   have hprogB := surface0_derives_spansBind hsurf hall hordMapped
   rw [hsrc]
   exact ⟨hentry, rfl, tree, prog, htree, hdec, hsurf, hprogB⟩
+
+/-! ### Located Slice 1 decoding
+
+The Slice 1 decoder keeps every written location, each binds to an exact interval of the entry
+file, and the declarative grammar assigns each token sequence at most one program. -/
+
+/-- A retained span lies in `file` and binds there in `project`. -/
+def SpanInFile (project : Core.SourcePathSpan.Project) (file : FileId) (span : Surface0.Span) :
+    Prop :=
+  span.fileId = file ∧ SurfaceSpanBinds project span
+
+/-- Every token lies in `file` and binds there, and the tokens are in source order. -/
+private def LocatedIn (project : Core.SourcePathSpan.Project) (file : FileId)
+    (tokens : List Surface0.Token) : Prop :=
+  (∀ t ∈ tokens, SpanInFile project file t.span) ∧
+    tokens.Pairwise (fun a b => a.span.fileId = b.span.fileId ∧ a.span.start ≤ b.span.stop)
+
+private theorem LocatedIn.ofIsInfix {project : Core.SourcePathSpan.Project} {file : FileId}
+    {sub tokens : List Surface0.Token} (hsub : sub <:+: tokens) (h : LocatedIn project file tokens) :
+    LocatedIn project file sub :=
+  ⟨fun t ht => h.1 t (hsub.subset ht), h.2.sublist hsub.sublist⟩
+
+private theorem LocatedIn.appLeft {project : Core.SourcePathSpan.Project} {file : FileId}
+    {l₁ l₂ : List Surface0.Token} (h : LocatedIn project file (l₁ ++ l₂)) :
+    LocatedIn project file l₁ :=
+  h.ofIsInfix (List.prefix_append l₁ l₂).isInfix
+
+private theorem LocatedIn.appRight {project : Core.SourcePathSpan.Project} {file : FileId}
+    {l₁ l₂ : List Surface0.Token} (h : LocatedIn project file (l₁ ++ l₂)) :
+    LocatedIn project file l₂ :=
+  h.ofIsInfix (List.suffix_append l₁ l₂).isInfix
+
+private theorem LocatedIn.consTail {project : Core.SourcePathSpan.Project} {file : FileId}
+    {a : Surface0.Token} {l : List Surface0.Token} (h : LocatedIn project file (a :: l)) :
+    LocatedIn project file l :=
+  h.ofIsInfix (List.suffix_cons a l).isInfix
+
+/-- The extent from a token to any later token binds in the same file. -/
+private theorem extent_inFile_of_first {project : Core.SourcePathSpan.Project} {file : FileId}
+    {first last : Surface0.Token} {rest : List Surface0.Token}
+    (h : LocatedIn project file (first :: rest)) (hmem : last ∈ rest) :
+    SpanInFile project file (Surface1.extent first.span last.span) := by
+  have hf := h.1 first List.mem_cons_self
+  have hl := h.1 last (List.mem_cons_of_mem _ hmem)
+  have hrel := (List.pairwise_cons.mp h.2).1 last hmem
+  exact ⟨hf.1, statementSpan_binds hf.2 hl.2 hrel.1 hrel.2⟩
+
+/-- The exact extent of a located nonempty token sequence binds in its file. -/
+private theorem tokensExtent_inFile {project : Core.SourcePathSpan.Project} {file : FileId}
+    {tokens : List Surface0.Token} {span : Surface0.Span} (h : LocatedIn project file tokens)
+    (hext : Surface1.tokensExtent tokens = some span) : SpanInFile project file span := by
+  unfold Surface1.tokensExtent at hext
+  cases tokens with
+  | nil => cases hext
+  | cons first rest =>
+    cases hl : (first :: rest).getLast? with
+    | none => simp at hl
+    | some last =>
+      simp only [List.head?_cons, hl] at hext
+      cases Option.some.inj hext
+      cases rest with
+      | nil =>
+        simp only [List.getLast?_singleton, Option.some.injEq] at hl
+        subst hl
+        exact h.1 _ List.mem_cons_self
+      | cons second more =>
+        have hmem : last ∈ second :: more := by
+          rw [List.getLast?_cons_cons] at hl
+          exact List.mem_of_getLast? hl
+        exact extent_inFile_of_first h hmem
+
+mutual
+  private theorem surface1_expr_inFile {project : Core.SourcePathSpan.Project} {file : FileId} :
+      ∀ {tokens : List Surface0.Token} {e : Surface1.Expr} {span : Surface0.Span},
+        Surface1.ExprDerives tokens e span → LocatedIn project file tokens →
+        ∀ s ∈ e.spans, SpanInFile project file s
+    | _, _, _, .expr (head := head) (tail := tail) hAtom hMore => fun h =>
+      surface1_more_inFile hMore (surface1_atom_inFile hAtom h.appLeft) h.appRight
+
+  private theorem surface1_more_inFile {project : Core.SourcePathSpan.Project} {file : FileId} :
+      ∀ {lhs : Surface1.Expr} {lhsSpan : Surface0.Span} {tokens : List Surface0.Token}
+        {result : Surface1.Expr} {span : Surface0.Span},
+        Surface1.MoreDerives lhs lhsSpan tokens result span →
+        (∀ s ∈ lhs.spans, SpanInFile project file s) → LocatedIn project file tokens →
+        ∀ s ∈ result.spans, SpanInFile project file s
+    | _, _, _, _, _, .nil _ _ => fun hlhs _ => hlhs
+    | _, _, _, _, _, .more (head := head) (tail := tail) hAtom hMore => fun hlhs h => by
+      have hop := h.1 _ List.mem_cons_self
+      have hrhs := surface1_atom_inFile hAtom h.consTail.appLeft
+      refine surface1_more_inFile hMore ?_ h.consTail.appRight
+      intro s hs
+      simp only [Surface1.Expr.spans, List.mem_append, List.mem_singleton] at hs
+      rcases hs with (hs | hs) | rfl
+      · exact hlhs s hs
+      · exact hrhs s hs
+      · exact hop
+
+  private theorem surface1_atom_inFile {project : Core.SourcePathSpan.Project} {file : FileId} :
+      ∀ {tokens : List Surface0.Token} {e : Surface1.Expr} {span : Surface0.Span},
+        Surface1.AtomDerives tokens e span → LocatedIn project file tokens →
+        ∀ s ∈ e.spans, SpanInFile project file s
+    | _, _, _, .integer .., h | _, _, _, .local .., h => by
+      intro s hs
+      simp only [Surface1.Expr.spans, List.mem_singleton] at hs
+      subst hs
+      exact h.1 _ List.mem_cons_self
+    | _, _, _, .construct _ _ _ _, h => by
+      intro s hs
+      simp only [Surface1.Expr.spans, List.mem_cons, List.mem_nil_iff, or_false] at hs
+      rcases hs with rfl | rfl
+      · exact h.1 _ List.mem_cons_self
+      · exact extent_inFile_of_first h (List.mem_cons_of_mem _ List.mem_cons_self)
+    | _, _, _, .move _ _ _, h => by
+      intro s hs
+      simp only [Surface1.Expr.spans, List.mem_cons, List.mem_nil_iff, or_false] at hs
+      rcases hs with rfl | rfl
+      · exact h.1 _ List.mem_cons_self
+      · exact h.1 _ (List.mem_cons_of_mem _ List.mem_cons_self)
+    | _, _, _, .group (inner := inner) _ _ hInner, h =>
+      surface1_expr_inFile hInner h.consTail.appLeft
+end
+
+private theorem surface1_typed_inFile {project : Core.SourcePathSpan.Project} {file : FileId}
+    {token : Surface0.Token} {ty : ConcreteSpec.Ty} (h : SpanInFile project file token.span) :
+    ∀ s ∈ (Surface1.LetTail.typed ty token.span).spans, SpanInFile project file s := by
+  intro s hs
+  simp only [Surface1.LetTail.spans, List.mem_singleton] at hs
+  exact hs ▸ h
+
+private theorem surface1_body_inFile {project : Core.SourcePathSpan.Project} {file : FileId}
+    {tokens : List Surface0.Token} {stmts : List Surface1.Statement}
+    (hder : Surface1.BodyDerives tokens stmts) (h : LocatedIn project file tokens) :
+    ∀ st ∈ stmts, ∀ s ∈ st.spans, SpanInFile project file s := by
+  induction hder with
+  | nil => intro _ hm; cases hm
+  | @ret expr tail rhs operand rest keyword semi hExpr _ ih =>
+    intro st hm
+    rcases List.mem_cons.mp hm with rfl | hm
+    · have hexpr : LocatedIn project file expr := h.appLeft.appLeft.appRight
+      intro s hs
+      simp only [Surface1.Statement.spans, List.mem_append, List.mem_cons, List.mem_nil_iff,
+        or_false] at hs
+      rcases hs with hs | rfl | rfl
+      · exact surface1_expr_inFile hExpr hexpr s hs
+      · exact tokensExtent_inFile hexpr hExpr.extent_exact
+      · simp only [List.append_assoc, List.cons_append, List.nil_append] at h
+        exact extent_inFile_of_first h (List.mem_append_right _ List.mem_cons_self)
+    · exact ih h.appRight st hm
+  | @bind head expr tail name binder rhs rhsSpan rest keyword nameSpan eq semi hTail hExpr _ ih =>
+    intro st hm
+    rcases List.mem_cons.mp hm with rfl | hm
+    · have hexpr : LocatedIn project file expr := h.appLeft.appLeft.appRight
+      have hhead : LocatedIn project file head := h.appLeft.appLeft.appLeft.appLeft.appRight
+      simp only [List.append_assoc, List.cons_append, List.nil_append] at h
+      intro s hs
+      simp only [Surface1.Statement.spans, List.mem_append, List.mem_cons, List.mem_nil_iff,
+        or_false] at hs
+      rcases hs with ((rfl | hs) | hs) | rfl | rfl
+      · exact h.1 _ (List.mem_cons_of_mem _ List.mem_cons_self)
+      · cases hTail with
+        | typed colon hTy =>
+          exact surface1_typed_inFile (hhead.1 _ (List.mem_cons_of_mem _ List.mem_cons_self)) s hs
+        | destructure lb rb =>
+          simp only [Surface1.LetTail.spans, List.mem_singleton] at hs
+          subst hs
+          exact hhead.1 _ (List.mem_cons_of_mem _ List.mem_cons_self)
+      · exact surface1_expr_inFile hExpr hexpr s hs
+      · exact tokensExtent_inFile hexpr hExpr.extent_exact
+      · exact extent_inFile_of_first h (List.mem_cons_of_mem _ (List.mem_append_right _
+          (List.mem_cons_of_mem _ (List.mem_append_right _ List.mem_cons_self))))
+    · exact ih h.appRight st hm
+  | @wildcard token expr tail ty rhs rhsSpan rest keyword mark colon eq semi hTy hExpr _ ih =>
+    intro st hm
+    rcases List.mem_cons.mp hm with rfl | hm
+    · have hexpr : LocatedIn project file expr := h.appLeft.appLeft.appRight
+      simp only [List.append_assoc, List.cons_append, List.nil_append] at h
+      intro s hs
+      simp only [Surface1.Statement.spans, List.mem_append, List.mem_cons, List.mem_nil_iff,
+        or_false] at hs
+      rcases hs with ((rfl | hs) | hs) | rfl | rfl
+      · exact h.1 _ (List.mem_cons_of_mem _ List.mem_cons_self)
+      · exact surface1_typed_inFile (h.1 token (List.mem_cons_of_mem _ (List.mem_cons_of_mem _
+          (List.mem_cons_of_mem _ List.mem_cons_self)))) s hs
+      · exact surface1_expr_inFile hExpr hexpr s hs
+      · exact tokensExtent_inFile hexpr hExpr.extent_exact
+      · exact extent_inFile_of_first h (List.mem_cons_of_mem _ (List.mem_cons_of_mem _
+          (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_append_right _ List.mem_cons_self)))))
+    · exact ih h.appRight st hm
+  | @call name tail rest site lp rp semi _ ih =>
+    intro st hm
+    rcases List.mem_cons.mp hm with rfl | hm
+    · intro s hs
+      simp only [Surface1.Statement.spans, List.mem_cons, List.mem_nil_iff, or_false] at hs
+      simp only [List.cons_append, List.nil_append] at h
+      rcases hs with rfl | rfl
+      · exact h.1 _ List.mem_cons_self
+      · exact extent_inFile_of_first h (List.mem_cons_of_mem _ (List.mem_cons_of_mem _
+          List.mem_cons_self))
+    · exact ih h.appRight st hm
+
+private theorem surface1_decls_inFile {project : Core.SourcePathSpan.Project} {file : FileId}
+    {tokens : List Surface0.Token} {decls : List Surface1.Decl}
+    (hder : Surface1.DeclsDerive tokens decls) (h : LocatedIn project file tokens) :
+    ∀ d ∈ decls, ∀ s ∈ d.spans, SpanInFile project file s := by
+  induction hder with
+  | nil => intro _ hm; cases hm
+  | @cons tail decls name keyword nameSpan lb rb _ ih =>
+    intro d hm
+    rcases List.mem_cons.mp hm with rfl | hm
+    · intro s hs
+      simp only [Surface1.Decl.spans, List.mem_cons, List.mem_nil_iff, or_false] at hs
+      simp only [List.cons_append, List.nil_append] at h
+      rcases hs with rfl | rfl
+      · exact h.1 _ (List.mem_cons_of_mem _ List.mem_cons_self)
+      · exact extent_inFile_of_first h (List.mem_cons_of_mem _ (List.mem_cons_of_mem _
+          List.mem_cons_self))
+    · exact ih h.appRight d hm
+
+/-- Every location a Slice 1 derivation retains binds to an exact interval of `file`. -/
+theorem surface1_derives_spansIn {project : Core.SourcePathSpan.Project} {file : FileId}
+    {tokens : List Surface0.Token} {prog : Surface1.SourceProgram}
+    (hder : Surface1.Derives tokens prog)
+    (hall : ∀ t ∈ tokens, SpanInFile project file t.span)
+    (hord : tokens.Pairwise (fun a b => a.span.fileId = b.span.fileId ∧ a.span.start ≤ b.span.stop)) :
+    ∀ s ∈ prog.spans, SpanInFile project file s := by
+  have h : LocatedIn project file tokens := ⟨hall, hord⟩
+  cases hder with
+  | @program declTokens body decls statements name keyword nameSpan lp rp arrow ty lb rb hDecls hBody =>
+    intro s hs
+    simp only [Surface1.SourceProgram.spans, List.mem_append, List.mem_cons, List.mem_flatMap,
+      List.mem_nil_iff, or_false] at hs
+    rcases hs with (hs | rfl | hs) | rfl
+    · obtain ⟨d, hd, hs⟩ := hs
+      exact surface1_decls_inFile hDecls h.appLeft.appLeft.appLeft d hd s hs
+    · simp only [List.append_assoc, List.cons_append, List.nil_append] at h
+      exact h.1 _ (List.mem_append_right _ (List.mem_cons_of_mem _ List.mem_cons_self))
+    · obtain ⟨st, hst, hs⟩ := hs
+      exact surface1_body_inFile hBody h.appLeft.appRight st hst s hs
+    · simp only [List.append_assoc, List.cons_append, List.nil_append] at h
+      exact h.1 _ (List.mem_append_right _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _
+        (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _
+          (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_append_right _
+            List.mem_cons_self)))))))))
+
+/-- The declarative Slice 1 grammar is unambiguous: a token sequence derives at most one
+located program. Proved through the certified predictive table. -/
+theorem surface1_derives_unique (table : CheckedTable earlySharedGrammar)
+    {tokens : List SurfaceToken} {p q : Surface1.SourceProgram}
+    (hp : Surface1.Derives (tokens.map toSurface0Token) p)
+    (hq : Surface1.Derives (tokens.map toSurface0Token) q) : p = q := by
+  obtain ⟨tp, _, hderP, hdecP⟩ := (earlyGrammar_slice1_equiv tokens p).mpr hp
+  obtain ⟨tq, _, hderQ, hdecQ⟩ := (earlyGrammar_slice1_equiv tokens q).mpr hq
+  have htree := (derives_unique table hderP hderQ).1
+  cases Sum.inl.inj htree
+  exact Option.some.inj (hdecP.symm.trans hdecQ)
+
+/-- Located Slice 1 decoding of an accepted parse: the start value is a tree that decodes to a
+program `prog`; the token stream derives exactly `prog` under `Surface1.Derives` (so `prog` is
+the unique program both decoded and derived); and every retained location binds to an exact
+interval of the entry file. The two
+stream premises are the lexer's (`Lexes.tokensOrdered`, `Lexes.tokensInEntry`). -/
+theorem earlyParser_slice1_decodes (parser : ParserEngine earlySharedGrammar)
+    (input : ParserView) (ast : Parsed (earlySharedGrammar.value earlySharedGrammar.start))
+    (hslice : input.source.slice = sliceOne)
+    (hord : TokensOrdered input.tokens.toList)
+    (hentry : ∀ tok ∈ input.tokens.toList, tok.span.file = input.source.entryFile)
+    (hrun : (parser.run input).2 = some (.ok ast)) :
+    ast.source = input.source ∧ ∃ tree prog, ast.tree = .inl tree ∧
+      decodeSurface1 tree = some prog ∧
+      (∀ other, Surface1.Derives (input.tokens.toList.map toSurface0Token) other ↔ other = prog) ∧
+      ∀ s ∈ prog.spans, SpanInFile ast.source.project ast.source.entryFile s := by
+  obtain ⟨hsrc, steps, hder, _, _, hwf⟩ := parserEngine_ok_sound parser input ast hrun
+  rw [hslice] at hder
+  obtain ⟨tree, prog, htree, hdec, hsurf⟩ := earlyGrammar_slice1_decode_some hder
+  have htoks := parserView_wf_token_binds hwf
+  have hall : ∀ t ∈ input.tokens.toList.map toSurface0Token,
+      SpanInFile input.source.project input.source.entryFile t.span := by
+    intro t ht
+    obtain ⟨st, hst, rfl⟩ := List.mem_map.mp ht
+    exact ⟨hentry st hst, htoks st hst⟩
+  have hordMapped : (input.tokens.toList.map toSurface0Token).Pairwise
+      (fun a b => a.span.fileId = b.span.fileId ∧ a.span.start ≤ b.span.stop) := by
+    rw [List.pairwise_map]
+    exact hord
+  refine ⟨hsrc, tree, prog, htree, hdec, fun other =>
+    ⟨fun hother => surface1_derives_unique parser.table hother hsurf, fun h => h ▸ hsurf⟩, ?_⟩
+  rw [hsrc]
+  exact surface1_derives_spansIn hsurf hall hordMapped
+
+/-- Located Slice 1 decoding from the parser stage's own premise (source-ordered tokens): every
+retained location of the decoded program binds in the project. Ordered tokens share one file, so
+the entry-file premise of `earlyParser_slice1_decodes` is not needed for binding. -/
+theorem earlyParser_slice1_spansBind (parser : ParserEngine earlySharedGrammar)
+    (input : ParserView) (ast : Parsed (earlySharedGrammar.value earlySharedGrammar.start))
+    (hslice : input.source.slice = sliceOne)
+    (hord : TokensOrdered input.tokens.toList)
+    (hrun : (parser.run input).2 = some (.ok ast)) :
+    ast.source = input.source ∧ ∃ tree prog, ast.tree = .inl tree ∧
+      decodeSurface1 tree = some prog ∧ ∀ s ∈ prog.spans, SurfaceSpanBinds ast.source.project s := by
+  obtain ⟨hsrc, steps, hder, _, _, hwf⟩ := parserEngine_ok_sound parser input ast hrun
+  rw [hslice] at hder
+  obtain ⟨tree, prog, htree, hdec, hsurf⟩ := earlyGrammar_slice1_decode_some hder
+  have htoks := parserView_wf_token_binds hwf
+  let file : FileId := (input.tokens.toList.head?.map (·.span.file)).getD input.source.entryFile
+  have key : ∀ l : List SurfaceToken, TokensOrdered l →
+      ∀ st ∈ l, st.span.file = (l.head?.map (·.span.file)).getD input.source.entryFile := by
+    intro l hl st hst
+    cases l with
+    | nil => cases hst
+    | cons a rest =>
+      rcases List.mem_cons.mp hst with rfl | hm
+      · rfl
+      · exact ((List.pairwise_cons.mp hl).1 st hm).1.symm
+  have hsame : ∀ st ∈ input.tokens.toList, st.span.file = file := key _ hord
+  have hall : ∀ t ∈ input.tokens.toList.map toSurface0Token,
+      SpanInFile input.source.project file t.span := by
+    intro t ht
+    obtain ⟨st, hst, rfl⟩ := List.mem_map.mp ht
+    exact ⟨hsame st hst, htoks st hst⟩
+  have hordMapped : (input.tokens.toList.map toSurface0Token).Pairwise
+      (fun a b => a.span.fileId = b.span.fileId ∧ a.span.start ≤ b.span.stop) := by
+    rw [List.pairwise_map]
+    exact hord
+  refine ⟨hsrc, tree, prog, htree, hdec, fun s hs => ?_⟩
+  rw [hsrc]
+  exact (surface1_derives_spansIn hsurf hall hordMapped s hs).2
 
 /-! ## Section 6: Production ID uniqueness and `.program` default exclusivity -/
 

@@ -30,7 +30,7 @@ Pinned here: `ToolRole`, `ToolInvocation`, `Profile`, `Profile.invocation`, `pin
 
 namespace ConcreteChecks.NativeBoundary
 
-open Concrete.Contracts
+open Concrete.Contracts ConcreteSpec.Transition
 open Concrete.ImageTheorem (ToolRole ToolInvocation Profile NativeModels TargetReference)
 
 /-- `ImageTheorem.ToolRole`. -/

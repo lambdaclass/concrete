@@ -16,6 +16,17 @@ transformation and falls back to the input with `Account.identityFor`. -/
 abbrev IRPass {Ty : Type} (lang : LoweringLanguage Ty) (profile : Profile) (k : IRPoint) : Type :=
   AtLang lang profile k → Option (AtLang lang profile k × Account)
 
+/-- Executable intra-IR pass at the SSA point, where the registered chain threads the SSA work
+left of `profile.maxSSAWork` beside the carrier. It runs from the work it is given and returns,
+beside its candidate (`none` declines), the work it leaves, whether it releases or declines. -/
+abbrev MeteredPass {Ty : Type} (lang : LoweringLanguage Ty) (profile : Profile) : Type :=
+  AtLang lang profile .ssa → Nat → Option (AtLang lang profile .ssa × Account) × Nat
+
+/-- The pass type at insertion point `k`: metered at the SSA point, unmetered elsewhere. -/
+abbrev PassAt {Ty : Type} (lang : LoweringLanguage Ty) (profile : Profile) : IRPoint → Type
+  | .ssa => MeteredPass lang profile
+  | k => IRPass lang profile k
+
 /-- Executable signatures are collected separately from the declarative spec and models.
 The registry below builds its graphs from these values. -/
 structure PassFunctions {count : Nat} (grammar : SharedGrammar count) (language : CoreLanguage)
@@ -26,10 +37,11 @@ structure PassFunctions {count : Nat} (grammar : SharedGrammar count) (language 
   lowerCore : Admitted language → Except StageFailure (MIR lang profile)
   lowerUnchecked : CoreInput language → Except StageFailure (MIR lang profile)
   lowerMemory : MIR lang profile → Except StageFailure (Memory lang profile)
-  buildSSA : Memory lang profile → Except StageFailure (SSA lang profile)
+  /-- The SSA carrier and the SSA work its construction left of `profile.maxSSAWork`. -/
+  buildSSA : Memory lang profile → Except StageFailure (SSA lang profile × Nat)
   buildBIR : SSA lang profile → Except StageFailure (BIR lang profile)
   emit : BIR lang profile → Except StageFailure (BackendOutput profile)
-  passesAt : (k : IRPoint) → List (IRPass lang profile k) := fun _ => []
+  passesAt : (k : IRPoint) → List (PassAt lang profile k) := fun _ => []
 
 def Source.WF (source : Source) : Prop :=
   (source.project.fileAt source.entryFile).isSome = true
@@ -203,10 +215,16 @@ private theorem list_pairwise_of_range {α : Type} {R : α → α → Prop} (xs 
   apply hgo 0 xs (fun k a hget => by simpa using hget)
   simpa [List.range_eq_range'] using h
 
-/-- Whole-file reconstruction implies source-order token monotonicity on `stream.parserView`. -/
-theorem reconstruct_tokensOrdered {source : Source} {stream : TokenStream} {bytes : ByteArray}
+/-- The per-token facts of a whole-file reconstruction: every token lies in the entry file,
+and tokens are in source order. -/
+private theorem reconstruct_tokenFacts {source : Source} {stream : TokenStream} {bytes : ByteArray}
     (hrec : reconstruct source.entryFile stream.tokens stream.trivia = some bytes) :
-    TokensOrdered stream.parserView := by
+    (∀ i ∈ List.range stream.tokens.size, ∃ tok, stream.tokens[i]? = some tok ∧
+      tok.decoded.span.file = source.entryFile) ∧
+    (List.range stream.tokens.size).Pairwise (fun i j =>
+      ∀ ti tj, stream.tokens[i]? = some ti → stream.tokens[j]? = some tj →
+        ti.decoded.span.file = tj.decoded.span.file ∧
+        ti.decoded.span.startOffset ≤ tj.decoded.span.endOffset) := by
   unfold reconstruct at hrec
   cases hsz : (stream.trivia.size != stream.tokens.size + 1)
   · rw [hsz] at hrec
@@ -252,34 +270,67 @@ theorem reconstruct_tokensOrdered {source : Source} {stream : TokenStream} {byte
             obtain ⟨hfile, hstart, hend, hs''eq, _⟩ := reconstructAppend_spec h
             dsimp only at hfile hstart hend hs''eq
             exact ⟨tok, rfl, hfile, by omega, by omega, hs''eq.symm⟩
-    have hpw := (foldlM_range_tokens step hstep _ _ _ hs').2.2
-    unfold TokensOrdered ConcreteSpec.StageGrammar.TokensOrdered TokenStream.parserView
-    dsimp only
-    apply list_pairwise_of_range
-    rw [List.length_map, Array.length_toList]
-    refine List.Pairwise.imp ?_ hpw
-    intro i j hij a b ha hb
-    rw [List.getElem?_map] at ha hb
-    cases hi : stream.tokens.toList[i]? with
-    | none => rw [hi] at ha; cases ha
-    | some ti =>
-      rw [hi, Option.map_some] at ha
-      cases Option.some.inj ha
-      cases hj : stream.tokens.toList[j]? with
-      | none => rw [hj] at hb; cases hb
-      | some tj =>
-        rw [hj, Option.map_some] at hb
-        cases Option.some.inj hb
-        exact hij ti tj (by simpa [Array.getElem?_toList] using hi)
-          (by simpa [Array.getElem?_toList] using hj)
+    have hfacts := foldlM_range_tokens step hstep _ _ _ hs'
+    refine ⟨fun i hi => ?_, hfacts.2.2⟩
+    obtain ⟨tok, htok, hfile, _⟩ := hfacts.2.1 i hi
+    exact ⟨tok, htok, hfile⟩
   · rw [hsz] at hrec
     cases hrec
+
+/-- Whole-file reconstruction implies source-order token monotonicity on `stream.parserView`. -/
+theorem reconstruct_tokensOrdered {source : Source} {stream : TokenStream} {bytes : ByteArray}
+    (hrec : reconstruct source.entryFile stream.tokens stream.trivia = some bytes) :
+    TokensOrdered stream.parserView := by
+  have hpw := (reconstruct_tokenFacts hrec).2
+  unfold TokensOrdered ConcreteSpec.StageGrammar.TokensOrdered TokenStream.parserView
+  dsimp only
+  apply list_pairwise_of_range
+  rw [List.length_map, Array.length_toList]
+  refine List.Pairwise.imp ?_ hpw
+  intro i j hij a b ha hb
+  rw [List.getElem?_map] at ha hb
+  cases hi : stream.tokens.toList[i]? with
+  | none => rw [hi] at ha; cases ha
+  | some ti =>
+    rw [hi, Option.map_some] at ha
+    cases Option.some.inj ha
+    cases hj : stream.tokens.toList[j]? with
+    | none => rw [hj] at hb; cases hb
+    | some tj =>
+      rw [hj, Option.map_some] at hb
+      cases Option.some.inj hb
+      exact hij ti tj (by simpa [Array.getElem?_toList] using hi)
+        (by simpa [Array.getElem?_toList] using hj)
+
+/-- Whole-file reconstruction places every token of `stream.parserView` in the entry file. -/
+theorem reconstruct_tokensInEntry {source : Source} {stream : TokenStream} {bytes : ByteArray}
+    (hrec : reconstruct source.entryFile stream.tokens stream.trivia = some bytes) :
+    ∀ tok ∈ stream.parserView.tokens.toList, tok.span.file = source.entryFile := by
+  intro tok htok
+  unfold TokenStream.parserView at htok
+  simp only [List.mem_map] at htok
+  obtain ⟨retained, hmem, rfl⟩ := htok
+  obtain ⟨i, hi, hget⟩ := List.getElem_of_mem hmem
+  obtain ⟨tok', htok', hfile⟩ := (reconstruct_tokenFacts hrec).1 i
+    (List.mem_range.mpr (by simpa using hi))
+  rw [Array.getElem?_eq_getElem (by simpa using hi)] at htok'
+  have : retained = tok' := by
+    rw [← Option.some.inj htok']
+    simp [← hget]
+  subst this
+  exact hfile
 
 /-- Every lexed token stream satisfies `TokensOrdered stream.parserView`. -/
 theorem Lexes.tokensOrdered {source : Source} {stream : TokenStream} (h : Lexes source stream) :
     TokensOrdered stream.parserView := by
   obtain ⟨_, _, _, _, bytes, hrec, _⟩ := h
   exact reconstruct_tokensOrdered hrec
+
+/-- Every lexed token stream lies in its source's entry file. -/
+theorem Lexes.tokensInEntry {source : Source} {stream : TokenStream} (h : Lexes source stream) :
+    ∀ tok ∈ stream.parserView.tokens.toList, tok.span.file = source.entryFile := by
+  obtain ⟨_, _, _, _, bytes, hrec, _⟩ := h
+  exact reconstruct_tokensInEntry hrec
 
 end ReconstructTokensOrdered
 
@@ -400,6 +451,7 @@ def typingEntry (language : CoreLanguage) (slice : Slice) :
 
 theorem typingEntry_validated_of_render (language : CoreLanguage) (slice : Slice)
     (renderTotal : ∀ (v : AdmissionView) (r : ConcreteSpec.Admission.Refusal),
+      (∀ b ∈ v.located.bindings, b.SlotsWF) →
       ConcreteSpec.checkProgramWith .runtime v.program = .error r →
         ∃ cause, v.render r = some cause) :
     (typingEntry language slice).Validated := by
@@ -425,13 +477,13 @@ theorem typingEntry_validated_of_render (language : CoreLanguage) (slice : Slice
     cases hchk : ConcreteSpec.checkProgramWith .runtime v.program with
     | ok _ =>
       have hok : i.checkStatic = .ok () := by
-        simp [CoreInput.checkStatic, hdec, hchk, Except.mapError, Bind.bind, Except.bind,
+        simp [CoreInput.checkStatic_eq, hdec, hchk, Except.mapError, Bind.bind, Except.bind,
           Pure.pure, Except.pure]
       simp [hok, Except.map, Except.mapError] at ran
     | error reason =>
-      obtain ⟨cause, hren⟩ := renderTotal v reason hchk
+      obtain ⟨cause, hren⟩ := renderTotal v reason (hv.slotsWF ready.2.1.2.2) hchk
       have herr : i.checkStatic = .error (.refused cause) := by
-        simp [CoreInput.checkStatic, hdec, hchk, AdmissionView.failure, hren,
+        simp [CoreInput.checkStatic_eq, hdec, hchk, AdmissionView.failure, hren,
           Except.mapError, Bind.bind, Except.bind]
       have hstatic : i.StaticRefuses cause := ConcreteSpec.Admission.checkStatic_refused herr
       refine ⟨cause, herr, hstatic, ?_⟩
@@ -490,11 +542,12 @@ structure Memory.ViewWF (memory : Memory lang profile) : Prop where
   tablesFormed : memory.TablesFormed (language := language)
   opSignaturesWF : memory.OpSignaturesWF (language := language)
 
-/-- Every virtual root has a declared Copy type. -/
+/-- Every virtual root has a declared Copy type. Lookup is authoritative: the class and
+the declared type are the ones `classAt` and `rootType` read, so a duplicate row outside
+`TablesWF` cannot supply the type (`Concrete.Memory.virtualRootsCopy_iff_mem`). -/
 def Memory.VirtualRootsCopy (memory : Memory lang profile) : Prop :=
-  ∀ fn classes root, (fn, classes) ∈ memory.storage → (root, .virtual) ∈ classes →
-    ∃ locals graph ty, (fn, locals, graph) ∈ memory.functions ∧ (root, ty) ∈ locals ∧
-      language.operands.isCopy ty = true
+  ∀ fn root, memory.classAt fn root = some .virtual →
+    ∃ ty, memory.rootType fn root = some ty ∧ language.operands.isCopy ty = true
 
 /-- The classified input obligations used by SSA promotion. -/
 def Memory.PromotionWF (memory : Memory lang profile) : Prop :=
@@ -636,7 +689,7 @@ def At.WF {slice : Slice} {profile : Profile} {k : IRPoint} (x : At slice profil
   AtLang.WF (language := sliceLanguage slice) x
 
 def AtLang.Execution {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} : (k : IRPoint) → Concrete.Contracts.Semantics (AtLang lang profile k) language.operands.Event
+    {profile : Profile} : (k : IRPoint) → ConcreteSpec.Transition.Semantics (AtLang lang profile k) language.operands.Event
   | .mir => MIR.Execution (language := language)
   | .memory => Memory.Execution (language := language)
   | .ssa => SSA.Execution (language := language)
@@ -891,6 +944,167 @@ theorem foldPasses_compatible_right {language : CoreLanguage} {lang : LoweringLa
     | nil => exact hcompat
     | cons _ _ => exact ih
 
+/-! ### Metered passes at the SSA point -/
+
+/-- The SSA point's carrier invariant: a well-formed program and at most the profile's SSA work
+left. -/
+def MeteredWF {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (point : AtLang lang profile .ssa × Nat) : Prop :=
+  AtLang.WF (language := language) point.1 ∧ point.2 ≤ profile.maxSSAWork
+
+/-- Execute one metered pass from the work beside the carrier, with identity fallback on a
+declined candidate. The work the pass leaves is handed on in both cases. -/
+def MeteredPass.runOrIdentity {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (pass : MeteredPass lang profile) (input : AtLang lang profile .ssa × Nat) :
+    Except StageFailure (AtLang lang profile .ssa × Nat) :=
+  match pass input.1 input.2 with
+  | (some (candidate, _), left) => .ok (candidate, left)
+  | (none, left) => .ok (input.1, left)
+
+/-- Wrap one metered pass as a registered `Stage` at the SSA point. Its success contract asks for
+an account witnessing `PassPostLang` and for no more work left than it received. -/
+def MeteredPass.toStage {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (pass : MeteredPass lang profile) :
+    Stage (AtLang lang profile .ssa × Nat) StageFailure (AtLang lang profile .ssa × Nat) where
+  run := pass.runOrIdentity
+  kind := .provedValidator
+  inputInvariant := MeteredWF (language := language)
+  outputInvariant := MeteredWF (language := language)
+  success input output :=
+    (∃ account, PassPostLang (language := language) input.1 output.1 account) ∧ output.2 ≤ input.2
+  refusal _ _ := False
+  trust _ _ := True
+
+/-- A metered pass is certified when, at every budget, it leaves at most the work it received and
+every candidate it releases from a well-formed input satisfies the pass postcondition. -/
+def MeteredPass.Certified {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (pass : MeteredPass lang profile) : Prop :=
+  ∀ input budget, (pass input budget).2 ≤ budget ∧
+    ∀ candidate account, AtLang.WF (language := language) input →
+      (pass input budget).1 = some (candidate, account) →
+      ∃ acc, PassPostLang (language := language) input candidate acc
+
+/-- A metered pass returns exact accounts when, at every budget, it leaves at most the work it
+received and the account it returns with every candidate it releases from a well-formed input
+witnesses the pass postcondition (the metered form of `IRPass.ExactAccount`). -/
+def MeteredPass.ExactAccount {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (pass : MeteredPass lang profile) : Prop :=
+  ∀ input budget, (pass input budget).2 ≤ budget ∧
+    ∀ candidate account, AtLang.WF (language := language) input →
+      (pass input budget).1 = some (candidate, account) →
+      PassPostLang (language := language) input candidate account
+
+/-- Exact accounts certify a metered pass: the returned account is the witness. -/
+theorem MeteredPass.certified_of_exactAccount {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile} {pass : MeteredPass lang profile}
+    (exact : pass.ExactAccount (language := language)) : pass.Certified (language := language) :=
+  fun input budget => ⟨(exact input budget).1, fun candidate account formed released =>
+    ⟨account, (exact input budget).2 candidate account formed released⟩⟩
+
+/-- Certification of a pass at insertion point `k`: `MeteredPass.Certified` at the SSA point, and
+elsewhere the pass postcondition for every candidate released from a well-formed input. -/
+def PassAt.Certified {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} : (k : IRPoint) → PassAt lang profile k → Prop
+  | .ssa, pass => MeteredPass.Certified (language := language) pass
+  | .mir, pass => ∀ input candidate account, AtLang.WF (language := language) input →
+      pass input = some (candidate, account) →
+      ∃ acc, PassPostLang (language := language) input candidate acc
+  | .memory, pass => ∀ input candidate account, AtLang.WF (language := language) input →
+      pass input = some (candidate, account) →
+      ∃ acc, PassPostLang (language := language) input candidate acc
+  | .bir, pass => ∀ input candidate account, AtLang.WF (language := language) input →
+      pass input = some (candidate, account) →
+      ∃ acc, PassPostLang (language := language) input candidate acc
+
+theorem MeteredPass.toStage_validated {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile} {pass : MeteredPass lang profile}
+    (certified : pass.Certified (language := language)) :
+    (pass.toStage (language := language)).Validated := by
+  constructor
+  · rintro ⟨input, budget⟩ output ⟨wf, within⟩ ran
+    change pass.runOrIdentity (input, budget) = .ok output at ran
+    obtain ⟨spends, releases⟩ := certified input budget
+    unfold MeteredPass.runOrIdentity at ran
+    dsimp only at ran
+    generalize pass input budget = result at spends releases ran
+    rcases result with ⟨_ | ⟨candidate, account⟩, left⟩ <;> cases ran
+    · exact ⟨⟨wf, Nat.le_trans spends within⟩, ⟨_, PassPostLang.identity wf⟩, spends⟩
+    · obtain ⟨acc, post⟩ := releases candidate account wf rfl
+      exact ⟨⟨post.1, Nat.le_trans spends within⟩, ⟨acc, post⟩, spends⟩
+  · rintro ⟨input, budget⟩ failure _ ran
+    change pass.runOrIdentity (input, budget) = .error failure at ran
+    unfold MeteredPass.runOrIdentity at ran
+    split at ran <;> cases ran
+
+/-- Fold the metered passes of the SSA point into a sequential `Pipeline` over the carrier and
+the work left. -/
+def foldMeteredPasses {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} :
+    List (MeteredPass lang profile) →
+      Pipeline (AtLang lang profile .ssa × Nat) (AtLang lang profile .ssa × Nat)
+  | [] => .done
+  | pass :: rest => .next (pass.toStage (language := language)) (foldMeteredPasses rest)
+
+theorem foldMeteredPasses_cons_run {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    (pass : MeteredPass lang profile) (rest : List (MeteredPass lang profile))
+    (input : AtLang lang profile .ssa × Nat) :
+    (foldMeteredPasses (language := language) (pass :: rest)).run input =
+      match pass input.1 input.2 with
+      | (some (candidate, _), left) => (foldMeteredPasses (language := language) rest).run (candidate, left)
+      | (none, left) => (foldMeteredPasses (language := language) rest).run (input.1, left) := by
+  simp only [foldMeteredPasses, Pipeline.run, MeteredPass.toStage, MeteredPass.runOrIdentity]
+  rcases pass input.1 input.2 with ⟨_ | ⟨_, _⟩, _⟩ <;> rfl
+
+theorem foldMeteredPasses_validated {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    {passes : List (MeteredPass lang profile)}
+    (certified : ∀ pass ∈ passes, pass.Certified (language := language)) :
+    (foldMeteredPasses (language := language) passes).Validated := by
+  induction passes with
+  | nil => exact .done
+  | cons pass rest ih =>
+    have head := MeteredPass.toStage_validated (certified pass List.mem_cons_self)
+    have tail := ih fun p member => certified p (List.mem_cons_of_mem _ member)
+    cases rest with
+    | nil => exact .last head
+    | cons _ _ => exact .next head (fun _ h => h) tail
+
+theorem foldMeteredPasses_trusted {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    (passes : List (MeteredPass lang profile)) :
+    (foldMeteredPasses (language := language) passes).Trusted := by
+  induction passes with
+  | nil => trivial
+  | cons pass rest ih => exact ⟨fun _ _ _ _ => trivial, ih⟩
+
+private theorem prependStageOverMeteredPasses_validated
+    {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} {A R S B C : Type}
+    (edge : Stage A R (AtLang lang profile .ssa × Nat))
+    (passes : List (MeteredPass lang profile))
+    (after : Stage (AtLang lang profile .ssa × Nat) S B)
+    (rest : Pipeline B C)
+    (hedge : edge.Validated)
+    (hpasses : ∀ p ∈ passes, p.Certified (language := language))
+    (htail : (Pipeline.next after rest).Validated)
+    (hleft : ∀ x, edge.outputInvariant x → MeteredWF (language := language) x)
+    (hright : ∀ x, MeteredWF (language := language) x → after.inputInvariant x) :
+    (Pipeline.next edge (pipelineAppend (foldMeteredPasses (language := language) passes)
+      (.next after rest))).Validated := by
+  have compatible : (foldMeteredPasses (language := language) passes).Compatible (.next after rest) := by
+    clear hpasses
+    induction passes with
+    | nil => trivial
+    | cons _ tail ih =>
+      cases tail with
+      | nil => exact hright
+      | cons _ _ => exact ih
+  have hApp := pipelineAppend_validated (foldMeteredPasses_validated hpasses) htail compatible
+  cases passes with
+  | nil => exact .next hedge (fun x hx => hright x (hleft x hx)) hApp
+  | cons _ _ => exact .next hedge hleft hApp
+
 private theorem prependStageOverPasses_validated
     {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} {k : IRPoint} {A R S B C : Type}
@@ -919,8 +1133,8 @@ private theorem prependStageOverPasses_validated
 /-- Maximal observations of the external LLVM execution. The event type is
 fixed by the source language at this edge. -/
 inductive Behavior (E : Type) where
-  | terminates (result : Concrete.Contracts.Observation) (trace : List (Concrete.Contracts.ProcessEvent E))
-  | diverges (trace : Nat → List (Concrete.Contracts.ProcessEvent E))
+  | terminates (result : ConcreteSpec.Transition.Observation) (trace : List (ConcreteSpec.Transition.ProcessEvent E))
+  | diverges (trace : Nat → List (ConcreteSpec.Transition.ProcessEvent E))
   | wrong
 
 /-- Trusted interpretation boundary for the exact emitted two-module LLVM package
@@ -937,7 +1151,7 @@ def P_print (bir : BIR lang profile) (output : LLVMInput profile) : Prop :=
         ∃ p, source.finite bir p ∧ source.result bir p result ∧ source.trace bir p = trace
       | .diverges trace =>
         ∃ run, source.diverges bir run ∧
-          Concrete.Contracts.SameInfiniteTrace (fun i => source.trace bir (run i)) trace
+          ConcreteSpec.Transition.SameInfiniteTrace (fun i => source.trace bir (run i)) trace
       | .wrong => False
 
 private def LCBInput.validateJobs (output : LCBInput profile) :
@@ -1087,9 +1301,9 @@ structure Registry (slice : Slice) (profile : Profile) where
   mirPasses : Pipeline (MIR (sliceLoweringLanguage slice) profile) (MIR (sliceLoweringLanguage slice) profile)
   lowerMemory : Stage (MIR (sliceLoweringLanguage slice) profile) StageFailure (Memory (sliceLoweringLanguage slice) profile)
   memoryPasses : Pipeline (Memory (sliceLoweringLanguage slice) profile) (Memory (sliceLoweringLanguage slice) profile)
-  buildSSA : Stage (Memory (sliceLoweringLanguage slice) profile) StageFailure (SSA (sliceLoweringLanguage slice) profile)
-  ssaPasses : Pipeline (SSA (sliceLoweringLanguage slice) profile) (SSA (sliceLoweringLanguage slice) profile)
-  buildBIR : Stage (SSA (sliceLoweringLanguage slice) profile) StageFailure (BIR (sliceLoweringLanguage slice) profile)
+  buildSSA : Stage (Memory (sliceLoweringLanguage slice) profile) StageFailure (SSA (sliceLoweringLanguage slice) profile × Nat)
+  ssaPasses : Pipeline (SSA (sliceLoweringLanguage slice) profile × Nat) (SSA (sliceLoweringLanguage slice) profile × Nat)
+  buildBIR : Stage (SSA (sliceLoweringLanguage slice) profile × Nat) StageFailure (BIR (sliceLoweringLanguage slice) profile)
   birPasses : Pipeline (BIR (sliceLoweringLanguage slice) profile) (BIR (sliceLoweringLanguage slice) profile)
   emit : Stage (BIR (sliceLoweringLanguage slice) profile) StageFailure (BackendOutput profile)
 
@@ -1125,22 +1339,24 @@ def registry {slice : Slice} (passes : Passes slice profile) : Registry slice pr
     fun _ _ => False, fun _ _ => True⟩
   memoryPasses := foldPasses (language := sliceLanguage slice) (passes.passesAt .memory)
   buildSSA := ⟨passes.buildSSA, .provedValidator, Memory.HandoffWF (language := sliceLanguage slice),
-    SSA.WF (language := sliceLanguage slice), (fun memory ssa =>
-      BuildsSSA (language := sliceLanguage slice) memory ssa ∧ ssa.mutableLocals = memory.materializedMutableLocals),
+    MeteredWF (language := sliceLanguage slice), (fun memory built =>
+      BuildsSSA (language := sliceLanguage slice) memory built.1 ∧
+        built.1.mutableLocals = memory.materializedMutableLocals),
     fun memory r => (∃ b, r = .resource b ∧ b.rule = ⟨``Profile.maxSSAWork, 1⟩ ∧
                   b.limit = profile.maxSSAWork ∧ b.limit < b.measured)
             ∨ (∃ rule site, r = .validationFailed rule site)
             ∨ (r = .invalidInput ⟨``Memory.SSAResidualChecksSupported, 1⟩ ∧
                 memory.SSAResidualChecksSupported = false), fun _ _ => True⟩
-  ssaPasses := foldPasses (language := sliceLanguage slice) (passes.passesAt .ssa)
-  buildBIR := ⟨passes.buildBIR, .provedValidator, SSA.WF (language := sliceLanguage slice),
+  ssaPasses := foldMeteredPasses (language := sliceLanguage slice) (passes.passesAt .ssa)
+  buildBIR := ⟨fun ssa => passes.buildBIR ssa.1, .provedValidator,
+    fun ssa => SSA.WF (language := sliceLanguage slice) ssa.1,
     BIR.WF (language := sliceLanguage slice), (fun ssa bir =>
-      BuildsBIR (language := sliceLanguage slice) ssa bir ∧ bir.mutableLocals = ssa.mutableLocals),
+      BuildsBIR (language := sliceLanguage slice) ssa.1 bir ∧ bir.mutableLocals = ssa.1.mutableLocals),
     fun ssa failure =>
       match failure with
       | .resource bound =>
         bound.rule = ⟨``BIR.frameSlots, 1⟩ ∧ bound.limit = profile.maxBIRSlots ∧
-          bound.measured = ssa.frameSlots ∧ bound.limit < bound.measured
+          bound.measured = ssa.1.frameSlots ∧ bound.limit < bound.measured
       | _ => False,
     fun _ _ => True⟩
   birPasses := foldPasses (language := sliceLanguage slice) (passes.passesAt .bir)
@@ -1227,10 +1443,10 @@ example {slice : Slice} {profile : Profile} (passes : Passes slice profile)
     let base := { passes with
       passesAt := fun _ => []
       lowerMemory := fun _ => .ok memory
-      buildSSA := fun _ => .ok ssa
+      buildSSA := fun _ => .ok (ssa, profile.maxSSAWork)
       buildBIR := fun _ => .error (.resource slots) }
     let mock := { base with buildSSA := fun _ => .error (.resource work) }
-    (registry base).buildBIR.refusal ssa (.resource slots) ∧
+    (registry base).buildBIR.refusal (ssa, profile.maxSSAWork) (.resource slots) ∧
     (registry base).loweringChain.run mir = .error ⟨StageFailure, .resource slots⟩ ∧
     (registry mock).loweringChain.run mir = .error ⟨StageFailure, .resource work⟩ := by
   exact ⟨⟨rfl, rfl, rfl, overSlots⟩, rfl, rfl⟩
@@ -1255,7 +1471,7 @@ private theorem Registry.fromLowerMemory_validated {slice : Slice} {profile : Pr
     (hLowerMemory : (registry passes).lowerMemory.Validated)
     (hMemPasses : ∀ p ∈ passes.passesAt .memory, (p.toStage (language := sliceLanguage slice)).Validated)
     (hBuildSSA : (registry passes).buildSSA.Validated)
-    (hSsaPasses : ∀ p ∈ passes.passesAt .ssa, (p.toStage (language := sliceLanguage slice)).Validated)
+    (hSsaPasses : ∀ p ∈ passes.passesAt .ssa, MeteredPass.Certified (language := sliceLanguage slice) p)
     (hBuildBIR : (registry passes).buildBIR.Validated)
     (hBirPasses : ∀ p ∈ passes.passesAt .bir, (p.toStage (language := sliceLanguage slice)).Validated)
     (hEmit : (registry passes).emit.Validated) :
@@ -1273,10 +1489,10 @@ private theorem Registry.fromLowerMemory_validated {slice : Slice} {profile : Pr
       (fun _ h => h)
       (fun bir h => (passes.emitEntry_inputInvariant bir).mpr h)
   have hFromBuildSSA :=
-    prependStageOverPasses_validated (language := sliceLanguage slice) (k := .ssa)
+    prependStageOverMeteredPasses_validated (language := sliceLanguage slice)
       (registry passes).buildSSA (passes.passesAt .ssa) (registry passes).buildBIR _
       hBuildSSA hSsaPasses hFromBuildBIR
-      (fun _ h => h) (fun _ h => h)
+      (fun _ h => h) (fun _ h => h.1)
   exact prependStageOverPasses_validated (language := sliceLanguage slice) (k := .memory)
     (registry passes).lowerMemory (passes.passesAt .memory) (registry passes).buildSSA _
     hLowerMemory hMemPasses hFromBuildSSA
@@ -1293,7 +1509,7 @@ theorem Registry.pipeline_validated_checked {slice : Slice} {profile : Profile}
     (hLowerMemory : (registry passes).lowerMemory.Validated)
     (hMemPasses : ∀ p ∈ passes.passesAt .memory, (p.toStage (language := sliceLanguage slice)).Validated)
     (hBuildSSA : (registry passes).buildSSA.Validated)
-    (hSsaPasses : ∀ p ∈ passes.passesAt .ssa, (p.toStage (language := sliceLanguage slice)).Validated)
+    (hSsaPasses : ∀ p ∈ passes.passesAt .ssa, MeteredPass.Certified (language := sliceLanguage slice) p)
     (hBuildBIR : (registry passes).buildBIR.Validated)
     (hBirPasses : ∀ p ∈ passes.passesAt .bir, (p.toStage (language := sliceLanguage slice)).Validated)
     (hEmit : (registry passes).emit.Validated) :
@@ -1321,7 +1537,7 @@ theorem Registry.pipeline_validated_unchecked {slice : Slice} {profile : Profile
     (hLowerMemory : (registry passes).lowerMemory.Validated)
     (hMemPasses : ∀ p ∈ passes.passesAt .memory, (p.toStage (language := sliceLanguage slice)).Validated)
     (hBuildSSA : (registry passes).buildSSA.Validated)
-    (hSsaPasses : ∀ p ∈ passes.passesAt .ssa, (p.toStage (language := sliceLanguage slice)).Validated)
+    (hSsaPasses : ∀ p ∈ passes.passesAt .ssa, MeteredPass.Certified (language := sliceLanguage slice) p)
     (hBuildBIR : (registry passes).buildBIR.Validated)
     (hBirPasses : ∀ p ∈ passes.passesAt .bir, (p.toStage (language := sliceLanguage slice)).Validated)
     (hEmit : (registry passes).emit.Validated) :
@@ -1350,7 +1566,7 @@ theorem Registry.pipeline_trusted_of_lcb {slice : Slice} {profile : Profile}
     rw [pipelineAppend_trusted]
     refine ⟨foldPasses_trusted _, ⟨fun _ _ _ _ => trivial, ?_⟩⟩
     rw [pipelineAppend_trusted]
-    refine ⟨foldPasses_trusted _, ⟨fun _ _ _ _ => trivial, ?_⟩⟩
+    refine ⟨foldMeteredPasses_trusted _, ⟨fun _ _ _ _ => trivial, ?_⟩⟩
     rw [pipelineAppend_trusted]
     exact ⟨foldPasses_trusted _, ⟨passes.emitEntry_trusted_of_lcb hLCB, trivial⟩⟩
   cases route with
@@ -1583,3 +1799,9 @@ end Concrete.Interfaces
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSA.WF.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.WF.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegView.ResidualFree.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.emitGuarded.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.emitGuarded.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.SSAResidualChecksSupported._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.SSAResidualChecksSupported._sparseCasesOn_2.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.SSAResidualChecksSupported._sparseCasesOn_3.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.SSAResidualChecksSupported._sparseCasesOn_4.else_eq

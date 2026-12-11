@@ -40,7 +40,7 @@ theorem mixedOverflowAdmitted : edge.inputInvariant input := by
   letI := L.typeDecidableEq
   with_unfolding_all exact (Concrete.Memory.checkHandoff_iff input).mp rfl
 
-theorem mixedOverflowBuilt : edge.run input = .ok output := by
+theorem mixedOverflowBuilt : buildSSA input = .ok output := by
   have lowered : Register.lowerFunctions input.storage input.functions = .ok output.functions := by
     kernel_rfl
   have accepted : (buildSSA input).isOk = true := by decide +kernel
@@ -296,7 +296,7 @@ theorem missingSumLifetime_breaksRenaming :
     exact absent stored member marker
 
 private def buildWithoutSumLifetime (memory : Mem) : Except StageFailure Output := do
-  let built ← edge.run memory
+  let built ← buildSSA memory
   return {built with functions := List.map (fun (fn, locals, graph) =>
     (fn, locals, {graph with blocks := graph.blocks.map fun block =>
       {block with body := block.body.filter fun

@@ -15,7 +15,7 @@ Focused controls for Slice 0 freeze unit F2 (compiler boundary cleanup):
 
 namespace StageInterfaceControls.BoundaryCleanup
 
-open Concrete.Contracts
+open Concrete.Contracts ConcreteSpec.Transition
 open Concrete.Interfaces
 open Concrete.Backend
 open Concrete.Backend.LLVM

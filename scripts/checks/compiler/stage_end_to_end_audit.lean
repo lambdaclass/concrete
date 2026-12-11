@@ -80,6 +80,13 @@ private theorem directPrefix_foldPasses {slice : Slice} {profile : Profile} {k :
   | nil => exact .done
   | cons _ _ ih => exact .next (Or.inr rfl) rfl ih
 
+private theorem directPrefix_foldMeteredPasses {slice : Slice} {profile : Profile}
+    (ps : List (MeteredPass (sliceLoweringLanguage slice) profile)) :
+    DirectPrefix (foldMeteredPasses (language := sliceLanguage slice) ps) := by
+  induction ps with
+  | nil => exact .done
+  | cons _ _ ih => exact .next (Or.inr rfl) rfl ih
+
 example (slice : Slice) (profile : Profile) (passes : Passes slice profile) (route : Route) :
     FixedTrust slice profile (Registry.pipeline passes route).pipeline := by
   obtain ⟨backend, target, slots, bytes, maxWork⟩ := profile
@@ -90,6 +97,7 @@ example (slice : Slice) (profile : Profile) (passes : Passes slice profile) (rou
       | apply FixedTrust.step (Or.inl rfl) rfl
       | apply FixedTrust.step (Or.inr rfl) rfl
       | apply fixedTrust_append (directPrefix_foldPasses _)
+      | apply fixedTrust_append (directPrefix_foldMeteredPasses _)
 
 -- Existing negative controls (preserved across the freeze schema upgrade).
 private abbrev Model := CoreLanguage

@@ -5,7 +5,7 @@ import Concrete.Memory.SSARenamingSim.Program
 namespace ConcreteChecks.SSARenaming
 
 open Concrete Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
-open Concrete.Contracts (Steps)
+open ConcreteSpec.Transition (Steps)
 open Concrete.Memory.ReferenceSSA Concrete.Memory.SSARenaming
 open Concrete.Memory.SSARenamingCheck (CheckedProgramRenaming)
 open StageInterfaceControls.EntryReentry (profile low L base origin u8)
@@ -19,8 +19,8 @@ private def loweredOutput (m : Mem)
 
 private theorem loweredOutputBuilt (m : Mem)
     (lowered : (Register.lowerFunctions m.storage m.functions).toOption.isSome = true)
-    (accepted : (edge.run m).isOk = true) :
-    edge.run m = .ok (loweredOutput m lowered) :=
+    (accepted : (buildSSA m).isOk = true) :
+    buildSSA m = .ok (loweredOutput m lowered) :=
   buildSSA_eq_candidate (memory := m)
     (except_eq_ok_get (Register.lowerFunctions m.storage m.functions) lowered) accepted
 
@@ -161,7 +161,7 @@ private theorem rBranch₂ : ∀ n mode, rView.StepOutcome rGuard₂ n mode ↔ 
 
 /-- The registered residual-add output has a closed run returning 6. -/
 theorem residualRun :
-    ∃ output last, edge.run residualInput = .ok output ∧
+    ∃ output last, buildSSA residualInput = .ok output ∧
       ClosedRun ssaSem output (output.regView (language := L)).entryState last (returned 6) := by
   refine ⟨residualOutput, rEnd, residualBuilt.1, ?_⟩
   have step₀ := closedTick (s := residualOutput) rfl rfl rPrologue
@@ -237,7 +237,7 @@ private abbrev explicitSource := (openVirtual explicitOpened 1).advance
 private abbrev explicitSum := setVirtual explicitSource 0 (byte 1)
 private abbrev explicitSaved := setVirtual explicitSum 1 (bool true)
 
-private theorem explicitOverflowBuilt : edge.run explicitOverflowInput = .ok explicitOutput :=
+private theorem explicitOverflowBuilt : buildSSA explicitOverflowInput = .ok explicitOutput :=
   loweredOutputBuilt explicitOverflowInput explicitOverflowLowered (by decide +kernel)
 
 private theorem explicitSkipBegin {program : CheckedProgramRenaming explicitOverflowInput explicitOutput}
@@ -355,7 +355,7 @@ private theorem explicitSourceSafe :
 /-- A direct Memory overflow instruction writes two already-live virtual
 destinations. The registered producer's simulated tick preserves the overflow flag. -/
 theorem explicitOverflowTick :
-    edge.run explicitOverflowInput = .ok explicitOutput ∧
+    buildSSA explicitOverflowInput = .ok explicitOutput ∧
     explicitSource.live.contains ⟨0⟩ = true ∧ explicitSource.live.contains ⟨1⟩ = true ∧
     ∃ targetNext, explicitOverflowInput.StepOutcome explicitSource explicitSaved.advance false ∧
       explicitView.StepOutcome explicitHead targetNext false ∧
@@ -462,7 +462,7 @@ private theorem trapState :
 
 /-- Overflow takes the true edge even when the initialized destination forbids writes. -/
 theorem residualTrueEdge :
-    edge.inputInvariant trapInput ∧ edge.run trapInput = .ok trapOutput ∧
+    edge.inputInvariant trapInput ∧ buildSSA trapInput = .ok trapOutput ∧
     Steps (memSem.step trapInput) (trapInput.entryState (language := L)) trapSource ∧
     trapInput.loadValue trapSource (virtualByte 0) = some (byte 7) ∧
     trapInput.authorizeWrite trapSource (virtualByte 0) = none ∧
@@ -483,7 +483,7 @@ theorem residualTrueEdge :
       exact ⟨rfl, bool true, trapGuard, true, rfl, rfl, [], trapGuard, _, rfl, rfl, rfl, .nil _⟩
   obtain ⟨_, _, _, _, rename⟩ := initializedTrapRenaming
   have traced := rename.step trapState ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ add branch
-  have built : edge.run trapInput = .ok trapOutput :=
+  have built : buildSSA trapInput = .ok trapOutput :=
     registeredCandidate (by with_unfolding_all rfl) (by kernel_rfl) (by decide +kernel)
   refine ⟨?_, built, trapSourceReachable, rfl, rfl, add, branch, ?_⟩
   · letI := L.typeDecidableEq
@@ -532,7 +532,7 @@ private def physicalTrapEnd : State := atPoint physicalTrapGuard ⟨1⟩ 0
 /-- The registered producer traps on overflow with a materialized destination.
 The true edge observes the trap while the destination remains uninitialized. -/
 theorem residualMaterializedTrueEdge :
-    edge.inputInvariant physicalTrapInput ∧ edge.run physicalTrapInput = .ok physicalTrapOutput ∧
+    edge.inputInvariant physicalTrapInput ∧ buildSSA physicalTrapInput = .ok physicalTrapOutput ∧
     Steps (memSem.step physicalTrapInput) physicalTrapStart physicalTrapSource ∧
     Steps (ssaSem.step physicalTrapOutput) physicalTrapView.entryState physicalTrapEnd ∧
     physicalTrapInput.instructionTrap physicalTrapSource physicalTrapAdd = some .overflow ∧
@@ -540,7 +540,7 @@ theorem residualMaterializedTrueEdge :
       physicalTrapInput.terminalObservation physicalTrapSource ∧
     physicalTrapEnd.bytes = physicalTrapTarget.bytes ∧
     ¬ (⟨0⟩ : PlaceId) ∈ physicalTrapEnd.initialized := by
-  have built : edge.run physicalTrapInput = .ok physicalTrapOutput :=
+  have built : buildSSA physicalTrapInput = .ok physicalTrapOutput :=
     loweredOutputBuilt physicalTrapInput physicalTrapLowered (by decide +kernel)
   refine ⟨?_, built, ?_, ?_, by with_unfolding_all rfl, by with_unfolding_all rfl, rfl, by decide⟩
   · letI := L.typeDecidableEq
@@ -971,7 +971,7 @@ private theorem mixedLoadedRenaming :
 register definition and the checked add. At the add the right operand still
 reads the original register, and the executed load supplies the left value. -/
 theorem residualLoadedWithLiveVirtual :
-    edge.run mixedLoadedInput = .ok mixedLoadedOutput ∧ mixedLoadedOutput.WF (language := L) ∧
+    buildSSA mixedLoadedInput = .ok mixedLoadedOutput ∧ mixedLoadedOutput.WF (language := L) ∧
     ssaSem.finite mixedLoadedOutput mixedAtAdd ∧
     mixedAtAdd.instruction = 5 ∧
     mixedLoadedView.metaView.loadValue mixedAtAdd (virtualByte 4) = some (byte 130) ∧

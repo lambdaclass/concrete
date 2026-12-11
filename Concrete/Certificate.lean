@@ -1475,21 +1475,13 @@ return 250 + 6;
 }
 "#.toUTF8).toOption.get (by rfl)
 
-/-- A registered run the kernel evaluates, with the parser run from the certified sparse engine
-(`Driver.KernelEval.carriers_of_sparse`), to carriers satisfying `test`. -/
+/-- A registered run of the production bundle the kernel evaluates to carriers satisfying `test`
+(`Driver.KernelEval.carriers_of_test`). -/
 private theorem carriers_of_eval {profile : Interfaces.Profile} {route : Interfaces.Route}
     {input : Stages.Input} {test : Driver.Carriers ConcreteSpec.StageInterface.slice0 profile → Bool}
-    (h : (match Driver.KernelEval.carriersSparse (Driver.production profile) route input.stageSource with
-      | some (.ok c) => test c
-      | _ => false) = true) :
-    ∃ c, Driver.carriers (Driver.production profile) route input.stageSource = .ok c ∧ test c = true := by
-  revert h
-  cases sparse : Driver.KernelEval.carriersSparse (Driver.production profile) route input.stageSource with
-  | none => intro h; cases h
-  | some result =>
-    cases result with
-    | error _ => intro h; cases h
-    | ok c => intro h; exact ⟨c, Driver.KernelEval.carriers_of_sparse sparse, h⟩
+    (h : Driver.KernelEval.carriersTest (Driver.production profile) route input.stageSource test = true) :
+    ∃ c, Driver.carriers (Driver.production profile) route input.stageSource = .ok c ∧ test c = true :=
+  Driver.KernelEval.carriers_of_test h
 
 /-- The carriers of a successful run are determined by it. -/
 private theorem carriers_unique {profile : Interfaces.Profile} {route : Interfaces.Route}
@@ -3038,7 +3030,7 @@ example : changedByNote.decode noteBytes = changedByNote.decode answerImage ∧
     instantObserves _ _
   obtain ⟨state, finite, returned⟩ := observed
   obtain ⟨_, _, linkedResult, _⟩ := refines.1 state _ finite returned
-  have conflict : (42 : UInt8) = 1 := (Contracts.Observation.returned.inj linkedResult).1
+  have conflict : (42 : UInt8) = 1 := (ConcreteSpec.Transition.Observation.returned.inj linkedResult).1
   exact (by decide : (42 : UInt8) ≠ 1) conflict
 
 /-- Suppressing launch admission in the model cannot make replay vacuous. -/

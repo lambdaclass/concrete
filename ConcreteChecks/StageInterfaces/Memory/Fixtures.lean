@@ -55,6 +55,8 @@ def returningMemory (project : Project) : Memory testLowering testProfile :=
 
 abbrev zeroLanguage : CoreLanguage :=
   {testLanguage with
+    zeroSizedConstructor := fun _ _ _ _ => false
+    zeroSizedConstructorSound := fun _ _ _ _ h => absurd h Bool.false_ne_true
     operands := {testLanguage.operands with isCopy := fun _ => false}
     safety := fun _ => []
     layout := fun _ _ _ => some ⟨0, 1, .nil⟩
@@ -94,6 +96,8 @@ def splitField : FieldId := ⟨.struct ⟨Exec.Demo.mainF.module, ⟨"record"⟩
 
 abbrev splitLanguage : CoreLanguage :=
   {zeroLanguage with
+    zeroSizedConstructor := fun _ _ _ _ => false
+    zeroSizedConstructorSound := fun _ _ _ _ h => absurd h Bool.false_ne_true
     fieldType := fun _ _ => some ()
     activeFields := fun _ _ _ => some [splitField]}
 
@@ -118,11 +122,15 @@ def projectedStorePlace : MemoryPlace Unit () :=
 
 abbrev projectedLanguage : CoreLanguage :=
   {testLanguage with
+    zeroSizedConstructor := fun _ _ _ _ => false
+    zeroSizedConstructorSound := fun _ _ _ _ h => absurd h Bool.false_ne_true
     fieldType := fun _ _ => some ()
     layout := fun _ _ _ => some ⟨1, 1, .cons splitField 0 (.scalar 1 1) .nil⟩}
 
 abbrev linearProjectedLanguage : CoreLanguage :=
   {projectedLanguage with
+    zeroSizedConstructor := fun _ _ _ _ => false
+    zeroSizedConstructorSound := fun _ _ _ _ h => absurd h Bool.false_ne_true
     operands := {projectedLanguage.operands with isCopy := fun _ => false}
     literal := fun _ _ => none
     literalCopy := by intros; contradiction
@@ -130,6 +138,8 @@ abbrev linearProjectedLanguage : CoreLanguage :=
 
 abbrev projectedZeroLanguage : CoreLanguage :=
   {splitLanguage with
+    zeroSizedConstructor := fun _ _ _ _ => false
+    zeroSizedConstructorSound := fun _ _ _ _ h => absurd h Bool.false_ne_true
     operands := {splitLanguage.operands with isCopy := fun _ => true}
     literalCopy := by intros; rfl
     safety := fun _ => []
@@ -149,6 +159,8 @@ def resolvedStore (range : Hybrid.Range) : OperationAddress Unit :=
 
 abbrev erasureLanguage : CoreLanguage :=
   {zeroLanguage with
+    zeroSizedConstructor := fun _ _ _ _ => false
+    zeroSizedConstructorSound := fun _ _ _ _ h => absurd h Bool.false_ne_true
     operands := testLanguage.operands
     safety := fun _ => []
     layout := fun _ _ _ => some ⟨1, 1, .nil⟩
@@ -213,7 +225,9 @@ end StageInterfaceControls
 #guard_msgs (drop info) in #print axioms StageInterfaceControls.backingAfter.eq_1
 #guard_msgs (drop info) in #print axioms StageInterfaceControls.backingBefore.eq_1
 #guard_msgs (drop info) in #print axioms StageInterfaceControls.backingRange.eq_1
+#guard_msgs (drop info) in #print axioms StageInterfaceControls.erasureSource.eq_1
 #guard_msgs (drop info) in #print axioms StageInterfaceControls.immediateReturn.eq_1
+#guard_msgs (drop info) in #print axioms StageInterfaceControls.shadowMIR.eq_1
 #guard_msgs (drop info) in #print axioms StageInterfaceControls.storeBefore.eq_1
 #guard_msgs (drop info) in #print axioms StageInterfaceControls.storeInitial.eq_1
 #guard_msgs (drop info) in #print axioms StageInterfaceControls.storePlace.eq_1

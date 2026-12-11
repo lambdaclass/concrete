@@ -34,7 +34,7 @@ abbrev ssaExecution := SSA.Execution (language := testLanguage)
 private def helperState : MemoryRegisters testLanguage testProfile :=
   {storeInitial with frame := callee, callers := [⟨storeInitial.advance.toMemoryFrame, none⟩]}
 
-def helperTrap (kind : TrapKind) : Concrete.Contracts.Observation :=
+def helperTrap (kind : TrapKind) : ConcreteSpec.Transition.Observation :=
   .trapped 134 kind ⟨⟨testSite.id⟩, ⟨mainSourcePath.render.text, span.line, span.col⟩⟩
     (trapDiagnostic tabProject kind testSite span)
 
@@ -166,13 +166,13 @@ example :
   obtain ⟨q, reached, result, _⟩ := (lowered.2.2.2.2.2.2 safe).1 helperState (helperTrap .abort)
     ⟨storeInitial, SSA.execution_initial_iff.mpr (by with_unfolding_all rfl), .cons targetTick (.nil _)⟩ targetResult
   rcases limits q reached with rfl | rfl
-  · have absent : (none : Option Concrete.Contracts.Observation) = some (helperTrap .abort) := by
+  · have absent : (none : Option ConcreteSpec.Transition.Observation) = some (helperTrap .abort) := by
       with_unfolding_all exact result
     cases absent
   · have wrong : some (helperTrap .divisionByZero) = some (helperTrap .abort) := by
       with_unfolding_all exact result
     have eq := Option.some.inj wrong
-    change Concrete.Contracts.Observation.trapped _ _ _ _ = _ at eq
+    change ConcreteSpec.Transition.Observation.trapped _ _ _ _ = _ at eq
     cases eq
 
 -- The reachable-helper trap substitution above has a positive counterpart

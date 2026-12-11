@@ -8,7 +8,7 @@ The runtime entry is fixed: it calls the body and then
 
 * exits with the word if it is below 256;
 * otherwise writes the diagnostic line at index `word - 256` to descriptor 2 (looping on partial
-  writes, ignoring write errors) and exits 134 (`ConcreteSpec.Observe.Observation.status`);
+  writes, ignoring write errors) and exits 134 (`ConcreteSpec.Transition.trapStatus`);
 * on a word that encodes nothing, writes `invalidLine` and aborts.
 
 This frozen leaf renders that fixed runtime entry from ordered, newline-terminated diagnostic

@@ -54,7 +54,7 @@ abbrev earlyFixtureLanguage := sliceLanguage slice0
 private def returnViewCore (n : Nat) := AdmissionView.zero ⟨[], .lit n, ⟨18, 28, 1, 19, ⟨0⟩⟩, resultSpan⟩
 
 def elaboratedReturn (n : Nat) : CoreInput earlyFixtureLanguage :=
-  ⟨elaborationSource.project, early, .straightLine (returnViewCore n) rfl⟩
+  (CoreInput.packRawWithWork elaborationSource.project early (returnViewCore n) rfl).finish
 
 def pendingLiteral (n : Nat) : AdmissionInput earlyFixtureLanguage :=
   .pending elaborationSource.project (.zero (literalProgram n)) rfl
@@ -135,7 +135,7 @@ theorem returnedCoreWF (n : Nat) : (elaboratedReturn n).WF := by
     change (site, op) ∈ [(⟨0⟩, .expression (.read (.literal (.int .u8 n))))] at member
     cases List.mem_singleton.mp member
     trivial
-  · intro location member
+  · refine ⟨AdmissionView.zero_slotsWF _, fun location member => ?_⟩
     change location ∈ [resultSpan] at member
     cases List.mem_singleton.mp member
     exact ⟨⟨⟨0⟩, 25, 27, by decide, 1, 26, by decide, by decide⟩, _, rfl, rfl, by decide, rfl, rfl, rfl, rfl⟩

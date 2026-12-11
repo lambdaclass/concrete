@@ -21,7 +21,7 @@ against the frozen stage interfaces and production `Concrete.Core.LowerMIR` /
    - Slice 1 empty-linear nominal construct + move + destructure + immediate dead
      construct-destructure (`let Token {} = Token {};`), checking `MIR.HandoffWF`,
      `DeclarationsWF`, 0-byte `Materializable`, boundary origin preservation, and exit `7`
-   - Slice 1 explicit `abort`, checking `.trap .abort` observation with exact site and stderr
+   - Slice 1 explicit `abort`, checking the `.trapped .abort` observation with exact site and stderr
 3. Rejected wrong-compiler mutants (`¬ (registry mutant).<edge>.Validated`) for:
    - `lowerCore` altering return value (`42` → `43`) on `slice0`
    - `lowerCore` emitting a spurious `.discharged` check when `discharges = []`
@@ -47,7 +47,7 @@ open ConcreteSpec.Core.SourcePathSpan
 open ConcreteSpec.StageInterface
 open ConcreteSpec.StageGrammar
 open Concrete
-open Concrete.Contracts
+open Concrete.Contracts ConcreteSpec.Transition
 open Concrete.Interfaces
 
 /-! ### Compilation profiles and production pass bundles -/
@@ -136,14 +136,14 @@ theorem sliceOne_lcb_lowerUnchecked_validated :
 private def fixtureSourceText : String :=
   "fn main() -> u8 { let a: u8 = 255 + 1; return a; }"
 
-private def fixtureProject : Project :=
+def fixtureProject : Project :=
   Project.singleton mainSourcePath (SourceText.ofBytes fixtureSourceText.toUTF8.data.toList)
 
-private def spanMain : Surface0.Span := ⟨18, 37, 1, 19, ⟨0⟩⟩
-private def spanDecl : Surface0.Span := ⟨22, 23, 1, 23, ⟨0⟩⟩
-private def spanLeft : Surface0.Span := ⟨30, 33, 1, 31, ⟨0⟩⟩
-private def spanRight : Surface0.Span := ⟨36, 37, 1, 37, ⟨0⟩⟩
-private def spanRet : Surface0.Span := ⟨39, 48, 1, 40, ⟨0⟩⟩
+def spanMain : Surface0.Span := ⟨18, 37, 1, 19, ⟨0⟩⟩
+def spanDecl : Surface0.Span := ⟨22, 23, 1, 23, ⟨0⟩⟩
+def spanLeft : Surface0.Span := ⟨30, 33, 1, 31, ⟨0⟩⟩
+def spanRight : Surface0.Span := ⟨36, 37, 1, 37, ⟨0⟩⟩
+def spanRet : Surface0.Span := ⟨39, 48, 1, 40, ⟨0⟩⟩
 
 private theorem spanMain_binds : ∃ span, (surfaceFileSpan spanMain).Binds fixtureProject span :=
   ⟨⟨⟨0⟩, 18, 37, by decide, 1, 19, by decide, by decide⟩, _, rfl, rfl, by decide, rfl, rfl, rfl, rfl⟩
@@ -276,17 +276,10 @@ private theorem traceSafe_sound {language : CoreLanguage} (m : MachineProgram la
               exact ih next state _ kind site hsafe rest trapped
             | prim s _ _ => rw [hst] at s; cases s
 
-private def viewReadSpans : AdmissionView → List Surface0.Span
-  | .zero p => p.resultSpan :: p.bindings.flatMap fun b =>
-      match b with
-      | ⟨⟨_, .atom _⟩, span, _, _, _⟩ => [span]
-      | ⟨⟨_, .add _ _⟩, _, _, (ls, rs), _⟩ => [ls, rs]
-  | .one _ => []
+def mkCore (v : AdmissionView) : CoreInput (sliceLanguage v.slice) :=
+  (CoreInput.ofPrepared fixtureProject v rfl)
 
-private def mkCore (v : AdmissionView) : CoreInput (sliceLanguage v.slice) :=
-  ⟨fixtureProject, v.slice, .straightLine v rfl⟩
-
-private theorem mkCore_represents (v : AdmissionView) : v.Represents (mkCore v) :=
+theorem mkCore_represents (v : AdmissionView) : v.Represents (mkCore v) :=
   ⟨rfl, rfl, rfl⟩
 
 private theorem mkCore_wf (v : AdmissionView) (fuel : Nat)
@@ -297,10 +290,11 @@ private theorem mkCore_wf (v : AdmissionView) (fuel : Nat)
     (hsafe : traceSafe v.execution fuel v.execution.initial = true)
     (horigs : v.execution.origins.all (fun p => p.1 == p.2.operation && knownFileSpan p.2.lexical) = true)
     (hargs : v.execution.operations.all (fun p => match p.2 with | .expression _ | .abort => true | _ => false) = true)
-    (hdiag : (List.map Prod.snd v.located.declarations ++ v.located.bindings.map (·.declarationSpan) ++
-        viewReadSpans v).all knownSpan = true) :
+    (hslots : v.located.bindings.all (fun b => b.operandSpans.length == b.statement.reads.length &&
+      (!b.statement.constructs || b.constructorSpan.isSome)) = true)
+    (hdiag : v.located.diagnosticSpans.all knownSpan = true) :
     (mkCore v).WF := by
-  refine ⟨⟨hnodupOrig, hnodupOps, hnodupKeys, ?_, ?_, ?_⟩, ?_, ?_⟩
+  refine ⟨⟨hnodupOrig, hnodupOps, hnodupKeys, ?_, ?_, ?_⟩, ?_, ?_, ?_⟩
   · intro site op hmem
     have hb := List.all_eq_true.mp hops (site, op) hmem
     cases hl : AList.lookup v.execution.origins site with
@@ -317,32 +311,12 @@ private theorem mkCore_wf (v : AdmissionView) (fuel : Nat)
     cases op with
     | expression _ | abort => trivial
     | call _ _ | primitive _ _ => cases hb
+  · intro b hb
+    have hb := List.all_eq_true.mp hslots b hb
+    simp only [Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at hb
+    exact ⟨hb.1, fun hc => hb.2.resolve_left (by simp [hc])⟩
   · intro loc hmem
-    have hdiag' := List.all_eq_true.mp hdiag
-    apply knownSpan_binds
-    cases v with
-    | one _ => exact hdiag' loc hmem
-    | zero p =>
-      refine hdiag' loc ?_
-      have hflat : p.bindings.flatMap (fun b =>
-          (match b with
-          | ⟨⟨_, .atom a⟩, span, _, _, _⟩ => [(a.toCore, span)]
-          | ⟨⟨_, .add l r⟩, _, _, (ls, rs), _⟩ => [(l.toCore, ls), (r.toCore, rs)]).map Prod.snd) =
-          p.bindings.flatMap (fun b =>
-            match b with
-            | ⟨⟨_, .atom _⟩, span, _, _, _⟩ => [span]
-            | ⟨⟨_, .add _ _⟩, _, _, (ls, rs), _⟩ => [ls, rs]) := by
-        congr 1; funext b
-        rcases b with ⟨⟨_, e⟩, _, _, _, _⟩
-        cases e <;> rfl
-      change loc ∈ List.map Prod.snd (AdmissionView.zero p).located.declarations ++
-        (AdmissionView.zero p).located.bindings.map (·.declarationSpan) ++
-        (p.resultSpan :: p.bindings.flatMap (fun b =>
-          (match b with
-          | ⟨⟨_, .atom a⟩, span, _, _, _⟩ => [(a.toCore, span)]
-          | ⟨⟨_, .add l r⟩, _, _, (ls, rs), _⟩ => [(l.toCore, ls), (r.toCore, rs)]).map Prod.snd)) at hmem
-      rw [hflat] at hmem
-      exact hmem
+    exact knownSpan_binds (List.all_eq_true.mp hdiag loc hmem)
 
 /-- Derive `CoreInput.UncheckedWF` directly from `WF` and the decidable static checker
 `ConcreteSpec.checkProgramWith .runtime`. -/
@@ -360,11 +334,11 @@ private theorem mkCore_uncheckedWF (v : AdmissionView) (hwf : (mkCore v).WF)
 extract the exact unique observation of any lowered MIR directly from `ConcreteSpec.run`. -/
 private theorem mir_observes_exact {v : AdmissionView} {profile : Profile}
     {discharges : Discharges (sliceLanguage v.slice)} {mir : MIR (sliceLoweringLanguage v.slice) profile}
-    {obs : Concrete.Contracts.Observation}
+    {obs : ConcreteSpec.Transition.Observation}
     (hunchecked : (mkCore v).UncheckedWF)
     (hdisch : ValidDischarges (mkCore v) discharges)
     (hok : Concrete.Core.LowerMIR.lowerWith (mkCore v) discharges = .ok mir)
-    (hobsSpec : IntegratedCore.Agreement.Observable (mkCore v) v.program
+    (hobsSpec : IntegratedCore.Agreement.Observable (mkCore v)
       (ConcreteSpec.run v.program (v.program.body.length + 1)) obs) :
     (MIR.Execution (language := sliceLanguage v.slice)).observes mir obs := by
   obtain ⟨_, coreObs, hcoreObsable, hcoreIff⟩ :=
@@ -373,12 +347,8 @@ private theorem mir_observes_exact {v : AdmissionView} {profile : Profile}
     unfold IntegratedCore.Agreement.Observable at hobsSpec hcoreObsable
     generalize ConcreteSpec.run v.program (v.program.body.length + 1) = out at hobsSpec hcoreObsable
     cases out with
-    | exit _ => exact hobsSpec.trans hcoreObsable.symm
-    | aborted _ => exact Option.some.inj (hobsSpec.symm.trans hcoreObsable)
+    | done _ => exact Option.some.inj (hobsSpec.symm.trans hcoreObsable)
     | stuck _ | outOfFuel => exact False.elim hobsSpec
-    | trap k =>
-      cases k with
-      | arithmeticOverflow => exact Option.some.inj (hobsSpec.symm.trans hcoreObsable)
   subst hobsEq
   exact (Concrete.Core.LowerMIR.lowerWith_observes_iff hunchecked hdisch hok obs).mpr
     ((hcoreIff obs).mpr rfl)
@@ -386,7 +356,7 @@ private theorem mir_observes_exact {v : AdmissionView} {profile : Profile}
 /-- Extract `CoreInput.Execution.observes` from `LowersCore` and a MIR observation. -/
 private theorem core_observes_of_lowersCore {slice : Slice} {profile : Profile}
     {input : Admitted (sliceLanguage slice)} {mir : MIR (sliceLoweringLanguage slice) profile}
-    {obs : Concrete.Contracts.Observation}
+    {obs : ConcreteSpec.Transition.Observation}
     (hsafe : ProgramSafe CoreInput.Execution input.core)
     (hlow : LowersCore (language := sliceLanguage slice) input mir)
     (hobs : (MIR.Execution (language := sliceLanguage slice)).observes mir obs) :
@@ -426,10 +396,22 @@ private def ret0View : AdmissionView :=
 
 /-- Slice 0 overflowing fixture: `let v0 = 255 + 1; return v0;` (refused by checked admission,
 accepted by unchecked typing, traps with status 134 `.overflow` at site `⟨0⟩`). -/
-private def overflowView : AdmissionView :=
+def overflowView : AdmissionView :=
   .zero {
     bindings := [⟨⟨⟨0⟩, .add (.lit 255) (.lit 1)⟩, spanMain, spanDecl, (spanLeft, spanRight), .unnamed none⟩]
     ret := .var ⟨0⟩
+    returnSpan := spanRet
+    resultSpan := spanRet
+  }
+
+/-- Slice 0 two-binder fixture: `let v0 = 255 + 1; let v1 = v0; return v1;`. Both binders are
+used (OWN-5); unchecked typing accepts it and it traps at site `⟨0⟩`. The owner-correspondence
+controls (`Core/Ownership.lean`) lower it. -/
+def ownerPairView : AdmissionView :=
+  .zero {
+    bindings := [⟨⟨⟨0⟩, .add (.lit 255) (.lit 1)⟩, spanMain, spanDecl, (spanLeft, spanRight), .unnamed none⟩,
+      ⟨⟨⟨1⟩, .atom (.var ⟨0⟩)⟩, spanRet, spanDecl, (), .unnamed none⟩]
+    ret := .var ⟨1⟩
     returnSpan := spanRet
     resultSpan := spanRet
   }
@@ -442,12 +424,13 @@ private def nominalView : AdmissionView :=
   .one {
     declarations := [(tokenName, spanDecl)]
     bindings := [
-      ⟨.bind (.name ⟨0⟩) (.nominal tokenName) (.construct tokenName), spanMain, spanDecl, .unnamed none⟩,
-      ⟨.bind (.name ⟨1⟩) (.nominal tokenName) (.move ⟨0⟩), spanMain, spanDecl, .unnamed none⟩,
-      ⟨.destructure tokenName (.move ⟨1⟩), spanMain, spanDecl, .unnamed none⟩,
-      ⟨.destructure tokenName (.construct tokenName), spanMain, spanDecl, .unnamed none⟩
+      ⟨.bind (.name ⟨0⟩) (.nominal tokenName) (.construct tokenName), spanMain, spanDecl, [], .unnamed none,
+        some spanMain⟩,
+      ⟨.bind (.name ⟨1⟩) (.nominal tokenName) (.move ⟨0⟩), spanMain, spanDecl, [spanMain], .unnamed none, none⟩,
+      ⟨.destructure tokenName (.move ⟨1⟩), spanMain, spanDecl, [spanMain], .unnamed none, none⟩,
+      ⟨.destructure tokenName (.construct tokenName), spanMain, spanDecl, [], .unnamed none, some spanMain⟩
     ]
-    ending := .ret (.lit 7)
+    ending := .ret (.lit 7) spanRet
     endSpan := spanRet
   }
 
@@ -456,7 +439,7 @@ private def nominal8View : AdmissionView :=
   .one {
     declarations := [(tokenName, spanDecl)]
     bindings := []
-    ending := .ret (.lit 8)
+    ending := .ret (.lit 8) spanRet
     endSpan := spanRet
   }
 
@@ -474,42 +457,42 @@ private def ret0OneView : AdmissionView :=
   .one {
     declarations := []
     bindings := []
-    ending := .ret (.lit 0)
+    ending := .ret (.lit 0) spanRet
     endSpan := spanRet
   }
 
 private def addOkCore : CoreInput (sliceLanguage slice0) := mkCore addOkView
 private def add43Core : CoreInput (sliceLanguage slice0) := mkCore add43View
 private def ret0Core : CoreInput (sliceLanguage slice0) := mkCore ret0View
-private def overflowCore : CoreInput (sliceLanguage slice0) := mkCore overflowView
+def overflowCore : CoreInput (sliceLanguage slice0) := mkCore overflowView
 private def nominalCore : CoreInput (sliceLanguage sliceOne) := mkCore nominalView
 private def nominal8Core : CoreInput (sliceLanguage sliceOne) := mkCore nominal8View
 private def abortCore : CoreInput (sliceLanguage sliceOne) := mkCore abortView
 private def ret0OneCore : CoreInput (sliceLanguage sliceOne) := mkCore ret0OneView
 
 private theorem addOkCore_wf : addOkCore.WF :=
-  mkCore_wf addOkView 20 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+  mkCore_wf addOkView 20 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
 
 private theorem add43Core_wf : add43Core.WF :=
-  mkCore_wf add43View 20 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+  mkCore_wf add43View 20 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
 
 private theorem ret0Core_wf : ret0Core.WF :=
-  mkCore_wf ret0View 20 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+  mkCore_wf ret0View 20 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
 
 private theorem overflowCore_wf : overflowCore.WF :=
-  mkCore_wf overflowView 20 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+  mkCore_wf overflowView 20 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
 
 private theorem nominalCore_wf : nominalCore.WF :=
-  mkCore_wf nominalView 40 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+  mkCore_wf nominalView 40 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
 
 private theorem nominal8Core_wf : nominal8Core.WF :=
-  mkCore_wf nominal8View 20 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+  mkCore_wf nominal8View 20 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
 
 private theorem abortCore_wf : abortCore.WF :=
-  mkCore_wf abortView 20 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+  mkCore_wf abortView 20 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
 
 private theorem ret0OneCore_wf : ret0OneCore.WF :=
-  mkCore_wf ret0OneView 20 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+  mkCore_wf ret0OneView 20 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
 
 private theorem addOkCore_uncheckedWF : addOkCore.UncheckedWF :=
   mkCore_uncheckedWF addOkView addOkCore_wf (by decide)
@@ -520,8 +503,16 @@ private theorem add43Core_uncheckedWF : add43Core.UncheckedWF :=
 private theorem ret0Core_uncheckedWF : ret0Core.UncheckedWF :=
   mkCore_uncheckedWF ret0View ret0Core_wf (by decide)
 
-private theorem overflowCore_uncheckedWF : overflowCore.UncheckedWF :=
+theorem overflowCore_uncheckedWF : overflowCore.UncheckedWF :=
   mkCore_uncheckedWF overflowView overflowCore_wf (by decide)
+
+def ownerPairCore : CoreInput (sliceLanguage slice0) := mkCore ownerPairView
+
+theorem ownerPairCore_uncheckedWF : ownerPairCore.UncheckedWF :=
+  mkCore_uncheckedWF ownerPairView
+    (mkCore_wf ownerPairView 20 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+      (by decide) (by decide) (by decide))
+    (by decide)
 
 private theorem nominalCore_uncheckedWF : nominalCore.UncheckedWF :=
   mkCore_uncheckedWF nominalView nominalCore_wf (by decide)
@@ -643,60 +634,60 @@ private theorem abortAdmitted_valid : abortAdmitted.Valid := by
 
 /-! ### Expected exact observations for each fixture -/
 
-private def overflowExpectedObs : Concrete.Contracts.Observation :=
+private def overflowExpectedObs : ConcreteSpec.Transition.Observation :=
   .trapped 134 .overflow
     ⟨⟨0⟩, ⟨mainSourcePath.render.text, 1, 19⟩⟩
     (trapDiagnostic fixtureProject .overflow ⟨0⟩ (surfaceFileSpan spanMain))
 
-private def abortExpectedObs : Concrete.Contracts.Observation :=
+private def abortExpectedObs : ConcreteSpec.Transition.Observation :=
   .trapped 134 .abort
     ⟨⟨0⟩, ⟨mainSourcePath.render.text, 1, 40⟩⟩
     (trapDiagnostic fixtureProject .abort ⟨0⟩ (surfaceFileSpan spanRet))
 
 private theorem addOk_observable :
-    IntegratedCore.Agreement.Observable addOkCore addOkView.program
+    IntegratedCore.Agreement.Observable addOkCore
       (ConcreteSpec.run addOkView.program (addOkView.program.body.length + 1))
       (.returned 42 ByteArray.empty) := by
   rfl
 
 private theorem add43_observable :
-    IntegratedCore.Agreement.Observable add43Core add43View.program
+    IntegratedCore.Agreement.Observable add43Core
       (ConcreteSpec.run add43View.program (add43View.program.body.length + 1))
       (.returned 43 ByteArray.empty) := by
   rfl
 
 private theorem ret0_observable :
-    IntegratedCore.Agreement.Observable ret0Core ret0View.program
+    IntegratedCore.Agreement.Observable ret0Core
       (ConcreteSpec.run ret0View.program (ret0View.program.body.length + 1))
       (.returned 0 ByteArray.empty) := by
   rfl
 
 private theorem overflow_observable :
-    IntegratedCore.Agreement.Observable overflowCore overflowView.program
+    IntegratedCore.Agreement.Observable overflowCore
       (ConcreteSpec.run overflowView.program (overflowView.program.body.length + 1))
       overflowExpectedObs := by
   rfl
 
 private theorem nominal_observable :
-    IntegratedCore.Agreement.Observable nominalCore nominalView.program
+    IntegratedCore.Agreement.Observable nominalCore
       (ConcreteSpec.run nominalView.program (nominalView.program.body.length + 1))
       (.returned 7 ByteArray.empty) := by
   rfl
 
 private theorem nominal8_observable :
-    IntegratedCore.Agreement.Observable nominal8Core nominal8View.program
+    IntegratedCore.Agreement.Observable nominal8Core
       (ConcreteSpec.run nominal8View.program (nominal8View.program.body.length + 1))
       (.returned 8 ByteArray.empty) := by
   rfl
 
 private theorem abort_observable :
-    IntegratedCore.Agreement.Observable abortCore abortView.program
+    IntegratedCore.Agreement.Observable abortCore
       (ConcreteSpec.run abortView.program (abortView.program.body.length + 1))
       abortExpectedObs := by
   rfl
 
 private theorem ret0One_observable :
-    IntegratedCore.Agreement.Observable ret0OneCore ret0OneView.program
+    IntegratedCore.Agreement.Observable ret0OneCore
       (ConcreteSpec.run ret0OneView.program (ret0OneView.program.body.length + 1))
       (.returned 0 ByteArray.empty) := by
   rfl
@@ -973,8 +964,9 @@ theorem mutant_lowerCore_wrong_return (profile : Profile) :
   obtain ⟨hsafe, coreObs, hcoreObsable, hcoreIff⟩ :=
     IntegratedCore.Agreement.unchecked_agreement addOkCore_uncheckedWF addOkView (mkCore_represents addOkView)
   have hcore43 := core_observes_of_lowersCore hsafe hlowMut hobs43
-  have h42 : coreObs = .returned 42 ByteArray.empty := hcoreObsable
-  have h43eq42 : (Concrete.Contracts.Observation.returned 43 ByteArray.empty) =
+  have h42 : coreObs = .returned 42 ByteArray.empty :=
+    Option.some.inj (hcoreObsable.symm.trans addOk_observable)
+  have h43eq42 : (ConcreteSpec.Transition.Observation.returned 43 ByteArray.empty) =
       .returned 42 ByteArray.empty :=
     ((hcoreIff _).mp hcore43).trans h42
   cases h43eq42
@@ -1105,7 +1097,7 @@ theorem mutant_lowerUnchecked_suppress_overflow_trap (profile : Profile) :
   have hcore0 := core_observes_of_lowersCore hsafe hlowMut.2 hobs0
   have htrap : coreObs = overflowExpectedObs :=
     Option.some.inj (hcoreObsable.symm.trans overflow_observable)
-  have heq : (Concrete.Contracts.Observation.returned 0 ByteArray.empty) = overflowExpectedObs :=
+  have heq : (ConcreteSpec.Transition.Observation.returned 0 ByteArray.empty) = overflowExpectedObs :=
     ((hcoreIff _).mp hcore0).trans htrap
   cases heq
 
@@ -1127,8 +1119,9 @@ theorem mutant_lowerUnchecked_wrong_return (profile : Profile) :
   obtain ⟨hsafe, coreObs, hcoreObsable, hcoreIff⟩ :=
     IntegratedCore.Agreement.unchecked_agreement addOkCore_uncheckedWF addOkView (mkCore_represents addOkView)
   have hcore43 := core_observes_of_lowersCore hsafe hlowMut.2 hobs43
-  have h42 : coreObs = .returned 42 ByteArray.empty := hcoreObsable
-  have h43eq42 : (Concrete.Contracts.Observation.returned 43 ByteArray.empty) =
+  have h42 : coreObs = .returned 42 ByteArray.empty :=
+    Option.some.inj (hcoreObsable.symm.trans addOk_observable)
+  have h43eq42 : (ConcreteSpec.Transition.Observation.returned 43 ByteArray.empty) =
       .returned 42 ByteArray.empty :=
     ((hcoreIff _).mp hcore43).trans h42
   cases h43eq42
@@ -1178,8 +1171,9 @@ theorem mutant_lowerCore_slice1_wrong_return (profile : Profile) :
   obtain ⟨hsafe, coreObs, hcoreObsable, hcoreIff⟩ :=
     IntegratedCore.Agreement.unchecked_agreement nominalCore_uncheckedWF nominalView (mkCore_represents nominalView)
   have hcore8 := core_observes_of_lowersCore hsafe hlowMut hobs8
-  have h7 : coreObs = .returned 7 ByteArray.empty := hcoreObsable
-  have h8eq7 : (Concrete.Contracts.Observation.returned 8 ByteArray.empty) =
+  have h7 : coreObs = .returned 7 ByteArray.empty :=
+    Option.some.inj (hcoreObsable.symm.trans nominal_observable)
+  have h8eq7 : (ConcreteSpec.Transition.Observation.returned 8 ByteArray.empty) =
       .returned 7 ByteArray.empty :=
     ((hcoreIff _).mp hcore8).trans h7
   cases h8eq7
@@ -1203,7 +1197,7 @@ theorem mutant_lowerUnchecked_slice1_drop_abort (profile : Profile) :
   have hcore0 := core_observes_of_lowersCore hsafe hlowMut.2 hobs0
   have habort : coreObs = abortExpectedObs :=
     Option.some.inj (hcoreObsable.symm.trans abort_observable)
-  have heq : (Concrete.Contracts.Observation.returned 0 ByteArray.empty) = abortExpectedObs :=
+  have heq : (ConcreteSpec.Transition.Observation.returned 0 ByteArray.empty) = abortExpectedObs :=
     ((hcoreIff _).mp hcore0).trans habort
   cases heq
 

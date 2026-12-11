@@ -58,7 +58,7 @@ theorem emptyJump {m : Mem} {q n : State} {b : BlockId}
     · rw [params]
       exact .nil _
 
-abbrev returned (n : UInt8) : Concrete.Contracts.Observation := .returned n ByteArray.empty
+abbrev returned (n : UInt8) : ConcreteSpec.Transition.Observation := .returned n ByteArray.empty
 
 abbrev byte (n : Int) : EarlyValue := .scalar (.int .u8 n)
 

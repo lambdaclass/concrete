@@ -100,7 +100,7 @@ def Point.Inv (slice : Slice) (profile : Profile) : (a : Point) → Carrier slic
   | .typed => fun input => input.slice = slice ∧ input.UncheckedWF
   | .mir => MIR.HandoffWF (language := sliceLanguage slice)
   | .memory => Memory.HandoffWF (language := sliceLanguage slice)
-  | .ssa => SSA.WF (language := sliceLanguage slice)
+  | .ssa => MeteredWF (language := sliceLanguage slice) (profile := profile)
   | .bir => BIR.WF (language := sliceLanguage slice)
   | .output => fun _ => True
 
@@ -112,6 +112,14 @@ private theorem foldPasses_bridged {slice : Slice} {profile : Profile} {k : IRPo
   | [_] => ⟨fun x h => (hI x).mp h, fun x h => (hI x).mpr h⟩
   | _ :: next :: rest =>
     ⟨fun x h => (hI x).mp h, (foldPasses_bridged I hI (next :: rest)).2⟩
+
+private theorem foldMeteredPasses_bridged {slice : Slice} {profile : Profile} :
+    ∀ passes : List (MeteredPass (sliceLoweringLanguage slice) profile),
+      PipelineBridged (Point.Inv slice profile .ssa)
+        (foldMeteredPasses (language := sliceLanguage slice) passes) (Point.Inv slice profile .ssa)
+  | [] => fun _ h => h
+  | [_] => ⟨fun _ h => h, fun _ h => h⟩
+  | _ :: next :: rest => ⟨fun _ h => h, (foldMeteredPasses_bridged (next :: rest)).2⟩
 
 /-- Every slot of every registry connects the invariants of its carrier points. -/
 theorem RegistrySlot.bridged {slice : Slice} {profile : Profile} (passes : Passes slice profile) :
@@ -130,31 +138,27 @@ theorem RegistrySlot.bridged {slice : Slice} {profile : Profile} (passes : Passe
   | _, _, .lowerMemory => ⟨fun _ h => h, fun _ h => h⟩
   | _, _, .memoryPasses => foldPasses_bridged (k := .memory) (Point.Inv slice profile .memory) (fun _ => Iff.rfl) _
   | _, _, .buildSSA => ⟨fun _ h => h, fun _ h => h⟩
-  | _, _, .ssaPasses => foldPasses_bridged (k := .ssa) (Point.Inv slice profile .ssa) (fun _ => Iff.rfl) _
-  | _, _, .buildBIR => ⟨fun _ h => h, fun _ h => h⟩
+  | _, _, .ssaPasses => foldMeteredPasses_bridged _
+  | _, _, .buildBIR => ⟨fun _ h => h.1, fun _ h => h⟩
   | _, _, .birPasses => foldPasses_bridged (k := .bir) (Point.Inv slice profile .bir) (fun _ => Iff.rfl) _
   | _, _, .emit => ⟨fun x h => (passes.emitEntry_inputInvariant x).mpr h, fun _ _ => trivial⟩
 
 /-! ## Expected slot contracts -/
 
-/-- Ordered certification of the passes registered at `k`: every accepted candidate of each
-member pass, by its position in the registered list, from a well-formed input, satisfies the
-pass postcondition. -/
+/-- Ordered certification of the passes registered at `k`: each member pass, by its position in
+the registered list, is certified at `k` (`PassAt.Certified`). At the MIR, Memory and BIR points
+every accepted candidate from a well-formed input satisfies the pass postcondition; at the
+metered SSA point the pass also leaves, at every budget, at most the work it received. -/
 def PassesCertified {slice : Slice} {profile : Profile} (passes : Passes slice profile)
     (k : IRPoint) : Prop :=
-  ∀ (i : Nat) (member : i < (passes.passesAt k).length) input candidate account,
-    AtLang.WF (language := sliceLanguage slice) input →
-    (passes.passesAt k)[i] input = some (candidate, account) →
-    ∃ acc, PassPostLang (language := sliceLanguage slice) input candidate acc
+  ∀ (i : Nat) (member : i < (passes.passesAt k).length),
+    PassAt.Certified (language := sliceLanguage slice) k (passes.passesAt k)[i]
 
 /-- Certification by position is certification of every member. -/
 theorem passesCertified_iff_mem {slice : Slice} {profile : Profile} (passes : Passes slice profile)
     (k : IRPoint) :
     PassesCertified passes k ↔
-      ∀ pass ∈ passes.passesAt k, ∀ input candidate account,
-        AtLang.WF (language := sliceLanguage slice) input →
-        pass input = some (candidate, account) →
-        ∃ acc, PassPostLang (language := sliceLanguage slice) input candidate acc := by
+      ∀ pass ∈ passes.passesAt k, PassAt.Certified (language := sliceLanguage slice) k pass := by
   constructor
   · intro h pass member
     obtain ⟨i, bound, rfl⟩ := List.getElem_of_mem member
@@ -178,8 +182,10 @@ theorem RegistrySlot.sound {slice : Slice} {profile : Profile} {passes : Passes 
   | _, _, .typing, h | _, _, .admission, h | _, _, .lowerCore, h | _, _, .lowerUnchecked, h
   | _, _, .lowerMemory, h | _, _, .buildSSA, h | _, _, .buildBIR, h | _, _, .emit, h =>
     ⟨.last h.1, h.2, trivial⟩
-  | _, _, .mirPasses, h | _, _, .memoryPasses, h | _, _, .ssaPasses, h | _, _, .birPasses, h =>
+  | _, _, .mirPasses, h | _, _, .memoryPasses, h | _, _, .birPasses, h =>
     ⟨(foldPasses_validated_iff _).mpr ((passesCertified_iff_mem _ _).mp h), foldPasses_trusted _⟩
+  | _, _, .ssaPasses, h =>
+    ⟨foldMeteredPasses_validated ((passesCertified_iff_mem _ _).mp h), foldMeteredPasses_trusted _⟩
 
 /-! ## The witness -/
 
@@ -244,17 +250,20 @@ theorem ready_iff {slice : Slice} {profile : Profile} (passes : Passes slice pro
     (Registry.pipeline passes route).Ready input ↔ Point.Inv slice profile .source input := by
   cases route <;> exact Iff.rfl
 
--- A nonempty pass block: a declining pass certifies, and its block is a stage, not `.done`.
+-- A nonempty pass block: a metered SSA pass that declines and spends nothing certifies, and its
+-- block is a stage, not `.done`.
 example {slice : Slice} {profile : Profile} (passes : Passes slice profile) :
     let declining : Passes slice profile :=
-      { passes with passesAt := fun _ => [fun _ => none] }
+      { passes with passesAt := fun
+          | .ssa => [fun _ budget => (none, budget)]
+          | k => passes.passesAt k }
     RegistrySlot.Contract declining .ssaPasses ∧
       ∃ edge : Stage (Carrier slice profile .ssa) StageFailure (Carrier slice profile .ssa),
         (RegistrySlot.ssaPasses.pipeline (registry declining)) = .next edge .done := by
   intro declining
-  refine ⟨(passesCertified_iff_mem _ _).mpr fun _ member _ _ _ _ declined => ?_, _, rfl⟩
+  refine ⟨(passesCertified_iff_mem _ _).mpr fun _ member => ?_, _, rfl⟩
   simp only [declining, List.mem_singleton] at member
   subst member
-  simp at declined
+  exact fun _ budget => ⟨Nat.le_refl budget, fun _ _ _ declined => nomatch declined⟩
 
 end Concrete.Chain

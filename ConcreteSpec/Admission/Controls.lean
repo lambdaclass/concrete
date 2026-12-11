@@ -1,4 +1,5 @@
 import ConcreteSpec.Admission.Early
+import ConcreteSpec.Surface1Elaboration
 import ConcreteSpec.Proofs.Memory
 
 namespace ConcreteSpec.Admission.Controls
@@ -13,17 +14,39 @@ private def return256 : StageInterface.EarlyProgram :=
 theorem return42_admitted : (admitView (.zero return42)).isOk = true := rfl
 
 theorem return256_refused :
-    admitView (.zero return256) = .error (.atPosition 0 (.literalOutOfRange .u8 256)) := rfl
+    admitView (.zero return256) = .error (.atPosition 0 (.operand 0) (.literalOutOfRange .u8 256)) := rfl
 
-private def addition : Program :=
-  ⟨[], [.let_ (.name ⟨0⟩) (.scalar (.int .u8)) (.add (.int .u8 19) (.int .u8 23))],
-    .ret (.copy ⟨0⟩)⟩
+private def x : Var := ⟨0⟩
+private def y : Var := ⟨1⟩
+private def u8 : Ty := .scalar (.int .u8)
 
-private def issued : Discharge := ⟨0, .u8, .int .u8 19, .int .u8 23, []⟩
+private def additionView : StageInterface.AdmissionView :=
+  let span := return42.returnSpan
+  .zero ⟨[⟨⟨x, .add (.lit 19) (.lit 23)⟩, span, span, (span, span), .unnamed none⟩],
+    .var x, span, span⟩
 
-private def batch : Batch addition := ⟨[issued], rfl⟩
+private def batch : Batch additionView.program :=
+  (admitView additionView).toOption.get (by with_unfolding_all rfl)
 
-theorem issued_admitted : admitProgram addition = .ok batch := rfl
+private def issued : Discharge := batch.discharges[0]'(by with_unfolding_all decide)
+
+private def bind41 : Stmt := .let_ (.name x) u8 (.atom (.int .u8 41))
+private def addOne : Stmt := .let_ (.name y) u8 (.add (.copy x) (.int .u8 1))
+
+private def afterBindingView : StageInterface.AdmissionView :=
+  let span := return42.returnSpan
+  .zero ⟨[⟨⟨x, .atom (.lit 41)⟩, span, span, (), .unnamed none⟩,
+          ⟨⟨y, .add (.var x) (.lit 1)⟩, span, span, (span, span), .unnamed none⟩],
+    .var y, span, span⟩
+
+private def afterBinding : Program := afterBindingView.program
+
+private def afterBindingBatch : Batch afterBinding :=
+  (admitView afterBindingView).toOption.get (by with_unfolding_all rfl)
+
+private def afterBindingDischarge : Discharge := afterBindingBatch.discharges[0]'(by with_unfolding_all decide)
+
+theorem issued_admitted : admitView additionView = .ok batch := rfl
 
 theorem issued_valid : batch.validates [issued] = true := by decide
 
@@ -35,19 +58,17 @@ theorem wrong_operand_refused :
     batch.validates [{ issued with left := issued.right, right := issued.left }] = false := by decide
 
 theorem wrong_context_refused :
-    batch.validates [{ issued with context := [(⟨0⟩, ⟨.scalar (.int .u8), true, true, none, []⟩)] }]
+    batch.validates [{ issued with context := afterBindingDischarge.context }]
       = false := by decide
 
 theorem duplicate_refused : batch.validates [issued, issued] = false := by decide
 
 -- The same batch binds exact source reads to the integrated operation and key.
 example (project : Core.SourcePathSpan.Project) :
-    let span := return42.returnSpan
-    let view := StageInterface.AdmissionView.zero
-      ⟨[⟨⟨⟨0⟩, .add (.lit 19) (.lit 23)⟩, span, span, (span, span), .unnamed none⟩], .var ⟨0⟩, span, span⟩
+    let view := additionView
     let input : StageInterface.CoreInput (StageInterface.sliceLanguage view.slice) :=
-      ⟨project, view.slice, .straightLine view rfl⟩
-    let exactBatch : InputBatch input := ⟨view, ⟨rfl, rfl, rfl⟩, batch⟩
+      StageInterface.CoreInput.ofPrepared project view rfl
+    let exactBatch := (admitInput input).toOption.get (by with_unfolding_all rfl)
     let origin := view.originAt 0
     let encoded := exactBatch.encode [issued]
     (encoded.bind List.head?).map Prod.fst = some ⟨0⟩ ∧
@@ -55,9 +76,6 @@ example (project : Core.SourcePathSpan.Project) :
     exactBatch.encode [] = some [] ∧ exactBatch.encode [issued, issued] = none := by
   with_unfolding_all exact ⟨rfl, rfl, rfl, rfl⟩
 
-private def x : Var := ⟨0⟩
-private def y : Var := ⟨1⟩
-private def u8 : Ty := .scalar (.int .u8)
 private def token : Name := ⟨"Token"⟩
 private def item : Name := ⟨"Item"⟩
 private def flag : Name := ⟨"flag"⟩
@@ -71,23 +89,23 @@ private def ret42 : Terminator := .ret (.int .u8 42)
 
 theorem addition_unbound :
     checkProgram ⟨[], [.let_ .wild u8 (.add (.copy x) (.int .u8 1))], ret42⟩ =
-      .error (.atPosition 0 (.additionOperandType (.copy x) (.atomFailure (.unbound x)))) := rfl
+      .error (.atPosition 0 (.operand 0) (.additionOperandType (.copy x) (.atomFailure (.unbound x)))) := rfl
 
 theorem addition_non_integer :
     checkProgram ⟨[], [.let_ .wild u8 (.add (.int .u8 1) (.bool true))], ret42⟩ =
-      .error (.atPosition 0 (.additionOperandType (.bool true) (.wrongType (.scalar .bool)))) := rfl
+      .error (.atPosition 0 (.operand 1) (.additionOperandType (.bool true) (.wrongType (.scalar .bool)))) := rfl
 
 theorem addition_mismatched_widths :
     checkProgram ⟨[], [.let_ .wild u8 (.add (.int .u8 1) (.int .u16 1))], ret42⟩ =
-      .error (.atPosition 0 (.additionTypeMismatch (.int .u8 1) (.int .u16 1) .u8 .u16)) := rfl
+      .error (.atPosition 0 .operation (.additionTypeMismatch (.int .u8 1) (.int .u16 1) .u8 .u16)) := rfl
 
 theorem initializer_unbound :
     checkProgram ⟨[itemDecl], [itemWithFlag (.copy x)], ret42⟩ =
-      .error (.atPosition 0 (.structFieldType item flag (.copy x) .bool (.atomFailure (.unbound x)))) := rfl
+      .error (.atPosition 0 (.operand 1) (.structFieldType item flag (.copy x) .bool (.atomFailure (.unbound x)))) := rfl
 
 theorem initializer_wrong_type :
     checkProgram ⟨[itemDecl], [itemWithFlag (.int .u8 1)], ret42⟩ =
-      .error (.atPosition 0 (.structFieldType item flag (.int .u8 1) .bool (.wrongType u8))) := rfl
+      .error (.atPosition 0 (.operand 1) (.structFieldType item flag (.int .u8 1) .bool (.wrongType u8))) := rfl
 
 private def itemValue : Expr := .mk item [(count, .int .u8 41), (flag, .bool true)]
 
@@ -96,19 +114,19 @@ private def destructure (pat : List (Name × Binder)) (preceding : List Stmt := 
 
 theorem pattern_duplicate_field :
     checkProgram (destructure [(count, .wild), (flag, .wild), (flag, .wild)]) =
-      .error (.atPosition 0 (.duplicatePatternField item flag)) := rfl
+      .error (.atPosition 0 .binder (.duplicatePatternField item flag)) := rfl
 
 theorem pattern_unknown_field :
     checkProgram (destructure [(count, .wild), (flag, .wild), (⟨"extra"⟩, .wild)]) =
-      .error (.atPosition 0 (.unknownPatternField item ⟨"extra"⟩)) := rfl
+      .error (.atPosition 0 .binder (.unknownPatternField item ⟨"extra"⟩)) := rfl
 
 theorem pattern_missing_field :
     checkProgram (destructure [(flag, .wild)]) =
-      .error (.atPosition 0 (.missingPatternField item count)) := rfl
+      .error (.atPosition 0 .binder (.missingPatternField item count)) := rfl
 
 theorem pattern_repeated_binder :
     checkProgram (destructure [(count, .name y), (flag, .name y)]) =
-      .error (.atPosition 0 (.repeatedPatternBinder y)) := rfl
+      .error (.atPosition 0 .binder (.repeatedPatternBinder y)) := rfl
 
 private def namedPattern : List (Name × Binder) := [(count, .name x), (flag, .name y)]
 
@@ -116,16 +134,16 @@ private def bindScalar (v : Var) : Stmt := .let_ (.name v) u8 (.atom (.int .u8 1
 
 theorem pattern_first_binder_already_bound :
     checkProgram (destructure namedPattern [bindScalar x]) =
-      .error (.atPosition 1 (.patternBinderAlreadyBound x)) := rfl
+      .error (.atPosition 1 .binder (.patternBinderAlreadyBound x)) := rfl
 
 theorem pattern_second_binder_already_bound :
     checkProgram (destructure namedPattern [bindScalar y]) =
-      .error (.atPosition 1 (.patternBinderAlreadyBound y)) := rfl
+      .error (.atPosition 1 .binder (.patternBinderAlreadyBound y)) := rfl
 
 theorem initializer_duplicate_field :
     checkProgram ⟨[itemDecl], [.let_ .wild (.struct item)
       (.mk item [(count, .int .u8 1), (flag, .bool true), (flag, .bool false)])], ret42⟩ =
-      .error (.atPosition 0 (.duplicateStructInitializer item flag)) := rfl
+      .error (.atPosition 0 .operation (.duplicateStructInitializer item flag)) := rfl
 
 theorem declaration_duplicate_struct :
     checkProgram ⟨[tokenDecl, itemDecl, itemDecl], [], ret42⟩ =
@@ -138,26 +156,26 @@ theorem declaration_duplicate_field :
 theorem addition_move_of_copy :
     checkProgram ⟨[], [.let_ (.name x) u8 (.atom (.int .u8 41)),
       .let_ .wild u8 (.add (.move x) (.int .u8 1))], ret42⟩ =
-      .error (.atPosition 1 (.moveOfCopy x)) := rfl
+      .error (.atPosition 1 (.operand 0) (.moveOfCopy x)) := rfl
 
 -- Exercise read precedence for a context whose operand is already marked moved.
 theorem addition_moved_binding :
     checkStmt [] [(x, ⟨u8, false, true, none, []⟩)]
-        (.let_ .wild u8 (.add (.move x) (.int .u8 1))) = .error (.movedBinding x) := rfl
+        (.let_ .wild u8 (.add (.move x) (.int .u8 1))) = .error (.operand 0, .movedBinding x) := rfl
 
 private def bindToken : Stmt := .let_ (.name x) (.struct token) (.mk token [])
 
 theorem return_live_linear :
     checkProgram ⟨[tokenDecl], [bindToken], ret42⟩ =
-      .error (.atPosition 1 (.liveLinearBinding x)) := rfl
+      .error (.atPosition 1 .operation (.liveLinearBinding x)) := rfl
 
 theorem return_unused_copy :
     checkProgram ⟨[], [.let_ (.name x) u8 (.atom (.int .u8 1))], ret42⟩ =
-      .error (.atPosition 1 (.unusedBinding x)) := rfl
+      .error (.atPosition 1 .operation (.unusedBinding x)) := rfl
 
 theorem abort_unused_linear :
     checkProgram ⟨[tokenDecl], [bindToken], .abort ⟨0⟩⟩ =
-      .error (.atPosition 1 (.unusedBinding x)) := rfl
+      .error (.atPosition 1 .operation (.unusedBinding x)) := rfl
 
 private def overflow : Program :=
   ⟨[], [.let_ .wild u8 (.add (.int .u8 200) (.int .u8 56))], ret42⟩
@@ -166,24 +184,20 @@ theorem overflow_statically_typed : StaticallyTyped overflow :=
   ⟨by decide, .letWild (.add (.int (by decide)) (.int (by decide))) (.ret (.int (by decide)))⟩
 
 theorem overflow_refused :
-    admitProgram overflow = .error (.atPosition 0 .additionOverflowUnproven) := rfl
+    admitProgram overflow = .error (.atPosition 0 .operation .additionOverflowUnproven) := rfl
 
-theorem overflow_traps : run overflow 2 = .trap .arithmeticOverflow := rfl
+theorem overflow_traps : run overflow 2 = .done (.trapped .overflow ⟨0⟩) := rfl
 
-private def bind41 : Stmt := .let_ (.name x) u8 (.atom (.int .u8 41))
-private def addOne : Stmt := .let_ (.name y) u8 (.add (.copy x) (.int .u8 1))
-private def afterBinding : Program := ⟨[], [bind41, addOne], .ret (.copy y)⟩
 private def beforeAdd : Env := [(x, .val (.scalar (.int .u8 41)))]
-private def afterBindingDischarge : Discharge :=
-  ⟨1, .u8, .copy x, .int .u8 1, [(x, ⟨u8, true, false, some (.int .u8 41), []⟩)]⟩
-private def afterBindingBatch : Batch afterBinding := ⟨[afterBindingDischarge], rfl⟩
 
 theorem discharge_after_binding :
     Corr afterBinding.decls afterBindingDischarge.context beforeAdd ∧
     ∃ next, execStmt afterBinding.decls beforeAdd addOne = .ok next := by
   have reached : Reaches afterBinding.decls [] afterBinding.body 1 addOne beforeAdd :=
     .next (s := bind41) (env' := beforeAdd) rfl .here
-  have h := afterBindingBatch.dischargeSafety (d := afterBindingDischarge) (by simp [afterBindingBatch]) reached
+  have issued : afterBindingDischarge ∈ afterBindingBatch.discharges :=
+    List.mem_of_getElem? (i := 0) (by with_unfolding_all rfl)
+  have h := afterBindingBatch.dischargeSafety issued reached
   exact ⟨h.2.1, h.2.2.2.2⟩
 
 /-! ### Freeze F1a stage-boundary controls -/
@@ -244,13 +258,20 @@ theorem prepareSurface0_stage_order :
 -- cites registered `Surface1.StructDeclared@1` at `Option` [22, 28) before lowering RHS `1`.
 theorem slice1_destructure_unknown_struct_located :
     let optionSpan : Surface0.Span := ⟨22, 28, 1, 23, ⟨0⟩⟩
+    let other : Surface0.Span := ⟨0, 0, 1, 1, ⟨0⟩⟩
+    let ret0 : Surface1.Statement := .ret (.integer 0 none other) other other
     let prog : Surface1.SourceProgram :=
-      ⟨[], "main", [.bind "Option" .destructure (.integer 1 none) optionSpan, .ret (.integer 0 none)]⟩
+      ⟨[], "main", other,
+        [.bind "Option" (.destructure other) (.integer 1 none other) optionSpan other other, ret0],
+        other⟩
     let declProg : Surface1.SourceProgram :=
-      ⟨["Token"], "main", [.bind "Token" .destructure (.construct "Token") optionSpan, .ret (.integer 0 none)]⟩
-    Surface1.elaborateChecked prog = .error (.unknownDestructuredStruct "Option" optionSpan) ∧
-    (Surface1.ElaborationRefusal.unknownDestructuredStruct "Option" optionSpan).ruleId =
-      some ⟨``Surface1.StructDeclared, 1⟩ ∧
+      ⟨[⟨"Token", other, other⟩], "main", other,
+        [.bind "Token" (.destructure other) (.construct "Token" other other) optionSpan other other,
+          ret0], other⟩
+    let refusal : RefusalCause :=
+      .core .returning (surfaceFileSpan optionSpan) [] (.atPosition 0 .binder (.unknownStruct ⟨"Option"⟩))
+    Surface1.elaborateChecked prog = .error refusal ∧
+    refusal.rule = ⟨``Surface1.StructDeclared, 1⟩ ∧
     (validateRule ⟨``Surface1.StructDeclared, 1⟩).isSome = true ∧
     (Surface1.elaborateChecked declProg).isOk = true := by
   exact ⟨rfl, rfl, by decide, rfl⟩
@@ -359,9 +380,8 @@ private def slice0Project (src : String) : Project :=
 
 private def runBothRoutes (src : String) (prog : Surface0.Program) :
     Option ((RuleId × Nat × Nat) × (RuleId × Nat × Nat)) := do
-  let prepared ← (SurfacePreparation.prepareSurface0 prog).toOption
-  let input : CoreInput (sliceLanguage slice0) :=
-    ⟨slice0Project src, slice0, .straightLine (.zero prepared) rfl⟩
+  let input ← (AdmissionInput.pending (language := sliceLanguage slice0)
+    (slice0Project src) (.zero prog) rfl).prepare.toOption
   let checked ← match checkInput input with
     | .error (.refused c) => some (c.rule, c.primary.startOffset, c.primary.endOffset)
     | _ => none
@@ -477,12 +497,15 @@ theorem core_checking_nested_both_sides_and_mixed_controls :
     runBothRoutes sOvBeforeLit pOvBeforeLit = some ((addRule, 30, 31), (litRule, 39, 42)) ∧
     sliceChars sStageOrder 36 43 = "missing" ∧
     SurfacePreparation.prepareSurface0 pStageOrder = .error (.surface (.unknownLocal "missing" (mkSpan 36 43))) ∧
-    (match SurfacePreparation.prepareSurface0 pValidRight with
-      | .ok ep =>
-        let inp : CoreInput (sliceLanguage slice0) :=
-          ⟨slice0Project sValidRight, slice0, .straightLine (.zero ep) rfl⟩
-        (checkInput inp).isOk && inp.checkStatic.isOk &&
-          decide (run (AdmissionView.zero ep).program 10 = .exit 6)
+    (match (AdmissionInput.pending (language := sliceLanguage slice0) (slice0Project sValidRight)
+      (.zero pValidRight) rfl).prepare with
+      | .ok input =>
+        match input.decodePacked with
+        | .ok ⟨view, packed⟩ =>
+          (checkInput input).isOk && input.checkStatic.isOk &&
+            (packed.bindings.length == 3) &&
+            decide (run view.program 10 = .done (.returned 6))
+        | .error _ => false
       | .error _ => false) = true := by
   exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
@@ -491,27 +514,29 @@ theorem core_checking_nested_both_sides_and_mixed_controls :
 theorem checkStatic_rich_controls (project : Project) :
     let declSpan := mkSpan 22 23
     let opSpan := mkSpan 30 37
+    let ctorSpan := mkSpan 30 35
     let endSpan := mkSpan 40 49
     let overflowView : AdmissionView :=
       .zero ⟨[⟨⟨⟨0⟩, .add (.lit 200) (.lit 56)⟩, opSpan, declSpan, (mkSpan 30 33, mkSpan 36 38), .unnamed none⟩],
         .var ⟨0⟩, endSpan, endSpan⟩
-    let overflowInput : CoreInput (sliceLanguage slice0) := ⟨project, slice0, .straightLine overflowView rfl⟩
+    let overflowInput : CoreInput (sliceLanguage slice0) := (CoreInput.ofPrepared project overflowView rfl)
     let liveLinearView : AdmissionView :=
       .one ⟨[(token, declSpan)],
-        [⟨.bind (.name x) (.nominal token) (.construct token), opSpan, declSpan, .unnamed none⟩],
-        .ret (.lit 0), endSpan⟩
-    let liveLinearInput : CoreInput (sliceLanguage sliceOne) := ⟨project, sliceOne, .straightLine liveLinearView rfl⟩
-    let liveLinearReason := Refusal.atPosition 1 (.liveLinearBinding x)
+        [⟨.bind (.name x) (.nominal token) (.construct token), opSpan, declSpan, [], .unnamed none,
+          some ctorSpan⟩],
+        .ret (.lit 0) endSpan, endSpan⟩
+    let liveLinearInput : CoreInput (sliceLanguage sliceOne) := (CoreInput.ofPrepared project liveLinearView rfl)
+    let liveLinearReason := Refusal.atPosition 1 .operation (.liveLinearBinding x)
     let liveLinearCause := RefusalCause.core .returning (surfaceFileSpan endSpan)
       [(⟨"binding"⟩, surfaceFileSpan declSpan)] liveLinearReason
     let unknownStructView : AdmissionView :=
-      .one ⟨[], [⟨.destructure token (.construct token), opSpan, declSpan, .unnamed none⟩],
-        .ret (.lit 0), endSpan⟩
-    let unknownStructInput : CoreInput (sliceLanguage sliceOne) := ⟨project, sliceOne, .straightLine unknownStructView rfl⟩
-    let unknownStructReason := Refusal.atPosition 0 (.unknownStruct token)
-    let unknownStructCause := RefusalCause.core .returning (surfaceFileSpan opSpan) [] unknownStructReason
+      .one ⟨[], [⟨.destructure token (.construct token), opSpan, declSpan, [], .unnamed none, some ctorSpan⟩],
+        .ret (.lit 0) endSpan, endSpan⟩
+    let unknownStructInput : CoreInput (sliceLanguage sliceOne) := (CoreInput.ofPrepared project unknownStructView rfl)
+    let unknownStructReason := Refusal.atPosition 0 .constructorName (.unknownStruct token)
+    let unknownStructCause := RefusalCause.core .returning (surfaceFileSpan ctorSpan) [] unknownStructReason
     overflowInput.checkStatic = .ok () ∧
-    checkInput overflowInput = .error (.refused (.core .slice0 (surfaceFileSpan opSpan) [] (.atPosition 0 .additionOverflowUnproven))) ∧
+    checkInput overflowInput = .error (.refused (.core .slice0 (surfaceFileSpan opSpan) [] (.atPosition 0 .operation .additionOverflowUnproven))) ∧
     liveLinearInput.checkStatic = .error (.refused liveLinearCause) ∧
     liveLinearCause.rule = ⟨``OwnershipRule.ReturnDischarged, 1⟩ ∧
     liveLinearInput.StaticRefuses liveLinearCause ∧
