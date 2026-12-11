@@ -1,0 +1,671 @@
+import Concrete.NativeImage.Census
+import Concrete.Artifact.Sha256
+import Concrete.Native.Build
+import Concrete.NativeImage.Arm64Svc
+import Concrete.CheckAnswer
+
+/-!
+# The opcode census check (ROADMAP R-0754)
+
+Run from the repository root, inside `nix develop`. `scripts/checks/compiler/tests.sh` compiles
+it as an executable in its own workspace (`native_image_census.toml`, beside a `workspace` link to
+the repository), which takes seconds where `lake env lean --run` on this file takes minutes:
+
+    D=$(mktemp -d); ln -s "$PWD" $D/workspace; cp lean-toolchain $D/
+    cp scripts/checks/compiler/native_image_census.lean $D/Main.lean
+    cp scripts/checks/compiler/native_image_census.toml $D/lakefile.toml
+    lake -d $D build && $D/.lake/build/bin/native-image-census            # check
+    $D/.lake/build/bin/native-image-census --update                        # regenerate
+
+For each committed slice-0 fixture image under `tests/golden/native_image/<target>/` it parses the
+image with the proved ELF64 reader (`Concrete.NativeImage.Elf64.parse`), renders its program
+headers and its census (`Concrete.NativeImage.Census`: the encoding forms of the swept and of the
+reachable code, the reachable indirect transfers and system calls), and compares the result with
+`tests/golden/native_image/census-<target>.txt`. It also renders each whole image as a compact `LEBytes` literal in
+`ConcreteChecks/NativeImage/Fixtures.lean`, which the kernel-checked reader, fetch and entry-state
+controls read, and requires that file to match. Fails closed: a refused or missing image, a reachable instruction
+the decoder does not know, a stray address (one the closure follows that is not a swept
+instruction address), an incomplete closure and any difference fail.
+
+**The images are the ones the current tree builds.** By the host's `CONCRETE_NATIVE_TARGET` (set
+by `nix develop`), the check rebuilds the four images of each target `builtTargets` selects (both
+targets on an `x86_64-linux` host, only aarch64-linux on an `aarch64-linux` host, none on another
+host) from
+`tests/slice0/answer.con` (checked route) and `tests/slice0/trap.con` (unchecked route) the way
+`concrete build` does: the registered backend outputs (`Driver.loadRun` at the production
+profile, as the Nix package's fixtures are emitted) through the native plans (`Native.llvmPlan`,
+`Native.lcbPlan`) run by the build runner (`Native.runAccepted`) under the target's pinned policy
+(`CONCRETE_NATIVE_POLICY` for x86-64; `CONCRETE_NATIVE_POLICY_AARCH64_LINUX` for aarch64, which
+must be the freestanding policy; `builtTargets`), and requires them byte-identical to the committed images. `--update`
+writes the rebuilt images first. A target's images this host does not rebuild are compared with a
+fresh native build by the Nix package check of that target (`nix/QualifyPolicy.lean`, the `nix-package` CI job).
+
+**The decoders are cross-checked against `llvm-objdump`** (`$CONCRETE_SLICE0_LLVM/llvm-objdump`,
+LLVM 21, pinned by `nix develop`; run as a subprocess here, in a test, never by the compiler).
+Inside the executable sections objdump disassembles (`llvm-objdump -h`), the census's addresses,
+lengths and known/unknown classification agree with the parsed `llvm-objdump -d -z` output (each
+parsed AArch64 row is taken as 4 bytes), and on AArch64 the `udf` form agrees with objdump's `udf`. The census also decodes the file bytes of executable
+segments outside those sections, which objdump does not print; none of them may be reachable. A
+form whose words in an image objdump prints with mnemonics of two instructions is refused: on x86-64
+each form may have only one objdump mnemonic, and on AArch64 all of a form's mnemonics must name one
+instruction once each alias is read as the instructions it is an alias of (`a64Bases`; objdump
+prints aliases such as `mov` for `orr`/`movz`, and LLVM 21 still prints some, such as `mov`, `lsr`
+and `sxtw`, under `-M no-aliases`). The check sees mnemonics only, so a form can still cover two
+instructions that print with one mnemonic: on AArch64 `fcmp s0, s0` and `fcmp s0, #0.0` share a
+form and pass (`Census.AArch64`'s header).
+
+Controls run first, on altered copies of a real image of each target, and require the failure:
+a flipped code byte changes the census, a broken magic number is refused, an unknown encoding
+planted at a reachable address is reported unknown, and the objdump cross-check refuses a census
+instruction planted inside `.text` off objdump's boundaries and a reachable one planted outside the
+executable sections (an unreached one there passes). Decoder controls (`decoderControls`) each
+isolate one encoding rule: the form or length changes of `REX`, `REX.B`, `REX.X`, `REX.W` and `66`;
+truncated displacements; unallocated A64 words; and the number-register effects of the instructions
+the system-call number analysis must not misread (`mov`/`xor` of `eax` and `ax`, `ah`, `rdtscp`,
+`getsec`).
+-/
+
+open Concrete.NativeImage Concrete.NativeImage.Census Concrete.NativeImage.Elf64 System
+open Concrete Concrete.Backend
+
+def imageRoot : FilePath := "tests/golden/native_image"
+def fixturePath : FilePath := "ConcreteChecks/NativeImage/Fixtures.lean"
+
+/-- The committed images of each target, in census column order: program, backend. -/
+def images : List (String × String) :=
+  [("answer", "lcb"), ("answer", "llvm"), ("trap", "lcb"), ("trap", "llvm")]
+def targets : List Target := [.x86_64Linux, .aarch64Linux]
+
+def imageName (program backend : String) : String := s!"{program}-{backend}"
+
+def hex2 (n : Nat) : String :=
+  let d := Nat.toDigits 16 n
+  String.ofList (if d.length < 2 then '0' :: d else d)
+
+def hexBytes (b : ByteArray) : String := String.join (b.toList.map fun x => hex2 x.toNat)
+
+def sha256 (b : ByteArray) : String :=
+  match Concrete.Artifact.Sha256.hash b with
+  | some d => hexBytes d
+  | none => "too-large"
+
+def leanName (t : Target) (image : String) : String :=
+  let tn := match t with | .x86_64Linux => "x86_64Linux" | .aarch64Linux => "aarch64Linux"
+  tn ++ "_" ++ image.replace "-" "_"
+
+def fail {α : Type} (message : String) : IO α := throw (IO.userError message)
+
+/-! ## Fresh build of the current tree -/
+
+def policyTarget : Target → NativePolicy.Target
+  | .x86_64Linux => .x86Linux
+  | .aarch64Linux => .armLinux
+
+/-- Build one program's two images in `stage` the way `concrete build` does, and return them. -/
+def buildProgram (t : Target) (policy : NativePolicy.Policy) (program : String)
+    (route : Interfaces.Route) (stage : FilePath) : IO (List (String × ByteArray)) := do
+  let path := s!"tests/slice0/{program}.con"
+  let bytes ← IO.FS.readBinFile path
+  let target := (policyTarget t).lcb
+  let work := Driver.productionSSAWork
+  let llvm ← IO.ofExcept ((Driver.loadRun .llvm
+    (Driver.production (Driver.productionProfile .llvm target work)) route path bytes).mapError
+    Concrete.Refusal.render)
+  let lcb ← IO.ofExcept ((Driver.loadRun .lcb
+    (Driver.production (Driver.productionProfile .lcb target work)) route path bytes).mapError
+    Concrete.Refusal.render)
+  let llvmPlan ← IO.ofExcept ((Native.llvmPlan policy stage llvm).mapError Concrete.Refusal.render)
+  let lcbPlan ← IO.ofExcept ((Native.lcbPlan policy stage lcb).mapError Concrete.Refusal.render)
+  let plans := [("llvm", llvmPlan), ("lcb", lcbPlan)]
+  IO.FS.createDirAll stage
+  if let .error r := ← (Native.runAccepted policy stage plans).run then
+    fail s!"{path}: native build refused: {r.render}"
+  return [("lcb", ← IO.FS.readBinFile (stage / "lcb.exe")),
+    ("llvm", ← IO.FS.readBinFile (stage / "llvm.exe"))]
+
+/-- The pinned policy in environment variable `var` for census target `t`: decoded for `t`, its files verified. -/
+def policyFrom (t : Target) (var : String) : IO NativePolicy.Policy := do
+  let some path ← IO.getEnv var | fail s!"{var} is unset: run inside nix develop"
+  discard (IO.ofExcept (NativePolicy.storeRoot path))
+  let policy ← IO.ofExcept (NativePolicy.decode (policyTarget t) (← IO.FS.readFile path))
+  NativePolicy.verifyFiles policy
+  return policy
+
+/-- The census targets this host rebuilds, each with its policy, selected by
+`CONCRETE_NATIVE_TARGET`. The aarch64-linux images are freestanding (owner decision 2026-12-10):
+their policy (`CONCRETE_NATIVE_POLICY_AARCH64_LINUX`, from this host's pinned LLVM) needs no target
+libc, so a host whose target is `x86_64-linux` or `aarch64-linux` rebuilds them, and the policy
+must be the freestanding profile. The x86_64-linux images (static musl) are rebuilt only when the
+target is `x86_64-linux`, with `CONCRETE_NATIVE_POLICY`. -/
+def builtTargets : IO (List (Target × NativePolicy.Policy)) := do
+  let some host ← IO.getEnv "CONCRETE_NATIVE_TARGET"
+    | fail "CONCRETE_NATIVE_TARGET is unset: run inside nix develop"
+  let x86 ← if host == Target.x86_64Linux.name then
+      pure [(Target.x86_64Linux, ← policyFrom .x86_64Linux "CONCRETE_NATIVE_POLICY")]
+    else pure []
+  let arm ← if host == Target.x86_64Linux.name || host == Target.aarch64Linux.name then do
+      let policy : NativePolicy.Policy ← policyFrom .aarch64Linux "CONCRETE_NATIVE_POLICY_AARCH64_LINUX"
+      let .armLinuxFreestanding _ := policy.platform
+        | fail "CONCRETE_NATIVE_POLICY_AARCH64_LINUX is not the freestanding aarch64-linux policy"
+      pure [(Target.aarch64Linux, policy)]
+    else pure []
+  return x86 ++ arm
+
+/-- Rebuild the images of every target this host builds and compare them with (or, under
+`--update`, write them over) the committed ones. -/
+def freshBuild (update : Bool) : IO Bool := do
+  let built ← builtTargets
+  if built.isEmpty then
+    IO.println s!"skip fresh build: this host builds neither census target; the nix-package job of each target builds and compares its images"
+    return true
+  let mut ok := true
+  for (t, policy) in built do
+    let work ← IO.FS.createTempDir
+    let images ← try
+        let answer ← buildProgram t policy "answer" .checked (work / "answer")
+        let trap ← buildProgram t policy "trap" .unchecked (work / "trap")
+        pure (answer.map (fun (b, x) => (imageName "answer" b, x)) ++
+          trap.map (fun (b, x) => (imageName "trap" b, x)))
+      finally IO.FS.removeDirAll work
+    for (name, fresh) in images do
+      let path := imageRoot / t.name / (name ++ ".exe")
+      if update then
+        IO.FS.writeBinFile path fresh
+        IO.println s!"wrote {path} (sha256 {sha256 fresh})"
+      else
+        let committed ← IO.FS.readBinFile path
+        if committed == fresh then IO.println s!"ok   {path} is the current tree's build"
+        else
+          IO.eprintln s!"FAIL {path} differs from the current tree's build: committed sha256 {sha256 committed}, built {sha256 fresh}; regenerate with --update"
+          ok := false
+  return ok
+
+/-! ## Cross-check against llvm-objdump -/
+
+/-- One instruction as objdump prints it. -/
+structure ObjLine where
+  address : Nat
+  length : Nat
+  mnemonic : String
+
+def parseHex (s : String) : Option Nat :=
+  s.foldl (fun acc c => acc.bind fun n =>
+    if '0' ≤ c ∧ c ≤ '9' then some (16 * n + (c.toNat - '0'.toNat))
+    else if 'a' ≤ c ∧ c ≤ 'f' then some (16 * n + (c.toNat - 'a'.toNat + 10))
+    else none) (if s.isEmpty then none else some 0)
+
+/-- x86 prefixes objdump prints as words before the mnemonic. -/
+def prefixWords : List String := ["lock", "rep", "repe", "repne", "repz", "repnz", "data16", "cs", "ds",
+  "es", "ss", "fs", "gs", "addr32", "notrack"]
+
+/-- Parse `  <addr>: <bytes>\t<mnemonic>\t<operands>` lines; a `lock` line joins the next one. -/
+def parseObjdump (t : Target) (text : String) : List ObjLine := Id.run do
+  let mut out : Array ObjLine := #[]
+  let mut pending : Option ObjLine := none
+  for line in text.splitOn "\n" do
+    unless line.startsWith " " do continue
+    let [addrText, rest] := (line.splitOn ":").take 2 |>.map (·.trimAscii.toString) |> fun l =>
+      if l.length = 2 then l else ["", ""] | continue
+    let some address := parseHex addrText | continue
+    let fields := (rest.splitOn "\t").map (·.trimAscii.toString)
+    let byteField := fields.headD ""
+    let words := (fields.drop 1).filter (!·.isEmpty)
+    let length := match t with
+      | .x86_64Linux => ((byteField.splitOn " ").filter (!·.isEmpty)).length
+      | .aarch64Linux => 4
+    let first := words.headD ""
+    let mnemonic :=
+      if prefixWords.contains first then
+        match words.drop 1 with
+        | next :: _ => if next.startsWith "%" || next.startsWith "(" then first else s!"{first} {next}"
+        | [] => first
+      else first
+    let mnemonic := match t with
+      | .aarch64Linux => if mnemonic.startsWith "b." then "b.cond" else mnemonic
+      | .x86_64Linux => mnemonic
+    let current : ObjLine := ⟨address, length, mnemonic⟩
+    match pending with
+    | some p =>
+      out := out.push ⟨p.address, p.length + current.length, s!"{p.mnemonic} {current.mnemonic}"⟩
+      pending := none
+    | none =>
+      if t == .x86_64Linux && mnemonic == "lock" && length == 1 then pending := some current
+      else out := out.push current
+  return out.toList
+
+def isUnknownMnemonic (m : String) : Bool := m == "<unknown>" || m == "(bad)"
+
+/-- The A64 instructions an objdump mnemonic can name: an alias names the instructions it is an
+alias of (Arm ARM, each alias's "is preferred when" condition), any other mnemonic itself. -/
+def a64Bases (m : String) : List String :=
+  match m with
+  | "mov" => ["orr", "add", "movz", "movn", "umov", "ins", "dup"]
+  | "mvn" => ["orn"] | "tst" => ["ands"] | "cmp" => ["subs"] | "cmn" => ["adds"]
+  | "neg" => ["sub"] | "negs" => ["subs"] | "ngc" => ["sbc"] | "ngcs" => ["sbcs"]
+  | "lsl" => ["ubfm", "lslv"] | "lsr" => ["ubfm", "lsrv"] | "asr" => ["sbfm", "asrv"]
+  | "ror" => ["extr", "rorv"]
+  | "ubfx" | "ubfiz" | "uxtb" | "uxth" => ["ubfm"]
+  | "sbfx" | "sbfiz" | "sxtb" | "sxth" | "sxtw" => ["sbfm"]
+  | "bfi" | "bfxil" | "bfc" => ["bfm"]
+  | "cset" | "cinc" => ["csinc"] | "csetm" | "cinv" => ["csinv"] | "cneg" => ["csneg"]
+  | "mul" => ["madd"] | "mneg" => ["msub"] | "smull" => ["smaddl"] | "umull" => ["umaddl"]
+  | "smnegl" => ["smsubl"] | "umnegl" => ["umsubl"]
+  | "nop" | "yield" | "wfe" | "wfi" | "sev" | "sevl" | "dgh" | "csdb" | "bti" | "paciasp"
+  | "autiasp" => ["hint"]
+  | "dc" | "ic" | "at" | "tlbi" => ["sys"]
+  | "stadd" => ["ldadd"] | "staddl" => ["ldaddl"] | "stclr" => ["ldclr"] | "stset" => ["ldset"]
+  | "steor" => ["ldeor"]
+  | _ => [m]
+
+/-- The executable sections objdump disassembles, as `(address, size)`, from `llvm-objdump -h`
+rows `<idx> <name> <size> <vma> TEXT`. -/
+def parseTextSections (text : String) : List (Nat × Nat) :=
+  (text.splitOn "\n").filterMap fun line =>
+    match (line.splitOn " ").filter (!·.isEmpty) with
+    | [_, _, size, vma, "TEXT"] => do pure (← parseHex vma, ← parseHex size)
+    | _ => none
+
+/-- Cross-check one image's census with objdump's disassembly. Inside the executable sections
+objdump disassembles, the census's instruction addresses and objdump's are the same; at each,
+the census's length equals objdump's parsed length (on x86-64 the number of bytes objdump prints;
+on aarch64 the parser assigns 4 to every row, so there it checks only that the census's length is
+4), the two agree on whether the word is
+known, and on aarch64 on whether it is `udf`; the census decodes the file bytes of executable segments outside those sections too
+(padding, and headers a segment maps), which objdump does not print, and none of them may be
+reachable. Returns the form → mnemonics observed, for the per-target functional check, or an error
+message. -/
+def crossCheck (t : Target) (path : FilePath) (c : ImageCensus) :
+    IO (Except String (List (String × String))) := do
+  let some llvm ← IO.getEnv "CONCRETE_SLICE0_LLVM"
+    | fail "CONCRETE_SLICE0_LLVM is unset: run inside nix develop"
+  let out ← IO.Process.output { cmd := s!"{llvm}/llvm-objdump", args := #["-d", "-z", path.toString] }
+  if out.exitCode != 0 then return .error s!"llvm-objdump failed on {path}: {out.stderr}"
+  let lines := parseObjdump t out.stdout
+  if lines.isEmpty then return .error s!"llvm-objdump printed no instructions for {path}"
+  let headers ← IO.Process.output { cmd := s!"{llvm}/llvm-objdump", args := #["-h", path.toString] }
+  if headers.exitCode != 0 then return .error s!"llvm-objdump -h failed on {path}: {headers.stderr}"
+  let sections := parseTextSections headers.stdout
+  if sections.isEmpty then return .error s!"llvm-objdump -h lists no executable section in {path}"
+  let inSection (a : Nat) : Bool := sections.any fun (v, n) => v ≤ a && a < v + n
+  let objAddrs : Std.HashMap Nat Unit := lines.foldl (fun m l => m.insert l.address ()) {}
+  for i in c.insns do
+    if inSection i.address then
+      unless objAddrs.contains i.address do
+        return .error s!"{path}: the census has an instruction at {hex i.address} ({i.form}) inside an executable section where objdump has no boundary"
+    else if c.reach.reachable.contains i.address then
+      return .error s!"{path}: the reachable instruction at {hex i.address} ({i.form}) is outside every executable section, so objdump does not check it"
+  let byAddr : Std.HashMap Nat Insn := c.insns.foldl (fun m i => m.insert i.address i) {}
+  let mut pairs : Array (String × String) := #[]
+  for l in lines do
+    let some i := byAddr[l.address]?
+      | return .error s!"{path}: objdump has an instruction at {hex l.address} ({l.mnemonic}) where the census has no boundary"
+    if i.length != l.length then
+      return .error s!"{path}: at {hex l.address} objdump's parsed length is {l.length} ({l.mnemonic}), the census's {i.length} ({i.form})"
+    if i.known == isUnknownMnemonic l.mnemonic then
+      return .error s!"{path}: at {hex l.address} objdump says {l.mnemonic}, the census {i.form} (known={i.known})"
+    if (l.mnemonic == "udf") != (i.form == "udf") && t == .aarch64Linux then
+      return .error s!"{path}: at {hex l.address} objdump says {l.mnemonic}, the census {i.form}"
+    if i.known then pairs := pairs.push (i.form, l.mnemonic)
+  return .ok pairs.toList
+
+/-- The forms whose objdump mnemonics name two instructions (see the module comment): on x86-64 a
+form printed with two mnemonics; on AArch64 a form whose mnemonics name no common instruction
+(`a64Bases`). Instructions that print with one mnemonic, such as `fcmp` with a register and with
+`#0.0`, are not told apart. -/
+def formsFunctional (t : Target) (pairs : List (String × String)) : List String := Id.run do
+  let mut byForm : Std.HashMap String (List String) := {}
+  for (f, m) in pairs do
+    let ms := byForm.getD f []
+    unless ms.contains m do byForm := byForm.insert f (m :: ms)
+  let mut bad : Array String := #[]
+  for (f, ms) in byForm.toList do
+    let one : Bool := match t, ms with
+      | .x86_64Linux, _ => ms.length ≤ 1
+      | .aarch64Linux, [] => true
+      | .aarch64Linux, m :: rest => (a64Bases m).any fun b => rest.all fun m' => (a64Bases m').contains b
+    unless one do bad := bad.push s!"{f}: {", ".intercalate ms}"
+  return bad.toList
+
+/-! ## Rendering -/
+
+/-- The hexadecimal literal of the little-endian number of `b`. -/
+def leHex (b : List UInt8) : String :=
+  let digits := (String.join (b.reverse.map fun x => hex2 x.toNat)).dropWhile (· == '0')
+  "0x" ++ if digits.isEmpty then "0" else digits.toString
+
+/-- An image as an `LEBytes` term: its 48-byte little-endian chunks, lowest first, one per line
+(`LEBytes.ofChunks`). A single sum of chunk terms takes the elaborator minutes for a whole image. -/
+def leLiteral (b : ByteArray) : String :=
+  let bytes := b.toList
+  let chunks := (List.range ((bytes.length + 47) / 48)).map fun i => leHex ((bytes.drop (48 * i)).take 48)
+  s!"LEBytes.ofChunks [{",\n    ".intercalate chunks}] {b.size}"
+
+def renderNumber : Option Nat → String
+  | some n => toString n
+  | none => "unknown"
+
+/-- An image's census text; fails on a reachable unknown instruction, a stray address or an
+incomplete closure. -/
+def renderImage (name : String) (bytes : ByteArray) (c : ImageCensus) : IO String := do
+  let h := c.headers
+  let tls := match h.tls with
+    | none => "none"
+    | some r => s!"vaddr={hex r.vaddr} filesz={hex r.filesz} memsz={hex r.memsz} align={hex r.align}"
+  let mut out := s!"image {name} sha256={sha256 bytes} size={bytes.size} entry={hex h.entry} " ++
+    s!"phoff={hex h.phoff} phnum={h.phnum} phdr={hex h.phdrAddress} tls={tls}\n"
+  for s in h.segments do
+    out := out ++ s!"  {Census.Segment.render s}\n"
+  for code in c.code do
+    let undecoded := (code.insns.filter (!·.known)).length
+    let reach := code.insns.filter fun i => c.reach.reachable.contains i.address
+    out := out ++ s!"  code vaddr={hex code.segment.address} bytes={code.segment.fileSize} " ++
+      s!"instructions={code.insns.length} distinct={(tally (code.insns.map (·.form))).length} " ++
+      s!"undecoded={undecoded} reachable={reach.length} " ++
+      s!"reachable-distinct={(tally (reach.map (·.form))).length}\n"
+  let r := c.reach
+  let unknown := c.reachableInsns.filter (!·.known)
+  unless unknown.isEmpty do
+    fail s!"{name}: reachable instructions the decoder does not know: {", ".intercalate (unknown.map fun i => s!"{hex i.address} {i.form}")}"
+  unless r.stray.isEmpty do
+    fail s!"{name}: followed addresses that are not swept instruction addresses: {", ".intercalate (r.stray.map hex)}"
+  unless r.incomplete.isEmpty do
+    fail s!"{name}: the reachability closure ran out of its bound"
+  out := out ++ s!"  reach roots={r.roots} indirect={r.indirect.length} syscalls={r.syscalls.length}\n"
+  for i in r.indirect do
+    out := out ++ s!"  indirect {hex i.address} {i.form}\n"
+  for (a, n) in r.syscalls do
+    out := out ++ s!"  syscall {hex a} nr={renderNumber n}\n"
+  return out
+
+/-! ## Vendored decoder coverage (aarch64-linux) -/
+
+/-- The little-endian 32-bit word of `bytes` at a census instruction of segment `seg`. -/
+def wordAt (bytes : ByteArray) (seg : Segment) (i : Insn) : Nat :=
+  let o := seg.fileOffset + (i.address - seg.address)
+  (List.range 4).foldl (fun acc k => acc + (bytes.get! (o + k)).toNat * 256 ^ k) 0
+
+/-- What the vendored DeepMind decoder (`Arm64.decode`) makes of a word, recorded whatever the machine
+does with it: `svc #0`, an instruction inside the checked Linux domain (`Arm64Svc.inDomain`), one
+outside it, or nothing (refused). -/
+inductive Decoded where
+  | svc | inDomain | outside | refused
+  deriving DecidableEq
+
+def decoded (w : BitVec 32) : Decoded :=
+  match Arm64.decode w with
+  | none => .refused
+  | some i => if i = Arm64Svc.svc0 then .svc else if Arm64Svc.inDomain i then .inDomain else .outside
+
+/-- How the checker's machine (`Arm64Svc.Step`) treats a word: the decoder's result, and separately
+whether the word is a UDF word (`Arm64Svc.udfWord`), where the machine's step is `SIGILL` whatever
+the decoder makes of it. -/
+structure MachineWord where
+  decoder : Decoded
+  udf : Bool
+  deriving DecidableEq
+
+def machineWord (w : BitVec 32) : MachineWord := ⟨decoded w, Arm64Svc.udfWord w⟩
+
+/-- The word's class admits a machine step rule: a UDF word (`Step.undefined`), or a word decoded as
+`svc #0` or as an instruction in the domain. A classification of the word only: it checks no state,
+fetch or `SvcStep` successor. -/
+def MachineWord.steps (m : MachineWord) : Bool :=
+  m.udf || m.decoder == .svc || m.decoder == .inDomain
+
+/-- Per instruction of an aarch64 image: its form, whether the census reaches it, and how the
+machine of the checker treats its word (`machineWord`). -/
+def vendoredDecodes (bytes : ByteArray) (c : ImageCensus) : List (String × Bool × MachineWord) :=
+  c.code.flatMap fun code => code.insns.map fun i =>
+    (i.form, c.reach.reachable.contains i.address, machineWord (BitVec.ofNat 32 (wordAt bytes code.segment i)))
+
+/-- The coverage rows (`vendored` form, then swept words the vendored decoder decodes and refuses,
+then reachable words it decodes, refuses, and decodes to an instruction outside the domain, then
+reachable UDF words, over the target's images) and the violations: a reachable word of a form other
+than `udf` whose class `MachineWord.steps` rejects, a `udf` word that is not a UDF word, or a UDF
+word of another form (the last two on every row, reached or not). The decoder's acceptance is counted as it is: it accepts
+`udf #imm` for `imm ≠ 0` and refuses `udf #0`, and either way the machine's step there is `SIGILL`.
+`udf #0` is the entry object's permanently undefined word (`Concrete.NativeEntry.udf0`). -/
+def vendoredCoverage (rows : List (String × Bool × MachineWord)) : String × List String := Id.run do
+  let forms := (rows.map (·.1)).foldl (fun acc k => bump k acc) []
+  let accepted (m : MachineWord) := m.decoder != .refused
+  let mut text := s!"vendored-decoder words={rows.length} refused={(rows.filter (!accepted ·.2.2)).length} " ++
+    s!"udf-words={(rows.filter (·.2.2.udf)).length} " ++
+    s!"outside-domain={(rows.filter (·.2.2.decoder == .outside)).length}\n"
+  let mut errors := []
+  for (form, _) in forms do
+    let mine := rows.filter (·.1 == form)
+    let n (p : Bool × MachineWord → Bool) := (mine.filter fun r => p r.2).length
+    text := text ++ s!"vendored\t{n (accepted ·.2)}\t{n (!accepted ·.2)}\t{n fun r => r.1 && accepted r.2}\t" ++
+      s!"{n fun r => r.1 && !accepted r.2}\t{n fun r => r.1 && r.2.decoder == .outside}\t" ++
+      s!"{n fun r => r.1 && r.2.udf}\t{form}\n"
+    if form == "udf" then
+      if n (!·.2.udf) != 0 then errors := errors ++ [s!"a udf word is not in the UDF space"]
+    else
+      if n (·.2.udf) != 0 then errors := errors ++ [s!"a {form} word is in the UDF space"]
+      if n (fun r => r.1 && !r.2.steps) != 0 then
+        errors := errors ++ [s!"a reachable {form} word is in no machine step rule's word class (MachineWord.steps)"]
+  return (text, errors)
+
+/-- The census of one target, its fixture definitions, and the objdump form/mnemonic pairs. -/
+def renderTarget (t : Target) : IO (String × String × List String) := do
+  let mut text := s!"# Opcode census, {t.name} (ROADMAP R-0754). Generated by\n" ++
+    "# `scripts/checks/compiler/native_image_census.lean --update`; the same program without\n" ++
+    "# `--update` checks it. Code is read through Concrete.NativeImage.Elf64.parse's\n" ++
+    "# instruction fetch. Swept: every file byte of every executable PT_LOAD segment. Reachable: from\n" ++
+    "# the entry by direct flow, with address constants as roots (Concrete.NativeImage.Census).\n" ++
+    s!"# `form` rows: swept counts in {" ".intercalate (images.map fun (p, b) => imageName p b)} and their total,\n" ++
+    "# then reachable counts in the same order and their total, then the form.\n"
+  let mut fixtures := ""
+  let mut columns : List (List (String × Nat) × List (String × Nat)) := []
+  let mut pairs : List (String × String) := []
+  let mut errors : List String := []
+  let mut vendored : List (String × Bool × MachineWord) := []
+  for (program, backend) in images do
+    let name := imageName program backend
+    let path := imageRoot / t.name / (name ++ ".exe")
+    let bytes ← IO.FS.readBinFile path
+    let c ← match census t bytes with
+      | .ok c => pure c
+      | .error e => fail s!"{path}: the ELF reader refuses the image: {repr e}"
+    text := text ++ (← renderImage name bytes c)
+    if t == .aarch64Linux then vendored := vendored ++ vendoredDecodes bytes c
+    columns := columns ++ [(tally c.forms, tally (c.reachableInsns.map (·.form)))]
+    match ← crossCheck t path c with
+    | .ok ps => pairs := pairs ++ ps
+    | .error e => errors := errors ++ [e]
+    let id := leanName t name
+    fixtures := fixtures ++ s!"\n/-- `{path}`, sha256 `{sha256 bytes}`, in 48-byte little-endian chunks. -/\n" ++
+      s!"def {id} : LEBytes := {leLiteral bytes}\n"
+  errors := errors ++ (formsFunctional t pairs).map fun e => s!"{t.name}: a census form covers objdump mnemonics {e}"
+  let keys := (columns.flatMap fun (all, _) => all.map (·.1)).foldl (fun acc k => bump k acc) []
+  let reachKeys := (columns.flatMap fun (_, reach) => reach.map (·.1)).foldl (fun acc k => bump k acc) []
+  text := text ++ s!"forms distinct={keys.length} reachable={reachKeys.length}\n"
+  for (k, _) in keys do
+    let count (col : List (String × Nat)) := ((col.find? (·.1 == k)).map (·.2)).getD 0
+    let all := columns.map fun (a, _) => count a
+    let reach := columns.map fun (_, r) => count r
+    text := text ++ "form\t" ++ "\t".intercalate (all.map toString) ++ s!"\t{all.foldl (· + ·) 0}\t" ++
+      "\t".intercalate (reach.map toString) ++ s!"\t{reach.foldl (· + ·) 0}\t{k}\n"
+  if t == .aarch64Linux then
+    let (rows, violations) := vendoredCoverage vendored
+    text := text ++ "# `vendored` rows: per form, over the four images, swept words the vendored DeepMind decoder\n" ++
+      "# (Arm64.decode) decodes and refuses, then reachable words it decodes, refuses, and decodes to an\n" ++
+      "# instruction outside the checked Linux domain (Arm64Svc.inDomain), then reachable UDF words\n" ++
+      "# (Arm64Svc.udfWord), where the machine's step is SIGILL whatever the decoder makes of the word.\n" ++
+      "# Every reachable word but a `udf` must decode inside the domain or be `svc #0`; every `udf`\n" ++
+      "# word, and no other, is a UDF word.\n" ++ rows
+    errors := errors ++ violations.map (s!"{t.name}: " ++ ·)
+  return (text, fixtures, errors)
+
+def fixtureModule (defs : String) : String :=
+  "import Concrete.NativeImage.Elf64\n\n/-!\n# The committed slice-0 fixture images (generated)\n\n" ++
+  "Generated by `scripts/checks/compiler/native_image_census.lean --update` from the images under\n" ++
+  "`tests/golden/native_image/`; the same script, without `--update`, checks that this file is what\n" ++
+  "those images give. Each definition is a whole image as `LEBytes` (`LEBytes.ofChunks`): one\n" ++
+  "little-endian number and the image's length, so a kernel reads byte `i` with one big-number\n" ++
+  "division and remainder instead of walking an array's list (`LEBytes.get_ofByteArray`).\n-/\n\nopen Concrete.NativeImage.Elf64\n\n" ++
+  "namespace ConcreteChecks.NativeImage.Fixtures\n" ++ defs ++
+  "\nend ConcreteChecks.NativeImage.Fixtures\n"
+
+/-- Compare `expected` with the file at `path`, or write it under `--update`. -/
+def settle (update : Bool) (path : FilePath) (expected : String) : IO Bool := do
+  if update then
+    IO.FS.writeFile path expected
+    IO.println s!"wrote {path}"
+    return true
+  let actual ← try IO.FS.readFile path catch _ => pure ""
+  if actual == expected then
+    IO.println s!"ok   {path}"
+    return true
+  let a := actual.splitOn "\n"
+  let e := expected.splitOn "\n"
+  let firstDiff := (List.range (max a.length e.length)).find? fun i => a[i]? != e[i]?
+  IO.eprintln s!"FAIL {path} differs from the images (first difference at line {(firstDiff.map (· + 1)).getD 0}):"
+  if let some i := firstDiff then
+    IO.eprintln s!"  committed: {(a[i]?).getD "<missing>"}"
+    IO.eprintln s!"  expected:  {(e[i]?).getD "<missing>"}"
+  IO.eprintln "  regenerate with --update if the change is intended, and review the diff"
+  return false
+
+/-! ## Controls -/
+
+/-- The forms the x86-64 decoder gives a byte string at address 0. -/
+def x86Forms (b : List Nat) : List String :=
+  (X86_64.insns (fun i => b[i]?) 0 b.length).map (·.form)
+
+def x86Length (b : List Nat) : Option Nat :=
+  (X86_64.decode (fun i => b[i]?) 0).map (·.length)
+
+def x86Number (b : List Nat) : Option NumberEffect :=
+  (X86_64.decode (fun i => b[i]?) 0).map (·.number)
+
+/-- Decoder controls, each isolating one encoding rule. -/
+def decoderControls : List (String × Bool) := [
+  ("a bare REX prefix changes the form (setb %sil vs setb %dh)",
+    x86Forms [0x40, 0x0f, 0x92, 0xc6] != x86Forms [0x0f, 0x92, 0xc6]),
+  ("REX.B changes the form of 90 (xchg %r8d, %eax vs nop)", x86Forms [0x41, 0x90] != x86Forms [0x90]),
+  ("REX.W takes precedence over 66 for an immediate (8-byte add $imm32, %rax)",
+    x86Length [0x66, 0x48, 0x81, 0xc0, 1, 2, 3, 4] == some 8),
+  ("66 without REX.W shortens the immediate", x86Length [0x66, 0x81, 0xc0, 1, 2] == some 5),
+  ("an invalid x86-64 opcode is unknown", (X86_64.insns (fun i => [0x06][i]?) 0 1).all (!·.known)),
+  ("an unallocated A64 word is unknown", (AArch64.insns (fun i => [0, 0, 0, 2][i]?) 0 4).all (!·.known)),
+  ("an A64 hint needs op1 = 3 and Rt = 31", AArch64.classify 0xd503201f == some "hint CRm=0 op2=0" &&
+    AArch64.classify 0xd500201f == none && AArch64.classify 0xd503201e == none),
+  ("mov $0xe7, %eax sets the number", ((X86_64.decode (fun i => [0xb8, 0xe7, 0, 0, 0][i]?) 0).map (·.number)) ==
+    some (.sets 0xe7)),
+  ("movaps %xmm0, -0x30(%rbp) keeps the number (reg names xmm0, not rax)",
+    ((X86_64.decode (fun i => [0x0f, 0x29, 0x45, 0xd0][i]?) 0).map (·.number)) == some .keeps),
+  ("the decoder decodes mov %eax, %edi and reports clobbers, not keeps (reg names rax)",
+    ((X86_64.decode (fun i => [0x89, 0xc7][i]?) 0).map (·.number)) == some .clobbers),
+  ("mov w8, #0x5d sets the number", (AArch64.decode 0x52800ba8 0 []).number == .sets 0x5d),
+  ("xor %eax, %eax sets the number; xor %ax, %ax keeps rax's upper bits, so it does not",
+    x86Number [0x31, 0xc0] == some (.sets 0) && x86Number [0x66, 0x31, 0xc0] == some .clobbers),
+  ("rdtscp (0f 01 f9) writes eax; invlpg (0f 01 /7, memory form) does not",
+    x86Number [0x0f, 0x01, 0xf9] == some .clobbers && x86Number [0x0f, 0x01, 0x39] == some .keeps),
+  ("getsec (0f 37) writes eax", x86Number [0x0f, 0x37] == some .clobbers),
+  ("mov $5, %ah changes the number, mov $5, %spl (REX) does not",
+    x86Number [0xb4, 5] == some .clobbers && x86Number [0x40, 0xb4, 5] == some .keeps),
+  ("mov %cl, %ah and mov %ah, %cl name rax; with a REX prefix (spl) they do not",
+    x86Number [0x88, 0xcc] == some .clobbers && x86Number [0x88, 0xe1] == some .clobbers &&
+    x86Number [0x40, 0x88, 0xcc] == some .keeps && x86Number [0x40, 0x88, 0xe1] == some .keeps),
+  ("REX.X makes SIB index 4 name r12", x86Forms [0x42, 0x8b, 0x04, 0x20] != x86Forms [0x40, 0x8b, 0x04, 0x20]),
+  ("a displacement past the end of the bytes is no instruction",
+    x86Length [0x89, 0x45] == none && x86Length [0x89, 0x45, 0] == some 3),
+  ("an unallocated 32-bit A64 move-wide (hw = 2) is unknown; the 64-bit one is not",
+    AArch64.classify 0x52c00028 == none && AArch64.classify 0xd2c00028 != none),
+  ("A64 aliases of one instruction share a form; of two instructions they do not",
+    formsFunctional .aarch64Linux [("f", "lsl"), ("f", "lsr"), ("f", "ubfx")] == [] &&
+    formsFunctional .aarch64Linux [("f", "lsl"), ("f", "asr")] != []),
+  ("a reachable brk #1 (which the vendored evaluator alone exits 101 on) is reported as in no step rule's word class; unreached, it passes",
+    (machineWord 0xd4200020#32).decoder == .outside &&
+    (vendoredCoverage [("brk", true, machineWord 0xd4200020#32)]).2 != [] &&
+    (vendoredCoverage [("brk", false, machineWord 0xd4200020#32)]).2 == []),
+  ("reachable DC ZVA, MRS DCZID_EL0, WFI and DMB are reported as in no step rule's word class; NOP is in one",
+    [0xd50b7420#32, 0xd53b00e0#32, 0xd503207f#32, 0xd5033bbf#32].all (fun w =>
+      (machineWord w).decoder == .outside && (vendoredCoverage [("sys", true, machineWord w)]).2 != []) &&
+    (vendoredCoverage [("nop", true, machineWord 0xd503201f#32)]).2 == []),
+  ("udf #0 is a UDF word the decoder refuses, udf #1 one it accepts; both pass as udf, and a udf form word outside the UDF space, and a UDF word of another form, are reported",
+    machineWord 0#32 == ⟨.refused, true⟩ && machineWord 1#32 == ⟨.outside, true⟩ &&
+    (vendoredCoverage [("udf", true, machineWord 0#32), ("udf", true, machineWord 1#32)]).2 == [] &&
+    (vendoredCoverage [("udf", false, machineWord 0xd4000001#32)]).2 != [] &&
+    (vendoredCoverage [("nop", false, machineWord 0#32)]).2 != [])]
+
+/-- The census controls on the first image of a target (see the module comment). -/
+def imageControls (t : Target) : IO Bool := do
+  let path := imageRoot / t.name / "answer-lcb.exe"
+  let bytes ← IO.FS.readBinFile path
+  let some c := (census t bytes).toOption
+    | IO.eprintln s!"FAIL control: {path} is refused"; return false
+  let some code := c.code.head?
+    | IO.eprintln s!"FAIL control: {path} has no executable segment"; return false
+  -- The first code byte on x86-64; the top byte of the first word (its class bits) on AArch64.
+  let at_ := code.segment.fileOffset + (if t == .aarch64Linux then 3 else 0)
+  let flipped := bytes.set! at_ (bytes.get! at_ ^^^ 0xff)
+  let flippedOk := match census t flipped with
+    | .ok c' => c'.forms != c.forms
+    | .error _ => false
+  let refused := match census t (bytes.set! 0 0) with
+    | .error .badMagic => true
+    | _ => false
+  -- An unknown encoding at the entry (reachable by definition).
+  let entryOffset := code.segment.fileOffset + (c.headers.entry - code.segment.address)
+  let planted := match t with
+    | .x86_64Linux => bytes.set! entryOffset 0x06
+    | .aarch64Linux =>
+      (((bytes.set! entryOffset 0).set! (entryOffset + 1) 0).set! (entryOffset + 2) 0).set!
+        (entryOffset + 3) 2
+  let plantedOk := match census t planted with
+    | .ok c' => c'.reachableInsns.any fun i => !i.known && i.address == c.headers.entry
+    | .error _ => false
+  -- The objdump cross-check: one planted census instruction, at a non-boundary inside `.text` or
+  -- outside every executable section (the first segment's address, where the ELF header is).
+  let plant (a : Nat) (reachable : Bool) : ImageCensus :=
+    let i : Insn :=
+      { address := a, length := 1, form := "control", known := true, flow := Flow.next
+        constants := [], number := NumberEffect.keeps }
+    let reach := if reachable then c.reach.reachable.insert a () else c.reach.reachable
+    { c with code := c.code ++ [⟨code.segment, [i]⟩], reach := { c.reach with reachable := reach } }
+  let refusedFor (r : Except String (List (String × String))) (reason : String) : Bool :=
+    match r with | .error e => 1 < (e.splitOn reason).length | .ok _ => false
+  let inner := (c.insns.find? fun i => c.headers.entry ≤ i.address && 2 ≤ i.length).map (·.address + 1)
+  let header := (c.headers.segments.head?.map (·.address)).getD 0
+  let baseline := (← crossCheck t path c) matches .ok _
+  let midSection ← match inner with
+    | some a => pure (refusedFor (← crossCheck t path (plant a false)) "where objdump has no boundary")
+    | none => pure false
+  let outsideUnreached := (← crossCheck t path (plant header false)) matches .ok _
+  let outsideReached := refusedFor (← crossCheck t path (plant header true)) "outside every executable section"
+  let crossOk := baseline && midSection && outsideUnreached && outsideReached
+  if flippedOk && refused && plantedOk && crossOk then
+    IO.println s!"ok   {t.name} controls: a flipped code byte changes the census; a broken magic number is refused; an unknown encoding at the entry is reported; the objdump cross-check refuses a census boundary inside .text that objdump lacks and a reachable instruction outside the executable sections, not an unreached one"
+    return true
+  IO.eprintln s!"FAIL {t.name} controls: flipped byte changed the census: {flippedOk}; broken magic refused: {refused}; planted unknown reported: {plantedOk}; cross-check (baseline, mid-section, outside unreached, outside reached): {baseline} {midSection} {outsideUnreached} {outsideReached}"
+  return false
+
+def main (args : List String) : IO UInt32 := do
+  let update ← match args with
+    | [] => pure false
+    | ["--update"] => pure true
+    | _ => fail "usage: native_image_census.lean [--update]"
+  let mut ok := true
+  for (label, passed) in decoderControls do
+    if passed then IO.println s!"ok   decoder control: {label}"
+    else
+      IO.eprintln s!"FAIL decoder control: {label}"
+      ok := false
+  for t in targets do
+    ok := (← imageControls t) && ok
+  ok := (← freshBuild update) && ok
+  let mut defs := ""
+  for t in targets do
+    let (text, fixtures, errors) ← renderTarget t
+    defs := defs ++ fixtures
+    if errors.isEmpty then IO.println s!"ok   {t.name}: the census agrees with llvm-objdump"
+    else
+      for e in errors do IO.eprintln s!"FAIL {e}"
+      ok := false
+    ok := (← settle update (imageRoot / s!"census-{t.name}.txt") text) && ok
+  ok := (← settle update fixturePath (fixtureModule defs)) && ok
+  -- The verdict, reported on the answer channel (`Concrete.CheckAnswer`); an `IO` exception above
+  -- escapes unreported, which the gates read as a tool failure.
+  Concrete.CheckAnswer.report (if ok then 0 else 1)

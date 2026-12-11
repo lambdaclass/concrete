@@ -151,8 +151,8 @@ def image : ExternalPremise → ImagePremise
     "the OS schedules the launch and a safe nondiverging execution reaches an observation", none⟩⟩
   | .stderrProgress => ⟨"stderr and exit progress", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_stderr_exit", .environment, "Continuing environment premise",
-    [.declaration `Concrete.ImageTheorem.RunReady],
-    "stderr writes and exit can make progress", none⟩⟩
+    [.declaration `Concrete.ImageTheorem.RunReady, .declaration `Concrete.NativeImage.Arm64Run.StderrReady],
+    "the stderrAndExitAvailable conjunct of Concrete.ImageTheorem.RunReady, the selected native models' predicate on the exact image and launch environment; separately, Concrete.NativeImage.Arm64Run.StderrReady, a page-size-indexed predicate on pairs of aarch64-linux machine states stated only in its documentation, restricts the executions that the aarch64-linux model's run controls stated with Runs, EveryReadyRun, ReadyPossible, ReadyStuck or ReadyVia in ConcreteChecks.NativeImage.RunControls quantify over or exhibit, not those of its controls stated with Possible or PossibleVia (the SIGPIPE and errno outcomes, over unrestricted steps); connecting the two is planned (R-0754), not implemented: Concrete.ImageTheorem.nativeReference has no aarch64-linux entry", none⟩⟩
   | .isa => ⟨"target ISA model", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_isa", .environment, "R-0746",
     [.declaration `Concrete.ImageTheorem.TargetReference.machine],
@@ -168,9 +168,10 @@ def image : ExternalPremise → ImagePremise
     "the Lean runner records the actual native invocations and bytes; accepted traces establish the exact build handoffs (Concrete.Native.llvm_handoffs, Concrete.Native.lcb_handoffs); every child-process start by either pinned CLI, including at startup, dispatches an exact policy-authorized job through Concrete.NativePolicy.AuthorizedJob.start. The audit checks for accidental process creation and dynamic loading by exhaustively scanning linked project and dependency modules and their initializer records. It follows sysroot IR from references and trusts startup code in the sysroot archives. The linked binary and adversarial repository code are outside the audit evidence. Pin reads assume store paths are not replaced during the build. Replacement or a stalled filesystem can make the sweep wait. Acceptance still requires the digest of the bytes read to match the pin.", none⟩⟩
   | .digestBinding => ⟨"digest binding", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_digest_binding", .implementation, "Continuing artifact identity premise",
-    [.declaration `Concrete.Certificate.Codec.hash, .declaration `Concrete.Native.check,
+    [.declaration `Concrete.Evidence.Digest.sha, .declaration `Concrete.Evidence.Digest.binding,
+      .declaration `Concrete.Evidence.Sha256Collision, .declaration `Concrete.Native.check,
       .declaration `Concrete.Native.Trace.inventory],
-    "digest-based replay and published inventories rely on collision resistance over canonical, domain-specific inputs", none⟩⟩
+    "digest-based replay and published inventories rely on collision resistance over canonical, domain-specific inputs: every evidence check is the fail-closed equation Concrete.Evidence.Digest.sha d payload = some recorded, and Concrete.Evidence.Digest.binding reduces two checked payloads with equal digests to equal domains and payloads unless Concrete.Evidence.Sha256Collision holds", none⟩⟩
 
 /-- Enumerate the typed cases using Lean's constructor indices. The coverage
 gate checks the upper bound against the inductive declaration. -/
@@ -281,7 +282,11 @@ def all : List Premise :=
     [.external, .declaration `Concrete.Native.LeanRuntimePublication,
       .declaration `Concrete.Native.publicationIO_contract],
     "the Lean runtime faithfully runs concrete, including executing IO.Process.output with AuthorizedJob.spawnArgs without unmodeled process creation or dynamic loading in startup or runtime libraries, the publication filesystem and stream effects in LeanRuntimePublication, and complete successful readDir enumeration", none⟩,
-  outputDirectoryExclusive
+  outputDirectoryExclusive,
+  ⟨"P_replay_identity", .environment, "Continuing replay environment premise",
+    [.declaration `Concrete.Evidence.Replay.IdentityOf, .declaration `Concrete.Evidence.Replay.sound,
+      .declaration `Concrete.Evidence.Replay.soundLLVM, .declaration `Concrete.Evidence.Replay.soundRefusal],
+    "the compiler and specification digests a replay hands the kernel's checked terms (Concrete.Evidence.Replay.Environment) are Concrete.Evidence.Digest.sha of the build identity bytes of the pinned Concrete library in whose environment the kernel evaluates Concrete.Evidence.Replay.check, checkLLVM and checkRefusal, and its replay commands and execution-trust list are those of that replay environment; Concrete.Evidence.Replay.sound, soundLLVM and soundRefusal take this as the hypothesis Concrete.Evidence.Replay.IdentityOf", none⟩
 ]
 
 /-- The environment assumptions left open even after image validation and stack proof. -/

@@ -15,6 +15,8 @@ source): every constant in the selected library. The proof-integrity checks
       checks library (`ConcreteChecks.StageInterfaces`, every module under ConcreteChecks/). That
       library has no root module, so this file does not import it: scripts/proofs/lib.sh runs a
       temporary copy with an import of every ConcreteChecks source module added after the header.
+      Arm64 selects the vendored DeepMind AArch64 model (vendor/deepmind-arm64), for the trust ban's
+      axiom leg.
   PROOF_MODE=encoded …
       one line per theorem: `<name as Lean writes it>\t<encoded name>` (encoding below). The first is
       what lean4export reads on its command line; the second is what the stream is compared by.
@@ -31,13 +33,25 @@ source): every constant in the selected library. The proof-integrity checks
       the theorems of the population that have no declaration ranges, one per line: those Lean
       generated (simp auxiliaries `_simp_<i>_<j>`, equation lemmas), never one written in a source
       file, whatever its name. scripts/proofs/axioms.sh folds only these into their parents.
+  PROOF_MODE=dependents PROOF_TARGETS="<name> <name> …" …
+      what can reach the named constants (scripts/proofs/trust_ban.sh's exemption of an executable-only
+      `unsafe`/`implemented_by` pair). A constant can mention only constants of its own module and
+      the modules it imports, so the candidates are the constants of the targets' modules, of every
+      module importing one of them (transitively), and of no module (this file's). Among them a
+      constant reaches a target when a constant its type or value mentions (an inductive type: its
+      constructors too) is a target or reaches one, computed to a fixpoint. One line
+      `uses\t<name>` per constant reaching a target that is a theorem, an `example` kept as a
+      declaration (`⟪example⟫…`), or any other constant whose type is a proposition; and one line
+      `impl\t<name>\t<implementation>` per candidate whose `implemented_by` names a target or that
+      is one. An unknown or empty target list fails before any row is written. PROOF_PKG is ignored.
   PROOF_MODE=attributes …
       one line per compiler substitution the population declares, so that the code the compiler
       runs for a constant is its kernel value except where reviewed (scripts/proofs/trust_ban.sh):
       `csimp\t<from>\t<to>` for each `@[csimp]` theorem, `implemented_by\t<name>\t<target>` and
       `extern\t<name>`, with private names in their user-facing form.
   PROOF_MODE=imported …
-      the selected source modules in the actual import closure of the selected root.
+      the selected source modules in the actual import closure of the selected root. With
+      PROOF_LIST_ROOT=Arm64 (the only other value), the vendored modules in that closure instead.
   PROOF_MODE=environment …
       the selected source modules in the environment used for constant and theorem queries.
   PROOF_MODE=decls PROOF_NAMES=<file> PROOF_OUT=<out> …
@@ -209,13 +223,13 @@ def rowSafe : Name → Bool
 #eval show CoreM Unit from do
   let env ← getEnv
   let pkgString := (← IO.getEnv "PROOF_PKG").getD "ConcreteSpec"
-  unless ["ConcreteSpec", "ConcreteSpecEvidence", "Concrete", "ConcreteChecks", "SpecAndEvidence"].contains
-      pkgString do
+  unless ["ConcreteSpec", "ConcreteSpecEvidence", "Concrete", "ConcreteChecks", "SpecAndEvidence",
+      "Arm64"].contains pkgString do
     throwError s!"unknown PROOF_PKG '{pkgString}'"
   let pkg := Name.mkSimple pkgString
   let mode := (← IO.getEnv "PROOF_MODE").getD "theorems"
   unless ["theorems", "encoded", "constants", "modules", "generated", "imported", "environment", "decls", "heads",
-      "examples", "attributes"].contains mode do
+      "examples", "dependents", "attributes"].contains mode do
     throwError s!"unknown PROOF_MODE '{mode}'"
   -- The checks library has no root module: its population is read only from the copy lib.sh
   -- writes, which imports every ConcreteChecks module, and an environment without one is refused.
@@ -273,6 +287,46 @@ def rowSafe : Name → Bool
       if let .str _ s := n then
         if s.startsWith "⟪example⟫" then
           rows := rows.push s!"{n}\t{" ".intercalate (((← collectAxioms n).map toString).qsort (· < ·)).toList}"
+  else if mode == "dependents" then
+    let targets := (((← IO.getEnv "PROOF_TARGETS").getD "").splitOn " ").filter (· != "") |>.map String.toName
+    if targets.isEmpty then throwError "PROOF_MODE=dependents needs PROOF_TARGETS"
+    let isTarget := fun (n : Name) => targets.contains n
+    let mut reach : Std.HashSet Name := {}
+    for t in targets do
+      unless env.contains t do throwError s!"PROOF_TARGETS: no constant {t}"
+      if let some i := env.getModuleIdxFor? t then
+        if let some m := env.header.moduleNames[i.toNat]? then reach := reach.insert m
+    -- Every module importing a module of `reach`, to a fixpoint (no reliance on the header's order).
+    let mut grown := true
+    while grown do
+      grown := false
+      for (m, d) in env.header.moduleNames.zip env.header.moduleData do
+        if !reach.contains m && d.imports.any (reach.contains ·.module) then
+          reach := reach.insert m; grown := true
+    let candidates := (env.constants.map₁.toList ++ env.constants.map₂.toList).filter fun (n, _) =>
+      match env.getModuleIdxFor? n with
+      | some i => (env.header.moduleNames[i.toNat]?.map reach.contains).getD false
+      | none => true
+    let mentions := fun (ci : ConstantInfo) =>
+      let es := match ci with
+        | .defnInfo v => #[v.type, v.value] | .thmInfo v => #[v.type, v.value]
+        | .opaqueInfo v => #[v.type, v.value] | _ => #[ci.type]
+      let cs := es.foldl (fun acc e => acc ++ e.getUsedConstants) #[]
+      match ci with | .inductInfo v => cs ++ v.ctors.toArray | _ => cs
+    let mut reaching : Std.HashSet Name := Std.HashSet.ofList targets
+    grown := true
+    while grown do
+      grown := false
+      for (n, ci) in candidates do
+        if !reaching.contains n && (mentions ci).any reaching.contains then
+          reaching := reaching.insert n; grown := true
+    for (n, ci) in candidates do
+      if reaching.contains n && !isTarget n then
+        let isExample := match n with | .str _ s => s.startsWith "⟪example⟫" | _ => false
+        if ci matches .thmInfo _ || isExample || (← (Meta.isProp ci.type).run') then
+          rows := rows.push s!"uses\t{n}"
+      if let some i := Compiler.getImplementedBy? env n then
+        if isTarget n || isTarget i then rows := rows.push s!"impl\t{n}\t{i}"
   else if mode == "attributes" then
     for (_, entry) in (Compiler.CSimp.ext.getState env).map.toList do
       if inPopulation env entry.thmName pkg then
@@ -284,8 +338,12 @@ def rowSafe : Name → Bool
       if isExtern env n then
         rows := rows.push s!"extern\t{privateToUserName n}"
   else if mode == "imported" || mode == "environment" then
+    let listRoot ← match ← IO.getEnv "PROOF_LIST_ROOT" with
+      | none => pure pkg
+      | some "Arm64" => pure `Arm64
+      | some other => throwError s!"unknown PROOF_LIST_ROOT '{other}'"
     for m in env.header.moduleNames do
-      if m.getRoot == pkg || (pkg == `SpecAndEvidence &&
+      if m.getRoot == listRoot || (listRoot == `SpecAndEvidence &&
           (m.getRoot == `ConcreteSpec || m.getRoot == `ConcreteSpecEvidence)) then
         rows := rows.push (nm m)
   else

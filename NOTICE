@@ -1,0 +1,26 @@
+Concrete
+Licensed under the Apache License, Version 2.0 (LICENSE).
+
+Material adapted from NoCompiler
+--------------------------------
+
+Concrete/NativeImage/Elf64.lean adapts lean/NoCompiler/Deployment/ELF.lean from NoCompiler
+(https://github.com/h5i-dev/NoCompiler) at commit 3b788e97279253f0fe925c74255aa281d9b0831c,
+copyright the NoCompiler authors, licensed under the Apache License, Version 2.0. The file is
+modified; its header lists the changes. The copied parts are recorded in
+docs/project/research/2026-12-09-nocompiler/README.md ("Copied into Concrete").
+
+NoCompiler's NOTICE at that commit concerns GPL-3.0 material in its history, LGPL material in
+lean/LPS/ and Apache-2.0 files from google-deepmind/code-verification. Of that material only the six
+google-deepmind/code-verification files below are copied into Concrete; nothing from NoCompiler's
+history or from lean/LPS/ is.
+
+Material copied from google-deepmind/code-verification
+-------------------------------------------------------
+
+vendor/deepmind-arm64/Arm64/Trusted/ISA/{Syntax,Decode,Memory,State,Float,Eval}.lean are copied
+unmodified from google-deepmind/code-verification (https://github.com/google-deepmind/code-verification),
+arm64-semantics/Arm64/Trusted/ISA/, at commit 8c8d371f1962ac73435c8eb148678991f5c3470d (the same bytes
+NoCompiler vendors at the commit above). Copyright 2026 Google LLC, licensed under the Apache License,
+Version 2.0; each file carries its header, and vendor/deepmind-arm64/LICENSE is upstream's licence text.
+vendor/deepmind-arm64/PROVENANCE records each file's SHA-256, which scripts/proofs/trust_ban.sh checks.

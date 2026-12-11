@@ -624,7 +624,7 @@ theorem checked_add_llvm_component_rendering :
     LLVMMetadataMatches bir0 inChecked ∧
     rendered =
       "declare {i8, i1} @llvm.uadd.with.overflow.i8(i8, i8)\n\n" ++
-      "define i32 @concrete_body() {\n" ++
+      r"define i32 @concrete_body() {" ++ "\n" ++
       "entry:\n" ++
       "  %o0 = call {i8, i1} @llvm.uadd.with.overflow.i8(i8 20, i8 22)\n" ++
       "  %r0 = extractvalue {i8, i1} %o0, 0\n" ++
@@ -644,7 +644,7 @@ theorem checked_add_llvm_component_rendering :
   -- Compare item-by-item via `render_cons`, and byte 2 of `declare ...` (`'c'`) vs `define ...` (`'f'`).
   have hRen : rendered =
       "declare {i8, i1} @llvm.uadd.with.overflow.i8(i8, i8)\n\n" ++
-      "define i32 @concrete_body() {\n" ++
+      r"define i32 @concrete_body() {" ++ "\n" ++
       "entry:\n" ++
       "  %o0 = call {i8, i1} @llvm.uadd.with.overflow.i8(i8 20, i8 22)\n" ++
       "  %r0 = extractvalue {i8, i1} %o0, 0\n" ++
@@ -661,7 +661,7 @@ theorem checked_add_llvm_component_rendering :
     have h0 : renderOne (.declare (.overflowPair .u8) (.overflow .add .u8) [.integer .u8, .integer .u8]) =
         "declare {i8, i1} @llvm.uadd.with.overflow.i8(i8, i8)\n" := by cbv
     have h1 : renderOne .blank = "\n" := rfl
-    have h2 : renderOne (.define false (.integer .u32) .body []) = "define i32 @concrete_body() {\n" := by cbv
+    have h2 : renderOne (.define false (.integer .u32) .body []) = r"define i32 @concrete_body() {" ++ "\n" := by cbv
     have h3 : renderOne (.label .entry) = "entry:\n" := rfl
     have h4 : renderOne (.instruction (.call (some (.overflow 0)) (.overflowPair .u8) (.overflow .add .u8)
         [(.integer .u8, .immediate (.natural 20)), (.integer .u8, .immediate (.natural 22))])) =

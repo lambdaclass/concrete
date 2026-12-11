@@ -20,8 +20,9 @@ structure LanguageRulesVersion where
 def supportedLanguage : LanguageRulesVersion := ⟨0, 1⟩
 
 /-- The canonical text of a version, `MAJOR.MINOR` in decimal, as in `"0.1"`: the value of the
-manifest's `language-rules-version` key and of the certificate's recorded version
-(docs/decisions.md#decided-2026-12-06-language-rules-pin). -/
+manifest's `language-rules-version` key (docs/decisions.md#decided-2026-12-06-language-rules-pin).
+A certificate records the version typed; the evidence wire format writes its two components as
+numbers (its canonical tree, `Concrete.Evidence.Codecs`). -/
 def LanguageRulesVersion.canonical (v : LanguageRulesVersion) : String :=
   s!"{v.major}.{v.minor}"
 
@@ -305,7 +306,7 @@ theorem assumptionDiff_mem (previous current : List PremiseId) (id : PremiseId) 
 end ConcreteSpec.Project
 
 -- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
--- `Concrete.Certificate` evaluates the language selection in the kernel, so this module realizes the
+-- `ConcreteChecks.Certificate` evaluates the language selection in the kernel, so this module realizes the
 -- equation lemmas of its definitions, once, so every importer shares one realization.
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.LanguagePinAccepted.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.LanguageRulesVersion.ofCanonical?._sparseCasesOn_1.else_eq
@@ -319,3 +320,6 @@ end ConcreteSpec.Project
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.instDecidableLanguagePinAccepted.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.selectLanguage.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.selectLanguage.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.checkClause.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.ClauseAccepted.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.clauseRule.eq_1

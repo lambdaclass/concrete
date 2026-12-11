@@ -419,9 +419,10 @@ example (policy : Policy) (job : Job) :
       (job.executable ∈ ([policy.clang, policy.linker, policy.objdump] ++
         (match policy.platform with
         | .x86Linux musl | .armLinux musl => [musl.readelf]
+        | .armLinuxFreestanding fs => [fs.readelf]
         | .armDarwin _ => [])) ∧
        job.launcher = (match policy.platform with
-        | .x86Linux _ | .armLinux _ => none
+        | .x86Linux _ | .armLinux _ | .armLinuxFreestanding _ => none
         | .armDarwin sdk => some sdk.launcher)) := by
   cases h : policy.platform <;> simp [Policy.authorizes, Policy.executables, Policy.launcher, h]
 
@@ -529,6 +530,7 @@ example (p : Policy) (cwd : FilePath) {profile : Interfaces.Profile}
       | .x86Linux m | .armLinux m =>
         [.pinned m.crt1, .pinned m.crti, .local "component.o", .local "launcher.o",
           .pinned m.libc, .pinned m.crtn]
+      | .armLinuxFreestanding fs => [.local "component.o", .local "launcher.o", .pinned fs.entry]
       | .armDarwin sdk =>
         [.local "component.o", .local "launcher.o", .pinned sdk.libSystem] ++
           sdk.stubs.toList.map Input.pinned) := by
@@ -543,6 +545,7 @@ example (p : Policy) (cwd : FilePath) {profile : Interfaces.Profile}
       | .x86Linux m | .armLinux m =>
         [.pinned m.crt1, .pinned m.crti, .local "lcb_body.o", .local "lcb_rt.o",
           .pinned m.libc, .pinned m.crtn]
+      | .armLinuxFreestanding fs => [.local "lcb_body.o", .local "lcb_rt.o", .pinned fs.entry]
       | .armDarwin sdk =>
         [.local "lcb_body.o", .local "lcb_rt.o", .pinned sdk.libSystem] ++
           sdk.stubs.toList.map Input.pinned) := by

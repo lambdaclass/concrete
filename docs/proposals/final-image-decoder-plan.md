@@ -1,0 +1,421 @@
+# R-0754 round 4 plan: the checker's instruction decoder
+
+Status: plan, written in round 3 (2026-12-09). Nothing here is decided. The first checked target
+was then an open owner question ([R-0754](../../ROADMAP.md#r-0754),
+[record](../decisions.md#decided-2026-12-09-final-image-checker)), so the plan covers both choices;
+the owner chose aarch64-linux, with no libc in checked images, on 2026-12-10
+([record](../decisions.md#decided-2026-12-10-libc-target)).
+It answers the round-1 review's finding N2: the census decoders accept undefined x86 `0F` opcodes
+as forms (`Concrete/NativeImage/Census/X86_64.lean`, the `else some (true, .none)` arm of the
+`0F` table), so their "0 undecoded" count describes their tables, not the ISA, and the checker's
+decoder must not be derived from them.
+
+## What exists after round 3
+
+- The ELF64 reader (`Concrete/NativeImage/Elf64.lean`) and its load map over any byte source
+  (`Headers.byteAt`, `Headers.codeByte`).
+- The Linux v6.12 entry state, independent of the ISA (`Concrete/NativeImage/LinuxEntry.lean`):
+  the program counter, the stack pointer and the memory map, with the stack's words and strings
+  read back and the auxiliary vector tied to the reader's headers. Its admissible launches are
+  inhabited for all eight witness images (`ConcreteChecks/NativeImage/EntryControls.lean`).
+- The census (`Concrete/NativeImage/Census*.lean`), untrusted tooling: it fixed which encodings
+  the images contain (178 distinct x86-64 forms, 172 reachable; 98 aarch64 classes, 97 reachable)
+  and is cross-checked against `llvm-objdump`.
+- Measured kernel cost of whole-image fetches (`ConcreteChecks/NativeImage/FetchControls.lean`).
+
+## Rules for the decoder, on either target
+
+1. **Written from the architecture's specification, not from the census.** x86-64: the Intel SDM
+   volume 2 opcode maps and instruction pages (with the AMD APM where they differ). AArch64: the
+   Arm ARM (DDI 0487) encoding index, or the DeepMind model R-0754 allows copying. The decoder
+   module will import nothing from `Concrete.NativeImage.Census`, and the census check (a Lean
+   program, so no new shell) will fail if the decoder's source names `Census`.
+2. **Fails closed.** An encoding outside the decoder's subset, unallocated or reserved, decodes to
+   `none`, which the checker refuses. There is no catch-all arm. The subset is chosen from the
+   census's data (which forms occur, and which are reachable), but each form's length, operands
+   and constraints come from the specification.
+3. **Three-way agreement on the real images.** The census check compares, at every reachable
+   address, the checker decoder's instruction length and kind with the census's and with
+   `llvm-objdump`'s. A disagreement fails the check. The census stays untrusted; this only
+   makes its errors and the decoder's visible.
+4. **Structured output for the semantics.** The decoder returns an instruction with operands
+   (registers, immediates, memory operands with their address computation), the input of the ISA
+   semantics. Census form strings are not reused.
+5. **Proved properties.** The decoded length is within the ISA's bound (at most 15 bytes on
+   x86-64, exactly 4 on AArch64); the decoder reads only the bytes it returns as the instruction
+   (a congruence lemma over the byte source); and, for a successful parse, a fetch within a
+   file-backed range of an executable segment returns the file's bytes (`Elf64.fetch_file`). Fidelity to the hardware stays R-0746's (ISA fidelity), qualified by
+   differential tests against `llvm-objdump` and an executable reference.
+6. **Kernel cost.** Round 3 measured 0.6 ms per code byte for a kernel replay of a whole-image
+   fetch with a per-byte comparison: 0.22 ms of fetch (mostly the segment lookup) and 0.5 ms of
+   `UInt8` comparison. A 5296-byte `fetch` exceeds the kernel's recursion limit. The decoder
+   therefore reads bytes as `Nat` from a fetch local to the executable segment (`LEBytes`
+   division and remainder: about 0.04 ms per byte measured, the walk included), proved equal to
+   `Headers.codeByte` once per segment, and the walk over instructions is a flat `List.all` over
+   the boundaries the certificate supplies, never a recursion nested once per byte or per
+   instruction. Controls are tables decided by one theorem each, not one theorem per case: Lean
+   4.35 runs each `decide +kernel` theorem on a thread with a 1 GiB stack reservation, and the 77
+   of round 3's reader controls, run at once, exceeded the 64 GiB address-space cap of the CI
+   gates (`scripts/checks/lib/limits.sh`; round 4 made them six `List.all` tables).
+
+## If the first target is aarch64-linux
+
+- Decoder: the copied DeepMind AArch64 model's decoder, after the trust-ban review R-0754
+  requires (no `native_decide`, `bv_decide`, metaprograms or options), restricted to the 97
+  reachable classes and extended to fail closed elsewhere. Fixed width makes the boundaries
+  trivial; the work is operand decoding and the unallocated-encoding test.
+- Registers at entry: `start_thread` (arch/arm64/include/asm/processor.h:288-306) zeroes every
+  general register and sets `pc` and `sp`; `flush_thread` (arch/arm64/kernel/process.c:283-)
+  resets the floating-point and SIMD state and `TPIDR_EL0` (`fpsimd_flush_thread`,
+  `tls_thread_flush`). These extend `LinuxEntry.EntryState`.
+- System calls: `svc #0` with the number in `x8`. The census gives every reachable `svc` a number
+  except musl's generic wrapper and one site reached by two paths.
+- Already settled by the reader: `PT_GNU_PROPERTY` is refused, so BTI is never enabled; the
+  images are linked for 64 KiB pages and accepted under all three page-size profiles.
+
+## If the first target is x86_64-linux
+
+- Decoder: new, from the SDM, for the 172 reachable forms: legacy prefixes, `REX`, the one-byte,
+  `0F`, `0F 38` and `0F 3A` maps, `ModRM`/`SIB` with RIP-relative addressing, and immediate widths
+  under `66` and `REX.W`. There is no Lean x86-64 model to copy, so the semantics, including flags,
+  is also new and is most of the round's work.
+- Registers at entry: `elf_common_init` (arch/x86/include/asm/elf.h:156-167) zeroes the general
+  registers other than `rax`, which holds `execve`'s return value 0, and the `fs` and `gs`
+  bases; `start_thread_common` (arch/x86/kernel/process_64.c:530-) sets `rip`, `rsp`, the
+  segment selectors and `rflags`, and the FPU starts in its init state.
+- System calls: `syscall` with the number in `rax` and arguments in `rdi`, `rsi`, `rdx`, `r10`,
+  `r8`, `r9`; `rcx` and `r11` are overwritten.
+
+## Carried obligations
+
+- The image theorem's launch premise is `LinuxEntry.Admissible`, whose `aboveSegments` field is
+  the obligation that the stack lies above every segment. A later theorem that consumes the entry
+  state takes it there, not as a separate premise.
+- `Admissible` checks the model's layout and value conditions. It allows some choices beyond the
+  kernel's limits (it does not bound the total size of the strings, the stack rlimit or the
+  randomization range) and restricts launches to the modelled layout (`aboveSegments`). No theorem
+  states that every launch Linux produces is admissible: that inclusion, and that the readiness
+  conditions of R-0754 done-when (1) are inhabited for every operating-system choice the model
+  allows, are still owed.
+- The program break and the vDSO's contents belong to the system-call model.
+
+## Round 5 (2026-12-10): what exists, and what the next round owes
+
+Built in round 5, after the [owner's choice](../decisions.md#decided-2026-12-10-libc-target):
+
+- The six DeepMind Arm64 ISA files, vendored unmodified under `vendor/deepmind-arm64` as the
+  `Arm64` library, with `PROVENANCE` (upstream URL, commit, SHA-256 per file), a byte check
+  (`scripts/proofs/vendor_bytes.lean`, run by `scripts/proofs/trust_ban.sh`) and a header policy
+  for their module-system header (`lean_lex.py scan-vendored`).
+- The system-call layer: `Concrete/NativeImage/Syscall.lean` (target-parametric numbers, the
+  allowed `write` outcomes, the exit status) and `Concrete/NativeImage/Arm64Svc.lean` (`SvcStep`
+  for `svc #0` over the vendored `State`: `write` and `exit_group` only, every other number
+  refused; `Step`, the machine step; `Agrees`/`ofEntry` and `fetch_image` linking it to
+  `LinuxEntry`). Controls: `ConcreteChecks/NativeImage/SvcControls.lean`.
+- The no-libc entry's design: [no-libc-entry.md](no-libc-entry.md).
+
+Owed by the next round:
+
+1. **An owner rule for vendored definitions' equation lemmas.** The import-fidelity gate
+   (ISS-0085) lets only a definition's own module export its equation lemmas, and the vendored
+   files cannot be edited to realize them. Round 5's proofs therefore unfold vendored definitions
+   by `rfl`, `delta` and `exact` up to defeq, never by `simp`, `rw` or `unfold` of a vendored
+   name. Before the checker's proofs need those lemmas, the gate needs a companion owner for the
+   vendored definers (for example `Concrete.VendoredEquations.<definer>` modules, pinned like the
+   sealed definers' `SealedEquations` companions), with a control.
+2. **The fidelity premise of `SvcStep`.** That the relation admits every outcome Linux v6.12 has
+   for the two modelled calls (`write`, `exit_group`) on these images, apart from the outcomes the
+   module headers of `Concrete.NativeImage.Syscall` and `Concrete.NativeImage.Arm64Svc` list as not
+   modelled, is a premise of the process model, recorded in
+   `docs/compiler/STAGE_INTERFACES.md`, not a theorem; R-0746 qualifies the vendored ISA model.
+   The relation's refusal of every other number (`SvcStep.refuse`) is a restriction of the
+   checker, not a fidelity claim.
+3. **The external re-check of the vendored closure.** con-leche and nanoda checked the six files
+   in round 5's gate. The image theorem's external replay must cover the vendored constants its
+   statement uses, with the rest of its closure.
+4. **The entry object and the freestanding link profile** as [designed](no-libc-entry.md), with
+   the checker obligations listed there.
+
+## Round 6 (2026-12-10): what exists, the general theorem, and the re-pin
+
+Built in round 6:
+
+- Item 1 of round 5's list is settled by a
+  [coordinator default](../decisions.md#decided-2026-12-10-vendored-import-fidelity): the
+  import-fidelity gate counts the six `vendor/deepmind-arm64` modules, read from `PROVENANCE`, as
+  their own definers, with controls that a non-vendored definition is still caught and that a
+  stale vendored entry is refused. `simp`, `rw` and `unfold` on vendored names are allowed.
+- Item 4 is implemented as [designed](no-libc-entry.md): `Concrete/Native/Entry.lean` renders
+  the entry object, the policy's freestanding aarch64-linux platform links it with
+  `-nostdlib -e _start`, and the committed aarch64 images are freestanding. `QualifyPolicy`
+  compares each freestanding build with the musl build on the `ubuntu-24.04-arm` job (identical
+  objects, then exit code, stdout and stderr).
+- `Concrete/NativeImage/Arm64Run.lean`: a fuelled executor (`runTo`, since round 8; `run` before)
+  over the machine step, with a policy at every `write` (`.full`, `.upTo k`, `.failed errno` or
+  `.sigpipeAfter k`, each requesting a successor that `svcNext` may refuse), and `runTo_steps` relating it to
+  `Arm64Svc.Step`; the launch premise; `ReadyRun`, the executions under it; `AllReady`, the claim
+  about every one of them, with its step rules; and `detRun`, a kernel-evaluated deterministic stretch
+  (`detRun_sound`). `Concrete/NativeImage/Arm64WriteAll.lean` proves, for both backends and over
+  symbolic states (`Concrete/NativeImage/Arm64Sym.lean`), bounded `AllReady` at the runtime's
+  write loop from its checked code, frame and buffer conditions and a return continuation, branching
+  at each `write` on every positive delivered count. `ConcreteChecks/NativeImage/RunControls.lean`
+  proves, by `decide +kernel` up to the loop and by those theorems from there, that each of the four
+  committed images parses and launches under its fixed fixture launch (`armLaunch`, vDSO bytes all
+  zero) and that executions from the entry state under the launch premise take at most 4000 steps,
+  a running state they reach has a step under the premise, every stopped state they reach exited
+  with status 42 (answer) or 134 (trap) having written exactly nothing or exactly the trap line to
+  stderr, and one such execution stops. Without the
+  premise it runs the trap's other outcomes (killed by `SIGPIPE` before the line and after ten of
+  its bytes; a write returning `-EPIPE`, and since round 8 `-EAGAIN`, then exit 134 with stderr
+  empty), and under it a write returning 7 of its bytes followed by the loop delivering the rest.
+  The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.
+  The write steps `Arm64Run.ShortWrite` and `Arm64Run.FailedWrite` are stated in their documentation.
+  The entry of `write_all` is the target of the `bl` that `Arm64WriteAll.callsWriteAll` checks, stated in its documentation.
+  `Concrete/NativeImage/EntryWords.lean` checks the entry stubs' words decode to the intended
+  instructions.
+- The census's vendored-coverage rows (a script check, `vendoredCoverage` in
+  `scripts/checks/compiler/native_image_census.lean`): every reached word of a census form other
+  than `udf` decodes under `Arm64.decode` to an instruction in the checked Linux domain
+  (`Arm64Svc.inDomain`) or to `svc #0`; every `udf`-form word, reached or not, is in the UDF space,
+  where the machine's step is `SIGILL`, and no word of another form is.
+
+These are fixture theorems: one launch and one vDSO placement. The checker's theorem quantifies
+over both.
+
+### Round 6, item 5: the round-5 review fixes in the model
+
+- **Register widths** (`Syscall.decode`): the number is `x8`'s low 32 bits (Linux's `int`),
+  `write`'s descriptor and `exit_group`'s code `x0`'s low 32 bits; buffer and count stay 64-bit.
+  Controls: `x8 = 0x100000040` is `write`, `x0 = 0x100000002` writes to stderr
+  (`SvcControls.wide_nr_write`, `wide_fd`, `wide_fd_stderr`).
+- **The checked Linux instruction domain** (`Arm64Svc.inDomain`): the system-instruction class
+  (`Arm64Svc.systemClass`: exception generation, hints, barriers, system-register moves,
+  `DC ZVA`, `UDF`) is outside the domain except the allow-list (`Arm64Svc.systemAllowed`: `NOP`
+  only). Two members have their own rules: `svc #0` (`Step.svc`) and `UDF`, whose words step to
+  `SIGILL` before decoding (`Step.undefined`); `Arm64Svc.decode_udfWord` shows that a word in the
+  UDF space is refused by the vendored decoder or decoded as `.udf`.
+  Every other member has no step. So a `brk` (which the vendored evaluator turns into `.Exited 101` or
+  `.Halted`, where Linux delivers `SIGTRAP`) can never be a normal exit, and `WFI`, `DC ZVA` and
+  `MRS Xt, DCZID_EL0`, whose vendored semantics fix what the CPU leaves open, never run; the
+  checker must prove that no run reaches one (`RunsRefine`'s safety clause).
+  `Arm64Svc.outside_no_step`, `SvcControls.brk1_no_step`, `SvcControls.systemWords_no_step`,
+  `RunControls.answer_nop_steps` (on the parsed `answer` LCB image with a `b #4` replaced by `NOP`), `RunControls.brk_patched_refused`
+  and the census's domain column.
+- **`udf` is `SIGILL`** (`Arm64Svc.Step.undefined`, status `.Signaled 4`), an explicit outcome,
+  not a missing successor. `RunControls.udf_patched_executes` (the executor's step on the parsed
+  patched image) and `RunControls.udf_patched_sigill` (every stopped state an execution under the
+  launch premise reaches has status `SIGILL` and the trap line on stderr).
+- **`SIGPIPE`, blocking and `EINTR`**: `SvcStep.sigpipe`; a launch premise
+  ([coordinator default](../decisions.md#decided-2026-12-10-stderr-ready-premise));
+  `svcStep_total` removed.
+  The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.
+- **The vendored-byte gate** checks the files against the git blobs of the upstream commit that
+  the owner decision names, not only against `PROVENANCE`.
+
+### Obligation O-IW: the invalid-word arm is unreachable
+
+The runtime's `main` reaches `invalidLine` and `abort` (now `SIGILL`) exactly when the body's result
+word `w` satisfies `w ≥ 256 + n`, `n` the number of lines in the diagnostic table linked into the
+image. Nothing proved so far excludes it: `LCBInput.RuntimeMatches`
+(`Concrete/Interfaces/Contracts.lean:2946`) fixes the table and the rendered runtime input, not the
+word, and holds for any body. The obligation, for each backend and each image built from a
+registered output, is an invariant of every reachable return to `main`, in **every** execution of
+the machine relation, not only those satisfying a launch premise:
+
+```text
+O-IW: for every launch, every state s with Arm64Run.Steps page s₀ s from the entry state s₀,
+  and every step of concrete_body's final `ret` into s (s.pc the return address of main's
+  `bl concrete_body`), w := s.readReg64 x0 truncated to 32 bits satisfies
+  w.toNat < 256 ∨ w.toNat - 256 < diagnostics.length
+where diagnostics is
+  LCB:  the list RuntimeMatches gives (output.sites mapped by diagnosticLine; mapM keeps the
+        length, so diagnostics.length = output.sites.size), rendered by qbeDiagnostics;
+  LLVM: the list LauncherMatches gives (bir.sites mapped by diagnosticLine), rendered by
+        llvmDiagnostics (launcherItems, Concrete/Interfaces/Contracts.lean:3889).
+```
+
+Every execution, because the premise is not needed: if the body makes no `svc` (step 4's
+certificate checks it; the runtime's writes are in `main`, after the body returns), every
+execution follows the same steps up to the return, and quantifying over `Steps` costs nothing; a
+body that writes needs the argument at each of its write's outcomes instead. It is consumed by `check_sound`'s safety
+and ends clauses: a run that reaches `abort` ends in `SIGILL`, which no expected observation has.
+It is discharged in step 5 below (binding to the source), per backend:
+
+- **LCB, through the registered refinement's target safety.** `registered_refines`
+  (`Concrete/Slice0EndToEnd.lean:185`) gives `SourceLCBRefines`
+  (`Concrete/Chain/Compose.lean:35`): the source is safe and `BehaviorRefinement` holds, whose
+  last clause, given source safety, is `ProgramSafe` of the target, `LCBInput.Execution`
+  (`Concrete/Interfaces/Behavior.lean:8`). That execution is `lcbInvocationSemantics`
+  (`Concrete/Backend/Observation.lean:20`): a state is safe only if it steps or
+  `lcbTerminalFor` projects an observation, and a state at which the body has returned does not
+  step. So every reachable return of the LCB body has a projected observation:
+  `LCBInput.runtimeResult` (`Concrete/Interfaces/Contracts.lean:2951`) is `some`, which for a
+  word `w ≥ 256` needs `output.sites[w - 256]? ≠ none`. With `RuntimeMatches`'s length equation
+  this is O-IW at the LCB level for every reachable return, and the body simulation of step 4,
+  which relates every image execution of `concrete_body` to an LCB execution, carries it to `w0`
+  at every return to `main`.
+- **LLVM, by a direct body simulation or exact-image equivalence.** `P_print` relates the
+  observations of the opaque LLVM package (a process's exit status and streams), not the body's
+  word, so it cannot discharge O-IW. Two routes, either sufficient: a direct simulation of the
+  LLVM image's `concrete_body` against the BIR body, whose returned word `bir.sites` indexes as
+  `output.sites` does for LCB, with the BIR stage's target safety (from its registered refinement
+  and source safety) excluding an unobserved return by the argument of the LCB case; or a proof
+  that the LLVM image's body computes, for every input, the word the LCB image's body computes for
+  the same source, after which the LCB argument applies. Which one is taken is decided when step 4
+  is built; neither is available yet. The equivalence route needs only that equality of the two
+  images' `w0` for every input, after which the LCB case applies. The direct route must state, as
+  its own obligation, both that every native return has a matching BIR terminal execution and the
+  relation between that execution's observation and the native `w0` the emitter encodes, because
+  the ABI encoding happens in `Concrete/Backend/EmitLLVM.lean` and no proved stage carries it:
+
+  ```text
+  O-IW-LLVM-ABI: for every registered BIR program bir, every launch, and every reachable return of the
+    LLVM image's concrete_body into main (a state s with Arm64Run.Steps page s₀ s, entered by
+    concrete_body's final `ret`), there is a reachable terminal BIR state σ of bir for the same
+    input (a BIR execution of bir from its initial state to σ, σ with no BIR step) such that:
+    (a) σ's block ends in `.ret (some ⟨ty, arg⟩)`, ty the u8 integer type and
+        arg : SSARead Ty lang.literal ty the typed operand (the one EmitLLVM lowers,
+        Concrete/Backend/EmitLLVM.lean:266); the read of arg at σ (the read
+        RegView.terminalObservation performs, Concrete/Interfaces/Contracts.lean:3265) yields
+        (.scalar (.int .u8 n), afterRead) for some n with IntTy.u8.InRange n, a value and not
+        the operand (the form Concrete/Backend/ValidateEmit.lean:3553 derives); BIR's observation at σ
+        is `.returned status _` with status = UInt8.ofNat n.toNat; and
+        w0.toNat = status.toNat (EmitLLVM's `zext i8 to i32`, Concrete/Backend/EmitLLVM.lean:274-276),
+        so w0.toNat < 256; or
+    (b) σ's block ends in `.trap slot` with bir.sites[slot.index]? = some entry, BIR's
+        observation at σ is the trap of that site, and
+        w0.toNat = toBits .u32 (Int.ofNat (256 + slot.index)), a Nat compared with a Nat
+        (toBits, ConcreteSpec/Spec/Scalar.lean:128, returns the bit pattern as a Nat; EmitLLVM's
+        `.trap slot` terminator, Concrete/Backend/EmitLLVM.lean:282-283), where
+        256 + bir.sites.size ≤ 2^32, so toBits .u32 (Int.ofNat (256 + slot.index)) =
+        256 + slot.index (no wrap) and w0.toNat - 256 = slot.index < bir.sites.size =
+        diagnostics.length.
+    Where w0 is x0 at s truncated to 32 bits.
+  The other arms of EmitLLVM's return lowering (`.ret none`, a u32, u64, other-width or flag
+  value) have no BIR observation from the projection's return arm: at a state that is not
+  resource-exhausted, whose PC equals the length of its block's body (a PC past it gives none),
+  RegView.terminalObservation reaches the block's terminator and gives none for them. It gives an
+  observation before examining the terminator in two cases, `.resourceExhausted` when the state
+  is resource-exhausted and an instruction trap when `opTrap` holds at the op under the PC; the
+  simulation excludes those (below), and the clause is what excludes the other return arms.
+  Consumed by O-IW's LLVM discharge. Where each part comes from: the existence of σ for each
+  native return is the body simulation's (step 4, native-to-BIR direction); BIR's target safety
+  (ProgramSafe, Concrete/Interfaces/Behavior.lean:8, from the registered BIR refinement and
+  source safety) says σ is not stuck, so it has an observation, and does not on its own give σ.
+  That the observation is in case (a) or (b), and not the `resourceExhausted` or instruction-trap
+  (`opTrap`) arm of RegView.terminalObservation (Concrete/Interfaces/Contracts.lean:3249-3273),
+  is part of this obligation, not ProgramSafe's: the simulation excludes the `opTrap` arm from
+  EmitLLVM's accepted subset, which refuses residual checks and addresses
+  (Concrete/Backend/EmitLLVM.lean:212-214), and a native return is not resource exhaustion.
+  The encodings of w0 are EmitLLVM's, carried by the simulation.
+  ```
+
+### The general theorem for any slice-0 aarch64-linux image
+
+The checker is a function `check : LEBytes → Certificate → Bool`, run by kernel evaluation on the
+exact image bytes, with one soundness theorem, stated over the vendored model:
+
+```text
+theorem check_sound (bytes : LEBytes) (cert : Certificate) (ok : check bytes cert = true) :
+  ∀ p ∈ arm64Profiles, ∃ h, parseWith p bytes.length (readLEFrom bytes.get) = .ok h ∧
+  ∀ l vdso, Admissible .aarch64 p h l →
+    RunsRefine p.pageSize cert.bound (ofEntry (entryState .aarch64 p h bytes.get l) vdso)
+      cert.observation
+```
+
+`arm64Profiles` are `aarch64Linux`, `aarch64Linux16k` and `aarch64Linux64k`
+(`Concrete/NativeImage/Elf64.lean:262-268`). `RunsRefine page bound s₀ o` says, for every `Arm64Svc.Step page`-execution from `s₀`:
+
+- **safe**: four separate conjuncts, since having a successor excludes neither a fault nor a UDF
+  word.
+  (i) *Progress*: every running state an execution reaches has a `Step` successor. By the three
+  `Step` rules that says: the fetch succeeds (`Arm64Svc.fetch`), and the fetched word is a UDF
+  word (`Step.undefined`, successor status `SIGILL`), or a non-UDF word the vendored decoder reads
+  as `svc #0` (`Step.svc`, whose successor may be a refused call), or a non-UDF word it reads as an
+  instruction in `Arm64Svc.inDomain` (`Step.inst`). So progress excludes a failed fetch, a non-UDF
+  word the decoder refuses, and a non-UDF word it reads as an instruction outside `inDomain` other
+  than `svc #0`, such as `brk` (`Arm64Svc.outside_no_step`); it does not exclude a UDF word,
+  `svc #0` (outside `inDomain`, with its own rule) or a fault.
+  (ii) *No refused call*: no execution reaches a state whose status is
+  `.Exception "unmodeled syscall (svc)"`, the successor of `Step.svc` with `SvcStep.refuse`
+  (`Arm64Svc.refuse_status`).
+  (iii) *No vendored fault*: no execution reaches a state with any other `.Exception _` status,
+  each the successor of a `Step.inst` at which the vendored evaluator faults, among them its data faults
+  (`.Exception "permission fault"`, `"alignment fault"`, `"SP alignment fault"`) and the
+  `.Exception msg` of an encoding its vector evaluation refuses.
+  (iv) *No UDF word*: no execution reaches a running state whose fetched word is a UDF word
+  (`Step.undefined`, `SIGILL`; for `abort`, obligation O-IW);
+- **effects**: stdout stays empty and stderr is always a prefix of `o`'s stderr;
+- **ends**: every stopped state is `Exited c` with `exitStatus c = o.status`, or the process
+  killed by `SIGPIPE` at a `write` after a delivered prefix; under the launch premise, only the
+  former, with stderr equal to `o`'s;
+- **terminates**: two cases, for executions whose steps all satisfy the launch premise
+  (`ReadyRun`). Every finite such execution, whether or not it has stopped, has at most `bound`
+  steps; and a maximal one (one no step satisfying the premise extends) ends in a stopped state,
+  because a running state such an execution reaches has a step satisfying the premise. So no
+  such execution is infinite, and every maximal one stops within `bound` steps.
+
+`Arm64Run.AllReady`, which steps 2 and 3 below produce, gives the ready-run bound, a ready step at
+every running state a ready run reaches and the claim at every stopped state one reaches; the
+**safe** and **effects** clauses quantify over every `Step` execution, which can also reach a
+refused call or a data fault, and are proved separately.
+
+The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.
+The catalog lists it with `RunReady` (`Concrete/Theorem.lean:317`); whole-buffer delivery is
+step 3's loop theorem, not the premise.
+
+The proof route, each step a lemma proved once, not per image:
+
+1. **Symbolic launch.** The entry state depends on the launch through the stack mapping and its
+   contents (its extent, `sp`, and the frame with the strings, the auxiliary vector and the random
+   bytes) and through the vDSO's mapping and bytes (`LinuxEntry.cellAt`). A non-interference lemma
+   shows the image's code reads none of those launch-dependent bytes and uses `sp` only relative to
+   itself (checked per image from the certificate's
+   per-instruction footprint), so one run covers every admissible launch.
+2. **Determinism up to write outcomes.** `Arm64Svc.Step` is deterministic except at a `write`
+   (how many bytes it returns, an `-errno` return, or `SIGPIPE`); the launch premise leaves a
+   choice there too, the count of a short write. `Arm64Run.detRun_sound` carries `AllReady` back
+   across a deterministic stretch, and `Arm64Run.AllReady.write2`, at a `write` to fd 2 of a
+   positive readable count at most `MAX_RW_COUNT`, branches on every delivered count `k`.
+3. **The write loop.** The runtime's `concrete_rt_write_all` loop, proved once for each backend's
+   loop words for every positive delivered count at each `write` to fd 2 under the launch premise
+   (`Concrete/NativeImage/Arm64WriteAll.lean`).
+   The write loop's theorem is `Arm64WriteAll.writeAllCall_sound`, stated with its premises in its documentation.
+   Composing it, `check` must discharge each of its premises at the call: the certificate locates the frame
+   the check needs, the buffer's readability comes from the image's memory at that state, and the
+   continuation is the claim about the code after the loop returns (for the trap, the `_exit` call).
+   Without the premise the loop may also stop on a return `≤ 0` (`RunControls.trap_epipe_possible`,
+   `trap_eagain_possible`)
+   or the process die by `SIGPIPE` after a delivered prefix (`trap_sigpipe_prefix_possible`).
+4. **Per-image certificate.** The certificate lists the reachable instruction addresses, their
+   decoded forms, a loop bound and the call targets of `write`, `_exit` and `abort`; `check`
+   verifies each entry against `Arm64.decode` of the image's bytes and against the entry object's
+   words (`EntryWords`), so the evidence comes from the parser and the decoder, not the
+   certificate.
+5. **Binding to the source.** `cert.observation` is the observation `ImageClaim.proposition`
+   names for the frontend output; `nativeReference .aarch64Linux` is registered with the
+   vendored model as `TargetReference.machine`, so `check_sound` discharges `ImagePremises.decoder`
+   and `decodedExecution` for the checked image.
+
+`RunControls`'s `runsQuiet` and `runsThrough` are the degenerate case of `check` (one concrete
+launch, every execution under the launch premise) and stay as the regression control for steps 1 to 3.
+
+### What the reseal's single re-pin must carry
+
+Nothing from R-0754 so far. The implemented design keeps every sealed file's bytes:
+`Concrete/Backend/Runtime.lean`, `Concrete/Backend/LLVMIR.lean` and
+`Concrete/Interfaces/Contracts.lean` still render and pin `write`, `_exit` and `abort`, which the
+entry object defines. `Concrete/Theorem.lean` (`nativeReference`, `RunReady`),
+`Concrete/Certificate.lean` (`ImageClaim`) and `Concrete/PremiseCatalog.lean` (`ImagePremiseUse`)
+are not sealed, so registering the reference and reclassifying the residual image premises in
+step 5 need no re-pin. The vendored model's pin needs none either:
+`scripts/proofs/vendor_bytes.lean` checks the files against the upstream commit the owner decision
+names in `docs/decisions.md`. If the owner wants that commit id under the seal as well, the re-pin
+would carry one row for a file holding it; nothing requires it. Only the two alternatives the [entry design](no-libc-entry.md) rejects
+(renaming the libc symbols; retrying on `-EINTR`) would add rows for
+`Concrete/Backend/Runtime.lean`, `Concrete/Backend/LLVMIR.lean` and
+`Concrete/Interfaces/Contracts.lean` to `scripts/checks/lib/stage_interfaces.sha256` and
+`scripts/checks/compiler/import_fidelity_reseal.tsv`. If the reseal adopts either, those rows go
+into its one re-pin, and `RunControls` and the census must be regenerated on its images.
+
+Owed by the next round: items 2 and 3 of round 5's list, steps 1 to 5 above, and O-IW.

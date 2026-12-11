@@ -473,20 +473,22 @@ theorem otherBundle_notExact {G : Type}
 /-- **A proposition does not name its run.** `Certificate.Replays` accepts a graph node's
 kernel-checked digest `d` when `Certificate.Checked` holds of `d` and the proposition, and
 propositions that hold are equal (`propext`): a digest checked against the proposition
-`SSAPassExact` of one run's endpoints is checked against that of any other run's, by every reader
-`Certificate.Codec.evidence`. So `Replays` accepts the same node for both. The SSA-pass evidence
+`SSAPassExact` of one run's endpoints is checked against that of any other endpoints the
+proposition relates, by every reader `read` a claim registers
+(`Certificate.ClaimEvidence.evidence`). The first run's `SSAPassExact` is the first conjunct of
+`Certificate.Checked`, so only the other endpoints' is a premise. So `Replays` accepts the same
+node for both. The SSA-pass evidence
 is therefore the data `Driver.Slice1.SSAPassPayload`, whose fields are checked against the run's
 (`Driver.Slice1.SSAPassPayload.Names`). -/
-theorem propReplays_accepts_otherRun (codec : Certificate.Codec)
-    (d : Certificate.Digest .evidence)
+theorem propReplays_accepts_otherRun (read : Evidence.Digest .evidence → Prop → Prop)
+    (d : Evidence.Digest .evidence)
     {built passed built' passed' : SSA (sliceLoweringLanguage sliceOne) profile × Nat}
-    (exact : Driver.Slice1.SSAPassExact profile built passed)
     (exact' : Driver.Slice1.SSAPassExact profile built' passed')
-    (accepted : Certificate.Checked codec d (Driver.Slice1.SSAPassExact profile built passed)) :
-    Certificate.Checked codec d (Driver.Slice1.SSAPassExact profile built' passed') := by
+    (accepted : Certificate.Checked read d (Driver.Slice1.SSAPassExact profile built passed)) :
+    Certificate.Checked read d (Driver.Slice1.SSAPassExact profile built' passed') := by
   have same : Driver.Slice1.SSAPassExact profile built' passed' =
       Driver.Slice1.SSAPassExact profile built passed :=
-    propext ⟨fun _ => exact, fun _ => exact'⟩
+    propext ⟨fun _ => accepted.1, fun _ => exact'⟩
   rw [same]
   exact accepted
 

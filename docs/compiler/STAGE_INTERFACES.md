@@ -806,14 +806,42 @@ intermediate Memory program
 | `P_image_stack` | environment | Concrete.ImageTheorem.ImageStackAdequate; Concrete.ImageTheorem.LaunchReady | each admitted launch of the exact image has adequate stack at its target profile's byte bound; driver-attested receipts assume it per launch environment (LaunchReady), and the proved-stack replay establishes it for all admitted launches | R-0505 | discharged for proved-stack receipts by Concrete.Certificate.ImageClaim.checkedStackAdequate |
 | `P_launch` | environment | Concrete.ImageTheorem.LaunchReady | the OS admits the launch of the exact image | Continuing environment premise | open on image-validated receipts |
 | `P_live` | environment | Concrete.ImageTheorem.RunReady; Concrete.ImageTheorem.ImagePremises.liveness | the OS schedules the launch and a safe nondiverging execution reaches an observation | Continuing environment premise | open on image-validated receipts |
-| `P_stderr_exit` | environment | Concrete.ImageTheorem.RunReady | stderr writes and exit can make progress | Continuing environment premise | open on image-validated receipts |
+| `P_stderr_exit` | environment | Concrete.ImageTheorem.RunReady; Concrete.NativeImage.Arm64Run.StderrReady | the stderrAndExitAvailable conjunct of Concrete.ImageTheorem.RunReady, the selected native models' predicate on the exact image and launch environment; separately, Concrete.NativeImage.Arm64Run.StderrReady, a page-size-indexed predicate on pairs of aarch64-linux machine states stated only in its documentation, restricts the executions that the aarch64-linux model's run controls stated with Runs, EveryReadyRun, ReadyPossible, ReadyStuck or ReadyVia in ConcreteChecks.NativeImage.RunControls quantify over or exhibit, not those of its controls stated with Possible or PossibleVia (the SIGPIPE and errno outcomes, over unrestricted steps); connecting the two is planned (R-0754), not implemented: Concrete.ImageTheorem.nativeReference has no aarch64-linux entry | Continuing environment premise | open on image-validated receipts |
 | `P_isa` | environment | Concrete.ImageTheorem.TargetReference.machine | the selected machine model agrees with the target ISA and hardware | R-0746 | open on image-validated receipts |
 | `P_build_orchestration` | implementation | Concrete.Native.run; Concrete.Native.buildSelection; Concrete.Native.Publication.publishNew; Concrete.NativePolicy.verifyFiles; Concrete.ImageTheorem.ToolResolver; Concrete.NativePolicy.AuthorizedJob.start; Concrete.NativePolicy.AuthorizedJob.spawnArgs_dispatch; Concrete.Native.run_spawns_authorized | the Lean runner records the actual native invocations and bytes; accepted traces establish the exact build handoffs (Concrete.Native.llvm_handoffs, Concrete.Native.lcb_handoffs); every child-process start by either pinned CLI, including at startup, dispatches an exact policy-authorized job through Concrete.NativePolicy.AuthorizedJob.start. The audit checks for accidental process creation and dynamic loading by exhaustively scanning linked project and dependency modules and their initializer records. It follows sysroot IR from references and trusts startup code in the sysroot archives. The linked binary and adversarial repository code are outside the audit evidence. Pin reads assume store paths are not replaced during the build. Replacement or a stalled filesystem can make the sweep wait. Acceptance still requires the digest of the bytes read to match the pin. | LP0 / R-0505 | open on image-validated receipts |
-| `P_digest_binding` | implementation | Concrete.Certificate.Codec.hash; Concrete.Native.check; Concrete.Native.Trace.inventory | digest-based replay and published inventories rely on collision resistance over canonical, domain-specific inputs | Continuing artifact identity premise | open on image-validated receipts |
+| `P_digest_binding` | implementation | Concrete.Evidence.Digest.sha; Concrete.Evidence.Digest.binding; Concrete.Evidence.Sha256Collision; Concrete.Native.check; Concrete.Native.Trace.inventory | digest-based replay and published inventories rely on collision resistance over canonical, domain-specific inputs: every evidence check is the fail-closed equation Concrete.Evidence.Digest.sha d payload = some recorded, and Concrete.Evidence.Digest.binding reduces two checked payloads with equal digests to equal domains and payloads unless Concrete.Evidence.Sha256Collision holds | Continuing artifact identity premise | open on image-validated receipts |
 | `P_lean_kernel` | implementation | external | the Lean kernel checks the stated theorems correctly | Continuing proof-checking trust | — |
 | `P_lean_compiler` | toolchain | external | the pinned Lean compiler, its C emitter, headers, prebuilt sysroot archives, C compiler and linker faithfully build the concrete executable without introducing unmodeled process creation or dynamic loading | R-0521 / R-0552 (artifact correspondence) | — |
 | `P_lean_runtime` | environment | external; Concrete.Native.LeanRuntimePublication; Concrete.Native.publicationIO_contract | the Lean runtime faithfully runs concrete, including executing IO.Process.output with AuthorizedJob.spawnArgs without unmodeled process creation or dynamic loading in startup or runtime libraries, the publication filesystem and stream effects in LeanRuntimePublication, and complete successful readDir enumeration | R-0521 / R-0552 (artifact correspondence) | — |
 | `P_output_directory_exclusive` | environment | Concrete.Premises.P_output_directory_exclusive; Concrete.Native.Publication.publishNew; Concrete.Native.Publication.commit; Concrete.Native.Publication.transaction; Concrete.Native.Publication.Contracts; Concrete.Native.Publication.commit_contract; Concrete.Native.Publication.transaction_contract; Concrete.Native.buildSelection; Concrete.Native.publicationIO; Concrete.Native.LeanRuntimePublication; Concrete.Native.publicationIO_contract; Concrete.Native.buildInto | other processes preserve the resolved destination and its ancestor entries from destination resolution through rename or cleanup, and likewise the owned stage from acquisition, including edits through filesystem aliases | Continuing build environment premise | — |
+| `P_replay_identity` | environment | Concrete.Evidence.Replay.IdentityOf; Concrete.Evidence.Replay.sound; Concrete.Evidence.Replay.soundLLVM; Concrete.Evidence.Replay.soundRefusal | the compiler and specification digests a replay hands the kernel's checked terms (Concrete.Evidence.Replay.Environment) are Concrete.Evidence.Digest.sha of the build identity bytes of the pinned Concrete library in whose environment the kernel evaluates Concrete.Evidence.Replay.check, checkLLVM and checkRefusal, and its replay commands and execution-trust list are those of that replay environment; Concrete.Evidence.Replay.sound, soundLLVM and soundRefusal take this as the hypothesis Concrete.Evidence.Replay.IdentityOf | Continuing replay environment premise | — |
+
+The decoder and ISA evaluator of the aarch64-linux machine model R-0754's checker will register are
+vendored, unmodified, under `vendor/deepmind-arm64/`: google-deepmind/code-verification's
+`Arm64/Trusted/ISA/{Syntax,Decode,Memory,State,Float,Eval}.lean` at commit
+`8c8d371f1962ac73435c8eb148678991f5c3470d` (Apache-2.0; `PROVENANCE` holds each file's SHA-256,
+which the trust ban checks, together with each file's git blob id against that commit's own
+objects, from the commit id the owner decision names; the trust ban also scans the sources and the
+axioms of every constant they declare). These definitions are trusted: once registered as the target's machine they are what
+`P_isa` states agrees with the hardware, and R-0746 qualifies them. Concrete's own `svc #0` relation
+over them (`Concrete.NativeImage.Arm64Svc`, whose `Arm64Svc.Step` composes them with Concrete's own
+fetch, `svc #0` and UDF rules) is part of the process and system-call model, whose
+fidelity to Linux is the separate process-model premise R-0754 names; it is not registered either.
+Its machine step runs a vendored instruction only inside the checked Linux domain
+(`Arm64Svc.inDomain`: no instruction of the system class, exception generation, hints, barriers,
+system-register moves, `DC ZVA` and `UDF`, but the allow-list's `NOP`; `svc #0` has its own rule.
+So a `brk`, which the vendored evaluator alone ends as `.Exited 101` or `.Halted`, has no step, nor has `WFI`,
+`DC ZVA` or `MRS Xt, DCZID_EL0`, whose vendored semantics fix what the CPU leaves open), takes a running state whose fetched word is
+a UDF word to `SIGILL`, and admits death by `SIGPIPE` at a `write` after a delivered prefix.
+The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.
+The write loop's theorem is `Arm64WriteAll.writeAllCall_sound`, stated with its premises in its documentation.
+The freestanding aarch64-linux images link Concrete's entry object (`Concrete.NativeEntry`,
+rendered as assembly and assembled by the pinned clang) in place of libc; it is a pinned input of
+the native policy like `crt1.o`, so the linker hand-off is unchanged. Its words are not trusted:
+`Concrete.NativeImage.EntryWords` checks the decodes of the fixed words of its Lean stub list, the
+whole-image fixture controls (`ConcreteChecks.NativeImage.RunControls`) execute the bytes of the
+parsed fixture images, and reading them from an arbitrary image's bytes is the planned checker's
+obligation (R-0754).
 
 The production platform reference registry is empty (LP0 / R-0505). The Lean kernel, Lean compiler, and Lean
 runtime assumptions apply to checking proofs and executing the distributed tool.
@@ -1873,8 +1901,10 @@ Controls (`ConcreteChecks/StageInterfaces/ZSTErasure.lean`) use carriers from by
   so `exact_of_names` would be false for that bundle. `answer_ssaPassExact` proves that the Slice 1
   route runs the Slice 0 answer program and relates its endpoints.
   `propReplays_accepts_otherRun` proves that a digest `Certificate.Checked` against the
-  proposition `SSAPassExact` of one run's endpoints is checked against that of any other run's,
-  by every reader, so `Certificate.Replays` accepts the same node for both. No receipt field,
+  proposition `SSAPassExact` of one run's endpoints is checked against that of any other
+  endpoints `SSAPassExact` relates, by every reader, so `Certificate.Replays` accepts the same
+  node for both. Its only premise beyond the check is the other endpoints' `SSAPassExact`; the
+  first run's comes from `Certificate.Checked`. No receipt field,
   graph node, admission rule, record format or claim registration is built or checked here.
   Those are 7d.4's (the obligations below).
 - On `move-chain` the renaming check spends 13363 units and discovery 725 of one budget. At

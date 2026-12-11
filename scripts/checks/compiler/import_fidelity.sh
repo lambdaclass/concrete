@@ -8,21 +8,44 @@
 #   equation owner and by no other module, except the reseal items pinned in
 #   import_fidelity_reseal.tsv (one row per name); no pin is stale. A name private to its exporter
 #   is skipped only as the exporter's own definition's or as another module's matcher support.
+# - vendored definers: the modules of the vendored DeepMind Arm64 model (the .lean rows of
+#   vendor/deepmind-arm64/PROVENANCE, built by the lakefile's Arm64 library from that directory) are
+#   their own defining modules and cannot be edited to carry owner lines, so the equation lemmas Lean
+#   realizes for their definitions in other project modules are admitted and counted, not refused.
+#   Coordinator default under the owner risk rule, writer-applied 2026-12-10 (docs/decisions.md,
+#   "Vendored definitions under import fidelity"); controls vendored-definer, non-vendored-definer
+#   and stale-vendored. The census mode is unchanged: two modules realizing one vendored lemma with
+#   different bodies still fail it, so such lemmas belong in one module the others import.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/gate_env.sh"
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 source scripts/checks/lib/git_sandbox.sh
 git_sandbox
 work=$(mktemp -d)
+# Every tool runs through bounded_tool (lib/bounded.sh) at a registered site
+# (scripts/checks/compiler/wrong_compiler.lean, `toolSites`): a tool's failure (Lake or Lean without
+# a source error, a probe run that reports no answer, a failed helper) makes this gate INCOMPLETE
+# (exit 3), never a failed check. The trap writes to the gate's saved stdout: a tool's failure
+# exits inside bounded_tool, while its caller's redirection into a log is still in effect.
+trap 'rc=$?; bounded_summary >&"${BOUNDED_STDOUT:-1}" || true
+  if declare -F bounded_incomplete >/dev/null && bounded_incomplete; then
+    echo "INCOMPLETE: a bounded run timed out twice or lost its runner, or a tool failed (status $rc); not a pass" >&"${BOUNDED_STDOUT:-1}"; rc=3
+  fi
+  rm -rf "$work"; exit "$rc"' EXIT
 BOUNDED_PARENT="$work"
 source scripts/checks/lib/bounded.sh
-trap 'bounded_summary; rm -rf "$work"' EXIT
+# lake_class, for bounded_tool.
+source scripts/checks/lib/slice0_sources.sh
 # The probed roots are every module the lakefile's targets build (libraries' roots and globs, the
 # executable's root), read from lakefile.toml by mutant_build, never a hand-written list. Dynamic
 # imports are invisible to Lake's import scan, so build exactly these roots first.
-mapfile -t roots < <(python3 -I scripts/checks/lib/mutant_build.py workspace-modules)
-[ "${#roots[@]}" -gt 0 ] || { echo "import fidelity: lakefile.toml names no module" >&2; exit 1; }
-bounded_run -i /dev/null 1800 -- lake build "${roots[@]}"
+roots_list=$(bounded_tool fidelity:workspace-modules \
+  bounded_run -i /dev/null 60 -- python3 -I scripts/checks/lib/mutant_build.py workspace-modules)
+mapfile -t roots <<<"$roots_list"
+[ -n "$roots_list" ] && [ "${#roots[@]}" -gt 0 ] || { echo "import fidelity: lakefile.toml names no module" >&2; exit 1; }
+bounded_tool -c lake_class -l "$work/lake-build.log" fidelity:library-build \
+  bounded_run -i /dev/null 1800 -- lake build "${roots[@]}" >"$work/lake-build.log" 2>&1 ||
+  { tail -n 200 "$work/lake-build.log" >&2; echo "import fidelity: lake build failed" >&2; exit 1; }
 # Sealed modules: the pinned stage-interface manifest (scripts/checks/stage_interfaces.sh).
 awk '{ sub(/\.lean$/, "", $2); gsub("/", ".", $2); print $2 }' scripts/checks/lib/stage_interfaces.sha256 \
   >"$work/sealed.txt"
@@ -30,7 +53,9 @@ awk '{ sub(/\.lean$/, "", $2); gsub("/", ".", $2); print $2 }' scripts/checks/li
 project_lib=$(pwd)/.lake/build/lib/lean
 # Pinned Lake packages (lean-compiler-backend today) live under the manifest's packages directory;
 # the owners mode covers their definitions too (owners in the probe below).
-dep_root=$(pwd)/$(python3 -I -c 'import json, sys; print(json.load(sys.stdin).get("packagesDir", ".lake/packages"))' <lake-manifest.json)
+packages_dir=$(bounded_tool fidelity:packages-dir bounded_run -i lake-manifest.json 60 -- \
+  python3 -I -c 'import json, sys; print(json.load(sys.stdin).get("packagesDir", ".lake/packages"))')
+dep_root=$(pwd)/$packages_dir
 
 # ISS-0085 import fidelity. Lean realizes a reserved name (f.eq_def, f.eq_<n>, f.eq_unfold, f.induct,
 # f.fun_cases, f.match_<n>.congr_eq_<m>, ...) lazily, in the first module that needs it, often with
@@ -69,7 +94,8 @@ dep_root=$(pwd)/$(python3 -I -c 'import json, sys; print(json.load(sys.stdin).ge
 #   the environment the export was made from, so no row can make its declaration-fidelity step
 #   compare two realizations; that step itself fails if one ever does.
 
-cat >"$work/import_fidelity.lean" <<'LEAN'
+mkdir -p "$work/probe"
+cat >"$work/probe/ImportFidelityProbe.lean" <<'LEAN'
 module
 import Lean
 import all Lean.Elab.Idbg
@@ -120,16 +146,20 @@ def isProjectModule (projectLib : String) (moduleName : Name) : IO Bool := do
   catch _ =>
     return false
 
-/-- Every root is read from the project library (`-`: no check). A pinned package may have a module
-of the same name (LCB's executable root `Main`, like the compiler's), which Lean would find first
-on a search path listing the package library first; the audit would then read the package's module
-in place of the project's. -/
-def requireProjectRoots (projectLib : String) (roots : List String) : IO Unit := do
+/-- Whether every root is read from the project library (`-`: no check). A pinned package may have
+a module of the same name (LCB's executable root `Main`, like the compiler's), which Lean would
+find first on a search path listing the package library first; the audit would then read the
+package's module in place of the project's. Each root read from elsewhere is named on stderr, and
+the mode that asked answers 1 (refused), as for a malformed input. -/
+def projectRootsHold (projectLib : String) (roots : List String) : IO Bool := do
   if projectLib == "-" then
-    return
+    return true
+  let mut holds := true
   for root in roots do
     unless ← isProjectModule projectLib root.toName do
-      throw (IO.userError s!"root {root} is read from {← findOLean root.toName}, outside the project library {projectLib}")
+      IO.eprintln s!"root {root} is read from {← findOLean root.toName}, outside the project library {projectLib}"
+      holds := false
+  return holds
 
 /-- `A.B.C ↦ A.SealedEquations.B.C`: the equation owner of a sealed definer. -/
 def sealedOwner (definer : Name) : Option Name :=
@@ -151,18 +181,19 @@ partial def baseOf (env : Environment) : Name → Option Name
 
 def census (projectLib depRoot : String) (sealed : NameSet) (exceptions : String)
     (roots : List String) : IO UInt32 := do
-  requireProjectRoots projectLib roots
+  unless ← projectRootsHold projectLib roots do return 1
   let mut pending : Std.HashSet String := {}
   let mut status : UInt32 := 0
   -- Each row names the declaration, the sorted module pair, and their respective
   -- body digests, followed by the tracking issue and an explanation.
   for line in (← IO.FS.lines exceptions) do
     let [decl, left, right, leftDigest, rightDigest, "ISS-0085", cause] := line.splitOn "\t"
-      | throw (IO.userError s!"malformed ISS-0085 exception in {exceptions}: {line}")
+      | do IO.eprintln s!"malformed ISS-0085 exception in {exceptions}: {line}"; return 1
     let key := String.intercalate "\t" [decl, left, right, leftDigest, rightDigest]
     if decl.isEmpty || left.isEmpty || left >= right || !isDigest leftDigest ||
         !isDigest rightDigest || cause.trimAscii.isEmpty || pending.contains key then
-      throw (IO.userError s!"invalid or duplicate ISS-0085 exception in {exceptions}: {line}")
+      IO.eprintln s!"invalid or duplicate ISS-0085 exception in {exceptions}: {line}"
+      return 1
     -- A module this project changes: its own, or one of a pinned Lake package (`owners`).
     let unsealedOwned (m : String) : IO Bool := do
       return ((← isProjectModule projectLib m.toName) || (← isProjectModule depRoot m.toName)) &&
@@ -249,20 +280,22 @@ its definer, is checked. The reseal items, which no owner line can remove before
 pinned in `pins` (rows `definer<TAB>exporter<TAB>name`, one row per name): a sealed definer's
 name exported by another sealed module (both import lists are frozen), or private to a sealed
 definer (its owner module cannot name it). A package definition's owner is its definer. -/
-def owners (projectLib depRoot : String) (sealed : NameSet) (pins : String)
+def owners (projectLib depRoot : String) (sealed vendored : NameSet) (pins : String)
     (roots : List String) : IO UInt32 := do
-  requireProjectRoots projectLib roots
+  unless ← projectRootsHold projectLib roots do return 1
   let mut pending : Std.HashSet String := {}
   let mut pinnedNames : Std.HashMap String String := {}
   for line in (← IO.FS.lines pins) do
     let [definer, exporter, name] := line.splitOn "\t"
-      | throw (IO.userError s!"malformed reseal item in {pins}: {line}")
+      | do IO.eprintln s!"malformed reseal item in {pins}: {line}"; return 1
     if definer.isEmpty || exporter.isEmpty || name.isEmpty || pending.contains line then
-      throw (IO.userError s!"invalid or duplicate reseal item in {pins}: {line}")
+      IO.eprintln s!"invalid or duplicate reseal item in {pins}: {line}"
+      return 1
     -- One exporter per name: a second row for a name is a second realizer, the ISS-0085
     -- condition itself, never a reseal item.
     if let some other := pinnedNames[name]? then
-      throw (IO.userError s!"reseal item {name} is pinned twice in {pins}: {other} and {line}")
+      IO.eprintln s!"reseal item {name} is pinned twice in {pins}: {other} and {line}"
+      return 1
     pending := pending.insert line
     pinnedNames := pinnedNames.insert name line
   -- Load the environment extensions: some reserved-name predicates read them (matcher info for
@@ -278,7 +311,13 @@ def owners (projectLib depRoot : String) (sealed : NameSet) (pins : String)
     else if ← isProjectModule depRoot moduleName then
       package := package.insert moduleName
   let mut status : UInt32 := 0
+  -- Every vendored definer must be a module of this project's build (a stale list fails).
+  for definer in vendored do
+    unless project.contains definer do
+      IO.eprintln s!"vendored module {definer} is not a project module of this build"
+      status := 1
   let mut checked := 0
+  let mut vendoredRealized := 0
   let mut packageOwned := 0
   let mut sealedPairs := 0
   let mut sealedPrivate := 0
@@ -305,6 +344,9 @@ def owners (projectLib depRoot : String) (sealed : NameSet) (pins : String)
         | .definition => ownDefinition := ownDefinition + 1
         | .matcherSupport => matcherSupport := matcherSupport + 1
         | .other base definer =>
+          if vendored.contains definer then
+            vendoredRealized := vendoredRealized + 1
+            continue
           IO.eprintln s!"reserved name {name} private to {moduleName} belongs to {base} of {definer}: neither {moduleName}'s own definition nor matcher support"
           status := 1
         continue
@@ -315,6 +357,9 @@ def owners (projectLib depRoot : String) (sealed : NameSet) (pins : String)
       let definer := names[definerIndex.toNat]!
       if definer == moduleName then
         if package.contains definer then packageOwned := packageOwned + 1
+        continue
+      if vendored.contains definer then
+        vendoredRealized := vendoredRealized + 1
         continue
       if package.contains definer then
         IO.eprintln s!"equation lemma {name} of {definer} is exported by {moduleName}, not by its owner {definer}"
@@ -342,7 +387,7 @@ def owners (projectLib depRoot : String) (sealed : NameSet) (pins : String)
     IO.eprintln s!"stale reseal item {key}"
     status := 1
   if status == 0 then
-    IO.println s!"{checked} {sealedPairs} {sealedPrivate} {ownDefinition} {matcherSupport} {packageOwned}"
+    IO.println s!"{checked} {sealedPairs} {sealedPrivate} {ownDefinition} {matcherSupport} {packageOwned} {vendoredRealized}"
   return status
 
 /-- The declarations each root module exports itself, except those private to the root (the
@@ -355,19 +400,36 @@ def exports (roots : List String) : IO UInt32 := do
         IO.println s!"{root}\t{name}"
   return 0
 
-public def main (args : List String) : IO UInt32 := do
+public def probeMain (args : List String) : IO UInt32 := do
   initSearchPath (← findSysroot)
   match args with
   | "census" :: projectLib :: depRoot :: sealedList :: exceptions :: root :: others =>
     let sealed := (← IO.FS.lines sealedList).foldl (fun set line => set.insert line.toName) {}
     census projectLib depRoot sealed exceptions (root :: others)
-  | "owners" :: projectLib :: depRoot :: sealedList :: pins :: root :: others =>
+  | "owners" :: projectLib :: depRoot :: sealedList :: vendoredList :: pins :: root :: others =>
     let sealed := (← IO.FS.lines sealedList).foldl (fun set line => set.insert line.toName) {}
-    owners projectLib depRoot sealed pins (root :: others)
+    let vendored := (← IO.FS.lines vendoredList).foldl (fun set line => set.insert line.toName) {}
+    owners projectLib depRoot sealed vendored pins (root :: others)
   | "exports" :: root :: others => exports (root :: others)
-  | _ => throw (IO.userError "usage: census LIB DEPS SEALED EXCEPTIONS ROOT... | owners LIB DEPS SEALED PINS ROOT... | exports ROOT...")
+  | _ => throw (IO.userError "usage: census LIB DEPS SEALED EXCEPTIONS ROOT... | owners LIB DEPS SEALED VENDORED PINS ROOT... | exports ROOT...")
 LEAN
-probe=(lean -DwarningAsError=true -DautoImplicit=false --run "$work/import_fidelity.lean")
+# The probe is a `module` (for `import all`), which cannot import the non-module
+# Concrete.CheckAnswer: it is compiled once, and run through a non-module file that reports the
+# status `probeMain` returns as its answer. That status is the check's verdict: 1 for a divergence,
+# a stale or missing pin, and a malformed, invalid or duplicate row of the exceptions or pins file
+# it checks. An exception (an unreadable file, a module that does not load, a failed `git
+# hash-object`) escapes unreported: a tool failure, never a verdict.
+cat >"$work/probe/ImportFidelityRun.lean" <<'LEAN'
+import ImportFidelityProbe
+import Concrete.CheckAnswer
+
+def main (args : List String) : IO UInt32 := do
+  Concrete.CheckAnswer.report (← probeMain args)
+LEAN
+bounded_tool -c lake_class -l "$work/probe/build.log" fidelity:probe-build \
+  bounded_run -i /dev/null 300 -- lake env lean --root="$work/probe" -DwarningAsError=true -DautoImplicit=false \
+  -o "$work/probe/ImportFidelityProbe.olean" "$work/probe/ImportFidelityProbe.lean" >"$work/probe/build.log" 2>&1 ||
+  { cat "$work/probe/build.log" >&2; echo "import fidelity: elaborating the probe failed" >&2; exit 1; }
 
 # Keep the fixture closure small so it has no unrelated baseline divergences.
 # Importing this module alone does not realize countOperand.eq_2.
@@ -474,25 +536,31 @@ LEAN
 
 for module in CensusNeither CensusReference CensusConsumer CensusThird Eq/Defs Eq/Owned \
     Eq/SealedEquations/Defs Eq/UseBare Eq/UseOwned Eq/UseSealed Eq/UsePlant; do
-  bounded_run -i /dev/null 120 -- lake env bash -c '
-    export LEAN_PATH="$1:$LEAN_PATH"
-    exec lean --root="$1" -DwarningAsError=true -DautoImplicit=false -o "$1/$2.olean" "$1/$2.lean"
-  ' _ "$work" "$module"
+  bounded_tool -c lake_class -l "$work/module.log" fidelity:control-module \
+    bounded_run -i /dev/null 120 -- lake env bash -c '
+      export LEAN_PATH="$1:$LEAN_PATH"
+      exec lean --root="$1" -DwarningAsError=true -DautoImplicit=false -o "$1/$2.olean" "$1/$2.lean"
+    ' _ "$work" "$module" >"$work/module.log" 2>&1 ||
+    { cat "$work/module.log" >&2; echo "import fidelity: elaborating $module failed" >&2; exit 1; }
 done
 
-# Lake supplies the dependency search path, package libraries first. Put a directory ahead of it
-# inside the Lake environment, leaving the repository build untouched: the disposable modules for
-# the controls, the project library for the audit itself (a package module of a root's name, LCB's
-# executable root `Main`, would otherwise be read in place of the root; the probe refuses that).
-first_on_path='export LEAN_PATH="$1:$LEAN_PATH"; shift; exec "$@"'
-control_probe=(lake env bash -c "$first_on_path" _ "$work" "${probe[@]}")
-project_probe=(lake env bash -c "$first_on_path" _ "$project_lib" "${probe[@]}")
+# Lake supplies the dependency search path, package libraries first. Put directories ahead of it
+# inside the Lake environment, leaving the repository build untouched: the compiled probe always,
+# and the disposable modules for the controls, or the project library for the audit itself (a
+# package module of a root's name, LCB's executable root `Main`, would otherwise be read in place
+# of the root; the probe refuses that).
+probe=(lake env bash -c 'export LEAN_PATH="$1:$LEAN_PATH"; shift; exec lean --run "$@"' _ "$work/probe"
+  "$work/probe/ImportFidelityRun.lean")
+first_on_path='export LEAN_PATH="$1:$2:$LEAN_PATH"; shift 2; exec lean --run "$@"'
+control_probe=(lake env bash -c "$first_on_path" _ "$work" "$work/probe" "$work/probe/ImportFidelityRun.lean")
+project_probe=(lake env bash -c "$first_on_path" _ "$project_lib" "$work/probe" "$work/probe/ImportFidelityRun.lean")
 expect_rejection() {
   local control=$1
   local expected=$2
   shift 2
   local rc=0
-  bounded_run -i /dev/null 120 -- "${control_probe[@]}" "$@" >"$work/control.log" 2>&1 || rc=$?
+  bounded_tool -c bounded_helper_class -l "$work/control.log" fidelity:control-probe \
+    bounded_run -i /dev/null 120 -- "${control_probe[@]}" "$@" >"$work/control.log" 2>&1 || rc=$?
   printf '%s\n' "$expected" | sort >"$work/expected.log"
   sort -o "$work/control.log" "$work/control.log"
   if [ "$rc" != 1 ] || ! cmp -s "$work/expected.log" "$work/control.log"; then
@@ -507,6 +575,7 @@ expect_rejection() {
 # modules are; the exception-row control below counts them as project modules.
 : >"$work/empty.tsv"
 : >"$work/no-sealed.txt"
+: >"$work/no-vendored.txt"
 census=(census - - "$work/no-sealed.txt")
 equation=countOperand.eq_2
 consumer_digest=2a9aac725ce467f0dd2c721c4923f78acfb51b2221ba2913f279f7f36131e5df
@@ -520,7 +589,8 @@ expect_rejection absent-from-reference "shared declaration differs at $pair" \
 
 printf '%s\tISS-0085\tDisposable modules realize the equation with distinct private support.\n' \
   "$pair" >"$work/control.tsv"
-bounded_run -i /dev/null 120 -- "${control_probe[@]}" "${census[@]}" "$work/control.tsv" \
+bounded_tool -c bounded_helper_class fidelity:control-census \
+  bounded_run -i /dev/null 120 -- "${control_probe[@]}" "${census[@]}" "$work/control.tsv" \
   CensusReference CensusConsumer
 
 consumer_third="$equation"$'\t'"CensusConsumer"$'\t'"CensusThird"$'\t'"$consumer_digest"$'\t'"$third_digest"
@@ -544,7 +614,8 @@ stale ISS-0085 exception at $wrong_pair" \
 expect_rejection unsealed-pair "exception row between unsealed owned modules at $pair: realize the definition's equations in one module both import" \
   census "$work" - "$work/no-sealed.txt" "$work/control.tsv" CensusReference CensusConsumer
 echo CensusReference >"$work/sealed-reference.txt"
-bounded_run -i /dev/null 120 -- "${control_probe[@]}" census "$work" - "$work/sealed-reference.txt" \
+bounded_tool -c bounded_helper_class fidelity:sealed-census \
+  bounded_run -i /dev/null 120 -- "${control_probe[@]}" census "$work" - "$work/sealed-reference.txt" \
   "$work/control.tsv" CensusReference CensusConsumer
 
 # Owners. An owned definition and a sealed definer's owner module leave their importers nothing,
@@ -558,14 +629,15 @@ expect_counts() {
   local control=$1
   local expected=$2
   shift 2
-  bounded_run -i /dev/null 120 -- "${control_probe[@]}" "$@" >"$work/counts.log"
+  bounded_tool -c bounded_helper_class fidelity:control-counts \
+    bounded_run -i /dev/null 120 -- "${control_probe[@]}" "$@" >"$work/counts.log"
   if [ "$(cat "$work/counts.log")" != "$expected" ]; then
     echo "ISS-0085: control $control counted '$(cat "$work/counts.log")', expected '$expected'" >&2
     exit 1
   fi
   echo "ISS-0085 control: $control"
 }
-expect_counts owned "0 0 0 10 4 0" owners "$work" - "$work/no-sealed.txt" "$work/empty.tsv" Eq.UseOwned
+expect_counts owned "0 0 0 10 4 0 0" owners "$work" - "$work/no-sealed.txt" "$work/no-vendored.txt" "$work/empty.tsv" Eq.UseOwned
 # The names Lean 4.35 realizes for these uses; a toolchain bump that changes them fails below.
 private_names="_private.Eq.Defs.0.T.hid.eq_1 _private.Eq.Defs.0.T.hid.eq_2 _private.Eq.Defs.0.T.hid.eq_def"
 public_names="T.len.eq_1 T.len.eq_2 T.len.eq_def T.len.induct T.len.induct_unfolding
@@ -587,17 +659,18 @@ lines() {
 }
 # shellcheck disable=SC2086
 rows Eq.UseSealed $private_names >"$work/pins-private.tsv"
-expect_counts sealed-owner "30 0 3 0 14 0" owners "$work" - "$work/sealed-defs.txt" "$work/pins-private.tsv" Eq.UseSealed
+expect_counts sealed-owner "30 0 3 0 14 0 0" owners "$work" - "$work/sealed-defs.txt" "$work/no-vendored.txt" "$work/pins-private.tsv" Eq.UseSealed
 # shellcheck disable=SC2086
 expect_rejection unpinned-private-of-sealed "$(lines 'reseal item NAME of Eq.Defs exported by Eq.UseSealed is not pinned' $private_names)" \
-  owners "$work" - "$work/sealed-defs.txt" "$work/empty.tsv" Eq.UseSealed
+  owners "$work" - "$work/sealed-defs.txt" "$work/no-vendored.txt" "$work/empty.tsv" Eq.UseSealed
 { cat "$work/pins-private.tsv"; printf 'Eq.Defs\tEq.UseSealed\tT.len.eq_1\n'; } >"$work/pins-stale.tsv"
 expect_rejection stale-reseal-item "stale reseal item Eq.Defs"$'\t'"Eq.UseSealed"$'\t'"T.len.eq_1" \
-  owners "$work" - "$work/sealed-defs.txt" "$work/pins-stale.tsv" Eq.UseSealed
+  owners "$work" - "$work/sealed-defs.txt" "$work/no-vendored.txt" "$work/pins-stale.tsv" Eq.UseSealed
 # Toolchain-bump fixture: the decided owner form must keep realizing every name the downstream uses
 # need, so the importers export no declaration of the definitions' namespace, whatever Lean
 # reserves; only the sealed owner's importer realizes the private names, exactly those pinned above.
-bounded_run -i /dev/null 120 -- "${control_probe[@]}" exports Eq.UseOwned Eq.UseSealed >"$work/exports.log"
+bounded_tool -c bounded_helper_class fidelity:exports \
+  bounded_run -i /dev/null 120 -- "${control_probe[@]}" exports Eq.UseOwned Eq.UseSealed >"$work/exports.log"
 if grep -P '^Eq\.UseOwned\t(U\.|_private\.Eq\.)|^Eq\.UseSealed\t(T\.|_private\.Eq\.(?!Defs\.0\.T\.hid\.))' "$work/exports.log" >&2; then
   echo "ISS-0085: an importer of an equation owner realizes the names above itself" >&2
   exit 1
@@ -607,66 +680,94 @@ grep -qP '^Eq.UseOwned\tU_wf$' "$work/exports.log" || { echo "ISS-0085: exports 
 # and the private definition's names alike; the matcher support private to the importer is its own.
 # shellcheck disable=SC2086
 expect_rejection planted-violation "$(lines 'equation lemma NAME of Eq.Defs is exported by Eq.UseBare, not by its owner Eq.Defs' $public_names $private_names)" \
-  owners "$work" - "$work/no-sealed.txt" "$work/empty.tsv" Eq.UseBare
+  owners "$work" - "$work/no-sealed.txt" "$work/no-vendored.txt" "$work/empty.tsv" Eq.UseBare
 # shellcheck disable=SC2086
 expect_rejection sealed-definer-without-owner "$(lines 'equation lemma NAME of Eq.Defs is exported by Eq.UseBare, not by its owner Eq.SealedEquations.Defs' $public_names)
 $(lines 'reseal item NAME of Eq.Defs exported by Eq.UseBare is not pinned' $private_names)" \
-  owners "$work" - "$work/sealed-defs.txt" "$work/empty.tsv" Eq.UseBare
+  owners "$work" - "$work/sealed-defs.txt" "$work/no-vendored.txt" "$work/empty.tsv" Eq.UseBare
+# Vendored definers (coordinator default, 2026-12-10; docs/decisions.md): with Eq.Defs listed as
+# vendored, every name the importer realizes for it is admitted and counted (last column), public
+# and private-to-the-definer alike. Listing another module (Eq.Owned) instead leaves the same
+# realizations refused exactly as in planted-violation: the exemption covers the listed definers
+# only. A listed module the build does not contain is refused.
+echo Eq.Defs >"$work/vendored-defs.txt"
+expect_counts vendored-definer "0 0 0 0 7 0 22" owners "$work" - "$work/no-sealed.txt" "$work/vendored-defs.txt" "$work/empty.tsv" Eq.UseBare
+echo Eq.Owned >"$work/vendored-other.txt"
+# shellcheck disable=SC2086
+expect_rejection non-vendored-definer "$(lines 'equation lemma NAME of Eq.Defs is exported by Eq.UseBare, not by its owner Eq.Defs' $public_names $private_names)" \
+  owners "$work" - "$work/no-sealed.txt" "$work/vendored-other.txt" "$work/empty.tsv" Eq.UseBare Eq.UseOwned
+echo Eq.Absent >"$work/vendored-absent.txt"
+expect_rejection stale-vendored "vendored module Eq.Absent is not a project module of this build" \
+  owners "$work" - "$work/no-sealed.txt" "$work/vendored-absent.txt" "$work/empty.tsv" Eq.UseOwned
 # Two sealed modules: every name is a reseal item; pinned, the check passes.
 printf 'Eq.Defs\nEq.UseBare\n' >"$work/sealed-both.txt"
 # shellcheck disable=SC2086
 expect_rejection unpinned-sealed-to-sealed "$(lines 'reseal item NAME of Eq.Defs exported by Eq.UseBare is not pinned' $public_names $private_names)" \
-  owners "$work" - "$work/sealed-both.txt" "$work/empty.tsv" Eq.UseBare
+  owners "$work" - "$work/sealed-both.txt" "$work/no-vendored.txt" "$work/empty.tsv" Eq.UseBare
 # shellcheck disable=SC2086
 rows Eq.UseBare $public_names $private_names >"$work/pins-both.tsv"
-expect_counts pinned-sealed-to-sealed "22 22 0 0 7 0" owners "$work" - "$work/sealed-both.txt" "$work/pins-both.tsv" Eq.UseBare
+expect_counts pinned-sealed-to-sealed "22 22 0 0 7 0 0" owners "$work" - "$work/sealed-both.txt" "$work/no-vendored.txt" "$work/pins-both.tsv" Eq.UseBare
 expect_rejection owner-of-unsealed "Eq.SealedEquations.Defs is an equation-owner module, but Eq.Defs is not a sealed project module" \
-  owners "$work" - "$work/no-sealed.txt" "$work/empty.tsv" Eq.SealedEquations.Defs
+  owners "$work" - "$work/no-sealed.txt" "$work/no-vendored.txt" "$work/empty.tsv" Eq.SealedEquations.Defs
 # A reserved name of another module's definition, private to its exporter, is neither the
 # exporter's own nor matcher support: refused, not skipped.
 expect_rejection private-realization "$(lines 'reserved name _private.Eq.UsePlant.0.NAME private to Eq.UsePlant belongs to T.len of Eq.Defs: neither Eq.UsePlant'"'"'s own definition nor matcher support' T.len.eq_1 T.len.eq_def T.len.induct)" \
-  owners "$work" - "$work/no-sealed.txt" "$work/empty.tsv" Eq.UsePlant
+  owners "$work" - "$work/no-sealed.txt" "$work/no-vendored.txt" "$work/empty.tsv" Eq.UsePlant
 # One pin per name: a name pinned under two exporters is two realizers (ISS-0085), never a reseal
 # item.
 { cat "$work/pins-private.tsv"; printf 'Eq.Defs\tEq.UseBare\t_private.Eq.Defs.0.T.hid.eq_1\n'; } >"$work/pins-twice.tsv"
-expect_rejection name-pinned-twice "uncaught exception: reseal item _private.Eq.Defs.0.T.hid.eq_1 is pinned twice in $work/pins-twice.tsv: Eq.Defs"$'\t'"Eq.UseSealed"$'\t'"_private.Eq.Defs.0.T.hid.eq_1 and Eq.Defs"$'\t'"Eq.UseBare"$'\t'"_private.Eq.Defs.0.T.hid.eq_1" \
-  owners "$work" - "$work/sealed-defs.txt" "$work/pins-twice.tsv" Eq.UseSealed
+expect_rejection name-pinned-twice "reseal item _private.Eq.Defs.0.T.hid.eq_1 is pinned twice in $work/pins-twice.tsv: Eq.Defs"$'\t'"Eq.UseSealed"$'\t'"_private.Eq.Defs.0.T.hid.eq_1 and Eq.Defs"$'\t'"Eq.UseBare"$'\t'"_private.Eq.Defs.0.T.hid.eq_1" \
+  owners "$work" - "$work/sealed-defs.txt" "$work/no-vendored.txt" "$work/pins-twice.tsv" Eq.UseSealed
 # Pinned-package definitions (the disposable modules as a package, `-` for the project): the owner
 # is the definer, so an owned definition leaves its importer nothing and the ownerless one's
 # importer is refused for every name, public or private; an exception row between two package
 # modules is refused like one between two project modules.
-expect_counts package-owned "0 0 0 10 4 28" owners - "$work" "$work/no-sealed.txt" "$work/empty.tsv" Eq.UseOwned
+expect_counts package-owned "0 0 0 10 4 28 0" owners - "$work" "$work/no-sealed.txt" "$work/no-vendored.txt" "$work/empty.tsv" Eq.UseOwned
 # shellcheck disable=SC2086
 expect_rejection package-violation "$(lines 'equation lemma NAME of Eq.Defs is exported by Eq.UseBare, not by its owner Eq.Defs' $public_names $private_names)" \
-  owners - "$work" "$work/no-sealed.txt" "$work/empty.tsv" Eq.UseBare
+  owners - "$work" "$work/no-sealed.txt" "$work/no-vendored.txt" "$work/empty.tsv" Eq.UseBare
 expect_rejection package-pair "exception row between unsealed owned modules at $pair: realize the definition's equations in one module both import" \
   census - "$work" "$work/no-sealed.txt" "$work/control.tsv" CensusReference CensusConsumer
 
+# Vendored definers: exactly the .lean rows of vendor/deepmind-arm64/PROVENANCE (whose bytes
+# scripts/proofs/vendor_bytes.lean checks), as modules of the Arm64 library built from that exact
+# directory. Six files today; any other count fails.
+grep -qx 'srcDir = "vendor/deepmind-arm64"' lakefile.toml ||
+  { echo "import fidelity: the Arm64 library is not built from vendor/deepmind-arm64" >&2; exit 1; }
+awk 'length($1) == 64 && NF == 2 && $2 ~ /^Arm64\/.*\.lean$/ { m = $2; sub(/\.lean$/, "", m); gsub("/", ".", m); print m }' \
+  vendor/deepmind-arm64/PROVENANCE >"$work/vendored.txt"
+[ "$(wc -l <"$work/vendored.txt")" = 6 ] ||
+  { echo "import fidelity: vendor/deepmind-arm64/PROVENANCE does not list 6 Lean files" >&2; exit 1; }
 # The audit: the census and the owners check over every root, each read from the project library.
 audit() {
-  bounded_run -i /dev/null 120 -- "${project_probe[@]}" census "$project_lib" "$dep_root" "$work/sealed.txt" \
+  bounded_tool -c bounded_helper_class fidelity:census \
+    bounded_run -i /dev/null 120 -- "${project_probe[@]}" census "$project_lib" "$dep_root" "$work/sealed.txt" \
     scripts/checks/compiler/import_fidelity_exceptions.tsv "${roots[@]}"
   echo "ok   import fidelity (ISS-0085): every shared declaration of the lakefile's modules is one realization or a listed exception"
   pins=scripts/checks/compiler/import_fidelity_reseal.tsv
-  bounded_run -i /dev/null 120 -- "${project_probe[@]}" owners "$project_lib" "$dep_root" "$work/sealed.txt" "$pins" \
-    "${roots[@]}" >"$work/owners.log"
-  read -r checked sealed_pairs sealed_private own_definition matcher_support package_owned <"$work/owners.log"
-  echo "ok   import fidelity (ISS-0085): each of the $checked equation lemmas of project definitions exported outside their definer (public, or private to the definer) is exported by its owner alone, except the $((sealed_pairs + sealed_private)) reseal items pinned in $pins ($sealed_pairs exported by one sealed module for another, $sealed_private private to a sealed definer); every equation lemma of a pinned-package definition is exported by its definer alone ($package_owned there); names private to their exporter are its own definitions' ($own_definition) or per-module matcher equations and splitters of another module's matcher ($matcher_support)"
+  bounded_tool -c bounded_helper_class fidelity:owners \
+    bounded_run -i /dev/null 120 -- "${project_probe[@]}" owners "$project_lib" "$dep_root" "$work/sealed.txt" \
+    "$work/vendored.txt" "$pins" "${roots[@]}" >"$work/owners.log"
+  read -r checked sealed_pairs sealed_private own_definition matcher_support package_owned vendored_realized <"$work/owners.log"
+  echo "ok   import fidelity (ISS-0085): each of the $checked equation lemmas of project definitions exported outside their definer (public, or private to the definer) is exported by its owner alone, except the $((sealed_pairs + sealed_private)) reseal items pinned in $pins ($sealed_pairs exported by one sealed module for another, $sealed_private private to a sealed definer); every equation lemma of a pinned-package definition is exported by its definer alone ($package_owned there); names private to their exporter are its own definitions' ($own_definition) or per-module matcher equations and splitters of another module's matcher ($matcher_support); $vendored_realized equation lemmas of vendored definitions (vendor/deepmind-arm64/PROVENANCE) are realized outside their definer, as the coordinator default allows"
 }
 audit
 # Control: LCB's executable root is also a module named `Main`. Built after the audit (this gate
 # builds no LCB executable before it), its .olean sits in the package library, which Lake's search
-# path lists first: read through that path, the census is refused for the root `Main`; read
-# through the audit's path, the whole audit passes again with both files present, so it audits the
-# compiler's `Main`.
+# path lists first: read through that path, the census refuses the root `Main` (its answer 1);
+# read through the audit's path, the whole audit passes again with both files present, so it
+# audits the compiler's `Main`.
 lcb_main=$dep_root/lean-compiler-backend/.lake/build/lib/lean/Main.olean
-bounded_run -i /dev/null 1800 -- lake build lean-compiler-backend/+Main
+bounded_tool -c lake_class -l "$work/lcb-main.log" fidelity:lcb-main-build \
+  bounded_run -i /dev/null 1800 -- lake build lean-compiler-backend/+Main >"$work/lcb-main.log" 2>&1 ||
+  { cat "$work/lcb-main.log" >&2; echo "import fidelity: building LCB's Main failed" >&2; exit 1; }
 test -s "$project_lib/Main.olean"
 test -s "$lcb_main"
 rc=0
-bounded_run -i /dev/null 120 -- lake env "${probe[@]}" census "$project_lib" "$dep_root" "$work/sealed.txt" \
+bounded_tool -c bounded_helper_class -l "$work/control.log" fidelity:main-shadow \
+  bounded_run -i /dev/null 120 -- "${probe[@]}" census "$project_lib" "$dep_root" "$work/sealed.txt" \
   scripts/checks/compiler/import_fidelity_exceptions.tsv Main >"$work/control.log" 2>&1 || rc=$?
-expected="uncaught exception: root Main is read from $lcb_main, outside the project library $project_lib"
+expected="root Main is read from $lcb_main, outside the project library $project_lib"
 if [ "$rc" != 1 ] || [ "$(cat "$work/control.log")" != "$expected" ]; then
   cat "$work/control.log" >&2
   echo "ISS-0085: expected '$expected' (status $rc)" >&2

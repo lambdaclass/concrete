@@ -214,7 +214,7 @@ def lean_limits():
 
 # Lakefile fields this module models. Any other field could change a module's command line.
 PACKAGE_FIELDS = {"name", "version", "defaultTargets", "require", "leanOptions", "lean_lib", "lean_exe"}
-LIBRARY_FIELDS = {"name", "roots", "globs", "leanOptions"}
+LIBRARY_FIELDS = {"name", "srcDir", "roots", "globs", "leanOptions"}
 EXECUTABLE_FIELDS = {"name", "root", "needs", "leanOptions"}
 
 
@@ -257,21 +257,50 @@ def _targets():
     return targets
 
 
+def _source_dirs():
+    """[(srcDir, roots, globs)] for the libraries, in Lake's lookup order; `srcDir` defaults to the
+    package root. Only libraries have one; an executable's root is under the package root."""
+    config = tomllib.loads(LAKEFILE.read_text(encoding="utf-8"))
+    dirs = []
+    for entry in config.get("lean_lib", []):
+        roots = entry.get("roots", [entry["name"]])
+        source = Path(entry.get("srcDir", "."))
+        if source.is_absolute() or ".." in source.parts:
+            raise HarnessError(f"{LAKEFILE}: lean_lib {entry['name']} srcDir {source} leaves the repository")
+        dirs.append((source, roots, entry.get("globs", roots)))
+    return dirs
+
+
+def repository_path(module):
+    """The repository path of `module`'s source: its module path under the `srcDir` of the first
+    library whose roots or globs claim it (the vendored DeepMind model's is vendor/deepmind-arm64),
+    else under the repository root. `source_path` is the same path without the `srcDir`, the
+    layout Lean's search path and a variant directory use."""
+    for source, roots, globs in _source_dirs():
+        if any(_prefix(root, module) for root in roots) or any(_glob(glob, module) for glob in globs):
+            return source / source_path(module)
+    return source_path(module)
+
+
 def workspace_modules():
     """Every module Lake builds for the lakefile's targets, sorted: each library's glob modules
     (`X` itself, `X.*` for X and every module below it, `X.+` for every module below it, found
-    as source files under the repository) and each executable's root module."""
+    as source files under the library's `srcDir`) and each executable's root module."""
     found = set()
-    for _, _, globs, _ in _targets():
+    sources = {name: source for name, source in
+               ((entry["name"], Path(entry.get("srcDir", ".")))
+                for entry in tomllib.loads(LAKEFILE.read_text(encoding="utf-8")).get("lean_lib", []))}
+    for name, _, globs, _ in _targets():
+        source = ROOT / sources.get(name, Path("."))
         for glob in globs:
             base = glob[:-2] if glob.endswith((".*", ".+")) else glob
             if not glob.endswith(".+"):
-                if not (ROOT / source_path(base)).is_file():
+                if not (source / source_path(base)).is_file():
                     raise HarnessError(f"{LAKEFILE}: target module {base} has no source file")
                 found.add(base)
             if glob.endswith((".*", ".+")):
-                directory = ROOT / Path(*base.split("."))
-                below = sorted(".".join(path.relative_to(ROOT).with_suffix("").parts)
+                directory = source / Path(*base.split("."))
+                below = sorted(".".join(path.relative_to(source).with_suffix("").parts)
                                for path in directory.rglob("*.lean"))
                 if not below:
                     raise HarnessError(f"{LAKEFILE}: glob {glob} matches no module")
@@ -524,7 +553,7 @@ class Variant:
             shadow = self.directory / path
             shadow.parent.mkdir(parents=True, exist_ok=True)
             shadow.write_text(self.changes[path] if path in self.changes else
-                              (ROOT / path).read_text(encoding="utf-8"), encoding="utf-8")
+                              (ROOT / repository_path(module)).read_text(encoding="utf-8"), encoding="utf-8")
 
     def _command(self, module):
         shadow = self.directory / source_path(module)

@@ -86,6 +86,11 @@
           nativeBuildEnv = pkgs.lib.optionalAttrs (builtins.hasAttr system releases) {
             CONCRETE_NATIVE_TARGET = system;
             CONCRETE_NATIVE_POLICY = "${releases.${system}.native.policy}/tool-policy.json";
+          } // nixpkgs.lib.optionalAttrs (builtins.hasAttr system releases && pkgs.stdenv.hostPlatform.isLinux) {
+            # The aarch64-linux freestanding policy from this host's LLVM: the census check rebuilds
+            # the committed aarch64-linux images with it on every Linux host (R-0754, round 6).
+            CONCRETE_NATIVE_POLICY_AARCH64_LINUX =
+              "${releases.${system}.native.aarch64FreestandingPolicy}/tool-policy.json";
           };
           # pyyaml so scripts/tests/check_workflow_yaml.sh can actually run: it needs pyyaml or ruby
           # and FAILS (rather than skips) without either. The only non-stdlib module any gate imports.
