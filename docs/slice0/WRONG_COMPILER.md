@@ -1,4 +1,4 @@
-# Wrong-compiler catalogue for slice 0, rounds 1 to 9
+# Wrong-compiler catalogue for slice 0, rounds 1 to 10
 
 Owner goal (2026-12-09): check that the theorems are strong enough, not only that the checks
 run. Each mutant is one small, plausible miscompilation: one or more exact source sites of the
@@ -13,7 +13,8 @@ exactly once at the checkout (after the mutant's earlier patches) and that the r
 sites matches the shell files ([Tool failures](#tool-failures-round-6), [round 7](#tool-failures-round-7)).
 Round 8 inverts the default: a kill needs the positive evidence of a specific check, and every
 other outcome is `INCOMPLETE` ([Positive evidence](#positive-evidence-round-8)); round 9 applies
-that rule at each check's own boundary ([round 9](#the-checks-own-verdict-round-9)); where the rules
+that rule at each check's own boundary ([round 9](#the-checks-own-verdict-round-9)), and round 10
+at each judge's inputs ([round 10](#whole-observations-round-10)); where the rules
 below describe an earlier round's reading, those sections say what replaces it. The measure of the accepted
 language is
 [`scripts/checks/compiler/row_coverage.lean`](../../scripts/checks/compiler/row_coverage.lean).
@@ -364,7 +365,8 @@ became its failure. Round 9 closes each at the check's boundary:
   failure), never through `sha256sum -c`, whose exit 1 is both; on a difference they still name
   each differing file as `sha256sum -c` did (`NAME: FAILED`) and an order change, which the
   harness's bound-fault and post-bound controls read. `slice0_native.sh` decides the
-  same way (`differs`: 1 a difference, 0 none, anything else exit 2). Every `cmp`, `diff` and
+  same way (`differs` is true, status 0, when `cmp` or `diff` exits 1, a difference, and false,
+  status 1, when it exits 0; any other status exits the script 2). Every `cmp`, `diff` and
   `sha256sum -c` whose status decided a check in `tests.sh`, `slice0_common.sh`,
   `slice0_dual_route.sh`, `slice0_native.sh` and `dual_route_harness.sh` was converted;
   `emit_twice`'s comparison with `diff` forced to exit 2 is now the gate's `INCOMPLETE`, not
@@ -446,6 +448,63 @@ On macOS, dyld's failure to load a library ends the program with SIGABRT, which 
 cannot tell from the program's own abort. On Linux, the `ld.so --list` check runs after the
 program, so a library removed between the two, or a lazily bound symbol that is missing, is read
 as the program's status.
+
+### Whole observations (round 10)
+
+The round-9 review found that a judge could issue a verdict on an observation with a file missing:
+the ordinary judge (`judge`, `lib/slice0_common.sh`) returned 1 without its status file, which a
+row's caller records as `differs`, and 0 without its stdout file; the dual-route judge
+(`dual_route_judge`, `lib/slice0_dual_route.sh`) returned 1 on any missing file or failed read. A
+killed observer or a full disk leaves exactly such an observation. Round 10 closes both judges at
+their inputs, through two helpers of `bounded.sh`:
+
+- `bounded_observed FILE…`: each file is a regular file, not a symbolic link, that the shell can
+  read; otherwise `tool-failed observation missing: FILE` in the gate's log and exit 3.
+- `bounded_record VAR FILE ERE`: FILE passes `bounded_observed` and holds exactly one
+  newline-terminated line matching ERE, with no NUL byte; otherwise (empty, truncated, a second
+  line, a value outside ERE, a failed read) `tool-failed observation malformed: FILE` and exit 3.
+
+`judge` requires the expected status and stderr and the observed stderr and stdout, and reads the
+observed status as one of the records `observe` writes (a status of at most three digits,
+`incomplete`, `runner-failed`, `launch-failed`, `interrupted`). `dual_route_judge` requires the
+expected and observed stderr and the observed stdout, and reads each expected and observed reason
+(`exit`, `signal`, `incomplete`, `runner-failed`, `launch-failed`, `interrupted`), status and
+signal (`none` or at most three digits). Which records are a pass is unchanged: a well-formed
+record that is not the program's own end (`runner-failed`, a status and a signal that disagree)
+is still rejected, and the observer has already logged it, so the gate is `INCOMPLETE` either way.
+The expected files are checked too: the same helper refuses a missing expectation, which before
+reached `cmp` (exit 2, a `tool-failed compare` record) in `judge` and a plain rejection in
+`dual_route_judge`.
+
+Controls, each from the observation its judge accepts, each requiring exit 3, the helper's record
+naming the file, and no verdict:
+
+- `tests.sh`: the status, stdout and stderr files missing, an empty status, and the status
+  `unsupported-profile`, which `observe` never writes (until round 9 a forged-status control
+  expected its rejection); `runner-failed`, `launch-failed` and `interrupted` stay rejected
+  when the expected status matches.
+- `dual_route_harness.sh`: the reason, status, signal, stdout and stderr files missing, and an
+  empty status.
+
+Reverting the fix fails each control: before it, `judge` rejected (status 1) a missing status, an
+empty status and an unknown status, passed (0) a missing stdout, and gave `cmp`'s `tool-failed
+compare` record, not the observation's, for a missing stderr; `dual_route_judge` rejected every
+missing file and the empty status.
+
+Merging main (#336, #337, #340) brought `tests.sh`'s `workspace` shard (import fidelity and the
+stage-interface controls, now registered under `tests.sh workspace`), a library build of LCB's
+command line alone, `lake setup-file` for each emitter's imports, the SSA metering imports' build,
+and import fidelity's LCB `Main` control. Each new tool runs at a registered site
+(`common:emitter-imports`, `tests:emitter-full-imports`, `tests:emitter-planted-imports`,
+`tests:ssa-metering-imports`, `fidelity:lcb-main-build`, `fidelity:main-shadow`): 102 sites. The
+probe's refusal of a root read from outside the project library is its answer 1 with the root
+named on stderr, as for its other refused inputs, where main threw an exception, which the
+answer protocol reads as a tool failure.
+
+Not addressed (the coordinator's ruling: failures of basic utilities or external signals after
+readiness, not realistic in normal runs; tracked as ISS-0179): a read failure of `cat` on the
+materialized manifest, a failing `sort` behind `published_files`, and an external SIGKILL or
+SIGABRT after the child reported readiness.
 
 The verdict names the registered checks that fail (`seal`, `fixtures`, `rows`) and what the mutant
 does to programs:
@@ -673,6 +732,15 @@ round-9 verdicts until a run measures them (open item). Measured on `x86_64-linu
   `axioms.sh` and the audit stand from `e14497052`: the later commits change only shell files
   and this document, which none of them reads.
 
+Round 10, on `x86_64-linux`, at `97bad8e1f` (the merge of main into round 10's judge fix
+`68c4da33d`): `lake build` (384 jobs), `axioms.sh --update` (goldens unchanged) and `axioms.sh`
+(29 passed), `stage_interfaces.sh` and `--check` (102 tool sites) pass; `tests.sh all` passes
+(its workspace shard's import fidelity with the LCB `Main` control and the stage-interface
+controls, the stage end-to-end audit, 83 examples, 146 backend runs with controls,
+`dual_route_harness: PASS=90 FAIL=0`, and the judge controls above); `--tool-controls` for the
+six new sites and the six sites now under `tests.sh workspace` each make their entry
+`INCOMPLETE`. The catalogue is not re-measured in round 10.
+
 In round 3's measurement (historical counts: the build and the harness have grown since; round 8's
 and round 9's counts are above), the pristine control passed the seal, the theorem build (491
 jobs), `lake build` (378 jobs) and `tests.sh rows` (83 examples, 135 backend runs,
@@ -844,9 +912,9 @@ The witnesses are the runner's, not registered rows: this round changes no row.
 | 2 | The LCB runtime's bytes (`Concrete/Backend/Runtime.lean`, sealed; `P_rt`, `P_trap_site`, `P_lcb_runtime_lowering`). The theorem build passes under all three runtime mutants. | N2, N5, N7 | the seal, the `BoundaryCleanup` fixture and LCB rows | [R-0754](../../ROADMAP.md#r-0754): its done-when (3) requires that altered runtime bytes be refused. The premise catalogue names R-0621 as owner of `P_rt` and `P_trap_site` (`Concrete/PremiseCatalog.lean:132`, `:136`). |
 | 3 | The AMD64 printer on `x86_64-linux`, under two premises. `P_lcb_compatibility` covers the slice 0 body. `P_lcb_runtime_lowering` covers the runtime, which `lowerRuntime` (`Concrete/Native/Plan.lean:59-65`) lowers through the same `AMD64.emitModuleValidated`. The runtime's functions are not leaves: `main` calls `$concrete_body`, `$concrete_rt_write_all`, `$_exit` and `$abort` (`Concrete/Backend/Runtime.lean:138`, `:145`), and `concrete_rt_write_all` calls `$write` with values live across the call. In the generated one-trap runtime `main` has a 32-byte frame and `concrete_rt_write_all` a 96-byte one (round-3 review); N4 shortens both by 8 (`AMD64.lean:493`, in the prologue). So every call `main` makes, `$_exit` and `$abort` in libc among them, starts with `%rsp ≡ 8 (mod 16)`. `concrete_rt_write_all`, entered from `main` with the opposite parity, shortens its own frame by 8 as well, which restores the alignment, so its call to `$write` is aligned on that path. In each shortened function the return address a call pushes lands in that function's lowest frame slot. That every row passes shows only that this libc and today's slot use tolerate it, not that no slice 0 program can observe it. | N4 | nothing | [R-0754](../../ROADMAP.md#r-0754)'s checker decodes the published image with its own ISA decoder and runs it from the entry point, so the frame bytes it checks are the ones that run. |
 | 4 | The replay comparison (`Concrete.Native.buildSelection`, listed under `P_build_orchestration`, `Concrete/PremiseCatalog.lean:161-168`; replay by digest under `P_digest_binding`, `:170-173`). Nothing else sees a replay difference. | P4, P5, C2 | C2 shows the comparison is live; with it gone, nothing notices | [7d.4](../decisions.md#step-7d-implementation-and-whole-path-gate): the pinned-rebuild replay through the same Lean runner, and an offline replay checker with a soundness theorem. |
-| 5 | The published sha256 inventory (`Concrete.Native.Trace.inventory`, listed under `P_digest_binding`). No theorem ties the inventory to the files it names. | P2, P6 | two dual-route harness checks on the CLI's published files: `sha256sum -c` and `native_trace_check.lean`'s comparison of trace output digests with the inventory | [7d.4](../decisions.md#step-7d-implementation-and-whole-path-gate): the Lean SHA-256 and canonical framing with a registered typed image claim, field-coverage checks and transactional receipt writing. |
+| 5 | The published sha256 inventory (`Concrete.Native.Trace.inventory`, listed under `P_digest_binding`). No theorem ties the inventory to the files it names. | P2, P6 | two dual-route harness checks on the CLI's published files: the inventory's digests recomputed (`bounded_inventory_holds`; `sha256sum -c` until round 9) and `native_trace_check.lean`'s comparison of trace output digests with the inventory | [7d.4](../decisions.md#step-7d-implementation-and-whole-path-gate): the Lean SHA-256 and canonical framing with a registered typed image claim, field-coverage checks and transactional receipt writing. |
 | 6 | Acceptance. The headline theorems hold for runs that succeed, so a mutant that refuses valid programs is stopped by a theorem only where a stage has its own completeness theorem: the lexer (`scanIdentBody_complete`: R1), the LLVM emitter (`emitInst_ok_of_supported` under `emitBIR_ok_of_wf`: V5) and the validators (`checkHandoff_iff`). The SSA producer has none. | F5, L2, S1, S2, R2, R3 | fixtures; the rows too, when they can run | [R-0759](../../ROADMAP.md#r-0759) (its no-over-refusal clause; `NoInternalFailure` in the gaps file) and its decided budget rule (`DefaultBudgetIsDecided`). |
-| 7 | Fixtures hide the rows. `tests.sh rows` builds the library `Concrete` (with the `Concrete.Certificate` fixtures) first, so when a fixture there fails no registered row runs. | F5, L2, S1, S2, R3 | the fixtures | No roadmap row. Building only `Concrete.Stages` and the CLI before the rows would let them run past a fixture failure. That is a change to `tests.sh`, which this round does not make (no new shell). Recorded as a finding. |
+| 7 | Fixtures hide the rows. Through round 9 `tests.sh rows` built the library `Concrete` (with the `Concrete.Certificate` fixtures) first, so when a fixture there failed no registered row ran. Since the merge of #340 (round 10) it builds LCB's command line and the emitter's import closure (`lake setup-file`) instead; whether the rows now run past a fixture failure outside that closure is not re-measured. | F5, L2, S1, S2, R3 | the fixtures | No roadmap row. Building only `Concrete.Stages` and the CLI before the rows would let them run past a fixture failure. That is a change to `tests.sh`, which this round does not make (no new shell). Recorded as a finding. |
 
 E2 is equivalent: `Driver.run_refines` does not mention the literal key, and the CLI's phases
 ignore the route. V4 and P6 are equivalent on slice 0: V4's shape does not occur, and P6 removes a
