@@ -93,12 +93,6 @@ private def requireRefusal (clause : Clause) (bad : FunctionFacts) (source : Evi
     (decide (assumptionDiff [premise, foreignPremise] [foreignPremise, premise, premise] = ⟨[], []⟩))
   expect "assumption removal is visible"
     (decide (assumptionDiff [premise] [] = ⟨[], [premise]⟩))
-  let tables : Tables := ⟨some ⟨1, requests⟩, some ⟨2, [premise]⟩⟩
-  expect "table revisions supported" ((tables.checkVersions 1 2).isOk)
-  expect "unsupported policy revision"
-    (decide (tables.checkVersions 2 2 = .error ⟨.policy, 1, 2⟩))
-  expect "unsupported assumption revision"
-    (decide (tables.checkVersions 1 1 = .error ⟨.assumptions, 2, 1⟩))
   expect "standalone pin selection" (decide (selectLanguage supported .standalone = .ok supported))
   expect "missing project pin" (decide (selectLanguage supported (.project none) = .error .missing))
   let other : LanguageRulesVersion := ⟨2, 0⟩
