@@ -275,18 +275,18 @@ through the production registry, for every codec whose evidence check at the bin
 accepts the propositions that hold (as a sound evidence reader's does: the replayed claims hold). -/
 theorem production_bindings (codec : Certificate.Codec) (d : Certificate.Digest .evidence)
     (evidence : ∀ p : Prop, p → codec.evidence d p) :
-    Certificate.ImageBindingReplays codec nativeReference answerInput productionProfile answerLcbFile
+    Certificate.ImageBindingReplays codec nativeReference slice0 answerInput productionProfile answerLcbFile
       (.imageValidated .conditionalStack d) ∧
-    Certificate.ImageBindingReplays codec nativeReference answerInput productionProfile answerLlvmFile
+    Certificate.ImageBindingReplays codec nativeReference slice0 answerInput productionProfile answerLlvmFile
       (.imageValidated .conditionalStack d) ∧
-    Certificate.ImageBindingReplays codec nativeReference trapInput productionProfile trapLcbFile
+    Certificate.ImageBindingReplays codec nativeReference slice0 trapInput productionProfile trapLcbFile
       (.imageValidated .conditionalStack d) ∧
-    Certificate.ImageBindingReplays codec nativeReference trapInput productionProfile trapLlvmFile
+    Certificate.ImageBindingReplays codec nativeReference slice0 trapInput productionProfile trapLlvmFile
       (.imageValidated .conditionalStack d) :=
-  ⟨⟨_, answer_source, production_replays.1, evidence _ production_replays.1⟩,
-   ⟨_, answer_source, production_replays.2.1, evidence _ production_replays.2.1⟩,
-   ⟨_, trap_source, production_replays.2.2.1, evidence _ production_replays.2.2.1⟩,
-   ⟨_, trap_source, production_replays.2.2.2, evidence _ production_replays.2.2.2⟩⟩
+  ⟨⟨rfl, _, answer_source, production_replays.1, evidence _ production_replays.1⟩,
+   ⟨rfl, _, answer_source, production_replays.2.1, evidence _ production_replays.2.1⟩,
+   ⟨rfl, _, trap_source, production_replays.2.2.1, evidence _ production_replays.2.2.1⟩,
+   ⟨rfl, _, trap_source, production_replays.2.2.2, evidence _ production_replays.2.2.2⟩⟩
 
 /-! ## Controls -/
 

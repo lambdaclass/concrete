@@ -1675,6 +1675,7 @@ Concrete.Certificate.ImageBinding.imageValidated.injEq	propext
 Concrete.Certificate.ImageBinding.imageValidated.sizeOf_spec	
 Concrete.Certificate.ImageBinding.openPremises.eq_1	
 Concrete.Certificate.ImageBinding.openPremises.eq_2	
+Concrete.Certificate.ImageBindingReplays.slice0	Classical.choice Quot.sound propext
 Concrete.Certificate.ImageClaim.Replays.sourceImageObservations	Quot.sound propext
 Concrete.Certificate.ImageClaim.checkedStackAdequate	Quot.sound propext
 Concrete.Certificate.ImageClaim.conditionalStack.sizeOf_spec	
@@ -1731,6 +1732,7 @@ Concrete.Certificate.RefusalStage.target.injEq	propext
 Concrete.Certificate.RefusalStage.target.sizeOf_spec	
 Concrete.Certificate.RegistryLLVMPreLinkChecks._proof_1	
 Concrete.Certificate.RegistryReceiptChecks._proof_1	
+Concrete.Certificate.RegistryReceiptChecks.imageValidated_slice0	Classical.choice Quot.sound propext
 Concrete.Certificate.RegistryReceiptChecks.sourceImageObservations	Classical.choice Quot.sound propext
 Concrete.Certificate.RegistryRefusalAt.build	Classical.choice Quot.sound propext
 Concrete.Certificate.RegistryRefusalAt.of_build	Classical.choice Quot.sound propext

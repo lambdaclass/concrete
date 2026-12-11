@@ -798,16 +798,30 @@ def SourceProgram (input : Stages.Input) (program : ConcreteSpec.Surface0.Progra
     cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
     Elab.surfaceProgram tree = some program
 
-/-- The replay of a receipt's image binding: none for a driver-attested image (its correspondence
-is the handoff and the named premises of `Premises.Slice0LCBImage`); for an image-validated one,
-the binding's kernel-checked evidence replays its claim through the verifier's reference registry
-(`ImageClaim.Replays`) at the certificate's profile, over the published executable and the source
-project and program the registered frontend reads from the input. -/
+/-- The replay of a receipt's image binding at the selection's slice: none for a driver-attested
+image (its correspondence is the handoff and the named premises of `Premises.Slice0LCBImage`); for
+an image-validated one, the selection is at Slice 0, and the binding's kernel-checked evidence
+replays its claim through the verifier's reference registry (`ImageClaim.Replays`) at the
+certificate's profile, over the published executable and the source project and program the
+registered frontend reads from the input. Image validation exists at Slice 0 only: its source
+program is read by the Slice 0 grammar (`SourceProgram`) and its claim is over the Slice 0 source
+semantics (`ImageClaim.proposition`), so an image-validated binding at a selection of another slice
+never replays (`ImageBindingReplays.slice0`). -/
 def ImageBindingReplays (codec : Codec) (references : NativeReferenceRegistry)
-    (input : Stages.Input) (profile : Profile) (exe : ByteArray) : ImageBinding → Prop
+    (slice : ConcreteSpec.StageInterface.Slice) (input : Stages.Input) (profile : Profile)
+    (exe : ByteArray) : ImageBinding → Prop
   | .driverAttested => True
-  | .imageValidated claim d => ∃ program, SourceProgram input program ∧
-    Checked codec d (claim.Replays references profile input.project program exe)
+  | .imageValidated claim d => slice = ConcreteSpec.StageInterface.slice0 ∧
+    ∃ program, SourceProgram input program ∧
+      Checked codec d (claim.Replays references profile input.project program exe)
+
+/-- **An image-validated binding replays only at Slice 0.** -/
+theorem ImageBindingReplays.slice0 {codec : Codec} {references : NativeReferenceRegistry}
+    {slice : ConcreteSpec.StageInterface.Slice} {input : Stages.Input} {profile : Profile}
+    {exe : ByteArray} {claim : ImageClaim} {d : Digest .evidence}
+    (replays : ImageBindingReplays codec references slice input profile exe (.imageValidated claim d)) :
+    slice = ConcreteSpec.StageInterface.slice0 :=
+  replays.1
 
 /-- Receipt validation at the registered LCB boundary: every conjunct of the retired scalar
 `ReceiptChecks` (and of its `PreLinkValid`) that does not name the scalar run. The receipt
@@ -844,7 +858,7 @@ def RegistryReceiptChecks {slice : ConcreteSpec.StageInterface.Slice} {route : I
   ProjectMatches manifest r.certificate.identity.manifest r.certificate.identity.languageRules
     r.certificate.profile.maxSSAWork ∧
   r.certificate.claim = sel.claim ∧
-  ImageBindingReplays sel.codec.codec references input r.certificate.profile exe r.binding
+  ImageBindingReplays sel.codec.codec references slice input r.certificate.profile exe r.binding
 
 /-- **The image step of an image-validated receipt.** A receipt that passes the registered checks
 with an image-validated binding gives, for the source program the registered frontend reads from
@@ -867,8 +881,29 @@ theorem RegistryReceiptChecks.sourceImageObservations {slice : ConcreteSpec.Stag
         Premises.SourceImageObservations (reg.policy.models views) input.project program exe := by
   have replay := checks.2.2.2.2.2.2.2.2
   rw [validated] at replay
-  obtain ⟨program, source, replays, _⟩ := replay
+  obtain ⟨-, program, source, replays, _⟩ := replay
   exact ⟨program, source, replays.sourceImageObservations⟩
+
+/-- **Control: image validation is refused at another slice.** A receipt whose binding is
+image-validated fails the registered checks at a selection of any slice other than Slice 0, whatever
+its other fields; at Slice 0 the same binding replays (`ConcreteChecks.NativeImage.ImageClaims`,
+`production_bindings`). -/
+theorem RegistryReceiptChecks.imageValidated_slice0 {slice : ConcreteSpec.StageInterface.Slice}
+    {route : Interfaces.Route} {ctx : ReplayContext} {references : NativeReferenceRegistry}
+    {tools : NativeTools} {format : NoteFormat} {input : Stages.Input} {manifest : Option ByteArray}
+    {r : Receipt}
+    {sel : ClaimSelection ⟨slice, .lcb, route⟩ ⟨Premises.RegistryLCBProfile r.certificate.profile, rfl⟩}
+    {bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage slice)
+      (Premises.RegistryLCBProfile r.certificate.profile)}
+    {output : Interfaces.LCBInput (Premises.RegistryLCBProfile r.certificate.profile)}
+    {build : Premises.RegistryLCBBuild} {exe : ByteArray} {claim : ImageClaim}
+    {d : Digest .evidence} (other : slice ≠ ConcreteSpec.StageInterface.slice0)
+    (validated : r.binding = .imageValidated claim d) :
+    ¬ RegistryReceiptChecks ctx references tools format input manifest r sel bir output build exe := by
+  intro checks
+  have replay := checks.2.2.2.2.2.2.2.2
+  rw [validated] at replay
+  exact other replay.1
 
 /-- Receipt replay at the shared selection: the certificate's recorded claim and the LCB profile
 its recorded profile selects choose the instance and the codec from the registration
@@ -1368,7 +1403,7 @@ private theorem registeredReceiptChecks (input : Stages.Input)
     (ran : Driver.carriers (Driver.production (Premises.RegistryLCBProfile sampleProfile))
       .checked input.stageSource = .ok c)
     {assembly : String} (assembled : Backend.EmitLCB.assemble c.output = .ok assembly)
-    (replay : ImageBindingReplays testCodec testRegistry input sampleProfile answerImage
+    (replay : ImageBindingReplays testCodec testRegistry ConcreteSpec.StageInterface.slice0 input sampleProfile answerImage
       (.imageValidated .conditionalStack testEvidence))
     {manifest : Option ByteArray} {identity : Driver.Project.ManifestIdentity}
     (project : ProjectMatches manifest identity ConcreteSpec.Project.supportedLanguage
@@ -1423,7 +1458,7 @@ example (input : Stages.Input)
     (ran : Driver.carriers (Driver.production (Premises.RegistryLCBProfile sampleProfile))
       .checked input.stageSource = .ok c)
     {assembly : String} (assembled : Backend.EmitLCB.assemble c.output = .ok assembly)
-    (replay : ImageBindingReplays testCodec testRegistry input sampleProfile answerImage
+    (replay : ImageBindingReplays testCodec testRegistry ConcreteSpec.StageInterface.slice0 input sampleProfile answerImage
       (.imageValidated .conditionalStack testEvidence)) :
     SelectedReceiptChecks testClaims .checked receiptContext testRegistry testTools (testNoteFormat answerImage)
       input none (receiptOf input c.bir c.output assembly) c.bir c.output
@@ -3046,7 +3081,7 @@ example (input : Stages.Input)
     (ran : Driver.carriers (Driver.production (Premises.RegistryLCBProfile sampleProfile))
       .checked input.stageSource = .ok c)
     {assembly : String} (assembled : Backend.EmitLCB.assemble c.output = .ok assembly)
-    (replay : ImageBindingReplays testCodec testRegistry input sampleProfile answerImage
+    (replay : ImageBindingReplays testCodec testRegistry ConcreteSpec.StageInterface.slice0 input sampleProfile answerImage
       (.imageValidated .conditionalStack testEvidence)) :
     RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testRegistry testTools (testNoteFormat answerImage) input
       pinnedOnly (receiptOf input c.bir c.output assembly (recorded pinnedOnly)) c.bir c.output
