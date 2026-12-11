@@ -21,8 +21,10 @@ binds it to AArch64's `svc #0`, and the x86-64 port binds it to `syscall`.
   with `SIGPIPE` ignored (`EPIPE`) and a bad descriptor (`EBADF`) are all among them; the model
   never chooses for the OS. A `write` can also not return: the process is killed by `SIGPIPE`
   (`sigpipe`) when the reader has closed and the signal has its default disposition, which the
-  ISA binding models as its own outcome (`Arm64Svc.SvcStep.sigpipe`), or it blocks forever, which
-  a relation of steps represents as a run that never ends. Neither is excluded here.
+  ISA binding models as its own outcome (`Arm64Svc.SvcStep.sigpipe`), which is not excluded here.
+  A `write` can also block forever; the ISA binding has no waiting transition, so blocking is
+  outside the model's executions, and the launch assumption's progress part, documented with the
+  launch premise, excludes it.
   The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.
 - `Delivers` is what delivering `k` bytes reads: the buffer's first `k` bytes as the process can
   read them, without wrapping past `2^64`.

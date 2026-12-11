@@ -7,8 +7,11 @@ import Concrete.NativeImage.Arm64Svc
 states a run from `s` can reach, under every choice the relation leaves to Linux.
 
 **The launch premise.** Whether a `write` returns, and how much it delivers, is the environment's:
-`SvcStep` admits several outcomes at a `write` (`Syscall.WriteOutcome`, `SvcStep.sigpipe`), and a
-blocking write may never return, which a relation of steps represents as a run that never ends.
+`SvcStep` admits several outcomes at a `write`: completion (`SvcStep.write`, every
+`Syscall.WriteOutcome` it allows) and death by `SIGPIPE` (`SvcStep.sigpipe`). It has no waiting
+transition, so a `write` that blocks forever is not an execution of the model. The launch excludes
+it by assumption: the progress part of the launch assumption, stated with the premise outside its
+per-step definition.
 The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.
 `ConcreteChecks.NativeImage.RunControls` runs other outcomes of the `trap` image's `write`.
 
@@ -153,11 +156,12 @@ itself.
 
 Two parts of the launch assumption are outside this per-step definition:
 - *Progress.* The launch assumes that a qualifying `write` returns, taking one of the steps this
-  definition admits, rather than blocking forever. The relation represents a blocked call only as
-  a run that never ends, which a condition on one step cannot exclude, so this is outside the
-  definition. `AllReady`'s clause that every running state
-  has a step satisfying the premise is not this assumption: theorems prove it about the relation
-  (`AllReady.write2` at a `write`).
+  definition admits, rather than blocking forever. `SvcStep` has only completion (`SvcStep.write`)
+  and signal (`SvcStep.sigpipe`) outcomes at a `write`, and no waiting transition: a call that
+  blocks forever is outside the model's executions (no step of the relation waits at it), and this
+  per-step definition does not mention it; the launch assumption excludes it. `AllReady`'s clause
+  that every running state has a step satisfying the premise is not this assumption: theorems
+  prove it about the relation (`AllReady.write2` at a `write`).
 - *External signals.* The launch assumes that no signal is sent to the process from outside it.
   The relation models no externally delivered signal, so this is the relation's scope, not a
   conjunct of the definition.

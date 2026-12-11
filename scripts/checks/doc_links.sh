@@ -15,9 +15,10 @@
 # POINTERS, NOT RESTATEMENTS (R-0754 round 12). Prose that restated the launch premise and the
 # write-loop theorem drifted from the Lean for four review rounds. The checker also refuses a line
 # of Markdown or of a Lean module header that names one of those declarations (WATCHED in
-# lib/doc_links.py) outside an allow-listed pointer sentence (POINTERS), and a pointer whose Lean
-# file does not declare what it cites. The pointer controls below plant restatements and check
-# that each fails.
+# lib/doc_links.py) unless the line, its list, blockquote or comment markers stripped, is exactly an
+# allow-listed pointer sentence (POINTERS), and a pointer whose Lean file, read lexically, does not
+# declare what it cites in the cited namespace. The pointer controls below plant restatements and
+# unresolved citations and check that each fails.
 set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/gate_env.sh" || exit 2
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -155,45 +156,77 @@ expect newline 1 'FAIL changelog.d/2099-01-01-control\.md\\n: a fragment is name
 pointers() {
   tree "$1"
   mkdir -p "$TMP/$1/Concrete/NativeImage"
-  printf 'def StderrReady : Prop := True\n' > "$TMP/$1/Concrete/NativeImage/Arm64Run.lean"
+  printf 'namespace Concrete.NativeImage.Arm64Run\ndef StderrReady : Prop := True\nend Concrete.NativeImage.Arm64Run\n' \
+    > "$TMP/$1/Concrete/NativeImage/Arm64Run.lean"
   printf 'def c := "P_stderr_exit"\n' > "$TMP/$1/Concrete/PremiseCatalog.lean"
 }
 PREMISE='The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.'
 pointers pointer
-printf -- '- %s\n' "$PREMISE" > "$TMP/pointer/docs/LINKS.md"
+printf -- '- %s\n> 1. %s\n' "$PREMISE" "$PREMISE" > "$TMP/pointer/docs/LINKS.md"
 printf '/-!\n# Header\n\n%s\n-/\n/-- `StderrReady` in a declaration docstring is not scanned. -/\ndef x := 0\n' \
   "$PREMISE" > "$TMP/pointer/Concrete/Header.lean"
-expect pointer 0 'DOC-LINKS: PASS' "positive control: the premise pointer in Markdown and in a Lean module header passes"
+expect pointer 0 'DOC-LINKS: PASS' \
+  "positive control: the premise pointer as a list item, in a blockquote and in a Lean module header passes"
 
 pointers restate
 printf -- '- %s\n`Arm64Run.StderrReady` excludes `SIGPIPE` after a delivered prefix.\n' "$PREMISE" \
   > "$TMP/restate/docs/LINKS.md"
-expect restate 1 'LINKS.md:2: names StderrReady outside an allow-listed pointer sentence' \
+expect restate 1 'LINKS.md:2: names StderrReady on a line that is not exactly an allow-listed pointer sentence' \
   "a planted restatement citing the premise as a code reference fails"
 
 pointers plain
 printf 'Under P_stderr_exit every write returns.\n' > "$TMP/plain/docs/LINKS.md"
-expect plain 1 'LINKS.md:1: names P_stderr_exit outside' "a planted restatement naming the catalog id in plain text fails"
+expect plain 1 'LINKS.md:1: names P_stderr_exit on a line' "a planted restatement naming the catalog id in plain text fails"
 
 pointers tail
 printf '%s It also excludes `EAGAIN` (`StderrReady`).\n' "$PREMISE" > "$TMP/tail/docs/LINKS.md"
-expect tail 1 'LINKS.md:1: names StderrReady outside' "a restatement appended to a pointer on its line fails"
+expect tail 1 'LINKS.md:1: names StderrReady on a line' "a restatement appended to a pointer on its line fails"
+
+# The appended sentence refers back to the premise without naming it: the whole line must be the pointer.
+pointers appended
+printf '%s Every write returns.\n' "$PREMISE" > "$TMP/appended/docs/LINKS.md"
+expect appended 1 'LINKS.md:1: names StderrReady on a line' \
+  "an appended sentence that does not name the premise fails on the pointer's line"
+
+pointers prepended
+printf 'Every write returns. %s\n' "$PREMISE" > "$TMP/prepended/docs/LINKS.md"
+expect prepended 1 'LINKS.md:1: names StderrReady on a line' "a sentence before a pointer on its line fails"
 
 pointers header
 printf '/-!\n# Header\n\n`Arm64Run.FailedWrite` holds of every failed `write`.\n-/\n' \
   > "$TMP/header/Concrete/Header.lean"
-expect header 1 'Header.lean:4: names FailedWrite outside' "a planted restatement in a Lean module header fails"
+expect header 1 'Header.lean:4: names FailedWrite on a line' "a planted restatement in a Lean module header fails"
 
 pointers split
 printf 'The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in\nits documentation.\n' \
   > "$TMP/split/docs/LINKS.md"
-expect split 1 'LINKS.md:1: names StderrReady outside' "a pointer broken across two lines fails"
+expect split 1 'LINKS.md:1: names StderrReady on a line' "a pointer broken across two lines fails"
 
 pointers unresolved
 printf 'def Other : Prop := True\n' > "$TMP/unresolved/Concrete/NativeImage/Arm64Run.lean"
 printf -- '- %s\n' "$PREMISE" > "$TMP/unresolved/docs/LINKS.md"
 expect unresolved 1 'cites StderrReady, which Concrete/NativeImage/Arm64Run.lean does not declare' \
   "a pointer whose Lean file does not declare what it cites fails"
+
+pointers othernamespace
+printf 'namespace Concrete.NativeImage.Other\ndef StderrReady : Prop := True\nend Concrete.NativeImage.Other\n' \
+  > "$TMP/othernamespace/Concrete/NativeImage/Arm64Run.lean"
+printf -- '- %s\n' "$PREMISE" > "$TMP/othernamespace/docs/LINKS.md"
+expect othernamespace 1 'cites StderrReady, which Concrete/NativeImage/Arm64Run.lean does not declare in Concrete.NativeImage.Arm64Run' \
+  "a pointer whose declaration sits in another namespace fails"
+
+pointers commentedout
+printf 'namespace Concrete.NativeImage.Arm64Run\n/-\ndef StderrReady : Prop := True\n-/\nend Concrete.NativeImage.Arm64Run\n' \
+  > "$TMP/commentedout/Concrete/NativeImage/Arm64Run.lean"
+printf -- '- %s\n' "$PREMISE" > "$TMP/commentedout/docs/LINKS.md"
+expect commentedout 1 'cites StderrReady, which Concrete/NativeImage/Arm64Run.lean does not declare' \
+  "a pointer whose declaration is only inside a block comment fails"
+
+pointers idcomment
+printf -- '-- def c := "P_stderr_exit"\n' > "$TMP/idcomment/Concrete/PremiseCatalog.lean"
+printf -- '- %s\n' "$PREMISE" > "$TMP/idcomment/docs/LINKS.md"
+expect idcomment 1 'cites P_stderr_exit, which Concrete/PremiseCatalog.lean does not declare in a string literal' \
+  "a catalog id held only inside a comment fails"
 
 echo "=== the repository ==="
 out="$(bounded_run -i /dev/null 60 -- python3 -I "$CHECK" 2>&1)"; rc=$?

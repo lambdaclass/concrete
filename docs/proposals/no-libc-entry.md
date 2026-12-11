@@ -135,23 +135,26 @@ The sealed loop (`concrete_rt_write_all`) advances by `k` on `k > 0` and stops o
   socket whose reader has closed kills the process with signal 13 before `_exit(134)` is reached.
   `SvcStep.sigpipe` models it, after a delivered prefix of the buffer, possibly empty
   (`RunControls.trap_sigpipe_possible`, `trap_sigpipe_prefix_possible`).
-- **Blocking.** A blocking write to a full pipe nobody reads never returns; a relation of steps
-  represents that as a run that never ends.
+- **Blocking.** A blocking write to a full pipe nobody reads never returns. `SvcStep` has
+  completion and `SIGPIPE` outcomes at a `write` and no waiting transition, so blocking is outside
+  the model's executions; the progress part of the launch assumption, documented with the launch
+  premise outside its per-step definition, excludes it.
 
 So neither the stderr conclusion nor the status conclusion of a trap holds unconditionally; making
 both conditional is a
 [writer-applied coordinator default](../decisions.md#decided-2026-12-10-stderr-ready-premise).
 The trap claim is conditional on the launch premise `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.
-The write loop's theorem is `Arm64WriteAll.writeAllCall_sound`, whose premises are the check `Arm64WriteAll.writeAllCall`, the buffer's readability and a continuation for the states it returns in.
+The write loop's theorem is `Arm64WriteAll.writeAllCall_sound`, stated with its premises in its documentation.
 `RunControls` proves, for each committed image, that every execution satisfying the premise exits
 with the expected status and streams. Slice 0 adds no `sigaction` call to the entry object.
 
 The qualification launcher runs a compiled image through `child` and `harnessChild`
 (nix/QualifyPolicy.lean:10-12, nix/PolicyHarness.lean:8-12), which use `IO.Process.output`: fd 2
 is a pipe the harness reads to the end, created without `O_NONBLOCK` (`setup_stdio` in Lean's
-`src/runtime/process.cpp` calls `pipe2(fds, O_CLOEXEC)`): one of the examples above that usually
-satisfy the premise, an observation of that launcher, not a guarantee and not a theorem. Retrying on `-EINTR` would remove a case Linux never produces
-here, at the cost of a sealed edit (below), so it is not recommended.
+`src/runtime/process.cpp` calls `pipe2(fds, O_CLOEXEC)`): a blocking pipe its reader reads to the
+end, which the premise's documentation lists among the launches that usually satisfy it. This is
+an observation of that launcher, not a guarantee and not a theorem. Retrying on `-EINTR` would
+remove a case Linux never produces here, at the cost of a sealed edit (below), so it is not recommended.
 
 ## Stack alignment
 

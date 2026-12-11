@@ -24,10 +24,10 @@ stops at the first state where the caller's `bl` into `write_all` is checked; th
 `Arm64WriteAll.tailAt` (the `_exit` call at the return address), and the loop theorem and
 `tailAt_sound` give every execution from there.
 The entry of `write_all` is the target of the `bl` that `Arm64WriteAll.callsWriteAll` checks, stated in its documentation.
-The write loop's theorem is `Arm64WriteAll.writeAllCall_sound`, whose premises are the check `Arm64WriteAll.writeAllCall`, the buffer's readability and a continuation for the states it returns in.
-Here the readability is `readBytes` evaluated on the reached state, and the continuation is
-`tailAt_sound`'s. The image is the only input: `write_all`'s entry is an output of the run, not a
-supplied constant.
+The write loop's theorem is `Arm64WriteAll.writeAllCall_sound`, stated with its premises in its documentation.
+Here the buffer's readability premise is `readBytes` evaluated on the reached state, and the
+continuation premise is `tailAt_sound`'s. The image is the only input: `write_all`'s entry is an
+output of the run, not a supplied constant.
 
 `runsQuiet_sound` and `runsThrough_sound` turn that evaluation into the statement `Runs`, for every
 file whose bytes are the image's, about every execution from the entry state under the launch

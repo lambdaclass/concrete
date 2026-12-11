@@ -10,7 +10,7 @@ The trap claim is conditional on the launch premise `Arm64Run.StderrReady` (cata
 It is a coordinator default recorded in `docs/decisions.md`; descriptor cases are examples, not
 sufficient conditions. The model's errno rule is one predicate, `Syscall.ErrnoValid`.
 The write steps `Arm64Run.ShortWrite` and `Arm64Run.FailedWrite` are stated in their documentation.
-The write loop's theorem is `Arm64WriteAll.writeAllCall_sound`, whose premises are the check `Arm64WriteAll.writeAllCall`, the buffer's readability and a continuation for the states it returns in.
+The write loop's theorem is `Arm64WriteAll.writeAllCall_sound`, stated with its premises in its documentation.
 The fetch lemma needs the memory to agree with the entry state only on executable bytes. The entry
 object carries an empty `.note.GNU-stack` section; the pinned linker gives the same image with or
 without it. The vendored-byte gate checks the files against the git objects of the upstream commit

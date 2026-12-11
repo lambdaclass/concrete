@@ -340,8 +340,8 @@ The proof route, each step a lemma proved once, not per image:
    and `Arm64Run.AllReady.write2` branches on every `k` at a `write`.
 3. **The write loop.** The runtime's `concrete_rt_write_all` loop, proved once for each backend's
    loop words over every schedule of short writes (`Concrete/NativeImage/Arm64WriteAll.lean`).
-   The write loop's theorem is `Arm64WriteAll.writeAllCall_sound`, whose premises are the check `Arm64WriteAll.writeAllCall`, the buffer's readability and a continuation for the states it returns in.
-   Composing it, `check` must discharge all three at the call: the certificate locates the frame
+   The write loop's theorem is `Arm64WriteAll.writeAllCall_sound`, stated with its premises in its documentation.
+   Composing it, `check` must discharge each of its premises at the call: the certificate locates the frame
    the check needs, the buffer's readability comes from the image's memory at that state, and the
    continuation is the claim about the code after the loop returns (for the trap, the `_exit` call).
    Without the premise the loop may also stop on a return `≤ 0` (`RunControls.trap_epipe_possible`,

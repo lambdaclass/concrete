@@ -42,7 +42,7 @@ the Lean definition; the statements are withdrawn, and this list records only wh
 
 - Round 7 (coordinator brief, item 1): the premise was narrowed so that it admits short writes;
   delivery of a whole buffer moved to the runtime's write loop, proved for both backends.
-  The write loop's theorem is `Arm64WriteAll.writeAllCall_sound`, whose premises are the check `Arm64WriteAll.writeAllCall`, the buffer's readability and a continuation for the states it returns in.
+  The write loop's theorem is `Arm64WriteAll.writeAllCall_sound`, stated with its premises in its documentation.
 - Round 8 (coordinator default, applied by the round-8 writer): a descriptor property stated as
   sufficient for the premise was false for `O_NONBLOCK` (a full pipe returns `EAGAIN`) and was
   replaced; `RunControls` gained the `-EAGAIN` control and the short-write controls from the parsed
@@ -65,6 +65,13 @@ the Lean definition; the statements are withdrawn, and this list records only wh
   premise's documentation, and `scripts/checks/doc_links.sh` refuses a line of Markdown or of a
   Lean module header that names a watched declaration (`WATCHED`) outside an allow-listed pointer
   sentence (`POINTERS`), both in `scripts/checks/lib/doc_links.py`.
+- Round 13 (coordinator brief, items 1 to 3): the premise's documentation says that the relation
+  has no waiting transition, so a `write` that blocks forever is outside the model's executions and
+  the launch assumption excludes it. The trusted-base row states the `RunReady` conjunct and the
+  aarch64-linux premise as separate predicates, their connection planned under R-0754 and not
+  implemented. A line naming a watched declaration must be exactly a pointer sentence once its
+  list, blockquote and comment markers are stripped, and the write-loop pointer no longer lists the
+  theorem's premises.
 
 <a id="decided-2026-12-10-vendored-import-fidelity"></a>
 ## Decided 2026-12-10 — Vendored definitions under import fidelity

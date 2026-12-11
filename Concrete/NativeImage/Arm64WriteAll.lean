@@ -5,9 +5,10 @@ import Concrete.NativeImage.Arm64Sym
 
 `concrete_rt_write_all(buf, n)` is the runtime's loop that writes a buffer to stderr: it calls the
 `write` stub with what is left and advances by what each call returns, until nothing is left or a
-call returns `≤ 0`. The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.
-It admits several counts at a `write`, so the executions of one call of `write_all` branch there; there are
-exponentially many schedules, and a kernel evaluation can follow only one. This file proves the
+call returns `≤ 0`.
+The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.
+It admits several counts at a `write`, so the executions of one call of `write_all` branch there;
+there are exponentially many schedules, and a kernel evaluation can follow only one. This file proves the
 loop once, for every schedule, by following the vendored evaluator on symbolic states
 (`Concrete.NativeImage.Arm64Sym`), for the code each backend emits:
 
@@ -22,7 +23,7 @@ loop once, for every schedule, by following the vendored evaluator on symbolic s
   admits (`AllReady.write2`), reaches the head at `j + k`; the `write` is the stub's `svc #0`
   making `write(2, buf + j, n - j)`, and the compare of the return with zero takes the branch that
   continues, as `0 < k < 2^63`. `llvm_done`, `lcb_done`: at `j = n` the loop returns to `x30` with
-  the frame popped (`Returned`). `llvm_loop`, `lcb_loop`: induction on `n - j`.
+  the frame popped and memory changed only in the frame (`Returned`). `llvm_loop`, `lcb_loop`: induction on `n - j`.
   `llvm_writeAll`, `lcb_writeAll`: from the entry, through the prologue, to the head at `0`.
 - `exit_tail`: from the return, `mov w0, #code; bl _exit; mov x8, #94; svc #0` exits with `code`;
   `udf_tail`: the same with a UDF word at `_exit`, killed by `SIGILL`.
@@ -30,7 +31,7 @@ loop once, for every schedule, by following the vendored evaluator on symbolic s
   (`ConcreteChecks.NativeImage.RunControls`), consumed by `tailAt_sound`.
 
 The entry of `write_all` is the target of the `bl` that `Arm64WriteAll.callsWriteAll` checks, stated in its documentation.
-The write loop's theorem is `Arm64WriteAll.writeAllCall_sound`, whose premises are the check `Arm64WriteAll.writeAllCall`, the buffer's readability and a continuation for the states it returns in.
+The write loop's theorem is `Arm64WriteAll.writeAllCall_sound`, stated with its premises in its documentation.
 
 The step bound is linear in `n`: 25 steps an iteration for LLVM, 42 for LCB (`Backend.cost`).
 -/
@@ -674,8 +675,10 @@ def writeAllCall (be : Backend) (page : Nat) (s : State) : Bool :=
 /-- **The write loop from a checked call**: from `writeAllCall be page s` (`h`), the `n = x1`
 bytes at `x0` readable at `s` as `bytes` (`hb`, which `writeAllCall` does not check), and a
 continuation `hk` giving `AllReady page bk P` at every state `write_all` can return in
-(`Returned`: running at the return address `x30`, the frame popped, the trace `s.trace` followed by
-the writes of `bytes` to fd 2), `s` satisfies `AllReady page (bk + be.cost n) P`. -/
+(`Returned`: running at the return address `x30`, the frame popped, memory equal to `s.mem`
+outside the `be.frame` bytes below `s.sp`, those bytes readable and writable at `t` and writable
+at `s` (`Frame`), the trace `s.trace` followed by the writes of `bytes` to fd 2), `s` satisfies
+`AllReady page (bk + be.cost n) P`. -/
 theorem writeAllCall_sound {be : Backend} {bk : Nat} {bytes : List UInt8}
     (h : writeAllCall be page s = true)
     (hb : readBytes s.mem (s.readReg64 (.gpr 0#5)).toNat (s.readReg64 (.gpr 1#5)).toNat = some bytes)
