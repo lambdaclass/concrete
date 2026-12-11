@@ -121,37 +121,9 @@ theorem sourceTrap_coreObservation {ast : Program} {core : Elab.Output} {operato
   simp only [bodyRow, picked, sameSite, show site.operator = operator from span]
   rfl
 
-/-- Admission evidence selects the residual operations. This fixes their runtime indices
-on the source side from exact Core alone, independently of the emitted table. -/
-def admittedDiagnosticOrigins (core : Elab.Output) : List Elab.SourceSite :=
-  let evidence := Admission.evidence core.program
-  core.sites.filter fun site => !evidence.any (·.binding == site.binding)
-
-private def admittedEvaluation (input : String × Elab.Output) (fuel : Nat) : Evaluation :=
-  coreEvaluationWith (admittedDiagnosticOrigins input.2) input fuel
-
-def admittedCoreSemantics : Semantics (String × Elab.Output) :=
-  evaluatorSemantics admittedEvaluation
-
-/-- At a result of the admitted evaluator the trace is the observation's events. -/
-theorem admitted_trace_of_result {a : String × Elab.Output} {q : admittedCoreSemantics.State}
-    {o : Observation} (h : admittedCoreSemantics.result a q o) :
-    admittedCoreSemantics.trace a q = o.events := by
-  change (admittedEvaluation a q).events = o.events
-  rw [show admittedEvaluation a q = .finished o from h]
-  rfl
-
-/-- A result of the admitted evaluator is a safe state. -/
-theorem admitted_safe_of_result {a : String × Elab.Output} {q : admittedCoreSemantics.State}
-    {o : Observation} (h : admittedCoreSemantics.result a q o) : admittedCoreSemantics.safe a q := by
-  change admittedEvaluation a q ≠ .stuck
-  rw [show admittedEvaluation a q = .finished o from h]
-  nofun
-
-def SourceTerminates (path : String) (core : Elab.Output)
-    (source : Semantics (String × Elab.Output) := coreSemantics) : Prop :=
-  (∃ o, source.observes (path, core) o) ∧
-  (∀ run, ¬ source.diverges (path, core) run)
+/-- The source at `a` observes something and never diverges. -/
+def SourceTerminates {A : Type} (source : Semantics A) (a : A) : Prop :=
+  (∃ o, source.observes a o) ∧ (∀ run, ¬ source.diverges a run)
 
 def LexerContract : EdgeContract
     (Graph fun (input : ByteArray × ConcreteSpec.Core.FileId) => Lex.lex input.1 input.2) where
@@ -286,24 +258,38 @@ def ExecutionPolicy.Anchors {Env : Type} {profile : Profile}
   n.launchAdmitted = policy.launchAdmitted profile ∧ n.osLive = policy.osLive profile ∧
   n.stderrAndExitAvailable = policy.stderrAndExitAvailable profile
 
-/-- Image-level stack adequacy and launch admission are the finite-prefix safety conditions.
-The stack budget is expressed in bytes and includes startup and runtime frames. -/
+/-- Stack adequacy for a stack demand of `stack` bytes (startup and runtime frames included)
+and launch admission: the finite-prefix safety conditions at that demand. -/
+def LaunchReadyAt {Env : Type} {profile : Profile} {platform : TargetReference Env profile.target}
+    (n : NativeModels Env profile platform) (image : ByteArray) (env : Env) (stack : Nat) : Prop :=
+  n.stackAdequate image env stack ∧ n.launchAdmitted image env
+
+/-- The launch conditions at the profile's byte bound, the demand the driver-attested premises
+(`ImagePremises`) assume. An image-validated claim states its own demand, the image's checked
+stack window, and bounds it by the profile's separately (`Certificate.ImageClaim.proposition`). -/
 def LaunchReady {Env : Type} {profile : Profile} {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
     (image : ByteArray) (env : Env) : Prop :=
-  n.stackAdequate image env profile.maxImageStackBytes ∧ n.launchAdmitted image env
+  LaunchReadyAt n image env profile.maxImageStackBytes
 
-/-- The proposition of catalog premise `P_image_stack`: each launch environment the OS admits
-for the exact image has adequate stack at the profile's byte bound. Driver-attested receipts
-assume the stack conjunct of `LaunchReady` per launch environment; the proved-stack replay
-establishes this proposition for all admitted launches at once. -/
+/-- The proposition of catalog premise `P_image_stack`: the image has a stack demand within the
+profile's byte bound that every launch environment the OS admits for the exact image provides.
+Driver-attested receipts assume the stack conjunct of `LaunchReady` (the whole bound) per launch
+environment; the proved-stack replay establishes this proposition, at the image's checked demand,
+for all admitted launches at once. -/
 def ImageStackAdequate {Env : Type} {profile : Profile} {platform : TargetReference Env profile.target}
     (n : NativeModels Env profile platform) (image : ByteArray) : Prop :=
-  ∀ env, n.launchAdmitted image env → n.stackAdequate image env profile.maxImageStackBytes
+  ∃ stack ≤ profile.maxImageStackBytes, ∀ env, n.launchAdmitted image env → n.stackAdequate image env stack
 
-/-- Maximal execution also requires OS liveness and progress through stderr writes and exit. -/
+/-- Maximal execution at a stack demand also requires OS liveness and progress through stderr
+writes and exit. -/
+def RunReadyAt {Env : Type} {profile : Profile} {platform : TargetReference Env profile.target}
+    (n : NativeModels Env profile platform) (image : ByteArray) (env : Env) (stack : Nat) : Prop :=
+  LaunchReadyAt n image env stack ∧ n.osLive image env ∧ n.stderrAndExitAvailable image env
+
+/-- The run conditions at the profile's byte bound. -/
 def RunReady {Env : Type} {profile : Profile} {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
     (image : ByteArray) (env : Env) : Prop :=
-  LaunchReady n image env ∧ n.osLive image env ∧ n.stderrAndExitAvailable image env
+  RunReadyAt n image env profile.maxImageStackBytes
 
 /-- Native models whose resource and environment judgments are the policy's, with the intermediate
 views of `views`. -/
@@ -349,15 +335,15 @@ structure ImagePremises {Env : Type} {profile : Profile} {platform : TargetRefer
     (¬ ∃ run, platform.decodedProcess.diverges (image, env) run) →
     ∃ o, platform.decodedProcess.observes (image, env) o
 
-/-- The permitted image behaviors are anchored to the spec evaluator on the exact,
-path-indexed Core. Environment premises control progress through short writes and exit. -/
-def ImageCorrect {Env : Type} {profile : Profile} {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
-    (source : Semantics (String × Elab.Output)) (path : String) (core : Elab.Output) (image : ByteArray) : Prop :=
-  (∀ env, LaunchReady n image env →
-    PrefixSafety source n.process (path, core) (image, env)) ∧
-  (∀ env, RunReady n image env →
-    MaximalRefinement source n.process (path, core) (image, env)) ∧
-  (SourceTerminates path core source → ∀ env, RunReady n image env →
+/-- The permitted image behaviors are anchored to the source semantics `source` at `a`, for
+launches that provide a stack demand of `stack` bytes. Environment premises control progress
+through short writes and exit. -/
+def ImageCorrect {Env : Type} {profile : Profile} {platform : TargetReference Env profile.target}
+    (n : NativeModels Env profile platform) {A : Type} (source : Semantics A) (a : A)
+    (image : ByteArray) (stack : Nat) : Prop :=
+  (∀ env, LaunchReadyAt n image env stack → PrefixSafety source n.process a (image, env)) ∧
+  (∀ env, RunReadyAt n image env stack → MaximalRefinement source n.process a (image, env)) ∧
+  (SourceTerminates source a → ∀ env, RunReadyAt n image env stack →
     ∃ o, n.process.observes (image, env) o)
 
 namespace Sanity
@@ -710,43 +696,6 @@ theorem instantRefines {A B : Type} (f : A → Observation) (g : B → Observati
 def bytecodeObservation (bytes : ByteArray) : Observation :=
   .returned (bytes.data[0]?.getD 0) ByteArray.empty
 
-def answerCore : Elab.Output :=
-  answerCoreVal
-
-theorem answerImageRefines : Refines admittedCoreSemantics (instant bytecodeObservation)
-    (answerInput.path, answerCore) ⟨#[42]⟩ := by
-  with_unfolding_all
-    have obs : admittedCoreSemantics.observes (answerInput.path, answerCore) exit42 :=
-      returnAtTwo rfl rfl rfl
-    obtain ⟨q, reach, terminal⟩ := obs
-    apply refinementsToInstant
-    · exact fun e _ => runtimePermitted_all e
-    · exact ⟨q, reach, (fun h => by rw [terminal] at h; cases h), terminal,
-      show (admittedEvaluation _ q).events = _ by rw [terminal]; rfl⟩
-
-/-- **The registered evaluator's observation of `answer`**: it returns 42 with empty stderr. -/
-theorem answerObserves : admittedCoreSemantics.observes (answerInput.path, answerCore) exit42 := by
-  with_unfolding_all exact returnAtTwo rfl rfl rfl
-
-theorem answerDoesNotReturn43 : ¬ admittedCoreSemantics.observes
-    (answerInput.path, answerCore) (.returned 43 ByteArray.empty) := by
-  with_unfolding_all
-    intro bad
-    obtain ⟨q, _, terminal⟩ := bad
-    change Nat at q
-    change admittedEvaluation (answerInput.path, answerCore) q = .finished
-      (bytecodeObservation ⟨#[43]⟩) at terminal
-    cases q with
-    | zero => exact Evaluation.noConfusion (show Evaluation.running = _ from terminal)
-    | succ q =>
-      cases q with
-      | zero => exact Evaluation.noConfusion (show Evaluation.running = _ from terminal)
-      | succ q =>
-        have conflict : exit42 = bytecodeObservation ⟨#[43]⟩ :=
-          Evaluation.finished.inj (show Evaluation.finished exit42 = _ from terminal)
-        have h : UInt8.ofNat 42 = UInt8.ofNat 43 := (Observation.returned.inj conflict).1
-        exact (by decide : UInt8.ofNat 42 ≠ UInt8.ofNat 43) h
-
 /-- A test platform with identity loading and immediate, byte-indexed exits. -/
 def testPlatform (target : LCB.Target) (observe : ByteArray → Observation) :
     TargetReference Unit target where
@@ -821,25 +770,17 @@ theorem pinnedRevision : pinnedLCBRevision = some declaredRevision := by
 
 private theorem coreTerminates (path : String) (core : Elab.Output) (o : Observation) (fuel : Nat)
     (h : coreEvaluation (path, core) fuel = .finished o)
-    (obs : coreSemantics.observes (path, core) o) : SourceTerminates path core := by
+    (obs : coreSemantics.observes (path, core) o) : SourceTerminates coreSemantics (path, core) := by
   refine ⟨⟨o, obs⟩, fun run infinite => ?_⟩
   have running := evaluatorDiverges (evaluate := coreEvaluation) infinite fuel
   rw [h] at running
   cases running
 
-theorem answerTerminates : SourceTerminates answerInput.path answerCoreVal admittedCoreSemantics := by
-  with_unfolding_all
-    refine ⟨⟨exit42, returnAtTwo rfl rfl rfl⟩, fun _ infinite => ?_⟩
-    have running := evaluatorDiverges (evaluate := admittedEvaluation) infinite 2
-    have terminal : admittedEvaluation (answerInput.path, answerCoreVal) 2 = .finished exit42 := rfl
-    rw [terminal] at running
-    cases running
-
 private theorem trapStatic : ConformanceStatic trapCore := by
   with_unfolding_all
     rfl
 
-private theorem trapTerminates : SourceTerminates trapInput.path trapCore :=
+private theorem trapTerminates : SourceTerminates coreSemantics (trapInput.path, trapCore) :=
   coreTerminates _ _ (overflowObservation trapInput.path) 1 rfl (returnAtOne rfl rfl)
 
 example : EvaluatorAdequacy birSemantics birEvaluation := evaluatorAdequacy _

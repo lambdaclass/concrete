@@ -515,16 +515,17 @@ private def stackEvidence
     (conclusion : ∀ {Env : Type} {profile : Profile} {reference : TargetReference Env profile.target},
       NativeModels Env profile reference → ByteArray → Prop) : Prop :=
   ∀ {Env : Type} {profile : Profile} {reference : TargetReference Env profile.target}
-    {n : NativeModels Env profile reference} {path : String} {core : Concrete.Elab.Output}
-    {exe : ByteArray} {codec : Codec} {digest : Digest .evidence},
-    Checked codec digest (ImageClaim.provedStack.proposition n path core exe) → conclusion n exe
+    {n : NativeModels Env profile reference} {project : ConcreteSpec.Core.SourcePathSpan.Project}
+    {program : ConcreteSpec.Surface0.Program} {exe : ByteArray} {codec : Codec}
+    {digest : Digest .evidence},
+    Checked codec digest (ImageClaim.provedStack.proposition n project program exe) → conclusion n exe
 
 -- The same replay proves decoding, which is a different conclusion.
 private theorem replayDecodes {Env : Type} {profile : Profile}
     {reference : TargetReference Env profile.target} {n : NativeModels Env profile reference}
-    {path : String} {core : Concrete.Elab.Output} {exe : ByteArray}
-    {codec : Codec} {digest : Digest .evidence}
-    (checked : Checked codec digest (ImageClaim.provedStack.proposition n path core exe)) :
+    {project : ConcreteSpec.Core.SourcePathSpan.Project} {program : ConcreteSpec.Surface0.Program}
+    {exe : ByteArray} {codec : Codec} {digest : Digest .evidence}
+    (checked : Checked codec digest (ImageClaim.provedStack.proposition n project program exe)) :
     ∃ decoded, reference.decode exe = some decoded :=
   checked.1.1
 

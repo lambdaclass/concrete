@@ -140,7 +140,7 @@ def image : ExternalPremise → ImagePremise
       `Concrete.ImageTheorem.ImageStackAdequate `Concrete.Certificate.ImageClaim.checkedStackAdequate,
     ⟨"P_image_stack", .environment, "R-0754 (aarch64-linux) / R-0505 (later targets)",
     [.declaration `Concrete.ImageTheorem.ImageStackAdequate, .declaration `Concrete.ImageTheorem.LaunchReady],
-    "each admitted launch of the exact image has adequate stack at its target profile's byte bound; driver-attested receipts assume it per launch environment (LaunchReady), and the proved-stack replay establishes it for all admitted launches", none⟩⟩
+    "each admitted launch of the exact image has adequate stack for a demand within its target profile's byte bound; driver-attested receipts assume it at the bound per launch environment (LaunchReady), a checked image claim assumes it at the image's checked demand (RunReadyAt), and the proved-stack replay establishes it for all admitted launches", none⟩⟩
   | .stackProvision => ⟨"stack provisioning", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_stack_provision", .environment, "R-0754",
     [.declaration `Concrete.NativeImage.LinuxEntry.StackProvision,

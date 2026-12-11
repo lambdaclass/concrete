@@ -321,26 +321,37 @@ def ImageDependencies (path : LoweringPath) (binding : ImageBinding) : List Obli
    | .imageValidated .. => [.frontend]) ++ (binding.openPremises path).map Obligation.external
 
 /-- Replay selects one of two fixed propositions. The checked claim supplies the
-dependency list, which is never inferred from the receipt's declared premises. -/
+dependency list, which is never inferred from the receipt's declared premises.
+
+The proposition is over the Slice 0 source semantics (`Slice0Source.Execution`, the semantics the
+registered refinement `Slice0EndToEnd.registered_refines` is stated against) at the source project
+and program: its trap observations name the structural diagnostic slot the compiler emits. The
+image decodes, and it has a stack demand `stack` within the profile's byte bound (for a checked
+image, the window its certificate checks) such that some launch providing it is run-ready and the
+image is correct for every launch providing it; the proved-stack claim adds that every admitted
+launch provides it. -/
 def ImageClaim.proposition {Env : Type} {profile : Profile}
     {reference : TargetReference Env profile.target} (claim : ImageClaim)
-    (n : NativeModels Env profile reference) (path : String) (core : Elab.Output)
-    (exe : ByteArray) : Prop :=
+    (n : NativeModels Env profile reference) (project : ConcreteSpec.Core.SourcePathSpan.Project)
+    (program : ConcreteSpec.Surface0.Program) (exe : ByteArray) : Prop :=
   (∃ decoded, reference.decode exe = some decoded) ∧
-  (∃ env, RunReady n exe env) ∧ ImageCorrect n admittedCoreSemantics path core exe ∧
-  match claim with
-  | .conditionalStack => True
-  | .provedStack => ImageStackAdequate n exe
+  ∃ stack ≤ profile.maxImageStackBytes,
+    (∃ env, RunReadyAt n exe env stack) ∧
+    ImageCorrect n ConcreteSpec.Slice0Source.Execution (project, program) exe stack ∧
+    match claim with
+    | .conditionalStack => True
+    | .provedStack => ∀ env, n.launchAdmitted exe env → n.stackAdequate exe env stack
 
 /-- The replayed proved-stack proposition establishes the catalog proposition of
 `P_image_stack` (`ImageStackAdequate`) for the exact executable. -/
 theorem ImageClaim.checkedStackAdequate {Env : Type} {profile : Profile}
     {reference : TargetReference Env profile.target} {n : NativeModels Env profile reference}
-    {path : String} {core : Elab.Output} {exe : ByteArray}
-    {codec : Codec} {digest : Digest .evidence}
-    (checked : Checked codec digest (ImageClaim.provedStack.proposition n path core exe)) :
+    {project : ConcreteSpec.Core.SourcePathSpan.Project} {program : ConcreteSpec.Surface0.Program}
+    {exe : ByteArray} {codec : Codec} {digest : Digest .evidence}
+    (checked : Checked codec digest (ImageClaim.provedStack.proposition n project program exe)) :
     ImageStackAdequate n exe :=
-  checked.1.2.2.2
+  have ⟨_, stack, bound, _, _, all⟩ := checked.1
+  ⟨stack, bound, all⟩
 
 /-! ## Validation at the registered evidence boundary
 

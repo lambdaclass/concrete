@@ -6,23 +6,27 @@ import Concrete.NativeImage.Reference
 # The image claim of a checked aarch64-linux image (R-0754, milestone 2, step 5)
 
 `imageCorrect`: if the final-image checker accepts an image (`Arm64Check.check`) with a certificate
-whose expected observation the registered source evaluator (`ImageTheorem.admittedCoreSemantics`)
-observes, then the image is correct (`ImageTheorem.ImageCorrect`) against that evaluator, for the
-registered aarch64-linux process (`ImageTheorem.aarch64LinuxReference`) under the aarch64-linux
-policy (`ImageTheorem.aarch64LinuxPolicy`), with any intermediate views, on every profile whose
-image stack bound covers the certificate's window:
+whose expected observation reads as an observation of the Slice 0 source semantics
+(`Slice0Source.Execution`, the semantics `Slice0EndToEnd.registered_refines` is stated against) at a
+source project and program, then the image is correct (`ImageTheorem.ImageCorrect`) against that
+semantics at the certificate's checked stack window, for the registered aarch64-linux process
+(`ImageTheorem.aarch64LinuxReference`) under the aarch64-linux policy
+(`ImageTheorem.aarch64LinuxPolicy`), with any intermediate views:
 
-- every finite execution of every admitted launch with that much provisioned stack is safe (no
-  fault, no `SIGILL`, empty stdout), and its stderr is a prefix of the source's;
-- every maximal execution of a launch that is also ready (stderr accepts writes) ends in the
+- every finite execution of every admitted launch whose stack mapping reaches the window below the
+  stack pointer is safe (no fault, no `SIGILL`, empty stdout), and its stderr is a prefix of the
+  source's;
+- every maximal execution of such a launch that is also ready (stderr accepts writes) ends in the
   source's observation, with the source's trace; none diverges and none is stuck;
-- every ready launch observes something.
+- every such ready launch observes something.
 
 The process executions are the checker's (`Arm64ProcessLink.covered`), and the checker's soundness
-(`Arm64Check.check_sound`) gives each of these for its entry states. `imageClaim` adds the decoding
-and a ready launch, giving `ImageClaim.conditionalStack.proposition`. The proved-stack claim is not
+(`Arm64Check.check_sound`) gives each of these for its entry states. The process's reading of an
+observation is a function (`Arm64Process.Reads.unique`), so no uniqueness premise is needed.
+`imageClaim` adds the decoding, the window's bound by the profile's image stack bound and a launch
+ready at the window, giving `ImageClaim.conditionalStack.proposition`. The proved-stack claim is not
 available: the stack's provisioning is the residual premise `P_stack_provision`, and an admitted
-launch may provision less than the bound (`ConcreteChecks.NativeImage.ImageClaims`).
+launch may provision less than the window (`ConcreteChecks.NativeImage.ImageClaims`).
 -/
 
 namespace Concrete.NativeImage.Arm64Claim
@@ -149,9 +153,9 @@ theorem policy_parsed (agree : ∀ i, file.data[i]? = bytes.get i) {env : Env} {
 theorem runReady_of_parsed (agree : ∀ i, file.data[i]? = bytes.get i) {env : Env} {h : Headers}
     (hparse : parseWith env.profile bytes.length (readLEFrom bytes.get) = .ok h) {profile : Profile}
     (views : Models profile) (hp : env.profile ∈ profiles) (hready : env.stderrReady = true)
-    (adm : Admissible .aarch64 env.profile h env.launch)
-    (prov : StackProvision .aarch64 env.profile h env.launch profile.maxImageStackBytes) :
-    RunReady (aarch64LinuxPolicy.models views) file env :=
+    (adm : Admissible .aarch64 env.profile h env.launch) {k : Nat}
+    (prov : StackProvision .aarch64 env.profile h env.launch k) :
+    RunReadyAt (aarch64LinuxPolicy.models views) file env k :=
   have hpol := policy_parsed agree hparse views
   ⟨⟨(hpol.2 _).mpr prov, hpol.1.mpr ⟨hp, adm⟩⟩, trivial, hready⟩
 
@@ -171,19 +175,16 @@ theorem bytesOf_agree (b : LEBytes) (i : Nat) : (bytesOf b).data[i]? = b.get i :
 /-! ## The image is correct -/
 
 variable {bytes : LEBytes} {cert : Arm64Check.Certificate} {file : ByteArray} {profile : Profile}
-  {path : String} {core : Elab.Output} {o : Observation}
+  {project : ConcreteSpec.Core.SourcePathSpan.Project} {program : ConcreteSpec.Surface0.Program}
+  {o : Observation}
 
-/-- A launch ready at the profile's stack bound runs as the certificate claims. -/
+/-- A launch ready at the certificate's window runs as the certificate claims. -/
 theorem runs_of_launchReady (ok : check bytes cert = true) (agree : ∀ i, file.data[i]? = bytes.get i)
-    (views : Models profile) (window : cert.window ≤ profile.maxImageStackBytes) {env : Env}
-    (hl : LaunchReady (aarch64LinuxPolicy.models views) file env) :
-    RunsRefine env.profile.pageSize cert.bound (initialState file env) cert.observation := by
-  obtain ⟨hs, hp, adm⟩ := hl
-  refine runs ok agree hp adm ?_
-  have hs' : StackProvision .aarch64 env.profile (launchHeaders file) env.launch
-      profile.maxImageStackBytes := hs
-  unfold StackProvision at hs' ⊢
-  omega
+    (views : Models profile) {env : Env}
+    (hl : LaunchReadyAt (aarch64LinuxPolicy.models views) file env cert.window) :
+    RunsRefine env.profile.pageSize cert.bound (initialState file env) cert.observation :=
+  have ⟨hs, hp, adm⟩ := hl
+  runs ok agree hp adm hs
 
 theorem safe_of_runs {page bound : Nat} {s₀ q : State} {e : Expected} (hr : RunsRefine page bound s₀ e)
     (hq : Arm64Run.Steps page s₀ q) : Safe q := by
@@ -198,33 +199,44 @@ theorem safe_of_runs {page bound : Nat} {s₀ q : State} {e : Expected} (hr : Ru
     · rw [hill] at hpipe
       exact absurd hpipe (by decide)
 
-theorem events_eq (o : Observation) : o.events = o.stderr.data.toList.map ProcessEvent.stderr := rfl
-
-/-- **The image's executions refine the registered source evaluator's.** -/
+/-- **The image's executions refine the Slice 0 source semantics'**, at the certificate's window. -/
 theorem imageCorrect (ok : check bytes cert = true) (agree : ∀ i, file.data[i]? = bytes.get i)
-    (views : Models profile) (window : cert.window ≤ profile.maxImageStackBytes)
-    (obs : admittedCoreSemantics.observes (path, core) o)
+    (views : Models profile)
+    (obs : ConcreteSpec.Slice0Source.Execution.observes (project, program) o)
     (reads : Reads cert.observation.status cert.observation.stderr o) :
-    ImageCorrect (aarch64LinuxPolicy.models views) admittedCoreSemantics path core file := by
+    ImageCorrect (aarch64LinuxPolicy.models views) ConcreteSpec.Slice0Source.Execution
+      (project, program) file cert.window := by
   obtain ⟨p, pfin, pres⟩ := obs
-  have ptrace := admitted_trace_of_result pres
+  have ptrace := ConcreteSpec.Slice0Source.terminal_trace pres
+  have psafe : ConcreteSpec.Slice0Source.Execution.safe (project, program) p :=
+    .inl (by rw [show ConcreteSpec.Slice0Source.observe (project, program) p = some o from pres]; rfl)
   have pstderr := reads_stderr reads
   refine ⟨fun env hl => ?_, fun env hready => ?_, fun _ env hready => ?_⟩
   · -- Every finite execution is safe and its trace a prefix of the source's.
-    have hr := runs_of_launchReady ok agree views window hl
+    have hr := runs_of_launchReady ok agree views hl
     intro q ⟨start, hs, steps⟩
     change start = initialState file env at hs
     subst hs
     have hq := steps_machine steps
-    refine ⟨safe_of_runs hr hq, fun e _ => ⟨runtimePermitted_all e, runtimePermitted_all e⟩,
-      p, pfin, admitted_safe_of_result pres, ?_⟩
     obtain ⟨more, hm⟩ := stderr_prefix (hr.stderr q hq)
-    refine ⟨more.map ProcessEvent.stderr, ?_⟩
-    change (stderr q).map ProcessEvent.stderr ++ _ = _
-    rw [ptrace, events_eq, pstderr, ← hm, List.map_append]
+    have hpre : TracePrefix (process.trace (file, env) q)
+        (ConcreteSpec.Slice0Source.Execution.trace (project, program) p) := by
+      refine ⟨more.map ProcessEvent.stderr, ?_⟩
+      change (stderr q).map ProcessEvent.stderr ++ _ = _
+      rw [ptrace, pstderr, ← hm, List.map_append]
+      rfl
+    obtain ⟨start, hstart, psteps⟩ := pfin
+    change start = ConcreteSpec.Slice0Source.start program at hstart
+    subst hstart
+    refine ⟨safe_of_runs hr hq, fun e he => ⟨⟨p, psteps, ?_⟩, runtimePermitted_all e⟩,
+      p, ⟨_, rfl, psteps⟩, psafe, hpre⟩
+    obtain ⟨suffix, hsuffix⟩ := hpre
+    show e ∈ ConcreteSpec.Slice0Source.Execution.trace (project, program) p
+    rw [← hsuffix]
+    exact List.mem_append_left _ he
   · obtain ⟨hl, -, hready⟩ := hready
     change env.stderrReady = true at hready
-    have hr := runs_of_launchReady ok agree views window hl
+    have hr := runs_of_launchReady ok agree views hl
     refine ⟨fun q o' ⟨start, hs, steps⟩ hres => ?_, fun run ⟨h0, hsteps⟩ => ?_, fun q ⟨⟨start, hs, steps⟩, hno, hnores⟩ => ?_⟩
     · -- A result is the source's observation, with the source's trace.
       change start = initialState file env at hs
@@ -241,7 +253,7 @@ theorem imageCorrect (ok : check bytes cert = true) (agree : ∀ i, file.data[i]
       refine ⟨p, pfin, pres, ?_⟩
       rw [ptrace]
       change _ = (stderr q).map ProcessEvent.stderr
-      rw [events_eq, pstderr, stderr_exact hse]
+      rw [pstderr, stderr_exact hse]
     · -- No execution under the premise diverges.
       exfalso
       change run 0 = initialState file env at h0
@@ -270,19 +282,21 @@ theorem imageCorrect (ok : check bytes cert = true) (agree : ∀ i, file.data[i]
   · -- A ready launch observes the source's observation.
     obtain ⟨hl, -, hready⟩ := hready
     change env.stderrReady = true at hready
-    have hr := runs_of_launchReady ok agree views window hl
+    have hr := runs_of_launchReady ok agree views hl
     obtain ⟨n, u, hu, hstop⟩ := hr.stops
     obtain ⟨c, hc, hst, -, hse⟩ := hr.readyEnds n u hu hstop
     exact ⟨o, u, ⟨initialState file env, rfl, ready_steps hu⟩,
       c, hc, by rw [hst, stderr_exact hse]; exact reads⟩
 
-/-- **The conditional-stack image claim of a checked image**, given a ready launch. -/
+/-- **The conditional-stack image claim of a checked image**, given that its window is within the
+profile's image stack bound and a launch ready at the window. -/
 theorem imageClaim (ok : check bytes cert = true) (agree : ∀ i, file.data[i]? = bytes.get i)
     (views : Models profile) (window : cert.window ≤ profile.maxImageStackBytes)
-    (obs : admittedCoreSemantics.observes (path, core) o)
+    (obs : ConcreteSpec.Slice0Source.Execution.observes (project, program) o)
     (reads : Reads cert.observation.status cert.observation.stderr o)
-    (ready : ∃ env, RunReady (aarch64LinuxPolicy.models views) file env) :
-    ImageClaim.conditionalStack.proposition (aarch64LinuxPolicy.models views) path core file :=
-  ⟨⟨file, decode_of_check ok agree⟩, ready, imageCorrect ok agree views window obs reads, trivial⟩
+    (ready : ∃ env, RunReadyAt (aarch64LinuxPolicy.models views) file env cert.window) :
+    ImageClaim.conditionalStack.proposition (aarch64LinuxPolicy.models views) project program file :=
+  ⟨⟨file, decode_of_check ok agree⟩, cert.window, window, ready,
+    imageCorrect ok agree views obs reads, trivial⟩
 
 end Concrete.NativeImage.Arm64Claim

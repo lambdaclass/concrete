@@ -164,6 +164,9 @@ def Reads (status : Nat) (bytes : List UInt8) : Observation → Prop
       e = (renderTrapLine kind site).toUTF8
   | .startupRefused .. | .resourceExhausted => False
 
+instance (status : Nat) (bytes : List UInt8) (o : Observation) : Decidable (Reads status bytes o) := by
+  cases o <;> unfold Reads <;> infer_instance
+
 /-! ### The reading is a function
 
 A trap line determines its kind and site: read from the right, the site number, the column and the
