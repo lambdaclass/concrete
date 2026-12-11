@@ -89,9 +89,10 @@ positional admission refusal recorded its locus, `Records.format`). -/
 private def claimTwo : Driver.ClaimId := { claim with format := 2 }
 
 /-- The producer's receipt (`Produce.lcbRecord`) of the registered checked run, with the published
-body, recorded for the claim in format `2`: the producer computes every digest the checks read from
-that claim and that run, the claim's evidence digests (`Replay.claimEvidence`) and the certificate
-digest among them. -/
+body, recorded for the claim in format `2`: the producer computes from that claim and that run every
+digest the checks recompute, the claim's evidence digests (`Replay.claimEvidence`) and the
+certificate digest among them, and copies the native object and link-input digests from the
+verifier's native inputs. -/
 private def oldFormat : Option Receipt :=
   withRun .aarch64Macos none fun c =>
     Produce.lcbRecord (build .checked .aarch64Macos bodyFile) claimTwo (profile .aarch64Macos) [] c.bir c.output
