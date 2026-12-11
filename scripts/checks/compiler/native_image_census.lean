@@ -53,7 +53,8 @@ instruction planted inside `.text` off objdump's boundaries and a reachable one 
 executable sections (an unreached one there passes). Decoder controls (`decoderControls`) each
 isolate one encoding rule: the form or length changes of `REX`, `REX.B`, `REX.X`, `REX.W` and `66`;
 truncated displacements; unallocated A64 words; and the number-register effects of the instructions
-the system-call number analysis must not misread (`mov`/`xor` of `eax` and `ax`, `ah`, `rdtscp`).
+the system-call number analysis must not misread (`mov`/`xor` of `eax` and `ax`, `ah`, `rdtscp`,
+`getsec`).
 -/
 
 open Concrete.NativeImage Concrete.NativeImage.Census Concrete.NativeImage.Elf64 System
@@ -546,6 +547,7 @@ def decoderControls : List (String × Bool) := [
     x86Number [0x31, 0xc0] == some (.sets 0) && x86Number [0x66, 0x31, 0xc0] == some .clobbers),
   ("rdtscp (0f 01 f9) writes eax; invlpg (0f 01 /7, memory form) does not",
     x86Number [0x0f, 0x01, 0xf9] == some .clobbers && x86Number [0x0f, 0x01, 0x39] == some .keeps),
+  ("getsec (0f 37) writes eax", x86Number [0x0f, 0x37] == some .clobbers),
   ("mov $5, %ah changes the number, mov $5, %spl (REX) does not",
     x86Number [0xb4, 5] == some .clobbers && x86Number [0x40, 0xb4, 5] == some .keeps),
   ("mov %cl, %ah and mov %ah, %cl name rax; with a REX prefix (spl) they do not",
