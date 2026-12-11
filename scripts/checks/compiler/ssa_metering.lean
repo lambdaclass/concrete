@@ -476,19 +476,19 @@ private def specificationArgument (name : Name) (binder : Name) : Bool :=
       (binder == `f || binder == `p))
 
 /-- Whether the compiler drops the parameter `binder` of `callee` at a call supplying `supplied`
-arguments: the compiled `callee` is the wrapper the arity reduction pass leaves (one call of
-`callee._redArg`, which the compiler inlines at every saturated call), its `_redArg` call does not
-pass the parameter, and the call is saturated. The argument is then dead at the call and is never
-computed. A partial application builds a closure of the wrapper, which evaluates the argument, so
-it does not qualify. -/
+arguments: the call is saturated, and the compiled `callee` is a non-recursive declaration the
+compiler inlines at every saturated call (`@[inline]`; the arity reduction pass marks its wrapper
+so) whose code never reads the parameter. The inlined argument is then a dead binding and is never
+computed. This holds for the wrapper the arity reduction pass leaves (one call of
+`callee._redArg` that does not pass the parameter) and for that wrapper once the compiler has
+inlined `callee._redArg` into it. A partial application builds a closure of the wrapper, which
+evaluates the argument, so it does not qualify. -/
 private def compiledUnused (callee binder : Name) (supplied : Nat) : CoreM Bool := do
   let some decl ← Compiler.LCNF.getMonoDecl? callee | return false
-  unless supplied ≥ decl.params.size do return false
-  let .code (.let call (.return result)) := decl.value | return false
-  let .const aux _ args := call.value | return false
-  unless aux == callee ++ `_redArg && result == call.fvarId do return false
+  unless supplied ≥ decl.params.size && decl.inlineAttr && !decl.recursive do return false
+  let .code code := decl.value | return false
   let some param := decl.params.find? (·.binderName == binder) | return false
-  return !args.contains (.fvar param.fvarId)
+  return !code.collectUsed.contains param.fvarId
 
 /-- The operands an argument at a specification position (`specificationArgument`) evaluates when
 it is delayed by construction: none for a literal lambda, whose body runs only when called, or for

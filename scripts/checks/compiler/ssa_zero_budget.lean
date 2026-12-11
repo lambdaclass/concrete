@@ -24,7 +24,7 @@ graph's cache by its definition (`bindingCache`), which must be positive, and th
   reference's verdict (rule and site) and exactly the reference's allocation count. An
   implementation that builds the cache once the check reaches its table, before the first
   reservation, allocates the build in the last two. That last budget is pinned for the default
-  fixtures (`pinnedBoundaries`: 2,072,206 ticks on `lcb_value_limit.con`, 192 on `bindings.con`)
+  fixtures (`pinnedBoundaries`: 2,072,207 ticks on `lcb_value_limit.con`, 193 on `bindings.con`)
   and must equal its pin, and a pinned function the pipeline no longer produces fails the run; the
   control adds one tick before the closure table and requires the moved budget to miss the pin;
 - the closure table alone, on the graph's binding starts and read facts, at every budget below
@@ -35,9 +35,12 @@ graph's cache by its definition (`bindingCache`), which must be positive, and th
   first reservation builds its rows as it charges, so within it the count is not the reference's.
 
 The same two requirements are applied to `forcedTable`, which is `cachedTable` after building the
-graph's cache at table entry, before the table's first tick: each must refuse it, and its whole
-check must allocate exactly the build more than the reference at the last two budgets above and
-exactly the reference's count at the first two.
+graph's cache at table entry, before the table's first tick: each must refuse it. Its whole check
+is also compared with `zeroTable`, the same check whose zero charge at table entry reads the graph
+instead of building the cache, which must reach the reference's verdicts: the forced check must
+allocate exactly the build more than it at the last two budgets above and exactly its count at the
+first two. The build is measured with the same harness, as reading a freshly built cache less
+reading the graph, so the harness's own allocations cancel on both sides.
 -/
 
 open Concrete Concrete.Interfaces Concrete.Driver Concrete.Memory.SSARenamingCheck
@@ -87,22 +90,38 @@ private def allocations (what : String) (run : Nat → Verdict) : IO (Nat × Ver
   return (counts[2]!, observed)
 
 /-- The units `checkIncomingWith`, after `shift` extra ticks, spends before it calls its closure
-table: a probe table that refuses with the remaining budget in its rule revision. The control below
-takes `shift = 1`; the fixtures take 0. -/
+table: the least budget at which the run reaches a probe table, which refuses with the probe rule
+without spending. The run is deterministic and refuses out of budget exactly below that many
+units, so the least budget is found by bisection over `[0, budget]`; `none` if `budget` does not
+reach the table. The control below takes `shift = 1`; the fixtures take 0. -/
 private def tableCost (site : Occurrence) (graph : EarlyMemGraph slice0) (shift budget : Nat) :
     Option Nat :=
   let run : CheckM (IncomingAnalysis graph) := do
     for _ in [0:shift] do tick site
-    checkIncomingWith site graph (fun _ _ remaining => .error ⟨⟨`probe, remaining⟩, site⟩)
-  match run budget with
-  | .error ⟨⟨`probe, remaining⟩, _⟩ => some (budget - remaining)
-  | _ => none
+    checkIncomingWith site graph (fun _ _ => reject ⟨`probe, 0⟩ site)
+  let reaches (units : Nat) : Bool :=
+    match run.run units with
+    | .error ⟨⟨`probe, 0⟩, _⟩ => true
+    | _ => false
+  -- The least budget in `(low, high]` that reaches the table, given that `high` reaches it and
+  -- `low` does not; each step halves the interval, so `fuel` steps of `budget.log2 + 2` suffice.
+  let rec least (low high fuel : Nat) : Nat :=
+    match fuel with
+    | 0 => high
+    | fuel + 1 =>
+      if high ≤ low + 1 then high
+      else
+        let mid := (low + high) / 2
+        if reaches mid then least low mid fuel else least mid high fuel
+  if !reaches budget then none
+  else if reaches 0 then some 0
+  else some (least 0 budget (budget.log2 + 2))
 
 /-- The pinned first-reservation budget of a default fixture's graph (file, function): the whole
 check reaches its closure table after one tick less (`tableCost`), so with this budget the table's
 first tick passes and the first fact's reservation starts with one tick left. -/
 private def pinnedBoundaries : List (String × String × Nat) :=
-  [("tests/slice0/lcb_value_limit.con", "main", 2072206), ("tests/slice0/bindings.con", "main", 192)]
+  [("tests/slice0/lcb_value_limit.con", "main", 2072207), ("tests/slice0/bindings.con", "main", 193)]
 
 /-- The pinned boundary of `file`'s function `fn`, if any, against the first-reservation budget
 `firstReservation`: a failure unless they are equal. -/
@@ -112,17 +131,28 @@ private def boundaryFailure (file fn : String) (firstReservation : Nat) : Option
     some s!"{file} {fn}: the first reservation is reached at {firstReservation} ticks, pinned at {pinned}"
   | none => none
 
-/-- Reads `cache`, so a caller's argument is built before the call; spends nothing (a charge of
-zero units, which no budget refuses). -/
-@[noinline] private def keep (site : Occurrence) {graph : EarlyMemGraph slice0} {isCopy : EarlyTy → Bool}
-    (cache : BindingCache graph isCopy) : CheckM Unit :=
-  chargeCount site (cache.rows.length - cache.rows.length)
+/-- Zero, computed by reading `cache`, so a caller's argument is built before the call. -/
+@[noinline] private def keep {graph : EarlyMemGraph slice0} {isCopy : EarlyTy → Bool}
+    (cache : BindingCache graph isCopy) : Nat :=
+  cache.rows.length - cache.rows.length
+
+/-- Zero, computed by reading `graph`, which is already built: `keep` without the cache. -/
+@[noinline] private def keepGraph (graph : EarlyMemGraph slice0) : Nat :=
+  graph.blocks.size - graph.blocks.size
 
 /-- The negative control: `cachedTable` after building the graph's cache at table entry, before
 the table's first tick. Same ticks and verdicts as `cachedTable`. -/
 private def forcedTable (site : Occurrence) (graph : EarlyMemGraph slice0) (roots : List BlockId)
     facts := do
-  keep site (bindingCache graph (sliceLanguage slice0).operands.isCopy)
+  -- A charge of zero units, which no budget refuses.
+  chargeCount site (keep (bindingCache graph (sliceLanguage slice0).operands.isCopy))
+  cachedTable site graph roots facts
+
+/-- `forcedTable` with a zero charge that reads the graph instead of building its cache: the two
+differ only in building the cache. -/
+private def zeroTable (site : Occurrence) (graph : EarlyMemGraph slice0) (roots : List BlockId)
+    facts := do
+  chargeCount site (keepGraph graph)
   cachedTable site graph roots facts
 
 /-- One graph's fixture: the closure table's inputs, its first reservation's units, the budget at
@@ -149,7 +179,7 @@ private def wholeCheck (fixture : Fixture) (label : String)
   let { site, graph, .. } := fixture
   fixture.budgets.mapM fun budget => do
     let (reference, expected) ← allocations s!"{fixture.name}: reference check, {budget} ticks"
-      fun round => verdict (checkIncomingWith (fresh round site) graph (meteredTable site graph) budget)
+      fun round => verdict ((checkIncomingWith (fresh round site) graph (meteredTable site graph)).run budget)
     let (count, observed) ← allocations s!"{fixture.name}: {label} check, {budget} ticks" (run · budget)
     return (budget, expected, observed, Int.ofNat count - Int.ofNat reference)
 
@@ -177,7 +207,7 @@ private def tableFailure (fixture : Fixture) (label : String)
   let mut most : Int := 0
   for budget in List.range tableBudgets do
     let (reference, expected) ← allocations s!"{name}: reference closure table, {budget} ticks"
-      fun round => tableVerdict (meteredTable (fresh round site) graph roots facts budget)
+      fun round => tableVerdict ((meteredTable (fresh round site) graph roots facts).run budget)
     let (count, observed) ← allocations s!"{name}: {label} closure table, {budget} ticks" (table · budget)
     let extra := Int.ofNat count - Int.ofNat reference
     most := max most extra
@@ -213,20 +243,24 @@ private def fixture (file : String) (fn : FnId) (graph : EarlyMemGraph slice0) :
       throw (IO.userError s!"{name}: control: the boundary shifted by one tick ({shifted + 1}) meets its pin")
     IO.println s!"{name}: the first reservation starts at {reach + 1} ticks, as pinned; control: one \
       tick more before the closure table moves it to {shifted + 1}, which is refused"
-  let .ok (analysis, _) := checkIncomingWith site graph (meteredTable site graph) productionSSAWork
+  let .ok (analysis, _) := (checkIncomingWith site graph (meteredTable site graph)).run productionSSAWork
     | throw (IO.userError s!"{name}: the check refused the fixture")
   let facts := analysis.rows.map Prod.fst
   let roots := graph.bindingStarts
   -- The units of the first fact's reservation, from the reference.
   let firstUnits := match facts.head? with
     | some (root, ty) =>
-      match bindingRequirementsMetered site graph isCopy roots root ty productionSSAWork with
+      match (bindingRequirementsMetered site graph isCopy roots root ty).run productionSSAWork with
       | .ok (_, rest) => productionSSAWork - rest
       | .error _ => 0
     | none => 0
-  let (build, _) ← allocations s!"{name}: building the binding cache" fun round =>
-    let cache := bindingCache (fresh round graph) isCopy
-    .inr (cache.rows.length, cache.tally.fixed)
+  -- The cache's own allocations: reading a freshly built cache through `keep`, less reading the
+  -- graph through `keepGraph` with the same harness.
+  let (withCache, _) ← allocations s!"{name}: building the binding cache" fun round =>
+    .inr (keep (bindingCache (fresh round graph) isCopy), 0)
+  let (withoutCache, _) ← allocations s!"{name}: reading the graph" fun round =>
+    .inr (keepGraph (fresh round graph), 0)
+  let build := withCache - withoutCache
   unless build > 0 do
     throw (IO.userError s!"{name}: building the binding cache allocates nothing")
   return { name, site, graph, roots, facts, reach, firstUnits, build }
@@ -239,12 +273,12 @@ private def checkGraph (fixture : Fixture) : IO Unit := do
     read facts; building the binding cache allocates {build}; the closure table is reached after \
     {reach} ticks; the first reservation spends {firstUnits} units"
   let compiled ← wholeCheck fixture "compiled" fun round budget =>
-    verdict (checkIncoming (fresh round site) graph budget)
+    verdict ((checkIncoming (fresh round site) graph).run budget)
   if let some failure := wholeCheckFailure fixture "compiled" compiled then
     throw (IO.userError failure)
   IO.println s!"  check at {fixture.budgets} ticks: the reference's verdicts and allocation counts"
   let (failure, most) ← tableFailure fixture "compiled" fun round budget =>
-    tableVerdict (cachedTable (fresh round site) graph roots facts budget)
+    tableVerdict ((cachedTable (fresh round site) graph roots facts).run budget)
   if let some failure := failure then throw (IO.userError failure)
   IO.println <| s!"  closure table at 0 to {tableBudgets - 1} ticks: the reference's verdicts; at most \
     {most} allocations more than the reference" ++
@@ -252,15 +286,20 @@ private def checkGraph (fixture : Fixture) : IO Unit := do
   -- The negative control: each requirement refuses the cache built at table entry, and the
   -- variant's whole check differs from the reference exactly by the build where it reaches its table.
   let forced ← wholeCheck fixture "forced" fun round budget =>
-    verdict (checkIncomingWith (fresh round site) graph (forcedTable site graph) budget)
+    verdict ((checkIncomingWith (fresh round site) graph (forcedTable site graph)).run budget)
   let some refusal := wholeCheckFailure fixture "forced" forced
     | throw (IO.userError s!"{name}: control: the check accepted the cache built at table entry")
+  let zero ← wholeCheck fixture "zero-charge" fun round budget =>
+    verdict ((checkIncomingWith (fresh round site) graph (zeroTable site graph)).run budget)
+  unless zero.all (fun (_, expected, observed, _) => expected == observed) do
+    throw (IO.userError s!"{name}: the zero-charge check's verdicts differ from the reference's")
   let expected := fixture.budgets.map fun budget => if budget < reach then (0 : Int) else build
-  unless forced.map (·.2.2.2) == expected do
+  let extra := (forced.zip zero).map fun ((_, _, _, f), (_, _, _, z)) => f - z
+  unless extra == expected do
     throw (IO.userError s!"{name}: control: the cache built at table entry allocated \
-      {forced.map (·.2.2.2)} more than the reference at {fixture.budgets} ticks, not {expected}")
+      {extra} more than the zero charge at {fixture.budgets} ticks, not {expected}")
   let (tableRefusal, _) ← tableFailure fixture "forced" fun round budget =>
-    tableVerdict (forcedTable (fresh round site) graph roots facts budget)
+    tableVerdict ((forcedTable (fresh round site) graph roots facts).run budget)
   let some tableRefusal := tableRefusal
     | throw (IO.userError s!"{name}: control: the closure table accepted the cache built at entry")
   IO.println s!"  control: the cache built at table entry is refused: {refusal}; {tableRefusal}"
