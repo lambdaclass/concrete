@@ -73,8 +73,13 @@ for side in first second; do
     # No Lake artifact cache: each side compiles everything it uses.
     export LAKE_ARTIFACT_CACHE=false
     export LAKE_CACHE_DIR="$work/$side/lake-cache"
+    # On failure: each failed Lake job's own output (its `✖ [i/n]` header up to the next job
+    # header or Lake's summary; at most 2000 lines in all), then the log's tail.
     bounded 3000 lake build Concrete lean-compiler-backend/lcb >"$work/$side/build.log" 2>&1 ||
-      { tail -50 "$work/$side/build.log" >&2; echo "slice0_repro: $side: build failed" >&2; exit 1; }
+      { awk '/^(✔|✖|⚠|ℹ) \[[0-9]+\/[0-9]+\]/ {p = /^✖/} /^Some required targets/ {p = 0}
+          p && n++ < 2000' "$work/$side/build.log" >&2
+        echo "slice0_repro: $side: last 50 lines of the build log:" >&2
+        tail -50 "$work/$side/build.log" >&2; echo "slice0_repro: $side: build failed" >&2; exit 1; }
     lcb="$d/.lake/packages/lean-compiler-backend/.lake/build/bin/lcb"
     bounded 30 python3 -I scripts/checks/lib/test_manifest.py rows tests/manifest.tsv > test-rows
     awk -F '\t' '$3 !~ /^(refuse|pending-refusal|llvm|diagnostic) / {print $1}' test-rows > names

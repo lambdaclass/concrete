@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # The tracked inputs of a slice-0 build: what slice0_repro.sh copies and build_identity.sh digests.
+# Every lean_lib srcDir the compiler imports is one of them (vendor/deepmind-arm64: lakefile's Arm64).
 # shellcheck disable=SC2034
 slice0_sources=(Concrete Concrete.lean ConcreteChecks ConcreteSpec Main.lean scripts/checks tests lakefile.toml lean-toolchain
-  lake-manifest.json)
+  lake-manifest.json vendor/deepmind-arm64)
 
 # emit_slice0_row MANIFEST PROGRAM DIR TARGET EXPECTATION
 # Each caller supplies its bounded emitter command in the emitter array.
