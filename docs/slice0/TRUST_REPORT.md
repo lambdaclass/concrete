@@ -72,7 +72,7 @@ Every theorem below depends on exactly these axioms: propext, Classical.choice, 
 - R-0757: compiler mutants, each to be stopped by a theorem, seal, fixture or row; on demand
   (`scripts/checks/compiler/wrong_compiler.lean`); no run result is recorded here.
 - R-0758: `ConcreteChecks.IndependentSpec.Compare.Equivalent` (same outcome, rule and offset on every file) is not
-  proved: it is false; findings F1-F6 explain every disagreement in its corpora. The fallback
+  proved; the corpus check finds disagreements, each explained by findings F1-F6. The fallback
   `ConcreteChecks.IndependentSpec.Compare.AcceptedEquivalent` (same accepted files, exits, trap sites) is tested, both
   routes, on the 3731 entries of `buildCorpus`; every landing, CI job "Lean build".
 - R-0760: byte-level fuzzing of the native front end; not on main yet.

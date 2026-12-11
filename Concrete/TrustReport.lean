@@ -203,8 +203,8 @@ def tests : List Test := [
     "against the specification", .onDemand ".github/workflows/slice0-exhaustive.yml"⟩,
   ⟨"R-0757", fun _ => "compiler mutants, each to be stopped by a theorem, seal, fixture or row",
     .onDemand "scripts/checks/compiler/wrong_compiler.lean"⟩,
-  ⟨"R-0758", fun i => s!"`{equality}` (same outcome, rule and offset on every file) is not proved: it " ++
-    "is false; findings F1-F6 explain every disagreement in its corpora. The fallback " ++
+  ⟨"R-0758", fun i => s!"`{equality}` (same outcome, rule and offset on every file) is not proved; " ++
+    "the corpus check finds disagreements, each explained by findings F1-F6. The fallback " ++
     s!"`{acceptedEquality}` (same accepted files, exits, trap sites) is tested, both routes, on " ++
     s!"the {i.corpusFiles} entries of `buildCorpus`", .landing "Lean build"⟩,
   ⟨"R-0760", fun _ => "byte-level fuzzing of the native front end", .notBuilt⟩,
