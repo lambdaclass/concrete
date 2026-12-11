@@ -1085,6 +1085,53 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     if [ "$manifest_case" = directory ]; then rmdir "$project_file"; else rm -- "$project_file"; fi
   done
   echo "ok   malformed, over-limit, non-file, unknown-table, pin and budget inputs refuse before output"
+  # [policy] max-stack-bytes, in each TOML form, is refused as a stack policy whose bound is not
+  # established (docs/decisions.md#interim-2026-12-11-stack-budget), on each backend, after the
+  # source phase and before output; on 1ccd0d32 these built and published.
+  for stack_case in 'header:1' 'header:8388608' 'dotted:1' 'inline:1'; do
+    form=${stack_case%%:*}
+    limit=${stack_case#*:}
+    case "$form" in
+      header) printf "$pin"'[policy]\nmax-stack-bytes = %s\n' "$limit" ;;
+      dotted) printf "$pin"'policy.max-stack-bytes = %s\n' "$limit" ;;
+      inline) printf "$pin"'policy = { max-stack-bytes = %s }\n' "$limit" ;;
+    esac >"$project_dir/Concrete.toml"
+    for backend in llvm lcb; do
+      display=LLVM
+      [ "$backend" = lcb ] && display=LCB
+      grouped=$(printf '%s' "$limit" | rev | sed 's/[0-9]\{3\}/&,/g; s/,$//' | rev)
+      printf 'POLICY: %s backend: static stack bound not established (the final-image stack bound is not computed until the image decoder lands (R-0754)) against `policy.max-stack-bytes` = %s bytes [rule ConcreteSpec.Project.ClauseAccepted@1, %s]\n' \
+        "$display" "$grouped" "$display" >"$project_dir/expected-stderr"
+      rc=0
+      bounded_tool -c cli_class -l "$project_dir/stderr" tests:stack-policy \
+        bounded "$native_secs" "${cli[@]}" build answer.con -o output/ --backend "$backend" \
+        >"$project_dir/stdout" 2>"$project_dir/stderr" || rc=$?
+      count=$((count + 1))
+      if [ "$rc" = 1 ] && [ ! -e "$project_dir/output" ] && [ ! -s "$project_dir/stdout" ] &&
+          bounded_compare cmp -s "$project_dir/expected-stderr" "$project_dir/stderr"; then
+        echo "ok   CLI stack policy $stack_case [$backend]: refused with the bound not established"
+      else
+        echo "FAIL CLI stack policy $stack_case [$backend]: expected status 1 and the POLICY refusal, got $rc"
+        cat "$project_dir/stderr"
+        check_failed "CLI stack policy $stack_case [$backend]"
+      fi
+    done
+  done
+  # The source phase precedes the stack policy: a refused source reports its own rule.
+  printf 'fn main() -> u8 { return 042; }\n' >"$project_dir/bad.con"
+  rc=0
+  bounded_tool -c cli_class -l "$project_dir/stderr" tests:stack-policy \
+    bounded "$native_secs" "${cli[@]}" build bad.con -o output/ --backend llvm \
+    >"$project_dir/stdout" 2>"$project_dir/stderr" || rc=$?
+  count=$((count + 1))
+  if [ "$rc" = 1 ] && has_match -E '^SYNTAX: ' <"$project_dir/stderr"; then
+    echo "ok   CLI stack policy: a source refusal precedes it"
+  else
+    echo "FAIL CLI stack policy: expected the source refusal first, got $rc"
+    cat "$project_dir/stderr"
+    check_failed "CLI stack policy precedence"
+  fi
+  rm -f -- "$project_dir/Concrete.toml" "$project_dir/bad.con"
   # Without a manifest the CLI applies the default SSA work limit on both backends: a valid program
   # over it ends incomplete (status 2) with the typed refusal naming budgets.ssa-work-ticks.
   write_ssa_budget_program "$project_dir/budget.con"

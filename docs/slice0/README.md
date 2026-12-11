@@ -102,11 +102,15 @@ syntax. The work limit is an integer from 1 through 9,223,372,036,854,775,807
 and defaults to 64,000,000 ticks. Other keys and tables are refused.
 See the [manifest schema](../../ConcreteSpec/Spec/Manifest.lean).
 
-For closure, the approved schema adds `[policy] max-stack-bytes` as a
-whole-program stack limit checked against the final linked binary. The planned
-key accepts integer byte counts from 1 through 9,223,372,036,854,775,807
-and defaults to 8 MiB. The current schema refuses the key.
-See the [stack policy decision](../decisions.md#amendment-2026-12-06-stack-budget).
+The schema also admits `[policy] max-stack-bytes`, a whole-program stack limit
+in bytes from 1 through 9,223,372,036,854,775,807 (default 8 MiB), to be checked
+against the final linked binary. No backend computes that bound yet, and an
+unknown bound is a refusal, so a manifest that sets the key is refused with a
+`POLICY` diagnostic (exit 1) after the source is checked and before any native
+job runs. A build without the key is not checked against the default either.
+Enforcement lands with the final-image decoder (R-0754).
+See the [stack policy decision](../decisions.md#amendment-2026-12-06-stack-budget)
+and the [interim fail-closed ruling](../decisions.md#interim-2026-12-11-stack-budget).
 
 <!-- TODO-GENERATED: Release language pin, manifest keys and defaults from the integrated manifest schema and driver settings. Confirm stack policy support against the registered stack-policy result. -->
 <!-- TODO-GENERATED: Release route and refusal examples from the registered driver, located diagnostics and tests/manifest.tsv after the reseal. -->
