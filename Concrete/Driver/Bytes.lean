@@ -24,7 +24,10 @@ refuses symlinks, special files and oversized reads) and the file (`IO.FS.readBi
 `.con` extension check. None of them changes a value `load` computes; a successful CLI build has
 loaded `BuildBytes.load` of the bytes it read (`load_eq_cli`) and built `Driver.build` on it
 (`cliClaims_build`), which is `BuildBytes.run` on the checked route (`run_checked`). That the
-three reads return the files' contents is outside the Lean model, under `P_lean_runtime`.
+three reads return the files' contents is outside the Lean model: the catalog's `P_lean_runtime`
+covers it only through its general clause that the runtime faithfully runs `concrete`, and its
+statement does not name these reads. The `SOURCE` argument reaches `selectBuild` as a Lean
+`String`, so `path` is that string's UTF-8 encoding (`load_eq_cli`), not the raw argument bytes.
 -/
 
 namespace Concrete.Driver

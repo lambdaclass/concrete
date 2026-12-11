@@ -15,8 +15,9 @@ single-file project the path and the file's bytes denote (`BuildBytes.project`),
 
 The step from the bytes to the loaded source is `BuildBytes.run_ok`, a theorem: no catalog premise
 enters between the bytes and the existing chain. What stays outside is that the CLI's reads
-return the files' contents (`P_lean_runtime`, with `P_lean_compiler` for the compiled CLI), as
-for every run of the installed executable.
+return the files' contents and that the argument string is the argument the user passed; the
+catalog's `P_lean_runtime` and `P_lean_compiler` cover the compiled CLI only through their general
+clauses, which do not name these reads (`Concrete.Driver.Bytes`).
 -/
 
 namespace Concrete.Driver

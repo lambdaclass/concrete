@@ -183,7 +183,7 @@ Round 7:
   `stage_controls.py`) through `answer` in `scripts/checks/lib/bounded_exec.py`. The helpers are
   the narrow and full emitters (`slice0_bir.lean`), the dual-route emitter, `runtime_premises`,
   `native_trace_check`, `grammar_certificate`, `local_binders`, `artifact_encoding`,
-  `slice1_driver`, `span_scaling`, `lexer_digit_limit`, `lexer_stream`, the import-fidelity probe
+  `slice1_driver`, `span_scaling`, `lexer_digit_limit`, `lexer_stream`, `frontend_fuzz`, the import-fidelity probe
   and the two Python scripts; `ssa_zero_budget` (from #338) and the compiled `native_image_census` (from #342) joined them
   when those branches merged. `bounded_helper_class` and `helperClass` read a status as the
   helper's answer only when the answer file holds exactly that status and a newline (20 is still

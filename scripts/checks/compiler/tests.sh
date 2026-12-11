@@ -409,6 +409,13 @@ LEAN
   build tests:lexer-stream -c bounded_helper_class lexer-stream "$work/lexer-stream.log" bounded 120 \
     lake lean scripts/checks/compiler/lexer_stream.lean -- --run scripts/checks/compiler/lexer_stream.lean
   echo "ok   lexer stream controls"
+  # Front-end fuzzing (R-0760): a seeded, bounded Lean campaign; its summary lines record the seed,
+  # the case counts, the outcome classes and the planted control (a test, not a proof).
+  build tests:frontend-fuzz -c bounded_helper_class frontend-fuzz "$work/frontend-fuzz.log" bounded 900 \
+    lake lean scripts/checks/compiler/frontend_fuzz.lean -- --run scripts/checks/compiler/frontend_fuzz.lean \
+    --concrete "$root/.lake/build/bin/concrete"
+  grep '^frontend-fuzz ' "$work/frontend-fuzz.log"
+  echo "ok   front-end fuzzing"
   # The LLVM printer mutants run native executables on every platform, in their own CI job
   # ("LLVM mutation controls (ARCH)": scripts/checks/compiler/mutation_controls.sh llvm).
 fi
