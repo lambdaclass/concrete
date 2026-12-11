@@ -7478,8 +7478,8 @@ Int.decNonneg.eq_def
 Int.le.eq_1	
 LT.lt.eq_1	
 List.forM.eq_def	
-List.hasDecEq.eq_1	
 List.instForIn'InferInstanceMembershipOfMonad.eq_1	propext
+Ne.eq_def	
 Option.instDecidableEq.eq_1	
 Option.instDecidableEq.eq_2	
 Option.instDecidableEq.eq_3	
@@ -8849,7 +8849,7 @@ _private.Concrete.Certificate.0.Concrete.Certificate.pinnedOnly_ne_spaced._proof
 _private.Concrete.Certificate.0.Concrete.Certificate.pinnedOnly_ne_tampered	Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.pinnedOnly_ne_tampered._proof_1_1	Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.pinnedOnly_project	Classical.choice Quot.sound propext
-_private.Concrete.Certificate.0.Concrete.Certificate.pinnedOnly_project._proof_1_70	Quot.sound propext
+_private.Concrete.Certificate.0.Concrete.Certificate.pinnedOnly_project._proof_1_71	Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.raisedManifest_project	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.raisedManifest_project._proof_1_121	Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.registeredLLVMPreLinkChecks	Classical.choice Quot.sound propext
@@ -8861,7 +8861,7 @@ _private.Concrete.Certificate.0.Concrete.Certificate.registeredToolsMatch	Classi
 _private.Concrete.Certificate.0.Concrete.Certificate.sharedProjectMatches_ne	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.singleRefusalOrdered	propext
 _private.Concrete.Certificate.0.Concrete.Certificate.spacedOnly_project	Classical.choice Quot.sound propext
-_private.Concrete.Certificate.0.Concrete.Certificate.spacedOnly_project._proof_1_70	Quot.sound propext
+_private.Concrete.Certificate.0.Concrete.Certificate.spacedOnly_project._proof_1_71	Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.target_ok_not_replayed	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.testConditionalPremises	
 _private.Concrete.Certificate.0.Concrete.Certificate.testOpenNodes_eq	
@@ -8935,8 +8935,8 @@ _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.pin?.match_1.eq_2
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.pin?.match_3.eq_1	
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.pin?.match_3.eq_2	
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.quoted.match_1.eq_1	
-_private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.schemaV0_1.match_1.eq_1	
-_private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.schemaV0_1.match_1.eq_2	
+_private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.schemaV0_1At.match_1.eq_1	
+_private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.schemaV0_1At.match_1.eq_2	
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.value.array.match_5.eq_1	
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.value.inlineTable.match_3.eq_1	
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.value.inlineTable.match_5.eq_1	
@@ -8962,6 +8962,8 @@ _private.Concrete.Certificate.0.List.any.match_1.eq_1
 _private.Concrete.Certificate.0.List.any.match_1.eq_2	
 _private.Concrete.Certificate.0.List.filter.match_1.eq_1	
 _private.Concrete.Certificate.0.List.filter.match_1.eq_2	
+_private.Concrete.Certificate.0.List.filterMap.match_1.eq_1	
+_private.Concrete.Certificate.0.List.filterMap.match_1.eq_2	
 _private.Concrete.Certificate.0.List.forIn'.loop.match_3.eq_1	
 _private.Concrete.Certificate.0.List.forIn'.loop.match_3.eq_2	
 _private.Concrete.Certificate.0.List.isPrefixOf.match_1.eq_1	
@@ -8972,12 +8974,9 @@ _private.Concrete.Certificate.0.Option.instDecidableEq.match_1.eq_1
 _private.Concrete.Certificate.0.Option.instDecidableEq.match_1.eq_2	
 _private.Concrete.Certificate.0.Option.instDecidableEq.match_3.eq_1	
 _private.Concrete.Certificate.0.Option.instDecidableEq.match_3.eq_2	
-_private.Concrete.Certificate.0.String.decEq.match_1.eq_1	
 _private.Concrete.Certificate.0.String.decEq.match_3.eq_1	
 _private.Concrete.Certificate.0.instDecidableEqList.match_1.eq_1	
 _private.Concrete.Certificate.0.instDecidableEqList.match_1.eq_2	
-_private.Concrete.Certificate.0.instDecidableEqList.match_3.eq_1	
-_private.Concrete.Certificate.0.instDecidableEqList.match_3.eq_2	
 _private.Concrete.Certificate.0.instDecidableEqList.match_5.eq_1	
 _private.Concrete.Certificate.0.instDecidableEqList.match_5.eq_2	
 _private.Concrete.Certificate.CarrierSubstitution.0.Concrete.Certificate.answerPairLCB	Classical.choice Quot.sound propext
@@ -13846,6 +13845,7 @@ _private.Concrete.Refusal.0.Concrete.DiagnosticLocation.path.inj
 _private.Concrete.Refusal.0.Concrete.DiagnosticLocation.path.injEq	propext
 _private.Concrete.Refusal.0.Concrete.DiagnosticLocation.path.sizeOf_spec	
 _private.Concrete.Refusal.0.Concrete.ManifestRefusal.reference._proof_1	Quot.sound propext
+_private.Concrete.Refusal.0.Concrete.ManifestRefusal.reference._proof_10	Quot.sound propext
 _private.Concrete.Refusal.0.Concrete.ManifestRefusal.reference._proof_2	Quot.sound propext
 _private.Concrete.Refusal.0.Concrete.ManifestRefusal.reference._proof_3	Quot.sound propext
 _private.Concrete.Refusal.0.Concrete.ManifestRefusal.reference._proof_4	Quot.sound propext
@@ -13853,6 +13853,7 @@ _private.Concrete.Refusal.0.Concrete.ManifestRefusal.reference._proof_5	Quot.sou
 _private.Concrete.Refusal.0.Concrete.ManifestRefusal.reference._proof_6	Quot.sound propext
 _private.Concrete.Refusal.0.Concrete.ManifestRefusal.reference._proof_7	Quot.sound propext
 _private.Concrete.Refusal.0.Concrete.ManifestRefusal.reference._proof_8	Quot.sound propext
+_private.Concrete.Refusal.0.Concrete.ManifestRefusal.reference._proof_9	Quot.sound propext
 _private.Concrete.Refusal.0.Concrete.Refusal.reference._proof_1	Quot.sound propext
 _private.Concrete.SSA.0.Concrete.BIR.execInsts.match_1.eq_1	
 _private.Concrete.SSA.0.Concrete.BIR.execInsts.match_1.eq_2	
@@ -14642,5 +14643,6 @@ instDecidableEqList.eq_3
 instDecidableEqList.eq_4	
 instDecidableEqList.eq_def	
 instDecidableEqString.eq_1	
+instDecidableNot.eq_1	
 instForInOfForIn'.eq_1	
 instLTBitVec.eq_1	

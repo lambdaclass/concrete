@@ -55,7 +55,8 @@ def ManifestRefusal.code : ManifestRefusal → String
   | .invalid (.depth _) => "MANIFEST-DEPTH"
   | .invalid (.malformed _) | .invalid (.redefined ..) => "MANIFEST-SYNTAX"
   | .schema (.unknown ..) => "MANIFEST-KEY"
-  | .schema (.languageRulesVersion ..) | .schema (.ssaWorkTicks ..) => "MANIFEST-VALUE"
+  | .schema (.languageRulesVersion ..) | .schema (.ssaWorkTicks ..)
+  | .schema (.clauseValue ..) | .schema (.maxStackBytes ..) => "MANIFEST-VALUE"
   | .languagePin .. => "MANIFEST-PIN"
 
 /-- Manifest diagnostics cite the exact registered rule for the refusal. -/
@@ -69,6 +70,8 @@ private def ManifestRefusal.reference : ManifestRefusal → Option (RegisteredRu
   | .schema (.languageRulesVersion _ span) =>
     some (⟨Manifest.languageRulesVersionValueRule, by decide⟩, span)
   | .schema (.ssaWorkTicks _ span) => some (⟨Manifest.ssaWorkTicksRule, by decide⟩, span)
+  | .schema (.clauseValue _ _ span) => some (⟨Manifest.policyClauseValueRule, by decide⟩, span)
+  | .schema (.maxStackBytes _ span) => some (⟨Manifest.maxStackBytesRule, by decide⟩, span)
   | .languagePin _ span => some (⟨languagePinRule, by decide⟩, span)
   | .read _ => none
 
@@ -92,6 +95,11 @@ def ManifestRefusal.message : ManifestRefusal → String
   | .schema (.ssaWorkTicks value _) =>
     s!"Concrete.toml: `{dotted Manifest.ssaWorkTicksPath}` must be an integer from 1 to \
       {groupedDigits Manifest.ssaWorkTicksMax}, found {describeValue value}"
+  | .schema (.clauseValue key value _) =>
+    s!"Concrete.toml: `{dotted key.path}` must be a boolean, found {describeValue value}"
+  | .schema (.maxStackBytes value _) =>
+    s!"Concrete.toml: `{dotted Manifest.maxStackBytesPath}` must be an integer from 1 to \
+      {groupedDigits Manifest.maxStackBytesMax}, found {describeValue value}"
   | .languagePin .missing _ =>
     s!"Concrete.toml is missing required key '{dotted Manifest.languageRulesVersionPath}' \
       (supported value \"{supportedLanguage.canonical}\")"

@@ -1,5 +1,5 @@
 import ConcreteSpec.Spec.Rules
-import ConcreteSpec.Spec.ManifestPolicy
+import ConcreteSpec.Spec.Manifest
 import ConcreteSpec.Spec.Slice1SourceSemantics
 import ConcreteSpec.StageInterface
 import ConcreteSpec.Proofs.CoreRefusal
@@ -15,14 +15,16 @@ related locations (docs/decisions.md#decided-2026-12-11-slice1-manifest-and-suit
 
 This typed Lean data is authoritative. The published form is deterministic, versioned JSONL
 derived from it (`ConcreteChecks/Conformance/Export.lean`, gated against the checked-in
-`conformance/slice1.jsonl` for staleness): one header record carrying `suiteSchema`,
+`tests/slice1/conformance.jsonl` for staleness): one header record carrying `suiteSchema`,
 `Core.specVersion` and the language-rules version, then one record per case.
 
 **What a case means** (`Case.holds`). Under the Lean semantics, given the source program its bytes
 denote:
 
-* a manifest, if present, is decoded under slice 1's 0.1 schema (`Manifest.decodeV0_1Policy`); a
-  refusal there is the case's outcome;
+* a manifest, if present, is decoded under the 0.1 schema at slice 1's stage
+  (`Manifest.decodeWith Manifest.schemaV0_1Slice1`); a refusal there is the case's outcome, and an
+  accepted manifest must decode to the case's expected policy (`Case.policy`: the clauses it
+  requires and its stack budget);
 * otherwise the source's outcome is the refusal admission owes it (`owed`: the first failing
   written preparation check, else the earliest Core refusal of the prepared program rendered at its
   typed selectors, which is `StageInterface.FirstApplicableRefusal` by `owed_sound`), or, when
@@ -37,10 +39,10 @@ not hold; this suite has no lexical or syntax cases (slice 0's corpus owns those
 namespace ConcreteSpec.Conformance
 open ConcreteSpec.Core (RuleId RegisteredRule SourceText)
 open ConcreteSpec.StageInterface (RefusalCause FileSpan AdmissionView CoreContext)
-open ConcreteSpec.Project.Manifest (PolicyManifestRefusal PolicySchemaError SchemaError)
+open ConcreteSpec.Project.Manifest (SchemaError)
 
 /-- The version of the suite's record schema, bumped by every change to the records' shape. -/
-def suiteSchema : Nat := 1
+def suiteSchema : Nat := 2
 
 /-- The fixture file a location is in. -/
 inductive File where
@@ -76,13 +78,23 @@ inductive Expectation where
   | refused (rule : RegisteredRule) (kind : String) (primary : Span) (related : List Related)
   deriving DecidableEq
 
+/-- What an accepted manifest's policy table decodes to: the clauses it requires, in
+`Manifest.PolicyKey.all` order, and its stack budget, if written. -/
+structure Policy where
+  clauses : List Project.Clause
+  maxStackBytes : Option Nat
+  deriving DecidableEq, Repr
+
 /-- A conformance case. `base` names the admitted case a rule-breaking mutant edits by one line.
-The rules a case exercises are derived from the suite (`Suite.exercised`), not written by hand. -/
+`policy` is what the manifest decodes to when it is accepted (none without a manifest, or when the
+manifest is refused). The rules a case exercises are derived from the suite (`Suite.exercised`),
+not written by hand. -/
 structure Case where
   id : String
   base : Option String
   source : String
   manifest : Option String
+  policy : Option Policy
   expect : Expectation
   deriving DecidableEq
 
@@ -137,17 +149,16 @@ def RefusalCause.kind : RefusalCause → String
   | .core _ _ _ (.reservedStructName ..) => "reserved-struct-name"
   | .core _ _ _ (.atPosition _ _ reason) => reasonKind reason
 
-/-- The kind of a manifest refusal under slice 1's 0.1 schema. -/
-def manifestKind : PolicyManifestRefusal → String
+/-- The kind of a manifest refusal. -/
+def manifestKind : Project.Manifest.Refusal → String
   | .size => "manifest-size"
-  | .syntax (.depth _) => "manifest-depth"
-  | .syntax _ => "manifest-syntax"
+  | .invalid (.depth _) => "manifest-depth"
+  | .invalid _ => "manifest-invalid"
   | .pin .missing _ => "missing-pin"
   | .pin (.unsupported ..) _ => "unsupported-pin"
-  | .schema (.base (.unknown ..)) => "unknown-item"
-  | .schema (.base (.languageRulesVersion ..)) => "language-rules-version-value"
-  | .schema (.base (.ssaWorkTicks ..)) => "ssa-work-ticks-value"
-  | .schema (.unknown ..) => "unknown-policy-item"
+  | .schema (.unknown ..) => "unknown-item"
+  | .schema (.languageRulesVersion ..) => "language-rules-version-value"
+  | .schema (.ssaWorkTicks ..) => "ssa-work-ticks-value"
   | .schema (.clauseValue ..) => "policy-clause-value"
   | .schema (.maxStackBytes ..) => "max-stack-bytes-value"
 
@@ -238,15 +249,23 @@ def sourceHolds (text : SourceText) (src : Surface1.SourceProgram) (expected : E
       sourceSpanMatches text call (StageInterface.surfaceFileSpan span)
     | _, _ => false
 
-/-- Whether the slice 1 manifest decoder gives a manifest the expected refusal, or admits it when
-the case expects the program to run. -/
-def manifestHolds (manifest : String) (expected : Expectation) : Option Bool :=
-  match Project.Manifest.decodeV0_1Policy manifest, expected with
+/-- The manifest decoder of slice 1's suite: the 0.1 schema at slice 1's stage. -/
+def decodeManifest (manifest : String) : Except Project.Manifest.Refusal Project.Manifest.Settings :=
+  Project.Manifest.decodeWith Project.Manifest.schemaV0_1Slice1 manifest
+
+/-- Whether the manifest decoder gives a manifest the expected outcome: `some` the verdict when
+the manifest decides the case (a refusal, which must be the expected one, or an accepted manifest
+whose policy is not the expected one), `none` when the manifest is accepted with the expected
+policy and the source decides the case. -/
+def manifestHolds (manifest : String) (policy : Option Policy) (expected : Expectation) :
+    Option Bool :=
+  match decodeManifest manifest, expected with
   | .error refusal, .refused rule kind primary [] =>
     some (refusal.rule == rule.val && manifestKind refusal == kind && primary.file == .manifest &&
       refusal.span.start == primary.start && refusal.span.stop == primary.stop)
   | .error _, _ => some false
-  | .ok _, _ => none
+  | .ok settings, _ =>
+    if policy == some ⟨settings.clauses, settings.maxStackBytes⟩ then none else some false
 
 /-- The source text of a fixture's bytes. -/
 def sourceText (source : String) : SourceText := SourceText.ofBytes source.toUTF8.toList
@@ -259,7 +278,7 @@ def Case.holds (parse : String → Option Surface1.SourceProgram) (c : Case) : B
     | none => false
   match c.manifest with
   | none => source ()
-  | some manifest => (manifestHolds manifest c.expect).getD (source ())
+  | some manifest => (manifestHolds manifest c.policy c.expect).getD (source ())
 
 /-- A source case that holds with an expected refusal is refused, by the refusal admission owes
 the program its bytes denote, citing the expected rule. -/
@@ -315,8 +334,8 @@ def programPermittedRule : RuleId := ⟨``ProgramPermitted, 1⟩
 
 /-- The rules a case exercises, fixed by the suite rather than written by hand: a refused case its
 cited rule; an admitted case `ProgramPermitted@1`, `LanguagePinAccepted@1` if it has a manifest
-(its pin was accepted), and the rules its one-edit mutants are refused under, each of which the
-admitted base satisfies at the edited line. -/
+(its pin was accepted), and the rules its one-line mutants are refused under, which the admitted
+base satisfies where each mutant's edit (a replaced, inserted or erased line) breaks them. -/
 def Suite.exercised (suite : Suite) (c : Case) : List RuleId :=
   match c.refusedRule? with
   | some rule => [rule]
@@ -361,10 +380,11 @@ def Suite.mutationWellFormed (suite : Suite) (c : Case) : Bool :=
             | some m, none => oneLineEdit m ""
             | none, none => false))
 
-/-- The suite's structural well-formedness: distinct ids, and every mutant a one-line edit of an
-admitted base. -/
+/-- The suite's structural well-formedness: distinct ids, every mutant a one-line edit of an
+admitted base, and an expected policy only for a case with a manifest. -/
 def Suite.wellFormed (suite : Suite) : Bool :=
-  (suite.cases.map (·.id)).Nodup && suite.cases.all suite.mutationWellFormed
+  (suite.cases.map (·.id)).Nodup && suite.cases.all suite.mutationWellFormed &&
+    suite.cases.all fun c => c.manifest.isSome || c.policy.isNone
 
 /-- The rules the suite's refused cases cite. -/
 def Suite.refusedRules (suite : Suite) : List RuleId :=

@@ -60,13 +60,11 @@ def dropFirstConsumption (out : Elaborated) : Option Outcome := do
   let retained := AList.update after binding fun _ => slot
   return runBody out.core.decls (rest.length + 1) 2 retained rest out.core.ending
 
-private def agreement (src : SourceProgram) : Bool :=
+/-- The source semantics and the Core execution of its elaboration agree. -/
+def agreement (src : SourceProgram) : Bool :=
   (elaborate src).any (agrees (Slice1Source.run src))
 
 open ConcreteSpec.Surface1.Witness
-
-theorem witness_agreement (f : Fixture) : agreement (ast f) = true := by
-  cases f <;> decide
 
 theorem source_examples_agree :
     [consumeThenAbortInput, freshDestructuringInput, wildcardCopyInput, overflowInput,

@@ -8,7 +8,7 @@ and revision, kind, primary span and labelled related spans. `Case.holds` judges
 Lean semantics. The manifest goes through the slice 1 0.1 decoder. A source's refusal is the one the
 registered producer (`prepareSurface1`, the Core checker and `AdmissionView.render`) gives at
 its typed selectors, which `owed_sound` proves to be `FirstApplicableRefusal`. Line and column are
-recomputed from the bytes. `conformance/slice1.jsonl` is the deterministic JSONL export (header with
+recomputed from the bytes. `tests/slice1/conformance.jsonl` is the deterministic JSONL export (header with
 suite schema, spec version and language-rules version, one case per line).
 `scripts/spec/conformance.lean` writes it, and `slice1_driver.lean` refuses a stale copy. The
 runner reads the export, requires each case to hold through the registered front end with a

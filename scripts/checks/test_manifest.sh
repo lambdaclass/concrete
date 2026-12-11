@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The one test manifest is valid and owns every test file under tests/ (except its own manifest,
-# tests/golden/ and the Slice 0 spec review fixtures checked below). Policy: tests/ contains only
+# tests/golden/, the Slice 0 spec review fixtures checked below, and the Slice 1 conformance suite
+# tests/slice1/conformance.jsonl, owned by slice1_driver.lean). Policy: tests/ contains only
 # regular directories and regular files; symlinks (target or dangling) and other non-regular entries
 # are refused, and filesystem discovery errors fail closed instead of comparing a partial inventory.
 # The shared reader checks every row; this check also compares the con: inventory in both
@@ -44,7 +45,7 @@ if "${reader[@]}" rows "$MANIFEST" >"$TMP/rows"; then
     no "tests/ must be a regular directory next to the manifest's parent"
   elif ! find tests ! -type d ! -type f >"$TMP/nonregular-raw" 2>"$TMP/find.err"; then
     no "cannot scan tests/ for non-regular entries: $(tr '\n' ' ' <"$TMP/find.err")"
-  elif ! find tests -type f ! -path tests/manifest.tsv ! -path 'tests/golden/*' ! -path 'tests/slice0/review/*.con' >"$TMP/files-raw" 2>"$TMP/find.err"; then
+  elif ! find tests -type f ! -path tests/manifest.tsv ! -path 'tests/golden/*' ! -path tests/slice1/conformance.jsonl ! -path 'tests/slice0/review/*.con' >"$TMP/files-raw" 2>"$TMP/find.err"; then
     no "cannot scan tests/ for test files: $(tr '\n' ' ' <"$TMP/find.err")"
   else
     LC_ALL=C sort "$TMP/nonregular-raw" >"$TMP/nonregular"

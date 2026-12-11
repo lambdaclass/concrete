@@ -8,13 +8,17 @@ derived from the authoritative Lean data (`ConcreteSpec.Conformance`).
 Line 1 is the header: `{"kind":"header","suite_schema":…,"spec_version":"MAJOR.MINOR",
 "language_rules_version":"MAJOR.MINOR","slice":…,"cases":N}`. Each of the next N lines is one
 case: `{"kind":"case","id":…,"base":id|null,"rules":[{"name":…,"rev":…}],"source":…,
-"manifest":text|null,"expect":…}`, where `rules` are the rules the case exercises
-(`Suite.exercised`), `source` and `manifest` are the exact fixture texts, and `expect` is tagged:
+"manifest":text|null,"policy":policy|null,"expect":…}`, where `rules` are the rules the case
+exercises (`Suite.exercised`), `source` and `manifest` are the exact fixture texts, `policy` is
+what an accepted manifest decodes to, `{"clauses":[key…],"max_stack_bytes":n|null}` with each
+clause spelled as its `[policy]` key, and `expect` is tagged:
 `{"tag":"returns","status":n}`, `{"tag":"aborts","call":span}` or `{"tag":"refused","rule":…,
 "kind":…,"primary":span,"related":[{"label":…,"span":span}]}`, a span being
 `{"file":"main.con"|"Concrete.toml","start":n,"stop":n}` in bytes. The last line is
 `{"end":true}`. Every object is compressed with its keys in sorted order, so the bytes are a
-function of the Lean data. `decode` reads the same records back. -/
+function of the Lean data. `decode` reads the same records back and refuses a line that is not
+the canonical compressed form of the record it parses to, which refuses duplicate keys (the parser
+keeps one of them), unsorted keys and extra whitespace. -/
 
 namespace ConcreteChecks.Conformance
 open Lean
@@ -38,6 +42,21 @@ def expectJson : Expectation → Json
 
 private def optional (value : Option String) : Json := (value.map Json.str).getD Json.null
 
+/-- The clauses a decoded policy can require, each spelled as the `[policy]` key that requires it. -/
+def clauseNames : List (String × ConcreteSpec.Project.Clause) :=
+  [("no-alloc", .noAlloc), ("no-blocking", .noBlocking), ("no-foreign-calls", .noForeignCalls),
+   ("terminates", .terminates), ("stack-bound", .stackBound)]
+
+/-- A clause's spelling. The stack budget is not a decoded clause (`Policy.maxStackBytes` carries
+it), so `.maxStackBytes` has no key spelling here and the reader refuses its rendering. -/
+def clauseName (clause : ConcreteSpec.Project.Clause) : String :=
+  ((clauseNames.find? (·.2 == clause)).map (·.1)).getD s!"unspelled {repr clause}"
+
+def policyJson : Option Policy → Json
+  | none => Json.null
+  | some p => Json.mkObj [("clauses", Json.arr (p.clauses.map (Json.str ∘ clauseName)).toArray),
+      ("max_stack_bytes", (p.maxStackBytes.map (fun n => (n : Json))).getD Json.null)]
+
 def headerJson (suite : Suite) : Json :=
   let spec := ConcreteSpec.Core.specVersion
   Json.mkObj [("kind", "header"), ("suite_schema", suiteSchema),
@@ -48,7 +67,8 @@ def headerJson (suite : Suite) : Json :=
 def caseJson (suite : Suite) (c : Case) : Json :=
   Json.mkObj [("kind", "case"), ("id", c.id), ("base", optional c.base),
     ("rules", Json.arr ((suite.exercised c).map ruleJson).toArray), ("source", c.source),
-    ("manifest", optional c.manifest), ("expect", expectJson c.expect)]
+    ("manifest", optional c.manifest), ("policy", policyJson c.policy),
+    ("expect", expectJson c.expect)]
 
 /-- The suite's JSONL bytes. -/
 def render (suite : Suite) : String :=
@@ -77,7 +97,10 @@ def decodeSpan (j : Json) : Except String Span := do
     | "main.con" => pure File.source
     | "Concrete.toml" => pure File.manifest
     | other => throw s!"unknown file {other}"
-  return ⟨file, ← nat j "start", ← nat j "stop"⟩
+  let start ← nat j "start"
+  let stop ← nat j "stop"
+  unless start ≤ stop do throw s!"a span starts at {start} after it stops at {stop}"
+  return ⟨file, start, stop⟩
 
 def decodeRule (j : Json) : Except String RuleId := do
   closed j ["name", "rev"]
@@ -104,17 +127,31 @@ def decodeExpect (j : Json) : Except String Expectation := do
     return .refused rule (← str j "kind") (← decodeSpan (← j.getObjVal? "primary")) related
   | other => throw s!"unknown expectation {other}"
 
-/-- A decoded case and the rules its record lists. -/
+def decodePolicy (j : Json) : Except String (Option Policy) := do
+  if j == Json.null then return none
+  closed j ["clauses", "max_stack_bytes"]
+  let clauses ← (← (← j.getObjVal? "clauses").getArr?).toList.mapM fun c => do
+    let name ← c.getStr?
+    match clauseNames.lookup name with
+    | some clause => pure clause
+    | none => throw s!"unknown clause {name}"
+  let stack ← match ← j.getObjVal? "max_stack_bytes" with
+    | .null => pure none
+    | n => some <$> n.getNat?
+  return some ⟨clauses, stack⟩
+
+/-- A decoded case and the rules its record lists, each registered at its revision. -/
 structure Record where
   case : Case
   rules : List RuleId
 
 def decodeCase (j : Json) : Except String Record := do
-  closed j ["kind", "id", "base", "rules", "source", "manifest", "expect"]
+  closed j ["kind", "id", "base", "rules", "source", "manifest", "policy", "expect"]
   unless (← str j "kind") == "case" do throw "expected a case record"
-  let rules ← (← (← j.getObjVal? "rules").getArr?).toList.mapM decodeRule
+  let rules ← (← (← j.getObjVal? "rules").getArr?).toList.mapM fun r => do
+    return (← registered (← decodeRule r)).val
   return ⟨⟨← str j "id", ← optStr j "base", ← str j "source", ← optStr j "manifest",
-    ← decodeExpect (← j.getObjVal? "expect")⟩, rules⟩
+    ← decodePolicy (← j.getObjVal? "policy"), ← decodeExpect (← j.getObjVal? "expect")⟩, rules⟩
 
 /-- The header's fields. -/
 structure Header where
@@ -137,7 +174,11 @@ def decode (text : String) : Except String (Header × List Record) := do
   let lines := text.splitOn "\n"
   let some (last : String) := lines.getLast? | throw "empty suite"
   unless last.isEmpty do throw "the suite does not end with a newline"
-  let records ← (lines.dropLast).mapM fun line => Json.parse line
+  let records ← (lines.dropLast).mapM fun line => do
+    let record ← Json.parse line
+    unless record.compress == line do
+      throw s!"not the canonical compressed record (duplicate or unsorted keys, or whitespace): {line}"
+    return record
   let header :: rest := records | throw "no header"
   let header ← decodeHeader header
   unless rest.length == header.cases + 1 do throw "the case count disagrees with the header"

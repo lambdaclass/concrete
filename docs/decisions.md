@@ -35,9 +35,12 @@ the `decision-1211-qs` reviews by Codex and agy.
    assumption (every requirement's allowance is empty), which is its explicit answer to the
    predictable-policy decision's Q13 requirement. An acceptance key waits for the first slice whose
    facts can rest on an acceptable premise.
-   Lean: `Manifest.PolicyKey`, `PolicyItemKnown@1`, `PolicyClauseValueAccepted@1`,
-   `MaxStackBytesAccepted@1`, `schemaV0_1Policy`, `decodeV0_1Policy`
-   (`ConcreteSpec/Spec/ManifestPolicy.lean`).
+   Lean (`ConcreteSpec/Spec/Manifest.lean`): `Manifest.PolicyKey`, the staged
+   `SchemaItemKnown@4` (the amendment's revision of `SchemaItemKnown`: it takes the stage's
+   admitted keys, and at the stage admitting none it knows exactly revision 3's items),
+   `PolicyClauseValueAccepted@1`, `MaxStackBytesAccepted@1`, one traversal `schemaV0_1At` with
+   the stages `schemaV0_1` (none admitted; the compiler's) and `schemaV0_1Slice1` (every key),
+   and `decodeWith`.
 2. **Q2, `[assumptions]`.** The table stays reserved, refused as an unknown item, through slice 1
    (unanimous).
 3. **Q3, schema growth.** Before the freeze the language-rules 0.1 schema grows with each slice.
@@ -635,7 +638,7 @@ at the whole token. A syntactically valid float, date-time or array assigned to
 | Missing pin | `MANIFEST-PIN` | `LanguagePinAccepted@1` | Document start (bytes 0..0) |
 | Unsupported pin | `MANIFEST-PIN` | `LanguagePinAccepted@1` | Whole pin value |
 | Pin of wrong type or noncanonical text | `MANIFEST-VALUE` | `LanguageRulesVersionValueAccepted@1` | Whole pin value |
-| Unknown table, array of tables or key after an accepted pin | `MANIFEST-KEY` | `SchemaItemKnown@3` | Table or array-of-tables header, or key |
+| Unknown table, array of tables or key after an accepted pin | `MANIFEST-KEY` | `SchemaItemKnown@4` (revision 3 until 2026-12-11) | Table or array-of-tables header, or key |
 
 `Certificate.BuildIdentity.languageRules` encodes the effective version as canonical text
 (`"0.1"`), including for single-file builds. `Certificate.BuildIdentity.manifest` records

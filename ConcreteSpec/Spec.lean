@@ -32,7 +32,6 @@ import ConcreteSpec.Spec.Authority
 import ConcreteSpec.Spec.Observation
 import ConcreteSpec.Spec.ProjectPolicy
 import ConcreteSpec.Spec.Manifest
-import ConcreteSpec.Spec.ManifestPolicy
 import ConcreteSpec.Spec.BackendPolicy
 
 /-!

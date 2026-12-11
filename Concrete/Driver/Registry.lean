@@ -82,7 +82,7 @@ def ssaWorkOf (settings : ConcreteSpec.Project.Manifest.Settings) : Nat :=
 
 /-- An omitted key and the explicit default give the same effective limit. -/
 theorem ssaWorkOf_default (pin : Option ConcreteSpec.Project.Manifest.Pin) :
-    ssaWorkOf ⟨pin, none⟩ = ssaWorkOf ⟨pin, some productionSSAWork⟩ := rfl
+    ssaWorkOf ⟨pin, none, none, []⟩ = ssaWorkOf ⟨pin, some productionSSAWork, none, []⟩ := rfl
 
 -- Realize the equation lemma here, its owner (`Concrete.Certificate` evaluates it in the kernel).
 #guard_msgs (drop info) in #print axioms ssaWorkOf.eq_1

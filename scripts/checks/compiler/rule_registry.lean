@@ -68,13 +68,15 @@ example : (validateRule ⟨``Manifest.DepthAccepted, 3⟩).isSome ∧
 example : ⟨``Slice0Rules.AdmittedProduction, 2⟩ ∈ retiredRuleIds ∧
     ⟨``Manifest.DepthAccepted, 1⟩ ∈ retiredRuleIds ∧
     ⟨``Manifest.DepthAccepted, 2⟩ ∈ retiredRuleIds := by decide
--- The schema rule's accepted paths changed with the language-rules pin (2026-12-06), and it judges
--- arrays of tables from revision 3.
-example : (validateRule ⟨``Manifest.SchemaItemKnown, 3⟩).isSome ∧
+-- The schema rule's accepted paths changed with the language-rules pin (2026-12-06), it judges
+-- arrays of tables from revision 3, and it knows the staged policy table from revision 4.
+example : (validateRule ⟨``Manifest.SchemaItemKnown, 4⟩).isSome ∧
+    (validateRule ⟨``Manifest.SchemaItemKnown, 3⟩).isNone ∧
     (validateRule ⟨``Manifest.SchemaItemKnown, 2⟩).isNone ∧
     (validateRule ⟨``Manifest.SchemaItemKnown, 1⟩).isNone ∧
     ⟨``Manifest.SchemaItemKnown, 1⟩ ∈ retiredRuleIds ∧
-    ⟨``Manifest.SchemaItemKnown, 2⟩ ∈ retiredRuleIds := by decide
+    ⟨``Manifest.SchemaItemKnown, 2⟩ ∈ retiredRuleIds ∧
+    ⟨``Manifest.SchemaItemKnown, 3⟩ ∈ retiredRuleIds := by decide
 -- The syntax rule accepts every TOML 1.0.0 integer form from revision 2 (2026-12-06), and the whole
 -- TOML 1.0.0 grammar (floats, date-times, arrays of tables) from revision 3.
 example : (validateRule ⟨``Manifest.SyntaxAccepted, 3⟩).isSome ∧
@@ -102,7 +104,7 @@ example :
        ⟨`ConcreteSpec.WildcardPermitted, 1⟩, ⟨`ConcreteSpec.AbortReady, 1⟩, ⟨`ConcreteSpec.ProgramPermitted, 1⟩,
        ⟨`ConcreteSpec.Surface1.StructDeclared, 1⟩, ⟨`ConcreteSpec.Project.LanguagePinAccepted, 1⟩,
        ⟨`ConcreteSpec.Project.Manifest.LanguageRulesVersionValueAccepted, 1⟩,
-       ⟨`ConcreteSpec.Project.ClauseAccepted, 1⟩, ⟨`ConcreteSpec.Project.Manifest.PolicyItemKnown, 1⟩,
+       ⟨`ConcreteSpec.Project.ClauseAccepted, 1⟩,
        ⟨`ConcreteSpec.Project.Manifest.PolicyClauseValueAccepted, 1⟩,
        ⟨`ConcreteSpec.Project.Manifest.MaxStackBytesAccepted, 1⟩]
     slice1Rules = additions ∧

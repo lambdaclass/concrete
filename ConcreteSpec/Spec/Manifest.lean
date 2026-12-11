@@ -738,29 +738,42 @@ steps:
 2. **The selected version's schema** (`schemaOf?`). The pin selects one exact rule set from the
    versions the compiler declares (`supportedLanguage`); it is not a minimum, and no other version
    is substituted. That one version also selects the manifest's whole schema and its defaults:
-   there is no second file-level version and no per-table schema version. Step 7c's 0.1 schema
-   (`schemaV0_1`) has the root pin and the optional table `budgets` with its optional key
+   there is no second file-level version and no per-table schema version. The 0.1 schema
+   (`schemaV0_1At`) has the root pin, the optional table `budgets` with its optional key
    `ssa-work-ticks`, the SSA checker's work limit in ticks
-   (docs/decisions.md#decided-2026-12-06-ssa-work-ticks). The table may be written as a header
-   `[budgets]`, through dotted keys (`budgets.ssa-work-ticks = …`) or as an inline table
+   (docs/decisions.md#decided-2026-12-06-ssa-work-ticks), and the optional table `policy` with the
+   keys its stage admits (below). Each table may be written as a header (`[budgets]`), through
+   dotted keys (`budgets.ssa-work-ticks = …`) or as an inline table
    (`budgets = { ssa-work-ticks = … }`), which TOML 1.0.0 defines as the same table.
+
+**The 0.1 schema is unfrozen.** Before the Core freeze (ROADMAP A2c) the language-rules 0.1 schema
+grows with each slice; every change bumps the revisions of the rules it changes and
+`Core.specVersion`. After A2c it is immutable, and a later change needs a new language-rules
+version (docs/decisions.md#decided-2026-12-11-slice1-manifest-and-suite, Q3).
 
 * **The file.** The manifest is TOML 1.0.0 within the bounded recognizer above (`SyntaxAccepted`),
   which accepts the whole grammar: integers take every TOML 1.0.0 form (`integer?`), and floats,
   date-times and arrays of tables are values and headers the schema judges, so a float assigned
-  to `budgets.ssa-work-ticks` is `MANIFEST-VALUE` and an array of tables `MANIFEST-KEY`. Only the project root's `Concrete.toml`
-  is read (`Concrete.Driver.Project.checkInvocation`): no parent directory's manifest is merged, and
-  no environment variable or command-line option changes what it means.
+  to `budgets.ssa-work-ticks` is `MANIFEST-VALUE` and an array of tables `MANIFEST-KEY`. Only the
+  project root's `Concrete.toml` is read (`Concrete.Driver.Project.checkInvocation`): no parent
+  directory's manifest is merged, and no environment variable or command-line option changes what
+  it means.
+* **The policy table and its stages.** `policy` holds program and artifact requirements checked
+  against `concrete facts` (docs/decisions.md#amendment-2026-12-06-stack-budget, item 1). Its keys
+  are admitted in stages, each when its slice lands: a stage is the list of admitted `PolicyKey`s,
+  and `SchemaItemKnown` takes it with the item. Step 7c (`schemaV0_1`, which the compiler
+  selects through `schemaOf?`) admits none, so `[policy]` is unknown there; slice 0's closure
+  admits `max-stack-bytes`; slice 1 (`schemaV0_1Slice1`) admits every key of `PolicyKey.all`. A
+  key the stage does not admit is `MANIFEST-KEY`, like any unknown key.
 * **Unknown and reserved items.** Every other table or key is unknown and refused
-  (`MANIFEST-KEY`), including empty tables. The root names in `reservedTables` (`policy`,
-  `assumptions`, `package`, `dependencies`, `workspace` and `tool`) are reserved: refused like any
-  unknown name by the step 7c schema. The stack-budget amendment adds `[policy] max-stack-bytes`
-  with its enforcement at slice 0 closure. Tool data, when a version
-  defines it, may never change the program's meaning or its evidence.
+  (`MANIFEST-KEY`), including empty tables. The root names in `reservedTables` (`assumptions`,
+  `package`, `dependencies`, `workspace` and `tool`) are reserved: refused like any unknown name.
+  Tool data, when a version defines it, may never change the program's meaning or its evidence.
 * **Spelling.** Keys are kebab-case, and each item has exactly one spelling: there are no aliases.
   The Lean names map each key to camel case: `language-rules-version` is `languageRulesVersionPath`,
-  `languageRulesVersion?` and `Settings.pin`, and `budgets.ssa-work-ticks` is `ssaWorkTicksPath`,
-  `ssaWorkTicks?` and `Settings.ssaWorkTicks`. -/
+  `languageRulesVersion?` and `Settings.pin`, `budgets.ssa-work-ticks` is `ssaWorkTicksPath`,
+  `ssaWorkTicks?` and `Settings.ssaWorkTicks`, and `policy.max-stack-bytes` is
+  `maxStackBytesPath`, `maxStackBytes?` and `Settings.maxStackBytes`. -/
 
 /-- The full key path of the language-rules pin. -/
 def languageRulesVersionPath : List String := ["language-rules-version"]
@@ -774,11 +787,105 @@ def ssaWorkTicksPath : List String := budgetsPath ++ ["ssa-work-ticks"]
 /-- The largest accepted SSA work limit, the portable signed 64-bit TOML integer ceiling. -/
 def ssaWorkTicksMax : Nat := 9223372036854775807
 
-/-- Root tables refused as unknown in step 7c, in every TOML form (a header, a dotted key or an
-inline table). The stack-budget amendment adds `[policy] max-stack-bytes` with its enforcement
-at slice 0 closure (docs/decisions.md#amendment-2026-12-06-stack-budget). -/
+/-- The full path of the policy table. -/
+def policyPath : List String := ["policy"]
+
+/-! ### The policy table's keys
+
+Slice 1's keys (docs/decisions.md#decided-2026-12-11-slice1-manifest-and-suite, Q1) are the
+explicit clauses of the predictable policy (R-0576, docs/decisions.md#decided-project-predictable-policy)
+and the stack budget of the stack-budget amendment:
+
+| key | value | meaning |
+|---|---|---|
+| `no-alloc` | boolean | `true` requires `Clause.noAlloc` of every function |
+| `no-blocking` | boolean | `true` requires `Clause.noBlocking` |
+| `no-foreign-calls` | boolean | `true` requires `Clause.noForeignCalls` |
+| `terminates` | boolean | `true` requires `Clause.terminates` |
+| `stack-bound` | boolean | `true` requires `Clause.stackBound` |
+| `max-stack-bytes` | integer from 1 through 9223372036854775807 | the whole program's stack budget in bytes |
+
+A clause key holds a TOML boolean; `false` requires nothing, like an absent key. There is no
+`predictable` mode word: the clauses are written out
+(docs/decisions.md#decided-2026-11-22-explicit-policy-clauses). Each required clause accepts no
+named assumption: slice 1's policy is the explicit statement under Q13 that no trusted assumption
+is acceptable, so whoever checks a decoded clause (R-0575's facts, plan obligation W2) checks it
+as a `Requirement` with an empty allowance. `[assumptions]` stays reserved (Q2). -/
+
+/-- The keys of the policy table. -/
+inductive PolicyKey where
+  | noAlloc | noBlocking | noForeignCalls | terminates | stackBound | maxStackBytes
+  deriving DecidableEq, Repr
+
+namespace PolicyKey
+
+/-- Every key, in the order the decoded policy lists its clauses. -/
+def all : List PolicyKey := [noAlloc, noBlocking, noForeignCalls, terminates, stackBound, maxStackBytes]
+
+/-- The one written spelling of a key. -/
+def spelling : PolicyKey → String
+  | noAlloc => "no-alloc"
+  | noBlocking => "no-blocking"
+  | noForeignCalls => "no-foreign-calls"
+  | terminates => "terminates"
+  | stackBound => "stack-bound"
+  | maxStackBytes => "max-stack-bytes"
+
+/-- The key a written segment spells, if any. -/
+def ofSpelling? (text : String) : Option PolicyKey := all.find? (·.spelling == text)
+
+/-- A key's full path. -/
+def path (key : PolicyKey) : List String := policyPath ++ [key.spelling]
+
+/-- The predictable-policy clause a boolean key requires when `true`; none for the stack budget,
+which bounds the final artifact (docs/decisions.md#amendment-2026-12-06-stack-budget, item 3). -/
+def clause? : PolicyKey → Option Clause
+  | noAlloc => some .noAlloc
+  | noBlocking => some .noBlocking
+  | noForeignCalls => some .noForeignCalls
+  | terminates => some .terminates
+  | stackBound => some .stackBound
+  | maxStackBytes => none
+
+theorem ofSpelling?_spelling (key : PolicyKey) : ofSpelling? key.spelling = some key := by
+  cases key <;> decide
+
+/-- Exactly one spelling per key: decoding a spelling gives back the key it spells. -/
+theorem spelling_ofSpelling? {text : String} {key : PolicyKey} (h : ofSpelling? text = some key) :
+    key.spelling = text := by
+  unfold ofSpelling? at h
+  have := List.find?_some h
+  simpa using this
+
+end PolicyKey
+
+/-- Distinct keys have distinct spellings, and every key is listed. -/
+example : (PolicyKey.all.map PolicyKey.spelling).Nodup ∧
+    ∀ key : PolicyKey, key ∈ PolicyKey.all := ⟨by decide, by intro key; cases key <;> decide⟩
+
+/-- No alias: other casings, separators, the snake_case examples of the explicit-clauses decision
+and the mode word `predictable` spell no key. -/
+example : ["no_alloc", "noAlloc", "No-Alloc", "no-ffi", "no_foreign_calls", "max_stack_bytes",
+    "maxStackBytes", "stack_bound", "terminate", "predictable", "no-alloc ", ""].all
+    (PolicyKey.ofSpelling? · = none) := by decide
+
+/-- The full key path of the stack budget. -/
+def maxStackBytesPath : List String := PolicyKey.maxStackBytes.path
+
+/-- The admitted policy key a full path names: a key of the policy table that the stage
+`admitted` admits. -/
+def admittedKey? (admitted : List PolicyKey) : List String → Option PolicyKey
+  | ["policy", segment] => (PolicyKey.ofSpelling? segment).filter (· ∈ admitted)
+  | _ => none
+
+theorem admittedKey?_path {admitted : List PolicyKey} {key : PolicyKey} (h : key ∈ admitted) :
+    admittedKey? admitted key.path = some key := by
+  simp [admittedKey?, PolicyKey.path, policyPath, PolicyKey.ofSpelling?_spelling, h]
+
+/-- Root tables refused as unknown at every stage of the 0.1 schema, in every TOML form (a header,
+a dotted key or an inline table). -/
 def reservedTables : List String :=
-  ["policy", "assumptions", "package", "dependencies", "workspace", "tool"]
+  ["assumptions", "package", "dependencies", "workspace", "tool"]
 
 /-- A table, by its full path (a header, or a key whose value is an inline table), an array of
 tables, by its full path (a `[[path]]` header), or a key assignment, by its full path. -/
@@ -788,26 +895,46 @@ inductive Item where
   | key (path : List String)
   deriving DecidableEq, Repr
 
-/-- The step 7c schema of language-rules version 0.1 has exactly the root key `language-rules-version`, the
-table `budgets` and the key `budgets.ssa-work-ticks`, and no array of tables: `[[budgets]]` is not
-the table. A value other than an inline table assigned to `budgets` is not the table either.
-Revision 3 judges arrays of tables, which revision 2's recognizer refused as malformed. Revision 2:
-revision 1 also set `[policy]` and `[assumptions]` apart as pending and had no pin key.
-R-0603 and docs/decisions.md#decided-2026-12-06-language-rules-pin own the manifest schema. -/
-def SchemaItemKnown : Item → Prop
-  | .table path => path = budgetsPath
-  | .arrayTable _ => False
-  | .key path => path = languageRulesVersionPath ∨ path = ssaWorkTicksPath
+/-- The items the 0.1 schema knows at the stage that admits the policy keys `admitted`: the root
+key `language-rules-version`, the table `budgets` and its key `budgets.ssa-work-ticks`, and, once
+the stage admits a policy key, the table `policy` and each admitted key `policy.<key>`. No array
+of tables is known: `[[budgets]]` and `[[policy]]` are not the tables. A value other than an inline
+table assigned to `budgets` or `policy` is not the table either, and neither is a subtable such as
+`[policy.x]`.
+Revision 4 adds the policy table and its staged keys
+(docs/decisions.md#amendment-2026-12-06-stack-budget, item 1, and
+docs/decisions.md#decided-2026-12-11-slice1-manifest-and-suite, Q1); at the stage that admits no
+key it knows exactly revision 3's items. Revision 3 judges arrays of tables, which revision 2's
+recognizer refused as malformed. Revision 2: revision 1 also set `[policy]` and `[assumptions]`
+apart as pending and had no pin key.
+R-0603, R-0589 and docs/decisions.md#decided-2026-12-06-language-rules-pin own the manifest
+schema. -/
+def SchemaItemKnown (input : List PolicyKey × Item) : Prop :=
+  match input with
+  | (admitted, .table path) => path = budgetsPath ∨ (path = policyPath ∧ admitted ≠ [])
+  | (_, .arrayTable _) => False
+  | (admitted, .key path) => path = languageRulesVersionPath ∨ path = ssaWorkTicksPath ∨
+      (admittedKey? admitted path).isSome = true
 
-instance (item : Item) : Decidable (SchemaItemKnown item) :=
-  match item with
-  | .table path => inferInstanceAs (Decidable (path = budgetsPath))
-  | .arrayTable _ => inferInstanceAs (Decidable False)
-  | .key path => inferInstanceAs (Decidable (path = languageRulesVersionPath ∨ path = ssaWorkTicksPath))
+instance (input : List PolicyKey × Item) : Decidable (SchemaItemKnown input) :=
+  match input with
+  | (admitted, .table path) =>
+    inferInstanceAs (Decidable (path = budgetsPath ∨ (path = policyPath ∧ admitted ≠ [])))
+  | (_, .arrayTable _) => inferInstanceAs (Decidable False)
+  | (admitted, .key path) => inferInstanceAs (Decidable (path = languageRulesVersionPath ∨
+      path = ssaWorkTicksPath ∨ (admittedKey? admitted path).isSome = true))
 
-/-- No reserved table is known to the version 0.1 schema, whether written as a table or a key. -/
-example : reservedTables.all (fun name => !decide (SchemaItemKnown (.table [name])) &&
-    !decide (SchemaItemKnown (.arrayTable [name])) && !decide (SchemaItemKnown (.key [name]))) = true := by
+/-- No reserved table is known at any stage up to slice 1's, whether written as a table or a key. -/
+example : [[], [PolicyKey.maxStackBytes], PolicyKey.all].all (fun admitted =>
+    reservedTables.all (fun name => !decide (SchemaItemKnown (admitted, .table [name])) &&
+      !decide (SchemaItemKnown (admitted, .arrayTable [name])) &&
+      !decide (SchemaItemKnown (admitted, .key [name])))) = true := by
+  decide
+
+/-- At the stage that admits no policy key, the policy table and every key under it are unknown,
+as in revision 3. -/
+example : PolicyKey.all.all (fun key => !decide (SchemaItemKnown ([], .key key.path))) &&
+    !decide (SchemaItemKnown ([], .table policyPath)) = true := by
   decide
 
 /-- The decoded language-rules pin: a TOML string whose contents are a canonical version. Every
@@ -842,9 +969,43 @@ def SSAWorkTicksAccepted (value : Value) : Prop := (ssaWorkTicks? value).isSome 
 instance (value : Value) : Decidable (SSAWorkTicksAccepted value) :=
   inferInstanceAs (Decidable (_ = true))
 
-def schemaItemRule : Core.RuleId := ⟨``SchemaItemKnown, 3⟩
+/-- The decoded value of a clause key: a TOML boolean. Every other value type, a string `"true"`
+and an integer `1` included, has none. -/
+def clauseValue? : Value → Option Bool
+  | .boolean b => some b
+  | _ => none
+
+/-- The value rule of the five clause keys: a TOML boolean (`clauseValue?`). A refused value is
+`MANIFEST-VALUE` at its span. R-0576 and
+docs/decisions.md#decided-2026-12-11-slice1-manifest-and-suite own the policy table. -/
+def PolicyClauseValueAccepted (value : Value) : Prop := (clauseValue? value).isSome = true
+
+instance (value : Value) : Decidable (PolicyClauseValueAccepted value) :=
+  inferInstanceAs (Decidable (_ = true))
+
+/-- The largest accepted stack budget (docs/decisions.md#amendment-2026-12-06-stack-budget,
+item 2). -/
+def maxStackBytesMax : Nat := 9223372036854775807
+
+/-- The decoded stack budget: a TOML integer from 1 through `maxStackBytesMax`, in any of its TOML
+forms (`integer?`). Zero, a negative or larger integer and every other value type have none. -/
+def maxStackBytes? : Value → Option Nat
+  | .integer n => if 1 ≤ n ∧ n ≤ maxStackBytesMax then some n.toNat else none
+  | _ => none
+
+/-- The value rule of `policy.max-stack-bytes`: an integer from 1 through `maxStackBytesMax`
+(`maxStackBytes?`), `MANIFEST-VALUE` at the value's span otherwise. The amendment names this rule
+(docs/decisions.md#amendment-2026-12-06-stack-budget, item 1; R-0589). -/
+def MaxStackBytesAccepted (value : Value) : Prop := (maxStackBytes? value).isSome = true
+
+instance (value : Value) : Decidable (MaxStackBytesAccepted value) :=
+  inferInstanceAs (Decidable (_ = true))
+
+def schemaItemRule : Core.RuleId := ⟨``SchemaItemKnown, 4⟩
 def languageRulesVersionValueRule : Core.RuleId := ⟨``LanguageRulesVersionValueAccepted, 1⟩
 def ssaWorkTicksRule : Core.RuleId := ⟨``SSAWorkTicksAccepted, 1⟩
+def policyClauseValueRule : Core.RuleId := ⟨``PolicyClauseValueAccepted, 1⟩
+def maxStackBytesRule : Core.RuleId := ⟨``MaxStackBytesAccepted, 1⟩
 
 /-- The first refusal of a recognized document's content: the pin gate's value refusal, or the
 selected schema's. -/
@@ -854,7 +1015,24 @@ inductive SchemaError where
   | languageRulesVersion (value : Value) (span : ByteSpan)
   /-- `budgets.ssa-work-ticks` with a value of the wrong type or outside its range. -/
   | ssaWorkTicks (value : Value) (span : ByteSpan)
+  /-- An admitted clause key with a value that is not a boolean. -/
+  | clauseValue (key : PolicyKey) (value : Value) (span : ByteSpan)
+  /-- An admitted `policy.max-stack-bytes` with a value of the wrong type or outside its range. -/
+  | maxStackBytes (value : Value) (span : ByteSpan)
   deriving DecidableEq, Repr
+
+/-- The rule a schema refusal cites. -/
+def SchemaError.rule : SchemaError → Core.RuleId
+  | .unknown .. => schemaItemRule
+  | .languageRulesVersion .. => languageRulesVersionValueRule
+  | .ssaWorkTicks .. => ssaWorkTicksRule
+  | .clauseValue .. => policyClauseValueRule
+  | .maxStackBytes .. => maxStackBytesRule
+
+/-- The span a schema refusal cites: an unknown item's first path segment, or a refused value. -/
+def SchemaError.span : SchemaError → ByteSpan
+  | .unknown _ span | .languageRulesVersion _ span | .ssaWorkTicks _ span
+  | .clauseValue _ _ span | .maxStackBytes _ span => span
 
 /-- A decoded pin: the version it requests and the span of its value. -/
 structure Pin where
@@ -874,27 +1052,36 @@ def pin? (doc : Document) : Except SchemaError (Option Pin) :=
     | some version => .ok (some ⟨version, entry.span⟩)
     | none => .error (.languageRulesVersion entry.value entry.span)
 
-/-- What a manifest determines, before the compiler's defaults: its pin (none in single-file mode)
-and its SSA work limit, if present. -/
+/-- What a manifest determines, before the compiler's defaults: its pin (none in single-file mode),
+its SSA work limit, its stack budget, if present, and the clauses its policy requires, in
+`PolicyKey.all` order. -/
 structure Settings where
   pin : Option Pin
   ssaWorkTicks : Option Nat
+  maxStackBytes : Option Nat
+  clauses : List Clause
   deriving DecidableEq, Repr
+
+/-- The settings of single-file mode, which has no manifest. -/
+def Settings.standalone : Settings := ⟨none, none, none, []⟩
 
 /-- A version's whole manifest schema: given the document's accepted pin, the settings the document
 determines, or the first refusal. -/
 abbrev Schema := Pin → Document → Except SchemaError Settings
 
-/-- The schema of language-rules version 0.1, after the pin gate: table headers in order (an
-array-of-tables header as an array of tables), then assignments in order. An assignment of an
-inline table is the table at its path, and the table's own assignments follow it as entries under
-that path; a known key's value is decoded before its form is considered, so an inline table, a
-float or a date-time assigned to `budgets.ssa-work-ticks` is a wrong value. -/
-def schemaV0_1 : Schema := fun pin doc => do
+/-- The 0.1 schema at the stage that admits the policy keys `admitted`, after the pin gate: table
+headers in order (an array-of-tables header as an array of tables), then assignments in order. An
+assignment of an inline table is the table at its path, and the table's own assignments follow it
+as entries under that path; a known key's value is decoded before its form is considered, so an
+inline table, a float or a date-time assigned to `budgets.ssa-work-ticks` or to an admitted policy
+key is a wrong value. -/
+def schemaV0_1At (admitted : List PolicyKey) : Schema := fun pin doc => do
   for header in doc.tables do
     let item := if header.array then Item.arrayTable header.path else .table header.path
-    unless decide (SchemaItemKnown item) do throw (.unknown item header.span)
+    unless decide (SchemaItemKnown (admitted, item)) do throw (.unknown item header.span)
   let mut ticks := none
+  let mut stack := none
+  let mut required : List PolicyKey := []
   for entry in doc.entries do
     if entry.path = languageRulesVersionPath then continue
     else if entry.path = ssaWorkTicksPath then
@@ -902,9 +1089,30 @@ def schemaV0_1 : Schema := fun pin doc => do
       | some n => ticks := some n
       | none => throw (.ssaWorkTicks entry.value entry.span)
     else
-      let item := if entry.value = .inlineTable then Item.table entry.path else .key entry.path
-      unless decide (SchemaItemKnown item) do throw (.unknown item entry.key)
-  return ⟨some pin, ticks⟩
+      match admittedKey? admitted entry.path with
+      | some .maxStackBytes =>
+        match maxStackBytes? entry.value with
+        | some n => stack := some n
+        | none => throw (.maxStackBytes entry.value entry.span)
+      | some key =>
+        match clauseValue? entry.value with
+        | some true => required := key :: required
+        | some false => pure ()
+        | none => throw (.clauseValue key entry.value entry.span)
+      | none =>
+        let item := if entry.value = .inlineTable then Item.table entry.path else .key entry.path
+        unless decide (SchemaItemKnown (admitted, item)) do throw (.unknown item entry.key)
+  return ⟨some pin, ticks, stack,
+    PolicyKey.all.filterMap fun key => if key ∈ required then key.clause? else none⟩
+
+/-- The 0.1 schema at step 7c: no policy key is admitted, so `[policy]` is unknown. The compiler
+selects this stage (`schemaOf?`) until it enforces the policy (plan obligations W1–W3 in
+docs/proposals/slice1-spec-plan.md): admitting a clause it does not check would turn a refusal
+into an unchecked acceptance. -/
+def schemaV0_1 : Schema := schemaV0_1At []
+
+/-- The 0.1 schema at slice 1: every key of `PolicyKey.all` is admitted. -/
+def schemaV0_1Slice1 : Schema := schemaV0_1At PolicyKey.all
 
 /-- The manifest schema of each language-rules version the compiler declares. A version selects
 its whole schema and defaults. -/
@@ -913,6 +1121,40 @@ def schemaOf? (version : LanguageRulesVersion) : Option Schema :=
 
 /-- The supported version has its schema. -/
 theorem schemaOf?_supported : schemaOf? supportedLanguage = some schemaV0_1 := rfl
+
+/-- A refusal of a whole manifest's text, in the order `Concrete.Driver.Project.decodeManifest`
+checks: the size, the bounded syntax, the pin gate, then the schema. The text is already UTF-8. -/
+inductive Refusal where
+  | size
+  | invalid (error : Error)
+  | pin (refusal : PinRefusal) (span : ByteSpan)
+  | schema (error : SchemaError)
+  deriving DecidableEq, Repr
+
+def Refusal.rule : Refusal → Core.RuleId
+  | .size => sizeRule
+  | .invalid (.depth _) => depthRule
+  | .invalid _ => syntaxRule
+  | .pin .. => languagePinRule
+  | .schema error => error.rule
+
+def Refusal.span : Refusal → ByteSpan
+  | .size => ⟨byteLimit, byteLimit + 1⟩
+  | .invalid (.depth span) | .invalid (.malformed span) | .invalid (.redefined _ span) => span
+  | .pin _ span => span
+  | .schema error => error.span
+
+/-- Decode a manifest's text with `schema` in place of the selected version's: the composition
+`Concrete.Driver.Project.decodeManifest` performs. A missing pin is cited at the document
+(`⟨0, 0⟩`), an unsupported one at its value. -/
+def decodeWith (schema : Schema) (text : String) : Except Refusal Settings := do
+  unless decide (SizeAccepted text.utf8ByteSize) do throw .size
+  let doc ← (parse depthLimit text).mapError .invalid
+  let pin ← (pin? doc).mapError .schema
+  let span := (pin.map Pin.span).getD ⟨0, 0⟩
+  let _ ← (selectLanguage supportedLanguage (.project (pin.map Pin.version))).mapError (.pin · span)
+  let some accepted := pin | throw (.pin .missing span)
+  (schema accepted doc).mapError .schema
 
 end ConcreteSpec.Project.Manifest
 
@@ -947,11 +1189,11 @@ end ConcreteSpec.Project.Manifest
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.pin?.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.schemaOf?.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.schemaV0_1.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.schemaV0_1At.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.Entry.under.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.document.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.dottedPrefixes.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.escape._sparseCasesOn_1.else_eq
-#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.instDecidableSchemaItemKnown._aux_1.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.instDecidableSchemaItemKnown.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.key.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.hex.eq_1

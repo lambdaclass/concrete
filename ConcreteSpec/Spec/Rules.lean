@@ -1,5 +1,4 @@
 import ConcreteSpec.Spec.Manifest
-import ConcreteSpec.Spec.ManifestPolicy
 import ConcreteSpec.Spec.ProjectPolicy
 import ConcreteSpec.Spec.BackendPolicy
 import ConcreteSpec.Spec.Accounting
@@ -75,17 +74,17 @@ def slice0Rules : List RuleId :=
 a slice 1 rule is adding it here: the ownership, wildcard, abort-readiness and whole-program
 admission rules its Core refusals cite (`StageInterface.CoreContext.rule` for the returning and
 aborting contexts), the struct declaration rule of its preparation, the mandatory language-rules
-pin with its value rule (R-0603), the predictable policy's clause judgment (R-0576) and the rules of
-its `[policy]` table (`Manifest.PolicyItemKnown`, `PolicyClauseValueAccepted`,
-`MaxStackBytesAccepted`; R-0589). -/
+pin with its value rule (R-0603), the predictable policy's clause judgment (R-0576) and the value
+rules of its `[policy]` table (`Manifest.PolicyClauseValueAccepted`, `MaxStackBytesAccepted`;
+R-0589). The table's items are judged by `Manifest.SchemaItemKnown`, registered with the manifest
+rules. -/
 def slice1Rules : List RuleId :=
   [⟨``OwnershipRule.FreshBinder, 1⟩, ⟨``OwnershipRule.FreshPattern, 1⟩,
    ⟨``OwnershipRule.ReadAllowed, 1⟩, ⟨``OwnershipRule.ReturnDischarged, 1⟩,
    ⟨``WildcardPermitted, 1⟩, ⟨``AbortReady, 1⟩, ⟨``ProgramPermitted, 1⟩,
    Surface1.structDeclaredRule, Project.languagePinRule,
    Project.Manifest.languageRulesVersionValueRule, Project.clauseRule,
-   Project.Manifest.policyItemRule, Project.Manifest.policyClauseValueRule,
-   Project.Manifest.maxStackBytesRule]
+   Project.Manifest.policyClauseValueRule, Project.Manifest.maxStackBytesRule]
 
 /-- Diagnostic rule identities, in specification order. Each judgment delegates to its owning
 definition; registration adds no language policy. -/
@@ -113,6 +112,9 @@ which revision 2's recognizer refused as malformed first.
 SchemaItemKnown@2 knows the root key `language-rules-version` and no longer sets `[policy]` and
 `[assumptions]` apart as pending (docs/decisions.md#decided-2026-12-06-language-rules-pin).
 SchemaItemKnown@3 also judges arrays of tables (`Manifest.Item.arrayTable`), none known in 0.1.
+SchemaItemKnown@4 knows the `[policy]` table and the policy keys a stage admits; at the stage that
+admits none it knows exactly revision 3's items
+(docs/decisions.md#decided-2026-12-11-slice1-manifest-and-suite).
 SyntaxAccepted@2 accepts every TOML 1.0.0 integer form (`Manifest.integer?`: underscores between
 digits, `0x`, `0o` and `0b`), where revision 1 accepted only signed decimal digits.
 SyntaxAccepted@3 accepts the whole TOML 1.0.0 grammar within the bounds: floats
@@ -127,7 +129,7 @@ def retiredRuleIds : List RuleId :=
    ⟨`ConcreteSpec.Project.Manifest.SchemaItemKnown, 1⟩, ⟨`ConcreteSpec.Project.Manifest.SyntaxAccepted, 1⟩,
    ⟨`ConcreteSpec.Project.Manifest.DepthAccepted, 2⟩, ⟨`ConcreteSpec.Project.Manifest.SchemaItemKnown, 2⟩,
    ⟨`ConcreteSpec.Project.Manifest.SyntaxAccepted, 2⟩,
-   ⟨`ConcreteSpec.Project.TableVersionsAccepted, 1⟩]
+   ⟨`ConcreteSpec.Project.TableVersionsAccepted, 1⟩, ⟨`ConcreteSpec.Project.Manifest.SchemaItemKnown, 3⟩]
 
 /-- A rule reference whose exact name and revision occur in the registry. -/
 abbrev RegisteredRule := { rule : RuleId // rule ∈ registeredRules }
