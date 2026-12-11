@@ -1550,22 +1550,30 @@ done
 
 # A judge reads only a whole observation (bounded_observed, bounded_record): with one of the files
 # observe writes missing (an observer killed before it wrote it, a disk that filled), its status
-# empty, or a status observe never writes, it judges nothing: exit 3 and a `tool-failed
-# observation` record naming that file (here in a log of the control's own), never a pass or a
-# difference. Each starts from the exact match judge accepts above.
-for whole in status stdout stderr empty-status unknown-status; do
+# empty, a status observe never writes, or a status no run has (999; 134 written 0134), or the
+# expected status 999, it judges nothing: exit 3 and a `tool-failed observation` record naming
+# that file (here in a log of the control's own), never a pass or a difference. Each starts from
+# the exact match judge accepts above (the expected status 999 with an observed 999 too).
+for whole in status stdout stderr empty-status unknown-status status-999 zero-status expected-999; do
   o=$(forge "whole-$whole" 134 'concrete: trap: x\n' '')
+  e_whole=$e
   case "$whole" in
     empty-status) : >"$o.status"; record="malformed: $o.status"; what="an empty status" ;;
     unknown-status)
       echo unsupported-profile >"$o.status"; record="malformed: $o.status"; what="a status observe never writes" ;;
+    status-999) echo 999 >"$o.status"; record="malformed: $o.status"; what="status 999" ;;
+    zero-status) echo 0134 >"$o.status"; record="malformed: $o.status"; what="status 0134" ;;
+    expected-999)
+      e_whole="$work/ctl/judge-999"; mkdir -p "$e_whole"
+      echo 999 >"$e_whole/status"; printf 'concrete: trap: x\n' >"$e_whole/stderr"; echo 999 >"$o.status"
+      record="malformed: $e_whole/status"; what="the expected status 999" ;;
     *) rm -- "$o.$whole"; record="missing: $o.$whole"; what="a missing $whole file" ;;
   esac
   judge_rc=0
   (
     BOUNDED_GATE_LOG="$work/ctl/whole-$whole.log"
     : >"$BOUNDED_GATE_LOG"
-    judge "$e" "$o" || true
+    judge "$e_whole" "$o" || true
     echo judged
   ) >"$work/ctl/whole-$whole.out" 2>&1 || judge_rc=$?
   if [ "$judge_rc" = 3 ] && has_match -Fx "tool-failed observation $record" <"$work/ctl/whole-$whole.log" &&
@@ -1576,6 +1584,43 @@ for whole in status stdout stderr empty-status unknown-status; do
     check_failed "judge: observation with $what"
   fi
 done
+
+# A capture that is not delivered whole is no observation (bounded_run, observe): an executable
+# that writes one byte on stdout and exits 0, observed with bounded_run's copy of its stdout sent
+# to /dev/full (a full disk: `cat` fails with ENOSPC; the shim changes only that destination),
+# leaves no observation and a `capture-failed` record in the gate's log (here a log of the
+# control's own), and judge is INCOMPLETE (exit 3, its stderr missing); observed without the shim,
+# the same run is judged a difference (its stray stdout byte).
+mkdir -p "$work/ctl/capture"
+printf '#!/bin/sh\nprintf x\n' >"$work/ctl/capture/stdout-byte"
+chmod +x "$work/ctl/capture/stdout-byte"
+echo 0 >"$work/ctl/capture/status"; : >"$work/ctl/capture/stderr"
+capture_rc=0
+(
+  BOUNDED_GATE_LOG="$work/ctl/capture/full.log"
+  : >"$BOUNDED_GATE_LOG"
+  cat() {
+    case "${1:-}" in
+      "$BOUNDED_DIR"/run.*/out) command cat "$@" >/dev/full ;;
+      *) command cat "$@" ;;
+    esac
+  }
+  observe "$work/ctl/capture/stdout-byte" "$work/ctl/capture/full" 10 20
+  judge "$work/ctl/capture" "$work/ctl/capture/full" || true
+  echo judged
+) >"$work/ctl/capture/full.out" 2>&1 || capture_rc=$?
+delivered_rc=0
+observe "$work/ctl/capture/stdout-byte" "$work/ctl/capture/delivered" 10 20
+judge "$work/ctl/capture" "$work/ctl/capture/delivered" || delivered_rc=$?
+if [ "$capture_rc" = 3 ] && has_match -E '^capture-failed .*\(exit 0\)' <"$work/ctl/capture/full.log" &&
+    has_match -Fx "tool-failed observation missing: $work/ctl/capture/full.stderr" <"$work/ctl/capture/full.log" &&
+    ! has_match -Fx judged <"$work/ctl/capture/full.out" && [ "$delivered_rc" = 1 ]; then
+  echo "ok   judge: a stdout whose copy fails (a full disk) is INCOMPLETE; delivered, the same run differs"
+else
+  cat "$work/ctl/capture/full.out"
+  echo "FAIL judge: a failed stdout copy gave status $capture_rc (delivered: $delivered_rc), not INCOMPLETE"
+  check_failed "judge: failed stdout copy"
+fi
 
 # Isolate the intentional watchdog failure from the gate's own bounded log.
 (

@@ -942,9 +942,6 @@ fi
 for spec in \
     "wrong-status|exit|0|none|$exact_trap_line\n|" \
     "signal-sigabrt|signal|none|$sigabrt_num|$exact_trap_line\n|" \
-    "inconsistent-signal-status|signal|134|$sigabrt_num|$exact_trap_line\n|" \
-    "inconsistent-exit-signal|exit|134|$sigabrt_num|$exact_trap_line\n|" \
-    "status-out-of-range|exit|256|none|$exact_trap_line\n|" \
     "no-newline|exit|134|none|$exact_trap_line|" \
     "extra-newline|exit|134|none|$exact_trap_line\n\n|" \
     "wrong-site|exit|134|none|$wrong_site_line\n|" \
@@ -960,15 +957,33 @@ for spec in \
   fi
 done
 
-# The judge reads only a whole observation (bounded_observed, bounded_record): with one of the
-# files dual_route_observe writes missing (an observer killed before it wrote it, a disk that
-# filled), or its status empty, it judges nothing: exit 3 and a `tool-failed observation` record
-# naming that file (here in a log of the control's own), never a pass or a difference. Each starts
-# from the exact observation the judge accepts above.
-for whole in reason status signal stdout stderr empty-status; do
+# The judge reads only a whole observation (bounded_observed, bounded_record,
+# _dual_route_whole_term): with one of the files dual_route_observe writes missing (an observer
+# killed before it wrote it, a disk that filled), its status empty or written with a leading zero,
+# or a termination no run has (an exit with a signal, among them status 0 with signal 6; a signal
+# with a status; status 256; signal 127), it judges nothing: exit 3 and a `tool-failed
+# observation` record naming those files (here in a log of the control's own), never a pass or a
+# difference. Each starts from the exact observation the judge accepts above.
+for whole in reason status signal stdout stderr empty-status zero-status exit-signal \
+    exit-0-signal-6 signal-status status-256 signal-127; do
   wprefix=$(forge_obs "whole-$whole" exit 134 none "$exact_trap_line\n" '')
+  terms="$wprefix.{reason,status,signal}"
   case "$whole" in
     empty-status) : >"$wprefix.status"; record="malformed: $wprefix.status"; what="an empty status" ;;
+    zero-status) echo 0134 >"$wprefix.status"; record="malformed: $wprefix.status"; what="status 0134" ;;
+    exit-signal)
+      echo "$sigabrt_num" >"$wprefix.signal"
+      record="malformed: $terms (exit 134 $sigabrt_num)"; what="an exit 134 with signal $sigabrt_num" ;;
+    exit-0-signal-6)
+      echo 0 >"$wprefix.status"; echo 6 >"$wprefix.signal"
+      record="malformed: $terms (exit 0 6)"; what="an exit 0 with signal 6" ;;
+    signal-status)
+      echo signal >"$wprefix.reason"; echo "$sigabrt_num" >"$wprefix.signal"
+      record="malformed: $terms (signal 134 $sigabrt_num)"; what="a signal with status 134" ;;
+    status-256) echo 256 >"$wprefix.status"; record="malformed: $wprefix.status"; what="status 256" ;;
+    signal-127)
+      echo signal >"$wprefix.reason"; echo none >"$wprefix.status"; echo 127 >"$wprefix.signal"
+      record="malformed: $terms (signal none 127)"; what="signal 127" ;;
     *) rm -- "$wprefix.$whole"; record="missing: $wprefix.$whole"; what="a missing $whole file" ;;
   esac
   judge_rc=0
@@ -986,6 +1001,46 @@ for whole in reason status signal stdout stderr empty-status; do
     no "judge: an observation with $what gave status $judge_rc, not INCOMPLETE"
   fi
 done
+
+# A capture that is not delivered whole is no observation (bounded_run, dual_route_observe): an
+# executable that writes one byte on stdout and exits 0, observed with bounded_run's copy of its
+# stdout sent to /dev/full (a full disk: `cat` fails with ENOSPC; the shim changes only that
+# destination), leaves no observation and a `capture-failed` record in the gate's log (here a log
+# of the control's own), and the judge is INCOMPLETE (exit 3, its stderr missing); observed
+# without the shim, the same run is judged a difference (its stray stdout byte).
+capture_ctl="$work/ctl/capture"
+mkdir -p "$capture_ctl/expect"
+printf '#!/bin/sh\nprintf x\n' >"$capture_ctl/stdout-byte"
+chmod +x "$capture_ctl/stdout-byte"
+printf 'exit\n' >"$capture_ctl/expect/reason"
+printf '0\n' >"$capture_ctl/expect/status"
+printf 'none\n' >"$capture_ctl/expect/signal"
+: >"$capture_ctl/expect/stderr"
+capture_rc=0
+(
+  BOUNDED_GATE_LOG="$capture_ctl/full.log"
+  : >"$BOUNDED_GATE_LOG"
+  cat() {
+    case "${1:-}" in
+      "$BOUNDED_DIR"/run.*/out) command cat "$@" >/dev/full ;;
+      *) command cat "$@" ;;
+    esac
+  }
+  dual_route_observe "$capture_ctl/stdout-byte" "$capture_ctl/full"
+  dual_route_judge "$capture_ctl/expect" "$capture_ctl/full" || true
+  echo judged
+) >"$capture_ctl/full.out" 2>&1 || capture_rc=$?
+delivered_rc=0
+dual_route_observe "$capture_ctl/stdout-byte" "$capture_ctl/delivered"
+dual_route_judge "$capture_ctl/expect" "$capture_ctl/delivered" || delivered_rc=$?
+if [ "$capture_rc" = 3 ] && has_match -E '^capture-failed .*\(exit 0\)' <"$capture_ctl/full.log" &&
+    has_match -Fx "tool-failed observation missing: $capture_ctl/full.stderr" <"$capture_ctl/full.log" &&
+    ! has_match -Fx judged <"$capture_ctl/full.out" && [ "$delivered_rc" = 1 ]; then
+  ok "judge: a stdout whose copy fails (a full disk) is INCOMPLETE; delivered, the same run differs"
+else
+  dual_route_show "judge on an observation whose stdout copy failed" "$capture_ctl/full.out"
+  no "judge: a failed stdout copy gave status $capture_rc (delivered: $delivered_rc), not INCOMPLETE"
+fi
 
 printf 'runner-failed\n' >"$judge_ctl/reason"
 printf 'none\n' >"$judge_ctl/status"

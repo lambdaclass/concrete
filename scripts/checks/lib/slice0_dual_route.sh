@@ -1722,19 +1722,25 @@ dual_route_observe() {
   if bounded_is_incomplete "$rc"; then
     # `incomplete` (a timeout) is an observation a control may expect; `runner-failed`,
     # `launch-failed` and `interrupted` (the observer itself ended from outside) are not, and
-    # bounded_run has logged them, so the harness is INCOMPLETE.
+    # bounded_run has logged them, so the harness is INCOMPLETE. `capture-failed` (the streams
+    # were not delivered whole, which bounded_run has logged too) is no observation at all: none
+    # of its files is left for the judge, which is then INCOMPLETE (bounded_observed).
     rm -f -- "$meta"
-    bounded_outcome >"$out_prefix.reason"
-    printf '%s\n' none >"$out_prefix.status"
-    printf '%s\n' none >"$out_prefix.signal"
-    return 0
+    obs_reason=$(bounded_outcome)
+    if [ "$obs_reason" = capture-failed ]; then
+      rm -f -- "$out_prefix.stdout" "$out_prefix.stderr"
+      return 0
+    fi
+    obs_status=none
+    obs_signal=none
+  else
+    # The class was `ok`: the observer wrote one valid record (dual_route_observer_meta).
+    IFS=$'\t' read -r obs_reason obs_status obs_signal extra <"$meta"
+    rm -f -- "$meta"
   fi
-  # The class was `ok`: the observer wrote one valid record (dual_route_observer_meta).
-  IFS=$'\t' read -r obs_reason obs_status obs_signal extra <"$meta"
-  printf '%s\n' "$obs_reason" >"$out_prefix.reason"
-  printf '%s\n' "$obs_status" >"$out_prefix.status"
-  printf '%s\n' "$obs_signal" >"$out_prefix.signal"
-  rm -f -- "$meta"
+  # A record that cannot be written is logged and left absent (bounded_put): INCOMPLETE as above.
+  bounded_put "$out_prefix.reason" "$obs_reason" && bounded_put "$out_prefix.status" "$obs_status" &&
+    bounded_put "$out_prefix.signal" "$obs_signal" || true
 }
 
 _dual_route_valid_term() {
@@ -1746,7 +1752,8 @@ _dual_route_valid_term() {
       [[ "$status" =~ ^[0-9]+$ ]] && [ "$status" -le 255 ] && [ "$sig" = none ]
       ;;
     signal)
-      [ "$status" = none ] && [[ "$sig" =~ ^[1-9][0-9]*$ ]]
+      # A terminating signal is 7 bits of a wait status, 0x7f marking a stopped process: 1 to 126.
+      [ "$status" = none ] && [[ "$sig" =~ ^[1-9][0-9]*$ ]] && [ "$sig" -le 126 ]
       ;;
     incomplete)
       [ "$status" = none ] && [ "$sig" = none ]
@@ -1781,13 +1788,30 @@ dual_route_observer_class() {
   else echo tool-failure; fi
 }
 
+# _dual_route_whole_term FILES REASON STATUS SIGNAL: the termination the records FILES name hold is one dual_route_observe writes: an end the observer saw (_dual_route_valid_term), or
+# a run bounded_run did not finish (`runner-failed`, `launch-failed`, `interrupted`, which it has
+# logged; with no status and no signal). Any other tuple (an exit with a signal, a status above
+# 255, a signal with a status, a signal above 126) is no observation: logged as malformed and
+# exit 3, never a pass or a difference.
+_dual_route_whole_term() {
+  case "$2" in
+    runner-failed|launch-failed|interrupted) [ "$3" = none ] && [ "$4" = none ] && return 0 ;;
+    *) _dual_route_valid_term "$2" "$3" "$4" && return 0 ;;
+  esac
+  printf 'tool-failed observation malformed: %s (%s %s %s)\n' \
+    "$1" "$2" "$3" "$4" >>"$BOUNDED_GATE_LOG"
+  echo "INCOMPLETE: $1 records no possible end ($2, status $3, signal $4): not a pass and not a failed check" >&2
+  exit 3
+}
+
 # dual_route_judge EXPECTED_DIR OBS_PREFIX
 # Requires a valid termination reason (exit, signal, or explicit incomplete;
 # never runner-failed), consistent separate status and signal fields,
 # byte-identical reason/status/signal/stderr, and strictly empty stdout.
 # Every file it reads must be there, and each reason, status and signal must be one record of the
-# form dual_route_observe writes (bounded_observed, bounded_record): a missing, unreadable or
-# malformed one is INCOMPLETE (exit 3), never a pass or a difference.
+# form dual_route_observe writes (bounded_observed, bounded_record), and together a termination it
+# writes (_dual_route_whole_term): a missing, unreadable or malformed one, or an impossible
+# termination, is INCOMPLETE (exit 3), never a pass or a difference.
 dual_route_judge() {
   local expected_dir=$1
   local obs_prefix=$2
@@ -1800,11 +1824,13 @@ dual_route_judge() {
   local obs_signal=""
   bounded_observed "$expected_dir/stderr" "$obs_prefix.stderr" "$obs_prefix.stdout"
   bounded_record exp_reason "$expected_dir/reason" "$reasons"
-  bounded_record exp_status "$expected_dir/status" 'none|[0-9]{1,3}'
+  bounded_record exp_status "$expected_dir/status" "none|$bounded_status_ere"
   bounded_record exp_signal "$expected_dir/signal" 'none|[0-9]{1,3}'
   bounded_record obs_reason "$obs_prefix.reason" "$reasons"
-  bounded_record obs_status "$obs_prefix.status" 'none|[0-9]{1,3}'
+  bounded_record obs_status "$obs_prefix.status" "none|$bounded_status_ere"
   bounded_record obs_signal "$obs_prefix.signal" 'none|[0-9]{1,3}'
+  _dual_route_whole_term "$expected_dir/{reason,status,signal}" "$exp_reason" "$exp_status" "$exp_signal"
+  _dual_route_whole_term "$obs_prefix.{reason,status,signal}" "$obs_reason" "$obs_status" "$obs_signal"
   _dual_route_valid_term "$exp_reason" "$exp_status" "$exp_signal" &&
     _dual_route_valid_term "$obs_reason" "$obs_status" "$obs_signal" &&
     bounded_compare cmp -s "$expected_dir/reason" "$obs_prefix.reason" &&

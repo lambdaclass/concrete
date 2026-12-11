@@ -34,10 +34,14 @@
 #     126 or 127 of an executable started through a dynamic loader or an interpreter, which may
 #     be theirs). A launch failure and an interruption are logged (`launch-failed`,
 #     `interrupted`) in the gate's log (BOUNDED_GATE_LOG, whatever BOUNDED_LOG a caller set), so
-#     the gate is INCOMPLETE: a status is CMD's only when CMD ran and ended by itself. SECS and RETRY_SECS are positive decimal seconds. A command may itself exit
+#     the gate is INCOMPLETE: a status is CMD's only when CMD ran and ended by itself. With the
+#     runner, CMD's stdout and stderr are captured in files and copied to bounded_run's own
+#     streams once CMD has ended; a copy that fails (a full disk, a closed pipe) delivered less
+#     than CMD wrote, so it too returns 124 and is logged (`capture-failed`) in the gate's log:
+#     a status is returned only with both streams delivered whole. SECS and RETRY_SECS are positive decimal seconds. A command may itself exit
 #     124, so test with `bounded_is_incomplete "$rc"`, which also reads the outcome bounded_run
 #     recorded (`bounded_outcome` names which: `done`, `incomplete`, `runner-failed`,
-#     `launch-failed` or `interrupted`) (this works across `( cd dir && bounded_run ... )` subshells; run one bounded_run
+#     `launch-failed`, `interrupted` or `capture-failed`) (this works across `( cd dir && bounded_run ... )` subshells; run one bounded_run
 #     at a time per sourcing). RETRY_SECS defaults to BOUNDED_RETRY_FACTOR (2) times SECS.
 #   bounded_summary
 #     Lists this gate's recovered and incomplete runs; gates print it before their final tally.
@@ -73,6 +77,13 @@
 #     value outside ERE) or a read that fails is no record: `tool-failed observation malformed: FILE` in the gate's log and exit 3.
 #     Runs in the caller's shell (never inside `$(...)`, where its exit would end only that
 #     subshell).
+#   bounded_status_ere
+#     The ERE of an exit status in a record (for bounded_record): 0 to 255, no leading zeros.
+#   bounded_put FILE VALUE
+#     Writes VALUE and a newline as FILE, the one record bounded_record reads. A write that fails
+#     (a full disk) leaves no FILE, appends `capture-failed record FILE` to the gate's log and
+#     returns 1, so a judge that reads FILE is INCOMPLETE (bounded_observed), never handed a
+#     stale or truncated record.
 #   bounded_inventory_holds DIR INVENTORY [NAME...]
 #     Whether the regular file INVENTORY (a path) is byte for byte the SHA-256 inventory of the
 #     regular files NAME... of DIR in that order (without NAME, the names INVENTORY lists, as
@@ -182,14 +193,15 @@ fi
 bounded_is_incomplete() {
   [ "$1" = 124 ] || return 1
   case "$(cat "$BOUNDED_OUTCOME_FILE" 2>/dev/null)" in
-    incomplete|runner-failed|launch-failed|interrupted) return 0 ;;
+    incomplete|runner-failed|launch-failed|interrupted|capture-failed) return 0 ;;
     *) return 1 ;;
   esac
 }
 
 # bounded_outcome: how the last bounded_run ended: `done` (CMD ran and ended by itself: its
 # status is its own), `incomplete` (timed out twice), `runner-failed` (no outcome reported),
-# `launch-failed` (CMD never ran) or `interrupted` (a signal from outside or a loader's status).
+# `launch-failed` (CMD never ran), `interrupted` (a signal from outside or a loader's status) or
+# `capture-failed` (CMD ended, but its captured stdout or stderr was not delivered whole).
 bounded_outcome() {
   cat "$BOUNDED_OUTCOME_FILE" 2>/dev/null || echo runner-failed
 }
@@ -260,8 +272,15 @@ bounded_run() {
     echo runner-failed > "$BOUNDED_OUTCOME_FILE"
     echo "runner-failed ${secs}s $*" >> "$BOUNDED_LOG"
     rc=124
+  elif ! cat "$tmp/out" || ! cat "$tmp/err" >&2; then
+    # CMD ended by itself, but its captured stdout or stderr was not delivered whole (a full
+    # disk, a closed pipe): what a caller reads is not what CMD wrote, so there is no observation,
+    # and its status is not returned.
+    echo "bounded_run: delivering the captured output failed for: $*" >&2
+    echo capture-failed > "$BOUNDED_OUTCOME_FILE"
+    echo "capture-failed ${secs}s ($outcome) $*" >> "$BOUNDED_GATE_LOG"
+    rc=124
   else
-    cat "$tmp/out"; cat "$tmp/err" >&2
     case "$outcome" in
       "signal "*) rc=$((128 + ${outcome#signal })) ;;
       *) rc="${outcome#exit }" ;;
@@ -275,17 +294,17 @@ bounded_run() {
 bounded_summary() {
   local nrec ninc
   nrec=$(grep -c '^recovered' "$BOUNDED_LOG" 2>/dev/null || true); nrec=${nrec:-0}
-  ninc=$(grep -c '^incomplete\|^runner-failed\|^launch-failed\|^interrupted\|^tool-failed' "$BOUNDED_LOG" 2>/dev/null || true); ninc=${ninc:-0}
+  ninc=$(grep -c '^incomplete\|^runner-failed\|^launch-failed\|^interrupted\|^capture-failed\|^tool-failed' "$BOUNDED_LOG" 2>/dev/null || true); ninc=${ninc:-0}
   [ "$nrec" -gt 0 ] || [ "$ninc" -gt 0 ] || return 0
-  echo "Bounded runs: $nrec recovered (timed out, then completed alone), $ninc incomplete (timed out twice, the runner failed, a command never ran or was interrupted, or a tool failed):"
+  echo "Bounded runs: $nrec recovered (timed out, then completed alone), $ninc incomplete (timed out twice, the runner failed, a command never ran or was interrupted, its output was not delivered, or a tool failed):"
   sed 's/^/  /' "$BOUNDED_LOG"
 }
 
 # bounded_incomplete: whether the gate's log records an incomplete run, a command that never ran
-# or was interrupted, or a failed tool. The EXIT traps of the gates that source this file call it to exit 3
+# or was interrupted, output that was not delivered (`capture-failed`), or a failed tool. The EXIT traps of the gates that source this file call it to exit 3
 # (INCOMPLETE).
 bounded_incomplete() {
-  grep -Eqs '^(incomplete|runner-failed|launch-failed|interrupted|tool-failed) ' "$BOUNDED_GATE_LOG"
+  grep -Eqs '^(incomplete|runner-failed|launch-failed|interrupted|capture-failed|tool-failed) ' "$BOUNDED_GATE_LOG"
 }
 
 bounded_tool_class() {
@@ -335,6 +354,17 @@ bounded_record() {
   printf 'tool-failed observation malformed: %s\n' "$2" >>"$BOUNDED_GATE_LOG"
   echo "INCOMPLETE: observation file $2 holds no record: not a pass and not a failed check" >&2
   exit 3
+}
+
+# bounded_status_ere: an exit status as a record holds it: 0 to 255, without leading zeros.
+bounded_status_ere='[0-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5]'
+
+bounded_put() {
+  printf '%s\n' "$2" >"$1" && return 0
+  rm -f -- "$1"
+  printf 'capture-failed record %s\n' "$1" >>"$BOUNDED_GATE_LOG"
+  echo "INCOMPLETE: writing the observation record $1 failed: no record" >&2
+  return 1
 }
 
 bounded_digests() {
@@ -514,8 +544,8 @@ bounded_watchdog() {
 bounded_gate_status() {
   local ninc
   bounded_summary
-  ninc=$(grep -c '^incomplete\|^runner-failed\|^launch-failed\|^interrupted\|^tool-failed' "$BOUNDED_LOG" 2>/dev/null || true); ninc=${ninc:-0}
-  [ "$ninc" -eq 0 ] || echo "INCOMPLETE: $ninc command(s) timed out twice, lost their runner, never ran or failed as tools: this run is incomplete, not passed"
+  ninc=$(grep -c '^incomplete\|^runner-failed\|^launch-failed\|^interrupted\|^capture-failed\|^tool-failed' "$BOUNDED_LOG" 2>/dev/null || true); ninc=${ninc:-0}
+  [ "$ninc" -eq 0 ] || echo "INCOMPLETE: $ninc command(s) timed out twice, lost their runner, never ran, did not deliver their output or failed as tools: this run is incomplete, not passed"
   rm -rf "$BOUNDED_DIR"
   [ "$ninc" -eq 0 ]
 }

@@ -22,7 +22,10 @@
 #     128+S for a signal S it raised itself; `incomplete` for a timeout, `runner-failed` for a lost
 #     runner, `launch-failed` when EXE never ran, `interrupted` when its end was not its own: a
 #     signal from outside, or exit 126 or 127 through a loader or interpreter; bounded_run logs
-#     the last two in the gate's log, so the gate is INCOMPLETE), OUT.stdout, OUT.stderr;
+#     the last two in the gate's log, so the gate is INCOMPLETE), OUT.stdout, OUT.stderr; when
+#     the streams were not delivered whole (bounded_run's `capture-failed`) or the status could
+#     not be written (bounded_put), both logged in the gate's log, the files it could not
+#     complete are absent, so a judge is INCOMPLETE;
 #   judge EXPECTED_DIR OBS: the observation OBS.* equals the expectation, byte for byte: 0 equal,
 #     1 different; an observation or expectation file that is missing, unreadable or malformed
 #     (bounded_observed, bounded_record), or a comparison that could not read its inputs
@@ -164,28 +167,37 @@ observe() {
   local rc=0
   local mem=${5:-1024}
   local envs=("${@:6}")
+  local outcome
+  # No file of an earlier observation under OUT survives into this one.
+  rm -f -- "$2.status" "$2.stdout" "$2.stderr"
   # The runner itself starts EXE (bounded_run -m): a status is EXE's only when EXE ran.
   (
     for assignment in ${envs[@]+"${envs[@]}"}; do export "${assignment?}"; done
     bounded_run -i /dev/null -m "$mem" -r "$4" "$3" -- "$1"
   ) >"$2.stdout" 2>"$2.stderr" || rc=$?
-  if bounded_is_incomplete "$rc"; then
-    bounded_outcome >"$2.status"
-  else
-    echo "$rc" >"$2.status"
+  if bounded_is_incomplete "$rc"; then outcome=$(bounded_outcome); else outcome=$rc; fi
+  if [ "$outcome" = capture-failed ]; then
+    # EXE's streams were not delivered whole (bounded_run logged it): no observation, so none of
+    # its files is left for a judge, which is then INCOMPLETE (bounded_observed).
+    rm -f -- "$2.stdout" "$2.stderr"
+    return 0
   fi
+  # A status that cannot be written is logged and left absent (bounded_put): INCOMPLETE as above.
+  bounded_put "$2.status" "$outcome" || true
 }
 
 # judge EXPECTED_DIR OBS_PREFIX: 0 when the observation (OBS_PREFIX.status, .stderr, .stdout, as
 # observe writes them) is the expected one: a status the program ended with or `incomplete`, equal
 # to EXPECTED_DIR/status, stderr byte for byte, and no stdout; 1 when it differs. Every file it
-# reads must be there and the status must be a record observe writes (bounded_observed,
-# bounded_record): a missing, unreadable or malformed one is INCOMPLETE (exit 3), never a pass or
-# a difference.
+# reads must be there and both statuses must be a record observe writes (bounded_observed,
+# bounded_record; a number is a wait status, 0 to 255 without leading zeros): a missing,
+# unreadable or malformed one is INCOMPLETE (exit 3), never a pass or a difference.
 judge() {
-  local status
-  bounded_observed "$1/status" "$1/stderr" "$2.stderr" "$2.stdout"
-  bounded_record status "$2.status" '[0-9]{1,3}|incomplete|runner-failed|launch-failed|interrupted'
+  local status expected
+  local statuses="$bounded_status_ere|incomplete|runner-failed|launch-failed|interrupted"
+  bounded_observed "$1/stderr" "$2.stderr" "$2.stdout"
+  bounded_record expected "$1/status" "$statuses"
+  bounded_record status "$2.status" "$statuses"
   [[ "$status" = incomplete || "$status" =~ ^[0-9]+$ ]] &&
     bounded_compare cmp -s "$1/status" "$2.status" && bounded_compare cmp -s "$1/stderr" "$2.stderr" &&
     [ ! -s "$2.stdout" ]
