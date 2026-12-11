@@ -555,9 +555,12 @@ def checkHeader (p : Profile) (size : Nat) (field : Nat → Nat → Nat) : Excep
     .error .badProgramHeaderTable
   else .ok ()
 
-/-- Parse a static ELF64 executable from its size and a little-endian reader. Only the ELF header
-and the program-header table are read. -/
-def parseWith (p : Profile) (size : Nat) (field : Nat → Nat → Nat) : Except Refusal Headers := do
+/-- The reader's rules in order, with the overlap rule applied when `overlapRule` holds. The reader
+is `parseWith`, which applies every rule (`overlapRule := true`); the ELF controls evaluate this
+same body without the overlap rule to show that no other rule refuses an overlap control's input
+(`ConcreteChecks.NativeImage.ElfControls.overlap_isolated`). -/
+def parseUnder (overlapRule : Bool) (p : Profile) (size : Nat) (field : Nat → Nat → Nat) :
+    Except Refusal Headers := do
   checkHeader p size field
   let phoff := field 32 8
   let phnum := field 56 2
@@ -571,9 +574,10 @@ def parseWith (p : Profile) (size : Nat) (field : Nat → Nat → Nat) : Except 
   let phdrRow ← single? PT_PHDR rs
   let tls ← single? PT_TLS rs
   if loads.isEmpty then throw .noLoadSegment
-  match firstOverlap p.pageSize 0 loads with
-  | some (i, j) => throw (.overlap i j)
-  | none => pure ()
+  if overlapRule then
+    match firstOverlap p.pageSize 0 loads with
+    | some (i, j) => throw (.overlap i j)
+    | none => pure ()
   if !loads.any (fun s => s.executable && s.fileContains entry) then
     throw (.entryNotExecutable entry)
   let address ← match headerTableAddress phoff (phnum * 56) loads with
@@ -582,6 +586,11 @@ def parseWith (p : Profile) (size : Nat) (field : Nat → Nat → Nat) : Except 
   if !phdrRowOk phoff (phnum * 56) address phdrRow then throw .badPhdrHeader
   if !tls.all (tlsOk p loads) then throw .badTls
   return ⟨entry, phoff, phnum, address, loads, stack, phdrRow, tls⟩
+
+/-- Parse a static ELF64 executable from its size and a little-endian reader. Only the ELF header
+and the program-header table are read. -/
+def parseWith (p : Profile) (size : Nat) (field : Nat → Nat → Nat) : Except Refusal Headers :=
+  parseUnder true p size field
 
 /-- A file's bytes, a profile and parsed headers. The structure carries no proof of acceptance;
 `parse` returns one only when `parseWith` accepts the bytes under the profile. -/
@@ -806,8 +815,8 @@ structure ParseFacts (p : Profile) (size : Nat) (field : Nat → Nat → Nat) (h
 
 theorem parseWith_facts {h : Headers} (ok : parseWith p size field = .ok h) :
     ParseFacts p size field h := by
-  unfold parseWith at ok
-  simp only [bind, Except.bind, pure, Except.pure] at ok
+  unfold parseWith parseUnder at ok
+  simp only [bind, Except.bind, pure, Except.pure, ite_true] at ok
   split at ok
   · contradiction
   · next u hhead =>
@@ -985,7 +994,7 @@ theorem parseWith_congr {f g : Nat → Nat → Nat}
           row 48 8 (by decide)]
       simp only [rows, hrow, ih (off + 56) (by omega) (by omega)]
   have table := hrows (g 32 8) (g 56 2) (Nat.le_refl _) (Nat.le_refl _)
-  unfold parseWith checkHeader
+  unfold parseWith parseUnder checkHeader
   simp only [fixed 32 8 (by decide), fixed 56 2 (by decide), fixed 24 8 (by decide),
     fixed 0 4 (by decide), fixed 4 1 (by decide), fixed 5 1 (by decide), fixed 6 1 (by decide),
     fixed 16 2 (by decide), fixed 18 2 (by decide), fixed 20 4 (by decide),

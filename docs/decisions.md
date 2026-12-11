@@ -139,6 +139,14 @@ the Lean definition; the statements are withdrawn, and this list records only wh
   documentation and the census's length, word-class wording and `mov` control (now
   `== some .clobbers`) state what they check. New definitions: `ElfControls.laterRulesAccept`, `overlapping`, `armOverlapping`;
   new theorem: `ElfControls.overlap_isolated`.
+- Round 20 (coordinator brief, on Codex's round-19 blocking finding): `laterRulesAccept` repeated
+  part of `parseWith`, so `overlap_isolated` could stay green while the reader refused the overlap
+  inputs for a second reason. The reader's body is now `Elf64.parseUnder overlapRule`, and
+  `parseWith` is `parseUnder true`; no rule or rule order changed. `overlap_isolated` states, for
+  each overlap input, that `parseWith` refuses it with `.overlap 0 1` and that `parseUnder false`
+  accepts it, and for each text-only move that `parseWith` refuses it with `.overlap 0 1` and
+  `parseUnder false` with `.entryNotExecutable` at the unmoved entry. `laterRulesAccept` is
+  deleted; new definitions: `Elf64.parseUnder`, `ElfControls.checkWithoutOverlap`.
 
 <a id="decided-2026-12-10-vendored-import-fidelity"></a>
 ## Decided 2026-12-10 — Vendored definitions under import fidelity
