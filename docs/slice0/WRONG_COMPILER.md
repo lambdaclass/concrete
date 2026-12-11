@@ -554,8 +554,9 @@ Controls:
   the `capture-failed` line for `exit 0` and `tool-failed observation missing` for the removed
   stderr, and no verdict may follow. Observed without the stand-in, the same run must be judged
   a difference (1, its stray byte). Reverting `bounded_run`'s check makes the judge pass (0);
-  reverting the observer's removal alone makes it exit 3 for a different record (a malformed
-  status `capture-failed`), which the control also refuses.
+  reverting the observers' removal alone makes it exit 3 for a different record (`judge`: the
+  status `capture-failed` malformed; `dual_route_judge`: the reason), which the control also
+  refuses. Both reverts were run on the same probe outside the harnesses.
 - `tests.sh`'s whole-observation controls add an observed status 999, an observed 0134, and an
   expected and observed 999 (round 10 passed that one). `dual_route_harness.sh`'s add a status
   0134, status 256, exit 134 with SIGABRT, exit 0 with signal 6, a signal with status 134, and
@@ -573,7 +574,11 @@ SSA-pass semantic theorem, the sealed re-pin) brought, among others, the zero-si
 module into the SSA metering build and the evaluators' new outcome forms. Conflicts were resolved keeping both sides: main's evaluator forms
 and new arguments, this branch's answer protocol (`compilerRefused`, `Concrete.CheckAnswer.Check`
 and `expectCheck` in `slice1_driver.lean`) and registered sites (`tests:ssa-metering-imports`
-with main's added module).
+with main's added module). #339 moved two mutants' sites, which `--check` then found 0 times;
+both are re-sited with the same intent: L3's `.ret` now carries its result (`| .ret a _ =>`), and
+S7 removes the renaming check where `buildSSAImage` now returns the SSA work it left, handing on
+`profile.maxSSAWork` instead (the mutated `ReferenceSSA.lean` elaborates). Their rows below were
+measured at the old sites and are not re-measured; `--check` passes with 102 tool sites.
 
 The verdict names the registered checks that fail (`seal`, `fixtures`, `rows`) and what the mutant
 does to programs:
