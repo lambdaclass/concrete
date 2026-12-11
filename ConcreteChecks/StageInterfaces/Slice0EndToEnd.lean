@@ -28,16 +28,6 @@ abbrev profile : Profile := Concrete.Slice0EndToEnd.LCBProfile .aarch64Macos 8 4
 
 abbrev passes : Passes slice0 profile := Concrete.Slice0EndToEnd.passes profile
 
-private theorem some_ok_of_isSome {ε α : Type} {x : Option (Except ε α)}
-    (h : (x.bind (·.toOption)).isSome = true) :
-    x = some (.ok ((x.bind (·.toOption)).get h)) := by
-  cases x with
-  | none => cases h
-  | some result =>
-    cases result with
-    | error _ => cases h
-    | ok _ => rfl
-
 private theorem run_next {A R B C : Type} (stage : Stage A R B) (rest : Pipeline B C) (x : A) {y : B}
     (h : stage.run x = .ok y) : (Pipeline.next stage rest).run x = rest.run y := by
   simp only [Pipeline.run, h]
@@ -58,7 +48,7 @@ private theorem lexRun : (registry passes).lexer.run source = .ok stream :=
   ConcreteChecks.except_ok_of_isSome lexed
 
 private theorem parseRun : (registry passes).parser.run stream = .ok ast :=
-  Concrete.Parse.KernelEval.parserEntry_run_of_sparse (some_ok_of_isSome parsedSparse)
+  Concrete.Parse.KernelEval.parserEntry_run_of_sparse (ConcreteChecks.option_ok_of_isSome parsedSparse)
 
 set_option maxRecDepth 8192 in
 private theorem compiled (route : Route) :

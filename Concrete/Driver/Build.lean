@@ -1,6 +1,7 @@
 import Concrete.Premises
 import Concrete.Driver.Project
 import Concrete.Driver.Registry
+import Concrete.Driver.Bytes
 import Concrete.Backend.StackBound.Slice0Check
 
 /-!
@@ -71,23 +72,27 @@ a build on the basis of LCB's internal `planFrame` body-frame number alone, and
 with `policyMaxStackBytes`). -/
 def selectBuild (source : FilePath) (backend : Option Interfaces.BackendKind)
     (target : ExceptT Refusal IO LCB.Target) : ExceptT Refusal IO Selection := do
-  let sourcePath ← liftExcept (Stages.Input.parsePath source.toString)
-  unless source.extension == some "con" do
-    throw (.usageError "expected a project-relative .con path")
-  let path ← toolIO "resolve source path" (IO.FS.realPath source)
-  let root ← toolIO "resolve project root" (IO.FS.realPath ".")
-  unless path == root / source do
-    throw (.usageError "source path must be canonical and project-relative")
-  -- The root manifest is read and resolved once, before compilation (`Driver.Project.resolve`, the
-  -- function certificate replay binds): it selects the language-rules version, the effective SSA
-  -- work limit (`budgets.ssa-work-ticks`), and the resolved policy budget (`[policy]
-  -- max-stack-bytes`, kept separate from `productionProfile.maxImageStackBytes`).
-  let resolution ← liftExcept <|
-    (← Driver.Project.checkInvocation (root / "Concrete.toml")).mapError Refusal.manifest
+  -- The loading is `BuildBytes.loadVia` with the CLI's reads, the one definition the byte roots
+  -- load through (`BuildBytes.load`, `BuildBytes.loadVia_reads`): admission of the argument's
+  -- bytes (path admission and the `.con` rule), the canonical-path check, the root manifest read
+  -- and resolved once before compilation (`Driver.Project.resolve`, the function certificate
+  -- replay binds: the language-rules version, the effective SSA work limit and the resolved
+  -- `[policy] max-stack-bytes`, kept separate from `productionProfile.maxImageStackBytes`), then
+  -- the source file's bytes as the project's only file.
+  let loaded ← BuildBytes.loadVia source.toString.toUTF8
+    (do
+      let path ← toolIO "resolve source path" (IO.FS.realPath source)
+      let root ← toolIO "resolve project root" (IO.FS.realPath ".")
+      unless path == root / source do
+        throw (.usageError "source path must be canonical and project-relative")
+      return (path, root))
+    (fun (_, root) => ExceptT.mk do
+      return (← Driver.Project.readManifest (root / "Concrete.toml")).mapError Refusal.manifest)
+    (fun (path, _) => toolIO "read source" (IO.FS.readBinFile path))
+  let resolution := loaded.resolution
+  let input := loaded.input
   let ssaWork := Driver.ssaWorkOf resolution.settings
   let policyMaxStackBytes := Driver.imageStackBytesOf resolution.settings
-  let bytes ← toolIO "read source" (IO.FS.readBinFile path)
-  let input ← liftExcept (Stages.Input.ofPath sourcePath bytes)
   -- Each backend's checked instance and claim are selected by the shared selection of build and
   -- replay (`Driver.selectClaim` over `Driver.cliClaims`), at the key and a full profile of its
   -- backend. The source phase of the first backend built runs first, at that backend's source

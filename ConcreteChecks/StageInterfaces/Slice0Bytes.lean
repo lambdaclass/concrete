@@ -6,15 +6,19 @@ import ConcreteChecks.KernelRefl
 Non-vacuity and controls of the slice-0 roots over the bytes `concrete build` reads
 (`Concrete.Driver.bytes_refines`).
 
-The positive witness is the production fixture `tests/slice0/answer.con`, read at elaboration
-(`include_str`), under the path `tests/slice0/answer.con` and in single-file mode (no
-`Concrete.toml`). The kernel evaluates the load (`BuildBytes.load`: path admission, the manifest's
+The positive witness is the production fixture `tests/slice0/answer.con`, its bytes written here
+(the front-end fuzzing gate requires them to equal the file's, `answer`), under the path
+`tests/slice0/answer.con` and in single-file mode (no `Concrete.toml`); `withManifest` is the same
+source with a `Concrete.toml` pinning the supported language-rules version. The kernel evaluates the load (`BuildBytes.load`: path admission, the manifest's
 resolution, the single-file project) and the run after the parser; the parser run comes from the
 certified sparse engine (`Driver.KernelEval.run_of_sparse`). The byte root then applies to the
 exact emitted LCB output of both routes, and the kernel-evaluated source run turns its refinement
 into a guarantee about the bytes: every terminating LCB execution returns 42.
 
 The controls each change one byte sequence of the positive witness and go through the same route:
+
+* `withManifest`: a present manifest pinning the supported version. The run succeeds through the
+  manifest's resolution, and every terminating LCB execution still returns 42.
 
 * `sum43`: the last source digit `2` becomes `3`. The run succeeds, and the root at those bytes
   makes every terminating LCB execution return 43, so the guarantee is about the bytes read.
@@ -35,23 +39,10 @@ open ConcreteSpec.Core ConcreteSpec.StageInterface ConcreteSpec.StageGrammar
 abbrev target : Backend.LCB.Target := .x86_64Linux
 
 /-- The production fixture's bytes as `concrete build tests/slice0/answer.con` reads them in
-single-file mode. -/
+single-file mode. The front-end fuzzing gate (`scripts/checks/compiler/frontend_fuzz.lean`) fails
+unless `source` equals the bytes of `tests/slice0/answer.con`. -/
 def answer : BuildBytes :=
-  ⟨"tests/slice0/answer.con".toUTF8, none, (include_str "../../tests/slice0/answer.con").toUTF8⟩
-
--- The fixture is the expected program, so the controls below change exactly one sequence of it.
-example : answer.source = "fn main() -> u8 { return 20 + 22; }\n".toUTF8 := by kernel_rfl
-
-universe u v in
-private theorem some_ok_of_isSome {ε : Type u} {α : Type v} {x : Option (Except ε α)}
-    (h : (x.bind (·.toOption)).isSome = true) :
-    x = some (.ok ((x.bind (·.toOption)).get h)) := by
-  cases x with
-  | none => cases h
-  | some result =>
-    cases result with
-    | error _ => cases h
-    | ok _ => rfl
+  ⟨"tests/slice0/answer.con".toUTF8, none, "fn main() -> u8 { return 20 + 22; }\n".toUTF8⟩
 
 /-! ## The route from bytes to a kernel-evaluated run -/
 
@@ -71,7 +62,7 @@ def Evaluated.ofSome {bytes : BuildBytes} {route : Route}
       (ssaWorkOf (bytes.load.toOption.get loaded).resolution.settings))) route
         (bytes.load.toOption.get loaded).input.stageSource).bind (·.toOption)).isSome = true) :
     Evaluated bytes route :=
-  ⟨_, ConcreteChecks.except_ok_of_isSome loaded, _, some_ok_of_isSome sparse⟩
+  ⟨_, ConcreteChecks.except_ok_of_isSome loaded, _, ConcreteChecks.option_ok_of_isSome sparse⟩
 
 /-- The evaluated run is the run on the bytes. -/
 theorem Evaluated.ran {bytes : BuildBytes} {route : Route} (e : Evaluated bytes route) :
@@ -99,9 +90,9 @@ theorem Evaluated.observes {bytes : BuildBytes} {route : Route} (e : Evaluated b
       (e.loaded.input.stageSource.project)).result e.output q o) :
     ConcreteSpec.Slice0Source.observe (e.loaded.input.stageSource.project, program)
       (.done (ConcreteSpec.Slice0Source.eval program)) = some o := by
-  obtain ⟨path, stream, ast, tree, program', parsed, _, lexRun, _, parseRun, _, shape, decoded',
+  obtain ⟨path, parsed, _, _, stream, ast, tree, program', lexRun, _, parseRun, _, shape, decoded',
     safe, refinement⟩ := bytes_refines route bytes e.ran
-  obtain ⟨path', parsed', _, source⟩ := BuildBytes.load_ok e.load
+  obtain ⟨path', parsed', _, _, source⟩ := BuildBytes.load_ok e.load
   cases Except.ok.inj (parsed.symm.trans parsed')
   unfold Evaluated.program? at decoded
   rw [source] at decoded reached finished ⊢
@@ -163,6 +154,41 @@ theorem answerReturns42 (route : Route) {q} {o : ConcreteSpec.Transition.Observa
   change some (.returned 42 ByteArray.empty) = some o at observed
   exact (Option.some.inj observed).symm
 
+/-- The fixture with a `Concrete.toml` pinning the supported language-rules version. -/
+def withManifest : BuildBytes :=
+  { answer with manifest := some "language-rules-version = \"0.1\"\n".toUTF8 }
+
+set_option maxRecDepth 8192 in
+private theorem withManifestLoaded : withManifest.load.toOption.isSome = true := by decide +kernel
+
+set_option maxRecDepth 8192 in
+def withManifestRun : Evaluated withManifest .checked := .ofSome withManifestLoaded (by decide +kernel)
+
+-- The run resolved a present manifest: its identity is the manifest's digest, not `absent`.
+set_option maxRecDepth 8192 in
+example : (withManifestRun.loaded.resolution.identity matches .absent) = false := by decide +kernel
+
+set_option maxRecDepth 8192 in
+private theorem withManifestDecoded : withManifestRun.program?.isSome = true := by decide +kernel
+
+set_option maxRecDepth 8192 in
+private theorem withManifestEval :
+    ConcreteSpec.Slice0Source.eval (withManifestRun.program?.get withManifestDecoded) = .ok 42 := by
+  decide +kernel
+
+/-- **The byte root through a present manifest.** Every terminating LCB execution of the checked
+route's output from the fixture's bytes and a manifest pinning the supported version returns 42. -/
+theorem withManifestReturns42 {q} {o : ConcreteSpec.Transition.Observation}
+    (reached : (LCBInput.Execution (sliceLanguage slice0).operands.Event
+      (withManifestRun.loaded.input.stageSource.project)).finite withManifestRun.output q)
+    (finished : (LCBInput.Execution (sliceLanguage slice0).operands.Event
+      (withManifestRun.loaded.input.stageSource.project)).result withManifestRun.output q o) :
+    o = .returned 42 ByteArray.empty := by
+  have observed := withManifestRun.observes (Option.some_get withManifestDecoded).symm reached finished
+  rw [withManifestEval] at observed
+  change some (.returned 42 ByteArray.empty) = some o at observed
+  exact (Option.some.inj observed).symm
+
 /-! ## Controls: one changed byte sequence each -/
 
 /-- The fixture with its last digit changed from `2` to `3`. -/
@@ -219,7 +245,7 @@ example : ∀ route, refusal overlong route =
 example : (RefusalCause.lexical (.encoding .overlong) ⟨38, 39, 1, 39, ⟨0⟩⟩).rule =
     ⟨``Slice0Rules.Lexed, 2⟩ := rfl
 
-/-- The fixture's path with its `a` (byte 15) replaced by `E1`, not ASCII. -/
+/-- The fixture's path with its `a` (byte 13) replaced by `E1`, not ASCII. -/
 def nonAsciiPath : BuildBytes :=
   { answer with path := "tests/slice0/".toUTF8 ++ ⟨#[0xE1]⟩ ++ "nswer.con".toUTF8 }
 

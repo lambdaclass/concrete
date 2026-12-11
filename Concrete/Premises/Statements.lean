@@ -126,34 +126,38 @@ abbrev Slice0DriverLLVMRealizes : Prop :=
       (Concrete.Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork))) input output
 
 /-- **The bytes-to-LCB statement.** Every successful run of either Slice 0 route of the production
-bundle from the bytes one `concrete build` reads (`Driver.BuildBytes`: the `SOURCE` argument, the root
-manifest or its absence, the source file), at the LCB production profile whose SSA work limit the
-resolved manifest selects, admitted the argument's bytes as a path, resolved the manifest's bytes
-to the run's resolution, and is covered by the source-to-LCB conclusion on the single-file project
-of that path and the file's bytes. -/
+bundle from the bytes one `concrete build` reads (`Driver.BuildBytes`: the `SOURCE` argument, the
+root manifest or its absence, the source file), at the LCB production profile whose SSA work limit
+the resolved manifest selects, admitted the argument's bytes as a path naming a `.con` file,
+resolved the manifest's bytes to the run's resolution, and has the driver's source-to-LCB
+conclusion on the stage source of that path and the file's bytes: the exact lexer and parser
+runs with their registered judgments, the decoded surface program, its safety and behavioral
+refinement by the output. -/
 abbrev Slice0BytesToLCB : Prop :=
   ∀ {target : Backend.LCB.Target} (route : Route) (bytes : Driver.BuildBytes)
     {resolution : Driver.Project.Resolution}
     {output : LCBInput (Driver.productionProfile .lcb target (Driver.ssaWorkOf resolution.settings))},
     bytes.run .lcb route target = .ok ⟨resolution, output⟩ →
-    ∃ path stream ast tree program,
+    ∃ path,
       ConcreteSpec.Core.SourcePath.parse (.ofBytes bytes.path.data.toList) = .ok path ∧
+      Driver.conFile path = true ∧
       Driver.Project.resolve bytes.manifest = .ok resolution ∧
-      (registry (Driver.production (Driver.productionProfile .lcb target
-        (Driver.ssaWorkOf resolution.settings)))).lexer.run (bytes.stageSource path) = .ok stream ∧
-      Lexes (bytes.stageSource path) stream ∧
-      (registry (Driver.production (Driver.productionProfile .lcb target
-        (Driver.ssaWorkOf resolution.settings)))).parser.run stream = .ok ast ∧
-      ParsesWith (sliceParser slice0) stream.parserView ast ∧
-      cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
-      Concrete.Elab.surfaceProgram tree = some program ∧
-      Concrete.Slice0EndToEnd.SourceLCBRefines (bytes.project path) program output
+      ∃ stream ast tree program,
+        (registry (Driver.production (Driver.productionProfile .lcb target
+          (Driver.ssaWorkOf resolution.settings)))).lexer.run (bytes.stageSource path) = .ok stream ∧
+        Lexes (bytes.stageSource path) stream ∧
+        (registry (Driver.production (Driver.productionProfile .lcb target
+          (Driver.ssaWorkOf resolution.settings)))).parser.run stream = .ok ast ∧
+        ParsesWith (sliceParser slice0) stream.parserView ast ∧
+        cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
+        Concrete.Elab.surfaceProgram tree = some program ∧
+        Concrete.Slice0EndToEnd.SourceLCBRefines (bytes.stageSource path).project program output
 
 /-- **The bytes-to-LLVM run statement.** Under the printer premise of the production bundle at the
 LLVM production profile the resolved manifest selects, every successful run of either Slice 0 route
-from the bytes one `concrete build` reads admitted the argument's bytes as a path, resolved the
-manifest's bytes to the run's resolution, and is realized slot by slot from the stage source of
-that path and the file's bytes up to its exact LLVM output. -/
+from the bytes one `concrete build` reads admitted the argument's bytes as a path naming a `.con`
+file, resolved the manifest's bytes to the run's resolution, and is realized slot by slot from the
+stage source of that path and the file's bytes up to its exact LLVM output. -/
 abbrev Slice0BytesLLVMRealizes : Prop :=
   ∀ {target : Backend.LCB.Target} (route : Route) (bytes : Driver.BuildBytes)
     {resolution : Driver.Project.Resolution}
@@ -163,6 +167,7 @@ abbrev Slice0BytesLLVMRealizes : Prop :=
     bytes.run .llvm route target = .ok ⟨resolution, output⟩ →
     ∃ path,
       ConcreteSpec.Core.SourcePath.parse (.ofBytes bytes.path.data.toList) = .ok path ∧
+      Driver.conFile path = true ∧
       Driver.Project.resolve bytes.manifest = .ok resolution ∧
       (Chain.routeSlots route).Realizes (registry (Driver.production
         (Driver.productionProfile .llvm target (Driver.ssaWorkOf resolution.settings))))

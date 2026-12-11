@@ -29,38 +29,40 @@ open ConcreteSpec.StageInterface ConcreteSpec.StageGrammar
 /-- **Slice 0 bytes-to-LCB theorem.** Every successful run of either Slice 0 route of the
 production bundle from the bytes one `concrete build` reads, at the LCB production profile on
 `target` whose SSA work limit the resolved manifest selects, admitted the `SOURCE` argument's bytes
-as `path`, resolved the manifest's bytes to the run's resolution, and lexed and parsed the
-single-file project of `path` and the source file's bytes into a surface program. The exact
-lexer and parser runs are stated with their registered lexical and grammar judgments. That
-program is safe, and the emitted LCB output behaviorally refines it (`SourceLCBRefines`, as in
-`Slice0EndToEnd.registered_refines`). -/
+as `path`, a path naming a `.con` file, resolved the manifest's bytes to the run's resolution, and
+has `run_refines`'s conclusion on the stage source of `path` and the source file's bytes: the
+exact lexer and parser runs with their registered lexical and grammar judgments, the decoded
+surface program, its safety and behavioral refinement by the emitted LCB output
+(`SourceLCBRefines`, as in `Slice0EndToEnd.registered_refines`). -/
 theorem bytes_refines {target : Backend.LCB.Target} (route : Route) (bytes : BuildBytes)
     {resolution : Project.Resolution}
     {output : LCBInput (productionProfile .lcb target (ssaWorkOf resolution.settings))}
     (ran : bytes.run .lcb route target = .ok ⟨resolution, output⟩) :
-    ∃ path stream ast tree program,
+    ∃ path,
       SourcePath.parse (.ofBytes bytes.path.data.toList) = .ok path ∧
+      conFile path = true ∧
       Project.resolve bytes.manifest = .ok resolution ∧
-      (registry (production (productionProfile .lcb target (ssaWorkOf resolution.settings)))).lexer.run
-        (bytes.stageSource path) = .ok stream ∧
-      Lexes (bytes.stageSource path) stream ∧
-      (registry (production (productionProfile .lcb target (ssaWorkOf resolution.settings)))).parser.run
-        stream = .ok ast ∧
-      ParsesWith (sliceParser slice0) stream.parserView ast ∧
-      cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
-      Concrete.Elab.surfaceProgram tree = some program ∧
-      Slice0EndToEnd.SourceLCBRefines (bytes.project path) program output := by
-  obtain ⟨path, parsed, resolved, run⟩ := BuildBytes.run_ok ran
-  obtain ⟨stream, ast, tree, program, conclusion⟩ := run_refines route run
-  exact ⟨path, stream, ast, tree, program, parsed, resolved, conclusion⟩
+      ∃ stream ast tree program,
+        (registry (production (productionProfile .lcb target (ssaWorkOf resolution.settings)))).lexer.run
+          (bytes.stageSource path) = .ok stream ∧
+        Lexes (bytes.stageSource path) stream ∧
+        (registry (production (productionProfile .lcb target (ssaWorkOf resolution.settings)))).parser.run
+          stream = .ok ast ∧
+        ParsesWith (sliceParser slice0) stream.parserView ast ∧
+        cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
+        Concrete.Elab.surfaceProgram tree = some program ∧
+        Slice0EndToEnd.SourceLCBRefines (bytes.stageSource path).project program output := by
+  obtain ⟨path, parsed, con, resolved, run⟩ := BuildBytes.run_ok ran
+  exact ⟨path, parsed, con, resolved, run_refines route run⟩
 
 /-- **Slice 0 bytes-to-LLVM run correspondence.** Under the exact printer premise of the production
 bundle at the LLVM production profile the resolved manifest selects, every successful run of
 either Slice 0 route from the bytes one `concrete build` reads admitted the `SOURCE` argument's
-bytes as `path`, resolved the manifest's bytes to the run's resolution, and is realized slot by
-slot over the route's slot sequence from the stage source of `path` and the source file's bytes
-up to its exact LLVM output, as `run_realizes_llvm` states. The printer premise is stated at the
-profile the manifest selects, so it does not quantify over the bytes. -/
+bytes as `path`, a path naming a `.con` file, resolved the manifest's bytes to the run's
+resolution, and is realized slot by slot over the route's slot sequence from the stage source of
+`path` and the source file's bytes up to its exact LLVM output, as `run_realizes_llvm` states.
+The printer premise is stated at the profile the manifest selects, so it does not quantify over
+the bytes. -/
 theorem bytes_realizes_llvm {target : Backend.LCB.Target} (route : Route) (bytes : BuildBytes)
     {resolution : Project.Resolution}
     {output : LLVMInput (productionProfile .llvm target (ssaWorkOf resolution.settings))}
@@ -69,11 +71,12 @@ theorem bytes_realizes_llvm {target : Backend.LCB.Target} (route : Route) (bytes
     (ran : bytes.run .llvm route target = .ok ⟨resolution, output⟩) :
     ∃ path,
       SourcePath.parse (.ofBytes bytes.path.data.toList) = .ok path ∧
+      conFile path = true ∧
       Project.resolve bytes.manifest = .ok resolution ∧
       (Chain.routeSlots route).Realizes
         (registry (production (productionProfile .llvm target (ssaWorkOf resolution.settings))))
         (bytes.stageSource path) output := by
-  obtain ⟨path, parsed, resolved, run⟩ := BuildBytes.run_ok ran
-  exact ⟨path, parsed, resolved, run_realizes_llvm route print run⟩
+  obtain ⟨path, parsed, con, resolved, run⟩ := BuildBytes.run_ok ran
+  exact ⟨path, parsed, con, resolved, run_realizes_llvm route print run⟩
 
 end Concrete.Driver
