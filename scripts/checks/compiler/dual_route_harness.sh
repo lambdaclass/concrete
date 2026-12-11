@@ -252,13 +252,14 @@ run_and_check_stage() {
 
 # Public CLI checked route for source_answer from the selected manifest's project root.
 cli_answer="$work/cli/answer"
-# native_trace_check: the published native traces of the CLI's answer build against their
-# inventories (native_trace_check.lean), its status read only as the answer it reported.
+# native_trace_check [DIR SOURCE]: a published build directory (default: the CLI's answer build)
+# against the build of SOURCE (default: the answer's source): its inventories, the files on disk
+# and its traces (native_trace_check.lean), its status read only as the answer it reported.
 native_trace_check() {
   bounded_tool -c bounded_answer_class dual:native-trace-check \
     dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake env bash -c \
     'cd "$1" && shift && exec lean --run "$@"' _ "$answer_root" \
-    "$root/scripts/checks/compiler/native_trace_check.lean" "$cli_answer" "$answer_rel"
+    "$root/scripts/checks/compiler/native_trace_check.lean" "${1:-$cli_answer}" "${2:-$answer_rel}"
 }
 mkdir -p "$work/cli"
 # The public CLI's build is classed as the gates class it (cli_class): its refusal is a failed
@@ -305,6 +306,29 @@ if (cd -- "$answer_root" &&
     dual_route_show "native trace check with an absent policy" "$work/cli/trace-exception.out"
     no "native trace check: an unreadable policy file gave status $trace_rc, not a tool failure"
   fi
+  # The trace check binds the directory to the files on disk and to the source it is given (both
+  # accepted on 1ccd0d32): a copy of the answer build with one executable replaced, and the answer
+  # build checked against another program's source, are each the check's failed verdict (answer 1).
+  cp -R -- "$cli_answer" "$work/cli/tampered"
+  printf '#!/bin/sh\nexit 77\n' >"$work/cli/tampered/llvm.exe"
+  other_rel="$(dirname -- "$answer_rel")/bindings.con"
+  for trace_control in tampered other-source; do
+    trace_rc=0
+    (
+      BOUNDED_GATE_LOG="$work/cli/trace-$trace_control.log"
+      : >"$BOUNDED_GATE_LOG"
+      case "$trace_control" in
+        tampered) native_trace_check "$work/cli/tampered" "$answer_rel" ;;
+        other-source) native_trace_check "$cli_answer" "$other_rel" ;;
+      esac
+    ) >"$work/cli/trace-$trace_control.out" 2>&1 || trace_rc=$?
+    if [ "$trace_rc" = 1 ]; then
+      ok "native trace check: refuses the $trace_control directory"
+    else
+      dual_route_show "native trace check, $trace_control" "$work/cli/trace-$trace_control.out"
+      no "native trace check: the $trace_control directory gave status $trace_rc, not a failed check"
+    fi
+  done
   # The observer records only a run of an executable it started: an absent one never ran, a tool
   # failure (exit 3 and the observer's `tool-failed` record, here in a log of the control's own)
   # that leaves no observation for a judge to compare.

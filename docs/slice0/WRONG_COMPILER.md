@@ -294,8 +294,10 @@ class, record step or check value. What changes:
   runtime exits 1 without an answer), a tool failure. `run`, which answered 1 for any exception, is
   gone. The helpers' checks are converted: each failure of a check is `fail`; a missing argument,
   variable or input file, an unusable policy and a failed producer process stay `IO` errors
-  (`native_trace_check`: a published trace or inventory that is absent is the check's verdict, one
-  that cannot be read is not). `slice0_bir.lean` no longer catches its exceptions into 20, so 20 and
+  (`native_trace_check`: a published trace or inventory that is absent, an inventory that does not
+  list exactly the plan's files, a root whose digest is not that of the bytes the given source
+  produces, and a listed file that is absent, not a regular file or differs from its digest are the
+  check's verdict; a file that cannot be read is not). `slice0_bir.lean` no longer catches its exceptions into 20, so 20 and
   its special cases are gone. `import_fidelity.sh`'s probe reports the status `probeMain` returns;
   a malformed, invalid or duplicate row of the ISS-0085 exceptions or the reseal pins it checks is
   now its verdict 1 (printed, then returned; its `name-pinned-twice` control expected the text of
