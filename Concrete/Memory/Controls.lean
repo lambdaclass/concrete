@@ -205,7 +205,7 @@ private theorem represents_start (m : M) : m.RepresentsCheckpoint start start :=
   with_unfolding_all
     exact ⟨⟨⟨⟨Mem.empty_wellFormed _, .nil, .nil, nofun⟩, rfl⟩, rfl, nofun, .nil, .nil,
       .nil, .nil, nofun, fun _ => ⟨nofun, nofun⟩, nofun, nofun, nofun, nofun⟩,
-      rfl, nofun, ⟨rfl, nofun⟩, .nil, rfl, rfl⟩
+      rfl, List.forall_mem_nil _, ⟨rfl, nofun⟩, .nil, rfl, rfl⟩
 
 private theorem represents_opened (loops : Bool) : (fixtureMemory loops).RepresentsCheckpoint start opened.advance := by
   with_unfolding_all
@@ -217,7 +217,7 @@ private theorem represents_bound (blocks : Array (MemoryBlock Lowering)) :
   with_unfolding_all
     refine ⟨⟨⟨⟨Mem.empty_wellFormed _, by decide, by decide, fun _ h => h⟩, rfl⟩, rfl,
       fun _ h => h, by decide, .nil, by decide, .nil, nofun, ?_, ?_, ?_, nofun, ?_⟩,
-      rfl, nofun, ⟨rfl, nofun⟩, .nil, rfl, rfl⟩
+      rfl, List.forall_mem_nil _, ⟨rfl, nofun⟩, .nil, rfl, rfl⟩
     · intro r
       change r ∈ [⟨0⟩] ↔ ((AList.lookup [(⟨0⟩, value)] r).isSome)
       by_cases e : (⟨0⟩ : PlaceId) = r <;> simp_all [AList.lookup, eq_comm]
@@ -237,15 +237,15 @@ private theorem represents_bound (blocks : Array (MemoryBlock Lowering)) :
 
 private theorem atStart : Related memory start start := by
   with_unfolding_all
-    exact ⟨represents_start _, ⟨rfl, rfl, _, _, rfl, rfl, by decide, rfl⟩, nofun, rfl⟩
+    exact ⟨represents_start _, ⟨rfl, rfl, _, _, rfl, rfl, by decide, rfl⟩, List.forall_mem_nil _, rfl⟩
 
 private theorem atPrefix : Related memory start opened.advance := by
   with_unfolding_all
-    exact ⟨represents_opened false, ⟨rfl, rfl, _, _, rfl, rfl, by decide, rfl⟩, nofun, rfl⟩
+    exact ⟨represents_opened false, ⟨rfl, rfl, _, _, rfl, rfl, by decide, rfl⟩, List.forall_mem_nil _, rfl⟩
 
 private theorem atReturn : Related memory finalL finalM := by
   with_unfolding_all
-    exact ⟨represents_bound _, ⟨rfl, rfl, _, _, rfl, rfl, by decide, rfl⟩, nofun, rfl⟩
+    exact ⟨represents_bound _, ⟨rfl, rfl, _, _, rfl, rfl, by decide, rfl⟩, List.forall_mem_nil _, rfl⟩
 
 private inductive Phase : State → State → Prop
   | start : Phase start start
@@ -408,13 +408,13 @@ private theorem loop_target_cases {q : State} (hq : target.finite loopMemory q) 
   · exact .inr (.inr (.inr (loop_jump_only (.inr rfl) tick)))
 
 private theorem loopInitial : Related loopMemory start start := by with_unfolding_all exact
-    ⟨represents_start _, ⟨rfl, rfl, _, _, rfl, rfl, by decide, rfl⟩, nofun, rfl⟩
+    ⟨represents_start _, ⟨rfl, rfl, _, _, rfl, rfl, by decide, rfl⟩, List.forall_mem_nil _, rfl⟩
 private theorem loopOpen : Related loopMemory start opened.advance := by with_unfolding_all exact
-    ⟨represents_opened true, ⟨rfl, rfl, _, _, rfl, rfl, by decide, rfl⟩, nofun, rfl⟩
+    ⟨represents_opened true, ⟨rfl, rfl, _, _, rfl, rfl, by decide, rfl⟩, List.forall_mem_nil _, rfl⟩
 private theorem loopBound : Related loopMemory finalL finalM := by with_unfolding_all exact
-    ⟨represents_bound (loopMemory.functions[0].2.2.blocks), ⟨rfl, rfl, _, _, rfl, rfl, by decide, rfl⟩, nofun, rfl⟩
+    ⟨represents_bound (loopMemory.functions[0].2.2.blocks), ⟨rfl, rfl, _, _, rfl, rfl, by decide, rfl⟩, List.forall_mem_nil _, rfl⟩
 private theorem loopAgain : Related loopMemory loopState loopState := by with_unfolding_all exact
-    ⟨represents_bound (loopMemory.functions[0].2.2.blocks), ⟨rfl, rfl, _, _, rfl, rfl, by decide, rfl⟩, nofun, rfl⟩
+    ⟨represents_bound (loopMemory.functions[0].2.2.blocks), ⟨rfl, rfl, _, _, rfl, rfl, by decide, rfl⟩, List.forall_mem_nil _, rfl⟩
 
 private theorem loop_correspondence : LocalCorrespondence (language := Language) looping loopMemory := by
   constructor

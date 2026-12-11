@@ -15,6 +15,9 @@
 #      renamed, one that starts or stops using an axiom, or a change in a theorem's number of simp
 #      auxiliaries changes the golden in the same commit, where review sees it; A still checks every
 #      auxiliary. `--update` rewrites it from the build.
+#   C  no constant of any kind in ConcreteChecks (the controls and fixtures library, which has no
+#      theorem inventory) depends transitively on sorryAx (scripts/proofs/trust_ban.sh bans the
+#      rest of its trust axioms).
 #
 # Status: design. README.md records the owner-decided target: check standard axioms over every
 # ConcreteSpec constant, including generated helpers; pin only source-named theorems in the golden.
@@ -31,7 +34,8 @@
 # NEGATIVE CONTROLS run the same code on bad inputs and require the failure: an axiom declared and
 # used by a control theorem fails A naming it; new theorems, a private one included, differ from the
 # golden; a golden missing a theorem, carrying an extra one, or
-# recording other axioms fails G; a control module outside the import closure fails P.
+# recording other axioms fails G; a control module outside the import closure fails P; a
+# ConcreteChecks declaration refused inside `#guard_msgs (drop error)` fails C naming it.
 set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/../checks/lib/gate_env.sh" || exit 2
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -272,12 +276,31 @@ PY
   fi
 }
 
+# with_sorry FILE → the constants of a PROOF_MODE=constants listing that depend on sorryAx
+with_sorry() {
+  awk -F'\t' '{ n = split($3, a, " "); for (i = 1; i <= n; i++) if (a[i] == "sorryAx") { print $1; break } }' "$1"
+}
+# C: the checks library (controls and fixtures, outside the theorem inventories) declares nothing
+# that depends on sorryAx. A declaration Lean refuses inside `#guard_msgs` is still added, with a
+# sorryAx body, so a control must be an anonymous `example`.
+checks_library() {
+  local bad count
+  echo "=== ConcreteChecks: no declaration depends on sorryAx ==="
+  PROOF_PKG=ConcreteChecks population constants > "$TMP/checks.tsv" \
+    || { no "ConcreteChecks constant enumeration failed"; return; }
+  count=$(grep -c . "$TMP/checks.tsv")
+  bad=$(with_sorry "$TMP/checks.tsv")
+  [ "$count" -gt 0 ] && [ -z "$bad" ] && ok "none of the $count ConcreteChecks constants depends on sorryAx" \
+    || no "ConcreteChecks: $count constants; depending on sorryAx: $(echo $bad)"
+}
+
 GOLDEN=scripts/proofs/axioms.golden
 EVIDENCE_GOLDEN=scripts/proofs/evidence_axioms.golden
 COMPILER_GOLDEN=scripts/proofs/compiler_axioms.golden
 audit_library ConcreteSpec "$GOLDEN" "${1:-}"
 audit_library ConcreteSpecEvidence "$EVIDENCE_GOLDEN" "${1:-}"
 audit_library Concrete "$COMPILER_GOLDEN" "${1:-}"
+checks_library
 if [ "${1:-}" != --update ]; then
   slice_parser_constructive_check
 fi
@@ -365,6 +388,17 @@ EOF
 axiom_controls ConcreteSpec "$GOLDEN"
 axiom_controls ConcreteSpecEvidence "$EVIDENCE_GOLDEN"
 axiom_controls Concrete "$COMPILER_GOLDEN"
+
+# A declaration refused inside `#guard_msgs (drop error)` is planted in the checks population; C
+# must name it, and only it.
+printf '%s\n' '#guard_msgs (drop error) in' 'def ConcreteChecksControl.planted : Nat := "planted"' \
+  > "$TMP/c-checks.lean"
+if PROOF_PKG=ConcreteChecks population constants "$TMP/c-checks.lean" > "$TMP/c-checks.tsv" 2> "$TMP/c-checks.err" &&
+   [ "$(with_sorry "$TMP/c-checks.tsv")" = ConcreteChecksControl.planted ]; then
+  ok "control: a ConcreteChecks declaration refused inside #guard_msgs is reported for sorryAx"
+else
+  no "control: the planted ConcreteChecks declaration was not reported alone: '$(with_sorry "$TMP/c-checks.tsv" | tr '\n' ' ')' $(head -2 "$TMP/c-checks.err" | tr '\n' ' ')"
+fi
 
 # The golden view folds a generated simp auxiliary only into a theorem of the inventory whose
 # axioms include its own, and counts it there; every other row, a source-written one with an

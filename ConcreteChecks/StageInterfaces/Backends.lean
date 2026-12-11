@@ -144,7 +144,7 @@ example (project : Project) :
 set_option maxHeartbeats 1000000 in
 example (project : Project) :
     EmitsLCB testLanguage (finalBirReturn project false) (lcbReturnJob 0) := by
-  refine ⟨rfl, by with_unfolding_all rfl, nofun, by simp [lcbReturnJob], rfl,
+  refine ⟨rfl, by with_unfolding_all rfl, List.forall_mem_nil _, by simp [lcbReturnJob], rfl,
     ⟨[], rfl, rfl⟩, ?_, by simp [finalBirReturn], by simp [lcbReturnJob], fun _ => Iff.rfl, by with_unfolding_all rfl, ?_⟩
   case refine_2 =>
     intro fn member block included slot trap
@@ -208,7 +208,7 @@ theorem birReturnTables (project : Project) (profile : Profile) :
         cases successor
       · intro block inside
         cases List.mem_singleton.mp inside
-        exact ⟨rfl, nofun⟩
+        exact ⟨rfl, List.forall_mem_nil _⟩
 
 private def llvmReturn (status : Nat) : LLVMInput macLLVM :=
   ⟨⟨[.define false (.integer .u32) .body [], .label .entry,
@@ -248,14 +248,14 @@ example (parser : Parser grammar) (hsteps : 2 ≤ parser.stepsPerToken) (project
   have eligible : (stages 42).emit.inputInvariant input := by
     refine ⟨(BIR.checkRegisterFormation_eq_true_iff (language := testLanguage) input).mp
         (by with_unfolding_all rfl), ?_, (by decide : 0 ≤ 2),
-      by with_unfolding_all exact nofun, nofun, ?_⟩
+      by with_unfolding_all exact List.forall_mem_nil _, List.forall_mem_nil _, ?_⟩
     · intro fn member block included slot trap
       cases List.mem_singleton.mp member
       cases List.mem_singleton.mp included
       cases trap
     · refine ⟨?_, ?_, by with_unfolding_all rfl⟩
       · exact ⟨birReturnTables project macLLVM, List.mem_singleton_self _,
-          by with_unfolding_all exact nofun, nofun,
+          by with_unfolding_all exact List.forall_mem_nil _, nofun,
           ⟨.nil, ⟨.nil, nofun⟩, nofun⟩, ⟨.nil, nofun⟩,
           (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl),
           (Concrete.Memory.checkHandoffTables_iff _).mp (by with_unfolding_all rfl),
@@ -308,7 +308,7 @@ private theorem trapRefines :
 
 -- The exact hosted job carries both the trap result and its rendered runtime diagnostics.
 example : EmitsLCB testLanguage trapBIR trapJob := by
-  refine ⟨rfl, by with_unfolding_all rfl, nofun, by simp [trapJob, lcbReturnJob], rfl,
+  refine ⟨rfl, by with_unfolding_all rfl, List.forall_mem_nil _, by simp [trapJob, lcbReturnJob], rfl,
     ⟨_, by with_unfolding_all rfl, by with_unfolding_all rfl⟩, trapRefines,
     by simp [trapBIR, finalBirReturn], by simp [trapJob, lcbReturnJob], fun _ => Iff.rfl,
     by with_unfolding_all rfl, ?_⟩
@@ -396,7 +396,7 @@ example (project : Project) :
     choiceExecution.observes (choiceBIR project) (.returned 1 ByteArray.empty) ∧
     EmitsLCB choiceLanguage (choiceBIR project) (lcbReturnJob 0) := by
   obtain ⟨another, reachesAnother, observesAnother, _⟩ := choiceReturns project true
-  refine ⟨⟨another, reachesAnother, observesAnother⟩, rfl, by with_unfolding_all rfl, nofun,
+  refine ⟨⟨another, reachesAnother, observesAnother⟩, rfl, by with_unfolding_all rfl, List.forall_mem_nil _,
     by simp [lcbReturnJob], rfl, ⟨[], rfl, rfl⟩, ?_, by simp [choiceBIR], by simp [lcbReturnJob],
     fun _ => Iff.rfl, by with_unfolding_all rfl, ?_⟩
   · let exec := LCBInput.Execution (profile := testProfile) Nat project

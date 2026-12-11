@@ -1,6 +1,7 @@
 import ConcreteChecks.StageInterfaces.EmptyJump
 import ConcreteChecks.StageInterfaces.SSAFixtures
 import Concrete.Memory
+import Concrete.BIR.Evaluate
 import Concrete.Interfaces.Pipeline
 import Concrete.Lex.StreamProofs
 import Concrete.IntegratedCore
@@ -2421,102 +2422,123 @@ private theorem birSharedOriginDropped_wf : birSharedOriginDropped.WF (language 
     cases List.mem_singleton.mp ho
     exact ⟨rfl, span0_binds⟩
 
-private theorem shared_origin_drop_refines :
-    let exec := BIR.Execution (language := s0Core) (lang := s0Lang) (profile := llvmProfile)
-    BehaviorRefinement exec exec exec.result exec.result
-      birSharedOriginTwoOps birSharedOriginDropped := by
-  intro exec
-  let q0 := mkRegState llvmProfile ctrlMain 0 0 [] [] []
-  let q1 := mkRegState llvmProfile ctrlMain 0 1 [⟨0⟩] [⟨0⟩] [(⟨0⟩, .scalar (.int .u8 42))]
-  let p2 := mkRegState llvmProfile ctrlMain 0 2 [⟨1⟩, ⟨0⟩] [⟨1⟩, ⟨0⟩]
-    [(⟨1⟩, .scalar (.int .u8 7)), (⟨0⟩, .scalar (.int .u8 42))]
-  have qStep : exec.step birSharedOriginDropped q0 q1 := by
-    with_unfolding_all
-      refine ⟨rfl, ⟨_, _, rfl, rfl, [.scalar (.int .u8 42)], q0, [], .scalar (.int .u8 42), [],
-        _, {q1 with instruction := 0}, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, ?_, rfl⟩, [], rfl⟩
-    apply Memory.WriteParams.cons (started := {q0 with live := [⟨0⟩]})
-    · exact ⟨nofun, Or.inl ⟨rfl, rfl⟩⟩
-    · exact ⟨⟨rfl, nofun⟩, nofun, rfl, rfl, nofun⟩
-    · exact .nil _
-  have pStep0 : exec.step birSharedOriginTwoOps q0 q1 := by
-    with_unfolding_all
-      refine ⟨rfl, ⟨_, _, rfl, rfl, [.scalar (.int .u8 42)], q0, [], .scalar (.int .u8 42), [],
-        _, {q1 with instruction := 0}, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, ?_, rfl⟩, [], rfl⟩
-    apply Memory.WriteParams.cons (started := {q0 with live := [⟨0⟩]})
-    · exact ⟨nofun, Or.inl ⟨rfl, rfl⟩⟩
-    · exact ⟨⟨rfl, nofun⟩, nofun, rfl, rfl, nofun⟩
-    · exact .nil _
-  have pStep1 : exec.step birSharedOriginTwoOps q1 p2 := by
-    with_unfolding_all
-      refine ⟨rfl, ⟨_, _, rfl, rfl, [.scalar (.int .u8 7)], q1, [], .scalar (.int .u8 7), [],
-        _, {p2 with instruction := 1}, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, ?_, rfl⟩, [], rfl⟩
-    apply Memory.WriteParams.cons (started := {q1 with live := [⟨1⟩, ⟨0⟩]})
-    · exact ⟨by decide, Or.inl ⟨rfl, rfl⟩⟩
-    · exact ⟨⟨rfl, nofun⟩, nofun, rfl, rfl, nofun⟩
-    · exact .nil _
+/-! The executions behind `shared_origin_drop_refines`, one fact per lemma: the dropped
+program's single step and its uniqueness, the two-operation program's two steps, both initial
+states, both programs' results and the two final traces. Each is checked on its own, so
+the kernel never unfolds the two executions side by side. The three steps are the BIR
+evaluator's (`Concrete.BIR.Evaluate.step`), carried to the execution by its `step_sound`. -/
+
+private abbrev sharedExec :=
+  BIR.Execution (language := s0Core) (lang := s0Lang) (profile := llvmProfile)
+
+private abbrev sharedQ0 := mkRegState llvmProfile ctrlMain 0 0 [] [] []
+private abbrev sharedQ1 :=
+  mkRegState llvmProfile ctrlMain 0 1 [⟨0⟩] [⟨0⟩] [(⟨0⟩, .scalar (.int .u8 42))]
+private abbrev sharedP2 := mkRegState llvmProfile ctrlMain 0 2 [⟨1⟩, ⟨0⟩] [⟨1⟩, ⟨0⟩]
+  [(⟨1⟩, .scalar (.int .u8 7)), (⟨0⟩, .scalar (.int .u8 42))]
+
+/-- A step the BIR evaluator computes (`Concrete.BIR.Evaluate.step`) is a step of the execution
+(`Concrete.BIR.Evaluate.step_sound`, `BIR.execution_step_iff`). -/
+private theorem sharedExec_step_of_evaluated {bir : BIR s0Lang llvmProfile}
+    {state next : MemoryRegisters s0Core llvmProfile}
+    (computed : Concrete.BIR.Evaluate.step (slice := slice0) (bir.regView (language := s0Core)) state = some next) :
+    sharedExec.step bir state next :=
+  BIR.execution_step_iff.mpr (Concrete.BIR.Evaluate.step_sound computed)
+
+private theorem sharedDropped_step : sharedExec.step birSharedOriginDropped sharedQ0 sharedQ1 :=
+  sharedExec_step_of_evaluated (by with_unfolding_all rfl)
+
+private theorem sharedTwoOps_step0 : sharedExec.step birSharedOriginTwoOps sharedQ0 sharedQ1 :=
+  sharedExec_step_of_evaluated (by with_unfolding_all rfl)
+
+private theorem sharedTwoOps_step1 : sharedExec.step birSharedOriginTwoOps sharedQ1 sharedP2 :=
+  sharedExec_step_of_evaluated (by with_unfolding_all rfl)
+
+private theorem sharedDropped_step_unique :
+    ∀ next, sharedExec.step birSharedOriginDropped sharedQ0 next → next = sharedQ1 := by
   let droppedBlock : MemoryBlock s0Lang :=
     ⟨⟨0⟩, [],
       [⟨orig0, .op (opcode := .read) (types := [u8Ty]) (ty := u8Ty)
         ⟨⟨⟨0⟩, []⟩, .virtual⟩ () (.cons (.literal ⟨[42]⟩) .nil) [] []⟩],
       .ret (some ⟨u8Ty, .copy ⟨⟨⟨0⟩, []⟩, .virtual⟩⟩), []⟩
-  have qUnique : ∀ next, exec.step birSharedOriginDropped q0 next → next = q1 := by
-    intro next ⟨_, hst, _⟩
-    change (birSharedOriginDropped.regView (language := s0Core)).Step q0 next at hst
-    simp only [RegView.Step, q0, mkRegState, Bool.false_eq_true, ↓reduceIte] at hst
-    cases hex : next.resourceExhausted with
-    | true =>
-      rw [ite_eq_left (by simp [hex])] at hst
-      obtain ⟨_, _, outcome⟩ := hst
-      have hinst := (locatedOutcomeAt droppedBlock (by with_unfolding_all rfl)
-        (by with_unfolding_all rfl)).mp outcome
-      dsimp only [droppedBlock, List.getElem?_cons_zero] at hinst
-      obtain ⟨values, afterReads, operands, result, effects, changed, stored,
-        hReads, _, hOperands, hOp, _, hStore, _⟩ := hinst
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hReads.symm)
-      cases Option.some.inj hOperands
-      obtain ⟨_, computed, rfl, rfl⟩ := hOp
-      with_unfolding_all
-        change Res.ok (.scalar (.int .u8 42)) = Res.ok result at computed
-      cases computed
-      exfalso
-      apply hStore.2.2
-      with_unfolding_all
-        exact True.intro
-    | false =>
-      rw [ite_eq_right (by simp [hex])] at hst
-      have hinst := (locatedOutcomeAt droppedBlock (by with_unfolding_all rfl)
-        (by with_unfolding_all rfl)).mp hst
-      dsimp only [droppedBlock, List.getElem?_cons_zero] at hinst
-      obtain ⟨values, afterReads, operands, result, effects, changed, stored,
-        hReads, _, hOperands, hOp, _, hStore, rfl⟩ := hinst
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hReads.symm)
-      cases Option.some.inj hOperands
-      obtain ⟨_, computed, rfl, rfl⟩ := hOp
-      with_unfolding_all
-        change Res.ok (.scalar (.int .u8 42)) = Res.ok result at computed
-      cases computed
-      change (birSharedOriginDropped.regView (language := s0Core)).metaView.WriteParams _ _ _ stored false at hStore
-      cases hStore with
-      | cons hBegin hWrite hRest =>
-        rcases hBegin.2 with ⟨_, rfl⟩ | ⟨hMat, _⟩
-        · have hStored : _ = {q1 with instruction := 0} := Option.some.inj hWrite.2.2.1.symm
-          rw [hStored] at hRest
-          cases hRest
-          with_unfolding_all rfl
-        · exact absurd hMat (by intro h; cases h)
-  have qInit : ∀ q, exec.initial birSharedOriginDropped q → q = q0 := by
-    intro q h
-    with_unfolding_all exact h
-  have qEnd : ∀ o, exec.result birSharedOriginDropped q1 o ↔ o = retObs 42 := by
-    intro o
-    change (birSharedOriginDropped.regView (language := s0Core)).hostedResult (language := s0Core) q1 = some o ↔ _
-    have result : (birSharedOriginDropped.regView (language := s0Core)).hostedResult (language := s0Core) q1 = some (retObs 42) :=
-      by with_unfolding_all rfl
-    rw [result]
-    exact ⟨fun h => (Option.some.inj h).symm, fun h => h ▸ rfl⟩
-  exact (DetChain.cons qStep qUnique (.nil q1)).refines
-    ⟨q0, by with_unfolding_all rfl, .cons pStep0 (.cons pStep1 (.nil _))⟩
-    (by with_unfolding_all rfl) qInit qEnd (by with_unfolding_all rfl)
+  intro next ⟨_, hst, _⟩
+  change (birSharedOriginDropped.regView (language := s0Core)).Step sharedQ0 next at hst
+  simp only [RegView.Step, sharedQ0, mkRegState, Bool.false_eq_true, ↓reduceIte] at hst
+  cases hex : next.resourceExhausted with
+  | true =>
+    rw [ite_eq_left (by simp [hex])] at hst
+    obtain ⟨_, _, outcome⟩ := hst
+    have hinst := (locatedOutcomeAt droppedBlock (by with_unfolding_all rfl)
+      (by with_unfolding_all rfl)).mp outcome
+    dsimp only [droppedBlock, List.getElem?_cons_zero] at hinst
+    obtain ⟨values, afterReads, operands, result, effects, changed, stored,
+      hReads, _, hOperands, hOp, _, hStore, _⟩ := hinst
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hReads.symm)
+    cases Option.some.inj hOperands
+    obtain ⟨_, computed, rfl, rfl⟩ := hOp
+    with_unfolding_all
+      change Res.ok (.scalar (.int .u8 42)) = Res.ok result at computed
+    cases computed
+    exfalso
+    apply hStore.2.2
+    with_unfolding_all
+      exact True.intro
+  | false =>
+    rw [ite_eq_right (by simp [hex])] at hst
+    have hinst := (locatedOutcomeAt droppedBlock (by with_unfolding_all rfl)
+      (by with_unfolding_all rfl)).mp hst
+    dsimp only [droppedBlock, List.getElem?_cons_zero] at hinst
+    obtain ⟨values, afterReads, operands, result, effects, changed, stored,
+      hReads, _, hOperands, hOp, _, hStore, rfl⟩ := hinst
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hReads.symm)
+    cases Option.some.inj hOperands
+    obtain ⟨_, computed, rfl, rfl⟩ := hOp
+    with_unfolding_all
+      change Res.ok (.scalar (.int .u8 42)) = Res.ok result at computed
+    cases computed
+    change (birSharedOriginDropped.regView (language := s0Core)).metaView.WriteParams _ _ _ stored false at hStore
+    cases hStore with
+    | cons hBegin hWrite hRest =>
+      rcases hBegin.2 with ⟨_, rfl⟩ | ⟨hMat, _⟩
+      · have hStored : _ = {sharedQ1 with instruction := 0} := Option.some.inj hWrite.2.2.1.symm
+        rw [hStored] at hRest
+        cases hRest
+        with_unfolding_all rfl
+      · exact absurd hMat (by intro h; cases h)
+
+private theorem sharedDropped_initial : ∀ q, sharedExec.initial birSharedOriginDropped q → q = sharedQ0 := by
+  intro q h
+  with_unfolding_all exact h
+
+private theorem sharedTwoOps_initial : sharedExec.initial birSharedOriginTwoOps sharedQ0 := by
+  with_unfolding_all rfl
+
+private theorem sharedTwoOps_result : sharedExec.result birSharedOriginTwoOps sharedP2 (retObs 42) := by
+  with_unfolding_all rfl
+
+private theorem sharedDropped_result :
+    ∀ o, sharedExec.result birSharedOriginDropped sharedQ1 o ↔ o = retObs 42 := by
+  intro o
+  change (birSharedOriginDropped.regView (language := s0Core)).hostedResult (language := s0Core) sharedQ1 = some o ↔ _
+  have result : (birSharedOriginDropped.regView (language := s0Core)).hostedResult (language := s0Core) sharedQ1 = some (retObs 42) :=
+    by with_unfolding_all rfl
+  rw [result]
+  exact ⟨fun h => (Option.some.inj h).symm, fun h => h ▸ rfl⟩
+
+private theorem sharedTwoOps_trace : sharedExec.trace birSharedOriginTwoOps sharedP2 = [] := by
+  with_unfolding_all rfl
+
+private theorem sharedDropped_trace : sharedExec.trace birSharedOriginDropped sharedQ1 = [] := by
+  with_unfolding_all rfl
+
+private theorem shared_origin_drop_refines :
+    let exec := BIR.Execution (language := s0Core) (lang := s0Lang) (profile := llvmProfile)
+    BehaviorRefinement exec exec exec.result exec.result
+      birSharedOriginTwoOps birSharedOriginDropped :=
+  (DetChain.cons sharedDropped_step sharedDropped_step_unique (.nil sharedQ1)).refines
+    ⟨sharedQ0, sharedTwoOps_initial, .cons sharedTwoOps_step0 (.cons sharedTwoOps_step1 (.nil _))⟩
+    sharedTwoOps_result sharedDropped_initial sharedDropped_result
+    (sharedTwoOps_trace.trans sharedDropped_trace.symm)
 
 open Classical in
 /-- The shared-origin drop validates with a dead-value witness even when the pass returns

@@ -278,7 +278,7 @@ private theorem literalMIRHandoff : MIR.HandoffWF (language := earlyFixtureLangu
 
 set_option maxRecDepth 4096 in
 private theorem literalConsumes : ConsumesEvidence literalCore [] literalMIR := by
-  refine ⟨.nil, ?_, nofun, ?_, ?_⟩
+  refine ⟨.nil, ?_, List.forall_mem_nil _, ?_, ?_⟩
   · rintro site opcode conditions ⟨op, present, _, _, rfl⟩ nonempty
     cases List.mem_singleton.mp present
     exact (nonempty rfl).elim
@@ -364,12 +364,12 @@ private theorem literalMemoryContract :
           literalRegisters.toMemoryFrame literalRegisters.toMemoryFrame literalRegisters.bytes := by
         exact ⟨⟨⟨Mem.empty_wellFormed _, .nil, .nil, nofun⟩, rfl⟩, rfl, nofun, .nil, .nil, .nil, .nil, nofun,
           fun _ => ⟨nofun, nofun⟩, nofun, nofun, nofun, nofun⟩
-      exact ⟨⟨frame, rfl, nofun, ⟨rfl, nofun⟩, .nil, rfl, rfl⟩, rfl⟩
+      exact ⟨⟨frame, rfl, List.forall_mem_nil _, ⟨rfl, nofun⟩, .nil, rfl, rfl⟩, rfl⟩
 
 set_option maxRecDepth 4096 in
 private theorem literalSSAContract : BuildsSSA (language := earlyFixtureLanguage) literalMemory literalSSA := by
   have hres : ResidualAddsMatch literalMemory literalSSA := by
-    refine ⟨[], .nil, .nil, nofun, ?_, ?_, ?_⟩
+    refine ⟨[], .nil, .nil, List.forall_mem_nil _, ?_, ?_, ?_⟩
     · rintro ⟨name, block, slot⟩ op atOp _
       obtain ⟨_, _, _, idx, fn, within, _, _, lookup⟩ := atOp
       rw [literalMemory_functions] at fn
@@ -401,7 +401,7 @@ private theorem literalLCBContract : EmitsLCB earlyFixtureLanguage literalBIR (l
   with_unfolding_all
     let job := lcbReturnJob 42
     let jobEntry : literalJobExecution.State := (LeanCompilerBackend.Verified.Source.initial job.body #[]).toOption
-    refine ⟨rfl, by with_unfolding_all rfl, nofun, .cons nofun .nil, rfl, ⟨[], rfl, rfl⟩, ?_,
+    refine ⟨rfl, by with_unfolding_all rfl, List.forall_mem_nil _, .cons nofun .nil, rfl, ⟨[], rfl, rfl⟩, ?_,
       .cons nofun .nil, .cons nofun .nil, fun _ => Iff.rfl, by with_unfolding_all rfl, literalBIRContract.2.1⟩
     exact refinesToTerminal literalBIRExecution literalJobExecution literalRegisters jobEntry literalResult
       ⟨_, rfl, .nil _⟩ (by with_unfolding_all rfl) (by with_unfolding_all rfl)

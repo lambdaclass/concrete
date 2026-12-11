@@ -191,6 +191,13 @@ def meteredControl (site : Concrete.Interfaces.Occurrence) (rows : List Nat) :=
     (Concrete.Memory.SSARenamingCheck.meteredSucc site) rows
 
 def directTraversal (rows : List Nat) := rows.map Nat.succ
+-- `let` in `do` and `have` bind a non-dependent `let`; its value is scanned where it is used.
+def letTraversal (rows : List Nat) : List Nat := Id.run do
+  let mapped := rows.map Nat.succ
+  return mapped
+def haveTraversal (rows : List Nat) : List Nat :=
+  have mapped := rows.map Nat.succ
+  mapped
 def traversalWrapper (rows : List Nat) := SSAMeteringFixture.traverse rows
 def indirectTraversal (rows : List Nat) := traversalWrapper rows
 def structuralEquality (left right : List Bool) := decide (left = right)
@@ -235,12 +242,34 @@ def projectRecursion : Rows → Nat
 
 def projectEquality (left right : Rows) := decide (left = right)
 
+open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface Concrete.Memory.SSARenamingCheck
+
+-- Cached requirements evaluated for the query the reservation returned, before that
+-- reservation, and after it for a query it did not return.
+def reservedEvaluation {lang : LoweringLanguage EarlyTy} (site : Occurrence) {graph : MemoryGraph lang}
+    {isCopy : EarlyTy → Bool} (cache : BindingCache graph isCopy) (roots : List BlockId)
+    (root : PlaceId) (ty : EarlyTy) : CheckM (List BindingRequirement) := do
+  let query ← reserveCached site graph isCopy cache roots root ty
+  return evaluateCachedRequirements cache query.val
+def earlyEvaluation {lang : LoweringLanguage EarlyTy} (site : Occurrence) {graph : MemoryGraph lang}
+    {isCopy : EarlyTy → Bool} (cache : BindingCache graph isCopy) (roots : List BlockId)
+    (root : PlaceId) (ty : EarlyTy) : CheckM (List BindingRequirement) := do
+  let early := evaluateCachedRequirements cache ⟨roots, root, ty⟩
+  let _ ← reserveCached site graph isCopy cache roots root ty
+  return early
+def unreservedEvaluation {lang : LoweringLanguage EarlyTy} (site : Occurrence) {graph : MemoryGraph lang}
+    {isCopy : EarlyTy → Bool} (cache : BindingCache graph isCopy) (roots : List BlockId)
+    (root : PlaceId) (ty : EarlyTy) : CheckM (List BindingRequirement) := do
+  let _ ← reserveCached site graph isCopy cache roots root ty
+  return evaluateCachedRequirements cache ⟨roots, root, ty⟩
+
 end Concrete.SSAMeteringFixture
 
 LEAN
   metering_positive="$work/ssa-metering-positive.lean"
   cp "$metering" "$metering_positive"
-  printf '%s\n' '#ssa_metering' '#ssa_metering_plant meteredControl' >>"$metering_positive"
+  printf '%s\n' '#ssa_metering' '#ssa_metering_plant meteredControl' \
+    '#ssa_metering_plant Concrete.SSAMeteringFixture.reservedEvaluation' >>"$metering_positive"
   metering_lean=(lake env bash -c
     'LEAN_PATH="$1:$LEAN_PATH" lean -DwarningAsError=true -DautoImplicit=false "$2"' _ "$work")
   build ssa-metering "$work/ssa-metering.log" bounded 60 "${metering_lean[@]}" "$metering_positive"
@@ -262,12 +291,16 @@ LEAN
     fi
   }
   metering_plant directTraversal 'List\.map'
+  metering_plant letTraversal 'List\.map'
+  metering_plant haveTraversal 'List\.map'
   metering_plant indirectTraversal 'traversalWrapper → SSAMeteringFixture\.traverse → List\.map'
   metering_plant structuralEquality '(instDecidableEqList|.*List\.(hasDecEq|beq|decEq))'
   metering_plant listRecursion '.*List\.(brecOn|rec)'
   metering_plant wellFoundedRecursion '.*WellFounded\.fix'
   metering_plant Concrete.SSAMeteringFixture.projectRecursion '.*Rows\.(brecOn|rec)'
   metering_plant Concrete.SSAMeteringFixture.projectEquality '.*instDecidableEqRows'
+  metering_plant Concrete.SSAMeteringFixture.earlyEvaluation 'Concrete\.Memory\.SSARenamingCheck\.evaluateCachedRequirements'
+  metering_plant Concrete.SSAMeteringFixture.unreservedEvaluation 'Concrete\.Memory\.SSARenamingCheck\.evaluateCachedRequirements'
   metering_plant listSum 'List\.sum'
   metering_plant listPermutation 'List\.isPerm'
   metering_plant natFold 'Nat\.fold'
@@ -346,6 +379,9 @@ LEAN
   build lexer-digit-limit "$work/lexer-digit-limit.log" bounded 120 \
     lake lean scripts/checks/compiler/lexer_digit_limit.lean -- --run scripts/checks/compiler/lexer_digit_limit.lean
   echo "ok   lexer digit limit controls"
+  build ssa-zero-budget "$work/ssa-zero-budget.log" bounded 120 \
+    lake lean scripts/checks/compiler/ssa_zero_budget.lean -- --run scripts/checks/compiler/ssa_zero_budget.lean
+  echo "ok   SSA incoming check and its closure table refuse before building the binding cache"
   build lexer-stream "$work/lexer-stream.log" bounded 120 \
     lake lean scripts/checks/compiler/lexer_stream.lean -- --run scripts/checks/compiler/lexer_stream.lean
   echo "ok   lexer stream controls"

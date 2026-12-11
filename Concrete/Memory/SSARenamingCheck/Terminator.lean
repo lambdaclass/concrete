@@ -310,19 +310,6 @@ theorem _root_.Concrete.Memory.SSARenamingCheck.CheckedSegment.checkedBlock
   cases Option.some.inj (targetAt.symm.trans dstAt)
   exact checkedBlock_of_segment_and_term ⟨targetAt, headAt⟩ boundary renamed offset evidence ending
 
-private def checkPlaces (memory : EarlyMem slice profile) (site : Occurrence)
-    (tables : FunctionTables memory site.fn) :
-    (params : List (Sigma (MemoryPlace EarlyTy))) →
-    CheckM (PLift (∀ slot ∈ params, PlaceChecked memory site.fn slot.2))
-  | [] => pure ⟨fun _ h => nomatch h⟩
-  | p :: ps => do
-    let here ← checkPlace memory site tables p.2
-    let rest ← checkPlaces memory site tables ps
-    return ⟨fun slot member => by
-      rcases List.mem_cons.mp member with rfl | member
-      · exact here.down
-      · exact rest.down slot member⟩
-
 /-- Check the stored function entry and the simultaneous parameter transfer
 before following the prologue's jump to the source entry's retained head. -/
 def checkEntry (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)

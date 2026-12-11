@@ -259,8 +259,9 @@ private def checkGuard (memory : EarlyMem slice profile) (site : Occurrence)
     let same ← requireEq ⟨``ResidualGuard, 1⟩ site test (.value flag)
     let trap ← checkOverflowTrap site graph blocks origin yes seen
     let next ← blockAt site blocks no.target
-    EqualityWork.charge site (no.target, yes.target)
-    let split ← require ⟨``ResidualGuard, 1⟩ site (no.target ≠ yes.target)
+    let split : PLift (no.target ≠ yes.target) ← match ← meteredEq site no.target yes.target with
+      | .isTrue _ => reject ⟨``ResidualGuard, 1⟩ site
+      | .isFalse different => pure ⟨different⟩
     let cont ← checkContinuation memory site origin dst classified sum after no next.val
     have nextId := blockId next.property
     have trapId := blockId trap.property.1

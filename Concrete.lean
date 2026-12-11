@@ -84,6 +84,8 @@ import Concrete.Driver.Slice1Evidence
 import Concrete.Stages
 import Concrete.Theorem
 import Concrete.Certificate
+import Concrete.Certificate.CarrierSubstitution
+import Concrete.Certificate.ManifestDecoding
 
 import Concrete.Interfaces.Carriers
 import Concrete.Interfaces.Formation

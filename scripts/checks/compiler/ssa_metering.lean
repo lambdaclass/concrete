@@ -468,24 +468,27 @@ private def specificationArgument (name : Name) (binder : Name) : Bool :=
     (name == ns ++ `DistinctKey.mk && binder == `path) ||
     (privateToUserName name == ns ++ `PathCodec.mk && binder == `prepend) ||
     (privateToUserName name == ns ++ `listKeyM && binder == `encode) ||
+    -- `measured` reads neither: they only pin its result, and compiled code calls
+    -- `measured._redArg` with the check and the budget alone.
+    (name == ns ++ `measured && (binder == `units || binder == `value)) ||
     ([ `meteredMap, `meteredFilter, `meteredFilterMapWith, `meteredFilterMapOption,
-       `meteredFlatMap, `meteredAll, `meteredAny, `requireEach].any (fun op => name == ns ++ op) &&
+       `meteredFlatMap, `meteredAll, `meteredAny, `requireEach, `meteredFoldr, `meteredFoldl].any (fun op => name == ns ++ op) &&
       (binder == `f || binder == `p))
 
 /-- Whether the compiler drops the parameter `binder` of `callee` at a call supplying `supplied`
-arguments: the compiled `callee` is the wrapper the arity reduction pass leaves (one call of
-`callee._redArg`, which the compiler inlines at every saturated call), its `_redArg` call does not
-pass the parameter, and the call is saturated. The argument is then dead at the call and is never
-computed. A partial application builds a closure of the wrapper, which evaluates the argument, so
-it does not qualify. -/
+arguments: the call is saturated, and the compiled `callee` is a non-recursive declaration the
+compiler inlines at every saturated call (`@[inline]`; the arity reduction pass marks its wrapper
+so) whose code never reads the parameter. The inlined argument is then a dead binding and is never
+computed. This holds for the wrapper the arity reduction pass leaves (one call of
+`callee._redArg` that does not pass the parameter) and for that wrapper once the compiler has
+inlined `callee._redArg` into it. A partial application builds a closure of the wrapper, which
+evaluates the argument, so it does not qualify. -/
 private def compiledUnused (callee binder : Name) (supplied : Nat) : CoreM Bool := do
   let some decl ← Compiler.LCNF.getMonoDecl? callee | return false
-  unless supplied ≥ decl.params.size do return false
-  let .code (.let call (.return result)) := decl.value | return false
-  let .const aux _ args := call.value | return false
-  unless aux == callee ++ `_redArg && result == call.fvarId do return false
+  unless supplied ≥ decl.params.size && decl.inlineAttr && !decl.recursive do return false
+  let .code code := decl.value | return false
   let some param := decl.params.find? (·.binderName == binder) | return false
-  return !args.contains (.fvar param.fvarId)
+  return !code.collectUsed.contains param.fvarId
 
 /-- The operands an argument at a specification position (`specificationArgument`) evaluates when
 it is delayed by construction: none for a literal lambda, whose body runs only when called, or for
@@ -536,7 +539,7 @@ private def reviewedPrimitive (env : Environment) (name : Name) : Bool :=
      `stripPrefix, `meteredFilterMapWith, `meteredFilterMap, `meteredFlatMap,
      `meteredOpDefs, `meteredLength, `meteredGet, `meteredFindWith, `attachRows,
      `meteredListEq, `meteredZipIdx, `meteredFilterMapOption, `requireAbsent,
-     `meteredDedup, `meteredDedupFacts,
+     `meteredDedup, `meteredDedupFacts, `meteredFoldr, `meteredFoldl, `measured,
      `WorkPlan.all, `WorkPlan.any, `WorkPlan.arrayFind, `WorkPlan.disjoint, `WorkPlan.equal,
      `WorkPlan.findWith, `WorkPlan.get, `WorkPlan.instMonad, `WorkPlan.length,
      `WorkPlan.listEq, `WorkPlan.map, `WorkPlan.observe, `WorkPlan.reserve, `WorkPlan.zipIdx,
@@ -1731,7 +1734,7 @@ private def reviewedRecursion (parent name : Name) : Bool :=
       -- destructure bindings tick once per field.
       [`checkBlocks, `checkFunctions, `checkPlanRows, `walk, `indexClosureRows, `checkPlaces, `checkBindings,
        `CheckEnv.checkBindings, `CheckEnv.ofSlotsMetered, `checkOperands,
-       `Terminal.checkParams, `Terminal.checkSlots, `Terminal.checkPlaces
+       `Terminal.checkParams, `Terminal.checkSlots
       ].any (fun op => parent == check ++ op))) ||
   (parent == `ConcreteSpec.StageInterface.SurfacePreparation.expr0Work &&
     name == `ConcreteSpec.Surface0.Expr.brecOn) ||
@@ -1848,6 +1851,9 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
       [`Nat.beq, `instDecidableEqNat].contains name) ||
     (name == `Nat.mul &&
       parent == check ++ `reachUsing) ||
+    -- A cached reservation's units: two runtime products, and the units of the fact's type,
+    -- which walk its module path once; the reservation charges at least that many units.
+    (parent == check ++ `BindingTally.units && [`Nat.mul, check ++ `tyUnits].contains name) ||
     ([`Concrete.Memory.SSAStaticCheck.equalFields._sparseCasesOn_1,
       `Concrete.Memory.SSAStaticCheck.equalFields._sparseCasesOn_2].contains parent &&
       name == `ConcreteSpec.StageInterface.LayoutFields.rec) ||
@@ -1865,6 +1871,65 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
     (name == `List.append &&
       [check ++ `instructionEvents, check ++ `argumentEvents._f].contains parent) ||
     (name == `List.flatMap && [check ++ `instructionEvents, check ++ `terminatorEvents].contains parent)
+
+/-- The binding-requirement evaluators. Each walks the graph or its cached rows for a query and
+is admitted only after the reservation that charged that query. -/
+private def evaluator (name : Name) : Bool :=
+  [`evaluateBindingRequirements, `evaluateCachedRequirements].any fun op =>
+    privateToUserName name == `Concrete.Memory.SSARenamingCheck ++ op
+
+/-- The reservations that return the query they charged: the reference's, the first fact's (which
+builds the cache) and a later fact's from the cache. Their own bodies are audited like any other
+dependency; `bindingRequirementsMetered_eq_first` and `bindingRequirementsMetered_eq_charged`
+prove their units equal to the reference's. -/
+private def reservation (name : Name) : Bool :=
+  [`reserveBlocks, `reserveFirst, `reserveCached].any fun op =>
+    privateToUserName name == `Concrete.Memory.SSARenamingCheck ++ op
+
+/-- `term` is a projection of a variable in `reserved`. -/
+private partial def fromReservation (reserved : List FVarId) : Expr → Bool
+  | .fvar id => reserved.contains id
+  | .proj _ _ body | .mdata _ body => fromReservation reserved body
+  | term =>
+    [`Subtype.val, `Prod.fst, `Prod.snd].any (term.isAppOfArity · 3) &&
+      fromReservation reserved term.appArg!
+
+/-- Every evaluator application in `term` takes as its query (its last argument) a projection of
+the value a reservation returned to an enclosing `bind`: the evaluation reads that result, so in
+`CheckM` it runs only after the reservation succeeded. `reserved` lists the variables bound to
+reservation results. An evaluator used other than applied to all its arguments is refused. Proofs
+and types are not compiled and are skipped. -/
+private partial def evaluatesReserved (term : Expr) (reserved : List FVarId := []) : MetaM Bool := do
+  if (← isProof term) || (← isType term) then return true
+  match term with
+  | .lam name type body info =>
+    withLocalDecl name info type fun arg => evaluatesReserved (body.instantiate1 arg) reserved
+  | .letE name type value body nondep =>
+    unless ← evaluatesReserved value reserved do return false
+    withLetDecl name type value (fun arg => evaluatesReserved (body.instantiate1 arg) reserved) nondep
+  | .mdata _ body | .proj _ _ body => evaluatesReserved body reserved
+  | .const name _ => return !evaluator name
+  | .app .. =>
+    let fn := term.getAppFn
+    let args := term.getAppArgs
+    let callee := fn.constName?.getD .anonymous
+    if evaluator callee then
+      let some query := args.back? | return false
+      let arity ← forallTelescope (← inferType fn) fun binders _ => pure binders.size
+      unless args.size == arity && fromReservation reserved query do return false
+      return ← args.pop.allM (evaluatesReserved · reserved)
+    if callee == `Bind.bind && args.size == 6 && reservation (args[4]!.getAppFn.constName?.getD .anonymous) then
+      if let .lam name type body info := args[5]! then
+        unless ← (args.extract 0 5).allM (evaluatesReserved · reserved) do return false
+        return ← withLocalDecl name info type fun arg =>
+          evaluatesReserved (body.instantiate1 arg) (arg.fvarId! :: reserved)
+    (fn :: args.toList).allM (evaluatesReserved · reserved)
+  | _ => return true
+
+private def evaluatesReservedIn (parent : Name) : MetaM Bool := do
+  match (← getEnv).find? parent with
+  | some (.defnInfo defn) => evaluatesReserved defn.value
+  | _ => return false
 
 private def measuredEntry (root : Name) : Option (Name × Nat) :=
   match root with
@@ -2014,9 +2079,11 @@ private partial def traversals (cache : DependencyCache) (names : List Name) (se
       if unreviewedReplacement env name then
         findings := (name :: path).reverse :: findings
       continue
-    if privateToUserName name == `Concrete.Memory.SSARenamingCheck.evaluateBindingRequirements then
-      if path.head? != some `Concrete.Memory.SSARenamingCheck.bindingRequirementsMetered ||
-          unreviewedReplacement env name then
+    if evaluator name then
+      let admitted ← match path.head? with
+        | some parent => evaluatesReservedIn parent
+        | none => pure false
+      unless admitted && !unreviewedReplacement env name do
         findings := (name :: path).reverse :: findings
       continue
     -- Report every path to a forbidden or unclassified operation, so no finding depends on
