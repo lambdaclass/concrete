@@ -122,7 +122,9 @@ Owed by the next round:
    vendored definers (for example `Concrete.VendoredEquations.<definer>` modules, pinned like the
    sealed definers' `SealedEquations` companions), with a control.
 2. **The fidelity premise of `SvcStep`.** That the relation admits every behavior Linux v6.12
-   has for `svc #0` on these images is a premise of the process model, recorded in
+   has for `svc #0` on these images, apart from the outcomes the module headers of
+   `Concrete.NativeImage.Syscall` and `Concrete.NativeImage.Arm64Svc` list as not modelled, is a
+   premise of the process model, recorded in
    `docs/compiler/STAGE_INTERFACES.md`, not a theorem; R-0746 qualifies the vendored ISA model.
 3. **The external re-check of the vendored closure.** con-leche and nanoda checked the six files
    in round 5's gate. The image theorem's external replay must cover the vendored constants its

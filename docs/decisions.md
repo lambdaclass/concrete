@@ -79,6 +79,14 @@ the Lean definition; the statements are withdrawn, and this list records only wh
   the process and a call that blocks forever, which the relation has no transition for. The trusted-base row names the controls stated
   under the premise, and the `RunControls.returns` documentation names its separate `readBytes`
   check.
+- Round 15 (coordinator brief, items 1 and 2): the fidelity statements of `Syscall` and `Arm64Svc`,
+  and the changelog, also except a signal a `write` generates other than `SIGPIPE`, such as
+  `SIGXFSZ` at the file's `RLIMIT_FSIZE` limit, which `SvcStep` has no outcome for. They list the
+  exceptions themselves rather than pointing to the premise's documentation, which states the launch
+  assumption, not the model's fidelity, and covers only writes to fd 2. The `RunControls.returns`
+  documentation says that `goal` is evaluated on a constructed state (the `bl`'s landing state with
+  the written bytes and the tail's status) and that `returns_sound` transfers it only through status
+  and trace.
 
 <a id="decided-2026-12-10-vendored-import-fidelity"></a>
 ## Decided 2026-12-10 — Vendored definitions under import fidelity

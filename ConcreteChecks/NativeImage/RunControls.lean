@@ -232,9 +232,13 @@ steps, a caller's `bl` whose step lands where `writeAllCall` holds (`callsWriteA
 buffer's separation from that frame and its `MAX_RW_COUNT` bound), and `tailAt` holds at its return
 address; separately, the buffer's `x1` bytes at `x0` are readable in the state the `bl` lands in
 (`readBytes`, the premise `hb` of `Arm64WriteAll.writeAllCall_sound`, which `callsWriteAll` does not
-check); the state the tail stops in, with every one of those bytes written, satisfies `goal`; and
-the steps fit in `bound`. The entry of `write_all` is the target of the `bl` the run decodes, not an
-input. -/
+check); `goal` holds of a constructed state, not of a state the run reaches: the state the `bl`
+lands in (the entry of `write_all`) with those bytes appended to its trace as writes to fd 2 and its
+status set to the tail's status for `code`; and the steps fit in `bound`. `returns_sound` carries
+`goal` to the run's stopped states only through status and trace: its premise `hg` asks that `P`
+hold of every state with the same status and trace as a state satisfying `goal`, so a `goal` that
+reads registers, memory or the program counter checks the constructed state, not the stopped one.
+The entry of `write_all` is the target of the `bl` the run decodes, not an input. -/
 def returns (be : Backend) (tail : Tail) (code : Nat) (goal : State → Bool) (s₀ : State) : Bool :=
   match detRun page (callsWriteAll be page) fuel s₀ with
   | some (m, c) =>

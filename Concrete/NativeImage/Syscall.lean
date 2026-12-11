@@ -27,11 +27,14 @@ binds it to AArch64's `svc #0`, and the x86-64 port binds it to `syscall`.
   read them, without wrapping past `2^64`.
 - `exitStatus` is the status a parent observes after `exit_group(code)`: `code mod 256`.
 
-Not modelled: a signal delivered from outside the process, at any instruction, and a call that
-blocks forever (the ISA binding has no waiting transition, so such a call is outside the model's
-executions). Apart from those, that this model admits every outcome these two calls have on Linux
-v6.12 for a single-threaded process (it admits some Linux never produces, such as `k = 0` for a
-positive count on most files) is the process-model fidelity premise R-0754 names, not a theorem.
+Not modelled: a signal delivered from outside the process, at any instruction; a signal a `write`
+itself generates other than `SIGPIPE`, such as `SIGXFSZ` with its default disposition when the
+write starts at the file's `RLIMIT_FSIZE` limit (the ISA binding's only signal outcome at a `write`
+is `SIGPIPE`); and a call that blocks forever (the ISA binding has no waiting transition, so such a
+call is outside the model's executions). Apart from those, that this model admits every outcome
+these two calls have on Linux v6.12 for a single-threaded process (it admits some Linux never
+produces, such as `k = 0` for a positive count on most files) is the process-model fidelity premise
+R-0754 names, not a theorem.
 
 Sources (tag `v6.12`): the generic system-call table `include/uapi/asm-generic/unistd.h`
 (`__NR_write` 64, `__NR_exit_group` 94, used by arm64), x86-64's

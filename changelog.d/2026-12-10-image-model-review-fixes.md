@@ -7,7 +7,8 @@ R-0754's `svc #0` model reads the system-call number and `write`'s descriptor at
 evaluator alone ends as an exit, has no step; a UDF word steps to `SIGILL`, and a `write` may end
 the process by `SIGPIPE` after delivering part of its buffer.
 The model has no waiting transition, so a call that blocks forever is outside its executions; the
-process-model fidelity premise excepts it, with signals sent from outside the process.
+process-model fidelity premise excepts it, with signals sent from outside the process and signals a
+`write` generates other than `SIGPIPE`, such as `SIGXFSZ` at the file's `RLIMIT_FSIZE` limit.
 The trap claim is conditional on the launch premise `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.
 It is a coordinator default recorded in `docs/decisions.md`; descriptor cases are examples, not
 sufficient conditions. The model's errno rule is one predicate, `Syscall.ErrnoValid`.
