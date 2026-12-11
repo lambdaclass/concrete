@@ -2099,8 +2099,8 @@ structure CopiedImagePremises {Env : Type} {profile : Concrete.ImageTheorem.Prof
   decodedLiveness : ∀ env, Concrete.ImageTheorem.RunReady n image env →
     (∃ o, platform.decodedProcess.observes (image, env) o) →
     ∃ o, n.process.observes (image, env) o
-  loader : ∀ env, n.stackAdequate image env profile.maxImageStackBytes →
-    n.launchAdmitted image env → Concrete.Contracts.Refines n.linked n.loaded image (image, env)
+  loader : ∀ env, Concrete.ImageTheorem.LaunchReady n image env →
+    Concrete.Contracts.Refines n.linked n.loaded image (image, env)
   runtimeSafety : ∀ env, Concrete.ImageTheorem.LaunchReady n image env →
     Concrete.Contracts.PrefixSafety n.loaded n.runtime (image, env) (image, env)
   trapRenderingSafety : ∀ env, Concrete.ImageTheorem.LaunchReady n image env →
@@ -2129,8 +2129,8 @@ structure TypeImagePremises {Env : Type} {profile : Concrete.ImageTheorem.Profil
   decodedLiveness : ∀ env, Concrete.ImageTheorem.RunReady n image env →
     (∃ o, platform.decodedProcess.observes (image, env) o) →
     ∃ o, n.process.observes (image, env) o
-  loader : ∀ env, n.stackAdequate image env profile.maxImageStackBytes →
-    n.launchAdmitted image env → Concrete.Contracts.Refines n.linked n.loaded image (image, env)
+  loader : ∀ env, Concrete.ImageTheorem.LaunchReady n image env →
+    Concrete.Contracts.Refines n.linked n.loaded image (image, env)
   runtimeSafety : ∀ env, Concrete.ImageTheorem.LaunchReady n image env →
     Concrete.Contracts.PrefixSafety n.loaded n.runtime (image, env) (image, env)
   trapRenderingSafety : ∀ env, Concrete.ImageTheorem.LaunchReady n image env →
@@ -2174,8 +2174,8 @@ structure FalseLivenessImagePremises {Env : Type} {profile : Concrete.ImageTheor
   decodedLiveness : ∀ env, Concrete.ImageTheorem.RunReady n image env →
     (∃ o, platform.decodedProcess.observes (image, env) o) →
     ∃ o, n.process.observes (image, env) o
-  loader : ∀ env, n.stackAdequate image env profile.maxImageStackBytes →
-    n.launchAdmitted image env → Concrete.Contracts.Refines n.linked n.loaded image (image, env)
+  loader : ∀ env, Concrete.ImageTheorem.LaunchReady n image env →
+    Concrete.Contracts.Refines n.linked n.loaded image (image, env)
   runtimeSafety : ∀ env, Concrete.ImageTheorem.LaunchReady n image env →
     Concrete.Contracts.PrefixSafety n.loaded n.runtime (image, env) (image, env)
   trapRenderingSafety : ∀ env, Concrete.ImageTheorem.LaunchReady n image env →
@@ -2191,7 +2191,8 @@ def CopiedLaunchReady {Env : Type} {profile : Concrete.ImageTheorem.Profile}
     {platform : Concrete.ImageTheorem.TargetReference Env profile.target}
     (n : Concrete.ImageTheorem.NativeModels Env profile platform) (image : ByteArray) (env : Env) :
     Prop :=
-  n.stackAdequate image env profile.maxImageStackBytes ∧ n.launchAdmitted image env
+  ∃ stack, platform.stackDemand image = some stack ∧
+    (n.stackAdequate image env stack ∧ n.launchAdmitted image env)
 
 /-- `LaunchReady` with launch admission suppressed: no launch is ever ready, so every launch and
 run obligation holds vacuously. -/
@@ -2199,7 +2200,7 @@ def SuppressedLaunchReady {Env : Type} {profile : Concrete.ImageTheorem.Profile}
     {platform : Concrete.ImageTheorem.TargetReference Env profile.target}
     (n : Concrete.ImageTheorem.NativeModels Env profile platform) (image : ByteArray) (env : Env) :
     Prop :=
-  n.stackAdequate image env profile.maxImageStackBytes ∧ False
+  ∃ stack, platform.stackDemand image = some stack ∧ (n.stackAdequate image env stack ∧ False)
 
 /-- The witness without its run conditions: a build satisfying the handoff and the premises, with
 no environment that launches it. -/

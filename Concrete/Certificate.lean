@@ -326,17 +326,18 @@ dependency list, which is never inferred from the receipt's declared premises.
 The proposition is over the Slice 0 source semantics (`Slice0Source.Execution`, the semantics the
 registered refinement `Slice0EndToEnd.registered_refines` is stated against) at the source project
 and program: its trap observations name the structural diagnostic slot the compiler emits. The
-image decodes, the source observes something, and the image has a stack demand `stack` within the
-profile's byte bound (for a checked image, the window its certificate checks) such that some launch
-providing it is run-ready and the image is correct for every launch providing it; the proved-stack
-claim adds that every admitted launch provides it. -/
+image decodes, the source observes something, and the image's stack demand (the reference's
+`stackDemand`, determined from the exact image bytes by the target's checker, not chosen by the
+claim) exists and is within the profile's byte bound; some launch providing it is run-ready, and the
+image is correct for every launch providing it. The proved-stack claim adds that every admitted
+launch provides it (`ImageStackAdequate`). -/
 def ImageClaim.proposition {Env : Type} {profile : Profile}
     {reference : TargetReference Env profile.target} (claim : ImageClaim)
     (n : NativeModels Env profile reference) (project : ConcreteSpec.Core.SourcePathSpan.Project)
     (program : ConcreteSpec.Surface0.Program) (exe : ByteArray) : Prop :=
   (∃ decoded, reference.decode exe = some decoded) ∧
   (∃ o, ConcreteSpec.Slice0Source.Execution.observes (project, program) o) ∧
-  ∃ stack ≤ profile.maxImageStackBytes,
+  ∃ stack, reference.stackDemand exe = some stack ∧ stack ≤ profile.maxImageStackBytes ∧
     (∃ env, RunReadyAt n exe env stack) ∧
     ImageCorrect n ConcreteSpec.Slice0Source.Execution (project, program) exe stack ∧
     match claim with
@@ -344,20 +345,20 @@ def ImageClaim.proposition {Env : Type} {profile : Profile}
     | .provedStack => ∀ env, n.launchAdmitted exe env → n.stackAdequate exe env stack
 
 /-- The replayed proved-stack proposition establishes the catalog proposition of
-`P_image_stack` (`ImageStackAdequate`) for the exact executable. -/
+`P_image_stack` (`ImageStackAdequate`) for the exact executable, at its demand. -/
 theorem ImageClaim.checkedStackAdequate {Env : Type} {profile : Profile}
     {reference : TargetReference Env profile.target} {n : NativeModels Env profile reference}
     {project : ConcreteSpec.Core.SourcePathSpan.Project} {program : ConcreteSpec.Surface0.Program}
     {exe : ByteArray} {codec : Codec} {digest : Digest .evidence}
     (checked : Checked codec digest (ImageClaim.provedStack.proposition n project program exe)) :
     ImageStackAdequate n exe :=
-  have ⟨_, _, stack, bound, _, _, all⟩ := checked.1
-  ⟨stack, bound, all⟩
+  have ⟨_, _, stack, demand, bound, _, _, all⟩ := checked.1
+  ⟨stack, demand, bound, all⟩
 
 /-- **Registry-bound image replay.** The verifier's registry has a reference for the profile's
 target, and the claim's proposition holds over that reference under the registered execution
-policy, with any intermediate views (the proposition reads only the reference's process and
-decoder and the policy's judgments). -/
+policy, with any intermediate views (the proposition reads only the reference's process, decoder
+and stack demand and the policy's judgments). -/
 def ImageClaim.Replays (registry : NativeReferenceRegistry) (claim : ImageClaim) (profile : Profile)
     (project : ConcreteSpec.Core.SourcePathSpan.Project) (program : ConcreteSpec.Surface0.Program)
     (exe : ByteArray) : Prop :=
@@ -367,24 +368,21 @@ def ImageClaim.Replays (registry : NativeReferenceRegistry) (claim : ImageClaim)
 
 /-- **Image transport.** A claim's proposition gives the source-to-image correspondence of the
 composed theorem's image step (`Premises.SourceImageObservations`, the shape `Chain.SourceImage`
-and `Premises.Slice0LCBImage` conclude), for models whose stack judgment is monotone in the demand:
-launches ready at the profile's whole bound are ready at the image's demand within it. The source
-safety comes from the source's observation (`Slice0Source.safe_of_observation`), and its
-termination, which the liveness conjunct needs, from the observation and the absence of source
-divergence (`Slice0Source.not_diverges`). -/
+and `Premises.Slice0LCBImage` conclude): its readiness (`LaunchReady`, `RunReady`) is at the image's
+stack demand, the demand the claim is stated at. The source safety comes from the source's
+observation (`Slice0Source.safe_of_observation`), and its termination, which the liveness conjunct
+needs, from the observation and the absence of source divergence (`Slice0Source.not_diverges`). -/
 theorem ImageClaim.sourceImageObservations {Env : Type} {profile : Profile}
     {reference : TargetReference Env profile.target} {n : NativeModels Env profile reference}
     {claim : ImageClaim} {project : ConcreteSpec.Core.SourcePathSpan.Project}
     {program : ConcreteSpec.Surface0.Program} {exe : ByteArray}
-    (holds : claim.proposition n project program exe)
-    (monotone : ∀ env {stack stack' : Nat}, stack ≤ stack' →
-      n.stackAdequate exe env stack' → n.stackAdequate exe env stack) :
+    (holds : claim.proposition n project program exe) :
     Premises.SourceImageObservations n project program exe := by
-  obtain ⟨_, ⟨o, observed⟩, stack, bound, _, ⟨prefixes, maximal, live⟩, _⟩ := holds
+  obtain ⟨_, ⟨o, observed⟩, stack, demand, _, _, ⟨prefixes, maximal, live⟩, _⟩ := holds
   have launch : ∀ env, LaunchReady n exe env → LaunchReadyAt n exe env stack :=
-    fun env ready => ⟨monotone env bound ready.1, ready.2⟩
+    fun _ => (launchReady_iff demand).mp
   have run : ∀ env, RunReady n exe env → RunReadyAt n exe env stack :=
-    fun env ready => ⟨launch env ready.1, ready.2⟩
+    fun _ => (runReady_iff demand).mp
   refine ⟨(ConcreteSpec.Slice0Source.safe_of_observation
       (ConcreteSpec.Slice0Source.observes_iff.mp observed)).1, ?_, ?_, ?_, ?_⟩
   · intro env ready q finite
@@ -398,8 +396,7 @@ theorem ImageClaim.sourceImageObservations {Env : Type} {profile : Profile}
   · intro _ env ready
     exact live ⟨⟨o, observed⟩, ConcreteSpec.Slice0Source.not_diverges _⟩ env (run env ready)
 
-/-- A replayed claim transports through its registration: the registered policy's stack judgment
-is monotone (`RegisteredReference.stackMonotone`). -/
+/-- A replayed claim transports through its registration. -/
 theorem ImageClaim.Replays.sourceImageObservations {registry : NativeReferenceRegistry}
     {claim : ImageClaim} {profile : Profile} {project : ConcreteSpec.Core.SourcePathSpan.Project}
     {program : ConcreteSpec.Surface0.Program} {exe : ByteArray}
@@ -407,9 +404,7 @@ theorem ImageClaim.Replays.sourceImageObservations {registry : NativeReferenceRe
     ∃ r, registry profile.target = some r ∧ ∀ views : NativeModels r.Env profile r.reference,
       Premises.SourceImageObservations (r.policy.models views) project program exe :=
   have ⟨r, registered, holds⟩ := replays
-  ⟨r, registered, fun views =>
-    ImageClaim.sourceImageObservations (holds views) fun env _ _ le =>
-      r.stackMonotone profile exe env le⟩
+  ⟨r, registered, fun views => ImageClaim.sourceImageObservations (holds views)⟩
 
 /-! ## Validation at the registered evidence boundary
 
@@ -3160,7 +3155,7 @@ example : changedByNote.decode noteBytes = changedByNote.decode answerImage ∧
     ¬ DriverAttestedReplay testExecutionPolicy (noteModels changedByNote) answerImage noteBytes := by
   refine ⟨rfl, ?_⟩
   intro replay
-  have ready : RunReady (noteModels changedByNote) noteBytes () := ⟨⟨trivial, trivial⟩, trivial, trivial⟩
+  have ready : RunReady (noteModels changedByNote) noteBytes () := ⟨⟨0, rfl, trivial, trivial⟩, trivial, trivial⟩
   have refines := (replay.2.maximal () ready).1
   have observed : changedByNote.process.observes (noteBytes, ()) (.returned 1 ByteArray.empty) :=
     instantObserves _ _
@@ -3198,11 +3193,12 @@ private def linkedOnlyModels : NativeModels Unit sampleProfile changedByNote :=
 example : RunReady linkedOnlyModels answerImage () ∧
     ¬ DriverAttestedReplay linkedOnlyPolicy linkedOnlyModels answerImage noteBytes := by
   have linkedReady : RunReady linkedOnlyModels answerImage () :=
-    ⟨⟨trivial, rfl⟩, trivial, trivial⟩
+    ⟨⟨0, rfl, trivial, rfl⟩, trivial, trivial⟩
   refine ⟨linkedReady, ?_⟩
   intro replay
   have finalReady := (replay.2.runReady ()).mp linkedReady
-  exact (by decide : noteBytes ≠ answerImage) finalReady.1.2
+  obtain ⟨⟨_, _, _, admitted⟩, _⟩ := finalReady
+  exact (by decide : noteBytes ≠ answerImage) admitted
 
 private def unestablishedStackPolicy : ExecutionPolicy Unit :=
   { linkedOnlyPolicy with stackAdequate := fun _ _ _ _ => False }
@@ -3219,7 +3215,7 @@ example :
     (∀ image env, ¬ RunReady unestablishedStackModels image env) ∧
     ¬ DriverAttestedReplay unestablishedStackPolicy unestablishedStackModels answerImage noteBytes := by
   have refuses : noteBytes ≠ answerImage := by decide
-  refine ⟨rfl, refuses, fun _ _ ready => ready.1, fun _ _ ready => ready.1.1, ?_⟩
+  refine ⟨rfl, refuses, fun _ _ ⟨_, _, never, _⟩ => never, fun _ _ ⟨⟨_, _, never, _⟩, _⟩ => never, ?_⟩
   intro replay
   exact refuses ((replay.2.admission ()).mp rfl)
 

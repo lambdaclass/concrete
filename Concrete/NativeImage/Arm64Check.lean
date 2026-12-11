@@ -441,4 +441,52 @@ def certify (bytes : LEBytes) (o : Expected) (ending : Ending) (probe fuel : Nat
         { observation := o, window := top - low, bound := steps + tail, code, ending }
   | .error _ => none
 
+/-! ## The image's stack demand -/
+
+/-- A window `check` accepts for a file: the window of a certificate `check` accepts on the
+little-endian bytes that agree with the file's. -/
+def AcceptedWindow (file : ByteArray) (window : Nat) : Prop :=
+  ∃ bytes cert, (∀ i, file.data[i]? = LEBytes.get bytes i) ∧ check bytes cert = true ∧
+    cert.window = window
+
+/-- A property of some number holds of a least one. -/
+theorem exists_least {P : Nat → Prop} : ∀ n, P n → ∃ k, P k ∧ ∀ k', P k' → k ≤ k' := by
+  intro n
+  induction n using Nat.strongRecOn with
+  | ind n ih =>
+    intro hn
+    by_cases smaller : ∃ m, m < n ∧ P m
+    · obtain ⟨m, lt, hm⟩ := smaller
+      exact ih m lt hm
+    · exact ⟨n, hn, fun k' hk' => Nat.le_of_not_lt fun lt => smaller ⟨k', lt, hk'⟩⟩
+
+open Classical in
+/-- **The image's stack demand**: the least window of a certificate `check` accepts for the file's
+exact bytes; `none` when `check` accepts no certificate for them. Some accepted certificate has
+exactly this window and every accepted certificate's window is at least it (`stackDemand_spec`),
+and an accepted certificate bounds it (`stackDemand_le`). The registered aarch64-linux reference's
+demand (`ImageTheorem.aarch64LinuxReference`). -/
+noncomputable def stackDemand (file : ByteArray) : Option Nat :=
+  if h : ∃ k, AcceptedWindow file k then
+    some (Classical.choose (exists_least h.choose h.choose_spec))
+  else none
+
+theorem stackDemand_spec {file : ByteArray} {k : Nat} (h : stackDemand file = some k) :
+    AcceptedWindow file k ∧ ∀ k', AcceptedWindow file k' → k ≤ k' := by
+  unfold stackDemand at h
+  split at h
+  · next ex =>
+    cases h
+    exact Classical.choose_spec (exists_least ex.choose ex.choose_spec)
+  · cases h
+
+theorem stackDemand_le {file : ByteArray} {bytes : LEBytes} {cert : Certificate}
+    (agree : ∀ i, file.data[i]? = bytes.get i) (ok : check bytes cert = true) :
+    ∃ k, stackDemand file = some k ∧ k ≤ cert.window := by
+  have ex : ∃ k, AcceptedWindow file k := ⟨_, bytes, cert, agree, ok, rfl⟩
+  unfold stackDemand
+  rw [dite_eq_left ex]
+  exact ⟨_, rfl, (Classical.choose_spec (exists_least ex.choose ex.choose_spec)).2 _
+    ⟨bytes, cert, agree, ok, rfl⟩⟩
+
 end Concrete.NativeImage.Arm64Check

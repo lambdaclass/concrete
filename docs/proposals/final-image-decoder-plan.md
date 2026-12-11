@@ -509,11 +509,14 @@ Owed by the next round: items 2 and 3 of round 5's list, steps 1 to 5 above, and
    (site 0). The registered refinement is stated over `Slice0Source.Execution`, whose trap names
    the structural diagnostic slot the compiler emits (2 for `trap.con`), so the claim now uses that
    semantics and both trap images are claimed. No compiler or specification change was needed.
-   Readiness is at the image's checked demand: the profile's 8 MiB bound is above what any
+   Readiness is at the image's stack demand: the profile's 8 MiB bound is above what any
    launch's initial stack mapping provides under the model (which does not grow the stack on a
-   fault), so readiness at the bound (`LaunchReady`, `RunReady`, which the driver-attested
-   `ImagePremises` and R-0508's `SourceImageObservations` assume) is unsatisfiable on aarch64-linux;
-   the claim instead asks for the certificate's window and bounds it by the profile's separately.
+   fault). Round 4 applies the [stack-demand ruling](../decisions.md#decided-2026-12-11-image-stack-demand)
+   everywhere: the target reference carries the demand the checker determines from the image bytes
+   (`TargetReference.stackDemand`, `Arm64Check.stackDemand`), `LaunchReady` and `RunReady` ask a
+   launch for it (so the driver-attested `ImagePremises` and R-0508's `SourceImageObservations`
+   are stated at it too), and the profile's bound bounds it separately (`ImageStackAdequate`,
+   `ImageClaim.proposition`).
 5. **Not covered by step 5.** `P_loader` stays residual: the checked claim is over
    `platform.process`, not the `loaded` view, so the step does not discharge it. The specification
    reuses the vendored syscall model (`Arm64Svc.Step`) and the launch model of `LinuxEntry`
@@ -530,10 +533,6 @@ Owed by the next round: items 2 and 3 of round 5's list, steps 1 to 5 above, and
 
 - **Per-program O-IW at the image**: carry `registered_returnWords` to `w0` at every return into
   `main` of every image built from a registered output (finding 2), by the body simulation.
-- **Readiness at the profile's bound**: `LaunchReady`/`RunReady` at the whole bound are
-  unsatisfiable on aarch64-linux under the model (finding 4); the driver-attested premises and
-  R-0508's image-transport statement need restating at the image's demand, or the model needs
-  Linux's stack growth on fault (R-0508 owner).
 - **LLVM image equivalence (done-when (4), LLVM half).** Both images are checked by `check` with
   their own certificates, so each has its own `RunsRefine`; what is owed is that the LLVM image
   gets every conclusion the LCB image gets for every input, not only the one fixed input of

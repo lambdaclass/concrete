@@ -167,7 +167,7 @@ linked image to the decoded process. -/
 theorem linked_decoded_launch (premises : ImagePremises n inputs image)
     (ready : LaunchReady n image env) :
     PrefixSafety n.linked platform.decodedProcess image (image, env) :=
-  prefixSafety_trans (premises.loader env ready.1 ready.2).1
+  prefixSafety_trans (premises.loader env ready).1
     (prefixSafety_trans (premises.runtimeSafety env ready) (premises.trapRenderingSafety env ready))
 
 /-- **Link inputs to image, under the launch conditions**: the image premises compose from the
@@ -184,7 +184,7 @@ theorem linkInputs_decoded_run (premises : ImagePremises n inputs image)
     (ready : RunReady n image env) :
     MaximalRefinement n.objects platform.decodedProcess inputs (image, env) :=
   maximalRefinement_trans premises.linker.2
-    (maximalRefinement_trans (premises.loader env ready.1.1 ready.1.2).2
+    (maximalRefinement_trans (premises.loader env ready.1).2
       (maximalRefinement_trans (premises.runtime env ready) (premises.trapRendering env ready)))
 
 /-- **Link inputs to image, under the run conditions**: the image premises compose from the

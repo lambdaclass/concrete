@@ -219,7 +219,9 @@ and listed with its Lean boundaries in the [stage interfaces](../docs/compiler/S
 Run `concrete facts` to report these assumptions. LLVM builds are unproven.
 The native build policy supports x86-64 Linux, AArch64 Linux and AArch64 macOS.
 LCB adapter correctness uses the imported source semantics. Native image correctness
-still requires a production platform reference and the named image premises.
+requires the named image premises; the verifier's reference registry
+(`ImageTheorem.nativeReference`) registers only aarch64-linux, and a native claim on another
+target has no reference to be stated over.
 
 ## The source-to-LCB theorem
 
@@ -308,15 +310,16 @@ registered driver (`RegistryRefusalAt`: the source phase, or the stage of the ta
 refusal whenever that build selects the stage (`RegistryRefusalAt.build`, `.of_build`); and `DriverAttestedReplay`
 requires the published bytes to preserve the linked image's decoding, admission, readiness
 and behavior. Still open (ISS-0157): the frontend, BIR and backend correspondence evidence
-over registered values, the
-image-validated claim over the source program and its composition into receipt validity,
-and the LLVM route's handoff. Checked final-image claims (`ImageClaim`)
+over registered values and the LLVM route's handoff. The image-validated binding replays its
+claim over the source program the registered frontend reads, through the reference registry
+(`Certificate.ImageBindingReplays`, a conjunct of `RegistryReceiptChecks`). Checked final-image claims (`ImageClaim`)
 prove correctness directly for the executable, so intermediate backend contracts are
 unnecessary for that claim. A conditional stack claim retains the stack premise. A
 proved-stack claim discharges it: the replay establishes `ImageTheorem.ImageStackAdequate`,
-the catalog proposition of `P_image_stack`, for each admitted launch of the exact executable
-at the profile's stack bound; driver-attested receipts assume it per launch environment
-through `LaunchReady`. Loader behavior, launch, OS liveness, stderr and exit progress, ISA
+the catalog proposition of `P_image_stack`: the exact executable's stack demand (determined from
+its bytes by the target's checker, `ImageTheorem.TargetReference.stackDemand`) is within the
+profile's stack bound and every admitted launch provides it. Readiness (`LaunchReady`) asks each
+launch for that demand, not for the profile's bound. Loader behavior, launch, OS liveness, stderr and exit progress, ISA
 correspondence, build orchestration, and digest binding stay open on both image-validated
 receipts. `P_loader` is the modeled refinement from the `linked` view to the `loaded` view.
 The checked claim proves correctness over the reference's `platform.process` instead.

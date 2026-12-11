@@ -14,6 +14,37 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
+<a id="decided-2026-12-11-image-stack-demand"></a>
+## Decided 2026-12-11 — An image's stack demand is the window its checker proves
+
+Source: coordinator ruling (a default the owner may revise, not an owner decision) on blocking
+findings 1 and 2 of Codex's and agy's reviews of R-0754 milestone 2 round 3, in the round-4 brief;
+applied by the round-4 writer.
+
+Context: round 3 stated `ImageStackAdequate` with a stack demand the witness chose, so a zero demand
+satisfied it for every aarch64-linux image, and the image-validated receipt transport concluded
+readiness at the profile's whole budget (8 MiB), which no launch under the Linux model provides,
+so its native guarantees applied to no launch.
+
+1. The stack demand of an image is the window its certificate proves, determined by the target's
+   checker from the exact image bytes, never a number a claim's witness chooses and never the
+   profile's budget. For aarch64-linux it is `Arm64Check.stackDemand`: the least window of a
+   certificate `Arm64Check.check` accepts for the bytes (none if it accepts none). The target
+   reference carries it (`ImageTheorem.TargetReference.stackDemand`).
+2. Readiness requires the launch to provide that demand below the final stack pointer
+   (`ImageTheorem.LaunchReady`, `ImageTheorem.RunReady`); the part the binary cannot determine is
+   the residual environment premise `P_stack_provision`. This applies everywhere readiness is used:
+   the standalone image claim (`Certificate.ImageClaim.proposition`), the image premises
+   (`ImageTheorem.ImagePremises`) and the image-transport statement
+   (`Premises.SourceImageObservations`) a validated receipt concludes.
+3. The profile's budget (`[policy] max-stack-bytes`, or the 8 MiB default) is a separate check:
+   demand ≤ budget, in `ImageStackAdequate` and in the image claim.
+4. `ImageStackAdequate` (catalog premise `P_image_stack`) is stated at that demand, so a starved
+   admitted launch makes it false for an image that needs stack, and a policy that provisions no
+   stack cannot satisfy it: `ConcreteChecks.NativeImage.ImageClaims` proves both
+   (`starved_stackInadequate`, `zeroProvisioning_stackInadequate`) beside the positive
+   `provisioned_stackAdequate`.
+
 <a id="decided-2026-12-11-image-process-spec-and-stack-provision"></a>
 ## Decided 2026-12-11 — The aarch64-linux process specification, and Linux's stack provisioning
 

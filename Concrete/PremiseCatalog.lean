@@ -139,13 +139,14 @@ def image : ExternalPremise → ImagePremise
   | .imageStack => ⟨"image stack budget", [.llvm, .lcbVerified, .lcbCompatibility], .dischargedByStackProof
       `Concrete.ImageTheorem.ImageStackAdequate `Concrete.Certificate.ImageClaim.checkedStackAdequate,
     ⟨"P_image_stack", .environment, "R-0754 (aarch64-linux) / R-0505 (later targets)",
-    [.declaration `Concrete.ImageTheorem.ImageStackAdequate, .declaration `Concrete.ImageTheorem.LaunchReady],
-    "each admitted launch of the exact image has adequate stack for a demand within its target profile's byte bound; driver-attested receipts assume it at the bound per launch environment (LaunchReady), a checked image claim assumes it at the image's checked demand (RunReadyAt), and the proved-stack replay establishes it for all admitted launches", none⟩⟩
+    [.declaration `Concrete.ImageTheorem.ImageStackAdequate, .declaration `Concrete.ImageTheorem.LaunchReady,
+      .declaration `Concrete.ImageTheorem.TargetReference.stackDemand],
+    "the exact image's stack demand, which the target's checker determines from the image bytes (Concrete.ImageTheorem.TargetReference.stackDemand; for aarch64-linux the least window of a certificate the final-image checker accepts), is within its target profile's byte bound and every admitted launch of the image provides it; readiness (LaunchReady, RunReady) asks each launch for that demand, and the proved-stack replay establishes the premise for all admitted launches", none⟩⟩
   | .stackProvision => ⟨"stack provisioning", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_stack_provision", .environment, "Continuing environment premise",
     [.declaration `Concrete.NativeImage.LinuxEntry.StackProvision,
       .declaration `Concrete.NativeImage.LinuxEntry.mappingLow],
-    "the stack mapping at an aarch64-linux image's first instruction (setup_arg_pages' stack_expand, clamped by RLIMIT_STACK, grown to the stack pointer's page by create_elf_tables) reaches the checked certificate's window below the entry stack pointer; it depends on the stack rlimit and the sizes of the strings and the initial frame, which the image does not determine, so the proved-stack claim never discharges it", none⟩⟩
+    "the stack mapping at an aarch64-linux image's first instruction (setup_arg_pages' stack_expand, clamped by RLIMIT_STACK, grown to the stack pointer's page by create_elf_tables) reaches the image's stack demand below the entry stack pointer; it depends on the stack rlimit and the sizes of the strings and the initial frame, which the image does not determine, so the proved-stack claim never discharges it", none⟩⟩
   | .launch => ⟨"launch admission", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_launch", .environment, "Continuing environment premise",
     [.declaration `Concrete.ImageTheorem.LaunchReady],

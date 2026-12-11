@@ -1,5 +1,6 @@
 import Concrete.Theorem
 import Concrete.NativeImage.Arm64ProcessLink
+import Concrete.NativeImage.Arm64Check
 
 /-!
 # The verifier's native reference registry
@@ -17,17 +18,20 @@ open Backend LeanCompilerBackend.Verified
 /-- **The aarch64-linux reference** (R-0754): the process is the separate process specification
 `NativeImage.Arm64Process.process` (its own reader, loading rule and initial state, the vendored ISA
 step relation, Linux's observable behaviour); the decoder is the final-image checker's ELF reader
-under every arm64 profile, and the machine starts at the checker's entry state.
-`NativeImage.Arm64ProcessLink.covered` proves the process starts where the decoded machine does,
-for every decoded image and environment on an arm64 profile. It exists only at the aarch64-linux
-target (`_aarch64`): a profile of another target has no aarch64 reference, and so no aarch64 image
-claim. -/
-def aarch64LinuxReference (target : LCB.Target) (_aarch64 : target = .aarch64Linux) :
+under every arm64 profile, and the machine starts at the checker's entry state. The stack demand is
+the final-image checker's (`NativeImage.Arm64Check.stackDemand`): the least window of a certificate
+`Arm64Check.check` accepts for the exact image bytes, computed by the checker's own decoder over
+those bytes. `NativeImage.Arm64ProcessLink.covered` proves the process starts where the decoded
+machine does, for every decoded image and environment on an arm64 profile. It exists only at the
+aarch64-linux target (`_aarch64`): a profile of another target has no aarch64 reference, and so no
+aarch64 image claim. -/
+noncomputable def aarch64LinuxReference (target : LCB.Target) (_aarch64 : target = .aarch64Linux) :
     TargetReference NativeImage.Arm64Process.Env target where
   process := NativeImage.Arm64Process.process
   Image := ByteArray
   decode := NativeImage.Arm64ProcessLink.decode
   machine := NativeImage.Arm64ProcessLink.machine
+  stackDemand := NativeImage.Arm64Check.stackDemand
 
 
 /-- **The aarch64-linux execution policy.** Stack adequacy at a byte bound is Linux's provisioning
@@ -59,11 +63,10 @@ theorem aarch64LinuxPolicy_stackMonotone (profile : Profile) (image : ByteArray)
 its reference (`aarch64LinuxReference`) and execution policy (`aarch64LinuxPolicy`); R-0505
 supplies x86_64-linux and aarch64-macos. Native image claims are unavailable on a target with no
 reference, even where the assembly emitter supports it. -/
-def nativeReference : NativeReferenceRegistry :=
+noncomputable def nativeReference : NativeReferenceRegistry :=
   fun target => match target with
   | .x86_64Linux => none
-  | .aarch64Linux => some ⟨_, aarch64LinuxReference .aarch64Linux rfl, aarch64LinuxPolicy,
-      aarch64LinuxPolicy_stackMonotone⟩
+  | .aarch64Linux => some ⟨_, aarch64LinuxReference .aarch64Linux rfl, aarch64LinuxPolicy⟩
   | .aarch64Macos => none
 
 end Concrete.ImageTheorem

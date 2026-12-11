@@ -53,11 +53,18 @@ its execution policy, and `nativeReference .aarch64Linux` registers this process
 
 `Arm64Claim.imageClaim` proves the conditional-stack image claim for an image `check` accepts,
 over the Slice 0 source semantics that `registered_refines` is stated against, whose trap names
-the structural diagnostic slot the compiler emits. The claim's stack demand is the certificate's
-checked window, bounded separately by the profile's image stack bound: no launch's initial stack
-mapping provides the production profile's 8 MiB, so readiness is asked at the image's demand
-(`LaunchReadyAt`, `RunReadyAt`). Its premises are a launch ready at the window and that the
-certificate's observation reads as the source's; uniqueness of the reading is derived.
+the structural diagnostic slot the compiler emits. Every image now has a stack demand the
+target's checker determines from its bytes (`TargetReference.stackDemand`; for aarch64-linux
+`Arm64Check.stackDemand`, the least window of a certificate `check` accepts), never chosen by a
+claim's witness and never the profile's budget, which bounds it separately
+([decision](docs/decisions.md#decided-2026-12-11-image-stack-demand)). Readiness
+(`LaunchReady`, `RunReady`) asks a launch for that demand everywhere it is used: the image claim,
+the image premises and the image-transport statement; no launch's initial stack mapping provides
+the production profile's 8 MiB, which round 3's transport required. `ImageStackAdequate`
+(`P_image_stack`) is stated at the demand, so a starved launch or a policy that provisions no stack
+refutes it for the `answer` image. The claim's premises are a launch ready at the certificate's
+window, the window's bound by the profile's, and that the certificate's observation reads as the
+source's; uniqueness of the reading is derived.
 `ConcreteChecks.NativeImage.ImageClaims` proves the claim for all four images, `answer` and
 `trap` on both backends, on the production profile, with each source program read by the
 registered frontend. An image-validated receipt binding now replays its claim through the

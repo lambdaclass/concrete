@@ -107,8 +107,9 @@ observations, not its traces, to the modeled process of a build's linked image.
 It takes as hypotheses source safety, the source-to-module behavioral
 correspondence that no theorem proves yet (ISS-0156) and the LLVM premises below
 at an `LLVMInput` carrier. It takes no build handoff, so it does not tie that
-carrier or image to the files a build writes. No production native reference
-instantiates the premises of either theorem.
+carrier or image to the files a build writes. The verifier's reference registry
+registers aarch64-linux only (`ImageTheorem.nativeReference`); no driver-attested
+build instantiates the premises of either theorem with it.
 The planned conditional claim applies to the exact linked `lcb.exe` or
 `llvm.exe` bytes produced by the build for its target (x86_64 Linux, AArch64
 Linux or Apple Silicon macOS), under the applicable named premises below.

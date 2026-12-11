@@ -212,29 +212,29 @@ structure ExecutionPolicy (Env : Type) where
 
 /-- Independently specified platform image semantics. The decoder is indexed by the
 target and consumes the exact final image, including entry and relocation information.
-The machine starts from the decoded image and the actual launch environment. -/
+The machine starts from the decoded image and the actual launch environment. The stack demand is
+the number of bytes below the entry stack pointer the image's executions may use, determined from
+the exact image bytes by the target's image checker (for aarch64-linux, the least window of a
+certificate `Arm64Check.check` accepts, `Arm64Check.stackDemand`), never chosen by a claim's
+witness; `none` when the checker establishes no demand for the bytes. -/
 structure TargetReference (Env : Type) (_target : LCB.Target) where
   process : Semantics (ByteArray × Env)
   Image : Type
   decode : ByteArray → Option Image
   machine : Semantics (Option Image × Env)
+  stackDemand : ByteArray → Option Nat
 
 def TargetReference.decodedProcess {Env : Type} {target : LCB.Target} (platform : TargetReference Env target) :
     Semantics (ByteArray × Env) :=
   platform.machine.onInput fun (image, env) => (platform.decode image, env)
 
 /-- The verifier's registration for one target: its launch environment type, its reference
-(process semantics, decoder and decoded machine) and the execution policy whose resource and
-environment judgments the target's image claims are stated under. A launch that provides a stack
-demand provides every smaller one (`stackMonotone`), so a claim at an image's checked demand
-carries to the launches that provide the profile's whole bound
-(`Certificate.ImageClaim.sourceImageObservations`). -/
+(process semantics, decoder, decoded machine and stack demand) and the execution policy whose
+resource and environment judgments the target's image claims are stated under. -/
 structure RegisteredReference (target : LCB.Target) where
   Env : Type
   reference : TargetReference Env target
   policy : ExecutionPolicy Env
-  stackMonotone : ∀ profile image env {stack stack' : Nat}, stack ≤ stack' →
-    policy.stackAdequate profile image env stack' → policy.stackAdequate profile image env stack
 
 abbrev NativeReferenceRegistry :=
   (target : LCB.Target) → Option (RegisteredReference target)
@@ -277,21 +277,24 @@ def LaunchReadyAt {Env : Type} {profile : Profile} {platform : TargetReference E
     (n : NativeModels Env profile platform) (image : ByteArray) (env : Env) (stack : Nat) : Prop :=
   n.stackAdequate image env stack ∧ n.launchAdmitted image env
 
-/-- The launch conditions at the profile's byte bound, the demand the driver-attested premises
-(`ImagePremises`) assume. An image-validated claim states its own demand, the image's checked
-stack window, and bounds it by the profile's separately (`Certificate.ImageClaim.proposition`). -/
+/-- The launch conditions: the launch provides the image's stack demand
+(`TargetReference.stackDemand`, determined from the exact image bytes by the target's checker) and
+is admitted. An image without a demand has no ready launch. The profile's byte bound is not a
+readiness condition: it bounds the demand separately (`ImageStackAdequate`,
+`Certificate.ImageClaim.proposition`). -/
 def LaunchReady {Env : Type} {profile : Profile} {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
     (image : ByteArray) (env : Env) : Prop :=
-  LaunchReadyAt n image env profile.maxImageStackBytes
+  ∃ stack, platform.stackDemand image = some stack ∧ LaunchReadyAt n image env stack
 
-/-- The proposition of catalog premise `P_image_stack`: the image has a stack demand within the
-profile's byte bound that every launch environment the OS admits for the exact image provides.
-Driver-attested receipts assume the stack conjunct of `LaunchReady` (the whole bound) per launch
-environment; the proved-stack replay establishes this proposition, at the image's checked demand,
-for all admitted launches at once. -/
+/-- The proposition of catalog premise `P_image_stack`: the image's stack demand
+(`TargetReference.stackDemand`, determined from the exact image bytes by the target's checker) is
+within the profile's byte bound, and every launch environment the OS admits for the exact image
+provides it. It is false for an image with no demand, and for an image whose demand is positive
+when some admitted launch provisions no stack (`ConcreteChecks.NativeImage.ImageClaims`). -/
 def ImageStackAdequate {Env : Type} {profile : Profile} {platform : TargetReference Env profile.target}
     (n : NativeModels Env profile platform) (image : ByteArray) : Prop :=
-  ∃ stack ≤ profile.maxImageStackBytes, ∀ env, n.launchAdmitted image env → n.stackAdequate image env stack
+  ∃ stack, platform.stackDemand image = some stack ∧ stack ≤ profile.maxImageStackBytes ∧
+    ∀ env, n.launchAdmitted image env → n.stackAdequate image env stack
 
 /-- Maximal execution at a stack demand also requires OS liveness and progress through stderr
 writes and exit. -/
@@ -299,10 +302,34 @@ def RunReadyAt {Env : Type} {profile : Profile} {platform : TargetReference Env 
     (n : NativeModels Env profile platform) (image : ByteArray) (env : Env) (stack : Nat) : Prop :=
   LaunchReadyAt n image env stack ∧ n.osLive image env ∧ n.stderrAndExitAvailable image env
 
-/-- The run conditions at the profile's byte bound. -/
+/-- The run conditions: the launch conditions at the image's stack demand, OS liveness, and
+progress through stderr writes and exit. -/
 def RunReady {Env : Type} {profile : Profile} {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
     (image : ByteArray) (env : Env) : Prop :=
-  RunReadyAt n image env profile.maxImageStackBytes
+  LaunchReady n image env ∧ n.osLive image env ∧ n.stderrAndExitAvailable image env
+
+/-- At the image's demand, the run conditions are those at that demand. -/
+theorem runReady_iff {Env : Type} {profile : Profile} {platform : TargetReference Env profile.target}
+    {n : NativeModels Env profile platform} {image : ByteArray} {env : Env} {stack : Nat}
+    (demand : platform.stackDemand image = some stack) :
+    RunReady n image env ↔ RunReadyAt n image env stack := by
+  constructor
+  · rintro ⟨⟨stack', demand', ready⟩, live, available⟩
+    cases demand.symm.trans demand'
+    exact ⟨ready, live, available⟩
+  · rintro ⟨ready, live, available⟩
+    exact ⟨⟨stack, demand, ready⟩, live, available⟩
+
+/-- At the image's demand, the launch conditions are those at that demand. -/
+theorem launchReady_iff {Env : Type} {profile : Profile} {platform : TargetReference Env profile.target}
+    {n : NativeModels Env profile platform} {image : ByteArray} {env : Env} {stack : Nat}
+    (demand : platform.stackDemand image = some stack) :
+    LaunchReady n image env ↔ LaunchReadyAt n image env stack := by
+  constructor
+  · rintro ⟨stack', demand', ready⟩
+    cases demand.symm.trans demand'
+    exact ready
+  · exact fun ready => ⟨stack, demand, ready⟩
 
 /-- Native models whose resource and environment judgments are the policy's, with the intermediate
 views of `views`. -/
@@ -334,8 +361,7 @@ structure ImagePremises {Env : Type} {profile : Profile} {platform : TargetRefer
   decodedLiveness : ∀ env, RunReady n image env →
     (∃ o, platform.decodedProcess.observes (image, env) o) →
     ∃ o, n.process.observes (image, env) o
-  loader : ∀ env, n.stackAdequate image env profile.maxImageStackBytes →
-    n.launchAdmitted image env → Refines n.linked n.loaded image (image, env)
+  loader : ∀ env, LaunchReady n image env → Refines n.linked n.loaded image (image, env)
   runtimeSafety : ∀ env, LaunchReady n image env →
     PrefixSafety n.loaded n.runtime (image, env) (image, env)
   trapRenderingSafety : ∀ env, LaunchReady n image env →
@@ -709,13 +735,14 @@ theorem instantRefines {A B : Type} (f : A → Observation) (g : B → Observati
 def bytecodeObservation (bytes : ByteArray) : Observation :=
   .returned (bytes.data[0]?.getD 0) ByteArray.empty
 
-/-- A test platform with identity loading and immediate, byte-indexed exits. -/
+/-- A test platform with identity loading, immediate, byte-indexed exits and a zero stack demand. -/
 def testPlatform (target : LCB.Target) (observe : ByteArray → Observation) :
     TargetReference Unit target where
   process := instant fun (bytes, _) => observe bytes
   Image := ByteArray
   decode := some
   machine := instant fun (bytes, _) => observe (bytes.getD ByteArray.empty)
+  stackDemand _ := some 0
 
 def answerImage : ByteArray := ⟨#[42]⟩
 
@@ -738,7 +765,7 @@ def testExecutionPolicy : ExecutionPolicy Unit where
 def testRegistry : NativeReferenceRegistry :=
   fun target =>
     if h : target = sampleProfile.target then
-      some ⟨Unit, h.symm ▸ testReference, testExecutionPolicy, fun _ _ _ _ _ _ _ => trivial⟩
+      some ⟨Unit, h.symm ▸ testReference, testExecutionPolicy⟩
     else none
 
 /-- The fixture routes the two emitted payloads by a byte where they differ. The
@@ -771,7 +798,7 @@ private theorem testImagePremises (image : ByteArray) (rest : List ByteArray) :
   decoder env _ := ⟨⟨image, rfl⟩, (instantRefines _ _ (image, env) (image, env) rfl).1⟩
   decodedExecution env _ := (instantRefines _ _ (image, env) (image, env) rfl).2
   decodedLiveness _ _ h := h
-  loader env _ _ := instantRefines _ _ image (image, env) rfl
+  loader env _ := instantRefines _ _ image (image, env) rfl
   runtimeSafety env _ := (instantRefines _ _ (image, env) (image, env) rfl).1
   trapRenderingSafety env _ := (instantRefines _ _ (image, env) (image, env) rfl).1
   runtime env _ := (instantRefines _ _ (image, env) (image, env) rfl).2

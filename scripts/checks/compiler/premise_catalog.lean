@@ -535,6 +535,13 @@ private def readyStackAdequate {Env : Type} {profile : Profile}
     (exe : ByteArray) : Prop :=
   ∀ env, LaunchReady n exe env → n.stackAdequate exe env profile.maxImageStackBytes
 
+-- A different proposition: round 3's, whose stack demand the witness chooses (zero satisfies it
+-- for every aarch64-linux image).
+private def chosenStackAdequate {Env : Type} {profile : Profile}
+    {reference : TargetReference Env profile.target} (n : NativeModels Env profile reference)
+    (exe : ByteArray) : Prop :=
+  ∃ stack ≤ profile.maxImageStackBytes, ∀ env, n.launchAdmitted exe env → n.stackAdequate exe env stack
+
 private def dischargeMatches (key : ExternalPremise) (proposition theoremName : Name) :
     CommandElabM Bool := do
   unless key == .imageStack do return false
@@ -923,6 +930,8 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
     throwError "discharge control accepted a theorem with a different conclusion"
   if ← dischargeMatches .imageStack ``readyStackAdequate ``ImageClaim.checkedStackAdequate then
     throwError "discharge control accepted the theorem against a different proposition"
+  if ← dischargeMatches .imageStack ``chosenStackAdequate ``ImageClaim.checkedStackAdequate then
+    throwError "discharge control accepted the theorem against a witness-chosen stack demand"
   if ← dischargeMatches .llvmPrinter stackProposition ``ImageClaim.checkedStackAdequate then
     throwError "discharge control accepted a stack theorem for the LLVM printer"
   for path in [LoweringPath.llvm, .lcbVerified, .lcbCompatibility] do

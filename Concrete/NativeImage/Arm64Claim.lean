@@ -9,8 +9,8 @@ import Concrete.NativeImage.Reference
 whose expected observation reads as an observation of the Slice 0 source semantics
 (`Slice0Source.Execution`, the semantics `Slice0EndToEnd.registered_refines` is stated against) at a
 source project and program, then the image is correct (`ImageTheorem.ImageCorrect`) against that
-semantics at the certificate's checked stack window, for the registered aarch64-linux process
-(`ImageTheorem.aarch64LinuxReference`) under the aarch64-linux policy
+semantics at the certificate's checked stack window (`imageCorrect`), for the registered
+aarch64-linux process (`ImageTheorem.aarch64LinuxReference`) under the aarch64-linux policy
 (`ImageTheorem.aarch64LinuxPolicy`), with any intermediate views:
 
 - every finite execution of every admitted launch whose stack mapping reaches the window below the
@@ -23,10 +23,14 @@ semantics at the certificate's checked stack window, for the registered aarch64-
 The process executions are the checker's (`Arm64ProcessLink.covered`), and the checker's soundness
 (`Arm64Check.check_sound`) gives each of these for its entry states. The process's reading of an
 observation is a function (`Arm64Process.Reads.unique`), so no uniqueness premise is needed.
-`imageClaim` adds the decoding, the window's bound by the profile's image stack bound and a launch
-ready at the window, giving `ImageClaim.conditionalStack.proposition`. The proved-stack claim is not
-available: the stack's provisioning is the residual premise `P_stack_provision`, and an admitted
-launch may provision less than the window (`ConcreteChecks.NativeImage.ImageClaims`).
+`imageClaim` gives `ImageClaim.conditionalStack.proposition`, which is stated at the image's stack
+demand (`Arm64Check.stackDemand`, the least window of a certificate `check` accepts for the bytes,
+which the given certificate's window bounds): the least-window certificate makes the image correct
+there, reading the same observation (`reads_of_accepted`); the decoding, the demand's bound by the
+profile's image stack bound and a launch ready at the demand follow from the given certificate, its
+window's bound and a launch ready at its window. The proved-stack claim is not available: the
+stack's provisioning is the residual premise `P_stack_provision`, and an admitted launch may
+provision less than the demand (`ConcreteChecks.NativeImage.ImageClaims`).
 -/
 
 namespace Concrete.NativeImage.Arm64Claim
@@ -288,25 +292,56 @@ theorem imageCorrect (ok : check bytes cert = true) (agree : ∀ i, file.data[i]
     exact ⟨o, u, ⟨initialState file env, rfl, ready_steps hu⟩,
       c, hc, by rw [hst, stderr_exact hse]; exact reads⟩
 
-/-- **The conditional-stack image claim of a checked image**, given that its window is within the
-profile's image stack bound and a launch ready at the window. -/
+/-- **Accepted certificates read the same observation** at a launch ready at the larger window: the
+ready execution that stops (`RunsRefine.stops`) ends in each certificate's exit status and stderr. -/
+theorem reads_of_accepted {bytes' : LEBytes} {cert' : Arm64Check.Certificate}
+    (ok : check bytes cert = true) (agree : ∀ i, file.data[i]? = bytes.get i)
+    (ok' : check bytes' cert' = true) (agree' : ∀ i, file.data[i]? = bytes'.get i)
+    {aarch64 : profile.target = .aarch64Linux} (views : Models profile aarch64) {env : Env}
+    (ready : RunReadyAt (aarch64LinuxPolicy.models views) file env cert.window)
+    (le : cert'.window ≤ cert.window)
+    (reads : Reads cert.observation.status cert.observation.stderr o) :
+    Reads cert'.observation.status cert'.observation.stderr o := by
+  obtain ⟨hl, -, -⟩ := ready
+  have hr := runs_of_launchReady ok agree views hl
+  have hr' := runs_of_launchReady ok' agree' views
+    ⟨aarch64LinuxPolicy_stackMonotone profile file env le hl.1, hl.2⟩
+  obtain ⟨n, u, hu, hstop⟩ := hr.stops
+  obtain ⟨c, hc, hst, -, hse⟩ := hr.readyEnds n u hu hstop
+  obtain ⟨c', hc', hst', -, hse'⟩ := hr'.readyEnds n u hu hstop
+  rw [hc] at hc'
+  cases hc'
+  rw [← hst', hst, ← stderr_exact hse', stderr_exact hse]
+  exact reads
+
+/-- **The conditional-stack image claim of a checked image**, given that the certificate's window is
+within the profile's image stack bound and a launch ready at that window. The claim is at the image's
+stack demand (`Arm64Check.stackDemand`, the least window `check` accepts for the bytes), which the
+certificate's window bounds (`Arm64Check.stackDemand_le`): the image is correct there by the
+least-window certificate (`imageCorrect`), whose observation is the given certificate's
+(`reads_of_accepted`), and the ready launch provides it (`aarch64LinuxPolicy_stackMonotone`). -/
 theorem imageClaim (ok : check bytes cert = true) (agree : ∀ i, file.data[i]? = bytes.get i)
     {aarch64 : profile.target = .aarch64Linux} (views : Models profile aarch64) (window : cert.window ≤ profile.maxImageStackBytes)
     (obs : ConcreteSpec.Slice0Source.Execution.observes (project, program) o)
     (reads : Reads cert.observation.status cert.observation.stderr o)
     (ready : ∃ env, RunReadyAt (aarch64LinuxPolicy.models views) file env cert.window) :
-    ImageClaim.conditionalStack.proposition (aarch64LinuxPolicy.models views) project program file :=
-  ⟨⟨file, decode_of_check ok agree⟩, ⟨o, obs⟩, cert.window, window, ready,
-    imageCorrect ok agree views obs reads, trivial⟩
+    ImageClaim.conditionalStack.proposition (aarch64LinuxPolicy.models views) project program file := by
+  obtain ⟨stack, demand, le⟩ := Arm64Check.stackDemand_le agree ok
+  obtain ⟨⟨bytes', cert', agree', ok', rfl⟩, -⟩ := Arm64Check.stackDemand_spec demand
+  obtain ⟨env, hready⟩ := ready
+  have ⟨⟨hs, adm⟩, live, available⟩ := hready
+  exact ⟨⟨file, decode_of_check ok agree⟩, ⟨o, obs⟩, cert'.window, demand, Nat.le_trans le window,
+    ⟨env, ⟨aarch64LinuxPolicy_stackMonotone profile file env le hs, adm⟩, live, available⟩,
+    imageCorrect ok' agree' views obs (reads_of_accepted ok agree ok' agree' views hready le reads),
+    trivial⟩
 
 /-- **The image step of a claim under the aarch64-linux policy**: the claim transports to the
-composed theorem's source-to-image correspondence (`Premises.SourceImageObservations`), the
-policy's stack provisioning being monotone in the demand. -/
+composed theorem's source-to-image correspondence (`Premises.SourceImageObservations`), whose
+readiness is at the image's stack demand. -/
 theorem sourceImage {aarch64 : profile.target = .aarch64Linux} (views : Models profile aarch64)
     {claim : ImageClaim}
     (holds : claim.proposition (aarch64LinuxPolicy.models views) project program file) :
     Premises.SourceImageObservations (aarch64LinuxPolicy.models views) project program file :=
-  ImageClaim.sourceImageObservations holds fun env _ _ le =>
-    aarch64LinuxPolicy_stackMonotone profile file env le
+  ImageClaim.sourceImageObservations holds
 
 end Concrete.NativeImage.Arm64Claim
