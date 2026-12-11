@@ -149,7 +149,9 @@ control in `ConcreteChecks/StageInterfaces/RefusalSpec.lean` shows that
 which checks the sum at run time. Stage order decides first. Within a stage, the deciding
 violation is:
 
-* at the parser stage, the first out-of-slice event;
+* at the parser stage, a token stream with no complete derivation in any slice is refused under
+  `Parsed@1`; for a stream with a complete derivation, the first out-of-slice event of that
+  derivation, in source order, decides;
 * at surface preparation, the first violation in source order, of which the rule is identified;
 * in Core checking, the first statement without a typing derivation, then the return.
 

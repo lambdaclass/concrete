@@ -1,4 +1,4 @@
-# Wrong-compiler catalogue for slice 0, rounds 1 to 10
+# Wrong-compiler catalogue for slice 0, rounds 1 to 11
 
 Owner goal (2026-12-09): check that the theorems are strong enough, not only that the checks
 run. Each mutant is one small, plausible miscompilation: one or more exact source sites of the
@@ -13,8 +13,9 @@ exactly once at the checkout (after the mutant's earlier patches) and that the r
 sites matches the shell files ([Tool failures](#tool-failures-round-6), [round 7](#tool-failures-round-7)).
 Round 8 inverts the default: a kill needs the positive evidence of a specific check, and every
 other outcome is `INCOMPLETE` ([Positive evidence](#positive-evidence-round-8)); round 9 applies
-that rule at each check's own boundary ([round 9](#the-checks-own-verdict-round-9)), and round 10
-at each judge's inputs ([round 10](#whole-observations-round-10)); where the rules
+that rule at each check's own boundary ([round 9](#the-checks-own-verdict-round-9)), round 10
+at each judge's inputs ([round 10](#whole-observations-round-10)), and round 11 at the delivery
+of a run's captured streams ([round 11](#delivered-observations-round-11)); where the rules
 below describe an earlier round's reading, those sections say what replaces it. The measure of the accepted
 language is
 [`scripts/checks/compiler/row_coverage.lean`](../../scripts/checks/compiler/row_coverage.lean).
@@ -505,6 +506,74 @@ Not addressed (the coordinator's ruling: failures of basic utilities or external
 readiness, not realistic in normal runs; tracked as ISS-0179): a read failure of `cat` on the
 materialized manifest, a failing `sort` behind `published_files`, and an external SIGKILL or
 SIGABRT after the child reported readiness.
+
+### Delivered observations (round 11)
+
+The round-10 review found that `bounded_run` (`lib/bounded.sh`) copied a run's captured stdout and
+stderr to its own streams with `cat` and ignored the copy's status, then returned the child's
+status. A copy that fails (a full disk: `ENOSPC`) left an observer's stdout file empty, and both
+judges passed a program whose one byte of stdout was lost. Round 11 makes delivery part of the
+observation:
+
+- `bounded_run` returns a status only when both copies succeeded. A failed copy is the outcome
+  `capture-failed` (`bounded_outcome`), status 124 (`bounded_is_incomplete`), and a line
+  `capture-failed SECS (OUTCOME) CMD` in the gate's log, which `bounded_incomplete`,
+  `bounded_summary` and `bounded_gate_status` count as incomplete. Every caller of `bounded_run`
+  gets this, not only the observers; for a tool, the classes that read `bounded_is_incomplete`
+  class a lost output as a run that did not finish (`timeout`), which `bounded_tool` logs and
+  turns into exit 3.
+- `observe` (`lib/slice0_common.sh`) and `dual_route_observe` (`lib/slice0_dual_route.sh`) first
+  remove any earlier observation under their prefix. After `capture-failed` they leave no
+  observation (the stream files are removed, no status, reason or signal is written), so either
+  judge reads a missing file and is `INCOMPLETE` (`bounded_observed`, exit 3). The records they
+  write go through `bounded_put`: a write that fails removes the file and logs
+  `capture-failed record FILE`, so a judge never reads a truncated or stale record.
+
+The judges also refuse termination records no run has, as `INCOMPLETE` where round 10 returned 1
+or passed them (round-10 review, non-blocking):
+
+- `judge` reads the expected status as well as the observed one through `bounded_record`, and a
+  number must be a wait status as `observe` writes it: 0 to 255 without leading zeros
+  (`bounded_status_ere`). Status 999, which both sides could hold and `judge` passed, and 0134 are
+  malformed.
+- `dual_route_judge` reads status the same way. Then `_dual_route_whole_term` requires each
+  expected and observed reason, status and signal to form a termination `dual_route_observe`
+  writes: `exit` with a status and no signal, `signal` with no status and a signal 1 to 126 (the
+  seven bits of a wait status, 0x7f marking a stopped process), `incomplete`, or `runner-failed`,
+  `launch-failed` or `interrupted` with neither. Any other tuple (exit 0 with signal 6, exit 134
+  with a signal, a signal with a status, signal 127) is `tool-failed observation malformed` and
+  exit 3. `runner-failed`, `launch-failed` and `interrupted` are still rejected with 1, as in
+  round 10, with their own log line from `bounded_run`.
+
+Controls:
+
+- Both harnesses (`tests.sh`, `dual_route_harness.sh`) observe a script that writes one byte on
+  stdout and exits 0, expecting exit 0 with empty streams. With a shell function standing in for
+  `cat` that sends only `bounded_run`'s copy of the captured stdout (`$BOUNDED_DIR/run.*/out`) to
+  `/dev/full`, the real observer runs and the judge must exit 3, the control's own log must hold
+  the `capture-failed` line for `exit 0` and `tool-failed observation missing` for the removed
+  stderr, and no verdict may follow. Observed without the stand-in, the same run must be judged
+  a difference (1, its stray byte). Reverting `bounded_run`'s check makes the judge pass (0);
+  reverting the observer's removal alone makes it exit 3 for a different record (a malformed
+  status `capture-failed`), which the control also refuses.
+- `tests.sh`'s whole-observation controls add an observed status 999, an observed 0134, and an
+  expected and observed 999 (round 10 passed that one). `dual_route_harness.sh`'s add a status
+  0134, status 256, exit 134 with SIGABRT, exit 0 with signal 6, a signal with status 134, and
+  signal 127; status 256, exit 134 with SIGABRT and the signal with status 134 moved from the
+  forged-observation list, where round 10 rejected them with 1. Each requires exit 3 and the malformed record naming the files.
+
+Not addressed: a child's own write that fails because the disk holding `bounded_run`'s capture
+files is full. The child writes those files directly, so the failure is the program's write
+error, part of what it does, and `bounded_run` cannot tell it from a program that wrote nothing;
+seeing it would need the runner to capture through a pipe it drains, which changes the
+observation's stdout from a file to a pipe. Tracked under ISS-0179 with the items above.
+
+Merging main (#339, the slice-0 reseal: SSA metering audit, erasure well-formedness proofs, the
+SSA-pass semantic theorem, the sealed re-pin) brought, among others, the zero-sized discovery
+module into the SSA metering build and the evaluators' new outcome forms. Conflicts were resolved keeping both sides: main's evaluator forms
+and new arguments, this branch's answer protocol (`compilerRefused`, `Concrete.CheckAnswer.Check`
+and `expectCheck` in `slice1_driver.lean`) and registered sites (`tests:ssa-metering-imports`
+with main's added module).
 
 The verdict names the registered checks that fail (`seal`, `fixtures`, `rows`) and what the mutant
 does to programs:
