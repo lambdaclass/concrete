@@ -45,7 +45,7 @@
 set -euo pipefail
 report=${1:-}
 # The sanitizer executions need an unbounded address-space reservation, so the gate sets no cap of
-# its own and caps every other command it starts (`capped`, and limited_exec.sh for executables).
+# its own and caps every other command it starts (`capped`, and bounded_run -m for executables).
 SLICE0_GATE_MEM_GB=0
 # shellcheck source=scripts/checks/lib/slice0_common.sh
 source scripts/checks/lib/slice0_common.sh

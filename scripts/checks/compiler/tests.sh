@@ -1450,8 +1450,11 @@ if [ "$(diff "$full_emitter_file" "$planted_emitter_file" | grep -c '^>')" != 1 
 fi
 IFS=$'\t' read -r _ answer_program answer_expect < <(grep -P '^answer\t' <<<"$rows")
 planted_rc=0
+# The control's planted failure is its own evidence, read from its log: its records stay out of the
+# gate's outcome records (CONCRETE_TEST_OUTCOMES), whose check records are the gate's failures.
 (
   fail=0
+  test_outcomes=
   compiled_emitter tests:emitter-planted tests:emitter-planted-run "$work/emitter-planted" "$planted_emitter_file"
   full_emitter=("${compiled[@]}")
   emit_twice control-planted "$work/ctl/planted" "$work/full/control-planted" emit_row_into \

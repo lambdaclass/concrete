@@ -5,15 +5,17 @@ Each mutant is one small, plausible miscompilation: one or more exact source sit
 compiler (or of its pinned LCB dependency) replaced by others. The runner applies one mutant at
 a time in a scratch worktree of the revision under test, then records what stops it:
 
-1. the seal (`scripts/checks/stage_interfaces.sh`), which pins 22 interface files byte for byte;
+1. the seal (`scripts/checks/stage_interfaces.sh`), which pins 22 interface files byte for byte
+   and reports its verdict through the answer channel (`answerClass`): 0 holds, 1 changed, any
+   other run `INCOMPLETE`;
 2. the theorem build, for every mutant: `lake build` of `theoremTargets`, the modules stating the
    headline theorems and the CLI. A failure without a Lean error at a source position is Lake's
    (`lakeClass`): `INCOMPLETE`. If it fails with one, nothing else runs. For a control that is a failed
    control; otherwise the verdict is `killed: build` only when some error that is not a linter's
-   lies in a theorem or lemma (`buildKill`), and `examples only, no theorem` or `no theorem error`
-   otherwise;
+   lies in a theorem or lemma (`theoremKill`), and `INCOMPLETE` otherwise;
 3. otherwise `lake build` of the default targets, which adds the kernel-evaluated fixtures of
-   `Concrete.Certificate` and `ConcreteChecks`; a failure there names `fixtures`, and for a
+   `Concrete.Certificate` and `ConcreteChecks`; a failure there names `fixtures` when its errors
+   lie in named declarations (`fixtureKill`; otherwise `INCOMPLETE`), and for a
    control it is `CONTROL FAILED` before any row or witness runs. Then `lake build concrete`,
    which the theorem build has already built: a failure there is a tool's (`INCOMPLETE`);
 4. the registered rows: `scripts/checks/compiler/tests.sh rows` on the checkout's own
@@ -26,12 +28,22 @@ a time in a scratch worktree of the revision under test, then records what stops
 6. the mutant's CLI witnesses: `concrete build` on a witness source, both backends, compared with
    the observation the pristine compiler gives.
 
+The default is inverted (round 8): a mutant is killed only on positive evidence, the detection
+signature of a specific check produced by that check itself through a structured channel, and
+recorded with the verdict (`Verdict.signature`): the theorem build's Lean errors in named
+theorems, the seal's reported answer 1, the default build's errors in named declarations, and
+the rows' records of rows that differ and of checks that recorded their failure (`readRows`).
+Every other outcome (a missing executable, a launch or limit failure, a helper's exception, an
+unreadable file, an unrecognised status or record) is `INCOMPLETE`, never a kill or a difference.
+
 `tests.sh` is read from statuses and classes it records, never from its output: it appends outcome
-records to the file `CONCRETE_TEST_OUTCOMES` names (`record_outcome`, `lib/slice0_common.sh`),
-and its exit status 3 means INCOMPLETE (a bounded run did not finish, or a tool failed:
-`bounded_tool`, `lib/bounded.sh`); any status but 0 and 1 is INCOMPLETE (`gateClass`). A row's emit status (`slice0_bir.lean`:
-19 the compiler refuses, 1 and 10 to 18 an observation differs, any other a tool failure;
-`emitClass`), its native build status and its judged runs decide its class (`rowClass`). A public
+records to the file `CONCRETE_TEST_OUTCOMES` names (`record_outcome`, `check_failed`,
+`lib/slice0_common.sh`), and its exit status 3 means INCOMPLETE (a bounded run did not finish, a
+command never ran, or a tool failed: `bounded_tool`, `lib/bounded.sh`); any status but 0 and 1 is
+INCOMPLETE (`gateClass`). A row's emit status, as the emitter reported it (`slice0_bir.lean`: 19
+the compiler refuses, 1 and 10 to 18 an observation differs, any other says nothing; `emitClass`),
+its native build status and its judged runs decide its class (`rowClass`); a run is judged only
+when the watchdog started the executable itself and reports that it ran (`bounded_run -m`). A public
 CLI build of a row is recorded by its class (`cli_class` in `lib/slice0_common.sh`, read as
 `CliClass`), never by its exit status, which is 2 for a limit and for a tool failure alike: a
 refusal with a public code other than `TOOL-FAILURE`, the replay comparison's refusal, a tool
@@ -43,9 +55,11 @@ the verdict `INCOMPLETE`, never a refusal or a kill. The same holds for the CLI 
 Every process the runner starts during a measurement goes through one wrapper, `Exec.tool`, at a
 site registered in `toolSites`, and is read through a classifier (`ToolClass`); a tool failure or
 a timeout at any site is `INCOMPLETE`. The shell gates do the same through `bounded_tool`, at the
-shell sites of the same registry. Both name a fresh answer file in `BOUNDED_ANSWER`, and a check
-helper's status is its answer only when the helper wrote it there (`Concrete.CheckAnswer`,
-`helperClass`). `CONCRETE_TOOL_FAULT=SITE` injects a failure of the kind
+shell sites of the same registry. Both name a fresh answer file in `BOUNDED_ANSWER`, and a check's
+status is its answer only when the check wrote it there (`Concrete.CheckAnswer`, which reports
+only a check that ran to a verdict; the seal; `answerClass`), and a witness program's status is its
+observation only when the watchdog that started it wrote that it ran (`programClass`).
+`CONCRETE_TOOL_FAULT=SITE` injects a failure of the kind
 `CONCRETE_TOOL_FAULT_KIND` names (`FaultKind`) at SITE in both, classed by the site's own
 classifier.
 
@@ -61,10 +75,12 @@ successful runs) allow. A mutant that miscompiles while every registered check p
 pin bytes and outputs of particular programs, so the theorems themselves admit it.
 The `pristine` entry is the positive control: no change, every step above must pass and every
 witness of the catalogue must match. Every control (`control`, the pristine one included) must
-get its required verdict and evidence (`evidenced`), with the seal and both builds passing and the rows meeting its
-rows requirement (`RowsRequirement`: passing, or for C2 stopped by the replay refusal), on every path a
-measurement can end (`controlled`): a planted survivor must be reported as one, and a planted
-replay difference must be refused by the replay comparison's own message. A control whose seal or
+get its required verdict and evidence (`evidenced`: from the named witness's own observation,
+never another witness's or a registered row's text), with the seal and both builds passing and
+the rows meeting its rows requirement (`RowsRequirement`: passing, or for C2 stopped by the replay
+refusal), on every path a measurement can end (`controlled`): a planted survivor must be reported
+as one, and a planted replay difference must be refused by the replay comparison's own message
+on C2's witness `chain`. A control whose seal or
 build fails, or that ends with any other final verdict, is `CONTROL FAILED`, and the run exits 2.
 The rules are checked by controls when this file elaborates (`Controls`).
 
@@ -82,8 +98,9 @@ module or run a binary of the checkout, and Lake run against a missing workspace
 would still find the checkout's modules.
 `--check` confirms, without building, that every mutant's site occurs exactly once at the
 checkout, that every registered shell tool site is invoked exactly once in its file and every
-site literal there is registered (`siteProblems`), and that the tool identity changes with the CLI's environment inputs
-(`toolIdentityControl`). A run creates (or reuses) two scratch worktrees under `DIR` (default
+site literal of its code is registered (`siteProblems`, reading the code through `shellCode`),
+that a witness program's status is read only when it ran (`launchControl`, on real processes),
+and that the tool identity changes with the CLI's environment inputs (`toolIdentityControl`). A run creates (or reuses) two scratch worktrees under `DIR` (default
 `.lake/wrong-compiler`, excluded from the copy of `.lake`), resets each from the checkout's `HEAD`
 and its `.lake` before every mutant, and writes the logs under `DIR/results`. Every result is
 appended to `DIR/results/results.tsv` as one row carrying its key: the commit and tree it
@@ -91,17 +108,18 @@ measured, the host target and the SHA-256 of the tool identity (`toolIdentity`, 
 `DIR/results/tools-DIGEST.txt`; it covers the CLI's environment inputs and the native tool
 policy's contents). The file is never rewritten. It is refused, and the run does not start, when
 its header differs, when its last row has no newline (an interrupted append) or when any row is
-malformed (`parseResult`: twelve fields, a verdict of a form the runner writes). A run refuses to start when a tracked file differs from
+malformed (`parseResult`: thirteen fields, a verdict of a form the runner writes, a signature
+exactly on a kill). A run refuses to start when a tracked file differs from
 `HEAD`: the worktrees measure `HEAD`, and the registry and the runner are files of that tree, so
 the tree fixes the compiler, the mutant definitions and the verdict rules a row was measured with.
 The worktrees can be removed (`git worktree remove --force DIR/slotN`) after a run; the next run
 recreates them. Every step runs under the gates' watchdog (`bounded`, see `limits`); a step that
 does not finish makes the verdict `INCOMPLETE`, never a kill or a pass.
 `--resume` takes, for each mutant, its latest row in `results.tsv` (failed attempts included) and
-skips the mutant only when that row has the current commit, tree, host and tool identity, its
-verdict is final (not `INCOMPLETE`, `HARNESS ERROR` or `CONTROL FAILED`) and, for a control, the
-row still meets the control's requirement (`reusable`); the pristine control is rerun unless it
-is skipped so. `--jobs` (default 2, at most 2 under CLAUDE.md's limit on concurrent heavy runs) is
+skips the mutant only when that row has the current commit, tree, host and tool identity and its
+verdict is final (not `INCOMPLETE`, `HARNESS ERROR` or `CONTROL FAILED`) (`reusable`); the
+controls, the pristine one included, always rerun (a row does not keep a witness's own
+observation, which a control's evidence is). `--jobs` (default 2, at most 2 under CLAUDE.md's limit on concurrent heavy runs) is
 the number of mutants built at once. Every Lean process runs with `LEAN_NUM_THREADS=4`.
 `--tool-controls` runs, for each shell tool site (or those named), the gate entry that reaches it
 with its registered failure (`ToolSite.fault`) injected there, and requires exit 3 with the site's
@@ -683,9 +701,10 @@ timeout at any site makes the verdict `INCOMPLETE`, never a kill, a refusal or a
 gates do the same through `bounded_tool` (`lib/bounded.sh`), with the same classes and the same
 injection: `CONCRETE_TOOL_FAULT=SITE` makes the tool at `SITE` fail as `CONCRETE_TOOL_FAULT_KIND`
 says (`FaultKind`), and the site's own classifier classes that failure. Both wrappers name a
-fresh, absent answer file in `BOUNDED_ANSWER`; a check helper writes its status there
-(`Concrete.CheckAnswer`), and only a status written there is read as the helper's answer
-(`helperClass`). -/
+fresh, absent answer file in `BOUNDED_ANSWER`; a check writes its status there when it ran to a
+verdict (`Concrete.CheckAnswer`, the seal), and only a status written there is read as its answer
+(`answerClass`); the watchdog that starts a witness program writes there how the program ended,
+and only a program it reports as run has a status (`programClass`). -/
 
 /-- How a tool ended, as its classifier reads it. -/
 inductive ToolClass where
@@ -1065,7 +1084,7 @@ def Exec.real (base : FilePath) (fault : Option (String × FaultKind)) : Exec :=
 
 /-- The wrapper: run the tool at `site` (registered in `toolSites`) and class how it ended, with
 `BOUNDED_ANSWER` naming a fresh, absent answer file next to `cwd`; `classify` reads what the
-tool wrote there (`helperClass`; a file over 16 bytes is no answer) and the run. An injected
+tool wrote there (`answerClass`, `programClass`; a file over 16 bytes is no answer) and the run. An injected
 failure at `site` fails it as its kind says (`FaultKind`) and is classed by the same classifier. A site that is not registered is the
 runner's own error. -/
 def Exec.tool (x : Exec) (site : String) (classify : Option String → Run → ToolClass) (cwd : FilePath)

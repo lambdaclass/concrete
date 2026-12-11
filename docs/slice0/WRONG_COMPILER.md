@@ -1,4 +1,4 @@
-# Wrong-compiler catalogue for slice 0, rounds 1 to 7
+# Wrong-compiler catalogue for slice 0, rounds 1 to 8
 
 Owner goal (2026-12-09): check that the theorems are strong enough, not only that the checks
 run. Each mutant is one small, plausible miscompilation: one or more exact source sites of the
@@ -10,7 +10,10 @@ The registry and runner are
 [`scripts/checks/compiler/wrong_compiler.lean`](../../scripts/checks/compiler/wrong_compiler.lean).
 Each mutant's `patches` there are its exact edits. `--check` confirms that every site occurs
 exactly once at the checkout (after the mutant's earlier patches) and that the registry of tool
-sites matches the shell files ([Tool failures](#tool-failures-round-6), [round 7](#tool-failures-round-7)). The measure of the accepted
+sites matches the shell files ([Tool failures](#tool-failures-round-6), [round 7](#tool-failures-round-7)).
+Round 8 inverts the default: a kill needs the positive evidence of a specific check, and every
+other outcome is `INCOMPLETE` ([Positive evidence](#positive-evidence-round-8)); where the rules
+below describe an earlier round's reading, that section says what replaces it. The measure of the accepted
 language is
 [`scripts/checks/compiler/row_coverage.lean`](../../scripts/checks/compiler/row_coverage.lean).
 The exact statements of the theorems whose absence lets the test-only mutants through are in
@@ -78,7 +81,9 @@ whatever its other status (a wrapper such as `build` turned a timeout into exit 
 `tests.sh` reads the nested dual-route harness as a gate: its exit 1 is a failed check, any other
 failure INCOMPLETE. The emitter `slice0_bir.lean` exits 19
 (`compilerRefused`) when the registered compiler refuses a row, 1 or 10 to 18 when an observation
-differs, 20 (`toolFailure`) on its own failure. The runner then classifies:
+differs; until round 8 it exited 20 (`toolFailure`) on its own failure, and since round 8 it
+reports nothing then. The runner then classifies (round 8 turns every `HARNESS ERROR` below into
+`INCOMPLETE` and requires each failure's own record):
 
 - gate exit 3 (or any status but 0 and 1, `gateClass`), a step that did not finish, a tool
   failure at any of the runner's sites, an emit status other than 0, 1, 10 to 16, 18 and 19, a
@@ -100,8 +105,9 @@ failure without a coded diagnostic) makes the verdict `INCOMPLETE`. Round 5 repo
 without a refusal class and a coded diagnostic as `CRASHES`, which read a missing CLI (exit 127)
 as the compiler's crash; round 6 drops that verdict. A crash of the CLI is therefore not told
 apart from a tool failure: it is `INCOMPLETE`, never a kill or a refusal. Each witness
-executable's run is the program's observation whatever its status (a program may exit 127); an
-executable the successful build did not publish is `INCOMPLETE`.
+executable's run is the program's observation whatever its status (a program may exit 127), since
+round 8 only when the watchdog that started it reports that it ran; an executable the successful
+build did not publish is `INCOMPLETE`.
 
 ### Tool failures (round 6)
 
@@ -238,6 +244,107 @@ Round 7:
   fake processes planting its effect: C2's requirement holds, the same run under a passing-rows
   requirement is `CONTROL FAILED`, and rows stopped by a `BACKEND-LIMIT` refusal are too.
 
+### Positive evidence (round 8)
+
+Seven rounds each found another path on which a tool's or a launch's failure became a kill or a
+difference: a missing executable's 127 and a failed `ulimit` recorded as a program's exit (round
+7 review), a helper's exception reported as a failed check, and C2's evidence read from the
+registered row's text. Round 8 stops enumerating such paths and inverts the default. A mutant is
+`killed` only on the detection signature of a specific check, produced by that check itself
+through a structured channel, and the signature is recorded with the verdict (a 13th column of
+`results.tsv`, `signature`; `parseResult` refuses a kill without one and a signature on any other
+verdict):
+
+| check | positive evidence (signature) | without it |
+|---|---|---|
+| theorem build | a Lean error at a source position (`lakeClass`) inside a named `theorem` or `lemma` (`theoremKill`): `build: DECLARATIONS` | `INCOMPLETE` (round 7 said `killed: build (examples only, no theorem)` or `(no theorem error: check by hand)`) |
+| seal | `stage_interfaces.sh` writes its verdict to `BOUNDED_ANSWER` (0 the pinned files and the inventory hold, 1 they changed), read by `answerClass`: `seal: answer 1` | any other run, its exit 1 from a failed command or its own controls included, `INCOMPLETE` |
+| fixtures | the default build's Lean errors in named declarations (`fixtureKill`): `fixtures: DECLARATIONS` | `INCOMPLETE` |
+| rows | the gate's records (`readRows`): a row run's `differs` (judged only when the executable ran), a row's emit status the emitter reported (`answerClass`), a check's own failure record `LABEL check failed` (`check_failed`, every former `fail=1` of `tests.sh` but the row runs', which record `differs`): `rows: differs ROW, check LABEL` | `INCOMPLETE` |
+
+The compiler's refusal is read the same way: a coded diagnostic of the CLI (`cliClass`), the
+replay comparison's line, or the emitter's reported 19. A survivor or a `not stopped` verdict needs
+every check's positive pass: the seal's answer 0, builds that exit 0, rows that exit 0 with records
+of at least one row and no failure. Everything else is `INCOMPLETE`: a missing executable (127), a
+limit that cannot be set, a helper's exception, an unreadable policy file, an unrecognised status,
+class, record step or check value. What changes:
+
+- **Launches.** `bounded_exec.py` (the gates' watchdog) starts the command itself and, with
+  `--limits MEM_MB`, under a core size of 0 and an address-space cap (Linux), refusing to start it
+  when the hard limit is below the cap. When the exec or a limit fails (Python's close-on-exec
+  error pipe reports it before any code of the command runs) it writes `launch-failed`, never a
+  status; it wrote `exit 127` before. `bounded_run -m MEM_MB` passes the limits and logs
+  `launch-failed` in the gate's own log (`BOUNDED_GATE_LOG`, whatever log a caller set, so
+  `expected_timeout` cannot hide it), which makes the gate `INCOMPLETE`. `observe`
+  (`slice0_common.sh`) runs the executable under test that way instead of through
+  `limited_exec.sh` (which still caps the gates' tools), and records `launch-failed`, which
+  `tests.sh` records as an `incomplete` run. The dual-route observer's `exec failed` (126) is a
+  tool failure (`dual_route_observer_class`), no longer the observation `runner-failed`, and it
+  refuses a hard limit below its cap where it clamped the cap before. The runner's witness runs
+  (`witnessRun`) go through the same watchdog with `--limits 1024`, which writes the program's
+  outcome to the answer file; `programClass` reads `exit N` there as the observation and anything
+  else as a tool failure (`observedClass` read every status as the program's).
+- **Answers.** `Concrete.CheckAnswer.check` takes a body in `Check` (`ExceptT String IO`): a
+  failed check (`fail`, `require`) is answer 1; an `IO` exception escapes unreported (Lean's
+  runtime exits 1 without an answer), a tool failure. `run`, which answered 1 for any exception, is
+  gone. The helpers' checks are converted: each failure of a check is `fail`; a missing argument,
+  variable or input file, an unusable policy and a failed producer process stay `IO` errors
+  (`native_trace_check`: a published trace or inventory that is absent is the check's verdict, one
+  that cannot be read is not). `slice0_bir.lean` no longer catches its exceptions into 20, so 20 and
+  its special cases are gone. The checks the rows reach (the compiled emitters, the dual-route
+  emitter, `runtime_premises`, `native_trace_check`, the manifest validator) are read by
+  `bounded_answer_class` (`answerClass` in the runner): an answer only when reported, everything
+  else a tool failure; `bounded_helper_class` keeps the round-7 reading of a helper Lake
+  elaborates (a Lean error in its own checks is `failed`) for the gates shard's helpers. `tests.sh`
+  stops with exit 1 (not the emitter's status) when a row's emit answers anything but 0.
+- **Rows.** `readRows` reads a failing run only from records: rows that differ, checks that
+  recorded their failure, the compiler's refusal of a row, or a library build that failed. It
+  refuses (`INCOMPLETE`) a run that exits 1 with none of them, a `fail` flag 1 without a check or
+  run record and a check record without the flag, exit 0 with any recorded failure, exit 0 with no
+  row, a record step `tests.sh` never writes and a check record other than `failed`; it no longer
+  reports `HARNESS ERROR`. Its round-7 rule that a non-row build that failed is `INCOMPLETE` is
+  gone: such a build stops the gate without a record of a check, which is `INCOMPLETE` by default.
+  The gate's own controls keep their records out of the gate's: the planted full-import control
+  (`tests.sh`), whose expected `control-planted: full import` check failure the first round-8 rows
+  run wrote to the gate's records with the gate's `fail` 0 (a pristine run `readRows` refuses), now
+  runs with `test_outcomes` empty and is read from its log.
+- **Control evidence.** A control's evidence names a witness (`Control.evidence`: C1's `lit177`
+  must show `llvm exit 178`, C2's `chain` the replay comparison's line, the pristine control no
+  witness change) and is read from that witness's own observation (`Verdict.observed`), never
+  from the joined witness text, which also holds the registered rows' refusal. A results row does
+  not keep the witnesses' own observations, so `--resume` never reuses a control's row.
+- **Registry.** `siteWords` reads a shell file's code (`shellCode`: comments, quoted strings,
+  escaped characters and here-document bodies blanked, command substitutions kept as code,
+  inside double quotes too), so `true;# tests:help` and a quoted `printf` argument are not
+  invocations.
+
+Controls, each failing when its fix alone is reverted (checked by reverting each in a copy, list
+under [Revision measured](#revision-measured)):
+
+- the 127 path: `launchControls` (dispatch: a program that ran and exited 127 is an observation;
+  the watchdog's `launch-failed`, no report, or a malformed report is `INCOMPLETE`; a row run
+  recorded `incomplete` is `INCOMPLETE`); `launchControl` in `--check` on real processes (an
+  absent executable is a tool failure, a script that exits 127 is answer 127); `tests.sh`'s
+  `observe` controls (an absent executable is `launch-failed` and makes the gate incomplete, a
+  program exiting 127 is status 127); the dual-route harness's observer control (an absent
+  executable is the observer site's tool failure);
+- the `ulimit` path: `launchControl` and `tests.sh` run the same program under a hard
+  address-space limit of 600000 KiB, below the 1024 MiB cap: `launch-failed`, a tool failure;
+- the helper exception: the dual-route harness runs `native_trace_check` with
+  `CONCRETE_NATIVE_POLICY` naming an absent file and requires exit 3 with its `tool-failed`
+  record; `answerControls` requires the narrow emitter's unreported exit 1 after an exception to
+  be `INCOMPLETE`;
+- C2's borrowed evidence: `replayControl` runs C2's requirement with the registered rows stopped
+  by the replay refusal (whose text, in the joined witness text, carries the replay line) and
+  `chain` refused by `CORE-CHECK`: `CONTROL FAILED`;
+- the kills: `buildControls` and `killControls` (dispatch) require each signature form of the
+  catalogue's kills to be `killed` with its signature (a theorem error, the seal's answer with a
+  theorem error, a fixture error in a named declaration, a row that differs, a check record, the
+  seal with rows) and the same failure without its evidence (an error in an `example` or in no
+  declaration, the seal's exit 1 without an answer, rows exit 1 without records, flags and
+  records that disagree, exit 0 with a failure, unknown steps and check values) to be
+  `INCOMPLETE`.
+
 The verdict names the registered checks that fail (`seal`, `fixtures`, `rows`) and what the mutant
 does to programs:
 
@@ -262,25 +369,25 @@ ones `Main.lean` and the compiler read (round 5; round 4 kept only `CONCRETE_SLI
 the policy file's contents change. The runner refuses to start when a tracked
 file differs from `HEAD`, because the tree fixes the compiler, the mutant definitions and the
 verdict rules. It also refuses a `results.tsv` with another header (round 3's file has ten
-columns, round 4's twelve: move it away), a last row without its newline (an interrupted append)
-or any row that does not have exactly twelve non-empty fields with a registered mutant id, a
+columns, rounds 4 to 7 twelve, round 8 thirteen: move it away), a last row without its newline
+(an interrupted append) or any row that does not have exactly thirteen non-empty fields with a
+registered mutant id, a signature exactly on a kill, a
 verdict of a form the runner writes (round 5: `control okay` is refused, where round 4 accepted
 any verdict starting with a known word), 40-digit commit and tree, a known host, a 64-digit tool
 identity, a seal field `pass`, `FAIL` or `?` and a build field `pass`, `FAIL (…)` or `?`.
 `--resume` takes each mutant's latest row, failed attempts included. It skips the mutant only
 when that row's verdict is final, the row has the current commit, tree, host and tool identity
-(round 5 adds the commit), and, for a control, the row still meets the control's requirement, so
-rows measured on Linux never stand for the macOS leg and a control row without its evidence is
-rerun.
+(round 5 adds the commit), so rows measured on Linux never stand for the macOS leg; a control
+is always rerun (round 8; through round 7 its row was reused when it still met the control's
+requirement).
 
 Controls. A control's verdict must have a required prefix, its witness must show the required
 evidence (`evidenced`: the pristine control's `same` as the whole witness text, any other
-evidence as a part of it; round 6), its seal and both builds must pass, and its registered rows
+evidence as a part of it; round 6; since round 8 the named witness's own observation, [above](#positive-evidence-round-8)), its seal and both builds must pass, and its registered rows
 must meet its rows requirement (round 6 required every control's rows to pass; round 7 makes the
 requirement per control: C2's rows must stop at the replay refusal), on every path a measurement
 can end, or the runner reports
-`CONTROL FAILED` and exits 2. `--resume` reuses a control's row only when it still meets this, so
-a pristine row whose rows failed or whose witness only contains `same` is rerun (round 6). A
+`CONTROL FAILED` and exits 2. `--resume` never reuses a control's row (round 8). A
 control that does not build, the default build included (round 5), is `CONTROL FAILED`, never
 `killed`, and its rows and witnesses are not read. The runner's rules for controls, CLI classes,
 classifiers, result rows and resume are themselves checked when the runner elaborates
@@ -290,7 +397,8 @@ through the wrapper with fake processes (round 6). The build guard's control
 requires `CONTROL FAILED: the default build fails` with no later step called; round 5's control
 fed a hand-built verdict to the final filter and passed with the guard removed. Each control
 fails when its rule is reverted (checked by reverting each rule in a copy of the file, round 6). `INCOMPLETE` and
-`HARNESS ERROR` stay as they are; they also make the run exit 2, and `--resume` reruns them:
+`HARNESS ERROR` (since round 8 only for an exception of the runner itself) stay as they are; they
+also make the run exit 2, and `--resume` reruns them:
 
 - `pristine`: no change. Every step must pass, and every witness of the catalogue must match its
   expected observation (`control ok`, witness `same`), so each expectation is measured on the

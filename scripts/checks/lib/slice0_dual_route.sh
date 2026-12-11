@@ -14,7 +14,8 @@
 # `Driver.run (production _) .unchecked`. The legacy front end and Core
 # evaluator serve only as independent references for expected sites/outcomes.
 #
-# Every subprocess runs under bounded_run and limited_exec.sh. No multi-name
+# Every tool runs under bounded_run and limited_exec.sh; executables under test, under the
+# observer, which applies their limits itself (dual_route_observe). No multi-name
 # declaration uses an expansion initializer (scripts/checks/shell_assignments.sh).
 
 dual_route_init() {

@@ -286,6 +286,22 @@ if (cd -- "$answer_root" &&
     dual_route_show "native trace check with an absent policy" "$work/cli/trace-exception.out"
     no "native trace check: an unreadable policy file gave status $trace_rc, not a tool failure"
   fi
+  # The observer records only a run of an executable it started: an absent one never ran, a tool
+  # failure (exit 3 and the observer's `tool-failed` record, here in a log of the control's own)
+  # that leaves no observation for a judge to compare.
+  observe_rc=0
+  (
+    BOUNDED_GATE_LOG="$work/cli/observe-absent.log"
+    : >"$BOUNDED_GATE_LOG"
+    dual_route_observe "$work/cli/absent.exe" "$work/cli/observe-absent"
+  ) >"$work/cli/observe-absent.out" 2>&1 || observe_rc=$?
+  if [ "$observe_rc" = 3 ] && has_match -E '^tool-failed dual:observe tool-failure ' <"$work/cli/observe-absent.log" &&
+      [ ! -e "$work/cli/observe-absent.reason" ]; then
+    ok "observer: an absent executable is a tool failure, not an observation"
+  else
+    dual_route_show "observer on an absent executable" "$work/cli/observe-absent.out"
+    no "observer: an absent executable gave status $observe_rc, not a tool failure"
+  fi
   if [ "$cli_answer_ok" = 1 ]; then
     for backend in llvm lcb; do
       dual_route_observe "$cli_answer/$backend.exe" "$work/cli/answer-$backend"
