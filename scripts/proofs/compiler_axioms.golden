@@ -3111,6 +3111,7 @@ Concrete.Evidence.Replay.checkLLVMWith._proof_1
 Concrete.Evidence.Replay.checkLLVM_eq_within	Classical.choice Quot.sound propext
 Concrete.Evidence.Replay.checkLLVM_refused	Classical.choice Quot.sound propext
 Concrete.Evidence.Replay.checkLLVM_sound	Classical.choice Quot.sound propext
+Concrete.Evidence.Replay.checkLLVM_ssaPassCorrespondence	Classical.choice Quot.sound propext
 Concrete.Evidence.Replay.checkLLVM_unselected	Classical.choice Quot.sound propext
 Concrete.Evidence.Replay.checkRefusal_eq_within	Classical.choice Quot.sound propext
 Concrete.Evidence.Replay.checkWith._proof_1	

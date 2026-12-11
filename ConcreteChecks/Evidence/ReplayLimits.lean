@@ -24,7 +24,7 @@ guard-free term accepts each is `Produce.lcbRecord_checkWith`.
   receipt carry, with `2 ^ 16` and `2 ^ 16 + 1` empty entries.
 * **Length** (at most 1 MiB of tree after the magic): a receipt whose one execution-trust entry pads
   its tree to exactly `2 ^ 20` bytes, and one whose entry is one byte longer.
-* **Depth** (at most 64 nested nodes): no receipt nests more than 21 nodes nor any refusal
+* **Depth** (at most 64 nested nodes): no receipt nests more than 22 nodes nor any refusal
   certificate more than 38 (`Records.receipt_depth`, `Records.refusalCertificate_depth`, read off
   the instances by the `Wire.Canonical.depth_le_*` lemmas), so the depth bound decides every record file
   as any bound of at least that depth does (`Records.within_receipt`, `Records.within_refusal`): it
@@ -393,7 +393,7 @@ example : (recordOn [pad padding] Driver.productionBIRSlots).map
 
 /-! ## Depth
 
-No receipt nests more than 21 nodes nor any refusal certificate more than 38
+No receipt nests more than 22 nodes nor any refusal certificate more than 38
 (`Records.receipt_depth`, `Records.refusalCertificate_depth`), so the depth bound refuses no
 record a guard-free term accepts (`Records.within_receipt`, `Records.within_refusal`), the
 produced receipts above among them. It bounds the decoder's work on hostile input, and every term

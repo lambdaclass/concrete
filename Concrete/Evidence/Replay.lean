@@ -619,8 +619,8 @@ theorem sound {registry : ClaimRegistry} {i : Inputs} (passed : check registry i
 7d.4", `docs/compiler/STAGE_INTERFACES.md`, at the LCB term). A passing check under the Slice 1
 registration (`Certificate.slice1Claims`, any evidence reader) at a Slice 1 verifier decodes the
 receipt file to a receipt every `ssaPassCorrespondence` fact of which gives the Slice 1 bundle's run
-of the input at the recorded profile, its SSA endpoints, a payload naming them and `SSAPassExact`
-between them (`Certificate.ssaPassCorrespondence_of_fact`, through
+of the input at the recorded profile, with its SSA endpoints named and related
+(`Certificate.SSAPassEndpoints`; `Certificate.ssaPassCorrespondence_of_fact`, through
 `Driver.Slice1.SSAPassPayload.exact_of_names`). -/
 theorem check_ssaPassCorrespondence {reader : ClaimEvidence ConcreteSpec.StageInterface.sliceOne} {i : Inputs}
     (slice : i.slice = ConcreteSpec.StageInterface.sliceOne) (passed : check (slice1Claims reader) i = true) :
@@ -628,13 +628,7 @@ theorem check_ssaPassCorrespondence {reader : ClaimEvidence ConcreteSpec.StageIn
       ∀ fact ∈ r.facts, fact.judgment = .ssaPassCorrespondence →
       ∃ c, Driver.carriers (Driver.Slice1.passes (Premises.RegistryLCBProfile r.certificate.profile)) i.route
           (i.input.stageSourceFor ConcreteSpec.StageInterface.sliceOne) = .ok c ∧
-        ∃ built passed, ∃ q : Driver.Slice1.SSAPassPayload (Digest .ssa),
-          (Interfaces.registry (Driver.Slice1.passes (Premises.RegistryLCBProfile r.certificate.profile))).buildSSA.run
-            c.memory = .ok built ∧
-          (Interfaces.registry (Driver.Slice1.passes (Premises.RegistryLCBProfile r.certificate.profile))).ssaPasses.run
-            built = .ok passed ∧
-          passed.1 = c.ssa ∧ q.Names ssaDigest built passed ∧
-          Driver.Slice1.SSAPassExact (Premises.RegistryLCBProfile r.certificate.profile) built passed := by
+        SSAPassEndpoints (Premises.RegistryLCBProfile r.certificate.profile) c := by
   cases i with | mk build file =>
   cases build with | mk run body =>
   cases run with | mk sl route target input manifest runtime env native =>
@@ -776,6 +770,29 @@ theorem checkLLVM_sound {registry : ClaimRegistry} {i : LLVMInputs} (passed : ch
           @of_decide_eq_true _ (LLVMChecks.decidable i.toLLVMBuildInputs r c.bir c.output) checks,
           Admits.admission (Driver.KernelEval.carriers_of_sparse ran) (of_decide_eq_true admits)⟩
       · cases passed
+
+/-- **What a replayed SSA-pass correspondence fact establishes, at the LLVM term**
+(`check_ssaPassCorrespondence` for `checkLLVM`): a passing check under the Slice 1 registration at a
+Slice 1 verifier decodes the receipt file to a receipt every `ssaPassCorrespondence` fact of which
+gives the Slice 1 bundle's run of the input at the LLVM profile the recorded profile selects, with
+its SSA endpoints named and related (`Certificate.SSAPassEndpoints`). -/
+theorem checkLLVM_ssaPassCorrespondence {reader : ClaimEvidence ConcreteSpec.StageInterface.sliceOne}
+    {i : LLVMInputs} (slice : i.slice = ConcreteSpec.StageInterface.sliceOne)
+    (passed : checkLLVM (slice1Claims reader) i = true) :
+    ∃ r, Records.receiptFile.readBounded Records.within i.receipt = some r ∧
+      ∀ fact ∈ r.facts, fact.judgment = .ssaPassCorrespondence →
+      ∃ c, Driver.carriers (Driver.Slice1.passes (Premises.RegistryLLVMProfile r.certificate.profile)) i.route
+          (i.input.stageSourceFor ConcreteSpec.StageInterface.sliceOne) = .ok c ∧
+        SSAPassEndpoints (Premises.RegistryLLVMProfile r.certificate.profile) c := by
+  cases i with | mk build file =>
+  cases build with | mk sl route target input manifest env native =>
+  dsimp only at slice
+  subst slice
+  obtain ⟨r, decoded, sel, selected, bir, output, ran, checks, admitted⟩ := checkLLVM_sound passed
+  refine ⟨r, decoded, fun fact member judgment => ?_⟩
+  obtain ⟨c, carried, -, -, endpoints⟩ :=
+    ssaPassCorrespondence_of_fact selected ran checks.2.2.1 admitted member judgment
+  exact ⟨c, carried, endpoints⟩
 
 /-- **The receipt's own fields** (`Checks.iff_fields`, for the LLVM checks). -/
 theorem LLVMChecks.iff_fields {i : LLVMBuildInputs} {r r' : Receipt}

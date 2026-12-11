@@ -46,18 +46,12 @@ theorem receipt_shape :
 
 /-- **The replayed SSA-pass correspondence fact** (obligation 3). The produced receipt has an
 `ssaPassCorrespondence` fact, and it gives the Slice 1 bundle's run of `move-chain` at the recorded
-profile, its SSA endpoints, the recorded payload naming them and `SSAPassExact` between them. -/
+profile, with its SSA endpoints named and related (`Certificate.SSAPassEndpoints`). -/
 theorem receipt_correspondence :
     ∃ fact ∈ receipt.facts, fact.judgment = .ssaPassCorrespondence ∧
       ∃ c, Driver.carriers (Driver.Slice1.passes (Premises.RegistryLCBProfile receipt.certificate.profile))
           build.route (build.input.stageSourceFor ConcreteSpec.StageInterface.sliceOne) = .ok c ∧
-        ∃ built passed, ∃ q : Driver.Slice1.SSAPassPayload (Digest .ssa),
-          (Interfaces.registry (Driver.Slice1.passes (Premises.RegistryLCBProfile receipt.certificate.profile))).buildSSA.run
-            c.memory = .ok built ∧
-          (Interfaces.registry (Driver.Slice1.passes (Premises.RegistryLCBProfile receipt.certificate.profile))).ssaPasses.run
-            built = .ok passed ∧
-          passed.1 = c.ssa ∧ q.Names ssaDigest built passed ∧
-          Driver.Slice1.SSAPassExact (Premises.RegistryLCBProfile receipt.certificate.profile) built passed := by
+        SSAPassEndpoints (Premises.RegistryLCBProfile receipt.certificate.profile) c := by
   obtain ⟨r, decoded, means⟩ :=
     Replay.check_ssaPassCorrespondence (i := ⟨build, Records.receiptFile.encode receipt⟩) rfl receipt_accepted
   cases Produce.decode_receipt decoded
