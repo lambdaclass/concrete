@@ -2038,9 +2038,9 @@ def readResults (table : FilePath) : IO (List (Verdict × Key)) := do
 
 /-- The tools a run uses, beyond the tree: the host kernel and machine, the resolved paths of
 the shell tools, Lean and Lake, every `CONCRETE_*` and `SLICE0_*` variable of the environment
-(the dev shell's C toolchain `CONCRETE_SLICE0_*`; the public CLI's inputs `CONCRETE_NATIVE_TARGET`,
-`CONCRETE_NATIVE_POLICY` and `CONCRETE_PUBLICATION_CONTROL`, the only variables `Main.lean` and
-the compiler read; the gates' `SLICE0_GATE_MEM_GB`), the SHA-256 of the native tool policy file
+(the dev shell's C toolchain `CONCRETE_SLICE0_*`; the public CLI's inputs `CONCRETE_NATIVE_TARGET`
+and `CONCRETE_NATIVE_POLICY`, the only variables `Main.lean` and the compiler read; the gates'
+`SLICE0_GATE_MEM_GB`), the SHA-256 of the native tool policy file
 `CONCRETE_NATIVE_POLICY` names, and Lean's version. Nix store paths name their contents, so a host
 with other tools gets another identity. -/
 def toolIdentity (base : FilePath) (env : Array (String × Option String) := #[]) : IO String := do
@@ -2554,19 +2554,19 @@ def reusableRow (m : Mutant) (line : String) (k : Key := key) : Bool :=
 end Controls
 
 /-- Control of `toolIdentity`: the CLI's environment inputs change the identity. Run by `--check`:
-the identity with `CONCRETE_PUBLICATION_CONTROL` set, and with `CONCRETE_NATIVE_POLICY` naming
+the identity with another `CONCRETE_NATIVE_TARGET`, and with `CONCRETE_NATIVE_POLICY` naming
 files of different contents, must differ from the identity without them. -/
 def toolIdentityControl (base : FilePath) : IO Bool := do
   let dir ← IO.FS.createTempDir
   try
     IO.FS.writeFile (dir / "a") "a\n"
-    let plain ← toolIdentity base #[("CONCRETE_PUBLICATION_CONTROL", none), ("CONCRETE_NATIVE_POLICY", none)]
-    let control ← toolIdentity base #[("CONCRETE_PUBLICATION_CONTROL", some "wait"), ("CONCRETE_NATIVE_POLICY", none)]
-    let a ← toolIdentity base #[("CONCRETE_PUBLICATION_CONTROL", none), ("CONCRETE_NATIVE_POLICY", some (dir / "a").toString)]
-    let a' ← toolIdentity base #[("CONCRETE_PUBLICATION_CONTROL", none), ("CONCRETE_NATIVE_POLICY", some (dir / "a").toString)]
+    let plain ← toolIdentity base #[("CONCRETE_NATIVE_TARGET", some "x86_64-linux"), ("CONCRETE_NATIVE_POLICY", none)]
+    let other ← toolIdentity base #[("CONCRETE_NATIVE_TARGET", some "aarch64-linux"), ("CONCRETE_NATIVE_POLICY", none)]
+    let a ← toolIdentity base #[("CONCRETE_NATIVE_TARGET", some "x86_64-linux"), ("CONCRETE_NATIVE_POLICY", some (dir / "a").toString)]
+    let a' ← toolIdentity base #[("CONCRETE_NATIVE_TARGET", some "x86_64-linux"), ("CONCRETE_NATIVE_POLICY", some (dir / "a").toString)]
     IO.FS.writeFile (dir / "a") "b\n"
-    let b ← toolIdentity base #[("CONCRETE_PUBLICATION_CONTROL", none), ("CONCRETE_NATIVE_POLICY", some (dir / "a").toString)]
-    return plain != control && plain != a && a == a' && a != b
+    let b ← toolIdentity base #[("CONCRETE_NATIVE_TARGET", some "x86_64-linux"), ("CONCRETE_NATIVE_POLICY", some (dir / "a").toString)]
+    return plain != other && plain != a && a == a' && a != b
   finally
     IO.FS.removeDirAll dir
 

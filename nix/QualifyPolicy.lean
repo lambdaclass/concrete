@@ -444,8 +444,7 @@ private def duringPublication (cli work : FilePath) (output : String)
     (intervene : FilePath → IO Unit → IO Bool) : IO IO.Process.Output :=
   withContext s!"intervene before publishing {output}" do
     let args := dispatchArgs cli (cleanEnvironmentLauncher.map FilePath.mk)
-      #["build", "answer.con", "-o", output, "--backend", "llvm"] work
-      #[("CONCRETE_PUBLICATION_CONTROL", "wait")]
+      #["build", "answer.con", "-o", output, "--backend", "llvm"] work #[]
     let build ← IO.Process.spawn { args with stdin := .piped, stdout := .piped, stderr := .piped }
     let stage := work / s!".concrete-build-{build.pid}-0"
     let stderr ← IO.asTask build.stderr.readToEnd .dedicated
@@ -467,7 +466,10 @@ private def duringPublication (cli work : FilePath) (output : String)
           build.kill
           discard build.wait
 
-private def checkInstalledPublication (cli work ln : FilePath)
+/-- `cli` is the installed CLI; `control` is the package's publication qualification entry point
+(`nix/PackagePublicationControl.lean`: the installed CLI's code with a stdin barrier before rename),
+installed in the fixtures output, never as `concrete`. -/
+private def checkInstalledPublication (cli control work ln : FilePath)
     (env : Array (String × String)) : IO Unit := do
   IO.FS.createDir (work / "empty")
   IO.FS.createDir (work / "occupied")
@@ -495,8 +497,15 @@ private def checkInstalledPublication (cli work ln : FilePath)
     (← (work / "empty").readDir).isEmpty && !(← (work / "missing").pathExists) &&
     (← (work / "dangling").symlinkMetadata).type == .symlink &&
     !(← (work / "dangling").pathExists)) "installed CLI changed an occupied destination"
+  -- The installed CLI has no publication barrier: the pre-fix trigger and an empty stdin change
+  -- nothing, and the build publishes.
+  let unbarred ← child cli #["build", "answer.con", "-o", "unbarred", "--backend", "llvm"] work
+    (env.push ("CONCRETE_PUBLICATION_CONTROL", "wait"))
+  ensure (unbarred.exitCode == 0 && unbarred.stderr.isEmpty &&
+    unbarred.stdout == "language-rules version 0.1\n" &&
+    (← (work / "unbarred/llvm.exe").pathExists)) "the installed CLI honored a publication barrier"
   let injected := work / "injected"
-  let failure ← duringPublication cli work "injected" fun _ _ => do
+  let failure ← duringPublication control work "injected" fun _ _ => do
     IO.FS.createDir injected
     IO.FS.writeFile (injected / "keep") "injected entry"
     return true
@@ -507,7 +516,7 @@ private def checkInstalledPublication (cli work ln : FilePath)
     (← work.readDir).all (fun entry => !entry.fileName.startsWith ".concrete-build-"))
     "installed CLI failed to clean its validated stage after the pre-rename refusal"
   let staleStage ← IO.mkRef none
-  let interrupted ← duringPublication cli work "interrupted" fun stage terminate => do
+  let interrupted ← duringPublication control work "interrupted" fun stage terminate => do
     -- Terminate the actual CLI after allocation. Its stage becomes a sibling of the next build.
     staleStage.set (some stage)
     terminate
@@ -524,7 +533,7 @@ private def checkInstalledPublication (cli work ln : FilePath)
     "installed CLI did not publish independently of the interrupted stage"
   IO.FS.removeDirAll stale
 
-private def installedControls (p : Policy) (cli copy redirfd ln : FilePath) (raw : String)
+private def installedControls (p : Policy) (cli control copy redirfd ln : FilePath) (raw : String)
     (work : FilePath) : IO Unit := do
   let startup := work / "startup"
   IO.FS.writeFile startup "echo unexpected-shell-startup >&2\n"
@@ -574,7 +583,7 @@ private def installedControls (p : Policy) (cli copy redirfd ln : FilePath) (raw
       ensure (← (work / "out" / file).pathExists) s!"the installed build did not write {file}"
     let image ← child (work / "out" / s!"{backend}.exe") #[] work poison
     ensure (image.exitCode == 42) s!"the installed {backend} image exited {image.exitCode}"
-  checkInstalledPublication cli work ln poison
+  checkInstalledPublication cli control work ln poison
   -- Darwin has no /dev/full. A read-only descriptor also makes the receipt write fail.
   let (mode, device) := if ← (FilePath.mk "/dev/full").pathExists then ("-w", "/dev/full")
     else ("-r", "/dev/null")
@@ -906,7 +915,8 @@ private def qualify (attrsPath out : String) : IO Unit := do
   discard (checkedChild cli #["check-native-policy"] work #[])
   withContext s!"qualify the dependency graph of {policyPath}" (graphCheck p attrs)
   dispatchControls p work
-  installedControls p cli (work / "installation") (← path "redirfd") (← path "ln") raw work
+  installedControls p cli ((← path "fixtures") / "publication-control/bin/concrete-publication-control")
+    (work / "installation") (← path "redirfd") (← path "ln") raw work
   if target != .armDarwin then
     let diagnostic ← try
       inspect p work (← IO.appPath)

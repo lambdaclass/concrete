@@ -139,7 +139,7 @@ fi
 # Lean also needs the file as the argument to --run.
 # Emit-only runs validate fixture expectations without building native executables.
 if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 ]]; then
-  build tests:concrete-driver -c lake_class "concrete driver" "$work/cli-build.log" bounded 1800 lake build concrete
+  build tests:concrete-driver -c lake_class "concrete driver" "$work/cli-build.log" bounded 1800 lake build concrete concrete-publication-control
 fi
 if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 && $shard != rows ]]; then
   # Exercise the standalone certificate before the census builds the full spec.
@@ -1344,14 +1344,31 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     echo "FAIL CLI stdout failure left a destination or stage" >&2
     check_failed "CLI stdout failure"
   fi
-  # The actual CLI writes its receipt after validating the stage and waits for stdin.
+  # The CLI has no publication barrier: CONCRETE_PUBLICATION_CONTROL (the pre-fix trigger) and a
+  # closed stdin change nothing, and the build publishes (fails on 1ccd0d32, where the CLI waited).
+  rc=0
+  (cd "$publication_work" && CONCRETE_PUBLICATION_CONTROL=wait bounded "$native_secs" "$cli_bin" \
+    build answer.con -o env-out --backend llvm) </dev/null >"$publication_work/env.stdout" \
+    2>"$publication_work/env.stderr" || rc=$?
+  count=$((count + 1))
+  if [ "$rc" = 0 ] && [ -f "$publication_work/env-out/llvm.exe" ] && [ ! -s "$publication_work/env.stderr" ] &&
+      [ "$(cat "$publication_work/env.stdout")" = 'language-rules version 0.1' ]; then
+    echo "ok   CLI ignores CONCRETE_PUBLICATION_CONTROL (no publication barrier)"
+  else
+    echo "FAIL CLI honored a publication barrier: status $rc" >&2
+    cat "$publication_work/env.stderr" >&2
+    check_failed "CLI publication barrier"
+  fi
+  # The qualification entry point (Concrete/Native/PublicationControl.lean: the development CLI's
+  # code over the same transaction, with a stdin barrier after its receipt) waits after validating
+  # the stage.
+  control_bin="$root/.lake/build/bin/concrete-publication-control"
   for control in inject interrupt; do
     rc=0
     bounded "$native_secs" bash -c '
       cd "$1" || exit 1
       control=$3
       coproc BUILD {
-        export CONCRETE_PUBLICATION_CONTROL=wait
         exec "$2" build answer.con -o "$control-out" --backend llvm 2>"$control.stderr"
       }
       pid=$BUILD_PID
@@ -1375,11 +1392,11 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
         [ "$status" = 143 ] && [ -d "$stage" ] && [ ! -e "$control-out" ] &&
           [ ! -L "$control-out" ] || exit 1
         printf "%s" "stale generation" >"$stage/interrupted"
-        "$2" build answer.con -o "$control-out" --backend llvm &&
+        "$4" build answer.con -o "$control-out" --backend llvm &&
           [ -f "$control-out/llvm.exe" ] && [ ! -e "$control-out/interrupted" ] &&
           [ "$(cat "$stage/interrupted")" = "stale generation" ]
       fi
-    ' _ "$publication_work" "$cli_bin" "$control" || rc=$?
+    ' _ "$publication_work" "$control_bin" "$control" "$cli_bin" || rc=$?
     count=$((count + 1))
     if [ "$rc" = 0 ]; then
       echo "ok   CLI publication $control control"

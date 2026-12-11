@@ -452,13 +452,8 @@ example (stage : System.FilePath) (cleanup : Refusal) :
         s!"cleanup of {stage} also failed: {cleanup.render}\n").run) := rfl
 
 example (selection : Selection) :
-    publicationReceipt selection = (do
-      writeOutput "stdout" IO.getStdout s!"language-rules version {selection.version.canonical}\n"
-      if (← IO.getEnv "CONCRETE_PUBLICATION_CONTROL") == some "wait" then
-        let command ← toolIO "read publication control" do
-          (← IO.getStdin).getLine
-        unless command == "publish\n" do
-          throw (.toolFailure "publication control did not release the build")) := rfl
+    publicationReceipt selection =
+      writeOutput "stdout" IO.getStdout s!"language-rules version {selection.version.canonical}\n" := rfl
 
 example (p : Policy) (original : System.FilePath) (selection : Selection) :
     buildInto p original selection = buildIntoWith (publicationIO p selection) original := rfl

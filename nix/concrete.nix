@@ -58,9 +58,19 @@ let
     root = "PolicyControls"
     leanOptions = { autoImplicit = false }
 
+    [[lean_lib]]
+    name = "PackageCli"
+    leanOptions = { autoImplicit = false }
+
     [[lean_exe]]
     name = "packaged-concrete"
     root = "PackageMain"
+    leanOptions = { autoImplicit = false }
+
+    # Publication qualification only (nix/QualifyPolicy.lean), installed in the fixtures output.
+    [[lean_exe]]
+    name = "packaged-publication-control"
+    root = "PackagePublicationControl"
     leanOptions = { autoImplicit = false }
   '' + lib.optionalString linux ''
     moreLinkArgs = ["-static-pie", "-L${pkgs.glibc.static}/lib"]
@@ -73,7 +83,7 @@ in pkgs.llvmPackages_21.stdenv.mkDerivation {
     root = ../.;
     fileset = lib.fileset.unions [
       ../Concrete ../ConcreteSpec ../ConcreteSpec.lean ../vendor/deepmind-arm64 ../lakefile.toml ../lake-manifest.json
-      ../lean-toolchain ./PackageMain.lean ./NativePolicy.lean ./EmitPolicyFixtures.lean ./BuildPackage.lean
+      ../lean-toolchain ./PackageMain.lean ./PackageCli.lean ./PackagePublicationControl.lean ./NativePolicy.lean ./EmitPolicyFixtures.lean ./BuildPackage.lean
       ./PolicyControls.lean ./PolicyHarness.lean ./RunnerControls.lean
       ../scripts/checks/compiler/spawn-audit
       ../tests/slice0/answer.con ../tests/slice0/trap.con

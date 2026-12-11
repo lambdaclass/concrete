@@ -603,10 +603,9 @@ the host target and the SHA-256 of the tool identity (the host's kernel and mach
 paths of the shell tools, Lean and Lake, every `CONCRETE_*` and `SLICE0_*` variable of the
 environment, the SHA-256 of the native tool policy file `CONCRETE_NATIVE_POLICY` names, and Lean's
 version, kept as `results/tools-DIGEST.txt`). The variables include the public CLI's inputs
-`CONCRETE_NATIVE_TARGET`, `CONCRETE_NATIVE_POLICY` and `CONCRETE_PUBLICATION_CONTROL`, the only
-ones `Main.lean` and the compiler read (round 5; round 4 kept only `CONCRETE_SLICE0_*`).
-`--check` confirms that the identity changes when `CONCRETE_PUBLICATION_CONTROL` is set and when
-the policy file's contents change. The runner refuses to start when a tracked
+`CONCRETE_NATIVE_TARGET` and `CONCRETE_NATIVE_POLICY`, the only ones `Main.lean` and the compiler
+read (round 5; round 4 kept only `CONCRETE_SLICE0_*`). `--check` confirms that the identity changes
+when `CONCRETE_NATIVE_TARGET` changes and when the policy file's contents change. The runner refuses to start when a tracked
 file differs from `HEAD`, because the tree fixes the compiler, the mutant definitions and the
 verdict rules. It also refuses a `results.tsv` with another header (round 3's file has ten
 columns, rounds 4 to 7 twelve, round 8 thirteen: move it away), a last row without its newline
