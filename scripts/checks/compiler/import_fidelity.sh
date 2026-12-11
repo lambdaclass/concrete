@@ -164,11 +164,12 @@ def census (projectLib depRoot : String) (sealed : NameSet) (exceptions : String
   -- body digests, followed by the tracking issue and an explanation.
   for line in (← IO.FS.lines exceptions) do
     let [decl, left, right, leftDigest, rightDigest, "ISS-0085", cause] := line.splitOn "\t"
-      | throw (IO.userError s!"malformed ISS-0085 exception in {exceptions}: {line}")
+      | do IO.eprintln s!"malformed ISS-0085 exception in {exceptions}: {line}"; return 1
     let key := String.intercalate "\t" [decl, left, right, leftDigest, rightDigest]
     if decl.isEmpty || left.isEmpty || left >= right || !isDigest leftDigest ||
         !isDigest rightDigest || cause.trimAscii.isEmpty || pending.contains key then
-      throw (IO.userError s!"invalid or duplicate ISS-0085 exception in {exceptions}: {line}")
+      IO.eprintln s!"invalid or duplicate ISS-0085 exception in {exceptions}: {line}"
+      return 1
     -- A module this project changes: its own, or one of a pinned Lake package (`owners`).
     let unsealedOwned (m : String) : IO Bool := do
       return ((← isProjectModule projectLib m.toName) || (← isProjectModule depRoot m.toName)) &&
@@ -261,13 +262,15 @@ def owners (projectLib depRoot : String) (sealed : NameSet) (pins : String)
   let mut pinnedNames : Std.HashMap String String := {}
   for line in (← IO.FS.lines pins) do
     let [definer, exporter, name] := line.splitOn "\t"
-      | throw (IO.userError s!"malformed reseal item in {pins}: {line}")
+      | do IO.eprintln s!"malformed reseal item in {pins}: {line}"; return 1
     if definer.isEmpty || exporter.isEmpty || name.isEmpty || pending.contains line then
-      throw (IO.userError s!"invalid or duplicate reseal item in {pins}: {line}")
+      IO.eprintln s!"invalid or duplicate reseal item in {pins}: {line}"
+      return 1
     -- One exporter per name: a second row for a name is a second realizer, the ISS-0085
     -- condition itself, never a reseal item.
     if let some other := pinnedNames[name]? then
-      throw (IO.userError s!"reseal item {name} is pinned twice in {pins}: {other} and {line}")
+      IO.eprintln s!"reseal item {name} is pinned twice in {pins}: {other} and {line}"
+      return 1
     pending := pending.insert line
     pinnedNames := pinnedNames.insert name line
   -- Load the environment extensions: some reserved-name predicates read them (matcher info for
@@ -373,14 +376,17 @@ public def probeMain (args : List String) : IO UInt32 := do
   | _ => throw (IO.userError "usage: census LIB DEPS SEALED EXCEPTIONS ROOT... | owners LIB DEPS SEALED PINS ROOT... | exports ROOT...")
 LEAN
 # The probe is a `module` (for `import all`), which cannot import the non-module
-# Concrete.CheckAnswer: it is compiled once, and run through a non-module file that reports its
-# status as its answer (an exception that escapes it is answer 1, as before).
+# Concrete.CheckAnswer: it is compiled once, and run through a non-module file that reports the
+# status `probeMain` returns as its answer. That status is the check's verdict: 1 for a divergence,
+# a stale or missing pin, and a malformed, invalid or duplicate row of the exceptions or pins file
+# it checks. An exception (an unreadable file, a module that does not load, a failed `git
+# hash-object`) escapes unreported: a tool failure, never a verdict.
 cat >"$work/probe/ImportFidelityRun.lean" <<'LEAN'
 import ImportFidelityProbe
 import Concrete.CheckAnswer
 
-def main (args : List String) : IO UInt32 :=
-  Concrete.CheckAnswer.run (probeMain args)
+def main (args : List String) : IO UInt32 := do
+  Concrete.CheckAnswer.report (← probeMain args)
 LEAN
 bounded_tool -c lake_class -l "$work/probe/build.log" fidelity:probe-build \
   bounded_run -i /dev/null 300 -- lake env lean --root="$work/probe" -DwarningAsError=true -DautoImplicit=false \
@@ -653,7 +659,7 @@ expect_rejection private-realization "$(lines 'reserved name _private.Eq.UsePlan
 # One pin per name: a name pinned under two exporters is two realizers (ISS-0085), never a reseal
 # item.
 { cat "$work/pins-private.tsv"; printf 'Eq.Defs\tEq.UseBare\t_private.Eq.Defs.0.T.hid.eq_1\n'; } >"$work/pins-twice.tsv"
-expect_rejection name-pinned-twice "uncaught exception: reseal item _private.Eq.Defs.0.T.hid.eq_1 is pinned twice in $work/pins-twice.tsv: Eq.Defs"$'\t'"Eq.UseSealed"$'\t'"_private.Eq.Defs.0.T.hid.eq_1 and Eq.Defs"$'\t'"Eq.UseBare"$'\t'"_private.Eq.Defs.0.T.hid.eq_1" \
+expect_rejection name-pinned-twice "reseal item _private.Eq.Defs.0.T.hid.eq_1 is pinned twice in $work/pins-twice.tsv: Eq.Defs"$'\t'"Eq.UseSealed"$'\t'"_private.Eq.Defs.0.T.hid.eq_1 and Eq.Defs"$'\t'"Eq.UseBare"$'\t'"_private.Eq.Defs.0.T.hid.eq_1" \
   owners "$work" - "$work/sealed-defs.txt" "$work/pins-twice.tsv" Eq.UseSealed
 # Pinned-package definitions (the disposable modules as a package, `-` for the project): the owner
 # is the definer, so an owned definition leaves its importer nothing and the ownerless one's

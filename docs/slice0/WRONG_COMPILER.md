@@ -174,7 +174,8 @@ Round 7:
   `Exec.tool` run every tool with `BOUNDED_ANSWER` naming a fresh, absent file. Each check helper
   writes its status there just before it exits: the Lean helpers through
   [`Concrete/CheckAnswer.lean`](../../Concrete/CheckAnswer.lean) (`report`; `check` and `run` for
-  a helper whose checks fail by throwing, an escaped exception being answer 1 as before), which
+  a helper whose checks fail by throwing, an escaped exception being answer 1 as before; round 8
+  removes `run` and leaves an escaped exception unreported, [below](#positive-evidence-round-8)), which
   the compiler's `concrete` executable does not import; the Python helpers (`test_manifest.py`,
   `stage_controls.py`) through `answer` in `scripts/checks/lib/bounded_exec.py`. The helpers are
   the narrow and full emitters (`slice0_bir.lean`), the dual-route emitter, `runtime_premises`,
@@ -291,7 +292,10 @@ class, record step or check value. What changes:
   variable or input file, an unusable policy and a failed producer process stay `IO` errors
   (`native_trace_check`: a published trace or inventory that is absent is the check's verdict, one
   that cannot be read is not). `slice0_bir.lean` no longer catches its exceptions into 20, so 20 and
-  its special cases are gone. The checks the rows reach (the compiled emitters, the dual-route
+  its special cases are gone. `import_fidelity.sh`'s probe reports the status `probeMain` returns;
+  a malformed, invalid or duplicate row of the ISS-0085 exceptions or the reseal pins it checks is
+  now its verdict 1 (printed, then returned; its `name-pinned-twice` control expected the text of
+  an exception before), and any other exception escapes as a tool failure. The checks the rows reach (the compiled emitters, the dual-route
   emitter, `runtime_premises`, `native_trace_check`, the manifest validator) are read by
   `bounded_answer_class` (`answerClass` in the runner): an answer only when reported, everything
   else a tool failure; `bounded_helper_class` keeps the round-7 reading of a helper Lake
