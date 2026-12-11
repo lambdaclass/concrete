@@ -1,3 +1,4 @@
+import ConcreteSpec.CoreEquations
 import ConcreteSpec.Conformance.Slice1
 import ConcreteChecks.Conformance.ManifestWaiver
 

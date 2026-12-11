@@ -306,4 +306,13 @@ theorem coverage_requires_schemaItem :
       (·.refusedRule? != some Project.Manifest.schemaItemRule)⟩) =
       [Project.Manifest.schemaItemRule] := by decide
 
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its private case constructors, once, so every importer
+-- that evaluates the cases shares one realization. A private name resolves only here.
+#guard_msgs (drop info) in #print axioms admitted.eq_1
+#guard_msgs (drop info) in #print axioms refused.eq_1
+#guard_msgs (drop info) in #print axioms manifestRefused.eq_1
+#guard_msgs (drop info) in #print axioms src.eq_1
+#guard_msgs (drop info) in #print axioms toml.eq_1
+
 end ConcreteSpec.Conformance.Slice1
