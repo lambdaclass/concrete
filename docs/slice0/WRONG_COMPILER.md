@@ -648,6 +648,31 @@ Round 8 ([positive evidence](#positive-evidence-round-8)) re-measures the catalo
   seven `fidelity:` probe sites): each exits 3 with its `tool-failed` record. The other sites'
   round-7 results are not repeated.
 
+Round 9 ([the check's own verdict](#the-checks-own-verdict-round-9)) changes the runner's rules
+(attribution by Lean's ranges, `interrupted`, row forms, signature forms, C2's evidence) and the
+harness files `bounded.sh`, `bounded_exec.py`, `slice0_common.sh`, `slice0_dual_route.sh`,
+`slice0_native.sh`, `tests.sh` and `dual_route_harness.sh`, adds `declaration_ranges.lean`, and
+does **not** re-measure the catalogue: a theorem-build kill whose error lies in a non-theorem
+declaration (a `def` a theorem uses) is now `INCOMPLETE`, so the round-8 verdicts above are not
+round-9 verdicts until a run measures them (open item). Measured on `x86_64-linux`:
+
+- at `e14497052`: `lake build` (379 jobs), `axioms.sh --update` (goldens unchanged) and
+  `axioms.sh` (29 passed), `import_fidelity.sh`, `stage_interfaces.sh` and the stage end-to-end
+  audit pass; `tests.sh rows` was `INCOMPLETE` (exit 3): the harness's bound-fault and
+  post-bound controls read `sha256sum -c`'s `NAME: FAILED` text, which the new inventory check
+  did not print, and its manifest-refusal controls' nested runs exited 1 without a failed check
+  (both repaired at `f8843e56b`);
+- at `f8843e56b`: `tests.sh rows` passes (83 examples, 135 backend runs,
+  `dual_route_harness: PASS=84 FAIL=0`; 295 outcome records, no name recording a step twice, no
+  check record), and `readRows` reads its records as a pass (77 rows, none unobserved);
+- at `7a7ee1778` (which adds only this document to `f8843e56b`): `--check` passes (the launch
+  and ranges controls on real processes, 96 tool sites), `import_fidelity.sh` and
+  `stage_interfaces.sh` pass (both source `bounded.sh`), and `--tool-controls` for
+  `tests:nested-control`, `tests:dual-route-harness`, `dual:observe` and
+  `dual:manifest-validator` each exit 3 with their `tool-failed` record. `lake build`,
+  `axioms.sh` and the audit stand from `e14497052`: the later commits change only shell files
+  and this document, which none of them reads.
+
 In round 3's measurement (historical counts: the build and the harness have grown since; round 8's
 and round 9's counts are above), the pristine control passed the seal, the theorem build (491
 jobs), `lake build` (378 jobs) and `tests.sh rows` (83 examples, 135 backend runs,
