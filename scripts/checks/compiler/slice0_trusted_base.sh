@@ -15,8 +15,6 @@
 # reject a drifted table. The public facts command must print the same open trust boundaries. The
 # theorem-chain gate (scripts/checks/compiler/theorem_chain.lean) checks every registered chain
 # against its proof terms and rejects a dropped, reordered, assumed or weakened stage.
-# The one-page trust report (R-0763; scripts/checks/compiler/trust_report.lean) is generated from
-# the same registry and must equal docs/slice0/TRUST_REPORT.md; it runs its own controls.
 # The premise reference scan must accept registered bare and qualified IDs and a retired ID in
 # historical material; reject an unknown ID, an unknown qualifier, a retired ID in an active file
 # and a premise-shaped name in Lean, prose, a code span, a link destination or an archive TSV
@@ -66,8 +64,6 @@ if [ "${1:-}" = update ]; then
   mkdir -p "$(dirname "$golden")"
   cp "$work/current" "$golden"
   echo "slice0_trusted_base: golden updated; review: git diff -- $golden"
-  CONCRETE_TRUST_REPORT=update print_lean scripts/checks/compiler/trust_report.lean "$work/trust_report" ||
-    { echo "slice0_trusted_base: regenerating the trust report failed" >&2; exit 1; }
   exit 0
 fi
 
@@ -108,11 +104,6 @@ if ! print_lean scripts/checks/compiler/theorem_chain.lean "$work/chain" \
   echo "FAIL checking the registered theorem chain"; fail=1
 else
   cat "$work/chain"
-fi
-if ! print_lean scripts/checks/compiler/trust_report.lean "$work/trust_report"; then
-  echo "FAIL checking the trust report"; fail=1
-else
-  cat "$work/trust_report"
 fi
 if ! print_lean scripts/checks/compiler/slice0_premise_table.lean "$work/rows"; then
   echo "FAIL printing the registry's table rows"; fail=1

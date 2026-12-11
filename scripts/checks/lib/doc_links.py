@@ -99,10 +99,6 @@ POINTERS = (
     "The write steps `Arm64Run.ShortWrite` and `Arm64Run.FailedWrite` are stated in their"
     " documentation.",
     "The step predicate of a `RunControls.ReadyVia` control is in its statement.",
-    # The trust report's premise line, generated from Concrete/TrustReport.lean (`pointerPremises`)
-    # and checked equal to it by scripts/checks/compiler/trust_report.lean.
-    "Continuing environment premise: `P_stderr_exit` (environment) stated in the catalog and at"
-    " `Arm64Run.StderrReady`.",
     # The trusted-base table row, generated from Concrete/PremiseCatalog.lean and checked equal to
     # it by scripts/checks/compiler/slice0_trusted_base.sh.
     "| `P_stderr_exit` | environment | Concrete.ImageTheorem.RunReady;"

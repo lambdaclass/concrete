@@ -9773,31 +9773,6 @@ Concrete.Stages.Input.mk.inj	Quot.sound propext
 Concrete.Stages.Input.mk.injEq	Quot.sound propext
 Concrete.Stages.Input.mk.sizeOf_spec	Quot.sound propext
 Concrete.Stages.fileEnd._proof_1	Quot.sound propext
-Concrete.TrustReport.Claim.mk.inj	
-Concrete.TrustReport.Claim.mk.injEq	propext
-Concrete.TrustReport.Claim.mk.sizeOf_spec	
-Concrete.TrustReport.Finding.mk.inj	
-Concrete.TrustReport.Finding.mk.injEq	propext
-Concrete.TrustReport.Finding.mk.sizeOf_spec	
-Concrete.TrustReport.Inputs.mk.inj	
-Concrete.TrustReport.Inputs.mk.injEq	propext
-Concrete.TrustReport.Inputs.mk.sizeOf_spec	
-Concrete.TrustReport.Runs.landing.inj	
-Concrete.TrustReport.Runs.landing.injEq	propext
-Concrete.TrustReport.Runs.landing.sizeOf_spec	
-Concrete.TrustReport.Runs.notBuilt.sizeOf_spec	
-Concrete.TrustReport.Runs.onDemand.inj	
-Concrete.TrustReport.Runs.onDemand.injEq	propext
-Concrete.TrustReport.Runs.onDemand.sizeOf_spec	
-Concrete.TrustReport.Standing.confirmed.sizeOf_spec	
-Concrete.TrustReport.Standing.refuted.sizeOf_spec	
-Concrete.TrustReport.Standing.reported.sizeOf_spec	
-Concrete.TrustReport.Test.mk.inj	
-Concrete.TrustReport.Test.mk.injEq	propext
-Concrete.TrustReport.Test.mk.sizeOf_spec	
-Concrete.TrustReport.Trusted.mk.inj	
-Concrete.TrustReport.Trusted.mk.injEq	propext
-Concrete.TrustReport.Trusted.mk.sizeOf_spec	
 Concrete.Validation.Aligned.brecOn	
 Concrete.Validation.Checker.Accepts.eq_1	propext
 Concrete.Validation.Checker.accepts_bind	Quot.sound propext

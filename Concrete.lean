@@ -17,7 +17,6 @@ import Concrete.Backend.StackBound
 import Concrete.Backend.StackBound.Slice0Check
 import Concrete.Backend.StackBound.Slice0
 import Concrete.Premises
-import Concrete.TrustReport
 import Concrete.Native.Handoff
 import Concrete.Native.Build
 import Concrete.Lex

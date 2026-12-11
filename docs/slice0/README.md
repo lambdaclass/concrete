@@ -115,7 +115,7 @@ Linux or Apple Silicon macOS), under the applicable named premises below.
 Real machine code and OS execution remain outside the proved endpoints.
 See the [current registered theorem coverage](../../Concrete/README.md#the-source-to-lcb-theorem).
 Run `.lake/build/bin/concrete facts` for the current theorem coverage and premises.
-The generated one-page [trust report](TRUST_REPORT.md) states what is proved, assumed, tested
+The generated [trust report](TRUST_REPORT.txt) states what is proved, assumed, tested
 only and not covered.
 
 Refusals are covered at the same driver entry. The specification's verdict
