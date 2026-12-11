@@ -42,6 +42,31 @@ private def digestFile (path : FilePath) (retain : Bool) (checkSweep : IO Unit) 
 def readWithDigest (path : FilePath) (retain : Bool) : IO (ByteArray × Option String) :=
   digestFile path retain (pure ())
 
+/-- The one policy load of both CLIs: decode the bytes at `path` only if their SHA-256 is `digest`.
+The bytes hashed are the bytes decoded. -/
+def load (target : Target) (digest : String) (path : FilePath) : IO Policy := do
+  withContext s!"load native tool policy {path}" do
+    let (bytes, actual) ← readWithDigest (← IO.FS.realPath path) true
+    let some actual := actual | throw (IO.userError "SHA-256 input too large")
+    unless actual == digest do
+      throw (IO.userError "native tool policy digest mismatch")
+    let some raw := String.fromUTF8? bytes | throw (IO.userError "invalid native tool policy UTF-8")
+    IO.ofExcept (decode target raw)
+
+/-- A policy named by the environment (the development CLI's `CONCRETE_NATIVE_POLICY`, the census
+check's policies): `path` must be `tool-policy.json` at the root of a Nix store object, loaded by
+`load` against the digest the same object's `PolicyAnchor.lean` records (`anchorDigest`), the
+module the installed CLI compiles in. The environment names the store object, so this adds no trust
+root beyond it; it binds the policy bytes to their generator's record, as the installed CLI does. -/
+def loadFromStore (target : Target) (path : FilePath) : IO Policy := do
+  let root ← IO.ofExcept (storeRoot path)
+  unless path.toString == (root / "tool-policy.json").toString do
+    throw (IO.userError s!"not the tool-policy.json of a Nix store object: {path}")
+  let anchor := root / "PolicyAnchor.lean"
+  let digest ← withContext s!"read native tool policy anchor {anchor}" do
+    IO.ofExcept (anchorDigest target (← IO.FS.readFile anchor))
+  load target digest path
+
 private def checkPinned (expected : Identity) (retain : Bool)
     (checkSweep : IO Unit := pure ()) : IO ByteArray := do
   checkSweep

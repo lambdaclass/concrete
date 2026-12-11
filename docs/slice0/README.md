@@ -29,6 +29,29 @@ echo "$?"
 Each program exits with status 42 and prints nothing. The source path must be a
 canonical project-relative `.con` path. Omit `--backend` to build both backends.
 
+The trusted CLI is the installed one, the Nix package's `concrete`
+(`nix/PackageMain.lean`). On Linux it is a static PIE with no program
+interpreter, so the dynamic loader's `LD_PRELOAD` does not apply to it, and it
+loads its native tool policy from its own installation against the SHA-256
+compiled into it (`PolicyAnchor.lean`). It reads no environment variable to
+choose a policy, a target or a tool.
+
+`.lake/build/bin/concrete` (`Main.lean`) is the development CLI. It trusts its
+environment, which the Nix development shell sets up:
+
+- `CONCRETE_NATIVE_TARGET` selects the native target;
+- `CONCRETE_NATIVE_POLICY` names the native tool policy. It must be the
+  `tool-policy.json` of a Nix store object, and the CLI loads it, by the same
+  function as the installed CLI, against the digest that the store object's
+  `PolicyAnchor.lean` records. The environment chooses the store object, so
+  this check binds the policy to its generator's record but adds no trust root;
+- it is a dynamically linked executable, so the dynamic loader and its
+  environment (`LD_PRELOAD`, `LD_LIBRARY_PATH`) run code inside it;
+- the Lean toolchain and the libraries the development shell provides.
+
+Neither CLI has a publication barrier or reads any other `CONCRETE_*`
+variable.
+
 ## Language and project file
 
 A program is a single `fn main() -> u8` with zero or more immutable

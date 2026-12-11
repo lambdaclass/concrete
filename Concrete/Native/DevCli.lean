@@ -44,9 +44,7 @@ private def build (publish : Publish) (source dir : FilePath) (backend : Option 
     return target.lcb
   let some target ← selectedTarget.get | throw (.internal "cannot determine the native target")
   let policy ← toolIO "load the development native tool policy" do
-    let path ← requiredEnv "CONCRETE_NATIVE_POLICY"
-    discard (IO.ofExcept (storeRoot path))
-    let policy ← IO.ofExcept (decode target (← IO.FS.readFile path))
+    let policy ← loadFromStore target (← requiredEnv "CONCRETE_NATIVE_POLICY")
     verifyFiles policy
     return policy
   publish policy dir selection

@@ -112,7 +112,7 @@ private def generate (attrsFile output : String) : IO Unit := do
   IO.FS.createDirAll output
   IO.FS.writeFile (FilePath.mk output / "tool-policy.json") raw
   IO.FS.writeFile (FilePath.mk output / "PolicyAnchor.lean")
-    s!"def nativePolicyTarget : String := {repr target.name}\ndef nativePolicyDigest : String := {repr anchor}\n"
+    (anchorModule target anchor)
 
 def main (args : List String) : IO Unit := do
   let [attrsFile, output] := args

@@ -126,8 +126,7 @@ def buildProgram (t : Target) (policy : NativePolicy.Policy) (program : String)
 /-- The pinned policy in environment variable `var` for census target `t`: decoded for `t`, its files verified. -/
 def policyFrom (t : Target) (var : String) : IO NativePolicy.Policy := do
   let some path ← IO.getEnv var | fail s!"{var} is unset: run inside nix develop"
-  discard (IO.ofExcept (NativePolicy.storeRoot path))
-  let policy ← IO.ofExcept (NativePolicy.decode (policyTarget t) (← IO.FS.readFile path))
+  let policy ← NativePolicy.loadFromStore (policyTarget t) path
   NativePolicy.verifyFiles policy
   return policy
 
