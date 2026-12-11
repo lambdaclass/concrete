@@ -16,29 +16,29 @@ private def registeredWork (limit : Nat) :=
   (registry passes).buildSSA.run (workFixture limit)
 
 theorem work_fixture_succeeds_under_budget :
-    (registeredWork 12976).isOk = true := by decide +kernel
+    (registeredWork 12949).isOk = true := by decide +kernel
 
 /-- The registered edge hands on the work its renaming check left: none at the exact budget, and
 the surplus above it. -/
 theorem work_fixture_hands_on_remaining :
-    (registeredWork 12976).toOption.map Prod.snd = some 0 ∧
-      (registeredWork 13000).toOption.map Prod.snd = some 24 := by
+    (registeredWork 12949).toOption.map Prod.snd = some 0 ∧
+      (registeredWork 13000).toOption.map Prod.snd = some 51 := by
   exact ⟨by decide +kernel, by decide +kernel⟩
 
 theorem work_fixture_reports_first_excess_attempt :
-    registeredWork 12975 =
-      .error (.resource ⟨⟨``Profile.maxSSAWork, 1⟩, 12976, 12975⟩) := by
-  let reportsBoundary (result : Except StageFailure (Register.EarlySSA slice0 { profile with maxSSAWork := 12975 } × Nat)) :=
+    registeredWork 12948 =
+      .error (.resource ⟨⟨``Profile.maxSSAWork, 1⟩, 12949, 12948⟩) := by
+  let reportsBoundary (result : Except StageFailure (Register.EarlySSA slice0 { profile with maxSSAWork := 12948 } × Nat)) :=
     match result with
     | .error (.resource refusal) =>
       decide (refusal.rule = (⟨``Profile.maxSSAWork, 1⟩ : RuleId) ∧
-        refusal.measured = 12976 ∧ refusal.limit = 12975)
+        refusal.measured = 12949 ∧ refusal.limit = 12948)
     | _ => false
-  have reported : reportsBoundary (registeredWork 12975) = true := by decide +kernel
-  generalize registeredWork 12975 = result at reported ⊢
+  have reported : reportsBoundary (registeredWork 12948) = true := by decide +kernel
+  generalize registeredWork 12948 = result at reported ⊢
   match result with
   | .error (.resource ⟨rule, measured, limit⟩) =>
-    have exactFields : rule = ⟨``Profile.maxSSAWork, 1⟩ ∧ measured = 12976 ∧ limit = 12975 :=
+    have exactFields : rule = ⟨``Profile.maxSSAWork, 1⟩ ∧ measured = 12949 ∧ limit = 12948 :=
       of_decide_eq_true reported
     obtain ⟨rfl, rfl, rfl⟩ := exactFields
     rfl
@@ -60,8 +60,8 @@ private def numericHeaderCost (size : Nat) : Option Nat := do
 
 /-- Two equal oversized fields add their full bit widths to the same check. -/
 theorem oversized_layout_uses_numeric_budget :
-    numericHeaderCost 1 = some 12976 ∧
-    numericHeaderCost (2 ^ 6000) = some (12976 + 12000) := by
+    numericHeaderCost 1 = some 12949 ∧
+    numericHeaderCost (2 ^ 6000) = some (12949 + 12000) := by
   exact ⟨by decide +kernel, by decide +kernel⟩
 
 end StageInterfaceControls.WorkLimit

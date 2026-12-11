@@ -1907,18 +1907,18 @@ Controls (`ConcreteChecks/StageInterfaces/ZSTErasure.lean`) use carriers from by
   first run's comes from `Certificate.Checked`. No receipt field,
   graph node, admission rule, record format or claim registration is built or checked here.
   Those are 7d.4's (the obligations below).
-- On `move-chain` the renaming check spends 13363 units and discovery 725 of one budget. At
-  13362 `buildSSA` refuses. At 14087 discovery has 724 units left, the checker refuses it by its
+- On `move-chain` the renaming check spends 11732 units and discovery 725 of one budget. At
+  11731 `buildSSA` refuses. At 12456 discovery has 724 units left, the checker refuses it by its
   tick rule and the registered bundle keeps the carrier, so the feature scan refuses the BIR; at
-  14088 the bundle releases the projection and emits.
+  12457 the bundle releases the projection and emits.
 - `moveChain_inFragment` and `consume_inFragment` decide that the premise
   `UnsupportedOnlyErased` of `Driver/Slice1.release_supported` holds for the certificate
   discovered on the registered route; `consume_uncovered` decides that it fails for the empty
   certificate.
 - `consume_covered` and `moveChain_covered` decide `ReleaseCovers`, the premise of
   `Driver/Slice1.release_complete_of_covers`, on the registered route;
-  `moveChain_covered_threshold` decides that it fails at work 14087, where discovery is refused by
-  its tick rule, and holds at 14088; `addition_supported` decides that the addition program's BIR
+  `moveChain_covered_threshold` decides that it fails at work 12456, where discovery is refused by
+  its tick rule, and holds at 12457; `addition_supported` decides that the addition program's BIR
   has nothing unsupported and is covered.
 
 `ZSTErasure/Simulation.refines` proves the execution refinement by two-way finite stuttering, and

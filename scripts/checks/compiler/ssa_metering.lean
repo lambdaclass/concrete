@@ -533,7 +533,7 @@ private def reviewedPrimitive (env : Environment) (name : Name) : Bool :=
      `meteredNameChars, `meteredEq, `meteredBEq, `requireEq, `eachRow, `requireEmpty,
      `reverseRows, `prependReversed, `meteredDisjoint, `meteredLookup, `meteredErase,
      `meteredArrayFind, `meteredArrayRows, `requireSome, `checkDistinctSmall,
-     `requireListEqual, `requireColumnsEqual, `requireRowEqual, `meteredAny, `meteredAll,
+     `requireListEqual, `requireSameBytes, `requireColumnsEqual, `requireRowEqual, `meteredAny, `meteredAll,
      `meteredAppend, `meteredContains, `meteredFilter, `meteredEraseFirst, `meteredMap,
      `mapRows, `meteredSucc, `meteredParams, `matchAllWith, `meteredArgsRows, `dropRows,
      `stripPrefix, `meteredFilterMapWith, `meteredFilterMap, `meteredFlatMap,

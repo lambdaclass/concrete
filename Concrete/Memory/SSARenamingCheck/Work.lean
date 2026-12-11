@@ -472,6 +472,32 @@ def requireListEqual (rule : RuleId) (site : Occurrence)
   ⟨listEqualLoop rule site compare left right id,
     listEqualLoop_le rule site compare left right id⟩
 
+/-- Byte-list equality as a tail-recursive loop (constant stack). -/
+def bytesEqual : List Nat → List Nat → Bool
+  | [], [] => true
+  | a :: as, b :: bs => if a = b then bytesEqual as bs else false
+  | _, _ => false
+
+theorem bytesEqual_iff : ∀ (left right : List Nat), bytesEqual left right = true ↔ left = right
+  | [], [] => by simp [bytesEqual]
+  | [], _ :: _ => by simp [bytesEqual]
+  | _ :: _, [] => by simp [bytesEqual]
+  | a :: as, b :: bs => by
+    by_cases same : a = b
+    · simp [bytesEqual, same, bytesEqual_iff as bs]
+    · simp [bytesEqual, same]
+
+/-- Compare two source texts for one tick. The SSA checker compares the project a stage carries
+with the one it received; charging that comparison per byte made the checker's budget scale with
+raw source bytes, comments included, so a large comment exhausted `budgets.ssa-work-ticks` on a
+program the checker does no other work for (audit 2026-12-11, N4). The comparison is linear in
+the source, which the lexer has already read in full, and runs in constant stack (`bytesEqual`). -/
+def requireSameBytes (rule : RuleId) (site : Occurrence) (left right : List Nat) :
+    CheckM (PLift (left = right)) := do
+  tick site
+  if h : bytesEqual left right = true then pure ⟨(bytesEqual_iff left right).mp h⟩
+  else reject rule site
+
 /-- Check the two columns of a transfer one element at a time. -/
 def requireColumnsEqual {α : Type} [DecidableEq α] [EqualityWork α] (elementRule lengthRule : RuleId) (site : Occurrence) :
     (expected actual : List α) → CheckM (PLift (expected = actual))

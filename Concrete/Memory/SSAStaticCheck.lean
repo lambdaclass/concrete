@@ -914,7 +914,8 @@ private def equalTable {A : Type} (site : Occurrence) (value : (a b : A) → Che
 
 private def equalFile (site : Occurrence) (a b : File) : CheckM (PLift (a = b)) := do
   let path ← equalTable site (requireEq ⟨``checkHeader, 1⟩ site) a.path.raw.bytes b.path.raw.bytes
-  let source ← equalTable site (requireEq ⟨``checkHeader, 1⟩ site) a.source.bytes b.source.bytes
+  -- One tick per file for the source text, not per byte (audit 2026-12-11, N4).
+  let source ← requireSameBytes ⟨``checkHeader, 1⟩ site a.source.bytes b.source.bytes
   return ⟨by
     have samePath := path.down
     have sameSource := source.down

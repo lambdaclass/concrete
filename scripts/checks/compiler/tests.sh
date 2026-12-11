@@ -1160,6 +1160,31 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     fi
   done
   rm -f "$project_dir/budget.con"
+  # A 5 MiB comment costs the SSA checker no work per byte and no stack per byte (audit 2026-12-11
+  # N4 and B6): under a 100,000-tick budget and under a 1,000,000,000-tick one, a returning program
+  # behind it builds on each backend. On 1ccd0d32 the first was refused (BACKEND-LIMIT at tick
+  # 100,001) and the second aborted with a stack overflow (status 134).
+  { printf '// '; head -c 5242880 /dev/zero | tr '\0' x; printf '\nfn main() -> u8 { return 1; }\n'; } \
+    >"$project_dir/comment.con"
+  for ticks in 100000 1000000000; do
+    printf "$pin"'[budgets]\nssa-work-ticks = %s\n' "$ticks" >"$project_dir/Concrete.toml"
+    for backend in llvm lcb; do
+      rc=0
+      bounded_tool -c cli_class -l "$project_dir/stderr" tests:comment-work \
+        bounded "$native_secs" "${cli[@]}" build comment.con -o "comment-$backend/" --backend "$backend" \
+        >"$project_dir/stdout" 2>"$project_dir/stderr" || rc=$?
+      count=$((count + 1))
+      if [ "$rc" = 0 ] && [ -f "$project_dir/comment-$backend/$backend.exe" ]; then
+        echo "ok   CLI 5 MiB comment, ssa-work-ticks $ticks [$backend]: built"
+      else
+        echo "FAIL CLI 5 MiB comment, ssa-work-ticks $ticks [$backend]: expected status 0, got $rc"
+        cat "$project_dir/stderr"
+        check_failed "CLI 5 MiB comment $ticks [$backend]"
+      fi
+      rm -r -- "$project_dir/comment-$backend"
+    done
+  done
+  rm -f -- "$project_dir/Concrete.toml" "$project_dir/comment.con"
   # The SSA work limit override through the CLI (docs/decisions.md#decided-2026-12-06-language-rules-pin),
   # on each backend with the same over-default program: a tight override trips Profile.maxSSAWork
   # (status 2, the attempted tick and the configured limit); a sufficient one above the default,
