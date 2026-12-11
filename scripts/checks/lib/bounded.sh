@@ -19,15 +19,20 @@
 # log. Every sourcing creates its own directory, so nested or parallel gates never share state.
 # With BOUNDED_PARENT under the gate's own scratch directory, its cleanup removes the state too.
 #
-#   bounded_run [-i STDIN_FILE] [-r RETRY_SECS] SECS -- CMD [ARGS...]
+#   bounded_run [-i STDIN_FILE] [-m MEM_MB] [-r RETRY_SECS] SECS -- CMD [ARGS...]
 #     Runs CMD (an executable, not a shell function). Its stdout and stderr are buffered per
 #     attempt and only a COMPLETED attempt's output is written: an incomplete run writes nothing,
 #     so output-matching checks never pass on the partial output of a run that hung. Without -i the
-#     command inherits stdin, which a re-run cannot replay: callers that feed input pass -i.
-#     Returns CMD's status, or 124 when it timed out on both attempts or the runner reported no
-#     outcome. SECS and RETRY_SECS are positive decimal seconds. A command may itself exit
+#     command inherits stdin, which a re-run cannot replay: callers that feed input pass -i. With
+#     -m, the runner starts CMD under its limits (bounded_exec.py --limits: no core, an address-space
+#     cap of MEM_MB MiB on Linux, none for 0).
+#     Returns CMD's status, or 124 when it timed out on both attempts, the runner reported no
+#     outcome or CMD never ran (the runner's `launch-failed`: a missing or unexecutable CMD, or a
+#     limit it could not set). A launch failure is logged `launch-failed` in the gate's log
+#     (BOUNDED_GATE_LOG, whatever BOUNDED_LOG a caller set), so the gate is INCOMPLETE: a status
+#     is CMD's only when CMD ran. SECS and RETRY_SECS are positive decimal seconds. A command may itself exit
 #     124, so test with `bounded_is_incomplete "$rc"`, which also reads the outcome bounded_run
-#     recorded (this works across `( cd dir && bounded_run ... )` subshells; run one bounded_run
+#     recorded (`bounded_launch_failed` tells a command that never ran apart) (this works across `( cd dir && bounded_run ... )` subshells; run one bounded_run
 #     at a time per sourcing). RETRY_SECS defaults to BOUNDED_RETRY_FACTOR (2) times SECS.
 #   bounded_summary
 #     Lists this gate's recovered and incomplete runs; gates print it before their final tally.
@@ -69,13 +74,15 @@
 #       `tool-failure`;
 #     bounded_gate_class, for a nested gate: `ok` for 0, `failed` (its checks failed) for 1, else
 #       `incomplete` (3, its INCOMPLETE; 2, it could not set up; any other status);
-#     bounded_helper_class, for a check helper that answers by its status and reports it (a Lean
-#       helper through Concrete.CheckAnswer, a Python helper through bounded_exec.py's `answer`):
-#       `timeout`; when the answer file holds exactly RC and a newline, `ok` for 0, `tool-failure`
-#       for 20 (the helpers' `toolFailure`), else `exit RC`, the helper's answer; with no such
-#       answer (Lake or Lean failed before the helper's `main` answered, or the helper crashed),
-#       `failed` when lake_class (lib/slice0_sources.sh, when sourced) finds the sources' own error
-#       in LOG, else `tool-failure`;
+#     bounded_answer_class, for a check that answers by its status and reports it (a Lean helper
+#       through Concrete.CheckAnswer, a Python helper through bounded_exec.py's `answer`, a
+#       compiled emitter, the seal): `timeout`; when the answer file holds exactly RC and a
+#       newline, `ok` for 0, else `exit RC`, the check's answer; any other run (no answer: Lake or
+#       Lean failed before the check answered, the check threw, it crashed) `tool-failure`;
+#     bounded_helper_class, for a helper Lake elaborates and runs (`lake lean FILE -- --run`):
+#       bounded_answer_class, except that a run without an answer whose LOG shows the helper's
+#       own source failing to elaborate (lake_class, lib/slice0_sources.sh, when sourced: a Lean
+#       error at a source position of its checks) is `failed`;
 #     bounded_program_class, for a run of the program under test (the public CLI) whose status is
 #       its answer: `ok`, `timeout`, `tool-failure` for 126, 127 (it could not be run) or a signal
 #       (128 and above), else `exit RC`.
@@ -110,7 +117,7 @@ exec {BOUNDED_STDOUT}>&1
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   # A standalone watchdog removes its state however it ends.
   trap 'rm -rf "$BOUNDED_DIR"' EXIT
-  [ -z "${BOUNDED_WATCHDOG_LOG:-}" ] || BOUNDED_LOG="$BOUNDED_WATCHDOG_LOG"
+  [ -z "${BOUNDED_WATCHDOG_LOG:-}" ] || { BOUNDED_LOG="$BOUNDED_WATCHDOG_LOG"; BOUNDED_GATE_LOG="$BOUNDED_LOG"; }
 fi
 : >> "$BOUNDED_LOG"
 BOUNDED_HAVE_WATCHDOG=1
@@ -120,26 +127,39 @@ if ! command -v python3 >/dev/null 2>&1; then
 fi
 
 bounded_is_incomplete() {
-  [ "$1" = 124 ] && [ "$(cat "$BOUNDED_OUTCOME_FILE" 2>/dev/null)" = incomplete ]
+  [ "$1" = 124 ] || return 1
+  case "$(cat "$BOUNDED_OUTCOME_FILE" 2>/dev/null)" in
+    incomplete|launch-failed) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# bounded_launch_failed: whether the last bounded_run's command never ran (`launch-failed`).
+bounded_launch_failed() {
+  [ "$(cat "$BOUNDED_OUTCOME_FILE" 2>/dev/null)" = launch-failed ]
 }
 
 bounded_run() {
   local stdin_file="" retry="" secs="" rc tries=0 budget tmp outcome
+  local -a limits=()
   while [ $# -gt 0 ]; do
     case "$1" in
       -i) stdin_file="$2"; shift 2 ;;
+      -m) limits=(--limits "$2"); shift 2 ;;
       -r) retry="$2"; shift 2 ;;
       --) shift; break ;;
       *) if [ -z "$secs" ]; then secs="$1"; shift; else break; fi ;;
     esac
   done
-  [ -n "$secs" ] && [ $# -gt 0 ] || { echo "bounded_run: usage: bounded_run [-i FILE] [-r SECS] SECS -- CMD..." >&2; return 2; }
+  [ -n "$secs" ] && [ $# -gt 0 ] || { echo "bounded_run: usage: bounded_run [-i FILE] [-m MEM_MB] [-r SECS] SECS -- CMD..." >&2; return 2; }
   [ -n "$retry" ] || retry="$(_bounded_mul "$secs" "$BOUNDED_RETRY_FACTOR")"
   if ! _bounded_secs_ok "$secs" || ! _bounded_secs_ok "$retry"; then
     echo "bounded_run: budgets must be positive numbers of seconds (got $secs, retry $retry)" >&2; return 2
   fi
   echo done > "$BOUNDED_OUTCOME_FILE"
   if [ "$BOUNDED_HAVE_WATCHDOG" != 1 ]; then
+    # Without the runner no limit can be set and no launch observed: a limited run is refused.
+    [ ${#limits[@]} = 0 ] || { echo "bounded_run: -m needs python3" >&2; return 2; }
     if [ -n "$stdin_file" ]; then "$@" < "$stdin_file"; else "$@"; fi
     return $?
   fi
@@ -149,20 +169,27 @@ bounded_run() {
     tries=$((tries + 1))
     rm -f "$tmp/status"
     if [ -n "$stdin_file" ]; then
-      python3 -I "$BOUNDED_EXEC" --timeout "$budget" --kill-after "${BOUNDED_KILL_AFTER:-10}" --status "$tmp/status" -- "$@" < "$stdin_file" > "$tmp/out" 2> "$tmp/err"
+      python3 -I "$BOUNDED_EXEC" --timeout "$budget" --kill-after "${BOUNDED_KILL_AFTER:-10}" --status "$tmp/status" ${limits[@]+"${limits[@]}"} -- "$@" < "$stdin_file" > "$tmp/out" 2> "$tmp/err"
     else
-      python3 -I "$BOUNDED_EXEC" --timeout "$budget" --kill-after "${BOUNDED_KILL_AFTER:-10}" --status "$tmp/status" -- "$@" > "$tmp/out" 2> "$tmp/err"
+      python3 -I "$BOUNDED_EXEC" --timeout "$budget" --kill-after "${BOUNDED_KILL_AFTER:-10}" --status "$tmp/status" ${limits[@]+"${limits[@]}"} -- "$@" > "$tmp/out" 2> "$tmp/err"
     fi
     outcome="$(cat "$tmp/status" 2>/dev/null)"
     case "$outcome" in
       "exit "*) break ;;
       timeout) [ "$tries" = 1 ] || break; budget="$retry" ;;
+      launch-failed) break ;;
       *) outcome=runner-failed; break ;;
     esac
   done
   if [ "$outcome" = timeout ]; then
     echo incomplete > "$BOUNDED_OUTCOME_FILE"
     echo "incomplete ${secs}s+${retry}s $*" >> "$BOUNDED_LOG"
+    rc=124
+  elif [ "$outcome" = launch-failed ]; then
+    # CMD never ran: no observation, and not a timeout a caller may expect (expected_timeout).
+    cat "$tmp/err" >&2
+    echo launch-failed > "$BOUNDED_OUTCOME_FILE"
+    echo "launch-failed ${secs}s $*" >> "$BOUNDED_GATE_LOG"
     rc=124
   elif [ "$outcome" = runner-failed ]; then
     # The runner reported nothing (it failed or was cancelled): no observation, so the run is
@@ -183,16 +210,17 @@ bounded_run() {
 bounded_summary() {
   local nrec ninc
   nrec=$(grep -c '^recovered' "$BOUNDED_LOG" 2>/dev/null || true); nrec=${nrec:-0}
-  ninc=$(grep -c '^incomplete\|^runner-failed\|^tool-failed' "$BOUNDED_LOG" 2>/dev/null || true); ninc=${ninc:-0}
+  ninc=$(grep -c '^incomplete\|^runner-failed\|^launch-failed\|^tool-failed' "$BOUNDED_LOG" 2>/dev/null || true); ninc=${ninc:-0}
   [ "$nrec" -gt 0 ] || [ "$ninc" -gt 0 ] || return 0
-  echo "Bounded runs: $nrec recovered (timed out, then completed alone), $ninc incomplete (timed out twice, the runner failed, or a tool failed):"
+  echo "Bounded runs: $nrec recovered (timed out, then completed alone), $ninc incomplete (timed out twice, the runner failed, a command never ran, or a tool failed):"
   sed 's/^/  /' "$BOUNDED_LOG"
 }
 
-# bounded_incomplete: whether the gate's log records an incomplete run or a failed tool. The EXIT
-# traps of the gates that source this file call it to exit 3 (INCOMPLETE).
+# bounded_incomplete: whether the gate's log records an incomplete run, a command that never ran
+# or a failed tool. The EXIT traps of the gates that source this file call it to exit 3
+# (INCOMPLETE).
 bounded_incomplete() {
-  grep -Eqs '^(incomplete|runner-failed|tool-failed) ' "$BOUNDED_GATE_LOG"
+  grep -Eqs '^(incomplete|runner-failed|launch-failed|tool-failed) ' "$BOUNDED_GATE_LOG"
 }
 
 bounded_tool_class() {
@@ -209,14 +237,17 @@ bounded_gate_class() {
   esac
 }
 
+bounded_answer_class() {
+  if bounded_is_incomplete "$1"; then echo timeout
+  elif [ -n "${BOUNDED_TOOL_ANSWER:-}" ] && printf '%s\n' "$1" | cmp -s - "$BOUNDED_TOOL_ANSWER"; then
+    if [ "$1" = 0 ]; then echo ok; else echo "exit $1"; fi
+  else echo tool-failure; fi
+}
+
 bounded_helper_class() {
-  if bounded_is_incomplete "$1"; then echo timeout; return; fi
-  if [ -n "${BOUNDED_TOOL_ANSWER:-}" ] && printf '%s\n' "$1" | cmp -s - "$BOUNDED_TOOL_ANSWER"; then
-    case "$1" in
-      0) echo ok ;;
-      20) echo tool-failure ;;
-      *) echo "exit $1" ;;
-    esac
+  local class
+  class=$(bounded_answer_class "$1")
+  if [ "$class" != tool-failure ]; then echo "$class"
   elif [ "$1" != 0 ] && declare -F lake_class >/dev/null && [ "$(lake_class "$1" "$2")" = failed ]; then
     echo failed
   else
@@ -318,8 +349,8 @@ bounded_watchdog() {
 bounded_gate_status() {
   local ninc
   bounded_summary
-  ninc=$(grep -c '^incomplete\|^runner-failed\|^tool-failed' "$BOUNDED_LOG" 2>/dev/null || true); ninc=${ninc:-0}
-  [ "$ninc" -eq 0 ] || echo "INCOMPLETE: $ninc command(s) timed out twice, lost their runner or failed as tools: this run is incomplete, not passed"
+  ninc=$(grep -c '^incomplete\|^runner-failed\|^launch-failed\|^tool-failed' "$BOUNDED_LOG" 2>/dev/null || true); ninc=${ninc:-0}
+  [ "$ninc" -eq 0 ] || echo "INCOMPLETE: $ninc command(s) timed out twice, lost their runner, never ran or failed as tools: this run is incomplete, not passed"
   rm -rf "$BOUNDED_DIR"
   [ "$ninc" -eq 0 ]
 }

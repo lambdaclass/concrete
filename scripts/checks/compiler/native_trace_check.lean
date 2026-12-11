@@ -81,10 +81,16 @@ private def checkControls (inventory : List (String × String)) (step : Step)
       require (reason == s!"unexpected {field} for {role}") s!"{field} control: {reason}"
     | .ok () => throw s!"accepted changed {field} for {role}"
 
-private def checkTrace (stage : FilePath) (backend : String) (steps : List Step) : IO Unit := do
+/-- The published trace of `backend` against its inventory: a published file that is absent, or a
+trace that does not match, is the check's verdict; a file that exists but cannot be read is a
+tool's failure (`Concrete.CheckAnswer`). -/
+private def checkTrace (stage : FilePath) (backend : String) (steps : List Step) :
+    Concrete.CheckAnswer.Check Unit := do
+  for file in [s!"{backend}.trace", s!"{backend}.link.sha256"] do
+    Concrete.CheckAnswer.require (← (stage / file).pathExists) s!"missing published {file}"
   let trace ← IO.FS.readFile (stage / s!"{backend}.trace")
   let inventory ← IO.FS.readFile (stage / s!"{backend}.link.sha256")
-  IO.ofExcept do
+  MonadExcept.ofExcept do
     let files ← ((inventory.splitOn "\n").dropLast).mapM fun line => do
       let [digest, file] := line.splitOn "  " | throw s!"malformed inventory row: {line}"
       return (file, digest)
@@ -95,7 +101,10 @@ private def checkTrace (stage : FilePath) (backend : String) (steps : List Step)
       checkRecord files step record
       checkControls files step record
 
-def main (args : List String) : IO UInt32 := Concrete.CheckAnswer.check do
+/-- The check: each backend's published trace (`checkTrace`). Its inputs (the arguments, the target
+and policy the environment names, the plans the policy selects for the source) are not under
+check: a missing or unusable one is a tool's failure, never the check's verdict. -/
+def main (args : List String) : IO UInt32 := do
   let [stage, source] := args | throw (IO.userError "expected the published artifact directory and source")
   let some targetName ← IO.getEnv "CONCRETE_NATIVE_TARGET"
     | throw (IO.userError "missing CONCRETE_NATIVE_TARGET")
@@ -105,5 +114,6 @@ def main (args : List String) : IO UInt32 := Concrete.CheckAnswer.check do
   let p ← IO.ofExcept (decode target (← IO.FS.readFile policyPath))
   let selection ← IO.ofExcept ((← (selectBuild source none (pure target.lcb)).run).mapError Refusal.render)
   let plans ← IO.ofExcept ((selectionPlans selection p stage).mapError Refusal.render)
-  for (backend, plan) in plans do
-    checkTrace stage backend plan.steps
+  Concrete.CheckAnswer.check do
+    for (backend, plan) in plans do
+      checkTrace stage backend plan.steps

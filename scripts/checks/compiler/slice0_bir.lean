@@ -27,7 +27,8 @@ for an exit expectation this includes the Memory carrier of that run, evaluated 
 `Concrete.Memory.Evaluate.evaluate` (sound for `Interfaces.Memory.Execution`).
 Its exit status says which: 0 the expectation holds, 19 (`compilerRefused`) the registered
 compiler refuses the source, 1 and 10 to 18 an observation differs (17: the backend profile is
-unavailable), 2 an unusable input or expectation, 20 (`toolFailure`) the emitter itself failed.
+unavailable), 2 an unusable input or expectation; each is reported as the emitter's answer
+(`Concrete.CheckAnswer`), and a failure of the emitter itself (an exception) reports nothing.
 `... control-memory-oracle PATH FILE TARGET STATUS` checks that the Memory comparison rejects a
 different expectation and a carrier returning a different literal.
 
@@ -548,13 +549,10 @@ private def referenceCore (input : Concrete.Stages.Input) (purpose : ConcreteSpe
 /-- The exit status of a source check when the registered compiler (its front end or a registered
 route) refuses a source whose expectation it must accept or refuse differently. A caller tells it
 from an observation that differs from the expectation (1 and 10 to 18), an unusable input or
-expectation (2), an unavailable backend profile (17) and a failure of the emitter itself
-(`toolFailure`) by this status alone (`tests.sh` records it, `wrong_compiler.lean` reads it). -/
+expectation (2) and an unavailable backend profile (17) by this status alone, when the emitter
+reported it (`Concrete.CheckAnswer`; `tests.sh` records it, `wrong_compiler.lean` reads it). A
+failure of the emitter itself reports nothing. -/
 def compilerRefused : UInt32 := 19
-
-/-- The exit status when the emitter itself fails: an uncaught exception, which Lean's runtime
-would otherwise report as exit 1, the status of an observation that differs. -/
-def toolFailure : UInt32 := 20
 
 def emitSource (path actual : String) (dir : System.FilePath) (expectation : List String)
     (target : LCB.Target) : IO UInt32 := do
@@ -925,14 +923,13 @@ def dispatch (args : List String) : IO UInt32 := do
   | ["invalid", dir, t] => withTarget t (emitInvalid dir)
   | _ => IO.eprintln "usage: slice0_bir.lean list | backend-profile | emit NAME DIR TARGET EXPECT... | source PATH FILE DIR TARGET EXPECT... | control-memory-oracle PATH FILE TARGET STATUS | control-bir-oracle PATH FILE TARGET ROUTE EXPECT... | control-comment-offsets TARGET | control-mixed-residual TARGET | control-pinned-bir TARGET | (loop | invalid) DIR TARGET"; return 2
 
-/-- The command line. An exception that escapes a command exits `toolFailure`, never 1, so a
-failure of the emitter is not read as an observation that differs. The status is reported as the
-emitter's answer (`Concrete.CheckAnswer`): a status the emitter did not report (Lake's or Lean's
-own failure) is never read as one. -/
+/-- The command line. A command's status is reported as the emitter's answer
+(`Concrete.CheckAnswer`) only when the command returns it. An exception escapes unreported: Lean's
+runtime exits 1 without an answer, which the classifiers read as a tool failure, never as an
+observation that differs; so does a status the emitter did not report (Lake's or Lean's own
+failure). -/
 def main (args : List String) : IO UInt32 := do
-  Concrete.CheckAnswer.report (← try dispatch args catch e =>
-    IO.eprintln s!"slice0_bir: tool failure: {e}"
-    pure toolFailure)
+  Concrete.CheckAnswer.report (← dispatch args)
 
 -- A checked-add continuation must carry the newest write to a reused slot.
 private def overwrittenSlot : Concrete.Memory.Program :=

@@ -13,9 +13,11 @@
 #     from its once-elaborated olean through bounded_tool; compiled_emitter compiles a variant the
 #     same way);
 #   expected_timeout CMD...: CMD with its bounded runs logged apart (a control expecting a timeout);
-#   observe EXE OUT SECS RETRY [MEM_MB [ENV...]]: run EXE under bounded_run (and limited_exec.sh
-#     MEM_MB, default 1024) with ENV assignments; OUT.status (exit status, timeout or runner failure),
-#     OUT.stdout, OUT.stderr;
+#   observe EXE OUT SECS RETRY [MEM_MB [ENV...]]: run EXE under bounded_run, which starts it under
+#     its limits (-m MEM_MB, default 1024) with ENV assignments; OUT.status (EXE's exit status;
+#     `incomplete` for a timeout, `runner-failed` for a lost runner, `launch-failed` when EXE never
+#     ran, which bounded_run logs in the gate's log so the gate is INCOMPLETE), OUT.stdout,
+#     OUT.stderr;
 #   judge EXPECTED_DIR OBS: the observation OBS.* equals the expectation, byte for byte;
 #   build SITE [-c CLASSIFY] NAME LOG CMD...: run CMD through bounded_tool SITE CLASSIFY
 #     (lib/bounded.sh; default bounded_tool_class, every failure a tool's) with its output in LOG:
@@ -27,6 +29,9 @@
 #   cap_out: copy stdin to stdout, failing above 1 MiB: every command output a gate captures
 #     into a variable goes through it, so no producer can grow the gate's shell (which may run
 #     with no address-space cap, see SLICE0_GATE_MEM_GB) without bound.
+#   check_failed LABEL: a check of the gate failed: sets the gate's `fail` flag and records
+#     `LABEL check failed` once per LABEL, the failing check's own record (a caller counts a
+#     failure of the gate only with such a record, wrong_compiler.lean's `readRows`);
 #   record_outcome NAME STEP VALUE: append one tab-separated record to the file named by
 #     CONCRETE_TEST_OUTCOMES (nothing when it is unset), for a caller that classifies a run from
 #     statuses the gate controls instead of its output (scripts/checks/compiler/wrong_compiler.lean).
@@ -46,6 +51,11 @@ test_outcomes=${CONCRETE_TEST_OUTCOMES:-}
 unset CONCRETE_TEST_OUTCOMES
 record_outcome() {
   [ -z "$test_outcomes" ] || printf '%s\t%s\t%s\n' "$1" "$2" "$3" >>"$test_outcomes"
+}
+declare -A checks_failed=()
+check_failed() {
+  fail=1
+  [ -n "${checks_failed[$1]:-}" ] || { checks_failed[$1]=1; record_outcome "$1" check failed; }
 }
 # On every exit, the bounded-run summary (recovered and INCOMPLETE runs and failed tools, whatever
 # a caller did with a command's stderr) goes to the gate's stdout before the scratch directory is
@@ -102,8 +112,8 @@ native_secs=300
 # guards are checked once (a Lean error there fails the gate; any other failure is a tool's); then
 # set `compiled` to the command that runs its `main` from that olean (`lean --run` on a file that
 # only imports it), as the tool RUN-SITE: its status is its answer when the emitter reported it
-# (Concrete.CheckAnswer), except its own `toolFailure` (20); a status it did not report (Lake's or
-# Lean's own failure) makes the gate INCOMPLETE (bounded_helper_class). Every run of an emitter
+# (Concrete.CheckAnswer); a status it did not report (Lake's or Lean's own failure, an exception
+# that escaped it) makes the gate INCOMPLETE (bounded_answer_class). Every run of an emitter
 # goes through such a compiled copy, never a fresh elaboration of its source.
 compiled_emitter() {
   local site=$1
@@ -117,7 +127,7 @@ compiled_emitter() {
     bounded 600 lake env lean -DwarningAsError=true --root="$dir" -o "$dir/Emitter.olean" \
     "$dir/Emitter.lean" >"$dir/elaborate.log" 2>&1 ||
     { cat "$dir/elaborate.log" >&2; echo "slice0: elaborating $file failed" >&2; fail=1; exit 1; }
-  compiled=(bounded_tool -c bounded_helper_class "$run_site" bounded "$emit_secs" lake env bash -c \
+  compiled=(bounded_tool -c bounded_answer_class "$run_site" bounded "$emit_secs" lake env bash -c \
     'LEAN_PATH="$1:$LEAN_PATH" exec lean --run "$1/Run.lean" "${@:2}"' _ "$dir")
 }
 compiled_emitter common:emitter common:emitter-run "$work/emitter" scripts/checks/compiler/slice0_bir.lean
@@ -135,14 +145,19 @@ observe() {
   local rc=0
   local mem=${5:-1024}
   local envs=("${@:6}")
-  bounded_run -i /dev/null -r "$4" "$3" -- env ${envs[@]+"${envs[@]}"} \
-    bash "$root/scripts/checks/lib/limited_exec.sh" "$mem" "$1" \
-    >"$2.stdout" 2>"$2.stderr" || rc=$?
+  # The runner itself starts EXE (bounded_run -m): a status is EXE's only when EXE ran.
+  (
+    for assignment in ${envs[@]+"${envs[@]}"}; do export "${assignment?}"; done
+    bounded_run -i /dev/null -m "$mem" -r "$4" "$3" -- "$1"
+  ) >"$2.stdout" 2>"$2.stderr" || rc=$?
   if bounded_is_incomplete "$rc"; then
-    case "$(tail -n 1 "$BOUNDED_LOG")" in
-      "incomplete "*) echo incomplete >"$2.status" ;;
-      *) echo runner-failed >"$2.status" ;;
-    esac
+    if bounded_launch_failed; then echo launch-failed >"$2.status"
+    else
+      case "$(tail -n 1 "$BOUNDED_LOG")" in
+        "incomplete "*) echo incomplete >"$2.status" ;;
+        *) echo runner-failed >"$2.status" ;;
+      esac
+    fi
   else
     echo "$rc" >"$2.status"
   fi
@@ -186,7 +201,7 @@ cap_out() {
 test_manifest=${CONCRETE_TEST_MANIFEST:-tests/manifest.tsv}
 manifest_rows() {
   local rows emitter_names name
-  rows=$(bounded_tool -c bounded_helper_class common:manifest-validator \
+  rows=$(bounded_tool -c bounded_answer_class common:manifest-validator \
     bounded 30 python3 -I "$root/scripts/checks/lib/test_manifest.py" rows "$test_manifest" | cap_out) ||
     { echo "slice0: reading $test_manifest failed" >&2; exit 1; }
   [ -n "$rows" ] || { echo "slice0: no tests listed in $test_manifest" >&2; exit 1; }

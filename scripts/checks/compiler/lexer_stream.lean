@@ -36,28 +36,28 @@ example : ¬ (Lex.LosslessValue.parsed (.fixed .stringLiteral)).Payload [34, 34]
   intro payload
   exact payload.1 rfl
 
-private def path (name : String) : IO SourcePath :=
+private def path (name : String) : Concrete.CheckAnswer.Check SourcePath :=
   match SourcePath.parse (.ofBytes name.toUTF8.data.toList) with
   | .ok value => pure value
-  | .error _ => throw (IO.userError s!"invalid lexer fixture path {name}")
+  | .error _ => Concrete.CheckAnswer.fail (s!"invalid lexer fixture path {name}")
 
-private def project (paths : List SourcePath) (source : SourceText) : IO Project :=
+private def project (paths : List SourcePath) (source : SourceText) : Concrete.CheckAnswer.Check Project :=
   match checked : SourcePath.Project.check paths with
-  | .error _ => throw (IO.userError "invalid lexer fixture project")
+  | .error _ => Concrete.CheckAnswer.fail ("invalid lexer fixture project")
   | .ok () => pure <| Project.load (paths.map (File.load · source)).toArray (by
       simpa [List.map_map, Function.comp_def, File.load] using
         SourcePath.Project.check_safety paths checked)
 
-private def firstPiece (origin : Project) (id : FileId) : IO (Lex.Piece × ScopedSpan origin) := do
-  let .ok stream := Lex.lexProject origin id | throw (IO.userError "project lexer refused a fixture")
+private def firstPiece (origin : Project) (id : FileId) : Concrete.CheckAnswer.Check (Lex.Piece × ScopedSpan origin) := do
+  let .ok stream := Lex.lexProject origin id | Concrete.CheckAnswer.fail ("project lexer refused a fixture")
   match h : stream.pieces with
-  | [] => throw (IO.userError "project lexer dropped the first piece")
+  | [] => Concrete.CheckAnswer.fail ("project lexer dropped the first piece")
   | piece :: _ =>
     let some issued := stream.scopePiece piece (by rw [h]; simp)
-      | throw (IO.userError "failed to scope the first piece")
+      | Concrete.CheckAnswer.fail ("failed to scope the first piece")
     pure (piece, issued)
 
-private def bridgeControl (filePath : SourcePath) : IO Unit := do
+private def bridgeControl (filePath : SourcePath) : Concrete.CheckAnswer.Check Unit := do
   let names := wordTokens.map Prod.fst
   let identifiers := names.map (· ++ "x") ++ intrinsicNames ++
     ["Option", "Result", "Heap", "Vec", "String", "math", "self", "as", "vec_pop", "alloc_array", "free_array", "string_length"]
@@ -67,40 +67,40 @@ private def bridgeControl (filePath : SourcePath) : IO Unit := do
   let bytes := source.toUTF8
   let files ← project [filePath, ← path "tokens.con"] (.ofBytes bytes.data.toList)
   let input : ConcreteSpec.StageInterface.Source := ⟨files, ⟨1⟩, ConcreteSpec.StageInterface.slice0⟩
-  let .ok stream := Lex.lexStream input | throw (IO.userError "refused bridge fixture")
+  let .ok stream := Lex.lexStream input | Concrete.CheckAnswer.fail ("refused bridge fixture")
   unless stream.parserView.invalidSpan.isNone && stream.source.entryFile == input.entryFile &&
       (ConcreteSpec.StageInterface.reconstruct input.entryFile stream.tokens stream.trivia).any
-        (·.data == bytes.data) do throw (IO.userError "entry, coordinates or lossless replay changed")
+        (·.data == bytes.data) do Concrete.CheckAnswer.fail ("entry, coordinates or lossless replay changed")
   unless stream.tokens.size == spellings.length + 5 &&
       (stream.trivia[0]?.getD #[]).toList.map (·.value.data) == [" ".toUTF8.data, "//é".toUTF8.data, "\r\n".toUTF8.data] &&
       (stream.trivia.back?.getD #[]).toList.map (·.value.data) == [" ".toUTF8.data, "//tail".toUTF8.data, "\r\n".toUTF8.data] do
-    throw (IO.userError "changed token count or trivia boundaries")
+    Concrete.CheckAnswer.fail ("changed token count or trivia boundaries")
   for ((spelling, terminal), i) in wordTokens.zipIdx do
-    let some token := stream.tokens[i]? | throw (IO.userError spelling)
+    let some token := stream.tokens[i]? | Concrete.CheckAnswer.fail (spelling)
     unless token.decoded.value.kind == terminal && token.spelling.data == spelling.toUTF8.data do
-      throw (IO.userError s!"lost reservation or spelling for {spelling}")
+      Concrete.CheckAnswer.fail (s!"lost reservation or spelling for {spelling}")
   for (spelling, i) in identifiers.zipIdx do
-    let some token := stream.tokens[names.length + i]? | throw (IO.userError spelling)
-    unless token.decoded.value == .name spelling do throw (IO.userError s!"split or reserved {spelling}")
+    let some token := stream.tokens[names.length + i]? | Concrete.CheckAnswer.fail (spelling)
+    unless token.decoded.value == .name spelling do Concrete.CheckAnswer.fail (s!"split or reserved {spelling}")
   let payloads := (stream.tokens.toList.drop spellings.length).map (·.decoded.value)
   unless payloads == [.integer 42 .decimal (some .u8), .integer 42 .hexadecimal (some .u16),
       .stringLiteral [97,10], .byteLiteral 9, .label ⟨"loop"⟩] do
-    throw (IO.userError "changed decoded integer, string, byte or label")
+    Concrete.CheckAnswer.fail ("changed decoded integer, string, byte or label")
   let .error (.missingFile ⟨2⟩) := Lex.lexStream {input with entryFile := ⟨2⟩}
-    | throw (IO.userError "missing entry did not retain its file ID")
+    | Concrete.CheckAnswer.fail ("missing entry did not retain its file ID")
   for spelling in ["", " //é\r\n"] do
     let emptyFile ← project [filePath] (.ofBytes spelling.toUTF8.data.toList)
     let .ok empty := Lex.lexStream {input with project := emptyFile, entryFile := ⟨0⟩}
-      | throw (IO.userError "refused empty or trivia-only source")
+      | Concrete.CheckAnswer.fail ("refused empty or trivia-only source")
     unless empty.tokens.isEmpty && empty.trivia.size == 1 &&
         (ConcreteSpec.StageInterface.reconstruct ⟨0⟩ empty.tokens empty.trivia).any
-          (·.data == spelling.toUTF8.data) do throw (IO.userError "lost EOF trivia")
+          (·.data == spelling.toUTF8.data) do Concrete.CheckAnswer.fail ("lost EOF trivia")
   let malformed ← project [filePath] (.ofBytes "return ; @".toUTF8.data.toList)
   let .error (.source cause@(.lexical .character ⟨9, 10, 1, 10, ⟨0⟩⟩)) :=
     Lex.lexStream {input with project := malformed, entryFile := ⟨0⟩}
-    | throw (IO.userError "scanner failure lost its location or precedence")
+    | Concrete.CheckAnswer.fail ("scanner failure lost its location or precedence")
   unless (Refusal.source cause).message == "unexpected character at byte 9" do
-    throw (IO.userError s!"wrong malformed diagnostic: {(Refusal.source cause).message}")
+    Concrete.CheckAnswer.fail (s!"wrong malformed diagnostic: {(Refusal.source cause).message}")
   let returnPrefix := "fn main() -> u8 { return "
   let nulContexts := ["f", "fn ma", "return ident", "return -", "return \"é"] ++
     ["'a", "/", "0x1", "1u8"].map (returnPrefix ++ ·)
@@ -111,21 +111,21 @@ private def bridgeControl (filePath : SourcePath) : IO Unit := do
     let invalid ← project [filePath] (.ofBytes (prefixBytes ++ bytes))
     let .error (.source cause@(.lexical (.encoding found) span)) :=
       Lex.lexStream {input with project := invalid, entryFile := ⟨0⟩}
-      | throw (IO.userError s!"accepted {repr reason} after {before}")
+      | Concrete.CheckAnswer.fail (s!"accepted {repr reason} after {before}")
     let diagnostic := (Refusal.source cause).message
     unless found == reason && span.start == prefixBytes.length &&
         span.stop == prefixBytes.length + 1 && span.fileId == ⟨0⟩ &&
         diagnostic == s!"invalid source at byte {prefixBytes.length}: {repr reason}" do
-      throw (IO.userError s!"wrong {repr reason} diagnostic after {before}: {diagnostic}")
+      Concrete.CheckAnswer.fail (s!"wrong {repr reason} diagnostic after {before}: {diagnostic}")
   let expectedLimit := Lex.integerDigitLimit
   let expectedSpan : Span := ⟨1 + expectedLimit, 2 + expectedLimit, 1, 2 + expectedLimit, ⟨0⟩⟩
   let large ← project [filePath] (.ofBytes (" " ++ String.ofList (List.replicate (expectedLimit + 1) '9')).toUTF8.data.toList)
   let .error (.source cause@(.lexical (.digitLimit limit) span)) :=
     Lex.lexStream {input with project := large, entryFile := ⟨0⟩}
-    | throw (IO.userError "digit limit became a syntax error")
+    | Concrete.CheckAnswer.fail ("digit limit became a syntax error")
   unless limit == expectedLimit && span == expectedSpan &&
       (Refusal.source cause).code == "RESOURCE" && (Refusal.source cause).exitCode == 2 do
-    throw (IO.userError "wrong digit limit")
+    Concrete.CheckAnswer.fail ("wrong digit limit")
 
 def main : IO UInt32 := Concrete.CheckAnswer.check do
   let first ← path "a.con"
@@ -139,9 +139,9 @@ def main : IO UInt32 := Concrete.CheckAnswer.check do
   let (a, aSpan) ← firstPiece origin ⟨0⟩
   let (b, _) ← firstPiece origin ⟨1⟩
   unless a.span.fileId == ⟨0⟩ && b.span.fileId == ⟨1⟩ && a != b do
-    throw (IO.userError "identical bytes permitted substituting a piece from another file")
+    Concrete.CheckAnswer.fail ("identical bytes permitted substituting a piece from another file")
   unless (bindSource origin origin aSpan).isSome &&
       (bindSource origin reordered aSpan).isSome &&
       (bindSource origin otherName aSpan).isNone &&
       (bindSource origin edited aSpan).isNone do
-    throw (IO.userError "lexer piece did not bind to its exact path and bytes")
+    Concrete.CheckAnswer.fail ("lexer piece did not bind to its exact path and bytes")

@@ -342,7 +342,7 @@ check() {
       echo "ok   $name [$backend]: status $(cat "$d/$backend.status")"
     else
       case "$(cat "$d/$backend.status")" in
-        incomplete|runner-failed) record_outcome "$name" "$backend" incomplete ;;
+        incomplete|runner-failed|launch-failed) record_outcome "$name" "$backend" incomplete ;;
         *) record_outcome "$name" "$backend" differs ;;
       esac
       echo "FAIL $name [$backend]: status $(cat "$d/$backend.status") (expected $(cat "$d/status"))," \
@@ -382,7 +382,7 @@ check_cli_diagnostic() {
   else
     echo "FAIL $label: expected status $status and $code, got status $rc"
     cat "$output.stderr"
-    fail=1
+    check_failed "$label"
   fi
 }
 
@@ -420,7 +420,7 @@ check_cli_output_failure() {
   else
     echo "FAIL $label: expected output failure on fd $fd with status 2, got status $rc"
     cat "$diagnostic"
-    fail=1
+    check_failed "$label"
   fi
 }
 
@@ -455,18 +455,18 @@ check_cli_case() {
       if [ ! -c "$device" ]; then device=/dev/null; fi
       ln -s "$device" "$d/out/component.ll"
       ;;
-    *) echo "FAIL $name: unknown CLI case $program" >&2; fail=1; return ;;
+    *) echo "FAIL $name: unknown CLI case $program" >&2; check_failed "$name"; return ;;
   esac
   check_cli_diagnostic "$name" "$d/cli" "$expect" "${cli[@]}" \
     build "$source" -o "$d/out" --backend "$backend"
   if [ "$program" = cli:native-policy-failure ] && [ -e "$d/out" ]; then
     echo "FAIL $name: failed native build left files in the output directory"
-    fail=1
+    check_failed "$name: output left"
   fi
   if [ "$program" = cli:build-input-write-failure ]; then
     if [ ! -L "$d/out/component.ll" ] || [ "$(readlink "$d/out/component.ll")" != "$device" ]; then
       echo "FAIL $name: build changed the destination symlink"
-      fail=1
+      check_failed "$name: destination symlink"
     fi
 
     # Force an actual staged file write to fail. Capture the CLI's streams in
@@ -490,7 +490,7 @@ sys.exit(result.returncode)
         [ -e "$d/staged-out" ] ||
         [ -n "$(find "$d" -maxdepth 1 -name '.concrete-build-*' -print)" ]; then
       echo "FAIL $name: staged write failure did not identify the failed input and clean up"
-      fail=1
+      check_failed "$name: staged write failure"
     fi
   fi
 }
@@ -548,7 +548,7 @@ check_backend_limit() {
     echo "ok   $path [llvm]: status $status"
   else
     echo "FAIL $path [llvm]: expected status $status and empty streams"
-    fail=1
+    check_failed "$path [llvm]"
   fi
 
   local rc=0
@@ -564,7 +564,7 @@ check_backend_limit() {
   else
     echo "FAIL $path [lcb]: expected LCB CLI refusal without published output, got status $rc"
     cat "$d/lcb.stderr"
-    fail=1
+    check_failed "$path [lcb]"
   fi
   if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ]; then
     local control="$d/cli-wrong-code"
@@ -576,7 +576,7 @@ check_backend_limit() {
       echo "ok   CLI control: wrong public resource code rejected"
     else
       echo "FAIL CLI control: wrong public resource code was not rejected"
-      fail=1
+      check_failed "CLI control: wrong public resource code"
     fi
 
     control="$d/cli-wrong-refusal"
@@ -591,7 +591,7 @@ check_backend_limit() {
       echo "ok   CLI control: unrelated refusal rejected"
     else
       echo "FAIL CLI control: expected rejection of an unrelated usage refusal"
-      fail=1
+      check_failed "CLI control: unrelated refusal"
     fi
   fi
 }
@@ -633,17 +633,17 @@ manifest_control() {
   copy="$dir/tests/$(basename "$test_manifest")"
   "$mutation" "$copy" "$row_id" "$@"
   if cmp -s "$test_manifest" "$copy"; then
-    echo "FAIL manifest control $label: mutation changed nothing" >&2; fail=1; return
+    echo "FAIL manifest control $label: mutation changed nothing" >&2; check_failed "manifest control $label"; return
   fi
   if [ -n "$inventory_message" ]; then
     (test_manifest=$copy; manifest_rows) >"$work/ctl/$label.log" 2>&1 || rc=$?
   else
-    selected=$(bounded_tool -c bounded_helper_class tests:manifest-control-validator \
+    selected=$(bounded_tool -c bounded_answer_class tests:manifest-control-validator \
       bounded 30 python3 -I "$root/scripts/checks/lib/test_manifest.py" rows "$copy" |
-      awk -F '\t' -v id="$row_id" '$1 == id') || { fail=1; return; }
+      awk -F '\t' -v id="$row_id" '$1 == id') || { check_failed "manifest control $label"; return; }
     if [ -z "$selected" ]; then
       echo "FAIL manifest control $label: missing mutated row $row_id" >&2
-      fail=1
+      check_failed "manifest control $label"
       return
     fi
     IFS=$'\t' read -r _ program expect <<<"$selected"
@@ -656,7 +656,7 @@ manifest_control() {
   else
     echo "FAIL manifest control $label: expected status $expected_status, got $rc" >&2
     cat "$work/ctl/$label.log" >&2
-    fail=1
+    check_failed "manifest control $label"
   fi
 }
 mkdir -p "$work/ctl"
@@ -691,7 +691,7 @@ if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ] && [ "$shard" != gates 
       echo "ok   $name: reordered trap table rejected"
     else
       echo "FAIL $name: reordered trap table returned $rc, expected 11"
-      fail=1
+      check_failed "$name: reordered trap table"
     fi
   done <<<"$rows"
 
@@ -702,7 +702,7 @@ if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ] && [ "$shard" != gates 
     echo "ok   compiler control: wrong production origin rejected"
   else
     echo "FAIL compiler control: expected wrong production origin status 18, got $rc"
-    fail=1
+    check_failed "compiler control: wrong production origin"
   fi
   rc=0
   "${emitter[@]}" control-memory-oracle tests/slice0/bindings.con \
@@ -711,7 +711,7 @@ if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ] && [ "$shard" != gates 
     echo "ok   Memory oracle: a different expectation or returned literal is a mismatch"
   else
     echo "FAIL Memory oracle control: expected status 0, got $rc"
-    fail=1
+    check_failed "Memory oracle control"
   fi
   for bir_control in "bindings checked" "bindings unchecked" "two_site_second_trap unchecked"; do
     read -r bir_fixture bir_route <<<"$bir_control"
@@ -728,7 +728,7 @@ if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ] && [ "$shard" != gates 
       echo "ok   BIR oracle ($bir_fixture, $bir_route): a different expectation, carrier or LCB word is a mismatch"
     else
       echo "FAIL BIR oracle control ($bir_fixture, $bir_route): expected status 0, got $rc"
-      fail=1
+      check_failed "BIR oracle control ($bir_fixture, $bir_route)"
     fi
   done
   rc=0
@@ -737,7 +737,7 @@ if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ] && [ "$shard" != gates 
     echo "ok   comment offsets: the moved trap origin leaves link inputs and runtime input unchanged; each BIR run gives the specified overflow observation and the slot-0 trap word"
   else
     echo "FAIL comment offsets control: expected status 0, got $rc"
-    fail=1
+    check_failed "comment offsets control"
   fi
   rc=0
   "${emitter[@]}" control-mixed-residual "$target" || rc=$?
@@ -745,7 +745,7 @@ if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ] && [ "$shard" != gates 
     echo "ok   mixed residual sites: with one addition discharged, the other keeps its location at residual slot 0 (BIR, LCB, LLVM) and traps there"
   else
     echo "FAIL mixed residual sites control: expected status 0, got $rc"
-    fail=1
+    check_failed "mixed residual sites control"
   fi
   rc=0
   "${emitter[@]}" control-pinned-bir "$target" || rc=$?
@@ -753,7 +753,7 @@ if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ] && [ "$shard" != gates 
     echo "ok   pinned BIR: the registered checked answer and unchecked overflow carriers are the pinned BIR"
   else
     echo "FAIL pinned BIR: expected status 0, got $rc"
-    fail=1
+    check_failed "pinned BIR"
   fi
   rc=0
   "${emitter[@]}" control-unsupported-lcb-profile || rc=$?
@@ -761,7 +761,7 @@ if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ] && [ "$shard" != gates 
     echo "ok   unsupported LCB profile is distinct from a resource mismatch"
   else
     echo "FAIL unsupported LCB profile: expected status 17, got $rc"
-    fail=1
+    check_failed "unsupported LCB profile"
   fi
   rc=0
   "${emitter[@]}" emit answer "$work/ctl/unsupported" unavailable-target exit 42 - || rc=$?
@@ -769,7 +769,7 @@ if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ] && [ "$shard" != gates 
     echo "ok   unsupported target is distinct from schema errors and observation mismatches"
   else
     echo "FAIL unsupported target: expected status 17, got $rc"
-    fail=1
+    check_failed "unsupported target"
   fi
 fi
 
@@ -1013,7 +1013,7 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     else
       echo "FAIL CLI SSA work limit [$backend]: expected status 2 and the SSA refusal, got $rc"
       cat "$project_dir/stderr"
-      fail=1
+      check_failed "CLI SSA work limit [$backend]"
     fi
   done
   rm -f "$project_dir/budget.con"
@@ -1049,7 +1049,7 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
       else
         echo "FAIL CLI SSA work override [$backend]: expected status 2 at 1,000 ticks ($form), got $rc"
         cat "$pinned_dir/stderr"
-        fail=1
+        check_failed "CLI SSA work override [$backend] ($form)"
       fi
     done
     printf "$pin"'[budgets]\nssa-work-ticks = 200_000_000\n' >"$pinned_dir/Concrete.toml"
@@ -1071,7 +1071,7 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     else
       echo "FAIL CLI SSA work override [$backend]: expected status 0, version 0.1 and exit 40, got $rc and $status"
       cat "$pinned_dir/stdout" "$pinned_dir/stderr"
-      fail=1
+      check_failed "CLI SSA work override [$backend]"
     fi
     if [ "$rc" = 0 ]; then
       (cd "$pinned_dir/$out" && find . -type f -print0 | sort -z | xargs -0 sha256sum) >"$pinned_dir/published"
@@ -1108,7 +1108,7 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
         else
           echo "FAIL CLI manifest refusal [$backend]: $refused: expected status 1 and the diagnostic, got $rc"
           cat "$pinned_dir/stderr"
-          fail=1
+          check_failed "CLI manifest refusal [$backend]: $refused"
         fi
       done
     fi
@@ -1137,7 +1137,7 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
   expected_receipt="$project_dir/runtime-premises.expected"
   # The catalog projection writes the receipt to its own output file, never through stdout.
   receipt_lean=scripts/checks/compiler/runtime_premises.lean
-  if ! bounded_tool -c bounded_helper_class -l "$project_dir/runtime-premises.log" tests:runtime-receipt \
+  if ! bounded_tool -c bounded_answer_class -l "$project_dir/runtime-premises.log" tests:runtime-receipt \
       bounded "$emit_secs" lake lean "$receipt_lean" -- --run "$receipt_lean" "$expected_receipt" \
       >"$project_dir/runtime-premises.log" 2>&1; then
     cat "$project_dir/runtime-premises.log" >&2
@@ -1215,7 +1215,7 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     else
       echo "FAIL CLI occupied output $output: expected refusal before stdout" >&2
       cat "$publication_work/stderr" >&2
-      fail=1
+      check_failed "CLI occupied output $output"
     fi
   done
   rc=0
@@ -1225,7 +1225,7 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
   if [ "$rc" != 2 ] || [ -s "$publication_work/stdout" ] ||
       ! has_match -F "invalid output directory: /" <"$publication_work/stderr"; then
     echo "FAIL CLI invalid output lost the original -o path" >&2
-    fail=1
+    check_failed "CLI invalid output"
   fi
   if [ "$(cat "$publication_work/occupied/keep")" != 'previous generation' ] ||
       [ "$(cat "$publication_work/file")" != 'existing file' ] ||
@@ -1235,14 +1235,14 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
       [ -e "$publication_work/missing" ] ||
       [ -n "$(find "$publication_work" -maxdepth 1 -name '*concrete-build-*' -print)" ]; then
     echo "FAIL CLI changed an occupied destination or created a stage" >&2
-    fail=1
+    check_failed "CLI occupied destination"
   fi
   check_cli_output_failure cli-build-stdout 1 bash -c 'cd "$1" && shift && exec "$@"' _ \
     "$publication_work" "$cli_bin" build answer.con -o failed-stdout --backend llvm
   if [ -e "$publication_work/failed-stdout" ] || [ -L "$publication_work/failed-stdout" ] ||
       [ -n "$(find "$publication_work" -maxdepth 1 -name '*concrete-build-*' -print)" ]; then
     echo "FAIL CLI stdout failure left a destination or stage" >&2
-    fail=1
+    check_failed "CLI stdout failure"
   fi
   # The actual CLI writes its receipt after validating the stage and waits for stdin.
   for control in inject interrupt; do
@@ -1286,7 +1286,7 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     else
       echo "FAIL CLI publication $control control: status $rc" >&2
       cat "$publication_work/$control.stderr" >&2
-      fail=1
+      check_failed "CLI publication $control control"
     fi
   done
 
@@ -1304,11 +1304,11 @@ fi
 emitter_file=scripts/checks/compiler/slice0_bir.lean
 full_emitter_file="$work/slice0_bir_full.lean"
 [ "$(head -1 "$emitter_file")" = "import Concrete.Stages" ] ||
-  { echo "FAIL emitter import: the first line of $emitter_file is not 'import Concrete.Stages'"; fail=1; exit 1; }
+  { echo "FAIL emitter import: the first line of $emitter_file is not 'import Concrete.Stages'"; check_failed "emitter import"; exit 1; }
 sed '1s/^import Concrete\.Stages$/import Concrete/' "$emitter_file" >"$full_emitter_file"
 [ "$(head -1 "$full_emitter_file")" = "import Concrete" ] &&
   cmp -s <(tail -n +2 "$emitter_file") <(tail -n +2 "$full_emitter_file") ||
-  { echo "FAIL emitter import: the full-import variant differs beyond its import"; fail=1; exit 1; }
+  { echo "FAIL emitter import: the full-import variant differs beyond its import"; check_failed "emitter import"; exit 1; }
 compiled_emitter tests:emitter-full tests:emitter-full-run "$work/emitter-full" "$full_emitter_file"
 full_emitter=("${compiled[@]}")
 emit_compared=0
@@ -1329,7 +1329,9 @@ emit_twice() {
   record_outcome "$name" emit "$rc"
   cat "$streams/narrow/stdout"
   cat "$streams/narrow/stderr" >&2
-  [ "$rc" = 0 ] || exit "$rc"
+  # A status here is the emitter's reported answer (bounded_answer_class; anything else made the
+  # gate INCOMPLETE already): the gate stops with its checks failed, and the record says why.
+  [ "$rc" = 0 ] || exit 1
   rc=0
   (emitter=("${full_emitter[@]}"); "$@" "$full") >"$streams/full/stdout" 2>"$streams/full/stderr" || rc=$?
   echo "$rc" >"$streams/full/status"
@@ -1341,7 +1343,7 @@ emit_twice() {
   if [ "$differs" = 1 ]; then
     head -40 "$work/full-import.diff"
     echo "FAIL $name: the emitter's output under import Concrete.Stages differs from import Concrete"
-    fail=1
+    check_failed "$name: full import"
   fi
   emit_compared=$((emit_compared + 1))
 }
@@ -1365,11 +1367,11 @@ while IFS=$'\t' read -r name program expect; do
   case "$expect" in
     "exit "*|"trap "*)
       if [ ! -d "$d" ] || [ -z "$(ls -A "$d")" ]; then
-        echo "FAIL $name: the emitter wrote no output for expectation '$expect'"; fail=1
+        echo "FAIL $name: the emitter wrote no output for expectation '$expect'"; check_failed "$name: emitter output"
       fi ;;
     *)
       if [ -e "$d" ]; then
-        echo "FAIL $name: the emitter wrote output for expectation '$expect', which writes none"; fail=1
+        echo "FAIL $name: the emitter wrote output for expectation '$expect', which writes none"; check_failed "$name: emitter output"
       fi ;;
   esac
   if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" = 1 ]; then continue; fi
@@ -1387,7 +1389,7 @@ while IFS=$'\t' read -r name program expect; do
         build "${program#con:}" -o "$d/out"
       if [ -e "$d/out" ] || [ -L "$d/out" ]; then
         echo "FAIL $name: refused build created an output path"
-        fail=1
+        check_failed "$name: refused build output"
       fi
       ;;
     *) check "$name" "$d" 10 20 ;;
@@ -1410,7 +1412,7 @@ if [ "$help_rc" = 0 ] && [ ! -s "$work/ctl/help.stderr" ] &&
   echo "ok   CLI help: status 0"
 else
   echo "FAIL CLI help: expected status 0, usage on stdout, and empty stderr" >&2
-  fail=1
+  check_failed "CLI help"
 fi
 check_cli_output_failure cli-help-stdout 1 "$cli_bin" help
 check_cli_output_failure cli-usage-stderr 2 "$cli_bin" invalid-command
@@ -1426,10 +1428,10 @@ check control-invalid-word "$work/ctl/invalid" 10 20
 differ_exactly() { # differ_exactly CONTROL LEFT RIGHT
   local rc=0
   if [ ! -d "$2" ] || [ ! -d "$3" ]; then
-    echo "FAIL emitter import control $1: missing $2 or $3"; fail=1; return
+    echo "FAIL emitter import control $1: missing $2 or $3"; check_failed "emitter import control $1"; return
   fi
   diff -rq "$2" "$3" >/dev/null || rc=$?
-  [ "$rc" = 1 ] || { echo "FAIL emitter import control $1: diff exited $rc, expected 1"; fail=1; }
+  [ "$rc" = 1 ] || { echo "FAIL emitter import control $1: diff exited $rc, expected 1"; check_failed "emitter import control $1"; }
 }
 differ_exactly two-rows "$work/full/answer" "$work/full/boundary"
 cp -R "$work/full/control-invalid" "$work/full/control-invalid-changed"
@@ -1444,7 +1446,7 @@ sed '/IO\.FS\.writeFile (dir \/ "status")/s/(status ++ "\\n")/(status ++ "\\n\\n
   "$full_emitter_file" >"$planted_emitter_file"
 if [ "$(diff "$full_emitter_file" "$planted_emitter_file" | grep -c '^>')" != 1 ] ||
     ! grep -qF 'IO.FS.writeFile (dir / "status") (status ++ "\n\n")' "$planted_emitter_file"; then
-  echo "FAIL emitter import control planted: the one-byte variant of the status write did not apply"; fail=1; exit 1
+  echo "FAIL emitter import control planted: the one-byte variant of the status write did not apply"; check_failed "emitter import control planted"; exit 1
 fi
 IFS=$'\t' read -r _ answer_program answer_expect < <(grep -P '^answer\t' <<<"$rows")
 planted_rc=0
@@ -1459,7 +1461,7 @@ planted_rc=0
 if [ "$planted_rc" != 0 ] ||
     ! grep -qF "FAIL control-planted: the emitter's output under import Concrete.Stages differs from import Concrete" "$work/ctl/planted.log"; then
   cat "$work/ctl/planted.log"
-  echo "FAIL emitter import control planted: a one-byte difference in the full-import output was not reported"; fail=1
+  echo "FAIL emitter import control planted: a one-byte difference in the full-import output was not reported"; check_failed "emitter import control planted"
 fi
 echo "ok   emitter under import Concrete.Stages equals import Concrete: $emit_compared emits (manifest rows, loop, invalid), status, streams and files; a planted one-byte full-import difference is reported"
 
@@ -1471,13 +1473,13 @@ forge() { # forge NAME STATUS STDERR-PRINTF STDOUT
   echo "$2" >"$o.status"; printf "$3" >"$o.stderr"; printf '%s' "$4" >"$o.stdout"
   echo "$o"
 }
-judge "$e" "$(forge same 134 'concrete: trap: x\n' '')" || { echo "FAIL judge rejects an exact match"; fail=1; }
+judge "$e" "$(forge same 134 'concrete: trap: x\n' '')" || { echo "FAIL judge rejects an exact match"; check_failed "judge: exact match"; }
 for c in "no-newline|134|concrete: trap: x|" "extra-newline|134|concrete: trap: x\n\n|" \
          "wrong-status|1|concrete: trap: x\n|" "stray-stdout|134|concrete: trap: x\n|42" \
          "incomplete|incomplete||" "runner-failed|runner-failed||"; do
   IFS='|' read -r n s err out <<<"$c"
   if judge "$e" "$(forge "$n" "$s" "$err" "$out")"; then
-    echo "FAIL judge accepts a forged observation: $n"; fail=1
+    echo "FAIL judge accepts a forged observation: $n"; check_failed "judge: forged $n"
   else
     echo "ok   judge rejects $n"
   fi
@@ -1491,14 +1493,43 @@ done
   [ "$(cat "$work/ctl/failed-watchdog.status")" = runner-failed ] &&
     ! judge "$work/ctl/loop" "$work/ctl/failed-watchdog"
 ) && echo "ok   observe distinguishes a failed watchdog from timeout" ||
-  { echo "FAIL observe: watchdog failure was not classified separately"; fail=1; }
+  { echo "FAIL observe: watchdog failure was not classified separately"; check_failed "observe: failed watchdog"; }
+
+# A status is the executable's only when it ran (bounded_run -m, bounded_exec.py): an absent
+# executable, and one whose address-space cap cannot be set under a lower hard limit (Linux, which
+# alone enforces the cap), never ran. Each is `launch-failed`, logged in the gate's log (here a
+# log of the control's own, so the gate itself stays complete), never a status a judge compares;
+# a program that ran and exited 127 is its observation.
+printf '#!/bin/sh\nexit 127\n' >"$work/ctl/exits127"
+chmod +x "$work/ctl/exits127"
+launch_control() { # launch_control LABEL EXE EXPECTED-STATUS [HARD-LIMIT-KB]
+  (
+    BOUNDED_LOG="$work/ctl/launch-$1.log"
+    BOUNDED_GATE_LOG="$BOUNDED_LOG"
+    : >"$BOUNDED_GATE_LOG"
+    if [ -n "${4:-}" ]; then ulimit -v "$4"; fi
+    observe "$2" "$work/ctl/launch-$1" 10 20
+    [ "$(cat "$work/ctl/launch-$1.status")" = "$3" ] || exit 1
+    if [ "$3" = launch-failed ]; then
+      bounded_incomplete && ! judge "$work/ctl/loop" "$work/ctl/launch-$1"
+    else
+      ! bounded_incomplete
+    fi
+  ) && echo "ok   observe: $1 gives $3" ||
+    { echo "FAIL observe: $1 does not give $3"; check_failed "observe: $1"; }
+}
+launch_control "an absent executable" "$work/ctl/absent.exe" launch-failed
+launch_control "a program that exits 127" "$work/ctl/exits127" 127
+if [ "$(uname -s)" = Linux ]; then
+  launch_control "a hard limit below the cap" "$work/ctl/exits127" launch-failed 600000
+fi
 
 for unavailable in runner-failed unsupported-profile; do
   echo "$unavailable" >"$e/status"
   : >"$e/stderr"
   if judge "$e" "$(forge "$unavailable" "$unavailable" '' '')"; then
     echo "FAIL judge accepts $unavailable as an observation"
-    fail=1
+    check_failed "judge: $unavailable"
   else
     echo "ok   judge rejects $unavailable even when the expected status matches"
   fi
@@ -1518,7 +1549,7 @@ if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ]; then
     echo "ok   dual-route harness"
   else
     echo "FAIL dual-route harness"
-    fail=1
+    check_failed "dual-route harness"
   fi
 fi
 

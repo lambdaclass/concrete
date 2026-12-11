@@ -155,7 +155,7 @@ dual_route_compile_emitter 2>"$work/emitter.log" ||
 # stdout never becomes receipt bytes.
 receipt_lean=scripts/checks/compiler/runtime_premises.lean
 rm -f -- "$DUAL_ROUTE_RUNTIME_PREMISES"
-if ! bounded_tool -c bounded_helper_class -l "$work/runtime-premises.log" dual:runtime-receipt \
+if ! bounded_tool -c bounded_answer_class -l "$work/runtime-premises.log" dual:runtime-receipt \
     dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake lean "$receipt_lean" -- --run "$receipt_lean" \
     "$DUAL_ROUTE_RUNTIME_PREMISES" >"$work/runtime-premises.log" 2>&1; then
   setup_failed "$work/runtime-premises.log" "writing the expected runtime receipt"
@@ -233,6 +233,14 @@ run_and_check_stage() {
 
 # Public CLI checked route for source_answer from the selected manifest's project root.
 cli_answer="$work/cli/answer"
+# native_trace_check: the published native traces of the CLI's answer build against their
+# inventories (native_trace_check.lean), its status read only as the answer it reported.
+native_trace_check() {
+  bounded_tool -c bounded_answer_class dual:native-trace-check \
+    dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake env bash -c \
+    'cd "$1" && shift && exec lean --run "$@"' _ "$answer_root" \
+    "$root/scripts/checks/compiler/native_trace_check.lean" "$cli_answer" "$answer_rel"
+}
 mkdir -p "$work/cli"
 # The public CLI's build is classed as the gates class it (cli_class): its refusal is a failed
 # check; any other failure (a failed link, a missing CLI) is a tool's, INCOMPLETE.
@@ -259,12 +267,24 @@ if (cd -- "$answer_root" &&
     no "CLI checked answer: published inventory or runtime receipt check failed"
     cli_answer_ok=0
   fi
-  if ! bounded_tool -c bounded_helper_class dual:native-trace-check \
-    dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake env bash -c \
-    'cd "$1" && shift && exec lean --run "$@"' _ "$answer_root" \
-    "$root/scripts/checks/compiler/native_trace_check.lean" "$cli_answer" "$answer_rel"; then
+  if ! native_trace_check; then
     no "CLI checked answer: published native traces failed validation"
     cli_answer_ok=0
+  fi
+  # The trace check answers only when its check ran (Concrete.CheckAnswer): with the policy file
+  # it reads unavailable, its exception is a tool failure (exit 3 and the site's `tool-failed`
+  # record, here in a log of the control's own), never a failed validation.
+  trace_rc=0
+  (
+    BOUNDED_GATE_LOG="$work/cli/trace-exception.log"
+    : >"$BOUNDED_GATE_LOG"
+    CONCRETE_NATIVE_POLICY="$work/cli/absent-policy.toml" native_trace_check
+  ) >"$work/cli/trace-exception.out" 2>&1 || trace_rc=$?
+  if [ "$trace_rc" = 3 ] && has_match -E '^tool-failed dual:native-trace-check tool-failure ' <"$work/cli/trace-exception.log"; then
+    ok "native trace check: an unreadable policy file is a tool failure, not a failed validation"
+  else
+    dual_route_show "native trace check with an absent policy" "$work/cli/trace-exception.out"
+    no "native trace check: an unreadable policy file gave status $trace_rc, not a tool failure"
   fi
   if [ "$cli_answer_ok" = 1 ]; then
     for backend in llvm lcb; do

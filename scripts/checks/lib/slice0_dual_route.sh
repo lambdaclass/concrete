@@ -97,8 +97,8 @@ def main(argv):
             if platform.system() == "Linux" and mem_mb > 0:
                 limit = mem_mb * 1024 * 1024
                 _, hard = resource.getrlimit(resource.RLIMIT_AS)
-                if hard != resource.RLIM_INFINITY:
-                    limit = min(limit, hard)
+                if hard != resource.RLIM_INFINITY and hard < limit:
+                    raise OSError(f"the hard address-space limit {hard} is below the cap {limit}")
                 resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
             os.execv(cmd[0], cmd)
         except BaseException as exc:
@@ -1342,13 +1342,13 @@ dual_route_bounded() {
 
 # dual_route_emitter_run ARGS...: the once-elaborated emitter's `main` on ARGS, from the repository
 # root, through bounded_tool (lib/bounded.sh) at the one site of every emitter run: its status is
-# its answer when the emitter reported it (Concrete.CheckAnswer; bounded_helper_class); a status it
-# did not report (Lake's or Lean's own failure, an exception that escaped it) or 20 makes the run
+# its answer when the emitter reported it (Concrete.CheckAnswer; bounded_answer_class); a status it
+# did not report (Lake's or Lean's own failure, an exception that escaped it) makes the run
 # INCOMPLETE.
 dual_route_emitter_run() {
   (
     cd -- "$DUAL_ROUTE_ROOT"
-    bounded_tool -c bounded_helper_class dual:emitter-run \
+    bounded_tool -c bounded_answer_class dual:emitter-run \
       dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake env lean --run "$DUAL_ROUTE_EMITTER_LEAN" "$@"
   )
 }
@@ -1429,7 +1429,7 @@ dual_route_materialize_expect() {
   local test_id=$1
   local out_dir=$2
   local manifest=${3:-"$DUAL_ROUTE_ROOT/tests/manifest.tsv"}
-  bounded_tool -c bounded_helper_class dual:manifest-validator \
+  bounded_tool -c bounded_answer_class dual:manifest-validator \
     dual_route_bounded 30 python3 -I "$DUAL_ROUTE_MANIFEST_PY" expect "$test_id" "$out_dir" "$manifest"
 }
 
@@ -1698,9 +1698,9 @@ dual_route_observe() {
   local extra=""
   rm -f -- "$meta" "$out_prefix.reason" "$out_prefix.status" "$out_prefix.signal" \
     "$out_prefix.stdout" "$out_prefix.stderr"
-  # The observer is a tool (bounded_tool, dual_route_observer_class): its own failure makes the
-  # harness INCOMPLETE; a run that did not finish, or an executable it could not start, is the
-  # observation's, recorded below.
+  # The observer is a tool (bounded_tool, dual_route_observer_class): its own failure, and an
+  # executable it could not start, make the harness INCOMPLETE; only a run that did not finish is
+  # the observation's (`incomplete`, recorded below); anything else is the record it wrote.
   bounded_tool -c dual_route_observer_class -l "$meta" dual:observe \
     bounded_run -i /dev/null -r "$retry" "$secs" -- \
     "${DUAL_ROUTE_CAPPED[@]}" python3 -I "$DUAL_ROUTE_OBSERVER_PY" \
@@ -1722,24 +1722,11 @@ dual_route_observe() {
     esac
     return 0
   fi
-  if [ "$rc" -ne 0 ] || [ ! -f "$meta" ] || [ -L "$meta" ]; then
-    rm -f -- "$meta"
-    printf '%s\n' runner-failed >"$out_prefix.reason"
-    printf '%s\n' none >"$out_prefix.status"
-    printf '%s\n' none >"$out_prefix.signal"
-    return 0
-  fi
-  if IFS=$'\t' read -r obs_reason obs_status obs_signal extra <"$meta" && [ -z "$extra" ] &&
-      _dual_route_valid_term "$obs_reason" "$obs_status" "$obs_signal" &&
-      [ "$obs_reason" != incomplete ]; then
-    printf '%s\n' "$obs_reason" >"$out_prefix.reason"
-    printf '%s\n' "$obs_status" >"$out_prefix.status"
-    printf '%s\n' "$obs_signal" >"$out_prefix.signal"
-  else
-    printf '%s\n' runner-failed >"$out_prefix.reason"
-    printf '%s\n' none >"$out_prefix.status"
-    printf '%s\n' none >"$out_prefix.signal"
-  fi
+  # The class was `ok`: the observer wrote one valid record (dual_route_observer_meta).
+  IFS=$'\t' read -r obs_reason obs_status obs_signal extra <"$meta"
+  printf '%s\n' "$obs_reason" >"$out_prefix.reason"
+  printf '%s\n' "$obs_status" >"$out_prefix.status"
+  printf '%s\n' "$obs_signal" >"$out_prefix.signal"
   rm -f -- "$meta"
 }
 
@@ -1763,17 +1750,25 @@ _dual_route_valid_term() {
   esac
 }
 
+# dual_route_observer_meta META: META is a regular file holding one valid termination record of a
+# run that finished (`exit STATUS none` or `signal none SIGNAL`, tab-separated).
+dual_route_observer_meta() {
+  local reason status sig extra
+  [ -f "$1" ] && [ ! -L "$1" ] && IFS=$'\t' read -r reason status sig extra <"$1" && [ -z "$extra" ] &&
+    _dual_route_valid_term "$reason" "$status" "$sig" && [ "$reason" != incomplete ]
+}
+
 # dual_route_observer_class RC META: the class of an observer run for bounded_tool: `ok` when it
-# exited 0 and wrote META (a regular file); `exit 124` when the bounded run did not finish (a
-# timeout or a lost watchdog, which bounded_run has logged and the caller records as the
-# observation `incomplete` or `runner-failed`); `exit 126` when the observer could not start the
-# executable under test (its own report, `exec failed`), the caller's `runner-failed`;
-# `tool-failure` otherwise (the observer failed: a usage error, an unexpected wait status, a
-# crash, a missing python3).
+# exited 0 and wrote a valid META (dual_route_observer_meta), the record of a run of the
+# executable under test, which the observer itself started and waited for; `exit 124` when the
+# bounded run did not finish (a timeout or a lost watchdog, which bounded_run has logged and the
+# caller records as the observation `incomplete` or `runner-failed`); `tool-failure` otherwise:
+# the observer failed (a usage error, an unexpected wait status, a crash, a missing python3) or
+# could not start the executable (its `exec failed`, exit 126: a missing or unexecutable file, or
+# a limit it could not set), so nothing ran.
 dual_route_observer_class() {
-  if [ "$1" = 0 ] && [ -f "$2" ] && [ ! -L "$2" ]; then echo ok
+  if [ "$1" = 0 ] && dual_route_observer_meta "$2"; then echo ok
   elif bounded_is_incomplete "$1"; then echo "exit 124"
-  elif [ "$1" = 126 ]; then echo "exit 126"
   else echo tool-failure; fi
 }
 

@@ -64,10 +64,10 @@ private def proposal (g : RawGrammar) : IO (Array UInt64) := do
   unless numbers.all (· < UInt64.size) do throw (IO.userError "word exceeds UInt64")
   return numbers.toArray.map Nat.toUInt64
 
-private def exercise (label : String) (g : RawGrammar) : IO (Array UInt64) := do
+private def exercise (label : String) (g : RawGrammar) : Concrete.CheckAnswer.Check (Array UInt64) := do
   let mem ← proposal g
   let v := compileTableVerifier g
-  unless v.accepts mem g.budget do throw (IO.userError s!"valid {label} certificate rejected")
+  unless v.accepts mem g.budget do Concrete.CheckAnswer.fail (s!"valid {label} certificate rejected")
   IO.println s!"{label}: {g.cfg.prods.length} rows, {mem.size} words, {v.program.size} instructions"
   return mem
 
@@ -114,23 +114,23 @@ def main (args : List String) : IO UInt32 := Concrete.CheckAnswer.check do
   let run1 ← rawProposal catalog
   let run2 ← rawProposal catalog
   unless run1 == run2 do
-    throw (IO.userError "producer is not reproducible across two invocations")
+    Concrete.CheckAnswer.fail ("producer is not reproducible across two invocations")
   let encoded := encodeProposal earlyProposal
   unless run1.toUTF8 == encoded.toUTF8 do
-    throw (IO.userError "stored earlyProposal differs byte-for-byte from scripts/spec/grammar_proposal.py")
+    Concrete.CheckAnswer.fail ("stored earlyProposal differs byte-for-byte from scripts/spec/grammar_proposal.py")
   let full ← exercise "early grammar" catalog
   unless full == earlyProposal do
-    throw (IO.userError "decoded proposal differs from stored earlyProposal")
+    Concrete.CheckAnswer.fail ("decoded proposal differs from stored earlyProposal")
   let fullVerifier := compileTableVerifier catalog
   let (fullSteps, fullVerdict) :=
     ConcreteSpec.StageGrammar.verifyRun fullVerifier.program ⟨0, earlyProposal⟩ catalog.budget
   unless earlyProposal.size == fullVerifier.words && fullVerdict == some true &&
       catalog.positions ≤ fullSteps && fullSteps ≤ catalog.budget &&
       fullVerifier.accepts earlyProposal catalog.budget do
-    throw (IO.userError "compiled verifyRun rejected stored earlyProposal or violated step bounds")
+    Concrete.CheckAnswer.fail ("compiled verifyRun rejected stored earlyProposal or violated step bounds")
   let fl := catalog.layout
   unless fullVerifier.accepts (earlyProposal.set! fl.scratch 0xffffffffffffffff) catalog.budget do
-    throw (IO.userError "initial scratch word changed full earlyProposal acceptance")
+    Concrete.CheckAnswer.fail ("initial scratch word changed full earlyProposal acceptance")
   -- Single-word cell, rank, nullability, productivity and unfounded-fact mutants on earlyProposal.
   let fnCell := fl.cell Nonterminal.program.ctorIdx (ConcreteSpec.Surface0.Terminal.fn.ctorIdx + 1)
   let eofProgramCell := fl.cell Nonterminal.program.ctorIdx 0
@@ -139,7 +139,7 @@ def main (args : List String) : IO UInt32 := Concrete.CheckAnswer.check do
   let rankProg := fl.rank Nonterminal.program.ctorIdx
   let rankStructs := fl.rank Nonterminal.structs.ctorIdx
   unless earlyProposal[fnCell]? == some 1 do
-    throw (IO.userError "full grammar lost the fn prediction")
+    Concrete.CheckAnswer.fail ("full grammar lost the fn prediction")
   for (label, addr, word) in [
       ("full missing cell", fnCell, (0 : UInt64)),
       ("full spurious EOF cell", eofProgramCell, 1),
@@ -158,44 +158,44 @@ def main (args : List String) : IO UInt32 := Concrete.CheckAnswer.check do
       ("full unfounded FOLLOW", fl.follow Nonterminal.program.ctorIdx (ConcreteSpec.Surface0.Terminal.fn.ctorIdx + 1), 1)] do
     unless addr < earlyProposal.size && earlyProposal[addr]! != word &&
         !fullVerifier.accepts (earlyProposal.set! addr word) catalog.budget do
-      throw (IO.userError s!"{label} mutation escaped")
+      Concrete.CheckAnswer.fail (s!"{label} mutation escaped")
   -- Wrong-length controls and full decoded-table/rank identity checks against the
   -- independent producer's accepted word vector (`full`).
   let progIdx : Fin fl.n := ⟨Nonterminal.program.ctorIdx, by decide⟩
   for wrongSize in [earlyProposal.pop, earlyProposal.push 0] do
     unless !fullVerifier.accepts wrongSize catalog.budget &&
         (decodeCells fl wrongSize).isNone && (decodeRank fl wrongSize progIdx).isNone do
-      throw (IO.userError "wrong full certificate dimensions accepted")
+      Concrete.CheckAnswer.fail ("wrong full certificate dimensions accepted")
   let some (expectedFullCells, expectedFullRanks) := expectedTableFromProducer fl full
-    | throw (IO.userError "failed to derive expected cells/ranks from independent producer")
+    | Concrete.CheckAnswer.fail ("failed to derive expected cells/ranks from independent producer")
   let some fullDecoded := decodeCells fl earlyProposal
-    | throw (IO.userError "failed to decode accepted full earlyProposal")
+    | Concrete.CheckAnswer.fail ("failed to decode accepted full earlyProposal")
   let some fullRanks := decodeAllRanks fl earlyProposal
-    | throw (IO.userError "failed to decode all accepted nonterminal ranks")
+    | Concrete.CheckAnswer.fail ("failed to decode all accepted nonterminal ranks")
   unless matchesExpectedTable fl expectedFullCells expectedFullRanks fullDecoded fullRanks &&
       fullDecoded[fnCell]? == some (some ProductionId.program.ctorIdx) &&
       fullDecoded[eofProgramCell]? == some none &&
       fullDecoded[letBodyCell]? == some (some ProductionId.binding.ctorIdx) do
-    throw (IO.userError "full decoded cell table or ranks differ from independent producer output")
+    Concrete.CheckAnswer.fail ("full decoded cell table or ranks differ from independent producer output")
   -- Negative table-identity controls: every mutation is tested against the independently
   -- expected producer output, never against a modified copy of the candidate array.
   let swappedBodyLet := fullDecoded.set! letBodyCell (some ProductionId.retStmt.ctorIdx)
   if matchesExpectedTable fl expectedFullCells expectedFullRanks swappedBodyLet fullRanks then
-    throw (IO.userError "table identity control accepted swapping body/let cell to retStmt")
+    Concrete.CheckAnswer.fail ("table identity control accepted swapping body/let cell to retStmt")
   let clearedFn := fullDecoded.set! fnCell none
   if matchesExpectedTable fl expectedFullCells expectedFullRanks clearedFn fullRanks then
-    throw (IO.userError "table identity control accepted clearing program/fn cell")
+    Concrete.CheckAnswer.fail ("table identity control accepted clearing program/fn cell")
   let spuriousEof := fullDecoded.set! eofProgramCell (some ProductionId.program.ctorIdx)
   if matchesExpectedTable fl expectedFullCells expectedFullRanks spuriousEof fullRanks then
-    throw (IO.userError "table identity control accepted spurious program/EOF cell")
+    Concrete.CheckAnswer.fail ("table identity control accepted spurious program/EOF cell")
   let swappedRank := fullRanks.set! Nonterminal.program.ctorIdx
     fullRanks[Nonterminal.structs.ctorIdx]!
   if matchesExpectedTable fl expectedFullCells expectedFullRanks fullDecoded swappedRank then
-    throw (IO.userError "table identity control accepted swapping program rank to structs rank")
+    Concrete.CheckAnswer.fail ("table identity control accepted swapping program rank to structs rank")
   let bumpedRank := fullRanks.set! Nonterminal.program.ctorIdx
     (fullRanks[Nonterminal.program.ctorIdx]! + 1)
   if matchesExpectedTable fl expectedFullCells expectedFullRanks fullDecoded bumpedRank then
-    throw (IO.userError "table identity control accepted incrementing program rank")
+    Concrete.CheckAnswer.fail ("table identity control accepted incrementing program rank")
   -- S -> A t0 ; A -> epsilon | t1. The start is also nullable in the second toy.
   let g : RawGrammar := ⟨2, 2, 0, [(0,[.n 1,.t 0]), (1,[]), (1,[.t 1])]⟩
   let mem ← exercise "nullable prefix" g
@@ -208,40 +208,40 @@ def main (args : List String) : IO UInt32 := Concrete.CheckAnswer.check do
       ("unproductive", l.productive 1, 0), ("unfounded FIRST", l.firstNt 1 1, 1), ("prefix rank", l.rank 0, 0),
       ("FOLLOW seed", l.follow 0 0, 0)] do
     unless addr < mem.size && mem[addr]! != word && !v.accepts (mem.set! addr word) g.budget do
-      throw (IO.userError s!"{label} mutation escaped")
+      Concrete.CheckAnswer.fail (s!"{label} mutation escaped")
   let rankIndex : Fin l.n := ⟨1, by decide⟩
   for wrongSize in [mem.pop, mem.push 0] do
     unless !v.accepts wrongSize g.budget && (decodeCells l wrongSize).isNone &&
         (decodeRank l wrongSize rankIndex).isNone do
-      throw (IO.userError "wrong certificate dimensions accepted")
+      Concrete.CheckAnswer.fail ("wrong certificate dimensions accepted")
   unless v.accepts (mem.set! l.scratch 0xffffffffffffffff) g.budget do
-    throw (IO.userError "initial scratch word changed acceptance")
+    Concrete.CheckAnswer.fail ("initial scratch word changed acceptance")
   -- This FOLLOW bit is closed under the recursive occurrence and yields a
   -- conflict-free extra epsilon cell. Its only possible justification is itself.
   let recursive : RawGrammar := ⟨1, 2, 0, [(0,[.t 0,.n 0]), (0,[])]⟩
   let original ← exercise "right recursion" recursive
   let forged := (original.set! (recursive.layout.follow 0 2) 2).set! (recursive.layout.cell 0 2) 2
   let cert := compileTableVerifier recursive
-  if cert.accepts forged recursive.budget then throw (IO.userError "self-supported FOLLOW escaped")
+  if cert.accepts forged recursive.budget then Concrete.CheckAnswer.fail ("self-supported FOLLOW escaped")
   let expectedToyCells : Array (Option Nat) := #[none, some 0, some 0, none, some 1, some 2]
   let expectedToyRanks : Array Nat := #[2, 1]
   let some (producerToyCells, producerToyRanks) := expectedTableFromProducer l mem
-    | throw (IO.userError "failed to derive expected cells/ranks for toy grammar")
-  let some decoded := decodeCells l mem | throw (IO.userError "failed to decode accepted table")
-  let some decodedRanks := decodeAllRanks l mem | throw (IO.userError "failed to decode accepted ranks")
+    | Concrete.CheckAnswer.fail ("failed to derive expected cells/ranks for toy grammar")
+  let some decoded := decodeCells l mem | Concrete.CheckAnswer.fail ("failed to decode accepted table")
+  let some decodedRanks := decodeAllRanks l mem | Concrete.CheckAnswer.fail ("failed to decode accepted ranks")
   unless producerToyCells == expectedToyCells && producerToyRanks == expectedToyRanks &&
       matchesExpectedTable l expectedToyCells expectedToyRanks decoded decodedRanks do
-    throw (IO.userError "toy decoded cells or ranks differ from expected table")
+    Concrete.CheckAnswer.fail ("toy decoded cells or ranks differ from expected table")
   if matchesExpectedTable l expectedToyCells expectedToyRanks
       (decoded.set! (l.cell 1 1) (some 0)) decodedRanks then
-    throw (IO.userError "toy table identity control accepted cell substitution")
+    Concrete.CheckAnswer.fail ("toy table identity control accepted cell substitution")
   if matchesExpectedTable l expectedToyCells expectedToyRanks
       decoded (decodedRanks.set! 0 1) then
-    throw (IO.userError "toy table identity control accepted rank substitution")
+    Concrete.CheckAnswer.fail ("toy table identity control accepted rank substitution")
   let eps : RawGrammar := ⟨1, 1, 0, [(0,[])]⟩
   let empty ← exercise "physical EOF" eps
   unless !(compileTableVerifier eps).accepts (empty.set! 0 0) eps.budget do
-    throw (IO.userError "missing EOF prediction escaped")
+    Concrete.CheckAnswer.fail ("missing EOF prediction escaped")
   let dup := {eps with cfg.prods := [(0,[]), (0,[])]}
   let duplicate := compileTableVerifier dup
   -- Both occurrences genuinely predict EOF. Fill every true certificate fact
@@ -254,7 +254,7 @@ def main (args : List String) : IO UInt32 := Concrete.CheckAnswer.check do
   for (addr,w) in [(dl.rank 0,1),(dl.nullNt 0,2),(dl.productive 0,2),(dl.follow 0 0,1)] do
     m := m.set! addr w
   for i in [1,2] do
-    if duplicate.accepts (m.set! 0 i) dup.budget then throw (IO.userError "duplicate row escaped")
+    if duplicate.accepts (m.set! 0 i) dup.budget then Concrete.CheckAnswer.fail ("duplicate row escaped")
   let invalid := {g with cfg.start := g.nonterminals}
   unless !(compileTableVerifier invalid).accepts mem invalid.budget do
-    throw (IO.userError "invalid nonterminal address escaped")
+    Concrete.CheckAnswer.fail ("invalid nonterminal address escaped")

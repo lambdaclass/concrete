@@ -8,18 +8,18 @@ private def hex (value : ByteArray) : String :=
   String.ofList (value.toList.flatMap fun byte =>
     [digits[byte.toNat / 16]!, digits[byte.toNat % 16]!])
 
-private def checkBytes (label : String) (actual : ByteArray) (expected : String) : IO Unit := do
+private def checkBytes (label : String) (actual : ByteArray) (expected : String) : Concrete.CheckAnswer.Check Unit := do
   let encoded := hex actual
   unless encoded == expected do
-    throw (IO.userError s!"{label}: expected {expected}, got {encoded}")
+    Concrete.CheckAnswer.fail (s!"{label}: expected {expected}, got {encoded}")
   IO.println encoded
 
-private def requireDigest (value : Option ByteArray) : IO ByteArray :=
+private def requireDigest (value : Option ByteArray) : Concrete.CheckAnswer.Check ByteArray :=
   match value with
   | some bytes => pure bytes
-  | none => throw (IO.userError "SHA-256 refused test input")
+  | none => Concrete.CheckAnswer.fail ("SHA-256 refused test input")
 
-private def checkHash (label : String) (message : ByteArray) (expected : String) : IO Unit := do
+private def checkHash (label : String) (message : ByteArray) (expected : String) : Concrete.CheckAnswer.Check Unit := do
   checkBytes label (← requireDigest (Sha256.hash message)) expected
   checkBytes s!"{label}, streaming" (← requireDigest (Sha256.hashStreaming message)) expected
   for width in [1, 7, 55, 56, 63, 64, 65] do
@@ -29,7 +29,7 @@ private def checkHash (label : String) (message : ByteArray) (expected : String)
       state := state.update (message.extract start (start + width))
     let actual ← requireDigest state.finish
     unless hex actual == expected do
-      throw (IO.userError s!"{label}, {width}-byte chunks: expected {expected}, got {hex actual}")
+      Concrete.CheckAnswer.fail (s!"{label}, {width}-byte chunks: expected {expected}, got {hex actual}")
 
 -- The transport boundary rejects raw bytes and context mismatches at elaboration.
 example (_bytes : ByteArray) (_role : PayloadRole) (_slot : Nat) : True := by
@@ -42,9 +42,9 @@ example (_bytes : ByteArray) (_expected : Digest .source 0) : True := by
   fail_if_success have _ := matchesDigest .source 1 _bytes _expected
   trivial
 
-private def check (condition : Bool) (label : String) : IO Unit := do
+private def check (condition : Bool) (label : String) : Concrete.CheckAnswer.Check Unit := do
   unless condition do
-    throw (IO.userError label)
+    Concrete.CheckAnswer.fail (label)
 
 def main : IO UInt32 := Concrete.CheckAnswer.check do
   let payload : ByteArray := ⟨#[0, 58, 255, 13, 10]⟩
@@ -79,7 +79,7 @@ def main : IO UInt32 := Concrete.CheckAnswer.check do
   checkBytes "digest preimage" (digestInput .source 12 payload)
     "436f6e63726574652f302d6465763a363a646967657374363a736f75726365323a3132353a003aff0d0a"
   let some sourceDigest := digest .source 12 payload
-    | throw (IO.userError "SHA-256 refused source vector")
+    | Concrete.CheckAnswer.fail ("SHA-256 refused source vector")
   checkBytes "source digest" sourceDigest.bytes
     "5d443ee518a7f11ad347da6202200909b985dfb1fe74d23069803e3c5b495438"
   checkHash "SHA-256 empty" ByteArray.empty
@@ -153,18 +153,18 @@ def main : IO UInt32 := Concrete.CheckAnswer.check do
     check (Digest.ofBytes .source 0 malformed).isNone s!"accepted {size}-byte digest"
   for role in PayloadRole.all do
     let some original := digest role 0 payload
-      | throw (IO.userError s!"SHA-256 refused role {repr role}")
+      | Concrete.CheckAnswer.fail (s!"SHA-256 refused role {repr role}")
     let some expected := Digest.ofBytes role 0 original.bytes
-      | throw (IO.userError s!"digest parser refused role {repr role}")
+      | Concrete.CheckAnswer.fail (s!"digest parser refused role {repr role}")
     check (matchesDigest role 0 payload expected) s!"positive control failed in role {repr role}"
     check (!matchesDigest role 0 replacement expected) s!"byte substitution in role {repr role}"
     let some moved := Digest.ofBytes role 1 original.bytes
-      | throw (IO.userError "slot substitution control constructed an invalid digest length")
+      | Concrete.CheckAnswer.fail ("slot substitution control constructed an invalid digest length")
     check (!matchesDigest role 1 payload moved) s!"slot substitution in role {repr role}"
     for other in PayloadRole.all do
       if other ≠ role then
         let some relabeled := Digest.ofBytes other 0 original.bytes
-          | throw (IO.userError "role substitution control constructed an invalid digest length")
+          | Concrete.CheckAnswer.fail ("role substitution control constructed an invalid digest length")
         check (!matchesDigest other 0 payload relabeled)
           s!"domain substitution from {repr role} to {repr other}"
     IO.println s!"{role.label}: {hex expected.bytes}"

@@ -9,14 +9,14 @@ def main : IO UInt32 := Concrete.CheckAnswer.check do
   -- A malformed suffix at the boundary is syntax. Prefix and suffix consume no digit budget.
   match Lex.lex ("0x" ++ digits ++ "u8").toUTF8 with
   | .ok [⟨.integer 0 .hexadecimal (some .u8), _⟩] => pure ()
-  | _ => throw (IO.userError "the digit limit rejected an integer exactly at the bound")
+  | _ => Concrete.CheckAnswer.fail ("the digit limit rejected an integer exactly at the bound")
   match Lex.lex ("0x" ++ digits ++ "gSuffix").toUTF8 with
   | .error (.source (.lexical (.integer (.invalidSuffix _)) _)) => pure ()
-  | _ => throw (IO.userError "expected a malformed suffix at the digit bound")
+  | _ => Concrete.CheckAnswer.fail ("expected a malformed suffix at the digit bound")
   -- An earlier decimal leading zero wins even when the run also exceeds the budget.
   let leadingZero := Refusal.source (.lexical (.integer .leadingZero) ⟨10, 11, 2, 2, ⟨0⟩⟩)
   unless Lex.lex ("// note\r\n" ++ digits ++ "0bad").toUTF8 == .error leadingZero do
-    throw (IO.userError "the later digit limit hid a leading zero")
+    Concrete.CheckAnswer.fail ("the later digit limit hid a leading zero")
 
   -- These are otherwise valid digit runs, with and without a radix prefix.
   for (radixPrefix, digit) in [("", '7'), ("0b", '1'), ("0o", '7'), ("0x", 'f')] do
@@ -31,5 +31,5 @@ def main : IO UInt32 := Concrete.CheckAnswer.check do
       unless lexer == expected && compiler == expected && compiler.code == "RESOURCE" &&
           compiler.exitCode == 2 &&
           compiler.message == s!"integer digit at byte {offset} exceeds limit {limit}" do
-        throw (IO.userError s!"wrong resource refusal for radix prefix {repr radixPrefix}")
-    | _, _ => throw (IO.userError s!"expected both stages to refuse radix prefix {repr radixPrefix}")
+        Concrete.CheckAnswer.fail (s!"wrong resource refusal for radix prefix {repr radixPrefix}")
+    | _, _ => Concrete.CheckAnswer.fail (s!"expected both stages to refuse radix prefix {repr radixPrefix}")

@@ -6,9 +6,15 @@ through `bounded_tool` (`scripts/checks/lib/bounded.sh`), and the wrong-compiler
 `Exec.tool` (`scripts/checks/compiler/wrong_compiler.lean`). Both name a fresh, absent file in the
 environment variable `BOUNDED_ANSWER`. Lake and Lean exit 1 for their own failures (a missing
 workspace, a missing `.olean`, an uncaught exception), and 1 is also a status helpers answer with,
-so the status alone does not say whether the helper's `main` ran. A helper's status is read as its
+so the status alone does not say whether the helper's checks ran. A helper's status is read as its
 answer only when the helper wrote that same status to the answer file (`bounded_helper_class`,
-`helperClass`). `report` writes it; `run` and `check` wrap a helper whose checks fail by throwing.
+`answerClass`). `report` writes it.
+
+A check reports an answer only when it ran to a verdict. `check` runs a body in `Check`, whose own
+failure (`fail`, or `throw` of a `String`) is the check's verdict: answer 1. An exception of `IO`
+(a file that cannot be read, a missing variable, any `IO.userError`) is not a verdict: it escapes
+`check`, nothing is reported, and Lean's runtime exits 1 without an answer, which the classifiers
+read as a tool failure.
 
 No part of the compiler uses this module: the `concrete` executable never imports it.
 -/
@@ -23,18 +29,23 @@ def report (code : UInt32) : IO UInt32 := do
     unless path.isEmpty do IO.FS.writeFile path s!"{code}\n"
   return code
 
-/-- The `main` of a helper that answers by its status and fails a check by throwing: `body`'s
-status, or 1 (a failed check, the status Lean's runtime gives an uncaught exception) when an
-exception escapes `body`, printed on stderr as the runtime prints it. The status is reported
-(`report`). -/
-def run (body : IO UInt32) : IO UInt32 := do
-  let code ← try body catch e =>
-    IO.eprintln s!"uncaught exception: {e}"
-    pure 1
-  report code
+/-- A check: `IO` whose own failures (`throw` of a `String`) are the check's verdict, apart from
+`IO`'s exceptions, which are a tool's. -/
+abbrev Check := ExceptT String IO
 
-/-- The `main` of a helper whose checks fail by throwing: 0 when `body` returns, else as `run`. -/
-def check (body : IO Unit) : IO UInt32 :=
-  run (body *> pure 0)
+/-- The check fails, with `why`. -/
+def fail {α : Type} (why : String) : Check α := throw why
+
+/-- The check fails with `why` unless `ok`. -/
+def require (ok : Bool) (why : String) : Check Unit := unless ok do fail why
+
+/-- The `main` of a helper whose checks fail in `Check`: 0 when `body` returns, 1 when it fails
+(its reason printed on stderr), each reported (`report`). An exception of `IO` escapes unreported. -/
+def check (body : Check Unit) : IO UInt32 := do
+  match ← body.run with
+  | .ok () => report 0
+  | .error why =>
+    IO.eprintln s!"check failed: {why}"
+    report 1
 
 end Concrete.CheckAnswer

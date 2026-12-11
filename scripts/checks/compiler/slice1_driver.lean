@@ -49,6 +49,10 @@ open ConcreteSpec.Core.ProjectRegistry (facts supported package function)
 private def expect (label : String) (condition : Bool) : IO Unit :=
   unless condition do throw (IO.userError s!"slice 1 driver control failed: {label}")
 
+/-- `expect` in a check run by `main`: a failed control is the check's verdict. -/
+private def expectCheck (label : String) (condition : Bool) : Concrete.CheckAnswer.Check Unit :=
+  Concrete.CheckAnswer.require condition s!"slice 1 driver control failed: {label}"
+
 private def premise : PremiseId := ⟨.stack, .package package ⟨⟨"stack"⟩⟩⟩
 
 private def requireRefusal (clause : Clause) (bad : FunctionFacts) (source : EvidenceOrigin)
@@ -700,45 +704,45 @@ private def atLocation (input : Concrete.Stages.Input) (span : ConcreteSpec.Surf
       pos.line == line && pos.column == column
   else false
 
-private def checkOrderControl (source : Slice1Source.Result) (out : Surface1.Elaborated) : IO Unit := do
-  let some swapped := swapFirstOperands out | throw (IO.userError "missing arithmetic temporaries")
-  let lhs :: rhs :: _ := out.origins | throw (IO.userError "missing arithmetic origins")
-  expect "order control original agrees at first operator" (locatedOverflowAgrees source out)
-  expect "order control still overflows, at the right operator"
+private def checkOrderControl (source : Slice1Source.Result) (out : Surface1.Elaborated) : Concrete.CheckAnswer.Check Unit := do
+  let some swapped := swapFirstOperands out | Concrete.CheckAnswer.fail ("missing arithmetic temporaries")
+  let lhs :: rhs :: _ := out.origins | Concrete.CheckAnswer.fail ("missing arithmetic origins")
+  expectCheck "order control original agrees at first operator" (locatedOverflowAgrees source out)
+  expectCheck "order control still overflows, at the right operator"
     (decide (coreOutcome swapped = .trap .arithmeticOverflow ∧ firstOverflow swapped = some rhs ∧ lhs ≠ rhs))
-  expect "swapped order refused by the located comparison" (!locatedOverflowAgrees source swapped)
+  expectCheck "swapped order refused by the located comparison" (!locatedOverflowAgrees source swapped)
 
-private def checkMoveControl (source : Slice1Source.Result) (out : Surface1.Elaborated) : IO Unit := do
-  let some skipped := dropFirstConsumption out | throw (IO.userError "missing consuming destructure")
-  expect "move control original agrees" (agreesOutcome source out.sites (coreOutcome out))
-  expect "omitting move consumption lets Core reach return" (decide (skipped = .exit 0))
-  expect "dropped consumption refused by the same comparison" (!agreesOutcome source out.sites skipped)
+private def checkMoveControl (source : Slice1Source.Result) (out : Surface1.Elaborated) : Concrete.CheckAnswer.Check Unit := do
+  let some skipped := dropFirstConsumption out | Concrete.CheckAnswer.fail ("missing consuming destructure")
+  expectCheck "move control original agrees" (agreesOutcome source out.sites (coreOutcome out))
+  expectCheck "omitting move consumption lets Core reach return" (decide (skipped = .exit 0))
+  expectCheck "dropped consumption refused by the same comparison" (!agreesOutcome source out.sites skipped)
 
 private def checkCoreRefusal (input : Concrete.Stages.Input) (out : Surface1.Elaborated)
     (position : Nat) (reason : ConcreteSpec.Admission.Reason) (rule : RuleId)
-    (line column : Nat) : IO Unit := do
+    (line column : Nat) : Concrete.CheckAnswer.Check Unit := do
   let some cause@(.core _ _ _ refusal) := Reference.slice1OperationRefusal out
-    | throw (IO.userError "expected located Core admission refusal")
-  expect "Core refusal kind and position" (decide (refusal = .atPosition position reason))
-  expect "Core refusal rule and revision" (decide (cause.rule = rule))
-  expect "Core refusal primary location" (atLocation input cause.primary.surface line column 1)
-  expect "planted wrong primary location refused" (!atLocation input cause.primary.surface line (column + 1) 1)
+    | Concrete.CheckAnswer.fail ("expected located Core admission refusal")
+  expectCheck "Core refusal kind and position" (decide (refusal = .atPosition position reason))
+  expectCheck "Core refusal rule and revision" (decide (cause.rule = rule))
+  expectCheck "Core refusal primary location" (atLocation input cause.primary.surface line column 1)
+  expectCheck "planted wrong primary location refused" (!atLocation input cause.primary.surface line (column + 1) 1)
 
 private def checkLowered (path : String) (expected : Expected) (input : Concrete.Stages.Input)
     (parsed : ParsedSource input) (out : Surface1.Elaborated)
-    (lowered : Surface1.elaborateChecked parsed.ast = .ok out) : IO Unit := do
+    (lowered : Surface1.elaborateChecked parsed.ast = .ok out) : Concrete.CheckAnswer.Check Unit := do
   let source := Slice1Source.run parsed.ast
-  expect "source agrees with Core execution" (agrees source out)
+  expectCheck "source agrees with Core execution" (agrees source out)
   match expected with
   | .overflow position line column orderControl =>
     checkCoreRefusal input out position .additionOverflowUnproven
       ⟨``ConcreteSpec.ProgramPermitted, 1⟩ line column
-    expect "unchecked overflow agrees at its operator" (locatedOverflowAgrees source out)
+    expectCheck "unchecked overflow agrees at its operator" (locatedOverflowAgrees source out)
     if orderControl then checkOrderControl source out
   | .moved position binding line column =>
     checkCoreRefusal input out position (.movedBinding ⟨binding⟩)
       ⟨``ConcreteSpec.Core.OwnershipRule.ReadAllowed, 1⟩ line column
-    expect "source observes the consumed slot" (decide (source = .failed (.stuck .movedRead)))
+    expectCheck "source observes the consumed slot" (decide (source = .failed (.stuck .movedRead)))
     checkMoveControl source out
   | .exit _ | .abort .. =>
     if hc : ConcreteSpec.check out.core = true then
@@ -746,93 +750,93 @@ private def checkLowered (path : String) (expected : Expected) (input : Concrete
         congrArg Except.toOption lowered
       have _admission := admitted parsed out helab hc
       pure ()
-    else throw (IO.userError "expected admission")
+    else Concrete.CheckAnswer.fail ("expected admission")
     let some component := Reference.Component.ofChecked out.core
-      | throw (IO.userError "reference launcher refused admission")
+      | Concrete.CheckAnswer.fail ("reference launcher refused admission")
     let launcher : Reference.Launcher := ⟨component⟩
     let observed := launcher.run (out.core.body.length + 1)
-    expect "reference driver executes the same Core" (decide (observed.outcome = coreOutcome out))
+    expectCheck "reference driver executes the same Core" (decide (observed.outcome = coreOutcome out))
     match expected with
     | .exit code =>
-      expect "normal exit observation" (decide (observed.observation = some (.exited code)))
+      expectCheck "normal exit observation" (decide (observed.observation = some (.exited code)))
     | .abort line column id =>
-      let .aborted span := source | throw (IO.userError "expected source abort")
-      expect "explicit abort observation" (decide (observed.observation = some (.aborted ⟨id⟩)))
-      expect "abort call location" (atLocation input span line column 5)
+      let .aborted span := source | Concrete.CheckAnswer.fail ("expected source abort")
+      expectCheck "explicit abort observation" (decide (observed.observation = some (.aborted ⟨id⟩)))
+      expectCheck "abort call location" (atLocation input span line column 5)
       let some result := Surface1.processResult input.file.path out observed.outcome
-        | throw (IO.userError "reference abort result has no site")
-      expect "abort process result"
+        | Concrete.CheckAnswer.fail ("reference abort result has no site")
+      expectCheck "abort process result"
         (result.status == 134 && result.stdout.isEmpty &&
           result.stderr.data ==
             s!"concrete: trap: abort at {path}:{line}:{column} (site {id})\n".toUTF8.data)
     | _ => unreachable!
   | .unknownStruct .. => unreachable!
 
-private def checkFile (name : String) (expected : Expected) : IO Unit := do
+private def checkFile (name : String) (expected : Expected) : Concrete.CheckAnswer.Check Unit := do
   let path := s!"tests/slice1/{name}.con"
   let bytes ← IO.FS.readBinFile path
   let .ok input := Concrete.Stages.Input.load path bytes
-    | throw (IO.userError "source could not be loaded")
-  let some parsed := parse input | throw (IO.userError "registered front end refused source")
+    | Concrete.CheckAnswer.fail ("source could not be loaded")
+  let some parsed := parse input | Concrete.CheckAnswer.fail ("registered front end refused source")
   let lowering := Surface1.elaborateChecked parsed.ast
   if let .unknownStruct tag line column := expected then
     let .error refusal@(.unknownDestructuredStruct actual span) := lowering
-      | throw (IO.userError "expected unknown destructured struct")
-    expect "unknown-struct refusal kind and subject" (actual == tag)
-    expect "unknown-struct refusal rule and revision"
+      | Concrete.CheckAnswer.fail ("expected unknown destructured struct")
+    expectCheck "unknown-struct refusal kind and subject" (actual == tag)
+    expectCheck "unknown-struct refusal rule and revision"
       (decide (refusal.ruleId = some ⟨``Surface1.StructDeclared, 1⟩))
-    expect "unknown-struct refusal primary location" (atLocation input span line column tag.length)
+    expectCheck "unknown-struct refusal primary location" (atLocation input span line column tag.length)
     return
   match hl : Surface1.elaborateChecked parsed.ast with
-  | .error _ => throw (IO.userError "reference elaboration refused source")
+  | .error _ => Concrete.CheckAnswer.fail ("reference elaboration refused source")
   | .ok out => checkLowered path expected input parsed out hl
 
-def run : IO Unit := do
+def run : Concrete.CheckAnswer.Check Unit := do
   let files ← (System.FilePath.mk "tests/slice1").readDir
   let actual := files.toList.map (·.fileName)
   let expected := cases.map (fun (name, _) => name ++ ".con")
-  expect "exact Slice 1 fixture inventory" (actual.mergeSort == expected.mergeSort)
+  expectCheck "exact Slice 1 fixture inventory" (actual.mergeSort == expected.mergeSort)
   for (name, outcome) in cases do
     try checkFile name outcome
-    catch err => throw (IO.userError s!"tests/slice1/{name}.con: {err}")
+    catch err => Concrete.CheckAnswer.fail (s!"tests/slice1/{name}.con: {err}")
   IO.println s!"checked {cases.length} Slice 1 source fixtures"
 
 end Slice1Corpus
 
 def main (args : List String) : IO UInt32 := Concrete.CheckAnswer.check do
-  let [dir] := args | throw (IO.userError "expected a scratch directory")
+  let [dir] := args | throwThe IO.Error (IO.userError "expected a scratch directory")
   let dir := System.FilePath.mk dir
   Slice1Corpus.run
   -- The split LLVM link inputs are the module bytes `concrete build` writes for each source.
   let host := (← IO.Process.run { cmd := "bash", args := #["scripts/checks/lib/slice0_native.sh", "target"] }).trimAscii.toString
   let some target := Concrete.Backend.LCB.Target.ofName host
-    | throw (IO.userError s!"native helper returned an unknown target: {host}")
+    | throwThe IO.Error (IO.userError s!"native helper returned an unknown target: {host}")
   let registered (route : Concrete.Interfaces.Route) (text : String) :
       Except Concrete.Refusal (Concrete.Interfaces.LLVMInput (productionProfile .llvm target Concrete.Driver.productionSSAWork)) :=
     loadRun .llvm (production (productionProfile .llvm target Concrete.Driver.productionSSAWork)) route "tests/slice0/sum.con" text.toUTF8
   let .ok good := registered .checked "fn main() -> u8 { return 20 + 22; }\n"
-    | throw (IO.userError "answer source refused")
+    | Concrete.CheckAnswer.fail ("answer source refused")
   let .ok trapping := registered .unchecked "// overflow control\nfn main() -> u8 {\nreturn 250 + 6;\n}\n"
-    | throw (IO.userError "trap control source refused")
-  expect "a refused source has no link inputs"
+    | Concrete.CheckAnswer.fail ("trap control source refused")
+  expectCheck "a refused source has no link inputs"
     (registered .checked "fn main() -> u8 { return 250 + 6; }\n").isOk.not
   -- A malformed BIR carrier gets no link inputs: the registered LLVM emitter refuses it for
   -- `BIR.WF`, while the run's own carrier (well formed, `Driver.carriers_bir_wf`) emits.
   let llvmPasses := production (productionProfile .llvm target Concrete.Driver.productionSSAWork)
   let .ok answerInput := Concrete.Stages.Input.load "tests/slice0/sum.con"
       "fn main() -> u8 { return 20 + 22; }\n".toUTF8
-    | throw (IO.userError "answer source did not load")
+    | Concrete.CheckAnswer.fail ("answer source did not load")
   let .ok carriers := carriers llvmPasses .checked answerInput.stageSource
-    | throw (IO.userError "answer source refused")
+    | Concrete.CheckAnswer.fail ("answer source refused")
   let emitLLVM := (Concrete.Interfaces.registry llvmPasses).emit.run
-  expect "the run's own BIR carrier emits" (emitLLVM carriers.bir).isOk
+  expectCheck "the run's own BIR carrier emits" (emitLLVM carriers.bir).isOk
   let refusedForWF (bir : Concrete.Interfaces.BIR _ (productionProfile .llvm target Concrete.Driver.productionSSAWork)) : Bool :=
     match emitLLVM bir with
     | .error (.invalidInput rule) => rule == ⟨``Concrete.Interfaces.BIR.WF, 1⟩
     | _ => false
-  expect "malformed BIR (no functions) cannot prepare link inputs"
+  expectCheck "malformed BIR (no functions) cannot prepare link inputs"
     (refusedForWF { carriers.bir with functions := [] })
-  expect "malformed BIR (no blocks) cannot prepare link inputs"
+  expectCheck "malformed BIR (no blocks) cannot prepare link inputs"
     (refusedForWF { carriers.bir with functions := List.map (fun (fn, locals, graph) =>
       (fn, locals, ({ graph with blocks := #[] } :
         Concrete.Interfaces.BIRGraph (Concrete.Interfaces.sliceLoweringLanguage ConcreteSpec.StageInterface.slice0)))) carriers.bir.functions })
@@ -843,13 +847,13 @@ def main (args : List String) : IO UInt32 := Concrete.CheckAnswer.check do
   let binds (out : Concrete.Interfaces.LLVMInput (productionProfile .llvm target Concrete.Driver.productionSSAWork))
       (component launcher : ByteArray) : Bool :=
     out.bytesAt .component == component && out.bytesAt .launcher == launcher
-  expect "the written launcher and component bind to their output"
+  expectCheck "the written launcher and component bind to their output"
     (binds good (good.bytesAt .component) (good.bytesAt .launcher) &&
       binds trapping (trapping.bytesAt .component) (trapping.bytesAt .launcher))
   for out in [good, trapping] do
-    expect "planted launcher substitution"
+    expectCheck "planted launcher substitution"
       (!binds out (good.bytesAt .component) (trapping.bytesAt .launcher))
-    expect "planted component substitution"
+    expectCheck "planted component substitution"
       (!binds out (trapping.bytesAt .component) (good.bytesAt .launcher))
   for (name, inputs) in [("answer", good), ("trap", trapping)] do
     let dest := dir / name
