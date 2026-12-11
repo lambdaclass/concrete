@@ -225,67 +225,6 @@ requirements can be conjoined by callers. -/
 def predictable (permitted : List PremiseId) : List Requirement :=
   [.noAlloc, .noBlocking, .noForeignCalls].map (fun clause => ⟨clause, permitted⟩)
 
--- Table schema identities are assigned by the eventual wire schema. Each table is checked
--- independently, even when there is only one supported schema for both.
-structure VersionedTable (α : Type) where
-  revision : Nat
-  value : α
-  deriving Repr
-
-structure Tables where
-  policy : Option (VersionedTable (List Requirement))
-  assumptions : Option (VersionedTable (List PremiseId))
-  deriving Repr
-
-inductive TableKind where
-  | policy | assumptions
-  deriving DecidableEq, Repr
-
-structure VersionRefusal where
-  table : TableKind
-  received : Nat
-  supported : Nat
-  deriving DecidableEq, Repr
-
-private def checkVersion {α : Type} (kind : TableKind) (supported : Nat)
-    (table : Option (VersionedTable α)) : Except VersionRefusal Unit := do
-  if let some entry := table then
-    unless entry.revision == supported do
-      throw ⟨kind, entry.revision, supported⟩
-
-def Tables.checkVersions (tables : Tables) (policy assumptions : Nat) :
-    Except VersionRefusal Unit := do
-  checkVersion .policy policy tables.policy
-  checkVersion .assumptions assumptions tables.assumptions
-
-private def tableMatches {α : Type} (revision : Nat) (table : Option (VersionedTable α)) : Bool :=
-  match table with
-  | none => true
-  | some entry => entry.revision == revision
-
-/-- Each supplied table has to use its supported schema revision. The revisions are supplied by
-the decoder. See R-0589 and docs/decisions.md#decided-project-concrete-toml. -/
-def TableVersionsAccepted (input : Tables × Nat × Nat) : Prop :=
-  tableMatches input.2.1 input.1.policy && tableMatches input.2.2 input.1.assumptions
-
-instance (input : Tables × Nat × Nat) : Decidable (TableVersionsAccepted input) :=
-  inferInstanceAs (Decidable (_ = true))
-
-theorem Tables.checkVersions_correct (tables : Tables) (policy assumptions : Nat) :
-    (tables.checkVersions policy assumptions).isOk = true ↔
-      TableVersionsAccepted (tables, policy, assumptions) := by
-  rcases tables with ⟨p, a⟩
-  cases p <;> cases a <;>
-    simp only [Tables.checkVersions, checkVersion, TableVersionsAccepted, tableMatches]
-  · rfl
-  · split <;> simp_all <;> rfl
-  · split <;> simp_all <;> rfl
-  · split <;> split <;> simp_all <;> rfl
-
-def tableVersionRule : RuleId := ⟨``TableVersionsAccepted, 1⟩
-
-def VersionRefusal.ruleId (_ : VersionRefusal) : RuleId := tableVersionRule
-
 structure AssumptionDiff where
   added : List PremiseId
   removed : List PremiseId

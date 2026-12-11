@@ -89,7 +89,7 @@ def registeredRules : List RuleId :=
    ⟨``SourcePathSpan.OrderedOffsets, 2⟩,
    ⟨``SourcePathSpan.EndInSource, 2⟩, ⟨``SourcePathSpan.LineMatches, 2⟩,
    ⟨``SourcePathSpan.ColumnMatches, 2⟩, Project.languagePinRule, Project.clauseRule,
-   Project.tableVersionRule, Project.Manifest.sizeRule, Project.Manifest.encodingRule,
+   Project.Manifest.sizeRule, Project.Manifest.encodingRule,
    Project.Manifest.depthRule, Project.Manifest.syntaxRule, Project.Manifest.schemaItemRule,
    Project.Manifest.languageRulesVersionValueRule, Project.Manifest.ssaWorkTicksRule] ++ slice0Rules ++ BackendPolicy.rules
 
@@ -105,12 +105,16 @@ digits, `0x`, `0o` and `0b`), where revision 1 accepted only signed decimal digi
 SyntaxAccepted@3 accepts the whole TOML 1.0.0 grammar within the bounds: floats
 (`Manifest.float?`), date-times (`Manifest.dateTime?`) and arrays of tables (ISS-0162).
 AdmittedProduction@3 delegates to `GrammarData.AdmittedAt 0`, admitting the shared
-grammar's slice-0 productions including empty declarations (`.endDecls`). -/
+grammar's slice-0 productions including empty declarations (`.endDecls`).
+TableVersionsAccepted@1 gave `[policy]` and `[assumptions]` their own schema revisions. The
+language-rules pin selects the whole manifest schema, with no per-table versions
+(docs/decisions.md#converged-2026-12-06-pin-design, item 2), so it has no successor. -/
 def retiredRuleIds : List RuleId :=
   [⟨`ConcreteSpec.Project.Manifest.DepthAccepted, 1⟩, ⟨`ConcreteSpec.Core.Slice0Rules.AdmittedProduction, 2⟩,
    ⟨`ConcreteSpec.Project.Manifest.SchemaItemKnown, 1⟩, ⟨`ConcreteSpec.Project.Manifest.SyntaxAccepted, 1⟩,
    ⟨`ConcreteSpec.Project.Manifest.DepthAccepted, 2⟩, ⟨`ConcreteSpec.Project.Manifest.SchemaItemKnown, 2⟩,
-   ⟨`ConcreteSpec.Project.Manifest.SyntaxAccepted, 2⟩]
+   ⟨`ConcreteSpec.Project.Manifest.SyntaxAccepted, 2⟩,
+   ⟨`ConcreteSpec.Project.TableVersionsAccepted, 1⟩]
 
 /-- A rule reference whose exact name and revision occur in the registry. -/
 abbrev RegisteredRule := { rule : RuleId // rule ∈ registeredRules }

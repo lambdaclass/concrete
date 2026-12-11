@@ -826,21 +826,6 @@ theorem unknownRefused : RuleRefused ClauseAccepted
   unfold RuleRefused
   decide
 
-def tables : Tables := ⟨some ⟨1, []⟩, some ⟨2, []⟩⟩
-
-theorem versionsAccepted : RuleAccepted TableVersionsAccepted (tables, 1, 2) := by
-  unfold RuleAccepted
-  decide
-
-theorem policyVersionRefused : RuleRefused TableVersionsAccepted (tables, 2, 2) := by
-  unfold RuleRefused
-  decide
-
-theorem assumptionsVersionRefused : RuleRefused TableVersionsAccepted (tables, 1, 1) := by
-  unfold RuleRefused
-  decide
-
-
 theorem sizeAccepted : RuleAccepted Project.Manifest.SizeAccepted 65536 := by
   unfold RuleAccepted
   decide
@@ -1202,9 +1187,6 @@ def registeredRuleExamples : List RuleExample :=
    ⟨``Project.ClauseAccepted, ``ProjectRegistry.clauseAccepted⟩,
    ⟨``Project.ClauseAccepted, ``ProjectRegistry.allocationRefused⟩,
    ⟨``Project.ClauseAccepted, ``ProjectRegistry.unknownRefused⟩,
-   ⟨``Project.TableVersionsAccepted, ``ProjectRegistry.versionsAccepted⟩,
-   ⟨``Project.TableVersionsAccepted, ``ProjectRegistry.policyVersionRefused⟩,
-   ⟨``Project.TableVersionsAccepted, ``ProjectRegistry.assumptionsVersionRefused⟩,
    ⟨``Project.Manifest.SizeAccepted, ``ProjectRegistry.sizeAccepted⟩,
    ⟨``Project.Manifest.SizeAccepted, ``ProjectRegistry.sizeRefused⟩,
    ⟨``Project.Manifest.EncodingAccepted, ``ProjectRegistry.encodingAccepted⟩,

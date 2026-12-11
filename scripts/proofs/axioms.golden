@@ -5525,21 +5525,6 @@ ConcreteSpec.Project.PolicyRefusal.mk.sizeOf_spec
 ConcreteSpec.Project.Requirement.mk.inj	
 ConcreteSpec.Project.Requirement.mk.injEq	propext
 ConcreteSpec.Project.Requirement.mk.sizeOf_spec	
-ConcreteSpec.Project.TableKind.assumptions.sizeOf_spec	
-ConcreteSpec.Project.TableKind.ofNat_ctorIdx	
-ConcreteSpec.Project.TableKind.policy.sizeOf_spec	
-ConcreteSpec.Project.TableVersionsAccepted.eq_1	
-ConcreteSpec.Project.Tables.checkVersions.eq_1	propext
-ConcreteSpec.Project.Tables.checkVersions_correct	Classical.choice Quot.sound propext
-ConcreteSpec.Project.Tables.mk.inj	
-ConcreteSpec.Project.Tables.mk.injEq	propext
-ConcreteSpec.Project.Tables.mk.sizeOf_spec	
-ConcreteSpec.Project.VersionRefusal.mk.inj	
-ConcreteSpec.Project.VersionRefusal.mk.injEq	propext
-ConcreteSpec.Project.VersionRefusal.mk.sizeOf_spec	
-ConcreteSpec.Project.VersionedTable.mk.inj	
-ConcreteSpec.Project.VersionedTable.mk.injEq	propext
-ConcreteSpec.Project.VersionedTable.mk.sizeOf_spec	
 ConcreteSpec.Project.Violation.contradicted.sizeOf_spec	
 ConcreteSpec.Project.Violation.unacceptedAssumption.inj	
 ConcreteSpec.Project.Violation.unacceptedAssumption.injEq	propext
@@ -5609,12 +5594,6 @@ ConcreteSpec.Project.instDecidableEqPolicyRefusal.decEq._proof_5
 ConcreteSpec.Project.instDecidableEqRequirement.decEq._proof_1	
 ConcreteSpec.Project.instDecidableEqRequirement.decEq._proof_2	
 ConcreteSpec.Project.instDecidableEqRequirement.decEq._proof_3	
-ConcreteSpec.Project.instDecidableEqTableKind._proof_1	
-ConcreteSpec.Project.instDecidableEqTableKind._proof_2	
-ConcreteSpec.Project.instDecidableEqVersionRefusal.decEq._proof_1	
-ConcreteSpec.Project.instDecidableEqVersionRefusal.decEq._proof_2	
-ConcreteSpec.Project.instDecidableEqVersionRefusal.decEq._proof_3	
-ConcreteSpec.Project.instDecidableEqVersionRefusal.decEq._proof_4	
 ConcreteSpec.Project.instDecidableEqViolation.decEq._proof_1	
 ConcreteSpec.Project.instDecidableEqViolation.decEq._proof_2	
 ConcreteSpec.Project.instDecidableEqViolation.decEq._proof_3	
@@ -12122,10 +12101,6 @@ _private.ConcreteSpec.Spec.ProjectPolicy.0.ConcreteSpec.Project.checkEvidence.ma
 _private.ConcreteSpec.Spec.ProjectPolicy.0.ConcreteSpec.Project.checkEvidence.match_3.eq_1	
 _private.ConcreteSpec.Spec.ProjectPolicy.0.ConcreteSpec.Project.checkEvidence.match_3.eq_2	
 _private.ConcreteSpec.Spec.ProjectPolicy.0.ConcreteSpec.Project.checkEvidence_correct	Quot.sound propext
-_private.ConcreteSpec.Spec.ProjectPolicy.0.ConcreteSpec.Project.checkVersion.eq_1	propext
-_private.ConcreteSpec.Spec.ProjectPolicy.0.ConcreteSpec.Project.checkVersion.eq_2	propext
-_private.ConcreteSpec.Spec.ProjectPolicy.0.ConcreteSpec.Project.checkVersion.match_1.eq_1	propext
-_private.ConcreteSpec.Spec.ProjectPolicy.0.ConcreteSpec.Project.checkVersion.match_1.eq_2	propext
 _private.ConcreteSpec.Spec.ProjectPolicy.0.ConcreteSpec.Project.decimalComponent?._sparseCasesOn_1.else_eq	propext
 _private.ConcreteSpec.Spec.ProjectPolicy.0.ConcreteSpec.Project.decimalComponent?.eq_1	propext
 _private.ConcreteSpec.Spec.ProjectPolicy.0.ConcreteSpec.Project.decimalComponent?.eq_2	propext
@@ -12139,10 +12114,6 @@ _private.ConcreteSpec.Spec.ProjectPolicy.0.ConcreteSpec.Project.instDecidableLan
 _private.ConcreteSpec.Spec.ProjectPolicy.0.ConcreteSpec.Project.instDecidableLanguagePinAccepted.match_4.eq_2	
 _private.ConcreteSpec.Spec.ProjectPolicy.0.ConcreteSpec.Project.selectLanguage.match_1.eq_1	propext
 _private.ConcreteSpec.Spec.ProjectPolicy.0.ConcreteSpec.Project.selectLanguage.match_1.eq_2	propext
-_private.ConcreteSpec.Spec.ProjectPolicy.0.ConcreteSpec.Project.tableMatches.eq_1	
-_private.ConcreteSpec.Spec.ProjectPolicy.0.ConcreteSpec.Project.tableMatches.eq_2	
-_private.ConcreteSpec.Spec.ProjectPolicy.0.ConcreteSpec.Project.tableMatches.match_1.eq_1	
-_private.ConcreteSpec.Spec.ProjectPolicy.0.ConcreteSpec.Project.tableMatches.match_1.eq_2	
 _private.ConcreteSpec.Spec.ProjectPolicy.0.List.any.match_1.eq_1	
 _private.ConcreteSpec.Spec.ProjectPolicy.0.List.any.match_1.eq_2	
 _private.ConcreteSpec.Spec.Rep.0.ConcreteSpec.Rep.Ty.size.match_3.eq_1	

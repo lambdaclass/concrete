@@ -82,6 +82,11 @@ example : (validateRule ⟨``Manifest.SyntaxAccepted, 3⟩).isSome ∧
     (validateRule ⟨``Manifest.SyntaxAccepted, 1⟩).isNone ∧
     ⟨``Manifest.SyntaxAccepted, 1⟩ ∈ retiredRuleIds ∧
     ⟨``Manifest.SyntaxAccepted, 2⟩ ∈ retiredRuleIds := by decide
+-- The pin selects the whole manifest schema, so per-table schema revisions are retired without a
+-- successor (converged pin design, item 2).
+example : (validateRule ⟨`ConcreteSpec.Project.TableVersionsAccepted, 1⟩).isNone ∧
+    ⟨`ConcreteSpec.Project.TableVersionsAccepted, 1⟩ ∈ retiredRuleIds ∧
+    (referenceRule `ConcreteSpec.Project.TableVersionsAccepted).isNone := by decide
 
 -- A literal-range or generic admission example cannot stand in for OWN-5.
 example : ((rulesForSlice ⟨0⟩).getD []).any
