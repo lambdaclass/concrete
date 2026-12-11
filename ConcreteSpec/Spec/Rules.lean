@@ -127,15 +127,31 @@ def validateRule (rule : RuleId) : Option RegisteredRule :=
 def referenceRule (name : Lean.Name) : Option RegisteredRule :=
   (registeredRules.find? (fun rule => rule.name == name)).bind validateRule
 
-/-- Rule references required for the slice's conformance coverage, in registry order.
-An unregistered slice has no coverage claim. -/
+/-- The rule identities slice 1 adds to slice 0's: the ownership, wildcard, abort-readiness and
+whole-program admission rules its refusals cite (`StageInterface.CoreContext.rule` for the
+returning and aborting contexts), the struct declaration rule of its preparation, and the
+mandatory language-rules pin with its value rule (R-0603). -/
+def slice1Rules : List RuleId :=
+  [⟨``OwnershipRule.FreshBinder, 1⟩, ⟨``OwnershipRule.FreshPattern, 1⟩,
+   ⟨``OwnershipRule.ReadAllowed, 1⟩, ⟨``OwnershipRule.ReturnDischarged, 1⟩,
+   ⟨``WildcardPermitted, 1⟩, ⟨``AbortReady, 1⟩, ⟨``ProgramPermitted, 1⟩,
+   Surface1.structDeclaredRule, Project.languagePinRule,
+   Project.Manifest.languageRulesVersionValueRule]
+
+/-- Rule references required for the slice's conformance coverage. Coverage is cumulative: slice 1
+requires slice 0's rules, in their order, and then its own additions. An unregistered slice has
+no coverage claim. -/
 def rulesForSlice (slice : SliceId) : Option (List RegisteredRule) :=
   if slice.n.val = 0 then
     some (slice0Rules.attach.map fun entry =>
       ⟨entry.val, List.mem_append_left _ (List.mem_append_right _ entry.property)⟩)
+  else if slice.n.val = 1 then
+    have registered : ∀ rule ∈ slice0Rules ++ slice1Rules, rule ∈ registeredRules := by decide
+    some ((slice0Rules ++ slice1Rules).attach.map fun entry =>
+      ⟨entry.val, registered _ entry.property⟩)
   else none
 
-/-- Missing conformance coverage in registry order. Coverage is revision-specific. -/
+/-- Missing conformance coverage, in the order of `rulesForSlice`. Coverage is revision-specific. -/
 def missingRules (slice : SliceId) (exercised : List RegisteredRule) :
     Option (List RegisteredRule) :=
   (rulesForSlice slice).map fun rules =>

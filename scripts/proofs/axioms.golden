@@ -4230,6 +4230,8 @@ ConcreteSpec.Core.refChain.eq_3
 ConcreteSpec.Core.refChain.eq_def	
 ConcreteSpec.Core.resultSatisfies_iff	Quot.sound propext
 ConcreteSpec.Core.rulesForSlice._proof_1	
+ConcreteSpec.Core.rulesForSlice._proof_2	Quot.sound propext
+ConcreteSpec.Core.rulesForSlice._proof_3	
 ConcreteSpec.Core.sameInt._sparseCasesOn_1.else_eq	propext
 ConcreteSpec.Core.sameInt._sparseCasesOn_2.else_eq	propext
 ConcreteSpec.Core.sameInt.eq_1	propext

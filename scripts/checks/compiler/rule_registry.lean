@@ -92,6 +92,13 @@ example : (validateRule ⟨`ConcreteSpec.Project.TableVersionsAccepted, 1⟩).is
 example : ((rulesForSlice ⟨0⟩).getD []).any
     (fun rule => rule.val.name == `ConcreteSpec.Core.Slice0Rules.LocalsUsed) = true := by decide
 
+-- Slice 1's coverage claim is cumulative, and slice 0's examples alone leave the linear component's
+-- rules and the language-rules pin unexercised.
+example : ((rulesForSlice ⟨1⟩).getD []).length = slice0Rules.length + slice1Rules.length ∧
+    ((rulesForSlice ⟨0⟩).getD []).all (fun rule => ((rulesForSlice ⟨1⟩).getD []).any (·.val == rule.val)) ∧
+    ((missingRules ⟨1⟩ ((rulesForSlice ⟨0⟩).getD [])).getD []).map (·.val) = slice1Rules := by
+  decide
+
 private def storageFacts (profile : Profile) (ty : IntTy) : Option (Nat × Nat × ByteOrder) :=
   match query profile (.integer ty) with
   | some (.stored storage) => some (storage.byteSize, storage.align, storage.byteOrder)
