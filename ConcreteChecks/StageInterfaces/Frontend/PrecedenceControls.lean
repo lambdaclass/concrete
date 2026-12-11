@@ -1593,18 +1593,19 @@ theorem scaling_200_bindings_linear_budget :
 private def bytesWith (prefixStr : String) (bad : List UInt8) (suffixStr : String) : ByteArray :=
   ⟨prefixStr.toUTF8.data ++ bad.toArray ++ suffixStr.toUTF8.data⟩
 
--- 1. Leading UTF-8 BOM before a valid program -> `Lexed@2` (`.encoding .bom`) at [0,1) 1:1.
+-- 1. Leading UTF-8 BOM before a valid program -> `Lexed@2` (`.encoding .bom`) at [0,3) 1:1, the
+-- whole scalar.
 theorem decoder_interruption_1_leading_bom :
     LexRefusalPrecedence (bytesWith "" [0xEF, 0xBB, 0xBF] "fn main() -> u8 { return 42; }")
-      (.lexical (.encoding .bom) ⟨0, 1, 1, 1, ⟨0⟩⟩)
+      (.lexical (.encoding .bom) ⟨0, 3, 1, 1, ⟨0⟩⟩)
       ⟨``Slice0Rules.Lexed, 2⟩ :=
   lexRefusalPrecedence_of_sparse
     (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel) rfl
 
--- 2. Embedded UTF-8 BOM after syntax error `;` -> `Lexed@2` (`.encoding .bom`) at [27,28) 1:28.
+-- 2. Embedded UTF-8 BOM after syntax error `;` -> `Lexed@2` (`.encoding .bom`) at [27,30) 1:28.
 theorem decoder_interruption_2_embedded_bom_beats_parse :
     LexRefusalPrecedence (bytesWith r"fn main() -> u8 { return ; " [0xEF, 0xBB, 0xBF] " }")
-      (.lexical (.encoding .bom) ⟨27, 28, 1, 28, ⟨0⟩⟩)
+      (.lexical (.encoding .bom) ⟨27, 30, 1, 28, ⟨0⟩⟩)
       ⟨``Slice0Rules.Lexed, 2⟩ :=
   lexRefusalPrecedence_of_sparse
     (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel) rfl

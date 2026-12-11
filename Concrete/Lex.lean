@@ -1990,9 +1990,17 @@ private def unrecognizedToken (fileId : ConcreteSpec.Core.FileId) (pos : Positio
   | [39] => literalFailure fileId pos input 1 1 (.byte .unterminated)
   | _ => lexFailure fileId pos input .character
 
+/-- The bytes an encoding refusal covers: the whole scalar for a refused U+FEFF (`EF BB BF`, the
+same three bytes the manifest's syntax refusal cites for a byte-order mark), otherwise the byte the
+decoder stopped at. -/
+private def encodingWidth : DecodeReason → Nat
+  | .bom => 3
+  | _ => 1
+
 private def encodingFailure (src : ByteArray) (fileId : ConcreteSpec.Core.FileId) (error : DecodeError) : Refusal :=
   let pos : Position := (src.data.toList.take error.offset).foldl (fun p b => p.advanceByte b.toNat) {}
-  let stop := (src.data[error.offset]?.map (fun b => pos.advanceByte b.toNat)).getD pos
+  let stop := ((src.data.toList.drop error.offset).take (encodingWidth error.reason)).foldl
+    (fun p b => p.advanceByte b.toNat) pos
   .source (.lexical (.encoding error.reason) (pos.span stop fileId))
 
 private def nextToken (fileId : ConcreteSpec.Core.FileId) (input : List Nat) (pos : Position) :

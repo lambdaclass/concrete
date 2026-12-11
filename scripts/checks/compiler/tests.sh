@@ -884,7 +884,7 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
       'syntax:1979-05-27T07:32:60Z' 'syntax:2016-12-31T23:59:60+01:00' 'syntax:2023-02-29' \
       pin_gate_float pin_gate_datetime pin_gate_leap pin_gate_array pin_gate_array_table pin_float array_table \
       malformed comment quote_after_key quote_value triple_key array_eof array_depth array_comment \
-      depth 'depth:"' 'depth:""' 'depth:"""' size encoding directory symlink; do
+      depth 'depth:"' 'depth:""' 'depth:"""' size encoding bom directory symlink; do
     project_file="$project_dir/Concrete.toml"
     case "$manifest_case" in
       policy)
@@ -1012,6 +1012,11 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
       encoding)
         printf 'x=\377' >"$project_file"
         expected='Concrete.toml must be UTF-8' ;;
+      bom)
+        # A byte-order mark is cited as its whole scalar, as a source file's Lexed@2 refusal cites
+        # it (scripts/checks/compiler/refusal_cli.py, bom.con: bytes 0..3).
+        printf '\357\273\277'"$pin" >"$project_file"
+        expected='Concrete.toml is malformed' ;;
       directory)
         mkdir "$project_file"
         expected='cannot read Concrete.toml (expected a regular file)' ;;
@@ -1061,12 +1066,13 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
       depth|depth:*) span=34..35; rule=DepthAccepted; revision=3 ;;
       size) span=65536..65537; rule=SizeAccepted ;;
       encoding) span=2..3; rule=EncodingAccepted ;;
+      bom) span=0..3; rule=SyntaxAccepted; revision=3 ;;
     esac
     if [ -n "$rule" ]; then expected+=" [rule $namespace.$rule@$revision, Concrete.toml, bytes $span]"; fi
     case "$manifest_case" in
       directory|symlink) code=READ ;;
       array_depth|depth:*) code=DEPTH ;;
-      malformed|comment|quote_after_key|quote_value|triple_key|array_eof|array_comment|budget_duplicate|pin_duplicate|integer:*|syntax:*|pin_gate_leap)
+      malformed|comment|quote_after_key|quote_value|triple_key|array_eof|array_comment|budget_duplicate|pin_duplicate|integer:*|syntax:*|pin_gate_leap|bom)
         code=SYNTAX ;;
       pin_missing|pin_unsupported|pin_gate|pin_gate_float|pin_gate_datetime|pin_gate_array|pin_gate_array_table) code=PIN ;;
       pin_value|pin_type|pin_float|pin_gate_value|budget_value|budget_string|budget_type:*) code=VALUE ;;

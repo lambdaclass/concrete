@@ -23,7 +23,7 @@ cases = [
     ("main.con", r"return '\q';", "Slice0Rules.Lexed@2", "file 0", "27..28", "invalid byte escape (113)"),
     ("main.con", "return '!\0", "Slice0Rules.Lexed@2", "file 0", "27..28", "invalid source"),
     ("main.con", "return 1i\0", "Slice0Rules.Lexed@2", "file 0", "27..28", "invalid source"),
-    ("main.con", "\ufeffreturn 42;", "Slice0Rules.Lexed@2", "file 0", "18..19", "invalid source"),
+    ("main.con", "\ufeffreturn 42;", "Slice0Rules.Lexed@2", "file 0", "18..21", "invalid source"),
     ("main.con", "return 42u8;", "Slice0Rules.ExpectedTypeLiteral@1", "file 0", "25..29", ""),
     ("main.con", "return 0x;", "Slice0Rules.Lexed@2", "file 0", "27..28", "missing digits"),
     ("main.con", "return '!x';", "Slice0Rules.Lexed@2", "file 0", "27..28", "unterminated byte literal"),
@@ -47,8 +47,9 @@ with TemporaryDirectory() as work:
                 or not result.stderr.rstrip().endswith(citation) or detail not in result.stderr):
             failures.append(f"{path} ({body}): expected {detail} {citation}, got {result.stderr.strip()}")
     raw_refusals = [
+        # A byte-order mark is cited as its whole scalar, as Concrete.toml's refusal cites it.
         ("bom.con", b"\xef\xbb\xbffn main() -> u8 { return 42; }\n",
-         "Slice0Rules.Lexed@2", "file 0", "0..1", "invalid source"),
+         "Slice0Rules.Lexed@2", "file 0", "0..3", "invalid source"),
         ("bad_utf8.con", b"\xff\n",
          "Slice0Rules.Lexed@2", "file 0", "0..1", "invalid source"),
     ]
