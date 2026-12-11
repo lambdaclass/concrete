@@ -38,11 +38,11 @@ What the page says, and where each part comes from:
   invocation, runner or record fails the gate until the entry is revised. Every named CI job must
   be a line of `required-checks.txt` and every named path must exist.
 
-The page is plain text, not Markdown: one page is a fixed geometry (`pageLines` lines of at most
+The page is plain text, not Markdown: its budget is a fixed geometry (`pageLines` lines of at most
 `pageColumns` characters), which Markdown reflows. Its premise lines are the catalog statements
-verbatim, including `P_stderr_exit`'s, which names declarations that Markdown prose may only point
-to (the R-0754 pointer rule of `scripts/checks/lib/doc_links.py`); that rule targets hand-written
-restatements that drift, and this page is regenerated from the catalog and gated against it.
+verbatim, and one of them names declarations that Markdown prose may only point to (the R-0754
+pointer rule of `scripts/checks/lib/doc_links.py`); that rule targets hand-written restatements
+that drift, and this page is regenerated from the catalog and gated against it.
 -/
 
 namespace ConcreteChecks.TrustReport
