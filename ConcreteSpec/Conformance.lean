@@ -254,14 +254,14 @@ def decodeManifest (manifest : String) : Except Project.Manifest.Refusal Project
   Project.Manifest.decodeWith Project.Manifest.schemaV0_1Slice1 manifest
 
 /-- Whether the manifest decoder gives a manifest the expected outcome: `some` the verdict when
-the manifest decides the case (a refusal, which must be the expected one, or an accepted manifest
-whose policy is not the expected one), `none` when the manifest is accepted with the expected
+the manifest decides the case (a refusal, which must be the expected one with no expected policy,
+or an accepted manifest whose policy is not the expected one), `none` when the manifest is accepted with the expected
 policy and the source decides the case. -/
 def manifestHolds (manifest : String) (policy : Option Policy) (expected : Expectation) :
     Option Bool :=
   match decodeManifest manifest, expected with
   | .error refusal, .refused rule kind primary [] =>
-    some (refusal.rule == rule.val && manifestKind refusal == kind && primary.file == .manifest &&
+    some (policy.isNone && refusal.rule == rule.val && manifestKind refusal == kind && primary.file == .manifest &&
       refusal.span.start == primary.start && refusal.span.stop == primary.stop)
   | .error _, _ => some false
   | .ok settings, _ =>
@@ -401,9 +401,12 @@ def slice1Unexercisable : List (RuleId × String) :=
     "a policy clause is judged against R-0575's per-function facts, which slice 1 does not yet derive")]
 
 /-- The rules slice 1's suite must exercise: the slice's registry segment (`Core.slice1Rules`), in
-order, without the unexercisable ones. -/
+order, without the unexercisable ones, then the manifest item rule at the revision that judges
+slice 1's `[policy]` table (`Manifest.schemaItemRule`, `SchemaItemKnown@4`), which is registered
+with the manifest rules rather than in the segment. -/
 def slice1Required : List RuleId :=
-  Core.slice1Rules.filter fun rule => !(slice1Unexercisable.any (·.1 == rule))
+  Core.slice1Rules.filter (fun rule => !(slice1Unexercisable.any (·.1 == rule))) ++
+    [Project.Manifest.schemaItemRule]
 
 /-- The required rules a set of executed refusal citations leaves unexercised, in order. -/
 def slice1Missing (exercised : List RuleId) : List RuleId :=

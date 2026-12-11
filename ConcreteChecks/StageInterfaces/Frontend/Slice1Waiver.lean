@@ -2,12 +2,14 @@ import ConcreteSpec.Spec.Slice1Checker
 
 /-! The Slice 1 Core checker with one guard occurrence waived, for the mutation controls (R-0499).
 
-A rule-breaking mutant isolates its obligation when waiving the one guard occurrence its first
-refusal reports, with that guard's ordinary effect, leaves a program every other obligation admits.
-`checkBodyW` is the Core body checker (`checkCoreBodyWith`, `ConcreteSpec/Spec/Slice1Checker.lean`)
-instrumented with a `Waiver`; `checkBodyW_none` proves that with nothing waived it is that checker,
-on every body, so a waived run differs from the real checker only at the waived occurrence, whose
-effect each constructor of `Waiver` states. -/
+A rule-breaking mutant isolates its obligation when waiving the one guard occurrence and failed
+condition its first refusal reports, with that guard's ordinary effect, leaves a program every
+other obligation admits. `checkBodyW` is the Core body checker (`checkCoreBodyWith`,
+`ConcreteSpec/Spec/Slice1Checker.lean`) instrumented with a `Waiver`; `checkBodyW_none` proves
+that with nothing waived it is that checker, on every body, so a waived run differs from the real
+checker only at the waived occurrence, whose effect each constructor of `Waiver` states. A read
+waiver names the statement, the operand slot, the binding and the one `ReadAllowed` condition, so
+a read that fails two conditions (a copy of a moved linear local) still fails the other. -/
 
 namespace ConcreteChecks.StageInterfaces.Frontend.Slice1Waiver
 
@@ -15,13 +17,24 @@ open ConcreteSpec
 open ConcreteSpec.Core (AList)
 open ConcreteSpec.Admission (Reason Refusal Discharge Fault)
 
+/-- The condition of `ReadAllowed` a read fails, in the order `useAtom` checks them. -/
+inductive ReadCause where
+  /-- The local is not live: it was moved. -/
+  | moved
+  /-- A copy of a local whose type is not `Copy`. -/
+  | copyOfLinear
+  /-- A move of a local whose type is `Copy`. -/
+  | moveOfCopy
+  deriving DecidableEq
+
 /-- One guard occurrence to waive, with its ordinary effect. Positions are Core positions: a
 statement's index, or the body's length for the terminator. -/
 inductive Waiver where
   | none
-  /-- `ReadAllowed` on the read of `x` at `position` (a moved local, a copy of a linear local or
-  a move of a `Copy` local): the read marks `x` used, and a `move` also consumes it. -/
-  | read (position : Nat) (x : Var)
+  /-- Condition `cause` of `ReadAllowed` on the read of `x` in operand `slot` at `position`. A
+  waived `moved` lets the read proceed as a read of a live local, so its mode is still checked; a
+  waived mode check reads with the mode written: a copy marks `x` used, a move also consumes it. -/
+  | read (position slot : Nat) (x : Var) (cause : ReadCause)
   /-- `WildcardPermitted` at `position`: the value is dropped. -/
   | discard (position : Nat)
   /-- The arithmetic evidence of the statement at `position` (`ProgramPermitted`): the operation
@@ -36,9 +49,9 @@ inductive Waiver where
 
 namespace Waiver
 
-def reads : Waiver → Nat → Var → Bool
-  | .read p x, position, y => p == position && x == y
-  | _, _, _ => false
+def reads : Waiver → Nat → Nat → ReadCause → Var → Bool
+  | .read p s x c, position, slot, cause, y => p == position && s == slot && c == cause && x == y
+  | _, _, _, _, _ => false
 
 def discards : Waiver → Nat → Bool
   | .discard p, position => p == position
@@ -56,39 +69,42 @@ def uses : Waiver → Var → Bool
   | .used x, y => x == y
   | _, _ => false
 
-/-- The waiver of the guard occurrence a refusal reports, if it is one a waiver can lift. -/
+/-- The waiver of exactly the guard occurrence and failed condition a refusal reports, if it is
+one a waiver can lift. -/
 def ofRefusal : Refusal → Option Waiver
-  | .atPosition k _ (.movedBinding x) | .atPosition k _ (.copyOfLinear x)
-  | .atPosition k _ (.moveOfCopy x) => some (.read k x)
-  | .atPosition k _ (.discardLinear _) => some (.discard k)
-  | .atPosition k _ .additionOverflowUnproven => some (.evidence k)
-  | .atPosition _ _ (.liveLinearBinding x) => some (.live x)
-  | .atPosition _ _ (.unusedBinding x) => some (.used x)
+  | .atPosition k (.operand s) (.movedBinding x) => some (.read k s x .moved)
+  | .atPosition k (.operand s) (.copyOfLinear x) => some (.read k s x .copyOfLinear)
+  | .atPosition k (.operand s) (.moveOfCopy x) => some (.read k s x .moveOfCopy)
+  | .atPosition k .binder (.discardLinear _) => some (.discard k)
+  | .atPosition k .operation .additionOverflowUnproven => some (.evidence k)
+  | .atPosition _ .operation (.liveLinearBinding x) => some (.live x)
+  | .atPosition _ .operation (.unusedBinding x) => some (.used x)
   | _ => Option.none
 
 end Waiver
 
-/-- `useAtom` with the liveness and mode checks of the reads `waived` names lifted. -/
-def useAtomW (waived : Var → Bool) (Δ : Decls) (Γ : Ctx) : Atom → Except Reason Ctx
+/-- `useAtom` with the conditions `waived` names lifted for this operand. -/
+def useAtomW (waived : ReadCause → Var → Bool) (Δ : Decls) (Γ : Ctx) : Atom → Except Reason Ctx
   | .int _ _ | .bool _ => .ok Γ
   | .copy x => match AList.lookup Γ x with
     | some e =>
-      if e.live then
-        if e.ty.isCopy Δ then .ok (ctxMark Γ x false)
-        else if waived x then .ok (ctxMark Γ x false) else .error (.copyOfLinear x)
-      else if waived x then .ok (ctxMark Γ x false) else .error (.movedBinding x)
+      if e.live || waived .moved x then
+        if e.ty.isCopy Δ || waived .copyOfLinear x then .ok (ctxMark Γ x false)
+        else .error (.copyOfLinear x)
+      else .error (.movedBinding x)
     | none => .error (.unknownBinding x)
   | .move x => match AList.lookup Γ x with
     | some e =>
-      if e.live then
-        if e.ty.isCopy Δ then (if waived x then .ok (ctxMark Γ x true) else .error (.moveOfCopy x))
+      if e.live || waived .moved x then
+        if e.ty.isCopy Δ && !waived .moveOfCopy x then .error (.moveOfCopy x)
         else .ok (ctxMark Γ x true)
-      else if waived x then .ok (ctxMark Γ x true) else .error (.movedBinding x)
+      else .error (.movedBinding x)
     | none => .error (.unknownBinding x)
 
-def readAtomsW (waived : Var → Bool) (Δ : Decls) (Γ : Ctx) (slot : Nat) : List Atom → Except Fault Ctx
+def readAtomsW (waived : Nat → ReadCause → Var → Bool) (Δ : Decls) (Γ : Ctx) (slot : Nat) :
+    List Atom → Except Fault Ctx
   | [] => .ok Γ
-  | a :: as => match useAtomW waived Δ Γ a with
+  | a :: as => match useAtomW (waived slot) Δ Γ a with
     | .ok Γ₁ => readAtomsW waived Δ Γ₁ (slot + 1) as
     | .error reason => .error (.operand slot, reason)
 
@@ -128,7 +144,7 @@ def checkEndW (w : Waiver) (position : Nat) (Δ : Decls) (Γ : Ctx) : Terminator
   | .abort _ => (finishChecksW w Δ false Γ).mapError ((.operation, ·))
   | .ret r => do
     requireExprType Δ Γ.tys (.scalar (.int .u8)) (.atom r)
-    let next ← (useAtomW (w.reads position) Δ Γ r).mapError ((.operand 0, ·))
+    let next ← (useAtomW (w.reads position 0) Δ Γ r).mapError ((.operand 0, ·))
     (finishChecksW w Δ true next).mapError ((.operation, ·))
 
 def checkBodyW (w : Waiver) (policy : ArithmeticPolicy) (Δ : Decls) (Γ : Ctx) (position : Nat) :
@@ -145,16 +161,19 @@ def checkBodyW (w : Waiver) (policy : ArithmeticPolicy) (Δ : Decls) (Γ : Ctx) 
 /-! ### With nothing waived, the instrumented checker is the Core checker -/
 
 theorem useAtomW_none (Δ : Decls) (Γ : Ctx) (a : Atom) :
-    useAtomW (fun _ => false) Δ Γ a = useAtom Δ Γ a := by
-  cases a <;> simp only [useAtomW, useAtom, Bool.false_eq_true, ↓reduceIte] <;> rfl
+    useAtomW (fun _ _ => false) Δ Γ a = useAtom Δ Γ a := by
+  cases a <;> simp only [useAtomW, useAtom, Bool.or_false, Bool.not_false, Bool.and_true] <;> rfl
 
 theorem readAtomsW_none (Δ : Decls) (Γ : Ctx) (slot : Nat) (as : List Atom) :
-    readAtomsW (fun _ => false) Δ Γ slot as = readAtoms Δ Γ slot as := by
+    readAtomsW (fun _ _ _ => false) Δ Γ slot as = readAtoms Δ Γ slot as := by
   induction as generalizing Γ slot with
   | nil => rfl
   | cons a as ih => simp only [readAtomsW, readAtoms, useAtomW_none, ih]; rfl
 
-private theorem reads_none (position : Nat) : Waiver.none.reads position = fun _ => false := rfl
+private theorem reads_none (position : Nat) :
+    Waiver.none.reads position = fun _ _ _ => false := rfl
+private theorem reads_none_slot (position slot : Nat) :
+    Waiver.none.reads position slot = fun _ _ => false := rfl
 private theorem discards_none (position : Nat) : Waiver.none.discards position = false := rfl
 private theorem evidences_none (position : Nat) : Waiver.none.evidences position = false := rfl
 private theorem lives_none (x : Var) : Waiver.none.lives x = false := rfl
@@ -181,7 +200,8 @@ theorem finishChecksW_none (Δ : Decls) (atReturn : Bool) (Γ : Ctx) :
 
 theorem checkEndW_none (position : Nat) (Δ : Decls) (Γ : Ctx) (ending : Terminator) :
     checkEndW .none position Δ Γ ending = checkEnd Δ Γ ending := by
-  cases ending <;> simp only [checkEndW, checkEnd, finishChecksW_none, reads_none, useAtomW_none]
+  cases ending <;> simp only [checkEndW, checkEnd, finishChecksW_none, reads_none_slot,
+    useAtomW_none]
 
 /-- With nothing waived, the instrumented checker is `checkCoreBodyWith`, on every body. -/
 theorem checkBodyW_none (policy : ArithmeticPolicy) (Δ : Decls) (Γ : Ctx) (position : Nat)
@@ -193,14 +213,20 @@ theorem checkBodyW_none (policy : ArithmeticPolicy) (Δ : Decls) (Γ : Ctx) (pos
 
 /-! ### Isolation -/
 
-/-- A program's first Core refusal is isolated: its declarations are admitted, the Core checker
-refuses its body, and waiving exactly the guard occurrence that refusal reports admits the body. -/
-def isolated (p : Program) : Bool :=
+/-- The first Core refusal of a program whose declarations are admitted, with the waiver of
+exactly the guard occurrence and failed condition it reports. -/
+def firstWaiver (p : Program) : Option (Refusal × Waiver) :=
   match checkDecls p.decls, checkCoreBody p.decls [] 0 p.body p.ending with
-  | .ok (), .error refusal =>
-    match Waiver.ofRefusal refusal with
-    | some w => (checkBodyW w .static p.decls [] 0 p.body p.ending).isOk
-    | Option.none => false
-  | _, _ => false
+  | .ok (), .error refusal => (Waiver.ofRefusal refusal).map (refusal, ·)
+  | _, _ => Option.none
+
+/-- A program's first Core refusal is isolated: its declarations are admitted, the Core checker
+refuses its body, and waiving exactly the guard occurrence and failed condition that refusal
+reports (for a read: its position, operand slot, binding and `ReadAllowed` condition) admits the
+body. -/
+def isolated (p : Program) : Bool :=
+  match firstWaiver p with
+  | some (_, w) => (checkBodyW w .static p.decls [] 0 p.body p.ending).isOk
+  | Option.none => false
 
 end ConcreteChecks.StageInterfaces.Frontend.Slice1Waiver

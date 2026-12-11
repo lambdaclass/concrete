@@ -922,6 +922,9 @@ private def runCase (c : Conformance.Case) : IO Unit := do
     expect "a planted wrong stack budget does not hold"
       (!{ c with policy := some { policy with maxStackBytes := some (policy.maxStackBytes.getD 0 + 1) } }.holds frontEnd)
     expect "a missing expected policy does not hold" (!{ c with policy := none }.holds frontEnd)
+  if c.manifest.isSome && c.policy.isNone && c.refusedRule?.isSome then
+    expect "a planted policy on a refused manifest does not hold"
+      (!{ c with policy := some ⟨[], none⟩ }.holds frontEnd)
   if let some manifest := c.manifest then
     if (Conformance.decodeManifest manifest).toBool = false then return
   let some input := load c.source | throw (IO.userError "source could not be loaded")
@@ -973,6 +976,31 @@ private def checkDecoderRefusals (text : String) : IO Unit := do
       line.replace "\"start\":31,\"stop\":32" "\"start\":32,\"stop\":31" else line))
   refused "an unknown policy clause"
     (text.replace "\"policy\":{\"clauses\":[]" "\"policy\":{\"clauses\":[\"no-alloc-planted\"]")
+  -- Metadata this reader does not read: each edits one header field.
+  let some header := lines[0]? | throw (IO.userError "the suite has no header")
+  let replaceHeader (old new : String) : String :=
+    "\n".intercalate (lines.set 0 (header.replace old new))
+  refused "an unsupported suite schema"
+    (replaceHeader s!"\"suite_schema\":{Conformance.suiteSchema}" "\"suite_schema\":99")
+  refused "an unsupported specification version"
+    (replaceHeader "\"spec_version\":\"" "\"spec_version\":\"9")
+  refused "an unsupported language-rules version"
+    (replaceHeader "\"language_rules_version\":\"" "\"language_rules_version\":\"9")
+  -- Policy lists: the same edit with distinct clauses in key order is accepted, so each refusal
+  -- below is the duplicate, the order or the range alone.
+  let budget := "\"policy\":{\"clauses\":[],\"max_stack_bytes\":8388608}"
+  let policy (clauses : String) (bytes : String) : String :=
+    text.replace budget s!"\"policy\":\{\"clauses\":[{clauses}],\"max_stack_bytes\":{bytes}}"
+  let accepted (label : String) (edited : String) : IO Unit := do
+    expect s!"{label}: the edit changes the text" (edited != text)
+    expect s!"{label} is read" (ConcreteChecks.Conformance.decode edited).toBool
+  accepted "two distinct clauses in key order" (policy "\"no-alloc\",\"no-blocking\"" "8388608")
+  accepted "the stack budget ceiling" (policy "" "9223372036854775807")
+  accepted "the least stack budget" (policy "" "1")
+  refused "a clause listed twice" (policy "\"no-alloc\",\"no-alloc\"" "8388608")
+  refused "clauses out of key order" (policy "\"no-blocking\",\"no-alloc\"" "8388608")
+  refused "a zero stack budget" (policy "" "0")
+  refused "a stack budget above the ceiling" (policy "" "9223372036854775808")
 
 /-- The rules a list of executed cases' refusals cite. -/
 private def cited (cases : List Conformance.Case) : List RuleId :=

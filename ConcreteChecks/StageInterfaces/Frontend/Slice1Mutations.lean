@@ -35,14 +35,19 @@ open Slice1FrontEnd (frontEnd frontEnd_eq_sparse)
 def case! (id : String) : Case :=
   (Slice1.cases.find? (·.id == id)).getD ⟨id, none, "", none, none, .returns 0⟩
 
-/-- The producer's Core program for a case's source, if the source parses and prepares. -/
-def coreProgram (parse : String → Option Surface1.SourceProgram) (id : String) : Option Program :=
-  match parse (case! id).source with
+/-- The producer's Core program for a source, if the source parses and prepares. -/
+def coreProgramOf (parse : String → Option Surface1.SourceProgram) (source : String) :
+    Option Program :=
+  match parse source with
   | some src =>
     match SurfacePreparation.prepareSurface1 src with
     | .ok p => some (AdmissionView.one p).program
     | .error _ => none
   | none => none
+
+/-- The producer's Core program for a case's source. -/
+def coreProgram (parse : String → Option Surface1.SourceProgram) (id : String) : Option Program :=
+  coreProgramOf parse (case! id).source
 
 /-- A mutation pair holds: the mutant is a case of the suite whose base is `base`, both hold
 through the registered front end, and the mutant's first refusal is isolated on its producer
@@ -125,6 +130,31 @@ theorem live_at_return_not_isolated :
           | _ => false
         | _ => false) = some true := by
   rw [frontEnd_eq_sparse]; refine ⟨?_, ?_, ?_⟩ <;> decide +kernel
+
+/-- A read failing two conditions of `ReadAllowed`: `let S {} = t;` copies the linear `t` after it
+was moved (the round-3 review's probe). Its first refusal is the moved read, at statement 2,
+operand 0; waiving exactly that condition leaves the copy of a linear local refused on the same
+operand, so the program is not isolated. A read waiver that named only the statement and the
+binding would admit it. -/
+def movedCopySource : String := r"struct S {}
+fn main() -> u8 {
+  let t: S = S {};
+  let S {} = move t;
+  let S {} = t;
+  abort();
+}
+"
+
+theorem moved_copy_not_isolated :
+    (coreProgramOf frontEnd movedCopySource).map (fun p =>
+      match Slice1Waiver.firstWaiver p with
+      | some (.atPosition 2 (.operand 0) (.movedBinding x), w) =>
+        !isolated p &&
+          match Slice1Waiver.checkBodyW w .static p.decls [] 0 p.body p.ending with
+          | .error (.atPosition 2 (.operand 0) (.copyOfLinear y)) => x == y
+          | _ => false
+      | _ => false) = some true := by
+  rw [frontEnd_eq_sparse]; decide +kernel
 
 /-- Refused at preparation, citing `StructDeclared` at the pattern's struct name. -/
 theorem unknown_destructure : (case! "unknown-destructure").holds frontEnd = true := by

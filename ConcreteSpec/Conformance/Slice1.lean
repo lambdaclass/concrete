@@ -30,12 +30,14 @@ admits. The kernel checks this for every source mutant through the producer's Co
 * `overflow` (base `addition`): `200 + 56` has no evidence that it fits `u8` (`ProgramPermitted`).
   Waived, as under the runtime arithmetic policy, the program is admitted and traps.
 * Manifest mutants of `pinned` and `stack-budget` edit one manifest line and keep the source:
-  a missing pin, a noncanonical pin, the reserved `[assumptions]` table, an alias key, a clause
-  that is not a boolean and a zero stack budget. Each fails exactly one schema rule: the decoder
-  stops at its first refusal, and the edited line is the only item the base does not have.
+  the reserved `[assumptions]` table (`SchemaItemKnown`), an alias key (`SchemaItemKnown`), a
+  clause that is not a boolean (`PolicyClauseValueAccepted`) and a zero stack budget
+  (`MaxStackBytesAccepted`). The kernel checks for each that waiving exactly the guard occurrence
+  its refusal reports gives a manifest the decoder accepts
+  (`ConcreteChecks/Conformance/Slice1ManifestMutations.lean`, `ManifestWaiver.isolated`).
 
-**Refusals no one-line edit isolates in slice 1.** Two refused cases have no base, because no
-slice 1 program fails their obligation alone:
+**Refusals no one-line edit isolates in slice 1.** Four refused cases have no base, because no
+slice 1 program or manifest fails their obligation alone:
 
 * `live-at-return`: a linear local live at `return` fails `ReturnDischarged`'s consumption clause,
   and also its use clause. Slice 1's structs are empty and linear, so every read of a linear local
@@ -46,6 +48,10 @@ slice 1 program fails their obligation alone:
   `S {}` and then destructured or annotated), so an undeclared struct
   (`Surface1.StructDeclared`) fails at every reference, and renaming one reference instead makes
   the types disagree.
+* `missing-pin` and `noncanonical-pin`: the pin selects the whole schema, and the schema reads the
+  document's pin, so with either pin guard waived the decoder still refuses the manifest as
+  missing its pin. The kernel checks both (`missing_pin_not_isolated`,
+  `noncanonical_pin_not_isolated`).
 
 The suite has no admitted case with a predictable-policy clause set to `true`: whether a program
 satisfies one is judged against R-0575's per-function facts, which slice 1 does not yet derive
@@ -256,9 +262,10 @@ fn main() -> u8 {
 " (.refused (reg Surface1.structDeclaredRule) "unknown-struct" (src 41 42) []),
    -- The manifest: the language-rules pin, then slice 1's `[policy]` table.
    ⟨"pinned", none, additionSource, some pinnedManifest, some ⟨[], none⟩, .returns 42⟩,
-   manifestRefused "missing-pin" (some "pinned") ""
+   -- Refusals no one-line edit isolates (see the module header).
+   manifestRefused "missing-pin" none ""
      (.refused (reg Project.languagePinRule) "missing-pin" (toml 0 0) []),
-   manifestRefused "noncanonical-pin" (some "pinned") "language-rules-version = \"0.01\"\n"
+   manifestRefused "noncanonical-pin" none "language-rules-version = \"0.01\"\n"
      (.refused (reg Project.Manifest.languageRulesVersionValueRule) "language-rules-version-value"
        (toml 25 31) []),
    manifestRefused "assumptions-reserved" (some "pinned")
@@ -291,5 +298,12 @@ theorem suite_wellFormed : suite.wellFormed = true := by decide
 semantics gives is the runner's check (`scripts/checks/compiler/slice1_driver.lean`) and, for the
 source cases, the kernel's (`ConcreteChecks/StageInterfaces/Frontend/Slice1Mutations.lean`). -/
 theorem suite_cites_required : slice1Missing suite.refusedRules = [] := by decide
+
+/-- The coverage check requires `SchemaItemKnown@4`: without the refusals citing it, it is the
+one rule missing. -/
+theorem coverage_requires_schemaItem :
+    slice1Missing (Suite.refusedRules ⟨1, cases.filter
+      (·.refusedRule? != some Project.Manifest.schemaItemRule)⟩) =
+      [Project.Manifest.schemaItemRule] := by decide
 
 end ConcreteSpec.Conformance.Slice1

@@ -18,12 +18,16 @@ clause spelled as its `[policy]` key, and `expect` is tagged:
 `{"end":true}`. Every object is compressed with its keys in sorted order, so the bytes are a
 function of the Lean data. `decode` reads the same records back and refuses a line that is not
 the canonical compressed form of the record it parses to, which refuses duplicate keys (the parser
-keeps one of them), unsorted keys and extra whitespace. -/
+keeps one of them), unsorted keys and extra whitespace. It also refuses a header whose suite
+schema, specification version or language-rules version it does not read, a policy listing a
+clause twice or out of `PolicyKey.all` order, and a stack budget the manifest decoder would refuse
+(zero or above `Manifest.maxStackBytesMax`). -/
 
 namespace ConcreteChecks.Conformance
 open Lean
 open ConcreteSpec.Conformance
 open ConcreteSpec.Core (RuleId RegisteredRule)
+open ConcreteSpec.Project.Manifest (PolicyKey)
 
 def spanJson (s : Span) : Json :=
   Json.mkObj [("file", s.file.name), ("start", s.start), ("stop", s.stop)]
@@ -42,15 +46,15 @@ def expectJson : Expectation → Json
 
 private def optional (value : Option String) : Json := (value.map Json.str).getD Json.null
 
-/-- The clauses a decoded policy can require, each spelled as the `[policy]` key that requires it. -/
-def clauseNames : List (String × ConcreteSpec.Project.Clause) :=
-  [("no-alloc", .noAlloc), ("no-blocking", .noBlocking), ("no-foreign-calls", .noForeignCalls),
-   ("terminates", .terminates), ("stack-bound", .stackBound)]
+/-- The `[policy]` key whose `true` requires a clause (`Manifest.PolicyKey.clause?`). The stack
+budget is not a decoded clause (`Policy.maxStackBytes` carries it), so `.maxStackBytes` has no key
+here and the reader refuses its rendering. -/
+def clauseKey? (clause : ConcreteSpec.Project.Clause) : Option PolicyKey :=
+  PolicyKey.all.find? (·.clause? == some clause)
 
-/-- A clause's spelling. The stack budget is not a decoded clause (`Policy.maxStackBytes` carries
-it), so `.maxStackBytes` has no key spelling here and the reader refuses its rendering. -/
+/-- A clause's spelling: its key's (`Manifest.PolicyKey.spelling`). -/
 def clauseName (clause : ConcreteSpec.Project.Clause) : String :=
-  ((clauseNames.find? (·.2 == clause)).map (·.1)).getD s!"unspelled {repr clause}"
+  ((clauseKey? clause).map (·.spelling)).getD s!"unspelled {repr clause}"
 
 def policyJson : Option Policy → Json
   | none => Json.null
@@ -132,12 +136,22 @@ def decodePolicy (j : Json) : Except String (Option Policy) := do
   closed j ["clauses", "max_stack_bytes"]
   let clauses ← (← (← j.getObjVal? "clauses").getArr?).toList.mapM fun c => do
     let name ← c.getStr?
-    match clauseNames.lookup name with
+    match (PolicyKey.ofSpelling? name).bind PolicyKey.clause? with
     | some clause => pure clause
     | none => throw s!"unknown clause {name}"
+  -- A decoded policy lists each required clause once, in `PolicyKey.all` order
+  -- (`Manifest.schemaV0_1At`): a repeated or reordered list is not that list.
+  unless clauses == PolicyKey.all.filterMap (fun key => key.clause?.filter (· ∈ clauses)) do
+    throw s!"the clauses are not distinct and in policy key order: {clauses.map clauseName}"
   let stack ← match ← j.getObjVal? "max_stack_bytes" with
     | .null => pure none
-    | n => some <$> n.getNat?
+    | n => do
+      let bytes ← n.getNat?
+      -- The range the manifest decoder accepts (`Manifest.maxStackBytes?`).
+      unless ConcreteSpec.Project.Manifest.maxStackBytes? (.integer bytes) == some bytes do
+        throw s!"max_stack_bytes {bytes} is outside 1 through \
+          {ConcreteSpec.Project.Manifest.maxStackBytesMax}"
+      pure (some bytes)
   return some ⟨clauses, stack⟩
 
 /-- A decoded case and the rules its record lists, each registered at its revision. -/
@@ -162,11 +176,22 @@ structure Header where
   cases : Nat
   deriving DecidableEq
 
+/-- Read the header, refusing a suite schema, specification version or language-rules version
+other than the ones this reader's records follow (`suiteSchema`, `Core.specVersion`,
+`Project.supportedLanguage`): such a suite's records may mean something else. -/
 def decodeHeader (j : Json) : Except String Header := do
   closed j ["kind", "suite_schema", "spec_version", "language_rules_version", "slice", "cases"]
   unless (← str j "kind") == "header" do throw "expected the header record"
-  return ⟨← nat j "suite_schema", ← str j "spec_version", ← str j "language_rules_version",
-    ← nat j "slice", ← nat j "cases"⟩
+  let header : Header := ⟨← nat j "suite_schema", ← str j "spec_version",
+    ← str j "language_rules_version", ← nat j "slice", ← nat j "cases"⟩
+  unless header.suiteSchema == suiteSchema do
+    throw s!"unsupported suite schema {header.suiteSchema} (this reader reads {suiteSchema})"
+  let spec := ConcreteSpec.Core.specVersion
+  unless header.specVersion == s!"{spec.major}.{spec.minor}" do
+    throw s!"unsupported specification version {header.specVersion}"
+  unless header.languageRulesVersion == ConcreteSpec.Project.supportedLanguage.canonical do
+    throw s!"unsupported language-rules version {header.languageRulesVersion}"
+  return header
 
 /-- Read a suite's JSONL: the header, exactly as many case records as it announces, and the end
 record, with nothing after it. -/
