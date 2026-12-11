@@ -1072,6 +1072,7 @@ ConcreteSpec.Conformance.Slice1.cases._proof_6	Quot.sound propext
 ConcreteSpec.Conformance.Slice1.cases._proof_7	Quot.sound propext
 ConcreteSpec.Conformance.Slice1.cases._proof_8	Quot.sound propext
 ConcreteSpec.Conformance.Slice1.cases._proof_9	Quot.sound propext
+ConcreteSpec.Conformance.Slice1.coverage_requires_schemaItem	Quot.sound propext
 ConcreteSpec.Conformance.Slice1.suite_cites_required	Quot.sound propext
 ConcreteSpec.Conformance.Slice1.suite_wellFormed	Classical.choice Quot.sound propext
 ConcreteSpec.Conformance.Span.mk.inj	
