@@ -18,3 +18,10 @@ under all three arm64 profiles the reader accepts the image, and every admissibl
 certificate's stack room and every choice of the vDSO's bytes runs as `RunsRefine` states. A
 checked image never reaches a UDF word, so never `abort` (`noAbort`). `certify` produces the
 certificate; `check` does not trust it.
+
+`ConcreteChecks.NativeImage.CheckWitnesses` runs the checker on the compiler's four committed
+aarch64-linux images: each certificate is `certify`'s output, `check` accepts each image, and the
+fixture launch gives each an admissible launch and an execution under the launch premise that ends
+as expected. `check` refuses the other backend's certificate, another program's certificate, an
+image whose `_exit` stub was altered, an image with a `svc #0` planted on its executed path (with a
+certificate listing it), and a bound one step short.
