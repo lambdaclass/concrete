@@ -223,8 +223,21 @@ def TargetReference.decodedProcess {Env : Type} {target : LCB.Target} (platform 
     Semantics (ByteArray × Env) :=
   platform.machine.onInput fun (image, env) => (platform.decode image, env)
 
+/-- The verifier's registration for one target: its launch environment type, its reference
+(process semantics, decoder and decoded machine) and the execution policy whose resource and
+environment judgments the target's image claims are stated under. A launch that provides a stack
+demand provides every smaller one (`stackMonotone`), so a claim at an image's checked demand
+carries to the launches that provide the profile's whole bound
+(`Certificate.ImageClaim.sourceImageObservations`). -/
+structure RegisteredReference (target : LCB.Target) where
+  Env : Type
+  reference : TargetReference Env target
+  policy : ExecutionPolicy Env
+  stackMonotone : ∀ profile image env {stack stack' : Nat}, stack ≤ stack' →
+    policy.stackAdequate profile image env stack' → policy.stackAdequate profile image env stack
+
 abbrev NativeReferenceRegistry :=
-  (target : LCB.Target) → Option (Σ env : Type, TargetReference env target)
+  (target : LCB.Target) → Option (RegisteredReference target)
 
 /-- Native semantic interfaces indexed by the exact image, target and environment. The
 intermediate views let linker, loader, runtime and trap rendering discharge distinct claims.
@@ -715,10 +728,18 @@ private def trapBytecodeObservation (bytes : ByteArray) : Observation :=
 def testReference : TargetReference Unit sampleProfile.target :=
   testPlatform sampleProfile.target trapBytecodeObservation
 
+def testExecutionPolicy : ExecutionPolicy Unit where
+  stackAdequate _ _ _ _ := True
+  launchAdmitted _ _ _ := True
+  osLive _ _ _ := True
+  stderrAndExitAvailable _ _ _ := True
+
 /-- Regression tests select their reference by target just as production does. -/
 def testRegistry : NativeReferenceRegistry :=
   fun target =>
-    if h : target = sampleProfile.target then some ⟨Unit, h.symm ▸ testReference⟩ else none
+    if h : target = sampleProfile.target then
+      some ⟨Unit, h.symm ▸ testReference, testExecutionPolicy, fun _ _ _ _ _ _ _ => trivial⟩
+    else none
 
 /-- The fixture routes the two emitted payloads by a byte where they differ. The
 proofs below check those bytes against the actual printer and runtime inputs. -/
@@ -739,12 +760,6 @@ def testNative : NativeModels Unit sampleProfile testReference where
   launchAdmitted _ _ := True
   osLive _ _ := True
   stderrAndExitAvailable _ _ := True
-
-def testExecutionPolicy : ExecutionPolicy Unit where
-  stackAdequate _ _ _ _ := True
-  launchAdmitted _ _ _ := True
-  osLive _ _ _ := True
-  stderrAndExitAvailable _ _ _ := True
 
 theorem testAnchor :
     testExecutionPolicy.Anchors testNative :=

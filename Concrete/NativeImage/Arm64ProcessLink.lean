@@ -189,12 +189,9 @@ theorem initial_eq {file : ByteArray} {env : Env} {h : Headers}
 
 /-! ## The decoded machine -/
 
-/-- The arm64 profiles. -/
-def profiles : List Profile := [aarch64Linux, aarch64Linux16k, aarch64Linux64k]
-
 /-- **The checker's decoding**: the file, when its reader accepts it under every arm64 profile. -/
 def decode (file : ByteArray) : Option ByteArray :=
-  if profiles.all (fun p => (parseWith p file.size (readLE file)).isOk) then some file else none
+  if arm64Profiles.all (fun p => (parseWith p file.size (readLE file)).isOk) then some file else none
 
 /-- The state of a launch the reader refuses: a fault, with no step and no result. -/
 def notLoaded : State := { status := .Exception "image not loaded" }
@@ -214,7 +211,7 @@ def decodedProcess : Semantics (ByteArray × Env) :=
   machine.onInput fun (image, env) => (decode image, env)
 
 /-- **In scope, the process starts where the decoded machine does.** -/
-theorem covered {file : ByteArray} {env : Env} (hp : env.profile ∈ profiles)
+theorem covered {file : ByteArray} {env : Env} (hp : env.profile ∈ arm64Profiles)
     (hd : decode file = some file) : initialState file env = decodedInitial (decode file, env) := by
   rw [hd]
   unfold decode at hd
@@ -228,7 +225,7 @@ theorem covered {file : ByteArray} {env : Env} (hp : env.profile ∈ profiles)
     | error e => rw [hparse] at this; cases this
   · cases hd
 
-theorem finite_iff {file : ByteArray} {env : Env} (hp : env.profile ∈ profiles)
+theorem finite_iff {file : ByteArray} {env : Env} (hp : env.profile ∈ arm64Profiles)
     (hd : decode file = some file) (q : State) :
     process.finite (file, env) q ↔ decodedProcess.finite (file, env) q := by
   have hc := covered hp hd
@@ -238,7 +235,7 @@ theorem finite_iff {file : ByteArray} {env : Env} (hp : env.profile ∈ profiles
   · rintro ⟨start, hs, steps⟩
     exact ⟨start, show start = initialState file env from hs.trans hc.symm, steps⟩
 
-theorem diverges_iff {file : ByteArray} {env : Env} (hp : env.profile ∈ profiles)
+theorem diverges_iff {file : ByteArray} {env : Env} (hp : env.profile ∈ arm64Profiles)
     (hd : decode file = some file) (run : Nat → State) :
     process.diverges (file, env) run ↔ decodedProcess.diverges (file, env) run := by
   have hc := covered hp hd

@@ -26,6 +26,12 @@ and in particular on the production profile, whose bound is `Driver.productionIm
   and the three others, from `CheckWitnesses.InhabitedAll`). Readiness asks Linux for the window,
   not for the profile's 8 MiB bound, which no launch's initial stack mapping provides.
 
+Through the registry: each claim replays through `nativeReference` on the production profile
+(`production_replays`, `ImageClaim.Replays`), so an image-validated receipt binding of each image
+replays (`production_bindings`, `Certificate.ImageBindingReplays`, over the program the registered
+frontend reads: `answer_source`, `trap_source`), and each transports to the composed theorem's
+image step (`production_sourceImage`, `Premises.SourceImageObservations`).
+
 **Controls.**
 - `provedStack_refused`: the proved-stack claim fails for these models. The starved launch
   (`CheckWitnesses.starvedLaunch`) is admitted and provisions no stack below the stack pointer, so
@@ -36,6 +42,7 @@ and in particular on the production profile, whose bound is `Driver.productionIm
   (stderr and exit never available) or launch admission refute the claim, which needs a ready launch.
 - `answer_not_trap`: the `answer` certificate's observation does not read as the `trap` source's, so
   neither image claims the other program.
+- `otherTarget_refused`: no claim replays on an x86_64-linux profile, which has no reference.
 -/
 
 namespace ConcreteChecks.NativeImage.ImageClaims
@@ -43,7 +50,7 @@ namespace ConcreteChecks.NativeImage.ImageClaims
 open Concrete Concrete.ImageTheorem
 open Concrete.Certificate (ImageClaim)
 open Concrete.NativeImage Concrete.NativeImage.Elf64 Concrete.NativeImage.LinuxEntry
-open Concrete.NativeImage.Arm64Check (Certificate arm64Profiles)
+open Concrete.NativeImage.Arm64Check (Certificate)
 open Concrete.NativeImage.Arm64Process (Env Reads)
 open Concrete.NativeImage.Arm64Claim
 open Concrete.NativeImage.Arm64Svc (ofEntry)
@@ -51,8 +58,9 @@ open ConcreteChecks.NativeImage.Fixtures ConcreteChecks.NativeImage.EntryControl
 open ConcreteChecks.NativeImage.CheckWitnesses
 open ConcreteSpec.StageInterface ConcreteSpec.StageGrammar
 
-/-- The registry's aarch64-linux entry. -/
-theorem registered : nativeReference .aarch64Linux = some ⟨_, aarch64LinuxReference .aarch64Linux⟩ :=
+/-- The registry's aarch64-linux entry: the aarch64-linux reference under the aarch64-linux policy. -/
+theorem registered : nativeReference .aarch64Linux = some ⟨_, aarch64LinuxReference .aarch64Linux rfl,
+    aarch64LinuxPolicy, aarch64LinuxPolicy_stackMonotone⟩ :=
   rfl
 
 /-! ## The sources -/
@@ -120,7 +128,7 @@ def trapLlvmFile : ByteArray := bytesOf aarch64Linux_trap_llvm
 /-- The fixture launch on each arm64 profile, with stderr ready, is ready at the certificate's window:
 its admission and provisioning are `CheckWitnesses.InhabitedAll`'s. -/
 theorem ready_of {bytes : LEBytes} {cert : Certificate} {name : List UInt8}
-    (hi : InhabitedAll bytes cert name) {profile : Concrete.ImageTheorem.Profile} (views : Models profile) :
+    (hi : InhabitedAll bytes cert name) {profile : Concrete.ImageTheorem.Profile} {aarch64 : profile.target = .aarch64Linux} (views : Models profile aarch64) :
     ∀ p ∈ arm64Profiles,
       RunReadyAt (aarch64LinuxPolicy.models views) (bytesOf bytes)
         ⟨p, launchFor p name, RunControls.vdso0, true⟩ cert.window := by
@@ -128,19 +136,19 @@ theorem ready_of {bytes : LEBytes} {cert : Certificate} {name : List UInt8}
   obtain ⟨h, hparse, adm, prov, -⟩ := hi p hp
   exact runReady_of_parsed (bytesOf_agree bytes) hparse views hp rfl adm prov
 
-theorem answerLcb_ready {profile : Concrete.ImageTheorem.Profile} (views : Models profile) :
+theorem answerLcb_ready {profile : Concrete.ImageTheorem.Profile} {aarch64 : profile.target = .aarch64Linux} (views : Models profile aarch64) :
     ∀ p ∈ arm64Profiles, RunReadyAt (aarch64LinuxPolicy.models views) answerLcbFile
       ⟨p, launchFor p answerName, RunControls.vdso0, true⟩ answerLcbCert.window :=
   ready_of answerLcb_inhabited views
-theorem answerLlvm_ready {profile : Concrete.ImageTheorem.Profile} (views : Models profile) :
+theorem answerLlvm_ready {profile : Concrete.ImageTheorem.Profile} {aarch64 : profile.target = .aarch64Linux} (views : Models profile aarch64) :
     ∀ p ∈ arm64Profiles, RunReadyAt (aarch64LinuxPolicy.models views) answerLlvmFile
       ⟨p, launchFor p answerName, RunControls.vdso0, true⟩ answerLlvmCert.window :=
   ready_of answerLlvm_inhabited views
-theorem trapLcb_ready {profile : Concrete.ImageTheorem.Profile} (views : Models profile) :
+theorem trapLcb_ready {profile : Concrete.ImageTheorem.Profile} {aarch64 : profile.target = .aarch64Linux} (views : Models profile aarch64) :
     ∀ p ∈ arm64Profiles, RunReadyAt (aarch64LinuxPolicy.models views) trapLcbFile
       ⟨p, launchFor p trapName, RunControls.vdso0, true⟩ trapLcbCert.window :=
   ready_of trapLcb_inhabited views
-theorem trapLlvm_ready {profile : Concrete.ImageTheorem.Profile} (views : Models profile) :
+theorem trapLlvm_ready {profile : Concrete.ImageTheorem.Profile} {aarch64 : profile.target = .aarch64Linux} (views : Models profile aarch64) :
     ∀ p ∈ arm64Profiles, RunReadyAt (aarch64LinuxPolicy.models views) trapLlvmFile
       ⟨p, launchFor p trapName, RunControls.vdso0, true⟩ trapLlvmCert.window :=
   ready_of trapLlvm_inhabited views
@@ -149,7 +157,7 @@ theorem trapLlvm_ready {profile : Concrete.ImageTheorem.Profile} (views : Models
 
 section Claims
 
-variable {profile : Concrete.ImageTheorem.Profile} (views : Models profile)
+variable {profile : Concrete.ImageTheorem.Profile} {aarch64 : profile.target = .aarch64Linux} (views : Models profile aarch64)
 
 theorem answerLcb_claim (window : answerLcbCert.window ≤ profile.maxImageStackBytes) :
     ImageClaim.conditionalStack.proposition (aarch64LinuxPolicy.models views) answerInput.project
@@ -184,7 +192,7 @@ def productionProfile : Concrete.ImageTheorem.Profile :=
   ⟨.aarch64Linux, Driver.productionBIRSlots, Driver.productionImageStackBytes, Driver.productionSSAWork, []⟩
 
 /-- **All four claims on the production profile.** -/
-theorem production_claims (views : Models productionProfile) :
+theorem production_claims (views : Models productionProfile rfl) :
     let n := aarch64LinuxPolicy.models views
     ImageClaim.conditionalStack.proposition n answerInput.project answerProgram answerLcbFile ∧
     ImageClaim.conditionalStack.proposition n answerInput.project answerProgram answerLlvmFile ∧
@@ -193,12 +201,97 @@ theorem production_claims (views : Models productionProfile) :
   ⟨answerLcb_claim views (by decide), answerLlvm_claim views (by decide),
     trapLcb_claim views (by decide), trapLlvm_claim views (by decide)⟩
 
+/-- **The claims replay through the registry** (`ImageClaim.Replays`, the replay an
+image-validated receipt binding performs): on the production profile the registry's aarch64-linux
+entry is found and each claim holds under its policy with any views. -/
+theorem production_replays :
+    ImageClaim.conditionalStack.Replays nativeReference productionProfile answerInput.project
+      answerProgram answerLcbFile ∧
+    ImageClaim.conditionalStack.Replays nativeReference productionProfile answerInput.project
+      answerProgram answerLlvmFile ∧
+    ImageClaim.conditionalStack.Replays nativeReference productionProfile trapInput.project
+      trapProgram trapLcbFile ∧
+    ImageClaim.conditionalStack.Replays nativeReference productionProfile trapInput.project
+      trapProgram trapLlvmFile :=
+  ⟨⟨_, registered, fun views => (production_claims views).1⟩,
+   ⟨_, registered, fun views => (production_claims views).2.1⟩,
+   ⟨_, registered, fun views => (production_claims views).2.2.1⟩,
+   ⟨_, registered, fun views => (production_claims views).2.2.2⟩⟩
+
+/-- **The image step for the four images**: each replayed claim transports to the source-to-image
+correspondence of the composed theorem's image step (`Premises.SourceImageObservations`) under the
+registered aarch64-linux reference and policy. -/
+theorem production_sourceImage (views : Models productionProfile rfl) :
+    let n := aarch64LinuxPolicy.models views
+    Premises.SourceImageObservations n answerInput.project answerProgram answerLcbFile ∧
+    Premises.SourceImageObservations n answerInput.project answerProgram answerLlvmFile ∧
+    Premises.SourceImageObservations n trapInput.project trapProgram trapLcbFile ∧
+    Premises.SourceImageObservations n trapInput.project trapProgram trapLlvmFile :=
+  have claims := production_claims views
+  ⟨sourceImage views claims.1, sourceImage views claims.2.1, sourceImage views claims.2.2.1,
+    sourceImage views claims.2.2.2⟩
+
+/-- The registered frontend reads `answerProgram` and `trapProgram` from their inputs
+(`Certificate.SourceProgram`, the program an image-validated receipt's replay is over): the sparse
+engine's parse is the registered parser's (`Parse.KernelEval.parserEntry_run_of_sparse`). -/
+theorem sourceProgram_of_frontend {input : Stages.Input} {program : ConcreteSpec.Surface0.Program}
+    (h : frontend input = some program) : Certificate.SourceProgram input program := by
+  unfold frontend at h
+  obtain ⟨stream, lexed, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨ast, parsed, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨res, hres, hast⟩ := Option.bind_eq_some_iff.mp parsed
+  have entry := Parse.KernelEval.parserEntry_run_of_sparse (slice := slice0) hres
+  cases res with
+  | error _ => cases hast
+  | ok _ =>
+    cases hast
+    cases hlex : Lex.lexStream input.stageSource with
+    | error _ => rw [hlex] at lexed; cases lexed
+    | ok _ =>
+      rw [hlex] at lexed
+      cases lexed
+      split at h
+      · next tree shape => exact ⟨stream, _, tree, hlex, entry, shape, h⟩
+      · cases h
+
+theorem answer_source : Certificate.SourceProgram answerInput answerProgram :=
+  sourceProgram_of_frontend (by unfold answerProgram; exact Option.some_get _ |>.symm)
+theorem trap_source : Certificate.SourceProgram trapInput trapProgram :=
+  sourceProgram_of_frontend (by unfold trapProgram; exact Option.some_get _ |>.symm)
+
+/-- **An image-validated receipt binding replays** (`Certificate.ImageBindingReplays`, the
+conjunct `RegistryReceiptChecks` adds) for each of the four images on the production profile
+through the production registry, for every codec whose evidence check accepts the claim's
+replay at the binding's digest. -/
+theorem production_bindings (codec : Certificate.Codec) (d : Certificate.Digest .evidence)
+    (evidence : ∀ p, codec.evidence d p) :
+    Certificate.ImageBindingReplays codec nativeReference answerInput productionProfile answerLcbFile
+      (.imageValidated .conditionalStack d) ∧
+    Certificate.ImageBindingReplays codec nativeReference answerInput productionProfile answerLlvmFile
+      (.imageValidated .conditionalStack d) ∧
+    Certificate.ImageBindingReplays codec nativeReference trapInput productionProfile trapLcbFile
+      (.imageValidated .conditionalStack d) ∧
+    Certificate.ImageBindingReplays codec nativeReference trapInput productionProfile trapLlvmFile
+      (.imageValidated .conditionalStack d) :=
+  ⟨⟨_, answer_source, production_replays.1, evidence _⟩,
+   ⟨_, answer_source, production_replays.2.1, evidence _⟩,
+   ⟨_, trap_source, production_replays.2.2.1, evidence _⟩,
+   ⟨_, trap_source, production_replays.2.2.2, evidence _⟩⟩
+
 /-! ## Controls -/
+
+/-- **No claim on another target**: the registry has no reference for x86_64-linux, so no image
+claim replays on a profile of that target, whatever its proposition. -/
+theorem otherTarget_refused (claim : ImageClaim) (project : ConcreteSpec.Core.SourcePathSpan.Project)
+    (program : ConcreteSpec.Surface0.Program) (exe : ByteArray) :
+    ¬ claim.Replays nativeReference { productionProfile with target := .x86_64Linux } project program
+      exe :=
+  fun ⟨_, registered, _⟩ => by cases registered
 
 /-- **The proved-stack claim is unavailable**: an admitted launch (the starved one) provisions no
 stack below the stack pointer, so no positive demand is provided by every admitted launch; and at a
 zero demand the image is not correct (`zeroDemand_incorrect`). -/
-theorem provedStack_unavailable {profile : Concrete.ImageTheorem.Profile} (views : Models profile)
+theorem provedStack_unavailable {profile : Concrete.ImageTheorem.Profile} {aarch64 : profile.target = .aarch64Linux} (views : Models profile aarch64)
     {stack : Nat} (positive : 0 < stack) :
     ¬ ∀ env, (aarch64LinuxPolicy.models views).launchAdmitted answerLcbFile env →
       (aarch64LinuxPolicy.models views).stackAdequate answerLcbFile env stack := by
@@ -221,7 +314,7 @@ theorem provedStack_unavailable {profile : Concrete.ImageTheorem.Profile} (views
 /-- **No image claim at a zero stack demand**: the starved launch is admitted and provides it, and
 an execution of it under the launch premise faults at the first store below the stack pointer
 (`CheckWitnesses.starved_faults`), so the image is not correct at that demand. -/
-theorem zeroDemand_incorrect {profile : Concrete.ImageTheorem.Profile} (views : Models profile) :
+theorem zeroDemand_incorrect {profile : Concrete.ImageTheorem.Profile} {aarch64 : profile.target = .aarch64Linux} (views : Models profile aarch64) :
     ¬ ImageCorrect (aarch64LinuxPolicy.models views) ConcreteSpec.Slice0Source.Execution
       (answerInput.project, answerProgram) answerLcbFile 0 := by
   rintro ⟨prefixes, -, -⟩
@@ -257,27 +350,27 @@ theorem zeroDemand_incorrect {profile : Concrete.ImageTheorem.Profile} (views : 
   · cases hs
 
 /-- **The proved-stack claim fails for the checked `answer` image.** -/
-theorem provedStack_refused {profile : Concrete.ImageTheorem.Profile} (views : Models profile) :
+theorem provedStack_refused {profile : Concrete.ImageTheorem.Profile} {aarch64 : profile.target = .aarch64Linux} (views : Models profile aarch64) :
     ¬ ImageClaim.provedStack.proposition (aarch64LinuxPolicy.models views) answerInput.project
       answerProgram answerLcbFile := by
-  rintro ⟨_, stack, -, -, correct, all⟩
+  rintro ⟨_, _, stack, -, -, correct, all⟩
   rcases Nat.eq_zero_or_pos stack with rfl | positive
   · exact zeroDemand_incorrect views correct
   · exact provedStack_unavailable views positive all
 
 /-- **A model that suppresses readiness refutes the claim.** -/
-theorem suppressed_readiness_refused {profile : Concrete.ImageTheorem.Profile} (views : Models profile) :
+theorem suppressed_readiness_refused {profile : Concrete.ImageTheorem.Profile} {aarch64 : profile.target = .aarch64Linux} (views : Models profile aarch64) :
     ¬ ImageClaim.conditionalStack.proposition
-      ({ aarch64LinuxPolicy.models views with stderrAndExitAvailable := fun _ _ => False } : Models profile)
+      ({ aarch64LinuxPolicy.models views with stderrAndExitAvailable := fun _ _ => False } : Models profile aarch64)
       answerInput.project answerProgram answerLcbFile :=
-  fun ⟨_, _, _, ⟨_, _, _, never⟩, _⟩ => never
+  fun ⟨_, _, _, _, ⟨_, _, _, never⟩, _⟩ => never
 
 /-- **A model that suppresses launch admission refutes the claim.** -/
-theorem suppressed_admission_refused {profile : Concrete.ImageTheorem.Profile} (views : Models profile) :
+theorem suppressed_admission_refused {profile : Concrete.ImageTheorem.Profile} {aarch64 : profile.target = .aarch64Linux} (views : Models profile aarch64) :
     ¬ ImageClaim.conditionalStack.proposition
-      ({ aarch64LinuxPolicy.models views with launchAdmitted := fun _ _ => False } : Models profile)
+      ({ aarch64LinuxPolicy.models views with launchAdmitted := fun _ _ => False } : Models profile aarch64)
       answerInput.project answerProgram answerLcbFile :=
-  fun ⟨_, _, _, ⟨_, ⟨_, never⟩, _⟩, _⟩ => never
+  fun ⟨_, _, _, _, ⟨_, ⟨_, never⟩, _⟩, _⟩ => never
 
 /-- **The `answer` certificate does not read as the `trap` source's observation.** -/
 theorem answer_not_trap : ¬ Reads answerObs.status answerObs.stderr trapObservation := by

@@ -36,18 +36,18 @@ open ConcreteSpec.Transition
 open Concrete.Contracts
 open Concrete.ImageTheorem
 open Concrete.Certificate (ImageClaim)
-open Concrete.NativeImage.Elf64 (LEBytes parseWith readLE readLEFrom Headers)
+open Concrete.NativeImage.Elf64 (LEBytes parseWith readLE readLEFrom Headers arm64Profiles)
 open Concrete.NativeImage.LinuxEntry (Admissible StackProvision entryState)
 open Concrete.NativeImage.Arm64Svc (Step ofEntry sigillStatus sigpipeStatus)
 open Concrete.NativeImage.Arm64Run (StderrReady ReadyRun)
 open Concrete.NativeImage.Arm64Refine (Expected RunsRefine ReadyEnd)
 open Concrete.NativeImage.Arm64Check (check check_sound)
 open Concrete.NativeImage.Arm64Process
-open Concrete.NativeImage.Arm64ProcessLink (profiles)
 
-/-- The aarch64-linux models on a profile, with the intermediate views of `views`. -/
-abbrev Models (profile : Profile) :=
-  NativeModels Env profile (aarch64LinuxReference profile.target)
+/-- The aarch64-linux models on a profile of the aarch64-linux target, with the intermediate views
+of `views`. -/
+abbrev Models (profile : Profile) (aarch64 : profile.target = .aarch64Linux) :=
+  NativeModels Env profile (aarch64LinuxReference profile.target aarch64)
 
 /-! ## Executions of the process and of the machine -/
 
@@ -109,7 +109,7 @@ theorem readLE_agree (agree : ∀ i, file.data[i]? = bytes.get i) : readLE file 
 
 theorem decode_of_check (ok : check bytes cert = true) (agree : ∀ i, file.data[i]? = bytes.get i) :
     Arm64ProcessLink.decode file = some file := by
-  have hall : profiles.all (fun p => (parseWith p file.size (readLE file)).isOk) = true := by
+  have hall : arm64Profiles.all (fun p => (parseWith p file.size (readLE file)).isOk) = true := by
     refine List.all_eq_true.mpr fun p hp => ?_
     obtain ⟨h, hparse, -⟩ := check_sound bytes cert ok p hp
     rw [Elf64.LEBytes.size_of_agree agree, readLE_agree agree, hparse]
@@ -119,7 +119,7 @@ theorem decode_of_check (ok : check bytes cert = true) (agree : ∀ i, file.data
 /-- **Every launch the policy admits with the certificate's window provisioned runs as the
 certificate claims**, from the process's initial state. -/
 theorem runs (ok : check bytes cert = true) (agree : ∀ i, file.data[i]? = bytes.get i) {env : Env}
-    (hp : env.profile ∈ profiles)
+    (hp : env.profile ∈ arm64Profiles)
     (adm : Admissible .aarch64 env.profile (launchHeaders file) env.launch)
     (prov : StackProvision .aarch64 env.profile (launchHeaders file) env.launch cert.window) :
     RunsRefine env.profile.pageSize cert.bound (initialState file env) cert.observation := by
@@ -134,9 +134,9 @@ theorem runs (ok : check bytes cert = true) (agree : ∀ i, file.data[i]? = byte
 /-- The launch judgments of the policy, on the checker's parsed headers. -/
 theorem policy_parsed (agree : ∀ i, file.data[i]? = bytes.get i) {env : Env} {h : Headers}
     (hparse : parseWith env.profile bytes.length (readLEFrom bytes.get) = .ok h) {profile : Profile}
-    (views : Models profile) :
+    {aarch64 : profile.target = .aarch64Linux} (views : Models profile aarch64) :
     ((aarch64LinuxPolicy.models views).launchAdmitted file env ↔
-      env.profile ∈ profiles ∧ Admissible .aarch64 env.profile h env.launch) ∧
+      env.profile ∈ arm64Profiles ∧ Admissible .aarch64 env.profile h env.launch) ∧
     ∀ k, (aarch64LinuxPolicy.models views).stackAdequate file env k ↔
       StackProvision .aarch64 env.profile h env.launch k := by
   have hfile : parseWith env.profile file.size (readLE file) = .ok h := by
@@ -152,7 +152,7 @@ theorem policy_parsed (agree : ∀ i, file.data[i]? = bytes.get i) {env : Env} {
 /-- **A ready launch**, from the checker's parsed headers. -/
 theorem runReady_of_parsed (agree : ∀ i, file.data[i]? = bytes.get i) {env : Env} {h : Headers}
     (hparse : parseWith env.profile bytes.length (readLEFrom bytes.get) = .ok h) {profile : Profile}
-    (views : Models profile) (hp : env.profile ∈ profiles) (hready : env.stderrReady = true)
+    {aarch64 : profile.target = .aarch64Linux} (views : Models profile aarch64) (hp : env.profile ∈ arm64Profiles) (hready : env.stderrReady = true)
     (adm : Admissible .aarch64 env.profile h env.launch) {k : Nat}
     (prov : StackProvision .aarch64 env.profile h env.launch k) :
     RunReadyAt (aarch64LinuxPolicy.models views) file env k :=
@@ -180,7 +180,7 @@ variable {bytes : LEBytes} {cert : Arm64Check.Certificate} {file : ByteArray} {p
 
 /-- A launch ready at the certificate's window runs as the certificate claims. -/
 theorem runs_of_launchReady (ok : check bytes cert = true) (agree : ∀ i, file.data[i]? = bytes.get i)
-    (views : Models profile) {env : Env}
+    {aarch64 : profile.target = .aarch64Linux} (views : Models profile aarch64) {env : Env}
     (hl : LaunchReadyAt (aarch64LinuxPolicy.models views) file env cert.window) :
     RunsRefine env.profile.pageSize cert.bound (initialState file env) cert.observation :=
   have ⟨hs, hp, adm⟩ := hl
@@ -201,7 +201,7 @@ theorem safe_of_runs {page bound : Nat} {s₀ q : State} {e : Expected} (hr : Ru
 
 /-- **The image's executions refine the Slice 0 source semantics'**, at the certificate's window. -/
 theorem imageCorrect (ok : check bytes cert = true) (agree : ∀ i, file.data[i]? = bytes.get i)
-    (views : Models profile)
+    {aarch64 : profile.target = .aarch64Linux} (views : Models profile aarch64)
     (obs : ConcreteSpec.Slice0Source.Execution.observes (project, program) o)
     (reads : Reads cert.observation.status cert.observation.stderr o) :
     ImageCorrect (aarch64LinuxPolicy.models views) ConcreteSpec.Slice0Source.Execution
@@ -291,12 +291,22 @@ theorem imageCorrect (ok : check bytes cert = true) (agree : ∀ i, file.data[i]
 /-- **The conditional-stack image claim of a checked image**, given that its window is within the
 profile's image stack bound and a launch ready at the window. -/
 theorem imageClaim (ok : check bytes cert = true) (agree : ∀ i, file.data[i]? = bytes.get i)
-    (views : Models profile) (window : cert.window ≤ profile.maxImageStackBytes)
+    {aarch64 : profile.target = .aarch64Linux} (views : Models profile aarch64) (window : cert.window ≤ profile.maxImageStackBytes)
     (obs : ConcreteSpec.Slice0Source.Execution.observes (project, program) o)
     (reads : Reads cert.observation.status cert.observation.stderr o)
     (ready : ∃ env, RunReadyAt (aarch64LinuxPolicy.models views) file env cert.window) :
     ImageClaim.conditionalStack.proposition (aarch64LinuxPolicy.models views) project program file :=
-  ⟨⟨file, decode_of_check ok agree⟩, cert.window, window, ready,
+  ⟨⟨file, decode_of_check ok agree⟩, ⟨o, obs⟩, cert.window, window, ready,
     imageCorrect ok agree views obs reads, trivial⟩
+
+/-- **The image step of a claim under the aarch64-linux policy**: the claim transports to the
+composed theorem's source-to-image correspondence (`Premises.SourceImageObservations`), the
+policy's stack provisioning being monotone in the demand. -/
+theorem sourceImage {aarch64 : profile.target = .aarch64Linux} (views : Models profile aarch64)
+    {claim : ImageClaim}
+    (holds : claim.proposition (aarch64LinuxPolicy.models views) project program file) :
+    Premises.SourceImageObservations (aarch64LinuxPolicy.models views) project program file :=
+  ImageClaim.sourceImageObservations holds fun env _ _ le =>
+    aarch64LinuxPolicy_stackMonotone profile file env le
 
 end Concrete.NativeImage.Arm64Claim

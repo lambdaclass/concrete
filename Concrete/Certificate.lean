@@ -326,15 +326,16 @@ dependency list, which is never inferred from the receipt's declared premises.
 The proposition is over the Slice 0 source semantics (`Slice0Source.Execution`, the semantics the
 registered refinement `Slice0EndToEnd.registered_refines` is stated against) at the source project
 and program: its trap observations name the structural diagnostic slot the compiler emits. The
-image decodes, and it has a stack demand `stack` within the profile's byte bound (for a checked
-image, the window its certificate checks) such that some launch providing it is run-ready and the
-image is correct for every launch providing it; the proved-stack claim adds that every admitted
-launch provides it. -/
+image decodes, the source observes something, and the image has a stack demand `stack` within the
+profile's byte bound (for a checked image, the window its certificate checks) such that some launch
+providing it is run-ready and the image is correct for every launch providing it; the proved-stack
+claim adds that every admitted launch provides it. -/
 def ImageClaim.proposition {Env : Type} {profile : Profile}
     {reference : TargetReference Env profile.target} (claim : ImageClaim)
     (n : NativeModels Env profile reference) (project : ConcreteSpec.Core.SourcePathSpan.Project)
     (program : ConcreteSpec.Surface0.Program) (exe : ByteArray) : Prop :=
   (∃ decoded, reference.decode exe = some decoded) ∧
+  (∃ o, ConcreteSpec.Slice0Source.Execution.observes (project, program) o) ∧
   ∃ stack ≤ profile.maxImageStackBytes,
     (∃ env, RunReadyAt n exe env stack) ∧
     ImageCorrect n ConcreteSpec.Slice0Source.Execution (project, program) exe stack ∧
@@ -350,8 +351,65 @@ theorem ImageClaim.checkedStackAdequate {Env : Type} {profile : Profile}
     {exe : ByteArray} {codec : Codec} {digest : Digest .evidence}
     (checked : Checked codec digest (ImageClaim.provedStack.proposition n project program exe)) :
     ImageStackAdequate n exe :=
-  have ⟨_, stack, bound, _, _, all⟩ := checked.1
+  have ⟨_, _, stack, bound, _, _, all⟩ := checked.1
   ⟨stack, bound, all⟩
+
+/-- **Registry-bound image replay.** The verifier's registry has a reference for the profile's
+target, and the claim's proposition holds over that reference under the registered execution
+policy, with any intermediate views (the proposition reads only the reference's process and
+decoder and the policy's judgments). -/
+def ImageClaim.Replays (registry : NativeReferenceRegistry) (claim : ImageClaim) (profile : Profile)
+    (project : ConcreteSpec.Core.SourcePathSpan.Project) (program : ConcreteSpec.Surface0.Program)
+    (exe : ByteArray) : Prop :=
+  ∃ r, registry profile.target = some r ∧
+    ∀ views : NativeModels r.Env profile r.reference,
+      claim.proposition (r.policy.models views) project program exe
+
+/-- **Image transport.** A claim's proposition gives the source-to-image correspondence of the
+composed theorem's image step (`Premises.SourceImageObservations`, the shape `Chain.SourceImage`
+and `Premises.Slice0LCBImage` conclude), for models whose stack judgment is monotone in the demand:
+launches ready at the profile's whole bound are ready at the image's demand within it. The source
+safety comes from the source's observation (`Slice0Source.safe_of_observation`), and its
+termination, which the liveness conjunct needs, from the observation and the absence of source
+divergence (`Slice0Source.not_diverges`). -/
+theorem ImageClaim.sourceImageObservations {Env : Type} {profile : Profile}
+    {reference : TargetReference Env profile.target} {n : NativeModels Env profile reference}
+    {claim : ImageClaim} {project : ConcreteSpec.Core.SourcePathSpan.Project}
+    {program : ConcreteSpec.Surface0.Program} {exe : ByteArray}
+    (holds : claim.proposition n project program exe)
+    (monotone : ∀ env {stack stack' : Nat}, stack ≤ stack' →
+      n.stackAdequate exe env stack' → n.stackAdequate exe env stack) :
+    Premises.SourceImageObservations n project program exe := by
+  obtain ⟨_, ⟨o, observed⟩, stack, bound, _, ⟨prefixes, maximal, live⟩, _⟩ := holds
+  have launch : ∀ env, LaunchReady n exe env → LaunchReadyAt n exe env stack :=
+    fun env ready => ⟨monotone env bound ready.1, ready.2⟩
+  have run : ∀ env, RunReady n exe env → RunReadyAt n exe env stack :=
+    fun env ready => ⟨launch env ready.1, ready.2⟩
+  refine ⟨(ConcreteSpec.Slice0Source.safe_of_observation
+      (ConcreteSpec.Slice0Source.observes_iff.mp observed)).1, ?_, ?_, ?_, ?_⟩
+  · intro env ready q finite
+    exact (prefixes env (launch env ready) q finite).1
+  · intro env ready q o' finite result
+    obtain ⟨p, pf, pr, -⟩ := (maximal env (run env ready)).1 q o' finite result
+    exact ⟨p, pf, pr⟩
+  · intro env ready r divergent
+    obtain ⟨source, sd, -⟩ := (maximal env (run env ready)).2.1 r divergent
+    exact ⟨source, sd⟩
+  · intro _ env ready
+    exact live ⟨⟨o, observed⟩, ConcreteSpec.Slice0Source.not_diverges _⟩ env (run env ready)
+
+/-- A replayed claim transports through its registration: the registered policy's stack judgment
+is monotone (`RegisteredReference.stackMonotone`). -/
+theorem ImageClaim.Replays.sourceImageObservations {registry : NativeReferenceRegistry}
+    {claim : ImageClaim} {profile : Profile} {project : ConcreteSpec.Core.SourcePathSpan.Project}
+    {program : ConcreteSpec.Surface0.Program} {exe : ByteArray}
+    (replays : claim.Replays registry profile project program exe) :
+    ∃ r, registry profile.target = some r ∧ ∀ views : NativeModels r.Env profile r.reference,
+      Premises.SourceImageObservations (r.policy.models views) project program exe :=
+  have ⟨r, registered, holds⟩ := replays
+  ⟨r, registered, fun views =>
+    ImageClaim.sourceImageObservations (holds views) fun env _ _ le =>
+      r.stackMonotone profile exe env le⟩
 
 /-! ## Validation at the registered evidence boundary
 
@@ -364,9 +422,10 @@ envelopes against the replay context, the input and the registered output (`Rece
 `PreLinkEnvelope`), composed as `RegistryReceiptChecks` with the carriers bound to the
 selected instance's run at the certificate's recorded profile (`InstanceRunAt`), the LLVM certificate's
 envelope and run binding (`RegistryLLVMPreLinkChecks`), and refusal certificates against
-the registered run's refusal at the recorded stage and profile (`RegistryRefusalChecks`). What
-still needs the run's values (frontend, BIR and backend correspondence evidence and the
-image-validated claim over the source program) stays with ISS-0157. -/
+the registered run's refusal at the recorded stage and profile (`RegistryRefusalChecks`). An
+image-validated binding replays its claim through the verifier's reference registry over the
+source program the registered frontend reads (`ImageBindingReplays`). What still needs the run's
+values (frontend, BIR and backend correspondence evidence) stays with ISS-0157. -/
 
 /-- Pre-link tool validation on the registered LCB route: the certificate's pins resolve in
 the replay context to the digests it records, its link-input digests are the build's, and
@@ -421,8 +480,8 @@ structure ImagePreserved {Env : Type} {profile : Profile}
       ∃ o, n.process.observes (exe, env) o)
 
 /-- Replay of a driver-attested image: the models follow the verifier's policy and the
-published bytes preserve the linked image. The image-validated binding also replays its
-claim over the source program, which stays with ISS-0157. -/
+published bytes preserve the linked image. The image-validated binding instead replays its
+claim over the source program through the reference registry (`ImageBindingReplays`). -/
 def DriverAttestedReplay {Env : Type} {profile : Profile}
     {platform : TargetReference Env profile.target} (policy : ExecutionPolicy Env)
     (n : NativeModels Env profile platform) (linked exe : ByteArray) : Prop :=
@@ -537,7 +596,8 @@ output `output`. For Slice 0 this is the checked route of the production bundle,
   check does not bind it, and a certificate recording any image stack bound passes with the same
   run (`registeredLLVMPreLinkChecks` holds at every native profile). It constrains the produced
   image, so it belongs to the image step (`Premises.Slice0LCBImage`'s stack premise
-  `P_image_stack` and the receipt's image binding, ISS-0157). -/
+  `P_image_stack`, and the image-validated binding's claim, which bounds the image's checked stack
+  demand by it, `ImageClaim.proposition`). -/
 def InstanceRunAt {key : Driver.InstanceKey} (inst : Driver.ExecutableInstance key)
     (p : Driver.ProfileFor key.backend) (input : Stages.Input)
     (bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage key.slice) p.val)
@@ -732,6 +792,28 @@ def ReceiptEnvelope (codec : Codec) (ctx : ReplayContext) (exe : ByteArray) (r :
   r.replay = ctx.commands ∧
   r.executionTrust = ctx.executionTrust
 
+open ConcreteSpec.StageInterface ConcreteSpec.StageGrammar in
+/-- The Slice 0 surface program the registered frontend reads from the input: the registered
+lexer's token stream, the registered parser's tree and its decoded surface program, the frontend
+`Slice0EndToEnd.registered_refines` and `Chain.SourceImage` state the source program by. -/
+def SourceProgram (input : Stages.Input) (program : ConcreteSpec.Surface0.Program) : Prop :=
+  ∃ stream ast tree, Lex.lexStream input.stageSource = .ok stream ∧
+    (Interfaces.parserEntry (sliceParser slice0) (sliceParser_nonExhausted slice0)).run stream =
+      .ok ast ∧
+    cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
+    Elab.surfaceProgram tree = some program
+
+/-- The replay of a receipt's image binding: none for a driver-attested image (its correspondence
+is the handoff and the named premises of `Premises.Slice0LCBImage`); for an image-validated one,
+the binding's kernel-checked evidence replays its claim through the verifier's reference registry
+(`ImageClaim.Replays`) at the certificate's profile, over the published executable and the source
+project and program the registered frontend reads from the input. -/
+def ImageBindingReplays (codec : Codec) (references : NativeReferenceRegistry)
+    (input : Stages.Input) (profile : Profile) (exe : ByteArray) : ImageBinding → Prop
+  | .driverAttested => True
+  | .imageValidated claim d => ∃ program, SourceProgram input program ∧
+    Checked codec d (claim.Replays references profile input.project program exe)
+
 /-- Receipt validation at the registered LCB boundary: every conjunct of the retired scalar
 `ReceiptChecks` (and of its `PreLinkValid`) that does not name the scalar run. The receipt
 envelope, the certificate's envelope (`PreLinkEnvelope`), its tool pins and the handoff from
@@ -742,12 +824,15 @@ being those of the selected instance's run at the certificate's recorded profile
 restores `PreLinkValid`'s `BIRSlotsFit c.profile out.bir` and binds the rest of the profile to
 the run as described there, including its recorded SSA work limit, which with the recorded
 manifest identity and language-rules version must be the replayed project's selection
-(`ProjectMatches` against the root `manifest`). The frontend, BIR and backend
-correspondence evidence, the certificate's own evidence-graph shape over those obligations
-and the image-validated replay stay with ISS-0157. The certificate's recorded claim is the
-selection's, and every codec is the selection's (`Driver.selectClaim`, `SelectedReceiptChecks`). -/
+(`ProjectMatches` against the root `manifest`). The certificate's recorded claim is the
+selection's, and every codec is the selection's (`Driver.selectClaim`, `SelectedReceiptChecks`).
+An image-validated binding replays its claim through the verifier's reference registry
+`references` (`ImageBindingReplays`), and so gives the image step's source-to-image
+correspondence (`RegistryReceiptChecks.sourceImageObservations`). The frontend, BIR and backend
+correspondence evidence and the certificate's own evidence-graph shape over those obligations stay
+with ISS-0157. -/
 def RegistryReceiptChecks {slice : ConcreteSpec.StageInterface.Slice} {route : Interfaces.Route}
-    (ctx : ReplayContext)
+    (ctx : ReplayContext) (references : NativeReferenceRegistry)
     (tools : NativeTools) (format : NoteFormat) (input : Stages.Input) (manifest : Option ByteArray)
     (r : Receipt)
     (sel : ClaimSelection ⟨slice, .lcb, route⟩ ⟨Premises.RegistryLCBProfile r.certificate.profile, rfl⟩)
@@ -763,13 +848,39 @@ def RegistryReceiptChecks {slice : ConcreteSpec.StageInterface.Slice} {route : I
   InstanceRunAt sel.inst sel.profile input bir output ∧
   ProjectMatches manifest r.certificate.identity.manifest r.certificate.identity.languageRules
     r.certificate.profile.maxSSAWork ∧
-  r.certificate.claim = sel.claim
+  r.certificate.claim = sel.claim ∧
+  ImageBindingReplays sel.codec.codec references input r.certificate.profile exe r.binding
+
+/-- **The image step of an image-validated receipt.** A receipt that passes the registered checks
+with an image-validated binding gives, for the source program the registered frontend reads from
+its input, the source-to-image correspondence (`Premises.SourceImageObservations`) of the published
+executable under the registered reference and policy of its target, with any intermediate views. -/
+theorem RegistryReceiptChecks.sourceImageObservations {slice : ConcreteSpec.StageInterface.Slice}
+    {route : Interfaces.Route} {ctx : ReplayContext} {references : NativeReferenceRegistry}
+    {tools : NativeTools} {format : NoteFormat} {input : Stages.Input} {manifest : Option ByteArray}
+    {r : Receipt}
+    {sel : ClaimSelection ⟨slice, .lcb, route⟩ ⟨Premises.RegistryLCBProfile r.certificate.profile, rfl⟩}
+    {bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage slice)
+      (Premises.RegistryLCBProfile r.certificate.profile)}
+    {output : Interfaces.LCBInput (Premises.RegistryLCBProfile r.certificate.profile)}
+    {build : Premises.RegistryLCBBuild} {exe : ByteArray} {claim : ImageClaim}
+    {d : Digest .evidence}
+    (checks : RegistryReceiptChecks ctx references tools format input manifest r sel bir output build exe)
+    (validated : r.binding = .imageValidated claim d) :
+    ∃ program, SourceProgram input program ∧ ∃ reg, references r.certificate.profile.target = some reg ∧
+      ∀ views : NativeModels reg.Env r.certificate.profile reg.reference,
+        Premises.SourceImageObservations (reg.policy.models views) input.project program exe := by
+  have replay := checks.2.2.2.2.2.2.2.2
+  rw [validated] at replay
+  obtain ⟨program, source, replays, _⟩ := replay
+  exact ⟨program, source, replays.sourceImageObservations⟩
 
 /-- Receipt replay at the shared selection: the certificate's recorded claim and the LCB profile
 its recorded profile selects choose the instance and the codec from the registration
 (`Driver.selectClaim`), and the receipt passes the checks at that selection. -/
 def SelectedReceiptChecks (registry : ClaimRegistry) {slice : ConcreteSpec.StageInterface.Slice}
-    (route : Interfaces.Route) (ctx : ReplayContext) (tools : NativeTools) (format : NoteFormat)
+    (route : Interfaces.Route) (ctx : ReplayContext) (references : NativeReferenceRegistry)
+    (tools : NativeTools) (format : NoteFormat)
     (input : Stages.Input) (manifest : Option ByteArray) (r : Receipt)
     (bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage slice)
       (Premises.RegistryLCBProfile r.certificate.profile))
@@ -777,7 +888,7 @@ def SelectedReceiptChecks (registry : ClaimRegistry) {slice : ConcreteSpec.Stage
     (build : Premises.RegistryLCBBuild) (exe : ByteArray) : Prop :=
   ∃ sel, Driver.selectClaim registry ⟨slice, .lcb, route⟩
       ⟨Premises.RegistryLCBProfile r.certificate.profile, rfl⟩ r.certificate.claim = .ok sel ∧
-    RegistryReceiptChecks ctx tools format input manifest r sel bir output build exe
+    RegistryReceiptChecks ctx references tools format input manifest r sel bir output build exe
 
 example : OrderedGraph [⟨0, .frontend, .driverAttested, []⟩,
     ⟨1, .bir, .driverAttested, [0]⟩] := by
@@ -1253,16 +1364,21 @@ receipt and certificate envelopes (with the run's BIR carrier and output), tool-
 note and evidence-graph checks against the replay context, and its carriers are the registered
 run's at the certificate's profile; replayed against a project that resolves to the recorded
 manifest identity, the supported version and the receipt profile's limit, it passes the project
-binding too (single-file mode: `projectMatches_standalone`). -/
+binding too (single-file mode: `projectMatches_standalone`). Its image-validated binding passes
+when its claim replays over the input's source program through the test registry (`replay`;
+`ConcreteChecks.NativeImage.ImageClaims` replays real images' claims through the production
+registry). -/
 private theorem registeredReceiptChecks (input : Stages.Input)
     {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 (Premises.RegistryLCBProfile sampleProfile)}
     (ran : Driver.carriers (Driver.production (Premises.RegistryLCBProfile sampleProfile))
       .checked input.stageSource = .ok c)
     {assembly : String} (assembled : Backend.EmitLCB.assemble c.output = .ok assembly)
+    (replay : ImageBindingReplays testCodec testRegistry input sampleProfile answerImage
+      (.imageValidated .conditionalStack testEvidence))
     {manifest : Option ByteArray} {identity : Driver.Project.ManifestIdentity}
     (project : ProjectMatches manifest identity ConcreteSpec.Project.supportedLanguage
       sampleProfile.maxSSAWork) :
-    RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools (testNoteFormat answerImage) input
+    RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testRegistry testTools (testNoteFormat answerImage) input
       manifest (receiptOf input c.bir c.output assembly identity) c.bir c.output
       (registeredBuild c.output assembly) answerImage := by
   have output : Driver.run (Driver.production (Premises.RegistryLCBProfile sampleProfile))
@@ -1273,7 +1389,8 @@ private theorem registeredReceiptChecks (input : Stages.Input)
   rw [output, Driver.production_eq] at erased
   refine ⟨⟨rfl, rfl, rfl, rfl, rfl⟩,
     ⟨rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
-    registeredToolsMatch .checked erased.symm assembled, ⟨rfl, rfl⟩, ?_, ⟨c, ran, rfl, rfl⟩, project, rfl⟩
+    registeredToolsMatch .checked erased.symm assembled, ⟨rfl, rfl⟩, ?_, ⟨c, ran, rfl, rfl⟩, project, rfl,
+    replay⟩
   with_unfolding_all
     refine ⟨?_, rfl, rfl, ?_, ?_, ?_, ?_, ?_⟩
     · simp [OrderedGraph, receiptOf, registeredReceipt, registeredCertificate, registeredPreLink,
@@ -1299,7 +1416,7 @@ private abbrev checksOf (input : Stages.Input)
     (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile))
     (assembly : String) (r : Receipt)
     (same : r.certificate.profile = sampleProfile := by rfl) : Prop :=
-  RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools
+  RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testRegistry testTools
     (testNoteFormat answerImage) input none r (same ▸ bir) (same ▸ output) (registeredBuild output assembly)
     answerImage
 
@@ -1310,11 +1427,13 @@ example (input : Stages.Input)
     {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 (Premises.RegistryLCBProfile sampleProfile)}
     (ran : Driver.carriers (Driver.production (Premises.RegistryLCBProfile sampleProfile))
       .checked input.stageSource = .ok c)
-    {assembly : String} (assembled : Backend.EmitLCB.assemble c.output = .ok assembly) :
-    SelectedReceiptChecks testClaims .checked receiptContext testTools (testNoteFormat answerImage)
+    {assembly : String} (assembled : Backend.EmitLCB.assemble c.output = .ok assembly)
+    (replay : ImageBindingReplays testCodec testRegistry input sampleProfile answerImage
+      (.imageValidated .conditionalStack testEvidence)) :
+    SelectedReceiptChecks testClaims .checked receiptContext testRegistry testTools (testNoteFormat answerImage)
       input none (receiptOf input c.bir c.output assembly) c.bir c.output
       (registeredBuild c.output assembly) answerImage :=
-  ⟨testSelection .lcb, rfl, registeredReceiptChecks input ran assembled projectMatches_standalone⟩
+  ⟨testSelection .lcb, rfl, registeredReceiptChecks input ran assembled replay projectMatches_standalone⟩
 
 /-- Another receipt schema version is refused. -/
 example (input : Stages.Input)
@@ -2873,17 +2992,17 @@ the pin-only manifest is refused against its whitespace-only variant and in sing
 example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample} (assembly : String)
     (bir : RegistryBIR (Premises.RegistryLCBProfile sampleProfile))
     (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) :
-    ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools
+    ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testRegistry testTools
       (testNoteFormat answerImage) answerInput pinnedOnly
       (withCertificate answerInput c.bir c.output assembly
         fun cert => { cert with identity := { cert.identity with manifest := tamperedDigest } })
       bir output (registeredBuild c.output assembly) answerImage ∧
-    ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools
+    ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testRegistry testTools
       (testNoteFormat answerImage) answerInput spacedOnly
       (withCertificate answerInput c.bir c.output assembly
         fun cert => { cert with identity := { cert.identity with manifest := recorded pinnedOnly } })
       bir output (registeredBuild c.output assembly) answerImage ∧
-    ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools
+    ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testRegistry testTools
       (testNoteFormat answerImage) answerInput none
       (withCertificate answerInput c.bir c.output assembly
         fun cert => { cert with identity := { cert.identity with manifest := recorded pinnedOnly } })
@@ -2903,7 +3022,7 @@ example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample} (asse
       { sampleProfile with maxSSAWork := Driver.productionSSAWork + 1 }))
     (output : Interfaces.LCBInput (Premises.RegistryLCBProfile
       { sampleProfile with maxSSAWork := Driver.productionSSAWork + 1 })) :
-    ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools
+    ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testRegistry testTools
       (testNoteFormat answerImage) answerInput none
       (withCertificate answerInput c.bir c.output assembly
         ({ · with profile := { sampleProfile with maxSSAWork := Driver.productionSSAWork + 1 } }))
@@ -2917,7 +3036,7 @@ example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample} (asse
 in single-file mode (`registeredReceiptChecks`), is refused there once its certificate records
 version 0.2. -/
 example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample} (assembly : String) :
-    ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools
+    ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testRegistry testTools
       (testNoteFormat answerImage) answerInput none
       (withCertificate answerInput c.bir c.output assembly
         fun cert => { cert with identity := { cert.identity with languageRules := ⟨0, 2⟩ } })
@@ -2931,11 +3050,13 @@ example (input : Stages.Input)
     {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 (Premises.RegistryLCBProfile sampleProfile)}
     (ran : Driver.carriers (Driver.production (Premises.RegistryLCBProfile sampleProfile))
       .checked input.stageSource = .ok c)
-    {assembly : String} (assembled : Backend.EmitLCB.assemble c.output = .ok assembly) :
-    RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools (testNoteFormat answerImage) input
+    {assembly : String} (assembled : Backend.EmitLCB.assemble c.output = .ok assembly)
+    (replay : ImageBindingReplays testCodec testRegistry input sampleProfile answerImage
+      (.imageValidated .conditionalStack testEvidence)) :
+    RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testRegistry testTools (testNoteFormat answerImage) input
       pinnedOnly (receiptOf input c.bir c.output assembly (recorded pinnedOnly)) c.bir c.output
       (registeredBuild c.output assembly) answerImage :=
-  registeredReceiptChecks input ran assembled pinnedOnly_project
+  registeredReceiptChecks input ran assembled replay pinnedOnly_project
 
 /-- **Missing or unsupported pin (LCB receipt).** That passing receipt, with the manifest changed
 only in its pin (removed, or requesting 0.2) and the recorded identity updated to the changed
@@ -2944,11 +3065,11 @@ still agree, and the resolver refuses both manifests at the pin gate. -/
 example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample} (assembly : String)
     (bir : RegistryBIR (Premises.RegistryLCBProfile sampleProfile))
     (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) :
-    ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools
+    ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testRegistry testTools
       (testNoteFormat answerImage) answerInput unpinnedOnly
       (receiptOf answerInput c.bir c.output assembly (recorded unpinnedOnly))
       bir output (registeredBuild c.output assembly) answerImage ∧
-    ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools
+    ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testRegistry testTools
       (testNoteFormat answerImage) answerInput unsupportedOnly
       (receiptOf answerInput c.bir c.output assembly (recorded unsupportedOnly))
       bir output (registeredBuild c.output assembly) answerImage :=
@@ -2961,7 +3082,7 @@ limit, for every BIR carrier and output. -/
 example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample} (assembly : String)
     (bir : RegistryBIR (Premises.RegistryLCBProfile sampleProfile))
     (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) :
-    ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools
+    ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testRegistry testTools
       (testNoteFormat answerImage) answerInput pinnedOnly
       (receiptOf answerInput c.bir c.output assembly)
       bir output (registeredBuild c.output assembly) answerImage :=
@@ -2989,7 +3110,7 @@ example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
     (assembly : String)
     (bir : RegistryBIR (Premises.RegistryLCBProfile sampleNoSlot))
     (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleNoSlot)) :
-    ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools
+    ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testRegistry testTools
       (testNoteFormat answerImage) answerInput none
       (withCertificate answerInput c.bir c.output assembly ({ · with profile := sampleNoSlot }))
       bir output (registeredBuild c.output assembly) answerImage := by

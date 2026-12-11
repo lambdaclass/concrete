@@ -69,15 +69,12 @@ namespace Concrete.NativeImage.Arm64Check
 
 open Arm64
 open Concrete.NativeImage.Elf64 (Profile Headers LEBytes parseWith readLEFrom aarch64Linux
-  aarch64Linux16k aarch64Linux64k)
+  aarch64Linux16k aarch64Linux64k arm64Profiles)
 open Concrete.NativeImage.LinuxEntry (Launch Admissible stackPointer entryState StackProvision)
 open Concrete.NativeImage.Arm64Svc Concrete.NativeImage.Arm64Run Concrete.NativeImage.Arm64Refine
 open Concrete.NativeImage.Arm64Launch
 open Concrete.NativeImage.Arm64WriteAll (Backend writeAllCall tailAt Tail blAt)
 open Concrete.NativeImage.Arm64Sym (codeWord)
-
-/-- The arm64 profiles: 4, 16 and 64 KiB pages. -/
-def arm64Profiles : List Profile := [aarch64Linux, aarch64Linux16k, aarch64Linux64k]
 
 /-- How the checked stretch of the reference run ends. -/
 inductive Ending where
@@ -95,7 +92,8 @@ structure Certificate where
   window : Nat
   /-- The bound on every execution under the launch premise. -/
   bound : Nat
-  /-- The reachable instructions: address and form. -/
+  /-- The instructions the reference run executes before its ending, each once, in first-visit
+  order: address and decoded form (`check` requires exactly these). -/
   code : List (Nat × Form)
   ending : Ending
   deriving DecidableEq, Repr
