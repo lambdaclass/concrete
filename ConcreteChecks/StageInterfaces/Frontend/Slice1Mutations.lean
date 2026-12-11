@@ -15,8 +15,9 @@ expected rule, kind, primary span and labelled related spans, whose line and col
 from the bytes). `Case.holds_refused` then gives the declarative first refusal
 (`FirstApplicableRefusal`) citing the targeted rule.
 
-Isolation: on the producer's Core program of each mutant, waiving exactly the guard occurrence its
-first refusal reports admits the program (`Slice1Waiver.isolated`, through the instrumented
+Isolation: on the producer's Core program of each mutant, waiving exactly the guard occurrence and
+failed condition its first refusal reports (for a read: statement, operand slot, binding and
+`ReadAllowed` condition) admits the program (`Slice1Waiver.isolated`, through the instrumented
 checker that `Slice1Waiver.checkBodyW_none` proves equal to the Core checker when nothing is
 waived), so the mutant fails no other obligation. Where the rule prevents a runtime fault, the
 independent source semantics run on the mutant reaches it; where it is a static discipline, the

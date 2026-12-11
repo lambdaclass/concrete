@@ -956,7 +956,8 @@ private def runCase (c : Conformance.Case) : IO Unit := do
     | expected => checkReferenceRun text input parsed out hl expected (referenceExpect? c.id)
 
 /-- The published form's reader refuses malformed records: each control edits one record of the
-checked-in text and must be refused. -/
+checked-in text and must be refused. Boundary controls make the same policy edit with a list or
+budget the manifest decoder gives and must be read, so each refusal is the property it names. -/
 private def checkDecoderRefusals (text : String) : IO Unit := do
   let refused (label : String) (edited : String) : IO Unit := do
     expect s!"{label}: the edit changes the text" (edited != text)
