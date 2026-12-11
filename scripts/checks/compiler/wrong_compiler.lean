@@ -372,7 +372,7 @@ def mutants : List Mutant := [
     witnesses := [residualTrap, residualFits]
     expected := "SSA.checkHandoff (fresh definitions); the renaming validator" },
   { id := "L3-return-wrong-binding", stage := "lowering", intent := "the return reads the previously numbered local"
-    patches := [⟨lowerMIR, "  | .ret a => (.ret (some ⟨byteTy, lowerAtom a⟩), [p.endingOrigin.2])", "  | .ret a => (.ret (some ⟨byteTy, lowerAtom (match a with | .var x => .var ⟨x.id - 1⟩ | other => other)⟩), [p.endingOrigin.2])"⟩]
+    patches := [⟨lowerMIR, "  | .ret a _ => (.ret (some ⟨byteTy, lowerAtom a⟩), [p.endingOrigin.2])", "  | .ret a _ => (.ret (some ⟨byteTy, lowerAtom (match a with | .var x => .var ⟨x.id - 1⟩ | other => other)⟩), [p.endingOrigin.2])"⟩]
     witnesses := [chain]
     expected := "Core→MIR lowering soundness" },
   { id := "L4-discharge-misindexed", stage := "lowering", intent := "a binding looks up the next site's discharge"
@@ -415,7 +415,9 @@ def mutants : List Mutant := [
     witnesses := [chain]
     expected := "ReferenceSSA.buildSSA_validated / buildSSA_sound" },
   { id := "S7-renaming-check-skipped", stage := "evidence", intent := "the SSA renaming validator is not run"
-    patches := [⟨referenceSSA, "  let _ ← (SSARenamingCheck.checkProducerRenaming memory ssa).mapError\n    (fun failure => failure.toStageFailure profile)\n", ""⟩]
+    -- Since #339 the check also returns the SSA work it left; skipping it hands on the whole
+    -- budget, as if the renaming check had cost nothing.
+    patches := [⟨referenceSSA, "  let checked ← (SSARenamingCheck.checkProducerRenaming memory ssa).mapError\n    (fun failure => failure.toStageFailure profile)\n  return (ssa, checked.2)", "  return (ssa, profile.maxSSAWork)"⟩]
     witnesses := [chain]
     expected := "ReferenceSSA.buildSSA_validated (ssaRenaming_refines needs the check)" },
   -- LCB, LLVM and the native path
