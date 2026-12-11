@@ -1,245 +1,56 @@
-import Concrete.Theorem
-import Concrete.Premises
-import Concrete.Driver.Project
+import Concrete.Evidence.Schema
+import Concrete.Evidence.Records
 import ConcreteSpec.CoreEquations
+
+/-!
+# The evidence checks
+
+The checks of the evidence schema (`Concrete.Evidence.Schema`: the pre-link certificate, the
+refusal certificate, the executable note and the receipt; R-0743 step 7d.4, the decision and the
+kernel replay design are in `Concrete.Evidence.Codecs`). Every check is the fail-closed equation
+`Evidence.Digest.sha d payload = some recorded` over the recomputed or read payload, the one hash
+route: a payload outside SHA-256's domain has no digest and fails every check. Every carrier
+digest hashes the carrier's canonical encoding (`Wire.Canonical.payload`, through
+the fixed carrier codecs of `Concrete.Evidence.Carriers`, ISS-0160), and every record digest or
+note hashes the record's canonical encoding (`Concrete.Evidence.Records`). No registration supplies
+an encoder: a claim registers only the reader of its kernel-checked evidence (`ClaimEvidence`),
+and its format is the library's record format (`Evidence.Records.format`).
+-/
 
 namespace Concrete.Certificate
 
 open ImageTheorem
 
-/-- Domain tags for the canonical, versioned digest encoding. Domains describe payload identity;
-semantic correspondence is established by evidence at the appropriate edge. -/
-inductive DigestDomain where
-  | source | compiler | spec | bir | llvmModule | lcbFunction | lcbJob | siteTable
-  | runtimeInput | assembly | objectFile | linkInput | tool | executable | executableNote
-  | preLinkCertificate | refusalCertificate | evidence | receipt
-  deriving DecidableEq
-
-/-- The digest of exact bytes in a specific domain. The canonical encoding and digest
-verification are obligations of the future bounded reader. -/
-structure Digest (_domain : DigestDomain) where
-  bytes : ByteArray
-  deriving DecidableEq
-
-/-- Both backends use the same artifact envelope and canonical encoding. -/
-inductive Backend where
-  | llvm | lcb
-  deriving DecidableEq
-
-/-- Identity common to the pre-link certificate, the refusal certificate and the receipt. -/
-structure BuildIdentity where
-  source : Digest .source
-  compiler : Digest .compiler
-  spec : Digest .spec
-  sourcePath : String
-  /-- The effective language-rules version the build selected (`Driver.Project.resolve`), recorded
-  in single-file mode as well. The versioned wire format encodes it as its canonical text
-  (`LanguageRulesVersion.canonical`, `"0.1"`), docs/decisions.md#decided-2026-12-06-language-rules-pin. -/
-  languageRules : ConcreteSpec.Project.LanguageRulesVersion
-  /-- The project's root manifest the build resolved (`Driver.Project.Resolution.identity`): the
-  fixed marker `absent` in single-file mode, otherwise the domain-separated SHA-256 of the
-  manifest's exact bytes (`Artifact.digest .manifest 0`, role `manifest`, slot 0), not of a
-  normalized form, so a change of whitespace or comments is another manifest. The versioned wire
-  format encodes `absent` as its own tag, distinct from every digest. -/
-  manifest : Driver.Project.ManifestIdentity
-
-/-- A resolved tool pin and its actual effective argument vector. -/
-structure PinnedInvocation where
-  invocation : ToolInvocation
-  binary : Digest .tool
-
-/-- Evidence names fixed obligations instead of supplying its own proposition. -/
-inductive Obligation where
-  | frontend | bir | llvmPrint | lcbAdapter | lcbProfile
-  | toolHandoffs | finalImage | refusal
-  | external (premise : ExternalPremise)
-  deriving DecidableEq
-
-/-- An evidence reference for one obligation in the artifact's dependency graph. -/
-inductive EdgeEvidence where
-  | kernelChecked (evidence : Digest .evidence)
-  | driverAttested
-  | openPremise (name : String)
-
-/-- A dependency node names its obligation, the evidence used at production, and the exact
-nodes on which the obligation depends. Canonical readers will validate the graph and its IDs. -/
-structure EvidenceNode where
-  id : Nat
-  obligation : Obligation
-  evidence : EdgeEvidence
-  dependencies : List Nat
-
-/-- LLVM evidence binds both tool inputs and their respective objects. -/
-structure LLVMInputs where
-  componentModule : Digest .llvmModule
-  launcherModule : Digest .llvmModule
-  checkedCorrespondence : Digest .evidence
-  componentObject : Digest .objectFile
-  launcherObject : Digest .objectFile
-
-/-- LCB evidence refers to the actual in-process input and profile job, plus the precise
-runtime, site table, assembly and object inputs used by downstream tools. -/
-structure LCBInputs where
-  revision : String
-  compilerIdentity : String
-  function : Digest .lcbFunction
-  job : Digest .lcbJob
-  siteTable : Digest .siteTable
-  runtimeInput : Digest .runtimeInput
-  checkedAdapter : Digest .evidence
-  checkedProfile : Digest .evidence
-  bodyAssembly : Digest .assembly
-  runtimeAssembly : Digest .assembly
-  bodyObject : Digest .objectFile
-  runtimeObject : Digest .objectFile
-
-/-- Backend-specific checked and attested inputs in the common pre-link schema. -/
-inductive BackendInputs where
-  | llvm (inputs : LLVMInputs)
-  | lcb (inputs : LCBInputs)
-
-/-- Layer (i), the exact accepted build up to the link operation. The evidence identifies
-local pass witnesses and the graph records checked and driver-attested handoffs. -/
-structure PreLinkCertificate where
-  schemaVersion : Nat
-  identity : BuildIdentity
-  profile : Profile
-  loweringPath : LoweringPath
-  bir : Digest .bir
-  inputs : BackendInputs
-  orderedLinkInputs : List (Digest .linkInput)
-  tools : List PinnedInvocation
-  evidenceGraph : List EvidenceNode
-  /-- The claim the build recorded: the key, the claim's statement, the format and the evidence
-  version, by which replay selects the instance and the codec (`Driver.selectClaim`). -/
-  claim : Driver.ClaimId
-  /-- The project's resolved `[policy] max-stack-bytes` budget (`Driver.imageStackBytesOf`),
-  recorded separately from `profile.maxImageStackBytes` (fixed at the 8 MiB OS-provisioning
-  allowance for `P_image_stack`; 2026-12-09 interim Coordinator Ruling under Amendment 2026-12-06). -/
-  policyMaxStackBytes : Nat := Driver.productionImageStackBytes
-
-/-- Where `concrete build`'s checked route refused: in the source phase, which is the same at
-every profile and backend (`Driver.front_production`, `Driver.Failure.toRefusal_fromFront`), or
-at a stage of the target phase (`Driver.TargetStage`) run at the selected registered profile,
-which fixes the backend, the target and every resource limit, together with the project's
-resolved `[policy] max-stack-bytes` budget (`policyMaxStackBytes`, kept separate from
-`profile.maxImageStackBytes`). -/
-inductive RefusalStage where
-  | shared
-  | target (profile : Interfaces.Profile) (stage : Driver.TargetStage)
-      (policyMaxStackBytes : Nat := Driver.productionImageStackBytes)
-
-/-- A refused compilation's evidence binds the exact source, the stage and profile at which it
-refused, and the typed refusal. It has no successful BIR or image attachment. -/
-structure RefusalCertificate where
-  schemaVersion : Nat
-  identity : BuildIdentity
-  stage : RefusalStage
-  refusal : Refusal
-  evidenceGraph : List EvidenceNode
-
-/-- Layer (ii), the optional, non-loaded note. It can be embedded before final-image hashing
-because it carries only immutable upstream identity and routing information. -/
-structure ExecutableNote where
-  schemaVersion : Nat
-  certificate : Digest .preLinkCertificate
-  source : Digest .source
-  compiler : Digest .compiler
-  spec : Digest .spec
-  bir : Digest .bir
-  backend : Backend
-  target : Concrete.Backend.LCB.Target
-  loweringPath : LoweringPath
-
-/-- The two kernel claims differ in whether the proof includes the final-image stack bound. -/
-inductive ImageClaim where
-  | conditionalStack
-  | provedStack
-
-/-- The strength of the receipt's final-image correspondence. -/
-inductive ImageBinding where
-  | driverAttested
-  | imageValidated (claim : ImageClaim) (evidence : Digest .evidence)
-
-/-- A fact records its production status and the evidence nodes needed to re-evaluate current
-acceptance when a checker or assumption is revoked. -/
-inductive FactStatus where
-  | established | conditional | refuted | notEstablished | notApplicable
-
-inductive FactJudgment where
-  | sourceCorrespondence | birCorrespondence | llvmModuleCorrespondence
-  | lcbAdapterCorrespondence | lcbProfileValidation | buildHandoffs
-  | imageCorrespondence
-
-/-- A fact with its production status and its direct dependencies in the evidence graph. -/
-structure Fact where
-  judgment : FactJudgment
-  productionStatus : FactStatus
-  dependencies : List Nat
-
-/-- An offline replay invocation in argument-vector form. -/
-structure ReplayCommand where
-  invocation : PinnedInvocation
-  workingDirectory : String
-
-/-- Layer (iii), the external receipt. The optional note and the final executable are hashed
-as separate payloads. Upstream inputs and pins remain accessible through the pre-link certificate.
-The receipt's own digest, if needed, belongs to its enclosing transport. -/
-structure Receipt where
-  schemaVersion : Nat
-  executable : Digest .executable
-  note : Option (Digest .executableNote)
-  certificate : PreLinkCertificate
-  certificateDigest : Digest .preLinkCertificate
-  binding : ImageBinding
-  evidenceGraph : List EvidenceNode
-  facts : List Fact
-  openPremises : List ExternalPremise
-  executionTrust : List String
-  replay : List ReplayCommand
+open Concrete.Evidence (Digest DigestDomain Sha256Collision)
+open Concrete.Evidence.Wire.Canonical (payload payload_injective payload_ne_of)
 
 /-- The registered Slice 0 BIR carrier at `profile` (`Driver.Carriers.bir`). -/
 abbrev RegistryBIR (profile : Interfaces.Profile) :=
   Interfaces.BIR (Interfaces.sliceLoweringLanguage ConcreteSpec.StageInterface.slice0) profile
 
-/-- The slice-independent part of a claim's codec. The canonical codec and evidence reader
-implement this interface in step 7d.4 (ISS-0160). The replay relation refers to evidence bytes
-for a particular kernel proposition. A slice's BIR encoder is part of its claim's codec
-(`ClaimCodec`). -/
-structure Codec where
-  version : Nat
-  hash : (domain : DigestDomain) → ByteArray → Digest domain
-  lcbFunction : LeanCompilerBackend.Verified.Source.Function → ByteArray
-  lcbJob : LeanCompilerBackend.Verified.FunctionJob → ByteArray
-  sites : Interfaces.TrapTable → ByteArray
-  certificate : PreLinkCertificate → ByteArray
-  note : ExecutableNote → ByteArray
-  refusal : RefusalCertificate → ByteArray
+/-- What a claim at `slice` registers besides its instance and statement: the reader of its
+kernel-checked evidence nodes, relating an evidence digest to the proposition it establishes
+(`Checked`). It holds no encoder: the carriers' and the records' encodings are fixed
+(`Evidence.Carriers`, `Evidence.Records`), so no registration can choose another. -/
+structure ClaimEvidence (_slice : ConcreteSpec.StageInterface.Slice) where
   evidence : Digest .evidence → Prop → Prop
 
-/-- The codec of a claim at `slice`: the slice-independent codec and the encoder of the slice's
-BIR carrier. -/
-structure ClaimCodec (slice : ConcreteSpec.StageInterface.Slice) where
-  codec : Codec
-  bir : {profile : Interfaces.Profile} →
-    Interfaces.BIR (Interfaces.sliceLoweringLanguage slice) profile → ByteArray
+/-- A registration build and replay share, over claim evidence readers (`Driver.ClaimRegistry`). -/
+abbrev ClaimRegistry := Driver.ClaimRegistry ClaimEvidence
 
-/-- A registration build and replay share, over claim codecs (`Driver.ClaimRegistry`). -/
-abbrev ClaimRegistry := Driver.ClaimRegistry ClaimCodec
-
-/-- The selection build and replay share at a key and a full profile of its backend, over claim
-codecs (`Driver.ClaimSelection`, made by `Driver.selectClaim`). -/
+/-- The selection build and replay share at a key and a full profile of its backend
+(`Driver.ClaimSelection`, made by `Driver.selectClaim`). -/
 abbrev ClaimSelection (key : Driver.InstanceKey) (p : Driver.ProfileFor key.backend) :=
-  Driver.ClaimSelection ClaimCodec key p
+  Driver.ClaimSelection ClaimEvidence key p
 
-/-- The format a claim codec writes: its version. -/
-def ClaimCodec.format {slice : ConcreteSpec.StageInterface.Slice} (codec : ClaimCodec slice) : Nat :=
-  codec.codec.version
+/-- The format of every claim: the library's record format (`Evidence.Records.format`). -/
+def ClaimEvidence.format {slice : ConcreteSpec.StageInterface.Slice} (_ : ClaimEvidence slice) : Nat :=
+  Evidence.Records.format
 
-/-- The Slice 0 registration over a Slice 0 claim codec (`Driver.slice0Claims`). The canonical
-Slice 0 codec belongs to step 7d.4 (ISS-0160). -/
-def slice0Claims (codec : ClaimCodec ConcreteSpec.StageInterface.slice0) : ClaimRegistry :=
-  Driver.slice0Claims ClaimCodec.format codec
+/-- The Slice 0 registration over a Slice 0 evidence reader (`Driver.slice0Claims`): every claim in
+the library's record format. -/
+def slice0Claims (reader : ClaimEvidence ConcreteSpec.StageInterface.slice0) : ClaimRegistry :=
+  Driver.slice0Claims ClaimEvidence.format reader
 
 /-- Build identity and binary resolution are supplied by the replay environment, which
 must verify the exact compiler, spec and external tool binaries. -/
@@ -250,10 +61,10 @@ structure ReplayContext where
   commands : List ReplayCommand
   executionTrust : List String
 
-def ToolPinsMatch (codec : Codec) (ctx : ReplayContext) (c : PreLinkCertificate) : Prop :=
+def ToolPinsMatch (ctx : ReplayContext) (c : PreLinkCertificate) : Prop :=
   c.tools.map (·.invocation) = c.profile.tools ∧
   ∀ pin ∈ c.tools, ∃ bytes, ctx.resolve pin.invocation = some bytes ∧
-    pin.binary = codec.hash .tool bytes
+    Digest.sha .tool bytes = some pin.binary
 
 /-- IDs are global. Strictly backward references within the combined graph prove
 acyclicity; upstream evidence can reference only other upstream nodes. -/
@@ -269,14 +80,15 @@ def HasDependencies (graph : List EvidenceNode) (goal : Obligation)
   ∀ node ∈ graph, node.obligation = goal →
     ∀ prior ∈ graph, prior.id ∈ node.dependencies ↔ prior.obligation ∈ required
 
-def Checked (codec : Codec) (d : Digest .evidence) (p : Prop) : Prop :=
-  p ∧ codec.evidence d p
+def Checked (read : Digest .evidence → Prop → Prop) (d : Digest .evidence) (p : Prop) : Prop :=
+  p ∧ read d p
 
 def HasEvidence (graph : List EvidenceNode) (goal : Obligation) (evidence : EdgeEvidence) : Prop :=
   ∃ node ∈ graph, node.obligation = goal ∧ node.evidence = evidence
 
-def Replays (codec : Codec) (graph : List EvidenceNode) (goal : Obligation) (p : Prop) : Prop :=
-  ∃ d, HasEvidence graph goal (.kernelChecked d) ∧ Checked codec d p
+def Replays (read : Digest .evidence → Prop → Prop) (graph : List EvidenceNode) (goal : Obligation)
+    (p : Prop) : Prop :=
+  ∃ d, HasEvidence graph goal (.kernelChecked d) ∧ Checked read d p
 
 /-- Revocation is recursive in the graph, independently of the production status. -/
 inductive StillAccepted (revoked : Obligation → Prop) (graph : List EvidenceNode) :
@@ -326,6 +138,12 @@ def ImageDependencies (path : LoweringPath) (binding : ImageBinding) : List Obli
    | .driverAttested => [.toolHandoffs]
    | .imageValidated .. => [.frontend]) ++ (binding.openPremises path).map Obligation.external
 
+/-- The evidence the final-image node of a receipt with `binding` carries: driver attestation, or
+the image-validated claim's kernel-checked evidence. -/
+def ImageBinding.finalEvidence : ImageBinding → EdgeEvidence
+  | .driverAttested => .driverAttested
+  | .imageValidated _ d => .kernelChecked d
+
 /-- Replay selects one of two fixed propositions. The checked claim supplies the
 dependency list, which is never inferred from the receipt's declared premises. -/
 def ImageClaim.proposition {Env : Type} {profile : Profile}
@@ -343,8 +161,8 @@ def ImageClaim.proposition {Env : Type} {profile : Profile}
 theorem ImageClaim.checkedStackAdequate {Env : Type} {profile : Profile}
     {reference : TargetReference Env profile.target} {n : NativeModels Env profile reference}
     {path : String} {core : Elab.Output} {exe : ByteArray}
-    {codec : Codec} {digest : Digest .evidence}
-    (checked : Checked codec digest (ImageClaim.provedStack.proposition n path core exe)) :
+    {read : Digest .evidence → Prop → Prop} {digest : Digest .evidence}
+    (checked : Checked read digest (ImageClaim.provedStack.proposition n path core exe)) :
     ImageStackAdequate n exe :=
   checked.1.2.2.2
 
@@ -367,18 +185,74 @@ image-validated claim over the source program) stays with ISS-0157. -/
 the replay context to the digests it records, its link-input digests are the build's, and
 the context's resolver attests every tool step of the handoff from the exact registered
 output to the build. -/
-def PreLinkToolsMatch (codec : Codec) (ctx : ReplayContext) (tools : NativeTools)
+def PreLinkToolsMatch (ctx : ReplayContext) (tools : NativeTools)
     (c : PreLinkCertificate) (output : Interfaces.LCBInput (Premises.RegistryLCBProfile c.profile))
     (build : Premises.RegistryLCBBuild) : Prop :=
-  ToolPinsMatch codec ctx c ∧
-  c.orderedLinkInputs = build.linkInputs.map (codec.hash .linkInput) ∧
+  ToolPinsMatch ctx c ∧
+  build.linkInputs.mapM (Digest.sha .linkInput) = some c.orderedLinkInputs ∧
   Premises.RegistryLCBHandoffs c.profile tools ctx.resolve output build
 
-/-- The note a certificate determines for an image of `backend`. -/
-def ExpectedNote (codec : Codec) (c : PreLinkCertificate) (backend : Backend) : ExecutableNote :=
-  ⟨codec.version, codec.hash .preLinkCertificate (codec.certificate c),
+/-- The note a certificate determines for an image of `backend`: in the library's record format,
+with the certificate's digest `certificate` (the receipt's, which `ReceiptEnvelope` checks against
+the certificate's canonical encoding). -/
+def ExpectedNote (c : PreLinkCertificate) (certificate : Digest .preLinkCertificate)
+    (backend : Interfaces.BackendKind) : ExecutableNote :=
+  ⟨Evidence.Records.format, certificate,
    c.identity.source, c.identity.compiler, c.identity.spec, c.bir,
    backend, c.profile.target, c.loweringPath⟩
+
+/-- **Every expected note has a digest**: its canonical encoding is a fixed-size record (the format,
+five 32-byte digests, `Evidence.Codecs.digest_tree_length`, and three enumerations), far inside
+SHA-256's domain. -/
+theorem ExpectedNote.defined (c : PreLinkCertificate) (certificate : Digest .preLinkCertificate)
+    (backend : Interfaces.BackendKind) :
+    Digest.Defined .executableNote (payload (ExpectedNote c certificate backend)) := by
+  apply Digest.defined_of_size
+  show (Evidence.Wire.Canonical.encode (ExpectedNote c certificate backend)).toArray.size < _
+  rw [List.size_toArray, Evidence.Wire.Canonical.encode_eq]
+  have := Evidence.Codecs.digest_tree_length certificate
+  have := Evidence.Codecs.digest_tree_length c.identity.source
+  have := Evidence.Codecs.digest_tree_length c.identity.compiler
+  have := Evidence.Codecs.digest_tree_length c.identity.spec
+  have := Evidence.Codecs.digest_tree_length c.bir
+  have : (Evidence.Wire.Canonical.toTree backend).encode.length = 2 := by cases backend <;> rfl
+  have : (Evidence.Wire.Canonical.toTree c.profile.target).encode.length = 2 := by
+    cases c.profile.target <;> rfl
+  have : (Evidence.Wire.Canonical.toTree c.loweringPath).encode.length = 2 := by
+    cases c.loweringPath <;> rfl
+  have : (Evidence.Wire.Canonical.toTree Evidence.Records.format).encode.length = 2 := rfl
+  have : (Evidence.Wire.Codec.nat.encode 0).length = 1 := rfl
+  have : (Evidence.Wire.Codec.nat.encode 2).length = 1 := rfl
+  open Evidence.Wire in
+  show (Tree.node 0 [Canonical.toTree Evidence.Records.format, Tree.node 0 [Canonical.toTree certificate,
+    Tree.node 0 [Canonical.toTree c.identity.source, Tree.node 0 [Canonical.toTree c.identity.compiler,
+    Tree.node 0 [Canonical.toTree c.identity.spec, Tree.node 0 [Canonical.toTree c.bir,
+    Tree.node 0 [Canonical.toTree backend, Tree.node 0 [Canonical.toTree c.profile.target,
+      Canonical.toTree c.loweringPath]]]]]]]]).encode.length < _
+  simp only [Evidence.Wire.Tree.encode, Evidence.Wire.Tree.encodeAll, List.length_cons, List.length_append,
+    List.length_nil, *]
+  omega
+
+/-- The digest of the expected note of `c` with certificate digest `certificate` for `backend`, as
+the checked terms recompute it (`Digest.shaList`); every expected note has one
+(`ExpectedNote.defined`). -/
+def ExpectedNote.digest (c : PreLinkCertificate) (certificate : Digest .preLinkCertificate)
+    (backend : Interfaces.BackendKind) : Digest .executableNote :=
+  (Digest.shaList .executableNote (Evidence.Wire.Canonical.encode (ExpectedNote c certificate backend))).get
+    (by rw [Digest.shaList_eq]; exact ExpectedNote.defined c certificate backend)
+
+theorem ExpectedNote.shaList_digest (c : PreLinkCertificate) (certificate : Digest .preLinkCertificate)
+    (backend : Interfaces.BackendKind) :
+    Digest.shaList .executableNote (Evidence.Wire.Canonical.encode (ExpectedNote c certificate backend)) =
+      some (ExpectedNote.digest c certificate backend) :=
+  (Option.some_get _).symm
+
+/-- The expected note's digest is the recorded note `NoteDigest` accepts. -/
+theorem ExpectedNote.noteDigest (c : PreLinkCertificate) (certificate : Digest .preLinkCertificate)
+    (backend : Interfaces.BackendKind) :
+    Digest.sha .executableNote (payload (ExpectedNote c certificate backend)) =
+      some (ExpectedNote.digest c certificate backend) :=
+  (Digest.shaList_eq _ _).symm.trans (ExpectedNote.shaList_digest c certificate backend)
 
 /-- Parse the actual note and validate insertion after link. Insertion must leave the
 loaded image unchanged, including entry state and relocations. The link inputs and
@@ -387,16 +261,29 @@ structure NoteFormat where
   read : ByteArray → Option ByteArray → Prop
   insertNonLoaded : ByteArray → ByteArray → ByteArray → Prop
 
-/-- The note, if any, is the certificate's expected note inserted into the exact linked
-image (`RegistryLCBBuild.image`) to give the published executable. -/
-def NoteMatches (codec : Codec) (format : NoteFormat) (c : PreLinkCertificate)
-    (backend : Backend) (linked exe : ByteArray) (digest : Option (Digest .executableNote)) : Prop :=
-  match digest with
+/-- The recorded note digest, if any, is the digest of the certificate's expected note: a fact
+of the record alone, which replay recomputes (`Evidence.Replay.NoteDigestChecks`). -/
+def NoteDigest (c : PreLinkCertificate) (certificate : Digest .preLinkCertificate) (backend : Interfaces.BackendKind) :
+    Option (Digest .executableNote) → Prop
+  | none => True
+  | some d => Digest.sha .executableNote (payload (ExpectedNote c certificate backend)) = some d
+
+/-- The note's placement in the published executable: with no note, the executable is the exact
+linked image (`RegistryLCBBuild.image`) and reads as having none; with a note, the executable reads
+as carrying the expected note's bytes, inserted into the linked image without changing what loads.
+A fact of the native files, which replay does not read. -/
+def NotePlaced (format : NoteFormat) (c : PreLinkCertificate) (certificate : Digest .preLinkCertificate)
+    (backend : Interfaces.BackendKind) (linked exe : ByteArray) : Option (Digest .executableNote) → Prop
   | none => exe = linked ∧ format.read exe none
-  | some d =>
-    let bytes := codec.note (ExpectedNote codec c backend)
-    d = codec.hash .executableNote bytes ∧ format.read exe (some bytes) ∧
-    format.insertNonLoaded linked bytes exe
+  | some _ =>
+    let bytes := payload (ExpectedNote c certificate backend)
+    format.read exe (some bytes) ∧ format.insertNonLoaded linked bytes exe
+
+/-- The note, if any, is the certificate's expected note (`NoteDigest`) inserted into the exact
+linked image to give the published executable (`NotePlaced`). -/
+def NoteMatches (format : NoteFormat) (c : PreLinkCertificate) (certificate : Digest .preLinkCertificate)
+    (backend : Interfaces.BackendKind) (linked exe : ByteArray) (digest : Option (Digest .executableNote)) : Prop :=
+  NoteDigest c certificate backend digest ∧ NotePlaced format c certificate backend linked exe digest
 
 /-- Note insertion preserves decoding, launch admission independently of stack
 adequacy, and the verifier's readiness and behavior guarantees, from the linked image to
@@ -423,30 +310,72 @@ def DriverAttestedReplay {Env : Type} {profile : Profile}
     (n : NativeModels Env profile platform) (linked exe : ByteArray) : Prop :=
   policy.Anchors n ∧ ImagePreserved n linked exe
 
-/-- The receipt's evidence-graph validation: one acyclic graph over the certificate and
-receipt nodes, facts projected from it, the binding's open premises each with exactly one
-open-premise node, and the final image depending on exactly the obligations its binding
-requires. -/
+/-- The evidence-graph validation of a receipt with certificate graph `certificateGraph`, receipt
+graph `graph`, facts `facts`, open premises `openPremises` and image binding `binding` on lowering
+path `path`: one acyclic graph over the certificate and receipt nodes, facts projected from it,
+the binding's open premises each with exactly one open-premise node, and the final image
+depending on exactly the obligations its binding requires. -/
+def GraphChecks (certificateGraph graph : List EvidenceNode) (facts : List Fact)
+    (openPremises : List ExternalPremise) (binding : ImageBinding) (path : LoweringPath) : Prop :=
+  OrderedGraph (certificateGraph ++ graph) ∧
+  facts = factsFromEvidence (certificateGraph ++ graph) ∧
+  openPremises = binding.openPremises path ∧
+  (∀ p, p ∈ openPremises ↔ HasEvidence graph (.external p) (.openPremise p.name)) ∧
+  (∀ node ∈ graph, node.obligation = .finalImage ∨ ∃ p ∈ openPremises, node.obligation = .external p) ∧
+  (∀ p, HasDependencies (certificateGraph ++ graph) (.external p) []) ∧
+  HasDependencies (certificateGraph ++ graph) .finalImage (ImageDependencies path binding) ∧
+  HasEvidence graph .finalImage binding.finalEvidence
+
+/-- The receipt's evidence-graph validation (`GraphChecks` of its graphs, facts, open premises,
+binding and its certificate's lowering path). -/
 def ReceiptGraphChecks (r : Receipt) : Prop :=
-  OrderedGraph (r.certificate.evidenceGraph ++ r.evidenceGraph) ∧
-  r.facts = factsFromEvidence (r.certificate.evidenceGraph ++ r.evidenceGraph) ∧
-  r.openPremises = r.binding.openPremises r.certificate.loweringPath ∧
-  (∀ p, p ∈ r.openPremises ↔ HasEvidence r.evidenceGraph (.external p) (.openPremise p.name)) ∧
-  (∀ node ∈ r.evidenceGraph, node.obligation = .finalImage ∨
-    ∃ p ∈ r.openPremises, node.obligation = .external p) ∧
-  (∀ p, HasDependencies (r.certificate.evidenceGraph ++ r.evidenceGraph) (.external p) []) ∧
-  HasDependencies (r.certificate.evidenceGraph ++ r.evidenceGraph) .finalImage
-    (ImageDependencies r.certificate.loweringPath r.binding) ∧
-  match r.binding with
-  | .driverAttested => HasEvidence r.evidenceGraph .finalImage .driverAttested
-  | .imageValidated _ d => HasEvidence r.evidenceGraph .finalImage (.kernelChecked d)
+  GraphChecks r.certificate.evidenceGraph r.evidenceGraph r.facts r.openPremises r.binding
+    r.certificate.loweringPath
+
+instance OrderedGraph.decidable (graph : List EvidenceNode) : Decidable (OrderedGraph graph) :=
+  inferInstanceAs (Decidable (_ ∧ _ ∧ _))
+
+instance HasDependencies.decidable (graph : List EvidenceNode) (goal : Obligation)
+    (required : List Obligation) : Decidable (HasDependencies graph goal required) :=
+  inferInstanceAs (Decidable (∀ node ∈ graph, _))
+
+instance HasEvidence.decidable (graph : List EvidenceNode) (goal : Obligation)
+    (evidence : EdgeEvidence) : Decidable (HasEvidence graph goal evidence) :=
+  inferInstanceAs (Decidable (∃ node ∈ graph, _))
+
+/-- Every external premise is in the catalog's enumeration (`Premises.external`). -/
+theorem mem_external (p : ExternalPremise) : p ∈ Premises.external := by
+  cases p <;> decide
+
+/-- **The graph checks are decided**: the two quantifiers over external premises range over the
+catalog's enumeration (`mem_external`), and every other quantifier is bounded by a graph or a list.
+`Replay.check` evaluates this instance in the kernel. -/
+instance GraphChecks.decidable (certificateGraph graph : List EvidenceNode) (facts : List Fact)
+    (openPremises : List ExternalPremise) (binding : ImageBinding) (path : LoweringPath) :
+    Decidable (GraphChecks certificateGraph graph facts openPremises binding path) :=
+  decidable_of_iff (OrderedGraph (certificateGraph ++ graph) ∧
+      facts = factsFromEvidence (certificateGraph ++ graph) ∧
+      openPremises = binding.openPremises path ∧
+      (∀ p ∈ Premises.external,
+        (p ∈ openPremises ↔ HasEvidence graph (.external p) (.openPremise p.name))) ∧
+      (∀ node ∈ graph, node.obligation = .finalImage ∨ ∃ p ∈ openPremises, node.obligation = .external p) ∧
+      (∀ p ∈ Premises.external, HasDependencies (certificateGraph ++ graph) (.external p) []) ∧
+      HasDependencies (certificateGraph ++ graph) .finalImage (ImageDependencies path binding) ∧
+      HasEvidence graph .finalImage binding.finalEvidence)
+    ⟨fun ⟨a, b, c, d, e, f, g, h⟩ => ⟨a, b, c, fun p => d p (mem_external p), e,
+        fun p => f p (mem_external p), g, h⟩,
+      fun ⟨a, b, c, d, e, f, g, h⟩ => ⟨a, b, c, fun p _ => d p, e, fun p _ => f p, g, h⟩⟩
+
+instance ReceiptGraphChecks.decidable (r : Receipt) : Decidable (ReceiptGraphChecks r) :=
+  inferInstanceAs (Decidable (GraphChecks _ _ _ _ _ _))
 
 /-- The certificate's build identity is the replayed source's and the context's compiler and
 spec: source digest and path of the loaded input, compiler and spec digests. -/
-def IdentityMatches (codec : Codec) (ctx : ReplayContext)
+def IdentityMatches (ctx : ReplayContext)
     (input : Stages.Input) (identity : BuildIdentity) : Prop :=
-  identity.source = codec.hash .source input.source ∧ identity.sourcePath = input.path ∧
-  identity.compiler = codec.hash .compiler ctx.compiler ∧ identity.spec = codec.hash .spec ctx.spec
+  Digest.sha .source input.source = some identity.source ∧ identity.sourcePath = input.path ∧
+  Digest.sha .compiler ctx.compiler = some identity.compiler ∧
+  Digest.sha .spec ctx.spec = some identity.spec
 
 /-- The replayed project's selection: its root manifest's bytes (`none` in single-file mode)
 resolved by the compiler's own boundary (`Driver.Project.resolve`, the function `concrete build`
@@ -503,22 +432,22 @@ theorem ProjectMatches.refused {manifest : Option ByteArray}
 
 /-- The certificate's LCB inputs are those of the exact registered output and its build: the
 pinned revision and compiler identity, the digests of the output's LCB source function, its
-LCB job (`LCBJob.lcbFunctionJob`), its trap table (`Codec.sites`) and its runtime input, and of
-the build's assemblies and objects. The checked adapter and profile evidence stay with
-ISS-0157. -/
-def RegistryInputsMatch {profile : Interfaces.Profile} (codec : Codec) (inputs : BackendInputs)
+LCB job (`LCBJob.lcbFunctionJob`) and its trap table, each by its canonical encoding
+(`Wire.Canonical.payload`), its runtime input, and the build's assemblies and objects. The
+checked adapter and profile evidence stay with ISS-0157. -/
+def RegistryInputsMatch {profile : Interfaces.Profile} (inputs : BackendInputs)
     (output : Interfaces.LCBInput profile) (build : Premises.RegistryLCBBuild) : Prop :=
   match inputs with
   | .lcb i =>
     i.revision = build.revision ∧ i.compilerIdentity = build.compilerIdentity ∧
-    i.function = codec.hash .lcbFunction (codec.lcbFunction output.body) ∧
-    i.job = codec.hash .lcbJob (codec.lcbJob (Backend.LCBJob.lcbFunctionJob output.body)) ∧
-    i.siteTable = codec.hash .siteTable (codec.sites output.sites) ∧
-    i.runtimeInput = codec.hash .runtimeInput output.runtimeInput ∧
-    i.bodyAssembly = codec.hash .assembly build.bodyAssembly ∧
-    i.runtimeAssembly = codec.hash .assembly build.runtimeAssembly ∧
-    i.bodyObject = codec.hash .objectFile build.bodyObject ∧
-    i.runtimeObject = codec.hash .objectFile build.runtimeObject
+    Digest.sha .lcbFunction (payload output.body) = some i.function ∧
+    Digest.sha .lcbJob (payload (Backend.LCBJob.lcbFunctionJob output.body)) = some i.job ∧
+    Digest.sha .siteTable (payload output.sites) = some i.siteTable ∧
+    Digest.sha .runtimeInput output.runtimeInput = some i.runtimeInput ∧
+    Digest.sha .assembly build.bodyAssembly = some i.bodyAssembly ∧
+    Digest.sha .assembly build.runtimeAssembly = some i.runtimeAssembly ∧
+    Digest.sha .objectFile build.bodyObject = some i.bodyObject ∧
+    Digest.sha .objectFile build.runtimeObject = some i.runtimeObject
   | .llvm _ => False
 
 /-- The registered run whose carriers a certificate records: the run of the instance the
@@ -560,34 +489,35 @@ theorem InstanceRunAt.unique {key : Driver.InstanceKey} {inst : Driver.Executabl
   cases ran.symm.trans ran'
   exact ⟨rfl, rfl⟩
 
-/-- The pre-link certificate's envelope at the registered LCB run: its schema version, its build
+/-- The pre-link certificate's envelope at the registered LCB run: its claim's format (the
+library's record format), its build
 identity against the input and the context, its LCB lowering path for the profile's target, its
 BIR digest against the run's BIR carrier, and its LCB inputs against the run's output and the
 build. -/
 def PreLinkEnvelope {slice : ConcreteSpec.StageInterface.Slice} {profile : Interfaces.Profile}
-    (codec : ClaimCodec slice) (ctx : ReplayContext) (input : Stages.Input) (c : PreLinkCertificate)
+    (ctx : ReplayContext) (input : Stages.Input) (c : PreLinkCertificate)
     (bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage slice) profile)
     (output : Interfaces.LCBInput profile) (build : Premises.RegistryLCBBuild) : Prop :=
-  c.schemaVersion = codec.codec.version ∧ IdentityMatches codec.codec ctx input c.identity ∧
-  c.loweringPath = lcbPath c.profile.target ∧ c.bir = codec.codec.hash .bir (codec.bir bir) ∧
-  RegistryInputsMatch codec.codec c.inputs output build
+  c.claim.format = Evidence.Records.format ∧ IdentityMatches ctx input c.identity ∧
+  c.loweringPath = lcbPath c.profile.target ∧ Digest.sha .bir (payload bir) = some c.bir ∧
+  RegistryInputsMatch c.inputs output build
 
 /-- The certificate's LLVM inputs are those of the exact registered LLVM output and its build:
 the digests of the two module byte arrays `concrete build` writes for the output
 (`LLVMInput.bytesAt`) and of the build's two objects. The checked print correspondence
 evidence stays with ISS-0157. -/
-def RegistryLLVMInputsMatch {profile : Interfaces.Profile} (codec : Codec) (inputs : BackendInputs)
+def RegistryLLVMInputsMatch {profile : Interfaces.Profile} (inputs : BackendInputs)
     (output : Interfaces.LLVMInput profile) (build : Premises.RegistryLLVMBuild) : Prop :=
   match inputs with
   | .llvm i =>
-    i.componentModule = codec.hash .llvmModule (output.bytesAt .component) ∧
-    i.launcherModule = codec.hash .llvmModule (output.bytesAt .launcher) ∧
-    i.componentObject = codec.hash .objectFile build.componentObject ∧
-    i.launcherObject = codec.hash .objectFile build.launcherObject
+    Digest.sha .llvmModule (output.bytesAt .component) = some i.componentModule ∧
+    Digest.sha .llvmModule (output.bytesAt .launcher) = some i.launcherModule ∧
+    Digest.sha .objectFile build.componentObject = some i.componentObject ∧
+    Digest.sha .objectFile build.launcherObject = some i.launcherObject
   | .lcb _ => False
 
 /-- Pre-link validation of an LLVM certificate at the registered LLVM run, independent of the
-LLVM tool handoff (no registered LLVM handoff proposition exists, ISS-0157): its schema version,
+LLVM tool handoff (no registered LLVM handoff proposition exists, ISS-0157): its claim's format,
 its build identity against the input and the context, the LLVM lowering path, its BIR digest
 against the run's BIR carrier, its LLVM inputs against the run's output and the build
 (`RegistryLLVMInputsMatch`), its tool pins against the context (`ToolPinsMatch`), its
@@ -606,11 +536,11 @@ def RegistryLLVMPreLinkChecks {slice : ConcreteSpec.StageInterface.Slice} {route
       (Premises.RegistryLLVMProfile c.profile))
     (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile c.profile))
     (build : Premises.RegistryLLVMBuild) : Prop :=
-  c.schemaVersion = sel.codec.codec.version ∧ IdentityMatches sel.codec.codec ctx input c.identity ∧
-  c.loweringPath = .llvm ∧ c.bir = sel.codec.codec.hash .bir (sel.codec.bir bir) ∧
-  RegistryLLVMInputsMatch sel.codec.codec c.inputs output build ∧
-  ToolPinsMatch sel.codec.codec ctx c ∧
-  c.orderedLinkInputs = build.linkInputs.map (sel.codec.codec.hash .linkInput) ∧
+  c.claim.format = Evidence.Records.format ∧ IdentityMatches ctx input c.identity ∧
+  c.loweringPath = .llvm ∧ Digest.sha .bir (payload bir) = some c.bir ∧
+  RegistryLLVMInputsMatch c.inputs output build ∧
+  ToolPinsMatch ctx c ∧
+  build.linkInputs.mapM (Digest.sha .linkInput) = some c.orderedLinkInputs ∧
   InstanceRunAt sel.inst sel.profile input bir output ∧
   ProjectMatches manifest c.identity.manifest c.identity.languageRules c.profile.maxSSAWork
     c.policyMaxStackBytes ∧
@@ -730,36 +660,36 @@ theorem RefusalStage.Selects.projectMatches {backend : Interfaces.BackendKind}
     subst hProf; subst hPolicy
     exact ⟨resolved, rfl⟩
 
-/-- Refusal-certificate validation at the registered boundary: the schema version is the
-codec's, the identity is the input's and the context's, the graph is ordered, every node is a
+/-- Refusal-certificate validation at the registered boundary, with the evidence reader `read`: the
+schema version is the library's record format, the identity is the input's and the context's, the graph is ordered, every node is a
 refusal node, one kernel-checked node replays the refusal at the certificate's recorded stage
 and profile through the registered driver (`RegistryRefusalAt`), and the recorded manifest
 identity, language-rules version and stage's SSA work limit are the replayed project's
 (`RefusalStage.ProjectMatches`). -/
-def RegistryRefusalChecks (codec : Codec) (ctx : ReplayContext) (input : Stages.Input)
-    (manifest : Option ByteArray) (c : RefusalCertificate) : Prop :=
-  c.schemaVersion = codec.version ∧ IdentityMatches codec ctx input c.identity ∧
+def RegistryRefusalChecks (read : Digest .evidence → Prop → Prop) (ctx : ReplayContext)
+    (input : Stages.Input) (manifest : Option ByteArray) (c : RefusalCertificate) : Prop :=
+  c.schemaVersion = Evidence.Records.format ∧ IdentityMatches ctx input c.identity ∧
   OrderedGraph c.evidenceGraph ∧
-  Replays codec c.evidenceGraph .refusal (RegistryRefusalAt input c.stage c.refusal) ∧
+  Replays read c.evidenceGraph .refusal (RegistryRefusalAt input c.stage c.refusal) ∧
   (∀ node ∈ c.evidenceGraph, node.obligation = .refusal) ∧
   c.stage.ProjectMatches manifest c.identity.manifest c.identity.languageRules
 
 /-- A refusal certificate with an empty evidence graph replays no refusal. -/
-example (codec : Codec) (ctx : ReplayContext) (input : Stages.Input) (manifest : Option ByteArray)
-    (c : RefusalCertificate) (empty : c.evidenceGraph = []) :
-    ¬ RegistryRefusalChecks codec ctx input manifest c := by
+example (read : Digest .evidence → Prop → Prop) (ctx : ReplayContext) (input : Stages.Input)
+    (manifest : Option ByteArray) (c : RefusalCertificate) (empty : c.evidenceGraph = []) :
+    ¬ RegistryRefusalChecks read ctx input manifest c := by
   rintro ⟨_, _, _, ⟨_, ⟨node, member, _, _⟩, _⟩, _⟩
   rw [empty] at member
   exact List.not_mem_nil member
 
-/-- The receipt envelope against the replay context: the schema version is the codec's, the
-executable digest is the published executable's, the pre-link certificate digest is that of
-the receipt's own certificate, and the replay commands and execution-trust list are the
-context's. -/
-def ReceiptEnvelope (codec : Codec) (ctx : ReplayContext) (exe : ByteArray) (r : Receipt) : Prop :=
-  r.schemaVersion = codec.version ∧
-  r.executable = codec.hash .executable exe ∧
-  r.certificateDigest = codec.hash .preLinkCertificate (codec.certificate r.certificate) ∧
+/-- The receipt envelope against the replay context: the format (its certificate's claim's, stored
+once) is the library's record format, the executable digest is the published executable's, the
+pre-link certificate digest is that of the canonical encoding of the receipt's own certificate,
+and the replay commands and execution-trust list are the context's. -/
+def ReceiptEnvelope (ctx : ReplayContext) (exe : ByteArray) (r : Receipt) : Prop :=
+  r.certificate.claim.format = Evidence.Records.format ∧
+  Digest.sha .executable exe = some r.executable ∧
+  Digest.sha .preLinkCertificate (payload r.certificate) = some r.certificateDigest ∧
   r.replay = ctx.commands ∧
   r.executionTrust = ctx.executionTrust
 
@@ -776,7 +706,7 @@ manifest identity and language-rules version must be the replayed project's sele
 (`ProjectMatches` against the root `manifest`). The frontend, BIR and backend
 correspondence evidence, the certificate's own evidence-graph shape over those obligations
 and the image-validated replay stay with ISS-0157. The certificate's recorded claim is the
-selection's, and every codec is the selection's (`Driver.selectClaim`, `SelectedReceiptChecks`). -/
+selection's (`Driver.selectClaim`, `SelectedReceiptChecks`), and every encoding is fixed. -/
 def RegistryReceiptChecks {slice : ConcreteSpec.StageInterface.Slice} {route : Interfaces.Route}
     (ctx : ReplayContext)
     (tools : NativeTools) (format : NoteFormat) (input : Stages.Input) (manifest : Option ByteArray)
@@ -786,10 +716,10 @@ def RegistryReceiptChecks {slice : ConcreteSpec.StageInterface.Slice} {route : I
       (Premises.RegistryLCBProfile r.certificate.profile))
     (output : Interfaces.LCBInput (Premises.RegistryLCBProfile r.certificate.profile))
     (build : Premises.RegistryLCBBuild) (exe : ByteArray) : Prop :=
-  ReceiptEnvelope sel.codec.codec ctx exe r ∧
-  PreLinkEnvelope sel.codec ctx input r.certificate bir output build ∧
-  PreLinkToolsMatch sel.codec.codec ctx tools r.certificate output build ∧
-  NoteMatches sel.codec.codec format r.certificate .lcb build.image exe r.note ∧
+  ReceiptEnvelope ctx exe r ∧
+  PreLinkEnvelope ctx input r.certificate bir output build ∧
+  PreLinkToolsMatch ctx tools r.certificate output build ∧
+  NoteMatches format r.certificate r.certificateDigest .lcb build.image exe r.note ∧
   ReceiptGraphChecks r ∧
   InstanceRunAt sel.inst sel.profile input bir output ∧
   ProjectMatches manifest r.certificate.identity.manifest r.certificate.identity.languageRules
@@ -829,16 +759,18 @@ example : ¬ OrderedGraph [⟨0, .frontend, .driverAttested, [0]⟩] := by
   have cycle := (h.2.2 _ (List.Mem.head _)).2 0 (List.Mem.head _)
   exact Nat.lt_irrefl _ cycle.1
 
--- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
--- the controls in `ConcreteChecks.Certificate` unfold these definitions, so their equation lemmas
--- are realized here, once, and every importer shares one realization.
-#guard_msgs (drop info) in #print axioms OrderedGraph.eq_1
-#guard_msgs (drop info) in #print axioms HasDependencies.eq_1
-#guard_msgs (drop info) in #print axioms HasEvidence.eq_1
-#guard_msgs (drop info) in #print axioms ImageBinding.openPremises.eq_1
-#guard_msgs (drop info) in #print axioms ImageBinding.openPremises.eq_2
-#guard_msgs (drop info) in #print axioms ImageDependencies.eq_1
-#guard_msgs (drop info) in #print axioms ImageDependencies.eq_2
-#guard_msgs (drop info) in #print axioms manifestSelection.eq_1
-
 end Concrete.Certificate
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- `Concrete.Evidence.Replay` and `ConcreteChecks.Certificate.Fixtures` unfold these, so their
+-- equation lemmas are realized here.
+#guard_msgs (drop info) in #print axioms Concrete.Certificate.ImageBinding.finalEvidence.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Certificate.ImageBinding.finalEvidence.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.Certificate.ImageDependencies.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Certificate.ImageDependencies.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.Certificate.ImageBinding.openPremises.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Certificate.ImageBinding.openPremises.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.Certificate.HasDependencies.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Certificate.HasEvidence.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Certificate.OrderedGraph.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Certificate.manifestSelection.eq_1

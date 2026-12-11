@@ -16,7 +16,7 @@ same text in the schema (here an unknown `[policy]` key, since `[policy]` is a 0
 
 namespace ConcreteChecks.Certificate
 
-open Concrete Concrete.Certificate
+open Concrete Concrete.Certificate Concrete.Certificate.Controls
 
 /-! The resolver refuses an empty manifest (no pin), a malformed or wrongly typed pin, a reserved
 table (`[assumptions]`, `[tool]`, `[dependencies]`, `workspace`), an unknown `[policy]` key

@@ -39,8 +39,9 @@ private structure Token where
 private def look (eof : ByteSpan) (tokens : List Token) : ByteSpan :=
   (tokens.head?.map Token.span).getD eof
 
+-- A list, not `String.contains`, which the kernel does not evaluate.
 private def punctuation (c : Char) : Bool :=
-  r"[]{}.,=".contains c
+  ['[', ']', '{', '}', '.', ',', '='].contains c
 
 /-- A character that continues a bare token: a bare key segment or the text of a bare value up to
 its next `.` (a float's fraction or a time's seconds fraction is joined by `value`). -/
@@ -499,70 +500,81 @@ private def valueSpan (eof : ByteSpan) (tokens rest : List Token) : ByteSpan :=
 private def Entry.under (path : List String) (entry : Entry) : Entry :=
   { entry with path := path ++ entry.path }
 
--- A container has consumed its opener before it asks for a child. At the
--- same token count a container may enter value, which has the lower phase.
+-- Each function takes fuel above its measure (twice the remaining token count, plus one in a
+-- container's own loop, so a container may enter value at the same token count), and recurses
+-- structurally on the fuel, which the kernel evaluates; the measure is that of the well-founded
+-- order (token count, phase), so no call runs out.
 -- It returns the value's classification, so each scalar is validated once, here, and for an inline
 -- table its assignments, with paths relative to the table; an array's elements are not entries.
-private def value (eof : ByteSpan) (budget : Nat) (tokens : List Token) :
-    Except Error (Value × List Entry × Remainder tokens.length) := do
-  match ht : tokens with
-  | ⟨.quoted _ contents, _⟩ :: rest =>
-    let contents ← contents.mapError Error.malformed
-    return (.string contents, [], ⟨rest, by simp [ht]⟩)
-  | ⟨.bare atom, span⟩ :: rest =>
-    let (text, stop, ⟨tail, joinedRest⟩) := joined span.stop atom rest
-    match scalar? text with
-    | some classified => return (classified, [], ⟨tail, by simp [ht]; omega⟩)
-    | none => throw (.malformed ⟨span.start, stop⟩)
-  | ⟨.mark '[', span⟩ :: rest =>
-    let ⟨items, shorter⟩ := skipLines rest
-    return (.array, [], ← array span budget items (by simp_all <;> omega))
-  | ⟨.mark '{', span⟩ :: rest =>
-    let (entries, rest) ← inlineTable span budget [] [] rest (by simp [ht])
-    return (.inlineTable, entries, rest)
-  | _ => throw (.malformed (look eof tokens))
-termination_by (tokens.length, 0)
-decreasing_by all_goals (try simp_all +arith) <;> omega
+private def value (eof : ByteSpan) (fuel budget : Nat) (tokens : List Token)
+    (fueled : 2 * tokens.length < fuel) : Except Error (Value × List Entry × Remainder tokens.length) :=
+  match fuel, fueled with
+  | 0, fueled => absurd fueled (Nat.not_lt_zero _)
+  | fuel + 1, fueled =>
+    match ht : tokens with
+    | ⟨.quoted _ contents, _⟩ :: rest => do
+      let contents ← contents.mapError Error.malformed
+      return (.string contents, [], ⟨rest, by simp⟩)
+    | ⟨.bare atom, span⟩ :: rest =>
+      let (text, stop, ⟨tail, joinedRest⟩) := joined span.stop atom rest
+      match scalar? text with
+      | some classified => .ok (classified, [], ⟨tail, by simp; omega⟩)
+      | none => .error (.malformed ⟨span.start, stop⟩)
+    | ⟨.mark '[', span⟩ :: rest => do
+      let ⟨items, shorter⟩ := skipLines rest
+      return (.array, [], ← array fuel span budget items (by simp_all <;> omega) (by simp_all <;> omega))
+    | ⟨.mark '{', span⟩ :: rest => do
+      let (entries, rest) ← inlineTable fuel span budget [] [] rest (by simp) (by simp_all <;> omega)
+      return (.inlineTable, entries, rest)
+    | _ => .error (.malformed (look eof tokens))
+termination_by structural fuel
 where
   -- Keep the enclosing bound across siblings so the comma branches are tail calls.
-  array {bound : Nat} (opener : ByteSpan) (budget : Nat) (tokens : List Token)
-      (within : tokens.length ≤ bound) : Except Error (Remainder bound) := do
-    match budget, ht : tokens with
-    | 0, _ => throw (.depth opener)
-    | _ + 1, ⟨.mark ']', _⟩ :: rest => return ⟨rest, by simp_all <;> omega⟩
-    | remaining + 1, ts =>
-      let (_, _, ⟨tail, parsed⟩) ← value eof remaining ts
-      let ⟨afterLines, skipped⟩ := skipLines tail
-      match h : afterLines with
-      | ⟨.mark ']', _⟩ :: rest => return ⟨rest, by simp_all <;> omega⟩
-      | ⟨.mark ',', _⟩ :: rest =>
-        let ⟨next, skippedRest⟩ := skipLines rest
-        array opener (remaining + 1) next (by simp_all <;> omega)
-      | rest => throw (.malformed (look eof rest))
-  termination_by (tokens.length, 1)
-  decreasing_by all_goals (try simp_all +arith) <;> omega
+  array (fuel : Nat) {bound : Nat} (opener : ByteSpan) (budget : Nat) (tokens : List Token)
+      (within : tokens.length ≤ bound) (fueled : 2 * tokens.length + 1 < fuel) :
+      Except Error (Remainder bound) :=
+    match fuel, fueled with
+    | 0, fueled => absurd fueled (Nat.not_lt_zero _)
+    | fuel + 1, fueled =>
+      match budget, ht : tokens with
+      | 0, _ => .error (.depth opener)
+      | _ + 1, ⟨.mark ']', _⟩ :: rest => .ok ⟨rest, by simp_all <;> omega⟩
+      | remaining + 1, ts => do
+        let (_, _, ⟨tail, parsed⟩) ← value eof fuel remaining ts (by subst ht; omega)
+        let ⟨afterLines, skipped⟩ := skipLines tail
+        match h : afterLines with
+        | ⟨.mark ']', _⟩ :: rest => return ⟨rest, by simp_all <;> omega⟩
+        | ⟨.mark ',', _⟩ :: rest =>
+          let ⟨next, skippedRest⟩ := skipLines rest
+          array fuel opener (remaining + 1) next (by simp_all <;> omega) (by simp_all <;> omega)
+        | rest => .error (.malformed (look eof rest))
+  termination_by structural fuel
   -- `entries` holds the table's assignments so far, latest first.
-  inlineTable {bound : Nat} (opener : ByteSpan) (budget : Nat) (seen : List (List String))
-      (entries : List Entry) (tokens : List Token) (within : tokens.length ≤ bound) :
-      Except Error (List Entry × Remainder bound) := do
-    match budget, seen, ht : tokens with
-    | 0, _, _ => throw (.depth opener)
-    | _ + 1, [], ⟨.mark '}', _⟩ :: rest => return ([], ⟨rest, by simp_all <;> omega⟩)
-    | remaining + 1, keys, ts =>
-      let (segments, ⟨tail, keyed⟩) ← path eof remaining ts
-      let ⟨rest, consumed⟩ ← consumeMark eof '=' tail
-      if keys.any (fun p => p.isPrefixOf segments || segments.isPrefixOf p) then
-        throw (.malformed (look eof ts))
-      let (classified, children, ⟨afterValue, parsed⟩) ← value eof (remaining - segments.length) rest
-      let entries := (children.map (Entry.under segments)).reverse ++
-        ⟨segments, look eof ts, classified, valueSpan eof rest afterValue⟩ :: entries
-      match h : afterValue with
-      | ⟨.mark '}', _⟩ :: rest => return (entries.reverse, ⟨rest, by simp_all <;> omega⟩)
-      | ⟨.mark ',', _⟩ :: rest =>
-        inlineTable opener (remaining + 1) (segments :: keys) entries rest (by simp_all <;> omega)
-      | rest => throw (.malformed (look eof rest))
-  termination_by (tokens.length, 1)
-  decreasing_by all_goals (try simp_all +arith) <;> omega
+  inlineTable (fuel : Nat) {bound : Nat} (opener : ByteSpan) (budget : Nat) (seen : List (List String))
+      (entries : List Entry) (tokens : List Token) (within : tokens.length ≤ bound)
+      (fueled : 2 * tokens.length + 1 < fuel) : Except Error (List Entry × Remainder bound) :=
+    match fuel, fueled with
+    | 0, fueled => absurd fueled (Nat.not_lt_zero _)
+    | fuel + 1, fueled =>
+      match budget, seen, ht : tokens with
+      | 0, _, _ => .error (.depth opener)
+      | _ + 1, [], ⟨.mark '}', _⟩ :: rest => .ok ([], ⟨rest, by simp_all <;> omega⟩)
+      | remaining + 1, keys, ts => do
+        let (segments, ⟨tail, keyed⟩) ← path eof remaining ts
+        let ⟨rest, consumed⟩ ← consumeMark eof '=' tail
+        if keys.any (fun p => p.isPrefixOf segments || segments.isPrefixOf p) then
+          throw (.malformed (look eof ts))
+        let (classified, children, ⟨afterValue, parsed⟩) ←
+          value eof fuel (remaining - segments.length) rest (by subst ht; omega)
+        let entries := (children.map (Entry.under segments)).reverse ++
+          ⟨segments, look eof ts, classified, valueSpan eof rest afterValue⟩ :: entries
+        match h : afterValue with
+        | ⟨.mark '}', _⟩ :: rest => return (entries.reverse, ⟨rest, by simp_all <;> omega⟩)
+        | ⟨.mark ',', _⟩ :: rest =>
+          inlineTable fuel opener (remaining + 1) (segments :: keys) entries rest (by simp_all <;> omega)
+            (by simp_all <;> omega)
+        | rest => .error (.malformed (look eof rest))
+  termination_by structural fuel
 
 private structure Definitions where
   explicitTables : List (List String) := []
@@ -595,74 +607,83 @@ structure Document where
   entries : List Entry
   deriving DecidableEq, Repr
 
-private def document (eof : ByteSpan) (limit : Nat) (header : List String) (defs : Definitions)
-    (doc : Document) (tokens : List Token) : Except Error Document :=
-  match _h : tokens with
-  | [] => .ok ⟨doc.tables.reverse, doc.entries.reverse⟩
-  | ⟨.mark '\n', _⟩ :: rest => document eof limit header defs doc rest
-  -- An array-of-tables header `[[path]]`, its brackets doubled without space. Each header opens a
-  -- new element, so what an earlier element defined below the path may be defined again. The path
-  -- may not be a key's or lie below one, and its first header may not follow any table or key at
-  -- or below it.
-  | ⟨.mark '[', opener⟩ :: ⟨.mark '[', inner⟩ :: rest => do
-    unless inner.start == opener.stop do throw (.malformed inner)
-    let (segments, ⟨afterPath, _keyed⟩) ← path eof limit rest
-    let close := look eof afterPath
-    let ⟨afterClose, _closed⟩ ← consumeMark eof ']' afterPath
-    unless (look eof afterClose).start == close.stop do throw (.malformed (look eof afterClose))
-    let ⟨tail, _consumed⟩ ← consumeMark eof ']' afterClose
-    let fresh := !defs.arrayTables.contains segments
-    if defs.keys.any (·.isPrefixOf segments) ||
-        fresh && (defs.explicitTables ++ defs.dottedTables ++ defs.keys ++ defs.arrayTables).any
-          (segments.isPrefixOf ·) then
-      throw (.redefined segments (look eof rest))
-    unless tail.isEmpty || (tail.head?.map Token.kind matches some (.mark '\n')) do
-      throw (.malformed (look eof tail))
-    let earlier (p : List String) : Bool := !(segments.isPrefixOf p && p != segments)
-    document eof limit segments
-      { explicitTables := defs.explicitTables.filter earlier
-        dottedTables := defs.dottedTables.filter earlier
-        keys := defs.keys.filter earlier
-        arrayTables := segments :: defs.arrayTables.filter (fun p => earlier p && p != segments) }
-      { doc with tables := ⟨segments, look eof rest, true, doc.entries.length⟩ :: doc.tables } tail
-  | ⟨.mark '[', _⟩ :: rest => do
-    let (segments, ⟨afterPath, _keyed⟩) ← path eof limit rest
-    let ⟨tail, _consumed⟩ ← consumeMark eof ']' afterPath
-    if defs.explicitTables.contains segments || defs.dottedTables.contains segments ||
-        defs.arrayTables.contains segments ||
-        defs.keys.any (·.isPrefixOf segments) then throw (.redefined segments (look eof rest))
-    unless tail.isEmpty || (tail.head?.map Token.kind matches some (.mark '\n')) do
-      throw (.malformed (look eof tail))
-    document eof limit segments { defs with explicitTables := segments :: defs.explicitTables }
-      { doc with tables := ⟨segments, look eof rest, false, doc.entries.length⟩ :: doc.tables } tail
-  | _ => do
-    let (segments, ⟨afterPath, _keyed⟩) ← path eof (limit - header.length) tokens
-    let ⟨rest, _consumed⟩ ← consumeMark eof '=' afterPath
-    let full := header ++ segments
-    if defs.keys.any (fun p => p.isPrefixOf full || full.isPrefixOf p) ||
-        defs.explicitTables.any (fun table =>
-          full.isPrefixOf table ||
-            (header != table && header.isPrefixOf table && table.isPrefixOf full)) ||
-        -- A key may not be or contain an array of tables, nor extend one through a dotted key.
-        defs.arrayTables.any (fun table =>
-          full.isPrefixOf table || (table.isPrefixOf full && !table.isPrefixOf header)) then
-      throw (.redefined full (look eof tokens))
-    let (classified, children, ⟨tail, _parsed⟩) ← value eof (limit - full.length) rest
-    unless tail.isEmpty || (tail.head?.map Token.kind matches some (.mark '\n')) do
-      throw (.malformed (look eof tail))
-    let entry : Entry := ⟨full, look eof tokens, classified, valueSpan eof rest tail⟩
-    document eof limit header
-      { defs with keys := full :: defs.keys
-                  dottedTables := dottedPrefixes header segments ++ defs.dottedTables }
-      { doc with entries := (children.map (Entry.under full)).reverse ++ entry :: doc.entries } tail
+-- Structural on fuel above the token count, as `value`, so the kernel evaluates it.
+private def document (eof : ByteSpan) (limit fuel : Nat) (header : List String) (defs : Definitions)
+    (doc : Document) (tokens : List Token) (fueled : tokens.length < fuel) : Except Error Document :=
+  match fuel, fueled with
+  | 0, fueled => absurd fueled (Nat.not_lt_zero _)
+  | fuel + 1, fueled =>
+    match _h : tokens with
+    | [] => .ok ⟨doc.tables.reverse, doc.entries.reverse⟩
+    | ⟨.mark '\n', _⟩ :: rest => document eof limit fuel header defs doc rest (by simp_all <;> omega)
+    -- An array-of-tables header `[[path]]`, its brackets doubled without space. Each header opens a
+    -- new element, so what an earlier element defined below the path may be defined again. The path
+    -- may not be a key's or lie below one, and its first header may not follow any table or key at
+    -- or below it.
+    | ⟨.mark '[', opener⟩ :: ⟨.mark '[', inner⟩ :: rest => do
+      unless inner.start == opener.stop do throw (.malformed inner)
+      let (segments, ⟨afterPath, keyed⟩) ← path eof limit rest
+      let close := look eof afterPath
+      let ⟨afterClose, closed⟩ ← consumeMark eof ']' afterPath
+      unless (look eof afterClose).start == close.stop do throw (.malformed (look eof afterClose))
+      let ⟨tail, consumed⟩ ← consumeMark eof ']' afterClose
+      let fresh := !defs.arrayTables.contains segments
+      if defs.keys.any (·.isPrefixOf segments) ||
+          fresh && (defs.explicitTables ++ defs.dottedTables ++ defs.keys ++ defs.arrayTables).any
+            (segments.isPrefixOf ·) then
+        throw (.redefined segments (look eof rest))
+      unless tail.isEmpty || (tail.head?.map Token.kind matches some (.mark '\n')) do
+        throw (.malformed (look eof tail))
+      let earlier (p : List String) : Bool := !(segments.isPrefixOf p && p != segments)
+      document eof limit fuel segments
+        { explicitTables := defs.explicitTables.filter earlier
+          dottedTables := defs.dottedTables.filter earlier
+          keys := defs.keys.filter earlier
+          arrayTables := segments :: defs.arrayTables.filter (fun p => earlier p && p != segments) }
+        { doc with tables := ⟨segments, look eof rest, true, doc.entries.length⟩ :: doc.tables } tail
+        (by simp_all <;> omega)
+    | ⟨.mark '[', _⟩ :: rest => do
+      let (segments, ⟨afterPath, keyed⟩) ← path eof limit rest
+      let ⟨tail, consumed⟩ ← consumeMark eof ']' afterPath
+      if defs.explicitTables.contains segments || defs.dottedTables.contains segments ||
+          defs.arrayTables.contains segments ||
+          defs.keys.any (·.isPrefixOf segments) then throw (.redefined segments (look eof rest))
+      unless tail.isEmpty || (tail.head?.map Token.kind matches some (.mark '\n')) do
+        throw (.malformed (look eof tail))
+      document eof limit fuel segments { defs with explicitTables := segments :: defs.explicitTables }
+        { doc with tables := ⟨segments, look eof rest, false, doc.entries.length⟩ :: doc.tables } tail
+        (by simp_all <;> omega)
+    | _ => do
+      let (segments, ⟨afterPath, keyed⟩) ← path eof (limit - header.length) tokens
+      let ⟨rest, consumed⟩ ← consumeMark eof '=' afterPath
+      let full := header ++ segments
+      if defs.keys.any (fun p => p.isPrefixOf full || full.isPrefixOf p) ||
+          defs.explicitTables.any (fun table =>
+            full.isPrefixOf table ||
+              (header != table && header.isPrefixOf table && table.isPrefixOf full)) ||
+          -- A key may not be or contain an array of tables, nor extend one through a dotted key.
+          defs.arrayTables.any (fun table =>
+            full.isPrefixOf table || (table.isPrefixOf full && !table.isPrefixOf header)) then
+        throw (.redefined full (look eof tokens))
+      let (classified, children, ⟨tail, parsed⟩) ←
+        value eof (2 * rest.length + 1) (limit - full.length) rest (by omega)
+      unless tail.isEmpty || (tail.head?.map Token.kind matches some (.mark '\n')) do
+        throw (.malformed (look eof tail))
+      let entry : Entry := ⟨full, look eof tokens, classified, valueSpan eof rest tail⟩
+      document eof limit fuel header
+        { defs with keys := full :: defs.keys
+                    dottedTables := dottedPrefixes header segments ++ defs.dottedTables }
+        { doc with entries := (children.map (Entry.under full)).reverse ++ entry :: doc.entries } tail
+        (by simp_all <;> omega)
+termination_by structural fuel
 
-termination_by tokens.length
-decreasing_by all_goals (try simp_all +arith) <;> omega
 
 /-- Recognize `text` and return its table headers and assignments. -/
 def parse (limit : Nat) (text : String) : Except Error Document :=
   let fuel := text.utf8ByteSize + 1
-  document ⟨text.utf8ByteSize, text.utf8ByteSize⟩ limit [] {} ⟨[], []⟩ (lex fuel 0 text.toList [])
+  let tokens := lex fuel 0 text.toList []
+  document ⟨text.utf8ByteSize, text.utf8ByteSize⟩ limit (tokens.length + 1) [] {} ⟨[], []⟩ tokens
+    (Nat.lt_succ_self _)
 
 def validate (limit : Nat) (text : String) : Except Error Unit :=
   (parse limit text).map fun _ => ()

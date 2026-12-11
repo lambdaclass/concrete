@@ -17,9 +17,8 @@ Reuse of the registered-instance engine without engine edits (R-0743 step 7d.1).
   replay-facing run binding; a profile of the other backend is rejected at selection, and one
   run binds one BIR carrier and one output. Under the printer premise its run is realized by
   the route's LLVM witness. The binding of a concrete LLVM run's BIR carrier and ordered module
-  bytes to the selected claim and codec is in `ConcreteChecks.Certificate.Selection` (the answer run
-  at the production profile, `SelectedLLVMPreLinkChecks`), with the test codec and certificate of
-  `ConcreteChecks.Certificate.Receipt`.
+  bytes to the selected claim and codec is in `ConcreteChecks.Certificate.LLVM` (the producer's
+  certificate of the answer run at the production profile, `SelectedLLVMPreLinkChecks`).
 * A distinct slice has no registered instance: a registration with a claim for it, whose codec
   encodes that slice's BIR carrier, is refused at selection by the real unsupported-slice
   refusal, and the registered pipeline refuses a source tagged with it.
@@ -154,13 +153,13 @@ def decliningClaim (format : Nat) : Driver.ClaimId := ⟨lcbKey, ``DecliningSour
 
 /-- The second registration shared by build and replay: its instance selection, its claim at its
 key and the Slice 0 claims elsewhere, over a Slice 0 codec. -/
-def decliningRegistration (codec : Certificate.ClaimCodec slice0) : Certificate.ClaimRegistry where
+def decliningRegistration (codec : Certificate.ClaimEvidence slice0) : Certificate.ClaimRegistry where
   select := decliningSelect
   claims key :=
     if h : key = lcbKey then
       some ⟨decliningClaim codec.format, cast (by rw [h]) codec⟩
     else (Certificate.slice0Claims codec).claims key
-  format := Certificate.ClaimCodec.format
+  format := Certificate.ClaimEvidence.format
 
 def slice1 : Slice := ⟨⟨1, by decide⟩⟩
 
@@ -237,11 +236,10 @@ theorem refines : SourceToLCB (declining lcbProfile.val) source output :=
 /-- The second registration's instance at the LCB checked key, through its own selection. -/
 theorem declining_selected : decliningSelect lcbKey = .ok decliningInstance := rfl
 
-/-- The test codec of the second registration: identity hashing, content-free encoders. The
-canonical codec is step 7d.4's (ISS-0160). -/
-def codec : Certificate.ClaimCodec slice0 :=
-  ⟨⟨1, fun _ bytes => ⟨bytes⟩, fun _ => .empty, fun _ => .empty, fun _ => .empty, fun _ => .empty,
-    fun _ => .empty, fun _ => .empty, fun _ _ => True⟩, fun b => ⟨#[b.functions.length.toUInt8]⟩⟩
+/-- The test evidence reader of the second registration, which accepts every claim's evidence.
+Records are encoded by the library's fixed codecs (`Evidence.Records`, `Evidence.Carriers`) and
+digested by the one evidence hash (`Evidence.Digest.sha`). -/
+def codec : Certificate.ClaimEvidence slice0 := ⟨fun _ _ => True⟩
 
 /-- The selection build and replay share: the second registration's claim at the LCB checked key
 and the full profile (`Driver.selectClaim`). -/
@@ -368,19 +366,19 @@ theorem llvm_realized {target : Backend.LCB.Target} {maxSlots maxStack maxWork :
 -- Selection refuses a slice without a registered instance.
 example : (Driver.select ⟨slice1, .lcb, .checked⟩).toBool = false := by decide
 
-/-- The claim codec of the distinct slice: its BIR encoder reads that slice's BIR carrier. -/
-def slice1Codec : Certificate.ClaimCodec slice1 :=
-  ⟨codec.codec, fun b => ⟨#[b.functions.length.toUInt8]⟩⟩
+/-- The evidence reader of the distinct slice. Its BIR carrier is encoded by the fixed canonical
+codec of that slice's lowering language (`Evidence.Carriers.bir slice1`). -/
+def slice1Codec : Certificate.ClaimEvidence slice1 := ⟨codec.evidence⟩
 
 /-- A registration with the CLI's instance selection and a claim for the distinct slice. -/
 def slice1Registration : Certificate.ClaimRegistry where
   select := Driver.select
   claims key :=
     if h : key.slice = slice1 then
-      some ⟨⟨key, ``Slice1Refused, slice1Codec.codec.version, 1⟩,
-        cast (congrArg Certificate.ClaimCodec h.symm) slice1Codec⟩
+      some ⟨⟨key, ``Slice1Refused, Evidence.Records.format, 1⟩,
+        cast (congrArg Certificate.ClaimEvidence h.symm) slice1Codec⟩
     else none
-  format := Certificate.ClaimCodec.format
+  format := Certificate.ClaimEvidence.format
 
 /-- The distinct slice's claim is registered, and selection refuses it by the real
 unsupported-slice refusal. -/

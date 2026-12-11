@@ -1,11 +1,12 @@
 import Lean.Elab.Command
 import Concrete.Certificate
+import Concrete.Evidence.Replay
 import Concrete.Premises
 import Concrete.Native.Build
 import ConcreteChecks.NativeBoundary
 import Concrete.NativeImage.Arm64Run
 
-open Lean Elab Command Concrete.Premises Concrete.ImageTheorem Concrete.Certificate
+open Lean Elab Command Concrete.Premises Concrete.ImageTheorem Concrete.Certificate Concrete.Evidence
 
 example (changed : Nat → System.FilePath → Prop) (destination : System.FilePath)
     (stage : Option (System.FilePath × Nat)) (first last : Nat) :
@@ -434,8 +435,7 @@ example (p : Policy) (selection : Selection) :
   write stage records := publicationResult <| (toolIO "write the build records" do
     for (path, bytes) in records do
       let name := path.toString
-      if name.isEmpty || name == "." || name == ".." || name.contains '/' ||
-          name.contains (Char.ofNat 0) then
+      unless Publication.SafeName name do
         throw (IO.userError s!"invalid publication record name: {repr name}")
       writeNew (stage / path) bytes).run
   inspect stage := publicationResult <| (toolIO "verify the stage inventory" do
@@ -515,15 +515,15 @@ private def stackEvidence
       NativeModels Env profile reference → ByteArray → Prop) : Prop :=
   ∀ {Env : Type} {profile : Profile} {reference : TargetReference Env profile.target}
     {n : NativeModels Env profile reference} {path : String} {core : Concrete.Elab.Output}
-    {exe : ByteArray} {codec : Codec} {digest : Digest .evidence},
-    Checked codec digest (ImageClaim.provedStack.proposition n path core exe) → conclusion n exe
+    {exe : ByteArray} {read : Digest .evidence → Prop → Prop} {digest : Digest .evidence},
+    Checked read digest (ImageClaim.provedStack.proposition n path core exe) → conclusion n exe
 
 -- The same replay proves decoding, which is a different conclusion.
 private theorem replayDecodes {Env : Type} {profile : Profile}
     {reference : TargetReference Env profile.target} {n : NativeModels Env profile reference}
     {path : String} {core : Concrete.Elab.Output} {exe : ByteArray}
-    {codec : Codec} {digest : Digest .evidence}
-    (checked : Checked codec digest (ImageClaim.provedStack.proposition n path core exe)) :
+    {read : Digest .evidence → Prop → Prop} {digest : Digest .evidence}
+    (checked : Checked read digest (ImageClaim.provedStack.proposition n path core exe)) :
     ∃ decoded, reference.decode exe = some decoded :=
   checked.1.1
 
@@ -882,6 +882,12 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
        "Concrete.Native.publicationIO_contract"] &&
       leanRuntime.statement == "the Lean runtime faithfully runs concrete, including executing IO.Process.output with AuthorizedJob.spawnArgs without unmodeled process creation or dynamic loading in startup or runtime libraries, the publication filesystem and stream effects in LeanRuntimePublication, and complete successful readDir enumeration" do
     throwError "wrong Lean runtime process, loading and publication statement or citations"
+  let [replayIdentity] := all.filter (·.id == "P_replay_identity")
+    | throwError "expected exactly one replay identity premise"
+  unless replayIdentity.trust == .environment && replayIdentity.locations.map Location.render ==
+      ["Concrete.Evidence.Replay.IdentityOf", "Concrete.Evidence.Replay.sound",
+        "Concrete.Evidence.Replay.soundLLVM", "Concrete.Evidence.Replay.soundRefusal"] do
+    throwError "wrong replay identity premise citations"
   for p in all do
     if p.locations.isEmpty then
       throwError "{p.id}: missing boundary citation"

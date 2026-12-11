@@ -119,18 +119,14 @@ private theorem llvmStackFact_notEstablished (budget : Nat) :
 budgets (never accepting or refusing on LCB's 32-byte `internalBodyFrameBytes` alone); and
 `Concrete.Premises.stackBudgetStatus` is published in `Concrete.Premises.trustedBaseLines`. -/
 theorem b2_manifest_and_notEstablished_facts :
-    (match Driver.Project.resolve (some manifest1) with
-     | .ok r => Driver.imageStackBytesOf r.settings = 1
-     | .error _ => False) ∧
-    (match Driver.Project.resolve (some manifest31) with
-     | .ok r => Driver.imageStackBytesOf r.settings = 31
-     | .error _ => False) ∧
-    (match Driver.Project.resolve (some manifest32) with
-     | .ok r => Driver.imageStackBytesOf r.settings = 32
-     | .error _ => False) ∧
-    (match Driver.Project.resolve (some manifest8M) with
-     | .ok r => Driver.imageStackBytesOf r.settings = 8388608
-     | .error _ => False) ∧
+    (Driver.Project.resolve (some manifest1)).toOption.map
+      (fun r => Driver.imageStackBytesOf r.settings) = some 1 ∧
+    (Driver.Project.resolve (some manifest31)).toOption.map
+      (fun r => Driver.imageStackBytesOf r.settings) = some 31 ∧
+    (Driver.Project.resolve (some manifest32)).toOption.map
+      (fun r => Driver.imageStackBytesOf r.settings) = some 32 ∧
+    (Driver.Project.resolve (some manifest8M)).toOption.map
+      (fun r => Driver.imageStackBytesOf r.settings) = some 8388608 ∧
     (∀ budget ∈ [1, 31, 32, 8388608],
       let fLcb := Driver.lcbStackFact (Slice0EndToEnd.output .checked) budget
       let fLlvm := Driver.llvmStackFact budget
@@ -157,20 +153,20 @@ theorem b2_manifest_and_notEstablished_facts :
       .ok (⟨0, 1⟩, ⟨some ⟨⟨0, 1⟩, ⟨25, 30⟩⟩, none, some 8388608⟩) := by cbv
   have hHash8M : (Driver.Project.ManifestIdentity.of? (some manifest8M)).isSome = true := by
     decide +kernel
-  have hRes1 : (match Driver.Project.resolve (some manifest1) with
-      | .ok r => Driver.imageStackBytesOf r.settings = 1 | .error _ => False) := by
+  have hRes1 : (Driver.Project.resolve (some manifest1)).toOption.map
+      (fun r => Driver.imageStackBytesOf r.settings) = some 1 := by
     obtain ⟨id1, hId1⟩ := Option.isSome_iff_exists.mp hHash1
     rw [Driver.Project.resolve_ok hDec1 hId1]; rfl
-  have hRes31 : (match Driver.Project.resolve (some manifest31) with
-      | .ok r => Driver.imageStackBytesOf r.settings = 31 | .error _ => False) := by
+  have hRes31 : (Driver.Project.resolve (some manifest31)).toOption.map
+      (fun r => Driver.imageStackBytesOf r.settings) = some 31 := by
     obtain ⟨id31, hId31⟩ := Option.isSome_iff_exists.mp hHash31
     rw [Driver.Project.resolve_ok hDec31 hId31]; rfl
-  have hRes32 : (match Driver.Project.resolve (some manifest32) with
-      | .ok r => Driver.imageStackBytesOf r.settings = 32 | .error _ => False) := by
+  have hRes32 : (Driver.Project.resolve (some manifest32)).toOption.map
+      (fun r => Driver.imageStackBytesOf r.settings) = some 32 := by
     obtain ⟨id32, hId32⟩ := Option.isSome_iff_exists.mp hHash32
     rw [Driver.Project.resolve_ok hDec32 hId32]; rfl
-  have hRes8M : (match Driver.Project.resolve (some manifest8M) with
-      | .ok r => Driver.imageStackBytesOf r.settings = 8388608 | .error _ => False) := by
+  have hRes8M : (Driver.Project.resolve (some manifest8M)).toOption.map
+      (fun r => Driver.imageStackBytesOf r.settings) = some 8388608 := by
     obtain ⟨id8M, hId8M⟩ := Option.isSome_iff_exists.mp hHash8M
     rw [Driver.Project.resolve_ok hDec8M hId8M]; rfl
   refine ⟨hRes1, hRes31, hRes32, hRes8M, ?_, by simp [Concrete.Premises.trustedBaseLines]⟩

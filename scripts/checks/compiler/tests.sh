@@ -153,6 +153,10 @@ if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 && $shard != rows ]]; then
   echo "ok   builtin type and trait binder refusals through lexing, parsing and elaboration"
   # Exercise one golden in independent process environments, with distinct cwd and TMPDIR.
   encoding_control="$root/scripts/checks/compiler/artifact_encoding.lean"
+  # Build the control's imports first: each run's log then holds only its own output, not
+  # Lake's progress for modules no earlier gate built (the first run would log them alone).
+  build artifact-encoding-imports "$work/artifact-encoding-imports.log" bounded 1800 \
+    lake setup-file "$encoding_control"
   for encoding_env in utc pacific; do
     encoding_dir="$work/artifact-$encoding_env"
     mkdir -p "$encoding_dir/tmp"

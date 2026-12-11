@@ -17,7 +17,7 @@ controls raise `maxRecDepth` to 2048, which their `decide +kernel` exceeds at th
 
 namespace ConcreteChecks.Certificate
 
-open Concrete Concrete.Certificate
+open Concrete Concrete.Certificate Concrete.Certificate.Controls
 
 /-! A pin alone, an omitted key and an empty `[budgets]` table, written as a header or as an inline
 table, and the explicit default in each TOML integer form (decimal, signed with `+`, with

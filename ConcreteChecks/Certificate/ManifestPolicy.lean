@@ -14,7 +14,7 @@ its controls. Statements and proofs are unchanged; the helpers another module of
 
 namespace ConcreteChecks.Certificate
 
-open Concrete Concrete.Certificate
+open Concrete Concrete.Certificate Concrete.Certificate.Controls
 
 /-! An empty `[policy]` table, written as a header or as an inline table, gives single-file mode's
 version and limits (`projectMatches_standalone`); `[policy] max-stack-bytes` in dotted-key and

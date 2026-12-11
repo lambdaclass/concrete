@@ -859,19 +859,24 @@ at the whole token. A syntactically valid float, date-time or array assigned to
 | Pin of wrong type or noncanonical text | `MANIFEST-VALUE` | `LanguageRulesVersionValueAccepted@1` | Whole pin value |
 | Unknown table, array of tables or key after an accepted pin | `MANIFEST-KEY` | `SchemaItemKnown@3` | Table or array-of-tables header, or key |
 
-`Certificate.BuildIdentity.languageRules` encodes the effective version as canonical text
-(`"0.1"`), including for single-file builds. `Certificate.BuildIdentity.manifest` records
-`absent` or the domain-separated SHA-256 of the exact bytes (role `manifest`, slot 0).
+`Certificate.BuildIdentity.languageRules` records the effective version typed, including for
+single-file builds; the canonical evidence wire format writes its major and minor components as
+numbers (its canonical tree, `Concrete.Evidence.Codecs`), and `"0.1"` is only the text a manifest
+pins. `Certificate.BuildIdentity.manifest` records `absent` or the evidence digest of the exact
+bytes in the `manifest` domain (`Concrete.Evidence.Digest`, role `manifest`, slot 0).
 `Certificate.ProjectMatches` binds these fields and the SSA work limit to `Driver.Project.resolve`
 in LLVM pre-link checks, LCB receipt checks and target-stage refusal replay; the shared
 (source-stage) branch of `RefusalStage.ProjectMatches` checks the manifest identity and language
 version directly. The LCB receipt binds
 the pre-link certificate by digest. The paths that record a target profile also bind
-`ImageTheorem.Profile.maxSSAWork`. Kernel controls (accepting: [raised limit](../ConcreteChecks/Certificate/Manifest.lean),
-[budgets](../ConcreteChecks/Certificate/ManifestBudgets.lean),
-[policy](../ConcreteChecks/Certificate/ManifestPolicy.lean);
-[refused](../ConcreteChecks/Certificate/ManifestRefusals.lean),
-[replay](../ConcreteChecks/Certificate/ManifestReplay.lean)) cover
+`ImageTheorem.Profile.maxSSAWork`. Kernel controls (of
+[LCB receipts](../ConcreteChecks/Certificate/Receipt.lean),
+[LLVM pre-link certificates](../ConcreteChecks/Certificate/LLVM.lean) and
+[refusal certificates](../ConcreteChecks/Certificate/Refusal.lean); manifests accepted at a
+[raised limit](../ConcreteChecks/Certificate/Manifest.lean), at the default
+[budgets](../ConcreteChecks/Certificate/ManifestBudgets.lean) and through
+[policy](../ConcreteChecks/Certificate/ManifestPolicy.lean), and
+[refused](../ConcreteChecks/Certificate/ManifestRefusals.lean)) cover
 whitespace-only substitutions, swaps between standalone and project mode in either direction,
 and changes to the recorded digest, version or effective limit.
 

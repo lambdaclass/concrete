@@ -738,6 +738,29 @@ theorem KernelEval.carriers_of_sparse {slice : Slice} {profile : Profile} {passe
       rw [entry]
       cases res <;> cases h <;> rfl
 
+/-- **The sparse engine always answers, with the registered run's carriers**: the registered parser
+is the sparse engine (`sliceParser_run_eq_sparse_for`) and never exhausts
+(`sliceParser_nonExhausted`), so `carriersSparse` is never `none` and is the registered run. The
+converse of `carriers_of_sparse`: whatever the registered run gives, kernel replay re-derives. -/
+theorem KernelEval.carriersSparse_eq {slice : Slice} {profile : Profile} (passes : Passes slice profile)
+    (route : Route) (input : Source) : carriersSparse passes route input = some (carriers passes route input) := by
+  unfold carriersSparse
+  rw [carriers_eq_afterParse]
+  cases lexed : (registry passes).lexer.run input with
+  | error refusal => rfl
+  | ok stream =>
+    dsimp only
+    have total := sliceParser_nonExhausted slice stream.parserView
+    rw [Parse.KernelEval.sliceParser_run_eq_sparse_for] at total
+    obtain ⟨res, parsed⟩ := Option.isSome_iff_exists.mp total
+    rw [parsed]
+    have entry := Parse.KernelEval.parserEntry_run_of_sparse (slice := slice) parsed
+    change (parserEntry (sliceParser slice) (sliceParser_nonExhausted slice)).run stream = res at entry
+    change _ = some (((parserEntry (sliceParser slice) (sliceParser_nonExhausted slice)).run stream).mapError
+      Failure.parse >>= _)
+    rw [entry]
+    cases res <;> rfl
+
 /-- Whether the sparse-engine run succeeds with carriers satisfying `test`. -/
 def KernelEval.carriersTest {slice : Slice} {profile : Profile} (passes : Passes slice profile)
     (route : Route) (input : Source) (test : Carriers slice profile → Bool) : Bool :=
@@ -949,9 +972,9 @@ function (`selectClaim`), at the key and a full profile of the key's backend, an
 same claim identity (statement, format and evidence version). The result (`ClaimSelection`) is
 indexed by the key and the full profile, so the build's phases (`ClaimSelection.sourcePhase`,
 `ClaimSelection.finish`) and replay's run binding (`Certificate.InstanceRunAt`) run the selected
-instance at exactly that profile. The codec family is a parameter: replay uses
-`Certificate.ClaimCodec`, and the CLI, which records no evidence before step 7d.4 (ISS-0160),
-registers no codec (`cliClaims`). -/
+instance at exactly that profile. The codec family is a parameter: replay registers an evidence
+reader (`Certificate.ClaimEvidence`; every record is encoded by the library's fixed codecs,
+`Evidence.Records`), and the CLI, which records no evidence yet, registers none (`cliClaims`). -/
 
 /-- The claim a key registers and its codec. -/
 structure ClaimEntry (Codec : Slice → Type) (key : InstanceKey) where

@@ -7,8 +7,9 @@ The registered BIR carrier has no `Repr` (its operation family is an index). Thi
 spells every field the carrier's semantics and later stages read, in order, so that two
 independent builds can be compared byte for byte (`repro_compare.py`).
 
-`scripts/checks/compiler/slice0_bir.lean` writes it for each source fixture, and the test codec
-of the certificate controls (`ConcreteChecks/Certificate/Receipt.lean`) encodes BIR carriers with it.
+`scripts/checks/compiler/slice0_bir.lean` writes it for each source fixture. Evidence digests do
+not read it: they hash the carrier's canonical encoding (`Evidence.Wire.Canonical.payload`, with the
+instances of `Concrete.Evidence.Carriers`).
 -/
 
 namespace Concrete.BIR
