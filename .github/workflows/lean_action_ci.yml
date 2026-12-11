@@ -435,12 +435,12 @@ jobs:
   # harness), which partition its native checks so that each job stays under 80% of its limit on
   # the macOS runner, and a third shard on Linux only (`workspace`: import fidelity and the
   # stage-interface controls, which build every module of the workspace and run no native code).
-  # Those two gates check Lean sources, their imports and the sealed files' hashes, which are the
-  # same on every platform, so running them once, on Linux, loses no platform coverage
-  # (coordinator ruling, 2026-12-10). Each shard builds only what its checks load: the shared
-  # setup builds the LCB executable and the emitter's imports (for `workspace` it builds nothing;
-  # that shard builds Concrete and the LCB executable before import fidelity, as main's `gates`
-  # shard did), and every other check builds the imports of the file it runs. No macOS job builds
+  # Those two gates check Lean sources and their imports, which are the same on every platform,
+  # so running them once, on Linux, loses no platform coverage (coordinator ruling, 2026-12-10).
+  # Each shard builds only what its checks load: the shared setup builds the LCB executable and
+  # the emitter's imports (for `workspace` it builds nothing, and that shard builds no LCB
+  # executable before import fidelity, whose roots include the compiler's `Main`), and every
+  # other check builds the imports of the file it runs. No macOS job builds
   # the whole workspace; on Linux the "Lean build" job also builds every library. The rows must run `gates` and `rows`
   # on both platforms and `workspace` on x86-64, each exactly once, and every row must run the
   # tests.sh step: no `if` or `continue-on-error` on the job or the step, bash as its shell, no

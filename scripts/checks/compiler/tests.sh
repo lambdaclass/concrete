@@ -37,6 +37,12 @@ if [[ $shard == workspace && ${CONCRETE_TEST_EMIT_ONLY:-0} == 1 ]]; then
 fi
 # It runs neither the emitter nor native code: the shared setup builds nothing for it.
 [[ $shard != workspace ]] || slice0_lean_only=1
+# Its import fidelity step builds every module under the gate's address-space cap (it is not a
+# `bounded` command). Lean reserves a 1 GiB stack for each thread it starts, and elaborating
+# ConcreteChecks.StageInterfaces.Frontend.PrecedenceControls starts about 60 whatever
+# LEAN_NUM_THREADS (1, 2 or 4) and the CPUs it may use (4 to 30): 63-70 GiB reserved, so under the
+# default 64 GiB cap a cold build fails to create a thread. Shards that run it get 128.
+[[ $shard == gates || $shard == rows ]] || : "${SLICE0_GATE_MEM_GB:=128}"
 # shellcheck source=scripts/checks/lib/slice0_common.sh
 source scripts/checks/lib/slice0_common.sh
 # shellcheck source=scripts/checks/lib/has_match.sh
@@ -45,12 +51,10 @@ source scripts/checks/lib/has_match.sh
 # The whole-workspace Lean gates (workspace shard): import fidelity over every module the
 # lakefile's targets build, and the stage-interface controls with their inventory of every Lean
 # file under ConcreteChecks/. Both build every module and run no native code, so CI runs them
-# once, on Linux (job "Tests (x86-64, workspace)"). Import fidelity runs as main's gates shard
-# ran it, after the same build step (main's shared setup: Concrete and LCB's command line, whose
-# package modules the census then reads); the shard builds no driver and no emitter.
+# once, on Linux (job "Tests (x86-64, workspace)"). Import fidelity builds every module it reads;
+# the shard builds no driver, no emitter and no LCB executable (LCB's root module `Main` shares
+# the compiler's name; import fidelity builds it after its audit, for its control).
 if [[ $shard == workspace || ( $shard == all && ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 ) ]]; then
-  build "Concrete and lcb" "$work/workspace-build.log" bounded 1800 \
-    lake build Concrete lean-compiler-backend/lcb
   bash scripts/checks/compiler/import_fidelity.sh
   # Lake reuses each topic's checked olean. Allow for a cold native runner.
   stage_controls=(python3 -I "$root/scripts/checks/compiler/stage_controls.py")
