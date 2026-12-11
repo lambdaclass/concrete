@@ -6759,6 +6759,10 @@ Concrete.NativeImage.Arm64Check.checkWith.eq_1	Classical.choice Quot.sound prope
 Concrete.NativeImage.Arm64Check.checkWith_sound	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Check.checkWith_sound._proof_1_2	Quot.sound propext
 Concrete.NativeImage.Arm64Check.checkWith_sound._proof_1_3	Quot.sound propext
+Concrete.NativeImage.Arm64Check.checkWith_sound._proof_1_4	Quot.sound propext
+Concrete.NativeImage.Arm64Check.checkWith_sound._proof_1_5	Quot.sound propext
+Concrete.NativeImage.Arm64Check.checkWith_sound._proof_1_6	Quot.sound propext
+Concrete.NativeImage.Arm64Check.check_entry	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Check.check_sound	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Check.exitOk._sparseCasesOn_1.else_eq	propext
 Concrete.NativeImage.Arm64Check.exitOk_sound	propext	+1 simp auxiliaries
@@ -6780,7 +6784,9 @@ Concrete.NativeImage.Arm64Check.runOk_sound	Quot.sound propext
 Concrete.NativeImage.Arm64Check.stop_sound	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Check.streamsOk.eq_1	propext
 Concrete.NativeImage.Arm64Check.streamsOk_sound	Quot.sound propext	+2 simp auxiliaries
+Concrete.NativeImage.Arm64Check.stubOffsets	
 Concrete.NativeImage.Arm64Check.stubs_entryWords	Quot.sound propext
+Concrete.NativeImage.Arm64Check.walk._sparseCasesOn_3.else_eq	propext
 Concrete.NativeImage.Arm64Check.walk.eq_def	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Check.walk_sound	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Check.writeAllOk_sound	Classical.choice Quot.sound propext	+3 simp auxiliaries
@@ -7109,15 +7115,10 @@ Concrete.NativeImage.Arm64Launch.writeAll_end	Classical.choice Quot.sound propex
 Concrete.NativeImage.Arm64Launch.writeAll_end._proof_1_3	Quot.sound propext
 Concrete.NativeImage.Arm64Launch.writeReg64_withSM_greg	propext
 Concrete.NativeImage.Arm64Launch.writeReg_withSM_greg	propext
-Concrete.NativeImage.Arm64Refine.AllSafe.after	Classical.choice Quot.sound propext
-Concrete.NativeImage.Arm64Refine.AllSafe.det	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Refine.AllSafe.exit	Classical.choice Quot.sound propext
-Concrete.NativeImage.Arm64Refine.AllSafe.here	
 Concrete.NativeImage.Arm64Refine.AllSafe.inst	Classical.choice Quot.sound propext
-Concrete.NativeImage.Arm64Refine.AllSafe.mono	
 Concrete.NativeImage.Arm64Refine.AllSafe.step	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Refine.AllSafe.stop	Classical.choice Quot.sound propext
-Concrete.NativeImage.Arm64Refine.AllSafe.undefined	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Refine.AllSafe.write	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Refine.Expected.mk.inj	
 Concrete.NativeImage.Arm64Refine.Expected.mk.injEq	propext
@@ -15453,8 +15454,10 @@ _private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.instR
 _private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.instReprEnding.repr.match_1.eq_2	
 _private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.walk.match_1.eq_1	
 _private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.walk.match_1.eq_2	
-_private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.walk.match_3.eq_1	
-_private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.walk.match_3.eq_2	
+_private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.walk.match_3.eq_1	propext
+_private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.walk.match_3.eq_2	propext
+_private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.walk.match_6.eq_1	
+_private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.walk.match_6.eq_2	
 _private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.writeAllOk.match_1.eq_1	
 _private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.writeAllOk.match_1.eq_2	
 _private.Concrete.NativeImage.Arm64Launch.0.Arm64.Memory.perm.match_1.eq_1	propext

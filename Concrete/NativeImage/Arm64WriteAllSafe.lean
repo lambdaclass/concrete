@@ -217,7 +217,7 @@ theorem writeSafe (hb : Body M S B F tbl) (off : Nat) (hl : tbl.lookup off = som
     have e := huniq bs hn hd'
     have hk := hok.take bs.length
     rw [← e] at hk
-    exact good_stopped (by simp [killedAfter, sigpipeStatus]) (fun _ => by simp [killedAfter, sigpipeStatus])
+    exact good_stopped (by simp [killedAfter, sigpipeStatus])
       (hk _ rfl).1 (hk _ rfl).2 (.inr rfl)
 
 end Body
@@ -630,7 +630,7 @@ theorem tailAt_safe {page : Nat} {o : Expected} {M : Memory} {S R : BitVec 64} {
     refine instSafe_at (S := S) (F := F) hc 4 rfl rfl (by simp [*]) ?_; rw [exec_bl]; simp [*]
     refine instSafe_at (S := S) (F := F) hs 0 rfl rfl (by simp [*]) ?_; rw [exec_movz64]; simp [*]
     refine exitSafe_at (S := S) (F := F) hs 4 rfl (by simp [*]) (call_exit (by simp)) ?_
-    refine good_stopped (by simp) (fun _ => by simp) ((hok _ (by simp)).1) ((hok _ (by simp)).2)
+    refine good_stopped (by simp) ((hok _ (by simp)).1) ((hok _ (by simp)).2)
       (.inl ⟨_, rfl, ?_⟩)
     simp
     rw [Nat.mod_eq_of_lt (by have := code.isLt; omega)]; exact hst

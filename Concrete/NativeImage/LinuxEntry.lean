@@ -271,6 +271,10 @@ def launch (img : Image) (a : Arch) (l : Launch) : EntryState :=
 
 def maxArgStrlen (p : Profile) : Nat := 32 * p.pageSize
 
+/-- `stack_expand` in `setup_arg_pages` (fs/exec.c): the 128 KiB by which Linux grows the stack
+mapping below the argument pages, unless `RLIMIT_STACK` clamps it. -/
+def stackExpand : Nat := 131072
+
 /-- A C string Linux copies: no NUL inside, at most `MAX_ARG_STRLEN` bytes with its NUL. -/
 def stringOk (p : Profile) (s : List UInt8) : Bool := !s.contains 0 && decide (s.length + 1 ≤ maxArgStrlen p)
 

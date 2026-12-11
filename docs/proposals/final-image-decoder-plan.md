@@ -437,11 +437,15 @@ Owed by the next round: items 2 and 3 of round 5's list, steps 1 to 5 above, and
   prefix), and `Arm64Launch.writeAll_end` composes it, and the loop theorem under the launch
   premise, with the `_exit` tail at each launch's own state.
 - **Step 4** (`Concrete/NativeImage/Arm64Check.lean`): `Certificate`, `check`, `check_sound` as
-  stated above with one added premise (finding 1), `noAbort`, `stubs_entryWords`, and `certify`.
-  The certificate lists the reachable instruction addresses with their forms, which `check` verifies
-  against the vendored decoder at every state the run visits; the `write` and `_exit` targets are
-  decoded from the checked `bl`s (`Arm64WriteAll.blAt`), not listed, and `abort` is excluded by
-  `noAbort` rather than located.
+  stated above with one added premise (finding 1), `noAbort`, `check_entry`, `stubs_entryWords`,
+  and `certify`. `check` verifies every claim of the certificate: the rows (`cert.code`) must equal
+  exactly the instructions the reference run executes before its ending, with the forms the
+  vendored decoder reads there, each address once, in first-visit order (so an unused, duplicated,
+  conflicting or missing row is refused); the ending must be the one the run reaches (a stopped
+  run requires `.stop`); the window is at most `LinuxEntry.stackExpand`; and the image's words at
+  its entry must be `bl` followed by the entry object's fixed words, with the second ending's
+  `write` and `_exit` calls landing on that object's stubs. The instructions of `write_all`,
+  `write` and the tail after the second ending are checked by their fixed tables, not rows.
 - **Witnesses** (`ConcreteChecks/NativeImage/CheckWitnesses.lean`) on the four committed images,
   with the negative controls its header lists.
 
@@ -489,14 +493,20 @@ Owed by the next round: items 2 and 3 of round 5's list, steps 1 to 5 above, and
   slice 0's tests. Plan: a relation between the two reference runs at the call and return of
   `concrete_body` (equal `w0` at the return, equal memory outside each body's frame), proved by a
   product walk that runs both reference states in lock step between those points with a per-image
-  certificate pair; for slice 0's input-free programs the two body runs are each a single checked
-  run, so the equivalence is the equality of the two returned words, which `check` already fixes,
-  and the per-input version is owed only when slice 1 adds inputs. The proof must cover the whole
-  image (entry, runtime, stubs), not the body alone, per the R-0754 row.
+  certificate pair. `check` does not fix the body's returned word: `RunsRefine` states the
+  projected process observation (exit status and stderr), so for slice 0's input-free programs the
+  body equivalence still has to be proved as equality of the returned `w0` (or of the projected
+  observation at every input, once slice 1 adds inputs), from the two reference runs, not read off
+  the two certificates. The proof must cover the whole image (entry, runtime, stubs), not the body
+  alone, per the R-0754 row.
 - **Detached certificate format (done-when (3)).** A file per image beside the executable: a
-  version line, the SHA-256 of the image bytes, the target and profiles, then the `Certificate`
-  fields one per line (observation, window, bound, ending, then `address form` rows in visit
-  order, forms in the vendored assembly syntax). A Lean reader parses it into `Certificate` and
-  refuses on any mismatch (digest, unknown form, duplicate address); `check` runs on the parsed
-  value, so the format adds no trust. Controls: a flipped byte in the image (digest), a reordered
-  or missing row, a certificate for another image.
+  version line; the binding fields: the SHA-256 of the image bytes, the target and profiles, the
+  backend, the route (checked or unchecked), and the digests of the source and of the project the
+  image was built from; for an LLVM image reached by equivalence, also the SHA-256 of the exact LCB
+  image and of the LCB certificate it rests on; then the `Certificate` fields one per line
+  (observation, window, bound, ending, then `address form` rows in visit order, forms in the
+  vendored assembly syntax). A Lean reader parses it into `Certificate` and refuses on any mismatch
+  (any binding digest, unknown form, duplicate address); `check` runs on the parsed value, so the
+  format adds no trust. Controls: a flipped byte in the image (digest), a reordered or missing row,
+  a certificate bound to another source, project, route, backend or target, and a transferred LLVM
+  certificate naming a different LCB image.

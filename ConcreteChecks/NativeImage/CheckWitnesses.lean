@@ -24,15 +24,18 @@ The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), state
 `EntryControls.armLaunch` is admissible for the parsed headers and has the stack room, and an
 execution under the launch premise from its entry state stops in the expected observation.
 
-**Negative controls**, each changing one input:
-- `substituted_image_refused`: the `trap` LLVM certificate on the `trap` LCB image (the same program
-  built by the other backend);
-- `other_program_refused`: the `answer` LLVM certificate on the `trap` LLVM image;
-- `runtime_altered_refused`: the `trap` LLVM image with the `_exit` stub's `movz x8, #94` replaced by
-  `movz x8, #93` (`RunControls.trapPatched`), with its own certificate;
-- `planted_svc_refused`: the `trap` LLVM image with the body's `movz w8, #50` at `0x2102b0` replaced
-  by `svc #0`, with its certificate listing `svc` there, so only the planted call differs;
-- `short_bound_refused`: the `trap` LLVM certificate with a bound one step short.
+**Negative controls**, each changing one thing in an accepted pair, so that restoring it gives a
+pair the kernel shows accepted:
+- `altered_instruction_refused`: the `trap` LLVM image with the `b #4` at `0x2102ac` replaced by a
+  `nop`, with the original certificate; with `certify`'s certificate for it, it is accepted
+  (`nop_checked`);
+- `planted_svc_refused`, `planted_svc_listed_refused`: `svc #0` there instead, with `certify`'s
+  certificate for that image and with the `nop` certificate listing `svc`;
+- `runtime_udf_altered_refused`, `runtime_altered_refused`: `_exit`'s `udf #0` or its
+  `movz x8, #94` changed (`RunControls.trapPatched`), with the original certificate;
+- `other_program_refused`: the `answer` LLVM certificate with the `trap` program's observation;
+- `wrong_ending_refused`, `unused_row_refused`, `conflicting_row_refused`, `missing_row_refused`,
+  `window_refused`, `short_bound_refused`: the certificate's ending, rows, window or bound changed.
 
 **The launch premise is needed** (`readiness_needed`): without it, an execution of the `trap` LLVM
 image from the fixture launch is killed by `SIGPIPE` before its line reaches stderr
@@ -351,33 +354,108 @@ theorem trapLcb_inhabited : Inhabited aarch64Linux_trap_lcb trapLcbCert (armLaun
 theorem trapLlvm_inhabited : Inhabited aarch64Linux_trap_llvm trapLlvmCert (armLaunch trapName) :=
   inhabited_of trapLlvm_runs (by decide +kernel)
 
-/-! ## Negative controls -/
+/-! ## Negative controls
 
-theorem substituted_image_refused : check aarch64Linux_trap_lcb trapLlvmCert = false := by
+Each control changes one thing in an accepted pair (image, certificate), and the pair with that
+thing restored is accepted (`*_checked` above, or `nop_checked`), so each refusal is caused by the
+change alone. -/
+
+/-- The `b #4` at `0x2102ac` on the `trap` LLVM image's executed path: address and file offset. -/
+def plantAddr : Nat := 0x2102ac
+def plantOffset : Nat := 0x2ac
+
+/-- `nop`. -/
+def nopWord : Nat := 0xd503201f
+
+theorem plant_word :
+    readLEFrom aarch64Linux_trap_llvm.get plantOffset 4 = 0x14000001 ∧
+      trapLlvmCert.code.lookup plantAddr = some (.b 4#64) := by
   decide +kernel
 
-theorem other_program_refused : check aarch64Linux_trap_llvm answerLlvmCert = false := by
+/-- The `trap` LLVM image with that `b #4` replaced by `nop`, which does the same, and its
+certificate, `certify`'s output: the same as `trapLlvmCert` but for the row at `plantAddr`. -/
+def nopImage : LEBytes := trapPatched plantOffset nopWord
+def nopCert : Certificate :=
+  { trapLlvmCert with code := trapLlvmCert.code.map fun e => if e.1 = plantAddr then (e.1, .nop) else e }
+
+theorem nop_certified :
+    certify nopImage trapObs (.writeAll .llvm 134#16) probe certFuel = some nopCert := by
+  decide +kernel
+
+theorem nop_checked : check nopImage nopCert = true := by decide +kernel
+
+/-- **A certificate's rows are the image's**: the `nop` image with the original rows (which list
+`b #4` at `plantAddr`) is refused; with its own rows (`nop_checked`) it is accepted. -/
+theorem altered_instruction_refused : check nopImage trapLlvmCert = false := by decide +kernel
+
+/-- **A planted system call**: the image with `svc #0` in place of that `b #4` is refused with
+`certify`'s certificate for it, while the image with `nop` there is accepted (`nop_checked`). -/
+def svcImage : LEBytes := trapPatched plantOffset Concrete.NativeEntry.svc0
+
+/-- `certify`'s certificate for `svcImage`: its reference run stops at the planted call. -/
+def svcCert : Certificate := ⟨trapObs, 64, 6, [
+    (2163960, Form.bl 0xffffffffffffff08#64),
+    (2163712, Form.spSub 0x020#12 false),
+    (2163716, Form.str (MemWidth.X64) (GReg.gpr 0x1e#5) (Base.sp) 0x0000000000000010#64),
+    (2163720, Form.bl 0xfffffffffffffea0#64),
+    (2163368, Form.spSub 0x020#12 false),
+    (2163372, Form.svc)], .writeAll .llvm 134#16⟩
+
+theorem svc_certified :
+    certify svcImage trapObs (.writeAll .llvm 134#16) probe certFuel = some svcCert := by
+  decide +kernel
+
+theorem planted_svc_refused : check svcImage svcCert = false := by decide +kernel
+
+/-- The same image, with the original certificate's rows but `svc` listed at `plantAddr`. -/
+theorem planted_svc_listed_refused :
+    check svcImage { nopCert with code := nopCert.code.map fun e =>
+      if e.1 = plantAddr then (e.1, .svc) else e } = false := by
+  decide +kernel
+
+/-- **Altered runtime bytes**: `_exit`'s `udf #0` replaced by `udf #1` (off every path the run
+takes, so only the entry-object check sees it), and `_exit`'s `movz x8, #94` replaced by
+`movz x8, #93`, each with the original certificate. -/
+theorem runtime_udf_altered_refused : check (trapPatched (exitMovzOffset + 8) 1) trapLlvmCert = false := by
   decide +kernel
 
 theorem runtime_altered_refused :
     check (trapPatched exitMovzOffset (Concrete.NativeEntry.movzX8 93)) trapLlvmCert = false := by
   decide +kernel
 
-/-- The body's `movz w8, #50` on the trap's executed path: address and file offset. -/
-def plantAddr : Nat := 0x2102b0
-def plantOffset : Nat := 0x2b0
-
-/-- The `trap` LLVM certificate listing `svc` at the planted address. -/
-def plantedCert : Certificate :=
-  { trapLlvmCert with code := trapLlvmCert.code.map fun e => if e.1 = plantAddr then (e.1, .svc) else e }
-
-theorem plant_word :
-    readLEFrom aarch64Linux_trap_llvm.get plantOffset 4 = 0x52800648 ∧
-      (trapLlvmCert.code.lookup plantAddr).isSome = true := by
+/-- **Another program's observation**: the `answer` LLVM image with its certificate but the `trap`
+program's expected observation. -/
+theorem other_program_refused :
+    check aarch64Linux_answer_llvm { answerLlvmCert with observation := trapObs } = false := by
   decide +kernel
 
-theorem planted_svc_refused :
-    check (trapPatched plantOffset Concrete.NativeEntry.svc0) plantedCert = false := by
+/-- **The ending is checked against the run**: the `answer` LCB image stops, so an ending at
+`write_all` is refused. -/
+theorem wrong_ending_refused :
+    check aarch64Linux_answer_lcb { answerLcbCert with ending := .writeAll .llvm 999#16 } = false := by
+  decide +kernel
+
+/-- **Every row is checked**: an unused row, a second row for a visited address with another form,
+and a missing row are each refused. -/
+theorem unused_row_refused :
+    check aarch64Linux_answer_lcb { answerLcbCert with code := answerLcbCode ++ [(0xdeadbeef, .svc)] } =
+      false := by
+  decide +kernel
+
+theorem conflicting_row_refused :
+    check aarch64Linux_answer_lcb { answerLcbCert with code := answerLcbCode ++ [(2163472, .nop)] } =
+      false := by
+  decide +kernel
+
+theorem missing_row_refused :
+    check aarch64Linux_answer_lcb { answerLcbCert with code := answerLcbCode.dropLast } = false := by
+  decide +kernel
+
+/-- **A window Linux never provisions is refused**: one beyond `stack_expand`, and one reaching the
+segments. -/
+theorem window_refused :
+    check aarch64Linux_answer_lcb { answerLcbCert with window := LinuxEntry.stackExpand + 16 } = false ∧
+      check aarch64Linux_answer_lcb { answerLcbCert with window := 2 ^ 48 - 0x230000 } = false := by
   decide +kernel
 
 theorem short_bound_refused :

@@ -15,13 +15,19 @@ an every-execution half and a half under the launch premise.
 exact bytes with a per-image certificate (the expected observation, the stack window, the bound,
 the reachable instructions with their forms, and how the checked run ends), and `check_sound`:
 under all three arm64 profiles the reader accepts the image, and every admissible launch with the
-certificate's stack room and every choice of the vDSO's bytes runs as `RunsRefine` states. A
-checked image never reaches a UDF word, so never `abort` (`noAbort`). `certify` produces the
-certificate; `check` does not trust it.
+certificate's stack room and every choice of the vDSO's bytes runs as `RunsRefine` states. `check`
+verifies every claim of the certificate: its rows must be exactly the instructions the run
+executes, once each, with their decoded forms; its ending must be the one the run reaches; its
+window must be one Linux's `stack_expand` covers; and the image's entry must hold the entry object's
+words, with the runtime's `write` and `_exit` calls landing on them (`check_entry`). A checked image
+never reaches a UDF word, so never `abort` (`noAbort`). `certify` produces the certificate; `check`
+does not trust it.
 
 `ConcreteChecks.NativeImage.CheckWitnesses` runs the checker on the compiler's four committed
 aarch64-linux images: each certificate is `certify`'s output, `check` accepts each image, and the
 fixture launch gives each an admissible launch and an execution under the launch premise that ends
-as expected. `check` refuses the other backend's certificate, another program's certificate, an
-image whose `_exit` stub was altered, an image with a `svc #0` planted on its executed path (with a
-certificate listing it), and a bound one step short.
+as expected. Each negative control changes one thing in an accepted pair, and the pair with it
+restored is accepted: `check` refuses an image with one instruction replaced (with the original
+rows), an image with a `svc #0` planted on its executed path, `_exit`'s words altered, another
+program's observation, a wrong ending, an unused, conflicting or missing row, a window beyond
+`stack_expand`, and a bound one step short.

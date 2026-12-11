@@ -835,13 +835,14 @@ theorem safe_cover {page : Nat} {G : State → Prop} (L : Layout img lo top d)
     let ⟨s', hs, hS'⟩ := step_bwd L hS hok ht
     hn s' hs t' hS'
 
-/-- **The claim under the launch premise, carried back through a checked running reference step
-that has a successor.** -/
+/-- **The claim under the launch premise, carried back through a checked reference step that has a
+successor** (so the reference state is running). -/
 theorem ready_cover {page b : Nat} {P : State → Prop} (L : Layout img lo top d)
-    (hok : stepOk img lo top s = true) (run : s.status = .Running) (hex : ∃ s', Step page s s')
+    (hok : stepOk img lo top s = true) (hex : ∃ s', Step page s s')
     (hn : ∀ s', Step page s s' → ∀ t', Shifted img lo top d s' t' → AllReady page b P t')
     (hS : Shifted img lo top d s t) : AllReady page (b + 1) P t := by
   obtain ⟨s', hs⟩ := hex
+  have run : s.status = .Running := Classical.byContradiction fun hne => not_step_of_stopped hne hs
   obtain ⟨t', ht, -⟩ := step_fwd L hS hok hs
   refine AllReady.step (by rw [hS.status]; exact run) ⟨t', ht, hS.ready hok t'⟩ fun t'' ht' _ => ?_
   obtain ⟨s'', hs', hS''⟩ := step_bwd L hS hok ht'

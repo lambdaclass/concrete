@@ -23,11 +23,11 @@ The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), state
 The every-execution clauses are proved through `AllSafe page G s` (every state every execution from
 `s` reaches satisfies `G`), whose rules follow the machine one step at a time like
 `Arm64Run.AllReady`'s: `AllSafe.inst` (an instruction of the domain, whose step is unique),
-`AllSafe.exit`, `AllSafe.undefined`, `AllSafe.det` (a step `Arm64Run.det_step` shows unique) and
-`AllSafe.write` (a `write`, one branch for each of its outcomes: every delivered count, every
-`errno`, and `SIGPIPE` after every readable prefix). `Good o` is the state predicate the
-every-execution clauses need; `runsRefine_of` assembles `RunsRefine` from `AllSafe page (Good o)`
-and `Arm64Run.AllReady` with the readiness claim `ReadyEnd o`.
+`AllSafe.exit`, `AllSafe.stop` and `AllSafe.write` (a `write`, one branch for each of its
+outcomes: every delivered count, every `errno`, and `SIGPIPE` after every readable prefix).
+`Good page o` is the state predicate the every-execution clauses need; `runsRefine_of` assembles
+`RunsRefine` from `AllSafe page (Good page o)` and `Arm64Run.AllReady` with the readiness claim
+`ReadyEnd o`.
 -/
 
 namespace Concrete.NativeImage.Arm64Refine
@@ -114,11 +114,6 @@ namespace AllSafe
 
 variable {page : Nat} {G : State → Prop} {s : State}
 
-theorem here (h : AllSafe page G s) : G s := h s (.refl s)
-
-theorem after (h : AllSafe page G s) {t : State} (hs : Step page s t) : AllSafe page G t :=
-  fun u hu => h u (Steps.head hs hu)
-
 /-- **One step, every successor.** -/
 theorem step (hg : G s) (hall : ∀ v, Step page s v → AllSafe page G v) : AllSafe page G s := by
   intro u hu
@@ -129,15 +124,6 @@ theorem step (hg : G s) (hall : ∀ v, Step page s v → AllSafe page G v) : All
 /-- A stopped state has no successor. -/
 theorem stop (hs : s.status ≠ .Running) (hg : G s) : AllSafe page G s :=
   step hg fun _ hv => absurd hv (not_step_of_stopped hs)
-
-theorem mono {G' : State → Prop} (hg : ∀ u, G u → G' u) (h : AllSafe page G s) : AllSafe page G' s :=
-  fun u hu => hg u (h u hu)
-
-/-- **A determined step**: where `detAt` holds and `next page .full` returns `t`, `t` is the only
-successor (`Arm64Run.det_step`). -/
-theorem det {t : State} (hr : detAt s = true) (hn : next page .full s = some t) (hg : G s)
-    (h : AllSafe page G t) : AllSafe page G s :=
-  step hg fun v hv => by rw [(det_step hr hn).2.2 v hv]; exact h
 
 /-- **An instruction in the domain**: its step is the vendored evaluator's, and it is the only one. -/
 theorem inst {w : BitVec 32} {i : Instr} (hf : fetch s = some w) (hu : udfWord w = false)
@@ -175,20 +161,11 @@ theorem write {w : BitVec 32} {fd buf count : Nat} (hf : fetch s = some w) (hu :
   · exact hret o bytes ho hn hdl
   · exact stop (by rw [hst]; nofun) (hpipe bytes hn hmax hdl)
 
-/-- **A UDF word**: the only step kills the process with `SIGILL`. -/
-theorem undefined {w : BitVec 32} (hf : fetch s = some w) (hu : udfWord w = true) (hg : G s)
-    (hp : G (s.setStatus sigillStatus)) : AllSafe page G s := by
-  refine step hg fun v hv => ?_
-  cases hv with
-  | svc _ hf' hu' => rw [hf] at hf'; cases hf'; rw [hu] at hu'; cases hu'
-  | inst _ hf' hu' => rw [hf] at hf'; cases hf'; rw [hu] at hu'; cases hu'
-  | undefined => exact stop (by nofun) hp
-
 end AllSafe
 
 /-! ## Assembling the claim -/
 
-/-- **`RunsRefine` from its two halves**: `Good o` at every state every execution reaches, and
+/-- **`RunsRefine` from its two halves**: `Good page o` at every state every execution reaches, and
 `AllReady` with `ReadyEnd o` at the entry. -/
 theorem runsRefine_of {page bound : Nat} {s₀ : State} {o : Expected} (hs : AllSafe page (Good page o) s₀)
     (hr : AllReady page bound (ReadyEnd o) s₀) : RunsRefine page bound s₀ o where
@@ -213,11 +190,15 @@ theorem RunsRefine.stops {page bound : Nat} {s₀ : State} {o : Expected}
 
 /-- `Good` at a stopped state reads only its status and trace. -/
 theorem good_stopped {page : Nat} {o : Expected} {u : State} (hs : u.status ≠ .Running)
-    (hexc : ∀ msg, u.status ≠ .Exception msg) (hout : u.stdoutBytes = [])
-    (herr : u.stderrBytes <+: o.stderrBits)
+    (hout : u.stdoutBytes = []) (herr : u.stderrBytes <+: o.stderrBits)
     (hend : (∃ c, u.status = .Exited c ∧ Syscall.exitStatus c.toNat = o.status) ∨
-      u.status = sigpipeStatus) : Good page o u :=
-  ⟨fun e => absurd e hs, fun e => absurd e hs, hexc, hout, herr, fun _ => hend⟩
+      u.status = sigpipeStatus) : Good page o u where
+  progress e := absurd e hs
+  noUdf e := absurd e hs
+  noException msg e := by rcases hend with ⟨c, hc, -⟩ | hc <;> rw [hc] at e <;> cases e
+  stdout := hout
+  stderr := herr
+  ends _ := hend
 
 /-- `Good` at a running state with a step and a fetched word that is not a UDF word. -/
 theorem good_running {page : Nat} {o : Expected} {u : State} (run : u.status = .Running)

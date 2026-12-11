@@ -6,30 +6,39 @@ import Concrete.NativeImage.EntryWords
 
 `check : LEBytes → Certificate → Bool` is run by kernel evaluation on an image's exact bytes. For
 each of the three arm64 profiles (`arm64Profiles`: 4, 16 and 64 KiB pages) it parses the bytes
-with the ELF reader (`Elf64.parseWith`), builds the reference state (`Arm64Launch.refState`: the
-entry, the stack pointer at the profile's `userLimit`, a zero read-write window of
-`cert.window` bytes below it, the segments) and follows the reference run (`walk`) for at most
-`cert.bound` steps of the composed executor (`Arm64Run.next` under `.full`) while each state is
-deterministic (`Arm64Run.detAt`). At each running state it checks:
+with the ELF reader (`Elf64.parseWith`) and checks (`checkWith`):
 
-- the fetched word is not a UDF word, and its instruction has a covered form whose accesses lie in
-  the window (through the stack pointer) or in the image (otherwise), and makes no `write`
-  (`Arm64Launch.stepOk`);
-- the address and form are an entry of the certificate (`cert.code`), so the certificate's list of
-  reachable instructions is checked against the vendored decoder's reading of the image's bytes;
-- stdout is empty and stderr a prefix of the expected stderr.
+- the window: at most `LinuxEntry.stackExpand` (128 KiB) bytes, below the profile's `userLimit` and
+  above every segment's pages. A larger window is refused: Linux's provisioning never guarantees it
+  (`LinuxEntry`, "The stack's provisioning");
+- the entry object (`entryObjectAt`): the image's executable words at its entry are a `bl` (the
+  linker's `bl main`) followed by the fixed words of `NativeEntry.aarch64Linux`, compared as 32-bit
+  words (so a changed `udf #0` is refused like any other changed word);
+- the reference run (`walk`): from the reference state (`Arm64Launch.refState`: the entry, the
+  stack pointer at `userLimit`, a zero read-write window of `cert.window` bytes below it, the
+  segments), at most `cert.bound` steps of the composed executor (`Arm64Run.next` under `.full`)
+  while each state is deterministic (`Arm64Run.detAt`). At each running state before its step: the
+  fetched word is not a UDF word, its instruction has a covered form whose accesses lie in the
+  window (through the stack pointer) or in the image (otherwise) and makes no `write`
+  (`Arm64Launch.stepOk`), stdout is empty and stderr a prefix of the expected stderr; and the
+  address and form are recorded (`record`): an address met again must have the same form.
 
-The run ends in one of two ways, the certificate's `ending`:
+The run ends in one of two ways, and the ending must be the certificate's `ending`:
 - `.stop`: a stopped state, `Exited c` with `exitStatus c` the expected status, stdout empty and
   stderr exactly the expected bytes;
-- `.writeAll be code`: a state at the entry of `be`'s `write_all` with the call checked, its frame
-  in the window and its nonempty buffer in the image (`Arm64Launch.wallOk`), readable, stderr
-  followed by the buffer exactly the expected bytes, and at the return address `mov w0, #code;
-  bl _exit` into the `_exit` stub with `exitStatus code` the expected status; the steps of the loop
-  and the tail fit in what is left of `cert.bound`.
+- `.writeAll be code`: a running state at the entry of `be`'s `write_all` with the call checked, its
+  frame in the window and its nonempty buffer in the image (`Arm64Launch.wallOk`), readable, stderr
+  followed by the buffer exactly the expected bytes, the `bl` to `write` landing on the entry
+  object's `write` and, at the return address, `mov w0, #code; bl _exit` landing on the entry
+  object's `_exit`, with `exitStatus code` the expected status; the steps of the loop and the tail
+  fit in what is left of `cert.bound`.
 
-The `write` and `_exit` stubs the second ending requires are the entry object's words
-(`stubs_entryWords`, against `EntryWords.fixedWords_decode`).
+At the ending, the recorded rows must equal `cert.code` exactly, so every row of the certificate is
+an instruction the reference run executes before its ending, with the form the vendored decoder
+reads at that address, once, in the order the run first meets them: an unused, duplicated or
+conflicting row, or a missing one, is refused. The instructions of `write_all`, `write` and the
+tail after the second ending are not rows: the ending's checks compare them with their fixed
+tables (`Arm64WriteAll.writeStub`, `Arm64WriteAll.exitStub` and the backend's body).
 
 `check_sound`: for every profile of `arm64Profiles` the reader accepts the bytes, and for every
 admissible launch whose stack mapping has `cert.window` bytes below the stack pointer
@@ -41,17 +50,17 @@ admissible launch whose stack mapping has `cert.window` bytes below the stack po
 `Arm64Launch.writeAll_end` at the end), and `Arm64Refine.runsRefine_of`.
 The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.
 
-**`StackRoom` is a launch premise, not a consequence of `Admissible`.** `LinuxEntry.Admissible`
-requires the stack mapping to hold the initial frame (`frameFits`) and no more; Linux's
-`setup_arg_pages` extends the mapping 128 KiB below the frame, and the kernel grows it on demand,
-neither of which `LinuxEntry` models. A run that pushes below the mapping faults in the model.
+`check_entry`: an accepted image holds the entry object at its entry under every profile; with
+`stubs_entryWords` those are the words the vendored decoder reads as `_start`, `write`, `_exit`
+and `abort`.
 
 `certify` computes a certificate from the image's bytes, the expected observation and the ending,
 by following the reference run under the 4 KiB profile; `check` does not trust it.
 
 **O-IW for a checked image.** `noAbort`: no execution from a checked image's entry, under any
 admissible launch with `StackRoom`, reaches a running state whose fetched word is a UDF word, so
-none reaches `abort` (`udf #0`) or any other UDF word, whatever the body returns.
+none reaches `abort` (`udf #0`) or any other UDF word. This is a fact about the image `check`
+accepted, not about the compiler's output in general.
 -/
 
 namespace Concrete.NativeImage.Arm64Check
@@ -62,7 +71,8 @@ open Concrete.NativeImage.Elf64 (Profile Headers LEBytes parseWith readLEFrom aa
 open Concrete.NativeImage.LinuxEntry (Launch Admissible stackPointer entryState)
 open Concrete.NativeImage.Arm64Svc Concrete.NativeImage.Arm64Run Concrete.NativeImage.Arm64Refine
 open Concrete.NativeImage.Arm64Launch
-open Concrete.NativeImage.Arm64WriteAll (Backend writeAllCall tailAt Tail)
+open Concrete.NativeImage.Arm64WriteAll (Backend writeAllCall tailAt Tail blAt)
+open Concrete.NativeImage.Arm64Sym (codeWord)
 
 /-- The arm64 profiles: 4, 16 and 64 KiB pages. -/
 def arm64Profiles : List Profile := [aarch64Linux, aarch64Linux16k, aarch64Linux64k]
@@ -88,6 +98,24 @@ structure Certificate where
   ending : Ending
   deriving DecidableEq, Repr
 
+/-! ## The entry object -/
+
+/-- The fixed words of the entry object, in object order (every word but `bl main`). -/
+def entryFixed : List Nat := NativeEntry.fixedWords NativeEntry.aarch64Linux
+
+/-- The byte offset of the stub `name` in the entry object (its first word); `bl main` is word 0. -/
+def stubOffset (name : String) : Nat :=
+  4 * ((NativeEntry.aarch64Linux.takeWhile (·.name != name)).map (·.body.length)).sum
+
+theorem stubOffsets : stubOffset "write" = 16 ∧ stubOffset "_exit" = 28 := by decide
+
+/-- **The entry object at `B`**: a `bl` (the linker's `bl main`), then the entry object's fixed
+words at the consecutive executable words, compared as 32-bit words. -/
+def entryObjectAt (M : Memory) (B : BitVec 64) : Bool :=
+  (blAt M B).isSome &&
+    entryFixed.zipIdx.all fun (w, j) =>
+      decide (codeWord M (B + BitVec.ofNat 64 (4 * (j + 1))) = some (BitVec.ofNat 32 w))
+
 /-! ## The walk -/
 
 /-- The fetched word, if any, is not a UDF word. -/
@@ -105,11 +133,13 @@ def formAt (s : State) : Option Form :=
     | none => none
   | none => none
 
-/-- The certificate lists the address of the instruction at `s`, with its form. -/
-def listed (cert : Certificate) (s : State) : Bool :=
-  match formAt s, cert.code.lookup s.pc.toNat with
-  | some f, some g => decide (f = g)
-  | _, _ => false
+/-- **The rows met so far, with the instruction at address `a` of form `f`**: unchanged if `a` is
+a row with form `f`, extended at the end if `a` is not a row, `none` if `a` is a row with another
+form. -/
+def record (seen : List (Nat × Form)) (a : Nat) (f : Form) : Option (List (Nat × Form)) :=
+  match seen.lookup a with
+  | some g => if f = g then some seen else none
+  | none => some (seen ++ [(a, f)])
 
 /-- Stdout empty and stderr a prefix of the expected bytes. -/
 def streamsOk (o : Expected) (s : State) : Bool :=
@@ -122,51 +152,68 @@ def exitOk (o : Expected) (s : State) : Bool :=
       decide (s.stderrBytes = o.stderrBits)
   | _ => false
 
-/-- **The second ending at `s`, with `b` steps left.** -/
-def writeAllOk (page : Nat) (img : BitVec 64 → Bool) (lo top : Nat) (o : Expected) (be : Backend)
-    (code : BitVec 16) (b : Nat) (s : State) : Bool :=
+/-- The `bl` at `a` lands on the entry object's stub at offset `off` from the entry `E`. -/
+def callsStub (M : Memory) (a E : BitVec 64) (off : Nat) : Bool :=
+  match blAt M a with
+  | some x => decide (a + x = E + BitVec.ofNat 64 off)
+  | none => false
+
+/-- **The second ending at `s`, with `b` steps left**, for the entry `E`. -/
+def writeAllOk (page : Nat) (img : BitVec 64 → Bool) (lo top : Nat) (E : BitVec 64) (o : Expected)
+    (be : Backend) (code : BitVec 16) (b : Nat) (s : State) : Bool :=
   writeAllCall be page s && wallOk img lo top be s &&
     (match readBytes s.mem (s.readReg64 (.gpr 0#5)).toNat (s.readReg64 (.gpr 1#5)).toNat with
      | some bytes => decide (s.stderrBytes ++ bytes.map (·.toBitVec) = o.stderrBits)
      | none => false) &&
     tailAt .exit code s.mem (s.readReg64 (.gpr 0x1e#5)) &&
     decide (Syscall.exitStatus code.toNat = o.status) && s.stdoutBytes.isEmpty &&
-    decide (Tail.cost .exit + be.cost (s.readReg64 (.gpr 1#5)).toNat ≤ b)
+    decide (Tail.cost .exit + be.cost (s.readReg64 (.gpr 1#5)).toNat ≤ b) &&
+    callsStub s.mem (s.pc + BitVec.ofNat 64 be.blOff) E (stubOffset "write") &&
+    callsStub s.mem (s.readReg64 (.gpr 0x1e#5) + BitVec.ofNat 64 4) E (stubOffset "_exit")
 
-/-- The certificate's ending at the running state `s`, with `b` steps left. -/
-def endsAt (page : Nat) (img : BitVec 64 → Bool) (lo top : Nat) (cert : Certificate) (b : Nat)
-    (s : State) : Bool :=
+/-- The certificate's second ending at the running state `s`, with `b` steps left. -/
+def endsAt (page : Nat) (img : BitVec 64 → Bool) (lo top : Nat) (E : BitVec 64) (cert : Certificate)
+    (b : Nat) (s : State) : Bool :=
   match cert.ending with
   | .stop => false
-  | .writeAll be code => writeAllOk page img lo top cert.observation be code b s
+  | .writeAll be code => writeAllOk page img lo top E cert.observation be code b s
 
 /-- The checks at a running state before its step. -/
 def runOk (img : BitVec 64 → Bool) (lo top : Nat) (cert : Certificate) (s : State) : Bool :=
-  noUdfAt s && stepOk img lo top s && listed cert s && streamsOk cert.observation s && detAt s
+  noUdfAt s && stepOk img lo top s && streamsOk cert.observation s && detAt s
 
-/-- **The reference run, checked**, with `b` steps left. -/
-def walk (page : Nat) (img : BitVec 64 → Bool) (lo top : Nat) (cert : Certificate) :
-    Nat → State → Bool
-  | b, s =>
+/-- **The reference run, checked**, with `b` steps left and the rows `seen` met so far. -/
+def walk (page : Nat) (img : BitVec 64 → Bool) (lo top : Nat) (E : BitVec 64) (cert : Certificate) :
+    Nat → List (Nat × Form) → State → Bool
+  | b, seen, s =>
     if s.status = .Running then
-      endsAt page img lo top cert b s ||
+      (endsAt page img lo top E cert b s && decide (seen = cert.code)) ||
         match b with
         | 0 => false
         | b + 1 =>
           runOk img lo top cert s &&
-            match next page .full s with
-            | some t => walk page img lo top cert b t
-            | none => false
-    else exitOk cert.observation s
+            match formAt s, next page .full s with
+            | some f, some t =>
+              match record seen s.pc.toNat f with
+              | some seen' => walk page img lo top E cert b seen' t
+              | none => false
+            | _, _ => false
+    else decide (cert.ending = .stop) && exitOk cert.observation s && decide (seen = cert.code)
 
 /-! ## The checker -/
 
+/-- The image's memory: the segments where the reader loads them, nothing elsewhere. -/
+def imageMemory (p : Profile) (h : Headers) (get : Nat → Option UInt8) : Memory :=
+  entryMemory ⟨h.entry, 0, segCell p h get⟩ fun _ => 0#8
+
 /-- The check under one profile, on the parsed headers. -/
 def checkWith (p : Profile) (h : Headers) (get : Nat → Option UInt8) (cert : Certificate) : Bool :=
-  decide p.WellFormed && decide (cert.window ≤ p.userLimit) && decide (p.userLimit % 16 = 0) &&
+  decide p.WellFormed && decide (cert.window ≤ LinuxEntry.stackExpand) &&
+    decide (cert.window ≤ p.userLimit) &&
     h.segments.all (fun s => decide (s.pageEnd p.pageSize ≤ p.userLimit - cert.window)) &&
-    walk p.pageSize (imgAt p h) (p.userLimit - cert.window) p.userLimit cert cert.bound
-      (refState p h get (p.userLimit - cert.window) p.userLimit)
+    entryObjectAt (imageMemory p h get) (BitVec.ofNat 64 h.entry) &&
+    walk p.pageSize (imgAt p h) (p.userLimit - cert.window) p.userLimit (BitVec.ofNat 64 h.entry)
+      cert cert.bound [] (refState p h get (p.userLimit - cert.window) p.userLimit)
 
 /-- **The checker.** -/
 def check (bytes : LEBytes) (cert : Certificate) : Bool :=
@@ -212,18 +259,17 @@ theorem stop_sound {s t : State} {b : Nat} (hS : Shifted img lo top d s t)
   have hout' : t.stdoutBytes = [] := by rw [hS.stdout, hout]
   have herr' : t.stderrBytes = cert.observation.stderrBits := by rw [hS.stderr, herr]
   have hs : t.status ≠ .Running := by rw [hc']; intro e; cases e
-  refine ⟨AllSafe.stop hs (good_stopped hs (fun msg e => ?_) hout' (herr' ▸ List.prefix_refl _)
+  exact ⟨AllSafe.stop hs (good_stopped hs hout' (herr' ▸ List.prefix_refl _)
     (.inl ⟨c, hc', hst⟩)), AllReady.stop hs ⟨c, hc', hst, hout', herr'⟩⟩
-  rw [hc'] at e; cases e
 
 /-- The second ending at a reference state, and every state related to it. -/
-theorem writeAllOk_sound {o : Expected} {be : Backend} {code : BitVec 16} {b : Nat} {s t : State}
-    (L : Layout img lo top d) (hS : Shifted img lo top d s t)
-    (h : writeAllOk page img lo top o be code b s = true) :
+theorem writeAllOk_sound {E : BitVec 64} {o : Expected} {be : Backend} {code : BitVec 16} {b : Nat}
+    {s t : State} (L : Layout img lo top d) (hS : Shifted img lo top d s t)
+    (h : writeAllOk page img lo top E o be code b s = true) :
     AllSafe page (Good page o) t ∧ AllReady page b (ReadyEnd o) t := by
   unfold writeAllOk at h
   simp only [Bool.and_eq_true, decide_eq_true_eq, List.isEmpty_iff] at h
-  obtain ⟨⟨⟨⟨⟨⟨hw, hwall⟩, hbytes⟩, htail⟩, hst⟩, hout⟩, hb⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨hw, hwall⟩, hbytes⟩, htail⟩, hst⟩, hout⟩, hb⟩, -⟩, -⟩ := h
   split at hbytes
   · next bytes hrd =>
     simp only [decide_eq_true_eq] at hbytes
@@ -247,24 +293,26 @@ theorem runOk_sound {s : State} (h : runOk img lo top cert s = true) :
     (∀ w, fetch s = some w → udfWord w = false) ∧ stepOk img lo top s = true ∧
       s.stdoutBytes = [] ∧ s.stderrBytes <+: cert.observation.stderrBits ∧ detAt s = true := by
   simp only [runOk, Bool.and_eq_true] at h
-  obtain ⟨⟨⟨⟨hu, hok⟩, -⟩, hst⟩, hdet⟩ := h
+  obtain ⟨⟨⟨hu, hok⟩, hst⟩, hdet⟩ := h
   refine ⟨fun w hf => ?_, hok, (streamsOk_sound hst).1, (streamsOk_sound hst).2, hdet⟩
   unfold noUdfAt at hu
   rw [hf] at hu
   simpa using hu
 
 /-- **The checked reference run carries the claim to every related state.** -/
-theorem walk_sound (L : Layout img lo top d) :
-    ∀ {b : Nat} {s : State}, walk page img lo top cert b s = true →
+theorem walk_sound {E : BitVec 64} (L : Layout img lo top d) :
+    ∀ {b : Nat} {seen : List (Nat × Form)} {s : State}, walk page img lo top E cert b seen s = true →
       ∀ t, Shifted img lo top d s t →
         AllSafe page (Good page cert.observation) t ∧ AllReady page b (ReadyEnd cert.observation) t
-  | b, s, h, t, hS => by
+  | b, seen, s, h, t, hS => by
     unfold walk at h
     split at h
     · next run =>
       rw [Bool.or_eq_true] at h
       rcases h with he | h
-      · unfold endsAt at he
+      · rw [Bool.and_eq_true] at he
+        have he := he.1
+        unfold endsAt at he
         split at he
         · cases he
         · exact writeAllOk_sound L hS he
@@ -274,18 +322,22 @@ theorem walk_sound (L : Layout img lo top d) :
           obtain ⟨hrun, hn⟩ := h
           obtain ⟨hudf, hok, hout, herr, hdet⟩ := runOk_sound hrun
           split at hn
-          · next s' hs' =>
-            obtain ⟨hstep, -, huniq⟩ := det_step hdet hs'
-            have hgood : Good page cert.observation s :=
-              good_running run ⟨s', hstep⟩ hudf hout herr
-            have ih := walk_sound L hn
-            refine ⟨safe_cover L hok (fun u hu => good_shift L hu (fun _ => hok) hgood)
-                (fun v hv u hu => ?_) hS,
-              ready_cover L hok run ⟨s', hstep⟩ (fun v hv u hu => ?_) hS⟩
-            · rw [huniq v hv] at hu; exact (ih u hu).1
-            · rw [huniq v hv] at hu; exact (ih u hu).2
+          · next f s' _ hs' =>
+            split at hn
+            · next seen' _ =>
+              obtain ⟨hstep, -, huniq⟩ := det_step hdet hs'
+              have hgood : Good page cert.observation s :=
+                good_running run ⟨s', hstep⟩ hudf hout herr
+              have ih := walk_sound L hn
+              refine ⟨safe_cover L hok (fun u hu => good_shift L hu (fun _ => hok) hgood)
+                  (fun v hv u hu => ?_) hS,
+                ready_cover L hok ⟨s', hstep⟩ (fun v hv u hu => ?_) hS⟩
+              · rw [huniq v hv] at hu; exact (ih u hu).1
+              · rw [huniq v hv] at hu; exact (ih u hu).2
+            · cases hn
           · cases hn
-    · exact stop_sound hS h
+    · simp only [Bool.and_eq_true] at h
+      exact stop_sound hS h.1.2
 
 end Sound
 
@@ -294,7 +346,10 @@ theorem checkWith_sound {p : Profile} {h : Headers} {get : Nat → Option UInt8}
     (adm : Admissible .aarch64 p h l) (room : StackRoom p h l cert.window) :
     RunsRefine p.pageSize cert.bound (ofEntry (entryState .aarch64 p h get l) vdso) cert.observation := by
   simp only [checkWith, Bool.and_eq_true, decide_eq_true_eq] at ok
-  obtain ⟨⟨⟨⟨wf, hw⟩, h16⟩, hseg⟩, hwalk⟩ := ok
+  obtain ⟨⟨⟨⟨⟨wf, -⟩, hw⟩, hseg⟩, -⟩, hwalk⟩ := ok
+  have h16 : p.userLimit % 16 = 0 := by
+    have := wf.limitAligned
+    rcases wf.pageSize with e | e | e <;> rw [e] at this <;> omega
   obtain ⟨hS, L⟩ := entry_shifted (get := get) (lo := p.userLimit - cert.window) (top := p.userLimit)
     vdso adm wf (by unfold StackRoom at room; omega) (by omega) wf.below64 adm.topBelowLimit h16 hseg
   obtain ⟨hsafe, hready⟩ := walk_sound L hwalk _ hS
@@ -326,6 +381,18 @@ theorem noAbort {bytes : LEBytes} {cert : Certificate} (ok : check bytes cert = 
   exact ⟨h, hparse, fun l vdso adm room u hu => (hall l vdso adm room).noUdf u hu⟩
 
 /-! ## The stubs are the entry object's words -/
+
+/-- **An accepted image holds the entry object at its entry**, under every profile. -/
+theorem check_entry {bytes : LEBytes} {cert : Certificate} (ok : check bytes cert = true) :
+    ∀ p ∈ arm64Profiles, ∃ h, parseWith p bytes.length (readLEFrom bytes.get) = .ok h ∧
+      entryObjectAt (imageMemory p h bytes.get) (BitVec.ofNat 64 h.entry) = true := by
+  intro p hp
+  have hc := List.all_eq_true.mp ok p hp
+  split at hc
+  · next h hparse =>
+    simp only [checkWith, Bool.and_eq_true] at hc
+    exact ⟨h, hparse, hc.1.2⟩
+  · cases hc
 
 /-- **The `write` and `_exit` stubs the second ending requires are the entry object's**: the
 vendored decoder's reading of the entry object's fixed words is `_start`'s three, the instructions
