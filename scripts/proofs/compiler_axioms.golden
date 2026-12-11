@@ -1956,6 +1956,7 @@ Concrete.Chain.linked_decoded_launch	propext
 Concrete.Chain.llvm_modules_linkInputs	Classical.choice Quot.sound propext
 Concrete.Chain.llvm_sourceImage	Classical.choice Quot.sound propext
 Concrete.Chain.lowering_refines	Classical.choice Quot.sound propext
+Concrete.Chain.lowering_runtimeMatches	Classical.choice Quot.sound propext
 Concrete.Chain.maximalRefinement_trans	
 Concrete.Chain.not_diverges_of_observes	
 Concrete.Chain.observes_of_safe_of_not_diverges	Classical.choice Quot.sound propext
@@ -1963,6 +1964,7 @@ Concrete.Chain.passesCertified_iff_mem	Quot.sound propext
 Concrete.Chain.prefixSafety_trans	propext
 Concrete.Chain.ready_iff	Classical.choice Quot.sound propext
 Concrete.Chain.refines_trans	propext
+Concrete.Chain.route_runtimeMatches	Classical.choice Quot.sound propext
 Concrete.Chain.sourceImage_of	Quot.sound propext
 Concrete.Chain.source_not_diverges	Quot.sound propext
 Concrete.Chain.tracePrefix_mem	
@@ -6824,6 +6826,7 @@ Concrete.NativeImage.Arm64Claim.readLE_agree	Quot.sound
 Concrete.NativeImage.Arm64Claim.reads_of_accepted	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Claim.reads_stderr	propext
 Concrete.NativeImage.Arm64Claim.ready_steps	Classical.choice Quot.sound propext
+Concrete.NativeImage.Arm64Claim.returnWords_of_simulation	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Claim.runReady_of_parsed	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Claim.runs	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Claim.runs_of_launchReady	Classical.choice Quot.sound propext
@@ -9183,6 +9186,7 @@ Concrete.Slice0EndToEnd.registered_lcb_image	Classical.choice Quot.sound propext
 Concrete.Slice0EndToEnd.registered_realizes_llvm	Classical.choice Quot.sound propext
 Concrete.Slice0EndToEnd.registered_refines	Classical.choice Quot.sound propext
 Concrete.Slice0EndToEnd.registered_returnWords	Classical.choice Quot.sound propext
+Concrete.Slice0EndToEnd.registered_runtimeMatches	Classical.choice Quot.sound propext
 Concrete.Slice0EndToEnd.returnWord_of_safe	Classical.choice Quot.sound propext
 Concrete.Slice0EndToEnd.uncheckedLCBSpine	Classical.choice Quot.sound propext
 Concrete.Slice0EndToEnd.uncheckedLLVMSpine	Classical.choice Quot.sound propext

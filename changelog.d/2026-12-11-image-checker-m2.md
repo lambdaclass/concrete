@@ -72,8 +72,10 @@ registry (`Certificate.ImageBindingReplays`, checked by `RegistryReceiptChecks`)
 claim gives the image step's source-to-image correspondence (`Premises.SourceImageObservations`).
 
 `Slice0EndToEnd.registered_returnWords` proves that every reachable return of a registered LCB
-output's body returns a success word or an index into its trap table. Carrying it to the native
-image's returned word needs a body simulation that does not exist yet, so at the image it holds per
-checked image (`noAbort`). The fidelity of the process specification to a real Linux process is the
+output's body returns a success word or an index into the diagnostic table its runtime renders
+(the rendering is derived from the run, `registered_runtimeMatches`).
+`Arm64Claim.returnWords_of_simulation` carries this to the native image's returned word at every
+return into `main`, given a body simulation (`Arm64Claim.BodySimulation`) that is not proved yet;
+without it, the image's returned word is known valid only for checked images (`noAbort`). The fidelity of the process specification to a real Linux process is the
 residual premise `P_process_fidelity`. `concrete build` does not run the checker, so no build's
 receipt is image-validated yet.

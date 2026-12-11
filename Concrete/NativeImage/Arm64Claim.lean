@@ -390,4 +390,66 @@ theorem decodedPremises {aarch64 : profile.target = .aarch64Linux} (views : Mode
   · have hl := (launchReady_iff demand).mp ready.1
     exact Arm64ProcessLink.decodedLiveness hl.2.1 hd observed
 
+/-! ## Returned words at the image (obligation O-IW)
+
+The runtime's `main` calls `concrete_body` and renders the low 32 bits of `x0` at the return: a
+word below 256 is the exit status, a word `256 + i` the diagnostic line `i` of the table linked
+into the image, and any other word reaches `invalidLine` and `abort`. `ReturnWords` is that no
+return into `main` (at the return address `ret` after the call) carries another word.
+`BodySimulation` is the native body simulation milestone 3 owes (obligation O-IW,
+`docs/proposals/final-image-decoder-plan.md`): every return into `main` is matched by a reachable
+return of the LCB body with the same word. `returnWords_of_simulation` composes it with the LCB
+level (`Slice0EndToEnd.registered_returnWords`): for an image built from a registered output, the
+simulation gives `ReturnWords` against the table the output's runtime renders. The checked images
+need no simulation: `Arm64Check.noAbort` excludes `abort` from them directly. -/
+
+section ReturnWords
+
+open Concrete.Interfaces (LCBInput Route Registry)
+
+/-- The word `concrete_body` returns at a state: the low 32 bits of `x0`. -/
+def returnWord (q : State) : Nat := (q.readReg64 Arm64.Reg.x0).toNat % 2 ^ 32
+
+/-- **No return into `main` carries an invalid word**: at every running state of a launch whose
+program counter is the return address `ret`, the returned word is below 256 or indexes the
+`lines`-line diagnostic table. -/
+def ReturnWords (file : ByteArray) (env : Env) (ret : BitVec 64) (lines : Nat) : Prop :=
+  ∀ q, process.finite (file, env) q → q.status = .Running → q.pc = ret →
+    returnWord q < 256 ∨ returnWord q - 256 < lines
+
+/-- **The body simulation O-IW needs** (owed by milestone 3): every return into `main` of a launch
+is matched by a reachable return of the LCB body of `output`, in `project`, returning the same
+word. -/
+def BodySimulation {profile : Concrete.Interfaces.Profile} (output : LCBInput profile)
+    (project : ConcreteSpec.Core.SourcePathSpan.Project) (file : ByteArray) (env : Env)
+    (ret : BitVec 64) : Prop :=
+  ∀ q, process.finite (file, env) q → q.status = .Running → q.pc = ret →
+    ∃ s word, (LCBInput.Execution
+        (ConcreteSpec.StageInterface.sliceLanguage ConcreteSpec.StageInterface.slice0).operands.Event project).finite
+        output (some s) ∧ LeanCompilerBackend.Verified.Source.step output.body s =
+        .ok (.returned (.word word)) ∧
+      word.toNat = returnWord q
+
+/-- **O-IW at the image, from the body simulation.** For every successful registered run on an
+LCB profile, an image whose returns into `main` the output's body simulates returns only valid
+words, against the diagnostic table the output's runtime renders. -/
+theorem returnWords_of_simulation {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
+    (route : Route) {input : ConcreteSpec.StageInterface.Source}
+    {output : LCBInput (Slice0EndToEnd.LCBProfile target maxSlots maxStack maxWork)}
+    (ran : (Registry.pipeline (Slice0EndToEnd.passes
+      (Slice0EndToEnd.LCBProfile target maxSlots maxStack maxWork)) route).run input = .ok output)
+    {file : ByteArray} {ret : BitVec 64}
+    (simulation : ∀ env, BodySimulation output input.project file env ret) :
+    ∃ diagnostics, output.runtimeInput = (Backend.Runtime.qbeDiagnostics diagnostics).toUTF8 ∧
+      ∀ env, ReturnWords file env ret diagnostics.length := by
+  obtain ⟨diagnostics, rendered, words⟩ := Slice0EndToEnd.registered_returnWords route ran
+  refine ⟨diagnostics, rendered, fun env q reached running atRet => ?_⟩
+  obtain ⟨s, word, reachedBody, returns, same⟩ := simulation env q reached running atRet
+  obtain ⟨word', hv, bound⟩ := words reachedBody returns
+  injection hv with hw
+  rw [← same, hw]
+  exact bound
+
+end ReturnWords
+
 end Concrete.NativeImage.Arm64Claim

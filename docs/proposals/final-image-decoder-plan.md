@@ -464,15 +464,21 @@ Owed by the next round: items 2 and 3 of round 5's list, steps 1 to 5 above, and
    `stack_expand` and the frame below the argument pages plus the window fit in it. `check`
    refuses a window larger than `stack_expand`. `CheckWitnesses.starved_launch` and
    `starved_faults` show the premise is needed.
-2. **O-IW: proved at the LCB level for every registered output; at the image, per checked image.**
+2. **O-IW: proved at the LCB level for every registered output; at the image, per checked image,
+   and per registered output given the body simulation.**
    `Slice0EndToEnd.registered_returnWords` proves, for every successful registered run on an LCB
-   profile, that at every reachable return of the output's body the returned value is a word below
-   256 or one whose offset from 256 indexes `output.sites`, from the target safety of
-   `registered_refines` (`returnWord_of_safe`); `RuntimeMatches.length` equates that table's
-   length with the rendered diagnostics'. At the image, `noAbort` shows no execution of a checked
-   image reaches a UDF word. Carrying the LCB-level result to `w0` at every return into `main` of
-   an image the checker has not run on needs the body simulation (native `concrete_body` against
-   the LCB body), which does not exist; it stays owed (milestone 3).
+   profile, that the output's runtime input renders a diagnostic table in the input's project
+   (`registered_runtimeMatches`, derived from the run through the realized chain's emit handoff,
+   `Chain.route_runtimeMatches`) and that at every reachable return of the output's body the
+   returned value is a word below 256 or one whose offset from 256 indexes that table, from the
+   target safety of `registered_refines` (`returnWord_of_safe`, `RuntimeMatches.length`). At the
+   image, `Arm64Claim.returnWords_of_simulation` carries it to `w0` at every return into `main`
+   (`Arm64Claim.ReturnWords`), given the body simulation `Arm64Claim.BodySimulation`: every return
+   into `main` matched by a reachable return of the LCB body with the same word. The simulation
+   is not proved: the image's bytes come from the assembler and linker, which the theorem names as
+   opaque tools (`NativeTools`), and no relation between the native `concrete_body` and the LCB
+   body exists yet. It is owed by milestone 3. For an image the checker accepts, `noAbort` shows
+   no execution reaches a UDF word, without the simulation.
 3. **Step 5: the process specification and its registration**
    ([2026-12-11 ruling A](../decisions.md#decided-2026-12-11-image-process-spec-and-stack-provision)).
    `Concrete/NativeImage/Arm64Process.lean` states the aarch64-linux process from the image's bytes
@@ -531,8 +537,9 @@ Owed by the next round: items 2 and 3 of round 5's list, steps 1 to 5 above, and
 
 ### Milestone 3
 
-- **Per-program O-IW at the image**: carry `registered_returnWords` to `w0` at every return into
-  `main` of every image built from a registered output (finding 2), by the body simulation.
+- **Per-program O-IW at the image**: prove `Arm64Claim.BodySimulation` for every image built from a
+  registered output (finding 2); `Arm64Claim.returnWords_of_simulation` then gives
+  `Arm64Claim.ReturnWords` against the rendered diagnostic table.
 - **LLVM image equivalence (done-when (4), LLVM half).** Both images are checked by `check` with
   their own certificates, so each has its own `RunsRefine`; what is owed is that the LLVM image
   gets every conclusion the LCB image gets for every input, not only the one fixed input of
