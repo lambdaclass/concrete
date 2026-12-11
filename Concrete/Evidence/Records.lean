@@ -202,7 +202,7 @@ theorem within_file {α : Type} (c : Codec α) (a : α) :
 /-! ## Nesting
 
 The schema bounds how deep a record nests (read off the instances by applying the
-`Wire.Canonical.depth_le_*` lemmas): no receipt nests more than 21 nodes and no refusal certificate more than 37, both below
+`Wire.Canonical.depth_le_*` lemmas): no receipt nests more than 21 nodes and no refusal certificate more than 38, both below
 the record limits' 64. So the depth bound refuses no record file the guard-free checks accept (those
 accept only a record's canonical encoding): it bounds the decoder's work on hostile input only. -/
 
@@ -213,8 +213,8 @@ theorem receipt_depth : ∀ r : Receipt, (toTree r).depth ≤ 21 := by
     | apply depth_le_list | apply depth_le_option | apply depth_le_prod | apply depth_le_sum
     | apply depth_le_sigma | exact depth_le_unit | apply depth_le_written | intro _
 
-/-- **No refusal certificate nests more than 37 nodes.** -/
-theorem refusalCertificate_depth : ∀ c : RefusalCertificate, (toTree c).depth ≤ 37 := by
+/-- **No refusal certificate nests more than 38 nodes.** -/
+theorem refusalCertificate_depth : ∀ c : RefusalCertificate, (toTree c).depth ≤ 38 := by
   repeat' first
     | exact depth_le_nat | exact depth_le_bytes | exact depth_le_ofEnum
     | apply depth_le_list | apply depth_le_option | apply depth_le_prod | apply depth_le_sum
@@ -237,8 +237,8 @@ theorem within_receipt (r : Receipt) {depth : Nat} (deep : 21 ≤ depth) :
   exact Tree.within_depth (L := Codecs.recordLimits) (L' := { Codecs.recordLimits with depth }) rfl rfl rfl
     recorded given
 
-/-- **The depth bound refuses no refusal certificate**: as `within_receipt`, at depth 37. -/
-theorem within_refusal (c : RefusalCertificate) {depth : Nat} (deep : 37 ≤ depth) :
+/-- **The depth bound refuses no refusal certificate**: as `within_receipt`, at depth 38. -/
+theorem within_refusal (c : RefusalCertificate) {depth : Nat} (deep : 38 ≤ depth) :
     within (refusalFile.encode c) =
       Tree.within { Codecs.recordLimits with depth } (Canonical.encode c) := by
   rw [within_file]

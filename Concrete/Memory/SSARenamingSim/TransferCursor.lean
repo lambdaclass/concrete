@@ -5,7 +5,7 @@ namespace Concrete.Memory.SSARenaming
 
 open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
 open SSARenamingCheck ReferenceSSA
-open Concrete.Contracts (Steps)
+open ConcreteSpec.Transition (Steps)
 
 variable {slice : Slice} {profile : Profile}
 variable {continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice)}

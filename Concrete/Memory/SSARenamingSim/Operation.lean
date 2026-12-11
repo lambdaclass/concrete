@@ -4,7 +4,7 @@ import Concrete.Memory.SSARenamingSim.OperandSchedule
 namespace Concrete.Memory.SSARenaming
 
 open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
-open Concrete.Contracts (Steps)
+open ConcreteSpec.Transition (Steps)
 
 private theorem DestRenames.resultShape {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {before after : Rho language.operands.Ty lang.literal} {ty} {dst : MemoryPlace _ ty} {dest}
@@ -543,8 +543,8 @@ theorem StoredLoadPrefix.operationTrap {slice : Slice} {profile : Profile}
   refine Eq.trans ?_ targetObs.symm
   let render (selected : Option (TrapKind × Origin)) (project : _) : Option Observation := do
     let (kind, site) ← selected
-    let .trapped status kind _ ← (sliceLanguage slice).hostedResult (.trapped kind site.operation) | none
-    return .trapped status kind site.lexical (trapDiagnostic project kind site.operation site.lexical)
+    let .trapped kind _ ← (sliceLanguage slice).hostedResult (.trapped kind site.operation) | none
+    return .trapped ConcreteSpec.Transition.trapStatus kind site.lexical (trapDiagnostic project kind site.operation site.lexical)
   refine Eq.trans ?_ (Eq.trans (congrArg (render · source.project) targetTrap.symm)
     (congrArg (render _) static.header.1.symm))
   unfold Memory.terminalObservation

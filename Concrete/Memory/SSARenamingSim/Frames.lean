@@ -5,7 +5,7 @@ import Concrete.Memory.SSARenamingSim.Parameters
 namespace Concrete.Memory.SSARenaming
 
 open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
-open Concrete.Contracts (Steps)
+open ConcreteSpec.Transition (Steps)
 
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
 

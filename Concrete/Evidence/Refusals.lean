@@ -106,13 +106,23 @@ instance : Canonical Reason :=
       | .liveLinearBinding x => .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (x)))))))))))))))))))))))
     (fun r => by cases r <;> rfl)
 
+instance : Canonical ConcreteSpec.Admission.Locus :=
+  ofEquiv (β := Unit ⊕ Unit ⊕ Nat ⊕ Unit ⊕ Unit)
+    (fun | .inl () => .operation | .inr (.inl ()) => .binder | .inr (.inr (.inl slot)) => .operand slot
+         | .inr (.inr (.inr (.inl ()))) => .constructorName | .inr (.inr (.inr (.inr ()))) => .annotation)
+    (fun | .operation => .inl () | .binder => .inr (.inl ()) | .operand slot => .inr (.inr (.inl slot))
+         | .constructorName => .inr (.inr (.inr (.inl ()))) | .annotation => .inr (.inr (.inr (.inr ()))))
+    (fun l => by cases l <;> rfl)
+
 instance : Canonical ConcreteSpec.Admission.Refusal :=
   ofEquiv (β := (Nat × ConcreteSpec.Name) ⊕ (Nat × ConcreteSpec.Name × ConcreteSpec.Name) ⊕
-      (Nat × ConcreteSpec.Name) ⊕ (Nat × Reason))
+      (Nat × ConcreteSpec.Name) ⊕ (Nat × ConcreteSpec.Admission.Locus × Reason))
     (fun | .inl (d, n) => .duplicateStructName d n | .inr (.inl (d, s, f)) => .duplicateDeclaredField d s f
-         | .inr (.inr (.inl (d, n))) => .reservedStructName d n | .inr (.inr (.inr (p, r))) => .atPosition p r)
+         | .inr (.inr (.inl (d, n))) => .reservedStructName d n
+         | .inr (.inr (.inr (p, l, r))) => .atPosition p l r)
     (fun | .duplicateStructName d n => .inl (d, n) | .duplicateDeclaredField d s f => .inr (.inl (d, s, f))
-         | .reservedStructName d n => .inr (.inr (.inl (d, n))) | .atPosition p r => .inr (.inr (.inr (p, r))))
+         | .reservedStructName d n => .inr (.inr (.inl (d, n)))
+         | .atPosition p l r => .inr (.inr (.inr (p, l, r))))
     (fun r => by cases r <;> rfl)
 
 end Admission

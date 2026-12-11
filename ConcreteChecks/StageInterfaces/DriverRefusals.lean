@@ -163,7 +163,7 @@ example : refusal .unchecked r"fn main() -> u8 { let main: u8 = 42; return main;
 
 example : refusal .unchecked r"fn main() -> u8 { let x: u8 = 42; return 0; }" =
     .error (.source (.core .slice0 ⟨⟨0⟩, 34, 43, 1, 35⟩ [(⟨"binding"⟩, ⟨⟨0⟩, 22, 23, 1, 23⟩)]
-      (.atPosition 1 (.unusedBinding ⟨0⟩)))) :=
+      (.atPosition 1 .operation (.unusedBinding ⟨0⟩)))) :=
   Driver.KernelEval.refusal_of_sparse (by decide +kernel)
 
 private def overflowText (comment : String) : String :=
@@ -175,7 +175,7 @@ private def uncheckedRun (text : String) : Option (Except Driver.Failure (LCBInp
 /-- The trap kind and resolved diagnostic site of each entry: what the runtime input and the
 LLVM launcher render. -/
 private def rendered (project : Project) (sites : TrapTable) :
-    List (TrapKind × Option Contracts.DiagnosticSite) :=
+    List (TrapKind × Option ConcreteSpec.Transition.DiagnosticSite) :=
   sites.toList.map fun (entry : TrapEntry) => (entry.kind, runtimeSite project entry.origin)
 
 private def trapSitesSparse : Bool :=

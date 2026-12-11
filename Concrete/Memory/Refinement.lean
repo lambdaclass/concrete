@@ -7,7 +7,7 @@ import Concrete.Memory.RunLemmas
 namespace Concrete.Memory
 
 open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
-open Concrete.Contracts (Steps Semantics TracePrefix SameInfiniteTrace)
+open ConcreteSpec.Transition (Steps Semantics TracePrefix SameInfiniteTrace)
 
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
 
@@ -360,7 +360,7 @@ private theorem trace_at_result {mir : MIR lang profile} {memory : Interfaces.Me
     {p q : MemoryRegisters language profile} {o} (r : Related memory p q)
     (hs : Src.result mir p o) (ht : Dst.result memory q o) :
     Src.trace mir p = Dst.trace memory q := by
-  change (_ : Option Concrete.Contracts.Observation) = some o at hs ht
+  change (_ : Option ConcreteSpec.Transition.Observation) = some o at hs ht
   change p.effects.map _ ++ (Option.map _ _).getD [] =
     q.effects.map _ ++ (Option.map _ _).getD []
   rw [hs, ht, r.effects]
@@ -428,8 +428,9 @@ theorem lowerGraph_refines {mir : MIR lang profile} {memory : Interfaces.Memory 
     LowersMemory (language := language) mir memory := by
   have static := lowerGraph_formation ok source
   refine ⟨static.project, static.entry, static.origins, static.layouts, ⟨static.signatures, static.declarations⟩,
-    static.promotion, static.retainedRoots, static.viewWF.layoutsWF, static.viewWF.1, source.1, ?_, ?_⟩
-  · intro safe
+    static.promotion, static.retainedRoots, static.viewWF.layoutsWF, static.viewWF.1, source.1, ?_⟩
+  · dsimp only
+    intro safe
     have corr := steps safe
     refine ⟨?_, fun _ run => corr.divergence run, ?_⟩
     · intro q o finite obs
@@ -441,17 +442,24 @@ theorem lowerGraph_refines {mir : MIR lang profile} {memory : Interfaces.Memory 
       rcases corr.progress _ _ hp stuck.1 r with ⟨o, obs⟩ | ⟨q', tick⟩
       · exact stuck.2.2 o obs
       · exact stuck.2.1 q' tick
-  · intro safe
-    have corr := steps safe
-    refine ⟨⟨Related memory, fun _ q => stutterRank memory q, corr.initial, ?_, ?_⟩,
-      fun _ _ _ _ r => ⟨r.representation, r.effects⟩⟩
-    · intro p q q' hp hq r tick
-      rcases corr.matchStep hp hq r tick with ⟨p', step, rel⟩ | pause
-      · exact .inl ⟨p, p', .nil _, step, rel⟩
-      · exact .inr pause
-    · intro p q o hp hq r obs
-      have finish := corr.finish _ _ _ hp hq r obs
-      exact ⟨p, .nil _, finish, trace_at_result r finish (Interfaces.Memory.matchingResult_result obs)⟩
+
+/-- The local correspondence is a checkpoint simulation: related states are represented and
+carry equal effects (the internal proof technique behind `LowersMemory`). -/
+theorem checkpointRefinement_of_correspondence {mir : MIR lang profile}
+    {memory : Interfaces.Memory lang profile}
+    (steps : ProgramSafe Src mir → LocalCorrespondence (language := language) mir memory) :
+    memory.CheckpointRefinement (language := language) mir := by
+  intro safe
+  have corr := steps safe
+  refine ⟨⟨Related memory, fun _ q => stutterRank memory q, corr.initial, ?_, ?_⟩,
+    fun _ _ _ _ r => ⟨r.representation, r.effects⟩⟩
+  · intro p q q' hp hq r tick
+    rcases corr.matchStep hp hq r tick with ⟨p', step, rel⟩ | pause
+    · exact .inl ⟨p, p', .nil _, step, rel⟩
+    · exact .inr pause
+  · intro p q o hp hq r obs
+    have finish := corr.finish _ _ _ hp hq r obs
+    exact ⟨p, .nil _, finish, trace_at_result r finish (Interfaces.Memory.matchingResult_result obs)⟩
 
 /-- Classify every observed result of the production Memory execution. Ordinary
 returns and traps match an actual MIR execution, including its trace. -/
@@ -461,7 +469,7 @@ theorem LowersMemory.result_or_exhausted {mir : MIR lang profile} {memory : Inte
     (∃ p, Src.finite mir p ∧ Src.result mir p o ∧ Src.trace mir p = Dst.trace memory q) ∨
       o = .resourceExhausted := by
   rcases Memory.result_cases outcome with ordinary | exhausted
-  · exact .inl ((contract.2.2.2.2.2.2.2.2.2.2.1 safe).1 q o reached ordinary)
+  · exact .inl ((contract.2.2.2.2.2.2.2.2.2.2 safe).1 q o reached ordinary)
   · exact .inr exhausted
 
 /-- The resource policy can recover strict result matching by ruling out the
@@ -471,7 +479,7 @@ theorem LowersMemory.refines_of_bound {mir : MIR lang profile} {memory : Interfa
     (bound : ¬ Dst.observes memory .resourceExhausted) :
     BehaviorRefinement Src Dst Src.result Dst.result mir memory := by
   intro safe
-  refine ⟨?_, (contract.2.2.2.2.2.2.2.2.2.2.1 safe).2⟩
+  refine ⟨?_, (contract.2.2.2.2.2.2.2.2.2.2 safe).2⟩
   intro q o reached outcome
   rcases LowersMemory.result_or_exhausted contract safe reached outcome with matched | rfl
   · exact matched
@@ -489,7 +497,8 @@ every reachable state `q` that:
 3. every reachable state yields a valid `TransferCheckpoint` at any ceiling `≥ addressCeiling`
    (`ResidentHandles.transferCheckpoint`, `reachable_transferCheckpoint`), including at
    suspended-caller resumption (`ResidentHandles.return_resume_transferCheckpoint`);
-4. `LowersMemory` connects reachable `RepresentsCheckpoint` states directly to
+4. The lowering's checkpoint refinement (`Memory.CheckpointRefinement`, the proof technique
+   behind `LowersMemory`) connects reachable `RepresentsCheckpoint` states directly to
    `ResidentHandles`, `TransferCheckpoint`, `ZeroUnbacked`, and the `TransferProgress`
    corollaries (`JumpAt`, `BranchAt`, `CallAt`, `ReturnAt`, `DestructureAt`).
 -/
@@ -1336,121 +1345,121 @@ private theorem residentHandles_of_writeParams {memory : Interfaces.Memory lang 
     | exhausted _ => cases hex
   exact aux hwp rfl rfl h
 
+private theorem residentHandles_of_controlStep {memory : Interfaces.Memory lang profile}
+    {q next : MemoryRegisters language profile} {term : MemoryTerm lang}
+    (h : ResidentHandles memory q) (hctrl : memory.ControlStep q next term false) :
+    ResidentHandles memory next := by
+  cases term with
+  | jump edge =>
+    obtain ⟨_, afterRead, _, hreads, _, _, hwp⟩ := hctrl
+    have h1 := residentHandles_of_readOperands h hreads
+    have h2 : ResidentHandles memory { afterRead with block := edge.target, instruction := 0 } :=
+      residentHandles_of_same_layout h1 rfl rfl rfl rfl rfl
+    exact residentHandles_of_writeParams h2 hwp
+  | branch test yes no =>
+    obtain ⟨_, afterTest, flag, hrt, _, _, afterRead, _, hreads, _, _, hwp⟩ := hctrl
+    have h1 := ResidentHandles.afterReadValue h hrt
+    have h2 := residentHandles_of_readOperands h1 hreads
+    have h3 : ResidentHandles memory { afterRead with block := (if flag then yes else no).target, instruction := 0 } :=
+      residentHandles_of_same_layout h2 rfl rfl rfl rfl rfl
+    exact residentHandles_of_writeParams h3 hwp
+  | ret op =>
+    obtain ⟨caller, rest, _, afterRead, ended, hcallers, hreads, hel, _, hwp⟩ := hctrl
+    have h1 := residentHandles_of_readOperands h hreads
+    have h2 := residentHandles_of_endLocals h1 hel
+    have hEmptyMat : ended.materialized = [] :=
+      endLocals_clears_materialized h1.active.matSubLive hel
+    have hCallEq : ended.callers = caller :: rest :=
+      hel.frame.2.2.2.1.trans ((Interfaces.Memory.readOperands_frame hreads).callers.trans hcallers)
+    have hRes : ResidentHandles memory (Interfaces.Memory.ReturnAt.resume caller rest ended) := by
+      refine ⟨h2.bytesWF, h2.callers caller (hCallEq ▸ .head _),
+        fun c hc => h2.callers c (hCallEq ▸ .tail _ hc), ?_⟩
+      have hProvs := h2.provsNodup
+      unfold residentStateProvIds at hProvs ⊢
+      rw [hCallEq, residentFrameProvIds, hEmptyMat] at hProvs
+      exact hProvs
+    exact residentHandles_of_writeParams hRes hwp
+  | trap _ _ | invalid => exact hctrl.elim
+
+private theorem residentHandles_of_instructionStep {memory : Interfaces.Memory lang profile}
+    {q next : MemoryRegisters language profile} {startDefinitions : Bool} {instruction : MemoryInst lang}
+    (h : ResidentHandles memory q)
+    (hbody : memory.InstructionStepWith q next false startDefinitions instruction false) :
+    ResidentHandles memory next := by
+  cases instruction with
+  | bind dst src =>
+    obtain ⟨_, afterRead, stored, hrd, hw, rfl⟩ := hbody
+    have h1 := ResidentHandles.afterReadValue h hrd
+    have h2 : ResidentHandles memory stored := by
+      cases startDefinitions
+      · exact residentHandles_of_writeValue h1 hw.2.2.1
+      · exact residentHandles_of_writeParams h1 hw
+    exact residentHandles_of_same_layout h2 rfl rfl rfl rfl rfl
+  | assign dst src =>
+    obtain ⟨_, afterRead, stored, hrd, hw, rfl⟩ := hbody
+    have h1 := ResidentHandles.afterReadValue h hrd
+    have h2 := residentHandles_of_writeValue h1 hw.2.2.1
+    exact residentHandles_of_same_layout h2 rfl rfl rfl rfl rfl
+  | op dst opcode args checks addresses =>
+    obtain ⟨_, afterReads, _, _, _, changed, stored, hargs, _, _, hop, _, hw, rfl⟩ := hbody
+    have h1 := residentHandles_of_readArgs h hargs
+    have h2 := residentHandles_of_prepareAddresses (addrs := addresses) h1
+    have h3 := ResidentHandles.of_operation h2 hop
+    have h4 : ResidentHandles memory stored := by
+      cases startDefinitions
+      · exact residentHandles_of_writeValue h3 hw.2.2.1
+      · exact residentHandles_of_writeParams h3 hw
+    exact residentHandles_of_same_layout h4 rfl rfl rfl rfl rfl
+  | addWithOverflow t dst flag lhs rhs =>
+    obtain ⟨_, _, _, _, afterLhs, _, afterReads, _, _, stored, hr1, hr2, _, _, hw, rfl⟩ := hbody
+    have h1 := ResidentHandles.afterReadValue h hr1
+    have h2 := ResidentHandles.afterReadValue h1 hr2
+    have h3 : ResidentHandles memory stored := by
+      cases startDefinitions
+      · obtain ⟨mid, hw1, hw2⟩ := hw
+        exact residentHandles_of_writeValue (residentHandles_of_writeValue h2 hw1.2.2.1) hw2.2.2.1
+      · exact residentHandles_of_writeParams h2 hw
+    exact residentHandles_of_same_layout h3 rfl rfl rfl rfl rfl
+  | beginLifetime root =>
+    obtain ⟨started, hb, rfl⟩ := hbody
+    exact residentHandles_of_same_layout (residentHandles_of_begins h hb) rfl rfl rfl rfl rfl
+  | endLifetime root =>
+    obtain ⟨ended, he, rfl⟩ := hbody
+    exact residentHandles_of_same_layout (residentHandles_of_ends h he) rfl rfl rfl rfl rfl
+  | destructure src bindings =>
+    obtain ⟨_, afterRead, _, stored, hrd, _, _, hwp, rfl⟩ := hbody
+    have h1 := ResidentHandles.afterReadValue h hrd
+    have h2 := residentHandles_of_writeParams h1 hwp
+    exact residentHandles_of_same_layout h2 rfl rfl rfl rfl rfl
+  | call callee dst args checks =>
+    obtain ⟨_, _, afterRead, graph, entry, hargs, _, _, _, hwp⟩ := hbody
+    have h1 := residentHandles_of_readOperands h hargs
+    have hCallee : ResidentHandles memory
+        { toMemoryFrame := ⟨callee, graph.entry, 0, [], [], [], [], [], [], []⟩
+          bytes := afterRead.bytes
+          ownership := afterRead.ownership
+          nextAddressId := afterRead.nextAddressId
+          effects := afterRead.effects
+          callers := ⟨afterRead.advance.toMemoryFrame, dst⟩ :: afterRead.callers } := by
+      refine ⟨h1.bytesWF, ⟨.nil, .nil, nofun, nofun, nofun⟩, ?_, h1.provsNodup⟩
+      intro c hc
+      rcases List.mem_cons.mp hc with rfl | htail
+      · exact frameResident_of_same_fields h1.active rfl rfl rfl
+      · exact h1.callers c htail
+    exact residentHandles_of_writeParams hCallee hwp
+
 private theorem residentHandles_of_stepOutcome {memory : Interfaces.Memory lang profile}
     {q next : MemoryRegisters language profile} {startDefinitions : Bool}
     (h : ResidentHandles memory q) (hs : memory.StepOutcome q next false startDefinitions) :
     ResidentHandles memory next := by
-  obtain ⟨block, _, hbody⟩ := hs
-  cases hpc : block.body[q.instruction]? with
+  obtain ⟨block, _, step⟩ := hs
+  cases fetched : block.body[q.instruction]? with
   | none =>
-    rw [hpc] at hbody
-    obtain ⟨_, hctrl⟩ := hbody
-    cases hend : block.ending with
-    | jump edge =>
-      rw [hend] at hctrl
-      obtain ⟨_, afterRead, _, hreads, _, _, hwp⟩ := hctrl
-      have h1 := residentHandles_of_readOperands h hreads
-      have h2 : ResidentHandles memory { afterRead with block := edge.target, instruction := 0 } :=
-        residentHandles_of_same_layout h1 rfl rfl rfl rfl rfl
-      exact residentHandles_of_writeParams h2 hwp
-    | branch test yes no =>
-      rw [hend] at hctrl
-      obtain ⟨_, afterTest, flag, hrt, _, _, afterRead, _, hreads, _, _, hwp⟩ := hctrl
-      have h1 := ResidentHandles.afterReadValue h hrt
-      have h2 := residentHandles_of_readOperands h1 hreads
-      have h3 : ResidentHandles memory { afterRead with block := (if flag then yes else no).target, instruction := 0 } :=
-        residentHandles_of_same_layout h2 rfl rfl rfl rfl rfl
-      exact residentHandles_of_writeParams h3 hwp
-    | ret op =>
-      rw [hend] at hctrl
-      obtain ⟨caller, rest, _, afterRead, ended, hcallers, hreads, hel, _, hwp⟩ := hctrl
-      have h1 := residentHandles_of_readOperands h hreads
-      have h2 := residentHandles_of_endLocals h1 hel
-      have hEmptyMat : ended.materialized = [] :=
-        endLocals_clears_materialized h1.active.matSubLive hel
-      have hCallEq : ended.callers = caller :: rest :=
-        hel.frame.2.2.2.1.trans ((Interfaces.Memory.readOperands_frame hreads).callers.trans hcallers)
-      have hRes : ResidentHandles memory (Interfaces.Memory.ReturnAt.resume caller rest ended) := by
-        refine ⟨h2.bytesWF, h2.callers caller (hCallEq ▸ .head _),
-          fun c hc => h2.callers c (hCallEq ▸ .tail _ hc), ?_⟩
-        have hProvs := h2.provsNodup
-        unfold residentStateProvIds at hProvs ⊢
-        rw [hCallEq, residentFrameProvIds, hEmptyMat] at hProvs
-        exact hProvs
-      exact residentHandles_of_writeParams hRes hwp
-    | trap _ _ | invalid => rw [hend] at hctrl; exact hctrl.elim
+    rw [fetched] at step
+    exact residentHandles_of_controlStep h step.2
   | some op =>
-    rw [hpc] at hbody
-    dsimp only at hbody
-    cases hinst : op.instruction with
-    | bind dst src =>
-      rw [hinst] at hbody
-      obtain ⟨_, afterRead, stored, hrd, hw, rfl⟩ := hbody
-      have h1 := ResidentHandles.afterReadValue h hrd
-      have h2 : ResidentHandles memory stored := by
-        cases startDefinitions
-        · exact residentHandles_of_writeValue h1 hw.2.2.1
-        · exact residentHandles_of_writeParams h1 hw
-      exact residentHandles_of_same_layout h2 rfl rfl rfl rfl rfl
-    | assign dst src =>
-      rw [hinst] at hbody
-      obtain ⟨_, afterRead, stored, hrd, hw, rfl⟩ := hbody
-      have h1 := ResidentHandles.afterReadValue h hrd
-      have h2 := residentHandles_of_writeValue h1 hw.2.2.1
-      exact residentHandles_of_same_layout h2 rfl rfl rfl rfl rfl
-    | op dst opcode args checks addresses =>
-      rw [hinst] at hbody
-      obtain ⟨_, afterReads, _, _, _, changed, stored, hargs, _, _, hop, _, hw, rfl⟩ := hbody
-      have h1 := residentHandles_of_readArgs h hargs
-      have h2 := residentHandles_of_prepareAddresses (addrs := addresses) h1
-      have h3 := ResidentHandles.of_operation h2 hop
-      have h4 : ResidentHandles memory stored := by
-        cases startDefinitions
-        · exact residentHandles_of_writeValue h3 hw.2.2.1
-        · exact residentHandles_of_writeParams h3 hw
-      exact residentHandles_of_same_layout h4 rfl rfl rfl rfl rfl
-    | addWithOverflow t dst flag lhs rhs =>
-      rw [hinst] at hbody
-      obtain ⟨_, _, _, _, afterLhs, _, afterReads, _, _, stored, hr1, hr2, _, _, hw, rfl⟩ := hbody
-      have h1 := ResidentHandles.afterReadValue h hr1
-      have h2 := ResidentHandles.afterReadValue h1 hr2
-      have h3 : ResidentHandles memory stored := by
-        cases startDefinitions
-        · obtain ⟨mid, hw1, hw2⟩ := hw
-          exact residentHandles_of_writeValue (residentHandles_of_writeValue h2 hw1.2.2.1) hw2.2.2.1
-        · exact residentHandles_of_writeParams h2 hw
-      exact residentHandles_of_same_layout h3 rfl rfl rfl rfl rfl
-    | beginLifetime root =>
-      rw [hinst] at hbody
-      obtain ⟨started, hb, rfl⟩ := hbody
-      exact residentHandles_of_same_layout (residentHandles_of_begins h hb) rfl rfl rfl rfl rfl
-    | endLifetime root =>
-      rw [hinst] at hbody
-      obtain ⟨ended, he, rfl⟩ := hbody
-      exact residentHandles_of_same_layout (residentHandles_of_ends h he) rfl rfl rfl rfl rfl
-    | destructure src bindings =>
-      rw [hinst] at hbody
-      obtain ⟨_, afterRead, _, stored, hrd, _, _, hwp, rfl⟩ := hbody
-      have h1 := ResidentHandles.afterReadValue h hrd
-      have h2 := residentHandles_of_writeParams h1 hwp
-      exact residentHandles_of_same_layout h2 rfl rfl rfl rfl rfl
-    | call callee dst args checks =>
-      rw [hinst] at hbody
-      obtain ⟨_, _, afterRead, graph, entry, hargs, _, _, _, hwp⟩ := hbody
-      have h1 := residentHandles_of_readOperands h hargs
-      have hCallee : ResidentHandles memory
-          { toMemoryFrame := ⟨callee, graph.entry, 0, [], [], [], [], [], [], []⟩
-            bytes := afterRead.bytes
-            ownership := afterRead.ownership
-            nextAddressId := afterRead.nextAddressId
-            effects := afterRead.effects
-            callers := ⟨afterRead.advance.toMemoryFrame, dst⟩ :: afterRead.callers } := by
-        refine ⟨h1.bytesWF, ⟨.nil, .nil, nofun, nofun, nofun⟩, ?_, h1.provsNodup⟩
-        intro c hc
-        rcases List.mem_cons.mp hc with rfl | htail
-        · exact frameResident_of_same_fields h1.active rfl rfl rfl
-        · exact h1.callers c htail
-      exact residentHandles_of_writeParams hCallee hwp
+    rw [fetched] at step
+    exact residentHandles_of_instructionStep h step
 
 /-- Every physical `Memory.Step` (for both `Memory` with `startDefinitions = false` and
 `SSA`/`BIR` with `startDefinitions = true`) preserves `ResidentHandles` (`ISS-0125`). -/
@@ -1499,6 +1508,58 @@ theorem reachable_residentHandles {memory : Interfaces.Memory lang profile}
       rw [heq]; exact ⟨rfl, rfl, rfl, rfl⟩))
     (fun _ _ h tick => h.of_step tick.2.1) reached
 
+private theorem residentHandles_of_regOutcome {rv : RegView lang profile}
+    {q next : MemoryRegisters language profile} (h : ResidentHandles rv.metaView q)
+    (tick : rv.StepOutcome q next false) : ResidentHandles rv.metaView next := by
+  obtain ⟨body, block, _, _, step⟩ := tick
+  cases fetched : body[q.instruction]? with
+  | none =>
+    rw [fetched] at step
+    exact residentHandles_of_controlStep h step.2
+  | some op =>
+    rw [fetched] at step
+    cases op with
+    | located _ instruction => exact residentHandles_of_instructionStep h step
+    | synthetic _ instruction =>
+      cases instruction with
+      | transfer dsts args =>
+        obtain ⟨values, read, stored, reads, _, writes, rfl⟩ := step
+        have resident := residentHandles_of_readOperands h reads
+        exact residentHandles_of_same_layout (residentHandles_of_writeParams resident writes)
+          rfl rfl rfl rfl rfl
+      | load mode dst src =>
+        obtain ⟨value, read, stored, reads, writes, rfl⟩ := step
+        have resident := ResidentHandles.afterReadValue h reads
+        exact residentHandles_of_same_layout (residentHandles_of_writeParams resident writes)
+          rfl rfl rfl rfl rfl
+
+/-- The decoded register machine preserves the same physical residency invariant as Memory. -/
+theorem ResidentHandles.of_regStep {rv : RegView lang profile}
+    {q next : MemoryRegisters language profile} (h : ResidentHandles rv.metaView q)
+    (tick : rv.Step q next) : ResidentHandles rv.metaView next := by
+  unfold RegView.Step at tick
+  cases running : q.resourceExhausted with
+  | true => simp [running] at tick
+  | false =>
+    cases exhausted : next.resourceExhausted with
+    | false =>
+      simp only [running, exhausted, Bool.false_eq_true, ↓reduceIte] at tick
+      exact residentHandles_of_regOutcome h tick
+    | true =>
+      simp only [running, exhausted, Bool.false_eq_true, ↓reduceIte] at tick
+      obtain ⟨rfl, _⟩ := tick
+      exact residentHandles_of_same_layout h rfl rfl rfl rfl rfl
+
+/-- Every reachable decoded register state is resident, including suspended caller frames. -/
+theorem register_reachable_residentHandles {rv : RegView lang profile}
+    {q : MemoryRegisters language profile} (reached : registerExecution.finite rv q) :
+    ResidentHandles rv.metaView q :=
+  finite_invariant registerExecution rv (ResidentHandles rv.metaView)
+    (fun _ hinit => ResidentHandles.initial (by
+      have heq : _ = _ := hinit
+      rw [heq]; exact ⟨rfl, rfl, rfl, rfl⟩))
+    (fun _ _ h tick => h.of_regStep tick.2.1) reached
+
 /-- Every reachable state of `Memory.Execution` satisfies `TransferCheckpoint` at any
 ceiling `≥ profile.memoryTarget.addressCeiling` (`ISS-0125`). -/
 theorem reachable_transferCheckpoint {memory : Interfaces.Memory lang profile}
@@ -1533,19 +1594,19 @@ theorem ResidentHandles.return_resume_transferCheckpoint {memory : Interfaces.Me
     exact hProvs
   exact ⟨hRes, hRes.transferCheckpoint hge⟩
 
-/-- Reachable target states of a safe `LowersMemory` refinement simultaneously satisfy
+/-- Reachable target states of a safe checkpoint refinement simultaneously satisfy
 `RepresentsCheckpoint`, `ResidentHandles`, `TransferCheckpoint`, and `ZeroUnbacked`
 (`ISS-0125`), discharging the checkpoint preconditions of U02's `TransferProgress`
 corollaries across active and suspended frames. -/
-theorem LowersMemory.reachable_represents_resident {mir : MIR lang profile}
+theorem CheckpointRefinement.reachable_represents_resident {mir : MIR lang profile}
     {memory : Interfaces.Memory lang profile}
-    (contract : LowersMemory (language := language) mir memory)
+    (checkpoints : memory.CheckpointRefinement (language := language) mir)
     (safe : ProgramSafe Src mir) :
     ∀ q, Dst.finite memory q →
       ResidentHandles memory q ∧
       (∀ ceiling, profile.memoryTarget.addressCeiling ≤ ceiling → memory.TransferCheckpoint q ceiling) ∧
       ∃ p, Src.finite mir p ∧ memory.RepresentsCheckpoint p q ∧ memory.ZeroUnbacked q ∧ p.effects = q.effects := by
-  obtain ⟨sim, hSimRep⟩ := contract.2.2.2.2.2.2.2.2.2.2.2 safe
+  obtain ⟨sim, hSimRep⟩ := checkpoints safe
   have hSimReach : ∀ q, Dst.finite memory q → ∃ p, Src.finite mir p ∧ sim.related p q := by
     intro q hfin
     obtain ⟨start, hinit, path⟩ := hfin
@@ -1632,6 +1693,7 @@ from U02 (`TransferProgress.lean`). -/
 theorem LowersMemory.reachable_return_exhausted_iff {mir : MIR lang profile}
     {memory : Interfaces.Memory lang profile}
     (contract : LowersMemory (language := language) mir memory)
+    (checkpoints : memory.CheckpointRefinement (language := language) mir)
     (safe : ProgramSafe Src mir)
     {q read ended : MemoryRegisters language profile} {operand caller rest vs}
     (reached : Dst.finite memory q)
@@ -1642,7 +1704,7 @@ theorem LowersMemory.reachable_return_exhausted_iff {mir : MIR lang profile}
       Dst.result memory { q with resourceExhausted := true } .resourceExhausted) ↔
       (∃ ceiling, memory.ParamsValid caller.destination.toList vs resume ceiling) ∧
         ¬ memory.ParamSpaceFits caller.destination.toList resume) := by
-  obtain ⟨hRes, _, _, _, _, hUnbacked, _⟩ := LowersMemory.reachable_represents_resident contract safe q reached
+  obtain ⟨hRes, _, _, _, _, hUnbacked, _⟩ := CheckpointRefinement.reachable_represents_resident checkpoints safe q reached
   exact ⟨(hRes.return_resume_transferCheckpoint ret (Nat.le_refl _)).1,
     ret.exhausted_iff contract.layoutsWF hUnbacked⟩
 

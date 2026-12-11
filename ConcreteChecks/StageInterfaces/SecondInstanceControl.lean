@@ -36,7 +36,7 @@ open ConcreteChecks.StageInterfaces.Slice0EndToEnd (source stream ast)
 def declining (profile : Profile) : Passes slice0 profile :=
   { Concrete.Slice0EndToEnd.passes profile with
     passesAt := fun k => match k with
-      | .ssa => [fun _ => none]
+      | .ssa => [fun _ budget => (none, budget)]
       | _ => [] }
 
 /-- The instance registers the declining bundle at every LCB profile. -/
@@ -46,9 +46,9 @@ def decliningInstance : Driver.ExecutableInstance ⟨slice0, .lcb, .checked⟩ :
 theorem declining_certified (profile : Profile) (k : IRPoint) :
     PassesCertified (declining profile) k := by
   refine (passesCertified_iff_mem _ _).mpr ?_
-  intro pass member _ _ _ _ accepted
+  intro pass member
   cases k <;> simp only [declining, Concrete.Slice0EndToEnd.passes] at member <;> cases member
-  · simp at accepted
+  · exact fun _ budget => ⟨Nat.le_refl budget, fun _ _ _ declined => nomatch declined⟩
   · rename_i tail; cases tail
 
 /-- The instance's chain witness: the same canonical stage theorems, and the declining pass's

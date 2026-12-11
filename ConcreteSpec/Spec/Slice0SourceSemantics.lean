@@ -14,10 +14,6 @@ inductive Fault where
   | stuck (reason : Stuck)
   deriving DecidableEq
 
-def Fault.outcome : Fault → Outcome
-  | .trap kind _ => .trap kind
-  | .stuck reason => .stuck reason
-
 /-- Use the checked Core arithmetic rule at the source operator's location. -/
 def add (operator : Span) (a b : Int) : Except Fault Int :=
   match checkedAdd .u8 a b with
@@ -47,9 +43,13 @@ def evalBody (env : Env) : List Statement → Except Fault Int
 
 def run (ast : Surface0.Program) : Except Fault Int := evalBody [] ast.body
 
-def outcome : Except Fault Int → Outcome
-  | .ok value => .exit value.toNat
-  | .error fault => fault.outcome
+/-- The Core outcome of a slot-reporting source result: an exit code in `0..255`, or a defined
+trap at the Core site of the reported slot. A value outside the exit range is stuck. -/
+def outcome : Except (Nat × Fault) Int → Outcome
+  | .ok value =>
+    if h : 0 ≤ value ∧ value < 256 then .done (.returned ⟨value.toNat, by omega⟩) else .stuck .typeError
+  | .error (slot, .trap kind _) => .done (.trapped kind.kind ⟨slot⟩)
+  | .error (_, .stuck reason) => .stuck reason
 
 end ConcreteSpec.Slice0Source
 
@@ -62,3 +62,4 @@ end ConcreteSpec.Slice0Source
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Slice0Source.add._sparseCasesOn_3.else_eq
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Slice0Source.add._sparseCasesOn_4.else_eq
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Slice0Source.run.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice0Source.outcome.eq_1

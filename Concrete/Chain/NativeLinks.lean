@@ -9,7 +9,7 @@ and from the Slice 0 source semantics, so that they are proved here rather than 
 * the execution judgments compose: prefix safety, maximal refinement and refinement are
   transitive (`prefixSafety_trans`, `maximalRefinement_trans`, `refines_trans`);
 * a Slice 0 source program never diverges (`source_not_diverges`): its transition is a function
-  and every program reaches its final state (`Slice0Source.run_reachable`);
+  and every program reaches its final state (`Slice0Source.eval_reachable`);
 * a program that is never stuck and never diverges observes something
   (`observes_of_safe_of_not_diverges`);
 * the image premises (`ImageTheorem.ImagePremises`: linker, loader, runtime, trap rendering and
@@ -28,7 +28,7 @@ None of these is a gap: each is a theorem over the named premises at the exact b
 
 namespace Concrete.Chain
 
-open Concrete.Contracts Concrete.Interfaces Concrete.ImageTheorem ConcreteSpec.StageInterface
+open Concrete.Contracts ConcreteSpec.Transition Concrete.Interfaces Concrete.ImageTheorem ConcreteSpec.StageInterface
 open Concrete.Premises (SourceImageObservations RegistryLLVMPremises)
 
 /-! ## Composition of the execution judgments -/
@@ -94,14 +94,14 @@ theorem observes_of_safe_of_not_diverges {A E : Type} (s : Semantics A E) (a : A
   exact Classical.choose_spec (s.initialized a)
 
 /-- A Slice 0 source program never diverges: its transition is a function
-(`Slice0Source.Step`), every program reaches its final state (`Slice0Source.run_reachable`), and
+(`Slice0Source.Step`), every program reaches its final state (`Slice0Source.eval_reachable`), and
 the final state has no successor. -/
 theorem source_not_diverges (a : ConcreteSpec.Core.SourcePathSpan.Project × ConcreteSpec.Surface0.Program)
     (run : Nat → ConcreteSpec.Slice0Source.State) :
     ¬ ConcreteSpec.Slice0Source.Execution.diverges a run := by
   rintro ⟨initial, steps⟩
-  have follow : ∀ {s t : ConcreteSpec.Slice0Source.State}, ConcreteSpec.Slice0Source.Path s t →
-      ∀ (r : Except ConcreteSpec.Slice0Source.Fault Int), t = .done r →
+  have follow : ∀ {s t : ConcreteSpec.Slice0Source.State}, ConcreteSpec.Transition.Steps ConcreteSpec.Slice0Source.Step s t →
+      ∀ (r : Except (Nat × ConcreteSpec.Slice0Source.Fault) Int), t = .done r →
       ∀ (run : Nat → ConcreteSpec.Slice0Source.State), run 0 = s →
       (∀ i, ConcreteSpec.Slice0Source.Step (run i) (run (i + 1))) → False := by
     intro s t path
@@ -117,7 +117,7 @@ theorem source_not_diverges (a : ConcreteSpec.Core.SourcePathSpan.Project × Con
       rw [start] at first
       exact ih r final (fun i => run (i + 1)) (Option.some.inj (tick.symm.trans first)).symm
         fun i => steps (i + 1)
-  exact follow (ConcreteSpec.Slice0Source.run_reachable a.2) _ rfl run initial steps
+  exact follow (ConcreteSpec.Slice0Source.eval_reachable a.2) _ rfl run initial steps
 
 /-- A semantics with one initial state and a deterministic step: a program that observes
 something never diverges, since its divergent execution would pass through the observing state,
@@ -125,7 +125,7 @@ which has no successor. -/
 theorem not_diverges_of_observes {A E : Type} (s : Semantics A E) (a : A)
     (initial : ∀ p q, s.initial a p → s.initial a q → p = q)
     (deterministic : ∀ q r r', s.step a q r → s.step a q r' → r = r')
-    {o : Contracts.Observation} (observes : s.observes a o) (run : Nat → s.State) : ¬ s.diverges a run := by
+    {o : ConcreteSpec.Transition.Observation} (observes : s.observes a o) (run : Nat → s.State) : ¬ s.diverges a run := by
   rintro ⟨start, steps⟩
   obtain ⟨q, ⟨first, firstInitial, path⟩, result⟩ := observes
   have follow : ∀ {x y : s.State}, Steps (s.step a) x y → s.result a y o →
@@ -145,7 +145,7 @@ body's, and its step is the LCB source step, which is deterministic
 (`LeanCompilerBackend.Verified.Source.step_deterministic`). -/
 theorem lcb_not_diverges_of_observes {profile : Interfaces.Profile}
     (project : ConcreteSpec.Core.SourcePathSpan.Project) (output : LCBInput profile)
-    {o : Contracts.Observation} (observes : (LCBInput.Execution Empty project).observes output o)
+    {o : ConcreteSpec.Transition.Observation} (observes : (LCBInput.Execution Empty project).observes output o)
     (run : Nat → (LCBInput.Execution Empty project).State) :
     ¬ (LCBInput.Execution Empty project).diverges output run := by
   refine not_diverges_of_observes (LCBInput.Execution Empty project) output ?_ ?_ observes run

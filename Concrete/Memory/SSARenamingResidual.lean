@@ -855,8 +855,8 @@ theorem registerTermTrapObservation
     (running : q.resourceExhausted = false) :
     view.terminalObservation q =
       (do
-        let .trapped status kind _ ← (sliceLanguage slice).hostedResult (.trapped kind origin.operation) | none
-        return .trapped status kind origin.lexical
+        let .trapped kind _ ← (sliceLanguage slice).hostedResult (.trapped kind origin.operation) | none
+        return .trapped ConcreteSpec.Transition.trapStatus kind origin.lexical
           (trapDiagnostic view.metaView.project kind origin.operation origin.lexical)) := by
   have noOperation : body[q.instruction]? = none := List.getElem?_eq_none_iff.mpr (by omega)
   unfold RegView.terminalObservation
@@ -871,8 +871,8 @@ theorem ResidualTrapAt.terminalObservation {rv : RegView (sliceLoweringLanguage 
     (trap : ResidualTrapAt rv q origin) (running : q.resourceExhausted = false) :
     rv.terminalObservation q =
       (do
-        let .trapped status kind _ ← (sliceLanguage slice).hostedResult (.trapped .overflow origin.operation) | none
-        return .trapped status kind origin.lexical
+        let .trapped kind _ ← (sliceLanguage slice).hostedResult (.trapped .overflow origin.operation) | none
+        return .trapped ConcreteSpec.Transition.trapStatus kind origin.lexical
           (trapDiagnostic rv.metaView.project kind origin.operation origin.lexical)) := by
   obtain ⟨pc, body, _, found, _, ending⟩ := trap
   exact registerTermTrapObservation body found pc ending running
@@ -901,8 +901,8 @@ theorem StoredLoadPrefix.observationAtOperation
     let view := ssa.regView (language := sliceLanguage slice)
     view.terminalObservation q = (do
       let (kind, origin) ← view.opTrap q (decodeRegOp (SSA.baseOf ssa fn) op)
-      let .trapped status kind _ ← (sliceLanguage slice).hostedResult (.trapped kind origin.operation) | none
-      return .trapped status kind origin.lexical
+      let .trapped kind _ ← (sliceLanguage slice).hostedResult (.trapped kind origin.operation) | none
+      return .trapped ConcreteSpec.Transition.trapStatus kind origin.lexical
         (trapDiagnostic view.metaView.project kind origin.operation origin.lexical)) := by
   obtain ⟨locals, graph, image, lookup, found, _, fetched⟩ := stored.stored
   obtain ⟨body, header⟩ := registerBlock (ssa := ssa) (q := q)
@@ -1025,8 +1025,8 @@ theorem TermRenames.trapObservation
   rw [show (sourceBlock.body.length != sourceBlock.body.length) = false by simp]
   simp only [Bool.false_eq_true, ↓reduceIte]
   let render project : Option Observation := do
-    let .trapped status kind _ ← (sliceLanguage slice).hostedResult (.trapped kind origin.operation) | none
-    return .trapped status kind origin.lexical (trapDiagnostic project kind origin.operation origin.lexical)
+    let .trapped kind _ ← (sliceLanguage slice).hostedResult (.trapped kind origin.operation) | none
+    return .trapped ConcreteSpec.Transition.trapStatus kind origin.lexical (trapDiagnostic project kind origin.operation origin.lexical)
   exact congrArg render static.header.1.symm
 
 end SegmentExit

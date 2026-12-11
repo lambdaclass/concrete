@@ -34,7 +34,7 @@ private def observe (backend : Interfaces.BackendKind) (route : Interfaces.Route
     match failure.toRefusal backend with
     | .backendResource "LCB" name measured limit => return .resource name measured limit
     | .source (.lexical (.digitLimit limit) _) => return .scannerLimit limit
-    | .source (.core .slice0 _ _ (.atPosition _ (.literalOutOfRange .u8 _))) => return .outOfRange
+    | .source (.core .slice0 _ _ (.atPosition _ (.operand 0) (.literalOutOfRange .u8 _))) => return .outOfRange
     | .source (.parser .outsideProduction _) => return .unsupported
     | .source (.parser .unexpectedToken _) => return .syntax
     | other => throw s!"{other.code}: {other.message}"

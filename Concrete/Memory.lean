@@ -37,23 +37,35 @@ structure Program where
 def lower (p : MIR.Program) : Program :=
   ⟨p.body.map (fun stmt => ⟨⟨stmt.dest, u8Layout⟩, stmt.op⟩), p.result⟩
 
-/-- Execute the stores in order. The slot table holds the latest value of each binding.
-Reads use the same scalar rules as MIR. -/
-def runFrom (stores : List Store) (result : Core.Atom)
+/-- Execute the stores in order from body position `position`. The slot table holds the latest
+value of each binding. Reads use the same scalar rules as MIR; a failing store stops at its
+position. -/
+def runFrom (position : Nat) (stores : List Store) (result : Core.Atom)
     (slots : List (ConcreteSpec.Var × Int)) : ConcreteSpec.Outcome :=
-  match (do
-    let slots ← stores.foldlM (fun slots stmt => do
-      let n ← MIR.evalOp slots stmt.value
-      return (stmt.dest.id, n) :: slots) slots
-    MIR.value slots result : Except ConcreteSpec.Outcome Int) with
-  | .ok n => .exit n.toNat
-  | .error e => e
+  match stores with
+  | [] => match MIR.value slots result with
+    | .ok n => MIR.exitOutcome n
+    | .error e => e.outcome position
+  | stmt :: rest => match MIR.evalOp slots stmt.value with
+    | .ok n => runFrom (position + 1) rest result ((stmt.dest.id, n) :: slots)
+    | .error e => e.outcome position
 
-def run (p : Program) : ConcreteSpec.Outcome := runFrom p.stores p.result []
+def run (p : Program) : ConcreteSpec.Outcome := runFrom 0 p.stores p.result []
 
-theorem lower_correct (p : MIR.Program) : run (lower p) = MIR.run p := by
-  simp only [run, lower, runFrom, MIR.run, MIR.runFrom, List.foldlM_map]
-  rfl
+private theorem runFrom_lower (position : Nat) (body : List MIR.Assignment) (result : Core.Atom)
+    (slots : List (ConcreteSpec.Var × Int)) :
+    runFrom position (body.map fun stmt => ⟨⟨stmt.dest, u8Layout⟩, stmt.op⟩) result slots =
+      MIR.runFrom position slots body result := by
+  induction body generalizing position slots with
+  | nil => rfl
+  | cons stmt rest ih =>
+    simp only [List.map_cons, runFrom, MIR.runFrom]
+    cases MIR.evalOp slots stmt.op with
+    | ok n => exact ih (position + 1) _
+    | error => rfl
+
+theorem lower_correct (p : MIR.Program) : run (lower p) = MIR.run p :=
+  runFrom_lower 0 p.body p.result []
 
 /-- The admitted lowering stages preserve the Core outcome through Memory. -/
 theorem lower_admitted_correct {source admitted mir} (ha : Admission.check source = .ok admitted)
@@ -291,16 +303,15 @@ theorem checkView_iff {language : CoreLanguage} [DecidableEq language.operands.T
       fun fn table member root layout slot => geometry (fn, table) member (root, layout) slot⟩,
       decls⟩, muts, layoutMatch, tablesFormed, opSignatures⟩
 
-/-- Check the declared type of each virtual root in the storage inventory. -/
+/-- Check the declared type of each virtual root in the storage inventory. Each stored
+`(fn, root)` pair is checked through the authoritative lookups `classAt` and `rootType`. -/
 def checkVirtualRootsCopy {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (memory : Interfaces.Memory lang profile) : Bool :=
   memory.storage.all fun (fn, classes) =>
-    classes.all fun (root, cls) =>
-      match cls with
-      | .materialized => true
-      | .virtual => memory.functions.any fun (declFn, locals, _) =>
-        declFn == fn && locals.any fun (declRoot, ty) =>
-          declRoot == root && language.operands.isCopy ty
+    classes.all fun (root, _) =>
+      match memory.classAt fn root with
+      | some .virtual => (memory.rootType fn root).any language.operands.isCopy
+      | _ => true
 
 theorem checkVirtualRootsCopy_iff {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
@@ -309,23 +320,54 @@ theorem checkVirtualRootsCopy_iff {language : CoreLanguage}
       memory.VirtualRootsCopy (language := language) := by
   unfold checkVirtualRootsCopy Interfaces.Memory.VirtualRootsCopy
   constructor
-  · intro checked fn classes root table virtual
-    have matched := List.all_eq_true.mp (List.all_eq_true.mp checked _ table) _ virtual
-    simp only [List.any_eq_true, Bool.and_eq_true, beq_iff_eq, Prod.exists] at matched
-    obtain ⟨_, locals, graph, member, rfl, _, ty, declared, rfl, copy⟩ := matched
-    exact ⟨locals, graph, ty, member, declared, copy⟩
+  · intro checked fn root virtual
+    obtain ⟨classes, table, member⟩ := Option.bind_eq_some_iff.mp virtual
+    have row := List.all_eq_true.mp (List.all_eq_true.mp checked _ (AList.lookup_mem table)) _
+      (AList.lookup_mem member)
+    dsimp only at row
+    rw [virtual] at row
+    obtain ⟨ty, declared, copy⟩ := (Option.any_eq_true _ _).mp row
+    exact ⟨ty, declared, copy⟩
   · intro copy
     apply List.all_eq_true.mpr
-    rintro ⟨fn, classes⟩ table
+    rintro ⟨fn, classes⟩ _
     apply List.all_eq_true.mpr
-    rintro ⟨root, cls⟩ member
-    cases cls with
-    | materialized => rfl
-    | virtual =>
-      obtain ⟨locals, graph, ty, declared, localMember, copied⟩ := copy fn classes root table member
-      exact List.any_eq_true.mpr ⟨(fn, locals, graph), declared, by
-        simp only [beq_self_eq_true, Bool.true_and]
-        exact List.any_eq_true.mpr ⟨(root, ty), localMember, by simpa using copied⟩⟩
+    rintro ⟨root, _⟩ _
+    dsimp only
+    split
+    · next virtual =>
+      obtain ⟨ty, declared, copied⟩ := copy fn root virtual
+      rw [declared]
+      exact copied
+    · rfl
+
+/-- Under `TablesWF` (unique function, storage and local keys) the lookup statement of
+`VirtualRootsCopy` is equivalent to its membership reading over the stored rows. -/
+theorem virtualRootsCopy_iff_mem {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    {memory : Interfaces.Memory lang profile} (tables : memory.TablesWF) :
+    memory.VirtualRootsCopy (language := language) ↔
+      ∀ fn classes root, (fn, classes) ∈ memory.storage → (root, .virtual) ∈ classes →
+        ∃ locals graph ty, (fn, locals, graph) ∈ memory.functions ∧ (root, ty) ∈ locals ∧
+          language.operands.isCopy ty = true := by
+  constructor
+  · intro copy fn classes root table virtual
+    have classified : memory.classAt fn root = some .virtual := by
+      unfold Interfaces.Memory.classAt
+      rw [AList.lookup_of_mem tables.2.2.1 table]
+      exact AList.lookup_of_mem (tables.2.2.2.2.1 fn classes table) virtual
+    obtain ⟨ty, declared, copied⟩ := copy fn root classified
+    unfold Interfaces.Memory.rootType at declared
+    obtain ⟨⟨locals, graph⟩, row, localRow⟩ := Option.bind_eq_some_iff.mp declared
+    exact ⟨locals, graph, ty, AList.lookup_mem row, AList.lookup_mem localRow, copied⟩
+  · intro copy fn root virtual
+    obtain ⟨classes, table, member⟩ := Option.bind_eq_some_iff.mp virtual
+    obtain ⟨locals, graph, ty, row, declared, copied⟩ :=
+      copy fn classes root (AList.lookup_mem table) (AList.lookup_mem member)
+    refine ⟨ty, ?_, copied⟩
+    unfold Interfaces.Memory.rootType
+    rw [AList.lookup_of_mem tables.1 row]
+    exact AList.lookup_of_mem (tables.2.2.2.2.2.2 fn locals graph row).1 declared
 
 /-- A checked virtual root's looked-up declaration has a Copy type. -/
 theorem virtualRootType_copy {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
@@ -334,14 +376,8 @@ theorem virtualRootType_copy {language : CoreLanguage} {lang : LoweringLanguage 
     (virtual : memory.classAt fn root = some .virtual)
     (declared : memory.rootType fn root = some ty) :
     language.operands.isCopy ty = true := by
-  obtain ⟨classes, table, member⟩ := Option.bind_eq_some_iff.mp virtual
-  obtain ⟨locals, graph, copyTy, row, localMember, copy⟩ :=
-    handoff.promotion.2.2.2.2 fn classes root (AList.lookup_mem table) (AList.lookup_mem member)
-  unfold Interfaces.Memory.rootType at declared
-  rw [AList.lookup_of_mem handoff.tablesWF.1 row] at declared
-  change AList.lookup locals root = some ty at declared
-  rw [AList.lookup_of_mem (handoff.tablesWF.2.2.2.2.2.2 fn locals graph row).1 localMember] at declared
-  cases declared
+  obtain ⟨copyTy, copyDeclared, copy⟩ := handoff.promotion.2.2.2.2 fn root virtual
+  cases declared.symm.trans copyDeclared
   exact copy
 
 /-- Check the obligations specific to the input to SSA promotion. -/

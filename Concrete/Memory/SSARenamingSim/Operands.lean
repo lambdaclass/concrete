@@ -4,7 +4,7 @@ import Concrete.Contracts
 namespace Concrete.Memory.SSARenaming
 
 open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
-open Concrete.Contracts (Steps)
+open ConcreteSpec.Transition (Steps)
 
 private theorem materializedLoadFresh {slice : Slice}
     {rho : ReferenceSSA.Register.Env slice}
