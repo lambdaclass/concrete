@@ -152,8 +152,12 @@ instruction, and `SIGILL` at a UDF word (`Step.undefined`), a synchronous fault 
 itself.
 
 Two parts of the launch assumption are outside this per-step definition:
-- *Progress.* That a qualifying `write` does not block forever is `AllReady`'s clause that every
-  running state has a step satisfying the premise.
+- *Progress.* The launch assumes that a qualifying `write` returns, taking one of the steps this
+  definition admits, rather than blocking forever. The relation represents a blocked call only as
+  a run that never ends, which a condition on one step cannot exclude, so this is outside the
+  definition. `AllReady`'s clause that every running state
+  has a step satisfying the premise is not this assumption: theorems prove it about the relation
+  (`AllReady.write2` at a `write`).
 - *External signals.* The launch assumes that no signal is sent to the process from outside it.
   The relation models no externally delivered signal, so this is the relation's scope, not a
   conjunct of the definition.
