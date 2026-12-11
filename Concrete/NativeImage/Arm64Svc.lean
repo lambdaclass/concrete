@@ -6,9 +6,11 @@ import Arm64.Trusted.ISA.Decode
 # `svc #0` on aarch64-linux, over the vendored DeepMind model (R-0754)
 
 The vendored evaluator (`Arm64.execInstWithSvc`, `vendor/deepmind-arm64`) hands `svc #0` to a
-handler `State → State`; this file supplies the handler as a relation, so the OS's choices stay
-open: `SvcStep page s s'` holds when `s'` is a state the model admits after the `svc #0` at `s`, on
-a profile with page size `page`. Its fidelity obligation runs in one direction: every state Linux
+handler `State → State`; this file models the handler as a relation, so the OS's choices stay
+open: `SvcStep page s s'` relates `s` to the modeled successors of the call decoded from `s`'s
+registers, on a profile with page size `page`; it does not inspect the instruction, and `Step.svc`
+applies it where a running state fetches a non-UDF word that decodes to `svc #0`. No theorem
+relates it to Linux. Its fidelity obligation runs in one direction: every state Linux
 can leave after an in-scope call is one the relation admits; the relation may admit more (an
 over-approximation, such as a zero-byte success for a positive count; the premise is stated in
 `Syscall`'s header). The call is read from the registers Linux reads, at the widths it
@@ -19,8 +21,10 @@ reads them (`x8`'s low 32 bits the number, `x0`–`x2` the arguments; `Syscall.d
   `TraceEvent.writeByte (OutputStream.ofFd fd)` per byte to the trace, puts the return word in
   `x0` and advances the program counter (`afterWrite`; `write_frame` states the memory, status,
   stack pointer and other general registers unchanged); or the process is
-  killed by `SIGPIPE` (`SvcStep.sigpipe`: status `.Signaled 13`) after delivering a prefix of the
-  buffer, possibly empty, as Linux does for a pipe or socket whose last reader closes, when the
+  killed by `SIGPIPE` (`SvcStep.sigpipe`: status `.Signaled 13`) after delivering any readable
+  prefix of the buffer of length at most both `count` and `MAX_RW_COUNT`, possibly empty. The rule
+  has no premise on the descriptor or the signal's disposition, so it admits this outcome at every
+  `write`. It is there for what Linux does for a pipe or socket whose last reader closes, when the
   signal has its default disposition: `pipe_write` can copy part of the buffer, wait for room, and
   then find no reader (`fs/pipe.c`, `pipe_write`).
 - `exit_group(code)`: the status becomes `.Exited x0` (set directly; the vendored model has no exit
@@ -44,9 +48,11 @@ executable word at the program counter, then
   `.Halted`, where Linux delivers `SIGTRAP`), `svc #imm` with `imm ≠ 0`, `WFI`, `DC ZVA`
   (64 bytes in the vendored model, `4 << DCZID_EL0.BS` on the CPU), `MRS Xt, DCZID_EL0` and the
   barriers have no successor (`outside_no_step`); `hlt`, which the vendored decoder refuses, has
-  none either. A vendored `udf` is the exception: the decoder
-  reads only UDF words as `udf` (`0x0000xxxx` less `0`), so its step is the `SIGILL` above, taken
-  before decoding, never the vendored evaluator's.
+  none either. A vendored `udf` never runs on the vendored evaluator: it is in the system class,
+  outside the domain. `Step` tests the UDF space before decoding, and `decode_udfWord` shows that a
+  UDF word is either refused by the vendored decoder or decoded as `udf`; the decoder's only `udf`
+  rule (in the definition of `Arm64.decode`) matches `0x0000xxxx` less `0`, a fact of that
+  definition that no theorem here states.
 
 A fetch that fails, a word the decoder refuses other than the UDF word `0` (which takes the
 `SIGILL` step: `udfWord` is tested before decoding), and an instruction outside the domain other
@@ -129,16 +135,19 @@ def sigpipeStatus : ExecStatus := .Signaled (BitVec.ofNat 7 Syscall.sigpipe)
 def killedAfter (s : State) (fd : Nat) (bytes : List UInt8) : State :=
   (s.appendTrace (writeEvents fd bytes)).setStatus sigpipeStatus
 
-/-- **The states the model admits after `svc #0`** at `s`, on a profile with page size `page`: they
-must include every state Linux can leave after an in-scope call (the fidelity premise in
-`Syscall`'s header), and they may include more (an over-approximation). -/
+/-- **The modeled successors of the call in `s`'s registers** (`call s`), on a profile with page size
+`page`. The relation does not inspect the instruction; `Step.svc` applies it at a non-UDF word that
+decodes to `svc #0`. The fidelity premise in `Syscall`'s header asks that these include every state
+Linux can leave after an in-scope call; they may include more (an over-approximation). -/
 inductive SvcStep (page : Nat) : State → State → Prop where
   | write {s : State} {fd buf count : Nat} (hc : call s = some (.write fd buf count))
       (o : WriteOutcome) (ho : o.Allowed page count) (bytes : List UInt8)
       (hn : bytes.length = o.count) (hd : Delivers (readable s.mem) buf bytes) :
       SvcStep page s (afterWrite s fd bytes o)
-  /-- The `write` does not return: it delivers a prefix of the buffer, possibly empty, then
-  `SIGPIPE`, default disposition, kills the process. -/
+  /-- The `write` does not return: it delivers any readable prefix of the buffer of length at most
+  both `count` and `MAX_RW_COUNT`, possibly empty, then the process ends with status
+  `.Signaled 13` (`SIGPIPE`). No premise on the descriptor or the signal's disposition: the model
+  admits this outcome at every `write`; a closed pipe with default `SIGPIPE` handling motivates it. -/
   | sigpipe {s : State} {fd buf count : Nat} (hc : call s = some (.write fd buf count))
       (bytes : List UInt8) (hn : bytes.length ≤ count) (hmax : bytes.length ≤ Syscall.maxRwCount page)
       (hd : Delivers (readable s.mem) buf bytes) :
@@ -156,7 +165,8 @@ def udfWord (w : BitVec 32) : Bool := w.toNat < 2 ^ 16
 
 /-- **The system-instruction class** of the vendored syntax: A64's "branches, exception generating
 and system instructions" group less its branches, as far as the vendored decoder reads it.
-Exception generation (`svc`, `brk`: `.system`; the decoder reads no other, so `hlt` is refused), hints (`.nop` is `HINT #0`; `.hint` every other, among them `WFI`, `WFE`, `YIELD`,
+Exception generation (`svc`, `brk`: `.system`, the only exception-generation rules in the definition
+of `Arm64.decode`, which has none for `hlt`), hints (`.nop` is `HINT #0`; `.hint` every other, among them `WFI`, `WFE`, `YIELD`,
 `SEV`, `PACIASP`, `BTI`), barriers and `CLREX` (`.barrier`), system-register moves (`MRS`, `MSR`:
 `.sysReg`, among them `MRS Xt, DCZID_EL0`), `DC ZVA` (`.dcZva`), and the permanently undefined
 `UDF` (`.udf`). Their vendored semantics fix what Linux and the CPU leave open (a `DC ZVA` block of
@@ -166,9 +176,10 @@ def systemClass : Instr → Bool
   | .nop | .hint _ | .barrier .. | .sysReg .. | .dcZva _ | .system .. | .udf _ => true
   | _ => false
 
-/-- **The allow-list**: the system instructions slice-0 images need, run by the vendored evaluator.
-Only `NOP` (`HINT #0`, which the vendored decoder reads as `.nop`): the LCB images align with it,
-and its vendored semantics (advance the program counter) are the architecture's. `svc #0` is not
+/-- **The allow-list**: the system instructions run by the vendored evaluator. Only `NOP` (`HINT #0`,
+which the vendored decoder reads as `.nop`): its vendored semantics (advance the program counter)
+are the architecture's. The patched `answer` LCB control `RunControls.answer_nop_steps` exercises it
+on a parsed image. `svc #0` is not
 on it: it has its own rule (`Step.svc`), and so has a UDF word (`Step.undefined`). -/
 def systemAllowed : Instr → Bool
   | .nop => true
@@ -430,7 +441,7 @@ def CellAgrees : Cell → Option (Option Perm × BitVec 8) → Prop
       p.lazyFree = false
   | .opaque, c => ∃ p : Perm, ∃ v, c = some (some p, v) ∧ p.r = true ∧ p.w = false ∧ p.lazyFree = false
 
-/-- Every address's cell of a vendored memory agrees with the entry state's. -/
+/-- The cell of a vendored memory at every 64-bit address agrees with the entry state's cell there. -/
 def CellsAgree (st : EntryState) (m : Memory) : Prop :=
   ∀ a : BitVec 64, CellAgrees (st.cell a.toNat) (m.cells a)
 
@@ -441,8 +452,10 @@ def CodeAgrees (st : EntryState) (m : Memory) : Prop :=
     CellAgrees (.data b w true) (m.cells a)
 
 /-- **A vendored state is at an entry state**: running, empty trace, the entry's program counter
-and stack pointer, and every address's cell agreeing with the entry's. Every other register is
-left free: the theorem about a run must hold whatever they hold. -/
+and stack pointer, and the cell at every 64-bit address agreeing with the entry's. Registers other
+than the program counter and stack pointer are unconstrained. (The fixture run controls in
+`ConcreteChecks.NativeImage.RunControls` start from the concrete `ofEntry` state, every other
+register zero.) -/
 structure Agrees (st : EntryState) (s : State) : Prop where
   pc : s.pc.toNat = st.pc
   sp : s.sp.toNat = st.sp

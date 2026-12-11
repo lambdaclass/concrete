@@ -20,17 +20,19 @@ such execution stops. Its rules follow the machine one step at a time: `AllReady
 instruction in the domain, whose step is unique), `AllReady.exit` (`exit_group`) and
 `AllReady.write2` (a `write` to fd 2, one branch for every count the premise admits).
 
-**Deterministic stretches, computed.** `next page pol s` computes one step exactly as `Step` takes
-it, with the policy `pol` choosing a `write`'s outcome (`WritePolicy`). `detRun page stop fuel s`
+**Deterministic stretches, computed.** `next page pol s` computes at most one successor, with the
+policy `pol` choosing a `write`'s outcome (`WritePolicy`); every successor it returns is a `Step`
+(`next_step`), and it may return `none` where `Step` has successors (for example a `write` whose
+count exceeds `MAX_RW_COUNT` under `.full`). `detRun page stop fuel s`
 follows `next` from `s` until a state satisfying `stop`, refusing any `write` on the way (where the
 premise leaves a choice); `detRun_sound` turns a kernel evaluation of it into `AllReady` of `s` from
-`AllReady` of the state it stops at. `runTo page pol stop fuel s` follows one policy to the first state
+`AllReady` of the state it stops at, with the bound increased by the steps taken. `runTo page pol stop fuel s` follows one policy to the first state
 satisfying `stop`; `runTo_steps` proves that state reachable, so a kernel evaluation of `runTo`
 proves that the image can reach it (the controls of those other outcomes), and under a
-policy whose computed successors satisfy the premise (`WritePolicy.progress`: full delivery or
-short writes) `runTo_ready` proves it reached by an execution under the premise. `write2At s` is the
-`write` to fd 2 the instruction at `s` makes; `next_upTo_short` and `next_failed` give the step
-`next` takes there under `.upTo k` and `.failed errno`.
+policy whose computed successors satisfy the premise (`WritePolicy.progress` selects `.full` and
+`.upTo`) `runTo_ready` proves it reached by an execution under the premise. `write2At s` is the
+`write` to fd 2 the instruction at `s` makes; where `next` returns a successor there under `.upTo k`
+or `.failed errno`, `next_upTo_short` and `next_failed` classify it.
 The write steps `Arm64Run.ShortWrite` and `Arm64Run.FailedWrite` are stated in their documentation.
 -/
 
@@ -118,7 +120,8 @@ theorem readBytes_drop : ∀ {m : Memory} {buf n : Nat} {bytes : List UInt8} (k 
     simpa using this
   | _, _, 0, _, _ + 1, _, hle => absurd hle (by omega)
 
-/-- `readBytes` delivers what `Delivers` reads. -/
+/-- If `buf < 2^64` and `readBytes m buf n` returns `bytes`, then `Delivers (readable m) buf bytes`
+holds. -/
 theorem delivers_of_readBytes {m : Memory} {buf n : Nat} {bytes : List UInt8} (hbuf : buf < 2 ^ 64)
     (h : readBytes m buf n = some bytes) : Delivers (readable m) buf bytes := by
   obtain ⟨hl, hlt, hi⟩ := readBytes_some h
@@ -168,12 +171,14 @@ Two parts of the launch assumption are outside this per-step definition:
 It is an environment premise, not a theorem, and it is behavioural: no property of the descriptor
 is claimed sufficient for it. Examples of launches that usually satisfy it (examples, not
 guarantees): fd 2 a terminal, a regular file on a filesystem with space, or a blocking pipe its
-reader reads to the end. Examples that violate the launch assumption, through this definition, its
-progress part or a signal the relation does not model: fd 2 with `O_NONBLOCK` set (a full pipe or
-socket returns `EAGAIN`), a socket with `SO_SNDTIMEO` (`EAGAIN` when the timeout expires),
-`/dev/full` or a full disk (`ENOSPC`), a file at its `RLIMIT_FSIZE` limit (`SIGXFSZ`, or `EFBIG`
-when it is ignored), a closed pipe or socket (`SIGPIPE`, or `EPIPE` when `SIGPIPE` is ignored), a
-reader that stops reading (the write blocks forever), and a signal sent to the process.
+reader reads to the end. The launch assumption excludes outcomes, not descriptor settings; examples
+of excluded outcomes at a qualifying write (through this definition, its progress part or a signal
+the relation does not model), with settings that can produce them: `EAGAIN` from a full pipe or
+socket with `O_NONBLOCK` set on fd 2, or from a socket whose `SO_SNDTIMEO` timeout expires;
+`ENOSPC` from `/dev/full` or a full disk; `SIGXFSZ` (or `EFBIG` when it is ignored) from a file at
+its `RLIMIT_FSIZE` limit; `SIGPIPE` (or `EPIPE` when `SIGPIPE` is ignored) from a closed pipe or
+socket; a write that blocks forever because the reader stops reading; and a signal sent to the
+process.
 
 It does not say that a buffer is delivered whole; that is the runtime's write loop,
 `Arm64WriteAll.writeAllCall_sound`, whose own premises are stated in its documentation. -/
@@ -327,14 +332,18 @@ end AllReady
 
 /-- The outcome a computed step gives a `write`. -/
 inductive WritePolicy where
-  /-- Deliver the whole buffer and return its length. -/
+  /-- Request delivery of all `count` bytes, returning `count`; `svcNext` computes it only when
+  `count ≤ MAX_RW_COUNT` and the `count` bytes are readable. -/
   | full
-  /-- Deliver `min (max k 1) count` bytes: at most `k` when `0 < k`, and one when `k = 0` and the
-  call asks for any (a short write). -/
+  /-- Request delivery of `min (max k 1) count` bytes (which may be all of them, and is zero when
+  `count = 0`), returning that number; `svcNext` computes it only when that number is at most
+  `MAX_RW_COUNT` and those bytes are readable. -/
   | upTo (k : Nat)
-  /-- Fail with this `errno`, delivering nothing. -/
+  /-- Request the return `-errno`, delivering nothing; `svcNext` computes it only when
+  `Syscall.ErrnoValid errno`. -/
   | failed (errno : Nat)
-  /-- Deliver at most this many bytes, then be killed by `SIGPIPE`. -/
+  /-- Request delivery of `min k count` bytes, then death by `SIGPIPE`; `svcNext` computes it only
+  when that number is at most `MAX_RW_COUNT` and those bytes are readable. -/
   | sigpipeAfter (k : Nat)
   deriving DecidableEq, Repr
 
@@ -361,9 +370,10 @@ def svcNext (page : Nat) (pol : WritePolicy) (s : State) : Option State :=
   | some (.exitGroup _) => some (s.setStatus (.Exited (s.readReg64 x0)))
   | none => some (noSyscalls s)
 
-/-- The successor `next` takes: none once the process stops running, at a fetch that fails, at a
-word other than a UDF word that the vendored decoder refuses, or at an instruction outside the
-domain other than `svc #0`. -/
+/-- The successor `next` computes: `none` at a state that is not running, at a fetch that fails, at
+a word other than a UDF word that the vendored decoder refuses, at an instruction outside the domain
+other than `svc #0`, and at a `svc #0` where `svcNext` returns `none` (a `write` whose policy's
+requested successor it cannot compute). -/
 def next (page : Nat) (pol : WritePolicy) (s : State) : Option State :=
   if s.status = .Running then
     match fetch s with
@@ -438,8 +448,8 @@ theorem next_step {page : Nat} {pol : WritePolicy} {s s' : State} (h : next page
             · cases h
   · cases h
 
-/-- The delivery policies whose computed successors satisfy `StderrReady` (`next_ready`): full
-delivery and `upTo`'s short writes (`min (max k 1) count` bytes). Where `svcNext` computes a
+/-- Selects `.full` and `.upTo`, the policies whose computed successors satisfy `StderrReady`
+(`next_ready`); `.upTo k` requests `min (max k 1) count` bytes. Where `svcNext` computes a
 successor at a `write` (the bytes to deliver are readable and their count is within `MAX_RW_COUNT`),
 that successor delivers at least one byte when the call asks for any. The flag promises no
 successor: at a `write` whose bytes are unreadable or whose delivery count exceeds `MAX_RW_COUNT`,
@@ -449,7 +459,7 @@ def WritePolicy.progress : WritePolicy → Bool
   | .failed _ | .sigpipeAfter _ => false
 
 /-- **A computed step under a `WritePolicy.progress` policy satisfies the premise**: every step
-`next page pol` takes under full delivery or short writes does. -/
+`next page pol` returns under `.full` or `.upTo k` does. -/
 theorem next_ready {page : Nat} {pol : WritePolicy} {s t : State} (hp : pol.progress = true)
     (h : next page pol s = some t) : StderrReady page s t := by
   intro w buf count hf hu hd hc hpos _
@@ -570,8 +580,9 @@ theorem noStep_sound {page : Nat} {s : State} (h : noStep s = true) : ∀ v, ¬ 
 
 /-! ## Deterministic stretches -/
 
-/-- Where the step is determined without the premise: a running state whose instruction is not
-`svc #0` making a `write`. -/
+/-- A running state whose instruction is not a non-UDF `svc #0` making a `write` (also true at a
+running state whose fetch fails, where there is no step). Where it holds and `next page .full`
+returns a successor, that successor is the only `Step` successor (`det_step`). -/
 def detAt (s : State) : Bool :=
   s.status = .Running &&
     match fetch s with
@@ -583,7 +594,8 @@ def detAt (s : State) : Bool :=
         | _ => true
       else true
 
-/-- **Where `detAt` holds, `next` takes the only step, and it satisfies the premise.** -/
+/-- **Where `detAt` holds and `next page .full s` returns `t`, `t` is the only `Step` successor,
+and the step satisfies the premise.** -/
 theorem det_step {page : Nat} {s t : State} (hr : detAt s = true) (hn : next page .full s = some t) :
     Step page s t ∧ StderrReady page s t ∧ ∀ u, Step page s u → u = t := by
   have hstep := next_step hn
@@ -626,9 +638,10 @@ theorem det_step {page : Nat} {s t : State} (hr : detAt s = true) (hn : next pag
       | inst _ hf' hu' => rw [hf] at hf'; cases hf'; rw [hu] at hu'; cases hu'
       | undefined => rfl
 
-/-- Follow the only step from `s` until a state satisfying `stop`, within `fuel` steps; return how
-many steps that took and the state. `none` at a state that is not running or not `detAt` (a
-`write`), at a stuck state, or when the fuel runs out. -/
+/-- Follow `next page .full` from `s` until a state satisfying `stop`, within `fuel` steps; return
+how many steps that took and the state. At each state `stop` is checked first (so a state satisfying
+it is returned with `0` steps even with no fuel left); otherwise the result is `none` unless fuel
+remains, `detAt` holds and `next page .full` returns a successor. -/
 def detRun (page : Nat) (stop : State → Bool) : Nat → State → Option (Nat × State)
   | 0, s => if stop s then some (0, s) else none
   | fuel + 1, s =>
@@ -639,8 +652,8 @@ def detRun (page : Nat) (stop : State → Bool) : Nat → State → Option (Nat 
       | none => none
     else none
 
-/-- **What `detRun` establishes**: the state it stops at is reached from `s` by every execution, so
-every claim about the executions from there is one about the executions from `s`, `m` steps longer. -/
+/-- **What `detRun` establishes**: if `detRun page stop fuel s = some (m, t)`, then `stop t = true`,
+and `AllReady page b P t` implies `AllReady page (b + m) P s`. -/
 theorem detRun_sound {page : Nat} {stop : State → Bool} : ∀ {fuel : Nat} {s t : State} {m : Nat},
     detRun page stop fuel s = some (m, t) → stop t = true ∧
       ∀ {b : Nat} {P : State → Prop}, AllReady page b P t → AllReady page (b + m) P s
@@ -730,15 +743,16 @@ theorem ShortWrite.ret {k : Nat} {s t : State} (h : ShortWrite k s t) :
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩ := h
   exact (write_frame s 2 _ _).2.2.2.2.1
 
-/-- A `write` to fd 2 of more than `k` readable bytes, `0 < k`: where `next` under `.upTo k` takes a
-short write returning `k`. -/
+/-- A `write` to fd 2 of more than `k` readable bytes, `0 < k` (`k ≤ MAX_RW_COUNT` is not checked):
+where `next` under `.upTo k` returns a successor, it is a short write returning `k`
+(`next_upTo_short`). -/
 def shortAt (k : Nat) (s : State) : Bool :=
   match write2At s with
   | some (buf, count) => decide (0 < k ∧ k < count) && (readBytes s.mem buf count).isSome
   | none => false
 
-/-- **Where `shortAt k` holds, the step `next` takes under `.upTo k` is a short write returning
-`k`.** -/
+/-- **Where `shortAt k` holds and `next` under `.upTo k` returns a successor, that step is a short
+write returning `k`.** -/
 theorem next_upTo_short {page k : Nat} {s t : State} (hs : shortAt k s = true)
     (hn : next page (.upTo k) s = some t) : ShortWrite k s t := by
   unfold shortAt at hs
@@ -786,7 +800,7 @@ theorem FailedWrite.not_delivered {errno : Nat} {s : State}
   simp only [BitVec.toNat_ofNat, Syscall.WriteOutcome.ret, Syscall.maxErrno] at this h2
   omega
 
-/-- **At a `write` to fd 2, the step `next` takes under `.failed errno` is a failed write.** -/
+/-- **At a `write` to fd 2, a successor `next` returns under `.failed errno` is a failed write.** -/
 theorem next_failed {page errno : Nat} {s t : State} (hs : (write2At s).isSome = true)
     (hn : next page (.failed errno) s = some t) : FailedWrite errno s t := by
   obtain ⟨⟨buf, count⟩, hw⟩ := Option.isSome_iff_exists.mp hs

@@ -4,14 +4,18 @@ import Concrete.Native.Entry
 /-!
 # The entry object's words under the vendored decoder (R-0754, round 6)
 
-The entry object (`Concrete.NativeEntry`) writes every word but `bl main` as a fixed `.inst`. This
-file decodes those words with the vendored DeepMind decoder, the decoder of the machine the checker
-runs (`Arm64Svc.Step`), by kernel evaluation, so a change to the entry text that changes what a word
-is fails the build here. The `x8` values the stubs set are the model's `write` and `exit_group`
-numbers (`numbers`).
+The entry object (`Concrete.NativeEntry`) writes every word but `bl main` as a fixed `.inst`.
+`fixedWords_decode` decodes the fixed words of the stub list `NativeEntry.aarch64Linux` (the list
+`NativeEntry.render` prints) with the vendored DeepMind decoder, the decoder of the machine the
+checker runs (`Arm64Svc.Step`), by kernel evaluation, so a change to a fixed word of that list
+that changes its decode fails the build here. The theorem reads the Lean list, not the rendered
+text or the assembled object. The `x8` constants of the stubs equal the model's aarch64 `write` and
+`exit_group` numbers (`numbers`).
 
-`bl main` is not here: the linker fills its offset, so it is checked in the linked image, which the
-whole-image runs read (`ConcreteChecks.NativeImage.RunControls`).
+`bl main` is not here: the linker fills its offset. The whole-image fixture runs
+(`ConcreteChecks.NativeImage.RunControls`) execute the linked instructions of the committed images
+from their parsed entry; checking the call target in an arbitrary linked image remains a checker
+obligation.
 -/
 
 namespace Concrete.NativeImage.EntryWords
@@ -19,7 +23,7 @@ namespace Concrete.NativeImage.EntryWords
 open Arm64
 open Concrete.NativeEntry
 
-/-- The stubs pass the model's system-call numbers (`Syscall.decode` on aarch64). -/
+/-- The stubs' `x8` constants are the model's aarch64 system-call numbers (`Syscall.decode`). -/
 theorem numbers : nrWrite = Syscall.nrWrite .aarch64 ∧ nrExitGroup = Syscall.nrExitGroup .aarch64 :=
   ⟨rfl, rfl⟩
 

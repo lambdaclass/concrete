@@ -103,12 +103,13 @@ POINTERS = (
     # it by scripts/checks/compiler/slice0_trusted_base.sh.
     "| `P_stderr_exit` | environment | Concrete.ImageTheorem.RunReady;"
     " Concrete.NativeImage.Arm64Run.StderrReady | the stderrAndExitAvailable conjunct of"
-    " Concrete.ImageTheorem.RunReady, a predicate on the exact image and launch environment;"
-    " separately, Concrete.NativeImage.Arm64Run.StderrReady, a predicate on pairs of aarch64-linux"
-    " machine states stated only in its documentation, is the premise of the aarch64-linux model's run"
-    " controls stated with Runs, EveryReadyRun, ReadyPossible, ReadyStuck or ReadyVia in"
-    " ConcreteChecks.NativeImage.RunControls, not of its controls stated with Possible or PossibleVia"
-    " (the SIGPIPE and errno outcomes); connecting the two is planned (R-0754), not"
+    " Concrete.ImageTheorem.RunReady, the selected native models' predicate on the exact image and"
+    " launch environment; separately, Concrete.NativeImage.Arm64Run.StderrReady, a page-size-indexed"
+    " predicate on pairs of aarch64-linux machine states stated only in its documentation, restricts"
+    " the executions that the aarch64-linux model's run controls stated with Runs, EveryReadyRun,"
+    " ReadyPossible, ReadyStuck or ReadyVia in ConcreteChecks.NativeImage.RunControls quantify over or"
+    " exhibit, not those of its controls stated with Possible or PossibleVia (the SIGPIPE and errno"
+    " outcomes, over unrestricted steps); connecting the two is planned (R-0754), not"
     " implemented: Concrete.ImageTheorem.nativeReference has no aarch64-linux entry |"
     " Continuing environment premise | open on image-validated receipts |",
 )

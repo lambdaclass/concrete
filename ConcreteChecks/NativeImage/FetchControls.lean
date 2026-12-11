@@ -4,11 +4,12 @@ import ConcreteChecks.NativeImage.Fixtures
 /-!
 # Whole-image instruction fetch on the real slice-0 images: kernel cost (R-0754)
 
-For each committed image (whole, as `LEBytes`), the kernel parses it with the reader and fetches
-every file byte of every executable segment through the checker's instruction fetch
-(`Elf64.Headers.codeByte`, the definition `Image.codeByte` applies to the file), requiring each to
-be the image's byte at the same distance from `p_offset`. That property is already a theorem for
-every image (`Elf64.codeByte_file`); these controls measure what a kernel pays to replay a
+For each committed image (whole, as `LEBytes`), the kernel parses it with the reader and, at every
+file-backed address of every executable segment, compares the optional byte the checker's
+instruction fetch reads (`Elf64.Headers.codeByte`, the definition `Image.codeByte` applies to the
+file) with the optional image byte at the same distance from `p_offset`. For every successfully
+parsed file, `Elf64.codeByte_file` already states that the fetch at such an address returns the
+file's byte there; these controls measure what a kernel pays to replay a
 whole-image fetch, the cost the round-4 decoder's kernel-checked runs build on.
 
 The walk is a flat `List.all` over the addresses: one `Headers.fetch` of a whole code segment nests
@@ -33,8 +34,8 @@ namespace ConcreteChecks.NativeImage.FetchControls
 open Concrete.NativeImage.Elf64
 open ConcreteChecks.NativeImage.Fixtures
 
-/-- The reader accepts `image`, and every file byte of each executable segment fetches as the
-image's byte. -/
+/-- The reader accepts `image`, and at every file-backed address of each executable segment the
+optional fetched byte equals the optional image byte at the corresponding file offset. -/
 def fetchesCode (p : Profile) (image : LEBytes) : Bool :=
   match parseWith p image.length (readLEFrom image.get) with
   | .ok h => h.segments.all fun s => !s.executable ||

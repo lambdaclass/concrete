@@ -12,20 +12,26 @@ there are exponentially many schedules, and a kernel evaluation can follow only 
 loop once, for every schedule, by following the vendored evaluator on symbolic states
 (`Concrete.NativeImage.Arm64Sym`), for the code each backend emits:
 
-- `llvmBody`, `lcbBody`: the instructions of the LLVM and LCB backends' `write_all`, as the vendored
-  decoder returns them, at their offsets from the entry; the `bl` to `write` is a parameter.
+- `llvmBody`, `lcbBody`: the expected instruction tables of the LLVM and LCB backends' `write_all`,
+  at offsets from the entry; `codeAt` compares each entry with the vendored decode of the word at
+  that offset in memory, and the `bl` to `write` is a parameter, read from memory by the call
+  check below.
   `writeStub` is the `write` stub, `exitCall` and `exitStub` the return path to `_exit`.
-- `Body`: a table checked in memory with an aligned stack frame; `Body.inst`, `Body.ldr64`, … take
-  one step of an instruction of it on a symbolic state (`inst_at`, `exit_at` take the code table and
-  the frame as separate premises, without `Body`'s stack alignment).
+- `Body`: a table checked in memory (`codeAt`) and a 16-byte-aligned frame base; `Body.inst`,
+  `Body.ldr64`, … conclude `AllReady` at a state at one instruction of it from `AllReady` at its
+  successors, the state's frame (`Frame`) a separate premise (`inst_at`, `exit_at` take the code
+  check alone, without `Body`'s alignment).
 - `LlvmHead`, `LcbHead`: the loop head with `j` of the `n` bytes delivered: the frame slots holding
   `buf + j`, `n - j` and the return address, the trace extended by the first `j` bytes.
-- `llvm_iter`, `lcb_iter`: one iteration, from the head at `j < n`, for every count `k` the premise
-  admits (`AllReady.write2`), reaches the head at `j + k`; the `write` is the stub's `svc #0`
-  making `write(2, buf + j, n - j)`, and the compare of the return with zero takes the branch that
-  continues, as `0 < k < 2^63`. `llvm_done`, `lcb_done`: at `j = n` the loop returns to `x30` with
-  the frame popped and memory changed only in the frame (`Returned`). `llvm_loop`, `lcb_loop`: induction on `n - j`.
-  `llvm_writeAll`, `lcb_writeAll`: from the entry, through the prologue, to the head at `0`.
+- `llvm_iter`, `lcb_iter`: one iteration: from a continuation giving bounded `AllReady` at the
+  head at every `j'` with `j < j' ≤ n`, bounded `AllReady` at the head at `j < n`; the `write` is
+  the stub's `svc #0` making `write(2, buf + j, n - j)`, followed for every positive count `k` it
+  delivers (`AllReady.write2`), and the compare of the return with zero takes the branch that
+  continues, as `0 < k < 2^63`. `llvm_done`, `lcb_done`: at `j = n`, bounded `AllReady` from a
+  continuation valid at every `Returned` state (running at `x30`, the frame popped, memory changed
+  only in the frame). `llvm_loop`, `lcb_loop`: induction on `n - j`.
+  `llvm_writeAll`, `lcb_writeAll`: bounded `AllReady` at the entry, through the prologue and the
+  loop, from a continuation valid at every `Returned` state.
 - `exit_tail`: from the return, `mov w0, #code; bl _exit; mov x8, #94; svc #0` exits with `code`;
   `udf_tail`: the same with a UDF word at `_exit`, killed by `SIGILL`.
 - `tailAt`: a check a kernel evaluation decides on the state a run reaches
@@ -86,26 +92,31 @@ variable {page b : Nat} {P : State → Prop} {M : Memory} {S B : BitVec 64} {F :
 
 /-! ## Symbolic steps
 
-`Body M S B F tbl`: the instructions of `tbl` decoded at their offsets from `B` in `M`, and an
-aligned stack frame of `F` bytes at `S`. Each rule takes one step of the instruction at offset `off`
-from a running state whose memory is `M` changed only in the frame: the premise `ha` is the state's
-status, frame, program counter (and stack pointer, for a load or store) and the result is the state
-the vendored evaluator computes, written out. A proof takes a rule a step and normalizes the state
-with the simplifier and its hypotheses (`simp [*]`), which reads the frame slots back. -/
+`Body M S B F tbl`: the entries of `tbl` checked against the vendored decode at their offsets from
+`B` in `M` (`codeAt`), and the frame base `S` 16-byte aligned; `F` is not constrained by `Body`.
+Each rule concludes `AllReady page (b + 1) P s` for a state `s` at offset `off`, from its premise
+`ha` (the state's status, `Frame M S F s.mem`, program counter, and stack pointer for a load or
+store), the instruction's own conditions (for a load or store, the slot inside `F`), and
+`AllReady page b P` at the successor, written out as the vendored evaluator computes it; the
+`write` rule takes one such continuation for every positive count up to the requested one. A proof
+applies a rule and normalizes the state with the simplifier and its hypotheses (`simp [*]`), which
+reads the frame slots back. -/
 
-/-- Code to run symbolically, with its stack frame. -/
+/-- A table checked in `M` at `B`, and an aligned frame base `S` (the frame is a separate premise). -/
 structure Body (M : Memory) (S B : BitVec 64) (F : Nat) (tbl : List (Nat × Instr)) : Prop where
   code : codeAt M B tbl = true
   align : S &&& 0b1111#64 = 0#64
 
-/-- A step of the instruction at offset `off` of `tbl`, checked at `B`. -/
+/-- `AllReady` at a state at offset `off` of `tbl`, checked at `B`, from `AllReady` at the
+vendored evaluator's successor, for an instruction in the domain. -/
 theorem inst_at (hcode : codeAt M B tbl = true) (off : Nat) {i : Instr}
     (hl : tbl.lookup off = some i) (hdom : inDomain i = true)
     (ha : s.status = .Running ∧ Frame M S F s.mem ∧ s.pc = B + BitVec.ofNat 64 off)
     (h : AllReady page b P (execInstWithSvc noSyscalls i s)) : AllReady page (b + 1) P s :=
   AllReady.code ha.1 ha.2.1 (ha.2.2 ▸ codeAt_lookup hcode hl) hdom h
 
-/-- The `svc #0` of an `exit_group(code)` at offset `off` of `tbl`, checked at `B`. -/
+/-- `AllReady page 1 P` at the `svc #0` of an `exit_group` at offset `off` of `tbl`, checked at
+`B`, when `P` holds of the exited state. -/
 theorem exit_at (hcode : codeAt M B tbl = true) (off : Nat) (hl : tbl.lookup off = some svc0)
     (ha : s.status = .Running ∧ Frame M S F s.mem ∧ s.pc = B + BitVec.ofNat 64 off)
     {code : Nat} (hc : call s = some (.exitGroup code))
@@ -160,7 +171,8 @@ theorem str32 (hb : Body M S B F tbl) (off : Nat) {t : BitVec 5} {c : Nat}
   hb.inst off hl rfl ⟨ha.1, ha.2.1, ha.2.2.1⟩ (by
     rw [exec_str32_frame t ha.2.1 ha.2.2.2 hb.align hc]; exact h)
 
-/-- The `svc #0` of a `write(2, buf, count)`: every count the premise admits. -/
+/-- The `svc #0` of a `write(2, buf, count)` with `0 < count ≤ MAX_RW_COUNT` and the `count` bytes
+readable: `AllReady` from a continuation at the successor of every delivered count `0 < k ≤ count`. -/
 theorem write (hb : Body M S B F tbl) (off : Nat) (hl : tbl.lookup off = some svc0)
     (ha : s.status = .Running ∧ Frame M S F s.mem ∧ s.pc = B + BitVec.ofNat 64 off)
     {buf count : Nat} {bytes : List UInt8}
@@ -184,7 +196,7 @@ theorem call_write {s : State} {a c : Nat} (h8 : s.readReg64 (.gpr 8#5) = 64#64)
   simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt ha, Nat.mod_eq_of_lt hc, Nat.reducePow, Nat.reduceMod]
   exact Syscall.decode_write .aarch64 2 a c
 
-/-- `exit_group(x0)` in the registers. -/
+/-- With `x8 = 94`, the call decodes to `exit_group` with the low 32 bits of `x0` as its code. -/
 theorem call_exit {s : State} (h8 : s.readReg64 (.gpr 8#5) = 94#64) :
     call s = some (.exitGroup (Syscall.low32 (s.readReg64 (.gpr 0#5)).toNat)) := by
   unfold call
@@ -217,8 +229,9 @@ theorem maxRwCount_lt (page : Nat) : Syscall.maxRwCount page < 2 ^ 31 := by
   unfold Syscall.maxRwCount
   have := Nat.div_mul_le_self (2 ^ 31 - 1) page
   omega
-/-- What the LLVM loop needs of the image: its code and the `write` stub's, an aligned frame
-base, and a readable buffer of at most `MAX_RW_COUNT` bytes apart from the frame. -/
+/-- What the LLVM loop needs of the image: the body's and the `write` stub's instruction tables,
+an aligned base `S` of a `0x40`-byte frame readable and writable in `M`, and a buffer readable as
+`bytes`, of at most `MAX_RW_COUNT` bytes, whose addresses differ from the frame's. -/
 structure LlvmCtx (page : Nat) (M : Memory) (S B wr : BitVec 64) (buf n : Nat) (bytes : List UInt8) :
     Prop where
   code : codeAt M B (llvmBody wr) = true
@@ -324,8 +337,8 @@ theorem llvm_done {R wr : BitVec 64} {T : List TraceEvent} {buf n bk : Nat} {byt
   all_goals simp (maxDischargeDepth := 16) [*]
   rw [← hn, List.take_length]
 
-/-- **The LLVM loop from its head**, `j` bytes delivered: every execution under the premise returns
-with the whole buffer delivered, under every schedule of short writes. -/
+/-- **The LLVM loop from its head**, `j` bytes delivered: bounded `AllReady` at the head at every
+`j ≤ n`, from a continuation valid at every `Returned` state (every byte of the buffer delivered). -/
 theorem llvm_loop {R wr : BitVec 64} {T : List TraceEvent} {buf n bk : Nat} {bytes : List UInt8}
     (cx : LlvmCtx page M S B wr buf n bytes)
     (hk : ∀ t, Returned M S R 0x40 T bytes t → AllReady page bk P t) :
@@ -656,8 +669,8 @@ def blAt (M : Memory) (a : BitVec 64) : Option (BitVec 64) :=
 
 /-- **A call of `write_all` at `s`, checked**: `s` is running at the entry of `be`'s `write_all`
 (its code checked at `s.pc`, and the `write` stub's at the target of its `bl`), with an aligned
-stack frame of `be.frame` bytes below the stack pointer that `s` can read and write, ending at or
-below `2^64`; and the buffer `x0`, `x1` lies apart from that frame (`buf + n ≤ S` or
+stack frame of the `be.frame` bytes starting at `S = s.sp - be.frame` (64-bit subtraction) that `s`
+can read and write, with `S.toNat + be.frame ≤ 2^64`; and the buffer `x0`, `x1` lies apart from that frame (`buf + n ≤ S` or
 `S + be.frame ≤ buf`, as numbers) and has at most `MAX_RW_COUNT` bytes. It does not check that the
 buffer is readable: that is the separate premise `hb` of `writeAllCall_sound`. -/
 def writeAllCall (be : Backend) (page : Nat) (s : State) : Bool :=
@@ -677,7 +690,7 @@ def writeAllCall (be : Backend) (page : Nat) (s : State) : Bool :=
 bytes at `x0` readable at `s` as `bytes` (`hb`, which `writeAllCall` does not check), and a
 continuation `hk` giving `AllReady page bk P` at every state `write_all` can return in
 (`Returned`: running at the return address `x30`, the frame popped, memory equal to `s.mem`
-outside the `be.frame` bytes below `s.sp`, those bytes readable and writable at `t` and writable
+outside the `be.frame` bytes starting at `s.sp - be.frame` (64-bit subtraction), those bytes readable and writable at `t` and writable
 at `s` (`Frame`), the trace `s.trace` followed by the writes of `bytes` to fd 2), `s` satisfies
 `AllReady page (bk + be.cost n) P`. -/
 theorem writeAllCall_sound {be : Backend} {bk : Nat} {bytes : List UInt8}

@@ -5,7 +5,7 @@ import Concrete.NativeImage.Census.Insn
 
 Every A64 instruction is one little-endian 32-bit word. The classifier follows the top-level
 encoding index of the Arm Architecture Reference Manual (DDI 0487, section C4.1) down to each
-instruction class and keeps the fields that select the instruction within it (`sf`, `opc`, `op`,
+instruction class and names the form by selected encoding fields of it (`sf`, `opc`, `op`,
 `S`, `size`, `V`, `L`, the addressing mode, shift and extend types, the system-register or hint
 encoding, the exception-generating immediate). Register numbers and immediate operands are dropped.
 SIMD and floating-point data-processing words are named by the word with bits 9..0 (the `Rd` and
@@ -24,10 +24,10 @@ and register data-processing combinations no class covers. Such words are report
 `unknown <word>` and counted as undecoded. The classes do not check every field, so some
 unallocated words still get a class name, among them exception-generation words with unallocated
 `opc`/`op2`/`LL`, unconditional-branch-register words with unallocated `opc`/`op2`/`op3`/`op4`,
-load/store words with unallocated `size`/`opc` combinations, and every `simd.fp` word. The census
-check catches each of those in an image: inside the executable sections it requires the census to
-call a word unknown exactly where `llvm-objdump` prints `<unknown>`, and no reachable word may lie
-outside those sections (`scripts/checks/compiler/native_image_census.lean`, `crossCheck`). Each
+load/store words with unallocated `size`/`opc` combinations, and every `simd.fp` word. Inside the
+executable sections the census check refuses an image where the census and `llvm-objdump` disagree
+on whether a word is unknown (`<unknown>`), which catches such a word there; outside those sections
+it refuses a census-reachable word and accepts an unreached one, whatever its class (`scripts/checks/compiler/native_image_census.lean`, `crossCheck`). Each
 word also reports its control flow, the addresses it computes (`adr`, `adrp` with a following
 `add`), and its effect on `x8` (the system-call number register).
 -/
@@ -185,9 +185,10 @@ def adrTarget (w addr : Nat) : Option (Nat × Nat × Bool) :=
     else some (bits w 4 0, addSigned addr imm, false)
   else none
 
-/-- The effect on `x8`: `movz` into it sets it; a call clobbers it (`x8` is the indirect result
-register); any other word naming register 8 as a destination, transfer or base register may change
-it. `svc` preserves it. -/
+/-- The effect on `x8`, by a bit-field heuristic: a move-wide word with `opc = 10` (`movz`) and
+`Rd = 8` sets it; a call or indirect call clobbers it (`x8` is the indirect result register); a
+word whose flow is `next` clobbers it when its bits 4..0 are 8, or, in the load/store classes, bits 14..10,
+9..5 or 20..16 are 8; any other word, `svc` included, keeps it. -/
 def numberOf (w : Nat) (flow : Flow) : NumberEffect :=
   let op0 := bits w 28 25
   let rd := bits w 4 0
@@ -225,8 +226,10 @@ def decode (w addr : Nat) (pages : List (Nat × Nat)) : Insn :=
   | none => { address := addr, length := 4, form := s!"unknown {hex8 w}", known := false,
               flow := .stop, constants := [], number := .clobbers }
 
-/-- The words in `[i, hi)`, in address order, tracking the `adrp` page each register holds; a
-trailing partial word is reported as such. Structural on the word count. -/
+/-- The words in `[i, hi)`, in address order, recording for each register the page of the last
+swept `adrp` into it (other writes to the register do not clear it; the result is only a candidate
+for `add` pairing). Where fewer than four bytes remain or a four-byte read fails, one terminal
+unknown `partial-word` record covers the rest of the range. Structural on the word count. -/
 def sweep (get : Nat → Option Nat) (hi : Nat) :
     Nat → Nat → List (Nat × Nat) → List Insn → List Insn
   | 0, _, _, acc => acc.reverse

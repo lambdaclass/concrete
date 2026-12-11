@@ -9,23 +9,29 @@ import Concrete.NativeImage.Census.AArch64
 Before any ISA model is written, the census fixes the instruction subset by data: for each
 slice-0 fixture image, the encoding forms that occur in its code, with their counts, in two scopes.
 
-- **Swept**: every file-backed byte of every executable `PT_LOAD` segment, decoded by a linear
-  sweep. An upper bound on the code the checker must cover.
-- **Reachable**: the instructions reached from the entry point by direct control flow (fall
-  through, direct jumps, branches and calls), with every address constant also a root: the
+- **Swept**: the file-backed interval of every executable `PT_LOAD` segment, decoded by a linear
+  sweep at the census decoder's instruction boundaries. It is an inventory, not a proved bound on
+  executed code: the reader's fetch also reads loaded bytes outside that interval (page padding),
+  and linear-sweep boundaries are not shown to be execution boundaries.
+- **Reachable**: the closure from the entry point and the data-word roots below under the
+  census's successor edges (fall through, direct jumps, branches and calls, `Insn.successors`),
+  also following the code constants of the instructions it reaches: the
   addresses the reachable code computes from its encoding (`rip`-relative operands, absolute
   immediates, `adr`, `adrp` + `add`) and every 8-byte-aligned word of the loaded file bytes, where
   one of them is an instruction's address. Indirect jumps and calls are listed, and their targets
   are assumed to be among those constants; a return's target is assumed to be the instruction after
   a call, which the closure follows from every call (`Insn.successors`). Both are what the
-  checker's ISA model must establish (it will compute reachability from the semantics). A direct target that is not an instruction boundary is
-  reported as stray, and the census check fails on it.
+  checker's ISA model must establish (it will compute reachability from the semantics). An
+  address the closure follows (the entry, a fall-through, a direct target) that is not a swept
+  instruction address is reported as stray, and the census check fails on it.
 
 The census reads code only through the proved reader's instruction fetch (`Image.codeByte`,
 restricted to a segment's file bytes, `codeGet`), so the bytes it decodes are the loaded image's
 (`codeGet_file`). An image the reader refuses has no census. For each reachable system call it
-records the call number when a constant reaches the number register (`rax`, `x8`) along the
-fall-through path within its block, and `unknown` otherwise.
+records a candidate call number found by a bounded backward scan (`syscallNumber`) along adjacent
+fall-through instructions, stopping at a recorded join, a clobber of the number register (`rax`,
+`x8`, by the decoder's heuristic `NumberEffect`) or a missing predecessor, and `unknown` when the
+scan finds no constant assignment.
 
 Census tooling: no theorem trusts the decoders. `scripts/checks/compiler/native_image_census.lean`
 renders the census, compares it with the committed goldens under `tests/golden/native_image/`,
@@ -99,9 +105,11 @@ def Insn.fallsThrough (i : Insn) : Bool :=
 map to `Unit`. -/
 abbrev AddrSet := Std.HashMap Nat Unit
 
-/-- Closure of `work` under direct flow and code constants, at most `fuel` steps. Returns the
-reached instruction addresses, the direct targets that are not instruction boundaries, and the
-work left when the fuel ran out (empty when the closure is complete). -/
+/-- Closure of `work` under `Insn.successors` and the code constants that are instruction
+addresses, at most `fuel` steps. Returns the reached instruction addresses, the dequeued addresses
+missing from `byAddr` (stray: the entry, a fall-through or a direct target that is not a swept
+instruction address), and the work left when the fuel ran out (empty when the closure is
+complete). -/
 def closure (byAddr : Std.HashMap Nat Insn) :
     Nat → List Nat → AddrSet → List Nat → AddrSet × List Nat × List Nat
   | 0, work, seen, stray => (seen, stray, work)
@@ -114,9 +122,11 @@ def closure (byAddr : Std.HashMap Nat Insn) :
         let consts := i.constants.filter byAddr.contains
         closure byAddr fuel (i.successors ++ consts ++ work) (seen.insert a ()) stray
 
-/-- The number a system call at position `k` of a segment's instructions passes: walk back along
-fall-through while no other path can enter (`joins`), until an instruction sets the number
-register to a constant (`some`) or may change it (`none`). -/
+/-- A candidate number for the system call at position `k` of a segment's instructions: a scan of
+at most `fuel` steps back along adjacent instructions that fall through, stopping with `none` at an
+address in `joins` (the entry, the roots and the direct targets `census` records; indirect targets
+are assumed to be among the roots), at a missing or non-adjacent predecessor or at an instruction
+whose `NumberEffect` is `clobbers`, and with `some v` at one whose effect is `sets v`. -/
 def syscallNumber (insns : Array Insn) (joins : AddrSet) : Nat → Nat → Option Nat
   | 0, _ => none
   | fuel + 1, k =>
@@ -147,13 +157,13 @@ structure Reach where
   reachable instructions' code constants that are instruction addresses (the entry is counted when
   it is one of them). -/
   roots : Nat
-  /-- Direct targets that are not instruction boundaries. -/
+  /-- Addresses the closure followed that are not swept instruction addresses. -/
   stray : List Nat
   /-- Work left when the closure's bound ran out (empty: the closure is complete). -/
   incomplete : List Nat
   /-- Reachable indirect jumps and calls. -/
   indirect : List Insn
-  /-- Reachable system calls and their numbers. -/
+  /-- Reachable system calls and their candidate numbers (`syscallNumber`; `none`: unknown). -/
   syscalls : List (Nat × Option Nat)
 
 /-- The census of an accepted image. -/

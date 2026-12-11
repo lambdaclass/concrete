@@ -4,11 +4,13 @@ import ConcreteChecks.NativeImage.Fixtures
 /-!
 # ELF64 reader controls on the real slice-0 images (R-0754)
 
-Every control goes through the reader the checker uses (`Elf64.parseWith`, then
-`Elf64.parse_ok_of_get` to the file) on a committed fixture image, whole, the
-compiler's real output (`ConcreteChecks.NativeImage.Fixtures`, which
+Every control evaluates the reader the checker uses (`Elf64.parseWith`) on bytes derived from a
+committed fixture image, the compiler's real output (`ConcreteChecks.NativeImage.Fixtures`, which
 `scripts/checks/compiler/native_image_census.lean` checks against the image files, which in turn
-are checked against a fresh build of the current tree). The kernel decides each parse
+are checked against a fresh build of the current tree): the whole image, the image with header
+fields patched, or, for the two reviewers' reproducers, a synthetic header; some controls supply
+another file size or profile. The positive controls carry the parse to any `ByteArray` holding
+the image (`Accepts`, through `Elf64.parse_ok_of_get`). The kernel decides each parse
 (`decide +kernel`); nothing is assumed. Images are `LEBytes` (one little-endian number), so the
 kernel reads a byte with one big-number division instead of walking an array's list.
 
@@ -17,10 +19,11 @@ their target, the four aarch64 images also for 16 and 64 KiB pages (they are lin
 pages), and for the accepted x86-64 `answer` LCB image the soundness lemmas give an executable
 entry, W^X, the kernel's `AT_PHDR` and the header table's bytes in memory.
 
-Negative controls each change one field of a real image's header (or read it with another
-profile, or claim another file size) and require the exact refusal of that field's rule, so each
-fails only because of the obligation it targets. The two reviewers' `AT_PHDR` reproducers are
-replayed verbatim and refused.
+Negative controls patch a real image's header (one field, or the fields one rule reads
+together, such as a row's `p_filesz` and `p_memsz`), or read it with another profile or file size,
+and require the reader's exact verdict: the first refusal `parseWith` reaches. An exact first
+refusal does not show that no later rule would also refuse the input. The two reviewers'
+`AT_PHDR` reproducers are replayed verbatim and refused.
 -/
 
 namespace ConcreteChecks.NativeImage.ElfControls
@@ -73,7 +76,8 @@ theorem aarch64Linux_trap_llvm_accepted :
     Accepts aarch64Linux aarch64Linux_trap_llvm :=
   accepts (by decide +kernel)
 
-/-- The aarch64 images are linked for 64 KiB pages, so 16 and 64 KiB kernels accept them too. -/
+/-- The reader accepts the four committed aarch64 images under the 16 and 64 KiB profiles too
+(they are linked with 64 KiB alignment). -/
 theorem aarch64_images_accepted_16k_64k :
     Accepts aarch64Linux16k aarch64Linux_answer_lcb ∧
     Accepts aarch64Linux64k aarch64Linux_answer_lcb ∧
@@ -145,9 +149,9 @@ theorem layout :
 
 /-! ### The controls as tables
 
-Each negative control is a row: a header (a real image with one field changed, or a reviewer's
-reproducer), the file size and profile the reader is given, and the exact verdict the reader must
-return (`none`: accepted). One theorem per rule family decides its whole table with a flat
+Each control is a row: a header (a real image, patched, or a reviewer's synthetic reproducer),
+the file size and profile the reader is given, and the exact verdict the reader must return
+(`none`: accepted). One theorem per rule family decides its whole table with a flat
 `List.all`, so the kernel walks the rows one after another and the file elaborates a handful of
 kernel checks rather than one per row (Lean runs each `decide +kernel` theorem on its own thread,
 with a 1 GiB stack reservation, and some 80 of them at once exceed a CI gate's 64 GiB address-space
@@ -270,8 +274,9 @@ theorem header_kind_controls : headerKindControls.all Control.holds = true := by
 
 /-! ### `AT_PHDR` and the mapped header table -/
 
-/-- A row that is not the `PT_LOAD` holding the table: the `PT_GNU_RELRO` row turned into a
-read-only load at `0x300000` from file offset 0, holding `filesz` file bytes. -/
+/-- The `PT_GNU_RELRO` row (row 5) turned into a read-only `PT_LOAD` of `filesz` file and memory
+bytes from file offset 0 at `0x300000`. It is the last load whose file range contains `e_phoff`
+(64) when `filesz > 64`, so `phdrLoad?` selects it. -/
 def extraLoad (filesz : Nat) : LEBytes :=
   patch (patch (patch (patch (patch (patch (patch img (row 5) 4 PT_LOAD) (row 5 + 4) 4 4)
     (row 5 + 8) 8 0) (row 5 + 16) 8 0x300000) (row 5 + 32) 8 filesz) (row 5 + 40) 8 filesz)
@@ -311,8 +316,9 @@ def phdrControls : List Control := [
   -- second load holding the whole table, `AT_PHDR` is its copy at `0x300040`, so the real image's
   -- `PT_PHDR` (`0x200040`) no longer agrees (`phdr_last_load_accepted` below moves it).
   { name := "phdr_last_load_disagrees", header := extraLoad 0x200, verdict := some .badPhdrHeader },
-  -- Claude round-1 reproducer B1 on the real image: the last load containing `e_phoff` holds only
-  -- 100 bytes of the 392-byte table. The kernel's `AT_PHDR` points there, so the image is refused.
+  -- Claude round-1 reproducer B1 on the real image: the last load containing `e_phoff` holds file
+  -- bytes 0..100, so only the first 36 bytes of the 392-byte table. The kernel's `AT_PHDR` points
+  -- there, so the image is refused.
   { name := "phdr_last_load_partial", header := extraLoad 100,
     verdict := some .headerTableNotMapped },
   -- The read-only segment cut to `0x100` file bytes: it still contains `e_phoff`, so the kernel
@@ -379,8 +385,8 @@ theorem arm_layout :
   decide +kernel
 
 /-- Text moved to `0x201158` (entry with it, to `0x201310`) with 4 KiB alignment: congruent with its
-file offset modulo 4 KiB, so a 4 KiB kernel accepts it, but not modulo 16 or 64 KiB, which refuse
-it. -/
+file offset modulo 4 KiB but not modulo 16 or 64 KiB, so the reader accepts it under the 4 KiB
+profile and refuses it as incongruent under the 16 and 64 KiB profiles (`armControls`). -/
 def armSmallPages : LEBytes :=
   patch (patch (patch armImg (row 2 + 16) 8 0x201158) (row 2 + 48) 8 0x1000) 24 8 0x201310
 

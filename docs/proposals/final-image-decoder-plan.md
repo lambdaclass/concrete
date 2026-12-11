@@ -43,8 +43,8 @@ decoder must not be derived from them.
    semantics. Census form strings are not reused.
 5. **Proved properties.** The decoded length is within the ISA's bound (at most 15 bytes on
    x86-64, exactly 4 on AArch64); the decoder reads only the bytes it returns as the instruction
-   (a congruence lemma over the byte source); and the bytes come from the loaded image
-   (`Elf64.fetch_file`). Fidelity to the hardware stays R-0746's (ISA fidelity), qualified by
+   (a congruence lemma over the byte source); and, for a successful parse, a fetch within a
+   file-backed range of an executable segment returns the file's bytes (`Elf64.fetch_file`). Fidelity to the hardware stays R-0746's (ISA fidelity), qualified by
    differential tests against `llvm-objdump` and an executable reference.
 6. **Kernel cost.** Round 3 measured 0.6 ms per code byte for a kernel replay of a whole-image
    fetch with a per-byte comparison: 0.22 ms of fetch (mostly the segment lookup) and 0.5 ms of
@@ -91,10 +91,12 @@ decoder must not be derived from them.
 - The image theorem's launch premise is `LinuxEntry.Admissible`, whose `aboveSegments` field is
   the obligation that the stack lies above every segment. A later theorem that consumes the entry
   state takes it there, not as a separate premise.
-- `Admissible` over-approximates the kernel (it does not bound the total size of the strings, the
-  stack rlimit or the randomization range). That direction is sound for theorems about every
-  admissible launch. The readiness conditions of R-0754 done-when (1) still have to be shown
-  inhabited for every operating-system choice the model allows.
+- `Admissible` checks the model's layout and value conditions. It allows some choices beyond the
+  kernel's limits (it does not bound the total size of the strings, the stack rlimit or the
+  randomization range) and restricts launches to the modelled layout (`aboveSegments`). No theorem
+  states that every launch Linux produces is admissible: that inclusion, and that the readiness
+  conditions of R-0754 done-when (1) are inhabited for every operating-system choice the model
+  allows, are still owed.
 - The program break and the vDSO's contents belong to the system-call model.
 
 ## Round 5 (2026-12-10): what exists, and what the next round owes
@@ -121,11 +123,13 @@ Owed by the next round:
    name. Before the checker's proofs need those lemmas, the gate needs a companion owner for the
    vendored definers (for example `Concrete.VendoredEquations.<definer>` modules, pinned like the
    sealed definers' `SealedEquations` companions), with a control.
-2. **The fidelity premise of `SvcStep`.** That the relation admits every behavior Linux v6.12
-   has for `svc #0` on these images, apart from the outcomes the module headers of
-   `Concrete.NativeImage.Syscall` and `Concrete.NativeImage.Arm64Svc` list as not modelled, is a
-   premise of the process model, recorded in
+2. **The fidelity premise of `SvcStep`.** That the relation admits every outcome Linux v6.12 has
+   for the two modelled calls (`write`, `exit_group`) on these images, apart from the outcomes the
+   module headers of `Concrete.NativeImage.Syscall` and `Concrete.NativeImage.Arm64Svc` list as not
+   modelled, is a premise of the process model, recorded in
    `docs/compiler/STAGE_INTERFACES.md`, not a theorem; R-0746 qualifies the vendored ISA model.
+   The relation's refusal of every other number (`SvcStep.refuse`) is a restriction of the
+   checker, not a fidelity claim.
 3. **The external re-check of the vendored closure.** con-leche and nanoda checked the six files
    in round 5's gate. The image theorem's external replay must cover the vendored constants its
    statement uses, with the rest of its closure.
@@ -147,18 +151,20 @@ Built in round 6:
   compares each freestanding build with the musl build on the `ubuntu-24.04-arm` job (identical
   objects, then exit code, stdout and stderr).
 - `Concrete/NativeImage/Arm64Run.lean`: a fuelled executor (`runTo`, since round 8; `run` before)
-  over the machine step, with a policy for every `write` (full delivery, a short write, a failure
-  `-errno`, or death by `SIGPIPE` after a prefix), and `runTo_steps` relating it to
+  over the machine step, with a policy at every `write` (`.full`, `.upTo k`, `.failed errno` or
+  `.sigpipeAfter k`, each requesting a successor that `svcNext` may refuse), and `runTo_steps` relating it to
   `Arm64Svc.Step`; the launch premise; `ReadyRun`, the executions under it; `AllReady`, the claim
   about every one of them, with its step rules; and `detRun`, a kernel-evaluated deterministic stretch
-  (`detRun_sound`). `Concrete/NativeImage/Arm64WriteAll.lean` proves the runtime's write loop for
-  both backends under every schedule of short writes, over symbolic states
-  (`Concrete/NativeImage/Arm64Sym.lean`). `ConcreteChecks/NativeImage/RunControls.lean` proves,
-  by `decide +kernel` up to the loop and by those theorems from there, that each of the four
-  committed images parses and launches (`armLaunch`, vDSO bytes all zero) and that every
-  execution from the entry state under the launch premise takes at most 4000 steps, is never stuck
-  while running, and stops exited with status 42 (answer) or 134 (trap) having written exactly
-  nothing or exactly the trap line to stderr, and that one such execution stops. Without the
+  (`detRun_sound`). `Concrete/NativeImage/Arm64WriteAll.lean` proves, for both backends and over
+  symbolic states (`Concrete/NativeImage/Arm64Sym.lean`), bounded `AllReady` at the runtime's
+  write loop from its checked code, frame and buffer conditions and a return continuation, branching
+  at each `write` on every positive delivered count. `ConcreteChecks/NativeImage/RunControls.lean`
+  proves, by `decide +kernel` up to the loop and by those theorems from there, that each of the four
+  committed images parses and launches under its fixed fixture launch (`armLaunch`, vDSO bytes all
+  zero) and that executions from the entry state under the launch premise take at most 4000 steps,
+  a running state they reach has a step under the premise, every stopped state they reach exited
+  with status 42 (answer) or 134 (trap) having written exactly nothing or exactly the trap line to
+  stderr, and one such execution stops. Without the
   premise it runs the trap's other outcomes (killed by `SIGPIPE` before the line and after ten of
   its bytes; a write returning `-EPIPE`, and since round 8 `-EAGAIN`, then exit 134 with stderr
   empty), and under it a write returning 7 of its bytes followed by the loop delivering the rest.
@@ -167,10 +173,11 @@ Built in round 6:
   The entry of `write_all` is the target of the `bl` that `Arm64WriteAll.callsWriteAll` checks, stated in its documentation.
   `Concrete/NativeImage/EntryWords.lean` checks the entry stubs' words decode to the intended
   instructions.
-- The census's vendored-coverage rows: every word of each executable segment that the census
-  reaches decodes under `Arm64.decode` to an instruction in the checked Linux domain
-  (`Arm64Svc.inDomain`) or to `svc #0`, except `udf #0`, a UDF word, where the machine's step is
-  `SIGILL`.
+- The census's vendored-coverage rows (a script check, `vendoredCoverage` in
+  `scripts/checks/compiler/native_image_census.lean`): every reached word of a census form other
+  than `udf` decodes under `Arm64.decode` to an instruction in the checked Linux domain
+  (`Arm64Svc.inDomain`) or to `svc #0`; every `udf`-form word, reached or not, is in the UDF space,
+  where the machine's step is `SIGILL`, and no word of another form is.
 
 These are fixture theorems: one launch and one vDSO placement. The checker's theorem quantifies
 over both.
@@ -184,8 +191,9 @@ over both.
 - **The checked Linux instruction domain** (`Arm64Svc.inDomain`): the system-instruction class
   (`Arm64Svc.systemClass`: exception generation, hints, barriers, system-register moves,
   `DC ZVA`, `UDF`) is outside the domain except the allow-list (`Arm64Svc.systemAllowed`: `NOP`
-  only). Two members have their own rules: `svc #0` (`Step.svc`) and `UDF`, whose words, the only
-  words the vendored decoder reads as `udf`, step to `SIGILL` before decoding (`Step.undefined`).
+  only). Two members have their own rules: `svc #0` (`Step.svc`) and `UDF`, whose words step to
+  `SIGILL` before decoding (`Step.undefined`); `Arm64Svc.decode_udfWord` shows that a word in the
+  UDF space is refused by the vendored decoder or decoded as `.udf`.
   Every other member has no step. So a `brk` (which the vendored evaluator turns into `.Exited 101` or
   `.Halted`, where Linux delivers `SIGTRAP`) can never be a normal exit, and `WFI`, `DC ZVA` and
   `MRS Xt, DCZID_EL0`, whose vendored semantics fix what the CPU leaves open, never run; the
@@ -195,7 +203,8 @@ over both.
   and the census's domain column.
 - **`udf` is `SIGILL`** (`Arm64Svc.Step.undefined`, status `.Signaled 4`), an explicit outcome,
   not a missing successor. `RunControls.udf_patched_executes` (the executor's step on the parsed
-  patched image) and `RunControls.udf_patched_sigill` (every execution).
+  patched image) and `RunControls.udf_patched_sigill` (every stopped state an execution under the
+  launch premise reaches has status `SIGILL` and the trap line on stderr).
 - **`SIGPIPE`, blocking and `EINTR`**: `SvcStep.sigpipe`; a launch premise
   ([coordinator default](../decisions.md#decided-2026-12-10-stderr-ready-premise));
   `svcStep_total` removed.
@@ -303,18 +312,19 @@ It is discharged in step 5 below (binding to the source), per backend:
 
 ### The general theorem for any slice-0 aarch64-linux image
 
-The checker is a function `check : ByteArray → Certificate → Bool`, run by kernel evaluation on the
+The checker is a function `check : LEBytes → Certificate → Bool`, run by kernel evaluation on the
 exact image bytes, with one soundness theorem, stated over the vendored model:
 
 ```text
 theorem check_sound (bytes : LEBytes) (cert : Certificate) (ok : check bytes cert = true) :
   ∀ p ∈ arm64Profiles, ∃ h, parseWith p bytes.length (readLEFrom bytes.get) = .ok h ∧
   ∀ l vdso, Admissible .aarch64 p h l →
-    RunsRefine p.pageSize (ofEntry (entryState .aarch64 p h bytes.get l) vdso) cert.observation
+    RunsRefine p.pageSize cert.bound (ofEntry (entryState .aarch64 p h bytes.get l) vdso)
+      cert.observation
 ```
 
 `arm64Profiles` are `aarch64Linux`, `aarch64Linux16k` and `aarch64Linux64k`
-(`Concrete/NativeImage/Elf64.lean:262-268`). `RunsRefine page s₀ o` says, for every `Arm64Svc.Step page`-execution from `s₀`:
+(`Concrete/NativeImage/Elf64.lean:262-268`). `RunsRefine page bound s₀ o` says, for every `Arm64Svc.Step page`-execution from `s₀`:
 
 - **safe**: a running state always has a successor (no undecodable fetch, no instruction outside
   the checked Linux domain such as `brk`, no refused `svc`, no access outside the mapped segments
@@ -323,8 +333,13 @@ theorem check_sound (bytes : LEBytes) (cert : Certificate) (ok : check bytes cer
 - **ends**: every stopped state is `Exited c` with `exitStatus c = o.status`, or the process
   killed by `SIGPIPE` at a `write` after a delivered prefix; under the launch premise, only the
   former, with stderr equal to `o`'s;
-- **terminates**: every execution whose steps satisfy the launch premise stops within
-  `cert.bound` steps.
+- **terminates**: every execution whose steps satisfy the launch premise stops within `bound`
+  steps.
+
+`Arm64Run.AllReady`, which steps 2 and 3 below produce, gives the ready-run bound, a ready step at
+every running state a ready run reaches and the claim at every stopped state one reaches; the
+**safe** and **effects** clauses quantify over every `Step` execution, which can also reach a
+refused call or a data fault, and are proved separately.
 
 The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.
 The catalog lists it with `RunReady` (`Concrete/Theorem.lean:317`); whole-buffer delivery is
@@ -332,14 +347,17 @@ step 3's loop theorem, not the premise.
 
 The proof route, each step a lemma proved once, not per image:
 
-1. **Symbolic launch.** The entry state depends on the launch only through `sp`, the auxiliary
-   vector and the vDSO bytes. A non-interference lemma shows the image's code reads none of those
-   bytes and uses `sp` only relative to itself (checked per image from the certificate's
+1. **Symbolic launch.** The entry state depends on the launch through the stack mapping and its
+   contents (its extent, `sp`, and the frame with the strings, the auxiliary vector and the random
+   bytes) and through the vDSO's mapping and bytes (`LinuxEntry.cellAt`). A non-interference lemma
+   shows the image's code reads none of those launch-dependent bytes and uses `sp` only relative to
+   itself (checked per image from the certificate's
    per-instruction footprint), so one run covers every admissible launch.
 2. **Determinism up to write outcomes.** `Arm64Svc.Step` is deterministic except at a `write`
-   (how many bytes it returns, or `SIGPIPE`); the launch premise leaves a choice there too, the
-   count of a short write. `Arm64Run.detRun_sound` carries a claim across a deterministic stretch,
-   and `Arm64Run.AllReady.write2` branches on every `k` at a `write`.
+   (how many bytes it returns, an `-errno` return, or `SIGPIPE`); the launch premise leaves a
+   choice there too, the count of a short write. `Arm64Run.detRun_sound` carries `AllReady` back
+   across a deterministic stretch, and `Arm64Run.AllReady.write2`, at a `write` to fd 2 of a
+   positive readable count at most `MAX_RW_COUNT`, branches on every delivered count `k`.
 3. **The write loop.** The runtime's `concrete_rt_write_all` loop, proved once for each backend's
    loop words over every schedule of short writes (`Concrete/NativeImage/Arm64WriteAll.lean`).
    The write loop's theorem is `Arm64WriteAll.writeAllCall_sound`, stated with its premises in its documentation.

@@ -3,21 +3,21 @@ import Concrete.NativeImage.Arm64Svc
 /-!
 # Controls for the aarch64-linux `svc #0` relation (R-0754)
 
-Each control fails if exactly the property it names is lost from `Concrete.NativeImage.Syscall` or
+These controls check fixed instances of `Concrete.NativeImage.Syscall` and
 `Concrete.NativeImage.Arm64Svc`:
 
-- the two accepted numbers stay accepted, and on x86-64 the port's numbers are its own;
+- `Syscall.decode` accepts the two numbers on aarch64 and the x86-64 port's numbers on x86-64;
 - `exit` (93) and `rt_sigprocmask` (135), both of which the musl-linked aarch64 images of rounds 2
-  to 5 reached (the musl comparison builds still do), are refused on aarch64: adding either to
-  `Syscall.decode` breaks exactly that control;
-- the widths Linux reads: `x8 = 0x100000040` is `write` (the number is an `int`), and
-  `x0 = 0x100000002` writes to fd 2 (the descriptor is an `unsigned int`), whose bytes therefore
-  extend stderr, whether the call returns or `SIGPIPE` kills the process after them
-  (`wide_fd_stderr`); reading either register whole breaks exactly that control;
+  to 5 reached (the musl comparison builds still do), are refused on aarch64: `call s = none` when
+  `x8` holds either number;
+- the widths: with `x8 = 0x100000040`, `call` decodes `write` (`wide_nr_write`: the number is
+  truncated to 32 bits), and with `x8 = 64` and `x0 = 0x100000002`, it decodes a `write` to fd 2
+  (`wide_fd`: the descriptor is truncated to 32 bits), so every `SvcStep` successor's trace extends
+  the state's by bytes written to stderr (`wide_fd_stderr`);
 - `brk #1`, which the vendored evaluator turns into `.Exited 101`, has no machine step
   (`brk1_no_step`), nor have `DC ZVA`, `MRS x0, DCZID_EL0`, `WFI` and `DMB ISH`
-  (`systemWords_no_step`). That `NOP`, the allow-list's one entry, steps, and that a UDF word steps
-  only to `SIGILL`, are controlled on parsed executions instead (`RunControls.answer_nop_steps`,
+  (`systemWords_no_step`, for the listed encodings). That `NOP`, the allow-list's one entry,
+  steps, and that a UDF word steps to `SIGILL`, are controlled on parsed executions instead (`RunControls.answer_nop_steps`,
   `RunControls.udf_patched_executes`, `RunControls.udf_patched_sigill`).
 
 How much a `write` may deliver and what it returns are theorems for every input
@@ -74,9 +74,8 @@ def systemWords : List (BitVec 32 × Instr) :=
   [(0xd50b7420#32, .dcZva (.gpr 0#5)), (0xd53b00e0#32, .sysReg true 0x5807#15 (.gpr 0#5)),
    (0xd503207f#32, .hint 3#7), (0xd5033bbf#32, .barrier 0xb#4 5#3)]
 
-/-- **None of them has a machine step**: each decodes to its form, which the system-instruction class
-holds and the allow-list does not. Adding any of them to the allow-list (or dropping its constructor
-from `systemClass`) breaks exactly this control. -/
+/-- **None of them has a machine step**: each listed word decodes to its form, which is outside
+`inDomain`, is not `svc #0` and is not a UDF form. -/
 theorem systemWords_no_step {page : Nat} (s s' : State) :
     ∀ p ∈ systemWords, fetch s = some p.1 → ¬ Step page s s' := by
   intro p hp hf

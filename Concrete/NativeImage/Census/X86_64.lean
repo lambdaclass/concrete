@@ -5,8 +5,8 @@ import Concrete.NativeImage.Census.Insn
 
 A length decoder for 64-bit mode that splits a byte string into instructions and names each one's
 **encoding form**: the legacy prefixes, whether a `REX` prefix is present and its `W` bit, the
-opcode map and opcode, the `ModRM.reg` digit for group opcodes (and the whole `ModRM` byte for
-register forms whose `rm` selects the instruction), the addressing form of a memory operand and the
+opcode map and opcode, the `ModRM.reg` digit for group opcodes (and also `ModRM.rm`, `mod = 3`
+being implicit in the register form, for the group opcodes `wholeModRM` lists), the addressing form of a memory operand and the
 immediate width. A `REX` prefix without `W` is part of the form because it changes the meaning of
 byte-register operands (`sil`/`dil`/`spl`/`bpl` instead of `dh`/`bh`/`ah`/`ch`); `REX.B` is part of
 the form of opcode `90`, where it turns `nop` into `xchg r8d, eax`. Register numbers,
@@ -43,8 +43,9 @@ def hex2 (n : Nat) : String :=
   let d := Nat.toDigits 16 n
   String.ofList (if d.length < 2 then '0' :: d else d)
 
-/-- One-byte opcode table: `some (hasModRM, imm)`, `none` for opcodes invalid in 64-bit mode or
-outside the census tables. Prefixes and `0F` are handled by the caller. -/
+/-- The census's one-byte opcode table: `some (hasModRM, imm)`, `none` for the opcodes it leaves
+out (the invalid-in-64-bit-mode opcodes it lists, and those outside the census tables); it is not
+shown to list every opcode invalid in 64-bit mode. Prefixes and `0F` are handled by the caller. -/
 def oneByte (op : Nat) : Option (Bool × Imm) :=
   if op < 0x40 then
     if op ∈ [0x06, 0x07, 0x0e, 0x16, 0x17, 0x1e, 0x1f, 0x27, 0x2f, 0x37, 0x3f] then none
@@ -111,7 +112,8 @@ def isGroup (map : Map) (op : Nat) : Bool :=
       0xae, 0xba, 0xc7]
   | _ => false
 
-/-- Group opcodes whose register form (`mod = 3`) is selected by the whole `ModRM` byte. -/
+/-- Opcodes whose register form (`mod = 3`) the form names by `ModRM.rm` as well as `ModRM.reg`;
+the form uses it only for opcodes that are also in `isGroup`. -/
 def wholeModRM (map : Map) (op : Nat) : Bool :=
   match map with
   | .one => 0xd8 ≤ op && op < 0xe0
@@ -122,7 +124,7 @@ def wholeModRM (map : Map) (op : Nat) : Bool :=
 def isLegacyPrefix (b : Nat) : Bool :=
   b ∈ [0x26, 0x2e, 0x36, 0x3e, 0x64, 0x65, 0x66, 0x67, 0xf0, 0xf2, 0xf3]
 
-/-- Collect legacy prefixes (at most 14), structural on the bound. -/
+/-- Collect legacy prefixes, at most the supplied bound (`decode` passes 14), structural on it. -/
 def prefixes (get : Nat → Option Nat) : Nat → Nat → List Nat → List Nat × Nat
   | 0, i, acc => (acc.reverse, i)
   | n + 1, i, acc =>
@@ -171,7 +173,9 @@ def modrmTail (get : Nat → Option Nat) (rexX : Bool) (at_ : Nat) : Option ModR
   let d := if disp = 0 then "" else s!"+d{disp * 8}"
   return ⟨m, s!"m:base{d}", 1 + disp, none⟩
 
-/-- Immediate width in bytes. `REX.W` takes precedence over the `66` operand-size prefix. -/
+/-- Immediate width in bytes, by shape. Where the width depends on the operand size (`z`, `v`,
+`testZ`), `REX.W` takes precedence over the `66` operand-size prefix; `moffs` depends on the
+address size only. -/
 def immBytes (imm : Imm) (opsize16 rexW addr32 : Bool) (reg : Nat) : Nat :=
   match imm with
   | .none => 0
@@ -247,8 +251,10 @@ def xmmReg (map : Map) (op : Nat) : Bool :=
     (0x51 ≤ op && op < 0x80 && op != 0x77) || op == 0xc2 || op == 0xc6 ||
     (0xd1 ≤ op && op < 0x100 && op != 0xd7 && op != 0xf0 && op != 0xff))
 
-/-- The effect on `rax`. `mov $imm, %eax` (`b8`, `c7 /0` on `eax`) and a 32- or 64-bit `xor`/`sub`
-of `eax` with itself set it (with the `66` prefix they write `ax` only, and keep `rax`'s upper bits);
+/-- The effect on `rax`. `mov $imm, %eax` (`b8`, `c7 /0` on `eax`) and an `xor`/`sub` (`31`, `33`,
+`29`, `2b`) of the accumulator with itself (`ModRM` `c0`, no `REX.R`/`REX.B`) without the `66` prefix
+set it (with `66` and no `REX.W` they write `ax` only and keep `rax`'s upper bits; with `66` the
+heuristic does not recognize them even under `REX.W`, and they count as changing it);
 any instruction naming `rax` in `ModRM` (register 0 in `reg` unless the opcode is a group or `reg`
 is a vector register (`xmmReg`), in `rm` in register form; or `ah`, register 4 of a byte operand
 without a `REX` prefix) or in the opcode, any implicit `rax` use, any call and any system call may

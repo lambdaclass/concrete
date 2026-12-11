@@ -10,18 +10,22 @@ compiler's real output, checked against the image files and a fresh build by
 to the file by `Elf64.parse_ok_of_get`), and decides admissibility of a launch for the headers the
 reader returns (`decide +kernel`). Nothing about the image is written by hand.
 
-Positive controls: each of the eight images has an admissible launch, the one `setarch -R` gives
-(no randomization: the stack at `STACK_TOP`, one page of strings plus `stack_expand`'s 128 KiB,
-no `arch_align_stack` offset), with the program's name as its only argument, one environment
-string and a vDSO below the stack (`<image>_launches`); so the entry state the module's theorems
-describe is inhabited for every witness image. For the x86-64 `answer` LCB image the linking
-theorems are instantiated (`x86_64Linux_answer_lcb_entry`).
+Positive controls: each of the eight images has an admissible launch (`<image>_launches`), one of
+two fixed launch witnesses (`x86Launch`, `armLaunch`) chosen to resemble a launch with address
+randomization disabled: the stack top at `STACK_TOP`, one page of strings plus `stack_expand`'s
+128 KiB, no `arch_align_stack` offset, the program's name as its only argument, one environment
+string, a vDSO below the stack, and fixed auxiliary values and random bytes. They are model
+witnesses, not records of an OS invocation. So the entry state the module's theorems describe is
+inhabited for every witness image. For the x86-64 `answer` LCB image the linking theorems are
+instantiated (`x86_64Linux_answer_lcb_entry`).
 
-Negative controls each break one rule of one of those launches and are refused, and each is
-admitted once that rule is restored or made vacuous, so it fails only because of that rule: the
-stack placed over the segments (`Admissible.aboveSegments`, the obligation the module adds to the
-kernel's rules), the vDSO over the text pages, arm64 without a vDSO, a stack top off its page and
-the random bytes' count.
+Negative controls modify one of those launches and decide that it is refused; the unmodified
+launch is admitted by the positive control. The two overlap controls also decide that the
+modified launch is admitted when the segment list is erased (`withoutSegments`), so a rule that
+reads the segments refuses it: the stack placed over the segments (`Admissible.aboveSegments`, the
+obligation the module adds to the kernel's rules) and the vDSO over the text pages. The others
+are arm64 without a vDSO (with the x86-64 launch without one admitted), a stack top off its page,
+15 random bytes, and the x86-64 image with the arm64 architecture.
 -/
 
 namespace ConcreteChecks.NativeImage.EntryControls
@@ -61,8 +65,8 @@ def trapName : List UInt8 := [0x74, 0x72, 0x61, 0x70]
 /-- `LANG=C`. -/
 def langC : List UInt8 := [0x4c, 0x41, 0x4e, 0x47, 0x3d, 0x43]
 
-/-- The launch `setarch -R ./<name>` gets on x86-64 with 4-level paging: stack top at
-`STACK_TOP = 2^47 - 4096`, a vDSO below the stack. -/
+/-- The fixed x86-64 launch witness, modeled on `setarch -R ./<name>` with 4-level paging: stack
+top at `STACK_TOP = 2^47 - 4096`, a vDSO below the stack, fixed values and random bytes. -/
 def x86Launch (name : List UInt8) : Launch where
   argv := [name]
   envp := [langC]
@@ -82,8 +86,8 @@ def x86Launch (name : List UInt8) : Launch where
   vdso := some ⟨0x7ffff7fc1000, 0x7ffff7fc5000, 0x7ffff7fc3000⟩
   rseq := true
 
-/-- The launch `setarch -R ./<name>` gets on arm64 with 48-bit addresses: stack top at
-`STACK_TOP = 2^48`. -/
+/-- The fixed arm64 launch witness, modeled on `setarch -R ./<name>` with 48-bit addresses: stack
+top at `STACK_TOP = 2^48`, a vDSO below the stack, fixed values and random bytes. -/
 def armLaunch (name : List UInt8) : Launch where
   argv := [name]
   envp := [langC]
@@ -124,8 +128,8 @@ theorem aarch64Linux_trap_lcb_launches :
 theorem aarch64Linux_trap_llvm_launches :
     Launches aarch64Linux .aarch64 aarch64Linux_trap_llvm (armLaunch trapName) := launches (by decide +kernel)
 
-/-- The linking theorems on a real image: the x86-64 `answer` LCB image, launched as
-`setarch -R ./answer`, starts at its entry point with `argc = 1` at the stack pointer, its
+/-- The linking theorems on a real image: the x86-64 `answer` LCB image, under the launch witness
+`x86Launch answerName`, starts at its entry point with `argc = 1` at the stack pointer, its
 auxiliary vector carries the reader's `AT_PHDR`, `AT_PHNUM` and `AT_ENTRY`, the memory at
 `AT_PHDR` holds the file's header table, and the stack lies above every segment. -/
 theorem x86_64Linux_answer_lcb_entry (bytes : ByteArray)
@@ -182,8 +186,8 @@ theorem vdso_over_text_refused :
     admitsWithoutSegments x86_64Linux .x86_64 x86_64Linux_answer_lcb vdsoOverText = true := by
   decide +kernel
 
-/-- **arm64 always maps a vDSO**: the arm64 launch without one is refused; x86-64 admits the same
-change (`vdso=0`). -/
+/-- **The model requires a vDSO on arm64**: the arm64 launch without one is refused; the x86-64
+launch without one is admitted. -/
 theorem arm_without_vdso_refused :
     admits aarch64Linux .aarch64 aarch64Linux_answer_lcb { armLaunch answerName with vdso := none } =
       false ∧
@@ -197,7 +201,8 @@ theorem stack_top_unaligned_refused :
       false := by
   decide +kernel
 
-/-- The kernel always supplies 16 random bytes. -/
+/-- A launch with 15 random bytes is refused (`Admissible.random` requires 16, the count the
+kernel copies). -/
 theorem random_count_refused :
     admits x86_64Linux .x86_64 x86_64Linux_answer_lcb
       { x86Launch answerName with random := List.replicate 15 0xa5 } = false := by

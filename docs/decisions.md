@@ -20,8 +20,9 @@ The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided
 Source: coordinator default (a default the owner may revise, not an owner decision), ruling on
 blocking finding 3 of agy's and Codex's reviews of R-0754 round 5; applied by the round-6 writer.
 
-Context: with no libc, `SIGPIPE` keeps its default disposition, so a trap's `write` to fd 2 can
-kill the process (signal 13) before `_exit(134)` when the reader has closed; with `SIGPIPE`
+Context: with no libc, nothing in the process changes the `SIGPIPE` disposition it inherits; under
+the default disposition a trap's `write` to fd 2 can kill the process (signal 13) before
+`_exit(134)` when the reader has closed; with `SIGPIPE`
 ignored it returns `-EPIPE` and the line is lost; and a blocking write to a full pipe nobody reads
 never returns. Round 5's design claimed exit 134 after a trap with no premise, and its
 `svcStep_total` (every `svc #0` has a successor, by choosing `EINTR`) read as a progress
@@ -32,7 +33,8 @@ guarantee, which it is not.
    The trap claim is conditional on the launch premise `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.
 2. The relation models the alternative outcomes of a `write` (`Arm64Svc.SvcStep.sigpipe` and every
    `-errno` return of `Syscall.WriteOutcome.Allowed`); `ConcreteChecks/NativeImage/RunControls.lean`
-   runs them on the `trap` image without the premise.
+   exercises four of them on the LLVM `trap` image without the premise: `SIGPIPE` after an empty
+   and after a ten-byte prefix, and `-EPIPE` and `-EAGAIN` returns.
 3. Slice 0 adds no `sigaction` call to the entry object.
 4. No theorem is presented as a progress guarantee: `svcStep_total` is removed, and the relation's
    header says that it makes no progress claim.
@@ -84,13 +86,26 @@ the Lean definition; the statements are withdrawn, and this list records only wh
   `RLIMIT_FSIZE` limit, which `SvcStep` has no outcome for, a seccomp filter or `ptrace` tracer, and
   (in `Arm64Svc`) a data-access fault. They list the exceptions themselves rather than pointing to
   the premise's documentation, which states the launch assumption, not the model's fidelity, and
-  covers only writes to fd 2; the changelog and the decoder plan point to the two module headers.
+  covers only the writes to fd 2 it calls qualifying; the changelog and the decoder plan point to the two module headers.
   The `RunControls.returns` documentation says that `goal` is evaluated on a constructed state (the
   `bl`'s landing state with the written bytes and the tail's status) and that `returns_sound`
   transfers it only through status and trace. A reread of every docstring in
   `Concrete/NativeImage/` corrected the overstatements it found in the ELF reader, the census, the
   `svc #0` relation, the executor and the symbolic-step lemmas; the census's `rax` analysis now
   counts `getsec` as an implicit `rax` writer.
+- Round 16 (coordinator brief): the `WritePolicy.progress` documentation says that it selects the
+  policies whose successors computed by `next` satisfy the premise; the `RunControls.returns`
+  documentation states its uniqueness for the prefix through the `bl`; the `fetch_image`
+  documentation says that it reads loaded executable bytes; the `SvcStep` fidelity statement runs
+  in one direction; the census comments state what `formsFunctional` and `xmmReg` check.
+- Round 17 (coordinator brief): an independent documentation audit listed 62 places where prose
+  under `Concrete/NativeImage/`, `ConcreteChecks/NativeImage/`, the census script, the decoder plan,
+  the no-libc proposal, this record, the trusted-base row and the image-checker changelog claimed
+  more than, or something other than, the Lean states; each was reworded to the Lean statement or
+  replaced by a pointer. Context item 2 above now names the four outcomes the controls exercise, and
+  the trusted-base row says that the launch premise is indexed by page size and restricts the
+  executions the controls quantify over, rather than being their premise. No definition or theorem
+  changed.
 
 <a id="decided-2026-12-10-vendored-import-fidelity"></a>
 ## Decided 2026-12-10 — Vendored definitions under import fidelity

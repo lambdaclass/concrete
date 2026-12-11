@@ -8,38 +8,44 @@ import ConcreteChecks.NativeImage.ElfControls
 
 For each committed freestanding image (`tests/golden/native_image/aarch64-linux/`, whole, as
 `LEBytes`: the compiler's real output, checked against the files and a fresh build by
-`scripts/checks/compiler/native_image_census.lean`), the kernel evaluates, from launch:
+`scripts/checks/compiler/native_image_census.lean`), under a fixed fixture launch
+(`EntryControls.armLaunch`) and fixed vDSO bytes (`vdso0`), the kernel evaluates:
 
 1. the ELF reader parses the image (`Elf64.parseWith`, carried to the file by
    `Elf64.parse_ok_of_get`), and the launch is admissible for the headers it returns;
-2. `LinuxEntry.entryState` gives the address space and registers at entry, and `Arm64Svc.ofEntry`
-   the vendored machine state there (`Agrees` with it, `Arm64Svc.ofEntry_agrees`);
-3. `Arm64Run.detRun` follows the machine (`Arm64Svc.Step`: the vendored DeepMind step, `SvcStep`
-   at `svc #0`, `SIGILL` at a UDF word, nothing outside the domain) from there while its step is
-   determined, which it is everywhere but at a `write`: to the stopped state for `answer`, and for
-   `trap` to the caller's `bl` to the runtime's `concrete_rt_write_all`, then one step through it.
+2. `LinuxEntry.entryState` gives the program counter, the stack pointer and the address space at
+   entry, and `Arm64Svc.ofEntry` a vendored machine state with that program counter and stack
+   pointer and memory built from that address space and the vDSO bytes (`Agrees` with it,
+   `Arm64Svc.ofEntry_agrees`);
+3. `Arm64Run.detRun` follows `Arm64Run.next` under `.full` from there while `Arm64Run.detAt` holds
+   (every running state except one at a non-UDF `svc #0` issuing `write`): to a stopped state for
+   `answer`, and for `trap` to the caller's `bl` to the runtime's `concrete_rt_write_all`, then one
+   step through it.
 
-For `trap`, the rest is proved once for every schedule of short writes, not evaluated. `detRun`
-stops at the first state where the caller's `bl` into `write_all` is checked; the kernel also checks
-`Arm64WriteAll.tailAt` (the `_exit` call at the return address), and the loop theorem and
-`tailAt_sound` give every execution from there.
+For `trap`, the executions past that `bl` are covered by the symbolic loop lemmas, not evaluated.
+`detRun` stops at the first state where the caller's `bl` into `write_all` is checked; the kernel
+also checks `Arm64WriteAll.tailAt` (the `_exit` call at the return address), and the loop theorem
+and `tailAt_sound` give `Arm64Run.AllReady` from the state the `bl` lands in.
 The entry of `write_all` is the target of the `bl` that `Arm64WriteAll.callsWriteAll` checks, stated in its documentation.
 The write loop's theorem is `Arm64WriteAll.writeAllCall_sound`, stated with its premises in its documentation.
 Here the buffer's readability premise is `readBytes` evaluated on the reached state, and the
-continuation premise is `tailAt_sound`'s. The image is the only input: `write_all`'s entry is an
-output of the run, not a supplied constant.
+continuation premise is `tailAt_sound`'s. The checks take the image, the fixture launch and the
+expected observations; `write_all`'s entry is not among them: the run decodes it from the checked
+`bl`.
 
 `runsQuiet_sound` and `runsThrough_sound` turn that evaluation into the statement `Runs`, for every
-file whose bytes are the image's, about every execution from the entry state under the launch
+file whose bytes are the image's, about the executions from the entry state under the launch
 premise (`Arm64Run.ReadyRun`); `Runs` and `Arm64Run.AllReady` state what is claimed.
 The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.
-Nothing in the trace is written by hand: the states are what the vendored evaluator computes from
-the parsed image, and the loop's are what it computes on every state the loop can reach.
+The states of the deterministic stretch are what the vendored evaluator computes from the parsed
+image; past the `bl`, `RunControls.returns` checks its goal on a constructed state, as its
+documentation states.
 
 Expected observations: `answer` (`tests/slice0/answer.con`) exits 42 with empty streams; `trap`
 (`tests/slice0/trap.con`) writes `trapLine` to stderr, then exits 134. They are the observations
 the Nix package check requires of the same images on hardware (`nix/QualifyPolicy.lean`, `smoke`).
-The `answer` images make no `write`, so for them the premise constrains nothing.
+The `answer` checks use `stops`, whose stretch steps only from states where `detAt` holds, so it
+takes no step at a `svc #0` issuing `write`.
 
 **Other outcomes of the trap's write, without the premise.** These controls run, from the parsed
 image, a `trap` execution killed by `SIGPIPE` before any byte reaches stderr
@@ -60,8 +66,8 @@ The step predicate of a `RunControls.ReadyVia` control is in its statement.
 The premise restricted to full writes (`FullReady`) admits no such step (`fullReady_no_short`).
 
 Scope (the general theorem is the plan's, `docs/proposals/final-image-decoder-plan.md`): one
-launch, the `setarch -R` launch of `EntryControls.armLaunch`; one choice of the vDSO's bytes
-(`vdso0`, all zero; the run never reads them).
+launch, the fixed witness `EntryControls.armLaunch` of each fixture; one choice of the vDSO's
+bytes (`vdso0`, all zero).
 
 Negative controls, each isolating one comparison, one input or one rule of the relation:
 - `wrong_code_refused`: the `answer` LCB check with 43 expected instead of 42;
@@ -72,13 +78,14 @@ Negative controls, each isolating one comparison, one input or one rule of the r
   premise writes the trap line and stops in the refused call's exception (`refusedStatus`, the
   status `noSyscalls` sets), which `Runs` excludes (`EveryReadyRun.stopped`);
 - `brk_patched_refused`: the same image with `_exit`'s `svc #0` replaced by `brk #1`, which the
-  vendored evaluator alone would turn into `.Exited 101` after the trap line; an execution under
+  vendored evaluator alone turns into `.Exited 101`; an execution under
   the premise reaches it running with no step (`Arm64Svc.inDomain`), which `Runs` excludes
   (`EveryReadyRun.progress`);
 - `udf_patched_executes`, `udf_patched_sigill`: the same image with `_exit`'s `movz x8, #94`
   replaced by `udf #0`: the executor runs it from the parsed entry state under the premise, writes
-  the trap line and steps at the UDF word to `SIGILL` (`Arm64Svc.Step.undefined`); and every
-  execution does that.
+  the trap line and steps from the fetched UDF word to a state with status `SIGILL` and the trap
+  line on stderr (`Arm64Svc.Step.undefined`); and every stopped state an execution under the
+  premise reaches has that status and stderr (`EveryReadyRun`).
 
 Positive control of the allow-list: `answer_nop_steps`, the `answer` LCB image with a `b #4` on its
 executed path replaced by `NOP` (the only word changed): an execution under the premise from the
@@ -170,7 +177,8 @@ theorem exits_congr {code : Nat} {stdout stderr : List UInt8} {u v : State} (hs 
     (ht : u.trace = v.trace) : exits code stdout stderr u = exits code stdout stderr v := by
   unfold exits State.stdoutBytes State.stderrBytes; rw [hs, ht]
 
-/-- A stopped state with status `st`, having written exactly `stderr` to stderr. -/
+/-- A state with status `st`, having written exactly `stderr` to stderr (`st` may be `.Running`;
+the controls apply it to stopped states). -/
 def Ends (st : ExecStatus) (stderr : List UInt8) (u : State) : Prop :=
   u.status = st ∧ u.stderrBytes = stderr.map (·.toBitVec)
 
@@ -208,8 +216,9 @@ theorem EveryReadyRun.progress {P : State → Prop} {s₀ u : State} {n : Nat} (
 
 /-! ## The checks -/
 
-/-- **A run without a `write`, checked**: the only execution from `s₀` stops within `fuel` steps
-in a state satisfying `goal`. -/
+/-- **A run without a `write`, checked**: `detRun` follows `next page .full` from `s₀` through
+states where `detAt` holds to a stopped state within `fuel` steps, that state satisfies `goal`, and
+the step count is at most `bound`; `stops_sound` turns this into `AllReady page bound P s₀`. -/
 def stops (goal : State → Bool) (s₀ : State) : Bool :=
   match detRun page (fun s => decide (s.status ≠ .Running)) fuel s₀ with
   | some (m, t) => goal t && decide (m ≤ bound)
@@ -282,8 +291,10 @@ theorem returns_sound {be : Backend} {tail : Tail} {code : Nat} {goal : State �
     · cases h
   · cases h
 
-/-- **What a run of `image` under launch `l` establishes**: `Launched`, and every execution from the
-entry state under the premise stops exited as `code` with exactly `stdout` and `stderr` written. -/
+/-- **What a run of `image` under launch `l` establishes**: `Launched` with `EveryReadyRun` at the
+vendored entry state: executions under the premise take at most `bound` steps, a running state they
+reach has a step under the premise, every stopped state they reach exited as `code` with exactly
+`stdout` and `stderr` written, and one execution stops. -/
 def Runs (image : LEBytes) (l : Launch) (code : Nat) (stdout stderr : List UInt8) : Prop :=
   Launched image l (EveryReadyRun (Exits code stdout stderr))
 
@@ -331,7 +342,8 @@ theorem exit_statuses : Syscall.exitStatus 42 = 42 ∧ Syscall.exitStatus 134 = 
 
 /-! ## One policy's run -/
 
-/-- **Some run stops in a state satisfying `P`**, under the policy's choice at every `write`. -/
+/-- **Some execution stops in a state satisfying `P`**: from the entry state, a run of `Steps` (no
+premise, no policy) to a stopped state satisfying `P`. -/
 def Possible (image : LEBytes) (l : Launch) (P : State → Prop) : Prop :=
   Launched image l fun s₀ => ∃ u, Steps page s₀ u ∧ u.status ≠ .Running ∧ P u
 
@@ -403,8 +415,9 @@ theorem viaRun_some {pol : WritePolicy} {here goal : State → Bool} {s₀ : Sta
     · cases h
   · cases h
 
-/-- The check behind `ReadyVia`: `pol` is a policy whose computed successors satisfy the premise
-(`WritePolicy.progress`), and `viaRun` holds from the entry state. -/
+/-- The check behind `ReadyVia`: `pol.progress = true` (by `Arm64Run.next_ready`, every successor
+`next` computes under such a policy satisfies the premise), and `viaRun` holds from the entry
+state. -/
 def via (image : LEBytes) (l : Launch) (pol : WritePolicy) (here goal : State → Bool) : Bool :=
   pol.progress && launched image l (viaRun pol here goal)
 
@@ -618,7 +631,10 @@ theorem udf_patched_executes :
       · simp at h)
     (fun _ => ends_sound) (by decide +kernel)
 
-/-- **The `udf` patch**: every execution writes the trap line, then is killed by `SIGILL`. -/
+/-- **The `udf` patch**: from the fixture launch's entry state, executions under the premise take
+at most `bound` steps, a running state they reach has a step under the premise, every stopped state
+they reach has status `SIGILL` and the trap line on stderr, and one execution stops
+(`EveryReadyRun`). -/
 theorem udf_patched_sigill :
     Launched (trapPatched exitMovzOffset Concrete.NativeEntry.udf0) (armLaunch trapName)
       (EveryReadyRun (Ends sigillStatus trapLine)) :=
@@ -692,8 +708,8 @@ def atNop (s : State) : Bool := decide (s.status = .Running) && fetch s == some 
 
 /-- File offset of a `b #4` (a branch to the next instruction) on the executed path of the `answer`
 LCB image: the text is mapped at `0x210158` from file offset `0x158`, so it runs at `0x21015c`, in
-the function `main` calls. None of the images executes its own `NOP` (alignment padding), so the
-control patches this word, whose effect `NOP` has too. -/
+the function `main` calls. The control patches this word, whose effect `NOP` has too, so that the
+`NOP` lies on the path the run follows. -/
 def answerB4Offset : Nat := 0x15c
 
 theorem answer_b4_word : readLEFrom aarch64Linux_answer_lcb.get answerB4Offset 4 = 0x14000001 := by

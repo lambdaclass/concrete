@@ -4,23 +4,24 @@ import Concrete.NativeImage.LinuxEntry
 # The Linux system calls of slice 0's checked images (R-0754)
 
 The owner's [2026-12-10 decision](../../docs/decisions.md#decided-2026-12-10-libc-target) gives
-slice 0's checked Linux images no libc: a Concrete-owned `_start` makes exactly two system calls,
-`write` and `exit_group`. This file is the part of their model that does not depend on the ISA,
+slice 0's checked Linux images no libc: the Concrete-owned entry object (`Concrete.NativeEntry`)
+makes two system calls, `exit_group` in `_start` and `_exit`, and `write` in its `write` stub. This file is the part of their model that does not depend on the ISA,
 shared by every Linux architecture `LinuxEntry` knows (`Arch`); `Concrete.NativeImage.Arm64Svc`
 binds it to AArch64's `svc #0`; no binding to x86-64's `syscall` exists yet.
 
-- `decode` reads a raw call (the number register and the first three argument registers, as
-  unsigned 64-bit values) as a `Call`, at the widths Linux gives them: the number is the low 32
-  bits (an `int`), `write`'s descriptor the low 32 bits (`unsigned int`), `exit_group`'s code the
-  low 32 bits (`int`), and `write`'s buffer and count all 64 (`const char *`, `size_t`). Every other
+- `decode` reads a raw call (the values of the number register and the first three argument
+  registers, as natural numbers) as a `Call`: it keeps the low 32 bits of the number, of `write`'s
+  descriptor and of `exit_group`'s code (Linux reads them as `int`, `unsigned int` and `int`), and
+  passes `write`'s buffer and count through unchanged (`const char *`, `size_t`). Every other
   number is refused (`decode_none_iff`).
-- `WriteOutcome.Allowed` admits every value Linux may return from `write(fd, buf, count)`, and
-  some it never returns (the fidelity premise below runs in that one direction): `k` bytes
+- `WriteOutcome.Allowed` is the model's set of `write(fd, buf, count)` outcomes: `k` bytes
   delivered, `k ≤ count` and `k ≤ MAX_RW_COUNT`, with `k = 0` admitted (a call that makes no
-  progress is not excluded), or a failure `-errno` with `1 ≤ errno ≤ 4095` and nothing delivered.
-  A short write, an interruption (`EINTR`), a full non-blocking pipe (`EAGAIN`), a closed reader
-  with `SIGPIPE` ignored (`EPIPE`) and a bad descriptor (`EBADF`) are all among them; the model
-  never chooses for the OS. A `write` can also not return: the process is killed by `SIGPIPE`
+  progress is not excluded), or a failure `-errno` with `ErrnoValid errno` (`1 ≤ errno ≤ 4095`) and
+  nothing delivered. That it contains every value Linux may return is part of the fidelity premise
+  below, not a theorem; it also contains values Linux never returns. A short write, an
+  interruption (`EINTR`), a full non-blocking pipe (`EAGAIN`), a closed reader with `SIGPIPE`
+  ignored (`EPIPE`) and a bad descriptor (`EBADF`) are all in it; the model never chooses for the
+  OS. A `write` can also not return: the process is killed by `SIGPIPE`
   (`sigpipe`) when the reader has closed and the signal has its default disposition, which the
   ISA binding models as its own outcome (`Arm64Svc.SvcStep.sigpipe`), which is not excluded here.
   The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.
@@ -57,8 +58,8 @@ namespace Concrete.NativeImage.Syscall
 
 open Concrete.NativeImage.LinuxEntry
 
-/-- The calls a checked slice-0 image may make, with their arguments at the widths Linux reads
-them (`decode`). -/
+/-- The calls a checked slice-0 image may make. The arguments are natural numbers; `decode`
+reduces the descriptor and exit code to 32 bits and passes the buffer and count through. -/
 inductive Call where
   | write (fd buf count : Nat)
   | exitGroup (code : Nat)
@@ -80,8 +81,8 @@ theorem nrWrite_ne_nrExitGroup (a : Arch) : nrWrite a ≠ nrExitGroup a := by
 /-- The width of a C `int` or `unsigned int` argument: Linux reads the register's low 32 bits. -/
 def low32 (v : Nat) : Nat := v % 2 ^ 32
 
-/-- The call a raw system call makes, from its number register `nr` and its first three argument
-registers, each an unsigned 64-bit value. Linux reads the number and `write`'s descriptor and
+/-- The call a raw system call makes, from the value of its number register `nr` and of its first
+three argument registers. Linux reads the number and `write`'s descriptor and
 `exit_group`'s code as 32-bit values (`low32`), and `write`'s buffer and count whole. Every number
 other than `write`'s and `exit_group`'s is refused (`none`). -/
 def decode (a : Arch) (nr a0 a1 a2 : Nat) : Option Call :=
@@ -138,7 +139,7 @@ def maxRwCount (page : Nat) : Nat := (2 ^ 31 - 1) / page * page
 /-- `MAX_ERRNO`: a return word in `[2^64 - 4095, 2^64)` is `-errno`. -/
 def maxErrno : Nat := 4095
 
-/-- **An `errno` a failing `write` can return**: `1 ≤ errno ≤ MAX_ERRNO`, so its return word
+/-- **The modeled errno range of a failing `write`**: `1 ≤ errno ≤ MAX_ERRNO`, so its return word
 `2^64 - errno` lies in Linux's `-errno` range and is never `0`. The one statement of the rule: the
 failure clause of `WriteOutcome.Allowed`, the executor's `.failed` policy (`Arm64Run.svcNext`) and
 `Arm64Run.FailedWrite` all use it. -/
@@ -156,8 +157,10 @@ inductive WriteOutcome where
 
 namespace WriteOutcome
 
-/-- The outcomes the model admits for `write(fd, buf, count)` on a profile with this page size:
-every outcome Linux allows, and more (such as `k = 0` for a positive count on most files). -/
+/-- The outcomes the model admits for `write(fd, buf, count)` on a profile with this page size: a
+delivered count at most `count` and `MAX_RW_COUNT`, or a failure with `ErrnoValid`. That these
+include every outcome Linux allows is part of the module's fidelity premise, not a theorem; they
+include more (such as `k = 0` for a positive count on most files). -/
 def Allowed (page count : Nat) : WriteOutcome → Prop
   | .delivered k => k ≤ count ∧ k ≤ maxRwCount page
   | .failed errno => ErrnoValid errno
@@ -167,7 +170,8 @@ def count : WriteOutcome → Nat
   | .delivered k => k
   | .failed _ => 0
 
-/-- The 64-bit return word: the count, or `-errno` in two's complement. -/
+/-- The return word: the count, or `2^64 - errno` (`-errno` in 64-bit two's complement). For an
+allowed outcome it is below `2^64` (`ret_lt`). -/
 def ret : WriteOutcome → Nat
   | .delivered k => k
   | .failed errno => 2 ^ 64 - errno
@@ -177,7 +181,7 @@ theorem count_le {page n : Nat} {o : WriteOutcome} (h : o.Allowed page n) : o.co
   | delivered k => exact h.1
   | failed => exact Nat.zero_le _
 
-/-- The return word is a 64-bit value. -/
+/-- The return word of an allowed outcome is below `2^64`. -/
 theorem ret_lt {page n : Nat} {o : WriteOutcome} (h : o.Allowed page n) : o.ret < 2 ^ 64 := by
   cases o with
   | delivered k =>
@@ -185,7 +189,8 @@ theorem ret_lt {page n : Nat} {o : WriteOutcome} (h : o.Allowed page n) : o.ret 
     simp only [ret]; omega
   | failed e => have := h.1; simp only [ret]; omega
 
-/-- A failure's return word is never a count Linux can deliver, so the caller can tell them apart. -/
+/-- An allowed failure's return word exceeds `MAX_RW_COUNT`, so it is never an allowed delivered
+count and the caller can tell them apart. -/
 theorem ret_failed_gt {page n e : Nat} (h : (WriteOutcome.failed e).Allowed page n) :
     maxRwCount page < (WriteOutcome.failed e).ret := by
   have := h.2; have : maxRwCount page ≤ 2 ^ 31 - 1 := Nat.div_mul_le_self _ _
@@ -198,7 +203,7 @@ below `2^64`. -/
 def Delivers (get : Nat → Option UInt8) (buf : Nat) (bytes : List UInt8) : Prop :=
   buf + bytes.length ≤ 2 ^ 64 ∧ ∀ i (h : i < bytes.length), get (buf + i) = some bytes[i]
 
-/-- Delivering nothing reads nothing. -/
+/-- For `buf ≤ 2^64`, delivering no bytes holds without any byte being readable. -/
 theorem delivers_nil (get : Nat → Option UInt8) {buf : Nat} (h : buf ≤ 2 ^ 64) :
     Delivers get buf [] :=
   ⟨by simpa using h, fun _ h => absurd h (Nat.not_lt_zero _)⟩

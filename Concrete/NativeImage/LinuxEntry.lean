@@ -32,15 +32,15 @@ the ISA model and are not modelled here. Line numbers are those of tag `v6.12`.
 
 ## What the model fixes and what it leaves to the launch
 
-`Launch` holds every choice the image cannot determine: the argument and environment strings, the
-file name, the stack's top and bottom, `arch_align_stack`'s random offset, the 16 random bytes,
-the kernel's capability words, credentials, signal stack size, whether a vDSO is mapped (and
-where) and whether `CONFIG_RSEQ` is set. `Admissible` admits every launch v6.12 can produce for the
-image, plus some it cannot (it does not bound the total size of the strings, the stack rlimit or
-the stack's randomization range), so a theorem about every admissible launch covers every real one.
-Its one obligation beyond the kernel's rules is that **the stack lies above every segment**
-(`aboveSegments`): the kernel maps the stack first and lets a later `PT_LOAD` replace stack pages
-(`MAP_FIXED`), which the model excludes.
+`Launch` represents the launch inputs this model uses: the argument and environment strings, the
+file name, the stack's top and bottom, `arch_align_stack`'s random offset, the random bytes, the
+kernel's capability words, credentials, signal stack size, whether a vDSO is mapped (and where) and
+whether `CONFIG_RSEQ` is set. `Admissible` checks layout and value conditions on them. It omits some
+of the kernel's limits (the total size of the strings, the stack rlimit, the stack's randomization
+range), and it restricts launches to the modeled layout: **the stack lies above every segment**
+(`aboveSegments`), whereas the kernel maps the stack first and lets a later `PT_LOAD` replace stack
+pages (`MAP_FIXED`). No theorem here states that a real launch is admissible: that a launch the
+kernel produces satisfies `Admissible` is a modeling premise, not proved.
 
 The vDSO's contents are not modelled: its addresses are `Cell.opaque`. The program break (`brk`)
 starts empty after the last segment and maps nothing at entry, so it is not part of the entry map;
@@ -122,7 +122,7 @@ structure Vdso where
   ehdr : Nat
   deriving DecidableEq, Repr
 
-/-- Everything about a launch the image does not determine (see the module comment). -/
+/-- The launch inputs the model uses (see the module comment). -/
 structure Launch where
   argv : List (List UInt8)
   envp : List (List UInt8)
@@ -246,7 +246,9 @@ structure EntryState where
 
 def Vdso.contains (v : Vdso) (addr : Nat) : Bool := decide (v.low ≤ addr ∧ addr < v.high)
 
-/-- The address space at entry: the stack, the vDSO, and the segments as the reader loads them. -/
+/-- The address space at entry: the stack where the launch maps it, else the vDSO, else the
+segments as the reader loads them. For an accepted image under `Admissible`, every mapped segment
+byte is its address's cell (`cell_of_byteAt`). -/
 def cellAt (a : Arch) (p : Profile) (h : Headers) (get : Nat → Option UInt8) (l : Launch)
     (addr : Nat) : Cell :=
   if l.stackLow ≤ addr ∧ addr < l.stackTop then
@@ -272,23 +274,24 @@ def maxArgStrlen (p : Profile) : Nat := 32 * p.pageSize
 /-- A C string Linux copies: no NUL inside, at most `MAX_ARG_STRLEN` bytes with its NUL. -/
 def stringOk (p : Profile) (s : List UInt8) : Bool := !s.contains 0 && decide (s.length + 1 ≤ maxArgStrlen p)
 
-/-- The vDSO is page-aligned, nonempty, holds its header, lies in the user address range and
-overlaps neither the stack nor a segment's pages. -/
+/-- The vDSO is page-aligned, nonempty, has its header address `ehdr` inside it, lies in the user
+address range and overlaps neither the stack nor a segment's pages. -/
 def vdsoOk (p : Profile) (h : Headers) (l : Launch) (v : Vdso) : Bool :=
   decide (v.low < v.high ∧ v.low % p.pageSize = 0 ∧ v.high % p.pageSize = 0 ∧ v.low ≤ v.ehdr ∧
     v.ehdr < v.high ∧ p.minAddress ≤ v.low ∧ v.high ≤ p.userLimit ∧
     (v.high ≤ l.stackLow ∨ l.stackTop ≤ v.low)) &&
   h.segments.all fun s => decide (s.pageEnd p.pageSize ≤ v.low ∨ v.high ≤ s.pageStart p.pageSize)
 
-/-- arm64 always maps a vDSO; x86-64 maps one unless `vdso=0`. -/
+/-- The model requires a vDSO on arm64 and admits its absence on x86-64 (where Linux omits it
+under `vdso=0`); a present vDSO must satisfy `vdsoOk`. -/
 def vdsoAdmissible (a : Arch) (p : Profile) (h : Headers) (l : Launch) : Bool :=
   match l.vdso, a with
   | some v, _ => vdsoOk p h l v
   | none, .aarch64 => false
   | none, .x86_64 => true
 
-/-- A launch Linux v6.12 can produce for the image (over-approximated, see the module comment),
-with the stack above every segment. -/
+/-- The layout and value conditions the model requires of a launch (see the module comment:
+they omit some kernel limits and add `aboveSegments`). -/
 structure Admissible (a : Arch) (p : Profile) (h : Headers) (l : Launch) : Prop where
   arch : Arch.ofMachine p.machine = some a
   /-- x86-64's `ELF_EXEC_PAGESIZE` is 4096 (arch/x86/include/asm/elf.h:231); arm64's is its
@@ -675,8 +678,8 @@ theorem auxv_lookup (a : Arch) (p : Profile) (h : Headers) (l : Launch) :
       AT_RANDOM, AT_EXECFN, AT_PLATFORM, AT_SYSINFO_EHDR, AT_MINSIGSTKSZ, AT_IGNORE, AT_HWCAP,
       AT_CLKTCK, AT_FLAGS, AT_UID, AT_EUID, AT_GID, AT_EGID, AT_SECURE, AT_HWCAP2]
 
-/-- Every tag occurs once and none is `AT_NULL`, so the vector ends exactly at its `AT_NULL` and a
-lookup is unambiguous. -/
+/-- Each tag present in `auxv` occurs once and none is `AT_NULL`, so a lookup is unambiguous;
+`frameWords` appends the terminating `AT_NULL` pair. -/
 theorem auxv_tags (a : Arch) (p : Profile) (h : Headers) (l : Launch) :
     ((auxv a p h l).map Prod.fst).Nodup ∧ AT_NULL ∉ (auxv a p h l).map Prod.fst := by
   cases a <;> cases hv : l.vdso <;> by_cases hm : l.minSigStackSize = 0 <;> cases hr : l.rseq <;>

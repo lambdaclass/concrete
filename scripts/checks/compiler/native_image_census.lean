@@ -23,23 +23,25 @@ reachable code, the reachable indirect transfers and system calls), and compares
 `tests/golden/native_image/census-<target>.txt`. It also renders each whole image as a compact `LEBytes` literal in
 `ConcreteChecks/NativeImage/Fixtures.lean`, which the kernel-checked reader, fetch and entry-state
 controls read, and requires that file to match. Fails closed: a refused or missing image, a reachable instruction
-the decoder does not know, a stray direct target, an incomplete closure and any difference fail.
+the decoder does not know, a stray address (one the closure follows that is not a swept
+instruction address), an incomplete closure and any difference fail.
 
-**The images are the ones the current tree builds.** When the host is one of the census targets
-(`CONCRETE_NATIVE_TARGET`, set by `nix develop`), the check rebuilds that target's four images from
+**The images are the ones the current tree builds.** By the host's `CONCRETE_NATIVE_TARGET` (set
+by `nix develop`), the check rebuilds the four images of each target `builtTargets` selects (both
+targets on `x86_64-linux`, aarch64-linux only on `aarch64-linux`, none on another host) from
 `tests/slice0/answer.con` (checked route) and `tests/slice0/trap.con` (unchecked route) the way
 `concrete build` does: the registered backend outputs (`Driver.loadRun` at the production
 profile, as the Nix package's fixtures are emitted) through the native plans (`Native.llvmPlan`,
 `Native.lcbPlan`) run by the build runner under the pinned policy (`Native.runAccepted`,
 `CONCRETE_NATIVE_POLICY`), and requires them byte-identical to the committed images. `--update`
-writes the rebuilt images first. The other target's images are compared with a fresh native build
-by the Nix package check of that target (`nix/QualifyPolicy.lean`, the `nix-package` CI job).
+writes the rebuilt images first. A target's images this host does not rebuild are compared with a
+fresh native build by the Nix package check of that target (`nix/QualifyPolicy.lean`, the `nix-package` CI job).
 
 **The decoders are cross-checked against `llvm-objdump`** (`$CONCRETE_SLICE0_LLVM/llvm-objdump`,
 LLVM 21, pinned by `nix develop`; run as a subprocess here, in a test, never by the compiler).
-Inside the executable sections objdump disassembles (`llvm-objdump -h`), the census and objdump
-have the same instruction boundaries and lengths; an encoding the census does not know is exactly
-one objdump does not know; `udf` agrees. The census also decodes the file bytes of executable
+Inside the executable sections objdump disassembles (`llvm-objdump -h`), the census's addresses,
+lengths and known/unknown classification agree with the parsed `llvm-objdump -d -z` output (each
+parsed AArch64 row is taken as 4 bytes), and on AArch64 the `udf` form agrees with objdump's `udf`. The census also decodes the file bytes of executable
 segments outside those sections, which objdump does not print; none of them may be reachable. A
 form whose words in an image objdump prints with mnemonics of two instructions is refused: on x86-64
 each form may have only one objdump mnemonic, and on AArch64 all of a form's mnemonics must name one
@@ -126,11 +128,12 @@ def policyFrom (t : Target) (var : String) : IO NativePolicy.Policy := do
   NativePolicy.verifyFiles policy
   return policy
 
-/-- The census targets this host rebuilds, each with its policy. The aarch64-linux images are
-freestanding (owner decision 2026-12-10): their policy (`CONCRETE_NATIVE_POLICY_AARCH64_LINUX`,
-from this host's pinned LLVM) needs no target libc, so every Linux host rebuilds them, and the
-policy must be the freestanding profile. The x86_64-linux images (static musl) are rebuilt on an
-x86_64-linux host with its own policy. -/
+/-- The census targets this host rebuilds, each with its policy, selected by
+`CONCRETE_NATIVE_TARGET`. The aarch64-linux images are freestanding (owner decision 2026-12-10):
+their policy (`CONCRETE_NATIVE_POLICY_AARCH64_LINUX`, from this host's pinned LLVM) needs no target
+libc, so a host whose target is `x86_64-linux` or `aarch64-linux` rebuilds them, and the policy
+must be the freestanding profile. The x86_64-linux images (static musl) are rebuilt only when the
+target is `x86_64-linux`, with `CONCRETE_NATIVE_POLICY`. -/
 def builtTargets : IO (List (Target × NativePolicy.Policy)) := do
   let some host ← IO.getEnv "CONCRETE_NATIVE_TARGET"
     | fail "CONCRETE_NATIVE_TARGET is unset: run inside nix develop"
@@ -335,7 +338,7 @@ def renderNumber : Option Nat → String
   | some n => toString n
   | none => "unknown"
 
-/-- An image's census text; fails on a reachable unknown instruction, a stray target or an
+/-- An image's census text; fails on a reachable unknown instruction, a stray address or an
 incomplete closure. -/
 def renderImage (name : String) (bytes : ByteArray) (c : ImageCensus) : IO String := do
   let h := c.headers
@@ -358,7 +361,7 @@ def renderImage (name : String) (bytes : ByteArray) (c : ImageCensus) : IO Strin
   unless unknown.isEmpty do
     fail s!"{name}: reachable instructions the decoder does not know: {", ".intercalate (unknown.map fun i => s!"{hex i.address} {i.form}")}"
   unless r.stray.isEmpty do
-    fail s!"{name}: direct targets that are not instruction boundaries: {", ".intercalate (r.stray.map hex)}"
+    fail s!"{name}: followed addresses that are not swept instruction addresses: {", ".intercalate (r.stray.map hex)}"
   unless r.incomplete.isEmpty do
     fail s!"{name}: the reachability closure ran out of its bound"
   out := out ++ s!"  reach roots={r.roots} indirect={r.indirect.length} syscalls={r.syscalls.length}\n"
@@ -397,8 +400,9 @@ structure MachineWord where
 
 def machineWord (w : BitVec 32) : MachineWord := ⟨decoded w, Arm64Svc.udfWord w⟩
 
-/-- The machine steps at the word: `SIGILL` at a UDF word, otherwise `svc #0` or an instruction in
-the domain. -/
+/-- The word's class admits a machine step rule: a UDF word (`Step.undefined`), or a word decoded as
+`svc #0` or as an instruction in the domain. A classification of the word only: it checks no state,
+fetch or `SvcStep` successor. -/
 def MachineWord.steps (m : MachineWord) : Bool :=
   m.udf || m.decoder == .svc || m.decoder == .inDomain
 
@@ -411,8 +415,8 @@ def vendoredDecodes (bytes : ByteArray) (c : ImageCensus) : List (String × Bool
 /-- The coverage rows (`vendored` form, then swept words the vendored decoder decodes and refuses,
 then reachable words it decodes, refuses, and decodes to an instruction outside the domain, then
 reachable UDF words, over the target's images) and the violations: a reachable word of a form other
-than `udf` where the machine has no step or steps by `SIGILL` (a UDF word), a `udf` word that is not
-a UDF word, or a UDF word of another form. The decoder's acceptance is counted as it is: it accepts
+than `udf` whose class `MachineWord.steps` rejects, a `udf` word that is not a UDF word, or a UDF
+word of another form (the last two on every row, reached or not). The decoder's acceptance is counted as it is: it accepts
 `udf #imm` for `imm ≠ 0` and refuses `udf #0`, and either way the machine's step there is `SIGILL`.
 `udf #0` is the entry object's permanently undefined word (`Concrete.NativeEntry.udf0`). -/
 def vendoredCoverage (rows : List (String × Bool × MachineWord)) : String × List String := Id.run do
@@ -545,7 +549,7 @@ def decoderControls : List (String × Bool) := [
     some (.sets 0xe7)),
   ("movaps %xmm0, -0x30(%rbp) keeps the number (reg names xmm0, not rax)",
     ((X86_64.decode (fun i => [0x0f, 0x29, 0x45, 0xd0][i]?) 0).map (·.number)) == some .keeps),
-  ("mov %eax, %edi does not keep the number (reg names rax)",
+  ("the decoder does not report keeps for mov %eax, %edi (reg names rax)",
     ((X86_64.decode (fun i => [0x89, 0xc7][i]?) 0).map (·.number)) != some .keeps),
   ("mov w8, #0x5d sets the number", (AArch64.decode 0x52800ba8 0 []).number == .sets 0x5d),
   ("xor %eax, %eax sets the number; xor %ax, %ax keeps rax's upper bits, so it does not",

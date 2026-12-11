@@ -30,14 +30,15 @@ architecture's parameters: `elf_check_arch` (`e_machine`), `ELF_MIN_ALIGN` (the 
 
 Accepted images: ELF64, little-endian, version 1, `ET_EXEC`, the profile's `e_machine`, a
 program-header table of 56-byte entries inside the file whose size `56 * e_phnum` is nonzero and at
-most `min 65536 ELF_MIN_ALIGN` (`load_elf_phdrs`, lines 517-524). Program headers: `PT_LOAD`
-segments that are readable, never writable and executable at once, file-backed inside the file,
-with `p_vaddr ≡ p_offset` modulo the page size, with `p_filesz ≤ p_memsz`, mapped at or above the
-lowest mappable address and ending at or below `TASK_SIZE` (lines 1205-1207), in ascending order
-and page-disjoint (no two share a page); `PT_GNU_STACK` exactly once and read-write; `PT_PHDR` at
-most once, agreeing with the mapped header table; `PT_TLS` at most once, with its initialization
-image inside a load's file bytes, an alignment of 0, 1 or a power of two that its address meets,
-and sizes that cannot overflow; `PT_NOTE`, `PT_GNU_EH_FRAME` and `PT_GNU_RELRO` inside the file;
+most `min 65536 ELF_MIN_ALIGN` (`load_elf_phdrs`, lines 517-524), starting at or after offset 64
+(`checkHeader`). Program headers: at least one `PT_LOAD`, each satisfying `Segment.Valid`
+(nonempty in memory, `p_filesz ≤ p_memsz`, file bytes inside the file, `p_flags` below 8, readable,
+writable if it has BSS, never writable and executable at once, `p_vaddr ≡ p_offset` modulo the
+page size, `alignOk` for `p_align`, mapped at or above the lowest mappable address and ending at or
+below `TASK_SIZE`, lines 1205-1207), in ascending order and page-disjoint (no two share a page);
+`PT_GNU_STACK` exactly once and read-write; `PT_PHDR` at most once, agreeing with the mapped header
+table; `PT_TLS` at most once, satisfying `tlsOk`; `PT_PHDR`, `PT_TLS`, `PT_NOTE`, `PT_GNU_EH_FRAME`
+and `PT_GNU_RELRO` rows satisfying `metadataInFile` (inside the file, `p_filesz ≤ p_memsz`);
 `PT_NULL` rows, which are ignored. Any other header refuses the image, in particular `PT_INTERP`, `PT_DYNAMIC` and `PT_GNU_PROPERTY` (on arm64 the
 kernel parses that note and may map code with BTI, lines 979-981; the reader does not model it).
 The entry point lies in the file-backed bytes of an executable segment; its alignment and decoding
@@ -49,10 +50,12 @@ order, whose file range contains `e_phoff`, plus the distance of `e_phoff` into 
 memory at `AT_PHDR` holds the table the reader parsed (`parse_phdr_bytes`).
 
 The loaded image follows the v6.12 `elf_load` page rules NoCompiler's loader model encodes: a
-segment maps whole pages; for a segment with file bytes (`p_filesz ≠ 0`), the bytes of its first
-page before `p_vaddr` and (without BSS) of its last page after the segment come from the file, and
-with BSS the rest of the last file-backed page and every later page read zero; a segment without
-file bytes reads zero on every page it maps. Because segments are page-disjoint, the order in which a loader
+segment maps whole pages (`Segment.loadedByte`). For a segment with file bytes (`p_filesz ≠ 0`),
+a byte of its pages reads the file at the corresponding offset (`p_offset` minus the distance of
+`p_vaddr` into its page, plus the distance from the first page's start), or zero where the file
+has no byte at that offset; this covers the first page before `p_vaddr` and, without BSS, the last
+page after the segment. With BSS, every byte at or past the end of the file-backed bytes reads
+zero. A segment without file bytes reads zero on every page it maps. Because segments are page-disjoint, the order in which a loader
 maps them does not matter (`segmentAt_eq_some_iff`).
 
 ## Where the reader and the kernel still differ
@@ -64,7 +67,7 @@ interpreters, `PT_GNU_PROPERTY`, unknown header types, a missing `PT_GNU_STACK` 
 uses the architecture's default stack permissions) or an executable stack, a second
 `PT_GNU_STACK`, `PT_PHDR` or `PT_TLS` row, a `PT_PHDR` row that
 disagrees with `AT_PHDR` and a `PT_TLS` row that breaks `tlsOk` (the kernel reads neither), a
-metadata row outside the file, `p_flags` bits other than R, W and X (the kernel ignores them),
+metadata row outside the file or with `p_filesz > p_memsz`, `p_flags` bits other than R, W and X (the kernel ignores them),
 empty loads, overlapping or page-sharing or out-of-order loads, writable-and-executable or
 unreadable or read-only-BSS loads, a `p_align` other than 0, 1 or a power of two, or
 `p_vaddr ≢ p_offset (mod p_align)`, a header table not held whole by one load, and an entry outside
@@ -234,8 +237,9 @@ structure Profile where
   userLimit : Nat
   deriving DecidableEq, Repr
 
-/-- A profile describes a 64-bit Linux address space: a page size Linux supports, at least one
-unmapped page at the bottom, page-aligned bounds and addresses below `2^64`. The reader checks it
+/-- A well-formed profile: a page size of 4, 16 or 64 KiB, a lowest mappable address of at least
+one page, both bounds page-aligned, the lowest mappable address below the user limit and the user
+limit below `2^64`. The reader checks it
 (`parse_profile`), so for an accepted image the premise of theorems that take it
 (`LinuxEntry.layout`, `Syscall.maxRwCount_wf`) is discharged from the parse. -/
 structure Profile.WellFormed (p : Profile) : Prop where
@@ -260,7 +264,8 @@ paging, `task_size_max`). -/
 def x86_64Linux : Profile := ⟨62, 4096, 65536, 2 ^ 47 - 4096⟩
 
 /-- `EM_AARCH64`, 4 KiB pages, `vm.mmap_min_addr = 65536`, `TASK_SIZE = 2^48` (`VA_BITS ≥ 48`).
-Images linked for 64 KiB maximum pages also satisfy the 4 KiB rules. -/
+The committed aarch64 fixtures are accepted under this profile and under the 16 and 64 KiB ones
+(`ElfControls.aarch64_images_accepted_16k_64k`). -/
 def aarch64Linux : Profile := ⟨183, 4096, 65536, 2 ^ 48⟩
 
 /-- An arm64 kernel with 16 KiB pages. -/
@@ -396,8 +401,8 @@ def Segment.fault (p : Profile) (size : Nat) (s : Segment) : SegmentFault :=
 
 /-! ## Refusals -/
 
-/-- Why the reader refuses an image. Indices count program-header rows from 0 in file order;
-`overlap` names two consecutive `PT_LOAD` rows. -/
+/-- Why the reader refuses an image. Row diagnostics index program-header rows from 0 in file
+order; `overlap` indexes the list of `PT_LOAD` rows from 0 and names two consecutive entries. -/
 inductive Refusal where
   | badProfile
   | truncated
@@ -576,7 +581,8 @@ def parseWith (p : Profile) (size : Nat) (field : Nat → Nat → Nat) : Except 
   if !tls.all (tlsOk p loads) then throw .badTls
   return ⟨entry, phoff, phnum, address, loads, stack, phdrRow, tls⟩
 
-/-- An accepted image: its bytes, the profile it was read for and its headers. -/
+/-- A file's bytes, a profile and parsed headers. The structure carries no proof of acceptance;
+`parse` returns one only when `parseWith` accepts the bytes under the profile. -/
 structure Image where
   bytes : ByteArray
   profile : Profile
@@ -602,7 +608,8 @@ def Segment.loadedByte (s : Segment) (get : Nat → Option UInt8) (page addr : N
 
 namespace Headers
 
-/-- The segment whose pages contain `addr`. -/
+/-- The first segment, in list order, whose pages contain `addr`, if any. For the headers of a
+successful parse it is the only one (`segmentAt_eq_some_iff`). -/
 def segmentAt (h : Headers) (page addr : Nat) : Option Segment :=
   h.segments.find? (fun s => s.pagesContain page addr)
 
@@ -893,7 +900,8 @@ theorem parseWith_entry {h : Headers} (ok : parseWith p size field = .ok h) :
 
 /-! ### `AT_PHDR` -/
 
-/-- The kernel's `AT_PHDR` is the address of the load `phdrLoad?` selects (0 when there is none). -/
+/-- The kernel's `AT_PHDR` is the address of the load `phdrLoad?` selects plus the distance of
+`phoff` into its file range (`phoff - p_offset + p_vaddr`), and 0 when no load is selected. -/
 theorem linuxPhdrAddr_eq (phoff : Nat) (loads : List Segment) :
     linuxPhdrAddr phoff loads =
       ((phdrLoad? phoff loads).map fun s => phoff - s.fileOffset + s.address).getD 0 := by
@@ -1037,7 +1045,8 @@ is below `2^64` (`parse_pageEnd_lt`). -/
 theorem parse_profile (ok : parse p bytes = .ok img) : p.WellFormed :=
   (parse_facts ok).header.profile
 
-/-- **The header table is the size Linux accepts** (`load_elf_phdrs`). -/
+/-- **The header table of an accepted image** is nonempty, at most 65536 bytes and one profile
+page (the bounds of `load_elf_phdrs`), and inside the file. -/
 theorem parse_phnum (ok : parse p bytes = .ok img) :
     0 < img.headers.phnum ∧ img.headers.phnum * 56 ≤ 65536 ∧ img.headers.phnum * 56 ≤ p.pageSize ∧
       img.headers.phoff + img.headers.phnum * 56 ≤ bytes.size := by

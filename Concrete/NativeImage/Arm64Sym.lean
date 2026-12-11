@@ -123,7 +123,8 @@ theorem frame_ne {S : BitVec 64} {c d : Nat} (hc : c < 2 ^ 64) (hd : d < 2 ^ 64)
 
 /-! ## Frame slots
 
-A store to one frame slot leaves every other slot's bytes, for offsets below `2^64`. -/
+A store at offset `c` from `S` leaves the reads at offsets whose byte ranges are disjoint from the
+store's, each lemma stating its own offset and range bounds below `2^64`. -/
 
 theorem read8_write8_frame {m : Memory} {S : BitVec 64} {x y : Nat} (v : BitVec 8)
     (hx : x < 2 ^ 64) (hy : y < 2 ^ 64) (h : y ≠ x) :
@@ -662,7 +663,8 @@ open Arm64Run (AllReady)
 there is fetched (`codeWord`), not a UDF word and decoded. `codeAt M B tbl` checks a table of
 instructions at offsets from `B`; `AllReady.code` takes the step of one. -/
 
-/-- The instruction decoded at `a` in `M`. -/
+/-- The vendored decode of the word at `a` in `M` when `codeWord` fetches it (aligned, executable)
+and it is outside the UDF space; `none` otherwise, including for a UDF word the decoder accepts. -/
 def decodedAt (M : Memory) (a : BitVec 64) : Option Instr :=
   match codeWord M a with
   | some w => if udfWord w then none else Arm64.decode w

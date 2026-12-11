@@ -52,8 +52,10 @@ abort:  udf   #0                // 0x00000000
 Every word above except `bl`'s relocated offset is fixed. The vendored decoder was run on them in
 this round: `0xd2800808` and `0xd2800bc8` decode to `moveWide W64 MOVZ x8 64` and `… 94`,
 `0xd4000001` to `svc0` (`Arm64Svc.decode_svc0`, proved by `decide +kernel`), `0xd65f03c0` to
-`ret x30`, and `0x00000000` to nothing. When the module is written, each of these becomes a
-`decide +kernel` lemma next to the text, so a change to the text fails the build.
+`ret x30`, and `0x00000000` to nothing. `EntryWords.fixedWords_decode` checks these decodes of
+the fixed words of the Lean stub list by `decide +kernel`, so a change to one of those words that
+changes its decode fails the build; it reads the Lean list, not the rendered text or the assembled
+object. `EntryWords.numbers` equates the stubs' `x8` constants to the model's syscall numbers.
 
 **Who emits what.**
 
@@ -62,17 +64,19 @@ this round: `0xd2800808` and `0xd2800bc8` decode to `moveWide W64 MOVZ x8 64` an
 | `_start` | the entry object (Lean-rendered text, fixed per target) | the kernel, as `e_entry` |
 | `main` | unchanged: the sealed runtime text (LCB lowering or LLVM) | `_start` |
 | `concrete_body` | unchanged: LCB or LLVM | `main` |
-| `write` | the entry object: `write(2)` as a bare `svc` | `concrete_rt_write_all` |
-| `_exit` | the entry object: `exit_group(2)` | the trap arms of `main` |
+| `write` | the entry object: `movz x8, #64; svc #0; ret`, passing its caller's `x0`–`x2` | `concrete_rt_write_all` |
+| `_exit` | the entry object: `movz x8, #94; svc #0`, passing its caller's `x0` as the exit code | the trap arms of `main` |
 | `abort` | the entry object: `udf #0` | the invalid-word arm of `main` |
 
 The assembler and linker stay outside the trust base: they are producers, and R-0754's checker
 reads the final image. It must find, at `e_entry` and at each call target of the runtime, the
 words the entry module's lemmas name, and refuse the image otherwise. "Bytes from our own Lean
 backend" is met in the strongest form available without a Lean ELF writer: the bytes are fixed
-by Lean text, and the only assembler choice, `bl`'s offset, is re-checked in the image. Moving the
-encoding itself into LCB (emitting `.inst` words) would remove nothing from the trust base,
-because the checker re-reads every word either way.
+by Lean text, and the only assembler choice, `bl`'s offset, is for the checker to re-check in the
+image (an obligation of the checker, not yet implemented for arbitrary images; the whole-image
+fixture controls execute the linked `bl` of the four committed images). Moving the encoding itself
+into LCB (emitting `.inst` words) would remove nothing from the trust base, because the planned
+checker re-reads every word either way.
 
 **Contract of the three stubs.** They keep libc's calling convention (arguments in `x0`–`x2`,
 result in `x0`, `x30` the return address), so the sealed callers are correct against them. They
@@ -88,8 +92,8 @@ differ from libc in three places, none visible to the runtime:
   the image theorem carries the obligation that this arm is unreachable (obligation O-IW in the
   [decoder plan](final-image-decoder-plan.md); `RuntimeMatches` alone does not establish it).
   `SIGILL` keeps it distinguishable from every defined outcome (all defined outcomes are exits),
-  and the machine models it as that signal: `Arm64Svc.Step.undefined` takes every UDF word
-  (`0x0000xxxx`) to status `.Signaled 4`, never an exit.
+  and the machine models it as that signal: `Arm64Svc.Step.undefined` takes a running state whose
+  fetched word is a UDF word (`0x0000xxxx`) to status `.Signaled 4`, never an exit.
 
 **Failure of the link instead of a silent libc.** With `-nostdlib`, any symbol neither the body,
 the runtime nor the entry object defines (an LLVM `memcpy`/`memset` lowering, a compiler-rt
@@ -108,8 +112,9 @@ entry docstring):
 2. `256 ≤ w < 256 + n`, `n` the number of diagnostic sites: `main` writes the site's
    newline-terminated line `w - 256` to fd 2 with `concrete_rt_write_all`, then calls
    `_exit(134)`. 134 is `ConcreteSpec.Observe.Observation.status` of `trapped` and `aborted`
-   (ConcreteSpec/Spec/Observation.lean:47), so a trap and the program's own `abort()` are exits
-   with status 134, never a signal. Diagnostics reach fd 2 in program order: there is one line per
+   (ConcreteSpec/Spec/Observation.lean:47), so a trap and the program's own `abort()` end in
+   `_exit(134)`, not in a signal the runtime raises (the `write` before it can still end in
+   `SIGPIPE`, below). Diagnostics reach fd 2 in program order: there is one line per
    run, and the loop writes it front to back.
 3. Any other word: `invalidLine` to fd 2, then `abort` (above), which ends in `SIGILL`. Nothing
    proved so far makes this arm unreachable: `LCBInput.RuntimeMatches` constrains the diagnostic
@@ -123,7 +128,8 @@ entry docstring):
 The sealed loop (`concrete_rt_write_all`) advances by `k` on `k > 0` and stops on `k ≤ 0`.
 
 - **Short writes** are handled: `SvcStep` admits every `k ≤ count` with `k ≤ MAX_RW_COUNT`, `0`
-  included (`WriteOutcome.Allowed`), and on `k > 0` the loop resumes at `p + k`.
+  included (`WriteOutcome.Allowed`), whose `k` delivered bytes are readable, and on `k > 0` the
+  loop resumes at `p + k`.
 - **`EINTR`** is returned by Linux only when a signal handler ran. The entry object installs none.
   `SvcStep` is wider: it admits every `-errno` that `Syscall.ErrnoValid` admits, `EINTR` included.
 - **Permanent failure** (`EBADF`, `ENOSPC`, `EAGAIN` on a full non-blocking pipe or when a
@@ -131,10 +137,12 @@ The sealed loop (`concrete_rt_write_all`) advances by `k` on `k > 0` and stops o
   the loop; the process then exits 134 with a truncated line (`RunControls.trap_epipe_possible` and
   `RunControls.trap_eagain_possible` run the `trap` image's write returning `-EPIPE` and `-EAGAIN`:
   stderr empty, exit 134).
-- **`SIGPIPE`.** With no libc, `SIGPIPE` keeps its default disposition, so a `write` to a pipe or
-  socket whose reader has closed kills the process with signal 13 before `_exit(134)` is reached.
-  `SvcStep.sigpipe` models it, after a delivered prefix of the buffer, possibly empty
-  (`RunControls.trap_sigpipe_possible`, `trap_sigpipe_prefix_possible`).
+- **`SIGPIPE`.** The entry object installs no handler, so under the default disposition a `write`
+  to a pipe or socket whose reader has closed kills the process with signal 13 before `_exit(134)`
+  is reached. `SvcStep.sigpipe` admits a `SIGPIPE` successor at every `write`, with no premise on
+  the descriptor or the disposition, after a delivered readable prefix of the buffer of length at
+  most `count` and `MAX_RW_COUNT`, possibly empty (`RunControls.trap_sigpipe_possible`,
+  `trap_sigpipe_prefix_possible`).
 - **Blocking.** A blocking write to a full pipe nobody reads never returns. `SvcStep` has
   completion and `SIGPIPE` outcomes at a `write` and no waiting transition, so blocking is outside
   the model's executions.
@@ -144,8 +152,11 @@ both conditional is a
 [writer-applied coordinator default](../decisions.md#decided-2026-12-10-stderr-ready-premise).
 The trap claim is conditional on the launch premise `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.
 The write loop's theorem is `Arm64WriteAll.writeAllCall_sound`, stated with its premises in its documentation.
-`RunControls` proves, for each committed image, that every execution satisfying the premise exits
-with the expected status and streams. Slice 0 adds no `sigaction` call to the entry object.
+For each of the four committed freestanding aarch64 images and its fixed fixture launch,
+`RunControls` proves that executions satisfying the premise take at most a fixed number of steps, a
+running state they reach has a step satisfying it, every stopped state they reach exited with the
+expected status and streams, and one of them stops. Slice 0 adds no `sigaction` call to the entry
+object.
 
 The qualification launcher runs a compiled image through `child` and `harnessChild`
 (nix/QualifyPolicy.lean:10-12, nix/PolicyHarness.lean:8-12), which use `IO.Process.output`: fd 2
