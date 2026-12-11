@@ -22,6 +22,7 @@ import Concrete.SourceCoreRefinement
 import Concrete.Memory.ReferenceSSAStage
 import Concrete.Slice0EndToEnd
 import Concrete.Driver.Refines
+import Concrete.Driver.BytesRefines
 import Concrete.Premises.Statements
 import Concrete.Driver.Slice0Registration
 
@@ -96,6 +97,10 @@ theorem registeredMemorySSA_refines {slice : Slice} {profile : Concrete.Interfac
     ((Concrete.Memory.ReferenceSSA.buildSSA_validated passes producer).1 memory ssa handoff ran).2.1.2.2.2.2.2.2
 
 example : Slice0SourceToLCB := Concrete.Slice0EndToEnd.registered_refines
+
+example : Slice0BytesToLCB := Concrete.Driver.bytes_refines
+
+example : Slice0BytesLLVMRealizes := Concrete.Driver.bytes_realizes_llvm
 
 /-- Coverage is indexed by projection name so the gate can compare it with
 every field of the sealed Registry, including the intra-IR pipelines. -/
@@ -267,6 +272,9 @@ def theorems : List Lean.Name := [
   ``Concrete.Lex.decimal_prefixed_refused,
   ``Concrete.Lex.integerLiteral_complete,
   ``Concrete.Lex.integerLiteral_unique,
+  -- The source-byte roots (R-0760): the driver theorems from the bytes `concrete build` reads.
+  ``Concrete.Driver.bytes_refines,
+  ``Concrete.Driver.bytes_realizes_llvm,
   -- F30 representation correspondences: retain all existing headlines and audit the bridge too.
   ``Concrete.BIR.ScalarBridge.fromCore_toCore,
   ``Concrete.BIR.ScalarBridge.toCore_fromCore,
