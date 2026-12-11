@@ -613,7 +613,7 @@ theorem exec_mov (d m : BitVec 5) :
   simp only [execInstWithSvc, execLogicalShift, evalLogical, State.readReg, State.writeReg,
     shiftVal, shift64, Nat.zero_mod, BitVec.shiftLeft_zero, readReg64_xzr, BitVec.zero_or, Bool.false_eq_true, ↓reduceIte]
 
-/-- `cset wd, c` (`csinc wd, wzr, wzr, !c`): `wd` is `1` when `c` holds, else `0`. -/
+/-- `csinc wd, wzr, wzr, c` (`cset wd, !c`): `wd` is `0` when `c` holds, else `1`. -/
 theorem exec_cset (d : BitVec 5) (c : CondCode) :
     execInstWithSvc h (.condSelect .W32 .CSINC (.gpr d) .xzr .xzr c) s =
       (s.writeReg64 (.gpr d) (if ConditionHolds c s.pstate then 0#64 else 1#64)).advancePC := by

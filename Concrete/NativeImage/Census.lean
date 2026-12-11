@@ -14,10 +14,11 @@ slice-0 fixture image, the encoding forms that occur in its code, with their cou
 - **Reachable**: the instructions reached from the entry point by direct control flow (fall
   through, direct jumps, branches and calls), with every address constant also a root: the
   addresses the reachable code computes from its encoding (`rip`-relative operands, absolute
-  immediates, `adr`, `adrp` + `add`) and every pointer-sized word of the loaded file bytes, where
-  one of them is an instruction's address. Indirect transfers are listed; their targets are assumed
-  to be among those constants, which is what the checker's ISA model must establish (it will
-  compute reachability from the semantics). A direct target that is not an instruction boundary is
+  immediates, `adr`, `adrp` + `add`) and every 8-byte-aligned word of the loaded file bytes, where
+  one of them is an instruction's address. Indirect jumps and calls are listed, and their targets
+  are assumed to be among those constants; a return's target is assumed to be the instruction after
+  a call, which the closure follows from every call (`Insn.successors`). Both are what the
+  checker's ISA model must establish (it will compute reachability from the semantics). A direct target that is not an instruction boundary is
   reported as stray, and the census check fails on it.
 
 The census reads code only through the proved reader's instruction fetch (`Image.codeByte`,
@@ -28,8 +29,9 @@ fall-through path within its block, and `unknown` otherwise.
 
 Census tooling: no theorem trusts the decoders. `scripts/checks/compiler/native_image_census.lean`
 renders the census, compares it with the committed goldens under `tests/golden/native_image/`,
-cross-checks the decoders against `llvm-objdump`, and checks the committed images against a fresh
-build of the current tree.
+cross-checks the decoders against `llvm-objdump`, and, on a host that builds a census target,
+checks the committed images against a fresh build of the current tree (on other hosts it skips that
+step, and each target's nix-package job builds and compares its images).
 -/
 
 namespace Concrete.NativeImage.Census
@@ -141,8 +143,9 @@ structure Code where
 structure Reach where
   /-- Addresses of the reachable instructions. -/
   reachable : AddrSet
-  /-- Roots other than the entry: code constants of reachable instructions and data words that are
-  instruction addresses. -/
+  /-- The number of distinct addresses among the data words that are instruction addresses and the
+  reachable instructions' code constants that are instruction addresses (the entry is counted when
+  it is one of them). -/
   roots : Nat
   /-- Direct targets that are not instruction boundaries. -/
   stray : List Nat

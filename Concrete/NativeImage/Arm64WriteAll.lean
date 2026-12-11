@@ -16,7 +16,8 @@ loop once, for every schedule, by following the vendored evaluator on symbolic s
   decoder returns them, at their offsets from the entry; the `bl` to `write` is a parameter.
   `writeStub` is the `write` stub, `exitCall` and `exitStub` the return path to `_exit`.
 - `Body`: a table checked in memory with an aligned stack frame; `Body.inst`, `Body.ldr64`, … take
-  one step of an instruction of it on a symbolic state (`inst_at`, `exit_at` without a frame).
+  one step of an instruction of it on a symbolic state (`inst_at`, `exit_at` take the code table and
+  the frame as separate premises, without `Body`'s stack alignment).
 - `LlvmHead`, `LcbHead`: the loop head with `j` of the `n` bytes delivered: the frame slots holding
   `buf + j`, `n - j` and the return address, the trace extended by the first `j` bytes.
 - `llvm_iter`, `lcb_iter`: one iteration, from the head at `j < n`, for every count `k` the premise

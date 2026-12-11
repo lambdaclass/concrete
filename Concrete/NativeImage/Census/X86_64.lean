@@ -17,8 +17,11 @@ encoding, and its effect on `rax` (the system-call number register).
 This is census tooling, not the checker's decoder: it fixes the ISA subset from data before a model
 is written. Nothing here is trusted by a theorem, and the census check cross-checks its instruction
 boundaries, its unknown encodings and its forms against `llvm-objdump`. Encodings outside the
-tables (VEX, EVEX, XOP, 3DNow!, invalid opcodes) are reported as `undecoded`, one byte at a time,
-so the census never hides them.
+tables (VEX, EVEX, XOP, 3DNow!, and the opcodes the one-byte and two-byte tables leave out) are
+reported as `undecoded`, one byte at a time. The tables do not check every encoding: every
+`0F 38` and `0F 3A` opcode is named, and so is a group opcode with an unallocated `ModRM.reg` digit
+(such as `FF /7`); inside the executable sections the cross-check refuses a census that names a
+word `llvm-objdump` prints as `(bad)` or `<unknown>`.
 -/
 
 namespace Concrete.NativeImage.Census.X86_64
@@ -205,7 +208,7 @@ def flowOf (map : Map) (op : Nat) (reg : Nat) (next imm n : Nat) : Flow :=
 
 /-- Opcodes that read or write `rax` without naming it in `ModRM`: the accumulator forms of the ALU
 group, `cwde`/`cdq`, `lahf`, `moffs` moves, string and port I/O, `xlat`, `mul`/`div`; `syscall`,
-`rdtsc`, `rdmsr`, `rdpmc`, `sysenter`, `cpuid`, `cmpxchg`, `cmpxchg8b`; and every register form of
+`rdtsc`, `rdmsr`, `rdpmc`, `sysenter`, `getsec`, `cpuid`, `cmpxchg`, `cmpxchg8b`; and every register form of
 `0f 01` (`monitor`, `mwait`, `xgetbv`, `rdpkru`, `wrpkru`, `rdtscp`, ...). -/
 def implicitRax (map : Map) (op : Nat) (m : Option ModRM) : Bool :=
   let reg := (m.map ModRM.reg).getD 0
@@ -213,7 +216,7 @@ def implicitRax (map : Map) (op : Nat) (m : Option ModRM) : Bool :=
   | .one => (op < 0x40 && (op % 8 = 4 || op % 8 = 5)) || op ∈ [0x98, 0x99, 0x9e, 0x9f, 0xa0, 0xa1,
       0xa2, 0xa3, 0xa8, 0xa9, 0xaa, 0xab, 0xac, 0xad, 0xae, 0xaf, 0xd7, 0xe4, 0xe5, 0xe6, 0xe7,
       0xec, 0xed, 0xee, 0xef, 0x6c, 0x6d] || ((op = 0xf6 || op = 0xf7) && 4 ≤ reg)
-  | .twoByte => op ∈ [0x05, 0x31, 0x32, 0x33, 0xa2, 0xb0, 0xb1, 0x34] || (op = 0xc7 && reg = 1) ||
+  | .twoByte => op ∈ [0x05, 0x31, 0x32, 0x33, 0xa2, 0xb0, 0xb1, 0x34, 0x37] || (op = 0xc7 && reg = 1) ||
       (op = 0x01 && m.map ModRM.md == some 3)
   | _ => false
 
@@ -233,9 +236,11 @@ def byteRm (map : Map) (op : Nat) : Bool :=
   | .twoByte => (0x90 ≤ op && op < 0xa0) || op == 0xb6 || op == 0xbe
   | _ => false
 
-/-- Two-byte SSE opcodes whose `ModRM.reg` names an XMM register, never a general register (with
-any of the `66`, `f2`, `f3` prefixes). Excluded are those whose `reg` is a general register
-(`cvttss2si`/`cvtss2si` `2c`/`2d`, `movmskps` `50`, `pextrw` `c5`, `pmovmskb` `d7`). -/
+/-- Two-byte opcodes whose `ModRM.reg` names an XMM register (with any of the `66`, `f2`, `f3`
+prefixes), or a general register the instruction only reads: `78`/`79` without a prefix are
+`vmread`/`vmwrite`, whose `reg` is a source. Excluded are those whose `reg` is a general register
+the instruction writes (`cvttss2si`/`cvtss2si` `2c`/`2d`, `movmskps` `50`, `pextrw` `c5`,
+`pmovmskb` `d7`). -/
 def xmmReg (map : Map) (op : Nat) : Bool :=
   map == .twoByte && ((0x10 ≤ op && op < 0x18) || op ∈ [0x28, 0x29, 0x2a, 0x2b, 0x2e, 0x2f] ||
     (0x51 ≤ op && op < 0x80 && op != 0x77) || op == 0xc2 || op == 0xc6 ||

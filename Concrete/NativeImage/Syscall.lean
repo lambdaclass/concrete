@@ -7,7 +7,7 @@ The owner's [2026-12-10 decision](../../docs/decisions.md#decided-2026-12-10-lib
 slice 0's checked Linux images no libc: a Concrete-owned `_start` makes exactly two system calls,
 `write` and `exit_group`. This file is the part of their model that does not depend on the ISA,
 shared by every Linux architecture `LinuxEntry` knows (`Arch`); `Concrete.NativeImage.Arm64Svc`
-binds it to AArch64's `svc #0`, and the x86-64 port binds it to `syscall`.
+binds it to AArch64's `svc #0`; no binding to x86-64's `syscall` exists yet.
 
 - `decode` reads a raw call (the number register and the first three argument registers, as
   unsigned 64-bit values) as a `Call`, at the widths Linux gives them: the number is the low 32
@@ -30,11 +30,13 @@ binds it to AArch64's `svc #0`, and the x86-64 port binds it to `syscall`.
 Not modelled: a signal delivered from outside the process, at any instruction; a signal a `write`
 itself generates other than `SIGPIPE`, such as `SIGXFSZ` with its default disposition when the
 write starts at the file's `RLIMIT_FSIZE` limit (the ISA binding's only signal outcome at a `write`
-is `SIGPIPE`); and a call that blocks forever (the ISA binding has no waiting transition, so such a
-call is outside the model's executions). Apart from those, that this model admits every outcome
-these two calls have on Linux v6.12 for a single-threaded process (it admits some Linux never
-produces, such as `k = 0` for a positive count on most files) is the process-model fidelity premise
-R-0754 names, not a theorem.
+is `SIGPIPE`); a seccomp filter or a `ptrace` tracer, which can make either call fail, kill the
+process or change its arguments or result (`exit_group` has one outcome here, the exit); and a call
+that blocks forever (the ISA binding has no waiting transition, so such a call is outside the
+model's executions). Apart from those, that this model admits every outcome these two calls have
+on Linux v6.12 for a single-threaded process (it admits some Linux never produces, such as `k = 0`
+for a positive count on most files) is the process-model fidelity premise R-0754 names, not a
+theorem.
 
 Sources (tag `v6.12`): the generic system-call table `include/uapi/asm-generic/unistd.h`
 (`__NR_write` 64, `__NR_exit_group` 94, used by arm64), x86-64's

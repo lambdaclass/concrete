@@ -8,8 +8,13 @@ encoding index of the Arm Architecture Reference Manual (DDI 0487, section C4.1)
 instruction class and keeps the fields that select the instruction within it (`sf`, `opc`, `op`,
 `S`, `size`, `V`, `L`, the addressing mode, shift and extend types, the system-register or hint
 encoding, the exception-generating immediate). Register numbers and immediate operands are dropped.
-SIMD and floating-point data-processing words are named by the word with `Rd` and `Rn` cleared,
-which over-splits them but never merges two instructions.
+SIMD and floating-point data-processing words are named by the word with bits 9..0 (the `Rd` and
+`Rn` positions) cleared. That over-splits most of them, but it merges the instructions whose
+selecting bits lie in those positions, such as `fcmp`, `fcmpe` and their compare-with-zero forms,
+or `fccmp` and `fccmpe`. The census check refuses a form whose words in an image `llvm-objdump`
+prints with mnemonics of two instructions (`scripts/checks/compiler/native_image_census.lean`,
+`formsFunctional`), which catches `fcmp` with `fcmpe`, but not `fcmp` with a register and with
+zero, which print alike.
 
 This is census tooling, not the checker's decoder, and nothing here is trusted by a theorem. A
 class function returns `none` for the unallocated encodings it checks for: the unallocated and SVE
@@ -17,7 +22,7 @@ top-level groups, `udf` with a nonzero upper half, `opc = 01` and 32-bit `hw ≥
 system words outside the hint, barrier, PSTATE, `sys` and system-register forms, and the load/store
 and register data-processing combinations no class covers. Such words are reported as
 `unknown <word>` and counted as undecoded. The classes do not check every field, so some
-unallocated words still get a class name: exception-generation words with unallocated
+unallocated words still get a class name, among them exception-generation words with unallocated
 `opc`/`op2`/`LL`, unconditional-branch-register words with unallocated `opc`/`op2`/`op3`/`op4`,
 load/store words with unallocated `size`/`opc` combinations, and every `simd.fp` word. The census
 check catches each of those in an image: inside the executable sections it requires the census to

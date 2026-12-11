@@ -48,11 +48,13 @@ structure Insn where
   length : Nat
   /-- The encoding form: opcode and selecting fields, operands dropped. -/
   form : String
-  /-- The decoder's tables know the encoding (false for undecoded and unallocated encodings). -/
+  /-- The decoder's tables name the encoding (false for the words they do not decode; some
+  unallocated encodings are still named, as each decoder's module header states). -/
   known : Bool
   flow : Flow
-  /-- Addresses the instruction computes from its encoding alone (PC-relative operands, absolute
-  immediates): candidate code addresses reached through registers or memory. -/
+  /-- Addresses the instruction computes from its encoding (PC-relative operands, absolute
+  immediates) and, for an AArch64 `add` after `adrp`, from the page an earlier `adrp` loaded:
+  candidate code addresses reached through registers or memory. -/
   constants : List Nat
   number : NumberEffect
   deriving Repr, Inhabited

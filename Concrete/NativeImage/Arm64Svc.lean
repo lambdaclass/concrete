@@ -14,7 +14,8 @@ reads them (`x8`'s low 32 bits the number, `x0`–`x2` the arguments; `Syscall.d
 - `write(fd, buf, count)`: either an allowed return (`Syscall.WriteOutcome.Allowed`), which
   delivers the bytes the process can read at `buf` (`readable`, `Syscall.Delivers`), appends one
   `TraceEvent.writeByte (OutputStream.ofFd fd)` per byte to the trace, puts the return word in
-  `x0` and advances the program counter, nothing else changing (`write_frame`); or the process is
+  `x0` and advances the program counter (`afterWrite`; `write_frame` states the memory, status,
+  stack pointer and other general registers unchanged); or the process is
   killed by `SIGPIPE` (`SvcStep.sigpipe`: status `.Signaled 13`) after delivering a prefix of the
   buffer, possibly empty, as Linux does for a pipe or socket whose last reader closes, when the
   signal has its default disposition: `pipe_write` can copy part of the buffer, wait for room, and
@@ -37,32 +38,35 @@ executable word at the program counter, then
   (`inDomain`): the whole system-instruction class (`systemClass`: exception generation, hints,
   barriers, system-register moves, `DC ZVA`, `UDF`) is outside it except the allow-list
   (`systemAllowed`: only `NOP`). So `brk` (which the vendored evaluator turns into `.Exited 101` or
-  `.Halted`, where Linux delivers `SIGTRAP`), `hlt`, `svc #imm` with `imm ≠ 0`, `WFI`, `DC ZVA`
+  `.Halted`, where Linux delivers `SIGTRAP`), `svc #imm` with `imm ≠ 0`, `WFI`, `DC ZVA`
   (64 bytes in the vendored model, `4 << DCZID_EL0.BS` on the CPU), `MRS Xt, DCZID_EL0` and the
-  barriers have no successor (`outside_no_step`). A vendored `udf` is the exception: the decoder
+  barriers have no successor (`outside_no_step`); `hlt`, which the vendored decoder refuses, has
+  none either. A vendored `udf` is the exception: the decoder
   reads only UDF words as `udf` (`0x0000xxxx` less `0`), so its step is the `SIGILL` above, taken
   before decoding, never the vendored evaluator's.
 
-A fetch that fails, a word the decoder refuses and an instruction outside the domain have no
-successor. Such a state is stuck: the checker's theorem must prove no run reaches one
+A fetch that fails, a word the decoder refuses other than the UDF word `0` (which takes the
+`SIGILL` step: `udfWord` is tested before decoding), and an instruction outside the domain other
+than `svc #0` have no successor. Such a state is stuck: the checker's theorem must prove no run reaches one
 (`docs/proposals/final-image-decoder-plan.md`, `RunsRefine`'s safety clause), so the relation never
 gives such an instruction an outcome Linux does not have.
 
 Linking to the process model of `LinuxEntry`: `Agrees` relates its entry state to a vendored
-`State`, `ofEntry` builds one for every entry state (`ofEntry_agrees`), and for an accepted image and
-an admissible launch the program counter and stack pointer are the entry state's
-(`launch_pc_sp`), and in every state whose memory agrees with the entry state's on the executable
+`State`, `ofEntry` builds one for every entry state whose program counter and stack pointer are
+below `2^64` (`ofEntry_agrees`), and for an accepted image and an admissible launch the entry
+state's program counter and stack pointer are below `2^64` (`launch_pc_sp`), and in every state whose memory agrees with the entry state's on the executable
 bytes (`CodeAgrees`) the instruction the machine
 fetches at an aligned image address is the word the ELF reader fetches from the file there
 (`fetch_image`).
 
-Not modelled: signals sent from outside the process, a signal a `write` itself generates other than
-`SIGPIPE` (such as `SIGXFSZ`, default disposition, at the file's `RLIMIT_FSIZE` limit: `SvcStep`'s only signal outcome at a
-`write` is `SvcStep.sigpipe`), other threads, a call that blocks forever (the relation has no
-waiting transition), what Linux does on a fetch fault, and `svc` with a nonzero
-immediate (Linux treats any immediate as a system call; here it
-is outside the domain, which is stricter). Whether this relation admits every behavior Linux has
-is the process-model fidelity premise R-0754 names.
+Not modelled: signals sent from outside the process; a signal a `write` itself generates other
+than `SIGPIPE`, such as `SIGXFSZ` with its default disposition at the file's `RLIMIT_FSIZE` limit
+(`SvcStep`'s only signal outcome at a `write` is `SvcStep.sigpipe`); a seccomp filter or a `ptrace`
+tracer; other threads; a call that blocks forever (the relation has no waiting transition); what
+Linux does on a fetch fault; what it does on a data-access fault (the vendored evaluator stops with
+an `.Exception` status where Linux delivers `SIGSEGV` or `SIGBUS`); and `svc` with a nonzero
+immediate (Linux treats any immediate as a system call; here it is outside the domain, which is
+stricter). Whether this relation admits every behavior Linux has, apart from those, is the process-model fidelity premise R-0754 names.
 -/
 
 namespace Concrete.NativeImage.Arm64Svc
@@ -144,8 +148,8 @@ def fetch (s : State) : Option (BitVec 32) :=
 def udfWord (w : BitVec 32) : Bool := w.toNat < 2 ^ 16
 
 /-- **The system-instruction class** of the vendored syntax: A64's "branches, exception generating
-and system instructions" group less its branches. Exception generation (`svc`, `brk`, `hlt`:
-`.system`), hints (`.nop` is `HINT #0`; `.hint` every other, among them `WFI`, `WFE`, `YIELD`,
+and system instructions" group less its branches, as far as the vendored decoder reads it.
+Exception generation (`svc`, `brk`: `.system`; the decoder reads no other, so `hlt` is refused), hints (`.nop` is `HINT #0`; `.hint` every other, among them `WFI`, `WFE`, `YIELD`,
 `SEV`, `PACIASP`, `BTI`), barriers and `CLREX` (`.barrier`), system-register moves (`MRS`, `MSR`:
 `.sysReg`, among them `MRS Xt, DCZID_EL0`), `DC ZVA` (`.dcZva`), and the permanently undefined
 `UDF` (`.udf`). Their vendored semantics fix what Linux and the CPU leave open (a `DC ZVA` block of
@@ -221,7 +225,9 @@ theorem write_step {page : Nat} {s s' : State} {fd buf count : Nat} (h : SvcStep
   | exitGroup hc' => rw [hc] at hc'; cases hc'
   | refuse hc' => rw [hc] at hc'; cases hc'
 
-/-- `write` changes only the trace, `x0` and the program counter. -/
+/-- `write` keeps the memory, status and stack pointer, advances the program counter by 4, puts the
+return word in `x0` and keeps every other general register. The statement says nothing of the
+other fields of `State`; `afterWrite`'s definition changes only the trace besides these. -/
 theorem write_frame (s : State) (fd : Nat) (bytes : List UInt8) (o : WriteOutcome) :
     let s' := afterWrite s fd bytes o
     s'.mem = s.mem ∧ s'.status = s.status ∧ s'.sp = s.sp ∧ s'.pc = s.pc + 4#64 ∧
@@ -343,8 +349,7 @@ theorem exit_step {page : Nat} {s s' : State} {code : Nat} (h : SvcStep page s s
     · cases e; rfl
   | refuse hc' => rw [hc] at hc'; cases hc'
 
-/-- A step of the machine at `svc #0` is a `SvcStep`; any other instruction never reaches a
-system-call handler. -/
+/-- A step of the machine at `svc #0` is a `SvcStep` from a running state, and conversely. -/
 theorem step_svc_iff {page : Nat} {s s' : State} {w : BitVec 32} (hf : fetch s = some w)
     (hu : udfWord w = false) (hd : Arm64.decode w = some svc0) :
     Step page s s' ↔ s.status = .Running ∧ SvcStep page s s' := by
@@ -394,7 +399,7 @@ theorem decode_udfWord {w : BitVec 32} (h : udfWord w = true) :
 /-- **An instruction outside the domain has no step**: at a state whose fetched word the vendored
 decoder reads as an instruction outside the checked Linux domain, other than `svc #0` (its own rule)
 and a vendored `udf` (a UDF word: `SIGILL`), the machine has no step. So no `brk` exits (which the
-vendored evaluator alone turns into `.Exited 101` or `.Halted`), and no `hlt`, `svc #imm` with
+vendored evaluator alone turns into `.Exited 101` or `.Halted`), and no `svc #imm` with
 `imm ≠ 0`, `WFI`, `DC ZVA`, `MRS`, `MSR` or barrier runs. -/
 theorem outside_no_step {page : Nat} {s s' : State} {w : BitVec 32} {i : Instr}
     (hf : fetch s = some w) (hd : Arm64.decode w = some i) (hdom : inDomain i = false)

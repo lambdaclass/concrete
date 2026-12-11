@@ -36,9 +36,9 @@ with `p_vaddr ≡ p_offset` modulo the page size, with `p_filesz ≤ p_memsz`, m
 lowest mappable address and ending at or below `TASK_SIZE` (lines 1205-1207), in ascending order
 and page-disjoint (no two share a page); `PT_GNU_STACK` exactly once and read-write; `PT_PHDR` at
 most once, agreeing with the mapped header table; `PT_TLS` at most once, with its initialization
-image inside a load's file bytes, a power-of-two alignment that its address meets, and sizes that
-cannot overflow; `PT_NOTE`, `PT_GNU_EH_FRAME` and `PT_GNU_RELRO` inside the file. Any other header
-refuses the image, in particular `PT_INTERP`, `PT_DYNAMIC` and `PT_GNU_PROPERTY` (on arm64 the
+image inside a load's file bytes, an alignment of 0, 1 or a power of two that its address meets,
+and sizes that cannot overflow; `PT_NOTE`, `PT_GNU_EH_FRAME` and `PT_GNU_RELRO` inside the file;
+`PT_NULL` rows, which are ignored. Any other header refuses the image, in particular `PT_INTERP`, `PT_DYNAMIC` and `PT_GNU_PROPERTY` (on arm64 the
 kernel parses that note and may map code with BTI, lines 979-981; the reader does not model it).
 The entry point lies in the file-backed bytes of an executable segment; its alignment and decoding
 belong to the target's ISA.
@@ -49,9 +49,10 @@ order, whose file range contains `e_phoff`, plus the distance of `e_phoff` into 
 memory at `AT_PHDR` holds the table the reader parsed (`parse_phdr_bytes`).
 
 The loaded image follows the v6.12 `elf_load` page rules NoCompiler's loader model encodes: a
-segment maps whole pages, the bytes of its first page before `p_vaddr` and (without BSS) of its
-last page after the segment come from the file, and with BSS the rest of the last file-backed page
-and every later page read zero. Because segments are page-disjoint, the order in which a loader
+segment maps whole pages; for a segment with file bytes (`p_filesz ≠ 0`), the bytes of its first
+page before `p_vaddr` and (without BSS) of its last page after the segment come from the file, and
+with BSS the rest of the last file-backed page and every later page read zero; a segment without
+file bytes reads zero on every page it maps. Because segments are page-disjoint, the order in which a loader
 maps them does not matter (`segmentAt_eq_some_iff`).
 
 ## Where the reader and the kernel still differ
@@ -65,7 +66,7 @@ uses the architecture's default stack permissions) or an executable stack, a sec
 disagrees with `AT_PHDR` and a `PT_TLS` row that breaks `tlsOk` (the kernel reads neither), a
 metadata row outside the file, `p_flags` bits other than R, W and X (the kernel ignores them),
 empty loads, overlapping or page-sharing or out-of-order loads, writable-and-executable or
-unreadable or read-only-BSS loads, non-power-of-two `p_align` or
+unreadable or read-only-BSS loads, a `p_align` other than 0, 1 or a power of two, or
 `p_vaddr ≢ p_offset (mod p_align)`, a header table not held whole by one load, and an entry outside
 the executable file bytes.
 
@@ -234,8 +235,9 @@ structure Profile where
   deriving DecidableEq, Repr
 
 /-- A profile describes a 64-bit Linux address space: a page size Linux supports, at least one
-unmapped page at the bottom, page-aligned bounds and addresses below `2^64`. The reader checks it,
-so no theorem takes it as a premise (`parse_profile`). -/
+unmapped page at the bottom, page-aligned bounds and addresses below `2^64`. The reader checks it
+(`parse_profile`), so for an accepted image the premise of theorems that take it
+(`LinuxEntry.layout`, `Syscall.maxRwCount_wf`) is discharged from the parse. -/
 structure Profile.WellFormed (p : Profile) : Prop where
   pageSize : p.pageSize = 4096 ∨ p.pageSize = 16384 ∨ p.pageSize = 65536
   firstPageUnmapped : p.pageSize ≤ p.minAddress
@@ -520,7 +522,7 @@ def Segment.holdsImage (s : Segment) (t : Phdr) : Bool :=
 
 /-- The `PT_TLS` rules: its image lies in a load's file bytes, it describes no more file bytes than
 memory bytes, its alignment is 0, 1 or a power of two that its address meets, and its size plus
-alignment stays below the user limit (so the start-up code's size arithmetic cannot wrap). -/
+alignment is at most the user limit (so the start-up code's size arithmetic cannot wrap). -/
 def tlsOk (p : Profile) (loads : List Segment) (t : Phdr) : Bool :=
   decide (t.filesz ≤ t.memsz ∧ t.memsz + t.align ≤ p.userLimit) &&
     (decide (t.align ≤ 1) || (isPow2 t.align && t.vaddr % t.align == 0)) &&
@@ -823,7 +825,7 @@ theorem parseWith_facts {h : Headers} (ok : parseWith p size field = .ok h) :
                   ?_, ?_, ?_, ?_, ?_⟩ <;> simp_all
         · simp at ok
 
-/-- The header table of an accepted image, and its scan. -/
+/-- The segments of an accepted image are the `PT_LOAD` rows of its header table, in file order. -/
 theorem parseWith_segments {h : Headers} (ok : parseWith p size field = .ok h) :
     h.segments = (rows field (field 32 8) (field 56 2)).filterMap Phdr.load? :=
   (parseWith_facts ok).segments

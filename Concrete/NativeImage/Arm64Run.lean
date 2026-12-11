@@ -159,7 +159,8 @@ Two parts of the launch assumption are outside this per-step definition:
   blocks forever is outside the model's executions (no step of the relation waits at it), and this
   per-step definition does not mention it; the launch assumption excludes it. `AllReady`'s clause
   that every running state has a step satisfying the premise is not this assumption: theorems
-  prove it about the relation (`AllReady.write2` at a `write`).
+  prove it about the relation (`AllReady.write2` at a `write` to fd 2 of `0 < count ≤ MAX_RW_COUNT`
+  readable bytes).
 - *External signals.* The launch assumes that no signal is sent to the process from outside it.
   The relation models no externally delivered signal, so this is the relation's scope, not a
   conjunct of the definition.
@@ -297,8 +298,9 @@ theorem undefined {w : BitVec 32} (run : s.status = .Running) (hf : fetch s = so
   | inst _ hf' hu' => rw [hf] at hf'; cases hf'; rw [hu] at hu'; cases hu'
   | undefined => exact stop (by nofun) hp
 
-/-- **A `write` to fd 2 under the premise**: one branch for every count `k`, `0 < k ≤ count`, the
-first `k` bytes delivered; full delivery is one of them, so a step exists. -/
+/-- **A `write` to fd 2 under the premise**, of `0 < count ≤ MAX_RW_COUNT` readable bytes: one
+branch for every count `k`, `0 < k ≤ count`, the first `k` bytes delivered; full delivery is one of
+them, so a step exists. -/
 theorem write2 {w : BitVec 32} {buf count : Nat} {bytes : List UInt8} (run : s.status = .Running)
     (hf : fetch s = some w) (hu : udfWord w = false) (hd : Arm64.decode w = some svc0)
     (hc : call s = some (.write 2 buf count)) (hpos : 0 < count)
@@ -327,7 +329,8 @@ end AllReady
 inductive WritePolicy where
   /-- Deliver the whole buffer and return its length. -/
   | full
-  /-- Deliver at most this many bytes, and at least one if the call asks for any (a short write). -/
+  /-- Deliver `min (max k 1) count` bytes: at most `k` when `0 < k`, and one when `k = 0` and the
+  call asks for any (a short write). -/
   | upTo (k : Nat)
   /-- Fail with this `errno`, delivering nothing. -/
   | failed (errno : Nat)
@@ -359,7 +362,8 @@ def svcNext (page : Nat) (pol : WritePolicy) (s : State) : Option State :=
   | none => some (noSyscalls s)
 
 /-- The successor `next` takes: none once the process stops running, at a fetch that fails, at a
-word the vendored decoder refuses, or at an instruction outside the domain. -/
+word other than a UDF word that the vendored decoder refuses, or at an instruction outside the
+domain other than `svc #0`. -/
 def next (page : Nat) (pol : WritePolicy) (s : State) : Option State :=
   if s.status = .Running then
     match fetch s with
@@ -434,8 +438,8 @@ theorem next_step {page : Nat} {pol : WritePolicy} {s s' : State} (h : next page
             · cases h
   · cases h
 
-/-- The policies under which every `write` to fd 2 makes progress: full delivery and short writes
-of at most `k` (and at least one) bytes. -/
+/-- The policies under which every `write` to fd 2 makes progress: full delivery and `upTo`'s short
+writes (`min (max k 1) count` bytes). -/
 def WritePolicy.progress : WritePolicy → Bool
   | .full | .upTo _ => true
   | .failed _ | .sigpipeAfter _ => false
