@@ -4,7 +4,8 @@ Status: working plan for the B1 spec increment. It is not a decision record. Spe
 the slice 1 compiler work waits for R-0744's checker-first design reviews and the gates in
 [the before-slice-1 agreement](../decisions.md#decided-2026-12-06-before-slice1).
 
-Base: `main` at `b5f9e9fc`. Line numbers refer to that revision unless a row says otherwise.
+Base: `main` at `b5f9e9fc`. Line numbers refer to that revision unless a row says otherwise. Rows
+marked *this branch* cite files added or changed on `wip/slice1-spec`, by name rather than line.
 
 Sources read: ROADMAP slice table row 1 (`ROADMAP.md:360`), phase row B1 (`ROADMAP.md:286`) and
 every R-id it lists, R-0603 (`ROADMAP.md:670`), R-0425 (`ROADMAP.md:706`), R-0499
@@ -24,18 +25,18 @@ The grammar delta is the approved one; no spelling below is changed or questione
 
 | Obligation | Status | Where |
 |---|---|---|
-| Slice 1 grammar productions (struct decls, `move NAME`, destructuring `let`, `NAME ( ) ;`, `let _: TYPE`) | exists | `ConcreteSpec/Spec/Surface0.lean:427-470` (shared grammar), `docs/grammar/slices-0-11.grammar:24-47`; derivation judgment `ConcreteSpec/Surface1.lean:114-160` (`TypeDerives`, `LetTailDerives`, `BodyDerives`, `DeclsDerive`, `Derives`) |
+| Slice 1 grammar productions (struct decls, `move NAME`, destructuring `let`, `NAME ( ) ;`, `let _: TYPE`) | exists | `ConcreteSpec/Spec/Surface0.lean:427-472` (shared grammar), `docs/grammar/slices-0-11.grammar:24-49`; derivation judgment `ConcreteSpec/Surface1.lean:114-160` (`TypeDerives`, `LetTailDerives`, `BodyDerives`, `DeclsDerive`, `Derives`) |
 | Grammar completeness/uniqueness for slice 1 | exists | `ConcreteSpec/Proofs/SliceGrammar.lean:2573` (`surface1_derives_complete`), `:3273` (`surface1_derives_unique`), `:3246` (`surface1_derives_spansIn`) |
 | Surface AST with written spans | exists | `ConcreteSpec/Surface1.lean:27` (`Expr`), `:43` (`Statement`), `:64` (`SourceProgram`) |
 | Empty non-`Copy` struct and its literal | exists | Core: `ConcreteSpec/Spec/Slice1Syntax.lean:109` (`StructDecl`), `:122` (`Ty.isCopy`); surface: `Surface1.Expr.construct`; representation: `ConcreteSpec/Proofs/Surface1.lean:95` (`empty_struct_representation`) |
 | Explicit `move t` reads; one read form per type | exists | `ConcreteSpec/Spec/Slice1Ownership.lean:44` (`UseAtom`), `:36-39` (`Entry.read`, `ctxMark`) |
 | Use-after-move refusal: Core judgment | exists | `UseAtom` has no rule for a dead binding; refusal relation `ConcreteSpec/Spec/Slice1Refusal.lean:105` (`ReadRefused`), `:216` (`CoreRefused`) |
-| Use-after-move refusal: code, rule and location | partial | Kind `Admission.Reason.movedBinding` (`ConcreteSpec/Admission/Types.lean:22`); rule `OwnershipRule.ReadAllowed@1` cited by the sealed `StageInterface.CoreContext.rule` (`ConcreteSpec/StageInterface.lean:261`); location asserted only by the driver script (`scripts/checks/compiler/slice1_driver.lean:725`, `checkCoreRefusal`, with a planted wrong location). The reference driver locates only overflow and moved-binding Core refusals (`Concrete/Driver/Reference.lean:32-42`): see finding F3 |
+| Use-after-move refusal: code, rule and location | exists | Kind `Admission.Reason.movedBinding` (`ConcreteSpec/Admission/Types.lean:22`); rule `OwnershipRule.ReadAllowed@1` cited by the sealed `StageInterface.CoreContext.rule` (`ConcreteSpec/StageInterface.lean:261`). The location comes from the registered producer: `AdmissionView.render` renders a Core refusal at its typed selectors (`StageInterface.lean:2305`, `render_eq_some_iff` `:2345`), which `FirstApplicableRefusal` (`:5492`) uses as its location relation, and the ConcreteChecks Slice1Preparation controls check it from bytes. *This branch:* `Conformance.owed` computes it and `owed_sound` proves it is `FirstApplicableRefusal`. The suite case `use-after-move` pins the primary span, and the kernel checks it from the bytes (`ConcreteChecks/StageInterfaces/Frontend/Slice1Mutations.lean`). The compiler's narrower reference locator is finding F3 |
 | Struct-destructuring `let` (consumes its scrutinee) | exists | Core `Stmt.letStruct` (`Slice1Syntax.lean:166`), pattern judgments `Slice1Ownership.lean:158-183`; fresh destructure witness `ConcreteSpec/Proofs/Surface1.lean:510-513` |
 | One checked operation (`+` with evidence) | exists | `Slice1Ownership.lean:146` (`admitted`), `:234-241` (`ArithmeticPolicy`); policy split `ConcreteSpec/Proofs/Checker.lean:879`, `:972` |
 | Return | exists | `Slice1Syntax.lean:172` (`Terminator`), `Slice1Ownership.lean:216` (`Discharged`) |
 | `abort();` as the runtime trap example | exists | `Slice1Ownership.lean:221` (`AbortReady`); `ConcreteSpec/Proofs/Surface1.lean:456` (`consumed_abort_observed`: bytes → admitted → trap at site 2 → process result 134 with the trap line) |
-| Refused `200 + 56` control | exists | `ConcreteSpec/Proofs/Surface1.lean:520-523` (`overflowInput`, `overflow`); fixture `tests/slice1/overflow.con`; rule citation is the coarse `ProgramPermitted@1`: see finding F2 |
+| Refused `200 + 56` control | exists | `ConcreteSpec/Proofs/Surface1.lean:520-523` (`overflowInput`, `overflow`); suite case `overflow` (*this branch*; it was `tests/slice1/overflow.con`); rule citation is the coarse `ProgramPermitted@1`: see finding F2 |
 | Elaboration as the erasure of registered preparation | exists | `ConcreteSpec/Surface1Elaboration.lean:35` (`elaborateChecked`), `:51` (`Admitted`); exact sites `ConcreteSpec/Proofs/Surface1Preparation.lean:325`; refusal order `:679`, `:692` |
 
 ## 2. Judgments, totality, correspondence and soundness (R-0499, R-0507, R-0514)
@@ -48,9 +49,9 @@ The grammar delta is the approved one; no spelling below is changed or questione
 | Evaluator totality, fuel, determinism | exists | `ConcreteSpec/Proofs/Slice1.lean:23` (`runBody_mono`), `:101` (`exec_total`), `:96` (`exec_deterministic`); fuel exhaustion distinct (`:42`, `:87`) |
 | Type and ownership soundness (R-0507) | exists | `Slice1.lean:718` (`checked_never_stuck`), `:722` (`checked_no_use_after_move`), `:755` (`checked_no_implicit_traps`), `:838` (`checked_finishes`) |
 | Independent source semantics and source ↔ Core agreement | exists | `ConcreteSpec/Spec/Slice1SourceSemantics.lean:113` (`Slice1Source.run`); `ConcreteSpec/Proofs/Surface1Execution.lean:1593` (`execution_agrees`), `:1626` (`checked_execution_agrees`) |
-| Admitted bytes behave (R-0588 at the source boundary) | exists | `ConcreteSpec/Proofs/Surface1.lean:41` (`admitted_behaviour`) |
-| Positive correspondence controls | exists | `ConcreteSpec/Spec/Examples.lean:87-300` (Core programs with `check` and `run`), `ConcreteSpecEvidence/Slice1Source.lean:68-90` |
-| Rule-breaking mutation controls (R-0499 done-when) | **missing** → built in this round | `ConcreteSpecEvidence/Slice1Mutations.lean` (commit 3 below) |
+| Admitted bytes return or abort at their written call, given enough fuel | exists | `ConcreteSpec/Proofs/Surface1.lean:41` (`admitted_behaviour`). This is not R-0588's fact preservation; see section 5 |
+| Positive correspondence controls | exists | `ConcreteSpec/Spec/Examples.lean:87-300` (Core programs with `check` and `run`), `ConcreteSpecEvidence/Slice1Source.lean:68-88` |
+| Rule-breaking mutation controls (R-0499 done-when) | exists (*this branch*) | Nine source mutants and six manifest mutants in `ConcreteSpec/Conformance/Slice1.lean`. Each is a one-line edit of an admitted base (`suite_wellFormed`), chosen so that waiving its target obligation admits it. One kernel control per source pair in `ConcreteChecks/StageInterfaces/Frontend/Slice1Mutations.lean`: the producer route reads the bytes, the base holds, the mutant holds refused, and the source semantics reaches the prevented fault or the base's kind of terminal. `source_mutants_first_refusal` gives each mutant's `FirstApplicableRefusal` |
 
 ## 3. Project manifest: pin, `[policy]`, `[assumptions]` (R-0603, R-0589, R-0576)
 
@@ -58,105 +59,137 @@ The grammar delta is the approved one; no spelling below is changed or questione
 |---|---|---|
 | Language-rules version value and canonical text | exists | `ConcreteSpec/Spec/ProjectPolicy.lean:14-48` (`LanguageRulesVersion`, `ofCanonical?`) |
 | Selection: standalone uses the sole version; project requires an exact pin | exists | `ProjectPolicy.lean:61` (`LanguagePinAccepted@1`), `:81` (`selectLanguage`), `:89` (`selectLanguage_correct`) |
-| Pin gate before schema; missing/unsupported refused | exists (spec pieces), composition in the compiler | `ConcreteSpec/Spec/Manifest.lean:868` (`pin?`), `:910` (`schemaOf?`); composition `Concrete/Driver/Project.lean:48` (`decodeManifest`), `:112` (`resolve`); driver controls `scripts/checks/compiler/slice1_driver.lean:378-415` |
+| Pin gate before schema; missing/unsupported refused | exists (spec pieces), composition in the compiler | `ConcreteSpec/Spec/Manifest.lean:868` (`pin?`), `:910` (`schemaOf?`); composition `Concrete/Driver/Project.lean:48` (`decodeManifest`), `:112` (`resolve`); driver controls `scripts/checks/compiler/slice1_driver.lean:371-415` |
 | Declarative whole-manifest judgment with correspondence to `decodeManifest` | missing | Plan step 5. Today the spec states each layer, and the composition exists only as compiler code with `resolve_*` lemmas (`Concrete/Driver/Project.lean:122-206`) |
 | Bounded TOML 1.0.0 recognizer | exists | `Manifest.lean:663` (`parse`), rules `:718-721` |
 | Version 0.1 schema (`[budgets] ssa-work-ticks`) | exists | `Manifest.lean:892` (`schemaV0_1`), `:796` (`SchemaItemKnown@3`) |
-| `[policy] max-stack-bytes` (stack-budget amendment) | missing on main | slice 0 closure work (7d), not B1; `reservedTables` still lists `policy` (`Manifest.lean:779`) |
-| Per-table schema revisions | contradicts decision → removed in this round | `ProjectPolicy.lean:230-287` (`VersionedTable`, `TableVersionsAccepted@1`) conflicts with converged pin design item 2 ("no second file-level version or per-table versions"); retired in commit 2 below |
+| `[policy] max-stack-bytes` (stack-budget amendment) | exists in the spec (*this branch*), not selected by the compiler | `ConcreteSpec/Spec/ManifestPolicy.lean` (`MaxStackBytesAccepted@1`, 1 through 2^63-1). Checking the budget against the final linked binary is slice 0 closure work (7d) and obligation W3 |
+| Per-table schema revisions | contradicted the decision; removed (`a5940c5f`) | `ProjectPolicy.lean:230-287` (`VersionedTable`, `TableVersionsAccepted@1`) conflicts with converged pin design item 2 ("no second file-level version or per-table versions"); retired in commit 2 below |
 | Typed policy clauses and the predictable policy over facts | exists (typed boundary only) | `ProjectPolicy.lean:122` (`Clause`), `:163` (`checkClause`), `:182` (`ClauseAccepted@1`), `:225` (`predictable`) |
-| `[policy]` keys for the predictable policy in `Concrete.toml` | **decision** | Q1, Q3 below |
-| `[assumptions]` table schema | **decision** | Q2, Q3 below |
+| `[policy]` keys for the predictable policy in `Concrete.toml` | exists in the spec (*this branch*), not selected by the compiler | Q1/Q3 ruled 2026-12-11. `ManifestPolicy.lean`: `PolicyKey` (kebab-case, one spelling, `spelling_ofSpelling?`), `schemaV0_1Policy`, `decodeV0_1Policy`; rules `PolicyItemKnown@1`, `PolicyClauseValueAccepted@1`. The compiler still selects `schemaV0_1` (obligations W1-W2, finding F6) |
+| `[assumptions]` table schema | reserved through slice 1 (Q2 ruling) | `reservedTables` (`Manifest.lean:779`); suite case `assumptions-reserved` |
 | Assumption diff | exists (set comparison) | `ProjectPolicy.lean:295` (`assumptionDiff`), `:300` |
-| `spec_version` header | exists (value) | `ConcreteSpec/Spec/Ident.lean:1911` (`specVersion`) |
+| `spec_version` header | exists (value) | `ConcreteSpec/Spec/Ident.lean:1911` (`specVersion`), 0.2 on *this branch* (Q3: each schema change bumps it) |
 
 ## 4. Conformance examples (R-0425, R-0701, R-0698, R-0573)
 
 | Obligation | Status | Where |
 |---|---|---|
-| Source fixtures for slice 1 | exists | `tests/slice1/*.con` (21 files) |
-| Expected outcomes (exit / trap / refusal with rule and location) | partial | private `cases` in `scripts/checks/compiler/slice1_driver.lean:689-699`; refusals assert kind, rule and primary location and refuse a planted wrong location; accepted examples name no rule |
-| Runner through the Lean semantics | partial | the same driver runs `Slice1Source.run`, the Core checker and `run` on the producer's parse (`slice1_driver.lean:735-760`). It is an interpreter test, not a kernel proof |
-| Byte-level kernel-checked examples | exists for 4 programs | `ConcreteSpec/Proofs/Surface1.lean:437-480` (hand-derived lexing and parsing; see F5) |
-| Each example names its rule; one versioned suite consumed by both runners | missing | Plan step 6 |
-| Slice 1 rule coverage claim (R-0701) | **missing** → built in this round | `ConcreteSpec/Spec/Rules.lean:128` (`rulesForSlice` returns `none` for slice 1); commit 4 below |
-| Manifest conformance examples (pin missing/unsupported/0.2-with-table/0.1-with-table) | partial | driver controls only (`slice1_driver.lean:378-415`); plan step 6 |
+| Source fixtures for slice 1 | exists (*this branch*) | The 21 former `tests/slice1/*.con` files and 16 new cases are now the exact bytes of `ConcreteSpec/Conformance/Slice1.lean` (37 cases) |
+| Expected outcomes (exit / trap / refusal with rule and location) | exists (*this branch*) | `Conformance.Expectation`: exit status, abort at its call, or refusal with registered rule@revision, kind, primary span and labelled related spans. `Suite.exercised` derives each case's rules |
+| Runner through the Lean semantics | exists (*this branch*) | `Case.holds` (manifest decoder, then `owed`/`Slice1Source.run`). It runs on every case in `slice1_driver.lean`, which also checks that planted wrong spans and kinds do not hold, and the kernel checks it on every mutation pair |
+| Byte-level kernel-checked examples | exists | 4 programs with hand-derived lexing and parsing (`ConcreteSpec/Proofs/Surface1.lean:437-480`, F5). *This branch* adds 18 programs (9 pairs) through the producer route |
+| Each example names its rule; one versioned suite | exists (*this branch*) for the Lean runner | `conformance/slice1.jsonl` (Q4 format, `ConcreteChecks/Conformance/Export.lean`), written by `scripts/spec/conformance.lean`. The driver refuses a stale copy. The compiler's runner (R-0698) is not yet a consumer |
+| Slice 1 rule coverage claim (R-0701) | exists (*this branch*) | Registry: `rulesForSlice ⟨1⟩` = slice 0 ++ `Core.slice1Rules`, pinned to literal ids in `rule_registry.lean`. Suite: `slice1Required` is derived from `Core.slice1Rules` minus `slice1Unexercisable` (F4, F7). The driver requires executed refusals to cover it, and a control that removes `linear-wildcard` must report exactly `WildcardPermitted@1` |
+| Manifest conformance examples (pin missing/unsupported/0.2-with-table/0.1-with-table) | exists (*this branch*) | Suite cases `pinned`, `missing-pin`, `noncanonical-pin`, `assumptions-reserved`, `unsupported-pin-with-policy`, `stack-budget`, `policy-alias`, `policy-clause-not-boolean`, `stack-budget-zero`; the driver controls remain (`slice1_driver.lean:371-415`) |
 | Adversarial interaction workloads (R-0573) | missing | plan step 7 |
 
-## 5. Rows of the B1 list that are not spec work
+## 5. The remaining B1 rows
 
-R-0503, R-0504, R-0497, R-0501, R-0514, R-0521, R-0552, R-0579, R-0580, R-0582 and R-0528 are
-compiler, validator, certificate or backend rows. Their slice 1 increments follow R-0744's design
-reviews and the reseal (before-slice-1 agreement items 1-5). R-0586 (I/O driver infrastructure)
-has its reference launcher in `Concrete/Driver/Reference.lean:44-57`. R-0599 (replayed
-counterexamples) is due at B1 and has no artifact; it needs the R-0593 refusal payload first and is
-scheduled after step 6. R-0118, R-0700 and R-0698 are tooling rows that consume this plan's suite.
+**Spec rows with a slice 1 disposition.**
+
+| Row | Applies to slice 1 as | Status | Evidence or gap |
+|---|---|---|---|
+| R-0492 (scope-resolved identities; alias, symbol, binding and forgery controls) | Binding identity only: slice 1 has one function, no imports, aliases or symbols, and no persistent evidence identities | partial | Core identities are numeric (`ConcreteSpec/Proofs/LocalIdentity.lean:20`, `:32`). Scope refusals: `unknownLocal`, `duplicateBinder` and `reservedBinder`, rendered by `prepareSurface1` and ordered by `Proofs/Surface1Preparation.lean:679`, `:692`. Missing: a theorem that `prepareSurface1` gives every binder and pattern binder a fresh identity. Slice 0 has one (`BindingsWellScoped`, `StageInterface.lean:4348`, used at `:4610`), and slice 1 has none. Obligation F4 |
+| R-0493 (typed arithmetic and casts from one semantics, with arithmetic-site facts) | `u8` `+` only, as slice 0; no casts; the new site kind is `abort();` | exists for the fragment | One semantics with two policies (`Slice1Ownership.lean:234-241`). Admitted programs have no implicit traps (`Proofs/Slice1.lean:755`). Trap sites sit at their written slots (`Proofs/Surface1Preparation.lean:325`, `prepareSurface1_trapSites`). *This branch:* the overflow mutant is refused statically and admitted under the runtime policy, where it traps at its operator. The arithmetic-site facts of the facts report are R-0575's and do not yet exist for slice 1 |
+| R-0479 (refusals never become facts; refusals survive through results, text, JSON and exit codes; checked fix suggestions) | Refusal survival for every slice 1 refusal. Slice 1 offers no fix suggestions | partial | Survival from bytes to a located refusal: `Conformance.owed_sound` (*this branch*), and from refusal to text and exit code: `Concrete/Refusal.lean:5`, `:106-115`. JSON diagnostics are R-0593's, not slice 1's. The gate (a planted rejected suggestion is suppressed) has nothing to act on until a suggestion exists |
+| R-0588 (fact and capability preservation across indirect calls, specialization and packages) | Slice 1 has none of these boundaries: one function, no indirect calls, no generics, one package | blocked | There is nothing to preserve across, and the facts themselves (R-0575) are not derived for slice 1. The B1 obligation reduces to "the facts query reports slice 1's facts", which waits for R-0575's slice 1 increment. `admitted_behaviour` is not evidence for this row (section 2) |
+
+**Rows that are not spec work.** R-0503, R-0504, R-0497, R-0501, R-0514, R-0521, R-0552, R-0579,
+R-0580, R-0582 and R-0528 are compiler, validator, certificate or backend rows. Their slice 1
+increments follow R-0744's design reviews and the reseal (before-slice-1 agreement items 1-5).
+R-0586 (I/O driver infrastructure) has its reference launcher in
+`Concrete/Driver/Reference.lean:44-57`. R-0599 (replayed counterexamples) is due at B1 and has no
+artifact. It needs the R-0593 refusal payload first and is scheduled after step 7. R-0118, R-0700
+and R-0698 are tooling rows that consume this plan's suite.
 
 ## 6. Findings (for the coordinator)
 
-- **F1 (decision followed, code corrected).** `ProjectPolicy.lean:230-287` gives `[policy]` and
+- **F1 (decision followed, code corrected).** `ProjectPolicy.lean:230-287` gave `[policy]` and
   `[assumptions]` their own schema revisions (`TableVersionsAccepted@1`). The converged pin design
   item 2 says each supported version selects its whole schema "with no second file-level version or
-  per-table versions". Commit 2 retires the rule (`retiredRuleIds`) and removes the definitions.
+  per-table versions". `a5940c5f` retires the rule (`retiredRuleIds`) and removes the definitions.
 - **F2 (sealed; reseal).** For slice 1, overflow and literal-range refusals cite the whole-program
   rule `ProgramPermitted@1` (`StageInterface.lean:261`, `CoreContext.rule`, `.returning`/`.aborting`
   arms), while slice 0 cites `AdditionFits` and `LiteralTyped`. A finer slice 1 rule identity needs a
   sealed change and belongs to the combined reseal.
-- **F3 (compiler; reseal item 5).** `Reference.slice1OperationRefusal` locates only
-  `additionOverflowUnproven` and `movedBinding`. Live-linear-at-return, unused-before-abort,
-  linear wildcard, copy-of-linear and move-of-copy refusals have no reference location. Item 5 of
-  the before-slice-1 agreement ("slice-indexed preparation and admission with parser-derived,
-  project-checked diagnostic locations") covers this.
-- **F4.** `OwnershipRule.FreshBinder` and `FreshPattern` cannot be broken from slice 1 source,
-  because preparation assigns fresh identities. Their refused examples stay at Core level
-  (`ConcreteSpecEvidence/Rules.lean:719`, `:724`). No source-level mutation is possible.
+- **F3 (compiler; reseal item 5).** The spec already locates every slice 1 refusal. `AdmissionView.render`
+  renders each Core refusal at its typed selectors. `FirstApplicableRefusal` (`StageInterface.lean:5492`)
+  is the location relation, and the registered slice 1 admission entry refuses with exactly such a
+  refusal (`Concrete/IntegratedCore.lean:190`, `admissionEntry_one_error_iff`). The ConcreteChecks
+  Slice1Preparation controls check the primary spans from bytes
+  (`ConcreteChecks/StageInterfaces/Frontend/Slice1Preparation.lean:244`, `:451`). The gap is in the compiler's
+  reference driver alone: `Reference.slice1OperationRefusal` (`Concrete/Driver/Reference.lean:32-42`)
+  locates only `additionOverflowUnproven` and `movedBinding`, so the compiler cannot yet report the
+  other slice 1 refusals at their location. Item 5 of the before-slice-1 agreement covers this.
+- **F4 (obligation).** `OwnershipRule.FreshBinder` and `FreshPattern` cannot be broken from slice 1
+  source, because preparation assigns fresh identities. The suite exempts them
+  (`Conformance.slice1Unexercisable`), and their refused examples stay at Core level
+  (`ConcreteSpecEvidence/Rules.lean:719`, `:724`). The exemption rests on a property that is not yet
+  proved: owe a theorem that every binder `prepareSurface1` introduces is fresh against those before
+  it (the slice 1 counterpart of `BindingsWellScoped`). It also discharges R-0492's binding part.
 - **F5 (standing rule 1).** The byte-level witnesses in `ConcreteSpec/Proofs/Surface1.lean:261-480`
-  build lexing and parsing derivations by hand. The producer route (`Concrete.Lex` soundness and
-  `sliceParser_ok_derives_iff`) should supply them; plan step 6 moves them.
+  build lexing and parsing derivations by hand. The suite's kernel controls now take them from the
+  producer (`Lex.lexStream`, the registered parser through `sliceParser_run_eq_sparse_for`, and
+  `IntegratedCore.elaborate`). The four older witnesses should move to the same route.
+- **F6 (staging).** `Manifest.schemaOf?` is compiler-visible: the compiler imports it. Selecting the
+  `[policy]` schema there would make the compiler accept policy clauses it does not yet enforce. The
+  slice 1 schema therefore sits beside `schemaV0_1` as `schemaV0_1Policy`. The suite judges manifests
+  with `decodeV0_1Policy`, and the compiler still refuses `[policy]`. Obligations W1-W3 close this.
+- **F7 (exemption).** `ClauseAccepted@1` is in `Core.slice1Rules`, because the predictable policy is
+  part of slice 1's schema. No suite case can exercise it yet, because a clause is judged against
+  R-0575's per-function facts, which slice 1 does not derive. Its registry examples remain at the
+  facts level. The suite exempts it with that reason.
 
 ## 7. Owner or agreement questions (answered 2026-12-11)
 
-- **Q1. Predictable policy keys.** The stack amendment admits later `[policy]` keys "only when their
-  slice lands, after their schema is approved". The explicit-clauses decision lists snake_case
-  examples (`no_alloc`, `no_blocking`, `no_ffi`), the converged design requires kebab-case keys
-  without aliases, and the amendment's example uses `no-alloc`. The spellings, the value type
-  (boolean versus a list of accepted premises) and how a key expresses accepted trusted assumptions
-  (the predictable-policy decision requires that) need approval.
-- **Q2. `[assumptions]` at slice 1.** R-0589 admits each declaration "at the milestone where the
-  selected manifest schema admits" it. Slice 1 has no heap, foreign function or trusted surface to
-  declare. Either keep `[assumptions]` reserved through slice 1, or approve its first keys.
-- **Q3. Schema growth under `0.1`.** R-0603 says later slices' schemas and versioning stay owner
-  questions. Adding `[policy]` keys changes what pin `0.1` selects. Either the 0.x series may grow
-  the `0.1` schema before the freeze, or slice 1 needs a new supported version.
-- **Q4. Suite format.** R-0425's suite is "versioned and published at 0.1". The file format of
-  that published suite (Lean data versus a text table such as `tests/manifest.tsv`) is not decided.
-  Plan step 6 keeps it as Lean data until it is.
+The coordinator's rulings are recorded in
+[decided-2026-12-11-slice1-manifest-and-suite](../decisions.md#decided-2026-12-11-slice1-manifest-and-suite);
+the owner may revisit them.
+
+- **Q1. Predictable policy keys.** Kebab-case, one spelling and no aliases, boolean clauses and
+  bounded integers. The schema has only the keys the slice 1 predictable policy enforces. The
+  snake_case names in the explicit-clauses decision (`no_alloc`, `no_blocking`, `no_ffi`) are
+  examples of facts fields, not TOML spellings. The decision records left spellings to schema
+  review, which this ruling settles. No key accepts trusted assumptions, because slice 1 has none
+  to accept.
+- **Q2. `[assumptions]` at slice 1.** It stays reserved.
+- **Q3. Schema growth under `0.1`.** The unfrozen 0.1 schema grows. Each change bumps its rule's
+  revision and `spec_version` (now 0.2). The 0.1 schema is unfrozen until A2c and immutable after.
+- **Q4. Suite format.** The typed Lean data is authoritative. The published form is deterministic,
+  versioned JSONL: a header (suite schema, `spec_version`, language-rules version), then one case
+  per line (id, rules, exact fixture bytes including an optional `Concrete.toml`, and a tagged
+  expectation with a primary span and labelled related spans). It is staleness-gated and consumed
+  by the Lean semantics runner.
 
 ## 8. Build order
 
-Commits 1-4 are this round. Each builds on its own.
+Steps 1-4 were round 1, and round 2 corrected them and did steps 6 and 8 (spec side). Status is
+given against this branch.
 
-1. This plan.
-2. Retire per-table schema revisions (F1). Spec plus evidence; no compiler change.
-3. R-0499 rule-breaking mutation controls for slice 1: one positive program, and for each slice 1
-   rule a one-edit mutant. The registered preparation elaborates both, the checker refuses the
-   mutant with exactly the targeted refusal, the declarative `CoreRefused` holds for the same refusal,
-   and the mutant's execution reaches the fault the rule exists to prevent where one exists.
-4. Slice 1 rule coverage (R-0701): `rulesForSlice ⟨1⟩`, cumulative over slice 0, checked by the
-   existing exporter (`scripts/spec/rules.lean`), with a control that slice 0's list does not cover
-   slice 1.
+1. This plan. Done.
+2. Retire per-table schema revisions (F1). Done (`a5940c5f`, with the driver correction `032e62db`).
+3. R-0499 rule-breaking mutation controls. Done in round 2 as suite mutants with producer-route
+   kernel controls. The round-1 hand-built `ConcreteSpecEvidence/Slice1Mutations.lean` is removed.
+4. Slice 1 rule coverage (R-0701). Done: registry segment `Core.slice1Rules` with literal pins, and
+   suite coverage derived from it with a removal control.
 5. Declarative manifest judgment (`ManifestAccepted`/`ManifestRefused` over bytes) and its
    correspondence with `decodeManifest`, with the decided controls (0.2 plus a reserved table is
    `MANIFEST-PIN`; 0.1 plus the same table is `MANIFEST-KEY`). It lives in the spec, and the
-   correspondence lives in `ConcreteChecks` because `decodeManifest` is compiler code.
-6. One versioned slice 1 conformance suite as Lean data: each example names its rules, source path
-   and outcome (exit code, trap kind and location, or refusal kind, rule@revision and location),
-   including manifest examples. The driver consumes it instead of its private `cases`. Producer
-   derivations replace the hand-built byte witnesses (F5).
+   correspondence lives in `ConcreteChecks` because `decodeManifest` is compiler code. Open.
+6. The versioned slice 1 conformance suite. Done: Lean data, JSONL export, staleness gate and the
+   Lean semantics runner. Open: R-0698's compiler runner as a second consumer, and moving the F5
+   witnesses to the producer route.
 7. R-0573 interaction workloads (move chains through destructuring across abort, overflow after
-   consumption) and R-0599 after R-0593's payload exists.
-8. After Q1-Q3 are answered: the `[policy]` and `[assumptions]` schema for the selected version,
-   wired into `schemaOf?`, with refusal and replay controls.
+   consumption), the F4 freshness theorem, and R-0599 after R-0593's payload exists. Open.
+8. The `[policy]` schema under 0.1 (Q1-Q3). Done in the spec and staged (F6). Open obligations, for
+   when policy enforcement lands:
+   - **W1.** Select `schemaV0_1Policy` in `Manifest.schemaOf?` and consume `PolicySettings` in
+     `Driver.decodeManifest`, with a correspondence between them.
+   - **W2.** Judge each required clause against R-0575's slice 1 facts (`ClauseAccepted@1`), then
+     drop the F7 exemption and add suite cases with a satisfied and a violated clause.
+   - **W3.** Check `max-stack-bytes` against the final linked binary's static bound (stack-budget
+     amendment item 3) and refuse an over-budget or unknown bound.
 
 ## 9. Size
 
