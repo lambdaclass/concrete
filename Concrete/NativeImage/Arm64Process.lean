@@ -164,6 +164,111 @@ def Reads (status : Nat) (bytes : List UInt8) : Observation → Prop
       e = (renderTrapLine kind site).toUTF8
   | .startupRefused .. | .resourceExhausted => False
 
+/-! ### The reading is a function
+
+A trap line determines its kind and site: read from the right, the site number, the column and the
+line are runs of decimal digits each ended by a character that is not one (`" (site "`, `:` and
+`:`); read from the left after the fixed prefix, the kind's name has no space. What is left between
+them is the path. So two observations read from the same status and bytes are equal
+(`Reads.unique`). -/
+
+/-- A list of characters satisfying `P`, followed by `c`, which does not, splits at `c`. -/
+theorem split_at {P : Char → Prop} {c : Char} (hc : ¬ P c) :
+    ∀ {a b r s : List Char}, (∀ x ∈ a, P x) → (∀ x ∈ b, P x) → a ++ c :: r = b ++ c :: s →
+      a = b ∧ r = s
+  | [], [], _, _, _, _, h => ⟨rfl, (List.cons.inj h).2⟩
+  | [], y :: _, _, _, _, hb, h => absurd (hb y (List.mem_cons_self ..)) ((List.cons.inj h).1 ▸ hc)
+  | x :: _, [], _, _, ha, _, h => absurd (ha x (List.mem_cons_self ..)) ((List.cons.inj h).1 ▸ hc)
+  | x :: a, y :: b, _, _, ha, hb, h => by
+    obtain ⟨hxy, h⟩ := List.cons.inj h
+    obtain ⟨hab, hrs⟩ := split_at hc (fun z hz => ha z (List.mem_cons_of_mem _ hz))
+      (fun z hz => hb z (List.mem_cons_of_mem _ hz)) h
+    exact ⟨hxy ▸ hab ▸ rfl, hrs⟩
+
+theorem digits_inj {m n : Nat} (h : Nat.toDigits 10 m = Nat.toDigits 10 n) : m = n := by
+  have := congrArg (fun l => Nat.ofDigitChars 10 l 0) h
+  simpa only [Nat.ofDigitChars_ten_toDigits] using this
+
+theorem rev_digits (n : Nat) : ∀ x ∈ (Nat.toDigits 10 n).reverse, x.isDigit = true :=
+  fun _ hx => Nat.isDigit_of_mem_toDigits (by decide) (by decide) (List.mem_reverse.mp hx)
+
+theorem name_spaceless (k : ConcreteSpec.Core.TrapKind) : ∀ x ∈ k.name.toList, x ≠ ' ' := by
+  cases k <;> decide
+
+theorem name_inj {k k' : ConcreteSpec.Core.TrapKind} (h : k.name.toList = k'.name.toList) :
+    k = k' := by
+  cases k <;> cases k' <;> first | rfl | (exfalso; revert h; decide)
+
+theorem renderTrapLine_toList (k : ConcreteSpec.Core.TrapKind) (s : DiagnosticSite) :
+    (renderTrapLine k s).toList = "concrete: trap: ".toList ++ k.name.toList ++ " at ".toList ++
+      s.location.path.toList ++ ':' :: Nat.toDigits 10 s.location.line ++ ':' ::
+      Nat.toDigits 10 s.location.col ++ " (site ".toList ++ Nat.toDigits 10 s.id.id ++
+      ")\n".toList := by
+  simp [renderTrapLine, String.toList_append, Nat.toList_repr, toString]
+
+/-- **A trap line determines its kind and site.** -/
+theorem renderTrapLine_inj {k k' : ConcreteSpec.Core.TrapKind} {s s' : DiagnosticSite}
+    (h : renderTrapLine k s = renderTrapLine k' s') : k = k' ∧ s = s' := by
+  have hl := congrArg (fun t => (String.toList t).reverse) h
+  simp only [renderTrapLine_toList, List.reverse_append, List.reverse_cons, List.append_assoc,
+    List.cons_append, List.nil_append] at hl
+  rw [show ")\n".toList.reverse = ['\n', ')'] by decide,
+    show " (site ".toList.reverse = ' ' :: "etis( ".toList by decide] at hl
+  simp only [List.cons_append, List.cons.injEq, true_and] at hl
+  obtain ⟨hid, hl⟩ :=
+    split_at (P := fun x => x.isDigit = true) (by decide) (rev_digits _) (rev_digits _) hl
+  have hl := List.append_cancel_left hl
+  obtain ⟨hcol, hl⟩ :=
+    split_at (P := fun x => x.isDigit = true) (by decide) (rev_digits _) (rev_digits _) hl
+  obtain ⟨hline, hl⟩ :=
+    split_at (P := fun x => x.isDigit = true) (by decide) (rev_digits _) (rev_digits _) hl
+  have hr := congrArg List.reverse hl
+  simp only [List.reverse_append, List.reverse_reverse, List.append_assoc] at hr
+  have hr := List.append_cancel_left hr
+  rw [show " at ".toList = ' ' :: "at ".toList by decide] at hr
+  simp only [List.cons_append] at hr
+  obtain ⟨hname, hr⟩ :=
+    split_at (P := fun x => x ≠ ' ') (by decide) (name_spaceless _) (name_spaceless _) hr
+  have hpath := List.append_cancel_left hr
+  obtain ⟨⟨i⟩, ⟨p, ln, c⟩⟩ := s
+  obtain ⟨⟨i'⟩, ⟨p', ln', c'⟩⟩ := s'
+  simp only at hid hcol hline hpath
+  rw [List.reverse_inj] at hid hcol hline
+  have := digits_inj hid; have := digits_inj hcol; have := digits_inj hline
+  have := String.toList_inj.mp hpath
+  have := name_inj hname
+  subst_vars
+  exact ⟨rfl, rfl⟩
+
+/-- **The observation read from an exit status and stderr bytes is unique.** -/
+theorem Reads.unique {status : Nat} {bytes : List UInt8} {o o' : Observation}
+    (h : Reads status bytes o) (h' : Reads status bytes o') : o = o' := by
+  cases o with
+  | returned st e =>
+    cases o' with
+    | returned st' e' =>
+      obtain ⟨hs, -, he⟩ := h
+      obtain ⟨hs', -, he'⟩ := h'
+      rw [UInt8.toNat_inj.mp (hs.trans hs'.symm), he, he']
+    | trapped => exact absurd h.2.1 h'.2.1
+    | startupRefused => exact h'.elim
+    | resourceExhausted => exact h'.elim
+  | trapped st k s e =>
+    cases o' with
+    | returned => exact absurd h'.2.1 h.2.1
+    | trapped st' k' s' e' =>
+      obtain ⟨hs, -, hb, he⟩ := h
+      obtain ⟨hs', -, hb', he'⟩ := h'
+      have hee : e = e' := ByteArray.ext (Array.toList_inj.mp (hb.trans hb'.symm))
+      have hr : renderTrapLine k s = renderTrapLine k' s' :=
+        String.toByteArray_inj.mp (by simpa only [String.toUTF8_eq_toByteArray] using he.symm.trans (hee ▸ he'))
+      obtain ⟨rfl, rfl⟩ := renderTrapLine_inj hr
+      rw [UInt8.toNat_inj.mp (hs.trans hs'.symm), hee]
+    | startupRefused => exact h'.elim
+    | resourceExhausted => exact h'.elim
+  | startupRefused => exact h.elim
+  | resourceExhausted => exact h.elim
+
 /-- An exited state and the observation it reads as. -/
 def Result (s : State) (o : Observation) : Prop :=
   ∃ c, s.status = .Exited c ∧ Reads (Syscall.exitStatus c.toNat) (stderr s) o

@@ -80,21 +80,18 @@ theorem answerLlvm_ready : readyAll aarch64Linux_answer_llvm answerName = true :
 /-- The checker's expected observation of `answer` reads as the registered evaluator's. -/
 theorem answer_reads : Reads answerObs.status answerObs.stderr exit42 := ⟨rfl, rfl, rfl⟩
 
-theorem answer_unique : ∀ o, Reads answerObs.status answerObs.stderr o → o = exit42 :=
-  fun _ h => (reads_returned (by decide)).mp h
-
 theorem answerLcb_claim {profile : Concrete.ImageTheorem.Profile} (views : Models profile)
     (hmax : answerLcbCert.window ≤ profile.maxImageStackBytes ∧ profile.maxImageStackBytes ≤ launchBound) :
     ImageClaim.conditionalStack.proposition (aarch64LinuxPolicy.models views) answerInput.path answerCore
       answerLcbFile :=
-  imageClaim answerLcb_checked (bytesOf_agree _) views hmax.1 answerObserves answer_reads answer_unique
+  imageClaim answerLcb_checked (bytesOf_agree _) views hmax.1 answerObserves answer_reads
     ⟨_, ready_of answerLcb_ready views hmax.2 _ (List.mem_cons_self ..)⟩
 
 theorem answerLlvm_claim {profile : Concrete.ImageTheorem.Profile} (views : Models profile)
     (hmax : answerLlvmCert.window ≤ profile.maxImageStackBytes ∧ profile.maxImageStackBytes ≤ launchBound) :
     ImageClaim.conditionalStack.proposition (aarch64LinuxPolicy.models views) answerInput.path answerCore
       answerLlvmFile :=
-  imageClaim answerLlvm_checked (bytesOf_agree _) views hmax.1 answerObserves answer_reads answer_unique
+  imageClaim answerLlvm_checked (bytesOf_agree _) views hmax.1 answerObserves answer_reads
     ⟨_, ready_of answerLlvm_ready views hmax.2 _ (List.mem_cons_self ..)⟩
 
 /-! ## Controls -/

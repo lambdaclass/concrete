@@ -204,8 +204,7 @@ theorem events_eq (o : Observation) : o.events = o.stderr.data.toList.map Proces
 theorem imageCorrect (ok : check bytes cert = true) (agree : ∀ i, file.data[i]? = bytes.get i)
     (views : Models profile) (window : cert.window ≤ profile.maxImageStackBytes)
     (obs : admittedCoreSemantics.observes (path, core) o)
-    (reads : Reads cert.observation.status cert.observation.stderr o)
-    (unique : ∀ o', Reads cert.observation.status cert.observation.stderr o' → o' = o) :
+    (reads : Reads cert.observation.status cert.observation.stderr o) :
     ImageCorrect (aarch64LinuxPolicy.models views) admittedCoreSemantics path core file := by
   obtain ⟨p, pfin, pres⟩ := obs
   have ptrace := admitted_trace_of_result pres
@@ -237,7 +236,7 @@ theorem imageCorrect (ok : check bytes cert = true) (agree : ∀ i, file.data[i]
       rw [hc] at hc'
       cases hc'
       rw [hst, stderr_exact hse] at hreads
-      have e := unique o' hreads
+      have e := Reads.unique hreads reads
       subst e
       refine ⟨p, pfin, pres, ?_⟩
       rw [ptrace]
@@ -282,25 +281,8 @@ theorem imageClaim (ok : check bytes cert = true) (agree : ∀ i, file.data[i]? 
     (views : Models profile) (window : cert.window ≤ profile.maxImageStackBytes)
     (obs : admittedCoreSemantics.observes (path, core) o)
     (reads : Reads cert.observation.status cert.observation.stderr o)
-    (unique : ∀ o', Reads cert.observation.status cert.observation.stderr o' → o' = o)
     (ready : ∃ env, RunReady (aarch64LinuxPolicy.models views) file env) :
     ImageClaim.conditionalStack.proposition (aarch64LinuxPolicy.models views) path core file :=
-  ⟨⟨file, decode_of_check ok agree⟩, ready, imageCorrect ok agree views window obs reads unique, trivial⟩
-
-/-- An observation read from an exit status and empty stderr is the return of that status. -/
-theorem reads_returned {status : Nat} (hs : status < 256) {o : Observation} :
-    Reads status [] o ↔ o = .returned (UInt8.ofNat status) ByteArray.empty := by
-  constructor
-  · intro h
-    cases o with
-    | returned st e =>
-      obtain ⟨hst, -, he⟩ := h
-      rw [he, ← hst]
-      simp
-    | trapped _ _ _ _ => exact absurd rfl h.2.1
-    | startupRefused => exact h.elim
-    | resourceExhausted => exact h.elim
-  · rintro rfl
-    exact ⟨by simp [Nat.mod_eq_of_lt hs], rfl, rfl⟩
+  ⟨⟨file, decode_of_check ok agree⟩, ready, imageCorrect ok agree views window obs reads, trivial⟩
 
 end Concrete.NativeImage.Arm64Claim
