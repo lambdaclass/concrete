@@ -1,4 +1,4 @@
-# Wrong-compiler catalogue for slice 0, rounds 1 to 8
+# Wrong-compiler catalogue for slice 0, rounds 1 to 9
 
 Owner goal (2026-12-09): check that the theorems are strong enough, not only that the checks
 run. Each mutant is one small, plausible miscompilation: one or more exact source sites of the
@@ -12,8 +12,9 @@ Each mutant's `patches` there are its exact edits. `--check` confirms that every
 exactly once at the checkout (after the mutant's earlier patches) and that the registry of tool
 sites matches the shell files ([Tool failures](#tool-failures-round-6), [round 7](#tool-failures-round-7)).
 Round 8 inverts the default: a kill needs the positive evidence of a specific check, and every
-other outcome is `INCOMPLETE` ([Positive evidence](#positive-evidence-round-8)); where the rules
-below describe an earlier round's reading, that section says what replaces it. The measure of the accepted
+other outcome is `INCOMPLETE` ([Positive evidence](#positive-evidence-round-8)); round 9 applies
+that rule at each check's own boundary ([round 9](#the-checks-own-verdict-round-9)); where the rules
+below describe an earlier round's reading, those sections say what replaces it. The measure of the accepted
 language is
 [`scripts/checks/compiler/row_coverage.lean`](../../scripts/checks/compiler/row_coverage.lean).
 The exact statements of the theorems whose absence lets the test-only mutants through are in
@@ -328,7 +329,8 @@ under [Revision measured](#revision-measured)):
 - the 127 path: `launchControls` (dispatch: a program that ran and exited 127 is an observation;
   the watchdog's `launch-failed`, no report, or a malformed report is `INCOMPLETE`; a row run
   recorded `incomplete` is `INCOMPLETE`); `launchControl` in `--check` on real processes (an
-  absent executable is a tool failure, a script that exits 127 is answer 127); `tests.sh`'s
+  absent executable is a tool failure, a script that exits 127 is answer 127, `interrupted` since
+  round 9); `tests.sh`'s
   `observe` controls (an absent executable is `launch-failed` and makes the gate incomplete, a
   program exiting 127 is status 127); the dual-route harness's observer control (an absent
   executable is the observer site's tool failure);
@@ -340,7 +342,7 @@ under [Revision measured](#revision-measured)):
   be `INCOMPLETE`;
 - C2's borrowed evidence: `replayControl` runs C2's requirement with the registered rows stopped
   by the replay refusal (whose text, in the joined witness text, carries the replay line) and
-  `chain` refused by `CORE-CHECK`: `CONTROL FAILED`;
+  `chain` refused by `CORE-CHECK`: `CONTROL FAILED` (round 9: `INCOMPLETE`, below);
 - the kills: `buildControls` and `killControls` (dispatch) require each signature form of the
   catalogue's kills to be `killed` with its signature (a theorem error, the seal's answer with a
   theorem error, a fixture error in a named declaration, a row that differs, a check record, the
@@ -348,6 +350,102 @@ under [Revision measured](#revision-measured)):
   declaration, the seal's exit 1 without an answer, rows exit 1 without records, flags and
   records that disagree, exit 0 with a failure, unknown steps and check values) to be
   `INCOMPLETE`.
+
+### The check's own verdict (round 9)
+
+The round-8 review found three paths on which something other than a check's own result still
+became its failure. Round 9 closes each at the check's boundary:
+
+- **Comparisons.** A check reports a difference only when its comparison ran and found one:
+  `bounded_compare CMD…` (`bounded.sh`) returns `cmp`'s or `diff`'s 0 or 1, and any other status
+  (a missing input, an unreadable file, a signal) appends `tool-failed compare …` to the gate log
+  and exits 3. Digests go through `bounded_digests` and inventories through
+  `bounded_inventory_holds` (a missing listed file is a difference, a failed `sha256sum` a tool
+  failure), never through `sha256sum -c`, whose exit 1 is both; on a difference they still name
+  each differing file as `sha256sum -c` did (`NAME: FAILED`) and an order change, which the
+  harness's bound-fault and post-bound controls read. `slice0_native.sh` decides the
+  same way (`differs`: 1 a difference, 0 none, anything else exit 2). Every `cmp`, `diff` and
+  `sha256sum -c` whose status decided a check in `tests.sh`, `slice0_common.sh`,
+  `slice0_dual_route.sh`, `slice0_native.sh` and `dual_route_harness.sh` was converted;
+  `emit_twice`'s comparison with `diff` forced to exit 2 is now the gate's `INCOMPLETE`, not
+  `check failed`.
+- **The nested harness.** `dual_route_harness.sh` appends the label of each of its failed checks to
+  the file `CONCRETE_DUAL_ROUTE_FAILURES` names (`no`, `setup_failed`), and turns its own exit 1
+  without a failed check into exit 3. `tests.sh` reads it through `bounded_nested_class`: 0 with no
+  label passes, 1 with labels is a failure, recorded as one `check_failed "dual-route harness:
+  LABEL"` per label, and anything else (1 without a label, 2, 3, a signal) is the site's tool
+  failure. A manifest row the manifest validator refuses (its reported answer 1, an unreadable
+  manifest included) is the harness's failed check `manifest row ID refused`; the
+  `nested-control` site runs the harness against an absent manifest and requires exit 1 with
+  exactly that label.
+- **Attribution.** A build error is credited to a theorem only when its position lies inside the
+  theorem's own source range as Lean records it. `declaration_ranges.lean` (Lean, run at the
+  runner site `runner:ranges` through `lake env`) elaborates each source file a positioned error
+  names, as the mutant left it, and prints Lean's command ranges and declaration ranges
+  (`declRangeExt`, kind `theorem` from the constant's info). `attributeError` takes the innermost
+  declaration range holding the error, else the innermost command range (`fixtureKill` names the
+  command's first line), else nothing. The backward search for a declaration-looking line
+  (`enclosing`) is gone. An error in `#check missingName` below `theorem good` lies in the
+  `#check`'s range, so the theorem build's verdict is `INCOMPLETE`, not a kill; when the ranges
+  are unavailable (the helper fails, or prints a line that is not a range) the verdict is
+  `INCOMPLETE` too. The result table's signature for a theorem kill is now `build: theorem NAME`.
+- **Interruption.** `bounded_exec.py` reads the raw wait status of the process it started. A
+  signal is the program's own (`signal S`, the observation 128+S) only for the faults a program
+  raises itself (SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGTRAP, SIGSYS). Any other signal
+  (SIGKILL from the host or an OOM killer, SIGTERM from an operator) is `interrupted S`. An exit
+  126 or 127 is the program's only when the executable is a static ELF or Mach-O file, or a
+  dynamic ELF whose interpreter (`PT_INTERP`) loads it (`ld.so --list` exits 0); otherwise, a
+  script's interpreter or a missing library included, it is `loader N`. `bounded_run`, the
+  dual-route observer (`termination`, imported from the watchdog) and the runner (`bounded`,
+  `programClass`) read `interrupted` and `loader` as `INCOMPLETE`, never as a status; `tests.sh`
+  records such a run as `incomplete`. The observer's own exec failure is now its status 4, not
+  126.
+- **Evidence records.** C2's evidence is a structured record that the replay comparison refused
+  `chain` (`Evidence.replayRefused`, set by `observeCli` from the CLI class `replay-differs`),
+  not a substring of the witness text. A control run without its evidence (C2 with `chain`
+  refused by another code while a registered row carries the replay line) is `INCOMPLETE`, since
+  it shows nothing about the control; a run with the evidence and the wrong verdict or rows is
+  still `CONTROL FAILED`.
+- **Records.** `emit_twice` records each row's form before its emit (`NAME expect runs` or
+  `emit-only`). `rowClass` reads a row by that form. A row that runs needs its build and both
+  runs, each `ok`, `differs` or `incomplete`, on both backends. One backend's `bogus` beside the
+  other's `differs` is `INCOMPLETE`, where round 8 read `differs`. An emit-only row has no run
+  record. A passing run with a row it began but did not observe is refused, as is a row without a
+  form. `parseResult` validates a kill's signature against its verdict (`signatureForm`: one part
+  per check the verdict names, in order, each of its own form). `shellCode` reads a quoted
+  here-document delimiter as one shell word, so `<<'END X'` no longer hides a later site.
+
+Controls:
+
+- `launchControl` (`--check`, real processes, Linux): a program built by the CLI that exits 127 is
+  `answer 127`; a script killing itself with SIGKILL is `interrupted`, with SIGABRT `answer 134`;
+  a script exiting 127 is `interrupted`; a copy of the host's dynamically linked `bash` whose
+  `libc.so.6` is renamed `libQ.so.6` is `interrupted`; absent and hard-limit cases as round 8.
+  `tests.sh`'s observe controls and the dual-route harness's observer controls repeat the
+  SIGKILL, exit-127 script and SIGABRT cases, plus (`tests.sh`, Linux) the renamed-library copy
+  of a row's executable.
+- `rangesControl` (`--check`): a scratch Lake package whose `Concrete/Probe.lean` holds
+  `theorem good`, `#check missingName` and a failing `theorem bad`; Lake's real log, read
+  through `parseBuild` and `runner:ranges`, credits `theorem bad` alone and the `#check`'s error
+  to its command. `buildControls` (dispatch) repeat it with a fake `runner:ranges`, and require
+  `INCOMPLETE` when `runner:ranges` fails; `faultControls` inject the site's `lake` fault.
+- `tests.sh`: a `diff` against an absent directory exits 3 with its `tool-failed compare`
+  record; the nested-boundary control above; `bounded_nested_class`'s cases (1 without a label
+  and 0 with one are incomplete). The harness's own turn of an exit 1 without a failed check
+  into 3 has no control through a real run: every exit 1 of the harness now follows a
+  recorded check.
+- `replayControl`: the borrowed-evidence case is `INCOMPLETE`.
+- `#guard`s for `programClass` (`signal`, `interrupted`, `loader`), `readRows` (an emit-only
+  record of a row that runs, a row without a form, a run record on an emit-only row, `bogus`
+  beside `differs`), `signatureForm` and `shellCode`.
+
+What stays text: the CLI reports the replay comparison's refusal only as its one `TOOL-FAILURE`
+line (`Concrete/Native/Build.lean`), so `cli_class` and `cliClass` still recognise that line at
+the CLI boundary; from there on the class is a record (`replay-differs`, `Observed.replayRefused`).
+On macOS, dyld's failure to load a library ends the program with SIGABRT, which the watchdog
+cannot tell from the program's own abort. On Linux, the `ld.so --list` check runs after the
+program, so a library removed between the two, or a lazily bound symbol that is missing, is read
+as the program's status.
 
 The verdict names the registered checks that fail (`seal`, `fixtures`, `rows`) and what the mutant
 does to programs:
@@ -550,9 +648,10 @@ Round 8 ([positive evidence](#positive-evidence-round-8)) re-measures the catalo
   seven `fidelity:` probe sites): each exits 3 with its `tool-failed` record. The other sites'
   round-7 results are not repeated.
 
-The pristine control passed the seal, the theorem build (491 jobs), `lake build` (378 jobs) and
-`tests.sh rows` (83 examples, 135 backend runs, `dual_route_harness: PASS=79 FAIL=0`), and all 14
-witnesses matched. (Round 2's 87 examples and 143 backend runs counted the witness rows, which
+In round 3's measurement (historical counts: the build and the harness have grown since; round 8's
+and round 9's counts are above), the pristine control passed the seal, the theorem build (491
+jobs), `lake build` (378 jobs) and `tests.sh rows` (83 examples, 135 backend runs,
+`dual_route_harness: PASS=79 FAIL=0`), and all 14 witnesses matched. (Round 2's 87 examples and 143 backend runs counted the witness rows, which
 round 3 runs in their own pass.)
 
 ## Results
@@ -603,7 +702,7 @@ theorems are stated for runs that succeed.
 | V5-llvm-literal-left-refused | LLVM | LLVM refuses an operation whose left operand is a literal | theorem build fails, at a statement | `Concrete/Backend/EmitLLVM.lean:1246` in `emitInst_ok_of_supported` (`:1111`), whose conclusion `∃ items, emitInst language op = .ok items` for every supported reachable operation V5 falsifies (it refuses the operation; `firstUnsupported` is unchanged); a lemma of `emitBIR_ok_of_wf`. `emitInst_no_global` (`:580`) also errs (`:637`–`:644`), by proof script only: it constrains successful emissions, which an added refusal leaves as they are |
 | V6-llvm-trap-word-saturates | LLVM | LLVM trap word saturates at slot 1 | **SURVIVOR: miscompiles** | every check passes; witness row `trap_slot2` on LLVM prints the trap line of site 1 instead of site 2; LCB is right |
 | P1-launcher-gets-component | publication | LLVM plan writes the component as `launcher.ll` | theorem build fails (CLI module) | `Concrete/Native/Plan.lean` `llvmPlan_ok` |
-| P2-inventory-digests-inputs | publication | `Trace.inventory` alone hashes each job's inputs under its output names | rows only, two checks; no theorem | the CLI publishes the wrong inventory; the dual-route harness fails it twice, independently: `sha256sum -c` (`component.o`, `launcher.o`, `llvm.exe: FAILED`, "published inventory or runtime receipt check failed") and `native_trace_check.lean` (`unexpected ordered outputs for LLVM-component-object`, "published native traces failed validation"); `chain` runs correctly |
+| P2-inventory-digests-inputs | publication | `Trace.inventory` alone hashes each job's inputs under its output names | rows only, two checks; no theorem | the CLI publishes the wrong inventory; the dual-route harness fails it twice, independently: `sha256sum -c` (round 9: `bounded_inventory_holds`; `component.o`, `launcher.o`, `llvm.exe: FAILED`, "published inventory or runtime receipt check failed") and `native_trace_check.lean` (`unexpected ordered outputs for LLVM-component-object`, "published native traces failed validation"); `chain` runs correctly |
 | P3-inventory-validation-or | publication | inventory validation uses `\|\|` instead of `&&` | theorem build fails (CLI module) | `Concrete/Native/Publication.lean` `validate_inventory` |
 | P4-replay-comparison-dropped | publication | native build no longer compared with its pinned replay | **not stopped**, no witness change | everything passes; see C2 and P5 |
 | P5-replay-dropped-and-differs | publication | P4 and C2's plant together | **not stopped**, no witness change | with the comparison gone, the replay difference goes unnoticed (the replay's bytes are discarded, so the published executables are right) |
