@@ -6748,6 +6748,42 @@ Concrete.NativeEntry.instDecidableEqInsn.decEq._proof_4
 Concrete.NativeEntry.instDecidableEqStub.decEq._proof_1	
 Concrete.NativeEntry.instDecidableEqStub.decEq._proof_2	
 Concrete.NativeEntry.instDecidableEqStub.decEq._proof_3	
+Concrete.NativeImage.Arm64Check.Certificate.mk.inj	
+Concrete.NativeImage.Arm64Check.Certificate.mk.injEq	propext
+Concrete.NativeImage.Arm64Check.Certificate.mk.sizeOf_spec	
+Concrete.NativeImage.Arm64Check.Ending.stop.sizeOf_spec	
+Concrete.NativeImage.Arm64Check.Ending.writeAll.inj	
+Concrete.NativeImage.Arm64Check.Ending.writeAll.injEq	propext
+Concrete.NativeImage.Arm64Check.Ending.writeAll.sizeOf_spec	
+Concrete.NativeImage.Arm64Check.checkWith.eq_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.Arm64Check.checkWith_sound	Classical.choice Quot.sound propext
+Concrete.NativeImage.Arm64Check.checkWith_sound._proof_1_2	Quot.sound propext
+Concrete.NativeImage.Arm64Check.checkWith_sound._proof_1_3	Quot.sound propext
+Concrete.NativeImage.Arm64Check.check_sound	Classical.choice Quot.sound propext
+Concrete.NativeImage.Arm64Check.exitOk._sparseCasesOn_1.else_eq	propext
+Concrete.NativeImage.Arm64Check.exitOk_sound	propext	+1 simp auxiliaries
+Concrete.NativeImage.Arm64Check.instDecidableEqCertificate.decEq._proof_1	
+Concrete.NativeImage.Arm64Check.instDecidableEqCertificate.decEq._proof_2	
+Concrete.NativeImage.Arm64Check.instDecidableEqCertificate.decEq._proof_3	
+Concrete.NativeImage.Arm64Check.instDecidableEqCertificate.decEq._proof_4	
+Concrete.NativeImage.Arm64Check.instDecidableEqCertificate.decEq._proof_5	
+Concrete.NativeImage.Arm64Check.instDecidableEqCertificate.decEq._proof_6	
+Concrete.NativeImage.Arm64Check.instDecidableEqEnding.decEq._proof_1	
+Concrete.NativeImage.Arm64Check.instDecidableEqEnding.decEq._proof_2	
+Concrete.NativeImage.Arm64Check.instDecidableEqEnding.decEq._proof_3	
+Concrete.NativeImage.Arm64Check.instDecidableEqEnding.decEq._proof_4	
+Concrete.NativeImage.Arm64Check.instDecidableEqEnding.decEq._proof_5	
+Concrete.NativeImage.Arm64Check.instDecidableStackRoom._proof_1	
+Concrete.NativeImage.Arm64Check.noAbort	Classical.choice Quot.sound propext
+Concrete.NativeImage.Arm64Check.runOk.eq_1	Quot.sound propext
+Concrete.NativeImage.Arm64Check.runOk_sound	Quot.sound propext
+Concrete.NativeImage.Arm64Check.stop_sound	Classical.choice Quot.sound propext
+Concrete.NativeImage.Arm64Check.streamsOk.eq_1	propext
+Concrete.NativeImage.Arm64Check.streamsOk_sound	Quot.sound propext	+2 simp auxiliaries
+Concrete.NativeImage.Arm64Check.stubs_entryWords	Quot.sound propext
+Concrete.NativeImage.Arm64Check.walk.eq_def	Classical.choice Quot.sound propext
+Concrete.NativeImage.Arm64Check.walk_sound	Classical.choice Quot.sound propext
+Concrete.NativeImage.Arm64Check.writeAllOk_sound	Classical.choice Quot.sound propext	+3 simp auxiliaries
 Concrete.NativeImage.Arm64Launch.Agree.allNoLazyFree	Quot.sound propext
 Concrete.NativeImage.Arm64Launch.Agree.allPerm	Quot.sound propext
 Concrete.NativeImage.Arm64Launch.Agree.canRead	Quot.sound propext
@@ -15417,6 +15453,18 @@ _private.Concrete.Native.Trace.0.Concrete.Native.localBytes.match_3.eq_1	propext
 _private.Concrete.Native.Trace.0.Concrete.Native.localBytes.match_3.eq_2	propext
 _private.Concrete.Native.Trace.0.Except.map.match_1.eq_1	
 _private.Concrete.Native.Trace.0.Except.map.match_1.eq_2	
+_private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.check.match_1.eq_1	
+_private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.check.match_1.eq_2	
+_private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.exitOk.match_1.eq_1	propext
+_private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.exitOk.match_1.eq_2	propext
+_private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.instReprEnding.repr.match_1.eq_1	
+_private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.instReprEnding.repr.match_1.eq_2	
+_private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.walk.match_1.eq_1	
+_private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.walk.match_1.eq_2	
+_private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.walk.match_3.eq_1	
+_private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.walk.match_3.eq_2	
+_private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.writeAllOk.match_1.eq_1	
+_private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.writeAllOk.match_1.eq_2	
 _private.Concrete.NativeImage.Arm64Launch.0.Arm64.Memory.perm.match_1.eq_1	propext
 _private.Concrete.NativeImage.Arm64Launch.0.Arm64.Memory.perm.match_1.eq_2	propext
 _private.Concrete.NativeImage.Arm64Launch.0.Arm64.execAddSubImm.match_3.eq_1	

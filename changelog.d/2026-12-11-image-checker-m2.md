@@ -10,3 +10,11 @@ stack mapping holds the bytes the run uses below the stack pointer (a launch pre
 loop over every execution, every outcome of each `write` included, and
 `Concrete.NativeImage.Arm64Refine` states the checker's claim (`RunsRefine`) and assembles it from
 an every-execution half and a half under the launch premise.
+
+`Concrete.NativeImage.Arm64Check` adds step 4: `check`, run by kernel evaluation on an image's
+exact bytes with a per-image certificate (the expected observation, the stack window, the bound,
+the reachable instructions with their forms, and how the checked run ends), and `check_sound`:
+under all three arm64 profiles the reader accepts the image, and every admissible launch with the
+certificate's stack room and every choice of the vDSO's bytes runs as `RunsRefine` states. A
+checked image never reaches a UDF word, so never `abort` (`noAbort`). `certify` produces the
+certificate; `check` does not trust it.
