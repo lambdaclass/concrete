@@ -92,6 +92,9 @@ import Concrete.NativeImage.Arm64Svc
 import Concrete.NativeImage.Arm64Run
 import Concrete.NativeImage.Arm64Sym
 import Concrete.NativeImage.Arm64WriteAll
+import Concrete.NativeImage.Arm64Refine
+import Concrete.NativeImage.Arm64WriteAllSafe
+import Concrete.NativeImage.Arm64Launch
 import Concrete.NativeImage.EntryWords
 
 import Concrete.Interfaces.Carriers

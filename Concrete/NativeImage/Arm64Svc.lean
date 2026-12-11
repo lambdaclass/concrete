@@ -578,4 +578,8 @@ theorem fetch_image (ok : parse p bytes = .ok img) (adm : LinuxEntry.Admissible 
 
 end ImageEntry
 
+/-! Equation owner lines (import fidelity, `scripts/checks/compiler/import_fidelity.sh`). -/
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Svc.killedAfter.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Svc.sigpipeStatus.eq_1
+
 end Concrete.NativeImage.Arm64Svc
