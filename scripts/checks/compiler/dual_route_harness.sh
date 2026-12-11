@@ -960,6 +960,33 @@ for spec in \
   fi
 done
 
+# The judge reads only a whole observation (bounded_observed, bounded_record): with one of the
+# files dual_route_observe writes missing (an observer killed before it wrote it, a disk that
+# filled), or its status empty, it judges nothing: exit 3 and a `tool-failed observation` record
+# naming that file (here in a log of the control's own), never a pass or a difference. Each starts
+# from the exact observation the judge accepts above.
+for whole in reason status signal stdout stderr empty-status; do
+  wprefix=$(forge_obs "whole-$whole" exit 134 none "$exact_trap_line\n" '')
+  case "$whole" in
+    empty-status) : >"$wprefix.status"; record="malformed: $wprefix.status"; what="an empty status" ;;
+    *) rm -- "$wprefix.$whole"; record="missing: $wprefix.$whole"; what="a missing $whole file" ;;
+  esac
+  judge_rc=0
+  (
+    BOUNDED_GATE_LOG="$judge_ctl/whole-$whole.log"
+    : >"$BOUNDED_GATE_LOG"
+    dual_route_judge "$work/expect/source_two_site_first_trap" "$wprefix" || true
+    echo judged
+  ) >"$judge_ctl/whole-$whole.out" 2>&1 || judge_rc=$?
+  if [ "$judge_rc" = 3 ] && has_match -Fx "tool-failed observation $record" <"$judge_ctl/whole-$whole.log" &&
+      ! has_match -Fx judged <"$judge_ctl/whole-$whole.out"; then
+    ok "judge: an observation with $what is INCOMPLETE, not a pass or a difference"
+  else
+    dual_route_show "judge on an observation with $what" "$judge_ctl/whole-$whole.out"
+    no "judge: an observation with $what gave status $judge_rc, not INCOMPLETE"
+  fi
+done
+
 printf 'runner-failed\n' >"$judge_ctl/reason"
 printf 'none\n' >"$judge_ctl/status"
 printf 'none\n' >"$judge_ctl/signal"

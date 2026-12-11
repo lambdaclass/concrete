@@ -1785,26 +1785,26 @@ dual_route_observer_class() {
 # Requires a valid termination reason (exit, signal, or explicit incomplete;
 # never runner-failed), consistent separate status and signal fields,
 # byte-identical reason/status/signal/stderr, and strictly empty stdout.
+# Every file it reads must be there, and each reason, status and signal must be one record of the
+# form dual_route_observe writes (bounded_observed, bounded_record): a missing, unreadable or
+# malformed one is INCOMPLETE (exit 3), never a pass or a difference.
 dual_route_judge() {
   local expected_dir=$1
   local obs_prefix=$2
+  local reasons='exit|signal|incomplete|runner-failed|launch-failed|interrupted'
   local exp_reason=""
   local exp_status=""
   local exp_signal=""
   local obs_reason=""
   local obs_status=""
   local obs_signal=""
-  [ -f "$expected_dir/reason" ] && [ -f "$expected_dir/status" ] &&
-    [ -f "$expected_dir/signal" ] && [ -f "$expected_dir/stderr" ] || return 1
-  [ -f "$obs_prefix.reason" ] && [ -f "$obs_prefix.status" ] &&
-    [ -f "$obs_prefix.signal" ] && [ -f "$obs_prefix.stderr" ] &&
-    [ -f "$obs_prefix.stdout" ] || return 1
-  exp_reason=$(cat "$expected_dir/reason") || return 1
-  exp_status=$(cat "$expected_dir/status") || return 1
-  exp_signal=$(cat "$expected_dir/signal") || return 1
-  obs_reason=$(cat "$obs_prefix.reason") || return 1
-  obs_status=$(cat "$obs_prefix.status") || return 1
-  obs_signal=$(cat "$obs_prefix.signal") || return 1
+  bounded_observed "$expected_dir/stderr" "$obs_prefix.stderr" "$obs_prefix.stdout"
+  bounded_record exp_reason "$expected_dir/reason" "$reasons"
+  bounded_record exp_status "$expected_dir/status" 'none|[0-9]{1,3}'
+  bounded_record exp_signal "$expected_dir/signal" 'none|[0-9]{1,3}'
+  bounded_record obs_reason "$obs_prefix.reason" "$reasons"
+  bounded_record obs_status "$obs_prefix.status" 'none|[0-9]{1,3}'
+  bounded_record obs_signal "$obs_prefix.signal" 'none|[0-9]{1,3}'
   _dual_route_valid_term "$exp_reason" "$exp_status" "$exp_signal" &&
     _dual_route_valid_term "$obs_reason" "$obs_status" "$obs_signal" &&
     bounded_compare cmp -s "$expected_dir/reason" "$obs_prefix.reason" &&

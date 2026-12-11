@@ -162,9 +162,16 @@ observe() {
   fi
 }
 
+# judge EXPECTED_DIR OBS_PREFIX: 0 when the observation (OBS_PREFIX.status, .stderr, .stdout, as
+# observe writes them) is the expected one: a status the program ended with or `incomplete`, equal
+# to EXPECTED_DIR/status, stderr byte for byte, and no stdout; 1 when it differs. Every file it
+# reads must be there and the status must be a record observe writes (bounded_observed,
+# bounded_record): a missing, unreadable or malformed one is INCOMPLETE (exit 3), never a pass or
+# a difference.
 judge() {
   local status
-  status=$(cat "$2.status") || return 1
+  bounded_observed "$1/status" "$1/stderr" "$2.stderr" "$2.stdout"
+  bounded_record status "$2.status" '[0-9]{1,3}|incomplete|runner-failed|launch-failed|interrupted'
   [[ "$status" = incomplete || "$status" =~ ^[0-9]+$ ]] &&
     bounded_compare cmp -s "$1/status" "$2.status" && bounded_compare cmp -s "$1/stderr" "$2.stderr" &&
     [ ! -s "$2.stdout" ]

@@ -60,6 +60,19 @@
 #     (`DIGEST  NAME`, one line each), on stdout. Digests that cannot be computed are no
 #     observation: `tool-failed digest ...` in the gate's log and exit 3, as bounded_compare.
 #
+#   bounded_observed FILE...
+#     The files a judge reads as an observation or its expectation (a run's stdout and stderr,
+#     the expected stderr): each must be a regular file, not a symbolic link, that this shell can
+#     read. One that is missing or unreadable (an observer killed before it wrote it, a disk that
+#     filled) is no observation: bounded_observed appends `tool-failed observation missing: FILE`
+#     to the gate's log and exits 3, as bounded_compare, never a pass, a mismatch or a difference.
+#   bounded_record VAR FILE ERE
+#     Sets VAR to the one record FILE holds, as an observer or an emitter writes it: FILE passes
+#     bounded_observed and holds exactly one line, newline-terminated, that matches ERE (anchored
+#     at both ends). Any other content (an empty or truncated file, a second line, a NUL byte, a
+#     value outside ERE) or a read that fails is no record: `tool-failed observation malformed: FILE` in the gate's log and exit 3.
+#     Runs in the caller's shell (never inside `$(...)`, where its exit would end only that
+#     subshell).
 #   bounded_inventory_holds DIR INVENTORY [NAME...]
 #     Whether the regular file INVENTORY (a path) is byte for byte the SHA-256 inventory of the
 #     regular files NAME... of DIR in that order (without NAME, the names INVENTORY lists, as
@@ -292,6 +305,35 @@ bounded_compare() {
   if [ "$rc" -ge 128 ]; then class=signal; else class=tool-failure; fi
   printf 'tool-failed compare %s (status %s): %s\n' "$class" "$rc" "$*" >>"$BOUNDED_GATE_LOG"
   echo "INCOMPLETE: comparison $1 exited $rc: no comparison, not a pass and not a failed check" >&2
+  exit 3
+}
+
+bounded_observed() {
+  local file
+  for file in "$@"; do
+    [ -f "$file" ] && [ ! -L "$file" ] && [ -r "$file" ] && continue
+    printf 'tool-failed observation missing: %s\n' "$file" >>"$BOUNDED_GATE_LOG"
+    echo "INCOMPLETE: observation file $file is missing or unreadable: not a pass and not a failed check" >&2
+    exit 3
+  done
+}
+
+bounded_record() {
+  local LC_ALL=C value size
+  bounded_observed "$2"
+  # The byte count catches a NUL, which bash drops from a command substitution.
+  if value=$(cat -- "$2" && echo x) && size=$(wc -c <"$2"); then
+    value=${value%x}
+    if [ "$size" -eq "${#value}" ] && [[ "$value" = *$'\n' ]]; then
+      value=${value%$'\n'}
+      if [[ "$value" != *$'\n'* && "$value" =~ ^($3)$ ]]; then
+        printf -v "$1" '%s' "$value"
+        return 0
+      fi
+    fi
+  fi
+  printf 'tool-failed observation malformed: %s\n' "$2" >>"$BOUNDED_GATE_LOG"
+  echo "INCOMPLETE: observation file $2 holds no record: not a pass and not a failed check" >&2
   exit 3
 }
 

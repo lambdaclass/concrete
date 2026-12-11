@@ -1513,6 +1513,35 @@ for c in "no-newline|134|concrete: trap: x|" "extra-newline|134|concrete: trap: 
   fi
 done
 
+# A judge reads only a whole observation (bounded_observed, bounded_record): with one of the files
+# observe writes missing (an observer killed before it wrote it, a disk that filled), its status
+# empty, or a status observe never writes, it judges nothing: exit 3 and a `tool-failed
+# observation` record naming that file (here in a log of the control's own), never a pass or a
+# difference. Each starts from the exact match judge accepts above.
+for whole in status stdout stderr empty-status unknown-status; do
+  o=$(forge "whole-$whole" 134 'concrete: trap: x\n' '')
+  case "$whole" in
+    empty-status) : >"$o.status"; record="malformed: $o.status"; what="an empty status" ;;
+    unknown-status)
+      echo unsupported-profile >"$o.status"; record="malformed: $o.status"; what="a status observe never writes" ;;
+    *) rm -- "$o.$whole"; record="missing: $o.$whole"; what="a missing $whole file" ;;
+  esac
+  judge_rc=0
+  (
+    BOUNDED_GATE_LOG="$work/ctl/whole-$whole.log"
+    : >"$BOUNDED_GATE_LOG"
+    judge "$e" "$o" || true
+    echo judged
+  ) >"$work/ctl/whole-$whole.out" 2>&1 || judge_rc=$?
+  if [ "$judge_rc" = 3 ] && has_match -Fx "tool-failed observation $record" <"$work/ctl/whole-$whole.log" &&
+      ! has_match -Fx judged <"$work/ctl/whole-$whole.out"; then
+    echo "ok   judge: an observation with $what is INCOMPLETE, not a pass or a difference"
+  else
+    echo "FAIL judge: an observation with $what gave status $judge_rc, not INCOMPLETE"
+    check_failed "judge: observation with $what"
+  fi
+done
+
 # Isolate the intentional watchdog failure from the gate's own bounded log.
 (
   BOUNDED_LOG="$work/ctl/failed-watchdog.log"
@@ -1587,7 +1616,7 @@ else
   check_failed "compare: unreadable input"
 fi
 
-for unavailable in runner-failed unsupported-profile; do
+for unavailable in runner-failed launch-failed interrupted; do
   echo "$unavailable" >"$e/status"
   : >"$e/stderr"
   if judge "$e" "$(forge "$unavailable" "$unavailable" '' '')"; then
