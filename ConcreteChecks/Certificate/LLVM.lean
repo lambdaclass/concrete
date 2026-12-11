@@ -31,7 +31,7 @@ example : ∃ (run : Run (Premises.RegistryLLVMProfile nativeProduction))
     SelectedLLVMPreLinkChecks testClaims run.route testContext run.input none
       (llvmShape nativeProduction run.route id b inputs pins stack) run.carriers.bir run.carriers.output
       registeredLLVMBuild := by
-  obtain ⟨run, id, b, inputs, pins, stack, route, input, certified⟩ := llvmCertified_of_eval (native := nativeProduction)
+  obtain ⟨run, id, b, inputs, pins, stack, route, input, certified⟩ := llvmCertified_of_eval (profile := nativeProduction)
     (route := .checked) (input := answerInput) (manifest := none) (by decide +kernel)
   exact ⟨run, id, b, inputs, pins, stack, route, input, certified, testSelection .llvm run.route,
     by cases run.route <;> rfl, llvmChecksAt nativeProduction run rfl rfl certified⟩
@@ -360,7 +360,7 @@ example : ∃ (run : Run (Premises.RegistryLLVMProfile nativeOneSlot))
     llvmCertificateOf nativeOneSlot run = some (llvmShape nativeOneSlot run.route id b inputs pins stack) ∧
     RegistryLLVMPreLinkChecks (sel := testSelection .llvm run.route) testContext run.input none
       (llvmShape nativeOneSlot run.route id b inputs pins stack) run.carriers.bir run.carriers.output registeredLLVMBuild := by
-  obtain ⟨run, id, b, inputs, pins, stack, route, input, certified⟩ := llvmCertified_of_eval (native := nativeOneSlot)
+  obtain ⟨run, id, b, inputs, pins, stack, route, input, certified⟩ := llvmCertified_of_eval (profile := nativeOneSlot)
     (route := .checked) (input := answerInput) (manifest := none) (by decide +kernel)
   exact ⟨run, id, b, inputs, pins, stack, route, input, certified, llvmChecksAt nativeOneSlot run rfl rfl certified⟩
 
@@ -414,7 +414,7 @@ example : ∃ (run : Run (Premises.RegistryLLVMProfile nativeRaised))
     llvmCertificateOf nativeRaised run raisedManifest = some (llvmShape nativeRaised run.route id b inputs pins stack) ∧
     RegistryLLVMPreLinkChecks (sel := testSelection .llvm run.route) testContext run.input raisedManifest
       (llvmShape nativeRaised run.route id b inputs pins stack) run.carriers.bir run.carriers.output registeredLLVMBuild := by
-  obtain ⟨run, id, b, inputs, pins, stack, route, input, certified⟩ := llvmCertified_of_eval (native := nativeRaised)
+  obtain ⟨run, id, b, inputs, pins, stack, route, input, certified⟩ := llvmCertified_of_eval (profile := nativeRaised)
     (route := .checked) (input := answerInput) (manifest := raisedManifest) (by decide +kernel)
   have selected : manifestSelection raisedManifest = _ := raisedManifest_project
   exact ⟨run, id, b, inputs, pins, stack, route, input, certified,
@@ -481,7 +481,7 @@ example : ∃ (run : Run (Premises.RegistryLLVMProfile nativeProduction))
     llvmCertificateOf nativeProduction run pinnedOnly = some (llvmShape nativeProduction run.route id b inputs pins stack) ∧
     RegistryLLVMPreLinkChecks (sel := testSelection .llvm run.route) testContext run.input pinnedOnly
       (llvmShape nativeProduction run.route id b inputs pins stack) run.carriers.bir run.carriers.output registeredLLVMBuild := by
-  obtain ⟨run, id, b, inputs, pins, stack, route, input, certified⟩ := llvmCertified_of_eval (native := nativeProduction)
+  obtain ⟨run, id, b, inputs, pins, stack, route, input, certified⟩ := llvmCertified_of_eval (profile := nativeProduction)
     (route := .checked) (input := answerInput) (manifest := pinnedOnly) (by decide +kernel)
   have selected : manifestSelection pinnedOnly = _ := pinnedOnly_project
   exact ⟨run, id, b, inputs, pins, stack, route, input, certified,
@@ -545,7 +545,7 @@ example : ∃ (run : Run (Premises.RegistryLLVMProfile nativeProduction))
       (llvmShape nativeProduction run.route id b inputs pins 4096) run.carriers.bir run.carriers.output
       registeredLLVMBuild := by
   obtain ⟨run, id, b, inputs, pins, stack, route, input, certified⟩ := llvmCertified_of_eval
-    (native := nativeProduction) (route := .checked) (input := answerInput) (manifest := customStackManifest)
+    (profile := nativeProduction) (route := .checked) (input := answerInput) (manifest := customStackManifest)
     (by decide +kernel)
   obtain ⟨-, -, rfl⟩ := selected_identity customStackManifest_project certified
   have selected : manifestSelection customStackManifest = _ := customStackManifest_project

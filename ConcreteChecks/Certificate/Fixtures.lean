@@ -628,16 +628,16 @@ theorem llvmChecksAt (native : ImageTheorem.Profile) (run : Run (Premises.Regist
     stackFixed rfl hbir hinputs rfl ⟨run.carriers, run.ran, rfl, rfl⟩ rfl testEnv_identity
     (llvmInputs_reads run native.target manifest) (pinsOf_match hpins)
 
-/-- A registered LLVM run of `input` on `route` at the native profile `native` that the kernel
+/-- A registered LLVM run of `input` on `route` at the native profile `profile` that the kernel
 evaluates (`Run.eval`), with the producer's certificate of it against `manifest`: nothing is assumed
 of the run or of a digest. -/
-theorem llvmCertified_of_eval {native : Profile} {route : Interfaces.Route} {input : Stages.Input}
+theorem llvmCertified_of_eval {profile : Profile} {route : Interfaces.Route} {input : Stages.Input}
     {manifest : Option ByteArray}
-    (h : (Run.eval (Premises.RegistryLLVMProfile native) route input).map
-      (fun run => (llvmCertificateOf native run manifest).isSome) = some true) :
-    ∃ (run : Run (Premises.RegistryLLVMProfile native)) (id : BuildIdentity) (b : Digest .bir) (inputs : LLVMInputs)
+    (h : (Run.eval (Premises.RegistryLLVMProfile profile) route input).map
+      (fun run => (llvmCertificateOf profile run manifest).isSome) = some true) :
+    ∃ (run : Run (Premises.RegistryLLVMProfile profile)) (id : BuildIdentity) (b : Digest .bir) (inputs : LLVMInputs)
       (pins : List PinnedInvocation) (stack : Nat), run.route = route ∧
-      run.input = input ∧ llvmCertificateOf native run manifest = some (llvmShape native run.route id b inputs pins stack) := by
+      run.input = input ∧ llvmCertificateOf profile run manifest = some (llvmShape profile run.route id b inputs pins stack) := by
   obtain ⟨run, route, input, produced⟩ := run_of_eval h
   obtain ⟨cert, certified⟩ := Option.isSome_iff_exists.mp produced
   obtain ⟨-, stack, id, b, inputs, pins, -, -, -, -, -, rfl⟩ := llvmCertificateOf_spec certified
