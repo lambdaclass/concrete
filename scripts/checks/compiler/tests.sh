@@ -45,9 +45,12 @@ source scripts/checks/lib/has_match.sh
 # The whole-workspace Lean gates (workspace shard): import fidelity over every module the
 # lakefile's targets build, and the stage-interface controls with their inventory of every Lean
 # file under ConcreteChecks/. Both build every module and run no native code, so CI runs them
-# once, on Linux (job "Tests (x86-64, workspace)"); the shard builds no driver, no LCB executable
-# and no emitter.
+# once, on Linux (job "Tests (x86-64, workspace)"). Import fidelity runs as main's gates shard
+# ran it, after the same build step (main's shared setup: Concrete and LCB's command line, whose
+# package modules the census then reads); the shard builds no driver and no emitter.
 if [[ $shard == workspace || ( $shard == all && ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 ) ]]; then
+  build "Concrete and lcb" "$work/workspace-build.log" bounded 1800 \
+    lake build Concrete lean-compiler-backend/lcb
   bash scripts/checks/compiler/import_fidelity.sh
   # Lake reuses each topic's checked olean. Allow for a cold native runner.
   stage_controls=(python3 -I "$root/scripts/checks/compiler/stage_controls.py")
