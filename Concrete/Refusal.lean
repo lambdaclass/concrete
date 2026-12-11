@@ -148,6 +148,16 @@ private def RefusalCause.message : RefusalCause → String
   | .surface (.unknownLocal name span) => s!"checker refusal: unknown local '{name}' at byte {span.start}"
   | .surface (.duplicateBinder name span) => s!"checker refusal: duplicate binding '{name}' at byte {span.start}"
   | .surface (.reservedBinder name span) => s!"checker refusal: reserved binding '{name}' at byte {span.start}"
+  | .core .slice0 _ related (.atPosition _ _ (.unusedBinding _)) =>
+    match related.lookup ⟨"binding"⟩ with
+    | some binding =>
+      s!"checker refusal: local binding at {binding.line}:{binding.col} (byte {binding.startOffset}) is never read"
+    | none => "checker refusal: a local binding is never read"
+  | .core .slice0 primary _ (.atPosition _ _ .additionOverflowUnproven) =>
+    s!"checker refusal: addition at {primary.line}:{primary.col} (byte {primary.startOffset}) is not proved to fit u8"
+  | .core .slice0 primary _ (.atPosition _ _ (.literalOutOfRange ..))
+  | .core .slice0 primary _ (.atPosition _ _ (.additionOperandType _ (.atomFailure (.outOfRange ..)))) =>
+    s!"checker refusal: integer literal at {primary.line}:{primary.col} (byte {primary.startOffset}) does not fit u8"
   | .core .. => "checker refusal: Core check rejected the program"
 
 instance : Repr RefusalCause where

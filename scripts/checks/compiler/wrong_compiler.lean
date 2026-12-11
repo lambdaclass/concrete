@@ -280,7 +280,7 @@ statically; the unchecked route would build it and trap, so the observation tell
 apart. -/
 def checkedOverflow : Witness :=
   .cli "checked_overflow" "fn main() -> u8 {\n    let a: u8 = 200;\n    return a + 100;\n}\n"
-    "refused 1: CORE-CHECK: checker refusal: Core check rejected the program [rule ConcreteSpec.Core.Slice0Rules.AdditionFits@1, file 0, bytes 52..53]"
+    "refused 1: CORE-CHECK: checker refusal: addition at 3:14 (byte 52) is not proved to fit u8 [rule ConcreteSpec.Core.Slice0Rules.AdditionFits@1, file 0, bytes 52..53]"
 
 /-- 120 additions in one expression, more SSA work than any CLI witness above and fewer values
 than the LCB value limit `source_lcb_value_limit` reaches. -/
