@@ -2402,6 +2402,7 @@ Concrete.ImageTheorem.ExternalPremise.ofNat_ctorIdx
 Concrete.ImageTheorem.ExternalPremise.osLiveness.sizeOf_spec	
 Concrete.ImageTheorem.ExternalPremise.runtime.sizeOf_spec	
 Concrete.ImageTheorem.ExternalPremise.runtimeLowering.sizeOf_spec	
+Concrete.ImageTheorem.ExternalPremise.stackProvision.sizeOf_spec	
 Concrete.ImageTheorem.ExternalPremise.stderrProgress.sizeOf_spec	
 Concrete.ImageTheorem.ExternalPremise.trapRendering.sizeOf_spec	
 Concrete.ImageTheorem.ImagePremises.decodedExecution	
@@ -6777,7 +6778,6 @@ Concrete.NativeImage.Arm64Check.instDecidableEqEnding.decEq._proof_2
 Concrete.NativeImage.Arm64Check.instDecidableEqEnding.decEq._proof_3	
 Concrete.NativeImage.Arm64Check.instDecidableEqEnding.decEq._proof_4	
 Concrete.NativeImage.Arm64Check.instDecidableEqEnding.decEq._proof_5	
-Concrete.NativeImage.Arm64Check.instDecidableStackRoom._proof_1	
 Concrete.NativeImage.Arm64Check.noAbort	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Check.runOk.eq_1	Quot.sound propext
 Concrete.NativeImage.Arm64Check.runOk_sound	Quot.sound propext
@@ -8189,11 +8189,15 @@ Concrete.NativeImage.LinuxEntry.AT_UID.eq_1
 Concrete.NativeImage.LinuxEntry.Admissible.aboveSegments	Classical.choice Quot.sound propext
 Concrete.NativeImage.LinuxEntry.Admissible.alignShift	Classical.choice Quot.sound propext
 Concrete.NativeImage.LinuxEntry.Admissible.arch	Classical.choice Quot.sound propext
+Concrete.NativeImage.LinuxEntry.Admissible.argPagesFit	Classical.choice Quot.sound propext
+Concrete.NativeImage.LinuxEntry.Admissible.argsLimit	Classical.choice Quot.sound propext
 Concrete.NativeImage.LinuxEntry.Admissible.argv	Classical.choice Quot.sound propext
 Concrete.NativeImage.LinuxEntry.Admissible.envp	Classical.choice Quot.sound propext
 Concrete.NativeImage.LinuxEntry.Admissible.execfn	Classical.choice Quot.sound propext
 Concrete.NativeImage.LinuxEntry.Admissible.frameFits	Classical.choice Quot.sound propext
+Concrete.NativeImage.LinuxEntry.Admissible.growthFits	Classical.choice Quot.sound propext
 Concrete.NativeImage.LinuxEntry.Admissible.lowAligned	Classical.choice Quot.sound propext
+Concrete.NativeImage.LinuxEntry.Admissible.provisioned	Classical.choice Quot.sound propext
 Concrete.NativeImage.LinuxEntry.Admissible.random	Classical.choice Quot.sound propext
 Concrete.NativeImage.LinuxEntry.Admissible.stringsFit	Classical.choice Quot.sound propext
 Concrete.NativeImage.LinuxEntry.Admissible.topAligned	Classical.choice Quot.sound propext
@@ -8305,6 +8309,7 @@ Concrete.NativeImage.LinuxEntry.instDecidableEqLaunch.decEq._proof_15
 Concrete.NativeImage.LinuxEntry.instDecidableEqLaunch.decEq._proof_16	
 Concrete.NativeImage.LinuxEntry.instDecidableEqLaunch.decEq._proof_17	
 Concrete.NativeImage.LinuxEntry.instDecidableEqLaunch.decEq._proof_18	
+Concrete.NativeImage.LinuxEntry.instDecidableEqLaunch.decEq._proof_19	
 Concrete.NativeImage.LinuxEntry.instDecidableEqLaunch.decEq._proof_2	
 Concrete.NativeImage.LinuxEntry.instDecidableEqLaunch.decEq._proof_3	
 Concrete.NativeImage.LinuxEntry.instDecidableEqLaunch.decEq._proof_4	
@@ -8317,6 +8322,7 @@ Concrete.NativeImage.LinuxEntry.instDecidableEqVdso.decEq._proof_1
 Concrete.NativeImage.LinuxEntry.instDecidableEqVdso.decEq._proof_2	
 Concrete.NativeImage.LinuxEntry.instDecidableEqVdso.decEq._proof_3	
 Concrete.NativeImage.LinuxEntry.instDecidableEqVdso.decEq._proof_4	
+Concrete.NativeImage.LinuxEntry.instDecidableStackProvision._proof_1	
 Concrete.NativeImage.LinuxEntry.launch.eq_1	propext
 Concrete.NativeImage.LinuxEntry.launch_eq	propext
 Concrete.NativeImage.LinuxEntry.launch_sp	Classical.choice Quot.sound propext	+1 simp auxiliaries
@@ -8332,6 +8338,10 @@ Concrete.NativeImage.LinuxEntry.layout._proof_1_7	Quot.sound propext
 Concrete.NativeImage.LinuxEntry.leValue_bytesLE	Classical.choice Quot.sound propext
 Concrete.NativeImage.LinuxEntry.leValue_wordBytes	Classical.choice Quot.sound propext
 Concrete.NativeImage.LinuxEntry.lt_userLimit_of_segmentAt	Classical.choice Quot.sound propext
+Concrete.NativeImage.LinuxEntry.provision_of_limits	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.provision_of_limits._proof_1_1	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.provision_of_limits._proof_1_2	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.provision_of_limits._proof_1_3	Quot.sound propext
 Concrete.NativeImage.LinuxEntry.read_arg	Quot.sound propext
 Concrete.NativeImage.LinuxEntry.read_arg._proof_1_1	Quot.sound propext
 Concrete.NativeImage.LinuxEntry.read_env	Quot.sound propext
@@ -8355,6 +8365,8 @@ Concrete.NativeImage.LinuxEntry.stackBytes_drop_random._proof_1_1	Quot.sound pro
 Concrete.NativeImage.LinuxEntry.stackBytes_eq	propext
 Concrete.NativeImage.LinuxEntry.stackBytes_length	Quot.sound propext
 Concrete.NativeImage.LinuxEntry.stackBytes_length._proof_1_3	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.stackRoom_of_provision	Classical.choice Quot.sound propext
+Concrete.NativeImage.LinuxEntry.stackRoom_of_provision._proof_1_1	Quot.sound propext
 Concrete.NativeImage.LinuxEntry.starts_bounds	Classical.choice Quot.sound propext	+1 simp auxiliaries
 Concrete.NativeImage.LinuxEntry.starts_bounds._proof_1_8	Classical.choice Quot.sound propext
 Concrete.NativeImage.LinuxEntry.starts_bounds._proof_1_9	Classical.choice Quot.sound propext

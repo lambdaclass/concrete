@@ -451,15 +451,18 @@ Owed by the next round: items 2 and 3 of round 5's list, steps 1 to 5 above, and
 
 ### Findings
 
-1. **`check_sound` as stated above is false without a stack premise.** `LinuxEntry.Admissible`
-   requires the stack mapping to hold the initial frame and nothing below it (`frameFits`), so it
-   admits a launch whose mapping starts at the stack pointer, where the first push faults in the
-   model. Linux's `setup_arg_pages` extends the mapping 128 KiB below the frame and the kernel grows
-   it on demand; `LinuxEntry` models neither. `check_sound` therefore assumes
-   `StackRoom p h l cert.window` (`l.stackLow + cert.window ≤ stackPointer`), a launch premise.
-   Milestone 3 either models the extension in `LinuxEntry` (then `StackRoom` follows from
-   `Admissible` for windows up to 128 KiB) or registers `StackRoom` in the premise catalog as a
-   launch premise beside the stderr premise; it must not stay an unlisted hypothesis of the image claim.
+1. **`check_sound` as stated above is false without a stack premise; resolved by modelling Linux's
+   stack provisioning** ([2026-12-11 ruling B](../decisions.md#decided-2026-12-11-image-process-spec-and-stack-provision)).
+   Round 1's `Admissible` left the stack mapping's bottom free, so it admitted a launch whose
+   mapping starts at the stack pointer, where the first store below it faults. `LinuxEntry` now
+   fixes the bottom as Linux computes it (`Admissible.provisioned`, with `argsLimit`,
+   `argPagesFit` and `growthFits`), `check_sound` assumes the residual environment premise
+   `LinuxEntry.StackProvision` (catalog id `P_stack_provision`: the provisioned mapping reaches
+   `cert.window` below the entry stack pointer), and `LinuxEntry.stackRoom_of_provision` derives
+   the stack room from it; `provision_of_limits` gives the premise when the rlimit does not clamp
+   `stack_expand` and the frame below the argument pages plus the window fit in it. `check`
+   refuses a window larger than `stack_expand`. `CheckWitnesses.starved_launch` and
+   `starved_faults` show the premise is needed.
 2. **O-IW is discharged per checked image, not per program.** `noAbort` shows no execution of a
    checked image reaches a UDF word. The obligation as stated (every reachable return of every
    image built from a registered output) needs the body simulation; it stays owed for images the

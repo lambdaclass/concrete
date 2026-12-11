@@ -13,16 +13,23 @@ For each committed aarch64-linux image (`tests/golden/native_image/aarch64-linux
   kernel recompute its fields at every lookup;
 - `check` accepts the image with that certificate (`*_checked`), under all three arm64 profiles.
 
-`Arm64Check.check_sound` then gives, for each image, profile, admissible launch with the
-certificate's stack room and choice of vDSO bytes, `Arm64Refine.RunsRefine` with the expected
+`Arm64Check.check_sound` then gives, for each image, profile, admissible launch meeting the
+provisioning premise (`LinuxEntry.StackProvision`) and choice of vDSO bytes,
+`Arm64Refine.RunsRefine` with the expected
 observation (`*_runs`): `answer` (LCB and LLVM; the checked-success image) exits 42 with both
 streams empty; `trap` (LCB and LLVM; the unchecked-trap image) writes `RunControls.trapLine` to
 stderr and exits 134. The observations are those `RunControls` and the Nix package check require.
 The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.
 
-**Non-vacuity** (`*_inhabited`): under the 4 KiB profile the fixture launch
-`EntryControls.armLaunch` is admissible for the parsed headers and has the stack room, and an
-execution under the launch premise from its entry state stops in the expected observation.
+**Non-vacuity** (`*_inhabited`): under each of the three profiles the fixture launch (`launchFor`:
+`EntryControls.armLaunch` with the default 8 MiB stack rlimit) is admissible for the parsed headers
+and meets the provisioning premise, and an execution under the launch premise from its entry state
+stops in the expected observation.
+
+**The provisioning premise is needed** (`starved_launch`, `starved_faults`): an admissible launch
+of the `answer` LCB image with a 4 KiB stack rlimit, whose stack mapping starts at the stack
+pointer, fails the premise, and an execution from it faults at the first store below the stack
+pointer.
 
 **Negative controls**, each changing one thing in an accepted pair, so that restoring it gives a
 pair the kernel shows accepted:
@@ -306,7 +313,7 @@ theorem trapLlvm_checked : check aarch64Linux_trap_llvm trapLlvmCert = true := b
 /-- What `check_sound` gives for an accepted image. -/
 def Runs (bytes : LEBytes) (cert : Certificate) : Prop :=
   ∀ p ∈ arm64Profiles, ∃ h, parseWith p bytes.length (readLEFrom bytes.get) = .ok h ∧
-    ∀ l vdso, Admissible .aarch64 p h l → StackRoom p h l cert.window →
+    ∀ l vdso, Admissible .aarch64 p h l → StackProvision .aarch64 p h l cert.window →
       RunsRefine p.pageSize cert.bound (ofEntry (entryState .aarch64 p h bytes.get l) vdso)
         cert.observation
 
@@ -318,41 +325,96 @@ theorem trapLlvm_runs : Runs aarch64Linux_trap_llvm trapLlvmCert := check_sound 
 
 /-! ## Non-vacuity -/
 
-/-- The fixture launch is admissible for the 4 KiB headers and has the certificate's stack room. -/
-def roomy (bytes : LEBytes) (cert : Certificate) (l : Launch) : Bool :=
-  match parseWith aarch64Linux bytes.length (readLEFrom bytes.get) with
-  | .ok h => decide (Admissible .aarch64 aarch64Linux h l) && decide (StackRoom aarch64Linux h l cert.window)
+/-- The fixture launch for a profile: `EntryControls.armLaunch`, with the stack mapping where the
+default 8 MiB rlimit provisions it (`stack_expand` below the argument page) and, for the 16 and
+64 KiB profiles, a vDSO aligned to their pages. -/
+def launchFor (p : Profile) (name : List UInt8) : Launch :=
+  if p.pageSize = 4096 then armLaunch name else
+    { armLaunch name with
+      stackLow := 2 ^ 48 - (p.pageSize + stackExpand)
+      vdso := some ⟨2 ^ 48 - 2 ^ 24, 2 ^ 48 - 2 ^ 24 + 0x30000, 2 ^ 48 - 2 ^ 24 + 0x10000⟩ }
+
+/-- The launch is admissible for the profile's headers and meets the provisioning premise. -/
+def provisioned (p : Profile) (bytes : LEBytes) (cert : Certificate) (l : Launch) : Bool :=
+  match parseWith p bytes.length (readLEFrom bytes.get) with
+  | .ok h => decide (Admissible .aarch64 p h l) && decide (StackProvision .aarch64 p h l cert.window)
   | .error _ => false
 
 /-- **An inhabited launch, and an execution under the premise that ends as expected.** -/
-def Inhabited (bytes : LEBytes) (cert : Certificate) (l : Launch) : Prop :=
-  ∃ h, parseWith aarch64Linux bytes.length (readLEFrom bytes.get) = .ok h ∧
-    Admissible .aarch64 aarch64Linux h l ∧ StackRoom aarch64Linux h l cert.window ∧
-    ∃ n u, ReadyRun aarch64Linux.pageSize n (ofEntry (entryState .aarch64 aarch64Linux h bytes.get l)
-      RunControls.vdso0) u ∧ ReadyEnd cert.observation u
+def Inhabited (p : Profile) (bytes : LEBytes) (cert : Certificate) (l : Launch) : Prop :=
+  ∃ h, parseWith p bytes.length (readLEFrom bytes.get) = .ok h ∧
+    Admissible .aarch64 p h l ∧ StackProvision .aarch64 p h l cert.window ∧
+    ∃ n u, ReadyRun p.pageSize n (ofEntry (entryState .aarch64 p h bytes.get l) RunControls.vdso0) u ∧
+      ReadyEnd cert.observation u
 
-theorem inhabited_of {bytes : LEBytes} {cert : Certificate} {l : Launch} (hr : Runs bytes cert)
-    (hl : roomy bytes cert l = true) : Inhabited bytes cert l := by
-  unfold roomy at hl
+theorem inhabited_of {p : Profile} (hp : p ∈ arm64Profiles) {bytes : LEBytes} {cert : Certificate}
+    {l : Launch} (hr : Runs bytes cert) (hl : provisioned p bytes cert l = true) :
+    Inhabited p bytes cert l := by
+  unfold provisioned at hl
   split at hl
-  · next h hp =>
+  · next h hparse =>
     simp only [Bool.and_eq_true, decide_eq_true_eq] at hl
-    obtain ⟨h', hp', hall⟩ := hr aarch64Linux (List.Mem.head _)
-    rw [hp] at hp'; cases hp'
+    obtain ⟨h', hp', hall⟩ := hr p hp
+    rw [hparse] at hp'; cases hp'
     have hrr := hall l RunControls.vdso0 hl.1 hl.2
     obtain ⟨n, u, hu, hs⟩ := hrr.stops
-    exact ⟨h, hp, hl.1, hl.2, n, u, hu, hrr.readyEnds n u hu hs⟩
+    exact ⟨h, hparse, hl.1, hl.2, n, u, hu, hrr.readyEnds n u hu hs⟩
   · cases hl
 
-theorem answerLcb_inhabited : Inhabited aarch64Linux_answer_lcb answerLcbCert (armLaunch answerName) :=
-  inhabited_of answerLcb_runs (by decide +kernel)
-theorem answerLlvm_inhabited :
-    Inhabited aarch64Linux_answer_llvm answerLlvmCert (armLaunch answerName) :=
-  inhabited_of answerLlvm_runs (by decide +kernel)
-theorem trapLcb_inhabited : Inhabited aarch64Linux_trap_lcb trapLcbCert (armLaunch trapName) :=
-  inhabited_of trapLcb_runs (by decide +kernel)
-theorem trapLlvm_inhabited : Inhabited aarch64Linux_trap_llvm trapLlvmCert (armLaunch trapName) :=
-  inhabited_of trapLlvm_runs (by decide +kernel)
+/-- Every image, under every profile, with its fixture launch. -/
+def InhabitedAll (bytes : LEBytes) (cert : Certificate) (name : List UInt8) : Prop :=
+  ∀ p ∈ arm64Profiles, Inhabited p bytes cert (launchFor p name)
+
+theorem inhabitedAll_of {bytes : LEBytes} {cert : Certificate} {name : List UInt8} (hr : Runs bytes cert)
+    (hl : arm64Profiles.all (fun p => provisioned p bytes cert (launchFor p name)) = true) :
+    InhabitedAll bytes cert name :=
+  fun p hp => inhabited_of hp hr (List.all_eq_true.mp hl p hp)
+
+theorem answerLcb_inhabited : InhabitedAll aarch64Linux_answer_lcb answerLcbCert answerName :=
+  inhabitedAll_of answerLcb_runs (by decide +kernel)
+theorem answerLlvm_inhabited : InhabitedAll aarch64Linux_answer_llvm answerLlvmCert answerName :=
+  inhabitedAll_of answerLlvm_runs (by decide +kernel)
+theorem trapLcb_inhabited : InhabitedAll aarch64Linux_trap_lcb trapLcbCert trapName :=
+  inhabitedAll_of trapLcb_runs (by decide +kernel)
+theorem trapLlvm_inhabited : InhabitedAll aarch64Linux_trap_llvm trapLlvmCert trapName :=
+  inhabitedAll_of trapLlvm_runs (by decide +kernel)
+
+/-! ## The provisioning premise is needed
+
+`starvedLaunch`: the 4 KiB fixture launch of `answer` with a 4 KiB stack rlimit and the alignment
+offset that puts the stack pointer on a page boundary: `setup_arg_pages` adds nothing, the mapping
+starts at the stack pointer, the launch is admissible and the premise fails; an execution under the
+launch premise from its entry state stops in an exception (the first store below the stack
+pointer faults), not the expected exit. -/
+
+def starvedLaunch : Launch :=
+  { armLaunch answerName with
+    rlimitStack := 4096
+    alignShift := 3632
+    stackLow := 2 ^ 48 - 4096 }
+
+/-- A stopped state with an exception status. -/
+def faulted (u : State) : Bool :=
+  match u.status with
+  | .Exception _ => true
+  | _ => false
+
+theorem starved_launch :
+    (match parseWith aarch64Linux aarch64Linux_answer_lcb.length (readLEFrom aarch64Linux_answer_lcb.get) with
+      | .ok h => decide (Admissible .aarch64 aarch64Linux h starvedLaunch) &&
+          decide (starvedLaunch.stackLow = stackPointer .aarch64 aarch64Linux h starvedLaunch) &&
+          !decide (StackProvision .aarch64 aarch64Linux h starvedLaunch answerLcbCert.window)
+      | .error _ => false) = true := by
+  decide +kernel
+
+theorem starved_faults :
+    RunControls.ReadyPossible aarch64Linux_answer_lcb starvedLaunch
+      fun u => (∃ msg, u.status = .Exception msg) ∧ ¬ ReadyEnd answerObs u :=
+  RunControls.readyPossible_sound (goal := faulted) (fun u h => by
+    unfold faulted at h
+    split at h
+    · next msg e => exact ⟨⟨msg, e⟩, fun ⟨c, hc, _⟩ => by rw [e] at hc; cases hc⟩
+    · cases h) (by decide +kernel)
 
 /-! ## Negative controls
 

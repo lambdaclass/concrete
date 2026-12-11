@@ -41,10 +41,12 @@ tail after the second ending are not rows: the ending's checks compare them with
 tables (`Arm64WriteAll.writeStub`, `Arm64WriteAll.exitStub` and the backend's body).
 
 `check_sound`: for every profile of `arm64Profiles` the reader accepts the bytes, and for every
-admissible launch whose stack mapping has `cert.window` bytes below the stack pointer
-(`StackRoom`) and every choice of the vDSO's bytes, the vendored entry state satisfies
-`Arm64Refine.RunsRefine` with the certificate's bound and observation. The proof is
-`Arm64Launch.entry_shifted` (every such launch is related to the reference state), `walk_sound`
+admissible launch whose provisioned stack reaches `cert.window` bytes below the stack pointer (the
+residual environment premise `LinuxEntry.StackProvision`, catalog id `P_stack_provision`) and every
+choice of the vDSO's bytes, the vendored entry state satisfies `Arm64Refine.RunsRefine` with the
+certificate's bound and observation. The proof is `LinuxEntry.stackRoom_of_provision` (the stack
+mapping holds the window), `Arm64Launch.entry_shifted` (every such launch is related to the
+reference state), `walk_sound`
 (the checked reference run carries the claim to every related state, through
 `Arm64Launch.safe_cover` and `Arm64Launch.ready_cover` at each step and
 `Arm64Launch.writeAll_end` at the end), and `Arm64Refine.runsRefine_of`.
@@ -58,7 +60,7 @@ and `abort`.
 by following the reference run under the 4 KiB profile; `check` does not trust it.
 
 **O-IW for a checked image.** `noAbort`: no execution from a checked image's entry, under any
-admissible launch with `StackRoom`, reaches a running state whose fetched word is a UDF word, so
+admissible launch with `StackProvision`, reaches a running state whose fetched word is a UDF word, so
 none reaches `abort` (`udf #0`) or any other UDF word. This is a fact about the image `check`
 accepted, not about the compiler's output in general.
 -/
@@ -68,7 +70,7 @@ namespace Concrete.NativeImage.Arm64Check
 open Arm64
 open Concrete.NativeImage.Elf64 (Profile Headers LEBytes parseWith readLEFrom aarch64Linux
   aarch64Linux16k aarch64Linux64k)
-open Concrete.NativeImage.LinuxEntry (Launch Admissible stackPointer entryState)
+open Concrete.NativeImage.LinuxEntry (Launch Admissible stackPointer entryState StackProvision)
 open Concrete.NativeImage.Arm64Svc Concrete.NativeImage.Arm64Run Concrete.NativeImage.Arm64Refine
 open Concrete.NativeImage.Arm64Launch
 open Concrete.NativeImage.Arm64WriteAll (Backend writeAllCall tailAt Tail blAt)
@@ -222,13 +224,6 @@ def check (bytes : LEBytes) (cert : Certificate) : Bool :=
     | .ok h => checkWith p h bytes.get cert
     | .error _ => false
 
-/-- **The launch's stack room**: the stack mapping holds `w` bytes below the stack pointer. -/
-def StackRoom (p : Profile) (h : Headers) (l : Launch) (w : Nat) : Prop :=
-  l.stackLow + w ≤ stackPointer .aarch64 p h l
-
-instance (p : Profile) (h : Headers) (l : Launch) (w : Nat) : Decidable (StackRoom p h l w) :=
-  inferInstanceAs (Decidable (_ ≤ _))
-
 /-! ## Soundness -/
 
 section Sound
@@ -343,7 +338,7 @@ end Sound
 
 theorem checkWith_sound {p : Profile} {h : Headers} {get : Nat → Option UInt8} {cert : Certificate}
     (ok : checkWith p h get cert = true) {l : Launch} (vdso : BitVec 64 → BitVec 8)
-    (adm : Admissible .aarch64 p h l) (room : StackRoom p h l cert.window) :
+    (adm : Admissible .aarch64 p h l) (prov : StackProvision .aarch64 p h l cert.window) :
     RunsRefine p.pageSize cert.bound (ofEntry (entryState .aarch64 p h get l) vdso) cert.observation := by
   simp only [checkWith, Bool.and_eq_true, decide_eq_true_eq] at ok
   obtain ⟨⟨⟨⟨⟨wf, -⟩, hw⟩, hseg⟩, -⟩, hwalk⟩ := ok
@@ -351,34 +346,34 @@ theorem checkWith_sound {p : Profile} {h : Headers} {get : Nat → Option UInt8}
     have := wf.limitAligned
     rcases wf.pageSize with e | e | e <;> rw [e] at this <;> omega
   obtain ⟨hS, L⟩ := entry_shifted (get := get) (lo := p.userLimit - cert.window) (top := p.userLimit)
-    vdso adm wf (by unfold StackRoom at room; omega) (by omega) wf.below64 adm.topBelowLimit h16 hseg
+    vdso adm wf (by have := LinuxEntry.stackRoom_of_provision adm prov; omega) (by omega) wf.below64 adm.topBelowLimit h16 hseg
   obtain ⟨hsafe, hready⟩ := walk_sound L hwalk _ hS
   exact runsRefine_of hsafe hready
 
 /-- **The checker's soundness**: for every arm64 profile the reader accepts the image, and every
-admissible launch with the certificate's stack room and every choice of the vDSO's bytes runs as
-the certificate claims. -/
+admissible launch whose provisioned stack reaches the certificate's window below the stack pointer
+(`LinuxEntry.StackProvision`) and every choice of the vDSO's bytes runs as the certificate claims. -/
 theorem check_sound (bytes : LEBytes) (cert : Certificate) (ok : check bytes cert = true) :
     ∀ p ∈ arm64Profiles, ∃ h, parseWith p bytes.length (readLEFrom bytes.get) = .ok h ∧
-      ∀ l vdso, Admissible .aarch64 p h l → StackRoom p h l cert.window →
+      ∀ l vdso, Admissible .aarch64 p h l → StackProvision .aarch64 p h l cert.window →
         RunsRefine p.pageSize cert.bound (ofEntry (entryState .aarch64 p h bytes.get l) vdso)
           cert.observation := by
   intro p hp
   have hc := List.all_eq_true.mp ok p hp
   split at hc
-  · next h hparse => exact ⟨h, hparse, fun l vdso adm room => checkWith_sound hc vdso adm room⟩
+  · next h hparse => exact ⟨h, hparse, fun l vdso adm prov => checkWith_sound hc vdso adm prov⟩
   · cases hc
 
 /-- **O-IW for a checked image**: no execution reaches a running state whose fetched word is a
 UDF word (among them `abort`'s `udf #0`). -/
 theorem noAbort {bytes : LEBytes} {cert : Certificate} (ok : check bytes cert = true) :
     ∀ p ∈ arm64Profiles, ∃ h, parseWith p bytes.length (readLEFrom bytes.get) = .ok h ∧
-      ∀ l vdso, Admissible .aarch64 p h l → StackRoom p h l cert.window →
+      ∀ l vdso, Admissible .aarch64 p h l → StackProvision .aarch64 p h l cert.window →
         ∀ u, Steps p.pageSize (ofEntry (entryState .aarch64 p h bytes.get l) vdso) u →
           u.status = .Running → ∀ w, fetch u = some w → udfWord w = false := by
   intro p hp
   obtain ⟨h, hparse, hall⟩ := check_sound bytes cert ok p hp
-  exact ⟨h, hparse, fun l vdso adm room u hu => (hall l vdso adm room).noUdf u hu⟩
+  exact ⟨h, hparse, fun l vdso adm prov u hu => (hall l vdso adm prov).noUdf u hu⟩
 
 /-! ## The stubs are the entry object's words -/
 

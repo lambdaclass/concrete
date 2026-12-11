@@ -31,3 +31,12 @@ restored is accepted: `check` refuses an image with one instruction replaced (wi
 rows), an image with a `svc #0` planted on its executed path, `_exit`'s words altered, another
 program's observation, a wrong ending, an unused, conflicting or missing row, a window beyond
 `stack_expand`, and a bound one step short.
+
+`Concrete.NativeImage.LinuxEntry` now models how Linux provisions the initial stack: the argument
+limits of `bprm_stack_limits`, `setup_arg_pages`' 128 KiB `stack_expand` clamped by the stack
+rlimit, and the growth to the final stack pointer, so a launch's stack mapping is no longer a free
+input. `check_sound` assumes the new residual environment premise `P_stack_provision` (the
+provisioned mapping reaches the certificate's window below the stack pointer, which depends on the
+rlimit and the argument sizes, not on the image) and derives the stack room from it. The witnesses
+show every image's fixture launch meets it under all three profiles, and an admissible launch with
+a 4 KiB stack rlimit, whose mapping starts at the stack pointer, faults at its first store.

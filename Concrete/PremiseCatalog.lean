@@ -10,7 +10,7 @@ inductive LoweringPath where
 inductive ExternalPremise where
   | llvmPrinter | llvmModuleWellFormed | llvmModuleSemantics | llvmObject | lcbNative | lcbCompatibility | runtimeLowering
   | assembler | linkInputs | linker | decoder | loader | runtime | trapRendering
-  | imageStack | launch | osLiveness | stderrProgress | isa
+  | imageStack | stackProvision | launch | osLiveness | stderrProgress | isa
   | buildOrchestration | digestBinding
   deriving DecidableEq, Repr
 
@@ -141,6 +141,11 @@ def image : ExternalPremise → ImagePremise
     ⟨"P_image_stack", .environment, "R-0505",
     [.declaration `Concrete.ImageTheorem.ImageStackAdequate, .declaration `Concrete.ImageTheorem.LaunchReady],
     "each admitted launch of the exact image has adequate stack at its target profile's byte bound; driver-attested receipts assume it per launch environment (LaunchReady), and the proved-stack replay establishes it for all admitted launches", none⟩⟩
+  | .stackProvision => ⟨"stack provisioning", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
+    ⟨"P_stack_provision", .environment, "R-0754",
+    [.declaration `Concrete.NativeImage.LinuxEntry.StackProvision,
+      .declaration `Concrete.NativeImage.LinuxEntry.Launch.provisionedLow],
+    "the stack mapping Linux provisions before an aarch64-linux image's first instruction (setup_arg_pages' stack_expand, clamped by RLIMIT_STACK) reaches the checked certificate's window below the entry stack pointer; it depends on the stack rlimit and the sizes of the strings and the initial frame, which the image does not determine, so the proved-stack claim never discharges it", none⟩⟩
   | .launch => ⟨"launch admission", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_launch", .environment, "Continuing environment premise",
     [.declaration `Concrete.ImageTheorem.LaunchReady],
@@ -222,7 +227,8 @@ def composed : List ComposedTheorem := [
     `Concrete.Premises.Slice0LCBImage,
     `Concrete.Slice0EndToEnd.registered_lcb_image,
     ["P_lcb_native", "P_lcb_compatibility", "P_lcb_runtime_lowering", "P_assembler", "P_link_inputs",
-      "P_linker", "P_image_decode", "P_loader", "P_rt", "P_trap_site", "P_image_stack", "P_launch",
+      "P_linker", "P_image_decode", "P_loader", "P_rt", "P_trap_site", "P_image_stack",
+      "P_stack_provision", "P_launch",
       "P_live", "P_stderr_exit", "P_isa", "P_build_orchestration", "P_digest_binding",
       "P_lean_kernel", "P_lean_compiler", "P_lean_runtime", "P_output_directory_exclusive"]⟩
 ]

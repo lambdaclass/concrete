@@ -14,6 +14,36 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
+<a id="decided-2026-12-11-image-process-spec-and-stack-provision"></a>
+## Decided 2026-12-11 — The aarch64-linux process specification, and Linux's stack provisioning
+
+Source: coordinator rulings (a default the owner may revise, not an owner decision), recorded in
+the coordination plan's "2026-12-11 design rulings" on the round-1 reviews of R-0754 milestone 2
+(Claude and Codex for A, agy preferring the decoded machine; a synthesis of both reviewers' answers
+for B), under the owner's rule that Claude and one agreeing reviewer record a ruling.
+
+A. **Step 5 binds the checker to a separate process specification.** The registered
+   `nativeReference .aarch64Linux` gets a small process specification of its own: an exact-byte
+   loading relation, the initial state, and the observable Linux behaviour, written independently
+   of the checker's ELF reader and decoder, reusing only the vendored ISA step relation. A
+   kernel-proved link shows that every process execution in scope is covered by the decoded
+   execution (observable prefixes, faults, maximal runs, progress). The process specification is
+   not defined as the decoded machine, so the image-decoding premises are discharged by that link,
+   not by reflexivity. The specification's fidelity to the real operating system is a named
+   residual premise of its own, distinct from `P_isa` (the machine model) and accounted for beside
+   `P_loader`. The source observation the claim compares with comes from the registered evaluator,
+   not fixture values, and `RunReady` is inhabited for each witness.
+B. **`StackRoom` is derived from a faithful model of Linux's stack provisioning.** `LinuxEntry`
+   models the initial stack as Linux builds it (`bprm_stack_limits`, `setup_arg_pages`'
+   `stack_expand` clamped by `RLIMIT_STACK`, `create_elf_tables`' final stack pointer and its
+   growth of the mapping): the stack mapping's bottom is fixed by the launch, not a free input.
+   The stack room the checked run needs is derived where the launch provides it. What the image
+   cannot determine, whether the stack rlimit and the argument sizes leave the certificate's window
+   below the entry stack pointer, is the residual environment premise `P_stack_provision` in the
+   premise catalog, never folded into the proved-stack claim. A negative control exhibits an
+   admissible launch whose stack mapping starts at the stack pointer and whose first store below
+   it faults.
+
 <a id="decided-2026-12-10-stderr-ready-premise"></a>
 ## Decided 2026-12-10 — The trap claim is conditional on a launch premise
 

@@ -66,13 +66,15 @@ def trapName : List UInt8 := [0x74, 0x72, 0x61, 0x70]
 def langC : List UInt8 := [0x4c, 0x41, 0x4e, 0x47, 0x3d, 0x43]
 
 /-- The fixed x86-64 launch witness, modeled on `setarch -R ./<name>` with 4-level paging: stack
-top at `STACK_TOP = 2^47 - 4096`, a vDSO below the stack, fixed values and random bytes. -/
+top at `STACK_TOP = 2^47 - 4096`, the default 8 MiB stack rlimit (so the mapping starts
+`stack_expand` below the argument page), a vDSO below the stack, fixed values and random bytes. -/
 def x86Launch (name : List UInt8) : Launch where
   argv := [name]
   envp := [langC]
   execfn := [0x2e, 0x2f] ++ name
   stackTop := 2 ^ 47 - 4096
   stackLow := 2 ^ 47 - 4096 - 0x21000
+  rlimitStack := stkLim
   alignShift := 0
   random := List.replicate 16 0xa5
   hwcap := 0x178bfbff
@@ -87,13 +89,15 @@ def x86Launch (name : List UInt8) : Launch where
   rseq := true
 
 /-- The fixed arm64 launch witness, modeled on `setarch -R ./<name>` with 48-bit addresses: stack
-top at `STACK_TOP = 2^48`, a vDSO below the stack, fixed values and random bytes. -/
+top at `STACK_TOP = 2^48`, the default 8 MiB stack rlimit (so the mapping starts `stack_expand`
+below the argument page), a vDSO below the stack, fixed values and random bytes. -/
 def armLaunch (name : List UInt8) : Launch where
   argv := [name]
   envp := [langC]
   execfn := [0x2e, 0x2f] ++ name
   stackTop := 2 ^ 48
   stackLow := 2 ^ 48 - 0x21000
+  rlimitStack := stkLim
   alignShift := 0
   random := List.replicate 16 0x5a
   hwcap := 0xefffffff

@@ -1024,18 +1024,21 @@ private def testOpenNodes : List EvidenceNode :=
 
 private theorem testOpenNodes_eq : testOpenNodes =
     [⟨4, .external .loader, .openPremise ExternalPremise.loader.name, []⟩,
-     ⟨5, .external .launch, .openPremise ExternalPremise.launch.name, []⟩,
-     ⟨6, .external .osLiveness, .openPremise ExternalPremise.osLiveness.name, []⟩,
-     ⟨7, .external .stderrProgress, .openPremise ExternalPremise.stderrProgress.name, []⟩,
-     ⟨8, .external .isa, .openPremise ExternalPremise.isa.name, []⟩,
-     ⟨9, .external .buildOrchestration, .openPremise ExternalPremise.buildOrchestration.name, []⟩,
-     ⟨10, .external .digestBinding, .openPremise ExternalPremise.digestBinding.name, []⟩] := rfl
+     ⟨5, .external .stackProvision, .openPremise ExternalPremise.stackProvision.name, []⟩,
+     ⟨6, .external .launch, .openPremise ExternalPremise.launch.name, []⟩,
+     ⟨7, .external .osLiveness, .openPremise ExternalPremise.osLiveness.name, []⟩,
+     ⟨8, .external .stderrProgress, .openPremise ExternalPremise.stderrProgress.name, []⟩,
+     ⟨9, .external .isa, .openPremise ExternalPremise.isa.name, []⟩,
+     ⟨10, .external .buildOrchestration, .openPremise ExternalPremise.buildOrchestration.name, []⟩,
+     ⟨11, .external .digestBinding, .openPremise ExternalPremise.digestBinding.name, []⟩] := rfl
 
 private theorem testProvedPremises : ImageClaim.openPremises .llvm .provedStack =
-    [.loader, .launch, .osLiveness, .stderrProgress, .isa, .buildOrchestration, .digestBinding] := rfl
+    [.loader, .stackProvision, .launch, .osLiveness, .stderrProgress, .isa, .buildOrchestration,
+      .digestBinding] := rfl
 
 private theorem testConditionalPremises : ImageClaim.openPremises .llvm .conditionalStack =
-    [.loader, .imageStack, .launch, .osLiveness, .stderrProgress, .isa, .buildOrchestration, .digestBinding] := rfl
+    [.loader, .imageStack, .stackProvision, .launch, .osLiveness, .stderrProgress, .isa,
+      .buildOrchestration, .digestBinding] := rfl
 
 /-! ### Controls at the registered evidence boundary -/
 
@@ -1142,8 +1145,8 @@ example (output : LCBInput (Premises.RegistryLCBProfile sampleProfile))
 
 private def conditionalGraph (deps : List Nat) : List EvidenceNode :=
   testOpenNodes ++
-    [⟨11, .external .imageStack, .openPremise ExternalPremise.imageStack.name, []⟩,
-     ⟨12, .finalImage, .kernelChecked testEvidence, deps⟩]
+    [⟨12, .external .imageStack, .openPremise ExternalPremise.imageStack.name, []⟩,
+     ⟨13, .finalImage, .kernelChecked testEvidence, deps⟩]
 
 private def conditionalReceipt (deps : List Nat) : Receipt :=
   ⟨1, ⟨answerImage⟩, none, testPreLink, ⟨testCodec.certificate testPreLink⟩,
@@ -1152,7 +1155,7 @@ private def conditionalReceipt (deps : List Nat) : Receipt :=
     ImageClaim.openPremises .llvm .conditionalStack, [], []⟩
 
 /-- The final image depends on the frontend and on every open premise of its binding. -/
-example : ReceiptGraphChecks (conditionalReceipt [0, 4, 5, 6, 7, 8, 9, 10, 11]) := by
+example : ReceiptGraphChecks (conditionalReceipt [0, 4, 5, 6, 7, 8, 9, 10, 11, 12]) := by
   with_unfolding_all
     refine ⟨?_, rfl, rfl, ?_, ?_, ?_, ?_, ?_⟩
     · simp [OrderedGraph, conditionalReceipt, conditionalGraph, testOpenNodes_eq, testPreLink]
@@ -1165,16 +1168,16 @@ example : ReceiptGraphChecks (conditionalReceipt [0, 4, 5, 6, 7, 8, 9, 10, 11]) 
     · simp [conditionalReceipt, conditionalGraph, testOpenNodes_eq, HasEvidence]
 
 /-- The stack premise is present and the only omitted dependency is its edge. -/
-example : ¬ ReceiptGraphChecks (conditionalReceipt [0, 4, 5, 6, 7, 8, 9, 10]) := by
+example : ¬ ReceiptGraphChecks (conditionalReceipt [0, 4, 5, 6, 7, 8, 9, 10, 11]) := by
   intro valid
   obtain ⟨_, _, _, _, _, _, deps, _⟩ := valid
-  have missing : 11 ∈ ([0, 4, 5, 6, 7, 8, 9, 10] : List Nat) :=
-    (deps ⟨12, .finalImage, .kernelChecked testEvidence, [0, 4, 5, 6, 7, 8, 9, 10]⟩
+  have missing : 12 ∈ ([0, 4, 5, 6, 7, 8, 9, 10, 11] : List Nat) :=
+    (deps ⟨13, .finalImage, .kernelChecked testEvidence, [0, 4, 5, 6, 7, 8, 9, 10, 11]⟩
       (by simp [conditionalReceipt, conditionalGraph, testOpenNodes_eq]) rfl
-      ⟨11, .external .imageStack, .openPremise ExternalPremise.imageStack.name, []⟩
+      ⟨12, .external .imageStack, .openPremise ExternalPremise.imageStack.name, []⟩
       (by simp [conditionalReceipt, conditionalGraph, testOpenNodes_eq])).mpr
       (by decide)
-  exact (by decide : 11 ∉ ([0, 4, 5, 6, 7, 8, 9, 10] : List Nat)) missing
+  exact (by decide : 12 ∉ ([0, 4, 5, 6, 7, 8, 9, 10, 11] : List Nat)) missing
 
 /-- A replay context with one replay command per pinned tool and a non-empty execution-trust
 list, so that the envelope's replay and trust fields are constrained. Its resolver is the test
@@ -1186,8 +1189,8 @@ private def receiptContext : ReplayContext :=
 
 private theorem conditionalPremisesLCB :
     ImageClaim.openPremises (lcbPath sampleProfile.target) .conditionalStack =
-      [.loader, .imageStack, .launch, .osLiveness, .stderrProgress, .isa, .buildOrchestration,
-        .digestBinding] := rfl
+      [.loader, .imageStack, .stackProvision, .launch, .osLiveness, .stderrProgress, .isa,
+        .buildOrchestration, .digestBinding] := rfl
 
 /-- The pre-link certificate of a registered build of `input`: its identity is the input's and
 the test context's, its BIR digest is the run's BIR carrier's, and its LCB inputs, including the
@@ -1214,7 +1217,7 @@ private def registeredCertificate {profile : Interfaces.Profile} (input : Stages
 its executable the build's linked image (no note), its envelope the codec's and the context's,
 and its evidence graph the conditional-stack graph with every required dependency. -/
 private def registeredReceipt (c : PreLinkCertificate) (build : Premises.RegistryLCBBuild) : Receipt :=
-  let graph := conditionalGraph [0, 4, 5, 6, 7, 8, 9, 10, 11]
+  let graph := conditionalGraph [0, 4, 5, 6, 7, 8, 9, 10, 11, 12]
   ⟨testCodec.version, testCodec.hash .executable build.image, none, c,
     testCodec.hash .preLinkCertificate (testCodec.certificate c),
     .imageValidated .conditionalStack testEvidence, graph,
