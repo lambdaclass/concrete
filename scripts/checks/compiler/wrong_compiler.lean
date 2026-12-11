@@ -470,7 +470,7 @@ def mutants : List Mutant := [
     witnesses := [chain]
     expected := "the dual-route harness, twice: sha256sum -c of the published inventory and native_trace_check's ordered-output digests" },
   { id := "P3-inventory-validation-or", stage := "publication", intent := "stage inventory validation uses || instead of &&"
-    patches := [⟨"Concrete/Native/Publication.lean", "  actual.all (·.regular) && expected.mergeSort == (actual.map (·.name)).mergeSort", "  actual.all (·.regular) || expected.mergeSort == (actual.map (·.name)).mergeSort"⟩]
+    patches := [⟨"Concrete/Native/Publication.lean", "actual.all (·.regular) &&\n    expected.mergeSort == (actual.map (·.name)).mergeSort", "actual.all (·.regular) ||\n    expected.mergeSort == (actual.map (·.name)).mergeSort"⟩]
     witnesses := [chain]
     expected := "Publication.validate_inventory" },
   { id := "P4-replay-comparison-dropped", stage := "publication", intent := "the native build is no longer compared with its pinned replay"
@@ -1018,7 +1018,8 @@ def toolSites : List ToolSite :=
     "lake:stage-plant-baseline", "lake:stage-plant-control", "lake:stage-plant-repaired",
     "lake:stage-plant-glob"] ++
   at_ "tests" testsFile gatesEntry ["lake:concrete-driver", "lake:grammar-certificate",
-    "lake:rule-registry", "lake:local-binders", "lake:artifact-encoding", "f31-census",
+    "lake:rule-registry", "lake:local-binders", "lake:artifact-encoding-imports", "lake:artifact-encoding",
+    "f31-census",
     "lake:stage-end-to-end-audit", "lake:native-image-census-exe", "native-image-census",
     "lake:ssa-metering-imports", "ssa-metering-helper", "lake:ssa-metering",
     "lake:ssa-metering-plant", "lake:ssa-metering-work-plant", "lake:ssa-work-budget",

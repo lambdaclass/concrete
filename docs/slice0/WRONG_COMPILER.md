@@ -503,6 +503,10 @@ probe's refusal of a root read from outside the project library is its answer 1 
 named on stderr, as for its other refused inputs, where main threw an exception, which the
 answer protocol reads as a tool failure.
 
+Merging #343 into the 2026-12-11 landing train brought `lake setup-file` for the artifact-encoding
+control's imports, which runs at the registered site `tests:artifact-encoding-imports` (Lake
+fault, gates shard).
+
 Not addressed (the coordinator's ruling: failures of basic utilities or external signals after
 readiness, not realistic in normal runs; tracked as ISS-0179): a read failure of `cat` on the
 materialized manifest, a failing `sort` behind `published_files`, and an external SIGKILL or
