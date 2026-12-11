@@ -440,8 +440,8 @@ jobs:
   # (coordinator ruling, 2026-12-10). Each shard builds only what its checks load: the shared
   # setup builds the LCB executable and the emitter's imports (for `workspace` it builds nothing;
   # that shard builds Concrete and the LCB executable before import fidelity, as main's `gates`
-  # shard did), and every other check builds the imports of the file it runs. No macOS job builds the whole workspace;
-  # on Linux the "Lean build" job also builds every library. The rows must run `gates` and `rows`
+  # shard did), and every other check builds the imports of the file it runs. No macOS job builds
+  # the whole workspace; on Linux the "Lean build" job also builds every library. The rows must run `gates` and `rows`
   # on both platforms and `workspace` on x86-64, each exactly once, and every row must run the
   # tests.sh step: no `if` or `continue-on-error` on the job or the step, bash as its shell, no
   # matrix `exclude` and no CONCRETE_TEST_ variable in its environment
