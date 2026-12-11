@@ -8,7 +8,7 @@ import ConcreteChecks.StageInterfaces.EmptyJump
 materialized slot whose lifetime has never begun. In the second program a
 residual addition in the taken block also requires the full lowering trace. -/
 namespace StageInterfaceControls.ConditionalEdges
-open Concrete Concrete.Memory Concrete.Interfaces Concrete.Contracts ConcreteSpec.Core ConcreteSpec.StageInterface
+open Concrete Concrete.Memory Concrete.Interfaces Concrete.Contracts ConcreteSpec.Transition ConcreteSpec.Core ConcreteSpec.StageInterface
 open Concrete.Memory.ReferenceSSA Concrete.Memory.ReferenceSSA.Register
 set_option maxRecDepth 6000
 
@@ -78,7 +78,7 @@ private abbrev target := SSA.Execution (lang := low) (language := L) (profile :=
 private abbrev S := MemoryRegisters L profile
 private abbrev rv (b : Bool) := (referenceProgram b).regView (language := L)
 private abbrev view (b : Bool) := (rv b).metaView
-private abbrev obs := Concrete.Contracts.Observation.returned 42 ByteArray.empty
+private abbrev obs := ConcreteSpec.Transition.Observation.returned 42 ByteArray.empty
 private abbrev M := EarlyMem slice0 profile
 private def initial : S := ⟨⟨base.entry,⟨0⟩,0,[],[],[],[],[],[],[]⟩,Mem.Memory.empty,[],[],{},0,false⟩
 private def opened (s : S) (r : PlaceId) : S := {s with live := r :: s.live}

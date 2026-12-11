@@ -67,7 +67,7 @@ private def refusalCore : Slice0Core :=
 
 private def isTypingRefusal (result : Except StageFailure Slice0Core) : Bool :=
   match result with
-  | .error (.admission (.refused (.core .slice0 _ _ (.atPosition 0 (.literalOutOfRange .u8 256))))) =>
+  | .error (.admission (.refused (.core .slice0 _ _ (.atPosition 0 (.operand 0) (.literalOutOfRange .u8 256))))) =>
     true
   | _ => false
 
@@ -202,9 +202,9 @@ theorem wrongElaboratorRejected :
       (Concrete.Frontend.Validate.elaborator_sound mutantE1 wiring)⟩
 
 private theorem preparedObservation {project : Project} {ast : Surface0.Program} {core : Slice0Core}
-    {o : Concrete.Contracts.Observation} (valid : ProgramSpansBind project ast)
+    {o : ConcreteSpec.Transition.Observation} (valid : ProgramSpansBind project ast)
     (acceptedCore : accepted project ast = some core)
-    (seen : Slice0Source.observe (project, ast) (.done (Slice0Source.run ast)) = some o) :
+    (seen : Slice0Source.observe (project, ast) (.done (Slice0Source.eval ast)) = some o) :
     PreparedSlice0Refines project ast core ∧ CoreInput.Execution.observes core o := by
   have ready := Frontend.Validate.programSpansBind_ready valid
   obtain ⟨prepared, eligible, typed⟩ := accepted_edges acceptedCore
@@ -221,8 +221,8 @@ private theorem preparedObservation {project : Project} {ast : Surface0.Program}
   exact ⟨refines, (observes o).mpr same.symm⟩
 
 private theorem mutatedObservation {project : Project} {ast : Surface0.Program} {core : Slice0Core}
-    {o wrong : Concrete.Contracts.Observation}
-    (expected : Slice0Source.observe (project, ast) (.done (Slice0Source.run ast)) = some o)
+    {o wrong : ConcreteSpec.Transition.Observation}
+    (expected : Slice0Source.observe (project, ast) (.done (Slice0Source.eval ast)) = some o)
     (observed : CoreInput.Execution.observes core wrong) (different : o ≠ wrong) :
     ¬ PreparedSlice0Refines project ast core := by
   rintro ⟨safe, refines⟩
@@ -230,9 +230,9 @@ private theorem mutatedObservation {project : Project} {ast : Surface0.Program} 
   obtain ⟨s, path, result, _⟩ := (refines safe).1 q wrong reached finished
   exact different (Option.some.inj (expected.symm.trans (Slice0Source.observes_iff.mp ⟨s, path, result⟩)))
 
-private def trapAt (position column : Nat) : Concrete.Contracts.Observation :=
-  let site : Concrete.Contracts.DiagnosticSite := ⟨⟨position⟩, ⟨"main.con", 1, column⟩⟩
-  .trapped 134 .overflow site (renderTrapLine .overflow site).toUTF8
+private def trapAt (position column : Nat) : ConcreteSpec.Transition.Observation :=
+  let site : ConcreteSpec.Transition.DiagnosticSite := ⟨⟨position⟩, ⟨"main.con", 1, column⟩⟩
+  .trapped 134 .overflow site (ConcreteSpec.Transition.renderTrapLine .overflow site).toUTF8
 
 private def orderCore := (accepted orderProject orderAst).get (by decide +kernel)
 private def swappedCore := (accepted orderProject swappedAst).get (by decide +kernel)
@@ -248,7 +248,7 @@ theorem swappedOperandsRejected :
   have mutant := preparedObservation swappedSpans (core := swappedCore) (o := trapAt 0 55) rfl rfl
   exact ⟨original.1, original.2, mutant.2, mutatedObservation (o := trapAt 1 42) rfl mutant.2 (by
     intro same
-    have position := congrArg (fun o : Concrete.Contracts.Observation => match o with
+    have position := congrArg (fun o : ConcreteSpec.Transition.Observation => match o with
       | .trapped _ _ site _ => site.id.id
       | _ => 0) same
     change (1 : Nat) = 0 at position
@@ -274,7 +274,8 @@ private def dropProducedOverflowCheck (core : Slice0Core) : Slice0Core :=
     match program.bindings with
     | [⟨⟨dest, .add (.lit a) (.lit b)⟩, op, decl, _, name⟩] =>
       let binding : LocatedBinding := ⟨⟨dest, .atom (.lit ((a + b) % 256))⟩, op, decl, (), name⟩
-      { core with payload := .straightLine (.zero { program with bindings := [binding] }) same }
+      let view := AdmissionView.zero { program with bindings := [binding] }
+      (CoreInput.packRawWithWork core.project core.slice view same).finish
     | _ => core
   | _ => core
 
@@ -284,7 +285,7 @@ private def overflowMutant := dropProducedOverflowCheck overflowPrepared
 private def silentPrefix {O : Exec.Operands} (program : Exec.Program O) (fuel : Nat)
     (start : Exec.Config O) :
     { stop : Exec.Config O //
-      Concrete.Contracts.Steps (fun p q => Exec.step program p = some (.next q)) start stop } :=
+      ConcreteSpec.Transition.Steps (fun p q => Exec.step program p = some (.next q)) start stop } :=
   match fuel with
   | 0 => ⟨start, .nil _⟩
   | fuel + 1 =>
@@ -310,5 +311,34 @@ theorem producedOverflowCheckRejected :
     (result := .returned 0 ByteArray.empty) rfl rfl rfl).2 _ |>.mpr rfl
   exact ⟨rfl, rfl, rfl, original.1, mutant,
     mutatedObservation (o := trapAt 0 30) rfl mutant (by intro same; cases same)⟩
+
+/-- Start with the registered parser and source handoff and change only the
+fresh binder's identity and the matching read. The raw adapter produces the
+packed evidence for that sparse Core input. -/
+private def sparseCore (width : Nat) :
+    Option (ConcreteSpec.WorkM (CoreInput (sliceLanguage slice0))) := do
+  let bytes := "fn main() -> u8 { let x: u8 = 1; return x; }".toUTF8
+  let project := (Concrete.Parse.sourceOfBytes bytes).project
+  let ast ← (Concrete.Parse.parseBytes bytes).toOption
+  let prepared ← (frontend.eligibility.run (pending project ast)).toOption
+  let .straightLine (.zero view) _ := prepared.payload | none
+  let [row] := view.bindings | none
+  let x : ConcreteSpec.Var := ⟨2 ^ width - 2⟩
+  let row := { row with statement := { row.statement with x := x } }
+  let sparse := { view with bindings := [row], ret := .var x }
+  return CoreInput.packRawWithWork project slice0 (.zero sparse) rfl
+
+#eval show IO Unit from do
+  for width in [16, 64, 256, 1024] do
+    let some adapted := sparseCore width | throw (IO.userError "sparse Core producer failed")
+    let input := adapted.finish
+    let n := input.admissionWorkSize
+    let static := input.checkStaticWithWork
+    let checked := ConcreteSpec.Admission.checkInputWithWork input
+    unless static.result.isOk && checked.result.isOk do
+      throw (IO.userError s!"sparse Core refused at identity width {width}")
+    unless static.cost ≤ 24 * n && checked.cost ≤ 24 * n do
+      throw (IO.userError s!"sparse Core charged {static.cost}/{checked.cost} at input width {n}")
+    IO.println s!"sparse Core width={n} raw adapter={adapted.cost} static={static.cost} checked={checked.cost}"
 
 end ConcreteChecks.StageInterfaces.Frontend.SourceCore

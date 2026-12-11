@@ -6,7 +6,7 @@ import Concrete.Memory.SSARenamingSim.Destructure
 namespace Concrete.Memory.SSARenaming
 
 open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface ReferenceSSA
-open Concrete.Contracts (Steps)
+open ConcreteSpec.Transition (Steps)
 open SSARenamingCheck
 
 variable {slice : Slice} {profile : Profile}

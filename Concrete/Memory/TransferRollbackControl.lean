@@ -36,6 +36,8 @@ abbrev backingTy : (sliceLanguage slice0).operands.Ty := .nominal backingId
 abbrev suffixTyVal : (sliceLanguage slice0).operands.Ty := .nominal aggregateId
 def suffixRuns : List (Nat × List Mem.MByte) := [(0, [.init 42 none]), (4, [])]
 abbrev Language : CoreLanguage := {sliceLanguage slice0 with
+  zeroSizedConstructor := fun _ _ _ _ => false
+  zeroSizedConstructorSound := fun _ _ _ _ h => absurd h Bool.false_ne_true
   operands := {(sliceLanguage slice0).operands with
     isCopy := fun (ty : EarlyTy) => ty == suffixTyVal || (sliceLanguage slice0).operands.isCopy ty}
   safety := fun op => match op with

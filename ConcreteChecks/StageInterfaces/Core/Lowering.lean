@@ -1,3 +1,4 @@
+import Concrete.Core.OwnerCorrespondence
 import ConcreteChecks.StageInterfaces.SSACalls
 
 open Concrete
@@ -69,17 +70,17 @@ private theorem coreWrongBody : ¬ LowersCore (language := testLanguage) ⟨abor
     · exact stuck.2.1 coreTrapped coreAbortTick
     · exact stuck.2.2 _ terminal
   let target := MIR.Execution (language := testLanguage) (lang := testLowering) (profile := testProfile)
-  let answer := Concrete.Contracts.Observation.returned 42 ByteArray.empty
+  let answer := ConcreteSpec.Transition.Observation.returned 42 ByteArray.empty
   have returns : target.result wrongCoreMIR storeInitial answer := by with_unfolding_all rfl
   obtain ⟨q, finite, result, _⟩ := (lowered.2.2.2.2.2 safe).1 storeInitial answer
     ⟨storeInitial, by with_unfolding_all rfl, .nil _⟩ returns
   rcases reached q finite with rfl | rfl
-  · have absent : (none : Option Concrete.Contracts.Observation) = some answer := by
+  · have absent : (none : Option ConcreteSpec.Transition.Observation) = some answer := by
       with_unfolding_all exact result
     cases absent
   · have wrong : some (helperTrap .abort) = some answer := by with_unfolding_all exact result
     have eq := Option.some.inj wrong
-    change Concrete.Contracts.Observation.trapped _ _ _ _ = .returned 42 ByteArray.empty at eq
+    change ConcreteSpec.Transition.Observation.trapped _ _ _ _ = .returned 42 ByteArray.empty at eq
     cases eq
 
 def abortMIR (kind : TrapKind) : MIR testLowering testProfile :=
@@ -91,7 +92,7 @@ abbrev mirExecution := MIR.Execution (language := testLanguage)
 
 private theorem abortLowering :
     LowersCore (language := testLanguage) ⟨abortingCore, []⟩ (abortMIR .abort) := by
-  refine ⟨rfl, rfl, ⟨fun _ h => h, fun _ h => h⟩, ?_, ⟨⟨?_, nofun⟩, rfl⟩, ?_⟩
+  refine ⟨rfl, rfl, ⟨fun _ h => h, fun _ h => h⟩, ?_, ⟨checkOwnerMutability_iff.mp (by decide +kernel), rfl⟩, ?_⟩
   · refine ⟨List.nodup_nil, ?_, nofun, ?_, ?_⟩
     · rintro site _ _ ⟨op, present, notAbort, _, _⟩ _
       have member : (testSite, CoreOperation.abort) = (site, op) := by
@@ -106,9 +107,6 @@ private theorem abortLowering :
       have member := List.mem_singleton.mp present
       cases member
       trivial
-  · intro fn locals graph present
-    cases List.mem_singleton.mp present
-    exact nofun
   · intro _
     have terminal : mirExecution.result (abortMIR .abort) storeInitial (helperTrap .abort) := by
       with_unfolding_all rfl
@@ -155,7 +153,7 @@ private theorem unsafeEntryStuck : mirExecution.stuck unsafeMIR storeInitial := 
 -- An invalid terminator remains executable only as a malformed input to the
 -- semantics. It is excluded from the registered lowering handoff.
 example : ¬ LowersMemory (language := testLanguage) unsafeMIR (returningMemory tabProject) := by
-  rintro ⟨_, _, _, _, _, _, _, _, _, tables, _, _⟩
+  rintro ⟨_, _, _, _, _, _, _, _, _, tables, _⟩
   let block : MemoryBlock testLowering := ⟨⟨0⟩, [], [], .invalid, []⟩
   have present : (Exec.Demo.mainF, [], ⟨⟨0⟩, #[block]⟩) ∈
       (unsafeMIR.logicalView (language := testLanguage)).functions :=

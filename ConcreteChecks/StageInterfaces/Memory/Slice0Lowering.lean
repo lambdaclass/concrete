@@ -5,7 +5,7 @@ namespace StageInterfaceControls.Slice0Lowering
 
 open Concrete Concrete.Memory Concrete.Interfaces
 open ConcreteSpec.Core ConcreteSpec.Core.SourcePathSpan ConcreteSpec.StageInterface
-open Concrete.Contracts (Steps Semantics)
+open ConcreteSpec.Transition (Steps Semantics)
 
 private abbrev Language := sliceLanguage slice0
 private abbrev Lowering := sliceLoweringLanguage slice0
@@ -36,12 +36,12 @@ private def pe : Place _ emptyTy := ⟨⟨0⟩, []⟩
 private def startState : State :=
   ⟨⟨mainFn, ⟨0⟩, 0, [], [], [], [], [], [], []⟩, .empty, [], [], {}, 0, false⟩
 
-private def overflowTrapObs : Concrete.Contracts.Observation :=
+private def overflowTrapObs : ConcreteSpec.Transition.Observation :=
   .trapped 134 .overflow
     ⟨⟨orig.operation.id⟩, ⟨mainSourcePath.render.text, orig.lexical.line, orig.lexical.col⟩⟩
     (trapDiagnostic base.project .overflow orig.operation orig.lexical)
 
-private def abortTrapObs : Concrete.Contracts.Observation :=
+private def abortTrapObs : ConcreteSpec.Transition.Observation :=
   .trapped 134 .abort
     ⟨⟨orig.operation.id⟩, ⟨mainSourcePath.render.text, orig.lexical.line, orig.lexical.col⟩⟩
     (trapDiagnostic base.project .abort orig.operation orig.lexical)
@@ -226,7 +226,7 @@ private theorem transferControl_src_jump (b1Ending : MTerm) :
     refine ⟨rfl, ⟨_, rfl, rfl, [transferVal42], transferBoundL, _, rfl, rfl, rfl,
       .cons ⟨by decide, Or.inl ⟨rfl, rfl⟩⟩ ⟨⟨rfl, nofun⟩, nofun, rfl, ⟨rfl, nofun⟩⟩ (.nil _)⟩, _, rfl⟩
 
-private theorem transferControl_safe (b1Ending : MTerm) (obs : Concrete.Contracts.Observation)
+private theorem transferControl_safe (b1Ending : MTerm) (obs : ConcreteSpec.Transition.Observation)
     (hres : Src.result (transferControlMIR b1Ending) transferArrived obs) :
     ProgramSafe Src (transferControlMIR b1Ending) := by
   have hcases : ∀ p, Src.finite (transferControlMIR b1Ending) p →
@@ -461,7 +461,7 @@ theorem unplaced_mutant_not_lowersMemory :
     ¬ LowersMemory (language := Language) base unplacedMutant := by
   intro contract
   obtain ⟨_, _, hsafe, _, _, _⟩ := Concrete.Memory.BindReturn.refines_42
-  exact (contract.2.2.2.2.2.2.2.2.2.2.1 hsafe).2.2 startState Concrete.Memory.BindReturn.unplaced_stuck
+  exact (contract.2.2.2.2.2.2.2.2.2.2 hsafe).2.2 startState Concrete.Memory.BindReturn.unplaced_stuck
 
 private def wrongReturnMemory : M :=
   let vRoot : MemoryPlace _ u8Ty := ⟨p0, .virtual⟩
@@ -511,11 +511,11 @@ theorem wrongValue_mutant_not_lowersMemory :
             cases bad
       · exact (Src.terminal base _ (.returned 42 ByteArray.empty) (by with_unfolding_all rfl) next tick).elim
     rcases hcases with rfl | rfl
-    · have bad : none = some (Concrete.Contracts.Observation.returned 43 ByteArray.empty) := by
+    · have bad : none = some (ConcreteSpec.Transition.Observation.returned 43 ByteArray.empty) := by
         with_unfolding_all exact hpRes
       cases bad
-    · have bad : some (Concrete.Contracts.Observation.returned 42 ByteArray.empty) =
-          some (Concrete.Contracts.Observation.returned 43 ByteArray.empty) := by
+    · have bad : some (ConcreteSpec.Transition.Observation.returned 42 ByteArray.empty) =
+          some (ConcreteSpec.Transition.Observation.returned 43 ByteArray.empty) := by
         with_unfolding_all exact hpRes
       cases bad
   · cases hbad

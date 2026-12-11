@@ -1,15 +1,16 @@
 import Concrete.Interfaces.Contracts
+import Concrete.Memory.Checkpoint
 
 namespace Concrete.Interfaces
 
 open ConcreteSpec
-open Concrete.Contracts (ProcessEvent Semantics)
+open ConcreteSpec.Transition (ProcessEvent Semantics)
 open ConcreteSpec.Core ConcreteSpec.Core.SourcePathSpan ConcreteSpec.StageInterface
 
 -- Candidate models are useful for negative tests of the projection rules.
 -- The registered edges themselves execute the fixed graph definitions.
 def Observation.SameRuntimeResult (observed : Observation)
-    (legacy : Concrete.Contracts.Observation) : Prop :=
+    (legacy : ConcreteSpec.Transition.Observation) : Prop :=
   match observed, legacy with
   | .returned a bytes, .returned b other => a = b ∧ bytes = other
   | .trapped a k span bytes, .trapped b j site other =>
@@ -23,7 +24,7 @@ The bridge retains the old runtime diagnostic equality during migration. -/
 structure Model (A E : Type) where
   execution : Semantics A E
   result : A → execution.State → Observation → Prop
-  projects : A → Observation → Concrete.Contracts.Observation → Prop
+  projects : A → Observation → ConcreteSpec.Transition.Observation → Prop
   terminalExact : ∀ a state legacy, execution.result a state legacy ↔
     ∃ observed, result a state observed ∧ projects a observed legacy
   completeProjection : ∀ a state observed, result a state observed →
@@ -44,10 +45,10 @@ def coreRuntimeEvents {language : CoreLanguage} (core : CoreInput language)
 def coreObservation {language : CoreLanguage} (core : CoreInput language)
     (outcome : Exec.Final language.operands.Val) : Option Observation := do
   match ← language.hostedResult outcome with
-  | .returned status => return .returned status ByteArray.empty
-  | .trapped status kind site =>
+  | .returned code => return .returned (UInt8.ofNat code.val) ByteArray.empty
+  | .trapped kind site =>
     let origin ← AList.lookup core.machineProgram.origins site
-    return .trapped status kind origin.lexical (coreTrapDiagnostic core kind site)
+    return .trapped ConcreteSpec.Transition.trapStatus kind origin.lexical (coreTrapDiagnostic core kind site)
 
 /-- Relate the shared theorem model to actual spec configurations and spec transition labels. -/
 structure CoreModel (language : CoreLanguage) where

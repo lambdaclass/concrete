@@ -138,7 +138,7 @@ example : ¬ branchOrLoop.Refines (returnsStatus Unit 42) () () := by
     ⟨(), trivial, .nil _⟩ rfl
   cases result.2
 
-private def allocationChoices (addresses : List UInt8) : Concrete.Contracts.Semantics Unit where
+private def allocationChoices (addresses : List UInt8) : ConcreteSpec.Transition.Semantics Unit where
   State := Option UInt8
   initial _ state := state = none
   initialized _ := ⟨none, rfl⟩

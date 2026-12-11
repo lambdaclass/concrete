@@ -927,11 +927,9 @@ private theorem prepare_pending {project : ConcreteSpec.Core.SourcePathSpan.Proj
         purpose =
       match SurfacePreparation.prepareSurface0 program .admission with
       | .error issue => .error issue
-      | .ok body => .ok (CoreInput.mk project slice0 (.straightLine (.zero body) rfl)) := by
-  change (match SurfacePreparation.prepareSurface0 program purpose with
-    | .error issue => Except.error issue
-    | .ok body => .ok (CoreInput.mk project slice0 (.straightLine (.zero body) rfl))) = _
-  rw [SurfacePreparation.prepareSurface0_purpose_indep program purpose .admission]
+      | .ok body => .ok (CoreInput.ofPrepared project (.zero body) rfl) := by
+  rw [AdmissionInput.prepare_pending_zero,
+    SurfacePreparation.prepareSurface0_purpose_indep program purpose .admission]
   rfl
 
 /-- The production run's entry invariants up to the elaborator's output, on a slice-0 source the
@@ -1021,8 +1019,8 @@ private theorem backend_failure {profile : Profile} {mir : MIR (sliceLoweringLan
   rcases step h with ⟨e, failed, rfl⟩ | ⟨bir, built, h⟩
   · refine ⟨e, rfl, stage_sourceCause ?_⟩
     rintro cause rfl
-    exact buildBIR.2 _ _ ssaWF failed
-  have birWF := (buildBIR.1 _ bir ssaWF built).1
+    exact buildBIR.2 _ _ ssaWF.1 failed
+  have birWF := (buildBIR.1 _ bir ssaWF.1 built).1
   rcases step h with ⟨_, impossible, -⟩ | ⟨bir', passed, h⟩
   · nomatch impossible
   obtain rfl : bir = bir' := Except.ok.inj (passed : Except.ok bir = Except.ok bir')
@@ -1086,12 +1084,12 @@ the refusal as `cause`. -/
 private theorem refused_view {route : Route} {project : ConcreteSpec.Core.SourcePathSpan.Project}
     {p : EarlyProgram} {cause : RefusalCause}
     (refuses : match route with
-      | .checked => (⟨project, slice0, .straightLine (.zero p) rfl⟩ : CoreInput (sliceLanguage slice0)).CheckerRefuses cause
-      | .unchecked => (⟨project, slice0, .straightLine (.zero p) rfl⟩ : CoreInput (sliceLanguage slice0)).StaticRefuses cause) :
+      | .checked => (CoreInput.ofPrepared project (.zero p) rfl : CoreInput (sliceLanguage slice0)).CheckerRefuses cause
+      | .unchecked => (CoreInput.ofPrepared project (.zero p) rfl : CoreInput (sliceLanguage slice0)).StaticRefuses cause) :
     ∃ reason, ConcreteSpec.checkProgramWith (routePolicy route) (AdmissionView.zero p).program = .error reason ∧
       (AdmissionView.zero p).render reason = some cause := by
   have represents : (AdmissionView.zero p).Represents
-      (⟨project, slice0, .straightLine (.zero p) rfl⟩ : CoreInput (sliceLanguage slice0)) := ⟨rfl, rfl, rfl⟩
+      (CoreInput.ofPrepared project (.zero p) rfl : CoreInput (sliceLanguage slice0)) := ⟨rfl, rfl, rfl⟩
   cases route with
   | checked =>
     obtain ⟨-, v, reason, view, checked, rendered⟩ := refuses
@@ -1400,7 +1398,7 @@ theorem refusal_complete {profile : Profile} {route : Route} {input : Source} {r
         Frontend.CoreRefusals.CoreFirst.unique (Frontend.CoreRefusals.slice0Ctx_nil _)
           (Frontend.CoreRefusals.rendered_first _ prepared checked rendered) first
       have represents : (AdmissionView.zero p).Represents
-          (⟨input.project, slice0, .straightLine (.zero p) rfl⟩ : CoreInput (sliceLanguage slice0)) :=
+          (CoreInput.ofPrepared input.project (.zero p) rfl : CoreInput (sliceLanguage slice0)) :=
         ⟨rfl, rfl, rfl⟩
       refine .inl ?_
       cases route with
@@ -1460,7 +1458,7 @@ theorem refusal_complete {profile : Profile} {route : Route} {input : Source} {r
           cases prep
           have typing := IntegratedCore.typingEntry_validated (sliceLanguage slice0) slice0
           cases typeRan : (registry (production profile)).typing.run
-              ⟨input.project, slice0, .straightLine (.zero p) rfl⟩ with
+              (CoreInput.ofPrepared input.project (.zero p) rfl) with
           | ok typed =>
             obtain ⟨⟨-, -, -, v, view, body⟩, same⟩ := typing.1 _ typed eligible.1 typeRan
             change _ = typed at same
@@ -1474,7 +1472,7 @@ theorem refusal_complete {profile : Profile} {route : Route} {input : Source} {r
           | error e =>
             have clause := typing.2 _ e eligible.1 typeRan
             change if slice0 = slice0 then ∃ cause, _ ∧
-              (⟨input.project, slice0, .straightLine (.zero p) rfl⟩ : CoreInput (sliceLanguage slice0)).StaticRefuses
+              (CoreInput.ofPrepared input.project (.zero p) rfl : CoreInput (sliceLanguage slice0)).StaticRefuses
                 cause ∧ e = .admission (.refused cause)
               else e = .invalidInput ⟨``CoreInput.slice, 1⟩ at clause
             split at clause

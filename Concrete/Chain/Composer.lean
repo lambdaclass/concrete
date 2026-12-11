@@ -30,7 +30,7 @@ types, which the gate checks against its own contracts, not a registration's inp
 
 namespace Concrete.Chain
 
-open Concrete.Contracts Concrete.Interfaces Concrete.ImageTheorem
+open Concrete.Contracts ConcreteSpec.Transition Concrete.Interfaces Concrete.ImageTheorem
 open ConcreteSpec.Core ConcreteSpec.StageInterface ConcreteSpec.StageGrammar
 open Concrete.Premises (Bundle nativeProfile NativeRun)
 

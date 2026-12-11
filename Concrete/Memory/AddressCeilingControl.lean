@@ -28,6 +28,8 @@ private def decode (_ : Target) (ty : baseLang.operands.Ty) (bs : List Mem.MByte
   else if ty == aggregateTy && bs == [.init 42 none] then some decl else none
 private def copyTy (ty : baseLang.operands.Ty) := ty == aggregateTy || ty == blockTy || baseLang.operands.isCopy ty
 private abbrev Language : CoreLanguage := {sliceLanguage slice0 with
+  zeroSizedConstructor := fun _ _ _ _ => false
+  zeroSizedConstructorSound := fun _ _ _ _ h => absurd h Bool.false_ne_true
   operands := {baseLang.operands with isCopy := copyTy}
   safety := fun op => match op with
     | .expression expr => baseLang.safety (.expression expr)

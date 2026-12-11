@@ -74,24 +74,24 @@ example {profile : Concrete.Interfaces.Profile} (passes : Passes slice0 profile)
 edge wired to the reference producer. -/
 abbrev P_memory_ssa {slice : Slice} {profile : Concrete.Interfaces.Profile}
     (passes : Passes slice profile) : Prop :=
-  passes.buildSSA = Concrete.Memory.ReferenceSSA.buildSSA →
+  passes.buildSSA = Concrete.Memory.ReferenceSSA.buildSSAWithWork →
   ∀ memory ssa, memory.HandoffWF (language := sliceLanguage slice) →
     (registry passes).buildSSA.run memory = .ok ssa →
     BehaviorRefinement (Interfaces.Memory.Execution (language := sliceLanguage slice))
       (Interfaces.SSA.Execution (language := sliceLanguage slice))
       (Interfaces.Memory.Execution (language := sliceLanguage slice)).result
-      (Interfaces.SSA.Execution (language := sliceLanguage slice)).result memory ssa
+      (Interfaces.SSA.Execution (language := sliceLanguage slice)).result memory ssa.1
 
 /-- The reference SSA producer's validation supplies the behavior conjunct of `BuildsSSA`. -/
 theorem registeredMemorySSA_refines {slice : Slice} {profile : Concrete.Interfaces.Profile}
     (passes : Passes slice profile) :
-    passes.buildSSA = Concrete.Memory.ReferenceSSA.buildSSA →
+    passes.buildSSA = Concrete.Memory.ReferenceSSA.buildSSAWithWork →
     ∀ memory ssa, memory.HandoffWF (language := sliceLanguage slice) →
       (registry passes).buildSSA.run memory = .ok ssa →
       BehaviorRefinement (Interfaces.Memory.Execution (language := sliceLanguage slice))
         (Interfaces.SSA.Execution (language := sliceLanguage slice))
         (Interfaces.Memory.Execution (language := sliceLanguage slice)).result
-        (Interfaces.SSA.Execution (language := sliceLanguage slice)).result memory ssa :=
+        (Interfaces.SSA.Execution (language := sliceLanguage slice)).result memory ssa.1 :=
   fun producer memory ssa handoff ran =>
     ((Concrete.Memory.ReferenceSSA.buildSSA_validated passes producer).1 memory ssa handoff ran).2.1.2.2.2.2.2.2
 

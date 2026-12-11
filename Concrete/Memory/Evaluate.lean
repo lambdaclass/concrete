@@ -22,7 +22,7 @@ namespace Concrete.Memory.Evaluate
 
 open ConcreteSpec.Core ConcreteSpec.StageInterface
 open Concrete.Interfaces
-open Concrete.Contracts (Steps)
+open ConcreteSpec.Transition (Steps)
 
 /-! ## Writes to a whole virtual root -/
 
@@ -612,7 +612,7 @@ inductive Refusal where
 /-- Run from `state` for at most `fuel` steps: the semantics' hosted result if there is one,
 otherwise one evaluated step. -/
 def run (memory : Program slice profile) :
-    Nat → State slice profile → Except Refusal Concrete.Contracts.Observation
+    Nat → State slice profile → Except Refusal ConcreteSpec.Transition.Observation
   | 0, _ => .error .fuel
   | fuel + 1, state =>
     match memory.hostedResult state with
@@ -624,11 +624,11 @@ def run (memory : Program slice profile) :
 
 /-- Evaluate a Memory program from its entry state. -/
 def evaluate (memory : Program slice profile) (fuel : Nat) :
-    Except Refusal Concrete.Contracts.Observation :=
+    Except Refusal ConcreteSpec.Transition.Observation :=
   run memory fuel memory.entryState
 
 theorem run_sound {memory : Program slice profile} :
-    ∀ {fuel : Nat} {state : State slice profile} {o : Concrete.Contracts.Observation},
+    ∀ {fuel : Nat} {state : State slice profile} {o : ConcreteSpec.Transition.Observation},
       run memory fuel state = .ok o →
       ∃ q, Steps ((Interfaces.Memory.Execution (language := sliceLanguage slice)).step memory) state q ∧
         (Interfaces.Memory.Execution (language := sliceLanguage slice)).result memory q o
@@ -653,7 +653,7 @@ theorem run_sound {memory : Program slice profile} :
 /-- **Soundness**: a successful evaluation is an execution of the registered Memory semantics
 with that observation. -/
 theorem evaluate_sound {memory : Program slice profile} {fuel : Nat}
-    {o : Concrete.Contracts.Observation}
+    {o : ConcreteSpec.Transition.Observation}
     (h : evaluate memory fuel = .ok o) :
     (Interfaces.Memory.Execution (language := sliceLanguage slice)).observes memory o := by
   obtain ⟨q, path, result⟩ := run_sound h

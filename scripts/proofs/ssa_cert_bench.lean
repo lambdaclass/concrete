@@ -80,19 +80,21 @@ private def benchInput (family : String) (functions diamonds width : Nat) : Opti
 
 private def runBenchSSA :=
   let passes := { ConcreteChecks.StageInterfaces.D5Core.corePasses slice0 benchProfile with
-    buildSSA := buildSSA }
+    buildSSA := buildSSAWithWork }
   (registry passes).buildSSA.run
 
 def accepted (family : String) (functions diamonds width : Nat) : Bool :=
   ((benchInput family functions diamonds width).map fun memory => (runBenchSSA memory).isOk).getD false
 
 private def measure {profile : Profile} (label : String) (memory : EarlyMem slice0 profile)
-    (produce : EarlyMem slice0 profile → Except StageFailure (EarlySSA slice0 profile))
+    (produce : EarlyMem slice0 profile → Except StageFailure (EarlySSA slice0 profile × Nat))
     (verdict : Expr) (kernel : Bool) (maxTicks : Option Nat := none) : Elab.Command.CommandElabM Unit := do
   let start ← IO.monoNanosNow
-  let .ok ssa := produce memory
+  let .ok (ssa, _) := produce memory
     | throwError "registered SSA producer refused {label}"
   let compiled ← IO.monoNanosNow
+  -- The registered edge hands on what this run left (`buildSSAWithWork_renaming`); it is rerun
+  -- here only to time the checker separately from construction.
   let .ok (_, remaining) := checkProducerRenaming memory ssa
     | throwError "renaming checker refused {label}"
   let checked ← IO.monoNanosNow

@@ -875,7 +875,7 @@ private partial def scanTermStep (origin : Name) (e : Expr)
               let domW ← whnf dom
               let isLang := domW.isConstOf `ConcreteSpec.StageInterface.CoreLanguage ||
                 domW.getAppFn.isConstOf `Concrete.Interfaces.LoweringLanguage ||
-                domW.getAppFn.isConstOf `Concrete.Contracts.Semantics ||
+                domW.getAppFn.isConstOf `ConcreteSpec.Transition.Semantics ||
                 domW.getAppFn.isConstOf `ConcreteSpec.StageGrammar.SharedGrammar ||
                 domW.isConstOf `Concrete.Interfaces.IRPoint || domW.isConstOf `Concrete.Interfaces.Route || domW.isConstOf `Concrete.Interfaces.BackendKind
               let isPred ← resultIsPropExpr domW
@@ -1033,7 +1033,7 @@ private partial def auditPropExprCore (origin : Name) (expr : Expr) (pos : Bool)
   let expr ← instantiateMVars expr
   let expr ← whnfCore expr
   let expr ← match expr.getAppFn with
-    | .proj `Concrete.Contracts.Semantics _ _
+    | .proj `ConcreteSpec.Transition.Semantics _ _
     | .proj `Concrete.Interfaces.Stage _ _ | .proj `Concrete.Interfaces.Registry _ _ | .proj `Concrete.Interfaces.RoutePipeline _ _ | .proj `Concrete.Interfaces.PassFunctions _ _ =>
       whnf expr
     | _ => pure expr
@@ -1211,22 +1211,7 @@ private partial def auditPropExprCore (origin : Name) (expr : Expr) (pos : Bool)
                 else pure false
               | _ => pure false
             else pure false
-          -- Positive checkpoint-simulation witness in `LowersMemory` only.
-          let isMemorySim ← do
-            if pos && origin == `Concrete.Interfaces.LowersMemory && bname == `sim &&
-                αw.getAppFn.isConstOf `Concrete.Interfaces.CheckpointSimulation then
-              let sargs := αw.getAppArgs
-              if sargs.size ≥ 6 then
-                let okA := (← rejectNonDataTypeCore sargs[0]! inProgressData (fuel - 1) false).isNone
-                let okB := (← rejectNonDataTypeCore sargs[1]! inProgressData (fuel - 1) false).isNone
-                let okE := (← rejectNonDataTypeCore sargs[2]! inProgressData (fuel - 1) false).isNone
-                let okO := (← rejectNonDataTypeCore sargs[3]! inProgressData (fuel - 1) false).isNone
-                let okS := (← rejectNonDataTypeCore (mkProj `Concrete.Contracts.Semantics 0 sargs[4]!) inProgressData (fuel - 1) false).isNone
-                let okT := (← rejectNonDataTypeCore (mkProj `Concrete.Contracts.Semantics 0 sargs[5]!) inProgressData (fuel - 1) false).isNone
-                pure (okA && okB && okE && okO && okS && okT)
-              else pure false
-            else pure false
-          if !isTraceRun && !isMemorySim then
+          if !isTraceRun then
             if let some _ ← rejectNonDataTypeCore α inProgressData (fuel - 1) false then
               return some (origin, bname)
         return ← withLocalDeclD bname α fun fv =>
@@ -1656,14 +1641,6 @@ private partial def auditPropExprCore (origin : Name) (expr : Expr) (pos : Bool)
         -- Fail closed on any unregistered `Prop`-valued inductive outside the allow-list.
         return some (origin, root)
       | _ => return some (origin, root)
-    -- Atomic `sim.related p q` projection from the positive `CheckpointSimulation` witness in `LowersMemory`.
-    if let .proj `Concrete.Interfaces.CheckpointSimulation 0 simExpr := fn then
-      if (origin == `Concrete.Interfaces.LowersMemory ||
-          origin == `Concrete.Interfaces.CheckpointSimulation.related) && simExpr.isFVar then
-        for arg in args do
-          if let some hit ← scanTerm origin arg inProgressData inProgressProps inProgressTerms (fuel - 1) then
-            return some hit
-        return none
     -- Handle Lean's `(I.brecOn.go ... t F).1` structural recursion into `Prop` directly
     -- (generated when `I.brecOn` unfolds in recursive `Prop` definitions like `list predicates`).
     if let .proj `PProd 0 inner := fn then
@@ -1769,19 +1746,20 @@ private def mkConcretePasses (domW basePasses passesAtFn : Expr) : Expr :=
       mkProj `Concrete.Interfaces.PassFunctions 8 basePasses,
       passesAtFn])
 
-private def mkIRPassType (lang profile k : Expr) : MetaM Expr := do
+/-- The registered pass type at `k` (`PassAt`): metered at the SSA point, `IRPass` elsewhere. -/
+private def mkPassAtType (lang profile k : Expr) : MetaM Expr := do
   let langTy ← whnf (← inferType lang)
   let ty := langTy.getAppArgs[0]!
-  return mkAppN (mkConst `Concrete.Interfaces.IRPass) #[ty, lang, profile, k]
+  return mkAppN (mkConst `Concrete.Interfaces.PassAt) #[ty, lang, profile, k]
 
 private def mkPassesAtEmpty (lang profile : Expr) : MetaM Expr := do
   withLocalDeclD `k (mkConst `Concrete.Interfaces.IRPoint) fun k => do
-    let passTy ← mkIRPassType lang profile k
+    let passTy ← mkPassAtType lang profile k
     mkLambdaFVars #[k] (mkApp (mkConst `List.nil [.zero]) passTy)
 
 private def mkPassesAtList (lang profile : Expr) (mirList memList ssaList birList : Expr) : MetaM Expr := do
   let motive ← withLocalDeclD `k (mkConst `Concrete.Interfaces.IRPoint) fun k => do
-    let passTy ← mkIRPassType lang profile k
+    let passTy ← mkPassAtType lang profile k
     mkLambdaFVars #[k] (mkApp (mkConst `List [.zero]) passTy)
   withLocalDeclD `k (mkConst `Concrete.Interfaces.IRPoint) fun k =>
     mkLambdaFVars #[k] (mkAppN (mkConst `Concrete.Interfaces.IRPoint.casesOn [.succ .zero])
@@ -1798,7 +1776,7 @@ private partial def auditTopLevel (origin : Name) (expr : Expr) (pos : Bool := t
   let expr ← instantiateMVars expr
   let expr ← whnfCore expr
   let expr ← match expr.getAppFn with
-    | .proj `Concrete.Contracts.Semantics _ _
+    | .proj `ConcreteSpec.Transition.Semantics _ _
     | .proj `Concrete.Interfaces.Stage _ _ | .proj `Concrete.Interfaces.Registry _ _ | .proj `Concrete.Interfaces.RoutePipeline _ _ | .proj `Concrete.Interfaces.PassFunctions _ _ =>
       whnf expr
     | _ => pure expr
@@ -1827,10 +1805,10 @@ private partial def auditTopLevel (origin : Name) (expr : Expr) (pos : Bool := t
               pos allowTopPasses (fuel - 1) then
             return some hit
           if origin == `Concrete.Interfaces.Pipeline.endToEnd || origin == `Concrete.Interfaces.Pipeline.endToEnd_certified || origin == `Concrete.Interfaces.registeredLCBEndToEnd then
-            let mirTy ← mkIRPassType lang profile (mkConst `Concrete.Interfaces.IRPoint.mir)
-            let memTy ← mkIRPassType lang profile (mkConst `Concrete.Interfaces.IRPoint.memory)
-            let ssaTy ← mkIRPassType lang profile (mkConst `Concrete.Interfaces.IRPoint.ssa)
-            let birTy ← mkIRPassType lang profile (mkConst `Concrete.Interfaces.IRPoint.bir)
+            let mirTy ← mkPassAtType lang profile (mkConst `Concrete.Interfaces.IRPoint.mir)
+            let memTy ← mkPassAtType lang profile (mkConst `Concrete.Interfaces.IRPoint.memory)
+            let ssaTy ← mkPassAtType lang profile (mkConst `Concrete.Interfaces.IRPoint.ssa)
+            let birTy ← mkPassAtType lang profile (mkConst `Concrete.Interfaces.IRPoint.bir)
             let oneHit ←
               withLocalDeclD `pMir1 mirTy fun pMir1 =>
               withLocalDeclD `pMem1 memTy fun pMem1 =>
