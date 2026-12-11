@@ -164,8 +164,10 @@ done
 
 # Compiler sources obey the trust-word, configuration and extension ban. Compiler imports
 # include Lean's premise-reporting API and the pinned backend, so scan their header
-# grammar separately; no compiler file is exempt from the ban.
-mapfile -t COMPILER_SRC < <({ printf "%s\n" Concrete.lean Main.lean; find Concrete -name '*.lean'; } | sort)
+# grammar separately. Include the installed CLI and its package policy loader here.
+# The compiler lexer also rejects initialization attributes in either attribute form.
+# Nix build-time generators and qualification tools are outside the compiler source scan.
+mapfile -t COMPILER_SRC < <({ printf "%s\n" Concrete.lean Main.lean nix/PackageMain.lean nix/NativePolicy.lean; find Concrete -name '*.lean'; } | sort)
 scan_compiler() { python3 "$PROOFS_DIR/lean_lex.py" scan-compiler --code-re "$CODE_TRUST_WORD_RE" "$COMPILER_WORD_RE|$EXTENSION_RE" "$@"; }
 W=$(scan_compiler "${COMPILER_SRC[@]}"); RC=$?
 [ "$RC" = 0 ] && [ -z "$W" ] && ok "all compiler sources obey the trust ban" \
@@ -321,7 +323,6 @@ exe = cfg.get("lean_exe", [])
 expected_exe = {
     "name": "concrete",
     "root": "Main",
-    "needs": ["lean-compiler-backend/lcb"],
     "leanOptions": {"autoImplicit": False},
 }
 if exe != [expected_exe]:

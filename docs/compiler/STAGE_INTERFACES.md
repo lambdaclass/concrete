@@ -583,10 +583,22 @@ And one code path keeps one profile type and one refusal map. `BackendOutput` is
 indexed by the profile's backend. The checked route's front end (lexer, parser,
 elaborator, admission) does not depend on the profile:
 `Driver.front_production` shows by `rfl` that it is the same function at every
-profile. The driver runs it once, as `Driver.sourcePhase`, before it locates the
-installation or asks the native helper for the target, then runs the rest of the
-chain (`Driver.finish`) once per backend at the profile that target selects.
-`Driver.build_eq_phases` proves that the two phases are exactly `Driver.build`, and
+profile. The driver selects each backend's checked instance and claim by its key
+and a full profile through the selection certificate replay shares
+(`Driver.selectClaim` over `Driver.cliClaims`; `Driver.cliClaims_select` shows it
+selects the registered instance). It runs the front end once, as the source phase
+(`Driver.ClaimSelection.sourcePhase`) of the first backend's selection at its source
+profile, before it locates the installation or reads the configured native target,
+then runs the rest of the chain (`Driver.ClaimSelection.finish`) once per backend at
+its selection at the profile that target selects;
+`Driver.ClaimSelection.phases_eq_run` relates the phases of a selection to its run, and
+`Driver.ClaimSelection.shared_phases_eq_run` the source phase of one backend's selection and
+the target phase of another's of the same slice whose instances share a front end;
+`Driver.cliClaims_build` instantiates it at the CLI's selections, so a build of both backends from
+one source phase is `Driver.build` for each. `Driver.runFor_eq_phases` proves that
+the two phases are the run of any checked instance whose front end is uniform,
+`Driver.sourcePhaseOf_slice0` that either backend's source phase is
+`Driver.sourcePhase`, `Driver.build_eq_phases` that the two phases are exactly `Driver.build`, and
 `Driver.finish_lcb_ran` carries a successful LCB result to the registered run. The
 LCB run comes first, as LCB preparation preceded the LLVM inputs before the cutover. The composed theorem covers the LCB profiles. On LLVM
 profiles every edge before `emit` is validated, and `emit` stays under `P_print`.
@@ -622,11 +634,11 @@ The artifacts are the registered output's own bytes. `component.ll` and
 `LLVMInput.packageBytes` that `P_print` names. `lcb_body.s` is the UTF-8 of
 `EmitLCB.assemble output`, and `lcb_rt.ssa` is `output.runtimeInput`. These are the
 body-assembly and runtime-input conjuncts of `Concrete.Premises.RegistryLCBHandoffs`,
-so the step from them to the image is `Concrete.Premises.Slice0LCBImageGap`, which
-stays open. The driver writes bytes, with no conversion in between.
+so the step from the output to the image is `Concrete.Premises.Slice0LCBImage`,
+proved under the named LCB-path premises (`Concrete.Slice0EndToEnd.registered_lcb_image`).
+The driver writes bytes, with no conversion in between.
 
-The target comes from the native helper's `target` query, the same authority that
-selects the clang and LCB targets, for both backends: the LLVM output now carries the
+The native policy fixes the target for the LLVM and LCB plans: the LLVM output now carries the
 profile's target header. The work limit is the manifest's `budgets.ssa-work-ticks`, by
 default the decided 64,000,000 SSA ticks. No
 Slice 0 stage consults the image stack budget, and the BIR slot limit had no
@@ -674,7 +686,7 @@ Observable changes:
   header and the registered lowering's blocks, and `lcb_body.s` is assembled from
   the registered output. Artifact names, exit codes, stderr bytes and the built
   executables' observations are unchanged on every fixture;
-- an LLVM-only build queries the native helper for the target, as a default build
+- an LLVM-only build reads the configured native target, as a default build
   already did, before the publication lookup probe and before any native build;
 - refusal order: a lexer, parser, elaborator or admission refusal still wins over
   installation and target failures, as before the cutover (control:
@@ -722,6 +734,14 @@ validated lowering.
 
 `Concrete.Premises.all` supplies both this table and `concrete facts`.
 
+The required [external re-check](../../scripts/proofs/external.sh) checks every
+theorem of `Concrete`, including `Concrete.Slice0EndToEnd.registered_refines`,
+`Concrete.Driver.run_refines`, `Concrete.Slice0EndToEnd.registered_lcb_image` and
+the compiler theorems in the trusted-base inventory. It checks every theorem
+of `ConcreteSpec` and `ConcreteSpecEvidence` in a separate export. Both exports
+include all transitive declaration dependencies and are compared with Lean's
+environment before checking with con-leche in verified mode and nanoda.
+
 | Command | Active route | Registry cutover |
 |---|---|---|
 | `concrete build` | `Concrete.Driver.build`: the checked route of `Concrete.Driver.production` | R-0743 step 7c |
@@ -767,11 +787,12 @@ intermediate Memory program
 | `P_live` | environment | Concrete.ImageTheorem.RunReady; Concrete.ImageTheorem.ImagePremises.liveness | the OS schedules the launch and a safe nondiverging execution reaches an observation | Continuing environment premise | open on image-validated receipts |
 | `P_stderr_exit` | environment | Concrete.ImageTheorem.RunReady | stderr writes and exit can make progress | Continuing environment premise | open on image-validated receipts |
 | `P_isa` | environment | Concrete.ImageTheorem.TargetReference.machine | the selected machine model agrees with the target ISA and hardware | R-0746 | open on image-validated receipts |
-| `P_build_orchestration` | implementation | Main.lean#buildNative; scripts/checks/lib/slice0_native.sh; Concrete.ImageTheorem.ToolResolver | the driver, Bash helper and tool resolution bind the actual invocations and retained inputs to the exact build handoffs | LP0 / R-0505 | open on image-validated receipts |
-| `P_digest_binding` | implementation | Concrete.Certificate.Codec.hash; scripts/checks/lib/slice0_native.sh | digest-based replay and published inventories rely on collision resistance over canonical, domain-specific inputs | Continuing artifact identity premise | open on image-validated receipts |
+| `P_build_orchestration` | implementation | Concrete.Native.run; Concrete.Native.buildSelection; Concrete.Native.Publication.publishNew; Concrete.NativePolicy.verifyFiles; Concrete.ImageTheorem.ToolResolver; Concrete.NativePolicy.AuthorizedJob.start; Concrete.NativePolicy.AuthorizedJob.spawnArgs_dispatch; Concrete.Native.run_spawns_authorized | the Lean runner records the actual native invocations and bytes; accepted traces establish the exact build handoffs (Concrete.Native.llvm_handoffs, Concrete.Native.lcb_handoffs); every child-process start by either pinned CLI, including at startup, dispatches an exact policy-authorized job through Concrete.NativePolicy.AuthorizedJob.start. The audit checks for accidental process creation and dynamic loading by exhaustively scanning linked project and dependency modules and their initializer records. It follows sysroot IR from references and trusts startup code in the sysroot archives. The linked binary and adversarial repository code are outside the audit evidence. Pin reads assume store paths are not replaced during the build. Replacement or a stalled filesystem can make the sweep wait. Acceptance still requires the digest of the bytes read to match the pin. | LP0 / R-0505 | open on image-validated receipts |
+| `P_digest_binding` | implementation | Concrete.Certificate.Codec.hash; Concrete.Native.check; Concrete.Native.Trace.inventory | digest-based replay and published inventories rely on collision resistance over canonical, domain-specific inputs | Continuing artifact identity premise | open on image-validated receipts |
 | `P_lean_kernel` | implementation | external | the Lean kernel checks the stated theorems correctly | Continuing proof-checking trust | — |
-| `P_lean_compiler` | toolchain | external | the pinned Lean compiler and its native toolchain faithfully build the concrete executable | R-0521 / R-0552 (artifact correspondence) | — |
-| `P_lean_runtime` | environment | external | the Lean runtime faithfully runs concrete, including its IO | R-0521 / R-0552 (artifact correspondence) | — |
+| `P_lean_compiler` | toolchain | external | the pinned Lean compiler, its C emitter, headers, prebuilt sysroot archives, C compiler and linker faithfully build the concrete executable without introducing unmodeled process creation or dynamic loading | R-0521 / R-0552 (artifact correspondence) | — |
+| `P_lean_runtime` | environment | external; Concrete.Native.LeanRuntimePublication; Concrete.Native.publicationIO_contract | the Lean runtime faithfully runs concrete, including executing IO.Process.output with AuthorizedJob.spawnArgs without unmodeled process creation or dynamic loading in startup or runtime libraries, the publication filesystem and stream effects in LeanRuntimePublication, and complete successful readDir enumeration | R-0521 / R-0552 (artifact correspondence) | — |
+| `P_output_directory_exclusive` | environment | Concrete.Premises.P_output_directory_exclusive; Concrete.Native.Publication.publishNew; Concrete.Native.Publication.commit; Concrete.Native.Publication.transaction; Concrete.Native.Publication.Contracts; Concrete.Native.Publication.commit_contract; Concrete.Native.Publication.transaction_contract; Concrete.Native.buildSelection; Concrete.Native.publicationIO; Concrete.Native.LeanRuntimePublication; Concrete.Native.publicationIO_contract; Concrete.Native.buildInto | other processes preserve the resolved destination and its ancestor entries from destination resolution through rename or cleanup, and likewise the owned stage from acquisition, including edits through filesystem aliases | Continuing build environment premise | — |
 
 The production platform reference registry is empty (LP0 / R-0505). The Lean kernel, Lean compiler, and Lean
 runtime assumptions apply to checking proofs and executing the distributed tool.
@@ -810,7 +831,8 @@ machine model.
 The frozen `Interfaces.P_print` uses `LLVMInput.packageBytes` and its fixed opaque
 `llvmBehaviors` interpretation. For the registered production emitter,
 `registered_print_iff_emit` identifies the catalog's printer proposition with
-the hypothesis of `emit_sound_llvm_of_print`. `concrete build` writes exactly those
+the hypothesis of `emit_sound_llvm_of_print`; `emit_sound_of_registered_print`, the theorem the
+LLVM chains bind at the emitter, takes the catalog proposition itself. `concrete build` writes exactly those
 bytes. `Concrete.Premises.RegistryLLVMPremises` states, at the module pair
 `(output.bytesAt .component, output.bytesAt .launcher)`, what a native LLVM
 composition owes beyond `P_print`: `P_llvm_module_wf`
@@ -870,9 +892,10 @@ empty stderr. The trusted-base gate compares the catalog proposition
 independently assembled bundle. It rejects a safety-only conclusion, an added
 Memory exhaustion premise and a stubbed emitter.
 
-The theorem stops at the registered LCB output, which `concrete build` writes. No
-theorem yet relates it to a native image. `Concrete.Premises.Slice0LCBImageGap` states
-the missing step with the conclusion of `Concrete.ImageTheorem.ImageCorrect`. It
+The theorem stops at the registered LCB output, which `concrete build` writes. The
+next step, `Concrete.Premises.Slice0LCBImage`, relates it to a native image with
+the conclusion of `Concrete.ImageTheorem.ImageCorrect`, and
+`Concrete.Slice0EndToEnd.registered_lcb_image` proves it under the named premises. It
 quantifies over successful runs of the reference registry bundle
 on the LCB profile that a native profile selects. For each, it takes builds whose
 handoff `Concrete.Premises.RegistryLCBHandoffs` consumes that exact output. The
@@ -889,13 +912,21 @@ observation for a terminating output, from `LCBInput.Execution Empty project` on
 registered output to the native process of that image. The trusted-base gate
 compares the statement's full type with an independently written contract. It
 rejects a control that drops the handoff and one whose handoff consumes a different
-output from the registry's. A proof of the step owes, from the registry run,
-`output.additionalJobs = []`, because `EmitLCB.assemble` assembles only the body,
-and the job validation of the body from `EmitsLCB`. Composing it with
-`registered_refines` also needs a bridge from `BehaviorRefinement` to those forms. The
-cutover of `concrete build` (R-0743 step 7c) leaves the step open: the CLI hands the
-exact output to `EmitLCB.assemble` and the native helper, under
-`P_build_orchestration`.
+output from the registry's. The proof (`Concrete.Chain.lcb_outputImage`) takes the
+body job's validation from the handoff's own `EmitLCB.assemble` run
+(`Concrete.Chain.assemble_validates`), so the selected body premise applies, and
+composes the named premises to the image; observation progress follows because the
+output's LCB execution is deterministic. It needs no `output.additionalJobs = []`
+premise: `LCBInput.Execution` runs only the body, the body premise is stated over
+that execution, and `EmitsLCB` fixes that no call is reachable from the entry
+(`requiresLCBLinking = false`). `Concrete.Chain.lcb_sourceImage` composes it with
+`registered_refines` into the source program's correspondence with the image, and
+the chain composer concludes that correspondence with no LCB gap. The CLI builds a typed plan from the selected output.
+`Concrete.Native.lcb_handoffs` supplies the handoff from an accepted trace, which
+`P_build_orchestration` binds to the build's actual invocations, and
+`Concrete.Native.lcb_tracedImage` composes it into the source program's
+correspondence with the image. The LLVM counterpart is
+`Concrete.Native.llvm_tracedImage`, which still consumes ISS-0156 and `P_print`. No production native reference is registered (ISS-0159).
 The image premises of the LCB paths and the Lean kernel, compiler
 and runtime premises stay open beyond the theorem, as the catalog's
 `composed` entry lists. The LLVM profiles are outside the theorem. Their emitter
@@ -1795,16 +1826,13 @@ Controls (`ConcreteChecks/StageInterfaces/ZSTErasure.lean`) use carriers from by
   `Names_iff` states it field by field. `SSAPassPayload.exact_of_names` proves, for every
   successful driver run `Driver.carriers (Driver.Slice1.passes profile) route input = .ok c` on
   either route, that the run has endpoints `built` and `passed` read from what it stores
-  (`Driver.carriers_ssa`): the Memory passes hand on `memory` from `c.memory`, `buildSSA` hands off
-  `built` from `memory` with `built.1 = c.ssa`, the SSA passes hand on `passed` from `built`,
-  `buildBIR` hands off the run's BIR carrier `c.bir` from `passed`, and `emit` produces `c.output`
-  from what the BIR passes hand on from `c.bir`. On this branch the run stores in `c.bir` what
-  `buildBIR` hands off, before the BIR passes. Every payload naming `built` and `passed` carries
+  (`Driver.carriers_ssa`). The run's carriers are the post-pass programs (since `9c6d25c7d`):
+  `buildSSA` hands off `built` from the run's Memory carrier `c.memory` (what the Memory passes
+  hand on), the SSA passes hand on `passed` from `built` with `passed.1 = c.ssa`, `buildBIR` hands
+  off `bir` from `passed`, the BIR passes hand on the run's BIR carrier `c.bir` from `bir`, and
+  `emit` produces `c.output` from `c.bir`. Every payload naming `built` and `passed` carries
   `SSAPassExact profile built passed`. The bundle's equations come from the run, not from a
-  premise. `SSAPassExact` holds of those endpoints whatever the payload. On `main` since
-  `9c6d25c7d` the carriers are the post-pass programs, so `c.memory`, `c.ssa` and `c.bir` are
-  what the Memory, SSA and BIR passes hand on; the Memory, SSA and BIR conjuncts are restated
-  against `main`'s carriers at the rebase. `ssaPassPayload_names` proves that the producer's
+  premise. `SSAPassExact` holds of those endpoints whatever the payload. `ssaPassPayload_names` proves that the producer's
   payload names its endpoints. `ssaPassPayload_work_le` bounds its work fields by the profile's
   `maxSSAWork` for a payload the producer issues at a successful `buildSSA` run and the
   registered SSA passes' run from it (its premises `ssaBuilt` and `ran`); the producer alone

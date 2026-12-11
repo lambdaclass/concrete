@@ -40,11 +40,24 @@ theorem run_refines {target : Backend.LCB.Target} {maxSlots maxStack maxWork : N
       ParsesWith (sliceParser slice0) stream.parserView ast ∧
       cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
       Concrete.Elab.surfaceProgram tree = some program ∧
-      Slice0EndToEnd.SourceLCBRefines input.project program output := by
-  have erased := run_erase (production (Slice0EndToEnd.LCBProfile target maxSlots maxStack maxWork))
-    route input
-  rw [ran] at erased
-  exact Slice0EndToEnd.registered_refines route erased.symm
+      Slice0EndToEnd.SourceLCBRefines input.project program output :=
+  Slice0EndToEnd.registered_refines route
+    ((congrArg (Except.mapError Failure.erase) ran).symm.trans (run_erase _ route input)).symm
+
+/-- The driver's run on the production bundle at an LLVM profile is realized by the route's LLVM
+witness under the printer premise: its output is the output of
+`Slice0EndToEnd.registered_realizes_llvm`. -/
+theorem run_realizes_llvm {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
+    (route : Route) {input : Source}
+    {output : LLVMInput (Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork)}
+    (print : Premises.P_registered_print
+      (production (Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork)))
+    (ran : run (production (Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork)) route input =
+      .ok output) :
+    (Chain.routeSlots route).Realizes
+      (registry (production (Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork))) input output :=
+  Slice0EndToEnd.registered_realizes_llvm route print
+    ((congrArg (Except.mapError Failure.erase) ran).symm.trans (run_erase _ route input)).symm
 
 private theorem stage_output {A R B : Type} {stage : Stage A R B} (valid : stage.Validated)
     {a : A} {b : B} (ready : stage.inputInvariant a) (ran : stage.run a = .ok b) :
@@ -84,7 +97,7 @@ theorem carriers_bir_wf {profile : Profile} {route : Route} {input : Source}
         ((r.buildBIR.run ssa').mapError Failure.stage).bind fun bir =>
         ((r.birPasses.run bir).mapError Failure.pass).bind fun bir' =>
         ((r.emit.run bir').mapError Failure.stage).bind fun output =>
-          pure ⟨lowered, memory, ssa.1, bir, output⟩) = .ok c →
+          pure ⟨mir, memory', ssa'.1, bir', output⟩) = .ok c →
       c.bir.WF (language := sliceLanguage slice0) := by
     intro lowered loweredWF ran
     obtain ⟨mir, mirPasses, ran⟩ := mapError_bind_ok ran
@@ -150,6 +163,8 @@ theorem carriers_unchecked_mir {profile : Profile} {input : Source} {c : Carrier
   obtain ⟨core, typed, ran⟩ := mapError_bind_ok ran
   obtain ⟨lowered, lowerUnchecked, ran⟩ := mapError_bind_ok ran
   obtain ⟨mir, mirPasses, ran⟩ := mapError_bind_ok ran
+  -- The production bundle registers no MIR pass, so the block hands on the lowered MIR.
+  obtain rfl : lowered = mir := Except.ok.inj (mirPasses : Except.ok lowered = Except.ok mir)
   obtain ⟨memory, _, ran⟩ := mapError_bind_ok ran
   obtain ⟨memory', _, ran⟩ := mapError_bind_ok ran
   obtain ⟨ssa, _, ran⟩ := mapError_bind_ok ran

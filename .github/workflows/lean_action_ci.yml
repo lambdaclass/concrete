@@ -43,17 +43,18 @@ jobs:
 
       - name: Install Nix (GitHub-hosted only)
         if: runner.environment != 'self-hosted'
-        uses: cachix/install-nix-action@v31
-        with:
-          extra_nix_config: |
-            experimental-features = nix-command flakes
+        uses: ./.github/actions/install-nix
 
+      - name: Restore and verify pinned Lake dependency sources
+        uses: ./.github/actions/lake-packages
+      - name: Build the Slice 0 inventory imports
+        run: LEAN_NUM_THREADS=4 nix develop --command lake build ConcreteSpec.Spec.Rules
       - name: Root checks (scripts/checks/run.sh)
-        run: bash scripts/checks/run.sh
+        run: LEAN_NUM_THREADS=4 nix develop --command bash scripts/checks/run.sh
 
   # THE LEAN WORKSPACE IS BUILT ONCE PER RUN (R-0724 item 4). This job only builds: the default
   # targets and every lean_lib, warnings refused, published as an artifact keyed by the exact commit
-  # and the installed toolchain. Spec build and the four proof jobs each restore it directly, so a
+  # and the installed toolchain. Spec build and the proof jobs each restore it directly, so a
   # failure in one of them never skips the others. scripts/proofs/shared_build.sh states why no job
   # can read a stale or mismatched build.
   lean-build:
@@ -68,10 +69,7 @@ jobs:
 
       - name: Install Nix (GitHub-hosted only)
         if: runner.environment != 'self-hosted'
-        uses: cachix/install-nix-action@v31
-        with:
-          extra_nix_config: |
-            experimental-features = nix-command flakes
+        uses: ./.github/actions/install-nix
 
       - name: Restore and verify pinned Lake dependency sources
         uses: ./.github/actions/lake-packages
@@ -120,10 +118,7 @@ jobs:
 
       - name: Install Nix (GitHub-hosted only)
         if: runner.environment != 'self-hosted'
-        uses: cachix/install-nix-action@v31
-        with:
-          extra_nix_config: |
-            experimental-features = nix-command flakes
+        uses: ./.github/actions/install-nix
 
       - name: Restore and verify pinned Lake dependency sources
         uses: ./.github/actions/lake-packages
@@ -165,16 +160,16 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: cachix/install-nix-action@v31
+      - uses: ./.github/actions/install-nix
       - name: Restore and verify pinned Lake dependency sources
         uses: ./.github/actions/lake-packages
       - name: Check catalog, ballot and compatibility projections
         shell: bash
         run: nix develop -c env LEAN_NUM_THREADS=2 lake lean docs/grammar/Check.lean -- --run docs/grammar/Check.lean
 
-  # PROOF INTEGRITY (scripts/proofs). Four jobs, each required, each with its own negative controls:
+  # PROOF INTEGRITY (scripts/proofs). Each gate has its own negative controls:
   # the per-theorem axiom inventory against its golden list, the transitive sorry/native_decide ban,
-  # the fresh kernel replay (leanchecker) and the independent re-check (con-leche, nanoda). Each
+  # the fresh kernel replay (leanchecker) and the two external re-checks (con-leche, nanoda). Each
   # restores the Lean build job's build of this run (./.github/actions/proof-build) and refuses a
   # missing, altered or mismatched one before its check runs; if the Lean build fails, they do not
   # run and Landing gates fails.
@@ -188,10 +183,7 @@ jobs:
 
       - name: Install Nix (GitHub-hosted only)
         if: runner.environment != 'self-hosted'
-        uses: cachix/install-nix-action@v31
-        with:
-          extra_nix_config: |
-            experimental-features = nix-command flakes
+        uses: ./.github/actions/install-nix
 
       - name: Restore and verify pinned Lake dependency sources
         uses: ./.github/actions/lake-packages
@@ -246,10 +238,7 @@ jobs:
 
       - name: Install Nix (GitHub-hosted only)
         if: runner.environment != 'self-hosted'
-        uses: cachix/install-nix-action@v31
-        with:
-          extra_nix_config: |
-            experimental-features = nix-command flakes
+        uses: ./.github/actions/install-nix
 
       - name: Restore and verify pinned Lake dependency sources
         uses: ./.github/actions/lake-packages
@@ -289,10 +278,7 @@ jobs:
 
       - name: Install Nix (GitHub-hosted only)
         if: runner.environment != 'self-hosted'
-        uses: cachix/install-nix-action@v31
-        with:
-          extra_nix_config: |
-            experimental-features = nix-command flakes
+        uses: ./.github/actions/install-nix
 
       - name: Restore and verify pinned Lake dependency sources
         uses: ./.github/actions/lake-packages
@@ -328,55 +314,91 @@ jobs:
   # Also caches source-nanoda-<rev> and registry-<identity>; completed nanoda hits are offline.
   # Cargo uses env -i, private CARGO_HOME and --locked, refusing ancestor configs outside HOME.
   # See scripts/proofs/external.sh's isolation contract (caller wrappers/overrides are ignored).
-  external-recheck:
-    name: External re-check (con-leche, nanoda)
+  external-recheck-spec:
+    name: External re-check (spec and evidence)
     needs: lean-build
     runs-on: ${{ ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.CONCRETE_SELF_HOSTED == 'true') && fromJSON('["self-hosted","linux","x64","concrete"]') || 'ubuntu-latest' }}
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - &external_checkout
+        uses: actions/checkout@v4
 
-      - name: Install Nix (GitHub-hosted only)
+      - &external_install_nix
+        name: Install Nix (GitHub-hosted only)
         if: runner.environment != 'self-hosted'
-        uses: cachix/install-nix-action@v31
-        with:
-          extra_nix_config: |
-            experimental-features = nix-command flakes
+        uses: ./.github/actions/install-nix
 
-      - name: Cache pinned external tools (lean4export, con-leche, nanoda)
+      - &external_cache
+        name: Cache pinned external tools (lean4export, con-leche, nanoda)
         uses: actions/cache@v4
         with:
           path: ~/.cache/concrete-ext
           key: ${{ runner.os }}-concrete-ext-${{ hashFiles('scripts/proofs/external.pins', 'scripts/proofs/lake_tool.sh', 'lean-toolchain', 'flake.nix', 'flake.lock') }}
 
-      - name: Restore and verify pinned Lake dependency sources
+      - &external_packages
+        name: Restore and verify pinned Lake dependency sources
         uses: ./.github/actions/lake-packages
 
-      - name: Install Lean (via lean-action)
+      - &external_install_lean
+        name: Install Lean (via lean-action)
         id: lean_install
         continue-on-error: true
         uses: leanprover/lean-action@v1
         with: *lean_install
 
-      - name: Wait before retrying the Lean install
+      - &external_wait
+        name: Wait before retrying the Lean install
         if: steps.lean_install.outcome == 'failure'
         run: sleep 60
 
-      - name: Install Lean (via lean-action) (retry)
+      - &external_retry
+        name: Install Lean (via lean-action) (retry)
         if: steps.lean_install.outcome == 'failure'
         uses: leanprover/lean-action@v1
         with: *lean_install
 
-      - name: Restore this run's Lean build
+      - &external_restore
+        name: Restore this run's Lean build
         uses: ./.github/actions/proof-build
         with:
           artifact-name: ${{ needs.lean-build.outputs.artifact-name }}
           artifact-key: ${{ needs.lean-build.outputs.artifact-key }}
           artifact-sha256: ${{ needs.lean-build.outputs.artifact-sha256 }}
 
-      - name: External re-check (con-leche, nanoda) (scripts/proofs/external.sh)
+      - name: Report runner
+        run: |
+          echo "Runner: $(hostname) ($(uname -sm), $(nproc) CPUs), commit $GITHUB_SHA"
+
+      - name: Re-check spec and evidence (con-leche, nanoda)
+        env:
+          LEAN_NUM_THREADS: '4'
         shell: "nix develop .#extcheck --command bash --noprofile --norc -eo pipefail {0}"
-        run: bash scripts/proofs/external.sh
+        run: bash scripts/proofs/external.sh spec
+
+  external-recheck-compiler:
+    name: External re-check (compiler)
+    if: ${{ github.event_name != 'pull_request' }}
+    needs: lean-build
+    runs-on: ${{ ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.CONCRETE_SELF_HOSTED == 'true') && fromJSON('["self-hosted","linux","x64","concrete"]') || 'ubuntu-latest' }}
+    timeout-minutes: 90
+    steps:
+      - *external_checkout
+      - *external_install_nix
+      - *external_cache
+      - *external_packages
+      - *external_install_lean
+      - *external_wait
+      - *external_retry
+      - *external_restore
+      - name: Report runner
+        run: |
+          echo "Runner: $(hostname) ($(uname -sm), $(nproc) CPUs), commit $GITHUB_SHA"
+
+      - name: Re-check compiler proofs (con-leche, nanoda)
+        env:
+          LEAN_NUM_THREADS: '4'
+        shell: "nix develop .#extcheck --command bash --noprofile --norc -eo pipefail {0}"
+        run: bash scripts/proofs/external.sh compiler
 
   # The oracle check on a GitHub-hosted runner (ISS-0005, P13; R-0564): proves that a runner other than
   # concrete-ci-2 gets a verified oracle from the release alone. A missing, corrupt or unverifiable
@@ -390,10 +412,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install Nix
-        uses: cachix/install-nix-action@v31
-        with:
-          extra_nix_config: |
-            experimental-features = nix-command flakes
+        uses: ./.github/actions/install-nix
 
       - name: "Oracle fetch (missing, corrupt or unverifiable artifact is INCOMPLETE; negative controls)"
         run: bash scripts/checks/oracle_fetch.sh
@@ -446,11 +465,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install Nix
-        uses: cachix/install-nix-action@v31
+        uses: ./.github/actions/install-nix
       - name: Restore and verify pinned Lake dependency sources
         uses: ./.github/actions/lake-packages
       - name: Manifest tests (LLVM and LCB, native; shard ${{ matrix.shard }})
         run: nix develop --command bash scripts/checks/compiler/tests.sh ${{ matrix.shard }}
+      - name: Slice 0 generated corpus controls
+        if: matrix.shard == 'gates'
+        run: LEAN_NUM_THREADS=4 nix develop --command bash -ec 'source scripts/checks/lib/gate_env.sh; gate_limits 64 40000; exec bash scripts/checks/lib/bounded.sh 180 lean -M 16000 -DwarningAsError=true --run scripts/checks/compiler/diff_fuzz/Gate.lean'
 
   # The specification and interface mutation controls (scripts/checks/compiler/mutation_controls.sh): each
   # mutant rebuilds, in a variant library, every module that imports the mutated one and checks
@@ -481,7 +503,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install Nix
-        uses: cachix/install-nix-action@v31
+        uses: ./.github/actions/install-nix
       - name: Restore and verify pinned Lake dependency sources
         uses: ./.github/actions/lake-packages
       - name: Mutation controls (${{ matrix.legs }})
@@ -511,7 +533,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install Nix
-        uses: cachix/install-nix-action@v31
+        uses: ./.github/actions/install-nix
       - name: Restore and verify pinned Lake dependency sources
         uses: ./.github/actions/lake-packages
       - name: LLVM mutation controls
@@ -539,7 +561,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install Nix
-        uses: cachix/install-nix-action@v31
+        uses: ./.github/actions/install-nix
       - name: Restore and verify pinned Lake dependency sources
         uses: ./.github/actions/lake-packages
       - name: Sanitizers, binary size (report-only) and stack bound (gates 10, 11, 12)
@@ -573,7 +595,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install Nix
-        uses: cachix/install-nix-action@v31
+        uses: ./.github/actions/install-nix
       - name: Restore and verify pinned Lake dependency sources
         uses: ./.github/actions/lake-packages
       - name: Trusted-base golden (premises, axioms, toolchain and LCB pin)
@@ -602,7 +624,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
-      - uses: cachix/install-nix-action@v31
+      - uses: ./.github/actions/install-nix
       - name: Restore and verify pinned Lake dependency sources
         uses: ./.github/actions/lake-packages
       - name: Compare every stage in distinct build directories
@@ -637,6 +659,33 @@ jobs:
           for m in "$m1" "$m2"; do grep -q '^compiler_commit=' "$m"; grep -q '/lcb.exe$' "$m"; done
           diff -u "$m1" "$m2"
 
+  nix-package:
+    name: Nix package (${{ matrix.system }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: x86_64-linux
+            runner: ubuntu-24.04
+          - system: aarch64-linux
+            runner: ubuntu-24.04-arm
+          - system: aarch64-darwin
+            runner: macos-15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/install-nix
+      - name: Build package and qualify the installed policy and native images
+        env:
+          CONCRETE_NIX_SYSTEM: ${{ matrix.system }}
+        run: |
+          nix build --no-link --print-build-logs --max-jobs 1 --cores 4 \
+            ".#packages.$CONCRETE_NIX_SYSTEM.concrete" ".#checks.$CONCRETE_NIX_SYSTEM.native-tool-policy"
+
   landing-gates:
     name: Landing gates
     if: ${{ always() }}
@@ -648,7 +697,8 @@ jobs:
       - proof-axioms
       - proof-trust-ban
       - kernel-replay
-      - external-recheck
+      - external-recheck-spec
+      - external-recheck-compiler
       - oracle-hosted
       - tests
       - mutation-controls
@@ -657,6 +707,7 @@ jobs:
       - trusted-base
       - reproducibility
       - compare-linux
+      - nix-package
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -667,7 +718,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
-      - name: Require success from every gate and matrix leg
+      - name: Require success from every applicable gate and matrix leg
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

@@ -159,13 +159,17 @@ def image : ExternalPremise → ImagePremise
     "the selected machine model agrees with the target ISA and hardware", none⟩⟩
   | .buildOrchestration => ⟨"build orchestration", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_build_orchestration", .implementation, "LP0 / R-0505",
-    [.privateDeclaration `Main `buildNative,
-      .file "scripts/checks/lib/slice0_native.sh",
-      .declaration `Concrete.ImageTheorem.ToolResolver],
-    "the driver, Bash helper and tool resolution bind the actual invocations and retained inputs to the exact build handoffs", none⟩⟩
+    [.declaration `Concrete.Native.run, .declaration `Concrete.Native.buildSelection,
+      .declaration `Concrete.Native.Publication.publishNew, .declaration `Concrete.NativePolicy.verifyFiles,
+      .declaration `Concrete.ImageTheorem.ToolResolver,
+      .declaration `Concrete.NativePolicy.AuthorizedJob.start,
+      .declaration `Concrete.NativePolicy.AuthorizedJob.spawnArgs_dispatch,
+      .declaration `Concrete.Native.run_spawns_authorized],
+    "the Lean runner records the actual native invocations and bytes; accepted traces establish the exact build handoffs (Concrete.Native.llvm_handoffs, Concrete.Native.lcb_handoffs); every child-process start by either pinned CLI, including at startup, dispatches an exact policy-authorized job through Concrete.NativePolicy.AuthorizedJob.start. The audit checks for accidental process creation and dynamic loading by exhaustively scanning linked project and dependency modules and their initializer records. It follows sysroot IR from references and trusts startup code in the sysroot archives. The linked binary and adversarial repository code are outside the audit evidence. Pin reads assume store paths are not replaced during the build. Replacement or a stalled filesystem can make the sweep wait. Acceptance still requires the digest of the bytes read to match the pin.", none⟩⟩
   | .digestBinding => ⟨"digest binding", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_digest_binding", .implementation, "Continuing artifact identity premise",
-    [.declaration `Concrete.Certificate.Codec.hash, .file "scripts/checks/lib/slice0_native.sh"],
+    [.declaration `Concrete.Certificate.Codec.hash, .declaration `Concrete.Native.check,
+      .declaration `Concrete.Native.Trace.inventory],
     "digest-based replay and published inventories rely on collision resistance over canonical, domain-specific inputs", none⟩⟩
 
 /-- Enumerate the typed cases using Lean's constructor indices. The coverage
@@ -192,36 +196,77 @@ structure ComposedTheorem where
   theoremName : Lean.Name
   scope : String
   /-- The step between the theorem's conclusion and the artifact a user runs. -/
-  gap : String
+  image : String
   /-- The Lean statement of that step. -/
-  gapStatement : Lean.Name
+  imageStatement : Lean.Name
+  /-- The theorem proving that step under the named premises it states. -/
+  imageTheorem : Lean.Name
   /-- Catalog premises that stay open between the conclusion and the running image. -/
   openBeyond : List String
 
 /-- What covers the LLVM output `concrete build` writes, shared verbatim by the composed
 theorem's scope, the build-route line and `Concrete/README.md`. -/
 def llvmCoverage : String :=
-  "on LLVM profiles the registered edges before emit are validated, Concrete.Backend.ValidateEmit.emit_sound_llvm_of_print covers the registered LLVM emitter at the exact bytes written conditionally on P_print (Concrete.Premises.P_registered_print), and no theorem composes the source-to-LLVM run under P_print (ISS-0156)"
+  "on LLVM profiles the registered edges before emit are validated, Concrete.Premises.emit_sound_of_registered_print covers the registered LLVM emitter at its exact output, the LLVMInput carrier, conditionally on P_print (Concrete.Premises.P_registered_print, through Concrete.Backend.ValidateEmit.emit_sound_llvm_of_print), and no theorem composes the source-to-LLVM run under P_print (ISS-0156)"
 
 /-- What `concrete build` writes on LCB profiles and what the composed theorem covers of it, shared
 verbatim by the composed theorem's scope and the build-route line. -/
 def lcbCoverage : String :=
-  "on LCB profiles concrete build writes lcb_body.s, the assembly EmitLCB.assemble produces from the registered output's body, and lcb_rt.ssa, the output's runtime-input bytes; slice0_source_to_lcb concludes refinement by that output as the LCBInput carrier (Concrete.Driver.finish_lcb_ran, Concrete.Driver.run_refines), not by those files, and relating them to the native image is the open statement Concrete.Premises.Slice0LCBImageGap"
+  "on LCB profiles concrete build writes lcb_body.s, the assembly EmitLCB.assemble produces from the registered output's body, and lcb_rt.ssa, the output's runtime-input bytes; slice0_source_to_lcb concludes refinement by that output as the LCBInput carrier (Concrete.Driver.finish_lcb_ran, Concrete.Driver.run_refines), not by those files, and relating that output to the native image is Concrete.Premises.Slice0LCBImage, proved under the named LCB-path premises (Concrete.Slice0EndToEnd.registered_lcb_image)"
 
 def composed : List ComposedTheorem := [
   ⟨"slice0_source_to_lcb", `Concrete.Premises.Slice0SourceToLCB,
     `Concrete.Slice0EndToEnd.registered_refines,
-    s!"both Slice 0 routes of the reference registry bundle Concrete.Slice0EndToEnd.passes on LCB profiles: source safety and behavioral refinement by the emitted LCB output, with no premise. concrete build runs the checked route of this bundle (Concrete.Driver.production_eq): {lcbCoverage}. It does not cover the LLVM output concrete build writes: {llvmCoverage}. LCBInput.Execution observes only returns and traps (Concrete.Slice0EndToEnd.lcbResult_ne_resourceExhausted), so its model cannot express resource exhaustion: the proof shows only that the Memory execution matched to a terminating LCB execution does not end in .resourceExhausted (Concrete.Slice0EndToEnd.LowersMemory.refines_through), and it does not establish ReferenceSSA.NoMemoryResourceExhaustion for the intermediate Memory program",
-    "no theorem or premise yet relates the registered LCB output to a native image. The open statement quantifies over successful registry runs and builds whose handoff consumes that exact output (Concrete.Premises.RegistryLCBHandoffs: pinned revision and compiler identity, body assembly, runtime lowering of its runtime input, both assemblers, the ordered link to the image) under the LCB-path premises at that output (Concrete.Premises.RegistryLCBPremises). concrete build passes that exact output to EmitLCB.assemble and the native helper under P_build_orchestration",
-    `Concrete.Premises.Slice0LCBImageGap,
+    s!"both Slice 0 routes of the reference registry bundle Concrete.Slice0EndToEnd.passes on LCB profiles: source safety and behavioral refinement by the emitted LCB output, with the run's success as the theorem's only hypothesis; applying it to the run the installed concrete executable performs relies on P_lean_kernel, P_lean_compiler and P_lean_runtime. concrete build runs the checked route of this bundle (Concrete.Driver.production_eq): {lcbCoverage}. It does not cover the LLVM output concrete build writes: {llvmCoverage}. LCBInput.Execution observes only returns and traps (Concrete.Slice0EndToEnd.lcbResult_ne_resourceExhausted), so its model cannot express resource exhaustion: the proof shows only that the Memory execution matched to a terminating LCB execution does not end in .resourceExhausted (Concrete.Slice0EndToEnd.LowersMemory.refines_through), and it does not establish ReferenceSSA.NoMemoryResourceExhaustion for the intermediate Memory program",
+    "the native image of every build whose handoff consumes the registered LCB output exactly (Concrete.Premises.RegistryLCBHandoffs: pinned revision and compiler identity, body assembly, runtime lowering of its runtime input, both assemblers, the ordered link to the image) refines that output under the LCB-path premises at it (Concrete.Premises.RegistryLCBPremises), on every successful registry run: its process prefixes are safe under the launch conditions, its maximal runs refine the output's under the run conditions, and it observes something under the run conditions when the output does; the handoff's assembly validates the body job, so the selected body premise applies (Concrete.Chain.lcb_outputImage). Concrete.Native.lcb_handoffs supplies that handoff from an accepted trace of the build plan, which P_build_orchestration binds to the build's actual invocations, and no production native reference is registered (ISS-0159)",
+    `Concrete.Premises.Slice0LCBImage,
+    `Concrete.Slice0EndToEnd.registered_lcb_image,
     ["P_lcb_native", "P_lcb_compatibility", "P_lcb_runtime_lowering", "P_assembler", "P_link_inputs",
       "P_linker", "P_image_decode", "P_loader", "P_rt", "P_trap_site", "P_image_stack", "P_launch",
       "P_live", "P_stderr_exit", "P_isa", "P_build_orchestration", "P_digest_binding",
-      "P_lean_kernel", "P_lean_compiler", "P_lean_runtime"]⟩
+      "P_lean_kernel", "P_lean_compiler", "P_lean_runtime", "P_output_directory_exclusive"]⟩
 ]
 
 def ComposedTheorem.line (entry : ComposedTheorem) : String :=
-  s!"composed {entry.id} proved by {entry.theoremName} :: {entry.scope}; gap: {entry.gap} [{entry.gapStatement}]; open beyond its conclusion: {", ".intercalate entry.openBeyond}"
+  s!"composed {entry.id} proved by {entry.theoremName} :: {entry.scope}; image step: {entry.image} [{entry.imageStatement} proved by {entry.imageTheorem}]; open beyond its conclusion: {", ".intercalate entry.openBeyond}"
+
+/-- Publication runs on POSIX paths, with aliases recorded by the filesystem interpreter. -/
+def outputPathComponents (path : System.FilePath) : List String :=
+  (List.splitOnPTR (· == '/') path.toString.toList).filterMap fun part =>
+    if part.isEmpty then none else some (String.ofList part)
+
+/-- Other processes leave the resolved destination's entry and tree and its resolved
+ancestors' entries unchanged from the start of destination resolution until rename or cleanup returns.
+The same protection applies to the owned stage from acquisition. `changed` records edits
+to individual entries by their resolved names. On volumes such as case-insensitive APFS,
+an edit is recorded under every equivalent spelling of an entry, including aliases from case
+folding and Unicode normalization. Edits to unrelated siblings remain allowed. -/
+def P_output_directory_exclusive (changed : Nat → System.FilePath → Prop)
+    (destination : System.FilePath) (stage : Option (System.FilePath × Nat))
+    (first last : Nat) : Prop :=
+  let components := outputPathComponents
+  first ≤ last ∧ (∀ owned ∈ stage, first ≤ owned.2 ∧ owned.2 ≤ last) ∧
+  ∀ time path, first ≤ time → time ≤ last → changed time path →
+    ¬ components path <+: components destination ∧
+    ¬ components destination <+: components path ∧
+    ∀ owned ∈ stage, owned.2 ≤ time →
+      ¬ components path <+: components owned.1 ∧ ¬ components owned.1 <+: components path
+
+def outputDirectoryExclusive : Premise :=
+  ⟨"P_output_directory_exclusive", .environment, "Continuing build environment premise",
+    [.declaration `Concrete.Premises.P_output_directory_exclusive,
+      .declaration `Concrete.Native.Publication.publishNew,
+      .declaration `Concrete.Native.Publication.commit,
+      .declaration `Concrete.Native.Publication.transaction,
+      .declaration `Concrete.Native.Publication.Contracts,
+      .declaration `Concrete.Native.Publication.commit_contract,
+      .declaration `Concrete.Native.Publication.transaction_contract,
+      .declaration `Concrete.Native.buildSelection,
+      .declaration `Concrete.Native.publicationIO,
+      .declaration `Concrete.Native.LeanRuntimePublication,
+      .declaration `Concrete.Native.publicationIO_contract,
+      .declaration `Concrete.Native.buildInto],
+    "other processes preserve the resolved destination and its ancestor entries from destination resolution through rename or cleanup, and likewise the owned stage from acquisition, including edits through filesystem aliases", none⟩
 
 /-- Open trust boundaries for both Slice 0 build paths and the distributed tool. -/
 def all : List Premise :=
@@ -231,10 +276,12 @@ def all : List Premise :=
     "the Lean kernel checks the stated theorems correctly", none⟩,
   ⟨"P_lean_compiler", .toolchain, "R-0521 / R-0552 (artifact correspondence)",
     [.external],
-    "the pinned Lean compiler and its native toolchain faithfully build the concrete executable", none⟩,
+    "the pinned Lean compiler, its C emitter, headers, prebuilt sysroot archives, C compiler and linker faithfully build the concrete executable without introducing unmodeled process creation or dynamic loading", none⟩,
   ⟨"P_lean_runtime", .environment, "R-0521 / R-0552 (artifact correspondence)",
-    [.external],
-    "the Lean runtime faithfully runs concrete, including its IO", none⟩
+    [.external, .declaration `Concrete.Native.LeanRuntimePublication,
+      .declaration `Concrete.Native.publicationIO_contract],
+    "the Lean runtime faithfully runs concrete, including executing IO.Process.output with AuthorizedJob.spawnArgs without unmodeled process creation or dynamic loading in startup or runtime libraries, the publication filesystem and stream effects in LeanRuntimePublication, and complete successful readDir enumeration", none⟩,
+  outputDirectoryExclusive
 ]
 
 /-- The environment assumptions left open even after image validation and stack proof. -/

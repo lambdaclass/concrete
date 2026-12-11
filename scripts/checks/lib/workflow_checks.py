@@ -2,6 +2,7 @@
 
 import copy
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -28,7 +29,13 @@ BUILD_OUTPUTS = ("artifact-name", "artifact-key", "artifact-sha256")
 PROOF_BUILD_ACTION_DIR = ".github/actions/proof-build"
 PROOF_BUILD_ACTION_USE = f"./{PROOF_BUILD_ACTION_DIR}"
 # Jobs that check the Lean build of this run instead of building their own.
-BUILD_READERS = frozenset({"spec", "proof-axioms", "proof-trust-ban", "kernel-replay", "external-recheck"})
+COMPILER_RECHECK = "external-recheck-compiler"
+COMPILER_RECHECK_NAME = "External re-check (compiler)"
+COMPILER_RECHECK_IF = "${{ github.event_name != 'pull_request' }}"
+BUILD_READERS = frozenset({
+    "spec", "proof-axioms", "proof-trust-ban", "kernel-replay",
+    "external-recheck-spec", COMPILER_RECHECK,
+})
 # An empty artifact name downloads every artifact of the run; the fallback makes a missing name fail.
 ARCHIVE_NAME_GUARD = "${{ inputs.artifact-name || 'missing-lake-build' }}"
 
@@ -47,7 +54,7 @@ QUOTED_LITERAL = re.compile(r"'([^']*)'")
 ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 LAKE_SCRIPT_RE = re.compile(r"(?:^|/)scripts/(?:checks/compiler|proofs|spec)/")
 SHELL_KEYWORDS = frozenset({
-    "if", "then", "elif", "else", "do", "while", "until", "!", "{", "}", "time", "coproc",
+    "if", "then", "elif", "else", "do", "while", "until", "!", "{", "}", "coproc",
 })
 SHELL_BINARIES = frozenset({"bash", "sh", "dash", "zsh", "ksh"})
 GIT_INVALIDATING_SUBCOMMANDS = frozenset({
@@ -90,6 +97,10 @@ def check_inventory(workflow, names):
     expanded = []
     for job_id in sorted(gate_ids):
         job = jobs[job_id]
+        if job_id == COMPILER_RECHECK and (
+            job["name"] != COMPILER_RECHECK_NAME or job.get("if") != COMPILER_RECHECK_IF
+        ):
+            raise ValueError(f"{job_id}: must skip only on pull requests")
         matrix = job.get("strategy", {}).get("matrix")
         if matrix is not None and (set(matrix) != {"include"} or not matrix["include"]):
             raise ValueError(f"{job_id}: use a nonempty include-only matrix")
@@ -160,7 +171,7 @@ def check_test_shards(workflow):
     return len(rows)
 
 
-def require_success(names, pages):
+def require_success(names, pages, event=None):
     conclusions = {}
     for page in pages:
         for job in page["jobs"]:
@@ -173,7 +184,10 @@ def require_success(names, pages):
 
     problems = [
         f"{name}: {conclusions.get(name, 'missing')}"
-        for name in names if conclusions.get(name) != "success"
+        for name in names if conclusions.get(name) != "success" and not (
+            event == "pull_request" and name == COMPILER_RECHECK_NAME
+            and conclusions.get(name) == "skipped"
+        )
     ]
     problems.extend(f"{name}: unlisted" for name in sorted(set(conclusions) - set(names)))
     if problems:
@@ -206,7 +220,8 @@ def check_build_wiring(workflow, proof_build_action):
         elif needs != [BUILD_JOB]:
             # Each reader reports on its own: a failure in another job must not skip it.
             problems.append(f"{WORKFLOW}: {job_id} must need only {BUILD_JOB}, not {', '.join(needs)}")
-        if "continue-on-error" in job or "if" in job:
+        expected_if = COMPILER_RECHECK_IF if job_id == COMPILER_RECHECK else None
+        if "continue-on-error" in job or job.get("if") != expected_if:
             problems.append(f"{WORKFLOW}: {job_id} reads the Lean build and must not be skippable or soft-fail")
         for step in restores:
             if "continue-on-error" in step or "if" in step:
@@ -227,6 +242,26 @@ def check_build_wiring(workflow, proof_build_action):
         problems.append(f"{PROOF_BUILD_ACTION_DIR}: the download must name the artifact as {ARCHIVE_NAME_GUARD}")
     if problems:
         raise ValueError("\n".join(problems))
+
+
+EXTERNAL_RECHECK_TARGETS = {"external-recheck-spec": "spec", COMPILER_RECHECK: "compiler"}
+EXTERNAL_RECHECK_SHELL = "nix develop .#extcheck --command bash --noprofile --norc -eo pipefail {0}"
+
+
+def check_external_rechecks(workflow):
+    for job_id, target in EXTERNAL_RECHECK_TARGETS.items():
+        command = f"bash scripts/proofs/external.sh {target}"
+        restored = False
+        for step in workflow["jobs"][job_id]["steps"]:
+            if step.get("uses") == PROOF_BUILD_ACTION_USE:
+                restored = True
+            if (restored and step.get("run", "").strip() == command
+                    and step.get("shell") == EXTERNAL_RECHECK_SHELL
+                    and "if" not in step and "continue-on-error" not in step):
+                break
+        else:
+            raise ValueError(f"{WORKFLOW}: {job_id} must run {command} unconditionally "
+                             "in the extcheck shell after restoring the Lean build")
 
 
 def expect_failure(check, diagnostic, *args, label=None, **kwargs):
@@ -768,6 +803,35 @@ def _analyze_simple_command(words, redirections, heredocs, substitutions, events
                     continue
                 break
             words = rest[i:]
+            continue
+
+        if base == "time":
+            i = 0
+            while i < len(rest):
+                tok = rest[i]
+                if tok == "--":
+                    i += 1
+                    break
+                if tok in {"-f", "-o"} or (
+                    len(tok) > 2 and ("--format".startswith(tok) or "--output".startswith(tok))
+                ):
+                    i += 2
+                    continue
+                if tok.startswith("-"):
+                    # GNU short options can be bundled, with f/o consuming the suffix.
+                    if not tok.startswith("--"):
+                        for offset, flag in enumerate(tok[1:], start=1):
+                            if flag in "fo":
+                                i += int(offset == len(tok) - 1)
+                                break
+                    i += 1
+                    continue
+                break
+            words = rest[i:]
+            if cmd == "time":
+                # Bash's timing keyword can precede a pipeline with assignments.
+                while words and (words[0] in SHELL_KEYWORDS or ENV_ASSIGN_RE.match(words[0])):
+                    words = words[1:]
             continue
 
         if base == "timeout":
@@ -1458,6 +1522,9 @@ def check_workflows(names):
 
     workflow = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
     check_inventory(workflow, names)
+    skip_compiler = copy.deepcopy(workflow)
+    skip_compiler["jobs"][COMPILER_RECHECK]["if"] = "${{ github.event_name != 'merge_group' }}"
+    expect_failure(check_inventory, "must skip only on pull requests", skip_compiler, names)
     shard_count = check_mutation_shards(workflow)
     print(f"  ok   {MUTATION_JOB} runs {shard_count} refusal shards and memory exhaustion once")
 
@@ -1493,6 +1560,34 @@ def check_workflows(names):
     check_build_wiring(workflow, proof_build_action)
     print(f"  ok   {BUILD_JOB} wiring ({len(BUILD_READERS)} readers)")
 
+    check_external_rechecks(workflow)
+    for job_id, target in EXTERNAL_RECHECK_TARGETS.items():
+        command = f"bash scripts/proofs/external.sh {target}"
+        other_target = "compiler" if target == "spec" else "spec"
+        for label, replacement in (
+            ("omitted", None),
+            ("wrong target", {"run": f"bash scripts/proofs/external.sh {other_target}"}),
+            ("true", {"run": "true"}),
+            ("conditional", {"if": "always()"}),
+            ("soft-failing", {"continue-on-error": "true"}),
+        ):
+            changed = copy.deepcopy(workflow)
+            steps = changed["jobs"][job_id]["steps"]
+            step = next(step for step in steps if step.get("run", "").strip() == command)
+            if replacement is None:
+                steps.remove(step)
+            else:
+                step.update(replacement)
+            expect_failure(check_external_rechecks, f"must run {command} unconditionally",
+                           changed, label=f"{job_id} with {label} invocation")
+        changed = copy.deepcopy(workflow)
+        steps = changed["jobs"][job_id]["steps"]
+        step = next(step for step in steps if step.get("run", "").strip() == command)
+        steps.remove(step)
+        steps.insert(0, step)
+        expect_failure(check_external_rechecks, f"must run {command} unconditionally",
+                       changed, label=f"{job_id} invoking its target before restoring the artifact")
+
     # Controls on the Lean build handoff: each reader waits for it and restores it with no soft-fail.
     def reader_control(label, diagnostic, edit, job="proof-axioms"):
         changed = copy.deepcopy(workflow)
@@ -1509,7 +1604,9 @@ def check_workflows(names):
     reader_control("a soft-failing restore step", "without a soft-fail",
                    lambda job, step: step.update({"continue-on-error": "true"}))
     reader_control("a conditional restore step", "without a soft-fail",
-                   lambda job, step: step.update({"if": "always()"}), job="external-recheck")
+                   lambda job, step: step.update({"if": "always()"}), job="external-recheck-spec")
+    reader_control("a conditional spec re-check job", "must not be skippable or soft-fail",
+                   lambda job, step: job.update({"if": "success()"}), job="external-recheck-spec")
     reader_control("a soft-failing reader job", "must not be skippable or soft-fail",
                    lambda job, step: job.update({"continue-on-error": "true"}), job="kernel-replay")
     reader_control("a restore fed another key", "must pass exactly",
@@ -1536,6 +1633,17 @@ def check_workflows(names):
         expect_failure(check_build_wiring, PROOF_BUILD_ACTION_DIR, workflow, changed_action, label=label)
 
     # Controls on lean-action, checkout cleanliness, repository build paths, and restore-keys.
+    timed = copy.deepcopy(workflow)
+    steps = timed["jobs"][COMPILER_RECHECK]["steps"]
+    index = next(i for i, step in enumerate(steps) if "external.sh compiler" in step.get("run", ""))
+    steps[index]["run"] = (
+        "/usr/bin/time -avf '%e s' --output=timing.log -- bash scripts/proofs/external.sh compiler"
+    )
+    check_cache_steps(timed, local_actions=local_actions)
+    steps.insert(index, {"uses": "actions/checkout@v4"})
+    expect_failure(check_cache_steps, "must run after actions/checkout", timed, local_actions=local_actions,
+                   label="a timed external re-check after an unverified checkout")
+
     retry_cache = copy.deepcopy(workflow)
     retry = next(step for step in retry_cache["jobs"]["spec"]["steps"]
                  if step.get("uses", "").startswith("leanprover/lean-action@") and "if" in step)
@@ -1674,7 +1782,7 @@ def check_workflows(names):
 
     # Control: exclusion pattern in external tool cache key is also rejected.
     excluded_ext = copy.deepcopy(workflow)
-    ext_cache = next(step for step in excluded_ext["jobs"]["external-recheck"]["steps"]
+    ext_cache = next(step for step in excluded_ext["jobs"]["external-recheck-spec"]["steps"]
                      if step.get("uses", "").startswith("actions/cache@"))
     ext_cache["with"]["key"] = (
         "${{ runner.os }}-concrete-ext-${{ hashFiles('scripts/proofs/external.pins', '!scripts/proofs/external.pins') }}"
@@ -1707,7 +1815,7 @@ def check_workflows(names):
     )
 
     restore_keys_ext = copy.deepcopy(workflow)
-    ext_cache = next(step for step in restore_keys_ext["jobs"]["external-recheck"]["steps"]
+    ext_cache = next(step for step in restore_keys_ext["jobs"]["external-recheck-spec"]["steps"]
                      if step.get("uses", "").startswith("actions/cache@"))
     ext_cache["with"]["restore-keys"] = "${{ runner.os }}-concrete-ext-"
     expect_failure(
@@ -2405,13 +2513,23 @@ def check_workflows(names):
         changed = [dict(job, conclusion=conclusion) if job["name"] == name else job for job in jobs]
         expect_failure(require_success, f"{name}: {conclusion}", names, [{"jobs": changed}])
     expect_failure(require_success, f"{names[-1]}: missing", names, [{"jobs": jobs[:-1]}])
+    skipped_compiler = [{"jobs": [
+        dict(job, conclusion="skipped") if job["name"] == COMPILER_RECHECK_NAME else job
+        for job in jobs
+    ]}]
+    require_success(names, skipped_compiler, "pull_request")
+    expect_failure(require_success, f"{COMPILER_RECHECK_NAME}: skipped",
+                   names, skipped_compiler, "merge_group")
+    missing_compiler = [{"jobs": [job for job in jobs if job["name"] != COMPILER_RECHECK_NAME]}]
+    expect_failure(require_success, f"{COMPILER_RECHECK_NAME}: missing",
+                   names, missing_compiler, "pull_request")
 
 
 def main():
     names = gate_names()
     if sys.argv[1:] == ["verdict"]:
-        require_success(names, json.load(sys.stdin))
-        print(f"All {len(names)} landing gate jobs succeeded.")
+        require_success(names, json.load(sys.stdin), os.environ.get("GITHUB_EVENT_NAME"))
+        print("All applicable landing gate jobs succeeded.")
     elif not sys.argv[1:]:
         check_workflows(names)
     else:

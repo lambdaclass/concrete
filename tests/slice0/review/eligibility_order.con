@@ -1,0 +1,4 @@
+fn main() -> u8 {
+    let x: u8 = 0x2a;
+    if true { return x; } else { return 0; }
+}

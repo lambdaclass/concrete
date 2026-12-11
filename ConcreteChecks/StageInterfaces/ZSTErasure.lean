@@ -324,44 +324,42 @@ private theorem moveChain_ran (route : Route) :
 routes, the driver run of `move-chain` succeeds with carriers `c`. For every carrier digest
 defined on all carriers, its endpoints `built` and `passed` (`SSAPassPayload.exact_of_names`,
 read from `c`) have a producer payload `p`, `p` names them, and they are related by
-`SSAPassExact`. `buildBIR` hands off the run's stored BIR carrier `c.bir` from `passed`, and the
-emitter's output from what the BIR passes hand on from `c.bir` is the run's `c.output`. -/
+`SSAPassExact`. `buildBIR` hands off `bir` from `passed`, the BIR passes hand on the run's BIR
+carrier `c.bir` from `bir`, and the emitter's output from `c.bir` is the run's `c.output`. -/
 theorem moveChain_payload_exact {G : Type}
     (ssaDigest : SSA (sliceLoweringLanguage sliceOne) profile → Option G)
     (defined : ∀ ssa, (ssaDigest ssa).isSome) (route : Route) :
     ∃ c, Driver.carriers passes route (mkSource moveChain) = .ok c ∧
-      ∃ memory built passed p, (registry passes).memoryPasses.run c.memory = .ok memory ∧
-        (registry passes).buildSSA.run memory = .ok built ∧ built.1 = c.ssa ∧
-        (registry passes).ssaPasses.run built = .ok passed ∧
-        (registry passes).buildBIR.run passed = .ok c.bir ∧
-        (∃ bir', (registry passes).birPasses.run c.bir = .ok bir' ∧
-          (registry passes).emit.run bir' = .ok c.output) ∧
+      ∃ built passed p, (registry passes).buildSSA.run c.memory = .ok built ∧
+        (registry passes).ssaPasses.run built = .ok passed ∧ passed.1 = c.ssa ∧
+        (∃ bir, (registry passes).buildBIR.run passed = .ok bir ∧
+          (registry passes).birPasses.run bir = .ok c.bir) ∧
+        (registry passes).emit.run c.bir = .ok c.output ∧
         Driver.Slice1.ssaPassPayload ssaDigest built passed = some p ∧
         p.Names ssaDigest built passed ∧ Driver.Slice1.SSAPassExact profile built passed := by
   obtain ⟨c, ran⟩ := moveChain_ran route
-  obtain ⟨memory, built, passed, memoryRan, ssaBuilt, carrier, passedRan, birBuilt, emitted,
-    exact⟩ := Driver.Slice1.SSAPassPayload.exact_of_names (ssaDigest := ssaDigest) ran
+  obtain ⟨built, passed, ssaBuilt, passedRan, carrier, birBuilt, emitted, exact⟩ :=
+    Driver.Slice1.SSAPassPayload.exact_of_names (ssaDigest := ssaDigest) ran
   obtain ⟨p, issued⟩ := issued_of_defined defined built passed
   have names := Driver.Slice1.ssaPassPayload_names issued
-  exact ⟨c, ran, memory, built, passed, p, memoryRan, ssaBuilt, carrier, passedRan, birBuilt,
-    emitted, issued, names, exact p names⟩
+  exact ⟨c, ran, built, passed, p, ssaBuilt, passedRan, carrier, birBuilt, emitted, issued, names,
+    exact p names⟩
 
 /-- **Each field of the payload is checked, by one conjunct.** At the checked driver run of
 `move-chain`, for every carrier digest defined on all carriers, let `p` be the producer's payload
-for the run's endpoints `built` and `passed`. `buildBIR` hands off the stored `c.bir` from `passed`,
-and the BIR passes and emitter reach `c.output` from it. The producer's payload changed in one field, to any other carrier digest
+for the run's endpoints `built` and `passed`. `buildBIR` hands off `bir` from `passed`, the BIR
+passes hand on the run's `c.bir` from `bir`, and the emitter reaches `c.output` from `c.bir`. The producer's payload changed in one field, to any other carrier digest
 or to a work one more than the run's, fails exactly the conjunct of
 `SSAPassPayload.Names_iff` for that field, and the other three hold, so `Names` refuses it. -/
 theorem moveChain_field_refused {G : Type}
     (ssaDigest : SSA (sliceLoweringLanguage sliceOne) profile → Option G)
     (defined : ∀ ssa, (ssaDigest ssa).isSome) :
     ∃ c, Driver.carriers passes .checked (mkSource moveChain) = .ok c ∧
-      ∃ memory built passed p, (registry passes).memoryPasses.run c.memory = .ok memory ∧
-        (registry passes).buildSSA.run memory = .ok built ∧ built.1 = c.ssa ∧
-        (registry passes).ssaPasses.run built = .ok passed ∧
-        (registry passes).buildBIR.run passed = .ok c.bir ∧
-        (∃ bir', (registry passes).birPasses.run c.bir = .ok bir' ∧
-          (registry passes).emit.run bir' = .ok c.output) ∧
+      ∃ built passed p, (registry passes).buildSSA.run c.memory = .ok built ∧
+        (registry passes).ssaPasses.run built = .ok passed ∧ passed.1 = c.ssa ∧
+        (∃ bir, (registry passes).buildBIR.run passed = .ok bir ∧
+          (registry passes).birPasses.run bir = .ok c.bir) ∧
+        (registry passes).emit.run c.bir = .ok c.output ∧
         Driver.Slice1.ssaPassPayload ssaDigest built passed = some p ∧
         (∀ b, b ≠ p.built → let q := { p with built := b };
           ssaDigest built.1 ≠ some q.built ∧ q.given = built.2 ∧
@@ -380,13 +378,13 @@ theorem moveChain_field_refused {G : Type}
             ssaDigest passed.1 = some q.passed ∧ q.left ≠ passed.2 ∧
             ¬ q.Names ssaDigest built passed) := by
   obtain ⟨c, ran⟩ := moveChain_ran .checked
-  obtain ⟨memory, built, passed, memoryRan, ssaBuilt, carrier, passedRan, birBuilt, emitted, -⟩ :=
+  obtain ⟨built, passed, ssaBuilt, passedRan, carrier, birBuilt, emitted, -⟩ :=
     Driver.Slice1.SSAPassPayload.exact_of_names (ssaDigest := ssaDigest) ran
   obtain ⟨p, issued⟩ := issued_of_defined defined built passed
   obtain ⟨hb, hg, hq, hl⟩ := Driver.Slice1.SSAPassPayload.Names_iff.mp
     (Driver.Slice1.ssaPassPayload_names issued)
-  refine ⟨c, ran, memory, built, passed, p, memoryRan, ssaBuilt, carrier, passedRan, birBuilt,
-    emitted, issued, fun b ne => ?_, ?_, fun b ne => ?_, ?_⟩
+  refine ⟨c, ran, built, passed, p, ssaBuilt, passedRan, carrier, birBuilt, emitted, issued,
+    fun b ne => ?_, ?_, fun b ne => ?_, ?_⟩
   · refine ⟨fun same => ne (Option.some.inj (same.symm.trans hb)), hg, hq, hl, fun names => ?_⟩
     exact ne (Option.some.inj ((Driver.Slice1.SSAPassPayload.Names_iff.mp names).1.symm.trans hb))
   · refine ⟨hb, fun same => ?_, hq, hl, fun names => ?_⟩
@@ -431,44 +429,37 @@ private theorem otherPasses_run (ssa : SSA (sliceLoweringLanguage sliceOne) prof
 /-- Whether the erasure leaves work on the SSA carrier the other bundle's run builds from the
 run's Memory carrier. -/
 private def otherLeavesWork (c : Driver.Carriers sliceOne profile) : Bool :=
-  match (registry otherPasses).memoryPasses.run c.memory with
-  | .ok memory =>
-    match (registry otherPasses).buildSSA.run memory with
-    | .ok built => (Concrete.SSA.ZSTErasure.pass language built.1 built.2).2 != 0
-    | .error _ => false
+  match (registry otherPasses).buildSSA.run c.memory with
+  | .ok built => (Concrete.SSA.ZSTErasure.pass language built.1 built.2).2 != 0
   | .error _ => false
 
 /-- **The conclusion fails at another bundle's run.** The driver run of `move-chain` on the
 checked route under `otherPasses` succeeds with carriers `c`. Its endpoints `built` and `other`,
 read from `c` by `Driver.carriers_ssa`, have a producer payload `p` for every carrier digest
 defined on all carriers, and `p` names them, while `SSAPassExact` does not relate them: the
-erasure leaves work there and the other bundle reports none. `buildBIR` hands off `c.bir` from
-`other`, and the BIR passes and emitter reach `c.output` from it. So
-`SSAPassPayload.exact_of_names` does not hold with `otherPasses` in place of the Slice 1
+erasure leaves work there and the other bundle reports none. `buildBIR` hands off `bir` from
+`other`, the BIR passes hand on `c.bir` from it, and the emitter reaches `c.output` from `c.bir`.
+So `SSAPassPayload.exact_of_names` does not hold with `otherPasses` in place of the Slice 1
 bundle. -/
 theorem otherBundle_notExact {G : Type}
     (ssaDigest : SSA (sliceLoweringLanguage sliceOne) profile → Option G)
     (defined : ∀ ssa, (ssaDigest ssa).isSome) :
     ∃ c, Driver.carriers otherPasses .checked (mkSource moveChain) = .ok c ∧
-      ∃ memory built other p, (registry otherPasses).memoryPasses.run c.memory = .ok memory ∧
-        (registry otherPasses).buildSSA.run memory = .ok built ∧ built.1 = c.ssa ∧
-        (registry otherPasses).ssaPasses.run built = .ok other ∧
-        (registry otherPasses).buildBIR.run other = .ok c.bir ∧
-        (∃ bir', (registry otherPasses).birPasses.run c.bir = .ok bir' ∧
-          (registry otherPasses).emit.run bir' = .ok c.output) ∧
+      ∃ built other p, (registry otherPasses).buildSSA.run c.memory = .ok built ∧
+        (registry otherPasses).ssaPasses.run built = .ok other ∧ other.1 = c.ssa ∧
+        (∃ bir, (registry otherPasses).buildBIR.run other = .ok bir ∧
+          (registry otherPasses).birPasses.run bir = .ok c.bir) ∧
+        (registry otherPasses).emit.run c.bir = .ok c.output ∧
         Driver.Slice1.ssaPassPayload ssaDigest built other = some p ∧
         p.Names ssaDigest built other ∧ ¬ Driver.Slice1.SSAPassExact profile built other := by
   obtain ⟨c, ran, leaves⟩ := Driver.KernelEval.carriers_of_test (test := otherLeavesWork)
     (passes := otherPasses) (route := .checked) (input := mkSource moveChain) (by decide +kernel)
-  obtain ⟨memory, built, other, bir', memoryRan, ssaBuilt, carrier, otherRan, birBuilt, birPassed,
-    emitted⟩ := Driver.carriers_ssa otherPasses .checked (mkSource moveChain) ran
+  obtain ⟨built, other, bir, ssaBuilt, otherRan, carrier, birBuilt, birPassed, emitted⟩ :=
+    Driver.carriers_ssa otherPasses .checked (mkSource moveChain) ran
   obtain ⟨p, issued⟩ := issued_of_defined defined built other
-  refine ⟨c, ran, memory, built, other, p, memoryRan, ssaBuilt, carrier, otherRan, birBuilt,
-    ⟨bir', birPassed, emitted⟩, issued,
-    Driver.Slice1.ssaPassPayload_names issued, fun exact => ?_⟩
+  refine ⟨c, ran, built, other, p, ssaBuilt, otherRan, carrier, ⟨bir, birBuilt, birPassed⟩,
+    emitted, issued, Driver.Slice1.ssaPassPayload_names issued, fun exact => ?_⟩
   unfold otherLeavesWork at leaves
-  rw [memoryRan] at leaves
-  dsimp only at leaves
   rw [ssaBuilt] at leaves
   obtain ⟨ssa, remaining⟩ := built
   have work : (Concrete.SSA.ZSTErasure.pass language ssa remaining).2 ≠ 0 := by

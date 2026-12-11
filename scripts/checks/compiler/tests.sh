@@ -17,9 +17,8 @@
 #
 # Shards (the CI Tests matrix, one job per platform and shard): `tests.sh gates` runs the builds
 # and the standalone controls (rule registry through the lexer controls, import fidelity, stage
-# interfaces, the CLI input and native split-build controls); `tests.sh rows` runs the manifest
-# controls, every manifest row, the CLI publication and emitter-equality controls and the
-# dual-route harness. The reserved-binder fixture comparison runs in `gates`, the manifest/emitter
+# interfaces, CLI input and native split builds); `tests.sh rows` runs the manifest
+# controls, every manifest row, the emitter-equality controls and the dual-route harness. The reserved-binder fixture comparison runs in `gates`, the manifest/emitter
 # inventory check in `rows`. Both build the driver. With no argument (`all`) it runs both in one process.
 # The two shards partition the gate: every check runs in exactly one of them.
 set -euo pipefail
@@ -413,16 +412,6 @@ cli_bin="$root/.lake/build/bin/concrete"
 cli_project=$(cd "$(dirname "$test_manifest")/.." && pwd)
 project_cli=(bash -c 'cd "$1" && shift && exec "$@"' _ "$cli_project" "$cli_bin")
 
-# Mirror the Lake binary layout when a control needs installation-local fault injection.
-private_cli_installation() {
-  local installation=$1
-  local lib="$installation/scripts/checks/lib"
-  mkdir -p "$installation/.lake/build/bin" "$lib"
-  cp "$cli_bin" "$installation/.lake/build/bin/concrete"
-  ln -s "$root/.lake/packages" "$installation/.lake/packages"
-  cp "$root/scripts/checks/lib/"slice0_{write.py,publish.py,native.sh} "$lib/"
-}
-
 check_cli_case() {
   local name=$1
   local program=$2
@@ -435,41 +424,26 @@ check_cli_case() {
   case "$program" in
     cli:invalid-backend) backend=invalid ;;
     cli:invalid-path) source="./$source" ;;
-    cli:unknown-target|cli:native-helper-failure|cli:build-input-write-failure|cli:source-before-target-*|cli:target-failure)
-      local project="$d/project"
-      local installation="$d/installation"
-      local helper="$installation/scripts/checks/lib/slice0_native.sh"
+    cli:unknown-target) cli=(env CONCRETE_NATIVE_TARGET=invalid-target "${cli[@]}") ;;
+    cli:native-policy-failure) cli=(env CONCRETE_NATIVE_POLICY=/outside-store/policy.json "${cli[@]}") ;;
+    cli:source-before-target-*|cli:target-failure)
+      cli=(env -u CONCRETE_NATIVE_TARGET "${cli[@]}")
       case "$program" in
         cli:source-before-target-*) source=tests/slice0/malformed_if.con; backend=${program##*-} ;;
       esac
-      mkdir -p "$project/tests/slice0"
-      cp "$root/$source" "$project/$source"
-      private_cli_installation "$installation"
-      cli=(bash -c 'cd "$1" && shift && exec "$@"' _ "$project" "$installation/.lake/build/bin/concrete")
-      if [ "$program" = cli:target-failure ] || [ "${program#cli:source-before-target-}" != "$program" ]; then
-        # Every helper invocation fails, the target query included. A source refusal must
-        # still win (Driver.sourcePhase runs first); with a valid source the query failure shows.
-        printf '%s\n' 'echo "target helper control" >&2' 'exit 3' >"$helper"
-      elif [ "$program" = cli:unknown-target ]; then
-        printf '%s\n' '[ "$1" = target ] || exit 99' 'echo invalid-target' >"$helper"
-      elif [ "$program" = cli:build-input-write-failure ]; then
-        backend=llvm
-        mkdir -p "$d/out"
-        local device=/dev/full
-        if [ ! -c "$device" ]; then device=/dev/null; fi
-        ln -s "$device" "$d/out/component.ll"
-        # The LLVM output carries the target header, so the build queries the target first.
-        printf '%s\n' "if [ \"\$1\" = target ]; then echo '$target'; exit; fi" ': > helper-invoked' >"$helper"
-      else
-        printf '%s\n' "if [ \"\$1\" = target ]; then echo '$target'; exit; fi" \
-          'printf partial >"$2/lcb.exe"' 'echo "native helper control" >&2' 'exit 17' >"$helper"
-      fi
+      ;;
+    cli:build-input-write-failure)
+      backend=llvm
+      mkdir -p "$d/out"
+      local device=/dev/full
+      if [ ! -c "$device" ]; then device=/dev/null; fi
+      ln -s "$device" "$d/out/component.ll"
       ;;
     *) echo "FAIL $name: unknown CLI case $program" >&2; fail=1; return ;;
   esac
   check_cli_diagnostic "$name" "$d/cli" "$expect" "${cli[@]}" \
     build "$source" -o "$d/out" --backend "$backend"
-  if [ "$program" = cli:native-helper-failure ] && [ -e "$d/out" ]; then
+  if [ "$program" = cli:native-policy-failure ] && [ -e "$d/out" ]; then
     echo "FAIL $name: failed native build left files in the output directory"
     fail=1
   fi
@@ -496,13 +470,9 @@ sys.stdout.buffer.write(result.stdout)
 sys.stderr.buffer.write(result.stderr)
 sys.exit(result.returncode)
 ' "${cli[@]}" build "$source" -o "$d/staged-out" --backend "$backend"
-    if [ -e "$d/project/helper-invoked" ]; then
-      echo "FAIL $name: native build helper ran after a build output failure"
-      fail=1
-    fi
-    if ! has_match -E '^TOOL-FAILURE: incomplete \(write .*/component\.ll: checked writer exited' <"$d/staged.stderr" ||
+    if ! has_match -E '^TOOL-FAILURE: incomplete \(run the llvm native build: create .*/component\.ll:' <"$d/staged.stderr" ||
         [ -e "$d/staged-out" ] ||
-        [ -n "$(find "$d" -maxdepth 1 -name '.concrete-build.*' -print)" ]; then
+        [ -n "$(find "$d" -maxdepth 1 -name '.concrete-build-*' -print)" ]; then
       echo "FAIL $name: staged write failure did not identify the failed input and clean up"
       fail=1
     fi
@@ -1193,66 +1163,107 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
   check_bound_image llvm-only llvm
   test ! -e "$project_dir/project-tool-ran"
 
-  cat >"$project_dir/clang-control" <<'EOF'
-#!/usr/bin/env bash
-set -eu
-for arg in "$@"; do
-  case "$CONTROL:$arg" in
-    fail:launcher.ll|lcb-fail:lcb_rt.s) exit 79 ;;
-    substitute-ir:launcher.ll) cp -- "$REPLACEMENT/launcher.ll" launcher.ll ;;
-    substitute-object:launcher.ll) cp -- "$REPLACEMENT/component.o" component.o ;;
-    substitute-llvm-image:llvm.exe) cp -- "$REPLACEMENT/llvm.exe" llvm.exe; exit 0 ;;
-    substitute-lcb-image:lcb.exe) cp -- "$REPLACEMENT/llvm.exe" lcb.exe; exit 0 ;;
-    substitute-lcb-object:lcb.exe) "$REAL_CLANG" "$@"; cp -- lcb_rt.o lcb_body.o; exit 0 ;;
-    late-llvm-input:lcb.exe) cp -- "$REPLACEMENT/launcher.ll" launcher.ll ;;
-    late-lcb-input:launcher.ll) printf '\n' >>lcb_body.s ;;
-    late-inventory:lcb.exe) rm -- llvm.link.sha256 ;;
-  esac
-done
-exec "$REAL_CLANG" "$@"
-EOF
-  # The native helper clears the tool environment. Bake control parameters into its
-  # private wrapper rather than relying on ambient flags for the real invocation.
-  for control in fail lcb-fail substitute-ir substitute-object substitute-llvm-image substitute-lcb-image \
-      substitute-lcb-object late-llvm-input late-lcb-input late-inventory; do
-    wrapper="$project_dir/clang-$control"
-    {
-      printf '#!/usr/bin/env bash\nCONTROL=%q\nREPLACEMENT=%q\nREAL_CLANG=%q\n' \
-        "$control" "$work/slice1-link/trap" "$CONCRETE_SLICE0_CLANG"
-      tail -n +2 "$project_dir/clang-control"
-    } >"$wrapper"
-    chmod +x "$wrapper"
-    case "$control" in
-      lcb-fail|substitute-lcb-*) backend_args=(--backend lcb) ;;
-      late-*) backend_args=() ;;
-      *) backend_args=(--backend llvm) ;;
-    esac
+  publication_work="$work/ctl/publication"
+  mkdir -p "$publication_work"/{occupied,empty}
+  cp "$root/tests/slice0/answer.con" "$publication_work/answer.con"
+  printf '%s' 'previous generation' >"$publication_work/occupied/keep"
+  printf '%s' 'existing file' >"$publication_work/file"
+  ln -s missing-target "$publication_work/dangling"
+  publication_abs=$(cd "$publication_work" && pwd -P)
+  past_root=$(printf '%s' "$publication_abs/" | sed 's|[^/]||g; s|/|../|g')
+  occupied_outputs=(occupied empty file dangling missing/../occupied
+    "$past_root${publication_abs#/}/occupied" "/$publication_abs/occupied")
+  if [ -d "$publication_work/OCCUPIED" ]; then
+    occupied_outputs+=(OCCUPIED)
+  fi
+  for output in "${occupied_outputs[@]}"; do
     rc=0
-    CONCRETE_SLICE0_CLANG="$wrapper" bounded "$native_secs" "${cli[@]}" \
-      build answer.con -o "$control/" "${backend_args[@]}" \
-      >"$project_dir/$control.log" 2>&1 || rc=$?
-    test ! -e "$project_dir/$control"
-    if [[ "$control" = *fail ]]; then
-      test "$rc" = 2
-      has_match -F "native build helper exited with status 79" <"$project_dir/$control.log"
+    (cd "$publication_work" && bounded "$native_secs" "$cli_bin" build answer.con -o "$output") \
+      >"$publication_work/stdout" 2>"$publication_work/stderr" || rc=$?
+    count=$((count + 1))
+    if [ "$rc" = 2 ] && [ ! -s "$publication_work/stdout" ] &&
+        has_match -F "output directory exists: $output;" <"$publication_work/stderr"; then
+      echo "ok   CLI preserves occupied output $output"
     else
-      test "$rc" = 2
-      case "$control" in
-        substitute-ir) has_match -F 'launcher.ll: FAILED' <"$project_dir/$control.log" ;;
-        substitute-object) has_match -F 'component.o: FAILED' <"$project_dir/$control.log" ;;
-        substitute-lcb-object) has_match -F 'lcb_body.o: FAILED' <"$project_dir/$control.log" ;;
-        substitute-llvm-image|late-inventory)
-          has_match -F 'llvm retained build differs from pinned replay' <"$project_dir/$control.log" ;;
-        substitute-lcb-image)
-          has_match -F 'lcb retained build differs from pinned replay' <"$project_dir/$control.log" ;;
-        late-llvm-input)
-          has_match -F 'staged link input changed during native build: launcher.ll' <"$project_dir/$control.log" ;;
-        late-lcb-input)
-          has_match -F 'staged link input changed during native build: lcb_body.s' <"$project_dir/$control.log" ;;
-      esac
+      echo "FAIL CLI occupied output $output: expected refusal before stdout" >&2
+      cat "$publication_work/stderr" >&2
+      fail=1
     fi
   done
-  echo "ok   standalone version, native split build, failure and substitution before publication"
+  rc=0
+  (cd "$publication_work" && bounded "$native_secs" "$cli_bin" build answer.con -o /) \
+    >"$publication_work/stdout" 2>"$publication_work/stderr" || rc=$?
+  count=$((count + 1))
+  if [ "$rc" != 2 ] || [ -s "$publication_work/stdout" ] ||
+      ! has_match -F "invalid output directory: /" <"$publication_work/stderr"; then
+    echo "FAIL CLI invalid output lost the original -o path" >&2
+    fail=1
+  fi
+  if [ "$(cat "$publication_work/occupied/keep")" != 'previous generation' ] ||
+      [ "$(cat "$publication_work/file")" != 'existing file' ] ||
+      [ "$(readlink "$publication_work/dangling")" != missing-target ] ||
+      [ ! -d "$publication_work/empty" ] ||
+      [ -n "$(find "$publication_work/empty" -mindepth 1 -print)" ] ||
+      [ -e "$publication_work/missing" ] ||
+      [ -n "$(find "$publication_work" -maxdepth 1 -name '*concrete-build-*' -print)" ]; then
+    echo "FAIL CLI changed an occupied destination or created a stage" >&2
+    fail=1
+  fi
+  check_cli_output_failure cli-build-stdout 1 bash -c 'cd "$1" && shift && exec "$@"' _ \
+    "$publication_work" "$cli_bin" build answer.con -o failed-stdout --backend llvm
+  if [ -e "$publication_work/failed-stdout" ] || [ -L "$publication_work/failed-stdout" ] ||
+      [ -n "$(find "$publication_work" -maxdepth 1 -name '*concrete-build-*' -print)" ]; then
+    echo "FAIL CLI stdout failure left a destination or stage" >&2
+    fail=1
+  fi
+  # The actual CLI writes its receipt after validating the stage and waits for stdin.
+  for control in inject interrupt; do
+    rc=0
+    bounded "$native_secs" bash -c '
+      cd "$1" || exit 1
+      control=$3
+      coproc BUILD {
+        export CONCRETE_PUBLICATION_CONTROL=wait
+        exec "$2" build answer.con -o "$control-out" --backend llvm 2>"$control.stderr"
+      }
+      pid=$BUILD_PID
+      stage=".concrete-build-$pid-0"
+      IFS= read -r receipt <&"${BUILD[0]}" || exit 1
+      [[ "$receipt" = "language-rules version "* ]] && [ -f "$stage/llvm.exe" ] || exit 1
+      if [ "$control" = inject ]; then
+        mkdir "$control-out" || exit 1
+        printf "%s" "injected entry" >"$control-out/keep" || exit 1
+        printf "publish\n" >&"${BUILD[1]}" || exit 1
+        status=0
+        wait "$pid" || status=$?
+        [ "$status" = 2 ] && [ ! -e "$stage" ] &&
+          [ "$(find "$control-out" -mindepth 1 -print)" = "$control-out/keep" ] &&
+          [ "$(cat "$control-out/keep")" = "injected entry" ] &&
+          grep -Fq "output directory exists: $control-out;" "$control.stderr"
+      else
+        kill "$pid" || exit 1
+        status=0
+        wait "$pid" || status=$?
+        [ "$status" = 143 ] && [ -d "$stage" ] && [ ! -e "$control-out" ] &&
+          [ ! -L "$control-out" ] || exit 1
+        printf "%s" "stale generation" >"$stage/interrupted"
+        "$2" build answer.con -o "$control-out" --backend llvm &&
+          [ -f "$control-out/llvm.exe" ] && [ ! -e "$control-out/interrupted" ] &&
+          [ "$(cat "$stage/interrupted")" = "stale generation" ]
+      fi
+    ' _ "$publication_work" "$cli_bin" "$control" || rc=$?
+    count=$((count + 1))
+    if [ "$rc" = 0 ]; then
+      echo "ok   CLI publication $control control"
+    else
+      echo "FAIL CLI publication $control control: status $rc" >&2
+      cat "$publication_work/$control.stderr" >&2
+      fail=1
+    fi
+  done
+
+  echo "ok   standalone version and both native split builds"
+
 fi
 if [ "$shard" = gates ]; then
   echo "tests: gates shard, $count backend runs (controls included)"
@@ -1374,236 +1385,6 @@ else
 fi
 check_cli_output_failure cli-help-stdout 1 "$cli_bin" help
 check_cli_output_failure cli-usage-stderr 2 "$cli_bin" invalid-command
-
-# A successful helper emits enough stdout to fail during the write even when buffered.
-helper_project="$work/ctl/output-project"
-helper_install="$work/ctl/output-installation"
-mkdir -p "$helper_project/tests/slice0"
-cp "$root/tests/slice0/answer.con" "$helper_project/tests/slice0/"
-private_cli_installation "$helper_install"
-publish_lib="$helper_install/scripts/checks/lib"
-publish_cli=(bash -c 'cd "$1" && shift && exec "$@"' _ "$helper_project" "$helper_install/.lake/build/bin/concrete")
-# The CLI asks the helper for the target first; the fake answers that from the real helper.
-printf '%s\n' "[ \"\${1:-}\" != target ] || exec bash '$root/scripts/checks/lib/slice0_native.sh' target" \
-  'head -c 65536 /dev/zero | tr "\000" x' >"$publish_lib/slice0_native.sh"
-check_cli_output_failure cli-helper-stdout 1 "${publish_cli[@]}" \
-  build tests/slice0/answer.con -o "$helper_project/out" --backend llvm
-cp "$root/scripts/checks/lib/slice0_native.sh" "$publish_lib/"
-
-# The real helper and pinned replay are quiet. Fail the CLI's own version write.
-first_out="$helper_project/first-output"
-check_cli_output_failure cli-version-stdout-first 1 "${publish_cli[@]}" \
-  build tests/slice0/answer.con -o "$first_out" --backend llvm
-if [ -e "$first_out" ]; then
-  echo "FAIL CLI version write: failed first build installed a generation"
-  fail=1
-fi
-
-# Rebuild over a known generation. Inject publication faults through a private installation.
-publish_out="$helper_project/out"
-publish_build=(build tests/slice0/answer.con -o "$publish_out" --backend llvm)
-mkdir -p "$work/ctl/previous" "$publish_out"
-for artifact in component.ll component.o launcher.ll launcher.o llvm.link.sha256 llvm.exe runtime-premises.txt lcb.exe; do
-  printf 'old %s\n' "$artifact" >"$work/ctl/previous/$artifact"
-done
-cp "$work/ctl/previous/"* "$publish_out/"
-
-check_cli_output_failure cli-version-stdout-rebuild 1 "${publish_cli[@]}" "${publish_build[@]}"
-if ! diff -r "$work/ctl/previous" "$publish_out"; then
-  echo "FAIL CLI version write: failed rebuild replaced the previous generation"
-  fail=1
-fi
-
-mv "$publish_lib/slice0_publish.py" "$publish_lib/publisher.py"
-cat >"$publish_lib/slice0_publish.py" <<'PYTHON'
-import errno
-import os
-from pathlib import Path
-import sys
-
-import publisher
-
-fault = os.environ.get("PUBLICATION_CONTROL")
-if fault == "second-move":
-    rename = Path.rename
-
-    def block_second_move(source, destination):
-        if source.name == "component.o":
-            first = destination.parent / "component.ll"
-            assert first.stat().st_size > 0
-            assert not (source.parent / first.name).exists()
-            destination.unlink()
-            destination.mkdir()
-            try:
-                return rename(source, destination)
-            except OSError as error:
-                assert error.errno in (errno.EISDIR, errno.ENOTDIR)
-                raise OSError(error.errno, "second artifact rename rejected directory target", destination) from error
-        return rename(source, destination)
-
-    Path.rename = block_second_move
-elif fault == "ambiguous-alias":
-    original_stat = os.stat
-    output = Path(sys.argv[2])
-    identity = output.stat()
-
-    def stat_output(path, *, dir_fd=None, follow_symlinks=True):
-        if dir_fd is not None and path == "component.o" and os.path.samestat(os.fstat(dir_fd), identity):
-            path = "LLVM.old"
-        return original_stat(path, dir_fd=dir_fd, follow_symlinks=follow_symlinks)
-
-    os.stat = stat_output
-elif fault in ("lookup-mismatch", "lookup-unknown") and sys.argv[1] == "publish":
-    output = Path(sys.argv[2])
-    identity = output.stat()
-
-    def lookup_rules(fd, *_):
-        is_output = os.path.samestat(os.fstat(fd), identity)
-        if is_output and fault == "lookup-unknown":
-            raise OSError(errno.EIO, "injected lookup probe failure")
-        return "simulated", is_output
-
-    publisher.linux_lookup_rules = lookup_rules
-    publisher.macos_lookup_rules = lookup_rules
-elif fault == "lookup-unknown-new":
-    def unknown_lookup(fd, *_):
-        raise OSError(errno.EIO, "injected first-build lookup probe failure")
-
-    publisher.linux_lookup_rules = unknown_lookup
-    publisher.macos_lookup_rules = unknown_lookup
-
-    def unexpected_staging(*args, **kwargs):
-        raise AssertionError("allocated staging before the lookup probe")
-
-    publisher.tempfile.mkdtemp = unexpected_staging
-elif fault == "exchange":
-    def fail_exchange(parent_fd, candidate, output):
-        fd = os.open(candidate, os.O_RDONLY | os.O_DIRECTORY, dir_fd=parent_fd)
-        try:
-            assert set(os.listdir(fd)) == {
-                "component.ll", "component.o", "launcher.ll", "launcher.o",
-                "llvm.link.sha256", "llvm.exe", "runtime-premises.txt", "lcb.exe",
-            }
-        finally:
-            os.close(fd)
-        raise OSError(errno.EIO, "injected directory exchange failure")
-
-    publisher.exchange = fail_exchange
-
-try:
-    publisher.main(sys.argv[1:])
-except (OSError, ValueError) as error:
-    sys.exit(str(error))
-PYTHON
-for fault in second-move exchange lookup-mismatch lookup-unknown; do
-  case "$fault" in
-    second-move) detail='second artifact rename rejected directory target' ;;
-    exchange) detail='injected directory exchange failure' ;;
-    lookup-mismatch) detail='name-lookup rules differ' ;;
-    lookup-unknown) detail='injected lookup probe failure' ;;
-  esac
-  log="$work/ctl/publication-$fault"
-  check_cli_diagnostic "CLI publication failure ($fault)" "$log" "refuse 2 TOOL-FAILURE" --reports-version \
-    env PUBLICATION_CONTROL="$fault" "${publish_cli[@]}" "${publish_build[@]}"
-  if ! diff -r "$work/ctl/previous" "$publish_out" ||
-      ! has_match -E '^TOOL-FAILURE: incomplete \(publish build outputs: ' <"$log.stderr" ||
-      ! has_match -F "$detail" <"$log.stderr"; then
-    echo "FAIL $fault: publication failure did not preserve the previous generation"
-    fail=1
-  fi
-done
-
-mv "$publish_out/component.o" "$publish_out/LLVM.old"
-ln "$publish_out/LLVM.old" "$publish_out/keep"
-log="$work/ctl/publication-ambiguous-alias"
-check_cli_diagnostic "CLI publication failure (ambiguous alias)" "$log" "refuse 2 TOOL-FAILURE" --reports-version \
-  env PUBLICATION_CONTROL=ambiguous-alias "${publish_cli[@]}" "${publish_build[@]}"
-if ! cmp -s "$work/ctl/previous/component.o" "$publish_out/keep" ||
-    ! [ "$publish_out/LLVM.old" -ef "$publish_out/keep" ] ||
-    ! has_match -F 'cannot identify the build output entry: component.o' <"$log.stderr"; then
-  echo "FAIL ambiguous alias: expected an unchanged hard link and an identification failure"
-  fail=1
-fi
-rm "$publish_out/keep"
-mv "$publish_out/LLVM.old" "$publish_out/component.o"
-if ! diff -r "$work/ctl/previous" "$publish_out"; then
-  echo "FAIL ambiguous alias: publication failure did not preserve the previous generation"
-  fail=1
-fi
-
-new_output="$helper_project/new-parent/nested/out"
-log="$work/ctl/publication-lookup-unknown-new"
-cp "$publish_lib/slice0_native.sh" "$work/ctl/native-success.sh"
-# The target query precedes the lookup probe; only a native build would be out of order.
-printf '%s\n' "[ \"\${1:-}\" != target ] || exec bash '$work/ctl/native-success.sh' target" \
-  'touch native-ran-before-lookup' 'exit 99' >"$publish_lib/slice0_native.sh"
-check_cli_diagnostic "CLI first build with unknown lookup rules" "$log" "refuse 2 TOOL-FAILURE" \
-  env PUBLICATION_CONTROL=lookup-unknown-new "${publish_cli[@]}" \
-  build tests/slice0/answer.con -o "$new_output" --backend llvm
-if [ -e "$helper_project/new-parent" ] ||
-    [ -e "$helper_project/native-ran-before-lookup" ] ||
-    ! has_match -F 'injected first-build lookup probe failure' <"$log.stderr"; then
-  echo "FAIL first build with unknown lookup rules: expected refusal before staging and native build"
-  fail=1
-fi
-mv "$work/ctl/native-success.sh" "$publish_lib/slice0_native.sh"
-
-mv "$publish_lib/publisher.py" "$publish_lib/slice0_publish.py"
-build "CLI atomic rebuild" "$work/ctl/publication-success.log" bounded "$native_secs" \
-  "${publish_cli[@]}" "${publish_build[@]}"
-if cmp -s "$work/ctl/previous/component.ll" "$publish_out/component.ll" ||
-    ! (cd "$publish_out" && sha256sum --quiet --strict -c llvm.link.sha256) ||
-    [ ! -x "$publish_out/llvm.exe" ] ||
-    ! cmp -s "$work/ctl/previous/lcb.exe" "$publish_out/lcb.exe" ||
-    [ -n "$(find "$helper_project" -maxdepth 1 -name '.concrete-build.*' -print)" ]; then
-  echo "FAIL CLI atomic rebuild: expected the new LLVM set and the previous LCB executable"
-  fail=1
-else
-  echo "ok   CLI atomic rebuild preserves the unselected backend"
-fi
-
-mkdir -p "$helper_project/target/nested" "$helper_project/target/out"
-ln -s target/nested "$helper_project/link"
-printf '%s\n' requested-old >"$helper_project/target/out/component.o"
-cp "$publish_out/component.o" "$work/ctl/expected-component.o"
-printf '%s\n' sibling-old >"$work/ctl/sibling-component.o"
-cp "$work/ctl/sibling-component.o" "$publish_out/component.o"
-build "CLI output through ancestor symlink and dot-dot" "$work/ctl/publication-dot-dot.log" bounded "$native_secs" \
-  "${publish_cli[@]}" build tests/slice0/answer.con -o "$helper_project/link/../out" --backend llvm
-if ! cmp -s "$work/ctl/sibling-component.o" "$publish_out/component.o" ||
-    ! cmp -s "$helper_project/target/out/component.o" "$work/ctl/expected-component.o" ||
-    ! (cd "$helper_project/target/out" && sha256sum --quiet --strict -c llvm.link.sha256); then
-  echo "FAIL CLI symlink and dot-dot: expected only the requested output to be replaced"
-  fail=1
-else
-  echo "ok   CLI symlink and dot-dot publish to the requested output"
-fi
-
-build "CLI first build with missing ancestors" "$work/ctl/publication-first-build.log" bounded "$native_secs" \
-  "${publish_cli[@]}" build tests/slice0/answer.con -o "$new_output" --backend llvm
-if ! (cd "$new_output" && sha256sum --quiet --strict -c llvm.link.sha256) ||
-    [ ! -x "$new_output/llvm.exe" ] ||
-    [ ! -s "$new_output/component.ll" ]; then
-  echo "FAIL CLI first build: expected the full LLVM generation under the new ancestors"
-  fail=1
-else
-  echo "ok   CLI first build publishes the full generation with its missing ancestors"
-fi
-
-build "publication case aliases" "$work/ctl/publication-case.log" bounded 30 \
-  python3 -B scripts/checks/compiler/slice0_publication_controls.py
-cat "$work/ctl/publication-case.log"
-
-cp -R "$work/ctl/previous" "$work/ctl/symlink-target-before"
-ln -s "$work/ctl/previous" "$helper_project/linked-out"
-check_cli_diagnostic "CLI symlink output directory" "$work/ctl/linked-out" "refuse 2 TOOL-FAILURE" \
-  "${publish_cli[@]}" build tests/slice0/answer.con -o "$helper_project/linked-out/." --backend llvm
-if [ ! -L "$helper_project/linked-out" ] ||
-    ! diff -r "$work/ctl/previous" "$work/ctl/symlink-target-before" ||
-    ! has_match -F 'build output directory must be a real directory:' <"$work/ctl/linked-out.stderr"; then
-  echo "FAIL CLI symlink output directory: expected rejection before staging"
-  fail=1
-fi
 
 "${emitter[@]}" backend-profile
 emit_twice control-loop "$work/ctl/loop" "$work/full/control-loop" emit_control_into loop "$target"

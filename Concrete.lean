@@ -14,6 +14,8 @@ import Concrete.Backend.LCBRefusal
 import Concrete.Backend.LCBWordLemmas
 import Concrete.Backend.ValidateEmit
 import Concrete.Premises
+import Concrete.Native.Handoff
+import Concrete.Native.Build
 import Concrete.Lex
 import Concrete.Refusal
 import Concrete.Profile
@@ -90,8 +92,16 @@ import Concrete.Interfaces.Pipeline
 import Concrete.Origins
 import Concrete.Driver.Project
 import Concrete.Driver.Reference
+import Concrete.Driver.Registration
+import Concrete.Chain.Descriptor
+import Concrete.Chain.Witness
+import Concrete.Chain.Compose
+import Concrete.Premises.Print
+import Concrete.Premises.Statements
 import Concrete.Driver.Registry
 import Concrete.Driver.Refines
+import Concrete.Driver.Refusals
+import Concrete.Driver.Slice0Registration
 import Concrete.IntegratedCore
 import Concrete.IntegratedCore.Controls
 

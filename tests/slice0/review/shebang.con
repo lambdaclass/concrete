@@ -1,0 +1,2 @@
+#!/bin/concrete
+fn main() -> u8 { return 42; }

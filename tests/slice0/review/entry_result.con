@@ -1,0 +1,1 @@
+fn main() -> u16 { return 42; }

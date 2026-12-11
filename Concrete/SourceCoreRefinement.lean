@@ -334,4 +334,74 @@ theorem registeredSlice0ParsedAdmitted_refines
       prepareSurface0_refines exactPreparation (sameCore ▸ valid.1.1),
       prepareSurface0_project exactPreparation⟩
 
+/-! ## From the accepted handoffs of a realized chain
+
+The same bridges, taking each stage's accepted contract (`Stage.Accepts`: its output invariant,
+success contract and trust) from the realized handoff instead of from the stage's soundness
+theorem, so a composition over a realized chain uses no stage evidence outside the chain. -/
+
+/-- Accepted elaboration, eligibility and typing outputs: the Core refines the source program
+decoded from the parse tree, and keeps its project. -/
+theorem acceptedSlice0Parsed_refines
+    {profile : Profile} (passes : Passes slice0 profile)
+    {ast : Parsed ((StageGrammar.sliceGrammar slice0).value (StageGrammar.sliceGrammar slice0).start)}
+    {pending : AdmissionInput (sliceLanguage slice0)} {prepared core : Slice0Core}
+    (elaborated : (registry passes).elaborator.Accepts ast pending)
+    (eligible : (registry passes).eligibility.Accepts pending prepared)
+    (typed : (registry passes).typing.Accepts prepared core) :
+    ∃ tree program,
+      cast (StageGrammar.sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
+      Elab.surfaceProgram tree = some program ∧
+      PreparedSlice0Refines ast.source.project program core ∧
+      core.project = ast.source.project := by
+  obtain ⟨_, exactElaboration, _⟩ := elaborated
+  change SliceElaboration slice0 ast.source.project
+    (cast (StageGrammar.sliceGrammarStartShape slice0) ast.tree) (.ok pending) at exactElaboration
+  unfold SliceElaboration at exactElaboration
+  cases treeShape : cast (StageGrammar.sliceGrammarStartShape slice0) ast.tree with
+  | inr _ =>
+    rw [treeShape] at exactElaboration
+    exact exactElaboration.elim
+  | inl tree =>
+    rw [treeShape] at exactElaboration
+    obtain ⟨program, decoded, same⟩ := exactElaboration
+    cases Except.ok.inj same
+    obtain ⟨_, ⟨_, exactPreparation⟩, _⟩ := eligible
+    obtain ⟨typedInvariant, same, _⟩ := typed
+    change prepared = core at same
+    subst prepared
+    exact ⟨tree, program, rfl, decoded, prepareSurface0_refines exactPreparation typedInvariant.2,
+      prepareSurface0_project exactPreparation⟩
+
+/-- Accepted elaboration and admission outputs: the admitted Core refines the source program
+decoded from the parse tree, and keeps its project. -/
+theorem acceptedSlice0ParsedAdmitted_refines
+    {profile : Profile} (passes : Passes slice0 profile)
+    {ast : Parsed ((StageGrammar.sliceGrammar slice0).value (StageGrammar.sliceGrammar slice0).start)}
+    {pending : AdmissionInput (sliceLanguage slice0)} {admitted : Admitted (sliceLanguage slice0)}
+    (elaborated : (registry passes).elaborator.Accepts ast pending)
+    (accepted : (registry passes).admission.toStage.Accepts pending admitted) :
+    ∃ tree program,
+      cast (StageGrammar.sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
+      Elab.surfaceProgram tree = some program ∧
+      PreparedSlice0Refines ast.source.project program admitted.core ∧
+      admitted.core.project = ast.source.project := by
+  obtain ⟨_, exactElaboration, _⟩ := elaborated
+  change SliceElaboration slice0 ast.source.project
+    (cast (StageGrammar.sliceGrammarStartShape slice0) ast.tree) (.ok pending) at exactElaboration
+  unfold SliceElaboration at exactElaboration
+  cases treeShape : cast (StageGrammar.sliceGrammarStartShape slice0) ast.tree with
+  | inr _ =>
+    rw [treeShape] at exactElaboration
+    exact exactElaboration.elim
+  | inl tree =>
+    rw [treeShape] at exactElaboration
+    obtain ⟨program, decoded, same⟩ := exactElaboration
+    cases Except.ok.inj same
+    obtain ⟨_, ⟨_, prepared, exactPreparation, sameCore, valid⟩, _⟩ := accepted
+    rw [sameCore]
+    exact ⟨tree, program, rfl, decoded,
+      prepareSurface0_refines exactPreparation (sameCore ▸ valid.1.1),
+      prepareSurface0_project exactPreparation⟩
+
 end Concrete

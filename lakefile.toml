@@ -38,5 +38,4 @@ leanOptions = { warningAsError = true, autoImplicit = false }
 [[lean_exe]]
 name = "concrete"
 root = "Main"
-needs = ["lean-compiler-backend/lcb"]
 leanOptions = { autoImplicit = false }

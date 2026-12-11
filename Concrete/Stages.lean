@@ -16,9 +16,14 @@ def Input.path (input : Input) : String := input.file.path.render.text
 
 def Input.source (input : Input) : ByteArray := ⟨input.file.source.toBytes.toArray⟩
 
+/-- Project-scoped stage source of `slice` for the certified front end. -/
+def Input.stageSourceFor (input : Input) (slice : ConcreteSpec.StageInterface.Slice) :
+    ConcreteSpec.StageInterface.Source :=
+  ⟨input.project, input.fileId, slice⟩
+
 /-- Project-scoped Slice 0 stage source for the certified front end. -/
 def Input.stageSource (input : Input) : ConcreteSpec.StageInterface.Source :=
-  ⟨input.project, input.fileId, ConcreteSpec.StageInterface.slice0⟩
+  input.stageSourceFor ConcreteSpec.StageInterface.slice0
 
 /-- Resolve the exact file that supplies this compilation's bytes. -/
 def Input.resolve (project : Project) (fileId : FileId) : Except Refusal Input :=

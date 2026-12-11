@@ -219,7 +219,7 @@ if (cd -- "$answer_root" &&
       "$DUAL_ROUTE_CLI" build "$answer_rel" -o "$cli_answer") \
     >"$work/cli/answer.stdout" 2>"$work/cli/answer.stderr"; then
   # Each condition is checked and reported on its own, with the captured evidence, so a failing
-  # log names its cause. The streams are exact: the CLI forwards the native helper's output.
+  # log names its cause. The CLI reports the language-rules version after the Lean runner accepts replay.
   cli_answer_ok=1
   if ! has_match -Fx 'language-rules version 0.1' <"$work/cli/answer.stdout"; then
     dual_route_show "CLI checked answer stdout" "$work/cli/answer.stdout"
@@ -236,16 +236,17 @@ if (cd -- "$answer_root" &&
     no "CLI checked answer: published inventory or runtime receipt check failed"
     cli_answer_ok=0
   fi
-  if ! dual_route_verify_build "$cli_answer" both "$work/cli/answer.verify.log"; then
-    dual_route_show "CLI checked answer pinned replay" "$work/cli/answer.verify.log"
-    no "CLI checked answer: pinned replay verification failed"
+  if ! dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake env bash -c \
+    'cd "$1" && shift && exec lean --run "$@"' _ "$answer_root" \
+    "$root/scripts/checks/compiler/native_trace_check.lean" "$cli_answer" "$answer_rel"; then
+    no "CLI checked answer: published native traces failed validation"
     cli_answer_ok=0
   fi
   if [ "$cli_answer_ok" = 1 ]; then
     for backend in llvm lcb; do
       dual_route_observe "$cli_answer/$backend.exe" "$work/cli/answer-$backend"
       if dual_route_judge "$work/expect/source_answer" "$work/cli/answer-$backend"; then
-        ok "CLI checked answer [$backend]: verified replay and normal exit $(cat "$work/cli/answer-$backend.status")"
+        ok "CLI checked answer [$backend]: normal exit $(cat "$work/cli/answer-$backend.status")"
       else
         no "CLI checked answer [$backend]: got $(format_term "$work/cli/answer-$backend"), expected $(format_expect "$work/expect/source_answer")"
       fi
@@ -860,43 +861,19 @@ else
 fi
 
 # --- 6. Checked-publication negative controls (unchecked lowering behind admission) ---
-# 6a. Reviewer's exact mutation: keep checked admission in the CLI, feed
-#     unchecked lowering to both backends after admission succeeds, build and
-#     verify with real slice0_native.sh, and confirm the full harness FAILS.
+# 6a. Keep checked admission and run both registered unchecked outputs through the Lean runner.
 mut_cli_dir="$work/ctl/mutated-cli-both"
 mkdir -p "$mut_cli_dir"
-mut_cli="$mut_cli_dir/concrete-unchecked-after-admission"
-{
-  printf '#!/usr/bin/env bash\n'
-  printf 'set -euo pipefail\n'
-  printf 'ROOT=%q\n' "$root"
-  printf 'EMITTER=%q\n' "$DUAL_ROUTE_EMITTER_LEAN"
-  printf 'NATIVE=%q\n' "$DUAL_ROUTE_NATIVE"
-  printf 'RECEIPT=%q\n' "$DUAL_ROUTE_RUNTIME_PREMISES"
-  printf 'LCB=%q\n' "$DUAL_ROUTE_LCB"
-  printf 'TARGET=%q\n' "$DUAL_ROUTE_TARGET"
-  cat <<'MUTCLI'
-[ "$#" = 4 ] && [ "$1" = build ] && [ "$3" = -o ] || { echo "USAGE: mutated cli" >&2; exit 3; }
-rel_path=$2
-out_dir=$4
-src_path="$PWD/$rel_path"
-staging=$(mktemp -d "$(dirname -- "$out_dir")/.mut-stage.XXXXXXXX")
-trap 'rm -rf -- "$staging"' EXIT
-rc=0
-(cd -- "$ROOT" && lake env lean --run "$EMITTER" \
-  emit-unchecked-after-admission both "$rel_path" "$src_path" "$staging" "$TARGET") || rc=$?
-if [ "$rc" -ne 0 ]; then
-  exit "$rc"
+ln -s -- "$root" "$mut_cli_dir/workspace"
+cp -- "$root/scripts/checks/compiler/native_unchecked_control.lean" "$mut_cli_dir/Main.lean"
+cp -- "$root/scripts/checks/compiler/native_unchecked_control.toml" "$mut_cli_dir/lakefile.toml"
+cp -- "$root/lean-toolchain" "$mut_cli_dir/lean-toolchain"
+if ! dual_route_bounded 1800 lake -d "$mut_cli_dir" build >"$mut_cli_dir/build.log" 2>&1; then
+  cat "$mut_cli_dir/build.log" >&2
+  echo "dual_route_harness: could not build the checked-publication control" >&2
+  exit 1
 fi
-cp -- "$RECEIPT" "$staging/runtime-premises.txt"
-bash "$NATIVE" bound "$staging" "$LCB" >/dev/null
-bash "$NATIVE" verify "$staging" "$LCB" <"$RECEIPT" >/dev/null
-rm -rf -- "$out_dir"
-mv -- "$staging" "$out_dir"
-printf '%s\n' 'language-rules version 0.1'
-MUTCLI
-} >"$mut_cli"
-chmod +x "$mut_cli"
+mut_cli="$mut_cli_dir/.lake/build/bin/native-unchecked-control"
 
 mut_rc=0
 CONCRETE_DUAL_ROUTE_CLI="$mut_cli" \
@@ -906,8 +883,8 @@ CONCRETE_DUAL_ROUTE_CLI="$mut_cli" \
   bash "$root/scripts/checks/compiler/dual_route_harness.sh" \
   >"$mut_cli_dir/harness.stdout" 2>"$mut_cli_dir/harness.stderr" || mut_rc=$?
 if [ "$mut_rc" -ne 0 ] &&
-    has_match -F "ok   CLI checked answer [llvm]: verified replay and normal exit $answer_expect_status" <"$mut_cli_dir/harness.stdout" &&
-    has_match -F "ok   CLI checked answer [lcb]: verified replay and normal exit $answer_expect_status" <"$mut_cli_dir/harness.stdout" &&
+    has_match -F "ok   CLI checked answer [llvm]: normal exit $answer_expect_status" <"$mut_cli_dir/harness.stdout" &&
+    has_match -F "ok   CLI checked answer [lcb]: normal exit $answer_expect_status" <"$mut_cli_dir/harness.stdout" &&
     has_match -F 'ok   CLI checked two-site-first: refused with CORE-CHECK (exit 1, no output)' <"$mut_cli_dir/harness.stdout" &&
     has_match -F 'ok   CLI checked two-site-second: refused with CORE-CHECK (exit 1, no output)' <"$mut_cli_dir/harness.stdout" &&
     has_match -F 'FAIL CLI checked publication or stage discharge verification failed' <"$mut_cli_dir/harness.stdout" &&
@@ -915,7 +892,7 @@ if [ "$mut_rc" -ne 0 ] &&
     has_match -F 'verify-checked: published launcher.ll has 1 trap site(s), expected 0' <"$mut_cli_dir/harness.stderr" &&
     has_match -F 'verify-checked: published lcb_rt.ssa has 1 trap site(s), expected 0' <"$mut_cli_dir/harness.stderr" &&
     has_match -F 'verify-checked: published lcb_body.s differs from independently emitted checked LCB body' <"$mut_cli_dir/harness.stderr"; then
-  ok "checked-publication control (unchecked lowering behind checked admission): full harness fails on both LLVM and LCB despite passing admission, replay, and exit $answer_expect_status"
+  ok "checked-publication control (unchecked lowering behind checked admission): full harness fails on both LLVM and LCB despite passing admission, inventory checks, and exit $answer_expect_status"
 else
   cat "$mut_cli_dir/harness.stdout" >&2 || true
   cat "$mut_cli_dir/harness.stderr" >&2 || true

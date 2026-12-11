@@ -1,5 +1,5 @@
 {
-  description = "Concrete development environment";
+  description = "Concrete compiler and development environment";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -18,43 +18,75 @@
           f {
             pkgs = import nixpkgs { inherit system; };
           });
+      # LEAN IS THE OFFICIAL v4.35.0 RELEASE ARCHIVE, not nixpkgs' lean4 (R-0208). The checker identity a
+      # receipt binds is the executable and libraries that actually load; nixpkgs builds Lean itself
+      # (reporting its version tag as the githash), so the devshell and CI's elan ran DIFFERENT checkers
+      # under one name. Pinning the archive elan installs makes them the same build. Hashes are the
+      # sha256 GitHub publishes for each release asset. macOS binaries are left byte-identical
+      # (dontFixup); Linux needs autoPatchelf to run under Nix, so its bytes — and identity — differ
+      # from elan's there, which CI (elan) does not use.
+      leanFor = pkgs:
+        let
+          sys = pkgs.stdenv.hostPlatform.system;
+          asset = {
+            "aarch64-darwin" = { name = "darwin_aarch64"; sha256 = "c0c6f34f35ba1dcc5c4a5fd106fefab9eb5e8469712624dd2c868d51b63177c2"; };
+            "x86_64-darwin"  = { name = "darwin";         sha256 = "0b43be5c7ecfb36016566a41005ab62bdb04743e6bfd5837e45f796ef4750b4e"; };
+            "x86_64-linux"   = { name = "linux";          sha256 = "7289597a44543246c9227b8cae501767e095ce17f6d448b95fc4a8dc97268f6d"; };
+            "aarch64-linux"  = { name = "linux_aarch64";  sha256 = "c8f0f8a3920e839718b1343e6781fd80a3e9b1024fbcd7078eb30f54e806b028"; };
+          }.${sys};
+        in assert builtins.readFile ./lean-toolchain == "leanprover/lean4:v4.35.0\n"; pkgs.stdenv.mkDerivation {
+          pname = "lean4-release";
+          version = "4.35.0";
+          src = pkgs.fetchurl {
+            url = "https://github.com/leanprover/lean4/releases/download/v4.35.0/lean-4.35.0-${asset.name}.tar.zst";
+            sha256 = asset.sha256;
+          };
+          nativeBuildInputs = [ pkgs.zstd ]
+            ++ pkgs.lib.optionals pkgs.stdenv.isLinux [ pkgs.autoPatchelfHook ];
+          buildInputs = pkgs.lib.optionals pkgs.stdenv.isLinux [ pkgs.stdenv.cc.cc.lib pkgs.zlib ];
+          autoPatchelfIgnoreMissingDeps = true;
+          dontConfigure = true;
+          dontBuild = true;
+          dontStrip = true;
+          dontFixup = pkgs.stdenv.isDarwin;
+          unpackPhase = "tar --zstd -xf $src";
+          installPhase = "mkdir -p $out && cp -R lean-4.35.0-${asset.name}/. $out/";
+        };
+      releaseSystems = [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ];
+      releases = nixpkgs.lib.genAttrs releaseSystems (system:
+        let
+          pkgs = import nixpkgs { inherit system; };
+          native = import ./nix/native-policy.nix { inherit pkgs; lean = leanFor pkgs; };
+          concrete = import ./nix/concrete.nix {
+            inherit pkgs;
+            lean = leanFor pkgs;
+            inherit (native) policy;
+          };
+        in { inherit native concrete; });
     in {
+      packages = nixpkgs.lib.mapAttrs (_: release: {
+        inherit (release) concrete;
+        default = release.concrete;
+        native-tool-policy = release.native.policy;
+      }) releases;
+      apps = nixpkgs.lib.mapAttrs (_: release:
+        let app = {
+          type = "app";
+          program = "${release.concrete}/bin/concrete";
+          meta.description = "Run the Concrete CLI";
+        };
+        in { concrete = app; default = app; }) releases;
+      checks = nixpkgs.lib.mapAttrs (_: release: {
+        native-tool-policy = release.native.check release.concrete;
+      }) releases;
       devShells = forAllSystems ({ pkgs }:
         let
-          # LEAN IS THE OFFICIAL v4.35.0 RELEASE ARCHIVE, not nixpkgs' lean4 (R-0208). The checker identity a
-          # receipt binds is the executable and libraries that actually load; nixpkgs builds Lean itself
-          # (reporting its version tag as the githash), so the devshell and CI's elan ran DIFFERENT checkers
-          # under one name. Pinning the archive elan installs makes them the same build. Hashes are the
-          # sha256 GitHub publishes for each release asset. macOS binaries are left byte-identical
-          # (dontFixup); Linux needs autoPatchelf to run under Nix, so its bytes — and identity — differ
-          # from elan's there, which CI (elan) does not use.
-          leanRelease =
-            let
-              sys = pkgs.stdenv.hostPlatform.system;
-              asset = {
-                "aarch64-darwin" = { name = "darwin_aarch64"; sha256 = "c0c6f34f35ba1dcc5c4a5fd106fefab9eb5e8469712624dd2c868d51b63177c2"; };
-                "x86_64-darwin"  = { name = "darwin";         sha256 = "0b43be5c7ecfb36016566a41005ab62bdb04743e6bfd5837e45f796ef4750b4e"; };
-                "x86_64-linux"   = { name = "linux";          sha256 = "7289597a44543246c9227b8cae501767e095ce17f6d448b95fc4a8dc97268f6d"; };
-                "aarch64-linux"  = { name = "linux_aarch64";  sha256 = "c8f0f8a3920e839718b1343e6781fd80a3e9b1024fbcd7078eb30f54e806b028"; };
-              }.${sys};
-            in pkgs.stdenv.mkDerivation {
-              pname = "lean4-release";
-              version = "4.35.0";
-              src = pkgs.fetchurl {
-                url = "https://github.com/leanprover/lean4/releases/download/v4.35.0/lean-4.35.0-${asset.name}.tar.zst";
-                sha256 = asset.sha256;
-              };
-              nativeBuildInputs = [ pkgs.zstd ]
-                ++ pkgs.lib.optionals pkgs.stdenv.isLinux [ pkgs.autoPatchelfHook ];
-              buildInputs = pkgs.lib.optionals pkgs.stdenv.isLinux [ pkgs.stdenv.cc.cc.lib pkgs.zlib ];
-              autoPatchelfIgnoreMissingDeps = true;
-              dontConfigure = true;
-              dontBuild = true;
-              dontStrip = true;
-              dontFixup = pkgs.stdenv.isDarwin;
-              unpackPhase = "tar --zstd -xf $src";
-              installPhase = "mkdir -p $out && cp -R lean-4.35.0-${asset.name}/. $out/";
-            };
+          leanRelease = leanFor pkgs;
+          system = pkgs.stdenv.hostPlatform.system;
+          nativeBuildEnv = pkgs.lib.optionalAttrs (builtins.hasAttr system releases) {
+            CONCRETE_NATIVE_TARGET = system;
+            CONCRETE_NATIVE_POLICY = "${releases.${system}.native.policy}/tool-policy.json";
+          };
           # pyyaml so scripts/tests/check_workflow_yaml.sh can actually run: it needs pyyaml or ruby
           # and FAILS (rather than skips) without either. The only non-stdlib module any gate imports.
           python = pkgs.python3.withPackages (ps: [ ps.pyyaml ]);
@@ -123,7 +155,7 @@
           # pays for them unless they run `--report multi-kernel`.
           default = pkgs.mkShell ({
             packages = base;
-            # Slice-0 native builds name their compiler explicitly (scripts/checks/lib/slice0_native.sh),
+            # Independent native checks name their compiler explicitly (scripts/checks/lib/slice0_native.sh),
             # pinned here so the shell's general clang can move without changing their identity.
             CONCRETE_SLICE0_CLANG = "${pkgs.llvmPackages_21.clang}/bin/clang";
             CONCRETE_SLICE0_REFERENCE_CLANG = "${pkgs.llvmPackages_21.clang}/bin/clang";
@@ -136,7 +168,7 @@
             CONCRETE_SLICE0_GDB = "${pkgs.gdb}/bin/gdb";
           } // pkgs.lib.optionalAttrs pkgs.stdenv.isDarwin {
             CONCRETE_SLICE0_LLDB = "/usr/bin/lldb";
-          } // gatesMarker);
+          } // gatesMarker // nativeBuildEnv);
 
           # `nix develop .#gates` — what CI runs every gate step in: the gate userland, the marker,
           # and no compiler toolchain (mkShellNoCC, so not even stdenv's cc). Lean and the C
@@ -146,9 +178,9 @@
           # External builders add Rust and a C linker, but no Lean/Lake proxy shims.
           # Nix elan supplies cache identity via --version; pinned Lean tool builds invoke it
           # by absolute path with an identity-keyed isolated home.
-          # The project's Lake and Lean remain those supplied by the caller.
+          # Project checks use the official Lean release pinned above.
           extcheck = pkgs.mkShell ({
-            packages = gatesUserland ++ [ pkgs.cargo pkgs.rustc ];
+            packages = [ leanRelease ] ++ gatesUserland ++ [ pkgs.cargo pkgs.rustc ];
             CONCRETE_EXT_ELAN = "${pkgs.elan}/bin/elan";
           } // gatesMarker);
 

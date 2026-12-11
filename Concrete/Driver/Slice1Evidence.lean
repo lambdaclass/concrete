@@ -129,10 +129,10 @@ theorem ssaPassPayload_work_le
 /-- **A payload naming a Slice 1 run's endpoints carries `SSAPassExact` for them.** Every
 successful driver run of the Slice 1 bundle, `Driver.carriers (passes profile) route input = .ok c`
 on either route, has SSA endpoints `built` and `passed`, read from what the run stores
-(`Driver.carriers_ssa`): the Memory passes hand on `memory` from `c.memory`, `buildSSA` hands off
-`built` from `memory` with `built.1 = c.ssa`, the SSA passes hand on `passed` from `built`,
-`buildBIR` hands off the run's BIR carrier `c.bir` from `passed`, and the emitter's output from
-what the BIR passes hand on from `c.bir` is `c.output`. Every payload
+(`Driver.carriers_ssa`): `buildSSA` hands off `built` from the run's Memory carrier `c.memory`, the
+SSA passes hand on `passed` from `built` with `passed.1 = c.ssa`, `buildBIR` hands off `bir` from
+`passed`, the BIR passes hand on the run's BIR carrier `c.bir` from `bir`, and the emitter's
+output from `c.bir` is `c.output`. Every payload
 `p` whose fields are the run's fields (`p.Names ssaDigest built passed`) carries
 `SSAPassExact profile built passed`. The bundle's equations come from the run
 (`ssaPasses_exact`), not from the caller. `SSAPassExact` holds of these endpoints whatever the
@@ -142,19 +142,17 @@ theorem SSAPassPayload.exact_of_names
     {ssaDigest : SSA (sliceLoweringLanguage sliceOne) profile → Option G} {route : Route}
     {input : Source} {c : Driver.Carriers sliceOne profile}
     (ran : Driver.carriers (passes profile) route input = .ok c) :
-    ∃ memory built passed,
-      (registry (passes profile)).memoryPasses.run c.memory = .ok memory ∧
-      (registry (passes profile)).buildSSA.run memory = .ok built ∧ built.1 = c.ssa ∧
-      (registry (passes profile)).ssaPasses.run built = .ok passed ∧
-      (registry (passes profile)).buildBIR.run passed = .ok c.bir ∧
-      (∃ bir', (registry (passes profile)).birPasses.run c.bir = .ok bir' ∧
-        (registry (passes profile)).emit.run bir' = .ok c.output) ∧
+    ∃ built passed,
+      (registry (passes profile)).buildSSA.run c.memory = .ok built ∧
+      (registry (passes profile)).ssaPasses.run built = .ok passed ∧ passed.1 = c.ssa ∧
+      (∃ bir, (registry (passes profile)).buildBIR.run passed = .ok bir ∧
+        (registry (passes profile)).birPasses.run bir = .ok c.bir) ∧
+      (registry (passes profile)).emit.run c.bir = .ok c.output ∧
       ∀ p : SSAPassPayload G, p.Names ssaDigest built passed →
         SSAPassExact profile built passed := by
-  obtain ⟨memory, built, passed, bir', memoryRan, ssaBuilt, carrier, passedRan, birBuilt,
-    birPassed, emitted⟩ := Driver.carriers_ssa (passes profile) route input ran
-  exact ⟨memory, built, passed, memoryRan, ssaBuilt, carrier, passedRan, birBuilt,
-    ⟨bir', birPassed, emitted⟩,
+  obtain ⟨built, passed, bir, ssaBuilt, passedRan, carrier, birBuilt, birPassed, emitted⟩ :=
+    Driver.carriers_ssa (passes profile) route input ran
+  exact ⟨built, passed, ssaBuilt, passedRan, carrier, ⟨bir, birBuilt, birPassed⟩, emitted,
     fun _ _ => ssaPasses_exact profile ssaBuilt passedRan⟩
 
 end Concrete.Driver.Slice1

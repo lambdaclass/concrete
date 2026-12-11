@@ -24,9 +24,13 @@ open ConcreteSpec.StageInterface.SurfacePreparation
 open ConcreteSpec.StageGrammar
 open ConcreteSpec.Surface0
 
-/-! ## Section 1: Transparent mirror of `SurfacePreparation.prepareSurface0` -/
+/-! ## Section 1: Transparent mirror of `SurfacePreparation.prepareSurface0`
 
-private def mirrorRhsBind (rhs : Rhs) (s : State) (decl : Option ConcreteSpec.Surface0.Span := none)
+The sealed `prepareSurface0` is defined through private helpers. The mirror restates it with
+public definitions so proofs elsewhere (`Concrete.Frontend.SurfaceRefusals`) can unfold it;
+`prepareSurface0_eq_mirror` proves the two equal. -/
+
+def mirrorRhsBind (rhs : Rhs) (s : State) (decl : Option ConcreteSpec.Surface0.Span := none)
     (name : ConstructName := .unnamed none) : (ConcreteSpec.Var × ConcreteSpec.Surface0.Span) × State :=
   match s with
   | .mk next bindings =>
@@ -36,14 +40,14 @@ private def mirrorRhsBind (rhs : Rhs) (s : State) (decl : Option ConcreteSpec.Su
       | .add l r site => ⟨⟨x, .add l.atom r.atom⟩, site, decl.getD site, (l.span, r.span), name⟩
     ((x, b.operationSpan), .mk (next + 1) (b :: bindings))
 
-private def mirrorRhsAsAtom (rhs : Rhs) (s : State) : LocatedAtom × State :=
+def mirrorRhsAsAtom (rhs : Rhs) (s : State) : LocatedAtom × State :=
   match rhs with
   | .atom a => (a, s)
   | .add .. =>
     let ((x, site), s) := mirrorRhsBind rhs s
     (⟨.var x, site⟩, s)
 
-private def mirrorExpr (scope : Scope) (s : State) : Expr → Except RefusalCause (Rhs × State)
+def mirrorExpr (scope : Scope) (s : State) : Expr → Except RefusalCause (Rhs × State)
   | .integer n suffix span =>
     letI : Decidable (Slice0Rules.ExpectedTypeLiteral suffix) := inferInstanceAs (Decidable (suffix = none))
     if ¬ Slice0Rules.ExpectedTypeLiteral suffix then .error (.surface (.integerSuffix span))
@@ -63,7 +67,7 @@ private def mirrorExpr (scope : Scope) (s : State) : Expr → Except RefusalCaus
     let (b, s) := mirrorRhsAsAtom rhs s
     return (.add a b site, s)
 
-private def mirrorBody (scope : Scope) (s : State) (closeBrace : ConcreteSpec.Surface0.Span) :
+def mirrorBody (scope : Scope) (s : State) (closeBrace : ConcreteSpec.Surface0.Span) :
     List Statement → Except RefusalCause EarlyProgram
   | [] => .error (.surface (.fallthrough closeBrace))
   | .bind binding _ :: rest => do
@@ -83,7 +87,7 @@ private def mirrorBody (scope : Scope) (s : State) (closeBrace : ConcreteSpec.Su
     match s with
     | .mk _ bindings => return ⟨bindings.reverse, ret.atom, span, ret.span⟩
 
-private def mirrorPrepareSurface0 (ast : Program) : Except RefusalCause EarlyProgram := do
+def mirrorPrepareSurface0 (ast : Program) : Except RefusalCause EarlyProgram := do
   letI : Decidable (Slice0Rules.EntryName ast.name) := inferInstanceAs (Decidable (ast.name = "main"))
   unless Slice0Rules.EntryName ast.name do .error (.surface (.unexpectedEntry ast.nameSpan))
   mirrorBody [] (.mk 0 []) ast.closeBrace ast.body
@@ -96,7 +100,8 @@ private theorem except_bind_congr {ε α β : Type} {x y : Except ε α} {f g : 
   | error _ => rfl
   | ok a => exact hfg a
 
-private theorem prepareSurface0_eq_mirror (ast : Program) (purpose : Purpose) :
+/-- The mirror computes the sealed surface preparation exactly, for either purpose. -/
+theorem prepareSurface0_eq_mirror (ast : Program) (purpose : Purpose) :
     prepareSurface0 ast purpose = mirrorPrepareSurface0 ast := by
   rw [prepareSurface0_eq_reference]
   unfold prepareSurface0Reference mirrorPrepareSurface0

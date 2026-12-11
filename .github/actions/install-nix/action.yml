@@ -1,0 +1,10 @@
+name: Install pinned Nix
+description: Use the same Nix release for all hosted Concrete jobs.
+runs:
+  using: composite
+  steps:
+    - uses: cachix/install-nix-action@v31
+      with:
+        install_url: https://releases.nixos.org/nix/nix-2.35.3/install
+        extra_nix_config: |
+          experimental-features = nix-command flakes
