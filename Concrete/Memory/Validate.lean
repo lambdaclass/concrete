@@ -27,7 +27,7 @@ universally across every slice and compilation profile.
 namespace Concrete.Memory.Validate
 
 open Concrete.Memory Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
-open Concrete.Contracts (Steps Semantics TracePrefix SameInfiniteTrace)
+open ConcreteSpec.Transition (Steps Semantics TracePrefix SameInfiniteTrace)
 
 /-! ### 1. `Materializable` guarantees `prepareGraph` succeeds -/
 
@@ -2880,7 +2880,7 @@ private theorem mir_initial_iff {language : CoreLanguage}
 
 private theorem mir_result_iff {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    (mir : MIR lang profile) (s : MemoryRegisters language profile) (o : Concrete.Contracts.Observation) :
+    (mir : MIR lang profile) (s : MemoryRegisters language profile) (o : ConcreteSpec.Transition.Observation) :
     (Interfaces.MIR.Execution (language := language)).result mir s o ↔
       Interfaces.Memory.hostedResult (mir.logicalView (language := language)) s = some o := by
   with_unfolding_all exact Iff.rfl
@@ -3142,12 +3142,12 @@ private theorem MIRCovering.trace_eq {language : CoreLanguage}
       (Interfaces.MIR.Execution (language := language)).trace src (projectState proj s2) := by
   have hRes := h.hostedResult_eq hvb
   with_unfolding_all
-    change s2.effects.map Concrete.Contracts.ProcessEvent.effect ++
+    change s2.effects.map ConcreteSpec.Transition.ProcessEvent.effect ++
         ((Interfaces.Memory.hostedResult (dst.logicalView (language := language)) s2).map fun o =>
-          o.stderr.data.toList.map Concrete.Contracts.ProcessEvent.stderr).getD [] =
-      (projectState proj s2).effects.map Concrete.Contracts.ProcessEvent.effect ++
+          o.stderr.data.toList.map ConcreteSpec.Transition.ProcessEvent.stderr).getD [] =
+      (projectState proj s2).effects.map ConcreteSpec.Transition.ProcessEvent.effect ++
         ((Interfaces.Memory.hostedResult (src.logicalView (language := language)) (projectState proj s2)).map fun o =>
-          o.stderr.data.toList.map Concrete.Contracts.ProcessEvent.stderr).getD []
+          o.stderr.data.toList.map ConcreteSpec.Transition.ProcessEvent.stderr).getD []
     rw [hRes]; rfl
 
 private theorem MIRCovering.instructionAt_eq {language : CoreLanguage}
@@ -4303,14 +4303,15 @@ private theorem MIRCovering.compose_lowersMemory {slice : Slice} {profile : Prof
     LowersMemory (language := sliceLanguage slice) src memory := by
   have hWF2 := h.logicalView_viewWF hWF1
   have hLow2 := slice_lowerGraph_lowersMemory ok hWF2
-  obtain ⟨hProj2, hEnt2, hOrig2, hLay2, ⟨hSig2, hDecl2⟩, hProm2, hRet2, hLayWF2, hTabWF2, _, hRef2, _⟩ := hLow2
+  obtain ⟨hProj2, hEnt2, hOrig2, hLay2, ⟨hSig2, hDecl2⟩, hProm2, hRet2, hLayWF2, hTabWF2, _, hRef2⟩ := hLow2
   refine ⟨hProj2.trans h.project, hEnt2.trans h.entry, ?_, hLay2,
     ⟨hSig2.trans h.signatures, hDecl2.trans h.declarations⟩,
     h.promotionSound_of_dst hProm2, h.retainsTypedRoots_of_dst hRet2, hLayWF2,
-    hTabWF2, hWF1.tablesWF, ?_, ?_⟩
+    hTabWF2, hWF1.tablesWF, ?_⟩
   · exact ⟨fun o ho => (h.origins_iff o).mp (hOrig2.1 o ho),
       fun o ho => hOrig2.2 o ((h.origins_iff o).mpr ho)⟩
-  · intro hSafe1
+  · dsimp only
+    intro hSafe1
     have hSafe2 := h.safe_preserved hWF1 hSafe1
     obtain ⟨hObs2, hDiv2, hNoStuck2⟩ := hRef2 hSafe2
     refine ⟨?_, ?_, hNoStuck2⟩
@@ -4337,42 +4338,54 @@ private theorem MIRCovering.compose_lowersMemory {slice : Slice} {profile : Prof
             (Interfaces.MIR.Execution (language := sliceLanguage slice)).trace dst (run2 i) :=
           fun i => (h.trace_eq (h.validBlocks_of_finite hWF1 (hRun2Fin i))).symm
         simpa only [hEqTr] using hSame2 evs
-  · intro hSafe1
-    have hSafe2 := h.safe_preserved hWF1 hSafe1
-    have hCorr := slice_lowerGraph_correspondence ok hWF2 hSafe2
-    refine ⟨{
-      related := fun p1 q => ∃ p2, ValidBlocks dst p2 ∧
-        (Interfaces.MIR.Execution (language := sliceLanguage slice)).finite dst p2 ∧
-        projectState proj p2 = p1 ∧ Related memory p2 q
-      rank := fun _ q => stutterRank memory q
-      targetInitial := fun q hq => by
-        obtain ⟨p2, hp2Init, hRel⟩ := hCorr.initial q hq
-        have hInitEq := (mir_initial_iff dst p2).mp hp2Init
-        have hvb2 : ValidBlocks dst p2 := hInitEq ▸ (h.entryState_project hWF1).2
-        refine ⟨projectState proj p2, ?_, p2, hvb2, ⟨p2, hp2Init, .nil _⟩, rfl, hRel⟩
-        exact (mir_initial_iff src _).mpr (hInitEq ▸ (h.entryState_project hWF1).1)
-      targetAdvance := fun p1 q q' _ hq hR tick => by
-        obtain ⟨p2, hvb2, hFin2, rfl, hRel⟩ := hR
-        rcases hCorr.matchStep hFin2 hq hRel tick with ⟨p2', hStep2, hRel'⟩ | ⟨hRel', hDec⟩
-        · obtain ⟨hStep1, hvb2'⟩ := h.step_forward hvb2 hStep2
-          exact .inl ⟨projectState proj p2, projectState proj p2', .nil _, hStep1,
-            p2', hvb2', finite_next hFin2 hStep2, rfl, hRel'⟩
-        · exact .inr ⟨⟨p2, hvb2, hFin2, rfl, hRel'⟩, hDec⟩
-      targetFinish := fun p1 q o _ hq hR hObs => by
-        obtain ⟨p2, hvb2, hFin2, rfl, hRel⟩ := hR
-        have hRes2 := hCorr.finish p2 q o hFin2 hq hRel hObs
-        have hRes1 : (Interfaces.MIR.Execution (language := sliceLanguage slice)).result src (projectState proj p2) o :=
-          (mir_result_iff src _ o).mpr ((h.hostedResult_eq hvb2).symm.trans ((mir_result_iff dst p2 o).mp hRes2))
-        refine ⟨projectState proj p2, .nil _, hRes1, ?_⟩
-        rw [← h.trace_eq hvb2]
-        have hDstRes := Interfaces.Memory.matchingResult_result hObs
-        with_unfolding_all
-          change p2.effects.map _ ++ (Option.map _ _).getD [] =
-            q.effects.map _ ++ (Option.map _ _).getD []
-          rw [hRes2, hDstRes, hRel.effects]
-    }, ?_⟩
-    rintro p1 q _ _ ⟨p2, _, _, rfl, hRel⟩
-    exact ⟨representsCheckpoint_projectState proj hRel.representation, hRel.effects⟩
+
+/-- Transport the lowering's checkpoint refinement across a `MIRCovering` from `dst` back to
+`src` (the internal companion of `compose_lowersMemory`). -/
+private theorem MIRCovering.compose_checkpointRefinement {slice : Slice} {profile : Profile}
+    {proj : FnId → BlockId → BlockId}
+    {src dst : MIR (sliceLoweringLanguage slice) profile}
+    {memory : Interfaces.Memory (sliceLoweringLanguage slice) profile}
+    (h : MIRCovering proj src dst)
+    (hWF1 : (src.logicalView (language := sliceLanguage slice)).ViewWF (language := sliceLanguage slice))
+    (ok : lowerGraph (language := sliceLanguage slice) dst = .ok memory) :
+    memory.CheckpointRefinement (language := sliceLanguage slice) src := by
+  have hWF2 := h.logicalView_viewWF hWF1
+  intro hSafe1
+  have hSafe2 := h.safe_preserved hWF1 hSafe1
+  have hCorr := slice_lowerGraph_correspondence ok hWF2 hSafe2
+  refine ⟨{
+    related := fun p1 q => ∃ p2, ValidBlocks dst p2 ∧
+      (Interfaces.MIR.Execution (language := sliceLanguage slice)).finite dst p2 ∧
+      projectState proj p2 = p1 ∧ Related memory p2 q
+    rank := fun _ q => stutterRank memory q
+    targetInitial := fun q hq => by
+      obtain ⟨p2, hp2Init, hRel⟩ := hCorr.initial q hq
+      have hInitEq := (mir_initial_iff dst p2).mp hp2Init
+      have hvb2 : ValidBlocks dst p2 := hInitEq ▸ (h.entryState_project hWF1).2
+      refine ⟨projectState proj p2, ?_, p2, hvb2, ⟨p2, hp2Init, .nil _⟩, rfl, hRel⟩
+      exact (mir_initial_iff src _).mpr (hInitEq ▸ (h.entryState_project hWF1).1)
+    targetAdvance := fun p1 q q' _ hq hR tick => by
+      obtain ⟨p2, hvb2, hFin2, rfl, hRel⟩ := hR
+      rcases hCorr.matchStep hFin2 hq hRel tick with ⟨p2', hStep2, hRel'⟩ | ⟨hRel', hDec⟩
+      · obtain ⟨hStep1, hvb2'⟩ := h.step_forward hvb2 hStep2
+        exact .inl ⟨projectState proj p2, projectState proj p2', .nil _, hStep1,
+          p2', hvb2', finite_next hFin2 hStep2, rfl, hRel'⟩
+      · exact .inr ⟨⟨p2, hvb2, hFin2, rfl, hRel'⟩, hDec⟩
+    targetFinish := fun p1 q o _ hq hR hObs => by
+      obtain ⟨p2, hvb2, hFin2, rfl, hRel⟩ := hR
+      have hRes2 := hCorr.finish p2 q o hFin2 hq hRel hObs
+      have hRes1 : (Interfaces.MIR.Execution (language := sliceLanguage slice)).result src (projectState proj p2) o :=
+        (mir_result_iff src _ o).mpr ((h.hostedResult_eq hvb2).symm.trans ((mir_result_iff dst p2 o).mp hRes2))
+      refine ⟨projectState proj p2, .nil _, hRes1, ?_⟩
+      rw [← h.trace_eq hvb2]
+      have hDstRes := Interfaces.Memory.matchingResult_result hObs
+      with_unfolding_all
+        change p2.effects.map _ ++ (Option.map _ _).getD [] =
+          q.effects.map _ ++ (Option.map _ _).getD []
+        rw [hRes2, hDstRes, hRel.effects]
+  }, ?_⟩
+  rintro p1 q _ _ ⟨p2, _, _, rfl, hRel⟩
+  exact ⟨representsCheckpoint_projectState proj hRel.representation, hRel.effects⟩
 
 /-! ### 6. Production `lowerMemory` pass and universal registered validation -/
 
@@ -4545,8 +4558,8 @@ theorem lowerMemory_error_impossible_of_wf {slice : Slice} {profile : Profile}
   rw [hOk] at hErr
   cases hErr
 
-/-- Full `LowersMemory` refinement and step-correspondence contract (`ISS-0119`, `ISS-0125`)
-for every `MIR.HandoffWF` program lowered by `lowerMemory`. -/
+/-- Full `LowersMemory` contract (`ISS-0119`) for every `MIR.HandoffWF` program lowered by
+`lowerMemory`. -/
 theorem lowerMemory_lowersMemory {slice : Slice} {profile : Profile}
     {mir : MIR (sliceLoweringLanguage slice) profile}
     {memory : Interfaces.Memory (sliceLoweringLanguage slice) profile}
@@ -4569,6 +4582,30 @@ theorem lowerMemory_lowersMemory {slice : Slice} {profile : Profile}
       obtain ⟨proj, hCov⟩ := MIRCovering.of_handoffWF hWF
       exact hCov.compose_lowersMemory hWF.1 hSpec
 
+/-- The checkpoint refinement behind `lowerMemory_lowersMemory`: an internal proof technique
+of the lowering, consumed by the reachable-state corollaries below. -/
+theorem lowerMemory_checkpointRefinement {slice : Slice} {profile : Profile}
+    {mir : MIR (sliceLoweringLanguage slice) profile}
+    {memory : Interfaces.Memory (sliceLoweringLanguage slice) profile}
+    (hWF : mir.HandoffWF (language := sliceLanguage slice))
+    (ok : lowerMemory mir = .ok memory) :
+    memory.CheckpointRefinement (language := sliceLanguage slice) mir := by
+  unfold lowerMemory at ok
+  cases hFast : lowerGraph (language := sliceLanguage slice) mir with
+  | ok mFast =>
+    rw [hFast] at ok
+    cases Except.ok.inj ok
+    exact slice_lowerGraph_checkpointRefinement hFast hWF.1
+  | error _ =>
+    rw [hFast] at ok
+    cases hSpec : lowerGraph (language := sliceLanguage slice) (specializeMIR mir) with
+    | error _ => rw [hSpec] at ok; cases ok
+    | ok mSpec =>
+      rw [hSpec] at ok
+      cases Except.ok.inj ok
+      obtain ⟨proj, hCov⟩ := MIRCovering.of_handoffWF hWF
+      exact hCov.compose_checkpointRefinement hWF.1 hSpec
+
 /-- Handoff invariants for `lowerMemory`: frozen `Memory.HandoffWF`, `RetainsTypedRoots`,
 and `mutableLocals` preservation on every `MIR.HandoffWF` input. -/
 theorem lowerMemory_handoff {slice : Slice} {profile : Profile}
@@ -4581,8 +4618,9 @@ theorem lowerMemory_handoff {slice : Slice} {profile : Profile}
     ⟨lowerMemory_instructionsFormed hWF hWF.promotionWF.1 ok,
      lowerMemory_virtualParamsWF hWF hWF.promotionWF.2.1 ok,
      lowerMemory_definitelyBound hWF hWF.promotionWF.2.2.1 ok, lowerMemory_promotionPlacesWF hWF ok,
-     fun _ _ _ table virtual =>
-       slice_promotionSound_virtual_copy (lowerMemory_lowersMemory hWF ok).2.2.2.2.2.1 table virtual⟩
+     (virtualRootsCopy_iff_mem (lowerMemory_lowersMemory hWF ok).2.2.2.2.2.2.2.2.1).mpr
+       fun _ _ _ table virtual =>
+         slice_promotionSound_virtual_copy (lowerMemory_lowersMemory hWF ok).2.2.2.2.2.1 table virtual⟩
   unfold lowerMemory at ok
   cases hFast : lowerGraph (language := sliceLanguage slice) mir with
   | ok mFast =>
@@ -4645,7 +4683,8 @@ theorem lowerMemory_reachable_represents_resident {slice : Slice} {profile : Pro
       memory.RepresentsCheckpoint p q ∧
       memory.ZeroUnbacked q ∧
       p.effects = q.effects :=
-  LowersMemory.reachable_represents_resident (lowerMemory_lowersMemory hWF ok) safe q reached
+  CheckpointRefinement.reachable_represents_resident (lowerMemory_checkpointRefinement hWF ok) safe q
+    reached
 
 /-- Connecting `lowerMemory` to U02's `ReturnAt.exhausted_iff` and suspended-caller
 resident-handle preservation at every reachable return checkpoint. -/
@@ -4667,7 +4706,8 @@ theorem lowerMemory_reachable_return_exhausted_iff {slice : Slice} {profile : Pr
         { q with resourceExhausted := true } .resourceExhausted) ↔
       (∃ ceiling, memory.ParamsValid caller.destination.toList vs resume ceiling) ∧
         ¬ memory.ParamSpaceFits caller.destination.toList resume) :=
-  LowersMemory.reachable_return_exhausted_iff (lowerMemory_lowersMemory hWF ok) safe reached ret
+  LowersMemory.reachable_return_exhausted_iff (lowerMemory_lowersMemory hWF ok)
+    (lowerMemory_checkpointRefinement hWF ok) safe reached ret
 
 end Concrete.Memory.Validate
 

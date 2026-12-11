@@ -1,4 +1,3 @@
-import Concrete.SealedEquations.Interfaces.Contracts
 import Concrete.Validation.RegisterFormation
 import Concrete.BIR.Build
 import ConcreteChecks.StageInterfaces.Backends
@@ -220,8 +219,8 @@ example :
       ⟨tabProject, ssa.entry, ssa.signatures,
         [(earlyEntry, [], singleBlockGraph (.jump ⟨⟨0⟩, []⟩) [])], [], #[], [], []⟩
     let edge := (registry {literalReturnPasses with buildBIR := fun _ => .ok bir}).buildBIR
-    ssa.frameSlots = 0 ∧ edge.inputInvariant ssa ∧ edge.outputInvariant bir ∧
-      edge.run ssa = .ok bir ∧ edge.success ssa bir := by
+    ssa.frameSlots = 0 ∧ edge.inputInvariant (ssa, 0) ∧ edge.outputInvariant bir ∧
+      edge.run (ssa, 0) = .ok bir ∧ edge.success (ssa, 0) bir := by
   intro ssa bir edge
   have ssaWF : ssa.WF (language := earlyFixtureLanguage) :=
     (Concrete.SSA.checkHandoff_iff _).mp (by decide +kernel)

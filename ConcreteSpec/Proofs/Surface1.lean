@@ -1,3 +1,5 @@
+import ConcreteSpec.Spec.Observation
+import ConcreteSpec.Spec.Transition
 import ConcreteSpec.Spec.GrammarVocab
 import ConcreteSpec.Proofs.Slice1
 import ConcreteSpec.Spec.Basics
@@ -10,9 +12,10 @@ import ConcreteSpec.Spec.Slice1Semantics
 import ConcreteSpec.Spec.Slice1Syntax
 import ConcreteSpec.Spec.Surface0
 import ConcreteSpec.Surface1
+import ConcreteSpec.Surface1Elaboration
+import ConcreteSpec.Proofs.Surface1Preparation
 import ConcreteSpec.Proofs.Surface0
 import ConcreteSpec.Proofs.Checker
-import ConcreteSpec.Proofs.Observe
 import ConcreteSpec.Proofs.Rep
 import ConcreteSpec.Spec.Exec
 
@@ -33,46 +36,59 @@ theorem sourcePermitted_iff {src : SourceProgram} {out : Elaborated}
   simpa [SourcePermitted, h] using check_iff out.core
 
 /-- R-0588 at the source-to-Core boundary. The source's checked elaboration terminates
-within its straight-line fuel budget, preserves the final written abort site. Each conclusion holds with every larger budget. -/
+within its straight-line fuel budget, returning a code or reaching the final written abort at its
+site. Each conclusion holds with every larger budget. -/
 theorem admitted_behaviour {bytes : ByteArray} {out : Elaborated} (h : Admitted bytes out) :
     ∀ fuel ≥ out.core.body.length + 1,
-      (∃ code, code < 256 ∧ run out.core fuel = .exit code) ∨
+      (∃ code, run out.core fuel = .done (.returned code)) ∨
       ∃ site span, out.core.ending = .abort site ∧
         WrittenAbort bytes out span ∧ out.sites.getLast? = some (site, span) ∧
-        run out.core fuel = .aborted site := by
+        out.sites.lookup site = some span ∧ run out.core fuel = .done (.trapped .abort site) := by
   intro fuel enough
   obtain ⟨o, hexec, hresult⟩ := checked_finishes h.2
   have runAtFuel : run out.core fuel = o :=
     runBody_mono (exec_complete hexec) (exec_ne_outOfFuel hexec) fuel enough
   rcases hresult with ⟨code, rfl⟩ | ⟨site, hs, rfl⟩
-  · exact .inl ⟨code, runBody_exit_u8 h.2.2 .nil fuel code runAtFuel, runAtFuel⟩
+  · exact .inl ⟨code, runAtFuel⟩
   · obtain ⟨tokens, ast, hlex, hderive, helab⟩ := h.1
-    obtain ⟨span, hwritten, hspan⟩ := elaborate_abort helab hs
-    exact .inr ⟨site, span, hs, ⟨tokens, ast, hlex, hderive, helab, hwritten⟩, hspan, runAtFuel⟩
+    obtain ⟨span, statement, hwritten, hspan, hlookup⟩ :=
+      Proofs.Surface1Preparation.elaborate_abort helab hs
+    exact .inr ⟨site, span, hs, ⟨tokens, ast, hlex, hderive, helab, statement, hwritten⟩, hspan,
+      hlookup, runAtFuel⟩
 
 /-- At the admitted boundary, the specified abort is reached with any sufficient fuel.
 The converse recovers the Core terminator from the outcome. -/
 theorem admitted_abort_exact {bytes : ByteArray} {out : Elaborated} (h : Admitted bytes out)
     {fuel : Nat} (enough : out.core.body.length + 1 ≤ fuel) (site : SiteId) :
-    run out.core fuel = .aborted site ↔ out.core.ending = .abort site := by
+    run out.core fuel = .done (.trapped .abort site) ↔ out.core.ending = .abort site := by
   refine ⟨runBody_abort_site, ?_⟩
   intro hend
-  obtain ⟨_, _, _, _, hrun⟩ := runBody_reaches_finish h.2.2 Corr.nil fuel enough
+  obtain ⟨_, _, _, _, hrun⟩ := runBody_reaches_finish h.2.2 Corr.nil fuel 0 enough
   change run out.core fuel = _ at hrun
   simpa [hend, finish] using hrun
 
-/-- The hosted observation preserves normal status or the exact abort site on descriptor 2. -/
+/-- The hosted observation preserves the returned status with empty stderr, or the exact abort
+site with its canonical trap line on descriptor 2 at the written location. -/
 theorem admitted_process_result {bytes : ByteArray} {out : Elaborated} (h : Admitted bytes out)
     (path : SourcePath) {fuel : Nat} (enough : out.core.body.length + 1 ≤ fuel) :
-    (∃ code, code < 256 ∧ run out.core fuel = .exit code ∧
-      processResult path out (run out.core fuel) = some ⟨code, ByteArray.empty, ByteArray.empty⟩) ∨
+    (∃ code : Fin 256, run out.core fuel = .done (.returned code) ∧
+      processResult path out (run out.core fuel) = some ⟨code.val, ByteArray.empty, ByteArray.empty⟩) ∨
     ∃ site span, WrittenAbort bytes out span ∧ out.sites.getLast? = some (site, span) ∧
-      run out.core fuel = .aborted site ∧
+      run out.core fuel = .done (.trapped .abort site) ∧
       processResult path out (run out.core fuel) =
-        some ⟨134, ByteArray.empty, (abortLine path span site).toUTF8⟩ := by
-  rcases admitted_behaviour h fuel enough with ⟨code, hrange, hrun⟩ | ⟨site, span, _, hwritten, hs, hrun⟩
-  · exact .inl ⟨code, hrange, hrun, by simp [hrun, processResult]⟩
-  · exact .inr ⟨site, span, hwritten, hs, hrun, by simp [hrun, hs, processResult]⟩
+        some ⟨134, ByteArray.empty, (Transition.renderTrapLine .abort
+          ⟨site, ⟨path.render.text, span.line, span.column⟩⟩).toUTF8⟩ := by
+  rcases admitted_behaviour h fuel enough with ⟨code, hrun⟩ |
+      ⟨site, span, _, hwritten, hs, hlookup, hrun⟩
+  · refine .inl ⟨code, hrun, ?_⟩
+    rw [hrun]
+    simp only [processResult, Observe.observe, Transition.projectObservation, ↓reduceIte,
+      Option.bind_some, ProcessResult.ofObservation, UInt8.toNat_ofNat_of_lt' code.isLt]
+  · refine .inr ⟨site, span, hwritten, hs, hrun, ?_⟩
+    rw [hrun]
+    simp only [processResult, Observe.observe, Transition.projectObservation, ↓reduceIte,
+      Elaborated.resolveSite, hlookup, Option.map_some, Option.bind_some, ProcessResult.ofObservation]
+    rfl
 
 /-- Each empty struct has zero payload bytes. Its declared type remains the key for decoding
 those bytes, recovering the nominal value. -/
@@ -333,23 +349,43 @@ private theorem validPieces (f : Fixture) : Valid (pieces f) := by
 private def location (f : Fixture) (i : Nat) : Span :=
   ((tokens {} (pieces f))[i]?.map Token.span).getD ⟨0, 0, 1, 1, ⟨0⟩⟩
 
-private def bindingAst (span : Span) : Statement := .bind "t" (.typed sTy) (.construct "S") span
-private def consumeAst (name : String) (span : Span) : Statement := .bind "S" .destructure (.move name) span
+private def sp (f : Fixture) (i : Nat) : Span := location f i
+
+private def structS (f : Fixture) : Decl := ⟨"S", sp f 1, extent (sp f 0) (sp f 3)⟩
+
+/-- `let t: S = S {};` written at tokens 11 through 19. -/
+private def bindingAst (f : Fixture) : Statement :=
+  .bind "t" (.typed sTy (sp f 14)) (.construct "S" (sp f 16) (extent (sp f 16) (sp f 18))) (sp f 12)
+    (extent (sp f 16) (sp f 18)) (extent (sp f 11) (sp f 19))
+
+/-- `let S {} = move name;` written at tokens `start` through `start + 7`. -/
+private def consumeAst (f : Fixture) (start : Nat) (name : String) : Statement :=
+  .bind "S" (.destructure (sp f (start + 3))) (.move name (sp f (start + 5)) (sp f (start + 6)))
+    (sp f (start + 1)) (extent (sp f (start + 5)) (sp f (start + 6))) (extent (sp f start) (sp f (start + 7)))
+
+/-- `abort();` written at tokens `i` through `i + 3`. -/
+private def abortAst (f : Fixture) (i : Nat) : Statement :=
+  .call "abort" (sp f i) (extent (sp f i) (sp f (i + 3)))
 
 def ast : Fixture → SourceProgram
-  | .component => ⟨["S"], "main",
-      [bindingAst (location .component 12),
-       .bind "u" (.typed sTy) (.move "t") (location .component 21),
-       consumeAst "u" (location .component 29),
-       .ret (.add (.integer 20 none) (.integer 22 none) (location .component 38))]⟩
-  | .consumedAbort => ⟨["S"], "main",
-      [bindingAst (location .consumedAbort 12),
-       consumeAst "t" (location .consumedAbort 21),
-       .call "abort" (location .consumedAbort 28)]⟩
-  | .unusedAbort => ⟨["S"], "main",
-      [bindingAst (location .unusedAbort 12),
-       .call "abort" (location .unusedAbort 20)]⟩
-  | .ordinary134 => ⟨[], "main", [.ret (.integer 134 none)]⟩
+  | .component => ⟨[structS .component], "main", sp .component 5,
+      [bindingAst .component,
+       .bind "u" (.typed sTy (sp .component 23)) (.move "t" (sp .component 25) (sp .component 26))
+         (sp .component 21) (extent (sp .component 25) (sp .component 26))
+         (extent (sp .component 20) (sp .component 27)),
+       consumeAst .component 28 "u",
+       .ret (.add (.integer 20 none (sp .component 37)) (.integer 22 none (sp .component 39))
+           (sp .component 38))
+         (extent (sp .component 37) (sp .component 39)) (extent (sp .component 36) (sp .component 40))],
+      sp .component 41⟩
+  | .consumedAbort => ⟨[structS .consumedAbort], "main", sp .consumedAbort 5,
+      [bindingAst .consumedAbort, consumeAst .consumedAbort 20 "t", abortAst .consumedAbort 28],
+      sp .consumedAbort 32⟩
+  | .unusedAbort => ⟨[structS .unusedAbort], "main", sp .unusedAbort 5,
+      [bindingAst .unusedAbort, abortAst .unusedAbort 20], sp .unusedAbort 24⟩
+  | .ordinary134 => ⟨[], "main", sp .ordinary134 1,
+      [.ret (.integer 134 none (sp .ordinary134 8)) (sp .ordinary134 8)
+        (extent (sp .ordinary134 7) (sp .ordinary134 9))], sp .ordinary134 10⟩
 
 private theorem parsed (f : Fixture) : Derives (tokens {} (pieces f)) (ast f) := by
   let sp := location f
@@ -357,21 +393,21 @@ private theorem parsed (f : Fixture) : Derives (tokens {} (pieces f)) (ast f) :=
   have bind rest body (h : BodyDerives rest body) :=
     BodyDerives.bind (name := "t") (sp 11) (sp 12) (sp 15) (sp 19)
       (.typed (sp 13) (.struct "S" (sp 14)))
-      (.expr (.construct "S" (sp 16) (sp 17) (sp 18)) (.nil _)) h
+      (.expr (.construct "S" (sp 16) (sp 17) (sp 18)) (.nil _ _)) h
   have consume (start : Nat) (name : String) rest body (h : BodyDerives rest body) :=
     BodyDerives.bind (name := "S") (sp start) (sp (start + 1)) (sp (start + 4)) (sp (start + 7))
       (.destructure (sp (start + 2)) (sp (start + 3)))
-      (.expr (.move name (sp (start + 5)) (sp (start + 6))) (.nil _)) h
+      (.expr (.move name (sp (start + 5)) (sp (start + 6))) (.nil _ _)) h
   have abort (i : Nat) :=
     BodyDerives.call (name := "abort") (sp i) (sp (i + 1)) (sp (i + 2)) (sp (i + 3)) .nil
   cases f with
   | component =>
     have ret := BodyDerives.ret (sp 36) (sp 40)
-      (.expr (.integer 20 none (sp 37)) (.more (site := sp 38) (.integer 22 none (sp 39)) (.nil _)))
+      (.expr (.integer 20 none (sp 37)) (.more (site := sp 38) (.integer 22 none (sp 39)) (.nil _ _)))
       .nil
     have take := BodyDerives.bind (name := "u") (sp 20) (sp 21) (sp 24) (sp 27)
       (.typed (sp 22) (.struct "S" (sp 23)))
-      (.expr (.move "t" (sp 25) (sp 26)) (.nil _)) (consume 28 "u" _ _ ret)
+      (.expr (.move "t" (sp 25) (sp 26)) (.nil _ _)) (consume 28 "u" _ _ ret)
     exact Derives.program "main" (sp 4) (sp 5) (sp 6) (sp 7) (sp 8) (sp 9) (sp 10) (sp 41)
       structDecl (bind _ _ take)
   | consumedAbort =>
@@ -382,7 +418,7 @@ private theorem parsed (f : Fixture) : Derives (tokens {} (pieces f)) (ast f) :=
       structDecl (bind _ _ (abort 20))
   | ordinary134 =>
     exact Derives.program "main" (sp 0) (sp 1) (sp 2) (sp 3) (sp 4) (sp 5) (sp 6) (sp 10)
-      .nil (.ret (sp 7) (sp 9) (.expr (.integer 134 none (sp 8)) (.nil _)) .nil)
+      .nil (.ret (sp 7) (sp 9) (.expr (.integer 134 none (sp 8)) (.nil _ _)) .nil)
 
 private def result (f : Fixture) : Elaborated :=
   (elaborate (ast f)).getD ⟨⟨[], [], .ret (.int .u8 0)⟩, [], []⟩
@@ -400,7 +436,7 @@ private theorem admittedFixture (f : Fixture) (h : check (result f).core = true)
 
 theorem component_returns_42 :
     Admitted (bytes (pieces .component)) (result .component) ∧
-      run (result .component).core 5 = .exit 42 :=
+      run (result .component).core 5 = .done (.returned 42) :=
   ⟨admittedFixture .component (by decide), by decide⟩
 
 private def mainPath : SourcePath :=
@@ -416,12 +452,13 @@ fn main() -> u8 {
 }"#.toUTF8.data :=
   rfl
 
+/-- The abort's site is its written slot: Core position 2, after the two bindings. -/
 theorem consumed_abort_observed :
     Admitted (bytes (pieces .consumedAbort)) (result .consumedAbort) ∧
-      run (result .consumedAbort).core 3 = .aborted abortSite ∧
+      run (result .consumedAbort).core 3 = .done (.trapped .abort ⟨2⟩) ∧
       processResult mainPath (result .consumedAbort)
         (run (result .consumedAbort).core 3) =
-      some ⟨134, ByteArray.empty, "concrete: trap: abort at src/main.con:5:3 (site 0)\n".toUTF8⟩ :=
+      some ⟨134, ByteArray.empty, "concrete: trap: abort at src/main.con:5:3 (site 2)\n".toUTF8⟩ :=
   ⟨admittedFixture .consumedAbort (by decide), by decide, rfl⟩
 
 theorem unused_abort_source_refused :
@@ -437,92 +474,106 @@ theorem unused_abort_source_refused :
 theorem ordinary_134_observed :
     Admitted (bytes (pieces .ordinary134)) (result .ordinary134) ∧
       processResult mainPath (result .ordinary134) (run (result .ordinary134).core 1) =
-        some ⟨134, ByteArray.empty, ByteArray.empty⟩ :=
-  ⟨admittedFixture .ordinary134 (by decide), rfl⟩
+        some ⟨134, ByteArray.empty, ByteArray.empty⟩ := by
+  have hrun : run (result .ordinary134).core 1 = .done (.returned 134) := by decide
+  exact ⟨admittedFixture .ordinary134 (by decide), by rw [hrun]; rfl⟩
 
-theorem nonempty_payload_outside_slice (a b c d e f g : Span) (names : List String) :
+theorem nonempty_payload_outside_slice (a b c d e f g : Span) (names : List Decl) :
     ¬ DeclsDerive [⟨.fixed .struct_, a⟩, ⟨.name "S", b⟩, ⟨.fixed .lbrace, c⟩,
       ⟨.name "x", d⟩, ⟨.fixed .colon, e⟩, ⟨.fixed .u8, f⟩, ⟨.fixed .rbrace, g⟩] names := by
   intro h
   cases h
 
 private def span : Span := ⟨0, 5, 1, 1, ⟨0⟩⟩
-private def takeS : Statement := consumeAst "t" span
-private def ret : Statement := .ret (.integer 0 none)
-private def callAbort : Statement := .call "abort" span
+
+/-- A written program whose locations all sit at `span`; only names and structure matter to
+`SourcePermitted`. -/
+private def program (decls : List String) (body : List Statement) : SourceProgram :=
+  ⟨decls.map (⟨·, span, span⟩), "main", span, body, span⟩
+
+private def int (n : Nat) : Expr := .integer n none span
+private def bind (name : String) (tail : LetTail) (rhs : Expr) : Statement :=
+  .bind name tail rhs span span span
+private def typed (ty : Ty) : LetTail := .typed ty span
+private def destructureTail : LetTail := .destructure span
+private def retAst (rhs : Expr) : Statement := .ret rhs span span
+private def call (name : String) : Statement := .call name span span
+private def bindingS : Statement := bind "t" (typed sTy) (.construct "S" span span)
+private def takeS : Statement := bind "S" destructureTail (.move "t" span span)
+private def ret : Statement := retAst (int 0)
 
 def consumeThenAbortInput : SourceProgram :=
-  ⟨["S"], "main", [bindingAst span, takeS, callAbort]⟩
+  program ["S"] [bindingS, takeS, call "abort"]
 
 theorem consumeThenAbort : SourcePermitted consumeThenAbortInput := by decide
 
 def freshDestructuringInput : SourceProgram :=
-  ⟨["S"], "main", [.bind "S" .destructure (.construct "S") span, ret]⟩
+  program ["S"] [bind "S" destructureTail (.construct "S" span span), ret]
 
 theorem freshDestructuring : SourcePermitted freshDestructuringInput := by decide
 
 def wildcardCopyInput : SourceProgram :=
-  ⟨[], "main", [.bind "_" (.typed u8) (.integer 1 none) span, ret]⟩
+  program [] [bind "_" (typed u8) (int 1), ret]
 
 theorem wildcardCopy : SourcePermitted wildcardCopyInput := by decide
 
 def overflowInput : SourceProgram :=
-  ⟨[], "main", [.ret (.add (.integer 200 none) (.integer 56 none) span)]⟩
+  program [] [retAst (.add (int 200) (int 56) span)]
 
 theorem overflow : ¬ SourcePermitted overflowInput := by decide
 
 def liveLinearAtReturnInput : SourceProgram :=
-  ⟨["S"], "main", [bindingAst span, ret]⟩
+  program ["S"] [bindingS, ret]
 
 theorem liveLinearAtReturn : ¬ SourcePermitted liveLinearAtReturnInput := by decide
 
 def codeAfterAbortInput : SourceProgram :=
-  ⟨[], "main", [callAbort, ret]⟩
+  program [] [call "abort", ret]
 
 theorem codeAfterAbort : ¬ SourcePermitted codeAfterAbortInput := by decide
 
 def useAfterMoveInput : SourceProgram :=
-  ⟨["S"], "main", [bindingAst span, takeS, takeS, ret]⟩
+  program ["S"] [bindingS, takeS, takeS, ret]
 
 theorem useAfterMove : ¬ SourcePermitted useAfterMoveInput := by decide
 
 def otherCallInput : SourceProgram :=
-  ⟨[], "main", [.call "other" span]⟩
+  program [] [call "other"]
 
 theorem otherCall : ¬ SourcePermitted otherCallInput := by decide
 
 def reservedAbortInput : SourceProgram :=
-  ⟨[], "main", [.bind "abort" (.typed u8) (.integer 1 none) span, .ret (.local "abort")]⟩
+  program [] [bind "abort" (typed u8) (int 1), retAst (.local "abort" span)]
 
 theorem reservedAbort : ¬ SourcePermitted reservedAbortInput := by decide
 
 def localCannotShadowStructInput : SourceProgram :=
-  ⟨["S"], "main", [.bind "S" (.typed u8) (.integer 1 none) span, .ret (.local "S")]⟩
+  program ["S"] [bind "S" (typed u8) (int 1), retAst (.local "S" span)]
 
 theorem localCannotShadowStruct : ¬ SourcePermitted localCannotShadowStructInput := by decide
 
 def nominalMismatchInput : SourceProgram :=
-  ⟨["S", "T"], "main", [.bind "T" .destructure (.construct "S") span, ret]⟩
+  program ["S", "T"] [bind "T" destructureTail (.construct "S" span span), ret]
 
 theorem nominalMismatch : ¬ SourcePermitted nominalMismatchInput := by decide
 
 def wildcardLinearInput : SourceProgram :=
-  ⟨["S"], "main", [.bind "_" (.typed sTy) (.construct "S") span, ret]⟩
+  program ["S"] [bind "_" (typed sTy) (.construct "S" span span), ret]
 
 theorem wildcardLinear : ¬ SourcePermitted wildcardLinearInput := by decide
 
 def bareLinearReadInput : SourceProgram :=
-  ⟨["S"], "main", [bindingAst span, .bind "S" .destructure (.local "t") span, ret]⟩
+  program ["S"] [bindingS, bind "S" destructureTail (.local "t" span), ret]
 
 theorem bareLinearRead : ¬ SourcePermitted bareLinearReadInput := by decide
 
 def moveCopyInput : SourceProgram :=
-  ⟨[], "main", [.bind "t" (.typed u8) (.integer 1 none) span, .ret (.move "t")]⟩
+  program [] [bind "t" (typed u8) (int 1), retAst (.move "t" span span)]
 
 theorem moveCopy : ¬ SourcePermitted moveCopyInput := by decide
 
 def nonSliceTypeInput : SourceProgram :=
-  ⟨[], "main", [.bind "_" (.typed (.scalar (.int .u16))) (.integer 1 none) span, ret]⟩
+  program [] [bind "_" (typed (.scalar (.int .u16))) (int 1), ret]
 
 theorem nonSliceType : ¬ SourcePermitted nonSliceTypeInput := by decide
 

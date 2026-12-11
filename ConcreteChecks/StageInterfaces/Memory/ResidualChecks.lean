@@ -49,7 +49,7 @@ private def residualObserved (project : Project) : Observation :=
   .trapped 134 .divisionByZero testOrigin.lexical
     (trapDiagnostic project .divisionByZero testOrigin.operation testOrigin.lexical)
 
-private def residualRuntime (project : Project) : Concrete.Contracts.Observation :=
+private def residualRuntime (project : Project) : ConcreteSpec.Transition.Observation :=
   .trapped 134 .divisionByZero
     ⟨⟨testOrigin.operation.id⟩, ⟨"", testOrigin.lexical.line, testOrigin.lexical.col⟩⟩
     (residualObserved project).stderr

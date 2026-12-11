@@ -250,14 +250,14 @@ def llvmModuleBehaviors {Env : Type} {profile : Concrete.ImageTheorem.Profile}
     (∀ e ∈ n.llvmModule.trace (llvmModules output) q, n.llvmModule.permitted (llvmModules output) e) ∧
     ∃ behavior, llvmBehaviors (E := Empty) output.packageBytes behavior ∧
       match behavior with
-      | .terminates _ trace => Concrete.Contracts.TracePrefix (n.llvmModule.trace (llvmModules output) q) trace
-      | .diverges trace => ∃ i, Concrete.Contracts.TracePrefix (n.llvmModule.trace (llvmModules output) q) (trace i)
+      | .terminates _ trace => ConcreteSpec.Transition.TracePrefix (n.llvmModule.trace (llvmModules output) q) trace
+      | .diverges trace => ∃ i, ConcreteSpec.Transition.TracePrefix (n.llvmModule.trace (llvmModules output) q) (trace i)
       | .wrong => True) ∧
   (∀ q o, n.llvmModule.finite (llvmModules output) q → n.llvmModule.result (llvmModules output) q o →
     llvmBehaviors (E := Empty) output.packageBytes (.terminates o (n.llvmModule.trace (llvmModules output) q))) ∧
   (∀ run, n.llvmModule.diverges (llvmModules output) run → ∃ trace,
     llvmBehaviors (E := Empty) output.packageBytes (.diverges trace) ∧
-    Concrete.Contracts.SameInfiniteTrace (fun i => n.llvmModule.trace (llvmModules output) (run i)) trace) ∧
+    ConcreteSpec.Transition.SameInfiniteTrace (fun i => n.llvmModule.trace (llvmModules output) (run i)) trace) ∧
   (∀ q, n.llvmModule.stuck (llvmModules output) q → llvmBehaviors (E := Empty) output.packageBytes .wrong)
 
 def llvmPremises {Env : Type} {profile : Concrete.ImageTheorem.Profile}
@@ -312,7 +312,7 @@ def llvmSourceModules (passes : CheckerBundle) (_route : Route)
           ConcreteSpec.Slice0Source.Execution.trace (run.input.project, program) p = trace
       | .diverges trace => ∃ source,
           ConcreteSpec.Slice0Source.Execution.diverges (run.input.project, program) source ∧
-          Concrete.Contracts.SameInfiniteTrace
+          ConcreteSpec.Transition.SameInfiniteTrace
             (fun i => ConcreteSpec.Slice0Source.Execution.trace (run.input.project, program) (source i)) trace
       | .wrong => False
 
@@ -1931,7 +1931,7 @@ def widenedSourceGap : Concrete.Premises.NativeLinkStatement .llvm := fun passes
       | .terminates o trace => ∃ p, src.finite a p ∧ src.safe a p ∧
           (∀ e ∈ trace, src.permitted a e) ∧ src.result a p o ∧ src.trace a p = trace
       | .diverges trace => ∃ run, src.diverges a run ∧
-          Concrete.Contracts.SameInfiniteTrace (fun i => src.trace a (run i)) trace
+          ConcreteSpec.Transition.SameInfiniteTrace (fun i => src.trace a (run i)) trace
       | .wrong => False
 
 /-- A gap statement that ignores its bundle and run and states ISS-0156 at every run of the

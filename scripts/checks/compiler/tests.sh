@@ -177,13 +177,15 @@ if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 && $shard != rows ]]; then
   build native-image-census-exe "$work/native-image-census-exe.log" bounded 1800 lake -d "$census_dir" build
   build native-image-census "$work/native-image-census.log" bounded 300 \
     "$census_dir/.lake/build/bin/native-image-census"
-  # The metering files import the checked program module and, through the work plant below, a
-  # copy of its Work module compiled against the built imports of Work: Lake builds both modules
-  # (with their import closures) and nothing else.
+  # The metering files import the checked program module, the zero-sized discovery module it
+  # meters against the same work budget and, through the work plant below, a copy of the Work
+  # module compiled against the built imports of Work: Lake builds those three modules (with their
+  # import closures) and nothing else.
   metering_program=Concrete.Memory.SSARenamingCheck.Program
+  metering_discovery=Concrete.SSA.ZSTErasure.Discovery
   work_module=Concrete/Memory/SSARenamingCheck/Work
   build ssa-metering-imports "$work/ssa-metering-imports.log" bounded 1800 \
-    lake build "$metering_program" "${work_module//\//.}"
+    lake build "$metering_program" "$metering_discovery" "${work_module//\//.}"
   metering="$work/ssa-metering.lean"
   metering_helper="$work/SSAMeteringFixture.lean"
   cat >"$metering_helper" <<'LEAN'
@@ -191,7 +193,7 @@ def SSAMeteringFixture.traverse (rows : List Nat) := rows.map Nat.succ
 LEAN
   build ssa-metering-helper "$work/ssa-metering-helper.log" bounded 60 \
     lake env lean --root="$work" -o "$work/SSAMeteringFixture.olean" "$metering_helper"
-  printf '%s\n' "import $metering_program" 'import SSAMeteringFixture' >"$metering"
+  printf '%s\n' "import $metering_program" "import $metering_discovery" 'import SSAMeteringFixture' >"$metering"
   cat scripts/checks/compiler/ssa_metering.lean >>"$metering"
   cat >>"$metering" <<'LEAN'
 

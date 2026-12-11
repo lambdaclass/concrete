@@ -2,7 +2,7 @@ import Concrete.Memory.RunLemmas
 
 namespace Concrete.Memory.SSARenaming
 
-open Concrete.Contracts (Semantics Steps SameInfiniteTrace)
+open ConcreteSpec.Transition (Semantics Steps SameInfiniteTrace)
 open Concrete.Interfaces
 open Concrete.Memory (finite_next run_finite run_trace_mono tracePrefix_trans)
 
@@ -308,12 +308,12 @@ theorem ProgRel.divergence {A B E : Type} {source : Semantics A E} {target : Sem
   constructor
   · rintro ⟨n, before⟩
     refine ⟨(points n).time, ?_⟩
-    change Concrete.Contracts.TracePrefix events (target.trace ssa (run (points n).time))
+    change ConcreteSpec.Transition.TracePrefix events (target.trace ssa (run (points n).time))
     exact traces n ▸ before
   · rintro ⟨n, before⟩
     obtain ⟨m, order⟩ := cofinal n
     refine ⟨m, ?_⟩
-    change Concrete.Contracts.TracePrefix events (source.trace memory (points m).state)
+    change ConcreteSpec.Transition.TracePrefix events (source.trace memory (points m).state)
     exact (traces m).symm ▸ tracePrefix_trans before (run_trace_mono infinite order)
 
 /-- A ranked local proof gives finite result reflection, infinite trace

@@ -13,6 +13,9 @@
 #      depends only on the standard axioms: in a copy of the library each `example` becomes a
 #      named declaration (scripts/proofs/lean_lex.py), the copy is built, and its axioms are
 #      collected as E collects a theorem's;
+#   A  the code the compiler runs for a constant of the three libraries is its kernel value: no
+#      `@[csimp]`, `@[implemented_by]` or `@[extern]` substitution outside a reviewed list, read
+#      from the environment (the SSA metering audit reads kernel values);
 #   S  defence in depth, lexical: the library builds with warningAsError and nothing in lakefile.toml
 #      can change that or point the build at other sources; the sources, comments stripped and
 #      string literals kept, never spell sorry, sorryAx, admit, native_decide, +native, an
@@ -311,6 +314,54 @@ printf 'module\n\npublic import Concrete\n\n@[expose] public section\n' > "$TMP/
 W=$(scan_compiler "$TMP/module-compiler.lean"); RC=$?
 [ "$RC" = 0 ] && [ -n "$W" ] && ok "control: the module-system header stays refused in compiler sources" \
   || no "control: a compiler source with a module header passed the compiler scan (rc=$RC): '$W'"
+echo "=== A: compiler substitutions ==="
+# The code the compiler runs for a constant is its kernel value, except for the reviewed
+# substitutions below: the SSA metering audit (scripts/checks/compiler/ssa_metering.lean) reads
+# kernel values, so an unreviewed `@[csimp]`, `@[implemented_by]` or `@[extern]` would make it
+# audit code that does not run. The environment is read, not the spelling, so `attribute [csimp]`
+# and every other way of adding one is covered (S also refuses spelling implemented_by and extern).
+#   csimp  mapSiblingKeys → mapSiblingKeysImpl: the implementation is proved equal
+#          (ConcreteSpec/Spec/Ident.lean, KeyConstruct.mapSiblingKeys_eq), and the metering audit
+#          scans the replacement wherever a root reaches the definition (`dependencies`).
+REVIEWED_SUBSTITUTIONS=$'csimp\tConcreteSpec.Core.KeyConstruct.mapSiblingKeys\tConcreteSpec.Core.KeyConstruct.mapSiblingKeysImpl'
+# substitutions PACKAGE [CONTROL-FILE] → the package's compiler substitution rows
+substitutions() { PROOF_PKG=$1 population attributes ${2:+"$2"}; }
+# unreviewed FILE → the substitution rows of FILE that are not on the reviewed list
+unreviewed() { grep -vxF -f <(printf '%s\n' "$REVIEWED_SUBSTITUTIONS") "$1"; }
+: > "$TMP/substitutions.tsv"
+for pkg in ConcreteSpec ConcreteSpecEvidence Concrete; do
+  substitutions "$pkg" >> "$TMP/substitutions.tsv" \
+    || { no "$pkg compiler substitution enumeration failed"; finish; }
+done
+W=$(unreviewed "$TMP/substitutions.tsv")
+MISSING=$(grep -vxF -f "$TMP/substitutions.tsv" <<<"$REVIEWED_SUBSTITUTIONS")
+[ -z "$W" ] && [ -z "$MISSING" ] \
+  && ok "the compiler substitutions of the three libraries are exactly the reviewed ones" \
+  || no "unreviewed compiler substitutions: $(tr '\t\n' ' |' <<<"$W"); reviewed but absent: $(tr '\t\n' ' |' <<<"$MISSING")"
+# Controls: a substitution declared in a library, by attribute or by a later `attribute`
+# command, is refused by the same comparison. ConcreteSpecControl and ConcreteControl
+# declarations belong to the corresponding package (scripts/proofs/theorems.lean).
+for pkg in ConcreteSpec Concrete; do
+  printf '%s\n' "def ${pkg}Control.slow (n : Nat) : Nat := n" \
+    "def ${pkg}Control.fast (n : Nat) : Nat := n" \
+    "@[csimp] theorem ${pkg}Control.slow_eq : @${pkg}Control.slow = @${pkg}Control.fast := rfl" \
+    "def ${pkg}Control.later (n : Nat) : Nat := n" \
+    "theorem ${pkg}Control.later_eq : @${pkg}Control.later = @${pkg}Control.fast := rfl" \
+    "attribute [csimp] ${pkg}Control.later_eq" \
+    "@[implemented_by ${pkg}Control.fast] def ${pkg}Control.replaced (n : Nat) : Nat := n" \
+    "@[extern \"c_control\"] opaque ${pkg}Control.native : Nat → Nat" > "$TMP/substitution-control.lean"
+  if substitutions "$pkg" "$TMP/substitution-control.lean" > "$TMP/substitution-control.tsv" 2> "$TMP/substitution-control.err"; then
+    W=$(unreviewed "$TMP/substitution-control.tsv")
+    for row in "csimp	${pkg}Control.slow	${pkg}Control.fast" "csimp	${pkg}Control.later	${pkg}Control.fast" \
+        "implemented_by	${pkg}Control.replaced	${pkg}Control.fast" "extern	${pkg}Control.native"; do
+      grep -qxF "$row" <<<"$W" \
+        && ok "control: a $pkg substitution is refused ($(tr '\t' ' ' <<<"$row"))" \
+        || no "control: $pkg substitution '$(tr '\t' ' ' <<<"$row")' was not refused: $(tr '\t\n' ' |' <<<"$W")"
+    done
+  else
+    no "control: $pkg substitution enumeration failed: $(head -3 "$TMP/substitution-control.err" | tr '\n' ' ')"
+  fi
+done
 
 # lake_options LAKEFILE → empty when the specification library builds from ConcreteSpec.lean and
 # ConcreteSpec/ (Lake's defaults: no srcDir, roots or globs) with warningAsError, and nothing can turn

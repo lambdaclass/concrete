@@ -299,6 +299,28 @@ theorem parseStreamFor_derives (parser : ParserEngine earlySharedGrammar)
       cases Except.ok.inj hok
       exact hsurf
 
+/-- Located Slice 1 decoding on a lexed stream. `earlyParser_slice1_decodes` with its token
+order and entry-file premises discharged by the lexer contract (`Lexes.tokensOrdered`,
+`Lexes.tokensInEntry`): an accepted Slice 1 parse of a lexed stream decodes to the unique
+program its tokens derive, and every retained location is an exact interval of the source's
+entry file. -/
+theorem lexed_slice1_decodes (parser : ParserEngine earlySharedGrammar)
+    {source : Source} {stream : TokenStream}
+    {ast : Parsed (earlySharedGrammar.value earlySharedGrammar.start)}
+    (hlex : Concrete.Interfaces.Lexes source stream) (hslice : source.slice = sliceOne)
+    (hrun : (parser.run stream.parserView).2 = some (.ok ast)) :
+    ast.source = source ∧ ∃ tree prog, ast.tree = .inl tree ∧
+      decodeSurface1 tree = some prog ∧
+      (∀ other, ConcreteSpec.Surface1.Derives (surfaceTokens stream) other ↔ other = prog) ∧
+      ∀ s ∈ prog.spans, SpanInFile source.project source.entryFile s := by
+  have hsrc : stream.parserView.source = source := hlex.1
+  have hentry := Concrete.Interfaces.Lexes.tokensInEntry hlex
+  rw [← hsrc] at hentry
+  obtain ⟨hast, rest⟩ := earlyParser_slice1_decodes parser stream.parserView ast
+    (hsrc ▸ hslice) (Concrete.Interfaces.Lexes.tokensOrdered hlex) hentry hrun
+  rw [hast, hsrc] at rest
+  exact ⟨hast.trans hsrc, rest⟩
+
 /-- On a coordinate-valid `ParserView`, any `ParseRefusal` returned by
 `ParserEngine.run` is grammar-level (never `.invalidStream`), transports to a
 `.source` cause with the identical primary span, and matches the engine's exact

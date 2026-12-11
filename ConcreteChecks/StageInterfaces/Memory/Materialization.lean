@@ -328,7 +328,7 @@ private abbrev bindingMIR := MIR.Execution (language := erasureLanguage)
 private abbrev bindingMemory := Memory.Execution (language := erasureLanguage)
   (lang := testLowering) (profile := testProfile)
 
-private def bindingResult : Concrete.Contracts.Observation := .returned 0 ByteArray.empty
+private def bindingResult : ConcreteSpec.Transition.Observation := .returned 0 ByteArray.empty
 
 private theorem bindingMIRTick (project : Project) :
     bindingMIR.step (erasureSource project) storeInitial erasureBound := by
@@ -353,7 +353,9 @@ private theorem materializationReachable (project : Project) (q : bindingMemory.
 set_option maxRecDepth 4096 in
 set_option maxHeartbeats 2000000 in
 example (project : Project) :
-    LowersMemory (language := erasureLanguage) (erasureSource project) (materializedBinding project) := by
+    LowersMemory (language := erasureLanguage) (erasureSource project) (materializedBinding project) ∧
+      (materializedBinding project).CheckpointRefinement (language := erasureLanguage)
+        (erasureSource project) := by
   have static := materializationStatic project
   have hretains : RetainsTypedRoots (erasureSource project) (materializedBinding project) := by
     refine ⟨by simp [erasureSource, shadowMIR], by simp [materializedBinding], ?_, ?_, ?_, ?_⟩
@@ -368,8 +370,8 @@ example (project : Project) :
     cases List.mem_singleton.mp htbl
     cases List.mem_singleton.mp hslot
     decide
-  refine ⟨rfl, rfl, static.1, static.2.1, ⟨rfl, rfl⟩, static.2.2, hretains, hlayouts,
-    (materializedTables project).1, (materializedTables project).2, ?_, ?_⟩
+  refine ⟨⟨rfl, rfl, static.1, static.2.1, ⟨rfl, rfl⟩, static.2.2, hretains, hlayouts,
+    (materializedTables project).1, (materializedTables project).2, ?_⟩, ?_⟩
   · apply matchingRefinement (language := erasureLanguage)
     refine finiteProgressRefines bindingMIR bindingMemory _ _ bindingResult erasureBound
       ⟨storeInitial, by with_unfolding_all rfl, .cons (bindingMIRTick project) (.nil _)⟩
@@ -427,44 +429,9 @@ example (project : Project) :
       refine ⟨⟨materializationRepresents project phase, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
       all_goals cases phase <;> first | rfl | exact ⟨rfl, nofun⟩ | exact List.nodup_nil | exact nofun
 
--- This mutant returns the right value and retains the declaration and layout.
--- The actual checkpoint relation rejects removing the live aggregate.
-set_option maxRecDepth 4096 in
-example (project : Project) :
-    ¬ LowersMemory (language := erasureLanguage) (erasureSource project) (immediateReturn project) := by
-  intro lowers
-  have starts : bindingMIR.initial (erasureSource project) storeInitial := by with_unfolding_all rfl
-  have terminal : bindingMIR.result (erasureSource project) erasureBound bindingResult := by
-    with_unfolding_all rfl
-  have safe : ProgramSafe bindingMIR (erasureSource project) := by
-    intro q stuck
-    obtain ⟨phase, rfl⟩ := reachedPhase bindingMIR (erasureSource project) materializedSourceState false
-      (fun _ h => by with_unfolding_all exact h.symm) (fun p next step => by
-        obtain ⟨finish, _, state⟩ := (materializedSourceExact project p next).mp step.2.1
-        exact ⟨finish, state⟩) stuck.1
-    cases phase
-    · exact stuck.2.1 _ (bindingMIRTick project)
-    · exact stuck.2.2 _ terminal
-  obtain ⟨sim, represents⟩ := lowers.2.2.2.2.2.2.2.2.2.2.2 safe
-  have targetInitial : bindingMemory.initial (immediateReturn project) storeInitial := by with_unfolding_all rfl
-  have targetReach : bindingMemory.finite (immediateReturn project) storeInitial :=
-    ⟨_, targetInitial, .nil _⟩
-  obtain ⟨p, pInitial, related⟩ := sim.targetInitial storeInitial targetInitial
-  have initial : p = storeInitial := by with_unfolding_all exact pInitial
-  rw [initial] at related
-  have observed : bindingMemory.result (immediateReturn project) storeInitial bindingResult := by
-    with_unfolding_all rfl
-  obtain ⟨finish, path, result, _⟩ := sim.targetFinish storeInitial storeInitial bindingResult
-    ⟨_, starts, .nil _⟩ targetReach related observed
-  cases path with
-  | nil =>
-    have absent : none = some bindingResult := by with_unfolding_all exact result
-    cases absent
-  | @cons _ next _ tick _ =>
-    have bound := erasureBindingUnique project next tick.1.2.1
-    have physical := (represents next storeInitial ⟨_, starts, .cons tick.1 (.nil _)⟩
-      targetReach tick.2).1.1
-    rw [bound] at physical
-    exact List.not_mem_nil (physical.2.2.1 storeRoot (List.mem_cons_self ..))
+-- The relaxed `LowersMemory` (the 2026-12-06 reseal) is exercised on the registered
+-- `lowerMemory` output in `D5Memory.immediate_return_lowersMemory`: a graph mutant of that
+-- output returns without beginning the bound root, meets `LowersMemory`, and is refused by the
+-- internal checkpoint refinement.
 
 end StageInterfaceControls
