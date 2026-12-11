@@ -116,6 +116,58 @@ Real machine code and OS execution remain outside the proved endpoints.
 See the [current registered theorem coverage](../../Concrete/README.md#the-source-to-lcb-theorem).
 Run `.lake/build/bin/concrete facts` for the current theorem coverage and premises.
 
+Refusals are covered at the same driver entry. The specification's verdict
+(`Driver.Refusals.Forbids`) is stated over specification relations, not over the registered
+lexer, decoder or Core checker:
+
+* the lexical relation `Surface0.Lexes`;
+* the shared recognition grammar and the slice-0 grammar `Surface0.Derives`;
+* the `Slice0Rules` judgments;
+* surface preparation's translation, `SurfacePreparation.prepareSurface0`;
+* the declarative Core typing judgment, through `Frontend.CoreRefusals.CoreFirst`.
+
+`Driver.Refusals.refusal_sound` classifies every refusal of the production run on either route
+as one of:
+
+* the source is outside the slice-0 domain: its entry file is missing or it selects another
+  slice;
+* the specification forbids it under exactly the reported rule;
+* the scanner's digit limit is exceeded (a resource limit, not a language rule), with the measured
+  digit run, the literal valid through its first digit past the limit, and that digit's span as
+  the reported span;
+* a backend stage refuses a program the front end accepts, with a failure that reports no
+  source cause, as a resource limit, backend policy or a validator refusal.
+
+For a source in the domain, every lexical refusal other than the digit limit, and every parser,
+surface and Core-checker refusal, falls in the second class.
+
+On a fixed route, the specification forbids a source under at most one rule
+(`Driver.Refusals.forbids_unique`): at most one rule per route. The two routes can differ. A
+control in `ConcreteChecks/StageInterfaces/RefusalSpec.lean` shows that
+`fn main() -> u8 { let x: u8 = 200 + 56; return 42; }` is refused and forbidden under
+`AdditionFits@1` alone on the checked route, and under `LocalsUsed@1` alone on the unchecked route,
+which checks the sum at run time. Stage order decides first. Within a stage, the deciding
+violation is:
+
+* at the parser stage, the first out-of-slice event;
+* at surface preparation, the first violation in source order, of which the rule is identified;
+* in Core checking, the first statement without a typing derivation, then the return.
+
+`Driver.Refusals.refusal_complete` shows that a forbidden source is refused under exactly its
+rule, unless the run stops first at the scanner's digit limit. This covers:
+
+* the lexical rule `Lexed@2`;
+* the parser rules `Parsed@1`, `AdmittedProduction@3` and `DecimalLiteral@1`;
+* the surface rules `EntryName@1`, `FreshLocal@1`, `UnreservedLocal@2`, `LocalBound@1`,
+  `ExpectedTypeLiteral@1`, `ReachableBody@1` and `Returns@1`;
+* the Core rules `LiteralTyped@1`, `AdditionFits@1` (checked route) and `LocalsUsed@1`.
+
+The theorems fix the rule. They fix the primary span only for `AdmittedProduction@3` and
+`DecimalLiteral@1`, as the span of the first out-of-slice event
+(`Driver.Refusals.unsupported_refusal_primary`). Manifest refusals precede the driver entry and
+are not covered. `NamedBinding@1` is not counted: the slice-0 grammar has no wildcard binding.
+The [module header](../../Concrete/Driver/Refusals.lean) lists the open links.
+
 CI independently re-checks all theorems of `ConcreteSpec`,
 `ConcreteSpecEvidence` and `Concrete` with con-leche in verified mode and
 nanoda. The [re-check](../../scripts/proofs/external.sh) includes every
