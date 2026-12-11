@@ -170,7 +170,8 @@ of `Arm64.decode`, which has none for `hlt`), hints (`.nop` is `HINT #0`; `.hint
 `SEV`, `PACIASP`, `BTI`), barriers and `CLREX` (`.barrier`), system-register moves (`MRS`, `MSR`:
 `.sysReg`, among them `MRS Xt, DCZID_EL0`), `DC ZVA` (`.dcZva`), and the permanently undefined
 `UDF` (`.udf`). Their vendored semantics fix what Linux and the CPU leave open (a `DC ZVA` block of
-64 bytes and `DCZID_EL0 = 4`, `WFI` as a no-op, `brk` as an exit), so none runs on the vendored
+64 bytes and `DCZID_EL0 = 4`, `WFI` as a no-op, `brk #1` as `.Exited 101` and any other `brk`
+as `.Halted`), so none runs on the vendored
 evaluator unless the allow-list names it. -/
 def systemClass : Instr → Bool
   | .nop | .hint _ | .barrier .. | .sysReg .. | .dcZva _ | .system .. | .udf _ => true

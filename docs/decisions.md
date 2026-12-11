@@ -124,6 +124,21 @@ the Lean definition; the statements are withdrawn, and this list records only wh
   census script's per-target policies and what its `crossCheck` compares; the census's `adrp`
   page map; the decoder plan's step 3; and the entry module's claim about its lemmas. No
   definition or theorem changed.
+- Round 19 (coordinator brief): the decoder plan's `safe` clause states progress through the
+  three `Step` rules (a successor rules out a failed fetch, a refused non-UDF word and an
+  instruction outside `inDomain` other than `svc #0`, and not a UDF word, `svc #0` or a fault) and
+  lists the refused call, the vendored evaluator's faults and a UDF word as separate exclusions;
+  the `decodedAt` documentation says that `svc #0` steps by its own rule; the run controls credit
+  the deterministic stretch to the composed executor `Arm64Run.next`; the overlap controls move
+  `e_entry` with the text, and `ElfControls.overlap_isolated` checks that the reader's rules after
+  the overlap rule accept both inputs and that the text move alone would also break the entry rule;
+  the truncation control is labelled a precedence check; the no-libc proposal and the failed-write
+  controls state that a failed write keeps the prefix already delivered and that the controls'
+  empty-stderr runs are particular runs, and the invalid-word arm reaches `SIGILL` only when its
+  diagnostic does not end the process first; the failed-write step's and `systemClass`'s
+  documentation and the census's length, word-class wording and `mov` control (now
+  `== some .clobbers`) state what they check. New definitions: `ElfControls.laterRulesAccept`, `overlapping`, `armOverlapping`;
+  new theorem: `ElfControls.overlap_isolated`.
 
 <a id="decided-2026-12-10-vendored-import-fidelity"></a>
 ## Decided 2026-12-10 — Vendored definitions under import fidelity

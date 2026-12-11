@@ -26,9 +26,10 @@ Negative controls other than the two reproducers patch a real image's header, or
 another profile or file size, and require the reader's exact verdict: the first refusal
 `parseWith` reaches. A patch can change one field or several, in one row or across rows and
 header fields read by different rules: `extraLoad` and `tls` rewrite a whole row, its type
-included; `tls_duplicate` also changes row 0's type; `armSmallPages` and `arm_align_disagrees`
-move the text row and `e_entry` together. An exact first refusal does not show that no later rule
-would also refuse the input. The two reviewers'
+included; `tls_duplicate` also changes row 0's type; `armSmallPages`, `arm_align_disagrees` and
+the two overlap inputs move the text row and `e_entry` together. An exact first refusal does not
+show that no later rule would also refuse the input; for the overlap controls
+`overlap_isolated` checks that the later rules accept. The two reviewers'
 `AT_PHDR` reproducers are replayed verbatim and refused.
 -/
 
@@ -153,6 +154,29 @@ theorem layout :
   decide +kernel
 
 
+/-- The rules `parseWith` applies after the overlap rule, evaluated with the reader's own functions
+on `header`'s rows: the `PT_PHDR` and `PT_TLS` rows are single, an executable segment's file bytes
+hold `e_entry`, the header table is mapped, the `PT_PHDR` row (if any) matches it, and every
+`PT_TLS` row passes `tlsOk`. Since a control's verdict is the reader's first refusal, the rules
+before the one it names accept; this checks the rules after the overlap rule for the overlap
+controls. -/
+def laterRulesAccept (header : LEBytes) (p : Profile) : Bool :=
+  let field := readLEFrom header.get
+  let phoff := field 32 8
+  let phnum := field 56 2
+  let rs := rows field phoff phnum
+  let loads := rs.filterMap Phdr.load?
+  match single? PT_PHDR rs, single? PT_TLS rs with
+  | .ok phdrRow, .ok tls =>
+    loads.any (fun s => s.executable && s.fileContains (field 24 8)) &&
+      match headerTableAddress phoff (phnum * 56) loads with
+      | some address => phdrRowOk phoff (phnum * 56) address phdrRow && tls.all (tlsOk p loads)
+      | none => false
+  | _, _ => false
+
+/-- The x86-64 overlap control's input: the text row and `e_entry` moved down one page. -/
+def overlapping : LEBytes := patch (patch img (row 2 + 16) 8 0x200540) 24 8 0x200540
+
 /-! ### The controls as tables
 
 Each control is a row: a header (a real image, patched, or a reviewer's synthetic reproducer),
@@ -191,6 +215,8 @@ def headerControls : List Control := [
   { name := "big_endian", header := patch img 5 1 2, verdict := some .notLittleEndian },
   { name := "shared_object", header := patch img 16 2 3, verdict := some (.notExecutable 3) },
   { name := "bad_phentsize", header := patch img 54 2 32, verdict := some .badHeaderSize },
+  -- A precedence check: no program header table fits in a 63-byte file either, so the input
+  -- also breaks the table bound; the size rule refuses first.
   { name := "truncated_file", header := img, fileSize := 63, verdict := some .truncated },
   { name := "table_outside_file", header := img, fileSize := 400,
     verdict := some .badProgramHeaderTable },
@@ -216,10 +242,9 @@ theorem header_controls : headerControls.all Control.holds = true := by decide +
 /-! ### Segment rules -/
 
 def segmentControls : List Control := [
-  -- The text segment moved down one page now shares the read-only segment's page `0x200000`
-  -- (still congruent and aligned, so only the overlap rule refuses it).
-  { name := "overlapping_segments", header := patch img (row 2 + 16) 8 0x200540,
-    verdict := some (.overlap 0 1) },
+  -- The text segment moved down one page now shares the read-only segment's page `0x200000`;
+  -- `e_entry` moves with it, so the rules after the overlap rule accept (`overlap_isolated`).
+  { name := "overlapping_segments", header := overlapping, verdict := some (.overlap 0 1) },
   { name := "writable_text", header := patch img (row 2 + 4) 4 7,
     verdict := some (.badSegment 2 .writableExecutable) },
   -- The last RW segment claims `0x2000` file bytes from offset `0x1140`, past the file's end.
@@ -396,10 +421,26 @@ profile and refuses it as incongruent under the 16 and 64 KiB profiles (`armCont
 def armSmallPages : LEBytes :=
   patch (patch (patch armImg (row 2 + 16) 8 0x201158) (row 2 + 48) 8 0x1000) 24 8 0x201310
 
+/-- The aarch64 overlap control's input: the text row and `e_entry` moved down 64 KiB. -/
+def armOverlapping : LEBytes :=
+  patch (patch armImg (row 2 + 16) 8 0x200158) 24 8 0x200310
+
+/-- **Only the overlap rule refuses the overlap inputs**: the reader's first refusal on each is the
+overlap (`segment_controls`, `arm_controls`), so the rules before it accept, and the rules after it
+accept by this check. Moving the text row alone, `e_entry` left in place, leaves the entry outside
+every executable segment's file bytes, so the entry rule would refuse that input too. -/
+theorem overlap_isolated :
+    laterRulesAccept overlapping x86_64Linux = true ∧
+    laterRulesAccept armOverlapping aarch64Linux = true ∧
+    laterRulesAccept (patch img (row 2 + 16) 8 0x200540) x86_64Linux = false ∧
+    laterRulesAccept (patch armImg (row 2 + 16) 8 0x200158) aarch64Linux = false := by
+  decide +kernel
+
 def armControls : List Control := [
   -- The text segment moved to `0x200158` (still congruent modulo 64 KiB) shares the read-only
-  -- segment's page under every page size.
-  { name := "arm_overlap", header := patch armImg (row 2 + 16) 8 0x200158, fileSize := armSize,
+  -- segment's page under every page size; `e_entry` moves with it, so the rules after the overlap
+  -- rule accept (`overlap_isolated`).
+  { name := "arm_overlap", header := armOverlapping, fileSize := armSize,
     profile := aarch64Linux, verdict := some (.overlap 0 1) },
   { name := "arm_small_pages_4k", header := armSmallPages, fileSize := armSize,
     profile := aarch64Linux, verdict := none },

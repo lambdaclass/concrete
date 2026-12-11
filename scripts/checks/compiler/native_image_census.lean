@@ -266,8 +266,9 @@ def parseTextSections (text : String) : List (Nat × Nat) :=
 
 /-- Cross-check one image's census with objdump's disassembly. Inside the executable sections
 objdump disassembles, the census's instruction addresses and objdump's are the same; at each,
-the census's length equals objdump's parsed length (on x86-64 the number of bytes objdump prints,
-on aarch64 the constant 4, so there it checks nothing), the two agree on whether the word is
+the census's length equals objdump's parsed length (on x86-64 the number of bytes objdump prints;
+on aarch64 the parser assigns 4 to every row, so there it checks only that the census's length is
+4), the two agree on whether the word is
 known, and on aarch64 on whether it is `udf`; the census decodes the file bytes of executable segments outside those sections too
 (padding, and headers a segment maps), which objdump does not print, and none of them may be
 reachable. Returns the form → mnemonics observed, for the per-target functional check, or an error
@@ -298,7 +299,7 @@ def crossCheck (t : Target) (path : FilePath) (c : ImageCensus) :
     let some i := byAddr[l.address]?
       | return .error s!"{path}: objdump has an instruction at {hex l.address} ({l.mnemonic}) where the census has no boundary"
     if i.length != l.length then
-      return .error s!"{path}: at {hex l.address} objdump decodes {l.length} bytes ({l.mnemonic}), the census {i.length} ({i.form})"
+      return .error s!"{path}: at {hex l.address} objdump's parsed length is {l.length} ({l.mnemonic}), the census's {i.length} ({i.form})"
     if i.known == isUnknownMnemonic l.mnemonic then
       return .error s!"{path}: at {hex l.address} objdump says {l.mnemonic}, the census {i.form} (known={i.known})"
     if (l.mnemonic == "udf") != (i.form == "udf") && t == .aarch64Linux then
@@ -441,7 +442,7 @@ def vendoredCoverage (rows : List (String × Bool × MachineWord)) : String × L
     else
       if n (·.2.udf) != 0 then errors := errors ++ [s!"a {form} word is in the UDF space"]
       if n (fun r => r.1 && !r.2.steps) != 0 then
-        errors := errors ++ [s!"the machine has no step at a reachable {form} word"]
+        errors := errors ++ [s!"a reachable {form} word is in no machine step rule's word class (MachineWord.steps)"]
   return (text, errors)
 
 /-- The census of one target, its fixture definitions, and the objdump form/mnemonic pairs. -/
@@ -553,8 +554,8 @@ def decoderControls : List (String × Bool) := [
     some (.sets 0xe7)),
   ("movaps %xmm0, -0x30(%rbp) keeps the number (reg names xmm0, not rax)",
     ((X86_64.decode (fun i => [0x0f, 0x29, 0x45, 0xd0][i]?) 0).map (·.number)) == some .keeps),
-  ("the decoder does not report keeps for mov %eax, %edi (reg names rax)",
-    ((X86_64.decode (fun i => [0x89, 0xc7][i]?) 0).map (·.number)) != some .keeps),
+  ("the decoder decodes mov %eax, %edi and reports clobbers, not keeps (reg names rax)",
+    ((X86_64.decode (fun i => [0x89, 0xc7][i]?) 0).map (·.number)) == some .clobbers),
   ("mov w8, #0x5d sets the number", (AArch64.decode 0x52800ba8 0 []).number == .sets 0x5d),
   ("xor %eax, %eax sets the number; xor %ax, %ax keeps rax's upper bits, so it does not",
     x86Number [0x31, 0xc0] == some (.sets 0) && x86Number [0x66, 0x31, 0xc0] == some .clobbers),
@@ -574,11 +575,11 @@ def decoderControls : List (String × Bool) := [
   ("A64 aliases of one instruction share a form; of two instructions they do not",
     formsFunctional .aarch64Linux [("f", "lsl"), ("f", "lsr"), ("f", "ubfx")] == [] &&
     formsFunctional .aarch64Linux [("f", "lsl"), ("f", "asr")] != []),
-  ("a reachable brk #1 (which the vendored evaluator alone exits 101 on) has no machine step; unreached, it passes",
+  ("a reachable brk #1 (which the vendored evaluator alone exits 101 on) is reported as in no step rule's word class; unreached, it passes",
     (machineWord 0xd4200020#32).decoder == .outside &&
     (vendoredCoverage [("brk", true, machineWord 0xd4200020#32)]).2 != [] &&
     (vendoredCoverage [("brk", false, machineWord 0xd4200020#32)]).2 == []),
-  ("reachable DC ZVA, MRS DCZID_EL0, WFI and DMB have no machine step; NOP has one",
+  ("reachable DC ZVA, MRS DCZID_EL0, WFI and DMB are reported as in no step rule's word class; NOP is in one",
     [0xd50b7420#32, 0xd53b00e0#32, 0xd503207f#32, 0xd5033bbf#32].all (fun w =>
       (machineWord w).decoder == .outside && (vendoredCoverage [("sys", true, machineWord w)]).2 != []) &&
     (vendoredCoverage [("nop", true, machineWord 0xd503201f#32)]).2 == []),

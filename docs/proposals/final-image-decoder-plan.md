@@ -326,14 +326,24 @@ theorem check_sound (bytes : LEBytes) (cert : Certificate) (ok : check bytes cer
 `arm64Profiles` are `aarch64Linux`, `aarch64Linux16k` and `aarch64Linux64k`
 (`Concrete/NativeImage/Elf64.lean:262-268`). `RunsRefine page bound s₀ o` says, for every `Arm64Svc.Step page`-execution from `s₀`:
 
-- **safe**: two separate parts, since having a successor does not exclude a fault. (i) *Progress*:
-  every running state an execution reaches has a `Step` successor, so no fetch fails and no word
-  decodes to nothing or to an instruction outside the checked Linux domain such as `brk`. (ii)
-  *Fault exclusion*: no execution reaches a state whose status is `.Exception _`; this excludes a
-  refused `svc` (`Step.svc` with `SvcStep.refuse`, whose successor has status
-  `.Exception "unmodeled syscall (svc)"`, `Arm64Svc.refuse_status`) and the vendored evaluator's
-  data faults (`.Exception "permission fault"`, `"alignment fault"`, `"SP alignment fault"`), each
-  of which is a successor, so (i) does not exclude it. Nor does any execution reach a UDF word
+- **safe**: four separate conjuncts, since having a successor excludes neither a fault nor a UDF
+  word.
+  (i) *Progress*: every running state an execution reaches has a `Step` successor. By the three
+  `Step` rules that says: the fetch succeeds (`Arm64Svc.fetch`), and the fetched word is a UDF
+  word (`Step.undefined`, successor status `SIGILL`), or a non-UDF word the vendored decoder reads
+  as `svc #0` (`Step.svc`, whose successor may be a refused call), or a non-UDF word it reads as an
+  instruction in `Arm64Svc.inDomain` (`Step.inst`). So progress excludes a failed fetch, a non-UDF
+  word the decoder refuses, and a non-UDF word it reads as an instruction outside `inDomain` other
+  than `svc #0`, such as `brk` (`Arm64Svc.outside_no_step`); it does not exclude a UDF word,
+  `svc #0` (outside `inDomain`, with its own rule) or a fault.
+  (ii) *No refused call*: no execution reaches a state whose status is
+  `.Exception "unmodeled syscall (svc)"`, the successor of `Step.svc` with `SvcStep.refuse`
+  (`Arm64Svc.refuse_status`).
+  (iii) *No vendored fault*: no execution reaches a state with any other `.Exception _` status,
+  each the successor of a `Step.inst` at which the vendored evaluator faults, among them its data faults
+  (`.Exception "permission fault"`, `"alignment fault"`, `"SP alignment fault"`) and the
+  `.Exception msg` of an encoding its vector evaluation refuses.
+  (iv) *No UDF word*: no execution reaches a running state whose fetched word is a UDF word
   (`Step.undefined`, `SIGILL`; for `abort`, obligation O-IW);
 - **effects**: stdout stays empty and stderr is always a prefix of `o`'s stderr;
 - **ends**: every stopped state is `Exited c` with `exitStatus c = o.status`, or the process

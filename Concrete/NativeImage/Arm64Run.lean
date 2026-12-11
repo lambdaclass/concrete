@@ -775,8 +775,9 @@ theorem next_upTo_short {page k : Nat} {s t : State} (hs : shortAt k s = true)
   · cases hs
 
 /-- **A failed write to fd 2**: `s` is running, the instruction at `s` is `svc #0` making a
-`write(2, buf, count)`, `errno` is one Linux can return (`Syscall.ErrnoValid`:
-`1 ≤ errno ≤ MAX_ERRNO`), and `t` is the state after the call returned `-errno`, delivering
+`write(2, buf, count)`, `errno` is in the modeled range (`Syscall.ErrnoValid`:
+`1 ≤ errno ≤ MAX_ERRNO`, which contains every errno Linux's `write` returns and values it never
+returns), and `t` is the state after the call returned `-errno`, delivering
 nothing (`t`'s `x0` is the word `2^64 - errno`: `FailedWrite.ret`). The bound keeps `errno = 0`
 out: `.failed 0` returns the word `0`, the state a successful write of no bytes leaves
 (`FailedWrite.not_delivered`). -/

@@ -37,8 +37,10 @@ expected observations; `write_all`'s entry is not among them: the run decodes it
 file whose bytes are the image's, about the executions from the entry state under the launch
 premise (`Arm64Run.ReadyRun`); `Runs` and `Arm64Run.AllReady` state what is claimed.
 The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.
-The states of the deterministic stretch are what the vendored evaluator computes from the parsed
-image; past the `bl`, `RunControls.returns` checks its goal on a constructed state, as its
+The states of the deterministic stretch are what the composed executor `Arm64Run.next` computes
+from the parsed image: the vendored evaluator for an instruction in `Arm64Svc.inDomain`, and
+Concrete's own rules for a `svc #0` (`Arm64Run.svcNext`, which takes `answer`'s `exit_group`) and
+for a UDF word; past the `bl`, `RunControls.returns` checks its goal on a constructed state, as its
 documentation states.
 
 Expected observations: `answer` (`tests/slice0/answer.con`) exits 42 with empty streams; `trap`
@@ -50,8 +52,10 @@ takes no step at a `svc #0` issuing `write`.
 **Other outcomes of the trap's write, without the premise.** These controls run, from the parsed
 image, a `trap` execution killed by `SIGPIPE` before any byte reaches stderr
 (`trap_sigpipe_possible`) or after the first ten (`trap_sigpipe_prefix_possible`), and ones whose
-write returns `-EPIPE` (`trap_epipe_possible`) or `-EAGAIN` (`trap_eagain_possible`), after which
-the runtime stops writing and exits 134 with stderr empty; the two statements differ
+first write returns `-EPIPE` (`trap_epipe_possible`) or `-EAGAIN` (`trap_eagain_possible`), after
+which the runtime stops writing and exits 134 with stderr empty. These are particular runs: a
+failed write after a delivered prefix also stops the loop and exits 134, with that prefix kept on
+stderr, which no control here states. The two failed-write statements differ
 (`epipe_ne_eagain`). A successful write of no bytes is not a failed write
 (`delivered_zero_not_failed`: the `trap` LLVM image with `write_all`'s count load replaced by
 `movz x2, #0`, run by the executor to that `write` and through it).
@@ -477,8 +481,8 @@ theorem trap_sigpipe_prefix_possible :
 def atWrite2 (s : State) : Bool := (write2At s).isSome
 
 /-- **Without the premise, the trap's `write` can return `-EPIPE`** (`FailedWrite`: its return word
-is `2^64 - 32`, `FailedWrite.ret`), after which the runtime stops writing and exits 134 with stderr
-empty. -/
+is `2^64 - 32`, `FailedWrite.ret`): in this execution the first write fails, after which the
+runtime stops writing and exits 134 with stderr empty. -/
 theorem trap_epipe_possible :
     PossibleVia aarch64Linux_trap_llvm (armLaunch trapName) (FailedWrite Syscall.epipe)
       (Exits 134 [] []) :=
@@ -486,8 +490,8 @@ theorem trap_epipe_possible :
     (fun _ _ hs hn => next_failed hs hn) (fun _ => exits_sound) (by decide +kernel)
 
 /-- **Without the premise, the trap's `write` can return `-EAGAIN`** (return word `2^64 - 11`), as
-on a full pipe with `O_NONBLOCK` set or a socket whose `SO_SNDTIMEO` expires; the runtime then exits
-134 with stderr empty. -/
+on a full pipe with `O_NONBLOCK` set or a socket whose `SO_SNDTIMEO` expires: in this execution the
+first write fails, and the runtime then exits 134 with stderr empty. -/
 theorem trap_eagain_possible :
     PossibleVia aarch64Linux_trap_llvm (armLaunch trapName) (FailedWrite Syscall.eagain)
       (Exits 134 [] []) :=

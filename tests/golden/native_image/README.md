@@ -15,8 +15,9 @@ to an instruction outside the checked Linux domain (`Arm64Svc.inDomain`: the who
 system-instruction class, such as `brk`, `WFI`, `DMB`, `MRS` or `DC ZVA`, but the allow-list's
 `NOP`; `svc #0` has its own rule), and, separately, how many reachable words are UDF words
 (`0x0000xxxx`), where the machine's step is `SIGILL` whatever the decoder answers. The check fails
-if the machine has no step at a reachable word of any form but `udf` (refused, or outside the
-domain), if a `udf` word is not a UDF word, or if a word of another form is.
+if a reachable word of any form but `udf` is in no step rule's word class (`MachineWord.steps`:
+refused by the decoder, or outside the domain and not `svc #0`; a classification of the word, not
+a machine step evaluated at a state), if a `udf` word is not a UDF word, or if a word of another form is.
 
 | File | Program | Route | Backend |
 | --- | --- | --- | --- |

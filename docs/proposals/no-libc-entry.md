@@ -119,11 +119,20 @@ entry docstring):
    issues its `write`s front to back. *Delivery* of the whole line is claimed only under the
    launch premise, through the write loop's theorem (the section on writes to fd 2, below, names
    both). Without
-   it the line can be cut short or never appear: a `write` returning `-EPIPE` or `-EAGAIN` stops
-   the loop and the process exits 134 with stderr empty
-   (`RunControls.trap_epipe_possible`, `RunControls.trap_eagain_possible`), and `SIGPIPE` can
-   kill it after a prefix (below).
-3. Any other word: `invalidLine` to fd 2, then `abort` (above), which ends in `SIGILL`. Nothing
+   it the outcomes range over every prefix of the line, from empty to whole, delivered before
+   the loop stops: a `write` returning `-errno` or zero stops the loop with the bytes already
+   delivered kept on stderr, and the process then exits 134 (so one delivered byte followed by
+   `-EPIPE` exits 134 with that byte on stderr); `SIGPIPE` at any `write` kills the process after
+   the prefix delivered so far, that `write`'s own included (below). The controls exhibit
+   particular runs of the `trap` LLVM image: a first `write` returning `-EPIPE` or `-EAGAIN`,
+   then exit 134 with stderr empty (`RunControls.trap_epipe_possible`,
+   `RunControls.trap_eagain_possible`), and `SIGPIPE` after no byte and after ten
+   (`RunControls.trap_sigpipe_possible`, `trap_sigpipe_prefix_possible`). The range is read from
+   the loop's source and `SvcStep`; no theorem states it.
+3. Any other word: `invalidLine` to fd 2, then `abort` (above). The same range of `write`
+   outcomes applies to that diagnostic, so `SIGPIPE` can end the process before execution reaches
+   `abort`; a run that does reach `abort` with its `udf #0` word fetched by a running state steps
+   to `SIGILL` (`Arm64Svc.Step.undefined`). Nothing
    proved so far makes this arm unreachable: `LCBInput.RuntimeMatches` constrains the diagnostic
    table and the rendered runtime input, not the word the body returns (replacing the whole body
    preserves it). The obligation that ties the body's result word to the linked table on both
@@ -141,9 +150,10 @@ The sealed loop (`concrete_rt_write_all`) advances by `k` on `k > 0` and stops o
   `SvcStep` is wider: it admits every `-errno` that `Syscall.ErrnoValid` admits, `EINTR` included.
 - **Permanent failure** (`EBADF`, `ENOSPC`, `EAGAIN` on a full non-blocking pipe or when a
   socket's `SO_SNDTIMEO` expires, `EPIPE` when `SIGPIPE` is ignored) or a zero-count return stops
-  the loop; the process then exits 134 with a truncated, possibly empty, line (`RunControls.trap_epipe_possible` and
-  `RunControls.trap_eagain_possible` run the `trap` image's write returning `-EPIPE` and `-EAGAIN`:
-  stderr empty, exit 134).
+  the loop, keeping on stderr the prefix already delivered; the process then exits 134 with that
+  prefix, possibly empty (`RunControls.trap_epipe_possible` and
+  `RunControls.trap_eagain_possible` run the `trap` image's first write returning `-EPIPE` and
+  `-EAGAIN`: stderr empty, exit 134).
 - **`SIGPIPE`.** The entry object installs no handler, so under the default disposition a `write`
   to a pipe or socket whose reader has closed kills the process with signal 13 before `_exit(134)`
   is reached. `SvcStep.sigpipe` admits a `SIGPIPE` successor at every `write`, with no premise on
