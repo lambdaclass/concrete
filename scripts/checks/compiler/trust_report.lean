@@ -23,7 +23,8 @@ cause, when:
 3. the committed page exceeds one page (`pageLines` lines of at most `pageColumns` characters);
 4. the plain sentences are not a bijection with what they describe: `registryClaims` with the
    theorems the registry names (chain roots and driver theorems, the composed image step, the
-   discharges), `premiseGlosses` with the catalog's ids;
+   discharges), `premiseGlosses` with the catalog's ids; or a `pointerPremises` id is not a
+   catalog id;
 5. a claimed theorem is not a theorem of the environment, or a registered one does not conclude
    its registered statement; `equality` or `acceptedEquality` is not a definition;
 6. a CI job an entry names is not a line of `required-checks.txt`, or a path an entry names does
@@ -54,7 +55,9 @@ def bijection (what : String) (expected actual : List String) : List String :=
 /-- Check 4. -/
 def bijections (claimKeys : List Name) (glossKeys : List String) : List String :=
   bijection "registry claim" (registered.map (·.1.toString)) (claimKeys.map toString) ++
-  bijection "premise gloss" (Premises.all.map (·.id)) glossKeys
+  bijection "premise gloss" (Premises.all.map (·.id)) glossKeys ++
+  (pointerPremises.filter (fun id => !(Premises.all.map (·.id)).contains id)).map
+    (fun id => s!"pointer premise {id} is not a catalog premise")
 
 /-- The page's words joined by single spaces, so an entry wrapped across lines is found. -/
 def flat (page : String) : String :=
@@ -171,7 +174,7 @@ open TrustReportGate in
   controls := controls.push ("the gloss bijection rejects a missing gloss",
     (bijections (registryClaims.map (·.1)) glosses.tail).length == 1)
   controls := controls.push ("the gloss bijection rejects an unknown gloss",
-    (bijections (registryClaims.map (·.1)) (glosses ++ ["P_unknown_control"])).length == 1)
+    (bijections (registryClaims.map (·.1)) (glosses ++ ["P" ++ "_unknown_control"])).length == 1)
   controls := controls.push ("the claim bijection rejects a dropped registry theorem",
     (bijections (registryClaims.map (·.1)).tail glosses).length == 1)
   controls := controls.push ("the theorem check rejects an unknown name",

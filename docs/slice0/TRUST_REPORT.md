@@ -48,8 +48,7 @@ Every theorem below depends on exactly these axioms: propext, Classical.choice, 
   (environment) loading the image for an admitted launch with enough stack preserves behavior; `P_image_stack`
   (environment) each admitted launch has enough stack at the target profile's bound.
 - Continuing environment premise: `P_launch` (environment) the OS admits the launch of the exact image; `P_live`
-  (environment) the OS schedules the run; a safe, non-diverging run reaches an observation; `P_stderr_exit`
-  (environment) stderr and the exit status are available to the run.
+  (environment) the OS schedules the run; a safe, non-diverging run reaches an observation.
 - R-0746: `P_isa` (environment) the machine model agrees with the real processor.
 - Continuing artifact identity premise: `P_digest_binding` (implementation) replayed SHA-256 digests do not collide.
 - Continuing proof-checking trust: `P_lean_kernel` (implementation) the Lean kernel checks the theorems correctly.
@@ -58,6 +57,7 @@ Every theorem below depends on exactly these axioms: propext, Classical.choice, 
 - Continuing build environment premise: `P_output_directory_exclusive` (environment) no other process edits the output
   while publishing.
 - Continuing replay environment premise: `P_replay_identity` (environment) replay digests identify its library.
+- Continuing environment premise: `P_stderr_exit` (environment) stated in the catalog and at `Arm64Run.StderrReady`.
 ## Trusted outside the catalog
 - Proof checkers: leanchecker, con-leche and nanoda re-check the theorems; lean4lean and comparator do not run yet
   (R-0762). CI: "Kernel replay (leanchecker)", "External re-check (spec and evidence)", "External re-check (compiler)".

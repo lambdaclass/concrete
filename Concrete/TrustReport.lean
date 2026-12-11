@@ -135,7 +135,7 @@ def premiseGlosses : List (String × String) := [
   ("P_image_stack", "each admitted launch has enough stack at the target profile's bound"),
   ("P_launch", "the OS admits the launch of the exact image"),
   ("P_live", "the OS schedules the run; a safe, non-diverging run reaches an observation"),
-  ("P_stderr_exit", "stderr and the exit status are available to the run"),
+  ("P_stderr_exit", "stated in the catalog and at `Arm64Run.StderrReady`"),
   ("P_isa", "the machine model agrees with the real processor"),
   ("P_build_orchestration", "the build runner records the actual tool runs and bytes"),
   ("P_digest_binding", "replayed SHA-256 digests do not collide"),
@@ -145,6 +145,12 @@ def premiseGlosses : List (String × String) := [
   ("P_output_directory_exclusive", "no other process edits the output while publishing"),
   ("P_replay_identity", "replay digests identify its library")
 ]
+
+/-- Premises whose page line must be exactly a pointer sentence of
+`scripts/checks/lib/doc_links.py` (`POINTERS`, the R-0754 rule that prose points to these
+declarations' Lean documentation instead of restating them): each is rendered on a line of its own,
+and its gloss is a pointer, not a restatement. -/
+def pointerPremises : List String := ["P_stderr_exit"]
 
 /-! ## Trusted outside the catalog, tested only, not covered -/
 
@@ -305,11 +311,11 @@ def render (i : Inputs) : String :=
       | some _ => ""
       | none => s!" Axioms: {axiomsText ((i.axioms.lookup c.theoremName).getD [])}."
     wrap "- " "  " s!"{head} {c.plain}{axs}"
-  let owners := (Premises.all.map (·.retiredBy)).eraseDups
-  let assumed := owners.flatMap fun owner =>
-    let entries := (Premises.all.filter (·.retiredBy == owner)).map fun p =>
-      s!"{premiseEntry p} {(premiseGlosses.lookup p.id).getD ""}"
-    wrap s!"- {owner}: " "  " ("; ".intercalate entries ++ ".")
+  let entry (p : Premises.Premise) := s!"{premiseEntry p} {(premiseGlosses.lookup p.id).getD ""}"
+  let grouped := Premises.all.filter (!pointerPremises.contains ·.id)
+  let assumed := (grouped.map (·.retiredBy)).eraseDups.flatMap (fun owner =>
+      wrap s!"- {owner}: " "  " ("; ".intercalate ((grouped.filter (·.retiredBy == owner)).map entry) ++ ".")) ++
+    (Premises.all.filter (pointerPremises.contains ·.id)).map fun p => s!"- {p.retiredBy}: {entry p}."
   let trusted := trustedOutside.flatMap fun t =>
     let jobs := if t.jobs.isEmpty then "" else
       s!" CI: {", ".intercalate (t.jobs.map fun j => s!"\"{j}\"")}."
