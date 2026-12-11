@@ -1,0 +1,281 @@
+import Concrete.NativeImage.Arm64Sym
+import Concrete.Contracts
+
+/-!
+# The aarch64-linux process (R-0754, milestone 2, step 5)
+
+The process specification of `nativeReference .aarch64Linux`: what Linux does with the exact bytes
+of a static executable, from `execve` to exit, as far as slice 0 observes it. It is written apart
+from the final-image checker: it does not use the checker's ELF reader (`Elf64.parseWith`, the
+loaded-byte rule `Segment.loadedByte`, `Headers.segmentAt`), its entry state (`LinuxEntry.cellAt`,
+`entryState`, `Arm64Svc.ofEntry`) or its instruction reading (`Arm64Launch.Form`, `classify`). From
+`Elf64` it uses only the record types `Segment` and `Headers` and the `Profile`'s page size. It
+reuses the vendored ISA's step relation (`Arm64Svc.Step`: the vendored decoder and evaluator, with
+the Linux system-call model of `Syscall` and `Arm64Svc.SvcStep`) and the Linux launch model of
+`LinuxEntry` (the stack's provisioning and contents, `Admissible`). `Arm64ProcessLink` proves that
+every execution of this process is an execution of the decoded machine the checker reasons about.
+
+**Loading** (`initialState`), read from the file's bytes with this module's own little-endian
+reader (`field`): the entry point (`e_entry`), the program-header table (`e_phoff`, `e_phnum`), and
+the `PT_LOAD` rows in table order (`loads`). Linux v6.12's `load_elf_binary` maps each load's pages
+in table order, a later mapping replacing an earlier one's pages (`MAP_FIXED`), so the byte at an
+address comes from the last load whose pages hold it (`mapping`): the file bytes from the page that
+holds `p_offset`, zero from `p_vaddr + p_filesz` to the end of the memory image when it is longer
+than the file image (`padzero` and the anonymous pages), and zero throughout an anonymous mapping
+(`p_filesz = 0`); the protection is `p_flags`' `PF_R`, `PF_W` and `PF_X` (`loadByte`, `loadPerm`).
+`AT_PHDR` is `e_phoff - p_offset + p_vaddr` for the last load whose file range holds `e_phoff`, and
+0 when none does (`phdrAddress`). The stack mapping and its contents, and the stack pointer, are
+`LinuxEntry`'s for these header values (`launchHeaders`); the vDSO's bytes are the environment's.
+
+**Steps** (`step`): the vendored machine's steps on the environment's page size; in an
+environment whose stderr accepts writes (`Env.stderrReady`), every step also satisfies the launch
+premise.
+The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.
+
+**Observation** (`Result`, `trace`, `Safe`): the trace is the bytes written to fd 2. A process
+that exits with code `c` and wrote nothing to stderr returns `exitStatus c`; one that exits after
+writing a runtime trap line traps, with the kind and site the line renders (`Reads`). Nothing else
+is a result, so a process killed by a signal, or exiting after writing anything else to stderr, has
+none. A state is safe when it has no fault status (`Exception`), was not killed by `SIGILL` (a
+permanently undefined word, among them `abort`'s `udf #0`), and wrote nothing to stdout.
+
+The fidelity of this specification to Linux is the residual environment premise
+`P_process_fidelity` of the premise catalog, distinct from `P_isa` (the vendored machine) and beside
+`P_loader`.
+-/
+
+namespace Concrete.NativeImage.Arm64Process
+
+open Arm64
+open ConcreteSpec.Transition
+open Concrete.NativeImage.Elf64 (Profile Segment Headers)
+open Concrete.NativeImage.LinuxEntry (Launch)
+open Concrete.NativeImage.Arm64Svc (Step SvcStep sigillStatus)
+open Concrete.NativeImage.Arm64Run (StderrReady)
+
+/-- **The launch environment**: the page-size profile, the launch's inputs (`LinuxEntry.Launch`),
+the vDSO's bytes, and whether stderr accepts writes. -/
+structure Env where
+  profile : Profile
+  launch : Launch
+  vdso : BitVec 64 → BitVec 8
+  stderrReady : Bool
+
+/-! ## The file -/
+
+/-- Byte `i` of the file, 0 past its end. -/
+def byte (file : ByteArray) (i : Nat) : Nat := (file.data[i]?.getD 0).toNat
+
+/-- The `n` little-endian bytes at `off`. -/
+def field (file : ByteArray) (off : Nat) : Nat → Nat
+  | 0 => 0
+  | n + 1 => byte file off + 256 * field file (off + 1) n
+
+/-- `e_entry`, `e_phoff` and `e_phnum`. -/
+def entry (file : ByteArray) : Nat := field file 24 8
+def phoff (file : ByteArray) : Nat := field file 32 8
+def phnum (file : ByteArray) : Nat := field file 56 2
+
+/-- The `PT_LOAD` rows (`p_type = 1`) of the `n` program headers at `off`, in table order. -/
+def loadsFrom (file : ByteArray) (off : Nat) : Nat → List Segment
+  | 0 => []
+  | n + 1 =>
+    if field file off 4 = 1 then
+      ⟨field file (off + 16) 8, field file (off + 8) 8, field file (off + 32) 8,
+        field file (off + 40) 8, field file (off + 4) 4, field file (off + 48) 8⟩ ::
+          loadsFrom file (off + 56) n
+    else loadsFrom file (off + 56) n
+
+def loads (file : ByteArray) : List Segment := loadsFrom file (phoff file) (phnum file)
+
+/-- `AT_PHDR`: from the last load whose file range holds `e_phoff`, 0 when none does. -/
+def phdrAddress (file : ByteArray) : Nat :=
+  (((loads file).reverse.find? fun s =>
+      decide (s.fileOffset ≤ phoff file ∧ phoff file < s.fileOffset + s.fileSize)).map
+    fun s => phoff file - s.fileOffset + s.address).getD 0
+
+/-- The header values the launch model reads (`LinuxEntry.auxv`, `Admissible`): the entry point,
+the table's address and size, and the loads. It reads no other row. -/
+def launchHeaders (file : ByteArray) : Headers :=
+  ⟨entry file, phoff file, phnum file, phdrAddress file, loads file, ⟨0, 0, 0, 0, 0, 0, 0⟩, none, none⟩
+
+/-! ## The loaded memory -/
+
+/-- The pages of a load: from the page of `p_vaddr` to the end of the page of its last byte. -/
+def mapStart (page : Nat) (s : Segment) : Nat := s.address / page * page
+def mapEnd (page : Nat) (s : Segment) : Nat := (s.address + s.memorySize + page - 1) / page * page
+
+/-- The load whose pages hold `addr`: the last one in table order. -/
+def mapping (page : Nat) (ls : List Segment) (addr : Nat) : Option Segment :=
+  ls.reverse.find? fun s => decide (mapStart page s ≤ addr ∧ addr < mapEnd page s)
+
+/-- The byte a load maps at `addr`: the file's pages from the page that holds `p_offset`, zeroed
+from the end of the file image when the memory image is longer, all zero when anonymous. -/
+def loadByte (file : ByteArray) (page : Nat) (s : Segment) (addr : Nat) : UInt8 :=
+  let fromFile := file.data[s.fileOffset - s.address % page + (addr - mapStart page s)]?.getD 0
+  if s.fileSize = 0 then 0
+  else if addr < s.address + s.fileSize ∨ s.memorySize = s.fileSize then fromFile
+  else 0
+
+/-- `PF_R`, `PF_W` and `PF_X`. -/
+def loadPerm (s : Segment) : Perm :=
+  { r := s.flags / 4 % 2 == 1, w := s.flags / 2 % 2 == 1, x := s.flags % 2 == 1, lazyFree := false }
+
+/-- The address space at the first instruction: the stack mapping, else the vDSO, else a load's
+pages, else nothing. -/
+def cell (file : ByteArray) (env : Env) (a : BitVec 64) : Option (Perm × BitVec 8) :=
+  let p := env.profile
+  let l := env.launch
+  let h := launchHeaders file
+  let addr := a.toNat
+  if l.stackLow ≤ addr ∧ addr < l.stackTop then
+    let sp := LinuxEntry.stackPointer .aarch64 p h l
+    some ({ r := true, w := true, x := false, lazyFree := false },
+      (if addr < sp then 0 else (LinuxEntry.stackBytes .aarch64 p h l).getD (addr - sp) 0).toBitVec)
+  else if l.vdso.any (·.contains addr) then some (Perm.ro, env.vdso a)
+  else (mapping p.pageSize (loads file) addr).map fun s =>
+    (loadPerm s, (loadByte file p.pageSize s addr).toBitVec)
+
+def memory (file : ByteArray) (env : Env) : Memory :=
+  ⟨fun a => (cell file env a).map fun c => (some c.1, c.2)⟩
+
+/-- **The state at the first instruction**: the program counter at `e_entry`, the stack pointer
+where `create_elf_tables` leaves it, every other register zero. -/
+def initialState (file : ByteArray) (env : Env) : State :=
+  { pc := BitVec.ofNat 64 (entry file),
+    sp := BitVec.ofNat 64 (LinuxEntry.stackPointer .aarch64 env.profile (launchHeaders file) env.launch),
+    mem := memory file env }
+
+/-! ## Steps and observations -/
+
+/-- A step of the process: a machine step, satisfying the stderr premise when stderr accepts
+writes. -/
+def step (env : Env) (s t : State) : Prop :=
+  Step env.profile.pageSize s t ∧ (env.stderrReady = true → StderrReady env.profile.pageSize s t)
+
+/-- The bytes written to stderr. -/
+def stderr (s : State) : List UInt8 := s.stderrBytes.map fun b => UInt8.ofNat b.toNat
+
+/-- **The observation a parent reads** from an exit status and the stderr bytes: a return when
+stderr is empty, a trap at the kind and site whose line stderr holds when it is not. -/
+def Reads (status : Nat) (bytes : List UInt8) : Observation → Prop
+  | .returned st e => st.toNat = status ∧ bytes = [] ∧ e = ByteArray.empty
+  | .trapped st kind site e => st.toNat = status ∧ bytes ≠ [] ∧ e.data.toList = bytes ∧
+      e = (renderTrapLine kind site).toUTF8
+  | .startupRefused .. | .resourceExhausted => False
+
+/-- An exited state and the observation it reads as. -/
+def Result (s : State) (o : Observation) : Prop :=
+  ∃ c, s.status = .Exited c ∧ Reads (Syscall.exitStatus c.toNat) (stderr s) o
+
+/-- No fault status, not killed by `SIGILL`, nothing on stdout. -/
+def Safe (s : State) : Prop :=
+  (∀ msg, s.status ≠ .Exception msg) ∧ s.status ≠ sigillStatus ∧ s.stdoutBytes = []
+
+def trace (s : State) : List Event := (stderr s).map ProcessEvent.stderr
+
+/-! ### The trace only grows -/
+
+section TraceGrows
+
+@[simp] private theorem trace_writeVReg128 (s : State) i v : (s.writeVReg128 i v).trace = s.trace := rfl
+@[simp] private theorem trace_writeVReg64 (s : State) i v : (s.writeVReg64 i v).trace = s.trace := rfl
+@[simp] private theorem trace_writeVReg32 (s : State) i v : (s.writeVReg32 i v).trace = s.trace := rfl
+@[simp] private theorem trace_writeReg64 (s : State) r v : (s.writeReg64 r v).trace = s.trace := rfl
+@[simp] private theorem trace_writeReg32 (s : State) r v : (s.writeReg32 r v).trace = s.trace := rfl
+@[simp] private theorem trace_writeReg (s : State) w r v : (s.writeReg w r v).trace = s.trace := rfl
+@[simp] private theorem trace_advancePC (s : State) : s.advancePC.trace = s.trace := rfl
+@[simp] private theorem trace_orFpsr (s : State) v : (s.orFpsr v).trace = s.trace := rfl
+
+private theorem trace_simdLoadRegs (sz : SimdMemSize) (m : Memory) :
+    ∀ (k : Nat) (vt : BitVec 5) (ea : BitVec 64) (s : State),
+      (simdLoadRegs sz m k vt ea s).trace = s.trace
+  | 0, _, _, _ => rfl
+  | k + 1, vt, ea, s => by rw [simdLoadRegs, trace_simdLoadRegs sz m k]; rfl
+
+set_option maxHeartbeats 4000000 in
+/-- **The vendored evaluator writes no trace event** outside `svc`. -/
+theorem trace_exec (i : Instr) (s : State) : (execInstWithSvc noSyscalls i s).trace = s.trace := by
+  cases i <;> simp only [execInstWithSvc, execLdr, execStr, execStp, execLogicalShift, execLogicalImm,
+      execLdrLit, execLdp, execCondCompare, execAddSubShift, execAddSubImm, execAddSubExt,
+      execAddSubCarry, applySimdSatResult, applySimdResult] <;>
+    (repeat' (first | rfl | split)) <;>
+    (try simp only [apply_ite State.trace, trace_writeVReg128, trace_writeVReg64, trace_writeVReg32,
+      trace_writeReg64, trace_writeReg32, trace_writeReg, trace_advancePC, trace_orFpsr,
+      trace_simdLoadRegs, ite_self]) <;>
+    (repeat' (first | rfl | split)) <;>
+    (try simp [apply_ite State.trace, apply_dite State.trace, trace_simdLoadRegs, applySimdSatResult,
+      applySimdResult]) <;>
+    (repeat' (first | rfl | split | simp_all))
+
+/-- A machine step appends to the trace. -/
+theorem step_trace {page : Nat} {s t : State} (h : Step page s t) : ∃ evs, t.trace = s.trace ++ evs := by
+  cases h with
+  | svc _ _ _ _ hs =>
+    cases hs with
+    | write => exact ⟨_, rfl⟩
+    | sigpipe => exact ⟨_, rfl⟩
+    | exitGroup => exact ⟨[], (List.append_nil _).symm⟩
+    | refuse => exact ⟨[], (List.append_nil _).symm⟩
+  | inst => exact ⟨[], (trace_exec _ _).trans (List.append_nil _).symm⟩
+  | undefined => exact ⟨[], (List.append_nil _).symm⟩
+
+theorem stderr_grows {page : Nat} {s t : State} (h : Step page s t) : ∃ more, stderr s ++ more = stderr t := by
+  obtain ⟨evs, he⟩ := step_trace h
+  refine ⟨stderr { t with trace := evs }, ?_⟩
+  simp only [stderr, State.stderrBytes, he, List.filterMap_append, List.map_append]
+
+end TraceGrows
+
+/-! ## The semantics -/
+
+/-- The process's executions from `start a`, in the environment `envOf a`. -/
+def semantics {A : Type} (start : A → State) (envOf : A → Env) : Semantics A where
+  State := State
+  initial a q := q = start a
+  initialized a := ⟨start a, rfl⟩
+  step a := step (envOf a)
+  result _ := Result
+  terminal _ q _ h q' hs := by
+    obtain ⟨c, hc, -⟩ := h
+    exact Arm64Run.not_step_of_stopped (by rw [hc]; nofun) hs.1
+  safe _ := Safe
+  trace _ := trace
+  permitted _ := Contracts.runtimePermitted
+  resultTrace _ q o h := by
+    obtain ⟨c, -, hr⟩ := h
+    have hs : stderrBytes (trace q) = stderr q := by
+      unfold trace
+      generalize stderr q = bytes
+      induction bytes with
+      | nil => rfl
+      | cons b rest ih => simp only [List.map_cons, stderrBytes, List.filterMap_cons] at ih ⊢; rw [ih]
+    rw [hs]
+    cases o with
+    | returned st e => obtain ⟨-, hb, he⟩ := hr; rw [hb, he]; rfl
+    | trapped st kind site e => exact hr.2.2.1.symm
+    | startupRefused => exact hr.elim
+    | resourceExhausted => exact hr.elim
+  traceGrows _ q q' h := by
+    obtain ⟨more, hm⟩ := stderr_grows h.1
+    exact ⟨more.map ProcessEvent.stderr, by simp only [trace, ← hm, List.map_append]⟩
+
+/-- **The process specification**: the executions of the exact file in an environment. -/
+def process : Semantics (ByteArray × Env) := semantics (fun a => initialState a.1 a.2) (·.2)
+
+/-! Equation owner lines (import fidelity, `scripts/checks/compiler/import_fidelity.sh`). -/
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Process.byte.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Process.cell.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Process.entry.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Process.field.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Process.field.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Process.field.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Process.loadPerm.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Process.loads.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Process.loadsFrom.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Process.loadsFrom.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Process.loadsFrom.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Process.phnum.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Process.phoff.eq_1
+
+end Concrete.NativeImage.Arm64Process

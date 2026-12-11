@@ -40,3 +40,18 @@ provisioned mapping reaches the certificate's window below the stack pointer, wh
 rlimit and the argument sizes, not on the image) and derives the stack room from it. The witnesses
 show every image's fixture launch meets it under all three profiles, and an admissible launch with
 a 4 KiB stack rlimit, whose mapping starts at the stack pointer, faults at its first store.
+
+`Concrete.NativeImage.Arm64Process` is a separate specification of the aarch64-linux process: its
+own reading of the image's program headers, the bytes each load segment maps (file pages, the
+zeroed tail of the last file page, anonymous pages), the stack and the vDSO, the initial state,
+the vendored machine's steps and the observation read from the exit status and stderr bytes.
+`Arm64ProcessLink` proves that for every image the reference's decoder accepts, the process starts
+in the decoded execution's initial state and has exactly its executions. `nativeReference
+.aarch64Linux` now registers it, and `Arm64Claim.imageClaim` proves the conditional-stack image
+claim for an image `check` accepts, given a run-ready launch and that the certificate's
+observation reads as the admitted evaluator's observation of the source.
+`ConcreteChecks.NativeImage.ImageClaims` proves it for the two `answer` images; the trap images
+are not covered, because the site their diagnostic names is not the one the admitted evaluator
+observes. The fidelity of the specification to a real Linux process is the new residual premise
+`P_process_fidelity`. `concrete build` does not run the checker, so no build's receipt is
+image-validated yet.

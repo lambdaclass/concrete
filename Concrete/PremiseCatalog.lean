@@ -10,7 +10,7 @@ inductive LoweringPath where
 inductive ExternalPremise where
   | llvmPrinter | llvmModuleWellFormed | llvmModuleSemantics | llvmObject | lcbNative | lcbCompatibility | runtimeLowering
   | assembler | linkInputs | linker | decoder | loader | runtime | trapRendering
-  | imageStack | stackProvision | launch | osLiveness | stderrProgress | isa
+  | imageStack | stackProvision | launch | osLiveness | stderrProgress | isa | processFidelity
   | buildOrchestration | digestBinding
   deriving DecidableEq, Repr
 
@@ -98,34 +98,34 @@ def image : ExternalPremise → ImagePremise
     [.declaration `Concrete.Premises.RegistryLCBPremises],
     "lowering the LCB runtime input to assembly preserves behavior", none⟩⟩
   | .assembler => ⟨"assembler", [.lcbVerified, .lcbCompatibility], .notNeededForCheckedImage,
-    ⟨"P_assembler", .toolchain, "R-0517 / R-0505",
+    ⟨"P_assembler", .toolchain, "R-0517 / R-0754 (aarch64-linux) / R-0505 (later targets)",
     [.declaration `Concrete.Premises.RegistryLCBPremises],
     "assembling the LCB body and runtime preserves behavior", none⟩⟩
   | .linkInputs => ⟨"driver-resolved linker inputs", [.llvm, .lcbVerified, .lcbCompatibility], .notNeededForCheckedImage,
-    ⟨"P_link_inputs", .toolchain, "R-0517 / R-0505",
+    ⟨"P_link_inputs", .toolchain, "R-0517 / R-0754 (aarch64-linux) / R-0505 (later targets)",
     [.declaration `Concrete.Premises.RegistryLLVMPremises, .declaration `Concrete.Premises.RegistryLCBPremises],
     "the driver-resolved link inputs preserve the behavior of the backend objects", none⟩⟩
   | .linker => ⟨"linker", [.llvm, .lcbVerified, .lcbCompatibility], .notNeededForCheckedImage,
-    ⟨"P_linker", .toolchain, "R-0517 / R-0505",
+    ⟨"P_linker", .toolchain, "R-0517 / R-0754 (aarch64-linux) / R-0505 (later targets)",
     [.declaration `Concrete.ImageTheorem.ImagePremises.linker],
     "linking the resolved inputs into the exact image preserves behavior", none⟩⟩
   | .decoder => ⟨"exact image decoding", [.llvm, .lcbVerified, .lcbCompatibility], .notNeededForCheckedImage,
-    ⟨"P_image_decode", .implementation, "R-0505",
+    ⟨"P_image_decode", .implementation, "R-0754 (aarch64-linux) / R-0505 (later targets)",
     [.declaration `Concrete.ImageTheorem.ImagePremises.decoder,
       .declaration `Concrete.ImageTheorem.ImagePremises.decodedExecution,
       .declaration `Concrete.ImageTheorem.ImagePremises.decodedLiveness],
     "decoding the final image succeeds and the process follows the decoded execution with liveness", none⟩⟩
   -- `P_loader` is the modeled refinement from the `linked` view to the `loaded` view
   -- (`ImagePremises.loader`). Separately: the checked replay proves correctness over the
-  -- reference's `platform.process` (`NativeModels.process`), not over `loaded`; registering a
-  -- `TargetReference` would supply neither this refinement nor a correspondence between
-  -- `platform.process` and real OS execution; and `nativeReference` registers no target, so no
-  -- production receipt is image-validated today. Receipts keep `P_loader` open because it is
-  -- classified `.residual` here and `ImageClaim.openPremises` keeps residual entries. The
-  -- fidelity of `platform.process` to real OS execution is a distinct open R-0505 obligation,
-  -- not a catalog premise (`P_isa` covers only the machine model).
+  -- reference's `platform.process` (`NativeModels.process`), not over `loaded`; the registered
+  -- aarch64-linux reference (R-0754) supplies neither this refinement nor a correspondence between
+  -- `platform.process` and real OS execution, and no production receipt is image-validated today.
+  -- Receipts keep `P_loader` open because it is classified `.residual` here and
+  -- `ImageClaim.openPremises` keeps residual entries. The fidelity of `platform.process` (for
+  -- aarch64-linux, its loading rule, initial state, system-call model and observation reading) to
+  -- real OS execution is `P_process_fidelity` below, distinct from `P_isa` (the machine model).
   | .loader => ⟨"loader", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
-    ⟨"P_loader", .environment, "R-0505",
+    ⟨"P_loader", .environment, "R-0754 (aarch64-linux) / R-0505 (later targets)",
     [.declaration `Concrete.ImageTheorem.ImagePremises.loader],
     "loading the exact image for an admitted launch with adequate stack preserves behavior", none⟩⟩
   | .runtime => ⟨"runtime", [.llvm, .lcbVerified, .lcbCompatibility], .notNeededForCheckedImage,
@@ -138,7 +138,7 @@ def image : ExternalPremise → ImagePremise
     "the runtime renders the specified trap and stderr observation", none⟩⟩
   | .imageStack => ⟨"image stack budget", [.llvm, .lcbVerified, .lcbCompatibility], .dischargedByStackProof
       `Concrete.ImageTheorem.ImageStackAdequate `Concrete.Certificate.ImageClaim.checkedStackAdequate,
-    ⟨"P_image_stack", .environment, "R-0505",
+    ⟨"P_image_stack", .environment, "R-0754 (aarch64-linux) / R-0505 (later targets)",
     [.declaration `Concrete.ImageTheorem.ImageStackAdequate, .declaration `Concrete.ImageTheorem.LaunchReady],
     "each admitted launch of the exact image has adequate stack at its target profile's byte bound; driver-attested receipts assume it per launch environment (LaunchReady), and the proved-stack replay establishes it for all admitted launches", none⟩⟩
   | .stackProvision => ⟨"stack provisioning", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
@@ -157,11 +157,16 @@ def image : ExternalPremise → ImagePremise
   | .stderrProgress => ⟨"stderr and exit progress", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_stderr_exit", .environment, "Continuing environment premise",
     [.declaration `Concrete.ImageTheorem.RunReady, .declaration `Concrete.NativeImage.Arm64Run.StderrReady],
-    "the stderrAndExitAvailable conjunct of Concrete.ImageTheorem.RunReady, the selected native models' predicate on the exact image and launch environment; separately, Concrete.NativeImage.Arm64Run.StderrReady, a page-size-indexed predicate on pairs of aarch64-linux machine states stated only in its documentation, restricts the executions that the aarch64-linux model's run controls stated with Runs, EveryReadyRun, ReadyPossible, ReadyStuck or ReadyVia in ConcreteChecks.NativeImage.RunControls quantify over or exhibit, not those of its controls stated with Possible or PossibleVia (the SIGPIPE and errno outcomes, over unrestricted steps); connecting the two is planned (R-0754), not implemented: Concrete.ImageTheorem.nativeReference has no aarch64-linux entry", none⟩⟩
+    "the stderrAndExitAvailable conjunct of Concrete.ImageTheorem.RunReady, the selected native models' predicate on the exact image and launch environment; separately, Concrete.NativeImage.Arm64Run.StderrReady, a page-size-indexed predicate on pairs of aarch64-linux machine states stated only in its documentation, restricts the executions that the aarch64-linux model's run controls stated with Runs, EveryReadyRun, ReadyPossible, ReadyStuck or ReadyVia in ConcreteChecks.NativeImage.RunControls quantify over or exhibit, not those of its controls stated with Possible or PossibleVia (the SIGPIPE and errno outcomes, over unrestricted steps); for the registered aarch64-linux process (Concrete.NativeImage.Arm64Process.process) the two coincide: under Concrete.ImageTheorem.aarch64LinuxPolicy, stderrAndExitAvailable holds of an environment whose stderr accepts writes, and every step of the process in such an environment satisfies Concrete.NativeImage.Arm64Run.StderrReady", none⟩⟩
   | .isa => ⟨"target ISA model", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_isa", .environment, "R-0746",
     [.declaration `Concrete.ImageTheorem.TargetReference.machine],
     "the selected machine model agrees with the target ISA and hardware", none⟩⟩
+  | .processFidelity => ⟨"process model fidelity", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
+    ⟨"P_process_fidelity", .environment, "Continuing environment premise",
+    [.declaration `Concrete.ImageTheorem.TargetReference.process,
+      .declaration `Concrete.NativeImage.Arm64Process.process],
+    "the registered process specification admits every behavior the operating system exhibits for the exact image and an admitted launch: for aarch64-linux (Concrete.NativeImage.Arm64Process.process), Linux loads the image's PT_LOAD rows and builds the initial stack as its loading rule and initial state say, its system calls behave as Concrete.NativeImage.Arm64Svc.SvcStep allows, and a parent reads the exit status and stderr as its observation reading says; P_isa covers the machine model and P_loader the linked-to-loaded refinement", none⟩⟩
   | .buildOrchestration => ⟨"build orchestration", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_build_orchestration", .implementation, "LP0 / R-0505",
     [.declaration `Concrete.Native.run, .declaration `Concrete.Native.buildSelection,
@@ -229,7 +234,8 @@ def composed : List ComposedTheorem := [
     ["P_lcb_native", "P_lcb_compatibility", "P_lcb_runtime_lowering", "P_assembler", "P_link_inputs",
       "P_linker", "P_image_decode", "P_loader", "P_rt", "P_trap_site", "P_image_stack",
       "P_stack_provision", "P_launch",
-      "P_live", "P_stderr_exit", "P_isa", "P_build_orchestration", "P_digest_binding",
+      "P_live", "P_stderr_exit", "P_isa", "P_process_fidelity", "P_build_orchestration",
+      "P_digest_binding",
       "P_lean_kernel", "P_lean_compiler", "P_lean_runtime", "P_output_directory_exclusive"]⟩
 ]
 

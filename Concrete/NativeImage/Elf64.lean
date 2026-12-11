@@ -1402,4 +1402,10 @@ theorem entry_fetch (ok : parse p bytes = .ok img) :
 
 end ImageLemmas
 
+/-! Equation owner lines (import fidelity, `scripts/checks/compiler/import_fidelity.sh`). -/
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Elf64.Phdr.toSegment.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Elf64.Segment.executable.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Elf64.Segment.writable.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Elf64.readLE.eq_1
+
 end Concrete.NativeImage.Elf64

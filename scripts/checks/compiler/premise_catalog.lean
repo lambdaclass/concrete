@@ -4,6 +4,7 @@ import Concrete.Premises
 import Concrete.Native.Build
 import ConcreteChecks.NativeBoundary
 import Concrete.NativeImage.Arm64Run
+import Concrete.NativeImage.Arm64Process
 
 open Lean Elab Command Concrete.Premises Concrete.ImageTheorem Concrete.Certificate
 
@@ -764,8 +765,8 @@ private def matchesContract (type contract : Expr) : MetaM Bool :=
   Meta.withDefault <| Meta.isDefEq type contract
 
 private def commonValidated : List ExternalPremise :=
-  [.loader, .stackProvision, .launch, .osLiveness, .stderrProgress, .isa, .buildOrchestration,
-    .digestBinding]
+  [.loader, .stackProvision, .launch, .osLiveness, .stderrProgress, .isa, .processFidelity,
+    .buildOrchestration, .digestBinding]
 
 private def driverOnly : LoweringPath → List ExternalPremise
   | .llvm => [.llvmPrinter, .llvmModuleWellFormed, .llvmModuleSemantics, .llvmObject]
@@ -896,7 +897,8 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
   if ← locationExists env (image .loader).premise.id .external then
     throwError "external citation control accepted a runtime environment premise"
   unless runtimePremises.map Premise.id ==
-      ([.loader, .stackProvision, .launch, .osLiveness, .stderrProgress, .isa] : List ExternalPremise).map
+      ([.loader, .stackProvision, .launch, .osLiveness, .stderrProgress, .isa, .processFidelity] :
+        List ExternalPremise).map
         (fun key => (image key).premise.id) do
     throwError "wrong runtime receipt premise inventory"
   for key in external do

@@ -211,4 +211,7 @@ theorem good_running {page : Nat} {o : Expected} {u : State} (run : u.status = .
   stderr := herr
   ends e := absurd run e
 
+/-! Equation owner lines (import fidelity, `scripts/checks/compiler/import_fidelity.sh`). -/
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Refine.Expected.stderrBits.eq_1
+
 end Concrete.NativeImage.Arm64Refine

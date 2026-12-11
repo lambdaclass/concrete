@@ -133,6 +133,21 @@ private def admittedEvaluation (input : String × Elab.Output) (fuel : Nat) : Ev
 def admittedCoreSemantics : Semantics (String × Elab.Output) :=
   evaluatorSemantics admittedEvaluation
 
+/-- At a result of the admitted evaluator the trace is the observation's events. -/
+theorem admitted_trace_of_result {a : String × Elab.Output} {q : admittedCoreSemantics.State}
+    {o : Observation} (h : admittedCoreSemantics.result a q o) :
+    admittedCoreSemantics.trace a q = o.events := by
+  change (admittedEvaluation a q).events = o.events
+  rw [show admittedEvaluation a q = .finished o from h]
+  rfl
+
+/-- A result of the admitted evaluator is a safe state. -/
+theorem admitted_safe_of_result {a : String × Elab.Output} {q : admittedCoreSemantics.State}
+    {o : Observation} (h : admittedCoreSemantics.result a q o) : admittedCoreSemantics.safe a q := by
+  change admittedEvaluation a q ≠ .stuck
+  rw [show admittedEvaluation a q = .finished o from h]
+  nofun
+
 def SourceTerminates (path : String) (core : Elab.Output)
     (source : Semantics (String × Elab.Output) := coreSemantics) : Prop :=
   (∃ o, source.observes (path, core) o) ∧
@@ -239,15 +254,6 @@ def TargetReference.decodedProcess {Env : Type} {target : LCB.Target} (platform 
 abbrev NativeReferenceRegistry :=
   (target : LCB.Target) → Option (Σ env : Type, TargetReference env target)
 
-/-- Verifier-owned native references. R-0505 supplies the decoded final-image
-reference for the first production target. Until then, native image claims are
-unavailable even on targets supported by the assembly emitter. -/
-def nativeReference : NativeReferenceRegistry :=
-  fun target => match target with
-  | .x86_64Linux => none
-  | .aarch64Linux => none
-  | .aarch64Macos => none
-
 /-- Native semantic interfaces indexed by the exact image, target and environment. The
 intermediate views let linker, loader, runtime and trap rendering discharge distinct claims.
 Each view projects to the common observation at its boundary. -/
@@ -298,6 +304,22 @@ def ImageStackAdequate {Env : Type} {profile : Profile} {platform : TargetRefere
 def RunReady {Env : Type} {profile : Profile} {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
     (image : ByteArray) (env : Env) : Prop :=
   LaunchReady n image env ∧ n.osLive image env ∧ n.stderrAndExitAvailable image env
+
+/-- Native models whose resource and environment judgments are the policy's, with the intermediate
+views of `views`. -/
+def ExecutionPolicy.models {Env : Type} {profile : Profile} {platform : TargetReference Env profile.target}
+    (policy : ExecutionPolicy Env) (views : NativeModels Env profile platform) :
+    NativeModels Env profile platform :=
+  { views with
+    stackAdequate := policy.stackAdequate profile
+    launchAdmitted := policy.launchAdmitted profile
+    osLive := policy.osLive profile
+    stderrAndExitAvailable := policy.stderrAndExitAvailable profile }
+
+theorem ExecutionPolicy.models_anchored {Env : Type} {profile : Profile}
+    {platform : TargetReference Env profile.target} (policy : ExecutionPolicy Env)
+    (views : NativeModels Env profile platform) : policy.Anchors (policy.models views) :=
+  ⟨rfl, rfl, rfl, rfl⟩
 
 /-- Shared shape of the residual image premises. These premises apply separately to each backend
 and each artifact, with exact linker inputs and image bytes. Liveness supplies an observation
@@ -701,6 +723,10 @@ theorem answerImageRefines : Refines admittedCoreSemantics (instant bytecodeObse
     · exact fun e _ => runtimePermitted_all e
     · exact ⟨q, reach, (fun h => by rw [terminal] at h; cases h), terminal,
       show (admittedEvaluation _ q).events = _ by rw [terminal]; rfl⟩
+
+/-- **The registered evaluator's observation of `answer`**: it returns 42 with empty stderr. -/
+theorem answerObserves : admittedCoreSemantics.observes (answerInput.path, answerCore) exit42 := by
+  with_unfolding_all exact returnAtTwo rfl rfl rfl
 
 theorem answerDoesNotReturn43 : ¬ admittedCoreSemantics.observes
     (answerInput.path, answerCore) (.returned 43 ByteArray.empty) := by

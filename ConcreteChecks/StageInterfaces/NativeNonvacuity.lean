@@ -14,7 +14,8 @@ in `ImagePremises`, a suppressed launch admission), the conclusion would hold va
 concrete production run: the registered checked run of `fn main() -> u8 { return 20 + 22; }`
 through the reference bundle (`answerRan`, evaluated by the kernel on the producer route, with
 the parse from the certified sparse engine as in `Slice0EndToEnd`), whose body the in-process
-LCB assembler accepts. No production native reference exists (R-0505), so the native models are
+LCB assembler accepts. Its target is not one with a registered native reference (R-0754 registers
+aarch64-linux, `ConcreteChecks.NativeImage.ImageClaims`; R-0505 the others), so the native models are
 a test reference: every view is the registered output's own LCB execution, which the run's
 refinement theorem (`Slice0EndToEnd.registered_refines`) shows is never stuck and never
 diverges, so each premise is a reflexive refinement and liveness holds.

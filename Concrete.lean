@@ -97,6 +97,10 @@ import Concrete.NativeImage.Arm64WriteAllSafe
 import Concrete.NativeImage.Arm64Launch
 import Concrete.NativeImage.Arm64Check
 import Concrete.NativeImage.EntryWords
+import Concrete.NativeImage.Arm64Process
+import Concrete.NativeImage.Arm64ProcessLink
+import Concrete.NativeImage.Reference
+import Concrete.NativeImage.Arm64Claim
 
 import Concrete.Interfaces.Carriers
 import Concrete.Interfaces.Formation
