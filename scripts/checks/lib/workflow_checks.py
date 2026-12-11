@@ -151,23 +151,42 @@ TESTS_JOB = "tests"
 TESTS_RUN = "nix develop --command bash scripts/checks/compiler/tests.sh ${{ matrix.shard }}"
 TESTS_SHARDS = ("gates", "rows")
 TESTS_ARCHES = {"x86-64": "ubuntu-latest", "aarch64-macos": "macos-15"}
+# The whole-workspace Lean gates build every module and run no native code: once, on Linux.
+TESTS_LINUX_SHARDS = ("workspace",)
+TESTS_LINUX_ARCH = "x86-64"
 
 
 def check_test_shards(workflow):
-    """The Tests job's matrix rows run each tests.sh shard (`gates`, `rows`, which partition the
-    gate) exactly once on each native platform, each row through the one step that passes its
-    shard to tests.sh, so a split drops no check on either platform."""
+    """The Tests job's matrix rows run each native tests.sh shard (`gates`, `rows`) exactly once on
+    each native platform and the `workspace` shard exactly once on Linux (the three partition the
+    gate), each row through the one step that passes its shard to tests.sh, so a split drops no
+    check. Every row runs that step: neither the job nor the step has an `if` or a
+    `continue-on-error`, the step runs in bash (the job's default shell, no override), and no
+    environment of the workflow, the job or the step sets a CONCRETE_TEST_ variable (CONCRETE_TEST_EMIT_ONLY skips the native checks),
+    so a required Tests job cannot succeed with its shard's checks skipped. That the matrix lists its
+    rows under `include` alone (no `exclude`) is `check_inventory`'s, which runs first."""
     job = workflow["jobs"][TESTS_JOB]
-    runs = [step.get("run") for step in job["steps"] if "tests.sh" in step.get("run", "")]
-    if runs != [TESTS_RUN]:
+    steps = [step for step in job["steps"] if "tests.sh" in step.get("run", "")]
+    if [step.get("run") for step in steps] != [TESTS_RUN]:
         raise ValueError(f"{TESTS_JOB}: run the matrix shard in one step: {TESTS_RUN}")
+    step = steps[0]
+    if any(key in scope for scope in (job, step) for key in ("if", "continue-on-error")):
+        raise ValueError(f"{TESTS_JOB}: every row must run {TESTS_RUN} unconditionally, without a soft-fail")
+    if "shell" in step or job.get("defaults") != {"run": {"shell": "bash"}}:
+        raise ValueError(f"{TESTS_JOB}: every row must run {TESTS_RUN} in the job's default shell, bash")
+    envs = (workflow.get("env") or {}, job.get("env") or {}, step.get("env") or {})
+    if any(str(name).startswith("CONCRETE_TEST_") for env in envs for name in env):
+        raise ValueError(f"{TESTS_JOB}: every row must run {TESTS_RUN} unconditionally, "
+                         "with no CONCRETE_TEST_ variable in its environment")
     rows = job["strategy"]["matrix"]["include"]
     found = sorted((row.get("arch"), row.get("runner"), row.get("shard")) for row in rows)
-    expected = sorted((arch, runner, shard) for arch, runner in TESTS_ARCHES.items()
-                      for shard in TESTS_SHARDS)
+    expected = sorted([(arch, runner, shard) for arch, runner in TESTS_ARCHES.items()
+                       for shard in TESTS_SHARDS] +
+                      [(TESTS_LINUX_ARCH, TESTS_ARCHES[TESTS_LINUX_ARCH], shard) for shard in TESTS_LINUX_SHARDS])
     if found != expected:
         raise ValueError(f"{TESTS_JOB}: the rows must run every shard of {list(TESTS_SHARDS)} exactly once "
-                         f"on each platform {sorted(TESTS_ARCHES)}, found {found}")
+                         f"on each platform {sorted(TESTS_ARCHES)} and {list(TESTS_LINUX_SHARDS)} exactly "
+                         f"once on {TESTS_LINUX_ARCH}, found {found}")
     return len(rows)
 
 
@@ -1525,6 +1544,10 @@ def check_workflows(names):
     skip_compiler = copy.deepcopy(workflow)
     skip_compiler["jobs"][COMPILER_RECHECK]["if"] = "${{ github.event_name != 'merge_group' }}"
     expect_failure(check_inventory, "must skip only on pull requests", skip_compiler, names)
+    excluded_row = copy.deepcopy(workflow)
+    excluded_row["jobs"][TESTS_JOB]["strategy"]["matrix"]["exclude"] = [{"shard": "workspace"}]
+    expect_failure(check_inventory, f"{TESTS_JOB}: use a nonempty include-only matrix", excluded_row, names,
+                   label=f"an exclude on the {TESTS_JOB} matrix")
     shard_count = check_mutation_shards(workflow)
     print(f"  ok   {MUTATION_JOB} runs {shard_count} refusal shards and memory exhaustion once")
 
@@ -1539,7 +1562,8 @@ def check_workflows(names):
     shard_control("memory-exhaustion once", lambda rows: rows.append({"legs": "memory-exhaustion"}))
     shard_control("memory-exhaustion once", lambda rows: rows.append({"legs": "refusal"}))
     test_rows = check_test_shards(workflow)
-    print(f"  ok   {TESTS_JOB} runs {len(TESTS_SHARDS)} shards on {len(TESTS_ARCHES)} platforms ({test_rows} rows)")
+    print(f"  ok   {TESTS_JOB} runs {len(TESTS_SHARDS)} shards on {len(TESTS_ARCHES)} platforms and "
+          f"{len(TESTS_LINUX_SHARDS)} on {TESTS_LINUX_ARCH} ({test_rows} rows)")
 
     def test_shard_control(diagnostic, edit):
         changed = copy.deepcopy(workflow)
@@ -1550,9 +1574,32 @@ def check_workflows(names):
     test_shard_control("exactly once", lambda job: job["strategy"]["matrix"]["include"].append(
         dict(job["strategy"]["matrix"]["include"][0])))
     test_shard_control("exactly once", lambda job: job["strategy"]["matrix"]["include"][0].update(shard="all"))
-    test_shard_control("exactly once", lambda job: job["strategy"]["matrix"]["include"][2].update(runner="ubuntu-latest"))
-    test_shard_control("in one step", lambda job: next(step for step in job["steps"]
-                                                       if "tests.sh" in step.get("run", "")).update(
+    test_shard_control("exactly once", lambda job: next(
+        row for row in job["strategy"]["matrix"]["include"] if row["runner"] != "ubuntu-latest").update(
+        runner="ubuntu-latest"))
+    test_shard_control("exactly once", lambda job: job["strategy"]["matrix"]["include"].remove(
+        next(row for row in job["strategy"]["matrix"]["include"] if row["shard"] == "workspace")))
+    test_shard_control("exactly once", lambda job: next(
+        row for row in job["strategy"]["matrix"]["include"] if row["shard"] == "workspace").update(
+        arch="aarch64-macos", runner="macos-15"))
+
+    def tests_step(job):
+        return next(step for step in job["steps"] if "tests.sh" in step.get("run", ""))
+
+    test_shard_control("without a soft-fail", lambda job: tests_step(job).update(
+        {"if": "matrix.shard != 'workspace'"}))
+    test_shard_control("without a soft-fail", lambda job: tests_step(job).update({"continue-on-error": True}))
+    test_shard_control("without a soft-fail", lambda job: job.update({"if": "matrix.shard != 'workspace'"}))
+    test_shard_control("without a soft-fail", lambda job: job.update({"continue-on-error": True}))
+    test_shard_control("default shell", lambda job: tests_step(job).update(shell="true {0}"))
+    test_shard_control("default shell", lambda job: job.update(defaults={"run": {"shell": "true {0}"}}))
+    test_shard_control("CONCRETE_TEST_", lambda job: tests_step(job).update(
+        env={"CONCRETE_TEST_EMIT_ONLY": "1"}))
+    test_shard_control("CONCRETE_TEST_", lambda job: job.update(env={"CONCRETE_TEST_EMIT_ONLY": "1"}))
+    changed = copy.deepcopy(workflow)
+    changed.setdefault("env", {})["CONCRETE_TEST_EMIT_ONLY"] = "1"
+    expect_failure(check_test_shards, "CONCRETE_TEST_", changed)
+    test_shard_control("in one step", lambda job: tests_step(job).update(
         run="nix develop --command bash scripts/checks/compiler/tests.sh gates"))
     proof_build_action = local_actions.get(PROOF_BUILD_ACTION_DIR)
     if proof_build_action is None:
