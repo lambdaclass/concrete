@@ -312,9 +312,12 @@ requires the published bytes to preserve the linked image's decoding, admission,
 and behavior. Still open (ISS-0157): the frontend, BIR and backend correspondence evidence
 over registered values and the LLVM route's handoff. The image-validated binding replays its
 claim over the source program the registered frontend reads, through the reference registry
-(`Certificate.ImageBindingReplays`, a conjunct of `RegistryReceiptChecks`). Checked final-image claims (`ImageClaim`)
-prove correctness directly for the executable, so intermediate backend contracts are
-unnecessary for that claim. A conditional stack claim retains the stack premise. A
+(`Certificate.ImageBindingReplays`, a conjunct of `RegistryReceiptChecks`), and only at a Slice 0
+selection, the semantics the claim is stated against (`RegistryReceiptChecks.imageValidated_slice0`).
+Checked final-image claims (`ImageClaim`) prove correctness directly for the executable, so
+intermediate backend contracts are unnecessary for that claim; on aarch64-linux a claim also
+discharges the image premises relating the process to the decoded machine
+(`ImagePremises.decoder`, `decodedExecution`, `decodedLiveness`; `NativeImage.Arm64Claim.decodedPremises`). A conditional stack claim retains the stack premise. A
 proved-stack claim discharges it: the replay establishes `ImageTheorem.ImageStackAdequate`,
 the catalog proposition of `P_image_stack`: the exact executable's stack demand (determined from
 its bytes by the target's checker, `ImageTheorem.TargetReference.stackDemand`) is within the

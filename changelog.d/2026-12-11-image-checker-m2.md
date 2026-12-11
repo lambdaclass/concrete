@@ -28,9 +28,10 @@ aarch64-linux images: each certificate is `certify`'s output, `check` accepts ea
 fixture launch gives each an admissible launch and an execution under the launch premise that ends
 as expected. Each negative control changes one thing in an accepted pair, and the pair with it
 restored is accepted: `check` refuses an image with one instruction replaced (with the original
-rows), an image with a `svc #0` planted on its executed path, `_exit`'s words altered, another
-program's observation, a wrong ending, an unused, conflicting or missing row, a window beyond
-`stack_expand`, and a bound one step short.
+rows), an image with a `svc #0` planted on its executed path (under the certificate `certify` gives
+it, ending `.stop` at the unmodeled call), `_exit`'s words altered, another program's observation, a
+wrong ending, an unused, conflicting or missing row, a window beyond `stack_expand`, and a bound one
+step short.
 
 `Concrete.NativeImage.LinuxEntry` now models how Linux provisions the initial stack: the argument
 limits of `bprm_stack_limits`, `setup_arg_pages`' 128 KiB `stack_expand` clamped by the stack
@@ -47,7 +48,10 @@ zeroed tail of the last file page, anonymous pages), the stack and the vDSO, the
 the vendored machine's steps and the observation read from the exit status and stderr bytes. That
 reading is a function (`Reads.unique`). `Arm64ProcessLink` proves that for every image the
 reference's decoder accepts, the process starts in the decoded execution's initial state and has
-exactly its executions. The verifier's reference registry now pairs each target's reference with
+exactly its executions, so the two satisfy the same refinement contracts (`prefixSafety_iff`,
+`maximalRefinement_iff`); the image claim is proved over the decoded machine and carried to the
+process this way, and a claim discharges the decoded-process image premises
+(`Arm64Claim.decodedPremises`). The verifier's reference registry now pairs each target's reference with
 its execution policy, and `nativeReference .aarch64Linux` registers this process under
 `aarch64LinuxPolicy`; the reference exists only at the aarch64-linux target.
 
@@ -68,8 +72,11 @@ source's; uniqueness of the reading is derived.
 `ConcreteChecks.NativeImage.ImageClaims` proves the claim for all four images, `answer` and
 `trap` on both backends, on the production profile, with each source program read by the
 registered frontend. An image-validated receipt binding now replays its claim through the
-registry (`Certificate.ImageBindingReplays`, checked by `RegistryReceiptChecks`), and a replayed
-claim gives the image step's source-to-image correspondence (`Premises.SourceImageObservations`).
+registry (`Certificate.ImageBindingReplays`, checked by `RegistryReceiptChecks` at a Slice 0
+selection only), and a replayed claim gives the image step's source-to-image correspondence
+(`Premises.SourceImageObservations`). A receipt whose every conjunct comes from the producer passes
+the selected checks (`Certificate.answerReceipt_selected`), and the same image's binding over
+another source is refused.
 
 `Slice0EndToEnd.registered_returnWords` proves that every reachable return of a registered LCB
 output's body returns a success word or an index into the diagnostic table its runtime renders
