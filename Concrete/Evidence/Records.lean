@@ -30,8 +30,9 @@ open Concrete.Evidence (Digest DigestDomain)
 /-- The record format of this library's codecs: the format every claim records (`ClaimId.format`)
 and the schema version of every refusal certificate and executable note. A change to any record
 or carrier codec is a new format; replay's claim selection refuses every other
-(`Driver.selectClaim`, `Certificate.slice0Claims`). -/
-def format : Nat := 2
+(`Driver.selectClaim`, `Certificate.slice0Claims`). Format `3` records the locus of a positional
+admission refusal (`Admission.Refusal.atPosition`), which format `2` did not. -/
+def format : Nat := 3
 
 /-! ## Components -/
 

@@ -1853,8 +1853,10 @@ Controls (`ConcreteChecks/StageInterfaces/ZSTErasure.lean`) use carriers from by
   so `exact_of_names` would be false for that bundle. `answer_ssaPassExact` proves that the Slice 1
   route runs the Slice 0 answer program and relates its endpoints.
   `propReplays_accepts_otherRun` proves that a digest `Certificate.Checked` against the
-  proposition `SSAPassExact` of one run's endpoints is checked against that of any other run's,
-  by every reader, so `Certificate.Replays` accepts the same node for both. No receipt field,
+  proposition `SSAPassExact` of one run's endpoints is checked against that of any other
+  endpoints `SSAPassExact` relates, by every reader, so `Certificate.Replays` accepts the same
+  node for both. Its only premise beyond the check is the other endpoints' `SSAPassExact`; the
+  first run's comes from `Certificate.Checked`. No receipt field,
   graph node, admission rule, record format or claim registration is built or checked here.
   Those are 7d.4's (the obligations below).
 - On `move-chain` the renaming check spends 13363 units and discovery 725 of one budget. At

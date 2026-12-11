@@ -402,22 +402,6 @@ return 250 + 6;
 }
 "#.toUTF8).toOption.get (by rfl)
 
-/-- A registered run the kernel evaluates, with the parser run from the certified sparse engine
-(`Driver.KernelEval.carriers_of_sparse`), to carriers satisfying `test`. -/
-theorem carriers_of_eval {profile : Interfaces.Profile} {route : Interfaces.Route}
-    {input : Stages.Input} {test : Driver.Carriers ConcreteSpec.StageInterface.slice0 profile → Bool}
-    (h : (match Driver.KernelEval.carriersSparse (Driver.production profile) route input.stageSource with
-      | some (.ok c) => test c
-      | _ => false) = true) :
-    ∃ c, Driver.carriers (Driver.production profile) route input.stageSource = .ok c ∧ test c = true := by
-  revert h
-  cases sparse : Driver.KernelEval.carriersSparse (Driver.production profile) route input.stageSource with
-  | none => intro h; cases h
-  | some result =>
-    cases result with
-    | error _ => intro h; cases h
-    | ok c => intro h; exact ⟨c, Driver.KernelEval.carriers_of_sparse sparse, h⟩
-
 /-- The carriers of a successful run are determined by it. -/
 theorem carriers_unique {profile : Interfaces.Profile} {route : Interfaces.Route}
     {input : Stages.Input} {c c' : Driver.Carriers ConcreteSpec.StageInterface.slice0 profile}
@@ -435,8 +419,8 @@ def overflowOtherInput : Stages.Input :=
   (Stages.Input.load "tests/slice0/overflow.con"
     r#"fn main() -> u8 { return 255 + 1; }"#.toUTF8).toOption.get (by rfl)
 
-/-- Two registered runs the kernel evaluates, as `carriers_of_eval` does one, to carriers
-satisfying a joint `test`. -/
+/-- Two registered runs the kernel evaluates, as `Driver.KernelEval.carriers_of_test` does one,
+to carriers satisfying a joint `test`. -/
 theorem carriers_of_eval₂ {profile : Interfaces.Profile} {route route' : Interfaces.Route}
     {input input' : Stages.Input}
     {test : Driver.Carriers ConcreteSpec.StageInterface.slice0 profile →

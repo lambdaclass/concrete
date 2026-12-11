@@ -220,7 +220,7 @@ private theorem answerPairLLVM :
 private theorem overflowLLVMCarriers :
     ∃ c, Driver.carriers (Driver.production llvmProduction) .unchecked overflowInput.stageSource = .ok c ∧
       (c.bir.sites.size == 1) = true :=
-  carriers_of_eval (by decide +kernel)
+  Driver.KernelEval.carriers_of_test (test := fun c => c.bir.sites.size == 1) (by decide +kernel)
 
 /-- **BIR carrier substitution (LLVM).** The producer's certificate of the registered answer run,
 recording the producer's BIR digest of the registered overflow run's BIR carrier, is refused unless

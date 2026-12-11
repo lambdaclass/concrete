@@ -8,8 +8,11 @@ instance at the key and target the verifier's inputs name: they select the claim
 the shared selection of build and replay (`Driver.selectClaim`), run it on the source as replay
 does (`Driver.KernelEval.carriersSparse`, the registered run by
 `Driver.KernelEval.carriersSparse_eq`), and record the digest of every payload the checked term
-recomputes (by the same route, `Digest.shaList`), the native digests and the replay environment
-they are handed, with the evidence graph of a driver-attested image (`graph`). `Produce.refusal`
+recomputes (by the same route, `Digest.shaList`), the claim's evidence digests among them
+(`claimEvidence`). The native object digests and the link-input digests they copy from the
+verifier's native inputs (`i.native`), and the replay environment from the inputs they are handed;
+the checked term compares those copies, it does not recompute them. Each record carries the
+evidence graph of a driver-attested image (`graph`). `Produce.refusal`
 records the refusal of `concrete build` at the backend and target the verifier's inputs name and
 the project's effective SSA work limit (`Driver.productionProfile`, run by
 `Driver.KernelEval.phasesSparse`), at the stage that refuses, with the evidence graph of a
@@ -149,8 +152,10 @@ def lcbCertificate (i : BuildInputs) (claim : Driver.ClaimId) (profile : ImageTh
 
 /-- **What an LCB certificate records**: the identity the term checks (`IdentityChecks`), whose
 manifest identity and language-rules version are the project's selection, the profile, the LCB path
-of its target, the BIR digest and the LCB inputs the term recomputes (`LCBInputsAt`), the
-verifier's link inputs, the tool pins, no evidence node and the claim. -/
+of its target, the BIR digest, the LCB inputs (`LCBInputsAt`: the digests the term recomputes,
+the claim's evidence digests among them, and the native body and runtime object digests copied
+from `i.native`), the link inputs copied from `i.native`, the tool pins, no evidence node and the
+claim. -/
 theorem lcbCertificate_spec {i : BuildInputs} {claim : Driver.ClaimId} {profile : ImageTheorem.Profile}
     {tools : List PinnedInvocation} {slice : ConcreteSpec.StageInterface.Slice} {p : Interfaces.Profile}
     {bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage slice) p} {output : Interfaces.LCBInput p}
@@ -262,9 +267,10 @@ theorem lcbRecord_certificate {i : BuildInputs} {claim : Driver.ClaimId} {profil
 /-- **The checks of a recorded receipt.** At the run it was recorded from, for a profile of the
 verifier's target and a project whose manifest resolves to the profile's SSA work limit, the checks
 hold of the receipt `lcbRecord` records exactly when its envelope's do (`EnvelopeChecks`): the
-producer recomputes every digest the other checks read, the claim's evidence digests among them,
-for the claim it is given, whatever that claim's format. Of the envelope, only the format can fail
-(`receiptOf_envelope`). -/
+producer recomputes every digest the other checks recompute, the claim's evidence digests among
+them, for the claim it is given, whatever that claim's format, and copies from `i.native` the
+native object digests and link-input digests the other checks compare with `i.native`. Of the
+envelope, only the format can fail (`receiptOf_envelope`). -/
 theorem lcbRecord_checks {i : BuildInputs} {claim : Driver.ClaimId} {profile : ImageTheorem.Profile}
     {tools : List PinnedInvocation} {slice : ConcreteSpec.StageInterface.Slice} {p : Interfaces.Profile}
     {bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage slice) p} {output : Interfaces.LCBInput p}
@@ -572,7 +578,8 @@ def llvmCertificate (i : LLVMBuildInputs) (claim : Driver.ClaimId) (profile : Im
     i.native.linkInputs, tools, [], claim⟩
 
 /-- **What an LLVM certificate records**: as `lcbCertificate_spec`, on the LLVM path, with the LLVM
-inputs the term recomputes (`LLVMInputsAt`). -/
+inputs (`LLVMInputsAt`: the module and claim-evidence digests the term recomputes and the native
+component and launcher object digests copied from `i.native`). -/
 theorem llvmCertificate_spec {i : LLVMBuildInputs} {claim : Driver.ClaimId} {profile : ImageTheorem.Profile}
     {tools : List PinnedInvocation} {slice : ConcreteSpec.StageInterface.Slice} {p : Interfaces.Profile}
     {bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage slice) p} {output : Interfaces.LLVMInput p}

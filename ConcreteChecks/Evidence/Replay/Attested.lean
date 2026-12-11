@@ -84,28 +84,28 @@ example : (forgedGraph.map (replay (build .checked .aarch64Macos bodyFile))) = s
 
 /-! ## The record format -/
 
-/-- The claim the registration records for the checked key, in format `1` (the format of round 6's
-encoding). -/
-private def claimOne : Driver.ClaimId := { claim with format := 1 }
+/-- The claim the registration records for the checked key, in format `2` (the format before a
+positional admission refusal recorded its locus, `Records.format`). -/
+private def claimTwo : Driver.ClaimId := { claim with format := 2 }
 
 /-- The producer's receipt (`Produce.lcbRecord`) of the registered checked run, with the published
-body, recorded for the claim in format `1`: the producer computes every digest the checks read from
+body, recorded for the claim in format `2`: the producer computes every digest the checks read from
 that claim and that run, the claim's evidence digests (`Replay.claimEvidence`) and the certificate
 digest among them. -/
 private def oldFormat : Option Receipt :=
   withRun .aarch64Macos none fun c =>
-    Produce.lcbRecord (build .checked .aarch64Macos bodyFile) claimOne (profile .aarch64Macos) [] c.bir c.output
+    Produce.lcbRecord (build .checked .aarch64Macos bodyFile) claimTwo (profile .aarch64Macos) [] c.bir c.output
 
 /-- The checks (`Replay.Checks`) of that receipt, decided at the run it was recorded from. -/
 private def oldFormatChecks : Option Bool :=
   withRun .aarch64Macos none fun c =>
-    (Produce.lcbRecord (build .checked .aarch64Macos bodyFile) claimOne (profile .aarch64Macos) [] c.bir
+    (Produce.lcbRecord (build .checked .aarch64Macos bodyFile) claimTwo (profile .aarch64Macos) [] c.bir
       c.output).map fun r =>
         @decide _ (Replay.Checks.decidable (build .checked .aarch64Macos bodyFile) r c.bir c.output)
 
-/-- The library's format is `2`, the registered claim's is too, and the old-format receipt is
+/-- The library's format is `3`, the registered claim's is too, and the old-format receipt is
 recorded. -/
-private theorem oldFormat_recorded : Records.format = 2 ∧ claim.format = 2 ∧ oldFormat.isSome = true := by
+private theorem oldFormat_recorded : Records.format = 3 ∧ claim.format = 3 ∧ oldFormat.isSome = true := by
   decide +kernel
 
 /-- Whether the registration refuses to select claim `c` at the checked key and the LCB profile
@@ -113,8 +113,8 @@ private theorem oldFormat_recorded : Records.format = 2 ∧ claim.format = 2 ∧
 private def unselected (p : ImageTheorem.Profile) (c : Driver.ClaimId) : Bool :=
   Driver.selectClaim registry (key .checked) ⟨Premises.RegistryLCBProfile p, rfl⟩ c matches .error _
 
-/-- The registration selects no claim in format `1` at the checked key. -/
-private theorem oldFormat_unselected : unselected (profile .aarch64Macos) claimOne = true := by
+/-- The registration selects no claim in format `2` at the checked key. -/
+private theorem oldFormat_unselected : unselected (profile .aarch64Macos) claimTwo = true := by
   decide +kernel
 
 -- The old format has two boundaries, each refusing it on its own; one assertion each, each stating its
