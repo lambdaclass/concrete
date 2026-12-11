@@ -2,6 +2,7 @@ import Lean.Elab.Command
 import Concrete.Premises
 import Concrete.Native.Handoff
 import Concrete.Native.Build
+import Concrete.Driver.Build
 import ConcreteChecks.SemanticBinders
 import ConcreteChecks.NativeBoundary
 import ConcreteChecks.StageInterfaces.NativeNonvacuity
@@ -113,6 +114,22 @@ pins the run conclusion, every gap and the image conclusion), its axioms and its
    unrecorded runs fails; each traced image applies the composer to its traced handoff; and each
    depends only on the standard axioms. That a trace records what the operating system ran stays
    `P_build_orchestration`.
+
+13. Bytes and the CLI's loading (R-0760): a CLI registration (`Inputs.cli`) names the CLI's
+   selection (`Driver.selectBuild`) and the reads theorem (`BuildBytes.loadVia_reads`). The
+   selection's code (with its auxiliary definitions) loads through `BuildBytes.loadVia` applied
+   to the UTF-8 bytes of its `SOURCE` argument and reaches no other loading definition
+   (`bypassLoaders`); the reads theorem states, by body, the gate's
+   `TheoremChainContracts.loadViaReads` (in every lawful monad, `loadVia` with reads that return
+   given bytes is `BuildBytes.load` of those bytes). Every chain then has a byte root
+   (`ChainEntry.bytes`) whose statement is, by body, the gate's byte-root contract: every run from
+   the bytes (`TheoremChainContracts.bytesRun`, the loading followed by the typed run of the
+   key's selected instance at the production profile the resolved manifest selects), under the
+   route's named premises, admitted the argument's bytes as a `.con` path, resolved the
+   manifest's bytes to the run's resolution and has the backend's conclusion on the stage source
+   they denote (`TheoremChainContracts.bytesPost`); its proof takes the loaded source from
+   `BuildBytes.run_ok` and applies the chain's driver transfer. The byte roots are audited for
+   axioms and semantic binders with the other roots.
 
 Controls run the same checker on mutated inputs, or on mutated copies of the declarations it
 inspects, and require the targeted diagnostic next to a passing baseline. A second registration
@@ -617,6 +634,49 @@ def llvmTracedImage : Prop :=
     llvmPremises n (llvmOut (profile := profile) run) (traceLLVMBuild trace) →
     sourceImageOf n (bundle (checkerProfile .llvm profile)) run.input (traceLLVMBuild trace).image
 
+/-! ### The CLI's input path (R-0760)
+
+What `concrete build` reads and how it loads it, restated: the run of a chain from the bytes the
+CLI reads (`bytesRun`), what a byte root concludes about them (`bytesPost`), and the CLI's loading
+as the loading of the bytes its reads return (`loadViaReads`). -/
+
+/-- The run from the bytes `concrete build` reads: their loading (`BuildBytes.load`), then `run`
+(the selected instance's typed run in the gate) at the production profile whose SSA work limit the
+resolved manifest selects, on the loaded stage source, with the backend's refusal. -/
+def bytesRun (backend : BackendKind) (target : Concrete.Backend.LCB.Target)
+    (run : (work : Nat) → Source →
+      Except Concrete.Driver.Failure (BackendOutput (Concrete.Driver.productionProfile backend target work)))
+    (bytes : Concrete.Driver.BuildBytes) :
+    Except Concrete.Refusal (Σ resolution : Concrete.Driver.Project.Resolution,
+      BackendOutput (Concrete.Driver.productionProfile backend target
+        (Concrete.Driver.ssaWorkOf resolution.settings))) := do
+  let loaded ← bytes.load
+  let output ← (run (Concrete.Driver.ssaWorkOf loaded.resolution.settings)
+    loaded.input.stageSource).mapError (Concrete.Driver.Failure.toRefusal backend)
+  return ⟨loaded.resolution, output⟩
+
+/-- A byte root's conclusion: the argument's exact bytes admit a path naming a `.con` file, the
+manifest's bytes resolve to the run's resolution, and `post` holds of the stage source that path
+and the source file's bytes denote. -/
+def bytesPost (bytes : Concrete.Driver.BuildBytes) (resolution : Concrete.Driver.Project.Resolution)
+    (post : ConcreteSpec.Core.SourcePath → Prop) : Prop :=
+  ∃ path, ConcreteSpec.Core.SourcePath.parse (.ofBytes bytes.path.data.toList) = .ok path ∧
+    Concrete.Driver.conFile path = true ∧
+    Concrete.Driver.Project.resolve bytes.manifest = .ok resolution ∧ post path
+
+/-- The CLI's loading is the loading of the bytes its reads return: in every lawful monad, when
+the location and the two reads at it return `place`, `manifest` and `source`, `loadVia` on the
+argument's bytes gives `BuildBytes.load` of those bytes. -/
+def loadViaReads : Prop :=
+  ∀ {m : Type → Type} [Monad m] [LawfulMonad m] {ρ : Type} (argument : ByteArray)
+    {locate : ExceptT Concrete.Refusal m ρ}
+    {readManifest : ρ → ExceptT Concrete.Refusal m (Option ByteArray)}
+    {readSource : ρ → ExceptT Concrete.Refusal m ByteArray} {place : ρ}
+    {manifest : Option ByteArray} {source : ByteArray},
+    locate = pure place → readManifest place = pure manifest → readSource place = pure source →
+    (Concrete.Driver.BuildBytes.loadVia argument locate readManifest readSource).run =
+      pure (Concrete.Driver.BuildBytes.load ⟨argument, manifest, source⟩)
+
 end TheoremChainContracts
 
 open Lean Meta Elab Command Term
@@ -788,6 +848,10 @@ structure Inputs where
   keys : List Concrete.Driver.InstanceKey
   selector : Name := ``select
   selection : Name := ``select_ok_iff
+  /-- The CLI's input path, when the registration is the CLI's: its selection, whose code must load
+  through `BuildBytes.loadVia` alone, and the theorem that `loadVia` is the loading of the bytes
+  its reads return. When set, every chain has a byte root. -/
+  cli : Option (Name × Name) := some (``selectBuild, ``BuildBytes.loadVia_reads)
 
 private def fail {α : Type} (message : String) : MetaM (Except String α) := return .error message
 
@@ -1303,6 +1367,117 @@ private def checkDriver (inputs : Inputs) (entry : ChainEntry) : MetaM (Except S
       return .error s!"{driver}: does not apply {entry.root} to its own run"
     return .ok ()
 
+/-- The contract of the chain's byte root: every run from the bytes `concrete build` reads
+(`TheoremChainContracts.bytesRun` of the key's selected instance, on every target, at the
+production profile whose SSA work limit the resolved manifest selects), under the route's named
+premises of the instance's bundle at that profile, admitted the argument's bytes as a `.con` path,
+resolved the manifest's bytes to the run's resolution and has the backend's conclusion on the stage
+source that path and the source file's bytes denote (`TheoremChainContracts.bytesPost`). -/
+private def bytesContract (inputs : Inputs) (entry : ChainEntry) : MetaM (Except String Expr) := do
+  let .ok inst ← selectedInstance inputs entry
+    | return .error s!"{inputs.selector}: no instance at {keyName entry.key}"
+  let backend := Lean.mkConst (backendCtor entry.key.backend)
+  let route := Lean.mkConst (routeCtor entry.key.route)
+  withLocalDeclD `target (mkConst ``Concrete.Backend.LCB.Target) fun target => do
+  let run ← withLocalDeclD `work (mkConst ``Nat) fun work =>
+    withLocalDeclD `input (mkConst ``Source) fun input => do
+      let profile ← mkAppM ``productionProfile #[backend, target, work]
+      mkLambdaFVars #[work, input] (← mkAppM ``runFor #[inst, ← profileFor entry profile, input])
+  let outputOf := fun resolution => do
+    let work ← mkAppM ``ssaWorkOf #[← mkAppM ``Project.Resolution.settings #[resolution]]
+    let profile ← mkAppM ``productionProfile #[backend, target, work]
+    return (profile, mkApp (mkConst ``BackendOutput) profile)
+  let family ← withLocalDeclD `resolution (mkConst ``Project.Resolution) fun r => do
+    mkLambdaFVars #[r] (← outputOf r).2
+  withLocalDeclD `bytes (mkConst ``BuildBytes) fun bytes =>
+  withLocalDeclD `resolution (mkConst ``Project.Resolution) fun resolution => do
+    let (profile, outputTy) ← outputOf resolution
+    let bundle ← mkAppM ``ExecutableInstance.passes #[inst, ← profileFor entry profile]
+    let premises ← match ← routePremises entry (← mkAppM ``registry #[bundle]) with
+      | .ok p => pure p
+      | .error e => return .error s!"{entry.spine}: {e}"
+    withLocalDeclD `output outputTy fun output => do
+      let premiseTys := premises.toArray.map fun (id, p) => (Name.mkSimple id, fun _ => mkAppM p #[bundle])
+      withLocalDeclsD premiseTys fun hs => do
+        let pair ← mkAppOptM ``Sigma.mk
+          #[some (mkConst ``Project.Resolution), some family, some resolution, some output]
+        let ran ← okEq (← mkAppM ``TheoremChainContracts.bytesRun #[backend, target, run, bytes]) pair
+        withLocalDeclD `ran ran fun ran => do
+          let post ← withLocalDeclD `path (mkConst ``ConcreteSpec.Core.SourcePath) fun path => do
+            mkLambdaFVars #[path] (← runPost entry.key.backend route bundle
+              (← mkAppM ``BuildBytes.stageSource #[bytes, path]) output)
+          let claim ← mkAppM ``TheoremChainContracts.bytesPost #[bytes, resolution, post]
+          return .ok (← mkForallFVars (#[target, bytes, resolution, output] ++ hs ++ #[ran]) claim)
+
+/-- Check the chain's byte root, which a CLI registration requires: its statement against the
+gate's byte-root contract at the key's selected instance, and that its proof takes the loaded
+source from the run on the bytes (`BuildBytes.run_ok`) and applies the chain's driver transfer. -/
+private def checkBytes (inputs : Inputs) (entry : ChainEntry) : MetaM (Except String Unit) := do
+  if inputs.cli.isNone then return .ok ()
+  let some (root, statement) := entry.bytes
+    | fail s!"{keyName entry.key}: no root over the bytes concrete build reads"
+  let some info := (← getEnv).find? root | fail s!"{root}: no such theorem"
+  unless info matches .thmInfo _ do return .error s!"{root}: not a theorem"
+  let some value := info.value? (allowOpaque := true) | fail s!"{root}: no proof term"
+  if let .error e ← matchesContract entry statement (← bytesContract inputs entry) "byte root" then
+    return .error e
+  unless ← isDefEq info.type (mkConst statement) do
+    return .error s!"{root}: its statement is not {statement}"
+  let used := value.getUsedConstants
+  unless used.contains ``BuildBytes.run_ok do
+    return .error s!"{root}: does not take the loaded source from {``BuildBytes.run_ok}"
+  unless used.contains entry.driver.1 do
+    return .error s!"{root}: does not apply the driver transfer {entry.driver.1}"
+  return .ok ()
+
+/-- The loading definitions a CLI selection may reach only through `BuildBytes.loadVia`. -/
+private def bypassLoaders : List Name :=
+  [``BuildBytes.load, ``admitArgument, ``ConcreteSpec.Core.SourcePath.parse, ``Project.resolve,
+   ``Project.checkInvocation, ``Concrete.Stages.Input.ofPath, ``Concrete.Stages.Input.load,
+   ``Concrete.Stages.Input.parsePath, ``Concrete.Stages.Input.resolve]
+
+/-- The constants the code of `name` uses, with its auxiliary definitions (matchers and other
+declarations named under it). -/
+private partial def codeConstants (name : Name) : MetaM NameSet := do
+  let rec go (todo : List Name) (seen : NameSet) : MetaM NameSet := do
+    match todo with
+    | [] => return seen
+    | n :: rest =>
+      let some value := (← getEnv).find? n >>= (·.value? (allowOpaque := true)) | go rest seen
+      let fresh := value.getUsedConstants.filter (!seen.contains ·)
+      let seen := fresh.foldl (·.insert ·) seen
+      go (rest ++ (fresh.filter name.isPrefixOf).toList) seen
+  go [name] {}
+
+/-- The CLI's input path (`inputs.cli`): the selection's code loads through `BuildBytes.loadVia`,
+applied to the UTF-8 bytes of its `SOURCE` argument (its first parameter), and reaches no other
+loading definition (`bypassLoaders`); and the reads theorem states, by body, the gate's
+`loadViaReads` (its axioms are checked with `trustedDeclarations`). -/
+private def checkCli (inputs : Inputs) : MetaM (Except String Unit) := do
+  let some (cli, reads) := inputs.cli | return .ok ()
+  let some value := (← getEnv).find? cli >>= (·.value? (allowOpaque := true))
+    | fail s!"{cli}: no CLI selection"
+  let used ← codeConstants cli
+  unless used.contains ``BuildBytes.loadVia do
+    return .error s!"{cli}: does not load through {``BuildBytes.loadVia}"
+  for loader in bypassLoaders do
+    if used.contains loader then
+      return .error s!"{cli}: reaches {loader} besides {``BuildBytes.loadVia}"
+  let argument ← lambdaTelescope value fun xs body => do
+    let some source := xs[0]? | return false
+    let some load := body.find? (·.isAppOf ``BuildBytes.loadVia) | return false
+    let some arg := load.getAppArgs[3]? | return false
+    let expected ← mkAppM ``String.toUTF8 #[← mkAppM ``System.FilePath.toString #[source]]
+    isDefEq arg expected
+  unless argument do
+    return .error s!"{cli}: does not load the UTF-8 bytes of its SOURCE argument"
+  let some info := (← getEnv).find? reads | fail s!"{reads}: no such theorem"
+  unless info matches .thmInfo _ do return .error s!"{reads}: not a theorem"
+  let same ← try withDefault <| isDefEq info.type (mkConst ``TheoremChainContracts.loadViaReads)
+    catch _ => pure false
+  unless same do return .error s!"{reads}: it is not the gate's loadViaReads"
+  return .ok ()
+
 /-- The kind of each registry field, written independently of the descriptor: the stage edge
 it runs, or the IR point of its pass block. -/
 private def expectedKind : Name → Option (Sum Name Name)
@@ -1457,9 +1632,11 @@ statement; the continuation statements; the gate's own premise and gap contracts
 def trustedDeclarations (inputs : Inputs) : MetaM (List Name) := do
   let perChain := inputs.chains.flatMap fun c =>
     [c.passes, c.root, c.rootStatement] ++ c.adapters ++ [c.driver.1, c.driver.2] ++
-      ((routeSlots c.key.route).slots.flatMap fun s => [(c.binding s).witness, (c.binding s).coverage])
+      ((routeSlots c.key.route).slots.flatMap fun s => [(c.binding s).witness, (c.binding s).coverage]) ++
+      (c.bytes.map fun (root, statement) => [root, statement]).getD []
   let continuation := (continuation .lcb).map (·.statement) ++ (continuation .llvm).map (·.statement)
-  return (inputs.chains.map (·.spine) ++ [inputs.selector, inputs.selection] ++ perChain ++
+  let cli := (inputs.cli.map fun (_, reads) => [reads, ``TheoremChainContracts.loadViaReads]).getD []
+  return (inputs.chains.map (·.spine) ++ [inputs.selector, inputs.selection] ++ perChain ++ cli ++
     continuation ++ premiseContracts.map (·.2) ++ (gapsOf .lcb).map (·.contract) ++
     (gapsOf .llvm).map (·.contract) ++
     (← chainDeclarations)).eraseDups
@@ -1490,6 +1667,7 @@ as the gap statements do; both are pinned by body to the gate's composer contrac
 def auditedDeclarations (inputs : Inputs) : List Name :=
   (inputs.chains.flatMap (fun c =>
     [c.spine, c.root, c.rootStatement, c.driver.1, c.driver.2] ++
+      ((c.bytes.map fun (root, statement) => [root, statement]).getD []) ++
       ((routeSlots c.key.route).slots.map (c.binding · |>.witness)).filter (`Concrete.Chain).isPrefixOf) ++
     [``SlotChainProof.realize, ``PassesCertified, ``Concrete.Chain.SourceToLCB]).eraseDups
 
@@ -1615,6 +1793,7 @@ def check (inputs : Inputs) : MetaM (Except String Unit) := do
     [checkCoverage inputs.chains (Concrete.Premises.coverageOf inputs.chains)] ++
     inputs.chains.map checkSpine ++ [do checkAxioms (← trustedDeclarations inputs)] ++
     inputs.chains.map checkRoot ++ inputs.chains.map (checkDriver inputs) ++
+    [checkCli inputs] ++ inputs.chains.map (checkBytes inputs) ++
     [do checkBinders (← bundles inputs.chains) (auditedDeclarations inputs)]
   for step in steps do
     if let .error message ← step then return .error message
@@ -2217,6 +2396,52 @@ theorem launchlessAntecedent :
     ConcreteChecks.StageInterfaces.NativeNonvacuity.answer_native_antecedent
   exact ⟨build, Env, platform, n, tools, resolve, handoffs, premises⟩
 
+/-! ### The CLI's input path (R-0760) -/
+
+/-- A byte statement that keeps the admission and the resolution but drops the run's conclusion. -/
+abbrev unconcludedBytes : Prop :=
+  ∀ {target : Concrete.Backend.LCB.Target} (route : Route) (bytes : BuildBytes)
+    {resolution : Project.Resolution}
+    {output : LCBInput (productionProfile .lcb target (ssaWorkOf resolution.settings))},
+    bytes.run .lcb route target = .ok ⟨resolution, output⟩ →
+    ∃ path, ConcreteSpec.Core.SourcePath.parse (.ofBytes bytes.path.data.toList) = .ok path ∧
+      conFile path = true ∧ Project.resolve bytes.manifest = .ok resolution
+
+theorem unconcludedBytesRoot : unconcludedBytes := by
+  intro target route bytes resolution output ran
+  obtain ⟨path, parsed, con, resolved, _⟩ := BuildBytes.run_ok ran
+  exact ⟨path, parsed, con, resolved⟩
+
+/-- The production byte statement, proved beside the driver transfer: the registered source
+theorem applied to the bytes' run directly. -/
+theorem directBytes : Concrete.Premises.Slice0BytesToLCB := by
+  intro target route bytes resolution output ran
+  obtain ⟨path, parsed, con, resolved, run⟩ := BuildBytes.run_ok ran
+  exact ⟨path, parsed, con, resolved, Concrete.Slice0EndToEnd.registered_refines route
+    ((congrArg (Except.mapError Failure.erase) run).symm.trans (run_erase _ route _)).symm⟩
+
+/-- A CLI selection that runs `loadVia` but loads the source it compiles another way. -/
+def bypassSelect (source : System.FilePath) : ExceptT Concrete.Refusal IO Concrete.Stages.Input := do
+  let _ ← BuildBytes.loadVia source.toString.toUTF8 (pure ()) (fun _ => pure none)
+    (fun _ => pure ByteArray.empty)
+  let bytes ← IO.FS.readBinFile source
+  ExceptT.mk (pure (Concrete.Stages.Input.load source.toString bytes))
+
+/-- A CLI selection that loads other bytes than its `SOURCE` argument's. -/
+def otherArgumentSelect (source : System.FilePath) : ExceptT Concrete.Refusal IO Loaded :=
+  BuildBytes.loadVia "main.con".toUTF8 (pure source) (fun _ => pure none)
+    (fun path => IO.FS.readBinFile path)
+
+/-- The reads theorem in `Id` only, which says nothing of the CLI's `IO` reads. -/
+theorem idReads (argument : ByteArray) {ρ : Type} {locate : ExceptT Concrete.Refusal Id ρ}
+    {readManifest : ρ → ExceptT Concrete.Refusal Id (Option ByteArray)}
+    {readSource : ρ → ExceptT Concrete.Refusal Id ByteArray} {place : ρ}
+    {manifest : Option ByteArray} {source : ByteArray} (located : locate = pure place)
+    (manifestRead : readManifest place = pure manifest) (sourceRead : readSource place = pure source) :
+    (BuildBytes.loadVia argument locate readManifest readSource).run =
+      pure (BuildBytes.load ⟨argument, manifest, source⟩) :=
+  BuildBytes.loadVia_reads argument located manifestRead sourceRead
+
 end TheoremChainControls
 
 /-! ## Run -/
@@ -2405,6 +2630,39 @@ open TheoremChain in
       "ssaPasses of slice 0 lcb checked: ConcreteChecks.StageInterfaces.SecondInstanceControl.declining_certified does not certify the key's bundle")]
   for (what, inputs, diagnostic) in controls do
     expectFailure what diagnostic (← check inputs)
+  -- The CLI's input path (R-0760): the byte roots and the CLI's loading.
+  let cliControls : List (String × Inputs × String) := [
+    ("a CLI chain without its byte root",
+      { base with chains := editChain lcbChecked fun e => { e with bytes := none } },
+      "slice 0 lcb checked: no root over the bytes concrete build reads"),
+    ("a byte root without the run's conclusion",
+      { base with chains := editChain lcbChecked fun e =>
+          { e with bytes := some (``TheoremChainControls.unconcludedBytesRoot,
+                                  ``TheoremChainControls.unconcludedBytes) } },
+      "TheoremChainControls.unconcludedBytes: at slice 0 lcb checked it is not the gate's byte root contract"),
+    ("a byte root proved beside the driver transfer",
+      { base with chains := editChain lcbChecked fun e =>
+          { e with bytes := some (``TheoremChainControls.directBytes, ``Concrete.Premises.Slice0BytesToLCB) } },
+      "TheoremChainControls.directBytes: does not apply the driver transfer Concrete.Driver.run_refines"),
+    ("a CLI selection loading beside loadVia",
+      { base with cli := some (``TheoremChainControls.bypassSelect, ``BuildBytes.loadVia_reads) },
+      "TheoremChainControls.bypassSelect: reaches Concrete.Stages.Input.load besides Concrete.Driver.BuildBytes.loadVia"),
+    ("a CLI selection loading other bytes than its argument's",
+      { base with cli := some (``TheoremChainControls.otherArgumentSelect, ``BuildBytes.loadVia_reads) },
+      "TheoremChainControls.otherArgumentSelect: does not load the UTF-8 bytes of its SOURCE argument"),
+    ("a CLI selection that does not load through loadVia",
+      { base with cli := some (``TheoremChainControls.vacuousTools, ``BuildBytes.loadVia_reads) },
+      "TheoremChainControls.vacuousTools: does not load through Concrete.Driver.BuildBytes.loadVia"),
+    ("a reads theorem in Id only",
+      { base with cli := some (``selectBuild, ``TheoremChainControls.idReads) },
+      "TheoremChainControls.idReads: it is not the gate's loadViaReads")]
+  for (what, inputs, diagnostic) in cliControls do
+    expectFailure what diagnostic (← checkCli inputs >>= fun r => match r with
+      | .error e => pure (.error e)
+      | .ok () => do
+        for entry in inputs.chains do
+          if let .error e ← checkBytes inputs entry then return .error e
+        return .ok ())
   -- Coverage against the report's projection: an orphan theorem and an unregistered contract.
   let registerAt := fun (field n : Name) => Concrete.Premises.stageCoverage.map fun c =>
     if c.field == field then { c with theoremNames := c.theoremNames ++ [n] } else c
@@ -2587,7 +2845,8 @@ open TheoremChain in
   let second : Inputs :=
     { fields := getStructureFields (← getEnv) ``Registry, chains, keys := registeredKeys
       selector := ``ConcreteChecks.StageInterfaces.SecondInstanceControl.decliningSelect
-      selection := ``ConcreteChecks.StageInterfaces.SecondInstanceControl.decliningSelect_ok_iff }
+      selection := ``ConcreteChecks.StageInterfaces.SecondInstanceControl.decliningSelect_ok_iff
+      cli := none }
   if let .error message ← check second then throwError s!"second registration: {message}"
   IO.println "ok   theorem chain: a second registration (declining SSA pass at lcb checked) passes the same checker"
   let expected :=
