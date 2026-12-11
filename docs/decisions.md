@@ -72,11 +72,11 @@ the Lean definition; the statements are withdrawn, and this list records only wh
   implemented. A line naming a watched declaration must be exactly a pointer sentence once its
   list, blockquote and comment markers are stripped, and the write-loop pointer no longer lists the
   theorem's premises.
-- Round 14 (coordinator brief, items 1 and 2): the module headers of `Syscall`, `Arm64Svc` and
-  `Arm64Run` no longer describe the launch assumption beyond the pointer sentence. The launch
-  assumption's progress part covers qualifying writes only, as the premise's documentation states;
-  `Syscall`'s fidelity statement excepts both an externally delivered signal and a call that blocks
-  forever, which the relation has no transition for. The trusted-base row names the controls stated
+- Round 14 (coordinator brief, items 1 and 2): the module headers of `Syscall` and `Arm64Run` and
+  the no-libc proposal no longer describe the launch assumption beyond the pointer sentence. The
+  launch assumption's progress part covers qualifying writes only, as the premise's documentation
+  states. The fidelity statements of `Syscall` and `Arm64Svc` except both a signal sent from outside
+  the process and a call that blocks forever, which the relation has no transition for. The trusted-base row names the controls stated
   under the premise, and the `RunControls.returns` documentation names its separate `readBytes`
   check.
 
