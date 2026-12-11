@@ -18,9 +18,10 @@ a produced certificate, or records another stage or another refusal through the 
 (`Produce.refusalAt`, `Produce.refusalRecord`), and is refused by the kernel's evaluation of
 `Replay.checkRefusal`. The control of another refusal at the produced stage also evaluates each
 part of the term, so that only the replay of the refusal (`Replay.replayRefusal`) refuses it. The
-previous record format's control writes the producer's certificate of a third build (an unused
-binding, refused by Core at a position) in format `2`'s shape, the produced tree with its positional
-refusal's subtree rewritten.
+previous record format's two controls take the producer's certificate of a third build (an unused
+binding, refused by Core at a position) and change either its shape to format `2`'s (the produced
+tree with its positional refusal's subtree rewritten and the evidence digest recomputed from that
+encoding) or its number to `2`.
 -/
 
 namespace ConcreteChecks.Evidence.ReplayRefusal
@@ -141,12 +142,18 @@ example : Records.format = 3 ∧ sharedCertificate.schemaVersion = 3 ∧
     replay shared { sharedCertificate with schemaVersion := 1 } = false := by
   decide +kernel
 
+-- Replayed in single-file mode, the target-phase certificate of the project is refused: its
+-- recorded manifest identity and SSA work limit are the project's.
+example : replay { target with manifest := none } targetCertificate = false := by decide +kernel
+
 /-! ## The previous record format
 
 Format `2` wrote a positional admission refusal (`Admission.Refusal.atPosition`) as its position
-and reason; format `3` writes its locus between them (`Records.format`). A format-`2` record has two
-boundaries, each refusing it on its own, and one assertion each: the decoder refuses the old shape
-whatever the number it records, and the format check refuses the number in the new shape. -/
+and reason; format `3` writes its locus between them (`Records.format`). Two controls separate the
+two boundaries of a format-`2` record, each changing one thing in the producer's certificate: the
+shape alone (number `3`, the positional refusal in format `2`'s shape, the evidence digest
+recomputed from that shape's encoding) is refused by the decoder, and the number alone (number `2`
+in the new shape) is refused by the format check. -/
 
 /-- A program Core refuses at a position: its binding `x` is never used. -/
 private def unusedInput : Stages.Input :=
@@ -183,22 +190,36 @@ private def swapAll (old new : Wire.Tree) : List Wire.Tree → List Wire.Tree
   | t :: ts => swap old new t :: swapAll old new ts
 end
 
+/-- A tree in format `2`'s shape: the produced certificate's positional refusal's subtree rewritten. -/
+private def formatTwoShape (t : Wire.Tree) : Option Wire.Tree :=
+  (positional unusedCertificate.refusal).map fun r => swap (Wire.Canonical.toTree r) (formatTwoTree r) t
+
+/-- The evidence digest of the produced stage and refusal recomputed from their encoding in format
+`2`'s shape (as `Replay.refusalEvidence` computes it from the canonical encoding). -/
+private def formatTwoEvidence : Option (Digest .evidence) := do
+  let t ← formatTwoShape (Wire.Canonical.toTree (unusedCertificate.stage, unusedCertificate.refusal))
+  Digest.shaList .evidence t.encode
+
+/-- The produced certificate in format `2`'s shape and nothing else changed: the current number
+(`Records.format`), its evidence graph recording the digest recomputed from that shape, and its
+positional refusal in that shape, framed as a record file (`Records.file`). -/
+private def formatTwoFile : Option (List UInt8) := do
+  let d ← formatTwoEvidence
+  let t ← formatTwoShape (Wire.Canonical.toTree { unusedCertificate with evidenceGraph := Replay.refusalGraph d })
+  pure ((Records.file Wire.Tree.codec).encode t)
+
 /-- The produced certificate at number `2`, in the new shape. -/
 private def formatTwoCertificate : RefusalCertificate := { unusedCertificate with schemaVersion := 2 }
 
-/-- The produced certificate in format `2`: its number `2`, its positional refusal in format `2`'s
-shape, framed as a record file (`Records.file`). -/
-private def formatTwoFile : Option (List UInt8) :=
-  (positional unusedCertificate.refusal).map fun r =>
-    (Records.file Wire.Tree.codec).encode (swap (Wire.Canonical.toTree r) (formatTwoTree r)
-      (Wire.Canonical.toTree formatTwoCertificate))
-
--- **The decoder.** The producer's certificate records a positional refusal, which it replays; the
--- format-`2` file differs from the file of the same certificate at number `2` in the new shape, is
--- within the record limits, and does not decode (`Records.refusalFile.read`), so the checked term
--- refuses it. The assertion reads no check of `Replay.RefusalChecks`.
-example : (positional unusedCertificate.refusal).isSome = true ∧ replay unused unusedCertificate = true ∧
-    formatTwoFile.map (fun f => decide (f ≠ Records.refusalFile.encode formatTwoCertificate)) = some true ∧
+-- **The decoder.** The producer's certificate records a positional refusal at the current number,
+-- which it replays; in format `2`'s shape its evidence digest differs from the recorded one and its
+-- file from the producer's, is within the record limits, and does not decode
+-- (`Records.refusalFile.read`), so the checked term refuses it. The assertion reads no check of
+-- `Replay.RefusalChecks`.
+example : (positional unusedCertificate.refusal).isSome = true ∧
+    unusedCertificate.schemaVersion = Records.format ∧ replay unused unusedCertificate = true ∧
+    formatTwoEvidence.map (fun d => decide (some d ≠ Replay.refusalEvidence unusedCertificate)) = some true ∧
+    formatTwoFile.map (fun f => decide (f ≠ Records.refusalFile.encode unusedCertificate)) = some true ∧
     formatTwoFile.map Records.within = some true ∧
     formatTwoFile.map (fun f => (Records.refusalFile.read f).isNone) = some true ∧
     formatTwoFile.map (fun f => Replay.checkRefusal ⟨unused, f⟩) = some false := by
