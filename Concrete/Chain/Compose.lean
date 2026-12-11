@@ -12,7 +12,8 @@ A realized chain (`SlotSeq.Realizes`, obtained from a chain witness by
 and accepted contract. This module composes those handoffs into source safety and
 behavioral refinement by the emitted LCB output, for every Slice 0 bundle and on any pass
 lists, from the realized handoffs alone: each pass block's postcondition (`PassPostLang`) preserves the project
-and refines its input (`foldPasses_refines`).
+and refines its input (`foldPasses_refines`; at the metered SSA point, on the carried program,
+`foldMeteredPasses_refines`).
 
 The LCB observation model has no exhaustion observation (`lcbResult_ne_resourceExhausted`),
 so the Memory execution matched to a terminating LCB execution does not end in exhaustion
