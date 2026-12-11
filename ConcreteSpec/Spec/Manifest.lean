@@ -903,7 +903,7 @@ table assigned to `budgets` or `policy` is not the table either, and neither is 
 `[policy.x]`.
 Revision 4 adds the policy table and its staged keys
 (docs/decisions.md#amendment-2026-12-06-stack-budget, item 1, and
-docs/decisions.md#decided-2026-12-11-slice1-manifest-and-suite, Q1); at the stage that admits no
+docs/decisions.md#decided-2026-12-11-slice1-manifest-and-suite); at the stage that admits no
 key it knows exactly revision 3's items. Revision 3 judges arrays of tables, which revision 2's
 recognizer refused as malformed. Revision 2: revision 1 also set `[policy]` and `[assumptions]`
 apart as pending and had no pin key.
