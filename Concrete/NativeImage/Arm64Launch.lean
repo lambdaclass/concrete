@@ -74,8 +74,6 @@ open Concrete.NativeImage.Arm64WriteAll (Backend writeAllCall blAt tailAt Return
 def withSM (x : BitVec 64) (m : Memory) (s : State) : State := { s with sp := x, mem := m }
 
 @[simp] theorem withSM_self (s : State) : withSM s.sp s.mem s = s := rfl
-@[simp] theorem withSM_withSM (x y : BitVec 64) (m n : Memory) (s : State) :
-    withSM x m (withSM y n s) = withSM x m s := rfl
 @[simp] theorem sp_withSM (x : BitVec 64) (m : Memory) (s : State) : (withSM x m s).sp = x := rfl
 @[simp] theorem mem_withSM (x : BitVec 64) (m : Memory) (s : State) : (withSM x m s).mem = m := rfl
 @[simp] theorem pc_withSM (x : BitVec 64) (m : Memory) (s : State) : (withSM x m s).pc = s.pc := rfl
@@ -93,14 +91,6 @@ def withSM (x : BitVec 64) (m : Memory) (s : State) : State := { s with sp := x,
     (withSM x m s).readReg64 (.gpr i) = s.readReg64 (.gpr i) := rfl
 @[simp] theorem readReg64_withSM_xzr (x : BitVec 64) (m : Memory) (s : State) :
     (withSM x m s).readReg64 .xzr = s.readReg64 .xzr := rfl
-
-theorem call_withSM (x : BitVec 64) (m : Memory) (s : State) : call (withSM x m s) = call s := rfl
-
-theorem stdout_withSM (x : BitVec 64) (m : Memory) (s : State) :
-    (withSM x m s).stdoutBytes = s.stdoutBytes := rfl
-
-theorem stderr_withSM (x : BitVec 64) (m : Memory) (s : State) :
-    (withSM x m s).stderrBytes = s.stderrBytes := rfl
 
 /-! ## The instruction forms the argument covers -/
 
@@ -226,13 +216,6 @@ theorem classify_sound {i : Instr} {f : Form} (h : classify i = some f) : f.toIn
     · next he => cases h; exact he
     · cases h
   · cases h
-
-/-- Every form but `svc` is in the checked Linux domain. -/
-theorem inDomain_toInstr {f : Form} (hf : f ≠ .svc) : inDomain f.toInstr = true := by
-  cases f <;> first | rfl | exact absurd rfl hf
-
-theorem toInstr_ne_svc0 {f : Form} (hf : f ≠ .svc) : f.toInstr ≠ svc0 :=
-  ne_svc0_of_inDomain (inDomain_toInstr hf)
 
 /-- The forms that touch neither the stack pointer nor memory. -/
 def Form.pure : Form → Bool
@@ -508,7 +491,6 @@ structure Shifted (img : BitVec 64 → Bool) (lo top d : Nat) (s t : State) : Pr
 variable {s t : State}
 
 theorem Shifted.status (h : Shifted img lo top d s t) : t.status = s.status := by rw [h.eq]; rfl
-theorem Shifted.trace (h : Shifted img lo top d s t) : t.trace = s.trace := by rw [h.eq]; rfl
 theorem Shifted.pc (h : Shifted img lo top d s t) : t.pc = s.pc := by rw [h.eq]; rfl
 theorem Shifted.sp (h : Shifted img lo top d s t) : t.sp = s.sp - BitVec.ofNat 64 d := by rw [h.eq]; rfl
 theorem Shifted.readReg64 (h : Shifted img lo top d s t) (r : GReg) :
@@ -748,13 +730,6 @@ theorem stepOk_inst {s : State} (hok : stepOk img lo top s = true) {w : BitVec 3
   split at hok
   · next f hc => exact ⟨f, hc, hok⟩
   · cases hok
-
-/-- **The launch premise holds of every step from a checked state**: it constrains only `write`s,
-which the check rules out. -/
-theorem ready_of_stepOk {page : Nat} {s s' : State} (hok : stepOk img lo top s = true) :
-    StderrReady page s s' := by
-  intro w buf count hf hu hd hc
-  exact absurd hc (stepOk_svc hok hf hu hd 2 buf count)
 
 /-- **Backward step**: a step of the related state has a step of the reference state with related
 successors. -/

@@ -6933,13 +6933,11 @@ Concrete.NativeImage.Arm64Launch.Shifted.sp	propext
 Concrete.NativeImage.Arm64Launch.Shifted.status	propext
 Concrete.NativeImage.Arm64Launch.Shifted.stderr	propext
 Concrete.NativeImage.Arm64Launch.Shifted.stdout	propext
-Concrete.NativeImage.Arm64Launch.Shifted.trace	propext
 Concrete.NativeImage.Arm64Launch.Shifted.writeReg	propext
 Concrete.NativeImage.Arm64Launch.accessOk_via	Quot.sound propext
 Concrete.NativeImage.Arm64Launch.agree_of_via	Quot.sound propext
 Concrete.NativeImage.Arm64Launch.aligned_sub	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Launch.aligned_sub._proof_1_1	Classical.choice Quot.sound propext
-Concrete.NativeImage.Arm64Launch.call_withSM	
 Concrete.NativeImage.Arm64Launch.classify_sound	propext
 Concrete.NativeImage.Arm64Launch.entryMemory_cells	
 Concrete.NativeImage.Arm64Launch.entry_shifted	Classical.choice Quot.sound propext	+3 simp auxiliaries
@@ -6965,7 +6963,6 @@ Concrete.NativeImage.Arm64Launch.formOk.eq_3	propext
 Concrete.NativeImage.Arm64Launch.formOk.eq_4	propext
 Concrete.NativeImage.Arm64Launch.good_shift	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Launch.imgAt.eq_1	
-Concrete.NativeImage.Arm64Launch.inDomain_toInstr	propext
 Concrete.NativeImage.Arm64Launch.inWin.eq_1	
 Concrete.NativeImage.Arm64Launch.instDecidableEqBase.decEq._proof_1	
 Concrete.NativeImage.Arm64Launch.instDecidableEqBase.decEq._proof_2	
@@ -7081,7 +7078,6 @@ Concrete.NativeImage.Arm64Launch.readReg_withSM
 Concrete.NativeImage.Arm64Launch.readReg_withSM_greg	
 Concrete.NativeImage.Arm64Launch.readReg_withSM_xzr	
 Concrete.NativeImage.Arm64Launch.ready_cover	Classical.choice Quot.sound propext
-Concrete.NativeImage.Arm64Launch.ready_of_stepOk	Quot.sound propext
 Concrete.NativeImage.Arm64Launch.refCell.eq_1	
 Concrete.NativeImage.Arm64Launch.safe_cover	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Launch.segCell.eq_1	
@@ -7095,19 +7091,15 @@ Concrete.NativeImage.Arm64Launch.spSub_comm	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Launch.spSub_comm._proof_1_1	Quot.sound propext
 Concrete.NativeImage.Arm64Launch.sp_withSM	
 Concrete.NativeImage.Arm64Launch.status_withSM	
-Concrete.NativeImage.Arm64Launch.stderr_withSM	propext
-Concrete.NativeImage.Arm64Launch.stdout_withSM	propext
 Concrete.NativeImage.Arm64Launch.stepOk.eq_1	Quot.sound propext
 Concrete.NativeImage.Arm64Launch.stepOk_inst	Quot.sound propext
 Concrete.NativeImage.Arm64Launch.stepOk_svc	Quot.sound propext
 Concrete.NativeImage.Arm64Launch.step_bwd	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Launch.step_fwd	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Launch.str_shift	Classical.choice Quot.sound propext
-Concrete.NativeImage.Arm64Launch.toInstr_ne_svc0	propext
 Concrete.NativeImage.Arm64Launch.trace_withSM	
 Concrete.NativeImage.Arm64Launch.wallOk.eq_1	
 Concrete.NativeImage.Arm64Launch.withSM_self	
-Concrete.NativeImage.Arm64Launch.withSM_withSM	
 Concrete.NativeImage.Arm64Launch.writeAllCall_shift	Classical.choice Quot.sound propext	+3 simp auxiliaries
 Concrete.NativeImage.Arm64Launch.writeAllCall_shift._proof_1_10	Quot.sound propext
 Concrete.NativeImage.Arm64Launch.writeAllCall_shift._proof_1_6	Quot.sound propext
