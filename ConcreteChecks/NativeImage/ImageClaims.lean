@@ -32,7 +32,9 @@ Through the registry: each claim replays through `nativeReference` on the produc
 (`production_replays`, `ImageClaim.Replays`), so an image-validated receipt binding of each image
 replays (`production_bindings`, `Certificate.ImageBindingReplays`, over the program the registered
 frontend reads: `answer_source`, `trap_source`), and each transports to the composed theorem's
-image step (`production_sourceImage`, `Premises.SourceImageObservations`).
+image step (`production_sourceImage`, `Premises.SourceImageObservations`). A claim discharges the
+decoded-process image premises (`ImagePremises.decoder`, `decodedExecution`, `decodedLiveness`;
+`answerLcb_decodedPremises`).
 
 **Controls.**
 - `answerLcb_demand_pos`: the `answer` LCB image's demand is positive: a certificate accepted at a
@@ -241,6 +243,24 @@ theorem production_sourceImage (views : Models productionProfile rfl) :
   ⟨sourceImage views claims.1, sourceImage views claims.2.1, sourceImage views claims.2.2.1,
     sourceImage views claims.2.2.2⟩
 
+/-- **The decoded-process image premises of the `answer` LCB image** (`ImagePremises.decoder`,
+`decodedExecution` and `decodedLiveness` under the registered reference and policy), from its claim
+(`Arm64Claim.decodedPremises`). The other three images are the same application to their claims. -/
+theorem answerLcb_decodedPremises (views : Models productionProfile rfl) :
+    let n := aarch64LinuxPolicy.models views
+    let platform := aarch64LinuxReference productionProfile.target rfl
+    (∀ env, LaunchReady n answerLcbFile env →
+      (∃ decoded, platform.decode answerLcbFile = some decoded) ∧
+      Contracts.PrefixSafety platform.decodedProcess n.process (answerLcbFile, env)
+        (answerLcbFile, env)) ∧
+    (∀ env, RunReady n answerLcbFile env →
+      Contracts.MaximalRefinement platform.decodedProcess n.process (answerLcbFile, env)
+        (answerLcbFile, env)) ∧
+    (∀ env, RunReady n answerLcbFile env →
+      (∃ o, platform.decodedProcess.observes (answerLcbFile, env) o) →
+      ∃ o, n.process.observes (answerLcbFile, env) o) :=
+  decodedPremises views (production_claims views).1
+
 /-- The registered frontend reads `answerProgram` and `trapProgram` from their inputs
 (`Certificate.SourceProgram`, the program an image-validated receipt's replay is over): the sparse
 engine's parse is the registered parser's (`Parse.KernelEval.parserEntry_run_of_sparse`). -/
@@ -356,12 +376,16 @@ theorem answerLcb_demand_pos {k : Nat} (demand : Arm64Check.stackDemand answerLc
     obtain ⟨img, himg, -, -, -, n, u, hrun, -, ⟨msg, hmsg⟩, -⟩ :=
       starved_faults answerLcbFile (bytesOf_agree _)
     have hstart : ofEntry (launch img .aarch64 starvedLaunch) RunControls.vdso0 =
-        Arm64Process.initialState answerLcbFile env := by
+        Arm64ProcessLink.decodedInitial (Arm64ProcessLink.decode answerLcbFile, env) := by
       unfold parse at himg
       rw [hfile] at himg
       have same : (⟨answerLcbFile, aarch64Linux, h⟩ : Elf64.Image) = img := Except.ok.inj himg
       subst same
-      exact (Arm64ProcessLink.initial_eq (env := env) hfile).symm
+      rw [decode_of_check ok agree]
+      show _ = match parseWith env.profile answerLcbFile.size (readLE answerLcbFile) with
+        | .ok h => _ | .error _ => _
+      rw [hfile]
+      rfl
     rw [hstart] at hrun
     exact (safe_of_runs hr (steps_machine (ready_steps hrun))).1 msg hmsg
   · cases hs

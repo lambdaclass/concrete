@@ -17,7 +17,12 @@ permissions, where the process reads the last load holding an address and the re
 the reader refuses loads that share a page). So every execution of the process in scope (a profile
 the checker covers, a file `decode` accepts) is an execution of the decoded machine, with the same
 observable prefixes, faults, results, maximal runs and progress, and conversely (`finite_iff`,
-`diverges_iff`, `covered`).
+`diverges_iff`, `covered`). Every refinement contract into one is the same contract into the other
+(`prefixSafety_iff`, `maximalRefinement_iff`, `observes_iff`, `stuck_iff`), so the image claim is
+proved over the decoded machine, where the checker reasons, and carried to the process
+(`Arm64Claim.imageCorrect`); and the three image premises relating them
+(`ImageTheorem.ImagePremises.decoder`, `decodedExecution`, `decodedLiveness`) reduce to the process's
+own safety and progress (`decoderPrefixSafety`, `decodedMaximalRefinement`, `decodedLiveness`).
 -/
 
 namespace Concrete.NativeImage.Arm64ProcessLink
@@ -244,6 +249,78 @@ theorem diverges_iff {file : ByteArray} {env : Env} (hp : env.profile ∈ arm64P
     exact ⟨show run 0 = decodedInitial (decode file, env) from hs.trans hc, steps⟩
   · rintro ⟨hs, steps⟩
     exact ⟨show run 0 = initialState file env from hs.trans hc.symm, steps⟩
+
+/-! ## The process and the decoded machine at a decoded image
+
+In scope (a profile the checker covers and a file `decode` accepts) the process and the decoded
+machine have the same executions (`finite_iff`, `diverges_iff`) and the same steps, results, safety,
+traces and permitted events, so every contract over one is the same contract over the other
+(`observes_iff`, `stuck_iff`, `prefixSafety_iff`, `maximalRefinement_iff`). The image premises
+relating them (`ImageTheorem.ImagePremises.decoder`, `decodedExecution` and `decodedLiveness`, at
+the registered reference) follow from the process's own safety and progress
+(`decoderPrefixSafety`, `decodedMaximalRefinement`) and hold outright for liveness
+(`decodedLiveness`). -/
+
+/-- The decoding of a file, when it has one, is the file. -/
+theorem decode_some {file decoded : ByteArray} (h : decode file = some decoded) :
+    decode file = some file := by
+  unfold decode at h ⊢
+  split at h
+  · next accepted => exact ite_eq_left accepted
+  · cases h
+
+section Bridge
+
+variable {file : ByteArray} {env : Env} (hp : env.profile ∈ arm64Profiles)
+  (hd : decode file = some file)
+include hp hd
+
+theorem observes_iff (o : Observation) :
+    process.observes (file, env) o ↔ decodedProcess.observes (file, env) o :=
+  ⟨fun ⟨q, f, r⟩ => ⟨q, (finite_iff hp hd q).mp f, r⟩,
+   fun ⟨q, f, r⟩ => ⟨q, (finite_iff hp hd q).mpr f, r⟩⟩
+
+theorem stuck_iff (q : State) :
+    process.stuck (file, env) q ↔ decodedProcess.stuck (file, env) q :=
+  ⟨fun ⟨f, n, r⟩ => ⟨(finite_iff hp hd q).mp f, n, r⟩,
+   fun ⟨f, n, r⟩ => ⟨(finite_iff hp hd q).mpr f, n, r⟩⟩
+
+theorem prefixSafety_iff {A : Type} {upper : Semantics A} {a : A} :
+    Contracts.PrefixSafety upper process a (file, env) ↔
+      Contracts.PrefixSafety upper decodedProcess a (file, env) :=
+  ⟨fun h q f => h q ((finite_iff hp hd q).mpr f), fun h q f => h q ((finite_iff hp hd q).mp f)⟩
+
+theorem maximalRefinement_iff {A : Type} {upper : Semantics A} {a : A} :
+    Contracts.MaximalRefinement upper process a (file, env) ↔
+      Contracts.MaximalRefinement upper decodedProcess a (file, env) :=
+  ⟨fun ⟨results, runs, live⟩ =>
+    ⟨fun q o f r => results q o ((finite_iff hp hd q).mpr f) r,
+     fun run d => runs run ((diverges_iff hp hd run).mpr d),
+     fun q s => live q ((stuck_iff hp hd q).mpr s)⟩,
+   fun ⟨results, runs, live⟩ =>
+    ⟨fun q o f r => results q o ((finite_iff hp hd q).mp f) r,
+     fun run d => runs run ((diverges_iff hp hd run).mp d),
+     fun q s => live q ((stuck_iff hp hd q).mp s)⟩⟩
+
+/-- **`ImagePremises.decoder`'s refinement**, from the process's safety at its finite states. -/
+theorem decoderPrefixSafety (safe : ∀ q, process.finite (file, env) q → process.safe (file, env) q) :
+    Contracts.PrefixSafety decodedProcess process (file, env) (file, env) :=
+  fun q f => ⟨safe q f, fun e _ => ⟨Contracts.runtimePermitted_all e, Contracts.runtimePermitted_all e⟩,
+    q, (finite_iff hp hd q).mp f, safe q f, [], List.append_nil _⟩
+
+/-- **`ImagePremises.decodedExecution`'s refinement**, from the process's progress. -/
+theorem decodedMaximalRefinement (live : ∀ q, ¬ process.stuck (file, env) q) :
+    Contracts.MaximalRefinement decodedProcess process (file, env) (file, env) :=
+  ⟨fun q _ f r => ⟨q, (finite_iff hp hd q).mp f, r, rfl⟩,
+   fun run d => ⟨run, (diverges_iff hp hd run).mp d, fun _ => Iff.rfl⟩, live⟩
+
+/-- **`ImagePremises.decodedLiveness`**: the process observes what the decoded machine does. -/
+theorem decodedLiveness (observed : ∃ o, decodedProcess.observes (file, env) o) :
+    ∃ o, process.observes (file, env) o :=
+  have ⟨o, h⟩ := observed
+  ⟨o, (observes_iff hp hd o).mpr h⟩
+
+end Bridge
 
 /-! Equation owner lines (import fidelity, `scripts/checks/compiler/import_fidelity.sh`). -/
 #guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64ProcessLink.decode.eq_1

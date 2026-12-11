@@ -6813,6 +6813,7 @@ Concrete.NativeImage.Arm64Check.walk_sound	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Check.writeAllOk_sound	Classical.choice Quot.sound propext	+3 simp auxiliaries
 Concrete.NativeImage.Arm64Claim.bytesOf_agree	propext
 Concrete.NativeImage.Arm64Claim.decode_of_check	Classical.choice Quot.sound propext
+Concrete.NativeImage.Arm64Claim.decodedPremises	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Claim.imageClaim	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Claim.imageCorrect	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Claim.imageCorrect._proof_1_10	Quot.sound propext
@@ -7197,6 +7198,10 @@ Concrete.NativeImage.Arm64Process.trace_exec	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64ProcessLink.admissible_iff	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64ProcessLink.covered	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64ProcessLink.decode.eq_1	
+Concrete.NativeImage.Arm64ProcessLink.decode_some	
+Concrete.NativeImage.Arm64ProcessLink.decodedLiveness	Classical.choice Quot.sound propext
+Concrete.NativeImage.Arm64ProcessLink.decodedMaximalRefinement	Classical.choice Quot.sound propext
+Concrete.NativeImage.Arm64ProcessLink.decoderPrefixSafety	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64ProcessLink.diverges_iff	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64ProcessLink.field_eq	propext
 Concrete.NativeImage.Arm64ProcessLink.find?_reverse	Quot.sound propext
@@ -7212,12 +7217,16 @@ Concrete.NativeImage.Arm64ProcessLink.loadByte_eq._proof_1_4	Classical.choice Qu
 Concrete.NativeImage.Arm64ProcessLink.loadPerm_eq	propext
 Concrete.NativeImage.Arm64ProcessLink.loadsFrom_eq	propext
 Concrete.NativeImage.Arm64ProcessLink.mapping_eq	Classical.choice Quot.sound propext
+Concrete.NativeImage.Arm64ProcessLink.maximalRefinement_iff	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64ProcessLink.notLoaded._proof_1	
+Concrete.NativeImage.Arm64ProcessLink.observes_iff	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64ProcessLink.pages_eq	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64ProcessLink.pages_eq._proof_1_1	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64ProcessLink.pages_eq._proof_1_2	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64ProcessLink.pages_eq._proof_1_3	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64ProcessLink.phdrAddress_eq	Quot.sound propext
+Concrete.NativeImage.Arm64ProcessLink.prefixSafety_iff	Classical.choice Quot.sound propext
+Concrete.NativeImage.Arm64ProcessLink.stuck_iff	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Refine.AllSafe.exit	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Refine.AllSafe.inst	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Refine.AllSafe.step	Classical.choice Quot.sound propext

@@ -22,7 +22,8 @@ under every arm64 profile, and the machine starts at the checker's entry state. 
 the final-image checker's (`NativeImage.Arm64Check.stackDemand`): the least window of a certificate
 `Arm64Check.check` accepts for the exact image bytes, computed by the checker's own decoder over
 those bytes. `NativeImage.Arm64ProcessLink.covered` proves the process starts where the decoded
-machine does, for every decoded image and environment on an arm64 profile. It exists only at the
+machine does, for every decoded image and environment on an arm64 profile, so the two satisfy the
+same refinement contracts (`Arm64ProcessLink.prefixSafety_iff`, `maximalRefinement_iff`). It exists only at the
 aarch64-linux target (`_aarch64`): a profile of another target has no aarch64 reference, and so no
 aarch64 image claim. -/
 noncomputable def aarch64LinuxReference (target : LCB.Target) (_aarch64 : target = .aarch64Linux) :

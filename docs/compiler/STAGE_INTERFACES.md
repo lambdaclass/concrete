@@ -863,7 +863,13 @@ and `ImageClaim.openPremises` keeps every residual entry. The fidelity of
 aarch64-linux, `Concrete.NativeImage.Arm64ProcessLink` proves that, for every
 image the reference's decoder accepts at an admitted profile, the registered
 process starts in the decoded execution's initial state and has exactly its
-finite executions and infinite runs (`covered`, `finite_iff`, `diverges_iff`).
+finite executions and infinite runs (`covered`, `finite_iff`, `diverges_iff`),
+so every prefix-safety and maximal-refinement contract into one is the same
+contract into the other (`prefixSafety_iff`, `maximalRefinement_iff`,
+`observes_iff`). The image claim is proved over the decoded machine and carried
+to the process this way (`Arm64Claim.imageCorrect`), and an image with a claim
+discharges the image premises relating the two (`ImagePremises.decoder`,
+`decodedExecution`, `decodedLiveness`; `Arm64Claim.decodedPremises`).
 
 The frozen `Interfaces.P_print` uses `LLVMInput.packageBytes` and its fixed opaque
 `llvmBehaviors` interpretation. For the registered production emitter,

@@ -20,8 +20,12 @@ aarch64-linux process (`ImageTheorem.aarch64LinuxReference`) under the aarch64-l
   source's observation, with the source's trace; none diverges and none is stuck;
 - every such ready launch observes something.
 
-The process executions are the checker's (`Arm64ProcessLink.covered`), and the checker's soundness
-(`Arm64Check.check_sound`) gives each of these for its entry states. The process's reading of an
+The checker's soundness (`Arm64Check.check_sound`) gives each of these for the decoded machine's
+entry state (`Arm64ProcessLink.decodedInitial`, `runs`), and the decoded-process bridge
+(`Arm64ProcessLink.prefixSafety_iff`, `maximalRefinement_iff`, `observes_iff`) carries them to the
+process. The same bridge discharges the image premises relating the two
+(`ImagePremises.decoder`, `decodedExecution`, `decodedLiveness`) for any image with a claim
+(`decodedPremises`). The process's reading of an
 observation is a function (`Arm64Process.Reads.unique`), so no uniqueness premise is needed.
 `imageClaim` gives `ImageClaim.conditionalStack.proposition`, which is stated at the image's stack
 demand (`Arm64Check.stackDemand`, the least window of a certificate `check` accepts for the bytes,
@@ -121,17 +125,21 @@ theorem decode_of_check (ok : check bytes cert = true) (agree : ∀ i, file.data
   simp only [Arm64ProcessLink.decode, hall, ite_true]
 
 /-- **Every launch the policy admits with the certificate's window provisioned runs as the
-certificate claims**, from the process's initial state. -/
+certificate claims**, from the decoded machine's entry state (`Arm64ProcessLink.decodedInitial`). -/
 theorem runs (ok : check bytes cert = true) (agree : ∀ i, file.data[i]? = bytes.get i) {env : Env}
     (hp : env.profile ∈ arm64Profiles)
     (adm : Admissible .aarch64 env.profile (launchHeaders file) env.launch)
     (prov : StackProvision .aarch64 env.profile (launchHeaders file) env.launch cert.window) :
-    RunsRefine env.profile.pageSize cert.bound (initialState file env) cert.observation := by
+    RunsRefine env.profile.pageSize cert.bound
+      (Arm64ProcessLink.decodedInitial (Arm64ProcessLink.decode file, env)) cert.observation := by
   obtain ⟨h, hparse, hall⟩ := check_sound bytes cert ok env.profile hp
   have hfile : parseWith env.profile file.size (readLE file) = .ok h := by
     rw [Elf64.LEBytes.size_of_agree agree, readLE_agree agree, hparse]
   have hH := Arm64ProcessLink.launchHeaders_eq hfile
-  rw [Arm64ProcessLink.initial_eq hfile, funext agree]
+  rw [decode_of_check ok agree]
+  show RunsRefine _ _ (match parseWith env.profile file.size (readLE file) with
+    | .ok h => _ | .error _ => _) _
+  rw [hfile, funext agree]
   rw [hH] at adm prov
   exact hall env.launch env.vdso (Arm64ProcessLink.admissible_iff.mp adm) prov
 
@@ -186,7 +194,8 @@ variable {bytes : LEBytes} {cert : Arm64Check.Certificate} {file : ByteArray} {p
 theorem runs_of_launchReady (ok : check bytes cert = true) (agree : ∀ i, file.data[i]? = bytes.get i)
     {aarch64 : profile.target = .aarch64Linux} (views : Models profile aarch64) {env : Env}
     (hl : LaunchReadyAt (aarch64LinuxPolicy.models views) file env cert.window) :
-    RunsRefine env.profile.pageSize cert.bound (initialState file env) cert.observation :=
+    RunsRefine env.profile.pageSize cert.bound
+      (Arm64ProcessLink.decodedInitial (Arm64ProcessLink.decode file, env)) cert.observation :=
   have ⟨hs, hp, adm⟩ := hl
   runs ok agree hp adm hs
 
@@ -203,7 +212,11 @@ theorem safe_of_runs {page bound : Nat} {s₀ q : State} {e : Expected} (hr : Ru
     · rw [hill] at hpipe
       exact absurd hpipe (by decide)
 
-/-- **The image's executions refine the Slice 0 source semantics'**, at the certificate's window. -/
+/-- **The image's executions refine the Slice 0 source semantics'**, at the certificate's window:
+proved over the decoded machine, where the checker's runs are (`runs`), and carried to the process
+by the decoded-process bridge (`Arm64ProcessLink.prefixSafety_iff`, `maximalRefinement_iff`,
+`observes_iff`), in scope because the launch is admitted (an arm64 profile) and the checker accepted
+the bytes (`decode_of_check`). -/
 theorem imageCorrect (ok : check bytes cert = true) (agree : ∀ i, file.data[i]? = bytes.get i)
     {aarch64 : profile.target = .aarch64Linux} (views : Models profile aarch64)
     (obs : ConcreteSpec.Slice0Source.Execution.observes (project, program) o)
@@ -215,15 +228,17 @@ theorem imageCorrect (ok : check bytes cert = true) (agree : ∀ i, file.data[i]
   have psafe : ConcreteSpec.Slice0Source.Execution.safe (project, program) p :=
     .inl (by rw [show ConcreteSpec.Slice0Source.observe (project, program) p = some o from pres]; rfl)
   have pstderr := reads_stderr reads
+  have hd := decode_of_check ok agree
   refine ⟨fun env hl => ?_, fun env hready => ?_, fun _ env hready => ?_⟩
   · -- Every finite execution is safe and its trace a prefix of the source's.
     have hr := runs_of_launchReady ok agree views hl
+    refine (Arm64ProcessLink.prefixSafety_iff hl.2.1 hd).mpr ?_
     intro q ⟨start, hs, steps⟩
-    change start = initialState file env at hs
+    change start = Arm64ProcessLink.decodedInitial (Arm64ProcessLink.decode file, env) at hs
     subst hs
     have hq := steps_machine steps
     obtain ⟨more, hm⟩ := stderr_prefix (hr.stderr q hq)
-    have hpre : TracePrefix (process.trace (file, env) q)
+    have hpre : TracePrefix (Arm64ProcessLink.decodedProcess.trace (file, env) q)
         (ConcreteSpec.Slice0Source.Execution.trace (project, program) p) := by
       refine ⟨more.map ProcessEvent.stderr, ?_⟩
       change (stderr q).map ProcessEvent.stderr ++ _ = _
@@ -241,9 +256,10 @@ theorem imageCorrect (ok : check bytes cert = true) (agree : ∀ i, file.data[i]
   · obtain ⟨hl, -, hready⟩ := hready
     change env.stderrReady = true at hready
     have hr := runs_of_launchReady ok agree views hl
+    refine (Arm64ProcessLink.maximalRefinement_iff hl.2.1 hd).mpr ?_
     refine ⟨fun q o' ⟨start, hs, steps⟩ hres => ?_, fun run ⟨h0, hsteps⟩ => ?_, fun q ⟨⟨start, hs, steps⟩, hno, hnores⟩ => ?_⟩
     · -- A result is the source's observation, with the source's trace.
-      change start = initialState file env at hs
+      change start = Arm64ProcessLink.decodedInitial (Arm64ProcessLink.decode file, env) at hs
       subst hs
       obtain ⟨n, hn⟩ := steps_ready hready steps
       obtain ⟨c', hc', hreads⟩ := hres
@@ -260,7 +276,7 @@ theorem imageCorrect (ok : check bytes cert = true) (agree : ∀ i, file.data[i]
       rw [pstderr, stderr_exact hse]
     · -- No execution under the premise diverges.
       exfalso
-      change run 0 = initialState file env at h0
+      change run 0 = Arm64ProcessLink.decodedInitial (Arm64ProcessLink.decode file, env) at h0
       have chain : ∀ n k, ReadyRun env.profile.pageSize n (run k) (run (k + n)) := by
         intro n
         induction n with
@@ -275,7 +291,7 @@ theorem imageCorrect (ok : check bytes cert = true) (agree : ∀ i, file.data[i]
         (by have c := chain (cert.bound + 1) 0; rw [Nat.zero_add, h0] at c; exact c)
       omega
     · -- No execution under the premise is stuck.
-      change start = initialState file env at hs
+      change start = Arm64ProcessLink.decodedInitial (Arm64ProcessLink.decode file, env) at hs
       subst hs
       obtain ⟨n, hn⟩ := steps_ready hready steps
       by_cases hrun : q.status = .Running
@@ -289,8 +305,8 @@ theorem imageCorrect (ok : check bytes cert = true) (agree : ∀ i, file.data[i]
     have hr := runs_of_launchReady ok agree views hl
     obtain ⟨n, u, hu, hstop⟩ := hr.stops
     obtain ⟨c, hc, hst, -, hse⟩ := hr.readyEnds n u hu hstop
-    exact ⟨o, u, ⟨initialState file env, rfl, ready_steps hu⟩,
-      c, hc, by rw [hst, stderr_exact hse]; exact reads⟩
+    exact ⟨o, (Arm64ProcessLink.observes_iff hl.2.1 hd o).mpr
+      ⟨u, ⟨_, rfl, ready_steps hu⟩, c, hc, by rw [hst, stderr_exact hse]; exact reads⟩⟩
 
 /-- **Accepted certificates read the same observation** at a launch ready at the larger window: the
 ready execution that stops (`RunsRefine.stops`) ends in each certificate's exit status and stderr. -/
@@ -343,5 +359,35 @@ theorem sourceImage {aarch64 : profile.target = .aarch64Linux} (views : Models p
     (holds : claim.proposition (aarch64LinuxPolicy.models views) project program file) :
     Premises.SourceImageObservations (aarch64LinuxPolicy.models views) project program file :=
   ImageClaim.sourceImageObservations holds
+
+/-- **The decoded-process image premises of a claim under the aarch64-linux policy**: the fields
+`ImagePremises.decoder`, `decodedExecution` and `decodedLiveness` hold for an image with a claim. The
+claim decodes the image, and at its stack demand (where every `LaunchReady` launch is ready,
+`launchReady_iff`) the image is correct, so the process's finite states are safe and none is stuck;
+the decoded-process bridge (`Arm64ProcessLink.decoderPrefixSafety`, `decodedMaximalRefinement`,
+`decodedLiveness`) gives the three fields from these. -/
+theorem decodedPremises {aarch64 : profile.target = .aarch64Linux} (views : Models profile aarch64)
+    {claim : ImageClaim}
+    (holds : claim.proposition (aarch64LinuxPolicy.models views) project program file) :
+    (∀ env, LaunchReady (aarch64LinuxPolicy.models views) file env →
+      (∃ decoded, (aarch64LinuxReference profile.target aarch64).decode file = some decoded) ∧
+      PrefixSafety (aarch64LinuxReference profile.target aarch64).decodedProcess
+        (aarch64LinuxPolicy.models views).process (file, env) (file, env)) ∧
+    (∀ env, RunReady (aarch64LinuxPolicy.models views) file env →
+      MaximalRefinement (aarch64LinuxReference profile.target aarch64).decodedProcess
+        (aarch64LinuxPolicy.models views).process (file, env) (file, env)) ∧
+    (∀ env, RunReady (aarch64LinuxPolicy.models views) file env →
+      (∃ o, (aarch64LinuxReference profile.target aarch64).decodedProcess.observes (file, env) o) →
+      ∃ o, (aarch64LinuxPolicy.models views).process.observes (file, env) o) := by
+  obtain ⟨⟨decoded, hdec⟩, -, stack, demand, -, -, correct, -⟩ := holds
+  have hd := Arm64ProcessLink.decode_some hdec
+  refine ⟨fun env ready => ?_, fun env ready => ?_, fun env ready observed => ?_⟩
+  · have hl := (launchReady_iff demand).mp ready
+    exact ⟨⟨decoded, hdec⟩, Arm64ProcessLink.decoderPrefixSafety hl.2.1 hd
+      fun q f => (correct.1 env hl q f).1⟩
+  · have hr := (runReady_iff demand).mp ready
+    exact Arm64ProcessLink.decodedMaximalRefinement hr.1.2.1 hd (correct.2.1 env hr).2.2
+  · have hl := (launchReady_iff demand).mp ready.1
+    exact Arm64ProcessLink.decodedLiveness hl.2.1 hd observed
 
 end Concrete.NativeImage.Arm64Claim
