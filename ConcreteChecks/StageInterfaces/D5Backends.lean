@@ -115,7 +115,8 @@ theorem d5_emit_sound_llvmMac
       bir.P_print (language := s0Lang) output) :
     (registry (backendControlPasses llvmMac)).emit.kind = .namedPremise "P_print" ∧
     Stage.Sound (backendControlPasses llvmMac) .emit :=
-  ⟨rfl, emit_sound_llvm_of_print (backendControlPasses llvmMac) rfl hPrint⟩
+  ⟨rfl, emit_sound_llvm_of_print (backendControlPasses llvmMac) rfl
+    (fun bir output hWF _ hEmit => hPrint bir output hWF hEmit)⟩
 
 /-! ### Shared Slice 0 BIR fixtures -/
 
@@ -909,7 +910,7 @@ example :
     Concrete.Backend.EmitLLVM.emitBIR_ok_of_wf (bir := bir) rfl wf rfl
   have run : (registry (backendControlPasses p)).emit.run bir = .ok out := by
     change emitGuarded (language := language) (ValidateEmit.emit (language := language)) bir = _
-    exact (emitGuarded_emit_llvm (language := language) bir).trans ok
+    exact (emitGuarded_emit_llvm (language := language) bir (by decide)).trans ok
   exact ⟨out, run, (emit_llvm_validated (backendControlPasses p) rfl).1 bir out wf run |>.2⟩
 
 -- The same fixture reaches the final LCB encoder and its exact job validator.
@@ -1235,10 +1236,11 @@ theorem d5_mutant_11_llvm_spurious_u32_refusal :
         .error (.unsupportedFeature llvmLinux (.unsupportedWidth .u32 mainFn (.instruction ⟨0⟩ 0)))).Validated := by
   intro valid
   have wf := widthArithBIR_wf .u32 llvmLinux (by decide +kernel) rfl
-  obtain ⟨cause, scan, _⟩ := valid.2 (widthArithBIR .u32 llvmLinux) _ wf rfl
-  have noneFound : firstUnsupported (language := language) (widthArithBIR .u32 llvmLinux) = none := rfl
-  rw [noneFound] at scan
-  cases scan
+  rcases valid.2 (widthArithBIR .u32 llvmLinux) _ wf rfl with ⟨_, eq⟩ | ⟨_, cause, scan, _⟩
+  · cases eq
+  · have noneFound : firstUnsupported (language := language) (widthArithBIR .u32 llvmLinux) = none := rfl
+    rw [noneFound] at scan
+    cases scan
 
 end FinalCarrier
 

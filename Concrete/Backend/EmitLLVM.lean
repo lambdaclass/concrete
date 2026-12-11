@@ -1873,6 +1873,94 @@ example :
 
 end Controls
 
+/-! ## Trap words and launcher case labels (audit 2026-12-11, B1)
+
+The component returns trap slot `s` as the word `toBits .u32 (256 + s)` (`emitTerm`). The launcher
+subtracts 256 and switches on the case labels `toBits .u32 i`, one per trap site `i`
+(`Runtime.llvmDiagnostics`). Both words are taken modulo `2 ^ 32`. The registered emit stage
+refuses a BIR with more than `LCBInput.trapCapacity = 2 ^ 32 - 256` sites (`emitGuarded`).
+`ValidateEmit.registered_llvm_trap_words` combines these lemmas: on every output the registry
+emits, no trap word or label wraps. -/
+
+/-- A trap word below the capacity does not wrap. -/
+theorem trapWord_eq {slot : Nat} (h : slot < LCBInput.trapCapacity) :
+    toBits .u32 (Int.ofNat (256 + slot)) = 256 + slot := by
+  unfold LCBInput.trapCapacity at h
+  simp only [toBits, toBitsAtWidth, IntTy.bits, Int.ofNat_eq_natCast]
+  rw [Int.emod_eq_of_lt (by omega) (by omega)]
+  rfl
+
+/-- A launcher label below `2 ^ 32` does not wrap. -/
+theorem launcherLabel_eq {index : Nat} (h : index < 2 ^ 32) :
+    toBits .u32 (Int.ofNat index) = index := by
+  simp only [toBits, toBitsAtWidth, IntTy.bits, Int.ofNat_eq_natCast]
+  rw [Int.emod_eq_of_lt (by omega) (by omega)]
+  rfl
+
+private theorem indexedFrom_fst {α : Type} :
+    ∀ (n : Nat) (l : List α), (Runtime.indexedFrom n l).map Prod.fst = List.range' n l.length
+  | _, [] => rfl
+  | n, _ :: l => by
+    simp only [Runtime.indexedFrom, List.map_cons, List.length_cons, List.range'_succ]
+    rw [indexedFrom_fst (n + 1) l]
+
+/-- The launcher's case labels are pairwise distinct when it has at most `2 ^ 32` sites. -/
+theorem launcherLabels_nodup (diagnostics : List String) (h : diagnostics.length ≤ 2 ^ 32) :
+    ((indexed diagnostics).map fun p => toBits .u32 (Int.ofNat p.1)).Nodup := by
+  have labels : ((indexed diagnostics).map fun p => toBits .u32 (Int.ofNat p.1)) =
+      List.range' 0 diagnostics.length := by
+    have same := indexedFrom_fst 0 diagnostics
+    change (Runtime.indexedFrom 0 diagnostics).map (fun p => toBits .u32 (Int.ofNat p.1)) = _
+    have split : (Runtime.indexedFrom 0 diagnostics).map (fun p => toBits .u32 (Int.ofNat p.1)) =
+        ((Runtime.indexedFrom 0 diagnostics).map Prod.fst).map fun i => toBits .u32 (Int.ofNat i) := by
+      rw [List.map_map]; rfl
+    rw [split, same]
+    rw [List.map_congr_left (g := id) (fun i member => by
+      rw [List.mem_range'_1] at member
+      exact launcherLabel_eq (by omega)), List.map_id]
+  rw [labels]
+  exact List.nodup_range'
+
+/-- Distinct slots below the capacity have distinct trap words, each at least 256 (above every
+ordinary exit word), and a slot's word less 256 is its launcher label. -/
+theorem trapWord_spec {slot : Nat} (h : slot < LCBInput.trapCapacity) :
+    256 ≤ toBits .u32 (Int.ofNat (256 + slot)) ∧
+      toBits .u32 (Int.ofNat (256 + slot)) - 256 = toBits .u32 (Int.ofNat slot) ∧
+      ∀ other < LCBInput.trapCapacity,
+        toBits .u32 (Int.ofNat (256 + slot)) = toBits .u32 (Int.ofNat (256 + other)) → slot = other := by
+  have small : slot < 2 ^ 32 := by unfold LCBInput.trapCapacity at h; omega
+  refine ⟨by rw [trapWord_eq h]; omega, by rw [trapWord_eq h, launcherLabel_eq small]; omega,
+    fun other hOther same => ?_⟩
+  rw [trapWord_eq h, trapWord_eq hOther] at same
+  omega
+
+/-- A successful `mapM` keeps the length. -/
+private theorem mapM_option_length {α β : Type} {f : α → Option β} :
+    ∀ {xs : List α} {ys : List β}, xs.mapM f = some ys → ys.length = xs.length
+  | [], ys, h => by simp at h; subst h; rfl
+  | x :: xs, ys, h => by
+    simp only [List.mapM_cons, bind, Option.bind] at h
+    cases hx : f x with
+    | none => simp [hx] at h
+    | some y =>
+      cases hxs : xs.mapM f with
+      | none => simp [hx, hxs] at h
+      | some zs =>
+        simp only [hx, hxs, pure, Option.some.injEq] at h
+        subst h
+        simp [mapM_option_length hxs]
+
+/-- The launcher of an emitted module pair has one diagnostic line per trap site. -/
+theorem emitBIR_launcher_sites {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    {bir : BIR lang profile} {output : LLVMInput profile}
+    (h : emitBIR (language := language) bir = .ok output) :
+    ∃ diagnostics, output.launcher.items = launcherItems diagnostics ∧
+      diagnostics.length = bir.sites.size := by
+  obtain ⟨_, _, diagnostics, lines, _, launcher, _⟩ := emitBIR_metadataMatches h
+  exact ⟨diagnostics, launcher, by
+    rw [mapM_option_length lines, Array.length_toList]⟩
+
 end Concrete.Backend.EmitLLVM
 
 #guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLLVM.emitBIR.eq_1

@@ -2324,9 +2324,8 @@ theorem always_refusing_emitter_and_wrong_rule_rejected :
   · intro valid
     have formed := (Concrete.SSA.checkHandoff_iff (language := s0Core) (finalSingleAddSSA llvm)).mp
       (by with_unfolding_all rfl)
-    obtain ⟨_, _, eq⟩ := valid.2 (finalSingleAddBIR llvm) _ (wf llvm formed rfl) rfl
-    dsimp only [refuse] at eq
-    cases eq
+    rcases valid.2 (finalSingleAddBIR llvm) _ (wf llvm formed rfl) rfl with ⟨_, eq⟩ | ⟨_, _, _, eq⟩ <;>
+      dsimp only [refuse] at eq <;> cases eq
   · intro refusal
     rcases refusal with ⟨_, eq⟩ | ⟨_, _, eq⟩ | ⟨_, _, _, _, eq⟩ | ⟨_, _, _, _, _, _, _, _, eq⟩ <;> cases eq
   · intro refusal
@@ -2398,11 +2397,12 @@ theorem missing_helper_job_rejected_and_present_accepted :
   exact ⟨hMissing, fun h => hMissing h.2.2.2, hEmits⟩
 
 
-/-- LCB rejects an oversized trap table before encoding. The LLVM stage accepts a formed,
-supported input without applying the LCB word capacity. -/
+/-- LCB rejects an oversized trap table before encoding. The LLVM stage applies the same capacity
+(audit 2026-12-11, B1) and accepts a formed, supported input within it. -/
 theorem llvm_success_vs_lcb_trapCapacity_resource
     (birLCB : BIR s0Lang lcbProfile) (birLLVM : BIR s0Lang llvmProfile)
     (hOverLCB : LCBInput.trapCapacity < birLCB.sites.size)
+    (hWithinLLVM : ¬ LCBInput.trapCapacity < birLLVM.sites.size)
     (wf : birLLVM.WF (language := s0Core))
     (supported : firstUnsupported (language := s0Core) birLLVM = none) :
     let lcbEntry : Stage (BIR s0Lang lcbProfile) StageFailure (LCBInput lcbProfile) :=
@@ -2423,7 +2423,8 @@ theorem llvm_success_vs_lcb_trapCapacity_resource
   · obtain ⟨out, emitted, _⟩ := Concrete.Backend.EmitLLVM.emitBIR_ok_of_wf rfl wf supported
     refine ⟨out, ?_⟩
     change emitGuarded (language := s0Core) (Concrete.Backend.ValidateEmit.emit (language := s0Core)) birLLVM = _
-    exact (Concrete.Backend.ValidateEmit.emitGuarded_emit_llvm (language := s0Core) birLLVM).trans emitted
+    exact (Concrete.Backend.ValidateEmit.emitGuarded_emit_llvm (language := s0Core) birLLVM
+      hWithinLLVM).trans emitted
 
 section FinalCarrier
 

@@ -598,7 +598,8 @@ validated by `emit_llvm_validated` and trusted under `P_print`. The driver uses
 that route. It does not feed LLVM from an intermediate registry value, for three
 reasons. BIR is not a registry output, so LLVM fed from BIR would need a second,
 unregistered emitter call and a premise relating it to the run. The registered
-LLVM edge already states its refusals (`firstUnsupported`) and its trust boundary
+LLVM edge already states its refusals (the trap capacity `LCBInput.trapCapacity`, as on LCB,
+then `firstUnsupported`) and its trust boundary
 (`P_print` on `LLVMInput.packageBytes`) at exactly the bytes the driver writes.
 And one code path keeps one profile type and one refusal map. `BackendOutput` is
 indexed by the profile's backend. The checked route's front end (lexer, parser,

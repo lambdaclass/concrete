@@ -967,8 +967,7 @@ private theorem emit_refusal {profile : Profile} {bir : BIR (sliceLoweringLangua
   obtain ⟨backend, target, maxSlots, maxStack, maxWork⟩ := profile
   cases backend with
   | llvm =>
-    obtain ⟨_, -, rfl⟩ := clause
-    rfl
+    rcases clause with ⟨-, rfl⟩ | ⟨-, _, -, rfl⟩ <;> rfl
   | lcb =>
     rcases clause with ⟨-, rfl⟩ | ⟨-, -, rfl⟩ | ⟨-, -, _, -, rfl⟩ | ⟨-, -, -, _, _, -, -, -, rfl⟩ <;> rfl
 

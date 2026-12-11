@@ -28,14 +28,43 @@ def emit {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty
   | ⟨.llvm, _, _, _, _⟩, bir => EmitLLVM.emitBIR (language := language) bir
   | ⟨.lcb, _, _, _, _⟩, bir => EmitLCB.emitBIRUnvalidated (language := language) bir
 
+/-- Within the trap capacity, the guarded LLVM emitter is `EmitLLVM.emitBIR`. -/
 theorem emitGuarded_emit_llvm {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty}
     {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
-    (bir : BIR lang ⟨.llvm, target, maxSlots, maxStack, maxWork⟩) :
+    (bir : BIR lang ⟨.llvm, target, maxSlots, maxStack, maxWork⟩)
+    (hCap : ¬ LCBInput.trapCapacity < bir.sites.size) :
     emitGuarded (language := language) (emit (language := language)) bir =
       EmitLLVM.emitBIR (language := language) bir := by
   cases h : firstUnsupported (language := language) bir <;>
-    simp [emitGuarded, emit, EmitLLVM.emitBIR, h] <;> rfl
+    simp [emitGuarded, emit, EmitLLVM.emitBIR, h, hCap] <;> rfl
+
+/-- Above the trap capacity, the guarded LLVM emitter refuses with the capacity refusal, whatever
+the emitter (audit 2026-12-11, B1). -/
+theorem emitGuarded_llvm_capacity {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty}
+    {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
+    (emitFn : BIR lang ⟨.llvm, target, maxSlots, maxStack, maxWork⟩ →
+      Except StageFailure (BackendOutput ⟨.llvm, target, maxSlots, maxStack, maxWork⟩))
+    (bir : BIR lang ⟨.llvm, target, maxSlots, maxStack, maxWork⟩)
+    (hCap : LCBInput.trapCapacity < bir.sites.size) :
+    emitGuarded (language := language) emitFn bir =
+      .error (.resource (LCBInput.trapCapacityRefusal bir.sites.size)) := by
+  simp [emitGuarded, hCap]
+
+/-- A successful guarded LLVM run is within the trap capacity. -/
+theorem emitGuarded_llvm_within {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty}
+    {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
+    {emitFn : BIR lang ⟨.llvm, target, maxSlots, maxStack, maxWork⟩ →
+      Except StageFailure (BackendOutput ⟨.llvm, target, maxSlots, maxStack, maxWork⟩)}
+    {bir : BIR lang ⟨.llvm, target, maxSlots, maxStack, maxWork⟩}
+    {output : BackendOutput ⟨.llvm, target, maxSlots, maxStack, maxWork⟩}
+    (hRun : emitGuarded (language := language) emitFn bir = .ok output) :
+    ¬ LCBInput.trapCapacity < bir.sites.size := by
+  intro hCap
+  rw [emitGuarded_llvm_capacity emitFn bir hCap] at hRun
+  cases hRun
 
 theorem emitGuarded_emit_lcb {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty}
@@ -5864,14 +5893,19 @@ theorem emit_validated {slice : Slice} {profile : Profile}
       constructor
       · intro bir output hWF hRun
         change emitGuarded (language := sliceLanguage slice) passes.emit bir = .ok output at hRun
-        rw [hEmit, emitGuarded_emit_llvm] at hRun
+        rw [hEmit] at hRun
+        rw [emitGuarded_emit_llvm bir (emitGuarded_llvm_within hRun)] at hRun
         have hSup := EmitLLVM.emitBIR_firstUnsupported_none hRun
         have hMeta := EmitLLVM.emitBIR_metadataMatches hRun
         exact ⟨⟨bir, hMeta⟩, hSup, hMeta⟩
       · intro bir failure hWF hRun
         change emitGuarded (language := sliceLanguage slice) passes.emit bir = .error failure at hRun
-        rw [hEmit, emitGuarded_emit_llvm] at hRun
-        exact EmitLLVM.emitBIR_error_of_wf rfl hWF hRun
+        rw [hEmit] at hRun
+        by_cases hCap : LCBInput.trapCapacity < bir.sites.size
+        · rw [emitGuarded_llvm_capacity _ bir hCap] at hRun
+          exact Or.inl ⟨hCap, (Except.error.inj hRun).symm⟩
+        · rw [emitGuarded_emit_llvm bir hCap] at hRun
+          exact Or.inr ⟨hCap, EmitLLVM.emitBIR_error_of_wf rfl hWF hRun⟩
     | lcb =>
       constructor
       · intro bir output hWF hRun
@@ -5898,14 +5932,19 @@ theorem emit_llvm_validated {slice : Slice} {target : Backend.LCB.Target} {maxSl
   constructor
   · intro bir output _ hRun
     change emitGuarded (language := sliceLanguage slice) passes.emit bir = .ok output at hRun
-    rw [hEmit, emitGuarded_emit_llvm] at hRun
+    rw [hEmit] at hRun
+    rw [emitGuarded_emit_llvm bir (emitGuarded_llvm_within hRun)] at hRun
     have hSup := EmitLLVM.emitBIR_firstUnsupported_none hRun
     have hMeta := EmitLLVM.emitBIR_metadataMatches hRun
     exact ⟨⟨bir, hMeta⟩, hSup, hMeta⟩
   · intro bir failure hWF hRun
     change emitGuarded (language := sliceLanguage slice) passes.emit bir = .error failure at hRun
-    rw [hEmit, emitGuarded_emit_llvm] at hRun
-    exact EmitLLVM.emitBIR_error_of_wf rfl hWF hRun
+    rw [hEmit] at hRun
+    by_cases hCap : LCBInput.trapCapacity < bir.sites.size
+    · rw [emitGuarded_llvm_capacity _ bir hCap] at hRun
+      exact Or.inl ⟨hCap, (Except.error.inj hRun).symm⟩
+    · rw [emitGuarded_emit_llvm bir hCap] at hRun
+      exact Or.inr ⟨hCap, EmitLLVM.emitBIR_error_of_wf rfl hWF hRun⟩
 
 /-- Unconditional `Stage.Sound passes .emit` on every LCB profile (`trust` is `True`). -/
 theorem emit_sound_lcb {slice : Slice} {profile : Profile}
@@ -5915,12 +5954,14 @@ theorem emit_sound_lcb {slice : Slice} {profile : Profile}
     Stage.Sound passes .emit :=
   ⟨emit_validated passes hEmit, PassFunctions.emitEntry_trusted_of_lcb passes hBackend⟩
 
-/-- Printer trust on the successful output of the production LLVM emitter. -/
+/-- Printer trust on the successful output of the production LLVM emitter, within the trap
+capacity the registered stage enforces before it (`emitGuarded`). -/
 def LLVMPrintContract {slice : Slice} {target : Backend.LCB.Target}
     {maxSlots maxStack maxWork : Nat} : Prop :=
   ∀ (bir : BIR (sliceLoweringLanguage slice) ⟨.llvm, target, maxSlots, maxStack, maxWork⟩)
     (output : LLVMInput ⟨.llvm, target, maxSlots, maxStack, maxWork⟩),
     BIR.WF (language := sliceLanguage slice) bir →
+    ¬ LCBInput.trapCapacity < bir.sites.size →
     EmitLLVM.emitBIR (language := sliceLanguage slice) bir = .ok output →
     P_print (language := sliceLanguage slice) bir output
 
@@ -5937,8 +5978,44 @@ theorem emit_sound_llvm_of_print {slice : Slice} {target : Backend.LCB.Target}
   refine ⟨emit_llvm_validated passes hEmit, ?_⟩
   intro bir output hWF hRun
   change emitGuarded (language := sliceLanguage slice) passes.emit bir = .ok output at hRun
-  rw [hEmit, emitGuarded_emit_llvm] at hRun
-  exact hPrint bir output hWF hRun
+  rw [hEmit] at hRun
+  have hCap := emitGuarded_llvm_within hRun
+  rw [emitGuarded_emit_llvm bir hCap] at hRun
+  exact hPrint bir output hWF hCap hRun
+
+/-- **Trap words on every registered LLVM output (audit 2026-12-11, B1).** On a bundle wired to
+the registered emitter, every output the registry's emit stage produces comes from a BIR within
+the trap capacity. Its launcher has one case label per site, pairwise distinct. Each slot's
+trap word is at least 256, so it is no ordinary exit word. Distinct slots have distinct words, and
+a slot's word less 256 is that site's label. These are the encoding facts `P_registered_print` and
+`P_llvm_module_wf` rely on; above the capacity the stage refuses (`emitGuarded_llvm_capacity`). -/
+theorem registered_llvm_trap_words {slice : Slice} {target : Backend.LCB.Target}
+    {maxSlots maxStack maxWork : Nat}
+    (passes : Passes slice ⟨.llvm, target, maxSlots, maxStack, maxWork⟩)
+    (hEmit : passes.emit = emit (language := sliceLanguage slice))
+    {bir : BIR (sliceLoweringLanguage slice) ⟨.llvm, target, maxSlots, maxStack, maxWork⟩}
+    {output : LLVMInput ⟨.llvm, target, maxSlots, maxStack, maxWork⟩}
+    (hRun : (registry passes).emit.run bir = .ok output) :
+    bir.sites.size ≤ LCBInput.trapCapacity ∧
+      (∃ diagnostics, output.launcher.items = launcherItems diagnostics ∧
+        diagnostics.length = bir.sites.size ∧
+        ((Runtime.indexed diagnostics).map fun p => toBits .u32 (Int.ofNat p.1)).Nodup) ∧
+      ∀ slot < bir.sites.size,
+        256 ≤ toBits .u32 (Int.ofNat (256 + slot)) ∧
+        toBits .u32 (Int.ofNat (256 + slot)) - 256 = toBits .u32 (Int.ofNat slot) ∧
+        ∀ other < bir.sites.size,
+          toBits .u32 (Int.ofNat (256 + slot)) = toBits .u32 (Int.ofNat (256 + other)) →
+            slot = other := by
+  change emitGuarded (language := sliceLanguage slice) passes.emit bir = .ok output at hRun
+  rw [hEmit] at hRun
+  have hCap := emitGuarded_llvm_within hRun
+  rw [emitGuarded_emit_llvm bir hCap] at hRun
+  have within : bir.sites.size ≤ LCBInput.trapCapacity := Nat.le_of_not_lt hCap
+  obtain ⟨diagnostics, launcher, count⟩ := EmitLLVM.emitBIR_launcher_sites hRun
+  refine ⟨within, ⟨diagnostics, launcher, count, EmitLLVM.launcherLabels_nodup diagnostics
+    (by rw [count]; unfold LCBInput.trapCapacity at within; omega)⟩, fun slot hSlot => ?_⟩
+  obtain ⟨atLeast, label, injective⟩ := EmitLLVM.trapWord_spec (Nat.lt_of_lt_of_le hSlot within)
+  exact ⟨atLeast, label, fun other hOther => injective other (Nat.lt_of_lt_of_le hOther within)⟩
 
 end Concrete.Backend.ValidateEmit
 
