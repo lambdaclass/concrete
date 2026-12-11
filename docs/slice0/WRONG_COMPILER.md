@@ -520,12 +520,46 @@ cannot show; this is an open item, not a reading. Measured for round 7, on `x86_
   output does not depend on, and which the rows shard does not run), the runner's registered
   kinds of those three sites (each rerun) and this document.
 
+Round 8 ([positive evidence](#positive-evidence-round-8)) re-measures the catalogue. Measured on
+`x86_64-linux`:
+
+- the whole catalogue at `b25c56ad3` (tree `3a559a49f7c6d3b95c78f62e3c95137dff22d4fa`, tool
+  identity `ad74b99a…`), in one run with `--jobs 1` that a time limit stopped after 34 rows and a
+  `--resume --jobs 2` run of the same commit, which reran the pristine control and both controls
+  and the 10 remaining mutants: every one of the 44 verdicts equals round 3's in the table below
+  (C2's reads `REFUSES A VALID PROGRAM (TOOL-FAILURE)`, without round 3's `native build failed`,
+  since round 6's CLI classes). The 28 kills each carry their signature: the 21 theorem-build
+  kills name the declarations of the table, F3 `seal: answer 1; build: body_spec`, N2, N5 and N7
+  `seal: answer 1; fixtures: qbeDiagnostics_short; rows: differs …`, V1 and V2 `rows: differs …`
+  (V2 also `check dual-route harness`), P2 `rows: check dual-route harness`. No verdict is
+  `INCOMPLETE`;
+- `tests.sh rows` passes at `c12cf7f59` and at `10667c504` (83 examples, 135 backend runs,
+  `dual_route_harness: PASS=81 FAIL=0`: round 7's 79 and the trace-check and observer controls).
+  At `c12cf7f59` the planted full-import control wrote its expected check failure to the gate's
+  records (above); at `10667c504` the run's 218 records hold no check record. `tests.sh gates`,
+  `import_fidelity.sh` (20 ISS-0085 controls), `stage_interfaces.sh` (answer 0), `axioms.sh`
+  (29 passed) and the stage end-to-end audit pass at `b25c56ad3` (`import_fidelity.sh` failed at
+  `10667c504`: its probe still called `CheckAnswer.run`, and its `name-pinned-twice` control
+  expected an exception's text; `b25c56ad3` repairs both). `tests.sh rows` is not rerun at
+  `b25c56ad3`, which changes only `import_fidelity.sh` (the gates shard alone runs it) and this
+  document;
+- `--tool-controls` at `b25c56ad3` for the 17 sites whose classifier or answer channel round 8
+  changes (`common:emitter-run`, `common:manifest-validator`, `tests:emitter-full-run`,
+  `tests:emitter-planted-run`, `tests:runtime-receipt`, `dual:runtime-receipt`,
+  `dual:native-trace-check`, `dual:emitter-run`, `dual:manifest-validator`, `dual:observe` and the
+  seven `fidelity:` probe sites): each exits 3 with its `tool-failed` record. The other sites'
+  round-7 results are not repeated.
+
 The pristine control passed the seal, the theorem build (491 jobs), `lake build` (378 jobs) and
 `tests.sh rows` (83 examples, 135 backend runs, `dual_route_harness: PASS=79 FAIL=0`), and all 14
 witnesses matched. (Round 2's 87 examples and 143 backend runs counted the witness rows, which
 round 3 runs in their own pass.)
 
 ## Results
+
+The verdicts below were measured in round 3 and measured again, unchanged, by round 8 at
+`b25c56ad3` ([Revision measured](#revision-measured)); round 8's rows also record each kill's
+signature.
 
 "Theorem build fails" means a `theorem` stops building in a module of `theoremTargets`. The
 declarations given are the first ones with an error, from the runner's build log. For P1 and P3
@@ -778,10 +812,9 @@ it in Lean; the coordinator hands it to the image-checker stream.
   `literal + local`, `local + itself` through an added local, and a dead `let` whose addition traps
   on the unchecked route.
 - A dead-code mutant in the SSA producer for the `named binding never read` shape.
-- **The catalogue under the round-7 runner.** Not run in rounds 4 to 7: while round 4 was
-  written the host ran many other sessions' builds, far past the limit of two heavy runs per
-  machine, and rounds 5 to 7 changed the runner again. Run it with round 3's `results.tsv` moved
-  away (its header is refused).
+- **The catalogue under the round-7 runner** was not run in rounds 4 to 7; round 8 ran it under
+  its own runner at `b25c56ad3` ([Revision measured](#revision-measured)), with round 3's verdicts.
+  Closed.
 - **Statement or proof script, for the other 17 theorem-build kills.** For each, repair only the
   failing proof under the mutant and check whether the unchanged statement still elaborates, as
   the round-3 review did for F3. Until then those rows say where the build stops, not that a
