@@ -1059,3 +1059,6 @@ end Concrete.Certificate
 #guard_msgs (drop info) in #print axioms Concrete.Certificate.HasEvidence.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Certificate.OrderedGraph.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Certificate.manifestSelection.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Certificate.EdgeEvidence.isSSAPass.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Certificate.EdgeEvidence.isSSAPass.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.Certificate.EdgeEvidence.isSSAPass._sparseCasesOn_1.else_eq

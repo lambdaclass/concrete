@@ -1085,7 +1085,10 @@ theorem soundRefusal {i : RefusalInputs} (passed : checkRefusal i = true) :
 end Concrete.Evidence.Replay
 
 -- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
--- the replay controls unfold `kernelBody`, so its equation lemmas are realized here.
+-- the replay controls unfold `kernelBody`, `ReceiptFieldChecks` and `Admits`, so their equation
+-- lemmas are realized here.
+#guard_msgs (drop info) in #print axioms Concrete.Evidence.Replay.ReceiptFieldChecks.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Evidence.Replay.Admits.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Evidence.Replay.kernelBody.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Evidence.Replay.kernelBody.eq_2
 #guard_msgs (drop info) in #print axioms Concrete.Evidence.Replay.kernelBody._sparseCasesOn_3.else_eq

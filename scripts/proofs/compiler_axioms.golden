@@ -2038,6 +2038,9 @@ Concrete.Certificate.ClaimEvidence.mk.inj
 Concrete.Certificate.ClaimEvidence.mk.injEq	propext
 Concrete.Certificate.ClaimEvidence.mk.sizeOf_spec	
 Concrete.Certificate.EdgeEvidence.driverAttested.sizeOf_spec	
+Concrete.Certificate.EdgeEvidence.isSSAPass._sparseCasesOn_1.else_eq	propext
+Concrete.Certificate.EdgeEvidence.isSSAPass.eq_1	propext
+Concrete.Certificate.EdgeEvidence.isSSAPass.eq_2	propext
 Concrete.Certificate.EdgeEvidence.kernelChecked.inj	
 Concrete.Certificate.EdgeEvidence.kernelChecked.injEq	propext
 Concrete.Certificate.EdgeEvidence.kernelChecked.sizeOf_spec	
@@ -3059,6 +3062,7 @@ Concrete.Evidence.Refusals.instCanonicalValue._proof_1	propext
 Concrete.Evidence.Refusals.instCanonicalVar._proof_1	
 Concrete.Evidence.Refusals.instCanonicalViolation._proof_1	
 Concrete.Evidence.Replay.Admits.admission	Classical.choice Quot.sound propext
+Concrete.Evidence.Replay.Admits.eq_1	propext
 Concrete.Evidence.Replay.BuildInputs.mk.inj	Quot.sound propext
 Concrete.Evidence.Replay.BuildInputs.mk.injEq	Quot.sound propext
 Concrete.Evidence.Replay.BuildInputs.mk.sizeOf_spec	Quot.sound propext
@@ -3089,6 +3093,7 @@ Concrete.Evidence.Replay.NativeDigests.mk.inj
 Concrete.Evidence.Replay.NativeDigests.mk.injEq	propext
 Concrete.Evidence.Replay.NativeDigests.mk.sizeOf_spec	
 Concrete.Evidence.Replay.NoteDigestChecks.digest	Classical.choice Quot.sound propext
+Concrete.Evidence.Replay.ReceiptFieldChecks.eq_1	Classical.choice Quot.sound propext
 Concrete.Evidence.Replay.RefusalBuildInputs.mk.inj	Quot.sound propext
 Concrete.Evidence.Replay.RefusalBuildInputs.mk.injEq	Quot.sound propext
 Concrete.Evidence.Replay.RefusalBuildInputs.mk.sizeOf_spec	Quot.sound propext
@@ -11786,6 +11791,8 @@ _private.Concrete.CFG.0.Concrete.CFG.check.match_1.eq_1	propext
 _private.Concrete.CFG.0.Concrete.CFG.check.match_1.eq_2	propext
 _private.Concrete.CFG.0.Concrete.CFG.checkSpan.match_1.eq_1	Quot.sound propext
 _private.Concrete.CFG.0.Concrete.CFG.checkSpan.match_1.eq_2	Quot.sound propext
+_private.Concrete.Certificate.0.Concrete.Certificate.EdgeEvidence.isSSAPass.match_1.eq_1	propext
+_private.Concrete.Certificate.0.Concrete.Certificate.EdgeEvidence.isSSAPass.match_1.eq_2	propext
 _private.Concrete.Certificate.0.Concrete.Certificate.EvidenceNode.fact.match_1.eq_1	
 _private.Concrete.Certificate.0.Concrete.Certificate.EvidenceNode.fact.match_1.eq_10	
 _private.Concrete.Certificate.0.Concrete.Certificate.EvidenceNode.fact.match_1.eq_2	
