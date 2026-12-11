@@ -815,6 +815,16 @@ controls, the stage end-to-end audit, 83 examples, 146 backend runs with control
 six new sites and the six sites now under `tests.sh workspace` each make their entry
 `INCOMPLETE`. The catalogue is not re-measured in round 10.
 
+Round 11, on `x86_64-linux`: at the tree of `b67dc0bff` (the merge of #339; the later commits
+change only `wrong_compiler.lean`, which no build reads, and documentation), `lake build` (427
+jobs), `axioms.sh --update` (goldens unchanged) and `axioms.sh` (29 passed),
+`stage_interfaces.sh`, `import_fidelity.sh` and the stage end-to-end audit pass, and the merged
+`slice0_bir.lean` and `slice1_driver.lean` elaborate with warnings as errors. At `ec2f9805e`,
+`--check` passes (102 tool sites, 41 mutants, 2 controls and the pristine control). At
+`27ad33864`, `tests.sh all` passes (83 examples, 146 backend runs with controls,
+`dual_route_harness: PASS=94 FAIL=0`, and the round-11 controls above). `--tool-controls` was not
+rerun: round 11 adds no tool site. The catalogue is not re-measured in round 11.
+
 In round 3's measurement (historical counts: the build and the harness have grown since; round 8's
 and round 9's counts are above), the pristine control passed the seal, the theorem build (491
 jobs), `lake build` (378 jobs) and `tests.sh rows` (83 examples, 135 backend runs,
