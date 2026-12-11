@@ -1,14 +1,19 @@
 # shellcheck shell=bash
 # Shared machinery of the slice-0 example gates (PROVISIONAL): tests.sh (gates 4, 6, 6a)
 # and slice0_artifacts.sh (gates 10, 11, 12). Source it from the repository root, inside the nix
-# devshell, with `set -euo pipefail`. It builds the compiler and LCB's command line under the
-# gate's limits (lib/limits.sh: an address-space cap of SLICE0_GATE_MEM_GB GiB, default 64; 0 for
-# a gate whose executables under test need no cap, slice0_artifacts.sh) and defines:
+# devshell, with `set -euo pipefail`. Under the gate's limits (lib/limits.sh: an address-space cap
+# of SLICE0_GATE_MEM_GB GiB, default 64; 0 for a gate whose executables under test need no cap,
+# slice0_artifacts.sh) it builds LCB's command line and the emitter's imports, and no other module:
+# a check that loads further modules builds them itself (`lake lean`, `lake build`, or
+# `lake setup-file` on the file it runs). A gate that runs neither the emitter nor native code
+# sets slice0_lean_only=1 before sourcing it: then nothing is built and `lcb`, `target`,
+# `emitter` stay unset. It defines:
 #   capped (a command prefix, an array): run under a 64 GiB address-space cap of its own, so
 #     every build and analysis command is capped whatever the gate's cap;
 #   bounded SECS CMD...: CMD under capped and bounded_run (the gates' only time bound);
 #   root, work (removed on exit), lcb, target, emitter (the Lean emitter command, an array, run
-#     from its once-elaborated olean; compiled_emitter compiles a variant the same way);
+#     from its once-elaborated olean; compiled_emitter builds a variant's imports and compiles it
+#     the same way);
 #   expected_timeout CMD...: CMD with its bounded runs logged apart (a control expecting a timeout);
 #   observe EXE OUT SECS RETRY [MEM_MB [ENV...]]: run EXE under bounded_run (and limited_exec.sh
 #     MEM_MB, default 1024) with ENV assignments; OUT.status (exit status, timeout or runner failure),
@@ -52,38 +57,43 @@ bounded() {
   fi
   return "$rc"
 }
-# The build's output is kept and shown on failure: lake prints only "error: build failed" last.
-bounded 1800 lake build Concrete lean-compiler-backend/lcb >"$work/lake-build.log" 2>&1 \
-  || { tail -n 200 "$work/lake-build.log" >&2; echo "slice0: lake build Concrete failed" >&2; exit 1; }
-lcb="$root/.lake/packages/lean-compiler-backend/.lake/build/bin/lcb"
-case "$(uname -s)-$(uname -m)" in
-  Linux-x86_64) target=x86_64-linux ;;
-  Linux-aarch64) target=aarch64-linux ;;
-  Darwin-arm64) target=aarch64-macos ;;
-  *) echo "slice0: unsupported host profile $(uname -s)-$(uname -m)" >&2; exit 17 ;;
-esac
-# The time bounds of the emit step (the Lean emitter) and the native step (slice0_native.sh).
-emit_secs=120
-native_secs=300
-# compiled_emitter DIR FILE: elaborate FILE once, as module `Emitter` under DIR with the package's
-# options (`lake lean` applies `warningAsError`), so its examples and guards are checked once; then
-# set `compiled` to the command that runs its `main` from that olean (`lean --run` on a file that
-# only imports it). Every run of an emitter goes through such a compiled copy, never a fresh
-# elaboration of its source.
-compiled_emitter() {
-  local dir=$1
-  local file=$2
-  mkdir -p "$dir"
-  cp "$file" "$dir/Emitter.lean"
-  echo 'import Emitter' >"$dir/Run.lean"
-  bounded 600 lake env lean -DwarningAsError=true --root="$dir" -o "$dir/Emitter.olean" \
-    "$dir/Emitter.lean" >"$dir/elaborate.log" 2>&1 ||
-    { cat "$dir/elaborate.log" >&2; echo "slice0: elaborating $file failed" >&2; exit 1; }
-  compiled=(bounded "$emit_secs" lake env bash -c \
-    'LEAN_PATH="$1:$LEAN_PATH" exec lean --run "$1/Run.lean" "${@:2}"' _ "$dir")
-}
-compiled_emitter "$work/emitter" scripts/checks/compiler/slice0_bir.lean
-emitter=("${compiled[@]}")
+if [ "${slice0_lean_only:-0}" != 1 ]; then
+  # The build's output is kept and shown on failure: lake prints only "error: build failed" last.
+  bounded 1800 lake build lean-compiler-backend/lcb >"$work/lake-build.log" 2>&1 \
+    || { tail -n 200 "$work/lake-build.log" >&2; echo "slice0: lake build lcb failed" >&2; exit 1; }
+  lcb="$root/.lake/packages/lean-compiler-backend/.lake/build/bin/lcb"
+  case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64) target=x86_64-linux ;;
+    Linux-aarch64) target=aarch64-linux ;;
+    Darwin-arm64) target=aarch64-macos ;;
+    *) echo "slice0: unsupported host profile $(uname -s)-$(uname -m)" >&2; exit 17 ;;
+  esac
+  # The time bounds of the emit step (the Lean emitter) and the native step (slice0_native.sh).
+  emit_secs=120
+  native_secs=300
+  # compiled_emitter DIR FILE: build FILE's imports (`lake setup-file`: Lean reads the header, Lake
+  # builds that import closure and nothing else), then elaborate FILE once, as module `Emitter` under
+  # DIR with the package's options (`lake lean` applies `warningAsError`), so its examples and guards
+  # are checked once; then set `compiled` to the command that runs its `main` from that olean
+  # (`lean --run` on a file that only imports it). Every run of an emitter goes through such a
+  # compiled copy, never a fresh elaboration of its source.
+  compiled_emitter() {
+    local dir=$1
+    local file=$2
+    mkdir -p "$dir"
+    cp "$file" "$dir/Emitter.lean"
+    echo 'import Emitter' >"$dir/Run.lean"
+    bounded 1800 lake setup-file "$dir/Emitter.lean" >"$dir/imports.log" 2>&1 ||
+      { tail -n 200 "$dir/imports.log" >&2; echo "slice0: building the imports of $file failed" >&2; exit 1; }
+    bounded 600 lake env lean -DwarningAsError=true --root="$dir" -o "$dir/Emitter.olean" \
+      "$dir/Emitter.lean" >"$dir/elaborate.log" 2>&1 ||
+      { cat "$dir/elaborate.log" >&2; echo "slice0: elaborating $file failed" >&2; exit 1; }
+    compiled=(bounded "$emit_secs" lake env bash -c \
+      'LEAN_PATH="$1:$LEAN_PATH" exec lean --run "$1/Run.lean" "${@:2}"' _ "$dir")
+  }
+  compiled_emitter "$work/emitter" scripts/checks/compiler/slice0_bir.lean
+  emitter=("${compiled[@]}")
+fi
 
 # expected_timeout CMD...: run CMD (a function or command) with its bounded runs logged apart, for
 # a control whose expected observation IS a timeout (the diverging body): its INCOMPLETE runs are
