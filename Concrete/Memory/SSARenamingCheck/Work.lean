@@ -423,16 +423,54 @@ def checkDistinctSmall {α : Type} [DecidableEq α] [EqualityWork α] (rule : Ru
     let distinct ← checkDistinctSmall rule site keys
     return ⟨List.nodup_cons.mpr ⟨fun h => different.down key h rfl, distinct.down⟩⟩
 
+/-- The loop behind `requireListEqual`. It charges the same tick and runs the same comparison per
+pair as a structural recursion would, in the same order, but its recursive call is a tail call, so
+the compiled loop runs in constant stack however long the lists are (audit 2026-12-11 B6). `same`
+carries the proof: equal remainders give equal originals. -/
+private def listEqualLoop (rule : RuleId) (site : Occurrence)
+    (compare : (a b : α) → CheckM (PLift (a = b))) {left right : List α} :
+    (as bs : List α) → (as = bs → left = right) → Nat →
+      Except CheckFailure (PLift (left = right) × Nat)
+  | [], [], same, budget => .ok (⟨same rfl⟩, budget)
+  | a :: as, b :: bs, same, budget =>
+    match (tick site).step budget with
+    | .error failure => .error failure
+    | .ok ((), afterTick) =>
+      match (compare a b).step afterTick with
+      | .error failure => .error failure
+      | .ok (head, rest) =>
+        listEqualLoop rule site compare as bs (fun tail => same (by rw [head.down, tail])) rest
+  | _, _, _, _ => .error ⟨rule, site⟩
+
+private theorem listEqualLoop_le (rule : RuleId) (site : Occurrence)
+    (compare : (a b : α) → CheckM (PLift (a = b))) {left right : List α} :
+    ∀ (as bs : List α) (same : as = bs → left = right) (budget : Nat) value remaining,
+      listEqualLoop rule site compare as bs same budget = .ok (value, remaining) →
+        remaining ≤ budget
+  | [], [], _, _, _, _, ran => by
+    simp only [listEqualLoop, Except.ok.injEq, Prod.mk.injEq] at ran
+    exact Nat.le_of_eq ran.2.symm
+  | [], _ :: _, _, _, _, _, ran => by simp [listEqualLoop] at ran
+  | _ :: _, [], _, _, _, _, ran => by simp [listEqualLoop] at ran
+  | a :: as, b :: bs, same, budget, value, remaining, ran => by
+    unfold listEqualLoop at ran
+    split at ran
+    · cases ran
+    · rename_i afterTick ticked
+      split at ran
+      · cases ran
+      · rename_i head rest compared
+        exact Nat.le_trans (listEqualLoop_le rule site compare as bs _ rest value remaining ran)
+          (Nat.le_trans ((compare a b).spends afterTick head rest compared)
+            ((tick site).spends budget () afterTick ticked))
+
+/-- Compare two lists pair by pair: one tick per pair, then `compare`; a length mismatch refuses
+with `rule`. Constant stack (`listEqualLoop`). -/
 def requireListEqual (rule : RuleId) (site : Occurrence)
-    (compare : (a b : α) → CheckM (PLift (a = b))) :
-    (left right : List α) → CheckM (PLift (left = right))
-  | [], [] => pure ⟨rfl⟩
-  | a :: as, b :: bs => do
-    tick site
-    let head ← compare a b
-    let tail ← requireListEqual rule site compare as bs
-    return ⟨by rw [head.down, tail.down]⟩
-  | _, _ => reject rule site
+    (compare : (a b : α) → CheckM (PLift (a = b))) (left right : List α) :
+    CheckM (PLift (left = right)) :=
+  ⟨listEqualLoop rule site compare left right id,
+    listEqualLoop_le rule site compare left right id⟩
 
 /-- Check the two columns of a transfer one element at a time. -/
 def requireColumnsEqual {α : Type} [DecidableEq α] [EqualityWork α] (elementRule lengthRule : RuleId) (site : Occurrence) :
