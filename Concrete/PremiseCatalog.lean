@@ -144,8 +144,8 @@ def image : ExternalPremise → ImagePremise
   | .stackProvision => ⟨"stack provisioning", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_stack_provision", .environment, "R-0754",
     [.declaration `Concrete.NativeImage.LinuxEntry.StackProvision,
-      .declaration `Concrete.NativeImage.LinuxEntry.Launch.provisionedLow],
-    "the stack mapping Linux provisions before an aarch64-linux image's first instruction (setup_arg_pages' stack_expand, clamped by RLIMIT_STACK) reaches the checked certificate's window below the entry stack pointer; it depends on the stack rlimit and the sizes of the strings and the initial frame, which the image does not determine, so the proved-stack claim never discharges it", none⟩⟩
+      .declaration `Concrete.NativeImage.LinuxEntry.mappingLow],
+    "the stack mapping at an aarch64-linux image's first instruction (setup_arg_pages' stack_expand, clamped by RLIMIT_STACK, grown to the stack pointer's page by create_elf_tables) reaches the checked certificate's window below the entry stack pointer; it depends on the stack rlimit and the sizes of the strings and the initial frame, which the image does not determine, so the proved-stack claim never discharges it", none⟩⟩
   | .launch => ⟨"launch admission", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_launch", .environment, "Continuing environment premise",
     [.declaration `Concrete.ImageTheorem.LaunchReady],

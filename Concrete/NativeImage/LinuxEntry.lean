@@ -60,12 +60,13 @@ top, the strings, the stack pointer and the stack rlimit, as Linux v6.12 compute
 4. `create_elf_tables`' `find_extend_vma_locked` grows it to the page of the final stack pointer if
    that lies lower, charging that growth to `RLIMIT_STACK` too (`Admissible.growthFits`).
 
-How far the provisioned mapping reaches below the entry stack pointer depends on the rlimit and on
-the sizes of the strings and the frame, which the image does not determine: the residual
-environment premise `StackProvision` (catalog id `P_stack_provision`) states that it reaches a given
-number of bytes below. `stackRoom_of_provision` derives the stack room an execution needs from it,
-and `provision_of_limits` gives it when the rlimit does not clamp `stack_expand` and the frame below
-the argument pages plus the window fit in `stack_expand`. Linux grows the mapping further on a
+The mapping at the first instruction, after both, starts at `mappingLow`. How far it reaches below
+the entry stack pointer depends on the rlimit and on the sizes of the strings and the frame, which
+the image does not determine: the residual environment premise `StackProvision` (catalog id
+`P_stack_provision`) states that it reaches a given number of bytes below.
+`stackRoom_of_provision` derives the stack room an execution needs from it, and
+`provision_of_limits` gives it when the rlimit does not clamp `stack_expand` and the frame below the
+argument pages plus the window fit in `stack_expand`. Linux grows the mapping further on a
 fault below it; the model does not (an access below the mapping faults), so the premise asks for
 the room before the first instruction.
 
@@ -277,6 +278,12 @@ def frameWords (a : Arch) (p : Profile) (h : Headers) (l : Launch) : List Nat :=
 def stackPointer (a : Arch) (p : Profile) (h : Headers) (l : Launch) : Nat :=
   (l.randomAddr a - 8 * (frameWords a p h l).length) / 16 * 16
 
+/-- **The stack mapping's start at the first instruction**: `setup_arg_pages`' provisioning
+(`Launch.provisionedLow`), grown by `create_elf_tables`' `find_extend_vma_locked` to the page of the
+final stack pointer when that lies lower. -/
+def mappingLow (a : Arch) (p : Profile) (h : Headers) (l : Launch) : Nat :=
+  min (l.provisionedLow p) (stackPointer a p h l / p.pageSize * p.pageSize)
+
 /-- The `n` little-endian bytes of `v` (modulo `256^n`). -/
 def bytesLE : Nat → Nat → List UInt8
   | 0, _ => []
@@ -385,7 +392,7 @@ structure Admissible (a : Arch) (p : Profile) (h : Headers) (l : Launch) : Prop 
   argPagesFit : l.stackTop - l.argPagesLow p ≤ max l.rlimitStack p.pageSize
   /-- **The stack mapping's start**: `setup_arg_pages` provisions it down to `provisionedLow`, and
   `create_elf_tables`' `find_extend_vma_locked` grows it to the stack pointer's page if lower. -/
-  provisioned : l.stackLow = min (l.provisionedLow p) (stackPointer a p h l / p.pageSize * p.pageSize)
+  provisioned : l.stackLow = mappingLow a p h l
   /-- That last growth is charged to `RLIMIT_STACK`. -/
   growthFits : l.stackLow < l.provisionedLow p → l.stackTop - l.stackLow ≤ l.rlimitStack
   vdso : vdsoAdmissible a p h l = true
@@ -403,7 +410,7 @@ instance (a : Arch) (p : Profile) (h : Headers) (l : Launch) : Decidable (Admiss
       h.segments.all (fun s => decide (s.pageEnd p.pageSize ≤ l.stackLow)) = true ∧
       (l.ptrBytes < l.argLimit ∧ l.strings.length ≤ l.argLimit - l.ptrBytes) ∧
       l.stackTop - l.argPagesLow p ≤ max l.rlimitStack p.pageSize ∧
-      l.stackLow = min (l.provisionedLow p) (stackPointer a p h l / p.pageSize * p.pageSize) ∧
+      l.stackLow = mappingLow a p h l ∧
       (l.stackLow < l.provisionedLow p → l.stackTop - l.stackLow ≤ l.rlimitStack) ∧
       vdsoAdmissible a p h l = true ∧
       (l.hwcap < 2 ^ 64 ∧ l.hwcap2 < 2 ^ 64 ∧ l.minSigStackSize < 2 ^ 64 ∧ l.uid < 2 ^ 32 ∧
@@ -575,11 +582,12 @@ section Provision
 
 variable {a : Arch} {p : Profile} {h : Headers} {l : Launch} {w : Nat}
 
-/-- **Stack provisioning** (catalog id `P_stack_provision`): the stack mapping `setup_arg_pages`
-provisions reaches `w` bytes below the entry stack pointer. Whether it does depends on the stack
-rlimit and the sizes of the strings and the frame, which the image does not determine. -/
+/-- **Stack provisioning** (catalog id `P_stack_provision`): the stack mapping at the first
+instruction (`mappingLow`: `setup_arg_pages`' provisioning grown to the stack pointer's page by
+`create_elf_tables`) reaches `w` bytes below the entry stack pointer. Whether it does depends on the
+stack rlimit and the sizes of the strings and the frame, which the image does not determine. -/
 def StackProvision (a : Arch) (p : Profile) (h : Headers) (l : Launch) (w : Nat) : Prop :=
-  l.provisionedLow p + w ≤ stackPointer a p h l
+  mappingLow a p h l + w ≤ stackPointer a p h l
 
 instance : Decidable (StackProvision a p h l w) := inferInstanceAs (Decidable (_ ≤ _))
 
@@ -587,9 +595,9 @@ instance : Decidable (StackProvision a p h l w) := inferInstanceAs (Decidable (_
 mapping at the first instruction holds `w` bytes below the stack pointer. -/
 theorem stackRoom_of_provision (adm : Admissible a p h l) (hp : StackProvision a p h l w) :
     l.stackLow + w ≤ stackPointer a p h l := by
-  have : l.stackLow ≤ l.provisionedLow p := by rw [adm.provisioned]; exact Nat.min_le_left _ _
   unfold StackProvision at hp
-  omega
+  rw [adm.provisioned]
+  exact hp
 
 /-- **When the provisioning premise holds**: the rlimit does not clamp `stack_expand`, the argument
 pages lie `stack_expand` or more above address zero, and the frame below the argument pages and `w`
@@ -602,8 +610,10 @@ theorem provision_of_limits
     have := Nat.div_mul_le_self l.argStart p.pageSize
     have : l.argStart ≤ l.stackTop := by unfold Launch.argStart; omega
     unfold Launch.argPagesLow; omega
-  unfold StackProvision Launch.provisionedLow Launch.stackExpansion
-  rw [Nat.min_eq_right hr]
+  have : mappingLow a p h l ≤ l.provisionedLow p := Nat.min_le_left _ _
+  unfold Launch.provisionedLow Launch.stackExpansion at this
+  rw [Nat.min_eq_right hr] at this
+  unfold StackProvision
   omega
 
 end Provision
