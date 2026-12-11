@@ -87,13 +87,16 @@ example :
       ∀ src ∈ entry.2, AList.lookup [(ctrlOcc 2, EliminationReason.deadValue)] src = none) from by decide) hd
 
 -- Name-checked F-2 negative control: `EliminationReason` has only `.deadValue`,
--- `.unreachableBlock`, and `.unreachableFunction` (no `.mergedInto`).
+-- `.unreachableBlock`, `.unreachableFunction` and the SSA-only `.zeroSizedRepresentation`
+-- (no `.mergedInto`).
 theorem eliminationReason_exhaustive (r : EliminationReason) :
-    r = .deadValue ∨ r = .unreachableBlock ∨ r = .unreachableFunction := by
+    r = .deadValue ∨ r = .unreachableBlock ∨ r = .unreachableFunction ∨
+      ∃ component, r = .zeroSizedRepresentation component := by
   cases r with
   | deadValue => exact Or.inl rfl
   | unreachableBlock => exact Or.inr (Or.inl rfl)
-  | unreachableFunction => exact Or.inr (Or.inr rfl)
+  | unreachableFunction => exact Or.inr (Or.inr (Or.inl rfl))
+  | zeroSizedRepresentation component => exact Or.inr (Or.inr (Or.inr ⟨component, rfl⟩))
 
 /--
 error: Unknown constant `Concrete.Interfaces.EliminationReason.mergedInto`

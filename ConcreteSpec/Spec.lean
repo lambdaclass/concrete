@@ -12,6 +12,7 @@ import ConcreteSpec.Spec.Slice0Layout
 import ConcreteSpec.Spec.Slice0Rules
 import ConcreteSpec.Spec.Slice0SourceSemantics
 import ConcreteSpec.Spec.Outcome
+import ConcreteSpec.Spec.Transition
 import ConcreteSpec.Spec.Scalar
 import ConcreteSpec.Spec.Surface0
 import ConcreteSpec.Spec.Slice1Syntax
@@ -19,6 +20,7 @@ import ConcreteSpec.Spec.Statics
 import ConcreteSpec.Spec.Slice1Ownership
 import ConcreteSpec.Spec.Slice1Semantics
 import ConcreteSpec.Spec.Slice1SourceSemantics
+import ConcreteSpec.Spec.Slice1Refusal
 import ConcreteSpec.Spec.Slice1Checker
 import ConcreteSpec.Spec.Examples
 import ConcreteSpec.Spec.Slice0

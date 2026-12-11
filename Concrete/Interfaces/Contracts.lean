@@ -11,7 +11,8 @@ import ConcreteSpec.StageGrammar
 namespace Concrete.Interfaces
 
 open ConcreteSpec.Core ConcreteSpec.Core.SourcePathSpan ConcreteSpec.StageInterface
-open Concrete.Contracts (ProcessEvent Semantics EvidenceKind Graph)
+open Concrete.Contracts (EvidenceKind Graph)
+open ConcreteSpec.Transition (ProcessEvent Semantics)
 
 inductive Observation where
   | returned (status : UInt8) (stderr : ByteArray)
@@ -22,25 +23,6 @@ inductive Observation where
 def Observation.stderr : Observation → ByteArray
   | .returned _ bytes | .trapped _ _ _ bytes | .startupRefused _ bytes => bytes
   | .resourceExhausted => ByteArray.empty
-
-open Concrete.Contracts (Steps)
-
-/-- Match representation checkpoints along target executions. The source
-can choose a path that follows the target's allocation and control decisions.
-A target step that takes no source steps strictly decreases the rank. -/
-structure CheckpointSimulation {A B E O : Type} (s : Semantics A E) (t : Semantics B E)
-    (sourceResult : A → s.State → O → Prop) (targetResult : B → t.State → O → Prop)
-    (a : A) (b : B) where
-  related : s.State → t.State → Prop
-  rank : s.State → t.State → Nat
-  targetInitial : ∀ q, t.initial b q → ∃ p, s.initial a p ∧ related p q
-  targetAdvance : ∀ p q q', s.finite a p → t.finite b q → related p q → t.step b q q' →
-    let atOld := fun x y => s.step a x y ∧ related y q
-    (∃ before after, Steps atOld p before ∧ s.step a before after ∧ related after q') ∨
-    (related p q' ∧ rank p q' < rank p q)
-  targetFinish : ∀ p q o, s.finite a p → t.finite b q → related p q → targetResult b q o →
-    ∃ p', Steps (fun x y => s.step a x y ∧ related y q) p p' ∧
-      sourceResult a p' o ∧ s.trace a p' = t.trace b q
 
 /-- The registry owns the function value and uses it for both execution and the proof graph. -/
 structure Stage (Input Failure Output : Type) where
@@ -396,6 +378,11 @@ def SliceElaboration (slice : Slice) (project : Project)
     match ast with
     | .inl tree => ∃ program, Concrete.Elab.surfaceProgram tree = some program ∧
         .ok (.pending project (.zero program) (congrArg sliceLanguage h)) = result
+    | .inr _ => False
+  else if h : slice = sliceOne then
+    match ast with
+    | .inl tree => ∃ program, ConcreteSpec.StageGrammar.decodeSurface1 tree = some program ∧
+        .ok (.pending project (h ▸ .one program) (congrArg sliceLanguage h)) = result
     | .inr _ => False
   else result = .error (.unsupportedSlice slice)
 
@@ -1005,7 +992,7 @@ def ownerView (memory : Memory lang profile) (state : MemoryRegisters language p
 
 /-- Commit the root status from the spec transition to an existing instrumented
 slot. A field transition only changes the interpreter's field liveness. -/
-private def commitOwner (state : MemoryRegisters language profile) (root : PlaceId)
+def commitOwner (state : MemoryRegisters language profile) (root : PlaceId)
     (owners : Own.State) : Own.State :=
   match AList.lookup state.addressIds root with
   | none => state.ownership
@@ -1279,6 +1266,78 @@ theorem write_authorized (memory : Memory lang profile) (state : MemoryRegisters
     · rename_i permitted
       exact fun _ => Or.inr (Bool.and_eq_true_iff.mp permitted)
     · cases Own.reinitialize owners id <;> simp
+
+private theorem commitOwner_bounded {q : MemoryRegisters language profile} {root : PlaceId}
+    {owners : Own.State} (before : Own.OwnIdsBounded q.ownership) :
+    Own.OwnIdsBounded (commitOwner q root owners) := by
+  unfold commitOwner
+  split
+  · exact before
+  · refine ⟨?_, before.2⟩
+    intro slot member
+    obtain ⟨old, belongs, rfl⟩ := List.mem_map.mp member
+    split <;> exact before.1 old belongs
+
+theorem markWritten_preserves_ownIdsBounded {q : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {place : MemoryPlace _ ty} {owners : Own.State}
+    (before : Own.OwnIdsBounded q.ownership) :
+    Own.OwnIdsBounded (markWritten q place owners).ownership := by
+  change Own.OwnIdsBounded (if place.logical.path.isEmpty then
+    commitOwner q place.logical.root owners else q.ownership)
+  split
+  · exact commitOwner_bounded before
+  · exact before
+
+theorem readValue_preserves_ownIdsBounded {memory : Memory lang profile}
+    {q next : MemoryRegisters language profile} {ty value} {operand : MemoryRead _ lang.literal ty}
+    (before : Own.OwnIdsBounded q.ownership)
+    (read : memory.readValue q operand = some (value, next)) : Own.OwnIdsBounded next.ownership := by
+  cases operand with
+  | literal =>
+    obtain ⟨_, _, eq⟩ := Option.bind_eq_some_iff.mp read
+    cases eq
+    exact before
+  | copy place =>
+    obtain rfl := ((memory.copyRead_iff q place value next).mp read).2.2.2
+    exact before
+  | move place =>
+    simp only [readValue] at read
+    generalize memory.ownerView q place.logical.root ty .owned = view at read
+    obtain ⟨owners, id⟩ := view
+    obtain ⟨_, _, body⟩ := Option.bind_eq_some_iff.mp read
+    obtain ⟨_, _, saved⟩ := Option.bind_eq_some_iff.mp body
+    split at saved
+    · cases saved
+      exact before
+    · cases saved
+      exact commitOwner_bounded before
+
+theorem writeValue_preserves_ownIdsBounded {memory : Memory lang profile}
+    {q next : MemoryRegisters language profile} {ty value ceiling} {place : MemoryPlace _ ty}
+    (before : Own.OwnIdsBounded q.ownership)
+    (written : memory.writeValue q place value ceiling = some next) :
+    Own.OwnIdsBounded next.ownership := by
+  simp only [writeValue] at written
+  split at written
+  · cases written
+  · obtain ⟨owners, _, body⟩ := Option.bind_eq_some_iff.mp written
+    have marked := markWritten_preserves_ownIdsBounded (place := place) (owners := owners) before
+    generalize storedEq : markWritten q place owners = stored at marked body
+    cases cls : place.storage
+    · simp only [cls] at body
+      obtain ⟨_, _, saved⟩ := Option.bind_eq_some_iff.mp body
+      cases saved
+      exact marked
+    · simp only [cls] at body
+      split at body
+      · obtain ⟨_, _, saved⟩ := Option.bind_eq_some_iff.mp body
+        cases saved
+        exact marked
+      · obtain ⟨_, _, rangeBody⟩ := Option.bind_eq_some_iff.mp body
+        obtain ⟨_, _, runsBody⟩ := Option.bind_eq_some_iff.mp rangeBody
+        obtain ⟨_, _, saved⟩ := Option.bind_eq_some_iff.mp runsBody
+        cases saved
+        exact marked
 
 def Writes (memory : Memory lang profile)
     (state : MemoryRegisters language profile) {ty : language.operands.Ty}
@@ -1673,7 +1732,7 @@ def resolveAddress (memory : Memory lang profile)
       let _ ← state.bytes.access profile.memoryTarget range.ptr range.extent range.align
       return ⟨operand.1, place.logical.root, place.logical.path, some range, provenance, .bytes⟩
 
-private def addressedValues (logical : Bool) (frame : MemoryFrame language.operands.Val) :
+def addressedValues (logical : Bool) (frame : MemoryFrame language.operands.Val) :
     AList Hybrid.Place language.operands.Val :=
   let values := if logical then frame.virtualValues else frame.zeroValues
   frame.addressIds.filterMap fun (root, id) =>
@@ -1685,7 +1744,7 @@ def operationStore (state : MemoryRegisters language profile) (logical : Bool) :
     addressedValues logical state.toMemoryFrame ++
       state.callers.flatMap fun continuation => addressedValues logical continuation.caller⟩
 
-private def updateAddressed (logical : Bool) (values : AList Hybrid.Place language.operands.Val)
+def updateAddressed (logical : Bool) (values : AList Hybrid.Place language.operands.Val)
     (frame : MemoryFrame language.operands.Val) : MemoryFrame language.operands.Val :=
   let update := List.map fun (root, value) =>
     let changed := (AList.lookup frame.addressIds root).bind (AList.lookup values)
@@ -1738,6 +1797,61 @@ theorem applyOperation_id {s : MemoryRegisters language profile} {logical : Bool
           callers := s.callers.map fun c => {c with caller := (applyOperation (profile := profile) {s with toMemoryFrame := c.caller}
             logical ⟨s.bytes, s.ownership, []⟩).toMemoryFrame}} := rfl
     _ = s := by simp only [hframe, List.map_id']
+
+/-- Applying the physical addressed-value store to the state it was read from is
+identity whenever the addresses and the backing value tables have unique keys. -/
+theorem applyOperation_ownPhysicalStore {q : MemoryRegisters language profile}
+    (addresses : (List.map Prod.fst (operationStore q false).addressedValues).Nodup)
+    (active : (List.map Prod.fst q.zeroValues).Nodup)
+    (suspended : ∀ c ∈ q.callers, (List.map Prod.fst c.caller.zeroValues).Nodup) :
+    applyOperation q false (operationStore q false) = q := by
+  let values := (operationStore q false).addressedValues
+  have restore (frame : MemoryFrame language.operands.Val)
+      (frameKeys : (List.map Prod.fst frame.zeroValues).Nodup)
+      (included : ∀ row ∈ addressedValues false frame, row ∈ values) :
+      updateAddressed false values frame = frame := by
+    have table : List.map (fun (root, value) =>
+        (root, ((AList.lookup frame.addressIds root).bind (AList.lookup values)).getD value))
+        frame.zeroValues =
+        frame.zeroValues := by
+      conv => rhs; rw [← List.map_id frame.zeroValues]
+      apply List.map_congr_left
+      rintro ⟨root, value⟩ present
+      cases address : AList.lookup frame.addressIds root with
+      | none => simp [address]
+      | some id =>
+        have load := alist_lookup_of_mem_local frameKeys present
+        have localEntry : (id, value) ∈ addressedValues false frame := by
+          apply List.mem_filterMap.mpr
+          exact ⟨(root, id), alist_lookup_mem_local address, by simp [load]⟩
+        have stored : AList.lookup values id = some value :=
+          alist_lookup_of_mem_local addresses (included _ localEntry)
+        simp [address, stored]
+    unfold updateAddressed
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    change {frame with zeroValues := _} = frame
+    rw [table]
+  have frame : updateAddressed false values q.toMemoryFrame = q.toMemoryFrame :=
+    restore _ active (fun row found => List.mem_append_left _ found)
+  have callers : (q.callers.map fun continuation =>
+      {continuation with caller := updateAddressed false values continuation.caller}) = q.callers := by
+    conv => rhs; rw [← List.map_id q.callers]
+    apply List.map_congr_left
+    intro continuation member
+    have included (row) (found : row ∈ addressedValues false continuation.caller) :
+        row ∈ values :=
+      List.mem_append_right _ (List.mem_flatMap.mpr ⟨continuation, member, found⟩)
+    rw [restore continuation.caller (suspended continuation member) included]
+    cases continuation
+    rfl
+  unfold applyOperation
+  dsimp only [operationStore]
+  change ({q with
+    toMemoryFrame := updateAddressed false values q.toMemoryFrame
+    callers := q.callers.map (fun continuation =>
+      {continuation with caller := updateAddressed false values continuation.caller})} :
+      MemoryRegisters language profile) = q
+  rw [frame, callers]
 
 /-- A state whose frames hold no address ids addresses nothing. Each frame's addressed values are
 reached by unfolding the public `operationStore`; the private per-frame helper is matched by `show`. -/
@@ -2205,35 +2319,40 @@ theorem addWithOverflow_pair_spec (t : IntTy) (x y : Int) :
     fun h => plain_add_eq_trap_of_overflow t x y h⟩
 
 /-- Render the hosted trap diagnostic from the originating source location using the
-single canonical format `Carriers.renderTrapLine`. -/
+single canonical format `ConcreteSpec.Transition.renderTrapLine`. -/
 def trapDiagnostic (project : Project) (kind : TrapKind) (site : SiteId)
     (span : FileSpan) : ByteArray :=
   ((project.fileAt span.file).map fun file =>
-    (renderTrapLine kind ⟨site, ⟨file.path.render.text, span.line, span.col⟩⟩).toUTF8)
+    (ConcreteSpec.Transition.renderTrapLine kind ⟨site, ⟨file.path.render.text, span.line, span.col⟩⟩).toUTF8)
     |>.getD ByteArray.empty
 
 theorem trapDiagnostic_origin (project : Project) (kind : TrapKind) (origin : Origin) :
     trapDiagnostic project kind origin.operation origin.lexical =
       ((runtimeSite project origin).map fun site =>
-        (renderTrapLine kind site).toUTF8).getD ByteArray.empty := by
+        (ConcreteSpec.Transition.renderTrapLine kind site).toUTF8).getD ByteArray.empty := by
   unfold trapDiagnostic runtimeSite
   cases project.fileAt origin.lexical.file <;> rfl
 
+/-- Resolve a Core site to its runtime diagnostic site through the input's origin table. -/
+def CoreInput.siteResolver {language : CoreLanguage} (core : CoreInput language) (site : SiteId) :
+    Option ConcreteSpec.Transition.DiagnosticSite := do
+  let origin ← AList.lookup core.machineProgram.origins site
+  runtimeSite core.project {origin with operation := site}
+
+/-- The stderr bytes of a Core trap: the canonical line at the resolved site, or nothing when the
+site does not resolve. -/
 def coreTrapDiagnostic {language : CoreLanguage} (core : CoreInput language)
     (kind : TrapKind) (site : SiteId) : ByteArray :=
-  match AList.lookup core.machineProgram.origins site with
-  | some origin =>
-    ((runtimeSite core.project {origin with operation := site}).map fun resolved =>
-      (renderTrapLine kind resolved).toUTF8).getD ByteArray.empty
-  | none => ByteArray.empty
+  ((CoreInput.siteResolver core site).map fun resolved =>
+    (ConcreteSpec.Transition.renderTrapLine kind resolved).toUTF8).getD ByteArray.empty
 
 theorem coreTrapDiagnostic_of_origin {language : CoreLanguage} {core : CoreInput language}
     {kind : TrapKind} {site : SiteId} {origin : Origin}
-    {resolved : Concrete.Contracts.DiagnosticSite}
+    {resolved : ConcreteSpec.Transition.DiagnosticSite}
     (hOrigin : AList.lookup core.machineProgram.origins site = some origin)
     (hSite : runtimeSite core.project {origin with operation := site} = some resolved) :
-    coreTrapDiagnostic core kind site = (renderTrapLine kind resolved).toUTF8 := by
-  simp [coreTrapDiagnostic, hOrigin, hSite]
+    coreTrapDiagnostic core kind site = (ConcreteSpec.Transition.renderTrapLine kind resolved).toUTF8 := by
+  simp [coreTrapDiagnostic, CoreInput.siteResolver, hOrigin, hSite]
 
 /-- A hosted observation comes from the terminator at the current PC. Return
 operands use the same target-indexed reads as instructions. A callee return
@@ -2245,8 +2364,8 @@ def Memory.terminalObservation {language : CoreLanguage} {lang : LoweringLanguag
   let block ← memory.blockAt state
   if let some op := block.body[state.instruction]? then
     let kind ← memory.instructionTrap state op.instruction
-    let .trapped status kind _ ← language.hostedResult (.trapped kind op.origin.operation) | none
-    return .trapped status kind op.origin.lexical
+    let .trapped kind _ ← language.hostedResult (.trapped kind op.origin.operation) | none
+    return .trapped ConcreteSpec.Transition.trapStatus kind op.origin.lexical
       (trapDiagnostic memory.project kind op.origin.operation op.origin.lexical)
   else if state.instruction != block.body.length then none else
   match block.ending with
@@ -2254,11 +2373,12 @@ def Memory.terminalObservation {language : CoreLanguage} {lang : LoweringLanguag
     if !state.callers.isEmpty || state.frame != memory.entry then none else
     let (value, afterRead) ← memory.readValue state operand
     if !(afterRead.live.all (memory.canEnd afterRead)) then none else
-    let .returned status ← language.hostedResult (.returned value) | none
-    return .returned status ByteArray.empty
+    let .returned code ← language.hostedResult (.returned value) | none
+    return .returned (UInt8.ofNat code.val) ByteArray.empty
   | .trap kind origin => do
-    let .trapped status kind _ ← language.hostedResult (.trapped kind origin.operation) | none
-    return .trapped status kind origin.lexical (trapDiagnostic memory.project kind origin.operation origin.lexical)
+    let .trapped kind _ ← language.hostedResult (.trapped kind origin.operation) | none
+    return .trapped ConcreteSpec.Transition.trapStatus kind origin.lexical
+      (trapDiagnostic memory.project kind origin.operation origin.lexical)
   | _ => none
 
 namespace MIR
@@ -2494,7 +2614,8 @@ end Concrete.Memory
 namespace Concrete.Interfaces
 
 open ConcreteSpec.Core ConcreteSpec.Core.SourcePathSpan ConcreteSpec.StageInterface
-open Concrete.Contracts (ProcessEvent Semantics EvidenceKind Graph Steps)
+open Concrete.Contracts (EvidenceKind Graph)
+open ConcreteSpec.Transition (ProcessEvent Semantics Steps)
 
 /-- The logical graph classified exactly as it is in Memory before lifetime placement.
 This projection is total even for a MIR whose physical layout cannot be computed. -/
@@ -2529,7 +2650,7 @@ def Memory.entryState (memory : Memory lang profile) (arity : Nat := 0) :
   ⟨⟨memory.entry, id, pc, [], [], [], [], [], [], []⟩, Mem.Memory.empty, [], [], {}, 0, false⟩
 
 def Memory.hostedResult (memory : Memory lang profile) (state : MemoryRegisters language profile) :
-    Option Concrete.Contracts.Observation := do
+    Option ConcreteSpec.Transition.Observation := do
   match ← memory.terminalObservation state with
   | .returned status bytes => return .returned status bytes
   | .trapped status kind _ bytes =>
@@ -2546,7 +2667,7 @@ def Memory.hostedResult (memory : Memory lang profile) (state : MemoryRegisters 
 
 private def traceFor {A S E : Type}
     (effects : S → List E)
-    (result : A → S → Option Concrete.Contracts.Observation)
+    (result : A → S → Option ConcreteSpec.Transition.Observation)
     (a : A) (state : S) :
     List (ProcessEvent E) :=
   (effects state).map .effect ++
@@ -2556,14 +2677,14 @@ private def traceFor {A S E : Type}
 private def hostedExecution {A S E : Type} (effects : S → List E)
     (step : A → S → S → Prop)
     (start : A → S)
-    (observe : A → S → Option Concrete.Contracts.Observation) :
+    (observe : A → S → Option ConcreteSpec.Transition.Observation) :
     Semantics A E where
   State := S
   initial a state := state = start a
   initialized _ := ⟨_, rfl⟩
   step a state next :=
     observe a state = none ∧ step a state next ∧
-      Concrete.Contracts.TracePrefix (traceFor effects observe a state) (traceFor effects observe a next)
+      ConcreteSpec.Transition.TracePrefix (traceFor effects observe a state) (traceFor effects observe a next)
   result a state result := observe a state = some result
   terminal _ _ _ h _ tick := by
     have impossible := h.symm.trans tick.1
@@ -2571,7 +2692,7 @@ private def hostedExecution {A S E : Type} (effects : S → List E)
   safe a state :=
     (observe a state).isSome = true ∨
     ∃ next, observe a state = none ∧ step a state next ∧
-      Concrete.Contracts.TracePrefix (traceFor effects observe a state) (traceFor effects observe a next)
+      ConcreteSpec.Transition.TracePrefix (traceFor effects observe a state) (traceFor effects observe a next)
   trace := traceFor effects observe
   permitted _ _ := True
   resultTrace := by
@@ -2580,7 +2701,7 @@ private def hostedExecution {A S E : Type} (effects : S → List E)
     rw [h]
     simp only [Option.map_some, Option.getD_some]
     have stderrExact : ∀ effects : List E, ∀ bytes : List UInt8,
-        Concrete.Contracts.stderrBytes (effects.map ProcessEvent.effect ++ bytes.map ProcessEvent.stderr) = bytes := by
+        ConcreteSpec.Transition.stderrBytes (effects.map ProcessEvent.effect ++ bytes.map ProcessEvent.stderr) = bytes := by
       intro effects bytes
       induction effects with
       | nil => induction bytes with
@@ -2593,7 +2714,7 @@ private def hostedExecution {A S E : Type} (effects : S → List E)
 private def graphExecution {A : Type}
     (step : A → MemoryRegisters language profile → MemoryRegisters language profile → Prop)
     (start : A → MemoryRegisters language profile)
-    (observe : A → MemoryRegisters language profile → Option Concrete.Contracts.Observation) :
+    (observe : A → MemoryRegisters language profile → Option ConcreteSpec.Transition.Observation) :
     Semantics A language.operands.Event :=
   hostedExecution (fun state => state.effects) step start observe
 
@@ -2601,25 +2722,26 @@ private abbrev CoreState (language : CoreLanguage) :=
   (Σ env : AList ConcreteSpec.Var Own.Descriptor × Declarations, Exec.Config (language.instrumented env.1 env.2)) ×
     List language.operands.Event
 
-/-- Render a Core result using the single runtime diagnostic site resolution on the executing input. -/
-def CoreInput.observeHosted (core : CoreInput language) : HostedResult → Option Concrete.Contracts.Observation
-  | .returned status => some <| .returned status ByteArray.empty
-  | .trapped status kind site => do
-    let origin ← AList.lookup core.machineProgram.origins site
-    let resolved ← runtimeSite core.project {origin with operation := site}
-    return .trapped status kind resolved (coreTrapDiagnostic core kind site)
+/-- A hosted Core terminal is observed by the one source projection (`projectObservation`), with
+its site resolved through the input's origin table. -/
+def CoreInput.observeHosted (core : CoreInput language) (hosted : HostedResult) :
+    Option ConcreteSpec.Transition.Observation :=
+  ConcreteSpec.Transition.projectObservation (CoreInput.siteResolver core) hosted
 
+/-- A hosted trap whose site resolves is observed with the trap status and the canonical line. -/
 theorem CoreInput.observeHosted_trapped_eq {core : CoreInput language}
-    {status : UInt8} {kind : TrapKind} {site : SiteId} {origin : Origin}
-    {resolved : Concrete.Contracts.DiagnosticSite}
+    {kind : TrapKind} {site : SiteId} {origin : Origin}
+    {resolved : ConcreteSpec.Transition.DiagnosticSite}
     (hOrigin : AList.lookup core.machineProgram.origins site = some origin)
     (hSite : runtimeSite core.project {origin with operation := site} = some resolved) :
-    CoreInput.observeHosted core (.trapped status kind site) =
-      some (.trapped status kind resolved (renderTrapLine kind resolved).toUTF8) := by
-  simp [CoreInput.observeHosted, hOrigin, hSite, coreTrapDiagnostic_of_origin hOrigin hSite]
+    CoreInput.observeHosted core (.trapped kind site) =
+      some (.trapped ConcreteSpec.Transition.trapStatus kind resolved
+        (ConcreteSpec.Transition.renderTrapLine kind resolved).toUTF8) := by
+  simp [CoreInput.observeHosted, CoreInput.siteResolver, ConcreteSpec.Transition.projectObservation,
+    hOrigin, hSite]
 
 private def coreHostedResult (core : CoreInput language) (state : CoreState language) :
-    Option Concrete.Contracts.Observation := do
+    Option ConcreteSpec.Transition.Observation := do
   let outcome ← state.1.2.final?
   CoreInput.observeHosted core (← language.hostedResult outcome)
 
@@ -2651,7 +2773,7 @@ private theorem silent_progress {core : CoreInput language} {p q : Exec.Config c
   have unseen : coreHostedResult core (coreStateAt core p) = none := by simp [coreHostedResult, unfinished, coreStateAt]
   constructor
   · exact ⟨unseen, ⟨p, q, .silent, rfl, rfl, .silent tick, rfl⟩,
-      by simp [Concrete.Contracts.TracePrefix, traceFor, unseen, coreStateAt]⟩
+      by simp [ConcreteSpec.Transition.TracePrefix, traceFor, unseen, coreStateAt]⟩
   · rintro r ⟨_, ⟨before, after, label, start, stop, step, effects⟩, _⟩
     have eq : p = before := by simpa using start
     subst before
@@ -2750,7 +2872,7 @@ def Memory.Execution : Semantics (Memory lang profile) language.operands.Event :
 /-- Ordinary hosted results carry the MIR matching obligation. A failed physical
 reservation has its own typed observation in Execution. -/
 def Memory.MatchingResult (memory : Memory lang profile) (q : MemoryRegisters language profile)
-    (o : Concrete.Contracts.Observation) : Prop :=
+    (o : ConcreteSpec.Transition.Observation) : Prop :=
   if q.resourceExhausted then False else Memory.Execution.result memory q o
 
 theorem Memory.silent_step {memory : Memory lang profile} {q next : MemoryRegisters language profile}
@@ -2758,7 +2880,7 @@ theorem Memory.silent_step {memory : Memory lang profile} {q next : MemoryRegist
     (effects : next.effects = q.effects) : Memory.Execution.step memory q next := by
   have absent : Memory.hostedResult memory q = none := by simp [Memory.hostedResult, ready]
   refine ⟨absent, tick, ?_⟩
-  change Concrete.Contracts.TracePrefix (traceFor _ _ memory q) (traceFor _ _ memory next)
+  change ConcreteSpec.Transition.TracePrefix (traceFor _ _ memory q) (traceFor _ _ memory next)
   unfold traceFor
   rw [absent]
   simp only [Option.map_none, Option.getD_none, List.append_nil]
@@ -2769,30 +2891,95 @@ theorem Memory.exhausted_result (memory : Memory lang profile) {q : MemoryRegist
   change Memory.hostedResult memory q = _
   simp [Memory.hostedResult, Memory.terminalObservation, h]
 
-private def bindsOwner {O : Exec.Operands} (owner : ConcreteSpec.Var) : Exec.Stmt O → Bool
-  | .bind var .. => var == owner
-  | .call dst .. | .prim dst .. => dst == some owner
+/-- The binders a Core statement introduces, each with the site that binds it: a `let`, a
+call or primitive destination, recursively. -/
+def stmtBindingSites {O : Exec.Operands} : Exec.Stmt O → List (ConcreteSpec.Var × SiteId)
+  | .bind var _ site => [(var, site)]
+  | .call (some dst) _ _ site | .prim (some dst) _ _ site => [(dst, site)]
   | .seq first second | .cond _ first second _ | .loop _ first _ second _ =>
-    bindsOwner owner first || bindsOwner owner second
-  | .block _ body => bindsOwner owner body
-  | _ => false
+    stmtBindingSites first ++ stmtBindingSites second
+  | .block _ body => stmtBindingSites body
+  | _ => []
 
-private def sourceMutable (core : CoreInput language) (fn : FnId) (root : PlaceId) : Bool :=
-  let owner : ConcreteSpec.Var := ⟨root.id⟩
-  ((AList.lookup core.machineProgram.ownership owner).any (·.mutable)) &&
-    (AList.lookup core.machineProgram.body.fns fn).any (fun function =>
-      function.params.any (fun parameter => parameter.1 == owner) || bindsOwner owner function.body)
+/-- The roots a MIR instruction binds: its destination, or the roots a destructuring binds. -/
+def MIRInst.boundRoots {Ty : Type} {lang : LoweringLanguage Ty} : MIRInst lang → List PlaceId
+  | .bind dst _ | .op dst .. => [dst.root]
+  | .call _ (some dst) .. => [dst.2.root]
+  | .destructure _ bindings => bindings.map fun binding => binding.2.2.root
+  | _ => []
 
-/-- Retained bindings keep their fresh Core identity as the MIR root number.
-Every mutable root must be declared locally and backed by a mutable binding
-in the corresponding Core function. Synthetic roots are immutable here. -/
+/-- Core binder `owner` is declared mutable. -/
+def coreOwnerMutable (core : CoreInput language) (owner : ConcreteSpec.Var) : Bool :=
+  (AList.lookup core.machineProgram.ownership owner).any (·.mutable)
+
+/-- The roots that the MIR instructions located at Core site `site` (their origin's
+`operation`) bind, in any block. Only membership is read: block and instruction order do not
+matter. -/
+def MIRGraph.rootsBoundAtSite {Ty : Type} {lang : LoweringLanguage Ty} (graph : MIRGraph lang)
+    (site : SiteId) : List PlaceId :=
+  graph.blocks.toList.flatMap fun block => block.body.flatMap fun op =>
+    if op.origin.operation = site then op.instruction.boundRoots else []
+
+/-- The parameter roots of each block of `graph` that carries the entry identifier. -/
+def MIRGraph.entryParamRoots {Ty : Type} {lang : LoweringLanguage Ty} (graph : MIRGraph lang) :
+    List (List PlaceId) :=
+  (graph.blocks.toList.filter (·.id == graph.entry)).map fun block => block.params.map (·.2.root)
+
+/-- The Core binders that root `root` of MIR function `fn`, with graph `graph`, retains. The
+correspondence is fixed by the binding occurrences, not chosen: the `i`-th parameter of the Core
+function is retained by the root of the `i`-th parameter of the MIR entry block, and a binder
+that the Core function binds at site `site` is retained by every root that a MIR instruction
+located at `site` binds (`MIRGraph.rootsBoundAtSite`). No list position other than the
+parameter index is read, so the reading does not depend on block order. A root that retains no
+binder is synthetic. `OwnersResolved` makes the occurrences exact. -/
+def retainedOwners (core : CoreInput language) (fn : FnId) (graph : MIRGraph lang)
+    (root : PlaceId) : List ConcreteSpec.Var :=
+  match AList.lookup core.machineProgram.body.fns fn with
+  | none => []
+  | some function =>
+    let parameters := graph.entryParamRoots.flatMap fun roots =>
+      ((function.params.map Prod.fst).zip roots).filterMap fun (owner, paramRoot) =>
+        if paramRoot == root then some owner else none
+    let bound := (stmtBindingSites function.body).filterMap fun (owner, site) =>
+      if (graph.rootsBoundAtSite site).contains root then some owner else none
+    parameters ++ bound
+
+/-- Root `root` of MIR function `fn` retains a mutable Core binder. -/
+def retainsMutableOwner (core : CoreInput language) (fn : FnId) (graph : MIRGraph lang)
+    (root : PlaceId) : Bool :=
+  (retainedOwners core fn graph root).any (coreOwnerMutable core)
+
+/-- The binding occurrences of Core function `fn` in its MIR graph are exact. Every entry block
+has one parameter per Core parameter, so the parameter pairing truncates nothing; every Core
+binding site binds at most one MIR root, so no destination is paired by position; every root
+retains at most one Core binder, so distinct binders never share a destination and a root's
+mutability is the mutability of the one binder it retains; and every mutable Core binder
+(parameter or body binder) is retained by a root declared in `locals`, so no mutable binder is
+dropped. -/
+def OwnersResolved (core : CoreInput language) (fn : FnId) (locals : LocalTypes language.operands.Ty)
+    (graph : MIRGraph lang) : Prop :=
+  ∀ function, AList.lookup core.machineProgram.body.fns fn = some function →
+    (∀ roots ∈ graph.entryParamRoots, roots.length = function.params.length) ∧
+    (∀ owner site, (owner, site) ∈ stmtBindingSites function.body →
+      ∀ bound ∈ graph.rootsBoundAtSite site, ∀ other ∈ graph.rootsBoundAtSite site, bound = other) ∧
+    (∀ root, ∀ owner ∈ retainedOwners core fn graph root,
+      ∀ other ∈ retainedOwners core fn graph root, owner = other) ∧
+    ∀ owner ∈ function.params.map Prod.fst ++ (stmtBindingSites function.body).map Prod.fst,
+      coreOwnerMutable core owner = true →
+        ∃ root ty, (root, ty) ∈ locals ∧ owner ∈ retainedOwners core fn graph root
+
+/-- Every lowered function resolves its binding occurrences (`OwnersResolved`), and a MIR root
+is mutable exactly when the one Core binder of the same function it retains (`retainedOwners`)
+is mutable. Every mutable root is declared locally; synthetic roots are immutable. -/
 def PreservesOwnerMutability (core : CoreInput language) (mir : MIR lang profile) : Prop :=
   (∀ fn locals graph, (fn, locals, graph) ∈ mir.functions →
+    OwnersResolved core fn locals graph ∧
     ∀ root ty, (root, ty) ∈ locals →
-      ((AList.lookup mir.mutableLocals fn).getD []).contains root = sourceMutable core fn root) ∧
+      ((AList.lookup mir.mutableLocals fn).getD []).contains root =
+        retainsMutableOwner core fn graph root) ∧
   ∀ fn roots root, (fn, roots) ∈ mir.mutableLocals → root ∈ roots →
-    sourceMutable core fn root = true ∧
-    ∃ locals graph ty, (fn, locals, graph) ∈ mir.functions ∧ (root, ty) ∈ locals
+    ∃ locals graph ty, (fn, locals, graph) ∈ mir.functions ∧ (root, ty) ∈ locals ∧
+      retainsMutableOwner core fn graph root = true
 
 def LowersCore
     (input : Admitted language) (mir : MIR lang profile) : Prop :=
@@ -2807,37 +2994,9 @@ def LowersUnchecked
     (input : CoreInput language) (mir : MIR lang profile) : Prop :=
   input.UncheckedWF ∧ LowersCore (language := language) ⟨input, []⟩ mir
 
-def Memory.RepresentsActivation (memory : Memory lang profile)
-    (logical physical : MemoryFrame language.operands.Val) (bytes : Mem.Memory)
-    (ranges : AList Hybrid.Place (Option Hybrid.Range) := []) : Prop :=
-  memory.Represents ⟨logical.frame, logical.live, logical.virtualValues, logical.movedFields⟩
-    ⟨physical, bytes, [], [], {}, 0, false⟩ ranges
-
-def MemoryFrame.backingRanges (frame : MemoryFrame language.operands.Val) :
-    AList Hybrid.Place (Option Hybrid.Range) :=
-  List.map (fun (place, provenance) => (provenance, AList.lookup frame.materialized place)) frame.addressIds
-
-private def addressIdsMatch (memory : Memory lang profile)
-    (source target : MemoryFrame language.operands.Val) : Prop :=
-  source.addressIds = target.addressIds ∧
-  ∀ place id, (place, id) ∈ source.addressIds →
-    place ∈ source.live ∧
-    (memory.zeroRoot target.frame place = true ∨ (AList.lookup target.materialized place).isSome)
-
-def Memory.RepresentsCheckpoint (memory : Memory lang profile)
-    (source target : MemoryRegisters language profile) : Prop :=
-  let ranges := target.toMemoryFrame.backingRanges ++
-    target.callers.flatMap (·.caller.backingRanges)
-  memory.RepresentsActivation source.toMemoryFrame target.toMemoryFrame target.bytes ranges ∧
-  source.callers.length = target.callers.length ∧
-  (∀ pair ∈ source.callers.zip target.callers,
-    memory.RepresentsActivation pair.1.caller pair.2.caller target.bytes ranges ∧
-      addressIdsMatch memory pair.1.caller pair.2.caller) ∧
-  addressIdsMatch memory source.toMemoryFrame target.toMemoryFrame ∧
-  (List.map Prod.fst ranges).Nodup ∧ source.nextAddressId = target.nextAddressId ∧
-  source.ownership = target.ownership
-
-/-- Execute the two exact graphs and relate their reachable representations. -/
+/-- The static Memory facts and behavior refinement of the two exact graphs. How Memory
+states represent MIR states along the run is a proof technique of the lowering
+(`Concrete.Memory.Checkpoint`), not part of this contract. -/
 def LowersMemory (mir : MIR lang profile) (memory : Memory lang profile) : Prop :=
   memory.project = mir.project ∧ memory.entry = mir.entry ∧
   PreservesOrigins mir.origins memory.origins ∧ LayoutsMatch language.layout memory ∧
@@ -2847,11 +3006,7 @@ def LowersMemory (mir : MIR lang profile) (memory : Memory lang profile) : Prop 
   memory.TablesWF ∧ mir.logicalView.TablesWF ∧
   let source := MIR.Execution (language := language)
   let target := Memory.Execution (language := language)
-  BehaviorRefinement source target source.result (Memory.MatchingResult (language := language)) mir memory ∧
-  (ProgramSafe source mir →
-    ∃ sim : CheckpointSimulation source target source.result (Memory.MatchingResult (language := language)) mir memory,
-      ∀ p q, source.finite mir p → target.finite memory q → sim.related p q →
-        memory.RepresentsCheckpoint p q ∧ p.effects = q.effects)
+  BehaviorRefinement source target source.result (Memory.MatchingResult (language := language)) mir memory
 
 theorem LowersMemory.retainsTypedRoots {mir : MIR lang profile} {memory : Memory lang profile}
     (lowered : LowersMemory (language := language) mir memory) :
@@ -2949,14 +3104,14 @@ def LCBInput.RuntimeMatches (output : LCBInput profile) (project : Project) : Pr
     output.runtimeInput = (Backend.Runtime.qbeDiagnostics diagnostics).toUTF8
 
 private def LCBInput.runtimeResult (project : Project) (output : LCBInput profile) :
-    LeanCompilerBackend.Verified.Source.Value → Option Concrete.Contracts.Observation
+    LeanCompilerBackend.Verified.Source.Value → Option ConcreteSpec.Transition.Observation
   | .word word => do
     if word.toNat < 256 then
       return .returned (UInt8.ofNat word.toNat) ByteArray.empty
     else
       let entry ← output.sites[word.toNat - 256]?
       let site ← runtimeSite project entry.origin
-      return .trapped 134 entry.kind site (renderTrapLine entry.kind site).toUTF8
+      return .trapped 134 entry.kind site (ConcreteSpec.Transition.renderTrapLine entry.kind site).toUTF8
   | _ => none
 
 def LCBInput.Execution (E : Type) (project : Project) : Semantics (LCBInput profile) E :=
@@ -3254,8 +3409,8 @@ def RegView.terminalObservation (rv : RegView lang profile)
   match body[state.instruction]? with
   | some op =>
     let (kind, origin) ← rv.opTrap state op
-    let .trapped status kind _ ← language.hostedResult (.trapped kind origin.operation) | none
-    return .trapped status kind origin.lexical
+    let .trapped kind _ ← language.hostedResult (.trapped kind origin.operation) | none
+    return .trapped ConcreteSpec.Transition.trapStatus kind origin.lexical
       (trapDiagnostic rv.metaView.project kind origin.operation origin.lexical)
   | none =>
     if state.instruction != body.length then none else
@@ -3264,11 +3419,11 @@ def RegView.terminalObservation (rv : RegView lang profile)
       if !state.callers.isEmpty || state.frame != rv.metaView.entry then none else
       let (value, afterRead) ← rv.metaView.readValue state operand
       if !(afterRead.live.all (rv.metaView.canEnd afterRead)) then none else
-      let .returned status ← language.hostedResult (.returned value) | none
-      return .returned status ByteArray.empty
+      let .returned code ← language.hostedResult (.returned value) | none
+      return .returned (UInt8.ofNat code.val) ByteArray.empty
     | .trap kind origin => do
-      let .trapped status kind _ ← language.hostedResult (.trapped kind origin.operation) | none
-      return .trapped status kind origin.lexical
+      let .trapped kind _ ← language.hostedResult (.trapped kind origin.operation) | none
+      return .trapped ConcreteSpec.Transition.trapStatus kind origin.lexical
         (trapDiagnostic rv.metaView.project kind origin.operation origin.lexical)
     | .ret none | .jump _ | .branch .. | .invalid => none
 
@@ -3289,7 +3444,7 @@ def RegView.trapOrigin (rv : RegView lang profile) (state : MemoryRegisters lang
 
 /-- The hosted result of a terminal observation, with the trap origin read only for a trap. -/
 def hostedOf (project : SourcePathSpan.Project) (obs : Option Observation) (origin : Option Origin) :
-    Option Concrete.Contracts.Observation := do
+    Option ConcreteSpec.Transition.Observation := do
   match ← obs with
   | .returned status bytes => return .returned status bytes
   | .trapped status kind _ bytes =>
@@ -3302,7 +3457,7 @@ def hostedOf (project : SourcePathSpan.Project) (obs : Option Observation) (orig
 /-- **The register view's hosted result**: `hostedOf` its terminal observation and its trap
 origin, read from the lowered body at its own PC. -/
 def RegView.hostedResult (rv : RegView lang profile) (q : MemoryRegisters language profile) :
-    Option Concrete.Contracts.Observation :=
+    Option ConcreteSpec.Transition.Observation :=
   hostedOf rv.metaView.project (rv.terminalObservation q) (rv.trapOrigin q)
 
 def registerExecution : Semantics (RegView lang profile) language.operands.Event :=
@@ -3718,13 +3873,13 @@ theorem Memory.hostedResult_none_of_step {memory : Memory lang profile}
 
 private theorem hostedExecution_step_iff {A S E : Type} {effects : S → List E}
     {step : A → S → S → Prop} {start : A → S}
-    {observe : A → S → Option Concrete.Contracts.Observation}
+    {observe : A → S → Option ConcreteSpec.Transition.Observation}
     (hGrow : ∀ a s n, step a s n → ∃ l, effects n = effects s ++ l)
     (hNone : ∀ a s n, step a s n → observe a s = none) {a : A} {s n : S} :
     (hostedExecution effects step start observe).step a s n ↔ step a s n := by
   refine ⟨fun h => h.2.1, fun h => ⟨hNone _ _ _ h, h, ?_⟩⟩
   obtain ⟨l, hl⟩ := hGrow _ _ _ h
-  show Concrete.Contracts.TracePrefix (traceFor effects observe a s) (traceFor effects observe a n)
+  show ConcreteSpec.Transition.TracePrefix (traceFor effects observe a s) (traceFor effects observe a n)
   unfold traceFor
   rw [hNone _ _ _ h, hl]
   exact ⟨l.map ProcessEvent.effect ++ ((observe a n).map fun o =>
@@ -3750,14 +3905,14 @@ theorem Memory.execution_step_iff {mem : Memory lang profile} {p n : MemoryRegis
   · intro _ _ _ h; exact Memory.hostedResult_none_of_step h
 
 theorem SSA.execution_result_iff {ssa : SSA lang profile} {q : MemoryRegisters language profile}
-    {o : Concrete.Contracts.Observation} :
+    {o : ConcreteSpec.Transition.Observation} :
     (SSA.Execution (language := language)).result ssa q o ↔ ssa.regView.hostedResult q = some o :=
   Iff.rfl
 
 /-- **`Memory`'s hosted result is the public mirror of its result** (through
 `memory_execution_eq`). -/
 theorem Memory.execution_result_iff {mem : Memory lang profile} {q : MemoryRegisters language profile}
-    {o : Concrete.Contracts.Observation} :
+    {o : ConcreteSpec.Transition.Observation} :
     (Memory.Execution (language := language)).result mem q o ↔ Memory.hostedResult mem q = some o :=
   Iff.rfl
 
@@ -3812,7 +3967,7 @@ theorem BIR.execution_step_iff {bir : BIR lang profile} {q q' : MemoryRegisters 
   · intro _ _ _ h; exact RegView.hostedResult_none_of_step h
 
 theorem BIR.execution_result_iff {bir : BIR lang profile} {state : MemoryRegisters language profile}
-    {result : Concrete.Contracts.Observation} :
+    {result : ConcreteSpec.Transition.Observation} :
     (BIR.Execution (language := language)).result bir state result ↔
       bir.regView.hostedResult state = some result :=
   Iff.rfl
@@ -4896,32 +5051,6 @@ abbrev SSABlock {Ty : Type} (lang : LoweringLanguage Ty) :=
   Block (Sigma (SSAValue Ty)) (SSAOp lang)
     (Terminator (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool))
 
-/-- A specific SSA block `block` guards an `addWithOverflow` of width `t` at `origin`
-producing distinct `(dst, flag)` from operands `(lhs, rhs)`, branching on `flag` to an
-empty `.trap .overflow origin` block on `true` and supplying the wrapped value `.value dst`
-along `no` to continuation block `contBlock` as parameter `contVal` on `false`. -/
-def SSAGraph.BlockGuardsAddWithOverflow {Ty : Type} {lang : LoweringLanguage Ty}
-    (graph : SSAGraph lang) (block : SSABlock lang)
-    (t : IntTy) (origin : Origin)
-    (dst : SSAValue Ty (lang.intTy t)) (flag : SSAValue Ty lang.bool)
-    (lhs rhs : SSARead Ty lang.literal (lang.intTy t))
-    (no : CFGEdge (Sigma (SSARead Ty lang.literal)))
-    (contBlock : SSABlock lang) (contVal : SSAValue Ty (lang.intTy t)) : Prop :=
-  dst.id ≠ flag.id ∧
-  block.body.getLast? = some (.located origin (.addWithOverflow t (.reg dst) (.reg flag) lhs rhs)) ∧
-  ∃ yes trapBlock,
-    block.ending = .branch (.value flag) yes no ∧
-    yes.arguments = [] ∧
-    trapBlock ∈ graph.blocks.toList ∧ trapBlock.id = yes.target ∧
-    trapBlock.params = [] ∧ trapBlock.body = [] ∧
-    trapBlock.ending = .trap .overflow origin ∧
-    contBlock ∈ graph.blocks.toList ∧ contBlock.id = no.target ∧
-    contBlock.id ≠ trapBlock.id ∧
-    no.arguments.map Sigma.fst = contBlock.params.map Sigma.fst ∧
-    ∃ idx : Nat,
-      no.arguments[idx]? = some (⟨lang.intTy t, .value dst⟩ : Sigma (SSARead Ty lang.literal)) ∧
-      contBlock.params[idx]? = some (⟨lang.intTy t, contVal⟩ : Sigma (SSAValue Ty))
-
 def BIR.TrapsMatch {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
     (ssa : SSA lang profile) (bir : BIR lang profile) : Prop :=
   ∀ fn ∈ ssa.functions, ∀ block ∈ fn.2.2.blocks.toList, ∀ kind origin,
@@ -4957,22 +5086,19 @@ def SSADest.Disjoint {Ty : Type} {a b : Ty} : SSADest Ty a → SSADest Ty b → 
   | .place left, .place right => placesDisjoint left right
   | _, _ => True
 
-def SSA.GuardAt (ssa : SSA lang profile) (occ : Occurrence) (t : IntTy) (origin : Origin) : Prop :=
-  ∃ locals graph block idx dst flag lhs rhs no next param,
-    (occ.fn, locals, graph) ∈ ssa.functions ∧ block ∈ graph.blocks.toList ∧
-    block.id = occ.block ∧ occ.slot = .instruction idx ∧ idx + 1 = block.body.length ∧
-    block.body[idx]? = some (.located origin (.addWithOverflow t (.reg dst) (.reg flag) lhs rhs)) ∧
-    graph.BlockGuardsAddWithOverflow block t origin dst flag lhs rhs no next param
-
+/-- A checked addition in Memory (a residual plain add or an existing `addWithOverflow`) and an
+SSA `addWithOverflow` of the same width and origin in the same function, writing distinct result
+and flag destinations. How the flag guards the overflow trap is not stated here: the
+Memory → SSA validator checks the guard and its soundness proof uses it
+(`Concrete.Memory.CheckedAddGuard`); the trap's behavior is part of `BuildsSSA`'s refinement. -/
 def CheckedAddPair (memory : Memory lang profile) (ssa : SSA lang profile)
     (source target : Occurrence) : Prop :=
   source.fn = target.fn ∧ ∃ origin t,
-    (∃ inst, memory.InstructionAt source ⟨origin, inst⟩ ∧ inst.IsResidualPlainAdd t ∧
-      ssa.GuardAt target t origin) ∨
-    (∃ md mf ml mr dst flag lhs rhs,
-      memory.InstructionAt source ⟨origin, .addWithOverflow t md mf ml mr⟩ ∧
+    ((∃ inst, memory.InstructionAt source ⟨origin, inst⟩ ∧ inst.IsResidualPlainAdd t) ∨
+      ∃ md mf ml mr, memory.InstructionAt source ⟨origin, .addWithOverflow t md mf ml mr⟩) ∧
+    ∃ dst flag lhs rhs,
       ssa.InstructionAt target (.located origin (.addWithOverflow t dst flag lhs rhs)) ∧
-      dst.Disjoint flag)
+      dst.Disjoint flag
 
 def PlainAddPair (memory : Memory lang profile) (ssa : SSA lang profile)
     (source target : Occurrence) : Prop :=
@@ -4981,8 +5107,10 @@ def PlainAddPair (memory : Memory lang profile) (ssa : SSA lang profile)
     ssa.InstructionAt target (.located origin sInst) ∧
     mInst.IsNonResidualPlainAddAt ty ∧ sInst.IsPlainAddAt ty
 
-/-- A finite, injective correspondence accounts for residual guards, existing overflow
-instructions and remaining plain additions at their stored positions. -/
+/-- A finite, injective correspondence accounts for checked additions (residual Memory adds
+and existing overflow instructions) and remaining plain additions at their stored positions,
+preserving function, width and origin. Two residual adds at one origin need two SSA
+`addWithOverflow` instructions. -/
 def ResidualAddsMatch (memory : Memory lang profile) (ssa : SSA lang profile) : Prop :=
   ∃ pairs : List (Occurrence × Occurrence),
     (pairs.map Prod.fst).Nodup ∧ (pairs.map Prod.snd).Nodup ∧
@@ -5012,18 +5140,16 @@ theorem BuildsSSA.residualAddsMatch {memory : Memory lang profile} {ssa : SSA la
     ResidualAddsMatch memory ssa :=
   built.2.2.2.2.2.1
 
-/-- BIR formation re-encodes the entry graph. Linked behavior is checked
-separately, so unreachable helper bodies can differ. -/
+/-- BIR execution refines SSA execution. Linked behavior is checked separately, so
+unreachable helper bodies can differ. -/
 def BIR.PreservesProgram (ssa : SSA lang profile) (bir : BIR lang profile) : Prop :=
   BehaviorRefinement (SSA.Execution (language := language)) (BIR.Execution (language := language))
     (SSA.Execution (language := language)).result (BIR.Execution (language := language)).result ssa bir
 
+/-- BIR keeps the designated entry and the declaration environment. How the entry graph is
+encoded is not part of the contract: its behavior is `BIR.PreservesProgram`. -/
 def BIR.EntryMatches (ssa : SSA lang profile) (bir : BIR lang profile) : Prop :=
-  bir.entry = ssa.entry ∧ bir.declarations = ssa.declarations ∧
-  (ssa.regView (language := language)).metaView.graphAt ssa.entry =
-    (bir.regView (language := language)).metaView.graphAt bir.entry ∧
-  AList.lookup (ssa.regView (language := language)).bodies ssa.entry =
-    AList.lookup (bir.regView (language := language)).bodies bir.entry
+  bir.entry = ssa.entry ∧ bir.declarations = ssa.declarations
 
 theorem BIR.refinesOfViewEq {ssa : SSA lang profile} {bir : BIR lang profile}
     (same : ssa.regView (language := language) = bir.regView (language := language)) :
@@ -5149,7 +5275,6 @@ end Concrete.Interfaces
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.validPlace.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.writeOwnerView.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.zeroRoot.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryFrame.backingRanges.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryInst.HasResidualAdd.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.PreservesOrigins.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.Terminator.origins.eq_1
@@ -5215,11 +5340,22 @@ end Concrete.Interfaces
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.Execution.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSA.InstructionAt.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.InstructionAt.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSA.GuardAt.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSADest.Disjoint.eq_def
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSADest.Disjoint.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAGraph.BlockGuardsAddWithOverflow.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.ResidualAddsMatch.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.coreOwnerMutable.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MIRInst.boundRoots.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MIRInst.boundRoots.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MIRInst.boundRoots.eq_3
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MIRInst.boundRoots.eq_4
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MIRInst.boundRoots.eq_5
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MIRInst.boundRoots._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MIRGraph.rootsBoundAtSite.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MIRGraph.entryParamRoots.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.OwnersResolved.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.retainedOwners.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.retainsMutableOwner.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.PreservesOwnerMutability.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.BuildsSSAWith.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.BuildsSSA.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.PreservesProgram.eq_1
@@ -5242,3 +5378,26 @@ end Concrete.Interfaces
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAInst.IsPlainAddAt.eq_1
 -- Lean shares these sparse matchers with the earlier Memory definitions.
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.Terminator.origins._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.decodeArgs.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.decodeInst.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.decodeInst.eq_3
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.decodeInst.eq_4
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.decodeInst.eq_5
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.decodeInst.eq_6
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.decodeInst.eq_7
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.decodeInst.eq_8
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.decodeRegOp.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.decodeRegOp.eq_3
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.opLifetimeRoots._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.opLifetimeRoots._sparseCasesOn_2.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.opLifetimeRoots.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.opLifetimeRoots.eq_3
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryInst.opSignatureOk.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryInst.opSignatureOk.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.origins._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.CoreInput.siteResolver.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.resolveAddress.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.prepareAddresses.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.Begins.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.operationStore.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.updateAddressed.eq_1

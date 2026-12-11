@@ -545,7 +545,21 @@ theorem build_buildsBIR {language : CoreLanguage}
   · rw [build_origins_eq_register ok]
     exact ⟨fun _ h => h, fun _ h => h⟩
   · exact build_frameSlots_eq_register ok ▸ within
-  · exact ⟨entry, declarations, by rw [view, entry], by rw [view, entry]⟩
+  · exact ⟨entry, declarations⟩
+
+/-- The registered builder re-encodes the entry graph exactly: the decoded entry graph and
+entry bodies agree. This shape fact is internal to the builder's proof; the sealed
+`BIR.EntryMatches` states only the entry and declarations. -/
+theorem build_entryGraph_eq {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    {ssa : SSA lang profile} {bir : BIR lang profile} (ok : build ssa = .ok bir) :
+    (ssa.regView (language := language)).metaView.graphAt ssa.entry =
+      (bir.regView (language := language)).metaView.graphAt bir.entry ∧
+    AList.lookup (ssa.regView (language := language)).bodies ssa.entry =
+      AList.lookup (bir.regView (language := language)).bodies bir.entry := by
+  have view := build_regView_eq (language := language) ok
+  have entry : bir.entry = ssa.entry := congrArg SSA.entry (build_restoreSSA_eq ok)
+  exact ⟨by rw [view, entry], by rw [view, entry]⟩
 
 private theorem restoreTerm_normalizes {Ty : Type} {lang : LoweringLanguage Ty} (sites : TrapTable)
     (term : BIRTerm (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool)) :
@@ -861,6 +875,94 @@ theorem build_zero_slot_ok {language : CoreLanguage}
   exact ⟨bir, hOk, (build_frameSlots_eq_register hOk).symm.trans hZero,
     build_wf_register hOk hWF, build_buildsBIR hOk⟩
 
+/-! ### Filtering bodies commutes with the build
+
+An intra-IR pass that only filters block bodies and local declarations (`filterBodies`, the
+zero-sized erasure) keeps every terminator in order, so the build allocates the same trap
+slots. -/
+
+private theorem lowerBlockArrayAux_filter {Param Op Arg Cond : Type} (keep : Op → Bool)
+    (blocks : List (Block Param Op (Terminator Arg Cond)))
+    (acc : Array (Block Param Op (BIRTerm Arg Cond))) (sites : TrapTable) :
+    lowerBlockArrayAux allocateTerminator
+        (blocks.map fun block => { block with body := block.body.filter keep })
+        (acc.map fun block => { block with body := block.body.filter keep }) sites =
+      (lowerBlockArrayAux allocateTerminator blocks acc sites).map fun result =>
+        (result.1.map fun block => { block with body := block.body.filter keep }, result.2) := by
+  induction blocks generalizing acc sites with
+  | nil => rfl
+  | cons block rest ih =>
+    simp only [List.map_cons, lowerBlockArrayAux]
+    cases allocateTerminator block.ending sites with
+    | error failure => rfl
+    | ok result =>
+      obtain ⟨ending, sites'⟩ := result
+      dsimp only
+      rw [← ih]
+      simp only [Array.map_push]
+
+private theorem lowerFunctionTableAux_filter {Locals Param Op Arg Cond : Type}
+    (locals : FnId → Locals → Locals) (keep : FnId → Op → Bool)
+    (fns : AList FnId (Locals × CFG Param Op (Terminator Arg Cond)))
+    (revAcc : AList FnId (Locals × CFG Param Op (BIRTerm Arg Cond))) (sites : TrapTable) :
+    lowerFunctionTableAux allocateTerminator (List.map (filterBodies locals keep) fns)
+        (List.map (filterBodies locals keep) revAcc) sites =
+      (lowerFunctionTableAux allocateTerminator fns revAcc sites).map
+        fun (result : AList FnId (Locals × CFG Param Op (BIRTerm Arg Cond)) × TrapTable) =>
+          (List.map (filterBodies locals keep) result.1, result.2) := by
+  induction fns generalizing revAcc sites with
+  | nil => simp only [List.map_nil, lowerFunctionTableAux, Except.map, List.map_reverse]
+  | cons entry rest ih =>
+    obtain ⟨fn, locals', graph⟩ := entry
+    simp only [List.map_cons, lowerFunctionTableAux, filterBodies, lowerBlockArray]
+    have blocks := lowerBlockArrayAux_filter (keep fn) graph.blocks.toList #[] sites
+    simp only [Array.map_empty] at blocks
+    rw [Array.toList_map, blocks]
+    cases lowerBlockArrayAux allocateTerminator graph.blocks.toList #[] sites with
+    | error failure => rfl
+    | ok result =>
+      obtain ⟨blocks', sites'⟩ := result
+      dsimp only [Except.map]
+      have := ih ((fn, locals', ⟨graph.entry, blocks'⟩) :: revAcc) sites'
+      simp only [List.map_cons, filterBodies] at this
+      exact this
+
+/-- **Filtering bodies commutes with the build.** When `ssa` builds, the program with its
+bodies and locals filtered builds to the BIR with the same bodies and locals filtered, the same
+trap table, and the given layouts and mutable locals, provided it fits the frame limit. -/
+theorem build_filterBodies {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    {ssa : SSA lang profile} {bir : BIR lang profile} (built : build ssa = .ok bir)
+    (locals : FnId → LocalTypes Ty → LocalTypes Ty) (keep : FnId → SSAOp lang → Bool)
+    (layouts : AList FnId (AList PlaceId Layout)) (mutableLocals : AList FnId (List PlaceId))
+    (fits : ({ ssa with
+        functions := List.map (filterBodies locals keep) ssa.functions
+        layouts := layouts
+        mutableLocals := mutableLocals } : SSA lang profile).frameSlots ≤ profile.maxBIRSlots) :
+    build ({ ssa with
+        functions := List.map (filterBodies locals keep) ssa.functions
+        layouts := layouts
+        mutableLocals := mutableLocals } : SSA lang profile) =
+      .ok ({ bir with
+        functions := List.map (filterBodies locals keep) bir.functions
+        layouts := layouts
+        mutableLocals := mutableLocals } : BIR lang profile) := by
+  unfold build at built ⊢
+  rw [ite_eq_right (Nat.not_lt.mpr fits)]
+  split at built
+  · cases built
+  · have table := lowerFunctionTableAux_filter locals keep ssa.functions [] #[]
+    simp only [List.map_nil] at table
+    unfold lowerFunctionTable at built ⊢
+    rw [table]
+    cases found : lowerFunctionTableAux allocateTerminator ssa.functions [] #[] with
+    | error failure => rw [found] at built; cases built
+    | ok result =>
+      rw [found] at built
+      obtain ⟨functions, sites⟩ := result
+      simp only [bind, Except.bind, pure, Except.pure, Except.ok.injEq] at built
+      subst bir
+      rfl
+
 /-- Build stage over the final carriers. -/
 def buildEntry {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} : Stage (SSA lang profile) StageFailure (BIR lang profile) where
@@ -884,14 +986,22 @@ theorem build_validated {language : CoreLanguage} {lang : LoweringLanguage langu
     obtain ⟨bound, rfl, rule, limit, measured, over⟩ := build_error_spec wf error
     exact ⟨rule, limit, measured, over⟩
 
-/-- The registered BIR edge uses the final build and its proved validator. -/
+/-- The registered BIR edge runs the final build on the SSA carrier, ignoring the work left beside
+it, and uses its proved validator. -/
 theorem build_registered_validated {slice : Slice} {profile : Profile}
     (passes : Passes slice profile) (builds : passes.buildBIR = build) :
     (registry passes).buildBIR.Validated := by
-  change ({ buildEntry (language := sliceLanguage slice) with run := passes.buildBIR } :
-    Stage _ _ _).Validated
-  rw [builds]
-  exact build_validated
+  have entry := build_validated (language := sliceLanguage slice)
+    (lang := sliceLoweringLanguage slice) (profile := profile)
+  constructor
+  · intro ssa bir wf ran
+    change passes.buildBIR ssa.1 = .ok bir at ran
+    rw [builds] at ran
+    exact entry.1 ssa.1 bir wf ran
+  · intro ssa failure wf ran
+    change passes.buildBIR ssa.1 = .error failure at ran
+    rw [builds] at ran
+    exact entry.2 ssa.1 failure wf ran
 
 theorem build_registered_sound {slice : Slice} {profile : Profile}
     (passes : Passes slice profile) (builds : passes.buildBIR = build) :

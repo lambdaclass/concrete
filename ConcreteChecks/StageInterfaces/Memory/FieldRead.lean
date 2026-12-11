@@ -15,6 +15,8 @@ private abbrev record := EarlyTy.nominal decl
 private def field : FieldId := ⟨.struct decl, ⟨"byte"⟩⟩
 private def shape : Layout := ⟨1, 1, .cons field 0 (.scalar 1 1) .nil⟩
 private abbrev language : CoreLanguage := {sliceLanguage slice0 with
+  zeroSizedConstructor := fun _ _ _ _ => false
+  zeroSizedConstructorSound := fun _ _ _ _ h => absurd h Bool.false_ne_true
   layout := fun ds target (ty : EarlyTy) => if ty == record then some shape else (sliceLanguage slice0).layout ds target ty
   fieldType := fun (ty : EarlyTy) f => if ty == record && f == field then some u8 else none}
 private abbrev root : Place EarlyTy record := ⟨⟨0⟩, []⟩

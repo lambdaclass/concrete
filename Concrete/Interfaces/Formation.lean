@@ -20,7 +20,12 @@ Pinned interface module providing:
   rendered diagnostic bytes), account-relative well-founded pure/non-trapping `.deadValue`
   justification (handling dead-value chains and dead uses in removed unreachable blocks while
   rejecting self-justifying cycles), identity law, unconditional intermediate-occurrence
-  composition soundness, and direct composition under `ComposedEliminationsJustified`.
+  composition soundness, and direct composition under `ComposedEliminationsJustified`. The
+  accounting contract is indexed by the Core language, which supplies the recognizer behind
+  the SSA-only `.zeroSizedRepresentation` reason;
+- `ZSTValid`/`checkZST`: the zero-sized representation certificate for SSA, with its executable
+  component checker (`ZSTComponentValid`, `checkZSTComponent`) replaying root and token
+  typestates through every claimed block.
 -/
 
 namespace Concrete.Interfaces
@@ -1179,11 +1184,13 @@ def RegisterFormation {language : CoreLanguage} {lang : LoweringLanguage languag
     {profile : Profile} (ir : RegisterIR lang profile) : Prop :=
   ir.normalize.Formed language
 
-abbrev SSA.RegisterFormation {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+abbrev SSA.RegisterFormation {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (ssa : SSA lang profile) : Prop :=
   Concrete.Interfaces.RegisterFormation (language := language) (.ssa ssa)
 
-abbrev BIR.RegisterFormation {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+abbrev BIR.RegisterFormation {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (bir : BIR lang profile) : Prop :=
   Concrete.Interfaces.RegisterFormation (language := language) (.bir bir)
 /-! ## `firstUnsupported`: deterministic backend feature policy scanner over `BIR` -/
@@ -1413,6 +1420,380 @@ theorem firstUnsupported_collapseStorageReady {language : CoreLanguage}
       rcases excluded with rfl | rfl <;> rfl
     have impossible := List.find?_eq_none.mp ok cause hc
     simp [hbad] at impossible
+
+/-! ### Filtering bodies introduces no unsupported backend feature
+
+An intra-IR pass that only filters block bodies and local declarations (the zero-sized
+erasure) keeps every signature, block parameter and terminator, keeps each surviving operation
+unchanged and only removes call edges. So each unsupported feature the scanner finds in the
+filtered program is found in the original, at the same non-instruction position or at the
+position of the same surviving operation (`featureCandidates_filterBodies`). -/
+
+/-- Keep the operations of each block body that `keep` accepts for the function, and the locals
+`locals` keeps, leaving block ids, parameters, terminators and origins in place. -/
+def filterBodies {Locals Param Op Term : Type} (locals : FnId → Locals → Locals)
+    (keep : FnId → Op → Bool) (row : FnId × Locals × CFG Param Op Term) :
+    FnId × Locals × CFG Param Op Term :=
+  (row.1, locals row.1 row.2.1,
+    ⟨row.2.2.entry, row.2.2.blocks.map fun block => { block with body := block.body.filter (keep row.1) }⟩)
+
+/-- The features of a width cause, wherever it is. -/
+private def typeWidthFeatures (language : CoreLanguage) (ty : language.operands.Ty) :
+    List BackendPolicy.Feature :=
+  match language.scalarType ty with
+  | some (.int intTy) => [.intWidth intTy]
+  | _ => []
+
+/-- The feature of each cause form. Stated here by `rfl`, so that no equation lemma of
+`FeatureCause.feature` or `BackendPolicy.supportsFeature` is generated outside its owner. -/
+private theorem feature_width {profile : Profile} (ty : IntTy) (fn : FnId) (pos : FeaturePosition) :
+    (FeatureCause.unsupportedWidth (_profile := profile) ty fn pos).feature = .intWidth ty := rfl
+
+private theorem feature_operation {profile : Profile} (op : BackendPolicy.Operation) (fn : FnId)
+    (pos : FeaturePosition) :
+    (FeatureCause.unsupportedOperation (_profile := profile) op fn pos).feature = .operation op := rfl
+
+private theorem feature_storage {profile : Profile} (form : BackendPolicy.StorageForm) (fn : FnId)
+    (pos : FeaturePosition) :
+    (FeatureCause.unsupportedStorage (_profile := profile) form fn pos).feature = .storage form := rfl
+
+private theorem feature_call {profile : Profile} (form : BackendPolicy.CallForm)
+    (callee : Option FnId) (fn : FnId) (pos : FeaturePosition) :
+    (FeatureCause.unsupportedCall (_profile := profile) form callee fn pos).feature = .call form := rfl
+
+private theorem supportsFeature_call (policy : BackendPolicy.Profile) (form : BackendPolicy.CallForm) :
+    BackendPolicy.supportsFeature policy (.call form) = BackendPolicy.supportsCall policy form := rfl
+
+private theorem typeWidthCause_features {profile : Profile} (language : CoreLanguage) (fn : FnId)
+    (pos : FeaturePosition) (ty : language.operands.Ty) :
+    (typeWidthCause (profile := profile) language fn pos ty).map FeatureCause.feature =
+      typeWidthFeatures language ty := by
+  unfold typeWidthCause typeWidthFeatures
+  split <;> rfl
+
+private theorem typeWidthCause_at {profile : Profile} {language : CoreLanguage} {fn : FnId}
+    {pos : FeaturePosition} {ty : language.operands.Ty} {cause : FeatureCause profile}
+    (member : cause ∈ typeWidthCause language fn pos ty) : cause.fn = fn ∧ cause.position = pos := by
+  unfold typeWidthCause at member
+  split at member
+  · cases List.mem_singleton.mp member
+    exact ⟨rfl, rfl⟩
+  · cases member
+
+private theorem flatMap_typeWidthCause_at {profile : Profile} {language : CoreLanguage}
+    {α : Type} {fn : FnId} {pos : FeaturePosition} {ty : α → language.operands.Ty} {items : List α}
+    {cause : FeatureCause profile}
+    (member : cause ∈ items.flatMap fun item => typeWidthCause language fn pos (ty item)) :
+    cause.fn = fn ∧ cause.position = pos := by
+  obtain ⟨_, _, inner⟩ := List.mem_flatMap.mp member
+  exact typeWidthCause_at inner
+
+private theorem termFeatureCandidates_at {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile} {fn : FnId}
+    {pos : FeaturePosition}
+    {ending : BIRTerm (Sigma (SSARead language.operands.Ty lang.literal))
+      (SSARead language.operands.Ty lang.literal lang.bool)} {cause : FeatureCause profile}
+    (member : cause ∈ termFeatureCandidates (language := language) fn pos ending) :
+    cause.fn = fn ∧ cause.position = pos := by
+  unfold termFeatureCandidates at member
+  split at member <;>
+    first | exact flatMap_typeWidthCause_at member | exact typeWidthCause_at member | cases member
+
+/-- Every cause of `causes` is at function `fn` and position `pos`. -/
+private def AllAt {profile : Profile} (fn : FnId) (pos : FeaturePosition)
+    (causes : List (FeatureCause profile)) : Prop :=
+  ∀ cause ∈ causes, cause.fn = fn ∧ cause.position = pos
+
+private theorem allAt_nil {profile : Profile} {fn : FnId} {pos : FeaturePosition} :
+    AllAt (profile := profile) fn pos [] := fun _ member => nomatch member
+
+private theorem allAt_cons {profile : Profile} {fn : FnId} {pos : FeaturePosition}
+    {cause : FeatureCause profile} {causes : List (FeatureCause profile)}
+    (head : cause.fn = fn ∧ cause.position = pos) (tail : AllAt fn pos causes) :
+    AllAt fn pos (cause :: causes) := by
+  intro other member
+  rcases List.mem_cons.mp member with rfl | rest
+  · exact head
+  · exact tail other rest
+
+private theorem allAt_append {profile : Profile} {fn : FnId} {pos : FeaturePosition}
+    {left right : List (FeatureCause profile)} (onLeft : AllAt fn pos left)
+    (onRight : AllAt fn pos right) : AllAt fn pos (left ++ right) := by
+  intro cause member
+  rcases List.mem_append.mp member with inLeft | inRight
+  · exact onLeft cause inLeft
+  · exact onRight cause inRight
+
+private theorem allAt_typeWidthCause {profile : Profile} {language : CoreLanguage} {fn : FnId}
+    {pos : FeaturePosition} {ty : language.operands.Ty} :
+    AllAt (profile := profile) fn pos (typeWidthCause language fn pos ty) :=
+  fun _ member => typeWidthCause_at member
+
+private theorem allAt_flatMap {profile : Profile} {α : Type} {fn : FnId} {pos : FeaturePosition}
+    {items : List α} {causes : α → List (FeatureCause profile)}
+    (each : ∀ item, AllAt fn pos (causes item)) : AllAt fn pos (items.flatMap causes) := by
+  intro cause member
+  obtain ⟨item, _, inner⟩ := List.mem_flatMap.mp member
+  exact each item cause inner
+
+private theorem allAt_storage {profile : Profile} {fn : FnId} {pos : FeaturePosition}
+    {forms : List BackendPolicy.StorageForm} :
+    AllAt (profile := profile) fn pos (forms.map fun form => .unsupportedStorage form fn pos) := by
+  intro cause member
+  obtain ⟨_, _, rfl⟩ := List.mem_map.mp member
+  exact ⟨rfl, rfl⟩
+
+private theorem instFeatureCandidates_at {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile} {bir : BIR lang profile}
+    {fn : FnId} {reach : Bool} {pos : FeaturePosition} {op : SSAOp lang}
+    {cause : FeatureCause profile}
+    (member : cause ∈ instFeatureCandidates (language := language) bir fn reach pos op) :
+    cause.fn = fn ∧ cause.position = pos := by
+  have all : AllAt fn pos (instFeatureCandidates (language := language) bir fn reach pos op) := by
+    unfold instFeatureCandidates
+    refine allAt_append allAt_storage ?_
+    split
+    all_goals
+      repeat' first
+        | exact ⟨rfl, rfl⟩
+        | exact allAt_nil
+        | exact allAt_typeWidthCause
+        | exact allAt_storage
+        | (intro; exact allAt_typeWidthCause)
+        | apply allAt_append
+        | apply allAt_cons
+        | apply allAt_flatMap
+        | split
+  exact all cause member
+
+/-- A cause whose features list agrees with another's has a counterpart there. -/
+private theorem exists_feature_of_map_eq {profile : Profile} {causes others : List (FeatureCause profile)}
+    (same : causes.map FeatureCause.feature = others.map FeatureCause.feature)
+    {cause : FeatureCause profile} (member : cause ∈ causes) :
+    ∃ other ∈ others, other.feature = cause.feature := by
+  have mapped : cause.feature ∈ others.map FeatureCause.feature :=
+    same ▸ List.mem_map_of_mem member
+  obtain ⟨other, otherMember, feature⟩ := List.mem_map.mp mapped
+  exact ⟨other, otherMember, feature⟩
+
+/-- The scanner's candidates of an operation other than a call do not depend on the program,
+the function, reachability or the position, up to the features they name. -/
+private theorem instFeatureCandidates_features {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile} (bir other : BIR lang profile)
+    (fn fn' : FnId) (reach reach' : Bool) (pos pos' : FeaturePosition) (op : SSAOp lang)
+    (notCall : ∀ origin callee dst args checks, op ≠ .located origin (.call callee dst args checks)) :
+    (instFeatureCandidates (language := language) bir fn reach pos op).map FeatureCause.feature =
+      (instFeatureCandidates (language := language) other fn' reach' pos' op).map
+        FeatureCause.feature := by
+  cases op with
+  | synthetic origin inst =>
+    cases inst <;>
+      simp only [instFeatureCandidates, List.map_append, List.map_map, Function.comp_def,
+        feature_storage, typeWidthCause_features, List.map_nil]
+  | located origin inst =>
+    cases inst with
+    | call callee dst args checks => exact (notCall origin callee dst args checks rfl).elim
+    | _ =>
+      simp only [instFeatureCandidates, List.map_append, List.map_map, Function.comp_def,
+        feature_width, feature_operation, feature_storage, List.map_flatMap, typeWidthCause_features, List.map_cons, List.map_nil,
+        apply_ite (List.map FeatureCause.feature)]
+
+/-- An unsupported candidate of an operation in a program whose reachability and function table
+are those of `bir`, or reach less, is a candidate of the operation in `bir` with the same
+feature. -/
+private theorem instFeatureCandidates_relocate {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile} {bir out : BIR lang profile}
+    {fn : FnId} {reach reach' : Bool} {pos pos' : FeaturePosition} {op : SSAOp lang}
+    {cause : FeatureCause profile}
+    (member : cause ∈ instFeatureCandidates (language := language) out fn reach' pos' op)
+    (unsupported : BackendPolicy.supportsFeature profile.policyProfile cause.feature = false)
+    (reaches : reach' = true → reach = true)
+    (lookup : ∀ callee, (AList.lookup out.functions callee).isSome =
+      (AList.lookup bir.functions callee).isSome) :
+    ∃ source ∈ instFeatureCandidates (language := language) bir fn reach pos op,
+      source.feature = cause.feature := by
+  by_cases call : ∃ origin callee dst args checks, op = .located origin (.call callee dst args checks)
+  · obtain ⟨origin, callee, dst, args, checks, rfl⟩ := call
+    unfold instFeatureCandidates at member ⊢
+    rcases List.mem_append.mp member with storage | rest
+    · obtain ⟨form, formMember, rfl⟩ := List.mem_map.mp storage
+      exact ⟨_, List.mem_append_left _ (List.mem_map_of_mem formMember), rfl⟩
+    · dsimp only at rest ⊢
+      rcases List.mem_cons.mp rest with rfl | widths
+      · have reachable : reach' = true := by
+          cases reach' with
+          | true => rfl
+          | false =>
+            have supported : BackendPolicy.supportsCall profile.policyProfile .unreachableCall = true := by
+              obtain ⟨backend, _⟩ := profile.policyProfile
+              cases backend <;> rfl
+            simp only [Bool.not_false, ↓reduceIte, feature_call, supportsFeature_call, supported,
+              Bool.true_eq_false] at unsupported
+        refine ⟨_, List.mem_append_right _ List.mem_cons_self, ?_⟩
+        simp only [reachable, reaches reachable, lookup callee, Bool.not_true, Bool.false_eq_true,
+          ↓reduceIte, feature_call]
+      · obtain ⟨other, otherMember, feature⟩ := exists_feature_of_map_eq
+          (others := (dst.toList.flatMap fun d => typeWidthCause language fn pos d.1) ++
+            args.flatMap fun a => typeWidthCause language fn pos a.1)
+          (by simp only [List.map_append, List.map_flatMap, typeWidthCause_features]) widths
+        exact ⟨other, List.mem_append_right _ (List.mem_cons_of_mem _ otherMember), feature⟩
+  · have notCall : ∀ origin callee dst args checks,
+        op ≠ .located origin (.call callee dst args checks) :=
+      fun origin callee dst args checks equal => call ⟨origin, callee, dst, args, checks, equal⟩
+    exact exists_feature_of_map_eq
+      (instFeatureCandidates_features out bir fn fn reach' reach pos' pos op notCall) member
+
+private theorem graphPath_mono_edges {α : Type} {nodes : List α} {edges edges' : List (α × α)}
+    {avoid : Option α} {a b : α} (sub : ∀ edge ∈ edges, edge ∈ edges')
+    (path : GraphPath nodes edges avoid a b) : GraphPath nodes edges' avoid a b := by
+  induction path with
+  | refl member avoided => exact .refl member avoided
+  | snoc _ edge member avoided ih => exact .snoc ih (sub _ edge) member avoided
+
+private theorem reachableBlocks_filter {Ty : Type} {lang : LoweringLanguage Ty}
+    (keep : SSAOp lang → Bool) (graph : BIRGraph lang) :
+    BIR.reachableBlocks (⟨graph.entry, graph.blocks.map fun block =>
+      { block with body := block.body.filter keep }⟩ : BIRGraph lang) =
+      BIR.reachableBlocks graph := by
+  simp only [BIR.reachableBlocks, Array.toList_map, List.map_map, List.flatMap_map,
+    Function.comp_def]
+
+private theorem lookup_filterBodies {Locals Param Op Term : Type}
+    (locals : FnId → Locals → Locals) (keep : FnId → Op → Bool)
+    (rows : AList FnId (Locals × CFG Param Op Term)) (callee : FnId) :
+    (AList.lookup (List.map (filterBodies locals keep) rows) callee).isSome =
+      (AList.lookup rows callee).isSome := by
+  induction rows with
+  | nil => rfl
+  | cons row rest ih =>
+    obtain ⟨fn, decls, graph⟩ := row
+    simp only [List.map_cons, filterBodies, AList.lookup]
+    split <;> simp_all
+
+private theorem reachableFunctions_filterBodies {Ty : Type} {lang : LoweringLanguage Ty}
+    {profile : Profile} {bir out : BIR lang profile} (locals : FnId → LocalTypes Ty → LocalTypes Ty)
+    (keep : FnId → SSAOp lang → Bool)
+    (functions : out.functions = List.map (filterBodies locals keep) bir.functions)
+    (entry : out.entry = bir.entry) {fn : FnId}
+    (member : fn ∈ out.reachableFunctions) : fn ∈ bir.reachableFunctions := by
+  unfold BIR.reachableFunctions at member ⊢
+  rw [mem_reachGraph_iff] at member ⊢
+  rw [entry] at member
+  have names : List.map Prod.fst out.functions = List.map Prod.fst bir.functions := by
+    rw [functions, List.map_map]
+    rfl
+  rw [names] at member
+  refine graphPath_mono_edges ?_ member
+  intro edge edgeMember
+  rw [functions] at edgeMember
+  simp only [List.flatMap_map, List.mem_flatMap] at edgeMember ⊢
+  obtain ⟨⟨source, decls, graph⟩, rowMember, blockEdge⟩ := edgeMember
+  refine ⟨(source, decls, graph), rowMember, ?_⟩
+  simp only [filterBodies, reachableBlocks_filter, Array.toList_map, List.mem_map] at blockEdge ⊢
+  obtain ⟨_, ⟨block, blockMember, rfl⟩, callEdge⟩ := blockEdge
+  refine ⟨block, blockMember, ?_⟩
+  dsimp only at callEdge
+  split at callEdge
+  · rename_i reachable
+    rw [ite_eq_left reachable]
+    obtain ⟨op, opMember, found⟩ := List.mem_filterMap.mp callEdge
+    exact List.mem_filterMap.mpr ⟨op, (List.mem_filter.mp opMember).1, found⟩
+  · cases callEdge
+
+/-- **Filtering bodies introduces no unsupported feature.** Let `out` be `bir` with its block
+bodies and local declarations filtered (signatures unchanged, kept locals among the original
+ones). Each candidate the backend scanner finds in `out` that the profile does not support is
+either a candidate of `bir` at the same position, which is not an instruction, or has the
+feature of a candidate of `bir` at the position of an operation the filter keeps. -/
+theorem featureCandidates_filterBodies {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile} {bir out : BIR lang profile}
+    (locals : FnId → LocalTypes language.operands.Ty → LocalTypes language.operands.Ty)
+    (keep : FnId → SSAOp lang → Bool)
+    (kept : ∀ fn decls, ∀ decl ∈ locals fn decls, decl ∈ decls)
+    (functions : out.functions = List.map (filterBodies locals keep) bir.functions)
+    (entry : out.entry = bir.entry) (signatures : out.signatures = bir.signatures)
+    {cause : FeatureCause profile}
+    (member : cause ∈ out.featureCandidates (language := language))
+    (unsupported : BackendPolicy.supportsFeature profile.policyProfile cause.feature = false) :
+    (cause ∈ bir.featureCandidates (language := language) ∧
+        ∀ block index, cause.position ≠ .instruction block index) ∨
+      ∃ row ∈ bir.functions, row.1 = cause.fn ∧ ∃ block ∈ row.2.2.blocks.toList, ∃ index op,
+        block.body[index]? = some op ∧ keep row.1 op = true ∧
+        ∃ source ∈ bir.featureCandidates (language := language), source.fn = row.1 ∧
+          source.position = .instruction block.id index ∧ source.feature = cause.feature := by
+  unfold BIR.featureCandidates at member
+  rw [functions] at member
+  obtain ⟨_, mapped, inRow⟩ := List.mem_flatMap.mp member
+  obtain ⟨⟨fn, decls, graph⟩, rowMember, rfl⟩ := List.mem_map.mp mapped
+  simp only [filterBodies, signatures, reachableBlocks_filter, Array.toList_map] at inRow
+  have notInstruction : ∀ {other : FeaturePosition}, cause.position = other →
+      (∀ block index, other ≠ .instruction block index) →
+      ∀ block index, cause.position ≠ .instruction block index :=
+    fun same distinct block index equal => distinct block index (same ▸ equal)
+  rcases List.mem_append.mp inRow with sigOrLocal | blocks
+  · left
+    rcases List.mem_append.mp sigOrLocal with sig | localDecl
+    · refine ⟨?_, ?_⟩
+      · unfold BIR.featureCandidates
+        exact List.mem_flatMap.mpr ⟨_, rowMember, List.mem_append_left _ (List.mem_append_left _ sig)⟩
+      split at sig
+      · cases sig
+      · rcases List.mem_append.mp sig with param | result
+        · obtain ⟨_, _, inner⟩ := List.mem_flatMap.mp param
+          exact notInstruction (typeWidthCause_at inner).2 fun _ _ => nofun
+        · obtain ⟨_, _, inner⟩ := List.mem_flatMap.mp result
+          exact notInstruction (typeWidthCause_at inner).2 fun _ _ => nofun
+    · obtain ⟨decl, declMember, inner⟩ := List.mem_flatMap.mp localDecl
+      refine ⟨?_, ?_⟩
+      · unfold BIR.featureCandidates
+        exact List.mem_flatMap.mpr ⟨_, rowMember, List.mem_append_left _ (List.mem_append_right _
+          (List.mem_flatMap.mpr ⟨decl, kept _ _ _ declMember, inner⟩))⟩
+      exact notInstruction (typeWidthCause_at inner).2 fun _ _ => nofun
+  · obtain ⟨_, filtered, inBlock⟩ := List.mem_flatMap.mp blocks
+    obtain ⟨block, blockMember, rfl⟩ := List.mem_map.mp filtered
+    dsimp only at inBlock
+    rcases List.mem_append.mp inBlock with paramOrBody | term
+    · rcases List.mem_append.mp paramOrBody with param | body
+      · left
+        refine ⟨?_, ?_⟩
+        · unfold BIR.featureCandidates
+          exact List.mem_flatMap.mpr ⟨_, rowMember, List.mem_append_right _ (List.mem_flatMap.mpr
+            ⟨block, blockMember, List.mem_append_left _ (List.mem_append_left _ param)⟩)⟩
+        obtain ⟨_, _, inner⟩ := List.mem_flatMap.mp param
+        exact notInstruction (typeWidthCause_at inner).2 fun _ _ => nofun
+      · right
+        obtain ⟨⟨op, filteredIndex⟩, zipMember, inOp⟩ := List.mem_flatMap.mp body
+        have opFiltered := List.mem_of_getElem? (List.mk_mem_zipIdx_iff_getElem?.mp zipMember)
+        obtain ⟨opMember, keeps⟩ := List.mem_filter.mp opFiltered
+        obtain ⟨index, found⟩ := List.mem_iff_getElem?.mp opMember
+        have reaches : (out.reachableFunctions.contains fn &&
+              (BIR.reachableBlocks graph).contains block.id) = true →
+            (bir.reachableFunctions.contains fn &&
+              (BIR.reachableBlocks graph).contains block.id) = true := by
+          simp only [Bool.and_eq_true, List.contains_iff_mem]
+          exact fun ⟨reachable, inGraph⟩ =>
+            ⟨reachableFunctions_filterBodies locals keep functions entry reachable, inGraph⟩
+        have lookup : ∀ callee, (AList.lookup out.functions callee).isSome =
+            (AList.lookup bir.functions callee).isSome := fun callee => by
+          rw [functions]
+          exact lookup_filterBodies locals keep bir.functions callee
+        obtain ⟨source, sourceMember, feature⟩ :=
+          instFeatureCandidates_relocate (pos := .instruction block.id index) inOp unsupported
+            reaches lookup
+        have at_ := instFeatureCandidates_at sourceMember
+        refine ⟨(fn, decls, graph), rowMember, (instFeatureCandidates_at inOp).1.symm, block,
+          blockMember, index, op, found, keeps, source, ?_, at_.1, at_.2, feature⟩
+        unfold BIR.featureCandidates
+        exact List.mem_flatMap.mpr ⟨_, rowMember, List.mem_append_right _ (List.mem_flatMap.mpr
+          ⟨block, blockMember, List.mem_append_left _ (List.mem_append_right _
+            (List.mem_flatMap.mpr ⟨(op, index), List.mk_mem_zipIdx_iff_getElem?.mpr found,
+              sourceMember⟩))⟩)⟩
+    · left
+      refine ⟨?_, ?_⟩
+      · unfold BIR.featureCandidates
+        exact List.mem_flatMap.mpr ⟨_, rowMember, List.mem_append_right _ (List.mem_flatMap.mpr
+          ⟨block, blockMember, List.mem_append_right _ term⟩)⟩
+      exact notInstruction (termFeatureCandidates_at term).2 fun _ _ => nofun
 
 /-! ## `AccountsFor`: intra-IR occurrence accounting with identity and composition laws -/
 
@@ -2040,6 +2421,429 @@ theorem TrapIdentity.eq_fields {p₁ p₂ : Project} {e₁ e₂ : TrapEntry}
   exact ⟨hk, congrArg Origin.operation ho, congrArg Origin.evidenceKey ho,
     congrArg Origin.lexical ho, hb⟩
 
+/-! ## Zero-sized components (SSA)
+
+A zero-sized component of one SSA function is a set of materialized roots whose layouts are
+empty and a set of registers. Together they carry a single linear token of one nominal type.
+The token is built by a constructor that the Core language recognizes (`zeroSizedConstructor`).
+It moves between roots and registers through whole-root move loads and stores, and is consumed
+by an empty destructure. Every use of a member of the component in the function is one of these
+actions, so erasing the component removes no observable computation. Validity replays the
+typestate of every root (dead, live without a value, live holding the token) and register
+(unset, held, spent) through each block the descriptor claims. Lifetimes begin only on dead
+roots and end only on emptied roots. A normal return happens only after every token is
+consumed. A trap, at a terminator or inside an instruction, may happen in any state. -/
+
+/-- The roots named by a register destination. -/
+def SSADest.roots {Ty : Type} {ty : Ty} : SSADest Ty ty → List PlaceId
+  | .reg _ => []
+  | .place target => [target.root]
+
+/-- The roots named by a destructure source. -/
+def SSAAggregate.roots {Ty : Type} {ty : Ty} : SSAAggregate Ty ty → List PlaceId
+  | .register _ => []
+  | .materialized source => [source.root]
+
+/-- Every root a register operation names: destinations, materialized sources and addresses. -/
+def SSAOp.placeRoots {Ty : Type} {lang : LoweringLanguage Ty} : SSAOp lang → List PlaceId
+  | .located _ (.op dst _ _ _ addresses) => dst.roots ++ addresses.map (·.2.root)
+  | .located _ (.addWithOverflow _ dst flag _ _) => dst.roots ++ flag.roots
+  | .located _ (.destructure src bindings) => src.roots ++ bindings.flatMap (·.2.2.roots)
+  | .located _ (.assign dst _) => [dst.root]
+  | .located _ (.beginLifetime place) => [place]
+  | .located _ (.endLifetime place) => [place]
+  | .located _ (.call _ dst _ _) => dst.toList.flatMap (·.2.roots)
+  | .synthetic _ (.transfer dests _) => dests.map (·.2.root)
+  | .synthetic _ (.load _ _ src) => [src.root]
+
+/-- Whether `op` names a root or a register of `component`. -/
+def SSAOp.mentionsZST {Ty : Type} {lang : LoweringLanguage Ty} (component : ZSTComponent)
+    (op : SSAOp lang) : Bool :=
+  op.placeRoots.any component.roots.contains ||
+    (op.defs ++ op.regUses).any fun use => component.values.contains use.1
+
+/-- One action of a zero-sized component on its roots and registers. -/
+inductive ZSTAction where
+  | begin (root : PlaceId)
+  | finish (root : PlaceId)
+  | construct (root : PlaceId)
+  | load (token : Nat) (root : PlaceId)
+  | store (root : PlaceId) (token : Nat)
+  | destructRoot (root : PlaceId)
+  | destructToken (token : Nat)
+  deriving DecidableEq, Repr
+
+/-- The action of `op` on `component`, whose nominal type is `ty`, if `op` is one: a lifetime
+of one of its roots, a recognized constructor writing one whole root, a whole-root move load
+into or store from one of its registers, or an empty destructure of a whole root or register.
+Every participant belongs to the component and has its type. The constructor reads nothing,
+names no address and carries no check. -/
+def zstAction (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    (env : Declarations) (ty : language.operands.Ty) (component : ZSTComponent) :
+    SSAOp lang → Option ZSTAction
+  | .located _ (.beginLifetime root) =>
+    if component.roots.contains root then some (.begin root) else none
+  | .located _ (.endLifetime root) =>
+    if component.roots.contains root then some (.finish root) else none
+  | .located _ (@SSAInst.op _ _ opcode _ result (.place ⟨root, []⟩) _ .nil [] []) =>
+    letI := language.typeDecidableEq
+    if component.roots.contains root && decide (result = ty) &&
+        language.zeroSizedConstructor env opcode [] result then some (.construct root)
+    else none
+  | .synthetic _ (.load .move (ty := loaded) token ⟨root, []⟩) =>
+    letI := language.typeDecidableEq
+    if component.roots.contains root && component.values.contains token.id &&
+        decide (loaded = ty) then some (.load token.id root)
+    else none
+  | .located _ (.assign (ty := stored) ⟨root, []⟩ (.value token)) =>
+    letI := language.typeDecidableEq
+    if component.roots.contains root && component.values.contains token.id &&
+        decide (stored = ty) then some (.store root token.id)
+    else none
+  | .located _ (.destructure (ty := source) (.materialized ⟨root, []⟩) []) =>
+    letI := language.typeDecidableEq
+    if component.roots.contains root && decide (source = ty) then some (.destructRoot root)
+    else none
+  | .located _ (.destructure (ty := source) (.register token) []) =>
+    letI := language.typeDecidableEq
+    if component.values.contains token.id && decide (source = ty) then
+      some (.destructToken token.id)
+    else none
+  | _ => none
+
+/-- Move root `root` from typestate `pre` to `post`. -/
+def ZSTTypestate.moveRoot (state : ZSTTypestate) (root : PlaceId) (pre post : ZSTRootState) :
+    Option ZSTTypestate :=
+  if AList.lookup state.roots root = some pre then
+    some { state with roots := AList.update state.roots root fun _ => post }
+  else none
+
+/-- Move register `token` from typestate `pre` to `post`. -/
+def ZSTTypestate.moveToken (state : ZSTTypestate) (token : Nat) (pre post : ZSTTokenState) :
+    Option ZSTTypestate :=
+  if AList.lookup state.tokens token = some pre then
+    some { state with tokens := AList.update state.tokens token fun _ => post }
+  else none
+
+/-- The typestate after one action, if the action is allowed. -/
+def ZSTTypestate.apply (state : ZSTTypestate) : ZSTAction → Option ZSTTypestate
+  | .begin root => state.moveRoot root .dead .uninitialized
+  | .finish root => state.moveRoot root .uninitialized .dead
+  | .construct root => state.moveRoot root .uninitialized .initialized
+  | .load token root =>
+    (state.moveRoot root .initialized .uninitialized).bind (·.moveToken token .unset .held)
+  | .store root token =>
+    (state.moveToken token .held .spent).bind (·.moveRoot root .uninitialized .initialized)
+  | .destructRoot root => state.moveRoot root .initialized .uninitialized
+  | .destructToken token => state.moveToken token .held .spent
+
+/-- Every root dead and every register unset, as at function entry. -/
+def ZSTTypestate.initial (component : ZSTComponent) : ZSTTypestate :=
+  ⟨component.roots.map (·, .dead), component.values.map (·, .unset)⟩
+
+/-- No root holds the token and no register holds it unconsumed. -/
+def ZSTTypestate.discharged (component : ZSTComponent) (state : ZSTTypestate) : Bool :=
+  component.roots.all (fun root => AList.lookup state.roots root != some .initialized) &&
+    component.values.all fun token => AList.lookup state.tokens token != some .held
+
+/-- One operation of the replay: an operation that names the component must be one of its
+actions, and the action must be allowed. Any other operation leaves the typestate unchanged. -/
+def zstStep (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    (env : Declarations) (ty : language.operands.Ty) (component : ZSTComponent)
+    (state : ZSTTypestate) (op : SSAOp lang) : Option ZSTTypestate :=
+  if op.mentionsZST component then (zstAction language env ty component op).bind state.apply
+  else some state
+
+/-- Replay a block body from `state`. -/
+def zstReplay (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    (env : Declarations) (ty : language.operands.Ty) (component : ZSTComponent)
+    (state : ZSTTypestate) (body : List (SSAOp lang)) : Option ZSTTypestate :=
+  body.foldlM (zstStep language env ty component) state
+
+/-- The terminator obligation of a block left in typestate `state`: every successor is claimed
+with exactly that typestate, and a normal return is discharged. Traps have no obligation. -/
+def zstTerminatorOk {Ty : Type} {lang : LoweringLanguage Ty} (component : ZSTComponent)
+    (state : ZSTTypestate)
+    (term : Terminator (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool)) :
+    Bool :=
+  term.successors.all (fun edge => AList.lookup component.blockStates edge.target == some state) &&
+    match term with
+    | .ret _ => ZSTTypestate.discharged component state
+    | _ => true
+
+/-- The nominal type of a component in a function: the local type of its first root. -/
+def ZSTComponent.typeIn {Ty : Type} (locals : LocalTypes Ty) (component : ZSTComponent) :
+    Option Ty :=
+  component.roots.head?.bind (AList.lookup locals)
+
+/-- The empty layout of a root, read from the function's layout table. -/
+def ZSTComponent.rootLayout (layouts : Option (AList PlaceId Layout)) (root : PlaceId) :
+    Option Layout :=
+  layouts.bind (AList.lookup · root)
+
+/-- Validity of `component` against one function with locals `locals`, CFG `graph` and layout
+table `layouts`, at nominal type `ty`:
+- the roots are nonempty and distinct, and the registers are distinct;
+- every root is a local of type `ty` with an empty layout;
+- in every block, reachable or not, no block parameter is a register of the component, every
+  operation that names the component is one of its actions, and the terminator reads none of
+  its registers;
+- the entry block is claimed with the initial typestate, and every claimed block replays from
+  its claimed typestate to one that meets its terminator obligation. -/
+def ZSTComponentValidIn (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    (env : Declarations) (layouts : Option (AList PlaceId Layout))
+    (locals : LocalTypes language.operands.Ty) (graph : SSAGraph lang)
+    (ty : language.operands.Ty) (component : ZSTComponent) : Prop :=
+  component.roots ≠ [] ∧ component.roots.Nodup ∧ component.values.Nodup ∧
+  (∀ root ∈ component.roots, AList.lookup locals root = some ty ∧
+    ∃ layout, ZSTComponent.rootLayout layouts root = some layout ∧ layout.size = 0) ∧
+  (∀ block ∈ graph.blocks.toList,
+    (∀ param ∈ block.params, param.2.id ∉ component.values) ∧
+    (∀ op ∈ block.body, op.mentionsZST component = true →
+      (zstAction language env ty component op).isSome = true) ∧
+    (∀ use ∈ (RegTerminator.ofSSA block.ending).regUses, use.1 ∉ component.values)) ∧
+  AList.lookup component.blockStates graph.entry = some (ZSTTypestate.initial component) ∧
+  ∀ id state, AList.lookup component.blockStates id = some state →
+    ∃ block, graph.blocks.toList.find? (·.id == id) = some block ∧
+      ∃ final, zstReplay language env ty component state block.body = some final ∧
+        zstTerminatorOk component final block.ending = true
+
+/-- **Validity of one zero-sized component** of `ir`: its function exists, and the component is
+valid there at the type of its first root (`ZSTComponentValidIn`). -/
+def ZSTComponentValid (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (ir : SSA lang profile) (component : ZSTComponent) : Prop :=
+  ∃ locals graph ty, AList.lookup ir.functions component.fn = some (locals, graph) ∧
+    component.typeIn locals = some ty ∧
+    ZSTComponentValidIn language ir.declarations (AList.lookup ir.layouts component.fn)
+      locals graph ty component
+
+/-- Executable check of `ZSTComponentValidIn`. -/
+def checkZSTComponentIn (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    (env : Declarations) (layouts : Option (AList PlaceId Layout))
+    (locals : LocalTypes language.operands.Ty) (graph : SSAGraph lang)
+    (ty : language.operands.Ty) (component : ZSTComponent) : Bool :=
+  letI := language.typeDecidableEq
+  !component.roots.isEmpty && decide component.roots.Nodup && decide component.values.Nodup &&
+  component.roots.all (fun root => decide (AList.lookup locals root = some ty) &&
+    (ZSTComponent.rootLayout layouts root).any (·.size == 0)) &&
+  graph.blocks.toList.all (fun block =>
+    block.params.all (fun param => !component.values.contains param.2.id) &&
+    block.body.all (fun op => !op.mentionsZST component ||
+      (zstAction language env ty component op).isSome) &&
+    (RegTerminator.ofSSA block.ending).regUses.all fun use => !component.values.contains use.1) &&
+  AList.lookup component.blockStates graph.entry == some (ZSTTypestate.initial component) &&
+  component.blockStates.all fun (id, state) =>
+    AList.lookup component.blockStates id != some state ||
+      match graph.blocks.toList.find? (·.id == id) with
+      | none => false
+      | some block =>
+        match zstReplay language env ty component state block.body with
+        | none => false
+        | some final => zstTerminatorOk component final block.ending
+
+theorem checkZSTComponentIn_iff (language : CoreLanguage)
+    {lang : LoweringLanguage language.operands.Ty}
+    (env : Declarations) (layouts : Option (AList PlaceId Layout))
+    (locals : LocalTypes language.operands.Ty) (graph : SSAGraph lang)
+    (ty : language.operands.Ty) (component : ZSTComponent) :
+    checkZSTComponentIn language env layouts locals graph ty component = true ↔
+      ZSTComponentValidIn language env layouts locals graph ty component := by
+  letI := language.typeDecidableEq
+  unfold checkZSTComponentIn ZSTComponentValidIn
+  simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff, decide_eq_true_eq,
+    List.all_eq_true, Option.any_eq_true, beq_iff_eq, Bool.or_eq_true, List.contains_eq_mem,
+    decide_eq_false_iff_not, bne_iff_ne, ne_eq]
+  constructor
+  · rintro ⟨⟨⟨⟨⟨⟨nonempty, rootsNodup⟩, valuesNodup⟩, rootsOk⟩, blocksOk⟩, entry⟩, claimed⟩
+    refine ⟨nonempty, rootsNodup, valuesNodup, ?_, ?_, entry, ?_⟩
+    · intro root member
+      obtain ⟨typed, layout, found, empty⟩ := rootsOk root member
+      exact ⟨typed, layout, found, empty⟩
+    · intro block member
+      obtain ⟨⟨params, ops⟩, term⟩ := blocksOk block member
+      refine ⟨params, ?_, term⟩
+      intro op opMember mentions
+      rcases ops op opMember with silent | some
+      · rw [mentions] at silent; cases silent
+      · exact some
+    · intro id state found
+      have entryOk := claimed (id, state) (alist_lookup_mem found)
+      rcases entryOk with shadowed | replayed
+      · exact absurd found shadowed
+      · revert replayed
+        split
+        · intro h; cases h
+        · rename_i block located
+          split
+          · intro h; cases h
+          · rename_i final replay
+            intro termOk
+            exact ⟨block, located, final, replay, termOk⟩
+  · rintro ⟨nonempty, rootsNodup, valuesNodup, rootsOk, blocksOk, entry, claimed⟩
+    refine ⟨⟨⟨⟨⟨⟨nonempty, rootsNodup⟩, valuesNodup⟩, rootsOk⟩, ?_⟩, entry⟩, ?_⟩
+    · intro block member
+      obtain ⟨params, ops, term⟩ := blocksOk block member
+      refine ⟨⟨params, ?_⟩, term⟩
+      intro op opMember
+      cases mentions : op.mentionsZST component
+      · exact Or.inl rfl
+      · exact Or.inr (ops op opMember mentions)
+    · rintro ⟨id, state⟩ _
+      by_cases found : AList.lookup component.blockStates id = some state
+      · right
+        obtain ⟨block, located, final, replay, termOk⟩ := claimed id state found
+        simp only [located, replay, termOk]
+      · exact Or.inl found
+
+instance (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    (env : Declarations) (layouts : Option (AList PlaceId Layout))
+    (locals : LocalTypes language.operands.Ty) (graph : SSAGraph lang)
+    (ty : language.operands.Ty) (component : ZSTComponent) :
+    Decidable (ZSTComponentValidIn language env layouts locals graph ty component) :=
+  decidable_of_iff _ (checkZSTComponentIn_iff language env layouts locals graph ty component)
+
+/-- Executable check of `ZSTComponentValid`. -/
+def checkZSTComponent (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (ir : SSA lang profile) (component : ZSTComponent) : Bool :=
+  match AList.lookup ir.functions component.fn with
+  | none => false
+  | some (locals, graph) =>
+    match component.typeIn locals with
+    | none => false
+    | some ty =>
+      checkZSTComponentIn language ir.declarations (AList.lookup ir.layouts component.fn)
+        locals graph ty component
+
+theorem checkZSTComponent_iff (language : CoreLanguage)
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile} (ir : SSA lang profile)
+    (component : ZSTComponent) :
+    checkZSTComponent language ir component = true ↔ ZSTComponentValid language ir component := by
+  unfold checkZSTComponent ZSTComponentValid
+  constructor
+  · intro h
+    split at h
+    · cases h
+    · rename_i locals graph found
+      split at h
+      · cases h
+      · rename_i ty typed
+        exact ⟨locals, graph, ty, found, typed,
+          (checkZSTComponentIn_iff language _ _ locals graph ty component).mp h⟩
+  · rintro ⟨locals, graph, ty, found, typed, valid⟩
+    simp only [found, typed]
+    exact (checkZSTComponentIn_iff language _ _ locals graph ty component).mpr valid
+
+instance (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (ir : SSA lang profile) (component : ZSTComponent) :
+    Decidable (ZSTComponentValid language ir component) :=
+  decidable_of_iff _ (checkZSTComponent_iff language ir component)
+
+/-- The action of the located instruction at occurrence `occ`, if `occ` is an instruction of
+`component`'s function. -/
+def ZSTComponent.occurrenceAction (language : CoreLanguage)
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile} (ir : SSA lang profile)
+    (component : ZSTComponent) (occ : Occurrence) : Option ZSTAction := do
+  let (locals, graph) ← AList.lookup ir.functions component.fn
+  let ty ← component.typeIn locals
+  let block ← graph.blocks.toList.find? (·.id == occ.block)
+  let .instruction index := occ.slot | none
+  let op@(.located _ _) ← block.body[index]? | none
+  zstAction language ir.declarations ty component op
+
+/-- Occurrence `occ` belongs to `component`: it lies in the component's function and is a
+located instruction whose operation is one of the component's actions. Boundary and trap
+occurrences never belong to a component. -/
+def ZSTComponentOccurs (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (ir : SSA lang profile) (component : ZSTComponent) (occ : Occurrence) :
+    Prop :=
+  occ.fn = component.fn ∧ ∃ action, component.occurrenceAction language ir occ = some action
+
+/-- Executable check of `ZSTComponentOccurs`. -/
+def checkZSTComponentOccurs (language : CoreLanguage)
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile} (ir : SSA lang profile)
+    (component : ZSTComponent) (occ : Occurrence) : Bool :=
+  occ.fn == component.fn && (component.occurrenceAction language ir occ).isSome
+
+theorem checkZSTComponentOccurs_iff (language : CoreLanguage)
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile} (ir : SSA lang profile)
+    (component : ZSTComponent) (occ : Occurrence) :
+    checkZSTComponentOccurs language ir component occ = true ↔
+      ZSTComponentOccurs language ir component occ := by
+  simp only [checkZSTComponentOccurs, ZSTComponentOccurs, Bool.and_eq_true, beq_iff_eq,
+    Option.isSome_iff_exists]
+
+instance (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (ir : SSA lang profile) (component : ZSTComponent) (occ : Occurrence) :
+    Decidable (ZSTComponentOccurs language ir component occ) :=
+  decidable_of_iff _ (checkZSTComponentOccurs_iff language ir component occ)
+
+/-- Two components of one function share no root and no register. -/
+def ZSTComponent.Disjoint (left right : ZSTComponent) : Prop :=
+  left.fn ≠ right.fn ∨
+    ((∀ root ∈ left.roots, root ∉ right.roots) ∧ ∀ token ∈ left.values, token ∉ right.values)
+
+instance (left right : ZSTComponent) : Decidable (ZSTComponent.Disjoint left right) := by
+  unfold ZSTComponent.Disjoint
+  infer_instance
+
+/-- **The zero-sized representation certificate** for `ir`: every listed component is valid,
+and distinct entries are disjoint. -/
+def ZSTValid (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (ir : SSA lang profile) (certificate : List ZSTComponent) : Prop :=
+  (∀ component ∈ certificate, ZSTComponentValid language ir component) ∧
+    certificate.Pairwise ZSTComponent.Disjoint
+
+/-- Executable check of a zero-sized representation certificate. -/
+def checkZST (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (ir : SSA lang profile) (certificate : List ZSTComponent) : Bool :=
+  certificate.all (checkZSTComponent language ir) && decide (certificate.Pairwise ZSTComponent.Disjoint)
+
+theorem checkZST_iff (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (ir : SSA lang profile) (certificate : List ZSTComponent) :
+    checkZST language ir certificate = true ↔ ZSTValid language ir certificate := by
+  simp only [checkZST, ZSTValid, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq,
+    checkZSTComponent_iff]
+
+/-- A passing certificate check establishes the certificate's validity. -/
+theorem checkZST_sound {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} {ir : SSA lang profile} {certificate : List ZSTComponent}
+    (checked : checkZST language ir certificate = true) : ZSTValid language ir certificate :=
+  (checkZST_iff language ir certificate).mp checked
+
+instance (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (ir : SSA lang profile) (certificate : List ZSTComponent) :
+    Decidable (ZSTValid language ir certificate) :=
+  decidable_of_iff _ (checkZST_iff language ir certificate)
+
+/-- Occurrence `occ` of `ir` may be eliminated as part of `component`. Only an SSA carrier has
+zero-sized components; at every other point this never holds. -/
+def AtLang.ZSTEliminates {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} : {point : IRPoint} → AtLang lang profile point → ZSTComponent →
+      Occurrence → Prop
+  | .ssa, ssa, component, occ =>
+    ZSTComponentValid language ssa component ∧ ZSTComponentOccurs language ssa component occ
+  | .mir, _, _, _ | .memory, _, _, _ | .bir, _, _, _ => False
+
+/-- Executable check of `AtLang.ZSTEliminates`. -/
+def AtLang.checkZSTEliminates {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile} :
+    {point : IRPoint} → AtLang lang profile point → ZSTComponent → Occurrence → Bool
+  | .ssa, ssa, component, occ =>
+    checkZSTComponent language ssa component && checkZSTComponentOccurs language ssa component occ
+  | .mir, _, _, _ | .memory, _, _, _ | .bir, _, _, _ => false
+
+theorem AtLang.checkZSTEliminates_iff {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile} {point : IRPoint}
+    (ir : AtLang lang profile point) (component : ZSTComponent) (occ : Occurrence) :
+    AtLang.checkZSTEliminates (language := language) ir component occ = true ↔
+      AtLang.ZSTEliminates (language := language) ir component occ := by
+  cases point with
+  | ssa =>
+    simp only [AtLang.checkZSTEliminates, AtLang.ZSTEliminates, Bool.and_eq_true]
+    exact and_congr (checkZSTComponent_iff language _ component)
+      (checkZSTComponentOccurs_iff language _ component occ)
+  | mir | memory | bir => simp [AtLang.checkZSTEliminates, AtLang.ZSTEliminates]
+
 /-- Declarative well-founded justification of `reason` for eliminating occurrence `occ` from `ir`
 relative to `account`:
 - `.unreachableFunction`: enclosing function is unreachable from `ir.entry`;
@@ -2049,11 +2853,15 @@ relative to `account`:
   strictly smaller well-founded justification, and every block whose terminator uses a defined
   value/place is unreachable (or in an unreachable function) with all of its occurrences
   eliminated and justified by `account`.
+- `.zeroSizedRepresentation component`: `ir` is an SSA carrier, `component` is a valid
+  zero-sized component of it (`ZSTComponentValid`), and `occ` is one of its actions
+  (`ZSTComponentOccurs`). The descriptor is read from the reason and validated against `ir`.
 
 Because `EliminationJustified` is inductive (least fixed point), chains of pure dead values and
 pure values used only inside removed unreachable blocks are accepted in one pass, while
 self-justifying value cycles (such as `x = read y; y = read x`) cannot derive `.deadValue`. -/
-inductive EliminationJustified {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+inductive EliminationJustified {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {point : IRPoint} (ir : AtLang lang profile point) (account : Account) :
     Occurrence → EliminationReason → Prop where
   | unreachableFunction {occ : Occurrence} :
@@ -2081,9 +2889,13 @@ inductive EliminationJustified {Ty : Type} {lang : LoweringLanguage Ty} {profile
           AList.lookup account.eliminated o = some reasonO →
           EliminationJustified ir account o reasonO) →
       EliminationJustified ir account occ .deadValue
+  | zeroSizedRepresentation {occ : Occurrence} {component : ZSTComponent} :
+      AtLang.ZSTEliminates (language := language) ir component occ →
+      EliminationJustified ir account occ (.zeroSizedRepresentation component)
 
 /-- Monotonicity of `EliminationJustified` when extending `account.eliminated`. -/
-theorem EliminationJustified.mono {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+theorem EliminationJustified.mono {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {point : IRPoint} {ir : AtLang lang profile point} {acc₁ acc₂ : Account}
     (hsub : ∀ occ r, AList.lookup acc₁.eliminated occ = some r →
       AList.lookup acc₂.eliminated occ = some r)
@@ -2093,6 +2905,7 @@ theorem EliminationJustified.mono {Ty : Type} {lang : LoweringLanguage Ty} {prof
   induction h with
   | unreachableFunction hfn => exact .unreachableFunction hfn
   | unreachableBlock hblk => exact .unreachableBlock hblk
+  | zeroSizedRepresentation hzst => exact .zeroSizedRepresentation hzst
   | deadValue hpure husersElim _ htermUnreach htermElim _ ihUsers ihTerms =>
     refine .deadValue hpure ?_ ?_ htermUnreach ?_ ?_
     · intro u hu
@@ -2114,7 +2927,8 @@ theorem EliminationJustified.mono {Ty : Type} {lang : LoweringLanguage Ty} {prof
       cases Option.some.inj hlook2
       exact ihTerms blk hblk o ho hfn hbe _ hr1
 
-private def justifyStep {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+private def justifyStep {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {point : IRPoint} (ir : AtLang lang profile point) (known : List Occurrence)
     (occ : Occurrence) : EliminationReason → Bool
   | .unreachableFunction => !(AtLang.reachableFunctions ir).contains occ.fn
@@ -2129,8 +2943,10 @@ private def justifyStep {Ty : Type} {lang : LoweringLanguage Ty} {profile : Prof
         AtLang.blockUnreachable ir occ.fn blk) &&
       (((AtLang.occurrences ir).map Prod.fst).all fun o =>
         !(o.fn == occ.fn && o.block == blk) || known.contains o))
+  | .zeroSizedRepresentation component => AtLang.checkZSTEliminates (language := language) ir component occ
 
-private theorem justifyStep_mono {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+private theorem justifyStep_mono {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {point : IRPoint} (ir : AtLang lang profile point) {k₁ k₂ : List Occurrence}
     (hsub : ∀ x ∈ k₁, x ∈ k₂) {occ : Occurrence} {reason : EliminationReason}
     (h : justifyStep ir k₁ occ reason = true) :
@@ -2138,6 +2954,7 @@ private theorem justifyStep_mono {Ty : Type} {lang : LoweringLanguage Ty} {profi
   cases reason with
   | unreachableFunction => exact h
   | unreachableBlock => exact h
+  | zeroSizedRepresentation => exact h
   | deadValue =>
     simp only [justifyStep, Bool.and_eq_true, List.all_eq_true, List.contains_eq_mem,
       decide_eq_true_eq] at h ⊢
@@ -2150,13 +2967,15 @@ private theorem justifyStep_mono {Ty : Type} {lang : LoweringLanguage Ty} {profi
     · exact Or.inl hne
     · exact Or.inr (by simpa [decide_eq_true_eq] using hsub o (of_decide_eq_true hmem))
 
-private def expandJustified {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+private def expandJustified {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {point : IRPoint} (ir : AtLang lang profile point) (account : Account)
     (known : List Occurrence) : List Occurrence :=
   (account.eliminated.filter fun entry =>
     justifyStep ir known entry.1 entry.2).map Prod.fst
 
-private theorem mem_expandJustified_iff {Ty : Type} {lang : LoweringLanguage Ty}
+private theorem mem_expandJustified_iff {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} {point : IRPoint} (ir : AtLang lang profile point)
     (account : Account) (known : List Occurrence) (u : Occurrence) :
     u ∈ expandJustified ir account known ↔
@@ -2170,7 +2989,8 @@ private theorem mem_expandJustified_iff {Ty : Type} {lang : LoweringLanguage Ty}
   · rintro ⟨r, hlook, hstep⟩
     exact ⟨(u, r), List.mem_filter.mpr ⟨alist_lookup_mem hlook, hstep⟩, rfl⟩
 
-private def justifiedLoop {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+private def justifiedLoop {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {point : IRPoint} (ir : AtLang lang profile point) (account : Account) :
     Nat → List Occurrence → List Occurrence
   | 0, acc => acc
@@ -2180,18 +3000,21 @@ private def justifiedLoop {Ty : Type} {lang : LoweringLanguage Ty} {profile : Pr
 
 /-- Executable least fixed point of justified eliminated occurrences in `account.eliminated`.
 Terminates early once an iteration stabilizes; bounded by `account.eliminated.length` steps. -/
-private def justifiedEliminated {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+private def justifiedEliminated {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {point : IRPoint} (ir : AtLang lang profile point) (account : Account) :
     List Occurrence :=
   justifiedLoop ir account account.eliminated.length []
 
-private def justifiedIter {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+private def justifiedIter {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {point : IRPoint} (ir : AtLang lang profile point) (account : Account) :
     Nat → List Occurrence → List Occurrence
   | 0, acc => acc
   | n + 1, acc => justifiedIter ir account n (expandJustified ir account acc)
 
-private theorem justifiedIter_fixed {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+private theorem justifiedIter_fixed {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {point : IRPoint} (ir : AtLang lang profile point) (account : Account)
     {acc : List Occurrence} (hfix : expandJustified ir account acc = acc) :
     ∀ n, justifiedIter ir account n acc = acc
@@ -2200,7 +3023,8 @@ private theorem justifiedIter_fixed {Ty : Type} {lang : LoweringLanguage Ty} {pr
     simp only [justifiedIter, hfix]
     exact justifiedIter_fixed ir account hfix n
 
-private theorem justifiedLoop_eq_iter {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+private theorem justifiedLoop_eq_iter {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {point : IRPoint} (ir : AtLang lang profile point) (account : Account) :
     ∀ n acc, justifiedLoop ir account n acc = justifiedIter ir account n acc
   | 0, _ => rfl
@@ -2213,13 +3037,15 @@ private theorem justifiedLoop_eq_iter {Ty : Type} {lang : LoweringLanguage Ty} {
       have hfix : expandJustified ir account acc = acc := eq_of_beq h
       rw [hfix, justifiedIter_fixed ir account hfix n]
 
-private def justifiedSteps {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+private def justifiedSteps {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {point : IRPoint} (ir : AtLang lang profile point) (account : Account) :
     Nat → List Occurrence
   | 0 => []
   | n + 1 => expandJustified ir account (justifiedSteps ir account n)
 
-private theorem justifiedIter_step {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+private theorem justifiedIter_step {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {point : IRPoint} (ir : AtLang lang profile point) (account : Account) :
     ∀ n acc, justifiedIter ir account (n + 1) acc =
       expandJustified ir account (justifiedIter ir account n acc)
@@ -2228,7 +3054,8 @@ private theorem justifiedIter_step {Ty : Type} {lang : LoweringLanguage Ty} {pro
     simp only [justifiedIter]
     exact justifiedIter_step ir account n (expandJustified ir account acc)
 
-private theorem justifiedIter_eq_steps {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+private theorem justifiedIter_eq_steps {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {point : IRPoint} (ir : AtLang lang profile point) (account : Account) :
     ∀ n, justifiedIter ir account n [] = justifiedSteps ir account n
   | 0 => rfl
@@ -2236,13 +3063,15 @@ private theorem justifiedIter_eq_steps {Ty : Type} {lang : LoweringLanguage Ty} 
     rw [justifiedIter_step, justifiedIter_eq_steps ir account n]
     rfl
 
-private theorem justifiedEliminated_eq_steps {Ty : Type} {lang : LoweringLanguage Ty}
+private theorem justifiedEliminated_eq_steps {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} {point : IRPoint} (ir : AtLang lang profile point) (account : Account) :
     justifiedEliminated ir account = justifiedSteps ir account account.eliminated.length := by
   unfold justifiedEliminated
   rw [justifiedLoop_eq_iter, justifiedIter_eq_steps]
 
-private theorem justifiedSteps_sub_succ {Ty : Type} {lang : LoweringLanguage Ty}
+private theorem justifiedSteps_sub_succ {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} {point : IRPoint} (ir : AtLang lang profile point) (account : Account) :
     ∀ k x, x ∈ justifiedSteps ir account k → x ∈ justifiedSteps ir account (k + 1)
   | 0, _, hx => nomatch hx
@@ -2274,7 +3103,8 @@ private theorem filter_length_le_and_eq {α : Type} (l : List α) (p q : α → 
       refine ⟨Nat.succ_le_succ hle, fun h => ?_⟩
       exact congrArg (a :: ·) (heq (Nat.succ.inj h))
 
-private theorem justifiedSteps_length_lt_of_ne {Ty : Type} {lang : LoweringLanguage Ty}
+private theorem justifiedSteps_length_lt_of_ne {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} {point : IRPoint} (ir : AtLang lang profile point) (account : Account)
     (k : Nat) (hne : justifiedSteps ir account k ≠ justifiedSteps ir account (k + 1)) :
     (justifiedSteps ir account k).length < (justifiedSteps ir account (k + 1)).length := by
@@ -2297,7 +3127,8 @@ private theorem justifiedSteps_length_lt_of_ne {Ty : Type} {lang : LoweringLangu
       exact absurd (congrArg (List.map Prod.fst) (hpair.2 heq)) hne
     | inr hlt => exact hlt
 
-private theorem justifiedSteps_add_of_eq {Ty : Type} {lang : LoweringLanguage Ty}
+private theorem justifiedSteps_add_of_eq {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} {point : IRPoint} (ir : AtLang lang profile point) (account : Account)
     {k : Nat} (heq : justifiedSteps ir account k = justifiedSteps ir account (k + 1)) :
     ∀ d, justifiedSteps ir account (k + d) = justifiedSteps ir account k
@@ -2307,7 +3138,8 @@ private theorem justifiedSteps_add_of_eq {Ty : Type} {lang : LoweringLanguage Ty
     rw [justifiedSteps_add_of_eq ir account heq d]
     exact heq.symm
 
-private theorem justifiedSteps_fixed {Ty : Type} {lang : LoweringLanguage Ty}
+private theorem justifiedSteps_fixed {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} {point : IRPoint} (ir : AtLang lang profile point) (account : Account) :
     expandJustified ir account (justifiedSteps ir account account.eliminated.length) =
       justifiedSteps ir account account.eliminated.length := by
@@ -2343,7 +3175,8 @@ private theorem justifiedSteps_fixed {Ty : Type} {lang : LoweringLanguage Ty}
       exact List.length_filter_le _ _
     exact absurd (Nat.le_trans hbig hle) (Nat.not_succ_le_self N)
 
-private theorem eliminationJustified_of_justifyStep {Ty : Type} {lang : LoweringLanguage Ty}
+private theorem eliminationJustified_of_justifyStep {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} {point : IRPoint} (ir : AtLang lang profile point) (account : Account)
     {known : List Occurrence}
     (hknown : ∀ u ∈ known, ∃ r, AList.lookup account.eliminated u = some r ∧
@@ -2360,6 +3193,8 @@ private theorem eliminationJustified_of_justifyStep {Ty : Type} {lang : Lowering
     simp only [justifyStep, Bool.or_eq_true, Bool.not_eq_true', List.contains_eq_mem,
       decide_eq_false_iff_not] at hstep
     exact .unreachableBlock hstep
+  | zeroSizedRepresentation component =>
+    exact .zeroSizedRepresentation ((AtLang.checkZSTEliminates_iff ir component occ).mp hstep)
   | deadValue =>
     simp only [justifyStep, Bool.and_eq_true, List.all_eq_true, List.contains_eq_mem,
       decide_eq_true_eq] at hstep
@@ -2392,7 +3227,8 @@ private theorem eliminationJustified_of_justifyStep {Ty : Type} {lang : Lowering
       cases Option.some.inj hlookO
       exact hEJ
 
-private theorem justifiedSteps_sound {Ty : Type} {lang : LoweringLanguage Ty}
+private theorem justifiedSteps_sound {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} {point : IRPoint} (ir : AtLang lang profile point) (account : Account) :
     ∀ k u, u ∈ justifiedSteps ir account k →
       ∃ r, AList.lookup account.eliminated u = some r ∧
@@ -2403,7 +3239,8 @@ private theorem justifiedSteps_sound {Ty : Type} {lang : LoweringLanguage Ty}
     exact ⟨r, hlook, eliminationJustified_of_justifyStep ir account
       (justifiedSteps_sound ir account k) hstep⟩
 
-private theorem justifyStep_complete {Ty : Type} {lang : LoweringLanguage Ty}
+private theorem justifyStep_complete {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} {point : IRPoint} (ir : AtLang lang profile point) (account : Account)
     {occ : Occurrence} {reason : EliminationReason}
     (h : EliminationJustified ir account occ reason) :
@@ -2419,6 +3256,8 @@ private theorem justifyStep_complete {Ty : Type} {lang : LoweringLanguage Ty}
     simp only [justifyStep, Bool.or_eq_true, Bool.not_eq_true', List.contains_eq_mem,
       decide_eq_false_iff_not]
     exact hblk
+  | zeroSizedRepresentation hzst =>
+    exact (AtLang.checkZSTEliminates_iff ir _ _).mpr hzst
   | deadValue hpure husersElim _ htermUnreach htermElim _ ihUsers ihTerms =>
     simp only [justifyStep, Bool.and_eq_true, List.all_eq_true, List.contains_eq_mem,
       decide_eq_true_eq]
@@ -2449,12 +3288,14 @@ private theorem justifyStep_complete {Ty : Type} {lang : LoweringLanguage Ty}
 
 /-- Decidable check justifying an `EliminationReason` for occurrence `occ` in `ir`
 relative to `account`. -/
-def checkEliminationJustified {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+def checkEliminationJustified {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {point : IRPoint} (ir : AtLang lang profile point) (account : Account)
     (occ : Occurrence) (reason : EliminationReason) : Bool :=
   justifyStep ir (justifiedEliminated ir account) occ reason
 
-theorem checkEliminationJustified_eq_true_iff {Ty : Type} {lang : LoweringLanguage Ty}
+theorem checkEliminationJustified_eq_true_iff {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} {point : IRPoint} (ir : AtLang lang profile point)
     (account : Account) (occ : Occurrence) (reason : EliminationReason) :
     checkEliminationJustified ir account occ reason = true ↔
@@ -2467,7 +3308,8 @@ theorem checkEliminationJustified_eq_true_iff {Ty : Type} {lang : LoweringLangua
     exact justifiedSteps_sound ir account account.eliminated.length
   · exact justifyStep_complete ir account
 
-private theorem mem_justifiedEliminated_iff {Ty : Type} {lang : LoweringLanguage Ty}
+private theorem mem_justifiedEliminated_iff {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} {point : IRPoint} (ir : AtLang lang profile point)
     (account : Account) {occ : Occurrence} {reason : EliminationReason}
     (hlook : AList.lookup account.eliminated occ = some reason) :
@@ -2488,7 +3330,8 @@ private theorem mem_justifiedEliminated_iff {Ty : Type} {lang : LoweringLanguage
     rw [← hfix]
     exact (mem_expandJustified_iff ir account _ occ).mpr ⟨reason, hlook, hstep⟩
 
-instance instDecidableEliminationJustified {Ty : Type} {lang : LoweringLanguage Ty}
+instance instDecidableEliminationJustified {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} {point : IRPoint} (ir : AtLang lang profile point)
     (account : Account) (occ : Occurrence) (reason : EliminationReason) :
     Decidable (EliminationJustified ir account occ reason) :=
@@ -2502,28 +3345,32 @@ instance instDecidableEliminationJustifiedAt {slice : Slice} {profile : Profile}
   decidable_of_bool_iff (checkEliminationJustified ir account occ reason)
     (checkEliminationJustified_eq_true_iff ir account occ reason)
 
-instance instDecidableEliminationJustifiedMIR {Ty : Type} {lang : LoweringLanguage Ty}
+instance instDecidableEliminationJustifiedMIR {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (ir : MIR lang profile) (account : Account)
     (occ : Occurrence) (reason : EliminationReason) :
     Decidable (EliminationJustified (point := .mir) ir account occ reason) :=
   decidable_of_bool_iff (checkEliminationJustified (point := .mir) ir account occ reason)
     (checkEliminationJustified_eq_true_iff (point := .mir) ir account occ reason)
 
-instance instDecidableEliminationJustifiedMemory {Ty : Type} {lang : LoweringLanguage Ty}
+instance instDecidableEliminationJustifiedMemory {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (ir : Memory lang profile) (account : Account)
     (occ : Occurrence) (reason : EliminationReason) :
     Decidable (EliminationJustified (point := .memory) ir account occ reason) :=
   decidable_of_bool_iff (checkEliminationJustified (point := .memory) ir account occ reason)
     (checkEliminationJustified_eq_true_iff (point := .memory) ir account occ reason)
 
-instance instDecidableEliminationJustifiedSSA {Ty : Type} {lang : LoweringLanguage Ty}
+instance instDecidableEliminationJustifiedSSA {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (ir : SSA lang profile) (account : Account)
     (occ : Occurrence) (reason : EliminationReason) :
     Decidable (EliminationJustified (point := .ssa) ir account occ reason) :=
   decidable_of_bool_iff (checkEliminationJustified (point := .ssa) ir account occ reason)
     (checkEliminationJustified_eq_true_iff (point := .ssa) ir account occ reason)
 
-instance instDecidableEliminationJustifiedBIR {Ty : Type} {lang : LoweringLanguage Ty}
+instance instDecidableEliminationJustifiedBIR {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (ir : BIR lang profile) (account : Account)
     (occ : Occurrence) (reason : EliminationReason) :
     Decidable (EliminationJustified (point := .bir) ir account occ reason) :=
@@ -2544,7 +3391,8 @@ instance instDecidableEliminationJustifiedBIR {Ty : Type} {lang : LoweringLangua
 Ordinary value/control optimizations that make previously impure or reachable occurrences pure or
 unreachable in `b` (such as constant folding, branch folding keeping the dead block, or inlining
 keeping the callee for a later dead-code pass) are accepted without a monotonicity restriction. -/
-def AccountsForLang {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+def AccountsForLang {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {point : IRPoint} (a b : AtLang lang profile point) (account : Account) : Prop :=
   let occsA := (AtLang.occurrences a).map Prod.fst
   let occsB := (AtLang.occurrences b).map Prod.fst
@@ -2562,7 +3410,8 @@ def AccountsFor {slice : Slice} {profile : Profile} {point : IRPoint}
   AccountsForLang a b account
 
 /-- Executable decision procedure for `AccountsForLang`. -/
-def checkAccountsForLang {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+def checkAccountsForLang {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {point : IRPoint} (a b : AtLang lang profile point) (account : Account) : Bool :=
   let occsA := (AtLang.occurrences a).map Prod.fst
   let occsB := (AtLang.occurrences b).map Prod.fst
@@ -2591,7 +3440,8 @@ def checkAccountsFor {slice : Slice} {profile : Profile} {point : IRPoint}
 private theorem bool_beq_iff (x y : Bool) : (x == y) = true ↔ (x = true ↔ y = true) := by
   cases x <;> cases y <;> decide
 
-theorem checkAccountsForLang_eq_true_iff {Ty : Type} {lang : LoweringLanguage Ty}
+theorem checkAccountsForLang_eq_true_iff {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} {point : IRPoint} (a b : AtLang lang profile point) (account : Account) :
     checkAccountsForLang a b account = true ↔ AccountsForLang a b account := by
   unfold checkAccountsForLang AccountsForLang Account.Valid
@@ -2674,31 +3524,36 @@ theorem checkAccountsFor_eq_true_iff {slice : Slice} {profile : Profile} {point 
     checkAccountsFor a b account = true ↔ AccountsFor a b account :=
   checkAccountsForLang_eq_true_iff a b account
 
-instance instDecidableAccountsForLang {Ty : Type} {lang : LoweringLanguage Ty}
+instance instDecidableAccountsForLang {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} {point : IRPoint} (a b : AtLang lang profile point) (account : Account) :
     Decidable (AccountsForLang a b account) :=
   decidable_of_bool_iff (checkAccountsForLang a b account)
     (checkAccountsForLang_eq_true_iff a b account)
 
-instance instDecidableAccountsForLangMIR {Ty : Type} {lang : LoweringLanguage Ty}
+instance instDecidableAccountsForLangMIR {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (a b : MIR lang profile) (account : Account) :
     Decidable (AccountsForLang (point := .mir) a b account) :=
   decidable_of_bool_iff (checkAccountsForLang (point := .mir) a b account)
     (checkAccountsForLang_eq_true_iff (point := .mir) a b account)
 
-instance instDecidableAccountsForLangMemory {Ty : Type} {lang : LoweringLanguage Ty}
+instance instDecidableAccountsForLangMemory {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (a b : Memory lang profile) (account : Account) :
     Decidable (AccountsForLang (point := .memory) a b account) :=
   decidable_of_bool_iff (checkAccountsForLang (point := .memory) a b account)
     (checkAccountsForLang_eq_true_iff (point := .memory) a b account)
 
-instance instDecidableAccountsForLangSSA {Ty : Type} {lang : LoweringLanguage Ty}
+instance instDecidableAccountsForLangSSA {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (a b : SSA lang profile) (account : Account) :
     Decidable (AccountsForLang (point := .ssa) a b account) :=
   decidable_of_bool_iff (checkAccountsForLang (point := .ssa) a b account)
     (checkAccountsForLang_eq_true_iff (point := .ssa) a b account)
 
-instance instDecidableAccountsForLangBIR {Ty : Type} {lang : LoweringLanguage Ty}
+instance instDecidableAccountsForLangBIR {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (a b : BIR lang profile) (account : Account) :
     Decidable (AccountsForLang (point := .bir) a b account) :=
   decidable_of_bool_iff (checkAccountsForLang (point := .bir) a b account)
@@ -2738,7 +3593,8 @@ instance instDecidableAccountsForBIR {slice : Slice} {profile : Profile}
 in `b` maps solely from `.trap` occurrences `src` in `a` preserving all five observable trap
 fields: trap kind, operation ID, persistent evidence key, lexical span, and rendered diagnostic
 bytes. -/
-theorem AccountsForLang.trap_preserves_fields {Ty : Type} {lang : LoweringLanguage Ty}
+theorem AccountsForLang.trap_preserves_fields {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} {point : IRPoint} {a b : AtLang lang profile point} {account : Account}
     (h : AccountsForLang a b account) {out src : Occurrence}
     (hout : out ∈ (AtLang.occurrences b).map Prod.fst) (htrap : out.slot = .trap)
@@ -2766,7 +3622,8 @@ theorem AccountsForLang.trap_preserves_fields {Ty : Type} {lang : LoweringLangua
 /-! ### Identity, composition, and per-image justification laws for `AccountsFor` -/
 
 /-- Identity law: `Account.identityFor a` unconditionally accounts for `a → a`. -/
-theorem AccountsForLang.identity {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+theorem AccountsForLang.identity {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {point : IRPoint} (a : AtLang lang profile point) :
     AccountsForLang a a (Account.identityFor a) := by
   unfold AccountsForLang Account.identityFor
@@ -2900,21 +3757,24 @@ and were eliminated by `second` (when `first` did not enable a new syntactic eli
 When `first` enables a new elimination in `b` (such as branch folding making a trap block
 unreachable before dead-block elimination removes it), sequential composition remains sound
 through the intermediate IR `b` via `AccountsForLang.compose_through_intermediate`. -/
-def ComposedEliminationsJustified {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+def ComposedEliminationsJustified {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {point : IRPoint} (a : AtLang lang profile point) (first second : Account) : Prop :=
   ∀ srcA reason,
     AList.lookup (Account.compose first second).eliminated srcA = some reason →
     EliminationJustified a (Account.compose first second) srcA reason
 
 /-- Executable decision procedure for `ComposedEliminationsJustified`. -/
-def checkComposedEliminationsJustified {Ty : Type} {lang : LoweringLanguage Ty}
+def checkComposedEliminationsJustified {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} {point : IRPoint} (a : AtLang lang profile point)
     (first second : Account) : Bool :=
   let comp := Account.compose first second
   let justified := justifiedEliminated a comp
   comp.eliminated.all fun entry => justified.contains entry.1
 
-theorem checkComposedEliminationsJustified_eq_true_iff {Ty : Type} {lang : LoweringLanguage Ty}
+theorem checkComposedEliminationsJustified_eq_true_iff {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} {point : IRPoint} (a : AtLang lang profile point)
     (first second : Account) :
     checkComposedEliminationsJustified a first second = true ↔
@@ -2931,7 +3791,8 @@ theorem checkComposedEliminationsJustified_eq_true_iff {Ty : Type} {lang : Lower
     exact (mem_justifiedEliminated_iff a (Account.compose first second) hlook).mpr
       (h entry.1 entry.2 hlook)
 
-instance instDecidableComposedEliminationsJustified {Ty : Type} {lang : LoweringLanguage Ty}
+instance instDecidableComposedEliminationsJustified {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} {point : IRPoint} (a : AtLang lang profile point)
     (first second : Account) : Decidable (ComposedEliminationsJustified a first second) :=
   decidable_of_bool_iff (checkComposedEliminationsJustified a first second)
@@ -2943,25 +3804,29 @@ instance instDecidableComposedEliminationsJustifiedAt {slice : Slice} {profile :
   decidable_of_bool_iff (checkComposedEliminationsJustified a first second)
     (checkComposedEliminationsJustified_eq_true_iff a first second)
 
-instance instDecidableComposedEliminationsJustifiedMIR {Ty : Type} {lang : LoweringLanguage Ty}
+instance instDecidableComposedEliminationsJustifiedMIR {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (a : MIR lang profile) (first second : Account) :
     Decidable (ComposedEliminationsJustified (point := .mir) a first second) :=
   decidable_of_bool_iff (checkComposedEliminationsJustified (point := .mir) a first second)
     (checkComposedEliminationsJustified_eq_true_iff (point := .mir) a first second)
 
-instance instDecidableComposedEliminationsJustifiedMemory {Ty : Type} {lang : LoweringLanguage Ty}
+instance instDecidableComposedEliminationsJustifiedMemory {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (a : Memory lang profile) (first second : Account) :
     Decidable (ComposedEliminationsJustified (point := .memory) a first second) :=
   decidable_of_bool_iff (checkComposedEliminationsJustified (point := .memory) a first second)
     (checkComposedEliminationsJustified_eq_true_iff (point := .memory) a first second)
 
-instance instDecidableComposedEliminationsJustifiedSSA {Ty : Type} {lang : LoweringLanguage Ty}
+instance instDecidableComposedEliminationsJustifiedSSA {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (a : SSA lang profile) (first second : Account) :
     Decidable (ComposedEliminationsJustified (point := .ssa) a first second) :=
   decidable_of_bool_iff (checkComposedEliminationsJustified (point := .ssa) a first second)
     (checkComposedEliminationsJustified_eq_true_iff (point := .ssa) a first second)
 
-instance instDecidableComposedEliminationsJustifiedBIR {Ty : Type} {lang : LoweringLanguage Ty}
+instance instDecidableComposedEliminationsJustifiedBIR {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (a : BIR lang profile) (first second : Account) :
     Decidable (ComposedEliminationsJustified (point := .bir) a first second) :=
   decidable_of_bool_iff (checkComposedEliminationsJustified (point := .bir) a first second)
@@ -2975,7 +3840,7 @@ preserving `Origin`, every mapped pair preserves `.trap` status and full `TrapId
 `a` (eliminated by `first`) or mapped by `first` with EVERY intermediate image `occB` in `b`
 eliminated by `second` and justified in `b`. -/
 theorem AccountsForLang.compose_through_intermediate
-    {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {point : IRPoint} {a b c : AtLang lang profile point} {first second : Account}
     (h1 : AccountsForLang a b first) (h2 : AccountsForLang b c second) :
     let occsA := (AtLang.occurrences a).map Prod.fst
@@ -3036,7 +3901,8 @@ theorem AccountsForLang.compose_through_intermediate
 /-- Exact characterization of direct composition: given `AccountsForLang a b first` and
 `AccountsForLang b c second`, `AccountsForLang a c (Account.compose first second)` holds
 if and only if every composed elimination is justified in the source `a`. -/
-theorem AccountsForLang.compose_iff {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+theorem AccountsForLang.compose_iff {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {point : IRPoint} {a b c : AtLang lang profile point} {first second : Account}
     (h1 : AccountsForLang a b first) (h2 : AccountsForLang b c second) :
     AccountsForLang a c (Account.compose first second) ↔
@@ -3059,7 +3925,8 @@ theorem AccountsForLang.compose_iff {Ty : Type} {lang : LoweringLanguage Ty} {pr
 /-- Composition law: if `first` accounts for `a → b`, `second` accounts for `b → c`, and
 each composed elimination is justified in `a` (`ComposedEliminationsJustified a first second`),
 then `Account.compose first second` accounts for `a → c`. -/
-theorem AccountsForLang.compose {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+theorem AccountsForLang.compose {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {point : IRPoint} {a b c : AtLang lang profile point} {first second : Account}
     (h1 : AccountsForLang a b first) (h2 : AccountsForLang b c second)
     (hElim : ComposedEliminationsJustified a first second) :
@@ -3078,7 +3945,7 @@ at the second stage (not surviving into `c`, not eliminated by `first`, and mapp
 an intermediate occurrence `occB` eliminated by `second` with `reason`) pulls its elimination
 justification back from `b` to `a`, then `Account.compose first second` accounts for `a → c`. -/
 theorem AccountsForLang.compose_of_second_pullback
-    {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {point : IRPoint} {a b c : AtLang lang profile point} {first second : Account}
     (h1 : AccountsForLang a b first) (h2 : AccountsForLang b c second)
     (hPullback : ∀ srcA occB reason,
@@ -3115,7 +3982,8 @@ theorem AccountsFor.compose_of_second_pullback {slice : Slice} {profile : Profil
 the first image's `EliminationReason` in its composed `eliminated` ledger, `AccountsFor`
 verifies the elimination justification in the intermediate IR `b` for EVERY image `occB` of
 `srcA`. -/
-theorem AccountsForLang.compose_all_images_justified {Ty : Type} {lang : LoweringLanguage Ty}
+theorem AccountsForLang.compose_all_images_justified {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} {point : IRPoint} {a b c : AtLang lang profile point}
     {first second : Account}
     (h1 : AccountsForLang a b first) (h2 : AccountsForLang b c second)
@@ -3127,7 +3995,8 @@ theorem AccountsForLang.compose_all_images_justified {Ty : Type} {lang : Lowerin
   exact ⟨h1.1.1 occB (List.mem_map.mpr ⟨(occB, srcs), hmem, rfl⟩), h2.2.2.2 occB reasonB helim⟩
 
 /-- Congruence under exact `MapsTo` and `eliminated`-lookup equality. -/
-theorem AccountsForLang.congr {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+theorem AccountsForLang.congr {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {point : IRPoint} {a b : AtLang lang profile point} {w₁ w₂ : Account}
     (hmaps : ∀ out src, w₁.MapsTo out src ↔ w₂.MapsTo out src)
     (hkeysM : ∀ out, out ∈ List.map Prod.fst w₁.mapped ↔ out ∈ List.map Prod.fst w₂.mapped)
@@ -3256,7 +4125,17 @@ def RegisterIR.trapIdentityOf {Ty : Type} {lang : LoweringLanguage Ty} {profile 
       | .trap slot => input.sites[slot.index]?
       | _ => none) input.functions) occ).map (TrapIdentity.ofEntry input.project)
 
-inductive RegisterIR.EliminationJustified {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+/-- Occurrence `occ` of a register carrier may be eliminated as part of `component`: only an SSA
+carrier has zero-sized components (`AtLang.ZSTEliminates`). -/
+def RegisterIR.ZSTEliminates {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile} :
+    RegisterIR lang profile → ZSTComponent → Occurrence → Prop
+  | .ssa input, component, occ =>
+    ZSTComponentValid language input component ∧ ZSTComponentOccurs language input component occ
+  | .bir _, _, _ => False
+
+inductive RegisterIR.EliminationJustified {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     (ir : RegisterIR lang profile) (account : Account) :
     Occurrence → EliminationReason → Prop where
   | unreachableFunction {occ : Occurrence} :
@@ -3284,8 +4163,12 @@ inductive RegisterIR.EliminationJustified {Ty : Type} {lang : LoweringLanguage T
           AList.lookup account.eliminated o = some reasonO →
           RegisterIR.EliminationJustified ir account o reasonO) →
       RegisterIR.EliminationJustified ir account occ .deadValue
+  | zeroSizedRepresentation {occ : Occurrence} {component : ZSTComponent} :
+      RegisterIR.ZSTEliminates (language := language) ir component occ →
+      RegisterIR.EliminationJustified ir account occ (.zeroSizedRepresentation component)
 
-def RegisterIR.AccountsFor {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+def RegisterIR.AccountsFor {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     (a b : RegisterIR lang profile) (account : Account) : Prop :=
   let occsA := (RegisterIR.occurrences a).map Prod.fst
   let occsB := (RegisterIR.occurrences b).map Prod.fst
@@ -3297,11 +4180,13 @@ def RegisterIR.AccountsFor {Ty : Type} {lang : LoweringLanguage Ty} {profile : P
   (∀ src reason, AList.lookup account.eliminated src = some reason →
     RegisterIR.EliminationJustified a account src reason)
 
-abbrev SSA.AccountsFor {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+abbrev SSA.AccountsFor {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     (a b : SSA lang profile) (account : Account) : Prop :=
   RegisterIR.AccountsFor (.ssa a) (.ssa b) account
 
-abbrev BIR.AccountsFor {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+abbrev BIR.AccountsFor {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     (a b : BIR lang profile) (account : Account) : Prop :=
   RegisterIR.AccountsFor (.bir a) (.bir b) account
 
@@ -3395,3 +4280,34 @@ end Concrete.Interfaces
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegisterIR.occurrenceTermUserBlocks.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegisterIR.originOf.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegisterIR.trapIdentityOf.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.OperandFact.check.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.OperandFact.check.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.OperandFact.check.eq_3
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Args.formationOperands.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Args.formationOperands.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Args.formationOperands.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.InstructionFacts.check.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.zstAction.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.zstAction._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.zstAction._sparseCasesOn_2.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.zstAction._sparseCasesOn_3.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.zstAction._sparseCasesOn_4.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.zstAction._sparseCasesOn_5.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAOp.mentionsZST.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.InstructionAction.check.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.InstructionAction.check.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.InstructionAction.check.eq_3
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.InstructionAction.check.eq_4
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.InstructionAction.check.eq_5
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.InstructionAction.check.eq_6
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSADest.roots.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSADest.roots.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAOp.placeRoots.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAOp.placeRoots.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAOp.placeRoots.eq_3
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAOp.placeRoots.eq_4
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAOp.placeRoots.eq_5
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAOp.placeRoots.eq_6
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAOp.placeRoots.eq_7
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAOp.placeRoots.eq_8
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAOp.placeRoots.eq_9

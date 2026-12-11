@@ -22,9 +22,11 @@ def preflightLifetimes {slice : Slice} {profile : Profile}
 def staticRefusal : StageFailure :=
   .validationFailed ⟨``SSAStaticCheck.checkStatic, 1⟩ .program
 
-/-- Construct and validate the SSA image of a promotion input. -/
+/-- Construct and validate the SSA image of a promotion input, with the SSA work its renaming
+check left of `profile.maxSSAWork`. -/
 def buildSSAImage {slice : Slice} {profile : Profile}
-    (memory : EarlyMem slice profile) : Except StageFailure (Register.EarlySSA slice profile) := do
+    (memory : EarlyMem slice profile) :
+    Except StageFailure (Register.EarlySSA slice profile × Nat) := do
   preflightResidualChecks memory
   preflightLifetimes memory
   let functions ← (Register.lowerFunctions memory.storage memory.functions).mapError fun rule =>
@@ -32,23 +34,32 @@ def buildSSAImage {slice : Slice} {profile : Profile}
   let ssa := Register.candidate memory functions
   unless Concrete.SSA.checkHandoff (language := EarlyLang slice) ssa do
     throw (.validationFailed ⟨``SSA.WF, 1⟩ .program)
-  let _ ← (SSARenamingCheck.checkProducerRenaming memory ssa).mapError
+  let checked ← (SSARenamingCheck.checkProducerRenaming memory ssa).mapError
     (fun failure => failure.toStageFailure profile)
-  return ssa
+  return (ssa, checked.2)
 
 def promotionRefusal : StageFailure :=
   .validationFailed ⟨``Memory.VirtualRootsCopy, 1⟩ .program
 
-/-- Admit Copy-only promotion before constructing the validated SSA image. -/
-def buildSSA {slice : Slice} {profile : Profile}
-    (memory : EarlyMem slice profile) : Except StageFailure (Register.EarlySSA slice profile) :=
+/-- **The registered SSA producer**: admit Copy-only promotion before constructing the validated
+SSA image, and hand on the SSA work left of `profile.maxSSAWork` beside it. The registered SSA
+passes run from that work (`PassFunctions.buildSSA`). -/
+def buildSSAWithWork {slice : Slice} {profile : Profile}
+    (memory : EarlyMem slice profile) :
+    Except StageFailure (Register.EarlySSA slice profile × Nat) :=
   if Concrete.Memory.checkVirtualRootsCopy (language := EarlyLang slice) memory then
     buildSSAImage memory
   else .error promotionRefusal
 
+/-- The SSA carrier of the registered producer, without the work it left. -/
+def buildSSA {slice : Slice} {profile : Profile}
+    (memory : EarlyMem slice profile) : Except StageFailure (Register.EarlySSA slice profile) :=
+  Prod.fst <$> buildSSAWithWork memory
+
 #guard_msgs (drop info) in #print axioms residualCheckRefusal.eq_1
 #guard_msgs (drop info) in #print axioms lifetimeRefusal.eq_1
 #guard_msgs (drop info) in #print axioms staticRefusal.eq_1
+#guard_msgs (drop info) in #print axioms buildSSAWithWork.eq_1
 #guard_msgs (drop info) in #print axioms buildSSA.eq_1
 
 end Concrete.Memory.ReferenceSSA

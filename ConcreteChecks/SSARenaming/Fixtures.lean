@@ -118,14 +118,21 @@ def edgeOutput : Output :=
     ⟨⟨2⟩, [], [transfer], jump 1, []⟩,
     ⟨⟨1⟩, [], [], return42, []⟩]⟩)]
 
-private theorem registered {m : Mem} {s : Output} (run : edge.run m = .ok s) :
+private theorem registered {m : Mem} {s : Output} (run : buildSSA m = .ok s) :
     s.WF (language := L) := buildSSA_wf run
+
+/-- A carrier the registered producer builds is the registered edge's output, beside the work
+the edge hands on, and satisfies the edge's output invariant. -/
+theorem registeredRun {m : Mem} {s : Output} (built : buildSSA m = .ok s) :
+    ∃ remaining, edge.run m = .ok (s, remaining) ∧ edge.outputInvariant (s, remaining) :=
+  let ⟨remaining, run⟩ := buildSSA_withWork built
+  ⟨remaining, run, buildSSA_wf built, buildSSAWithWork_within run⟩
 
 theorem registeredCandidate {m : Mem} {functions} {expected : Output}
     (lowered : Register.lowerFunctions m.storage m.functions = .ok functions)
     (candidate : Register.candidate m functions = expected)
-    (accepted : (edge.run m).isOk = true) :
-    edge.run m = .ok expected :=
+    (accepted : (buildSSA m).isOk = true) :
+    buildSSA m = .ok expected :=
   candidate ▸ buildSSA_eq_candidate lowered accepted
 
 def loweredFixtureOutput (m : Mem)
@@ -139,19 +146,19 @@ theorem loweredFixtureOutput_built (m : Mem)
   buildSSA_eq_candidate (except_eq_ok_get _ lowered) accepted
 
 theorem destructureBuilt :
-    buildSSA destructureInput = .ok destructureOutput ∧ edge.outputInvariant destructureOutput := by
+    buildSSA destructureInput = .ok destructureOutput ∧ destructureOutput.WF (language := L) := by
   have built := registeredCandidate (m := destructureInput) (expected := destructureOutput)
     (by with_unfolding_all rfl) (by kernel_rfl) (by decide +kernel)
   exact ⟨built, registered built⟩
 
 theorem residualBuilt :
-    buildSSA residualInput = .ok residualOutput ∧ edge.outputInvariant residualOutput := by
+    buildSSA residualInput = .ok residualOutput ∧ residualOutput.WF (language := L) := by
   have built := registeredCandidate (m := residualInput) (expected := residualOutput)
     (by with_unfolding_all rfl) (by kernel_rfl) (by decide +kernel)
   exact ⟨built, registered built⟩
 
 theorem edgeBuilt :
-    buildSSA edgeInput = .ok edgeOutput ∧ edge.outputInvariant edgeOutput := by
+    buildSSA edgeInput = .ok edgeOutput ∧ edgeOutput.WF (language := L) := by
   have built := registeredCandidate (m := edgeInput) (expected := edgeOutput)
     (by with_unfolding_all rfl) (by kernel_rfl) (by decide +kernel)
   exact ⟨built, registered built⟩
@@ -178,7 +185,7 @@ private theorem boundaryLoweredOk : boundaryLowered.toOption.isSome = true := by
 private def checkedBoundaryOutput : Output :=
   Register.candidate boundaryInput (boundaryLowered.toOption.get boundaryLoweredOk)
 
-theorem boundaryBuilt : edge.run boundaryInput = .ok checkedBoundaryOutput :=
+theorem boundaryBuilt : buildSSA boundaryInput = .ok checkedBoundaryOutput :=
   buildSSA_eq_candidate (memory := boundaryInput)
     (except_eq_ok_get boundaryLowered boundaryLoweredOk) (by decide +kernel)
 
@@ -197,7 +204,7 @@ private def indexedOriginsSite : Occurrence := ⟨mainFn, ⟨0⟩, .boundary 0�
 
 private def indexedOriginsVerdict (mutate : Output → Output) :
     Option (Except Concrete.Memory.SSARenamingCheck.CheckFailure Unit) :=
-  match edge.run indexedOriginsInput with
+  match buildSSA indexedOriginsInput with
   | .error _ => none
   | .ok output =>
     let checked := Concrete.Memory.SSAStaticCheck.checkOriginsMetered indexedOriginsInput
@@ -256,7 +263,7 @@ private abbrev atInst (block idx : Nat) : Occurrence := ⟨mainFn, ⟨block⟩, 
 
 /-- Both source adds share an origin, but the returned certificate reserves distinct guards. -/
 theorem residualCertificate :
-    (match edge.run residualInput with
+    (match buildSSA residualInput with
     | .ok output => Concrete.Memory.SSAStaticCheck.addPairs residualInput output
     | .error _ => none) =
       some [(atInst 0 1, atInst 0 0), (atInst 0 3, atInst 2 0)] := by decide +kernel
@@ -282,7 +289,7 @@ private def firstGuardLiteral (altered : Bool) : UInt8 := if altered then 4 else
 
 /-- Recover the first guard from each fixture’s checked producer output. -/
 private theorem firstCheckedAdd (altered : Bool)
-    (built : edge.run (residualInputWith (firstGuardLiteral altered) 2) =
+    (built : buildSSA (residualInputWith (firstGuardLiteral altered) 2) =
       .ok (residualOutputWith (firstGuardLiteral altered) 2)) :
     InstRenames.ResidualAdd (residualInputWith (firstGuardLiteral altered) 2) (residualOutputWith (firstGuardLiteral altered) 2)
       mainFn ⟨0⟩ 1 emptyRho emptyRho
@@ -562,7 +569,7 @@ private abbrev wrongNext : SSABlock low := (residualGraphWith 4 2).blocks[3]
 private abbrev wrongSource : LocatedOp (MemoryInst low) :=
   ⟨origin, checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)⟩
 
-theorem wrongGuardBuilt : edge.run (residualInputWith 4 2) = .ok wrongOutput :=
+theorem wrongGuardBuilt : buildSSA (residualInputWith 4 2) = .ok wrongOutput :=
   registeredCandidate (by with_unfolding_all rfl) (by kernel_rfl) (by decide +kernel)
 
 open Concrete.Memory.SSARenamingCheck in
@@ -579,7 +586,7 @@ private theorem alteredGuardForControl :
   exact firstCheckedAdd true wrongGuardBuilt
 
 theorem wrongGuardStillHasPairShape :
-    CheckedAddPair residualInput wrongOutput (atInst 0 1) (atInst 0 0) := by
+    GuardedAddPair residualInput wrongOutput (atInst 0 1) (atInst 0 0) := by
   obtain ⟨_, _, _, _, _, _, _, _, _, _, firstRenames, _⟩ := firstProducedRenaming
   obtain ⟨_, _, _, _, _, source, _, _, _⟩ := firstRenames.operands
   exact ⟨rfl, origin, .u8, .inl ⟨_, firstRenames.sourceAt, source.isResidualPlainAdd,
@@ -700,7 +707,7 @@ private def firstWrite : EdgeState := (edgeView.metaView.writeValue bothLive (by
 private def secondWrite : EdgeState := (edgeView.metaView.writeValue firstWrite (bytePlace 1) nine).getD firstWrite
 
 theorem edgeDeadThenLive :
-    Concrete.Contracts.Steps (edgeView.Step (language := L)) edgeView.entryState transferState ∧
+    ConcreteSpec.Transition.Steps (edgeView.Step (language := L)) edgeView.entryState transferState ∧
     (⟨0⟩ : PlaceId) ∉ transferState.live ∧ (⟨1⟩ : PlaceId) ∈ transferState.live ∧
     edgeView.Step (language := L) transferState secondWrite.advance ∧
     secondWrite.initialized = [⟨1⟩, ⟨0⟩] := by

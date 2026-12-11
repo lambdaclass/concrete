@@ -124,13 +124,13 @@ def RegistryLLVMModuleBehaviors {Env : Type} {profile : ImageTheorem.Profile}
   (∀ q, m.finite modules q → m.safe modules q ∧ (∀ e ∈ m.trace modules q, m.permitted modules e) ∧
     ∃ behavior, interpreted behavior ∧
       match behavior with
-      | .terminates _ trace => Contracts.TracePrefix (m.trace modules q) trace
-      | .diverges trace => ∃ i, Contracts.TracePrefix (m.trace modules q) (trace i)
+      | .terminates _ trace => ConcreteSpec.Transition.TracePrefix (m.trace modules q) trace
+      | .diverges trace => ∃ i, ConcreteSpec.Transition.TracePrefix (m.trace modules q) (trace i)
       | .wrong => True) ∧
   (∀ q o, m.finite modules q → m.result modules q o →
     interpreted (.terminates o (m.trace modules q))) ∧
   (∀ run, m.diverges modules run → ∃ trace, interpreted (.diverges trace) ∧
-    Contracts.SameInfiniteTrace (fun i => m.trace modules (run i)) trace) ∧
+    ConcreteSpec.Transition.SameInfiniteTrace (fun i => m.trace modules (run i)) trace) ∧
   (∀ q, m.stuck modules q → interpreted .wrong)
 
 /-- The named LLVM-path premises after `P_print` at the exact module bytes of the
@@ -287,7 +287,7 @@ def LLVMSourceToModules : NativeLinkStatement .llvm := fun passes _ profile run 
       | .terminates o trace => ∃ p, src.finite a p ∧ src.safe a p ∧
           (∀ e ∈ trace, src.permitted a e) ∧ src.result a p o ∧ src.trace a p = trace
       | .diverges trace => ∃ run, src.diverges a run ∧
-          Contracts.SameInfiniteTrace (fun i => src.trace a (run i)) trace
+          ConcreteSpec.Transition.SameInfiniteTrace (fun i => src.trace a (run i)) trace
       | .wrong => False
 
 end Concrete.Premises

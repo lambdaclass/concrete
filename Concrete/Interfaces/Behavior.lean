@@ -2,7 +2,7 @@ import Concrete.Contracts
 
 namespace Concrete.Interfaces
 
-open Concrete.Contracts
+open Concrete.Contracts ConcreteSpec.Transition
 
 /-- A program is safe when none of its reachable states can go wrong. -/
 def ProgramSafe {A E : Type} (semantics : Semantics A E) (program : A) : Prop :=

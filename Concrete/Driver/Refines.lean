@@ -14,7 +14,7 @@ carriers from the entry invariant the theorem establishes (`carriers_bir_wf`,
 
 namespace Concrete.Driver
 
-open Concrete.Interfaces Concrete.Contracts
+open Concrete.Interfaces Concrete.Contracts ConcreteSpec.Transition
 open ConcreteSpec.StageInterface ConcreteSpec.StageGrammar
 
 private theorem bind_eq {ε α β : Type _} (x : Except ε α) (f : α → Except ε β) :
@@ -59,13 +59,6 @@ theorem run_realizes_llvm {target : Backend.LCB.Target} {maxSlots maxStack maxWo
   Slice0EndToEnd.registered_realizes_llvm route print
     ((congrArg (Except.mapError Failure.erase) ran).symm.trans (run_erase _ route input)).symm
 
-private theorem mapError_bind_ok {ε ε' α β : Type _} {x : Except ε α} {f : ε → ε'}
-    {g : α → Except ε' β} {c : β} (h : (x.mapError f).bind g = .ok c) :
-    ∃ a, x = .ok a ∧ g a = .ok c := by
-  cases x with
-  | error => cases h
-  | ok a => exact ⟨a, rfl, h⟩
-
 private theorem stage_output {A R B : Type} {stage : Stage A R B} (valid : stage.Validated)
     {a : A} {b : B} (ready : stage.inputInvariant a) (ran : stage.run a = .ok b) :
     stage.outputInvariant b :=
@@ -104,7 +97,7 @@ theorem carriers_bir_wf {profile : Profile} {route : Route} {input : Source}
         ((r.buildBIR.run ssa').mapError Failure.stage).bind fun bir =>
         ((r.birPasses.run bir).mapError Failure.pass).bind fun bir' =>
         ((r.emit.run bir').mapError Failure.stage).bind fun output =>
-          pure ⟨mir, memory', ssa', bir', output⟩) = .ok c →
+          pure ⟨mir, memory', ssa'.1, bir', output⟩) = .ok c →
       c.bir.WF (language := sliceLanguage slice0) := by
     intro lowered loweredWF ran
     obtain ⟨mir, mirPasses, ran⟩ := mapError_bind_ok ran
@@ -124,7 +117,7 @@ theorem carriers_bir_wf {profile : Profile} {route : Route} {input : Source}
       loweredWF lowerMemory
     have ssaWF := stage_output (Memory.ReferenceSSA.buildSSA_validated (production profile) rfl)
       memoryWF buildSSA
-    exact stage_output (BIR.Build.build_registered_validated (production profile) rfl) ssaWF buildBIR
+    exact stage_output (BIR.Build.build_registered_validated (production profile) rfl) ssaWF.1 buildBIR
   cases route with
   | checked =>
     dsimp only at ran

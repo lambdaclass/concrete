@@ -735,7 +735,7 @@ theorem InstRenames.ResidualAdd.prepareLoads
       middle rightRead rightLoads rhs afterReads)
     (pieces : loads = leftLoads ++ rightLoads) :
     let view := ssa.regView (language := sliceLanguage slice)
-    ∃ loaded, Concrete.Contracts.Steps (fun a b => view.StepOutcome a b false) q loaded ∧
+    ∃ loaded, ConcreteSpec.Transition.Steps (fun a b => view.StepOutcome a b false) q loaded ∧
       OperandLoadRun source ssa fn label loads pc
         0 [(⟨_, leftRead⟩, operandLoadIndex 0 leftLoads),
           (⟨_, rightRead⟩, operandLoadIndex leftLoads.length rightLoads)] p q loaded := by

@@ -472,9 +472,6 @@ private def fixtureTrapKind : ConcreteSpec.Core.TrapKind → String
   | .overflow => "arithmeticOverflow"
   | k => k.name
 
-private def specTrapKind : ConcreteSpec.Trap → String
-  | .arithmeticOverflow => "arithmeticOverflow"
-
 private def parseExpectedSites (spec : String) : Option (Option Nat) :=
   if spec == "-" then some none
   else spec.toNat?.map some
@@ -947,7 +944,7 @@ private def verifyObservation (route relPath srcPath expectDir targetName : Stri
     | .trap slot =>
       IO.eprintln s!"verify-observation: {relPath}: expected registered exit {expectedStatus}, observed trap slot {slot}"
       return 10
-    unless coreGot == .exit expectedStatus do
+    unless (match coreGot with | .done (.returned code) => code.val == expectedStatus | _ => false) do
       IO.eprintln s!"verify-observation: {relPath}: Core outcome mismatch: expected exit {expectedStatus}, observed {repr coreGot}"
       return 10
     birOracle relPath carriers.bir word expectedStatus expectedStderr none
@@ -973,9 +970,9 @@ private def verifyObservation (route relPath srcPath expectDir targetName : Stri
         IO.eprintln s!"verify-observation: {relPath}: registered trap kind mismatch at index {actualIndex}: expected {expectedTrapKind}, observed {fixtureTrapKind entry.kind}"
         return 12
       match coreGot with
-      | .trap coreKind =>
-        if specTrapKind coreKind != expectedTrapKind then
-          IO.eprintln s!"verify-observation: {relPath}: Core trap kind mismatch: expected {expectedTrapKind}, observed {specTrapKind coreKind}"
+      | .done (.trapped coreKind _) =>
+        if fixtureTrapKind coreKind != expectedTrapKind then
+          IO.eprintln s!"verify-observation: {relPath}: Core trap kind mismatch: expected {expectedTrapKind}, observed {fixtureTrapKind coreKind}"
           return 12
       | _ =>
         IO.eprintln s!"verify-observation: {relPath}: expected Core trap {expectedTrapKind}, observed {repr coreGot}"

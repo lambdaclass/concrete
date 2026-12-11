@@ -305,3 +305,5 @@ end ConcreteSpec
 #guard_msgs (drop info) in #print axioms ConcreteSpec.knownExpr._sparseCasesOn_2.else_eq
 #guard_msgs (drop info) in #print axioms ConcreteSpec.knownFields.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.knownFieldsAtom.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.patNames.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.patNames.eq_def

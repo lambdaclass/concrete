@@ -52,7 +52,7 @@ open StageInterfaceControls (backendControlPasses backendControlPassesWithEmit)
 open Concrete.Backend
 open Concrete.Backend.LCBWordLemmas
 open Concrete.Backend.ValidateEmit
-open Concrete.Contracts
+open Concrete.Contracts ConcreteSpec.Transition
 open Concrete.Interfaces
 open ConcreteSpec Core Core.SourcePathSpan StageInterface
 open LeanCompilerBackend.Verified
@@ -87,7 +87,7 @@ private def expectedOverflowLine : String :=
 private theorem runtimeSite_orig0 : runtimeSite tabProject orig0 = some expectedTrapSite := rfl
 
 private theorem renderTrapLine_overflow0 :
-    renderTrapLine .overflow expectedTrapSite = expectedOverflowLine := rfl
+    ConcreteSpec.Transition.renderTrapLine .overflow expectedTrapSite = expectedOverflowLine := rfl
 
 private def dummyRule : RuleId := ⟨`StageInterfaceControls.D5Backends.unused, 1⟩
 
@@ -314,7 +314,7 @@ private theorem sourceSteps_to_lcbSteps {E : Type} {profile : Profile}
 
 private theorem lcb_observes_of_steps {E : Type} {profile : Profile}
     (project : Project) (out : LCBInput profile) {k : Nat} {s0 sEnd : Source.State}
-    {w : BitVec 32} {obs : Concrete.Contracts.Observation}
+    {w : BitVec 32} {obs : ConcreteSpec.Transition.Observation}
     (hInit : Source.initial out.body #[] = .ok s0)
     (hSteps : Source.Steps out.body k s0 sEnd)
     (hRet : Source.step out.body sEnd = .ok (.returned (.word w)))
@@ -322,7 +322,7 @@ private theorem lcb_observes_of_steps {E : Type} {profile : Profile}
              else do
                let entry ← out.sites[w.toNat - 256]?
                let site ← runtimeSite project entry.origin
-               pure (.trapped 134 entry.kind site (renderTrapLine entry.kind site).toUTF8)) = some obs) :
+               pure (.trapped 134 entry.kind site (ConcreteSpec.Transition.renderTrapLine entry.kind site).toUTF8)) = some obs) :
     (LCBInput.Execution E project).observes out obs := by
   refine ⟨some sEnd, ⟨some s0, ?_, sourceSteps_to_lcbSteps project out hSteps⟩, ?_⟩
   · change some s0 = (Source.initial out.body #[]).toOption
@@ -353,7 +353,7 @@ private theorem lcb_observes_trap {E : Type} {profile : Profile}
     (hSite : out.sites[slot]? = some entry)
     (hRt : runtimeSite project entry.origin = some site) :
     (LCBInput.Execution E project).observes out
-      (.trapped 134 entry.kind site (renderTrapLine entry.kind site).toUTF8) := by
+      (.trapped 134 entry.kind site (ConcreteSpec.Transition.renderTrapLine entry.kind site).toUTF8) := by
   refine lcb_observes_of_steps project out hInit hSteps hRet ?_
   have hNotLt : ¬ (trapWordBits slot).toNat < 256 := trapWordBits_not_lt hSlot
   have hSub : (trapWordBits slot).toNat - 256 = slot := trapWordBits_sub hSlot
@@ -1079,7 +1079,7 @@ private theorem lcbWrongReturn {n : Int} {out : LCBInput lcbLinux}
   | nil =>
     change (finalReturn lcbLinux 42).regView.hostedResult _ = some _ at result
     have h := BIR.execution_result_iff.mp finalReturn_result
-    exact wrong (Concrete.Contracts.Observation.returned.inj (Option.some.inj (result.symm.trans h))).1
+    exact wrong (ConcreteSpec.Transition.Observation.returned.inj (Option.some.inj (result.symm.trans h))).1
   | cons tick _ => exact (BIR.Execution.terminal _ _ _ finalReturn_result _ tick).elim
 
 theorem d5_mutant_01_lcb_wrong_return_literal :

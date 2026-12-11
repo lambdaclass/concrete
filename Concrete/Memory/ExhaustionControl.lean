@@ -18,6 +18,8 @@ private abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 0, 4096, 1000000⟩
 private def cellId : DeclId := ⟨mir.entry.module, ⟨"Cell"⟩⟩
 private abbrev cellTy : EarlyTy := .nominal cellId
 private abbrev CellLanguage : CoreLanguage := {Language with
+  zeroSizedConstructor := fun _ _ _ _ => false
+  zeroSizedConstructorSound := fun _ _ _ _ h => absurd h Bool.false_ne_true
   layout := fun env target (ty : EarlyTy) => if ty == cellTy then some (.scalar 1 1) else Language.layout env target ty
   operation := fun _ op inputs output values _ addresses before result effects after =>
     op = .named ⟨"constructEmpty"⟩ ∧ inputs = [] ∧ output = cellTy ∧
@@ -577,6 +579,8 @@ private def backingSize (full : Bool) : Nat := if full then 2^64 - 2 else 2^64 -
 private def backingBase (full : Bool) : Nat := if full then 1 else 2
 
 private abbrev Language (full : Bool) : CoreLanguage := {baseLang with
+  zeroSizedConstructor := fun _ _ _ _ => false
+  zeroSizedConstructorSound := fun _ _ _ _ h => absurd h Bool.false_ne_true
   operands := {baseLang.operands with
     isCopy := fun ty => ty == pairTy || ty == backingTy || baseLang.operands.isCopy ty}
   safety := fun op => match op with

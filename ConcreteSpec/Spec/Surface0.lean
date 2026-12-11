@@ -804,3 +804,4 @@ end ConcreteSpec.Surface0
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.wordValue.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.checkBody.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.checkLocatedBody.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.UnreservedLocalName.eq_1

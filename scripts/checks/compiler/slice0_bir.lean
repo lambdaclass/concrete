@@ -160,6 +160,17 @@ def writeExpected (dir : System.FilePath) (status stderr : String) : IO Unit :=
 def fixtureTrapKind : ConcreteSpec.Trap → String
   | .arithmeticOverflow => "arithmeticOverflow"
 
+/-- The fixture label of a Core trap kind. -/
+def coreTrapKind : ConcreteSpec.Core.TrapKind → String
+  | .overflow => "arithmeticOverflow"
+  | k => k.name
+
+/-- Whether a Core outcome is an ordinary return with exit code `n`. -/
+def returnsCode (o : ConcreteSpec.Outcome) (n : Nat) : Bool :=
+  match o with
+  | .done (.returned code) => code.val == n
+  | _ => false
+
 -- For planted fixture controls, these exit codes distinguish a rejected observation from a
 -- schema error, compilation failure, timeout or harness failure.
 def checkObservation (expected : Expectation) (got : Outcome) (sites : SiteTable) :
@@ -572,7 +583,7 @@ def emitSource (path actual : String) (dir : System.FilePath) (expectation : Lis
   | "refuse" :: _, _ | "pending-refusal" :: _, _ => return 13
   | ["llvm", "exit", status, "lcb", "resource", resource, bound, measurement], result =>
     let some (_, p) := referenceCore input .admission | IO.eprintln s!"{path}: reference front end refused"; return compilerRefused
-    unless status.toNat?.any (fun n => Concrete.Core.run p (p.body.length + 1) == .exit n) do
+    unless status.toNat?.any (returnsCode (Concrete.Core.run p (p.body.length + 1))) do
       return 10
     -- One registered LLVM run: its success, and its Memory carrier for the Memory oracle.
     let .ok llvmCarriers := registeredLLVMCarriers .checked target src
@@ -590,9 +601,9 @@ def emitSource (path actual : String) (dir : System.FilePath) (expectation : Lis
     | _ => return 15
   | ["trap", kind, _, _], .error (.source (.core ..)) =>
     let some (_, p) := referenceCore input .eligibility | IO.eprintln "elaboration failed"; return compilerRefused
-    let .trap actualKind := Concrete.Core.run p (p.body.length + 1)
+    let .done (.trapped actualKind _) := Concrete.Core.run p (p.body.length + 1)
       | IO.eprintln s!"{path}: Core evaluator did not trap"; return 10
-    unless fixtureTrapKind actualKind == kind do
+    unless coreTrapKind actualKind == kind do
       IO.eprintln s!"{path}: Core evaluator trap kind mismatch"; return 12
     match registeredLCBCarriers .unchecked target src, registeredLLVM .unchecked target src with
     | .ok carriers, .ok llvm => emitRegistered path src target carriers llvm dir expectation
@@ -602,9 +613,9 @@ def emitSource (path actual : String) (dir : System.FilePath) (expectation : Lis
     let .exit n stderr := expected | IO.eprintln "expected source exit"; return 2
     unless stderr.isEmpty do return 16
     let some (ast, p) := referenceCore input .admission | IO.eprintln s!"{path}: reference front end refused"; return compilerRefused
-    unless Concrete.Core.run p (p.body.length + 1) == .exit n do
+    unless returnsCode (Concrete.Core.run p (p.body.length + 1)) n do
       IO.eprintln s!"{path}: Core evaluator did not exit with {n}"; return 10
-    unless ConcreteSpec.Slice0Source.outcome (ConcreteSpec.Slice0Source.run ast) == .exit n do
+    unless returnsCode (ConcreteSpec.Slice0Source.outcome (ConcreteSpec.Slice0Source.eval ast)) n do
       IO.eprintln s!"{path}: AST evaluator did not exit with {n}"; return 10
     -- The Memory oracle on the same registered run's Memory carrier.
     let memoryStatus ← checkMemoryExit path carriers.memory n
@@ -938,7 +949,7 @@ private def overwrittenSlot : Concrete.Memory.Program :=
     ⟨⟨⟨1⟩, Concrete.Memory.u8Layout⟩, .add (.lit 1) (.lit 1) ⟨⟨1⟩, ⟨0, 1, 1, 1, ⟨0⟩⟩⟩ none⟩],
     .var ⟨0⟩⟩
 
-example : Concrete.Memory.run overwrittenSlot = .exit 2 := by rfl
+example : Concrete.Memory.run overwrittenSlot = .done (.returned 2) := by rfl
 
 example :
     (match Concrete.SSA.lower "a.con" overwrittenSlot with
