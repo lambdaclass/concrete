@@ -16,9 +16,13 @@ read from the environment.
 Each targeted control's negation twin `theorem NAME.negation : P = false := BODY` (the statement's
 syntax `P` and the proof's syntax `BODY` reused unchanged) is elaborated in isolation: in the
 command state the control's own command started from (the imports and every command before it, in
-its scope), with an empty message log. The statement `P = true` is elaborated there again, after
-the twin. That state is then discarded: neither the twin nor anything elaborating it added is seen
-by the control's own command or by any later command.
+its scope), with an empty message log. The command state is the whole of what a command can read
+(its environment, scopes and options), so the twin sees the imports and exactly the declarations
+before the control, among them all it can depend on. The statement `P = true` is elaborated there
+again, after the twin. That state is then discarded: neither the twin nor anything elaborating it
+added is seen by the control's own command or by any later command. Later commands start from the
+state the control's own command left; the judge's elaboration of the statement to judge the
+control as written is discarded too.
 
 A targeted control is refuted when
 - the statement `P = true` elaborates to `@Eq Bool P true` with `P` closed;
@@ -242,8 +246,11 @@ partial def walk (ctx : Parser.InputContext) (targets : List Name) (out : Outcom
     let some c ← Frontend.runCommandElabM (control? cmd)
       | unreadable s!"{short} is not `theorem {short} : P = true := ...` with at most a doc \
           comment and no binders"
-    let written ← Frontend.runCommandElabM (judgeWritten c parseErrors)
+    -- The state the command left, which later commands start from: nothing the judge
+    -- elaborates to judge the control or its twin is kept.
     let after ← Frontend.getCommandState
+    let written ← Frontend.runCommandElabM (judgeWritten c parseErrors)
+    Frontend.setCommandState after
     let added := after.env.constants.map₂.toList.map (·.1)
     -- The twin, isolated: from the command's start state, then discarded.
     Frontend.setCommandState { start with messages := {} }
