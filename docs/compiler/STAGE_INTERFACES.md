@@ -824,7 +824,12 @@ vendored, unmodified, under `vendor/deepmind-arm64/`: google-deepmind/code-verif
 which the trust ban checks, together with each file's git blob id against that commit's own
 objects, from the commit id the owner decision names; the trust ban also scans the sources and the
 axioms of every constant they declare). These definitions are trusted: once registered as the target's machine they are what
-`P_isa` states agrees with the hardware, and R-0746 qualifies them. Concrete's own `svc #0` relation
+`P_isa` states agrees with the hardware. Their fidelity to the processor on the slice-0 instruction
+subset is the dedicated premise `P_isa_aarch64` (`Concrete/NativeImage/Arm64Fidelity.lean`). R-0746's
+round 1 qualifies it for aarch64-linux only, by tests: the model against the processor of an
+`ubuntu-24.04-arm` runner on seeded random vectors over the 36 census forms and on the four corpus
+images (`docs/slice0/isa-conformance.md`). The x86 host's run (pending an owner ruling), aarch64-macos,
+LCB's own ISA model (R-0505) and comparison with Arm's machine-readable specification stay open. Concrete's own `svc #0` relation
 over them (`Concrete.NativeImage.Arm64Svc`, whose `Arm64Svc.Step` composes them with Concrete's own
 fetch, `svc #0` and UDF rules) is part of the process and system-call model, whose
 fidelity to Linux is the separate process-model premise R-0754 names; it is not registered either.
