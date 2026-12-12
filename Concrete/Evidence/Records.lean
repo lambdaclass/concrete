@@ -36,8 +36,10 @@ project's `[policy] max-stack-bytes` budget in the pre-link certificate
 (`PreLinkCertificate.policyMaxStackBytes`) and in a target-phase refusal stage, and the stack-budget
 refusal (`Refusal.stackBudget`) and the `policy.max-stack-bytes` value refusal
 (`SchemaError.maxStackBytes`), which format `3` did not
-(docs/decisions.md#amendment-2026-12-06-stack-budget). -/
-def format : Nat := 4
+(docs/decisions.md#amendment-2026-12-06-stack-budget). Format `5` records the external premises
+`stackProvision` and `processFidelity` (R-0754 milestone 2) among an image's open premises, which
+shifts the tags of the premises after `imageStack` and of those after `isa`. -/
+def format : Nat := 5
 
 /-! ## Components -/
 
@@ -61,8 +63,8 @@ instance : Canonical PinnedInvocation :=
 instance : Canonical ExternalPremise :=
   ofEnum (·.ctorIdx) [.llvmPrinter, .llvmModuleWellFormed, .llvmModuleSemantics, .llvmObject, .lcbNative,
     .lcbCompatibility, .runtimeLowering, .assembler, .linkInputs, .linker, .decoder, .loader, .runtime,
-    .trapRendering, .imageStack, .launch, .osLiveness, .stderrProgress, .isa, .buildOrchestration,
-    .digestBinding] (fun p => by cases p <;> rfl)
+    .trapRendering, .imageStack, .stackProvision, .launch, .osLiveness, .stderrProgress, .isa,
+    .processFidelity, .buildOrchestration, .digestBinding] (fun p => by cases p <;> rfl)
 /-- An obligation: a fixed obligation is the left `nat` of its index; an external premise is the
 right. -/
 instance : Canonical Obligation :=

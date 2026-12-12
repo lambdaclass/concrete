@@ -110,7 +110,7 @@ The compiler imports `Slice0.Program` and `Slice0.toCore` through `Concrete/Core
 | Scalar SSA → BIR | The SSA validator proves BIR well-formedness and the return value or trap kind on the recorded Memory/BIR pair. `SSA.lower_wf` and `SSA.lower_correct` give the two results. Exact source provenance is a separate obligation. |
 | BIR → LCB adapter | The LCB adapter theorem applies to well-formed BIR that the adapter accepts. |
 | Registered source → LLVM | On LLVM profiles every registered edge before `emit` is validated, and the emitter edge is trusted under `P_print` at its exact output, the `LLVMInput` carrier (`Premises.P_registered_print`). No theorem composes the source-to-LLVM run under `P_print` (ISS-0156). |
-| Native | No registered image claim binds the files `concrete build` writes to their native image. For LCB the step from the registered output to the image, `Premises.Slice0LCBImage` over the handoff `Premises.RegistryLCBHandoffs`, is proved under the named LCB-path premises (`Chain.lcb_outputImage`). For LLVM, `Premises.RegistryLLVMPremises` states the native premises at the module pair of an `LLVMInput` carrier, including `P_llvm_module_wf` and `P_llvm_module_semantics`, which `P_print` does not supply. No production native reference is registered. The native conformance test builds the checked-in fixtures on both backends. |
+| Native | No registered image claim binds the files `concrete build` writes to their native image: the build does not run the image checker. The verifier's reference registry (`ImageTheorem.nativeReference`) registers aarch64-linux, its process specification under its execution policy, and no other target. For an aarch64-linux image that `NativeImage.Arm64Check.check` accepts, `NativeImage.Arm64Claim.imageClaim` proves the conditional-stack claim over the Slice 0 source semantics at the image's checked stack demand, which the profile's image stack bound must cover; an image-validated receipt binding replays such a claim through the registry (`Certificate.ImageBindingReplays`, the conjunct `Certificate.ValidatedReceiptChecks` adds to the registered receipt checks), which gives the image step's source-to-image correspondence (`Certificate.ValidatedReceiptChecks.sourceImageObservations`). For LCB the step from the registered output to the image, `Premises.Slice0LCBImage` over the handoff `Premises.RegistryLCBHandoffs`, is proved under the named LCB-path premises (`Chain.lcb_outputImage`). For LLVM, `Premises.RegistryLLVMPremises` states the native premises at the module pair of an `LLVMInput` carrier, including `P_llvm_module_wf` and `P_llvm_module_semantics`, which `P_print` does not supply. The native conformance test builds the checked-in fixtures on both backends. |
 
 **The scalar BIR contract.** BIR defines integer and flag values, the site table used to decode trap results, and a frame-slot count. Final-image stack bytes require separate evidence about the native artifact and launcher.
 BIR is the one boundary that both backends read. It is designed for both from the start:
@@ -219,7 +219,9 @@ and listed with its Lean boundaries in the [stage interfaces](../docs/compiler/S
 Run `concrete facts` to report these assumptions. LLVM builds are unproven.
 The native build policy supports x86-64 Linux, AArch64 Linux and AArch64 macOS.
 LCB adapter correctness uses the imported source semantics. Native image correctness
-still requires a production platform reference and the named image premises.
+requires the named image premises; the verifier's reference registry
+(`ImageTheorem.nativeReference`) registers only aarch64-linux, and a native claim on another
+target has no reference to be stated over.
 
 ## The source-to-LCB theorem
 
@@ -246,12 +248,15 @@ under `P_print` (ISS-0156). The LLVM output's native premises are stated at that
 premise.
 
 [`Concrete/Theorem.lean`](Theorem.lean) keeps the native vocabulary these statements use: tool
-pins and resolution (`Profile`, `ToolInvocation`, `NativeTools`), the verifier's native
-reference registry (`nativeReference`, empty until R-0505 registers a production target), the
+pins and resolution (`Profile`, `ToolInvocation`, `NativeTools`), the registry's type
+(`NativeReferenceRegistry`), the
 native semantic models (`NativeModels`), launch and run readiness, the residual image
 premises (`ImagePremises`) and the image-correctness shape (`ImageCorrect`). The composed
 image theorem stated over the retired scalar run (`compile_correct` and the
 `CompileCorrectUnderReference` obligations) retired with that run in R-0743 step 7c.
+The registry itself, `nativeReference`, is in
+[`NativeImage/Reference.lean`](NativeImage/Reference.lean), outside the executable's imports:
+R-0754 registers aarch64-linux, R-0505 the other targets.
 
 [`Concrete/Contracts.lean`](Contracts.lean) derives reachable prefixes, terminal and stuck
 states, and infinite runs from initialized transition systems. The lowering simulations
@@ -265,8 +270,8 @@ stderr bytes. The separate origin relation binds the table entries to source byt
 The BIR slot limit applies before emission. Final-image stack adequacy and launch admission
 govern finite-prefix safety. Maximal behavior also needs OS liveness and progress through
 short stderr writes and exit. The verifier selects the decoder, decoded-machine semantics and
-raw-byte process semantics from its native target registry, which has no production entry;
-LP0 / R-0505 owns production registration.
+raw-byte process semantics from its native target registry. R-0754 registers aarch64-linux
+(`NativeImage/Arm64Process.lean`); LP0 / R-0505 owns the other targets.
 
 [`Concrete/Certificate.lean`](Certificate.lean) defines the receipt schema: pre-link
 certificates, optional executable notes, external receipts and refusal certificates, with a
@@ -308,23 +313,27 @@ registered driver (`RegistryRefusalAt`: the source phase, or the stage of the ta
 refusal whenever that build selects the stage (`RegistryRefusalAt.build`, `.of_build`); and `DriverAttestedReplay`
 requires the published bytes to preserve the linked image's decoding, admission, readiness
 and behavior. Still open (ISS-0157): the frontend, BIR and backend correspondence evidence
-over registered values, the
-image-validated claim over the source program and its composition into receipt validity,
-and the LLVM route's handoff. Checked final-image claims (`ImageClaim`)
-prove correctness directly for the executable, so intermediate backend contracts are
-unnecessary for that claim. A conditional stack claim retains the stack premise. A
+over registered values and the LLVM route's handoff. The image-validated binding replays its
+claim over the source program the registered frontend reads, through the reference registry
+(`Certificate.ImageBindingReplays`, a conjunct of `RegistryReceiptChecks`), and only at a Slice 0
+selection, the semantics the claim is stated against (`RegistryReceiptChecks.imageValidated_slice0`).
+Checked final-image claims (`ImageClaim`) prove correctness directly for the executable, so
+intermediate backend contracts are unnecessary for that claim; on aarch64-linux a claim also
+discharges the image premises relating the process to the decoded machine
+(`ImagePremises.decoder`, `decodedExecution`, `decodedLiveness`; `NativeImage.Arm64Claim.decodedPremises`). A conditional stack claim retains the stack premise. A
 proved-stack claim discharges it: the replay establishes `ImageTheorem.ImageStackAdequate`,
-the catalog proposition of `P_image_stack`, for each admitted launch of the exact executable
-at the profile's stack bound; driver-attested receipts assume it per launch environment
-through `LaunchReady`. Loader behavior, launch, OS liveness, stderr and exit progress, ISA
+the catalog proposition of `P_image_stack`: the exact executable's stack demand (determined from
+its bytes by the target's checker, `ImageTheorem.TargetReference.stackDemand`) is within the
+profile's stack bound and every admitted launch provides it. Readiness (`LaunchReady`) asks each
+launch for that demand, not for the profile's bound. Loader behavior, launch, OS liveness, stderr and exit progress, ISA
 correspondence, build orchestration, and digest binding stay open on both image-validated
 receipts. `P_loader` is the modeled refinement from the `linked` view to the `loaded` view.
 The checked claim proves correctness over the reference's `platform.process` instead.
 Receipts keep `P_loader` open because the catalog classifies it as residual. Registering a
-`TargetReference` would supply neither that refinement nor a correspondence between
-`platform.process` and real OS execution. No target registers one yet, so no production
-receipt is image-validated today. The fidelity of `platform.process` to real execution is a
-separate open obligation under R-0505, not a catalog premise. Canonical framing and hashing have implementations. Certificate emission and
+`TargetReference` supplies neither that refinement nor a correspondence between
+`platform.process` and real OS execution. Only aarch64-linux registers one, and `concrete build`
+does not run the image checker, so no production receipt is image-validated today. The fidelity
+of `platform.process` to real execution is the residual catalog premise `P_process_fidelity`. Canonical framing and hashing have implementations. Certificate emission and
 bounded offline replay remain roadmap work (R-0552).
 
 The structural SSA validator checks operands, fresh definitions, ordered continuation

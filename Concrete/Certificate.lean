@@ -145,26 +145,130 @@ def ImageBinding.finalEvidence : ImageBinding → EdgeEvidence
   | .imageValidated _ d => .kernelChecked d
 
 /-- Replay selects one of two fixed propositions. The checked claim supplies the
-dependency list, which is never inferred from the receipt's declared premises. -/
+dependency list, which is never inferred from the receipt's declared premises.
+
+The proposition is over the Slice 0 source semantics (`Slice0Source.Execution`, the semantics the
+registered refinement `Slice0EndToEnd.registered_refines` is stated against) at the source project
+and program: its trap observations name the structural diagnostic slot the compiler emits. The
+image decodes, and the image's stack demand (the reference's `stackDemand`, determined from the
+exact image bytes by the target's checker, not chosen by the claim) exists and is within the
+profile's byte bound; some launch providing it is run-ready, and the image is correct for every
+launch providing it. The source then observes something (`ImageClaim.sourceObserves`): the ready
+launch's maximal refinement leaves the process neither stuck nor divergent, so it has a result,
+which is a source observation. The proved-stack claim adds that every admitted launch provides it
+(`ImageStackAdequate`). -/
 def ImageClaim.proposition {Env : Type} {profile : Profile}
     {reference : TargetReference Env profile.target} (claim : ImageClaim)
-    (n : NativeModels Env profile reference) (path : String) (core : Elab.Output)
-    (exe : ByteArray) : Prop :=
+    (n : NativeModels Env profile reference) (project : ConcreteSpec.Core.SourcePathSpan.Project)
+    (program : ConcreteSpec.Surface0.Program) (exe : ByteArray) : Prop :=
   (∃ decoded, reference.decode exe = some decoded) ∧
-  (∃ env, RunReady n exe env) ∧ ImageCorrect n admittedCoreSemantics path core exe ∧
-  match claim with
-  | .conditionalStack => True
-  | .provedStack => ImageStackAdequate n exe
+  ∃ stack, reference.stackDemand exe = some stack ∧ stack ≤ profile.maxImageStackBytes ∧
+    (∃ env, RunReadyAt n exe env stack) ∧
+    ImageCorrect n ConcreteSpec.Slice0Source.Execution (project, program) exe stack ∧
+    match claim with
+    | .conditionalStack => True
+    | .provedStack => ∀ env, n.launchAdmitted exe env → n.stackAdequate exe env stack
 
 /-- The replayed proved-stack proposition establishes the catalog proposition of
-`P_image_stack` (`ImageStackAdequate`) for the exact executable. -/
+`P_image_stack` (`ImageStackAdequate`) for the exact executable, at its demand. -/
 theorem ImageClaim.checkedStackAdequate {Env : Type} {profile : Profile}
     {reference : TargetReference Env profile.target} {n : NativeModels Env profile reference}
-    {path : String} {core : Elab.Output} {exe : ByteArray}
-    {read : Digest .evidence → Prop → Prop} {digest : Digest .evidence}
-    (checked : Checked read digest (ImageClaim.provedStack.proposition n path core exe)) :
+    {project : ConcreteSpec.Core.SourcePathSpan.Project} {program : ConcreteSpec.Surface0.Program}
+    {exe : ByteArray} {read : Digest .evidence → Prop → Prop} {digest : Digest .evidence}
+    (checked : Checked read digest (ImageClaim.provedStack.proposition n project program exe)) :
     ImageStackAdequate n exe :=
-  checked.1.2.2.2
+  have ⟨_, stack, demand, bound, _, _, all⟩ := checked.1
+  ⟨stack, demand, bound, all⟩
+
+/-- **A maximal refinement into a source that never diverges gives a source observation.** The
+target has an initial state; a finite target state with no result is not stuck, so it has a
+successor, which is finite. Without a source observation no finite target state has a result (it
+would be one), so these successors make a target run, which the refinement makes a source run. -/
+theorem sourceObserves_of_maximal {A B E : Type} {s : ConcreteSpec.Transition.Semantics A E}
+    {t : ConcreteSpec.Transition.Semantics B E} {a : A} {b : B}
+    (maximal : Contracts.MaximalRefinement s t a b) (converges : ∀ run, ¬ s.diverges a run) :
+    ∃ o, s.observes a o := by
+  refine Classical.byContradiction fun silent => ?_
+  have extend : ∀ q, t.finite b q → ∃ q', t.step b q q' ∧ t.finite b q' := by
+    intro q finite
+    refine Classical.byContradiction fun final => maximal.2.2 q ⟨finite, fun q' step => ?_, fun o result => ?_⟩
+    · obtain ⟨start, initial, path⟩ := finite
+      exact final ⟨q', step, start, initial, path.snoc step⟩
+    · obtain ⟨p, pf, pr, -⟩ := maximal.1 q o finite result
+      exact silent ⟨o, p, pf, pr⟩
+  obtain ⟨q₀, initial⟩ := t.initialized b
+  let next : {q // t.finite b q} → {q // t.finite b q} := fun q =>
+    ⟨Classical.choose (extend q.1 q.2), (Classical.choose_spec (extend q.1 q.2)).2⟩
+  let run : Nat → {q // t.finite b q} := fun i =>
+    Nat.rec (motive := fun _ => {q // t.finite b q}) ⟨q₀, q₀, initial, .nil q₀⟩ (fun _ q => next q) i
+  have stepping : ∀ i, t.step b (run i).1 (run (i + 1)).1 :=
+    fun i => (Classical.choose_spec (extend (run i).1 (run i).2)).1
+  obtain ⟨source, diverges, -⟩ := maximal.2.1 (fun i => (run i).1) ⟨initial, stepping⟩
+  exact converges source diverges
+
+/-- **A claim's source observes something**: the source never diverges
+(`Slice0Source.not_diverges`), and a launch is run-ready at the image's demand, where the image is
+correct (`sourceObserves_of_maximal`). -/
+theorem ImageClaim.sourceObserves {Env : Type} {profile : Profile}
+    {reference : TargetReference Env profile.target} {n : NativeModels Env profile reference}
+    {claim : ImageClaim} {project : ConcreteSpec.Core.SourcePathSpan.Project}
+    {program : ConcreteSpec.Surface0.Program} {exe : ByteArray}
+    (holds : claim.proposition n project program exe) :
+    ∃ o, ConcreteSpec.Slice0Source.Execution.observes (project, program) o :=
+  have ⟨_, _, _, _, ⟨env, ready⟩, ⟨_, maximal, _⟩, _⟩ := holds
+  sourceObserves_of_maximal (maximal env ready) (ConcreteSpec.Slice0Source.not_diverges _)
+
+/-- **Registry-bound image replay.** The verifier's registry has a reference for the profile's
+target, and the claim's proposition holds over that reference under the registered execution
+policy, with any intermediate views (the proposition reads only the reference's process, decoder
+and stack demand and the policy's judgments). -/
+def ImageClaim.Replays (registry : NativeReferenceRegistry) (claim : ImageClaim) (profile : Profile)
+    (project : ConcreteSpec.Core.SourcePathSpan.Project) (program : ConcreteSpec.Surface0.Program)
+    (exe : ByteArray) : Prop :=
+  ∃ r, registry profile.target = some r ∧
+    ∀ views : NativeModels r.Env profile r.reference,
+      claim.proposition (r.policy.models views) project program exe
+
+/-- **Image transport.** A claim's proposition gives the source-to-image correspondence of the
+composed theorem's image step (`Premises.SourceImageObservations`, the shape `Chain.SourceImage`
+and `Premises.Slice0LCBImage` conclude): its readiness (`LaunchReady`, `RunReady`) is at the image's
+stack demand, the demand the claim is stated at. The source safety comes from the source's
+observation (`Slice0Source.safe_of_observation`), and its termination, which the liveness conjunct
+needs, from the observation and the absence of source divergence (`Slice0Source.not_diverges`). -/
+theorem ImageClaim.sourceImageObservations {Env : Type} {profile : Profile}
+    {reference : TargetReference Env profile.target} {n : NativeModels Env profile reference}
+    {claim : ImageClaim} {project : ConcreteSpec.Core.SourcePathSpan.Project}
+    {program : ConcreteSpec.Surface0.Program} {exe : ByteArray}
+    (holds : claim.proposition n project program exe) :
+    Premises.SourceImageObservations n project program exe := by
+  obtain ⟨o, observed⟩ := ImageClaim.sourceObserves holds
+  obtain ⟨_, stack, demand, _, _, ⟨prefixes, maximal, live⟩, _⟩ := holds
+  have launch : ∀ env, LaunchReady n exe env → LaunchReadyAt n exe env stack :=
+    fun _ => (launchReady_iff demand).mp
+  have run : ∀ env, RunReady n exe env → RunReadyAt n exe env stack :=
+    fun _ => (runReady_iff demand).mp
+  refine ⟨(ConcreteSpec.Slice0Source.safe_of_observation
+      (ConcreteSpec.Slice0Source.observes_iff.mp observed)).1, ?_, ?_, ?_, ?_⟩
+  · intro env ready q finite
+    exact (prefixes env (launch env ready) q finite).1
+  · intro env ready q o' finite result
+    obtain ⟨p, pf, pr, -⟩ := (maximal env (run env ready)).1 q o' finite result
+    exact ⟨p, pf, pr⟩
+  · intro env ready r divergent
+    obtain ⟨source, sd, -⟩ := (maximal env (run env ready)).2.1 r divergent
+    exact ⟨source, sd⟩
+  · intro _ env ready
+    exact live ⟨⟨o, observed⟩, ConcreteSpec.Slice0Source.not_diverges _⟩ env (run env ready)
+
+/-- A replayed claim transports through its registration. -/
+theorem ImageClaim.Replays.sourceImageObservations {registry : NativeReferenceRegistry}
+    {claim : ImageClaim} {profile : Profile} {project : ConcreteSpec.Core.SourcePathSpan.Project}
+    {program : ConcreteSpec.Surface0.Program} {exe : ByteArray}
+    (replays : claim.Replays registry profile project program exe) :
+    ∃ r, registry profile.target = some r ∧ ∀ views : NativeModels r.Env profile r.reference,
+      Premises.SourceImageObservations (r.policy.models views) project program exe :=
+  have ⟨r, registered, holds⟩ := replays
+  ⟨r, registered, fun views => ImageClaim.sourceImageObservations (holds views)⟩
 
 /-! ## Validation at the registered evidence boundary
 
@@ -177,9 +281,11 @@ envelopes against the replay context, the input and the registered output (`Rece
 `PreLinkEnvelope`), composed as `RegistryReceiptChecks` with the carriers bound to the
 selected instance's run at the certificate's recorded profile (`InstanceRunAt`), the LLVM certificate's
 envelope and run binding (`RegistryLLVMPreLinkChecks`), and refusal certificates against
-the registered run's refusal at the recorded stage and profile (`RegistryRefusalChecks`). What
-still needs the run's values (frontend, BIR and backend correspondence evidence and the
-image-validated claim over the source program) stays with ISS-0157. -/
+the registered run's refusal at the recorded stage and profile (`RegistryRefusalChecks`). An
+image-validated binding replays its claim through the verifier's reference registry over the
+source program the registered frontend reads (`ImageBindingReplays`, which `ValidatedReceiptChecks`
+adds to the receipt checks). What still needs the run's
+values (frontend, BIR and backend correspondence evidence) stays with ISS-0157. -/
 
 /-- Pre-link tool validation on the registered LCB route: the certificate's pins resolve in
 the replay context to the digests it records, its link-input digests are the build's, and
@@ -285,13 +391,16 @@ def NoteMatches (format : NoteFormat) (c : PreLinkCertificate) (certificate : Di
     (backend : Interfaces.BackendKind) (linked exe : ByteArray) (digest : Option (Digest .executableNote)) : Prop :=
   NoteDigest c certificate backend digest ∧ NotePlaced format c certificate backend linked exe digest
 
-/-- Note insertion preserves decoding, launch admission independently of stack
+/-- Note insertion preserves decoding, the stack demand, launch admission independently of stack
 adequacy, and the verifier's readiness and behavior guarantees, from the linked image to
-the published executable. -/
+the published executable. Both images have the same stack demand, and have one: an image without a
+demand has no ready launch (`LaunchReady`), so without it the readiness-guarded guarantees would
+hold vacuously. -/
 structure ImagePreserved {Env : Type} {profile : Profile}
     {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
     (linked exe : ByteArray) : Prop where
   decoding : platform.decode exe = platform.decode linked
+  demand : ∃ stack, platform.stackDemand linked = some stack ∧ platform.stackDemand exe = some stack
   admission : ∀ env, n.launchAdmitted linked env ↔ n.launchAdmitted exe env
   launchReady : ∀ env, LaunchReady n linked env ↔ LaunchReady n exe env
   runReady : ∀ env, RunReady n linked env ↔ RunReady n exe env
@@ -303,8 +412,8 @@ structure ImagePreserved {Env : Type} {profile : Profile}
       ∃ o, n.process.observes (exe, env) o)
 
 /-- Replay of a driver-attested image: the models follow the verifier's policy and the
-published bytes preserve the linked image. The image-validated binding also replays its
-claim over the source program, which stays with ISS-0157. -/
+published bytes preserve the linked image. The image-validated binding instead replays its
+claim over the source program through the reference registry (`ImageBindingReplays`). -/
 def DriverAttestedReplay {Env : Type} {profile : Profile}
     {platform : TargetReference Env profile.target} (policy : ExecutionPolicy Env)
     (n : NativeModels Env profile platform) (linked exe : ByteArray) : Prop :=
@@ -693,6 +802,100 @@ def ReceiptEnvelope (ctx : ReplayContext) (exe : ByteArray) (r : Receipt) : Prop
   r.replay = ctx.commands ∧
   r.executionTrust = ctx.executionTrust
 
+open ConcreteSpec.StageInterface ConcreteSpec.StageGrammar in
+/-- The Slice 0 surface program the registered frontend reads from the input: the registered
+lexer's token stream, the registered parser's tree and its decoded surface program, the frontend
+`Slice0EndToEnd.registered_refines` and `Chain.SourceImage` state the source program by. -/
+def SourceProgram (input : Stages.Input) (program : ConcreteSpec.Surface0.Program) : Prop :=
+  ∃ stream ast tree, Lex.lexStream input.stageSource = .ok stream ∧
+    (Interfaces.parserEntry (sliceParser slice0) (sliceParser_nonExhausted slice0)).run stream =
+      .ok ast ∧
+    cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
+    Elab.surfaceProgram tree = some program
+
+open ConcreteSpec.StageInterface ConcreteSpec.StageGrammar in
+/-- **The frontend as the kernel evaluates it**: the surface program the registered frontend reads
+from a loaded input, by the registered lexer's token stream, the certified sparse engine's parse
+(the registered parser's, `Parse.KernelEval.parserEntry_run_of_sparse`) and its decoded surface
+program. It produces the program a `SourceProgram` replay is over (`sourceProgram_of_frontend`). -/
+def frontend (input : Stages.Input) : Option ConcreteSpec.Surface0.Program := do
+  let stream ← (Lex.lexStream input.stageSource).toOption
+  let ast ← (Parse.KernelEval.runEarlySparse stream.parserView).2.bind (·.toOption)
+  match cast (sliceGrammarStartShape slice0) ast.tree with
+  | .inl tree => Elab.surfaceProgram tree
+  | .inr _ => none
+
+open ConcreteSpec.StageInterface ConcreteSpec.StageGrammar in
+/-- The program the frontend evaluates to is the one the registered frontend reads. -/
+theorem sourceProgram_of_frontend {input : Stages.Input} {program : ConcreteSpec.Surface0.Program}
+    (h : frontend input = some program) : SourceProgram input program := by
+  unfold frontend at h
+  obtain ⟨stream, lexed, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨ast, parsed, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨res, hres, hast⟩ := Option.bind_eq_some_iff.mp parsed
+  have entry := Parse.KernelEval.parserEntry_run_of_sparse (slice := slice0) hres
+  cases res with
+  | error _ => cases hast
+  | ok _ =>
+    cases hast
+    cases hlex : Lex.lexStream input.stageSource with
+    | error _ => rw [hlex] at lexed; cases lexed
+    | ok _ =>
+      rw [hlex] at lexed
+      cases lexed
+      split at h
+      · next tree shape => exact ⟨stream, _, tree, hlex, entry, shape, h⟩
+      · cases h
+
+/-- The registered frontend reads at most one program from an input. -/
+theorem SourceProgram.unique {input : Stages.Input} {program program' : ConcreteSpec.Surface0.Program}
+    (h : SourceProgram input program) (h' : SourceProgram input program') : program = program' := by
+  obtain ⟨stream, ast, tree, lexed, parsed, shape, decoded⟩ := h
+  obtain ⟨stream', ast', tree', lexed', parsed', shape', decoded'⟩ := h'
+  cases Except.ok.inj (lexed.symm.trans lexed')
+  cases Except.ok.inj (parsed.symm.trans parsed')
+  cases Sum.inl.inj (shape.symm.trans shape')
+  exact Option.some.inj (decoded.symm.trans decoded')
+
+/-- The Slice 0 source semantics' observation of a program in a project: that of its final state,
+as the kernel evaluates it. -/
+def sourceObservation (project : ConcreteSpec.Core.SourcePathSpan.Project)
+    (program : ConcreteSpec.Surface0.Program) : Option ConcreteSpec.Transition.Observation :=
+  ConcreteSpec.Slice0Source.observe (project, program)
+    (.done (ConcreteSpec.Slice0Source.eval program))
+
+/-- The source semantics observes what `sourceObservation` evaluates to. -/
+theorem observes_of {project : ConcreteSpec.Core.SourcePathSpan.Project}
+    {program : ConcreteSpec.Surface0.Program} (h : (sourceObservation project program).isSome) :
+    ConcreteSpec.Slice0Source.Execution.observes (project, program)
+      ((sourceObservation project program).get h) :=
+  ConcreteSpec.Slice0Source.observes_iff.mpr (Option.some_get h).symm
+
+/-- The replay of a receipt's image binding at the selection's slice: none for a driver-attested
+image (its correspondence is the handoff and the named premises of `Premises.Slice0LCBImage`); for
+an image-validated one, the selection is at Slice 0, and the binding's kernel-checked evidence
+replays its claim through the verifier's reference registry (`ImageClaim.Replays`) at the
+certificate's profile, over the published executable and the source project and program the
+registered frontend reads from the input. Image validation exists at Slice 0 only: its source
+program is read by the Slice 0 grammar (`SourceProgram`) and its claim is over the Slice 0 source
+semantics (`ImageClaim.proposition`), so an image-validated binding at a selection of another slice
+never replays (`ImageBindingReplays.slice0`). -/
+def ImageBindingReplays (read : Digest .evidence → Prop → Prop) (references : NativeReferenceRegistry)
+    (slice : ConcreteSpec.StageInterface.Slice) (input : Stages.Input) (profile : Profile)
+    (exe : ByteArray) : ImageBinding → Prop
+  | .driverAttested => True
+  | .imageValidated claim d => slice = ConcreteSpec.StageInterface.slice0 ∧
+    ∃ program, SourceProgram input program ∧
+      Checked read d (claim.Replays references profile input.project program exe)
+
+/-- **An image-validated binding replays only at Slice 0.** -/
+theorem ImageBindingReplays.slice0 {read : Digest .evidence → Prop → Prop} {references : NativeReferenceRegistry}
+    {slice : ConcreteSpec.StageInterface.Slice} {input : Stages.Input} {profile : Profile}
+    {exe : ByteArray} {claim : ImageClaim} {d : Digest .evidence}
+    (replays : ImageBindingReplays read references slice input profile exe (.imageValidated claim d)) :
+    slice = ConcreteSpec.StageInterface.slice0 :=
+  replays.1
+
 /-- Receipt validation at the registered LCB boundary: every conjunct of the retired scalar
 `ReceiptChecks` (and of its `PreLinkValid`) that does not name the scalar run. The receipt
 envelope, the certificate's envelope (`PreLinkEnvelope`), its tool pins and the handoff from
@@ -704,9 +907,10 @@ restores `PreLinkValid`'s `BIRSlotsFit c.profile out.bir` and binds the rest of 
 the run as described there, including its recorded SSA work limit, which with the recorded
 manifest identity and language-rules version must be the replayed project's selection
 (`ProjectMatches` against the root `manifest`). The frontend, BIR and backend
-correspondence evidence, the certificate's own evidence-graph shape over those obligations
-and the image-validated replay stay with ISS-0157. The certificate's recorded claim is the
-selection's (`Driver.selectClaim`, `SelectedReceiptChecks`), and every encoding is fixed. -/
+correspondence evidence and the certificate's own evidence-graph shape over those obligations
+stay with ISS-0157; an image-validated binding's replay is the conjunct `ValidatedReceiptChecks`
+adds. The certificate's recorded claim is the selection's (`Driver.selectClaim`,
+`SelectedReceiptChecks`), and every encoding is fixed. -/
 def RegistryReceiptChecks {slice : ConcreteSpec.StageInterface.Slice} {route : Interfaces.Route}
     (ctx : ReplayContext)
     (tools : NativeTools) (format : NoteFormat) (input : Stages.Input) (manifest : Option ByteArray)
@@ -740,6 +944,84 @@ def SelectedReceiptChecks (registry : ClaimRegistry) {slice : ConcreteSpec.Stage
   ∃ sel, Driver.selectClaim registry ⟨slice, .lcb, route⟩
       ⟨Premises.RegistryLCBProfile r.certificate.profile, rfl⟩ r.certificate.claim = .ok sel ∧
     RegistryReceiptChecks ctx tools format input manifest r sel bir output build exe
+
+/-- **Receipt validation with the image binding's replay**: the registered checks
+(`RegistryReceiptChecks`) and, for an image-validated binding, the replay of its claim through the
+verifier's reference registry `references` under the selection's evidence reader
+(`ImageBindingReplays`; a driver-attested binding replays trivially). It gives the image step's
+source-to-image correspondence (`ValidatedReceiptChecks.sourceImageObservations`). The image
+checker's receipt (`Concrete.NativeImage.Receipt`) is checked against it. -/
+def ValidatedReceiptChecks {slice : ConcreteSpec.StageInterface.Slice} {route : Interfaces.Route}
+    (ctx : ReplayContext) (references : NativeReferenceRegistry)
+    (tools : NativeTools) (format : NoteFormat) (input : Stages.Input) (manifest : Option ByteArray)
+    (r : Receipt)
+    (sel : ClaimSelection ⟨slice, .lcb, route⟩ ⟨Premises.RegistryLCBProfile r.certificate.profile, rfl⟩)
+    (bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage slice)
+      (Premises.RegistryLCBProfile r.certificate.profile))
+    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile r.certificate.profile))
+    (build : Premises.RegistryLCBBuild) (exe : ByteArray) : Prop :=
+  RegistryReceiptChecks ctx tools format input manifest r sel bir output build exe ∧
+  ImageBindingReplays sel.codec.evidence references slice input r.certificate.profile exe r.binding
+
+/-- **The image step of an image-validated receipt.** A receipt that passes the validated checks
+with an image-validated binding gives, for the source program the registered frontend reads from
+its input, the source-to-image correspondence (`Premises.SourceImageObservations`) of the published
+executable under the registered reference and policy of its target, with any intermediate views. -/
+theorem ValidatedReceiptChecks.sourceImageObservations {slice : ConcreteSpec.StageInterface.Slice}
+    {route : Interfaces.Route} {ctx : ReplayContext} {references : NativeReferenceRegistry}
+    {tools : NativeTools} {format : NoteFormat} {input : Stages.Input} {manifest : Option ByteArray}
+    {r : Receipt}
+    {sel : ClaimSelection ⟨slice, .lcb, route⟩ ⟨Premises.RegistryLCBProfile r.certificate.profile, rfl⟩}
+    {bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage slice)
+      (Premises.RegistryLCBProfile r.certificate.profile)}
+    {output : Interfaces.LCBInput (Premises.RegistryLCBProfile r.certificate.profile)}
+    {build : Premises.RegistryLCBBuild} {exe : ByteArray} {claim : ImageClaim}
+    {d : Digest .evidence}
+    (checks : ValidatedReceiptChecks ctx references tools format input manifest r sel bir output build exe)
+    (validated : r.binding = .imageValidated claim d) :
+    ∃ program, SourceProgram input program ∧ ∃ reg, references r.certificate.profile.target = some reg ∧
+      ∀ views : NativeModels reg.Env r.certificate.profile reg.reference,
+        Premises.SourceImageObservations (reg.policy.models views) input.project program exe := by
+  have replay := checks.2
+  rw [validated] at replay
+  obtain ⟨-, program, source, replays, _⟩ := replay
+  exact ⟨program, source, replays.sourceImageObservations⟩
+
+/-- **Control: image validation is refused at another slice.** A receipt whose binding is
+image-validated fails the validated checks at a selection of any slice other than Slice 0, whatever
+its other fields; at Slice 0 the same binding replays (`ConcreteChecks.NativeImage.ImageClaims`,
+`production_bindings`). -/
+theorem ValidatedReceiptChecks.imageValidated_slice0 {slice : ConcreteSpec.StageInterface.Slice}
+    {route : Interfaces.Route} {ctx : ReplayContext} {references : NativeReferenceRegistry}
+    {tools : NativeTools} {format : NoteFormat} {input : Stages.Input} {manifest : Option ByteArray}
+    {r : Receipt}
+    {sel : ClaimSelection ⟨slice, .lcb, route⟩ ⟨Premises.RegistryLCBProfile r.certificate.profile, rfl⟩}
+    {bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage slice)
+      (Premises.RegistryLCBProfile r.certificate.profile)}
+    {output : Interfaces.LCBInput (Premises.RegistryLCBProfile r.certificate.profile)}
+    {build : Premises.RegistryLCBBuild} {exe : ByteArray} {claim : ImageClaim}
+    {d : Digest .evidence} (other : slice ≠ ConcreteSpec.StageInterface.slice0)
+    (validated : r.binding = .imageValidated claim d) :
+    ¬ ValidatedReceiptChecks ctx references tools format input manifest r sel bir output build exe := by
+  intro checks
+  have replay := checks.2
+  rw [validated] at replay
+  exact other replay.1
+
+/-- Validated receipt replay at the shared selection: the certificate's recorded claim and the LCB
+profile its recorded profile selects choose the instance and the evidence reader from the
+registration (`Driver.selectClaim`), and the receipt passes the validated checks at that selection. -/
+def SelectedValidatedReceiptChecks (registry : ClaimRegistry) {slice : ConcreteSpec.StageInterface.Slice}
+    (route : Interfaces.Route) (ctx : ReplayContext) (references : NativeReferenceRegistry)
+    (tools : NativeTools) (format : NoteFormat)
+    (input : Stages.Input) (manifest : Option ByteArray) (r : Receipt)
+    (bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage slice)
+      (Premises.RegistryLCBProfile r.certificate.profile))
+    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile r.certificate.profile))
+    (build : Premises.RegistryLCBBuild) (exe : ByteArray) : Prop :=
+  ∃ sel, Driver.selectClaim registry ⟨slice, .lcb, route⟩
+      ⟨Premises.RegistryLCBProfile r.certificate.profile, rfl⟩ r.certificate.claim = .ok sel ∧
+    ValidatedReceiptChecks ctx references tools format input manifest r sel bir output build exe
 
 example : OrderedGraph [⟨0, .frontend, .driverAttested, []⟩,
     ⟨1, .bir, .driverAttested, [0]⟩] := by

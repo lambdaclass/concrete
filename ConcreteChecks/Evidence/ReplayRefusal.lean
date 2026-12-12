@@ -137,12 +137,14 @@ example : replay shared { sharedCertificate with evidenceGraph := [] } = false �
     replay shared { sharedCertificate with evidenceGraph := Replay.refusalGraph (fixture .evidence 9) } = false := by
   decide +kernel
 
--- An earlier record format (`1`) is refused, and so is format `3`, whose shared-stage record has the
--- current shape (format `4` adds the `[policy] max-stack-bytes` budget to target stages and pre-link
--- certificates only); every other field is the produced certificate's.
-example : Records.format = 4 ∧ sharedCertificate.schemaVersion = 4 ∧
+-- An earlier record format (`1`) is refused, and so are formats `3` and `4`, whose shared-stage record
+-- has the current shape (format `4` adds the `[policy] max-stack-bytes` budget to target stages and
+-- pre-link certificates only, format `5` two external premises of the image only); every other field is
+-- the produced certificate's.
+example : Records.format = 5 ∧ sharedCertificate.schemaVersion = 5 ∧
     replay shared { sharedCertificate with schemaVersion := 1 } = false ∧
-    replay shared { sharedCertificate with schemaVersion := 3 } = false := by
+    replay shared { sharedCertificate with schemaVersion := 3 } = false ∧
+    replay shared { sharedCertificate with schemaVersion := 4 } = false := by
   decide +kernel
 
 -- Replayed in single-file mode, the target-phase certificate of the project is refused: its
@@ -231,9 +233,9 @@ example : (positional unusedCertificate.refusal).isSome = true ∧
 
 -- **The format check.** The produced certificate at number `2` in the new shape decodes, is within the
 -- limits and replays; of its checks (`Replay.RefusalChecks`) the identity, the evidence graph, the
--- project and the stage selection hold, and only the format (`Records.format`, now `4`) fails, so
+-- project and the stage selection hold, and only the format (`Records.format`, now `5`) fails, so
 -- the checked term refuses it. The assertion reads no decoder refusal.
-example : Records.format = 4 ∧
+example : Records.format = 5 ∧
     (Records.refusalFile.read (Records.refusalFile.encode formatTwoCertificate)).isSome = true ∧
     Records.within (Records.refusalFile.encode formatTwoCertificate) = true ∧
     Replay.replayRefusal unused.input formatTwoCertificate.stage formatTwoCertificate.refusal = true ∧

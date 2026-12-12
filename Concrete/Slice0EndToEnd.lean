@@ -205,6 +205,123 @@ theorem registered_refines {target : Backend.LCB.Target} {maxSlots maxStack maxW
       (profile := runProfile target maxSlots maxStack maxWork) uncheckedLCBSpine
       ⟨input, output, ran⟩ (ready ran))
 
+/-! ## Returned words (obligation O-IW at the LCB level)
+
+The runtime's `main` renders the word the body returns: a word below 256 is the exit status, a
+word `256 + i` the diagnostic line `i` of the table linked into the image, and any other word
+reaches `invalidLine` and `abort`. `registered_returnWords` shows the registered LCB output never
+returns another word: at every reachable return of its body the word is a success word or indexes
+the diagnostic table its runtime renders, a table with one line per trap-table entry
+(`registered_runtimeMatches`, derived from the run, and `RuntimeMatches.length`). It comes from the
+target safety of `registered_refines`: a state at which the body returns does not step, so it is
+safe only if the runtime convention projects its word. `Arm64Claim.returnWords_of_simulation`
+carries it to the native image's `w0` at every return from the image's `concrete_body` into `main`
+(`Arm64Claim.ImageReturnWords`, for the image the registered build links from the output), given
+that the rendered table is the one the image's return handler dispatches (`Arm64Claim.TableLinked`)
+and the body simulation relating the image's `concrete_body` to the LCB body
+(`Arm64Claim.BodySimulation`), both owed by milestone 3. -/
+
+open LeanCompilerBackend.Verified in
+/-- A safe LCB execution returns, at every reachable return of its body, a word below 256 or one
+indexing its trap table. -/
+theorem returnWord_of_safe {profile : Profile} {E : Type} {project : Project}
+    {output : LCBInput profile} (safe : ProgramSafe (LCBInput.Execution E project) output)
+    {s : Source.State} (reached : (LCBInput.Execution E project).finite output (some s))
+    {value : Source.Value} (returns : Source.step output.body s = .ok (.returned value)) :
+    ∃ word, value = .word word ∧ (word.toNat < 256 ∨ word.toNat - 256 < output.sites.size) := by
+  have observed : ∃ o, (LCBInput.Execution E project).result output (some s) o := by
+    apply Classical.byContradiction
+    intro none
+    refine safe (some s) ⟨reached, ?_, fun o r => none ⟨o, r⟩⟩
+    rintro _ ⟨s', t, same, -, tick⟩
+    cases same
+    unfold Source.Step at tick
+    rw [returns] at tick
+    cases tick
+  obtain ⟨o, result⟩ := observed
+  change Backend.lcbTerminalFor LCBInput.body _ output (some s) = some o at result
+  unfold Backend.lcbTerminalFor at result
+  dsimp only [Bind.bind, Option.bind] at result
+  rw [returns] at result
+  dsimp only at result
+  cases value with
+  | long bits => cases result
+  | word bits =>
+    refine ⟨bits, rfl, ?_⟩
+    change (if bits.toNat < 256 then
+        some (ConcreteSpec.Transition.Observation.returned (UInt8.ofNat bits.toNat) ByteArray.empty)
+      else
+        (output.sites[bits.toNat - 256]?).bind fun entry =>
+          (runtimeSite project entry.origin).bind fun site =>
+            some (ConcreteSpec.Transition.Observation.trapped 134 entry.kind site
+              (ConcreteSpec.Transition.renderTrapLine entry.kind site).toUTF8)) = some o at result
+    split at result
+    · exact .inl ‹_›
+    · right
+      cases h : output.sites[bits.toNat - 256]? with
+      | none => rw [h] at result; cases result
+      | some _ => exact (Array.getElem?_eq_some_iff.mp h).1
+
+/-- **The registered runtime renders the output's trap table in the input's project**
+(`LCBInput.RuntimeMatches`), on either route: the realized chain's emit handoff links it
+(`Chain.route_runtimeMatches`). -/
+theorem registered_runtimeMatches {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
+    (route : Route) {input : Source}
+    {output : LCBInput (LCBProfile target maxSlots maxStack maxWork)}
+    (ran : (Registry.pipeline (passes (LCBProfile target maxSlots maxStack maxWork)) route).run
+      input = .ok output) :
+    output.RuntimeMatches input.project := by
+  cases route with
+  | checked => exact Chain.route_runtimeMatches (checkedLCBSpine.realize (ready ran) ran)
+  | unchecked => exact Chain.route_runtimeMatches (uncheckedLCBSpine.realize (ready ran) ran)
+
+private theorem mapM_length {α β : Type} {f : α → Option β} :
+    ∀ {l : List α} {r : List β}, l.mapM f = some r → r.length = l.length
+  | [], r, h => by simp at h; subst h; rfl
+  | a :: l, r, h => by
+    simp only [List.mapM_cons, bind, Option.bind] at h
+    cases fa : f a with
+    | none => simp [fa] at h
+    | some b =>
+      cases fl : l.mapM f with
+      | none => simp [fa, fl] at h
+      | some rest =>
+        simp [fa, fl] at h
+        subst h
+        simp [mapM_length fl]
+
+/-- The diagnostic table the runtime input renders has one line per trap-table entry, so a word
+whose offset from 256 indexes the trap table selects a rendered line. -/
+theorem RuntimeMatches.length {profile : Profile} {output : LCBInput profile} {project : Project}
+    (h : output.RuntimeMatches project) :
+    ∃ diagnostics, output.runtimeInput = (Backend.Runtime.qbeDiagnostics diagnostics).toUTF8 ∧
+      diagnostics.length = output.sites.size :=
+  have ⟨diagnostics, lines, rendered⟩ := h
+  ⟨diagnostics, rendered, (mapM_length lines).trans (Array.length_toList)⟩
+
+open LeanCompilerBackend.Verified in
+/-- **O-IW at the LCB level.** For every successful run of the production bundle on an LCB
+profile, the output's runtime input renders a diagnostic table in the input's project
+(`registered_runtimeMatches`), and at every reachable return of the output's body the returned
+value is a word below 256 or one whose offset from 256 indexes that table (`returnWord_of_safe`,
+`RuntimeMatches.length`). -/
+theorem registered_returnWords {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
+    (route : Route) {input : Source}
+    {output : LCBInput (LCBProfile target maxSlots maxStack maxWork)}
+    (ran : (Registry.pipeline (passes (LCBProfile target maxSlots maxStack maxWork)) route).run
+      input = .ok output) :
+    ∃ diagnostics, output.runtimeInput = (Backend.Runtime.qbeDiagnostics diagnostics).toUTF8 ∧
+      ∀ {s : Source.State},
+        (LCBInput.Execution (sliceLanguage slice0).operands.Event input.project).finite
+          output (some s) →
+        ∀ {value : Source.Value}, Source.step output.body s = .ok (.returned value) →
+          ∃ word, value = .word word ∧ (word.toNat < 256 ∨ word.toNat - 256 < diagnostics.length) :=
+  have ⟨_, _, _, _, _, _, _, _, _, _, refines⟩ := registered_refines route ran
+  have ⟨diagnostics, rendered, length⟩ := RuntimeMatches.length (registered_runtimeMatches route ran)
+  ⟨diagnostics, rendered, fun reached _ returns => by
+    obtain ⟨word, hv, bound⟩ := returnWord_of_safe (refines.2 refines.1).2.2 reached returns
+    exact ⟨word, hv, length ▸ bound⟩⟩
+
 /-- **Registered LCB output to image.** On every route and native profile, every build whose
 pinned handoff consumes the exact output of a successful run of the production bundle
 (`Premises.RegistryLCBHandoffs`) and satisfies the named LCB-path premises at it

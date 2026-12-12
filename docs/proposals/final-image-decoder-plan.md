@@ -394,7 +394,7 @@ The proof route, each step a lemma proved once, not per image:
    certificate.
 5. **Binding to the source.** `cert.observation` is the observation `ImageClaim.proposition`
    names for the frontend output; `nativeReference .aarch64Linux` is registered with the
-   vendored model as `TargetReference.machine`, so `check_sound` discharges `ImagePremises.decoder`
+   vendored model as `TargetReference.machine` (`Concrete/NativeImage/Reference.lean`), so `check_sound` discharges `ImagePremises.decoder`
    and `decodedExecution` for the checked image.
 
 `RunControls`'s `runsQuiet` and `runsThrough` are the degenerate case of `check` (one concrete
@@ -405,7 +405,8 @@ launch, every execution under the launch premise) and stay as the regression con
 Nothing from R-0754 so far. The implemented design keeps every sealed file's bytes:
 `Concrete/Backend/Runtime.lean`, `Concrete/Backend/LLVMIR.lean` and
 `Concrete/Interfaces/Contracts.lean` still render and pin `write`, `_exit` and `abort`, which the
-entry object defines. `Concrete/Theorem.lean` (`nativeReference`, `RunReady`),
+entry object defines. `Concrete/Theorem.lean` (`NativeReferenceRegistry`, `RunReady`),
+`Concrete/NativeImage/Reference.lean` (`nativeReference`),
 `Concrete/Certificate.lean` (`ImageClaim`) and `Concrete/PremiseCatalog.lean` (`ImagePremiseUse`)
 are not sealed, so registering the reference and reclassifying the residual image premises in
 step 5 need no re-pin. The vendored model's pin needs none either:
@@ -419,3 +420,198 @@ would carry one row for a file holding it; nothing requires it. Only the two alt
 into its one re-pin, and `RunControls` and the census must be regenerated on its images.
 
 Owed by the next round: items 2 and 3 of round 5's list, steps 1 to 5 above, and O-IW.
+
+## Milestone 2 (2026-12-11): the checker, and what milestone 3 owes
+
+### What exists
+
+- **Step 1, one run for every launch** (`Concrete/NativeImage/Arm64Launch.lean`). A relation
+  `Shifted` between a reference state and a launch's state (the stack pointer moved by a multiple
+  of 16, memories agreeing on the image and, shifted, on a stack window, no executable byte outside
+  the image) is preserved by every step of a checked reference state (`step_bwd`, `step_fwd`), for
+  the census's instruction forms (`Form`, with `classify` checked against the vendored decoder);
+  `safe_cover` and `ready_cover` carry the claim back through each reference step, and
+  `entry_shifted` relates every admissible launch's entry state, for every choice of the vDSO's
+  bytes, to one reference state per profile.
+- **Steps 2 and 3**: `Arm64Run.det_step` drives the reference run; `Arm64WriteAllSafe` follows the
+  write loop over every execution (every delivered count, `0`, every `-errno`, `SIGPIPE` after a
+  prefix), and `Arm64Launch.writeAll_end` composes it, and the loop theorem under the launch
+  premise, with the `_exit` tail at each launch's own state.
+- **Step 4** (`Concrete/NativeImage/Arm64Check.lean`): `Certificate`, `check`, `check_sound` as
+  stated above with one added premise (finding 1), `noAbort`, `check_entry`, `stubs_entryWords`,
+  and `certify`. `check` verifies every claim of the certificate: the rows (`cert.code`) must equal
+  exactly the instructions the reference run executes before its ending, with the forms the
+  vendored decoder reads there, each address once, in first-visit order (so an unused, duplicated,
+  conflicting or missing row is refused); the ending must be the one the run reaches (a stopped
+  run requires `.stop`); the window is at most `LinuxEntry.stackExpand`; and the image's words at
+  its entry must be `bl` followed by the entry object's fixed words, with the second ending's
+  `write` and `_exit` calls landing on that object's stubs. The instructions of `write_all`,
+  `write` and the tail after the second ending are checked by their fixed tables, not rows.
+- **Witnesses** (`ConcreteChecks/NativeImage/CheckWitnesses.lean`) on the four committed images,
+  with the negative controls its header lists.
+
+### Findings
+
+1. **`check_sound` as stated above is false without a stack premise; resolved by modelling Linux's
+   stack provisioning** ([2026-12-11 ruling B](../decisions.md#decided-2026-12-11-image-process-spec-and-stack-provision)).
+   Round 1's `Admissible` left the stack mapping's bottom free, so it admitted a launch whose
+   mapping starts at the stack pointer, where the first store below it faults. `LinuxEntry` now
+   fixes the bottom as Linux computes it (`Admissible.provisioned`, with `argsLimit`,
+   `argPagesFit` and `growthFits`), `check_sound` assumes the residual environment premise
+   `LinuxEntry.StackProvision` (catalog id `P_stack_provision`: the provisioned mapping reaches
+   `cert.window` below the entry stack pointer), and `LinuxEntry.stackRoom_of_provision` derives
+   the stack room from it; `provision_of_limits` gives the premise when the rlimit does not clamp
+   `stack_expand` and the frame below the argument pages plus the window fit in it. `check`
+   refuses a window larger than `stack_expand`. `CheckWitnesses.starved_launch` and
+   `starved_faults` show the premise is needed.
+2. **O-IW: proved at the LCB level for every registered output; at the image, stated, and proved
+   per registered output given the body simulation and the table link (not proved per checked
+   image: `noAbort` gives no bound on the returned word).**
+   `Slice0EndToEnd.registered_returnWords` proves, for every successful registered run on an LCB
+   profile, that the output's runtime input renders a diagnostic table in the input's project
+   (`registered_runtimeMatches`, derived from the run through the realized chain's emit handoff,
+   `Chain.route_runtimeMatches`) and that at every reachable return of the output's body the
+   returned value is a word below 256 or one whose offset from 256 indexes that table, from the
+   target safety of `registered_refines` (`returnWord_of_safe`, `RuntimeMatches.length`). At the
+   image, the obligation is stated as `Arm64Claim.ImageReturnWords`, for the image the registered
+   build links from the output (`Premises.RegistryLCBHandoffs`, which lowers and links the table
+   `output.runtimeInput` renders): the image calls its `concrete_body` from `main`
+   (`Arm64Claim.callSite`: `main`'s first call, whose target is the image's one `concrete_body`
+   symbol, placed in an executable section, and the return site after it); that table is the one
+   the image's return handler dispatches (`Arm64Claim.linkedTable`: from the reference run's first
+   return from `concrete_body`, for each word `256 + i` the bytes the run's memory holds at the
+   handler's `write_all` call over the extent the call writes, which must be the image's `site{i}`
+   object, read through a hardened symbol table, `ElfSymbols.table`, `ElfSymbols.placedNamed`,
+   `Arm64Claim.siteExtents`, and the invalid-word arm for the word after the last); a run-ready launch makes a return from `concrete_body` into the
+   site (`Arm64Claim.Reaches`, false under a model that admits no launch and for an image without
+   a stack demand); and at every return from `concrete_body` into the site (`Arm64Claim.BodyReturn`:
+   a machine step from an instruction inside the body's extent to the site, whatever the
+   instruction, not the program counter alone)
+   of every execution of the machine relation from the process's entry state, in every
+   environment whose launch Linux admits for the image (`Arm64Process.Admitted`: an arm64 profile
+   and a launch `LinuxEntry.Admissible` for the image's headers, so the initial memory holds the
+   loads' bytes at their pages; provisioned or not, stderr ready or not), `w0` is below 256 or
+   indexes that table (`Arm64Claim.ReturnWords`: `∀ env, Admitted file env → ∀ p q,
+   Arm64Run.Steps env.profile.pageSize (initialState file env) p → BodyReturn env.profile.pageSize
+   body ret p q → returnWord q < 256 ∨ returnWord q - 256 < lines`). Over every environment it
+   would be false of checked images: an environment Linux does not admit can place the vDSO over a
+   load the body reads (`ReturnControls.unrestricted_refuted`).
+   `Arm64Claim.returnWords_of_simulation` gives it from the table link `Arm64Claim.TableLinked`
+   and the body simulation `Arm64Claim.BodySimulation` at the image's call site: such a return
+   reached, and every return of every execution from an admitted launch matched by a reachable
+   return of the LCB body with the same word. The simulation is not proved:
+   the image's bytes come from the assembler and linker, which the theorem names as opaque tools
+   (`NativeTools`), and no relation between the native `concrete_body` and the LCB body exists yet.
+   Both are owed by milestone 3. On the committed images the kernel computes the call site, and on
+   the LCB images the dispatched table (four lines in the `trap` image, none in the `answer`
+   image); on those images a run-ready launch returns from the body into the site under the
+   registered policy (`ImageClaims.answerLcb_site_reached`, `trapLcb_site_reached`; the controls
+   `suppressed_unreached`, `undemanded_unreached` and `trapLcb_returnWords_tight`), and
+   `TableControls` refuses a redirected dispatch arm (Codex's round-6 probe), an overlapping, a
+   duplicated, a gapped, an undefined, a misplaced and an out-of-section `site` symbol, and a
+   handler that overwrites a line before writing it (`overwritten_refused`). For
+   an image the checker accepts, `noAbort` shows no execution reaches a UDF word; that says nothing
+   of the returned word.
+3. **Step 5: the process specification and its registration**
+   ([2026-12-11 ruling A](../decisions.md#decided-2026-12-11-image-process-spec-and-stack-provision)).
+   `Concrete/NativeImage/Arm64Process.lean` states the aarch64-linux process from the image's bytes
+   with its own little-endian reader, program-header walk, page mapping and initial state (none of
+   `Elf64.parseWith`, `Arm64Check` or the census decoder), stepping by the vendored machine's
+   `Arm64Svc.Step` and reading the observation from the exit status and stderr bytes.
+   `Arm64ProcessLink` proves that for every image the reference's decoder (`Elf64.parseWith` at an
+   admitted profile) accepts, the process starts in `Arm64Svc.ofEntry` of `LinuxEntry.entryState`
+   (`initial_eq`, `covered`) and has exactly the decoded machine's finite executions and runs
+   (`finite_iff`, `diverges_iff`). `ImageTheorem.nativeReference .aarch64Linux` registers it
+   (`Concrete/NativeImage/Reference.lean`, kept out of the executable's imports),
+   `aarch64LinuxPolicy` gives the launch predicates (`StackProvision`, `Admissible`, stderr
+   readiness), and `Arm64Claim.imageClaim` proves `ImageClaim.conditionalStack.proposition` for an
+   image `check` accepts, given a launch ready at the certificate's window, the window's bound by
+   the profile's image stack bound, and that the certificate's observation reads as the Slice 0
+   source semantics' observation of the program (`Slice0Source.Execution`, the semantics
+   `registered_refines` is stated against). The reading is a function (`Arm64Process.Reads.unique`),
+   so no uniqueness premise remains. The reference exists only at the aarch64-linux target, and the
+   registry entry carries its policy (`RegisteredReference`). An image-validated receipt binding
+   replays its claim through the registry (`ImageBindingReplays`, the conjunct
+   `ValidatedReceiptChecks` adds to `RegistryReceiptChecks`), and a replayed claim transports to the image step's
+   `Premises.SourceImageObservations` (`ImageClaim.sourceImageObservations`,
+   `ValidatedReceiptChecks.sourceImageObservations`). `ConcreteChecks.NativeImage.ImageClaims`
+   proves the claim for all four images on the production profile (8 MiB bound), with the source
+   program read by the registered frontend and its observation computed by the kernel, replays it
+   through the registry and exhibits the binding replay; its controls show the proved-stack claim
+   unavailable (P_stack_provision is residual), a policy that suppresses stderr readiness or launch
+   admission refused, and no claim on a target without a reference.
+   The production receipt producer `Receipt.issue` gives a traced build's receipt and its
+   evidence, the certificate the linked image's bytes determine, whose digest the binding records;
+   the checker `Receipt.checkReceipt` (sound: `Receipt.checkReceipt_sound`) consumes both and
+   decides the registered run, the native plan, the plan's trace check, the evidence (the image's
+   certificate), the replay over the traced image and the receipt (the one the build and the
+   evidence determine). The census issues and checks the receipts of the native runner's real
+   accepted builds of `answer.con` and `zero.con`, which it accepts; refuses the `answer` build
+   with the `zero` build's receipt at the receipt and with corrupted evidence at the evidence; and
+   refuses at the replay the `zero` build with the `answer` image linked and the `answer` build
+   with the `trap` image linked. `ConcreteChecks.NativeImage.ImageReceipt` proves the same verdicts
+   for every accepted trace with those images, with every conjunct but the replay holding, the
+   receipt checks refused under the image's evidence reader for every other evidence digest, and
+   refused when only the registry changes or the image has no stack demand.
+   Fidelity of the specification to a real Linux process is the residual premise
+   `P_process_fidelity`, separate from `P_isa`; the R-0505 owner
+   references the R-0754 row lists are re-pointed.
+4. **Trap images: resolved by stating the claim over the Slice 0 source semantics.** Each trap
+   image prints `concrete: trap: overflow at tests/slice0/trap.con:4:14 (site 2)`. Round 2's claim
+   was stated over the admitted evaluator, which numbers the trap by its admitted layout index
+   (site 0). The registered refinement is stated over `Slice0Source.Execution`, whose trap names
+   the structural diagnostic slot the compiler emits (2 for `trap.con`), so the claim now uses that
+   semantics and both trap images are claimed. No compiler or specification change was needed.
+   Readiness is at the image's stack demand: the profile's 8 MiB bound is above what any
+   launch's initial stack mapping provides under the model (which does not grow the stack on a
+   fault). Round 4 applies the [stack-demand ruling](../decisions.md#decided-2026-12-11-image-stack-demand)
+   everywhere: the target reference carries the demand the checker determines from the image bytes
+   (`TargetReference.stackDemand`, `Arm64Check.stackDemand`), `LaunchReady` and `RunReady` ask a
+   launch for it (so the driver-attested `ImagePremises` and R-0508's `SourceImageObservations`
+   are stated at it too), and the profile's bound bounds it separately (`ImageStackAdequate`,
+   `ImageClaim.proposition`).
+5. **Not covered by step 5.** `P_loader` stays residual: the checked claim is over
+   `platform.process`, not the `loaded` view, so the step does not discharge it. The specification
+   reuses the vendored syscall model (`Arm64Svc.Step`) and the launch model of `LinuxEntry`
+   (`stackPointer`, `stackBytes`, `Admissible`); its independence from the checker is in the reader,
+   the loading relation and the initial state, and `P_process_fidelity` covers the reused models'
+   fidelity. `aarch64LinuxPolicy.osLive` is `True`; OS liveness stays the residual `P_live`.
+   O-IW at the image is stated per registered output (item 2) and owed by milestone 3.
+6. **Kernel cost.** `check` on a certificate passed as `certify`'s unevaluated result recomputes
+   the certificate's fields at every lookup (a 30-step run took 75 s and 6.6 GB); the witnesses pin
+   each certificate as a literal and prove it equal to `certify`'s output. The witness module
+   builds in 40 s at 4.2 GB.
+
+### Milestone 3
+
+- **Per-program O-IW at the image**: prove, for every image a registered build links from a
+  registered output (`Premises.RegistryLCBHandoffs`), that the image has a call site
+  (`Arm64Claim.callSite`), that the rendered table is the one its return handler dispatches
+  (`Arm64Claim.TableLinked`), and that `Arm64Claim.BodySimulation` holds at the site (finding 2),
+  over the launches Linux admits for the image (`Arm64Process.Admitted`):
+  `TableLinked output build.image ∧ ∃ body ret, callSite build.image = some (body, ret) ∧
+  BodySimulation output input.project n build.image body ret`;
+  `Arm64Claim.returnWords_of_simulation` then gives `Arm64Claim.ImageReturnWords`.
+- **LLVM image equivalence (done-when (4), LLVM half).** Both images are checked by `check` with
+  their own certificates, so each has its own `RunsRefine`; what is owed is that the LLVM image
+  gets every conclusion the LCB image gets for every input, not only the one fixed input of
+  slice 0's tests. Plan: a relation between the two reference runs at the call and return of
+  `concrete_body` (equal `w0` at the return, equal memory outside each body's frame), proved by a
+  product walk that runs both reference states in lock step between those points with a per-image
+  certificate pair. `check` does not fix the body's returned word: `RunsRefine` states the
+  projected process observation (exit status and stderr), so for slice 0's input-free programs the
+  body equivalence still has to be proved as equality of the returned `w0` (or of the projected
+  observation at every input, once slice 1 adds inputs), from the two reference runs, not read off
+  the two certificates. The proof must cover the whole image (entry, runtime, stubs), not the body
+  alone, per the R-0754 row.
+- **Detached certificate format (done-when (3)).** A file per image beside the executable: a
+  version line; the binding fields: the SHA-256 of the image bytes, the target and profiles, the
+  backend, the route (checked or unchecked), and the digests of the source and of the project the
+  image was built from; for an LLVM image reached by equivalence, also the SHA-256 of the exact LCB
+  image and of the LCB certificate it rests on; then the `Certificate` fields one per line
+  (observation, window, bound, ending, then `address form` rows in visit order, forms in the
+  vendored assembly syntax). A Lean reader parses it into `Certificate` and refuses on any mismatch
+  (any binding digest, unknown form, duplicate address); `check` runs on the parsed value, so the
+  format adds no trust. Controls: a flipped byte in the image (digest), a reordered or missing row,
+  a certificate bound to another source, project, route, backend or target, and a transferred LLVM
+  certificate naming a different LCB image.

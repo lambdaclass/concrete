@@ -134,8 +134,9 @@ observations, not its traces, to the modeled process of a build's linked image.
 It takes as hypotheses source safety, the source-to-module behavioral
 correspondence that no theorem proves yet (ISS-0156) and the LLVM premises below
 at an `LLVMInput` carrier. It takes no build handoff, so it does not tie that
-carrier or image to the files a build writes. No production native reference
-instantiates the premises of either theorem.
+carrier or image to the files a build writes. The verifier's reference registry
+registers aarch64-linux only (`ImageTheorem.nativeReference`); no driver-attested
+build instantiates the premises of either theorem with it.
 The planned conditional claim applies to the exact linked `lcb.exe` or
 `llvm.exe` bytes produced by the build for its target (x86_64 Linux, AArch64
 Linux or Apple Silicon macOS), under the applicable named premises below.
@@ -239,6 +240,9 @@ declarations match Lean's environment.
   runtime entry and `P_trap_site` covers trap rendering on stderr.
 - `P_launch`, `P_image_stack` and `P_live` cover launch admission, stack
   availability and scheduling, and a fourth environment premise covers stderr and exit.
+  `P_stack_provision` covers the stack Linux provisions before an aarch64-linux image's
+  first instruction, which depends on the stack rlimit and the argument sizes; a checked
+  image's proved stack bound never discharges it.
   The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.
   Real OS fidelity remains an open assumption. On macOS, the release must name
   `dyld` and `libSystem` fidelity explicitly.

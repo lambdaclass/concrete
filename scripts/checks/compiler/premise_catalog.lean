@@ -6,6 +6,7 @@ import Concrete.Native.Build
 import ConcreteChecks.NativeBoundary
 import Concrete.NativeImage.Arm64Run
 import Concrete.NativeImage.Arm64Fidelity
+import Concrete.NativeImage.Arm64Process
 
 open Lean Elab Command Concrete.Premises Concrete.ImageTheorem Concrete.Certificate Concrete.Evidence
 
@@ -510,16 +511,17 @@ private def stackEvidence
     (conclusion : ∀ {Env : Type} {profile : Profile} {reference : TargetReference Env profile.target},
       NativeModels Env profile reference → ByteArray → Prop) : Prop :=
   ∀ {Env : Type} {profile : Profile} {reference : TargetReference Env profile.target}
-    {n : NativeModels Env profile reference} {path : String} {core : Concrete.Elab.Output}
-    {exe : ByteArray} {read : Digest .evidence → Prop → Prop} {digest : Digest .evidence},
-    Checked read digest (ImageClaim.provedStack.proposition n path core exe) → conclusion n exe
+    {n : NativeModels Env profile reference} {project : ConcreteSpec.Core.SourcePathSpan.Project}
+    {program : ConcreteSpec.Surface0.Program} {exe : ByteArray}
+    {read : Digest .evidence → Prop → Prop} {digest : Digest .evidence},
+    Checked read digest (ImageClaim.provedStack.proposition n project program exe) → conclusion n exe
 
 -- The same replay proves decoding, which is a different conclusion.
 private theorem replayDecodes {Env : Type} {profile : Profile}
     {reference : TargetReference Env profile.target} {n : NativeModels Env profile reference}
-    {path : String} {core : Concrete.Elab.Output} {exe : ByteArray}
-    {read : Digest .evidence → Prop → Prop} {digest : Digest .evidence}
-    (checked : Checked read digest (ImageClaim.provedStack.proposition n path core exe)) :
+    {project : ConcreteSpec.Core.SourcePathSpan.Project} {program : ConcreteSpec.Surface0.Program}
+    {exe : ByteArray} {read : Digest .evidence → Prop → Prop} {digest : Digest .evidence}
+    (checked : Checked read digest (ImageClaim.provedStack.proposition n project program exe)) :
     ∃ decoded, reference.decode exe = some decoded :=
   checked.1.1
 
@@ -528,6 +530,13 @@ private def readyStackAdequate {Env : Type} {profile : Profile}
     {reference : TargetReference Env profile.target} (n : NativeModels Env profile reference)
     (exe : ByteArray) : Prop :=
   ∀ env, LaunchReady n exe env → n.stackAdequate exe env profile.maxImageStackBytes
+
+-- A different proposition: round 3's, whose stack demand the witness chooses (zero satisfies it
+-- for every aarch64-linux image).
+private def chosenStackAdequate {Env : Type} {profile : Profile}
+    {reference : TargetReference Env profile.target} (n : NativeModels Env profile reference)
+    (exe : ByteArray) : Prop :=
+  ∃ stack ≤ profile.maxImageStackBytes, ∀ env, n.launchAdmitted exe env → n.stackAdequate exe env stack
 
 private def dischargeMatches (key : ExternalPremise) (proposition theoremName : Name) :
     CommandElabM Bool := do
@@ -760,7 +769,8 @@ private def matchesContract (type contract : Expr) : MetaM Bool :=
   Meta.withDefault <| Meta.isDefEq type contract
 
 private def commonValidated : List ExternalPremise :=
-  [.loader, .launch, .osLiveness, .stderrProgress, .isa, .buildOrchestration, .digestBinding]
+  [.loader, .stackProvision, .launch, .osLiveness, .stderrProgress, .isa, .processFidelity,
+    .buildOrchestration, .digestBinding]
 
 private def driverOnly : LoweringPath → List ExternalPremise
   | .llvm => [.llvmPrinter, .llvmModuleWellFormed, .llvmModuleSemantics, .llvmObject]
@@ -897,7 +907,8 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
   if ← locationExists env (image .loader).premise.id .external then
     throwError "external citation control accepted a runtime environment premise"
   unless runtimePremises.map Premise.id ==
-      ([.loader, .launch, .osLiveness, .stderrProgress, .isa] : List ExternalPremise).map
+      ([.loader, .stackProvision, .launch, .osLiveness, .stderrProgress, .isa, .processFidelity] :
+        List ExternalPremise).map
         (fun key => (image key).premise.id) do
     throwError "wrong runtime receipt premise inventory"
   for key in external do
@@ -921,6 +932,8 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
     throwError "discharge control accepted a theorem with a different conclusion"
   if ← dischargeMatches .imageStack ``readyStackAdequate ``ImageClaim.checkedStackAdequate then
     throwError "discharge control accepted the theorem against a different proposition"
+  if ← dischargeMatches .imageStack ``chosenStackAdequate ``ImageClaim.checkedStackAdequate then
+    throwError "discharge control accepted the theorem against a witness-chosen stack demand"
   if ← dischargeMatches .llvmPrinter stackProposition ``ImageClaim.checkedStackAdequate then
     throwError "discharge control accepted a stack theorem for the LLVM printer"
   for path in [LoweringPath.llvm, .lcbVerified, .lcbCompatibility] do

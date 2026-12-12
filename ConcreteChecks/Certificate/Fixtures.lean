@@ -73,12 +73,14 @@ def testOpenNodes : List EvidenceNode :=
 
 theorem testOpenNodes_eq : testOpenNodes =
     [⟨4, .external .loader, .openPremise ExternalPremise.loader.name, []⟩,
-     ⟨5, .external .launch, .openPremise ExternalPremise.launch.name, []⟩,
-     ⟨6, .external .osLiveness, .openPremise ExternalPremise.osLiveness.name, []⟩,
-     ⟨7, .external .stderrProgress, .openPremise ExternalPremise.stderrProgress.name, []⟩,
-     ⟨8, .external .isa, .openPremise ExternalPremise.isa.name, []⟩,
-     ⟨9, .external .buildOrchestration, .openPremise ExternalPremise.buildOrchestration.name, []⟩,
-     ⟨10, .external .digestBinding, .openPremise ExternalPremise.digestBinding.name, []⟩] := rfl
+     ⟨5, .external .stackProvision, .openPremise ExternalPremise.stackProvision.name, []⟩,
+     ⟨6, .external .launch, .openPremise ExternalPremise.launch.name, []⟩,
+     ⟨7, .external .osLiveness, .openPremise ExternalPremise.osLiveness.name, []⟩,
+     ⟨8, .external .stderrProgress, .openPremise ExternalPremise.stderrProgress.name, []⟩,
+     ⟨9, .external .isa, .openPremise ExternalPremise.isa.name, []⟩,
+     ⟨10, .external .processFidelity, .openPremise ExternalPremise.processFidelity.name, []⟩,
+     ⟨11, .external .buildOrchestration, .openPremise ExternalPremise.buildOrchestration.name, []⟩,
+     ⟨12, .external .digestBinding, .openPremise ExternalPremise.digestBinding.name, []⟩] := rfl
 
 /-! ### LCB fixtures
 
@@ -241,11 +243,11 @@ theorem lcbCertificateOf_spec {run : LCBRun} {assembly : String} {manifest : Opt
 
 def conditionalGraph (deps : List Nat) : List EvidenceNode :=
   testOpenNodes ++
-    [⟨11, .external .imageStack, .openPremise ExternalPremise.imageStack.name, []⟩,
-     ⟨12, .finalImage, .kernelChecked testEvidence, deps⟩]
+    [⟨13, .external .imageStack, .openPremise ExternalPremise.imageStack.name, []⟩,
+     ⟨14, .finalImage, .kernelChecked testEvidence, deps⟩]
 
 /-- Every dependency the final image of the conditional-stack graph needs. -/
-abbrev allDeps : List Nat := [0, 4, 5, 6, 7, 8, 9, 10, 11]
+abbrev allDeps : List Nat := [0, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
 
 /-- The image-validated receipt layer: the conditional-stack binding with its graph, whose final
 image depends on `deps`, its facts and its open premises. -/
@@ -273,8 +275,8 @@ theorem receiptFor_spec {c : PreLinkCertificate} {deps : List Nat} {r : Receipt}
 
 theorem conditionalPremisesLCB :
     ImageClaim.openPremises (lcbPath sampleProfile.target) .conditionalStack =
-      [.loader, .imageStack, .launch, .osLiveness, .stderrProgress, .isa, .buildOrchestration,
-        .digestBinding] := rfl
+      [.loader, .imageStack, .stackProvision, .launch, .osLiveness, .stderrProgress, .isa,
+        .processFidelity, .buildOrchestration, .digestBinding] := rfl
 
 /-- The image-validated receipt of an LCB certificate of the test build passes the graph checks:
 its final image depends on the frontend and on every open premise of its binding. -/
