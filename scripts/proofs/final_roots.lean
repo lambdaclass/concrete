@@ -194,13 +194,54 @@ def moduleDecls (env : Environment) (m : Name) : IO (Array (Name × ConstantInfo
 /-- Lines in `a` and not in `b`. -/
 def minus (a b : List String) : List String := a.filter (!b.contains ·)
 
+/-- What a run does: write the record of every check, check only the roots and the pinned
+statements (R, S, D; no checker), or rewrite the golden. -/
+inductive Mode
+  | record (path : System.FilePath)
+  | check
+  | update
+
+/-- The tools and the commit a record names. -/
+structure Tools where
+  lean4lean : String
+  conleche : String
+  nanoda : String
+  bwrap : String
+  sha : String
+  arch : String
+  toolchain : String
+  leanVersion : String
+  lakeVersion : String
+
+/-- The rootcheck shell's tools, and the commit: the record names one commit, so the checkout must
+be exactly that commit. -/
+def requireTools : IO Tools := do
+  let bwrap ← requireEnv "COMPARATOR_BWRAP"
+  unless ← System.FilePath.pathExists bwrap do throw (IO.userError s!"no sandbox at {bwrap}")
+  discard <| requireEnv "CONCRETE_GNU_TIME"
+  discard <| capture "prlimit" #["--version"]
+  let sha ← capture "git" #["rev-parse", "HEAD"]
+  let dirty ← capture "git" #["status", "--porcelain", "--untracked-files=no"]
+  unless dirty.isEmpty do
+    throw (IO.userError s!"the checkout differs from {sha}; commit before recording:\n{dirty}")
+  return { bwrap, sha
+           lean4lean := ← requireEnv "CONCRETE_LEAN4LEAN"
+           conleche := ← requireEnv "CONCRETE_CONLECHE"
+           nanoda := ← requireEnv "CONCRETE_NANODA"
+           arch := ← capture "uname" #["-sm"]
+           toolchain := (← IO.FS.readFile "lean-toolchain").trimAscii.toString
+           leanVersion := ← capture "lean" #["--version"]
+           lakeVersion := ← capture "lake" #["--version"] }
+
 def main (args : List String) : IO UInt32 := do
-  let (update, recordPath) ← match args with
-    | ["--update"] => pure (true, "")
-    | [path] => if path.startsWith "-" then pure (false, "") else pure (false, path)
-    | _ => pure (false, "")
-  if !update && recordPath.isEmpty then
-    IO.eprintln "usage: lake env lean --run scripts/proofs/final_roots.lean (RECORD | --update)"; return 2
+  let mode : Option Mode := match args with
+    | ["--update"] => some .update
+    | ["--check"] => some .check
+    | [path] => if path.startsWith "-" then none else some (.record path)
+    | _ => none
+  let some mode := mode
+    | IO.eprintln "usage: lake env lean --run scripts/proofs/final_roots.lean (RECORD | --check | --update)"
+      return 2
   let tally ← IO.mkRef ({} : Tally)
   let root ← IO.currentDir
   let tmp ← IO.FS.createTempDir
@@ -240,35 +281,19 @@ def main (args : List String) : IO UInt32 := do
       let sha := (← capture "sha256sum" #[out.toString]).splitOn " " |>.headD ""
       return s!"sha256\t{sha}\t{idx.length}" :: idx
 
-    if update then
+    let tools? ← match mode with
+      | .record _ => some <$> requireTools
+      | _ => pure none
+    let build ← IO.Process.output { cmd := "lake", args := #["build", "Concrete.FinalRoots"] }
+    unless build.exitCode == 0 do
+      throw (IO.userError s!"lake build Concrete.FinalRoots failed: {lastLines build.stdout 10}")
+    if let .update := mode then
       unless ← elaborate "Reference" do throw (IO.userError "the reference does not elaborate")
       let golden ← statements none
       IO.FS.writeFile goldenPath ("\n".intercalate golden ++ "\n")
       IO.println s!"wrote {goldenPath}: {golden.headD ""}"
       return 0
-
-    -- Required tools, from the rootcheck shell.
-    let lean4lean ← requireEnv "CONCRETE_LEAN4LEAN"
-    let conleche ← requireEnv "CONCRETE_CONLECHE"
-    let nanoda ← requireEnv "CONCRETE_NANODA"
-    let bwrap ← requireEnv "COMPARATOR_BWRAP"
-    discard <| requireEnv "CONCRETE_GNU_TIME"
-    discard <| capture "prlimit" #["--version"]
-    unless ← System.FilePath.pathExists bwrap do throw (IO.userError s!"no sandbox at {bwrap}")
-    -- The record names one commit, so the checkout must be exactly that commit.
-    let sha ← capture "git" #["rev-parse", "HEAD"]
-    let dirty ← capture "git" #["status", "--porcelain", "--untracked-files=no"]
-    unless dirty.isEmpty do
-      throw (IO.userError s!"the checkout differs from {sha}; commit before recording:\n{dirty}")
-    let arch ← capture "uname" #["-sm"]
-    let toolchain := (← IO.FS.readFile "lean-toolchain").trimAscii.toString
-    let leanVersion ← capture "lean" #["--version"]
-    let lakeVersion ← capture "lake" #["--version"]
-    let rev (dir : String) : IO String := return (← IO.FS.readFile (dir ++ "/rev")).trimAscii.toString
-    IO.println s!"=== final roots at {sha} on {arch} ==="
-    let build ← IO.Process.output { cmd := "lake", args := #["build", "Concrete.FinalRoots"] }
-    unless build.exitCode == 0 do
-      throw (IO.userError s!"lake build Concrete.FinalRoots failed: {lastLines build.stdout 10}")
+    if let some t := tools? then IO.println s!"=== final roots at {t.sha} on {t.arch} ==="
 
     IO.println "=== R: roots ==="
     let env ← importModules #[{ module := `Concrete.FinalRoots }] {}
@@ -307,6 +332,13 @@ def main (args : List String) : IO UInt32 := do
       if changed wMissing == expected && changed wAdded == expected then
         ok tally s!"D: {weakenedPredicate} weakened to `∨ True` changes exactly its golden line and the digest"
       else no tally s!"D: weakening {weakenedPredicate}: golden lines missing {changed wMissing}, added {changed wAdded}"
+
+    let some ⟨lean4lean, conleche, nanoda, bwrap, sha, arch, toolchain, leanVersion, lakeVersion⟩ := tools?
+      | let t ← tally.get
+        IO.println s!"PROOF-FINAL-ROOTS (R, S, D): PASS={t.pass} FAIL={t.fail}"
+        return if t.fail == 0 then 0 else 1
+    let .record recordPath := mode | return 2
+    let rev (dir : String) : IO String := return (← IO.FS.readFile (dir ++ "/rev")).trimAscii.toString
 
     IO.println "=== E: exports ==="
     let targets := (rootNames ++ standardAxioms ++ primitiveTargets ++ builtinTargets).toArray.map toString

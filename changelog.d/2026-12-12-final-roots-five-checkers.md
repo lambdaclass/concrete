@@ -5,11 +5,17 @@ premise catalog (the composed source-to-LCB theorem and its image step), each st
 proposition and proved by the catalog's theorem. `scripts/proofs/final_roots.lean` runs five checkers
 on them in the form each checks: `leanchecker` and lean4lean replay the roots' `.olean` import
 closure from an empty kernel environment, con-leche and nanoda check the roots' `leanexport` stream
-(first compared declaration by declaration with Lean's own), and `lake comparator`, sandboxed by
-`bwrap`, compares each root's statement with `scripts/proofs/final_roots/Reference.lean`, checks the
-standard axioms and replays the roots through Lean's kernel. A corrupted proof, a weakened statement
-and a nonstandard axiom are each refused by the checkers that target them. lean4lean, con-leche and
-nanoda are Nix derivations (`nix/checkers.nix`); `leanchecker` and the comparator come with the
-pinned Lean release. `.github/workflows/final-roots.yml` runs it on x86-64 and aarch64 runners and
-records each checker's version, time and peak RSS against the commit. R-0762 is met when both
-architectures' records pass; the cadence follows from their times.
+(qualified first by `external.sh`'s metadata and declaration-fidelity checks), and `lake comparator`,
+sandboxed by `bwrap`, compares each root's statement with `scripts/proofs/final_roots/Reference.lean`,
+checks the standard axioms and replays the roots through Lean's kernel. The reference's statement
+closure, every definition the statements name included, is pinned by
+`scripts/proofs/final_roots/reference.golden`, so a definition weakened in the checkout is refused
+even though the comparator would accept it; the per-PR proof job checks that golden. Negative
+controls (a weakened predicate, a corrupted proof, a weakened statement and a nonstandard axiom)
+must each be refused by every checker that targets them, for the reason it targets; a refusal
+counts only when the same checker accepts the honest roots in the same run. Each checker
+run is limited to 12 GiB of address space. lean4lean, con-leche and nanoda are Nix derivations
+(`nix/checkers.nix`); `leanchecker` and the comparator come with the pinned Lean release.
+`.github/workflows/final-roots.yml` runs it on x86-64 and aarch64 runners and records each checker's
+version, time and peak RSS against the commit. R-0762 is met when both architectures' records pass;
+the cadence follows from their times.
