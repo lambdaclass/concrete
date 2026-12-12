@@ -2133,6 +2133,8 @@ Concrete.Certificate.PinnedInvocation.mk.sizeOf_spec
 Concrete.Certificate.PreLinkCertificate.mk.inj	
 Concrete.Certificate.PreLinkCertificate.mk.injEq	propext
 Concrete.Certificate.PreLinkCertificate.mk.sizeOf_spec	
+Concrete.Certificate.ProductionProfile.eq_1	
+Concrete.Certificate.ProductionProfile.iff	propext
 Concrete.Certificate.ProjectMatches.ne	Classical.choice Quot.sound propext
 Concrete.Certificate.ProjectMatches.refused	Classical.choice Quot.sound propext
 Concrete.Certificate.Receipt.mk.inj	
@@ -2163,6 +2165,7 @@ Concrete.Certificate.SSAPassAdmitted.of_none	propext
 Concrete.Certificate.SSAPassAdmitted.payload	propext
 Concrete.Certificate.SelectedReceiptChecks.ssaPassCorrespondence	Classical.choice Quot.sound propext
 Concrete.Certificate.StillAccepted.brecOn	
+Concrete.Certificate.ToolPinsMatch.iff_resolved	Quot.sound propext
 Concrete.Certificate.factsFromEvidence_append	propext
 Concrete.Certificate.instDecidableEqBuildIdentity.decEq._proof_1	
 Concrete.Certificate.instDecidableEqBuildIdentity.decEq._proof_2	
@@ -2221,6 +2224,7 @@ Concrete.Certificate.instDecidableEqReplayCommand.decEq._proof_3
 Concrete.Certificate.instDecidablePayloadAdmitted._proof_1	propext
 Concrete.Certificate.instDecidablePayloadAdmitted._proof_2	propext
 Concrete.Certificate.instDecidablePayloadAdmitted._proof_3	propext
+Concrete.Certificate.instDecidableProductionProfile._proof_1	
 Concrete.Certificate.manifestSelection.eq_1	Classical.choice Quot.sound propext
 Concrete.Certificate.mem_external	propext
 Concrete.Certificate.projectMatches_standalone	Classical.choice Quot.sound propext
@@ -2971,6 +2975,7 @@ Concrete.Evidence.Produce.lcbRecord_check	Classical.choice Quot.sound propext
 Concrete.Evidence.Produce.lcbRecord_checkWith	Classical.choice Quot.sound propext
 Concrete.Evidence.Produce.lcbRecord_checkWith_fields	Classical.choice Quot.sound propext
 Concrete.Evidence.Produce.lcbRecord_check_fields	Classical.choice Quot.sound propext
+Concrete.Evidence.Produce.lcbRecord_check_profile	Classical.choice Quot.sound propext
 Concrete.Evidence.Produce.lcbRecord_checks	Classical.choice Quot.sound propext
 Concrete.Evidence.Produce.lcbRecord_spec	Classical.choice Quot.sound propext	+1 simp auxiliaries
 Concrete.Evidence.Produce.llvmCertificate.eq_1	Classical.choice Quot.sound propext
@@ -2980,6 +2985,9 @@ Concrete.Evidence.Produce.llvmReceipt_certificate	Classical.choice Quot.sound pr
 Concrete.Evidence.Produce.llvmReceipt_check	Classical.choice Quot.sound propext
 Concrete.Evidence.Produce.llvmReceipt_check_fields	Classical.choice Quot.sound propext
 Concrete.Evidence.Produce.llvmReceipt_spec	Classical.choice Quot.sound propext	+1 simp auxiliaries
+Concrete.Evidence.Produce.llvmRecord.eq_1	Classical.choice Quot.sound propext
+Concrete.Evidence.Produce.llvmRecord_check_profile	Classical.choice Quot.sound propext	+1 simp auxiliaries
+Concrete.Evidence.Produce.llvmRecord_checks	Classical.choice Quot.sound propext	+1 simp auxiliaries
 Concrete.Evidence.Produce.receipt.eq_1	Classical.choice Quot.sound propext
 Concrete.Evidence.Produce.receiptOf.eq_1	
 Concrete.Evidence.Produce.receiptOf_attested	Quot.sound propext

@@ -299,7 +299,7 @@ def Checks (i : BuildInputs) (r : Receipt) {slice : ConcreteSpec.StageInterface.
   IdentityChecks i.env i.input r.certificate.identity ∧
   ProjectMatches i.manifest r.certificate.identity.manifest r.certificate.identity.languageRules
     r.certificate.profile.maxSSAWork r.certificate.policyMaxStackBytes ∧
-  r.certificate.profile.maxImageStackBytes = Driver.productionImageStackBytes ∧
+  ProductionProfile r.certificate.profile r.certificate.tools ∧
   r.certificate.profile.target = i.target ∧
   r.certificate.loweringPath = lcbPath r.certificate.profile.target ∧
   Digest.shaList .bir (Canonical.encode bir) = some r.certificate.bir ∧
@@ -402,7 +402,7 @@ theorem Checks.iff_fields {i : BuildInputs} {r r' : Receipt} {slice : ConcreteSp
     {profile : Interfaces.Profile} {bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage slice) profile}
     {output : Interfaces.LCBInput profile} (checks : Checks i r bir output) (regraphs : Regraphs r r') :
     Checks i r' bir output ↔ ReceiptFieldChecks i.env i.native.executable r' .lcb := by
-  obtain ⟨⟨format, -, -, -, -⟩, -, -, identity, project, stackFixed, target, path, hbir, inputs, links, -⟩ :=
+  obtain ⟨⟨format, -, -, -, -⟩, -, -, identity, project, production, target, path, hbir, inputs, links, -⟩ :=
     checks
   obtain ⟨cert, sha⟩ := regraphs
   obtain ⟨_, _, ⟨_, _, _, _, _, _, _, _, _, _⟩, _, _, _, _, _, _, _⟩ := r
@@ -413,7 +413,7 @@ theorem Checks.iff_fields {i : BuildInputs} {r r' : Receipt} {slice : ConcreteSp
   · rintro ⟨⟨-, exe, -, commands, trust⟩, attested, graph, -, -, -, -, -, -, -, -, note⟩
     exact ⟨exe, commands, trust, attested, graph, note⟩
   · rintro ⟨exe, commands, trust, attested, graph, note⟩
-    exact ⟨⟨format, exe, sha, commands, trust⟩, attested, graph, identity, project, stackFixed, target, path,
+    exact ⟨⟨format, exe, sha, commands, trust⟩, attested, graph, identity, project, production, target, path,
       hbir, inputs, links, note⟩
 
 /-- **Refusal by a check.** The file of a receipt the checks refuse at every run's carriers is
@@ -586,14 +586,16 @@ theorem Checks.registry {i : BuildInputs} {r : Receipt}
     (handoff : PreLinkToolsMatch ctx tools r.certificate output build)
     (placed : NotePlaced format r.certificate r.certificateDigest .lcb build.image exe r.note) :
     RegistryReceiptChecks ctx tools format i.input i.manifest r sel bir output build exe :=
-  let ⟨envelope, _, graph, identity, project, stackFixed, _, lowering, birDigest, inputs, _, note⟩ := checks
-  registryReceiptChecks_of envelope graph identity project stackFixed lowering birDigest inputs note admitted ran
+  let ⟨envelope, _, graph, identity, project, production, _, lowering, birDigest, inputs, _, note⟩ := checks
+  registryReceiptChecks_of envelope graph identity project production.2.1 lowering birDigest inputs note admitted ran
     claim env_id reads handoff placed
 
 /-- **LCB replay soundness.** A passing check decodes the receipt file within the record limits to
 a receipt whose recorded claim selects an instance at the verifier's slice and route
-(`Driver.selectClaim`) and whose recorded target is the verifier's; that instance's run at the
-recorded profile gives a BIR carrier and output, on the verified LCB path of the verifier's target
+(`Driver.selectClaim`), whose recorded profile is the production profile of its target and SSA work
+limit with its tool pins (`ProductionProfile`, so the first conjunct of the tool handoff's
+`ToolPinsMatch` holds, `ToolPinsMatch.iff_resolved`) and whose recorded target is the verifier's;
+that instance's run at the recorded profile gives a BIR carrier and output, on the verified LCB path of the verifier's target
 the published body is the kernel's assembly of that output (`KernelBody`), and at every replay
 context the environment identifies, every native build the verifier read, and every native tools
 and note format under which the certificate passes the tool handoff and the note is placed, the
@@ -602,7 +604,8 @@ theorem sound {registry : ClaimRegistry} {i : Inputs} (passed : check registry i
     ∃ r, Records.receiptFile.readBounded Records.within i.receipt = some r ∧
     ∃ sel, Driver.selectClaim registry i.key
         ⟨Premises.RegistryLCBProfile r.certificate.profile, rfl⟩ r.certificate.claim = .ok sel ∧
-    Attested r ∧ r.certificate.profile.target = i.target ∧
+    Attested r ∧ ProductionProfile r.certificate.profile r.certificate.tools ∧
+    r.certificate.profile.target = i.target ∧
     ∃ bir output, KernelBody (lcbPath i.target) output i.bodyAssemblyFile ∧
       ∀ (ctx : ReplayContext), IdentityOf ctx i.env →
       ∀ (build : Premises.RegistryLCBBuild) (exe : ByteArray), ReadsBuild i.toBuildInputs build exe →
@@ -611,8 +614,8 @@ theorem sound {registry : ClaimRegistry} {i : Inputs} (passed : check registry i
         NotePlaced format r.certificate r.certificateDigest .lcb build.image exe r.note →
         RegistryReceiptChecks ctx tools format i.input i.manifest r sel bir output build exe := by
   obtain ⟨r, decoded, sel, selected, bir, output, ran, body, checks, admitted⟩ := check_sound passed
-  have ⟨_, attested, _, _, _, _, target, _⟩ := checks
-  exact ⟨r, decoded, sel, selected, attested, target, bir, output, body,
+  have ⟨_, attested, _, _, _, production, target, _⟩ := checks
+  exact ⟨r, decoded, sel, selected, attested, production, target, bir, output, body,
     fun _ env_id _ _ reads _ _ handoff placed =>
       checks.registry admitted ran (Driver.selectClaim_ok selected).2.2.1.symm env_id reads handoff placed⟩
 
@@ -708,7 +711,7 @@ def LLVMChecks (i : LLVMBuildInputs) (r : Receipt) {slice : ConcreteSpec.StageIn
   IdentityChecks i.env i.input r.certificate.identity ∧
   ProjectMatches i.manifest r.certificate.identity.manifest r.certificate.identity.languageRules
     r.certificate.profile.maxSSAWork r.certificate.policyMaxStackBytes ∧
-  r.certificate.profile.maxImageStackBytes = Driver.productionImageStackBytes ∧
+  ProductionProfile r.certificate.profile r.certificate.tools ∧
   r.certificate.profile.target = i.target ∧
   r.certificate.loweringPath = .llvm ∧
   Digest.shaList .bir (Canonical.encode bir) = some r.certificate.bir ∧
@@ -815,15 +818,15 @@ theorem LLVMChecks.iff_fields {i : LLVMBuildInputs} {r r' : Receipt}
     {output : Interfaces.LLVMInput profile} (checks : LLVMChecks i r bir output)
     (cert : r'.certificate = r.certificate) (digest : r'.certificateDigest = r.certificateDigest) :
     LLVMChecks i r' bir output ↔ ReceiptFieldChecks i.env i.native.executable r' .llvm := by
-  obtain ⟨⟨format, -, sha, -, -⟩, -, -, identity, project, stackFixed, target, path, hbir, inputs, links, -⟩ :=
+  obtain ⟨⟨format, -, sha, -, -⟩, -, -, identity, project, production, target, path, hbir, inputs, links, -⟩ :=
     checks
   constructor
   · rintro ⟨⟨-, exe, -, commands, trust⟩, attested, graph, -, -, -, -, -, -, -, -, note⟩
     exact ⟨exe, commands, trust, attested, graph, note⟩
   · rintro ⟨exe, commands, trust, attested, graph, note⟩
-    rw [← cert] at format sha identity project stackFixed target path hbir inputs links
+    rw [← cert] at format sha identity project production target path hbir inputs links
     rw [← digest] at sha
-    exact ⟨⟨format, exe, sha, commands, trust⟩, attested, graph, identity, project, stackFixed, target, path,
+    exact ⟨⟨format, exe, sha, commands, trust⟩, attested, graph, identity, project, production, target, path,
       hbir, inputs, links, note⟩
 
 /-- **Refusal by a check** (`check_refused`, for the LLVM term). -/
@@ -904,6 +907,8 @@ theorem registryLLVMPreLinkChecks_of {i : LLVMBuildInputs} {c : PreLinkCertifica
 
 /-- **LLVM replay soundness.** A passing check decodes the receipt file within the record limits
 to a receipt whose recorded claim selects an instance at the verifier's slice and route, whose
+recorded profile is the production profile with its tool pins (`ProductionProfile`, so
+`ToolPinsMatch` is exactly the resolution of the pins, `ToolPinsMatch.iff_resolved`), whose
 recorded target is the verifier's and whose recorded note digest, if any, is that of its expected
 note (`NoteDigest`); that instance's run at the LLVM profile the recorded profile selects gives a
 BIR carrier and output, and at every replay context the environment identifies and every native
@@ -914,7 +919,8 @@ theorem soundLLVM {registry : ClaimRegistry} {i : LLVMInputs} (passed : checkLLV
     ∃ r, Records.receiptFile.readBounded Records.within i.receipt = some r ∧
     ∃ sel, Driver.selectClaim registry i.key
         ⟨Premises.RegistryLLVMProfile r.certificate.profile, rfl⟩ r.certificate.claim = .ok sel ∧
-    Attested r ∧ r.certificate.profile.target = i.target ∧
+    Attested r ∧ ProductionProfile r.certificate.profile r.certificate.tools ∧
+    r.certificate.profile.target = i.target ∧
     NoteDigest r.certificate r.certificateDigest .llvm r.note ∧
     ∃ bir output,
       ∀ (ctx : ReplayContext), IdentityOf ctx i.env →
@@ -924,11 +930,11 @@ theorem soundLLVM {registry : ClaimRegistry} {i : LLVMInputs} (passed : checkLLV
         (ToolPinsMatch ctx r.certificate →
           RegistryLLVMPreLinkChecks ctx i.input i.manifest r.certificate sel bir output build) := by
   obtain ⟨r, decoded, sel, selected, bir, output, ran, checks, admitted⟩ := checkLLVM_sound passed
-  obtain ⟨envelope, attested, graph, identity, project, stackFixed, target, lowering, birDigest, inputs, links,
+  obtain ⟨envelope, attested, graph, identity, project, production, target, lowering, birDigest, inputs, links,
     note⟩ := checks
-  exact ⟨r, decoded, sel, selected, attested, target, note.digest, bir, output,
+  exact ⟨r, decoded, sel, selected, attested, production, target, note.digest, bir, output,
     fun ctx env_id build exe reads => ⟨envelope.envelope env_id reads.2.2.2, graph, admitted, fun pins =>
-      registryLLVMPreLinkChecks_of envelope.1 identity project stackFixed lowering birDigest inputs links ran
+      registryLLVMPreLinkChecks_of envelope.1 identity project production.2.1 lowering birDigest inputs links ran
         (Driver.selectClaim_ok selected).2.2.1.symm env_id reads pins⟩⟩
 
 /-! ## Refusal certificates -/

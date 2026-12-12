@@ -72,6 +72,40 @@ def ToolPinsMatch (ctx : ReplayContext) (c : PreLinkCertificate) : Prop :=
   ∀ pin ∈ c.tools, ∃ bytes, ctx.resolve pin.invocation = some bytes ∧
     Digest.sha .tool bytes = some pin.binary
 
+/-- **A production profile with its tool pins**: the profile `concrete build` records at its
+target and SSA work limit (`Driver.productionProfile`, with the plan's pins, `Native.Plan.profile`).
+Its BIR frame-slot bound is `Driver.productionBIRSlots`, its image stack bound
+`Driver.productionImageStackBytes`, and its tool invocations are exactly those the tool pins name,
+in order (the first conjunct of `ToolPinsMatch`). Every one of these is decided by the receipt
+alone. With the target and the SSA work limit, which the replay terms bind to the verifier's target
+and the project's selection, they fix the whole profile (`ProductionProfile.iff`). -/
+def ProductionProfile (profile : ImageTheorem.Profile) (tools : List PinnedInvocation) : Prop :=
+  profile.maxBIRSlots = Driver.productionBIRSlots ∧
+  profile.maxImageStackBytes = Driver.productionImageStackBytes ∧
+  tools.map (·.invocation) = profile.tools
+
+instance (profile : ImageTheorem.Profile) (tools : List PinnedInvocation) :
+    Decidable (ProductionProfile profile tools) :=
+  inferInstanceAs (Decidable (_ ∧ _ ∧ _))
+
+/-- **The profile is the production profile of its target and SSA work limit, with its pins.** -/
+theorem ProductionProfile.iff {profile : ImageTheorem.Profile} {tools : List PinnedInvocation} :
+    ProductionProfile profile tools ↔
+      profile = ⟨profile.target, Driver.productionBIRSlots, Driver.productionImageStackBytes,
+        profile.maxSSAWork, tools.map (·.invocation)⟩ := by
+  obtain ⟨target, slots, stack, work, invocations⟩ := profile
+  simp only [ProductionProfile, ImageTheorem.Profile.mk.injEq, true_and]
+  exact ⟨fun ⟨s, k, t⟩ => ⟨s, k, t.symm⟩, fun ⟨s, k, t⟩ => ⟨s, k, t.symm⟩⟩
+
+/-- **The tool pins' consistency is not left to the resolver**: at a production profile with its
+pins, `ToolPinsMatch` is exactly that the context resolves each pin to bytes with the pinned digest;
+its first conjunct holds. -/
+theorem ToolPinsMatch.iff_resolved {ctx : ReplayContext} {c : PreLinkCertificate}
+    (production : ProductionProfile c.profile c.tools) :
+    ToolPinsMatch ctx c ↔ ∀ pin ∈ c.tools, ∃ bytes, ctx.resolve pin.invocation = some bytes ∧
+      Digest.sha .tool bytes = some pin.binary :=
+  ⟨fun pins => pins.2, fun resolved => ⟨production.2.2, resolved⟩⟩
+
 /-- IDs are global. Strictly backward references within the combined graph prove
 acyclicity; upstream evidence can reference only other upstream nodes. -/
 def OrderedGraph (graph : List EvidenceNode) : Prop :=

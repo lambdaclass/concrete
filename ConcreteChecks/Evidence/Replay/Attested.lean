@@ -142,7 +142,7 @@ example : (oldFormat.map fun r => unselected r.certificate.profile r.certificate
 
 -- **Receipt envelope.** At the run the receipt was recorded from, the checks (`Replay.Checks`) decide
 -- it exactly as its envelope's do (`Produce.lcbRecord_checks`: every other check holds of it, its
--- claim-dependent evidence digests included), and the envelope refuses it at its format check
+-- claim-dependent evidence digests and its production profile included), and the envelope refuses it at its format check
 -- (`Replay.EnvelopeChecks`: the claim's format is the library's). The assertion reads no selection.
 example : oldFormatChecks = (oldFormat.map fun r => decide (Replay.EnvelopeChecks env native.executable r)) ∧
     (oldFormat.map fun r => decide (Replay.EnvelopeChecks env native.executable r)) = some false := by
@@ -152,16 +152,17 @@ example : oldFormatChecks = (oldFormat.map fun r => decide (Replay.EnvelopeCheck
   unfold oldFormat at produced
   rw [eval] at produced
   have checks : Replay.Checks (build .checked .aarch64Macos bodyFile) r c.bir c.output ↔
-      Replay.EnvelopeChecks env native.executable r :=
+      Replay.EnvelopeChecks env native.executable r ∧ ProductionProfile (profile .aarch64Macos) [] :=
     Produce.lcbRecord_checks (i := build .checked .aarch64Macos bodyFile) (profile := profile .aarch64Macos) rfl
-      claimFor_format.2.2 rfl produced
+      claimFor_format.2.2 produced
   have refused : ¬ Replay.EnvelopeChecks env native.executable r := fun envelope => by
     have format : r.certificate.claim.format = Records.format := envelope.1
     rw [(Produce.lcbRecord_certificate produced).1, oldFormat_recorded.1] at format
     exact absurd format (by decide)
   unfold oldFormatChecks
   rw [eval, produced, recorded, Option.map_some, Option.map_some]
-  exact ⟨congrArg some (decide_eq_decide.mpr checks), congrArg some (decide_eq_false refused)⟩
+  exact ⟨congrArg some (decide_eq_decide.mpr (checks.trans (and_iff_left ⟨rfl, rfl, rfl⟩))),
+    congrArg some (decide_eq_false refused)⟩
 
 /-! ## The replay environment -/
 

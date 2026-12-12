@@ -184,7 +184,7 @@ theorem recordFor_check {route : Interfaces.Route} {target : Backend.LCB.Target}
   rw [eval]
   rw [← ssaFieldsOf_other (passes := sel.inst.passes sel.profile) c (by unfold key; exact (by decide : ConcreteSpec.StageInterface.slice0 ≠ ConcreteSpec.StageInterface.sliceOne))] at recorded
   exact Produce.lcbRecord_check (i := build route target body) selected sparse rfl (claimFor_format_of route)
-    claimFor_format.2.2 rfl recorded within
+    claimFor_format.2.2 ⟨rfl, rfl, rfl⟩ recorded within
 
 /-- A recorded receipt records the claim of its route and the profile of its target. -/
 theorem recordFor_certificate {route : Interfaces.Route} {target : Backend.LCB.Target} {body : ByteArray}
