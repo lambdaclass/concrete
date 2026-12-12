@@ -172,8 +172,9 @@ def check (start : List Name) (project : Name → Bool := isProject) (exempt : L
       unless params.isEmpty do
         throwError "front-end fallback ban: the exemption {n} takes arguments, so it may depend on the input"
     | _ => throwError "front-end fallback ban: the exemption {n} has no compiled body"
+  let route (n : Name) : String := " → ".intercalate ((pathTo parent n).map toString)
   if let some bad := nodes.find? isPanic then
-    throwError "front-end fallback ban: a panic is reachable: {" → ".intercalate ((pathTo parent bad).map toString)}"
+    throwError "front-end fallback ban: a panic is reachable: {route bad}"
   for n in nodes do
     -- A `_closed_N` declaration is a closed value the compiler extracted and may share between
     -- definitions by common subexpressions (`.literal false` and `Test`'s derived default); it
@@ -184,7 +185,7 @@ def check (start : List Name) (project : Name → Bool := isProject) (exempt : L
     if isInhabitedInstance info then continue
     let some value := info.value? (allowOpaque := true) | continue
     if value.getUsedConstants.contains ``Inhabited.default then
-      throwError "front-end fallback ban: {k} returns a default fallback, reached by {" → ".intercalate ((pathTo parent n).map toString)}"
+      throwError "front-end fallback ban: {k} returns a default fallback, reached by {route n}"
 
 /-- `#frontend_fallback_ban [n, ...]` runs the check from the named roots, counting the
 controls' own namespace as project code. -/

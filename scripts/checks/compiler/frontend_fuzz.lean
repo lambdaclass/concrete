@@ -705,7 +705,8 @@ def runCampaign (o : Options) (fixtures : Array (String × Bytes))
         let (y, r'') := m.apply r' x
         x := y; r := r''; names := names.push m.name
       s := { s with rng := r }
-      pure { base with source := x, label := s!"{base.label}+{"+".intercalate names.toList}" }
+      let joined := "+".intercalate names.toList
+      pure { base with source := x, label := s!"{base.label}+{joined}" }
     if (index + 1) % 25 == 0 then
       IO.eprintln s!"frontend-fuzz progress {index + 1}/{total}"
       (← IO.getStderr).flush
