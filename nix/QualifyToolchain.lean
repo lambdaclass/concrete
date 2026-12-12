@@ -197,17 +197,12 @@ private def checkOfJson (j : Json) : Except String (String × Check) := do
 
 /-! ## Journal: resumable checks across invocations -/
 
-/-- Checked derivations from earlier invocations for the same toolchain derivation. A final line
-without its line feed (an interrupted write) is dropped and that derivation is checked again; any
-other malformed line is refused. -/
-private def readJournal (dir : FilePath) (toolchain : String) :
-    IO (Std.HashMap String Check) := do
+/-- Checked derivations from earlier invocations on this host. A derivation path determines its
+build, so a result stays valid for every toolchain whose closure contains it. A final line without
+its line feed (an interrupted write) is dropped and that derivation is checked again; any other
+malformed line is refused. -/
+private def readJournal (dir : FilePath) : IO (Std.HashMap String Check) := do
   IO.FS.createDirAll dir
-  let stamp := dir / "toolchain"
-  if ← stamp.pathExists then
-    ensure ((← IO.FS.readFile stamp) == toolchain ++ "\n")
-      s!"journal {dir} belongs to another toolchain derivation"
-  else IO.FS.writeFile stamp (toolchain ++ "\n")
   let mut done := {}
   for entry in ← dir.readDir do
     unless entry.fileName.endsWith ".jsonl" do continue
@@ -590,7 +585,7 @@ def record (o : Options) : IO UInt32 := do
   let invalid ← invalidPaths allOutputs
   let infos ← pathInfos (allOutputs.filter (!invalid.contains ·))
   -- Rebuild every derivation that is not fixed-output and whose outputs are valid.
-  let done ← readJournal o.journal toolchainDrv
+  let done ← readJournal o.journal
   let pending := ds.filter fun d =>
     !d.fixed && !done.contains d.drv && d.outputs.all (!invalid.contains ·)
   let pending := match o.maxChecks with

@@ -183,9 +183,10 @@ outside any Nix build, from a clean checkout; it evaluates the flake at the chec
   each other and each image with the committed one. Programs the CLI refuses (the unchecked-route
   `trap.con`) have their images compared with the committed ones by the policy check instead.
   `--jobs` rebuilds run at once with `--cores` cores each (default 2 × 4). Each finished rebuild is
-  appended to the journal (`RECORD.journal` by default), so an interrupted run resumes; a journal
-  of another toolchain derivation is refused, and so is a malformed line other than a final line
-  cut short, which is checked again. `--max-checks` bounds the rebuilds of one invocation; the rest
+  appended to the journal (`RECORD.journal` by default), keyed by derivation path, which
+  determines the build, so an interrupted run resumes and a later commit reuses the results for
+  derivations it shares; a journal is only valid on the host that wrote it. A malformed line other
+  than a final line cut short (which is checked again) is refused. `--max-checks` bounds the rebuilds of one invocation; the rest
   stay `not-run`. Exit 0: complete, no finding; 1: findings; 2: incomplete.
 - `compare FIRST.json SECOND.json` refuses records of different commits, systems or toolchain
   derivations and two records of one machine, then lists as findings every output whose NAR hash
