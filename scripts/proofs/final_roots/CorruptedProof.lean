@@ -1,4 +1,5 @@
 import Concrete.Premises.Statements
+import Concrete.Slice0EndToEnd
 import Lean.Elab.Command
 
 /-!
@@ -6,9 +7,12 @@ import Lean.Elab.Command
 
 The source-to-LCB root, added to the environment WITHOUT kernel checking (`debug.skipKernelTC`), with
 the producer's proof of the image root (`Concrete.Slice0EndToEnd.registered_lcb_image`) as its value.
-The two statements are different propositions, neither definitionally equal to the other, so every
-proof checker must refuse this declaration. The image root is the real one. Every other declaration
-is the checked library's, so a refusal can only be this declaration's.
+The two statements are different propositions, neither definitionally equal to the other (their
+first binders range over different inductive types), so every proof checker must refuse this
+declaration. The image root is the real one. This is the `.olean` form of the control, for the
+checkers that replay `.olean` files (`leanchecker --fresh`, `lean4lean --fresh`), which name the
+declaration they refuse; the stream checkers get the honest stream with one root's proof swapped
+instead (`export_inventory.py swap`), which differs from the accepted stream only there.
 -/
 
 set_option debug.skipKernelTC true in
