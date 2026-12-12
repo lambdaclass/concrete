@@ -39,11 +39,15 @@ table verification runs. The check generates each access's bound obligation from
 definition itself: for all its parameters and every binder enclosing the access, the index is below
 the array's size, where the parameter of a `List.map`, `List.flatMap` or `Array.map` comes with the
 hypothesis that it is an element of the iterated collection. `Concrete.Driver.factChecks_bound` and
-`cellChecks_bound` state exactly those obligations, so each index is in bounds at every evaluation;
-an equation, an alias of the same read, an extra hypothesis, `False` or one input cannot stand in
-for them. Each admission names the exact compiled declarations making the call and refuses code
-that enters them through a specialization the compiler shares with another definition. It has
-controls for every condition it checks, the round-3 reviews' probes among them.
+`cellChecks_bound` state exactly those obligations, so each index is in bounds at every evaluation
+of that access; an equation, an alias of the same read, an extra hypothesis, `False` or one
+input cannot stand in for them. Each admission names the exact compiled declarations making the call and refuses code
+that enters them through a specialization the compiler shares with another definition. That each
+named call is the bounded access itself follows by elimination: the site's compiled code is its
+value (no `@[implemented_by]`, `@[csimp]` or `@[extern]` replacement), and the site's whole kernel
+closure (every definition its value names, of any module, with their compiled replacements) has no
+other `!` access, so no inlined or specialized helper brings another one. It has controls for every
+condition it checks, the round-3 and round-4 reviews' probes among them.
 
 The theorem-chain gate registers the byte roots (`ChainEntry.bytes`). It compares each one with a
 contract it writes itself over the bytes the CLI reads. It requires `selectBuild`, and each of

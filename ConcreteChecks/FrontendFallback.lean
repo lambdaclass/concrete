@@ -1,5 +1,7 @@
 import Lean.Elab.Command
 import Lean.Compiler.IR.CompilerM
+import Lean.Compiler.ImplementedByAttr
+import Lean.Compiler.CSimpAttr
 import Concrete.Driver.BytesFront
 
 /-!
@@ -46,16 +48,26 @@ access's bound obligation, which the check generates from the definition itself 
 for all of the definition's parameters and every binder enclosing the access, the index is valid
 for the collection (for an array, below its size), where a binder that is the function parameter
 of `List.map`, `List.flatMap` or `Array.map` comes with the hypothesis that it is an element of
-the iterated collection and no other binder comes with any. So the theorem establishes the bound
-at every evaluation of the access, and no equation, alias, hypothesis or single instance can stand
-in for it. Every other calling edge of a panic stays refused. The check fails if a named call is
-not reached, if a named declaration does not call the callee exactly once or is not compiled from
-the definition, if other code enters code compiled from the definition that reaches a named
-declaration other than through the definition's own declarations (a specialization the compiler shares with another definition, which
-would run the access on that definition's arguments), if the definition has other than one `getElem!` access, or if the theorem does not
-state that obligation. The production bounds' axioms are pinned with every `Concrete` theorem's
-(`scripts/proofs/axioms.sh`). Nothing else is exempt; closed values are walked like any
-declaration.
+the iterated collection and no other binder comes with any. So the theorem states the bound at
+every evaluation of the site's access that `iterations`' reading covers, and no equation, alias,
+hypothesis or single instance can stand in for it. That a named declaration's one call is that
+access is established by elimination: the site's compiled code is its value (no
+`@[implemented_by]`, `@[csimp]` replacement or `@[extern]` on the site), and the site's kernel
+closure (`siteAccesses`: every definition of any module its value names, transitively, with their
+`@[implemented_by]` implementations and `@[csimp]` replacements, theorems excluded) has no `!`
+access but that one, so no `@[inline]` helper or library function the compiler inlines or
+specializes into a declaration compiled from the site brings another. The check trusts that the
+compiler builds a site's declarations from that closure only (the compiler's built-in native
+implementations aside, whose panicking accessors carry a `!` in their names). Every other calling
+edge of a panic stays refused. The check fails if a named call is not reached, if a named
+declaration does not call the callee exactly once or is not compiled from the definition, if other
+code enters code compiled from the definition that reaches a named declaration other than through
+the definition's own declarations (a specialization the compiler shares with another definition,
+which would run the access on that definition's arguments), if the definition is compiled from
+other code than its value, if the definition has other than one `getElem!` access or its kernel
+closure any other `!` access, or if the theorem does not state that obligation. The production
+bounds' axioms are pinned with every `Concrete` theorem's (`scripts/proofs/axioms.sh`). Nothing
+else is exempt; closed values are walked like any declaration.
 
 Outside the roots: the diagnostic renderer (`Concrete.Refusal.render`) and the driver's refusal
 conversion (`Concrete.Driver.Failure.toRefusal`) reach panics inside the Lean core's
@@ -68,13 +80,19 @@ returns `default`, one using a zero-argument constant that is `default`, and one
 out-of-bounds read are each refused, naming the path; a total definition passes. Two admissions
 pass: an access at a bound the definition's callers prove (a parameter) and an access at each
 element of the list a `List.map` iterates over. The exception's conditions (a caller named,
-reached, called once, compiled from its definition, not entered through a shared specialization, a
-theorem, stating the access's obligation) each refuse a planted exception violating only that one.
-The last includes the round-3 reviews' probes: an equation of an unguarded access under a
-hypothesis its callers never prove, the bound under such a hypothesis, a reflexive equation, an
-equation under `False`, an equation at the one input where the read is out of bounds, an equation
-to another definition doing the same unchecked read, and an equation whose right side writes the
-fallback value out; and a true bound of another list than the one the access iterates over.
+reached, called once, compiled from its definition, not entered through a shared specialization,
+the definition compiled from its value (one control each for `@[implemented_by]` and
+`@[csimp]`; an `@[extern]` site has none), no other `!` access in its kernel closure, a theorem,
+stating the access's obligation) each refuse a planted exception violating only that one. The
+kernel-closure condition's controls are the round-4 review's probe: an `@[inline]` helper's
+unchecked `xs[0]!` inlined into the site's own declaration, which the admission would cover with
+the bound of the site's iteration; and the same through a `@[specialize]` helper's copy
+specialized at the site. The obligation condition's controls include the round-3 reviews' probes:
+an equation of an unguarded access under a hypothesis its callers never prove, the bound under
+such a hypothesis, a reflexive equation, an equation under `False`, an equation at the one input
+where the read is out of bounds, an equation to another definition doing the same unchecked read,
+and an equation whose right side writes the fallback value out; and a true bound of another list
+than the one the access iterates over.
 -/
 
 open Lean Elab Command
@@ -293,13 +311,63 @@ partial def obligations (args : Array Expr) (e : Expr) (binders : Array (Expr ×
   | .mdata _ b | .proj _ _ b => obligations args b binders acc
   | _ => return acc
 
+/-- The `!` accesses of an expression and the constants it names otherwise. An access is a
+`getElem!` application (`coll[i]!`; of its arguments only the collection and the index are walked,
+not the instance implementing it) or a named panic or `!` accessor (`isPanic`), which is not
+walked into either. -/
+partial def accessesIn (e : Expr) (st : Array String × Array Name) : Array String × Array Name :=
+  match e with
+  | .app .. =>
+    let xs := e.getAppArgs
+    if e.isAppOfArity ``GetElem?.getElem! 8 then
+      accessesIn xs[7]! (accessesIn xs[6]! (st.1.push "getElem!", st.2))
+    else xs.foldl (fun st a => accessesIn a st) (accessesIn e.getAppFn st)
+  | .const c _ => if isPanic c then (st.1.push c.toString, st.2) else (st.1, st.2.push c)
+  | .lam _ t b _ | .forallE _ t b _ => accessesIn b (accessesIn t st)
+  | .letE _ t v b _ => accessesIn b (accessesIn v (accessesIn t st))
+  | .mdata _ b | .proj _ _ b => accessesIn b st
+  | _ => st
+
+/-- The `!` accesses (`accessesIn`) in the kernel closure of `site`, each with the definition
+written in: every definition, of any module, that `site`'s value names, transitively, including
+`@[inline]` helpers and the Lean core's definitions, together with the code that replaces one in
+compiled code (its `@[implemented_by]` implementation, its `@[csimp]` replacement). Theorems are
+not walked. This is the code the compiler can inline or specialize into a declaration compiled
+from `site`; an `@[extern]` function's native code is not walked (one that panics carries a `!`
+in its name). -/
+def siteAccesses (env : Environment) (site : Name) : Array (Name × String) := Id.run do
+  let csimp := (Compiler.CSimp.ext.getState env).map
+  let mut seen : NameSet := ({} : NameSet).insert site
+  let mut queue := #[site]
+  let mut found : Array (Name × String) := #[]
+  let mut i := 0
+  while h : i < queue.size do
+    let k := queue[i]
+    i := i + 1
+    let some info := env.find? k | continue
+    if info matches .thmInfo _ then continue
+    let (accesses, named) := match info.value? (allowOpaque := true) with
+      | some v => accessesIn v (#[], #[])
+      | none => (#[], #[])
+    found := found ++ accesses.map (k, ·)
+    let replaced := (Compiler.getImplementedBy? env k).toArray ++
+      ((csimp.find? k).map (·.toDeclName)).toArray
+    for c in replaced ++ named do
+      unless seen.contains c do
+        seen := seen.insert c
+        queue := queue.push c
+  return found
+
 open Meta in
 /-- The conditions on an admitted access: its named callers are reached, each calls the callee
 once and is compiled from the site, and code compiled from the site that reaches a named caller is
-entered from other code only through the site's own declarations; the site's definition has exactly one `getElem!` access; and
-the bound is a theorem whose statement is that access's bound obligation (`obligations`),
-generated here from the site's own definition. The production bounds are theorems of `Concrete`,
-whose axioms `scripts/proofs/axioms.sh` pins to the standard three. -/
+entered from other code only through the site's own declarations; the site's compiled code is its
+value (no `@[implemented_by]`, `@[csimp]` replacement or `@[extern]`); the site's definition has
+exactly one `getElem!` access and its kernel closure (`siteAccesses`) no other `!` access, so the
+one call each named caller makes is that access, not one a helper or a library function inlined or
+specialized into it; and the bound is a theorem whose statement is that access's bound obligation
+(`obligations`), generated here from the site's own definition. The production bounds are theorems
+of `Concrete`, whose axioms `scripts/proofs/axioms.sh` pins to the standard three. -/
 def checkAccess (nodes : Array Name) (a : BoundedAccess) : MetaM (Except String Unit) := do
   let env ← getEnv
   if a.callers.isEmpty then return .error s!"the admitted access in {a.site} names no caller"
@@ -329,9 +397,17 @@ def checkAccess (nodes : Array Name) (a : BoundedAccess) : MetaM (Except String 
           return .error s!"{m} enters {n}, compiled from {a.site}, other than through {a.site}"
   let some (.defnInfo site) := env.find? a.site
     | return .error s!"the admitted access's site {a.site} is not a definition"
+  if (Compiler.getImplementedBy? env a.site).isSome ||
+      (Compiler.CSimp.ext.getState env).map.contains a.site || isExtern env a.site then
+    return .error s!"the admitted access's site {a.site} is compiled from other code than its value"
   let found ← lambdaTelescope site.value fun args body => obligations args body #[] #[]
   let #[obligation] := found
     | return .error s!"{a.site} has {found.size} getElem! accesses, not one"
+  let accesses := siteAccesses env a.site
+  unless accesses.size == 1 do
+    let others := accesses.erase (a.site, "getElem!")
+    return .error s!"{a.site} reaches other ! accesses than its own: \
+      {others.toList.map fun (k, x) => s!"{x} in {k}"}"
   let some (.thmInfo t) := env.find? a.bound
     | return .error s!"the admitted access's bound {a.bound} is not a theorem"
   unless ← isDefEq t.type obligation do
@@ -615,5 +691,66 @@ def admission (site bound : Name) (caller : Name := site) : BoundedAccess :=
 #guard_msgs in
 #eval show CoreM Unit from check [``plantedIndex] controlProject
   [admission ``plantedIndex ``plantedIndex_written]
+
+/-! Claude's round-4 probe: an `@[inline]` helper's unchecked `xs[0]!`, inlined into the site's own
+compiled declaration, whose one call to the accessor the admission would cover with the bound of
+the site's own access (the iteration's `xs[i]!`). `inlinedSite #[]` panics. Every other condition
+holds: each named caller calls the accessor once and is compiled from the site, the site's value
+has one `getElem!`, and `inlinedSite_bound` states its obligation. The same with a
+`@[specialize]` helper, whose copy specialized at the site is named after it. -/
+
+@[inline] def inlinedHelper (xs : Array Nat) : Nat := xs[0]!
+
+def inlinedSite (xs : Array Nat) : List Nat :=
+  (List.range xs.size).map (fun i => xs[i]! + 7) ++ [inlinedHelper xs]
+
+theorem inlinedSite_bound (xs : Array Nat) : ∀ i, i ∈ List.range xs.size → i < xs.size :=
+  fun _ h => List.mem_range.mp h
+
+@[specialize] def specializedHelper (f : Nat → Nat) (xs : Array Nat) : Nat := f xs[0]!
+
+def specializedSite (xs : Array Nat) : List Nat :=
+  (List.range xs.size).map (fun i => xs[i]! + 9) ++ [specializedHelper (· * 3) xs]
+
+theorem specializedSite_bound (xs : Array Nat) : ∀ i, i ∈ List.range xs.size → i < xs.size :=
+  fun _ h => List.mem_range.mp h
+
+/-- error: front-end fallback ban: ConcreteChecks.FrontendFallback.inlinedSite reaches other ! accesses than its own: [getElem! in ConcreteChecks.FrontendFallback.inlinedHelper] -/
+#guard_msgs in
+#eval show CoreM Unit from check [``inlinedSite] controlProject
+  [{ admission ``inlinedSite ``inlinedSite_bound with
+     callers := [``inlinedSite, `List.mapTR.loop._at_ ++ ``inlinedSite ++ `spec_0] }]
+
+/-- error: front-end fallback ban: ConcreteChecks.FrontendFallback.specializedSite reaches other ! accesses than its own: [getElem! in ConcreteChecks.FrontendFallback.specializedHelper] -/
+#guard_msgs in
+#eval show CoreM Unit from check [``specializedSite] controlProject
+  [{ admission ``specializedSite ``specializedSite_bound with
+     callers := [``specializedHelper ++ `_at_ ++ ``specializedSite ++ `spec_1,
+                 `List.mapTR.loop._at_ ++ ``specializedSite ++ `spec_0] }]
+
+/-- `plantedBounded` without the access, made its compiled code below: the admission's obligation
+comes from `plantedBounded`'s value, which then is not the code that runs. -/
+def plantedBoundedChecked (xs : Array Nat) (i : Nat) (h : i < xs.size) : Nat := xs[i] + 1
+
+/-- error: front-end fallback ban: the admitted access's site ConcreteChecks.FrontendFallback.plantedBounded is compiled from other code than its value -/
+#guard_msgs in
+#eval show CoreM Unit from withoutModifyingEnv do
+  modifyEnv fun env => (Compiler.implementedByAttr.setParam env ``plantedBounded
+    ``plantedBoundedChecked).toOption.getD env
+  check [``plantedBounded] controlProject
+    [admission ``plantedBounded ``plantedBounded_bound (``plantedBounded ++ `_redArg)]
+
+/-- `plantedBounded` and `plantedBoundedChecked` are equal, so `plantedBoundedChecked` can be made
+`plantedBounded`'s `@[csimp]` replacement below. -/
+theorem plantedBounded_eq_checked : @plantedBounded = @plantedBoundedChecked := by
+  funext xs i h
+  simp [plantedBounded, plantedBoundedChecked, getElem!_pos, h]
+
+/-- error: front-end fallback ban: the admitted access's site ConcreteChecks.FrontendFallback.plantedBounded is compiled from other code than its value -/
+#guard_msgs in
+#eval show CoreM Unit from withoutModifyingEnv do
+  Compiler.CSimp.add ``plantedBounded_eq_checked .global
+  check [``plantedBounded] controlProject
+    [admission ``plantedBounded ``plantedBounded_bound (``plantedBounded ++ `_redArg)]
 
 end ConcreteChecks.FrontendFallback
