@@ -422,8 +422,8 @@ bytes or `absent` (`Certificate.BuildIdentity.manifest`), the effective version
 (`Certificate.BuildIdentity.languageRules`) and the limit (`ImageTheorem.Profile.maxSSAWork`), and
 replay binds all three to the same resolver on the replayed manifest (`Certificate.ProjectMatches`).
 The registered entry re-entry fixture
-accepts at 12,976 ticks and reports the first excess attempt when limited
-to 12,975. [Budget regression](../../scripts/checks/compiler/ssa_work_budget.sh)
+accepts at 12,819 ticks and reports the first excess attempt when limited
+to 12,818. [Budget regression](../../scripts/checks/compiler/ssa_work_budget.sh)
 
 The checker groups checked adds by function. It indexes per-local frame
 lookups, CFG block lookups, and adjacency. Reachability follows indexed
