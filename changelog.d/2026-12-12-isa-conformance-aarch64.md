@@ -25,3 +25,8 @@ of the 34 subset forms is counted on the vectors that agree. The vendored decode
 defined non-canonical logical-immediate rotations; the premise excludes them by name. Upstream's own tests for the model
 were audited and partly rerun (`docs/slice0/isa-conformance.md`). The wrong-compiler campaign registers the
 local leg's two tool sites (`tests:isa-conformance-exe`, `tests:isa-conformance`).
+
+The slice-0 trust report (`docs/slice0/TRUST_REPORT.txt` and its appendix, regenerated) lists
+`P_isa_aarch64` among 27 catalog premises (10 environment); it is not among the 21 open from the end
+theorem to a running LCB image, since no theorem uses the model yet. Its tested-only R-0746 row now
+names the three landing jobs that run the hardware and local legs instead of "not on main yet".
