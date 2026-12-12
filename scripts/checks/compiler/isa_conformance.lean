@@ -1,5 +1,6 @@
 import ConcreteChecks.NativeImage.IsaConformance
 import Concrete.Artifact.Sha256
+import Concrete.CheckAnswer
 
 /-!
 # ISA-model conformance against a processor (ROADMAP R-0746, premise `P_isa_aarch64`)
@@ -13,40 +14,50 @@ repository):
     cp scripts/checks/compiler/isa_conformance.toml $D/lakefile.toml
     lake -d $D build && $D/.lake/build/bin/isa-conformance <mode> ...
 
-Modes (the generator, vectors, model and comparison are `ConcreteChecks.NativeImage.IsaConformance`):
+Each mode reports its verdict on the answer channel (`Concrete.CheckAnswer`): 0 when every check
+passed, 1 when one failed (a mismatch, a refused recording, a control that did not fire, a bad
+schedule). An `IO` exception (a file that cannot be read, a process that cannot be spawned) is
+no verdict: the gates read it as a tool failure.
 
-- `local [RECORDING]`: runs on any host. Derives the subset from the four aarch64-linux corpus images
-  (`tests/golden/native_image/aarch64-linux/*.exe`, each required to have the SHA-256 the census
-  golden records), checks the generator (every word in the subset, every subset form generated,
-  each vector regenerated identically, each image accepted by the reader with an admissible
-  launch), then replays the recorded processor runs of `tests/golden/native_image/isa-conformance-aarch64-linux.txt`:
-  each recorded vector is regenerated (its image must have the recorded SHA-256), run in the model
-  and compared with the recorded run; each corpus image likewise. Every mismatch is printed with
-  its seed, vector index and differences, and fails the check. Then the control: the same
-  comparison with one instruction's semantics flipped in the model (`Mutation.subsCarry`) must
-  report a mismatch on the recorded vectors.
+Modes (the generator, vectors, model, comparison and recording format are
+`ConcreteChecks.NativeImage.IsaConformance`):
+
+- `local [RECORDING]`: runs on any host. Derives the subset from the four aarch64-linux corpus
+  images (`tests/golden/native_image/aarch64-linux/*.exe`, each required to have the SHA-256 the
+  census golden records). Parses the recording (`tests/golden/native_image/isa-conformance-aarch64-linux.txt`)
+  with `Recording.parse`, which accepts one canonical layout only. Checks the generator on the
+  recording's seeds (every word an image word, each vector regenerated identically, every form of
+  the subset executed by some vector's block in the model). Replays the recording: each recorded
+  vector must be the vector its seed and index generate (same SHA-256), so the recorded set is
+  exactly the set the declared seeds generate; it is run in the model and compared with the
+  recorded run; each corpus image likewise. Every mismatch is printed with its seed, vector index
+  and differences, and fails the check. Then the controls: a planted `subs` carry flip
+  (`Mutation.subsCarry`) and a planted decoder bug refusing a legal logical immediate
+  (`Mutation.refuseRotatedLogicalImm`) must each be reported, and exactly as their own
+  difference; hostile edits of the recording must each be refused with their own message.
 - `record <out> <seed>... --count N [--runner CMD]`: runs vectors `0 .. N-1` of each seed and the
   corpus images on this processor (or under `CMD`, which then is the oracle, not hardware, and
   the file says so) and writes a recording in the format `local` replays.
-- `hardware <seed>... --count N --fresh M [--runner CMD]`: on an aarch64-linux processor (under
-  `CMD` only to test this mode elsewhere: the `host` row then names an emulator), runs `N` vectors of each
-  fixed seed and `M` vectors of a fresh random seed, and the corpus images, on the processor and in
-  the model, and compares; prints the host (`uname -a`, `/proc/cpuinfo`'s CPU rows), seeds,
-  vector counts, image digests and the time taken; every mismatch fails the run. The mutation
-  control then runs on the first fixed seed's processor results.
+- `hardware <seed>... --count N --fresh M [--runner CMD] [--out FILE]`: on an aarch64-linux
+  processor (under `CMD` only to test this mode elsewhere: the `host` row then names an
+  emulator), runs `N` vectors of each fixed seed and `M` vectors of a fresh random seed, and the
+  corpus images, on the processor and in the model, and compares; prints the host (`uname -a`,
+  `/proc/cpuinfo`'s CPU rows), seeds, vector counts, image digests and the time taken; every
+  mismatch fails the run, and so does a subset form no vector executed. Both controls run on the
+  first 100 vectors of the first fixed seed. With `--out`, every run (with each image's SHA-256)
+  is written as a recording `local` can replay.
 -/
 
 open ConcreteChecks.NativeImage.IsaConformance
-open Concrete.NativeImage
-
-def fail {α : Type} (message : String) : IO α := throw (IO.userError message)
+open Concrete.NativeImage Concrete.NativeImage.Arm64Fidelity
+open Concrete.CheckAnswer (Check fail require)
 
 def sha256 (b : ByteArray) : String :=
   match Concrete.Artifact.Sha256.hash b with
   | some d => hexBytes d.toList
   | none => "too-large"
 
-def ok {α : Type} : Except String α → IO α
+def ok {α : Type} : Except String α → Check α
   | .ok a => pure a
   | .error e => fail e
 
@@ -56,7 +67,7 @@ def censusGolden : System.FilePath := "tests/golden/native_image/census-aarch64-
 def recording : System.FilePath := "tests/golden/native_image/isa-conformance-aarch64-linux.txt"
 
 /-- The corpus images, each checked against the SHA-256 the census golden records for it. -/
-def corpus : IO (List (String × ByteArray)) := do
+def corpus : Check (List (String × ByteArray)) := do
   let golden ← IO.FS.lines censusGolden
   corpusNames.mapM fun name => do
     let bytes ← IO.FS.readBinFile (corpusDir / s!"{name}.exe")
@@ -64,6 +75,19 @@ def corpus : IO (List (String × ByteArray)) := do
     unless golden.any (·.startsWith s!"image {name} sha256={digest} ") do
       fail s!"{name}.exe: SHA-256 {digest} is not the census golden's"
     return (name, bytes)
+
+/-- The forms of the subset the premise covers (the census forms other than the process-model
+`svc #0` and UDF forms): each must be executed by some vector's block. -/
+def isaForms (forms : List Form) : List String :=
+  (formNames forms).filter fun f => !processClass (formClass f)
+
+/-- The census forms of executed words. -/
+def formsOf (words : List Nat) : List String :=
+  words.foldl (fun acc w => match Census.AArch64.classify w with
+    | some f => if acc.contains f then acc else f :: acc
+    | none => acc) []
+
+/-! ## Processor runs -/
 
 /-- One process on this processor (under `runner`, if given), through the exhaustive harness's
 runner (`Exhaustive.Harness.runProcess`: own session, deadline, ending from the zombie's raw wait
@@ -91,64 +115,200 @@ def withoutRunnerMessage (r : HwRun) : HwRun :=
     { r with stderr := r.stderr.take start }
   else r
 
-/-- Run `bytes` as an image: written to `dir/vector.exe` (`dir` absolute), made executable, run. -/
-def runBytes (spawner : Exhaustive.Harness.Spawner) (runner : Option String) (dir : System.FilePath)
-    (bytes : ByteArray) : IO HwRun := do
-  let path := dir / "vector.exe"
+/-- Where processes run: an absolute temporary directory, its spawner, and the runner. -/
+structure Processor where
+  dir : System.FilePath
+  spawner : Exhaustive.Harness.Spawner
+  runner : Option String
+
+/-- Run `bytes` as an image: written to `dir/vector.exe`, made executable, run; under an emulator,
+its own signal message removed. -/
+def Processor.run (p : Processor) (bytes : ByteArray) : IO HwRun := do
+  let path := p.dir / "vector.exe"
   IO.FS.writeBinFile path bytes
   IO.setAccessRights path { user := { read := true, write := true, execution := true } }
-  runProcess spawner runner path
+  let r ← runProcess p.spawner p.runner path
+  return if p.runner.isSome then withoutRunnerMessage r else r
 
-/-- An absolute temporary directory with a spawner directory inside it. -/
-def workDir : IO (System.FilePath × Exhaustive.Harness.Spawner) := do
+/-- Run `body` with a processor in a fresh temporary directory, removed afterwards whatever
+`body` does. -/
+def withProcessor {α : Type} (runner : Option String) (body : Processor → Check α) : Check α := do
   let dir ← IO.FS.realPath (← IO.FS.createTempDir)
   IO.FS.createDir (dir / "spawn")
-  return (dir, ← Exhaustive.Harness.Spawner.new (dir / "spawn"))
+  let p : Processor := ⟨dir, ← Exhaustive.Harness.Spawner.new (dir / "spawn"), runner⟩
+  tryFinally (body p) (IO.FS.removeDirAll dir)
 
-def vectorName (seed index : Nat) : String := s!"vec-{seed}-{index}"
+/-! ## Schedules -/
 
-/-- The model's differences from `hw` on vector `index` of `seed` (under mutation `m`). -/
-def checkVector (forms : List Form) (m : Mutation) (seed index : Nat) (hw : HwRun) :
-    Except String (List String) := do
+/-- The vectors a `record` or `hardware` run covers. -/
+structure Schedule where
+  seeds : List Nat
+  count : Nat
+  fresh : Nat
+  runner : Option String
+  out : Option String
+
+/-- Parse `SEED... --count N [--fresh M] [--runner CMD] [--out FILE]`: at least one seed, each in
+canonical decimal, below `2 ^ 64` and distinct; `--count` given once, in `1 .. maxCount`; each
+option at most once; `--fresh` only when `fresh` (then required, in `1 .. maxCount`); `--out` only
+when `out`. -/
+def parseSchedule (args : List String) (fresh out : Bool) : Check Schedule := do
+  let rec go : List String → Schedule → Check Schedule
+    | [], s => pure s
+    | "--count" :: n :: rest, s => do
+      if s.count != 0 then fail "--count is given twice"
+      go rest { s with count := ← ok (natField "--count" n) }
+    | "--fresh" :: n :: rest, s => do
+      unless fresh do fail "--fresh is not an option of this mode"
+      if s.fresh != 0 then fail "--fresh is given twice"
+      go rest { s with fresh := ← ok (natField "--fresh" n) }
+    | "--runner" :: cmd :: rest, s => do
+      if s.runner.isSome then fail "--runner is given twice"
+      go rest { s with runner := some cmd }
+    | "--out" :: file :: rest, s => do
+      unless out do fail "--out is not an option of this mode"
+      if s.out.isSome then fail "--out is given twice"
+      go rest { s with out := some file }
+    | a :: rest, s => do
+      if a.startsWith "--" then fail s!"unknown or incomplete option {a}"
+      let seed ← ok (natField "seed" a)
+      unless seed < 2 ^ 64 do fail s!"seed {seed} is not below 2^64"
+      if s.seeds.contains seed then fail s!"seed {seed} is given twice"
+      go rest { s with seeds := s.seeds ++ [seed] }
+  let s ← go args ⟨[], 0, 0, none, none⟩
+  if s.seeds.isEmpty then fail "no seed is given"
+  unless 0 < s.count ∧ s.count ≤ maxCount do fail s!"--count must be given, in 1..{maxCount}"
+  if fresh then unless 0 < s.fresh ∧ s.fresh ≤ maxCount do
+    fail s!"--fresh must be given, in 1..{maxCount}"
+  return s
+
+/-! ## Vectors -/
+
+/-- A generated vector with its image and epilogue address. -/
+structure Generated where
+  v : Vector
+  bytes : ByteArray
+  epilogue : Nat
+
+def gen (forms : List Form) (seed index : Nat) : Except String Generated := do
   let v ← generate forms seed index
-  let bytes ← v.elf forms
-  let mr ← modelRun m bytes (some (← v.epilogueAt forms))
-  return compareVector mr hw
+  return ⟨v, ← v.elf forms, ← v.epilogueAt forms⟩
+
+def Generated.model (g : Generated) (m : Mutation) : Except String ModelRun :=
+  modelRun m g.bytes (some g.epilogue)
 
 def report (name : String) (diffs : List String) : IO Unit := do
   IO.eprintln s!"MISMATCH {name}"
   for d in diffs do IO.eprintln s!"  {d}"
 
-def parseSeeds (args : List String) : IO (List Nat × Nat × Nat × Option String) := do
-  let rec go : List String → List Nat → Nat → Nat → Option String → IO (List Nat × Nat × Nat × Option String)
-    | [], seeds, n, f, r => pure (seeds.reverse, n, f, r)
-    | "--count" :: n :: rest, seeds, _, f, r => do go rest seeds (← (n.toNat?).getDM (fail "bad --count")) f r
-    | "--fresh" :: n :: rest, seeds, c, _, r => do go rest seeds c (← (n.toNat?).getDM (fail "bad --fresh")) r
-    | "--runner" :: cmd :: rest, seeds, c, f, _ => go rest seeds c f (some cmd)
-    | s :: rest, seeds, c, f, r => do go rest ((← (s.toNat?).getDM (fail s!"bad seed {s}")) :: seeds) c f r
-  go args [] 0 0 none
+/-- The two model controls on one vector the processor ran as `hw` and the unmutated model agrees
+with (`model`), tallied in `(subs caught, bug vectors)`:
+- `subsCarry` caught: the flipped model disagrees with `hw`;
+- the decoder bug (`refuseRotatedLogicalImm`): the bugged model disagrees with `hw` exactly when the
+  vector's block executes a word the bug refuses, and then only as a stuck model (`model: the
+  epilogue is not reached`, `ending: model stuck`). The generator's subset is decided by encoding
+  fields, so such words are generated whatever the model decodes. -/
+def controls (name : String) (g : Generated) (model : ModelRun) (hw : HwRun) (tally : Nat × Nat) :
+    Check (Nat × Nat) := do
+  let subs := !(compareVector (← ok (g.model .subsCarry)) hw).isEmpty
+  let bug := compareVector (← ok (g.model .refuseRotatedLogicalImm)) hw
+  let refused := model.executed.any refusedByBug
+  unless bug.isEmpty != refused do
+    fail s!"control: the planted decoder bug {if refused then "is not reported on" else "is reported without a refused word on"} {name}: {bug}"
+  unless bug.all fun d => d.startsWith "model: the epilogue is not reached" || d.startsWith "ending: model stuck" do
+    fail s!"control: the planted decoder bug is reported on {name} as other differences: {bug}"
+  return (tally.1 + (if subs then 1 else 0), tally.2 + (if refused then 1 else 0))
+
+/-- The controls' verdict over `n` vectors. -/
+def controlVerdict (n : Nat) (tally : Nat × Nat) : Check Unit := do
+  IO.println s!"control: the model with `subs` carry flipped mismatches {tally.1} of {n} vectors"
+  IO.println s!"control: the model with the planted logical-immediate decoder bug mismatches {tally.2} of {n} vectors, exactly those that execute a refused word"
+  require (tally.1 != 0) "control: the planted `subs` mutation went undetected"
+  require (tally.2 != 0) "control: no vector executes a word the planted decoder bug refuses"
+
+/-- Every form of the subset the premise covers occurs among the executed block words. -/
+def requireCoverage (forms : List Form) (executed : List String) : Check Unit := do
+  let missing := (isaForms forms).filter (!executed.contains ·)
+  unless missing.isEmpty do fail s!"coverage: no vector's block executes the subset forms {missing}"
+  IO.println s!"coverage: every one of the {(isaForms forms).length} subset forms is executed in some vector's block"
 
 /-! ## Generator checks -/
 
-/-- Every subset form occurs in the vectors, every vector regenerates identically, and every image
-is accepted with an admissible launch and reaches its epilogue in the model. -/
-def generatorChecks (forms : List Form) (seeds : List Nat) (count : Nat) : IO Unit := do
-  let mut seen : List String := []
+/-- Every vector regenerates identically, its block runs to the epilogue in the model, and every
+subset form is executed in some vector's block. A vector the model cannot run to its epilogue is
+a mismatch: its words are in the subset, so the premise claims the model runs them. -/
+def generatorChecks (forms : List Form) (seeds : List Nat) (count : Nat) : Check Nat := do
+  let mut executed : List String := []
+  let mut stuck := 0
   for seed in seeds do
     for i in [0:count] do
-      let v ← ok (generate forms seed i)
-      let code ← ok (v.code forms)
-      let again ← ok (generate forms seed i)
-      unless (← ok (again.elf forms)) == (← ok (v.elf forms)) do
+      let g ← ok (gen forms seed i)
+      unless (← ok (gen forms seed i)).bytes == g.bytes do
         fail s!"{vectorName seed i}: regeneration differs"
-      for w in code do
-        if let some f := Census.AArch64.classify w then
-          unless seen.contains f do seen := f :: seen
-      let mr ← ok (modelRun .none (← ok (v.elf forms)) (some (← ok (v.epilogueAt forms))))
-      if mr.atEpilogue.isNone then fail s!"{vectorName seed i}: the model does not reach the epilogue"
-  for f in forms do
-    unless seen.contains f.name do fail s!"generator: no vector contains the subset form `{f.name}`"
-  IO.println s!"generator: {seeds.length * count} vectors, all words in the subset, all {forms.length} forms generated"
+      let mr ← ok (g.model .none)
+      if mr.atEpilogue.isNone then
+        stuck := stuck + 1
+        report s!"seed {seed} vector {i}" ["model: the epilogue is not reached",
+          match mr.ending with | .error e => s!"model stuck ({e})" | .ok e => s!"model ended {e.render}"]
+      executed := (formsOf mr.executed).foldl (fun acc f => if acc.contains f then acc else f :: acc) executed
+  IO.println s!"generator: {seeds.length * count} vectors, all words image words, regenerated identically"
+  requireCoverage forms executed
+  return stuck
+
+/-! ## Recording controls -/
+
+/-- Each hostile edit of the recording `text` (`Recording.parse`'s refusals) must be refused with
+its own message. Each edit changes one row (or adds one), so each case isolates one rule. -/
+def recordingControls (text : String) : Check Unit := do
+  let lines := (text.splitOn "\n").dropLast
+  let seedRows := lines.filter (·.startsWith "seed ")
+  let runRows := lines.filter (·.startsWith "run ")
+  let [_, s1, _, n1] := (seedRows.headD "").splitOn " " | fail "controls: no seed row"
+  let [_, _, _, n2] := (seedRows.getD 1 "").splitOn " " | fail "controls: the recording needs two seeds"
+  let some run0 := runRows.head? | fail "controls: no run row"
+  let [_, name0, e0, _, err0] := run0.splitOn " " | fail "controls: malformed first run row"
+  let n1' ← ok (natField "count" n1)
+  let edit (old new : String) : String :=
+    "\n".intercalate (lines.map fun l => if l == old then new else l) ++ "\n"
+  let cases : List (String × String × String) := [
+    ("the second seed's row renamed to the first seed (its vectors twice)",
+      edit (seedRows.getD 1 "") s!"seed {s1} count {n2}", "is declared twice"),
+    ("a count that is not a number", edit (seedRows.headD "") s!"seed {s1} count BOGUS",
+      "count `BOGUS` is not a canonical decimal number"),
+    ("a seed with a leading zero", edit (seedRows.headD "") s!"seed 0{s1} count {n1}",
+      s!"seed `0{s1}` is not a canonical decimal number"),
+    ("a count lowered by one (a vector left unreferenced)",
+      edit (seedRows.headD "") s!"seed {s1} count {n1' - 1}", "expected the `elf` row of answer-lcb"),
+    ("a count raised by one (a vector missing)",
+      edit (seedRows.headD "") s!"seed {s1} count {n1' + 1}", s!"expected the `elf` row of {vectorName (← ok (natField "seed" s1)) n1'}"),
+    ("a run row duplicated at the end", text ++ (runRows.getLastD "") ++ "\n",
+      "unexpected row after the corpus images"),
+    ("an empty stdout field", edit run0 s!"run {name0} {e0}  {err0}", "byte field `` is neither"),
+    ("an uppercase stdout field", edit run0 s!"run {name0} {e0} AB {err0}", "byte field `AB` is neither"),
+    ("a timed-out run", edit run0 s!"run {name0} timeout - {err0}", "exit status `timeout` is not a canonical"),
+    ("an exit status of 256", edit run0 s!"run {name0} 256 - {err0}", "exit status 256 is out of range"),
+    ("an unknown row after the header", edit (seedRows.headD "") s!"unknown\n{seedRows.headD ""}",
+      "declares no seed"),
+    ("no final newline", text.dropEnd 1 |>.toString, "does not end with a newline")]
+  for (what, bad, expected) in cases do
+    match Recording.parse corpusNames bad with
+    | .ok _ => fail s!"control: the recording parser accepts {what}"
+    | .error e =>
+      unless (e.splitOn expected).length > 1 do
+        fail s!"control: {what} is refused for another reason: {e}"
+      IO.println s!"control: refused {what}: {e.take 120}"
+
+/-- The premise's one exclusion that records a model disagreement (`nonCanonicalRotation`) still
+names one: `and w0, w0, #0x55555555` written with `immr = 2` (element size 2, so `immr` bit 1 is
+above it) is a legal encoding (`logicalImmAllocated`) that the vendored decoder refuses. When the
+decoder accepts it, the exclusion is stale and this probe fails. -/
+def exclusionProbe : Check Unit := do
+  let w : Nat := 0x1202f000
+  require (logicalImmAllocated w && nonCanonicalRotation w && !allocated "logical.imm" w)
+    "probe: the non-canonical rotation word is not the excluded legal encoding"
+  require (Arm64.decode (BitVec.ofNat 32 w)).isNone
+    "probe: the vendored decoder now decodes a non-canonical rotation: drop the premise's exclusion"
+  IO.println s!"probe: the vendored decoder refuses the legal non-canonical rotation {Census.AArch64.hex8 w} (excluded from the premise)"
 
 /-! ## Modes -/
 
@@ -164,135 +324,147 @@ def hostLines (runner : Option String) : IO (List String) := do
       | .error _ => []
     return s!"host uname {u.stdout.trimAscii}" :: rows.map fun (r : String) => s!"host cpuinfo {r.replace "\t" ""}"
 
-def record (out : String) (args : List String) : IO UInt32 := do
-  let (seeds, count, _, runner) ← parseSeeds args
-  let images ← corpus
-  let forms ← ok (subsetOf (images.map (·.2)))
-  let (dir, spawner) ← workDir
-  let clean (r : HwRun) : HwRun := if runner.isSome then withoutRunnerMessage r else r
+def recordingHeader (runner : Option String) (mode : String) : IO (List String) := do
   let note := if runner.isSome then
       ["# The oracle is an emulator: its own final `qemu: uncaught target signal` stderr line is removed."]
     else []
-  let mut lines := ["# Recorded runs for scripts/checks/compiler/isa_conformance.lean `local` (R-0746).",
-    "# Written by its `record` mode; `host` rows name the machine that ran them."] ++ note ++
+  return [s!"# Recorded runs for scripts/checks/compiler/isa_conformance.lean `local` (R-0746).",
+    s!"# Written by its `{mode}` mode; `host` rows name the machine that ran them."] ++ note ++
     (← hostLines runner)
-  for seed in seeds do
-    lines := lines ++ [s!"seed {seed} count {count}"]
-    for i in [0:count] do
-      let v ← ok (generate forms seed i)
-      let bytes ← ok (v.elf forms)
-      lines := lines ++ [s!"elf {vectorName seed i} {sha256 bytes}",
-        (clean (← runBytes spawner runner dir bytes)).render (vectorName seed i)]
-  for (name, bytes) in images do
-    lines := lines ++ [s!"elf {name} {sha256 bytes}", (clean (← runBytes spawner runner dir bytes)).render name]
-  IO.FS.writeFile out ("\n".intercalate lines ++ "\n")
-  IO.FS.removeDirAll dir
-  IO.println s!"recorded {seeds.length * count} vectors and {images.length} images in {out}"
-  return 0
 
-def localMode (recording : System.FilePath) : IO UInt32 := do
+def record (out : String) (args : List String) : Check Unit := do
+  let sched ← parseSchedule args false false
   let images ← corpus
   let forms ← ok (subsetOf (images.map (·.2)))
-  IO.println s!"subset: {forms.length} census forms from {images.length} corpus images"
-  let lines ← IO.FS.lines recording
-  let mut digests : List (String × String) := []
-  let mut runs : List (String × HwRun) := []
-  let mut seeds : List (Nat × Nat) := []
-  for line in lines do
-    match line.splitOn " " with
-    | ["elf", name, d] => digests := digests ++ [(name, d)]
-    | ["seed", s, "count", n] => seeds := seeds ++ [(s.toNat!, n.toNat!)]
-    | "run" :: _ => match HwRun.parse line with
-      | some r => runs := runs ++ [r]
-      | none => fail s!"malformed recording row: {line}"
-    | _ => unless line.startsWith "#" || line.startsWith "host " || line.isEmpty do
-        fail s!"malformed recording row: {line}"
-  for l in lines.filter (·.startsWith "host ") do IO.println s!"recording {l}"
-  generatorChecks forms (seeds.map (·.1)) (seeds.foldl (fun m (_, n) => max m n) 0 |> min 50)
-  let mut mismatches := 0
+  let header ← recordingHeader sched.runner "record"
+  let rec_ ← withProcessor sched.runner fun p => do
+    let observed (name : String) (bytes : ByteArray) : Check Recorded := do
+      let r ← p.run bytes
+      match r.ending with
+      | .timedOut | .missing => fail s!"{name}: the processor gave no observation ({r.ending.render})"
+      | _ => return ⟨name, sha256 bytes, r⟩
+    let mut seeds : List (Nat × List Recorded) := []
+    for seed in sched.seeds do
+      let mut vs : List Recorded := []
+      for i in [0:sched.count] do
+        vs := vs ++ [← observed (vectorName seed i) (← ok (gen forms seed i)).bytes]
+      seeds := seeds ++ [(seed, vs)]
+    let imgs ← images.mapM fun (name, bytes) => observed name bytes
+    return (⟨header, seeds, imgs⟩ : Recording)
+  IO.FS.writeFile out rec_.render
+  IO.println s!"recorded {sched.seeds.length * sched.count} vectors and {images.length} images in {out}"
+
+def localMode (path : System.FilePath) : Check Unit := do
+  let images ← corpus
+  let forms ← ok (subsetOf (images.map (·.2)))
+  IO.println s!"subset: {forms.length} census forms from {images.length} corpus images, {(isaForms forms).length} of them in the premise's subset"
+  let text ← IO.FS.readFile path
+  let rec_ ← ok (Recording.parse corpusNames text)
+  for l in rec_.header.filter (·.startsWith "host ") do IO.println s!"recording {l}"
+  let maxCount := rec_.seeds.foldl (fun m (_, vs) => max m vs.length) 0
+  let mut mismatches ← generatorChecks forms (rec_.seeds.map (·.1)) (min maxCount 50)
   let mut vectors := 0
-  let mut mutated := 0
-  for (seed, count) in seeds do
-    for i in [0:count] do
-      let name := vectorName seed i
-      let some hw := runs.lookup name | fail s!"{name}: no recorded run"
-      let bytes ← ok ((← ok (generate forms seed i)).elf forms)
-      unless digests.lookup name == some (sha256 bytes) do
-        fail s!"{name}: the generated image differs from the recorded one (generator changed: record again)"
-      let diffs ← ok (checkVector forms .none seed i hw)
+  let mut tally := (0, 0)
+  for (seed, vs) in rec_.seeds do
+    for (r, i) in vs.zipIdx do
+      let g ← ok (gen forms seed i)
+      unless r.digest == sha256 g.bytes do
+        fail s!"{r.name}: the recorded image is not the one seed {seed} index {i} generates (generator changed: record again)"
+      let mr ← ok (g.model .none)
+      let diffs := compareVector mr r.run
       vectors := vectors + 1
-      unless diffs.isEmpty do
+      if diffs.isEmpty then tally ← controls r.name g mr r.run tally
+      else
         mismatches := mismatches + 1
         report s!"seed {seed} vector {i}" diffs
-      if !(← ok (checkVector forms .subsCarry seed i hw)).isEmpty then mutated := mutated + 1
-  for (name, bytes) in images do
-    let some hw := runs.lookup name | fail s!"{name}: no recorded run"
-    unless digests.lookup name == some (sha256 bytes) do fail s!"{name}: recorded for other bytes"
-    let diffs := compareImage (← ok (modelRun .none bytes none)) hw
+  for ((name, bytes), r) in images.zip rec_.images do
+    unless r.digest == sha256 bytes do fail s!"{name}: recorded for other bytes"
+    let diffs := compareImage (← ok (modelRun .none bytes none)) r.run
     unless diffs.isEmpty do
       mismatches := mismatches + 1
       report s!"corpus {name}" diffs
-  IO.println s!"replay: {vectors} recorded vectors and {images.length} corpus images, {mismatches} mismatches"
-  IO.println s!"control: the model with `subs` carry flipped mismatches {mutated} of {vectors} vectors"
-  if mutated = 0 then fail "control: the planted mutation went undetected"
-  -- The first recorded vector isolates each control: the mutation is reported as a `C` difference
-  -- and nothing else, and one flipped byte of the recorded `X0` as an `x0` difference only.
-  let some (seed, _) := seeds.head? | fail "the recording has no vectors"
-  let some hw := runs.lookup (vectorName seed 0) | fail "no recorded run of the first vector"
-  let flipped := ← ok (checkVector forms .subsCarry seed 0 hw)
+  IO.println s!"replay: {vectors} recorded vectors (exactly those of seeds {rec_.seeds.map (·.1)}) and {images.length} corpus images, {mismatches} mismatches"
+  controlVerdict vectors tally
+  -- The first recorded vector isolates the `subs` control: it is reported as a `C` difference and
+  -- nothing else; and one flipped byte of the recorded `X0` as an `x0` difference only.
+  let some (seed, r0 :: _) := rec_.seeds.head? | fail "the recording has no vectors"
+  let g ← ok (gen forms seed 0)
+  let flipped := compareVector (← ok (g.model .subsCarry)) r0.run
   IO.println s!"control sample (seed {seed} vector 0, `subs` carry flipped): {flipped}"
   unless !flipped.isEmpty && flipped.all (·.startsWith "C:") do
     fail "control: the planted mutation is not reported as exactly a C difference"
+  let hw := r0.run
   let x0 := hw.stdout.length - dumpSize + windowSize
   let planted := { hw with stdout := hw.stdout.set x0 (hw.stdout[x0]! ^^^ 1) }
-  let caught := ← ok (checkVector forms .none seed 0 planted)
+  let caught := compareVector (← ok (g.model .none)) planted
   IO.println s!"control sample (seed {seed} vector 0, recorded x0 bit flipped): {caught}"
   unless !caught.isEmpty && caught.all (·.startsWith "x0:") do
     fail "control: a flipped recorded x0 byte is not reported as exactly an x0 difference"
-  return if mismatches = 0 then 0 else 1
+  recordingControls text
+  exclusionProbe
+  require (mismatches = 0) s!"{mismatches} mismatches"
 
-def hardware (args : List String) : IO UInt32 := do
+def hardware (args : List String) : Check Unit := do
   let start ← IO.monoMsNow
-  let (fixed, count, freshCount, runner) ← parseSeeds args
-  let fresh := (← IO.getRandomBytes 4).foldl (fun acc b => 256 * acc + b.toNat) 0
+  let sched ← parseSchedule args true true
+  -- A fresh seed below 2^64, distinct from the fixed ones.
+  let mut fresh := 0
+  repeat
+    fresh := (← IO.getRandomBytes 8).foldl (fun acc b => 256 * acc + b.toNat) 0
+    unless sched.seeds.contains fresh do break
   let images ← corpus
   let forms ← ok (subsetOf (images.map (·.2)))
-  for l in ← hostLines runner do IO.println l
+  let header ← recordingHeader sched.runner "hardware"
+  for l in header.filter (·.startsWith "host ") do IO.println l
   for (name, bytes) in images do IO.println s!"image {name} sha256={sha256 bytes}"
-  IO.println s!"subset forms={forms.length}"
-  let (dir, spawner) ← workDir
-  let clean (r : HwRun) : HwRun := if runner.isSome then withoutRunnerMessage r else r
-  let mut mismatches := 0
-  let mut mutated := 0
-  let mut firstRuns := 0
-  for (seed, n) in fixed.map (·, count) ++ [(fresh, freshCount)] do
-    IO.println s!"seed {seed} count {n}{if seed == fresh && n == freshCount then " (fresh)" else ""}"
-    for i in [0:n] do
-      let v ← ok (generate forms seed i)
-      let hw := clean (← runBytes spawner runner dir (← ok (v.elf forms)))
-      let diffs ← ok (checkVector forms .none seed i hw)
+  IO.println s!"subset forms={forms.length} premise forms={(isaForms forms).length}"
+  let schedule := sched.seeds.map (·, sched.count) ++ [(fresh, sched.fresh)]
+  let (mismatches, tally, firstRuns, executed, rec_) ← withProcessor sched.runner fun p => do
+    let mut mismatches := 0
+    let mut tally := (0, 0)
+    let mut firstRuns := 0
+    let mut executed : List String := []
+    let mut seeds : List (Nat × List Recorded) := []
+    for (seed, n) in schedule do
+      IO.println s!"seed {seed} count {n}{if seed == fresh then " (fresh)" else ""}"
+      let mut vs : List Recorded := []
+      for i in [0:n] do
+        let g ← ok (gen forms seed i)
+        let hw ← p.run g.bytes
+        if sched.out.isSome then vs := vs ++ [⟨vectorName seed i, sha256 g.bytes, hw⟩]
+        let mr ← ok (g.model .none)
+        executed := (formsOf mr.executed).foldl (fun acc f => if acc.contains f then acc else f :: acc) executed
+        let diffs := compareVector mr hw
+        if !diffs.isEmpty then
+          mismatches := mismatches + 1
+          report s!"seed {seed} vector {i}" diffs
+        else if sched.seeds.head? == some seed && i < 100 then
+          firstRuns := firstRuns + 1
+          tally ← controls (vectorName seed i) g mr hw tally
+      seeds := seeds ++ [(seed, vs)]
+    let mut imgs : List Recorded := []
+    for (name, bytes) in images do
+      let hw ← p.run bytes
+      imgs := imgs ++ [⟨name, sha256 bytes, hw⟩]
+      let diffs := compareImage (← ok (modelRun .none bytes none)) hw
       unless diffs.isEmpty do
         mismatches := mismatches + 1
-        report s!"seed {seed} vector {i}" diffs
-      if fixed.head? == some seed && i < 100 then
-        firstRuns := firstRuns + 1
-        if !(← ok (checkVector forms .subsCarry seed i hw)).isEmpty then mutated := mutated + 1
-  for (name, bytes) in images do
-    let diffs := compareImage (← ok (modelRun .none bytes none)) (clean (← runBytes spawner runner dir bytes))
-    unless diffs.isEmpty do
-      mismatches := mismatches + 1
-      report s!"corpus {name}" diffs
-  IO.FS.removeDirAll dir
-  let total := fixed.length * count + freshCount
+        report s!"corpus {name}" diffs
+    return (mismatches, tally, firstRuns, executed, (⟨header, seeds, imgs⟩ : Recording))
+  if let some out := sched.out then
+    IO.FS.writeFile out rec_.render
+    IO.println s!"wrote every run, with each image's SHA-256, to {out}"
+  let total := sched.seeds.length * sched.count + sched.fresh
   IO.println s!"vectors={total} images={images.length} mismatches={mismatches} seconds={((← IO.monoMsNow) - start) / 1000}"
-  IO.println s!"control: the model with `subs` carry flipped mismatches {mutated} of {firstRuns} vectors"
-  if firstRuns > 0 && mutated = 0 then fail "control: the planted mutation went undetected"
-  return if mismatches = 0 then 0 else 1
+  requireCoverage forms executed
+  controlVerdict firstRuns tally
+  require (mismatches = 0) s!"{mismatches} mismatches"
 
-def main (args : List String) : IO UInt32 := do
-  match args with
-  | ["local"] => localMode recording
-  | ["local", path] => localMode path
-  | "record" :: out :: rest => record out rest
-  | "hardware" :: rest => hardware rest
-  | _ => fail "usage: isa-conformance local [RECORDING] | record OUT SEED... --count N [--runner CMD] | hardware SEED... --count N --fresh M [--runner CMD]"
+def main (args : List String) : IO UInt32 :=
+  Concrete.CheckAnswer.check do
+    match args with
+    | ["local"] => localMode recording
+    | ["local", path] => localMode path
+    | "record" :: out :: rest => record out rest
+    | "hardware" :: rest => hardware rest
+    | _ => fail "usage: isa-conformance local [RECORDING] | record OUT SEED... --count N [--runner CMD] | hardware SEED... --count N --fresh M [--runner CMD] [--out FILE]"

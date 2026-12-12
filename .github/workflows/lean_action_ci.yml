@@ -705,9 +705,11 @@ jobs:
   # against this runner's processor. scripts/checks/compiler/isa_conformance.lean `hardware` runs
   # fixed seeds 1-4 (1000 vectors each) and a fresh random seed (2000 vectors) and the four
   # aarch64-linux corpus images on the processor and in the model, prints the host, seeds, counts,
-  # image digests and time, and fails on any mismatch or an undetected planted mutation. The local
-  # leg (replay of the committed recording) runs in the Tests gates shard; the `record` step here
-  # re-records the committed recording's seeds on hardware, uploaded for review.
+  # image digests and time, and fails on any mismatch, an unexecuted subset form or a control that
+  # does not fire; every run, with each image's SHA-256, goes to isa-conformance-run.txt (a
+  # recording `local` replays). The local leg (replay of the committed recording) runs in the Tests
+  # gates shard; the `record` step here re-records the committed recording's seeds on hardware,
+  # uploaded for review.
   isa-conformance:
     name: ISA conformance (aarch64-linux hardware)
     runs-on: ubuntu-24.04-arm
@@ -733,9 +735,11 @@ jobs:
           LEAN_NUM_THREADS=4 nix develop --command timeout 2400 lake -d "$D" build
       - name: Model against this processor (fixed seeds and a fresh seed, corpus images)
         run: |
-          echo "commit $GITHUB_SHA"
-          nix develop --command timeout 1800 "$RUNNER_TEMP/isa-conformance/.lake/build/bin/isa-conformance" \
-            hardware 1 2 3 4 --count 1000 --fresh 2000 2>&1 | tee isa-conformance.txt
+          {
+            echo "commit $GITHUB_SHA"
+            nix develop --command timeout 1800 "$RUNNER_TEMP/isa-conformance/.lake/build/bin/isa-conformance" \
+              hardware 1 2 3 4 --count 1000 --fresh 2000 --out isa-conformance-run.txt
+          } 2>&1 | tee isa-conformance.txt
       - name: Record the committed recording's seeds on this processor
         if: always()
         run: |
@@ -747,6 +751,7 @@ jobs:
           name: isa-conformance-aarch64-linux
           path: |
             isa-conformance.txt
+            isa-conformance-run.txt
             isa-conformance-recording.txt
           if-no-files-found: error
 

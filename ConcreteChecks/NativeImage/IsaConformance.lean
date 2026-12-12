@@ -10,13 +10,17 @@ import ConcreteChecks.Exhaustive.Harness
 Test tooling for premise `P_isa_aarch64` (`Concrete.NativeImage.Arm64Fidelity`): nothing here is
 trusted by a theorem, and agreement is test evidence, never a proof.
 
-**The subset is the census's.** `subsetOf` reads the reachable encoding forms of the slice-0
-corpus images through the census (`Census.census`, the decoder `Census.AArch64.classify`), and
-takes one corpus word of each form as its template. A form's free bits are the bits whose single
-flip keeps the census form (`freeMask`); a random word of the form randomizes them and is kept
-only if it is still in the subset as a word of that form. Every word of a generated image, harness included, must
-satisfy `Arm64Fidelity.inSubset` of those forms (`Vector.check`), so a form the census does not
-list never runs, and a corpus form with no unit rule (`Kind.ofForm`) fails generation.
+**The subset is the census's, decided by encoding fields.** `subsetOf` reads the reachable
+encoding forms of the slice-0 corpus images through the census (`Census.census`, the classifier
+`Census.AArch64.classify`, which is census tooling, not the vendored decoder), refuses a corpus word
+that is not an image word of those forms (`imageWord`: in `Arm64Fidelity.inSubset`, or the
+process-model `svc #0` or UDF), and takes one corpus word of each form as its template. A form's
+free bits are the bits whose single flip keeps the census form (`freeMask`); a random word of the
+form randomizes them and is kept only if it is still an image word of that form. Nothing in the
+generator asks the vendored decoder, so a word the model refuses is generated all the same, and
+its vector is a mismatch. Every word of a generated image, harness included, must be an image
+word (`Vector.check`), so a form the census does not list never runs, and a corpus form with no
+unit rule (`Kind.ofForm`) fails generation.
 
 **A vector** is one static, no-libc aarch64-linux ELF (`Vector.elf`): a text segment holding the
 prologue, the block and the epilogue, and a data segment holding a 512-byte memory window, the
@@ -33,17 +37,23 @@ vector whose process ends with `SIGILL`).
 Only forward control flow, balanced frames and window-relative addresses are generated, so every
 vector terminates and makes no data-access or fetch fault: faults are outside the premise.
 Registers are never reserved; only `SP` (frames only) and, in a call body, `X30` are kept from
-being written, by the vendored decoder's destination register (`destOf`).
+being written, by the destination field and its class's reading of register 31 (`writesSp`).
 
 **The model side** runs the checker's own route on the vector's bytes: the ELF reader
 (`Elf64.parse`), the launch (`LinuxEntry.launch` under `EntryControls.armLaunch`, which must be
 admissible), `Arm64Svc.ofEntry`, then `Arm64Run.next` under `.full` (`modelRun`), recording the
 covered state (`Arm64Fidelity.observe`) and the window bytes when the program counter first
-reaches the epilogue, and the process's stdout, stderr and end. The processor's observation is the
-process's stdout and end; `compare` reports each difference by component (registers, flags, `SP`,
-window bytes, bytes written before the dump, termination). A planted mutation of one instruction's
-semantics (`Mutation`) runs the same comparison with the model's step altered: that run must
+reaches the epilogue, the block words executed before it (coverage is counted on executed block
+words), and the process's stdout, stderr and end. The processor's observation is the process's
+stdout (the bytes the block wrote, then the window and the dump) and end. `PC` is compared
+through the point of observation, not as a dumped value: the processor's dump is written by the
+epilogue, and the model observes when its `PC` first reaches the epilogue's address.
+`compareVector` (and `compareImage` for a corpus image) reports each difference by component
+(registers, flags, `SP`, window bytes, bytes written before the dump, stderr, termination). The
+planted mutations (`Mutation`) run the same comparison with the model's step altered: each must
 report a mismatch.
+
+**Recordings** (`Recording`) have one canonical layout, which `Recording.parse` enforces.
 -/
 
 namespace ConcreteChecks.NativeImage.IsaConformance
@@ -109,6 +119,19 @@ def freeMask (form : String) (w : Nat) : Nat :=
     let flipped := if bit w i then w - 2 ^ i else w + 2 ^ i
     if Census.AArch64.classify flipped == some form then m + 2 ^ i else m) 0
 
+/-- A word of the process model a vector may hold, outside the premise's subset: `svc #0`
+(`write`, `exit_group`) or a UDF word, of a census form in `forms`. Decided by the census
+classifier, not by the vendored decoder. -/
+def processWord (forms : List String) (w : Nat) : Bool :=
+  match Census.AArch64.classify w with
+  | some form => forms.contains form && (form == "udf" || w == 0xd4000001)
+  | none => false
+
+/-- A word a vector image may hold: in the premise's subset (`Arm64Fidelity.inSubset`) or a
+process-model word (`processWord`). -/
+def imageWord (forms : List String) (w : Nat) : Bool :=
+  inSubset forms (BitVec.ofNat 32 w) || processWord forms w
+
 /-- The reachable words of an accepted image, with their census forms. -/
 def reachableWords (bytes : ByteArray) : Except String (List (String × Nat)) := do
   let img ← (parse aarch64Linux bytes).mapError (s!"the reader refuses a corpus image: {repr ·}")
@@ -119,24 +142,30 @@ def reachableWords (bytes : ByteArray) : Except String (List (String × Nat)) :=
     else none
 
 /-- **The subset**: the reachable census forms of the corpus images, in order of first
-occurrence, each with its first reachable word as template. -/
+occurrence, each with its first reachable word as template. Every reachable corpus word must be
+an image word of these forms (`imageWord`): a corpus word the premise's encoding rules do not
+vet is refused, never dropped. -/
 def subsetOf (images : List ByteArray) : Except String (List Form) := do
   let words := (← images.mapM reachableWords).flatten
-  return words.foldl (fun acc (name, w) =>
-    if acc.any (·.name == name) then acc else acc ++ [⟨name, w, freeMask name w⟩]) []
+  let names := words.foldl (fun acc (name, _) => if acc.contains name then acc else acc ++ [name]) []
+  for (name, w) in words do
+    unless imageWord names w do
+      throw s!"the corpus word {Census.AArch64.hex8 w} of form `{name}` is neither in the premise's subset nor a process-model word"
+  return names.filterMap fun name =>
+    (words.find? (·.1 == name)).map fun (_, w) => ⟨name, w, freeMask name w⟩
 
 def formNames (forms : List Form) : List String := forms.map (·.name)
 
-/-- A random word of `f`: its template with the free bits randomized, kept if it is in the subset
-as a word of `f` (`inSubset`: the census still names the form and the machine step has a rule for
-it); the template otherwise, after 16 tries. -/
+/-- A random word of `f`: its template with the free bits randomized, kept if it is still an image
+word of `f` (`imageWord`, decided by encoding fields: the vendored decoder is not consulted); the
+template otherwise, after 16 tries. -/
 def Form.random (f : Form) : Gen Nat := do
   let mut w := f.template
   for _ in [0:16] do
     let r := (← word64) % 2 ^ 32
     let c := (List.range 32).foldl (fun acc i =>
       if bit f.free i then setField acc i 1 (if bit r i then 1 else 0) else acc) f.template
-    if inSubset [f.name] (BitVec.ofNat 32 c) then
+    if imageWord [f.name] c then
       w := c
       break
   return w
@@ -154,7 +183,11 @@ def Kind.ofForm (name : String) : Option Kind :=
   match (name.splitOn " ").headD "" with
   | "addsub.imm" | "addsub.shift" | "addsub.ext" | "logical.imm" | "logical.shift"
   | "movewide" | "csel" | "adr" => some .plain
-  | "ldst.uimm" => some .memory
+  -- General-register `str` and zero-extending `ldr` (`V = 0`, `opc` 00 or 01) only: signed loads
+  -- and prefetches have no unit rule.
+  | "ldst.uimm" =>
+    if (name.splitOn " ").contains "V=0" && ((name.splitOn " ").contains "opc=00" ||
+        (name.splitOn " ").contains "opc=01") then some .memory else none
   | "b.cond" | "cbz" | "tbz" => some .condBranch
   | "branch.imm" => some (if name == "branch.imm op=1" then .call else .jump)
   | "branch.reg" => if name == "branch.reg opc=0010 op2=11111 op3=000000 op4=00000" then some .ret else none
@@ -163,24 +196,24 @@ def Kind.ofForm (name : String) : Option Kind :=
   | "hint" => if name == "hint CRm=0 op2=0" then some .nop else none
   | _ => none
 
-/-- The register a data-processing instruction of the plain classes writes, as the vendored decoder
-reads it; `none` for any other instruction. -/
-def destOf : Instr → Option Reg
-  | .adr _ rd _ | .addSubImm _ _ rd _ _ _ | .logicalImm _ _ rd _ _ | .moveWide _ _ rd _ _
-  | .logicalShift _ _ rd _ _ _ _ | .addSubShift _ _ rd _ _ _ _ | .addSubExt _ _ rd _ _ _ _
-  | .condSelect _ _ rd _ _ _ => some rd
-  | _ => none
+/-- A data-processing word of census class `c` whose destination field (`Rd`, bits 4..0) names
+`SP`: `Rd = 31` in the classes where 31 is `SP` rather than `XZR` (Arm DDI 0487: `add`/`sub`
+immediate and extended register without `S`, logical immediate other than `ands`). -/
+def writesSp (c : String) (w : Nat) : Bool :=
+  Census.AArch64.bits w 4 0 == 31 && match c with
+  | "addsub.imm" | "addsub.ext" => Census.AArch64.bits w 29 29 == 0
+  | "logical.imm" => Census.AArch64.bits w 30 29 != 3
+  | _ => false
 
-/-- A data-processing word a block may hold: it decodes into the domain, writes a register other
-than `SP`, and, in a call body (`keepLink`), other than `X30`; or it is `NOP`. -/
+/-- A data-processing word a block may hold, by its encoding fields: a `NOP`, or a word of a plain
+form whose destination is not `SP` and, in a call body (`keepLink`), not `X30`. -/
 def plainOk (keepLink : Bool) (w : Nat) : Bool :=
-  match Arm64.decode (BitVec.ofNat 32 w) with
-  | some .nop => true
-  | some i => inDomain i && match destOf i with
-    | some .sp => false
-    | some (.gpr r) => !(keepLink && r.toNat = 30)
-    | some .xzr => true
-    | none => false
+  match Census.AArch64.classify w with
+  | some form => match Kind.ofForm form with
+    | some .nop => true
+    | some .plain =>
+      !writesSp (formClass form) w && !(keepLink && Census.AArch64.bits w 4 0 == 30)
+    | _ => false
   | none => false
 
 /-! ## The image layout -/
@@ -274,7 +307,8 @@ def plainWord (forms : List Form) (keepLink : Bool) : Gen (Option Nat) := do
 def memoryWords (forms : List Form) (keepLink : Bool) (sp pc : Nat) : Gen (List Nat) := do
   let f ← pick (ofKind forms .memory)
   let size := 2 ^ (f.template / 2 ^ 30)
-  let load := (f.template / 2 ^ 22) % 4 = 1
+  -- `opc` (bits 23..22) other than 00 loads into `rt`.
+  let load := (f.template / 2 ^ 22) % 4 != 0
   let rt ← do
     let r ← below 32
     pure (if keepLink && load && r = 30 then 29 else r)
@@ -342,12 +376,15 @@ def unitAt (forms : List Form) (i n pc : Nat) : Gen Piece := do
 (`Vector.check` requires it). -/
 def prologueLength : Nat := 36
 
+/-- The block's first address. -/
+def blockStart : Nat := codeBase + 4 * prologueLength
+
 /-- The block's words: `n` units, with each branch's offset set to its target unit's start (the
 epilogue for index `n`). -/
 def blockWords (forms : List Form) : Gen (List Nat) := do
   let n := 4 + (← below 9)
   let mut units : Array Piece := #[]
-  let mut pc := codeBase + 4 * prologueLength
+  let mut pc := blockStart
   for i in [0:n] do
     let u ← unitAt forms i n pc
     units := units.push u
@@ -421,13 +458,14 @@ def Vector.code (forms : List Form) (v : Vector) : Except String (List Nat) := d
 def Vector.epilogueAt (forms : List Form) (v : Vector) : Except String Nat := do
   return codeBase + 4 * ((← prologue forms v).length + v.block.length)
 
-/-- Every code word is in the subset (`Arm64Fidelity.inSubset`), and the code fits the text page. -/
+/-- Every code word is an image word (`imageWord`: in the premise's subset, or `svc #0` or UDF), and the
+code fits the text page. -/
 def Vector.check (forms : List Form) (v : Vector) : Except String Unit := do
   unless (← prologue forms v).length = prologueLength do
     throw "the prologue's length is not prologueLength"
   let code ← v.code forms
   for (w, k) in code.zipIdx do
-    unless inSubset (formNames forms) (BitVec.ofNat 32 w) do
+    unless imageWord (formNames forms) w do
       throw s!"generated word {k} ({Census.AArch64.hex8 w}) is outside the subset"
   unless codeBase + 4 * code.length ≤ textBase + dataOffset do
     throw "the code does not fit its page"
@@ -504,16 +542,23 @@ def Vector.elf (forms : List Form) (v : Vector) : Except String ByteArray := do
 the zombie's raw wait status, so an exit with status 134 and death by `SIGABRT` differ). -/
 abbrev Ending := Exhaustive.Harness.Ending
 
-/-- A planted change of one instruction's semantics, for the control. -/
+/-- A planted change of the model, for the controls. -/
 inductive Mutation where
   | none
   /-- After a flag-setting subtraction (`subs`, `cmp`), `C` is inverted. -/
   | subsCarry
+  /-- A decoder bug: the model has no step for a logical-immediate word with a nonzero rotation
+  (`immr ≠ 0`), a legal encoding. -/
+  | refuseRotatedLogicalImm
   deriving DecidableEq, Repr
 
 def isSubs : Instr → Bool
   | .addSubImm _ .SUBS .. | .addSubShift _ .SUBS .. | .addSubExt _ .SUBS .. => true
   | _ => false
+
+/-- The words the planted decoder bug refuses (`refuseRotatedLogicalImm`). -/
+def refusedByBug (w : Nat) : Bool :=
+  ((Census.AArch64.classify w).map formClass) == some "logical.imm" && Census.AArch64.bits w 21 16 != 0
 
 /-- The model's step: `Arm64Run.next` under `.full`, altered at one instruction under a mutation. -/
 def step (m : Mutation) (s : State) : Option State :=
@@ -524,23 +569,34 @@ def step (m : Mutation) (s : State) : Option State :=
       | some i => if isSubs i then some { t with pstate := { t.pstate with c := !t.pstate.c } } else some t
       | none => some t
     | none => some t
+  | some t, .refuseRotatedLogicalImm =>
+    match fetch s with
+    | some w => if refusedByBug w.toNat then none else some t
+    | none => some t
   | r, _ => r
 
-/-- From `s`, steps of `step m` until `stop` holds, at most `fuel`: the state reached, and why the
-run stopped before `stop` held, if it did. -/
-def runUntil (m : Mutation) (stop : State → Bool) : Nat → State → State × Option String
-  | 0, s => (s, if stop s then none else some "out of fuel")
-  | fuel + 1, s =>
-    if stop s then (s, none)
+/-- From `s`, steps of `step m` until `stop` holds, at most `fuel`: the state reached, the words
+executed at a program counter `track` selects (in reverse order), and why the run stopped before
+`stop` held, if it did. -/
+def runUntil (m : Mutation) (stop : State → Bool) (track : Nat → Bool) :
+    Nat → State → List Nat → State × List Nat × Option String
+  | 0, s, ws => (s, ws, if stop s then none else some "out of fuel")
+  | fuel + 1, s, ws =>
+    if stop s then (s, ws, none)
     else match step m s with
-      | some t => runUntil m stop fuel t
-      | none => (s, some s!"no step at pc {Census.hex s.pc.toNat}, status {reprStr s.status}")
+      | some t =>
+        let ws := if track s.pc.toNat then ((fetch s).map (·.toNat)).toList ++ ws else ws
+        runUntil m stop track fuel t ws
+      | none => (s, ws, some s!"no step at pc {Census.hex s.pc.toNat}, status {reprStr s.status}")
 
 /-- What the model observes of one run. -/
 structure ModelRun where
   /-- The covered state and window bytes when the program counter first reaches the epilogue
   (`none` for a corpus image, or when the run never reaches it). -/
   atEpilogue : Option (Observed × List UInt8)
+  /-- The block words the model executed before the epilogue, in order (empty for a corpus
+  image). -/
+  executed : List Nat
   stdout : List UInt8
   stderr : List UInt8
   /-- How the run ended, or why the model stopped otherwise (an exception status, no step, no
@@ -559,7 +615,8 @@ def vdso0 : BitVec 64 → BitVec 8 := fun _ => 0#8
 
 /-- The model's run of an image from its launch under `EntryControls.armLaunch`, through the
 checker's route: the reader, the launch (required admissible), `ofEntry`, then `step m` to a
-stopped state, observing where the program counter first reaches `epilogue`, if given. -/
+stopped state, observing where the program counter first reaches `epilogue`, if given, and the
+block words executed before it. -/
 def modelRun (m : Mutation) (bytes : ByteArray) (epilogue : Option Nat) (fuel : Nat := 100000) :
     Except String ModelRun := do
   let img ← (parse aarch64Linux bytes).mapError (s!"the reader refuses the image: {repr ·}")
@@ -567,18 +624,19 @@ def modelRun (m : Mutation) (bytes : ByteArray) (epilogue : Option Nat) (fuel : 
   unless decide (LinuxEntry.Admissible .aarch64 aarch64Linux img.headers l) do
     throw "the launch is not admissible for the image"
   let s0 := ofEntry (LinuxEntry.launch img .aarch64 l) vdso0
-  let (s1, atEpilogue) := match epilogue with
+  let (s1, atEpilogue, executed) := match epilogue with
     | some e =>
-      let (s, why) := runUntil m (fun s => s.pc.toNat == e || stopped s) fuel s0
+      let (s, ws, why) := runUntil m (fun s => s.pc.toNat == e || stopped s)
+        (fun pc => blockStart ≤ pc && pc < e) fuel s0 []
       if why.isNone && !stopped s then
-        (s, some (observe s, (readBytes s.mem dataBase windowSize).getD []))
-      else (s, none)
-    | none => (s0, none)
-  let (t, why) := runUntil m stopped fuel s1
+        (s, some (observe s, (readBytes s.mem dataBase windowSize).getD []), ws.reverse)
+      else (s, none, ws.reverse)
+    | none => (s0, none, [])
+  let (t, _, why) := runUntil m stopped (fun _ => false) fuel s1 []
   let ending := match why with
     | some w => throw w
     | none => endingOf t
-  return ⟨atEpilogue, bytesOf t.stdoutBytes, bytesOf t.stderrBytes, ending⟩
+  return ⟨atEpilogue, executed, bytesOf t.stdoutBytes, bytesOf t.stderrBytes, ending⟩
 
 /-! ## Comparison -/
 
@@ -596,7 +654,7 @@ def hexByte (b : UInt8) : String :=
 
 def hexBytes (bs : List UInt8) : String := String.join (bs.map hexByte)
 
-/-- The components in which a dump (window, then 35 words) differs from the model's. -/
+/-- The components in which a dump (window, then 36 words) differs from the model's. -/
 def dumpDiff (model hw : List UInt8) : List String := Id.run do
   let names := (List.range 31).map (s!"x{·}") ++ ["sp", "N", "Z", "C", "V"]
   let mut out : List String := []
@@ -652,21 +710,26 @@ def compareImage (mr : ModelRun) (hw : HwRun) : List String :=
   (if mr.stderr != hw.stderr then [s!"stderr: model={hexBytes mr.stderr} hw={hexBytes hw.stderr}"] else []) ++
   endingDiff mr.ending hw.ending
 
-/-! ## Recorded runs -/
+/-! ## Recordings -/
 
 /-- One recorded processor run: `run <name> <ending> <stdout hex> <stderr hex>` (`-` for no bytes),
-the ending as `Exhaustive.Harness.Ending.render` writes it (`N` for an exit status, `signalN`,
-`timeout`, `missing`). -/
+the ending as `Exhaustive.Harness.Ending.render` writes it (`N` for an exit status, `signalN`). -/
 def HwRun.render (name : String) (r : HwRun) : String :=
   s!"run {name} {r.ending.render} {if r.stdout.isEmpty then "-" else hexBytes r.stdout} {if r.stderr.isEmpty then "-" else hexBytes r.stderr}"
+
+/-- A number field in canonical decimal (no sign, separator or leading zero). -/
+def natField (what s : String) : Except String Nat :=
+  match s.toNat? with
+  | some n => if toString n == s then pure n else throw s!"{what} `{s}` is not a canonical decimal number"
+  | none => throw s!"{what} `{s}` is not a canonical decimal number"
 
 def hexDigit? (c : Char) : Option Nat :=
   if '0' ≤ c ∧ c ≤ '9' then some (c.toNat - '0'.toNat)
   else if 'a' ≤ c ∧ c ≤ 'f' then some (c.toNat - 'a'.toNat + 10) else none
 
-/-- Lowercase hexadecimal to bytes; `-` is empty. Refuses an odd length or another character. -/
-def unhex (s : String) : Option (List UInt8) :=
-  if s == "-" then some [] else
+/-- A byte field: `-` for no bytes, else nonempty lowercase hexadecimal of even length. -/
+def unhex (s : String) : Except String (List UInt8) :=
+  if s == "-" then pure [] else
   let rec go : List Char → Option (List UInt8)
     | [] => some []
     | a :: b :: rest => do
@@ -674,17 +737,110 @@ def unhex (s : String) : Option (List UInt8) :=
       let lo ← hexDigit? b
       return UInt8.ofNat (16 * hi + lo) :: (← go rest)
     | [_] => none
-  go s.toList
+  match (if s.isEmpty then none else go s.toList) with
+  | some bs => pure bs
+  | none => throw s!"byte field `{s}` is neither `-` nor nonempty lowercase hexadecimal of even length"
 
-/-- Parse a `run` line: its name and the recorded run. -/
-def HwRun.parse (line : String) : Option (String × HwRun) := do
-  let [tag, name, e, out, err] := line.splitOn " " | none
-  guard (tag == "run")
-  let ending ← match e with
-    | "timeout" => some .timedOut
-    | "missing" => some .missing
-    | _ => if e.startsWith "signal" then (e.drop 6).toNat?.map .signaled else e.toNat?.map .exited
-  guard (ending.render == e)
-  return (name, ⟨← unhex out, ← unhex err, ending⟩)
+/-- Parse a `run` row: its name and the recorded run. Only an exit status below 256 or a signal
+1..64 is an observation (a timed-out or missing run is refused); the row must be the rendering of
+what it parses to. -/
+def HwRun.parse (line : String) : Except String (String × HwRun) := do
+  let [tag, name, e, out, err] := line.splitOn " " | throw s!"malformed run row: {line}"
+  unless tag == "run" do throw s!"malformed run row: {line}"
+  let ending ← if e.startsWith "signal" then do
+      let n ← natField "signal" (e.drop 6).toString
+      unless 1 ≤ n ∧ n ≤ 64 do throw s!"signal {n} is out of range: {line}"
+      pure (Exhaustive.Harness.Ending.signaled n)
+    else do
+      let n ← natField "exit status" e
+      unless n < 256 do throw s!"exit status {n} is out of range: {line}"
+      pure (Exhaustive.Harness.Ending.exited n)
+  let r : HwRun := ⟨← unhex out, ← unhex err, ending⟩
+  unless r.render name == line do throw s!"run row not in canonical form: {line}"
+  return (name, r)
+
+def vectorName (seed index : Nat) : String := s!"vec-{seed}-{index}"
+
+/-- One recorded image: its name, the SHA-256 of the bytes run, and the processor's run. -/
+structure Recorded where
+  name : String
+  digest : String
+  run : HwRun
+
+def Recorded.render (r : Recorded) : List String := [s!"elf {r.name} {r.digest}", r.run.render r.name]
+
+/-- A recording, in its only accepted layout: header rows (`# ` comments and `host ` rows, at
+least one `host`), then each seed's row `seed S count N` followed by vectors `vec-S-0` ..
+`vec-S-(N-1)` in order, then the corpus images in their fixed order; each image an `elf NAME
+SHA256` row then its `run NAME ...` row. -/
+structure Recording where
+  header : List String
+  seeds : List (Nat × List Recorded)
+  images : List Recorded
+
+def Recording.render (r : Recording) : String :=
+  "\n".intercalate (r.header ++ r.seeds.flatMap (fun (s, vs) =>
+    s!"seed {s} count {vs.length}" :: vs.flatMap Recorded.render) ++
+    r.images.flatMap Recorded.render) ++ "\n"
+
+/-- The largest vector count a `seed` row may declare. -/
+def maxCount : Nat := 1000000
+
+/-- The `elf` and `run` rows of `name` at the head of `rows`. -/
+def recordedOf (name : String) : List String → Except String (Recorded × List String)
+  | e :: r :: rest => do
+    let digest ← match e.splitOn " " with
+      | ["elf", n, d] =>
+        unless n == name do throw s!"expected the `elf` row of {name}, found: {e}"
+        unless d.length == 64 && d.all (fun c => (hexDigit? c).isSome) do
+          throw s!"digest of {name} is not 64 lowercase hexadecimal digits: {e}"
+        pure d
+      | _ => throw s!"expected the `elf` row of {name}, found: {e}"
+    let (n, run) ← HwRun.parse r
+    unless n == name do throw s!"expected the `run` row of {name}, found: {r}"
+    return (⟨name, digest, run⟩, rest)
+  | _ => throw s!"the recording ends before the rows of {name}"
+
+/-- Parse a recording whose corpus images are `images`, in order. Refuses any other layout: an
+unknown, stray, duplicated or misplaced row, a seed declared twice or not below `2 ^ 64` (the
+generator reads seeds modulo `2 ^ 64`), a count of 0 or above `maxCount`, a number not in canonical
+decimal, two rows recording the same image bytes, and any text that is not the rendering of what
+it parses to. -/
+def Recording.parse (images : List String) (text : String) : Except String Recording := do
+  unless text.endsWith "\n" do throw "the recording does not end with a newline"
+  let lines := (text.splitOn "\n").dropLast
+  let header := lines.takeWhile fun l => l.startsWith "# " || l.startsWith "host "
+  unless header.any (·.startsWith "host ") do throw "the recording has no `host` row"
+  let mut rest := lines.drop header.length
+  let mut seeds : List (Nat × List Recorded) := []
+  while rest.head?.any (·.startsWith "seed ") do
+    let row := rest.headD ""
+    let ["seed", s, "count", c] := row.splitOn " " | throw s!"malformed seed row: {row}"
+    let seed ← natField "seed" s
+    let count ← natField "count" c
+    unless seed < 2 ^ 64 do throw s!"seed {seed} is not below 2^64: {row}"
+    if seeds.any (·.1 == seed) then throw s!"seed {seed} is declared twice: {row}"
+    unless 0 < count ∧ count ≤ maxCount do throw s!"count {count} is not in 1..{maxCount}: {row}"
+    rest := rest.tail
+    let mut vs : List Recorded := []
+    for i in [0:count] do
+      let (r, more) ← recordedOf (vectorName seed i) rest
+      vs := vs ++ [r]
+      rest := more
+    seeds := seeds ++ [(seed, vs)]
+  if seeds.isEmpty then throw s!"the recording declares no seed (first row after the header: {rest.headD "end of file"})"
+  let mut recorded : List Recorded := []
+  for name in images do
+    let (r, more) ← recordedOf name rest
+    recorded := recorded ++ [r]
+    rest := more
+  if let some row := rest.head? then throw s!"unexpected row after the corpus images: {row}"
+  let r : Recording := ⟨header, seeds, recorded⟩
+  let all := r.seeds.flatMap (·.2) ++ r.images
+  for (x, k) in all.zipIdx do
+    if let some y := (all.drop (k + 1)).find? (·.digest == x.digest) then
+      throw s!"{x.name} and {y.name} record the same image bytes ({x.digest})"
+  unless r.render == text do throw "the recording is not in canonical form"
+  return r
 
 end ConcreteChecks.NativeImage.IsaConformance
