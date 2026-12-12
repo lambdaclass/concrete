@@ -240,13 +240,9 @@ def controlVerdict (n : Nat) (tally : Nat × Nat) : Check Unit := do
   require (tally.1 != 0) "control: the planted `subs` mutation went undetected"
   require (tally.2 != 0) "control: no vector executes a word the planted decoder bug refuses"
 
-/-- The forms of the subset the premise covers that no word of `executed` has. -/
-def coverageGap (forms : List Form) (executed : List String) : List String :=
-  (isaForms forms).filter (!executed.contains ·)
-
 /-- Every form of the subset the premise covers occurs among the executed block words. -/
 def requireCoverage (forms : List Form) (executed : List String) : Check Unit := do
-  let missing := coverageGap forms executed
+  let missing := (isaForms forms).filter (!executed.contains ·)
   unless missing.isEmpty do fail s!"coverage: no agreeing vector's block executes the subset forms {missing}"
   IO.println s!"coverage: every one of the {(isaForms forms).length} subset forms is executed in some agreeing vector's block"
 
@@ -288,6 +284,14 @@ def replay (forms : List Form) (rec_ : Recording) : Check Replay := do
         report s!"seed {seed} vector {i}" diffs
   return r
 
+/-- `replay`, then coverage: every form of the subset is executed by the block of some agreeing
+recorded vector. `local` accepts a recording's vectors through this alone. -/
+def replayCovering (forms : List Form) (rec_ : Recording) : Check Replay := do
+  let r ← replay forms rec_
+  IO.println s!"replay: {r.vectors} recorded vectors (exactly those of seeds {rec_.seeds.map fun (s, vs) => (s, vs.length)} at their declared counts), {r.mismatches} mismatches"
+  requireCoverage forms r.executed
+  return r
+
 /-! ## Decoder-admission and coverage controls -/
 
 /-- What the decoder-bug control tells apart: a generator admitting candidates through the decoder
@@ -312,7 +316,8 @@ def decoderAdmissionControl (forms : List Form) (schedule : List (Nat × Nat)) :
 /-- Codex's round-2 coverage probe, on the committed recording `text` (seeds 1 and 2): seed 1 cut
 to its first two vectors and seed 2 to its first six, the `seed` rows declaring those counts.
 The cut recording parses, every vector is the one its seed generates and agrees, so only coverage
-can refuse it: replay must leave some subset form unexecuted. -/
+can refuse it: `replayCovering`, `local`'s acceptance of a recording's vectors, must refuse it
+for coverage. -/
 def coverageControl (forms : List Form) (text : String) : Check Unit := do
   let r ← ok (Recording.parse imageNames text)
   let [(1, v1), (2, v2)] := r.seeds | fail "controls: the committed recording does not hold seeds 1 and 2"
@@ -320,10 +325,12 @@ def coverageControl (forms : List Form) (text : String) : Check Unit := do
   let cut ← ok (Recording.parse imageNames cut.render)
   let rp ← replay forms cut
   unless rp.mismatches = 0 do fail "control: the cut recording mismatches, so coverage is not what refuses it"
-  let missing := coverageGap forms rp.executed
-  if missing.isEmpty then
-    fail "control: replay accepts the coverage of two vectors of seed 1 and six of seed 2"
-  IO.println s!"control: refused two vectors of seed 1 and six of seed 2 ({rp.vectors} agreeing vectors): no block executes {missing}"
+  let verdict : Except String Replay ← (replayCovering forms cut).run
+  match verdict with
+  | .ok _ => fail "control: replay accepts the coverage of two vectors of seed 1 and six of seed 2"
+  | .error e =>
+    unless e.startsWith "coverage:" do fail s!"control: the cut recording is refused for another reason: {e}"
+    IO.println s!"control: refused two vectors of seed 1 and six of seed 2 ({rp.vectors} agreeing vectors): {e}"
 
 /-! ## Recording controls -/
 
@@ -431,7 +438,7 @@ def localMode (path : System.FilePath) : Check Unit := do
   let text ← IO.FS.readFile path
   let rec_ ← ok (Recording.parse imageNames text)
   for l in rec_.header.filter (·.startsWith "host ") do IO.println s!"recording {l}"
-  let rp ← replay forms rec_
+  let rp ← replayCovering forms rec_
   let mut mismatches := rp.mismatches
   for ((name, bytes), r) in images.zip rec_.images do
     unless r.digest == sha256 bytes do fail s!"{name}: recorded for other bytes"
@@ -439,8 +446,7 @@ def localMode (path : System.FilePath) : Check Unit := do
     unless diffs.isEmpty do
       mismatches := mismatches + 1
       report s!"corpus {name}" diffs
-  IO.println s!"replay: {rp.vectors} recorded vectors (exactly those of seeds {rec_.seeds.map fun (s, vs) => (s, vs.length)} at their declared counts) and {images.length} corpus images, {mismatches} mismatches"
-  requireCoverage forms rp.executed
+  IO.println s!"replay: {images.length} corpus images, {mismatches} mismatches in all"
   controlVerdict rp.vectors rp.tally
   decoderAdmissionControl forms (rec_.seeds.map fun (s, vs) => (s, vs.length))
   -- The first recorded vector isolates the `subs` control: it is reported as a `C` difference and
