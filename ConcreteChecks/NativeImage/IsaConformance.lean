@@ -1,7 +1,7 @@
 import Concrete.NativeImage.Arm64Run
 import Concrete.NativeImage.Arm64Fidelity
 import ConcreteChecks.NativeImage.IsaGenerator
-import ConcreteChecks.NativeImage.EntryControls
+import Concrete.NativeImage.LaunchWitness
 import ConcreteChecks.NativeImage.Corpus
 import ConcreteChecks.Exhaustive.Harness
 
@@ -23,7 +23,7 @@ filters through the model's decoder (`decoderFiltered`) keeps only vectors on wh
 reported.
 
 **The model side** runs the checker's own route on the vector's bytes: the ELF reader
-(`Elf64.parse`), the launch (`LinuxEntry.launch` under `EntryControls.armLaunch`, which must be
+(`Elf64.parse`), the launch (`LinuxEntry.launch` under `LaunchWitness.armLaunch`, which must be
 admissible), `Arm64Svc.ofEntry`, then `Arm64Run.next` under `.full` (`modelRun`: `Arm64Run.nextWith`
 under the mutation's decoder, and `Arm64Run.next` is `nextWith Arm64.decode` by definition), recording
 the covered state (`Arm64Fidelity.observe`) and the window bytes when the program counter first
@@ -142,14 +142,14 @@ def endingOf (s : State) : Except String Ending :=
 
 def vdso0 : BitVec 64 → BitVec 8 := fun _ => 0#8
 
-/-- The model's run of an image from its launch under `EntryControls.armLaunch`, through the
+/-- The model's run of an image from its launch under `LaunchWitness.armLaunch`, through the
 checker's route: the reader, the launch (required admissible), `ofEntry`, then `step m` to a
 stopped state, observing where the program counter first reaches `epilogue`, if given, and the
 block words executed before it. -/
 def modelRun (m : Mutation) (bytes : ByteArray) (epilogue : Option Nat) (fuel : Nat := 100000) :
     Except String ModelRun := do
   let img ← (parse aarch64Linux bytes).mapError (s!"the reader refuses the image: {repr ·}")
-  let l := ConcreteChecks.NativeImage.EntryControls.armLaunch [0x76]
+  let l := Concrete.NativeImage.LaunchWitness.armLaunch [0x76]
   unless decide (LinuxEntry.Admissible .aarch64 aarch64Linux img.headers l) do
     throw "the launch is not admissible for the image"
   let s0 := ofEntry (LinuxEntry.launch img .aarch64 l) vdso0
