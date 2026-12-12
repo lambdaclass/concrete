@@ -72,39 +72,113 @@ def ToolPinsMatch (ctx : ReplayContext) (c : PreLinkCertificate) : Prop :=
   ∀ pin ∈ c.tools, ∃ bytes, ctx.resolve pin.invocation = some bytes ∧
     Digest.sha .tool bytes = some pin.binary
 
+/-- The handoff roles of the LCB plan, in the order its steps run them (`Native.lcbPlan`): the body
+assembly, the runtime lowering, the runtime assembly and the link. -/
+def lcbRoles : List ToolRole := [.bodyAssembler, .runtimeLowering, .runtimeAssembler, .linker]
+
+/-- The handoff roles of the LLVM plan, in the order its steps run them (`Native.llvmPlan`): the
+component object, the launcher object and the link. -/
+def llvmRoles : List ToolRole := [.llvmComponentObject, .llvmLauncherObject, .linker]
+
 /-- **A production profile with its tool pins**: the profile `concrete build` records at its
 target and SSA work limit (`Driver.productionProfile`, with the plan's pins, `Native.Plan.profile`).
 Its BIR frame-slot bound is `Driver.productionBIRSlots`, its image stack bound
-`Driver.productionImageStackBytes`, and its tool invocations are exactly those the tool pins name,
-in order (the first conjunct of `ToolPinsMatch`). Every one of these is decided by the receipt
+`Driver.productionImageStackBytes`, its tool invocations are exactly those the tool pins name, in
+order (the first conjunct of `ToolPinsMatch`), and their roles are exactly `roles`, the backend
+plan's handoff roles in order (`lcbRoles`, `llvmRoles`). Every one of these is decided by the receipt
 alone. With the target and the SSA work limit, which the replay terms bind to the verifier's target
-and the project's selection, they fix the whole profile (`ProductionProfile.iff`). -/
-def ProductionProfile (profile : ImageTheorem.Profile) (tools : List PinnedInvocation) : Prop :=
+and the project's selection, they fix the whole profile (`ProductionProfile.iff`). Since each plan's
+roles are distinct, no two pins share an invocation (`ProductionProfile.pins_unique`), so no two
+pins assign one invocation two digests. -/
+def ProductionProfile (roles : List ToolRole) (profile : ImageTheorem.Profile)
+    (tools : List PinnedInvocation) : Prop :=
   profile.maxBIRSlots = Driver.productionBIRSlots ∧
   profile.maxImageStackBytes = Driver.productionImageStackBytes ∧
-  tools.map (·.invocation) = profile.tools
+  tools.map (·.invocation) = profile.tools ∧
+  profile.tools.map (·.role) = roles
 
-instance (profile : ImageTheorem.Profile) (tools : List PinnedInvocation) :
-    Decidable (ProductionProfile profile tools) :=
-  inferInstanceAs (Decidable (_ ∧ _ ∧ _))
+instance (roles : List ToolRole) (profile : ImageTheorem.Profile) (tools : List PinnedInvocation) :
+    Decidable (ProductionProfile roles profile tools) :=
+  inferInstanceAs (Decidable (_ ∧ _ ∧ _ ∧ _))
 
 /-- **The profile is the production profile of its target and SSA work limit, with its pins.** -/
-theorem ProductionProfile.iff {profile : ImageTheorem.Profile} {tools : List PinnedInvocation} :
-    ProductionProfile profile tools ↔
+theorem ProductionProfile.iff {roles : List ToolRole} {profile : ImageTheorem.Profile}
+    {tools : List PinnedInvocation} :
+    ProductionProfile roles profile tools ↔
       profile = ⟨profile.target, Driver.productionBIRSlots, Driver.productionImageStackBytes,
-        profile.maxSSAWork, tools.map (·.invocation)⟩ := by
+        profile.maxSSAWork, tools.map (·.invocation)⟩ ∧
+      (tools.map (·.invocation)).map (·.role) = roles := by
   obtain ⟨target, slots, stack, work, invocations⟩ := profile
   simp only [ProductionProfile, ImageTheorem.Profile.mk.injEq, true_and]
-  exact ⟨fun ⟨s, k, t⟩ => ⟨s, k, t.symm⟩, fun ⟨s, k, t⟩ => ⟨s, k, t.symm⟩⟩
+  constructor
+  · rintro ⟨s, k, t, r⟩
+    subst t
+    exact ⟨⟨s, k, rfl⟩, r⟩
+  · rintro ⟨⟨s, k, t⟩, r⟩
+    subst t
+    exact ⟨s, k, rfl, r⟩
+
+theorem lcbRoles_nodup : lcbRoles.Nodup := by decide
+theorem llvmRoles_nodup : llvmRoles.Nodup := by decide
+
+/-- Distinct images under `f` make two members with one image the same member. -/
+private theorem eq_of_map_nodup {α β : Type} (f : α → β) :
+    ∀ {l : List α}, (l.map f).Nodup → ∀ p ∈ l, ∀ q ∈ l, f p = f q → p = q
+  | [], _, p, hp, _, _, _ => absurd hp List.not_mem_nil
+  | a :: l, nodup, p, hp, q, hq, same => by
+    rw [List.map_cons, List.nodup_cons] at nodup
+    obtain ⟨fresh, rest⟩ := nodup
+    rcases List.mem_cons.mp hp with rfl | inP <;> rcases List.mem_cons.mp hq with rfl | inQ
+    · rfl
+    · exact absurd (same ▸ List.mem_map_of_mem inQ) fresh
+    · exact absurd (same.symm ▸ List.mem_map_of_mem inP) fresh
+    · exact eq_of_map_nodup f rest p inP q inQ same
+
+/-- **No two pins share an invocation**: at a production profile whose roles are distinct, the
+pins' invocations are distinct, so two pins naming one invocation are the same pin and no
+invocation is pinned to two digests. -/
+theorem ProductionProfile.pins_unique {roles : List ToolRole} {profile : ImageTheorem.Profile}
+    {tools : List PinnedInvocation} (production : ProductionProfile roles profile tools)
+    (distinct : roles.Nodup) :
+    (tools.map (·.invocation)).Nodup ∧
+      ∀ p ∈ tools, ∀ q ∈ tools, p.invocation = q.invocation → p = q := by
+  have roles_eq : (tools.map (·.invocation)).map (·.role) = roles := by
+    rw [production.2.2.1]; exact production.2.2.2
+  have invocations : (tools.map (·.invocation)).Nodup := by
+    rw [← roles_eq] at distinct
+    exact List.Pairwise.of_map (·.role) (fun _ _ ne same => ne (same ▸ rfl)) distinct
+  exact ⟨invocations, eq_of_map_nodup PinnedInvocation.invocation invocations⟩
+
+/-- **Each LCB handoff role is pinned once**: at a production LCB profile, the profile lists exactly
+one invocation of each of the four roles `RegistryLCBHandoffs` reads (`Profile.invocation`). -/
+theorem ProductionProfile.lcb_invocations {profile : ImageTheorem.Profile}
+    {tools : List PinnedInvocation} (production : ProductionProfile lcbRoles profile tools) :
+    ∀ role ∈ lcbRoles, ∃ pin, profile.invocation role pin := by
+  have roles := production.2.2.2
+  match h : profile.tools, roles with
+  | [_], roles | [_, _], roles | [_, _, _], roles | _ :: _ :: _ :: _ :: _ :: _, roles | [], roles =>
+    simp [lcbRoles] at roles
+  | [a, b, c, d], roles =>
+    simp only [lcbRoles, List.map_cons, List.map_nil, List.cons.injEq] at roles
+    obtain ⟨ra, rb, rc, rd, -⟩ := roles
+    intro role mem
+    simp only [lcbRoles, List.mem_cons, List.not_mem_nil, or_false] at mem
+    unfold ImageTheorem.Profile.invocation
+    rw [h]
+    rcases mem with rfl | rfl | rfl | rfl
+    · exact ⟨a, by simp [ra, rb, rc, rd]⟩
+    · exact ⟨b, by simp [ra, rb, rc, rd]⟩
+    · exact ⟨c, by simp [ra, rb, rc, rd]⟩
+    · exact ⟨d, by simp [ra, rb, rc, rd]⟩
 
 /-- **The tool pins' consistency is not left to the resolver**: at a production profile with its
 pins, `ToolPinsMatch` is exactly that the context resolves each pin to bytes with the pinned digest;
 its first conjunct holds. -/
-theorem ToolPinsMatch.iff_resolved {ctx : ReplayContext} {c : PreLinkCertificate}
-    (production : ProductionProfile c.profile c.tools) :
+theorem ToolPinsMatch.iff_resolved {roles : List ToolRole} {ctx : ReplayContext} {c : PreLinkCertificate}
+    (production : ProductionProfile roles c.profile c.tools) :
     ToolPinsMatch ctx c ↔ ∀ pin ∈ c.tools, ∃ bytes, ctx.resolve pin.invocation = some bytes ∧
       Digest.sha .tool bytes = some pin.binary :=
-  ⟨fun pins => pins.2, fun resolved => ⟨production.2.2, resolved⟩⟩
+  ⟨fun pins => pins.2, fun resolved => ⟨production.2.2.1, resolved⟩⟩
 
 /-- IDs are global. Strictly backward references within the combined graph prove
 acyclicity; upstream evidence can reference only other upstream nodes. -/
@@ -186,8 +260,10 @@ that validates the facts projected from them: `RegistryReceiptChecks`, and the L
 terms of `Concrete.Evidence.Replay` with their soundness theorems. The selected run's fields are
 computed only at a Slice 1 run (`ssaFieldsOf`, `none` at every other slice), so the node is refused
 at the run of any other slice. An `ssaPassCorrespondence` fact means `Driver.Slice1.SSAPassExact`
-between the selected run's endpoints only through `Driver.Slice1.SSAPassPayload.exact_of_names`,
-at the run the Slice 1 registration selects (`ssaPassCorrespondence_of_fact`,
+between the selected run's SSA endpoints, which the admitted payload names: admission accepts only
+the registered passes' endpoints (`registeredEndpoints`), and `ssaFieldsOf_names` relates them by
+`Driver.Slice1.ssaPasses_exact` (`ssaPassCorrespondence_of_admitted` at every Slice 1 instance,
+`ssaPassCorrespondence_of_fact` at the run the Slice 1 registration selects,
 `SelectedReceiptChecks.ssaPassCorrespondence`). -/
 
 section SSAPass
@@ -741,7 +817,9 @@ output `output`. For Slice 0 this is the checked route of the production bundle,
   value exactly to the replayed project's.
 * The BIR slot bound is a lower bound by design: the run refuses a program whose frame exceeds it
   (`Driver.TargetStage.birSlots`), so a recorded bound below the frame has no carriers, but a
-  certificate recording any bound the program still fits describes the same run and passes.
+  certificate recording any bound the program still fits describes the same run and passes these
+  registry checks. The replay terms (`Replay.Checks`, `Replay.LLVMChecks`) bind it exactly to
+  `Driver.productionBIRSlots` (`ProductionProfile`).
 * The project's `[policy] max-stack-bytes` budget (`Driver.imageStackBytesOf`) is recorded
   separately in `policyMaxStackBytes` and bound by `ProjectMatches`
   (`docs/decisions.md#amendment-2026-12-06-stack-budget`), while `profile.maxImageStackBytes`

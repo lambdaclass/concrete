@@ -6,23 +6,31 @@ import ConcreteChecks.Evidence.ReplayLLVM.Fixtures
 
 Both checked terms require the receipt's certificate to record the production profile with its tool
 pins (`Certificate.ProductionProfile`): the BIR slot bound and the image stack bound the build fixes,
-and a profile listing exactly the pinned invocations, in order. Each is decided by the receipt alone;
-with the target and the SSA work limit, which the terms bind to the verifier's target and the
-project's selection, they fix the whole profile (`Certificate.ProductionProfile.iff`).
+a profile listing exactly the pinned invocations, in order, and those invocations' roles exactly the
+backend plan's handoff roles, in order (`Certificate.lcbRoles`, `Certificate.llvmRoles`). Each is
+decided by the receipt alone; with the target and the SSA work limit, which the terms bind to the
+verifier's target and the project's selection, they fix the whole profile
+(`Certificate.ProductionProfile.iff`), and no two pins name one invocation
+(`Certificate.ProductionProfile.pins_unique`).
 
 Each control is a receipt the producer records without its guards (`Produce.lcbRecord`,
 `Produce.llvmRecord`) on the answer program's registered checked run on `x86_64-linux`, the
-compatibility path, at a profile and tool pins that differ from the production profile with no pins
-in exactly one field. On such a receipt each term is exactly the record limits and
-`ProductionProfile` (`lcbAt_outcome`, `llvmAt_outcome`, from `Produce.lcbRecord_check_profile` and
-`Produce.llvmRecord_check_profile`), and each receipt is within the limits, so the term's verdict is
-`ProductionProfile`'s:
+compatibility path, at a profile and tool pins that differ from the production profile with the
+plan's fixture pins (`lcbPins`, `llvmPins`) in exactly one place. On such a receipt each term is
+exactly the record limits and `ProductionProfile` (`lcbAt_outcome`, `llvmAt_outcome`, from
+`Produce.lcbRecord_check_profile` and `Produce.llvmRecord_check_profile`), and each receipt is within
+the limits, so the term's verdict is `ProductionProfile`'s:
 
-* the production profile with no pins, and with one pin it lists: accepted;
+* the production profile with the plan's pins: accepted;
 * the BIR slot bound one past the production bound: refused;
 * the image stack bound one past the production bound: refused;
-* a pin the profile does not list: refused;
-* an invocation the profile lists with no pin: refused.
+* a pin whose invocation the profile does not list (the last pin's tool renamed): refused;
+* an invocation the profile lists with no pin (the last pin dropped): refused;
+* contradictory pins: one pin's invocation replaced by another pin's, with its own digest, the
+  profile listing both (so the invocation lists agree and two pins assign one invocation two
+  digests): refused;
+* no pins and a profile listing none (the roles the handoff premises read are missing): refused;
+* for LLVM, the LCB plan's pins with a profile listing them (another backend's roles): refused.
 
 The kernel evaluates the run, the record and the limits of each.
 -/
@@ -31,8 +39,21 @@ namespace ConcreteChecks.Evidence.ReplayProfile
 
 open Concrete Concrete.Evidence Concrete.Certificate Concrete.ImageTheorem
 
-/-- A tool pin: a fixture body-assembler invocation and binary digest. -/
-private def pin : PinnedInvocation := ⟨⟨.bodyAssembler, "as", "fixture", []⟩, fixture .tool 8⟩
+/-- `p` listing the invocations of `tools`. -/
+private def listing (p : ImageTheorem.Profile) (tools : List PinnedInvocation) : ImageTheorem.Profile :=
+  { p with tools := tools.map (·.invocation) }
+
+/-- `tools` with its last pin's tool renamed. -/
+private def renamedLast (tools : List PinnedInvocation) : List PinnedInvocation :=
+  tools.dropLast ++ (tools.getLast?.map fun pin =>
+    { pin with invocation := { pin.invocation with tool := pin.invocation.tool ++ "-other" } }).toList
+
+/-- `tools` with its second pin's invocation replaced by its first's, under digest 12: two pins
+naming one invocation with two digests. -/
+private def contradictory (tools : List PinnedInvocation) : List PinnedInvocation :=
+  match tools with
+  | first :: _ :: rest => first :: ⟨first.invocation, fixture .tool 12⟩ :: rest
+  | tools => tools
 
 /-- The production profile on `x86_64-linux` with its BIR slot bound one past production. -/
 private def wideSlots (p : ImageTheorem.Profile) : ImageTheorem.Profile :=
@@ -41,9 +62,6 @@ private def wideSlots (p : ImageTheorem.Profile) : ImageTheorem.Profile :=
 /-- The production profile on `x86_64-linux` with its image stack bound one past production. -/
 private def wideStack (p : ImageTheorem.Profile) : ImageTheorem.Profile :=
   { p with maxImageStackBytes := Driver.productionImageStackBytes + 1 }
-
-/-- The profile listing `pin`'s invocation. -/
-private def listing (p : ImageTheorem.Profile) : ImageTheorem.Profile := { p with tools := [pin.invocation] }
 
 set_option maxRecDepth 100000
 
@@ -73,7 +91,7 @@ private theorem lcbAt_outcome (p : ImageTheorem.Profile) (tools : List PinnedInv
     (target : p.target = .x86_64Linux) (work : p.maxSSAWork = Driver.productionSSAWork) :
     (lcbAt p tools).map (fun r => (Records.within (Records.receiptFile.encode r), Replay.replay lcbBuild r)) =
       (lcbAt p tools).map (fun r => (Records.within (Records.receiptFile.encode r),
-        Records.within (Records.receiptFile.encode r) && decide (ProductionProfile p tools))) := by
+        Records.within (Records.receiptFile.encode r) && decide (ProductionProfile lcbRoles p tools))) := by
   cases recorded : lcbAt p tools with
   | none => rfl
   | some r =>
@@ -89,37 +107,44 @@ private theorem lcbAt_outcome (p : ImageTheorem.Profile) (tools : List PinnedInv
       · cases recorded
     · cases recorded
 
--- The production profile with no pins, and with one pin it lists: within the limits, accepted.
-example : (lcbAt (Replay.profile .x86_64Linux) []).map
-      (fun r => (Records.within (Records.receiptFile.encode r), Replay.replay lcbBuild r)) = some (true, true) := by
-  rw [lcbAt_outcome _ _ rfl rfl]
-  decide +kernel
-
-example : (lcbAt (listing (Replay.profile .x86_64Linux)) [pin]).map
+-- The production profile with the plan's pins: within the limits, accepted.
+example : (lcbAt (listing (Replay.profile .x86_64Linux) lcbPins) (lcbPins)).map
       (fun r => (Records.within (Records.receiptFile.encode r), Replay.replay lcbBuild r)) = some (true, true) := by
   rw [lcbAt_outcome _ _ rfl rfl]
   decide +kernel
 
 -- The BIR slot bound one past production: within the limits, refused.
-example : (lcbAt (wideSlots (Replay.profile .x86_64Linux)) []).map
+example : (lcbAt (wideSlots (listing (Replay.profile .x86_64Linux) lcbPins)) (lcbPins)).map
       (fun r => (Records.within (Records.receiptFile.encode r), Replay.replay lcbBuild r)) = some (true, false) := by
   rw [lcbAt_outcome _ _ rfl rfl]
   decide +kernel
 
 -- The image stack bound one past production: within the limits, refused.
-example : (lcbAt (wideStack (Replay.profile .x86_64Linux)) []).map
+example : (lcbAt (wideStack (listing (Replay.profile .x86_64Linux) lcbPins)) (lcbPins)).map
       (fun r => (Records.within (Records.receiptFile.encode r), Replay.replay lcbBuild r)) = some (true, false) := by
   rw [lcbAt_outcome _ _ rfl rfl]
   decide +kernel
 
--- A pin the profile does not list: within the limits, refused.
-example : (lcbAt (Replay.profile .x86_64Linux) [pin]).map
+-- A pin whose invocation the profile does not list: within the limits, refused.
+example : (lcbAt (listing (Replay.profile .x86_64Linux) lcbPins) (renamedLast lcbPins)).map
       (fun r => (Records.within (Records.receiptFile.encode r), Replay.replay lcbBuild r)) = some (true, false) := by
   rw [lcbAt_outcome _ _ rfl rfl]
   decide +kernel
 
 -- An invocation the profile lists with no pin: within the limits, refused.
-example : (lcbAt (listing (Replay.profile .x86_64Linux)) []).map
+example : (lcbAt (listing (Replay.profile .x86_64Linux) lcbPins) (lcbPins.dropLast)).map
+      (fun r => (Records.within (Records.receiptFile.encode r), Replay.replay lcbBuild r)) = some (true, false) := by
+  rw [lcbAt_outcome _ _ rfl rfl]
+  decide +kernel
+
+-- Contradictory pins, the profile listing both: within the limits, refused.
+example : (lcbAt (listing (Replay.profile .x86_64Linux) (contradictory lcbPins)) (contradictory lcbPins)).map
+      (fun r => (Records.within (Records.receiptFile.encode r), Replay.replay lcbBuild r)) = some (true, false) := by
+  rw [lcbAt_outcome _ _ rfl rfl]
+  decide +kernel
+
+-- No pins and a profile listing none: within the limits, refused.
+example : (lcbAt (listing (Replay.profile .x86_64Linux) []) ([])).map
       (fun r => (Records.within (Records.receiptFile.encode r), Replay.replay lcbBuild r)) = some (true, false) := by
   rw [lcbAt_outcome _ _ rfl rfl]
   decide +kernel
@@ -152,7 +177,7 @@ private theorem llvmAt_outcome (p : ImageTheorem.Profile) (tools : List PinnedIn
     (target : p.target = .x86_64Linux) (work : p.maxSSAWork = Driver.productionSSAWork) :
     (llvmAt p tools).map (fun r => (Records.within (Records.receiptFile.encode r), ReplayLLVM.replay llvmBuild r)) =
       (llvmAt p tools).map (fun r => (Records.within (Records.receiptFile.encode r),
-        Records.within (Records.receiptFile.encode r) && decide (ProductionProfile p tools))) := by
+        Records.within (Records.receiptFile.encode r) && decide (ProductionProfile llvmRoles p tools))) := by
   cases recorded : llvmAt p tools with
   | none => rfl
   | some r =>
@@ -167,37 +192,50 @@ private theorem llvmAt_outcome (p : ImageTheorem.Profile) (tools : List PinnedIn
       · cases recorded
     · cases recorded
 
--- The production profile with no pins, and with one pin it lists: within the limits, accepted.
-example : (llvmAt ReplayLLVM.profile []).map
-      (fun r => (Records.within (Records.receiptFile.encode r), ReplayLLVM.replay llvmBuild r)) = some (true, true) := by
-  rw [llvmAt_outcome _ _ rfl rfl]
-  decide +kernel
-
-example : (llvmAt (listing ReplayLLVM.profile) [pin]).map
+-- The production profile with the plan's pins: within the limits, accepted.
+example : (llvmAt (listing ReplayLLVM.profile llvmPins) (llvmPins)).map
       (fun r => (Records.within (Records.receiptFile.encode r), ReplayLLVM.replay llvmBuild r)) = some (true, true) := by
   rw [llvmAt_outcome _ _ rfl rfl]
   decide +kernel
 
 -- The BIR slot bound one past production: within the limits, refused.
-example : (llvmAt (wideSlots ReplayLLVM.profile) []).map
+example : (llvmAt (wideSlots (listing ReplayLLVM.profile llvmPins)) (llvmPins)).map
       (fun r => (Records.within (Records.receiptFile.encode r), ReplayLLVM.replay llvmBuild r)) = some (true, false) := by
   rw [llvmAt_outcome _ _ rfl rfl]
   decide +kernel
 
 -- The image stack bound one past production: within the limits, refused.
-example : (llvmAt (wideStack ReplayLLVM.profile) []).map
+example : (llvmAt (wideStack (listing ReplayLLVM.profile llvmPins)) (llvmPins)).map
       (fun r => (Records.within (Records.receiptFile.encode r), ReplayLLVM.replay llvmBuild r)) = some (true, false) := by
   rw [llvmAt_outcome _ _ rfl rfl]
   decide +kernel
 
--- A pin the profile does not list: within the limits, refused.
-example : (llvmAt ReplayLLVM.profile [pin]).map
+-- A pin whose invocation the profile does not list: within the limits, refused.
+example : (llvmAt (listing ReplayLLVM.profile llvmPins) (renamedLast llvmPins)).map
       (fun r => (Records.within (Records.receiptFile.encode r), ReplayLLVM.replay llvmBuild r)) = some (true, false) := by
   rw [llvmAt_outcome _ _ rfl rfl]
   decide +kernel
 
 -- An invocation the profile lists with no pin: within the limits, refused.
-example : (llvmAt (listing ReplayLLVM.profile) []).map
+example : (llvmAt (listing ReplayLLVM.profile llvmPins) (llvmPins.dropLast)).map
+      (fun r => (Records.within (Records.receiptFile.encode r), ReplayLLVM.replay llvmBuild r)) = some (true, false) := by
+  rw [llvmAt_outcome _ _ rfl rfl]
+  decide +kernel
+
+-- Contradictory pins, the profile listing both: within the limits, refused.
+example : (llvmAt (listing ReplayLLVM.profile (contradictory llvmPins)) (contradictory llvmPins)).map
+      (fun r => (Records.within (Records.receiptFile.encode r), ReplayLLVM.replay llvmBuild r)) = some (true, false) := by
+  rw [llvmAt_outcome _ _ rfl rfl]
+  decide +kernel
+
+-- No pins and a profile listing none: within the limits, refused.
+example : (llvmAt (listing ReplayLLVM.profile []) ([])).map
+      (fun r => (Records.within (Records.receiptFile.encode r), ReplayLLVM.replay llvmBuild r)) = some (true, false) := by
+  rw [llvmAt_outcome _ _ rfl rfl]
+  decide +kernel
+
+-- The LCB plan's pins, the profile listing them: within the limits, refused.
+example : (llvmAt (listing ReplayLLVM.profile lcbPins) (lcbPins)).map
       (fun r => (Records.within (Records.receiptFile.encode r), ReplayLLVM.replay llvmBuild r)) = some (true, false) := by
   rw [llvmAt_outcome _ _ rfl rfl]
   decide +kernel

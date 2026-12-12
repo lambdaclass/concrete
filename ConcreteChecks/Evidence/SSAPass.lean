@@ -14,8 +14,9 @@ every conjunct, the failing one and the ones that hold.
   node and its facts project that node first: the stated order, the certificate's nodes before the
   receipt's (`receipt_shape`, `Certificate.factsFromEvidence`). Its `ssaPassCorrespondence` fact
   gives `SSAPassExact` between the endpoints of the Slice 1 bundle's run the registration selects
-  (`receipt_correspondence`, through `Replay.check_ssaPassCorrespondence` and
-  `SSAPassPayload.exact_of_names`).
+  (`receipt_correspondence`, through `Replay.check_ssaPassCorrespondence`, whose admitted payload's
+  fields are the registered passes' endpoints, `Certificate.ssaFieldsOf_names`, related by
+  `Driver.Slice1.ssaPasses_exact`).
 * **A payload field** (`left`, the work the passes leave, one more) in the certificate's graph fails
   admission in the certificate's graph alone.
 * **The facts reordered** (reversed: the same facts in another order) fail the graph checks alone.

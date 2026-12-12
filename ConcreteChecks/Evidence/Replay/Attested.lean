@@ -95,13 +95,13 @@ certificate digest among them, and copies the native object and link-input diges
 verifier's native inputs. -/
 private def oldFormat : Option Receipt :=
   withRun .aarch64Macos none fun c =>
-    Produce.lcbRecord (build .checked .aarch64Macos bodyFile) claimTwo (profile .aarch64Macos) [] c.bir c.output
+    Produce.lcbRecord (build .checked .aarch64Macos bodyFile) claimTwo (profile .aarch64Macos) lcbPins c.bir c.output
       none
 
 /-- The checks (`Replay.Checks`) of that receipt, decided at the run it was recorded from. -/
 private def oldFormatChecks : Option Bool :=
   withRun .aarch64Macos none fun c =>
-    (Produce.lcbRecord (build .checked .aarch64Macos bodyFile) claimTwo (profile .aarch64Macos) [] c.bir
+    (Produce.lcbRecord (build .checked .aarch64Macos bodyFile) claimTwo (profile .aarch64Macos) lcbPins c.bir
       c.output none).map fun r =>
         @decide _ (Replay.Checks.decidable (build .checked .aarch64Macos bodyFile) r c.bir c.output)
 
@@ -152,7 +152,7 @@ example : oldFormatChecks = (oldFormat.map fun r => decide (Replay.EnvelopeCheck
   unfold oldFormat at produced
   rw [eval] at produced
   have checks : Replay.Checks (build .checked .aarch64Macos bodyFile) r c.bir c.output ↔
-      Replay.EnvelopeChecks env native.executable r ∧ ProductionProfile (profile .aarch64Macos) [] :=
+      Replay.EnvelopeChecks env native.executable r ∧ ProductionProfile lcbRoles (profile .aarch64Macos) lcbPins :=
     Produce.lcbRecord_checks (i := build .checked .aarch64Macos bodyFile) (profile := profile .aarch64Macos) rfl
       claimFor_format.2.2 produced
   have refused : ¬ Replay.EnvelopeChecks env native.executable r := fun envelope => by
@@ -161,7 +161,7 @@ example : oldFormatChecks = (oldFormat.map fun r => decide (Replay.EnvelopeCheck
     exact absurd format (by decide)
   unfold oldFormatChecks
   rw [eval, produced, recorded, Option.map_some, Option.map_some]
-  exact ⟨congrArg some (decide_eq_decide.mpr (checks.trans (and_iff_left ⟨rfl, rfl, rfl⟩))),
+  exact ⟨congrArg some (decide_eq_decide.mpr (checks.trans (and_iff_left ⟨rfl, rfl, rfl, rfl⟩))),
     congrArg some (decide_eq_false refused)⟩
 
 /-! ## The replay environment -/

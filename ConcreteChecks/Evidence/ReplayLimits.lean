@@ -66,9 +66,11 @@ private def build (trust : List String) : Replay.BuildInputs :=
   ⟨⟨ConcreteSpec.StageInterface.slice0, .checked, .x86_64Linux, Sanity.answerInput, none, .empty,
     ⟨fixture .compiler 1, fixture .spec 2, [], trust⟩, native⟩, .empty⟩
 
-/-- The production LCB profile on `x86_64-linux` (`ProductionProfile`, with no tool pins). -/
+/-- The production LCB profile on `x86_64-linux` (`ProductionProfile`), listing the invocations of
+the LCB plan's fixture pins (`lcbPins`). -/
 private def profile : ImageTheorem.Profile :=
-  ⟨.x86_64Linux, Driver.productionBIRSlots, Driver.productionImageStackBytes, Driver.productionSSAWork, []⟩
+  ⟨.x86_64Linux, Driver.productionBIRSlots, Driver.productionImageStackBytes, Driver.productionSSAWork,
+   lcbPins.map (·.invocation)⟩
 
 /-- What the producer without its guards records on the run `registry` selects for `claim` at the
 production profile, with the execution-trust list `trust`. -/
@@ -79,7 +81,7 @@ private def recordWith (registry : ClaimRegistry) (claim : Driver.ClaimId) (trus
     match Driver.KernelEval.carriersSparse (sel.inst.passes sel.profile) .checked
         (Sanity.answerInput.stageSourceFor ConcreteSpec.StageInterface.slice0) with
     | some (.ok c) =>
-      Produce.lcbRecord (build trust) claim profile [] c.bir c.output (ssaFieldsOf (sel.inst.passes sel.profile) c)
+      Produce.lcbRecord (build trust) claim profile lcbPins c.bir c.output (ssaFieldsOf (sel.inst.passes sel.profile) c)
     | _ => none
   | .error _ => none
 
@@ -109,7 +111,7 @@ private theorem recordWith_check (registry : ClaimRegistry) {claim : Driver.Clai
     · rename_i sel selected
       split at recorded
       · rename_i c sparse
-        rw [Produce.lcbRecord_checkWith (i := build trust) selected sparse rfl format rfl ⟨rfl, rfl, rfl⟩
+        rw [Produce.lcbRecord_checkWith (i := build trust) selected sparse rfl format rfl ⟨rfl, rfl, rfl, rfl⟩
           recorded]
         rfl
       · cases recorded
@@ -146,13 +148,13 @@ private theorem lcbRecord_trust (trust : List String) (p : ImageTheorem.Profile)
     {slice : ConcreteSpec.StageInterface.Slice} {q : Interfaces.Profile}
     (bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage slice) q) (output : Interfaces.LCBInput q)
     (fields : SSAFields) :
-    Produce.lcbRecord (build trust) claim p [] bir output fields =
-      (Produce.lcbRecord (build []) claim p [] bir output fields).map ({ · with executionTrust := trust }) := by
-  have same : Produce.lcbCertificate (build trust) claim p [] bir output fields =
-      Produce.lcbCertificate (build []) claim p [] bir output fields := rfl
+    Produce.lcbRecord (build trust) claim p lcbPins bir output fields =
+      (Produce.lcbRecord (build []) claim p lcbPins bir output fields).map ({ · with executionTrust := trust }) := by
+  have same : Produce.lcbCertificate (build trust) claim p lcbPins bir output fields =
+      Produce.lcbCertificate (build []) claim p lcbPins bir output fields := rfl
   unfold Produce.lcbRecord
   rw [same]
-  cases Produce.lcbCertificate (build []) claim p [] bir output fields with
+  cases Produce.lcbCertificate (build []) claim p lcbPins bir output fields with
   | none => rfl
   | some c =>
     show (Produce.receipt _ _ c) = (Produce.receipt _ _ c).map _

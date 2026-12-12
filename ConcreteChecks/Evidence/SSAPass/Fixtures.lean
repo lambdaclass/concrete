@@ -51,12 +51,14 @@ def native : Replay.NativeDigests :=
 def build : Replay.BuildInputs :=
   ⟨⟨ConcreteSpec.StageInterface.sliceOne, .checked, .x86_64Linux, input, none, .empty, env, native⟩, .empty⟩
 
-/-- The production LCB profile on `x86_64-linux`, with no tool pins. -/
+/-- The production LCB profile on `x86_64-linux`, listing the invocations of the LCB plan's fixture
+pins (`lcbPins`). -/
 def profile : ImageTheorem.Profile :=
-  ⟨.x86_64Linux, Driver.productionBIRSlots, Driver.productionImageStackBytes, Driver.productionSSAWork, []⟩
+  ⟨.x86_64Linux, Driver.productionBIRSlots, Driver.productionImageStackBytes, Driver.productionSSAWork,
+   lcbPins.map (·.invocation)⟩
 
 /-- The producer's receipt of the build. -/
-def produced : Option Receipt := Produce.lcbReceipt registry claim profile [] build
+def produced : Option Receipt := Produce.lcbReceipt registry claim profile lcbPins build
 
 set_option maxRecDepth 100000
 

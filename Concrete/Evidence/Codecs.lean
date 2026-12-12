@@ -99,6 +99,9 @@ Inside `Replay.check`, in order:
    evidence node is refused rather than accepted unexamined); the evidence graph (`ReceiptGraphChecks`, decided by `GraphChecks.decidable`); the
    identity (`IdentityChecks`: the entry file's digest and path, and the environment's compiler
    and specification digests); the project (`ProjectMatches` against the manifest bytes); the
+   production profile with its tool pins (`Certificate.ProductionProfile` at the LCB plan's roles,
+   `Certificate.lcbRoles`: the production BIR slot and image stack bounds, the profile's invocations
+   exactly the pins', in order, and their roles exactly the plan's handoff roles, in order); the
    recorded target, which must be the verifier's; the lowering path of that target; the BIR digest
    of the run's carrier; the LCB inputs
    (`LCBInputsAt`: the pinned revision and compiler identity, the digests of the run's function,
@@ -112,7 +115,8 @@ Inside `Replay.check`, in order:
    every other run), by the same rule (`Certificate.SSAPassAdmitted`).
 
 `Replay.checkLLVM` is the same without step 4, at the LLVM profile, with `LLVMChecks` (the two
-modules the run renders, `LLVMInput.bytesAt`, by digest). `Replay.checkRefusal` decodes
+modules the run renders, `LLVMInput.bytesAt`, by digest, and `ProductionProfile` at the LLVM plan's
+roles, `Certificate.llvmRoles`). `Replay.checkRefusal` decodes
 `Records.refusalFile`, replays the refusal at its recorded stage and profile
 (`Replay.replayRefusal`, through `Driver.KernelEval.phasesSparse`), and checks `RefusalChecks`:
 the record format, the identity, an evidence graph that is exactly the one kernel-checked node of
@@ -123,7 +127,8 @@ project's effective SSA work limit (`Replay.StageSelected`).
 **What passing establishes, exactly.**
 
 * `Replay.sound`: the decoded receipt `r`, its selection `sel` at the verifier's key, `Attested r`,
-  the recorded target equal to the verifier's, a BIR carrier and output of the selected run with
+  `ProductionProfile lcbRoles` of the recorded profile and pins, the recorded target equal to the
+  verifier's, a BIR carrier and output of the selected run with
   `KernelBody` at the verifier's target, and, at every replay context with `IdentityOf`, every
   native build the verifier read (`ReadsBuild`), and every native tools and note format under
   which the certificate passes `PreLinkToolsMatch` and `NotePlaced`, `RegistryReceiptChecks` at
@@ -132,10 +137,12 @@ project's effective SSA work limit (`Replay.StageSelected`).
   and compiler identity are not hypotheses: `PreLinkToolsMatch` gives them through
   `Premises.RegistryLCBHandoffs`. The note's digest is not a hypothesis either: `NoteMatches` is
   `NoteDigest`, which the term checks, and `NotePlaced`, where the note sits in the executable.
-* `Replay.soundLLVM`: the decoded receipt, its selection, `Attested r`, the verifier's target,
-  `NoteDigest`, and a BIR carrier and output such that at every context with `IdentityOf` and
-  every native build with `ReadsLLVMBuild`, `ReceiptEnvelope`, `ReceiptGraphChecks`, and
-  `RegistryLLVMPreLinkChecks` whenever the certificate's tool pins pass `ToolPinsMatch`.
+* `Replay.soundLLVM`: the decoded receipt, its selection, `Attested r`, `ProductionProfile
+  llvmRoles` of the recorded profile and pins, the verifier's target, `NoteDigest`, and a BIR
+  carrier and output such that at every context with `IdentityOf` and every native build with
+  `ReadsLLVMBuild`, `ReceiptEnvelope`, `ReceiptGraphChecks`, the admission of SSA-pass nodes in both
+  graphs at the selected run (`ReceiptSSAPassAdmission`), and `RegistryLLVMPreLinkChecks` whenever
+  the certificate's tool pins pass `ToolPinsMatch`.
 * `Replay.soundRefusal`: the decoded certificate, `RegistryRefusalAt` at its recorded stage and
   refusal, that refusal as the result of `Driver.build` at the verifier's backend and target and
   the project's effective SSA work limit, its graph is `refusalGraph d` for its refusal evidence
@@ -164,18 +171,17 @@ on `P_lean_runtime` and `P_lean_compiler` (compiled hashing), the replay environ
 
 **Fields replay accepts without a check of its own.**
 
-* `PreLinkCertificate.tools` and `Profile.tools`: the tool pins and invocations, checked only by
-  `PreLinkToolsMatch` / `ToolPinsMatch`, hypotheses of the soundness theorems (premises of the
-  native handoff).
+* The tool pins' binary digests (`PinnedInvocation.binary`): that each names the bytes the context
+  resolves its invocation to is `ToolPinsMatch` (through `PreLinkToolsMatch` on LCB), a hypothesis
+  of the soundness theorems (a premise of the native handoff). Everything else about the pins and
+  invocations is checked (`ProductionProfile`: the invocations are the pins', their roles the plan's
+  handoff roles in order, so no two pins name one invocation, `ProductionProfile.pins_unique`, and
+  on LCB each role `Premises.RegistryLCBHandoffs` reads is listed once,
+  `ProductionProfile.lcb_invocations`).
 * The executable note's placement: where the note sits in the executable (`NotePlaced`, a
   hypothesis of `Replay.sound`, observed only by the native tools). The recorded note digest
   (`Receipt.note`) is checked against the expected note (`NoteDigestChecks`); the producer records
   no note.
-* A receipt's `Profile.maxBIRSlots` and `Profile.maxImageStackBytes`: the run is at the recorded
-  values, and no policy bounds them; the image theorem's stack bound reads `maxImageStackBytes`
-  under its own premises. (A refusal's `.target` stage records a whole profile, which
-  `Replay.StageSelected` requires to be the production profile of the verifier's backend and
-  target at the project's SSA work limit, both bounds included.)
 * The loaded project's files other than the entry file (above).
 
 Every other field is checked: the profile's target against the verifier's and by the lowering path,

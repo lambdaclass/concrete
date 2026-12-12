@@ -41,15 +41,18 @@ one kernel-checked node of the replayed refusal, `refusalGraph`). Then the regis
 (`ReadsBuild`, `ReadsLLVMBuild`: file reads, `P_lean_runtime`, and compiled hashing of the native
 objects and executable, `P_lean_runtime` with `P_lean_compiler`):
 
-* LCB: the selection at the verifier's slice and route, the verifier's target, `KernelBody`, and
+* LCB: the selection at the verifier's slice and route, the production profile with its tool pins
+  at the LCB plan's roles (`ProductionProfile lcbRoles`), the verifier's target, `KernelBody`, and
   `RegistryReceiptChecks` for every native tools and note format under which the certificate
   passes `PreLinkToolsMatch` and `NotePlaced`. These two name the native tools and the note
   format, and stay premises of the native handoff. The pinned revision and compiler identity the
   registry checks need come from `PreLinkToolsMatch` (`Premises.RegistryLCBHandoffs`). The note
   digest is not among the premises: `NoteMatches` is `NoteDigest`, which the term checks, and
   `NotePlaced`, the note's place in the executable, which only the native tools observe;
-* LLVM: the selection at the verifier's slice and route, the verifier's target, `NoteDigest`,
-  `ReceiptEnvelope`, `ReceiptGraphChecks`, and `RegistryLLVMPreLinkChecks` whenever the
+* LLVM: the selection at the verifier's slice and route, the production profile with its tool pins
+  at the LLVM plan's roles (`ProductionProfile llvmRoles`), the verifier's target, `NoteDigest`,
+  `ReceiptEnvelope`, `ReceiptGraphChecks`, the admission of SSA-pass nodes in both graphs
+  (`ReceiptSSAPassAdmission`), and `RegistryLLVMPreLinkChecks` whenever the
   certificate's tool pins pass `ToolPinsMatch` (a premise of the native handoff);
 * refusal: the replayed refusal (`RegistryRefusalAt`), that it is the refusal of `concrete build`
   at the verifier's backend and target and the project's effective SSA work limit
@@ -299,7 +302,7 @@ def Checks (i : BuildInputs) (r : Receipt) {slice : ConcreteSpec.StageInterface.
   IdentityChecks i.env i.input r.certificate.identity ∧
   ProjectMatches i.manifest r.certificate.identity.manifest r.certificate.identity.languageRules
     r.certificate.profile.maxSSAWork r.certificate.policyMaxStackBytes ∧
-  ProductionProfile r.certificate.profile r.certificate.tools ∧
+  ProductionProfile lcbRoles r.certificate.profile r.certificate.tools ∧
   r.certificate.profile.target = i.target ∧
   r.certificate.loweringPath = lcbPath r.certificate.profile.target ∧
   Digest.shaList .bir (Canonical.encode bir) = some r.certificate.bir ∧
@@ -604,7 +607,7 @@ theorem sound {registry : ClaimRegistry} {i : Inputs} (passed : check registry i
     ∃ r, Records.receiptFile.readBounded Records.within i.receipt = some r ∧
     ∃ sel, Driver.selectClaim registry i.key
         ⟨Premises.RegistryLCBProfile r.certificate.profile, rfl⟩ r.certificate.claim = .ok sel ∧
-    Attested r ∧ ProductionProfile r.certificate.profile r.certificate.tools ∧
+    Attested r ∧ ProductionProfile lcbRoles r.certificate.profile r.certificate.tools ∧
     r.certificate.profile.target = i.target ∧
     ∃ bir output, KernelBody (lcbPath i.target) output i.bodyAssemblyFile ∧
       ∀ (ctx : ReplayContext), IdentityOf ctx i.env →
@@ -711,7 +714,7 @@ def LLVMChecks (i : LLVMBuildInputs) (r : Receipt) {slice : ConcreteSpec.StageIn
   IdentityChecks i.env i.input r.certificate.identity ∧
   ProjectMatches i.manifest r.certificate.identity.manifest r.certificate.identity.languageRules
     r.certificate.profile.maxSSAWork r.certificate.policyMaxStackBytes ∧
-  ProductionProfile r.certificate.profile r.certificate.tools ∧
+  ProductionProfile llvmRoles r.certificate.profile r.certificate.tools ∧
   r.certificate.profile.target = i.target ∧
   r.certificate.loweringPath = .llvm ∧
   Digest.shaList .bir (Canonical.encode bir) = some r.certificate.bir ∧
@@ -919,7 +922,7 @@ theorem soundLLVM {registry : ClaimRegistry} {i : LLVMInputs} (passed : checkLLV
     ∃ r, Records.receiptFile.readBounded Records.within i.receipt = some r ∧
     ∃ sel, Driver.selectClaim registry i.key
         ⟨Premises.RegistryLLVMProfile r.certificate.profile, rfl⟩ r.certificate.claim = .ok sel ∧
-    Attested r ∧ ProductionProfile r.certificate.profile r.certificate.tools ∧
+    Attested r ∧ ProductionProfile llvmRoles r.certificate.profile r.certificate.tools ∧
     r.certificate.profile.target = i.target ∧
     NoteDigest r.certificate r.certificateDigest .llvm r.note ∧
     ∃ bir output,
