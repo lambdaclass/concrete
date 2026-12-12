@@ -68,7 +68,8 @@ jobs:
           nix develop .#rootcheck --command env LEAN_NUM_THREADS=4 lake build Concrete.FinalRoots
 
       - name: Report runner
-        run: echo "Runner: $(hostname) ($(uname -sm), $(nproc) CPUs, $(free -g | awk '/^Mem:/ {print $2}') GiB), commit $GITHUB_SHA"
+        run: |
+          echo "Runner: $(hostname) ($(uname -sm), $(nproc) CPUs, $(free -g | awk '/^Mem:/ {print $2}') GiB), commit $GITHUB_SHA"
 
       - name: Five checkers on the final roots, with negative controls (scripts/proofs/final_roots.lean)
         run: |
