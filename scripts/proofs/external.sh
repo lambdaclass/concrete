@@ -575,13 +575,32 @@ $INV encode "$TMP/c-dup.ndjson" > "$TMP/c-dup.out" 2>&1 && DRC=0 || DRC=$?
 [ "$DRC" != 0 ] && grep -q 'repeats a key' "$TMP/c-dup.out" \
   && ok "a record repeating a key fails the stream reader" \
   || no "a record repeating a key: stream reader rc=$DRC '$(head -c 200 "$TMP/c-dup.out")'"
-# Likewise a name index defined twice (two records, each well-formed), and a metadata version that
-# is not one printable word (the shell compares the first line of `meta`'s space-separated output).
-printf '%s\n' '{"in":1,"str":{"pre":0,"str":"ConcreteSpecControl"}}' '{"in":1,"str":{"pre":0,"str":"Other"}}' > "$TMP/c-idx.ndjson"
-$INV encode "$TMP/c-idx.ndjson" > "$TMP/c-idx.out" 2>&1 && IRC=0 || IRC=$?
-printf '%s\n' '{"meta":{"lean":{"version":"x\nx"},"exporter":{"version":"3.1.0"},"format":{"version":"3.1.0"}}}' > "$TMP/c-ver.ndjson"
-$INV meta "$TMP/c-ver.ndjson" > "$TMP/c-ver.out" 2>&1 && VRC=0 || VRC=$?
-[ "$IRC" != 0 ] && grep -q 'defined twice' "$TMP/c-idx.out" && [ "$VRC" != 0 ] && grep -q 'not one printable word' "$TMP/c-ver.out" \
-  && ok "a name index defined twice, and a metadata version holding a line break, fail the stream reader" \
-  || no "repeated name index: rc=$IRC '$(head -c 200 "$TMP/c-idx.out")'; version with a line break: rc=$VRC '$(head -c 200 "$TMP/c-ver.out")'"
+# Likewise each malformed index, in a stream otherwise well-formed for the mode that reads it (each
+# accepted without its check): a name, level or expression index defined twice, a name whose
+# prefix is undefined, an index that is negative or not an integer; and a metadata version that is
+# not one printable word (the shell compares the first line of `meta`'s space-separated output).
+malformed() { # <label> <mode> <expected refusal> <record>…
+  local label="$1"
+  local mode="$2"
+  local want="$3"
+  local rc
+  shift 3
+  printf '%s\n' "$@" > "$TMP/c-$label.ndjson"
+  $INV "$mode" "$TMP/c-$label.ndjson" > "$TMP/c-$label.out" 2>&1 && rc=0 || rc=$?
+  [ "$rc" = 1 ] && grep -qF "export_inventory.py: $want" "$TMP/c-$label.out" \
+    && ok "the stream reader ($mode) refuses $label: $want" \
+    || no "$label: expected exit 1 and '$want', got rc=$rc '$(head -c 200 "$TMP/c-$label.out")'"
+}
+malformed name-twice encode 'name index 1 is defined twice' \
+  '{"in":1,"str":{"pre":0,"str":"ConcreteSpecControl"}}' '{"in":1,"str":{"pre":0,"str":"Other"}}'
+malformed undefined-prefix encode 'name index 2 names an undefined prefix 1' \
+  '{"in":2,"str":{"pre":1,"str":"ConcreteSpecControl"}}'
+malformed negative-index encode 'name index -1 is not a natural number' \
+  '{"in":-1,"str":{"pre":0,"str":"ConcreteSpecControl"}}'
+malformed fractional-index encode 'name index 1.5 is not a natural number' \
+  '{"in":1.5,"str":{"pre":0,"str":"ConcreteSpecControl"}}'
+malformed level-twice decls 'level index 1 is defined twice' '{"il":1,"succ":0}' '{"il":1,"succ":0}'
+malformed expression-twice decls 'expression index 0 is defined twice' '{"ie":0,"sort":0}' '{"ie":0,"sort":0}'
+malformed version-line-break meta 'a metadata version is not one printable word' \
+  '{"meta":{"lean":{"version":"x\nx"},"exporter":{"version":"3.1.0"},"format":{"version":"3.1.0"}}}'
 finish

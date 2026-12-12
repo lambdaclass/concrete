@@ -27,13 +27,30 @@ def record_lines(path):
                 yield line
 
 
+def refuse(why):
+    """Refuse the stream, naming why (every refusal goes through here: exit 1, never a traceback)."""
+    sys.exit(f"export_inventory.py: {why}")
+
+
 def unique_keys(pairs):
     """An object's keys, each once: with a repeated key, readers that keep the first and readers that
     keep the last would read different records, so the stream is refused."""
     d = dict(pairs)
     if len(d) != len(pairs):
-        sys.exit(f"export_inventory.py: a record repeats a key: {[k for k, _ in pairs]}")
+        refuse(f"a record repeats a key: {[k for k, _ in pairs]}")
     return d
+
+
+def define(table, kind, i):
+    """The index a name, level or expression record defines: a JSON integer (not a boolean, not a
+    float such as 1.0, which Python's dict would identify with 1), not negative, defined once. A
+    reader keeping the first and one keeping the last definition of an index would read different
+    streams."""
+    if type(i) is not int or i < 0:
+        refuse(f"{kind} index {i!r} is not a natural number")
+    if i in table:
+        refuse(f"{kind} index {i} is defined twice")
+    return i
 
 
 def load(line):
@@ -51,19 +68,17 @@ def name_table(path, encoded=False):
     names = {0: ""}
     for r in records(path):
         if "in" in r:
-            # one name per index, its prefix defined before it: a reader keeping the first and one
-            # keeping the last definition of an index would read different names
-            if r["in"] in names:
-                sys.exit(f"export_inventory.py: name index {r['in']} is defined twice")
+            # one name per index, its prefix defined before it
+            define(names, "name", r["in"])
             pre = (r.get("str") or r.get("num") or {}).get("pre")
-            if pre not in names:
-                sys.exit(f"export_inventory.py: name index {r['in']} names an undefined prefix {pre}")
+            if type(pre) is not int or pre not in names:
+                refuse(f"name index {r['in']} names an undefined prefix {pre!r}")
         if "str" in r and "in" in r:
             pre, s = r["str"]["pre"], r["str"]["str"]
             if any(ord(c) < 32 or ord(c) == 127 for c in s):
                 # every output is line-based: such a name could split one line into two (an axiom
                 # list gaining an allowlisted line); fail closed, as theorems.lean does
-                sys.exit(f"export_inventory.py: a name component holds a control character: {s!r}")
+                refuse(f"a name component holds a control character: {s!r}")
             if encoded: names[r["in"]] = names[pre] + "s" + lstr(s)
             else: names[r["in"]] = s if names[pre] == "" else names[pre] + "." + s
         elif "num" in r and "in" in r:
@@ -91,12 +106,9 @@ def decls(path, emit):
         if "in" in r:
             continue                    # names: name_table above
         elif "il" in r:
-            if r["il"] in lvrec:
-                raise ValueError(f"level index {r['il']} is defined twice")
-            lvrec[r["il"]] = r
+            lvrec[define(lvrec, "level", r["il"])] = r
         elif "ie" in r:
-            if r["ie"] in exrec:
-                raise ValueError(f"expression index {r['ie']} is defined twice")
+            define(exrec, "expression", r["ie"])
             # Keep serialized records until the DAG traversal needs them. Retaining millions of
             # nested Python dictionaries at once dominates the compiler export's memory use.
             exrec[r["ie"]] = line
@@ -119,7 +131,7 @@ def decls(path, emit):
         elif "max" in r: out = f"(max {level(r['max'][0])} {level(r['max'][1])})"
         elif "imax" in r: out = f"(imax {level(r['imax'][0])} {level(r['imax'][1])})"
         elif "param" in r: out = f"(p {names[r['param']]})"
-        else: raise ValueError(f"unknown level record {r}")
+        else: refuse(f"unknown level record {r}")
         lv[i] = out
         return out
 
@@ -169,7 +181,7 @@ def decls(path, emit):
             elif "proj" in r:
                 k = r["proj"]
                 num[i] = node(f"(j {names[k['typeName']]} {k['idx']} {c[0]})")
-            else: raise ValueError(f"unknown expr record {r}")
+            else: refuse(f"unknown expression record {r}")
         return num[root]
 
     def nms(xs):
@@ -180,7 +192,7 @@ def decls(path, emit):
 
     for n in sorted(consts):
         if len(consts[n]) != 1:
-            raise ValueError(f"the stream declares {n} {len(consts[n])} times")
+            refuse(f"the stream declares {n} {len(consts[n])} times")
         kind, d = consts[n][0]
         lp = nms(d["levelParams"])
         t = dag(d["type"])
@@ -243,13 +255,13 @@ def main(argv):
     if cmd == "meta":
         first = next(records(path))
         if list(first) != ["meta"]:
-            sys.exit(f"export_inventory.py: the first record is not the metadata alone: {list(first)}")
+            refuse(f"the first record is not the metadata alone: {list(first)}")
         m = first["meta"]
         versions = [m["lean"]["version"], m["exporter"]["version"], m["format"]["version"]]
         # printed space-separated on one line: each must be one printable word
         if not all(isinstance(v, str) and v and v.isascii() and v.isprintable() and " " not in v
                    for v in versions):
-            sys.exit(f"export_inventory.py: a metadata version is not one printable word: {versions!r}")
+            refuse(f"a metadata version is not one printable word: {versions!r}")
         print(*versions)
     elif cmd == "theorems":
         print("\n".join(decl_names(path, "thm", encoded=True)))
