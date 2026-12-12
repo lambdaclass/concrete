@@ -634,6 +634,74 @@ def validation_cases():
     ]
 
 
+def theorem_lines(control, theorems):
+    """The lines of each named theorem of `control`: from its `theorem` line to the next blank
+    line."""
+    lines = control.read_text().splitlines()
+    spans = {}
+    for number, line in enumerate(lines, 1):
+        name = line.split()[1] if line.startswith("theorem ") else None
+        if name in theorems:
+            stop = next((n for n in range(number, len(lines)) if not lines[n].strip()), len(lines))
+            spans[name] = range(number, stop + 1)
+    if spans.keys() != theorems:
+        raise HarnessError(f"{control}: expected one of each theorem {sorted(theorems)}")
+    return spans
+
+
+def waiver_cases():
+    """Slice 1's mutation-control waivers (R-0499): removing only one waived effect or comparison
+    of an instrumented checker makes exactly the controls that target it fail, and the unmutated
+    controls pass."""
+    manifest = Path("ConcreteChecks/Conformance/ManifestWaiver.lean")
+    manifest_controls = Path("ConcreteChecks/Conformance/Slice1ManifestMutations.lean")
+    source = Path("ConcreteChecks/StageInterfaces/Frontend/Slice1Waiver.lean")
+    source_controls = Path("ConcreteChecks/StageInterfaces/Frontend/Slice1Mutations.lean")
+    mutants = [
+        ("manifest pin-gate waiver removed", manifest,
+         "  | .error r => if waives w r then throw .unselected else throw (.refused r)",
+         "  | .error r => throw (.refused r)",
+         manifest_controls, {"missing_pin_not_isolated", "unsupported_pin_not_isolated"}),
+        ("manifest pin value waiver removed", manifest,
+         "(waivable w ((pin? doc).mapError .schema) none)",
+         "(waivable none ((pin? doc).mapError .schema) none)",
+         manifest_controls, {"noncanonical_pin_not_isolated"}),
+        ("read waiver operand-slot comparison removed", source,
+         "  | .read p s x c, position, slot, cause, y => p == position && s == slot && c == cause && x == y",
+         "  | .read p _ x c, position, _, cause, y => p == position && c == cause && x == y",
+         source_controls, {"read_waiver_compares_slot"}),
+    ]
+
+    def judge(result, label, control, spans):
+        if spans is None:
+            if result.returncode != 0:
+                raise HarnessError(f"{label}: {control} failed\n{result.stdout}{result.stderr}")
+            print(f"ok   {label}: {control} accepted", flush=True)
+            return
+        found = [line for line, _ in errors(result.stdout)]
+        hit = {name for name, span in spans.items() if any(line in span for line in found)}
+        if (result.returncode != 1 or hit != spans.keys()
+                or not all(any(line in span for span in spans.values()) for line in found)):
+            raise SystemExit(f"{label}: expected failures in exactly {sorted(spans)}\n"
+                             f"{result.stdout}{result.stderr}")
+        print(f"ok   {label}: rejected by exactly {', '.join(sorted(spans))}", flush=True)
+
+    def case(label, control, changes, spans):
+        return Case(Variant(label, [control], changes, module_graph([control])),
+                    built(lambda v: check(control, v.env)),
+                    lambda result: judge(result, label, control, spans))
+
+    cases = [case(f"waiver controls pristine ({control.stem})", control, {}, None)
+             for control in (manifest_controls, source_controls)]
+    for label, changed, old, new, control, theorems in mutants:
+        text = changed.read_text()
+        if text.count(old) != 1:
+            raise HarnessError(f"{changed}: expected one occurrence of {old!r}")
+        cases.append(case(label, control, {changed: text.replace(old, new)},
+                          theorem_lines(control, theorems)))
+    return cases
+
+
 def shards(cases, count):
     """`count` lists that partition `cases`, each in the cases' order. Each case's weight is its
     variant's planned module builds; the heaviest case not yet placed goes to the lightest shard
@@ -667,7 +735,7 @@ def main():
     cases = [
         *audit_cases(audits), *unreachable_cases(), *backend_policy_cases(),
         *stage_failure_cases(), *stage_success_cases(), *build_ssa_reachability_cases(),
-        *residual_add_injectivity_cases(), *work_limit_cases(), *validation_cases(),
+        *residual_add_injectivity_cases(), *work_limit_cases(), *validation_cases(), *waiver_cases(),
     ]
     observers = {case.variant.label: case.observe for case in cases}
     if len(observers) != len(cases):

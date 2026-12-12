@@ -157,6 +157,24 @@ theorem moved_copy_not_isolated :
       | _ => false) = some true := by
   rw [frontEnd_eq_sparse]; decide +kernel
 
+/-- Whether waiving a program's first refusal, when it is a read, at the next operand slot with
+the same statement, binding and `ReadAllowed` condition leaves that refusal. -/
+def wrongSlotKeeps (p : Program) : Bool :=
+  match Slice1Waiver.firstWaiver p with
+  | some (refusal, .read k s x c) =>
+    match Slice1Waiver.checkBodyW (.read k (s + 1) x c) .static p.decls [] 0 p.body p.ending with
+    | .error r => decide (r = refusal)
+    | .ok _ => false
+  | _ => false
+
+/-- The read waiver compares the operand slot: on the producer's Core program of each source
+mutant refused at a read (each isolated above), a waiver naming the next operand slot lifts
+nothing. -/
+theorem read_waiver_compares_slot :
+    ["use-after-move", "copy-of-linear", "move-of-copy"].all
+      (fun id => (coreProgram frontEnd id).map wrongSlotKeeps == some true) = true := by
+  rw [frontEnd_eq_sparse]; decide +kernel
+
 /-- Refused at preparation, citing `StructDeclared` at the pattern's struct name. -/
 theorem unknown_destructure : (case! "unknown-destructure").holds frontEnd = true := by
   rw [frontEnd_eq_sparse]; decide +kernel

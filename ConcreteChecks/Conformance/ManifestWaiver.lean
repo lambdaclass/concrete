@@ -7,17 +7,20 @@ A manifest mutant isolates its obligation when waiving the one guard occurrence 
 reports, with that guard's ordinary effect, leaves a manifest the decoder accepts. `decodeW` is
 `Manifest.decodeWith` at a stage's schema (`Manifest.schemaV0_1At`) instrumented with a waiver: the
 refusal a guard occurrence would throw, which names the guard's rule, the item or value it judges
-and its span, so it identifies exactly one occurrence and one failed condition. `decodeW_none`
-proves that with nothing waived it is that decoder, on every text.
+and its span, so it identifies exactly one occurrence and one failed condition. Its result is a
+`Stop` or the settings; `decodeW_none` proves that with nothing waived it is that decoder, its
+refusals tagged `Stop.refused`, on every text.
 
 The effect of a waived occurrence:
 * a schema guard (`SchemaItemKnown`, `SSAWorkTicksAccepted`, `PolicyClauseValueAccepted`,
   `MaxStackBytesAccepted`): the header or entry it judges contributes nothing, as an item the schema
   knows and a value it ignores;
-* the pin value rule (`LanguageRulesVersionValueAccepted`): the document has no pin;
-* the pin gate (`LanguagePinAccepted`): no version is selected, and the schema reads the
-  document's own pin. The schema needs a pin, so a document without one is still refused, at the
-  decoder's second reading of the pin (`let some accepted := pin`).
+* the pin value rule (`LanguageRulesVersionValueAccepted`): the document has no pin, and the pin
+  gate judges it;
+* the pin gate (`LanguagePinAccepted`): no version is selected. The schema is the selected
+  version's (`Manifest.schemaOf?`), so the decoder has no schema to read the document with and
+  stops at `Stop.unselected`, which no unwaived guard gives. The pin gate's refusal is therefore
+  never isolated.
 
 The size and syntax guards have no waivable effect: a text they refuse has no document. -/
 
@@ -79,18 +82,27 @@ def schemaW (w : Option Refusal) (admitted : List PolicyKey) : Schema := fun pin
   return ⟨some pin, ticks, stack,
     PolicyKey.all.filterMap fun key => if key ∈ required then key.clause? else none⟩
 
+/-- Where the instrumented decoder stops short of settings. -/
+inductive Stop where
+  /-- A guard refused, and the waiver does not name its refusal. -/
+  | refused (refusal : Refusal)
+  /-- The pin gate's refusal was waived: no version is selected, so there is no schema. -/
+  | unselected
+  deriving DecidableEq, Repr
+
 /-- `decodeWith (schemaV0_1At admitted)` with the refusal the waiver names lifted. -/
 def decodeW (w : Option Refusal) (admitted : List PolicyKey) (text : String) :
-    Except Refusal Settings := do
-  unless decide (SizeAccepted text.utf8ByteSize) do throw .size
-  let doc ← (parse depthLimit text).mapError .invalid
-  let pin ← waivable w ((pin? doc).mapError .schema) none
+    Except Stop Settings := do
+  unless decide (SizeAccepted text.utf8ByteSize) do throw (.refused .size)
+  let doc ← (parse depthLimit text).mapError (.refused ∘ .invalid)
+  let pin ← (waivable w ((pin? doc).mapError .schema) none).mapError .refused
   let span := (pin.map Pin.span).getD ⟨0, 0⟩
-  let _ ← waivable w
-    ((selectLanguage supportedLanguage (.project (pin.map Pin.version))).mapError (.pin · span))
-    supportedLanguage
-  let some accepted := pin | throw (.pin .missing span)
-  (schemaW w admitted accepted doc).mapError .schema
+  match (selectLanguage supportedLanguage (.project (pin.map Pin.version))).mapError (.pin · span)
+  with
+  | .error r => if waives w r then throw .unselected else throw (.refused r)
+  | .ok _ =>
+    let some accepted := pin | throw (.refused (.pin .missing span))
+    (schemaW w admitted accepted doc).mapError (.refused ∘ .schema)
 
 /-! ### With nothing waived, the instrumented decoder is the decoder -/
 
@@ -109,11 +121,27 @@ theorem schemaW_none (admitted : List PolicyKey) :
   simp only [schemaW, schemaV0_1At, waives_none, Bool.or_false, Bool.false_eq_true, ↓reduceIte,
     throw_bind]; rfl
 
-/-- With nothing waived, the instrumented decoder is `decodeWith` at the stage's schema, on every
-text. -/
+/-- With nothing waived, the instrumented decoder is `decodeWith` at the stage's schema, its
+refusals tagged `Stop.refused`, on every text. -/
 theorem decodeW_none (admitted : List PolicyKey) (text : String) :
-    decodeW none admitted text = decodeWith (schemaV0_1At admitted) text := by
-  simp only [decodeW, decodeWith, waivable_none, schemaW_none]; rfl
+    decodeW none admitted text = (decodeWith (schemaV0_1At admitted) text).mapError .refused := by
+  simp only [decodeW, decodeWith, waivable_none, schemaW_none]
+  split
+  · cases parse depthLimit text with
+    | error => rfl
+    | ok doc =>
+      dsimp only [Except.mapError, bind, Except.bind]
+      cases pin? doc with
+      | error => rfl
+      | ok pin =>
+        dsimp only
+        cases selectLanguage supportedLanguage (.project (pin.map Pin.version)) with
+        | error => rfl
+        | ok =>
+          cases pin with
+          | none => rfl
+          | some accepted => dsimp only; cases schemaV0_1At admitted accepted doc <;> rfl
+  · rfl
 
 /-! ### Isolation -/
 

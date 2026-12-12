@@ -14,9 +14,12 @@ well-founded measures, which `decide` does not unfold, so the checks evaluate by
 with the definitions' equation lemmas into a kernel-checked proof. That the refusal is the case's
 expected one is `Case.holds`, which the runner checks (`scripts/checks/compiler/slice1_driver.lean`).
 
-The two pin refusals have no base: the pin selects the whole schema, and the schema reads the
-document's pin, so a manifest without an acceptable pin fails a second reading of the pin with
-either pin guard waived (`missing_pin_not_isolated`, `noncanonical_pin_not_isolated`). -/
+The suite's pin refusals have no base. On each of its three pin fixtures the kernel checks the
+instrumented decoder's result with exactly the reported refusal waived: waiving the pin gate on
+`missing-pin` and `unsupported-pin-with-policy` selects no version, so there is no schema to read
+the manifest with (`ManifestWaiver.Stop.unselected`, which only a waived gate gives); waiving the
+value rule on `noncanonical-pin` leaves a document without a pin, which the pin gate refuses. These
+are checks of these fixtures, not of every manifest. -/
 
 namespace ConcreteChecks.Conformance.Slice1ManifestMutations
 
@@ -48,27 +51,35 @@ theorem manifest_mutants_isolated :
 private def manifestOf (id : String) : String :=
   ((Slice1.cases.find? (·.id == id)).bind (·.manifest)).getD ""
 
-/-- A manifest whose refusal is the missing pin, and the same refusal, from the decoder's second
-reading of the pin, with the pin gate's refusal waived. -/
-private def missingPinPersists (text : String) : Bool :=
+/-- The decoder's refusal of a manifest, and the instrumented decoder's result with exactly that
+refusal waived. -/
+private def waivedOnce (text : String) : Option (Refusal × Except ManifestWaiver.Stop Settings) :=
   match decodeWith (schemaV0_1At PolicyKey.all) text with
-  | .error refusal =>
-    !isolated PolicyKey.all text &&
-      decodeW (some refusal) PolicyKey.all text == .error (.pin .missing ⟨0, 0⟩)
-  | .ok _ => false
+  | .error refusal => some (refusal, decodeW (some refusal) PolicyKey.all text)
+  | .ok _ => none
 
-/-- An empty manifest: waiving the pin gate leaves no pin for the schema. -/
+/-- An empty manifest is refused by the pin gate as missing its pin, at the document; waived, the
+gate selects no version, so the decoder has no schema and `isolated` is false. -/
 theorem missing_pin_not_isolated :
-    decodeManifest (manifestOf "missing-pin") = .error (.pin .missing ⟨0, 0⟩) ∧
-      missingPinPersists (manifestOf "missing-pin") = true := by
-  constructor <;> cbv
+    (match waivedOnce (manifestOf "missing-pin") with
+     | some (.pin .missing ⟨0, 0⟩, .error .unselected) => true
+     | _ => false) = true := by
+  cbv
 
-/-- A noncanonical pin: waiving its value rule leaves the document without a pin. -/
+/-- A pin other than the supported version is refused by the pin gate; waived, the gate selects no
+version, so the decoder has no schema and `isolated` is false. -/
+theorem unsupported_pin_not_isolated :
+    (match waivedOnce (manifestOf "unsupported-pin-with-policy") with
+     | some (.pin (.unsupported ..) _, .error .unselected) => true
+     | _ => false) = true := by
+  cbv
+
+/-- A noncanonical pin is refused by the pin value rule; waived, the document has no pin, which
+the (unwaived) pin gate refuses at the document, so `isolated` is false. -/
 theorem noncanonical_pin_not_isolated :
-    (match decodeManifest (manifestOf "noncanonical-pin") with
-     | .error (.schema (.languageRulesVersion ..)) => true
-     | _ => false) = true ∧
-      missingPinPersists (manifestOf "noncanonical-pin") = true := by
-  constructor <;> cbv
+    (match waivedOnce (manifestOf "noncanonical-pin") with
+     | some (.schema (.languageRulesVersion ..), .error (.refused (.pin .missing ⟨0, 0⟩))) => true
+     | _ => false) = true := by
+  cbv
 
 end ConcreteChecks.Conformance.Slice1ManifestMutations
