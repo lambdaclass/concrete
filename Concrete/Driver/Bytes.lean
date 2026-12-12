@@ -15,23 +15,28 @@ rules include that every byte is ASCII, so ill-formed UTF-8 is refused (`SourceP
 then the `.con` rule `conFile`), the canonical-path check, the manifest's read and resolution
 (`Project.resolve`: the byte envelope, UTF-8 decoding, the bounded TOML syntax, the pin gate, the
 schema and the identity), then the source file's read, loaded as the project's only file.
-`selectBuild` runs `loadVia` in `IO` with the CLI's reads (`IO.FS.realPath` and the canonical
-check, `Project.readManifest`, `IO.FS.readBinFile`); it has no other loading code.
-`BuildBytes.load` is the loading of bytes already read, and `BuildBytes.loadVia_reads` proves, in
-every lawful monad, that `loadVia` gives `load` of the argument's bytes and the bytes the two reads
-return. `BuildBytes.run` runs the registered chain of `backend` on `route` from those bytes, at the
-production profile whose SSA work limit the manifest selects (`ssaWorkOf`); on the checked route it
-is `Driver.build` (`run_checked`), which `selectBuild`'s claim selection runs (`cliClaims_build`).
+`selectBuild` runs `loadVia` in `IO` with the CLI's reads (`BuildBytes.cliLocate`: `IO.FS.realPath`
+and the canonical check; `BuildBytes.cliReadManifest`: `Project.readManifest`;
+`BuildBytes.cliReadSource`: `IO.FS.readBinFile`); it has no other loading code.
+`BuildBytes.load` is the loading of bytes already read. `BuildBytes.loadVia_reads` proves in `IO`,
+over the worlds the reads run in, that when the reads return a place, a manifest and a source,
+`loadVia` returns `load` of the argument's bytes and those bytes; `BuildBytes.loadCli_reads` is that
+theorem at the CLI's own reads. `BuildBytes.run` runs the registered chain of `backend` on `route`
+from those bytes, at the production profile whose SSA work limit the manifest selects
+(`ssaWorkOf`); on the checked route it is `Driver.build` (`run_checked`), which `selectBuild`'s
+claim selection runs (`cliClaims_build`).
 Source-file UTF-8 decoding is the lexer's (`Concrete.Lex.decodeUtf8_sound`,
 `Concrete.Lex.decodeUtf8_complete`).
 
-**Assumptions outside Lean.** Applying `loadVia_reads` to a run of the installed executable assumes
+**Assumptions outside Lean.** Applying `loadCli_reads` to a run of the installed executable assumes
 (1) that the runtime passes the `SOURCE` argument as the `String` whose UTF-8 encoding is the
 argument's bytes, so `BuildBytes.path` is `source.toString.toUTF8` (an argument that is not valid
 UTF-8 reaches Lean altered, and admission refuses every non-ASCII byte either way); (2) that the
-canonical check, `Project.readManifest` and `IO.FS.readBinFile` return `pure` of the place and the
-files' current bytes (the `locate`, `readManifest` and `readSource` hypotheses), with no change to
-the files between the reads. The catalog's `P_lean_runtime` names these reads.
+runtime runs the CLI's three reads as their `IO` definitions state: the canonical check succeeds
+with the place of the file, `Project.readManifest` returns the bytes of `Concrete.toml` or its
+absence, and `IO.FS.readBinFile` returns the source file's bytes, each as the file is when it is
+read, with no change to the files between the reads (the theorem's hypotheses are exactly what each
+read returned). The catalog's `P_lean_runtime` names these reads.
 -/
 
 namespace Concrete.Driver
@@ -133,29 +138,54 @@ theorem BuildBytes.run_checked (backend : BackendKind) (target : Backend.LCB.Tar
     cases Driver.run (production (productionProfile backend target
       (ssaWorkOf loaded.resolution.settings))) .checked loaded.input.stageSource <;> rfl
 
-/-- **The CLI's loading is `load` of the bytes its reads return.** In every lawful monad (`IO`
-included), when `locate` gives `place` and the two reads at `place` return `manifest` and
-`source`, the CLI's loading (`loadVia`, which `selectBuild` runs) gives exactly `load` of the
-argument's bytes, `manifest` and `source`; when admission refuses, it refuses without reading. -/
-theorem BuildBytes.loadVia_reads {m : Type → Type} [Monad m] [LawfulMonad m] {ρ : Type}
-    (argument : ByteArray) {locate : ExceptT Refusal m ρ}
-    {readManifest : ρ → ExceptT Refusal m (Option ByteArray)}
-    {readSource : ρ → ExceptT Refusal m ByteArray} {place : ρ} {manifest : Option ByteArray}
-    {source : ByteArray} (located : locate = pure place) (manifestRead : readManifest place = pure manifest)
-    (sourceRead : readSource place = pure source) :
-    (BuildBytes.loadVia argument locate readManifest readSource).run =
-      pure (BuildBytes.load ⟨argument, manifest, source⟩) := by
-  subst located
+private theorem io_bind_ok {ε α β : Type} {x : ExceptT ε IO α} {f : α → ExceptT ε IO β}
+    {w w' : Void IO.RealWorld} {a : α} (h : x.run w = .ok (.ok a) w') :
+    (x >>= f).run w = (f a).run w' := by
+  show EST.bind x.run _ w = _
+  simp only [EST.bind, h, ExceptT.bindCont]
+  rfl
+
+private theorem io_bind_error {ε α β : Type} {x : ExceptT ε IO α} {f : α → ExceptT ε IO β}
+    {w w' : Void IO.RealWorld} {e : ε} (h : x.run w = .ok (.error e) w') :
+    (x >>= f).run w = .ok (.error e) w' := by
+  show EST.bind x.run _ w = _
+  simp only [EST.bind, h, ExceptT.bindCont]
+  rfl
+
+private theorem io_mk_pure {ε α : Type} (r : Except ε α) (w : Void IO.RealWorld) :
+    (ExceptT.mk (pure r) : ExceptT ε IO α).run w = .ok r w := rfl
+
+/-- **The CLI's loading is `load` of the bytes its reads return**, in `IO`. An `IO` action is a
+function of the world (`EST`, over `Void IO.RealWorld`); the hypotheses are what the three reads
+returned when run in turn from the world `w₀`: `locate` gave `place` and left `w₁`, the manifest
+read at `place` from `w₁` gave `manifest` and left `w₂`, the source read from `w₂` gave `source`.
+Then `loadVia` from `w₀` succeeds with exactly `load` of the argument's bytes, `manifest` and
+`source`, in some world. It makes no read when admission refuses (`load` refuses the same way), and
+no source read when the manifest is refused. `loadCli_reads` (`Concrete.Driver.Build`) is this
+theorem at the CLI's own reads. -/
+theorem BuildBytes.loadVia_reads {ρ : Type} (argument : ByteArray)
+    {locate : ExceptT Refusal IO ρ}
+    {readManifest : ρ → ExceptT Refusal IO (Option ByteArray)}
+    {readSource : ρ → ExceptT Refusal IO ByteArray}
+    {w₀ w₁ w₂ w₃ : Void IO.RealWorld} {place : ρ} {manifest : Option ByteArray} {source : ByteArray}
+    (located : locate.run w₀ = .ok (.ok place) w₁)
+    (manifestRead : (readManifest place).run w₁ = .ok (.ok manifest) w₂)
+    (sourceRead : (readSource place).run w₂ = .ok (.ok source) w₃) :
+    ∃ w, (BuildBytes.loadVia argument locate readManifest readSource).run w₀ =
+      .ok (BuildBytes.load ⟨argument, manifest, source⟩) w := by
   unfold BuildBytes.loadVia BuildBytes.load
-  cases admitted : admitArgument argument with
-  | error _ => simp [ExceptT.run_bind, ExceptT.run_mk]
+  dsimp only
+  cases admitArgument argument with
+  | error e => exact ⟨w₀, io_bind_error (io_mk_pure _ _)⟩
   | ok path =>
-    cases resolved : (Project.resolve manifest).mapError Refusal.manifest with
-    | error _ => simp [resolved, manifestRead, ExceptT.run_bind, ExceptT.run_mk]
+    rw [io_bind_ok (io_mk_pure _ _), io_bind_ok located, io_bind_ok manifestRead]
+    cases (Project.resolve manifest).mapError Refusal.manifest with
+    | error e => exact ⟨w₂, io_bind_error (io_mk_pure _ _)⟩
     | ok resolution =>
-      cases input : Stages.Input.ofPath path source <;>
-        simp [resolved, input, manifestRead, sourceRead, ExceptT.run_bind, ExceptT.run_mk,
-          ExceptT.run_map, Except.map]
+      rw [io_bind_ok (io_mk_pure _ _), io_bind_ok sourceRead]
+      cases input : Stages.Input.ofPath path source with
+      | error e => exact ⟨w₃, by rw [io_bind_error (io_mk_pure _ _)]; simp [input]⟩
+      | ok i => exact ⟨w₃, by rw [io_bind_ok (io_mk_pure _ _)]; simp [input]; rfl⟩
 
 /-- Admission of the argument's bytes is path admission and the `.con` rule. -/
 theorem admitArgument_ok {argument : ByteArray} {path : SourcePath}
@@ -239,5 +269,53 @@ theorem BuildBytes.run_of_load {backend : BackendKind} {route : Route} {target :
   change ((Driver.run _ route loaded.input.stageSource).mapError _).bind _ = _
   rw [ran]
   rfl
+
+
+open System
+
+/-- An `IO` action as a CLI step: its exception becomes a tool-failure refusal naming the
+operation. -/
+def toolIO {α : Type} (operation : String) (action : IO α) : ExceptT Refusal IO α :=
+  ExceptT.mk do
+    try
+      return .ok (← action)
+    catch e =>
+      return .error (.toolFailure s!"{operation}: {e}")
+
+/-! ## The CLI's reads (R-0760) -/
+
+/-- The CLI's location of `SOURCE`: the canonical path of the file and of the project root (the
+working directory), refused unless the file's canonical path is the root joined with `SOURCE`. -/
+def BuildBytes.cliLocate (source : FilePath) : ExceptT Refusal IO (FilePath × FilePath) := do
+  let path ← toolIO "resolve source path" (IO.FS.realPath source)
+  let root ← toolIO "resolve project root" (IO.FS.realPath ".")
+  unless path == root / source do
+    throw (.usageError "source path must be canonical and project-relative")
+  return (path, root)
+
+/-- The CLI's read of the root manifest at the located root: `Concrete.toml`'s bytes or its
+absence (`Project.readManifest`). -/
+def BuildBytes.cliReadManifest (place : FilePath × FilePath) :
+    ExceptT Refusal IO (Option ByteArray) :=
+  ExceptT.mk do return (← Driver.Project.readManifest (place.2 / "Concrete.toml")).mapError Refusal.manifest
+
+/-- The CLI's read of the source file at the located path. -/
+def BuildBytes.cliReadSource (place : FilePath × FilePath) : ExceptT Refusal IO ByteArray :=
+  toolIO "read source" (IO.FS.readBinFile place.1)
+
+/-- **`loadVia_reads` at the CLI's own reads.** When `concrete build SOURCE`'s three reads, run
+in turn from the world `w₀`, return the place of the file, `manifest` (the bytes of
+`Concrete.toml` or its absence) and `source` (the file's bytes), the CLI's loading, as
+`selectBuild` runs it, returns `load` of `SOURCE`'s UTF-8 bytes, `manifest` and `source`. What
+stays outside Lean is that the runtime runs these reads as their definitions state (`P_lean_runtime`). -/
+theorem BuildBytes.loadCli_reads (source : FilePath) {w₀ w₁ w₂ w₃ : Void IO.RealWorld}
+    {place : FilePath × FilePath} {manifest : Option ByteArray} {bytes : ByteArray}
+    (located : (BuildBytes.cliLocate source).run w₀ = .ok (.ok place) w₁)
+    (manifestRead : (BuildBytes.cliReadManifest place).run w₁ = .ok (.ok manifest) w₂)
+    (sourceRead : (BuildBytes.cliReadSource place).run w₂ = .ok (.ok bytes) w₃) :
+    ∃ w, (BuildBytes.loadVia source.toString.toUTF8 (BuildBytes.cliLocate source)
+        BuildBytes.cliReadManifest BuildBytes.cliReadSource).run w₀ =
+      .ok (BuildBytes.load ⟨source.toString.toUTF8, manifest, bytes⟩) w :=
+  BuildBytes.loadVia_reads _ located manifestRead sourceRead
 
 end Concrete.Driver

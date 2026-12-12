@@ -277,7 +277,7 @@ def theorems : List Lean.Name := [
   -- the CLI's loading as the loading they state, and the front end's verdict on every byte input.
   ``Concrete.Driver.bytes_refines,
   ``Concrete.Driver.bytes_realizes_llvm,
-  ``Concrete.Driver.BuildBytes.loadVia_reads,
+  ``Concrete.Driver.BuildBytes.loadCli_reads,
   ``Concrete.Driver.BuildBytes.front_total,
   -- F30 representation correspondences: retain all existing headlines and audit the bridge too.
   ``Concrete.BIR.ScalarBridge.fromCore_toCore,

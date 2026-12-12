@@ -34,13 +34,6 @@ namespace Concrete.Driver
 
 open Concrete.Backend
 
-def toolIO {α : Type} (operation : String) (action : IO α) : ExceptT Refusal IO α :=
-  ExceptT.mk do
-    try
-      return .ok (← action)
-    catch e =>
-      return .error (.toolFailure s!"{operation}: {e}")
-
 def writeOutput (name : String) (getStream : BaseIO IO.FS.Stream) (text : String) :
     ExceptT Refusal IO Unit :=
   toolIO s!"write {name}" do
@@ -73,22 +66,14 @@ with `policyMaxStackBytes`). -/
 def selectBuild (source : FilePath) (backend : Option Interfaces.BackendKind)
     (target : ExceptT Refusal IO LCB.Target) : ExceptT Refusal IO Selection := do
   -- The loading is `BuildBytes.loadVia` with the CLI's reads, the one definition the byte roots
-  -- load through (`BuildBytes.load`, `BuildBytes.loadVia_reads`): admission of the argument's
+  -- load through (`BuildBytes.load`, `BuildBytes.loadCli_reads`): admission of the argument's
   -- bytes (path admission and the `.con` rule), the canonical-path check, the root manifest read
   -- and resolved once before compilation (`Driver.Project.resolve`, the function certificate
   -- replay binds: the language-rules version, the effective SSA work limit and the resolved
   -- `[policy] max-stack-bytes`, kept separate from `productionProfile.maxImageStackBytes`), then
   -- the source file's bytes as the project's only file.
-  let loaded ← BuildBytes.loadVia source.toString.toUTF8
-    (do
-      let path ← toolIO "resolve source path" (IO.FS.realPath source)
-      let root ← toolIO "resolve project root" (IO.FS.realPath ".")
-      unless path == root / source do
-        throw (.usageError "source path must be canonical and project-relative")
-      return (path, root))
-    (fun (_, root) => ExceptT.mk do
-      return (← Driver.Project.readManifest (root / "Concrete.toml")).mapError Refusal.manifest)
-    (fun (path, _) => toolIO "read source" (IO.FS.readBinFile path))
+  let loaded ← BuildBytes.loadVia source.toString.toUTF8 (BuildBytes.cliLocate source)
+    BuildBytes.cliReadManifest BuildBytes.cliReadSource
   let resolution := loaded.resolution
   let input := loaded.input
   let ssaWork := Driver.ssaWorkOf resolution.settings

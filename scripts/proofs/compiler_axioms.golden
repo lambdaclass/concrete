@@ -2509,6 +2509,7 @@ Concrete.Driver.BackendStackFact.mk.inj
 Concrete.Driver.BackendStackFact.mk.injEq	propext
 Concrete.Driver.BackendStackFact.mk.sizeOf_spec	
 Concrete.Driver.BuildBytes.front_total	Classical.choice Quot.sound propext
+Concrete.Driver.BuildBytes.loadCli_reads	Classical.choice Quot.sound propext
 Concrete.Driver.BuildBytes.loadVia_reads	Classical.choice Quot.sound propext
 Concrete.Driver.BuildBytes.load_ok	Classical.choice Quot.sound propext
 Concrete.Driver.BuildBytes.mk.inj	
@@ -10036,6 +10037,7 @@ ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0_preservesReported
 ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0_reportedTrap	Classical.choice Quot.sound propext
 ConcreteSpec.StageInterface.SurfacePreparation.runLocated.eq_1	propext
 ConcreteSpec.StageInterface.SurfacePreparation.runLocatedWith.eq_1	propext
+EST.bind.eq_1	
 List.forM.eq_def	
 Std.Legacy.Range.mk.congr_simp	
 String.fromUTF8.congr_simp	
@@ -12140,12 +12142,13 @@ _private.Concrete.Core.LowerMIR.0.Option.bind.match_1.eq_1
 _private.Concrete.Core.LowerMIR.0.Option.bind.match_1.eq_2	
 _private.Concrete.Core.OwnerCorrespondence.0.Concrete.Interfaces.mem_pick	Quot.sound propext	+1 simp auxiliaries
 _private.Concrete.Core.OwnerCorrespondence.0.Concrete.Interfaces.preservesOwnerMutability_of_sameBlocks	Quot.sound propext
+_private.Concrete.Driver.Bytes.0.Concrete.Driver.io_bind_error	
+_private.Concrete.Driver.Bytes.0.Concrete.Driver.io_bind_ok	
+_private.Concrete.Driver.Bytes.0.Concrete.Driver.io_mk_pure	
 _private.Concrete.Driver.Bytes.0.Concrete.Stages.Input.resolve.match_1.eq_1	Quot.sound propext
 _private.Concrete.Driver.Bytes.0.Concrete.Stages.Input.resolve.match_1.eq_2	Quot.sound propext
 _private.Concrete.Driver.Bytes.0.Except.map.match_1.eq_1	
 _private.Concrete.Driver.Bytes.0.Except.map.match_1.eq_2	
-_private.Concrete.Driver.Bytes.0.ExceptT.run_bind.match_1.eq_1	
-_private.Concrete.Driver.Bytes.0.ExceptT.run_bind.match_1.eq_2	
 _private.Concrete.Driver.BytesFront.0.Concrete.Driver.Project.decodeManifest.match_1.eq_1	propext
 _private.Concrete.Driver.BytesFront.0.Concrete.Driver.Project.decodeManifest.match_1.eq_2	propext
 _private.Concrete.Driver.BytesFront.0.Concrete.Driver.Project.decodeManifest.match_4.eq_1	propext

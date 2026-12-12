@@ -15,8 +15,8 @@ single-file project the path and the file's bytes denote (`BuildBytes.project`),
 
 The step from the bytes to the loaded source is `BuildBytes.run_ok`, a theorem: no catalog premise
 enters between the bytes and the existing chain. `concrete build` loads through the same
-definition (`BuildBytes.loadVia`, `BuildBytes.loadVia_reads`). What stays outside Lean is that the
-argument string is the argument the user passed and that the CLI's reads return the files'
+definition (`BuildBytes.loadVia` with the CLI's reads, `BuildBytes.loadCli_reads`). What stays
+outside Lean is that the argument string is the argument the user passed and that the CLI's reads return the files'
 contents, which the catalog's `P_lean_runtime` names (`Concrete.Driver.Bytes`).
 -/
 

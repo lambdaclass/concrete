@@ -13,11 +13,15 @@ are inside the proof (`BuildBytes.run_ok`). The conclusion names the admitted pa
 fixed statements are `Concrete.Premises.Slice0BytesToLCB` and `Slice0BytesLLVMRealizes`.
 
 `concrete build` loads through the same definition. `selectBuild` runs `BuildBytes.loadVia` with
-the CLI's reads, and `BuildBytes.loadVia_reads` proves, in every lawful monad, that it gives
-`BuildBytes.load` of the argument's bytes and the bytes the reads return. On the checked route the
-run on the bytes is `Driver.build` (`BuildBytes.run_checked`). What stays outside Lean is named by
-`P_lean_runtime`: the argument reaches Lean as the `String` whose UTF-8 encoding is its bytes, and
-the canonical-path check and the two reads return the files' current bytes.
+the CLI's three reads, now named definitions: `BuildBytes.cliLocate` (the canonical-path check),
+`cliReadManifest` and `cliReadSource`. `BuildBytes.loadVia_reads` is a theorem in `IO`, over the
+worlds the reads run in. When the reads, run in turn, return a place, a manifest and a source,
+`loadVia` returns `BuildBytes.load` of the argument's bytes and those bytes. `BuildBytes.loadCli_reads`
+is that theorem at the CLI's own reads. On the checked route the run on the bytes is
+`Driver.build` (`BuildBytes.run_checked`). What stays outside Lean is named by `P_lean_runtime`,
+which cites `loadCli_reads`: the argument reaches Lean as the `String` whose UTF-8 encoding is its
+bytes, and the runtime runs the three reads as their definitions state, returning the files'
+current bytes, unchanged between the reads.
 
 `BuildBytes.front_total` gives the front end's verdict on every `BuildBytes`, accepted or not. The
 load either refuses with a cited, located refusal (or the `.con` rule's usage refusal), or it
@@ -35,8 +39,14 @@ in bounds on every input. Each admission names the exact compiled declarations m
 it has controls for every condition it checks.
 
 The theorem-chain gate registers the byte roots (`ChainEntry.bytes`). It compares each one with a
-contract it writes itself over the bytes the CLI reads, requires `selectBuild` to load through
-`BuildBytes.loadVia` alone, and pins `loadVia_reads` to its own statement, with seven controls.
+contract it writes itself over the bytes the CLI reads. It requires `selectBuild` to load through
+`BuildBytes.loadVia` alone, with each argument definitionally equal to the gate's own restatement
+of the CLI's loading (`TheoremChainContracts.cliLoad`: the argument's UTF-8 bytes and the three
+reads). It also requires `selectBuild` to run every source phase on the stage source of what
+`loadVia` returned. It pins `loadCli_reads` to its own `IO` statement (`cliReads`). It has ten
+controls, three of them mutated copies of `selectBuild`: one whose source read returns a fixed
+program (Codex's `return 99`), one whose manifest read reports no manifest, and one that compiles
+another input than the one it loaded.
 
 `ConcreteChecks/StageInterfaces/Slice0Bytes.lean` applies the byte root to the production fixture's
 bytes, inlined, on both routes; every terminating LCB execution returns 42. It does the same with a
@@ -49,30 +59,45 @@ present `Concrete.toml`. Controls change one byte sequence each:
 
 `scripts/checks/compiler/frontend_fuzz.lean` is a seeded, bounded, Lean-only fuzz campaign in the
 `gates` shard of `tests.sh`, compiled in its own workspace (`frontend_fuzz.toml`), since Lean's
-interpreter stops at its recursion limit below the nesting depths it runs. Its corpus grows by front-end features: token-kind pairs, each
-refusal rule with the token kind at its location, and outcome classes. It makes these comparisons
-on both routes:
+interpreter stops at its recursion limit below the nesting depths it runs. Its corpus grows when an
+input reaches a new feature. Two kinds count. The first is what the linked `concrete` executable
+reports: the exit status, diagnostic code, cited rule and location of a refusal, read from its
+stderr, and how each image of an acceptance ended. The second is the front end's decisions in Lean:
+token-kind pairs, each refusal rule with the token kind at its location, and outcome classes. The
+run counts the additions a linked-executable feature decided. The executable's instruction coverage
+is not observable without compile-time instrumentation of its C and a runtime to collect the
+counters, which a Lean-only campaign cannot add. The campaign makes these comparisons on both routes:
 
 - the registered front end against the kernel-evaluable one;
 - the compiler's Memory observation against the source semantics, exactly;
 - the independent byte-to-verdict reference (`IndependentSpec.Slice0.run` against
   `Compare.existing`, by rule, offset and trap site, explained only by the recorded findings or
-  the over-limit class);
+  the over-limit class, which now requires `WithinLimit@1` at the digit the independent lexical
+  reading predicts, with a control one byte off);
 - path admission against the specification's independent path rules.
 
-Within per-category quotas, the linked `concrete` executable runs on refused and accepted inputs.
-A refusal must match the rendered diagnostic exactly. On an acceptance, both images must end with
-the specification's observation.
+The linked executable runs on every refused input and every refused path, and on accepted inputs
+within a quota for each category (the prefix's sources, its manifests, the seeded tail), so no
+category starves another. A refusal must match the rendered diagnostic exactly. On an acceptance,
+both images must end with the specification's observation. On Linux, processes run under the
+exhaustive harness's `/proc` runner. Elsewhere, including the macOS gates shard, they run under a
+portable Lean runner (`setsid`, `tryWait`, a group kill at the deadline). There, an image status of
+128 or more cannot be told from a death by signal and is counted apart. Runner controls check the
+portable runner's deadline on every platform, and on Linux check that both runners agree on a
+refused build.
 
-Size cases at nesting depth 200,000 and a one-MiB comment always run. Each has a variant that the
-parser refuses at its last byte. A depth of 1,000,000 overflows the linked parser's stack; it is
-recorded as the known case of the nesting-depth limit on `wip/slice0-audit-fixes`.
+Size cases at nesting depths up to 200,000 and a one-MiB comment always run. Each case has an
+outcome computed from its construction alone, which both Lean legs must give, and the linked
+executable must match them. Valid forms exit 1 or 42. A dropped `)` is refused under `Parsed@1`
+at the `;` after the last `)`, byte 25 + 2·depth, not at the last byte. A trailing `;` is refused at
+that `;`, the last byte. A depth of 1,000,000 overflows the linked parser's stack; it is recorded as
+the known case of the nesting-depth limit on `wip/slice0-audit-fixes`.
 
 The independent reference runs on files up to 16 KiB, and the Lean legs run the unchecked route
 on files up to 1,024 bytes. The second bound comes from a finding. On that route, the lowering
 past the front end takes time superlinear in the number of additions, and the SSA work limit does
-not bound it: 240 additions take 21 s, 481 take 356 s, against 0.5 s on the checked route. Each run
-records that case.
+not bound it: 240 additions took 18–21 s across runs and 481 took 356 s, against 0.5 s on the
+checked route. Each run records that case.
 
 A per-case deadline covers the native processes, and a hang is a check failure. Options that would
 wrap are refused. The planted acceptance of two-, three- and four-byte overlong UTF-8 is checked
