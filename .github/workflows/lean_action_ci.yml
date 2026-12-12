@@ -228,6 +228,12 @@ jobs:
           fi
           bash scripts/proofs/axioms.sh
 
+      # The full five-checker run is .github/workflows/final-roots.yml; this is its light part, so a
+      # change to a definition slice 0's published statements name fails here, where its golden
+      # update is reviewed, and not first on main.
+      - name: Final roots and their pinned reference statements (scripts/proofs/final_roots.lean --check)
+        run: lake env lean --run scripts/proofs/final_roots.lean --check
+
   proof-trust-ban:
     name: Proof trust ban (sorry, native_decide)
     needs: lean-build

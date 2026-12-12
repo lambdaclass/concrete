@@ -121,6 +121,7 @@ import Concrete.Chain.Witness
 import Concrete.Chain.Compose
 import Concrete.Premises.Print
 import Concrete.Premises.Statements
+import Concrete.FinalRoots
 import Concrete.Driver.Registry
 import Concrete.Driver.Refines
 import Concrete.Driver.Refusals
