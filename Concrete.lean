@@ -20,6 +20,8 @@ import Concrete.Premises
 import Concrete.Native.Handoff
 import Concrete.Native.Build
 import Concrete.Native.Receipt
+import Concrete.Native.Verify
+import Concrete.Native.VerifyCommand
 import Concrete.Lex
 import Concrete.Refusal
 import Concrete.CheckAnswer

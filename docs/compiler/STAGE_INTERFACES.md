@@ -2213,20 +2213,24 @@ What exists:
 
 What is missing, with estimates (Lean lines unless stated):
 
-1. **`concrete verify`** (`Main.lean:45` has only `help`, `facts` and `build`). It reads a published
-   directory, computes the native digests, and has the Lean kernel check `Replay.check registry i =
-   true` for the inputs as literals, either by adding the declaration in process to an environment
-   imported from the compiler's oleans or by running `lean` on a generated module. A refusal names
-   the failing check. The command must state its kernel cost budget. Its controls must refuse:
-   * a tampered binary;
-   * a receipt for another source;
-   * a substituted `lcb_body.s`;
-   * a substituted `lcb_rt.s`.
-
-   Under item 7, the last two are refused only against the recorded digests. Estimate 1,500–3,000
-   lines with controls, beyond the ~1k-line limit for this branch. Open question for the
-   coordinator: the kernel cost above (11 GB for one small Slice 1 program) needs a budget before
-   the command is specified.
+1. **`concrete verify`: built in round 3.** `concrete verify OUTPUT-DIRECTORY SOURCE.con`
+   (`Main.lean:56`, `Concrete/Native/VerifyCommand.lean:227`) checks the published inventory, reads
+   the published files, and adds the theorem `Verify.lcb p = true` (or `Verify.llvm p = true`) in
+   process to an environment imported from the compiler's `.olean` files, with `p` as literals
+   (`Concrete/Native/Verify.lean`). The kernel's verdict is the command's; on a refusal a compiled
+   evaluation of the same checks names the first failing one (`Verify.Refusal`). What acceptance
+   establishes is `Verify.lcb_check`, `lcb_reads` and `lcb_carriers` (and the LLVM three). The
+   budget is 1,200,000,000 heartbeats per declaration (`kernelBudget`, `:50`). Measured on
+   `tests/slice0/answer.con` on `x86_64-linux`: LLVM 228,297,009 heartbeats in 40 s, LCB 283,592,477
+   in 59 s, 9.0 GB peak. The controls (`scripts/checks/compiler/verify_controls.lean`, run by
+   `tests.sh` in the `gates` shard) publish the answer program with `concrete build` and change one
+   place each: a tampered `lcb.exe` and `llvm.exe`, the same source bytes at another path, other
+   bytes at the same path, a substituted `lcb_body.s` and `lcb_rt.s`, a certificate whose profile
+   is not production, contradictory tool pins, and an extra file. Each is refused by the kernel and
+   named. Still open: the command supports checked-route publications only, it needs the
+   `.olean` files (the installed package has no `verify`), and the native objects, link inputs and
+   executable are given by compiled digests (item 9). Under item 7, `lcb_rt.s` and the
+   compatibility-path body are refused only against the recorded digests.
 2. **Receipt writing in `concrete build`: built in round 3.** The publication transaction
    (`Native.prepare`, `Concrete/Native/Build.lean`) writes `<backend>.receipt` and
    `<backend>.certificate` beside the executable, from `Native.Receipt.files`
@@ -2277,11 +2281,13 @@ What is missing, with estimates (Lean lines unless stated):
    Estimate 300–700 lines.
 9. **Compiled native hashing.** `ReadsBuild` (`Concrete/Evidence/Replay.lean:492`) and
    `ReadsLLVMBuild` (`:871`) state that the verifier's native digests are the build's files. Those
-   digests are the object, link-input and executable digests, and the compiled `concrete` hashes
-   them. That rests on `P_lean_runtime` for the reads and on `P_lean_compiler` for the compiled
-   SHA-256. Hashing them in the kernel needs `concrete verify` (item 1) to hand the kernel the
-   files' bytes. Estimate 200–500 lines over item 1. The kernel's SHA-256 cost on large binaries
-   needs measuring.
+   digests are the object, link-input and executable digests, and the compiled `concrete verify`
+   hashes them (`Verify.lcb_reads` takes them as premises). That rests on `P_lean_runtime` for the
+   reads and on `P_lean_compiler` for the compiled SHA-256. Measured in round 3: the kernel hashes
+   about 270 bytes a second at about 0.7 GB per kilobyte (the 8,288-byte `lcb.exe` of
+   `tests/slice0/answer.con` took 30 s and 5.5 GB), so hashing executables in the kernel needs a
+   cheaper kernel SHA-256 or a budget per build size. Estimate 200–500 lines over item 1, after
+   that.
 10. **ISS-0157 items 2 and 3.** Item 2 is the image-validated replay. `ImageClaim.proposition` is
     stated over the scalar `Elab.Output` core, so `RegistryReceiptChecks` does not compose into a
     `ReceiptValid`. Item 3 is composing the LLVM receipt with its native tool handoff: replay does
@@ -2305,8 +2311,8 @@ Built on this branch beyond the six obligations:
   with the shared conclusion `SSAPassEndpoints`;
 * the production profile in both checked terms (above).
 
-Item 2 is built in round 3; every other item is estimated at more than this branch's ~1k-line
-limit or depends on another item first.
+Items 1 and 2 are built in round 3; every other item is estimated at more than this branch's
+~1k-line limit or depends on another item first.
 
 #### Equation ownership and manifest
 
