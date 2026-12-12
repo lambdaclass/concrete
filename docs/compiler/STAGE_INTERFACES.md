@@ -898,13 +898,19 @@ The toolchains under `P_lean_compiler`, `P_toolchain[llvm]`, `P_assembler`, `P_l
 `P_linker` are binaries from the pinned nixpkgs, and Lean is the release archive. R-0761 qualifies
 them by test, not proof ([nix/README.md](../../nix/README.md#from-source-toolchain-qualification-r-0761)):
 `packages.<system>.toolchain-from-source` builds the slice-0 package with Lean 4.35.0 from source,
-and `qualify-toolchain record` rebuilds every derivation of its closure, from the bootstrap seed it
-names, and compares each with the stored output, then compares the package and corpus images with
-those the release archive's Lean builds. What stays trusted is the seed (on `x86_64-linux`,
-stage0-posix's `hex0-seed` and source tree; on `aarch64-linux`, the `bootstrap-tools` tarball and
-`busybox`), the fixed-output sources, each pinned by hash, the Nix daemon that builds and hashes, and
-Lean's committed stage0 C sources. Qualified so far: see R-0761's status in the roadmap; the
-second host of each system, `aarch64-linux` and macOS are not.
+and `qualify-toolchain record` realises its derivation closure with binary substituters disabled,
+rebuilds every derivation of it that is not fixed-output and compares each rebuild with the stored
+output, checks the seed it derives from the graph and every input holding ELF or Mach-O files
+against the committed inventory `nix/toolchain-seed.json`, then compares the package and corpus
+images with those the release archive's Lean builds. Fixed-output derivations are not rebuilt:
+their outputs are trusted as pinned by hash. What stays trusted is the seed (on `x86_64-linux`,
+stage0-posix's `hex0-seed`, `hex0-1.9.1` and source tree; `aarch64-linux` has no inventory yet, and
+the rule there gives the `bootstrap-tools` tarball and `busybox`), the fixed-output sources and the
+plain store inputs (builder scripts and patches from nixpkgs), each pinned by hash, including any
+binary inside a compressed source archive, which the scan does not open, the inventoried binary
+test data, the Nix daemon that builds and hashes, and Lean's committed stage0 C sources. Qualified
+so far: see R-0761's status in the roadmap; the second host of each system, `aarch64-linux` and
+macOS are not.
 
 ### Composition after R-0743 steps 6 and 7
 
