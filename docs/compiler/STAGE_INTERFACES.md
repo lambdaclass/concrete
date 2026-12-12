@@ -894,6 +894,18 @@ at them. No theorem composes the LLVM route from source to its output under
 `P_print` (ISS-0156).
 LLVM remains an unproven backend.
 
+The toolchains under `P_lean_compiler`, `P_toolchain[llvm]`, `P_assembler`, `P_link_inputs` and
+`P_linker` are binaries from the pinned nixpkgs, and Lean is the release archive. R-0761 qualifies
+them by test, not proof ([nix/README.md](../../nix/README.md#from-source-toolchain-qualification-r-0761)):
+`packages.<system>.toolchain-from-source` builds the slice-0 package with Lean 4.35.0 from source,
+and `qualify-toolchain record` rebuilds every derivation of its closure, from the bootstrap seed it
+names, and compares each with the stored output, then compares the package and corpus images with
+those the release archive's Lean builds. What stays trusted is the seed (on `x86_64-linux`,
+stage0-posix's `hex0-seed` and source tree; on `aarch64-linux`, the `bootstrap-tools` tarball and
+`busybox`), the fixed-output sources, each pinned by hash, the Nix daemon that builds and hashes, and
+Lean's committed stage0 C sources. Qualified so far: see R-0761's status in the roadmap; the
+second host of each system, `aarch64-linux` and macOS are not.
+
 ### Composition after R-0743 steps 6 and 7
 
 `Concrete.Slice0EndToEnd.registered_refines` composes the Slice 0 pipeline of the
