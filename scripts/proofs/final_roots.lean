@@ -54,17 +54,21 @@ scripts/proofs/theorems.lean, which renders declarations here, imports all three
      run. The reference is the trusted side, elaborated and exported here and handed over with
      `--challenge-from-export`, and only when S holds (`challenge`): with any line or the digest
      differing from the golden, no challenge is exported, the comparator does not run, no verdict
-     of it is recorded and the run fails.
+     of it is recorded and the run fails. The comparator takes its challenge only as a
+     `Challenge golden`, which carries the proof that its closure is the golden's text.
 
 NEGATIVE CONTROLS, each differing from the honest roots in the one property it targets and run
 through every checker that targets it; a refusal counts only with the reason it names, and only
 when the same checker accepts the honest roots in this run:
-  D  a predicate the source-to-LCB statement names (`Concrete.Slice0EndToEnd.SourceLCBRefines`)
-     weakened to its body `∨ True` in the reference's environment (theorems.lean PROOF_WEAKEN):
-     S refuses it at exactly that declaration's golden line and the digest, and the comparator's
-     challenge gate (`challenge`, the one P goes through) exports nothing for its closure while it
-     does for the honest one. The comparator itself cannot target this: a definition weakened in
-     the checkout is weakened alike in the reference, so the gate is what keeps it from a verdict.
+  D  a stale digest: the golden's rows under the digest of the reference with a predicate the
+     source-to-LCB statement names (`Concrete.Slice0EndToEnd.SourceLCBRefines`) weakened to its
+     body `∨ True` (theorems.lean PROOF_WEAKEN), as a weakening whose 64-bit row hash collided
+     would read. It differs from the golden only in the digest, so a gate comparing the rows alone
+     admits it; the comparator's gate (`challenge`, the one P goes through) never invokes the
+     export for it, and does once for the honest closure. The comparator itself cannot target
+     this: a definition weakened in the checkout is weakened alike in the reference, so the gate
+     is what keeps it from a verdict. (S also locates that weakening: exactly the predicate's
+     golden line and the digest change.)
   X  a root handed the other root's proof. In `.olean` form, final_roots/CorruptedProof.lean adds
      it unchecked: L and 4 refuse it naming the root. In stream form, export_inventory.py `swap`
      (external.sh's control) gives the later root of the honest stream the earlier one's proof, so
@@ -72,6 +76,10 @@ when the same checker accepts the honest roots in this run:
      its statements and axioms equal and its kernel refuses it naming the root and the type
      mismatch; K panics at a failed definitional-equality assertion (exit 101), which names no
      declaration and can only be at the root.
+  Y  X's sibling: the producer's two theorems (export targets of every stream) swapped the same
+     way, a kernel refusal at a declaration other than a root. C and P refuse it naming that
+     theorem, as they name X's root. It is there for attribution: reasons that did not name the
+     receiver (a kernel refusal anywhere) would hold for both X and Y.
   W  final_roots/WeakenedStatement.lean: the source-to-LCB root states `True ∨ Slice0SourceToLCB`,
      proved by the producer's proof injected. P refuses it naming the root's statement. The
      kernels check proofs against the stated type and do not target statements.
@@ -81,14 +89,16 @@ when the same checker accepts the honest roots in this run:
      W's and A's streams pass E's metadata and declaration-fidelity checks (the roots-as-theorems,
      axiom-allowlist and F checks are the roots' stream's) and carry the producer's proofs (every
      stream is exported with them as targets); `leanchecker --from-export` must replay each, so
-     the targeted property is its only defect. Lean's kernel accepts both: neither a weakened
+     neither has a defect Lean's kernel finds. Lean's kernel accepts both: neither a weakened
      statement nor an axiom is a kernel error, so no kernel run targets them.
   attribution: no control's refusal reasons, exit code included, hold for another control's
-     refusal by the same checker (comparator: X, W, A; nanoda and con-leche: X, A), so an
-     unrelated refusal cannot pass for a control's.
-  T  P on the honest roots' stream, given by `--solution-from-export` as the controls are: P's
-     control verdicts count only when it accepts this, so they are the controls' own and not a
-     sandbox that failed to start.
+     refusal by the same checker (comparator: X, Y, W, A; con-leche: X, Y, A; nanoda: X, A), so
+     none of these refusals passes for another of them. nanoda's X reasons name no declaration
+     and would hold for Y, so nanoda does not run Y: its X attribution rests on the stream
+     differing from the accepted one only at the root.
+  T  P on the honest roots' stream, given by `--solution-from-export` as the controls are: the
+     comparator runs a control only under the challenge with which it accepts this, so its
+     verdicts are the controls' own and not a sandbox that failed to start.
 -/
 
 open Lean
@@ -223,11 +233,28 @@ def differing (a b : List String) : List (Nat × String × String) :=
 so a reordered, repeated or dropped row differs too. -/
 def pinned (golden : String) (closure : List String) : Bool := golden == render closure
 
-/-- The comparator's challenge: the reference's stream, exported and qualified by `exportStream` only
-when the reference's statement closure is pinned (S). With any line or the digest differing,
-nothing is exported, the result is `false`, and the comparator neither runs nor is recorded. -/
-def challenge (golden : String) (closure : List String) (exportStream : IO Bool) : IO Bool :=
-  if pinned golden closure then exportStream else pure false
+/-- The comparator's challenge: the reference's stream `stream`, for a statement closure pinned to
+`golden` (S), with the proof that it is. The comparator (`comparator` in `main`) takes its
+challenge only as this type, so it runs on no stream that `challenge` did not admit. The
+constructor is private, but Lean's `private` is file-scoped: within this file what the type
+enforces is the proof field (no value exists without a proof that its closure is the golden's
+text), and `challenge` is the one place that builds it, so the stream is the one exported for
+that closure. -/
+structure Challenge (golden : String) where
+  private mk ::
+  closure : List String
+  isPinned : pinned golden closure = true
+  stream : System.FilePath
+
+/-- The gate P goes through: exports and qualifies the reference's stream (`exportStream`, writing
+`stream`) only when its statement closure is pinned (S). With any line or the digest differing,
+`exportStream` is never invoked and there is no challenge, so the comparator neither runs nor is
+recorded. -/
+def challenge (golden : String) (closure : List String) (stream : System.FilePath)
+    (exportStream : IO Bool) : IO (Option (Challenge golden)) :=
+  if h : pinned golden closure = true then do
+    return if ← exportStream then some ⟨closure, h, stream⟩ else none
+  else pure none
 
 /-- A run refused with the given exit code (any nonzero one with `none`), its output naming every
 reason. -/
@@ -379,21 +406,29 @@ def main (args : List String) : IO UInt32 := do
       if sOk && rows.length ≥ 2 && !matchesGolden swapped && !matchesGolden repeated then
         ok tally "S refuses the golden's rows reordered or repeated"
       else no tally "S: a reordered or repeated golden row would pass, or S did not hold"
-      -- D: exactly the weakened declaration's line changes, and the digest; every other line keeps
-      -- its place.
+      -- S locates a predicate the statements name, weakened in the reference's environment: exactly
+      -- its golden line changes, and the digest; every other line keeps its place.
       let weak ← statements (some weakenedPredicate)
       let weakLines := (render weak).splitOn "\n"
       let changed := (differing golden weakLines).map fun (_, g, _) => (g.splitOn "\t").headD ""
       if golden.length == weakLines.length && changed == ["sha256", weakenedPredicate.toString] then
-        ok tally s!"D: {weakenedPredicate} weakened to `∨ True` changes exactly its golden line and the digest"
-      else no tally s!"D: weakening {weakenedPredicate} changes the lines of {changed}, {weakLines.length} lines for {golden.length}"
-      -- D, P: the comparator's gate (`challenge`, the one P goes through) exports no challenge for
-      -- the weakened closure, though its export would qualify, and does for the honest one: a
-      -- stale digest is never handed to the comparator, so never recorded as accepted.
-      let gate (c : List String) : IO Bool := challenge goldenText c (pure true)
-      if sOk && !(← gate weak) && (← gate computed) then
-        ok tally "D: the comparator gets no challenge from the weakened reference (stale digest), and gets the honest one"
-      else no tally "D: the comparator's challenge gate admits the weakened reference, or not the honest one (S must hold)"
+        ok tally s!"S: {weakenedPredicate} weakened to `∨ True` changes exactly its golden line and the digest"
+      else no tally s!"S: weakening {weakenedPredicate} changes the lines of {changed}, {weakLines.length} lines for {golden.length}"
+      -- D: the golden's rows under the weakened reference's digest (a weakening whose 64-bit row
+      -- hash collided). Only the digest differs from the golden, so a gate that compared the rows
+      -- alone would admit it; the gate P goes through (`challenge`) must not invoke the export
+      -- for it, and must for the honest closure.
+      let stale := weak.headD "" :: computed.tail
+      let digestOnly := stale.tail == golden.tail.dropLast && stale.headD "" != golden.headD ""
+      let exports ← IO.mkRef 0
+      let probe : IO Bool := do exports.modify (· + 1); pure true
+      let staleGate ← challenge goldenText stale (tmp / "probe.ndjson") probe
+      let staleExports ← exports.get
+      let honestGate ← challenge goldenText computed (tmp / "probe.ndjson") probe
+      if sOk && digestOnly && staleGate.isNone && staleExports == 0 && honestGate.isSome && (← exports.get) == 1 then
+        ok tally "D: a stale digest over the golden's rows gets no challenge exported, and the honest closure gets one"
+      else no tally s!"D: digest-only difference {digestOnly}, stale closure admitted {staleGate.isSome} \
+        ({staleExports} exports), honest closure admitted {honestGate.isSome} (S must hold)"
 
     let some ⟨lean4lean, conleche, nanoda, bwrap, sha, arch, leanVersion, lakeVersion⟩ := tools?
       | let t ← tally.get
@@ -441,9 +476,9 @@ def main (args : List String) : IO UInt32 := do
     let rootsEnc ← encoded rootNames
     let refPath := tmp / "reference.ndjson"
     -- The comparator's challenge: only the pinned reference (S) whose stream is Lean's own (E).
-    let refStreamOk ← match closure with
-      | some c => challenge goldenText c (exportModule "Reference" refPath)
-      | none => pure false
+    let pinnedRef ← match closure with
+      | some c => challenge goldenText c refPath (exportModule "Reference" refPath)
+      | none => pure none
 
     let record ← IO.mkRef (#[] : Array String)
     let row (checker version form : String) (r : Run) (verdict : String) : IO Unit :=
@@ -470,8 +505,8 @@ def main (args : List String) : IO UInt32 := do
       ("theorem_names", toJson (rootNames.map toString)),
       ("permitted_axioms", toJson (standardAxioms.map toString)),
       ("external_kernels", Json.mkObj [(diagnosticKernel, toJson #["leanchecker", "--from-export"])])])
-    let comparator (solution : Option System.FilePath) : IO Run :=
-      timed tmp "lake" (#["comparator", s!"--config={cfg}", s!"--challenge-from-export={refPath}"] ++
+    let comparator (ch : Challenge goldenText) (solution : Option System.FilePath) : IO Run :=
+      timed tmp "lake" (#["comparator", s!"--config={cfg}", s!"--challenge-from-export={ch.stream}"] ++
         (solution.map (fun s => #[s!"--solution-from-export={s}"]) |>.getD #[]))
         (env := #[("COMPARATOR_BWRAP", some bwrap)]) (cwd := root)
     let comparatorOk (r : Run) : Bool :=
@@ -509,22 +544,23 @@ def main (args : List String) : IO UInt32 := do
     else no tally "C, K: not run, the roots' stream is not qualified (E)"
 
     IO.println "=== P, T: comparator, sandboxed ==="
-    let mut tOk := false
-    if refStreamOk then
-      let p ← comparator none
+    -- The challenge under which the comparator accepts the honest roots' stream (T).
+    let mut honestCh : Option (Challenge goldenText) := none
+    if let some ch := pinnedRef then
+      let p ← comparator ch none
       let pOk := comparatorOk p
       row "comparator" s!"lake comparator ({lakeVersion})" "olean (built beforehand), exported in bwrap" p
         (if pOk then "accepted" else "REFUSED")
       if pOk then ok tally s!"lake comparator accepts the roots against the reference, sandboxed ({p.seconds}s, {p.rssKiB} KiB)"
       else no tally s!"lake comparator (sandboxed): {p.code} {lastLines p.out 5}"
       if rootsOk then
-        let t ← comparator rootsPath
-        tOk := comparatorOk t
-        if tOk then ok tally "T: the comparator accepts the honest roots' stream given as an export"
+        let t ← comparator ch rootsPath
+        if comparatorOk t then honestCh := some ch
+        if honestCh.isSome then ok tally "T: the comparator accepts the honest roots' stream given as an export"
         else no tally s!"T: the comparator on the honest roots' stream: {t.code} {lastLines t.out}"
     else no tally "P, T: not run, the reference's stream is not qualified (S, E)"
 
-    IO.println "=== X, W, A: controls ==="
+    IO.println "=== X, Y, W, A: controls ==="
     -- A refusal counts only with its reason and when the same checker accepts the honest roots.
     -- Each counted refusal is kept for the attribution check below.
     let counted ← IO.mkRef (#[] : Array (String × String × Run × Option UInt32 × List String))
@@ -536,6 +572,26 @@ def main (args : List String) : IO UInt32 := do
         ok tally s!"{control} {checker}: refused ({" / ".intercalate reasons})"
         counted.modify (·.push (control, checker, r, code, reasons))
       else no tally s!"{control} {checker}: expected a refusal with {reasons}, got {r.code}: {lastLines r.out}"
+    -- The comparator runs a control only under the challenge it accepted the honest roots under.
+    let comparatorRefuses (control : String) (stream : System.FilePath) (reasons : List String) :
+        IO Unit := do
+      match honestCh with
+      | some ch => refuses control "comparator" true (← comparator ch stream) (some 1) reasons
+      | none => no tally s!"{control} comparator: not run, it does not accept the honest roots' stream in this run (T)"
+    -- A kernel's refusal of the stream at `receiver`, by the comparator's diagnostic run of Lean's
+    -- kernel: the statements and axioms compare equal, then the kernel refuses that declaration.
+    let kernelRefusal (receiver : String) : List String :=
+      [s!"Running {diagnosticKernel} kernel on solution",
+       s!"while replaying declaration '{receiver}'", s!"declaration type mismatch, '{receiver}'",
+       s!"{diagnosticKernel} kernel rejected the solution", "Lean default kernel rejected the solution"]
+    -- A stream given to `swap`: the later of theorems `a` and `b` gets the earlier one's proof, and
+    -- the result is the receiver's dotted name, if the swap ran.
+    let swapped (label : String) (a b : String) (out : System.FilePath) : IO (Option String) := do
+      match (← capture "python3" (inv ++ #["swap", rootsPath.toString, a, b, out.toString])).splitOn " " with
+      | [receiver, donor, _, _] =>
+        ok tally s!"{label}: the roots' stream with {receiver} given {donor}'s proof"
+        return some receiver
+      | other => no tally s!"{label}: unexpected swap report {other}"; return none
     let root0 := rootNames.headD .anonymous
     if ← elaborate "CorruptedProof" then
       refuses "X" "leanchecker --fresh" lcOk (← timed tmp "leanchecker" #["--fresh", "CorruptedProof"] childEnv) none
@@ -546,55 +602,62 @@ def main (args : List String) : IO UInt32 := do
       let x := tmp / "swapped.ndjson"
       match rootsEnc with
       | [a, b] =>
-        match (← capture "python3" (inv ++ #["swap", rootsPath.toString, a, b, x.toString])).splitOn " " with
-        | [receiver, donor, _, _] =>
-          ok tally s!"X: the roots' stream with {receiver} given {donor}'s proof"
+        if let some receiver ← swapped "X" a b x then
           refuses "X" "con-leche" cOk (← conlecheRun x) (some 1) [s!"type mismatch in theorem {receiver} "]
           -- nanoda names no declaration when an assertion fails (a panic, exit 101): the stream
           -- differs from the one it accepts only in the receiver's proof.
           refuses "X" "nanoda" kOk (← nanodaRun x) (some 101) ["assertion failed: self.def_eq"]
-          -- The statements and axioms compare equal, then the kernel refuses the receiver.
-          refuses "X" "comparator" tOk (← comparator x) (some 1)
-            [s!"Running {diagnosticKernel} kernel on solution",
-             s!"while replaying declaration '{receiver}'", s!"declaration type mismatch, '{receiver}'",
-             s!"{diagnosticKernel} kernel rejected the solution", "Lean default kernel rejected the solution"]
-        | other => no tally s!"X: unexpected swap report {other}"
+          comparatorRefuses "X" x (kernelRefusal receiver)
       | other => no tally s!"X: the stream control swaps exactly two roots' proofs, the catalog has {other.length} roots"
-    -- W and A: a qualified stream that Lean's kernel replays (its proofs check, so the one defect
-    -- left is the statement or the axiom the control targets), judged only when the honest
-    -- roots' stream replays as well (T, and the comparator's own kernel run in P).
+      -- Y: X's sibling, a kernel refusal at another declaration. The producer's two theorems
+      -- (in every stream, as export targets) swap proofs the same way, so the stream differs from
+      -- the honest one only in the later producer theorem's proof, and the roots still check
+      -- against the producer's statements. A checker refusing it names that theorem; X's reasons
+      -- must not hold for it (attribution), as a kernel refusal anywhere would satisfy reasons
+      -- that do not name the receiver.
+      let y := tmp / "swapped-producer.ndjson"
+      match ← encoded (roots.map (·.proof)) with
+      | [a, b] =>
+        if let some receiver ← swapped "Y" a b y then
+          refuses "Y" "con-leche" cOk (← conlecheRun y) (some 1) [s!"type mismatch in theorem {receiver} "]
+          comparatorRefuses "Y" y (kernelRefusal receiver)
+      | other => no tally s!"Y: the stream control swaps exactly two producer theorems' proofs, the catalog has {other.length}"
+    -- W and A: a qualified stream that Lean's kernel replays (its proofs check against its
+    -- statements, so it has no defect a kernel finds), judged only when the honest roots' stream
+    -- replays as well (T, and the comparator's own kernel run in P).
     let controlStream (name : String) : IO (Option System.FilePath) := do
       unless ← elaborate name do return none
       let path := tmp / s!"{name}.ndjson"
       unless ← exportModule name path do return none
       let r ← timed tmp "leanchecker" #["--from-export", path.toString]
       if r.code == 0 && has r.out "Lean default kernel accepts the solution" then
-        ok tally s!"{name}: Lean's kernel replays its stream, so only its targeted property is wrong"
+        ok tally s!"{name}: Lean's kernel replays its stream: no defect a kernel finds"
         return some path
       no tally s!"{name}: Lean's kernel refuses its stream, a defect other than the targeted one: {lastLines r.out}"
       return none
     if let some w ← controlStream "WeakenedStatement" then
-      refuses "W" "comparator" tOk (← comparator w) (some 1)
-        [s!"Challenge and solution theorem statement do not match: '{root0}'"]
+      comparatorRefuses "W" w [s!"Challenge and solution theorem statement do not match: '{root0}'"]
     if let some a ← controlStream "NonstandardAxiom" then
       let axiomName := "Concrete.FinalRootsControl.assumed"
-      refuses "A" "comparator" tOk (← comparator a) (some 1) [s!"Illegal axiom detected: '{axiomName}'"]
+      comparatorRefuses "A" a [s!"Illegal axiom detected: '{axiomName}'"]
       refuses "A" "nanoda" kOk (← nanodaRun a) none [s!"unpermitted axiom \"{axiomName}\""]
       -- con-leche declines a non-standard axiom (exit 2: it does not support them).
       refuses "A" "con-leche" cOk (← conlecheRun a) (some 2) [s!"non-standard axiom ({axiomName})"]
 
     -- Attribution: no control's reasons hold for another control's refusal by the same checker
-    -- (comparator: X, W, A; nanoda and con-leche: X, A), each a nonzero exit for another reason.
-    -- So an unrelated refusal, its exit code included, cannot pass for a control's.
+    -- (comparator: X, Y, W, A, 12 pairs; con-leche: X, Y, A, 6; nanoda: X, A, 2), each a nonzero
+    -- exit for another reason. Y is a kernel refusal at another declaration, so X's and Y's
+    -- reasons must name their receivers. nanoda's X refusal names no declaration and would hold
+    -- for Y, which nanoda therefore does not run.
     let all ← counted.get
     let pairs := all.toList.flatMap fun (c, k, _, code, reasons) =>
       all.toList.filterMap fun (c', k', r', _, _) =>
         if k == k' && c != c' then some (c, c', k, refusedFor r' code reasons) else none
     let clashes := pairs.filter (·.2.2.2)
-    if pairs.length == 10 && clashes.isEmpty then
+    if pairs.length == 20 && clashes.isEmpty then
       ok tally s!"attribution: each control's refusal reasons hold for none of the other {pairs.length} \
         refusals by the same checker"
-    else no tally s!"attribution: {pairs.length} cross pairs (10 expected), reasons that also hold for \
+    else no tally s!"attribution: {pairs.length} cross pairs (20 expected), reasons that also hold for \
       another control's refusal: {clashes.map fun (c, c', k, _) => s!"{c} on {c'} ({k})"}"
 
     let header := "sha\tarch\tchecker\tversion\tform\tseconds\tpeak_rss_kib\tverdict"
