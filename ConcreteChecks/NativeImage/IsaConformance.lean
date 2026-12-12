@@ -2,6 +2,7 @@ import Concrete.NativeImage.Arm64Run
 import Concrete.NativeImage.Arm64Fidelity
 import Concrete.NativeImage.Census
 import ConcreteChecks.NativeImage.EntryControls
+import ConcreteChecks.NativeImage.Corpus
 import ConcreteChecks.Exhaustive.Harness
 
 /-!
@@ -16,9 +17,14 @@ encoding forms of the slice-0 corpus images through the census (`Census.census`,
 that is not an image word of those forms (`imageWord`: in `Arm64Fidelity.inSubset`, or the
 process-model `svc #0` or UDF), and takes one corpus word of each form as its template. A form's
 free bits are the bits whose single flip keeps the census form (`freeMask`); a random word of the
-form randomizes them and is kept only if it is still an image word of that form. Nothing in the
-generator asks the vendored decoder, so a word the model refuses is generated all the same, and
-its vector is a mismatch. Every word of a generated image, harness included, must be an image
+form randomizes them and is kept only if the generator's rule (`admission`) admits it: it is still
+an image word of that form, decided by encoding fields. The rule is handed the model under test
+and ignores it: nothing in the generator asks a decoder, so a word the model's decoder refuses is
+generated all the same, and its vector is a mismatch. The decoder-bug control checks exactly this
+(`Mutation.refuseRotatedLogicalImm`, planted in the model's decoder): the generator's vectors for
+the bugged model are the recorded ones and the bug is reported on them, while a generator that
+admits candidates through the model's decoder (`admitByDecoder`, round 1's rule) never generates a
+refused word and misses the bug. Every word of a generated image, harness included, must be an image
 word (`Vector.check`), so a form the census does not list never runs, and a corpus form with no
 unit rule (`Kind.ofForm`) fails generation.
 
@@ -41,17 +47,19 @@ being written, by the destination field and its class's reading of register 31 (
 
 **The model side** runs the checker's own route on the vector's bytes: the ELF reader
 (`Elf64.parse`), the launch (`LinuxEntry.launch` under `EntryControls.armLaunch`, which must be
-admissible), `Arm64Svc.ofEntry`, then `Arm64Run.next` under `.full` (`modelRun`), recording the
-covered state (`Arm64Fidelity.observe`) and the window bytes when the program counter first
+admissible), `Arm64Svc.ofEntry`, then `Arm64Run.next` under `.full` (`modelRun`; `nextWith`, the
+same step with its decoder a parameter, is `next` for the vendored decoder by definition), recording
+the covered state (`Arm64Fidelity.observe`) and the window bytes when the program counter first
 reaches the epilogue, the block words executed before it (coverage is counted on executed block
 words), and the process's stdout, stderr and end. The processor's observation is the process's
-stdout (the bytes the block wrote, then the window and the dump) and end. `PC` is compared
-through the point of observation, not as a dumped value: the processor's dump is written by the
-epilogue, and the model observes when its `PC` first reaches the epilogue's address.
-`compareVector` (and `compareImage` for a corpus image) reports each difference by component
-(registers, flags, `SP`, window bytes, bytes written before the dump, stderr, termination). The
-planted mutations (`Mutation`) run the same comparison with the model's step altered: each must
-report a mismatch.
+stdout (the bytes the block wrote, then the window and the dump) and end. `PC` is not compared as
+a value: the model's run must reach the epilogue's address (an epilogue-reachability check), and the
+state there is compared with the processor's dump, written by the epilogue (a final-state
+comparison). A wrong branch inside the block that reconverges before the epilogue with the same
+final state is not detected. `compareVector` (and `compareImage` for a corpus image) reports each
+difference by component (registers, flags, `SP`, window bytes, bytes written before the dump,
+stderr, termination). The planted mutations (`Mutation`) run the same comparison with the model
+altered: each must report a mismatch.
 
 **Recordings** (`Recording`) have one canonical layout, which `Recording.parse` enforces.
 -/
@@ -61,6 +69,7 @@ namespace ConcreteChecks.NativeImage.IsaConformance
 open Arm64
 open Concrete.NativeImage Concrete.NativeImage.Elf64 Concrete.NativeImage.Arm64Svc
 open Concrete.NativeImage.Arm64Run Concrete.NativeImage.Arm64Fidelity
+open ConcreteChecks.NativeImage.Corpus (hexBytes)
 
 /-! ## A seeded generator -/
 
@@ -156,16 +165,57 @@ def subsetOf (images : List ByteArray) : Except String (List Form) := do
 
 def formNames (forms : List Form) : List String := forms.map (·.name)
 
-/-- A random word of `f`: its template with the free bits randomized, kept if it is still an image
-word of `f` (`imageWord`, decided by encoding fields: the vendored decoder is not consulted); the
-template otherwise, after 16 tries. -/
-def Form.random (f : Form) : Gen Nat := do
+/-! ## Planted changes of the model -/
+
+/-- A planted change of the model, for the controls. -/
+inductive Mutation where
+  | none
+  /-- After a flag-setting subtraction (`subs`, `cmp`), `C` is inverted. -/
+  | subsCarry
+  /-- A decoder bug, planted in the model's decoder (`Mutation.decode`): it refuses every
+  logical-immediate word with a nonzero rotation (`immr ≠ 0`), a legal encoding of the subset. -/
+  | refuseRotatedLogicalImm
+  deriving DecidableEq, Repr
+
+def isSubs : Instr → Bool
+  | .addSubImm _ .SUBS .. | .addSubShift _ .SUBS .. | .addSubExt _ .SUBS .. => true
+  | _ => false
+
+/-- The words the planted decoder bug refuses (`refuseRotatedLogicalImm`). -/
+def refusedByBug (w : Nat) : Bool :=
+  ((Census.AArch64.classify w).map formClass) == some "logical.imm" && Census.AArch64.bits w 21 16 != 0
+
+/-- The model's decoder under a mutation: the vendored `Arm64.decode`, except that the planted
+decoder bug refuses the words `refusedByBug` names. -/
+def Mutation.decode : Mutation → BitVec 32 → Option Instr
+  | .refuseRotatedLogicalImm, w => if refusedByBug w.toNat then Option.none else Arm64.decode w
+  | _, w => Arm64.decode w
+
+/-! ## Admission of generated words -/
+
+/-- How the generator admits a candidate word of a census form. -/
+abbrev Admit := String → Nat → Bool
+
+/-- **The generator's rule**: a candidate is admitted when it is an image word of its form
+(`imageWord`), decided by encoding fields, whatever the model under test (`_m`) decodes. -/
+def admission (_m : Mutation) : Admit := fun form w => imageWord [form] w
+
+/-- Round 1's rule, kept for the control that shows what it hides: a candidate is admitted when it
+is an image word of its form and the decoder of the model under test decodes it. A generator with
+this rule never generates a word that decoder refuses, so a decoder bug that refuses a legal word
+goes unreported. -/
+def admitByDecoder (m : Mutation) : Admit := fun form w =>
+  imageWord [form] w && (m.decode (BitVec.ofNat 32 w)).isSome
+
+/-- A random word of `f`: its template with the free bits randomized, kept if `admit` admits it for
+`f`; the template otherwise, after 16 tries. -/
+def Form.random (admit : Admit) (f : Form) : Gen Nat := do
   let mut w := f.template
   for _ in [0:16] do
     let r := (← word64) % 2 ^ 32
     let c := (List.range 32).foldl (fun acc i =>
       if bit f.free i then setField acc i 1 (if bit r i then 1 else 0) else acc) f.template
-    if imageWord [f.name] c then
+    if admit f.name c then
       w := c
       break
   return w
@@ -296,15 +346,15 @@ instance : Inhabited Form := ⟨⟨"", 0, 0⟩⟩
 def named (forms : List Form) (name : String) : Form := (forms.find? (·.name == name)).getD default
 
 /-- A data-processing word (`keepLink`: in a call body). -/
-def plainWord (forms : List Form) (keepLink : Bool) : Gen (Option Nat) := do
+def plainWord (admit : Admit) (forms : List Form) (keepLink : Bool) : Gen (Option Nat) := do
   let fs := ofKind forms .plain ++ ofKind forms .nop
   for _ in [0:64] do
-    let w ← (← pick fs).random
+    let w ← (← pick fs).random admit
     if plainOk keepLink w then return some w
   return none
 
 /-- A load or store into the window, at `pc`, with `SP` at `sp` (`keepLink`: in a call body). -/
-def memoryWords (forms : List Form) (keepLink : Bool) (sp pc : Nat) : Gen (List Nat) := do
+def memoryWords (admit : Admit) (forms : List Form) (keepLink : Bool) (sp pc : Nat) : Gen (List Nat) := do
   let f ← pick (ofKind forms .memory)
   let size := 2 ^ (f.template / 2 ^ 30)
   -- `opc` (bits 23..22) other than 00 loads into `rt`.
@@ -312,7 +362,7 @@ def memoryWords (forms : List Form) (keepLink : Bool) (sp pc : Nat) : Gen (List 
   let rt ← do
     let r ← below 32
     pure (if keepLink && load && r = 30 then 29 else r)
-  let w ← f.random
+  let w ← f.random admit
   if (← below 2) = 0 then
     -- `SP`-based, aligned, inside the window.
     let slots := (dataBase + windowSize - sp) / size
@@ -329,37 +379,37 @@ def memoryWords (forms : List Form) (keepLink : Bool) (sp pc : Nat) : Gen (List 
     return [adr adrF b (target - pc), setField (setField (setField w 0 5 rt) 5 5 b) 10 12 (imm / size)]
 
 /-- A body of a call or a frame: one to three data-processing or memory units, no branch. -/
-def bodyWords (forms : List Form) (keepLink : Bool) (sp pc : Nat) : Gen (List Nat) := do
+def bodyWords (admit : Admit) (forms : List Form) (keepLink : Bool) (sp pc : Nat) : Gen (List Nat) := do
   let n := 1 + (← below 3)
   let mut ws : List Nat := []
   for _ in [0:n] do
     if (← below 3) = 0 then
-      ws := ws ++ (← memoryWords forms keepLink sp (pc + 4 * ws.length))
-    else if let some w ← plainWord forms keepLink then ws := ws ++ [w]
+      ws := ws ++ (← memoryWords admit forms keepLink sp (pc + 4 * ws.length))
+    else if let some w ← plainWord admit forms keepLink then ws := ws ++ [w]
   return ws
 
 /-- One unit at `pc` (the unit's index is `i`, the block has `n` units). -/
-def unitAt (forms : List Form) (i n pc : Nat) : Gen Piece := do
+def unitAt (admit : Admit) (forms : List Form) (i n pc : Nat) : Gen Piece := do
   let choice ← below 16
   if choice < 6 then
-    return { words := (← plainWord forms false).toList }
+    return { words := (← plainWord admit forms false).toList }
   else if choice < 9 then
-    return { words := ← memoryWords forms false spStart pc }
+    return { words := ← memoryWords admit forms false spStart pc }
   else if choice < 11 then
     let f ← pick (ofKind forms .condBranch ++ ofKind forms .jump)
     let target := i + 1 + (← below (n - i))
-    return { words := [← f.random], branch := some (0, target) }
+    return { words := [← f.random admit], branch := some (0, target) }
   else if choice < 13 then
     -- `bl body; b after; body; ret x30`
-    let body ← bodyWords forms true spStart (pc + 8)
-    let bl ← (← pick (ofKind forms .call)).random
-    let b ← (← pick (ofKind forms .jump)).random
-    let ret := setField (← (← pick (ofKind forms .ret)).random) 5 5 30
+    let body ← bodyWords admit forms true spStart (pc + 8)
+    let bl ← (← pick (ofKind forms .call)).random admit
+    let b ← (← pick (ofKind forms .jump)).random admit
+    let ret := setField (← (← pick (ofKind forms .ret)).random admit) 5 5 30
     return { words := [withOffset .call bl 2, withOffset .jump b (body.length + 2)] ++ body ++ [ret] }
   else if choice < 15 then
     -- `sub sp, sp, #16k; body; add sp, sp, #16k`
     let k := 16 * (1 + (← below 4))
-    let body ← bodyWords forms false (spStart - k) (pc + 4)
+    let body ← bodyWords admit forms false (spStart - k) (pc + 4)
     return { words := [addSubImm (named forms "addsub.imm sf=1 op=1 S=0 sh=0") 31 31 k] ++ body ++
       [addSubImm (named forms "addsub.imm sf=1 op=0 S=0 sh=0") 31 31 k] }
   else
@@ -381,12 +431,12 @@ def blockStart : Nat := codeBase + 4 * prologueLength
 
 /-- The block's words: `n` units, with each branch's offset set to its target unit's start (the
 epilogue for index `n`). -/
-def blockWords (forms : List Form) : Gen (List Nat) := do
+def blockWords (admit : Admit) (forms : List Form) : Gen (List Nat) := do
   let n := 4 + (← below 9)
   let mut units : Array Piece := #[]
   let mut pc := blockStart
   for i in [0:n] do
-    let u ← unitAt forms i n pc
+    let u ← unitAt admit forms i n pc
     units := units.push u
     pc := pc + 4 * u.words.length
   -- Each unit's start, in words from the block's start; index `n` is the epilogue.
@@ -484,10 +534,10 @@ def requireForms (forms : List Form) : Except String Unit := do
   if (flagForms forms).isEmpty then throw "the subset has no flag-setting form"
 
 /-- Vector `index` of `seed`. -/
-def generate (forms : List Form) (seed index : Nat) : Except String Vector := do
+def generate (admit : Admit) (forms : List Form) (seed index : Nat) : Except String Vector := do
   requireForms forms
   let gen : Gen Vector := do
-    let block ← blockWords forms
+    let block ← blockWords admit forms
     let mut table : List Nat := []
     for _ in [0:31] do table := table ++ [← value64]
     -- Flag-seed operands: random, or a pair that sets `Z` or `V`.
@@ -497,14 +547,14 @@ def generate (forms : List Form) (seed index : Nat) : Except String Vector := do
       | 2 => pure (2 ^ 63, 1)
       | _ => do pure ((← value64), (← value64))
     let ff ← pick (flagForms forms)
-    let fw ← ff.random
+    let fw ← ff.random admit
     -- `Rd = 31` (flags only), `Rn = x0`, `Rm = x1` for the register forms.
     let fw := setField (setField fw 0 5 31) 5 5 0
     let fw := if (fw / 2 ^ 27) % 2 = 1 then setField fw 16 5 1 else fw  -- register forms
     let mut window : List UInt8 := []
     for _ in [0:windowSize] do window := window ++ [UInt8.ofNat (← below 256)]
     let udfF ← pick (ofKind forms .udf)
-    let udf ← udfF.random
+    let udf ← udfF.random admit
     let status ← do
       if (← below 8) = 0 then pure none else pure (some (← below 128))
     return { block, table := table ++ [a, b], window, seed := fw, status, udf }
@@ -542,36 +592,37 @@ def Vector.elf (forms : List Form) (v : Vector) : Except String ByteArray := do
 the zombie's raw wait status, so an exit with status 134 and death by `SIGABRT` differ). -/
 abbrev Ending := Exhaustive.Harness.Ending
 
-/-- A planted change of the model, for the controls. -/
-inductive Mutation where
-  | none
-  /-- After a flag-setting subtraction (`subs`, `cmp`), `C` is inverted. -/
-  | subsCarry
-  /-- A decoder bug: the model has no step for a logical-immediate word with a nonzero rotation
-  (`immr ≠ 0`), a legal encoding. -/
-  | refuseRotatedLogicalImm
-  deriving DecidableEq, Repr
+/-- `Arm64Run.next` with its decoder a parameter: `nextWith Arm64.decode` is `next`
+(`nextWith_vendored`, by definition), so a decoder mutation changes the model at the decoder and
+nowhere else. -/
+def nextWith (decode : BitVec 32 → Option Instr) (page : Nat) (pol : WritePolicy) (s : State) :
+    Option State :=
+  if s.status = .Running then
+    match fetch s with
+    | none => none
+    | some w =>
+      if udfWord w then some (s.setStatus sigillStatus)
+      else
+        match decode w with
+        | none => none
+        | some i =>
+          if i = svc0 then svcNext page pol s
+          else if inDomain i then some (execInstWithSvc noSyscalls i s)
+          else none
+  else none
 
-def isSubs : Instr → Bool
-  | .addSubImm _ .SUBS .. | .addSubShift _ .SUBS .. | .addSubExt _ .SUBS .. => true
-  | _ => false
+theorem nextWith_vendored (page : Nat) (pol : WritePolicy) (s : State) :
+    nextWith Arm64.decode page pol s = next page pol s := rfl
 
-/-- The words the planted decoder bug refuses (`refuseRotatedLogicalImm`). -/
-def refusedByBug (w : Nat) : Bool :=
-  ((Census.AArch64.classify w).map formClass) == some "logical.imm" && Census.AArch64.bits w 21 16 != 0
-
-/-- The model's step: `Arm64Run.next` under `.full`, altered at one instruction under a mutation. -/
+/-- The model's step: `Arm64Run.next` under `.full` with the mutation's decoder
+(`Mutation.decode`), and, under `subsCarry`, `C` inverted after a `subs`. -/
 def step (m : Mutation) (s : State) : Option State :=
-  match next aarch64Linux.pageSize .full s, m with
+  match nextWith m.decode aarch64Linux.pageSize .full s, m with
   | some t, .subsCarry =>
     match fetch s with
     | some w => match Arm64.decode w with
       | some i => if isSubs i then some { t with pstate := { t.pstate with c := !t.pstate.c } } else some t
       | none => some t
-    | none => some t
-  | some t, .refuseRotatedLogicalImm =>
-    match fetch s with
-    | some w => if refusedByBug w.toNat then none else some t
     | none => some t
   | r, _ => r
 
@@ -648,19 +699,13 @@ def dumpOf (o : Observed) (window : List UInt8) : List UInt8 :=
 
 def leNat (bs : List UInt8) : Nat := bs.foldr (fun b acc => b.toNat + 256 * acc) 0
 
-def hexByte (b : UInt8) : String :=
-  let d := Nat.toDigits 16 b.toNat
-  String.ofList (if d.length < 2 then '0' :: d else d)
-
-def hexBytes (bs : List UInt8) : String := String.join (bs.map hexByte)
-
 /-- The components in which a dump (window, then 36 words) differs from the model's. -/
 def dumpDiff (model hw : List UInt8) : List String := Id.run do
   let names := (List.range 31).map (s!"x{·}") ++ ["sp", "N", "Z", "C", "V"]
   let mut out : List String := []
   for i in [0:windowSize] do
     if model[i]? != hw[i]? then
-      out := out ++ [s!"mem[{Census.hex (dataBase + i)}]: model={(model[i]?.map hexByte).getD "-"} hw={(hw[i]?.map hexByte).getD "-"}"]
+      out := out ++ [s!"mem[{Census.hex (dataBase + i)}]: model={(model[i]?.map (hexBytes [·])).getD "-"} hw={(hw[i]?.map (hexBytes [·])).getD "-"}"]
   for (name, k) in names.zipIdx do
     let off := windowSize + 8 * k
     let mv := model.extract off (off + 8)
@@ -674,6 +719,13 @@ structure HwRun where
   stdout : List UInt8
   stderr : List UInt8
   ending : Ending
+
+/-- A model run as a process observation, the shape a processor gives (`none` when the model is
+stuck). -/
+def ModelRun.observation (mr : ModelRun) : Option HwRun :=
+  match mr.ending with
+  | .ok e => some ⟨mr.stdout, mr.stderr, e⟩
+  | .error _ => none
 
 /-- The difference between the model's ending and a processor's, if any. -/
 def endingDiff (model : Except String Ending) (hw : Ending) : List String :=

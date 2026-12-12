@@ -276,6 +276,8 @@ def isaAarch64 : Premise :=
   ⟨"P_isa_aarch64", .environment, "Continuing ISA fidelity premise (qualified, not retired, by R-0746)",
     [.declaration `Concrete.NativeImage.Arm64Fidelity.inSubset,
       .declaration `Concrete.NativeImage.Arm64Fidelity.allocated,
+      .declaration `Concrete.NativeImage.Arm64Fidelity.logicalImmAllocated,
+      .declaration `Concrete.NativeImage.Arm64Fidelity.nonCanonicalRotation,
       .declaration `Concrete.NativeImage.Arm64Fidelity.observe,
       .declaration `Concrete.NativeImage.Arm64Svc.Step,
       .declaration `Arm64.decode,
