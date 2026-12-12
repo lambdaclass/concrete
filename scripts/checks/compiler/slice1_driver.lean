@@ -971,11 +971,6 @@ private def checkDecoderRefusals (text : String) : IO Unit := do
   refused "a duplicate key" (replaceFirst ("{\"kind\":\"case\"," ++ (first.drop 1).toString))
   refused "whitespace in a record" (replaceFirst (first.replace "," ", "))
   refused "an unregistered rule on a case" (replaceFirst (first.replace "\"rev\":1" "\"rev\":99"))
-  let some refusedLine := lines.find? (·.contains "\"primary\":{\"file\":\"main.con\",\"start\":31,\"stop\":32}")
-    | throw (IO.userError "the overflow record is missing")
-  refused "a span that stops before it starts"
-    ("\n".intercalate (lines.map fun line => if line == refusedLine then
-      line.replace "\"start\":31,\"stop\":32" "\"start\":32,\"stop\":31" else line))
   refused "an unknown policy clause"
     (text.replace "\"policy\":{\"clauses\":[]" "\"policy\":{\"clauses\":[\"no-alloc-planted\"]")
   -- Metadata this reader does not read: each edits one header field.
@@ -1034,6 +1029,33 @@ private def checkDecoderRefusals (text : String) : IO Unit := do
     (primaryTo s!"\{\"file\":\"main.con\",\"start\":31,\"stop\":{size + 1}}")
   refusedFor "a manifest span on a case without a manifest" "not a range of its fixture's bytes"
     (primaryTo "{\"file\":\"Concrete.toml\",\"start\":31,\"stop\":32}")
+  -- A mutant's base: rebased onto another admitted case one line away it is read, onto one more
+  -- lines away or onto no case of the suite it is refused.
+  let rebased (base : String) : String :=
+    replaceLine overflowLine (overflowLine.replace "\"base\":\"addition\"" s!"\"base\":\"{base}\"")
+  accepted "a mutant rebased onto an admitted case one line away" (rebased "zero")
+  refusedFor "a mutant rebased onto a case more than one line away" "not a one-line edit"
+    (rebased "two-structs")
+  refusedFor "a mutant whose base is not in the suite" "not a one-line edit" (rebased "no-such-case")
+  refusedFor "a policy on a case without a manifest" "without a manifest states a policy"
+    (replaceLine overflowLine (overflowLine.replace "\"policy\":null"
+      "\"policy\":{\"clauses\":[],\"max_stack_bytes\":null}"))
+  -- A record's rules are its case's `Suite.exercised`: the same rule listed twice is refused.
+  let some rule := overflow.refusedRule? | throw (IO.userError "the overflow case is not refused")
+  let listed := (ConcreteChecks.Conformance.ruleJson rule).compress
+  refusedFor "a rule listed twice" "not the rules it exercises"
+    (replaceLine overflowLine
+      (overflowLine.replace s!"\"rules\":[{listed}]" s!"\"rules\":[{listed},{listed}]"))
+  -- A span's ordering, by the span reader alone: the whole-suite check `Case.spanWithin` also
+  -- requires it, so only reading the span directly isolates `decodeSpan`'s own check.
+  let span (start stop : Nat) : Lean.Json :=
+    Lean.Json.mkObj [("file", "main.con"), ("start", start), ("stop", stop)]
+  match ConcreteChecks.Conformance.decodeSpan (span 32 31) with
+  | .error message =>
+    expect s!"a reversed span is refused for its order, not: {message}"
+      (message.contains "after it stops")
+  | .ok _ => expect "a reversed span is refused" false
+  expect "an empty span is read" (ConcreteChecks.Conformance.decodeSpan (span 32 32)).toBool
 
 /-- The rules a list of executed cases' refusals cite. -/
 private def cited (cases : List Conformance.Case) : List RuleId :=
@@ -1049,11 +1071,8 @@ def run : IO Unit := do
   expect "suite header" (header == ⟨Conformance.suiteSchema, s!"{spec.major}.{spec.minor}",
     ConcreteSpec.Project.supportedLanguage.canonical, 1, Conformance.Slice1.suite.cases.length⟩)
   let cases := records.map (·.case)
-  let suite : Conformance.Suite := ⟨header.slice, cases⟩
   expect "the published cases are the Lean suite's" (cases == Conformance.Slice1.suite.cases)
   for record in records do
-    expect s!"{record.case.id}: listed rules are the rules it exercises"
-      (record.rules == suite.exercised record.case)
     try runCase record.case
     catch err => throw (IO.userError s!"{record.case.id}: {err}")
   -- Every case ran and held, so each refused case's rule was cited by an executed refusal.

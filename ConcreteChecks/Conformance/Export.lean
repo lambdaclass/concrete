@@ -21,10 +21,11 @@ the canonical compressed form of the record it parses to, which refuses duplicat
 keeps one of them), unsorted keys and extra whitespace. It also refuses a header whose suite
 schema, specification version or language-rules version it does not read, a policy listing a
 clause twice or out of `PolicyKey.all` order, a stack budget the manifest decoder would refuse
-(zero or above `Manifest.maxStackBytesMax`), and a suite that is not `Suite.wellFormed`: a case id
-listed twice, an expected location that is not a range of its fixture's bytes (`Case.spanWithin`),
-a mutant that is not a one-line edit of an admitted base, or a policy on a case without a
-manifest. -/
+(zero or above `Manifest.maxStackBytesMax`), a suite that is not `Suite.wellFormed` (a case id
+listed twice, a mutant that is not a one-line edit of an admitted base, a policy on a case without
+a manifest, or an expected location that is not a range of its fixture's bytes,
+`Case.spanWithin`), and a record whose `rules` are not `Suite.exercised` of its case, which
+refuses a rule listed twice, missing or out of order. -/
 
 namespace ConcreteChecks.Conformance
 open Lean
@@ -196,8 +197,16 @@ def decodeHeader (j : Json) : Except String Header := do
     throw s!"unsupported language-rules version {header.languageRulesVersion}"
   return header
 
+/-- The conjuncts of `Suite.wellFormed`, which `decode` checks one at a time: a conjunct added to
+the definition breaks this statement until the reader checks it too. -/
+theorem wellFormed_conjuncts (suite : Suite) :
+    suite.wellFormed = ((suite.cases.map (·.id)).Nodup && suite.cases.all suite.mutationWellFormed &&
+      suite.cases.all (fun c => c.manifest.isSome || c.policy.isNone) &&
+      suite.cases.all fun c => c.expect.spans.all c.spanWithin) := rfl
+
 /-- Read a suite's JSONL: the header, exactly as many case records as it announces, and the end
-record, with nothing after it, forming a well-formed suite (`Suite.wellFormed`). -/
+record, with nothing after it, forming a well-formed suite (`Suite.wellFormed`), each record
+listing exactly the rules its case exercises (`Suite.exercised`). -/
 def decode (text : String) : Except String (Header × List Record) := do
   let lines := text.splitOn "\n"
   let some (last : String) := lines.getLast? | throw "empty suite"
@@ -213,13 +222,18 @@ def decode (text : String) : Except String (Header × List Record) := do
   unless rest.getLast? == some (Json.mkObj [("end", true)]) do throw "no end record"
   let records ← (rest.take header.cases).mapM decodeCase
   let cases := records.map (·.case)
+  let suite : Suite := ⟨header.slice, cases⟩
+  -- `Suite.wellFormed`, one conjunct per check so each refusal names its condition.
   let ids := cases.map (·.id)
   if let some id := ids.find? (ids.count · > 1) then throw s!"case id {id} is listed twice"
+  if let some c := cases.find? (!suite.mutationWellFormed ·) then
+    throw s!"{c.id}: not a one-line edit of an admitted base in the suite"
+  if let some c := cases.find? (fun c => c.manifest.isNone && c.policy.isSome) then
+    throw s!"{c.id}: a case without a manifest states a policy"
   if let some c := cases.find? (fun c => !c.expect.spans.all c.spanWithin) then
     throw s!"{c.id}: a location is not a range of its fixture's bytes"
-  unless Suite.wellFormed ⟨header.slice, cases⟩ do
-    throw "a mutant is not a one-line edit of an admitted base, or a case without a manifest \
-      states a policy"
+  if let some r := records.find? (fun r => r.rules != suite.exercised r.case) then
+    throw s!"{r.case.id}: the listed rules are not the rules it exercises"
   return (header, records)
 
 end ConcreteChecks.Conformance
