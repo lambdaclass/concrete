@@ -5,8 +5,14 @@ import Concrete.CheckAnswer
 inventory (`<backend>.link.sha256`) must list exactly the plan's files in order (its roots, then
 each job's outputs), each root's digest must be the digest of the bytes the selection of the given
 source produces (so another program's directory is refused), each listed file on disk must be a
-regular file whose SHA-256 is its inventory digest (so a tampered file is refused), and each trace
-record must match its plan step and the inventory. -/
+regular file whose SHA-256 is its inventory digest, and each trace record must match its plan step
+and the inventory.
+
+Scope: the roots are bound to the given source; the job outputs (the linked executables and other
+tool outputs) are bound only to the inventory and the trace, which must agree with each other. A
+file replaced on disk while its inventory row is left alone is refused. A file replaced together
+with its digest rewritten in both the inventory and the trace is not: this check has no
+independent source for a tool output's digest. Binding the outputs to the image is R-0754's. -/
 
 open Lean System Concrete Concrete.Driver Concrete.NativePolicy Concrete.Native
 

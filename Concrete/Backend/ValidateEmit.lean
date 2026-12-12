@@ -5985,7 +5985,9 @@ theorem emit_sound_llvm_of_print {slice : Slice} {target : Backend.LCB.Target}
 
 /-- **Trap words on every registered LLVM output (audit 2026-12-11, B1).** On a bundle wired to
 the registered emitter, every output the registry's emit stage produces comes from a BIR within
-the trap capacity. Its launcher has one case label per site, pairwise distinct. Each slot's
+the trap capacity. Its launcher's items are `launcherItems` of one diagnostic line per site, and
+the case labels that definition encodes (`toBits .u32` of each line's index) are pairwise distinct;
+the theorem states the list, not the switch instruction it renders to. Each slot's
 trap word is at least 256, so it is no ordinary exit word. Distinct slots have distinct words, and
 a slot's word less 256 is that site's label. These are the encoding facts `P_registered_print` and
 `P_llvm_module_wf` rely on; above the capacity the stage refuses (`emitGuarded_llvm_capacity`). -/

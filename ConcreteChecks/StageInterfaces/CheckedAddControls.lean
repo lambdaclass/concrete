@@ -50,7 +50,8 @@ Standalone freeze controls written directly against the frozen interface modules
    - Unreachable vs entry-reachable calls (`requiresLCBLinking`, `.lcbLinkingUnavailable`,
      `CallSupported`);
    - Missing helper job fails `LCBEncoding` / `EmitsLCB`, present helper job succeeds;
-   - LLVM-success / LCB-resource fixture (`trapCapacity < bir.sites.size`).
+   - LCB-resource fixture (`trapCapacity < bir.sites.size`) beside an LLVM success within the
+     capacity (`¬ trapCapacity < bir.sites.size`; the LLVM stage applies the same capacity).
 -/
 
 namespace StageInterfaceControls.CheckedAddControls

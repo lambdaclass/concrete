@@ -848,9 +848,10 @@ coordinator did not rule on them.
 ### Proposal 2026-12-11: one sealed change for the slice-0 audit (awaiting the coordinator)
 
 The 2026-12-11 slice-0 audit fixes (branch `wip/slice0-audit-fixes`) put their only sealed change
-in one final commit that also re-pins `scripts/checks/lib/stage_interfaces.sha256`. The
-coordinator decides whether it lands. Every earlier commit on the branch edits only unsealed files
-and stands without it.
+in one commit (the B1 commit, item 1) that also re-pins `scripts/checks/lib/stage_interfaces.sha256`.
+The coordinator decides whether it lands. Every other commit on the branch edits only unsealed
+files. The commits before it stand without it; later ones may build on it (the axioms golden lists
+its lemmas).
 
 1. **B1, LLVM trap capacity (`Concrete/Interfaces/Pipeline.lean`).** On LLVM profiles
    `emitGuarded` refuses a BIR with more than `LCBInput.trapCapacity = 2 ^ 32 - 256` trap sites
@@ -878,9 +879,11 @@ and stands without it.
    wins"). Citing the first needs the finish order changed in the Core checker's specification and
    its proofs (`FinishRefused`, the metered `finishRowsWithWork`, `IndexedChecker`), and the
    location itself is finding F1 of `ConcreteChecks/IndependentSpec/Compare.lean`, recorded there
-   as undecided. The branch therefore leaves the primary at the `return` and names the binding's
-   position in the message. The owner should rule on F1 (location and which binding) before the
-   checker changes.
+   as undecided. The branch therefore leaves the primary at the `return`, and the message names
+   the binding: both CLIs render a refusal against the source they read (`Refusal.renderIn`), and
+   the binding's spelling is the source text at the cited binding span (`spellingAt`), with its
+   position. Without the source (other renderers) the message gives the position only. The owner
+   should rule on F1 (location and which binding) before the checker changes.
 
 ### Implementation (step 7c)
 

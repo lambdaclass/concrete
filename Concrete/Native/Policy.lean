@@ -8,9 +8,9 @@ import Concrete.Native.Entry
 The typed native tool policy that the Nix package generates (`nix/GeneratePolicy.lean`) and
 anchors (`PolicyAnchor.lean`): the pinned clang, linker and inspection tools, the target platform's
 pinned link inputs and the store closure, each bound to its declared path, resolved path and
-SHA-256. The IO half (loading the anchored bytes, verifying files, starting processes) is
-`nix/NativePolicy.lean` for the package's policy tools and `Concrete.Native.Runner` for the build
-runner. A `Job` is one typed process invocation: executable identity, literal argv, complete
+SHA-256. The IO half is `Concrete.Native.Process` (loading the anchored bytes, `load`, for both
+CLIs, and starting processes), `nix/NativePolicy.lean` for the package's policy tools and
+`Concrete.Native.Runner` for the build runner. A `Job` is one typed process invocation: executable identity, literal argv, complete
 environment, working directory, ordered inputs and outputs (nix/README.md, "7d.2 runner contract").
 -/
 
