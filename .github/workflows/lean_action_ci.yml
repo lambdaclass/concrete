@@ -228,6 +228,13 @@ jobs:
           fi
           bash scripts/proofs/axioms.sh
 
+      # The slice-0 trust report (R-0763) states each claim's axioms; it reads this run's build,
+      # which holds ConcreteChecks.TrustReport and its imports, so nothing is elaborated cold here.
+      - name: Slice 0 trust report (scripts/checks/compiler/trust_report_gate.lean)
+        env:
+          LEAN_NUM_THREADS: '4'
+        run: lake lean scripts/checks/compiler/trust_report_gate.lean -- -DwarningAsError=true -DautoImplicit=false
+
   proof-trust-ban:
     name: Proof trust ban (sorry, native_decide)
     needs: lean-build
