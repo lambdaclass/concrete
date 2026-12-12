@@ -3201,7 +3201,7 @@ the philosophy and AGENTS.md cite these entries and restate none of them.
 - <a id="decided-slice0-surface-2026-11-06"></a>**The slice-0 surface** (owner, 2026-11-06, relayed by the orchestrator from the owner session:
   presented as four questions with option (a) recommended, the owner answered "for the decisions a
   is okay").
-  The commands are `concrete build` and `concrete facts` (the [facts query](#decided-project-facts-report)). Revised 2026-11-08: see the [CLI addition](#decided-2026-11-08-help).
+  The commands are `concrete build` and `concrete facts` (the [facts query](#decided-project-facts-report)). Revised 2026-11-08: see the [CLI addition](#decided-2026-11-08-help). Revised 2026-12-12: `concrete verify` is added for the [kernel-checked builds](#decided-2026-12-09-top-bar) of item 4 (step 7d.4; [Slice 0 README](slice0/README.md#verify-a-build)).
   A form the language decides but the current slice does not yet support gets its own refusal,
   "not supported in this slice", distinct from a refusal of an invalid program, so the two are never
   confused. An integer literal with a leading zero (such as `007`) is refused, so no literal reads as
