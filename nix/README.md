@@ -247,5 +247,8 @@ derivation once, not a proof.
 
 Not reproduced from the archive, so the comparisons of the package built with each Lean list
 differences rather than show equivalence: the from-source Lean's runtime is compiled by the Nix
-clang stdenv rather than Lean's bundled LLVM toolchain, `leantar`, `lean4lean` and `nanoda` are not
-built, and Lean's stage0 (C generated from Lean sources, committed at the tag) is trusted as source.
+clang stdenv rather than Lean's bundled LLVM toolchain against static GMP, libuv and OpenSSL from
+nixpkgs, the bundled CaDiCaL 2.1.2 is built with its build date and host name replaced by
+constants (the first record found them making it differ on every build), `leantar`, `lean4lean`
+and `nanoda` are not built, and Lean's stage0 (C generated from Lean sources, committed at the tag)
+is trusted as source. `Lean.githash` is the fetched commit, as in the archive.
