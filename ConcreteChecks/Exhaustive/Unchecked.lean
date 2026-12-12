@@ -49,8 +49,9 @@ def select (source : FilePath) : ExceptT Refusal IO Selection := do
   let root ← toolIO "resolve project root" (IO.FS.realPath ".")
   unless path == root / source do
     throw (.usageError "source path must be canonical and project-relative")
-  let resolution ← liftExcept <|
-    (← Driver.Project.checkInvocation (root / "Concrete.toml")).mapError Refusal.manifest
+  let manifestBytes ← liftExcept <|
+    (← Driver.Project.readManifest (root / "Concrete.toml")).mapError Refusal.manifest
+  let resolution ← liftExcept ((Driver.Project.resolve manifestBytes).mapError Refusal.manifest)
   let ssaWork := Driver.ssaWorkOf resolution.settings
   let bytes ← toolIO "read source" (IO.FS.readBinFile path)
   let input ← liftExcept (Stages.Input.ofPath sourcePath bytes)
@@ -64,8 +65,9 @@ def select (source : FilePath) : ExceptT Refusal IO Selection := do
     | .ok asm => pure ⟨asm, result⟩
     | .error e => throw (LCB.assembleRefusal e)
   let llvm ← liftExcept (unchecked .llvm)
-  return ⟨resolution.version, target.lcb, ssaWork, Driver.imageStackBytesOf resolution.settings,
-    some llvm, some ⟨lcb, body⟩, input, resolution.identity⟩
+  return ⟨.unchecked, resolution.version, target.lcb, ssaWork,
+    Driver.imageStackBytesOf resolution.settings, some llvm, some ⟨lcb, body⟩, input,
+    resolution.identity, manifestBytes⟩
 
 /-- `concrete build SOURCE -o DIR` on the unchecked route. -/
 def build (source dir : FilePath) : ExceptT Refusal IO Unit := do

@@ -212,6 +212,8 @@ def within (bytes : List UInt8) : Bool :=
 abbrev receiptFile : Codec Receipt := file receipt
 /-- A refusal certificate file. -/
 abbrev refusalFile : Codec RefusalCertificate := file refusalCertificate
+/-- A pre-link certificate file (`concrete build` publishes the receipt's certificate in one). -/
+abbrev certificateFile : Codec PreLinkCertificate := file preLinkCertificate
 
 /-- A record file is within the record limits exactly when the record's encoding is. -/
 theorem within_file {α : Type} (c : Codec α) (a : α) :

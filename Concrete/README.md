@@ -17,7 +17,10 @@ native tool policy's jobs in a stage, lowers the LCB runtime shim in process, ve
 files, and requires a replay in another directory to agree. The Lake-built CLI flushes the selected
 language-rules version before publication. Use exit status 0 to confirm
 publication. Each backend retains an ordered job trace and a SHA-256 inventory of its inputs,
-objects and image. The build receipt
+objects and image, and its evidence receipt (`<backend>.receipt`) and pre-link certificate
+(`<backend>.certificate`): the record of the run that the checked replay terms re-run, bound to
+the exact source, root manifest, route, backend, target and tool pins
+([Native/Receipt.lean](Native/Receipt.lean)). The build receipt
 `runtime-premises.txt` lists the open environment premises for loading, launch admission,
 OS liveness, stderr and exit progress, and agreement with the target ISA.
 

@@ -19,6 +19,7 @@ import Concrete.Backend.StackBound.Slice0
 import Concrete.Premises
 import Concrete.Native.Handoff
 import Concrete.Native.Build
+import Concrete.Native.Receipt
 import Concrete.Lex
 import Concrete.Refusal
 import Concrete.CheckAnswer

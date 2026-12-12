@@ -1,5 +1,5 @@
 import Concrete.Native.Runner
-import Concrete.Driver.Build
+import Concrete.Native.Receipt
 import Concrete.Native.Publication
 
 /-!
@@ -9,8 +9,10 @@ import Concrete.Native.Publication
 (`Driver.selectBuild`): for each backend it builds the plan (`llvmPlan`, `lcbPlan`) for the stage
 directory, runs it (`run`), and accepts the trace (`check`) or reports the exact reason. A second
 run of the same plans in a private replay directory must write the same bytes at every output.
-The transaction writes each backend's `sha256sum` inventory (`<backend>.link.sha256`) and
-trace (`<backend>.trace`) and the runtime premise receipt alongside the roots and job outputs.
+The transaction writes each backend's `sha256sum` inventory (`<backend>.link.sha256`), trace
+(`<backend>.trace`), evidence receipt (`<backend>.receipt`) and pre-link certificate
+(`<backend>.certificate`, `Concrete.Native.Receipt`), and the runtime premise receipt, alongside
+the roots and job outputs.
 
 Both CLIs use `buildInto` to publish the completed, validated stage by one rename.
 -/
@@ -33,20 +35,66 @@ def selectionPlans (selection : Selection) (p : Policy) (stage : FilePath) :
   return llvm ++ lcb
 
 /-- The files one backend's plan publishes: its roots, its steps' outputs, its `sha256sum`
-inventory and its trace. -/
+inventory, its trace, its receipt and its certificate. -/
 def planNames (backend : String) (plan : Plan) : List String :=
   plan.roots.map (fun (path, _) => path.toString) ++
     (plan.steps.flatMap (fun step => step.outputs.map FilePath.toString)) ++
-    [s!"{backend}.link.sha256", s!"{backend}.trace"]
+    [s!"{backend}.link.sha256", s!"{backend}.trace", s!"{backend}.receipt", s!"{backend}.certificate"]
 
 /-- Outputs published for these plans, in addition to the shared premise receipt. -/
 def artifactNames (plans : List (String × Plan)) : Array String :=
   (plans.flatMap fun (backend, plan) => planNames backend plan).toArray.push "runtime-premises.txt"
 
+/-- The files a backend's build publishes, in plan order (`llvmPlan_names`,
+`lcbPlanSelected_names`). `concrete verify` reads a publication by these names. -/
+def backendNames : String → List String
+  | "llvm" => ["component.ll", "launcher.ll", "component.o", "launcher.o", "llvm.exe",
+      "llvm.link.sha256", "llvm.trace", "llvm.receipt", "llvm.certificate"]
+  | "lcb" => ["lcb_body.s", "lcb_rt.ssa", "lcb_body.o", "lcb_rt.s", "lcb_rt.o",
+      "lcb.exe", "lcb.link.sha256", "lcb.trace", "lcb.receipt", "lcb.certificate"]
+  | _ => []
+
+/-- The objects each backend's plan links, in link order (`llvmPlan_links`, `lcbPlanSelected_links`).
+`concrete verify` forms the link inputs of a publication from these. -/
+def llvmObjects : Array FilePath := #["component.o", "launcher.o"]
+def lcbObjects : Array FilePath := #["lcb_body.o", "lcb_rt.o"]
+
+theorem llvmPlan_links {p : Policy} {cwd : FilePath} {profile : Interfaces.Profile}
+    {output : Interfaces.LLVMInput profile} {plan : Plan} (planned : llvmPlan p cwd output = .ok plan) :
+    plan.steps.getLast? = some ⟨.handoff .linker, .process (p.link cwd llvmObjects "llvm.exe")⟩ := by
+  rw [llvmPlan_ok planned]
+  rfl
+
+theorem lcbPlanSelected_links {p : Policy} {cwd : FilePath} {profile : Interfaces.Profile}
+    {output : Interfaces.LCBInput profile}
+    {body : {body : String // Backend.EmitLCB.assemble output = .ok body}} {plan : Plan}
+    (planned : lcbPlanSelected p cwd output body = .ok plan) :
+    plan.steps.getLast? = some ⟨.handoff .linker, .process (p.link cwd lcbObjects "lcb.exe")⟩ := by
+  rw [lcbPlanSelected_eq] at planned
+  obtain ⟨_, _, rfl⟩ := lcbPlan_ok planned
+  rfl
+
+/-- **The LLVM plan pins the LLVM handoff roles, in order** (`Certificate.llvmRoles`), so the
+receipt `concrete build` records of it passes the production profile's role check. -/
+theorem llvmPlan_roles {p : Policy} {cwd : FilePath} {profile : Interfaces.Profile}
+    {output : Interfaces.LLVMInput profile} {plan : Plan} (planned : llvmPlan p cwd output = .ok plan) :
+    plan.pins.map (·.role) = Certificate.llvmRoles := by
+  rw [llvmPlan_ok planned]
+  rfl
+
+/-- **The LCB plan pins the LCB handoff roles, in order** (`Certificate.lcbRoles`). -/
+theorem lcbPlanSelected_roles {p : Policy} {cwd : FilePath} {profile : Interfaces.Profile}
+    {output : Interfaces.LCBInput profile}
+    {body : {body : String // Backend.EmitLCB.assemble output = .ok body}} {plan : Plan}
+    (planned : lcbPlanSelected p cwd output body = .ok plan) :
+    plan.pins.map (·.role) = Certificate.lcbRoles := by
+  rw [lcbPlanSelected_eq] at planned
+  obtain ⟨_, _, rfl⟩ := lcbPlan_ok planned
+  rfl
+
 private theorem llvmPlan_names {p : Policy} {cwd : FilePath} {profile : Interfaces.Profile}
     {output : Interfaces.LLVMInput profile} {plan : Plan} (planned : llvmPlan p cwd output = .ok plan) :
-    planNames "llvm" plan = ["component.ll", "launcher.ll", "component.o", "launcher.o", "llvm.exe",
-      "llvm.link.sha256", "llvm.trace"] := by
+    planNames "llvm" plan = backendNames "llvm" := by
   unfold llvmPlan at planned
   cases same : sameTarget p profile with
   | error e => simp [same, bind, Except.bind] at planned
@@ -59,8 +107,7 @@ private theorem lcbPlanSelected_names {p : Policy} {cwd : FilePath} {profile : I
     {output : Interfaces.LCBInput profile}
     {body : {body : String // Backend.EmitLCB.assemble output = .ok body}} {plan : Plan}
     (planned : lcbPlanSelected p cwd output body = .ok plan) :
-    planNames "lcb" plan = ["lcb_body.s", "lcb_rt.ssa", "lcb_body.o", "lcb_rt.s", "lcb_rt.o",
-      "lcb.exe", "lcb.link.sha256", "lcb.trace"] := by
+    planNames "lcb" plan = backendNames "lcb" := by
   unfold lcbPlanSelected at planned
   cases same : sameTarget p profile with
   | error e => simp [same, bind, Except.bind] at planned
@@ -196,6 +243,20 @@ def buildSelection (p : Policy) (stage : FilePath) (selection : Selection) :
   verifyRetained stage built
   return built
 
+/-- The identity of the running executable (`Receipt.environment` of its bytes). -/
+def replayEnvironment : ExceptT Refusal IO Evidence.Replay.Environment := do
+  let bytes ← toolIO "read the concrete executable" do IO.FS.readBinFile (← IO.appPath)
+  let some env := Receipt.environment bytes
+    | throw (.toolFailure "the concrete executable is outside SHA-256's domain")
+  return env
+
+/-- Each accepted build's receipt and certificate files (`Receipt.files`). -/
+def receiptRecords (env : Evidence.Replay.Environment) (selection : Selection) (built : List AcceptedBuild) :
+    Except Refusal (List (FilePath × ByteArray)) :=
+  built.flatMapM fun build =>
+    (Receipt.files env selection build.backend build.plan build.trace).mapError fun reason =>
+      .toolFailure s!"{build.backend} receipt refused: {reason}"
+
 def buildRecords (built : List AcceptedBuild) : List (FilePath × ByteArray) :=
   (built.flatMap fun build =>
     [(FilePath.mk s!"{build.backend}.link.sha256", (build.trace.inventory build.plan).toUTF8),
@@ -264,9 +325,9 @@ def publicationIO (p : Policy) (selection : Selection) :
     freshSibling dir "build").run
   prepare stage := publicationResult <| (do
     let built ← buildSelection p stage selection
-    -- Step 7d.4 adds receipt records here, using these accepted builds.
+    let receipts ← liftExcept (receiptRecords (← replayEnvironment) selection built)
     let plans := built.map fun build => (build.backend, build.plan)
-    return ⟨(artifactNames plans).toList, buildRecords built⟩
+    return ⟨(artifactNames plans).toList, buildRecords built ++ receipts⟩
     : ExceptT Refusal IO Publication.Prepared).run
   write stage records := publicationResult <| (toolIO "write the build records" do
     for (path, bytes) in records do

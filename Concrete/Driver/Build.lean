@@ -51,8 +51,13 @@ def writeOutput (name : String) (getStream : BaseIO IO.FS.Stream) (text : String
 of the project's manifest. `policyMaxStackBytes` carries the resolved `[policy] max-stack-bytes`
 budget (`Driver.imageStackBytesOf`) separately from `productionProfile.maxImageStackBytes` (fixed
 at the 8 MiB OS-provisioning allowance for `P_image_stack`). An LCB output carries the body
-assembly `EmitLCB.assemble` produces from it, so assembly refusals precede publication. -/
+assembly `EmitLCB.assemble` produces from it, so assembly refusals precede publication.
+`route` is the registered route the outputs were run on (`concrete build` selects `.checked`).
+`manifestBytes` is the root manifest's exact bytes (`none` in single-file mode), the bytes the
+selection resolved (`Driver.Project.resolve`) and the bytes a receipt binds
+(`Concrete.Native.Receipt`). -/
 structure Selection where
+  route : Interfaces.Route
   version : ConcreteSpec.Project.LanguageRulesVersion
   target : LCB.Target
   ssaWork : Nat
@@ -62,15 +67,21 @@ structure Selection where
     {body : String // EmitLCB.assemble output = .ok body})
   input : Stages.Input
   manifest : Project.ManifestIdentity
+  manifestBytes : Option ByteArray
 
-/-- Admit `source` and select the requested backends' registered outputs (both when `backend` is
-`none`). `target` runs only after the source phase, so a source refusal wins over installation and
-target failures. Per the 2026-12-09 interim Coordinator Ruling, neither backend accepts or refuses
-a build on the basis of LCB's internal `planFrame` body-frame number alone, and
-`productionProfile.maxImageStackBytes` stays fixed at 8 MiB (`P_image_stack` is never instantiated
-with `policyMaxStackBytes`). -/
-def selectBuild (source : FilePath) (backend : Option Interfaces.BackendKind)
-    (target : ExceptT Refusal IO LCB.Target) : ExceptT Refusal IO Selection := do
+/-- A source's project as `concrete build` reads it (`readProject`). -/
+structure ReadProject where
+  path : ConcreteSpec.Core.SourcePath
+  pathText : String
+  manifestBytes : Option ByteArray
+  resolution : Project.Resolution
+  source : ByteArray
+
+/-- Read the project of a source as `concrete build` does: `source` must be a canonical
+project-relative `.con` path of the working directory, the project root; the root manifest is read
+once and resolved (`Driver.Project.resolve`), then the source is read. `concrete verify` reads a
+project the same way. -/
+def readProject (source : FilePath) : ExceptT Refusal IO ReadProject := do
   let sourcePath ← liftExcept (Stages.Input.parsePath source.toString)
   unless source.extension == some "con" do
     throw (.usageError "expected a project-relative .con path")
@@ -82,11 +93,23 @@ def selectBuild (source : FilePath) (backend : Option Interfaces.BackendKind)
   -- function certificate replay binds): it selects the language-rules version, the effective SSA
   -- work limit (`budgets.ssa-work-ticks`), and the resolved policy budget (`[policy]
   -- max-stack-bytes`, kept separate from `productionProfile.maxImageStackBytes`).
-  let resolution ← liftExcept <|
-    (← Driver.Project.checkInvocation (root / "Concrete.toml")).mapError Refusal.manifest
+  let manifestBytes ← liftExcept <|
+    (← Driver.Project.readManifest (root / "Concrete.toml")).mapError Refusal.manifest
+  let resolution ← liftExcept ((Driver.Project.resolve manifestBytes).mapError Refusal.manifest)
+  let bytes ← toolIO "read source" (IO.FS.readBinFile path)
+  return ⟨sourcePath, source.toString, manifestBytes, resolution, bytes⟩
+
+/-- Admit `source` and select the requested backends' registered outputs (both when `backend` is
+`none`). `target` runs only after the source phase, so a source refusal wins over installation and
+target failures. Per the 2026-12-09 interim Coordinator Ruling, neither backend accepts or refuses
+a build on the basis of LCB's internal `planFrame` body-frame number alone, and
+`productionProfile.maxImageStackBytes` stays fixed at 8 MiB (`P_image_stack` is never instantiated
+with `policyMaxStackBytes`). -/
+def selectBuild (source : FilePath) (backend : Option Interfaces.BackendKind)
+    (target : ExceptT Refusal IO LCB.Target) : ExceptT Refusal IO Selection := do
+  let ⟨sourcePath, _, manifestBytes, resolution, bytes⟩ ← readProject source
   let ssaWork := Driver.ssaWorkOf resolution.settings
   let policyMaxStackBytes := Driver.imageStackBytesOf resolution.settings
-  let bytes ← toolIO "read source" (IO.FS.readBinFile path)
   let input ← liftExcept (Stages.Input.ofPath sourcePath bytes)
   -- Each backend's checked instance and claim are selected by the shared selection of build and
   -- replay (`Driver.selectClaim` over `Driver.cliClaims`), at the key and a full profile of its
@@ -117,8 +140,8 @@ def selectBuild (source : FilePath) (backend : Option Interfaces.BackendKind)
   let llvm ← if backend == some .lcb then pure none else do
     let sel ← selectAt .llvm ⟨productionProfile .llvm target ssaWork, rfl⟩
     some <$> liftExcept (sel.finish admitted)
-  return ⟨resolution.version, target, ssaWork, policyMaxStackBytes, llvm, lcb,
-    input, resolution.identity⟩
+  return ⟨.checked, resolution.version, target, ssaWork, policyMaxStackBytes, llvm, lcb,
+    input, resolution.identity, manifestBytes⟩
 
 /-! ## Per-backend stack-bound facts (2026-12-09 interim ruling: `notEstablished` on both backends) -/
 

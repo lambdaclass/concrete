@@ -2590,6 +2590,9 @@ Concrete.Driver.Project.resolve.eq_2	Classical.choice Quot.sound propext
 Concrete.Driver.Project.resolve_identity	Classical.choice Quot.sound propext
 Concrete.Driver.Project.resolve_ok	Classical.choice Quot.sound propext
 Concrete.Driver.Project.resolve_supported	Classical.choice Quot.sound propext
+Concrete.Driver.ReadProject.mk.inj	Quot.sound propext
+Concrete.Driver.ReadProject.mk.injEq	Quot.sound propext
+Concrete.Driver.ReadProject.mk.sizeOf_spec	Quot.sound propext
 Concrete.Driver.Reference.Component.admitted	propext
 Concrete.Driver.Reference.Component.mk.inj	propext
 Concrete.Driver.Reference.Component.mk.injEq	propext
@@ -7771,6 +7774,16 @@ Concrete.Native.Reason.outputCount.sizeOf_spec
 Concrete.Native.Reason.substitutedInput.inj	
 Concrete.Native.Reason.substitutedInput.injEq	propext
 Concrete.Native.Reason.substitutedInput.sizeOf_spec	
+Concrete.Native.Receipt.lcbNative.eq_1	Quot.sound propext
+Concrete.Native.Receipt.lcbNative_reads	Quot.sound propext	+1 simp auxiliaries
+Concrete.Native.Receipt.lcbReceipt_check	Classical.choice Quot.sound propext
+Concrete.Native.Receipt.llvmNative.eq_1	Quot.sound propext
+Concrete.Native.Receipt.llvmNative_reads	Quot.sound propext	+1 simp auxiliaries
+Concrete.Native.Receipt.llvmReceipt_check	Classical.choice Quot.sound propext
+Concrete.Native.Receipt.pinsOf.eq_1	Quot.sound propext
+Concrete.Native.Receipt.pinsOf_spec	Quot.sound propext	+1 simp auxiliaries
+Concrete.Native.Receipt.pinsOf_toolPinsMatch	Quot.sound propext
+Concrete.Native.Receipt.registry_select	Classical.choice Quot.sound propext
 Concrete.Native.Record.localInputs_eq	propext
 Concrete.Native.Record.mk.inj	
 Concrete.Native.Record.mk.injEq	propext
@@ -7895,6 +7908,8 @@ Concrete.Native.lcbPlan.eq_1	Classical.choice Quot.sound propext
 Concrete.Native.lcbPlanSelected.eq_1	Classical.choice Quot.sound propext
 Concrete.Native.lcbPlanSelected_eq	Classical.choice Quot.sound propext
 Concrete.Native.lcbPlanSelected_linkInputs	Classical.choice Quot.sound propext
+Concrete.Native.lcbPlanSelected_links	Classical.choice Quot.sound propext
+Concrete.Native.lcbPlanSelected_roles	Classical.choice Quot.sound propext
 Concrete.Native.lcbPlan_linkInputs	Classical.choice Quot.sound propext
 Concrete.Native.lcbPlan_ok	Classical.choice Quot.sound propext
 Concrete.Native.lcb_handoffs	Classical.choice Quot.sound propext
@@ -7902,7 +7917,9 @@ Concrete.Native.lcb_runtimeLowered	Classical.choice Quot.sound propext
 Concrete.Native.lcb_tracedImage	Classical.choice Quot.sound propext
 Concrete.Native.llvmPlan.eq_1	Classical.choice Quot.sound propext
 Concrete.Native.llvmPlan_linkInputs	Classical.choice Quot.sound propext
+Concrete.Native.llvmPlan_links	Classical.choice Quot.sound propext
 Concrete.Native.llvmPlan_ok	Classical.choice Quot.sound propext
+Concrete.Native.llvmPlan_roles	Classical.choice Quot.sound propext
 Concrete.Native.llvm_handoffs	Classical.choice Quot.sound propext
 Concrete.Native.llvm_tracedImage	Classical.choice Quot.sound propext
 Concrete.Native.localBytes.eq_1	propext

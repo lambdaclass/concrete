@@ -2153,7 +2153,8 @@ pinned to two digests (`ProductionProfile.pins_unique`, `:140`). Without the rol
 one invocation with two digests passed both terms while `ToolPinsMatch` held at no resolver, and an
 empty or partial LCB tool list passed while `Premises.RegistryLCBHandoffs` held at none. On LCB each
 of the four roles `RegistryLCBHandoffs` reads is now listed exactly once
-(`ProductionProfile.lcb_invocations`, `:154`). The term
+(`ProductionProfile.lcb_invocations`, `:154`). The production plans pin exactly these roles
+(`Native.llvmPlan_roles`, `Native.lcbPlanSelected_roles`, `Concrete/Native/Build.lean`). The term
 previously checked only the stack bound.
 
 The producer's guards and completeness lemmas carry the same premise (`Produce.lcbOn`, `lcbReceipt`,
@@ -2226,13 +2227,20 @@ What is missing, with estimates (Lean lines unless stated):
    lines with controls, beyond the ~1k-line limit for this branch. Open question for the
    coordinator: the kernel cost above (11 GB for one small Slice 1 program) needs a budget before
    the command is specified.
-2. **Receipt writing in `concrete build`.** The CLI publishes the native outputs, traces and the
-   runtime premise receipt (`Concrete/Native/Build.lean:13`) but no evidence receipt: no CLI path
-   calls `Produce.lcbPublish` or `Produce.llvmReceipt`, and `Driver.cliClaims` records format `0`
-   (`Concrete/Driver/Slice0Registration.lean:163`), not `Records.format`. Wiring the producer into
-   the publication transaction, with the native digests of the published files and the inventory
-   and golden updates, is estimated at 800–1,500 lines; the cutover is pending for ISS-0157 and
-   ISS-0160 (both open in `ISSUES.tsv`).
+2. **Receipt writing in `concrete build`: built in round 3.** The publication transaction
+   (`Native.prepare`, `Concrete/Native/Build.lean`) writes `<backend>.receipt` and
+   `<backend>.certificate` beside the executable, from `Native.Receipt.files`
+   (`Concrete/Native/Receipt.lean:293`), under the registration `Receipt.registry` in
+   `Records.format`. The producer is `Produce.lcbPublish` and `Produce.llvmReceipt`, at the
+   production profile with the plan's pins (`Plan.pins`, which pin exactly the plan's roles,
+   `Native.lcbPlanSelected_roles`, `Native.llvmPlan_roles`). The native digests come from the build's
+   trace, and the replay environment is the running executable's digest. The receipt binds the
+   source bytes and path, the manifest, the route, the backend, the target and the pins. The
+   receipt is refused, and nothing is published, unless the producer records it and the published
+   `lcb_rt.ssa`, `component.ll` and `launcher.ll` have its digests; completeness is
+   `Receipt.lcbReceipt_check` (`:184`) and `llvmReceipt_check` (`:265`). `Driver.cliClaims` still
+   records format `0` for the trusted-base report. ISS-0157 and ISS-0160 stay open for the
+   per-edge evidence (item 5).
 3. **Slice 1 in the CLI.** `Driver.slice1Claims` is a library registration only; `concrete build`
    selects Slice 0, and no Slice 1 chain is registered for the trusted-base report (`Driver.chains`,
    `Concrete/Driver/Slice0Registration.lean:138`). Estimate 300–800 lines, after item 2.
@@ -2297,8 +2305,8 @@ Built on this branch beyond the six obligations:
   with the shared conclusion `SSAPassEndpoints`;
 * the production profile in both checked terms (above).
 
-Every item of the list above is estimated at more than this branch's ~1k-line limit or depends on
-another item first, so none is built here.
+Item 2 is built in round 3; every other item is estimated at more than this branch's ~1k-line
+limit or depends on another item first.
 
 #### Equation ownership and manifest
 
