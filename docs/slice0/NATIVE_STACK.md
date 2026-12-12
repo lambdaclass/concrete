@@ -7,8 +7,8 @@ last class and the measurements behind them are in
 
 ## How the list was made
 
-On commit 8389ec86 (2026-12-12; the later commits of round 3 change no recursion, only the token
-limit's value, controls and documents):
+On commit 55d9676f (2026-12-12; the later commits of round 3 change no Lean source, only goldens,
+controls and documents):
 
 1. The C that Lean generates for the 264 modules linked into the `concrete` executable (those its
    link command, `.lake/build/bin/concrete.rsp`, names), this package's and lean-compiler-backend's
@@ -16,7 +16,7 @@ limit's value, controls and documents):
    so every call left in the C grows the native stack.
 2. A call graph with an edge from each function to every function or constant its body names. A
    closure counts as a call, since whoever receives it may apply it. Restricted to what `main`
-   reaches: 18,955 functions.
+   reaches: 19,002 functions.
 3. Its strongly connected components that contain a cycle: 183. Merging Lean's specializations of
    one source function leaves the 146 entries below.
 4. The 142 functions of Lean's own library (`Init`, `Std`, `Lean`) that the build calls, read in
