@@ -72,7 +72,7 @@ target it only when each targeted theorem fails as written (an error, or a theor
 depending on `sorryAx`), its statement elaborates to `@Eq Bool P true` with `P` closed and is the declared theorem's type, its
 negation is a theorem whose type is exactly `@Eq Bool P false` for that `P` and whose axioms are
 among `propext`, `Classical.choice` and `Quot.sound`, no other command reports an error,
-every other declaration has only those axioms, and the file matches, command by command, the
+every other declaration, a targeted theorem's `where` declarations included, has only those axioms, and the file matches, command by command, the
 judge's record of the unmutated control file against the unmutated workspace: every declaration
 but a targeted theorem and the constants Lean generates for a targeted command, a targeted
 theorem's `where` declaration included, has the kind, universe parameters, type and (theorems
@@ -80,7 +80,8 @@ aside) value it has there and, when the file wrote it, is added by a command wit
 (the theorem the command declares, else the least name it wrote). A command wrote a constant when
 Lean gave it a declaration range, whatever its name; what Lean generates (an equation lemma, a
 matcher, its splitter) has none. Every such declaration of the record is still in the file
-whatever its name, and each target's statement is the record's unless the probe names it
+whatever its name, except a constant Lean generated under a name it reserves (an equation lemma),
+which it adds when some proof first asks for it and which no constant the file has can then use, and each target's statement is the record's unless the probe names it
 `--restated`; a statement's auxiliary constants are compared through their own helpers too. A failing diagnostic alone is never a kill. Two
 negative controls are not counted: a proposition Lean proves by induction whose `decide +kernel`
 gives the kernel's application mismatch, and a true conclusion, with `:=` and `by` on separate
@@ -97,7 +98,9 @@ by its own command, deleted. Keeping that theorem is accepted, and the same file
 theorem `target._unrelated` replaced by a `where` declaration of the target with another type, is
 refused for both its changed type and its changed command; so are a changed `where` declaration of
 a target and a definition moved into a `mutual` block, and a kept `where` declaration is
-accepted. The harness names each record by a digest of its file and publishes it by linking a
+accepted. The round-11 review's reproducer, a target's `where` declaration of the same type proved
+by `sorry` (with `warningAsError` off in that file, so only the axiom audit sees it), is refused
+for its `sorryAx`: the audit exempts the targeted theorems alone, not the rest of their commands. The harness names each record by a digest of its file and publishes it by linking a
 complete temporary file into place, never over another; a control runs two keys' lookups at once
 and checks each keeps its own file. The judge reads `-D` options as `lean` does: an
 unregistered option, a value of the wrong type and an option given twice are refused, and so is a

@@ -834,6 +834,9 @@ WHERE = """theorem target : STATEMENT = true := by decide
 where
   _helper : HELPER
 """
+# A file's own option: `sorry` is a warning, not an error, so neither the targeted command's
+# `where` declaration nor its twin's reports one, and only the axiom audit can refuse it.
+WARNINGS = "set_option warningAsError false\n"
 MOVED = """def first : Nat := 1
 def second : Nat := 2
 theorem target : STATEMENT = true := by decide
@@ -863,6 +866,10 @@ RECORDED = [
      WHERE.replace("STATEMENT", "true").replace("HELPER", "True := trivial"),
      WHERE.replace("STATEMENT", "false").replace("HELPER", "True := trivial"),
      {"target"}, {"target"}, None),
+    ("target's where declaration proved by sorry (the round-11 review's reproducer)",
+     WARNINGS + WHERE.replace("STATEMENT", "true").replace("HELPER", "True := trivial"),
+     WARNINGS + WHERE.replace("STATEMENT", "false").replace("HELPER", "True := by sorry"),
+     {"target"}, {"target"}, {"target._helper depends on [sorryAx]"}),
     ("untargeted definition moved into another command", MOVED.replace("STATEMENT", "true"),
      "mutual\n" + MOVED.replace("STATEMENT", "false").replace("theorem", "end\ntheorem"),
      {"target"}, {"target"}, {"second is added by another command than in the reference"}),

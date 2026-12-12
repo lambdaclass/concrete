@@ -65,7 +65,12 @@ it is a theorem, the same value (theorems are compared by statement: a proof may
 definition), and, when written, added by a command with the same owner as there (a generated
 constant is added by whichever command first needs it). Every constant of the reference but a
 targeted theorem and a targeted control's generated ones must be a constant of the file, unless
-Lean reserves its name and generated it: a deleted declaration is refused whatever its name. So a
+Lean reserves its name and generated it, whichever command owns it: a deleted declaration is
+refused whatever its name. Lean generates such a constant (an equation lemma, a functional induction
+principle) from its parent declaration when some command first asks for it, so whether it exists
+depends on the proofs elaborated, not on any declaration: one the file has is compared as above,
+and one it lacks is used by none of its constants (the kernel admits no constant whose type or value
+names an absent one). So a
 declaration the file writes outside a targeted theorem cannot change, move or vanish, even into a
 targeted control's command. Each targeted control's statement must be the type of the reference's
 theorem of that name, except for the targets named by `--restated`, whose statement the file
@@ -73,10 +78,11 @@ changes on purpose: theirs must differ from it. The reference must import exactl
 header imports.
 
 Exit 0: every targeted control is refuted (with no targets: the file reports no error), no command
-but the targeted ones reports an error, every untargeted declaration depends on no axiom outside
-those three, and, with a reference, the file matches it command by command as above. Exit 3: the
-file elaborates but some control is not refuted, or something else fails; each reason is printed.
-Each refuted target is printed only on exit 0.
+but the targeted ones reports an error, every constant the file adds but a targeted theorem (a
+targeted control's `where` declarations and the constants Lean generates for its command
+included) depends on no axiom outside those three, and, with a reference, the file matches it
+command by command as above. Exit 3: the file elaborates but some control is not refuted, or
+something else fails; each reason is printed. Each refuted target is printed only on exit 0.
 Exit 2: the judge cannot read its input (an unreadable file or reference, a record with targets,
 a header that does not import, a malformed option, a target that is not exactly one such
 theorem, a restated theorem that is not a target or is named twice, `--restated` without a
@@ -211,12 +217,14 @@ def judgeTwin (c : Control) (positive : Expr) : CommandElabM (Array String) := d
     return #[s!"{name}: its negation is not axiom-clean"]
   return failures
 
-/-- The failures of the file's untargeted constants (those not in `controls`): each must depend on
-no axiom outside `allowed`. -/
-def untargeted (controls : NameSet) : CommandElabM (Array String) := do
+/-- The failures of the file's untargeted constants: every constant the file added but the targeted
+theorems `targeted` (whose failure the judge requires) must depend on no axiom outside `allowed`.
+Whatever else a targeted control's command adds is audited too: its `where` and `let rec`
+declarations and the constants Lean generates for it. -/
+def untargeted (targeted : NameSet) : CommandElabM (Array String) := do
   let mut failures := #[]
   for (name, _) in (← getEnv).constants.map₂.toList do
-    unless controls.contains name do
+    unless targeted.contains name do
       let axioms ← collectAxioms name
       unless axioms.all allowed.contains do
         failures := failures.push s!"{name} depends on {axioms.toList}"
@@ -307,12 +315,13 @@ def parseOption (opts : Options) (arg : String) : IO Options := do
   | none => return opts.set name value
 
 /-- What elaborating the file found: the failures, the names the targeted controls' commands
-added, the targeted theorems met, in order, their statements, those refuted, each added constant's
-owner, the added constants the file wrote (`written`), the constants the file added, and every
-message. -/
+added, the targeted theorems' full names, the targeted theorems met, in order, their statements,
+those refuted, each added constant's owner, the added constants the file wrote (`written`), the
+constants the file added, and every message. -/
 structure Outcome where
   failures : Array String := #[]
   controls : NameSet := {}
+  targeted : NameSet := {}
   found : Array Name := #[]
   statements : Array Statement := #[]
   refuted : Array Name := #[]
@@ -402,6 +411,7 @@ partial def walk (ctx : Parser.InputContext) (targets : List Name) (out : Outcom
     Frontend.setCommandState after
     out := { out with
       found := out.found.push c.id.getId
+      targeted := out.targeted.insert (theoremOwner.getD c.id.getId)
       statements
       log := out.log ++ twinLog
       refuted := if failures.isEmpty then out.refuted.push c.id.getId else out.refuted
@@ -517,7 +527,7 @@ unsafe def main (args : List String) : IO UInt32 := do
       | .ok r => pure r
       | .error why => unreadable s!"the reference {path} is not a record: {why}"
     let (out, _) ← (walk ctx a.targets {} >>= fun out => do
-        let others ← Frontend.runCommandElabM (untargeted out.controls)
+        let others ← Frontend.runCommandElabM (untargeted out.targeted)
         let differences ← match reference with
           | some r => Frontend.runCommandElabM <|
               WaiverKill.compare r out.owners out.written out.controls out.statements a.restated
