@@ -179,9 +179,10 @@ def image : ExternalPremise → ImagePremise
     "the Lean runner records the actual native invocations and bytes; accepted traces establish the exact build handoffs (Concrete.Native.llvm_handoffs, Concrete.Native.lcb_handoffs); every child-process start by either pinned CLI, including at startup, dispatches an exact policy-authorized job through Concrete.NativePolicy.AuthorizedJob.start. The audit checks for accidental process creation and dynamic loading by exhaustively scanning linked project and dependency modules and their initializer records. It follows sysroot IR from references and trusts startup code in the sysroot archives. The linked binary and adversarial repository code are outside the audit evidence. Pin reads assume store paths are not replaced during the build. Replacement or a stalled filesystem can make the sweep wait. Acceptance still requires the digest of the bytes read to match the pin.", none⟩⟩
   | .digestBinding => ⟨"digest binding", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_digest_binding", .implementation, "Continuing artifact identity premise",
-    [.declaration `Concrete.Certificate.Codec.hash, .declaration `Concrete.Native.check,
+    [.declaration `Concrete.Evidence.Digest.sha, .declaration `Concrete.Evidence.Digest.binding,
+      .declaration `Concrete.Evidence.Sha256Collision, .declaration `Concrete.Native.check,
       .declaration `Concrete.Native.Trace.inventory],
-    "digest-based replay and published inventories rely on collision resistance over canonical, domain-specific inputs", none⟩⟩
+    "digest-based replay and published inventories rely on collision resistance over canonical, domain-specific inputs: every evidence check is the fail-closed equation Concrete.Evidence.Digest.sha d payload = some recorded, and Concrete.Evidence.Digest.binding reduces two checked payloads with equal digests to equal domains and payloads unless Concrete.Evidence.Sha256Collision holds", none⟩⟩
 
 /-- Enumerate the typed cases using Lean's constructor indices. The coverage
 gate checks the upper bound against the inductive declaration. -/
@@ -294,7 +295,11 @@ def all : List Premise :=
     [.external, .declaration `Concrete.Native.LeanRuntimePublication,
       .declaration `Concrete.Native.publicationIO_contract],
     "the Lean runtime faithfully runs concrete, including executing IO.Process.output with AuthorizedJob.spawnArgs without unmodeled process creation or dynamic loading in startup or runtime libraries, the publication filesystem and stream effects in LeanRuntimePublication, and complete successful readDir enumeration", none⟩,
-  outputDirectoryExclusive
+  outputDirectoryExclusive,
+  ⟨"P_replay_identity", .environment, "Continuing replay environment premise",
+    [.declaration `Concrete.Evidence.Replay.IdentityOf, .declaration `Concrete.Evidence.Replay.sound,
+      .declaration `Concrete.Evidence.Replay.soundLLVM, .declaration `Concrete.Evidence.Replay.soundRefusal],
+    "the compiler and specification digests a replay hands the kernel's checked terms (Concrete.Evidence.Replay.Environment) are Concrete.Evidence.Digest.sha of the build identity bytes of the pinned Concrete library in whose environment the kernel evaluates Concrete.Evidence.Replay.check, checkLLVM and checkRefusal, and its replay commands and execution-trust list are those of that replay environment; Concrete.Evidence.Replay.sound, soundLLVM and soundRefusal take this as the hypothesis Concrete.Evidence.Replay.IdentityOf", none⟩
 ]
 
 /-- The environment assumptions left open even after image validation and stack proof. -/

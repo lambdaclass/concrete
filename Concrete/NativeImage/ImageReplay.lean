@@ -18,7 +18,7 @@ profile:
   admissible for the image and provisions the certificate's window (`provisioned`), so a launch is
   run-ready at the image's demand.
 
-`replayCheck_sound` turns its acceptance into the replay, for every codec whose evidence reader
+`replayCheck_sound` turns its acceptance into the replay, for every evidence reader that
 accepts what holds, through `Arm64Claim.imageClaim`. The receipt checker
 (`Concrete.NativeImage.Receipt.checkReceipt`) runs it on the image a traced build links.
 -/
@@ -134,11 +134,11 @@ theorem replayCheck_certificate {profile : ImageTheorem.Profile} {input : Stages
 
 /-- **The replay check is sound.** If `replayCheck` accepts the image for the input on a profile,
 the input's conditional-stack image-validated binding replays over the image through the verifier's
-reference registry, under every codec whose evidence reader accepts what holds. -/
+reference registry, under every evidence reader that accepts what holds. -/
 theorem replayCheck_sound {profile : ImageTheorem.Profile} {input : Stages.Input} {file : ByteArray}
-    (accepted : replayCheck profile input file = true) {codec : Codec} {d : Digest .evidence}
-    (reader : ∀ p : Prop, p → codec.evidence d p) :
-    ImageBindingReplays codec nativeReference ConcreteSpec.StageInterface.slice0 input profile file
+    (accepted : replayCheck profile input file = true) {read : Evidence.Digest .evidence → Prop → Prop}
+    {d : Evidence.Digest .evidence} (reader : ∀ p : Prop, p → read d p) :
+    ImageBindingReplays read nativeReference ConcreteSpec.StageInterface.slice0 input profile file
       (.imageValidated .conditionalStack d) := by
   have agree : ∀ i, file.data[i]? = (LEBytes.ofByteArray file).get i :=
     fun i => (LEBytes.get_ofByteArray file i).symm

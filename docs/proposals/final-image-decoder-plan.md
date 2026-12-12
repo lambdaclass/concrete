@@ -523,10 +523,10 @@ Owed by the next round: items 2 and 3 of round 5's list, steps 1 to 5 above, and
    `registered_refines` is stated against). The reading is a function (`Arm64Process.Reads.unique`),
    so no uniqueness premise remains. The reference exists only at the aarch64-linux target, and the
    registry entry carries its policy (`RegisteredReference`). An image-validated receipt binding
-   replays its claim through the registry (`ImageBindingReplays`, a conjunct of
-   `RegistryReceiptChecks`), and a replayed claim transports to the image step's
+   replays its claim through the registry (`ImageBindingReplays`, the conjunct
+   `ValidatedReceiptChecks` adds to `RegistryReceiptChecks`), and a replayed claim transports to the image step's
    `Premises.SourceImageObservations` (`ImageClaim.sourceImageObservations`,
-   `RegistryReceiptChecks.sourceImageObservations`). `ConcreteChecks.NativeImage.ImageClaims`
+   `ValidatedReceiptChecks.sourceImageObservations`). `ConcreteChecks.NativeImage.ImageClaims`
    proves the claim for all four images on the production profile (8 MiB bound), with the source
    program read by the registered frontend and its observation computed by the kernel, replays it
    through the registry and exhibits the binding replay; its controls show the proved-stack claim

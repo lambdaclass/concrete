@@ -78,19 +78,26 @@ source's; uniqueness of the reading is derived.
 `ConcreteChecks.NativeImage.ImageClaims` proves the claim for all four images, `answer` and
 `trap` on both backends, on the production profile, with each source program read by the
 registered frontend. An image-validated receipt binding now replays its claim through the
-registry (`Certificate.ImageBindingReplays`, checked by `RegistryReceiptChecks` at a Slice 0
-selection only), and a replayed claim gives the image step's source-to-image correspondence
+registry (`Certificate.ImageBindingReplays`, checked by `ValidatedReceiptChecks`, the registered
+receipt checks with that replay, at a Slice 0 selection only), and a replayed claim gives the image step's source-to-image correspondence
 (`Premises.SourceImageObservations`). The production receipt producer `Receipt.issue` gives a
-traced aarch64-linux LCB build's receipt and its evidence: the certificate the linked image's bytes
-determine (`Arm64Check.certificateOf`), whose digest the image-validated binding records. The
-checker `Receipt.checkReceipt` consumes the receipt and the evidence and decides the registered
+traced aarch64-linux LCB build's receipt file (the evidence layer's encoding, `Evidence.Records.receiptFile`,
+within its record limits) and its evidence: the certificate the linked image's bytes determine
+(`Arm64Check.certificateOf`), whose SHA-256 digest over its rendered bytes (`Receipt.evidenceOf`) the
+image-validated binding records. The receipt is the evidence producer's (`Evidence.Produce.lcbRecord`)
+with the image-validated binding. The
+checker `Receipt.checkReceipt` consumes the receipt file and the evidence and decides the registered
 checked run of the input, the native plan of its output, the plan's check of the trace, that the
 evidence is the image's certificate, the binding's replay over the image the trace records
 (`ImageReplay.replayCheck`, from the image's bytes), and that the receipt is the one the build and
-the evidence determine; `Receipt.checkReceipt_sound` gives the selected receipt checks from its
-acceptance under the image's evidence reader (`Receipt.imageEvidence`, which accepts only the digest
-of the certificate the image's bytes determine and `check` accepts; the canonical codec is
-ISS-0160's). Every conjunct but the replay holds for every accepted trace
+the evidence determine, within the record limits; `Receipt.checkReceipt_sound` gives, from its
+acceptance, that the file decodes to that receipt and the selected validated receipt checks
+(`Certificate.SelectedValidatedReceiptChecks`) under the image's evidence reader
+(`Receipt.imageEvidence`, which accepts only the digest of the certificate the image's bytes
+determine and `check` accepts). The evidence bytes are the certificate's `Repr` rendering, and the
+receipt's compiler and specification identities are fixed placeholder bytes, not yet the build's
+(neither is the production route). The evidence record format is now 5: it records the
+`stackProvision` and `processFidelity` premises. Every conjunct but the replay holds for every accepted trace
 (`Receipt.checks_iff_replay`). The opcode census issues and checks the receipts of the native
 runner's real accepted builds under the pinned aarch64-linux policy: it accepts the builds of
 `answer.con` and `zero.con`; refuses the `answer` build with the `zero` build's receipt (stale) at

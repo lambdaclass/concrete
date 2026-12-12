@@ -280,18 +280,18 @@ theorem trap_source : Certificate.SourceProgram trapInput trapProgram :=
   Certificate.sourceProgram_of_frontend (by unfold trapProgram; exact Option.some_get _ |>.symm)
 
 /-- **An image-validated receipt binding replays** (`Certificate.ImageBindingReplays`, the
-conjunct `RegistryReceiptChecks` adds) for each of the four images on the production profile
-through the production registry, for every codec whose evidence check at the binding's digest
-accepts the propositions that hold (as a sound evidence reader's does: the replayed claims hold). -/
-theorem production_bindings (codec : Certificate.Codec) (d : Certificate.Digest .evidence)
-    (evidence : ∀ p : Prop, p → codec.evidence d p) :
-    Certificate.ImageBindingReplays codec nativeReference slice0 answerInput productionProfile answerLcbFile
+conjunct `ValidatedReceiptChecks` adds) for each of the four images on the production profile
+through the production registry, for every evidence reader that at the binding's digest accepts
+the propositions that hold (as a sound evidence reader does: the replayed claims hold). -/
+theorem production_bindings (read : Evidence.Digest .evidence → Prop → Prop) (d : Evidence.Digest .evidence)
+    (evidence : ∀ p : Prop, p → read d p) :
+    Certificate.ImageBindingReplays read nativeReference slice0 answerInput productionProfile answerLcbFile
       (.imageValidated .conditionalStack d) ∧
-    Certificate.ImageBindingReplays codec nativeReference slice0 answerInput productionProfile answerLlvmFile
+    Certificate.ImageBindingReplays read nativeReference slice0 answerInput productionProfile answerLlvmFile
       (.imageValidated .conditionalStack d) ∧
-    Certificate.ImageBindingReplays codec nativeReference slice0 trapInput productionProfile trapLcbFile
+    Certificate.ImageBindingReplays read nativeReference slice0 trapInput productionProfile trapLcbFile
       (.imageValidated .conditionalStack d) ∧
-    Certificate.ImageBindingReplays codec nativeReference slice0 trapInput productionProfile trapLlvmFile
+    Certificate.ImageBindingReplays read nativeReference slice0 trapInput productionProfile trapLlvmFile
       (.imageValidated .conditionalStack d) :=
   ⟨⟨rfl, _, answer_source, production_replays.1, evidence _ production_replays.1⟩,
    ⟨rfl, _, answer_source, production_replays.2.1, evidence _ production_replays.2.1⟩,

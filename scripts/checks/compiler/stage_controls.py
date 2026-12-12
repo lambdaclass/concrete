@@ -19,7 +19,8 @@ def main():
     # those modules' source paths so a stale .olean cannot satisfy the inventory.
     [modules] = query(f"{TARGET}:modules")
     if not modules:
-        sys.exit(f"{TARGET} contains no control modules")
+        print(f"{TARGET} contains no control modules", file=sys.stderr)
+        return 1
     built = {Path(p) for p in query(*(f"+{m}:lean" for m in modules))}
     root = Path.cwd()
     sources = {p for p in (root / "ConcreteChecks").rglob("*.lean", recurse_symlinks=True) if p.is_file()}
@@ -34,7 +35,13 @@ def main():
 
 
 if __name__ == "__main__":
+    # The inventory's answer (0, or 1 for a missing or unexpected source) is reported to
+    # bounded_tool (lib/bounded.sh). A failed `lake build` keeps Lake's status and reports nothing:
+    # bounded_helper_class then reads Lake's output (a source error, or Lake's own failure).
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+    from bounded_exec import answer
     try:
-        sys.exit(main())
+        code = main()
     except subprocess.CalledProcessError as exc:
         sys.exit(exc.returncode)
+    sys.exit(answer(code))

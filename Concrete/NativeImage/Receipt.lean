@@ -1,5 +1,6 @@
 import Concrete.NativeImage.ImageReplay
 import Concrete.Native.Handoff
+import Concrete.Evidence.Produce
 
 /-!
 # The image-validated receipt of a traced aarch64-linux LCB build (R-0754, milestone 2)
@@ -7,8 +8,8 @@ import Concrete.Native.Handoff
 The receipt of a checked Slice 0 LCB build on aarch64-linux whose binding is image-validated, its
 producer (`issue`) and its checker (`checkReceipt`). `scripts/checks/compiler/native_image_census.lean`
 runs both on the native runner's accepted builds of `tests/slice0/answer.con` and `zero.con`: the
-producer issues each build's receipt and evidence, and the checker consumes them (and, as controls,
-a stale receipt, corrupted evidence and traces with another linked image;
+producer issues each build's receipt file and evidence, and the checker consumes them (and, as
+controls, a stale receipt, corrupted evidence and traces with another linked image;
 `ConcreteChecks.NativeImage.ImageReceipt`):
 
 - the registered run is the checked LCB run of the input at the production profile
@@ -18,40 +19,47 @@ a stale receipt, corrupted evidence and traces with another linked image;
   `Native.lcb_handoffs` at the plan's profile (the production profile with the plan's tool pins,
   `Native.Plan.profile`), and its tool runs and executable resolution are the trace's
   (`Native.Trace.tools`, `Native.Trace.resolve`);
+- **the record** is the library's (`Evidence.Records`, `Records.receiptFile`): the driver-attested
+  receipt the library's LCB producer records for the build (`Evidence.Produce.lcbRecord`, every
+  digest `Evidence.Digest.sha`), with its image binding made image-validated (`validated`): the
+  conditional-stack claim, its open premises and their graph (`Evidence.Produce.graphOf`);
 - **the evidence** is the certificate the linked image's bytes determine
-  (`Arm64Check.certificateOf`), and the binding's evidence digest is that certificate's digest
-  (`evidenceOf`). The codec's evidence reader for the image (`imageEvidence`) accepts a digest for
-  a proposition only if the proposition holds and the digest is that of the certificate the image's
+  (`Arm64Check.certificateOf`), and the binding's evidence digest is the digest of that certificate's
+  bytes (`evidenceOf`). The image's evidence reader (`imageEvidence`) accepts a digest for a
+  proposition only if the proposition holds and the digest is that of the certificate the image's
   bytes determine, which `check` accepts: a binding with another digest does not replay;
 - the binding replays the conditional-stack claim of the build's linked image through
   `nativeReference` over the program the registered frontend reads, as `ImageReplay.replayCheck`
   decides.
 
-`checkReceipt policy cwd input trace r evidence` refuses, in order: the run, the plan, the trace;
+`checkReceipt policy cwd input trace file evidence` refuses, in order: the run, the plan, the trace;
 `.evidence` unless `evidence` is the certificate the image's bytes determine; `.replay` unless the
-replay check accepts; `.receipt` unless `r` is the receipt the build and that evidence determine
-(`receiptOf`). `checks_iff_replay` reduces the checks of every such receipt to its binding's replay:
-every other conjunct holds for every accepted trace, whatever image it links. `checkReceipt_sound`
-gives, for every input, policy, stage directory, trace, receipt and evidence it accepts, that the
-receipt is the build's and passes the selected receipt checks (`Certificate.SelectedReceiptChecks`)
-under the image's evidence reader. `checkReceipt_issue`: the checker accepts what the producer
-issues exactly when the replay check does.
+replay check accepts; `.digest` if a payload of the receipt is outside SHA-256's domain; `.receipt`
+unless `file` is the encoding of the receipt the build and that evidence determine (`receiptFor`);
+`.limits` unless that file is within the record limits (`Records.within`). `checks_iff_replay`
+reduces the checks of every such receipt to its binding's replay: every other conjunct holds for
+every accepted trace, whatever image it links. `checkReceipt_sound` gives, for every input, policy,
+stage directory, trace, file and evidence it accepts, that the file decodes within the record limits
+to the build's receipt, which passes the selected receipt checks with the binding's replay
+(`Certificate.SelectedValidatedReceiptChecks`)
+under the image's evidence reader. `checkReceipt_issue`: the checker accepts what the producer issues
+exactly when the replay check does.
 
-**What is not the production route.** The canonical codec (its encoders, digests and evidence
-format) does not exist yet (ISS-0160): `receiptCodec`'s hash is the identity and its encoders are
-`Repr` renderings and constants, so the receipt and its evidence are passed as Lean values and the
-evidence's digest is its certificate's `Repr` rendering (`certificateBytes`). The replay context's
-compiler and spec bytes and the certificate's checked frontend, BIR, adapter and profile evidence
-are placeholders (`placeholderEvidence`, ISS-0157). That a trace records what the operating system
-ran is `P_build_orchestration`.
+**What is not the production route.** The evidence's bytes are its certificate's `Repr` rendering
+(`certificateBytes`), not a canonical encoding of the certificate, and the evidence passes between
+producer and checker as a Lean value. The replay environment's compiler and specification bytes are
+fixed placeholders (`compilerBytes`, `specBytes`): `concrete build` does not issue this receipt.
+That a trace records what the operating system ran is `P_build_orchestration`.
 -/
 
 namespace Concrete.NativeImage.Receipt
 
 open Concrete Concrete.ImageTheorem Concrete.Certificate
+open Concrete.Evidence (Digest)
+open Concrete.Evidence.Replay (Environment NativeDigests BuildInputs IdentityOf ReadsBuild)
 open ConcreteSpec.StageInterface
 
-/-! ## The profile, the codec and the selection -/
+/-! ## The profile, the evidence and the selection -/
 
 /-- The production image profile on aarch64-linux: `concrete build`'s image stack bound
 (`Driver.productionImageStackBytes`, 8 MiB), BIR slot bound and default SSA work limit. The tool
@@ -62,124 +70,104 @@ def productionProfile : ImageTheorem.Profile :=
 /-- The LCB profile the production image profile selects. -/
 abbrev lcbProfile : Interfaces.Profile := Premises.RegistryLCBProfile productionProfile
 
-/-- **The receipt codec**, with the evidence reader `evidence`. Its hash is the identity and its
-encoders are `Repr` renderings or constants (the canonical codec is ISS-0160's). -/
-def receiptCodec (evidence : Digest .evidence → Prop → Prop) : Codec where
-  version := 1
-  hash _ bytes := ⟨bytes⟩
-  lcbFunction f := (reprStr f).toUTF8
-  lcbJob j := (reprStr j).toUTF8
-  sites _ := ByteArray.empty
-  certificate _ := ByteArray.empty
-  note _ := ByteArray.empty
-  refusal _ := ByteArray.empty
-  evidence := evidence
+/-- **The evidence's bytes**: the certificate's `Repr` rendering. -/
+def certificateBytes (cert : Arm64Check.Certificate) : List UInt8 := (reprStr cert).toUTF8.data.toList
 
-/-- **The evidence's bytes**: the certificate's `Repr` rendering (the canonical encoding is
-ISS-0160's). -/
-def certificateBytes (cert : Arm64Check.Certificate) : ByteArray := (reprStr cert).toUTF8
-
-/-- **The evidence digest of a certificate**: the receipt codec's hash of its bytes. -/
-def evidenceOf (cert : Arm64Check.Certificate) : Digest .evidence :=
-  (receiptCodec fun _ _ => True).hash .evidence (certificateBytes cert)
+/-- **The evidence digest of a certificate**: the digest of its bytes, if SHA-256 accepts them. -/
+def evidenceOf (cert : Arm64Check.Certificate) : Option (Digest .evidence) :=
+  Digest.shaList .evidence (certificateBytes cert)
 
 /-- **The image's evidence reader**: evidence `d` for `p` is accepted when `p` holds and `d` is the
 digest (`evidenceOf`) of the certificate the bytes of `file` determine (`Arm64Check.certificateOf`),
 which `check` accepts. -/
 def imageEvidence (file : ByteArray) : Digest .evidence → Prop → Prop := fun d p =>
   p ∧ ∃ cert, Arm64Check.certificateOf (Elf64.LEBytes.ofByteArray file) = some cert ∧
-    Arm64Check.check (Elf64.LEBytes.ofByteArray file) cert = true ∧ d = evidenceOf cert
+    Arm64Check.check (Elf64.LEBytes.ofByteArray file) cert = true ∧ evidenceOf cert = some d
 
-/-- The claim codec at Slice 0: the receipt codec and the BIR carrier's canonical text. -/
-def receiptClaimCodec (evidence : Digest .evidence → Prop → Prop) : ClaimCodec slice0 :=
-  ⟨receiptCodec evidence, fun b => (BIR.birText b).toUTF8⟩
-
-/-- The Slice 0 claim registration over the receipt claim codec. -/
-def receiptClaims (evidence : Digest .evidence → Prop → Prop) : ClaimRegistry :=
-  slice0Claims (receiptClaimCodec evidence)
+/-- The Slice 0 claim registration over the image's evidence reader. -/
+def imageClaims (file : ByteArray) : ClaimRegistry := slice0Claims ⟨imageEvidence file⟩
 
 /-- The checked Slice 0 LCB key. -/
 abbrev lcbKey : Driver.InstanceKey := ⟨slice0, .lcb, .checked⟩
 
-/-- The claim a checked Slice 0 LCB build records under the receipt codec. -/
-abbrev lcbClaim : Driver.ClaimId := Driver.slice0Claim 1 lcbKey
+/-- The claim a checked Slice 0 LCB build records, in the library's record format. -/
+abbrev lcbClaim : Driver.ClaimId := Driver.slice0Claim Evidence.Records.format lcbKey
 
-/-- The selection of the checked Slice 0 LCB instance. -/
-def lcbSelection (evidence : Digest .evidence → Prop → Prop) {p : Driver.ProfileFor .lcb} :
-    ClaimSelection lcbKey p :=
-  ⟨Driver.slice0Instance .lcb .checked, lcbClaim, receiptClaimCodec evidence⟩
+/-- The selection of the checked Slice 0 LCB instance under the image's evidence reader. -/
+def lcbSelection (file : ByteArray) {p : Driver.ProfileFor .lcb} : ClaimSelection lcbKey p :=
+  ⟨Driver.slice0Instance .lcb .checked, lcbClaim, ⟨imageEvidence file⟩⟩
 
 /-! ## The receipt of a traced build -/
 
-/-- The replay context: the trace's executable resolution, one replay command per pin of the
-plan's profile, and placeholder compiler and spec bytes. -/
-def receiptContext (trace : Native.Trace) (pins : List ToolInvocation) : ReplayContext :=
-  ⟨"concrete".toUTF8, "concrete spec".toUTF8, trace.resolve,
-    pins.map fun pin => ⟨⟨pin, ⟨(trace.resolve pin).getD .empty⟩⟩, "."⟩, ["P_build_orchestration"]⟩
+/-- The replay environment's compiler bytes: a fixed placeholder. -/
+def compilerBytes : ByteArray := "concrete".toUTF8
 
-/-- The evidence digest of the certificate's frontend, BIR, adapter and profile evidence: a
-placeholder (ISS-0157). -/
-def placeholderEvidence : Digest .evidence := ⟨"placeholder evidence (ISS-0157)".toUTF8⟩
+/-- The replay environment's specification bytes: a fixed placeholder. -/
+def specBytes : ByteArray := "concrete spec".toUTF8
 
-/-- The certificate's evidence graph: the frontend, BIR, adapter and profile evidence
-(placeholders, ISS-0157) and the driver-attested tool handoffs. -/
-def certificateGraph : List EvidenceNode :=
-  [⟨0, .frontend, .kernelChecked placeholderEvidence, []⟩,
-   ⟨1, .bir, .kernelChecked placeholderEvidence, [0]⟩,
-   ⟨2, .lcbAdapter, .kernelChecked placeholderEvidence, [1]⟩,
-   ⟨3, .lcbProfile, .kernelChecked placeholderEvidence, [2]⟩, ⟨4, .toolHandoffs, .driverAttested, [3]⟩]
+/-- The tool pins a certificate records: each pin with the digest of the executable the trace
+resolves it to; `none` if a pin does not resolve or its executable has no digest. -/
+def pinsOf (trace : Native.Trace) (pins : List ToolInvocation) : Option (List PinnedInvocation) :=
+  pins.mapM fun pin => (trace.resolve pin).bind fun bytes => (Digest.sha .tool bytes).map (⟨pin, ·⟩)
 
-/-- The open premises of the conditional-stack claim on aarch64-linux's lowering path. -/
-theorem openPremises_eq :
-    ImageClaim.openPremises (lcbPath .aarch64Linux) .conditionalStack =
-      [.loader, .imageStack, .stackProvision, .launch, .osLiveness, .stderrProgress, .isa,
-        .processFidelity, .buildOrchestration, .digestBinding] := rfl
+/-- The replay commands of the recorded pins: one per pin, in the stage directory. -/
+def commandsOf (tools : List PinnedInvocation) : List ReplayCommand := tools.map (⟨·, "."⟩)
 
-/-- The receipt's evidence graph: one open-premise node per open premise, and the final image,
-kernel-checked by the evidence `d`, depending on the frontend and on every open premise. -/
-def receiptGraph (d : Digest .evidence) : List EvidenceNode :=
-  ((ImageClaim.openPremises (lcbPath .aarch64Linux) .conditionalStack).zipIdx 5).map
-      (fun (p, id) => ⟨id, .external p, .openPremise p.name, []⟩) ++
-    [⟨15, .finalImage, .kernelChecked d, [0, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]⟩]
+/-- The replay context: the placeholder compiler and specification bytes, the trace's executable
+resolution, one replay command per recorded pin, and the build-orchestration trust. -/
+def receiptContext (trace : Native.Trace) (tools : List PinnedInvocation) : ReplayContext :=
+  ⟨compilerBytes, specBytes, trace.resolve, commandsOf tools, ["P_build_orchestration"]⟩
 
-/-- The pre-link certificate of the traced build of `input`'s run: its identity, BIR digest, LCB
-inputs and link inputs are the input's, the run's and the build's; its tools are the profile's pins
-with the digests of the executables the trace resolves them to. -/
-def preLinkOf (evidence : Digest .evidence → Prop → Prop) (profile : ImageTheorem.Profile)
-    (trace : Native.Trace) (input : Stages.Input) (bir : RegistryBIR (Premises.RegistryLCBProfile profile))
-    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile profile)) : PreLinkCertificate :=
-  let codec := receiptCodec evidence
-  let build := trace.lcbBuild
-  let ctx := receiptContext trace profile.tools
-  ⟨codec.version,
-    ⟨codec.hash .source input.source, codec.hash .compiler ctx.compiler, codec.hash .spec ctx.spec,
-      input.path, ConcreteSpec.Project.supportedLanguage, .absent⟩,
-    profile, lcbPath profile.target, codec.hash .bir ((receiptClaimCodec evidence).bir bir),
-    .lcb ⟨build.revision, build.compilerIdentity,
-      codec.hash .lcbFunction (codec.lcbFunction output.body),
-      codec.hash .lcbJob (codec.lcbJob (Backend.LCBJob.lcbFunctionJob output.body)),
-      codec.hash .siteTable (codec.sites output.sites),
-      codec.hash .runtimeInput output.runtimeInput, placeholderEvidence, placeholderEvidence,
-      codec.hash .assembly build.bodyAssembly, codec.hash .assembly build.runtimeAssembly,
-      codec.hash .objectFile build.bodyObject, codec.hash .objectFile build.runtimeObject⟩,
-    build.linkInputs.map (codec.hash .linkInput),
-    profile.tools.map fun pin => ⟨pin, codec.hash .tool ((trace.resolve pin).getD .empty)⟩,
-    certificateGraph, lcbClaim⟩
+/-- The replay environment the context identifies: the digests of its compiler and specification
+bytes, its replay commands and its trust list. -/
+def environment (tools : List PinnedInvocation) : Option Environment := do
+  let compiler ← Digest.sha .compiler compilerBytes
+  let spec ← Digest.sha .spec specBytes
+  pure ⟨compiler, spec, commandsOf tools, ["P_build_orchestration"]⟩
 
-/-- The receipt: the certificate, the build's linked image (no note), and the conditional-stack
-image-validated binding by the evidence `d`, with its graph. -/
-def receiptOf (evidence : Digest .evidence → Prop → Prop) (profile : ImageTheorem.Profile)
-    (trace : Native.Trace) (input : Stages.Input) (bir : RegistryBIR (Premises.RegistryLCBProfile profile))
-    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile profile)) (d : Digest .evidence) :
-    Receipt :=
-  let codec := receiptCodec evidence
-  let c := preLinkOf evidence profile trace input bir output
-  ⟨codec.version, codec.hash .executable trace.lcbBuild.image, none, c,
-    codec.hash .preLinkCertificate (codec.certificate c),
-    .imageValidated .conditionalStack d, receiptGraph d,
-    factsFromEvidence (certificateGraph ++ receiptGraph d),
-    ImageClaim.openPremises (lcbPath profile.target) .conditionalStack,
-    ["P_build_orchestration"], (receiptContext trace profile.tools).commands⟩
+/-- The digests of the native files of a build: its objects, its link inputs and its image. -/
+def nativeDigests (build : Premises.RegistryLCBBuild) : Option NativeDigests := do
+  let bodyObject ← Digest.sha .objectFile build.bodyObject
+  let runtimeObject ← Digest.sha .objectFile build.runtimeObject
+  let linkInputs ← build.linkInputs.mapM (Digest.sha .linkInput)
+  let executable ← Digest.sha .executable build.image
+  pure ⟨bodyObject, runtimeObject, linkInputs, executable⟩
+
+/-- The inputs of the library's LCB producer for a build of `input` at the checked Slice 0 key on
+aarch64-linux, in single-file mode: the build's assemblies, the environment and the native digests. -/
+def buildInputs (input : Stages.Input) (build : Premises.RegistryLCBBuild) (env : Environment)
+    (native : NativeDigests) : BuildInputs :=
+  ⟨⟨slice0, .checked, .aarch64Linux, input, none, build.runtimeAssembly, env, native⟩, build.bodyAssembly⟩
+
+/-- **The image-validated layer** of a receipt by the evidence `d`: the conditional-stack binding,
+its open premises on the certificate's lowering path, their graph with the final image
+kernel-checked by `d` (`Evidence.Produce.graphOf`), and the facts of the combined graph. -/
+def validated (d : Digest .evidence) (r : Receipt) : Receipt :=
+  let premises := ImageClaim.openPremises r.certificate.loweringPath .conditionalStack
+  let graph := Evidence.Produce.graphOf premises (.kernelChecked d)
+  { r with
+    binding := .imageValidated .conditionalStack d
+    evidenceGraph := graph
+    facts := factsFromEvidence (r.certificate.evidenceGraph ++ graph)
+    openPremises := premises }
+
+/-- The profile the receipt of a build planned as `plan` records: the production profile with the
+plan's tool pins. -/
+abbrev receiptProfile (plan : Native.Plan) : ImageTheorem.Profile := plan.profile productionProfile
+
+/-- **The receipt of the traced build** with run `c` and plan `plan`, by the evidence `cert`: the
+library's LCB record of the build (`Evidence.Produce.lcbRecord`) at the receipt profile, with the
+trace's pins, made image-validated by `cert`'s digest; `none` if a payload is outside SHA-256's
+domain or a pin does not resolve. -/
+def receiptFor (trace : Native.Trace) (input : Stages.Input) (c : Driver.Carriers slice0 lcbProfile)
+    (plan : Native.Plan) (cert : Arm64Check.Certificate) : Option Receipt := do
+  let tools ← pinsOf trace (receiptProfile plan).tools
+  let env ← environment tools
+  let native ← nativeDigests trace.lcbBuild
+  let d ← evidenceOf cert
+  let r ← Evidence.Produce.lcbRecord (buildInputs input trace.lcbBuild env native) lcbClaim
+    (receiptProfile plan) tools c.bir c.output
+  pure (validated d r)
 
 /-- The note format of an executable without a note: the published executable is the linked
 image, and nothing is inserted. -/
@@ -187,106 +175,173 @@ def noNote : NoteFormat where
   read _ note := note = none
   insertNonLoaded _ _ _ := False
 
-/-- **Every pin of an accepted LCB plan resolves**: the handoff resolves each of its four roles'
-pins, and the plan has no other pins. -/
-theorem pins_resolve {p : NativePolicy.Policy} {cwd : System.FilePath} {profile : ImageTheorem.Profile}
-    {output : Interfaces.LCBInput (Premises.RegistryLCBProfile profile)} {plan : Native.Plan}
-    {trace : Native.Trace} (planned : Native.lcbPlan p cwd output = .ok plan)
-    (accepted : Native.check plan trace = .ok ()) :
-    ∀ pin ∈ (plan.profile profile).tools, ∃ bytes, trace.resolve pin = some bytes := by
-  obtain ⟨-, -, -, ⟨l, bl, hl, rl, -⟩, ⟨a, ba, ha, ra, -⟩, ⟨r, br, hr, rr, -⟩, ⟨k, bk, hk, rk, -⟩⟩ :=
-    Native.lcb_handoffs planned accepted
-  obtain ⟨_, -, shape⟩ := Native.lcbPlan_ok planned
-  intro pin member
-  have role : pin.role = .bodyAssembler ∨ pin.role = .runtimeLowering ∨
-      pin.role = .runtimeAssembler ∨ pin.role = .linker := by
-    subst shape
-    simp only [Native.Plan.profile_tools, Native.Plan.pins_eq, List.filterMap_cons,
-      Native.Step.pin?_handoff, List.filterMap_nil, List.mem_cons, List.not_mem_nil, or_false]
-      at member
-    rcases member with rfl | rfl | rfl | rfl <;> simp
-  have pick : ∀ {role q}, (plan.profile profile).invocation role q → pin.role = role → pin = q :=
-    fun {role q} h e => by
-      have : pin ∈ (plan.profile profile).tools.filter (·.role == role) :=
-        List.mem_filter.mpr ⟨member, by simp [e]⟩
-      rw [show (plan.profile profile).tools.filter (·.role == role) = [q] from h] at this
-      exact List.mem_singleton.mp this
-  rcases role with e | e | e | e
-  · exact ⟨_, (pick ha e) ▸ ra⟩
-  · exact ⟨_, (pick hl e) ▸ rl⟩
-  · exact ⟨_, (pick hr e) ▸ rr⟩
-  · exact ⟨_, (pick hk e) ▸ rk⟩
+/-! ## What the receipt records -/
 
-/-- The receipt's evidence graph passes the graph checks at every aarch64-linux profile. -/
-theorem receiptGraph_checks (evidence : Digest .evidence → Prop → Prop) {profile : ImageTheorem.Profile}
-    (target : profile.target = .aarch64Linux) (trace : Native.Trace) (input : Stages.Input)
-    (bir : RegistryBIR (Premises.RegistryLCBProfile profile))
-    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile profile)) (d : Digest .evidence) :
-    ReceiptGraphChecks (receiptOf evidence profile trace input bir output d) := by
-  have premises : ImageClaim.openPremises (lcbPath profile.target) .conditionalStack =
+/-- What `pinsOf` records: the pins themselves, each with the digest of the executable the trace
+resolves it to. -/
+theorem pinsOf_spec {trace : Native.Trace} :
+    ∀ {pins : List ToolInvocation} {tools : List PinnedInvocation}, pinsOf trace pins = some tools →
+      tools.map (·.invocation) = pins ∧
+      ∀ pin ∈ tools, ∃ bytes, trace.resolve pin.invocation = some bytes ∧
+        Digest.sha .tool bytes = some pin.binary
+  | [], tools, h => by
+    simp only [pinsOf, List.mapM_nil, Option.pure_def, Option.some.injEq] at h
+    subst h
+    exact ⟨rfl, fun _ h => nomatch h⟩
+  | pin :: pins, tools, h => by
+    simp only [pinsOf, List.mapM_cons, Option.pure_def, Option.bind_eq_bind, Option.bind_eq_some_iff,
+      Option.some.injEq] at h
+    obtain ⟨p, hp, rest, hrest, rfl⟩ := h
+    obtain ⟨bytes, resolved, hp⟩ := hp
+    obtain ⟨d, hashed, rfl⟩ := Option.map_eq_some_iff.mp hp
+    obtain ⟨names, digests⟩ := pinsOf_spec (pins := pins) hrest
+    refine ⟨by simp [names], ?_⟩
+    intro q member
+    rcases List.mem_cons.mp member with rfl | member
+    · exact ⟨bytes, resolved, hashed⟩
+    · exact digests q member
+
+/-- What `environment` records: the digests of the placeholder bytes, and the replay context's
+commands and trust list, so the context identifies it (`Evidence.Replay.IdentityOf`). -/
+theorem environment_identity {trace : Native.Trace} {tools : List PinnedInvocation} {env : Environment}
+    (h : environment tools = some env) : IdentityOf (receiptContext trace tools) env := by
+  simp only [environment, Option.pure_def, Option.bind_eq_bind, Option.bind_eq_some_iff,
+    Option.some.injEq] at h
+  obtain ⟨compiler, hc, spec, hs, rfl⟩ := h
+  exact ⟨hc, hs, rfl, rfl⟩
+
+/-- What `nativeDigests` records: the digests of the build's objects, link inputs and image, so
+reading the build's files gives them (`Evidence.Replay.ReadsBuild`). -/
+theorem nativeDigests_reads {input : Stages.Input} {build : Premises.RegistryLCBBuild} {env : Environment}
+    {native : NativeDigests} (h : nativeDigests build = some native) :
+    ReadsBuild (buildInputs input build env native) build build.image ∧
+      build.linkInputs.mapM (Digest.sha .linkInput) = some native.linkInputs := by
+  simp only [nativeDigests, Option.pure_def, Option.bind_eq_bind, Option.bind_eq_some_iff,
+    Option.some.injEq] at h
+  obtain ⟨b, hb, r, hr, l, hl, e, he, rfl⟩ := h
+  exact ⟨⟨rfl, rfl, hb, hr, he⟩, hl⟩
+
+/-- The open premises of the conditional-stack claim on aarch64-linux's lowering path. -/
+theorem openPremises_eq :
+    ImageClaim.openPremises (lcbPath .aarch64Linux) .conditionalStack =
       [.loader, .imageStack, .stackProvision, .launch, .osLiveness, .stderrProgress, .isa,
-        .processFidelity, .buildOrchestration, .digestBinding] := by
-    rw [target]; rfl
+        .processFidelity, .buildOrchestration, .digestBinding] := rfl
+
+/-- **The image-validated layer passes the graph checks** of a receipt whose certificate records no
+evidence node, on aarch64-linux's lowering path, whatever its evidence digest. -/
+theorem validated_graph (d : Digest .evidence) {r : Receipt} (empty : r.certificate.evidenceGraph = [])
+    (path : r.certificate.loweringPath = lcbPath .aarch64Linux) : ReceiptGraphChecks (validated d r) := by
+  unfold ReceiptGraphChecks validated
+  simp only [empty, path, openPremises_eq, List.nil_append]
   with_unfolding_all
-    refine ⟨?_, rfl, ?_, ?_, ?_, ?_, ?_, ?_⟩
-    · simp [OrderedGraph, receiptOf, preLinkOf, certificateGraph, receiptGraph, openPremises_eq]
-    · simp [receiptOf, preLinkOf, ImageBinding.openPremises, premises]
+    refine ⟨?_, rfl, rfl, ?_, ?_, ?_, ?_, ?_⟩
+    · simp [OrderedGraph, Evidence.Produce.graphOf]
+      exact ⟨List.nodup_range, fun id h => ⟨h, by omega⟩⟩
     · intro p
-      cases p <;> simp [receiptOf, receiptGraph, openPremises_eq, premises, HasEvidence]
-    · simp [receiptOf, receiptGraph, openPremises_eq, premises]
-    · simp [receiptOf, preLinkOf, certificateGraph, receiptGraph, openPremises_eq, HasDependencies]
-    · simp [receiptOf, preLinkOf, certificateGraph, receiptGraph, openPremises_eq, premises,
-        HasDependencies, ImageDependencies, ImageBinding.openPremises]
-    · simp [receiptOf, receiptGraph, openPremises_eq, HasEvidence]
+      cases p <;> simp [Evidence.Produce.graphOf, HasEvidence]
+    · simp [Evidence.Produce.graphOf]
+    · simp [Evidence.Produce.graphOf, HasDependencies]
+    · simp [Evidence.Produce.graphOf, HasDependencies, ImageDependencies, ImageBinding.openPremises,
+        openPremises_eq]
+    · simp [Evidence.Produce.graphOf, HasEvidence, ImageBinding.finalEvidence]
 
-/-- The profile the receipt of a build planned as `plan` records: the production profile with the
-plan's tool pins. -/
-abbrev receiptProfile (plan : Native.Plan) : ImageTheorem.Profile := plan.profile productionProfile
+/-- What `receiptFor` records: the image-validated layer, by the evidence's digest, of the library's
+LCB record of the build under the recorded pins, environment and native digests. -/
+theorem receiptFor_spec {trace : Native.Trace} {input : Stages.Input}
+    {c : Driver.Carriers slice0 lcbProfile} {plan : Native.Plan} {cert : Arm64Check.Certificate}
+    {r : Receipt} (recorded : receiptFor trace input c plan cert = some r) :
+    ∃ tools env native d r₀, pinsOf trace (receiptProfile plan).tools = some tools ∧
+      environment tools = some env ∧ nativeDigests trace.lcbBuild = some native ∧
+      evidenceOf cert = some d ∧
+      Evidence.Produce.lcbRecord (buildInputs input trace.lcbBuild env native) lcbClaim
+        (receiptProfile plan) tools c.bir c.output = some r₀ ∧ r = validated d r₀ := by
+  simp only [receiptFor, Option.pure_def, Option.bind_eq_bind, Option.bind_eq_some_iff,
+    Option.some.injEq] at recorded
+  obtain ⟨tools, ht, env, he, native, hn, d, hd, r₀, hr, rfl⟩ := recorded
+  exact ⟨tools, env, native, d, r₀, ht, he, hn, hd, hr, rfl⟩
 
-/-- The receipt checks of the traced build of `input`'s registered run, with the build's linked
-image published unchanged. -/
-abbrev ChecksOf (evidence : Digest .evidence → Prop → Prop) (references : NativeReferenceRegistry)
-    (plan : Native.Plan) (trace : Native.Trace) (input : Stages.Input)
-    (c : Driver.Carriers slice0 lcbProfile) (d : Digest .evidence) : Prop :=
-  RegistryReceiptChecks (sel := lcbSelection evidence) (receiptContext trace (receiptProfile plan).tools)
-    references trace.tools noNote input none
-    (receiptOf evidence (receiptProfile plan) trace input c.bir c.output d)
-    c.bir c.output trace.lcbBuild trace.lcbBuild.image
+/-- The receipt checks of the traced build of `input`'s registered run for the receipt `r`, with
+the build's linked image published unchanged, at the receipt's recorded profile (the plan's). -/
+def ChecksOf (references : NativeReferenceRegistry) (plan : Native.Plan) (trace : Native.Trace)
+    (input : Stages.Input) (c : Driver.Carriers slice0 lcbProfile) (r : Receipt) : Prop :=
+  ∃ same : r.certificate.profile = receiptProfile plan,
+    ValidatedReceiptChecks (sel := lcbSelection trace.lcbBuild.image)
+      (receiptContext trace r.certificate.tools) references trace.tools noNote input none r
+      (same ▸ c.bir) (same ▸ c.output) trace.lcbBuild trace.lcbBuild.image
 
-/-- The replay of the receipt's image-validated binding by the evidence `d` over the build's linked
-image. -/
-abbrev ReplayOf (evidence : Digest .evidence → Prop → Prop) (references : NativeReferenceRegistry)
-    (plan : Native.Plan) (trace : Native.Trace) (input : Stages.Input) (d : Digest .evidence) : Prop :=
-  ImageBindingReplays (receiptCodec evidence) references slice0 input
-    (receiptProfile plan) trace.lcbBuild.image (.imageValidated .conditionalStack d)
+/-- The replay of the receipt's image binding over the build's linked image, under the image's
+evidence reader. -/
+def ReplayOf (references : NativeReferenceRegistry) (plan : Native.Plan) (trace : Native.Trace)
+    (input : Stages.Input) (r : Receipt) : Prop :=
+  ImageBindingReplays (imageEvidence trace.lcbBuild.image) references slice0 input (receiptProfile plan)
+    trace.lcbBuild.image r.binding
+
+/-- A recorded receipt's certificate records the checked Slice 0 LCB claim and the receipt profile. -/
+theorem receiptFor_certificate {trace : Native.Trace} {input : Stages.Input}
+    {c : Driver.Carriers slice0 lcbProfile} {plan : Native.Plan} {cert : Arm64Check.Certificate}
+    {r : Receipt} (recorded : receiptFor trace input c plan cert = some r) :
+    r.certificate.claim = lcbClaim ∧ r.certificate.profile = receiptProfile plan := by
+  obtain ⟨_, _, _, _, r₀, _, _, _, _, hr₀, rfl⟩ := receiptFor_spec recorded
+  exact Evidence.Produce.lcbRecord_certificate (r := r₀) hr₀
+
+/-- The image-validated layer keeps the receipt's envelope. -/
+theorem validated_envelope {env : Environment} {executable : Digest .executable} {d : Digest .evidence}
+    {r : Receipt} :
+    Evidence.Replay.EnvelopeChecks env executable (validated d r) ↔
+      Evidence.Replay.EnvelopeChecks env executable r := Iff.rfl
+
+/-- The image-validated layer keeps the receipt's note. -/
+theorem validated_note {d : Digest .evidence} {r : Receipt} {backend : Interfaces.BackendKind} :
+    Evidence.Replay.NoteDigestChecks (validated d r) backend ↔ Evidence.Replay.NoteDigestChecks r backend :=
+  Iff.rfl
+
+/-- The binding of a receipt `receiptFor` records: the conditional-stack claim by the evidence's
+digest. -/
+theorem receiptFor_binding {trace : Native.Trace} {input : Stages.Input}
+    {c : Driver.Carriers slice0 lcbProfile} {plan : Native.Plan} {cert : Arm64Check.Certificate}
+    {r : Receipt} (recorded : receiptFor trace input c plan cert = some r) :
+    ∃ d, evidenceOf cert = some d ∧ r.binding = .imageValidated .conditionalStack d := by
+  obtain ⟨_, _, _, d, _, _, _, _, hd, _, rfl⟩ := receiptFor_spec recorded
+  exact ⟨d, hd, rfl⟩
+
+/-- The checks of a receipt include its binding's replay. -/
+theorem ChecksOf.replayOf {references : NativeReferenceRegistry} {plan : Native.Plan}
+    {trace : Native.Trace} {input : Stages.Input} {c : Driver.Carriers slice0 lcbProfile} {r : Receipt}
+    (checks : ChecksOf references plan trace input c r) : ReplayOf references plan trace input r := by
+  obtain ⟨same, checks⟩ := checks
+  have replay := checks.2
+  rw [same] at replay
+  exact replay
 
 /-- **The receipt checks of a traced build reduce to its binding's replay.** For every registered
 checked LCB run of an input at the production profile, every plan the native planner makes of its
-output and every trace the plan accepts, the receipt of the traced build passes every conjunct of
-`RegistryReceiptChecks` other than the replay: its envelopes, its tool pins and handoff
-(`Native.lcb_handoffs`), its note, its evidence graph, its run binding and its project. -/
-theorem checks_iff_replay (evidence : Digest .evidence → Prop → Prop)
-    (references : NativeReferenceRegistry) {p : NativePolicy.Policy} {cwd : System.FilePath}
-    {plan : Native.Plan} {trace : Native.Trace} (input : Stages.Input)
+output, every trace the plan accepts and every certificate, the receipt `receiptFor` records passes
+every conjunct of `ValidatedReceiptChecks` other than the replay: its envelopes, its tool pins and
+handoff (`Native.lcb_handoffs`), its note, its evidence graph, its run binding, its project and its
+stack bound. -/
+theorem checks_iff_replay (references : NativeReferenceRegistry) {p : NativePolicy.Policy}
+    {cwd : System.FilePath} {plan : Native.Plan} {trace : Native.Trace} (input : Stages.Input)
     {c : Driver.Carriers slice0 lcbProfile}
     (ran : Driver.carriers (Driver.production lcbProfile) .checked input.stageSource = .ok c)
     (planned : Native.lcbPlan p cwd c.output = .ok plan) (accepted : Native.check plan trace = .ok ())
-    (d : Digest .evidence) :
-    ChecksOf evidence references plan trace input c d ↔ ReplayOf evidence references plan trace input d := by
-  refine ⟨fun checks => checks.2.2.2.2.2.2.2.2, fun replay => ?_⟩
+    {cert : Arm64Check.Certificate} {r : Receipt} (recorded : receiptFor trace input c plan cert = some r) :
+    ChecksOf references plan trace input c r ↔ ReplayOf references plan trace input r := by
+  obtain ⟨tools, env, native, d, r₀, htools, henv, hnative, -, hr₀, rfl⟩ := receiptFor_spec recorded
+  obtain ⟨c₀, cd, certified, hcd, rfl⟩ := Evidence.Produce.lcbRecord_spec hr₀
+  obtain ⟨w, stack, id, birDigest, inputs, hmanifest, identity, hbir, hinputs, rfl⟩ :=
+    Evidence.Produce.lcbCertificate_spec certified
+  refine ⟨ChecksOf.replayOf, fun replay => ⟨rfl, ?_⟩⟩
+  have checks₀ := (Evidence.Produce.lcbRecord_checks rfl rfl rfl hr₀).mpr
+    ((Evidence.Produce.receiptOf_envelope hcd).mpr rfl)
+  obtain ⟨envelope, -, -, -, project, stackFixed, -, lowering, -, -, -, note⟩ := checks₀
+  obtain ⟨names, digests⟩ := pinsOf_spec htools
+  obtain ⟨reads, linked⟩ := nativeDigests_reads (input := input) (env := env) hnative
   have handoffs := Native.lcb_handoffs (profile := productionProfile) planned accepted
-  have resolves := pins_resolve (profile := productionProfile) planned accepted
-  refine ⟨⟨rfl, rfl, rfl, rfl, rfl⟩,
-    ⟨rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
-    ⟨⟨?_, ?_⟩, rfl, handoffs⟩, ⟨rfl, rfl⟩,
-    receiptGraph_checks evidence rfl trace input c.bir c.output d, ⟨c, ran, rfl, rfl⟩,
-    projectMatches_standalone, rfl, replay⟩
-  · simp [receiptOf, preLinkOf, List.map_map, Function.comp_def]
-  · intro pin member
-    simp only [receiptOf, preLinkOf, List.mem_map] at member
-    obtain ⟨invocation, listed, rfl⟩ := member
-    obtain ⟨bytes, resolved⟩ := resolves invocation listed
-    exact ⟨bytes, resolved, by simp only [resolved, Option.getD_some]; rfl⟩
+  refine ⟨Evidence.Replay.registryReceiptChecks_of (i := buildInputs input trace.lcbBuild env native)
+    (sel := lcbSelection trace.lcbBuild.image) (format := noNote) (validated_envelope.mpr envelope)
+    (validated_graph d rfl rfl) identity project stackFixed lowering hbir hinputs (validated_note.mpr note)
+    ⟨c, ran, rfl, rfl⟩ rfl (environment_identity henv) reads
+    ⟨⟨names, digests⟩, linked, handoffs⟩ ⟨rfl, rfl⟩, replay⟩
 
 /-! ## The producer and the checker -/
 
@@ -297,7 +352,9 @@ inductive Refusal where
   | trace (reason : Native.Reason)
   | evidence
   | replay
+  | digest
   | receipt
+  | limits
   deriving Repr
 
 /-- **The traced build of `input` under `policy` in `cwd`**: the registered checked run of the input
@@ -315,32 +372,34 @@ def traced (policy : NativePolicy.Policy) (cwd : System.FilePath) (input : Stage
       | .error reason => .error (.trace reason)
       | .ok () => .ok (c, plan)
 
-/-- The receipt of the traced build with run `c` and plan `plan`, by the evidence `cert`, under the
-linked image's evidence reader. -/
-abbrev receiptFor (trace : Native.Trace) (input : Stages.Input) (c : Driver.Carriers slice0 lcbProfile)
-    (plan : Native.Plan) (cert : Arm64Check.Certificate) : Receipt :=
-  receiptOf (imageEvidence trace.lcbBuild.image) (receiptProfile plan) trace input c.bir c.output
-    (evidenceOf cert)
-
-/-- **The receipt producer**: the receipt of the traced build of `input` and its evidence, the
-certificate the linked image's bytes determine (`Arm64Check.certificateOf`); refused at the run, the
-plan or the trace like the checker, or at the evidence if the bytes determine no certificate. -/
+/-- **The receipt producer**: the receipt file of the traced build of `input` (`receiptFor`, in the
+library's record encoding) and its evidence, the certificate the linked image's bytes determine
+(`Arm64Check.certificateOf`); refused at the run, the plan or the trace like the checker, at the
+evidence if the bytes determine no certificate, at the digest if a payload is outside SHA-256's
+domain, and at the limits if the file is outside the record limits. -/
 def issue (policy : NativePolicy.Policy) (cwd : System.FilePath) (input : Stages.Input)
-    (trace : Native.Trace) : Except Refusal (Receipt × Arm64Check.Certificate) :=
+    (trace : Native.Trace) : Except Refusal (List UInt8 × Arm64Check.Certificate) :=
   match traced policy cwd input trace with
   | .error e => .error e
   | .ok (c, plan) =>
     match Arm64Check.certificateOf (Elf64.LEBytes.ofByteArray trace.lcbBuild.image) with
     | none => .error .evidence
-    | some cert => .ok (receiptFor trace input c plan cert, cert)
+    | some cert =>
+      match receiptFor trace input c plan cert with
+      | none => .error .digest
+      | some r =>
+        if Evidence.Records.within (Evidence.Records.receiptFile.encode r) then
+          .ok (Evidence.Records.receiptFile.encode r, cert)
+        else .error .limits
 
-/-- **The receipt checker** of the receipt `r` and the evidence `evidence` of the traced LCB build of
-`input` under `policy` in `cwd`: the traced build (`traced`: the run, the plan and the trace); the
-evidence is the certificate the linked image's bytes determine; the binding's replay over the linked
-image is accepted (`ImageReplay.replayCheck`) at the receipt's profile; and `r` is the receipt the
-build and the evidence determine (`receiptFor`). -/
+/-- **The receipt checker** of the receipt file `file` and the evidence `evidence` of the traced LCB
+build of `input` under `policy` in `cwd`: the traced build (`traced`: the run, the plan and the
+trace); the evidence is the certificate the linked image's bytes determine; the binding's replay
+over the linked image is accepted (`ImageReplay.replayCheck`) at the receipt's profile; the receipt
+the build and the evidence determine (`receiptFor`) exists; `file` is its encoding; and the file is
+within the record limits. -/
 def checkReceipt (policy : NativePolicy.Policy) (cwd : System.FilePath) (input : Stages.Input)
-    (trace : Native.Trace) (r : Receipt) (evidence : Arm64Check.Certificate) : Except Refusal Unit :=
+    (trace : Native.Trace) (file : List UInt8) (evidence : Arm64Check.Certificate) : Except Refusal Unit :=
   match traced policy cwd input trace with
   | .error e => .error e
   | .ok (c, plan) =>
@@ -348,8 +407,13 @@ def checkReceipt (policy : NativePolicy.Policy) (cwd : System.FilePath) (input :
       .error .evidence
     else if ImageReplay.replayCheck (receiptProfile plan) input trace.lcbBuild.image = false then
       .error .replay
-    else if r ≠ receiptFor trace input c plan evidence then .error .receipt
-    else .ok ()
+    else
+      match receiptFor trace input c plan evidence with
+      | none => .error .digest
+      | some r =>
+        if file ≠ Evidence.Records.receiptFile.encode r then .error .receipt
+        else if Evidence.Records.within file = false then .error .limits
+        else .ok ()
 
 theorem traced_eq {policy : NativePolicy.Policy} {cwd : System.FilePath} {input : Stages.Input}
     {c : Driver.Carriers slice0 lcbProfile} {plan : Native.Plan} {trace : Native.Trace}
@@ -377,30 +441,49 @@ theorem traced_ok {policy : NativePolicy.Policy} {cwd : System.FilePath} {input 
         exact ⟨ran, planned, accepted⟩
 
 /-- **The checker past the traced build.** On an input whose registered run is `c`, a plan of its
-output and a trace the plan accepts whose image's bytes determine the certificate `cert`,
-`checkReceipt` with the receipt `r` and the evidence `cert` refuses at the replay unless the replay
-check of the image accepts, and otherwise accepts exactly the receipt the build and `cert`
-determine. -/
+output and a trace the plan accepts whose image's bytes determine the certificate `cert`, for which
+the build's receipt is `r`, `checkReceipt` with the file `file` and the evidence `cert` refuses at
+the replay unless the replay check of the image accepts, and otherwise accepts exactly `r`'s
+encoding, when it is within the record limits. -/
 theorem checkReceipt_eq {policy : NativePolicy.Policy} {cwd : System.FilePath} {input : Stages.Input}
     {c : Driver.Carriers slice0 lcbProfile} {plan : Native.Plan} {trace : Native.Trace}
     (ran : Driver.carriers (Driver.production lcbProfile) .checked input.stageSource = .ok c)
     (planned : Native.lcbPlan policy cwd c.output = .ok plan) (accepted : Native.check plan trace = .ok ())
     {cert : Arm64Check.Certificate}
     (derived : Arm64Check.certificateOf (Elf64.LEBytes.ofByteArray trace.lcbBuild.image) = some cert)
-    (r : Receipt) :
-    checkReceipt policy cwd input trace r cert =
+    {r : Receipt} (recorded : receiptFor trace input c plan cert = some r) (file : List UInt8) :
+    checkReceipt policy cwd input trace file cert =
       if ImageReplay.replayCheck (receiptProfile plan) input trace.lcbBuild.image then
-        if r = receiptFor trace input c plan cert then .ok () else .error .receipt
+        if file = Evidence.Records.receiptFile.encode r then
+          if Evidence.Records.within file then .ok () else .error .limits
+        else .error .receipt
       else .error .replay := by
   unfold checkReceipt
   rw [traced_eq ran planned accepted]
-  simp only [derived, ne_eq, not_true_eq_false, ↓reduceIte]
+  simp only [derived, ne_eq, not_true_eq_false, ↓reduceIte, recorded]
   cases ImageReplay.replayCheck (receiptProfile plan) input trace.lcbBuild.image <;>
-    by_cases same : r = receiptFor trace input c plan cert <;> simp [same]
+    by_cases same : file = Evidence.Records.receiptFile.encode r <;>
+    cases Evidence.Records.within file <;> simp [same]
+
+/-- **An image the replay check refuses is refused at the replay.** On an input whose registered run
+is `c`, a plan of its output and a trace the plan accepts whose image's bytes determine the
+certificate `cert`, `checkReceipt` with `cert` refuses at the replay whatever the file, when the
+replay check refuses the image. -/
+theorem checkReceipt_replay {policy : NativePolicy.Policy} {cwd : System.FilePath} {input : Stages.Input}
+    {c : Driver.Carriers slice0 lcbProfile} {plan : Native.Plan} {trace : Native.Trace}
+    (ran : Driver.carriers (Driver.production lcbProfile) .checked input.stageSource = .ok c)
+    (planned : Native.lcbPlan policy cwd c.output = .ok plan) (accepted : Native.check plan trace = .ok ())
+    {cert : Arm64Check.Certificate}
+    (derived : Arm64Check.certificateOf (Elf64.LEBytes.ofByteArray trace.lcbBuild.image) = some cert)
+    (refused : ImageReplay.replayCheck (receiptProfile plan) input trace.lcbBuild.image = false)
+    (file : List UInt8) : checkReceipt policy cwd input trace file cert = .error .replay := by
+  unfold checkReceipt
+  rw [traced_eq ran planned accepted]
+  simp only [derived, ne_eq, not_true_eq_false, ↓reduceIte, refused]
 
 /-- **Evidence the image does not determine is refused.** On an input whose registered run is `c`,
 a plan of its output and a trace the plan accepts, `checkReceipt` with evidence other than the
-certificate the image's bytes determine refuses at the evidence, whatever the receipt. -/
+certificate the image's bytes determine refuses at the evidence, whatever the file. -/
 theorem checkReceipt_evidence {policy : NativePolicy.Policy} {cwd : System.FilePath}
     {input : Stages.Input} {c : Driver.Carriers slice0 lcbProfile} {plan : Native.Plan}
     {trace : Native.Trace}
@@ -408,29 +491,32 @@ theorem checkReceipt_evidence {policy : NativePolicy.Policy} {cwd : System.FileP
     (planned : Native.lcbPlan policy cwd c.output = .ok plan) (accepted : Native.check plan trace = .ok ())
     {evidence : Arm64Check.Certificate}
     (other : Arm64Check.certificateOf (Elf64.LEBytes.ofByteArray trace.lcbBuild.image) ≠ some evidence)
-    (r : Receipt) : checkReceipt policy cwd input trace r evidence = .error .evidence := by
+    (file : List UInt8) : checkReceipt policy cwd input trace file evidence = .error .evidence := by
   unfold checkReceipt
   rw [traced_eq ran planned accepted]
   simp only [other, ne_eq, not_false_eq_true, ↓reduceIte]
 
-/-- **The producer issues the build's receipt and evidence.** On an input whose registered run is
-`c`, a plan of its output and a trace the plan accepts whose image's bytes determine the certificate
-`cert`, `issue` gives the receipt the build and `cert` determine, and `cert`. -/
+/-- **The producer issues the build's receipt file and evidence.** On an input whose registered run
+is `c`, a plan of its output and a trace the plan accepts whose image's bytes determine the
+certificate `cert`, for which the build's receipt is `r` and its encoding is within the record
+limits, `issue` gives that encoding and `cert`. -/
 theorem issue_eq {policy : NativePolicy.Policy} {cwd : System.FilePath} {input : Stages.Input}
     {c : Driver.Carriers slice0 lcbProfile} {plan : Native.Plan} {trace : Native.Trace}
     (ran : Driver.carriers (Driver.production lcbProfile) .checked input.stageSource = .ok c)
     (planned : Native.lcbPlan policy cwd c.output = .ok plan) (accepted : Native.check plan trace = .ok ())
     {cert : Arm64Check.Certificate}
-    (derived : Arm64Check.certificateOf (Elf64.LEBytes.ofByteArray trace.lcbBuild.image) = some cert) :
-    issue policy cwd input trace = .ok (receiptFor trace input c plan cert, cert) := by
-  simp only [issue, traced_eq ran planned accepted, derived]
+    (derived : Arm64Check.certificateOf (Elf64.LEBytes.ofByteArray trace.lcbBuild.image) = some cert)
+    {r : Receipt} (recorded : receiptFor trace input c plan cert = some r)
+    (within : Evidence.Records.within (Evidence.Records.receiptFile.encode r) = true) :
+    issue policy cwd input trace = .ok (Evidence.Records.receiptFile.encode r, cert) := by
+  simp only [issue, traced_eq ran planned accepted, derived, recorded, within, ↓reduceIte]
 
 /-- **The checker accepts what the producer issues exactly when the replay check does.** -/
 theorem checkReceipt_issue {policy : NativePolicy.Policy} {cwd : System.FilePath} {input : Stages.Input}
-    {trace : Native.Trace} {r : Receipt} {cert : Arm64Check.Certificate}
-    (issued : issue policy cwd input trace = .ok (r, cert)) :
+    {trace : Native.Trace} {file : List UInt8} {cert : Arm64Check.Certificate}
+    (issued : issue policy cwd input trace = .ok (file, cert)) :
     ∃ c plan, traced policy cwd input trace = .ok (c, plan) ∧
-      checkReceipt policy cwd input trace r cert =
+      checkReceipt policy cwd input trace file cert =
         if ImageReplay.replayCheck (receiptProfile plan) input trace.lcbBuild.image then .ok ()
         else .error .replay := by
   unfold issue at issued
@@ -440,32 +526,40 @@ theorem checkReceipt_issue {policy : NativePolicy.Policy} {cwd : System.FilePath
     split at issued
     · cases issued
     · next cert' derived =>
-      cases issued
-      obtain ⟨ran, planned, accepted⟩ := traced_ok hc
-      refine ⟨c, plan, hc, ?_⟩
-      rw [checkReceipt_eq ran planned accepted derived]
-      simp only [↓reduceIte]
+      split at issued
+      · cases issued
+      · next r recorded =>
+        split at issued
+        · next within =>
+          cases issued
+          obtain ⟨ran, planned, accepted⟩ := traced_ok hc
+          refine ⟨c, plan, hc, ?_⟩
+          rw [checkReceipt_eq ran planned accepted derived recorded]
+          simp only [↓reduceIte, within]
+        · cases issued
 
-/-- **The receipt checker is sound.** For every input, policy, stage directory, trace, receipt `r`
-and evidence it accepts: the registered checked run of the input succeeds, its output's native plan
+/-- **The receipt checker is sound.** For every input, policy, stage directory, trace, file and
+evidence it accepts: the registered checked run of the input succeeds, its output's native plan
 accepts the trace, the evidence is the certificate the linked image's bytes determine and `check`
-accepts it, `r` is the receipt of the traced build by that evidence, and `r` passes the selected
-checks under the verifier's reference registry and the image's evidence reader: the claim and codec
-the certificate selects are the checked Slice 0 LCB instance's, and the binding, whose evidence
-digest is the evidence's, replays the linked image's conditional-stack claim over the program the
+accepts it, and the file decodes within the record limits to the receipt of the traced build by
+that evidence, which passes the selected checks under the verifier's reference registry and the
+image's evidence reader at its recorded profile (the plan's): the claim and evidence reader the
+certificate selects are the checked Slice 0 LCB instance's, and the binding, whose evidence digest
+is the evidence's, replays the linked image's conditional-stack claim over the program the
 registered frontend reads. -/
 theorem checkReceipt_sound {policy : NativePolicy.Policy} {cwd : System.FilePath}
-    {input : Stages.Input} {trace : Native.Trace} {r : Receipt} {evidence : Arm64Check.Certificate}
-    (checked : checkReceipt policy cwd input trace r evidence = .ok ()) :
+    {input : Stages.Input} {trace : Native.Trace} {file : List UInt8} {evidence : Arm64Check.Certificate}
+    (checked : checkReceipt policy cwd input trace file evidence = .ok ()) :
     ∃ c, Driver.carriers (Driver.production lcbProfile) .checked input.stageSource = .ok c ∧
       ∃ plan, Native.lcbPlan policy cwd c.output = .ok plan ∧ Native.check plan trace = .ok () ∧
         Arm64Check.certificateOf (Elf64.LEBytes.ofByteArray trace.lcbBuild.image) = some evidence ∧
         Arm64Check.check (Elf64.LEBytes.ofByteArray trace.lcbBuild.image) evidence = true ∧
-        r = receiptFor trace input c plan evidence ∧
-        SelectedReceiptChecks (slice := slice0) (receiptClaims (imageEvidence trace.lcbBuild.image))
-          .checked (receiptContext trace (receiptProfile plan).tools) nativeReference trace.tools noNote
-          input none (receiptFor trace input c plan evidence) c.bir c.output trace.lcbBuild
-          trace.lcbBuild.image := by
+        ∃ r, Evidence.Records.receiptFile.readBounded Evidence.Records.within file = some r ∧
+          receiptFor trace input c plan evidence = some r ∧
+          ∃ same : r.certificate.profile = receiptProfile plan,
+            SelectedValidatedReceiptChecks (slice := slice0) (imageClaims trace.lcbBuild.image) .checked
+              (receiptContext trace r.certificate.tools) nativeReference trace.tools noNote input none r
+              (same ▸ c.bir) (same ▸ c.output) trace.lcbBuild trace.lcbBuild.image := by
   unfold checkReceipt at checked
   split at checked
   · cases checked
@@ -481,12 +575,27 @@ theorem checkReceipt_sound {policy : NativePolicy.Policy} {cwd : System.FilePath
         simp only [Bool.not_eq_false] at replayed
         split at checked
         · cases checked
-        · next same =>
-          simp only [ne_eq, Decidable.not_not] at same
-          obtain ⟨cert, derived', ok⟩ := ImageReplay.replayCheck_certificate replayed
-          cases derived.symm.trans derived'
-          refine ⟨c, ran, plan, planned, accepted, derived, ok, same, lcbSelection _, rfl, ?_⟩
-          exact (checks_iff_replay _ nativeReference input ran planned accepted _).mpr
-            (ImageReplay.replayCheck_sound replayed fun _ h => ⟨h, evidence, derived, ok, rfl⟩)
+        · next r recorded =>
+          split at checked
+          · cases checked
+          · next same =>
+            simp only [ne_eq, Decidable.not_not] at same
+            split at checked
+            · cases checked
+            · next within =>
+              simp only [Bool.not_eq_false] at within
+              subst same
+              obtain ⟨cert, derived', ok⟩ := ImageReplay.replayCheck_certificate replayed
+              cases derived.symm.trans derived'
+              obtain ⟨d, hd, binding⟩ := receiptFor_binding recorded
+              have replay : ReplayOf nativeReference plan trace input r := by
+                unfold ReplayOf
+                rw [binding]
+                exact ImageReplay.replayCheck_sound replayed fun _ h => ⟨h, evidence, derived, ok, hd⟩
+              obtain ⟨sameProfile, checks⟩ :=
+                (checks_iff_replay nativeReference input ran planned accepted recorded).mpr replay
+              exact ⟨c, ran, plan, planned, accepted, derived, ok, r,
+                (Evidence.Wire.Codec.readBounded_eq_some_iff _).mpr ⟨rfl, within⟩, recorded, sameProfile,
+                lcbSelection _, by rw [(receiptFor_certificate recorded).1]; rfl, checks⟩
 
 end Concrete.NativeImage.Receipt

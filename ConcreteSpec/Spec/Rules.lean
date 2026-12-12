@@ -91,7 +91,8 @@ def registeredRules : List RuleId :=
    ⟨``SourcePathSpan.ColumnMatches, 2⟩, Project.languagePinRule, Project.clauseRule,
    Project.tableVersionRule, Project.Manifest.sizeRule, Project.Manifest.encodingRule,
    Project.Manifest.depthRule, Project.Manifest.syntaxRule, Project.Manifest.schemaItemRule,
-   Project.Manifest.languageRulesVersionValueRule, Project.Manifest.ssaWorkTicksRule] ++ slice0Rules ++ BackendPolicy.rules
+   Project.Manifest.languageRulesVersionValueRule, Project.Manifest.ssaWorkTicksRule,
+   Project.Manifest.maxStackBytesRule] ++ slice0Rules ++ BackendPolicy.rules
 
 /-- Historical diagnostic IDs retained when a dependency changed the judgment.
 DepthAccepted@2 checks path depth in source order, including before later malformed text.
@@ -100,6 +101,8 @@ which revision 2's recognizer refused as malformed first.
 SchemaItemKnown@2 knows the root key `language-rules-version` and no longer sets `[policy]` and
 `[assumptions]` apart as pending (docs/decisions.md#decided-2026-12-06-language-rules-pin).
 SchemaItemKnown@3 also judges arrays of tables (`Manifest.Item.arrayTable`), none known in 0.1.
+SchemaItemKnown@4 admits `[policy]` and `policy.max-stack-bytes` in 0.1
+(docs/decisions.md#amendment-2026-12-06-stack-budget).
 SyntaxAccepted@2 accepts every TOML 1.0.0 integer form (`Manifest.integer?`: underscores between
 digits, `0x`, `0o` and `0b`), where revision 1 accepted only signed decimal digits.
 SyntaxAccepted@3 accepts the whole TOML 1.0.0 grammar within the bounds: floats
@@ -110,7 +113,7 @@ def retiredRuleIds : List RuleId :=
   [⟨`ConcreteSpec.Project.Manifest.DepthAccepted, 1⟩, ⟨`ConcreteSpec.Core.Slice0Rules.AdmittedProduction, 2⟩,
    ⟨`ConcreteSpec.Project.Manifest.SchemaItemKnown, 1⟩, ⟨`ConcreteSpec.Project.Manifest.SyntaxAccepted, 1⟩,
    ⟨`ConcreteSpec.Project.Manifest.DepthAccepted, 2⟩, ⟨`ConcreteSpec.Project.Manifest.SchemaItemKnown, 2⟩,
-   ⟨`ConcreteSpec.Project.Manifest.SyntaxAccepted, 2⟩]
+   ⟨`ConcreteSpec.Project.Manifest.SyntaxAccepted, 2⟩, ⟨`ConcreteSpec.Project.Manifest.SchemaItemKnown, 3⟩]
 
 /-- A rule reference whose exact name and revision occur in the registry. -/
 abbrev RegisteredRule := { rule : RuleId // rule ∈ registeredRules }

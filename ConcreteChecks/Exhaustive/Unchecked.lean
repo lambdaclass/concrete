@@ -64,8 +64,8 @@ def select (source : FilePath) : ExceptT Refusal IO Selection := do
     | .ok asm => pure ⟨asm, result⟩
     | .error e => throw (LCB.assembleRefusal e)
   let llvm ← liftExcept (unchecked .llvm)
-  return ⟨resolution.version, target.lcb, ssaWork, some llvm, some ⟨lcb, body⟩, input,
-    resolution.identity⟩
+  return ⟨resolution.version, target.lcb, ssaWork, Driver.imageStackBytesOf resolution.settings,
+    some llvm, some ⟨lcb, body⟩, input, resolution.identity⟩
 
 /-- `concrete build SOURCE -o DIR` on the unchecked route. -/
 def build (source dir : FilePath) : ExceptT Refusal IO Unit := do

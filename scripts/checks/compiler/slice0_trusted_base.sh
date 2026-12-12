@@ -11,8 +11,9 @@
 #
 # Controls: the comparison must reject the golden with a premise line removed, reworded, or with an
 # extra axiom; the printer must fail on a Lean file that prints and then errors; the report must
-# list a theorem's own axiom with its type (a control file declaring one); the table check must
-# reject a drifted table. The public facts command must print the same open trust boundaries. The
+# list a theorem's own axiom with its type (a control file declaring one); no Lean file the gate
+# elaborates may import a library root (`Concrete`, `ConcreteChecks`), and the import check must flag
+# one; the table check must reject a drifted table. The public facts command must print the same open trust boundaries. The
 # theorem-chain gate (scripts/checks/compiler/theorem_chain.lean) checks every registered chain
 # against its proof terms and rejects a dropped, reordered, assumed or weakened stage.
 # The premise reference scan must accept registered bare and qualified IDs and a retired ID in
@@ -92,10 +93,10 @@ else
 fi
 # Keep native builds outside the environment that `lake lean` prepares for elaboration.
 audit=.lake/spawn-audit/bin/audit-spawn
-build "native audit tool" "$work/audit-tool" bounded 600 \
+build trusted:audit-tool "native audit tool" "$work/audit-tool" bounded 600 \
   lake -d scripts/checks/compiler/spawn-audit --no-cache build audit-spawn
-build "recorded development link" "$work/audit-build" bounded 600 "$audit" build concrete
-build "development CLI audit" "$work/audit" bounded 600 "$audit" Main --controls
+build trusted:audit-link "recorded development link" "$work/audit-build" bounded 600 "$audit" build concrete
+build trusted:audit-run "development CLI audit" "$work/audit" bounded 600 "$audit" Main --controls
 cat "$work/audit"
 # The theorem-chain gate (R-0743 step 7d.1): each registered route and backend derives its theorem
 # from an ordered witness of its registered stage theorems; it runs its own negative controls.
@@ -230,13 +231,26 @@ if print_lean "$work/ctl/fails.lean" "$work/ctl/fails.out" 2>/dev/null; then
 else echo "ok   control: the printer fails on a Lean file that errors"; fi
 cat >"$work/ctl/axiom.lean" <<'EOF'
 import Lean.Elab.Command
-import Concrete
+import Concrete.Premises
 axiom slice0_control_axiom : 1 = 2
 theorem slice0_control : 1 = 2 := slice0_control_axiom
 open Lean Elab Command in
 #eval show CommandElabM Unit from do
   for l in ← liftCoreM (Concrete.Premises.report [``slice0_control]) do IO.println l
 EOF
+# Every Lean file the gate elaborates imports the modules it reads, never a library root: on a cold
+# runner `lake lean` first builds the file's whole import closure, and a root (`Concrete`,
+# `ConcreteChecks`) is the whole library, the native-image checker included (the macOS runner timed
+# out on it). The check must flag a root import.
+imports_root() { grep -qxE 'import (Concrete|ConcreteChecks)[[:space:]]*' "$@"; }
+printf 'import Lean.Elab.Command\nimport Concrete\n' >"$work/ctl/root.lean"
+if ! imports_root "$work/ctl/root.lean"; then
+  echo "FAIL control: the import check misses a library-root import"; fail=1
+elif imports_root scripts/checks/compiler/slice0_trusted_base.lean scripts/checks/compiler/stage_coverage.lean \
+    scripts/checks/compiler/theorem_chain.lean scripts/checks/compiler/slice0_premise_table.lean \
+    scripts/checks/compiler/premise_catalog.lean "$work/ctl/axiom.lean"; then
+  echo "FAIL control: a Lean file of the gate imports a library root"; fail=1
+else echo "ok   control: no Lean file of the gate imports a library root"; fi
 if print_lean "$work/ctl/axiom.lean" "$work/ctl/axiom.out" &&
    grep -qx 'theorem slice0_control axioms: slice0_control_axiom' "$work/ctl/axiom.out" &&
    grep -qx 'axiom slice0_control_axiom : 1 = 2' "$work/ctl/axiom.out"; then

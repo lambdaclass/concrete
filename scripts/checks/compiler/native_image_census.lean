@@ -3,6 +3,7 @@ import Concrete.Artifact.Sha256
 import Concrete.Native.Build
 import Concrete.NativeImage.Arm64Svc
 import Concrete.NativeImage.Receipt
+import Concrete.CheckAnswer
 
 /-!
 # The opcode census check (ROADMAP R-0754)
@@ -43,7 +44,7 @@ fresh native build by the Nix package check of that target (`nix/QualifyPolicy.l
 **The production receipt checker runs on the real builds** (`receiptControls`). On a host that
 rebuilds the aarch64-linux images, the check also builds `tests/slice0/zero.con` (checked
 route), requires each accepted LCB trace to record the image its build wrote, issues the receipt
-and evidence of each accepted trace (`Receipt.issue`) and checks them (`Receipt.checkReceipt`): it
+file and evidence of each accepted trace (`Receipt.issue`) and checks them (`Receipt.checkReceipt`): it
 must accept the `answer` and `zero` builds; refuse the `answer` build at the receipt with the `zero`
 build's receipt (stale) and at the evidence with its evidence's bound changed (corrupted); and
 refuse at the replay the `zero` trace with its linker output replaced by the `answer` image (wrong
@@ -185,45 +186,47 @@ def refusalText : NativeImage.Receipt.Refusal → String
   | .trace reason => s!"trace ({reason.render})"
   | .evidence => "evidence"
   | .replay => "replay"
+  | .digest => "digest"
   | .receipt => "receipt"
+  | .limits => "limits"
 
-/-- The receipt and evidence the production producer (`Receipt.issue`) issues for `input`'s traced
-build. -/
+/-- The receipt file and evidence the production producer (`Receipt.issue`) issues for `input`'s
+traced build. -/
 def issued (policy : NativePolicy.Policy) (stage : FilePath) (input : Stages.Input)
-    (trace : Native.Trace) : Except String (Certificate.Receipt × NativeImage.Arm64Check.Certificate) :=
+    (trace : Native.Trace) : Except String (List UInt8 × NativeImage.Arm64Check.Certificate) :=
   (NativeImage.Receipt.issue policy stage input trace).mapError fun r => s!"not issued: {refusalText r}"
 
 /-- The verdict of the production receipt checker (`Receipt.checkReceipt`) on `input`'s traced
-build, the receipt `r` and the evidence `evidence`. -/
+build, the receipt file `file` and the evidence `evidence`. -/
 def receiptVerdict (policy : NativePolicy.Policy) (stage : FilePath) (input : Stages.Input)
-    (trace : Native.Trace) (r : Certificate.Receipt) (evidence : NativeImage.Arm64Check.Certificate) :
+    (trace : Native.Trace) (file : List UInt8) (evidence : NativeImage.Arm64Check.Certificate) :
     String :=
-  match NativeImage.Receipt.checkReceipt policy stage input trace r evidence with
+  match NativeImage.Receipt.checkReceipt policy stage input trace file evidence with
   | .ok () => "accepted"
   | .error e => s!"refused: {refusalText e}"
 
 /-- The verdict of the checker on what the producer issues for the build, with `alter` applied to
-the receipt and evidence first. -/
+the receipt file and evidence first. -/
 def issuedVerdict (policy : NativePolicy.Policy) (stage : FilePath) (input : Stages.Input)
     (trace : Native.Trace)
-    (alter : Certificate.Receipt × NativeImage.Arm64Check.Certificate →
-      Certificate.Receipt × NativeImage.Arm64Check.Certificate := id) : String :=
+    (alter : List UInt8 × NativeImage.Arm64Check.Certificate →
+      List UInt8 × NativeImage.Arm64Check.Certificate := id) : String :=
   match issued policy stage input trace with
   | .error e => e
   | .ok issue => let (r, evidence) := alter issue; receiptVerdict policy stage input trace r evidence
 
 /-- **The receipt controls on the real aarch64-linux builds** (the production receipt end to end,
 `Receipt.checkReceipt_sound`): the image each accepted LCB trace records is the file the build
-wrote; the checker accepts the receipt and evidence the producer issues for the traced builds of
+wrote; the checker accepts the receipt file and evidence the producer issues for the traced builds of
 `answer.con` and of `zero.con` (a second program whose checked run succeeds); it refuses the
-`answer` build with the `zero` build's receipt (a stale receipt) at the receipt, and with its
+`answer` build with the `zero` build's receipt file (a stale receipt) at the receipt, and with its
 evidence's bound changed (corrupted evidence) at the evidence; and, with only the linked image
 changed, it refuses at the replay what the producer issues for the `zero` build linking the
 `answer` image (wrong source) and the `answer` build linking the `trap` LCB image (wrong image). -/
 def receiptControls (policy : NativePolicy.Policy) (answer trap zero : Built) : IO Bool := do
   let image (b : Built) := (b.images.lookup "lcb").getD .empty
   let recorded := [answer, trap, zero].all fun b => b.lcb.trace.lcbBuild.image == image b
-  let stale : Except String Certificate.Receipt :=
+  let stale : Except String (List UInt8) :=
     (issued policy zero.stage zero.input zero.lcb.trace).map (·.1)
   let cases := [
     ("answer.con's traced build", issuedVerdict policy answer.stage answer.input answer.lcb.trace,
@@ -775,4 +778,6 @@ def main (args : List String) : IO UInt32 := do
       ok := false
     ok := (← settle update (imageRoot / s!"census-{t.name}.txt") text) && ok
   ok := (← settle update fixturePath (fixtureModule defs)) && ok
-  return if ok then 0 else 1
+  -- The verdict, reported on the answer channel (`Concrete.CheckAnswer`); an `IO` exception above
+  -- escapes unreported, which the gates read as a tool failure.
+  Concrete.CheckAnswer.report (if ok then 0 else 1)

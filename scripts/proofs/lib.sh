@@ -11,6 +11,8 @@
 #                                   CONTROL-FILE, the enumerator runs on a temporary copy with that
 #                                   file's declarations inserted at its marker (negative controls).
 #   spec_modules                    every module the ConcreteSpec sources declare (from file paths).
+#   PROOF_PKG=ConcreteChecks population …  the same on a copy of the enumerator that imports every
+#                                   ConcreteChecks module (checks_enumerator).
 
 PROOFS_DIR="$ROOT_DIR/scripts/proofs"
 ENUMERATOR="$PROOFS_DIR/theorems.lean"
@@ -55,16 +57,34 @@ run_enumerator() {
   "$LAKE" env env -u LEAN_PATH PROOF_SETUP="$setup" "$PROOF_LEAN" --setup="$setup" "$src"
 }
 
+# checks_enumerator → a copy of the enumerator that also imports every ConcreteChecks source module,
+# after building them: PROOF_PKG=ConcreteChecks reads its population from it (the library has no
+# root module to import).
+checks_enumerator() {
+  local src="$TMP/checks-enumerator.lean"
+  if [ ! -s "$src" ]; then
+    "$LAKE" build ConcreteChecks.StageInterfaces > "$TMP/checks-build.log" 2>&1 \
+      || { tail -20 "$TMP/checks-build.log" >&2; return 1; }
+    find ConcreteChecks -name '*.lean' | sed -E 's#\.lean$##; s#/#.#g' | sort > "$TMP/checks-modules.txt" \
+      && [ -s "$TMP/checks-modules.txt" ] && [ "$(grep -cx 'import Concrete' "$ENUMERATOR")" = 1 ] || return 1
+    awk -v list="$TMP/checks-modules.txt" '{ print }
+      $0 == "import Concrete" { while ((getline m < list) > 0) print "import " m }' "$ENUMERATOR" > "$src" || return 1
+  fi
+  echo "$src"
+}
+
 population() {
   local mode=$1
   local control=${2:-}
   local src=$ENUMERATOR
+  if [ "${PROOF_PKG:-}" = ConcreteChecks ]; then src=$(checks_enumerator) || return 1; fi
+  local base=$src
   if [ -n "$control" ]; then
     src="$TMP/control-$RANDOM-$RANDOM.lean"
     # The trust controls must elaborate deliberate sorry declarations to inspect their axioms.
     awk -v m="$MARKER" -v c="$control" '{ print } $0 == m {
       print "section\nset_option warningAsError false"; while ((getline l < c) > 0) print l; print "end"
-    }' "$ENUMERATOR" > "$src" || return 1
+    }' "$base" > "$src" || return 1
   fi
   PROOF_MODE=$mode run_enumerator "$src"
 }
