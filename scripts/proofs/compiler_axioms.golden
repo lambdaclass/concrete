@@ -2986,7 +2986,6 @@ Concrete.Evidence.DigestDomain.source.sizeOf_spec
 Concrete.Evidence.DigestDomain.spec.sizeOf_spec	
 Concrete.Evidence.DigestDomain.tool.sizeOf_spec	
 Concrete.Evidence.Produce.decode_receipt	Classical.choice Quot.sound propext
-Concrete.Evidence.Produce.graphOf.eq_1	
 Concrete.Evidence.Produce.graph_checks	Quot.sound propext
 Concrete.Evidence.Produce.identity.eq_1	Quot.sound propext
 Concrete.Evidence.Produce.identity_checks	Quot.sound propext	+1 simp auxiliaries
@@ -9879,7 +9878,7 @@ Concrete.NativeImage.Receipt.traced_eq	Classical.choice Quot.sound propext
 Concrete.NativeImage.Receipt.traced_ok	Classical.choice Quot.sound propext
 Concrete.NativeImage.Receipt.validated_envelope	Classical.choice Quot.sound propext
 Concrete.NativeImage.Receipt.validated_graph	Classical.choice Quot.sound propext
-Concrete.NativeImage.Receipt.validated_graph._proof_1_2	Quot.sound propext
+Concrete.NativeImage.Receipt.validated_graph._proof_1_1	Quot.sound propext
 Concrete.NativeImage.Receipt.validated_note	Classical.choice Quot.sound propext
 Concrete.NativeImage.Syscall.Call.exitGroup.inj	
 Concrete.NativeImage.Syscall.Call.exitGroup.injEq	propext
