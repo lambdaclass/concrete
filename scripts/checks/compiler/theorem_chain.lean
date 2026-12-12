@@ -2595,6 +2595,15 @@ of `Loaded.input` in `discardSelect`, which compiles a fixed program whatever it
 `Driver.ssaWorkOf` in `fixedWorkSelect`. -/
 def fixedWork (_ : ConcreteSpec.Project.Manifest.Settings) : Nat := 100
 
+/-- Source limits that refuse nothing: the replacement of `Driver.sourceLimitRefusal` in
+`noLimitSelect`, which hands the parser a source of any token count and nesting. -/
+def noLimit (_ : ConcreteSpec.StageInterface.Source) : Option Concrete.Refusal := none
+
+/-- A stack policy that refuses nothing: the replacement of `Driver.stackPolicyRefusal` in
+`noPolicySelect`, which builds whatever `[policy] max-stack-bytes` asks. -/
+def noPolicy (_ : ConcreteSpec.Project.Manifest.Settings) (_ : Concrete.Interfaces.BackendKind) :
+    Option Concrete.Refusal := none
+
 section SecondLoad
 
 open Concrete Concrete.Driver Concrete.Backend System
@@ -2691,7 +2700,9 @@ end TheoremChainControls
 open TheoremChain in
 /-- Add `name`, a copy of `selectBuild` and of its auxiliary declarations (moved under `name`) with
 the constant `old` replaced by `new` everywhere in their code: a CLI selection that differs from
-the production one in exactly that constant. -/
+the production one in exactly that constant. The auxiliary declarations are those under
+`selectBuild`'s name that its code reaches, directly or through another auxiliary declaration (a
+matcher's `_sparseCasesOn`), copied before the declarations that name them. -/
 private def mutatedSelect (name old new : Name) : TermElabM Unit := do
   let env ← getEnv
   let some info := env.find? ``selectBuild | throwError "no selectBuild"
@@ -2703,7 +2714,21 @@ private def mutatedSelect (name old new : Name) : TermElabM Unit := do
       else none
     | _ => none
   unless (edit value).getUsedConstants.contains new do throwError "{old} does not occur in selectBuild"
-  let aux := (value.getUsedConstants.filter fun n => (``selectBuild).isPrefixOf n && n != ``selectBuild)
+  let auxOf (e : Expr) : List Name :=
+    (e.getUsedConstants.filter fun n => (``selectBuild).isPrefixOf n && n != ``selectBuild).toList
+  -- Dependencies first: a depth-first post-order over the auxiliary declarations.
+  let rec order (fuel : Nat) (todo : List Name) (done : Array Name) : Array Name :=
+    match fuel, todo with
+    | 0, _ | _, [] => done
+    | fuel + 1, n :: rest =>
+      if done.contains n then order fuel rest done
+      else
+        let deps := match env.find? n with
+          | some info => (auxOf info.type ++ (info.value?.map auxOf).getD []).filter (· != n)
+          | none => []
+        let done := order fuel deps done
+        order fuel rest (if done.contains n then done else done.push n)
+  let aux := order 10000 (auxOf value) #[]
   for n in aux do
     let moved := n.replacePrefix ``selectBuild name
     match env.find? n with
@@ -2915,6 +2940,8 @@ open TheoremChain in
     ``TheoremChainControls.noManifestRead
   mutatedSelect `TheoremChainControls.discardSelect ``Loaded.input ``TheoremChainControls.otherInput
   mutatedSelect `TheoremChainControls.fixedWorkSelect ``ssaWorkOf ``TheoremChainControls.fixedWork
+  mutatedSelect `TheoremChainControls.noLimitSelect ``sourceLimitRefusal ``TheoremChainControls.noLimit
+  mutatedSelect `TheoremChainControls.noPolicySelect ``stackPolicyRefusal ``TheoremChainControls.noPolicy
   mutatedSelect `TheoremChainControls.bypassSelect ``BuildBytes.loadVia ``TheoremChainControls.bypassLoad
   mutatedSelect `TheoremChainControls.otherArgumentSelect ``String.toUTF8
     ``TheoremChainControls.fixedArgument
@@ -2953,6 +2980,12 @@ open TheoremChain in
     ("a CLI selection whose SSA work limit ignores the manifest (Codex's probe)",
       { base with cli := some (`TheoremChainControls.fixedWorkSelect, ``BuildBytes.loadCli_reads) },
       "TheoremChainControls.fixedWorkSelect: its code is not the gate's TheoremChainContracts.cliSelect: it uses [TheoremChainControls.fixedWork] where the restatement uses [Concrete.Driver.ssaWorkOf]"),
+    ("a CLI selection without the source limits",
+      { base with cli := some (`TheoremChainControls.noLimitSelect, ``BuildBytes.loadCli_reads) },
+      "TheoremChainControls.noLimitSelect: its code is not the gate's TheoremChainContracts.cliSelect: it uses [TheoremChainControls.noLimit] where the restatement uses [Concrete.Driver.sourceLimitRefusal]"),
+    ("a CLI selection without the interim stack policy",
+      { base with cli := some (`TheoremChainControls.noPolicySelect, ``BuildBytes.loadCli_reads) },
+      "TheoremChainControls.noPolicySelect: its code is not the gate's TheoremChainContracts.cliSelect: it uses [TheoremChainControls.noPolicy] where the restatement uses [Concrete.Driver.stackPolicyRefusal]"),
     ("a CLI selection that loads twice and compiles the second loading (agy's probe)",
       { base with cli := some (``TheoremChainControls.secondLoadSelect, ``BuildBytes.loadCli_reads) },
       "TheoremChainControls.secondLoadSelect: its code is not the gate's TheoremChainContracts.cliSelect: it uses [TheoremChainControls.answer99Read] where the restatement uses []"),
