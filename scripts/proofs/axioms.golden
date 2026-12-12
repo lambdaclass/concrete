@@ -3434,6 +3434,8 @@ ConcreteSpec.Core.SourcePath.scan.congr_simp	Quot.sound propext
 ConcreteSpec.Core.SourcePath.scan.eq_1	Quot.sound propext
 ConcreteSpec.Core.SourcePath.scan.eq_2	Quot.sound propext
 ConcreteSpec.Core.SourcePath.scan.eq_def	Quot.sound propext
+ConcreteSpec.Core.SourcePath.scanTR.eq_1	Quot.sound propext
+ConcreteSpec.Core.SourcePath.scan_eq_tr	Quot.sound propext
 ConcreteSpec.Core.SourcePath.selectViolation.eq_1	Quot.sound propext
 ConcreteSpec.Core.SourcePath.startIf._proof_1	
 ConcreteSpec.Core.SourcePath.startIf.eq_1	Quot.sound propext
@@ -5225,6 +5227,8 @@ ConcreteSpec.NameTrie.insertWithWork.eq_2
 ConcreteSpec.NameTrie.insertWithWork.eq_3	
 ConcreteSpec.NameTrie.insertWithWork.eq_4	
 ConcreteSpec.NameTrie.insertWithWork.eq_def	
+ConcreteSpec.NameTrie.insertWithWorkTR.eq_1	
+ConcreteSpec.NameTrie.insertWithWork_eq_tr	Quot.sound propext
 ConcreteSpec.NameTrie.insert_work_eq	Quot.sound propext
 ConcreteSpec.NameTrie.insert_work_eq._proof_1_6	Quot.sound propext
 ConcreteSpec.NameTrie.key.eq_1	propext
@@ -5238,6 +5242,8 @@ ConcreteSpec.NameTrie.lookupWithWork.eq_1
 ConcreteSpec.NameTrie.lookupWithWork.eq_2	
 ConcreteSpec.NameTrie.lookupWithWork.eq_3	
 ConcreteSpec.NameTrie.lookupWithWork.eq_def	
+ConcreteSpec.NameTrie.lookupWithWorkTR.eq_1	
+ConcreteSpec.NameTrie.lookupWithWork_eq_tr	Quot.sound propext
 ConcreteSpec.NameTrie.lookup_insert	propext
 ConcreteSpec.NameTrie.lookup_work_le	Quot.sound propext
 ConcreteSpec.NameTrie.node.inj	
@@ -11698,6 +11704,11 @@ _private.ConcreteSpec.Spec.Ident.0.ConcreteSpec.Core.SourcePath.probesWith.match
 _private.ConcreteSpec.Spec.Ident.0.ConcreteSpec.Core.SourcePath.probesWith.match_1.eq_4	propext
 _private.ConcreteSpec.Spec.Ident.0.ConcreteSpec.Core.SourcePath.scan.match_1.eq_1	
 _private.ConcreteSpec.Spec.Ident.0.ConcreteSpec.Core.SourcePath.scan.match_1.eq_2	
+_private.ConcreteSpec.Spec.Ident.0.ConcreteSpec.Core.SourcePath.scanLoop.congr_simp	Quot.sound propext
+_private.ConcreteSpec.Spec.Ident.0.ConcreteSpec.Core.SourcePath.scanLoop.eq_1	Quot.sound propext
+_private.ConcreteSpec.Spec.Ident.0.ConcreteSpec.Core.SourcePath.scanLoop.eq_2	Quot.sound propext
+_private.ConcreteSpec.Spec.Ident.0.ConcreteSpec.Core.SourcePath.scanLoop.eq_def	Quot.sound propext
+_private.ConcreteSpec.Spec.Ident.0.ConcreteSpec.Core.SourcePath.scanLoop_eq	Quot.sound propext
 _private.ConcreteSpec.Spec.Ident.0.ConcreteSpec.Core.SourcePathSpan.File.length_eq_indexSize	Quot.sound propext
 _private.ConcreteSpec.Spec.Ident.0.ConcreteSpec.Core.SourcePathSpan.File.offset_lt_size	Quot.sound propext	+1 simp auxiliaries
 _private.ConcreteSpec.Spec.Ident.0.ConcreteSpec.Core.SourcePathSpan.File.positions_eq	Quot.sound propext
@@ -12054,15 +12065,40 @@ _private.ConcreteSpec.Spec.NameTrie.0.ConcreteSpec.NameTrie.indexDeclarationsWor
 _private.ConcreteSpec.Spec.NameTrie.0.ConcreteSpec.NameTrie.indexDeclarationsWork.match_3.eq_2	
 _private.ConcreteSpec.Spec.NameTrie.0.ConcreteSpec.NameTrie.indexDeclarations_cons.match_5.eq_1	
 _private.ConcreteSpec.Spec.NameTrie.0.ConcreteSpec.NameTrie.indexDeclarations_cons.match_5.eq_2	
+_private.ConcreteSpec.Spec.NameTrie.0.ConcreteSpec.NameTrie.insertLoop.eq_1	
+_private.ConcreteSpec.Spec.NameTrie.0.ConcreteSpec.NameTrie.insertLoop.eq_2	
+_private.ConcreteSpec.Spec.NameTrie.0.ConcreteSpec.NameTrie.insertLoop.eq_3	
+_private.ConcreteSpec.Spec.NameTrie.0.ConcreteSpec.NameTrie.insertLoop.eq_4	
+_private.ConcreteSpec.Spec.NameTrie.0.ConcreteSpec.NameTrie.insertLoop.eq_def	
+_private.ConcreteSpec.Spec.NameTrie.0.ConcreteSpec.NameTrie.insertLoop.match_1.eq_1	
+_private.ConcreteSpec.Spec.NameTrie.0.ConcreteSpec.NameTrie.insertLoop.match_1.eq_2	
+_private.ConcreteSpec.Spec.NameTrie.0.ConcreteSpec.NameTrie.insertLoop.match_1.eq_3	
+_private.ConcreteSpec.Spec.NameTrie.0.ConcreteSpec.NameTrie.insertLoop_eq	propext
 _private.ConcreteSpec.Spec.NameTrie.0.ConcreteSpec.NameTrie.insertWithWork.match_1.eq_1	
 _private.ConcreteSpec.Spec.NameTrie.0.ConcreteSpec.NameTrie.insertWithWork.match_1.eq_2	
 _private.ConcreteSpec.Spec.NameTrie.0.ConcreteSpec.NameTrie.insertWithWork.match_1.eq_3	
 _private.ConcreteSpec.Spec.NameTrie.0.ConcreteSpec.NameTrie.insertWithWork.match_3.eq_1	
 _private.ConcreteSpec.Spec.NameTrie.0.ConcreteSpec.NameTrie.insertWithWork.match_5.eq_1	
 _private.ConcreteSpec.Spec.NameTrie.0.ConcreteSpec.NameTrie.insertWithWork.match_5.eq_2	
+_private.ConcreteSpec.Spec.NameTrie.0.ConcreteSpec.NameTrie.insertWithWork_cost	Quot.sound propext
+_private.ConcreteSpec.Spec.NameTrie.0.ConcreteSpec.NameTrie.insertWithWork_cost._proof_1_6	Quot.sound propext
+_private.ConcreteSpec.Spec.NameTrie.0.ConcreteSpec.NameTrie.lookupLoop.eq_1	
+_private.ConcreteSpec.Spec.NameTrie.0.ConcreteSpec.NameTrie.lookupLoop.eq_2	
+_private.ConcreteSpec.Spec.NameTrie.0.ConcreteSpec.NameTrie.lookupLoop.eq_3	
+_private.ConcreteSpec.Spec.NameTrie.0.ConcreteSpec.NameTrie.lookupLoop.eq_def	
+_private.ConcreteSpec.Spec.NameTrie.0.ConcreteSpec.NameTrie.lookupLoop.match_1.eq_1	
+_private.ConcreteSpec.Spec.NameTrie.0.ConcreteSpec.NameTrie.lookupLoop.match_1.eq_2	
+_private.ConcreteSpec.Spec.NameTrie.0.ConcreteSpec.NameTrie.lookupLoop.match_1.eq_3	
+_private.ConcreteSpec.Spec.NameTrie.0.ConcreteSpec.NameTrie.lookupLoop_eq	Quot.sound propext
+_private.ConcreteSpec.Spec.NameTrie.0.ConcreteSpec.NameTrie.lookupLoop_eq._proof_1_9	Quot.sound propext
 _private.ConcreteSpec.Spec.NameTrie.0.ConcreteSpec.NameTrie.lookupWithWork.match_1.eq_1	
 _private.ConcreteSpec.Spec.NameTrie.0.ConcreteSpec.NameTrie.lookupWithWork.match_1.eq_2	
 _private.ConcreteSpec.Spec.NameTrie.0.ConcreteSpec.NameTrie.lookupWithWork.match_1.eq_3	
+_private.ConcreteSpec.Spec.NameTrie.0.ConcreteSpec.NameTrie.rebuild.eq_1	
+_private.ConcreteSpec.Spec.NameTrie.0.ConcreteSpec.NameTrie.rebuild.eq_2	
+_private.ConcreteSpec.Spec.NameTrie.0.ConcreteSpec.NameTrie.rebuild.eq_def	
+_private.ConcreteSpec.Spec.NameTrie.0.ConcreteSpec.NameTrie.rebuild.match_1.eq_1	
+_private.ConcreteSpec.Spec.NameTrie.0.ConcreteSpec.NameTrie.rebuild.match_1.eq_2	
 _private.ConcreteSpec.Spec.Observation.0.ConcreteSpec.Observe.observe.match_1.eq_1	
 _private.ConcreteSpec.Spec.Observation.0.ConcreteSpec.Observe.observe.match_1.eq_2	
 _private.ConcreteSpec.Spec.Observation.0.ConcreteSpec.Observe.observe.match_1.eq_3	

@@ -5973,7 +5973,9 @@ Concrete.Lex.scanDigits_sound	propext
 Concrete.Lex.scanIdentBody.eq_1	
 Concrete.Lex.scanIdentBody.eq_2	
 Concrete.Lex.scanIdentBody.eq_def	
+Concrete.Lex.scanIdentBodyTR.eq_1	
 Concrete.Lex.scanIdentBody_complete	propext
+Concrete.Lex.scanIdentBody_eq_tr	Quot.sound propext
 Concrete.Lex.scanIdentBody_sound	propext
 Concrete.Lex.scanLine.eq_1	
 Concrete.Lex.scanLine.eq_2	
@@ -6010,7 +6012,9 @@ Concrete.Lex.stringBody.eq_4
 Concrete.Lex.stringBody.eq_5	
 Concrete.Lex.stringBody.eq_def	
 Concrete.Lex.stringBody.induct	
+Concrete.Lex.stringBodyTR.eq_1	
 Concrete.Lex.stringBody_complete	Quot.sound propext
+Concrete.Lex.stringBody_eq_tr	Quot.sound propext
 Concrete.Lex.stringBody_sound	propext
 Concrete.Lex.stringBody_unique	Quot.sound propext
 Concrete.Lex.stringPrepend.eq_1	
@@ -13825,6 +13829,12 @@ _private.Concrete.Lex.0.Concrete.Lex.replay.match_1.eq_1
 _private.Concrete.Lex.0.Concrete.Lex.replay.match_3.eq_1	
 _private.Concrete.Lex.0.Concrete.Lex.replay.match_3.eq_2	
 _private.Concrete.Lex.0.Concrete.Lex.scanIdentBody.match_1.eq_1	
+_private.Concrete.Lex.0.Concrete.Lex.scanIdentBodyLoop.eq_1	
+_private.Concrete.Lex.0.Concrete.Lex.scanIdentBodyLoop.eq_2	
+_private.Concrete.Lex.0.Concrete.Lex.scanIdentBodyLoop.eq_def	
+_private.Concrete.Lex.0.Concrete.Lex.scanIdentBodyLoop.match_1.eq_1	
+_private.Concrete.Lex.0.Concrete.Lex.scanIdentBodyLoop.match_1.eq_2	
+_private.Concrete.Lex.0.Concrete.Lex.scanIdentBodyLoop_eq	propext
 _private.Concrete.Lex.0.Concrete.Lex.scanLine.match_1.eq_1	
 _private.Concrete.Lex.0.Concrete.Lex.scanLine.match_1.eq_2	
 _private.Concrete.Lex.0.Concrete.Lex.scannedTo_length	Classical.choice Quot.sound propext
@@ -13849,6 +13859,22 @@ _private.Concrete.Lex.0.Concrete.Lex.stringBody.match_3.eq_2
 _private.Concrete.Lex.0.Concrete.Lex.stringBody.match_3.eq_3	
 _private.Concrete.Lex.0.Concrete.Lex.stringBody.match_3.eq_4	
 _private.Concrete.Lex.0.Concrete.Lex.stringBody.match_3.eq_5	
+_private.Concrete.Lex.0.Concrete.Lex.stringBodyLoop.eq_1	
+_private.Concrete.Lex.0.Concrete.Lex.stringBodyLoop.eq_2	
+_private.Concrete.Lex.0.Concrete.Lex.stringBodyLoop.eq_3	
+_private.Concrete.Lex.0.Concrete.Lex.stringBodyLoop.eq_4	
+_private.Concrete.Lex.0.Concrete.Lex.stringBodyLoop.eq_5	
+_private.Concrete.Lex.0.Concrete.Lex.stringBodyLoop.eq_def	
+_private.Concrete.Lex.0.Concrete.Lex.stringBodyLoop.match_1.eq_1	
+_private.Concrete.Lex.0.Concrete.Lex.stringBodyLoop.match_1.eq_2	
+_private.Concrete.Lex.0.Concrete.Lex.stringBodyLoop.match_1.eq_3	
+_private.Concrete.Lex.0.Concrete.Lex.stringBodyLoop.match_1.eq_4	
+_private.Concrete.Lex.0.Concrete.Lex.stringBodyLoop.match_1.eq_5	
+_private.Concrete.Lex.0.Concrete.Lex.stringBodyLoop_eq	Quot.sound propext
+_private.Concrete.Lex.0.Concrete.Lex.stringBodyLoop_eq._proof_1_19	Quot.sound propext
+_private.Concrete.Lex.0.Concrete.Lex.stringBodyLoop_eq._proof_1_20	Quot.sound propext
+_private.Concrete.Lex.0.Concrete.Lex.stringBodyShift.eq_1	
+_private.Concrete.Lex.0.Concrete.Lex.stringBodyShift.eq_2	
 _private.Concrete.Lex.0.Concrete.Lex.stringBody_suffix	
 _private.Concrete.Lex.0.Concrete.Lex.stringPrepend.match_1.eq_1	
 _private.Concrete.Lex.0.Concrete.Lex.stringPrepend.match_1.eq_2	
