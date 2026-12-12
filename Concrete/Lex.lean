@@ -4058,7 +4058,7 @@ def lexStream (source : ConcreteSpec.StageInterface.Source) :
       | .source cause@(.lexical ..) => .error (.source cause)
       | .source (.parser ..) | .source (.surface ..) | .source (.core ..)
       | .path .. | .missingLocation _ | .backendResource .. | .ssaWork .. | .backendProfile ..
-      | .nesting .. | .toolFailure _ | .manifest _ | .usageError _ | .internal _ => False.elim hf
+      | .sourceLimit .. | .toolFailure _ | .manifest _ | .usageError _ | .internal _ => False.elim hf
 
 end Concrete.Lex
 

@@ -1237,6 +1237,55 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     done
   done
   rm -f -- "$project_dir/nested.con" "$project_dir/expected-nesting"
+  # The token count is a resource limit too (Driver.tokenLimit = 65,536, Slice0Rules.WithinLimit@1,
+  # exit 2): the parser's stack grows with the token count even at delimiter depth 1 (audit
+  # 2026-12-11 B6, round 2). Under an 8 MiB stack these sources aborted with a stack overflow
+  # (status 134) on a13c4ffb: two million `+ 0` terms, 1.5 million `return 1;` statements and a
+  # million empty structs. Each is refused at its 65,537th token. At the boundary a source of
+  # exactly 65,536 tokens passes the limit and reports its own Core refusal; one more token is
+  # refused at that token.
+  stack_cli=(bash -c 'ulimit -S -s 8192 && exec "$@"' _ "${cli[@]}")
+  repeat() { awk -v n="$1" -v s="$2" 'BEGIN { for (i = 0; i < n; i++) printf "%s", s }'; }
+  token_source() {
+    case "$1" in
+      plus) printf 'fn main() -> u8 { return 1'; repeat 2000000 ' + 0'; printf '; }\n' ;;
+      return) printf 'fn main() -> u8 { '; repeat 1500000 'return 1; '; printf '}\n' ;;
+      struct) repeat 1000000 'struct A {} '; printf 'fn main() -> u8 { return 1; }\n' ;;
+      at) printf 'fn main() -> u8 { return 1; return 1'; repeat 32761 ' + 0'; printf '; }\n' ;;
+      over) printf 'fn main() -> u8 { return 1; return 1'; repeat 32761 ' + 0'; printf '; ; }\n' ;;
+    esac
+  }
+  for token_case in plus:2:131081..131082 return:2:218448..218454 struct:2:196608..196614 \
+      at:1:28..131081 over:2:131084..131085; do
+    name=${token_case%%:*}
+    status=${token_case#*:}
+    bytes=${status#*:}
+    status=${status%%:*}
+    if [ "$name" = at ]; then
+      printf 'CORE-CHECK: checker refusal: unreachable code (STMT-14) at 1:29, bytes %s [rule ConcreteSpec.Core.Slice0Rules.ReachableBody@1, file 0, bytes %s]\n' \
+        "$bytes" "$bytes"
+    else
+      printf 'RESOURCE: token count at byte %s exceeds limit 65,536 [rule ConcreteSpec.Core.Slice0Rules.WithinLimit@1, file 0, bytes %s]\n' \
+        "${bytes%%..*}" "$bytes"
+    fi >"$project_dir/expected-tokens"
+    token_source "$name" >"$project_dir/tokens.con"
+    for backend in llvm lcb; do
+      rc=0
+      bounded_tool -c cli_class -l "$project_dir/stderr" tests:token-limit \
+        bounded "$native_secs" "${stack_cli[@]}" build tokens.con -o "tokens-$backend/" --backend "$backend" \
+        >"$project_dir/stdout" 2>"$project_dir/stderr" || rc=$?
+      count=$((count + 1))
+      if [ "$rc" = "$status" ] && [ ! -e "$project_dir/tokens-$backend" ] && [ ! -s "$project_dir/stdout" ] &&
+          bounded_compare cmp -s "$project_dir/expected-tokens" "$project_dir/stderr"; then
+        echo "ok   CLI token count ($name) [$backend]: status $status at bytes $bytes"
+      else
+        echo "FAIL CLI token count ($name) [$backend]: expected status $status at bytes $bytes, got $rc"
+        cat "$project_dir/stderr"
+        check_failed "CLI token count $name [$backend]"
+      fi
+    done
+  done
+  rm -f -- "$project_dir/tokens.con" "$project_dir/expected-tokens"
   # The SSA work limit override through the CLI (docs/decisions.md#decided-2026-12-06-language-rules-pin),
   # on each backend with the same over-default program: a tight override trips Profile.maxSSAWork
   # (status 2, the attempted tick and the configured limit); a sufficient one above the default,

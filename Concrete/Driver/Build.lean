@@ -1,7 +1,7 @@
 import Concrete.Premises
 import Concrete.Driver.Project
 import Concrete.Driver.Registry
-import Concrete.Driver.Nesting
+import Concrete.Driver.SourceLimits
 import Concrete.Backend.StackBound.Slice0Check
 
 /-!
@@ -128,9 +128,9 @@ def selectBuild (source : FilePath) (backend : Option Interfaces.BackendKind)
   let policyMaxStackBytes := Driver.imageStackBytesOf resolution.settings
   let bytes ← toolIO "read source" (IO.FS.readBinFile path)
   let input ← liftExcept (Stages.Input.ofPath sourcePath bytes)
-  -- Delimiter nesting is a resource limit checked before the parser runs, whose stack grows with
-  -- it (`Driver.nestingRefusal`, `Slice0Rules.WithinLimit@1`, exit 2).
-  if let some refusal := nestingRefusal input.stageSource then throw refusal
+  -- Token count and delimiter nesting are resource limits checked before the parser runs, whose
+  -- stack grows with both (`Driver.sourceLimitRefusal`, `Slice0Rules.WithinLimit@1`, exit 2).
+  if let some refusal := sourceLimitRefusal input.stageSource then throw refusal
   -- Each backend's checked instance and claim are selected by the shared selection of build and
   -- replay (`Driver.selectClaim` over `Driver.cliClaims`), at the key and a full profile of its
   -- backend. The source phase of the first backend built runs first, at that backend's source

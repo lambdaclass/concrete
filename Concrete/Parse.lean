@@ -202,7 +202,7 @@ theorem lexStream_source_eq {source : Source} {stream : TokenStream}
         cases c with
         | lexical _ _ => cases hlex
         | parser _ _ | surface _ | core _ _ _ _ => exact False.elim hf
-      | path _ | missingLocation _ | backendResource _ _ _ _ | ssaWork _ _ _ | stackBudget _ _ _ _ | nesting _ _ | backendProfile _ _
+      | path _ | missingLocation _ | backendResource _ _ _ _ | ssaWork _ _ _ | stackBudget _ _ _ _ | sourceLimit _ _ _ | backendProfile _ _
       | toolFailure _ | manifest _ | usageError _ | internal _ => exact False.elim hf
 
 /-- For any loaded project file, `Lex.lexStream` produces the exact same
@@ -228,7 +228,7 @@ theorem lexStream_surfaceTokens_eq {source : Source} {file : File} {stream : Tok
       cases c with
       | lexical _ _ => cases hlex
       | parser _ _ | surface _ | core _ _ _ _ => exact False.elim hf
-    | path _ | missingLocation _ | backendResource _ _ _ _ | ssaWork _ _ _ | stackBudget _ _ _ _ | nesting _ _ | backendProfile _ _
+    | path _ | missingLocation _ | backendResource _ _ _ _ | ssaWork _ _ _ | stackBudget _ _ _ _ | sourceLimit _ _ _ | backendProfile _ _
     | toolFailure _ | manifest _ | usageError _ | internal _ => exact False.elim hf
 
 /-! ## Certified parser soundness and driver-registry parity -/

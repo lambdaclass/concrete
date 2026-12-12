@@ -91,9 +91,10 @@ Rules with a specification judgment here:
 parsed program reaches it is not proved here.
 
 Outside this entry: manifest and project refusals occur before a `Source` exists
-(`Driver/Project.lean`), and `concrete build` refuses a lexed source whose delimiters nest past
-`Driver.nestingLimit` before running this entry (`Driver.nestingRefusal`, a second
-`WithinLimit@1` resource refusal; `Driver/Nesting.lean`). These theorems say nothing about it.
+(`Driver/Project.lean`), and `concrete build` refuses a lexed source with more than `Driver.tokenLimit` tokens or whose
+delimiters nest past `Driver.nestingLimit` before running this entry (`Driver.sourceLimitRefusal`,
+a second `WithinLimit@1` resource refusal; `Driver/SourceLimits.lean`). These theorems say nothing
+about it.
 
 `WithinLimit@1` is a resource class (`Verdict.digitLimit`, `DigitLimited`), not a language rule.
 `Predictive@1` is a property of the grammar, not of a program.
