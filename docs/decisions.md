@@ -14,6 +14,31 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
+<a id="decided-2026-12-11-trust-report-parts"></a>
+## Decided 2026-12-11 — The slice-0 trust report is a one-page summary and a full appendix
+
+Source: coordinator ruling on Codex's finding 5 of the R-0763 round-2 review (the report was 177
+lines of 150 columns); applied by the round-3 writer.
+
+Context: [R-0763](../ROADMAP.md#r-0763) requires both a report that fits on one page and one that
+states every premise with its meaning. Rendering every claim and catalog statement in full takes
+about 1,000 lines; a page of hand-written summaries would drift from the Lean.
+
+1. Completeness and one page are both required, so the report has two generated parts.
+2. The summary, `docs/slice0/TRUST_REPORT.txt`, has at most about 60 lines of at most 100 columns
+   (the gate's budget is 60 and 100). It states the end theorem, the trusted base in one list, the
+   premise counts by trust class with the few load-bearing premises named, what is tested only and
+   the known open issues by id. It names the appendix.
+3. The appendix, `docs/slice0/TRUST_REPORT_APPENDIX.txt`, states every claim and every premise in
+   full. It has no line budget.
+4. Both are generated from Lean and checked for staleness together, by one gate.
+5. Applied as: each claim is rendered from the elaborated type of its declaration, pretty-printed
+   with full names; staleness follows every declaration a statement reaches, by the module that
+   declares it (every module outside Lean's own toolchain, private declarations included),
+   function bodies included, except the bodies of the compiler under proof. A change to such a
+   declaration requires regenerating both files in the same change. (Round 4: the walk followed
+   names under the project's namespaces, which missed private declarations.)
+
 <a id="decided-2026-12-10-stderr-ready-premise"></a>
 ## Decided 2026-12-10 — The trap claim is conditional on a launch premise
 
