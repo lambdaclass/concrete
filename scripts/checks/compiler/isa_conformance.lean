@@ -52,9 +52,9 @@ holds no module of the vendored model; the model, comparison and recording forma
   `/proc/cpuinfo`'s CPU rows), seeds, vector counts, image digests and the time taken; every
   mismatch fails the run, and so does a subset form no agreeing vector's block executed. Both
   model controls run on the first 100 vectors of the first fixed seed. With `--out`, every run
-  (with each image's SHA-256) is written as a recording `local` can replay, when the runs are one
-  (`Recording.parse` accepts them: a timed-out run is no observation, and then no file is written;
-  the run is reported as a mismatch).
+  (with each image's SHA-256) is written as a recording when `Recording.parse` accepts the runs (a
+  timed-out run is no observation: then no file is written, and the run is reported as a mismatch).
+  A written file parses; `local` still applies its replay checks (mismatches, coverage, controls).
 -/
 
 open ConcreteChecks.NativeImage.IsaGenerator ConcreteChecks.NativeImage.IsaConformance

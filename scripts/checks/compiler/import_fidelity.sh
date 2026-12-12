@@ -444,7 +444,8 @@ def isolated (projectLib forbiddenList rules : String) : IO UInt32 := do
     if m.isEmpty || !item.startsWith "R-" || reason.trimAscii.isEmpty || seen.contains m.toName then
       IO.eprintln s!"invalid or duplicate isolation rule in {rules}: {line}"
       return 1
-    unless ← isProjectModule projectLib m.toName do
+    -- `findOLean` names the first search-path candidate even when no `.olean` is there.
+    unless (← isProjectModule projectLib m.toName) && (← (← findOLean m.toName).pathExists) do
       IO.eprintln s!"isolated module {m} is not a project module of this build"
       return 1
     seen := seen.insert m.toName
@@ -624,10 +625,10 @@ expect_rejection() {
   sort -o "$work/control.log" "$work/control.log"
   if [ "$rc" != 1 ] || ! cmp -s "$work/expected.log" "$work/control.log"; then
     cat "$work/control.log" >&2
-    echo "ISS-0085: expected '$expected' (status $rc)" >&2
+    echo "${control_tag:-ISS-0085}: expected '$expected' (status $rc)" >&2
     exit 1
   fi
-  echo "ISS-0085 control: $control"
+  echo "${control_tag:-ISS-0085} control: $control"
 }
 
 # The census controls treat the disposable modules as outside the project (`-`), as Lean's own
@@ -805,6 +806,7 @@ awk 'length($1) == 64 && NF == 2 && $2 ~ /^Arm64\/.*\.lean$/ { m = $2; sub(/\.le
 # sources, the check refuses the conformance library (which runs the model), the generator with a
 # direct Arm64.decode call planted in Form.random does not elaborate, and with that call and the
 # import it needs it elaborates and is refused.
+control_tag=R-0746
 iso_compile() {
   bounded_tool -c lake_class -l "$work/module.log" fidelity:isolation-module \
     bounded_run -i /dev/null 600 -- lake env bash -c '
@@ -842,10 +844,10 @@ fi
 echo "R-0746 control: isolation-model (the conformance library reaches the vendored decoder, refused)"
 # The generator copied as Iso.Plant, its admission test extended by the vendored decoder's verdict.
 generator=ConcreteChecks/NativeImage/IsaGenerator.lean
-admit_line='    if admit f.name c then'
+admit_line='    if admission f.name c then'
 [ "$(grep -cxF "$admit_line" "$generator")" = 1 ] ||
   { echo "R-0746: Form.random's admission test is not the one line the control plants into" >&2; exit 1; }
-planted="    if admit f.name c \&\& (Arm64.decode (BitVec.ofNat 32 c)).isSome then"
+planted="    if admission f.name c \&\& (Arm64.decode (BitVec.ofNat 32 c)).isSome then"
 sed "s/^$admit_line\$/$planted/" "$generator" >"$work/Iso/Plant.lean"
 grep -qF '(Arm64.decode (BitVec.ofNat 32 c)).isSome' "$work/Iso/Plant.lean" ||
   { echo "R-0746: planting the decoder call failed" >&2; exit 1; }
@@ -860,6 +862,7 @@ printf 'Iso.PlantImport\tR-0746\tcontrol\n' >"$work/iso-plant.tsv"
 expect_rejection isolation-plant-import "isolated module Iso.PlantImport reaches forbidden module Arm64.Trusted.ISA.Decode: Iso.PlantImport -> Arm64.Trusted.ISA.Decode
 isolated module Iso.PlantImport reaches forbidden module Arm64.Trusted.ISA.Syntax: Iso.PlantImport -> Arm64.Trusted.ISA.Decode -> Arm64.Trusted.ISA.Syntax" \
   isolated "$work" "$work/vendored.txt" "$work/iso-plant.tsv"
+unset control_tag
 # The audit: the census and the owners check over every root, each read from the project library.
 audit() {
   bounded_tool -c bounded_helper_class fidelity:census \

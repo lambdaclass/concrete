@@ -17,9 +17,14 @@ where the processor does not fault.
 
 `inSubset` is decided by encoding fields alone: the census classifier (`Census.AArch64.classify`,
 census tooling, not the vendored decoder) names the form, and `Arm64Fidelity.allocated` refuses the
-reserved and unallocated encodings of the vetted classes (Arm DDI 0487, C4.1). The vendored decoder
-is never asked, so a word it refuses is a disagreement the tests report, not a word outside the
-subset.
+reserved and unallocated encodings of the vetted classes (Arm DDI 0487, C4.1). Both live in
+`Concrete/NativeImage/Arm64Fidelity/Subset.lean`, and the generator in
+`ConcreteChecks/NativeImage/IsaGenerator.lean`; neither has a module of the vendored model in its
+import closure, so neither can ask the vendored decoder: a call to `Arm64.decode` there does not
+elaborate, and adding the import it needs fails the import fidelity gate
+(`scripts/checks/compiler/import_fidelity.sh`, mode `isolated`, over the rows of
+`import_fidelity_isolated.tsv`, read from the `.olean` import graph). A word the vendored decoder
+refuses is a disagreement the tests report, not a word outside the subset.
 
 The premise excludes:
 - the `exception` and `udf` classes, so the `svc #0` and UDF rules of `Arm64Svc.Step` (Concrete's
@@ -59,8 +64,8 @@ No theorem uses the model as a target's machine yet (`nativeReference` registers
   written and the ending must agree. A wrong branch inside the block that reconverges before the
   epilogue with the same final state is not detected.
 - **Model side**: the vector's bytes go through the checker's own route (`Elf64.parse`, an
-  admissible launch, `Arm64Svc.ofEntry`, `Arm64Run.next` under `.full`, run as `nextWith
-  Arm64.decode`, which is `next` by definition, `nextWith_vendored`); the model's own dump must
+  admissible launch, `Arm64Svc.ofEntry`, `Arm64Run.next` under `.full`, which is defined as
+  `Arm64Run.nextWith Arm64.decode`; the planted decoder bug runs `nextWith` with its decoder); the model's own dump must
   equal its `observe` at the epilogue (harness self-check). A model that has no step for a
   generated word, or does not reach the epilogue, is a mismatch.
 - **Corpus**: the four images run on the processor and in the model; stdout, stderr and wait
@@ -75,17 +80,15 @@ No theorem uses the model as a target's machine yet (`nativeReference` registers
   - a decoder bug planted in the model's decoder (`Mutation.refuseRotatedLogicalImm`,
     `Mutation.decode`: it refuses every logical immediate with `immr ≠ 0`, a legal encoding of the
     subset) must be reported on exactly the vectors whose block executes such a word, only as a
-    stuck model, and on at least one (31 of 120 on the committed recording). The generator's rule
-    (`admission`) is handed the model under test; the vectors it gives for the bugged model must
-    be the recorded ones (the rule ignores the model's decoder). A generator admitting candidates
-    through the model's decoder (`admitByDecoder`, round 1's rule) never generates a refused word:
-    `local` checks that on its vectors for the recorded seeds and counts the bugged model runs as
-    the unmutated one (120 of 120: the bug goes unreported). Setting `admission` to that rule makes
-    `local` fail (`the generator's vec-1-2 for the model with the planted decoder bug differs`).
-    What no control detects: a generator that calls the vendored `Arm64.decode` directly, outside
-    the admission rule. On the current subset it gave the same 120 vectors (Codex's round-2
-    experiment): the only candidates it would drop are words the vendored decoder refuses, and such
-    a word, once executed, is itself a disagreement the tests report;
+    stuck model, and on at least one (31 of 120 on the committed recording). Generation cannot consult a
+    decoder (above), and the generator takes no admission rule as a parameter. Among the generator's
+    vectors for the recorded seeds and counts, those a generator filtering through the bugged
+    decoder could emit (`decoderFiltered`: every subset word decoded) must each run in the bugged
+    model as in the unmutated one, so under such a generator the bug is never reported; the filter
+    must drop and keep at least one vector (86 of 120 kept on the committed recording). Restoring a
+    direct `Arm64.decode` call in `Form.random` (Codex's round-2 experiment, round 1's code) is
+    refused structurally, not by this control: the import fidelity gate's `isolation-plant` and
+    `isolation-plant-import` controls plant exactly that call into a copy of the generator;
   - one flipped bit of a recorded `X0` is reported as an `x0` difference only;
   - hostile edits of the recording, each refused with its own message (list below);
   - the exclusion probe: the vendored decoder still refuses the legal non-canonical rotation
@@ -123,8 +126,11 @@ the same job, is the hardware evidence; the committed recording lets every host 
 `record` and `hardware` take a schedule `SEED... --count N` (and `--fresh M` for `hardware`): at
 least one seed, distinct, canonical decimal, below `2^64`; counts in 1..1000000; each option once,
 tracked by name whatever its value (`--count 0 --count 60` is refused). Anything else is refused.
-`hardware --out` writes its runs only when they form a recording `local` accepts: a timed-out run
-has no row in the format, so then no file is written and the run is reported as a mismatch.
+`hardware --out` writes its runs only when `Recording.parse` accepts them (a timed-out run has no
+row in the format, so then no file is written and the run is reported as a mismatch). A written
+file is a parseable recording, not one `local` is bound to accept: replay still requires zero
+mismatches, coverage and the controls. An option followed by another option (`--runner --out`)
+is refused; `local` checks the schedule parser's refusals (`scheduleControls`).
 
 ## Runs and results
 
@@ -132,16 +138,17 @@ has no row in the format, so then no file is written and the run is reported as 
 | --- | --- | --- | --- | --- | --- |
 | `hardware` (CI `ISA conformance (aarch64-linux hardware)`, run 48983222860) | `c200502c` | `ubuntu-24.04-arm`, Linux 7.0.0-1020-azure aarch64; CPU implementer 0x41, part 0xd49 (Arm Neoverse-N2), variant 0x0, revision 0 | the runner's processor | 4000 (seeds 1–4) + 2000 (fresh seed 1162643511) + 4 images | 0 mismatches, `subs` control 100 of 100, 263 s |
 | `hardware` (CI, run 48989474690) | `70b2d6a6` (round 2) | the same runner type and processor (implementer 0x41, part 0xd49) | the runner's processor | 4000 (seeds 1–4) + 2000 (fresh seed 4343518221875618534) + 4 images | 0 mismatches, all 34 forms covered, `subs` control 100 of 100, decoder-bug control 24 of 100, 295 s |
-| `local` (Tests, gates shard; here run on the development host) | `ac50ef1b` (round 3) | x86-64 development host | committed recording (run 48983222860's processor recording) | 120 (seeds 1, 2) + 4 images | 0 mismatches; all 34 forms covered by agreeing recorded vectors; `subs` 120 of 120; decoder bug 31 of 120; decoder-admitting generator: bug unreported on 120 of 120; 12 parser refusals and Codex's coverage probe refused |
-| `local` replay of run 48989474690's `--out` file | `2b8c06fe` (round 3) | x86-64 development host | that run's processor runs | 6000 + 4 images | exit 0: 0 mismatches; all 34 forms covered by agreeing vectors; `subs` 6000 of 6000; decoder bug 1116 of 6000; decoder-admitting generator: bug unreported on 6000 of 6000 |
+| `hardware` (CI, run 48997015833) | `aebe697c` (round 3) | the same runner type and processor (implementer 0x41, part 0xd49, Linux 7.0.0-1020-azure) | the runner's processor | 4000 (seeds 1–4) + 2000 (fresh seed 2143460530617304262) + 4 images | 0 mismatches, all 34 forms covered, `subs` control 100 of 100, decoder-bug control 24 of 100, 296 s |
+| `local` (Tests, gates shard; here run on the development host) | `b4a573da` (round 3) | x86-64 development host | committed recording (run 48983222860's processor recording) | 120 (seeds 1, 2) + 4 images | 0 mismatches; all 34 forms covered by agreeing recorded vectors; `subs` 120 of 120; decoder bug 31 of 120; decoder-admitting generator: bug unreported on 120 of 120; 12 parser refusals and Codex's coverage probe refused |
+| `local` replay of run 48989474690's `--out` file | `7652af5e` (round 3) | x86-64 development host | that run's processor runs | 6000 + 4 images | exit 0: 0 mismatches; all 34 forms covered by agreeing vectors; `subs` 6000 of 6000; decoder bug 1116 of 6000; decoder-admitting generator: bug unreported on 6000 of 6000 |
 | `hardware` mode, local test of the CI path, 2026-12-12 | round-2 working tree, before `604813c8` | x86-64 development host | qemu-user 10.2.1 (`--runner`) | 80 (seeds 1, 2) + 20 (fresh) + 4 images, `--out` replayed by `local` | 0 mismatches; controls pass |
 
-Run 48989474690 ran round 2's harness on the processor. Round 3 (`2b8c06fe`, `ac50ef1b`) changes the
+Run 48989474690 ran round 2's harness on the processor. Round 3 (`7652af5e`, `b4a573da`) changes the
 decoder-bug control (planted in the model's decoder, with the decoder-admission check) and counts
 coverage on agreeing vectors only; the generator's vectors are unchanged (the committed recording
 replays digest for digest), and the replay of run 48989474690's 6000 processor runs above exercises
-round 3's rules on processor data. Round 3's `hardware` mode itself runs in the CI job on its
-commit. The round-1 qemu recording and the processor's agree byte for byte on all 120 vectors and
+round 3's rules on processor data. Round 3's `hardware` mode ran on the processor in run
+48997015833. The round-1 qemu recording and the processor's agree byte for byte on all 120 vectors and
 4 images (only the header rows differ).
 
 The CI job prints the commit, `uname -a`, the `/proc/cpuinfo` CPU rows, every seed and count, the
@@ -205,5 +212,6 @@ audit). Upstream's recorded snapshots (`ElfLoaderDiff`, `ProcessE2E`) come from
 - aarch64-macos, with that target (R-0505); the Mac mini run belongs to it.
 - LCB's own ISA model (R-0505).
 - Comparison with the vendor's machine-readable specification (ASL, or Sail as upstream does).
-- The processor run of round 3's harness: the CI job on its commit.
+- The processor run of round 4's harness: the CI job on its commit. Round 4 changes no generated
+  vector (the committed recording replays digest for digest).
 - Confirming the non-canonical rotation finding on the processor (a dedicated probe image).

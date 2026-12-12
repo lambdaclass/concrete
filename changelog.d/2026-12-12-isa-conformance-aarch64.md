@@ -7,6 +7,9 @@ by encoding fields, without the vendored decoder), on
 is stated at the model (`Concrete/NativeImage/Arm64Fidelity.lean`), never proved, and appears in
 the trusted-base golden and the STAGE_INTERFACES table.
 
+`ConcreteChecks/NativeImage/IsaGenerator.lean` (whose import closure holds no module of the
+vendored model: the import fidelity gate's new `isolated` mode checks it, and the encoding-field
+subset's module `Arm64Fidelity.Subset`, from `import_fidelity_isolated.tsv`),
 `ConcreteChecks/NativeImage/IsaConformance.lean` and `scripts/checks/compiler/isa_conformance.lean`
 generate seeded random vectors over that subset as static no-libc aarch64-linux ELF images, run
 them and the four corpus images in the model through the checker's own route and on a processor,
@@ -16,7 +19,8 @@ Neoverse-N2), in a canonical layout whose vector set must be exactly the declare
 required job `ISA conformance (aarch64-linux hardware)` on `ubuntu-24.04-arm` is the hardware leg
 (first run: 6000 vectors, 0 mismatches). A planted mutation of `subs`'s carry and a decoder bug
 planted in the model's decoder, refusing a legal logical immediate, are caught; a generator that
-admitted words through the model's decoder would miss that bug, and the local leg checks both. Coverage
+filtered through the model's decoder would miss that bug, and the local leg checks both.
+`Arm64Run.next` is now `Arm64Run.nextWith Arm64.decode`, the step with its decoder a parameter. Coverage
 of the 34 subset forms is counted on the vectors that agree. The vendored decoder refuses architecturally
 defined non-canonical logical-immediate rotations; the premise excludes them by name. Upstream's own tests for the model
 were audited and partly rerun (`docs/slice0/isa-conformance.md`).
