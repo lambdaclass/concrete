@@ -79,7 +79,11 @@ in pkgs.llvmPackages_21.stdenv.mkDerivation {
       ../tests/slice0/answer.con ../tests/slice0/trap.con
     ];
   };
-  nativeBuildInputs = [ lean pkgs.nix pkgs.coreutils ];
+  # The build runs `nix hash path` (nix/PolicyControls.lean) and needs only Nix's command-line
+  # component: the full `pkgs.nix` also depends on its manual, whose link checker is built by a Rust
+  # toolchain that bootstraps from an upstream binary, which would join the from-source toolchain's
+  # trusted seed (ROADMAP R-0761, nix/toolchain-from-source.nix).
+  nativeBuildInputs = [ lean pkgs.nix.nix-cli pkgs.coreutils ];
   inherit (platform) buildInputs;
   LEAN_NUM_THREADS = "4";
   LC_ALL = "C";

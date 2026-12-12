@@ -53,31 +53,47 @@
           installPhase = "mkdir -p $out && cp -R lean-4.35.0-${asset.name}/. $out/";
         };
       releaseSystems = [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ];
-      releases = nixpkgs.lib.genAttrs releaseSystems (system:
+      # The package, its native policy and the policy check, for one Lean: the release archive here,
+      # Lean built from source in nix/toolchain-from-source.nix.
+      mkRelease = pkgs: lean:
         let
-          pkgs = import nixpkgs { inherit system; };
-          native = import ./nix/native-policy.nix { inherit pkgs; lean = leanFor pkgs; };
-          concrete = import ./nix/concrete.nix {
-            inherit pkgs;
-            lean = leanFor pkgs;
-            inherit (native) policy;
-          };
-        in { inherit native concrete; });
+          native = import ./nix/native-policy.nix { inherit pkgs lean; };
+          concrete = import ./nix/concrete.nix { inherit pkgs lean; inherit (native) policy; };
+        in { inherit native concrete; check = native.check concrete; };
+      releases = nixpkgs.lib.genAttrs releaseSystems (system:
+        let pkgs = import nixpkgs { inherit system; };
+        in mkRelease pkgs (leanFor pkgs) // {
+          toolchain = import ./nix/toolchain-from-source.nix { inherit pkgs mkRelease; releaseLean = leanFor pkgs; };
+        });
+      # R-0761's from-source toolchain is qualified per Linux system; macOS is not covered yet.
+      fromSourceSystems = [ "x86_64-linux" "aarch64-linux" ];
     in {
-      packages = nixpkgs.lib.mapAttrs (_: release: {
+      packages = nixpkgs.lib.mapAttrs (system: release: {
         inherit (release) concrete;
         default = release.concrete;
         native-tool-policy = release.native.policy;
+      } // nixpkgs.lib.optionalAttrs (builtins.elem system fromSourceSystems) {
+        inherit (release.toolchain) lean-from-source toolchain-from-source qualify-toolchain;
       }) releases;
-      apps = nixpkgs.lib.mapAttrs (_: release:
+      # Controls of the from-source qualification (nix/QualifyToolchain.lean): not packages.
+      legacyPackages = nixpkgs.lib.genAttrs fromSourceSystems (system: {
+        toolchainControls = releases.${system}.toolchain.controls;
+      });
+      apps = nixpkgs.lib.mapAttrs (system: release:
         let app = {
           type = "app";
           program = "${release.concrete}/bin/concrete";
           meta.description = "Run the Concrete CLI";
         };
-        in { concrete = app; default = app; }) releases;
+        in { concrete = app; default = app; } // nixpkgs.lib.optionalAttrs (builtins.elem system fromSourceSystems) {
+          qualify-toolchain = {
+            type = "app";
+            program = "${release.toolchain.qualify-toolchain}/bin/qualify-toolchain";
+            meta.description = "Record and compare from-source toolchain qualifications (R-0761)";
+          };
+        }) releases;
       checks = nixpkgs.lib.mapAttrs (_: release: {
-        native-tool-policy = release.native.check release.concrete;
+        native-tool-policy = release.check;
       }) releases;
       devShells = forAllSystems ({ pkgs }:
         let

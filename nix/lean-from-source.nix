@@ -1,0 +1,70 @@
+{ pkgs }:
+# THE PINNED LEAN BUILT FROM SOURCE (ROADMAP R-0761). The package and the devshell use the official
+# v4.35.0 release archive (flake.nix, `leanFor`), a binary built by Lean's own CI; this derivation
+# builds the same tagged tree through Nix so that the from-source toolchain qualification
+# (nix/QualifyToolchain.lean) can compare the `concrete` executable and the slice-0 images built with
+# it against those built with the archive. Every input is a source tree pinned by hash. What it
+# does NOT reproduce, each a recorded difference from the archive rather than an equivalence:
+#   - Lean's stage0 is the C code generated from Lean sources that the tag commits (`stage0/`): Lean
+#     bootstraps from it, so it is trusted as source here, as in every Lean build.
+#   - The release links its runtime with Lean's bundled LLVM toolchain; this one uses the Nix stdenv.
+#   - `leantar` (Lake's cache archiver) is a binary the build would download from GitHub; it is not
+#     built, so `bin/leantar` is absent. The slice-0 build runs Lake with `--no-cache` and never calls it.
+let
+  inherit (pkgs) lib fetchFromGitHub;
+  version = "4.35.0";
+  # The mimalloc and CaDiCaL revisions Lean's CMakeLists.txt at this tag fetches with git at configure
+  # time (`GIT_TAG v3.4.5`, `GIT_TAG rel-2.1.2`), pinned here by hash because the sandbox has no network.
+  mimalloc = fetchFromGitHub {
+    owner = "microsoft";
+    repo = "mimalloc";
+    rev = "acf2fdd329f9dc2a7ffe3f12a133fe7175e39378";
+    hash = "sha256-vNVZw2YsDkf0GcdFTNb/fXMQLQYvoc8P425LupPShpo=";
+  };
+  cadical = (pkgs.cadical.override { version = "2.1.2"; }).overrideAttrs {
+    src = fetchFromGitHub {
+      owner = "arminbiere";
+      repo = "cadical";
+      rev = "3ff42f04384489916f017acd6d5e7cbfa7257be7";
+      hash = "sha256-fhvQd/f8eaw7OA2/XoOTVOnQxSSxUvugu6VWo2nmpQ0=";
+    };
+  };
+in assert builtins.readFile ../lean-toolchain == "leanprover/lean4:v${version}\n";
+# Built with the same clang stdenv as the package (nix/concrete.nix); Lean's CMake also queries the
+# compiler with clang's `--print-target-triple`.
+pkgs.llvmPackages_21.stdenv.mkDerivation {
+  pname = "lean4-from-source";
+  inherit version;
+  src = fetchFromGitHub {
+    owner = "leanprover";
+    repo = "lean4";
+    rev = "eb6cafb7290e8bd5f2937522d8d804f58f02bafc";
+    hash = "sha256-WjyIRo2BvfnNq13r+YSnTc6VaYupKJIsgfQhFBMa0aU=";
+  };
+  nativeBuildInputs = [ pkgs.cmake pkgs.pkg-config ];
+  buildInputs = [ pkgs.gmp pkgs.libuv pkgs.openssl cadical ];
+  # FetchContent finds the populated source directory and does not call git. The stage builds do not
+  # receive INSTALL_LEANTAR, so its default is turned off in both stages' sources.
+  preConfigure = ''
+    patchShebangs stage0/src/bin/ src/bin/
+    for file in src/CMakeLists.txt stage0/src/CMakeLists.txt; do
+      substituteInPlace "$file" --replace-fail \
+        'option(INSTALL_LEANTAR "Install a copy of leantar" ON)' \
+        'option(INSTALL_LEANTAR "Install a copy of leantar" OFF)'
+    done
+    mkdir -p build/mimalloc/src
+    cp -R ${mimalloc} build/mimalloc/src/mimalloc
+    chmod -R u+w build/mimalloc
+  '';
+  cmakeFlags = [
+    "-DUSE_GITHASH=OFF"
+    "-DINSTALL_LICENSE=OFF"
+    "-DFETCHCONTENT_FULLY_DISCONNECTED=ON"
+    "-DCADICAL=${cadical}/bin/cadical"
+    # A path that is never executed: setting it stops the configure-time download, and
+    # INSTALL_LEANTAR=OFF keeps it out of the installation.
+    "-DLEANTAR=/leantar-not-built"
+  ];
+  passthru = { inherit mimalloc cadical; };
+  meta.mainProgram = "lean";
+}
