@@ -2741,12 +2741,17 @@ Concrete.Driver.carriers_eq_afterParse	Classical.choice Quot.sound propext
 Concrete.Driver.carriers_output	Classical.choice Quot.sound propext
 Concrete.Driver.carriers_ssa	Classical.choice Quot.sound propext
 Concrete.Driver.carriers_unchecked_mir	Classical.choice Quot.sound propext
+Concrete.Driver.cellChecks_checked	Quot.sound propext
 Concrete.Driver.cliClaims_build	Classical.choice Quot.sound propext
 Concrete.Driver.cliClaims_select	Classical.choice Quot.sound propext
+Concrete.Driver.factAddress_lt_scratch	Classical.choice Quot.sound propext	+2 simp auxiliaries
+Concrete.Driver.factAddress_lt_scratch._proof_1_3	Classical.choice Quot.sound propext
+Concrete.Driver.factChecks_checked	Classical.choice Quot.sound propext
 Concrete.Driver.finish_lcb_ran	Classical.choice Quot.sound propext
 Concrete.Driver.front.eq_1	Classical.choice Quot.sound propext
 Concrete.Driver.front_fromFront	Classical.choice Quot.sound propext
 Concrete.Driver.front_production	Classical.choice Quot.sound propext
+Concrete.Driver.groupByAddress_size	Quot.sound propext
 Concrete.Driver.imageStackBytesOf.eq_1	
 Concrete.Driver.imageStackBytesOf_default	
 Concrete.Driver.instDecidableEqBackendStackFact.decEq._proof_1	

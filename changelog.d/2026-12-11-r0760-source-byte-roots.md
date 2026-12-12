@@ -24,10 +24,15 @@ load either refuses with a cited, located refusal (or the `.con` rule's usage re
 loads. A loaded input is then refused by the lexer with its registered lexical judgment, or it
 lexes. A lexed input is then parsed by the slice grammar, or refused by the parser with a cited
 cause located at the parser's span. `ConcreteChecks.FrontendFallback` checks the compiled code of
-the loading, lexer, parser and surface decoder. It walks their compiled IR closure and refuses any
-reachable panic (`panic!`, `unreachable!`, a `!` accessor) and any project definition that
-returns `default`, with planted controls. One input-independent exemption is checked: the sealed
-table verifier's closed verification of the fixed grammar table.
+the loading, lexer, parser and surface decoder. It walks their compiled IR closure, closed values
+included, and refuses every calling edge to a panic (`panic!`, `unreachable!`, a `!` accessor). It
+then walks the kernel values of the project definitions that code is compiled from, which also
+reaches `@[inline]` and zero-argument helpers, and refuses any one that returns `default`. Planted
+controls cover each case. Two calls are admitted, by name: the sealed table verifier's
+`groups[a]!` in `factChecks` and `groups[n]!` in `Layout.cellChecks`, which the parser's table
+verification runs. `Concrete.Driver.factChecks_checked` and `cellChecks_checked` prove each index
+in bounds on every input. Each admission names the exact compiled declarations making the call, and
+it has controls for every condition it checks.
 
 The theorem-chain gate registers the byte roots (`ChainEntry.bytes`). It compares each one with a
 contract it writes itself over the bytes the CLI reads, requires `selectBuild` to load through
