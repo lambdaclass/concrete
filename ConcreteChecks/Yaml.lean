@@ -46,7 +46,9 @@ partial def Node.render : Node → String
   | .null => "null"
   | .scalar t => t.quote
   | .seq items => "[" ++ ",".intercalate (items.map render) ++ "]"
-  | .map entries => "{" ++ ",".intercalate (entries.map fun (k, v) => k.quote ++ ":" ++ render v) ++ "}"
+  | .map entries =>
+    String.singleton '{' ++ ",".intercalate (entries.map fun (k, v) => k.quote ++ ":" ++ render v) ++
+      String.singleton '}'
 
 /-- A line of the input: its 1-based number, its indentation and its text after it. -/
 structure Line where
@@ -134,7 +136,7 @@ private def flowSeq (n : Nat) (text : List Char) : M Node := do
   unless endsLine (text.drop (inner.length + 1)) && text.length > inner.length do
     fail n "a flow sequence must close on its line, followed by nothing or a comment"
   let items := (String.ofList inner).splitOn "," |>.map (·.trimAscii.toString)
-  if items.any fun i => i.isEmpty || i.toList.any fun c => "[]{}#&*!|>'\"%@`".toList.contains c then
+  if items.any fun i => i.isEmpty || i.toList.any fun c => ['[', ']', '{', '}', '#', '&', '*', '!', '|', '>', '\'', '"', '%', '@', '`'].contains c then
     fail n "a flow sequence holds only plain scalars"
   return .seq (items.map .scalar)
 
@@ -190,7 +192,7 @@ private partial def inline (n indent : Nat) (sameSeq : Bool) (text : List Char) 
     return .scalar s
   | '[' :: rest => flowSeq n rest
   | c :: rest =>
-    if "!{>%@`?".toList.contains c then fail n s!"`{c}` (a tag, flow mapping, folded scalar, directive or reserved indicator) is refused"
+    if ['!', '{', '>', '%', '@', '`', '?'].contains c then fail n s!"`{c}` (a tag, flow mapping, folded scalar, directive or reserved indicator) is refused"
     if c == '-' && (rest.isEmpty || rest.head? == some ' ') then fail n "a sequence cannot start after a key"
     plain n text
 
