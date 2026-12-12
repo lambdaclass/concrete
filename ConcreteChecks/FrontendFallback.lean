@@ -334,7 +334,10 @@ written in: every definition, of any module, that `site`'s value names, transiti
 compiled code (its `@[implemented_by]` implementation, its `@[csimp]` replacement). Theorems are
 not walked. This is the code the compiler can inline or specialize into a declaration compiled
 from `site`; an `@[extern]` function's native code is not walked (one that panics carries a `!`
-in its name). -/
+in its name). The walk over-approximates: a `getElem!` in a type counts, and so does an instance
+that implements one wherever it is named (a site that also reads `xs[i]?` names the array's
+`GetElem?` instance, whose `getElem!` field calls `Array.get!Internal`), so such a site is
+refused. -/
 def siteAccesses (env : Environment) (site : Name) : Array (Name × String) := Id.run do
   let csimp := (Compiler.CSimp.ext.getState env).map
   let mut seen : NameSet := ({} : NameSet).insert site
