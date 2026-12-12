@@ -3,24 +3,25 @@ Generated from Lean by `scripts/checks/compiler/trust_report.lean`; do not edit.
 `leanprover/lean4:v4.35.0`, nixpkgs `aca4d95fce4914b3892661bcb80b8087293536c6`.
 
 END THEOREM, checked by the Lean kernel (axioms: propext, Classical.choice, Quot.sound)
-`Concrete.Slice0EndToEnd.registered_refines` : `Concrete.Premises.Slice0SourceToLCB` [bd488ffaca2a]
-  **Slice 0 source-to-LCB theorem.** A successful run of either Slice 0 route of the production
-  bundle `passes` on an LCB profile lexes and parses its input into a surface program. The exact
-  lexer and parser runs are stated together with their registered lexical and grammar judgments.
-  That source program is safe, and the emitted LCB output behaviorally refines it: every terminating
-  LCB execution has a source execution with the same observation and trace, every divergent LCB
-  execution has a divergent source execution with the same visible trace, and the LCB output is
-  safe. Observations use the LCB runtime convention in the input's project, which has no
-  resource-exhaustion observation.
+`Concrete.Driver.bytes_refines` : `Concrete.Premises.Slice0BytesToLCB` [b0d2366a4976]
+  **Slice 0 bytes-to-LCB theorem.** Every successful run of either Slice 0 route of the production
+  bundle from the bytes one `concrete build` reads, at the LCB production profile on `target` whose
+  SSA work limit the resolved manifest selects, admitted the `SOURCE` argument's bytes as `path`, a
+  path naming a `.con` file, resolved the manifest's bytes to the run's resolution, and has
+  `run_refines`'s conclusion on the stage source of `path` and the source file's bytes: the exact
+  lexer and parser runs with their registered lexical and grammar judgments, the decoded surface
+  program, its safety and behavioral refinement by the emitted LCB output (`SourceLCBRefines`, as in
+  `Slice0EndToEnd.registered_refines`).
   Hypotheses: ran (=).
+From the loaded source: `Concrete.Slice0EndToEnd.registered_refines` [bd488ffaca2a] (composed).
 To the image: `Concrete.Slice0EndToEnd.registered_lcb_image` [78bb40615aaa]. Hypotheses:
   `Concrete.Premises.RegistryLCBHandoffs`, `Concrete.Premises.RegistryLCBPremises`. Conditions
   inside the conclusion: `Concrete.ImageTheorem.LaunchReady`, `Concrete.ImageTheorem.RunReady`, ∃.
   Carried by its arguments: run.ran (=).
-Also proved (16 theorems in all, appendix A): run_refines, registered_realizes_llvm,
-  run_realizes_llvm, registeredSlice0Parsed_refines, registeredMemorySSA_refines, lcb_tracedImage,
-  refusal_sound, refusal_complete, forbids_unique, unsupported_refusal_primary, not_forbids_of_ok,
-  decode_agrees, run_agree, fragment_agrees.
+Also proved (18 theorems in all, appendix A): run_refines, registered_realizes_llvm,
+  run_realizes_llvm, bytes_realizes_llvm, registeredSlice0Parsed_refines,
+  registeredMemorySSA_refines, lcb_tracedImage, refusal_sound, refusal_complete, forbids_unique,
+  unsupported_refusal_primary, not_forbids_of_ok, decode_agrees, run_agree, fragment_agrees.
 
 TRUSTED BASE (appendix B to D)
 - The Lean kernel (`P_lean_kernel`). Independent re-checks: leanchecker: ConcreteSpec,
@@ -42,14 +43,14 @@ TESTED ONLY (tests, never proofs; appendix E)
 - R-0756: every enumerated program up to a leaf bound, against the specification; on demand.
 - R-0757: 41 compiler mutants, measured in round 8; 1 survivor (V6); on demand.
 - R-0758: the semantics equality is not proved; its accepted-file part is tested; every landing.
-- R-0760: byte-level fuzzing of the native front end; not on main yet.
+- R-0760: seeded, bounded byte fuzzing of the native front end against the Lean one; every landing.
 - R-0746: the ISA model against hardware; not on main yet.
 - R-0761: toolchains rebuilt from source on two hosts; not on main yet.
 
 NOT COVERED by a theorem or a test (appendix F)
-the files `concrete build` writes (ISS-0159, R-0754); LLVM from source to modules (ISS-0156); the
-bytes the CLI reads (R-0760); run-time resource exhaustion (R-0754); valid programs never refused,
-most primary spans (R-0759); offline kernel replay of a build (ISS-0160, R-0743 7d.4).
+the files `concrete build` writes (ISS-0159, R-0754); LLVM from source to modules (ISS-0156);
+run-time resource exhaustion (R-0754); valid programs never refused, most primary spans (R-0759);
+offline kernel replay of a build (ISS-0160, R-0743 7d.4).
 
 KNOWN OPEN ISSUES, recorded, not fixed (appendix G)
 B1, B2, B3, B5, B6 confirmed; B4, B7, B8 confirmed within a documented scope.

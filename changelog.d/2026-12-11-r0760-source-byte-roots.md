@@ -125,3 +125,12 @@ wrap are refused. The planted acceptance of two-, three- and four-byte overlong 
 on fixed, otherwise valid inputs: the original refusal's rule and start offset, then acceptance
 under the plant. It
 is a test, not a proof.
+
+The trust report (R-0763) states `Concrete.Driver.bytes_refines` as its end theorem
+(`ConcreteChecks.TrustReport.endTheorem`), with the composed theorem it restates from the loaded
+source (`registered_refines`, the root of the chain whose byte root it is) and that theorem's image
+step and open premises. The gate fails if the end theorem is the byte root of no composed theorem's
+chain. The report's claims include each chain's byte root (`ChainEntry.bytes`). The front-end
+fuzzing is listed as a test run on every landing in the `gates` shards, and the gap "the bytes the
+CLI reads" is removed: the reads themselves are `P_lean_runtime`'s, which the report prints in full.
+Both files were regenerated with `scripts/checks/compiler/trust_report.lean`.
