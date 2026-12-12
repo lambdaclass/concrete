@@ -128,9 +128,14 @@ structure Cost where
   heartbeats : Nat
 
 /-- Import the term's module from the library `Library.environment` identified (its search path
-installed). -/
-def importEnvironment : IO Environment :=
-  importModules #[{ module := Library.root }] {}
+installed): `importModules` without plugins and without loading environment extensions, written
+out (`importModulesCore`, `finalizeImport`) so that no dynamic library loading is reachable from
+the verifier (the process-start audit, `scripts/checks/compiler/spawn-audit`). -/
+def importEnvironment : IO Environment := do
+  let imports := #[{ module := Library.root : Import }]
+  withImporting do
+    let (_, s) ← (importModulesCore imports).run
+    finalizeImport s imports {} (leakEnv := false) (loadExts := false)
 
 /-- What the kernel did with a declaration: checked it, at a cost; refused it; or did not decide
 it within its limits. -/

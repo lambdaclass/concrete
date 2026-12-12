@@ -5,9 +5,17 @@ open Lean
 namespace ConcreteAudit
 
 /-- Exact foreign bindings in the audited project code and its runtime references.
-The installed CLI also uses IO.appPath to locate its policy. -/
+Both CLIs read IO.appPath: the executable's bytes are the compiler digest of the replay
+environment `concrete build` records and `concrete verify` compares (`Native.Library`,
+`Native.executableEnvironment`), and the installed CLI also locates its policy from it. -/
 def permittedRuntimePrimitives : NameMap (List ExternEntry) :=
   ([
+    (`IO.monoMsNow, "lean_io_mono_ms_now"), -- Time a kernel check in concrete verify.
+    (`Lean.updateEnvAttributes, "lean_update_env_attributes"), -- Reached from finalizeImport's extension loading; concrete verify imports with loadExts false.
+    (`Lean.getNumBuiltinAttributes, "lean_get_num_attributes"), -- Reached from finalizeImport's extension loading; concrete verify imports with loadExts false.
+    (Name.num `_private.Lean.Environment 0 ++ `Lean.runInitAttrs, "lean_run_init_attrs"), -- Reached from finalizeImport's extension loading only; concrete verify imports with loadExts false, so no [init] runs.
+    (`Runtime.markPersistent, "lean_runtime_mark_persistent"), -- Mark the environment concrete verify imports persistent (finalizeImport).
+    (`Lean.CompactedRegion.read, "lean_compacted_region_read"), -- Read an .olean module (the library manifest and concrete verify's import).
     (`Array.emptyWithCapacity, "lean_mk_empty_array_with_capacity"), -- Allocate an empty array with reserved capacity.
     (`Array.get!Internal, "lean_array_get"), -- Read an array element or report a bounds error.
     (`Array.get!InternalBorrowed, "lean_array_get_borrowed"), -- Borrow an indexed element or report a bounds error.
@@ -55,7 +63,7 @@ def permittedRuntimePrimitives : NameMap (List ExternEntry) :=
     (`IO.Process.Child.wait, "lean_io_process_child_wait"), -- Wait for a spawned child and read its exit status.
     (`IO.Process.getPID, "lean_io_process_get_pid"), -- Read the current process ID for staging names.
     (`IO.Process.spawn, "lean_io_process_spawn"), -- Start the child job through AuthorizedJob.start.
-    (`IO.appPath, "lean_io_app_path"), -- Read the running executable path.
+    (`IO.appPath, "lean_io_app_path"), -- Read the running executable path (its bytes are the replay identity).
     (`IO.getEnv, "lean_io_getenv"), -- Read an inherited environment variable.
     (`IO.getStderr, "lean_get_stderr"), -- Obtain the standard error stream.
     (`IO.getStdin, "lean_get_stdin"), -- Obtain the standard input stream.

@@ -431,8 +431,7 @@ private def audit (moduleName : Name) (bin : String) (glibcStatic : Option FileP
   discard <| IO.ofExcept (walk env all worker startup)
   let (_, reachedFromMain) ← IO.ofExcept (walk env all worker #[`main])
   IO.ofExcept (checkCoverage reachedFromMain)
-  let allowlist := if moduleName == `Main then permittedRuntimePrimitives.erase `IO.appPath
-    else permittedRuntimePrimitives
+  let allowlist := permittedRuntimePrimitives
   let (inventory, _) ← IO.ofExcept (walk env all worker (project ++ startup) allowlist (scanBodies := true))
   IO.ofExcept (checkInventory inventory allowlist)
   writeAuditRecord exe (files ++ objects ++ linkFiles)
