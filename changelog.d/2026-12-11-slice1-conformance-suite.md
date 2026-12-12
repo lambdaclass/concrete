@@ -75,7 +75,8 @@ among `propext`, `Classical.choice` and `Quot.sound`, no other command reports a
 every other declaration has only those axioms, and the file matches, command by command, the
 judge's record of the unmutated control file against the unmutated workspace: every untargeted
 declaration has the kind, universe parameters, type and (theorems aside) value it has there and is
-added by a command declaring the same theorem, every declaration of the record that no targeted
+added by a command declaring the same theorem (a constant Lean generates on demand, such as a
+matcher's splitter, aside), every declaration of the record that no targeted
 command added is still an untargeted declaration whatever its name, and each target's statement
 is the record's unless the probe names it `--restated`. A failing diagnostic alone is never a kill. Two
 negative controls are not counted: a proposition Lean proves by induction whose `decide +kernel`
