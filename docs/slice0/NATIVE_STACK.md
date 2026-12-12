@@ -40,6 +40,12 @@ limit. Each keeps its definition and its proofs; the compiler runs a loop proved
 | `ConcreteSpec.NameTrie.lookupWithWork`, `insertWithWork` | one frame per bit (eight per byte of a name) | `lookupWithWorkTR`, `insertWithWorkTR` |
 | `ConcreteSpec.Core.SourcePath.scan` | one frame per `/` of the source path argument | `scanTR` |
 
+The two NameTrie forms are reached from admission's metering roots, so they are not bare
+accumulator loops: they walk the key through `WorkM.loop`, the reviewed constant-stack traversal,
+and charge each step as they take it, and the SSA metering audit
+(`scripts/checks/compiler/ssa_metering.lean`) scans them as the code that runs. Their `@[csimp]`
+theorems equate the whole `WorkM` value, cost included.
+
 `tests.sh` (`tests:token-length`) builds a program with a million-byte name and refuses a
 million-byte string, unterminated string, label and integer suffix, and a 120,000-byte path, all
 under a 2 MiB thread stack.
