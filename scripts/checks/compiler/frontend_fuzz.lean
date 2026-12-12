@@ -903,7 +903,7 @@ def runCase (o : Options) (runner : Option Runner) (s : State) (c : Case) :
         if let some p := p then
           report := report.disagree c.label p
           IO.println s!"DISAGREE {c.label}: {p}\n  source {hex c.source}"
-    | _ => pure ()
+    | _, _ => pure ()
   let (seen, freshNative) := addFeatures report.nativeFeatures nativeFeatures
   report := { report with nativeFeatures := seen }
   let elapsed := (← IO.monoMsNow) - start

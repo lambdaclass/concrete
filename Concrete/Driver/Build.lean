@@ -97,9 +97,9 @@ theorem stackPolicyRefusal_spec (settings : ConcreteSpec.Project.Manifest.Settin
 
 /-- Admit `source` and select the requested backends' registered outputs (both when `backend` is
 `none`). `target` runs only after the source phase, so a source refusal wins over installation and
-target failures. `onLoad` is told the loaded input once, before anything is admitted, so a CLI can
-render every later refusal against the source it read (`Refusal.renderIn`); it returns nothing the
-selection uses. A manifest that sets `[policy] max-stack-bytes` is refused after both phases
+target failures. `onLoad` is told the loaded input once, after loading and before the source limits
+and the source phase, so a CLI can render every later refusal against the source it read
+(`Refusal.renderIn`); it returns nothing the selection uses. A manifest that sets `[policy] max-stack-bytes` is refused after both phases
 (`stackPolicyRefusal`, the 2026-12-11 interim fail-closed ruling). Per the 2026-12-09 interim
 Coordinator Ruling, neither backend accepts or refuses a build on the basis of LCB's internal
 `planFrame` body-frame number alone, and `productionProfile.maxImageStackBytes` stays fixed at
