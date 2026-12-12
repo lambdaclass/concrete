@@ -43,7 +43,8 @@ present `Concrete.toml`. Controls change one byte sequence each:
 - an unsupported manifest pin, refused at the pin.
 
 `scripts/checks/compiler/frontend_fuzz.lean` is a seeded, bounded, Lean-only fuzz campaign in the
-`gates` shard of `tests.sh`. Its corpus grows by front-end features: token-kind pairs, each
+`gates` shard of `tests.sh`, compiled in its own workspace (`frontend_fuzz.toml`), since Lean's
+interpreter stops at its recursion limit below the nesting depths it runs. Its corpus grows by front-end features: token-kind pairs, each
 refusal rule with the token kind at its location, and outcome classes. It makes these comparisons
 on both routes:
 
@@ -61,6 +62,12 @@ the specification's observation.
 Size cases at nesting depth 200,000 and a one-MiB comment always run. Each has a variant that the
 parser refuses at its last byte. A depth of 1,000,000 overflows the linked parser's stack; it is
 recorded as the known case of the nesting-depth limit on `wip/slice0-audit-fixes`.
+
+The independent reference runs on files up to 16 KiB, and the Lean legs run the unchecked route
+on files up to 1,024 bytes. The second bound comes from a finding. On that route, the lowering
+past the front end takes time superlinear in the number of additions, and the SSA work limit does
+not bound it: 240 additions take 21 s, 481 take 356 s, against 0.5 s on the checked route. Each run
+records that case.
 
 A per-case deadline covers the native processes, and a hang is a check failure. Options that would
 wrap are refused. The planted acceptance of two-, three- and four-byte overlong UTF-8 is checked
