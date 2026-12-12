@@ -2205,7 +2205,13 @@ What is missing, with estimates (Lean lines unless stated):
    * LLVM: 230,440,799 heartbeats in 34 s;
    * LCB: 288,938,700 heartbeats in 54 s;
    * the whole command: 1 min 50 s, 9.7 GB peak;
-   * hashing the 1,640-module closure adds about 8 s to `concrete build`.
+   * hashing the 1,640-module closure adds about 8 s to `concrete build`;
+   * the controls take 11 min 17 s locally, with a 9.7 GB peak per `concrete verify`.
+
+   In CI run 48929053689 the round-3 controls did not finish within the 60-minute limit of the
+   `aarch64-macos` gates job. The `macos-15` runner has 7 GB of memory, and swapping is the
+   likely cause. The same controls finished in 5 minutes on `x86-64`. This is still open; it
+   needs a larger runner or a separate job for the controls.
 
    **Controls.** The controls (`scripts/checks/compiler/verify_controls.lean`, run by `tests.sh`
    in the `gates` shard) publish the answer program with `concrete build` and change one thing
