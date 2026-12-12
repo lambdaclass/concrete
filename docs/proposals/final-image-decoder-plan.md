@@ -532,14 +532,19 @@ Owed by the next round: items 2 and 3 of round 5's list, steps 1 to 5 above, and
    through the registry and exhibits the binding replay; its controls show the proved-stack claim
    unavailable (P_stack_provision is residual), a policy that suppresses stderr readiness or launch
    admission refused, and no claim on a target without a reference.
-   The production receipt checker `Receipt.checkReceipt` (sound: `Receipt.checkReceipt_sound`)
-   decides the registered run, the native plan, the plan's trace check and the replay over the
-   traced image. The census runs it on the native runner's real accepted builds of `answer.con` and
-   `zero.con`, which it accepts, and refuses at the replay the `zero` build with the
-   `answer` image linked and the `answer` build with the `trap` image linked;
-   `ConcreteChecks.NativeImage.ImageReceipt` proves the same verdicts for every accepted trace with
-   those images, with every conjunct but the replay holding, and the receipt checks refused when
-   only the registry or the evidence reader changes or the image has no stack demand.
+   The production receipt producer `Receipt.issue` gives a traced build's receipt and its
+   evidence, the certificate the linked image's bytes determine, whose digest the binding records;
+   the checker `Receipt.checkReceipt` (sound: `Receipt.checkReceipt_sound`) consumes both and
+   decides the registered run, the native plan, the plan's trace check, the evidence (the image's
+   certificate), the replay over the traced image and the receipt (the one the build and the
+   evidence determine). The census issues and checks the receipts of the native runner's real
+   accepted builds of `answer.con` and `zero.con`, which it accepts; refuses the `answer` build
+   with the `zero` build's receipt at the receipt and with corrupted evidence at the evidence; and
+   refuses at the replay the `zero` build with the `answer` image linked and the `answer` build
+   with the `trap` image linked. `ConcreteChecks.NativeImage.ImageReceipt` proves the same verdicts
+   for every accepted trace with those images, with every conjunct but the replay holding, the
+   receipt checks refused under the image's evidence reader for every other evidence digest, and
+   refused when only the registry changes or the image has no stack demand.
    Fidelity of the specification to a real Linux process is the residual premise
    `P_process_fidelity`, separate from `P_isa`; the R-0505 owner
    references the R-0754 row lists are re-pointed.

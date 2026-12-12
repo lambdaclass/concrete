@@ -84,20 +84,30 @@ def replayCheck (profile : ImageTheorem.Profile) (input : Stages.Input) (file : 
     | some cert, some program => claimChecks profile.maxImageStackBytes input bytes cert program
     | _, _ => false
 
+/-- The image of a file whose bytes agree with `bytes` has their length and reader. -/
+theorem ofByteArray_of_agree {file : ByteArray} {bytes : LEBytes}
+    (agree : ∀ i, file.data[i]? = bytes.get i) :
+    (LEBytes.ofByteArray file).length = bytes.length ∧ (LEBytes.ofByteArray file).get = bytes.get :=
+  ⟨by rw [← LEBytes.size_of_agree agree, ← LEBytes.size_of_agree fun i =>
+      (LEBytes.get_ofByteArray file i).symm],
+    funext fun i => (LEBytes.get_ofByteArray file i).trans (agree i)⟩
+
+/-- The certificate a file's bytes determine is the one `bytes` determine when they agree. -/
+theorem certificateOf_of_agree {file : ByteArray} {bytes : LEBytes}
+    (agree : ∀ i, file.data[i]? = bytes.get i) :
+    certificateOf (LEBytes.ofByteArray file) = certificateOf bytes := by
+  obtain ⟨hlen, hget⟩ := ofByteArray_of_agree agree
+  unfold certificateOf
+  rw [hlen, hget]
+
 /-- `replayCheck` with the certificate and program the bytes and the input determine. -/
 theorem replayCheck_eq {profile : ImageTheorem.Profile} {input : Stages.Input} {file : ByteArray}
     {bytes : LEBytes} (agree : ∀ i, file.data[i]? = bytes.get i) {cert : Certificate}
     {program : ConcreteSpec.Surface0.Program} (aarch64 : profile.target = .aarch64Linux)
     (derived : certificateOf bytes = some cert) (read : frontend input = some program) :
     replayCheck profile input file = claimChecks profile.maxImageStackBytes input bytes cert program := by
-  have hget : (LEBytes.ofByteArray file).get = bytes.get :=
-    funext fun i => (LEBytes.get_ofByteArray file i).trans (agree i)
-  have hlen : (LEBytes.ofByteArray file).length = bytes.length := by
-    rw [← LEBytes.size_of_agree agree, ← LEBytes.size_of_agree fun i =>
-      (LEBytes.get_ofByteArray file i).symm]
-  have hc : certificateOf (LEBytes.ofByteArray file) = certificateOf bytes := by
-    unfold certificateOf
-    rw [hlen, hget]
+  obtain ⟨hlen, hget⟩ := ofByteArray_of_agree agree
+  have hc := certificateOf_of_agree agree
   have hk : claimChecks profile.maxImageStackBytes input (LEBytes.ofByteArray file) cert program =
       claimChecks profile.maxImageStackBytes input bytes cert program := by
     unfold claimChecks check provisioned
@@ -105,6 +115,22 @@ theorem replayCheck_eq {profile : ImageTheorem.Profile} {input : Stages.Input} {
   unfold replayCheck
   simp only [hc, derived, read, aarch64, decide_true, Bool.true_and]
   exact hk
+
+/-- **An accepted replay check accepts the certificate the bytes determine**: the image's bytes
+determine a certificate (`certificateOf`) and `check` accepts it. -/
+theorem replayCheck_certificate {profile : ImageTheorem.Profile} {input : Stages.Input}
+    {file : ByteArray} (accepted : replayCheck profile input file = true) :
+    ∃ cert, certificateOf (LEBytes.ofByteArray file) = some cert ∧
+      check (LEBytes.ofByteArray file) cert = true := by
+  unfold replayCheck at accepted
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at accepted
+  obtain ⟨-, accepted⟩ := accepted
+  split at accepted
+  · next cert program derived read =>
+    unfold claimChecks at accepted
+    simp only [Bool.and_eq_true] at accepted
+    exact ⟨cert, derived, accepted.1.1.1⟩
+  · cases accepted
 
 /-- **The replay check is sound.** If `replayCheck` accepts the image for the input on a profile,
 the input's conditional-stack image-validated binding replays over the image through the verifier's

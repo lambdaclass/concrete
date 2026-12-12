@@ -43,11 +43,13 @@ structure BuildIdentity where
   normalized form, so a change of whitespace or comments is another manifest. The versioned wire
   format encodes `absent` as its own tag, distinct from every digest. -/
   manifest : Driver.Project.ManifestIdentity
+  deriving DecidableEq
 
 /-- A resolved tool pin and its actual effective argument vector. -/
 structure PinnedInvocation where
   invocation : ToolInvocation
   binary : Digest .tool
+  deriving DecidableEq
 
 /-- Evidence names fixed obligations instead of supplying its own proposition. -/
 inductive Obligation where
@@ -61,6 +63,7 @@ inductive EdgeEvidence where
   | kernelChecked (evidence : Digest .evidence)
   | driverAttested
   | openPremise (name : String)
+  deriving DecidableEq
 
 /-- A dependency node names its obligation, the evidence used at production, and the exact
 nodes on which the obligation depends. Canonical readers will validate the graph and its IDs. -/
@@ -69,6 +72,7 @@ structure EvidenceNode where
   obligation : Obligation
   evidence : EdgeEvidence
   dependencies : List Nat
+  deriving DecidableEq
 
 /-- LLVM evidence binds both tool inputs and their respective objects. -/
 structure LLVMInputs where
@@ -77,6 +81,7 @@ structure LLVMInputs where
   checkedCorrespondence : Digest .evidence
   componentObject : Digest .objectFile
   launcherObject : Digest .objectFile
+  deriving DecidableEq
 
 /-- LCB evidence refers to the actual in-process input and profile job, plus the precise
 runtime, site table, assembly and object inputs used by downstream tools. -/
@@ -93,11 +98,13 @@ structure LCBInputs where
   runtimeAssembly : Digest .assembly
   bodyObject : Digest .objectFile
   runtimeObject : Digest .objectFile
+  deriving DecidableEq
 
 /-- Backend-specific checked and attested inputs in the common pre-link schema. -/
 inductive BackendInputs where
   | llvm (inputs : LLVMInputs)
   | lcb (inputs : LCBInputs)
+  deriving DecidableEq
 
 /-- Layer (i), the exact accepted build up to the link operation. The evidence identifies
 local pass witnesses and the graph records checked and driver-attested handoffs. -/
@@ -114,6 +121,7 @@ structure PreLinkCertificate where
   /-- The claim the build recorded: the key, the claim's statement, the format and the evidence
   version, by which replay selects the instance and the codec (`Driver.selectClaim`). -/
   claim : Driver.ClaimId
+  deriving DecidableEq
 
 /-- Where `concrete build`'s checked route refused: in the source phase, which is the same at
 every profile and backend (`Driver.front_production`, `Driver.Failure.toRefusal_fromFront`), or
@@ -149,32 +157,38 @@ structure ExecutableNote where
 inductive ImageClaim where
   | conditionalStack
   | provedStack
+  deriving DecidableEq
 
 /-- The strength of the receipt's final-image correspondence. -/
 inductive ImageBinding where
   | driverAttested
   | imageValidated (claim : ImageClaim) (evidence : Digest .evidence)
+  deriving DecidableEq
 
 /-- A fact records its production status and the evidence nodes needed to re-evaluate current
 acceptance when a checker or assumption is revoked. -/
 inductive FactStatus where
   | established | conditional | refuted | notEstablished | notApplicable
+  deriving DecidableEq
 
 inductive FactJudgment where
   | sourceCorrespondence | birCorrespondence | llvmModuleCorrespondence
   | lcbAdapterCorrespondence | lcbProfileValidation | buildHandoffs
   | imageCorrespondence
+  deriving DecidableEq
 
 /-- A fact with its production status and its direct dependencies in the evidence graph. -/
 structure Fact where
   judgment : FactJudgment
   productionStatus : FactStatus
   dependencies : List Nat
+  deriving DecidableEq
 
 /-- An offline replay invocation in argument-vector form. -/
 structure ReplayCommand where
   invocation : PinnedInvocation
   workingDirectory : String
+  deriving DecidableEq
 
 /-- Layer (iii), the external receipt. The optional note and the final executable are hashed
 as separate payloads. Upstream inputs and pins remain accessible through the pre-link certificate.
@@ -191,6 +205,7 @@ structure Receipt where
   openPremises : List ExternalPremise
   executionTrust : List String
   replay : List ReplayCommand
+  deriving DecidableEq
 
 /-- The registered Slice 0 BIR carrier at `profile` (`Driver.Carriers.bir`). -/
 abbrev RegistryBIR (profile : Interfaces.Profile) :=
@@ -1555,9 +1570,11 @@ open Interfaces in
 /-- **Positive receipt replay at the shared selection.** The registered receipt's claim and
 profile select the build's instance and the registered codec, and pass the checks, for any input
 whose binding replays. The production receipt checker on a traced aarch64-linux build is
-`Concrete.NativeImage.Receipt.checkReceipt` (sound by `Receipt.checkReceipt_sound`); the census
-runs it on the native runner's real accepted traces, and `ConcreteChecks.NativeImage.ImageReceipt`
-proves it accepts every accepted trace of the `answer` run's plan whose image is the committed one. -/
+`Concrete.NativeImage.Receipt.checkReceipt` (sound by `Receipt.checkReceipt_sound`), which consumes
+the receipt and evidence `Receipt.issue` produces; the census runs both on the native runner's real
+accepted traces, and `ConcreteChecks.NativeImage.ImageReceipt` proves the checker accepts what the
+producer issues for every accepted trace of the `answer` run's plan whose image is the committed
+one. -/
 example (input : Stages.Input)
     {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 (Premises.RegistryLCBProfile sampleProfile)}
     (ran : Driver.carriers (Driver.production (Premises.RegistryLCBProfile sampleProfile))

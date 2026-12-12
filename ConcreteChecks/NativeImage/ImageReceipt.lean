@@ -2,49 +2,59 @@ import ConcreteChecks.NativeImage.ImageClaims
 import Concrete.NativeImage.Receipt
 
 /-!
-# The production receipt checker on aarch64-linux builds (R-0754, milestone 2)
+# The production receipt producer and checker on aarch64-linux builds (R-0754, milestone 2)
 
-The production receipt of a checked Slice 0 LCB build on aarch64-linux is `Receipt.receiptOf`, and
-its checker `Receipt.checkReceipt` (sound: `Receipt.checkReceipt_sound`, which gives the selected
-receipt checks `Certificate.SelectedReceiptChecks`). It refuses at the first of four steps that
-fails: the registered checked run of the input at the production profile, the native plan of its
-output, the plan's check of the trace (`Native.check`), and the replay of the binding over the image
-the trace records (`ImageReplay.replayCheck`).
+The production receipt of a checked Slice 0 LCB build on aarch64-linux and its evidence are what
+`Receipt.issue` produces, and `Receipt.checkReceipt` checks a receipt and its evidence (sound:
+`Receipt.checkReceipt_sound`, which gives the selected receipt checks
+`Certificate.SelectedReceiptChecks` under the linked image's evidence reader
+`Receipt.imageEvidence`). The checker refuses at the first step that fails: the registered checked
+run of the input at the production profile, the native plan of its output, the plan's check of the
+trace (`Native.check`), the evidence (the certificate the linked image's bytes determine), the
+replay of the binding over that image (`ImageReplay.replayCheck`), and the receipt (the one the
+build and the evidence determine).
 
 **The end-to-end control is the census.** `scripts/checks/compiler/native_image_census.lean`
 (`receiptControls`) runs the native runner's real builds of `tests/slice0/answer.con`,
 `tests/slice0/trap.con` and `tests/slice0/zero.con` under the pinned aarch64-linux policy,
 requires each accepted LCB trace to record the image its build wrote, requires the `answer` image
 to be byte-identical to the committed `tests/golden/native_image/aarch64-linux/answer-lcb.exe`
-(`ImageClaims.answerLcbFile`), and runs `checkReceipt` on the accepted traces: it accepts the
-`answer` and `zero` builds, and refuses exactly at the replay the `zero` build with its
-linked image replaced by the `answer` image and the `answer` build with the `trap` LCB image. The
-plan's trace check accepts those replacements, since the linker is an opaque tool
-(`P_build_orchestration`).
+(`ImageClaims.answerLcbFile`), issues the receipt and evidence of the `answer` and `zero` builds and
+checks them: it accepts both, and refuses the `answer` build checked with the `zero` build's receipt
+(a stale receipt) at the receipt, with corrupted evidence at the evidence, and refuses at the replay
+the `zero` build with its linked image replaced by the `answer` image and the `answer` build with
+the `trap` LCB image. The plan's trace check accepts those replacements, since the linker is an
+opaque tool (`P_build_orchestration`).
 
-**What the kernel proves of the same checker**, for every policy, stage directory, plan and trace
-(no trace is in the kernel; the census supplies the real one):
+**What the kernel proves of the same producer and checker**, for every policy, stage directory, plan
+and trace (no trace is in the kernel; the census supplies the real one):
 
 - `answer_accepted`: the registered run of `answerInput` succeeds (`answerRun`, kernel-evaluated),
-  and `checkReceipt` accepts every trace its native plan accepts whose image is the committed
-  `answer` LCB image: the replay check of that image is kernel-evaluated (`answer_replayCheck`).
+  and for every trace its native plan accepts whose image is the committed `answer` LCB image,
+  `issue` gives the build's receipt with the evidence `answerLcbCert` and `checkReceipt` accepts
+  them: the replay check of that image is kernel-evaluated (`answer_replayCheck`).
   `answerReceipt_selected` is `checkReceipt_sound` on it.
+- `staleReceipt_refused`: the same build checked with the receipt of any build of `zeroInput` is
+  refused at the receipt (their source digests differ).
+- `corruptedEvidence_refused`: the same build checked with `answerLcbCert` with its bound changed is
+  refused at the evidence.
+- `otherDigest_refused`: the receipt checks of a build with that image fail under the image's evidence
+  reader whenever the binding's evidence digest is not `answerLcbCert`'s.
 - `otherSource_refused`: `zeroInput` (`tests/slice0/zero.con`, which returns 0) has a
   successful registered run too (`zeroRun`); with the `answer` image linked, `checkReceipt`
-  refuses at the replay, every conjunct of the receipt checks other than the replay holds
-  (`Receipt.checks_iff_replay`), and the checks fail: the image's claim over the `zero`
+  refuses every receipt at the replay, every conjunct of the receipt checks other than the replay
+  holds (`Receipt.checks_iff_replay`), and the checks fail: the image's claim over the `zero`
   program would make the two programs' observations one (`exclusive`).
 - `trapImage_refused`: the `answer` source's build with the `trap` LCB image linked, likewise.
-- `undemanded_refused`, `unregistered_refused`, `refusedEvidence_refused`: the receipt checks fail
-  for an image whose bytes determine no stack demand, a registry without an aarch64-linux reference,
-  and an evidence reader that accepts nothing.
+- `undemanded_refused`, `unregistered_refused`: the receipt checks fail, under every evidence
+  reader and digest, for an image whose bytes determine no stack demand and for a registry without
+  an aarch64-linux reference.
 
 **What is not the production route.** The canonical codec (its encoders, digests and evidence
-format) does not exist yet (ISS-0160); `Receipt.receiptCodec`'s hash is the identity and its
-encoders are `Repr` renderings and constants, and the checker's evidence reader accepts exactly what
-holds (`Receipt.soundEvidence`), so the evidence digest binds nothing yet. The replay context's
-compiler and spec bytes and the certificate's checked frontend, BIR, adapter and profile evidence
-are placeholders (ISS-0157).
+format) does not exist yet (ISS-0160): `Receipt.receiptCodec`'s hash is the identity and the
+evidence's bytes are its certificate's `Repr` rendering, and the receipt and evidence pass between
+producer and checker as Lean values. The replay context's compiler and spec bytes and the
+certificate's checked frontend, BIR, adapter and profile evidence are placeholders (ISS-0157).
 -/
 
 namespace ConcreteChecks.NativeImage.ImageReceipt
@@ -52,7 +62,8 @@ namespace ConcreteChecks.NativeImage.ImageReceipt
 open Concrete Concrete.ImageTheorem Concrete.Certificate
 open Concrete.NativeImage Concrete.NativeImage.Arm64Claim
 open Concrete.NativeImage.Receipt
-open Concrete.NativeImage.ImageReplay (replayCheck replayCheck_eq claimChecks_eq referenceLaunch)
+open Concrete.NativeImage.ImageReplay
+  (replayCheck replayCheck_eq claimChecks_eq referenceLaunch certificateOf_of_agree)
 open Concrete.NativeImage.Arm64Process (Reads)
 open ConcreteChecks.NativeImage.ImageClaims
 open ConcreteChecks.NativeImage.Fixtures (aarch64Linux_answer_lcb aarch64Linux_trap_lcb)
@@ -169,41 +180,119 @@ theorem answer_trapImage_replayCheck (plan : Native.Plan) :
       trapLcb_provisioned]
   exact decide_eq_false trap_not_answer
 
+/-- The certificate the committed `answer` LCB image's bytes determine. -/
+theorem answerLcbFile_derived :
+    Arm64Check.certificateOf (Elf64.LEBytes.ofByteArray answerLcbFile) = some answerLcbCert :=
+  (certificateOf_of_agree (bytesOf_agree _)).trans CheckWitnesses.answerLcb_derived
+
+/-- The certificate the committed `trap` LCB image's bytes determine. -/
+theorem trapLcbFile_derived :
+    Arm64Check.certificateOf (Elf64.LEBytes.ofByteArray trapLcbFile) = some trapLcbCert :=
+  (certificateOf_of_agree (bytesOf_agree _)).trans CheckWitnesses.trapLcb_derived
+
 /-! ## The positive receipt -/
 
-/-- **The checker accepts the `answer` build.** The registered checked LCB run of `answerInput`
-succeeds, and for every policy, stage directory, plan of its output and trace the plan accepts
-whose image is the committed `answer` LCB image, `checkReceipt` accepts the trace. -/
+/-- **The producer and the checker accept the `answer` build.** The registered checked LCB run of
+`answerInput` succeeds, and for every policy, stage directory, plan of its output and trace the plan
+accepts whose image is the committed `answer` LCB image, `issue` gives the build's receipt with the
+evidence `answerLcbCert`, and `checkReceipt` accepts them. -/
 theorem answer_accepted :
     ∃ c, Driver.carriers (Driver.production lcbProfile) .checked answerInput.stageSource = .ok c ∧
       ∀ {policy : NativePolicy.Policy} {cwd : System.FilePath} {plan : Native.Plan} {trace : Native.Trace},
         Native.lcbPlan policy cwd c.output = .ok plan → Native.check plan trace = .ok () →
-        trace.lcbBuild.image = answerLcbFile → checkReceipt policy cwd answerInput trace = .ok () := by
+        trace.lcbBuild.image = answerLcbFile →
+        issue policy cwd answerInput trace =
+            .ok (receiptFor trace answerInput c plan answerLcbCert, answerLcbCert) ∧
+          checkReceipt policy cwd answerInput trace (receiptFor trace answerInput c plan answerLcbCert)
+            answerLcbCert = .ok () := by
   obtain ⟨c, ran⟩ := answerRun
   refine ⟨c, ran, fun planned accepted linked => ?_⟩
-  rw [checkReceipt_eq ran planned accepted, linked, answer_replayCheck]
-  rfl
+  have derived := linked ▸ answerLcbFile_derived
+  refine ⟨issue_eq ran planned accepted derived, ?_⟩
+  rw [checkReceipt_eq ran planned accepted derived, linked, answer_replayCheck]
+  simp only [↓reduceIte]
 
 /-- **The receipt of the `answer` build passes the selected checks**, through the checker
 (`checkReceipt_sound`): for every trace `answer_accepted` accepts, the claim and codec the
-certificate selects are the checked Slice 0 LCB instance's and the binding replays the image's
-conditional-stack claim over the program the registered frontend reads, under the verifier's
-reference registry and the sound evidence reader. -/
+certificate selects are the checked Slice 0 LCB instance's and the binding, whose evidence digest
+is `answerLcbCert`'s, replays the image's conditional-stack claim over the program the registered
+frontend reads, under the verifier's reference registry and the image's evidence reader. -/
 theorem answerReceipt_selected :
     ∃ c, Driver.carriers (Driver.production lcbProfile) .checked answerInput.stageSource = .ok c ∧
       ∀ {policy : NativePolicy.Policy} {cwd : System.FilePath} {plan : Native.Plan} {trace : Native.Trace},
         Native.lcbPlan policy cwd c.output = .ok plan → Native.check plan trace = .ok () →
         trace.lcbBuild.image = answerLcbFile →
-        SelectedReceiptChecks (slice := slice0) (receiptClaims soundEvidence) .checked
-          (receiptContext trace (receiptProfile plan).tools) nativeReference trace.tools noNote
-          answerInput none (receiptOf soundEvidence (receiptProfile plan) trace answerInput c.bir c.output)
+        SelectedReceiptChecks (slice := slice0) (receiptClaims (imageEvidence trace.lcbBuild.image))
+          .checked (receiptContext trace (receiptProfile plan).tools) nativeReference trace.tools noNote
+          answerInput none (receiptFor trace answerInput c plan answerLcbCert)
           c.bir c.output trace.lcbBuild trace.lcbBuild.image := by
   obtain ⟨c, ran, accepts⟩ := answer_accepted
   refine ⟨c, ran, fun planned accepted linked => ?_⟩
-  obtain ⟨c', ran', plan', planned', -, checks⟩ := checkReceipt_sound (accepts planned accepted linked)
+  obtain ⟨c', ran', plan', planned', -, -, -, -, checks⟩ :=
+    checkReceipt_sound (accepts planned accepted linked).2
   cases Except.ok.inj (ran.symm.trans ran')
   cases Except.ok.inj (planned.symm.trans planned')
   exact checks
+
+/-! ## The receipt and its evidence
+
+Each control changes one of the two things the checker consumes besides the trace: the receipt or
+the evidence. -/
+
+/-- The `zero` and `answer` sources differ. -/
+theorem zero_source_ne : zeroInput.source ≠ answerInput.source := by decide +kernel
+
+/-- **Stale receipt.** For the `answer` source's registered run, every plan of its output and every
+trace the plan accepts whose linked image is the committed `answer` LCB image, the checker with the
+build's evidence refuses at the receipt the receipt of any build of `zeroInput`, with any evidence:
+it records the `zero` source's digest. -/
+theorem staleReceipt_refused :
+    ∃ c, Driver.carriers (Driver.production lcbProfile) .checked answerInput.stageSource = .ok c ∧
+      ∀ {policy : NativePolicy.Policy} {cwd : System.FilePath} {plan : Native.Plan} {trace : Native.Trace},
+        Native.lcbPlan policy cwd c.output = .ok plan → Native.check plan trace = .ok () →
+        trace.lcbBuild.image = answerLcbFile →
+        ∀ (zc : Driver.Carriers slice0 lcbProfile) (zplan : Native.Plan) (ztrace : Native.Trace)
+          (zcert : Arm64Check.Certificate),
+          checkReceipt policy cwd answerInput trace (receiptFor ztrace zeroInput zc zplan zcert)
+            answerLcbCert = .error .receipt := by
+  obtain ⟨c, ran⟩ := answerRun
+  refine ⟨c, ran, fun {policy cwd plan trace} planned accepted linked zc zplan ztrace zcert => ?_⟩
+  have derived := linked ▸ answerLcbFile_derived
+  rw [checkReceipt_eq ran planned accepted derived, linked, answer_replayCheck]
+  have stale : receiptFor ztrace zeroInput zc zplan zcert ≠
+      receiptFor trace answerInput c plan answerLcbCert := fun same =>
+    zero_source_ne (congrArg (fun r : Receipt => r.certificate.identity.source.bytes) same)
+  simp only [stale, ↓reduceIte]
+
+/-- **Corrupted evidence.** For the same builds, the checker with the build's receipt and
+`answerLcbCert` with its bound changed refuses at the evidence: it is not the certificate the
+image's bytes determine. -/
+theorem corruptedEvidence_refused :
+    ∃ c, Driver.carriers (Driver.production lcbProfile) .checked answerInput.stageSource = .ok c ∧
+      ∀ {policy : NativePolicy.Policy} {cwd : System.FilePath} {plan : Native.Plan} {trace : Native.Trace},
+        Native.lcbPlan policy cwd c.output = .ok plan → Native.check plan trace = .ok () →
+        trace.lcbBuild.image = answerLcbFile →
+        checkReceipt policy cwd answerInput trace (receiptFor trace answerInput c plan answerLcbCert)
+          { answerLcbCert with bound := answerLcbCert.bound + 1 } = .error .evidence := by
+  obtain ⟨c, ran⟩ := answerRun
+  refine ⟨c, ran, fun {policy cwd plan trace} planned accepted linked => ?_⟩
+  refine checkReceipt_evidence ran planned accepted ?_ _
+  rw [linked, answerLcbFile_derived]
+  exact fun same => Nat.succ_ne_self _ (congrArg Arm64Check.Certificate.bound (Option.some.inj same)).symm
+
+/-- **Another digest.** The receipt checks of a build whose linked image is the committed `answer`
+LCB image fail under the image's evidence reader, for every run, plan and trace, when the binding's
+evidence digest is not `answerLcbCert`'s: the reader accepts only the digest of the certificate the
+image's bytes determine. -/
+theorem otherDigest_refused {plan : Native.Plan} {trace : Native.Trace}
+    {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbProfile} {d : Digest .evidence}
+    (linked : trace.lcbBuild.image = answerLcbFile) (other : d ≠ evidenceOf answerLcbCert) :
+    ¬ ChecksOf (imageEvidence trace.lcbBuild.image) nativeReference plan trace answerInput c d :=
+  fun checks => by
+    obtain ⟨-, _, -, _, -, cert, derived, -, digest⟩ := checks.2.2.2.2.2.2.2.2
+    rw [linked, answerLcbFile_derived] at derived
+    cases Option.some.inj derived
+    exact other digest
 
 /-! ## Single-change controls
 
@@ -273,24 +362,27 @@ theorem claim_of_replay {codec : Codec} {d : Digest .evidence} {profile : ImageT
   exact holds (anyViews _ rfl)
 
 /-- **Wrong source.** `zeroInput`'s registered run succeeds, and for every plan of its output and
-every trace the plan accepts whose linked image is the `answer` LCB image: the checker refuses at the
-replay, every conjunct of the receipt checks other than the replay holds, and the checks fail, since
-the image's claim over the `zero` program would make the two programs' observations one. -/
+every trace the plan accepts whose linked image is the `answer` LCB image: the checker refuses every
+receipt with the image's evidence at the replay, every conjunct of the receipt checks other than the
+replay holds, and the checks fail, since the image's claim over the `zero` program would make the
+two programs' observations one. -/
 theorem otherSource_refused :
     ∃ c, Driver.carriers (Driver.production lcbProfile) .checked zeroInput.stageSource = .ok c ∧
       ∀ {policy : NativePolicy.Policy} {cwd : System.FilePath} {plan : Native.Plan} {trace : Native.Trace},
         Native.lcbPlan policy cwd c.output = .ok plan → Native.check plan trace = .ok () →
         trace.lcbBuild.image = answerLcbFile →
-        checkReceipt policy cwd zeroInput trace = .error .replay ∧
-        (ReplayOf soundEvidence nativeReference plan trace zeroInput →
-          ChecksOf soundEvidence nativeReference plan trace zeroInput c) ∧
-        ¬ ChecksOf soundEvidence nativeReference plan trace zeroInput c := by
+        (∀ r, checkReceipt policy cwd zeroInput trace r answerLcbCert = .error .replay) ∧
+        ∀ evidence d, (ReplayOf evidence nativeReference plan trace zeroInput d →
+          ChecksOf evidence nativeReference plan trace zeroInput c d) ∧
+        ¬ ChecksOf evidence nativeReference plan trace zeroInput c d := by
   obtain ⟨c, ran⟩ := zeroRun
-  refine ⟨c, ran, fun {policy cwd plan trace} planned accepted linked => ⟨?_, ?_, fun checks => ?_⟩⟩
-  · rw [checkReceipt_eq ran planned accepted, linked, zero_answerImage_replayCheck]
+  refine ⟨c, ran, fun {policy cwd plan trace} planned accepted linked =>
+    ⟨fun r => ?_, fun evidence d => ⟨?_, fun checks => ?_⟩⟩⟩
+  · rw [checkReceipt_eq ran planned accepted (linked ▸ answerLcbFile_derived), linked,
+      zero_answerImage_replayCheck]
     rfl
-  · exact (checks_iff_replay soundEvidence nativeReference zeroInput ran planned accepted).mpr
-  · have replay := (checks_iff_replay soundEvidence nativeReference zeroInput ran planned accepted).mp
+  · exact (checks_iff_replay evidence nativeReference zeroInput ran planned accepted d).mpr
+  · have replay := (checks_iff_replay evidence nativeReference zeroInput ran planned accepted d).mp
       checks
     have claim := claim_of_replay rfl zero_source replay
     rw [linked] at claim
@@ -299,24 +391,26 @@ theorem otherSource_refused :
         (by change CheckWitnesses.answerLcbCert.window ≤ productionProfile.maxImageStackBytes; decide)) claim
 
 /-- **Wrong image.** For the `answer` source's registered run, every plan of its output and every
-trace the plan accepts whose linked image is the `trap` LCB image: the checker refuses at the replay,
-every conjunct other than the replay holds, and the checks fail, since that image's claim is over
-the `trap` program (`trapLcb_claim`). -/
+trace the plan accepts whose linked image is the `trap` LCB image: the checker refuses every receipt
+with the image's evidence at the replay, every conjunct other than the replay holds, and the checks
+fail, since that image's claim is over the `trap` program (`trapLcb_claim`). -/
 theorem trapImage_refused :
     ∃ c, Driver.carriers (Driver.production lcbProfile) .checked answerInput.stageSource = .ok c ∧
       ∀ {policy : NativePolicy.Policy} {cwd : System.FilePath} {plan : Native.Plan} {trace : Native.Trace},
         Native.lcbPlan policy cwd c.output = .ok plan → Native.check plan trace = .ok () →
         trace.lcbBuild.image = trapLcbFile →
-        checkReceipt policy cwd answerInput trace = .error .replay ∧
-        (ReplayOf soundEvidence nativeReference plan trace answerInput →
-          ChecksOf soundEvidence nativeReference plan trace answerInput c) ∧
-        ¬ ChecksOf soundEvidence nativeReference plan trace answerInput c := by
+        (∀ r, checkReceipt policy cwd answerInput trace r trapLcbCert = .error .replay) ∧
+        ∀ evidence d, (ReplayOf evidence nativeReference plan trace answerInput d →
+          ChecksOf evidence nativeReference plan trace answerInput c d) ∧
+        ¬ ChecksOf evidence nativeReference plan trace answerInput c d := by
   obtain ⟨c, ran⟩ := answerRun
-  refine ⟨c, ran, fun {policy cwd plan trace} planned accepted linked => ⟨?_, ?_, fun checks => ?_⟩⟩
-  · rw [checkReceipt_eq ran planned accepted, linked, answer_trapImage_replayCheck]
+  refine ⟨c, ran, fun {policy cwd plan trace} planned accepted linked =>
+    ⟨fun r => ?_, fun evidence d => ⟨?_, fun checks => ?_⟩⟩⟩
+  · rw [checkReceipt_eq ran planned accepted (linked ▸ trapLcbFile_derived), linked,
+      answer_trapImage_replayCheck]
     rfl
-  · exact (checks_iff_replay soundEvidence nativeReference answerInput ran planned accepted).mpr
-  · have replay := (checks_iff_replay soundEvidence nativeReference answerInput ran planned accepted).mp
+  · exact (checks_iff_replay evidence nativeReference answerInput ran planned accepted d).mpr
+  · have replay := (checks_iff_replay evidence nativeReference answerInput ran planned accepted d).mp
       checks
     have claim := claim_of_replay rfl answer_source replay
     rw [linked] at claim
@@ -329,14 +423,15 @@ byte for byte. -/
 def svcFile : ByteArray := bytesOf CheckWitnesses.svcImage
 
 /-- **An image without a demand.** The receipt of a build of the `answer` source whose linked image
-is the planted-`svc` image is refused, for every run, plan and trace: its bytes determine no stack
-demand (`CheckWitnesses.svc_no_demand`), and the claim needs one. -/
+is the planted-`svc` image is refused, for every run, plan, trace, evidence reader and digest: its
+bytes determine no stack demand (`CheckWitnesses.svc_no_demand`), and the claim needs one. -/
 theorem undemanded_refused {plan : Native.Plan} {trace : Native.Trace}
     {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbProfile}
+    {evidence : Digest .evidence → Prop → Prop} {d : Digest .evidence}
     (linked : trace.lcbBuild.image = svcFile) :
-    ¬ ChecksOf soundEvidence nativeReference plan trace answerInput c := by
+    ¬ ChecksOf evidence nativeReference plan trace answerInput c d := by
   intro checks
-  have replay : ReplayOf soundEvidence nativeReference plan trace answerInput := checks.2.2.2.2.2.2.2.2
+  have replay : ReplayOf evidence nativeReference plan trace answerInput d := checks.2.2.2.2.2.2.2.2
   have claim := claim_of_replay rfl answer_source replay
   rw [linked] at claim
   obtain ⟨-, stack, demand, -⟩ := claim
@@ -347,21 +442,14 @@ theorem undemanded_refused {plan : Native.Plan} {trace : Native.Trace}
   cases demand
 
 /-- **Unregistered target.** `answerReceipt_selected`'s receipt with only the registry changed to one
-with no reference for aarch64-linux is refused, for every run, plan and trace. -/
+with no reference for aarch64-linux is refused, for every run, plan, trace, evidence reader and
+digest. -/
 theorem unregistered_refused {plan : Native.Plan} {trace : Native.Trace}
-    {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbProfile} :
-    ¬ ChecksOf soundEvidence (fun _ => none) plan trace answerInput c :=
+    {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbProfile}
+    {evidence : Digest .evidence → Prop → Prop} {d : Digest .evidence} :
+    ¬ ChecksOf evidence (fun _ => none) plan trace answerInput c d :=
   fun checks => by
     obtain ⟨-, -, -, ⟨_, found, -⟩, -⟩ := checks.2.2.2.2.2.2.2.2
     cases found
-
-/-- **Refused evidence.** `answerReceipt_selected`'s receipt with only the evidence reader changed to
-one that accepts nothing is refused, for every run, plan and trace. -/
-theorem refusedEvidence_refused {plan : Native.Plan} {trace : Native.Trace}
-    {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbProfile} :
-    ¬ ChecksOf (fun _ _ => False) nativeReference plan trace answerInput c :=
-  fun checks => by
-    obtain ⟨-, _, -, _, accepted⟩ := checks.2.2.2.2.2.2.2.2
-    exact accepted
 
 end ConcreteChecks.NativeImage.ImageReceipt

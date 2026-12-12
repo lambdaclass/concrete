@@ -80,20 +80,28 @@ source's; uniqueness of the reading is derived.
 registered frontend. An image-validated receipt binding now replays its claim through the
 registry (`Certificate.ImageBindingReplays`, checked by `RegistryReceiptChecks` at a Slice 0
 selection only), and a replayed claim gives the image step's source-to-image correspondence
-(`Premises.SourceImageObservations`). The production receipt of a traced aarch64-linux LCB build is `Receipt.receiptOf`, and its
-checker `Receipt.checkReceipt` decides the registered checked run of the input, the native plan of
-its output, the plan's check of the trace and the binding's replay over the image the trace records
-(`ImageReplay.replayCheck`, from the image's bytes); `Receipt.checkReceipt_sound` gives the selected
-receipt checks from its acceptance, with a codec whose evidence reader accepts only what holds (the
-canonical codec is ISS-0160's). Every conjunct but the replay holds for every accepted trace
-(`Receipt.checks_iff_replay`). The opcode census runs the checker on the native runner's real
-accepted builds under the pinned aarch64-linux policy: it accepts the builds of `answer.con` and
-`zero.con`, and refuses at the replay the `zero` build with the `answer` image linked and
-the `answer` build with the `trap` image linked. The kernel proves the same of the checker for
-every accepted trace with those images (`ImageReceipt.answer_accepted`, `otherSource_refused`,
-`trapImage_refused`, where every other conjunct holds), and the receipt checks fail for an image
-with no stack demand, a registry without the reference, or an evidence reader that accepts
-nothing.
+(`Premises.SourceImageObservations`). The production receipt producer `Receipt.issue` gives a
+traced aarch64-linux LCB build's receipt and its evidence: the certificate the linked image's bytes
+determine (`Arm64Check.certificateOf`), whose digest the image-validated binding records. The
+checker `Receipt.checkReceipt` consumes the receipt and the evidence and decides the registered
+checked run of the input, the native plan of its output, the plan's check of the trace, that the
+evidence is the image's certificate, the binding's replay over the image the trace records
+(`ImageReplay.replayCheck`, from the image's bytes), and that the receipt is the one the build and
+the evidence determine; `Receipt.checkReceipt_sound` gives the selected receipt checks from its
+acceptance under the image's evidence reader (`Receipt.imageEvidence`, which accepts only the digest
+of the certificate the image's bytes determine and `check` accepts; the canonical codec is
+ISS-0160's). Every conjunct but the replay holds for every accepted trace
+(`Receipt.checks_iff_replay`). The opcode census issues and checks the receipts of the native
+runner's real accepted builds under the pinned aarch64-linux policy: it accepts the builds of
+`answer.con` and `zero.con`; refuses the `answer` build with the `zero` build's receipt (stale) at
+the receipt and with its evidence's bound changed (corrupted) at the evidence; and refuses at the
+replay the `zero` build with the `answer` image linked and the `answer` build with the `trap` image
+linked. The kernel proves the same of the producer and checker for every accepted trace with those
+images (`ImageReceipt.answer_accepted`, `staleReceipt_refused`, `corruptedEvidence_refused`,
+`otherSource_refused`, `trapImage_refused`, where every other conjunct holds), and the receipt
+checks fail under the image's evidence reader for every other evidence digest
+(`otherDigest_refused`), for an image with no stack demand, and for a registry without the
+reference.
 
 `Slice0EndToEnd.registered_returnWords` proves that every reachable return of a registered LCB
 output's body returns a success word or an index into the diagnostic table its runtime renders

@@ -183,7 +183,7 @@ structure Profile where
   maxImageStackBytes : Nat
   maxSSAWork : Nat
   tools : List ToolInvocation
-  deriving Repr
+  deriving DecidableEq, Repr
 
 /-- The build identity check compares this kernel-reducible pin to Lake's declared
 and resolved revisions. Handoffs also check the imported backend compiler identity. -/
