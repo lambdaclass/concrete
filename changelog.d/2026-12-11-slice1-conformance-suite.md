@@ -73,12 +73,15 @@ depending on `sorryAx`), its statement elaborates to `@Eq Bool P true` with `P` 
 negation is a theorem whose type is exactly `@Eq Bool P false` for that `P` and whose axioms are
 among `propext`, `Classical.choice` and `Quot.sound`, no other command reports an error,
 every other declaration has only those axioms, and the file matches, command by command, the
-judge's record of the unmutated control file against the unmutated workspace: every untargeted
-declaration has the kind, universe parameters, type and (theorems aside) value it has there and is
-added by a command declaring the same theorem (a constant Lean generates on demand, such as a
-matcher's splitter, aside), every declaration of the record that no targeted
-command added is still an untargeted declaration whatever its name, and each target's statement
-is the record's unless the probe names it `--restated`. A failing diagnostic alone is never a kill. Two
+judge's record of the unmutated control file against the unmutated workspace: every declaration
+but a targeted theorem and the constants Lean generates for a targeted command, a targeted
+theorem's `where` declaration included, has the kind, universe parameters, type and (theorems
+aside) value it has there and, when the file wrote it, is added by a command with the same owner
+(the theorem the command declares, else the least name it wrote). A command wrote a constant when
+Lean gave it a declaration range, whatever its name; what Lean generates (an equation lemma, a
+matcher, its splitter) has none. Every such declaration of the record is still in the file
+whatever its name, and each target's statement is the record's unless the probe names it
+`--restated`; a statement's auxiliary constants are compared through their own helpers too. A failing diagnostic alone is never a kill. Two
 negative controls are not counted: a proposition Lean proves by induction whose `decide +kernel`
 gives the kernel's application mismatch, and a true conclusion, with `:=` and `by` on separate
 lines, whose proof's `have` reads the mutated definition (the round-7 review's layout); that
@@ -90,7 +93,13 @@ alone refuses each. Against the record of their own unmutated file, the round-9 
 reproducers are refused for exactly their reasons: a statement whose elaboration reads whether the
 negation exists, proved as `false = false`, and an untargeted theorem `target.unrelated`, declared
 by its own command, deleted. Keeping that theorem is accepted, and the same file without
-`--restated` is refused for its changed statement. The judge reads `-D` options as `lean` does: an
+`--restated` is refused for its changed statement. The round-10 review's reproducer, an untargeted
+theorem `target._unrelated` replaced by a `where` declaration of the target with another type, is
+refused for both its changed type and its changed command; so are a changed `where` declaration of
+a target and a definition moved into a `mutual` block, and a kept `where` declaration is
+accepted. The harness names each record by a digest of its file and publishes it by linking a
+complete temporary file into place, never over another; a control runs two keys' lookups at once
+and checks each keeps its own file. The judge reads `-D` options as `lean` does: an
 unregistered option, a value of the wrong type and an option given twice are refused, and so is a
 `weak.` option, which `lean` would drop.
 `source_mutants_first_refusal` gives each source mutant's `FirstApplicableRefusal` citing its rule.

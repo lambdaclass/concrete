@@ -200,7 +200,11 @@ declaration with the judge's record of the unmutated control file. Round 10 judg
 its negation against one elaboration of its statement, made before both; compared the record
 command by command rather than by name prefix, a target's statement included; and moved the
 evidence record format to `5` (the merge's boolean value and clause-value refusal change the
-manifest codecs). Status is given against this branch.
+manifest codecs). Round 11 compared every declaration the control file writes, a targeted
+theorem's `where` declarations included, telling a written declaration from a generated one by its
+declaration range rather than its name, owned every command by what it writes, and keyed the
+harness's records by a digest of their file, published without replacing another. Status is given
+against this branch.
 
 1. This plan. Done.
 2. Retire per-table schema revisions (F1). Done (`a5940c5f`, with the driver correction `06720c50`).

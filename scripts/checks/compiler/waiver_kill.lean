@@ -21,9 +21,9 @@ command before it, in its scope), with an empty message log, under the theorem's
 command elaborates it. Both judgements below compare an elaborated type with this one expression,
 structurally: the control's declared theorem's type and its twin's type. A statement whose
 elaboration depends on the twin's presence (the round-9 review's reproducer) cannot make the twin's
-proposition stand in for it. An auxiliary constant the expression uses that its elaboration added
-(a `match` statement's matcher) must be the same declaration in the command's environment and, with
-a reference, in the reference.
+proposition stand in for it. Each auxiliary constant the expression depends on that its
+elaboration added (a `match` statement's matcher, and through its value the matcher's own helpers)
+must be the same declaration in the command's environment and, with a reference, in the reference.
 
 Each targeted control's negation twin `theorem NAME.negation : P = false := BODY` (the statement's
 syntax `P` and the proof's syntax `BODY` reused unchanged) is elaborated in isolation: from the
@@ -45,31 +45,38 @@ A targeted control is refuted when
 The kernel then has a proof that `P` is `false`, so `P = true` fails for that reason.
 
 `--record PATH` takes no targets: when the judge accepts the file it writes the constants the file
-added, with its imports, to `PATH` (an `.olean`-format module record), and for each constant its
-command's owner: the full name of the theorem that command declares, or none when it declares no
-theorem (an entry of the record's module data). This is the unmutated
-module's record: its run against the unmutated workspace. Lake's own `.olean` is not the reference:
-Lake elaborates with `Elab.async` and the judge without it, and the unmutated control modules'
-`.olean` files hold `_proof_` and matcher constants that the judge's elaboration of the same
-source does not.
+added, with its imports, to `PATH` (an `.olean`-format module record), with two entries of the
+record's module data: each constant's command's owner, and the constants the file wrote. A command
+wrote a constant when Lean gave it a declaration range, as it does every declaration a command
+writes, a `where` or `let rec` declaration included; what Lean generates (an equation lemma, a
+matcher, its splitter, an auxiliary `_proof_`) has none, whatever its name. A command's owner is the
+full name of the theorem it declares, else the least name (as text) of the constants it wrote, else
+none. This is the unmutated module's record: its run against the unmutated workspace. Lake's own
+`.olean` is not the reference: Lake elaborates with `Elab.async` and the judge without it, and the
+unmutated control modules' `.olean` files hold `_proof_` and matcher constants that the judge's
+elaboration of the same source does not.
 With `--reference PATH` (such a record), the file is compared with the reference command by
-command. The untargeted constants are those the file adds except those the targeted controls'
-commands add. Each must be in the reference with the same kind, universe parameters and type, and,
-unless it is a theorem, the same value (theorems are compared by statement: a proof may unfold a
-mutated definition), and, unless Lean generates it (`generated`: a reserved name, such as an
-equation lemma, or an internal detail, such as a matcher's splitter, which whichever command first
-needs it adds), added by a command with the same owner as there. Every constant of the reference
-that a targeted control's command did not add there (its owner is not a target) must be a constant
-of the file, untargeted unless Lean generates it, unless Lean reserves its name: a deleted
-declaration is refused whatever its name. Each targeted control's statement must be the type of
-the reference's theorem of that name, except for the targets named by `--restated`, whose
-statement the file changes on purpose: theirs must differ from it. The reference must import
-exactly what the file's header imports.
+command. Exempt are only the targeted theorems (judged by their statements below) and the
+constants a targeted control's command generated, in the file and, if the reference has them, in
+the reference: the generated constants of a proof that now fails are not the reference's. Every
+other constant the file adds, a targeted control's `where` declaration included, must be the
+reference's constant of that name with the same kind, universe parameters and type, and, unless
+it is a theorem, the same value (theorems are compared by statement: a proof may unfold a mutated
+definition), and, when written, added by a command with the same owner as there (a generated
+constant is added by whichever command first needs it). Every constant of the reference but a
+targeted theorem and a targeted control's generated ones must be a constant of the file, unless
+Lean reserves its name and generated it: a deleted declaration is refused whatever its name. So a
+declaration the file writes outside a targeted theorem cannot change, move or vanish, even into a
+targeted control's command. Each targeted control's statement must be the type of the reference's
+theorem of that name, except for the targets named by `--restated`, whose statement the file
+changes on purpose: theirs must differ from it. The reference must import exactly what the file's
+header imports.
 
 Exit 0: every targeted control is refuted (with no targets: the file reports no error), no command
 but the targeted ones reports an error, every untargeted declaration depends on no axiom outside
 those three, and, with a reference, the file matches it command by command as above. Exit 3: the
 file elaborates but some control is not refuted, or something else fails; each reason is printed.
+Each refuted target is printed only on exit 0.
 Exit 2: the judge cannot read its input (an unreadable file or reference, a record with targets,
 a header that does not import, a malformed option, a target that is not exactly one such
 theorem, a restated theorem that is not a target or is named twice, `--restated` without a
@@ -215,49 +222,62 @@ def untargeted (controls : NameSet) : CommandElabM (Array String) := do
         failures := failures.push s!"{name} depends on {axioms.toList}"
   return failures
 
-/-- Whether Lean generates the constant `name` rather than a command writing it: a name Lean
-reserves (realized on demand, such as an equation lemma) or an internal detail (a component
-starting with `_`, or a matcher or auxiliary proof, such as a matcher's splitter's
-`_sparseCasesOn_1`), which whichever command first needs it adds. A private name is judged by its
-name without the private prefix. -/
-def generated (env : Environment) (name : Name) : Bool :=
-  isReservedName env name || (privateToUserName name).isInternalDetail
+/-- Whether a command wrote the constant `name`, rather than Lean generating it: Lean gives every
+declaration a command writes a declaration range, a `where` or `let rec` declaration included (an
+inductive type's recursor, `casesOn` and `noConfusion` have their type's), and none to what it
+generates (an equation lemma, a matcher, its splitter and their `_sparseCasesOn_` helpers, an
+auxiliary `_proof_`), which whichever command first needs it adds. Decided by provenance, not by
+name: a written declaration whose name starts with `_` is written. -/
+def written (name : Name) : CommandElabM Bool := return (← findDeclarationRanges? name).isSome
 
-/-- A record: the constants a file added, each with its command's owner (the full name of the
-theorem the command declares, `.anonymous` for a command that declares no theorem). -/
+/-- A record: the constants a file added, each with its command's owner (`owner`), and those the
+file wrote (`written`). -/
 structure Record where
   constants : Array ConstantInfo
   owners : NameMap Name
+  written : NameSet
 
-/-- The owner of the constant `name` in `owners`: `.anonymous` when no theorem's command added it. -/
+/-- The owner of the constant `name` in `owners`: `.anonymous` when no command that writes a
+declaration added it. -/
 def ownerIn (owners : NameMap Name) (name : Name) : Name := (owners.find? name).getD .anonymous
 
 /-- The failures of comparing the file with the reference module's record `reference`, command by
 command: `controls` are the constants the targeted controls' commands added, `owners` each added
-constant's owner in the file, `statements` the targeted controls' statements, and `restated` the
-targets whose statement the file changes on purpose. -/
-def compare (reference : Record) (owners : NameMap Name) (controls : NameSet)
+constant's owner in the file, `written` the constants the file wrote, `statements` the targeted
+controls' statements, and `restated` the targets whose statement the file changes on purpose.
+
+Only a targeted theorem and its command's generated constants (unwritten in the file, and in the
+reference absent or generated by a targeted control's command too) are exempt: the generated
+constants of a proof that fails are not the reference's. Every other constant the file adds, a
+targeted command's `where` declaration included, must be the reference's constant of that name,
+the same declaration, and, when written, added by a command with the same owner. Every constant of
+the reference but a targeted theorem and a targeted command's generated ones must be in the file,
+unless Lean reserves its name and generated it. -/
+def compare (reference : Record) (owners : NameMap Name) (written : NameSet) (controls : NameSet)
     (statements : Array Statement) (restated : List Name) : CommandElabM (Array String) := do
   let env ← getEnv
   let mine := env.constants.map₂
   let theirs : NameMap ConstantInfo := reference.constants.foldl (fun m c => m.insert c.name c) {}
   let targets : NameSet := statements.foldl (fun s t => s.insert t.full) {}
+  -- A constant a targeted control's command generated in the reference.
+  let internal (name : Name) :=
+    targets.contains (ownerIn reference.owners name) && !reference.written.contains name
   let mut failures := #[]
   for (name, info) in mine.toList do
-    unless controls.contains name do
+    let exempt := targets.contains name ||
+      (controls.contains name && !written.contains name && (!theirs.contains name || internal name))
+    unless exempt do
       match theirs.find? name with
       | none => failures := failures.push s!"{name} is not in the reference"
       | some ref =>
         unless sameDeclaration info ref do
           failures := failures.push s!"{name} does not elaborate as in the reference"
-        unless generated env name || ownerIn owners name == ownerIn reference.owners name do
+        if written.contains name && ownerIn owners name != ownerIn reference.owners name then
           failures := failures.push s!"{name} is added by another command than in the reference"
   for c in reference.constants do
-    unless targets.contains (ownerIn reference.owners c.name) || isReservedName env c.name do
-      if !mine.contains c.name then
-        failures := failures.push s!"{c.name} of the reference is missing"
-      else if controls.contains c.name && !generated env c.name then
-        failures := failures.push s!"{c.name} of the reference is added by a targeted control"
+    unless targets.contains c.name || internal c.name || mine.contains c.name ||
+        (isReservedName env c.name && !reference.written.contains c.name) do
+      failures := failures.push s!"{c.name} of the reference is missing"
   for s in statements do
     match theirs.find? s.full, restated.contains s.short with
     | none, _ => failures := failures.push s!"{s.short}: its theorem is not in the reference"
@@ -288,7 +308,8 @@ def parseOption (opts : Options) (arg : String) : IO Options := do
 
 /-- What elaborating the file found: the failures, the names the targeted controls' commands
 added, the targeted theorems met, in order, their statements, those refuted, each added constant's
-owner, the constants the file added, and every message. -/
+owner, the added constants the file wrote (`written`), the constants the file added, and every
+message. -/
 structure Outcome where
   failures : Array String := #[]
   controls : NameSet := {}
@@ -296,12 +317,29 @@ structure Outcome where
   statements : Array Statement := #[]
   refuted : Array Name := #[]
   owners : NameMap Name := {}
+  written : NameSet := {}
   constants : Array ConstantInfo := #[]
   log : MessageLog := {}
 
 /-- The names of the constants `env` has that `before` does not. -/
 def addedSince (before : NameSet) (env : Environment) : List Name :=
   env.constants.map₂.toList.filterMap fun (n, _) => if before.contains n then none else some n
+
+/-- The constants `stated` has and `start` does not that the expression `e` uses, directly or
+through such a constant's type or value (a matcher's own `_sparseCasesOn_` helper included): the
+auxiliary constants a statement's elaboration added that its expression depends on. -/
+partial def auxiliariesOf (start stated : Environment) (e : Expr) : Array ConstantInfo :=
+  let rec go (pending : List Name) (seen : NameSet) (found : Array ConstantInfo) :=
+    match pending with
+    | [] => found
+    | n :: rest =>
+      if seen.contains n || start.contains n then go rest seen found
+      else match stated.find? n with
+        | none => go rest (seen.insert n) found
+        | some info =>
+          let uses := info.type.getUsedConstants ++ (info.value?.map (·.getUsedConstants)).getD #[]
+          go (uses.toList ++ rest) (seen.insert n) (found.push info)
+  go e.getUsedConstants.toList {} #[]
 
 /-- Elaborate the rest of the file command by command. A targeted control's statement is
 elaborated once, in the state its command starts from, then discarded; the control is judged
@@ -317,9 +355,7 @@ partial def walk (ctx : Parser.InputContext) (targets : List Name) (out : Outcom
                  openDecls := scope.openDecls }
   let (cmd, ps, parsed) := Parser.parseCommand ctx pmctx (← Frontend.getParserState) {}
   Frontend.setParserState ps
-  let owner := match theoremName? cmd with
-    | some short => scope.currNamespace ++ short
-    | none => .anonymous
+  let theoremOwner := (theoremName? cmd).map (scope.currNamespace ++ ·)
   let target := (theoremName? cmd).filter targets.contains
   -- A targeted control's statement, elaborated before its command and its twin, then discarded.
   let control ← target.mapM fun short => do
@@ -333,9 +369,8 @@ partial def walk (ctx : Parser.InputContext) (targets : List Name) (out : Outcom
     let stated ← Frontend.getCommandState
     Frontend.setCommandState start
     let positive := positive.map fun e =>
-      let auxiliaries := e.getUsedConstants.filterMap fun n =>
-        if start.env.contains n then none else stated.env.find? n
-      ({ short, full := owner, expr := e, auxiliaries } : Statement)
+      ({ short, full := theoremOwner.getD short, expr := e,
+         auxiliaries := auxiliariesOf start.env stated.env e } : Statement)
     pure (c, positive, stated)
   -- `elabCommandTopLevel` starts each command with an empty message log.
   Frontend.elabCommandAtFrontend cmd
@@ -344,9 +379,14 @@ partial def walk (ctx : Parser.InputContext) (targets : List Name) (out : Outcom
   -- to judge the control or its twin is kept.
   let after ← Frontend.getCommandState
   let added := addedSince namesBefore after.env
+  let wrote ← Frontend.runCommandElabM (added.filterM written)
+  -- The command's owner: the theorem it declares, else the least name it wrote.
+  let owner := theoremOwner.getD
+    ((wrote.toArray.qsort (·.toString < ·.toString))[0]?.getD .anonymous)
   let mut out := { out with
     log := out.log ++ parsed ++ after.messages
-    owners := added.foldl (fun m n => m.insert n owner) out.owners }
+    owners := added.foldl (fun m n => m.insert n owner) out.owners
+    written := wrote.foldl (·.insert ·) out.written }
   match control with
   | some (c, positive, stated) =>
     let (failures, twinLog, statements) ← match positive with
@@ -415,9 +455,12 @@ def arguments (args : List String) : IO Arguments := do
 /-- The name of a record's ownership entry. -/
 def ownersEntry : Name := `WaiverKill.owners
 
-/-- A record's module data: the constants with the file's imports, and each constant's owner as the
-entry `ownersEntry` (pairs of names, stored as `EnvExtensionEntry` values as Lean's own extensions
-store their entries). -/
+/-- The name of a record's entry of the constants the file wrote. -/
+def writtenEntry : Name := `WaiverKill.written
+
+/-- A record's module data: the constants with the file's imports, each constant's owner as the
+entry `ownersEntry` (pairs of names) and the written constants' names as the entry `writtenEntry`,
+stored as `EnvExtensionEntry` values as Lean's own extensions store their entries. -/
 unsafe def recordData (imports : Array Import) (r : Record) : ModuleData :=
   { isModule := false
     imports
@@ -425,16 +468,25 @@ unsafe def recordData (imports : Array Import) (r : Record) : ModuleData :=
     constants := r.constants
     extraConstNames := #[]
     entries := #[(ownersEntry, r.constants.map fun c =>
-      unsafeCast ((c.name, ownerIn r.owners c.name) : Name × Name))] }
+        unsafeCast ((c.name, ownerIn r.owners c.name) : Name × Name)),
+      (writtenEntry, (r.constants.filter (r.written.contains ·.name)).map fun c =>
+        unsafeCast c.name)] }
 
 /-- The record `recordData` wrote, read back from its module data, or why it cannot be. -/
 unsafe def recordOf (data : ModuleData) : Except String Record := do
   let [(_, entries)] := (data.entries.filter (·.1 == ownersEntry)).toList
     | .error "it has no ownership entry"
+  let [(_, wrote)] := (data.entries.filter (·.1 == writtenEntry)).toList
+    | .error "it has no entry of the written constants"
+  unless data.entries.size == 2 do .error "it has entries other than ownership and written"
   let pairs : Array (Name × Name) := entries.map unsafeCast
   unless pairs.map (·.1) == data.constNames && data.constNames == data.constants.map (·.name) do
     .error "its ownership entry does not list its constants"
-  return { constants := data.constants, owners := pairs.foldl (fun m (n, o) => m.insert n o) {} }
+  let names : Array Name := wrote.map unsafeCast
+  unless names == data.constNames.filter names.contains do
+    .error "its written entry is not a sublist of its constants"
+  return { constants := data.constants, owners := pairs.foldl (fun m (n, o) => m.insert n o) {}
+           written := names.foldl (·.insert ·) {} }
 
 end WaiverKill
 
@@ -468,22 +520,23 @@ unsafe def main (args : List String) : IO UInt32 := do
         let others ← Frontend.runCommandElabM (untargeted out.controls)
         let differences ← match reference with
           | some r => Frontend.runCommandElabM <|
-              WaiverKill.compare r out.owners out.controls out.statements a.restated
+              WaiverKill.compare r out.owners out.written out.controls out.statements a.restated
           | none => pure #[]
         let constants := (← Frontend.getCommandState).env.constants.map₂.toList.toArray.map (·.2)
         return { out with failures := out.failures ++ others ++ differences, constants }).run
           { inputCtx := ctx } |>.run
       { commandState := Command.mkState env messages opts, parserState, cmdPos := parserState.pos }
     for m in out.log.toList do IO.print (← m.toString (includeEndPos := true))
-    for name in out.refuted do IO.println s!"waiver_kill: {name}: fails as written; its negation holds"
     let sort (names : List Name) := names.mergeSort (·.toString ≤ ·.toString)
     unless sort out.found.toList == sort a.targets do
       unreadable s!"expected one theorem of each target {a.targets}, found {out.found}"
     for f in out.failures do IO.println s!"waiver_kill: not refuted: {f}"
     if !out.failures.isEmpty then return 3
+    for name in out.refuted do IO.println s!"waiver_kill: {name}: fails as written; its negation holds"
     if let some path := a.record then
       saveModuleData path `WaiverKillProbe
-        (recordData env.header.imports { constants := out.constants, owners := out.owners })
+        (recordData env.header.imports
+          { constants := out.constants, owners := out.owners, written := out.written })
       IO.println s!"waiver_kill: recorded {out.constants.size} constants in {path}"
       return 0
     IO.println s!"waiver_kill: refuted {sort a.targets}"

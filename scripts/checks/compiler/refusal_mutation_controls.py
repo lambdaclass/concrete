@@ -18,6 +18,9 @@ every run of the same tree. CI runs every shard of one N in its own job (`.githu
 lean_action_ci.yml`, "Mutation controls (Lean, shard K of N)"), so no variant is dropped.
 """
 
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import os
 from pathlib import Path
 import re
 import sys
@@ -659,6 +662,89 @@ def judged(path, env, options, theorems, record=None, reference=None, restated=(
     return run_lean(["--run", JUDGE, path, *flags, *options, "--", *sorted(theorems)], env)
 
 
+def publish(path, write):
+    """Create `path` atomically with what `write(temporary)` puts in a fresh file beside it: the file
+    is linked into place, never replacing one. An existing `path` with the same bytes is kept; one
+    with other bytes is a harness error."""
+    descriptor, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    os.close(descriptor)
+    temporary = Path(name)
+    try:
+        write(temporary)
+        try:
+            os.link(temporary, path)
+        except FileExistsError:
+            if path.read_bytes() != temporary.read_bytes():
+                raise HarnessError(f"{path}: a different file is already there") from None
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+class Records:
+    """Files made once per key and shared by concurrent observers. A key's files are named by a
+    digest of the key alone (`paths`), never by the store's state, so two keys never share a file
+    whatever the schedule; each file is written by `publish`, in a temporary directory the store
+    holds while it lives. `make(key, paths)` writes the key's files and returns its result."""
+
+    def __init__(self, make):
+        self.temporary, self.make = tempfile.TemporaryDirectory(), make
+        self.directory = Path(self.temporary.name)
+        self.lock, self.entries = threading.Lock(), {}
+
+    def paths(self, key, stem):
+        """The (record, source) file paths of `key` (a (control path, text or None) pair)."""
+        control, text = key
+        encoded = f"{control}\0" + ("\0" if text is None else "\1" + text)
+        name = f"{stem}-{hashlib.sha256(encoded.encode()).hexdigest()}"
+        return self.directory / f"{name}.record", self.directory / f"{name}.lean"
+
+    def get(self, key, stem):
+        """The entry of `key` ({"result", "path"}), made by the first lookup; later lookups wait for it."""
+        with self.lock:
+            entry = self.entries.setdefault(key, {"lock": threading.Lock()})
+        with entry["lock"]:
+            if "result" not in entry:
+                record, source = self.paths(key, stem)
+                entry["result"], entry["path"] = self.make(key, (record, source)), record
+        return entry
+
+
+def records_control():
+    """The record store's control: lookups of two keys running at once, each key's maker waiting
+    for the other's, write each key's bytes to its own file; a key's paths do not change once
+    another key is inserted (the round-10 review's schedule, where a path derived from the store's
+    size gave a second lookup of one key the other's file); publishing other bytes over a file is
+    refused."""
+    both = threading.Barrier(2, timeout=60)
+
+    def make(key, paths):
+        both.wait()
+        publish(paths[0], lambda path: path.write_text(repr(key)))
+        return key
+
+    store = Records(make)
+    try:
+        keys = [(Path("Control.lean"), None), (Path("Control.lean"), "text")]
+        before = [store.paths(key, "Control") for key in keys]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            entries = list(pool.map(lambda key: store.get(key, "Control"), keys))
+        entries += [store.get(key, "Control") for key in keys]
+        if ([store.paths(key, "Control") for key in keys] != before or before[0] == before[1]
+                or [entry["path"] for entry in entries] != [paths[0] for paths in before] * 2
+                or [entry["path"].read_text() for entry in entries] != [repr(key) for key in keys] * 2):
+            raise HarnessError("records control: two keys' records share or change a file")
+        try:
+            publish(entries[0]["path"], lambda path: path.write_text("other"))
+        except HarnessError:
+            pass
+        else:
+            raise HarnessError("records control: a different record replaced an existing one")
+        publish(entries[0]["path"], lambda path: path.write_text(repr(keys[0])))
+    finally:
+        store.temporary.cleanup()
+    print("ok   records control: concurrent keys keep their own record files", flush=True)
+
+
 # Files the judge must not count as kills, each with what it targets and exactly the reasons it
 # prints. A proposition Lean proves by induction, which `decide +kernel` fails to check at this
 # depth with the kernel's application mismatch: its negation fails the same way. A true
@@ -722,6 +808,11 @@ NOT_KILL_TWINS = [("true conclusion whose proof reads the definition, unmutated"
 # untargeted theorem under its name, each declared by its own command, the second deleted: owned by
 # name prefix, the deletion went unnoticed. The deletion's twin keeps the untargeted theorem and is
 # accepted, and without `--restated` the same file is refused for its changed statement.
+# The round-10 review's reproducer: an untargeted theorem whose name starts with `_` replaced by a
+# `where` declaration of the target with another type; judged generated by its name, it went
+# unchecked. A target's own `where` declaration changed, and an untargeted definition moved into
+# another command (a `mutual` block), are refused too: a written declaration outside a targeted
+# theorem cannot change or move.
 READS_TWIN = """import Lean.Elab.Frontend
 open Lean Elab Term
 
@@ -736,6 +827,17 @@ UNDER_TARGET = """theorem target : STATEMENT = true := by decide
 
 theorem target.unrelated : True := trivial
 """
+INTO_WHERE = """theorem target : true = true := by decide
+theorem target._unrelated : True := trivial
+"""
+WHERE = """theorem target : STATEMENT = true := by decide
+where
+  _helper : HELPER
+"""
+MOVED = """def first : Nat := 1
+def second : Nat := 2
+theorem target : STATEMENT = true := by decide
+"""
 RECORDED = [
     ("proof of another proposition than the statement", READS_TWIN.replace("PROOF", "rfl"),
      READS_TWIN.replace("PROOF", "exact (rfl : false = false)"), {"target"}, set(),
@@ -748,6 +850,22 @@ RECORDED = [
     ("target's statement changed without --restated", UNDER_TARGET.replace("STATEMENT", "true"),
      UNDER_TARGET.replace("STATEMENT", "false"), {"target"}, set(),
      {"target: its statement is not the reference's"}),
+    ("untargeted theorem moved into the target's where with another type", INTO_WHERE,
+     "theorem target : false = true := by decide\nwhere\n  _unrelated : False → False := id\n",
+     {"target"}, {"target"},
+     {"target._unrelated does not elaborate as in the reference",
+      "target._unrelated is added by another command than in the reference"}),
+    ("target's where declaration changed",
+     WHERE.replace("STATEMENT", "true").replace("HELPER", "True := trivial"),
+     WHERE.replace("STATEMENT", "false").replace("HELPER", "False → False := id"),
+     {"target"}, {"target"}, {"target._helper does not elaborate as in the reference"}),
+    ("target's where declaration kept",
+     WHERE.replace("STATEMENT", "true").replace("HELPER", "True := trivial"),
+     WHERE.replace("STATEMENT", "false").replace("HELPER", "True := trivial"),
+     {"target"}, {"target"}, None),
+    ("untargeted definition moved into another command", MOVED.replace("STATEMENT", "true"),
+     "mutual\n" + MOVED.replace("STATEMENT", "false").replace("theorem", "end\ntheorem"),
+     {"target"}, {"target"}, {"second is added by another command than in the reference"}),
 ]
 
 
@@ -807,27 +925,30 @@ def waiver_cases():
         ("untargeted declaration removed", statement, "",
          {f"{namespace}.decodeManifest_eq of the reference is missing"}),
     ]
-    records, records_lock, directory = {}, threading.Lock(), tempfile.TemporaryDirectory()
+    def make(key, paths):
+        """The judge's record of the key's control (or of its file text, under the control's
+        options) against the unmutated workspace (the process's LEAN_PATH); a harness error unless
+        the judge accepts it."""
+        (control, text), (path, source) = key, paths
+        if text is None:
+            source = control
+        else:
+            publish(source, lambda temporary: temporary.write_text(text))
+        outcome = []
+
+        def write(temporary):
+            outcome.append(judged(source, None, observer_options(control), set(), record=temporary))
+            if outcome[0].returncode != 0:
+                raise HarnessError(f"{control}: the judge did not record the unmutated control "
+                                   f"(exit {outcome[0].returncode})\n{outcome[0].stdout}{outcome[0].stderr}")
+        publish(path, write)
+        return outcome[0]
+
+    records = Records(make)
 
     def record(control, text=None):
-        """The judge's record of `control` (or of the file `text`, under `control`'s options)
-        against the unmutated workspace (the process's LEAN_PATH), made once per file; a harness
-        error unless the judge accepts it."""
-        with records_lock:
-            entry = records.setdefault((control, text), {"lock": threading.Lock()})
-            stem = f"{control.stem}{len(records)}"
-        with entry["lock"]:
-            if "result" not in entry:
-                path, source = Path(directory.name) / f"{stem}.record", control
-                if text is not None:
-                    source = Path(directory.name) / f"{stem}.lean"
-                    source.write_text(text)
-                result = judged(source, None, observer_options(control), set(), record=path)
-                if result.returncode != 0:
-                    raise HarnessError(f"{control}: the judge did not record the unmutated control "
-                                       f"(exit {result.returncode})\n{result.stdout}{result.stderr}")
-                entry["result"], entry["path"] = result, path
-        return entry
+        """The judge's record of `control` (or of the file `text`), made once per (control, text)."""
+        return records.get((control, text), control.stem)
 
     def judge(result, label, theorems):
         if result.returncode != 0:
@@ -932,6 +1053,7 @@ def shard_argument(arguments):
 
 def main():
     configure(MEASUREMENTS)
+    records_control()
     index, count, arguments = shard_argument(sys.argv[1:])
     audits = [Path(path).resolve() for path in arguments] + [AUDIT.resolve()]
     cases = [
