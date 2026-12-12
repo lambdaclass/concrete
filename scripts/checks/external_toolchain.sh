@@ -72,9 +72,9 @@ printf 'Concrete.theorem100\t\n' > "$TMP/project/scripts/proofs/compiler_axioms.
 mkdir -p "$TMP/project/tests/golden"
 TRUSTED="$TMP/project/tests/golden/slice0_trusted_base.txt"
 {
-  printf '%s\n' 'composed fixture [Concrete.Premises.Slice0LCBImage proved by Concrete.theorem186]'
+  printf '%s\n' 'composed fixture [Concrete.Premises.Slice0LCBImage proved by Concrete.theorem190]'
   printf '%s\n' 'theorem ConcreteSpec.Surface0.grammar0_ll1 axioms:'
-  printf 'theorem Concrete.theorem%03d axioms:\n' $(seq 0 98) $(seq 101 185)
+  printf 'theorem Concrete.theorem%03d axioms:\n' $(seq 0 98) $(seq 101 189)
   printf 'theorem ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0_%s axioms:\n' preservesLocated firstTrap
 } > "$TRUSTED"
 git -C "$TMP/source" init -q
@@ -128,7 +128,7 @@ dependencies = [
     {"axiom": {"name": 106, "levelParams": [], "type": 1, "isUnsafe": False}},
 ]
 next_index = 1000
-for name in [f"Concrete.theorem{i:03}" for i in range(101, 187)] + [
+for name in [f"Concrete.theorem{i:03}" for i in range(101, 191)] + [
     f"ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0_{suffix}"
     for suffix in ("preservesLocated", "firstTrap")
 ]:
@@ -547,7 +547,7 @@ for image_edit in '/^composed /d' '/^composed /p'; do
 done
 sed '/^theorem ConcreteSpec.*preservesLocated /d' "$TMP/trusted-base" > "$TRUSTED"
 : > "$PHASE_LOG"
-FIXTURE_TARGET=compiler run_driver 'expected 186 unique compiler theorem rows'
+FIXTURE_TARGET=compiler run_driver 'expected 190 unique compiler theorem rows'
 assert_no_phase '^exporter$'
 mv "$TMP/trusted-base" "$TRUSTED"
 # Losing a whole compiler module from the root also removes its theorem from the
