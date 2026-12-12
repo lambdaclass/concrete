@@ -479,20 +479,27 @@ Owed by the next round: items 2 and 3 of round 5's list, steps 1 to 5 above, and
    (`Arm64Claim.callSite`: `main`'s first call, whose target is the image's one `concrete_body`
    symbol, placed in an executable section, and the return site after it); that table is the one
    the image's return handler dispatches (`Arm64Claim.linkedTable`: from the reference run's first
-   return from `concrete_body`, for each word `256 + i` the extent the handler's `write_all` call
-   writes, which must be the image's `site{i}` object, read through a hardened symbol table,
-   `ElfSymbols.table`, `ElfSymbols.placedNamed`, `Arm64Claim.siteExtents`, and the invalid-word arm
-   for the word after the last); a run-ready launch makes a return from `concrete_body` into the
+   return from `concrete_body`, for each word `256 + i` the bytes the run's memory holds at the
+   handler's `write_all` call over the extent the call writes, which must be the image's `site{i}`
+   object, read through a hardened symbol table, `ElfSymbols.table`, `ElfSymbols.placedNamed`,
+   `Arm64Claim.siteExtents`, and the invalid-word arm for the word after the last); a run-ready launch makes a return from `concrete_body` into the
    site (`Arm64Claim.Reaches`, false under a model that admits no launch and for an image without
    a stack demand); and at every return from `concrete_body` into the site (`Arm64Claim.BodyReturn`:
-   a machine step from a `ret` inside the body's extent to the site, not the program counter alone)
+   a machine step from an instruction inside the body's extent to the site, whatever the
+   instruction, not the program counter alone)
    of every execution of the machine relation from the process's entry state, in every
-   environment, launch-ready or not, `w0` is below 256 or indexes that table
-   (`Arm64Claim.ReturnWords`).
+   environment whose launch Linux admits for the image (`Arm64Process.Admitted`: an arm64 profile
+   and a launch `LinuxEntry.Admissible` for the image's headers, so the initial memory holds the
+   loads' bytes at their pages; provisioned or not, stderr ready or not), `w0` is below 256 or
+   indexes that table (`Arm64Claim.ReturnWords`: `∀ env, Admitted file env → ∀ p q,
+   Arm64Run.Steps env.profile.pageSize (initialState file env) p → BodyReturn env.profile.pageSize
+   body ret p q → returnWord q < 256 ∨ returnWord q - 256 < lines`). Over every environment it
+   would be false of checked images: an environment Linux does not admit can place the vDSO over a
+   load the body reads (`ReturnControls.unrestricted_refuted`).
    `Arm64Claim.returnWords_of_simulation` gives it from the table link `Arm64Claim.TableLinked`
    and the body simulation `Arm64Claim.BodySimulation` at the image's call site: such a return
-   reached, and every return of every execution matched by a reachable return of the LCB body with
-   the same word. The simulation is not proved:
+   reached, and every return of every execution from an admitted launch matched by a reachable
+   return of the LCB body with the same word. The simulation is not proved:
    the image's bytes come from the assembler and linker, which the theorem names as opaque tools
    (`NativeTools`), and no relation between the native `concrete_body` and the LCB body exists yet.
    Both are owed by milestone 3. On the committed images the kernel computes the call site, and on
@@ -501,7 +508,8 @@ Owed by the next round: items 2 and 3 of round 5's list, steps 1 to 5 above, and
    registered policy (`ImageClaims.answerLcb_site_reached`, `trapLcb_site_reached`; the controls
    `suppressed_unreached`, `undemanded_unreached` and `trapLcb_returnWords_tight`), and
    `TableControls` refuses a redirected dispatch arm (Codex's round-6 probe), an overlapping, a
-   duplicated, a gapped, an undefined, a misplaced and an out-of-section `site` symbol. For
+   duplicated, a gapped, an undefined, a misplaced and an out-of-section `site` symbol, and a
+   handler that overwrites a line before writing it (`overwritten_refused`). For
    an image the checker accepts, `noAbort` shows no execution reaches a UDF word; that says nothing
    of the returned word.
 3. **Step 5: the process specification and its registration**
@@ -579,7 +587,8 @@ Owed by the next round: items 2 and 3 of round 5's list, steps 1 to 5 above, and
 - **Per-program O-IW at the image**: prove, for every image a registered build links from a
   registered output (`Premises.RegistryLCBHandoffs`), that the image has a call site
   (`Arm64Claim.callSite`), that the rendered table is the one its return handler dispatches
-  (`Arm64Claim.TableLinked`), and that `Arm64Claim.BodySimulation` holds at the site (finding 2):
+  (`Arm64Claim.TableLinked`), and that `Arm64Claim.BodySimulation` holds at the site (finding 2),
+  over the launches Linux admits for the image (`Arm64Process.Admitted`):
   `TableLinked output build.image ∧ ∃ body ret, callSite build.image = some (body, ret) ∧
   BodySimulation output input.project n build.image body ret`;
   `Arm64Claim.returnWords_of_simulation` then gives `Arm64Claim.ImageReturnWords`.

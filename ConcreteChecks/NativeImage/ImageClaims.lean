@@ -615,18 +615,19 @@ theorem trapLcb_site_reached (views : Models productionProfile rfl) :
     Reaches (aarch64LinuxPolicy.models views) trapLcbFile trapLcbBody 2164028#64 :=
   reached_of trapLcb_checked trapLcb_inhabited trapLcb_demand (by decide +kernel) views
 
-/-- **Control: `ReturnWords` is about the returns executions make.** An execution of the `trap` LCB
-image, under the registered policy, returns `257` from `concrete_body` into its site, so the
-invariant fails for a one-line table (it holds for the image's four-line table only if every
-return's word indexes it). -/
+/-- **Control: `ReturnWords` is about the returns executions make, and its admission premise is not
+vacuous.** An execution of the `trap` LCB image, from a launch the registered policy admits
+(`Arm64Process.Admitted`, from the launch's readiness), returns `257` from `concrete_body` into its
+site, so the invariant fails for a one-line table (it holds for the image's four-line table only if
+every return's word indexes it). -/
 theorem trapLcb_returnWords_tight : ¬ ReturnWords trapLcbFile trapLcbBody 2164028#64 1 := by
   intro words
-  obtain ⟨env, -, p, q, ⟨start, initial, steps⟩, returns, w⟩ :=
+  obtain ⟨env, ⟨⟨_, _, _, admitted⟩, _⟩, p, q, ⟨start, initial, steps⟩, returns, w⟩ :=
     returned_of (body := trapLcbBody) (ret := 2164028#64) (word := fun q => returnWord q == 257)
       trapLcb_checked trapLcb_inhabited trapLcb_demand
       (by decide +kernel) (anyViews productionProfile rfl)
   cases initial
-  have bound := words env p q (steps_machine steps) returns
+  have bound := words env admitted p q (steps_machine steps) returns
   rw [beq_iff_eq.mp w] at bound
   omega
 

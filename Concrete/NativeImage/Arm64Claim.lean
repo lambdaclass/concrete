@@ -380,10 +380,11 @@ image, read from its own bytes, on both ends:
   executes it. The reference run (the checker's, `Arm64Check.follow` under the 4 KiB profile) is
   followed to its first return from `concrete_body` into the return site (`bodyReturnAt`). From
   that state, with `x0` set to `256 + i`, the run is followed to its first `write_all` call
-  (`dispatch`): the extent the call writes (`x0`, `x1`) and where it returns, either to
-  `mov w0, #134; bl _exit` (a diagnostic line) or to `bl abort` (the invalid-word arm). The table is
-  the bytes of each diagnostic arm's extent for `i = 0, 1, ...`, and the arm after the last must be
-  the invalid-word arm. Each arm's extent must be the extent of the image's `site{i}` object
+  (`dispatch`): the extent the call writes (`x0`, `x1`), the bytes the run's memory holds there at
+  the call (`Arm64Run.readBytes`, so a handler that overwrites a line before writing it writes what
+  it overwrote it with), and where it returns, either to `mov w0, #134; bl _exit` (a diagnostic
+  line) or to `bl abort` (the invalid-word arm). The table is those bytes of each diagnostic arm for
+  `i = 0, 1, ...`, and the arm after the last must be the invalid-word arm. Each arm's extent must be the extent of the image's `site{i}` object
   (`siteExtents`: every symbol named `site` and decimal digits is one of `site0`, ...,
   `site{n-1}`, each named once, placed in a data section, no two overlapping), so an ambiguous,
   gapped, unplaced or overlapping symbol table, and a handler that writes another extent than the
@@ -391,12 +392,16 @@ image, read from its own bytes, on both ends:
   `output.runtimeInput` renders (`TableLinked`), so the bound on the word is the table the handler
   dispatches, not one the caller supplies.
 
-**A return** is identified by the return itself (`BodyReturn`): a step of the machine from a
-running state whose instruction lies in `concrete_body`'s extent and is a return (`Form.ret`), to a
-state at the return site. `ReturnWords` (the invariant milestone 3 proves) quantifies over every
+**A return** is identified by the transfer itself (`BodyReturn`): a step of the machine from a
+running state whose instruction lies in `concrete_body`'s extent to a state at the return site,
+whatever the instruction (a `ret`, a branch, `br x30`), so every exit from the body into the site
+is one. `ReturnWords` (the invariant milestone 3 proves) quantifies over every
 execution of the machine relation (`Arm64Run.Steps`) from the process's entry state
-(`Arm64Process.initialState`) in every environment, launch-ready or not: at every such return the
-returned word is below 256 or indexes the table. `ImageReturnWords` (the obligation) is that the
+(`Arm64Process.initialState`) in every environment whose launch Linux admits for the file
+(`Arm64Process.Admitted`), provisioned or not and with stderr ready or not: at every such return
+the returned word is below 256 or indexes the table. An environment Linux does not admit can place
+the vDSO or the stack over a load, or read the loads through another page size, and so change what
+the image executes (`ConcreteChecks.NativeImage.ReturnControls`). `ImageReturnWords` (the obligation) is that the
 image's table is the rendered one, some run-ready launch reaches such a return (`Reaches`, so
 neither a site no execution returns to, nor a model that admits no launch, nor an image without a
 stack demand satisfies it), and `ReturnWords`. `BodySimulation` is the native body simulation
@@ -469,21 +474,19 @@ theorem callSite_of_agree {file : ByteArray} {bytes : LEBytes}
   rw [Elf64.LEBytes.size_of_agree agree, funext agree]
 
 /-- **A return from `body` into `ret`**: a step of the machine from a running state whose
-instruction lies in `body`'s extent and is a return, to a state at `ret`. -/
+instruction lies in `body`'s extent to a state at `ret`, whatever the instruction (a `ret`, a branch
+to `ret`, `br x30`, ...): every transfer from the body into the return site. -/
 def BodyReturn (page : Nat) (body : ElfSymbols.Symbol) (ret : BitVec 64) (p q : State) : Prop :=
   Step page p q ∧ p.status = .Running ∧ body.value ≤ p.pc.toNat ∧ p.pc.toNat < body.value + body.size ∧
-    (∃ r, formAt p = some (.ret r)) ∧ q.pc = ret
+    q.pc = ret
 
 /-- **The return from `body` into `ret` at `p`**, computed: the state the executor's step takes a
-running state in `body`'s extent whose instruction is a return to, if it is at `ret`. -/
+running state in `body`'s extent to, if it is at `ret`. -/
 def bodyReturnAt (page : Nat) (body : ElfSymbols.Symbol) (ret : BitVec 64) (p : State) : Option State :=
   if p.status = .Running ∧ body.value ≤ p.pc.toNat ∧ p.pc.toNat < body.value + body.size then
-    match formAt p with
-    | some (.ret _) =>
-      match Arm64Run.next page .full p with
-      | some q => if q.pc = ret then some q else none
-      | none => none
-    | _ => none
+    match Arm64Run.next page .full p with
+    | some q => if q.pc = ret then some q else none
+    | none => none
   else none
 
 theorem bodyReturn_of {page : Nat} {body : ElfSymbols.Symbol} {ret : BitVec 64} {p q : State}
@@ -492,14 +495,11 @@ theorem bodyReturn_of {page : Nat} {body : ElfSymbols.Symbol} {ret : BitVec 64} 
   split at h
   · next inBody =>
     split at h
-    · next r form =>
+    · next t hn =>
       split at h
-      · next t hn =>
-        split at h
-        · next at_ =>
-          cases h
-          exact ⟨Arm64Run.next_step hn, inBody.1, inBody.2.1, inBody.2.2, ⟨r, form⟩, at_⟩
-        · cases h
+      · next at_ =>
+        cases h
+        exact ⟨Arm64Run.next_step hn, inBody.1, inBody.2.1, inBody.2.2, at_⟩
       · cases h
     · cases h
   · cases h
@@ -530,23 +530,34 @@ def abortAt (M : Memory) (R : BitVec 64) : Bool :=
   | some e => Arm64Sym.udfAt M (R + e)
   | none => false
 
+/-- One arm of the return handler: the extent its `write_all` call writes (`x0`, `x1`), the bytes
+the memory holds there at the call (`none` if one is unreadable), and whether the call returns to
+the exit tail (`true`) or to `bl abort` (`false`). -/
+structure Arm where
+  buf : Nat
+  size : Nat
+  bytes : Option (List UInt8)
+  exits : Bool
+
 /-- **The arm of a `write_all` call at `s`**: `none` if no backend's `write_all` is called at `s`;
-otherwise `some` of the extent the call writes (`x0`, `x1`) and `true` if the call returns to
-`mov w0, #134; bl _exit` (`tailAt .exit`), `false` if it returns to `bl abort`, or `some none` if
-it returns elsewhere. -/
-def armAt (page : Nat) (s : State) : Option (Option (Nat × Nat × Bool)) :=
+otherwise `some` of the arm, the bytes read from `s`'s memory (`Arm64Run.readBytes`), returning to
+`mov w0, #134; bl _exit` (`tailAt .exit`) or to `bl abort`, or `some none` if it returns
+elsewhere. -/
+def armAt (page : Nat) (s : State) : Option (Option Arm) :=
   [Backend.llvm, Backend.lcb].findSome? fun be =>
     if writeAllCall be page s then
       let R := s.readReg64 (.gpr 0x1e#5)
-      let extent := ((s.readReg64 (.gpr 0#5)).toNat, (s.readReg64 (.gpr 1#5)).toNat)
-      some (if tailAt .exit 134#16 s.mem R then some (extent.1, extent.2, true)
-        else if abortAt s.mem R then some (extent.1, extent.2, false) else none)
+      let buf := (s.readReg64 (.gpr 0#5)).toNat
+      let size := (s.readReg64 (.gpr 1#5)).toNat
+      let bytes := Arm64Run.readBytes s.mem buf size
+      some (if tailAt .exit 134#16 s.mem R then some ⟨buf, size, bytes, true⟩
+        else if abortAt s.mem R then some ⟨buf, size, bytes, false⟩ else none)
     else none
 
 /-- **What the return handler does with the word `w`**: from the state `q` with `x0` set to `w`,
 the run followed (`Arm64Check.follow`) to its first `write_all` call, and that call's arm
 (`armAt`); `none` if it reaches none within `demandFuel` steps or the call returns elsewhere. -/
-def dispatch (q : State) (w : Nat) : Option (Nat × Nat × Bool) :=
+def dispatch (q : State) (w : Nat) : Option Arm :=
   match follow Elf64.aarch64Linux.pageSize (fun _ s => armAt Elf64.aarch64Linux.pageSize s) demandFuel
       (q.writeReg64 (.gpr 0#5) (BitVec.ofNat 64 w)) [] 0 0 with
   | some (.stopped (some arm), _) => some arm
@@ -565,15 +576,10 @@ def linkedTableIn (h : Headers) (get : Nat → Option UInt8) (t : ElfSymbols.Tab
     | _ => none
   let lines ← sites.zipIdx.mapM fun ((addr, size), i) =>
     match dispatch q (256 + i) with
-    | some (buf, n, true) =>
-      if buf = addr ∧ n = size then
-        (List.range size).mapM fun j => match segCell Elf64.aarch64Linux h get (addr + j) with
-          | .data b _ _ => some b
-          | _ => none
-      else none
+    | some ⟨buf, n, some bytes, true⟩ => if buf = addr ∧ n = size then some bytes else none
     | _ => none
   match dispatch q (256 + sites.length) with
-  | some (_, _, false) => some lines
+  | some ⟨_, _, _, false⟩ => some lines
   | _ => none
 
 /-- `linkedTable` on the bytes `get` of length `len`. -/
@@ -584,9 +590,10 @@ def linkedTableWith (len : Nat) (get : Nat → Option UInt8) : Option (List (Lis
 
 /-- **The diagnostic table `main`'s return handler dispatches**, from the image's exact bytes, as
 the checker's reader loads it under the 4 KiB profile: for each `i`, the bytes the handler writes
-for the word `256 + i` (`dispatch`, from the reference run's first return from `concrete_body`),
-each the extent of the image's `site{i}` object (`siteExtents`), and the invalid-word arm for the
-word after the last; `none` if the image has no such call site, return, table or arms. -/
+for the word `256 + i` (`dispatch`, from the reference run's first return from `concrete_body`: the
+bytes the run's memory holds at the `write_all` call), each from the extent of the image's `site{i}`
+object (`siteExtents`), and the invalid-word arm for the word after the last; `none` if the image
+has no such call site, return, table or arms, or a line is unreadable at its call. -/
 def linkedTable (file : ByteArray) : Option (List (List UInt8)) :=
   linkedTableWith file.size fun i => file.data[i]?
 
@@ -610,13 +617,17 @@ def Reaches (n : Models profile aarch64) (file : ByteArray) (body : ElfSymbols.S
   ∃ env, RunReady n file env ∧ ∃ p q, process.finite (file, env) p ∧
     BodyReturn env.profile.pageSize body ret p q
 
-/-- **No return from `body` into `ret` carries an invalid word**: in every environment, at every
-return from `body` into `ret` (`BodyReturn`) of every execution of the machine relation from the
-process's entry state, the returned word is below 256 or indexes the `lines`-line diagnostic
-table. -/
+/-- **No return from `body` into `ret` carries an invalid word**: in every environment whose launch
+Linux admits for the file (`Arm64Process.Admitted`: an arm64 profile, and a launch admissible for
+the file's headers, so the initial memory holds the loads' bytes at their pages under the stack and
+vDSO), at every return from `body` into `ret` (`BodyReturn`) of every execution of the machine
+relation from the process's entry state, the returned word is below 256 or indexes the `lines`-line
+diagnostic table. The environment is not otherwise constrained: its stack provisioning, its vDSO
+bytes and whether stderr accepts writes are arbitrary. -/
 def ReturnWords (file : ByteArray) (body : ElfSymbols.Symbol) (ret : BitVec 64) (lines : Nat) :
     Prop :=
-  ∀ (env : Env) (p q : State), Arm64Run.Steps env.profile.pageSize (initialState file env) p →
+  ∀ env : Env, Admitted file env → ∀ p q : State,
+    Arm64Run.Steps env.profile.pageSize (initialState file env) p →
     BodyReturn env.profile.pageSize body ret p q → returnWord q < 256 ∨ returnWord q - 256 < lines
 
 /-- **The table linked into the image is the rendered one** (owed by milestone 3): every table
@@ -627,13 +638,15 @@ def TableLinked (output : LCBInput (Premises.RegistryLCBProfile profile)) (file 
     linkedTable file = some (tableLines diagnostics)
 
 /-- **The body simulation O-IW needs** (owed by milestone 3): a run-ready launch returns from `body`
-into `ret`, and every such return, of every execution of the machine relation in every environment,
-is matched by a reachable return of the LCB body of `output`, in `project`, returning the same word. -/
+into `ret`, and every such return, of every execution of the machine relation in every environment
+whose launch Linux admits for the file (`Arm64Process.Admitted`, as in `ReturnWords`), is matched by
+a reachable return of the LCB body of `output`, in `project`, returning the same word. -/
 def BodySimulation (output : LCBInput (Premises.RegistryLCBProfile profile))
     (project : ConcreteSpec.Core.SourcePathSpan.Project) (n : Models profile aarch64)
     (file : ByteArray) (body : ElfSymbols.Symbol) (ret : BitVec 64) : Prop :=
   Reaches n file body ret ∧
-  ∀ (env : Env) (p q : State), Arm64Run.Steps env.profile.pageSize (initialState file env) p →
+  ∀ env : Env, Admitted file env → ∀ p q : State,
+    Arm64Run.Steps env.profile.pageSize (initialState file env) p →
     BodyReturn env.profile.pageSize body ret p q →
     ∃ s word, (LCBInput.Execution
         (ConcreteSpec.StageInterface.sliceLanguage ConcreteSpec.StageInterface.slice0).operands.Event project).finite
@@ -645,7 +658,7 @@ def BodySimulation (output : LCBInput (Premises.RegistryLCBProfile profile))
 links from `output` (`Premises.RegistryLCBHandoffs`), the image calls its `concrete_body` from
 `main` (`callSite`), the table `output.runtimeInput` renders is the table the image's return handler
 dispatches (`linkedTable`), a run-ready launch returns from the body into the return site, and no
-return there, in any execution, carries a word outside that table. -/
+return there, in any execution from a launch Linux admits for the image (`ReturnWords`), carries a word outside that table. -/
 def ImageReturnWords (n : Models profile aarch64) (tools : NativeTools) (resolve : ToolResolver)
     (output : LCBInput (Premises.RegistryLCBProfile profile)) (build : Premises.RegistryLCBBuild) :
     Prop :=
@@ -673,8 +686,8 @@ theorem returnWords_of_simulation (n : Models profile aarch64) (route : Route)
   obtain ⟨linked, body, ret, site, reaches, simulates⟩ := simulation handoffs
   obtain ⟨diagnostics, rendered, words⟩ := Slice0EndToEnd.registered_returnWords route ran
   refine ⟨body, ret, diagnostics, site, rendered, linked diagnostics rendered, reaches,
-    fun env p q reached returns => ?_⟩
-  obtain ⟨s, word, reachedBody, stepped, same⟩ := simulates env p q reached returns
+    fun env admitted p q reached returns => ?_⟩
+  obtain ⟨s, word, reachedBody, stepped, same⟩ := simulates env admitted p q reached returns
   obtain ⟨word', hv, bound⟩ := words reachedBody stepped
   injection hv with hw
   rw [← same, hw]

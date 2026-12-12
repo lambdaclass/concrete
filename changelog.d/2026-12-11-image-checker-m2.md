@@ -117,18 +117,22 @@ At the image, the obligation is stated as `Arm64Claim.ImageReturnWords`: for the
 build links from the output, the image calls its `concrete_body` from `main` (`Arm64Claim.callSite`,
 computed from the image's bytes, with the body's extent from a hardened symbol table), the rendered
 table is the one the image's return handler dispatches (`Arm64Claim.linkedTable`: for each word
-`256 + i`, the extent the handler's `write_all` call writes from the reference run's return from the
-body, which must be the image's `site{i}` object, and the invalid-word arm after the last), a
+`256 + i`, the bytes the run's memory holds at the handler's `write_all` call, from the reference
+run's return from the body, over the extent the call writes, which must be the image's `site{i}`
+object, and the invalid-word arm after the last), a
 run-ready launch makes a return from the body into the site, and at every such return
-(`Arm64Claim.BodyReturn`, a machine step from a `ret` in the body's extent) of every execution of
-the machine relation, in every environment, the word is in the table. A model that admits no
+(`Arm64Claim.BodyReturn`, a machine step from any instruction in the body's extent to the site) of every execution of
+the machine relation, in every environment whose launch Linux admits for the image
+(`Arm64Process.Admitted`, the registered policy's launch admission), the word is in the table; over
+every environment it would be false of checked images, since an environment Linux does not admit
+can place the vDSO over a load the body reads (`ConcreteChecks.NativeImage.ReturnControls`). A model that admits no
 launch, or an image without a stack demand, makes the statement false rather than vacuous.
 `Arm64Claim.returnWords_of_simulation` gives it from the table link and a body simulation
 (`Arm64Claim.TableLinked`, `Arm64Claim.BodySimulation`), neither proved yet (milestone 3). On the
 committed images the kernel computes the call site, on the LCB images the dispatched table, and that
 a run-ready launch returns from the body into the site under the registered policy; a dispatch arm
-redirected to another line, and duplicated, gapped, undefined, misplaced, out-of-section or
-overlapping `site` symbols, are refused (`ConcreteChecks.NativeImage.TableControls`). `noAbort` (no reachable UDF word in
+redirected to another line, a handler that overwrites a line before writing it, and duplicated,
+gapped, undefined, misplaced, out-of-section or overlapping `site` symbols, are refused (`ConcreteChecks.NativeImage.TableControls`). `noAbort` (no reachable UDF word in
 a checked image) says nothing of the returned word. The fidelity of the process specification to a real Linux process is the
 residual premise `P_process_fidelity`. `concrete build` does not run the checker, so no build's
 receipt is image-validated yet.

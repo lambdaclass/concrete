@@ -38,7 +38,7 @@ noncomputable def aarch64LinuxReference (target : LCB.Target) (_aarch64 : target
 /-- **The aarch64-linux execution policy.** Stack adequacy at a byte bound is Linux's provisioning
 of that many bytes below the entry stack pointer (`LinuxEntry.StackProvision`, catalog premise
 `P_stack_provision`); a launch is admitted on an arm64 profile when the launch model admits it for
-the image's header values (`LinuxEntry.Admissible`); stderr and exit are available when the
+the image's header values (`Arm64Process.Admitted`); stderr and exit are available when the
 environment's stderr accepts writes (the process's steps then satisfy `P_stderr_exit`'s premise).
 The process model has no scheduler: that the operating system runs the process is `P_live`, so
 liveness holds of every launch in the model. -/
@@ -46,9 +46,7 @@ def aarch64LinuxPolicy : ExecutionPolicy NativeImage.Arm64Process.Env where
   stackAdequate _ file env bytes :=
     NativeImage.LinuxEntry.StackProvision .aarch64 env.profile
       (NativeImage.Arm64Process.launchHeaders file) env.launch bytes
-  launchAdmitted _ file env := env.profile ∈ NativeImage.Elf64.arm64Profiles ∧
-    NativeImage.LinuxEntry.Admissible .aarch64 env.profile
-      (NativeImage.Arm64Process.launchHeaders file) env.launch
+  launchAdmitted _ file env := NativeImage.Arm64Process.Admitted file env
   osLive _ _ _ := True
   stderrAndExitAvailable _ _ env := env.stderrReady = true
 

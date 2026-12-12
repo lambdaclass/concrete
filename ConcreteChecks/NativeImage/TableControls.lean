@@ -28,6 +28,15 @@ table to `none`:
 - `textSection_refused`: `site0`'s section index set to `.text`'s, an executable section;
 - `outOfSection_refused`: the `.data` section's size cut to `0xff` bytes, so `site3`'s extent ends
   one byte past it.
+
+The table is the bytes the handler writes, read from the run's memory at its `write_all` call, not
+the file's bytes of the extent (agy, round 7, finding 3). `overwritten_table`: arm 1's branch, at
+`0x2105f4`, is sent through four instructions written over `concrete_body`'s `b3` edge at
+`0x210268` (`adrp x9, 0x220000; add x9, x9, #0x750; str wzr, [x9]; b 0x2105fc`), which zero the
+first word of `site1` before the arm writes it. The image's `.data` bytes are the committed image's
+(`overwritten_data`), so a table read from the file, as before round 8, is the rendered one; the
+table the handler dispatches has line 1 starting with four zero bytes, and is not the rendered
+table (`overwritten_refused`), so `Arm64Claim.TableLinked` fails for it.
 -/
 
 namespace ConcreteChecks.NativeImage.TableControls
@@ -36,6 +45,7 @@ open Concrete.NativeImage Concrete.NativeImage.Arm64Claim
 open Concrete.NativeImage.Elf64 (LEBytes readLEFrom)
 open ConcreteChecks.NativeImage.Fixtures (aarch64Linux_trap_lcb)
 open ConcreteChecks.NativeImage.ElfControls (patch)
+open ConcreteChecks.NativeImage.ImageClaims (trapDiagnostics)
 
 /-- The table of `bytes`. -/
 def tableOf (bytes : LEBytes) : Option (List (List UInt8)) := linkedTableWith bytes.length bytes.get
@@ -84,6 +94,43 @@ theorem textSection_refused : tableOf (patch aarch64Linux_trap_lcb 0xB6E 2 1) = 
   decide +kernel
 
 theorem outOfSection_refused : tableOf (patch aarch64Linux_trap_lcb 0x1310 8 0xff) = none := by
+  decide +kernel
+
+/-- `b 0x210268` at `0x2105f4`; `adrp x9, 0x220000`, `add x9, x9, #0x750`, `str wzr, [x9]` and
+`b 0x2105fc` at `0x210268`. -/
+def branchOut : Nat := 0x17ffff1d
+def adrpSites : Nat := 0x90000089
+def addSite1 : Nat := 0x911d4129
+def zeroWord : Nat := 0xb900013f
+def branchBack : Nat := 0x140000e2
+
+/-- The words the overwriting patch replaces: arm 1's `b 0x2105fc` and the first and last words
+of the `b3` edge (`ldr w9, [sp, #0x50]`, `str w9, [sp, #0x130]`). -/
+theorem overwritten_fields :
+    readLEFrom aarch64Linux_trap_lcb.get 0x5f4 4 = 0x14000002 ∧
+    readLEFrom aarch64Linux_trap_lcb.get 0x268 4 = 0xb94053e9 ∧
+    readLEFrom aarch64Linux_trap_lcb.get 0x274 4 = 0xb90133e9 := by
+  decide +kernel
+
+def overwritten : LEBytes :=
+  patch (patch (patch (patch (patch aarch64Linux_trap_lcb 0x5f4 4 branchOut) 0x268 4 adrpSites)
+    0x26c 4 addSite1) 0x270 4 zeroWord) 0x274 4 branchBack
+
+/-- The patch is in `.text`: the `.data` section (file offsets `0x710` to `0x837`) is the committed
+image's. -/
+theorem overwritten_data :
+    (List.range 0x127).map (fun j => overwritten.get (0x710 + j)) =
+      (List.range 0x127).map (fun j => aarch64Linux_trap_lcb.get (0x710 + j)) := by
+  decide +kernel
+
+/-- The handler writes `site1`'s line with its first four bytes zeroed. -/
+theorem overwritten_table :
+    tableOf overwritten = some ((tableLines trapDiagnostics).set 1
+      ([0, 0, 0, 0] ++ ((tableLines trapDiagnostics).getD 1 []).drop 4)) := by
+  decide +kernel
+
+theorem overwritten_refused : tableOf overwritten ≠ some (tableLines trapDiagnostics) := by
+  rw [overwritten_table]
   decide +kernel
 
 end ConcreteChecks.NativeImage.TableControls

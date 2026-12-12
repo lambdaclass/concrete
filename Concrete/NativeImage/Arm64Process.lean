@@ -146,6 +146,16 @@ def initialState (file : ByteArray) (env : Env) : State :=
     sp := BitVec.ofNat 64 (LinuxEntry.stackPointer .aarch64 env.profile (launchHeaders file) env.launch),
     mem := memory file env }
 
+/-- **The launches Linux admits for the file**: the environment's profile is an arm64 page-size
+profile (`Elf64.arm64Profiles`), and the launch model admits its launch for the file's header values
+(`LinuxEntry.Admissible`; among its conditions, the stack lies above every load's pages and a
+present vDSO overlaps none, so the initial memory holds the loads' bytes at their pages). The
+registered policy's launch admission (`ImageTheorem.aarch64LinuxPolicy`). The vDSO's bytes
+(`Env.vdso`) and whether stderr accepts writes are not constrained. -/
+def Admitted (file : ByteArray) (env : Env) : Prop :=
+  env.profile ∈ Elf64.arm64Profiles ∧
+    LinuxEntry.Admissible .aarch64 env.profile (launchHeaders file) env.launch
+
 /-! ## Steps and observations -/
 
 /-- A step of the process: a machine step, satisfying the stderr premise when stderr accepts
