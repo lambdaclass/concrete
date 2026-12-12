@@ -30,7 +30,7 @@ open ConcreteSpec.Project
 open ConcreteSpec.Project.Manifest
 
 /-- Whether the waiver names exactly this refusal. -/
-def waives : Option Refusal → Refusal → Bool
+@[simp] def waives : Option Refusal → Refusal → Bool
   | none, _ => false
   | some w, r => w == r
 
@@ -90,6 +90,10 @@ inductive Stop where
   | unselected
   deriving DecidableEq, Repr
 
+/-- Where a refused pin gate stops: unselected if the waiver names its refusal. -/
+def gateW (w : Option Refusal) (r : Refusal) : Stop :=
+  if waives w r then .unselected else .refused r
+
 /-- `decodeWith (schemaV0_1At admitted)` with the refusal the waiver names lifted. -/
 def decodeW (w : Option Refusal) (admitted : List PolicyKey) (text : String) :
     Except Stop Settings := do
@@ -99,7 +103,7 @@ def decodeW (w : Option Refusal) (admitted : List PolicyKey) (text : String) :
   let span := (pin.map Pin.span).getD ⟨0, 0⟩
   match (selectLanguage supportedLanguage (.project (pin.map Pin.version))).mapError (.pin · span)
   with
-  | .error r => if waives w r then throw .unselected else throw (.refused r)
+  | .error r => throw (gateW w r)
   | .ok _ =>
     let some accepted := pin | throw (.refused (.pin .missing span))
     (schemaW w admitted accepted doc).mapError (.refused ∘ .schema)
@@ -152,6 +156,11 @@ private theorem mapError_ok {ε ε' α : Type} (f : ε → ε') (a : α) :
 private theorem mapError_error {ε ε' α : Type} (f : ε → ε') (e : ε) :
     (Except.error e : Except ε α).mapError f = .error (f e) := rfl
 
+/-- A refused gate stops unselected only under the waiver that names its refusal. -/
+theorem gateW_unselected {w : Option Refusal} {r : Refusal} (stopped : gateW w r = .unselected) :
+    w = some r := by
+  cases w <;> simp_all [gateW]
+
 /-- Only a waived pin gate stops unselected: the waiver names a pin refusal. -/
 theorem decodeW_unselected {w : Option Refusal} {admitted : List PolicyKey} {text : String}
     (stopped : decodeW w admitted text = .error .unselected) :
@@ -162,19 +171,16 @@ theorem decodeW_unselected {w : Option Refusal} {admitted : List PolicyKey} {tex
     | error => simp only [hdoc, mapError_error, error_bind] at stopped; cases stopped
     | ok doc =>
       simp only [hdoc, mapError_ok, ok_bind] at stopped
-      cases hpin : waivable w ((pin? doc).mapError .schema) none with
-      | error => simp only [hpin, mapError_error, error_bind] at stopped; cases stopped
+      generalize waivable _ _ (none : Option Pin) = pinStep at stopped
+      cases pinStep with
+      | error => simp only [mapError_error, error_bind] at stopped; cases stopped
       | ok pin =>
-        simp only [hpin, mapError_ok, ok_bind] at stopped
+        simp only [mapError_ok, ok_bind] at stopped
         cases hsel : selectLanguage supportedLanguage (.project (pin.map Pin.version)) with
         | error refusal =>
           simp only [hsel, mapError_error] at stopped
-          cases w with
-          | none => cases stopped
-          | some named =>
-            by_cases h : named = .pin refusal ((pin.map Pin.span).getD ⟨0, 0⟩)
-            · exact ⟨_, _, by rw [h]⟩
-            · simp only [waives, beq_iff_eq, h] at stopped; cases stopped
+          injection stopped with gate
+          exact ⟨refusal, _, gateW_unselected gate⟩
         | ok =>
           simp only [hsel, mapError_ok] at stopped
           cases pin with

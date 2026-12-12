@@ -660,8 +660,9 @@ def waiver_cases():
     source_controls = Path("ConcreteChecks/StageInterfaces/Frontend/Slice1Mutations.lean")
     mutants = [
         ("manifest pin-gate waiver removed", manifest,
-         "  | .error r => if waives w r then throw .unselected else throw (.refused r)",
-         "  | .error r => throw (.refused r)",
+         "def gateW (w : Option Refusal) (r : Refusal) : Stop :=\n"
+         "  if waives w r then .unselected else .refused r",
+         "def gateW (_ : Option Refusal) (r : Refusal) : Stop :=\n  .refused r",
          manifest_controls, {"missing_pin_not_isolated", "unsupported_pin_not_isolated"}),
         ("manifest pin value waiver removed", manifest,
          "(waivable w ((pin? doc).mapError .schema) none)",
