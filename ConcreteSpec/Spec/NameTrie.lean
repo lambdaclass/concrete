@@ -37,6 +37,86 @@ def insertWithWork (value : α) : List Bool → NameTrie α → WorkM (NameTrie 
       (insertWithWork value rest zero).bind fun next =>
         (WorkM.charge 2).bind fun _ => pure (.node old next one)
 
+/-! ### Constant-stack compiled forms
+
+`lookupWithWork` and `insertWithWork` descend once per key bit (eight per byte of a name), and
+neither recursive call is a tail call. The compiler runs the loops below in their place
+(`@[csimp]`, proved equal), so a long name does not grow the native stack (audit 2026-12-11 B6,
+round 3). They come before every caller, so that each caller's compiled code uses them. -/
+
+/-- `lookupWithWork` with the nodes inspected counted in `spent`. -/
+private def lookupLoop : List Bool → NameTrie α → Nat → Option α × Nat
+  | _, .empty, spent => (none, spent + 1)
+  | [], .node value _ _, spent => (value, spent + 1)
+  | bit :: rest, .node _ zero one, spent => lookupLoop rest (if bit then one else zero) (spent + 1)
+
+private theorem lookupLoop_eq (key : List Bool) (tree : NameTrie α) (spent : Nat) :
+    lookupLoop key tree spent =
+      ((lookupWithWork key tree).result, spent + (lookupWithWork key tree).cost) := by
+  induction key generalizing tree spent with
+  | nil => cases tree <;> rfl
+  | cons bit rest ih =>
+    cases tree with
+    | empty => rfl
+    | node value zero one =>
+      simp only [lookupLoop, ih, lookupWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure,
+        Prod.mk.injEq, true_and]
+      omega
+
+/-- The compiled form of `lookupWithWork` (`lookupWithWork_eq_tr`). -/
+def lookupWithWorkTR (key : List Bool) (tree : NameTrie α) : WorkM (Option α) :=
+  WorkM.account (lookupLoop key tree 0)
+
+@[csimp] theorem lookupWithWork_eq_tr : @lookupWithWork = @lookupWithWorkTR := by
+  funext α key tree
+  simp only [lookupWithWorkTR, lookupLoop_eq, Nat.zero_add]
+  rfl
+
+/-- Reattach the visited path, innermost node first: each frame is the bit taken, the node's
+value and the sibling not taken. -/
+private def rebuild : List (Bool × Option α × NameTrie α) → NameTrie α → NameTrie α
+  | [], tree => tree
+  | (bit, old, sibling) :: frames, tree =>
+    rebuild frames (if bit then .node old sibling tree else .node old tree sibling)
+
+/-- `insertWithWork`'s tree, descending with the visited path in `frames`. -/
+private def insertLoop (value : α) :
+    List Bool → NameTrie α → List (Bool × Option α × NameTrie α) → NameTrie α
+  | [], .empty, frames => rebuild frames (.node (some value) .empty .empty)
+  | [], .node _ zero one, frames => rebuild frames (.node (some value) zero one)
+  | bit :: rest, tree, frames =>
+    let (old, zero, one) := match tree with
+      | .empty => (none, .empty, .empty)
+      | .node old zero one => (old, zero, one)
+    if bit then insertLoop value rest one ((true, old, zero) :: frames)
+    else insertLoop value rest zero ((false, old, one) :: frames)
+
+private theorem insertLoop_eq (value : α) (key : List Bool) (tree : NameTrie α)
+    (frames : List (Bool × Option α × NameTrie α)) :
+    insertLoop value key tree frames = rebuild frames (insertWithWork value key tree).result := by
+  induction key generalizing tree frames with
+  | nil => cases tree <;> rfl
+  | cons bit rest ih =>
+    cases tree <;> cases bit <;>
+      simp [insertLoop, insertWithWork, ih, rebuild, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
+
+private theorem insertWithWork_cost (value : α) (key : List Bool) (tree : NameTrie α) :
+    (insertWithWork value key tree).cost = 2 * (key.length + 1) := by
+  induction key generalizing tree with
+  | nil => cases tree <;> rfl
+  | cons bit rest ih =>
+    cases tree <;> cases bit <;>
+      simp [insertWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure, ih] <;> omega
+
+/-- The compiled form of `insertWithWork` (`insertWithWork_eq_tr`). -/
+def insertWithWorkTR (value : α) (key : List Bool) (tree : NameTrie α) : WorkM (NameTrie α) :=
+  WorkM.account (insertLoop value key tree [], 2 * (key.length + 1))
+
+@[csimp] theorem insertWithWork_eq_tr : @insertWithWork = @insertWithWorkTR := by
+  funext α value key tree
+  simp only [insertWithWorkTR, insertLoop_eq, rebuild, ← insertWithWork_cost value key tree]
+  rfl
+
 def lookup (key : List Bool) (tree : NameTrie α) : Option α × Nat :=
   let run := lookupWithWork key tree
   (run.result, run.cost)
