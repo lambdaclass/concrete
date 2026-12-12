@@ -222,11 +222,7 @@ def trustedOutside : List Trusted := [
      ⟨"nix/native-policy.nix", "llvm = pkgs.llvmPackages_21;"⟩,
      ⟨"nix/native-policy.nix", "musl = pkgs.pkgsStatic.musl;"⟩,
      ⟨"nix/native-policy.nix", "sdk = pkgs.apple-sdk_15;"⟩,
-     ⟨workflow, "uses: leanprover/lean-action@v1"⟩]⟩,
-  ⟨"OS model fidelity", "that the native models' process matches real OS execution",
-    "that `platform.process` matches real OS execution is not a catalog premise", "R-0505",
-    [⟨"Concrete/PremiseCatalog.lean",
-      "fidelity of `platform.process` to real OS execution is a distinct open R-0505 obligation"⟩]⟩
+     ⟨workflow, "uses: leanprover/lean-action@v1"⟩]⟩
 ]
 
 /-- Where a test runs. -/
