@@ -217,8 +217,9 @@ target safety of `registered_refines`: a state at which the body returns does no
 safe only if the runtime convention projects its word. `Arm64Claim.returnWords_of_simulation`
 carries it to the native image's `w0` at every return into `main` at the image's own return site
 (`Arm64Claim.ImageReturnWords`, for the image the registered build links from the output), given
-the body simulation relating the image's `concrete_body` to the LCB body
-(`Arm64Claim.BodySimulation`, owed by milestone 3). -/
+that the rendered table is the one linked into the image (`Arm64Claim.TableLinked`) and the body
+simulation relating the image's `concrete_body` to the LCB body (`Arm64Claim.BodySimulation`), both
+owed by milestone 3. -/
 
 open LeanCompilerBackend.Verified in
 /-- A safe LCB execution returns, at every reachable return of its body, a word below 256 or one

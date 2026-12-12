@@ -6832,6 +6832,7 @@ Concrete.NativeImage.Arm64Claim.imageClaim	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Claim.imageCorrect	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Claim.imageCorrect._proof_1_10	Quot.sound propext
 Concrete.NativeImage.Arm64Claim.imageCorrect._proof_1_9	Quot.sound propext
+Concrete.NativeImage.Arm64Claim.linkedTable_of_agree	Quot.sound propext
 Concrete.NativeImage.Arm64Claim.map_ofNat_toBitVec	Quot.sound propext
 Concrete.NativeImage.Arm64Claim.policy_parsed	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Claim.readLE_agree	Quot.sound
@@ -8402,6 +8403,13 @@ Concrete.NativeImage.Elf64.single?_none	Classical.choice Quot.sound propext
 Concrete.NativeImage.Elf64.single?_some	Classical.choice Quot.sound propext	+2 simp auxiliaries
 Concrete.NativeImage.Elf64.tlsOk.eq_1	
 Concrete.NativeImage.Elf64.wxorx	Classical.choice Quot.sound propext
+Concrete.NativeImage.ElfSymbols.Symbol.mk.inj	
+Concrete.NativeImage.ElfSymbols.Symbol.mk.injEq	propext
+Concrete.NativeImage.ElfSymbols.Symbol.mk.sizeOf_spec	
+Concrete.NativeImage.ElfSymbols.instDecidableEqSymbol.decEq._proof_1	
+Concrete.NativeImage.ElfSymbols.instDecidableEqSymbol.decEq._proof_2	
+Concrete.NativeImage.ElfSymbols.instDecidableEqSymbol.decEq._proof_3	
+Concrete.NativeImage.ElfSymbols.instDecidableEqSymbol.decEq._proof_4	
 Concrete.NativeImage.EntryWords.fixedWords_decode	Quot.sound propext
 Concrete.NativeImage.EntryWords.fixedWords_decode._proof_1_1	Quot.sound propext
 Concrete.NativeImage.EntryWords.numbers	

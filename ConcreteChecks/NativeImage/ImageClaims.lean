@@ -58,10 +58,14 @@ decoded-process image premises (`ImagePremises.decoder`, `decodedExecution`, `de
   neither image claims the other program.
 - `otherTarget_refused`: no claim replays on an x86_64-linux profile, which has no reference.
 
-**O-IW at the image, not vacuous.** The kernel computes each image's return site into `main` from
-its bytes (`answerLcb_returnSite` and the three others), and for the two LCB images a run-ready
-launch reaches it (`answerLcb_site_reached`, `trapLcb_site_reached`), so the reachability conjunct of
-`Arm64Claim.ImageReturnWords` holds of the sites the statement is at.
+**O-IW at the image, not vacuous.** The kernel computes each image's return site from `main`'s call
+of its `concrete_body` symbol (`answerLcb_returnSite` and the three others) and its linked
+diagnostic table (`answerLcb_linkedTable` and the three others: the `trap` LCB image holds its four
+lines, the others none) from its bytes. For the two LCB images, whose O-IW milestone 3 proves, the
+reachability conjunct (`Arm64Claim.Reaches`) holds under the registered policy
+(`answerLcb_site_reached`, `trapLcb_site_reached`). It is false under a model that admits no
+launch (`suppressed_unreached`, and `suppressed_noReturnWords` for `Arm64Claim.ReturnWords`) and for
+an image without a stack demand (`undemanded_unreached`).
 -/
 
 namespace ConcreteChecks.NativeImage.ImageClaims
@@ -467,29 +471,32 @@ theorem suppressed_admission_refused {profile : Concrete.ImageTheorem.Profile} {
 theorem answer_not_trap : ¬ Reads answerObs.status answerObs.stderr trapObservation := by
   decide +kernel
 
-/-! ## O-IW at the image: the return site and its reachability
+/-! ## O-IW at the image: the call, the table and reachability
 
-The return site `ImageReturnWords` is stated at is computed from each image's bytes
+The return site `ImageReturnWords` is stated at is computed from each image's bytes: the address
+after `main`'s first call, which must call the image's `concrete_body` symbol
 (`Arm64Claim.returnSite`; the kernel evaluates it on the bytes each file reads,
-`Arm64Claim.returnSite_of_agree`), and for the two LCB images, whose O-IW milestone 3 proves, a
-run-ready launch reaches it: an execution of the fixture launch under the launch premise
-(`Arm64Run.runTo_ready` on the kernel-evaluated run) reaches a running state there. So the
-reachability conjunct (`Arm64Claim.Reaches`) is not satisfied only by an unreachable address. -/
+`Arm64Claim.returnSite_of_agree`). The table is the image's linked one (`Arm64Claim.linkedTable`,
+`linkedTable_of_agree`). For the two LCB images, whose O-IW milestone 3 proves, the reachability
+conjunct (`Arm64Claim.Reaches`) holds under the registered policy: an execution of the fixture
+launch, run-ready at the image's demand, under the launch premise (`Arm64Run.runTo_ready` on the
+kernel-evaluated run) reaches a running state there. A model that admits no launch, and an image
+without a stack demand, have no run-ready launch, so the conjunct is false for them. -/
 
 /-- A running state at `ret`. -/
 def atSite (ret : BitVec 64) (s : Arm64.State) : Bool :=
   decide (s.status = .Running) && decide (s.pc = ret)
 
-/-- A run-ready launch of a checked image reaches `ret`, from a kernel-evaluated run of the fixture
-launch on the 4 KiB profile to a running state there. -/
+/-- **A run-ready launch of a checked image reaches `ret`** under the registered policy
+(`Arm64Claim.Reaches`), from a kernel-evaluated run of the fixture launch on the 4 KiB profile to a
+running state there. -/
 theorem reached_of {bytes : LEBytes} {cert : Certificate} {name : List UInt8} {ret : BitVec 64}
     (ok : Arm64Check.check bytes cert = true) (hi : InhabitedAll bytes cert name)
     (demand : Arm64Check.demand bytes = some cert.window)
     (decided : RunControls.launched bytes (launchFor aarch64Linux name)
       (fun s₀ => (Arm64Run.runTo RunControls.page .full (atSite ret) RunControls.bound s₀).isSome) = true)
     (views : Models productionProfile rfl) :
-    ∃ env, RunReady (aarch64LinuxPolicy.models views) (bytesOf bytes) env ∧
-      ∃ q, Arm64Process.process.finite (bytesOf bytes, env) q ∧ q.status = .Running ∧ q.pc = ret := by
+    Reaches (aarch64LinuxPolicy.models views) (bytesOf bytes) ret := by
   have reached := RunControls.launched_sound (P := fun s₀ => ∃ n u,
       Arm64Run.ReadyRun RunControls.page n s₀ u ∧ atSite ret u = true) (fun s₀ h => by
     obtain ⟨u, hu⟩ := Option.isSome_iff_exists.mp h
@@ -509,18 +516,57 @@ theorem trapLcb_returnSite : returnSite trapLcbFile = some 2164028#64 :=
 theorem trapLlvm_returnSite : returnSite trapLlvmFile = some 2163724#64 :=
   (returnSite_of_agree (bytesOf_agree _)).trans (by decide +kernel)
 
-/-- **The `answer` LCB image's return site is reached** by a run-ready launch. -/
+/-- The `trap` source's diagnostic lines, in site order (the overflowing additions at sites 0, 2, 3
+and 4 of `tests/slice0/trap.con`). -/
+def trapDiagnostics : List String :=
+  ["concrete: trap: overflow at tests/slice0/trap.con:2:21 (site 0)\n",
+   "concrete: trap: overflow at tests/slice0/trap.con:4:14 (site 2)\n",
+   "concrete: trap: overflow at tests/slice0/trap.con:4:23 (site 3)\n",
+   "concrete: trap: overflow at tests/slice0/trap.con:4:18 (site 4)\n"]
+
+theorem answerLcb_linkedTable : linkedTable answerLcbFile = some [] :=
+  (linkedTable_of_agree (bytesOf_agree _)).trans (by decide +kernel)
+theorem answerLlvm_linkedTable : linkedTable answerLlvmFile = some [] :=
+  (linkedTable_of_agree (bytesOf_agree _)).trans (by decide +kernel)
+theorem trapLcb_linkedTable : linkedTable trapLcbFile = some (tableLines trapDiagnostics) :=
+  (linkedTable_of_agree (bytesOf_agree _)).trans (by decide +kernel)
+theorem trapLlvm_linkedTable : linkedTable trapLlvmFile = some [] :=
+  (linkedTable_of_agree (bytesOf_agree _)).trans (by decide +kernel)
+
+/-- **The `answer` LCB image's return site is reached** under the registered policy. -/
 theorem answerLcb_site_reached (views : Models productionProfile rfl) :
-    ∃ env, RunReady (aarch64LinuxPolicy.models views) answerLcbFile env ∧
-      ∃ q, Arm64Process.process.finite (answerLcbFile, env) q ∧ q.status = .Running ∧
-        q.pc = 2163356#64 :=
+    Reaches (aarch64LinuxPolicy.models views) answerLcbFile 2163356#64 :=
   reached_of answerLcb_checked answerLcb_inhabited answerLcb_demand (by decide +kernel) views
 
-/-- **The `trap` LCB image's return site is reached** by a run-ready launch. -/
+/-- **The `trap` LCB image's return site is reached** under the registered policy. -/
 theorem trapLcb_site_reached (views : Models productionProfile rfl) :
-    ∃ env, RunReady (aarch64LinuxPolicy.models views) trapLcbFile env ∧
-      ∃ q, Arm64Process.process.finite (trapLcbFile, env) q ∧ q.status = .Running ∧
-        q.pc = 2164028#64 :=
+    Reaches (aarch64LinuxPolicy.models views) trapLcbFile 2164028#64 :=
   reached_of trapLcb_checked trapLcb_inhabited trapLcb_demand (by decide +kernel) views
+
+/-- **Control: a model that admits no launch reaches nothing.** -/
+theorem suppressed_unreached {profile : Concrete.ImageTheorem.Profile}
+    {aarch64 : profile.target = .aarch64Linux} (views : Models profile aarch64) (file : ByteArray)
+    (ret : BitVec 64) :
+    ¬ Reaches ({ aarch64LinuxPolicy.models views with launchAdmitted := fun _ _ => False } :
+      Models profile aarch64) file ret :=
+  fun ⟨_, ⟨⟨_, _, _, never⟩, _⟩, _⟩ => never
+
+/-- **Control: under a model that admits no launch, no return-word bound holds.** -/
+theorem suppressed_noReturnWords {profile : Concrete.ImageTheorem.Profile}
+    {aarch64 : profile.target = .aarch64Linux} (views : Models profile aarch64) (file : ByteArray)
+    (ret : BitVec 64) (lines : Nat) :
+    ¬ ReturnWords ({ aarch64LinuxPolicy.models views with launchAdmitted := fun _ _ => False } :
+      Models profile aarch64) file ret lines :=
+  fun ⟨⟨_, _, _, _, never⟩, _⟩ => never
+
+/-- **Control: an image without a stack demand reaches nothing** under the registered policy: the
+planted-`svc` image (`CheckWitnesses.svc_no_demand`) has no run-ready launch. -/
+theorem undemanded_unreached (views : Models productionProfile rfl) (ret : BitVec 64) :
+    ¬ Reaches (aarch64LinuxPolicy.models views) (bytesOf CheckWitnesses.svcImage) ret := by
+  rintro ⟨_, ⟨⟨_, demand, _⟩, _⟩, _⟩
+  rw [show (aarch64LinuxReference productionProfile.target rfl).stackDemand
+      (bytesOf CheckWitnesses.svcImage) = Arm64Check.stackDemand (bytesOf CheckWitnesses.svcImage) from rfl,
+    (Arm64Check.stackDemand_of_agree (bytesOf_agree _)).trans CheckWitnesses.svc_no_demand] at demand
+  cases demand
 
 end ConcreteChecks.NativeImage.ImageClaims

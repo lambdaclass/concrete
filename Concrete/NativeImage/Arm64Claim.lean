@@ -1,6 +1,7 @@
 import Concrete.Certificate
 import Concrete.NativeImage.Arm64Check
 import Concrete.NativeImage.Reference
+import Concrete.NativeImage.ElfSymbols
 
 /-!
 # The image claim of a checked aarch64-linux image (R-0754, milestone 2, step 5)
@@ -368,29 +369,34 @@ theorem decodedPremises {aarch64 : profile.target = .aarch64Linux} (views : Mode
 The runtime's `main` calls `concrete_body` and renders the low 32 bits of `x0` at the return: a
 word below 256 is the exit status, a word `256 + i` the diagnostic line `i` of the table linked
 into the image, and any other word reaches `invalidLine` and `abort`. The statement is bound to the
-image on both ends:
+image, read from its own bytes, on both ends:
 
-- the return site is the image's own (`returnSite`, computed from its bytes): `main` is the target
-  of the entry object's `bl main`, and the site is the address after `main`'s first call, reached
-  through instructions that neither branch nor return (`firstCallReturn`); an image without one has
-  no site, and the statement is then false;
-- the table is the one linked into the image: the statement is about the image the registered build
-  links from the output (`Premises.RegistryLCBHandoffs`: the runtime lowering of
-  `output.runtimeInput`, the rendered table, assembled and linked into `build.image`).
+- the call and its return site (`returnSite`): `main` is the target of the entry object's `bl main`;
+  its first call (`firstCall`, reached through instructions that neither branch nor return) must
+  call the image's `concrete_body`, the address of the one symbol of that name in the image's symbol
+  table (`ElfSymbols.symbols`); the site is the address after that call. An image without such a
+  call has no site, and the statement is then false;
+- the table (`linkedTable`): the diagnostic lines the runtime's data objects `site0`, `site1`, ...
+  (`Backend.Runtime.qbeDiagnostics`) hold in the loaded image, each the bytes of its symbol's extent,
+  up to the first index with no such symbol. O-IW requires them to be the lines of the table
+  `output.runtimeInput` renders (`TableLinked`), so the bound on the word is the table linked into
+  the image, not one the caller supplies.
 
-`ImageReturnWords` (the obligation milestone 3 proves) is that every run-ready launch reaches the
-site (`Reaches`, so an unreachable address cannot satisfy it vacuously) and no return there, in a
-launch-ready execution, carries a word outside the table (`ReturnWords`). `BodySimulation` is the
-native body simulation milestone 3 owes (`docs/proposals/final-image-decoder-plan.md`): the site is
-reached, and every return there is matched by a reachable return of the LCB body with the same word.
-`returnWords_of_simulation` composes it with the LCB level (`Slice0EndToEnd.registered_returnWords`).
-The checked images need no simulation for the absence of `abort`: `Arm64Check.noAbort` excludes
-every reachable UDF word from them, which says nothing of the returned word. -/
+`ImageReturnWords` (the obligation milestone 3 proves) is that the image's table is the rendered one,
+some run-ready launch reaches the site (`Reaches`, so neither an unreachable address, nor a model
+that admits no launch, nor an image without a stack demand satisfies it), and no return there, in a
+launch-ready execution, carries a word outside the table (`ReturnWords`, which also requires a
+launch-ready environment). `BodySimulation` is the native body simulation milestone 3 owes
+(`docs/proposals/final-image-decoder-plan.md`): the site is reached, and every return there is
+matched by a reachable return of the LCB body with the same word. `returnWords_of_simulation`
+composes it and `TableLinked` with the LCB level (`Slice0EndToEnd.registered_returnWords`). The
+checked images need no simulation for the absence of `abort`: `Arm64Check.noAbort` excludes every
+reachable UDF word from them, which says nothing of the returned word. -/
 
 section ReturnWords
 
 open Concrete.Interfaces (LCBInput Route Registry)
-open Concrete.NativeImage.Arm64Launch (Form classify)
+open Concrete.NativeImage.Arm64Launch (Form classify segCell)
 
 /-- The word `concrete_body` returns at a state: the low 32 bits of `x0`. -/
 def returnWord (q : State) : Nat := (q.readReg64 Arm64.Reg.x0).toNat % 2 ^ 32
@@ -399,33 +405,40 @@ def returnWord (q : State) : Nat := (q.readReg64 Arm64.Reg.x0).toNat % 2 ^ 32
 def mainAt (M : Memory) (E : BitVec 64) : Option (BitVec 64) :=
   (Arm64WriteAll.blAt M E).map (E + ·)
 
-/-- **The return site of the first call** from `a`, scanning at most `n` instructions: the address
-after the first `bl`, through covered forms (`Arm64Launch.classify`) that neither branch, return nor
-make a system call; `none` if one of those, or an uncovered word, comes first. -/
-def firstCallReturn (M : Memory) : Nat → BitVec 64 → Option (BitVec 64)
+/-- **The first call** from `a`, scanning at most `n` instructions: the target of the first `bl` and
+the address after it, through covered forms (`Arm64Launch.classify`) that neither branch, return
+nor make a system call; `none` if one of those, or an uncovered word, comes first. -/
+def firstCall (M : Memory) : Nat → BitVec 64 → Option (BitVec 64 × BitVec 64)
   | 0, _ => none
   | n + 1, a =>
     match (Arm64Sym.decodedAt M a).bind classify with
-    | some (.bl _) => some (a + 4)
+    | some (.bl off) => some (a + off, a + 4)
     | some (.b _) | some (.bCond ..) | some (.cbz ..) | some (.tbz ..) | some (.ret _) | some .svc =>
       none
-    | some _ => firstCallReturn M n (a + 4)
+    | some _ => firstCall M n (a + 4)
     | none => none
 
 /-- The instructions `returnSite` scans from `main`'s entry. -/
 def mainScan : Nat := 16
 
+/-- The symbol `main` calls. -/
+def bodySymbol : String := "concrete_body"
+
 /-- `returnSite` on the bytes `get` of length `len`. -/
 def returnSiteWith (len : Nat) (get : Nat → Option UInt8) : Option (BitVec 64) :=
-  match parseWith Elf64.aarch64Linux len (readLEFrom get) with
-  | .ok h =>
+  match parseWith Elf64.aarch64Linux len (readLEFrom get), ElfSymbols.symbols len get with
+  | .ok h, some table =>
     let M := Arm64Check.imageMemory Elf64.aarch64Linux h get
-    (mainAt M (BitVec.ofNat 64 h.entry)).bind (firstCallReturn M mainScan)
-  | .error _ => none
+    match (mainAt M (BitVec.ofNat 64 h.entry)).bind (firstCall M mainScan),
+        ElfSymbols.symbolNamed table bodySymbol with
+    | some (target, ret), some body => if target.toNat = body.value then some ret else none
+    | _, _ => none
+  | _, _ => none
 
 /-- **The image's return site into `main`**, from its exact bytes: the address after `main`'s call
-of `concrete_body`, its first call (`firstCallReturn` from `mainAt`), in the image's memory as the
-checker's reader loads it under the 4 KiB profile. -/
+of `concrete_body`, its first call (`firstCall` from `mainAt`), whose target must be the value of
+the image's `concrete_body` symbol, in the image's memory as the checker's reader loads it under the
+4 KiB profile. -/
 def returnSite (file : ByteArray) : Option (BitVec 64) :=
   returnSiteWith file.size fun i => file.data[i]?
 
@@ -435,22 +448,73 @@ theorem returnSite_of_agree {file : ByteArray} {bytes : LEBytes}
   unfold returnSite
   rw [Elf64.LEBytes.size_of_agree agree, funext agree]
 
+/-- The name of the runtime's data object holding diagnostic line `i` (`$site{i}` in
+`Backend.Runtime.qbeDiagnostics`). -/
+def siteName (i : Nat) : String := s!"site{i}"
+
+/-- The lines from index `i` on: the bytes of each `site{i}` symbol's extent, read by `byte`, up to
+the first index with no such symbol (at most `n` more). -/
+def tableFrom (table : List ElfSymbols.Symbol) (byte : Nat → Option UInt8) : Nat → Nat →
+    Option (List (List UInt8))
+  | 0, _ => none
+  | n + 1, i =>
+    match ElfSymbols.symbolNamed table (siteName i) with
+    | none => some []
+    | some s => do
+      let line ← (List.range s.size).mapM fun j => byte (s.value + j)
+      let rest ← tableFrom table byte n (i + 1)
+      pure (line :: rest)
+
+/-- `linkedTable` on the bytes `get` of length `len`. -/
+def linkedTableWith (len : Nat) (get : Nat → Option UInt8) : Option (List (List UInt8)) :=
+  match parseWith Elf64.aarch64Linux len (readLEFrom get), ElfSymbols.symbols len get with
+  | .ok h, some table =>
+    tableFrom table (fun a => match segCell Elf64.aarch64Linux h get a with
+      | .data b _ _ => some b
+      | _ => none) (table.length + 1) 0
+  | _, _ => none
+
+/-- **The diagnostic table linked into the image**, from its exact bytes: the lines the data
+objects `site0`, `site1`, ... hold in the loaded image (as the checker's reader loads it under the
+4 KiB profile), up to the first index with no such symbol; `none` if a symbol's extent is not
+loaded or the image has no readable symbol table. -/
+def linkedTable (file : ByteArray) : Option (List (List UInt8)) :=
+  linkedTableWith file.size fun i => file.data[i]?
+
+theorem linkedTable_of_agree {file : ByteArray} {bytes : LEBytes}
+    (agree : ∀ i, file.data[i]? = bytes.get i) :
+    linkedTable file = linkedTableWith bytes.length bytes.get := by
+  unfold linkedTable
+  rw [Elf64.LEBytes.size_of_agree agree, funext agree]
+
+/-- The lines of the table `diagnostics`, as the runtime renders them (each line's UTF-8 bytes). -/
+def tableLines (diagnostics : List String) : List (List UInt8) :=
+  diagnostics.map (·.toUTF8.toList)
+
 variable {profile : Profile} {aarch64 : profile.target = .aarch64Linux}
 
-/-- **Every run-ready launch reaches `ret`**: some execution of it reaches a running state there. -/
+/-- **A run-ready launch reaches `ret`**: some launch of the image is run-ready (so the image has a
+stack demand and the model admits the launch) and some execution of it reaches a running state at
+`ret`. -/
 def Reaches (n : Models profile aarch64) (file : ByteArray) (ret : BitVec 64) : Prop :=
-  ∀ env, RunReady n file env →
-    ∃ q, process.finite (file, env) q ∧ q.status = .Running ∧ q.pc = ret
+  ∃ env, RunReady n file env ∧ ∃ q, process.finite (file, env) q ∧ q.status = .Running ∧ q.pc = ret
 
-/-- **No return into `main` carries an invalid word**: at every running state of a launch-ready
-execution whose program counter is the return site `ret`, the returned word is below 256 or indexes
-the `lines`-line diagnostic table. -/
+/-- **No return into `main` carries an invalid word**: some launch of the image is launch-ready,
+and at every running state of a launch-ready execution whose program counter is the return site
+`ret`, the returned word is below 256 or indexes the `lines`-line diagnostic table. -/
 def ReturnWords (n : Models profile aarch64) (file : ByteArray) (ret : BitVec 64) (lines : Nat) :
     Prop :=
+  (∃ env, LaunchReady n file env) ∧
   ∀ env, LaunchReady n file env → ∀ q, process.finite (file, env) q → q.status = .Running →
     q.pc = ret → returnWord q < 256 ∨ returnWord q - 256 < lines
 
-/-- **The body simulation O-IW needs** (owed by milestone 3): every run-ready launch reaches `ret`,
+/-- **The table linked into the image is the rendered one** (owed by milestone 3): every table
+`diagnostics` whose rendering is `output.runtimeInput` is the image's linked table. -/
+def TableLinked (output : LCBInput (Premises.RegistryLCBProfile profile)) (file : ByteArray) : Prop :=
+  ∀ diagnostics, output.runtimeInput = (Backend.Runtime.qbeDiagnostics diagnostics).toUTF8 →
+    linkedTable file = some (tableLines diagnostics)
+
+/-- **The body simulation O-IW needs** (owed by milestone 3): a run-ready launch reaches `ret`,
 and every return there of a launch-ready execution is matched by a reachable return of the LCB body
 of `output`, in `project`, returning the same word. -/
 def BodySimulation (output : LCBInput (Premises.RegistryLCBProfile profile))
@@ -466,20 +530,23 @@ def BodySimulation (output : LCBInput (Premises.RegistryLCBProfile profile))
       word.toNat = returnWord q
 
 /-- **O-IW at the image** (stated here, proved by milestone 3): for the image the registered build
-links from `output` (`Premises.RegistryLCBHandoffs`), the image has a return site into `main`
-(`returnSite`), every run-ready launch reaches it, and no return there carries a word outside the
-diagnostic table `output.runtimeInput` renders, which that build lowers and links into the image. -/
+links from `output` (`Premises.RegistryLCBHandoffs`), the table `output.runtimeInput` renders is the
+image's linked table (`linkedTable`), the image has a return site from `main`'s call of its
+`concrete_body` (`returnSite`), a run-ready launch reaches it, and no return there carries a word
+outside that table. -/
 def ImageReturnWords (n : Models profile aarch64) (tools : NativeTools) (resolve : ToolResolver)
     (output : LCBInput (Premises.RegistryLCBProfile profile)) (build : Premises.RegistryLCBBuild) :
     Prop :=
   Premises.RegistryLCBHandoffs profile tools resolve output build →
     ∃ ret diagnostics, returnSite build.image = some ret ∧
       output.runtimeInput = (Backend.Runtime.qbeDiagnostics diagnostics).toUTF8 ∧
+      linkedTable build.image = some (tableLines diagnostics) ∧
       Reaches n build.image ret ∧ ReturnWords n build.image ret diagnostics.length
 
 /-- **O-IW at the image, from the body simulation.** For every successful registered run on an LCB
-profile, if the image its registered build links has a return site at which the output's body
-simulates it (`BodySimulation`), O-IW holds at the image (`ImageReturnWords`). -/
+profile, if the image its registered build links holds the rendered table (`TableLinked`) and has a
+return site at which the output's body simulates it (`BodySimulation`), O-IW holds at the image
+(`ImageReturnWords`). -/
 theorem returnWords_of_simulation (n : Models profile aarch64) (route : Route)
     {input : ConcreteSpec.StageInterface.Source}
     {output : LCBInput (Premises.RegistryLCBProfile profile)}
@@ -487,12 +554,15 @@ theorem returnWords_of_simulation (n : Models profile aarch64) (route : Route)
       input = .ok output)
     {tools : NativeTools} {resolve : ToolResolver} {build : Premises.RegistryLCBBuild}
     (simulation : Premises.RegistryLCBHandoffs profile tools resolve output build →
-      ∃ ret, returnSite build.image = some ret ∧ BodySimulation output input.project n build.image ret) :
+      TableLinked output build.image ∧
+        ∃ ret, returnSite build.image = some ret ∧ BodySimulation output input.project n build.image ret) :
     ImageReturnWords n tools resolve output build := by
   intro handoffs
-  obtain ⟨ret, site, reaches, simulates⟩ := simulation handoffs
+  obtain ⟨linked, ret, site, reaches, simulates⟩ := simulation handoffs
   obtain ⟨diagnostics, rendered, words⟩ := Slice0EndToEnd.registered_returnWords route ran
-  refine ⟨ret, diagnostics, site, rendered, reaches, fun env ready q reached running atRet => ?_⟩
+  obtain ⟨env, ready, -⟩ := id reaches
+  refine ⟨ret, diagnostics, site, rendered, linked diagnostics rendered, reaches,
+    ⟨⟨env, ready.1⟩, fun env ready q reached running atRet => ?_⟩⟩
   obtain ⟨s, word, reachedBody, returns, same⟩ := simulates env ready q reached running atRet
   obtain ⟨word', hv, bound⟩ := words reachedBody returns
   injection hv with hw

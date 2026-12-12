@@ -100,6 +100,7 @@ import Concrete.NativeImage.EntryWords
 import Concrete.NativeImage.Arm64Process
 import Concrete.NativeImage.Arm64ProcessLink
 import Concrete.NativeImage.Reference
+import Concrete.NativeImage.ElfSymbols
 import Concrete.NativeImage.Arm64Claim
 
 import Concrete.Interfaces.Carriers
