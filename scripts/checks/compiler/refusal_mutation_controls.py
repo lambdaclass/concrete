@@ -882,7 +882,7 @@ def waiver_cases():
     fixtures from the suite by id: a key naming no case refutes exactly the control that reads it.
     The files of `NOT_KILLS` are not counted as kills, and those of `RECORDED`, judged against the
     record of their unmutated file, are refused, each for exactly its listed reasons (or accepted,
-    the one without reasons)."""
+    those without reasons)."""
     manifest = Path("ConcreteChecks/Conformance/ManifestWaiver.lean")
     manifest_controls = Path("ConcreteChecks/Conformance/Slice1ManifestMutations.lean")
     source = Path("ConcreteChecks/StageInterfaces/Frontend/Slice1Waiver.lean")
