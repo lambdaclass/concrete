@@ -114,18 +114,22 @@ pins the run conclusion, every gap and the image conclusion), its axioms and its
    unrecorded runs fails; each traced image applies the composer to its traced handoff; and each
    depends only on the standard axioms. That a trace records what the operating system ran stays
    `P_build_orchestration`.
-
 13. Bytes and the CLI's loading (R-0760): a CLI registration (`Inputs.cli`) names the CLI's
    selection (`Driver.selectBuild`) and the reads theorem (`BuildBytes.loadCli_reads`). The
-   selection's code (with its auxiliary definitions) loads through `BuildBytes.loadVia` and
-   reaches no other loading definition (`bypassLoaders`). Its `loadVia` is, argument by argument
-   and by definitional equality, the gate's restatement of the CLI's loading
-   (`TheoremChainContracts.cliLoad`): the UTF-8 bytes of its `SOURCE` argument, the canonical-path
-   check, `Concrete.toml`'s read and `IO.FS.readBinFile` of the located path. It binds what
-   `loadVia` returns and runs every source phase on that result's stage source. The reads theorem
-   states, by body, the gate's `TheoremChainContracts.cliReads` (in `IO`, when those three reads
-   return a place, a manifest and a source, the CLI's loading returns `BuildBytes.load` of the
-   argument's bytes and those bytes). Every chain then has a byte root
+   selection is, declaration by declaration, the gate's restatement of the whole selection
+   (`TheoremChainContracts.cliSelect`): its code and its auxiliary declarations' (matchers, proof
+   auxiliaries) equal the restatement's syntactically, with the auxiliary names and the CLI's three
+   reads taken as the restatement's, and none of them has other compiled code
+   (`@[implemented_by]`, `@[extern]`). Each of the three reads (`BuildBytes.cliLocate`,
+   `cliReadManifest`, `cliReadSource`) is, by definitional equality, the gate's restatement of it:
+   the canonical-path check, `Concrete.toml`'s read and `IO.FS.readBinFile` of the located path.
+   So the selection loads once, through `BuildBytes.loadVia` on the UTF-8 bytes of its `SOURCE`
+   argument with those reads (`TheoremChainContracts.cliLoad`), runs the source phase on the
+   loaded input's stage source, and selects each target profile at the SSA work limit of the
+   loaded resolution; every callback and every use of the loaded result is pinned. The reads
+   theorem states, by body, the gate's `TheoremChainContracts.cliReads` (in `IO`, when those
+   three reads return a place, a manifest and a source, the CLI's loading returns
+   `BuildBytes.load` of the argument's bytes and those bytes). Every chain then has a byte root
    (`ChainEntry.bytes`) whose statement is, by body, the gate's byte-root contract: every run from
    the bytes (`TheoremChainContracts.bytesRun`, the loading followed by the typed run of the
    key's selected instance at the production profile the resolved manifest selects), under the
@@ -708,6 +712,53 @@ def cliReads : Prop :=
     (cliReadSource place).run w₂ = .ok (.ok bytes) w₃ →
     ∃ w, (cliLoad source).run w₀ =
       .ok (Concrete.Driver.BuildBytes.load ⟨source.toString.toUTF8, manifest, bytes⟩) w
+
+section CliSelection
+
+open Concrete.Driver Concrete.Backend System
+
+/-- The CLI's selection, restated whole: the CLI's loading (`cliLoad`: `SOURCE`'s UTF-8 bytes and
+the gate's three reads), then, from what it returns, the SSA work limit and policy stack budget of
+its resolution, the source phase of the first requested backend at that backend's source profile
+on the loaded input's stage source, and each requested backend's target phase at the production
+profile the target and that work limit select, through the shared claim selection
+(`selectClaim cliClaims`). The gate requires the code of the registered selection to be this
+code (`checkCli`), so every callback, every argument and every use of what the loading returns
+is pinned, not only the loading's. -/
+def cliSelect (source : FilePath) (backend : Option Interfaces.BackendKind)
+    (target : ExceptT Refusal IO LCB.Target) : ExceptT Refusal IO Selection := do
+  let loaded ← BuildBytes.loadVia source.toString.toUTF8 (cliLocate source) cliReadManifest
+    cliReadSource
+  let resolution := loaded.resolution
+  let input := loaded.input
+  let ssaWork := ssaWorkOf resolution.settings
+  let policyMaxStackBytes := imageStackBytesOf resolution.settings
+  let keyOf (b : Interfaces.BackendKind) : Concrete.Driver.InstanceKey :=
+    ⟨ConcreteSpec.StageInterface.slice0, b, .checked⟩
+  let selectAt (b : Interfaces.BackendKind) (p : ProfileFor b) :
+      ExceptT Refusal IO (ClaimSelection (fun _ => Unit) (keyOf b) p) :=
+    liftExcept (selectClaim cliClaims (keyOf b) p (cliClaim (keyOf b)))
+  let first : Interfaces.BackendKind := if backend == some .llvm then .llvm else .lcb
+  let front ← selectAt first (sourceProfile first)
+  let admitted ← liftExcept (front.sourcePhase input.stageSource)
+  let target ← target
+  let lcb ← if backend == some .llvm then pure none else do
+    let sel ← selectAt .lcb ⟨productionProfile .lcb target ssaWork, rfl⟩
+    let output : Interfaces.LCBInput (productionProfile .lcb target ssaWork) ←
+      liftExcept (sel.finish admitted)
+    let body ← match h : EmitLCB.assemble output with
+      | .ok body => pure (⟨body, h⟩ : {body : String // EmitLCB.assemble output = .ok body})
+      | .error e => throw (LCB.assembleRefusal e)
+    pure (some (⟨output, body⟩ :
+      (output : Interfaces.LCBInput (productionProfile .lcb target ssaWork)) ×
+        {body : String // EmitLCB.assemble output = .ok body}))
+  let llvm ← if backend == some .lcb then pure none else do
+    let sel ← selectAt .llvm ⟨productionProfile .llvm target ssaWork, rfl⟩
+    some <$> liftExcept (sel.finish admitted)
+  return ⟨resolution.version, target, ssaWork, policyMaxStackBytes, llvm, lcb,
+    input, resolution.identity⟩
+
+end CliSelection
 
 end TheoremChainContracts
 
@@ -1463,89 +1514,90 @@ private def checkBytes (inputs : Inputs) (entry : ChainEntry) : MetaM (Except St
     return .error s!"{root}: does not apply the driver transfer {entry.driver.1}"
   return .ok ()
 
-/-- The loading definitions a CLI selection may reach only through `BuildBytes.loadVia`. -/
-private def bypassLoaders : List Name :=
-  [``BuildBytes.load, ``admitArgument, ``ConcreteSpec.Core.SourcePath.parse, ``Project.resolve,
-   ``Project.checkInvocation, ``Concrete.Stages.Input.ofPath, ``Concrete.Stages.Input.load,
-   ``Concrete.Stages.Input.parsePath, ``Concrete.Stages.Input.resolve]
+/-- The CLI's reads, each named in the production selection with the gate's restatement it must be
+definitionally equal to (`checkCli`). -/
+private def cliReadPairs : List (Name × Name) :=
+  [(``BuildBytes.cliLocate, ``TheoremChainContracts.cliLocate),
+   (``BuildBytes.cliReadManifest, ``TheoremChainContracts.cliReadManifest),
+   (``BuildBytes.cliReadSource, ``TheoremChainContracts.cliReadSource)]
 
-/-- The constants the code of `name` uses, with its auxiliary definitions (matchers and other
-declarations named under it). -/
-private partial def codeConstants (name : Name) : MetaM NameSet := do
-  let rec go (todo : List Name) (seen : NameSet) : MetaM NameSet := do
+/-- `e` with every constant `rename` maps replaced. -/
+private def renameConstants (rename : Name → Option Name) (e : Expr) : Expr :=
+  e.replace fun
+    | .const n us => (rename n).map (.const · us)
+    | _ => none
+
+/-- Whether `code`, a declaration of the production side, is `gate`, the gate's restatement of it,
+up to the names `rename` maps: the same kind, the same type and (for a definition) the same value,
+syntactically, and neither replaced in compiled code (`@[implemented_by]`, `@[extern]`). The
+auxiliary declarations `code` names under its own name (its matchers and proof auxiliaries) are
+compared with the restatement's the same way. A difference is reported with the constants one side
+uses and the other does not. -/
+private partial def sameCode (rename : Name → Option Name) (code gate : Name) :
+    MetaM (Except String Unit) := do
+  let rec go (todo : List (Name × Name)) (seen : NameSet) : MetaM (Except String Unit) := do
     match todo with
-    | [] => return seen
-    | n :: rest =>
-      let some value := (← getEnv).find? n >>= (·.value? (allowOpaque := true)) | go rest seen
-      let fresh := value.getUsedConstants.filter (!seen.contains ·)
-      let seen := fresh.foldl (·.insert ·) seen
-      go (rest ++ (fresh.filter name.isPrefixOf).toList) seen
-  go [name] {}
-
-/-- The full applications of `f` (with `arity` arguments) in `e`, under binders included. -/
-private partial def appsOf (f : Name) (arity : Nat) (e : Expr) (acc : Array Expr := #[]) :
-    Array Expr :=
-  let acc := if e.isAppOfArity f arity then acc.push e else acc
-  match e with
-  | .app g a => appsOf f arity a (appsOf f arity g acc)
-  | .lam _ t b _ | .forallE _ t b _ => appsOf f arity b (appsOf f arity t acc)
-  | .letE _ t v b _ => appsOf f arity b (appsOf f arity v (appsOf f arity t acc))
-  | .mdata _ b | .proj _ _ b => appsOf f arity b acc
-  | _ => acc
+    | [] => return .ok ()
+    | (p, g) :: rest =>
+      if seen.contains p then return ← go rest seen
+      let env ← getEnv
+      let some pi := env.find? p | return .error s!"{p}: no declaration"
+      let some gi := env.find? g
+        | return .error s!"{p}: the gate's restatement {gate} has no counterpart {g}"
+      if let some impl := Compiler.getImplementedBy? env p then
+        return .error s!"{p}: its compiled code is {impl} (@[implemented_by]), not its definition"
+      if isExtern env p then return .error s!"{p}: its compiled code is external (@[extern])"
+      let kindOf : ConstantInfo → String
+        | .thmInfo _ => "theorem" | .defnInfo _ => "definition" | _ => "other"
+      unless kindOf pi == kindOf gi && kindOf pi != "other" do
+        return .error s!"{p}: a {kindOf pi}, the gate's {g} a {kindOf gi}"
+      let differ (what : String) (a b : Expr) : Except String Unit :=
+        if a == b then .ok () else
+          let ca := a.getUsedConstants; let cb := b.getUsedConstants
+          let only (xs ys : Array Name) := (xs.filter (!ys.contains ·)).toList
+          .error s!"{p}: its {what} is not the gate's {g}: it uses {only ca cb} where the \
+            restatement uses {only cb ca}"
+      let ptype := renameConstants rename pi.type
+      if let .error e := differ "type" ptype gi.type then return .error e
+      let mut aux := (pi.type.getUsedConstants.filter (code.isPrefixOf ·)).toList
+      if let .defnInfo d := pi then
+        let .defnInfo gd := gi | return .error s!"{g}: not a definition"
+        if let .error e := differ "code" (renameConstants rename d.value) gd.value then
+          return .error e
+        aux := aux ++ (d.value.getUsedConstants.filter (code.isPrefixOf ·)).toList
+      go (rest ++ aux.filterMap fun n => (rename n).map (n, ·)) (seen.insert p)
+  go [(code, gate)] {}
 
 /-- The CLI's input path (`inputs.cli`):
 
-* the selection's code loads through `BuildBytes.loadVia` and reaches no other loading definition
-  (`bypassLoaders`);
-* its `loadVia` is the CLI's loading (`TheoremChainContracts.cliLoad`), argument by argument: the
-  UTF-8 bytes of its `SOURCE` argument (its first parameter), and the gate's restatements of the
-  CLI's location, manifest read and source read, each by definitional equality, so a read that
-  returns other bytes is refused;
-* it binds what `loadVia` returns and runs every source phase (`ClaimSelection.sourcePhase`) on
-  the stage source of that result's input, so the program it compiles is the one it loaded;
+* the CLI's selection is, declaration by declaration, the gate's restatement of it
+  (`TheoremChainContracts.cliSelect`; `sameCode`): its code and its auxiliary declarations'
+  equal the restatement's, syntactically, with the selection's auxiliary names and the CLI's
+  three reads (`BuildBytes.cliLocate`, `cliReadManifest`, `cliReadSource`) taken as the
+  restatement's. So it loads once, through `BuildBytes.loadVia`, from the UTF-8 bytes of its
+  `SOURCE` argument and the CLI's reads; it runs the source phase on the loaded input's stage
+  source; it selects the target profiles at the SSA work limit of the loaded resolution; and
+  nothing else differs. Neither the selection nor its auxiliary declarations nor the reads have
+  other compiled code (`@[implemented_by]`, `@[extern]`);
+* each of the three reads is, by definitional equality, the gate's restatement of it, so a read
+  that returns other bytes is refused;
 * the reads theorem states, by body, the gate's `cliReads` (its axioms are checked with
   `trustedDeclarations`). -/
 private def checkCli (inputs : Inputs) : MetaM (Except String Unit) := do
   let some (cli, reads) := inputs.cli | return .ok ()
-  let some value := (← getEnv).find? cli >>= (·.value? (allowOpaque := true))
-    | fail s!"{cli}: no CLI selection"
-  let used ← codeConstants cli
-  unless used.contains ``BuildBytes.loadVia do
-    return .error s!"{cli}: does not load through {``BuildBytes.loadVia}"
-  for loader in bypassLoaders do
-    if used.contains loader then
-      return .error s!"{cli}: reaches {loader} besides {``BuildBytes.loadVia}"
-  let loading : Except String Unit ← lambdaTelescope value fun xs body => do
-    let some source := xs[0]? | return .error s!"{cli}: takes no SOURCE argument"
-    let body ← zetaReduce body
-    let some load := body.find? (·.isAppOf ``BuildBytes.loadVia)
-      | return .error s!"{cli}: does not load through {``BuildBytes.loadVia}"
-    if load.hasLooseBVars then return .error s!"{cli}: loads under a binder, not from its arguments"
-    let some contract := (← getEnv).find? ``TheoremChainContracts.cliLoad >>= (·.value?)
-      | return .error "TheoremChainContracts.cliLoad: no definition"
-    let contractArgs := (contract.beta #[source]).getAppArgs
-    let args := load.getAppArgs
-    for (i, what) in [(3, "the UTF-8 bytes of its SOURCE argument"),
-        (4, "the CLI's location (canonical-path check)"), (5, "the CLI's manifest read"),
-        (6, "the CLI's source read (IO.FS.readBinFile of the located path)")] do
-      let (some arg, some want) := (args[i]?, contractArgs[i]?)
-        | return .error s!"{cli}: loadVia is not fully applied"
-      unless ← withDefault (isDefEq arg want) do
-        return .error s!"{cli}: does not load with {what}"
-    -- The result: the continuation of the bind of `loadVia` runs each source phase on it.
-    let some bound := body.find? fun e => e.isAppOfArity ``Bind.bind 6 && e.getArg! 4 == load
-      | return .error s!"{cli}: does not bind what {``BuildBytes.loadVia} returns"
-    lambdaBoundedTelescope (bound.getArg! 5) 1 fun ys rest => do
-      let some loaded := ys[0]? | return .error s!"{cli}: does not bind what {``BuildBytes.loadVia} returns"
-      let phases := appsOf ``ClaimSelection.sourcePhase 5 rest
-      if phases.isEmpty then return .error s!"{cli}: runs no source phase on what it loaded"
-      let want ← mkAppM ``Concrete.Stages.Input.stageSource #[← mkAppM ``Loaded.input #[loaded]]
-      for phase in phases do
-        let input := phase.getArg! 4
-        unless !input.hasLooseBVars && (← isDefEq input want) do
-          return .error s!"{cli}: runs a source phase on another source than the one it loaded"
-      return .ok ()
-  if let .error e := loading then return .error e
+  unless (← getEnv).contains cli do return ← fail s!"{cli}: no CLI selection"
+  for (code, gate) in cliReadPairs do
+    let env ← getEnv
+    if (Compiler.getImplementedBy? env code).isSome || isExtern env code then
+      return .error s!"{code}: its compiled code is not its definition"
+    unless ← withDefault (isDefEq (mkConst code) (mkConst gate)) do
+      return .error s!"{code}: it is not the gate's {gate}"
+  let contract := ``TheoremChainContracts.cliSelect
+  let rename (n : Name) : Option Name :=
+    match cliReadPairs.lookup n with
+    | some g => some g
+    | none => if cli.isPrefixOf n then some (n.replacePrefix cli contract) else none
+  if let .error e ← sameCode rename cli contract then return .error e
   let some info := (← getEnv).find? reads | fail s!"{reads}: no such theorem"
   unless info matches .thmInfo _ do return .error s!"{reads}: not a theorem"
   let same ← try withDefault <| isDefEq info.type (mkConst ``TheoremChainContracts.cliReads)
@@ -2495,17 +2547,22 @@ theorem directBytes : Concrete.Premises.Slice0BytesToLCB := by
   exact ⟨path, parsed, con, resolved, Concrete.Slice0EndToEnd.registered_refines route
     ((congrArg (Except.mapError Failure.erase) run).symm.trans (run_erase _ route _)).symm⟩
 
-/-- A CLI selection that runs `loadVia` but loads the source it compiles another way. -/
-def bypassSelect (source : System.FilePath) : ExceptT Concrete.Refusal IO Concrete.Stages.Input := do
-  let _ ← BuildBytes.loadVia source.toString.toUTF8 (pure ()) (fun _ => pure none)
-    (fun _ => pure ByteArray.empty)
-  let bytes ← IO.FS.readBinFile source
-  ExceptT.mk (pure (Concrete.Stages.Input.load source.toString bytes))
+/-- A loading beside `loadVia`, with its signature: it runs `loadVia`, then reads the source again
+and loads it with `Stages.Input.load`, skipping path admission. The replacement of
+`BuildBytes.loadVia` in `bypassSelect`. -/
+def bypassLoad {m : Type → Type} [Monad m] {ρ : Type} (argument : ByteArray)
+    (locate : ExceptT Concrete.Refusal m ρ)
+    (readManifest : ρ → ExceptT Concrete.Refusal m (Option ByteArray))
+    (readSource : ρ → ExceptT Concrete.Refusal m ByteArray) : ExceptT Concrete.Refusal m Loaded := do
+  let loaded ← BuildBytes.loadVia argument locate readManifest readSource
+  let bytes ← readSource (← locate)
+  match Concrete.Stages.Input.load "main.con" bytes with
+  | .ok input => return { loaded with input }
+  | .error _ => return loaded
 
-/-- A CLI selection that loads other bytes than its `SOURCE` argument's. -/
-def otherArgumentSelect (source : System.FilePath) : ExceptT Concrete.Refusal IO Loaded :=
-  BuildBytes.loadVia "main.con".toUTF8 (pure source) (fun _ => pure none)
-    (fun path => IO.FS.readBinFile path)
+/-- An argument encoding that ignores the argument: the replacement of `String.toUTF8` (the
+encoding of `SOURCE` that `selectBuild` passes to `loadVia`) in `otherArgumentSelect`. -/
+def fixedArgument (_ : String) : ByteArray := "main.con".toUTF8
 
 /-- A source read that returns a fixed program's bytes, not the file's (Codex's `return 99`
 probe): the replacement of `BuildBytes.cliReadSource` in `answer99Select`. -/
@@ -2525,18 +2582,124 @@ of `Loaded.input` in `discardSelect`, which compiles a fixed program whatever it
   | .ok input => input
   | .error _ => loaded.input
 
+/-- An SSA work limit that ignores the manifest (Codex's probe): the replacement of
+`Driver.ssaWorkOf` in `fixedWorkSelect`. -/
+def fixedWork (_ : ConcreteSpec.Project.Manifest.Settings) : Nat := 100
+
+section SecondLoad
+
+open Concrete Concrete.Driver Concrete.Backend System
+
+/-- `selectBuild` with a second loading, through `loadVia` with the `return 99` source read, whose
+input it compiles (agy's probe): its first loading is the CLI's, argument by argument. -/
+def secondLoadSelect (source : FilePath) (backend : Option Interfaces.BackendKind)
+    (target : ExceptT Refusal IO LCB.Target) : ExceptT Refusal IO Selection := do
+  let first ← BuildBytes.loadVia source.toString.toUTF8 (BuildBytes.cliLocate source)
+    BuildBytes.cliReadManifest BuildBytes.cliReadSource
+  let loaded ← BuildBytes.loadVia source.toString.toUTF8 (BuildBytes.cliLocate source)
+    BuildBytes.cliReadManifest answer99Read
+  let resolution := first.resolution
+  let input := loaded.input
+  let ssaWork := ssaWorkOf resolution.settings
+  let policyMaxStackBytes := imageStackBytesOf resolution.settings
+  let keyOf (b : Interfaces.BackendKind) : Concrete.Driver.InstanceKey :=
+    ⟨ConcreteSpec.StageInterface.slice0, b, .checked⟩
+  let selectAt (b : Interfaces.BackendKind) (p : ProfileFor b) :
+      ExceptT Refusal IO (ClaimSelection (fun _ => Unit) (keyOf b) p) :=
+    liftExcept (selectClaim cliClaims (keyOf b) p (cliClaim (keyOf b)))
+  let firstBackend : Interfaces.BackendKind := if backend == some .llvm then .llvm else .lcb
+  let front ← selectAt firstBackend (sourceProfile firstBackend)
+  let admitted ← liftExcept (front.sourcePhase input.stageSource)
+  let target ← target
+  let lcb ← if backend == some .llvm then pure none else do
+    let sel ← selectAt .lcb ⟨productionProfile .lcb target ssaWork, rfl⟩
+    let output : Interfaces.LCBInput (productionProfile .lcb target ssaWork) ←
+      liftExcept (sel.finish admitted)
+    let body ← match h : EmitLCB.assemble output with
+      | .ok body => pure (⟨body, h⟩ : {body : String // EmitLCB.assemble output = .ok body})
+      | .error e => throw (LCB.assembleRefusal e)
+    pure (some (⟨output, body⟩ :
+      (output : Interfaces.LCBInput (productionProfile .lcb target ssaWork)) ×
+        {body : String // EmitLCB.assemble output = .ok body}))
+  let llvm ← if backend == some .lcb then pure none else do
+    let sel ← selectAt .llvm ⟨productionProfile .llvm target ssaWork, rfl⟩
+    some <$> liftExcept (sel.finish admitted)
+  return ⟨resolution.version, target, ssaWork, policyMaxStackBytes, llvm, lcb,
+    input, resolution.identity⟩
+
+/-- `selectBuild` whose LLVM request loads again, through `loadVia` with the `return 99` source
+read, and runs the source phase on that input (agy's branched probe); the LCB branch is the
+production one. -/
+def branchLoadSelect (source : FilePath) (backend : Option Interfaces.BackendKind)
+    (target : ExceptT Refusal IO LCB.Target) : ExceptT Refusal IO Selection := do
+  let loaded ← if backend == some .llvm then
+      BuildBytes.loadVia source.toString.toUTF8 (BuildBytes.cliLocate source)
+        BuildBytes.cliReadManifest answer99Read
+    else
+      BuildBytes.loadVia source.toString.toUTF8 (BuildBytes.cliLocate source)
+        BuildBytes.cliReadManifest BuildBytes.cliReadSource
+  let resolution := loaded.resolution
+  let input := loaded.input
+  let ssaWork := ssaWorkOf resolution.settings
+  let policyMaxStackBytes := imageStackBytesOf resolution.settings
+  let keyOf (b : Interfaces.BackendKind) : Concrete.Driver.InstanceKey :=
+    ⟨ConcreteSpec.StageInterface.slice0, b, .checked⟩
+  let selectAt (b : Interfaces.BackendKind) (p : ProfileFor b) :
+      ExceptT Refusal IO (ClaimSelection (fun _ => Unit) (keyOf b) p) :=
+    liftExcept (selectClaim cliClaims (keyOf b) p (cliClaim (keyOf b)))
+  let first : Interfaces.BackendKind := if backend == some .llvm then .llvm else .lcb
+  let front ← selectAt first (sourceProfile first)
+  let admitted ← liftExcept (front.sourcePhase input.stageSource)
+  let target ← target
+  let lcb ← if backend == some .llvm then pure none else do
+    let sel ← selectAt .lcb ⟨productionProfile .lcb target ssaWork, rfl⟩
+    let output : Interfaces.LCBInput (productionProfile .lcb target ssaWork) ←
+      liftExcept (sel.finish admitted)
+    let body ← match h : EmitLCB.assemble output with
+      | .ok body => pure (⟨body, h⟩ : {body : String // EmitLCB.assemble output = .ok body})
+      | .error e => throw (LCB.assembleRefusal e)
+    pure (some (⟨output, body⟩ :
+      (output : Interfaces.LCBInput (productionProfile .lcb target ssaWork)) ×
+        {body : String // EmitLCB.assemble output = .ok body}))
+  let llvm ← if backend == some .lcb then pure none else do
+    let sel ← selectAt .llvm ⟨productionProfile .llvm target ssaWork, rfl⟩
+    some <$> liftExcept (sel.finish admitted)
+  return ⟨resolution.version, target, ssaWork, policyMaxStackBytes, llvm, lcb,
+    input, resolution.identity⟩
+
+end SecondLoad
+
 end TheoremChainControls
 
 open TheoremChain in
-/-- Add `name`, a copy of `selectBuild` with the constant `old` replaced by `new` everywhere in its
-code: a CLI selection that differs from the production one in exactly that constant. -/
+/-- Add `name`, a copy of `selectBuild` and of its auxiliary declarations (moved under `name`) with
+the constant `old` replaced by `new` everywhere in their code: a CLI selection that differs from
+the production one in exactly that constant. -/
 private def mutatedSelect (name old new : Name) : TermElabM Unit := do
-  let some info := (← getEnv).find? ``selectBuild | throwError "no selectBuild"
+  let env ← getEnv
+  let some info := env.find? ``selectBuild | throwError "no selectBuild"
   let some value := info.value? | throwError "selectBuild has no body"
-  let value := value.replace fun e => if e.isConstOf old then some (mkConst new) else none
-  unless value.getUsedConstants.contains new do throwError "{old} does not occur in selectBuild"
+  let edit (e : Expr) : Expr := e.replace fun
+    | .const n us =>
+      if n == old then some (mkConst new)
+      else if (``selectBuild).isPrefixOf n then some (.const (n.replacePrefix ``selectBuild name) us)
+      else none
+    | _ => none
+  unless (edit value).getUsedConstants.contains new do throwError "{old} does not occur in selectBuild"
+  let aux := (value.getUsedConstants.filter fun n => (``selectBuild).isPrefixOf n && n != ``selectBuild)
+  for n in aux do
+    let moved := n.replacePrefix ``selectBuild name
+    match env.find? n with
+    | some (.defnInfo d) =>
+      let copy : DefinitionVal :=
+        { d with name := moved, type := edit d.type, value := edit d.value, hints := .opaque }
+      addDecl (.defnDecl copy)
+    | some (.thmInfo t) =>
+      let copy : TheoremVal := { t with name := moved, type := edit t.type, value := edit t.value }
+      addDecl (.thmDecl copy)
+    | _ => throwError "{n}: an auxiliary declaration of selectBuild that is neither a definition nor a theorem"
   let decl : DefinitionVal :=
-    { name := name, levelParams := [], type := info.type, value := value, hints := .opaque,
+    { name := name, levelParams := [], type := info.type, value := edit value, hints := .opaque,
       safety := .safe }
   addDecl (.defnDecl decl)
 
@@ -2726,13 +2889,22 @@ open TheoremChain in
       "ssaPasses of slice 0 lcb checked: ConcreteChecks.StageInterfaces.SecondInstanceControl.declining_certified does not certify the key's bundle")]
   for (what, inputs, diagnostic) in controls do
     expectFailure what diagnostic (← check inputs)
-  -- The CLI's input path (R-0760): the byte roots and the CLI's loading. The mutated copies of
-  -- `selectBuild` differ from it in one constant each.
+  -- The CLI's input path (R-0760): the byte roots and the CLI's selection. The mutated copies of
+  -- `selectBuild` differ from it in one constant each; `secondLoadSelect` and `branchLoadSelect`
+  -- add a second loading with another source read.
   mutatedSelect `TheoremChainControls.answer99Select ``BuildBytes.cliReadSource
     ``TheoremChainControls.answer99Read
   mutatedSelect `TheoremChainControls.noManifestSelect ``BuildBytes.cliReadManifest
     ``TheoremChainControls.noManifestRead
   mutatedSelect `TheoremChainControls.discardSelect ``Loaded.input ``TheoremChainControls.otherInput
+  mutatedSelect `TheoremChainControls.fixedWorkSelect ``ssaWorkOf ``TheoremChainControls.fixedWork
+  mutatedSelect `TheoremChainControls.bypassSelect ``BuildBytes.loadVia ``TheoremChainControls.bypassLoad
+  mutatedSelect `TheoremChainControls.otherArgumentSelect ``String.toUTF8
+    ``TheoremChainControls.fixedArgument
+  -- The production code with another function as its compiled code.
+  mutatedSelect `TheoremChainControls.implementedSelect ``Loaded.input ``Loaded.input
+  modifyEnv fun env => (Compiler.implementedByAttr.setParam env `TheoremChainControls.implementedSelect
+    `TheoremChainControls.answer99Select).toOption.getD env
   let cliControls : List (String × Inputs × String) := [
     ("a CLI chain without its byte root",
       { base with chains := editChain lcbChecked fun e => { e with bytes := none } },
@@ -2747,23 +2919,35 @@ open TheoremChain in
           { e with bytes := some (``TheoremChainControls.directBytes, ``Concrete.Premises.Slice0BytesToLCB) } },
       "TheoremChainControls.directBytes: does not apply the driver transfer Concrete.Driver.run_refines"),
     ("a CLI selection loading beside loadVia",
-      { base with cli := some (``TheoremChainControls.bypassSelect, ``BuildBytes.loadCli_reads) },
-      "TheoremChainControls.bypassSelect: reaches Concrete.Stages.Input.load besides Concrete.Driver.BuildBytes.loadVia"),
+      { base with cli := some (`TheoremChainControls.bypassSelect, ``BuildBytes.loadCli_reads) },
+      "TheoremChainControls.bypassSelect: its code is not the gate's TheoremChainContracts.cliSelect: it uses [TheoremChainControls.bypassLoad] where the restatement uses [Concrete.Driver.BuildBytes.loadVia]"),
     ("a CLI selection loading other bytes than its argument's",
-      { base with cli := some (``TheoremChainControls.otherArgumentSelect, ``BuildBytes.loadCli_reads) },
-      "TheoremChainControls.otherArgumentSelect: does not load with the UTF-8 bytes of its SOURCE argument"),
+      { base with cli := some (`TheoremChainControls.otherArgumentSelect, ``BuildBytes.loadCli_reads) },
+      "TheoremChainControls.otherArgumentSelect: its code is not the gate's TheoremChainContracts.cliSelect: it uses [TheoremChainControls.fixedArgument] where the restatement uses [String.toUTF8]"),
     ("a CLI selection whose source read returns a fixed program (Codex's return 99)",
       { base with cli := some (`TheoremChainControls.answer99Select, ``BuildBytes.loadCli_reads) },
-      "TheoremChainControls.answer99Select: does not load with the CLI's source read (IO.FS.readBinFile of the located path)"),
+      "TheoremChainControls.answer99Select: its code is not the gate's TheoremChainContracts.cliSelect: it uses [TheoremChainControls.answer99Read] where the restatement uses [TheoremChainContracts.cliReadSource]"),
     ("a CLI selection whose manifest read reports no manifest",
       { base with cli := some (`TheoremChainControls.noManifestSelect, ``BuildBytes.loadCli_reads) },
-      "TheoremChainControls.noManifestSelect: does not load with the CLI's manifest read"),
+      "TheoremChainControls.noManifestSelect: its code is not the gate's TheoremChainContracts.cliSelect: it uses [TheoremChainControls.noManifestRead] where the restatement uses [TheoremChainContracts.cliReadManifest]"),
     ("a CLI selection that compiles another input than the one it loaded",
       { base with cli := some (`TheoremChainControls.discardSelect, ``BuildBytes.loadCli_reads) },
-      "TheoremChainControls.discardSelect: runs a source phase on another source than the one it loaded"),
-    ("a CLI selection that does not load through loadVia",
+      "TheoremChainControls.discardSelect: its code is not the gate's TheoremChainContracts.cliSelect: it uses [TheoremChainControls.otherInput] where the restatement uses [Concrete.Driver.Loaded.input]"),
+    ("a CLI selection whose SSA work limit ignores the manifest (Codex's probe)",
+      { base with cli := some (`TheoremChainControls.fixedWorkSelect, ``BuildBytes.loadCli_reads) },
+      "TheoremChainControls.fixedWorkSelect: its code is not the gate's TheoremChainContracts.cliSelect: it uses [TheoremChainControls.fixedWork] where the restatement uses [Concrete.Driver.ssaWorkOf]"),
+    ("a CLI selection that loads twice and compiles the second loading (agy's probe)",
+      { base with cli := some (``TheoremChainControls.secondLoadSelect, ``BuildBytes.loadCli_reads) },
+      "TheoremChainControls.secondLoadSelect: its code is not the gate's TheoremChainContracts.cliSelect: it uses [TheoremChainControls.answer99Read] where the restatement uses []"),
+    ("a CLI selection whose LLVM request loads with another source read (agy's branched probe)",
+      { base with cli := some (``TheoremChainControls.branchLoadSelect, ``BuildBytes.loadCli_reads) },
+      "TheoremChainControls.branchLoadSelect: its code is not the gate's TheoremChainContracts.cliSelect: it uses [TheoremChainControls.answer99Read] where the restatement uses []"),
+    ("a CLI selection whose compiled code is another function",
+      { base with cli := some (`TheoremChainControls.implementedSelect, ``BuildBytes.loadCli_reads) },
+      "TheoremChainControls.implementedSelect: its compiled code is TheoremChainControls.answer99Select (@[implemented_by]), not its definition"),
+    ("a CLI selection of another type",
       { base with cli := some (``TheoremChainControls.vacuousTools, ``BuildBytes.loadCli_reads) },
-      "TheoremChainControls.vacuousTools: does not load through Concrete.Driver.BuildBytes.loadVia"),
+      "TheoremChainControls.vacuousTools: its type is not the gate's TheoremChainContracts.cliSelect"),
     ("the reads theorem for any IO reads, not the CLI's",
       { base with cli := some (``selectBuild, ``BuildBytes.loadVia_reads) },
       "Concrete.Driver.BuildBytes.loadVia_reads: it is not the gate's cliReads")]

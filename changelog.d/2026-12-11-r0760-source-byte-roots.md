@@ -39,14 +39,19 @@ in bounds on every input. Each admission names the exact compiled declarations m
 it has controls for every condition it checks.
 
 The theorem-chain gate registers the byte roots (`ChainEntry.bytes`). It compares each one with a
-contract it writes itself over the bytes the CLI reads. It requires `selectBuild` to load through
-`BuildBytes.loadVia` alone, with each argument definitionally equal to the gate's own restatement
-of the CLI's loading (`TheoremChainContracts.cliLoad`: the argument's UTF-8 bytes and the three
-reads). It also requires `selectBuild` to run every source phase on the stage source of what
-`loadVia` returned. It pins `loadCli_reads` to its own `IO` statement (`cliReads`). It has ten
-controls, three of them mutated copies of `selectBuild`: one whose source read returns a fixed
-program (Codex's `return 99`), one whose manifest read reports no manifest, and one that compiles
-another input than the one it loaded.
+contract it writes itself over the bytes the CLI reads. It requires `selectBuild`, and each of its auxiliary
+declarations, to be syntactically the gate's restatement of the whole selection
+(`TheoremChainContracts.cliSelect`), with the CLI's three reads each definitionally equal to the
+gate's restatement of it and no `@[implemented_by]` or `@[extern]` replacing the compiled code. So
+the selection loads once, through `loadVia` on the argument's UTF-8 bytes with those reads, runs
+the source phase on the loaded input, and selects the target profiles at the loaded manifest's SSA
+work limit. It pins `loadCli_reads` to its own `IO` statement (`cliReads`). It has fourteen
+controls. Six are copies of `selectBuild` with one constant replaced: the source read returns a
+fixed program (Codex's `return 99`), the manifest read reports no manifest, another input is
+compiled than the one loaded, the SSA work limit ignores the manifest (Codex's probe), the loading
+runs beside `loadVia`, and the argument's bytes are replaced. Two load a second time with the
+`return 99` read, unconditionally or on the LLVM request only (agy's probes). One is the production
+code with `@[implemented_by]` set to another selection.
 
 `ConcreteChecks/StageInterfaces/Slice0Bytes.lean` applies the byte root to the production fixture's
 bytes, inlined, on both routes; every terminating LCB execution returns 42. It does the same with a
