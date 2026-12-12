@@ -285,6 +285,17 @@ def checkReceipt (policy : NativePolicy.Policy) (cwd : System.FilePath) (input :
         if ImageReplay.replayCheck (receiptProfile plan) input trace.lcbBuild.image then .ok ()
         else .error .replay
 
+/-- **The checker past its first three steps.** On an input whose registered run is `c`, a plan of
+its output and a trace the plan accepts, `checkReceipt` is the replay check of the trace's image. -/
+theorem checkReceipt_eq {policy : NativePolicy.Policy} {cwd : System.FilePath} {input : Stages.Input}
+    {c : Driver.Carriers slice0 lcbProfile} {plan : Native.Plan} {trace : Native.Trace}
+    (ran : Driver.carriers (Driver.production lcbProfile) .checked input.stageSource = .ok c)
+    (planned : Native.lcbPlan policy cwd c.output = .ok plan) (accepted : Native.check plan trace = .ok ()) :
+    checkReceipt policy cwd input trace =
+      if ImageReplay.replayCheck (receiptProfile plan) input trace.lcbBuild.image then .ok ()
+      else .error .replay := by
+  simp only [checkReceipt, ran, planned, accepted]
+
 /-- **The receipt checker is sound.** For every input, policy, stage directory and trace it
 accepts, the registered checked run of the input succeeds, its output's native plan accepts the
 trace, and the receipt of the traced build passes the selected checks under the verifier's

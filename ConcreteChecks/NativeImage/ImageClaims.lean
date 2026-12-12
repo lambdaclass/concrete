@@ -129,6 +129,9 @@ def answerLlvmFile : ByteArray := bytesOf aarch64Linux_answer_llvm
 def trapLcbFile : ByteArray := bytesOf aarch64Linux_trap_lcb
 def trapLlvmFile : ByteArray := bytesOf aarch64Linux_trap_llvm
 
+theorem answerLcbFile_eq : answerLcbFile = bytesOf aarch64Linux_answer_lcb := rfl
+theorem trapLcbFile_eq : trapLcbFile = bytesOf aarch64Linux_trap_lcb := rfl
+
 /-- The fixture launch on each arm64 profile, with stderr ready, is ready at the certificate's window:
 its admission and provisioning are `CheckWitnesses.InhabitedAll`'s. -/
 theorem ready_of {bytes : LEBytes} {cert : Certificate} {name : List UInt8}

@@ -62,6 +62,18 @@ def claimChecks (budget : Nat) (input : Stages.Input) (bytes : LEBytes) (cert : 
      | none => false) &&
     provisioned aarch64Linux bytes cert referenceLaunch
 
+/-- The claim checks of an image `check` accepts with its certificate, whose window is within the
+bound and whose reference launch is provisioned, are whether the certificate's observation reads as
+the source's. -/
+theorem claimChecks_eq {budget : Nat} {input : Stages.Input} {bytes : LEBytes} {cert : Certificate}
+    {program : ConcreteSpec.Surface0.Program} {o : ConcreteSpec.Transition.Observation}
+    (ok : check bytes cert = true) (window : cert.window ≤ budget)
+    (observed : sourceObservation input.project program = some o)
+    (launch : provisioned aarch64Linux bytes cert referenceLaunch = true) :
+    claimChecks budget input bytes cert program =
+      decide (Arm64Process.Reads cert.observation.status cert.observation.stderr o) := by
+  simp [claimChecks, ok, window, observed, launch]
+
 /-- **Decide the conditional-stack replay** of the image `file` for `input`'s program on
 `profile`: an aarch64-linux profile, the certificate the bytes determine, the program the
 registered frontend reads, and `claimChecks`. -/

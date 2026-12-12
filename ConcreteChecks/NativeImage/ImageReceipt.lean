@@ -52,7 +52,7 @@ namespace ConcreteChecks.NativeImage.ImageReceipt
 open Concrete Concrete.ImageTheorem Concrete.Certificate
 open Concrete.NativeImage Concrete.NativeImage.Arm64Claim
 open Concrete.NativeImage.Receipt
-open Concrete.NativeImage.ImageReplay (replayCheck replayCheck_eq claimChecks referenceLaunch)
+open Concrete.NativeImage.ImageReplay (replayCheck replayCheck_eq claimChecks_eq referenceLaunch)
 open Concrete.NativeImage.Arm64Process (Reads)
 open ConcreteChecks.NativeImage.ImageClaims
 open ConcreteChecks.NativeImage.Fixtures (aarch64Linux_answer_lcb aarch64Linux_trap_lcb)
@@ -127,22 +127,6 @@ theorem answer_observation :
 
 /-! ## The replay check on the committed images -/
 
-/-- The replay check reads only the profile's target and image stack bound, which every plan's
-receipt profile takes from the production profile. -/
-theorem replayCheck_receiptProfile (plan : Native.Plan) :
-    replayCheck (receiptProfile plan) = replayCheck productionProfile := rfl
-
-/-- The claim checks of an accepted image within the bound, whose reference launch is provisioned,
-are whether the certificate's observation reads as the source's. -/
-theorem claimChecks_eq {budget : Nat} {input : Stages.Input} {bytes : Elf64.LEBytes}
-    {cert : Arm64Check.Certificate} {program : ConcreteSpec.Surface0.Program}
-    {o : ConcreteSpec.Transition.Observation} (ok : Arm64Check.check bytes cert = true)
-    (window : cert.window ≤ budget) (observed : sourceObservation input.project program = some o)
-    (provisioned : LaunchWitness.provisioned Elf64.aarch64Linux bytes cert referenceLaunch = true) :
-    claimChecks budget input bytes cert program =
-      decide (Reads cert.observation.status cert.observation.stderr o) := by
-  simp [claimChecks, ok, window, observed, provisioned]
-
 theorem answerLcb_provisioned :
     LaunchWitness.provisioned Elf64.aarch64Linux aarch64Linux_answer_lcb answerLcbCert referenceLaunch =
       true := by decide +kernel
@@ -151,11 +135,16 @@ theorem trapLcb_provisioned :
     LaunchWitness.provisioned Elf64.aarch64Linux aarch64Linux_trap_lcb trapLcbCert referenceLaunch =
       true := by decide +kernel
 
+/-- The replay check reads only the profile's target and image stack bound, which every plan's
+receipt profile takes from the production profile. -/
+theorem replayCheck_receiptProfile (plan : Native.Plan) :
+    replayCheck (receiptProfile plan) = replayCheck productionProfile := rfl
+
 /-- **The replay check accepts the committed `answer` LCB image for `answerInput`**, at every plan's
 receipt profile. -/
 theorem answer_replayCheck (plan : Native.Plan) :
     replayCheck (receiptProfile plan) answerInput answerLcbFile = true := by
-  rw [replayCheck_receiptProfile, answerLcbFile,
+  rw [replayCheck_receiptProfile, answerLcbFile_eq,
     replayCheck_eq (bytesOf_agree _) rfl CheckWitnesses.answerLcb_derived answer_read,
     claimChecks_eq CheckWitnesses.answerLcb_checked (by decide) answer_observation
       answerLcb_provisioned]
@@ -165,7 +154,7 @@ theorem answer_replayCheck (plan : Native.Plan) :
 observation does not read as the `zero` source's. -/
 theorem zero_answerImage_replayCheck (plan : Native.Plan) :
     replayCheck (receiptProfile plan) zeroInput answerLcbFile = false := by
-  rw [replayCheck_receiptProfile, answerLcbFile,
+  rw [replayCheck_receiptProfile, answerLcbFile_eq,
     replayCheck_eq (bytesOf_agree _) rfl CheckWitnesses.answerLcb_derived zero_read,
     claimChecks_eq CheckWitnesses.answerLcb_checked (by decide) zero_observation
       answerLcb_provisioned]
@@ -174,21 +163,11 @@ theorem zero_answerImage_replayCheck (plan : Native.Plan) :
 /-- The replay check refuses the `trap` LCB image for `answerInput`. -/
 theorem answer_trapImage_replayCheck (plan : Native.Plan) :
     replayCheck (receiptProfile plan) answerInput trapLcbFile = false := by
-  rw [replayCheck_receiptProfile, trapLcbFile,
+  rw [replayCheck_receiptProfile, trapLcbFile_eq,
     replayCheck_eq (bytesOf_agree _) rfl CheckWitnesses.trapLcb_derived answer_read,
     claimChecks_eq CheckWitnesses.trapLcb_checked (by decide) answer_observation
       trapLcb_provisioned]
   exact decide_eq_false trap_not_answer
-
-/-- The checker on an input whose registered run is `c`, a plan of its output and a trace the plan
-accepts is the replay check of the trace's image. -/
-theorem checkReceipt_eq {policy : NativePolicy.Policy} {cwd : System.FilePath} {input : Stages.Input}
-    {c : Driver.Carriers slice0 lcbProfile} {plan : Native.Plan} {trace : Native.Trace}
-    (ran : Driver.carriers (Driver.production lcbProfile) .checked input.stageSource = .ok c)
-    (planned : Native.lcbPlan policy cwd c.output = .ok plan) (accepted : Native.check plan trace = .ok ()) :
-    checkReceipt policy cwd input trace =
-      if replayCheck (receiptProfile plan) input trace.lcbBuild.image then .ok () else .error .replay := by
-  simp only [checkReceipt, ran, planned, accepted]
 
 /-! ## The positive receipt -/
 
@@ -346,11 +325,11 @@ theorem otherSource_refused :
   · exact (checks_iff_replay soundEvidence nativeReference zeroInput ran planned accepted).mpr
   · have replay := (checks_iff_replay soundEvidence nativeReference zeroInput ran planned accepted).mp
       checks
-    rw [ReplayOf, linked] at replay
+    have claim := claim_of_replay rfl zero_source replay
+    rw [linked] at claim
     exact exclusive answer_observes zero_observes answer_reads answer_not_zero
       (answerLcb_claim (profile := receiptProfile plan) (aarch64 := rfl) (anyViews _ rfl)
-        (by change CheckWitnesses.answerLcbCert.window ≤ productionProfile.maxImageStackBytes; decide))
-      (claim_of_replay rfl zero_source replay)
+        (by change CheckWitnesses.answerLcbCert.window ≤ productionProfile.maxImageStackBytes; decide)) claim
 
 /-- **Wrong image.** For the `answer` source's registered run, every plan of its output and every
 trace the plan accepts whose linked image is the `trap` LCB image: the checker refuses at the replay,
@@ -372,11 +351,11 @@ theorem trapImage_refused :
   · exact (checks_iff_replay soundEvidence nativeReference answerInput ran planned accepted).mpr
   · have replay := (checks_iff_replay soundEvidence nativeReference answerInput ran planned accepted).mp
       checks
-    rw [ReplayOf, linked] at replay
+    have claim := claim_of_replay rfl answer_source replay
+    rw [linked] at claim
     exact exclusive trap_observes answer_observes trap_reads trap_not_answer
       (trapLcb_claim (profile := receiptProfile plan) (aarch64 := rfl) (anyViews _ rfl)
-        (by change CheckWitnesses.trapLcbCert.window ≤ productionProfile.maxImageStackBytes; decide))
-      (claim_of_replay rfl answer_source replay)
+        (by change CheckWitnesses.trapLcbCert.window ≤ productionProfile.maxImageStackBytes; decide)) claim
 
 /-- The planted-`svc` image (`CheckWitnesses.svcImage`, the `trap` LLVM image with `svc #0` planted on its executed path),
 byte for byte. -/
@@ -391,8 +370,9 @@ theorem undemanded_refused {plan : Native.Plan} {trace : Native.Trace}
     ¬ ChecksOf soundEvidence nativeReference plan trace answerInput c := by
   intro checks
   have replay : ReplayOf soundEvidence nativeReference plan trace answerInput := checks.2.2.2.2.2.2.2.2
-  rw [ReplayOf, linked] at replay
-  obtain ⟨-, stack, demand, -⟩ := claim_of_replay rfl answer_source replay
+  have claim := claim_of_replay rfl answer_source replay
+  rw [linked] at claim
+  obtain ⟨-, stack, demand, -⟩ := claim
   have none : Arm64Check.stackDemand svcFile = none :=
     (Arm64Check.stackDemand_of_agree (bytesOf_agree _)).trans CheckWitnesses.svc_no_demand
   rw [show (aarch64LinuxReference (receiptProfile plan).target rfl).stackDemand svcFile =

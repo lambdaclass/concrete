@@ -8413,6 +8413,8 @@ Concrete.NativeImage.ElfSymbols.instDecidableEqSymbol.decEq._proof_4
 Concrete.NativeImage.EntryWords.fixedWords_decode	Quot.sound propext
 Concrete.NativeImage.EntryWords.fixedWords_decode._proof_1_1	Quot.sound propext
 Concrete.NativeImage.EntryWords.numbers	
+Concrete.NativeImage.ImageReplay.claimChecks.eq_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.ImageReplay.claimChecks_eq	Classical.choice Quot.sound propext
 Concrete.NativeImage.ImageReplay.ready_of_provisioned	Classical.choice Quot.sound propext
 Concrete.NativeImage.ImageReplay.replayCheck._sparseCasesOn_1.else_eq	propext
 Concrete.NativeImage.ImageReplay.replayCheck_eq	Classical.choice Quot.sound propext
@@ -8646,6 +8648,8 @@ Concrete.NativeImage.Receipt.Refusal.trace.inj
 Concrete.NativeImage.Receipt.Refusal.trace.injEq	propext
 Concrete.NativeImage.Receipt.Refusal.trace.sizeOf_spec	
 Concrete.NativeImage.Receipt.certificateGraph.eq_1	
+Concrete.NativeImage.Receipt.checkReceipt.eq_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.Receipt.checkReceipt_eq	Classical.choice Quot.sound propext
 Concrete.NativeImage.Receipt.checkReceipt_sound	Classical.choice Quot.sound propext
 Concrete.NativeImage.Receipt.checks_iff_replay	Classical.choice Quot.sound propext	+1 simp auxiliaries
 Concrete.NativeImage.Receipt.openPremises_eq	
