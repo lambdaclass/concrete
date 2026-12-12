@@ -1,8 +1,10 @@
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
+import Lean.Elab.Tactic.Guard
 import Concrete
 import ConcreteChecks.IndependentSpec.Agreement
 import ConcreteChecks.IndependentSpec.Compare
+import ConcreteChecks.Yaml
 
 /-!
 # The slice-0 trust report (ROADMAP R-0763)
@@ -34,18 +36,26 @@ Where each part comes from:
 * **Assumed.** Exactly the catalog `Concrete.Premises.all`: each premise's id, trust class, what
   retires it, its catalog statement verbatim, and the docstrings of the declarations it locates
   and of the structure fields their definitions read.
-* **Fingerprints.** Every claim, premise and named definition carries a fingerprint
-  (`fingerprint`): a hash over the cone of declarations its roots reach in the `Concrete`,
-  `ConcreteSpec` and `ConcreteChecks` namespaces, each declaration's type, its body (function and
-  proposition definitions alike) and its constructors' types. The bodies of `subjects`, the
-  compiler under proof, are not followed: a theorem about it holds of its current body by the
-  kernel, and a changed compiler does not change what the statement says. A change of meaning
-  anywhere else in the cone changes the fingerprint, so the committed files go stale and the
-  gate fails until they are regenerated and their diff reviewed.
+* **Fingerprints.** Every claim, premise, named definition and reported `#guard` carries a
+  fingerprint (`fingerprint`): a hash over the cone of declarations its roots reach, each
+  declaration's type, its body (function and proposition definitions alike) and its constructors'
+  names and types. The walk follows every declaration by the module that declares it (`followed`):
+  all modules but those of Lean's own toolchain (`toolchainRoots`, pinned by `lean-toolchain`), so
+  private declarations, instances and the pinned and vendored libraries a statement reaches are in
+  its cone. The bodies of `subjects`, the compiler under proof, are not followed: a theorem about it
+  holds of its current body by the kernel, and a changed compiler does not change what the
+  statement says. A change of meaning anywhere else in the cone changes the fingerprint, so the
+  committed files go stale and the gate fails until they are regenerated and their diff reviewed.
 * **Re-checks.** Each independent checker names the workflow job and the exact step that runs it
   (`Checker.step`), the job's condition and runner, and the script lines that step's command
-  runs. The gate reads the job's block in the workflow, so a step whose command is replaced, a
-  changed condition, a `continue-on-error` or a changed runner fails it.
+  runs. The gate reads the workflow as YAML (`ConcreteChecks.Yaml.parse`, which refuses what it
+  does not read) and compares structured data (`checkerCheck`): the job has only the keys
+  `jobKeys`, with its name, condition and runner, and exactly one step equal, as a mapping, to the
+  stated one. The appendix prints each job's fingerprint, a hash of the job as read with its
+  anchors resolved, so any change to the job makes the files stale.
+* **Live checks.** A test reporting a `#guard` names its file and its term (`Guard`); the gate
+  parses the file with Lean's parser, replays its scope commands and elaborates each `#guard` there
+  (`liveGuards`), so a guard commented out, placed after `#exit` or of another term fails it.
 * **Trusted outside the catalog, tested only, not covered, open issues, reviewer packet** are data
   here, anchored where they report a recorded result: each `Anchor` is a file and an exact text
   that must occur in it. Every named CI job must be a line of `required-checks.txt` and every
@@ -114,25 +124,33 @@ structure Anchor where
   path : String
   text : String
 
+/-- The files whose anchors are code: an anchor there must start a line (`anchorOccurs`). -/
+def codeSuffixes : List String := [".sh", ".nix", ".yml"]
+
 /-- The workflow every CI claim of the report reads. -/
 def workflow : String := ".github/workflows/lean_action_ci.yml"
 
-/-- The workflow's triggers, which the checkers' `when` texts describe. -/
-def workflowTriggers : Anchor :=
-  ⟨workflow, "\non:\n  push:\n    branches: [main]\n  pull_request:\n  merge_group:\n    types: [checks_requested]\n  workflow_dispatch:\n\n"⟩
+/-- The workflow's triggers (its `on:` value, as YAML), which the checkers' `when` texts describe. -/
+def workflowTriggers : String :=
+  "push:\n  branches: [main]\npull_request:\nmerge_group:\n  types: [checks_requested]\nworkflow_dispatch:\n"
 
-/-- The runner line every x86-64 Linux proof job of the workflow has. -/
+/-- The runner (the `runs-on:` value) every x86-64 Linux proof job of the workflow has. -/
 def linuxRunner : String :=
-  r#"    runs-on: ${{ ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.CONCRETE_SELF_HOSTED == 'true') && fromJSON('["self-hosted","linux","x64","concrete"]') || 'ubuntu-latest' }}"#
+  r#"${{ ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.CONCRETE_SELF_HOSTED == 'true') && fromJSON('["self-hosted","linux","x64","concrete"]') || 'ubuntu-latest' }}"#
+
+/-- The keys a checker's job may have: any other (`continue-on-error`, `strategy`, `env`,
+`defaults`, `container`, ...) could change whether or how its step runs, so the gate refuses it. -/
+def jobKeys : List String := ["name", "if", "needs", "runs-on", "timeout-minutes", "steps"]
 
 /-- The library roots a claim can live in (`lakefile.toml`'s libraries; `ConcreteChecks` is the
 library globbing `ConcreteChecks.+`). -/
 def libraries : List Name := [`ConcreteSpec, `ConcreteSpecEvidence, `Concrete, `ConcreteChecks]
 
 /-- An independent proof checker as CI runs it: the libraries it replays; the job's name (a line
-of `required-checks.txt`) and key in the workflow; the job's `if:` line exactly (`none`: the job
-has none and runs on every trigger); when that makes it run, in full and short; the runner line; the exact step
-running it; and the script lines that step's command runs. -/
+of `required-checks.txt`) and key in the workflow; the job's `if:` value (`none`: the job has none
+and runs on every trigger); when that makes it run, in full and short; its `runs-on:` value; the
+exact step running it, as the workflow writes it (YAML, compared as read); and the script lines
+that step's command runs. -/
 structure Checker where
   name : String
   tool : String
@@ -172,8 +190,9 @@ def checkers : List Checker := [
        "check_export ConcreteSpecEvidence spec s12:ConcreteSpec ConcreteSpec ConcreteSpecEvidence\nfi"⟩]⟩,
   ⟨"con-leche and nanoda (independent kernels)", "con-leche and nanoda", [`Concrete],
     "External re-check (compiler)", "external-recheck-compiler",
-    some r#"    if: ${{ github.event_name != 'pull_request' }}"#,
-    "merge queue, main pushes and manual dispatch; skipped on pull requests", "not on pull requests", linuxRunner,
+    some r#"${{ github.event_name != 'pull_request' }}"#,
+    "merge queue, main pushes and manual dispatch; skipped on pull requests", "merge queue and main, not PRs",
+    linuxRunner,
     externalStep "Re-check compiler proofs (con-leche, nanoda)" "compiler",
     [⟨"scripts/proofs/external.sh", "target=${1:-both}"⟩,
      ⟨"scripts/proofs/external.sh", "if [ \"$target\" != spec ]; then\n  PROOF_PKG=Concrete PROOF_ROOT_ENV=1 " ++
@@ -225,15 +244,25 @@ structure Inputs where
   corpusFiles : Nat
   /-- `ConcreteChecks.IndependentSpec.Agreement.fragment.length`. -/
   fragmentFiles : Nat
+  /-- Each checker's job key and the fingerprint of the job as read (`jobFingerprint`). -/
+  jobs : List (String × String) := []
+
+/-- A `#guard` a test reports: the file holding it and the term it checks, elaborated. The gate
+finds it live in the file (`liveGuards`); its fingerprint is the cone of the term's constants. -/
+structure Guard where
+  path : String
+  term : Expr
 
 /-- Test evidence: never counted as proof. `anchors` pin its recorded result or its scope;
-`definitions` are printed in full in the appendix, with their fingerprints. -/
+`guards` are the live checks it reports; `definitions` are printed in full in the appendix, with
+their fingerprints. -/
 structure Test where
   row : String
   short : String
   plain : Inputs → String
   runs : Runs
   anchors : List Anchor
+  guards : List Guard
   definitions : List Name
 
 /-- The definition the R-0758 equality would be, and the tested weaker statement. -/
@@ -250,10 +279,11 @@ def tests : List Test := [
     [⟨"scripts/checks/compiler/tests.sh", "case \"$expect\" in \"exit \"*|\"trap \"*) form=runs ;; *) form=emit-only ;; esac"⟩,
      ⟨"scripts/checks/compiler/tests.sh", "\"llvm \"*) check_backend_limit \"$program\" \"$d\" \"$expect\" ;;"⟩,
      ⟨"scripts/checks/compiler/tests.sh", "check_cli_case \"$name\" \"$program\" \"$d\" \"$expect\""⟩,
-     ⟨"tests/manifest.tsv", "# Programs are bir:NAME, con:tests/PATH.con, or a known cli: case."⟩], []⟩,
+     ⟨"tests/manifest.tsv", "# Programs are bir:NAME, con:tests/PATH.con, or a known cli: case."⟩], [], []⟩,
   ⟨"R-0756", "every enumerated program up to a leaf bound, against the specification",
     fun _ => "every enumerated slice-0 program up to a leaf bound, both backends and routes, " ++
-    "against the specification; no run result is recorded", .onDemand ".github/workflows/slice0-exhaustive.yml", [], []⟩,
+    "against the specification; no run result is recorded", .onDemand ".github/workflows/slice0-exhaustive.yml", [], [],
+    []⟩,
   ⟨"R-0757", "41 compiler mutants, measured in round 8; 1 survivor (V6)",
     fun _ => "41 compiler mutants (`docs/slice0/WRONG_COMPILER.md`), verdicts measured in round 8 at `b25c56ad3` " ++
     "and not re-measured since (round 9 changed how a theorem-build kill is attributed, so they are not current " ++
@@ -268,20 +298,22 @@ def tests : List Test := [
      ⟨"docs/slice0/WRONG_COMPILER.md", "measured again, unchanged, by round 8 at\n`b25c56ad3`"⟩,
      ⟨"docs/slice0/WRONG_COMPILER.md", "so the round-8 verdicts above are not\nround-9 verdicts until a run measures them"⟩,
      ⟨"docs/slice0/WRONG_COMPILER.md", "The catalogue is not re-measured in round 10."⟩,
-     ⟨"docs/slice0/WRONG_COMPILER.md", "The catalogue is not re-measured in round 11."⟩], []⟩,
+     ⟨"docs/slice0/WRONG_COMPILER.md", "The catalogue is not re-measured in round 11."⟩], [], []⟩,
   ⟨"R-0758", "the semantics equality is not proved; its accepted-file part is tested",
     fun i => s!"`{equality}` is not proved: the corpus check finds disagreements, each explained by " ++
     s!"findings F1-F6. The weaker `{acceptedEquality}` (same accepted files, exits and trap sites) is checked by " ++
     s!"`#guard`, both routes, on the {i.corpusFiles} entries of `buildCorpus`; the kernel proves whole-file " ++
-    s!"agreement only on the {i.fragmentFiles} files of `fragment` (A, `fragment_agrees`). Both definitions follow",
+    s!"agreement only on the {i.fragmentFiles} files of `fragment` (A, `fragment_agrees`). The guard and both definitions follow",
     .landing ["Lean build"],
-    [⟨"ConcreteChecks/IndependentSpec/Compare.lean", "#guard acceptedAgree buildCorpus"⟩],
+    [], [⟨"ConcreteChecks/IndependentSpec/Compare.lean",
+      mkApp (mkConst ``ConcreteChecks.IndependentSpec.Compare.acceptedAgree)
+        (mkConst ``ConcreteChecks.IndependentSpec.Compare.buildCorpus)⟩],
     [equality, acceptedEquality]⟩,
   ⟨"R-0760", "byte-level fuzzing of the native front end",
-    fun _ => "byte-level fuzzing of the native front end", .notBuilt, [], []⟩,
-  ⟨"R-0746", "the ISA model against hardware", fun _ => "the ISA model against hardware", .notBuilt, [], []⟩,
+    fun _ => "byte-level fuzzing of the native front end", .notBuilt, [], [], []⟩,
+  ⟨"R-0746", "the ISA model against hardware", fun _ => "the ISA model against hardware", .notBuilt, [], [], []⟩,
   ⟨"R-0761", "toolchains rebuilt from source on two hosts",
-    fun _ => "toolchains rebuilt from source, byte-identical on two hosts", .notBuilt, [], []⟩
+    fun _ => "toolchains rebuilt from source, byte-identical on two hosts", .notBuilt, [], [], []⟩
 ]
 
 /-- What no theorem and no test above covers: a short and a full description, and the issue or
@@ -299,7 +331,7 @@ def notCovered : List Gap := [
     "`Concrete.toml` refusals come first", "R-0760"⟩,
   ⟨"run-time resource exhaustion", "resource exhaustion at run time: LCB has no exhaustion observation; " ++
     "`[policy] max-stack-bytes` is not enforced", "R-0754"⟩,
-  ⟨"no valid program refused; most primary spans", "that a valid program is never refused (it may stop at the " ++
+  ⟨"valid programs never refused, most primary spans", "that a valid program is never refused (it may stop at the " ++
     "digit limit or a backend limit), and the primary span of every refusal rule but the two of " ++
     "`unsupported_refusal_primary`", "R-0759"⟩,
   ⟨"offline kernel replay of a build", "offline replay of a build in the kernel (`concrete verify`); builds " ++
@@ -374,12 +406,12 @@ def report : Report :=
 /-! ## Reading declarations -/
 
 /-- A declaration as the report reads it: its universe parameters, its type, its body (a
-definition's), its constructors' types (an inductive's) and its docstring. -/
+definition's), its constructors' names and types (an inductive's) and its docstring. -/
 structure Decl where
   levelParams : List Name
   type : Expr
   value : Option Expr
-  ctors : List Expr
+  ctors : List (Name × Expr)
   doc : Option String
 
 /-- The environment's declaration of `n`. -/
@@ -389,26 +421,38 @@ def envDecl (n : Name) : MetaM (Option Decl) := do
   let doc ← findDocString? env n
   let (value, ctors) ← match info with
     | .defnInfo d => pure (some d.value, [])
-    | .inductInfo i => pure (none, ← i.ctors.mapM fun c => return (← getConstInfo c).type)
+    | .inductInfo i => pure (none, ← i.ctors.mapM fun c => return (c, (← getConstInfo c).type))
     | _ => pure (none, [])
   return some ⟨info.levelParams, info.type, value, ctors, doc⟩
 
-/-- Whether a fingerprint follows `n`: a declaration of the project's namespaces. -/
-def followed (n : Name) : Bool :=
-  [`Concrete, `ConcreteSpec, `ConcreteChecks].any (·.isPrefixOf n)
+/-- The roots of the modules a fingerprint does not follow: Lean's own toolchain, which the
+report pins by its version (`lean-toolchain`). -/
+def toolchainRoots : List Name := [`Init, `Std, `Lean, `Lake]
+
+/-- Whether a fingerprint follows `n`, by the module that declares it, not by its name: every
+module outside `toolchainRoots` (the project's libraries, the vendored ISA model, the pinned LCB),
+so private declarations (`_private.<module>.0.<name>`), instances and auxiliary declarations of a
+followed module are followed whatever their names. A declaration of no imported module belongs
+to the file being elaborated and is followed. -/
+def followed (env : Environment) (n : Name) : Bool :=
+  match env.getModuleIdxFor? n with
+  | some i => !toolchainRoots.contains (env.header.moduleNames[i.toNat]?.getD .anonymous).getRoot
+  | none => true
 
 /-- One declaration of a cone: its own hash and the followed declarations it names. -/
 structure Node where
   hash : UInt64
   children : Array Name
 
-/-- The node of `n`: its type, its body unless it is a subject, and its constructors' types. -/
+/-- The node of `n`: its type, its body unless it is a subject, and its constructors' names and
+types. -/
 def node (subjects : List Name) (lookup : Name → MetaM (Option Decl)) (n : Name) : MetaM (Option Node) := do
   let some d ← lookup n | return none
   let body := if subjects.contains n then [] else d.value.toList
-  let exprs := d.type :: body ++ d.ctors
-  let hash := exprs.foldl (fun h e => mixHash h e.hash) (hash n)
-  let children := (exprs.toArray.flatMap (·.getUsedConstants)).filter followed
+  let exprs := d.type :: body ++ d.ctors.map (·.2)
+  let hash := exprs.foldl (fun h e => mixHash h e.hash) (d.ctors.foldl (fun h c => mixHash h (hash c.1)) (hash n))
+  let env ← getEnv
+  let children := (exprs.toArray.flatMap (·.getUsedConstants)).filter (followed env)
   return some ⟨hash, children⟩
 
 private def hex (h : UInt64) : String :=
@@ -575,17 +619,31 @@ structure MeasuredPremise where
 def locatedDeclarations (p : Premises.Premise) : List Name :=
   p.locations.filterMap (fun | .declaration n => some n | _ => none) ++ p.stageProposition.toList
 
+/-- A reported `#guard` as the appendix shows it: its term printed canonically. -/
+structure MeasuredGuard where
+  guard : Guard
+  printed : String
+  fingerprint : String
+
 /-- Everything the report shows that the Lean side determines. -/
 structure Snapshot where
   claims : List Measured
   premises : List MeasuredPremise
   definitions : List Definition
+  guards : List MeasuredGuard
   inputs : Inputs
 
 /-- How the gate reads Lean: declarations and a theorem's axioms. -/
 structure Reader where
   lookup : Name → MetaM (Option Decl)
   axioms : Name → MetaM (List Name)
+  /-- The declarations `lookup` answers differently from the environment (`envDecl`). Every other
+  answer is the environment's, so a shared cache of the environment's nodes serves it. -/
+  changed : List Name := []
+
+/-- The nodes of the environment's declarations (`node subjects envDecl`), shared by the gate runs
+of the controls, which differ from the environment in a few declarations at most. -/
+abbrev NodeCache := IO.Ref (Std.HashMap Name (Option Node))
 
 def envAxioms (n : Name) : MetaM (List Name) := do
   if (← getEnv).contains n then return ((← collectAxioms n).qsort Name.lt).toList else return []
@@ -594,7 +652,7 @@ def envAxioms (n : Name) : MetaM (List Name) := do
 def fieldsRead (lookup : Name → MetaM (Option Decl)) (n : Name) : MetaM (List Name) := do
   let some { value := some v, .. } ← lookup n | return []
   let env ← getEnv
-  (v.getUsedConstants.toList.filter fun c => followed c && env.isProjectionFn c).eraseDups.filterM fun c =>
+  (v.getUsedConstants.toList.filter fun c => followed env c && env.isProjectionFn c).eraseDups.filterM fun c =>
     return (← lookup c).any (·.doc.isSome)
 
 def docOf (lookup : Name → MetaM (Option Decl)) (n : Name) : MetaM String := do
@@ -602,11 +660,18 @@ def docOf (lookup : Name → MetaM (Option Decl)) (n : Name) : MetaM String := d
     | some { doc := some d, .. } => firstParagraph d
     | _ => ""
 
-def measure (r : Report) (reader : Reader) (inputs : Inputs) : MetaM Snapshot := do
-  let cache ← IO.mkRef ({} : Std.HashMap Name (Option Node))
+/-- What the report shows that the Lean side determines, read through `reader`. With `shared`, the
+nodes of declarations outside `reader.changed` come from that cache of the environment's nodes
+(when `r.subjects` are `subjects`, the cache's), the others are computed through `reader`. -/
+def measure (r : Report) (reader : Reader) (inputs : Inputs) (shared : Option NodeCache := none) :
+    MetaM Snapshot := do
+  let own ← IO.mkRef ({} : Std.HashMap Name (Option Node))
   let nodeOf (n : Name) : MetaM (Option Node) := do
+    let (cache, lookup) := match shared with
+      | some c => if reader.changed.contains n || r.subjects != subjects then (own, reader.lookup) else (c, envDecl)
+      | none => (own, reader.lookup)
     if let some v := (← cache.get)[n]? then return v
-    let v ← node r.subjects reader.lookup n
+    let v ← node r.subjects lookup n
     cache.modify (·.insert n v)
     return v
   let claims ← r.claims.mapM fun c => do
@@ -626,8 +691,11 @@ def measure (r : Report) (reader : Reader) (inputs : Inputs) : MetaM Snapshot :=
   let premises ← r.premises.mapM fun p => do
     let located := locatedDeclarations p
     let fields ← located.flatMapM (fieldsRead reader.lookup)
-    let explained ← (located ++ fields).eraseDups.mapM fun n => return (n, ← docOf reader.lookup n)
-    return ⟨p, ← fingerprint nodeOf located p.statement, explained⟩
+    let shown := (located ++ fields).eraseDups
+    let explained ← shown.mapM fun n => return (n, ← docOf reader.lookup n)
+    -- The appendix prints each docstring's first paragraph; the fingerprint hashes them whole.
+    let docs ← shown.mapM fun n => return ((← reader.lookup n).bind (·.doc)).getD ""
+    return ⟨p, ← fingerprint nodeOf located ("\n".intercalate (p.statement :: docs)), explained⟩
   let definitions ← (r.tests.flatMap (·.definitions)).mapM fun n => do
     let printed ← match ← reader.lookup n with
       | some { type, value := some v, .. } => do
@@ -635,7 +703,9 @@ def measure (r : Report) (reader : Reader) (inputs : Inputs) : MetaM Snapshot :=
           "\n".intercalate (indented "  " (← canonical v (pageColumns - 6))))
       | _ => pure "missing"
     return ⟨n, ← docOf reader.lookup n, printed, ← fingerprint nodeOf [n] ""⟩
-  return ⟨claims, premises, definitions, inputs⟩
+  let guards ← (r.tests.flatMap (·.guards)).mapM fun g => do
+    return ⟨g, ← canonical g.term (pageColumns - 6), ← fingerprint nodeOf g.term.getUsedConstants.toList ""⟩
+  return ⟨claims, premises, definitions, guards, inputs⟩
 
 /-! ## Rendering -/
 
@@ -692,11 +762,6 @@ private def claimHead (m : Measured) : String :=
   | some st => s!"{code m.claim.theoremName} : {code st}"
   | none => code m.claim.theoremName
 
-/-- The catalog ids that occur as words of `text`, in catalog order. -/
-def idsIn (premises : List Premises.Premise) (text : String) : List String :=
-  let words := (text.split fun c => !(c.isAlphanum || c == '_' || c == '[' || c == ']')).toList.map (·.toString)
-  (premises.map (·.id)).filter words.contains
-
 /-- The rendered report: the summary and the appendix. -/
 structure Pages where
   summary : String
@@ -704,30 +769,29 @@ structure Pages where
 
 /-- The summary page. -/
 def renderSummary (r : Report) (s : Snapshot) : String :=
-  let common := commonAxioms s
+  let axiomsOf (m : Measured) := if m.axioms.isEmpty then "none" else names m.axioms
   let endClaim := s.claims.find? (·.claim.theoremName == r.endTheorem)
   let composed := r.composed.find? (·.theoremName == r.endTheorem)
   let imageClaim := composed.bind fun c => s.claims.find? (·.claim.theoremName == c.imageTheorem)
   let classes := [Premises.Trust.implementation, .toolchain, .environment].map fun t =>
     s!"{(r.premises.filter (·.trust == t)).length} {t.name}"
-  let scopeIds := match composed with
-    | some c => idsIn r.premises c.scope
-    | none => []
   let openIds := (composed.map (·.openBeyond)).getD []
   let checked := r.checkers.map fun c => s!"{c.tool}: {names c.libraries} ({c.whenShort})"
   let notReplayed := unreplayed r s
   let byStanding (st : Standing) := (r.openIssues.filter (·.standing == st)).map (·.id)
   let lines :=
-    [s!"SLICE 0 TRUST REPORT: summary. Every claim and premise in full: TRUST_REPORT_APPENDIX.txt"] ++
+    [s!"SLICE 0 TRUST REPORT: summary. Claims, premises, [fingerprint]s in full: TRUST_REPORT_APPENDIX.txt"] ++
     wrap "" "" ("Generated from Lean by `scripts/checks/compiler/trust_report.lean`; do not edit. Lean " ++
-      s!"`{s.inputs.leanToolchain}`, nixpkgs `{s.inputs.nixpkgsRev}`. [fingerprint]: appendix header.") ++
-    ["", s!"END THEOREM, checked by the Lean kernel (axioms: {list (common.map toString)})"] ++
+      s!"`{s.inputs.leanToolchain}`, nixpkgs `{s.inputs.nixpkgsRev}`.") ++
     (match endClaim with
-      | some m => wrap "" "  " s!"{claimHead m} [{m.fingerprint}]" ++ wrap "  " "  " (sentence m.text) ++
+      | some m => ["", s!"END THEOREM, checked by the Lean kernel (axioms: {axiomsOf m})"] ++
+          wrap "" "  " s!"{claimHead m} [{m.fingerprint}]" ++ wrap "  " "  " (sentence m.text) ++
           wrap "  " "  " (shapeText m.shape)
-      | none => ["  missing"]) ++
+      | none => ["", "END THEOREM: missing"]) ++
     (match imageClaim with
-      | some m => wrap "" "  " (s!"To the image: {code m.claim.theoremName} [{m.fingerprint}]. " ++ shapeText m.shape)
+      | some m =>
+        let axs := if some m.axioms == endClaim.map (·.axioms) then "" else s!" Axioms: {axiomsOf m}."
+        wrap "" "  " (s!"To the image: {code m.claim.theoremName} [{m.fingerprint}]. " ++ shapeText m.shape ++ axs)
       | none => []) ++
     wrap "" "  " (s!"Also proved ({s.claims.length} theorems in all, appendix A): " ++
       ", ".intercalate ((s.claims.filter fun m => m.claim.theoremName != r.endTheorem &&
@@ -737,9 +801,8 @@ def renderSummary (r : Report) (s : Snapshot) : String :=
     wrap "- " "  " (s!"The Lean kernel (`P_lean_kernel`). Independent re-checks: " ++
       "; ".intercalate checked ++
       (if notReplayed.isEmpty then "" else s!"; nothing re-checks {names notReplayed}") ++ ".") ++
-    wrap "- " "  " (s!"{r.premises.length} catalog premises ({", ".intercalate classes}). The end theorem's " ++
-      s!"catalog scope (`Concrete.Premises.composed`) cites {list (scopeIds.map (s!"`{·}`"))}; the image " ++
-      s!"step leaves {openIds.length} open.") ++
+    wrap "- " "  " (s!"{r.premises.length} catalog premises ({", ".intercalate classes}); {openIds.length} open " ++
+      s!"from the end theorem to a running LCB image (`Concrete.Premises.composed`): {list openIds}.") ++
     r.trusted.flatMap (fun t => wrap s!"- {t.what}: " "  " s!"{t.short} ({t.owner}).") ++
     ["", "TESTED ONLY (tests, never proofs; appendix E)"] ++
     r.tests.flatMap (fun t => wrap s!"- {t.row}: " "  " s!"{t.short}; {runsShort t.runs}.") ++
@@ -770,19 +833,24 @@ def renderAppendix (r : Report) (s : Snapshot) : String :=
         wrap "  " "    " s!"{code n}: {if doc.isEmpty then "(no docstring)" else sentence doc}"
   let checked := r.checkers.flatMap fun c =>
     let others := libraries.filter (!c.libraries.contains ·)
+    let job := (s.inputs.jobs.lookup c.key).getD "missing"
     wrap "- " "  " (s!"{c.name}: replays {names c.libraries}, not {names others}; CI job \"{c.job}\" " ++
-      s!"(`{c.key}`), {c.when}, x86-64 Linux. Its step:") ++ indented "  " c.step ++
+      s!"(`{c.key}`, job [{job}]), {c.when}, x86-64 Linux. Its step:") ++ indented "  " c.step ++
       wrap "  " "  " s!"which runs, in {", ".intercalate (c.anchors.map (·.path)).eraseDups}: {"; ".intercalate (c.anchors.map fun a => s!"`{(a.text.splitOn "\n").map (·.trimAscii.toString) |> " ".intercalate}`")}."
   let notReplayed := unreplayed r s
   let defs (ns : List Name) := (s.definitions.filter (ns.contains ·.name)).flatMap fun d =>
     wrap "  " "  " s!"{code d.name} [{d.fingerprint}]: {sentence d.text}" ++ indented "    " d.printed
+  let guards (gs : List Guard) := (s.guards.filter fun m => gs.any (·.term == m.guard.term)).flatMap fun m =>
+    wrap "  " "  " s!"Live in `{m.guard.path}` [{m.fingerprint}]:" ++ indented "    " s!"#guard {m.printed}"
   let lines :=
     ["SLICE 0 TRUST REPORT: appendix to TRUST_REPORT.txt, every claim and premise in full"] ++
     wrap "" "" ("Generated from Lean by `scripts/checks/compiler/trust_report.lean` " ++
       "(`ConcreteChecks/TrustReport.lean`) with the summary and gated with it; do not edit.") ++
     wrap "" "" ("[fingerprint]: twelve hex digits of a hash over every declaration the item's statement " ++
-      s!"reaches in the project's namespaces (types, definition bodies, constructors), but the bodies of the " ++
-      s!"compiler under proof ({names r.subjects}); a change of meaning there makes these files stale.") ++
+      s!"reaches outside Lean's own toolchain ({names toolchainRoots}), private ones included (types, " ++
+      s!"definition bodies, constructors), but the bodies of the compiler under proof ({names r.subjects}); a " ++
+      "change of meaning there makes these files stale. A CI job's [fingerprint] hashes the job as read " ++
+      "from the workflow, its anchors resolved.") ++
     ["", "A. PROVED, checked by the Lean kernel"] ++
     wrap "" "" ("Text: the theorem's docstring. Statement: its type, the definitions of " ++
       s!"{names statementLayer} unfolded at its conclusion, printed with full names. Hypotheses: its " ++
@@ -800,7 +868,7 @@ def renderAppendix (r : Report) (s : Snapshot) : String :=
     r.trusted.flatMap (fun t => wrap s!"- {t.what}: " "  " s!"{t.plain} ({t.owner}).") ++
     ["", "E. TESTED only (tests, never proofs)"] ++
     r.tests.flatMap (fun t => wrap s!"- {t.row}: " "  " s!"{t.plain s.inputs}; {runsText t.runs}." ++
-      defs (t.definitions)) ++
+      guards t.guards ++ defs t.definitions) ++
     ["", "F. NOT COVERED by a theorem or a test above"] ++
     r.notCovered.flatMap (fun g => wrap "- " "  " s!"{g.plain} ({g.owner}).") ++
     [""] ++ wrap "" "" s!"G. KNOWN OPEN ISSUES: the {audit}; recorded, not fixed" ++
@@ -827,9 +895,12 @@ structure Gate where
   reader : Reader
   render : Report → Snapshot → Pages
   checkout : Checkout
+  /-- A cache of the environment's nodes shared across runs (`measure`). -/
+  nodes : Option NodeCache := none
 
 def Gate.real : Gate :=
-  ⟨ConcreteChecks.TrustReport.report, ⟨envDecl, envAxioms⟩, ConcreteChecks.TrustReport.render, realCheckout⟩
+  { report := ConcreteChecks.TrustReport.report, reader := { lookup := envDecl, axioms := envAxioms },
+    render := ConcreteChecks.TrustReport.render, checkout := realCheckout }
 
 /-- The text's words joined by single spaces, so an entry wrapped across lines is found. -/
 def flat (page : String) : String :=
@@ -898,34 +969,115 @@ def theoremCheck (c : Claim) : MetaM (List String) := do
   | some _ => return [s!"{c.theoremName} is not a theorem"]
   | none => return [s!"{c.theoremName} is not in the environment"]
 
-/-- The lines of the job `key` of a workflow: from its key line to the next line indented less
-than a job's fields (another job, a comment between jobs, or a top-level key). -/
-def jobBlock (workflowText key : String) : Option (List String) :=
-  let lines := workflowText.splitOn "\n"
-  match lines.findIdx? (· == s!"  {key}:") with
-  | none => none
-  | some i => some ((lines.drop (i + 1)).takeWhile fun l => l.isEmpty || l.startsWith "    ")
+/-- The commands whose effect on the scope (namespace, `open`, `variable`, options) `liveGuards`
+replays. -/
+def scopeKinds : List SyntaxNodeKind :=
+  [``Parser.Command.namespace, ``Parser.Command.section, ``Parser.Command.end, ``Parser.Command.open,
+   ``Parser.Command.variable, ``Parser.Command.universe, ``Parser.Command.set_option]
 
-/-- Check 6 for one checker: its job exists under its name, with exactly its condition, its runner
-and no `continue-on-error`, and runs its step exactly once, with nothing added to the step. -/
-def checkerCheck (workflowText : String) (c : Checker) : List String :=
-  match jobBlock workflowText c.key with
-  | none => [s!"CI job {repr c.job}: no job {c.key} in {workflow}"]
-  | some block =>
-    let text := "\n".intercalate block
-    let conditions := block.filter (·.startsWith "    if:")
-    let after := (text.splitOn c.step).drop 1
-    (if block.contains s!"    name: {c.job}" then [] else [s!"CI job {repr c.job}: job {c.key} has another name"]) ++
-    (if conditions == c.condition.toList then [] else
-      [s!"CI job {repr c.job}: its condition is {repr conditions}, the report states {repr c.condition.toList}"]) ++
-    (if block.contains c.runner then [] else [s!"CI job {repr c.job}: its runner is not the one the report states"]) ++
-    (if block.any (·.startsWith "    continue-on-error") then [s!"CI job {repr c.job}: it may fail without failing"] else []) ++
-    (match after with
-      | [rest] =>
-        if rest.isEmpty || rest == "\n" || rest.startsWith "\n\n" || rest.startsWith "\n      - " then [] else
-          [s!"CI job {repr c.job}: its step has more than the report states"]
-      | [] => [s!"CI job {repr c.job}: its step running the re-check does not occur exactly"]
-      | _ => [s!"CI job {repr c.job}: its step occurs more than once"])
+/-- The commands `liveGuards` reads past without replaying: declarations and module docs. A
+declaration with a `local` or `scoped` attribute is refused, since it could change how a later
+command elaborates in that file alone. Any other command (`#exit` ends the file) is refused. -/
+def passedKinds : List SyntaxNodeKind := [``Parser.Command.declaration, ``Parser.Command.moduleDoc]
+
+/-- The terms of the `#guard` commands of the file `path` (text `text`) that run when it builds,
+each elaborated as `#guard` elaborates it (`Lean.Elab.Tactic.GuardExpr.evalGuardCmd`), in the
+scope it has there: the file is parsed with Lean's parser up to its end or `#exit`; scope commands
+are replayed and each `#guard` term is elaborated, with the file's module as the main module (so its
+private names resolve). A comment is not a command, so a commented-out guard is not found. Fails
+when the file does not parse, has a command outside `scopeKinds`, `passedKinds` and `#guard`, or
+when `#guard` has an elaborator or macro besides Lean's. -/
+def liveGuards (path text : String) : TermElabM (Except String (List Expr)) := withoutModifyingEnv do
+  let env ← getEnv
+  let guardKind := ``Parser.Command.guardCmd
+  unless (macroAttribute.getEntries env guardKind).isEmpty &&
+      (commandElabAttribute.getEntries env guardKind).all (·.declName == ``Lean.Elab.Tactic.GuardExpr.evalGuardCmd) do
+    return .error "`#guard` has an elaborator or macro besides Lean's"
+  let module := (path.dropSuffix ".lean").toString.splitOn "/" |>.foldl Name.str .anonymous
+  setEnv (env.setMainModule module)
+  try
+    let terms ← liftM <| liftCommandElabM do
+      let ictx := Parser.mkInputContext text path
+      let (_, ps0, msgs0) ← Parser.parseHeader ictx
+      let mut ps := ps0
+      let mut msgs := msgs0
+      let mut out : Array Expr := #[]
+      repeat
+        let scope ← getScope
+        let env ← getEnv
+        let pmctx : Parser.ParserModuleContext :=
+          { env, options := scope.opts, currNamespace := scope.currNamespace, openDecls := scope.openDecls }
+        let (cmd, ps', msgs') := Parser.parseCommand ictx pmctx ps msgs
+        ps := ps'
+        msgs := msgs'
+        if msgs.hasErrors then throwError "it does not parse"
+        if Parser.isTerminalCommand cmd then break
+        let line := (ictx.fileMap.toPosition (cmd.getPos?.getD 0)).line
+        let k := cmd.getKind
+        if scopeKinds.contains k then elabCommand cmd
+        else if k == guardKind then
+          let e ← liftTermElabM <| Term.withoutErrToSorry do
+            try
+              let e ← Term.elabTermEnsuringType cmd[1] (mkConst ``Bool)
+              Term.synthesizeSyntheticMVarsNoPostponing
+              return some (← instantiateMVars e)
+            catch _ => return none
+          if let some e := e then out := out.push e
+        else if passedKinds.contains k then
+          let scopedAttr := cmd.find? fun s => s.isOfKind ``Parser.Term.attrKind && s[0].getNumArgs > 0
+          if scopedAttr.isSome then throwError "a local or scoped attribute (line {line}) is refused"
+        else throwError "the command {k} (line {line}) is not one the check reads"
+      return out.toList
+    return .ok terms
+  catch e => return .error (← e.toMessageData.toString)
+
+/-- The fingerprint of a job as read: twelve hex digits of a hash of its canonical text. -/
+def jobFingerprint (job : Yaml.Node) : String := String.ofList ((hex (hash job.render)).toList.take 12)
+
+/-- Check 6 for the workflow's triggers: its `on:` value is `workflowTriggers`, as read. -/
+def triggersCheck (wf : Yaml.Node) : List String :=
+  match Yaml.parse workflowTriggers with
+  | .error e => [s!"the report's workflow triggers do not read as YAML: {e}"]
+  | .ok expected =>
+    if wf.get? "on" == some expected then [] else [s!"the triggers of {workflow} are not the ones the report states"]
+
+/-- Check 6 for one checker, on the workflow as read: its job exists under its name, has only the
+keys `jobKeys`, exactly its condition and its runner, and has exactly one step equal to the stated
+step as a mapping; no other step has that step's name. -/
+def checkerCheck (wf : Yaml.Node) (c : Checker) : List String :=
+  let at_ (msg : String) := s!"CI job {repr c.job}: {msg}"
+  match (wf.get? "jobs").bind (·.get? c.key) with
+  | none => [at_ s!"no job {c.key} in {workflow}"]
+  | some job =>
+    let keys : List String := match job with
+      | .map entries => entries.map Prod.fst
+      | _ => []
+    (if job.get? "name" == some (.scalar c.job) then [] else [at_ s!"job {c.key} has another name"]) ++
+    ((keys.filter (!jobKeys.contains ·)).map fun k => at_ s!"its key `{k}` is not one the report states") ++
+    (if job.get? "if" == c.condition.map .scalar then [] else
+      [at_ s!"its condition is {repr ((job.get? "if").map (·.render))}, the report states {repr c.condition}"]) ++
+    (if job.get? "runs-on" == some (.scalar c.runner) then [] else [at_ "its runner is not the one the report states"]) ++
+    match Yaml.parse c.step, job.get? "steps" with
+    | .ok (.seq [step]), some (.seq steps) =>
+      let named := steps.filter fun s => s.get? "name" == step.get? "name"
+      match (steps.filter (· == step)).length, named.length with
+      | 1, 1 => []
+      | 0, 0 => [at_ "its step running the re-check does not occur exactly"]
+      | 0, _ => [at_ "its step has more or other than the report states"]
+      | _, _ => [at_ "its step occurs more than once"]
+    | .ok _, _ => [at_ "its stated step is not one step, or the job has no steps"]
+    | .error e, _ => [at_ s!"its stated step does not read as YAML: {e}"]
+
+/-- Whether `a.text` occurs in `body`. In a code file (`codeSuffixes`) an occurrence must start a
+line after its indentation, so a commented-out line is not one; when `whole`, it must also end a
+line. -/
+def anchorOccurs (body : String) (a : Anchor) (whole : Bool) : Bool :=
+  let code := codeSuffixes.any fun (sfx : String) => a.path.endsWith sfx
+  let pieces := body.splitOn a.text
+  (List.range (pieces.length - 1)).any fun k =>
+    let before := ((pieces[k]!.splitOn "\n").getLast?.getD "")
+    let after := pieces[k + 1]!
+    (!code || before.all (· == ' ')) && (!whole || after.isEmpty || after.startsWith "\n")
 
 /-- The gate: the generated report and every failure. It fails when
 
@@ -939,9 +1091,11 @@ def checkerCheck (workflowText : String) (c : Checker) : List String :=
 5. a claimed theorem is not a theorem of the environment, or a registered one does not conclude its
    registered statement; the end theorem is not a claim; a definition a test prints or a subject
    is not a definition;
-6. a CI job the report names is not a line of `required-checks.txt`, a checker's job does not run
-   its step exactly as stated (`checkerCheck`), a path the report names does not exist, or an
-   anchor's text does not occur in its file;
+6. a CI job the report names is not a line of `required-checks.txt`; the workflow does not read as
+   YAML (`Yaml.parse`), its triggers are not `workflowTriggers` (`triggersCheck`) or a checker's job
+   does not run its step exactly as stated (`checkerCheck`); a reported `#guard` is not live in its
+   file (`liveGuards`); a path the report names does not exist; or an anchor's text does not occur
+   in its file (`anchorOccurs`: in code, at a line's start; a checker's, as whole lines);
 7. `flake.lock` does not parse, has a duplicate key or has no nixpkgs revision.
 
 Each run has its own heartbeat budget (`withCurrHeartbeats`), so the controls' many runs do not
@@ -952,6 +1106,10 @@ def gate (g : Gate) : TermElabM (Pages × List String) := withCurrHeartbeats do
     match ← g.checkout path with
     | some text => return text
     | none => throwError "trust report: {path} is missing"
+  -- The workflow as read, for check 6 and the jobs' fingerprints.
+  let wf : Except String Yaml.Node := match ← g.checkout workflow with
+    | none => .error "it does not exist"
+    | some text => Yaml.parse text
   -- Check 7.
   let inputs : Inputs := {
     leanToolchain := (← read "lean-toolchain").trimAscii.toString
@@ -959,8 +1117,11 @@ def gate (g : Gate) : TermElabM (Pages × List String) := withCurrHeartbeats do
       | .ok rev => pure rev
       | .error e => throwError "trust report: flake.lock: {e}"
     corpusFiles := ConcreteChecks.IndependentSpec.Compare.buildCorpus.length
-    fragmentFiles := ConcreteChecks.IndependentSpec.Agreement.fragment.length }
-  let snap ← measure r g.reader inputs
+    fragmentFiles := ConcreteChecks.IndependentSpec.Agreement.fragment.length
+    jobs := r.checkers.map fun c => (c.key, match wf with
+      | .ok n => ((n.get? "jobs").bind (·.get? c.key)).map jobFingerprint |>.getD "missing"
+      | .error _ => "unreadable") }
+  let snap ← measure r g.reader inputs g.nodes
   let pages := g.render r snap
   let mut failures : Array String := #[]
   -- Check 1.
@@ -1014,22 +1175,35 @@ def gate (g : Gate) : TermElabM (Pages × List String) := withCurrHeartbeats do
     | _ => []
   for j in jobs do
     unless required.contains j do failures := failures.push s!"CI job {repr j} is not in required-checks.txt"
-  match ← g.checkout workflow with
-  | none => failures := failures.push s!"{workflow} does not exist"
-  | some text => for c in r.checkers do failures := failures ++ (checkerCheck text c).toArray
+  match wf with
+  | .error e => failures := failures.push s!"{workflow}: {e}"
+  | .ok wf =>
+    failures := failures ++ (triggersCheck wf).toArray
+    for c in r.checkers do failures := failures ++ (checkerCheck wf c).toArray
+  for t in r.tests do
+    for gd in t.guards do
+      match ← g.checkout gd.path with
+      | none => failures := failures.push s!"guard file {gd.path} does not exist"
+      | some text =>
+        match ← liveGuards gd.path text with
+        | .error e => failures := failures.push s!"guard file {gd.path}: {e}"
+        | .ok live =>
+          unless live.contains gd.term do
+            failures := failures.push s!"guard `#guard {← ppExpr gd.term}` is not live in {gd.path}"
   let paths := r.tests.filterMap (fun t => match t.runs with
     | .onDemand path => some path
     | _ => none) ++ r.reviewerPacket.map (·.1)
   for p in paths do
     if (← g.checkout p).isNone then failures := failures.push s!"path {p} does not exist"
-  let anchors := workflowTriggers :: r.checkers.flatMap (·.anchors) ++ r.trusted.flatMap (·.anchors) ++
-    r.tests.flatMap (·.anchors)
-  for path in (anchors.map (·.path)).eraseDups do
+  -- A checker's anchors are the lines its step runs: whole lines.
+  let anchors : List (Anchor × Bool) := r.checkers.flatMap (·.anchors.map (·, true)) ++
+    (r.trusted.flatMap (·.anchors) ++ r.tests.flatMap (·.anchors)).map (·, false)
+  for path in (anchors.map (·.1.path)).eraseDups do
     match ← g.checkout path with
     | none => failures := failures.push s!"anchor file {path} does not exist"
     | some body =>
-      for a in anchors.filter (·.path == path) do
-        unless (body.splitOn a.text).length > 1 do
+      for (a, whole) in anchors.filter (·.1.path == path) do
+        unless anchorOccurs body a whole do
           failures := failures.push s!"anchor text {repr a.text} does not occur in {path}"
   return (pages, failures.toList)
 
@@ -1080,29 +1254,49 @@ partial def weakenBody : Expr → Expr
   | .lam n t b bi => .lam n t (weakenBody b) bi
   | e => mkAnd (mkConst ``True) e
 
-/-- The same, under its lambdas, with the body replaced by `True`. -/
-partial def trivialBody : Expr → Expr
-  | .lam n t b bi => .lam n t (trivialBody b) bi
-  | _ => mkConst ``True
+/-- `e` under its lambdas with the body replaced by `c`: well typed when `c` has the body's type. -/
+partial def constBody (c : Expr) : Expr → Expr
+  | .lam n t b bi => .lam n t (constBody c b) bi
+  | _ => c
+
+/-- The same with the body replaced by `True` (a proposition's body, so well typed there). -/
+def trivialBody : Expr → Expr := constBody (mkConst ``True)
+
+/-- `e` with its first parameter fixed to `false` in its body: a function of the same type that
+ignores its first, `Bool`, argument. -/
+def firstFalse : Expr → Expr
+  | .lam n t b bi => .lam n t (b.instantiate1 (mkConst ``Bool.false)) bi
+  | e => e
+
+/-- A private declaration of the compiler a claim reaches: `Concrete.Lex.decodeFuel`, whose first
+argument says whether source-mode restrictions apply. -/
+def privateDecode : Name := mkPrivateNameCore `Concrete.Lex `Concrete.Lex.decodeFuel
 
 /-- The leanchecker invocation and the same invocation without `ConcreteSpecEvidence`. -/
 def changedReplay : String × String :=
   ("--verbose ConcreteSpec ConcreteSpecEvidence >", "--verbose ConcreteSpec >")
 
-/-- The names an LCB image claim must list: its handoff and premises, and its launch and run
-conditions. -/
-def imageNames : List String :=
-  [s!"`{``Concrete.Premises.RegistryLCBPremises}`", s!"`{``Concrete.ImageTheorem.LaunchReady}`",
-   s!"`{``Concrete.ImageTheorem.RunReady}`"]
+/-- What each LCB image claim's extracted shape must hold: its hypotheses (the registered claim
+takes the handoff as one; the traced claim derives it from `planned` and `accepted`), the launch
+and run conditions inside its conclusion, and the successful run its arguments carry. -/
+def imageShapes : List (Name × List String × List String × List String) :=
+  let conditions := [s!"`{``Concrete.ImageTheorem.LaunchReady}`", s!"`{``Concrete.ImageTheorem.RunReady}`"]
+  [(``Concrete.Slice0EndToEnd.registered_lcb_image,
+     [s!"`{``Concrete.Premises.RegistryLCBHandoffs}`", s!"`{``Concrete.Premises.RegistryLCBPremises}`"],
+     conditions, ["run.ran (=)"]),
+   (``Concrete.Native.lcb_tracedImage,
+     ["planned (=)", "accepted (=)", s!"premises (`{``Concrete.Premises.RegistryLCBPremises}`)"],
+     conditions, ["run.ran (=)"])]
 
 /-- Each control: a name and whether its gate run produced exactly the failures it must. Every
 control runs the whole gate (`gate`), so dropping a check from it makes its control fail. -/
 def controls : TermElabM (List (String × Bool)) := do
-  let real := Gate.real
+  let real := { Gate.real with nodes := some (← IO.mkRef {}) }
   let (pages, baseline) ← gate real
   let run (g : Gate) (pre : String) : TermElabM Bool := return onlyFailure pre (← gate g).2
   let stale (g : Gate) : TermElabM Bool := return onlyStale (← gate g).2
-  let withLookup (n : Name) (change : Decl → Decl) : Gate := { real with reader := { real.reader with lookup := override n change } }
+  let withLookup (n : Name) (change : Decl → Decl) : Gate :=
+    { real with reader := { real.reader with lookup := override n change, changed := [n] } }
   let withPremise (id : String) (change : Premises.Premise → Premises.Premise) : Gate :=
     { real with report := { real.report with premises := real.report.premises.map fun p => if p.id == id then change p else p } }
   let withClaims (change : Claim → Claim) : Gate :=
@@ -1118,8 +1312,17 @@ def controls : TermElabM (List (String × Bool)) := do
       { real with checkout := withFile real.checkout path none } s!"{path} is missing")]
   out := out ++ [("staleness rejects AcceptedEquivalent's body replaced by True", ← stale
     (withLookup acceptedEquality fun d => { d with value := d.value.map trivialBody }))]
-  out := out ++ [("staleness rejects a changed function a statement reaches (`Compare.verdict`)", ← stale
-    (withLookup `ConcreteChecks.IndependentSpec.Compare.verdict fun d => { d with value := d.value.map trivialBody }))]
+  out := out ++ [("staleness rejects a changed function a statement reaches (`Compare.verdict` always `.same`)", ← stale
+    (withLookup ``ConcreteChecks.IndependentSpec.Compare.verdict fun d =>
+      { d with value := d.value.map (constBody (mkConst ``ConcreteChecks.IndependentSpec.Compare.Verdict.same)) }))]
+  out := out ++ [("staleness rejects a changed private definition a claim reaches (`Concrete.Lex.decodeFuel` " ++
+      "ignoring source mode)", (← getEnv).contains privateDecode && (← stale
+    (withLookup privateDecode fun d => { d with value := d.value.map firstFalse })))]
+  out := out ++ [("staleness rejects a changed later paragraph of a docstring a premise explains (`StderrReady`)", ← stale
+    (withLookup ``Concrete.NativeImage.Arm64Run.StderrReady fun d => { d with doc := d.doc.map (· ++ "\n\nAppended.") }))]
+  out := out ++ [("staleness rejects a changed body of a reported guard's function (`acceptedAgree` always true)", ← stale
+    (withLookup ``ConcreteChecks.IndependentSpec.Compare.acceptedAgree fun d =>
+      { d with value := d.value.map (constBody (mkConst ``Bool.true)) }))]
   out := out ++ [("staleness rejects a changed registered statement (`Slice0SourceToLCB`)", ← stale
     (withLookup ``Concrete.Premises.Slice0SourceToLCB fun d => { d with value := d.value.map weakenBody }))]
   out := out ++ [("staleness rejects a changed definition a statement reaches (`SourceLCBRefines`)", ← stale
@@ -1134,21 +1337,26 @@ def controls : TermElabM (List (String × Bool)) := do
     (withPremise "P_stderr_exit" fun p => { p with statement := p.statement ++ " reworded" }))]
   out := out ++ [("staleness rejects a changed declaration a premise locates (`P_output_directory_exclusive`)", ← stale
     (withLookup ``Concrete.Premises.P_output_directory_exclusive fun d => { d with value := d.value.map weakenBody }))]
-  out := out ++ [("staleness rejects a changed axiom set (`registered_refines` without `Quot.sound`)", ← stale
-    { real with reader := { real.reader with axioms := fun n => do
-        let axs ← envAxioms n
-        return if n == endTheorem then axs.erase ``Quot.sound else axs } })]
+  -- The summary states the end theorem's own axioms and the image claim's: changing only one
+  -- claim's set makes the summary stale, not only the appendix.
+  for n in [endTheorem, ``Concrete.Slice0EndToEnd.registered_lcb_image] do
+    let (_, failures) ← gate { real with reader := { real.reader with axioms := fun m => do
+        let axs ← envAxioms m
+        return if m == n then axs.erase ``Quot.sound else axs } }
+    out := out ++ [(s!"staleness of the summary rejects a changed axiom set of {n} alone (without `Quot.sound`)",
+      onlyStale failures && failures.any (·.startsWith s!"stale: {summaryPath}"))]
   out := out ++ [("a changed body of the compiler under proof (`Driver.production`) leaves the files current",
     baseline.isEmpty && (← gate (withLookup ``Concrete.Driver.production fun d => { d with value := d.value.map trivialBody })).2.isEmpty)]
   -- The LCB image claims list the handoff, the premises and the launch and run conditions.
-  let snap ← measure real.report real.reader { leanToolchain := "", nixpkgsRev := "", corpusFiles := 0, fragmentFiles := 0 }
-  for n in [``Concrete.Slice0EndToEnd.registered_lcb_image, ``Concrete.Native.lcb_tracedImage] do
-    let listed := match snap.claims.find? (·.claim.theoremName == n) with
-      | some m => shapeText m.shape ++ " " ++ m.text
-      | none => ""
-    let wanted := imageNames ++ ["run.ran (=)", "RegistryLCBHandoffs"]
-    out := out ++ [(s!"the LCB image claim {n} lists its handoff, premises, launch and run conditions and run",
-      wanted.all fun w => (listed.splitOn w).length > 1)]
+  let snap ← withCurrHeartbeats <| measure real.report real.reader
+    { leanToolchain := "", nixpkgsRev := "", corpusFiles := 0, fragmentFiles := 0 } real.nodes
+  for (n, hypotheses, conditions, carried) in imageShapes do
+    let ok := match snap.claims.find? (·.claim.theoremName == n) with
+      | some m => hypotheses.all (m.shape.hypotheses.contains ·) && conditions.all (m.shape.conditions.contains ·) &&
+          carried.all (m.shape.carried.contains ·)
+      | none => false
+    out := out ++ [(s!"the extracted shape of the LCB image claim {n} has its handoff or the hypotheses deriving it, " ++
+      "its premises, launch and run conditions and run", ok)]
   -- Check 2: a renderer that omits one premise, its files committed.
   for p in real.report.premises do
     let dropping := { real with render := fun r s => render r { s with premises := s.premises.filter (·.premise.id != p.id) } }
@@ -1184,8 +1392,12 @@ def controls : TermElabM (List (String × Bool)) := do
     { real with report := { real.report with tests := real.report.tests.map fun t =>
         if t.row == "R-0758" then { t with definitions := [equality, `Concrete.Driver.Refusals.forbids_unique] } else t } })
     "Concrete.Driver.Refusals.forbids_unique is not a definition")]
-  -- Check 6: an unknown job, a missing path, a changed anchor, a missing anchor file, and the
-  -- compiler re-check's command, condition and failure handling changed in the workflow.
+  -- Check 6: an unknown job, a missing path, a changed anchor, a commented-out anchor, a missing
+  -- anchor file; the compiler re-check's command, condition and failure handling changed in the
+  -- workflow, in its step or its job, after a blank line or a comment, with the files regenerated
+  -- (the job's fingerprint changes too, which the staleness control below isolates); the
+  -- triggers; a duplicate key; the reported guard commented out, after `#exit`, of another term,
+  -- or behind a command the check does not read.
   out := out ++ [("the reference check rejects an unknown job", ← run (← regenerated
     { real with report := { real.report with tests := real.report.tests.map fun t =>
         if t.row == "rows" then { t with runs := .landing ["No such job"] } else t } })
@@ -1196,18 +1408,52 @@ def controls : TermElabM (List (String × Bool)) := do
   out := out ++ [("the anchor check rejects a changed invocation", ← run
     { real with checkout := edited real.checkout "scripts/proofs/kernel_replay.sh" changedReplay.1 changedReplay.2 }
     "anchor text")]
+  let invocation := "leancheck \"$SPATH\" --verbose"
+  let commented := edited real.checkout "scripts/proofs/kernel_replay.sh" invocation s!"# {invocation}"
+  out := out ++ [("the anchor check rejects a commented-out invocation", ← run { real with checkout := commented }
+    "anchor text")]
   out := out ++ [("the anchor check rejects a missing anchor file", ← run
     { real with checkout := withFile real.checkout "nix/native-policy.nix" none } "anchor file nix/native-policy.nix")]
   let compilerJob := "CI job \"External re-check (compiler)\""
   let compilerRun := "run: bash scripts/proofs/external.sh compiler"
   let compilerCondition := r#"    if: ${{ github.event_name != 'pull_request' }}"#
   let onWorkflow (old new : String) : Gate := { real with checkout := edited real.checkout workflow old new }
-  out := out ++ [("the re-check binding rejects the compiler re-check's command replaced by `true`", ← run
-    (onWorkflow compilerRun "run: true") s!"{compilerJob}: its step running")]
-  out := out ++ [("the re-check binding rejects a changed job condition", ← run
-    (onWorkflow compilerCondition r#"    if: ${{ false }}"#) s!"{compilerJob}: its condition")]
-  out := out ++ [("the re-check binding rejects a step that may fail without failing", ← run
-    (onWorkflow compilerRun s!"{compilerRun}\n        continue-on-error: true") s!"{compilerJob}: its step has more")]
+  let workflowControls : List (String × String × String × String) := [
+    ("the compiler re-check's command replaced by `true`", compilerRun, "run: true", "its step has more or other"),
+    ("a changed job condition", compilerCondition, r#"    if: ${{ false }}"#, "its condition"),
+    ("a step that may fail without failing", compilerRun, s!"{compilerRun}\n        continue-on-error: true",
+      "its step has more or other"),
+    ("a step disabled after a blank line", compilerRun, compilerRun ++ "\n\n        if: ${{ false }}",
+      "its step has more or other"),
+    ("a step that may fail without failing, after a blank line", compilerRun,
+      s!"{compilerRun}\n\n        continue-on-error: true", "its step has more or other"),
+    ("a job that may fail without failing, after a comment", compilerCondition,
+      s!"{compilerCondition}\n  # a comment\n    continue-on-error: true", "its key `continue-on-error`")]
+  for (what, old, new, pre) in workflowControls do
+    out := out ++ [(s!"the re-check binding rejects {what}", ← run (← regenerated (onWorkflow old new))
+      s!"{compilerJob}: {pre}")]
+  out := out ++ [("the workflow reader rejects a duplicate key in a job", ← run (← regenerated
+    (onWorkflow compilerCondition s!"{compilerCondition}\n{compilerCondition}")) s!"{workflow}: line")]
+  out := out ++ [("the trigger check rejects a dropped merge-queue trigger", ← run (← regenerated
+    (onWorkflow "  merge_group:\n    types: [checks_requested]\n" "")) s!"the triggers of {workflow}")]
+  out := out ++ [("staleness rejects a step added to the compiler re-check's job", ← stale
+    (onWorkflow "      - *external_restore\n      - name: Report runner"
+      "      - *external_restore\n      - run: true\n      - name: Report runner"))]
+  let compare := "ConcreteChecks/IndependentSpec/Compare.lean"
+  let guardLine := "#guard acceptedAgree buildCorpus"
+  let onCompare (new : String) : Gate := { real with checkout := edited real.checkout compare guardLine new }
+  let guardControls : List (String × String × String) := [
+    ("commented out", s!"-- {guardLine}", "guard `#guard"),
+    ("after `#exit`", s!"#exit\n{guardLine}", "guard `#guard"),
+    ("of another term", "#guard acceptedAgree (buildCorpus.take 1)", "guard `#guard"),
+    ("behind a command the check does not read (`macro_rules`)",
+      "macro_rules | `(#guard $_) => `(section end)\n" ++ guardLine,
+      s!"guard file {compare}: the command {``Parser.Command.macro_rules}"),
+    ("behind a declaration with a local attribute",
+      s!"@[local simp] theorem trustReportControl : True := trivial\n{guardLine}",
+      s!"guard file {compare}: a local or scoped attribute")]
+  for (what, new, pre) in guardControls do
+    out := out ++ [(s!"the guard check rejects the reported guard {what}", ← run (onCompare new) pre)]
   -- Check 7: a duplicate key in flake.lock (the second `rev` would be the one read).
   let some lock ← real.checkout "flake.lock" | throwError "trust report: flake.lock is missing"
   let rev := (match nixpkgsRev lock with | .ok r => r | .error _ => "")

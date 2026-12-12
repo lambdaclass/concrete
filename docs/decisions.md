@@ -33,9 +33,11 @@ about 1,000 lines; a page of hand-written summaries would drift from the Lean.
    full. It has no line budget.
 4. Both are generated from Lean and checked for staleness together, by one gate.
 5. Applied as: each claim is rendered from the elaborated type of its declaration, pretty-printed
-   with full names; staleness follows every declaration a statement reaches, function bodies
-   included, except the bodies of the compiler under proof. A change to such a declaration
-   requires regenerating both files in the same change.
+   with full names; staleness follows every declaration a statement reaches, by the module that
+   declares it (every module outside Lean's own toolchain, private declarations included),
+   function bodies included, except the bodies of the compiler under proof. A change to such a
+   declaration requires regenerating both files in the same change. (Round 4: the walk followed
+   names under the project's namespaces, which missed private declarations.)
 
 <a id="decided-2026-12-10-stderr-ready-premise"></a>
 ## Decided 2026-12-10 — The trap claim is conditional on a launch premise
