@@ -1904,6 +1904,16 @@ private theorem indexedFrom_fst {α : Type} :
     simp only [Runtime.indexedFrom, List.map_cons, List.length_cons, List.range'_succ]
     rw [indexedFrom_fst (n + 1) l]
 
+/-- `List.range'` has no duplicates, by induction (`List.nodup_range'` depends on
+`Classical.choice`; this module's theorems do not). -/
+private theorem range'_nodup : ∀ (start count : Nat), (List.range' start count).Nodup
+  | _, 0 => List.nodup_nil
+  | start, count + 1 => by
+    rw [List.range'_succ]
+    refine List.nodup_cons.mpr ⟨fun member => ?_, range'_nodup (start + 1) count⟩
+    rw [List.mem_range'_1] at member
+    omega
+
 /-- The launcher's case labels are pairwise distinct when it has at most `2 ^ 32` sites. -/
 theorem launcherLabels_nodup (diagnostics : List String) (h : diagnostics.length ≤ 2 ^ 32) :
     ((indexed diagnostics).map fun p => toBits .u32 (Int.ofNat p.1)).Nodup := by
@@ -1919,7 +1929,7 @@ theorem launcherLabels_nodup (diagnostics : List String) (h : diagnostics.length
       rw [List.mem_range'_1] at member
       exact launcherLabel_eq (by omega)), List.map_id]
   rw [labels]
-  exact List.nodup_range'
+  exact range'_nodup 0 diagnostics.length
 
 /-- Distinct slots below the capacity have distinct trap words, each at least 256 (above every
 ordinary exit word), and a slot's word less 256 is its launcher label. -/
