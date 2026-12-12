@@ -269,9 +269,20 @@ def outputDirectoryExclusive : Premise :=
       .declaration `Concrete.Native.buildInto],
     "other processes preserve the resolved destination and its ancestor entries from destination resolution through rename or cleanup, and likewise the owned stage from acquisition, including edits through filesystem aliases", none⟩
 
+/-- The fidelity of the vendored DeepMind AArch64 model to the processor, on the instruction subset
+the slice-0 corpus uses (stated in `Concrete/NativeImage/Arm64Fidelity.lean`'s header). Never proved;
+R-0746's differential conformance testing qualifies it. -/
+def isaAarch64 : Premise :=
+  ⟨"P_isa_aarch64", .environment, "Continuing ISA fidelity premise (qualified, not retired, by R-0746)",
+    [.declaration `Concrete.NativeImage.Arm64Fidelity.inSubset,
+      .declaration `Concrete.NativeImage.Arm64Fidelity.observe,
+      .declaration `Concrete.NativeImage.Arm64Svc.Step],
+    "an AArch64 processor running a Linux process at EL0 executes each instruction word in Concrete.NativeImage.Arm64Fidelity.inSubset of the reachable forms of the slice-0 aarch64-linux corpus census as Concrete.NativeImage.Arm64Svc.Step does with the vendored DeepMind model (Arm64.decode, then Arm64.execInstWithSvc Arm64.noSyscalls), on X0-X30, SP, PC and NZCV (Concrete.NativeImage.Arm64Fidelity.observe) and the memory bytes the instruction reads and writes, from every state where neither faults; it covers neither the svc #0 and UDF rules of Arm64Svc.Step (the process model) nor faults, other registers or other instructions; until Concrete.ImageTheorem.nativeReference registers an aarch64-linux machine no theorem uses the model, and then this premise is the ISA half of P_isa for that target", none⟩
+
 /-- Open trust boundaries for both Slice 0 build paths and the distributed tool. -/
 def all : List Premise :=
   external.map (fun p => (image p).premise) ++ [
+  isaAarch64,
   ⟨"P_lean_kernel", .implementation, "Continuing proof-checking trust",
     [.external],
     "the Lean kernel checks the stated theorems correctly", none⟩,

@@ -5,6 +5,7 @@ import Concrete.Premises
 import Concrete.Native.Build
 import ConcreteChecks.NativeBoundary
 import Concrete.NativeImage.Arm64Run
+import Concrete.NativeImage.Arm64Fidelity
 
 open Lean Elab Command Concrete.Premises Concrete.ImageTheorem Concrete.Certificate Concrete.Evidence
 
