@@ -10,10 +10,11 @@
 # stdenv, glibc's static libraries, Nix, the policy's LLVM tools and musl or entry object, and every
 # derivation they are built from, down to the bootstrap seed).
 #
-# nix/QualifyToolchain.lean rebuilds every derivation of that closure locally with `--check`
-# (no binary cache is consulted for the rebuilt output) and records each output's NAR hash, names
-# the bootstrap seed the closure starts from, and compares the package and images with the ones the
-# release archive's Lean builds (`packages.<system>.concrete`, `checks.<system>.native-tool-policy`).
+# nix/QualifyToolchain.lean realises that closure with binary substituters disabled, rebuilds every
+# derivation of it that is not fixed-output locally with `--check` and records each output's NAR
+# hash, names the bootstrap seed the closure starts from and checks it and the binary inputs against
+# nix/toolchain-seed.json, and compares the package and images with the ones the release archive's
+# Lean builds (`packages.<system>.concrete`, `checks.<system>.native-tool-policy`).
 let
   system = pkgs.stdenv.hostPlatform.system;
   lean-from-source = import ./lean-from-source.nix { inherit pkgs; };
@@ -49,5 +50,9 @@ in {
   controls = {
     musl = pkgs.pkgsStatic.musl;
     planted-musl = (pkgs.extend plant).pkgsStatic.musl;
+    # The substituter probe: a small derivation cache.nixos.org serves. The control removes it from
+    # the store and realises it the way `record` does, with substituters disabled; it must come back
+    # built here, unsigned. Nothing else uses it.
+    substituter-probe = pkgs.hello;
   };
 }

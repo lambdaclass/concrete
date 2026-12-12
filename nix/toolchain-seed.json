@@ -1,0 +1,39 @@
+{
+  "format": "concrete-toolchain-seed",
+  "version": 1,
+  "systems": {
+    "x86_64-linux": {
+      "seed": [
+        {
+          "path": "/nix/store/4f7nm8dblrdy74gmsl62b25rjrh4jcz3-stage0-posix-1.9.1-source",
+          "narHash": "sha256-UNoyb2teqH26VM7YoOcazyqZ0AlDae045aWc31ZHFdw=",
+          "binaries": 0
+        },
+        {
+          "path": "/nix/store/bq4dvl85p02x6ksj1cjn54fa75lr6wyd-hex0-seed",
+          "narHash": "sha256-DCzZduYrix9yOeJoem/Jhz/WDzAss7UWwjZbkXJq6Ms=",
+          "binaries": 1
+        },
+        {
+          "path": "/nix/store/k7ilqdwdxx8v3vw6p0c4i06xfm6crygm-hex0-1.9.1",
+          "narHash": "sha256-DCzZduYrix9yOeJoem/Jhz/WDzAss7UWwjZbkXJq6Ms=",
+          "binaries": 1
+        }
+      ],
+      "binaryData": [
+        {
+          "path": "/nix/store/54f75pjisgz20ql6azwmck1v779xs0a9-source",
+          "narHash": "sha256-pgd8g9Yfvp7abjCCKSmIn1smAROjqtfZaJkaUkBSKW0=",
+          "binaries": 898,
+          "contents": "LLVM 21.1.8 source tree (llvm-src-21.1.8): every binary file is under a test/ or unittests/ directory of llvm, clang, lld or lldb (2026-12-12)"
+        },
+        {
+          "path": "/nix/store/v651vkyk8ryp5mzz9l07l5mfh9r4qx19-source",
+          "narHash": "sha256-FNR015/AoYBbi7Eb1M2TXH3yxUuddKICCu+ot10CdeQ=",
+          "binaries": 22,
+          "contents": "kmod 31 source tree: every binary file is under testsuite/module-playground/ (2026-12-12)"
+        }
+      ]
+    }
+  }
+}
