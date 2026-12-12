@@ -902,15 +902,16 @@ and `qualify-toolchain record` realises its derivation closure with binary subst
 rebuilds every derivation of it that is not fixed-output and compares each rebuild with the stored
 output, checks the seed it derives from the graph and every input holding ELF or Mach-O files
 against the committed inventory `nix/toolchain-seed.json`, then compares the package and corpus
-images with those the release archive's Lean builds. Fixed-output derivations are not rebuilt:
-their outputs are trusted as pinned by hash. What stays trusted is the seed (on `x86_64-linux`,
-stage0-posix's `hex0-seed`, `hex0-1.9.1` and source tree; `aarch64-linux` has no inventory yet, and
-the rule there gives the `bootstrap-tools` tarball and `busybox`), the fixed-output sources and the
-plain store inputs (builder scripts and patches from nixpkgs), each pinned by hash, including any
-binary inside a compressed source archive, which the scan does not open, the inventoried binary
-test data, the Nix daemon that builds and hashes, and Lean's committed stage0 C sources. Qualified
-so far: see R-0761's status in the roadmap; the second host of each system, `aarch64-linux` and
-macOS are not.
+images with those the release archive's Lean builds. Outputs known to rebuild differently are
+listed with their causes in `nix/toolchain-nondeterminism.json` and stay findings. Fixed-output
+derivations are not rebuilt: their outputs are trusted as pinned by hash. What stays trusted is the
+seed (on `x86_64-linux`, stage0-posix's `hex0-seed`, `hex0-1.9.1` and source tree; `aarch64-linux`
+has no inventory yet, and the rule there gives the `bootstrap-tools` tarball and `busybox`), the
+fixed-output sources and the plain store inputs (builder scripts and patches from nixpkgs), each
+pinned by hash, including any binary inside a compressed source archive, which the scan does not
+open, the inventoried binary test data, the Nix daemon that builds and hashes, and Lean's committed
+stage0 C sources. Qualified so far: see R-0761's status in the roadmap; the second host of each
+system, `aarch64-linux` and macOS are not.
 
 ### Composition after R-0743 steps 6 and 7
 

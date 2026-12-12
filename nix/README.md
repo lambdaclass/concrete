@@ -183,19 +183,29 @@ outside any Nix build, from a clean checkout; it evaluates the flake at the chec
     `<output>.check` and its NAR hash recorded. Fixed-output derivations (sources pinned by hash)
     are not rebuilt.
   - Journals each rebuild (`RECORD.journal` by default) with the host identity, the NAR hash of
-    every output it was compared with (read just before the check), the result and the time. An
-    observation is credited only on the same host and only while every output of the derivation
-    has exactly those NAR hashes: a journal copied from another machine, or an output collected and
-    fetched or built again with other bytes, is not credited, and the derivation is checked again.
+    every output it was compared with (read just before the check), the digest of its input closure,
+    the result and the time. The input closure digest (`inputDigests`) is a Merkle digest over the
+    build graph: it covers the NAR hash of every output and plain input below the derivation, a
+    superset of what its rebuild's sandbox can read. An observation is credited only on the same
+    host, to the same derivation path, while every output of the derivation has exactly those NAR
+    hashes and its input closure has exactly that digest: a journal copied from another machine, an
+    output collected and fetched or built again with other bytes, and a rebuild made against an
+    input that has since been collected and built again with other bytes are not credited, and the
+    derivation is checked again. The realised closure is rooted in `RECORD.journal/roots`
+    (`nix build --out-link`), so a garbage collection between two invocations does not remove it.
     A `failed` rebuild observed nothing and is tried again; of several credited results, a
     difference outranks an identical rebuild, which outranks a failure. Each invocation writes new
     files, so a final line cut short by an interrupted write is dropped and never appended to; any
     other malformed line is refused.
   - Names the seed and scans for binary inputs (below), then builds `packages.<system>.concrete`
-    and `checks.<system>.native-tool-policy` (the release archive's Lean) and compares them file by
-    file with the from-source package, fixtures and check, and runs `concrete build` on every
-    program of `tests/golden/native_image/<system>/` with both installed CLIs in the same
-    directory, comparing exit status, stdout, stderr and every output file. The images of the
+    and `checks.<system>.native-tool-policy` (the release archive's Lean) and compares them with
+    the from-source package, fixtures and check (`toolchain-from-source`'s `concrete`,
+    `concrete.fixtures` and `check` attributes): each output by NAR hash and file by file. Each is
+    recorded as a tree with, on each side, the store path the evaluation gives, its NAR hash and a
+    manifest (the SHA-256 of the side's file entries in the record). It runs `concrete build` on
+    every program of `tests/golden/native_image/<system>/` with both installed CLIs in the same
+    directory, comparing exit status, stdout, stderr and every output file; each program is a tree
+    whose side exists exactly when that side's package has `bin/concrete`. The images of the
     checked-route programs (`answer`, the route the CLI builds) are compared with the committed
     ones; the unchecked-route `trap` images are compared with the committed ones by the policy
     check, and the CLIs' refusals of it with each other. Which programs are checked-route is fixed
@@ -206,15 +216,33 @@ outside any Nix build, from a clean checkout; it evaluates the flake at the chec
     and incomplete observation. Exit 0: complete, no finding; 1: findings; 2: incomplete; 3: the
     record does not cover the checkout.
 - `compare SYSTEM FIRST.json SECOND.json`, run in a clean checkout of the recorded tree, refuses
-  (exit 3) a record that is not exactly the canonical encoding `record` writes, or that does not
-  cover what the checkout determines: the same tree, system and toolchain derivation, exactly the
-  derivations of the closure with their output paths and fixed-output flags, exactly its plain
-  inputs, an artifact for the package, fixtures, policy check and each corpus program, and exactly
-  the committed checked-route images with their digests. It also refuses records of different
-  trees, systems or toolchains and two records of one machine. It then lists as findings each
-  host's own findings, incomplete observations and inventory differences, every output whose NAR
-  hash differs, different plain inputs, seeds or binary inputs, and every artifact digest that
-  differs across the hosts. Exit 0 only when there are none.
+  (exit 3) a record that is not exactly the canonical encoding `record` writes, that does not hold
+  together, or that does not cover what the checkout determines.
+  - Holding together (the decoder, whatever the checkout): one NAR hash per store path; each seed
+    entry an output of its fixed-output derivation with that output's hash; each binary input a
+    fixed-output output or plain input; every artifact in exactly one tree, with a value of its
+    kind (a SHA-256, a symbolic link with its target, `special file`, or for `exit` a decimal
+    32-bit status), never empty; each tree side's manifest equal to its entries; a store-output
+    side valid exactly when it has entries, with the closure's NAR hash when its path is in the
+    closure; a corpus side present exactly when that side's package has `bin/concrete`, with its
+    `exit`, `stdout` and `stderr`; and a checked derivation with its time and input closure digest.
+  - Coverage (against the checkout): the same tree, system and toolchain derivation; exactly the
+    derivations of the closure with their output paths and fixed-output flags; exactly its plain
+    inputs; exactly the seed paths the graph names; for each credited rebuild, the input closure
+    digest the record's own hashes give; exactly the checkout's nondeterminism list; exactly the
+    trees `package`, `fixtures`, `policy-check` and `corpus/<program>` for each corpus program,
+    the first three with the store paths the evaluation gives; and exactly the committed
+    checked-route images with their digests.
+  - It also refuses records of different trees, systems or toolchains and two records of one
+    machine. It then lists as findings each host's own findings, incomplete observations and
+    inventory differences, every output whose NAR hash differs, different plain inputs, seeds or
+    binary inputs, and every tree side and artifact digest that differs across the hosts. Exit 0
+    only when there are none.
+  - What a manifest does and does not show: a record with one entry dropped is refused. One
+    rewritten with its manifests recomputed is not refused by them: a dropped `exit`, `stdout` or
+    `stderr` is still refused by the required entries, and a difference hidden in a store output
+    still shows in its NAR hash, which is compared whole, but a dropped file of a corpus program's
+    `out` directory is not seen. The manifest guards against an incomplete record, not a forged one.
 - `control SYSTEM RECORD.json [--journal DIR]`, in a clean checkout of the record's tree:
   - Substituter probe: `legacyPackages.<system>.toolchainControls.substituter-probe` (GNU hello,
     which cache.nixos.org serves) is removed from the store and realised through `record`'s own
@@ -222,31 +250,56 @@ outside any Nix build, from a clean checkout; it evaluates the flake at the chec
     from the cache, signed, and the control fails.
   - Planted nondeterminism: an overlay used only by `toolchainControls.planted-musl` makes the
     static musl the policy links write 16 random bytes into its output. The unplanted musl must be
-    a derivation of the closure whose rebuild through `record`'s check is `identical`, the planted
-    one's must be `different`, and that result, added to the real record as an entry, must make
-    exactly its finding in a record that still decodes.
-  - Journal: on the real journal, a credited observation is no longer credited under another host
-    identity or with one output's NAR hash changed; a journal file ending in a cut line reads back
-    without it, and a later invocation's entry reads back after it.
+    a derivation of the closure whose rebuild through `record`'s check is `identical`. The planted
+    one goes through `record`'s own path: its closure's input digests, the workers journaling to a
+    control journal, `readJournal`, `credit` and `entriesOf`; the entry that path assembles must be
+    `different` and, added to the real record, make exactly its finding in a record that still
+    decodes.
+  - Journal: on the real journal, a credited observation (an identical rebuild of a derivation
+    with an input derivation) is no longer credited under another host identity, with one output's
+    NAR hash changed, or with the NAR hash of one of its inputs' outputs changed while its own
+    outputs stay the same (an input rebuilt with other bytes); a journal file ending in a cut line
+    reads back without it, and a later invocation's entry reads back after it.
   - Record: on the given real record, the decoder refuses another version or format, an extra
     field, a duplicate derivation, stored findings the contents do not imply, a malformed store
-    path and a duplicate `version` key; `compare`'s route refuses two version-1 records with empty
-    arrays and a bogus toolchain (and the same at the current version), a record missing one
-    derivation, one plain input or one committed image, a record of another tree, and the record
-    against itself; a copy under another machine identity with one changed NAR hash adds that
-    finding.
+    path, a duplicate `version` key, one path given two NAR hashes, a seed entry naming another
+    fixed-output derivation, the last corpus program's `stderr` dropped (by its manifest, and with
+    the manifests recomputed by the required entries), an artifact with an empty value and one
+    empty placeholder per tree (each with the manifests recomputed). `compare`'s route refuses two
+    version-1 records with empty arrays and a bogus toolchain (and the same at the current
+    version), a record missing one derivation, one plain input, one committed image, one seed path
+    or one tree with its entries, a record of another tree, a record naming another cached package
+    output, a rebuild credited against another input closure digest, another nondeterminism list,
+    and the record against itself. With the real record and a copy under another machine identity,
+    every listed nondeterministic output is a finding, and one changed NAR hash, or one changed
+    cached package NAR hash, adds that cross-host finding.
 
-The record (format `concrete-toolchain-record`, version 2; the decoder accepts that format and
+The record (format `concrete-toolchain-record`, version 3; the decoder accepts that format and
 version only, with exactly its fields, and only as the exact bytes `record` writes) holds the
 commit SHA and its tree id, the system, the host (`uname -a`, the CPU model from `/proc/cpuinfo`,
 `nix --version`, and the SHA-256 of `/etc/machine-id` and the host name, which tells hosts apart
 without publishing them), start and end times in UTC of the invocation that wrote it, the toolchain
-derivation, the seed, the binary inputs, every derivation of the closure with each output's NAR
-hash (`null` when not valid) and, for each rebuilt one, the credited check (`identical`,
-`different` with the rebuild's NAR hashes, `failed` with the log tail, or `not-run`) and the time
-it was observed, every plain input with its NAR hash, the outputs realised but not built here, the
-artifact and committed-image digests, and the findings and incomplete observations, which the
-decoder recomputes from the contents and requires equal.
+derivation, the seed (each path with its derivation and NAR hash), the binary inputs, every
+derivation of the closure with each output's NAR hash (`null` when not valid) and, for each rebuilt
+one, the credited check (`identical`, `different` with the rebuild's NAR hashes, `failed` with the
+log tail, or `not-run`), the time it was observed and the input closure digest it was made against,
+every plain input with its NAR hash, the nondeterminism list, the outputs realised but not built
+here, the trees, the artifact and committed-image digests, and the findings and incomplete
+observations, which the decoder recomputes from the contents and requires equal. `record` decodes
+the record it wrote and reports a record that does not decode as a gap.
+
+Known nondeterminism. [toolchain-nondeterminism.json](toolchain-nondeterminism.json) lists, per
+system, each output whose rebuild is known to differ, with its derivation and the cause found by
+comparing the two builds. Listing an output does not qualify it: the record copies the list,
+`compare` refuses a record whose list is not the checkout's, a listed output's difference is still a
+finding (its line ends with the cause and "not fixed"), and a listed output whose rebuild the record
+does not show differing is a finding too, so the list stays exact. On `x86_64-linux` it names six
+outputs of nixpkgs' closure, none patched yet (the owner's decision is pending): the bootstrap
+`bash-5.3` (built with tcc) and `python-3.14.2` embed the date and time of their build; both
+`coreutils-9.10` `debug` outputs carry `doc/version.texi` in their source overlay, which records the
+build date; `llvm-21.1.8-dev`'s `LLVMConfig.cmake` records the build's parallel job count; and the
+bootstrap `gcc-cxx-4.6.4`'s `libstdc++.a` lists its members in an order that depends on the order
+the build finishes them. Each makes every run exit 1 until it is fixed.
 
 A record names its source by tree as well as commit: the tree is what the evaluation reads, and it
 survives the re-stamping of commits (new author or trailer, same tree) that changes their SHAs, so
@@ -295,7 +348,11 @@ unprivileged user namespaces are off (this host), only the daemon can sandbox bu
 a store path only when it is missing, so outputs already present (many from cache.nixos.org) are
 rebuilt with `--check` instead of being built from nothing. Equality for every derivation, by
 induction from the seed, means the closure equals what a build without substituters would produce
-on that host. It is a test of each derivation once, not a proof.
+on that host. It is a test of each derivation once, not a proof. The induction stops at a
+derivation whose rebuild differs: `--check` rebuilds each derivation from the stored outputs of its
+inputs, so a derivation above one of the differing outputs was rebuilt from that output's stored
+bytes (on this host, those of cache.nixos.org or an earlier build), not from the bytes a build from
+nothing would have given it, and its identical rebuild shows it reproduces from those bytes only.
 
 Not reproduced from the archive, so the comparisons of the package built with each Lean list
 differences rather than show equivalence: the from-source Lean's runtime is compiled by the Nix
