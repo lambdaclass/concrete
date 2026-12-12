@@ -33,15 +33,18 @@ private def installedPolicy : IO Policy := do
 /-- `concrete build`: the shared selection, then the typed plans through the runner with the
 anchored policy, verified before any native job starts. The source phase runs before the policy
 is loaded, so a source refusal wins over installation failures. -/
-private def build (publish : Publish) (source dir : FilePath)
-    (backend : Option Interfaces.BackendKind) : ExceptT Refusal IO Unit := do
+private def build (publish : Publish) (read : IO.Ref (Option ConcreteSpec.StageInterface.Source))
+    (source dir : FilePath) (backend : Option Interfaces.BackendKind) : ExceptT Refusal IO Unit := do
   let target ← liftExcept ((Target.decode nativePolicyTarget).mapError Refusal.internal)
-  let selection ← Driver.selectBuild source backend (pure target.lcb)
+  let input ← Driver.readBuildSource source
+  read.set (some input.input.stageSource)
+  let selection ← Driver.selectBuildFrom input backend (pure target.lcb)
   let policy ← Driver.toolIO "load the native tool policy" installedPolicy
   Driver.toolIO "verify the native tool policy" (verifyInstalledFiles policy)
   publish policy dir selection
 
-private def dispatch (publish : Publish) (args : List String) : ExceptT Refusal IO Unit := do
+private def dispatch (publish : Publish) (read : IO.Ref (Option ConcreteSpec.StageInterface.Source))
+    (args : List String) : ExceptT Refusal IO Unit := do
   Driver.toolIO "check loader environment" do
     if nativePolicyTarget == "aarch64-darwin" then
       for name in ["LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH",
@@ -57,18 +60,21 @@ private def dispatch (publish : Publish) (args : List String) : ExceptT Refusal 
   | ["facts"] => printLine ("\n".intercalate Premises.trustedBaseLines)
   | ["check-native-policy"] =>
     Driver.toolIO "check the native tool policy" (installedPolicy >>= verifyInstalledFiles)
-  | ["build", source, "-o", dir] => build publish source dir none
-  | ["build", source, "-o", dir, "--backend", "llvm"] => build publish source dir (some .llvm)
-  | ["build", source, "-o", dir, "--backend", "lcb"] => build publish source dir (some .lcb)
+  | ["build", source, "-o", dir] => build publish read source dir none
+  | ["build", source, "-o", dir, "--backend", "llvm"] => build publish read source dir (some .llvm)
+  | ["build", source, "-o", dir, "--backend", "lcb"] => build publish read source dir (some .lcb)
   | _ => throw (.usageError usage)
 
 /-- The installed CLI with `publish` as its publication step. -/
 def run (publish : Publish) (args : List String) : IO UInt32 := do
-  let result ← try (dispatch publish args).run catch e => pure (.error (.internal (toString e)))
+  let read ← IO.mkRef none
+  let result ← try (dispatch publish read args).run catch e => pure (.error (.internal (toString e)))
   match result with
   | .ok () => return 0
   | .error refusal =>
-    match ← (Driver.writeOutput "stderr" IO.getStderr (refusal.render.push '\n')).run with
+    -- Rendered against the source `build` read, if it read one (`Refusal.renderIn`).
+    let rendered := refusal.renderIn (← read.get)
+    match ← (Driver.writeOutput "stderr" IO.getStderr (rendered.push '\n')).run with
     | .ok () => return refusal.exitCode
     | .error outputFailure => return outputFailure.exitCode
 

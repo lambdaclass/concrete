@@ -116,7 +116,20 @@ private def RefusalCause.code : RefusalCause → String
   | .parser .. => "SYNTAX"
   | .surface _ | .core .. => "CORE-CHECK"
 
-private def RefusalCause.message : RefusalCause → String
+/-- The text `span` covers in `source`: its file must be in `source`'s project, the span within
+the file, nonempty and UTF-8. A renderer names a cited binder with it. -/
+def spellingAt (source : ConcreteSpec.StageInterface.Source)
+    (span : ConcreteSpec.StageInterface.FileSpan) : Option String := do
+  let file ← source.project.fileAt span.file
+  unless span.startOffset < span.endOffset && span.endOffset ≤ file.source.bytes.length do none
+  let bytes := (file.source.bytes.drop span.startOffset).take (span.endOffset - span.startOffset)
+  String.fromUTF8? ⟨(bytes.map UInt8.ofNat).toArray⟩
+
+/-- The message of a source refusal. With the source it cites (`source`), a `LocalsUsed@1` refusal
+names the binding by its spelling at the cited binding span (`spellingAt`); without it, or when
+that span does not resolve, it gives the binding's position only. -/
+private def RefusalCause.messageIn (source : Option ConcreteSpec.StageInterface.Source) :
+    RefusalCause → String
   | .lexical (.encoding reason) span => s!"invalid source at byte {span.start}: {repr reason}"
   | .lexical (.digitLimit limit) span => s!"integer digit at byte {span.start} exceeds limit {limit}"
   | .lexical issue span =>
@@ -151,7 +164,10 @@ private def RefusalCause.message : RefusalCause → String
   | .core .slice0 _ related (.atPosition _ _ (.unusedBinding _)) =>
     match related.lookup ⟨"binding"⟩ with
     | some binding =>
-      s!"checker refusal: local binding at {binding.line}:{binding.col} (byte {binding.startOffset}) is never read"
+      let named := match source.bind (spellingAt · binding) with
+        | some name => s!" '{name}'"
+        | none => ""
+      s!"checker refusal: local binding{named} at {binding.line}:{binding.col} (byte {binding.startOffset}) is never read"
     | none => "checker refusal: a local binding is never read"
   | .core .slice0 primary _ (.atPosition _ _ .additionOverflowUnproven) =>
     s!"checker refusal: addition at {primary.line}:{primary.col} (byte {primary.startOffset}) is not proved to fit u8"
@@ -224,8 +240,9 @@ theorem admissionMissingLocation_exitCode (r : ConcreteSpec.Admission.Refusal) :
     (Refusal.missingLocation r).exitCode =
       (Interfaces.StageFailure.admission (.missingLocation r)).outcome.exitCode := rfl
 
-def Refusal.message : Refusal → String
-  | .source cause => RefusalCause.message cause
+/-- The message of a refusal, rendered against the source it cites when the caller has it. -/
+def Refusal.messageIn (source : Option ConcreteSpec.StageInterface.Source) : Refusal → String
+  | .source cause => RefusalCause.messageIn source cause
   | .path .. => "expected a canonical project-relative source path"
   | .missingLocation _ => "compiler failure: missing source location for Core refusal"
   | .backendResource backend resource measured limit =>
@@ -249,6 +266,9 @@ def Refusal.message : Refusal → String
   | .manifest refusal => refusal.message
   | .usageError msg => msg
   | .internal msg => "compiler failure: " ++ msg
+
+/-- The message of a refusal, without its source. -/
+def Refusal.message (refusal : Refusal) : String := refusal.messageIn none
 
 /-- The rule citation carries a validated name and revision and matches the refusal. -/
 structure Diagnostic where
@@ -280,9 +300,12 @@ private def Refusal.reference : Refusal → Option (RegisteredRule × Diagnostic
   | .missingLocation _ | .backendResource .. | .ssaWork .. | .backendProfile .. | .toolFailure _
   | .usageError _ | .internal _ => none
 
-/-- The public renderer consumes the same citation as diagnostic validation. -/
-def Refusal.render (r : Refusal) : String := Id.run do
-  let detail := if r.code == "SYNTAX" then s!"{r.code.toLower} error: {r.message}" else r.message
+/-- The public renderer consumes the same citation as diagnostic validation. `source` is the
+source the refusal's spans index, when the caller read it (`Refusal.messageIn`). -/
+def Refusal.renderIn (source : Option ConcreteSpec.StageInterface.Source) (r : Refusal) :
+    String := Id.run do
+  let message := r.messageIn source
+  let detail := if r.code == "SYNTAX" then s!"{r.code.toLower} error: {message}" else message
   let base := s!"{r.code}: {detail}"
   let some (rule, location) := r.reference | return base
   let whereAt := match location with
@@ -291,6 +314,9 @@ def Refusal.render (r : Refusal) : String := Id.run do
     | .manifest span => s!", Concrete.toml, bytes {span.start}..{span.stop}"
     | .policy backend => s!", {backend}"
   return s!"{base} [rule {rule.val.name}@{rule.val.rev}{whereAt}]"
+
+/-- The renderer without the source: a `LocalsUsed@1` refusal gives the binding's position only. -/
+def Refusal.render (r : Refusal) : String := r.renderIn none
 
 /-- A transported citation must equal the producer's exact rule and revision. -/
 def Refusal.diagnosticAt (refusal : Refusal) (rule : RuleId) : Option Diagnostic := do

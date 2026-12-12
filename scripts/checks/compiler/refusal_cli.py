@@ -20,8 +20,11 @@ cases = [
      "checker refusal: addition at 1:30 (byte 29) is not proved to fit u8"),
     ("main.con", "return 256 + 1;", "Slice0Rules.LiteralTyped@1", "file 0", "25..28",
      "checker refusal: integer literal at 1:26 (byte 25) does not fit u8"),
+    # The binding is named by its spelling at the cited binding span, read from the source.
     ("main.con", "let x: u8 = 1; return 20 + 22;", "Slice0Rules.LocalsUsed@1", "file 0", "33..48",
-     "checker refusal: local binding at 1:23 (byte 22) is never read"),
+     "checker refusal: local binding 'x' at 1:23 (byte 22) is never read"),
+    ("main.con", "let x: u8 = 1; let yy: u8 = 2; return 3;", "Slice0Rules.LocalsUsed@1", "file 0", "49..58",
+     "checker refusal: local binding 'yy' at 1:38 (byte 37) is never read"),
     ("main.con", "return 01;", "Slice0Rules.Lexed@2", "file 0", "26..27", "leading zero"),
     ("main.con", "return 1z;", "Slice0Rules.Lexed@2", "file 0", "26..27", "invalid integer suffix"),
     ("main.con", r'return "a\q";', "Slice0Rules.Lexed@2", "file 0", "28..29", "invalid string escape (113)"),

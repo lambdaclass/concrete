@@ -101,16 +101,15 @@ theorem stackPolicyRefusal_spec (settings : ConcreteSpec.Project.Manifest.Settin
     subst member
     exact ⟨rfl, rfl, limit, rfl, rfl⟩
 
-/-- Admit `source` and select the requested backends' registered outputs (both when `backend` is
-`none`). `target` runs only after the source phase, so a source refusal wins over installation and
-target failures. A manifest that sets `[policy] max-stack-bytes` is refused after both phases
-(`stackPolicyRefusal`, the 2026-12-11 interim fail-closed ruling). Per the 2026-12-09 interim
-Coordinator Ruling, neither backend accepts or refuses a build on the basis of LCB's internal
-`planFrame` body-frame number alone, and
-`productionProfile.maxImageStackBytes` stays fixed at 8 MiB (`P_image_stack` is never instantiated
-with `policyMaxStackBytes`). -/
-def selectBuild (source : FilePath) (backend : Option Interfaces.BackendKind)
-    (target : ExceptT Refusal IO LCB.Target) : ExceptT Refusal IO Selection := do
+/-- What `concrete build` reads before compiling: the root manifest, resolved once, and the source
+text with its canonical project-relative path. -/
+structure BuildSource where
+  resolution : Driver.Project.Resolution
+  input : Stages.Input
+
+/-- Read the source `concrete build` compiles and the root manifest (`selectBuild`'s first step,
+which every refusal of a later step can be rendered against: `Refusal.renderIn`). -/
+def readBuildSource (source : FilePath) : ExceptT Refusal IO BuildSource := do
   let sourcePath ← liftExcept (Stages.Input.parsePath source.toString)
   unless source.extension == some "con" do
     throw (.usageError "expected a project-relative .con path")
@@ -124,10 +123,22 @@ def selectBuild (source : FilePath) (backend : Option Interfaces.BackendKind)
   -- max-stack-bytes`, kept separate from `productionProfile.maxImageStackBytes`).
   let resolution ← liftExcept <|
     (← Driver.Project.checkInvocation (root / "Concrete.toml")).mapError Refusal.manifest
-  let ssaWork := Driver.ssaWorkOf resolution.settings
-  let policyMaxStackBytes := Driver.imageStackBytesOf resolution.settings
   let bytes ← toolIO "read source" (IO.FS.readBinFile path)
   let input ← liftExcept (Stages.Input.ofPath sourcePath bytes)
+  return ⟨resolution, input⟩
+
+/-- Admit the source `read` and select the requested backends' registered outputs (both when
+`backend` is `none`). `target` runs only after the source phase, so a source refusal wins over
+installation and target failures. A manifest that sets `[policy] max-stack-bytes` is refused after
+both phases (`stackPolicyRefusal`, the 2026-12-11 interim fail-closed ruling). Per the 2026-12-09
+interim Coordinator Ruling, neither backend accepts or refuses a build on the basis of LCB's
+internal `planFrame` body-frame number alone, and `productionProfile.maxImageStackBytes` stays
+fixed at 8 MiB (`P_image_stack` is never instantiated with `policyMaxStackBytes`). -/
+def selectBuildFrom (read : BuildSource) (backend : Option Interfaces.BackendKind)
+    (target : ExceptT Refusal IO LCB.Target) : ExceptT Refusal IO Selection := do
+  let ⟨resolution, input⟩ := read
+  let ssaWork := Driver.ssaWorkOf resolution.settings
+  let policyMaxStackBytes := Driver.imageStackBytesOf resolution.settings
   -- Token count and delimiter nesting are resource limits checked before the parser runs, whose
   -- stack grows with both (`Driver.sourceLimitRefusal`, `Slice0Rules.WithinLimit@1`, exit 2).
   if let some refusal := sourceLimitRefusal input.stageSource then throw refusal
@@ -164,6 +175,12 @@ def selectBuild (source : FilePath) (backend : Option Interfaces.BackendKind)
   if let some refusal := stackPolicyRefusal resolution.settings first then throw refusal
   return ⟨resolution.version, target, ssaWork, policyMaxStackBytes, llvm, lcb,
     input, resolution.identity⟩
+
+/-- `concrete build`'s selection: read the source and the manifest (`readBuildSource`), then admit
+and select (`selectBuildFrom`). -/
+def selectBuild (source : FilePath) (backend : Option Interfaces.BackendKind)
+    (target : ExceptT Refusal IO LCB.Target) : ExceptT Refusal IO Selection := do
+  selectBuildFrom (← readBuildSource source) backend target
 
 /-! ## Per-backend stack-bound facts (2026-12-09 interim ruling: `notEstablished` on both backends) -/
 

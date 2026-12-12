@@ -27,17 +27,21 @@ private def requiredEnv (name : String) : IO String := do
     | throw (IO.userError s!"{name} is missing; run concrete in the Nix development shell")
   return value
 
-private def report (refusal : Refusal) : IO UInt32 := do
-  match ← (writeOutput "stderr" IO.getStderr (refusal.render.push '\n')).run with
+/-- Report a refusal, rendered against the source `build` read, if it read one. -/
+private def report (source : Option ConcreteSpec.StageInterface.Source) (refusal : Refusal) :
+    IO UInt32 := do
+  match ← (writeOutput "stderr" IO.getStderr ((refusal.renderIn source).push '\n')).run with
   | .ok () => return refusal.exitCode
   | .error outputFailure => return outputFailure.exitCode
 
-private def build (publish : Publish) (source dir : FilePath) (backend : Option String) :
-    ExceptT Refusal IO Unit := do
+private def build (publish : Publish) (read : IO.Ref (Option ConcreteSpec.StageInterface.Source))
+    (source dir : FilePath) (backend : Option String) : ExceptT Refusal IO Unit := do
   let kind : Option Interfaces.BackendKind := backend.bind fun
     | "llvm" => some .llvm | "lcb" => some .lcb | _ => none
   let selectedTarget ← IO.mkRef none
-  let selection ← selectBuild source kind do
+  let input ← readBuildSource source
+  read.set (some input.input.stageSource)
+  let selection ← selectBuildFrom input kind do
     let target ← toolIO "detect native target" do
       IO.ofExcept (Target.decode (← requiredEnv "CONCRETE_NATIVE_TARGET"))
     selectedTarget.set (some target)
@@ -51,19 +55,20 @@ private def build (publish : Publish) (source dir : FilePath) (backend : Option 
 
 /-- The development CLI with `publish` as its publication step. -/
 def run (publish : Publish) (args : List String) : IO UInt32 := do
+  let read ← IO.mkRef none
   let result ← try
     match args with
       | ["help"] | ["--help"] => (writeOutput "stdout" IO.getStdout (usage.push '\n')).run
       | ["facts"] =>
         (writeOutput "stdout" IO.getStdout ("\n".intercalate Premises.trustedBaseLines ++ "\n")).run
-      | ["build", source, "-o", dir] => (build publish source dir none).run
+      | ["build", source, "-o", dir] => (build publish read source dir none).run
       | ["build", source, "-o", dir, "--backend", backend] =>
-        if backend == "llvm" || backend == "lcb" then (build publish source dir (some backend)).run
+        if backend == "llvm" || backend == "lcb" then (build publish read source dir (some backend)).run
         else pure (.error (.usageError usage))
       | _ => pure (.error (.usageError usage))
   catch e => pure (.error (.internal (toString e)))
   match result with
   | .ok () => return 0
-  | .error e => report e
+  | .error e => report (← read.get) e
 
 end Concrete.Native.DevCli
