@@ -326,17 +326,18 @@ dependency list, which is never inferred from the receipt's declared premises.
 The proposition is over the Slice 0 source semantics (`Slice0Source.Execution`, the semantics the
 registered refinement `Slice0EndToEnd.registered_refines` is stated against) at the source project
 and program: its trap observations name the structural diagnostic slot the compiler emits. The
-image decodes, the source observes something, and the image's stack demand (the reference's
-`stackDemand`, determined from the exact image bytes by the target's checker, not chosen by the
-claim) exists and is within the profile's byte bound; some launch providing it is run-ready, and the
-image is correct for every launch providing it. The proved-stack claim adds that every admitted
-launch provides it (`ImageStackAdequate`). -/
+image decodes, and the image's stack demand (the reference's `stackDemand`, determined from the
+exact image bytes by the target's checker, not chosen by the claim) exists and is within the
+profile's byte bound; some launch providing it is run-ready, and the image is correct for every
+launch providing it. The source then observes something (`ImageClaim.sourceObserves`): the ready
+launch's maximal refinement leaves the process neither stuck nor divergent, so it has a result,
+which is a source observation. The proved-stack claim adds that every admitted launch provides it
+(`ImageStackAdequate`). -/
 def ImageClaim.proposition {Env : Type} {profile : Profile}
     {reference : TargetReference Env profile.target} (claim : ImageClaim)
     (n : NativeModels Env profile reference) (project : ConcreteSpec.Core.SourcePathSpan.Project)
     (program : ConcreteSpec.Surface0.Program) (exe : ByteArray) : Prop :=
   (∃ decoded, reference.decode exe = some decoded) ∧
-  (∃ o, ConcreteSpec.Slice0Source.Execution.observes (project, program) o) ∧
   ∃ stack, reference.stackDemand exe = some stack ∧ stack ≤ profile.maxImageStackBytes ∧
     (∃ env, RunReadyAt n exe env stack) ∧
     ImageCorrect n ConcreteSpec.Slice0Source.Execution (project, program) exe stack ∧
@@ -352,8 +353,46 @@ theorem ImageClaim.checkedStackAdequate {Env : Type} {profile : Profile}
     {exe : ByteArray} {codec : Codec} {digest : Digest .evidence}
     (checked : Checked codec digest (ImageClaim.provedStack.proposition n project program exe)) :
     ImageStackAdequate n exe :=
-  have ⟨_, _, stack, demand, bound, _, _, all⟩ := checked.1
+  have ⟨_, stack, demand, bound, _, _, all⟩ := checked.1
   ⟨stack, demand, bound, all⟩
+
+/-- **A maximal refinement into a source that never diverges gives a source observation.** The
+target has an initial state; a finite target state with no result is not stuck, so it has a
+successor, which is finite. Without a source observation no finite target state has a result (it
+would be one), so these successors make a target run, which the refinement makes a source run. -/
+theorem sourceObserves_of_maximal {A B E : Type} {s : ConcreteSpec.Transition.Semantics A E}
+    {t : ConcreteSpec.Transition.Semantics B E} {a : A} {b : B}
+    (maximal : Contracts.MaximalRefinement s t a b) (converges : ∀ run, ¬ s.diverges a run) :
+    ∃ o, s.observes a o := by
+  refine Classical.byContradiction fun silent => ?_
+  have extend : ∀ q, t.finite b q → ∃ q', t.step b q q' ∧ t.finite b q' := by
+    intro q finite
+    refine Classical.byContradiction fun final => maximal.2.2 q ⟨finite, fun q' step => ?_, fun o result => ?_⟩
+    · obtain ⟨start, initial, path⟩ := finite
+      exact final ⟨q', step, start, initial, path.snoc step⟩
+    · obtain ⟨p, pf, pr, -⟩ := maximal.1 q o finite result
+      exact silent ⟨o, p, pf, pr⟩
+  obtain ⟨q₀, initial⟩ := t.initialized b
+  let next : {q // t.finite b q} → {q // t.finite b q} := fun q =>
+    ⟨Classical.choose (extend q.1 q.2), (Classical.choose_spec (extend q.1 q.2)).2⟩
+  let run : Nat → {q // t.finite b q} := fun i =>
+    Nat.rec (motive := fun _ => {q // t.finite b q}) ⟨q₀, q₀, initial, .nil q₀⟩ (fun _ q => next q) i
+  have stepping : ∀ i, t.step b (run i).1 (run (i + 1)).1 :=
+    fun i => (Classical.choose_spec (extend (run i).1 (run i).2)).1
+  obtain ⟨source, diverges, -⟩ := maximal.2.1 (fun i => (run i).1) ⟨initial, stepping⟩
+  exact converges source diverges
+
+/-- **A claim's source observes something**: the source never diverges
+(`Slice0Source.not_diverges`), and a launch is run-ready at the image's demand, where the image is
+correct (`sourceObserves_of_maximal`). -/
+theorem ImageClaim.sourceObserves {Env : Type} {profile : Profile}
+    {reference : TargetReference Env profile.target} {n : NativeModels Env profile reference}
+    {claim : ImageClaim} {project : ConcreteSpec.Core.SourcePathSpan.Project}
+    {program : ConcreteSpec.Surface0.Program} {exe : ByteArray}
+    (holds : claim.proposition n project program exe) :
+    ∃ o, ConcreteSpec.Slice0Source.Execution.observes (project, program) o :=
+  have ⟨_, _, _, _, ⟨env, ready⟩, ⟨_, maximal, _⟩, _⟩ := holds
+  sourceObserves_of_maximal (maximal env ready) (ConcreteSpec.Slice0Source.not_diverges _)
 
 /-- **Registry-bound image replay.** The verifier's registry has a reference for the profile's
 target, and the claim's proposition holds over that reference under the registered execution
@@ -378,7 +417,8 @@ theorem ImageClaim.sourceImageObservations {Env : Type} {profile : Profile}
     {program : ConcreteSpec.Surface0.Program} {exe : ByteArray}
     (holds : claim.proposition n project program exe) :
     Premises.SourceImageObservations n project program exe := by
-  obtain ⟨_, ⟨o, observed⟩, stack, demand, _, _, ⟨prefixes, maximal, live⟩, _⟩ := holds
+  obtain ⟨o, observed⟩ := ImageClaim.sourceObserves holds
+  obtain ⟨_, stack, demand, _, _, ⟨prefixes, maximal, live⟩, _⟩ := holds
   have launch : ∀ env, LaunchReady n exe env → LaunchReadyAt n exe env stack :=
     fun _ => (launchReady_iff demand).mp
   have run : ∀ env, RunReady n exe env → RunReadyAt n exe env stack :=

@@ -1676,11 +1676,12 @@ Concrete.Certificate.ImageBinding.imageValidated.sizeOf_spec
 Concrete.Certificate.ImageBinding.openPremises.eq_1	
 Concrete.Certificate.ImageBinding.openPremises.eq_2	
 Concrete.Certificate.ImageBindingReplays.slice0	Classical.choice Quot.sound propext
-Concrete.Certificate.ImageClaim.Replays.sourceImageObservations	Quot.sound propext
+Concrete.Certificate.ImageClaim.Replays.sourceImageObservations	Classical.choice Quot.sound propext
 Concrete.Certificate.ImageClaim.checkedStackAdequate	Quot.sound propext
 Concrete.Certificate.ImageClaim.conditionalStack.sizeOf_spec	
 Concrete.Certificate.ImageClaim.provedStack.sizeOf_spec	
-Concrete.Certificate.ImageClaim.sourceImageObservations	Quot.sound propext
+Concrete.Certificate.ImageClaim.sourceImageObservations	Classical.choice Quot.sound propext
+Concrete.Certificate.ImageClaim.sourceObserves	Classical.choice Quot.sound propext
 Concrete.Certificate.ImageDependencies.eq_1	
 Concrete.Certificate.ImageDependencies.eq_2	
 Concrete.Certificate.ImagePreserved.admission	
@@ -1828,6 +1829,7 @@ Concrete.Certificate.instDecidableEqObligation.decEq._proof_9
 Concrete.Certificate.manifestSelection.eq_1	Classical.choice Quot.sound propext
 Concrete.Certificate.observes_of	Quot.sound propext
 Concrete.Certificate.projectMatches_standalone	Classical.choice Quot.sound propext
+Concrete.Certificate.sourceObserves_of_maximal	Classical.choice Quot.sound propext
 Concrete.Certificate.sourceProgram_of_frontend	Classical.choice Quot.sound propext
 Concrete.Chain.AnySlot.mk.inj	
 Concrete.Chain.AnySlot.mk.injEq	propext

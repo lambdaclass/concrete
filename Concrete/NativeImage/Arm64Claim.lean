@@ -320,7 +320,7 @@ theorem imageClaim (derived : Arm64Check.certificateOf bytes = some cert) (ok : 
     (reads : Reads cert.observation.status cert.observation.stderr o)
     (ready : ∃ env, RunReadyAt (aarch64LinuxPolicy.models views) file env cert.window) :
     ImageClaim.conditionalStack.proposition (aarch64LinuxPolicy.models views) project program file :=
-  ⟨⟨file, decode_of_check ok agree⟩, ⟨o, obs⟩, cert.window,
+  ⟨⟨file, decode_of_check ok agree⟩, cert.window,
     (Arm64Check.stackDemand_of_agree agree).trans (Arm64Check.demand_spec.mpr ⟨cert, derived, ok, rfl⟩),
     window, ready, imageCorrect ok agree views obs reads, trivial⟩
 
@@ -352,7 +352,7 @@ theorem decodedPremises {aarch64 : profile.target = .aarch64Linux} (views : Mode
     (∀ env, RunReady (aarch64LinuxPolicy.models views) file env →
       (∃ o, (aarch64LinuxReference profile.target aarch64).decodedProcess.observes (file, env) o) →
       ∃ o, (aarch64LinuxPolicy.models views).process.observes (file, env) o) := by
-  obtain ⟨⟨decoded, hdec⟩, -, stack, demand, -, -, correct, -⟩ := holds
+  obtain ⟨⟨decoded, hdec⟩, stack, demand, -, -, correct, -⟩ := holds
   have hd := Arm64ProcessLink.decode_some hdec
   refine ⟨fun env ready => ?_, fun env ready => ?_, fun env ready observed => ?_⟩
   · have hl := (launchReady_iff demand).mp ready

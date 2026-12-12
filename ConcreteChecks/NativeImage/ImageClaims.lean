@@ -402,7 +402,7 @@ theorem answerLcb_demand_pos {k : Nat} (demand : Arm64Check.stackDemand answerLc
 theorem provedStack_refused {profile : Concrete.ImageTheorem.Profile} {aarch64 : profile.target = .aarch64Linux} (views : Models profile aarch64) :
     ¬ ImageClaim.provedStack.proposition (aarch64LinuxPolicy.models views) answerInput.project
       answerProgram answerLcbFile := by
-  rintro ⟨_, _, stack, demand, -, -, -, all⟩
+  rintro ⟨_, stack, demand, -, -, -, all⟩
   exact provedStack_unavailable views (answerLcb_demand_pos demand) all
 
 /-! ### `P_image_stack` at the image's demand
@@ -454,14 +454,14 @@ theorem suppressed_readiness_refused {profile : Concrete.ImageTheorem.Profile} {
     ¬ ImageClaim.conditionalStack.proposition
       ({ aarch64LinuxPolicy.models views with stderrAndExitAvailable := fun _ _ => False } : Models profile aarch64)
       answerInput.project answerProgram answerLcbFile :=
-  fun ⟨_, _, _, _, _, ⟨_, _, _, never⟩, _⟩ => never
+  fun ⟨_, _, _, _, ⟨_, _, _, never⟩, _⟩ => never
 
 /-- **A model that suppresses launch admission refutes the claim.** -/
 theorem suppressed_admission_refused {profile : Concrete.ImageTheorem.Profile} {aarch64 : profile.target = .aarch64Linux} (views : Models profile aarch64) :
     ¬ ImageClaim.conditionalStack.proposition
       ({ aarch64LinuxPolicy.models views with launchAdmitted := fun _ _ => False } : Models profile aarch64)
       answerInput.project answerProgram answerLcbFile :=
-  fun ⟨_, _, _, _, _, ⟨_, ⟨_, never⟩, _⟩, _⟩ => never
+  fun ⟨_, _, _, _, ⟨_, ⟨_, never⟩, _⟩, _⟩ => never
 
 /-- **The `answer` certificate does not read as the `trap` source's observation.** -/
 theorem answer_not_trap : ¬ Reads answerObs.status answerObs.stderr trapObservation := by

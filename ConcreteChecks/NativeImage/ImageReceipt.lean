@@ -363,8 +363,9 @@ theorem shared_observation {profile : ImageTheorem.Profile} {aarch64 : profile.t
     (hb : ImageClaim.conditionalStack.proposition n b.1 b.2 exe) :
     ∃ o, ConcreteSpec.Slice0Source.Execution.observes a o ∧
       ConcreteSpec.Slice0Source.Execution.observes b o := by
-  obtain ⟨-, ⟨oa, observed⟩, stack, demand, -, ⟨env, ready⟩, correct, -⟩ := ha
-  obtain ⟨-, -, stack', demand', -, -, correct', -⟩ := hb
+  obtain ⟨oa, observed⟩ := ImageClaim.sourceObserves ha
+  obtain ⟨-, stack, demand, -, ⟨env, ready⟩, correct, -⟩ := ha
+  obtain ⟨-, stack', demand', -, -, correct', -⟩ := hb
   cases demand.symm.trans demand'
   obtain ⟨o, q, finite, result⟩ :=
     correct.2.2 ⟨⟨oa, observed⟩, ConcreteSpec.Slice0Source.not_diverges a⟩ env ready
@@ -449,7 +450,7 @@ theorem undemanded_refused {plan : Native.Plan} {trace : Native.Trace}
   intro checks
   have replay : ReplayOf soundEvidence nativeReference plan trace answerInput := checks.2.2.2.2.2.2.2.2
   rw [ReplayOf, linked] at replay
-  obtain ⟨-, -, stack, demand, -⟩ := claim_of_replay rfl answer_source replay
+  obtain ⟨-, stack, demand, -⟩ := claim_of_replay rfl answer_source replay
   have none : Arm64Check.stackDemand svcFile = none :=
     (Arm64Check.stackDemand_of_agree (bytesOf_agree _)).trans CheckWitnesses.svc_no_demand
   rw [show (aarch64LinuxReference (receiptProfile plan).target rfl).stackDemand svcFile =
