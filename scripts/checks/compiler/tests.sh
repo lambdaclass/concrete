@@ -409,11 +409,20 @@ LEAN
   build tests:lexer-stream -c bounded_helper_class lexer-stream "$work/lexer-stream.log" bounded 120 \
     lake lean scripts/checks/compiler/lexer_stream.lean -- --run scripts/checks/compiler/lexer_stream.lean
   echo "ok   lexer stream controls"
-  # Front-end fuzzing (R-0760): a seeded, bounded Lean campaign; its summary lines record the seed,
-  # the case counts, the outcome classes and the planted control (a test, not a proof).
-  build tests:frontend-fuzz -c bounded_helper_class frontend-fuzz "$work/frontend-fuzz.log" bounded 900 \
-    lake lean scripts/checks/compiler/frontend_fuzz.lean -- --run scripts/checks/compiler/frontend_fuzz.lean \
-    --concrete "$root/.lake/build/bin/concrete"
+  # Front-end fuzzing (R-0760): a seeded, bounded Lean campaign, compiled in its own workspace (the
+  # interpreter's recursion limit stops below the nesting depths it runs); its summary lines record
+  # the seed, the case counts, the classes, the linked-executable runs and the planted control (a
+  # test, not a proof).
+  fuzz_dir="$work/frontend-fuzz"
+  mkdir -p "$fuzz_dir"
+  ln -s -- "$PWD" "$fuzz_dir/workspace"
+  cp -- scripts/checks/compiler/frontend_fuzz.lean "$fuzz_dir/Main.lean"
+  cp -- scripts/checks/compiler/frontend_fuzz.toml "$fuzz_dir/lakefile.toml"
+  cp -- lean-toolchain "$fuzz_dir/lean-toolchain"
+  build tests:frontend-fuzz-exe -c lake_class frontend-fuzz-exe "$work/frontend-fuzz-exe.log" \
+    bounded 1800 lake -d "$fuzz_dir" build
+  build tests:frontend-fuzz -c bounded_helper_class frontend-fuzz "$work/frontend-fuzz.log" bounded 1800 \
+    "$fuzz_dir/.lake/build/bin/frontend-fuzz" --concrete "$root/.lake/build/bin/concrete"
   grep '^frontend-fuzz ' "$work/frontend-fuzz.log"
   echo "ok   front-end fuzzing"
   # The LLVM printer mutants run native executables on every platform, in their own CI job

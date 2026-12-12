@@ -1,0 +1,15 @@
+name = "frontend-fuzz"
+defaultTargets = ["frontend-fuzz"]
+
+[[require]]
+name = "concrete"
+path = "workspace"
+
+[[require]]
+name = "lean-compiler-backend"
+path = "workspace/.lake/packages/lean-compiler-backend"
+
+[[lean_exe]]
+name = "frontend-fuzz"
+root = "Main"
+leanOptions = { autoImplicit = false, warningAsError = true }

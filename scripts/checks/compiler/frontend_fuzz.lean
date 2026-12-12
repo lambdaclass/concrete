@@ -1,64 +1,101 @@
 import Concrete.Driver.Bytes
 import Concrete.Memory.Evaluate
 import Concrete.CheckAnswer
+import Concrete.SourceExecution
+import ConcreteChecks.IndependentSpec.Compare
+import ConcreteChecks.Exhaustive.Harness
+import ConcreteChecks.StageInterfaces.Slice0Bytes
 
 /-!
 # Slice 0 front-end fuzzing (R-0760)
 
-A seeded, bounded campaign over the bytes one `concrete build` reads (`Driver.BuildBytes`). It is a
-test, not a proof: it qualifies the native front end and finds bugs.
+A seeded, bounded campaign over the bytes one `concrete build` reads (`Driver.BuildBytes`): the
+`SOURCE` argument, `Concrete.toml` or its absence, and the source file. It is a test, not a proof:
+it qualifies the linked `concrete` front end and finds bugs.
 
 **Inputs.** A Lean-only generator (splitmix64 from the seed) produces source files, manifests and
 paths. Every campaign starts with a fixed prefix: each mutator applied once to three production
-fixtures of `tests/slice0` (`prefixFixtures`, read at run time; the others seed the corpus), so
-every category below runs whatever the seed.
-The seeded tail picks an input from the corpus, applies one to three mutators, and adds the result
-to the corpus when it reaches an outcome class no earlier input reached (the refusal's rule and
-stage, or acceptance): the campaign is guided by outcome classes, not by code coverage, which a
-Lean-only harness cannot observe. Mutators: whitespace (space, tab, LF, CR, CRLF, VT, FF), line
-and block comments (including unterminated), LF→CRLF, a byte-order mark (leading and inside),
-NUL, valid two-, three- and four-byte UTF-8, overlong encodings, surrogates, truncated sequences
-(inside and at the end), invalid and unexpected continuation bytes, code points above U+10FFFF
-and the bytes F5–FF, overlong digit runs (up to and past the scanner's digit limit), truncation,
-byte flips, deletions and duplications, deep parenthesis nesting, very long inputs, and uniform
-random bytes. Manifests are mutated from a valid one with the same byte mutators; paths are
-mutated from production paths with path-specific bytes (`/`, `\`, `.`, `..`, controls, spaces,
-non-ASCII and UTF-8 sequences).
+fixtures of `tests/slice0` (`prefixFixtures`; the other fixtures seed the corpus), each mutator
+applied once to a valid manifest, and the size cases (below), so every category runs whatever the
+seed. The seeded tail picks an input from the corpus, applies one to three mutators, and adds the
+result to the corpus when it reaches a front-end feature no earlier input reached (`features`): a
+pair of adjacent token kinds of the lexed stream, a refusal's rule with the kind of the token at
+its location, the stage that refused a load, an acceptance on a route, or the independent
+reference's verdict class. This is coverage of the front end's decisions as the Lean code makes
+them; the linked executable's instruction coverage is not observable from a Lean-only harness (no
+instrumentation), a recorded gap. Mutators: whitespace (space, tab, LF, CR, CRLF, VT, FF), line
+and block comments (including unterminated), LF→CRLF, a byte-order mark (leading and inside), NUL,
+valid two-, three- and four-byte UTF-8, overlong encodings, surrogates, truncated sequences (inside
+and at the end), invalid and unexpected continuation bytes, code points above U+10FFFF and the
+bytes F5–FF, digit runs (up to and past the scanner's 1,024-digit limit), truncation, byte flips,
+deletions and duplications, parenthesis nesting, long inputs (`//` and TOML `#` comments past the
+manifest's 64 KiB envelope) and uniform random bytes. Manifests are mutated from a valid one with
+the same mutators; paths are mutated from production paths with path-specific bytes.
+
+**Size cases.** Always run, Lean legs and linked executable both: parenthesis nesting at depths 8,
+512, 65,536 and 200,000, and a one-MiB comment, each valid (accepted, exit 1 or 42) and each with
+one more byte that the parser must refuse at the end of the input (a dropped closing parenthesis,
+a trailing `;`), so the refusal's location proves that the linked parser read the whole input. A
+depth of 1,000,000 overflows the linked parser's stack: it runs on the executable alone and is
+recorded as a known case of the parser nesting-depth limit on `wip/slice0-audit-fixes` (audit B6),
+whatever it does, except a hang. The Lean legs run the unchecked route, which the executable does
+not, on source files of at most 1,024 bytes (`uncheckedBytes`): past the front end, that route's
+lowering takes time superlinear in the number of additions, which the SSA work limit does not
+bound, a finding recorded each run (`runKnownSSA`).
 
 **Comparisons, per input.**
 
-1. Front end against the kernel-evaluable front end, on both routes: the run of the registered
-   chain from the bytes (`Driver.carriers`, which runs the registered parser) and the same chain
-   with the parser run taken from the certified sparse engine (`Driver.KernelEval.runSparse`, the
-   function kernel controls evaluate) agree: the same `Refusal` value (rule ID, location and
-   detail), or both accept and decode the same surface program.
-2. On acceptance, the outcome: the spec's source semantics on the decoded program
-   (`Slice0Source.eval`) and the compiler's Memory evaluation of the run's carrier give the same
-   exit status or both trap.
+1. Kernel-evaluable front end, both routes (the unchecked one on files of at most 1,024 bytes):
+   the registered chain from the bytes (`Driver.carriers`) and the same chain with the parser run
+   taken from the certified sparse engine (`Driver.KernelEval.runSparse`, the function kernel
+   controls evaluate) give the same `Refusal` value (rule ID, location and detail), or both accept
+   and decode the same surface program; on acceptance the compiler's Memory evaluation of the
+   run's carrier and the specification's source semantics (`Slice0Source.observe`) give the same
+   observation (status and exact stderr bytes, so a trap's kind, line, column and site).
+2. Independent byte-to-verdict reference, both routes, on source files of at most 16 KiB
+   (`independentBytes`) with the CLI's path and no manifest:
+   `ConcreteChecks.IndependentSpec.Slice0.run` against the existing side (`Compare.existing`), by
+   rule, primary offset and trap site (`Compare.verdict`). A disagreement is allowed only when
+   `Compare.explain` explains it by the recorded findings F1–F6, or when it is the recorded
+   over-limit class (the existing lexer stops at its 1,024-digit limit, `WithinLimit@1`; the
+   independent semantics has no limit). The run counts each class.
 3. Paths: path admission (`SourcePath.parse`) accepts exactly the paths the specification's
    independent byte rules accept (`SourcePath.Reference.Valid`).
-4. With `--concrete PATH`, the native executable: for up to `--native N` inputs the front end
-   refuses, `PATH build main.con -o out` in a fresh directory holding the input (and its manifest)
-   exits with the refusal's exit code and writes exactly its rendered diagnostic on stderr. An
-   accepted input would run the native toolchain, so the native leg covers refusals only.
-5. Time: every input finishes within `--case-ms` milliseconds (a hang or a resource blowup fails
-   the campaign and prints the input).
+4. With `--concrete PATH`, the linked executable, in a fresh directory, per category quota
+   (`--native-refused`, `--native-accepted`, `--native-paths`) plus every size case: on a refused
+   input `PATH build main.con -o out` exits with the refusal's exit code, writes exactly its
+   rendered diagnostic (rule, location) on stderr and nothing on stdout, and writes no output; on
+   an accepted input it exits 0 and both images (`out/lcb.exe`, `out/llvm.exe`) end with the
+   specification's observation: the exit status, or the trap status and the exact trap line. A
+   refused path is passed as the `SOURCE` argument itself.
+5. Time: each input, the Lean legs and every process of the native leg together, finishes within
+   `--case-ms` milliseconds; a hang or a resource blowup fails the check (an answer, not a tool
+   failure) and prints the input. Processes run in their own session and are killed with their
+   group at the deadline (`Exhaustive.Harness.runProcess`).
 
-**Planted control.** After the campaign, the same seed runs once more with the native side
-reading the source through `plantOverlong`, which decodes the overlong two-byte sequences
-`C0 xx`/`C1 xx` as the ASCII byte they encode (an acceptance of malformed UTF-8). The campaign
-must report a disagreement, and every disagreement it reports must be on an input holding such
-a sequence, so the control fails only because of the planted acceptance.
+**Planted control.** Three fixed, otherwise valid inputs hold an overlong two-, three- and
+four-byte encoding of `/` inside a line comment. On each the registered chain must refuse with
+`Lexed@2` at the first byte no well-formed sequence has there (`plantedInputs`), and the same
+comparison (`judge`) with the compiled side reading the source through `plantOverlong`, which
+decodes every overlong form as the scalar it encodes, must report a disagreement in which the
+planted side accepts with exit 42.
 
-**Records.** The run prints its seed, case counts, corpus size, outcome classes, the slowest case
-and the native-leg count. A disagreement prints the input's bytes in hex and the two verdicts;
-it is a finding to file in `ISSUES.tsv`.
+**Records.** The run prints its seed, case counts, corpus size, feature count, outcome classes,
+the independent reference's classes, the native-leg counts per category, the size cases, the
+known deep-nesting case and the slowest case. A disagreement prints the input's bytes in hex and
+both verdicts: a finding to file in `ISSUES.tsv`.
 
-Usage, from the repository root inside `nix develop`:
+The campaign is compiled, in its own workspace beside the repository (`frontend_fuzz.toml`, as
+`tests.sh` lays it out): Lean's interpreter stops at its recursion limit below the nesting depths
+the size cases run, which the compiled front end, like the linked executable, reads. From the
+repository root inside `nix develop`, after `lake build concrete`, with `$dir` a fresh directory:
 
 ```
-lake lean scripts/checks/compiler/frontend_fuzz.lean -- --run scripts/checks/compiler/frontend_fuzz.lean \
-  [--seed S] [--cases N] [--case-ms MS] [--concrete PATH] [--native N]
+ln -s "$PWD" "$dir/workspace"; cp scripts/checks/compiler/frontend_fuzz.lean "$dir/Main.lean"
+cp scripts/checks/compiler/frontend_fuzz.toml "$dir/lakefile.toml"; cp lean-toolchain "$dir/"
+lake -d "$dir" build
+"$dir/.lake/build/bin/frontend-fuzz" [--seed S] [--cases N] [--case-ms MS] [--concrete PATH] \
+  [--native-refused N] [--native-accepted N] [--native-paths N]
 ```
 -/
 
@@ -87,7 +124,7 @@ def Rng.below (r : Rng) (n : Nat) : Nat × Rng :=
 
 def Rng.pick {α : Type} [Inhabited α] (r : Rng) (xs : Array α) : α × Rng :=
   let (i, r) := r.below xs.size
-  (xs[i]!, r)
+  (xs[i]?.getD default, r)
 
 abbrev Bytes := Array UInt8
 
@@ -95,6 +132,8 @@ def utf8 (s : String) : Bytes := s.toUTF8.data
 
 def insertAt (b : Bytes) (i : Nat) (x : Bytes) : Bytes :=
   b.extract 0 i ++ x ++ b.extract i b.size
+
+def repeated (n : Nat) (x : Bytes) : Bytes := (List.replicate n x).foldl (· ++ ·) #[]
 
 /-- The byte sequences each mutator category inserts. -/
 def whitespaceSeqs : Array Bytes := #[utf8 " ", utf8 "\t", utf8 "\n", utf8 "\r\n", utf8 "\r", #[0x0B], #[0x0C]]
@@ -121,12 +160,20 @@ def Mutator.all : Array Mutator :=
     .truncatedInside, .truncatedEnd, .invalidContinuation, .unexpectedContinuation, .tooLarge,
     .digits, .truncate, .flip, .delete, .duplicate, .nesting, .long, .random]
 
-def Mutator.name (m : Mutator) : String := ((reprStr m).splitOn ".").getLast!
+def Mutator.name (m : Mutator) : String := ((reprStr m).splitOn ".").getLast?.getD ""
 
 /-- Insert `x` at a random offset of `b`. -/
 def insertRandom (r : Rng) (b : Bytes) (x : Bytes) : Bytes × Rng :=
   let (i, r) := r.below (b.size + 1)
   (insertAt b i x, r)
+
+/-- `return` of `1` inside `depth` parentheses; `close` of them closed. -/
+def nested (depth close : Nat) : Bytes :=
+  utf8 "fn main() -> u8 { return " ++ repeated depth (utf8 "(") ++ utf8 "1" ++
+    repeated close (utf8 ")") ++ utf8 "; }\n"
+
+/-- The longest input a mutator writes: past the manifest's 64 KiB envelope. -/
+def longSizes : Array Nat := #[1024, 16384, 70000]
 
 def Mutator.apply (m : Mutator) (r : Rng) (b : Bytes) : Bytes × Rng :=
   match m with
@@ -147,7 +194,7 @@ def Mutator.apply (m : Mutator) (r : Rng) (b : Bytes) : Bytes × Rng :=
   | .digits =>
     let (n, r) := r.pick #[2, 3, 20, 1023, 1024, 1025]
     let (d, r) := r.pick #[utf8 "0", utf8 "9", utf8 "1"]
-    insertRandom r b ((List.replicate n d).foldl (· ++ ·) #[])
+    insertRandom r b (repeated n d)
   | .truncate => let (i, r) := r.below (b.size + 1); (b.extract 0 i, r)
   | .flip =>
     if b.isEmpty then (b, r) else
@@ -165,18 +212,12 @@ def Mutator.apply (m : Mutator) (r : Rng) (b : Bytes) : Bytes × Rng :=
     (insertAt b hi (b.extract lo hi), r)
   | .nesting =>
     let (d, r) := r.pick #[8, 64, 512]
-    let opens := (List.replicate d (utf8 "(")).foldl (· ++ ·) #[]
-    let closes := (List.replicate d (utf8 ")")).foldl (· ++ ·) #[]
-    (utf8 "fn main() -> u8 { return " ++ opens ++ utf8 "1" ++ closes ++ utf8 "; }\n", r)
+    let (c, r) := r.pick #[d, d - 1, d + 1]
+    (nested d c, r)
   | .long =>
-    let (n, r) := r.pick #[1024, 16384]
-    let (k, r) := r.below 2
-    if k == 0 then
-      (b ++ utf8 "// " ++ (List.replicate n (0x61 : UInt8)).toArray ++ utf8 "\n", r)
-    else
-      let stmts := (List.range (n / 64)).foldl (fun acc i =>
-        acc ++ utf8 s!"let x{i}: u8 = 1; ") #[]
-      (utf8 "fn main() -> u8 { " ++ stmts ++ utf8 "return 0; }\n", r)
+    let (n, r) := r.pick longSizes
+    let (lead, r) := r.pick #[utf8 "// ", utf8 "# "]
+    (b ++ lead ++ repeated n #[0x61] ++ utf8 "\n", r)
   | .random =>
     let (n, r) := r.below 65
     (List.range n).foldl (fun (acc, r) _ => let (x, r) := r.below 256; (acc.push x.toUInt8, r)) (#[], r)
@@ -185,10 +226,28 @@ def Mutator.apply (m : Mutator) (r : Rng) (b : Bytes) : Bytes × Rng :=
 
 abbrev target : Backend.LCB.Target := .x86_64Linux
 
-/-- What one side does with an input on a route. -/
+/-- The largest source file the Lean legs run on the unchecked route, which the linked executable
+does not run. Past the front end, that route's lowering takes time superlinear in the number of
+additions, unmetered by the SSA work limit: `return 42 + 0 + … + 0` takes 1.9 s at 120 additions,
+18 s at 240 and 356 s at 481 (compiled; 0.5 s at 481 on the checked route), and 23 s at 240 with the
+limit lowered to 4,000,000 ticks, so the time is spent before the meter stops it (a finding,
+`runKnownSSA`). Larger files run the checked route only, counted. -/
+def uncheckedBytes : Nat := 1024
+
+/-- An observation of a run, by status and exact stderr bytes (a trap line names its kind, line,
+column and site). -/
+def observationKey : ConcreteSpec.Transition.Observation → String
+  | .returned status stderr => s!"exit {status.toNat} stderr {repr (Exhaustive.text stderr)}"
+  | .trapped status _ _ stderr => s!"trap {status.toNat} stderr {repr (Exhaustive.text stderr)}"
+  | .startupRefused status stderr => s!"startup {status.toNat} stderr {repr (Exhaustive.text stderr)}"
+  | .resourceExhausted => "resource exhausted"
+
+/-- What one side does with an input on a route. An acceptance carries the decoded program and
+its observation (`observationKey`) and, for the specification's side, the exact native
+expectation. -/
 inductive Verdict where
   | refused (refusal : Refusal)
-  | accepted (program : String) (outcome : String)
+  | accepted (program : String) (observation : String)
   | noVerdict (why : String)
 
 instance : BEq Verdict where
@@ -203,96 +262,147 @@ def Verdict.render : Verdict → String
   | .accepted p o => s!"accepted {o}: {p}"
   | .noVerdict why => s!"no verdict: {why}"
 
-/-- The outcome class an input reaches, for the corpus guidance. -/
-def Verdict.cls : Verdict → String
-  | .refused r => (r.render.splitOn " [rule ").getD 1 r.code |>.takeWhile (· != ',') |>.toString
-  | .accepted _ _ => "accepted"
-  | .noVerdict _ => "no verdict"
-
 def programOf (tree : Parsed ((sliceGrammar slice0).value (sliceGrammar slice0).start)) :
     Option ConcreteSpec.Surface0.Program :=
   match cast (sliceGrammarStartShape slice0) tree.tree with
   | .inl t => Concrete.Elab.surfaceProgram t
   | .inr _ => none
 
-/-- The specification's outcome of an accepted program: the source semantics. -/
-def specOutcome (program : ConcreteSpec.Surface0.Program) : String :=
-  match ConcreteSpec.Slice0Source.eval program with
-  | .ok n => if 0 ≤ n ∧ n < 256 then s!"exit {n}" else s!"value {n} out of range"
-  | .error (_, .trap _ _) => "trap"
-  | .error (_, .stuck _) => "stuck"
+/-- The specification's observation of an accepted program on the project it was loaded as. -/
+def specObservation (project : ConcreteSpec.Core.SourcePathSpan.Project)
+    (program : ConcreteSpec.Surface0.Program) : Option ConcreteSpec.Transition.Observation :=
+  ConcreteSpec.Slice0Source.observe (project, program)
+    (.done (ConcreteSpec.Slice0Source.eval program))
 
-/-- The compiler's outcome of a run's carriers: the Memory evaluation. -/
-def memoryOutcome {profile : Profile} (c : Carriers slice0 profile) : String :=
+/-- The compiler's observation of a run's carriers: the Memory evaluation. -/
+def memoryObservation {profile : Profile} (c : Carriers slice0 profile) : String :=
   match Memory.Evaluate.evaluate c.memory 1000000 with
-  | .ok (.returned status stderr) => if stderr.isEmpty then s!"exit {status.toNat}" else "exit with stderr"
-  | .ok (.trapped ..) => "trap"
-  | .ok _ => "other observation"
+  | .ok o => observationKey o
   | .error _ => "memory evaluation refused"
 
-/-- The front end and the compiler's outcome: the registered chain from the bytes. -/
-def native (bytes : BuildBytes) (route : Route) : Verdict :=
+/-- The kind of the token a refusal's location starts at, `-` when none does. -/
+def kindAt (view : ParserView) (refusal : Refusal) : String :=
+  match refusal.reference with
+  | some (_, .file span) =>
+    match view.tokens.find? (·.span.startOffset == span.startOffset) with
+    | some t => reprStr t.value.kind
+    | none => if span.startOffset ≥ (view.tokens.back?.map (·.span.endOffset)).getD 0 then "eof" else "-"
+  | _ => "-"
+
+def ruleOf (refusal : Refusal) : String :=
+  match refusal.reference with
+  | some (rule, _) => s!"{rule.val.name}@{rule.val.rev}"
+  | none => refusal.code
+
+/-- The front-end features an input reaches on a route (the corpus guidance): the pairs of
+adjacent token kinds, and the outcome with the refusal's rule and the kind at its location. -/
+def features (route : Route) (view : Option ParserView) (verdict : Verdict) : Array String :=
+  let kinds := (view.map fun v => v.tokens.map fun t => reprStr t.value.kind).getD #[]
+  let pairs := (List.range (kinds.size - 1)).toArray.map fun i =>
+    s!"tokens {kinds[i]?.getD ""} {kinds[i + 1]?.getD ""}"
+  let outcome := match verdict, view with
+    | .refused r, some v => s!"{reprStr route} refused {ruleOf r} at {kindAt v r}"
+    | .refused r, none => s!"{reprStr route} refused before parsing {ruleOf r}"
+    | .accepted .., _ => s!"{reprStr route} accepted"
+    | .noVerdict why, _ => s!"{reprStr route} no verdict {why}"
+  pairs.push outcome
+
+/-- The registered chain from the bytes: what `concrete build` computes, with its features. -/
+def compiled (bytes : BuildBytes) (route : Route) : Verdict × Array String :=
   match bytes.load with
-  | .error r => .refused r
+  | .error r => let v := .refused r; (v, features route none v)
   | .ok loaded =>
     let passes := production (productionProfile .lcb target (ssaWorkOf loaded.resolution.settings))
     let src := loaded.input.stageSource
-    match (carriers passes route src).mapError (Failure.toRefusal .lcb) with
-    | .error r => .refused r
-    | .ok c =>
-      match (registry passes).lexer.run src with
-      | .error _ => .noVerdict "the lexer refused an accepted input"
-      | .ok stream =>
+    let lexed := (registry passes).lexer.run src
+    let view := lexed.toOption.map (·.parserView)
+    let verdict := match (carriers passes route src).mapError (Failure.toRefusal .lcb), lexed with
+      | .error r, _ => .refused r
+      | .ok _, .error _ => .noVerdict "the lexer refused an accepted input"
+      | .ok c, .ok stream =>
         match (registry passes).parser.run stream with
         | .error _ => .noVerdict "the parser refused an accepted input"
         | .ok ast =>
           match programOf ast with
           | none => .noVerdict "the decoder refused an accepted tree"
-          | some program => .accepted (reprStr program) (memoryOutcome c)
+          | some program => .accepted (reprStr program) (memoryObservation c)
+    (verdict, features route view verdict)
 
 /-- The kernel-evaluable front end: the same chain with the sparse engine's parser run, and the
-specification's source semantics on acceptance. -/
-def reference (bytes : BuildBytes) (route : Route) : Verdict :=
+specification's source semantics on acceptance, with the exact native expectation. -/
+def reference (bytes : BuildBytes) (route : Route) : Verdict × Option Exhaustive.Expected :=
   match bytes.load with
-  | .error r => .refused r
+  | .error r => (.refused r, none)
   | .ok loaded =>
     let passes := production (productionProfile .lcb target (ssaWorkOf loaded.resolution.settings))
     let src := loaded.input.stageSource
     match KernelEval.runSparse passes route src with
-    | none => .noVerdict "the sparse engine stopped"
-    | some (.error failure) => .refused (failure.toRefusal .lcb)
+    | none => (.noVerdict "the sparse engine stopped", none)
+    | some (.error failure) => (.refused (failure.toRefusal .lcb), none)
     | some (.ok _) =>
       match Concrete.Lex.lexStream src with
-      | .error _ => .noVerdict "the lexer refused an accepted input"
+      | .error _ => (.noVerdict "the lexer refused an accepted input", none)
       | .ok stream =>
         match (Parse.KernelEval.runEarlySparse stream.parserView).2 with
         | some (.ok ast) =>
           match programOf ast with
-          | none => .noVerdict "the decoder refused an accepted tree"
-          | some program => .accepted (reprStr program) (specOutcome program)
-        | _ => .noVerdict "the sparse engine refused an accepted input"
+          | none => (.noVerdict "the decoder refused an accepted tree", none)
+          | some program =>
+            match specObservation src.project program with
+            | some o@(.returned status stderr) =>
+              (.accepted (reprStr program) (observationKey o),
+                if stderr.isEmpty then some (.exit status.toNat) else none)
+            | some o@(.trapped status _ _ stderr) =>
+              (.accepted (reprStr program) (observationKey o), some (.trap status.toNat stderr))
+            | some o => (.accepted (reprStr program) (observationKey o), none)
+            | none => (.noVerdict "the source semantics gives no observation", none)
+        | _ => (.noVerdict "the sparse engine refused an accepted input", none)
 
-/-- The planted acceptance of malformed UTF-8: `C0 xx` and `C1 xx` read as the byte they encode. -/
+/-- The independent reference's class of a source file on a route: `same`, a finding set
+`Compare.explain` gives, or the over-limit class; `none` for an unexplained disagreement. -/
+def independentClass (bytes : List UInt8) (route : ConcreteChecks.IndependentSpec.Slice0.Route) :
+    Option String :=
+  open ConcreteChecks.IndependentSpec in
+  let mine := Slice0.run route bytes
+  let theirs := Compare.existing route bytes
+  match Compare.verdict mine theirs with
+  | .same => some "same"
+  | _ =>
+    match Compare.explain bytes route theirs with
+    | e :: _ => some s!"explained {reprStr e}"
+    | [] =>
+      if Compare.lexicalReading bytes == .limit &&
+          theirs matches .refused ⟨``ConcreteSpec.Core.Slice0Rules.WithinLimit, 1⟩ _ none then
+        some "over the digit limit (WithinLimit@1)"
+      else none
+
+/-- Each overlong form (two-, three- and four-byte) read as the scalar it encodes: the planted
+acceptance of malformed UTF-8. -/
 def plantOverlong (b : Bytes) : Bytes := Id.run do
+  let cont (i : Nat) := i < b.size && (b[i]?.getD 0) &&& 0xC0 == 0x80
+  let low (i : Nat) := ((b[i]?.getD 0) &&& 0x3F).toNat
   let mut out : Bytes := #[]
   let mut i := 0
   while i < b.size do
-    let c := b[i]!
-    if (c == 0xC0 || c == 0xC1) && i + 1 < b.size && b[i + 1]! &&& 0xC0 == 0x80 then
-      out := out.push (((c &&& 0x01) <<< 6) ||| (b[i + 1]! &&& 0x3F))
+    let c := b[i]?.getD 0
+    if (c == 0xC0 || c == 0xC1) && cont (i + 1) then
+      out := out.push ((c.toNat &&& 0x01) * 64 + low (i + 1)).toUInt8
       i := i + 2
+    else if c == 0xE0 && cont (i + 1) && (b[i + 1]?.getD 0) < 0xA0 && cont (i + 2) then
+      out := out.push ((low (i + 1) &&& 0x01) * 64 + low (i + 2)).toUInt8
+      i := i + 3
+    else if c == 0xF0 && cont (i + 1) && (b[i + 1]?.getD 0) < 0x90 && cont (i + 2) && cont (i + 3) then
+      out := out.push ((low (i + 2) &&& 0x01) * 64 + low (i + 3)).toUInt8
+      i := i + 4
     else
       out := out.push c
       i := i + 1
   return out
 
-def hasOverlongLead (b : Bytes) : Bool :=
-  (List.range b.size).any fun i =>
-    (b[i]! == 0xC0 || b[i]! == 0xC1) && i + 1 < b.size && b[i + 1]! &&& 0xC0 == 0x80
-
 def hex (b : Bytes) : String :=
   let digits := "0123456789abcdef".toList.toArray
-  b.foldl (fun (s : String) (c : UInt8) => (s.push digits[(c >>> 4).toNat]!).push digits[(c &&& 15).toNat]!) ""
+  b.foldl (fun (s : String) (c : UInt8) =>
+    (s.push (digits[(c >>> 4).toNat]?.getD '0')).push (digits[(c &&& 15).toNat]?.getD '0')) ""
 
 /-! ## The campaign -/
 
@@ -301,23 +411,41 @@ structure Case where
   manifest : Option Bytes := none
   path : Bytes := utf8 "main.con"
   label : String
+  /-- A size case: always run on the linked executable. -/
+  size : Bool := false
   deriving Inhabited
+
+def Case.bytes (c : Case) (plant : Bytes → Bytes := id) : BuildBytes :=
+  ⟨⟨c.path⟩, c.manifest.map (⟨·⟩), ⟨plant c.source⟩⟩
 
 structure Options where
   seed : UInt64 := 20261211
   cases : Nat := 150
-  caseMs : Nat := 20000
+  caseMs : Nat := 120000
   concrete : Option String := none
-  native : Nat := 64
+  nativeRefused : Nat := 48
+  nativeAccepted : Nat := 8
+  nativePaths : Nat := 16
 
 structure Report where
   cases : Nat := 0
-  disagreements : Array (Case × String) := #[]
+  disagreements : Array (String × String) := #[]
+  features : Std.HashSet String := {}
   classes : Std.HashMap String Nat := {}
+  independent : Std.HashMap String Nat := {}
+  native : Std.HashMap String Nat := {}
+  sizes : Array String := #[]
+  known : Array String := #[]
   slowestMs : Nat := 0
   slowest : String := ""
-  nativeRuns : Nat := 0
   pathCases : Nat := 0
+  corpus : Nat := 0
+
+def Report.count (m : Std.HashMap String Nat) (k : String) : Std.HashMap String Nat :=
+  m.insert k (m.getD k 0 + 1)
+
+def Report.disagree (r : Report) (label problem : String) : Report :=
+  { r with disagreements := r.disagreements.push (label, problem) }
 
 /-- The fixtures every mutator of the fixed prefix applies to: an accepted program, a trapping one
 and a refused one. -/
@@ -326,45 +454,101 @@ def prefixFixtures : List String :=
 
 def validManifest : Bytes := utf8 "language-rules-version = \"0.1\"\n"
 
-/-- Run `f` on a dedicated thread and wait at most `ms` milliseconds for it. -/
-def withinMs {α : Type} (ms : Nat) (f : Unit → α) : IO (Option α) := do
+/-- The size cases (module docs): valid at each size, and with one more byte the parser refuses at
+the end. -/
+def sizeCases : Array Case :=
+  let answer := utf8 "fn main() -> u8 { return 20 + 22; }\n"
+  let comment := utf8 "// " ++ repeated 1048576 #[0x61] ++ utf8 "\n"
+  #[8, 512, 65536, 200000].foldl (fun acc d =>
+      acc.push { source := nested d d, label := s!"nesting {d}", size := true }
+        |>.push { source := nested d (d - 1), label := s!"nesting {d}, one parenthesis open", size := true })
+    #[] ++
+  #[{ source := comment ++ answer, label := "one-MiB comment", size := true },
+    { source := comment ++ answer ++ utf8 ";", label := "one-MiB comment, trailing ;", size := true }]
+
+/-- The depth the linked parser's stack does not reach (`wip/slice0-audit-fixes`, audit B6). -/
+def knownDeepNesting : Nat := 1000000
+
+/-- Wait at most until `deadline` (monotonic ms) for `f` on a dedicated thread; polling, so no
+timer outlives the call. A computation past its deadline keeps its thread: the campaign stops. -/
+def withinDeadline {α : Type} (deadline : Nat) (f : Unit → α) : IO (Option α) := do
   let work := Task.spawn (prio := .dedicated) f
-  let timer ← IO.asTask (IO.sleep ms.toUInt32)
-  match ← IO.waitAny [work.map some, timer.map fun _ => none] with
-  | some value => return some value
-  | none => return none
+  repeat
+    if ← IO.hasFinished work then return some work.get
+    if (← IO.monoMsNow) ≥ deadline then return none
+    IO.sleep 5
+  return none
 
-/-- Compare the two sides on both routes. `plant` replaces the native side's source bytes. -/
-def judge (plant : Bytes → Bytes) (c : Case) : List (String × Verdict) × Option String :=
-  let bytes : BuildBytes := ⟨⟨c.path⟩, c.manifest.map (⟨·⟩), ⟨c.source⟩⟩
-  let planted : BuildBytes := { bytes with source := ⟨plant c.source⟩ }
-  let results := [Route.checked, .unchecked].map fun route =>
-    (route, native planted route, reference bytes route)
-  let verdicts := results.map fun (route, _, r) => (reprStr route, r)
-  match results.find? (fun (_, n, r) => !(n == r)) with
-  | some (route, n, r) =>
-    (verdicts, some s!"{reprStr route}: native {n.render}; reference {r.render}")
-  | none =>
-    match results.find? (fun (_, n, _) => match n with | .noVerdict _ => true | _ => false) with
-    | some (route, n, _) => (verdicts, some s!"{reprStr route}: {n.render}")
-    | none =>
-      -- Accepted on both sides: the compiler's Memory outcome is compared with the spec's.
-      let outcome := results.findSome? fun (route, n, r) => match n, r with
-        | .accepted _ o, .accepted _ u =>
-          if o == u then none else some s!"{reprStr route}: compiler {o}, specification {u}"
-        | _, _ => none
-      (verdicts, outcome)
+/-- Compare both sides on both routes. `plant` replaces the compiled side's source bytes. -/
+def judge (plant : Bytes → Bytes) (c : Case) :
+    List (Route × Verdict × Option Exhaustive.Expected) × Array String × Option String :=
+  let routes := if c.source.size ≤ uncheckedBytes then [Route.checked, .unchecked] else [.checked]
+  let results := routes.map fun route =>
+    let (mine, features) := compiled (c.bytes plant) route
+    let (theirs, expected) := reference c.bytes route
+    (route, mine, features, theirs, expected)
+  let verdicts := results.map fun (route, _, _, theirs, expected) => (route, theirs, expected)
+  let features := results.foldl (fun acc (_, _, f, _, _) => acc ++ f) #[]
+  let problem := results.findSome? fun (route, mine, _, theirs, _) =>
+    if !(mine == theirs) then some s!"{reprStr route}: compiled {mine.render}; kernel-evaluable {theirs.render}"
+    else match mine with
+      | .noVerdict _ => some s!"{reprStr route}: {mine.render}"
+      | _ => none
+  (verdicts, features, problem)
 
-/-- The native executable's leg on a refused input: its exit code and exact stderr. -/
-def nativeLeg (concrete : String) (c : Case) (refusal : Refusal) : IO (Option String) := do
+/-- The largest source file the independent reference runs on: a list-based model written for
+clarity, it takes more than twenty minutes at nesting depth 65,536, so the size cases are
+compared with the kernel-evaluable front end and the linked executable only. -/
+def independentBytes : Nat := 16384
+
+/-- The independent reference on a source file (CLI path, no manifest), on both routes. -/
+def judgeIndependent (c : Case) : List (String × Option String) :=
+  [(ConcreteChecks.IndependentSpec.Slice0.Route.checked, "checked"), (.unchecked, "unchecked")].map
+    fun (route, name) => (name, independentClass c.source.toList route)
+
+/-- `concrete build SOURCE -o out` in `dir`, bounded by `deadline`. -/
+def runBuild (spawner : Exhaustive.Harness.Spawner) (concrete : String) (dir : System.FilePath)
+    (source : String) (deadline : Nat) : IO Exhaustive.Harness.Run := do
+  let remaining := deadline - (← IO.monoMsNow)
+  Exhaustive.Harness.runProcess spawner concrete #["build", source, "-o", "out"] dir (max remaining 1)
+
+/-- The linked executable on a refusal: its exit code, exact stderr, empty stdout, no output. -/
+def nativeRefused (spawner : Exhaustive.Harness.Spawner) (concrete : String) (c : Case)
+    (source : String) (refusal : Refusal) (deadline : Nat) : IO (Option String) :=
+  IO.FS.withTempDir fun dir => do
+    if source == "main.con" then IO.FS.writeBinFile (dir / "main.con") ⟨c.source⟩
+    if let some m := c.manifest then IO.FS.writeBinFile (dir / "Concrete.toml") ⟨m⟩
+    let run ← runBuild spawner concrete dir source deadline
+    let expected := refusal.render.push '\n'
+    if run.ending == .timedOut then return some s!"linked executable: no answer by the deadline"
+    if run.ending == .exited refusal.exitCode.toNat && Exhaustive.text run.stderr == expected &&
+        run.stdout.isEmpty && !(← (dir / "out").pathExists) then
+      return none
+    return some s!"linked executable: {run.ending.render}, stderr {repr (Exhaustive.text run.stderr)}; expected exit {refusal.exitCode}, stderr {repr expected}"
+
+/-- The linked executable on an acceptance: the build exits 0 and both images end with the
+specification's observation. -/
+def nativeAccepted (spawner : Exhaustive.Harness.Spawner) (concrete : String) (c : Case)
+    (expected : Exhaustive.Expected) (deadline : Nat) : IO (Option String) :=
   IO.FS.withTempDir fun dir => do
     IO.FS.writeBinFile (dir / "main.con") ⟨c.source⟩
     if let some m := c.manifest then IO.FS.writeBinFile (dir / "Concrete.toml") ⟨m⟩
-    let out ← IO.Process.output { cmd := concrete, args := #["build", "main.con", "-o", "out"], cwd := dir }
-    let expected := refusal.render.push '\n'
-    if out.exitCode == refusal.exitCode && out.stderr == expected && out.stdout.isEmpty then
-      return none
-    return some s!"native executable: exit {out.exitCode}, stderr {repr out.stderr}; expected exit {refusal.exitCode}, stderr {repr expected}"
+    let build ← runBuild spawner concrete dir "main.con" deadline
+    if build.ending == .timedOut then return some "linked executable: the build had no answer by the deadline"
+    unless build.ending == .exited 0 do
+      return some s!"linked executable: the build ended {build.ending.render}, stderr {repr (Exhaustive.text build.stderr)}; expected {expected.render}"
+    for b in Exhaustive.Harness.backends do
+      let image := dir / "out" / s!"{b}.exe"
+      unless ← image.pathExists do return some s!"linked executable: no {b} image"
+      let remaining := deadline - (← IO.monoMsNow)
+      let run ← Exhaustive.Harness.runProcess spawner image.toString #[] dir (max remaining 1)
+      let ok := match expected with
+        | .exit n => run.ending == .exited n && run.stderr.isEmpty
+        | .trap n bytes => run.ending == .exited n && run.stderr.data == bytes.data
+        | _ => false
+      unless ok && run.stdout.isEmpty do
+        return some s!"linked executable: {b} image ended {run.ending.render}, stderr {repr (Exhaustive.text run.stderr)}; expected {expected.render}"
+    return none
 
 def pathAlphabet : Array Bytes :=
   #[utf8 "/", utf8 "\\", utf8 ".", utf8 "..", utf8 " ", #[0x00], #[0x1F], #[0x7F], #[0x80], #[0xC3, 0xA9],
@@ -378,30 +562,140 @@ def judgePath (raw : Bytes) : Option String :=
   if admitted == valid then none
   else some s!"path {hex raw}: admission {admitted}, reference rules {valid}"
 
-def runCampaign (o : Options) (plant : Bytes → Bytes) (fixtures : Array (String × Bytes))
-    (log : Bool) : IO Report := do
-  let mut rng : Rng := ⟨o.seed⟩
-  let mut report : Report := {}
-  let mut corpus : Array Case := fixtures.map fun (name, b) => { source := b, label := name }
-  -- The fixed prefix: every mutator on each prefix fixture, then a manifest of each kind on the
-  -- first. The other fixtures enter through the corpus.
+/-- A path the linked executable can be given as its `SOURCE` argument and must refuse before it
+reads anything: valid UTF-8 without NUL, not an option, and refused by admission. -/
+def nativePath? (raw : Bytes) : Option (String × Refusal) := do
+  let text ← String.fromUTF8? ⟨raw⟩
+  guard (!text.isEmpty && !text.startsWith "-" && !raw.contains 0)
+  match admitArgument ⟨raw⟩ with
+  | .error r => some (text, r)
+  | .ok _ => none
+
+/-- The campaign state threaded through the cases. -/
+structure State where
+  rng : Rng
+  report : Report := {}
+  corpus : Array Case
+
+def runCase (o : Options) (spawner : Option Exhaustive.Harness.Spawner) (s : State) (c : Case) :
+    ExceptT String IO State := do
+  let start ← IO.monoMsNow
+  let deadline := start + o.caseMs
+  let some (verdicts, features, problem) ← withinDeadline deadline (fun _ => judge id c)
+    | throw s!"case {c.label} exceeded {o.caseMs} ms: source {hex c.source}"
+  let mut report := { s.report with cases := s.report.cases + 1 }
+  let mut fresh := false
+  for f in features do
+    unless report.features.contains f do
+      fresh := true
+      report := { report with features := report.features.insert f }
+  if let some p := problem then
+    report := report.disagree c.label p
+    IO.println s!"DISAGREE {c.label}: {p}\n  source {hex c.source}\n  manifest {(c.manifest.map hex).getD "-"}"
+  if c.source.size > uncheckedBytes then
+    report := { report with classes := Report.count report.classes s!"unchecked not run (over {uncheckedBytes} bytes)" }
+  for (route, v, _) in verdicts do
+    let cls := match v with
+      | .refused r => s!"{reprStr route} {ruleOf r}"
+      | .accepted .. => s!"{reprStr route} accepted"
+      | .noVerdict _ => s!"{reprStr route} no verdict"
+    report := { report with classes := Report.count report.classes cls }
+  -- The independent reference, on source files the CLI reads at its path without a manifest.
+  if c.manifest.isNone && c.path == utf8 "main.con" && c.source.size > independentBytes then
+    report := { report with independent := Report.count report.independent s!"not run (over {independentBytes} bytes)" }
+  else if c.manifest.isNone && c.path == utf8 "main.con" then
+    let some independent ← withinDeadline deadline (fun _ => judgeIndependent c)
+      | throw s!"case {c.label} exceeded {o.caseMs} ms in the independent reference: source {hex c.source}"
+    for (route, cls) in independent do
+      match cls with
+      | some k =>
+        report := { report with independent := Report.count report.independent k }
+        unless report.features.contains s!"independent {k}" do
+          fresh := true
+          report := { report with features := report.features.insert s!"independent {k}" }
+      | none =>
+        let p := s!"{route}: the independent reference disagrees and no recorded finding explains it"
+        report := report.disagree c.label p
+        IO.println s!"DISAGREE {c.label}: {p}\n  source {hex c.source}"
+  -- The linked executable on the CLI's route.
+  if let (some concrete, some spawner, none) := (o.concrete, spawner, problem) then
+    match verdicts.head? with
+    | some (_, .refused r, _) =>
+      if c.size || report.native.getD "refused" 0 < o.nativeRefused then
+        report := { report with native := Report.count report.native "refused" }
+        if let some p ← nativeRefused spawner concrete c "main.con" r deadline then
+          report := report.disagree c.label p
+          IO.println s!"DISAGREE {c.label}: {p}\n  source {hex c.source}"
+    | some (_, .accepted .., some expected) =>
+      if c.size || report.native.getD "accepted" 0 < o.nativeAccepted then
+        report := { report with native := Report.count report.native "accepted" }
+        if let some p ← nativeAccepted spawner concrete c expected deadline then
+          report := report.disagree c.label p
+          IO.println s!"DISAGREE {c.label}: {p}\n  source {hex c.source}"
+    | _ => pure ()
+  let elapsed := (← IO.monoMsNow) - start
+  if elapsed > o.caseMs then throw s!"case {c.label} took {elapsed} ms, over {o.caseMs} ms"
+  if elapsed > report.slowestMs then report := { report with slowestMs := elapsed, slowest := c.label }
+  if c.size then
+    let v := match verdicts.head? with
+      | some (_, .accepted _ o, _) => s!"accepted {o}"
+      | some (_, v, _) => v.render
+      | none => "-"
+    report := { report with sizes := report.sizes.push s!"{c.label} ({c.source.size} bytes, {elapsed} ms): {v}" }
+  let corpus := if fresh && s.corpus.size < 1024 && !c.size then s.corpus.push c else s.corpus
+  return { s with report, corpus }
+
+/-- The known SSA-work case: `return 42 + 0 + … + 0` with 240 additions on the unchecked route at
+the production SSA work limit, refused at that limit; its time is recorded (`uncheckedBytes`). -/
+def runKnownSSA (o : Options) : ExceptT String IO String := do
+  let source := utf8 "fn main() -> u8 { return 42" ++ repeated 240 (utf8 " + 0") ++ utf8 "; }\n"
+  let start ← IO.monoMsNow
+  let some verdict ← withinDeadline (start + o.caseMs) (fun _ =>
+      match (⟨⟨utf8 "main.con"⟩, none, ⟨source⟩⟩ : BuildBytes).load with
+      | .error r => r.render
+      | .ok loaded =>
+        let passes := production (productionProfile .lcb target (ssaWorkOf loaded.resolution.settings))
+        match carriers passes .unchecked loaded.input.stageSource with
+        | .ok _ => "accepted"
+        | .error f => (f.toRefusal .lcb).render)
+    | throw s!"240 additions on the unchecked route: no answer within {o.caseMs} ms"
+  return s!"240 additions, unchecked route, production SSA work limit (known: unchecked lowering time grows superlinearly, unmetered by the SSA work limit): {(← IO.monoMsNow) - start} ms, {verdict}"
+
+/-- The known deep-nesting case: the linked executable alone, recorded whatever it does, except a
+hang. -/
+def runKnown (o : Options) (spawner : Exhaustive.Harness.Spawner) (concrete : String) :
+    ExceptT String IO String := do
+  let deadline := (← IO.monoMsNow) + o.caseMs
+  let run ← IO.FS.withTempDir fun dir => do
+    IO.FS.writeBinFile (dir / "main.con") ⟨nested knownDeepNesting knownDeepNesting⟩
+    runBuild spawner concrete dir "main.con" deadline
+  if run.ending == .timedOut then
+    throw s!"nesting {knownDeepNesting}: the linked executable had no answer within {o.caseMs} ms"
+  let err := (Exhaustive.text run.stderr).take 120 |>.toString
+  return s!"nesting {knownDeepNesting} (known: parser nesting-depth limit, wip/slice0-audit-fixes, audit B6): {run.ending.render} {repr err}"
+
+def runCampaign (o : Options) (fixtures : Array (String × Bytes))
+    (spawner : Option Exhaustive.Harness.Spawner) : ExceptT String IO Report := do
+  let mut s : State := { rng := ⟨o.seed⟩, corpus := fixtures.map fun (name, b) => { source := b, label := name } }
+  -- The fixed prefix: every mutator on each prefix fixture, every mutator on the manifest beside
+  -- the first fixture, and the size cases.
   let mut queue : Array Case := #[]
   for (name, b) in fixtures.filter (prefixFixtures.contains ·.1) do
     for m in Mutator.all do
-      let (x, r) := m.apply rng b
-      rng := r
+      let (x, r) := m.apply s.rng b
+      s := { s with rng := r }
       queue := queue.push { source := x, label := s!"{name}+{m.name}" }
   if let some (name, b) := fixtures.find? (·.1 == "tests/slice0/answer.con") then
     queue := queue.push { source := b, manifest := some validManifest, label := s!"{name} with manifest" }
     for m in Mutator.all do
-      let (x, r) := m.apply rng validManifest
-      rng := r
+      let (x, r) := m.apply s.rng validManifest
+      s := { s with rng := r }
       queue := queue.push { source := b, manifest := some x, label := s!"{name} with manifest+{m.name}" }
-  let total := max o.cases queue.size
-  let mut index := 0
-  while index < total do
+  queue := queue ++ sizeCases
+  let total := queue.size + o.cases
+  for index in [0:total] do
     let c ← if h : index < queue.size then pure queue[index] else do
-      let (base, r) := rng.pick corpus
+      let (base, r) := s.rng.pick s.corpus
       let (k, r) := r.below 3
       let mut x := base.source
       let mut r := r
@@ -410,36 +704,19 @@ def runCampaign (o : Options) (plant : Bytes → Bytes) (fixtures : Array (Strin
         let (m, r') := r.pick Mutator.all
         let (y, r'') := m.apply r' x
         x := y; r := r''; names := names.push m.name
-      rng := r
+      s := { s with rng := r }
       pure { base with source := x, label := s!"{base.label}+{"+".intercalate names.toList}" }
-    index := index + 1
-    if log && index % 25 == 0 then
-      IO.eprintln s!"frontend-fuzz progress {index}/{total}"
+    if (index + 1) % 25 == 0 then
+      IO.eprintln s!"frontend-fuzz progress {index + 1}/{total}"
       (← IO.getStderr).flush
-    let start ← IO.monoMsNow
-    let some (verdicts, problem) ← withinMs o.caseMs (fun _ => judge plant c)
-      | throw (IO.userError s!"case {c.label} exceeded {o.caseMs} ms: source {hex c.source}")
-    let elapsed := (← IO.monoMsNow) - start
-    report := { report with cases := report.cases + 1 }
-    if elapsed > report.slowestMs then report := { report with slowestMs := elapsed, slowest := c.label }
-    if let some p := problem then
-      report := { report with disagreements := report.disagreements.push (c, p) }
-      if log then
-        IO.println s!"DISAGREE {c.label}: {p}\n  source {hex c.source}\n  manifest {(c.manifest.map hex).getD "-"}"
-    for (_, v) in verdicts do
-      let cls := v.cls
-      unless report.classes.contains cls do
-        corpus := if corpus.size < 512 then corpus.push c else corpus
-      report := { report with classes := report.classes.insert cls (report.classes.getD cls 0 + 1) }
-    -- The native executable on refused inputs (the checked route is the CLI's).
-    if let (some concrete, some (_, .refused refusal)) := (o.concrete, verdicts.head?) then
-      if problem.isNone && report.nativeRuns < o.native then
-        report := { report with nativeRuns := report.nativeRuns + 1 }
-        if let some p ← nativeLeg concrete c refusal then
-          report := { report with disagreements := report.disagreements.push (c, p) }
-          if log then IO.println s!"DISAGREE {c.label}: {p}\n  source {hex c.source}"
-  -- Paths: mutations of production paths.
+    s ← runCase o spawner s c
+  let mut report := s.report
+  report := { report with known := report.known.push (← runKnownSSA o) }
+  if let (some concrete, some spawner) := (o.concrete, spawner) then
+    report := { report with known := report.known.push (← runKnown o spawner concrete) }
+  -- Paths: mutations of production paths; the refused ones on the linked executable.
   let paths := #[utf8 "main.con", utf8 "tests/slice0/answer.con", utf8 "src/a.con"]
+  let mut rng := s.rng
   for i in [0:o.cases] do
     let (base, r) := rng.pick paths
     let (piece, r) := r.pick pathAlphabet
@@ -449,28 +726,73 @@ def runCampaign (o : Options) (plant : Bytes → Bytes) (fixtures : Array (Strin
     rng := r
     report := { report with pathCases := report.pathCases + 1 }
     if let some p := judgePath x then
-      report := { report with disagreements := report.disagreements.push ({ source := #[], path := x, label := "path" }, p) }
-      if log then IO.println s!"DISAGREE path: {p}"
-  return report
+      report := report.disagree "path" p
+      IO.println s!"DISAGREE path: {p}"
+    if let (some concrete, some spawner, some (text, refusal)) := (o.concrete, spawner, nativePath? x) then
+      if report.native.getD "paths" 0 < o.nativePaths then
+        report := { report with native := Report.count report.native "paths" }
+        let deadline := (← IO.monoMsNow) + o.caseMs
+        if let some p ← nativeRefused spawner concrete { source := #[], label := "path" } text refusal deadline then
+          report := report.disagree s!"path {hex x}" p
+          IO.println s!"DISAGREE path {hex x}: {p}"
+  return { report with corpus := s.corpus.size }
+
+/-! ## The planted control -/
+
+/-- An otherwise valid file with an overlong encoding of `/` in a line comment, and the offset of
+the decoder's refusal: the first byte no well-formed sequence has there, the lead `C0` of the
+two-byte form, and the second byte of the three- and four-byte forms (`E0` requires `A0`–`BF`
+next, `F0` requires `90`–`BF`; the independent reference's finding F3). -/
+def plantedInputs : Array (String × Bytes × Nat) :=
+  let program := utf8 "fn main() -> u8 { return 20 + 22; } //"
+  #[("two-byte", #[0xC0, 0xAF], 0), ("three-byte", #[0xE0, 0x80, 0xAF], 1),
+    ("four-byte", #[0xF0, 0x80, 0x80, 0xAF], 1)].map
+    fun (name, seq, shift) => (name, program ++ seq ++ utf8 "\n", program.size + shift)
+
+/-- The exact original refusal (`Lexed@2` at the decoder's offset) and a
+disagreement of `judge` under the plant in which the planted side accepts with exit 42. -/
+def plantedControl (name : String) (source : Bytes) (offset : Nat) : ExceptT String IO Unit := do
+  let c : Case := { source, label := s!"planted {name}" }
+  match (compiled c.bytes .checked).1 with
+  | .refused r =>
+    match r.reference with
+    | some (rule, .file span) =>
+      unless rule.val == ⟨``ConcreteSpec.Core.Slice0Rules.Lexed, 2⟩ && span.startOffset == offset do
+        throw s!"planted {name}: the original refusal is {r.render}, not Lexed@2 at byte {offset}"
+    | _ => throw s!"planted {name}: the original refusal {r.render} has no file location"
+  | v => throw s!"planted {name}: the original input is not refused: {v.render}"
+  match (compiled (c.bytes plantOverlong) .checked).1 with
+  | .accepted _ o =>
+    unless o.startsWith "exit 42 " do throw s!"planted {name}: the planted side accepts with {o}"
+  | v => throw s!"planted {name}: the planted side does not accept: {v.render}"
+  let (_, _, problem) := judge plantOverlong c
+  unless problem.isSome do throw s!"planted {name}: the comparison does not report the planted acceptance"
+
+/-! ## Options and entry point -/
+
+def natOption (name v : String) (bound : Nat) : Except String Nat :=
+  match v.toNat? with
+  | some n => if n < bound then .ok n else .error s!"{name} {v} is not below {bound}"
+  | none => .error s!"{name} {v} is not a natural number"
 
 def parseArgs : List String → Options → Except String Options
   | [], o => .ok o
-  | "--seed" :: v :: rest, o => match v.toNat? with
-    | some n => parseArgs rest { o with seed := n.toUInt64 }
-    | none => .error s!"bad seed {v}"
-  | "--cases" :: v :: rest, o => match v.toNat? with
-    | some n => parseArgs rest { o with cases := n }
-    | none => .error s!"bad case count {v}"
-  | "--case-ms" :: v :: rest, o => match v.toNat? with
-    | some n => parseArgs rest { o with caseMs := n }
-    | none => .error s!"bad case limit {v}"
-  | "--native" :: v :: rest, o => match v.toNat? with
-    | some n => parseArgs rest { o with native := n }
-    | none => .error s!"bad native count {v}"
+  | "--seed" :: v :: rest, o => do
+    parseArgs rest { o with seed := (← natOption "--seed" v (2 ^ 64)).toUInt64 }
+  | "--cases" :: v :: rest, o => do parseArgs rest { o with cases := ← natOption "--cases" v (2 ^ 20) }
+  | "--case-ms" :: v :: rest, o => do
+    let ms ← natOption "--case-ms" v (2 ^ 31)
+    if ms == 0 then .error "--case-ms 0 admits no case" else parseArgs rest { o with caseMs := ms }
+  | "--native-refused" :: v :: rest, o => do
+    parseArgs rest { o with nativeRefused := ← natOption "--native-refused" v (2 ^ 20) }
+  | "--native-accepted" :: v :: rest, o => do
+    parseArgs rest { o with nativeAccepted := ← natOption "--native-accepted" v (2 ^ 20) }
+  | "--native-paths" :: v :: rest, o => do
+    parseArgs rest { o with nativePaths := ← natOption "--native-paths" v (2 ^ 20) }
   | "--concrete" :: v :: rest, o => parseArgs rest { o with concrete := some v }
   | a :: _, _ => .error s!"unknown argument {a}"
 
-def main (args : List String) : IO UInt32 := Concrete.CheckAnswer.check do
+def campaign (args : List String) : Concrete.CheckAnswer.Check Unit := do
   let o ← match parseArgs args {} with
     | .ok o => pure o
     | .error e => Concrete.CheckAnswer.fail e
@@ -480,19 +802,33 @@ def main (args : List String) : IO UInt32 := Concrete.CheckAnswer.check do
   let fixtures ← names.mapM fun (n : String) => do
     return (s!"tests/slice0/{n}", (← IO.FS.readBinFile (dir / n)).data)
   Concrete.CheckAnswer.require (!fixtures.isEmpty) "no production fixtures under tests/slice0"
-  let report ← runCampaign o id fixtures true
-  let classes := (report.classes.toList.map fun (k, n) => s!"{k}={n}").toArray.qsort (· < ·)
-  IO.println s!"frontend-fuzz seed {o.seed}: {report.cases} source cases from {fixtures.size} fixtures, {report.pathCases} path cases, {report.nativeRuns} native-executable runs, slowest {report.slowestMs} ms ({report.slowest})"
-  IO.println s!"frontend-fuzz outcome classes ({classes.size}): {", ".intercalate classes.toList}"
+  -- The kernel controls' inlined answer source is the production fixture's bytes.
+  let answer ← IO.FS.readBinFile (dir / "answer.con")
+  Concrete.CheckAnswer.require
+    (ConcreteChecks.StageInterfaces.Slice0Bytes.answer.source.data == answer.data)
+    "ConcreteChecks.StageInterfaces.Slice0Bytes.answer differs from tests/slice0/answer.con"
+  for (name, source, offset) in plantedInputs do plantedControl name source offset
+  IO.println s!"frontend-fuzz planted overlong acceptance (two-, three- and four-byte) caught with the exact original refusal"
+  let report ← IO.FS.withTempDir fun work => do
+    let spawner ← if o.concrete.isSome then some <$> Exhaustive.Harness.Spawner.new work else pure none
+    runCampaign o fixtures spawner
+  let sorted (m : Std.HashMap String Nat) :=
+    ", ".intercalate ((m.toList.map fun (k, n) => s!"{k}={n}").toArray.qsort (· < ·)).toList
+  IO.println s!"frontend-fuzz seed {o.seed}: {report.cases} source cases ({sizeCases.size} size cases) from {fixtures.size} fixtures, corpus {report.corpus}, {report.pathCases} path cases, {report.features.size} features, slowest {report.slowestMs} ms ({report.slowest})"
+  IO.println s!"frontend-fuzz outcome classes: {sorted report.classes}"
+  IO.println s!"frontend-fuzz independent reference: {sorted report.independent}"
+  IO.println s!"frontend-fuzz linked executable: {if o.concrete.isSome then sorted report.native else "not run (no --concrete)"}"
+  for line in report.sizes do IO.println s!"frontend-fuzz size {line}"
+  for line in report.known do IO.println s!"frontend-fuzz known {line}"
+  for (label, p) in report.disagreements do IO.println s!"frontend-fuzz disagreement {label}: {p}"
   Concrete.CheckAnswer.require report.disagreements.isEmpty
     s!"{report.disagreements.size} disagreements (findings for ISSUES.tsv)"
-  -- The planted acceptance of malformed UTF-8 must be caught, and only on overlong inputs.
-  let planted ← runCampaign { o with concrete := none, cases := 0 } plantOverlong fixtures false
-  Concrete.CheckAnswer.require (!planted.disagreements.isEmpty)
-    "the planted acceptance of overlong UTF-8 was not caught"
-  Concrete.CheckAnswer.require (planted.disagreements.all fun (c, _) => hasOverlongLead c.source)
-    "the planted control disagreed on an input without an overlong sequence"
-  IO.println s!"frontend-fuzz planted overlong acceptance caught on {planted.disagreements.size} inputs"
+
+/-- The check's answer, then the process ends at once: a case past its deadline keeps its
+thread, which must not hold the exit. -/
+def main (args : List String) : IO UInt32 := do
+  let code ← Concrete.CheckAnswer.check (campaign args)
+  IO.Process.exit code.toUInt8
 
 end FrontendFuzz
 
