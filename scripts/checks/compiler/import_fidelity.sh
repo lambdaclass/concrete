@@ -18,8 +18,8 @@
 #   different bodies still fail it, so such lemmas belong in one module the others import.
 # - isolation (R-0746): the modules import_fidelity_isolated.tsv lists have no vendored module in
 #   their import closure, read from the .olean files (probe mode `isolated`); controls
-#   isolation-chain, isolation-clean, isolation-stale, isolation-model, isolation-plant and
-#   isolation-plant-import.
+#   isolation-chain, isolation-clean, isolation-stale, isolation-id, isolation-model, isolation-plant
+#   and isolation-plant-import.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/gate_env.sh"
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
@@ -423,10 +423,11 @@ partial def importChains (root : Name) : IO (Std.HashMap Name (List Name)) := do
 
 /-- Import isolation (R-0746): each row `MODULE<TAB>R-NNNN<TAB>reason` of `rules` names a project
 module whose import closure must hold no module of `forbiddenList` (one module name per line, the
-vendored model's modules in the audit). A malformed, duplicate or reasonless row, an empty rules or
-forbidden list, and a row naming no project module of this build (a stale row) are refused; so is
-every forbidden module a row's closure reaches, named with a shortest import chain. A passing run
-prints each row's module and closure size. -/
+vendored model's modules in the audit). A malformed, duplicate or reasonless row, a row whose item is
+not exactly `R-` and four ASCII digits, an empty rules or forbidden list, and a row naming no
+project module of this build (a stale row) are refused; so is every forbidden module a row's
+closure reaches, named with a shortest import chain. A passing run prints each row's module and
+closure size. -/
 def isolated (projectLib forbiddenList rules : String) : IO UInt32 := do
   let forbidden := (← IO.FS.lines forbiddenList).toList
   if forbidden.isEmpty || forbidden.any (·.isEmpty) then
@@ -441,7 +442,10 @@ def isolated (projectLib forbiddenList rules : String) : IO UInt32 := do
   for line in rows do
     let [m, item, reason] := line.splitOn "\t"
       | do IO.eprintln s!"malformed isolation rule in {rules}: {line}"; return 1
-    if m.isEmpty || !item.startsWith "R-" || reason.trimAscii.isEmpty || seen.contains m.toName then
+    unless item.length == 6 && item.startsWith "R-" && (item.drop 2).all Char.isDigit do
+      IO.eprintln s!"isolation rule in {rules} names no roadmap item R-NNNN: {line}"
+      return 1
+    if m.isEmpty || reason.trimAscii.isEmpty || seen.contains m.toName then
       IO.eprintln s!"invalid or duplicate isolation rule in {rules}: {line}"
       return 1
     -- `findOLean` names the first search-path candidate even when no `.olean` is there.
@@ -802,10 +806,11 @@ awk 'length($1) == 64 && NF == 2 && $2 ~ /^Arm64\/.*\.lean$/ { m = $2; sub(/\.le
 # import closure, as the .olean files record it, holds no vendored module (vendored.txt), so no
 # definition in it can name the vendored model: the differential generator cannot consult the
 # decoder of the model it tests. Controls: on disposable modules, a forbidden module two imports
-# away is refused with its chain, a clean module passes, and a stale row is refused; on the real
-# sources, the check refuses the conformance library (which runs the model), the generator with a
-# direct Arm64.decode call planted in Form.random does not elaborate, and with that call and the
-# import it needs it elaborates and is refused.
+# away is refused with its chain, a clean module passes, and a stale row and a row
+# whose item is not exactly R-NNNN (six spellings) are refused; on the real sources, the check
+# refuses the conformance library (which runs the model), the generator with a direct Arm64.decode
+# call planted in Form.random does not elaborate, and with that call and the import it needs it
+# elaborates and is refused.
 control_tag=R-0746
 iso_compile() {
   bounded_tool -c lake_class -l "$work/module.log" fidelity:isolation-module \
@@ -833,6 +838,12 @@ echo "R-0746 control: isolation-clean"
 printf 'Iso.Absent\tR-0746\tcontrol\n' >"$work/iso-stale.tsv"
 expect_rejection isolation-stale "isolated module Iso.Absent is not a project module of this build" \
   isolated "$work" "$work/iso-forbidden.txt" "$work/iso-stale.tsv"
+tab=$'\t'
+for item in R-bogus R-746 R-07460 r-0746 "R-0746 " R-٠746; do
+  printf 'Iso.Clean\t%s\tcontrol\n' "$item" >"$work/iso-id.tsv"
+  expect_rejection isolation-id "isolation rule in $work/iso-id.tsv names no roadmap item R-NNNN: Iso.Clean${tab}${item}${tab}control" \
+    isolated "$work" "$work/iso-forbidden.txt" "$work/iso-id.tsv"
+done
 printf 'ConcreteChecks.NativeImage.IsaConformance\tR-0746\tcontrol\n' >"$work/iso-model.tsv"
 rc=0
 bounded_tool -c bounded_helper_class -l "$work/control.log" fidelity:isolation-model \

@@ -23,4 +23,5 @@ filtered through the model's decoder would miss that bug, and the local leg chec
 `Arm64Run.next` is now `Arm64Run.nextWith Arm64.decode`, the step with its decoder a parameter. Coverage
 of the 34 subset forms is counted on the vectors that agree. The vendored decoder refuses architecturally
 defined non-canonical logical-immediate rotations; the premise excludes them by name. Upstream's own tests for the model
-were audited and partly rerun (`docs/slice0/isa-conformance.md`).
+were audited and partly rerun (`docs/slice0/isa-conformance.md`). The wrong-compiler campaign registers the
+local leg's two tool sites (`tests:isa-conformance-exe`, `tests:isa-conformance`).

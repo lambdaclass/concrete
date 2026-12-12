@@ -531,13 +531,14 @@ def hardware (args : List String) : Check Unit := do
         report s!"corpus {name}" diffs
     return (mismatches, tally, firstRuns, executed, (⟨header, seeds, imgs⟩ : Recording))
   if let some out := sched.out then
-    -- Only a recording `local` accepts is written: a run that is no observation (a timeout) has no
-    -- row in the format, and is reported above as a mismatch.
+    -- Only runs `Recording.parse` accepts are written (a parseable recording; `local` still requires
+    -- zero mismatches, coverage and its controls): a run that is no observation (a timeout) has no
+    -- row in the format, so no file is written, and is reported above as a mismatch.
     match Recording.parse imageNames rec_.render with
     | .ok _ =>
       IO.FS.writeFile out rec_.render
       IO.println s!"wrote every run, with each image's SHA-256, to {out}"
-    | .error e => IO.println s!"wrote no recording to {out}: the runs are not a recording `local` accepts ({e})"
+    | .error e => IO.println s!"wrote no recording to {out}: the runs do not parse as a recording ({e})"
   let total := sched.seeds.length * sched.count + sched.fresh
   IO.println s!"vectors={total} images={images.length} mismatches={mismatches} seconds={((← IO.monoMsNow) - start) / 1000}"
   requireCoverage forms executed

@@ -141,8 +141,8 @@ is refused; `local` checks the schedule parser's refusals (`scheduleControls`).
 | `hardware` (CI, run 48997015833) | `aebe697c` (round 3) | the same runner type and processor (implementer 0x41, part 0xd49, Linux 7.0.0-1020-azure) | the runner's processor | 4000 (seeds 1–4) + 2000 (fresh seed 2143460530617304262) + 4 images | 0 mismatches, all 34 forms covered, `subs` control 100 of 100, decoder-bug control 24 of 100, 296 s |
 | `local` (Tests, gates shard; here run on the development host) | `b4a573da` (round 3) | x86-64 development host | committed recording (run 48983222860's processor recording) | 120 (seeds 1, 2) + 4 images | 0 mismatches; all 34 forms covered by agreeing recorded vectors; `subs` 120 of 120; decoder bug 31 of 120; decoder-admitting generator: bug unreported on 120 of 120; 12 parser refusals and Codex's coverage probe refused |
 | `local` replay of run 48989474690's `--out` file | `7652af5e` (round 3) | x86-64 development host | that run's processor runs | 6000 + 4 images | exit 0: 0 mismatches; all 34 forms covered by agreeing vectors; `subs` 6000 of 6000; decoder bug 1116 of 6000; decoder-admitting generator: bug unreported on 6000 of 6000 |
-| `local` (committed recording) | `9c07d71b` (round 4) | x86-64 development host | committed recording (run 48983222860's processor recording) | 120 (seeds 1, 2) + 4 images | exit 0: 0 mismatches; all 34 forms covered; `subs` 120 of 120; decoder bug 31 of 120; decoder-filtering generator keeps 86 of 120, bug unreported on each; 12 recording refusals, 7 schedule refusals; Codex's coverage probe refused (also as a file passed to `local`: exit 1, `b.cond o1=0 o0=0`, `adr op=1`, `tbz op=0` uncovered) |
-| `local` replay of run 48997015833's `--out` file | `9c07d71b` (round 4) | x86-64 development host | that run's processor runs (round 3's harness) | 6000 + 4 images | exit 0: 0 mismatches; all 34 forms covered; `subs` 6000 of 6000; decoder bug 1115 of 6000; decoder-filtering generator keeps 4765 of 6000, bug unreported on each |
+| `local` (committed recording) | `6c493db0` (round 4) | x86-64 development host | committed recording (run 48983222860's processor recording) | 120 (seeds 1, 2) + 4 images | exit 0: 0 mismatches; all 34 forms covered; `subs` 120 of 120; decoder bug 31 of 120; decoder-filtering generator keeps 86 of 120, bug unreported on each; 12 recording refusals, 7 schedule refusals; Codex's coverage probe refused (also as a file passed to `local`: exit 1, `b.cond o1=0 o0=0`, `adr op=1`, `tbz op=0` uncovered) |
+| `local` replay of run 48997015833's `--out` file | `6c493db0` (round 4) | x86-64 development host | that run's processor runs (round 3's harness) | 6000 + 4 images | exit 0: 0 mismatches; all 34 forms covered; `subs` 6000 of 6000; decoder bug 1115 of 6000; decoder-filtering generator keeps 4765 of 6000, bug unreported on each |
 | `hardware` mode, local test of the CI path, 2026-12-12 | round-2 working tree, before `604813c8` | x86-64 development host | qemu-user 10.2.1 (`--runner`) | 80 (seeds 1, 2) + 20 (fresh) + 4 images, `--out` replayed by `local` | 0 mismatches; controls pass |
 
 Run 48989474690 ran round 2's harness on the processor. Round 3 (`7652af5e`, `b4a573da`) changes the
@@ -151,9 +151,9 @@ coverage on agreeing vectors only; the generator's vectors are unchanged (the co
 replays digest for digest), and the replay of run 48989474690's 6000 processor runs above exercises
 round 3's rules on processor data. Round 3's `hardware` mode ran on the processor in run
 48997015833. The round-1 qemu recording and the processor's agree byte for byte on all 120 vectors and
-4 images (only the header rows differ). Round 4 (`9c07d71b`, `5bd98981`) moves the generator and the encoding-field subset into modules
+4 images (only the header rows differ). Round 4 (`6c493db0`, `0562e985`) moves the generator and the encoding-field subset into modules
 without the vendored model and removes the generator's admission parameter; the generated vectors
-are unchanged (both recordings above replay digest for digest), and `5bd98981` changes only a
+are unchanged (both recordings above replay digest for digest), and `0562e985` changes only a
 comment of the check driver and the import fidelity gate.
 
 The CI job prints the commit, `uname -a`, the `/proc/cpuinfo` CPU rows, every seed and count, the
