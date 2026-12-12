@@ -21,13 +21,14 @@ included, closed values (`_closed_N`) included, and fails if
   panics (any callee with `!` in its name: `Array.get!InternalBorrowed`, which `xs[i]!` compiles
   to, `ByteArray.get!`, `String.get!`). Every calling edge is checked, not only the first path to
   a callee; or
-* **a default fallback** is written: a definition of the project's libraries (`Concrete*`,
-  `ConcreteSpec*`), other than an `Inhabited` instance, whose kernel value names
-  `Inhabited.default` and which the compiled code reaches. Reached here means: the kernel
-  constant an IR declaration was compiled from (`f` for `f._closed_0`, `f._redArg`, `f.spec_0`),
-  or a definition the kernel value of a reached project definition names (theorems excluded), and
-  so on. The kernel walk is what catches a helper the IR no longer calls: an `@[inline]` one, or a
-  zero-argument constant the compiler folded into its caller.
+* **a default fallback** is written: a definition declared in a module of the project's libraries
+  (`Concrete*`, `ConcreteSpec*`; whatever its name, a private or root-level one included), other
+  than an `Inhabited` instance, whose kernel value names `Inhabited.default` and which the
+  compiled code reaches. Reached here means: the kernel constant an IR declaration was compiled
+  from (`f` for `f._closed_0`, `f._redArg`, `f.spec_0`), or a definition the kernel value of a
+  reached project definition names (theorems excluded), and so on. The kernel walk is what catches
+  a helper the IR no longer calls: an `@[inline]` one, or a zero-argument constant the compiler
+  folded into its caller.
 
 Proofs are erased from compiled code; theorems are not walked. The compiler's own `unreachable`
 IR instruction (emitted for branches a `False.elim` closes) is not a panic of the source and is not
@@ -40,12 +41,20 @@ file). Its `factChecks` reads `groups[a]!` and its `Layout.cellChecks` reads `gr
 admission names the exact IR declarations compiled from that definition that make the call (one
 specialization of `Array.mapMUnsafe.map` at `factChecks`; two of `List.flatMapTR.go` at
 `cellChecks`), the callee (`Array.get!InternalBorrowed`), and a theorem
-(`Concrete.Driver.factChecks_checked`, `Concrete.Driver.cellChecks_checked`) stating that the
-definition equals the same value with the bounds-checked access, on every input. Every other
-calling edge of a panic stays refused. The check fails if a named call is not reached, if a named
-declaration does not call the callee exactly once or is not compiled from the definition, or if
-the theorem is not an equation of that definition with a right side free of `!` accessors,
-`panic` and `Inhabited.default`. Nothing else is exempt; closed values are walked like any
+(`Concrete.Driver.factChecks_bound`, `Concrete.Driver.cellChecks_bound`) whose statement is the
+access's bound obligation, which the check generates from the definition itself (`obligations`):
+for all of the definition's parameters and every binder enclosing the access, the index is valid
+for the collection (for an array, below its size), where a binder that is the function parameter
+of `List.map`, `List.flatMap` or `Array.map` comes with the hypothesis that it is an element of
+the iterated collection and no other binder comes with any. So the theorem establishes the bound
+at every evaluation of the access, and no equation, alias, hypothesis or single instance can stand
+in for it. Every other calling edge of a panic stays refused. The check fails if a named call is
+not reached, if a named declaration does not call the callee exactly once or is not compiled from
+the definition, if other code enters code compiled from the definition that reaches a named
+declaration other than through the definition's own declarations (a specialization the compiler shares with another definition, which
+would run the access on that definition's arguments), if the definition has other than one `getElem!` access, or if the theorem does not
+state that obligation. The production bounds' axioms are pinned with every `Concrete` theorem's
+(`scripts/proofs/axioms.sh`). Nothing else is exempt; closed values are walked like any
 declaration.
 
 Outside the roots: the diagnostic renderer (`Concrete.Refusal.render`) and the driver's refusal
@@ -56,9 +65,16 @@ the R-0760 record names them as findings.
 Controls (`#guard_msgs` below): a definition with `panic!`, one with `unreachable!`, one with
 `xs[i]!`, one returning `default` in an impossible branch, one calling an `@[inline]` helper that
 returns `default`, one using a zero-argument constant that is `default`, and one using a closed
-out-of-bounds read are each refused, naming the path; a total definition passes; and the
-exception's conditions (reached, called once, compiled from its definition, a theorem of that
-definition without `!`) each refuse a planted exception violating only that one.
+out-of-bounds read are each refused, naming the path; a total definition passes. Two admissions
+pass: an access at a bound the definition's callers prove (a parameter) and an access at each
+element of the list a `List.map` iterates over. The exception's conditions (a caller named,
+reached, called once, compiled from its definition, not entered through a shared specialization, a
+theorem, stating the access's obligation) each refuse a planted exception violating only that one.
+The last includes the round-3 reviews' probes: an equation of an unguarded access under a
+hypothesis its callers never prove, the bound under such a hypothesis, a reflexive equation, an
+equation under `False`, an equation at the one input where the read is out of bounds, an equation
+to another definition doing the same unchecked read, and an equation whose right side writes the
+fallback value out; and a true bound of another list than the one the access iterates over.
 -/
 
 open Lean Elab Command
@@ -77,7 +93,7 @@ def roots : List Name :=
 /-- One admitted `!` access: the kernel definition it is written in (`site`), the accessor its
 compiled code calls (`callee`), the IR declarations compiled from `site` that make that call
 (`callers`: the compiler can copy one source access into several specializations), and the theorem
-(`bound`) stating that `site` equals a term without `!` accessors, so the access never takes its
+(`bound`) stating the access's bound obligation (`obligations`), so the access never takes its
 fallback. -/
 structure BoundedAccess where
   callers : List Name
@@ -87,8 +103,8 @@ structure BoundedAccess where
 
 /-- The admitted accesses, a finding of R-0760: the sealed table verifier's two `!` reads, which
 the registered parser's table verification runs: `groups[a]!` in `factChecks` (in bounds by
-`Concrete.Driver.factChecks_checked`) and `groups[n]!` in `Layout.cellChecks` (in bounds by
-`Concrete.Driver.cellChecks_checked`, compiled into two specializations of `List.flatMapTR.go`). -/
+`Concrete.Driver.factChecks_bound`) and `groups[n]!` in `Layout.cellChecks` (in bounds by
+`Concrete.Driver.cellChecks_bound`, compiled into two specializations of `List.flatMapTR.go`). -/
 def boundedAccesses : List BoundedAccess :=
   let cells := Name.mkNum `_private.Init.Data.List.Impl 0 ++
     `List.flatMapTR.go._at_.ConcreteSpec.GrammarVerification.Layout.cellChecks.spec_2
@@ -96,12 +112,12 @@ def boundedAccesses : List BoundedAccess :=
        `Array.mapMUnsafe.map._at_.ConcreteSpec.GrammarVerification.factChecks.spec_2]
      callee := `Array.get!InternalBorrowed
      site := ``ConcreteSpec.GrammarVerification.factChecks
-     bound := ``Concrete.Driver.factChecks_checked },
+     bound := ``Concrete.Driver.factChecks_bound },
    { callers := [cells, Name.mkNum `_private.Init.Data.List.Impl 0 ++ `List.flatMapTR.go._at_ ++
        cells ++ `spec_2]
      callee := `Array.get!InternalBorrowed
      site := ``ConcreteSpec.GrammarVerification.Layout.cellChecks
-     bound := ``Concrete.Driver.cellChecks_checked }]
+     bound := ``Concrete.Driver.cellChecks_bound }]
 
 /-- The panic functions: a call to one, or to a specialization of one (`panic._at_.f.spec_n`). -/
 def panicRoots : List Name :=
@@ -181,10 +197,17 @@ def kernelOf (env : Environment) (n : Name) : Option Name := Id.run do
     k := k.getPrefix
   return none
 
-/-- Whether a constant belongs to the project's libraries. -/
-def isProject (n : Name) : Bool :=
-  let r := (unprivate n).getRoot
-  r == `Concrete || r == `ConcreteSpec
+/-- The module that declares `n`: an imported module, or the module being elaborated. -/
+def moduleOf (env : Environment) (n : Name) : Name :=
+  match env.getModuleIdxFor? n with
+  | some i => env.header.moduleNames[i.toNat]?.getD .anonymous
+  | none => env.mainModule
+
+/-- Whether a constant is declared in a module of the project's libraries (`Concrete*`,
+`ConcreteSpec*`), whatever its name: a private or root-level declaration of those modules
+included. -/
+def isProject (env : Environment) (n : Name) : Bool :=
+  [`Concrete, `ConcreteSpec].contains (moduleOf env n).getRoot
 
 /-- Whether a constant is an `Inhabited` instance (its type is `Inhabited _`) or an auxiliary
 definition of one (the derived `instInhabitedT.default`, the instance's value). -/
@@ -201,7 +224,7 @@ def mentions (n site : Name) : Bool :=
 
 /-- The kernel walk: from `seeds`, every project definition (theorems excluded) the kernel values
 of reached project definitions name, with each one's first namer. -/
-def kernelClosure (env : Environment) (project : Name → Bool) (seeds : Array Name) :
+def kernelClosure (env : Environment) (project : Environment → Name → Bool) (seeds : Array Name) :
     Array Name × NameMap Name := Id.run do
   let mut seen : NameSet := seeds.foldl (·.insert ·) {}
   let mut parent : NameMap Name := {}
@@ -214,36 +237,111 @@ def kernelClosure (env : Environment) (project : Name → Bool) (seeds : Array N
     if info matches .thmInfo _ then continue
     let some value := info.value? (allowOpaque := true) | continue
     for c in value.getUsedConstants do
-      if project c && !seen.contains c then
+      if project env c && !seen.contains c then
         seen := seen.insert c
         parent := parent.insert c k
         queue := queue.push c
   return (queue, parent)
 
-/-- The conditions on an admitted access. -/
-def checkAccess (env : Environment) (nodes : Array Name) (a : BoundedAccess) :
-    Except String Unit := do
-  if a.callers.isEmpty then throw s!"the admitted access in {a.site} names no caller"
+/-- The iterations whose function receives only elements of their collection: `List.map f xs`,
+`List.flatMap f xs` and `Array.map f xs` (four arguments each, the function third and the
+collection fourth) call `f` on the elements of `xs` and on nothing else. The check trusts this
+reading of the three definitions. -/
+def iterations : List Name := [``List.map, ``List.flatMap, ``Array.map]
+
+open Meta in
+/-- The bound obligations of the `getElem!` accesses in `e`, closed over `args` (the site's
+parameters) and the binders `binders` that enclose `e` inside the site: for each access
+`coll[i]!`, `∀ args binders, valid coll i` (`valid` is the access's own validity predicate, for an
+array `i < coll.size`). A binder is the function parameter of an iteration (`iterations`), which
+comes with the hypothesis that it is an element of the iterated collection, or any other binder,
+which comes with none; a local definition stays one (its value is walked once, where it is
+written). Binders the obligation does not mention are dropped, with their hypotheses. -/
+partial def obligations (args : Array Expr) (e : Expr) (binders : Array (Expr × Option Expr))
+    (acc : Array Expr) : MetaM (Array Expr) := do
+  match e with
+  | .app .. =>
+    let fn := e.getAppFn
+    let xs := e.getAppArgs
+    if e.isAppOfArity ``GetElem?.getElem! 8 then
+      let acc ← obligations args xs[6]! binders acc
+      let acc ← obligations args xs[7]! binders acc
+      let goal := (mkApp2 xs[3]! xs[6]! xs[7]!).headBeta
+      let mut kept : Array Expr := #[]
+      for (x, h?) in binders.reverse do
+        let mentioned := goal.containsFVar x.fvarId! || (← kept.anyM fun k => do
+          let d ← k.fvarId!.getDecl
+          return d.type.containsFVar x.fvarId! || d.value?.any (·.containsFVar x.fvarId!))
+        if mentioned then
+          kept := match h? with
+            | some h => kept.push h |>.push x
+            | none => kept.push x
+      return acc.push (← mkForallFVars (args ++ kept.reverse) goal)
+    if iterations.any (e.isAppOfArity · 4) then
+      if let .lam n t body bi := xs[2]! then
+        let acc ← obligations args xs[3]! binders acc
+        return ← withLocalDecl n bi t fun x => do
+          let member ← mkAppM ``Membership.mem #[xs[3]!, x]
+          withLocalDeclD `h member fun h =>
+            obligations args (body.instantiate1 x) (binders.push (x, some h)) acc
+    xs.foldlM (fun acc a => obligations args a binders acc) (← obligations args fn binders acc)
+  | .lam n t body bi =>
+    withLocalDecl n bi t fun x => obligations args (body.instantiate1 x) (binders.push (x, none)) acc
+  | .letE n t v body _ =>
+    let acc ← obligations args v binders acc
+    withLetDecl n t v fun y => obligations args (body.instantiate1 y) (binders.push (y, none)) acc
+  | .mdata _ b | .proj _ _ b => obligations args b binders acc
+  | _ => return acc
+
+open Meta in
+/-- The conditions on an admitted access: its named callers are reached, each calls the callee
+once and is compiled from the site, and code compiled from the site that reaches a named caller is
+entered from other code only through the site's own declarations; the site's definition has exactly one `getElem!` access; and
+the bound is a theorem whose statement is that access's bound obligation (`obligations`),
+generated here from the site's own definition. The production bounds are theorems of `Concrete`,
+whose axioms `scripts/proofs/axioms.sh` pins to the standard three. -/
+def checkAccess (nodes : Array Name) (a : BoundedAccess) : MetaM (Except String Unit) := do
+  let env ← getEnv
+  if a.callers.isEmpty then return .error s!"the admitted access in {a.site} names no caller"
   for caller in a.callers do
     unless nodes.contains caller do
-      throw s!"the admitted call {caller} → {a.callee} is not reached"
+      return .error s!"the admitted call {caller} → {a.callee} is not reached"
     let n := (callsOf env caller).filter (· == a.callee) |>.size
     unless n == 1 do
-      throw s!"the admitted caller {caller} calls {a.callee} {n} times, not once"
+      return .error s!"the admitted caller {caller} calls {a.callee} {n} times, not once"
     unless mentions caller a.site do
-      throw s!"the admitted caller {caller} is not compiled from {a.site}"
+      return .error s!"the admitted caller {caller} is not compiled from {a.site}"
+  -- Code compiled from the site that reaches an admitted caller is entered from other code only
+  -- through the site's own declarations, never directly into a specialization the compiler
+  -- shares with another definition (which would run the access on that definition's arguments).
+  let mut reaching : NameSet := a.callers.foldl (·.insert ·) {}
+  let mut grew := true
+  while grew do
+    grew := false
+    for m in nodes do
+      if !reaching.contains m && (callsOf env m).any reaching.contains then
+        reaching := reaching.insert m
+        grew := true
+  for m in nodes do
+    unless mentions m a.site do
+      for n in callsOf env m do
+        if reaching.contains n && mentions n a.site && kernelOf env n != some a.site then
+          return .error s!"{m} enters {n}, compiled from {a.site}, other than through {a.site}"
+  let some (.defnInfo site) := env.find? a.site
+    | return .error s!"the admitted access's site {a.site} is not a definition"
+  let found ← lambdaTelescope site.value fun args body => obligations args body #[] #[]
+  let #[obligation] := found
+    | return .error s!"{a.site} has {found.size} getElem! accesses, not one"
   let some (.thmInfo t) := env.find? a.bound
-    | throw s!"the admitted access's bound {a.bound} is not a theorem"
-  let some (_, lhs, rhs) := t.type.getForallBody.eq?
-    | throw s!"the bound {a.bound} is not an equation"
-  unless lhs.getAppFn.constName? == some a.site do
-    throw s!"the bound {a.bound} is not an equation of {a.site}"
-  if let some bad := rhs.getUsedConstants.find? fun c => isPanic c || c == ``Inhabited.default then
-    throw s!"the bound {a.bound} states {a.site} with {bad} on its right side"
+    | return .error s!"the admitted access's bound {a.bound} is not a theorem"
+  unless ← isDefEq t.type obligation do
+    return .error s!"the bound {a.bound} does not state the bound of the access in {a.site}: \
+      {← ppExpr obligation}"
+  return .ok ()
 
 /-- The check: no panic and no written default fallback in the compiled closure of `start`,
 except the `admitted` accesses. -/
-def check (start : List Name) (project : Name → Bool := isProject)
+def check (start : List Name) (project : Environment → Name → Bool := isProject)
     (admitted : List BoundedAccess := []) : CoreM Unit := do
   let env ← getEnv
   let fail (e : String) : CoreM Unit := throwError "front-end fallback ban: {e}"
@@ -251,18 +349,18 @@ def check (start : List Name) (project : Name → Bool := isProject)
     | .ok r => pure r
     | .error e => throwError "front-end fallback ban: {e}"
   for a in admitted do
-    if let .error e := checkAccess env nodes a then fail e
+    if let .error e ← (checkAccess nodes a).run' then fail e
   let route (n : Name) : String := " → ".intercalate ((pathTo parent n).map toString)
   for n in nodes do
     for c in callsOf env n do
       if isPanic c && !admitted.any (fun a => a.callers.contains n && a.callee == c) then
         fail s!"a panic is reachable: {route n} → {c}"
   let seeds := start.toArray ++ (nodes.filterMap fun n =>
-    (kernelOf env n).filter fun k => project k && !start.contains k)
+    (kernelOf env n).filter fun k => project env k && !start.contains k)
   let (kernel, namer) := kernelClosure env project (seeds.foldl (fun acc k =>
     if acc.contains k then acc else acc.push k) #[])
   for k in kernel do
-    unless project k do continue
+    unless project env k do continue
     let some info := env.find? k | continue
     if info matches .thmInfo _ then continue
     if isInhabitedInstance env k then continue
@@ -271,8 +369,10 @@ def check (start : List Name) (project : Name → Bool := isProject)
       let via := " → ".intercalate ((pathTo namer k).map toString)
       fail s!"{k} returns a default fallback, reached by {via}"
 
-/-- The controls' project: the libraries' and this namespace's own definitions. -/
-def controlProject (n : Name) : Bool := isProject n || (unprivate n).getRoot == `ConcreteChecks
+/-- The controls' project: the libraries' declarations and those of the check modules
+(`ConcreteChecks*`), this one included. -/
+def controlProject (env : Environment) (n : Name) : Bool :=
+  isProject env n || (moduleOf env n).getRoot == `ConcreteChecks
 
 /-- `#frontend_fallback_ban [n, ...]` runs the check from the named roots, counting the
 controls' own namespace as project code. -/
@@ -346,42 +446,102 @@ def usesClosed (n : Nat) : Nat := n + plantedClosed
 #guard_msgs in
 #frontend_fallback_ban [usesClosed]
 
+end ConcreteChecks.FrontendFallback
+
+/-- A default fallback in a private definition at a check module's root, outside every project
+namespace: walked because its module is project code. -/
+private def rootPrivateDefault (xs : List Nat) : Nat :=
+  match xs with
+  | x :: _ => x
+  | [] => default
+
+def callerOfRootPrivate (xs : List Nat) : Nat := rootPrivateDefault xs + 1
+
+namespace ConcreteChecks.FrontendFallback
+
+/-- error: front-end fallback ban: _private.ConcreteChecks.FrontendFallback.0.rootPrivateDefault returns a default fallback, reached by _private.ConcreteChecks.FrontendFallback.0.rootPrivateDefault -/
+#guard_msgs in
+#frontend_fallback_ban [callerOfRootPrivate]
+
 #frontend_fallback_ban [total]
 
-/-! The admitted-access conditions. `plantedBounded` reads `xs[i]!` at a proved bound, and
-`plantedBounded_checked` states it without the `!`; each refused admission below violates exactly
-one condition of `checkAccess`. -/
+/-! The admitted-access conditions. `plantedBounded` reads `xs[i]!` at a bound its callers prove
+(its parameter `_h`), and `plantedBounded_bound` states that access's obligation; `iterBounded`
+reads `xs[i]!` at each `i` of `List.range xs.size`, and `iterBounded_bound` states its
+obligation. Each refused admission below violates exactly one condition of `checkAccess`; the
+round-3 reviews' probes are among them, each against `plantedIndex`'s unguarded `xs[0]!` or
+`unguarded`'s `xs[i]!`, with every condition on the compiled calls met. -/
 
 def plantedBounded (xs : Array Nat) (i : Nat) (_h : i < xs.size) : Nat := xs[i]! + 1
 
-theorem plantedBounded_checked (xs : Array Nat) (i : Nat) (h : i < xs.size) :
-    plantedBounded xs i h = xs[i] + 1 := by
-  simp [plantedBounded, getElem!_pos, h]
+theorem plantedBounded_bound (xs : Array Nat) (i : Nat) (h : i < xs.size) : i < xs.size := h
 
-theorem plantedBounded_bang (xs : Array Nat) (i : Nat) (h : i < xs.size) :
-    plantedBounded xs i h = xs[i]! + 1 := rfl
+def iterBounded (xs : Array Nat) : List Nat := (List.range xs.size).map fun i => xs[i]!
+
+theorem iterBounded_bound (xs : Array Nat) : ∀ i, i ∈ List.range xs.size → i < xs.size :=
+  fun _ h => List.mem_range.mp h
+
+/-- The compiled caller of `iterBounded`'s access: its specialization of `List.mapTR.loop`. -/
+def iterCaller : Name := `List.mapTR.loop._at_ ++ ``iterBounded ++ `spec_0
+
+/-- Reads one past the end: `iterBounded_bound`, true of `List.range xs.size`, is not its
+obligation (which is false). -/
+def overIterated (xs : Array Nat) : List Nat := (List.range (xs.size + 1)).map fun i => xs[i]! + 1
+
+/-- Reads one past the end with `iterBounded`'s function, so the compiler shares
+`iterBounded`'s specialization of the loop (`iterCaller`) with it. -/
+def sharedIterated (xs : Array Nat) : List Nat := (List.range (xs.size + 1)).map fun i => xs[i]!
 
 def plantedTwice (xs : Array Nat) (i j : Nat) (_hi : i < xs.size) (_hj : j < xs.size) : Nat :=
   xs[i]! + xs[j]!
 
-theorem plantedTwice_checked (xs : Array Nat) (i j : Nat) (hi : i < xs.size) (hj : j < xs.size) :
-    plantedTwice xs i j hi hj = xs[i] + xs[j] := by
-  simp [plantedTwice, getElem!_pos, hi, hj]
-
 def usesBoth (xs : Array Nat) (i : Nat) (h : i < xs.size) : Nat :=
   plantedBounded xs i h + plantedIndex xs
 
-/-- The admission of `plantedBounded`'s access, with one field replaced. -/
-def admitBounded (caller : Name := ``plantedBounded ++ `_redArg) (site : Name := ``plantedBounded)
-    (bound : Name := ``plantedBounded_checked) : BoundedAccess :=
+/-- An access at an index nothing bounds. -/
+def unguarded (xs : Array Nat) (i : Nat) : Nat := xs[i]! + 1
+
+/-- The same unchecked read as `plantedIndex`, in another definition. -/
+def hiddenBang (xs : Array Nat) : Nat := xs[0]!
+
+/-- agy's probe: an equation of `unguarded` under a hypothesis its callers never prove. -/
+theorem unguarded_checked (xs : Array Nat) (i : Nat) (h : i < xs.size) :
+    unguarded xs i = xs[i] + 1 := by
+  simp [unguarded, getElem!_pos, h]
+
+/-- The bound of `unguarded`'s access under a hypothesis that is not a parameter of `unguarded`. -/
+theorem unguarded_assumed (xs : Array Nat) (i : Nat) (h : i < xs.size) : i < xs.size := h
+
+/-- agy's probe: a reflexive equation. -/
+theorem plantedIndex_self (xs : Array Nat) : plantedIndex xs = plantedIndex xs := rfl
+
+/-- agy's probe: an equation under `False`. -/
+theorem plantedIndex_vacuous (xs : Array Nat) (h : False) : plantedIndex xs = 0 := h.elim
+
+/-- agy's probe: one input, where the read is out of bounds. -/
+theorem plantedIndex_empty : plantedIndex #[] = 0 := rfl
+
+/-- Codex's and agy's probe: an equation to another definition doing the same unchecked read. -/
+theorem plantedIndex_hidden (xs : Array Nat) : plantedIndex xs = hiddenBang xs := rfl
+
+/-- An equation whose right side writes the fallback out: true, and free of `!`, `panic` and
+`Inhabited.default`, but not a bound. -/
+theorem plantedIndex_written (xs : Array Nat) :
+    plantedIndex xs = if h : 0 < xs.size then xs[0] else 0 := by
+  unfold plantedIndex
+  split <;> simp [getElem!_pos, getElem!_neg, *]
+
+/-- The admission of `site`'s access, at the compiled caller `caller` (`site` unless named). -/
+def admit (site bound : Name) (caller : Name := site) : BoundedAccess :=
   { callers := [caller], callee := `Array.get!InternalBorrowed, site, bound }
 
-theorem plantedBounded_pos (xs : Array Nat) (i : Nat) (h : i < xs.size) :
-    0 < plantedBounded xs i h := by
-  simp [plantedBounded]
+#guard_msgs in
+#eval show CoreM Unit from check [``plantedBounded] controlProject
+  [admit ``plantedBounded ``plantedBounded_bound (``plantedBounded ++ `_redArg)]
 
 #guard_msgs in
-#eval show CoreM Unit from check [``plantedBounded] controlProject [admitBounded]
+#eval show CoreM Unit from check [``iterBounded] controlProject
+  [admit ``iterBounded ``iterBounded_bound iterCaller]
 
 /-- error: front-end fallback ban: a panic is reachable: ConcreteChecks.FrontendFallback.plantedBounded → ConcreteChecks.FrontendFallback.plantedBounded._redArg → Array.get!InternalBorrowed -/
 #guard_msgs in
@@ -389,45 +549,71 @@ theorem plantedBounded_pos (xs : Array Nat) (i : Nat) (h : i < xs.size) :
 
 /-- error: front-end fallback ban: a panic is reachable: ConcreteChecks.FrontendFallback.usesBoth → ConcreteChecks.FrontendFallback.usesBoth._redArg → ConcreteChecks.FrontendFallback.plantedIndex → Array.get!InternalBorrowed -/
 #guard_msgs in
-#eval show CoreM Unit from check [``usesBoth] controlProject [admitBounded]
+#eval show CoreM Unit from check [``usesBoth] controlProject
+  [admit ``plantedBounded ``plantedBounded_bound (``plantedBounded ++ `_redArg)]
 
 /-- error: front-end fallback ban: the admitted access in ConcreteChecks.FrontendFallback.plantedBounded names no caller -/
 #guard_msgs in
 #eval show CoreM Unit from check [``plantedBounded] controlProject
-  [{ admitBounded with callers := [] }]
+  [{ admit ``plantedBounded ``plantedBounded_bound (``plantedBounded ++ `_redArg) with callers := [] }]
 
 /-- error: front-end fallback ban: the admitted call ConcreteChecks.FrontendFallback.plantedBounded._redArg → Array.get!InternalBorrowed is not reached -/
 #guard_msgs in
-#eval show CoreM Unit from check [``total] controlProject [admitBounded]
+#eval show CoreM Unit from check [``total] controlProject [admit ``plantedBounded ``plantedBounded_bound (``plantedBounded ++ `_redArg)]
 
 /-- error: front-end fallback ban: the admitted caller ConcreteChecks.FrontendFallback.plantedTwice._redArg calls Array.get!InternalBorrowed 2 times, not once -/
 #guard_msgs in
 #eval show CoreM Unit from check [``plantedTwice] controlProject
-  [admitBounded (``plantedTwice ++ `_redArg) ``plantedTwice ``plantedTwice_checked]
+  [admit ``plantedTwice ``plantedBounded_bound (``plantedTwice ++ `_redArg)]
 
 /-- error: front-end fallback ban: the admitted caller ConcreteChecks.FrontendFallback.plantedBounded._redArg is not compiled from ConcreteChecks.FrontendFallback.plantedTwice -/
 #guard_msgs in
 #eval show CoreM Unit from check [``plantedBounded] controlProject
-  [admitBounded (site := ``plantedTwice) (bound := ``plantedTwice_checked)]
+  [admit ``plantedTwice ``plantedBounded_bound (``plantedBounded ++ `_redArg)]
 
 /-- error: front-end fallback ban: the admitted access's bound ConcreteChecks.FrontendFallback.plantedBounded is not a theorem -/
 #guard_msgs in
 #eval show CoreM Unit from check [``plantedBounded] controlProject
-  [admitBounded (bound := ``plantedBounded)]
+  [admit ``plantedBounded ``plantedBounded (``plantedBounded ++ `_redArg)]
 
-/-- error: front-end fallback ban: the bound ConcreteChecks.FrontendFallback.plantedBounded_pos is not an equation -/
+/-- error: front-end fallback ban: the bound ConcreteChecks.FrontendFallback.iterBounded_bound does not state the bound of the access in ConcreteChecks.FrontendFallback.overIterated: ∀ (xs : Array Nat) (i : Nat), i ∈ List.range (xs.size + 1) → i < xs.size -/
 #guard_msgs in
-#eval show CoreM Unit from check [``plantedBounded] controlProject
-  [admitBounded (bound := ``plantedBounded_pos)]
+#eval show CoreM Unit from check [``overIterated] controlProject
+  [admit ``overIterated ``iterBounded_bound (`List.mapTR.loop._at_ ++ ``overIterated ++ `spec_0)]
 
-/-- error: front-end fallback ban: the bound ConcreteChecks.FrontendFallback.plantedTwice_checked is not an equation of ConcreteChecks.FrontendFallback.plantedBounded -/
+/-- error: front-end fallback ban: ConcreteChecks.FrontendFallback.sharedIterated enters List.mapTR.loop._at_.ConcreteChecks.FrontendFallback.iterBounded.spec_0, compiled from ConcreteChecks.FrontendFallback.iterBounded, other than through ConcreteChecks.FrontendFallback.iterBounded -/
 #guard_msgs in
-#eval show CoreM Unit from check [``plantedBounded] controlProject
-  [admitBounded (bound := ``plantedTwice_checked)]
+#eval show CoreM Unit from check [``sharedIterated] controlProject
+  [admit ``iterBounded ``iterBounded_bound iterCaller]
 
-/-- error: front-end fallback ban: the bound ConcreteChecks.FrontendFallback.plantedBounded_bang states ConcreteChecks.FrontendFallback.plantedBounded with GetElem?.getElem! on its right side -/
+/-- error: front-end fallback ban: the bound ConcreteChecks.FrontendFallback.unguarded_checked does not state the bound of the access in ConcreteChecks.FrontendFallback.unguarded: ∀ (xs : Array Nat) (i : Nat), i < xs.size -/
 #guard_msgs in
-#eval show CoreM Unit from check [``plantedBounded] controlProject
-  [admitBounded (bound := ``plantedBounded_bang)]
+#eval show CoreM Unit from check [``unguarded] controlProject [admit ``unguarded ``unguarded_checked]
+
+/-- error: front-end fallback ban: the bound ConcreteChecks.FrontendFallback.unguarded_assumed does not state the bound of the access in ConcreteChecks.FrontendFallback.unguarded: ∀ (xs : Array Nat) (i : Nat), i < xs.size -/
+#guard_msgs in
+#eval show CoreM Unit from check [``unguarded] controlProject [admit ``unguarded ``unguarded_assumed]
+
+/-- error: front-end fallback ban: the bound ConcreteChecks.FrontendFallback.plantedIndex_self does not state the bound of the access in ConcreteChecks.FrontendFallback.plantedIndex: ∀ (xs : Array Nat), 0 < xs.size -/
+#guard_msgs in
+#eval show CoreM Unit from check [``plantedIndex] controlProject [admit ``plantedIndex ``plantedIndex_self]
+
+/-- error: front-end fallback ban: the bound ConcreteChecks.FrontendFallback.plantedIndex_vacuous does not state the bound of the access in ConcreteChecks.FrontendFallback.plantedIndex: ∀ (xs : Array Nat), 0 < xs.size -/
+#guard_msgs in
+#eval show CoreM Unit from check [``plantedIndex] controlProject
+  [admit ``plantedIndex ``plantedIndex_vacuous]
+
+/-- error: front-end fallback ban: the bound ConcreteChecks.FrontendFallback.plantedIndex_empty does not state the bound of the access in ConcreteChecks.FrontendFallback.plantedIndex: ∀ (xs : Array Nat), 0 < xs.size -/
+#guard_msgs in
+#eval show CoreM Unit from check [``plantedIndex] controlProject [admit ``plantedIndex ``plantedIndex_empty]
+
+/-- error: front-end fallback ban: the bound ConcreteChecks.FrontendFallback.plantedIndex_hidden does not state the bound of the access in ConcreteChecks.FrontendFallback.plantedIndex: ∀ (xs : Array Nat), 0 < xs.size -/
+#guard_msgs in
+#eval show CoreM Unit from check [``plantedIndex] controlProject [admit ``plantedIndex ``plantedIndex_hidden]
+
+/-- error: front-end fallback ban: the bound ConcreteChecks.FrontendFallback.plantedIndex_written does not state the bound of the access in ConcreteChecks.FrontendFallback.plantedIndex: ∀ (xs : Array Nat), 0 < xs.size -/
+#guard_msgs in
+#eval show CoreM Unit from check [``plantedIndex] controlProject
+  [admit ``plantedIndex ``plantedIndex_written]
 
 end ConcreteChecks.FrontendFallback

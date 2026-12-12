@@ -233,10 +233,13 @@ The sealed table verifier (`ConcreteSpec/Spec/TableVerifier.lean`) reads `groups
 `factChecks`, for each fact address `a`, and `groups[n]!` in `Layout.cellChecks`, for each
 nonterminal `n`. The registered parser's table verification runs both, so their compiled calls of
 `Array.get!InternalBorrowed` are reachable from the parser. These theorems prove both indices in
-bounds for every layout and every rule or row list: each definition equals the same value with the
-bounds-checked access, so neither `!` takes its fallback. The front-end fallback ban
-(`ConcreteChecks.FrontendFallback.boundedAccesses`) admits exactly those calls by citing
-`factChecks_checked` and `cellChecks_checked`. -/
+bounds for every layout and every rule or row list, at every element the access is evaluated at:
+`factChecks_bound` for every element of the fact addresses its `Array.map` iterates over, and
+`cellChecks_bound` for every element of `List.range l.n` its outer `List.flatMap` iterates over.
+Each statement is the bound obligation the front-end fallback ban
+(`ConcreteChecks.FrontendFallback.obligations`) generates from the sealed definition itself; the
+ban admits exactly those two calls by citing these theorems
+(`ConcreteChecks.FrontendFallback.boundedAccesses`). -/
 
 theorem groupByAddress_size {α : Type} (key : α → Nat) (size : Nat) (items : List α) :
     (ConcreteSpec.GrammarVerification.groupByAddress key size items).size = size := by
@@ -248,43 +251,24 @@ theorem groupByAddress_size {α : Type} (key : α → Nat) (size : Nat) (items :
   | nil => intro; rfl
   | cons x xs ih => intro bins; simp [List.foldl, ih]
 
-theorem factAddress_lt_scratch {l : ConcreteSpec.GrammarVerification.Layout} {a : Nat}
-    (h : a ∈ l.factAddresses) : a < l.scratch := by
-  simp only [ConcreteSpec.GrammarVerification.Layout.factAddresses, List.mem_map,
-    List.mem_range] at h
+open ConcreteSpec.GrammarVerification in
+/-- `factChecks`'s `groups[a]!` is in bounds at every fact address `a` it reads. -/
+theorem factChecks_bound (l : ConcreteSpec.GrammarVerification.Layout) (rules : Array Clause) :
+    let groups := groupByAddress Rule.head l.scratch rules.toList
+    ∀ a, a ∈ l.factAddresses.toArray → a < groups.size := by
+  intro groups a h
+  simp only [groups, groupByAddress_size, List.mem_toArray, Layout.factAddresses, List.mem_map,
+    List.mem_range] at h ⊢
+  obtain ⟨b, hb, rfl⟩ := h
   omega
 
 open ConcreteSpec.GrammarVerification in
-/-- `factChecks` with its `groups[a]!` replaced by the access at the proved bound. -/
-theorem factChecks_checked (l : ConcreteSpec.GrammarVerification.Layout) (rules : Array Clause) :
-    factChecks l rules = rules.map Clause.closedTest ++
-      (l.factAddresses.attach.map fun ⟨a, h⟩ => (Test.positive a).implies (Test.any
-        (((groupByAddress Rule.head l.scratch rules.toList)[a]'(by
-          rw [groupByAddress_size]; exact factAddress_lt_scratch h)).map
-            Clause.justification))).toArray := by
-  simp only [factChecks]
-  congr 1
-  simp only [List.map_toArray]
-  congr 1
-  rw [← List.attach_map_val]
-  congr 1
-  funext ⟨a, h⟩
-  rw [getElem!_pos]
-
-open ConcreteSpec.GrammarVerification in
-/-- `Layout.cellChecks` with its `groups[n]!` replaced by the access at the proved bound. -/
-theorem cellChecks_checked (l : ConcreteSpec.GrammarVerification.Layout) (rows : List Row) :
-    l.cellChecks rows = (List.range l.n).attach.flatMap fun ⟨n, h⟩ =>
-      (List.range l.c).flatMap fun col =>
-        let sameLhs := (groupByAddress Row.lhs l.n rows)[n]'(by
-          rw [groupByAddress_size]; exact List.mem_range.mp h)
-        let cell := l.cell n col
-        ((Test.positive cell).implies (Test.any (sameLhs.map (l.prediction · col)))) ::
-          sameLhs.map fun r => (l.prediction r col).implies (.word cell (r.index+1).toUInt64) := by
-  simp only [Layout.cellChecks]
-  conv => lhs; rw [← List.attach_map_subtype_val (List.range l.n), List.flatMap_map]
-  congr 1
-  funext ⟨n, h⟩
-  rw [getElem!_pos]
+/-- `Layout.cellChecks`'s `groups[n]!` is in bounds at every nonterminal `n` it reads. -/
+theorem cellChecks_bound (l : ConcreteSpec.GrammarVerification.Layout) (rows : List Row) :
+    let groups := groupByAddress Row.lhs l.n rows
+    ∀ n, n ∈ List.range l.n → n < groups.size := by
+  intro groups n h
+  simp only [groups, groupByAddress_size]
+  exact List.mem_range.mp h
 
 end Concrete.Driver
