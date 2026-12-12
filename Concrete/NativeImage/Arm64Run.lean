@@ -370,24 +370,31 @@ def svcNext (page : Nat) (pol : WritePolicy) (s : State) : Option State :=
   | some (.exitGroup _) => some (s.setStatus (.Exited (s.readReg64 x0)))
   | none => some (noSyscalls s)
 
-/-- The successor `next` computes: `none` at a state that is not running, at a fetch that fails, at
-a word other than a UDF word that the vendored decoder refuses, at an instruction outside the domain
-other than `svc #0`, and at a `svc #0` where `svcNext` returns `none` (a `write` whose policy's
-requested successor it cannot compute). -/
-def next (page : Nat) (pol : WritePolicy) (s : State) : Option State :=
+/-- The successor `nextWith decode` computes, for an instruction decoder `decode`: `none` at a state
+that is not running, at a fetch that fails, at a word other than a UDF word that `decode` refuses,
+at an instruction outside the domain other than `svc #0`, and at a `svc #0` where `svcNext` returns
+`none` (a `write` whose policy's requested successor it cannot compute). The decoder is a parameter
+only so that R-0746's conformance check can plant a decoder bug (`IsaConformance.Mutation.decode`)
+in the model it tests; the checker's step is `next`, the vendored decoder's. -/
+def nextWith (decode : BitVec 32 → Option Instr) (page : Nat) (pol : WritePolicy) (s : State) :
+    Option State :=
   if s.status = .Running then
     match fetch s with
     | none => none
     | some w =>
       if udfWord w then some (s.setStatus sigillStatus)
       else
-        match Arm64.decode w with
+        match decode w with
         | none => none
         | some i =>
           if i = svc0 then svcNext page pol s
           else if inDomain i then some (execInstWithSvc noSyscalls i s)
           else none
   else none
+
+/-- The successor the checker computes: `nextWith` under the vendored decoder `Arm64.decode`. -/
+def next (page : Nat) (pol : WritePolicy) (s : State) : Option State :=
+  nextWith Arm64.decode page pol s
 
 /-- **`svcNext` takes a `SvcStep`**, under every policy. -/
 theorem svcNext_step {page : Nat} {pol : WritePolicy} {s s' : State} (h : svcNext page pol s = some s') :
@@ -428,7 +435,7 @@ theorem svcNext_step {page : Nat} {pol : WritePolicy} {s s' : State} (h : svcNex
 /-- **`next` takes a machine step**, under every policy. -/
 theorem next_step {page : Nat} {pol : WritePolicy} {s s' : State} (h : next page pol s = some s') :
     Step page s s' := by
-  unfold next at h
+  unfold next nextWith at h
   split at h
   · next run =>
     split at h
@@ -466,7 +473,7 @@ def WritePolicy.progress : WritePolicy → Bool
 theorem next_ready {page : Nat} {pol : WritePolicy} {s t : State} (hp : pol.progress = true)
     (h : next page pol s = some t) : StderrReady page s t := by
   intro w buf count hf hu hd hc hpos _
-  unfold next at h
+  unfold next nextWith at h
   split at h
   · rw [hf] at h
     simp only [hu, Bool.false_eq_true, ↓reduceIte, hd] at h
@@ -605,7 +612,7 @@ theorem det_step {page : Nat} {s t : State} (hr : detAt s = true) (hn : next pag
   unfold detAt at hr
   rw [Bool.and_eq_true, decide_eq_true_eq] at hr
   obtain ⟨run, hr⟩ := hr
-  unfold next at hn
+  unfold next nextWith at hn
   rw [ite_eq_left_of_eq_true _ _ (eq_true run)] at hn
   cases hs : hstep with
   | svc _ hf hu hd hsvc =>
@@ -726,7 +733,7 @@ theorem write2At_some {s : State} {buf count : Nat} (h : write2At s = some (buf,
 theorem next_svc {page : Nat} {pol : WritePolicy} {s : State} {w : BitVec 32}
     (run : s.status = .Running) (hf : fetch s = some w) (hu : udfWord w = false)
     (hd : Arm64.decode w = some svc0) : next page pol s = svcNext page pol s := by
-  unfold next
+  unfold next nextWith
   simp only [run, ↓reduceIte, hf, hu, Bool.false_eq_true, hd]
 
 /-- **A short write to fd 2 returning `k`**: `s` is running, the instruction at `s` is `svc #0`

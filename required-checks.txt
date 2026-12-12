@@ -34,3 +34,5 @@ Cross-machine reproducibility (x86-64 Linux)
 Nix package (x86_64-linux)
 Nix package (aarch64-linux)
 Nix package (aarch64-darwin)
+# R-0746: the vendored AArch64 model against an aarch64-linux processor.
+ISA conformance (aarch64-linux hardware)

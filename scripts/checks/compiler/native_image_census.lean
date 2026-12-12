@@ -1,5 +1,5 @@
 import Concrete.NativeImage.Census
-import Concrete.Artifact.Sha256
+import ConcreteChecks.NativeImage.Corpus
 import Concrete.Native.Build
 import Concrete.NativeImage.Arm64Svc
 import Concrete.CheckAnswer
@@ -67,27 +67,10 @@ the system-call number analysis must not misread (`mov`/`xor` of `eax` and `ax`,
 
 open Concrete.NativeImage Concrete.NativeImage.Census Concrete.NativeImage.Elf64 System
 open Concrete Concrete.Backend
+open ConcreteChecks.NativeImage.Corpus (imageRoot images imageName sha256)
 
-def imageRoot : FilePath := "tests/golden/native_image"
 def fixturePath : FilePath := "ConcreteChecks/NativeImage/Fixtures.lean"
-
-/-- The committed images of each target, in census column order: program, backend. -/
-def images : List (String × String) :=
-  [("answer", "lcb"), ("answer", "llvm"), ("trap", "lcb"), ("trap", "llvm")]
 def targets : List Target := [.x86_64Linux, .aarch64Linux]
-
-def imageName (program backend : String) : String := s!"{program}-{backend}"
-
-def hex2 (n : Nat) : String :=
-  let d := Nat.toDigits 16 n
-  String.ofList (if d.length < 2 then '0' :: d else d)
-
-def hexBytes (b : ByteArray) : String := String.join (b.toList.map fun x => hex2 x.toNat)
-
-def sha256 (b : ByteArray) : String :=
-  match Concrete.Artifact.Sha256.hash b with
-  | some d => hexBytes d
-  | none => "too-large"
 
 def leanName (t : Target) (image : String) : String :=
   let tn := match t with | .x86_64Linux => "x86_64Linux" | .aarch64Linux => "aarch64Linux"
@@ -330,7 +313,7 @@ def formsFunctional (t : Target) (pairs : List (String × String)) : List String
 
 /-- The hexadecimal literal of the little-endian number of `b`. -/
 def leHex (b : List UInt8) : String :=
-  let digits := (String.join (b.reverse.map fun x => hex2 x.toNat)).dropWhile (· == '0')
+  let digits := (String.join (b.reverse.map fun x => X86_64.hex2 x.toNat)).dropWhile (· == '0')
   "0x" ++ if digits.isEmpty then "0" else digits.toString
 
 /-- An image as an `LEBytes` term: its 48-byte little-endian chunks, lowest first, one per line
