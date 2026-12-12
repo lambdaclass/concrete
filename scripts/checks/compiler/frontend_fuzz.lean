@@ -27,7 +27,7 @@ location classified by the kind of the token that starts at the byte it names
 pair of adjacent token kinds of the lexed stream, a refusal's rule with the kind of the token at
 its location, the stage that refused a load, an acceptance on a route, or the independent
 reference's verdict class. The run reports how many corpus additions a new linked-executable
-feature decided. The linked executable's instruction coverage is not observable: that needs
+feature decided alone (no front-end feature of the case was new). The linked executable's instruction coverage is not observable: that needs
 compile-time instrumentation of its C (the Lean compiler's output) and a runtime that writes the
 counters, which this Lean-only campaign cannot add; its observable reports are the strongest
 feedback it has from the executable. Mutators: whitespace (space, tab, LF, CR, CRLF, VT, FF), line
@@ -90,13 +90,16 @@ bound, a finding recorded each run (`runKnownSSA`).
    (`Exhaustive.Harness.runProcess`), which reads a process's wait status from `/proc` and so
    tells a death by signal from an exit; elsewhere (macOS) under the portable runner
    (`runPortable`: `setsid`, `tryWait` polling, a group kill at the deadline), where Lean reports
-   a death by signal `s` as the status `128 + s`. On that runner an image ending with a status of
-   128 or more that matches the expected exit status is counted apart (an exit or a death by
-   signal; the Linux shard, which runs the same campaign, tells them apart). The runner controls
-   (`runnerControls`) check, on every platform, that the portable runner stops `sleep 30` at a
-   300 ms deadline, and, on Linux, that both runners give the same ending and output on a refused
-   build. `--portable` runs the native leg under the portable runner on any platform, so the macOS
-   path runs on Linux too.
+   a death by signal `s` as the status `128 + s` and gives no other access to the raw wait
+   status. On that runner an image ending with a status of 128 or more is never counted as
+   matching the expected status: if it would match, it is counted as unverified (an exit or a
+   death by signal; the Linux shard, which runs the same campaign, verifies it). The runner
+   controls (`runnerControls`) check, on every platform, that the portable runner stops `sleep 30`
+   at a 300 ms deadline, that a death by `SIGABRT` is left unverified against an expected exit 134,
+   and that stopping the group of an already reaped child is not an error; and, on Linux, that the
+   harness runner reports that death as signal 6 and that both runners give the same ending and
+   output on a refused build. `--portable` runs the native leg under the portable runner on any
+   platform, so the macOS path runs on Linux too.
 
 **Planted control.** Three fixed, otherwise valid inputs hold an overlong two-, three- and
 four-byte encoding of `/` inside a line comment. On each the registered chain must refuse with
@@ -106,7 +109,7 @@ decodes every overlong form as the scalar it encodes, must report a disagreement
 planted side accepts with exit 42.
 
 **Records.** The run prints its runner, seed, case counts, corpus size and the additions a
-linked-executable feature decided, the feature counts and the linked executable's features,
+linked-executable feature decided alone, the feature counts and the linked executable's features,
 outcome classes, the independent reference's classes, the native-leg counts per category, the
 size cases with their outcomes by construction, the known deep-nesting case and the slowest case.
 A disagreement prints the input's bytes in hex and both verdicts: a finding to file in
@@ -506,7 +509,8 @@ structure Report where
   features : Std.HashSet String := {}
   /-- What the linked executable reported (`nativeRefusalFeature`, `nativeImageFeature`). -/
   nativeFeatures : Std.HashSet String := {}
-  /-- Corpus additions a new linked-executable feature decided. -/
+  /-- Corpus additions a new linked-executable feature decided alone: no front-end feature of the
+  case was new. -/
   nativeGrown : Nat := 0
   classes : Std.HashMap String Nat := {}
   independent : Std.HashMap String Nat := {}
@@ -609,13 +613,25 @@ inductive Runner where
   | harness (spawner : Exhaustive.Harness.Spawner)
   | portable
 
+/-- `child.kill`: `SIGKILL` to a `setsid` child's group. A group whose processes have all ended
+and been reaped no longer exists (`ESRCH`, error code 3 on Linux and macOS), which leaves nothing
+to stop; any other failure is raised. -/
+def killGroupOf {cfg : IO.Process.StdioConfig} (child : IO.Process.Child cfg) : IO Unit :=
+  try child.kill
+  catch
+    | .noSuchThing _ 3 _ => pure ()
+    | e => throw e
+
 /-- The portable runner: `IO.Process.spawn` in its own session (`setsid`), both pipes read on
 dedicated threads, `tryWait` polled until `deadline` (monotonic ms). At the deadline its group is
-killed (`Child.kill`, which signals a `setsid` child's group) and it is reaped (`.timedOut`).
-After it ends, the pipes are drained until the deadline; if a process it left behind still holds
-them, its group is killed and the run counts as timed out (`heldOpen`). Lean reports a death by
-signal `s` as the status `128 + s`, the same as `exit (128 + s)`, so the ending is `.exited` with
-the status Lean reports, and a status of 128 or more is ambiguous (`Runner.ambiguous`). -/
+killed (`killGroupOf`) and it is reaped (`.timedOut`). After it ends, the pipes are drained until
+the deadline, or for 1000 ms when it was killed or ended at or after the deadline; if a process it
+left behind still holds them, its group is killed (a group already gone is not an error) and the
+run counts as timed out (`heldOpen`). Lean reports a death by signal `s` as the status `128 + s`,
+the same as `exit (128 + s)`, and Lean 4.35 gives no other access to the raw wait status (the
+runtime's `Child.wait` and `tryWait` return the folded status, and macOS has no `/proc`), so the
+ending is `.exited` with the status Lean reports, and a status of 128 or more is not verified as
+an exit (`Runner.unverified`). -/
 def runPortable (cmd : String) (args : Array String) (cwd : System.FilePath) (deadline : Nat) :
     IO Exhaustive.Harness.Run := do
   let child ← IO.Process.spawn
@@ -630,15 +646,15 @@ def runPortable (cmd : String) (args : Array String) (cwd : System.FilePath) (de
   let ending : Exhaustive.Harness.Ending ← match status with
     | some s => pure (.exited s.toNat)
     | none =>
-      child.kill
+      killGroupOf child
       discard child.wait
       pure .timedOut
   let drained := fun _ : Unit => do return (← IO.hasFinished out) && (← IO.hasFinished err)
   let ended ← IO.monoMsNow
-  let drainBy := if ending == .timedOut then ended + 1000 else deadline
+  let drainBy := if ending == .timedOut || ended ≥ deadline then ended + 1000 else deadline
   while !(← drained ()) && (← IO.monoMsNow) ≤ drainBy do IO.sleep 2
   unless ← drained () do
-    child.kill
+    killGroupOf child
     let grace := (← IO.monoMsNow) + 1000
     while !(← drained ()) && (← IO.monoMsNow) ≤ grace do IO.sleep 2
     unless ← drained () do return ⟨.timedOut, .empty, .empty, true, none⟩
@@ -655,11 +671,32 @@ def Runner.run (r : Runner) (cmd : String) (args : Array String) (cwd : System.F
   | .harness spawner => Exhaustive.Harness.runProcess spawner cmd args cwd (deadline - now)
   | .portable => runPortable cmd args cwd deadline
 
-/-- Whether an ending the runner reports could also be a death by signal: a status of 128 or more
-from the portable runner. -/
-def Runner.ambiguous : Runner → Exhaustive.Harness.Ending → Bool
+/-- Whether the runner cannot tell an ending from a death by signal, so it does not verify it as an
+exit: a status of 128 or more from the portable runner. -/
+def Runner.unverified : Runner → Exhaustive.Harness.Ending → Bool
   | .portable, .exited n => n ≥ 128
   | _, _ => false
+
+/-- How an image's run compares with the specification's observation. -/
+inductive ImageVerdict where
+  /-- The observation: the expected status, verified as an exit, the expected stderr and no
+  stdout. -/
+  | matches
+  /-- It would match, but the runner does not verify its status as an exit (`Runner.unverified`):
+  it may be a death by signal. -/
+  | unverified
+  | differs
+  deriving BEq
+
+/-- The verdict on one image's run against `expected` (an exit or a trap; anything else
+differs). -/
+def imageVerdict (runner : Runner) (expected : Exhaustive.Expected) (run : Exhaustive.Harness.Run) :
+    ImageVerdict :=
+  let ok := run.stdout.isEmpty && match expected with
+    | .exit n => run.ending == .exited n && run.stderr.isEmpty
+    | .trap n bytes => run.ending == .exited n && run.stderr.data == bytes.data
+    | _ => false
+  if !ok then .differs else if runner.unverified run.ending then .unverified else .matches
 
 /-- `concrete build SOURCE -o out` in `dir`, bounded by `deadline`. -/
 def runBuild (runner : Runner) (concrete : String) (dir : System.FilePath) (source : String)
@@ -716,8 +753,12 @@ def nativeRefused (runner : Runner) (concrete : String) (c : Case) (source : Str
     return (some s!"linked executable: {run.ending.render}, stderr {repr (Exhaustive.text run.stderr)}; expected exit {refusal.exitCode}, stderr {repr expected}", feature)
 
 /-- The linked executable on an acceptance: the build exits 0 and both images end with the
-specification's observation; with each image's feature (`nativeImageFeature`) and the number of
-image endings that matched only up to the portable runner's exit-or-signal ambiguity. -/
+specification's observation; with each image's feature (`nativeImageFeature`). An image whose
+ending the runner does not verify as an exit (`Runner.unverified`: a status of 128 or more on the
+portable runner, which a death by signal also gives) is never counted as matching: if it would
+match, it is returned in the count of unverified endings, so a crash is never taken for the
+expected status (the Linux shard's harness runner, which reads the raw wait status, verifies
+them). -/
 def nativeAccepted (runner : Runner) (concrete : String) (c : Case)
     (expected : Exhaustive.Expected) (deadline : Nat) : IO (Option String × Array String × Nat) :=
   IO.FS.withTempDir fun dir => do
@@ -729,21 +770,19 @@ def nativeAccepted (runner : Runner) (concrete : String) (c : Case)
     unless build.ending == .exited 0 do
       return (some s!"linked executable: the build ended {build.ending.render}, stderr {repr (Exhaustive.text build.stderr)}; expected {expected.render}", #[], 0)
     let mut features := #[]
-    let mut ambiguous := 0
+    let mut unverified := 0
     for b in Exhaustive.Harness.backends do
       let image := dir / "out" / s!"{b}.exe"
-      unless ← image.pathExists do return (some s!"linked executable: no {b} image", features, ambiguous)
+      unless ← image.pathExists do return (some s!"linked executable: no {b} image", features, unverified)
       let run ← runner.run image.toString #[] dir deadline
       features := features.push (nativeImageFeature b run)
-      let ok := match expected with
-        | .exit n => run.ending == .exited n && run.stderr.isEmpty
-        | .trap n bytes => run.ending == .exited n && run.stderr.data == bytes.data
-        | _ => false
-      unless ok && run.stdout.isEmpty do
-        let note := if runner.ambiguous run.ending then " (an exit status or a death by signal)" else ""
-        return (some s!"linked executable: {b} image ended {run.ending.render}{note}, stderr {repr (Exhaustive.text run.stderr)}; expected {expected.render}", features, ambiguous)
-      if runner.ambiguous run.ending then ambiguous := ambiguous + 1
-    return (none, features, ambiguous)
+      match imageVerdict runner expected run with
+      | .matches => pure ()
+      | .unverified => unverified := unverified + 1
+      | .differs =>
+        let note := if runner.unverified run.ending then " (an exit status or a death by signal)" else ""
+        return (some s!"linked executable: {b} image ended {run.ending.render}{note}, stderr {repr (Exhaustive.text run.stderr)}; expected {expected.render}", features, unverified)
+    return (none, features, unverified)
 
 def pathAlphabet : Array Bytes :=
   #[utf8 "/", utf8 "\\", utf8 ".", utf8 "..", utf8 " ", #[0x00], #[0x1F], #[0x7F], #[0x80], #[0xC3, 0xA9],
@@ -831,11 +870,11 @@ def runCase (o : Options) (runner : Option Runner) (s : State) (c : Case) :
       let key := s!"accepted {c.category.name}"
       if c.category == .size || report.native.getD key 0 < o.nativeAccepted then
         report := { report with native := Report.count report.native key }
-        let (p, features, ambiguous) ← nativeAccepted runner concrete c expected deadline
+        let (p, features, unverified) ← nativeAccepted runner concrete c expected deadline
         nativeFeatures := nativeFeatures ++ features
-        for _ in [0:ambiguous] do
+        for _ in [0:unverified] do
           report := { report with
-            native := Report.count report.native "image endings of 128 or more (exit or signal; portable runner)" }
+            native := Report.count report.native "image endings unverified (128 or more: an exit or a death by signal; portable runner)" }
         if let some p := p then
           report := report.disagree c.label p
           IO.println s!"DISAGREE {c.label}: {p}\n  source {hex c.source}"
@@ -853,7 +892,7 @@ def runCase (o : Options) (runner : Option Runner) (s : State) (c : Case) :
     let pinned := (c.pinned.map fun p => s!" (by construction: {p.render})").getD ""
     report := { report with sizes := report.sizes.push s!"{c.label} ({c.source.size} bytes, {elapsed} ms): {v}{pinned}" }
   let grow := (fresh || freshNative) && s.corpus.size < 1024 && c.category != .size
-  if grow && freshNative then report := { report with nativeGrown := report.nativeGrown + 1 }
+  if grow && freshNative && !fresh then report := { report with nativeGrown := report.nativeGrown + 1 }
   let corpus := if grow then s.corpus.push c else s.corpus
   return { s with report, corpus }
 
@@ -966,7 +1005,7 @@ def plantedInputs : Array (String × Bytes × Nat) :=
     ("four-byte", #[0xF0, 0x80, 0x80, 0xAF], 1)].map
     fun (name, seq, shift) => (name, program ++ seq ++ utf8 "\n", program.size + shift)
 
-/-- The exact original refusal (`Lexed@2` at the decoder's offset) and a
+/-- The original refusal's rule and start offset (`Lexed@2` at the decoder's offset) and a
 disagreement of `judge` under the plant in which the planted side accepts with exit 42. -/
 def plantedControl (name : String) (source : Bytes) (offset : Nat) : ExceptT String IO Unit := do
   let c : Case := { source, label := s!"planted {name}" }
@@ -1005,7 +1044,10 @@ def overLimitControl : Except String Unit := do
 /-! ## The runner controls -/
 
 /-- On every platform the portable runner stops `sleep 30` at a 300 ms deadline, as timed out,
-within 5 s. Where the harness runner runs, both runners give the same ending and output on one
+within 5 s; and a process that dies by `SIGABRT` (this executable under `--abort-self`, which
+a separate `kill` signals) is never judged to match an expected exit 134: the portable runner reports
+it as status 134 and the verdict is unverified (`imageVerdict`), and the harness runner reports
+the signal; and stopping the group of a child already reaped (`killGroupOf`) is not an error. Where the harness runner runs, both runners give the same ending and output on one
 refused build. -/
 def runnerControls (runner : Runner) (concrete : String) : ExceptT String IO String := do
   let start ← IO.monoMsNow
@@ -1013,21 +1055,38 @@ def runnerControls (runner : Runner) (concrete : String) : ExceptT String IO Str
   let took := (← IO.monoMsNow) - start
   unless slept.ending == .timedOut && took < 5000 do
     throw s!"portable runner: sleep 30 at a 300 ms deadline ended {slept.ending.render} after {took} ms"
+  let self := (← IO.appPath).toString
+  let abort (r : Runner) : IO Exhaustive.Harness.Run := IO.FS.withTempDir fun dir => do
+    r.run self #["--abort-self"] dir ((← IO.monoMsNow) + 10000)
+  let aborted ← abort .portable
+  unless aborted.ending == .exited 134 do
+    throw s!"portable runner: a death by SIGABRT ended {aborted.ending.render}, not as status 134"
+  unless imageVerdict .portable (.exit 134) aborted == .unverified do
+    throw "portable runner: a death by SIGABRT is not left unverified against an expected exit 134"
+  -- A group already gone (the child reaped, nothing left in its group) is not an error.
+  let reaped ← IO.Process.spawn
+    { cmd := "true", stdin := .null, stdout := .null, stderr := .null, setsid := true }
+  discard reaped.wait
+  try killGroupOf reaped
+  catch e => throw s!"portable runner: stopping an already reaped child's group failed: {e}"
   match runner with
   | .portable =>
-    return s!"portable (no /proc/thread-self, or --portable); it stopped sleep 30 at a 300 ms deadline in {took} ms"
+    return s!"portable (no /proc/thread-self, or --portable); it stopped sleep 30 at a 300 ms deadline in {took} ms and left a death by SIGABRT unverified"
   | .harness _ =>
     let refused := utf8 "fn main() -> u8 { return 20 + ; }\n"
     let build (r : Runner) : IO Exhaustive.Harness.Run := IO.FS.withTempDir fun dir => do
       IO.FS.writeBinFile (dir / "main.con") ⟨refused⟩
       runBuild r concrete dir "main.con" ((← IO.monoMsNow) + 60000)
+    let killed ← abort runner
+    unless killed.ending == .signaled 6 && imageVerdict runner (.exit 134) killed == .differs do
+      throw s!"harness runner: a death by SIGABRT ended {killed.ending.render}, judged as an exit 134"
     let a ← build runner
     let b ← build .portable
     unless a.ending matches .exited 1 do
       throw s!"runner control: the refused build ended {a.ending.render}, not exit 1"
     unless a.ending == b.ending && a.stdout.data == b.stdout.data && a.stderr.data == b.stderr.data do
       throw s!"the harness and portable runners differ on a refused build: {a.ending.render} {repr (Exhaustive.text a.stderr)}; {b.ending.render} {repr (Exhaustive.text b.stderr)}"
-    return s!"harness (/proc); the portable runner stopped sleep 30 at a 300 ms deadline in {took} ms, and both runners agree on a refused build"
+    return s!"harness (/proc); the portable runner stopped sleep 30 at a 300 ms deadline in {took} ms and left a death by SIGABRT unverified, the harness runner reported it as signal 6, and both runners agree on a refused build"
 
 /-! ## Options and entry point -/
 
@@ -1066,7 +1125,7 @@ def campaign (args : List String) : Concrete.CheckAnswer.Check Unit := do
     (ConcreteChecks.StageInterfaces.Slice0Bytes.answer.source.data == answer.data)
     "ConcreteChecks.StageInterfaces.Slice0Bytes.answer differs from tests/slice0/answer.con"
   for (name, source, offset) in plantedInputs do plantedControl name source offset
-  IO.println s!"frontend-fuzz planted overlong acceptance (two-, three- and four-byte) caught with the exact original refusal"
+  IO.println s!"frontend-fuzz planted overlong acceptance (two-, three- and four-byte) caught after the original refusal's rule and offset"
   if let .error e := overLimitControl then Concrete.CheckAnswer.fail e
   IO.println s!"frontend-fuzz over-limit class pinned to the predicted digit (WithinLimit@1 one byte later refused)"
   -- A relative `--concrete` is resolved here: the harness runner takes absolute paths only.
@@ -1083,7 +1142,7 @@ def campaign (args : List String) : Concrete.CheckAnswer.Check Unit := do
     runCampaign o fixtures runner
   let sorted (m : Std.HashMap String Nat) :=
     ", ".intercalate ((m.toList.map fun (k, n) => s!"{k}={n}").toArray.qsort (· < ·)).toList
-  IO.println s!"frontend-fuzz seed {o.seed}: {report.cases} source cases ({sizeCases.size} size cases) from {fixtures.size} fixtures, corpus {report.corpus} ({report.nativeGrown} added on a new linked-executable feature), {report.pathCases} path cases, {report.features.size} front-end features, {report.nativeFeatures.size} linked-executable features, slowest {report.slowestMs} ms ({report.slowest})"
+  IO.println s!"frontend-fuzz seed {o.seed}: {report.cases} source cases ({sizeCases.size} size cases) from {fixtures.size} fixtures, corpus {report.corpus} ({report.nativeGrown} added on a new linked-executable feature alone), {report.pathCases} path cases, {report.features.size} front-end features, {report.nativeFeatures.size} linked-executable features, slowest {report.slowestMs} ms ({report.slowest})"
   IO.println s!"frontend-fuzz outcome classes: {sorted report.classes}"
   IO.println s!"frontend-fuzz independent reference: {sorted report.independent}"
   IO.println s!"frontend-fuzz linked executable: {if o.concrete.isSome then sorted report.native else "not run (no --concrete)"}"
@@ -1094,9 +1153,23 @@ def campaign (args : List String) : Concrete.CheckAnswer.Check Unit := do
   Concrete.CheckAnswer.require report.disagreements.isEmpty
     s!"{report.disagreements.size} disagreements (findings for ISSUES.tsv)"
 
+/-- The runner controls' process that dies by `SIGABRT` (`--abort-self`): a separate `kill`
+sends the signal to this process, which writes nothing and does not exec, so either runner sees it
+under the name it started with. If the signal does not arrive within 5 s it exits 0, which the
+controls refuse. -/
+def abortSelf : IO UInt32 := do
+  let kill ← IO.Process.spawn
+    { cmd := "kill", args := #["-ABRT", toString (← IO.Process.getPID)], stdin := .null,
+      stdout := .null, stderr := .null }
+  discard kill.wait
+  IO.sleep 5000
+  return 0
+
 /-- The check's answer, then the process ends at once: a case past its deadline keeps its
-thread, which must not hold the exit. -/
+thread, which must not hold the exit. `--abort-self` is the runner controls' dying process
+(`abortSelf`). -/
 def main (args : List String) : IO UInt32 := do
+  if args == ["--abort-self"] then return ← abortSelf
   let code ← Concrete.CheckAnswer.check (campaign args)
   IO.Process.exit code.toUInt8
 

@@ -31,16 +31,23 @@ cause located at the parser's span. `ConcreteChecks.FrontendFallback` checks the
 the loading, lexer, parser and surface decoder. It walks their compiled IR closure, closed values
 included, and refuses every calling edge to a panic (`panic!`, `unreachable!`, a `!` accessor). It
 then walks the kernel values of the project definitions that code is compiled from, which also
-reaches `@[inline]` and zero-argument helpers, and refuses any one that returns `default`. Planted
-controls cover each case. Two calls are admitted, by name: the sealed table verifier's
-`groups[a]!` in `factChecks` and `groups[n]!` in `Layout.cellChecks`, which the parser's table
-verification runs. `Concrete.Driver.factChecks_checked` and `cellChecks_checked` prove each index
-in bounds on every input. Each admission names the exact compiled declarations making the call, and
-it has controls for every condition it checks.
+reaches `@[inline]` and zero-argument helpers, and refuses any one that returns `default`; a
+definition counts as project code by the module that declares it, so a private or root-level one is
+walked too. Planted controls cover each case. Two calls are admitted, by name: the sealed table
+verifier's `groups[a]!` in `factChecks` and `groups[n]!` in `Layout.cellChecks`, which the parser's
+table verification runs. The check generates each access's bound obligation from the sealed
+definition itself: for all its parameters and every binder enclosing the access, the index is below
+the array's size, where the parameter of a `List.map`, `List.flatMap` or `Array.map` comes with the
+hypothesis that it is an element of the iterated collection. `Concrete.Driver.factChecks_bound` and
+`cellChecks_bound` state exactly those obligations, so each index is in bounds at every evaluation;
+an equation, an alias of the same read, an extra hypothesis, `False` or one input cannot stand in
+for them. Each admission names the exact compiled declarations making the call and refuses code
+that enters them through a specialization the compiler shares with another definition. It has
+controls for every condition it checks, the round-3 reviews' probes among them.
 
 The theorem-chain gate registers the byte roots (`ChainEntry.bytes`). It compares each one with a
-contract it writes itself over the bytes the CLI reads. It requires `selectBuild`, and each of its auxiliary
-declarations, to be syntactically the gate's restatement of the whole selection
+contract it writes itself over the bytes the CLI reads. It requires `selectBuild`, and each of
+its auxiliary declarations, to be syntactically the gate's restatement of the whole selection
 (`TheoremChainContracts.cliSelect`), with the CLI's three reads each definitionally equal to the
 gate's restatement of it and no `@[implemented_by]` or `@[extern]` replacing the compiled code. So
 the selection loads once, through `loadVia` on the argument's UTF-8 bytes with those reads, runs
@@ -69,7 +76,8 @@ input reaches a new feature. Two kinds count. The first is what the linked `conc
 reports: the exit status, diagnostic code, cited rule and location of a refusal, read from its
 stderr, and how each image of an acceptance ended. The second is the front end's decisions in Lean:
 token-kind pairs, each refusal rule with the token kind at its location, and outcome classes. The
-run counts the additions a linked-executable feature decided. The executable's instruction coverage
+run counts the additions a linked-executable feature decided alone, with no new front-end feature.
+The executable's instruction coverage
 is not observable without compile-time instrumentation of its C and a runtime to collect the
 counters, which a Lean-only campaign cannot add. The campaign makes these comparisons on both routes:
 
@@ -87,8 +95,13 @@ category starves another. A refusal must match the rendered diagnostic exactly. 
 both images must end with the specification's observation. On Linux, processes run under the
 exhaustive harness's `/proc` runner. Elsewhere, including the macOS gates shard, they run under a
 portable Lean runner (`setsid`, `tryWait`, a group kill at the deadline). There, an image status of
-128 or more cannot be told from a death by signal and is counted apart. Runner controls check the
-portable runner's deadline on every platform, and on Linux check that both runners agree on a
+128 or more cannot be told from a death by signal (Lean 4.35 folds the raw wait status and macOS
+has no `/proc`), so it is never counted as matching: it is counted as unverified, and the Linux
+shard verifies it. Stopping the group of a child already reaped is not an error (`ESRCH`), and a
+child ending at the deadline gets the same drain window as a killed one. Runner controls check the
+portable runner's deadline, that a real death by `SIGABRT` is left unverified against an expected
+exit 134, and that an already reaped child's group can be stopped, on every platform; on Linux they
+check that the harness runner reports that death as signal 6 and that both runners agree on a
 refused build. `--portable` runs the whole native leg under the portable runner on Linux too.
 
 Size cases at nesting depths up to 200,000 and a one-MiB comment always run. Each case has an
@@ -106,5 +119,6 @@ checked route. Each run records that case.
 
 A per-case deadline covers the native processes, and a hang is a check failure. Options that would
 wrap are refused. The planted acceptance of two-, three- and four-byte overlong UTF-8 is checked
-on fixed, otherwise valid inputs: the exact original refusal, then acceptance under the plant. It
+on fixed, otherwise valid inputs: the original refusal's rule and start offset, then acceptance
+under the plant. It
 is a test, not a proof.

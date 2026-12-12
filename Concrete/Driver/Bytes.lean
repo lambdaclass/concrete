@@ -160,8 +160,9 @@ function of the world (`EST`, over `Void IO.RealWorld`); the hypotheses are what
 returned when run in turn from the world `w₀`: `locate` gave `place` and left `w₁`, the manifest
 read at `place` from `w₁` gave `manifest` and left `w₂`, the source read from `w₂` gave `source`.
 Then `loadVia` from `w₀` succeeds with exactly `load` of the argument's bytes, `manifest` and
-`source`, in some world. It makes no read when admission refuses (`load` refuses the same way), and
-no source read when the manifest is refused. `loadCli_reads` (`Concrete.Driver.Build`) is this
+`source`, in some world. The statement takes all three reads' results as hypotheses; it does not
+state which reads `loadVia` makes (by its definition, none when admission refuses and no source
+read when the manifest is refused). `BuildBytes.loadCli_reads` (below, in this module) is this
 theorem at the CLI's own reads. -/
 theorem BuildBytes.loadVia_reads {ρ : Type} (argument : ByteArray)
     {locate : ExceptT Refusal IO ρ}
