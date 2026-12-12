@@ -42,7 +42,7 @@ limit. Each keeps its definition and its proofs; the compiler runs a loop proved
 
 `tests.sh` (`tests:token-length`) builds a program with a million-byte name and refuses a
 million-byte string, unterminated string, label and integer suffix, and a 120,000-byte path, all
-under a 1 MiB thread stack.
+under a 2 MiB thread stack.
 
 ## Bounded by fixed data
 

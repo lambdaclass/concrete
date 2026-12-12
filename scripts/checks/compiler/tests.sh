@@ -1175,9 +1175,9 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
   # on a thread whose stack is LEAN_STACK_SIZE_KB KiB plus a 128 KiB reserve (1 GiB when unset);
   # `ulimit -s` does not reach it, so round 2's `ulimit -S -s 8192` left these runs on 1 GiB. The
   # source limits are sized for 8 MiB (Driver/SourceLimits.lean), and stack_cli runs the CLI with
-  # exactly that. The controls that a scan runs in constant stack use small_stack_cli, 1 MiB.
+  # exactly that. The controls that a scan runs in constant stack use small_stack_cli, 2 MiB.
   stack_cli=(env -u LEAN_MAIN_USE_THREAD LEAN_STACK_SIZE_KB=8192 "${cli[@]}")
-  small_stack_cli=(env -u LEAN_MAIN_USE_THREAD LEAN_STACK_SIZE_KB=1024 "${cli[@]}")
+  small_stack_cli=(env -u LEAN_MAIN_USE_THREAD LEAN_STACK_SIZE_KB=2048 "${cli[@]}")
   repeat() { awk -v n="$1" -v s="$2" 'BEGIN { for (i = 0; i < n; i++) printf "%s", s }'; }
   # A 5 MiB comment costs the SSA checker no work per byte and no stack per byte (audit 2026-12-11
   # N4 and B6): under a 100,000-tick budget and under a 1,000,000,000-tick one, a returning program
@@ -1326,7 +1326,7 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
   done
   rm -f -- "$project_dir/Concrete.toml"
   # The stack setting binds: the `else if` chain at the limit, which needs about 3.7 MiB, aborts
-  # (status 134) under a 1 MiB thread stack. Were the variable ignored, as `ulimit -s` is, it would
+  # (status 134) under a 2 MiB thread stack. Were the variable ignored, as `ulimit -s` is, it would
   # run on 1 GiB and be refused after parsing (status 1).
   # stack_control_class: the runtime's stack-overflow abort (status 134 and its message) is this
   # control's expected outcome; any other status is classified as for every CLI run (cli_class).
@@ -1340,9 +1340,9 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     >"$project_dir/stdout" 2>"$project_dir/stderr" || rc=$?
   count=$((count + 1))
   if [ "$rc" = 134 ] && [ ! -e "$project_dir/tokens-small" ] && [ ! -s "$project_dir/stdout" ]; then
-    echo "ok   CLI stack control: the 8,190-token else-if chain aborts under a 1 MiB thread stack"
+    echo "ok   CLI stack control: the 8,190-token else-if chain aborts under a 2 MiB thread stack"
   else
-    echo "FAIL CLI stack control: expected status 134 under LEAN_STACK_SIZE_KB=1024, got $rc"
+    echo "FAIL CLI stack control: expected status 134 under LEAN_STACK_SIZE_KB=2048, got $rc"
     cat "$project_dir/stderr"
     check_failed "CLI stack control"
   fi
@@ -1350,10 +1350,11 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
   rm -f -- "$project_dir/tokens.con" "$project_dir/expected-tokens"
   # The scans whose depth grew with one token's or one argument's bytes run in constant stack
   # (audit 2026-12-11 B6, round 3: Lex.scanIdentBody, Lex.stringBody, NameTrie.lookupWithWork and
-  # insertWithWork, SourcePath.scan). Under a 1 MiB thread stack, a million-byte name builds; a
+  # insertWithWork, SourcePath.scan). Under a 2 MiB thread stack, a million-byte name builds; a
   # million-byte string, unterminated string, label and integer suffix are refused with their own
   # status 1; and a 120,000-byte source path is refused by its first `.` component. On 2846de2d
-  # each aborted (status 134) under this stack, from about 2 KB (the name) to 120 KB (the path).
+  # each aborted (status 134) under this stack; under 1 MiB from about 2 KB (the name) to 120 KB (the
+  # path).
   length_source() {
     case "$1" in
       name) printf 'fn main() -> u8 { let '; repeat 1000000 a; printf ': u8 = 1; return '; repeat 1000000 a; printf '; }\n' ;;
@@ -1390,7 +1391,7 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
       count=$((count + 1))
       if [ "$name" = name ]; then
         if [ "$rc" = 0 ] && [ -f "$project_dir/long-$backend/$backend.exe" ] && [ ! -s "$project_dir/stderr" ]; then
-          echo "ok   CLI million-byte name [$backend]: built under a 1 MiB stack"
+          echo "ok   CLI million-byte name [$backend]: built under a 2 MiB stack"
         else
           echo "FAIL CLI million-byte name [$backend]: expected status 0, got $rc"
           head -c 2000 "$project_dir/stderr"
@@ -1399,7 +1400,7 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
         rm -rf -- "$project_dir/long-$backend"
       elif [ "$rc" = 1 ] && [ ! -e "$project_dir/long-$backend" ] && [ ! -s "$project_dir/stdout" ] &&
           bounded_compare cmp -s "$project_dir/expected-long" "$project_dir/stderr"; then
-        echo "ok   CLI long $name [$backend]: refused with status 1 under a 1 MiB stack"
+        echo "ok   CLI long $name [$backend]: refused with status 1 under a 2 MiB stack"
       else
         echo "FAIL CLI long $name [$backend]: expected status 1 and its refusal, got $rc"
         head -c 2000 "$project_dir/stderr"

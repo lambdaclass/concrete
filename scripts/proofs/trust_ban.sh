@@ -461,9 +461,15 @@ echo "=== A: compiler substitutions ==="
 #          prepareGraph_eq_prepareGraphFast).
 #   csimp  EmitLCB.adaptGraph → adaptGraphFast: proved equal (Concrete/Backend/EmitLCB.lean,
 #          adaptGraph_eq_adaptGraphFast).
+#   csimp  Lex.scanIdentBody → scanIdentBodyTR, Lex.stringBody → stringBodyTR,
+#          NameTrie.lookupWithWork → lookupWithWorkTR, NameTrie.insertWithWork → insertWithWorkTR,
+#          SourcePath.scan → scanTR: accumulator loops proved equal, results and work charged
+#          alike (Concrete/Lex.lean, ConcreteSpec/Spec/NameTrie.lean, ConcreteSpec/Spec/Ident.lean,
+#          `*_eq_tr`); they run in constant native stack (audit 2026-12-11 B6, round 3). None is
+#          reached from the SSA checker's metering roots.
 #   implemented_by  Exhaustive.Harness.childPid → childPidUnsafe (ConcreteChecks): the one exemption
 #          (CHECKS_EXEMPT_FILE above), executable-only; U checks that no proof reaches either.
-REVIEWED_SUBSTITUTIONS=$'csimp\tConcreteSpec.Core.KeyConstruct.mapSiblingKeys\tConcreteSpec.Core.KeyConstruct.mapSiblingKeysImpl\ncsimp\tConcrete.Memory.SSARenamingCheck.checkIncoming\tConcrete.Memory.SSARenamingCheck.checkIncomingFast\ncsimp\tConcrete.Validation.Checker.tick\tConcrete.Validation.Checker.tickCounter\ncsimp\tConcrete.Memory.prepareGraph\tConcrete.Memory.prepareGraphFast\ncsimp\tConcrete.Backend.EmitLCB.adaptGraph\tConcrete.Backend.EmitLCB.adaptGraphFast\nimplemented_by\tExhaustive.Harness.childPid\tExhaustive.Harness.childPidUnsafe'
+REVIEWED_SUBSTITUTIONS=$'csimp\tConcreteSpec.Core.KeyConstruct.mapSiblingKeys\tConcreteSpec.Core.KeyConstruct.mapSiblingKeysImpl\ncsimp\tConcrete.Memory.SSARenamingCheck.checkIncoming\tConcrete.Memory.SSARenamingCheck.checkIncomingFast\ncsimp\tConcrete.Validation.Checker.tick\tConcrete.Validation.Checker.tickCounter\ncsimp\tConcrete.Memory.prepareGraph\tConcrete.Memory.prepareGraphFast\ncsimp\tConcrete.Backend.EmitLCB.adaptGraph\tConcrete.Backend.EmitLCB.adaptGraphFast\ncsimp\tConcrete.Lex.scanIdentBody\tConcrete.Lex.scanIdentBodyTR\ncsimp\tConcrete.Lex.stringBody\tConcrete.Lex.stringBodyTR\ncsimp\tConcreteSpec.NameTrie.lookupWithWork\tConcreteSpec.NameTrie.lookupWithWorkTR\ncsimp\tConcreteSpec.NameTrie.insertWithWork\tConcreteSpec.NameTrie.insertWithWorkTR\ncsimp\tConcreteSpec.Core.SourcePath.scan\tConcreteSpec.Core.SourcePath.scanTR\nimplemented_by\tExhaustive.Harness.childPid\tExhaustive.Harness.childPidUnsafe'
 # substitutions PACKAGE [CONTROL-FILE] → the package's compiler substitution rows
 substitutions() { PROOF_PKG=$1 population attributes ${2:+"$2"}; }
 # unreviewed FILE → the substitution rows of FILE that are not on the reviewed list
