@@ -236,3 +236,8 @@ def CheckFailure.toStageFailure (failure : CheckFailure) (profile : Profile) : S
   else .validationFailed failure.rule .program
 
 end Concrete.Memory.SSARenamingCheck
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the congruence lemma of `checkProducerRenaming` (its `shared` proof
+-- argument), once, so every importer shares one realization.
+#guard_msgs (drop info) in #print axioms Concrete.Memory.SSARenamingCheck.checkProducerRenaming.congr_simp
