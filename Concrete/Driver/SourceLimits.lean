@@ -65,7 +65,9 @@ Measured just below the limit under `ulimit -s 2048`, a quarter of the CLI's sta
   them by its value limit (`BACKEND-LIMIT`, exit 2);
 * `return 1 + 0 + … + 0;` (65,533 tokens; a left-nested tree 32,762 deep) passes the parser, the
   elaborator, Core and lowering, and is refused by the SSA checker's default budget of
-  64,000,000 ticks (exit 2) on both backends.
+  64,000,000 ticks (exit 2) on both backends. With the maximum budget, under the CLI's 8 MiB
+  stack, it builds on LLVM, after 3,922 s (the superlinear pre-SSA and SSA work of ISS-0154's
+  class; a time cost, not an abort).
 None aborted. This is evidence for these shapes, not a bound on every pass: a pass whose stack per
 token exceeds these by more than the remaining factor could still abort below the limit. -/
 def tokenLimit : Nat := 65536
