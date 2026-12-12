@@ -1097,9 +1097,13 @@ CONCRETE_DUAL_ROUTE_CLI="$mut_cli" \
   nested_harness "$DUAL_ROUTE_NATIVE_SECS" \
   bash "$root/scripts/checks/compiler/dual_route_harness.sh" \
   >"$mut_cli_dir/harness.stdout" 2>"$mut_cli_dir/harness.stderr" || mut_rc=$?
+# The native trace check binds the published directory to the files the given source produces, so
+# it refuses this publication too (its component.ll is the unchecked one); the CLI's run lines are
+# then not reported, and the verify-checked diagnostics below must still each name the difference.
 if [ "$mut_rc" -ne 0 ] &&
-    has_match -F "ok   CLI checked answer [llvm]: normal exit $answer_expect_status" <"$mut_cli_dir/harness.stdout" &&
-    has_match -F "ok   CLI checked answer [lcb]: normal exit $answer_expect_status" <"$mut_cli_dir/harness.stdout" &&
+    has_match -F 'FAIL CLI checked answer: published native traces failed validation' <"$mut_cli_dir/harness.stdout" &&
+    has_match -F 'check failed: component.ll is not the file the given source produces' <"$mut_cli_dir/harness.stderr" &&
+    ! has_match -F 'published inventory or runtime receipt check failed' <"$mut_cli_dir/harness.stdout" &&
     has_match -F 'ok   CLI checked two-site-first: refused with CORE-CHECK (exit 1, no output)' <"$mut_cli_dir/harness.stdout" &&
     has_match -F 'ok   CLI checked two-site-second: refused with CORE-CHECK (exit 1, no output)' <"$mut_cli_dir/harness.stdout" &&
     has_match -F 'FAIL CLI checked publication or stage discharge verification failed' <"$mut_cli_dir/harness.stdout" &&
@@ -1107,7 +1111,7 @@ if [ "$mut_rc" -ne 0 ] &&
     has_match -F 'verify-checked: published launcher.ll has 1 trap site(s), expected 0' <"$mut_cli_dir/harness.stderr" &&
     has_match -F 'verify-checked: published lcb_rt.ssa has 1 trap site(s), expected 0' <"$mut_cli_dir/harness.stderr" &&
     has_match -F 'verify-checked: published lcb_body.s differs from independently emitted checked LCB body' <"$mut_cli_dir/harness.stderr"; then
-  ok "checked-publication control (unchecked lowering behind checked admission): full harness fails on both LLVM and LCB despite passing admission, inventory checks, and exit $answer_expect_status"
+  ok "checked-publication control (unchecked lowering behind checked admission): full harness fails on both LLVM and LCB despite passing admission and inventory checks (native trace check and verify-checked)"
 else
   cat "$mut_cli_dir/harness.stdout" >&2 || true
   cat "$mut_cli_dir/harness.stderr" >&2 || true
