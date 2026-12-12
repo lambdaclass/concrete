@@ -453,13 +453,19 @@ dropped row is refused, and the comparator runs only when S holds: with the dige
 differing, it gives no verdict and the run fails. The statements name the compiler's passes, so a change
 to one changes the golden; `--update` rewrites it, and the diff is reviewed as a change to what
 slice 0 publishes. `--check` runs only R, S and D, with no checker; the per-PR `Proof axioms` job
-runs it, so a stale golden fails there and not first on main. Control D weakens
+runs it, so a stale golden fails there and not first on main. Weakening
 `Concrete.Slice0EndToEnd.SourceLCBRefines`, the source-to-LCB statement's conclusion, to its body
-`∨ True` in the reference's environment (`PROOF_WEAKEN`): S then differs at exactly that
-declaration's line and the digest. The comparator cannot catch this weakening, since the reference
-and the roots would share it; the gate that hands it the reference (`challenge`) exports the
-reference only when S holds, and the run checks that the gate admits nothing for the weakened
-closure and admits the honest one, so a stale digest never reaches a comparator verdict.
+`∨ True` in the reference's environment (`PROOF_WEAKEN`) makes S differ at exactly that
+declaration's line and the digest. The comparator cannot catch such a weakening, since the
+reference and the roots would share it; the gate that hands it the reference (`challenge`) runs
+the reference's export only when S holds, and the comparator takes its challenge only as the
+`Challenge golden` that gate returns, a value carrying the proof that its closure is the golden's
+text. Lean's `private` is file-scoped, so inside `final_roots.lean` it is that proof field, not the
+private constructor, that the type enforces. Control D is a stale digest: the golden's rows under
+the weakened reference's digest, as a weakening whose 64-bit row hash collided would read. It
+differs from the golden only in the digest, so a gate comparing the rows alone admits it (the run
+checks the rows are the golden's); `challenge` must never invoke the export for it and must invoke
+it once for the honest closure.
 
 **Exports are qualified by `external.sh`'s path.** `leanexport` must exit 0 with nothing on
 standard error; then `external.sh qualify MODULE EXPORT ROOTS PREFIX` runs the same functions
@@ -472,32 +478,42 @@ this; the roots' stream also holds every root as a theorem, declares only the st
 carries `external.sh`'s F controls: a definition forged under unchanged statements (its body, or
 an added universe parameter) is reported by the fidelity comparison. `export_inventory.py` refuses
 a stream whose first record is not the metadata alone, or any record that repeats a key (readers
-keeping the first and the last would read different records).
+keeping the first and the last would read different records), or a name, level or expression index
+that is not a natural number (a negative one, or a fraction) or is defined twice, or a name whose
+prefix is undefined; each refusal is named, with an N control in `external.sh`. A record
+referring to an undefined level or expression, or lacking a field, still fails closed with a Python
+traceback rather than a named refusal.
 
 **Controls.** Each differs from the honest roots in the property it targets. A refusal counts only
 with the reason it names and only when the same checker accepts the honest roots in this run.
 
 | Control | Checkers | Refusal |
 | --- | --- | --- |
-| D: a predicate the statement names, weakened (above) | S; the comparator's challenge gate | that declaration's golden line and the digest; no challenge exported |
+| D: the golden's rows under a stale digest (above) | the comparator's challenge gate | no export invoked, no challenge |
 | X: a root given the other root's proof, `.olean` form (`CorruptedProof`, added with kernel checking off) | `leanchecker --fresh`, lean4lean `--fresh` | type mismatch naming the root |
 | X: the honest stream with one root's proof swapped (`export_inventory.py swap`, `external.sh`'s control) | con-leche; comparator `--solution-from-export`; nanoda | con-leche names the receiving root; the comparator compares the statements and axioms equal, then its kernel refuses the receiving root with a type mismatch, named; nanoda panics at a failed definitional-equality assertion (exit 101), which names no declaration: the stream differs from the one it accepts only in that root's proof |
+| Y: the honest stream with the producer's two theorems' proofs swapped the same way, a kernel refusal at a declaration other than a root | con-leche; comparator `--solution-from-export` | each names the receiving producer theorem, as for X |
 | W: `True ∨ Slice0SourceToLCB`, proved by the producer's proof injected (`WeakenedStatement`) | comparator | statement mismatch naming the root |
 | A: the root proved from an axiom stating it (`NonstandardAxiom`) | comparator, nanoda; con-leche declines (exit 2) | each names the axiom |
 
-The comparator's verdicts on X, W and A also count only when it accepts the honest stream given by
-`--solution-from-export` the same way (T), so a sandbox that fails to start cannot pass for a
-refusal. Every stream is exported with the producer's proofs of the roots as targets, so W's and
+The comparator runs X, Y, W and A only under the challenge with which it accepts the honest stream
+given by `--solution-from-export` the same way (T), so a sandbox that fails to start cannot pass
+for a refusal. Every stream is exported with the producer's proofs of the roots as targets, so W's and
 A's streams carry the honest roots' whole closure; each passes the metadata and declaration-fidelity
 checks (the roots-as-theorems, axiom-allowlist and F checks run on the roots' stream only), and
-`leanchecker --from-export` must replay it, so the statement (W) or the axiom (A) is its only
-defect. Lean's kernel accepts both streams: a weakened statement and an axiom are not kernel
+`leanchecker --from-export` must replay it, so neither has a defect Lean's kernel finds. Lean's
+kernel accepts both streams: a weakened statement and an axiom are not kernel
 errors, so what targets them is the comparator's statement comparison (W) and the axiom policies
 of the comparator, nanoda and con-leche (A).
 
 Attribution: no control's refusal reasons, exit code included, hold for another control's refusal
-by the same checker (the comparator's X, W and A; nanoda's and con-leche's X and A), so a refusal
-for an unrelated reason cannot pass for a control's.
+by the same checker (the comparator's X, Y, W and A; con-leche's X, Y and A; nanoda's X and A), so
+none of these refusals passes for another of them. Y makes this bite on X: a refusal of Y is a
+kernel refusal at another declaration, with the comparator's exit code and its "Lean default kernel
+rejected the solution", so X's reasons hold for it unless they name X's receiving root. That is
+all the check covers: a refusal outside these controls is not tried. nanoda's X refusal names no
+declaration and would hold for Y, so nanoda does not run Y; its X attribution rests on the stream
+differing from the one it accepts only at the root.
 
 Build the libraries, then run it on a Linux host where `bwrap` can create user and network
 namespaces:
