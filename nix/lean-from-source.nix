@@ -31,6 +31,18 @@ let
       hash = "sha256-fhvQd/f8eaw7OA2/XoOTVOnQxSSxUvugu6VWo2nmpQ0=";
     };
   };
+  # Static-only GMP, libuv and OpenSSL, as the release archive bundles them (`lib/libgmp.a`,
+  # `libuv.a`, `libssl.a`, `libcrypto.a`): `leanc` links what CMake found, and the package links
+  # `concrete` as a static PIE (nix/concrete.nix), which a shared library cannot enter.
+  gmp = (pkgs.gmp.override { withStatic = true; }).overrideAttrs (old: {
+    configureFlags = (old.configureFlags or [ ]) ++ [ "--disable-shared" ];
+  });
+  libuv = pkgs.libuv.overrideAttrs (old: {
+    configureFlags = (old.configureFlags or [ ]) ++ [ "--disable-shared" ];
+    # nixpkgs: separateDebugInfo breaks the static build (NixOS/nixpkgs#219466).
+    separateDebugInfo = false;
+  });
+  openssl = pkgs.openssl.override { static = true; };
 in assert builtins.readFile ../lean-toolchain == "leanprover/lean4:v${version}\n";
 # Built with the same clang stdenv as the package (nix/concrete.nix); Lean's CMake also queries the
 # compiler with clang's `--print-target-triple`.
@@ -46,7 +58,7 @@ pkgs.llvmPackages_21.stdenv.mkDerivation {
   # git only for configuring the lean4lean and nanoda ExternalProjects, which are not built (gitMinimal:
   # the full git's closure contains a Rust toolchain that bootstraps from an upstream binary).
   nativeBuildInputs = [ pkgs.cmake pkgs.pkg-config pkgs.gitMinimal ];
-  buildInputs = [ pkgs.gmp pkgs.libuv pkgs.openssl cadical ];
+  buildInputs = [ gmp libuv openssl cadical ];
   # FetchContent finds the populated source directory and does not call git. The stage builds do not
   # receive INSTALL_LEANTAR, so its default is turned off in both stages' sources.
   preConfigure = ''
@@ -69,6 +81,6 @@ pkgs.llvmPackages_21.stdenv.mkDerivation {
     # INSTALL_LEANTAR default turned off above keeps it out of the stages and the installation.
     "-DLEANTAR=/leantar-not-built"
   ];
-  passthru = { inherit mimalloc cadical; };
+  passthru = { inherit mimalloc cadical gmp libuv openssl; };
   meta.mainProgram = "lean";
 }
