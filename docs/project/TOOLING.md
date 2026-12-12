@@ -6,6 +6,7 @@ Paths are relative to `scripts/`.
 
 - `proofs/axioms.sh` Checks theorem dependencies against the allowed axioms and recorded inventories.
 - `proofs/external.sh` Rechecks Lean proof terms with independent implementations.
+- `proofs/final_roots.lean` Re-checks slice 0's final theorem roots with five checkers, pins their reference statements (`proofs/final_roots/reference.golden`) and records each checker's time and peak RSS.
 - `proofs/export_anchors.lean` Reads independent theorem anchors from Lean module artifacts and encodes checked-in names.
 - `proofs/export_inventory.py` Checks that the export covers the declarations required for independent replay.
 - `proofs/imports.lean` Reads actual import dependencies from Lean’s built modules.

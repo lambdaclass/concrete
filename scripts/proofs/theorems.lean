@@ -65,6 +65,26 @@ source): every constant in the selected library. The proof-integrity checks
       The two must be equal: that is the check that the exporter handed the external
       checkers the declarations Lean checked (types, definition bodies, proofs, inductive types,
       constructors and recursors), not merely declarations of the same names.
+  PROOF_EXPORT_ROOT=<module> …
+      with decls or statements, import <module> (found on LEAN_PATH) as the export root instead of
+      the package's root: scripts/proofs/final_roots.lean exports slice 0's final roots, its
+      reference and its controls, none of them a package root.
+  PROOF_MODE=statements PROOF_EXPORT_ROOT=<module> PROOF_TARGETS="<name> …" PROOF_OUT=<out>
+      PROOF_INDEX=<index> …
+      what the targets state, with every definition the statements unfold to: their statement
+      closure in <module>'s environment. From the targets, a theorem contributes its statement (its
+      type, not its proof: a proof never changes what a statement means) and the constants the
+      statement names; any other constant contributes itself and every constant `lake comparator`
+      follows from it (`Lake.Check.runForUsedConsts`: type, value, constructors, mutual block,
+      inductive type, recursor rules), to a fixpoint. Writes to <out> each declaration of the
+      closure, in order of encoded names, in the canonical declaration form with its own node
+      numbering, a theorem as `S\t<name>\t[<levels>]\tT=<type>`; and to <index> one line
+      `<name>\t<kind>\t<hash>` per declaration, in the same order, <hash> the 64-bit hash of its
+      rendering, which locates a change (final_roots.lean pins <out> by SHA-256). An unknown target
+      fails before any row is written. PROOF_WEAKEN=<name> renders the closure's predicate
+      definition <name> (a definition whose type ends in `Prop`, its value a λ over every binder)
+      as its body `∨ True`: a statement weakened inside a definition it names, the negative control
+      of final_roots.lean's pinned reference and nothing else.
 
 CANONICAL DECLARATION FORM (shared with export_inventory.py; change both or neither). Declarations
 are visited in order of their names; each field's expression is visited before the next field, and
@@ -84,6 +104,7 @@ belong to the corresponding package population. The checks insert their delibera
 fail; nothing else is ever declared under that namespace.
 -/
 import Lean
+import Lake.Check.Util
 import ConcreteSpec
 import ConcreteSpecEvidence
 import Concrete
@@ -218,6 +239,24 @@ def rowSafe : Name → Bool
   | .str p s => rowSafe p && ctrlFree s
   | .num p _ => rowSafe p
 
+/-- A predicate's value weakened to its body `∨ True`, given its type and value: as many λ as the
+type has binders before `Prop` (PROOF_WEAKEN). -/
+def orTrue : Expr → Expr → Option Expr
+  | .forallE _ _ tb _, .lam n t b bi => (orTrue tb b).map (.lam n t · bi)
+  | .sort .zero, body => some (mkApp2 (mkConst ``Or) body (mkConst ``True))
+  | _, _ => none
+
+/-- A declaration's line in the statement closure (PROOF_MODE=statements): a theorem's statement
+alone, any other constant in full. -/
+def statementLine (n : Name) (ci : ConstantInfo) : DagM String := do
+  if ci.isTheorem then
+    return s!"S\t{enc n}\t[{names ci.levelParams}]\tT={← dag ci.type}"
+  declLine n ci
+
+def hex16 (x : UInt64) : String :=
+  let d := Nat.toDigits 16 x.toNat
+  String.ofList (List.replicate (16 - d.length) '0' ++ d)
+
 -- CONTROL DECLARATIONS (negative controls are inserted here, in a temporary copy only)
 
 #eval show CoreM Unit from do
@@ -229,22 +268,27 @@ def rowSafe : Name → Bool
   let pkg := Name.mkSimple pkgString
   let mode := (← IO.getEnv "PROOF_MODE").getD "theorems"
   unless ["theorems", "encoded", "constants", "modules", "generated", "imported", "environment", "decls", "heads",
-      "examples", "dependents", "attributes"].contains mode do
+      "examples", "dependents", "attributes", "statements"].contains mode do
     throwError s!"unknown PROOF_MODE '{mode}'"
   -- The checks library has no root module: its population is read only from the copy lib.sh
   -- writes, which imports every ConcreteChecks module, and an environment without one is refused.
   if pkg == `ConcreteChecks then
-    if ["decls", "imported"].contains mode || (← IO.getEnv "PROOF_ROOT_ENV") == some "1" then
+    if ["decls", "imported", "statements"].contains mode || (← IO.getEnv "PROOF_ROOT_ENV") == some "1" then
       throwError s!"PROOF_PKG=ConcreteChecks has no root module to import (PROOF_MODE={mode})"
     unless env.header.moduleNames.any (·.getRoot == `ConcreteChecks) do
       throwError "PROOF_PKG=ConcreteChecks: no ConcreteChecks module is imported (run through scripts/proofs/lib.sh)"
+  let exportRoot := (← IO.getEnv "PROOF_EXPORT_ROOT").map String.toName
+  if exportRoot.isSome && !["decls", "statements"].contains mode then
+    throwError s!"PROOF_EXPORT_ROOT applies to PROOF_MODE=decls and statements, not {mode}"
+  if mode == "statements" && exportRoot.isNone then
+    throwError "PROOF_MODE=statements needs PROOF_EXPORT_ROOT"
   let importRoot : IO Environment := do
-    let root := if pkg == `SpecAndEvidence then `ConcreteSpecEvidence else pkg
+    let root := exportRoot.getD (if pkg == `SpecAndEvidence then `ConcreteSpecEvidence else pkg)
     let arts ← match ← IO.getEnv "PROOF_SETUP" with
       | some path => pure (← ModuleSetup.load path).importArts
       | none => pure {}
     importModules #[{ module := root }] {} (arts := arts)
-  let env ← if ["decls", "imported"].contains mode ||
+  let env ← if ["decls", "imported", "statements"].contains mode ||
       ((← IO.getEnv "PROOF_ROOT_ENV") == some "1" &&
         ["encoded", "heads", "environment"].contains mode) then
     importRoot
@@ -279,6 +323,48 @@ def rowSafe : Name → Bool
     -- Written to a file: `#eval` turns what it prints into a message, and a message of 400k lines
     -- took minutes to emit.
     IO.FS.writeFile out ("\n".intercalate st.out.toList ++ "\n")
+    return
+  if mode == "statements" then
+    let targets := (((← IO.getEnv "PROOF_TARGETS").getD "").splitOn " ").filter (· != "") |>.map String.toName
+    if targets.isEmpty then throwError "PROOF_MODE=statements needs PROOF_TARGETS"
+    let some out ← IO.getEnv "PROOF_OUT" | throwError "PROOF_MODE=statements needs PROOF_OUT"
+    let some index ← IO.getEnv "PROOF_INDEX" | throwError "PROOF_MODE=statements needs PROOF_INDEX"
+    let weaken := (← IO.getEnv "PROOF_WEAKEN").map String.toName
+    for t in targets do
+      unless env.contains t do throwError s!"PROOF_TARGETS: no constant {t}"
+    let mut closure : Std.HashMap Name ConstantInfo := {}
+    let mut work := targets.toArray
+    while !work.isEmpty do
+      let n := work.back!
+      work := work.pop
+      if closure.contains n then continue
+      let some ci := env.find? n | throwError s!"PROOF_MODE=statements: {n} is named but not declared"
+      let ci ← if weaken != some n then pure ci else
+        match ci with
+        | .defnInfo v => match orTrue v.type v.value with
+          | some value => pure (.defnInfo { v with value })
+          | none => throwError s!"PROOF_WEAKEN: {n} is not a predicate whose value binds every argument"
+        | _ => throwError s!"PROOF_WEAKEN: {n} is not a definition"
+      closure := closure.insert n ci
+      if ci.isTheorem then work := work ++ ci.type.getUsedConstants
+      else
+        let ((), used) := (Lake.Check.runForUsedConsts (m := StateM (Array Name)) ci
+          fun m => modify (·.push m)).run #[]
+        work := work ++ used
+    if let some w := weaken then
+      unless closure.contains w do throwError s!"PROOF_WEAKEN: {w} is not in the statement closure"
+    let order := (closure.toArray.map fun (n, ci) => (enc n, n, ci)).qsort (·.1 < ·.1)
+    let h ← IO.FS.Handle.mk out .write
+    let mut lines : Array String := #[]
+    for (_, n, ci) in order do
+      -- Each declaration numbered on its own, so its rendering (and hash) does not depend on the
+      -- rest of the closure.
+      let (line, st) ← ((statementLine n ci).run {} : IO (String × Dag))
+      let block := "\n".intercalate (st.out.push line).toList ++ "\n"
+      h.putStr block
+      lines := lines.push s!"{n}\t{kind ci}\t{hex16 (hash block)}"
+    h.flush
+    IO.FS.writeFile index ("\n".intercalate lines.toList ++ "\n")
     return
   let mut rows : Array String := #[]
   if mode == "examples" then

@@ -420,3 +420,139 @@ required witness type to earn audit credit.
 The audit stays outside required CI while coverage is incomplete. Missing,
 mismatched, unsupported or untrusted entries keep the full audit red.
 [ISS-0104](../../ISSUES.tsv) tracks the remaining registrations and B0b wiring.
+
+## R-0762 Five checkers on slice 0's final roots
+
+`Concrete/FinalRoots.lean` declares slice 0's final theorem roots: for each composed theorem of
+`Concrete.Premises.composed`, one root stating its proposition and one stating its image step's
+proposition, each proved by the theorem the catalog names. `final_roots.lean` checks that the
+namespace holds exactly those roots and runs five checkers on them, each in the form it checks:
+
+| Checker | Pinned by | Form checked |
+| --- | --- | --- |
+| `leanchecker` | the Lean v4.35.0 release archive hash (`flake.nix`) | `--fresh Concrete.FinalRoots`: the module's `.olean` import closure from an empty kernel environment |
+| lean4lean | `nix/checkers.nix`: digama0/lean4lean `b73a4e74c5a6ac59800d64c08f79d3f3b746dd0c` | the same, `--fresh` |
+| con-leche | `nix/checkers.nix` at `external.pins`' `CONLECHE_REV` | the roots' `leanexport` stream, `--verified --jobs=1` |
+| nanoda | `nix/checkers.nix` at `external.pins`' `NANODA_REV` (stack patch as in `lake_tool.sh`) | the same stream, standard axioms permitted |
+| `lake comparator` | the release archive (Lean v4.35.0 merged the standalone comparator into Lake) | inside `bwrap`, exports the already built `Concrete.FinalRoots` (its `lake build` finds it current), compares the roots' statements with `final_roots/Reference.lean`'s export, checks the axioms and replays the export through Lean's kernel, both as its own silent run and as a configured external kernel (`leanchecker --from-export` without `--silent`) whose refusal names the declaration |
+
+Each checker run is limited to 12 GiB of address space (`prlimit --as`, `checkerMemory`).
+
+**The reference is pinned apart from the checkout.** `final_roots/Reference.lean` states the two
+roots by the catalog's propositions, proved by the producer's theorems (no `sorry`; elaborated with
+warnings as errors), and restates both propositions unfolded, checked by `rfl`. Built from the
+checkout under test, it would agree with the roots on any definition weakened in that checkout, so
+`final_roots/reference.golden` pins its statement closure: every declaration the two statements,
+the standard axioms and the comparator's primitive constants name, transitively (definitions,
+inductive types, constructors and recursors in full; theorems by their statements only, since a
+proof does not change what a statement means), rendered in `theorems.lean`'s canonical
+declaration form (`PROOF_MODE=statements`). The golden is one line per declaration with a 64-bit
+hash of its rendering, to locate a change, and a first line with the SHA-256 of all renderings and
+their number. Check S compares the file line for line, in order, so a reordered, repeated or
+dropped row is refused, and the comparator runs only when S holds: with the digest or any line
+differing, it gives no verdict and the run fails. The statements name the compiler's passes, so a change
+to one changes the golden; `--update` rewrites it, and the diff is reviewed as a change to what
+slice 0 publishes. `--check` runs only R, S and D, with no checker; the per-PR `Proof axioms` job
+runs it, so a stale golden fails there and not first on main. Weakening
+`Concrete.Slice0EndToEnd.SourceLCBRefines`, the source-to-LCB statement's conclusion, to its body
+`∨ True` in the reference's environment (`PROOF_WEAKEN`) makes S differ at exactly that
+declaration's line and the digest. The comparator cannot catch such a weakening, since the
+reference and the roots would share it; the gate that hands it the reference (`challenge`) runs
+the reference's export only when S holds, and the comparator takes its challenge only as the
+`Challenge golden` that gate returns, a value carrying the proof that its closure is the golden's
+text. Lean's `private` is file-scoped, so inside `final_roots.lean` it is that proof field, not the
+private constructor, that the type enforces. Control D is a stale digest: the golden's rows under
+the weakened reference's digest, as a weakening whose 64-bit row hash collided would read. It
+differs from the golden only in the digest, so a gate comparing the rows alone admits it (the run
+checks the rows are the golden's); `challenge` must never invoke the export for it and must invoke
+it once for the honest closure.
+
+**Exports are qualified by `external.sh`'s path.** `leanexport` must exit 0 with nothing on
+standard error; then `external.sh qualify MODULE EXPORT ROOTS PREFIX` runs the same functions
+`external.sh`'s own exports go through: `export_inventory.py meta` must name the pinned release and
+format 3.1.0, and `export_inventory.py decls` of the stream must equal, byte for byte,
+`theorems.lean`'s `PROOF_MODE=decls` rendering of the same names from the exported module
+(`PROOF_EXPORT_ROOT`; the modules `final_roots.lean` elaborates itself are found through
+`PROOF_MODULE_DIR`). The roots' stream and the reference's (the comparator's challenge) both pass
+this; the roots' stream also holds every root as a theorem, declares only the standard axioms, and
+carries `external.sh`'s F controls: a definition forged under unchanged statements (its body, or
+an added universe parameter) is reported by the fidelity comparison. `export_inventory.py` refuses
+a stream whose first record is not the metadata alone, or any record that repeats a key (readers
+keeping the first and the last would read different records), or a name, level or expression index
+that is not a natural number (a negative one, or a fraction) or is defined twice, or a name whose
+prefix is undefined; each refusal is named, with an N control in `external.sh`. A record
+referring to an undefined level or expression, or lacking a field, still fails closed with a Python
+traceback rather than a named refusal.
+
+**Controls.** Each differs from the honest roots in the property it targets. A refusal counts only
+with the reason it names and only when the same checker accepts the honest roots in this run.
+
+| Control | Checkers | Refusal |
+| --- | --- | --- |
+| D: the golden's rows under a stale digest (above) | the comparator's challenge gate | no export invoked, no challenge |
+| X: a root given the other root's proof, `.olean` form (`CorruptedProof`, added with kernel checking off) | `leanchecker --fresh`, lean4lean `--fresh` | type mismatch naming the root |
+| X: the honest stream with one root's proof swapped (`export_inventory.py swap`, `external.sh`'s control) | con-leche; comparator `--solution-from-export`; nanoda | con-leche names the receiving root; the comparator compares the statements and axioms equal, then its kernel refuses the receiving root with a type mismatch, named; nanoda panics at a failed definitional-equality assertion (exit 101), which names no declaration: the stream differs from the one it accepts only in that root's proof |
+| Y: the honest stream with the producer's two theorems' proofs swapped the same way, a kernel refusal at a declaration other than a root | con-leche; comparator `--solution-from-export` | each names the receiving producer theorem, as for X |
+| W: `True ∨ Slice0SourceToLCB`, proved by the producer's proof injected (`WeakenedStatement`) | comparator | statement mismatch naming the root |
+| A: the root proved from an axiom stating it (`NonstandardAxiom`) | comparator, nanoda; con-leche declines (exit 2) | each names the axiom |
+
+The comparator runs X, Y, W and A only under the challenge with which it accepts the honest stream
+given by `--solution-from-export` the same way (T), so a sandbox that fails to start cannot pass
+for a refusal. Every stream is exported with the producer's proofs of the roots as targets, so W's and
+A's streams carry the honest roots' whole closure; each passes the metadata and declaration-fidelity
+checks (the roots-as-theorems, axiom-allowlist and F checks run on the roots' stream only), and
+`leanchecker --from-export` must replay it, so neither has a defect Lean's kernel finds. Lean's
+kernel accepts both streams: a weakened statement and an axiom are not kernel
+errors, so what targets them is the comparator's statement comparison (W) and the axiom policies
+of the comparator, nanoda and con-leche (A).
+
+Attribution: no control's refusal reasons, exit code included, hold for another control's refusal
+by the same checker (the comparator's X, Y, W and A; con-leche's X, Y and A; nanoda's X and A), so
+none of these refusals passes for another of them. Y makes this bite on X: a refusal of Y is a
+kernel refusal at another declaration, with the comparator's exit code and its "Lean default kernel
+rejected the solution", so X's reasons hold for it unless they name X's receiving root. That is
+all the check covers: a refusal outside these controls is not tried. nanoda's X refusal names no
+declaration and would hold for Y, so nanoda does not run Y; its X attribution rests on the stream
+differing from the one it accepts only at the root.
+
+Build the libraries, then run it on a Linux host where `bwrap` can create user and network
+namespaces:
+
+```sh
+lake build ConcreteSpec ConcreteSpecEvidence Concrete
+nix develop .#rootcheck --command lake env lean --run scripts/proofs/final_roots.lean RECORD.tsv
+```
+
+`.github/workflows/final-roots.yml` runs it on GitHub's `ubuntu-24.04` (x86-64) and
+`ubuntu-24.04-arm` (aarch64) runners on pushes to main, on pull requests that change its inputs and
+on demand, and uploads each architecture's record (commit, checker version, form, wall seconds,
+peak RSS) as an artifact.
+
+Limits of what this establishes:
+
+- The comparator's statement comparison is only as independent as the golden's review: the
+  reference is elaborated from the checkout, and S is what ties it to the reviewed record.
+- The reference is elaborated outside the sandbox (it is the trusted side) and reaches the
+  comparator by `--challenge-from-export`; the control solutions reach it by
+  `--solution-from-export`. Only the honest roots are exported inside the sandbox, from a build made
+  before it (the comparator's own `lake build` there finds it current).
+- Whether Lean's kernel replays a stream can depend on the hash order of its names. `Lean.Replay`
+  (behind `leanchecker --from-export` and the comparator's kernel run) adds each constant after
+  the constants it names, in `NameSet` order, but not after the constants the kernel needs to
+  expand a literal (`String.ofList`, `Char.ofNat`): a theorem whose check expands a string literal
+  is refused when replayed before them. W and A streams exported without the producer's proofs
+  hit this at
+  `_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.sliceLanguage.match_15.eq_1`
+  (a type mismatch, though the stream equals Lean's own); adding
+  `Concrete.Memory.SSARenaming.CallPrologue` as one more export target made the same declarations
+  replay. The honest roots' stream replays; a change to the roots' closure can turn this into a
+  false refusal, never a false acceptance.
+- `primitiveTargets` and `builtinTargets` repeat Lake's unexported lists of constants the
+  comparator looks up; a constant a later toolchain adds makes the comparator refuse, so the lists
+  fail closed.
+- The toolchain also bundles a lean4lean, from the fork branch `Kha/lean4lean` `lean4-bundle-4.35`
+  built with an older toolchain; it refuses v4.35.0 `.olean` files ("incompatible header"), so it
+  can serve only the NDJSON form `lake comparator --paranoid` gives it.
+- lean4lean `b73a4e7` panics while printing a kernel error ("invalid environment extension has been
+  accessed" in `ppExprWithInfos`); it still reports the declaration and exits 1, which is what the
+  corrupted-proof control checks.

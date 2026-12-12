@@ -228,6 +228,12 @@ jobs:
           fi
           bash scripts/proofs/axioms.sh
 
+      # The full five-checker run is .github/workflows/final-roots.yml; this is its light part, so a
+      # change to a definition slice 0's published statements name fails here, where its golden
+      # update is reviewed, and not first on main.
+      - name: Final roots and their pinned reference statements (scripts/proofs/final_roots.lean --check)
+        run: lake env lean --run scripts/proofs/final_roots.lean --check
+
       # The slice-0 trust report (R-0763) states each claim's axioms; it reads this run's build,
       # which holds ConcreteChecks.TrustReport and its imports, so nothing is elaborated cold here.
       - name: Slice 0 trust report (scripts/checks/compiler/trust_report_gate.lean)
