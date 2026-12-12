@@ -1,7 +1,7 @@
-# ISA-model conformance, slice-0 hardware increment (R-0746, round 1)
+# ISA-model conformance, slice-0 hardware increment (R-0746)
 
-This records what [R-0746](../../ROADMAP.md#r-0746)'s first round qualifies, how, and what stays
-open. Tests qualify a premise; they never prove it
+This records what [R-0746](../../ROADMAP.md#r-0746)'s slice-0 increment qualifies, how, and what
+stays open. Tests qualify a premise; they never prove it
 ([bar decision](../decisions.md#decided-2026-12-09-top-bar), coordinator's proposals).
 
 ## The premise
@@ -9,20 +9,41 @@ open. Tests qualify a premise; they never prove it
 `P_isa_aarch64` (catalog: `Concrete/PremiseCatalog.lean`; statement:
 `Concrete/NativeImage/Arm64Fidelity.lean`): an AArch64 processor running a Linux process at EL0
 executes each word of the subset (`Arm64Fidelity.inSubset` of the reachable forms of the slice-0
-aarch64-linux corpus census) as the checker's machine step `Arm64Svc.Step` does with the vendored
-DeepMind model, on `X0`–`X30`, `SP`, `PC`, `NZCV` (`Arm64Fidelity.observe`) and the memory bytes
-the instruction reads and writes, from every state where neither faults. It excludes the `svc #0`
-and UDF rules (Concrete's process model, R-0754), faults, other registers and other instructions.
+aarch64-linux corpus census) as the `inst` rule of the checker's machine step `Arm64Svc.Step` does
+with the vendored DeepMind model (`Arm64.decode` gives an instruction in the checked domain, then
+`Arm64.execInstWithSvc Arm64.noSyscalls`), on `X0`–`X30`, `SP`, `PC`, `NZCV`
+(`Arm64Fidelity.observe`) and the memory bytes the instruction reads and writes, from every state
+where the processor does not fault.
+
+`inSubset` is decided by encoding fields alone: the census classifier (`Census.AArch64.classify`,
+census tooling, not the vendored decoder) names the form, and `Arm64Fidelity.allocated` refuses the
+reserved and unallocated encodings of the vetted classes (Arm DDI 0487, C4.1). The vendored decoder
+is never asked, so a word it refuses is a disagreement the tests report, not a word outside the
+subset.
+
+The premise excludes:
+- the `exception` and `udf` classes, so the `svc #0` and UDF rules of `Arm64Svc.Step` (Concrete's
+  process model, R-0754);
+- logical immediates with a non-canonical rotation (`Arm64Fidelity.nonCanonicalRotation`), a
+  recorded disagreement (finding below);
+- classes `allocated` does not vet, faults, other registers and other state.
+
 No theorem uses the model as a target's machine yet (`nativeReference` registers none).
 
 ## What is tested
 
-- **Subset**: the 36 reachable census forms of the four corpus images
+- **Subset**: the reachable census forms of the four corpus images
   (`tests/golden/native_image/census-aarch64-linux.txt`), derived at run time through the census
-  decoder from the images, whose SHA-256 must be the golden's. One corpus word per form is the
-  template; the bits whose single flip keeps the form are randomized. Every word of every generated
-  image, harness included, must satisfy `inSubset`; a census form without a unit rule fails
-  generation, and every form must occur in the generated vectors.
+  classifier from the images, whose SHA-256 must be the golden's: 36 forms, 34 in the premise's
+  subset plus the process-model `svc #0` and `udf` forms. Every reachable corpus word must be in
+  the subset or a process-model word (else the run is refused). One corpus word per form is the
+  template; the bits whose single flip keeps the form are randomized, and a candidate is kept if
+  its encoding fields keep it in the subset. Every word of every generated image, harness
+  included, must be in the subset or a process-model word; a census form without a unit rule
+  fails generation.
+- **Coverage**: counted on the block words the model executes before the epilogue, not on emitted
+  words (setup, teardown and skipped words do not count). Every one of the 34 subset forms must be
+  executed by some vector's block, in `local` (generator check) and in `hardware`.
 - **Vectors**: one static, no-libc aarch64-linux ELF per vector. The prologue sets `SP`, `NZCV`
   (one random `subs`/`cmp` word of the subset; these are the only flag-setting forms in the
   subset, so the flag states covered are the ones a subset program can reach) and `X0`–`X30`
@@ -30,32 +51,94 @@ No theorem uses the model as a target's machine yet (`nativeReference` registers
   `adr`-based loads and stores in the window (unaligned included), forward `b`, `b.cond`, `cbz`,
   `tbz`, calls (`bl`, `ret x30`), balanced `SP` frames and `write(1, …)`; the epilogue writes the
   window and `X0`–`X30`, `SP`, `N`, `Z`, `C`, `V` with one `write`, then `exit_group(status)` or a
-  `udf` (`SIGILL`). `PC` is compared through the common exit: both runs must reach the epilogue,
-  and the bytes written and the ending must agree.
+  `udf` (`SIGILL`). `PC` is not in the dump: it is compared through the point of observation (the
+  processor's dump is written by the epilogue; the model observes when its `PC` first reaches the
+  epilogue's address), and the bytes written and the ending must agree.
 - **Model side**: the vector's bytes go through the checker's own route (`Elf64.parse`, an
   admissible launch, `Arm64Svc.ofEntry`, `Arm64Run.next` under `.full`); the model's own dump must
-  equal its `observe` at the epilogue (harness self-check).
+  equal its `observe` at the epilogue (harness self-check). A model that has no step for a
+  generated word, or does not reach the epilogue, is a mismatch.
 - **Corpus**: the four images run on the processor and in the model; stdout, stderr and wait
-  status are compared. Processes run through the exhaustive harness's runner
-  (`Exhaustive.Harness.runProcess`), which reads the raw wait status of the zombie, so `trap`'s
-  `exit_group(134)` and death by `SIGABRT` differ.
-- **Controls** (`local`): the model with `subs`'s carry flipped is reported, as a `C` difference
-  only, on the first recorded vector and mismatches every recorded vector; one flipped bit of a
-  recorded `X0` is reported as an `x0` difference only.
+  status are compared (`compareImage`; vectors use `compareVector`). Processes run through the
+  exhaustive harness's runner (`Exhaustive.Harness.runProcess`), which reads the raw wait status
+  of the zombie, so `trap`'s `exit_group(134)` and death by `SIGABRT` differ.
+- **Controls** (`local` on every recorded vector; `hardware` on the first 100 vectors of the first
+  fixed seed):
+  - the model with `subs`'s carry flipped must mismatch at least one vector; on the first recorded
+    vector it is reported as a `C` difference only (120 of 120 recorded vectors on the committed
+    recording);
+  - a planted decoder bug (`Mutation.refuseRotatedLogicalImm`: no step for a logical immediate
+    with `immr ≠ 0`, a legal encoding) must be reported on exactly the vectors whose block executes
+    such a word, only as a stuck model, and on at least one (31 of 120 on the committed
+    recording). With the generator admitting words through that decoder, as round 1's did through
+    the real one, no vector holds such a word and this control fails;
+  - one flipped bit of a recorded `X0` is reported as an `x0` difference only;
+  - hostile edits of the recording, each refused with its own message (list below);
+  - the exclusion probe: the vendored decoder still refuses the legal non-canonical rotation
+    `0x1202f000`; when it accepts it, the probe fails and the exclusion is to be dropped.
+
+## Recordings
+
+A recording (`ConcreteChecks.NativeImage.IsaConformance.Recording`) has exactly one accepted
+layout: header rows (`# ` comments and at least one `host ` row), then per seed a
+`seed S count N` row followed by vectors `vec-S-0` .. `vec-S-(N-1)` in order, then the four
+corpus images in their fixed order; each image is an `elf NAME SHA256` row followed by its
+`run NAME ENDING STDOUT STDERR` row. `Recording.parse` refuses, with a message, never by skipping:
+an unknown, stray, duplicated or misplaced row; a seed declared twice or not below `2^64`; a count
+of 0 or above 1000000; a number not in canonical decimal (sign, separator, leading zero, non-digit);
+a digest that is not 64 lowercase hexadecimal digits; a byte field other than `-` or nonempty
+lowercase hexadecimal of even length; an ending other than an exit status below 256 or `signalN`
+with N in 1..64 (a timed-out or missing run is no observation); two rows recording the same image
+bytes; a missing final newline; and any text that is not the rendering of what it parses to.
+Replay then requires every recorded vector's digest to be that of the image its seed and index
+generate, so the recorded vector set is exactly the set the declared seeds generate (count and
+identity). The `local` controls check the refusal of: the second seed's row renamed to the first
+seed, a count `BOGUS`, a seed with a leading zero, a count lowered or raised by one, a run row
+duplicated at the end, an empty or uppercase stdout field, a `timeout` ending, exit status 256, an
+unknown row after the header, and no final newline.
+
+What a recording can still do: it is the processor's word. A recording made on another machine,
+or edited consistently (a different run row that still parses), is accepted if the model agrees
+with it; the `host` rows are not authenticated. The CI job's own run, compared on the processor in
+the same job, is the hardware evidence; the committed recording lets every host replay it.
+
+`record` and `hardware` take a schedule `SEED... --count N` (and `--fresh M` for `hardware`): at
+least one seed, distinct, canonical decimal, below `2^64`; counts in 1..1000000; each option once.
+Anything else is refused.
 
 ## Runs and results
 
-| Leg | Where | Oracle | Vectors | Result |
-| --- | --- | --- | --- | --- |
-| `local` (Tests, gates shard) | any host | committed recording, `tests/golden/native_image/isa-conformance-aarch64-linux.txt`, made under qemu-user 10.2.1 (an emulator, not hardware) | 120 (seeds 1, 2) + 4 images | 0 mismatches; controls pass |
-| informational sweep, 2026-12-12 | x86-64 development host | qemu-user 10.2.1 | 3000 (seeds 101–103) + 4 images | 0 mismatches |
-| `hardware` mode, local test of the CI path, 2026-12-12 | x86-64 development host | qemu-user 10.2.1 (`--runner`) | 200 (seeds 1, 2) + 200 (fresh seed) + 4 images | 0 mismatches, control caught 100 of 100, 15 s wall |
-| `hardware` (CI `ISA conformance (aarch64-linux hardware)`) | `ubuntu-24.04-arm` | the runner's processor | 4000 (seeds 1–4) + 2000 (fresh seed) + 4 images | pending the job's first run |
+| Leg | Commit | Where | Oracle | Vectors | Result |
+| --- | --- | --- | --- | --- | --- |
+| `hardware` (CI `ISA conformance (aarch64-linux hardware)`, run 48983222860) | `c200502c` | `ubuntu-24.04-arm`, Linux 7.0.0-1020-azure aarch64; CPU implementer 0x41, part 0xd49 (Arm Neoverse-N2), variant 0x0, revision 0 | the runner's processor | 4000 (seeds 1–4) + 2000 (fresh seed 1162643511) + 4 images | 0 mismatches, `subs` control 100 of 100, 263 s |
+| `local` (Tests, gates shard) | this round | any host | committed recording, `tests/golden/native_image/isa-conformance-aarch64-linux.txt`: run 48983222860's `record` step on the processor above | 120 (seeds 1, 2) + 4 images | 0 mismatches; controls pass |
+| `hardware` mode, local test of the CI path, 2026-12-12 | this round | x86-64 development host | qemu-user 10.2.1 (`--runner`) | 80 (seeds 1, 2) + 20 (fresh) + 4 images, `--out` replayed by `local` | 0 mismatches; controls pass |
 
-The CI job prints `uname -a`, the `/proc/cpuinfo` CPU rows, every seed and count, the image
-digests and the elapsed time against the commit, and uploads a hardware re-recording of seeds 1
-and 2, which replaces the qemu recording once reviewed. Every mismatch is printed with its seed,
-vector index and differences; each is a finding (ISS row by the coordinator).
+Run 48983222860 tested round 1's harness. This round's generator yields the same vectors (the
+processor recording replays digest for digest), but its coverage rule, decoder-bug control and
+`--out` record have not yet run on the processor: the CI job on this round's commit does that.
+The round-1 qemu recording and the processor's agree byte for byte on all 120 vectors and 4 images
+(only the header rows differ).
+
+The CI job prints the commit, `uname -a`, the `/proc/cpuinfo` CPU rows, every seed and count, the
+image digests and the elapsed time, and uploads the log, every run with each image's SHA-256
+(`isa-conformance-run.txt`, a recording `local` replays) and a re-recording of seeds 1 and 2.
+Every mismatch is printed with its seed, vector index and differences; each is a finding (ISS row
+by the coordinator).
+
+## Finding: non-canonical logical-immediate rotations
+
+The vendored decoder (`Arm64.decodeBitMasksValid`, `vendor/deepmind-arm64/Arm64/Trusted/ISA/Decode.lean`)
+refuses a logical immediate whose `immr` has a bit at or above the element size set. The
+architecture's `DecodeBitMasks` reads `immr AND levels` and leaves such a word defined (for
+example `0x1202f000`, `and w0, w0, #0x55555555` with `immr = 2`). Round 1's generator asked the
+decoder whether to admit a word, so it never generated one; with the subset decided by encoding
+fields the disagreement is visible. It is excluded from the premise by name
+(`nonCanonicalRotation`) and pinned by the exclusion probe; no compiler-emitted word uses such an
+encoding (assemblers emit the canonical rotation). Not yet confirmed on the processor: a vector
+holding such a word is not generated, because the exclusion keeps it out of the subset. Proposed
+ISS row (coordinator to allocate): vendored decoder refuses architecturally defined non-canonical
+logical-immediate rotations.
 
 ## Upstream's tests for the vendored model
 
@@ -95,4 +178,6 @@ audit). Upstream's recorded snapshots (`ElfLoaderDiff`, `ProcessE2E`) come from
 - aarch64-macos, with that target (R-0505); the Mac mini run belongs to it.
 - LCB's own ISA model (R-0505).
 - Comparison with the vendor's machine-readable specification (ASL, or Sail as upstream does).
-- The first hardware result and the hardware recording (the CI job above).
+- The processor run of this round's harness (coverage, decoder-bug control, `--out` record):
+  the CI job on this round's commit.
+- Confirming the non-canonical rotation finding on the processor (a dedicated probe image).

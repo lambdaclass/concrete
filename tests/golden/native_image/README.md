@@ -104,8 +104,8 @@ Checks made when the images were committed:
 
 `isa-conformance-aarch64-linux.txt` holds recorded runs that `scripts/checks/compiler/isa_conformance.lean
 local` replays against the model: the SHA-256 and the processor's stdout, stderr and ending of
-vectors 0–59 of seeds 1 and 2 and of the four images above. Its `host` rows say what ran them. The
-committed file was recorded under qemu-user 10.2.1 on an x86-64 host (an emulator, not hardware);
-the `ISA conformance (aarch64-linux hardware)` CI job uploads a recording of the same vectors made
-on an aarch64-linux processor, which replaces it once reviewed. A generator change that alters a
+vectors 0–59 of seeds 1 and 2 and of the four images above. Its `host` rows say what ran them:
+the committed file is the `record` step of CI run 48983222860 (commit `c200502c`) on an
+`ubuntu-24.04-arm` runner's processor (Arm Neoverse-N2). Its layout is the only one
+`Recording.parse` accepts (`docs/slice0/isa-conformance.md`, Recordings). A generator change that alters a
 vector's image makes the replay fail until the file is recorded again (`record`).
