@@ -104,9 +104,10 @@ private def bridgeControl (filePath : SourcePath) : Concrete.CheckAnswer.Check U
   let returnPrefix := "fn main() -> u8 { return "
   let nulContexts := ["f", "fn ma", "return ident", "return -", "return \"é"] ++
     ["'a", "/", "0x1", "1u8"].map (returnPrefix ++ ·)
-  let invalidSources := nulContexts.map (fun before => (before, [0], ConcreteSpec.StageInterface.DecodeReason.nul)) ++
-    [("fn ma", [0xef, 0xbb, 0xbf] ++ "in() -> u8 { return 0; }".toUTF8.data.toList, .bom)]
-  for (before, bytes, reason) in invalidSources do
+  -- Each case's span covers the offending scalar: one byte for NUL, three for a BOM.
+  let invalidSources := nulContexts.map (fun before => (before, [0], ConcreteSpec.StageInterface.DecodeReason.nul, 1)) ++
+    [("fn ma", [0xef, 0xbb, 0xbf] ++ "in() -> u8 { return 0; }".toUTF8.data.toList, .bom, 3)]
+  for (before, bytes, reason, width) in invalidSources do
     let prefixBytes := before.toUTF8.data.toList
     let invalid ← project [filePath] (.ofBytes (prefixBytes ++ bytes))
     let .error (.source cause@(.lexical (.encoding found) span)) :=
@@ -114,7 +115,7 @@ private def bridgeControl (filePath : SourcePath) : Concrete.CheckAnswer.Check U
       | Concrete.CheckAnswer.fail (s!"accepted {repr reason} after {before}")
     let diagnostic := (Refusal.source cause).message
     unless found == reason && span.start == prefixBytes.length &&
-        span.stop == prefixBytes.length + 1 && span.fileId == ⟨0⟩ &&
+        span.stop == prefixBytes.length + width && span.fileId == ⟨0⟩ &&
         diagnostic == s!"invalid source at byte {prefixBytes.length}: {repr reason}" do
       Concrete.CheckAnswer.fail (s!"wrong {repr reason} diagnostic after {before}: {diagnostic}")
   let expectedLimit := Lex.integerDigitLimit
