@@ -6,6 +6,11 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
 export LC_ALL=C
 manifest=scripts/checks/lib/stage_interfaces.sha256
+# answer CODE: the seal's verdict, written to the answer file a caller names in BOUNDED_ANSWER
+# (lib/bounded.sh; the wrong-compiler runner reads the seal through it): 0 when the pinned files
+# and the inventory hold, 1 when they changed. Every other exit (a failed command, a control of
+# this script that fails) writes no answer and is the tool's failure, never the seal's verdict.
+answer() { [ -z "${BOUNDED_ANSWER:-}" ] || printf '%s\n' "$1" >"$BOUNDED_ANSWER"; }
 runtime=Concrete/Backend/Runtime.lean
 proposal=ConcreteSpec/Spec/EarlyProposal.lean
 grammar_data=ConcreteSpec/Spec/GrammarData.lean
@@ -47,6 +52,7 @@ iface_expected=$(printf '%s\n' "${files[@]}" | grep '^Concrete/Interfaces/' | so
 if [[ "$iface_actual" != "$iface_expected" ]]; then
   echo "FAIL Concrete/Interfaces/*.lean inventory differs from the pinned 22-file manifest." >&2
   diff -u <(printf '%s\n' "$iface_expected") <(printf '%s\n' "$iface_actual") >&2 || true
+  answer 1
   exit 1
 fi
 
@@ -63,6 +69,7 @@ fi
 if [[ "$actual" != "$expected" ]]; then
   echo "FAIL stage interfaces changed. Open an interface round before updating $manifest." >&2
   diff -u "$manifest" <(printf '%s\n' "$actual") >&2 || true
+  answer 1
   exit 1
 fi
 
@@ -106,4 +113,5 @@ fi
 if [[ ${1:-} == --update ]]; then
   printf '%s\n' "$actual" >"$manifest"
 fi
+answer 0
 echo "PASS frozen stage interfaces (22 pinned files) and QBE/grammar mutation controls"

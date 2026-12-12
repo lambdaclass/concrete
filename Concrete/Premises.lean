@@ -325,13 +325,16 @@ def imageObligation : String :=
 def buildRoute : String :=
   s!"build route: concrete build runs Concrete.Driver.build (as Concrete.Driver.sourcePhase then Concrete.Driver.finish, Concrete.Driver.build_eq_phases), the checked route of Concrete.Driver.production (equal to Concrete.Slice0EndToEnd.passes by Concrete.Driver.production_eq) at Concrete.Driver.productionProfile, and writes files determined by its output; {lcbCoverage}; on LLVM profiles it writes the two modules' bytes (LLVMInput.bytesAt), and slice0_source_to_lcb does not cover the LLVM output: {llvmCoverage}"
 
+def stackBudgetStatus : String :=
+  "stack budget: [policy] max-stack-bytes is notEstablished on both LCB and LLVM until final linked binary decoding lands (R-0754); LCB planFrame covers only concrete_body body frame bytes (excluding return address, saved frame pointer, main, concrete_rt_write_all, startup and libc) and is neither compared against [policy] max-stack-bytes nor enforced; P_image_stack uses the target profile's fixed 8 MiB OS-provisioning allowance rather than the user's policy budget"
+
  /-- Shared output for the runtime facts command and the build-time golden. -/
 def trustedBaseLines : List String :=
   all.map Premise.line ++
     discharges.map (fun entry => s!"premise {entry.id} discharged by {entry.theoremName}") ++
     composed.map ComposedTheorem.line ++
     Driver.chains.map Driver.ChainEntry.line ++
-    [buildRoute, imageObligation]
+    [buildRoute, imageObligation, stackBudgetStatus]
 
 open Lean in
 /-- The trusted-base report: one line per premise, then for each theorem its sorted axioms, then
@@ -351,3 +354,6 @@ def report (thms : List Name) : CoreM (List String) := do
   return lines
 
 end Concrete.Premises
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+#guard_msgs (drop info) in #print axioms Concrete.Premises.trustedBaseLines.eq_1

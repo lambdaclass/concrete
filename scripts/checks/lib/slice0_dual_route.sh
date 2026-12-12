@@ -1,4 +1,6 @@
 # shellcheck shell=bash
+# bounded_tool -l LOG reads LOG only after CMD, which writes it, has finished.
+# shellcheck disable=SC2094
 # Reusable dual-route native build, pinned replay, process observation,
 # checked-publication verification, and fault-injection helpers extending
 # scripts/checks/lib/slice0_native.sh.
@@ -12,7 +14,8 @@
 # `Driver.run (production _) .unchecked`. The legacy front end and Core
 # evaluator serve only as independent references for expected sites/outcomes.
 #
-# Every subprocess runs under bounded_run and limited_exec.sh. No multi-name
+# Every tool runs under bounded_run and limited_exec.sh; executables under test, under the
+# observer, which applies their limits itself (dual_route_observe). No multi-name
 # declaration uses an expansion initializer (scripts/checks/shell_assignments.sh).
 
 dual_route_init() {
@@ -47,12 +50,21 @@ dual_route_init() {
   # Small POSIX waitpid observer: runs one target executable with RLIMIT_CORE=0
   # and optional RLIMIT_AS, waits on the child directly, and records normal exit
   # status and terminating signal separately without collapsing signals into 128+S.
+  # It classes the raw wait status by bounded_exec.py's rule (`termination`, imported from
+  # lib/): a signal the program does not raise itself, or exit 126 or 127 of an executable
+  # started through a loader or an interpreter, is not the program's own end, so the observer
+  # writes no record and exits 3 (a tool failure: the harness is INCOMPLETE).
   DUAL_ROUTE_OBSERVER_PY="$DUAL_ROUTE_WORK/dual_route_observe.py"
-  cat >"$DUAL_ROUTE_OBSERVER_PY" <<'PYTHON'
+  {
+    printf 'BOUNDED_EXEC_DIR = %s\n' "$(python3 -I -c 'import sys; print(repr(sys.argv[1]))' "$DUAL_ROUTE_ROOT/scripts/checks/lib")"
+    cat <<'PYTHON'
 import os
 import platform
 import resource
 import sys
+
+sys.path.insert(0, BOUNDED_EXEC_DIR)
+from bounded_exec import termination  # noqa: E402
 
 
 def main(argv):
@@ -95,8 +107,8 @@ def main(argv):
             if platform.system() == "Linux" and mem_mb > 0:
                 limit = mem_mb * 1024 * 1024
                 _, hard = resource.getrlimit(resource.RLIMIT_AS)
-                if hard != resource.RLIM_INFINITY:
-                    limit = min(limit, hard)
+                if hard != resource.RLIM_INFINITY and hard < limit:
+                    raise OSError(f"the hard address-space limit {hard} is below the cap {limit}")
                 resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
             os.execv(cmd[0], cmd)
         except BaseException as exc:
@@ -129,16 +141,26 @@ def main(argv):
 
     err_bytes = b"".join(err_chunks)
     if err_bytes:
+        # Not 126: the watchdog reads 126 and 127 of a command started through an interpreter as
+        # its loader's (bounded_exec.py, `loader`), and this is the observer's own answer.
         print(f"dual_route_observe: exec failed: {err_bytes.decode('utf-8', 'replace')}", file=sys.stderr)
-        return 126
+        return 4
 
     if os.WIFEXITED(wstatus):
-        record = f"exit\t{os.WEXITSTATUS(wstatus)}\tnone\n"
+        code = os.WEXITSTATUS(wstatus)
     elif os.WIFSIGNALED(wstatus):
-        record = f"signal\tnone\t{os.WTERMSIG(wstatus)}\n"
+        code = -os.WTERMSIG(wstatus)
     else:
         print(f"dual_route_observe: unexpected wait status {wstatus}", file=sys.stderr)
         return 125
+    kind, value = termination(code, cmd[0]).split(" ")
+    if kind == "exit":
+        record = f"exit\t{value}\tnone\n"
+    elif kind == "signal":
+        record = f"signal\tnone\t{value}\n"
+    else:
+        print(f"dual_route_observe: {kind} {value}: not the program's own end", file=sys.stderr)
+        return 3
 
     tmp_meta = f"{meta}.{os.getpid()}.tmp"
     with open(tmp_meta, "w", encoding="utf-8") as fh:
@@ -150,6 +172,7 @@ def main(argv):
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
 PYTHON
+  } >"$DUAL_ROUTE_OBSERVER_PY"
 
   DUAL_ROUTE_EMITTER_LEAN="$DUAL_ROUTE_WORK/dual_route_emit.lean"
   cat >"$DUAL_ROUTE_EMITTER_LEAN" <<'LEAN'
@@ -164,6 +187,7 @@ import Concrete.Backend.LCBWordLemmas
 import Concrete.Backend.LLVMIR
 import Concrete.Backend.Runtime
 import Concrete.BIR.Evaluate
+import Concrete.CheckAnswer
 
 /-!
 Every route emission below comes from the registered pipeline: the checked route is
@@ -1200,7 +1224,7 @@ private def emitSigabrtControl (stderrPath outDir : String) : IO UInt32 := do
   IO.FS.writeFile (dir / "llvm.ll") (LLVM.render items)
   return 0
 
-def main (args : List String) : IO UInt32 := do
+def dispatch (args : List String) : IO UInt32 := do
   match args with
   | ["emit", route, relPath, srcPath, outDir, targetName, backend] =>
     emitOne route relPath srcPath outDir targetName backend
@@ -1274,6 +1298,11 @@ def main (args : List String) : IO UInt32 := do
   | _ =>
     IO.eprintln "usage: dual_route_emit.lean emit|emit-unchecked-after-admission|verify-checked|verify-unchecked|verify-observation|verify-separation|site-line|emit-sigabrt|control-bir-oracle|control-admission-evidence|batch|ops-batch ..."
     return 2
+
+/-- `dispatch`, its status reported as the emitter's answer (`Concrete.CheckAnswer`); an exception
+that escapes it is the emitter's own failure, which reports nothing. -/
+def main (args : List String) : IO UInt32 := do
+  Concrete.CheckAnswer.report (← dispatch args)
 LEAN
 }
 
@@ -1306,7 +1335,8 @@ dual_route_compile_emitter() {
   echo 'import DualRouteEmit' >"$dir/Run.lean"
   (
     cd -- "$DUAL_ROUTE_ROOT"
-    dual_route_bounded 600 lake env lean --root="$dir" -o "$dir/DualRouteEmit.olean" "$dir/DualRouteEmit.lean"
+    bounded_tool -c lake_class -l "$dir/elaborate.log" dual:emitter \
+      dual_route_bounded 600 lake env lean --root="$dir" -o "$dir/DualRouteEmit.olean" "$dir/DualRouteEmit.lean"
   ) >"$dir/elaborate.log" 2>&1 || {
     cat "$dir/elaborate.log" >&2
     echo "slice0_dual_route: elaborating the emitter failed" >&2
@@ -1328,6 +1358,19 @@ dual_route_bounded() {
   return "$rc"
 }
 
+# dual_route_emitter_run ARGS...: the once-elaborated emitter's `main` on ARGS, from the repository
+# root, through bounded_tool (lib/bounded.sh) at the one site of every emitter run: its status is
+# its answer when the emitter reported it (Concrete.CheckAnswer; bounded_answer_class); a status it
+# did not report (Lake's or Lean's own failure, an exception that escaped it) makes the run
+# INCOMPLETE.
+dual_route_emitter_run() {
+  (
+    cd -- "$DUAL_ROUTE_ROOT"
+    bounded_tool -c bounded_answer_class dual:emitter-run \
+      dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake env lean --run "$DUAL_ROUTE_EMITTER_LEAN" "$@"
+  )
+}
+
 # dual_route_emit ROUTE REL_PATH SRC_PATH STAGE_DIR BACKEND
 # ROUTE is checked|unchecked; BACKEND is llvm|lcb|both.
 dual_route_emit() {
@@ -1336,33 +1379,21 @@ dual_route_emit() {
   local src_path=$3
   local stage_dir=$4
   local backend=${5:-both}
-  (
-    cd -- "$DUAL_ROUTE_ROOT"
-    dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake env lean --run "$DUAL_ROUTE_EMITTER_LEAN" \
-      emit "$route" "$rel_path" "$src_path" "$stage_dir" "$DUAL_ROUTE_TARGET" "$backend"
-  )
+  dual_route_emitter_run emit "$route" "$rel_path" "$src_path" "$stage_dir" "$DUAL_ROUTE_TARGET" "$backend"
 }
 
 # dual_route_emit_batch SPEC_FILE
 # Each TSV line: ROUTE  REL_PATH  SRC_PATH  STAGE_DIR  TARGET  BACKEND  EXPECTED_RC
 dual_route_emit_batch() {
   local spec_file=$1
-  (
-    cd -- "$DUAL_ROUTE_ROOT"
-    dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake env lean --run "$DUAL_ROUTE_EMITTER_LEAN" \
-      batch "$spec_file"
-  )
+  dual_route_emitter_run batch "$spec_file"
 }
 
 # dual_route_ops_batch SPEC_FILE RESULTS_FILE
 dual_route_ops_batch() {
   local spec_file=$1
   local results_file=$2
-  (
-    cd -- "$DUAL_ROUTE_ROOT"
-    dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake env lean --run "$DUAL_ROUTE_EMITTER_LEAN" \
-      ops-batch "$spec_file" "$results_file"
-  )
+  dual_route_emitter_run ops-batch "$spec_file" "$results_file"
 }
 
 # dual_route_verify_checked REL_PATH SRC_PATH PUB_DIR [BACKEND]
@@ -1371,11 +1402,7 @@ dual_route_verify_checked() {
   local src_path=$2
   local pub_dir=$3
   local backend=${4:-both}
-  (
-    cd -- "$DUAL_ROUTE_ROOT"
-    dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake env lean --run "$DUAL_ROUTE_EMITTER_LEAN" \
-      verify-checked "$rel_path" "$src_path" "$pub_dir" "$DUAL_ROUTE_TARGET" "$backend"
-  )
+  dual_route_emitter_run verify-checked "$rel_path" "$src_path" "$pub_dir" "$DUAL_ROUTE_TARGET" "$backend"
 }
 
 # dual_route_verify_unchecked REL_PATH SRC_PATH STAGE_DIR [BACKEND [EXPECTED_SITES]]
@@ -1385,11 +1412,7 @@ dual_route_verify_unchecked() {
   local stage_dir=$3
   local backend=${4:-both}
   local expected_sites=${5:--}
-  (
-    cd -- "$DUAL_ROUTE_ROOT"
-    dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake env lean --run "$DUAL_ROUTE_EMITTER_LEAN" \
-      verify-unchecked "$rel_path" "$src_path" "$stage_dir" "$DUAL_ROUTE_TARGET" "$backend" "$expected_sites"
-  )
+  dual_route_emitter_run verify-unchecked "$rel_path" "$src_path" "$stage_dir" "$DUAL_ROUTE_TARGET" "$backend" "$expected_sites"
 }
 
 # dual_route_verify_observation ROUTE REL_PATH SRC_PATH EXPECT_DIR
@@ -1398,11 +1421,7 @@ dual_route_verify_observation() {
   local rel_path=$2
   local src_path=$3
   local expect_dir=$4
-  (
-    cd -- "$DUAL_ROUTE_ROOT"
-    dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake env lean --run "$DUAL_ROUTE_EMITTER_LEAN" \
-      verify-observation "$route" "$rel_path" "$src_path" "$expect_dir" "$DUAL_ROUTE_TARGET"
-  )
+  dual_route_emitter_run verify-observation "$route" "$rel_path" "$src_path" "$expect_dir" "$DUAL_ROUTE_TARGET"
 }
 
 # dual_route_verify_route_separation REL_PATH SRC_PATH CHECKED_DIR UNCHECKED_DIR
@@ -1411,11 +1430,7 @@ dual_route_verify_route_separation() {
   local src_path=$2
   local checked_dir=$3
   local unchecked_dir=$4
-  (
-    cd -- "$DUAL_ROUTE_ROOT"
-    dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake env lean --run "$DUAL_ROUTE_EMITTER_LEAN" \
-      verify-separation "$rel_path" "$src_path" "$checked_dir" "$unchecked_dir" "$DUAL_ROUTE_TARGET"
-  )
+  dual_route_emitter_run verify-separation "$rel_path" "$src_path" "$checked_dir" "$unchecked_dir" "$DUAL_ROUTE_TARGET"
 }
 
 # dual_route_emit_unchecked_after_admission MODE REL_PATH SRC_PATH OUT_DIR
@@ -1424,11 +1439,7 @@ dual_route_emit_unchecked_after_admission() {
   local rel_path=$2
   local src_path=$3
   local out_dir=$4
-  (
-    cd -- "$DUAL_ROUTE_ROOT"
-    dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake env lean --run "$DUAL_ROUTE_EMITTER_LEAN" \
-      emit-unchecked-after-admission "$mode" "$rel_path" "$src_path" "$out_dir" "$DUAL_ROUTE_TARGET"
-  )
+  dual_route_emitter_run emit-unchecked-after-admission "$mode" "$rel_path" "$src_path" "$out_dir" "$DUAL_ROUTE_TARGET"
 }
 
 # dual_route_materialize_expect TEST_ID OUT_DIR [MANIFEST]
@@ -1436,7 +1447,8 @@ dual_route_materialize_expect() {
   local test_id=$1
   local out_dir=$2
   local manifest=${3:-"$DUAL_ROUTE_ROOT/tests/manifest.tsv"}
-  dual_route_bounded 30 python3 -I "$DUAL_ROUTE_MANIFEST_PY" expect "$test_id" "$out_dir" "$manifest"
+  bounded_tool -c bounded_answer_class dual:manifest-validator \
+    dual_route_bounded 30 python3 -I "$DUAL_ROUTE_MANIFEST_PY" expect "$test_id" "$out_dir" "$manifest"
 }
 
 # dual_route_load_con_row TEST_ID OUT_DIR MANIFEST EXPECTED_KIND
@@ -1546,29 +1558,24 @@ dual_route_snapshot_inputs() {
       return 1
     fi
   done
-  (cd -- "$stage" && sha256sum "${inputs[@]}") >"$snapshot"
+  bounded_digests "$stage" "${inputs[@]}" >"$snapshot"
 }
 
 # dual_route_check_inputs STAGE SNAPSHOT_FILE
-# Confirms every staged input is byte-for-byte unchanged after native compilation.
+# Confirms every staged input is byte-for-byte unchanged after native compilation: the snapshot
+# (dual_route_snapshot_inputs, the inputs' digests) still holds of STAGE (bounded_inventory_holds).
 dual_route_check_inputs() {
-  local stage=$1
-  local snapshot=$2
-  local expected_hash
+  local failed
   local name
-  local actual_hash
-  while read -r expected_hash name; do
-    [ -n "$name" ] || continue
-    if [ -L "$stage/$name" ] || [ ! -f "$stage/$name" ]; then
+  failed=$(mktemp "$BOUNDED_DIR/inputs-failed.XXXXXX")
+  if ! BOUNDED_INVENTORY_FAILED=$failed bounded_inventory_holds "$1" "$2"; then
+    while read -r name; do
       echo "slice0_dual_route: staged link input changed during native build: $name" >&2
-      return 1
-    fi
-    actual_hash=$(sha256sum "$stage/$name" | awk '{print $1}')
-    if [ "$actual_hash" != "$expected_hash" ]; then
-      echo "slice0_dual_route: staged link input changed during native build: $name" >&2
-      return 1
-    fi
-  done <"$snapshot"
+    done <"$failed"
+    rm -f -- "$failed"
+    return 1
+  fi
+  rm -f -- "$failed"
 }
 
 # dual_route_check_inventory STAGE BACKEND
@@ -1577,42 +1584,42 @@ dual_route_check_inputs() {
 dual_route_check_inventory() {
   local stage=$1
   local backend=$2
-  local actual_list
-  local expected_list
   if [ ! -f "$stage/runtime-premises.txt" ] || [ -L "$stage/runtime-premises.txt" ]; then
     echo "slice0_dual_route: missing or mismatched runtime-premises.txt (missing or not a regular file)" >&2
     return 1
   fi
-  if ! cmp -s -- "$DUAL_ROUTE_RUNTIME_PREMISES" "$stage/runtime-premises.txt"; then
+  if ! bounded_compare cmp -s -- "$DUAL_ROUTE_RUNTIME_PREMISES" "$stage/runtime-premises.txt"; then
     echo "slice0_dual_route: missing or mismatched runtime-premises.txt (expected, then published):" >&2
     diff -- "$DUAL_ROUTE_RUNTIME_PREMISES" "$stage/runtime-premises.txt" >&2 || true
     return 1
   fi
   if [ "$backend" != lcb ]; then
-    expected_list=$(printf '%s\n' component.ll launcher.ll component.o launcher.o llvm.exe)
-    actual_list=$(awk '{print $2}' "$stage/llvm.link.sha256")
-    if [ "$actual_list" != "$expected_list" ]; then
-      echo "slice0_dual_route: unexpected llvm.link.sha256 inventory order (expected, then published):" >&2
-      diff <(printf '%s\n' "$expected_list") <(printf '%s\n' "$actual_list") >&2 || true
-      return 1
-    fi
-    (cd -- "$stage" && sha256sum --quiet --strict -c llvm.link.sha256) || return 1
+    dual_route_inventory_holds "$stage" llvm || return 1
     [ -x "$stage/llvm.exe" ] || { echo "slice0_dual_route: llvm.exe is not executable" >&2; return 1; }
   fi
   if [ "$backend" != llvm ]; then
-    expected_list=$(printf '%s\n' lcb_body.s lcb_rt.ssa lcb_body.o lcb_rt.s lcb_rt.o lcb.exe)
-    actual_list=$(awk '{print $2}' "$stage/lcb.link.sha256")
-    if [ "$actual_list" != "$expected_list" ]; then
-      echo "slice0_dual_route: unexpected lcb.link.sha256 inventory order (expected, then published):" >&2
-      diff <(printf '%s\n' "$expected_list") <(printf '%s\n' "$actual_list") >&2 || true
-      return 1
-    fi
-    (cd -- "$stage" && sha256sum --quiet --strict -c lcb.link.sha256) || return 1
+    dual_route_inventory_holds "$stage" lcb || return 1
     [ -x "$stage/lcb.exe" ] || { echo "slice0_dual_route: lcb.exe is not executable" >&2; return 1; }
   fi
 }
 
-# dual_route_bound_build STAGE BACKEND LOG_FILE [CANDIDATE_CLANG]
+# dual_route_inventory_holds STAGE BACKEND: whether BACKEND.link.sha256 is byte for byte the
+# SHA-256 inventory of BACKEND's published files of STAGE (llvm: component.ll launcher.ll
+# component.o launcher.o llvm.exe; lcb: lcb_body.s lcb_rt.ssa lcb_body.o lcb_rt.s lcb_rt.o
+# lcb.exe), in that order (bounded_inventory_holds: 0 it holds, 1 it does not; digests or a
+# comparison that cannot run make the harness INCOMPLETE).
+dual_route_inventory_holds() {
+  case "$2" in
+    llvm) bounded_inventory_holds "$1" "$1/llvm.link.sha256" component.ll launcher.ll component.o launcher.o llvm.exe ;;
+    lcb) bounded_inventory_holds "$1" "$1/lcb.link.sha256" lcb_body.s lcb_rt.ssa lcb_body.o lcb_rt.s lcb_rt.o lcb.exe ;;
+    *) echo "dual_route_inventory_holds: unknown backend $2" >&2; exit 2 ;;
+  esac
+}
+
+# dual_route_bound_build STAGE BACKEND LOG_FILE [CANDIDATE_CLANG] and dual_route_verify_build STAGE
+# BACKEND LOG_FILE: slice0_native.sh's bound build and pinned replay, through bounded_tool: the
+# script's own rejection (native_class `check-failed`, exit 9) is returned; any other failure (the
+# compiler, the linker, LCB) makes the run INCOMPLETE.
 dual_route_bound_build() {
   local stage=$1
   local backend=$2
@@ -1628,6 +1635,7 @@ dual_route_bound_build() {
   fi
   cp -- "$DUAL_ROUTE_RUNTIME_PREMISES" "$stage/runtime-premises.txt" || return
   CONCRETE_SLICE0_CLANG="$candidate_clang" \
+    bounded_tool -c native_class -l "$log_file" dual:bound-build \
     dual_route_bounded "$DUAL_ROUTE_NATIVE_SECS" \
     bash "$DUAL_ROUTE_NATIVE" bound "$stage" "$lcb_arg" \
     ${backend_args[@]+"${backend_args[@]}"} >"$log_file" 2>&1
@@ -1646,7 +1654,8 @@ dual_route_verify_build() {
   if [ "$backend" != both ]; then
     backend_args=("$backend")
   fi
-  dual_route_bounded "$DUAL_ROUTE_NATIVE_SECS" \
+  bounded_tool -c native_class -l "$log_file" dual:verify-build \
+    dual_route_bounded "$DUAL_ROUTE_NATIVE_SECS" \
     bash -c 'receipt=$1; shift; exec "$@" <"$receipt"' _ "$DUAL_ROUTE_RUNTIME_PREMISES" \
     bash "$DUAL_ROUTE_NATIVE" verify "$stage" "$lcb_arg" \
     ${backend_args[@]+"${backend_args[@]}"} >"$log_file" 2>&1
@@ -1699,45 +1708,36 @@ dual_route_observe() {
   local extra=""
   rm -f -- "$meta" "$out_prefix.reason" "$out_prefix.status" "$out_prefix.signal" \
     "$out_prefix.stdout" "$out_prefix.stderr"
-  bounded_run -i /dev/null -r "$retry" "$secs" -- \
+  # The observer is a tool (bounded_tool, dual_route_observer_class): its own failure, and an
+  # executable it could not start, make the harness INCOMPLETE; only a run that did not finish is
+  # the observation's (`incomplete`, recorded below); anything else is the record it wrote.
+  bounded_tool -c dual_route_observer_class -l "$meta" dual:observe \
+    bounded_run -i /dev/null -r "$retry" "$secs" -- \
     "${DUAL_ROUTE_CAPPED[@]}" python3 -I "$DUAL_ROUTE_OBSERVER_PY" \
     --meta "$meta" --mem-mb "$mem_mb" -- "$exe" \
     >"$out_prefix.stdout" 2>"$out_prefix.stderr" || rc=$?
   if bounded_is_incomplete "$rc"; then
+    # `incomplete` (a timeout) is an observation a control may expect; `runner-failed`,
+    # `launch-failed` and `interrupted` (the observer itself ended from outside) are not, and
+    # bounded_run has logged them, so the harness is INCOMPLETE. `capture-failed` (the streams
+    # were not delivered whole, which bounded_run has logged too) is no observation at all: none
+    # of its files is left for the judge, which is then INCOMPLETE (bounded_observed).
     rm -f -- "$meta"
-    case "$(tail -n 1 "$BOUNDED_LOG")" in
-      "incomplete "*)
-        printf '%s\n' incomplete >"$out_prefix.reason"
-        printf '%s\n' none >"$out_prefix.status"
-        printf '%s\n' none >"$out_prefix.signal"
-        ;;
-      *)
-        printf '%s\n' runner-failed >"$out_prefix.reason"
-        printf '%s\n' none >"$out_prefix.status"
-        printf '%s\n' none >"$out_prefix.signal"
-        ;;
-    esac
-    return 0
-  fi
-  if [ "$rc" -ne 0 ] || [ ! -f "$meta" ] || [ -L "$meta" ]; then
-    rm -f -- "$meta"
-    printf '%s\n' runner-failed >"$out_prefix.reason"
-    printf '%s\n' none >"$out_prefix.status"
-    printf '%s\n' none >"$out_prefix.signal"
-    return 0
-  fi
-  if IFS=$'\t' read -r obs_reason obs_status obs_signal extra <"$meta" && [ -z "$extra" ] &&
-      _dual_route_valid_term "$obs_reason" "$obs_status" "$obs_signal" &&
-      [ "$obs_reason" != incomplete ]; then
-    printf '%s\n' "$obs_reason" >"$out_prefix.reason"
-    printf '%s\n' "$obs_status" >"$out_prefix.status"
-    printf '%s\n' "$obs_signal" >"$out_prefix.signal"
+    obs_reason=$(bounded_outcome)
+    if [ "$obs_reason" = capture-failed ]; then
+      rm -f -- "$out_prefix.stdout" "$out_prefix.stderr"
+      return 0
+    fi
+    obs_status=none
+    obs_signal=none
   else
-    printf '%s\n' runner-failed >"$out_prefix.reason"
-    printf '%s\n' none >"$out_prefix.status"
-    printf '%s\n' none >"$out_prefix.signal"
+    # The class was `ok`: the observer wrote one valid record (dual_route_observer_meta).
+    IFS=$'\t' read -r obs_reason obs_status obs_signal extra <"$meta"
+    rm -f -- "$meta"
   fi
-  rm -f -- "$meta"
+  # A record that cannot be written is logged and left absent (bounded_put): INCOMPLETE as above.
+  bounded_put "$out_prefix.reason" "$obs_reason" && bounded_put "$out_prefix.status" "$obs_status" &&
+    bounded_put "$out_prefix.signal" "$obs_signal" || true
 }
 
 _dual_route_valid_term() {
@@ -1749,7 +1749,8 @@ _dual_route_valid_term() {
       [[ "$status" =~ ^[0-9]+$ ]] && [ "$status" -le 255 ] && [ "$sig" = none ]
       ;;
     signal)
-      [ "$status" = none ] && [[ "$sig" =~ ^[1-9][0-9]*$ ]]
+      # A terminating signal is 7 bits of a wait status, 0x7f marking a stopped process: 1 to 126.
+      [ "$status" = none ] && [[ "$sig" =~ ^[1-9][0-9]*$ ]] && [ "$sig" -le 126 ]
       ;;
     incomplete)
       [ "$status" = none ] && [ "$sig" = none ]
@@ -1760,36 +1761,79 @@ _dual_route_valid_term() {
   esac
 }
 
+# dual_route_observer_meta META: META is a regular file holding one valid termination record of a
+# run that finished (`exit STATUS none` or `signal none SIGNAL`, tab-separated).
+dual_route_observer_meta() {
+  local reason status sig extra
+  [ -f "$1" ] && [ ! -L "$1" ] && IFS=$'\t' read -r reason status sig extra <"$1" && [ -z "$extra" ] &&
+    _dual_route_valid_term "$reason" "$status" "$sig" && [ "$reason" != incomplete ]
+}
+
+# dual_route_observer_class RC META: the class of an observer run for bounded_tool: `ok` when it
+# exited 0 and wrote a valid META (dual_route_observer_meta), the record of a run of the
+# executable under test, which the observer itself started and waited for; `exit 124` when the
+# bounded run did not finish (a timeout, a lost watchdog, or an observer whose own end was not its
+# own, which bounded_run has logged and the caller records as `incomplete`, `runner-failed` or
+# `interrupted`); `tool-failure` otherwise: the observer failed (a usage error, an unexpected wait
+# status, a crash, a missing python3), could not start the executable (its `exec failed`, exit 4:
+# a missing or unexecutable file, or a limit it could not set), so nothing ran, or saw an end
+# that is not the executable's own (exit 3: a signal from outside, or exit 126 or 127 through a
+# loader or interpreter).
+dual_route_observer_class() {
+  if [ "$1" = 0 ] && dual_route_observer_meta "$2"; then echo ok
+  elif bounded_is_incomplete "$1"; then echo "exit 124"
+  else echo tool-failure; fi
+}
+
+# _dual_route_whole_term FILES REASON STATUS SIGNAL: the termination the records FILES name hold is one dual_route_observe writes: an end the observer saw (_dual_route_valid_term), or
+# a run bounded_run did not finish (`runner-failed`, `launch-failed`, `interrupted`, which it has
+# logged; with no status and no signal). Any other tuple (an exit with a signal, a status above
+# 255, a signal with a status, a signal above 126) is no observation: logged as malformed and
+# exit 3, never a pass or a difference.
+_dual_route_whole_term() {
+  case "$2" in
+    runner-failed|launch-failed|interrupted) [ "$3" = none ] && [ "$4" = none ] && return 0 ;;
+    *) _dual_route_valid_term "$2" "$3" "$4" && return 0 ;;
+  esac
+  printf 'tool-failed observation malformed: %s (%s %s %s)\n' \
+    "$1" "$2" "$3" "$4" >>"$BOUNDED_GATE_LOG"
+  echo "INCOMPLETE: $1 records no possible end ($2, status $3, signal $4): not a pass and not a failed check" >&2
+  exit 3
+}
+
 # dual_route_judge EXPECTED_DIR OBS_PREFIX
 # Requires a valid termination reason (exit, signal, or explicit incomplete;
 # never runner-failed), consistent separate status and signal fields,
 # byte-identical reason/status/signal/stderr, and strictly empty stdout.
+# Every file it reads must be there, and each reason, status and signal must be one record of the
+# form dual_route_observe writes (bounded_observed, bounded_record), and together a termination it
+# writes (_dual_route_whole_term): a missing, unreadable or malformed one, or an impossible
+# termination, is INCOMPLETE (exit 3), never a pass or a difference.
 dual_route_judge() {
   local expected_dir=$1
   local obs_prefix=$2
+  local reasons='exit|signal|incomplete|runner-failed|launch-failed|interrupted'
   local exp_reason=""
   local exp_status=""
   local exp_signal=""
   local obs_reason=""
   local obs_status=""
   local obs_signal=""
-  [ -f "$expected_dir/reason" ] && [ -f "$expected_dir/status" ] &&
-    [ -f "$expected_dir/signal" ] && [ -f "$expected_dir/stderr" ] || return 1
-  [ -f "$obs_prefix.reason" ] && [ -f "$obs_prefix.status" ] &&
-    [ -f "$obs_prefix.signal" ] && [ -f "$obs_prefix.stderr" ] &&
-    [ -f "$obs_prefix.stdout" ] || return 1
-  exp_reason=$(cat "$expected_dir/reason") || return 1
-  exp_status=$(cat "$expected_dir/status") || return 1
-  exp_signal=$(cat "$expected_dir/signal") || return 1
-  obs_reason=$(cat "$obs_prefix.reason") || return 1
-  obs_status=$(cat "$obs_prefix.status") || return 1
-  obs_signal=$(cat "$obs_prefix.signal") || return 1
+  bounded_observed "$expected_dir/stderr" "$obs_prefix.stderr" "$obs_prefix.stdout"
+  bounded_record exp_reason "$expected_dir/reason" "$reasons"
+  bounded_record exp_status "$expected_dir/status" "none|$bounded_status_ere"
+  bounded_record exp_signal "$expected_dir/signal" 'none|[0-9]{1,3}'
+  bounded_record obs_reason "$obs_prefix.reason" "$reasons"
+  bounded_record obs_status "$obs_prefix.status" "none|$bounded_status_ere"
+  bounded_record obs_signal "$obs_prefix.signal" 'none|[0-9]{1,3}'
+  _dual_route_whole_term "$expected_dir/{reason,status,signal}" "$exp_reason" "$exp_status" "$exp_signal"
+  _dual_route_whole_term "$obs_prefix.{reason,status,signal}" "$obs_reason" "$obs_status" "$obs_signal"
   _dual_route_valid_term "$exp_reason" "$exp_status" "$exp_signal" &&
     _dual_route_valid_term "$obs_reason" "$obs_status" "$obs_signal" &&
-    cmp -s "$expected_dir/reason" "$obs_prefix.reason" &&
-    cmp -s "$expected_dir/status" "$obs_prefix.status" &&
-    cmp -s "$expected_dir/signal" "$obs_prefix.signal" &&
-    cmp -s "$expected_dir/stderr" "$obs_prefix.stderr" &&
+    bounded_compare cmp -s "$expected_dir/reason" "$obs_prefix.reason" &&
+    bounded_compare cmp -s "$expected_dir/status" "$obs_prefix.status" &&
+    bounded_compare cmp -s "$expected_dir/signal" "$obs_prefix.signal" &&
+    bounded_compare cmp -s "$expected_dir/stderr" "$obs_prefix.stderr" &&
     [ ! -s "$obs_prefix.stdout" ]
 }
 

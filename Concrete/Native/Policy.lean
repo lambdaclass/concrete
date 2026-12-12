@@ -1,5 +1,6 @@
 import Lean.Data.Json
 import Concrete.Artifact.Sha256
+import Concrete.Native.Entry
 
 /-!
 # The authenticated native tool policy (pure part)
@@ -60,14 +61,25 @@ structure Musl where
   crtn : Identity
   libc : Identity
 
+/-- The freestanding Linux platform's pins (R-0754, round 6): the ELF inspector and the entry object
+(`Concrete.NativeEntry`), assembled from the Lean-rendered text, which defines `_start` and the
+three symbols the runtime calls. No libc: the link is `-nostdlib`. -/
+structure Freestanding where
+  readelf : Tool
+  entry : Identity
+
 structure DarwinSDK where
   launcher : Identity
   libSystem : Identity
   stubs : Array Identity
 
+/-- A target platform's link profile. `armLinuxFreestanding` is slice 0's checked aarch64-linux
+profile (owner decision 2026-12-10, docs/decisions.md#decided-2026-12-10-libc-target); the musl
+profiles stay for comparison builds and later hosted slices. -/
 inductive Platform where
   | x86Linux (musl : Musl)
   | armLinux (musl : Musl)
+  | armLinuxFreestanding (fs : Freestanding)
   | armDarwin (sdk : DarwinSDK)
 
 structure Policy where
@@ -82,7 +94,7 @@ structure Policy where
 def Policy.target (p : Policy) : Target :=
   match p.platform with
   | .x86Linux _ => .x86Linux
-  | .armLinux _ => .armLinux
+  | .armLinux _ | .armLinuxFreestanding _ => .armLinux
   | .armDarwin _ => .armDarwin
 
 def require (condition : Bool) (message : String) : Except String Unit :=
@@ -137,15 +149,22 @@ private def decodeTool (j : Json) : Except String Tool := do
     "invalid tool revision"
   return ⟨← decodeIdentity (← field j "file"), revision⟩
 
+/-- The ELF inspector of a Linux platform. -/
+def Platform.readelf? : Platform → Option Tool
+  | .x86Linux m | .armLinux m => some m.readelf
+  | .armLinuxFreestanding fs => some fs.readelf
+  | .armDarwin _ => none
+
 def Policy.launcher (p : Policy) : Option Identity :=
   match p.platform with
   | .armDarwin sdk => some sdk.launcher
-  | .x86Linux _ | .armLinux _ => none
+  | .x86Linux _ | .armLinux _ | .armLinuxFreestanding _ => none
 
 def Policy.files (p : Policy) : Array Identity :=
   #[p.clang.identity, p.linker.identity, p.objdump.identity] ++
   (match p.platform with
   | .x86Linux m | .armLinux m => #[m.readelf.identity, m.crt1, m.crti, m.crtn, m.libc]
+  | .armLinuxFreestanding fs => #[fs.readelf.identity, fs.entry]
   | .armDarwin sdk => #[sdk.launcher, sdk.libSystem] ++ sdk.stubs) ++ p.runtimeLibraries
 
 private def decodeFiles (entries : Array Json) : Except String (Array Identity) := do
@@ -169,6 +188,15 @@ def decode (expected : Target) (raw : String) : Except String Policy := do
   discard (storeRoot sysroot)
   let platform : Json ← field j "platform"
   let input (role : String) := do decodeIdentity (← field platform role)
+  let musl (wrap : Musl → Platform) : Except String Platform := do
+    fields platform ["readelf", "crt1", "crti", "crtn", "libc"]
+    let m : Musl := ⟨← decodeTool (← field platform "readelf"), ← input "crt1", ← input "crti",
+      ← input "crtn", ← input "libc"⟩
+    require (m.readelf.identity.path.fileName == some "llvm-readelf") "invalid readelf basename"
+    for (entry, basename) in [(m.crt1, "crt1.o"), (m.crti, "crti.o"), (m.crtn, "crtn.o"),
+        (m.libc, "libc.a")] do
+      require (entry.path == sysroot / "lib" / basename) s!"invalid musl input: {basename}"
+    pure (wrap m)
   let plat ← match expected with
     | .armDarwin => do
       fields platform ["launcher", "libSystem", "stubs"]
@@ -185,15 +213,17 @@ def decode (expected : Target) (raw : String) : Except String Policy := do
         require (stub.path.toString.startsWith stubPrefix && stub.path.toString.endsWith ".tbd" &&
           stub.path != dylib.path) s!"invalid SDK stub path {stub.path} for sysroot {sysroot}"
       pure (.armDarwin ⟨launcher, dylib, stubs⟩)
-    | .x86Linux | .armLinux => do
-      fields platform ["readelf", "crt1", "crti", "crtn", "libc"]
-      let m : Musl := ⟨← decodeTool (← field platform "readelf"), ← input "crt1", ← input "crti",
-        ← input "crtn", ← input "libc"⟩
-      require (m.readelf.identity.path.fileName == some "llvm-readelf") "invalid readelf basename"
-      for (entry, basename) in [(m.crt1, "crt1.o"), (m.crti, "crti.o"), (m.crtn, "crtn.o"),
-          (m.libc, "libc.a")] do
-        require (entry.path == sysroot / "lib" / basename) s!"invalid musl input: {basename}"
-      pure (if expected == .x86Linux then .x86Linux m else .armLinux m)
+    | .armLinux =>
+      if (← platform.getObj?).contains "entry" then do
+        -- The freestanding profile: the ELF inspector and the entry object, under the sysroot (the
+        -- store root of the platform's link inputs).
+        fields platform ["readelf", "entry"]
+        let fs : Freestanding := ⟨← decodeTool (← field platform "readelf"), ← input "entry"⟩
+        require (fs.readelf.identity.path.fileName == some "llvm-readelf") "invalid readelf basename"
+        require (fs.entry.path == sysroot / "lib" / NativeEntry.objectName) "invalid entry object input"
+        pure (.armLinuxFreestanding fs)
+      else musl .armLinux
+    | .x86Linux => musl .x86Linux
   let runtime ← decodeFiles (← field j "runtimeLibraries")
   require (!runtime.isEmpty) "empty runtime library list"
   let mut closure : Std.TreeMap String String := {}
@@ -248,29 +278,38 @@ def Policy.executables (p : Policy) : List Tool :=
   [p.clang, p.linker, p.objdump] ++
     match p.platform with
     | .x86Linux musl | .armLinux musl => [musl.readelf]
+    | .armLinuxFreestanding fs => [fs.readelf]
     | .armDarwin _ => []
 
 def Policy.authorizes (p : Policy) (job : Job) : Bool :=
   decide (job.executable ∈ p.executables ∧ job.launcher = p.launcher)
 
-def Policy.codeJob (p : Policy) (lang : String) (cwd input output : FilePath) : Job :=
-  let flags := #["--no-default-config", "--target=" ++ p.target.triple,
+/-- The clang flags of a compile (`lang` `ir`) or an assembly (`assembler`) for `target`, before
+the input and output. Shared with the entry object's assembly (`nix/RenderEntry.lean`). -/
+def Target.codeFlags (target : Target) (lang : String) : Array String :=
+  #["--no-default-config", "--target=" ++ target.triple,
     "-fintegrated-as", "-nostdinc", "-c", "-O0", "-g0", "-w",
     "-fdebug-compilation-dir=.",
     "-x", lang]
-  ⟨p.clang, flags ++ #[input.toString, "-o", output.toString],
+
+def Policy.codeJob (p : Policy) (lang : String) (cwd input output : FilePath) : Job :=
+  ⟨p.clang, p.target.codeFlags lang ++ #[input.toString, "-o", output.toString],
     environment.push ("TMPDIR", "."), cwd, #[output], #[.local input], p.launcher⟩
 
 def Policy.compile (p : Policy) := p.codeJob "ir"
 def Policy.assemble (p : Policy) := p.codeJob "assembler"
 
-/-- The pinned link inputs around the backend's ordered objects, and the platform's link flags. -/
+/-- The pinned link inputs around the backend's ordered objects, and the platform's link flags. The
+freestanding profile links no library and no start file (`-nostdlib`): the backend's objects, then
+the entry object, entered at its `_start`; a symbol none of them defines fails the link. -/
 def Policy.linkInputs (p : Policy) (objects : Array FilePath) : Array String × Array Input :=
   let objects := objects.map Input.local
   match p.platform with
   | .x86Linux m | .armLinux m =>
     (#["-static", "--build-id=none"],
       #[Input.pinned m.crt1, .pinned m.crti] ++ objects ++ #[Input.pinned m.libc, Input.pinned m.crtn])
+  | .armLinuxFreestanding fs =>
+    (#["-static", "--build-id=none", "-nostdlib", "-e", "_start"], objects.push (.pinned fs.entry))
   | .armDarwin sdk =>
     (#["-arch", "arm64", "-platform_version", "macos", macOSDeploymentTarget, macOSDeploymentTarget,
       "-no_uuid", "-adhoc_codesign", "-Z", "-syslibroot", p.sysroot.toString],
@@ -280,7 +319,7 @@ def Policy.linkInputs (p : Policy) (objects : Array FilePath) : Array String × 
 def Policy.linkReexports (p : Policy) : Array Input :=
   match p.platform with
   | .armDarwin sdk => sdk.stubs.map Input.pinned
-  | .x86Linux _ | .armLinux _ => #[]
+  | .x86Linux _ | .armLinux _ | .armLinuxFreestanding _ => #[]
 
 def Policy.link (p : Policy) (cwd : FilePath) (objects : Array FilePath) (output : FilePath) : Job :=
   let (flags, inputs) := p.linkInputs objects
@@ -292,6 +331,7 @@ def Platform.orderedLinkInputs (platform : Platform) (objects : Array FilePath) 
   match platform with
   | .x86Linux m | .armLinux m =>
     #[.pinned m.crt1, .pinned m.crti] ++ objects.map Input.local ++ #[.pinned m.libc, .pinned m.crtn]
+  | .armLinuxFreestanding fs => (objects.map Input.local).push (.pinned fs.entry)
   | .armDarwin sdk =>
     (objects.map Input.local).push (.pinned sdk.libSystem) ++ sdk.stubs.map Input.pinned
 
@@ -326,6 +366,7 @@ theorem Policy.link_orderedInputs_locals (p : Policy) (cwd : FilePath) (objects 
 def Policy.inspect (p : Policy) (cwd image : FilePath) : Job :=
   let (tool, flags) := match p.platform with
     | .x86Linux m | .armLinux m => (m.readelf, #["-l", "-S", "-d", "-W"])
+    | .armLinuxFreestanding fs => (fs.readelf, #["-l", "-S", "-d", "-W"])
     | .armDarwin _ => (p.objdump, #["--macho", "--private-headers"])
   ⟨tool, flags.push image.toString, environment, cwd, #[], #[.local image], p.launcher⟩
 

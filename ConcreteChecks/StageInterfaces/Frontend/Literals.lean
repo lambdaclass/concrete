@@ -8,7 +8,7 @@ open ConcreteSpec Core Core.SourcePathSpan StageInterface StageGrammar
 
 namespace StageInterfaceControls
 
-private def literalSourceText (n : Nat) := "fn main() -> u8 { return " ++ toString n ++ "; }"
+private def literalSourceText (n : Nat) := r"fn main() -> u8 { return " ++ toString n ++ "; }"
 
 def literalSource (n : Nat) : Source :=
   ⟨Project.singleton mainSourcePath (SourceText.ofBytes (literalSourceText n).toUTF8.data.toList),

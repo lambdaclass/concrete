@@ -487,11 +487,11 @@ private def boundDigits : String := String.ofList (List.replicate Concrete.Lex.i
 -- bound the registered lexer accepts the literal, so the control isolates the limit; that the
 -- language forbids neither program for its length is the point of the resource class.
 set_option maxHeartbeats 1000000 in
-example : ReportedUnder .checked ("fn main() -> u8 { return 9" ++ boundDigits ++ "; }")
+example : ReportedUnder .checked (r"fn main() -> u8 { return 9" ++ boundDigits ++ "; }")
       ⟨``Slice0Rules.WithinLimit, 1⟩ ∧
-    ReportedUnder .unchecked ("fn main() -> u8 { return 9" ++ boundDigits ++ "; }")
+    ReportedUnder .unchecked (r"fn main() -> u8 { return 9" ++ boundDigits ++ "; }")
       ⟨``Slice0Rules.WithinLimit, 1⟩ ∧
-    (Concrete.Lex.lexStream (sourceOf ("fn main() -> u8 { return " ++ boundDigits ++ "; }"))).isOk =
+    (Concrete.Lex.lexStream (sourceOf (r"fn main() -> u8 { return " ++ boundDigits ++ "; }"))).isOk =
       true :=
   ⟨reportedUnder_of_sparse (by decide +kernel), reportedUnder_of_sparse (by decide +kernel),
     by decide +kernel⟩
@@ -657,7 +657,7 @@ private theorem measured_at {text : String} {target : ConcreteSpec.Surface0.Span
 
 /-- The over-limit literal: it starts at byte 25 and has one digit more than the scanner's digit
 bound. -/
-private def overLimit : String := "fn main() -> u8 { return 9" ++ boundDigits ++ "; }"
+private def overLimit : String := r"fn main() -> u8 { return 9" ++ boundDigits ++ "; }"
 
 /-- A weakening of the digit-limit measurement: some span of the source is measured, and `span`
 starts no earlier than `limit`. It admits spans the measurement excludes. -/

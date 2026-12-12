@@ -12,6 +12,9 @@ let
     name = "Concrete.Artifact.Sha256"
 
     [[lean_lib]]
+    name = "Concrete.Native.Entry"
+
+    [[lean_lib]]
     name = "Concrete.Native.Policy"
 
     [[lean_lib]]
@@ -39,7 +42,7 @@ in pkgs.llvmPackages_21.stdenv.mkDerivation {
   src = pkgs.lib.fileset.toSource {
     root = ../.;
     fileset = pkgs.lib.fileset.unions [ ./BuildPackage.lean ./NativePolicy.lean ./PolicyGraph.lean ./PolicyHarness.lean
-      (./. + "/${module}.lean") ../Concrete/Artifact/Sha256.lean ../Concrete/Native/Policy.lean
+      (./. + "/${module}.lean") ../Concrete/Artifact/Sha256.lean ../Concrete/Native/Entry.lean ../Concrete/Native/Policy.lean
       ../Concrete/Native/Process.lean ];
   };
   nativeBuildInputs = [ lean ];

@@ -41,6 +41,7 @@ import ConcreteSpecEvidence.ExecExamples
 import ConcreteSpecEvidence.Rules
 import ConcreteSpecEvidence.Slice1Source
 import ConcreteChecks.Conformance.Export
+import Concrete.CheckAnswer
 
 open ConcreteSpec.Core (PremiseId)
 open ConcreteSpec.Project
@@ -49,6 +50,10 @@ open ConcreteSpec.Core.ProjectRegistry (facts supported package function)
 
 private def expect (label : String) (condition : Bool) : IO Unit :=
   unless condition do throw (IO.userError s!"slice 1 driver control failed: {label}")
+
+/-- `expect` in a check run by `main`: a failed control is the check's verdict. -/
+private def expectCheck (label : String) (condition : Bool) : Concrete.CheckAnswer.Check Unit :=
+  Concrete.CheckAnswer.require condition s!"slice 1 driver control failed: {label}"
 
 private def premise : PremiseId := ⟨.stack, .package package ⟨⟨"stack"⟩⟩⟩
 
@@ -281,16 +286,16 @@ open ConcreteSpec.Core.Exec in
   | .ok r =>
     expect "a pinned manifest selects the supported version"
       (r.version == ConcreteSpec.Project.supportedLanguage)
-    let digest := Concrete.Artifact.digest .manifest 0 "language-rules-version = \"0.1\"\n".toUTF8
+    let digest := Concrete.Evidence.Digest.sha .manifest "language-rules-version = \"0.1\"\n".toUTF8
     expect "a pinned manifest records the digest of its exact bytes"
       (match digest with
-        | some d => r.identity == Project.ManifestIdentity.present d.bytes
+        | some d => r.identity == Project.ManifestIdentity.present d
         | none => false)
   | .error _ => expect "a pinned manifest resolves" false
   IO.FS.writeFile path "language-rules-version = \"0.1\"\n[policy]\n[assumptions]\n"
   match ← Project.checkInvocation path with
-  | .error (.schema (.unknown (.table ["policy"]) _)) => pure ()
-  | _ => expect "the policy table is unknown in slice 0" false
+  | .error (.schema (.unknown (.table ["assumptions"]) _)) => pure ()
+  | _ => expect "the assumptions table is unknown in slice 0" false
   IO.FS.writeFile path "[policy]\n[assumptions]\n"
   match ← Project.checkInvocation path with
   | .error (.languagePin .missing _) => pure ()
@@ -343,19 +348,31 @@ open ConcreteSpec.Core.Exec in
   let selected := fun (manifest : Option ByteArray) =>
     match Project.resolve manifest with
     | .ok r =>
-      some (r.version, Concrete.Driver.productionProfile .lcb .x86_64Linux (Concrete.Driver.ssaWorkOf r.settings))
+      some (r.version, Concrete.Driver.productionProfile .lcb .x86_64Linux
+        (Concrete.Driver.ssaWorkOf r.settings), Concrete.Driver.imageStackBytesOf r.settings)
     | .error _ => none
   let standalone := selected none
-  expect "single-file mode selects the supported version and the default limit"
+  expect "single-file mode selects the supported version and the default limits"
     (standalone.map (·.1) == some ConcreteSpec.Project.supportedLanguage &&
-      standalone.map (·.2.maxSSAWork) == some 64000000)
-  for text in [pin, pin ++ "[budgets]\n", pin ++ "budgets = {}\n", key ++ "64000000\n"] do
+      standalone.map (·.2.1.maxSSAWork) == some 64000000 &&
+      standalone.map (·.2.1.maxImageStackBytes) == some 8388608 &&
+      standalone.map (·.2.2) == some 8388608)
+  for text in [pin, pin ++ "[budgets]\n", pin ++ "budgets = {}\n", key ++ "64000000\n",
+      pin ++ "[policy]\n", pin ++ "policy = {}\n", pin ++ "[policy]\nmax-stack-bytes = 8388608\n"] do
     let chosen := selected (some text.toUTF8)
     expect s!"{repr text} selects the single-file version and profile"
       (chosen.isSome && chosen.map (·.1) == standalone.map (·.1) &&
-        chosen.map (·.2.maxSSAWork) == standalone.map (·.2.maxSSAWork) &&
-        chosen.map (·.2.maxBIRSlots) == standalone.map (·.2.maxBIRSlots) &&
-        chosen.map (·.2.maxImageStackBytes) == standalone.map (·.2.maxImageStackBytes))
+        chosen.map (·.2.1.maxSSAWork) == standalone.map (·.2.1.maxSSAWork) &&
+        chosen.map (·.2.1.maxBIRSlots) == standalone.map (·.2.1.maxBIRSlots) &&
+        chosen.map (·.2.1.maxImageStackBytes) == standalone.map (·.2.1.maxImageStackBytes) &&
+        chosen.map (·.2.2) == standalone.map (·.2.2))
+  -- Under the 2026-12-09 interim ruling, a custom `[policy] max-stack-bytes` updates
+  -- `Driver.imageStackBytesOf` while keeping `productionProfile.maxImageStackBytes` at 8 MiB
+  -- so `P_image_stack` is never instantiated with the user's policy budget.
+  let smallStack := selected (some (pin ++ "[policy]\nmax-stack-bytes = 32\n").toUTF8)
+  expect "custom policy.max-stack-bytes = 32 does not overwrite productionProfile.maxImageStackBytes (8 MiB)"
+    (smallStack.map (·.2.2) == some 32 &&
+      smallStack.map (·.2.1.maxImageStackBytes) == some 8388608)
   -- Every TOML string form of the canonical text is the pin.
   for quoted in ["'0.1'", "\"\"\"0.1\"\"\"", "'''0.1'''", "\"\\u0030.1\""] do
     expect s!"the pin {quoted} selects the supported version"
@@ -582,11 +599,47 @@ open ConcreteSpec.Core.Exec in
   | some (.schema (.ssaWorkTicks (.integer 0) span)) =>
     expect "an inline value is cited at its value" (span == ⟨pin.utf8ByteSize + 29, pin.utf8ByteSize + 30⟩)
   | _ => expect "an out-of-range inline value is refused" false
-  -- Every reserved table is refused as unknown in every TOML form until a version defines it, and
-  -- so is the policy table at the compiler's stage (`Manifest.schemaV0_1`, which admits no key).
+  -- `[policy] max-stack-bytes` (Amendment 2026-12-06): accepted in header, dotted-key, and inline
+  -- forms across the full TOML integer range 1..9223372036854775807; out-of-range and wrong types
+  -- fail as MANIFEST-VALUE citing MaxStackBytesAccepted@1; unknown policy keys and aliases fail
+  -- as MANIFEST-KEY citing SchemaItemKnown@4; 0.2 pin + `[policy] no-alloc = true` returns MANIFEST-PIN.
+  let stackBytesOf (text : String) : Option Nat :=
+    match resolved text with
+    | .ok r => r.settings.maxStackBytes
+    | .error _ => none
+  let policyKey := pin ++ "[policy]\nmax-stack-bytes = "
+  expect "accepts least max-stack-bytes" (stackBytesOf (policyKey ++ "1\n") == some 1)
+  expect "accepts 64-bit ceiling max-stack-bytes"
+    (stackBytesOf (policyKey ++ "9223372036854775807\n") == some 9223372036854775807)
+  for text in [policyKey ++ "4096\n", pin ++ "policy.max-stack-bytes = 4_096\n",
+      pin ++ "policy = { max-stack-bytes = 0x1000 }\n"] do
+    expect s!"{repr text} selects max-stack-bytes 4096" (stackBytesOf text == some 4096)
+  for bad in ["0", "-1", "9223372036854775808", "\"4096\"", "1.5", "true"] do
+    match refusal (policyKey ++ bad ++ "\n") with
+    | some e@(.schema (.maxStackBytes _ span)) =>
+      expect s!"policy.max-stack-bytes = {bad} refused at whole value"
+        (span == ⟨policyKey.utf8ByteSize, policyKey.utf8ByteSize + bad.utf8ByteSize⟩)
+      expect s!"policy.max-stack-bytes = {bad} cites Manifest.MaxStackBytesAccepted@1"
+        ((render e).startsWith "MANIFEST-VALUE: Concrete.toml: `policy.max-stack-bytes` must be an integer from 1 to 9,223,372,036,854,775,807" &&
+          ((render e).splitOn "[rule ConcreteSpec.Project.Manifest.MaxStackBytesAccepted@1, Concrete.toml").length > 1)
+    | _ => expect s!"policy.max-stack-bytes = {bad} refused as MANIFEST-VALUE" false
+  for badPolicy in [pin ++ "[policy]\nno-alloc = true\n", pin ++ "[policy]\nmax_stack_bytes = 4096\n",
+      pin ++ "policy.no-alloc = true\n"] do
+    match refusal badPolicy with
+    | some e@(.schema (.unknown (.key _) _)) =>
+      expect s!"{repr badPolicy} cites SchemaItemKnown@4"
+        (((render e).splitOn "SchemaItemKnown@4").length > 1)
+    | _ => expect s!"{repr badPolicy} refused as MANIFEST-KEY" false
+  match refusal (pin ++ "[[policy]]\n") with
+  | some (.schema (.unknown (.arrayTable ["policy"]) _)) => pure ()
+  | _ => expect "[[policy]] refused as unknown array of tables" false
+  match refusal "language-rules-version = \"0.2\"\n[policy]\nno-alloc = true\n" with
+  | some (.languagePin (.unsupported ⟨0, 2⟩ ⟨0, 1⟩) ⟨25, 30⟩) => pure ()
+  | _ => expect "0.2 pin with [policy] no-alloc = true returns MANIFEST-PIN" false
+  -- Every remaining reserved table is refused as unknown in every TOML form until a version defines it.
   expect "the reserved tables" (Manifest.reservedTables ==
     ["assumptions", "package", "dependencies", "workspace", "tool"])
-  for table in "policy" :: Manifest.reservedTables do
+  for table in Manifest.reservedTables do
     match refusal (pin ++ s!"[{table}]\n") with
     | some e@(.schema (.unknown (.table [t]) _)) =>
       expect s!"[{table}] names the unknown table"
@@ -689,16 +742,16 @@ private def decodeSlice1 (text : String) :
   Project.Manifest.decodeWith Project.Manifest.schemaV0_1Slice1 (pinLine ++ text)
 
 private def decodesTo (label text : String) (clauses : List Project.Clause) (stack : Option Nat) :
-    IO Unit :=
+    Concrete.CheckAnswer.Check Unit :=
   match decodeSlice1 text with
   | .ok settings =>
-    expect s!"{label}: decoded clauses and stack budget"
+    expectCheck s!"{label}: decoded clauses and stack budget"
       (settings.clauses == clauses && settings.maxStackBytes == stack &&
         settings.pin.isSome && settings.ssaWorkTicks.isNone)
-  | .error _ => expect s!"{label} is accepted" false
+  | .error _ => expectCheck s!"{label} is accepted" false
 
 /-- `text` is refused citing `item` at `[start, stop)` of the text after the pin. -/
-private def refusedAt (label text : String) (error : Project.Manifest.SchemaError) : IO Unit :=
+private def refusedAt (label text : String) (error : Project.Manifest.SchemaError) : Concrete.CheckAnswer.Check Unit :=
   match decodeSlice1 text with
   | .error (.schema found) =>
     let base := pinLine.utf8ByteSize
@@ -707,10 +760,10 @@ private def refusedAt (label text : String) (error : Project.Manifest.SchemaErro
       | .clauseValue key value span => .clauseValue key value ⟨span.start + base, span.stop + base⟩
       | .maxStackBytes value span => .maxStackBytes value ⟨span.start + base, span.stop + base⟩
       | other => other
-    expect s!"{label}: the expected refusal at its span" (found == shifted)
-  | _ => expect s!"{label} is refused by the schema" false
+    expectCheck s!"{label}: the expected refusal at its span" (found == shifted)
+  | _ => expectCheck s!"{label} is refused by the schema" false
 
-private def checkPolicyDecoder : IO Unit := do
+private def checkPolicyDecoder : Concrete.CheckAnswer.Check Unit := do
   decodesTo "no policy table" "" [] none
   decodesTo "an empty policy table" "[policy]\n" [] none
   decodesTo "every clause false" "[policy]\nno-alloc = false\nno-blocking = false\n\
@@ -758,26 +811,27 @@ private def checkPolicyDecoder : IO Unit := do
   refusedAt "an alias key" "[policy]\nno_alloc = true\n" (.unknown (.key ["policy", "no_alloc"]) ⟨9, 17⟩)
   refusedAt "an unknown key" "[policy]\npredictable = true\n"
     (.unknown (.key ["policy", "predictable"]) ⟨9, 20⟩)
-  -- The stages: slice 0's closure admits the budget alone, and the compiler's stage nothing.
-  let closure := Project.Manifest.decodeWith (Project.Manifest.schemaV0_1At [.maxStackBytes])
-  expect "slice 0's closure stage admits the budget"
+  -- The stages: the compiler's (`schemaV0_1`, slice 0's closure) admits the budget alone, and the
+  -- stage that admits no key refuses the policy table, as revision 3 did.
+  let closure := Project.Manifest.decodeWith Project.Manifest.schemaV0_1
+  expectCheck "the compiler's stage admits the budget"
     (match closure (pinLine ++ "[policy]\nmax-stack-bytes = 5\n") with
      | .ok settings => settings.maxStackBytes == some 5 && settings.clauses.isEmpty
      | .error _ => false)
-  expect "slice 0's closure stage refuses a clause key as unknown"
+  expectCheck "the compiler's stage refuses a clause key as unknown"
     (match closure (pinLine ++ "[policy]\nno-alloc = true\n") with
      | .error (.schema (.unknown (.key ["policy", "no-alloc"]) _)) => true
      | _ => false)
-  expect "the compiler's stage refuses the policy table as unknown"
-    (match Project.Manifest.decodeWith Project.Manifest.schemaV0_1 (pinLine ++ "[policy]\n") with
+  expectCheck "the stage that admits no key refuses the policy table as unknown"
+    (match Project.Manifest.decodeWith (Project.Manifest.schemaV0_1At []) (pinLine ++ "[policy]\n") with
      | .error (.schema (.unknown (.table ["policy"]) _)) => true
      | _ => false)
   -- The compiler renders the policy value refusals it will report once it selects slice 1's stage.
-  expect "a clause value refusal is MANIFEST-VALUE citing its rule"
+  expectCheck "a clause value refusal is MANIFEST-VALUE citing its rule"
     ((Concrete.Refusal.manifest (.schema (.clauseValue .noAlloc (.integer 1) ⟨0, 1⟩))).render.startsWith
       "MANIFEST-VALUE: Concrete.toml: `policy.no-alloc` must be a boolean, found 1 \
         [rule ConcreteSpec.Project.Manifest.PolicyClauseValueAccepted@1")
-  expect "a budget refusal is MANIFEST-VALUE citing its rule"
+  expectCheck "a budget refusal is MANIFEST-VALUE citing its rule"
     ((Concrete.Refusal.manifest (.schema (.maxStackBytes (.integer 0) ⟨0, 1⟩))).render.startsWith
       "MANIFEST-VALUE: Concrete.toml: `policy.max-stack-bytes` must be an integer from 1 to \
         9,223,372,036,854,775,807, found 0 [rule ConcreteSpec.Project.Manifest.MaxStackBytesAccepted@1")
@@ -827,25 +881,25 @@ private def atSpan (text : ConcreteSpec.Core.SourceText) (input : Concrete.Stage
     span.stop == expected.stop && span.line == text.lineAt expected.start &&
     span.column == text.columnAt expected.start
 
-private def checkOrderControl (source : Slice1Source.Result) (out : Surface1.Elaborated) : IO Unit := do
-  let some swapped := swapFirstOperands out | throw (IO.userError "missing arithmetic temporaries")
-  let lhs :: rhs :: _ := out.origins | throw (IO.userError "missing arithmetic origins")
-  expect "order control original agrees at first operator" (agrees source out)
-  expect "order control still overflows, at the right operator"
+private def checkOrderControl (source : Slice1Source.Result) (out : Surface1.Elaborated) : Concrete.CheckAnswer.Check Unit := do
+  let some swapped := swapFirstOperands out | Concrete.CheckAnswer.fail ("missing arithmetic temporaries")
+  let lhs :: rhs :: _ := out.origins | Concrete.CheckAnswer.fail ("missing arithmetic origins")
+  expectCheck "order control original agrees at first operator" (agrees source out)
+  expectCheck "order control still overflows, at the right operator"
     (decide (coreOutcome swapped = .done (.trapped .overflow ⟨0⟩) ∧
       swapped.sites.lookup ⟨0⟩ = some rhs ∧ lhs ≠ rhs))
-  expect "swapped order refused by the located comparison" (!agrees source swapped)
+  expectCheck "swapped order refused by the located comparison" (!agrees source swapped)
 
 /-- Without its first consumption, the use-after-move program's Core runs to its base's return. -/
 private def checkMoveControl (source : Slice1Source.Result) (out : Surface1.Elaborated)
-    (status : Nat) : IO Unit := do
-  let some skipped := dropFirstConsumption out | throw (IO.userError "missing consuming destructure")
-  expect "move control original agrees" (agreesOutcome source out.sites (coreOutcome out))
-  expect "omitting move consumption lets Core reach the base's return"
+    (status : Nat) : Concrete.CheckAnswer.Check Unit := do
+  let some skipped := dropFirstConsumption out | Concrete.CheckAnswer.fail ("missing consuming destructure")
+  expectCheck "move control original agrees" (agreesOutcome source out.sites (coreOutcome out))
+  expectCheck "omitting move consumption lets Core reach the base's return"
     (match skipped with
      | .done (.returned value) => value.val == status
      | _ => false)
-  expect "dropped consumption refused by the same comparison" (!agreesOutcome source out.sites skipped)
+  expectCheck "dropped consumption refused by the same comparison" (!agreesOutcome source out.sites skipped)
 
 /-- The reference driver's located Core refusal (`Reference.slice1OperationRefusal`, which locates
 unproven additions and moved reads) is the expected Core refusal (position, locus and reason, with
@@ -853,18 +907,18 @@ its binding identity) and agrees with the case's rule and location; a planted wr
 planted wrong binding identity do not. -/
 private def checkReferenceRefusal (text : ConcreteSpec.Core.SourceText) (input : Concrete.Stages.Input)
     (out : Surface1.Elaborated) (rule : RuleId) (primary : Conformance.Span) (position : Nat)
-    (locus : ConcreteSpec.Admission.Locus) (reason : ConcreteSpec.Admission.Reason) : IO Unit := do
+    (locus : ConcreteSpec.Admission.Locus) (reason : ConcreteSpec.Admission.Reason) : Concrete.CheckAnswer.Check Unit := do
   let some cause@(.core _ _ _ refusal) := Reference.slice1OperationRefusal out
-    | throw (IO.userError "expected the reference driver's located Core refusal")
-  expect "reference refusal Core position, locus and reason" (decide (refusal = .atPosition position locus reason))
+    | Concrete.CheckAnswer.fail ("expected the reference driver's located Core refusal")
+  expectCheck "reference refusal Core position, locus and reason" (decide (refusal = .atPosition position locus reason))
   if let .movedBinding binding := reason then
-    expect "planted wrong binding identity refused"
+    expectCheck "planted wrong binding identity refused"
       (!decide (refusal = .atPosition position locus (.movedBinding ⟨binding.id + 1⟩)))
-  expect "planted wrong Core position refused"
+  expectCheck "planted wrong Core position refused"
     (!decide (refusal = .atPosition (position + 1) locus reason))
-  expect "reference refusal rule and revision" (decide (cause.rule = rule))
-  expect "reference refusal primary location" (atSpan text input cause.primary.surface primary)
-  expect "planted wrong primary location refused"
+  expectCheck "reference refusal rule and revision" (decide (cause.rule = rule))
+  expectCheck "reference refusal primary location" (atSpan text input cause.primary.surface primary)
+  expectCheck "planted wrong primary location refused"
     (!atSpan text input cause.primary.surface { primary with start := primary.start + 1 })
 
 /-- The compiler reference's run of an admitted case: the launcher executes the same Core, and its
@@ -872,86 +926,86 @@ observation is the expected exit or abort. -/
 private def checkReferenceRun (text : ConcreteSpec.Core.SourceText) (input : Concrete.Stages.Input)
     (parsed : ParsedSource input)
     (out : Surface1.Elaborated) (lowered : Surface1.elaborateChecked parsed.ast = .ok out)
-    (expected : Conformance.Expectation) (reference : Option ReferenceExpect) : IO Unit := do
+    (expected : Conformance.Expectation) (reference : Option ReferenceExpect) : Concrete.CheckAnswer.Check Unit := do
   if hc : ConcreteSpec.check out.core = true then
     have helab : Surface1.elaborate parsed.ast = some out := congrArg Except.toOption lowered
     have _admission := admitted parsed out helab hc
     pure ()
-  else throw (IO.userError "expected admission")
+  else Concrete.CheckAnswer.fail ("expected admission")
   let some component := Reference.Component.ofChecked out.core
-    | throw (IO.userError "reference launcher refused admission")
+    | Concrete.CheckAnswer.fail ("reference launcher refused admission")
   let launcher : Reference.Launcher := ⟨component⟩
   let observed := launcher.run (out.resolveSite input.file.path) (out.core.body.length + 1)
-  expect "reference driver executes the same Core" (decide (observed.outcome = coreOutcome out))
+  expectCheck "reference driver executes the same Core" (decide (observed.outcome = coreOutcome out))
   match expected with
   | .returns status =>
-    expect "normal exit observation"
+    expectCheck "normal exit observation"
       (match observed.observation with
        | some (.returned code stderr) => code.toNat == status && stderr.isEmpty
        | _ => false)
   | .aborts call =>
     let some (.abort site) := reference
-      | throw (IO.userError "an aborting case needs its expected site")
+      | Concrete.CheckAnswer.fail ("an aborting case needs its expected site")
     let line := text.lineAt call.start
     let column := text.columnAt call.start
-    expect "explicit abort observation at the expected site"
+    expectCheck "explicit abort observation at the expected site"
       (match observed.observation with
        | some (.trapped 134 .abort observedSite _) => observedSite.id == ⟨site⟩
        | _ => false)
     let some result := Surface1.processResult input.file.path out observed.outcome
-      | throw (IO.userError "reference abort result has no site")
-    expect "abort process result"
+      | Concrete.CheckAnswer.fail ("reference abort result has no site")
+    expectCheck "abort process result"
       (result.status == 134 && result.stdout.isEmpty &&
         result.stderr.data ==
           s!"concrete: trap: abort at {sourcePath}:{line}:{column} (site {site})\n".toUTF8.data)
-  | .refused .. => throw (IO.userError "an admitted case expects a refusal")
+  | .refused .. => Concrete.CheckAnswer.fail ("an admitted case expects a refusal")
 
 /-- Run one case: the Lean semantics' verdict (`Case.holds` through the registered front end), then
 the compiler reference's agreement where it applies. -/
-private def runCase (c : Conformance.Case) : IO Unit := do
-  expect "the Lean semantics gives the expected outcome" (c.holds frontEnd)
+private def runCase (c : Conformance.Case) : Concrete.CheckAnswer.Check Unit := do
+  expectCheck "the Lean semantics gives the expected outcome" (c.holds frontEnd)
   if let .refused rule kind primary related := c.expect then
     let shifted := { primary with start := primary.start + 1 }
-    expect "a planted wrong primary location does not hold"
+    expectCheck "a planted wrong primary location does not hold"
       (!{ c with expect := .refused rule kind shifted related }.holds frontEnd)
-    expect "a planted wrong refusal kind does not hold"
+    expectCheck "a planted wrong refusal kind does not hold"
       (!{ c with expect := .refused rule (kind ++ "-planted") primary related }.holds frontEnd)
   if let some policy := c.policy then
-    expect "a planted extra clause does not hold"
+    expectCheck "a planted extra clause does not hold"
       (!{ c with policy := some { policy with clauses := policy.clauses ++ [ConcreteSpec.Project.Clause.noAlloc] } }.holds frontEnd)
-    expect "a planted wrong stack budget does not hold"
+    expectCheck "a planted wrong stack budget does not hold"
       (!{ c with policy := some { policy with maxStackBytes := some (policy.maxStackBytes.getD 0 + 1) } }.holds frontEnd)
-    expect "a missing expected policy does not hold" (!{ c with policy := none }.holds frontEnd)
+    expectCheck "a missing expected policy does not hold" (!{ c with policy := none }.holds frontEnd)
   if c.manifest.isSome && c.policy.isNone && c.refusedRule?.isSome then
-    expect "a planted policy on a refused manifest does not hold"
+    expectCheck "a planted policy on a refused manifest does not hold"
       (!{ c with policy := some ⟨[], none⟩ }.holds frontEnd)
   if let some manifest := c.manifest then
     if (Conformance.decodeManifest manifest).toBool = false then return
-  let some input := load c.source | throw (IO.userError "source could not be loaded")
-  let some parsed := parse input | throw (IO.userError "registered front end refused source")
+  let some input := load c.source | Concrete.CheckAnswer.fail ("source could not be loaded")
+  let some parsed := parse input | Concrete.CheckAnswer.fail ("registered front end refused source")
   match hl : Surface1.elaborateChecked parsed.ast with
   | .error _ =>
-    expect "only a preparation refusal stops elaboration"
+    expectCheck "only a preparation refusal stops elaboration"
       (match c.expect with
        | .refused rule .. => rule.val == Surface1.structDeclaredRule
        | _ => false)
   | .ok out =>
     let source := Slice1Source.run parsed.ast
-    expect "source agrees with Core execution" (agrees source out)
+    expectCheck "source agrees with Core execution" (agrees source out)
     let text := Conformance.sourceText c.source
     match c.expect with
     | .refused rule kind primary _ =>
       -- The reference driver locates unproven additions and moved reads.
       if kind == "addition-overflow-unproven" || kind == "moved-binding" then
         let some (.refusal position locus reason) := referenceExpect? c.id
-          | throw (IO.userError "a reference-located refusal needs its expected Core refusal")
+          | Concrete.CheckAnswer.fail ("a reference-located refusal needs its expected Core refusal")
         checkReferenceRefusal text input out rule.val primary position locus reason
       if c.id == "first-overflow" then checkOrderControl source out
       if c.id == "use-after-move" then
-        expect "source observes the consumed slot" (decide (source = .stuck .movedRead))
+        expectCheck "source observes the consumed slot" (decide (source = .stuck .movedRead))
         let some base := c.base.bind fun id => Conformance.Slice1.suite.cases.find? (·.id == id)
-          | throw (IO.userError "use-after-move has no base case")
-        let .returns status := base.expect | throw (IO.userError "the base case does not return")
+          | Concrete.CheckAnswer.fail ("use-after-move has no base case")
+        let .returns status := base.expect | Concrete.CheckAnswer.fail ("the base case does not return")
         checkMoveControl source out status
     | expected => checkReferenceRun text input parsed out hl expected (referenceExpect? c.id)
 
@@ -959,12 +1013,12 @@ private def runCase (c : Conformance.Case) : IO Unit := do
 checked-in text and must be refused. Boundary controls make the same policy edit with a list or
 budget the manifest decoder gives, or the same span edit ending at the fixture's last byte, and
 must be read, so each refusal is the property it names. -/
-private def checkDecoderRefusals (text : String) : IO Unit := do
-  let refused (label : String) (edited : String) : IO Unit := do
-    expect s!"{label}: the edit changes the text" (edited != text)
-    expect s!"{label} is refused" (ConcreteChecks.Conformance.decode edited).toBool.not
+private def checkDecoderRefusals (text : String) : Concrete.CheckAnswer.Check Unit := do
+  let refused (label : String) (edited : String) : Concrete.CheckAnswer.Check Unit := do
+    expectCheck s!"{label}: the edit changes the text" (edited != text)
+    expectCheck s!"{label} is refused" (ConcreteChecks.Conformance.decode edited).toBool.not
   let lines := text.splitOn "\n"
-  let some first := lines[1]? | throw (IO.userError "the suite has no case record")
+  let some first := lines[1]? | Concrete.CheckAnswer.fail ("the suite has no case record")
   let replaceFirst (line : String) : String :=
     "\n".intercalate (lines.set 1 line)
   -- A duplicate key: the parser keeps one, so only the canonical-form check sees it.
@@ -974,7 +1028,7 @@ private def checkDecoderRefusals (text : String) : IO Unit := do
   refused "an unknown policy clause"
     (text.replace "\"policy\":{\"clauses\":[]" "\"policy\":{\"clauses\":[\"no-alloc-planted\"]")
   -- Metadata this reader does not read: each edits one header field.
-  let some header := lines[0]? | throw (IO.userError "the suite has no header")
+  let some header := lines[0]? | Concrete.CheckAnswer.fail ("the suite has no header")
   let replaceHeader (old new : String) : String :=
     "\n".intercalate (lines.set 0 (header.replace old new))
   refused "an unsupported suite schema"
@@ -988,9 +1042,9 @@ private def checkDecoderRefusals (text : String) : IO Unit := do
   let budget := "\"policy\":{\"clauses\":[],\"max_stack_bytes\":8388608}"
   let policy (clauses : String) (bytes : String) : String :=
     text.replace budget s!"\"policy\":\{\"clauses\":[{clauses}],\"max_stack_bytes\":{bytes}}"
-  let accepted (label : String) (edited : String) : IO Unit := do
-    expect s!"{label}: the edit changes the text" (edited != text)
-    expect s!"{label} is read" (ConcreteChecks.Conformance.decode edited).toBool
+  let accepted (label : String) (edited : String) : Concrete.CheckAnswer.Check Unit := do
+    expectCheck s!"{label}: the edit changes the text" (edited != text)
+    expectCheck s!"{label} is read" (ConcreteChecks.Conformance.decode edited).toBool
   accepted "two distinct clauses in key order" (policy "\"no-alloc\",\"no-blocking\"" "8388608")
   accepted "the stack budget ceiling" (policy "" "9223372036854775807")
   accepted "the least stack budget" (policy "" "1")
@@ -1001,15 +1055,15 @@ private def checkDecoderRefusals (text : String) : IO Unit := do
   -- Suite structure (`Suite.wellFormed`), each refusal checked by its message: renaming one
   -- mutant to a sibling's id duplicates it and keeps both one-line edits of their base, and a
   -- span is accepted ending at its fixture's last byte.
-  let refusedFor (label fragment : String) (edited : String) : IO Unit := do
-    expect s!"{label}: the edit changes the text" (edited != text)
+  let refusedFor (label fragment : String) (edited : String) : Concrete.CheckAnswer.Check Unit := do
+    expectCheck s!"{label}: the edit changes the text" (edited != text)
     match ConcreteChecks.Conformance.decode edited with
     | .error message =>
-      expect s!"{label} is refused as {fragment}, not: {message}" (message.contains fragment)
-    | .ok _ => expect s!"{label} is refused" false
-  let caseLine (id : String) : IO String := do
+      expectCheck s!"{label} is refused as {fragment}, not: {message}" (message.contains fragment)
+    | .ok _ => expectCheck s!"{label} is refused" false
+  let caseLine (id : String) : Concrete.CheckAnswer.Check String := do
     let some line := lines.find? (·.contains s!"\"id\":\"{id}\"")
-      | throw (IO.userError s!"the {id} record is missing")
+      | Concrete.CheckAnswer.fail (s!"the {id} record is missing")
     return line
   let replaceLine (old new : String) : String :=
     "\n".intercalate (lines.map fun line => if line == old then new else line)
@@ -1017,7 +1071,7 @@ private def checkDecoderRefusals (text : String) : IO Unit := do
   refusedFor "a case id listed twice" "listed twice"
     (replaceLine zero (zero.replace "\"id\":\"stack-budget-zero\"" "\"id\":\"policy-alias\""))
   let some overflow := Conformance.Slice1.cases.find? (·.id == "overflow")
-    | throw (IO.userError "the overflow case is missing")
+    | Concrete.CheckAnswer.fail ("the overflow case is missing")
   let overflowLine ← caseLine "overflow"
   let primary := "\"primary\":{\"file\":\"main.con\",\"start\":31,\"stop\":32}"
   let primaryTo (span : String) : String :=
@@ -1041,7 +1095,7 @@ private def checkDecoderRefusals (text : String) : IO Unit := do
     (replaceLine overflowLine (overflowLine.replace "\"policy\":null"
       "\"policy\":{\"clauses\":[],\"max_stack_bytes\":null}"))
   -- A record's rules are its case's `Suite.exercised`: the same rule listed twice is refused.
-  let some rule := overflow.refusedRule? | throw (IO.userError "the overflow case is not refused")
+  let some rule := overflow.refusedRule? | Concrete.CheckAnswer.fail ("the overflow case is not refused")
   let listed := (ConcreteChecks.Conformance.ruleJson rule).compress
   refusedFor "a rule listed twice" "not the rules it exercises"
     (replaceLine overflowLine
@@ -1052,10 +1106,10 @@ private def checkDecoderRefusals (text : String) : IO Unit := do
     Lean.Json.mkObj [("file", "main.con"), ("start", start), ("stop", stop)]
   match ConcreteChecks.Conformance.decodeSpan (span 32 31) with
   | .error message =>
-    expect s!"a reversed span is refused for its order, not: {message}"
+    expectCheck s!"a reversed span is refused for its order, not: {message}"
       (message.contains "after it stops")
-  | .ok _ => expect "a reversed span is refused" false
-  expect "an empty span is read" (ConcreteChecks.Conformance.decodeSpan (span 32 32)).toBool
+  | .ok _ => expectCheck "a reversed span is refused" false
+  expectCheck "an empty span is read" (ConcreteChecks.Conformance.decodeSpan (span 32 32)).toBool
   -- A listed rule's registration, by the case reader alone: the whole-suite check that a record
   -- lists the rules its case exercises also refuses an unregistered revision, so only reading the
   -- record directly isolates `decodeCase`'s own check. Only the `rules` list is edited; the
@@ -1063,42 +1117,44 @@ private def checkDecoderRefusals (text : String) : IO Unit := do
   let unregistered := (ConcreteChecks.Conformance.ruleJson { rule with rev := 99 }).compress
   let caseRecord (line : String) := Lean.Json.parse line >>= ConcreteChecks.Conformance.decodeCase
   let edited := overflowLine.replace s!"\"rules\":[{listed}]" s!"\"rules\":[{unregistered}]"
-  expect "the unregistered-rule edit changes only the rules list"
+  expectCheck "the unregistered-rule edit changes only the rules list"
     (edited != overflowLine && edited.replace unregistered listed == overflowLine)
-  expect s!"{rule.name}@99 is unregistered" (ConcreteSpec.Core.validateRule { rule with rev := 99 }).isNone
+  expectCheck s!"{rule.name}@99 is unregistered" (ConcreteSpec.Core.validateRule { rule with rev := 99 }).isNone
   match caseRecord edited with
   | .error message =>
-    expect s!"an unregistered listed rule is refused for its registration, not: {message}"
+    expectCheck s!"an unregistered listed rule is refused for its registration, not: {message}"
       (message.contains "unregistered rule")
-  | .ok _ => expect "an unregistered listed rule is refused" false
-  expect "the unedited record is read" (caseRecord overflowLine).toBool
+  | .ok _ => expectCheck "an unregistered listed rule is refused" false
+  expectCheck "the unedited record is read" (caseRecord overflowLine).toBool
 
 /-- The rules a list of executed cases' refusals cite. -/
 private def cited (cases : List Conformance.Case) : List RuleId :=
   (Conformance.Suite.refusedRules ⟨1, cases⟩)
 
-def run : IO Unit := do
+def run : Concrete.CheckAnswer.Check Unit := do
   let text ← IO.FS.readFile suitePath
-  expect "tests/slice1/conformance.jsonl is the export of the Lean suite \
+  expectCheck "tests/slice1/conformance.jsonl is the export of the Lean suite \
     (regenerate: lake env lean --run scripts/spec/conformance.lean tests/slice1/conformance.jsonl)"
     (text == ConcreteChecks.Conformance.render Conformance.Slice1.suite)
-  let (header, records) ← IO.ofExcept (ConcreteChecks.Conformance.decode text)
+  let (header, records) ← match ConcreteChecks.Conformance.decode text with
+    | .ok decoded => pure decoded
+    | .error why => Concrete.CheckAnswer.fail s!"tests/slice1/conformance.jsonl does not decode: {why}"
   let spec := ConcreteSpec.Core.specVersion
-  expect "suite header" (header == ⟨Conformance.suiteSchema, s!"{spec.major}.{spec.minor}",
+  expectCheck "suite header" (header == ⟨Conformance.suiteSchema, s!"{spec.major}.{spec.minor}",
     ConcreteSpec.Project.supportedLanguage.canonical, 1, Conformance.Slice1.suite.cases.length⟩)
   let cases := records.map (·.case)
-  expect "the published cases are the Lean suite's" (cases == Conformance.Slice1.suite.cases)
+  expectCheck "the published cases are the Lean suite's" (cases == Conformance.Slice1.suite.cases)
   for record in records do
     try runCase record.case
-    catch err => throw (IO.userError s!"{record.case.id}: {err}")
+    catch err => Concrete.CheckAnswer.fail (s!"{record.case.id}: {err}")
   -- Every case ran and held, so each refused case's rule was cited by an executed refusal.
-  expect "every slice 1 rule is exercised" (Conformance.slice1Missing (cited cases) == [])
+  expectCheck "every slice 1 rule is exercised" (Conformance.slice1Missing (cited cases) == [])
   -- A removed exercise is reported: without its one case, the wildcard rule is missing.
-  expect "removing linear-wildcard leaves exactly WildcardPermitted@1 unexercised"
+  expectCheck "removing linear-wildcard leaves exactly WildcardPermitted@1 unexercised"
     (Conformance.slice1Missing (cited (cases.filter (·.id != "linear-wildcard"))) ==
       [⟨``ConcreteSpec.WildcardPermitted, 1⟩])
   -- Every independent reference expectation names a case that ran.
-  expect "every reference expectation names a suite case"
+  expectCheck "every reference expectation names a suite case"
     (referenceExpectations.all fun (id, _) => cases.any (·.id == id))
   checkPolicyDecoder
   checkDecoderRefusals text
@@ -1106,40 +1162,40 @@ def run : IO Unit := do
 
 end Slice1Corpus
 
-def main (args : List String) : IO Unit := do
-  let [dir] := args | throw (IO.userError "expected a scratch directory")
+def main (args : List String) : IO UInt32 := Concrete.CheckAnswer.check do
+  let [dir] := args | throwThe IO.Error (IO.userError "expected a scratch directory")
   let dir := System.FilePath.mk dir
   Slice1Corpus.run
   -- The split LLVM link inputs are the module bytes `concrete build` writes for each source.
   let host := (← IO.Process.run { cmd := "bash", args := #["scripts/checks/lib/slice0_native.sh", "target"] }).trimAscii.toString
   let some target := Concrete.Backend.LCB.Target.ofName host
-    | throw (IO.userError s!"native helper returned an unknown target: {host}")
+    | throwThe IO.Error (IO.userError s!"native helper returned an unknown target: {host}")
   let registered (route : Concrete.Interfaces.Route) (text : String) :
       Except Concrete.Refusal (Concrete.Interfaces.LLVMInput (productionProfile .llvm target Concrete.Driver.productionSSAWork)) :=
     loadRun .llvm (production (productionProfile .llvm target Concrete.Driver.productionSSAWork)) route "tests/slice0/sum.con" text.toUTF8
   let .ok good := registered .checked "fn main() -> u8 { return 20 + 22; }\n"
-    | throw (IO.userError "answer source refused")
+    | Concrete.CheckAnswer.fail ("answer source refused")
   let .ok trapping := registered .unchecked "// overflow control\nfn main() -> u8 {\nreturn 250 + 6;\n}\n"
-    | throw (IO.userError "trap control source refused")
-  expect "a refused source has no link inputs"
+    | Concrete.CheckAnswer.fail ("trap control source refused")
+  expectCheck "a refused source has no link inputs"
     (registered .checked "fn main() -> u8 { return 250 + 6; }\n").isOk.not
   -- A malformed BIR carrier gets no link inputs: the registered LLVM emitter refuses it for
   -- `BIR.WF`, while the run's own carrier (well formed, `Driver.carriers_bir_wf`) emits.
   let llvmPasses := production (productionProfile .llvm target Concrete.Driver.productionSSAWork)
   let .ok answerInput := Concrete.Stages.Input.load "tests/slice0/sum.con"
       "fn main() -> u8 { return 20 + 22; }\n".toUTF8
-    | throw (IO.userError "answer source did not load")
+    | Concrete.CheckAnswer.fail ("answer source did not load")
   let .ok carriers := carriers llvmPasses .checked answerInput.stageSource
-    | throw (IO.userError "answer source refused")
+    | Concrete.CheckAnswer.fail ("answer source refused")
   let emitLLVM := (Concrete.Interfaces.registry llvmPasses).emit.run
-  expect "the run's own BIR carrier emits" (emitLLVM carriers.bir).isOk
+  expectCheck "the run's own BIR carrier emits" (emitLLVM carriers.bir).isOk
   let refusedForWF (bir : Concrete.Interfaces.BIR _ (productionProfile .llvm target Concrete.Driver.productionSSAWork)) : Bool :=
     match emitLLVM bir with
     | .error (.invalidInput rule) => rule == ⟨``Concrete.Interfaces.BIR.WF, 1⟩
     | _ => false
-  expect "malformed BIR (no functions) cannot prepare link inputs"
+  expectCheck "malformed BIR (no functions) cannot prepare link inputs"
     (refusedForWF { carriers.bir with functions := [] })
-  expect "malformed BIR (no blocks) cannot prepare link inputs"
+  expectCheck "malformed BIR (no blocks) cannot prepare link inputs"
     (refusedForWF { carriers.bir with functions := List.map (fun (fn, locals, graph) =>
       (fn, locals, ({ graph with blocks := #[] } :
         Concrete.Interfaces.BIRGraph (Concrete.Interfaces.sliceLoweringLanguage ConcreteSpec.StageInterface.slice0)))) carriers.bir.functions })
@@ -1150,13 +1206,13 @@ def main (args : List String) : IO Unit := do
   let binds (out : Concrete.Interfaces.LLVMInput (productionProfile .llvm target Concrete.Driver.productionSSAWork))
       (component launcher : ByteArray) : Bool :=
     out.bytesAt .component == component && out.bytesAt .launcher == launcher
-  expect "the written launcher and component bind to their output"
+  expectCheck "the written launcher and component bind to their output"
     (binds good (good.bytesAt .component) (good.bytesAt .launcher) &&
       binds trapping (trapping.bytesAt .component) (trapping.bytesAt .launcher))
   for out in [good, trapping] do
-    expect "planted launcher substitution"
+    expectCheck "planted launcher substitution"
       (!binds out (good.bytesAt .component) (trapping.bytesAt .launcher))
-    expect "planted component substitution"
+    expectCheck "planted component substitution"
       (!binds out (trapping.bytesAt .component) (good.bytesAt .launcher))
   for (name, inputs) in [("answer", good), ("trap", trapping)] do
     let dest := dir / name

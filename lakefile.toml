@@ -23,6 +23,16 @@ leanOptions = { autoImplicit = false }
 name = "ConcreteSpecEvidence"
 leanOptions = { autoImplicit = false }
 
+# The vendored DeepMind AArch64 ISA model (ROADMAP R-0754; owner, 2026-12-10): six files copied
+# unmodified from google-deepmind/code-verification (vendor/deepmind-arm64/PROVENANCE), built under
+# their own module names. Only the compiler imports them; scripts/proofs/trust_ban.sh pins this entry.
+[[lean_lib]]
+name = "Arm64"
+srcDir = "vendor/deepmind-arm64"
+globs = ["Arm64.Trusted.ISA.Syntax", "Arm64.Trusted.ISA.Decode", "Arm64.Trusted.ISA.Memory",
+  "Arm64.Trusted.ISA.State", "Arm64.Trusted.ISA.Float", "Arm64.Trusted.ISA.Eval"]
+leanOptions = { autoImplicit = false }
+
 # The compiler (ROADMAP B0, slice 0; provisional): Lean code importing ConcreteSpec. Root Concrete.lean;
 # design in Concrete/README.md.
 [[lean_lib]]

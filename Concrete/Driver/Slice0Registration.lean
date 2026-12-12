@@ -185,8 +185,10 @@ theorem cliClaims_build (first backend : BackendKind) (target : Backend.LCB.Targ
     (selectedSource : selectClaim cliClaims ⟨slice0, first, .checked⟩ (sourceProfile first)
       (cliClaim ⟨slice0, first, .checked⟩) = .ok src)
     (selected : selectClaim cliClaims ⟨slice0, backend, .checked⟩
-      ⟨productionProfile backend target ssaWork, rfl⟩ (cliClaim ⟨slice0, backend, .checked⟩) = .ok sel) :
-    (src.sourcePhase input).bind sel.finish = build backend target ssaWork input := by
+      ⟨productionProfile backend target ssaWork, rfl⟩
+      (cliClaim ⟨slice0, backend, .checked⟩) = .ok sel) :
+    (src.sourcePhase input).bind sel.finish =
+      build backend target ssaWork input := by
   rw [cliClaims_select] at selectedSource selected
   obtain rfl := Except.ok.inj selectedSource
   obtain rfl := Except.ok.inj selected

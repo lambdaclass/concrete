@@ -53,6 +53,12 @@ private def stage (raw : String) (target : Target) (root install : FilePath) : I
     for role in ["crt1", "crti", "crtn", "libc"] do
       let file ← relocate policy.sysroot destSysroot (← IO.ofExcept (platform.getObjVal? role))
       platformFields := platformFields.insert role file
+  | .armLinuxFreestanding _ =>
+    IO.FS.writeFile "staged-launcher" ""
+    let readelf ← relocateTool "readelf" (← IO.ofExcept (platform.getObjVal? "readelf"))
+    platformFields := platformFields.insert "readelf" readelf
+    let entry ← relocate policy.sysroot destSysroot (← IO.ofExcept (platform.getObjVal? "entry"))
+    platformFields := platformFields.insert "entry" entry
   | .armDarwin _ =>
     let launcher ← IO.ofExcept (platform.getObjVal? "launcher")
     let path : String ← IO.ofExcept (field launcher "path")

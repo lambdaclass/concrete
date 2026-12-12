@@ -4,3 +4,8 @@ tests/slice0/review/*.con -text
 tests/slice0/review/physical_eof.con whitespace=cr-at-eol
 tests/slice0/review/trap_byte_column.con whitespace=cr-at-eol
 tests/slice0/review/utf8_comment.con whitespace=cr-at-eol,-blank-at-eol
+# Committed native fixture images are binary goldens (R-0754 census).
+tests/golden/native_image/*/*.exe binary
+
+# Vendored upstream files are compared byte for byte with their recorded SHA-256 (R-0754).
+vendor/** -text

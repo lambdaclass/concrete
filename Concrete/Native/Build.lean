@@ -32,12 +32,79 @@ def selectionPlans (selection : Selection) (p : Policy) (stage : FilePath) :
     | none => pure []
   return llvm ++ lcb
 
+/-- The files one backend's plan publishes: its roots, its steps' outputs, its `sha256sum`
+inventory and its trace. -/
+def planNames (backend : String) (plan : Plan) : List String :=
+  plan.roots.map (fun (path, _) => path.toString) ++
+    (plan.steps.flatMap (fun step => step.outputs.map FilePath.toString)) ++
+    [s!"{backend}.link.sha256", s!"{backend}.trace"]
+
 /-- Outputs published for these plans, in addition to the shared premise receipt. -/
 def artifactNames (plans : List (String × Plan)) : Array String :=
-  (plans.flatMap fun (backend, plan) =>
-    plan.roots.map (fun (path, _) => path.toString) ++
-    (plan.steps.flatMap (fun step => step.outputs.map FilePath.toString)) ++
-    [s!"{backend}.link.sha256", s!"{backend}.trace"]).toArray.push "runtime-premises.txt"
+  (plans.flatMap fun (backend, plan) => planNames backend plan).toArray.push "runtime-premises.txt"
+
+private theorem llvmPlan_names {p : Policy} {cwd : FilePath} {profile : Interfaces.Profile}
+    {output : Interfaces.LLVMInput profile} {plan : Plan} (planned : llvmPlan p cwd output = .ok plan) :
+    planNames "llvm" plan = ["component.ll", "launcher.ll", "component.o", "launcher.o", "llvm.exe",
+      "llvm.link.sha256", "llvm.trace"] := by
+  unfold llvmPlan at planned
+  cases same : sameTarget p profile with
+  | error e => simp [same, bind, Except.bind] at planned
+  | ok u =>
+    simp only [same, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at planned
+    subst planned
+    rfl
+
+private theorem lcbPlanSelected_names {p : Policy} {cwd : FilePath} {profile : Interfaces.Profile}
+    {output : Interfaces.LCBInput profile}
+    {body : {body : String // Backend.EmitLCB.assemble output = .ok body}} {plan : Plan}
+    (planned : lcbPlanSelected p cwd output body = .ok plan) :
+    planNames "lcb" plan = ["lcb_body.s", "lcb_rt.ssa", "lcb_body.o", "lcb_rt.s", "lcb_rt.o",
+      "lcb.exe", "lcb.link.sha256", "lcb.trace"] := by
+  unfold lcbPlanSelected at planned
+  cases same : sameTarget p profile with
+  | error e => simp [same, bind, Except.bind] at planned
+  | ok u =>
+    simp only [same, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at planned
+    subst planned
+    rfl
+
+/-- **Every name a selection publishes is safe and distinct**, for every selection, policy, stage
+and output: the names `prepare` hands to publication (`artifactNames` of the selection's plans)
+are `Publication.SafeName`s, pairwise distinct, so publication's validation (`Publication.validate`)
+never refuses the compiler's own inventory. -/
+theorem selectionPlans_names_safe {selection : Selection} {p : Policy} {stage : FilePath}
+    {plans : List (String × Plan)} (planned : selectionPlans selection p stage = .ok plans) :
+    (artifactNames plans).toList.all Publication.SafeName = true ∧
+      (artifactNames plans).toList.Nodup := by
+  unfold selectionPlans at planned
+  rcases hl : selection.llvm with _ | output <;> rcases hc : selection.lcb with _ | ⟨output', body⟩ <;>
+    simp only [hl, hc, bind, Except.bind, pure, Except.pure] at planned
+  · cases planned; decide
+  · split at planned
+    · cases planned
+    · rename_i plan lcb
+      cases planned
+      simp only [artifactNames, List.nil_append, List.flatMap_cons, List.flatMap_nil, List.append_nil,
+        lcbPlanSelected_names lcb]
+      decide
+  · split at planned
+    · cases planned
+    · rename_i plan llvm
+      cases planned
+      simp only [artifactNames, List.append_nil, List.flatMap_cons, List.flatMap_nil, List.append_nil,
+        llvmPlan_names llvm]
+      decide
+  · split at planned
+    · cases planned
+    · rename_i plan llvm
+      split at planned
+      · cases planned
+      · rename_i plan' lcb
+        cases planned
+        simp only [artifactNames, List.flatMap_cons, List.flatMap_nil, List.cons_append,
+          List.nil_append, List.append_nil, llvmPlan_names llvm, lcbPlanSelected_names lcb]
+        decide
 
 /-- The planned and recorded build handed to publication and receipt generation. -/
 structure AcceptedBuild where
@@ -204,8 +271,7 @@ def publicationIO (p : Policy) (selection : Selection) :
   write stage records := publicationResult <| (toolIO "write the build records" do
     for (path, bytes) in records do
       let name := path.toString
-      if name.isEmpty || name == "." || name == ".." || name.contains '/' ||
-          name.contains (Char.ofNat 0) then
+      unless Publication.SafeName name do
         throw (IO.userError s!"invalid publication record name: {repr name}")
       writeNew (stage / path) bytes).run
   inspect stage := publicationResult <| (toolIO "verify the stage inventory" do

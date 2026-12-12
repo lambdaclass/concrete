@@ -11,19 +11,32 @@
 #      checks library (ConcreteChecks: controls and fixtures, imported module by module);
 #   D  none of the libraries, ConcreteChecks included, declares an axiom of its own;
 #   X  every `example`, which the kernel checks and Lean then discards (so E and D never see it),
-#      depends only on the standard axioms: in a copy of the library each `example` becomes a
-#      named declaration (scripts/proofs/lean_lex.py), the copy is built, and its axioms are
-#      collected as E collects a theorem's;
-#   A  the code the compiler runs for a constant of the three libraries is its kernel value: no
-#      `@[csimp]`, `@[implemented_by]` or `@[extern]` substitution outside a reviewed list, read
-#      from the environment (the SSA metering audit reads kernel values);
+#      ConcreteChecks' included, depends only on the standard axioms: in a copy of the libraries
+#      each `example` becomes a named declaration (scripts/proofs/lean_lex.py), the copy is built,
+#      and its axioms are collected as E collects a theorem's. A refusal control, an `example`
+#      under a plain `#guard_msgs in` whose expected messages begin with an error, passes only if
+#      Lean refuses it, and Lean keeps it with `sorryAx` in place of what it refused: it may depend
+#      on sorryAx as well, and on no other axiom;
+#   A  the code the compiler runs for a constant of the three libraries, or of ConcreteChecks, is its
+#      kernel value: no `@[csimp]`, `@[implemented_by]` or `@[extern]` substitution outside a reviewed
+#      list, read from the environment (the SSA metering audit reads kernel values; ConcreteChecks'
+#      one reviewed row is the exempt `implemented_by` pair of U);
 #   S  defence in depth, lexical: the library builds with warningAsError and nothing in lakefile.toml
 #      can change that or point the build at other sources; the sources, comments stripped and
 #      string literals kept, never spell sorry, sorryAx, admit, native_decide, +native, an
 #      option on `decide` (the compiler may use a single `+kernel`), ofReduceBool, ofReduceNat,
 #      trustCompiler or skipKernelTC, and define no
 #      syntax extension, run no meta code, set no option and import nothing outside the library
-#      (the lexer reads what Lean reads only for syntax it knows).
+#      (the lexer reads what Lean reads only for syntax it knows). Every source under ConcreteChecks/
+#      (found on disk, not listed) obeys the compiler's word ban; that library runs meta code
+#      (elaborators, evaluated checks) and sets options, so for it E and X are what hold. One
+#      exemption, keyed to two exact lines of ConcreteChecks/Exhaustive/Harness.lean (the unsafe
+#      `childPidUnsafe` and the `implemented_by` binding it to the opaque `childPid`; justified at
+#      where CHECKS_EXEMPT_FILE is set), withholds those lines only, each reported exactly once;
+#   U  for that exemption, in the examples workspace: `childPid` is implemented by `childPidUnsafe`,
+#      no other constant that can mention either is implemented by either, and no theorem, `example`
+#      or proposition-typed constant reaches either through the constants its type and value
+#      mention (theorems.lean, PROOF_MODE=dependents).
 #
 # IMPORT CONTROLS: unused and transitive-only imports, open namespaces, recursive/nonempty
 # populations, and comment/EOL-preserving idempotent header rewrites are checked by imports.py.
@@ -32,7 +45,16 @@
 # it), a theorem proved by native_decide and a declared axiom each fail E or D naming the constant;
 # a source with an `example` proved by native_decide or a sorry hidden in an interpolation fails S,
 # the same words inside comments do not, and an unreadable or unlexable source fails S; examples
-# proved by `decide +native` and by `stop` fail X, and one proved by rfl does not.
+# proved by `decide +native` and by `stop` fail X, and one proved by rfl does not; a refusal
+# control may depend on sorryAx but not on a native axiom, and an `example` under a #guard_msgs
+# expecting a warning may not depend on sorryAx; an
+# `example` proved by `decide +native` planted in a module under ConcreteChecks/Certificate/
+# fails S and X through the same source inventory and rewrite as the libraries; an exempt line
+# written into another module, or a second time into its own file, fails S; a theorem, a
+# proposition-typed definition and an `example` reaching `childPid`, directly or through a
+# definition, and a second `implemented_by childPidUnsafe` fail U, and clean ones do not; a
+# `@[csimp]` theorem (by attribute or a later `attribute` command), an `@[implemented_by]` and an
+# `@[extern]` declared in ConcreteSpec, Concrete or ConcreteChecks each fail A.
 set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/../checks/lib/gate_env.sh" || exit 2
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -173,6 +195,47 @@ scan_compiler() { python3 "$PROOFS_DIR/lean_lex.py" scan-compiler --code-re "$CO
 W=$(scan_compiler "${COMPILER_SRC[@]}"); RC=$?
 [ "$RC" = 0 ] && [ -z "$W" ] && ok "all compiler sources obey the trust ban" \
   || no "compiler source scan (rc=$RC): $(printf '%s\n' "$W" | head -5 | tr '\n' '|')"
+# The controls and fixtures library: every source under ConcreteChecks/ (DIR's, found on disk, so a
+# module moved there stays covered), scanned for the compiler's trust words.
+checks_sources() { (cd "$1" && find ConcreteChecks -name '*.lean' | LC_ALL=C sort); }
+scan_checks() { python3 "$PROOFS_DIR/lean_lex.py" scan-checks --code-re "$CODE_TRUST_WORD_RE" "$COMPILER_WORD_RE" "$@"; }
+# THE ONE EXEMPTION (coordinator ruling, 2026-12-11: an executable-only test harness may use
+# unsafe/implemented_by, provided no proof can depend on it). The exhaustive harness reads a child's
+# process id through `Exhaustive.Harness.childPid`, an opaque implemented by the unsafe
+# `childPidUnsafe`, because Lean 4.35's `IO.Process.Child.pid` leaks the child and its pipes on every
+# call (docs/project/upstream/lean-process-pid-leak.md; both go when the toolchain has the upstream
+# fix). The kernel sees `childPid` as an opaque constant with no definition to unfold, so nothing
+# can be proved about the value it returns, and no safe declaration can mention `childPidUnsafe`. What is exempt is
+# exactly these two source lines of that file, compared after the scan's whitespace trim: each must
+# be reported exactly once there, so a stale, moved or duplicated line fails the scan. The same
+# words anywhere else, in that file included, are still reported. The environment half of the
+# ruling is checked below (dependents): `childPid` is implemented by `childPidUnsafe` and by
+# nothing else, no other candidate is implemented by either, and no theorem, `example` or
+# proposition-typed constant of the workspace reaches either of them.
+CHECKS_EXEMPT_FILE=ConcreteChecks/Exhaustive/Harness.lean
+CHECKS_EXEMPT_LINES='unsafe def childPidUnsafe {cfg : IO.Process.StdioConfig} (child : @& IO.Process.Child cfg) : UInt32 :=
+@[implemented_by childPidUnsafe]'
+CHECKS_EXEMPT_DECLS='Exhaustive.Harness.childPid Exhaustive.Harness.childPidUnsafe'
+CHECKS_EXEMPT_IMPL=$'impl\tExhaustive.Harness.childPid\tExhaustive.Harness.childPidUnsafe'
+# unexempted PREFIX → the scan_checks report on stdin (sources named PREFIX + ConcreteChecks/…)
+# without the exempt lines of CHECKS_EXEMPT_FILE; an exempt line reported there other than exactly
+# once is reported, with every occurrence of it
+unexempted() {
+  EXEMPT="$CHECKS_EXEMPT_LINES" awk -v f="$1$CHECKS_EXEMPT_FILE" '
+    BEGIN { n = split(ENVIRON["EXEMPT"], ex, "\n"); for (i = 1; i <= n; i++) { want[ex[i]] = 1; seen[ex[i]] = 0 } }
+    { if (index($0, f ":") == 1) {
+        rest = substr($0, length(f) + 2)
+        if (match(rest, /^[0-9]+: /)) {
+          t = substr(rest, RLENGTH + 1)
+          if (t in want) { seen[t]++; held[t] = held[t] $0 "\n"; next } } }
+      print }
+    END { for (t in want) if (seen[t] != 1) printf "%s%s: the exempt line is reported %d times, not once: %s\n", held[t], f, seen[t], t }'
+}
+mapfile -t CHECKS_SRC < <(checks_sources .)
+W=$(scan_checks "${CHECKS_SRC[@]}" | unexempted ""); RC=$?
+[ "$RC" = 0 ] && [ "${#CHECKS_SRC[@]}" -ge 100 ] && [ -z "$W" ] \
+  && ok "none of the ${#CHECKS_SRC[@]} ConcreteChecks sources spells a banned word, but for the exempt lines of $CHECKS_EXEMPT_FILE" \
+  || no "ConcreteChecks source scan (rc=$RC) of ${#CHECKS_SRC[@]} files: $(printf '%s\n' "$W" | head -5 | tr '\n' '|')"
 
 cat > "$TMP/kernel-decide.lean" <<'EOF'
 namespace KernelDecideControl
@@ -279,6 +342,107 @@ GAP=$(comm -23 "$TMP/compiler-modules.txt" <(sort -u "$TMP/compiler-imported.txt
 [ -z "$GAP" ] && ok "all compiler modules are in the checked import closure" \
   || no "compiler modules outside checked closure: $GAP"
 
+# The vendored DeepMind AArch64 model (R-0754): exactly the six files PROVENANCE records, byte for
+# byte (scripts/proofs/vendor_bytes.lean, Concrete's SHA-256), and the git blobs the upstream commit
+# that docs/decisions.md's owner decision pins records for them (the same program, through the git
+# objects in UPSTREAM); their sources obey the compiler's ban under the one header shape they keep
+# (lean_lex.py scan-vendored); every constant they declare obeys the axiom ban, and all six are in
+# the compiler's import closure.
+VENDOR=vendor/deepmind-arm64
+DECISIONS=docs/decisions.md
+vendor_bytes() { "$LAKE" env lean --run "$PROOFS_DIR/vendor_bytes.lean" "$@"; }
+scan_vendored() { python3 "$PROOFS_DIR/lean_lex.py" scan-vendored --code-re "$CODE_TRUST_WORD_RE" "$COMPILER_WORD_RE|$EXTENSION_RE" "$@"; }
+V=$(vendor_bytes "$VENDOR" "$DECISIONS" 2>&1); RC=$?
+[ "$RC" = 0 ] && ok "vendored files: $V" || no "vendored bytes (rc=$RC): $(printf '%s\n' "$V" | head -5 | tr '\n' '|')"
+mapfile -t VENDOR_SRC < <(find "$VENDOR" -name '*.lean' | sort)
+W=$(scan_vendored "${VENDOR_SRC[@]}"); RC=$?
+[ "$RC" = 0 ] && [ -z "$W" ] && [ "${#VENDOR_SRC[@]}" = 6 ] && ok "all ${#VENDOR_SRC[@]} vendored sources obey the trust ban under their module header" \
+  || no "vendored source scan (rc=$RC, ${#VENDOR_SRC[@]} files): $(printf '%s\n' "$W" | head -5 | tr '\n' '|')"
+PROOF_PKG=Arm64 population constants > "$TMP/vendor-consts.tsv" \
+  || { no "vendored constant enumeration failed"; finish; }
+B=$(banned "$TMP/vendor-consts.tsv"); A=$(declared "$TMP/vendor-consts.tsv")
+[ -s "$TMP/vendor-consts.tsv" ] && [ -z "$B$A" ] \
+  && ok "all $(wc -l < "$TMP/vendor-consts.tsv") vendored constants obey the axiom ban" \
+  || no "vendored banned dependencies: $B; declared axioms: $A"
+PROOF_PKG=Concrete PROOF_LIST_ROOT=Arm64 population imported > "$TMP/vendor-imported.txt" \
+  || { no "vendored import enumeration failed"; finish; }
+GAP=$(printf 'Arm64.Trusted.ISA.%s\n' Syntax Decode Memory State Float Eval | sort | comm -23 - <(sort -u "$TMP/vendor-imported.txt"))
+[ -z "$GAP" ] && ok "all six vendored modules are in the compiler's import closure" \
+  || no "vendored modules outside the compiler's closure: $GAP"
+# Controls on copies: each changes one thing, and the byte check (exit 1) or the scan (exit 0, one
+# report) reports exactly it.
+vendor_copy() { rm -rf "$TMP/vc"; cp -R "$VENDOR" "$TMP/vc"; cp "$DECISIONS" "$TMP/vc-decisions.md"; }
+VE="$TMP/vc/Arm64/Trusted/ISA"
+# vendor_control LABEL EXPECTED: run the byte check on the copy; pass when it exits 1 and its output
+# is exactly EXPECTED (a glob).
+vendor_control() {
+  local V RC
+  V=$(vendor_bytes "$TMP/vc" "$TMP/vc-decisions.md" 2>&1); RC=$?
+  # shellcheck disable=SC2053
+  [ "$RC" = 1 ] && [[ "$V" == $2 ]] && ok "control: $1 is reported" || no "control: $1 gave rc=$RC '$V'"
+}
+# SHA-1 of the FIPS 180 test vectors (empty, "abc", the 56-byte two-block message): TEXT:DIGEST.
+for v in ':da39a3ee5e6b4b0d3255bfef95601890afd80709' 'abc:a9993e364706816aba3e25717850c26c9cd0d89d' \
+    'abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq:84983e441c3bd26ebaae4aa1f95129e5e54670f1'; do
+  t=${v%%:*}; d=${v#*:}
+  V=$(vendor_bytes --sha1 "$t" 2>&1); RC=$?
+  [ "$RC" = 0 ] && [ "$V" = "$d" ] && ok "control: SHA-1 of the ${#t}-byte FIPS 180 vector" || no "control: SHA-1 of '$t' gave rc=$RC '$V'"
+done
+vendor_copy; printf ' ' >> "$VE/Eval.lean"
+vendor_control "one byte appended to a vendored file" "bytes differ: Arm64/Trusted/ISA/Eval.lean *"
+vendor_copy; printf 'x\n' > "$VE/Semantics.lean"
+vendor_control "an unlisted file beside the vendored files" "not listed: Arm64/Trusted/ISA/Semantics.lean"
+vendor_copy; rm "$VE/Float.lean"
+vendor_control "a missing vendored file" "missing: Arm64/Trusted/ISA/Float.lean"
+vendor_copy; rm "$TMP/vc/LICENSE"; grep -v '  LICENSE$' "$VENDOR/PROVENANCE" > "$TMP/vc/PROVENANCE"
+vendor_control "the licence text removed with its row" "LICENSE is not listed: *"
+vendor_copy; ln -s Eval.lean "$VE/Link.lean"
+vendor_control "a symbolic link among the vendored files" "not a regular file or directory: Arm64/Trusted/ISA/Link.lean"
+vendor_copy; grep -m1 'Syntax.lean$' "$VENDOR/PROVENANCE" >> "$TMP/vc/PROVENANCE"
+vendor_control "a path listed twice in PROVENANCE" "listed twice: Arm64/Trusted/ISA/Syntax.lean"
+vendor_copy; printf 'deadbeef  ../escape\n' >> "$TMP/vc/PROVENANCE"
+vendor_control "a malformed PROVENANCE row" "malformed row: deadbeef  ../escape"
+vendor_copy; printf '%064d  ../escape\n' 0 >> "$TMP/vc/PROVENANCE"
+vendor_control "a PROVENANCE path leaving the directory" "invalid path in row: $(printf '%064d' 0)  ../escape"
+# Changed semantics with PROVENANCE refreshed to match: breakpoint #1 exits 134 instead of 101.
+vendor_copy; sed -i 's/s.setStatus (.Exited 101#64)/s.setStatus (.Exited 134#64)/' "$VE/Eval.lean"
+D=$(sha256sum "$VE/Eval.lean" | cut -d' ' -f1)
+sed -i "s#^[0-9a-f]\{64\}  Arm64/Trusted/ISA/Eval.lean\$#$D  Arm64/Trusted/ISA/Eval.lean#" "$TMP/vc/PROVENANCE"
+if cmp -s "$VENDOR/Arm64/Trusted/ISA/Eval.lean" "$VE/Eval.lean" || cmp -s "$VENDOR/PROVENANCE" "$TMP/vc/PROVENANCE"; then
+  no "control: the changed-semantics copy did not change Eval.lean and its PROVENANCE row"
+else
+  vendor_control "changed vendored semantics with a refreshed PROVENANCE" \
+    "differs from upstream: Arm64/Trusted/ISA/Eval.lean has git blob * the pinned commit d1d52e17b00606ee4a3a73855b410b23187b8914"
+fi
+# The decisions record pinning another commit (one digit changed): the objects do not contain it.
+vendor_copy; sed -i 's/google-deepmind\/code-verification at `8c8d371f/google-deepmind\/code-verification at `9c8d371f/' "$TMP/vc-decisions.md"
+vendor_control "a decisions record pinning another upstream commit" \
+  "UPSTREAM: the pinned commit 9c8d371f1962ac73435c8eb148678991f5c3470d is not among the objects"
+# One hex digit of the ISA tree object changed (the last row): its id changes, so the walk from the
+# commit no longer finds it, and the altered object is on no path.
+vendor_copy; L=$(grep -c . "$TMP/vc/UPSTREAM"); sed -i "${L}s/0$/1/; t; ${L}s/.$/0/" "$TMP/vc/UPSTREAM"
+vendor_control "an altered upstream tree object" "*upstream tree ae51dcbc296f401786e467a39256d8439c3446d7 is not among the objects*UPSTREAM: object * is not on any vendored path"
+# Scan controls: the real header passes (above); each of these changes one line of a copy.
+vendor_copy
+sed 's/^public import Arm64.Trusted.ISA.Syntax$/public import Arm64.Trusted.ISA.Syntax\npublic import Lean/' "$VENDOR/Arm64/Trusted/ISA/Memory.lean" > "$VE/Memory.lean"
+sed '0,/^module$/{/^module$/d}' "$VENDOR/Arm64/Trusted/ISA/Decode.lean" > "$VE/Decode.lean"
+sed 's/^public import Arm64.Trusted.ISA.Syntax$/import Arm64.Trusted.ISA.Syntax/' "$VENDOR/Arm64/Trusted/ISA/State.lean" > "$VE/State.lean"
+sed 's/^namespace Arm64$/set_option maxHeartbeats 0\nnamespace Arm64/' "$VENDOR/Arm64/Trusted/ISA/Syntax.lean" > "$VE/Syntax.lean"
+sed 's/^namespace Arm64$/@[init] def initControl : IO Unit := pure ()\nnamespace Arm64/' "$VENDOR/Arm64/Trusted/ISA/Float.lean" > "$VE/Float.lean"
+cp "$VENDOR/Arm64/Trusted/ISA/Eval.lean" "$TMP/vc/Eval.lean"
+for c in Arm64/Trusted/ISA/Memory:"public import Lean" Arm64/Trusted/ISA/Decode:"a vendored source must start with the line" \
+    Arm64/Trusted/ISA/State:"import Arm64.Trusted.ISA.Syntax" Arm64/Trusted/ISA/Syntax:"set_option maxHeartbeats 0" \
+    Arm64/Trusted/ISA/Float:"@[init] def initControl" Eval:"not a vendored module path"; do
+  W=$(scan_vendored "$TMP/vc/${c%%:*}.lean"); RC=$?
+  [ "$RC" = 0 ] && has_match -F "${c#*:}" <<<"$W" && ok "control: the vendored scan reports ${c#*:} in ${c%%:*}.lean" \
+    || no "control: the vendored scan missed '${c#*:}' in ${c%%:*}.lean (rc=$RC): '$W'"
+done
+W=$(scan_vendored "$VENDOR/Arm64/Trusted/ISA/Eval.lean" "$VE/Eval.lean"); RC=$?
+[ "$RC" = 0 ] && [ -z "$W" ] && ok "control: an unchanged vendored copy passes the scan" || no "control: an unchanged vendored copy was reported (rc=$RC): $W"
+printf 'module\n\npublic import Concrete\n\n@[expose] public section\n' > "$TMP/module-compiler.lean"
+W=$(scan_compiler "$TMP/module-compiler.lean"); RC=$?
+[ "$RC" = 0 ] && [ -n "$W" ] && ok "control: the module-system header stays refused in compiler sources" \
+  || no "control: a compiler source with a module header passed the compiler scan (rc=$RC): '$W'"
 echo "=== A: compiler substitutions ==="
 # The code the compiler runs for a constant is its kernel value, except for the reviewed
 # substitutions below: the SSA metering audit (scripts/checks/compiler/ssa_metering.lean) reads
@@ -297,25 +461,27 @@ echo "=== A: compiler substitutions ==="
 #          prepareGraph_eq_prepareGraphFast).
 #   csimp  EmitLCB.adaptGraph → adaptGraphFast: proved equal (Concrete/Backend/EmitLCB.lean,
 #          adaptGraph_eq_adaptGraphFast).
-REVIEWED_SUBSTITUTIONS=$'csimp\tConcreteSpec.Core.KeyConstruct.mapSiblingKeys\tConcreteSpec.Core.KeyConstruct.mapSiblingKeysImpl\ncsimp\tConcrete.Memory.SSARenamingCheck.checkIncoming\tConcrete.Memory.SSARenamingCheck.checkIncomingFast\ncsimp\tConcrete.Validation.Checker.tick\tConcrete.Validation.Checker.tickCounter\ncsimp\tConcrete.Memory.prepareGraph\tConcrete.Memory.prepareGraphFast\ncsimp\tConcrete.Backend.EmitLCB.adaptGraph\tConcrete.Backend.EmitLCB.adaptGraphFast'
+#   implemented_by  Exhaustive.Harness.childPid → childPidUnsafe (ConcreteChecks): the one exemption
+#          (CHECKS_EXEMPT_FILE above), executable-only; U checks that no proof reaches either.
+REVIEWED_SUBSTITUTIONS=$'csimp\tConcreteSpec.Core.KeyConstruct.mapSiblingKeys\tConcreteSpec.Core.KeyConstruct.mapSiblingKeysImpl\ncsimp\tConcrete.Memory.SSARenamingCheck.checkIncoming\tConcrete.Memory.SSARenamingCheck.checkIncomingFast\ncsimp\tConcrete.Validation.Checker.tick\tConcrete.Validation.Checker.tickCounter\ncsimp\tConcrete.Memory.prepareGraph\tConcrete.Memory.prepareGraphFast\ncsimp\tConcrete.Backend.EmitLCB.adaptGraph\tConcrete.Backend.EmitLCB.adaptGraphFast\nimplemented_by\tExhaustive.Harness.childPid\tExhaustive.Harness.childPidUnsafe'
 # substitutions PACKAGE [CONTROL-FILE] → the package's compiler substitution rows
 substitutions() { PROOF_PKG=$1 population attributes ${2:+"$2"}; }
 # unreviewed FILE → the substitution rows of FILE that are not on the reviewed list
 unreviewed() { grep -vxF -f <(printf '%s\n' "$REVIEWED_SUBSTITUTIONS") "$1"; }
 : > "$TMP/substitutions.tsv"
-for pkg in ConcreteSpec ConcreteSpecEvidence Concrete; do
+for pkg in ConcreteSpec ConcreteSpecEvidence Concrete ConcreteChecks; do
   substitutions "$pkg" >> "$TMP/substitutions.tsv" \
     || { no "$pkg compiler substitution enumeration failed"; finish; }
 done
 W=$(unreviewed "$TMP/substitutions.tsv")
 MISSING=$(grep -vxF -f "$TMP/substitutions.tsv" <<<"$REVIEWED_SUBSTITUTIONS")
 [ -z "$W" ] && [ -z "$MISSING" ] \
-  && ok "the compiler substitutions of the three libraries are exactly the reviewed ones" \
+  && ok "the compiler substitutions of the three libraries and ConcreteChecks are exactly the reviewed ones" \
   || no "unreviewed compiler substitutions: $(tr '\t\n' ' |' <<<"$W"); reviewed but absent: $(tr '\t\n' ' |' <<<"$MISSING")"
 # Controls: a substitution declared in a library, by attribute or by a later `attribute`
-# command, is refused by the same comparison. ConcreteSpecControl and ConcreteControl
-# declarations belong to the corresponding package (scripts/proofs/theorems.lean).
-for pkg in ConcreteSpec Concrete; do
+# command, is refused by the same comparison. ConcreteSpecControl, ConcreteControl and
+# ConcreteChecksControl declarations belong to the corresponding package (scripts/proofs/theorems.lean).
+for pkg in ConcreteSpec Concrete ConcreteChecks; do
   printf '%s\n' "def ${pkg}Control.slow (n : Nat) : Nat := n" \
     "def ${pkg}Control.fast (n : Nat) : Nat := n" \
     "@[csimp] theorem ${pkg}Control.slow_eq : @${pkg}Control.slow = @${pkg}Control.fast := rfl" \
@@ -388,6 +554,15 @@ if [l for l in libs if l.get("name") == controls] != [stage_library]:
 if controls not in cfg.get("defaultTargets", []):
     bad.append("the default build omits the stage-interface controls")
 libs = [l for l in libs if l.get("name") != controls]
+# The vendored DeepMind AArch64 model (R-0754) is the one library with its own source directory:
+# exactly its six modules, under the library options of the compiler.
+vendored = "Arm64"
+vendored_library = {"name": vendored, "srcDir": "vendor/deepmind-arm64",
+                    "globs": [f"Arm64.Trusted.ISA.{m}" for m in ("Syntax", "Decode", "Memory", "State", "Float", "Eval")],
+                    "leanOptions": {"autoImplicit": False}}
+if [l for l in libs if l.get("name") == vendored] != [vendored_library]:
+    bad.append("the vendored Arm64 library configuration differs")
+libs = [l for l in libs if l.get("name") != vendored]
 if [l.get("name") for l in libs] != ["ConcreteSpec", "ConcreteSpecEvidence", "Concrete"]: bad.append(f"libraries {[l.get('name') for l in libs]}")
 for l in libs:
     extra = set(l) - {"name", "leanOptions"}
@@ -523,13 +698,24 @@ build_verified_scratch() {
 
 EX="$TMP/ex"; mkdir -p "$EX" || { no "could not create examples workspace"; finish; }
 cp lakefile.toml lean-toolchain lake-manifest.json "$EX"/ || { no "could not copy the Lake files"; finish; }
+# The vendored library has no examples; it is copied unchanged so the scratch library builds.
+mkdir -p "$EX/vendor" && cp -R "$VENDOR" "$EX/vendor/" || { no "could not copy the vendored library"; finish; }
 sed -i 's/^warningAsError = true$/warningAsError = false/' "$EX/lakefile.toml" \
   || { no "could not update scratch lakefile.toml"; finish; }
-cp "$ENUMERATOR" "$TMP/examples-enumerator.lean" || { no "could not copy examples enumerator"; finish; }
-NEX=$(python3 "$PROOFS_DIR/lean_lex.py" examples . "$EX" "${SRC[@]}" "${EVIDENCE_SRC[@]}" "${COMPILER_SRC[@]}") \
-  || { no "the examples could not be rewritten: $NEX"; finish; }
+# The enumerator imports every ConcreteChecks module too (lib.sh), so their examples are read.
+CHECKS_ENUMERATOR=$(checks_enumerator) && cp "$CHECKS_ENUMERATOR" "$TMP/examples-enumerator.lean" \
+  || { no "could not copy examples enumerator"; finish; }
+# rewrite SRC-DIR FILE...: the examples of FILE... (paths relative to SRC-DIR) rewritten into $EX;
+# sets NEX (renamed) and NREF (refusal controls among them, listed in $TMP/ex-refused.txt)
+rewrite() {
+  local counts
+  counts=$(python3 "$PROOFS_DIR/lean_lex.py" examples "$@" 2> "$TMP/ex-refused.txt") \
+    || { no "the examples could not be rewritten: $counts $(head -3 "$TMP/ex-refused.txt")"; finish; }
+  read -r NEX NREF <<<"$counts"
+}
+rewrite . "$EX" "${SRC[@]}" "${EVIDENCE_SRC[@]}" "${COMPILER_SRC[@]}" "${CHECKS_SRC[@]}"
 EX_BUILD_RC=0
-build_verified_scratch "$ROOT_DIR/.lake/packages" "$EX" "$TMP/ex-packages.log" "$TMP/ex-build.log" ConcreteSpec ConcreteSpecEvidence Concrete || EX_BUILD_RC=$?
+build_verified_scratch "$ROOT_DIR/.lake/packages" "$EX" "$TMP/ex-packages.log" "$TMP/ex-build.log" ConcreteSpec ConcreteSpecEvidence Concrete ConcreteChecks.StageInterfaces || EX_BUILD_RC=$?
 if [ "$EX_BUILD_RC" -eq 10 ]; then
   no "could not prepare verified pinned packages for examples workspace: $(tail -5 "$TMP/ex-packages.log" | tr '\n' ' ')"
   finish
@@ -540,15 +726,28 @@ fi
 (cd "$EX" && PROOF_MODE=examples run_enumerator "$TMP/examples-enumerator.lean") > "$TMP/examples.out" 2> "$TMP/examples.err" \
   || { no "PROOF_MODE=examples failed: $(head -2 "$TMP/examples.err" | tr '\n' ' ')"; finish; }
 grep -P '\t' "$TMP/examples.out" > "$TMP/examples.tsv"
-# nonstandard FILE → `<name> (<axiom>)` for every row whose axioms are not among the standard three
+# nonstandard FILE [REFUSALS] → `<name> (<axiom>)` for every row whose axioms are not among the
+# standard three; a refusal control listed in REFUSALS (`⟪example⟫FILE:LINE` per line) may also
+# depend on sorryAx
 nonstandard() {
-  awk -F'\t' -v std=" $STANDARD_AXIOMS " '{ n = split($2, a, " ")
-    for (i = 1; i <= n; i++) if (index(std, " " a[i] " ") == 0) { print $1 " (" a[i] ")"; break } }' "$1"
+  awk -F'\t' -v std=" $STANDARD_AXIOMS " -v listed="${2:-/dev/null}" '
+    BEGIN { while ((getline r < listed) > 0) refusal["«" r "»"] = 1 }
+    { allowed = std; for (r in refusal) if (index($1, r)) allowed = allowed "sorryAx "
+      n = split($2, a, " ")
+      for (i = 1; i <= n; i++) if (index(allowed, " " a[i] " ") == 0) { print $1 " (" a[i] ")"; break } }' "$1"
 }
-NE=$(grep -c . "$TMP/examples.tsv"); X=$(nonstandard "$TMP/examples.tsv")
-[ "$NEX" -ge 100 ] && [ "$NE" = "$NEX" ] && [ -z "$X" ] \
-  && ok "all $NEX spec, evidence and compiler examples, kept as declarations, depend only on the standard axioms" \
-  || no "examples: $NEX rewritten, $NE in the environment; on other axioms: $(echo $X | cut -c1-300)"
+NE=$(grep -c . "$TMP/examples.tsv"); X=$(nonstandard "$TMP/examples.tsv" "$TMP/ex-refused.txt")
+NCHECKS=$(grep -c "⟪example⟫ConcreteChecks/" "$TMP/examples.tsv")
+[ "$NEX" -ge 100 ] && [ "$NE" = "$NEX" ] && [ "$NCHECKS" -ge 100 ] && [ -z "$X" ] \
+  && ok "all $NEX spec, evidence, compiler and ConcreteChecks examples ($NCHECKS of ConcreteChecks), kept as declarations, depend only on the standard axioms, the $NREF refusal controls among them on sorryAx too" \
+  || no "examples: $NEX rewritten ($NCHECKS of ConcreteChecks), $NE in the environment; on other axioms: $(echo $X | cut -c1-300)"
+# The exemption's environment half, in the same workspace (every library and ConcreteChecks module,
+# examples kept as declarations): the exempt pair is bound as written, and no proof reaches it.
+D=$(cd "$EX" && PROOF_PKG=ConcreteChecks PROOF_MODE=dependents PROOF_TARGETS="$CHECKS_EXEMPT_DECLS" \
+  run_enumerator "$TMP/examples-enumerator.lean" 2> "$TMP/dependents.err" | grep -P '\t'); RC=$?
+[ "$RC" = 0 ] && [ "$D" = "$CHECKS_EXEMPT_IMPL" ] \
+  && ok "the exempt $CHECKS_EXEMPT_DECLS: one implemented_by pair, and no theorem, example or proposition reaches either" \
+  || no "exempt declarations (rc=$RC): expected only '$CHECKS_EXEMPT_IMPL', got '$(echo $D | cut -c1-300)' $(head -2 "$TMP/dependents.err" | tr '\n' ' ')"
 
 echo "=== negative controls ==="
 python3 "$PROOFS_DIR/test_lean_lex.py" > "$TMP/lexer-tests.log" 2>&1; RC=$?
@@ -690,8 +889,13 @@ lake_variant extralib 'p="lakefile.toml"; s=open(p).read(); open(p,"w").write(s 
 lake_variant extraexe 'p="lakefile.toml"; s=open(p).read(); open(p,"w").write(s + "\n[[lean_exe]]\nname = \"Other\"\n")'
 lake_variant stageglob 'p="lakefile.toml"; s=open(p).read(); open(p,"w").write(s.replace("ConcreteChecks.+", "ConcreteChecks.StageInterfaces.+"))'
 lake_variant stagedefault 'p="lakefile.toml"; s=open(p).read(); open(p,"w").write(s.replace(", \"ConcreteChecks.StageInterfaces\"]", "]"))'
+# The vendored library: one more module, another source directory, or warnings no longer errors.
+lake_variant vendorglob 'p="lakefile.toml"; s=open(p).read(); open(p,"w").write(s.replace("\"Arm64.Trusted.ISA.Eval\"]", "\"Arm64.Trusted.ISA.Eval\", \"Arm64.Trusted.ISA.Semantics\"]"))'
+lake_variant vendorsrc 'p="lakefile.toml"; s=open(p).read(); open(p,"w").write(s.replace("srcDir = \"vendor/deepmind-arm64\"", "srcDir = \"vendor\""))'
+lake_variant vendoropt 'p="lakefile.toml"; s=open(p).read(); open(p,"w").write(s.replace("\"Arm64.Trusted.ISA.Eval\"]\nleanOptions = { autoImplicit = false }", "\"Arm64.Trusted.ISA.Eval\"]\nleanOptions = { autoImplicit = false, warningAsError = false }"))'
 for v in short:"not pinned to a full commit" branch:"not pinned to a full commit" drift:"does not record the require" subdir:"sets ['subDir']" extralib:"libraries ['ConcreteSpec', 'ConcreteSpecEvidence', 'Concrete', 'Other']" extraexe:"the executable configuration differs" \
-         stageglob:"the stage-interface controls library configuration differs" stagedefault:"the default build omits the stage-interface controls"; do
+         stageglob:"the stage-interface controls library configuration differs" stagedefault:"the default build omits the stage-interface controls" \
+         vendorglob:"the vendored Arm64 library configuration differs" vendorsrc:"the vendored Arm64 library configuration differs" vendoropt:"the vendored Arm64 library configuration differs"; do
   L=$(lake_options "$TMP/lk/${v%%:*}/lakefile.toml")
   case "$L" in *"${v#*:}"*) ok "control: a lakefile whose dependency or library set is changed (${v%%:*}) is refused ($L)" ;;
     *) no "control: the ${v%%:*} lakefile was not refused for '${v#*:}': '$L'" ;; esac
@@ -712,15 +916,110 @@ for pkg in ConcreteSpec ConcreteSpecEvidence; do
 done
 # The example leg's own controls: examples rewritten as that leg rewrites them, then enumerated.
 mkdir -p "$TMP/exc-src" "$TMP/exc"
-printf 'example : 2 + 2 = 4 := by decide +native\nexample : 1 = 2 := by stop skip\nexample : 1 = 1 := rfl\ndef w : String := "example"\n' > "$TMP/exc-src/C.lean"
-N=$(python3 "$PROOFS_DIR/lean_lex.py" examples "$TMP/exc-src" "$TMP/exc" C.lean)
+cat > "$TMP/exc-src/C.lean" <<'EOF'
+example : 2 + 2 = 4 := by decide +native
+example : 1 = 2 := by stop skip
+example : 1 = 1 := rfl
+def w : String := "example"
+/-- error: Unknown identifier `nope` -/
+#guard_msgs in
+example : Nat := nope
+/-- warning: declaration uses `sorry` -/
+#guard_msgs in
+example : 1 = 2 := by stop skip
+/-- error: Unknown identifier `nope` -/
+#guard_msgs in
+example : 2 + 2 = 4 ∧ True := ⟨by decide +native, nope⟩
+EOF
+read -r N NR <<<"$(python3 "$PROOFS_DIR/lean_lex.py" examples "$TMP/exc-src" "$TMP/exc" C.lean 2> "$TMP/exc-refused.txt")"
 # (Lean prints the warnings of the inserted declarations on stdout too; the rows are the tab lines.)
 population examples "$TMP/exc/C.lean" 2>/dev/null | grep -P '\t' > "$TMP/exc.tsv"
-X=$(nonstandard "$TMP/exc.tsv")
-[ "$N" = 3 ] && [ "$(grep -c . "$TMP/exc.tsv")" = 3 ] && has_match -F "C.lean:1» (" <<<"$X" && has_match -F "C.lean:2» (sorryAx)" <<<"$X" \
-  && ! has_match -F "C.lean:3»" <<<"$X" \
-  && ok "control: an example proved by decide +native and one closed by stop are reported, rfl is not, and the word example in a string is no example ($(echo $X | tr '\n' ' '))" \
-  || no "control: rewritten examples: $N, rows $(grep -c . "$TMP/exc.tsv"), reported '$X'"
+X=$(nonstandard "$TMP/exc.tsv" "$TMP/exc-refused.txt")
+[ "$N" = 6 ] && [ "$NR" = 2 ] && [ "$(tr '\n' ' ' < "$TMP/exc-refused.txt")" = "⟪example⟫C.lean:7 ⟪example⟫C.lean:13 " ] \
+  && [ "$(grep -c . "$TMP/exc.tsv")" = 6 ] && [ "$(grep -c . <<<"$X")" = 4 ] \
+  && has_match -F "C.lean:1» (" <<<"$X" && has_match -F "C.lean:2» (sorryAx)" <<<"$X" \
+  && has_match -F "C.lean:10» (sorryAx)" <<<"$X" && has_match -F "C.lean:13» (" <<<"$X" \
+  && ! has_match -F "C.lean:13» (sorryAx)" <<<"$X" \
+  && ok "control: examples proved by decide +native, a refusal control's included, and ones closed by stop, under a #guard_msgs expecting a warning or none, are reported; rfl and a refusal control's sorryAx are not, and the word example in a string is no example ($(echo $X | tr '\n' ' '))" \
+  || no "control: rewritten examples: $N, refusal controls $NR ($(tr '\n' ' ' < "$TMP/exc-refused.txt")), rows $(grep -c . "$TMP/exc.tsv"), reported '$X'"
+# The same in a copy of ConcreteChecks/: an `example` proved by `decide +native` planted at the end
+# of a certificate control module fails S and X through the production inventory (checks_sources),
+# scan (scan_checks) and rewrite (rewrite), in the examples workspace already built.
+PLANT="$TMP/plant"; PLANTED=ConcreteChecks/Certificate/ManifestDecode.lean
+mkdir -p "$PLANT" && cp -r ConcreteChecks "$PLANT"/ \
+  && printf '\nexample : 2 + 2 = 4 := by decide +native\n' >> "$PLANT/$PLANTED" \
+  || { no "could not plant the ConcreteChecks control"; finish; }
+LINE=$(wc -l < "$PLANT/$PLANTED")
+mapfile -t PLANT_SRC < <(checks_sources "$PLANT")
+W=$(scan_checks "${PLANT_SRC[@]/#/$PLANT/}" | unexempted "$PLANT/"); RC=$?
+[ "$RC" = 0 ] && [ "$W" = "$PLANT/$PLANTED:$LINE: example : 2 + 2 = 4 := by decide +native" ] \
+  && ok "control: S reports the planted ConcreteChecks example, and only it" \
+  || no "control: the ConcreteChecks scan (rc=$RC) of the planted copy reported '$W'"
+rewrite "$PLANT" "$EX" "${PLANT_SRC[@]}"
+(cd "$EX" && "$LAKE" build ConcreteChecks.StageInterfaces) > "$TMP/plant-build.log" 2>&1 \
+  && (cd "$EX" && PROOF_MODE=examples run_enumerator "$TMP/examples-enumerator.lean") 2>/dev/null \
+    | grep -P '\t' > "$TMP/plant.tsv"
+X=$(nonstandard "$TMP/plant.tsv" "$TMP/ex-refused.txt")
+[ "$NEX" = $((NCHECKS + 1)) ] && [ "$(grep -c . <<<"$X")" = 1 ] \
+  && has_match -F "«⟪example⟫$PLANTED:$LINE» (" <<<"$X" \
+  && ok "control: X reports the planted ConcreteChecks example, and only it ($X)" \
+  || no "control: planted ConcreteChecks rewrite: $NEX renamed (expected $((NCHECKS + 1))), reported '$X' $(grep -m3 error "$TMP/plant-build.log" | tr '\n' ' ')"
+# The exemption is keyed to its lines in its file: in a copy of that file and of another module, an
+# exempt line written into the other module, or written a second time into the exempt file, is
+# reported (each copy changes one thing; the exempt file's own two lines stay withheld otherwise).
+exempt_control() { # NAME FILE TEXT EXPECTED: TEXT appended to the copy of FILE, then the two copies scanned
+  local dir="$TMP/exempt-$1/"
+  local other=ConcreteChecks/Certificate/ManifestDecode.lean
+  local w rc
+  mkdir -p "$dir$(dirname "$CHECKS_EXEMPT_FILE")" "$dir$(dirname "$other")"
+  cp "$CHECKS_EXEMPT_FILE" "$dir$CHECKS_EXEMPT_FILE" && cp "$other" "$dir$other" \
+    && printf '%s\n' "$3" >> "$dir$2" || { no "control: could not write the $1 exemption control"; return; }
+  w=$(scan_checks "$dir$CHECKS_EXEMPT_FILE" "$dir$other" | unexempted "$dir"); rc=$?
+  local expected=${4//@DIR@/$dir}; expected=${expected//@LINE@/$(wc -l < "$dir$2")}
+  [ "$rc" = 0 ] && [ "$w" = "$expected" ] && ok "control: the exemption does not cover $1" \
+    || no "control: the exemption with $1 (rc=$rc) reported '$w', not '$expected'"
+}
+EXEMPT_IMPL_LINE=$(sed -n 2p <<<"$CHECKS_EXEMPT_LINES")
+EXEMPT_IMPL_AT=$(grep -nxF "$EXEMPT_IMPL_LINE" "$CHECKS_EXEMPT_FILE" | cut -d: -f1)
+exempt_control "an exempt line in another module" ConcreteChecks/Certificate/ManifestDecode.lean \
+  "$(head -1 <<<"$CHECKS_EXEMPT_LINES")" \
+  "@DIR@ConcreteChecks/Certificate/ManifestDecode.lean:@LINE@: $(head -1 <<<"$CHECKS_EXEMPT_LINES")"
+exempt_control "a second copy of an exempt line in its file" "$CHECKS_EXEMPT_FILE" "$EXEMPT_IMPL_LINE" \
+  "@DIR@$CHECKS_EXEMPT_FILE:$EXEMPT_IMPL_AT: $EXEMPT_IMPL_LINE
+@DIR@$CHECKS_EXEMPT_FILE:@LINE@: $EXEMPT_IMPL_LINE
+@DIR@$CHECKS_EXEMPT_FILE: the exempt line is reported 2 times, not once: $EXEMPT_IMPL_LINE"
+# The dependents leg's own control, through the production route (the checks enumerator, examples
+# rewritten by lean_lex.py): a theorem, a proposition-typed definition, an `example` and a theorem
+# about a definition that uses the exempt opaque are reported, and so is a second implemented_by
+# naming the unsafe implementation; a theorem and an `example` that use neither, and a definition
+# computing with the opaque, are not.
+mkdir -p "$TMP/dep-src" "$TMP/dep"
+cat > "$TMP/dep-src/C.lean" <<'EOF'
+theorem ConcreteChecksControl.usesPid {cfg : IO.Process.StdioConfig} (c : IO.Process.Child cfg) :
+    Exhaustive.Harness.childPid c = Exhaustive.Harness.childPid c := rfl
+def ConcreteChecksControl.propPid {cfg : IO.Process.StdioConfig} (c : IO.Process.Child cfg) :
+    Exhaustive.Harness.childPid c = Exhaustive.Harness.childPid c := rfl
+def ConcreteChecksControl.dataPid {cfg : IO.Process.StdioConfig} (c : IO.Process.Child cfg) : UInt32 :=
+  Exhaustive.Harness.childPid c + 1
+theorem ConcreteChecksControl.viaData {cfg : IO.Process.StdioConfig} (c : IO.Process.Child cfg) :
+    ConcreteChecksControl.dataPid c = ConcreteChecksControl.dataPid c := rfl
+example {cfg : IO.Process.StdioConfig} (c : IO.Process.Child cfg) :
+    Exhaustive.Harness.childPid c = Exhaustive.Harness.childPid c := rfl
+@[implemented_by Exhaustive.Harness.childPidUnsafe]
+opaque ConcreteChecksControl.otherPid {cfg : IO.Process.StdioConfig} (child : @& IO.Process.Child cfg) : UInt32
+theorem ConcreteChecksControl.clean : 1 = 1 := rfl
+example : 1 = 1 := rfl
+EOF
+python3 "$PROOFS_DIR/lean_lex.py" examples "$TMP/dep-src" "$TMP/dep" C.lean > /dev/null 2>&1
+D=$(PROOF_PKG=ConcreteChecks PROOF_TARGETS="$CHECKS_EXEMPT_DECLS" population dependents "$TMP/dep/C.lean" 2> "$TMP/dep.err" \
+  | grep -P '\t' | LC_ALL=C sort); RC=$?
+EXPECT=$(printf '%s\n' "$CHECKS_EXEMPT_IMPL" \
+  $'impl\tConcreteChecksControl.otherPid\tExhaustive.Harness.childPidUnsafe' \
+  $'uses\tConcreteChecksControl.propPid' $'uses\tConcreteChecksControl.usesPid' \
+  $'uses\tConcreteChecksControl.viaData' $'uses\t«⟪example⟫C.lean:9»' | LC_ALL=C sort)
+[ "$RC" = 0 ] && [ "$D" = "$EXPECT" ] \
+  && ok "control: theorems, a proposition and an example reaching the exempt declarations, directly or through a definition, and a second implemented_by are reported; clean ones and a computing definition are not" \
+  || no "control: dependents (rc=$RC) reported '$(echo $D)', not '$(echo $EXPECT)' $(grep -m2 error "$TMP/dep.err" | tr '\n' ' ')"
 # Narrowed tactic-ban controls (R-0724 item 2, 2026-11-28 owner decision):
 # a macro in Spec still fails, a macro in Tactics passes, and unsafe/trust-bypassing
 # declarations in Tactics still fail.

@@ -72,7 +72,7 @@ in pkgs.llvmPackages_21.stdenv.mkDerivation {
   src = lib.fileset.toSource {
     root = ../.;
     fileset = lib.fileset.unions [
-      ../Concrete ../ConcreteSpec ../ConcreteSpec.lean ../lakefile.toml ../lake-manifest.json
+      ../Concrete ../ConcreteSpec ../ConcreteSpec.lean ../vendor/deepmind-arm64 ../lakefile.toml ../lake-manifest.json
       ../lean-toolchain ./PackageMain.lean ./NativePolicy.lean ./EmitPolicyFixtures.lean ./BuildPackage.lean
       ./PolicyControls.lean ./PolicyHarness.lean ./RunnerControls.lean
       ../scripts/checks/compiler/spawn-audit

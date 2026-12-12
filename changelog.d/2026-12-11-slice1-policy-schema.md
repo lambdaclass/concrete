@@ -12,9 +12,9 @@ of admitted keys. `SchemaItemKnown@4` takes the stage with the item and knows th
 and each admitted key; at the stage that admits none it knows exactly revision 3's items, and
 revision 3 is retired. Two new value rules judge the keys: `PolicyClauseValueAccepted@1` and
 `MaxStackBytesAccepted@1`. One traversal, `schemaV0_1At`, decodes every stage, into
-`Settings.maxStackBytes` and `Settings.clauses`. `schemaV0_1` is the stage that admits no key,
-which the compiler still selects, so it still refuses `[policy]` (now citing
-`SchemaItemKnown@4`); `schemaV0_1Slice1` admits every key. `decodeWith` composes a schema with the
+`Settings.maxStackBytes` and `Settings.clauses`. `schemaV0_1`, which the compiler selects, is
+slice 0's closure stage (from main): it admits `max-stack-bytes` alone and refuses every clause key
+citing `SchemaItemKnown@4`; `schemaV0_1Slice1` admits every key. `decodeWith` composes a schema with the
 size check, the syntax and the pin gate, as the compiler's `decodeManifest` does. `Manifest.lean`
 states that the 0.1 schema is unfrozen until A2c and immutable after it (Q3). Each required clause
 accepts no named assumption. `[assumptions]` stays reserved.

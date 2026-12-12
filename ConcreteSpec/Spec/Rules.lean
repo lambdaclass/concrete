@@ -76,8 +76,9 @@ admission rules its Core refusals cite (`StageInterface.CoreContext.rule` for th
 aborting contexts), the struct declaration rule of its preparation, the mandatory language-rules
 pin with its value rule (R-0603), the predictable policy's clause judgment (R-0576) and the value
 rules of its `[policy]` table (`Manifest.PolicyClauseValueAccepted`, `MaxStackBytesAccepted`;
-R-0589). The table's items are judged by `Manifest.SchemaItemKnown`, registered with the manifest
-rules. -/
+R-0589). `MaxStackBytesAccepted@1` is registered once, here, although the compiler's stage
+(`Manifest.schemaV0_1`, slice 0's closure) already cites it for `policy.max-stack-bytes`. The
+table's items are judged by `Manifest.SchemaItemKnown`, registered with the manifest rules. -/
 def slice1Rules : List RuleId :=
   [⟨``OwnershipRule.FreshBinder, 1⟩, ⟨``OwnershipRule.FreshPattern, 1⟩,
    ⟨``OwnershipRule.ReadAllowed, 1⟩, ⟨``OwnershipRule.ReturnDischarged, 1⟩,
@@ -112,8 +113,10 @@ which revision 2's recognizer refused as malformed first.
 SchemaItemKnown@2 knows the root key `language-rules-version` and no longer sets `[policy]` and
 `[assumptions]` apart as pending (docs/decisions.md#decided-2026-12-06-language-rules-pin).
 SchemaItemKnown@3 also judges arrays of tables (`Manifest.Item.arrayTable`), none known in 0.1.
-SchemaItemKnown@4 knows the `[policy]` table and the policy keys a stage admits; at the stage that
-admits none it knows exactly revision 3's items
+SchemaItemKnown@4, the stack-budget amendment's revision, knows the `[policy]` table and the policy
+keys a stage admits: at the compiler's stage (`Manifest.schemaV0_1`) `policy.max-stack-bytes`
+alone (docs/decisions.md#amendment-2026-12-06-stack-budget), at slice 1's every key, and at the
+stage that admits none exactly revision 3's items
 (docs/decisions.md#decided-2026-12-11-slice1-manifest-and-suite).
 SyntaxAccepted@2 accepts every TOML 1.0.0 integer form (`Manifest.integer?`: underscores between
 digits, `0x`, `0o` and `0b`), where revision 1 accepted only signed decimal digits.

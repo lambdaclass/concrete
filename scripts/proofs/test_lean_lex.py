@@ -156,6 +156,42 @@ end Witness{index}
             with self.subTest(source=source), self.assertRaises(lexer.LexError):
                 lexer.rename_examples(source, lambda line: f'probe{line}')
 
+    def test_checks_strings_two_readings(self):
+        # ConcreteChecks meta code takes unprefixed interpolated strings (`throwError "…{x}"`).
+        source = 'def a := "fn main() -> u8 { return 42; }"\ndef b := throwError "v {(sorry : Nat)}"\n'
+        with self.assertRaises(lexer.LexError):
+            lexer.lex(source)
+        self.assertEqual(lexer.lex(source, two_readings=True), source)
+        code = lexer.lex(source, literals=False, two_readings=True)
+        self.assertIn(" return 42; }", code)
+        self.assertIn("(sorry : Nat)}", code)
+        self.assertNotIn("fn main", code)
+        # Readings that end apart, or an interpolated reading that fails, are refused.
+        for bad in ('def c := "{"\n', 'def c := "{" ++ "}"\n', 'def c := "{"/-"}" -/\n',
+                    'def c := "a { b"\n'):
+            with self.subTest(bad=bad), self.assertRaises(lexer.LexError):
+                lexer.lex(bad, two_readings=True)
+        self.assertEqual(lexer.lex('def c := r"{" ++ "}"\n', two_readings=True), 'def c := r"{" ++ "}"\n')
+        self.assertEqual(lexer.lex_options("ConcreteChecks/Certificate/Receipt.lean"),
+                         {"allow_quotations": True, "two_readings": True})
+        self.assertEqual(lexer.lex_options("Concrete/Certificate.lean"),
+                         {"allow_quotations": False, "two_readings": False})
+
+    def test_refusal_controls_are_listed(self):
+        source = ('/-- error: Unknown identifier `nope` -/\n#guard_msgs in\nexample : Nat := nope\n'
+                  '/-- warning: declaration uses `sorry` -/\n#guard_msgs in\nexample : 1 = 2 := sorry\n'
+                  '/-- error: e -/\n#guard_msgs (drop warning) in\nexample : True := trivial\n'
+                  '/-- warning: w\n---\nerror: e -/\n#guard_msgs in\nexample : True := trivial\n'
+                  '/-- error: e -/ -- a comment between\n#guard_msgs in\nexample : True := trivial\n'
+                  '#guard_msgs in\nexample : True := trivial\n'
+                  'def s : String := "/-- error: e -/\n#guard_msgs in\n"\nexample : True := trivial\n')
+        refusals = []
+        renamed = lexer.rename_examples(source, lambda line: f"probe{line}", refusals)
+        self.assertEqual(refusals, [3])
+        self.assertIn("#guard_msgs in\nnoncomputable abbrev «probe3» : Nat := nope\n", renamed)
+        self.assertEqual(renamed.count("noncomputable abbrev «probe"), 7)
+        self.assertEqual(lexer.rename_examples(source, lambda line: f"probe{line}"), renamed)
+
     def test_examples_command_error_names_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'Bad.lean'

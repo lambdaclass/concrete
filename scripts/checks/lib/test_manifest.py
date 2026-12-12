@@ -487,8 +487,13 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    # The answer (0, or 1 for a refused manifest) is reported to bounded_tool (lib/bounded.sh); any
+    # other exception is this script's own failure, which reports nothing.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from bounded_exec import answer
     try:
         main(sys.argv)
     except ManifestError as error:
         print(f"test_manifest: {error}", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(answer(1))
+    sys.exit(answer(0))

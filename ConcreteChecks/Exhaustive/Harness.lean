@@ -1414,7 +1414,7 @@ def summary (args : List String) : IO UInt32 := do
 /-- The stand-in image of `selftest`'s process controls, run by `lean --run`: it writes the file
 named by its first argument to stderr, waits until the file named by its second exists, and then
 exits with the status its third argument gives or, for a signal name, sends itself that signal. -/
-def imageSource : String := "def main (args : List String) : IO UInt32 := do
+def imageSource : String := r#"def main (args : List String) : IO UInt32 := do
   let [text, barrier, ending] := args | return 2
   let err ← IO.getStderr
   err.write (← IO.FS.readBinFile text)
@@ -1423,11 +1423,11 @@ def imageSource : String := "def main (args : List String) : IO UInt32 := do
   match ending.toNat? with
   | some n => return n.toUInt32
   | none =>
-    let kill ← IO.Process.spawn { cmd := \"kill\", args := #[\"-\" ++ ending, toString (← IO.Process.getPID)] }
+    let kill ← IO.Process.spawn { cmd := "kill", args := #["-" ++ ending, toString (← IO.Process.getPID)] }
     discard kill.wait
     IO.sleep 60000
     return 3
-"
+"#
 
 /-- Positive and negative controls through the same route as `run`: the specification's answers
 for five cases, their real observations judged on their traces as `run` judges them, planted wrong
