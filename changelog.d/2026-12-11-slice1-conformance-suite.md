@@ -14,15 +14,16 @@ manifest's case states none. `tests/slice1/conformance.jsonl` is the determinist
 (header with suite schema 2, spec version and language-rules version, one case per line). Its
 reader refuses a suite schema, specification version or language-rules version it does not read,
 a line that is not the canonical compressed record (duplicate or unsorted keys, whitespace), an
-unregistered rule, a span that stops before it starts (controlled on the span reader alone), an
+unregistered rule (a listed one controlled on the case reader alone), a span that stops before
+it starts (controlled on the span reader alone), an
 unknown, repeated or out-of-order policy clause, a stack budget outside 1 through 2^63-1, a case
 id listed twice, a mutant whose base is not in the suite or is more than one line away, a policy
 on a case without a manifest, a span outside its fixture's bytes or in a manifest the case does
 not have, and a record whose rules are not the rules its case exercises (`Suite.exercised`, so a
-rule listed twice), with a negative control for each. It returns only a suite that is
-`Suite.wellFormed`, which now includes the span bounds (`Case.spanWithin`); it checks that
-definition's conjuncts one at a time, and `wellFormed_conjuncts` fails to compile if a conjunct is
-added.
+rule listed twice), with a negative control for each. Its last step, `checkSuite`, evaluates
+`Suite.wellFormed` itself, which now includes the span bounds (`Case.spanWithin`), and on failure
+names the first condition the suite fails (`illFormed`); `decode_ok` proves that what `decode`
+returns forms a `Suite.wellFormed` suite whose records list the rules their cases exercise.
 `scripts/spec/conformance.lean` writes it, and `slice1_driver.lean` refuses a stale copy. The
 runner reads the export, requires each case to hold through the registered front end with a
 planted wrong span or kind not holding, and keeps the reference driver's execution, order and move
@@ -59,10 +60,13 @@ waived value rule leaves a pinless document that the gate refuses. Why no one-li
 these obligations in slice 1, including `unknown-destructure`, is argued in the suite's header and
 not proved. The mutation harness (`refusal_mutation_controls.py`, `waiver_cases`) removes only the
 pin-gate waiver, only the pin value waiver or only the read waiver's slot comparison, or renames
-the `missing-pin` control's case key to one no case has, and each fails exactly the controls that
-target it, each by its proposition not reducing to `true` (a `false = true` goal left by `cbv`,
-or the kernel refusing `decide +kernel`'s `Eq.refl true`); a heartbeat limit or any other error
-is not counted.
+the `missing-pin` control's case key to one no case has. A mutant counts as refuting exactly the
+controls that target it only when Lean checks, without an error, the control file with each
+targeted theorem's statement `P = true` replaced by `P = false` and every other theorem unchanged:
+a kernel-checked proof of each negation. A failing diagnostic is never counted, so a limit, a
+timeout or the kernel's `decide +kernel` application mismatch is no kill; a negative control
+checks that a proposition Lean proves by induction, whose `decide +kernel` gives that mismatch, is
+not counted.
 `source_mutants_first_refusal` gives each source mutant's `FirstApplicableRefusal` citing its rule.
 An unused local before `abort();` is refused at the `abort` call, not at a return. The new mutants
 are `unused-at-return` (an unused `Copy` local at `return`), `move-of-copy` on the new base

@@ -636,10 +636,10 @@ def validation_cases():
     ]
 
 
-def theorem_lines(control, theorems):
-    """The lines of each named theorem of `control`: from its `theorem` line to the next blank
-    line."""
-    lines = control.read_text().splitlines()
+def theorem_lines(text, theorems):
+    """The lines of each named theorem of the Lean `text`: from its `theorem` line to the next
+    blank line."""
+    lines = text.splitlines()
     spans = {}
     for number, line in enumerate(lines, 1):
         name = line.split()[1] if line.startswith("theorem ") else None
@@ -647,39 +647,57 @@ def theorem_lines(control, theorems):
             stop = next((n for n in range(number, len(lines)) if not lines[n].strip()), len(lines))
             spans[name] = range(number, stop + 1)
     if spans.keys() != theorems:
-        raise HarnessError(f"{control}: expected one of each theorem {sorted(theorems)}")
+        raise HarnessError(f"expected one of each theorem {sorted(theorems)}")
     return spans
 
 
-# `decide +kernel` hands the kernel `id (Eq.refl true)` as a proof that the decision is `true`; when
-# the decision does not reduce to `true` the kernel refuses that application with this message.
-KERNEL_DECIDE = ("(kernel) application type mismatch\n  id (Eq.refl true)\nargument has type\n"
-                 "  true = true\nbut function has type\n  decide")
+def negated(text, theorems):
+    """The Lean `text` with each named theorem's statement `P = true` replaced by its negation
+    `P = false`, keeping the proof, and every other line unchanged."""
+    lines = text.splitlines(keepends=True)
+    for name, span in theorem_lines(text, theorems).items():
+        statement = "".join(lines[n - 1] for n in span)
+        if statement.count("= true := by") != 1:
+            raise HarnessError(f"{name}: expected one `= true := by` in its statement")
+        rows = statement.replace("= true := by", "= false := by").splitlines(keepends=True)
+        lines[span.start - 1:span.stop - 1] = rows
+    return "".join(lines)
 
 
-def refuted(message):
-    """Whether a Lean error is a checked Boolean proposition not reducing to `true`: `cbv` leaving
-    `false = true`, `decide` deciding the proposition false, or the kernel refusing `decide +kernel`'s
-    `Eq.refl true`. A heartbeat or recursion limit, an elaboration error or any other failure is
-    not a refutation."""
-    return (message == "unsolved goals\n⊢ false = true"
-            or (message.startswith("Tactic `decide` proved that the proposition")
-                and message.endswith("is false"))
-            or message.startswith(KERNEL_DECIDE))
+def refutes(result):
+    """Whether Lean checked the file without an error: then the kernel accepted a proof of each
+    negated statement, and of every other theorem as written. A limit, a kernel refusal or any
+    other diagnostic, on the statement or its negation, is no proof of either."""
+    return result.returncode == 0 and not errors(result.stdout)
+
+
+# A proposition Lean proves by induction, which `decide +kernel` fails to check at this depth with
+# the kernel's application mismatch, the message it also gives when the decision reduces to
+# `false`, so the message is no refutation. Its negation fails the same way, so it is no kill.
+TRUE_BUT_UNDECIDED = """opaque chosen : {b : Bool // b = true} := ⟨true, rfl⟩
+
+def relay : Nat → Bool
+  | 0 => chosen.val
+  | n + 1 => relay n
+
+theorem relay_true (n : Nat) : relay n = true := by
+  induction n with
+  | zero => exact chosen.property
+  | succ _ ih => exact ih
+
+theorem relay_deep : relay 100000 = true := by decide +kernel
+"""
+KERNEL_MISMATCH = "(kernel) application type mismatch\n  id (Eq.refl true)\n"
 
 
 def waiver_cases():
     """Slice 1's mutation-control waivers (R-0499): removing only one waived effect or comparison
-    of an instrumented checker makes exactly the controls that target it fail, each by refuting
-    its proposition, and the unmutated controls pass. The manifest controls read their fixtures
-    from the suite by id: a key naming no case refutes exactly the control that reads it."""
-    # Limits are not refutations, including one hit while checking the same `decide`.
-    for limit in ("(deterministic) timeout at `whnf`, maximum number of heartbeats (200000) has been "
-                  "reached\nUse `set_option maxHeartbeats <num>` to set the limit.",
-                  "(kernel) deterministic timeout", "(kernel) deep recursion detected",
-                  "maximum recursion depth has been reached"):
-        if refuted(limit):
-            raise HarnessError(f"refuted counts a limit as a refutation: {limit!r}")
+    of an instrumented checker refutes exactly the controls that target it, and the unmutated
+    controls pass. A kill is a proof: the control with each targeted theorem's statement negated
+    (`negated`) checks without an error, so the negations hold and every other control still
+    holds. The manifest controls read their fixtures from the suite by id: a key naming no case
+    refutes exactly the control that reads it. A true proposition whose `decide +kernel` fails is
+    not counted."""
     manifest = Path("ConcreteChecks/Conformance/ManifestWaiver.lean")
     manifest_controls = Path("ConcreteChecks/Conformance/Slice1ManifestMutations.lean")
     source = Path("ConcreteChecks/StageInterfaces/Frontend/Slice1Waiver.lean")
@@ -707,25 +725,17 @@ def waiver_cases():
          {"missing_pin_not_isolated"}),
     ]
 
-    def judge(result, label, control, spans):
-        if spans is None:
+    def judge(result, label, control, theorems):
+        if not theorems:
             if result.returncode != 0:
                 raise HarnessError(f"{label}: {control} failed\n{result.stdout}{result.stderr}")
             print(f"ok   {label}: {control} accepted", flush=True)
             return
-        found = errors(result.stdout)
-        hit = {name for name, span in spans.items() if any(line in span for line, _ in found)}
-        if (result.returncode != 1 or hit != spans.keys()
-                or not all(any(line in span for span in spans.values()) and refuted(message)
-                           for line, message in found)):
-            raise SystemExit(f"{label}: expected refutations in exactly {sorted(spans)}\n"
+        if not refutes(result):
+            raise SystemExit(f"{label}: Lean did not prove the negations of exactly "
+                             f"{sorted(theorems)} with the other controls of {control}\n"
                              f"{result.stdout}{result.stderr}")
-        print(f"ok   {label}: refuted by exactly {', '.join(sorted(spans))}", flush=True)
-
-    def case(label, control, changes, spans, observe=None):
-        return Case(Variant(label, [control], changes, module_graph([control])),
-                    built(observe or (lambda v: check(control, v.env))),
-                    lambda result: judge(result, label, control, spans))
+        print(f"ok   {label}: refuted by exactly {', '.join(sorted(theorems))}", flush=True)
 
     def probe(control, text):
         def observe(v):
@@ -734,20 +744,51 @@ def waiver_cases():
             return run_lean(["--json", path], v.env, observer_options(control))
         return observe
 
-    cases = [case(f"waiver controls pristine ({control.stem})", control, {}, None)
+    def case(label, control, text, theorems, changes=None):
+        observe = probe(control, negated(text, theorems)) if theorems else (
+            lambda v: check(control, v.env))
+        return Case(Variant(label, [control], changes or {}, module_graph([control])), built(observe),
+                    lambda result: judge(result, label, control, theorems))
+
+    # The negative control of the route: the unnegated file fails only at `relay_deep`, with the
+    # kernel's mismatch, and the route does not count that failure as a kill.
+    def undecided(v):
+        path = v.directory / "TrueButUndecided.lean"
+        options = observer_options(manifest_controls)
+        path.write_text(TRUE_BUT_UNDECIDED)
+        as_written = run_lean(["--json", path], v.env, options)
+        path.write_text(negated(TRUE_BUT_UNDECIDED, {"relay_deep"}))
+        return as_written, run_lean(["--json", path], v.env, options)
+
+    def judge_undecided(results):
+        label = "true proposition whose decide +kernel fails"
+        as_written, negation = results
+        (deep,) = theorem_lines(TRUE_BUT_UNDECIDED, {"relay_deep"}).values()
+        found = errors(as_written.stdout)
+        if not (as_written.returncode == 1 and len(found) == 1 and found[0][0] in deep
+                and found[0][1].startswith(KERNEL_MISMATCH)):
+            raise HarnessError(f"{label}: expected only the kernel's mismatch at relay_deep\n"
+                               f"{as_written.stdout}{as_written.stderr}")
+        if refutes(negation):
+            raise SystemExit(f"{label}: counted as a kill\n{negation.stdout}{negation.stderr}")
+        print(f"ok   {label}: not counted as a kill", flush=True)
+
+    cases = [case(f"waiver controls pristine ({control.stem})", control, None, set())
              for control in (manifest_controls, source_controls)]
     for label, changed, old, new, control, theorems in mutants:
         text = changed.read_text()
         if text.count(old) != 1:
             raise HarnessError(f"{changed}: expected one occurrence of {old!r}")
-        cases.append(case(label, control, {changed: text.replace(old, new)},
-                          theorem_lines(control, theorems)))
+        cases.append(case(label, control, control.read_text(), theorems,
+                          {changed: text.replace(old, new)}))
     for label, control, old, new, theorems in probes:
         text = control.read_text()
         if text.count(old) != 1 or old.count("\n") != new.count("\n"):
             raise HarnessError(f"{control}: expected one same-line occurrence of {old!r}")
-        cases.append(case(label, control, {}, theorem_lines(control, theorems),
-                          probe(control, text.replace(old, new))))
+        cases.append(case(label, control, text.replace(old, new), theorems))
+    cases.append(Case(Variant("true proposition whose decide +kernel fails", [manifest_controls], {},
+                              module_graph([manifest_controls])),
+                      built(undecided), judge_undecided))
     return cases
 
 

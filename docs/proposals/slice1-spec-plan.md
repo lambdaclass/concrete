@@ -7,7 +7,7 @@ the slice 1 compiler work waits for R-0744's checker-first design reviews and th
 Base: `main` at `b5f9e9fc`. Line numbers refer to that revision, except in
 `ConcreteSpec/Spec/Manifest.lean`, `ConcreteSpec/Proofs/Surface1.lean`, `Concrete/Refusal.lean`,
 `ConcreteSpec/Spec/Ident.lean` and the files added on `wip/slice1-spec`, where they refer to the
-branch head after round 6. Rows marked *this branch* cite work added or changed on the branch.
+branch head after round 7. Rows marked *this branch* cite work added or changed on the branch.
 
 Sources read: ROADMAP slice table row 1 (`ROADMAP.md:360`), phase row B1 (`ROADMAP.md:286`) and
 every R-id it lists, R-0603 (`ROADMAP.md:670`), R-0425 (`ROADMAP.md:706`), R-0499
@@ -191,7 +191,10 @@ JSONL reader. Round 5 made a waived pin gate stop unselected, added the wrong-sl
 harness mutants removing each waiver, and refused duplicate case ids and out-of-range spans in the
 reader. Round 6 made the pin controls fail when their fixture is missing, counted only refutations
 in the waiver harness, and moved every `Suite.wellFormed` conjunct and `Suite.exercised` into the
-reader, each with its own control. Status is given against this branch.
+reader, each with its own control. Round 7 counted a waiver-harness kill only on a checked proof
+of the targeted controls' negations, made `Suite.wellFormed` itself the reader's gate
+(`checkSuite`, `decode_ok`) and added a direct control for `decodeCase`'s rule registration.
+Status is given against this branch.
 
 1. This plan. Done.
 2. Retire per-table schema revisions (F1). Done (`a5940c5f`, with the driver correction `06720c50`).
