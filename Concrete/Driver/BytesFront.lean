@@ -25,7 +25,7 @@ absence, the source file) and every profile of the production bundle:
 
 Lean's `panic!` returns `default` and is a pure term, so this theorem alone does not exclude a
 panicking fallback inside these functions; the front-end fallback ban
-(`ConcreteChecks.TrustBan.FrontendFallback`) checks their compiled constant closure for it.
+(`ConcreteChecks.FrontendFallback`) checks their compiled constant closure for it.
 -/
 
 namespace Concrete.Driver
