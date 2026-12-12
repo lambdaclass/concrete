@@ -1,0 +1,38 @@
+{
+  "format": "concrete-toolchain-nondeterminism",
+  "version": 1,
+  "systems": {
+    "x86_64-linux": [
+      {
+        "drv": "/nix/store/cg916z49diwb05r29cwhd7fpl8blw1sa-bash-5.3.drv",
+        "output": "/nix/store/r8wvq1b4hqjk86g538cx142a6c1cd939-bash-5.3",
+        "cause": "the bootstrap bash (built with tcc) embeds the date and time of its build"
+      },
+      {
+        "drv": "/nix/store/n7j15x478gi6pqnplzyxlpkbwxw4xiqs-python-3.14.2.drv",
+        "output": "/nix/store/bq60lcns6vv4clnbkwkzglzlk1my7a3z-python-3.14.2",
+        "cause": "python embeds the date and time of its build"
+      },
+      {
+        "drv": "/nix/store/bl552s9nw613lkzc4rmw3svpdwp1ib68-coreutils-9.10.drv",
+        "output": "/nix/store/8mcpc2yx37lqpp3id4966iarglcb7z42-coreutils-9.10-debug",
+        "cause": "the debug output's source overlay carries doc/version.texi, which records the build date"
+      },
+      {
+        "drv": "/nix/store/p2jyzpc4qgnkk71126ba1a584rlc8klq-coreutils-9.10.drv",
+        "output": "/nix/store/6mmmib2pnqb03vf675wsyixz4jp1mmg7-coreutils-9.10-debug",
+        "cause": "the debug output's source overlay carries doc/version.texi, which records the build date"
+      },
+      {
+        "drv": "/nix/store/il04whk2yxvlv7hxn99fphwjkh3vx4vl-llvm-21.1.8.drv",
+        "output": "/nix/store/g8r229mkcdkkgfg5h90dp51a9rakvhfg-llvm-21.1.8-dev",
+        "cause": "LLVMConfig.cmake records the build's parallel job count (-j24 in the stored output, -j4 in the rebuild)"
+      },
+      {
+        "drv": "/nix/store/jbc42bp41zmb2ab5dnbldrzc63ax62br-gcc-cxx-4.6.4.drv",
+        "output": "/nix/store/d31m9n151bymiqk8k6b2f3zc5rx8yqm2-gcc-cxx-4.6.4",
+        "cause": "the bootstrap libstdc++.a lists its members in an order that depends on the order the build finishes them"
+      }
+    ]
+  }
+}

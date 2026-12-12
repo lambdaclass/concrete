@@ -1,4 +1,4 @@
-import NativePolicy
+import PolicyHarness
 
 /-!
 # From-source toolchain qualification (ROADMAP R-0761)
@@ -17,29 +17,36 @@ test evidence, not proofs.
 3. Rebuilds every derivation that is not fixed-output with `nix-store --realise --check`, again with
    substituters disabled: the daemon builds it again in its sandbox from its inputs and compares the
    new output with the stored one, whatever its origin. Each observation is journaled with this
-   host's identity and the NAR hashes of the outputs it was compared with, and is credited only on
-   the same host to outputs with the same NAR hashes. Every derivation equal to its rebuild,
-   inductively from the seed, means the closure equals what a build with no binary substituter would
-   produce on this host. Fixed-output derivations (sources, pinned by hash) are not rebuilt.
+   host's identity, the NAR hashes of the outputs it was compared with and the digest of its input
+   closure (`inputDigests`: the NAR hash of every output and plain input below the derivation), and
+   is credited only on the same host, to the same derivation, while both are unchanged. Every
+   derivation equal to its rebuild, inductively from the seed, means the closure equals what a build
+   with no binary substituter would produce on this host. Fixed-output derivations (sources, pinned
+   by hash) are not rebuilt. The realised closure is rooted in the journal directory, so a
+   collection between two invocations does not remove it.
 4. Names the bootstrap seed (the outputs of fixed-output derivations some derivation of the closure
    runs as its builder, with every fixed-output input of that derivation) and lists every
    fixed-output output and plain store input that contains an ELF or Mach-O file. Both must equal
    the committed inventory `nix/toolchain-seed.json`.
 5. Compares the `concrete` package, its fixtures and the policy check built with Lean from source
    with those built with the release archive's Lean (`packages.<system>.concrete`,
-   `checks.<system>.native-tool-policy`) file by file, and builds every slice-0 corpus program with
-   both installed CLIs and compares their results with each other and, for the checked-route
-   programs the CLI builds, with the committed images.
+   `checks.<system>.native-tool-policy`), each output by NAR hash and file by file, and builds every
+   slice-0 corpus program with both installed CLIs and compares their results with each other and,
+   for the checked-route programs the CLI builds, with the committed images.
 6. Writes the record: format and version, the commit and its tree, the host, the times, the seed,
-   the binary inputs, every derivation and plain input, every comparison, and the findings and
-   incomplete observations derived from them. A difference is a finding; nothing is normalised away.
+   the binary inputs, every derivation and plain input, the committed list of known nondeterministic
+   outputs (`nix/toolchain-nondeterminism.json`), every comparison, and the findings and incomplete
+   observations derived from them. A difference is a finding, a listed one too; nothing is
+   normalised away.
 
 `compare A B` (run in a clean checkout of the recorded tree) refuses a record that does not cover
-what that checkout determines (the toolchain derivation, its whole closure and plain inputs, every
-corpus program and committed image), then compares the two hosts' records: every output's NAR hash,
-every plain input, the seed and every artifact digest. `control` runs the controls: the substituter
-probe, the planted nondeterminism through the record's own path, the journal's binding, and the
-record decoder, coverage and comparison on a real record.
+what that checkout determines (the toolchain derivation, its whole closure and plain inputs, the
+seed the closure names, the store path of every compared output, every corpus program and committed
+image, the committed nondeterminism list, and the input closure each credited rebuild was bound to),
+then compares the two hosts' records: every output's NAR hash, every plain input, the seed and every
+compared output and artifact digest. `control` runs the controls: the substituter probe, the planted
+nondeterminism through the record's own journal and assembly, the journal's binding, and the record
+decoder, coverage and comparison on a real record.
 -/
 
 open Lean System Concrete.NativePolicy
@@ -48,7 +55,7 @@ namespace Concrete.QualifyToolchain
 
 /-- The record format this tool writes and the only one it reads (fail closed on any other). -/
 def recordFormat : String := "concrete-toolchain-record"
-def recordVersion : Nat := 2
+def recordVersion : Nat := 3
 
 /-- Nix options of every realisation and rebuild: no binary substituter, so a missing output is
 built by this host's daemon. An untrusted user may set this (it is a subset of the trusted
@@ -77,11 +84,6 @@ private def streamed (cmd : String) (args : Array String) : IO UInt32 := do
 private def lastLines (n : Nat) (s : String) : String :=
   let lines := s.splitOn "\n"
   "\n".intercalate (lines.drop (lines.length - n))
-
-private def has (s part : String) : Bool := (s.splitOn part).length > 1
-
-private def ensure (ok : Bool) (message : String) : IO Unit :=
-  unless ok do throw (IO.userError message)
 
 private def sorted (xs : Array String) : Array String := xs.qsort (· < ·)
 
@@ -159,6 +161,47 @@ private def closureOf (drv : String) : IO (Array Derivation) := do
 
 private def sourcesOf (ds : Array Derivation) : Array String :=
   sorted (ds.flatMap (·.sources)).toList.eraseDups.toArray
+
+/-! ## Input closure -/
+
+private def sha256Text (s : String) : Option String := hexDigest s.toUTF8
+
+/-- The lines of a derivation's plain inputs and input derivations, each input derivation with its
+node digest; `none` when a plain input has no NAR hash or an input's node is `none`. -/
+private def inputLines (d : Derivation) (hashOf : String → Option String)
+    (node : String → Option String) : Option String := do
+  let sources ← d.sources.mapM fun s => return s!"source {s} {← hashOf s}\n"
+  let inputs ← d.inputs.mapM fun i => return s!"input {i} {← node i}\n"
+  return String.join (sources ++ inputs).toList
+
+private partial def nodeDigest (byDrv : Std.HashMap String Derivation) (hashOf : String → Option String)
+    (drv : String) : StateM (Std.HashMap String (Option String)) (Option String) := do
+  if let some known := (← get).get? drv then return known
+  let result ← match byDrv.get? drv with
+    | none => pure none
+    | some d => do
+      let mut nodes : Std.HashMap String (Option String) := {}
+      for i in d.inputs do nodes := nodes.insert i (← nodeDigest byDrv hashOf i)
+      let outputs := d.outputs.mapM fun p => return s!"output {p} {← hashOf p}\n"
+      pure do
+        let inputs ← inputLines d hashOf fun i => (nodes.get? i).join
+        sha256Text s!"derivation {drv}\n{inputs}{String.join (← outputs).toList}"
+  modify (·.insert drv result)
+  return result
+
+/-- The input closure digest of every derivation of `ds` (closed under inputs), from `hashOf`, a
+store path's NAR hash (`none` when it is not valid). A derivation's digest is the SHA-256 of its
+plain inputs with their NAR hashes and its input derivations with their node digests; a node digest
+is the SHA-256 of the derivation's path, those same lines and its outputs with their NAR hashes. So
+the digest binds the NAR hash of every output and plain input below the derivation in the build
+graph, a superset of what its rebuild's sandbox can read, and `none` means one of them is not valid.
+The one definition `record` (crediting), `compare` (coverage) and `control` use. -/
+def inputDigests (ds : Array Derivation) (hashOf : String → Option String) :
+    Std.HashMap String (Option String) := Id.run do
+  let byDrv : Std.HashMap String Derivation := ds.foldl (init := {}) fun m d => m.insert d.drv d
+  let nodes := (ds.forM fun d => discard (nodeDigest byDrv hashOf d.drv)).run {} |>.2
+  return ds.foldl (init := {}) fun m d =>
+    m.insert d.drv (inputLines d hashOf (fun i => (nodes.get? i).join) |>.bind sha256Text)
 
 /-! ## Store facts -/
 
@@ -263,12 +306,19 @@ private def checkOfJson (j : Json) : Except String Check := do
 
 /-! ## Journal: observations bound to a host and to the bytes they compared -/
 
-/-- One rebuild check as observed: the host that ran it, the NAR hash of every output the rebuild
-was compared with (read just before the check), the result and its time. -/
+/-- What one rebuild check compared, and against what: the NAR hash of every output of the
+derivation (read just before the check) and the digest of its input closure (`inputDigests`). -/
+structure Compared where
+  narHashes : Array (String × String)
+  inputs : String
+  deriving Inhabited, BEq
+
+/-- One rebuild check as observed: the derivation, the host that ran it, what it compared, the
+result and its time. -/
 structure Observation where
   drv : String
   host : String
-  narHashes : Array (String × String)
+  compared : Compared
   check : Check
   checked : String
   deriving Inhabited, BEq
@@ -277,7 +327,8 @@ private def hashesJson (hs : Array (String × String)) : Json :=
   Json.mkObj (hs.toList.map fun (p, h) => (p, toJson h))
 
 def Observation.encode (o : Observation) : Json :=
-  Json.mkObj [("drv", toJson o.drv), ("host", toJson o.host), ("narHashes", hashesJson o.narHashes),
+  Json.mkObj [("drv", toJson o.drv), ("host", toJson o.host),
+    ("narHashes", hashesJson o.compared.narHashes), ("inputs", toJson o.compared.inputs),
     ("check", checkToJson o.check), ("checked", toJson o.checked)]
 
 private def hashesOfJson (j : Json) : Except String (Array (String × String)) := do
@@ -288,14 +339,17 @@ private def hashesOfJson (j : Json) : Except String (Array (String × String)) :
   return pairs.toArray
 
 def Observation.decode (j : Json) : Except String Observation := do
-  fields j ["drv", "host", "narHashes", "check", "checked"]
+  fields j ["drv", "host", "narHashes", "inputs", "check", "checked"]
   let drv : String ← field j "drv"
   require (isStorePath drv && drv.endsWith ".drv") s!"not a derivation path: {drv}"
   let narHashes ← hashesOfJson (← j.getObjVal? "narHashes")
   require (!narHashes.isEmpty) s!"{drv}: an observation names no output"
+  let inputs : String ← field j "inputs"
+  require (validDigest inputs) s!"{drv}: the input closure digest is not a SHA-256"
   let check ← checkOfJson (← j.getObjVal? "check")
   require (check != .notRun) s!"{drv}: a journal holds observations, not `not-run`"
-  return { drv, host := (← field j "host"), narHashes, check, checked := (← field j "checked") }
+  return { drv, host := (← field j "host"), compared := { narHashes, inputs }, check
+           checked := (← field j "checked") }
 
 /-- Two results for one derivation: an observed difference outranks an identical rebuild, and any
 observation outranks a failure, so a retried failure counts and a difference is never forgotten. -/
@@ -306,15 +360,17 @@ private def stronger (a b : Observation) : Observation :=
   | .identical, _ => a
   | _, _ => b
 
-/-- The observations credited on `host`: those it made itself whose NAR hashes are exactly the
-current ones of the derivation's outputs (`current drv` is `none` when an output is not valid). A
-journal copied from another machine, or an observation of bytes the store no longer holds (an
-output collected and fetched or built again with other contents), is not credited, so that
-derivation is checked again. -/
-def credit (host : String) (current : String → Option (Array (String × String)))
+/-- The observations credited on `host`: those it made itself of exactly what the derivation is
+now, `current drv` (its outputs' NAR hashes and its input closure digest; `none` when one of them is
+not valid). The derivation path already determines the derivations below it; the digest adds the
+bytes of their outputs and plain inputs. A journal copied from another machine, an observation of
+outputs the store no longer holds (collected, and fetched or built again with other contents), and
+a rebuild against an input that has since changed bytes (an input collected and rebuilt
+differently) are not credited, so that derivation is checked again. -/
+def credit (host : String) (current : String → Option Compared)
     (observations : Array Observation) : Std.HashMap String Observation :=
   observations.foldl (init := {}) fun m o =>
-    if o.host == host && current o.drv == some o.narHashes then
+    if o.host == host && current o.drv == some o.compared then
       m.insert o.drv (match m.get? o.drv with | some p => stronger p o | none => o)
     else m
 
@@ -347,14 +403,21 @@ private def currentHashes (d : Derivation) : IO (Option (Array (String × String
   let infos ← pathInfos d.outputs
   return some (d.outputs.map fun p => (p, (infos.get? p).get!.narHash))
 
-private def worker (handle : IO.FS.Handle) (host : String) (todo : Array Derivation) (cores : Nat)
-    (total : Nat) (counter : IO.Ref Nat) : IO (Array Observation) := do
+/-- Check each derivation of `todo` and journal it. The outputs' NAR hashes are read just before
+the check; the input closure digest is `inputs`, computed from the store after realisation, whose
+paths the realisation rooted. -/
+private def worker (handle : IO.FS.Handle) (host : String) (todo : Array Derivation)
+    (inputs : String → Option String) (cores : Nat) (total : Nat) (counter : IO.Ref Nat) :
+    IO (Array Observation) := do
   let mut results := #[]
   for d in todo do
     let some narHashes ← currentHashes d
       | IO.eprintln s!"outputs no longer valid, not checked: {d.drv}"
+    let some inputs := inputs d.drv
+      | IO.eprintln s!"an input is not valid, not checked: {d.drv}"
     let check ← checkDerivation d cores
-    let o : Observation := { drv := d.drv, host, narHashes, check, checked := ← utcNow }
+    let o : Observation := { drv := d.drv, host, compared := { narHashes, inputs }, check
+                             checked := ← utcNow }
     handle.putStrLn o.encode.compress
     handle.flush
     let n ← counter.modifyGet fun n => (n + 1, n + 1)
@@ -362,11 +425,28 @@ private def worker (handle : IO.FS.Handle) (host : String) (todo : Array Derivat
     results := results.push o
   return results
 
+/-- Check `pending` in `jobs` workers, each journaling to its own new file of this invocation. -/
+def checkAll (journal : FilePath) (invocation host : String) (pending : Array Derivation)
+    (inputs : String → Option String) (jobs cores : Nat) : IO (Array Observation) := do
+  let counter ← IO.mkRef 0
+  let tasks ← (List.range jobs).toArray.mapM fun i => do
+    let mine := (pending.zipIdx.filter (·.2 % jobs == i)).map (·.1)
+    let handle ← openJournal journal invocation i
+    IO.asTask (prio := .dedicated) (worker handle host mine inputs cores pending.size counter)
+  let mut fresh := #[]
+  for t in tasks do fresh := fresh ++ (← IO.ofExcept (← IO.wait t))
+  return fresh
+
 /-! ## Artifacts -/
 
 private def digest (path : FilePath) : IO String := do
   let (_, some d) ← readWithDigest path false | throw (IO.userError s!"cannot digest {path}")
   return d
+
+/-- `readlink`'s output without the one line feed it appends: the target exactly as written. -/
+private def linkTarget (link : FilePath) : IO String := do
+  let out ← stdoutOf "readlink" #[link.toString]
+  return if out.endsWith "\n" then (out.dropEnd 1).toString else out
 
 /-- Every entry of a store output or a build directory, by relative name: a file's SHA-256, a
 symbolic link's target as written, or the kind of any other entry, so that a type change is a
@@ -383,8 +463,19 @@ private partial def treeDigests (root : FilePath) (rel : String := "") :
     for e in entries do
       out := out ++ (← treeDigests root (if rel.isEmpty then e else rel ++ "/" ++ e))
     return out
-  | .symlink => return #[(rel, s!"symlink to {trimmed (← stdoutOf "readlink" #[here.toString])}")]
+  | .symlink => return #[(rel, s!"symlink to {← linkTarget here}")]
   | _ => return #[(rel, "special file")]
+
+/-- A value `treeDigests` writes: a SHA-256, a symbolic link with its non-empty target, or the kind
+of another entry. -/
+def isEntryValue (v : String) : Bool :=
+  validDigest v || v == "special file" || (v.startsWith "symlink to " && v.length > "symlink to ".length)
+
+/-- An exit status as `record` writes it: the decimal digits of a 32-bit value, no leading zero. -/
+def isExitStatus (v : String) : Bool :=
+  match v.toNat? with
+  | some n => n < 2 ^ 32 && toString n == v
+  | none => false
 
 structure Artifact where
   name : String
@@ -392,16 +483,47 @@ structure Artifact where
   fromSource : Option String
   deriving Inhabited, BEq
 
-/-- The entries of two trees by name. A tree that is missing on both sides (an output that failed to
-build on both) is one artifact absent on both sides, which is a finding. -/
+/-- The entries of two trees by name. -/
 private def pairTrees (label : String) (cached fromSource : Array (String × String)) : Array Artifact :=
-  if cached.isEmpty && fromSource.isEmpty then #[{ name := label, cached := none, fromSource := none }] else
   let names := sorted (cached.map (·.1) ++ fromSource.map (·.1)).toList.eraseDups.toArray
   names.map fun n =>
     let look (t : Array (String × String)) := (t.find? (·.1 == n)).map (·.2)
     { name := if n.isEmpty then label else label ++ "/" ++ n
       cached := look cached
       fromSource := look fromSource }
+
+/-- Whether an artifact name belongs to the tree `label`: the tree itself (an output that is one
+file) or an entry below it. -/
+def underLabel (label name : String) : Bool := name == label || name.startsWith (label ++ "/")
+
+/-- The manifest of one side of a tree: the SHA-256 of its entries in the record, one
+`name<TAB>value` line each, in the record's order. -/
+def manifestOf (label : String) (side : Artifact → Option String) (artifacts : Array Artifact) :
+    Option String :=
+  sha256Text (String.join (artifacts.filterMap fun a =>
+    if underLabel label a.name then (side a).map (s!"{a.name}\t{·}\n") else none).toList)
+
+/-- One side of a compared tree. `path` is the store output for the package, the fixtures and the
+policy check (`none` for a corpus program's CLI results), `narHash` its NAR hash when it is valid,
+and `manifest` the manifest of the side's entries when the side exists (`none`: absent). -/
+structure Side where
+  path : Option String
+  narHash : Option String
+  manifest : Option String
+  deriving Inhabited, BEq
+
+/-- A compared tree: `package`, `fixtures`, `policy-check` or `corpus/<program>`. -/
+structure Tree where
+  label : String
+  cached : Side
+  fromSource : Side
+  deriving Inhabited, BEq
+
+/-- The labels of the store-output trees, in the record's order. -/
+def outputLabels : Array String := #["package", "fixtures", "policy-check"]
+
+/-- The entries every present corpus side has, besides the files its `out` directory holds. -/
+def corpusFacts : Array String := #["exit", "stdout", "stderr"]
 
 /-- A committed image compared with the image each CLI built. -/
 structure Golden where
@@ -468,6 +590,42 @@ def Inventory.parse (raw : String) (system : String) : Except String (Option Inv
   let binaryData ← (← field (α := Array Json) s "binaryData").mapM (inventoryEntry · true)
   return some { seed, binaryData }
 
+/-! ## Known nondeterminism -/
+
+/-- An output whose rebuild is known to differ, with the cause found by reading the two builds.
+Listing it does not qualify it: its difference stays a finding, and the record shows the cause next
+to it. -/
+structure Nondeterministic where
+  drv : String
+  output : String
+  cause : String
+  deriving Inhabited, BEq
+
+def nondeterminismFile : String := "nix/toolchain-nondeterminism.json"
+
+private def nondeterministicOfJson (j : Json) : Except String Nondeterministic := do
+  fields j ["drv", "output", "cause"]
+  let n : Nondeterministic := { drv := (← field j "drv"), output := (← field j "output"), cause := (← field j "cause") }
+  require (isStorePath n.drv && n.drv.endsWith ".drv" && isStorePath n.output && !n.cause.isEmpty)
+    s!"malformed nondeterministic output {n.output}"
+  return n
+
+private def nondeterministicJson (n : Nondeterministic) : Json :=
+  Json.mkObj [("drv", toJson n.drv), ("output", toJson n.output), ("cause", toJson n.cause)]
+
+/-- The committed list of `system` (empty when the file has none for it), each output once. -/
+def Nondeterministic.parse (raw : String) (system : String) : Except String (Array Nondeterministic) := do
+  let j ← Json.parse raw
+  fields j ["format", "version", "systems"]
+  require ((← field (α := String) j "format") == "concrete-toolchain-nondeterminism")
+    "not a nondeterminism list"
+  require ((← field (α := Nat) j "version") == 1) "unsupported nondeterminism list version"
+  let systems ← (← j.getObjVal? "systems").getObj?
+  let some s := systems.get? system | return #[]
+  let list ← (← s.getArr?).mapM nondeterministicOfJson
+  require ((list.map (·.output)).toList.eraseDups.length == list.size) "an output listed twice"
+  return list
+
 /-! ## Record -/
 
 structure Host where
@@ -488,12 +646,15 @@ structure Entry where
   check : Check
   /-- When the credited observation was made. -/
   checked : Option String
+  /-- The input closure digest the credited observation was made against. -/
+  inputs : Option String
   deriving Inhabited, BEq
 
 structure SeedPath where
   drv : String
   path : String
-  narHash : String
+  /-- `none` when the path is not valid. -/
+  narHash : Option String
   deriving Inhabited, BEq
 
 structure Record where
@@ -510,8 +671,11 @@ structure Record where
   binaries : Array (String × Nat)
   derivations : Array Entry
   sources : Array (String × String)
+  /-- The checkout's list of known nondeterministic outputs, `nondeterminismFile`. -/
+  nondeterminism : Array Nondeterministic
   /-- Outputs this run's realisation added that are not registered as built here. -/
   substituted : Array String
+  trees : Array Tree
   artifacts : Array Artifact
   goldens : Array Golden
   deriving Inhabited
@@ -520,16 +684,43 @@ private def absent : Option String → String
   | some d => d
   | none => "absent"
 
-/-- The differences a record shows. Derived from its contents, never stored independently. -/
+/-- The NAR hash a record gives each store path it names: its derivations' outputs (`none` when not
+valid) and its plain inputs. The decoder refuses a record that gives one path two hashes. -/
+def Record.hashes (r : Record) : Std.HashMap String (Option String) :=
+  let outputs := r.derivations.foldl (init := {}) fun m e =>
+    e.outputs.foldl (init := m) fun m (p, h) => m.insert p h
+  r.sources.foldl (init := outputs) fun m (p, h) => m.insert p (some h)
+
+private def sideText (s : Side) : String :=
+  match s.manifest with
+  | none => "absent"
+  | some m => (match s.narHash with | some n => s!"NAR {n}, " | none => "") ++ s!"entries {m}"
+
+/-- The differences a record shows. Derived from its contents, never stored independently. A
+difference of an output the nondeterminism list names is a finding with its listed cause, and a
+listed output whose rebuild is not recorded as differing is a finding too, so the list stays exact. -/
 def Record.findings (r : Record) : Array String := Id.run do
   let mut out := #[]
   for e in r.derivations do
     if let .different rebuilt := e.check then
       for (path, h) in rebuilt do
         let stored := ((e.outputs.find? (·.1 == path)).bind (·.2)).getD "unknown"
-        out := out.push s!"rebuild differs from the stored output: {path} ({e.drv}): stored {stored}, rebuilt {h}"
+        let cause := match r.nondeterminism.find? (·.output == path) with
+          | some n => s!"; listed in {nondeterminismFile}, not fixed: {n.cause}"
+          | none => ""
+        out := out.push s!"rebuild differs from the stored output: {path} ({e.drv}): stored {stored}, rebuilt {h}{cause}"
+  for n in r.nondeterminism do
+    let differs := r.derivations.any fun e => e.drv == n.drv && match e.check with
+      | .different rebuilt => rebuilt.any (·.1 == n.output)
+      | _ => false
+    unless differs do
+      out := out.push s!"{nondeterminismFile} lists {n.output} ({n.drv}), whose rebuild this record does not show differing"
   for p in r.substituted do
     out := out.push s!"realised with substituters disabled but not registered as built here: {p}"
+  for t in r.trees do
+    unless t.cached.narHash == t.fromSource.narHash && t.cached.manifest == t.fromSource.manifest &&
+        t.cached.manifest.isSome do
+      out := out.push s!"cached-toolchain and from-source {t.label} differ: {sideText t.cached} vs {sideText t.fromSource}"
   for a in r.artifacts do
     unless a.cached == a.fromSource && a.cached.isSome do
       out := out.push s!"cached-toolchain and from-source builds differ: {a.name}: {absent a.cached} vs {absent a.fromSource}"
@@ -556,6 +747,9 @@ private def optJson : Option String → Json
   | some s => toJson s
   | none => Json.null
 
+private def sideJson (s : Side) : Json :=
+  Json.mkObj [("path", optJson s.path), ("narHash", optJson s.narHash), ("manifest", optJson s.manifest)]
+
 def Record.encode (r : Record) : Json :=
   Json.mkObj [
     ("format", toJson recordFormat), ("version", toJson recordVersion), ("repo", toJson r.repo),
@@ -564,14 +758,18 @@ def Record.encode (r : Record) : Json :=
       ("nix", toJson r.host.nix), ("machine", toJson r.host.machine)]),
     ("started", toJson r.started), ("finished", toJson r.finished), ("toolchain", toJson r.toolchain),
     ("seed", Json.arr (r.seed.map fun s =>
-      Json.mkObj [("drv", toJson s.drv), ("path", toJson s.path), ("narHash", toJson s.narHash)])),
+      Json.mkObj [("drv", toJson s.drv), ("path", toJson s.path), ("narHash", optJson s.narHash)])),
     ("binaries", Json.mkObj (r.binaries.toList.map fun (p, n) => (p, toJson n))),
     ("derivations", Json.arr (r.derivations.map fun e =>
       Json.mkObj [("drv", toJson e.drv), ("fixedOutput", toJson e.fixed),
         ("outputs", Json.mkObj (e.outputs.toList.map fun (p, h) => (p, optJson h))),
-        ("check", checkToJson e.check), ("checked", optJson e.checked)])),
+        ("check", checkToJson e.check), ("checked", optJson e.checked), ("inputs", optJson e.inputs)])),
     ("sources", hashesJson r.sources),
+    ("nondeterminism", Json.arr (r.nondeterminism.map nondeterministicJson)),
     ("substituted", toJson r.substituted),
+    ("trees", Json.arr (r.trees.map fun (t : Tree) =>
+      Json.mkObj [("label", toJson t.label), ("cached", sideJson t.cached),
+        ("fromSource", sideJson t.fromSource)])),
     ("artifacts", Json.arr (r.artifacts.map fun a =>
       Json.mkObj [("name", toJson a.name), ("cached", optJson a.cached),
         ("fromSource", optJson a.fromSource)])),
@@ -591,13 +789,90 @@ private def optField (j : Json) (key : String) : Except String (Option String) :
 private def unique (names : Array String) (what : String) : Except String Unit :=
   require (names.toList.eraseDups.length == names.size) s!"duplicate {what}"
 
+private def sideOfJson (j : Json) : Except String Side := do
+  fields j ["path", "narHash", "manifest"]
+  let s : Side := { path := (← optField j "path"), narHash := (← optField j "narHash")
+                    manifest := (← optField j "manifest") }
+  require (s.path.all isStorePath && s.narHash.all isNarHash && s.manifest.all validDigest)
+    s!"malformed side {absent s.path}"
+  return s
+
+/-- The sides of a tree and of its artifacts, by name. -/
+def sides : Array (String × (Tree → Side) × (Artifact → Option String)) :=
+  #[("cached", Tree.cached, Artifact.cached), ("fromSource", Tree.fromSource, Artifact.fromSource)]
+
+/-- What a record must hold together, whatever checkout it is compared in: one NAR hash per store
+path; each seed entry an output of its fixed-output derivation with that output's hash; each binary
+input a fixed-output output or a plain input; every artifact in exactly one tree, with a value of
+its kind and no empty one; each tree side's manifest equal to its entries'; a store-output side
+valid exactly when its entries exist, with the closure's NAR hash for a path of the closure; and a
+corpus side present exactly when that side's package has `bin/concrete`, with its exit status,
+stdout and stderr. -/
+private def Record.wellFormed (r : Record) : Except String Unit := do
+  let mut hashes : Std.HashMap String (Option String) := {}
+  for e in r.derivations do
+    for (p, h) in e.outputs do
+      if let some prior := hashes.get? p then
+        require (prior == h) s!"{p} is given two NAR hashes: {absent prior} and {absent h}"
+      hashes := hashes.insert p h
+  for (p, h) in r.sources do
+    require (!hashes.contains p) s!"{p} is both an output and a plain input"
+    hashes := hashes.insert p (some h)
+  for s in r.seed do
+    let producer := r.derivations.find? (·.drv == s.drv)
+    require (producer.any fun e => e.fixed && e.outputs.contains (s.path, s.narHash))
+      s!"seed entry {s.path}: not an output of the fixed-output derivation {s.drv} with NAR hash {absent s.narHash}"
+  for (p, n) in r.binaries do
+    require (n > 0 && (r.sources.any (·.1 == p) ||
+        r.derivations.any fun e => e.fixed && e.outputs.any (·.1 == p)))
+      s!"binary input {p}: not a fixed-output output or plain input with binary files"
+  unique (r.trees.map (·.label)) "tree"
+  for a in r.artifacts do
+    let owners := r.trees.filter (underLabel ·.label a.name)
+    let some t := owners[0]? | throw s!"artifact {a.name} belongs to no tree"
+    require (owners.size == 1) s!"artifact {a.name} belongs to {owners.size} trees"
+    let corpus := t.label.startsWith "corpus/"
+    let rel := (a.name.drop (t.label.length + 1)).toString
+    require (!corpus || corpusFacts.contains rel || rel.startsWith "out/")
+      s!"artifact {a.name} is not a CLI result"
+    let valid (v : String) := if corpus && rel == "exit" then isExitStatus v else isEntryValue v
+    require (a.cached.all valid && a.fromSource.all valid) s!"artifact {a.name}: malformed value"
+  let cli (side : Artifact → Option String) :=
+    r.artifacts.any fun a => a.name == "package/bin/concrete" && (side a).isSome
+  for t in r.trees do
+    let corpus := t.label.startsWith "corpus/"
+    for (name, side, entry) in sides do
+      let s := side t
+      match s.manifest with
+      | some m =>
+        require (manifestOf t.label entry r.artifacts == some m)
+          s!"{t.label}: the {name} manifest is not its entries' (an entry dropped or changed)"
+      | none =>
+        require (!r.artifacts.any fun a => underLabel t.label a.name && (entry a).isSome)
+          s!"{t.label}: entries of an absent {name} side"
+      match s.path with
+      | some p =>
+        require (!corpus) s!"{t.label}: a corpus program's results are not a store output"
+        require (s.narHash.isSome == s.manifest.isSome) s!"{t.label}: the {name} output is valid exactly when it has entries"
+        if let some h := hashes.get? p then
+          require (h == s.narHash) s!"{t.label}: the {name} output {p} has NAR hash {absent h} in the closure, {absent s.narHash} here"
+      | none =>
+        require (corpus && s.narHash.isNone) s!"{t.label}: the {name} side names no store output"
+        require (s.manifest.isSome == cli entry)
+          s!"{t.label}: the {name} results exist exactly when that package has bin/concrete"
+        if s.manifest.isSome then
+          for f in corpusFacts do
+            require (r.artifacts.any fun a => a.name == s!"{t.label}/{f}" && (entry a).isSome)
+              s!"{t.label}: no {name} {f}"
+
 /-- Strict decoding: the exact fields, this format and version, well-formed store paths, hashes and
-commits, no duplicates, a fixed-output derivation never checked and a checked one with its time,
-and stored findings and incomplete observations equal to the ones the contents imply. -/
+commits, no duplicates, a fixed-output derivation never checked and a checked one with its time and
+input closure digest, a well-formed whole (`Record.wellFormed`), and stored findings and incomplete
+observations equal to the ones the contents imply. -/
 def Record.decode (j : Json) : Except String Record := do
   fields j ["format", "version", "repo", "tree", "system", "host", "started", "finished", "toolchain",
-    "seed", "binaries", "derivations", "sources", "substituted", "artifacts", "goldens", "findings",
-    "incomplete"]
+    "seed", "binaries", "derivations", "sources", "nondeterminism", "substituted", "trees",
+    "artifacts", "goldens", "findings", "incomplete"]
   let format : String ← field j "format"
   require (format == recordFormat) s!"not a toolchain record: format {format}"
   let version : Nat ← field j "version"
@@ -614,15 +889,16 @@ def Record.decode (j : Json) : Except String Record := do
   require (validDigest host.machine) "host.machine is not a SHA-256"
   let seed ← (← field (α := Array Json) j "seed").mapM fun s => do
     fields s ["drv", "path", "narHash"]
-    let entry : SeedPath := { drv := (← field s "drv"), path := (← field s "path"), narHash := (← field s "narHash") }
-    require (isStorePath entry.drv && isStorePath entry.path && isNarHash entry.narHash)
+    let entry : SeedPath := { drv := (← field s "drv"), path := (← field s "path"), narHash := (← optField s "narHash") }
+    require (isStorePath entry.drv && isStorePath entry.path && entry.narHash.all isNarHash)
       s!"malformed seed entry {entry.path}"
     return entry
+  unique (seed.map (·.path)) "seed path"
   let binaries ← (← (← j.getObjVal? "binaries").getObj?).toList.toArray.mapM fun (p, n) => do
     require (isStorePath p) s!"malformed binary input {p}"
     return (p, ← n.getNat?)
   let derivations ← (← field (α := Array Json) j "derivations").mapM fun e => do
-    fields e ["drv", "fixedOutput", "outputs", "check", "checked"]
+    fields e ["drv", "fixedOutput", "outputs", "check", "checked", "inputs"]
     let drv : String ← field e "drv"
     require (isStorePath drv && drv.endsWith ".drv") s!"not a derivation path: {drv}"
     let fixed : Bool ← field e "fixedOutput"
@@ -635,13 +911,23 @@ def Record.decode (j : Json) : Except String Record := do
     require (!outputs.isEmpty) s!"{drv}: no outputs"
     let check ← (checkOfJson (← e.getObjVal? "check")).mapError (s!"{drv}: " ++ ·)
     let checked ← optField e "checked"
+    let inputs ← optField e "inputs"
     require (!fixed || check == .notRun) s!"{drv}: a fixed-output derivation is never rebuilt"
-    require ((check == .notRun) == checked.isNone) s!"{drv}: a check result and its time go together"
-    return ({ drv, fixed, outputs, check, checked } : Entry)
+    require ((check == .notRun) == checked.isNone && checked.isNone == inputs.isNone)
+      s!"{drv}: a check result, its time and its input closure digest go together"
+    require (inputs.all validDigest) s!"{drv}: the input closure digest is not a SHA-256"
+    return ({ drv, fixed, outputs, check, checked, inputs } : Entry)
   unique (derivations.map (·.drv)) "derivation"
   let sources ← hashesOfJson (← j.getObjVal? "sources")
+  let nondeterminism ← (← field (α := Array Json) j "nondeterminism").mapM nondeterministicOfJson
+  unique (nondeterminism.map (·.output)) "nondeterministic output"
   let substituted : Array String ← field j "substituted"
   require (substituted.all isStorePath) "malformed substituted path"
+  let trees ← (← field (α := Array Json) j "trees").mapM fun t => do
+    fields t ["label", "cached", "fromSource"]
+    let label : String ← field t "label"
+    return ({ label, cached := ← sideOfJson (← t.getObjVal? "cached")
+              fromSource := ← sideOfJson (← t.getObjVal? "fromSource") } : Tree)
   let artifacts ← (← field (α := Array Json) j "artifacts").mapM fun a => do
     fields a ["name", "cached", "fromSource"]
     return ({
@@ -650,14 +936,18 @@ def Record.decode (j : Json) : Except String Record := do
   unique (artifacts.map (·.name)) "artifact"
   let goldens ← (← field (α := Array Json) j "goldens").mapM fun g => do
     fields g ["image", "golden", "cached", "fromSource"]
-    return ({
+    let golden : Golden := {
       image := (← field g "image"), golden := (← field g "golden")
-      cached := (← optField g "cached"), fromSource := (← optField g "fromSource") } : Golden)
+      cached := (← optField g "cached"), fromSource := (← optField g "fromSource") }
+    require (validDigest golden.golden && golden.cached.all validDigest && golden.fromSource.all validDigest)
+      s!"{golden.image}: malformed image digest"
+    return golden
   unique (goldens.map (·.image)) "golden image"
   let r : Record := {
     repo, tree, system := (← field j "system"), host, started := (← field j "started")
-    finished := (← field j "finished"), toolchain, seed, binaries, derivations, sources, substituted
-    artifacts, goldens }
+    finished := (← field j "finished"), toolchain, seed, binaries, derivations, sources
+    nondeterminism, substituted, trees, artifacts, goldens }
+  r.wellFormed
   let findings : Array String ← field j "findings"
   let incomplete : Array String ← field j "incomplete"
   require (findings == r.findings) "stored findings differ from the ones the record's contents imply"
@@ -673,6 +963,23 @@ def Record.parse (text : String) : Except String Record := do
   require (r.text == text) "not the canonical encoding of the record it decodes to (a duplicate or reordered key, or other formatting)"
   return r
 
+/-- The seed paths of a closure, as (fixed-output derivation, output): the outputs of fixed-output
+derivations some derivation of the closure runs as its builder, and every fixed-output input of
+such a derivation. Derived from the graph. -/
+def seedPaths (ds : Array Derivation) : Array (String × String) := Id.run do
+  let byDrv : Std.HashMap String Derivation := ds.foldl (init := {}) fun m d => m.insert d.drv d
+  let mut chosen : Array String := #[]
+  for d in ds do
+    if d.builder.startsWith "builtin:" then continue
+    let builderRoot := match storeRoot (FilePath.mk d.builder) with
+      | .ok r => r.toString
+      | .error _ => ""
+    let fixedInputs := d.inputs.filterMap fun i => (byDrv.get? i).filter (·.fixed)
+    if fixedInputs.any (·.outputs.contains builderRoot) then
+      chosen := chosen ++ fixedInputs.map (·.drv)
+  let unique := sorted chosen.toList.eraseDups.toArray
+  return unique.flatMap fun drv => (((byDrv.get? drv).map (·.outputs)).getD #[]).map (drv, ·)
+
 /-! ## What a checkout determines -/
 
 /-- Everything a record of `system` must cover, determined by the checked-out tree. -/
@@ -683,10 +990,14 @@ structure Expected where
   flake : String
   toolchain : String
   closure : Array Derivation
+  /-- The compared store outputs, as (label, cached-toolchain path, from-source path), in
+  `outputLabels` order: the evaluation's output paths. -/
+  outputs : Array (String × String × String)
   /-- Corpus programs with the committed images of the ones the CLI builds (checked route). -/
   programs : Array String
   goldens : Array (String × String)
   inventory : Option Inventory
+  nondeterminism : Array Nondeterministic
 
 /-- Why a record does not cover what the checkout determines: any reason refuses the record. -/
 def Expected.gaps (e : Expected) (r : Record) : Array String := Id.run do
@@ -708,10 +1019,26 @@ def Expected.gaps (e : Expected) (r : Record) : Array String := Id.run do
     unless closureDrvs.contains x.drv do out := out.push s!"recorded derivation outside the closure: {x.drv}"
   unless sorted (r.sources.map (·.1)) == sourcesOf e.closure do
     out := out.push "recorded plain inputs differ from the closure's"
-  let labels := #["package", "fixtures", "policy-check"] ++ e.programs.map ("corpus/" ++ ·)
-  for l in labels do
-    unless r.artifacts.any fun a => a.name == l || a.name.startsWith (l ++ "/") do
-      out := out.push s!"no artifact recorded for {l}"
+  let seed := sorted ((seedPaths e.closure).map fun (d, p) => s!"{d} {p}")
+  unless sorted (r.seed.map fun s => s!"{s.drv} {s.path}") == seed do
+    out := out.push s!"recorded seed {r.seed.map (·.path)}, the closure's {seed}"
+  let hashes := r.hashes
+  let digests := inputDigests e.closure fun p => (hashes.get? p).join
+  for x in r.derivations do
+    if let some i := x.inputs then
+      let now := (digests.get? x.drv).join
+      unless now == some i do
+        out := out.push s!"{x.drv}: the credited rebuild was made against input closure {i}, the recorded hashes give {absent now}"
+  unless r.nondeterminism == e.nondeterminism do
+    out := out.push s!"recorded nondeterminism list differs from the checkout's {nondeterminismFile}"
+  let labels := outputLabels ++ e.programs.map ("corpus/" ++ ·)
+  unless r.trees.map (·.label) == labels do
+    out := out.push s!"recorded trees {r.trees.map (·.label)}, expected {labels}"
+  for (label, cached, fromSource) in e.outputs do
+    for t in r.trees do
+      unless t.label == label do continue
+      unless t.cached.path == some cached && t.fromSource.path == some fromSource do
+        out := out.push s!"{label}: recorded outputs {absent t.cached.path} and {absent t.fromSource.path}, checkout evaluates {cached} and {fromSource}"
   unless sorted (r.goldens.map (·.image)) == sorted (e.goldens.map (·.1)) do
     out := out.push s!"recorded images {r.goldens.map (·.image)}, committed checked-route images {e.goldens.map (·.1)}"
   for g in r.goldens do
@@ -724,21 +1051,20 @@ def Expected.inventoryFindings (e : Expected) (r : Record) : Array String := Id.
   let some inv := e.inventory
     | return #[s!"{inventoryFile} has no inventory for {r.system}; derived seed {r.seed.map (·.path)}, binary inputs {r.binaries.toList}"]
   let mut out := #[]
-  let seedPairs := sorted (r.seed.map fun s => s!"{s.path} {s.narHash}").toList.eraseDups.toArray
+  let seedPairs := sorted (r.seed.map fun s => s!"{s.path} {absent s.narHash}").toList.eraseDups.toArray
   let invPairs := sorted (inv.seed.map fun s => s!"{s.path} {s.narHash}")
   unless seedPairs == invPairs do out := out.push s!"seed {seedPairs} differs from the inventory's {invPairs}"
-  let narOf (p : String) : Option String :=
-    (r.derivations.findSome? fun d => (d.outputs.find? (·.1 == p)).bind (·.2)) <|>
-      ((r.sources.find? (·.1 == p)).map (·.2))
+  let hashes := r.hashes
   for (p, n) in r.binaries do
+    let nar := (hashes.get? p).join
     match (inv.seed ++ inv.binaryData).find? (·.path == p) with
     | none => out := out.push s!"binary input not in the inventory: {p} ({n} binary files)"
     | some i =>
-      unless i.binaries == n && narOf p == some i.narHash do
-        out := out.push s!"binary input {p}: {n} binary files, NAR {absent (narOf p)}; inventory {i.binaries}, {i.narHash}"
+      unless i.binaries == n && nar == some i.narHash do
+        out := out.push s!"binary input {p}: {n} binary files, NAR {absent nar}; inventory {i.binaries}, {i.narHash}"
   for i in inv.seed ++ inv.binaryData do
     unless i.binaries == 0 || r.binaries.any (·.1 == i.path) do
-      out := out.push s!"inventory binary input not found in the closure: {i.path}"
+      out := out.push s!"inventory binary input not among the record's binary inputs: {i.path}"
   return out
 
 /-! ## Comparing two hosts -/
@@ -764,11 +1090,16 @@ def compare (a b : Record) : Except String (Array String) := do
   unless a.sources == b.sources do out := out.push "the hosts record different plain inputs"
   unless a.seed == b.seed do out := out.push "the hosts name different bootstrap seeds"
   unless a.binaries == b.binaries do out := out.push "the hosts find different binary inputs"
+  for t in a.trees do
+    let u := (b.trees.find? (·.label == t.label)).getD default
+    for (side, f, _) in sides do
+      unless f t == f u do
+        out := out.push s!"{side} {t.label} differs across hosts: {sideText (f t)} vs {sideText (f u)}"
   let names := sorted (a.artifacts.map (·.name) ++ b.artifacts.map (·.name)).toList.eraseDups.toArray
   for n in names do
     let x := a.artifacts.find? (·.name == n)
     let y := b.artifacts.find? (·.name == n)
-    for (side, f) in [("cached-toolchain", Artifact.cached), ("from-source", Artifact.fromSource)] do
+    for (side, _, f) in sides do
       let dx := x.bind f
       let dy := y.bind f
       unless dx == dy do
@@ -786,7 +1117,6 @@ def qualifyPair (e : Expected) (first second : String) : Except String (Array St
   let inventory := (e.inventoryFindings a).map (s!"first host: " ++ ·) ++
     (e.inventoryFindings b).map (s!"second host: " ++ ·)
   return inventory ++ (← compare a b)
-
 /-! ## Recording on this host -/
 
 /-- The flake at the checked-out commit, which must have no uncommitted changes to tracked files. -/
@@ -800,8 +1130,10 @@ private def pinnedFlake : IO (String × String × String) := do
   let shallow := trimmed (← stdoutOf "git" #["rev-parse", "--is-shallow-repository"]) == "true"
   return (sha, tree, s!"git+file://{repoDir}?rev={sha}{if shallow then "&shallow=1" else ""}")
 
-private def nixEval (flake attr : String) : IO String :=
-  return trimmed (← stdoutOf "nix" #["eval", "--raw", s!"{flake}#{attr}.drvPath"])
+private def evalRaw (flake attr : String) : IO String :=
+  return trimmed (← stdoutOf "nix" #["eval", "--raw", s!"{flake}#{attr}"])
+
+private def nixEval (flake attr : String) : IO String := evalRaw flake s!"{attr}.drvPath"
 
 /-- The programs the CLI builds: the checked route. `nix/EmitPolicyFixtures.lean` builds `answer`
 on the checked route and `trap` on the unchecked one (tests/golden/native_image/README.md). -/
@@ -829,7 +1161,18 @@ def Expected.load (system : String) : IO Expected := do
     return (s!"{system}/{p}-{b}.exe", ← digest path)
   let inventory ← IO.ofExcept ((Inventory.parse (← IO.FS.readFile (repoDir / inventoryFile)) system).mapError
     (s!"{inventoryFile}: " ++ ·))
-  return { repo, tree, system, flake, toolchain, closure := ds, programs, goldens, inventory }
+  let nondeterminism ← IO.ofExcept ((Nondeterministic.parse
+    (← IO.FS.readFile (repoDir / nondeterminismFile)) system).mapError (s!"{nondeterminismFile}: " ++ ·))
+  -- The outputs `toolchain-from-source` links (its passthru) and their release-archive builds.
+  let path (attr : String) := evalRaw flake s!"{attr}.outPath"
+  let fromSource := s!"packages.{system}.toolchain-from-source"
+  let outputs := #[
+    ("package", ← path s!"packages.{system}.concrete", ← path s!"{fromSource}.concrete"),
+    ("fixtures", ← path s!"packages.{system}.concrete.fixtures", ← path s!"{fromSource}.concrete.fixtures"),
+    ("policy-check", ← path s!"checks.{system}.native-tool-policy", ← path s!"{fromSource}.check")]
+  ensure (outputs.map (·.1) == outputLabels) "the compared outputs are not `outputLabels`"
+  return { repo, tree, system, flake, toolchain, closure := ds, outputs, programs, goldens, inventory
+           nondeterminism }
 
 private def hostFacts : IO Host := do
   let cpuinfo ← IO.FS.readFile "/proc/cpuinfo"
@@ -847,24 +1190,6 @@ private def hostFacts : IO Host := do
   let nix := trimmed (← stdoutOf "nix" #["--version"])
   return { uname, cpu, nix, machine }
 
-/-- The seed: the outputs of fixed-output derivations some derivation of the closure runs as its
-builder, and every fixed-output input of such a derivation. Derived from the graph. -/
-private def seedOf (ds : Array Derivation) (infos : Std.HashMap String PathInfo) : Array SeedPath := Id.run do
-  let byDrv : Std.HashMap String Derivation := ds.foldl (init := {}) fun m d => m.insert d.drv d
-  let mut chosen : Array String := #[]
-  for d in ds do
-    if d.builder.startsWith "builtin:" then continue
-    let builderRoot := match storeRoot (FilePath.mk d.builder) with
-      | .ok r => r.toString
-      | .error _ => ""
-    let fixedInputs := d.inputs.filterMap fun i => (byDrv.get? i).filter (·.fixed)
-    if fixedInputs.any (·.outputs.contains builderRoot) then
-      chosen := chosen ++ fixedInputs.map (·.drv)
-  let unique := sorted chosen.toList.eraseDups.toArray
-  return unique.flatMap fun drv =>
-    ((byDrv.get? drv).map (·.outputs)).getD #[] |>.map fun p =>
-      { drv, path := p, narHash := ((infos.get? p).map (·.narHash)).getD "not valid" }
-
 structure Options where
   system : String
   out : FilePath
@@ -874,10 +1199,14 @@ structure Options where
   /-- At most this many rebuilds in this invocation; the rest stay `not-run` (incomplete). -/
   maxChecks : Option Nat := none
 
-/-- Build what is missing, with substituters disabled. -/
-def realise (drvs : Array String) (jobs cores : Nat) : IO Unit := do
+/-- Build what is missing, with substituters disabled. With `root`, every output is also rooted
+there (`nix build --out-link`), so that a collection does not remove what the journal observed. -/
+def realise (drvs : Array String) (jobs cores : Nat) (root : Option FilePath := none) : IO Unit := do
+  let link := match root with
+    | some r => #["--out-link", r.toString]
+    | none => #["--no-link"]
   -- Failures are recorded as invalid outputs below, not raised: the record lists them.
-  let status ← streamed "nix" (#["build", "--no-link", "--keep-going", "--max-jobs", toString jobs,
+  let status ← streamed "nix" (#["build"] ++ link ++ #["--keep-going", "--max-jobs", toString jobs,
     "--cores", toString cores] ++ noSubstituters ++ drvs.map (· ++ "^*"))
   unless status == 0 do IO.eprintln s!"nix build exited {status}; invalid outputs are recorded"
 
@@ -889,9 +1218,6 @@ private def notBuiltHere (paths : Array String) (before : Std.HashSet String) : 
   return sorted (added.filter fun p => match infos.get? p with
     | some i => !(i.builtLocally && i.signers.isEmpty)
     | none => true)
-
-private def readLinkTarget (link : FilePath) : IO (Option FilePath) := do
-  if ← link.pathExists then return some (← IO.FS.realPath link) else return none
 
 structure CliRun where
   status : UInt32
@@ -915,6 +1241,39 @@ private def invocationName : IO String := do
   let t := trimmed (← stdoutOf "date" #["-u", "+%Y%m%dT%H%M%SZ"])
   return s!"{t}-{← IO.Process.getPID}"
 
+/-- What each derivation of `ds` is now, from `hashOf`: its outputs' NAR hashes and its input
+closure digest (`none` when one of them is not valid). What `credit` compares observations with. -/
+def comparedOf (ds : Array Derivation) (hashOf : String → Option String) : String → Option Compared :=
+  let digests := inputDigests ds hashOf
+  let byDrv : Std.HashMap String Derivation := ds.foldl (init := {}) fun m d => m.insert d.drv d
+  fun drv => do
+    let d ← byDrv.get? drv
+    let narHashes ← d.outputs.mapM fun p => (p, ·) <$> hashOf p
+    return { narHashes, inputs := ← (digests.get? drv).join }
+
+/-- The record entries of `ds`: each output with its NAR hash and, for a derivation that is not
+fixed-output, the credited observation with its time and input closure digest. The one assembly
+`record` and the planted control use. -/
+def entriesOf (ds : Array Derivation) (hashOf : String → Option String)
+    (credited : Std.HashMap String Observation) : Array Entry :=
+  ds.map fun d =>
+    let obs := if d.fixed then none else credited.get? d.drv
+    { drv := d.drv, fixed := d.fixed, outputs := d.outputs.map fun p => (p, hashOf p)
+      check := (obs.map (·.check)).getD .notRun, checked := obs.map (·.checked)
+      inputs := obs.map (·.compared.inputs) }
+
+/-- One side of a tree with the manifest of its entries among `artifacts` when it is `present`:
+how `record` fills a side, and how `Record.withManifests` refills one. -/
+def treeSide (label : String) (path narHash : Option String) (present : Bool)
+    (entry : Artifact → Option String) (artifacts : Array Artifact) : Side :=
+  { path, narHash, manifest := if present then manifestOf label entry artifacts else none }
+
+/-- The record's tree sides with every manifest recomputed from its artifacts. -/
+def Record.withManifests (r : Record) : Record :=
+  { r with trees := r.trees.map fun (t : Tree) =>
+      let fill (s : Side) entry := treeSide t.label s.path s.narHash s.manifest.isSome entry r.artifacts
+      { t with cached := fill t.cached Artifact.cached, fromSource := fill t.fromSource Artifact.fromSource } }
+
 def record (o : Options) : IO UInt32 := do
   let started ← utcNow
   let repoDir ← IO.currentDir
@@ -925,16 +1284,16 @@ def record (o : Options) : IO UInt32 := do
   IO.eprintln s!"{ds.size} derivations in the closure of {e.toolchain}"
   let allOutputs := ds.flatMap (·.outputs)
   let before ← invalidPaths allOutputs
-  realise (ds.map (·.drv)) o.jobs o.cores
+  realise (ds.map (·.drv)) o.jobs o.cores (some (o.journal / "roots" / "closure"))
   let invalid ← invalidPaths allOutputs
   let substituted ← notBuiltHere (ds.filter (!·.fixed) |>.flatMap (·.outputs)) before
-  let infos ← pathInfos (allOutputs.filter (!invalid.contains ·))
-  let current (drv : String) : Option (Array (String × String)) := do
-    let d ← ds.find? (·.drv == drv)
-    d.outputs.mapM fun p => (infos.get? p).map (p, ·.narHash)
-  -- Rebuild every derivation that is not fixed-output, whose outputs are valid and that has no
-  -- observation credited on this host for these bytes. A failed rebuild observed nothing, so it is
-  -- tried again.
+  let sourcePaths := sourcesOf ds
+  let infos ← pathInfos (allOutputs.filter (!invalid.contains ·) ++ sourcePaths)
+  let hashOf (p : String) : Option String := (infos.get? p).map (·.narHash)
+  let current := comparedOf ds hashOf
+  -- Rebuild every derivation that is not fixed-output, whose outputs and inputs are valid and that
+  -- has no observation credited on this host for exactly these outputs and inputs. A failed
+  -- rebuild observed nothing, so it is tried again.
   let credited := credit host.machine current (← readJournal o.journal)
   let observed (drv : String) : Bool := match credited.get? drv with
     | some o => match o.check with
@@ -945,64 +1304,60 @@ def record (o : Options) : IO UInt32 := do
   let pending := match o.maxChecks with
     | some n => pending.extract 0 n
     | none => pending
-  let counter ← IO.mkRef 0
-  let invocation ← invocationName
-  let tasks ← (List.range o.jobs).toArray.mapM fun i => do
-    let mine := (pending.zipIdx.filter (·.2 % o.jobs == i)).map (·.1)
-    let handle ← openJournal o.journal invocation i
-    IO.asTask (prio := .dedicated) (worker handle host.machine mine o.cores pending.size counter)
-  let mut fresh := #[]
-  for t in tasks do fresh := fresh ++ (← IO.ofExcept (← IO.wait t))
+  let fresh ← checkAll o.journal (← invocationName) host.machine pending
+    (fun drv => (current drv).map (·.inputs)) o.jobs o.cores
   let credited := credit host.machine current (credited.toArray.map (·.2) ++ fresh)
-  let derivations := ds.map fun d =>
-    let obs := if d.fixed then none else credited.get? d.drv
-    ({ drv := d.drv, fixed := d.fixed
-       outputs := d.outputs.map fun p => (p, (infos.get? p).map (·.narHash))
-       check := (obs.map (·.check)).getD .notRun, checked := obs.map (·.checked) } : Entry)
-  let sourcePaths := sourcesOf ds
-  let sourceInfos ← pathInfos sourcePaths
-  let sources := sourcePaths.map fun p => (p, (sourceInfos.get? p).get!.narHash)
+  let derivations := entriesOf ds hashOf credited
+  let sources ← sourcePaths.mapM fun p => do
+    let some h := hashOf p | throw (IO.userError s!"no NAR hash for the plain input {p}")
+    return (p, h)
   let mut binaries := #[]
   for p in sorted (ds.filter (·.fixed) |>.flatMap (·.outputs) |>.filter (!invalid.contains ·)) ++ sourcePaths do
     let n ← binaryCount p
     if n > 0 then binaries := binaries.push (p, n)
-  -- The same build with the release archive's Lean, from this commit.
+  -- The same outputs with the release archive's Lean, from this commit.
   let cachedPackage ← nixEval e.flake s!"packages.{o.system}.concrete"
   let cachedCheck ← nixEval e.flake s!"checks.{o.system}.native-tool-policy"
   realise #[cachedPackage, cachedCheck] o.jobs o.cores
-  let cachedOuts ← outPaths cachedPackage
-  let cachedOut := (cachedOuts.find? (!·.endsWith "-fixtures")).map FilePath.mk
-  let cachedFixtures := (cachedOuts.find? (·.endsWith "-fixtures")).map FilePath.mk
-  let cachedCheckOut := ((← outPaths cachedCheck)[0]?).map FilePath.mk
-  let toolchainOut := ((← outPaths e.toolchain)[0]?).map FilePath.mk
-  let fs (name : String) : IO (Option FilePath) := match toolchainOut with
-    | some t => readLinkTarget (t / name)
-    | none => pure none
-  let treeOf (p : Option FilePath) : IO (Array (String × String)) := match p with
-    | some p => do if ← p.pathExists then treeDigests p else pure #[]
-    | none => pure #[]
+  let compared := e.outputs.flatMap fun (_, c, f) => #[c, f]
+  let comparedInvalid ← invalidPaths compared
+  let comparedInfos ← pathInfos (compared.filter (!comparedInvalid.contains ·))
+  let storeSide (label : String) (p : String) (entry : Artifact → Option String)
+      (artifacts : Array Artifact) : Side :=
+    let narHash := (comparedInfos.get? p).map (·.narHash)
+    treeSide label (some p) narHash narHash.isSome entry artifacts
+  let digestsOf (p : String) : IO (Array (String × String)) := do
+    if comparedInvalid.contains p then pure #[] else treeDigests p
+  let mut trees := #[]
   let mut artifacts := #[]
-  for (label, cached, fromSource) in [("package", cachedOut, ← fs "concrete"),
-      ("fixtures", cachedFixtures, ← fs "fixtures"), ("policy-check", cachedCheckOut, ← fs "check")] do
-    artifacts := artifacts ++ pairTrees label (← treeOf cached) (← treeOf fromSource)
-  -- The corpus through each installed CLI, in the same directory so that paths cannot differ.
+  for (label, cached, fromSource) in e.outputs do
+    artifacts := artifacts ++ pairTrees label (← digestsOf cached) (← digestsOf fromSource)
+    trees := trees.push { label, cached := storeSide label cached Artifact.cached artifacts
+                          fromSource := storeSide label fromSource Artifact.fromSource artifacts }
+  -- The corpus through each installed CLI, in the same directory so that paths cannot differ. A
+  -- side runs exactly when its package has `bin/concrete`.
   let images ← corpus repoDir o.system
   let work := o.journal / "corpus"
+  let some (_, cachedOut, fromSourceOut) := e.outputs.find? (·.1 == "package")
+    | throw (IO.userError "no package output")
   let mut goldens := #[]
   for program in e.programs do
     let source := repoDir / "tests/slice0" / (program ++ ".con")
-    let side (pkg : Option FilePath) : IO (Option CliRun) := match pkg with
-      | some p => do
-        if ← (p / "bin/concrete").pathExists then some <$> cliBuild (p / "bin/concrete") source (work / program)
-        else pure none
-      | none => pure none
-    let c ← side cachedOut
-    let f ← side (← fs "concrete")
+    let packaged (entry : Artifact → Option String) :=
+      artifacts.any fun a => a.name == "package/bin/concrete" && (entry a).isSome
+    let side (pkg : String) (entry : Artifact → Option String) : IO (Option CliRun) := do
+      if packaged entry then some <$> cliBuild (FilePath.mk pkg / "bin/concrete") source (work / program)
+      else pure none
+    let c ← side cachedOut Artifact.cached
+    let f ← side fromSourceOut Artifact.fromSource
     let facts (r : Option CliRun) : Array (String × String) := match r with
       | some r => #[("exit", toString r.status), ("stdout", r.stdout), ("stderr", r.stderr)] ++
           r.files.map fun (n, d) => ("out/" ++ n, d)
       | none => #[]
-    artifacts := artifacts ++ pairTrees s!"corpus/{program}" (facts c) (facts f)
+    let label := s!"corpus/{program}"
+    artifacts := artifacts ++ pairTrees label (facts c) (facts f)
+    trees := trees.push { label, cached := treeSide label none none c.isSome Artifact.cached artifacts
+                          fromSource := treeSide label none none f.isSome Artifact.fromSource artifacts }
     -- The CLI builds the checked route only; the unchecked-route programs' images are compared with
     -- the committed ones by the policy check, and their refusals above.
     unless checkedRoutePrograms.contains program do continue
@@ -1015,12 +1370,17 @@ def record (o : Options) : IO UInt32 := do
   let finished ← utcNow
   let r : Record := {
     repo := e.repo, tree := e.tree, system := o.system, host, started, finished
-    toolchain := e.toolchain, seed := seedOf ds infos, binaries, derivations, sources, substituted
+    toolchain := e.toolchain
+    seed := (seedPaths ds).map fun (drv, p) => { drv, path := p, narHash := hashOf p }
+    binaries, derivations, sources, nondeterminism := e.nondeterminism, substituted, trees
     artifacts, goldens }
   IO.FS.writeFile o.out r.text
-  let gaps := e.gaps r
+  let decodes := match Record.parse r.text with
+    | .ok _ => #[]
+    | .error err => #[s!"the record does not decode: {err}"]
+  let gaps := decodes ++ e.gaps r
   let inventory := e.inventoryFindings r
-  for s in r.seed do IO.println s!"seed: {s.path} {s.narHash}"
+  for s in r.seed do IO.println s!"seed: {s.path} {absent s.narHash}"
   for (p, n) in r.binaries do IO.println s!"binary input: {p} ({n} files)"
   for g in gaps do IO.println s!"GAP: {g}"
   for f in r.findings ++ inventory do IO.println s!"FINDING: {f}"
@@ -1063,14 +1423,21 @@ private def substituterControl (flake system : String) : IO Unit := do
       s!"control: the substituter probe {p} was not built here (signers {i.signers}, built locally {i.builtLocally})"
   IO.println s!"substituter probe built here with substituters disabled: {outs}"
 
-/-- The journal controls, on real observations: crediting needs this host and these bytes, and an
-interrupted write is never extended. -/
-private def journalControl (host : String) (journal : FilePath)
-    (current : String → Option (Array (String × String))) : IO Unit := do
+/-- A NAR hash no store path has: the controls' stand-in for other bytes. -/
+private def otherNarHash (c : Char) : String := "sha256-" ++ String.ofList (List.replicate 43 c) ++ "="
+
+/-- The journal controls, on real observations of the record's closure `ds` with its hashes
+`hashOf`: crediting needs this host, these output bytes and these input bytes, and an interrupted
+write is never extended. -/
+private def journalControl (host : String) (journal : FilePath) (ds : Array Derivation)
+    (hashOf : String → Option String) : IO Unit := do
+  let current := comparedOf ds hashOf
   let observations ← readJournal journal
   let credited := credit host current observations
-  let some (_, o) := credited.toList.find? (·.2.check == .identical)
-    | throw (IO.userError "control: the journal credits no identical rebuild on this host")
+  -- An identical rebuild of a derivation with an input derivation, so that an input can change.
+  let some (_, o) := credited.toList.find? fun (drv, o) =>
+      o.check == .identical && (ds.find? (·.drv == drv)).any (!·.inputs.isEmpty)
+    | throw (IO.userError "control: the journal credits no identical rebuild with an input on this host")
   let solo := credit host current #[o]
   ensure (solo.contains o.drv) "control: a credited observation alone is not credited"
   -- A journal copied from another machine.
@@ -1078,11 +1445,22 @@ private def journalControl (host : String) (journal : FilePath)
   ensure (!(credit host current #[copied]).contains o.drv)
     "control: an observation from another host was credited"
   -- The output was collected and came back with other bytes: the observation names the old hash.
-  let (p, _) := o.narHashes[0]!
-  let restored := { o with narHashes := o.narHashes.map fun (q, h) =>
-    if q == p then (q, "sha256-" ++ String.ofList (List.replicate 43 'A') ++ "=") else (q, h) }
+  let (p, _) := o.compared.narHashes[0]!
+  let restored := { o with compared := { o.compared with narHashes := o.compared.narHashes.map fun (q, h) =>
+    if q == p then (q, otherNarHash 'A') else (q, h) } }
   ensure (!(credit host current #[restored]).contains o.drv)
     "control: an observation of other bytes was credited"
+  -- An input was collected and built again with other bytes, the derivation's own outputs
+  -- unchanged: the store now differs only below it, which its input closure digest sees.
+  let some d := ds.find? (·.drv == o.drv) | throw (IO.userError "control: no derivation")
+  let some input := (ds.find? (·.drv == d.inputs[0]!)).bind (·.outputs[0]?)
+    | throw (IO.userError s!"control: no output of an input of {o.drv}")
+  ensure (!o.compared.narHashes.any (·.1 == input)) "control: the input is an output of the derivation itself"
+  let rebuiltInput := comparedOf ds fun q => if q == input then some (otherNarHash 'C') else hashOf q
+  ensure ((rebuiltInput o.drv).map (·.narHashes) == some o.compared.narHashes)
+    "control: changing an input changed the derivation's own outputs"
+  ensure (!(credit host rebuiltInput #[o]).contains o.drv)
+    s!"control: a rebuild against another input set ({input} with other bytes) was credited"
   -- An interrupted write, then a resumed invocation.
   let dir := journal / "control-interrupted"
   if ← dir.pathExists then IO.FS.removeDirAll dir
@@ -1098,45 +1476,56 @@ private def journalControl (host : String) (journal : FilePath)
   IO.FS.removeDirAll dir
   IO.println "journal controls passed"
 
-/-- The planted-nondeterminism control and the record controls. `recordPath` is a record this tool
-wrote at the checked-out tree, `journal` its journal; every record control alters that real
-record. -/
+/-- The planted-nondeterminism control: the planted musl through `record`'s own path (its closure's
+input digests, `checkAll` with a journal, `readJournal`, `credit` and `entriesOf`), and the entry
+that path assembles must be a finding of the real record `r` that still decodes. The unplanted musl
+of the toolchain closure must rebuild identical. -/
+private def plantControl (e : Expected) (host : String) (journal : FilePath) (r : Record) : IO Unit := do
+  let muslDrv ← nixEval e.flake s!"legacyPackages.{e.system}.toolchainControls.musl"
+  let plantedDrv ← nixEval e.flake s!"legacyPackages.{e.system}.toolchainControls.planted-musl"
+  let some musl := e.closure.find? (·.drv == muslDrv)
+    | throw (IO.userError s!"the control's musl {muslDrv} is not in the toolchain closure")
+  ensure (plantedDrv != muslDrv) "the overlay did not change musl"
+  realise #[muslDrv, plantedDrv] 1 4
+  let unplanted ← checkDerivation musl 4
+  ensure (unplanted == .identical) s!"control: the unplanted musl rebuild was {unplanted.label}"
+  let closure ← closureOf plantedDrv
+  let some planted := closure.find? (·.drv == plantedDrv) | throw (IO.userError "no planted musl")
+  let outputs := closure.flatMap (·.outputs)
+  let invalid ← invalidPaths outputs
+  let infos ← pathInfos (outputs.filter (!invalid.contains ·) ++ sourcesOf closure)
+  let hashOf (p : String) : Option String := (infos.get? p).map (·.narHash)
+  let current := comparedOf closure hashOf
+  let dir := journal / "control-planted"
+  if ← dir.pathExists then IO.FS.removeDirAll dir
+  discard (checkAll dir "planted" host #[planted] (fun d => (current d).map (·.inputs)) 1 4)
+  let entries := entriesOf #[planted] hashOf (credit host current (← readJournal dir))
+  IO.FS.removeDirAll dir
+  let some entry := entries[0]? | throw (IO.userError "control: no planted entry")
+  let .different rebuilt := entry.check
+    | throw (IO.userError s!"control: the planted nondeterminism was not detected ({entry.check.label})")
+  IO.println s!"planted nondeterminism detected: {rebuilt.toList}"
+  let withPlant := { r with derivations := r.derivations.push entry }
+  let reread ← IO.ofExcept (Record.parse withPlant.text)
+  ensure (reread.findings.size == r.findings.size + rebuilt.size &&
+      rebuilt.all fun (p, h) => reread.findings.any fun f => has f p && has f h)
+    s!"control: the planted difference is not a finding of the record: {reread.findings}"
+
+/-- The controls. `recordPath` is a record this tool wrote at the checked-out tree, `journal` its
+journal; every record control alters that real record and changes one thing. -/
 def control (system recordPath : String) (journal : FilePath) : IO UInt32 := do
   let e ← Expected.load system
   let host ← hostFacts
   -- 1. Substituters disabled.
   substituterControl e.flake system
-  -- 2. The plant: the overlay's musl writes random bytes. Its unplanted musl is the policy's sysroot.
-  let muslDrv ← nixEval e.flake s!"legacyPackages.{system}.toolchainControls.musl"
-  let plantedDrv ← nixEval e.flake s!"legacyPackages.{system}.toolchainControls.planted-musl"
-  let some musl := e.closure.find? (·.drv == muslDrv)
-    | throw (IO.userError s!"the control's musl {muslDrv} is not in the toolchain closure")
-  ensure (plantedDrv != muslDrv) "the overlay did not change musl"
-  realise #[muslDrv, plantedDrv] 1 4
-  let planted ← withOutputs ⟨plantedDrv, "", false, #[], #[], #[]⟩
-  let unplantedResult ← checkDerivation musl 4
-  ensure (unplantedResult == .identical) s!"control: the unplanted musl rebuild was {unplantedResult.label}"
-  let plantedResult ← checkDerivation planted 4
-  let .different rebuilt := plantedResult
-    | throw (IO.userError s!"control: the planted nondeterminism was not detected ({plantedResult.label})")
-  IO.println s!"planted nondeterminism detected: {rebuilt.toList}"
-  -- 3. The real record and journal.
+  -- 2. The real record and journal.
   let text ← IO.FS.readFile recordPath
   let r ← IO.ofExcept (Record.parse text)
   ensure (e.gaps r).isEmpty s!"control: the record does not cover the checkout: {e.gaps r}"
-  let current (drv : String) : Option (Array (String × String)) := do
-    let d ← r.derivations.find? (·.drv == drv)
-    d.outputs.mapM fun (p, h) => h.map (p, ·)
-  journalControl host.machine journal current
-  -- The planted difference, as a record entry, is a finding of a record that still decodes.
-  let plantedOutputs ← pathInfos planted.outputs
-  let withPlant := { r with derivations := r.derivations.push {
-    drv := plantedDrv, fixed := false, outputs := planted.outputs.map fun p => (p, (plantedOutputs.get? p).map PathInfo.narHash)
-    check := plantedResult, checked := some (← utcNow) } }
-  let reread ← IO.ofExcept (Record.parse withPlant.text)
-  ensure (reread.findings.size == r.findings.size + rebuilt.size &&
-      rebuilt.all fun (p, h) => reread.findings.any fun f => has f p && has f h)
-    s!"control: the planted difference is not a finding of the record: {reread.findings}"
+  let hashes := r.hashes
+  journalControl host.machine journal e.closure fun p => (hashes.get? p).join
+  -- 3. The plant.
+  plantControl e host.machine journal r
   -- Decoder controls.
   let j ← IO.ofExcept (Json.parse text)
   let parse (j : Json) := Record.parse (j.pretty ++ "\n")
@@ -1159,20 +1548,51 @@ def control (system recordPath : String) (journal : FilePath) : IO UInt32 := do
   refusedWith "a duplicate version key"
     (Record.parse (text.replace versionLine s!"\"version\": {recordVersion + 1},\n \"version\": {recordVersion}"))
     "not the canonical encoding"
+  -- Whole-record controls: each re-encoded (so its findings are its own) and changing one thing.
+  let some (path, some hash) := (r.derivations.find? (fun d => d.outputs.all (·.2.isSome))).map (·.outputs[0]!)
+    | throw (IO.userError "control: the record has no valid output")
+  let some elsewhere := r.derivations.find? (·.outputs.all (·.1 != path))
+    | throw (IO.userError "control: the record has one derivation")
+  refusedWith "one path given two NAR hashes" (Record.parse ({ r with derivations := r.derivations.map fun (d : Entry) =>
+      if d.drv == elsewhere.drv then { d with outputs := d.outputs.push (path, some (otherNarHash 'D')) } else d }).text)
+    s!"{path} is given two NAR hashes"
+  let some seed0 := r.seed[0]? | throw (IO.userError "control: the record names no seed")
+  let some otherFixed := r.derivations.find? (fun d => d.fixed && d.drv != seed0.drv)
+    | throw (IO.userError "control: the record has one fixed-output derivation")
+  refusedWith "a seed entry naming another derivation"
+    (Record.parse ({ r with seed := r.seed.set! 0 { seed0 with drv := otherFixed.drv } }).text)
+    s!"seed entry {seed0.path}: not an output of the fixed-output derivation"
+  -- Artifact coverage: Codex's probe drops one corpus result; a re-encoding with recomputed
+  -- manifests is refused by the required entries; an empty value by the value check.
+  let some program := e.programs.back? | throw (IO.userError "control: no corpus program")
+  let stderr := s!"corpus/{program}/stderr"
+  ensure (r.artifacts.any (·.name == stderr)) s!"control: the record has no {stderr}"
+  let noStderr := { r with artifacts := r.artifacts.filter (·.name != stderr) }
+  refusedWith s!"a record without {stderr}" (Record.parse noStderr.text)
+    s!"corpus/{program}: the cached manifest is not its entries'"
+  refusedWith s!"a record without {stderr}, manifests recomputed" (Record.parse noStderr.withManifests.text)
+    s!"corpus/{program}: no cached stderr"
+  let some first := r.artifacts[0]? | throw (IO.userError "control: the record has no artifact")
+  refusedWith "an artifact with an empty value"
+    (Record.parse ({ r with artifacts := r.artifacts.set! 0 { first with cached := some "" } }).withManifests.text)
+    s!"artifact {first.name}: malformed value"
+  let placeholders := r.trees.map fun (t : Tree) => ({ name := t.label, cached := some "", fromSource := some "" } : Artifact)
+  refusedWith "one empty placeholder per tree" (Record.parse ({ r with artifacts := placeholders }).withManifests.text)
+    "malformed value"
   -- Coverage controls, through `qualifyPair` (the route of `compare`), each with a second host.
   let other := { r with host := { r.host with machine := (hexDigest "other host".toUTF8).get! } }
   let base ← IO.ofExcept (qualifyPair e text other.text)
   let emptied (version : Nat) : String :=
     let j := mutate j "version" fun _ => toJson version
-    let j := ["seed", "derivations", "artifacts", "goldens", "findings", "incomplete", "substituted"].foldl
-      (fun j k => mutate j k fun _ => Json.arr #[]) j
+    let j := ["seed", "derivations", "nondeterminism", "trees", "artifacts", "goldens", "findings",
+      "incomplete", "substituted"].foldl (fun j k => mutate j k fun _ => Json.arr #[]) j
     let j := ["binaries", "sources"].foldl (fun j k => mutate j k fun _ => Json.mkObj []) j
     let j := mutate j "toolchain" fun _ => "/nix/store/00000000000000000000000000000000-bogus.drv"
     j.pretty ++ "\n"
   let emptiedOther (version : Nat) : String :=
     let k := Json.parse (emptied version) |>.toOption |>.get!
     (mutate k "host" fun h => mutate h "machine" fun _ => toJson other.host.machine).pretty ++ "\n"
-  -- Codex's probe: two version-1 records with empty arrays and a bogus toolchain.
+  -- Codex's round-1 probe: two version-1 records with empty arrays and a bogus toolchain.
   refusedWith "two version-1 records with empty arrays" (qualifyPair e (emptied 1) (emptiedOther 1))
     "unsupported toolchain record version 1"
   refusedWith "two current-version records with empty arrays"
@@ -1190,17 +1610,44 @@ def control (system recordPath : String) (journal : FilePath) : IO UInt32 := do
     "committed checked-route images"
   let otherTree := { other with tree := String.ofList (List.replicate 40 'a') }
   refusedWith "a record of another tree" (qualifyPair e text otherTree.text) "checkout tree"
+  let noSeed := { other with seed := other.seed.pop }
+  refusedWith "a record missing one seed path" (qualifyPair e text noSeed.text) "the closure's"
+  let lastTree := other.trees.back!
+  let noTree := { other with trees := other.trees.pop
+                             artifacts := other.artifacts.filter (!underLabel lastTree.label ·.name) }
+  refusedWith s!"a record without the tree {lastTree.label} and its entries" (qualifyPair e text noTree.text)
+    "recorded trees"
+  let movedOutput := { other with trees := other.trees.map fun (t : Tree) =>
+    if t.label == "package" then { t with cached := { t.cached with path := some victim.drv } } else t }
+  refusedWith "a record naming another cached package output" (qualifyPair e text movedOutput.text)
+    "package: recorded outputs"
+  let some checked := r.derivations.find? (·.inputs.isSome)
+    | throw (IO.userError "control: the record has no credited rebuild")
+  let otherInputs := { other with derivations := other.derivations.map fun (d : Entry) =>
+    if d.drv == checked.drv then { d with inputs := some (sha256Text "other inputs").get! } else d }
+  refusedWith "a rebuild credited against another input closure" (qualifyPair e text otherInputs.text)
+    s!"{checked.drv}: the credited rebuild was made against input closure"
+  let unlisted := { other with nondeterminism := if other.nondeterminism.isEmpty
+    then #[{ drv := victim.drv, output := victim.outputs[0]!.1, cause := "control" }]
+    else other.nondeterminism.pop }
+  refusedWith "a record with another nondeterminism list" (qualifyPair e text unlisted.text)
+    "recorded nondeterminism list differs"
   -- Comparison controls.
   refusedWith "a record compared with itself" (qualifyPair e text text) "same host"
-  let some (path, some hash) := (r.derivations.find? (fun d => d.outputs.all (·.2.isSome))).map (·.outputs[0]!)
-    | throw (IO.userError "control: the record has no valid output")
-  let plantedHash := "sha256-" ++ String.ofList (List.replicate 43 'B') ++ "="
+  for n in r.nondeterminism do
+    ensure (base.any fun f => has f n.output && has f "not fixed")
+      s!"control: the listed nondeterministic output {n.output} is not a finding"
   let changed := { other with derivations := other.derivations.map fun (d : Entry) =>
-    { d with outputs := d.outputs.map fun (p, h) => if p == path then (p, some plantedHash) else (p, h) } }
+    { d with outputs := d.outputs.map fun (p, h) => if p == path then (p, some (otherNarHash 'B')) else (p, h) } }
   let found ← IO.ofExcept (qualifyPair e text changed.text)
   let extra := found.filter (!base.contains ·)
-  ensure (extra.any (· == s!"NAR hash differs across hosts: {path}: {hash} vs {plantedHash}"))
+  ensure (extra.any (· == s!"NAR hash differs across hosts: {path}: {hash} vs {otherNarHash 'B'}"))
     s!"control: one changed NAR hash produced {extra}"
+  let cachedPackage := { other with trees := other.trees.map fun (t : Tree) =>
+    if t.label == "package" then { t with cached := { t.cached with narHash := some (otherNarHash 'E') } } else t }
+  let found ← IO.ofExcept (qualifyPair e text cachedPackage.text)
+  ensure ((found.filter (!base.contains ·)).any (has · "cached package differs across hosts"))
+    "control: a changed cached package NAR hash is not a cross-host finding"
   IO.println "record controls passed"
   return 0
 

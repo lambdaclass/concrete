@@ -34,7 +34,11 @@ let
   };
 in {
   inherit lean-from-source;
-  toolchain-from-source = pkgs.runCommand "concrete-toolchain-from-source-${system}" { } ''
+  # The outputs it links, also as attributes (passthru, not part of the derivation), so that
+  # qualify-toolchain reads their store paths from the evaluation rather than from the links.
+  toolchain-from-source = pkgs.runCommand "concrete-toolchain-from-source-${system}" {
+    passthru = { inherit (fromSource) concrete check; };
+  } ''
     mkdir "$out"
     ln -s ${lean-from-source} "$out/lean"
     ln -s ${fromSource.concrete} "$out/concrete"

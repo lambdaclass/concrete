@@ -2,11 +2,6 @@ import PolicyHarness
 
 open Lean System Concrete NativePolicy
 
-private def ensure (ok : Bool) (message : String) : IO Unit :=
-  unless ok do throw (IO.userError message)
-
-private def has (s part : String) : Bool := (s.splitOn part).length > 1
-
 private def child (cmd : FilePath) (args : Array String) (cwd : FilePath)
     (env : Array (String × String) := environment) : IO IO.Process.Output :=
   harnessChild cmd args cwd env
