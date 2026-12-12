@@ -233,17 +233,18 @@ theorem validated_graph (d : Digest .evidence) {r : Receipt} (empty : r.certific
     (path : r.certificate.loweringPath = lcbPath .aarch64Linux) : ReceiptGraphChecks (validated d r) := by
   unfold ReceiptGraphChecks validated
   simp only [empty, path, openPremises_eq, List.nil_append]
+  -- `delta`, not `simp [graphOf]`: the equation lemma of `graphOf` stays its owner's to export.
+  delta Evidence.Produce.graphOf
   with_unfolding_all
     refine ⟨?_, rfl, rfl, ?_, ?_, ?_, ?_, ?_⟩
-    · simp [OrderedGraph, Evidence.Produce.graphOf]
+    · simp [OrderedGraph]
       exact ⟨List.nodup_range, fun id h => ⟨h, by omega⟩⟩
     · intro p
-      cases p <;> simp [Evidence.Produce.graphOf, HasEvidence]
-    · simp [Evidence.Produce.graphOf]
-    · simp [Evidence.Produce.graphOf, HasDependencies]
-    · simp [Evidence.Produce.graphOf, HasDependencies, ImageDependencies, ImageBinding.openPremises,
-        openPremises_eq]
-    · simp [Evidence.Produce.graphOf, HasEvidence, ImageBinding.finalEvidence]
+      cases p <;> simp [HasEvidence]
+    · simp
+    · simp [HasDependencies]
+    · simp [HasDependencies, ImageDependencies, ImageBinding.openPremises, openPremises_eq]
+    · simp [HasEvidence, ImageBinding.finalEvidence]
 
 /-- What `receiptFor` records: the image-validated layer, by the evidence's digest, of the library's
 LCB record of the build under the recorded pins, environment and native digests. -/
