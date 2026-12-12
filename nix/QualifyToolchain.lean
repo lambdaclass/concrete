@@ -159,19 +159,35 @@ def Check.label : Check → String
   | .failed _ => "failed"
   | .notRun => "not-run"
 
+/-- A build log as text: UTF-8 when it is, otherwise each byte as the character of that code point,
+so that a log with other bytes is still recorded rather than ending the run. -/
+private def logText (bytes : ByteArray) : String :=
+  (String.fromUTF8? bytes).getD (String.ofList (bytes.toList.map fun b => Char.ofNat b.toNat))
+
+/-- The exit status and standard error of a check; its standard output is discarded. -/
+private def runCheck (args : Array String) : IO (UInt32 × String) := do
+  let child ← IO.Process.spawn {
+    cmd := "nix-store", args, stdin := .null, stdout := .null, stderr := .piped }
+  let err ← child.stderr.readBinToEnd
+  return (← child.wait, logText err)
+
 /-- Rebuild one derivation whose outputs are valid and compare: the one check `record` and the
-planted control share. -/
+planted control share. An error starting or reading the rebuild is a failed check of that
+derivation, which leaves the record incomplete. -/
 def checkDerivation (d : Derivation) (cores : Nat) : IO Check := do
-  let out ← run "nix-store" #["--realise", "--check", "--keep-failed", "--cores", toString cores, d.drv]
-  if out.exitCode == 0 then return .identical
-  -- Nix keeps a differing rebuild beside the stored output as `<output>.check`.
-  if has out.stderr "may not be deterministic" then
-    let mut rebuilt := #[]
-    for p in d.outputs do
-      if ← (FilePath.mk (p ++ ".check")).pathExists then
-        rebuilt := rebuilt.push (p, ← narHashOf (p ++ ".check"))
-    unless rebuilt.isEmpty do return .different rebuilt
-  return .failed (lastLines 20 out.stderr)
+  try
+    let (status, stderr) ← runCheck #["--realise", "--check", "--keep-failed", "--cores",
+      toString cores, d.drv]
+    if status == 0 then return .identical
+    -- Nix keeps a differing rebuild beside the stored output as `<output>.check`.
+    if has stderr "may not be deterministic" then
+      let mut rebuilt := #[]
+      for p in d.outputs do
+        if ← (FilePath.mk (p ++ ".check")).pathExists then
+          rebuilt := rebuilt.push (p, ← narHashOf (p ++ ".check"))
+      unless rebuilt.isEmpty do return .different rebuilt
+    return .failed (lastLines 20 stderr)
+  catch e => return .failed s!"check could not run: {e}"
 
 private def checkToJson (drv : String) : Check → Json
   | .identical => Json.mkObj [("drv", toJson drv), ("check", toJson "identical")]

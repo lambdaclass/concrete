@@ -23,14 +23,23 @@ let
     rev = "acf2fdd329f9dc2a7ffe3f12a133fe7175e39378";
     hash = "sha256-vNVZw2YsDkf0GcdFTNb/fXMQLQYvoc8P425LupPShpo=";
   };
-  cadical = (pkgs.cadical.override { version = "2.1.2"; }).overrideAttrs {
+  # Its build header records the build's `date` and `uname -srmn` in the library (found by the
+  # rebuild check of nix/QualifyToolchain.lean, 2026-12-12): both are replaced by constants, so the
+  # bytes depend on the source alone. A DATE must stay defined: without it version.cpp uses
+  # __DATE__ and __TIME__.
+  cadical = (pkgs.cadical.override { version = "2.1.2"; }).overrideAttrs (old: {
+    postPatch = (old.postPatch or "") + ''
+      substituteInPlace scripts/make-build-header.sh \
+        --replace-fail '`date 2>/dev/null|' '`echo reproducible|' \
+        --replace-fail '`uname -srmn 2>/dev/null`' 'nix'
+    '';
     src = fetchFromGitHub {
       owner = "arminbiere";
       repo = "cadical";
       rev = "3ff42f04384489916f017acd6d5e7cbfa7257be7";
       hash = "sha256-fhvQd/f8eaw7OA2/XoOTVOnQxSSxUvugu6VWo2nmpQ0=";
     };
-  };
+  });
   # Static-only GMP, libuv and OpenSSL, as the release archive bundles them (`lib/libgmp.a`,
   # `libuv.a`, `libssl.a`, `libcrypto.a`): `leanc` links what CMake found, and the package links
   # `concrete` as a static PIE (nix/concrete.nix), which a shared library cannot enter.
