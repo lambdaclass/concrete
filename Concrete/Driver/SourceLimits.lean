@@ -5,33 +5,83 @@ import Concrete.Refusal
 # The source resource limits of `concrete build`
 
 `concrete build` measures the lexed token stream before the registered chain runs
-(`Driver.selectBuild`). It refuses a source that leaves either limit below as a resource refusal
+(`Driver.selectBuildFrom`). It refuses a source that leaves either limit below as a resource refusal
 under `Slice0Rules.WithinLimit@1` (`RESOURCE`, exit 2), the rule and class of the lexer's digit
 limit:
 
-* **Token count** (`tokenLimit`). The registered parser (`ConcreteSpec.StageGrammarCore.parseSymbol`
+* **Token count** (`tokenLimit`, 8,192). The registered parser (`ConcreteSpec.StageGrammarCore.parseSymbol`
   and `parseArgs`, sealed) is not tail recursive. It descends once per symbol of a right-recursive
   production (`sumTail`, `productTail`, `body`, `structs`, `elseBody`, …), so its native stack
   grows with the number of tokens even when no delimiter nests (audit 2026-12-11 B6, round 2). The
   later passes recurse over statement lists and expression trees whose length and depth the token
   count also bounds.
-* **Delimiter nesting** (`nestingLimit`). Each open `(` or `{` adds parser frames of its own.
+* **Delimiter nesting** (`nestingLimit`, 256). Each open `(` or `{` adds parser frames of its own.
 
-The limits are chosen from measurements, not from a proof of stack use. Before them, these
-sources at delimiter depth at most 1 aborted with a stack overflow (exit 134) under the 8 MiB
-stack the CLI runs with (`ulimit -s 8192`, `--backend llvm`, at a13c4ffb):
+## The stack the limits are sized for
 
-| Source shape | Tokens per repeat | Aborted from about |
-| --- | ---: | ---: |
-| `if 1 {} else if 1 {} …` | 5 | 2.2 million tokens |
-| `return 1 * 1 * …;` | 2 | 2.6 million tokens |
-| `return 1; return 1; …` | 3 | 3.2 million tokens |
-| `struct A {} struct A {} …` | 4 | 3.5 million tokens |
+Lean 4.35 runs `main` on a thread of its own (`lean_run_main`, `src/runtime/thread.cpp`). Its stack
+is `LEAN_STACK_SIZE_KB` KiB plus a 128 KiB reserve, and 1 GiB when the variable is unset;
+`ulimit -s` does not apply to it. Only `LEAN_MAIN_USE_THREAD=0` runs `main` on the process stack,
+which `ulimit -s` sets. The limits are sized for an 8 MiB stack: run with `LEAN_STACK_SIZE_KB=8192`,
+`concrete build` builds or refuses every source the measurements below cover without aborting, and
+the controls in `tests.sh` (`tests:token-limit`, `tests:token-length`, `tests:stack-control`) run it
+that way. A stack smaller than 8 MiB is outside what is measured.
 
-and `(` nesting aborted between 600,000 and 900,000 levels. The measurements at `tokenLimit` are
-recorded at its definition. Each of the sources above is now refused at its 65,537th token without
-aborting (`tests.sh`, `tests:token-limit`): the lexer reads all of it first (up to 15 MB in the
-controls) and did not abort.
+## What recurses on the native stack
+
+Every function reachable from `main` in the generated C whose call graph has a cycle (a call that
+Lean did not compile into a loop) was classified in round 3 of the audit
+([the list](../../docs/slice0/NATIVE_STACK.md)). The scanners whose depth grew with the bytes of one
+token or argument now run in constant stack, through loops proved equal to their definitions
+(`@[csimp]`): `Lex.scanIdentBody` (identifiers, labels, integer suffixes), `Lex.stringBody`,
+`NameTrie.lookupWithWork` and `insertWithWork` (eight frames per byte of a name) and
+`SourcePath.scan` (one frame per `/` of the argument path). The rest recurse to a depth that fixed
+data, a value's width, the manifest's own limits, or the token count and the nesting bound. For the
+last class the bound on the depth is measured, not proved: the sealed parser and the passes after it
+recurse over lists and trees that the token count bounds, at a stack cost per token that depends on
+the source's shape.
+
+## Measurements
+
+Each row gives the smallest `LEAN_STACK_SIZE_KB` at which the source does not abort and the largest
+below it at which it does, found by bisection on 6c447c86 (the scanners above already in constant
+stack), 2026-12-12. Programs in slice 0 ran on both backends, which agreed in every row, with the SSA
+work limit at its maximum (`budgets.ssa-work-ticks = 9000000000000000000`) so that every pass runs;
+the parser's shapes ran on LLVM. The source-path loop and the lower token limit came after 6c447c86;
+neither changes how a source within the limits runs. `tests.sh` reruns the worst rows under 8 MiB.
+
+Programs in slice 0, through the backends:
+
+| Source | Tokens | Outcome | Passes at | Aborts at |
+| --- | ---: | --- | ---: | ---: |
+| `return 1 + 0 + … + 0;`, 4,090 additions | 8,191 | LLVM builds; LCB refuses (value limit, exit 2) | 4,096 KiB | 3,968 KiB |
+| the same inside 255 parentheses, 3,835 additions | 8,191 | as above | 3,776 KiB | 3,712 KiB |
+| `return (0) + (0) + …;`, 2,045 groups | 8,189 | as above | 1,984 KiB | 1,920 KiB |
+| 2,728 statements `return 1;` (LLVM) | 8,192 | Core refusal (unreachable code, exit 1) | 2,624 KiB | 2,560 KiB |
+| 1,167 chained bindings `let aᵢ: u8 = aᵢ₋₁;` | 8,187 | builds on both backends | 1,536 KiB | 1,504 KiB |
+| 908 chained bindings `let aᵢ: u8 = aᵢ₋₁ + 0;` | 8,190 | LLVM builds; LCB refuses (value limit) | 1,152 KiB | 1,120 KiB |
+
+Sources outside slice 0, refused after parsing (`AdmittedProduction@3`, exit 1), the parser's
+shapes:
+
+| Source | Tokens | Passes at | Aborts at |
+| --- | ---: | ---: | ---: |
+| `if true { } else if true { } …`, 1,635 arms | 8,190 | 3,776 KiB | 3,712 KiB |
+| the same inside 254 nested `if true {`, 1,432 arms | 8,191 | 3,584 KiB | 3,520 KiB |
+| `if true + 0 + … { }` and `return 1 * 1 * …;` | 8,191–8,192 | 3,136 KiB | 3,072 KiB |
+| 2,045 `struct Sᵢ {}`, and 2,045 calls `f();` | 8,191 | 2,368 KiB | 2,304 KiB |
+| 1,021 arms `else if true { return 1; }` | 8,189 | 2,304 KiB | 2,240 KiB |
+| `return x + move x + …;`, 2,724 additions | 8,190 | 2,048 KiB | 1,984 KiB |
+| 1,168 `let _: u8 = 1;`; 1,022 `let mut m: u8 = 1;`; 908 `let _: S = S {};` | 8,187 | 1,536 KiB or less | 1,504 KiB or less |
+| `return 1 * 1 + 0 * …;`; 2,045 `if true { }`; 1,168 `if false { return 1; }` | 8,187–8,191 | 1,504 KiB or less | 1,472 KiB or less |
+
+The scans of a single token's or argument's bytes were measured under 1 MiB: a valid program with a
+million-byte name builds on both backends, and a four-million-byte name, string, unterminated string,
+label or integer suffix, and a 120,000-byte source path, are refused without aborting.
+
+The worst measured source needs half of the 8 MiB. Before the limit was lowered from 65,536 to
+8,192 tokens, every such source at 65,536 tokens aborted under 8 MiB (audit round 2, agy 2), and
+round 2's measurements had run on the 1 GiB default stack in the belief that `ulimit -s` applied.
 
 A source the lexer refuses is not measured. Its lexical refusal is the registered chain's, and the
 parser never runs on it. The limits preempt the parser's and the later stages' refusals, as the
@@ -43,7 +93,8 @@ The registered chain itself (`Driver.build`) is unchanged; the limits are a prec
 `concrete build` checks before running it, and the source is lexed twice (once here, once by the
 registered chain). Moving the limits into the
 registered front, so that every consumer of the chain inherits them, needs a sealed change to the
-lexer-to-parser stage contract (next reseal).
+lexer-to-parser stage contract (next reseal), as does a parser whose stack does not grow with the
+token count.
 
 The depth after a token counts the `(` and `{` before it, through it, that are not yet closed. A
 closing delimiter at depth 0 leaves 0 (the parser refuses it). `firstOverLimit_eq_none_iff` states
@@ -56,21 +107,9 @@ namespace Concrete.Driver
 open ConcreteSpec.StageInterface (Located TokenValue Terminal FileSpan Source)
 open ConcreteSpec.Core.Slice0Rules (WithinLimit)
 
-/-- The inclusive token limit: a source may have at most 65,536 tokens.
-
-Measured just below the limit under `ulimit -s 2048`, a quarter of the CLI's stack, with
-`budgets.ssa-work-ticks` at 9,000,000,000,000,000,000 unless stated (2026-12-12):
-* 9,359 chained bindings `let xᵢ: u8 = xᵢ₋₁;` (65,531 tokens) build on both backends;
-* 7,279 chained additions `let xᵢ: u8 = xᵢ₋₁ + 0;` (65,529 tokens) build on LLVM; LCB refuses
-  them by its value limit (`BACKEND-LIMIT`, exit 2);
-* `return 1 + 0 + … + 0;` (65,533 tokens; a left-nested tree 32,762 deep) passes the parser, the
-  elaborator, Core and lowering, and is refused by the SSA checker's default budget of
-  64,000,000 ticks (exit 2) on both backends. With the maximum budget, under the CLI's 8 MiB
-  stack, it builds on LLVM, after 3,922 s (the superlinear pre-SSA and SSA work of ISS-0154's
-  class; a time cost, not an abort).
-None aborted. This is evidence for these shapes, not a bound on every pass: a pass whose stack per
-token exceeds these by more than the remaining factor could still abort below the limit. -/
-def tokenLimit : Nat := 65536
+/-- The inclusive token limit: a source may have at most 8,192 tokens. It is sized for an 8 MiB
+stack (module header, "Measurements"). -/
+def tokenLimit : Nat := 8192
 
 /-- The inclusive nesting limit: open delimiters may nest at most 256 deep. -/
 def nestingLimit : Nat := 256

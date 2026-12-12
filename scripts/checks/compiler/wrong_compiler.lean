@@ -1025,7 +1025,8 @@ def toolSites : List ToolSite :=
     "lake:ssa-metering-plant", "lake:ssa-metering-work-plant", "lake:ssa-work-budget",
     "lake:missing-import", "lake:slice1-driver-controls", "split-llvm-build", "lake:span-scaling",
     "lake:lexer-digit-limit", "lake:ssa-zero-budget", "lake:lexer-stream", "manifest-refusal", "stack-policy", "stack-policy-order",
-    "comment-work", "nesting-limit", "token-limit", "lake:publication-control", "ssa-default-limit",
+    "comment-work", "nesting-limit", "token-limit", "stack-control", "token-length",
+    "lake:publication-control", "ssa-default-limit",
     "ssa-tight-limit", "ssa-override-build", "ssa-manifest-refusal", "pin-only-build",
     "bound-launcher-build", "lake:runtime-receipt"] ++
   at_ "dual" dualFile dualEntry ["lake:library-build", "lake:runtime-receipt", "cli-answer",

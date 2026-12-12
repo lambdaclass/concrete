@@ -195,15 +195,19 @@ The theorems fix the rule. They fix the primary span only for `AdmittedProductio
 `DecimalLiteral@1`, as the span of the first out-of-slice event
 (`Driver.Refusals.unsupported_refusal_primary`). Manifest refusals precede the driver entry and
 are not covered. Neither are the source limits: before the driver entry, `concrete build` lexes
-the source and refuses one with more than 65,536 tokens (`Driver.tokenLimit`) or whose `(` and `{`
+the source and refuses one with more than 8,192 tokens (`Driver.tokenLimit`) or whose `(` and `{`
 nest deeper than 256 (`Driver.nestingLimit`) as a resource limit under `Slice0Rules.WithinLimit@1`
 (`RESOURCE`, exit 2). It cites the first token past either limit, for example
 `RESOURCE: delimiter nesting at byte 280 exceeds limit 256 [rule ConcreteSpec.Core.Slice0Rules.WithinLimit@1, file 0, bytes 280..281]`.
 The registered parser is not tail recursive: its stack grows with the token count, even at
 delimiter depth 1, and with the nesting. Without the limits a long enough source (for example
-`return 1 + 0 + … + 0;` with two million terms) aborted the process (status 134).
+`return 1 + 0 + … + 0;` with two million terms) aborted the process (status 134). The limits are
+sized for an 8 MiB stack (`LEAN_STACK_SIZE_KB=8192`; Lean runs `main` on a thread with a 1 GiB stack
+by default, which `ulimit -s` does not set), and the sources measured at the limit need at most
+half of it.
 `Driver.sourceLimitRefusal_spec` states which sources the limits refuse; the stack measurements
-behind them are in the [module header](../../Concrete/Driver/SourceLimits.lean). A source the
+behind them are in the [module header](../../Concrete/Driver/SourceLimits.lean), and every function
+of the build that recurses on the native stack is classified in [NATIVE_STACK.md](NATIVE_STACK.md). A source the
 lexer refuses is not measured, and the limits preempt every later refusal of the sources they
 refuse. `NamedBinding@1` is not counted: the slice-0 grammar has no wildcard binding.
 The [module header](../../Concrete/Driver/Refusals.lean) lists the open links.
