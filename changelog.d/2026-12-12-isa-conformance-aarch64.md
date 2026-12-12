@@ -14,7 +14,9 @@ and compare registers, flags, `SP`, a memory window, the bytes written and the e
 leg (Tests, gates shard) replays a committed recording made on an aarch64-linux processor (Arm
 Neoverse-N2), in a canonical layout whose vector set must be exactly the declared seeds'; the new
 required job `ISA conformance (aarch64-linux hardware)` on `ubuntu-24.04-arm` is the hardware leg
-(first run: 6000 vectors, 0 mismatches). A planted mutation of `subs`'s carry and a planted decoder
-bug refusing a legal logical immediate are caught. The vendored decoder refuses architecturally
+(first run: 6000 vectors, 0 mismatches). A planted mutation of `subs`'s carry and a decoder bug
+planted in the model's decoder, refusing a legal logical immediate, are caught; a generator that
+admitted words through the model's decoder would miss that bug, and the local leg checks both. Coverage
+of the 34 subset forms is counted on the vectors that agree. The vendored decoder refuses architecturally
 defined non-canonical logical-immediate rotations; the premise excludes them by name. Upstream's own tests for the model
 were audited and partly rerun (`docs/slice0/isa-conformance.md`).
