@@ -62,8 +62,10 @@ target's checker determines from its bytes (`TargetReference.stackDemand`; for a
 `Arm64Check.stackDemand`, the window of the certificate the checker computes from the bytes,
 `Arm64Check.certificateOf`, when `check` accepts it), never chosen by a
 claim's witness and never the profile's budget, which bounds it separately
-([decision](docs/decisions.md#decided-2026-12-11-image-stack-demand)). Readiness
-(`LaunchReady`, `RunReady`) asks a launch for that demand everywhere it is used: the image claim,
+([decision](docs/decisions.md#decided-2026-12-11-image-stack-demand)). `certificateOf` follows the
+reference run once (`Arm64Check.follow`, the walk `certify` also uses) to the first ending it
+reaches, and neither it nor `check` reads a `write_all` buffer whose steps exceed the steps left.
+Readiness (`LaunchReady`, `RunReady`) asks a launch for that demand everywhere it is used: the image claim,
 the image premises and the image-transport statement; no launch's initial stack mapping provides
 the production profile's 8 MiB, which round 3's transport required. `ImageStackAdequate`
 (`P_image_stack`) is stated at the demand, so a starved launch or a policy that provisions no stack
@@ -75,25 +77,35 @@ source's; uniqueness of the reading is derived.
 registered frontend. An image-validated receipt binding now replays its claim through the
 registry (`Certificate.ImageBindingReplays`, checked by `RegistryReceiptChecks` at a Slice 0
 selection only), and a replayed claim gives the image step's source-to-image correspondence
-(`Premises.SourceImageObservations`). The receipt of the production aarch64-linux LCB build of
-`answer.con` passes the selected checks (`ImageReceipt.answerReceipt_selected`): the registered run
-at the production profile, every trace of the native plan of its output whose linked image is the
-committed one, that image's claim from the certificate its bytes determine, and a codec whose
-evidence reader accepts only what holds (the canonical codec is ISS-0160's). Every conjunct but the
-replay holds for every accepted trace (`ImageReceipt.checks_iff_replay`), and the receipt is refused
-when only the source, the linked image (the `trap` image, or an image with no stack demand), the
-registry or the evidence reader changes.
+(`Premises.SourceImageObservations`). The production receipt of a traced aarch64-linux LCB build is `Receipt.receiptOf`, and its
+checker `Receipt.checkReceipt` decides the registered checked run of the input, the native plan of
+its output, the plan's check of the trace and the binding's replay over the image the trace records
+(`ImageReplay.replayCheck`, from the image's bytes); `Receipt.checkReceipt_sound` gives the selected
+receipt checks from its acceptance, with a codec whose evidence reader accepts only what holds (the
+canonical codec is ISS-0160's). Every conjunct but the replay holds for every accepted trace
+(`Receipt.checks_iff_replay`). The opcode census runs the checker on the native runner's real
+accepted builds under the pinned aarch64-linux policy: it accepts the builds of `answer.con` and
+`zero.con`, and refuses at the replay the `zero` build with the `answer` image linked and
+the `answer` build with the `trap` image linked. The kernel proves the same of the checker for
+every accepted trace with those images (`ImageReceipt.answer_accepted`, `otherSource_refused`,
+`trapImage_refused`, where every other conjunct holds), and the receipt checks fail for an image
+with no stack demand, a registry without the reference, or an evidence reader that accepts
+nothing.
 
 `Slice0EndToEnd.registered_returnWords` proves that every reachable return of a registered LCB
 output's body returns a success word or an index into the diagnostic table its runtime renders
 (the rendering is derived from the run, `registered_runtimeMatches`).
 At the image, the obligation is stated as `Arm64Claim.ImageReturnWords`: for the image a registered
-build links from the output (which lowers and links the rendered table), the return site into
-`main` computed from the image's bytes (`Arm64Claim.returnSite`) exists, every run-ready launch
-reaches it, and no return there carries a word outside the table.
-`Arm64Claim.returnWords_of_simulation` gives it from a body simulation at that site
-(`Arm64Claim.BodySimulation`), which is not proved yet (milestone 3). On the committed LCB images
-the kernel computes the site and a run-ready launch reaches it. `noAbort` (no reachable UDF word in
+build links from the output, the rendered table is the one linked into the image (the `site<i>`
+data objects read through the image's symbol table, `Arm64Claim.linkedTable`), the return site
+after `main`'s call of the image's `concrete_body` symbol, computed from the image's bytes
+(`Arm64Claim.returnSite`), exists, a run-ready launch reaches it, and no return there carries a
+word outside the table. A model that admits no launch, or an image without a stack demand, makes
+the statement false rather than vacuous. `Arm64Claim.returnWords_of_simulation` gives it from the
+table link and a body simulation at that site (`Arm64Claim.TableLinked`,
+`Arm64Claim.BodySimulation`), neither proved yet (milestone 3). On the committed images the kernel
+computes the site and the linked table, and on the LCB images a run-ready launch reaches the site
+under the registered policy. `noAbort` (no reachable UDF word in
 a checked image) says nothing of the returned word. The fidelity of the process specification to a real Linux process is the
 residual premise `P_process_fidelity`. `concrete build` does not run the checker, so no build's
 receipt is image-validated yet.

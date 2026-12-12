@@ -1,4 +1,5 @@
 import Concrete.NativeImage.LinuxEntry
+import Concrete.NativeImage.LaunchWitness
 import ConcreteChecks.NativeImage.Fixtures
 
 /-!
@@ -33,6 +34,7 @@ namespace ConcreteChecks.NativeImage.EntryControls
 open Concrete.NativeImage.Elf64
 open Concrete.NativeImage.LinuxEntry
 open ConcreteChecks.NativeImage.Fixtures
+open Concrete.NativeImage.LaunchWitness (langC armLaunch)
 
 /-- `l` is admissible for the headers the reader parses from `image` (`false` if it refuses it). -/
 def admits (p : Profile) (a : Arch) (image : LEBytes) (l : Launch) : Bool :=
@@ -62,9 +64,6 @@ theorem launches {p : Profile} {a : Arch} {image : LEBytes} {l : Launch}
 
 def answerName : List UInt8 := [0x61, 0x6e, 0x73, 0x77, 0x65, 0x72]
 def trapName : List UInt8 := [0x74, 0x72, 0x61, 0x70]
-/-- `LANG=C`. -/
-def langC : List UInt8 := [0x4c, 0x41, 0x4e, 0x47, 0x3d, 0x43]
-
 /-- The fixed x86-64 launch witness, modeled on `setarch -R ./<name>` with 4-level paging: stack
 top at `STACK_TOP = 2^47 - 4096`, the default 8 MiB stack rlimit (so the mapping starts
 `stack_expand` below the argument page), a vDSO below the stack, fixed values and random bytes. -/
@@ -86,29 +85,6 @@ def x86Launch (name : List UInt8) : Launch where
   secure := false
   minSigStackSize := 3632
   vdso := some ⟨0x7ffff7fc1000, 0x7ffff7fc5000, 0x7ffff7fc3000⟩
-  rseq := true
-
-/-- The fixed arm64 launch witness, modeled on `setarch -R ./<name>` with 48-bit addresses: stack
-top at `STACK_TOP = 2^48`, the default 8 MiB stack rlimit (so the mapping starts `stack_expand`
-below the argument page), a vDSO below the stack, fixed values and random bytes. -/
-def armLaunch (name : List UInt8) : Launch where
-  argv := [name]
-  envp := [langC]
-  execfn := [0x2e, 0x2f] ++ name
-  stackTop := 2 ^ 48
-  stackLow := 2 ^ 48 - 0x21000
-  rlimitStack := stkLim
-  alignShift := 0
-  random := List.replicate 16 0x5a
-  hwcap := 0xefffffff
-  hwcap2 := 0x3ffff
-  uid := 1000
-  euid := 1000
-  gid := 100
-  egid := 100
-  secure := false
-  minSigStackSize := 4224
-  vdso := some ⟨0xfffff7ffb000, 0xfffff7ffe000, 0xfffff7ffd000⟩
   rseq := true
 
 /-! ## Positive controls -/

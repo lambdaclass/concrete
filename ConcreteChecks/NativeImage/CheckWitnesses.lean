@@ -22,7 +22,7 @@ stderr and exits 134. The observations are those `RunControls` and the Nix packa
 The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.
 
 **Non-vacuity** (`*_inhabited`): under each of the three profiles the fixture launch (`launchFor`:
-`EntryControls.armLaunch` with the default 8 MiB stack rlimit) is admissible for the parsed headers
+`LaunchWitness.armLaunch` with the default 8 MiB stack rlimit) is admissible for the parsed headers
 and meets the provisioning premise, and an execution under the launch premise from its entry state
 stops in the expected observation.
 
@@ -60,6 +60,7 @@ open Concrete.NativeImage.Arm64Svc Concrete.NativeImage.Arm64Run Concrete.Native
 open Concrete.NativeImage.Arm64Launch Concrete.NativeImage.Arm64Check
 open ConcreteChecks.NativeImage.Fixtures ConcreteChecks.NativeImage.EntryControls
 open ConcreteChecks.NativeImage.RunControls (trapLine trapPatched exitMovzOffset)
+open Concrete.NativeImage.LaunchWitness (armLaunch launchFor provisioned vdso0)
 
 /-- The expected observations. -/
 def answerObs : Expected := ⟨42, []⟩
@@ -353,26 +354,11 @@ theorem trapLlvm_runs : Runs aarch64Linux_trap_llvm trapLlvmCert := check_sound 
 
 /-! ## Non-vacuity -/
 
-/-- The fixture launch for a profile: `EntryControls.armLaunch`, with the stack mapping where the
-default 8 MiB rlimit provisions it (`stack_expand` below the argument page) and, for the 16 and
-64 KiB profiles, a vDSO aligned to their pages. -/
-def launchFor (p : Profile) (name : List UInt8) : Launch :=
-  if p.pageSize = 4096 then armLaunch name else
-    { armLaunch name with
-      stackLow := 2 ^ 48 - (p.pageSize + stackExpand)
-      vdso := some ⟨2 ^ 48 - 2 ^ 24, 2 ^ 48 - 2 ^ 24 + 0x30000, 2 ^ 48 - 2 ^ 24 + 0x10000⟩ }
-
-/-- The launch is admissible for the profile's headers and meets the provisioning premise. -/
-def provisioned (p : Profile) (bytes : LEBytes) (cert : Certificate) (l : Launch) : Bool :=
-  match parseWith p bytes.length (readLEFrom bytes.get) with
-  | .ok h => decide (Admissible .aarch64 p h l) && decide (StackProvision .aarch64 p h l cert.window)
-  | .error _ => false
-
 /-- **An inhabited launch, and an execution under the premise that ends as expected.** -/
 def Inhabited (p : Profile) (bytes : LEBytes) (cert : Certificate) (l : Launch) : Prop :=
   ∃ h, parseWith p bytes.length (readLEFrom bytes.get) = .ok h ∧
     Admissible .aarch64 p h l ∧ StackProvision .aarch64 p h l cert.window ∧
-    ∃ n u, ReadyRun p.pageSize n (ofEntry (entryState .aarch64 p h bytes.get l) RunControls.vdso0) u ∧
+    ∃ n u, ReadyRun p.pageSize n (ofEntry (entryState .aarch64 p h bytes.get l) vdso0) u ∧
       ReadyEnd cert.observation u
 
 theorem inhabited_of {p : Profile} (hp : p ∈ arm64Profiles) {bytes : LEBytes} {cert : Certificate}
@@ -384,7 +370,7 @@ theorem inhabited_of {p : Profile} (hp : p ∈ arm64Profiles) {bytes : LEBytes} 
     simp only [Bool.and_eq_true, decide_eq_true_eq] at hl
     obtain ⟨h', hp', hall⟩ := hr p hp
     rw [hparse] at hp'; cases hp'
-    have hrr := hall l RunControls.vdso0 hl.1 hl.2
+    have hrr := hall l vdso0 hl.1 hl.2
     obtain ⟨n, u, hu, hs⟩ := hrr.stops
     exact ⟨h, hparse, hl.1, hl.2, n, u, hu, hrr.readyEnds n u hu hs⟩
   · cases hl

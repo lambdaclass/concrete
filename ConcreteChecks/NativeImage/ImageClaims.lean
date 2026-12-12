@@ -1,4 +1,5 @@
 import Concrete.NativeImage.Arm64Claim
+import Concrete.NativeImage.Receipt
 import ConcreteChecks.NativeImage.CheckWitnesses
 
 /-!
@@ -22,7 +23,7 @@ and in particular on the production profile, whose bound is `Driver.productionIm
   `trap_reads`): for `trap.con`, the overflow at `tests/slice0/trap.con:4:14` with the structural
   diagnostic slot 2 that both trap images print;
 - `RunReadyAt` at the certificate's window is inhabited: the fixture launch
-  (`CheckWitnesses.launchFor`) on each arm64 profile, with stderr ready, is ready (`answerLcb_ready`
+  (`LaunchWitness.launchFor`) on each arm64 profile, with stderr ready, is ready (`answerLcb_ready`
   and the three others, from `CheckWitnesses.InhabitedAll`). The claim is stated at the image's
   stack demand (`Arm64Check.stackDemand`), which is that certificate's window: the certificate is the
   one the bytes determine (`CheckWitnesses.answerLcb_derived` and the three others), and the kernel
@@ -79,6 +80,8 @@ open Concrete.NativeImage.Arm64Claim
 open Concrete.NativeImage.Arm64Svc (ofEntry)
 open ConcreteChecks.NativeImage.Fixtures ConcreteChecks.NativeImage.EntryControls
 open ConcreteChecks.NativeImage.CheckWitnesses
+open Concrete.NativeImage.LaunchWitness (launchFor provisioned vdso0)
+open Concrete.NativeImage.Receipt (productionProfile)
 open ConcreteSpec.StageInterface ConcreteSpec.StageGrammar
 
 /-- The registry's aarch64-linux entry: the aarch64-linux reference under the aarch64-linux policy. -/
@@ -132,26 +135,26 @@ theorem ready_of {bytes : LEBytes} {cert : Certificate} {name : List UInt8}
     (hi : InhabitedAll bytes cert name) {profile : Concrete.ImageTheorem.Profile} {aarch64 : profile.target = .aarch64Linux} (views : Models profile aarch64) :
     ∀ p ∈ arm64Profiles,
       RunReadyAt (aarch64LinuxPolicy.models views) (bytesOf bytes)
-        ⟨p, launchFor p name, RunControls.vdso0, true⟩ cert.window := by
+        ⟨p, launchFor p name, vdso0, true⟩ cert.window := by
   intro p hp
   obtain ⟨h, hparse, adm, prov, -⟩ := hi p hp
   exact runReady_of_parsed (bytesOf_agree bytes) hparse views hp rfl adm prov
 
 theorem answerLcb_ready {profile : Concrete.ImageTheorem.Profile} {aarch64 : profile.target = .aarch64Linux} (views : Models profile aarch64) :
     ∀ p ∈ arm64Profiles, RunReadyAt (aarch64LinuxPolicy.models views) answerLcbFile
-      ⟨p, launchFor p answerName, RunControls.vdso0, true⟩ answerLcbCert.window :=
+      ⟨p, launchFor p answerName, vdso0, true⟩ answerLcbCert.window :=
   ready_of answerLcb_inhabited views
 theorem answerLlvm_ready {profile : Concrete.ImageTheorem.Profile} {aarch64 : profile.target = .aarch64Linux} (views : Models profile aarch64) :
     ∀ p ∈ arm64Profiles, RunReadyAt (aarch64LinuxPolicy.models views) answerLlvmFile
-      ⟨p, launchFor p answerName, RunControls.vdso0, true⟩ answerLlvmCert.window :=
+      ⟨p, launchFor p answerName, vdso0, true⟩ answerLlvmCert.window :=
   ready_of answerLlvm_inhabited views
 theorem trapLcb_ready {profile : Concrete.ImageTheorem.Profile} {aarch64 : profile.target = .aarch64Linux} (views : Models profile aarch64) :
     ∀ p ∈ arm64Profiles, RunReadyAt (aarch64LinuxPolicy.models views) trapLcbFile
-      ⟨p, launchFor p trapName, RunControls.vdso0, true⟩ trapLcbCert.window :=
+      ⟨p, launchFor p trapName, vdso0, true⟩ trapLcbCert.window :=
   ready_of trapLcb_inhabited views
 theorem trapLlvm_ready {profile : Concrete.ImageTheorem.Profile} {aarch64 : profile.target = .aarch64Linux} (views : Models profile aarch64) :
     ∀ p ∈ arm64Profiles, RunReadyAt (aarch64LinuxPolicy.models views) trapLlvmFile
-      ⟨p, launchFor p trapName, RunControls.vdso0, true⟩ trapLlvmCert.window :=
+      ⟨p, launchFor p trapName, vdso0, true⟩ trapLlvmCert.window :=
   ready_of trapLlvm_inhabited views
 
 /-! ## The demands
@@ -204,12 +207,6 @@ theorem trapLlvm_claim (window : trapLlvmCert.window ≤ profile.maxImageStackBy
     ⟨_, trapLlvm_ready views _ (List.mem_cons_self ..)⟩
 
 end Claims
-
-/-- The production image profile on aarch64-linux: `concrete build`'s image stack bound
-(`Driver.productionImageStackBytes`, 8 MiB), BIR slot bound and default SSA work limit. The tool
-invocations do not enter the claim. -/
-def productionProfile : Concrete.ImageTheorem.Profile :=
-  ⟨.aarch64Linux, Driver.productionBIRSlots, Driver.productionImageStackBytes, Driver.productionSSAWork, []⟩
 
 /-- **All four claims on the production profile.** -/
 theorem production_claims (views : Models productionProfile rfl) :
@@ -319,7 +316,7 @@ theorem provedStack_unavailable {profile : Concrete.ImageTheorem.Profile} {aarch
     simp only [Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true, decide_eq_true_eq,
       decide_eq_false_iff_not] at hs
     have hpol := policy_parsed (bytesOf_agree aarch64Linux_answer_lcb)
-      (env := ⟨aarch64Linux, starvedLaunch, RunControls.vdso0, true⟩) hparse views
+      (env := ⟨aarch64Linux, starvedLaunch, vdso0, true⟩) hparse views
     have adequate := (hpol.2 _).mp (hall _ (hpol.1.mpr ⟨List.mem_cons_self .., hs.1.1⟩))
     apply hs.2
     have := hs.1.1.provisioned
@@ -335,8 +332,8 @@ theorem launched_initial {bytes : LEBytes} {cert : Certificate}
     (ok : Arm64Check.check bytes cert = true) {file : ByteArray}
     (agree : ∀ i, file.data[i]? = bytes.get i) {img : Elf64.Image}
     (himg : parse aarch64Linux file = .ok img) (l : Launch) (ready : Bool) :
-    ofEntry (launch img .aarch64 l) RunControls.vdso0 =
-      Arm64Process.initialState file ⟨aarch64Linux, l, RunControls.vdso0, ready⟩ := by
+    ofEntry (launch img .aarch64 l) vdso0 =
+      Arm64Process.initialState file ⟨aarch64Linux, l, vdso0, ready⟩ := by
   obtain ⟨h, hparse, -⟩ := Arm64Check.check_sound bytes cert ok aarch64Linux (List.mem_cons_self ..)
   have hfile : parseWith aarch64Linux file.size (readLE file) = .ok h := by
     rw [LEBytes.size_of_agree agree, readLE_agree agree, hparse]
@@ -366,7 +363,7 @@ theorem answerLcb_window_pos {cert : Certificate}
   · next h hparse =>
     simp only [Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true, decide_eq_true_eq,
       decide_eq_false_iff_not] at hs
-    let env : Env := ⟨aarch64Linux, starvedLaunch, RunControls.vdso0, true⟩
+    let env : Env := ⟨aarch64Linux, starvedLaunch, vdso0, true⟩
     have hfile : parseWith aarch64Linux answerLcbFile.size (readLE answerLcbFile) = .ok h := by
       unfold answerLcbFile
       rw [LEBytes.size_of_agree (bytesOf_agree _), readLE_agree (bytesOf_agree _), hparse]
@@ -385,7 +382,7 @@ theorem answerLcb_window_pos {cert : Certificate}
     have hr := runs ok agree (env := env) (List.mem_cons_self ..) adm prov
     obtain ⟨img, himg, -, -, -, n, u, hrun, -, ⟨msg, hmsg⟩, -⟩ :=
       starved_faults answerLcbFile (bytesOf_agree _)
-    have hstart : ofEntry (launch img .aarch64 starvedLaunch) RunControls.vdso0 =
+    have hstart : ofEntry (launch img .aarch64 starvedLaunch) vdso0 =
         Arm64ProcessLink.decodedInitial (Arm64ProcessLink.decode answerLcbFile, env) :=
       (launched_initial ok agree himg _ true).trans
         (Arm64ProcessLink.covered (List.mem_cons_self ..) (decode_of_check ok agree))

@@ -102,6 +102,9 @@ import Concrete.NativeImage.Arm64ProcessLink
 import Concrete.NativeImage.Reference
 import Concrete.NativeImage.ElfSymbols
 import Concrete.NativeImage.Arm64Claim
+import Concrete.NativeImage.LaunchWitness
+import Concrete.NativeImage.ImageReplay
+import Concrete.NativeImage.Receipt
 
 import Concrete.Interfaces.Carriers
 import Concrete.Interfaces.Formation

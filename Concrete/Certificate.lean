@@ -1554,9 +1554,10 @@ private abbrev checksOf (input : Stages.Input)
 open Interfaces in
 /-- **Positive receipt replay at the shared selection.** The registered receipt's claim and
 profile select the build's instance and the registered codec, and pass the checks, for any input
-whose binding replays (`ConcreteChecks.NativeImage.ImageReceipt.answerReceipt_selected` supplies
-them from the producer: the production run, the native plan's trace and the replay of the
-committed aarch64-linux image's claim). -/
+whose binding replays. The production receipt checker on a traced aarch64-linux build is
+`Concrete.NativeImage.Receipt.checkReceipt` (sound by `Receipt.checkReceipt_sound`); the census
+runs it on the native runner's real accepted traces, and `ConcreteChecks.NativeImage.ImageReceipt`
+proves it accepts every accepted trace of the `answer` run's plan whose image is the committed one. -/
 example (input : Stages.Input)
     {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 (Premises.RegistryLCBProfile sampleProfile)}
     (ran : Driver.carriers (Driver.production (Premises.RegistryLCBProfile sampleProfile))

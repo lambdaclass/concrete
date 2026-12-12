@@ -9,7 +9,7 @@ import ConcreteChecks.NativeImage.ElfControls
 For each committed freestanding image (`tests/golden/native_image/aarch64-linux/`, whole, as
 `LEBytes`: the compiler's real output, checked against the files and a fresh build by
 `scripts/checks/compiler/native_image_census.lean`), under a fixed fixture launch
-(`EntryControls.armLaunch`) and fixed vDSO bytes (`vdso0`), the kernel evaluates:
+(`LaunchWitness.armLaunch`) and fixed vDSO bytes (`vdso0`), the kernel evaluates:
 
 1. the ELF reader parses the image (`Elf64.parseWith`, carried to the file by
    `Elf64.parse_ok_of_get`), and the launch is admissible for the headers it returns;
@@ -70,7 +70,7 @@ The step predicate of a `RunControls.ReadyVia` control is in its statement.
 The premise restricted to full writes (`FullReady`) admits no such step (`fullReady_no_short`).
 
 Scope (the general theorem is the plan's, `docs/proposals/final-image-decoder-plan.md`): one
-launch, the fixed witness `EntryControls.armLaunch` of each fixture; one choice of the vDSO's
+launch, the fixed witness `LaunchWitness.armLaunch` of each fixture; one choice of the vDSO's
 bytes (`vdso0`, all zero).
 
 Negative controls, each isolating one comparison, one input or one rule of the relation:
@@ -103,9 +103,7 @@ open Concrete.NativeImage Concrete.NativeImage.Elf64 Concrete.NativeImage.LinuxE
 open Concrete.NativeImage.Arm64Svc Concrete.NativeImage.Arm64Run Concrete.NativeImage.Arm64Sym
 open Concrete.NativeImage.Arm64WriteAll
 open ConcreteChecks.NativeImage.Fixtures ConcreteChecks.NativeImage.EntryControls
-
-/-- The vDSO's bytes in the run's start state: zero at every address, a fixed model choice. -/
-def vdso0 : BitVec 64 → BitVec 8 := fun _ => 0#8
+open Concrete.NativeImage.LaunchWitness (armLaunch vdso0)
 
 /-- The fuel of a deterministic stretch: more steps than any here takes. -/
 def fuel : Nat := 1000

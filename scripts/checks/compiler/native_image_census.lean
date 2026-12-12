@@ -2,6 +2,7 @@ import Concrete.NativeImage.Census
 import Concrete.Artifact.Sha256
 import Concrete.Native.Build
 import Concrete.NativeImage.Arm64Svc
+import Concrete.NativeImage.Receipt
 
 /-!
 # The opcode census check (ROADMAP R-0754)
@@ -38,6 +39,14 @@ profile, as the Nix package's fixtures are emitted) through the native plans (`N
 must be the freestanding policy; `builtTargets`), and requires them byte-identical to the committed images. `--update`
 writes the rebuilt images first. A target's images this host does not rebuild are compared with a
 fresh native build by the Nix package check of that target (`nix/QualifyPolicy.lean`, the `nix-package` CI job).
+
+**The production receipt checker runs on the real builds** (`receiptControls`). On a host that
+rebuilds the aarch64-linux images, the check also builds `tests/slice0/zero.con` (checked
+route), requires each accepted LCB trace to record the image its build wrote, and runs
+`Receipt.checkReceipt` on the accepted traces: it must accept the `answer` and `zero` builds,
+and refuse exactly at the replay the `zero` trace with its linker output replaced by the
+`answer` image (wrong source) and the `answer` trace with the `trap` LCB image (wrong image). The
+plan's trace check accepts both replacements: the linker is an opaque tool (`P_build_orchestration`).
 
 **The decoders are cross-checked against `llvm-objdump`** (`$CONCRETE_SLICE0_LLVM/llvm-objdump`,
 LLVM 21, pinned by `nix develop`; run as a subprocess here, in a test, never by the compiler).
@@ -100,9 +109,17 @@ def policyTarget : Target → NativePolicy.Target
   | .x86_64Linux => .x86Linux
   | .aarch64Linux => .armLinux
 
-/-- Build one program's two images in `stage` the way `concrete build` does, and return them. -/
+/-- One program built in its stage directory: its loaded input, its two images and the LCB build
+the runner accepted (its plan and trace). -/
+structure Built where
+  input : Stages.Input
+  stage : FilePath
+  images : List (String × ByteArray)
+  lcb : Native.AcceptedBuild
+
+/-- Build one program's two images in `stage` the way `concrete build` does. -/
 def buildProgram (t : Target) (policy : NativePolicy.Policy) (program : String)
-    (route : Interfaces.Route) (stage : FilePath) : IO (List (String × ByteArray)) := do
+    (route : Interfaces.Route) (stage : FilePath) : IO Built := do
   let path := s!"tests/slice0/{program}.con"
   let bytes ← IO.FS.readBinFile path
   let target := (policyTarget t).lcb
@@ -117,10 +134,13 @@ def buildProgram (t : Target) (policy : NativePolicy.Policy) (program : String)
   let lcbPlan ← IO.ofExcept ((Native.lcbPlan policy stage lcb).mapError Concrete.Refusal.render)
   let plans := [("llvm", llvmPlan), ("lcb", lcbPlan)]
   IO.FS.createDirAll stage
-  if let .error r := ← (Native.runAccepted policy stage plans).run then
-    fail s!"{path}: native build refused: {r.render}"
-  return [("lcb", ← IO.FS.readBinFile (stage / "lcb.exe")),
-    ("llvm", ← IO.FS.readBinFile (stage / "llvm.exe"))]
+  let accepted ← match ← (Native.runAccepted policy stage plans).run with
+    | .error r => fail s!"{path}: native build refused: {r.render}"
+    | .ok accepted => pure accepted
+  let some lcbBuild := accepted.find? (·.backend == "lcb") | fail s!"{path}: no LCB build"
+  let input ← IO.ofExcept ((Stages.Input.load path bytes).mapError Concrete.Refusal.render)
+  return ⟨input, stage, [("lcb", ← IO.FS.readBinFile (stage / "lcb.exe")),
+    ("llvm", ← IO.FS.readBinFile (stage / "llvm.exe"))], lcbBuild⟩
 
 /-- The pinned policy in environment variable `var` for census target `t`: decoded for `t`, its files verified. -/
 def policyFrom (t : Target) (var : String) : IO NativePolicy.Policy := do
@@ -150,6 +170,53 @@ def builtTargets : IO (List (Target × NativePolicy.Policy)) := do
     else pure []
   return x86 ++ arm
 
+/-- The trace with the linker's output replaced by `image`. The plan's trace check
+(`Native.check`) accepts it as it accepts the original: what the linker wrote is the build's
+(`P_build_orchestration`), so the receipt checker must refuse a wrong image at the replay. -/
+def relinked (trace : Native.Trace) (image : ByteArray) : Native.Trace :=
+  ⟨trace.records.map fun r => if r.step.role == .handoff .linker then { r with outputs := [image] } else r⟩
+
+/-- The verdict of the production receipt checker (`Receipt.checkReceipt`) on `input`'s traced
+LCB build in `stage`. -/
+def receiptVerdict (policy : NativePolicy.Policy) (stage : FilePath) (input : Stages.Input)
+    (trace : Native.Trace) : String :=
+  match NativeImage.Receipt.checkReceipt policy stage input trace with
+  | .ok () => "accepted"
+  | .error .run => "refused: run"
+  | .error .plan => "refused: plan"
+  | .error (.trace reason) => s!"refused: trace ({reason.render})"
+  | .error .replay => "refused: replay"
+
+/-- **The receipt controls on the real aarch64-linux builds** (the production receipt end to end,
+`Receipt.checkReceipt_sound`): the image each accepted LCB trace records is the file the build
+wrote; the receipt checker accepts the traced builds of `answer.con` and of `zero.con` (a second
+program whose checked run succeeds); and, with only the linked image changed, it refuses exactly at
+the replay the `zero` build linking the `answer` image (wrong source) and the `answer` build
+linking the `trap` LCB image (wrong image). -/
+def receiptControls (policy : NativePolicy.Policy) (answer trap zero : Built) : IO Bool := do
+  let image (b : Built) := (b.images.lookup "lcb").getD .empty
+  let recorded := [answer, trap, zero].all fun b => b.lcb.trace.lcbBuild.image == image b
+  let cases := [
+    ("answer.con's traced build", receiptVerdict policy answer.stage answer.input answer.lcb.trace,
+      "accepted"),
+    ("zero.con's traced build", receiptVerdict policy zero.stage zero.input zero.lcb.trace,
+      "accepted"),
+    ("zero.con's build linking the answer image",
+      receiptVerdict policy zero.stage zero.input (relinked zero.lcb.trace (image answer)),
+      "refused: replay"),
+    ("answer.con's build linking the trap LCB image",
+      receiptVerdict policy answer.stage answer.input (relinked answer.lcb.trace (image trap)),
+      "refused: replay")]
+  let mut ok := recorded
+  if recorded then IO.println "ok   receipt: each accepted LCB trace records the image its build wrote"
+  else IO.eprintln "FAIL receipt: an accepted LCB trace records another image than its build wrote"
+  for (label, verdict, expected) in cases do
+    if verdict == expected then IO.println s!"ok   receipt: {label}: {verdict}"
+    else
+      IO.eprintln s!"FAIL receipt: {label}: {verdict}, expected {expected}"
+      ok := false
+  return ok
+
 /-- Rebuild the images of every target this host builds and compare them with (or, under
 `--update`, write them over) the committed ones. -/
 def freshBuild (update : Bool) : IO Bool := do
@@ -160,12 +227,16 @@ def freshBuild (update : Bool) : IO Bool := do
   let mut ok := true
   for (t, policy) in built do
     let work ← IO.FS.createTempDir
-    let images ← try
+    let (images, receiptsOk) ← try
         let answer ← buildProgram t policy "answer" .checked (work / "answer")
         let trap ← buildProgram t policy "trap" .unchecked (work / "trap")
-        pure (answer.map (fun (b, x) => (imageName "answer" b, x)) ++
-          trap.map (fun (b, x) => (imageName "trap" b, x)))
+        let receiptsOk ← if t == .aarch64Linux then
+            receiptControls policy answer trap (← buildProgram t policy "zero" .checked (work / "zero"))
+          else pure true
+        pure (answer.images.map (fun (b, x) => (imageName "answer" b, x)) ++
+          trap.images.map (fun (b, x) => (imageName "trap" b, x)), receiptsOk)
       finally IO.FS.removeDirAll work
+    ok := receiptsOk && ok
     for (name, fresh) in images do
       let path := imageRoot / t.name / (name ++ ".exe")
       if update then

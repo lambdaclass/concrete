@@ -8413,6 +8413,10 @@ Concrete.NativeImage.ElfSymbols.instDecidableEqSymbol.decEq._proof_4
 Concrete.NativeImage.EntryWords.fixedWords_decode	Quot.sound propext
 Concrete.NativeImage.EntryWords.fixedWords_decode._proof_1_1	Quot.sound propext
 Concrete.NativeImage.EntryWords.numbers	
+Concrete.NativeImage.ImageReplay.ready_of_provisioned	Classical.choice Quot.sound propext
+Concrete.NativeImage.ImageReplay.replayCheck._sparseCasesOn_1.else_eq	propext
+Concrete.NativeImage.ImageReplay.replayCheck_eq	Classical.choice Quot.sound propext
+Concrete.NativeImage.ImageReplay.replayCheck_sound	Classical.choice Quot.sound propext
 Concrete.NativeImage.LinuxEntry.AT_BASE.eq_1	
 Concrete.NativeImage.LinuxEntry.AT_CLKTCK.eq_1	
 Concrete.NativeImage.LinuxEntry.AT_EGID.eq_1	
@@ -8634,6 +8638,22 @@ Concrete.NativeImage.LinuxEntry.wordBytes.eq_1
 Concrete.NativeImage.LinuxEntry.word_argc	Classical.choice Quot.sound propext
 Concrete.NativeImage.LinuxEntry.word_frame	Classical.choice Quot.sound propext
 Concrete.NativeImage.LinuxEntry.word_frame_mod	Classical.choice Quot.sound propext
+Concrete.NativeImage.Receipt.ChecksOf._proof_1	Quot.sound propext
+Concrete.NativeImage.Receipt.Refusal.plan.sizeOf_spec	
+Concrete.NativeImage.Receipt.Refusal.replay.sizeOf_spec	
+Concrete.NativeImage.Receipt.Refusal.run.sizeOf_spec	
+Concrete.NativeImage.Receipt.Refusal.trace.inj	
+Concrete.NativeImage.Receipt.Refusal.trace.injEq	propext
+Concrete.NativeImage.Receipt.Refusal.trace.sizeOf_spec	
+Concrete.NativeImage.Receipt.certificateGraph.eq_1	
+Concrete.NativeImage.Receipt.checkReceipt_sound	Classical.choice Quot.sound propext
+Concrete.NativeImage.Receipt.checks_iff_replay	Classical.choice Quot.sound propext	+1 simp auxiliaries
+Concrete.NativeImage.Receipt.openPremises_eq	
+Concrete.NativeImage.Receipt.pins_resolve	Classical.choice Quot.sound propext	+2 simp auxiliaries
+Concrete.NativeImage.Receipt.preLinkOf.eq_1	Quot.sound propext
+Concrete.NativeImage.Receipt.receiptGraph.eq_1	
+Concrete.NativeImage.Receipt.receiptGraph_checks	Quot.sound propext
+Concrete.NativeImage.Receipt.receiptOf.eq_1	Quot.sound propext
 Concrete.NativeImage.Syscall.Call.exitGroup.inj	
 Concrete.NativeImage.Syscall.Call.exitGroup.injEq	propext
 Concrete.NativeImage.Syscall.Call.exitGroup.sizeOf_spec	
@@ -16189,6 +16209,12 @@ _private.Concrete.NativeImage.Elf64.0.List.foldl_filterMap.match_1.eq_1
 _private.Concrete.NativeImage.Elf64.0.List.foldl_filterMap.match_1.eq_2	
 _private.Concrete.NativeImage.Elf64.0.Option.bind.match_1.eq_1	
 _private.Concrete.NativeImage.Elf64.0.Option.bind.match_1.eq_2	
+_private.Concrete.NativeImage.ImageReplay.0.Concrete.NativeImage.ImageReplay.claimChecks.match_1.eq_1	
+_private.Concrete.NativeImage.ImageReplay.0.Concrete.NativeImage.ImageReplay.claimChecks.match_1.eq_2	
+_private.Concrete.NativeImage.ImageReplay.0.Concrete.NativeImage.ImageReplay.replayCheck.match_1.eq_1	propext
+_private.Concrete.NativeImage.ImageReplay.0.Concrete.NativeImage.ImageReplay.replayCheck.match_1.eq_2	propext
+_private.Concrete.NativeImage.ImageReplay.0.Concrete.NativeImage.LaunchWitness.provisioned.match_1.eq_1	
+_private.Concrete.NativeImage.ImageReplay.0.Concrete.NativeImage.LaunchWitness.provisioned.match_1.eq_2	
 _private.Concrete.NativeImage.LinuxEntry.0.Concrete.NativeImage.LinuxEntry.EntryState.read.match_1.eq_1	
 _private.Concrete.NativeImage.LinuxEntry.0.Concrete.NativeImage.LinuxEntry.EntryState.read.match_1.eq_2	
 _private.Concrete.NativeImage.LinuxEntry.0.Concrete.NativeImage.LinuxEntry.Launch.starts.match_1.eq_1	
@@ -16200,6 +16226,12 @@ _private.Concrete.NativeImage.LinuxEntry.0.Concrete.NativeImage.LinuxEntry.instR
 _private.Concrete.NativeImage.LinuxEntry.0.Concrete.NativeImage.LinuxEntry.vdsoAdmissible.match_1.eq_1	
 _private.Concrete.NativeImage.LinuxEntry.0.Concrete.NativeImage.LinuxEntry.vdsoAdmissible.match_1.eq_2	
 _private.Concrete.NativeImage.LinuxEntry.0.Concrete.NativeImage.LinuxEntry.vdsoAdmissible.match_1.eq_3	
+_private.Concrete.NativeImage.Receipt.0.Concrete.NativeImage.Receipt.checkReceipt.match_1.eq_1	
+_private.Concrete.NativeImage.Receipt.0.Concrete.NativeImage.Receipt.checkReceipt.match_1.eq_2	
+_private.Concrete.NativeImage.Receipt.0.Concrete.NativeImage.Receipt.checkReceipt.match_3.eq_1	
+_private.Concrete.NativeImage.Receipt.0.Concrete.NativeImage.Receipt.checkReceipt.match_3.eq_2	
+_private.Concrete.NativeImage.Receipt.0.Concrete.NativeImage.Receipt.checkReceipt.match_5.eq_1	Quot.sound propext
+_private.Concrete.NativeImage.Receipt.0.Concrete.NativeImage.Receipt.checkReceipt.match_5.eq_2	Quot.sound propext
 _private.Concrete.NativeImage.Syscall.0.Concrete.NativeImage.Syscall.instReprWriteOutcome.repr.match_1.eq_1	
 _private.Concrete.NativeImage.Syscall.0.Concrete.NativeImage.Syscall.instReprWriteOutcome.repr.match_1.eq_2	
 _private.Concrete.Origins.0.Concrete.Origins.validateLocation.match_1.eq_1	Quot.sound propext

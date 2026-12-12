@@ -464,8 +464,9 @@ Owed by the next round: items 2 and 3 of round 5's list, steps 1 to 5 above, and
    `stack_expand` and the frame below the argument pages plus the window fit in it. `check`
    refuses a window larger than `stack_expand`. `CheckWitnesses.starved_launch` and
    `starved_faults` show the premise is needed.
-2. **O-IW: proved at the LCB level for every registered output; at the image, per checked image,
-   and per registered output given the body simulation.**
+2. **O-IW: proved at the LCB level for every registered output; at the image, stated, and proved
+   per registered output given the body simulation and the table link (not proved per checked
+   image: `noAbort` gives no bound on the returned word).**
    `Slice0EndToEnd.registered_returnWords` proves, for every successful registered run on an LCB
    profile, that the output's runtime input renders a diagnostic table in the input's project
    (`registered_runtimeMatches`, derived from the run through the realized chain's emit handoff,
@@ -474,17 +475,25 @@ Owed by the next round: items 2 and 3 of round 5's list, steps 1 to 5 above, and
    target safety of `registered_refines` (`returnWord_of_safe`, `RuntimeMatches.length`). At the
    image, the obligation is stated as `Arm64Claim.ImageReturnWords`, for the image the registered
    build links from the output (`Premises.RegistryLCBHandoffs`, which lowers and links the table
-   `output.runtimeInput` renders): the image's return site into `main`, computed from its bytes
-   (`Arm64Claim.returnSite`: the address after `main`'s first call), exists; every run-ready launch
-   reaches it (`Arm64Claim.Reaches`); and at every return there of a launch-ready execution `w0` is
-   below 256 or indexes that table (`Arm64Claim.ReturnWords`).
-   `Arm64Claim.returnWords_of_simulation` gives it from the body simulation
-   `Arm64Claim.BodySimulation` at the image's return site: the site reached, and every return there
-   matched by a reachable return of the LCB body with the same word. The simulation is not proved:
+   `output.runtimeInput` renders): that table is the one linked into the image, the lines the data
+   objects `site0`, `site1`, ... hold in the loaded image, read through its symbol table
+   (`Arm64Claim.linkedTable`, `ElfSymbols.symbols`); the image's return site, computed from its
+   bytes (`Arm64Claim.returnSite`: the address after `main`'s first call, which must call the
+   image's `concrete_body` symbol), exists; a run-ready launch reaches it (`Arm64Claim.Reaches`,
+   false under a model that admits no launch and for an image without a stack demand); and some
+   launch is launch-ready and at every return there of a launch-ready execution `w0` is below 256
+   or indexes that table (`Arm64Claim.ReturnWords`).
+   `Arm64Claim.returnWords_of_simulation` gives it from the table link `Arm64Claim.TableLinked`
+   and the body simulation `Arm64Claim.BodySimulation` at the image's return site: the site
+   reached, and every return there matched by a reachable return of the LCB body with the same
+   word. The simulation is not proved:
    the image's bytes come from the assembler and linker, which the theorem names as opaque tools
    (`NativeTools`), and no relation between the native `concrete_body` and the LCB body exists yet.
-   It is owed by milestone 3. On the committed LCB images the kernel computes the return site and a
-   run-ready launch reaches it (`ImageClaims.answerLcb_site_reached`, `trapLcb_site_reached`). For
+   Both are owed by milestone 3. On the committed images the kernel computes the return site and the
+   linked table (four lines in the `trap` LCB image, none in the others), and on the LCB images a
+   run-ready launch reaches the site under the registered policy
+   (`ImageClaims.answerLcb_site_reached`, `trapLcb_site_reached`; the controls
+   `suppressed_unreached`, `suppressed_noReturnWords` and `undemanded_unreached`). For
    an image the checker accepts, `noAbort` shows no execution reaches a UDF word; that says nothing
    of the returned word.
 3. **Step 5: the process specification and its registration**
@@ -515,11 +524,16 @@ Owed by the next round: items 2 and 3 of round 5's list, steps 1 to 5 above, and
    through the registry and exhibits the binding replay; its controls show the proved-stack claim
    unavailable (P_stack_provision is residual), a policy that suppresses stderr readiness or launch
    admission refused, and no claim on a target without a reference.
-   `ConcreteChecks.NativeImage.ImageReceipt` passes the receipt checks for the production build of
-   `answer.con` (the registered run at the production profile, every accepted trace of its native
-   plan linking the committed image), refused when only its source, linked image, registry or
-   evidence reader changes. Fidelity of the specification to a real Linux
-   process is the residual premise `P_process_fidelity`, separate from `P_isa`; the R-0505 owner
+   The production receipt checker `Receipt.checkReceipt` (sound: `Receipt.checkReceipt_sound`)
+   decides the registered run, the native plan, the plan's trace check and the replay over the
+   traced image. The census runs it on the native runner's real accepted builds of `answer.con` and
+   `zero.con`, which it accepts, and refuses at the replay the `zero` build with the
+   `answer` image linked and the `answer` build with the `trap` image linked;
+   `ConcreteChecks.NativeImage.ImageReceipt` proves the same verdicts for every accepted trace with
+   those images, with every conjunct but the replay holding, and the receipt checks refused when
+   only the registry or the evidence reader changes or the image has no stack demand.
+   Fidelity of the specification to a real Linux process is the residual premise
+   `P_process_fidelity`, separate from `P_isa`; the R-0505 owner
    references the R-0754 row lists are re-pointed.
 4. **Trap images: resolved by stating the claim over the Slice 0 source semantics.** Each trap
    image prints `concrete: trap: overflow at tests/slice0/trap.con:4:14 (site 2)`. Round 2's claim
@@ -551,7 +565,8 @@ Owed by the next round: items 2 and 3 of round 5's list, steps 1 to 5 above, and
 
 - **Per-program O-IW at the image**: prove, for every image a registered build links from a
   registered output (`Premises.RegistryLCBHandoffs`), that the image has a return site
-  (`Arm64Claim.returnSite`) and `Arm64Claim.BodySimulation` holds there (finding 2);
+  (`Arm64Claim.returnSite`), that the rendered table is linked into it (`Arm64Claim.TableLinked`),
+  and that `Arm64Claim.BodySimulation` holds at the site (finding 2);
   `Arm64Claim.returnWords_of_simulation` then gives `Arm64Claim.ImageReturnWords`.
 - **LLVM image equivalence (done-when (4), LLVM half).** Both images are checked by `check` with
   their own certificates, so each has its own `RunsRefine`; what is owed is that the LLVM image
