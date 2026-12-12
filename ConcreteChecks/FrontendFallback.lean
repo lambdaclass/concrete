@@ -3,6 +3,7 @@ import Lean.Compiler.IR.CompilerM
 import Lean.Compiler.ImplementedByAttr
 import Lean.Compiler.CSimpAttr
 import Concrete.Driver.BytesFront
+import Concrete.Driver.SourceLimits
 import Concrete.Native.Policy
 
 /-!
@@ -14,7 +15,8 @@ theorem cannot exclude a panicking branch: the theorem is about the kernel value
 value is a well-typed default. This check is about the code the compiler runs. It walks the
 compiled IR (`Lean.IR.findEnvDecl`, after inlining, specialization and the `@[csimp]` and
 `@[implemented_by]` substitutions) from the front end's functions (`roots`: argument admission,
-the loading, manifest resolution, the lexer, the registered parser engine and its entry stage, the
+the loading, manifest resolution, the lexer, the source limits `concrete build` checks before the
+parser (`Driver.sourceLimitRefusal`), the registered parser engine and its entry stage, the
 surface decoder and the driver's parse), following every call (`fap`, `pap`), the Lean core's
 included, closed values (`_closed_N`) included, and fails if
 
@@ -107,11 +109,12 @@ open Lean Elab Command
 
 namespace ConcreteChecks.FrontendFallback
 
-/-- The functions of the front end `BuildBytes.front_total` is about, as the CLI runs them. -/
+/-- The functions of the front end `BuildBytes.front_total` is about, as the CLI runs them, and the
+source limits the CLI checks before the parser (`Driver.selectBuild`). -/
 def roots : List Name :=
   [``Concrete.Driver.admitArgument, ``Concrete.Driver.BuildBytes.load,
    ``Concrete.Driver.BuildBytes.loadVia, ``Concrete.Driver.Project.resolve,
-   ``Concrete.Stages.Input.ofPath, ``Concrete.Lex.lexStream,
+   ``Concrete.Stages.Input.ofPath, ``Concrete.Lex.lexStream, ``Concrete.Driver.sourceLimitRefusal,
    ``Concrete.Interfaces.parserEntry, ``ConcreteSpec.StageGrammar.ParserEngine.run,
    ``ConcreteSpec.StageGrammar.sliceParser, ``Concrete.Elab.surfaceProgram,
    ``Concrete.Parse.parseForDriver]

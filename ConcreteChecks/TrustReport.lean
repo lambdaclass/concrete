@@ -320,12 +320,13 @@ def tests : List Test := [
     fun _ => "a seeded, bounded campaign (`scripts/checks/compiler/frontend_fuzz.lean`, seed 20261211, 150 " ++
     "cases by default) mutates the bytes `concrete build` reads (source, `Concrete.toml`, path: malformed UTF-8, " ++
     "a byte-order mark, NUL, random bytes, long inputs, nesting to depth 200,000). The linked `concrete` " ++
-    "executable's refusals must equal the Lean front end's rendered diagnostic, and its images, on accepted " ++
+    "executable's refusals must equal, as the CLI renders them, the Lean front end's or the source-limit and " ++
+    "stack-policy refusals `concrete build` adds, and its images, on accepted " ++
     "inputs within a quota per category, end with the specification's observation; the registered front end " ++
     "is compared with the kernel-evaluable one and with the independent byte-to-verdict reference (differences " ++
     "explained only by recorded findings), and path admission with the specification's path rules. The corpus " ++
     "grows on new front-end or executable-report features, not on instruction coverage; a planted acceptance " ++
-    "of overlong UTF-8 is caught; depth 1,000,000 overflows the linked parser's stack (recorded)",
+    "of overlong UTF-8 is caught; at nesting depth 1,000,000 the executable gives the CLI's source-limit refusal",
     .landing ["Tests (x86-64, gates)", "Tests (aarch64-macos, gates)"],
     [⟨"scripts/checks/compiler/tests.sh",
        "\"$fuzz_dir/.lake/build/bin/frontend-fuzz\" --concrete \"$root/.lake/build/bin/concrete\""⟩,

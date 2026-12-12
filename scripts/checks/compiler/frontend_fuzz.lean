@@ -1,4 +1,4 @@
-import Concrete.Driver.Bytes
+import Concrete.Driver.Build
 import Concrete.Memory.Evaluate
 import Concrete.CheckAnswer
 import Concrete.SourceExecution
@@ -45,10 +45,10 @@ alone (`Pinned`, `sizeCases`), which both Lean legs must give: the valid form ex
 42 (comment). The refused form has a dropped closing parenthesis (refused under `Parsed@1` at the
 `;` after the last `)`, byte 25 + 2·depth) or a trailing `;` after the comment's program (refused
 under `Parsed@1` at that `;`, the last byte). So the parser, not an earlier stage, decides it, after
-reading the input up to that byte. The linked executable must match the Lean verdict exactly. A
-depth of 1,000,000 overflows the linked parser's stack: it runs on the executable alone and is
-recorded as a known case of the parser nesting-depth limit on `wip/slice0-audit-fixes` (audit B6),
-whatever it does, except a hang. The Lean legs run the unchecked route, which the executable does
+reading the input up to that byte. The linked executable must give the CLI's verdict exactly
+(`cliRefusal`): the nesting depths past `Driver.nestingLimit` are refused before the parser runs
+(`Driver.sourceLimitRefusal`, `WithinLimit@1`). A depth of 1,000,000 runs on the executable alone
+(`runDeepNesting`), against the CLI's source-limit refusal computed in Lean. The Lean legs run the unchecked route, which the executable does
 not, on source files of at most 1,024 bytes (`uncheckedBytes`): past the front end, that route's
 lowering takes time superlinear in the number of additions, which the SSA work limit does not
 bound, a finding recorded each run (`runKnownSSA`).
@@ -73,12 +73,15 @@ bound, a finding recorded each run (`runKnownSSA`).
    control (`overLimitControl`) pins that location: a refusal one byte later is not the class.
 3. Paths: path admission (`SourcePath.parse`) accepts exactly the paths the specification's
    independent byte rules accept (`SourcePath.Reference.Valid`).
-4. With `--concrete PATH`, the linked executable, in a fresh directory, on every refused input and
-   every refused path, and on accepted inputs within a quota per category (`--native-accepted`,
+4. With `--concrete PATH`, the linked executable, in a fresh directory, on every input the CLI
+   refuses and every refused path, and on accepted inputs within a quota per category (`--native-accepted`,
    default 4, for each of the fixed prefix's sources, its manifests and the seeded tail; so no
-   category is starved by an earlier one) plus every size case: on a refused input
-   `PATH build main.con -o out` exits with the refusal's exit code, writes exactly its rendered
-   diagnostic (rule, location) on stderr and nothing on stdout, and writes no output; on an
+   category is starved by an earlier one) plus every size case. The CLI's verdict is the checked
+   route's, except for the refusals `concrete build` adds to the registered chain (`cliRefusal`:
+   the source limits before the source phase, the interim stack policy after an acceptance). On a
+   refused input `PATH build main.con -o out` exits with the refusal's exit code, writes exactly
+   its diagnostic rendered against the loaded source (`Refusal.renderIn`, as the CLI renders it;
+   without a source when loading refused) on stderr and nothing on stdout, and writes no output; on an
    accepted input it exits 0 and both images (`out/lcb.exe`, `out/llvm.exe`) end with the
    specification's observation: the exit status, or the trap status and the exact trap line. A
    refused path is passed as the `SOURCE` argument itself.
@@ -111,7 +114,8 @@ planted side accepts with exit 42.
 **Records.** The run prints its runner, seed, case counts, corpus size and the additions a
 linked-executable feature decided alone, the feature counts and the linked executable's features,
 outcome classes, the independent reference's classes, the native-leg counts per category, the
-size cases with their outcomes by construction, the known deep-nesting case and the slowest case.
+size cases with their outcomes by construction, the deep-nesting case, the known SSA-work case and
+the slowest case.
 A disagreement prints the input's bytes in hex and both verdicts: a finding to file in
 `ISSUES.tsv`.
 
@@ -363,6 +367,22 @@ def compiled (bytes : BuildBytes) (route : Route) : Verdict × Array String × O
           | some program => .accepted (reprStr program) (memoryObservation c)
     (verdict, features route view verdict, view)
 
+/-- What `concrete build` (`Driver.selectBuild`) refuses beyond the registered chain's verdict
+`chain` on the bytes: a loaded source past the token or nesting limit (`sourceLimitRefusal`,
+before the source phase), and, after an acceptance, a manifest that sets
+`[policy] max-stack-bytes` (`stackPolicyRefusal`). -/
+def cliRefusal (bytes : BuildBytes) (chain : Verdict) : Option Refusal :=
+  match bytes.load, chain with
+  | .error _, _ => none
+  | .ok loaded, .accepted .. =>
+    sourceLimitRefusal loaded.input.stageSource <|> stackPolicyRefusal loaded.resolution.settings .lcb
+  | .ok loaded, _ => sourceLimitRefusal loaded.input.stageSource
+
+/-- The source the CLI renders a refusal against: the loaded stage source, `none` when loading
+refused (`Driver.selectBuild`'s `onLoad`). -/
+def readSource (bytes : BuildBytes) : Option Source :=
+  bytes.load.toOption.map (·.input.stageSource)
+
 /-- The kernel-evaluable front end: the same chain with the sparse engine's parser run, and the
 specification's source semantics on acceptance, with the exact native expectation. -/
 def reference (bytes : BuildBytes) (route : Route) : Verdict × Option Exhaustive.Expected :=
@@ -557,8 +577,9 @@ def sizeCases : Array Case :=
     { source := comment ++ answer ++ utf8 ";", label := "one-MiB comment, trailing ;",
       category := .size, pinned := some (.refused parsedRule (comment ++ answer).size) }]
 
-/-- The depth the linked parser's stack does not reach (`wip/slice0-audit-fixes`, audit B6). -/
-def knownDeepNesting : Nat := 1000000
+/-- A nesting depth whose parse the linked parser's stack does not reach (audit B6); the CLI refuses
+it at the nesting limit before the parser runs (`runDeepNesting`). -/
+def deepNesting : Nat := 1000000
 
 /-- Wait at most until `deadline` (monotonic ms) for `f` on a dedicated thread; polling, so no
 timer outlives the call. A computation past its deadline keeps its thread: the campaign stops. -/
@@ -733,16 +754,17 @@ def nativeImageFeature (backend : String) (run : Exhaustive.Harness.Run) : Strin
   let word := if first.isEmpty then "-" else first
   s!"native {backend} {run.ending.render} {word}"
 
-/-- The linked executable on a refusal: its exit code, exact stderr, empty stdout, no output; with
-its feature (`nativeRefusalFeature`) when it ended. -/
+/-- The linked executable on a refusal: its exit code, exact stderr (the refusal rendered against
+`read`, the source the CLI loaded), empty stdout, no output; with its feature
+(`nativeRefusalFeature`) when it ended. -/
 def nativeRefused (runner : Runner) (concrete : String) (c : Case) (source : String)
-    (refusal : Refusal) (view : Option ParserView) (deadline : Nat) :
+    (refusal : Refusal) (read : Option Source) (view : Option ParserView) (deadline : Nat) :
     IO (Option String × Option String) :=
   IO.FS.withTempDir fun dir => do
     if source == "main.con" then IO.FS.writeBinFile (dir / "main.con") ⟨c.source⟩
     if let some m := c.manifest then IO.FS.writeBinFile (dir / "Concrete.toml") ⟨m⟩
     let run ← runBuild runner concrete dir source deadline
-    let expected := refusal.render.push '\n'
+    let expected := (refusal.renderIn read).push '\n'
     let feature := match run.ending with
       | .exited n => some (nativeRefusalFeature view n (Exhaustive.text run.stderr))
       | _ => none
@@ -858,15 +880,18 @@ def runCase (o : Options) (runner : Option Runner) (s : State) (c : Case) :
   -- category's quota (size cases always). Its own reports are corpus features.
   let mut nativeFeatures : Array String := #[]
   if let (some concrete, some runner, none) := (o.concrete, runner, problem) then
-    match verdicts.head? with
-    | some (_, .refused r, _) =>
-      report := { report with native := Report.count report.native "refused" }
-      let (p, feature) ← nativeRefused runner concrete c "main.con" r view deadline
+    let cli := verdicts.head?.bind fun (_, v, _) => cliRefusal c.bytes v
+    let chain := verdicts.head?.bind fun | (_, .refused r, _) => some r | _ => none
+    match cli <|> chain, verdicts.head? with
+    | some r, _ =>
+      let key := if cli.isSome then "refused by the CLI's limits or policy" else "refused"
+      report := { report with native := Report.count report.native key }
+      let (p, feature) ← nativeRefused runner concrete c "main.con" r (readSource c.bytes) view deadline
       nativeFeatures := nativeFeatures ++ feature.toArray
       if let some p := p then
         report := report.disagree c.label p
         IO.println s!"DISAGREE {c.label}: {p}\n  source {hex c.source}"
-    | some (_, .accepted .., some expected) =>
+    | none, some (_, .accepted .., some expected) =>
       let key := s!"accepted {c.category.name}"
       if c.category == .size || report.native.getD key 0 < o.nativeAccepted then
         report := { report with native := Report.count report.native key }
@@ -912,18 +937,18 @@ def runKnownSSA (o : Options) : ExceptT String IO String := do
     | throw s!"240 additions on the unchecked route: no answer within {o.caseMs} ms"
   return s!"240 additions, unchecked route, production SSA work limit (known: unchecked lowering time grows superlinearly, unmetered by the SSA work limit): {(← IO.monoMsNow) - start} ms, {verdict}"
 
-/-- The known deep-nesting case: the linked executable alone, recorded whatever it does, except a
-hang. -/
-def runKnown (o : Options) (runner : Runner) (concrete : String) :
-    ExceptT String IO String := do
+/-- The deep-nesting case: the linked executable alone at nesting `deepNesting`, which must give the
+CLI's source-limit refusal computed in Lean (`cliRefusal`; the Lean legs do not run the chain at
+this depth). Returns the record line and the difference, if any. -/
+def runDeepNesting (o : Options) (runner : Runner) (concrete : String) :
+    ExceptT String IO (String × Option String) := do
+  let c : Case := { source := nested deepNesting deepNesting, label := s!"nesting {deepNesting}",
+                    category := .size }
+  let some refusal := cliRefusal c.bytes (.noVerdict "the chain is not run at this depth")
+    | throw s!"nesting {deepNesting}: the CLI's source limits do not refuse it"
   let deadline := (← IO.monoMsNow) + o.caseMs
-  let run ← IO.FS.withTempDir fun dir => do
-    IO.FS.writeBinFile (dir / "main.con") ⟨nested knownDeepNesting knownDeepNesting⟩
-    runBuild runner concrete dir "main.con" deadline
-  if run.ending == .timedOut then
-    throw s!"nesting {knownDeepNesting}: the linked executable had no answer within {o.caseMs} ms"
-  let err := (Exhaustive.text run.stderr).take 120 |>.toString
-  return s!"nesting {knownDeepNesting} (known: parser nesting-depth limit, wip/slice0-audit-fixes, audit B6): {run.ending.render} {repr err}"
+  let (p, _) ← nativeRefused runner concrete c "main.con" refusal (readSource c.bytes) none deadline
+  return (s!"nesting {deepNesting} (linked executable alone): expected {refusal.render}", p)
 
 def runCampaign (o : Options) (fixtures : Array (String × Bytes))
     (runner : Option Runner) : ExceptT String IO Report := do
@@ -967,7 +992,11 @@ def runCampaign (o : Options) (fixtures : Array (String × Bytes))
   let mut report := s.report
   report := { report with known := report.known.push (← runKnownSSA o) }
   if let (some concrete, some runner) := (o.concrete, runner) then
-    report := { report with known := report.known.push (← runKnown o runner concrete) }
+    let (line, p) ← runDeepNesting o runner concrete
+    report := { report with sizes := report.sizes.push line }
+    if let some p := p then
+      report := report.disagree s!"nesting {deepNesting}" p
+      IO.println s!"DISAGREE nesting {deepNesting}: {p}"
   -- Paths: mutations of production paths; the refused ones on the linked executable.
   let paths := #[utf8 "main.con", utf8 "tests/slice0/answer.con", utf8 "src/a.con"]
   let mut rng := s.rng
@@ -986,7 +1015,7 @@ def runCampaign (o : Options) (fixtures : Array (String × Bytes))
       report := { report with native := Report.count report.native "paths" }
       let deadline := (← IO.monoMsNow) + o.caseMs
       let (p, feature) ←
-        nativeRefused runner concrete { source := #[], label := "path" } text refusal none deadline
+        nativeRefused runner concrete { source := #[], label := "path" } text refusal none none deadline
       report := { report with nativeFeatures := (addFeatures report.nativeFeatures feature.toArray).1 }
       if let some p := p then
         report := report.disagree s!"path {hex x}" p
