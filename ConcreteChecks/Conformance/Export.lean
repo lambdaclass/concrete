@@ -197,17 +197,54 @@ def decodeHeader (j : Json) : Except String Header := do
     throw s!"unsupported language-rules version {header.languageRulesVersion}"
   return header
 
-/-- The conjuncts of `Suite.wellFormed`, which `decode` checks one at a time: a conjunct added to
-the definition breaks this statement until the reader checks it too. -/
-theorem wellFormed_conjuncts (suite : Suite) :
-    suite.wellFormed = ((suite.cases.map (·.id)).Nodup && suite.cases.all suite.mutationWellFormed &&
-      suite.cases.all (fun c => c.manifest.isSome || c.policy.isNone) &&
-      suite.cases.all fun c => c.expect.spans.all c.spanWithin) := rfl
+/-- Why a suite is not `Suite.wellFormed`: the first of its conditions the suite fails, for the
+reader's refusal. A condition this does not name is reported by the definition's name. -/
+def illFormed (suite : Suite) : String :=
+  let ids := suite.cases.map (·.id)
+  match ids.find? (ids.count · > 1),
+      suite.cases.find? (!suite.mutationWellFormed ·),
+      suite.cases.find? (fun c => c.manifest.isNone && c.policy.isSome),
+      suite.cases.find? (fun c => !c.expect.spans.all c.spanWithin) with
+  | some id, _, _, _ => s!"case id {id} is listed twice"
+  | none, some c, _, _ => s!"{c.id}: not a one-line edit of an admitted base in the suite"
+  | none, none, some c, _ => s!"{c.id}: a case without a manifest states a policy"
+  | none, none, none, some c => s!"{c.id}: a location is not a range of its fixture's bytes"
+  | none, none, none, none => "the suite is not Suite.wellFormed"
 
-/-- Read a suite's JSONL: the header, exactly as many case records as it announces, and the end
-record, with nothing after it, forming a well-formed suite (`Suite.wellFormed`), each record
-listing exactly the rules its case exercises (`Suite.exercised`). -/
-def decode (text : String) : Except String (Header × List Record) := do
+/-- The suite the records form. -/
+def Record.suite (header : Header) (records : List Record) : Suite :=
+  ⟨header.slice, records.map (·.case)⟩
+
+/-- Accept the records only when the suite they form is `Suite.wellFormed` (the definition itself
+decides it) and each record lists exactly the rules its case exercises (`Suite.exercised`). -/
+def checkSuite (header : Header) (records : List Record) :
+    Except String (Header × List Record) := do
+  let suite := Record.suite header records
+  unless suite.wellFormed do throw (illFormed suite)
+  if let some r := records.find? (fun r => r.rules != suite.exercised r.case) then
+    throw s!"{r.case.id}: the listed rules are not the rules it exercises"
+  return (header, records)
+
+/-- What `checkSuite` accepts: the records unchanged, forming a `Suite.wellFormed` suite, each
+listing the rules its case exercises. -/
+theorem checkSuite_ok {header : Header} {records : List Record} {v : Header × List Record}
+    (h : checkSuite header records = .ok v) :
+    v = (header, records) ∧ (Record.suite header records).wellFormed = true ∧
+      ∀ r ∈ records, r.rules = (Record.suite header records).exercised r.case := by
+  simp only [checkSuite] at h
+  by_cases hw : (Record.suite header records).wellFormed = true
+  · simp only [hw] at h
+    cases hf : records.find? (fun r => r.rules != (Record.suite header records).exercised r.case)
+    · simp only [hf] at h
+      refine ⟨(Except.ok.inj h).symm, hw, fun r hr => ?_⟩
+      have := List.find?_eq_none.mp hf r hr
+      simpa using this
+    · simp only [hf] at h; cases h
+  · simp only [hw] at h; cases h
+
+/-- Read a suite's JSONL records: the header, exactly as many case records as it announces, and
+the end record, with nothing after it. -/
+def decodeRecords (text : String) : Except String (Header × List Record) := do
   let lines := text.splitOn "\n"
   let some (last : String) := lines.getLast? | throw "empty suite"
   unless last.isEmpty do throw "the suite does not end with a newline"
@@ -220,20 +257,27 @@ def decode (text : String) : Except String (Header × List Record) := do
   let header ← decodeHeader header
   unless rest.length == header.cases + 1 do throw "the case count disagrees with the header"
   unless rest.getLast? == some (Json.mkObj [("end", true)]) do throw "no end record"
-  let records ← (rest.take header.cases).mapM decodeCase
-  let cases := records.map (·.case)
-  let suite : Suite := ⟨header.slice, cases⟩
-  -- `Suite.wellFormed`, one conjunct per check so each refusal names its condition.
-  let ids := cases.map (·.id)
-  if let some id := ids.find? (ids.count · > 1) then throw s!"case id {id} is listed twice"
-  if let some c := cases.find? (!suite.mutationWellFormed ·) then
-    throw s!"{c.id}: not a one-line edit of an admitted base in the suite"
-  if let some c := cases.find? (fun c => c.manifest.isNone && c.policy.isSome) then
-    throw s!"{c.id}: a case without a manifest states a policy"
-  if let some c := cases.find? (fun c => !c.expect.spans.all c.spanWithin) then
-    throw s!"{c.id}: a location is not a range of its fixture's bytes"
-  if let some r := records.find? (fun r => r.rules != suite.exercised r.case) then
-    throw s!"{r.case.id}: the listed rules are not the rules it exercises"
-  return (header, records)
+  return (header, ← (rest.take header.cases).mapM decodeCase)
+
+/-- Read a suite's JSONL (`decodeRecords`), accepting only records that form a well-formed suite,
+each listing exactly the rules its case exercises (`checkSuite`, `decode_ok`). -/
+def decode (text : String) : Except String (Header × List Record) := do
+  let (header, records) ← decodeRecords text
+  checkSuite header records
+
+/-- What `decode` returns forms a `Suite.wellFormed` suite, each record listing the rules its case
+exercises. -/
+theorem decode_ok {text : String} {header : Header} {records : List Record}
+    (h : decode text = .ok (header, records)) :
+    (Record.suite header records).wellFormed = true ∧
+      ∀ r ∈ records, r.rules = (Record.suite header records).exercised r.case := by
+  simp only [decode] at h
+  cases hd : decodeRecords text with
+  | error e => rw [hd] at h; cases h
+  | ok v =>
+    rw [hd] at h
+    obtain ⟨heq, hw, hr⟩ := checkSuite_ok h
+    cases heq
+    exact ⟨hw, hr⟩
 
 end ConcreteChecks.Conformance

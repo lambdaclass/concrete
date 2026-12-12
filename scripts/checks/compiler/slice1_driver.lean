@@ -1056,6 +1056,22 @@ private def checkDecoderRefusals (text : String) : IO Unit := do
       (message.contains "after it stops")
   | .ok _ => expect "a reversed span is refused" false
   expect "an empty span is read" (ConcreteChecks.Conformance.decodeSpan (span 32 32)).toBool
+  -- A listed rule's registration, by the case reader alone: the whole-suite check that a record
+  -- lists the rules its case exercises also refuses an unregistered revision, so only reading the
+  -- record directly isolates `decodeCase`'s own check. Only the `rules` list is edited; the
+  -- expectation keeps its registered rule.
+  let unregistered := (ConcreteChecks.Conformance.ruleJson { rule with rev := 99 }).compress
+  let caseRecord (line : String) := Lean.Json.parse line >>= ConcreteChecks.Conformance.decodeCase
+  let edited := overflowLine.replace s!"\"rules\":[{listed}]" s!"\"rules\":[{unregistered}]"
+  expect "the unregistered-rule edit changes only the rules list"
+    (edited != overflowLine && edited.replace unregistered listed == overflowLine)
+  expect s!"{rule.name}@99 is unregistered" (ConcreteSpec.Core.validateRule { rule with rev := 99 }).isNone
+  match caseRecord edited with
+  | .error message =>
+    expect s!"an unregistered listed rule is refused for its registration, not: {message}"
+      (message.contains "unregistered rule")
+  | .ok _ => expect "an unregistered listed rule is refused" false
+  expect "the unedited record is read" (caseRecord overflowLine).toBool
 
 /-- The rules a list of executed cases' refusals cite. -/
 private def cited (cases : List Conformance.Case) : List RuleId :=
