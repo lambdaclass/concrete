@@ -194,8 +194,9 @@ reader, each with its own control. Round 7 counted a waiver-harness kill only on
 of the targeted controls' negations, made `Suite.wellFormed` itself the reader's gate
 (`checkSuite`, `decode_ok`) and added a direct control for `decodeCase`'s rule registration.
 Round 8 replaced the waiver harness's text rewriting with a Lean judge that decides each kill from
-the elaborated environment (`scripts/checks/compiler/waiver_kill.lean`). Status is given against
-this branch.
+the elaborated environment (`scripts/checks/compiler/waiver_kill.lean`). Round 9 merged `main` at
+`1ccd0d32`, elaborated each negation in isolation and compared every untargeted declaration with
+the judge's record of the unmutated control file. Status is given against this branch.
 
 1. This plan. Done.
 2. Retire per-table schema revisions (F1). Done (`a5940c5f`, with the driver correction `06720c50`).
