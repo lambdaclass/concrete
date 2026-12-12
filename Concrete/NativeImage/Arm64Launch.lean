@@ -236,7 +236,6 @@ theorem writeReg64_withSM_greg (x : BitVec 64) (m : Memory) (s : State) (r : GRe
     (v : BitVec 64) : (withSM x m s).writeReg64 r.toReg v = withSM x m (s.writeReg64 r.toReg v) := by
   cases r <;> rfl
 
-set_option linter.unusedSimpArgs false in
 /-- **A pure form commutes with changing the stack pointer and the memory.** -/
 theorem pure_comm {h : State → State} {f : Form} (hp : f.pure = true) (x : BitVec 64)
     (m : Memory) (s : State) :

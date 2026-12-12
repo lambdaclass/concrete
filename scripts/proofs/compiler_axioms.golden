@@ -23,6 +23,7 @@ Arm64.ConditionHolds.eq_6
 Arm64.ConditionHolds.eq_7	
 Arm64.ConditionHolds.eq_8	
 Arm64.ConditionHolds.eq_9	
+Arm64.Instr.ctorIdx.eq_1	
 Arm64.Memory.allNoLazyFree.eq_1	propext
 Arm64.Memory.allNoLazyFree.eq_2	propext
 Arm64.Memory.allNoLazyFree.eq_def	propext
@@ -7203,6 +7204,116 @@ Concrete.NativeImage.Arm64Process.stderr_grows	Classical.choice Quot.sound prope
 Concrete.NativeImage.Arm64Process.step_trace	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Process.trace.eq_1	propext
 Concrete.NativeImage.Arm64Process.trace_exec	Classical.choice Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_10	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_100	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_101	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_102	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_103	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_104	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_105	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_106	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_107	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_108	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_109	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_11	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_110	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_111	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_12	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_13	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_14	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_15	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_16	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_17	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_18	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_19	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_2	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_20	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_21	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_22	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_23	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_24	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_25	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_26	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_27	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_28	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_29	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_3	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_30	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_31	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_32	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_33	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_34	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_35	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_36	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_37	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_38	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_39	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_4	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_40	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_41	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_42	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_43	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_44	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_45	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_46	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_47	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_48	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_49	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_5	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_50	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_51	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_52	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_53	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_54	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_55	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_56	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_57	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_58	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_59	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_6	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_60	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_61	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_62	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_63	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_64	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_65	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_66	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_67	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_68	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_69	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_7	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_70	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_71	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_72	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_73	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_74	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_75	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_76	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_77	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_78	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_79	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_8	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_80	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_81	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_82	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_83	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_84	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_85	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_86	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_87	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_88	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_89	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_9	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_90	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_91	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_92	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_93	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_94	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_95	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_96	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_97	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_98	Quot.sound propext
+Concrete.NativeImage.Arm64Process.trace_exec._proof_1_99	Quot.sound propext
 Concrete.NativeImage.Arm64ProcessLink.admissible_iff	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64ProcessLink.covered	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64ProcessLink.decode.eq_1	
@@ -15697,6 +15808,25 @@ _private.Concrete.NativeImage.Arm64Process.0.Arm64.simdLoadRegs.match_1.eq_2
 _private.Concrete.NativeImage.Arm64Process.0.Concrete.NativeImage.Arm64Process.field.match_1.eq_1	
 _private.Concrete.NativeImage.Arm64Process.0.Concrete.NativeImage.Arm64Process.field.match_1.eq_2	
 _private.Concrete.NativeImage.Arm64Process.0.Concrete.NativeImage.Arm64Process.trace_advancePC	
+_private.Concrete.NativeImage.Arm64Process.0.Concrete.NativeImage.Arm64Process.trace_exec_0	Classical.choice Quot.sound propext
+_private.Concrete.NativeImage.Arm64Process.0.Concrete.NativeImage.Arm64Process.trace_exec_16	Classical.choice Quot.sound propext
+_private.Concrete.NativeImage.Arm64Process.0.Concrete.NativeImage.Arm64Process.trace_exec_24	Classical.choice Quot.sound propext
+_private.Concrete.NativeImage.Arm64Process.0.Concrete.NativeImage.Arm64Process.trace_exec_32	Classical.choice Quot.sound propext
+_private.Concrete.NativeImage.Arm64Process.0.Concrete.NativeImage.Arm64Process.trace_exec_40	Classical.choice Quot.sound propext
+_private.Concrete.NativeImage.Arm64Process.0.Concrete.NativeImage.Arm64Process.trace_exec_48	Classical.choice Quot.sound propext
+_private.Concrete.NativeImage.Arm64Process.0.Concrete.NativeImage.Arm64Process.trace_exec_56	Classical.choice Quot.sound propext
+_private.Concrete.NativeImage.Arm64Process.0.Concrete.NativeImage.Arm64Process.trace_exec_58	Classical.choice Quot.sound propext
+_private.Concrete.NativeImage.Arm64Process.0.Concrete.NativeImage.Arm64Process.trace_exec_60	Classical.choice Quot.sound propext
+_private.Concrete.NativeImage.Arm64Process.0.Concrete.NativeImage.Arm64Process.trace_exec_62	Classical.choice Quot.sound propext
+_private.Concrete.NativeImage.Arm64Process.0.Concrete.NativeImage.Arm64Process.trace_exec_64	Classical.choice Quot.sound propext
+_private.Concrete.NativeImage.Arm64Process.0.Concrete.NativeImage.Arm64Process.trace_exec_72	Classical.choice Quot.sound propext
+_private.Concrete.NativeImage.Arm64Process.0.Concrete.NativeImage.Arm64Process.trace_exec_73	Classical.choice Quot.sound propext
+_private.Concrete.NativeImage.Arm64Process.0.Concrete.NativeImage.Arm64Process.trace_exec_74	Classical.choice Quot.sound propext
+_private.Concrete.NativeImage.Arm64Process.0.Concrete.NativeImage.Arm64Process.trace_exec_76	Classical.choice Quot.sound propext
+_private.Concrete.NativeImage.Arm64Process.0.Concrete.NativeImage.Arm64Process.trace_exec_78	Classical.choice Quot.sound propext
+_private.Concrete.NativeImage.Arm64Process.0.Concrete.NativeImage.Arm64Process.trace_exec_8	Classical.choice Quot.sound propext
+_private.Concrete.NativeImage.Arm64Process.0.Concrete.NativeImage.Arm64Process.trace_exec_80	Classical.choice Quot.sound propext
+_private.Concrete.NativeImage.Arm64Process.0.Concrete.NativeImage.Arm64Process.trace_exec_88	Classical.choice Quot.sound propext
 _private.Concrete.NativeImage.Arm64Process.0.Concrete.NativeImage.Arm64Process.trace_orFpsr	Quot.sound propext
 _private.Concrete.NativeImage.Arm64Process.0.Concrete.NativeImage.Arm64Process.trace_simdLoadRegs	Quot.sound propext
 _private.Concrete.NativeImage.Arm64Process.0.Concrete.NativeImage.Arm64Process.trace_writeReg	propext

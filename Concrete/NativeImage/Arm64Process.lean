@@ -301,20 +301,290 @@ private theorem trace_simdLoadRegs (sz : SimdMemSize) (m : Memory) :
   | 0, _, _, _ => rfl
   | k + 1, vt, ea, s => by rw [simdLoadRegs, trace_simdLoadRegs sz m k]; rfl
 
-set_option maxHeartbeats 4000000 in
-/-- **The vendored evaluator writes no trace event** outside `svc`. -/
-theorem trace_exec (i : Instr) (s : State) : (execInstWithSvc noSyscalls i s).trace = s.trace := by
-  cases i <;> simp only [execInstWithSvc, execLdr, execStr, execStp, execLogicalShift, execLogicalImm,
-      execLdrLit, execLdp, execCondCompare, execAddSubShift, execAddSubImm, execAddSubExt,
-      execAddSubCarry, applySimdSatResult, applySimdResult] <;>
+/-! The vendored evaluator writes no trace event outside `svc`, for the instructions whose
+constructor index is in `[a, b)` (`trace_exec` covers the 91 constructors in 19 such ranges, each
+small enough for the default heartbeat budget). -/
+private theorem trace_exec_0 (i : Instr) (s : State) (h : 0 ≤ i.ctorIdx ∧ i.ctorIdx < 8) :
+    (execInstWithSvc noSyscalls i s).trace = s.trace := by
+  cases i <;> simp only [Instr.ctorIdx] at h <;> (try contradiction) <;> (try omega) <;>
+    simp only [execInstWithSvc, execLogicalImm, execAddSubImm] <;>
     (repeat' (first | rfl | split)) <;>
     (try simp only [apply_ite State.trace, trace_writeVReg128, trace_writeVReg64, trace_writeVReg32,
       trace_writeReg64, trace_writeReg32, trace_writeReg, trace_advancePC, trace_orFpsr,
       trace_simdLoadRegs, ite_self]) <;>
     (repeat' (first | rfl | split)) <;>
-    (try simp [apply_ite State.trace, apply_dite State.trace, trace_simdLoadRegs, applySimdSatResult,
-      applySimdResult]) <;>
+    (try simp [apply_ite State.trace, apply_dite State.trace, trace_simdLoadRegs,
+      applySimdSatResult, applySimdResult]) <;>
     (repeat' (first | rfl | split | simp_all))
+
+private theorem trace_exec_8 (i : Instr) (s : State) (h : 8 ≤ i.ctorIdx ∧ i.ctorIdx < 16) :
+    (execInstWithSvc noSyscalls i s).trace = s.trace := by
+  cases i <;> simp only [Instr.ctorIdx] at h <;> (try contradiction) <;> (try omega) <;>
+    simp only [execInstWithSvc] <;>
+    (repeat' (first | rfl | split)) <;>
+    (try simp only [apply_ite State.trace, trace_writeVReg128, trace_writeVReg64, trace_writeVReg32,
+      trace_writeReg64, trace_writeReg32, trace_writeReg, trace_advancePC, trace_orFpsr,
+      trace_simdLoadRegs, ite_self]) <;>
+    (repeat' (first | rfl | split)) <;>
+    (try simp [apply_ite State.trace, apply_dite State.trace, trace_simdLoadRegs,
+      applySimdSatResult, applySimdResult]) <;>
+    (repeat' (first | rfl | split | simp_all))
+
+private theorem trace_exec_16 (i : Instr) (s : State) (h : 16 ≤ i.ctorIdx ∧ i.ctorIdx < 24) :
+    (execInstWithSvc noSyscalls i s).trace = s.trace := by
+  cases i <;> simp only [Instr.ctorIdx] at h <;> (try contradiction) <;> (try omega) <;>
+    simp only [execInstWithSvc, execLogicalShift, execAddSubShift, execAddSubExt] <;>
+    (repeat' (first | rfl | split)) <;>
+    (try simp only [apply_ite State.trace, trace_writeVReg128, trace_writeVReg64, trace_writeVReg32,
+      trace_writeReg64, trace_writeReg32, trace_writeReg, trace_advancePC, trace_orFpsr,
+      trace_simdLoadRegs, ite_self]) <;>
+    (repeat' (first | rfl | split)) <;>
+    (try simp [apply_ite State.trace, apply_dite State.trace, trace_simdLoadRegs,
+      applySimdSatResult, applySimdResult]) <;>
+    (repeat' (first | rfl | split | simp_all))
+
+private theorem trace_exec_24 (i : Instr) (s : State) (h : 24 ≤ i.ctorIdx ∧ i.ctorIdx < 32) :
+    (execInstWithSvc noSyscalls i s).trace = s.trace := by
+  cases i <;> simp only [Instr.ctorIdx] at h <;> (try contradiction) <;> (try omega) <;>
+    simp only [execInstWithSvc, execCondCompare, execAddSubCarry] <;>
+    (repeat' (first | rfl | split)) <;>
+    (try simp only [apply_ite State.trace, trace_writeVReg128, trace_writeVReg64, trace_writeVReg32,
+      trace_writeReg64, trace_writeReg32, trace_writeReg, trace_advancePC, trace_orFpsr,
+      trace_simdLoadRegs, ite_self]) <;>
+    (repeat' (first | rfl | split)) <;>
+    (try simp [apply_ite State.trace, apply_dite State.trace, trace_simdLoadRegs,
+      applySimdSatResult, applySimdResult]) <;>
+    (repeat' (first | rfl | split | simp_all))
+
+private theorem trace_exec_32 (i : Instr) (s : State) (h : 32 ≤ i.ctorIdx ∧ i.ctorIdx < 40) :
+    (execInstWithSvc noSyscalls i s).trace = s.trace := by
+  cases i <;> simp only [Instr.ctorIdx] at h <;> (try contradiction) <;> (try omega) <;>
+    simp only [execInstWithSvc, execLdr, execStr, execStp, execLdrLit, execLdp] <;>
+    (repeat' (first | rfl | split)) <;>
+    (try simp only [apply_ite State.trace, trace_writeVReg128, trace_writeVReg64, trace_writeVReg32,
+      trace_writeReg64, trace_writeReg32, trace_writeReg, trace_advancePC, trace_orFpsr,
+      trace_simdLoadRegs, ite_self]) <;>
+    (repeat' (first | rfl | split)) <;>
+    (try simp [apply_ite State.trace, apply_dite State.trace, trace_simdLoadRegs,
+      applySimdSatResult, applySimdResult]) <;>
+    (repeat' (first | rfl | split | simp_all))
+
+private theorem trace_exec_40 (i : Instr) (s : State) (h : 40 ≤ i.ctorIdx ∧ i.ctorIdx < 48) :
+    (execInstWithSvc noSyscalls i s).trace = s.trace := by
+  cases i <;> simp only [Instr.ctorIdx] at h <;> (try contradiction) <;> (try omega) <;>
+    simp only [execInstWithSvc] <;>
+    (repeat' (first | rfl | split)) <;>
+    (try simp only [apply_ite State.trace, trace_writeVReg128, trace_writeVReg64, trace_writeVReg32,
+      trace_writeReg64, trace_writeReg32, trace_writeReg, trace_advancePC, trace_orFpsr,
+      trace_simdLoadRegs, ite_self]) <;>
+    (repeat' (first | rfl | split)) <;>
+    (try simp [apply_ite State.trace, apply_dite State.trace, trace_simdLoadRegs,
+      applySimdSatResult, applySimdResult]) <;>
+    (repeat' (first | rfl | split | simp_all))
+
+private theorem trace_exec_48 (i : Instr) (s : State) (h : 48 ≤ i.ctorIdx ∧ i.ctorIdx < 56) :
+    (execInstWithSvc noSyscalls i s).trace = s.trace := by
+  cases i <;> simp only [Instr.ctorIdx] at h <;> (try contradiction) <;> (try omega) <;>
+    simp only [execInstWithSvc] <;>
+    (repeat' (first | rfl | split)) <;>
+    (try simp only [apply_ite State.trace, trace_writeVReg128, trace_writeVReg64, trace_writeVReg32,
+      trace_writeReg64, trace_writeReg32, trace_writeReg, trace_advancePC, trace_orFpsr,
+      trace_simdLoadRegs, ite_self]) <;>
+    (repeat' (first | rfl | split)) <;>
+    (try simp [apply_ite State.trace, apply_dite State.trace, trace_simdLoadRegs,
+      applySimdSatResult, applySimdResult]) <;>
+    (repeat' (first | rfl | split | simp_all))
+
+private theorem trace_exec_56 (i : Instr) (s : State) (h : 56 ≤ i.ctorIdx ∧ i.ctorIdx < 58) :
+    (execInstWithSvc noSyscalls i s).trace = s.trace := by
+  cases i <;> simp only [Instr.ctorIdx] at h <;> (try contradiction) <;> (try omega) <;>
+    simp only [execInstWithSvc] <;>
+    (repeat' (first | rfl | split)) <;>
+    (try simp only [apply_ite State.trace, trace_writeVReg128, trace_writeVReg64, trace_writeVReg32,
+      trace_writeReg64, trace_writeReg32, trace_writeReg, trace_advancePC, trace_orFpsr,
+      trace_simdLoadRegs, ite_self]) <;>
+    (repeat' (first | rfl | split)) <;>
+    (try simp [apply_ite State.trace, apply_dite State.trace, trace_simdLoadRegs,
+      applySimdSatResult, applySimdResult]) <;>
+    (repeat' (first | rfl | split | simp_all))
+
+private theorem trace_exec_58 (i : Instr) (s : State) (h : 58 ≤ i.ctorIdx ∧ i.ctorIdx < 60) :
+    (execInstWithSvc noSyscalls i s).trace = s.trace := by
+  cases i <;> simp only [Instr.ctorIdx] at h <;> (try contradiction) <;> (try omega) <;>
+    simp only [execInstWithSvc] <;>
+    (repeat' (first | rfl | split)) <;>
+    (try simp only [apply_ite State.trace, trace_writeVReg128, trace_writeVReg64, trace_writeVReg32,
+      trace_writeReg64, trace_writeReg32, trace_writeReg, trace_advancePC, trace_orFpsr,
+      trace_simdLoadRegs, ite_self]) <;>
+    (repeat' (first | rfl | split)) <;>
+    (try simp [apply_ite State.trace, apply_dite State.trace, trace_simdLoadRegs,
+      applySimdSatResult, applySimdResult]) <;>
+    (repeat' (first | rfl | split | simp_all))
+
+private theorem trace_exec_60 (i : Instr) (s : State) (h : 60 ≤ i.ctorIdx ∧ i.ctorIdx < 62) :
+    (execInstWithSvc noSyscalls i s).trace = s.trace := by
+  cases i <;> simp only [Instr.ctorIdx] at h <;> (try contradiction) <;> (try omega) <;>
+    simp only [execInstWithSvc] <;>
+    (repeat' (first | rfl | split)) <;>
+    (try simp only [trace_writeReg64, trace_advancePC, trace_simdLoadRegs]) <;>
+    (repeat' (first | rfl | split)) <;>
+    (try simp [apply_ite State.trace, apply_dite State.trace, trace_simdLoadRegs,
+      applySimdSatResult, applySimdResult]) <;>
+    (repeat' (first | rfl | split | simp_all))
+
+private theorem trace_exec_62 (i : Instr) (s : State) (h : 62 ≤ i.ctorIdx ∧ i.ctorIdx < 64) :
+    (execInstWithSvc noSyscalls i s).trace = s.trace := by
+  cases i <;> simp only [Instr.ctorIdx] at h <;> (try contradiction) <;> (try omega) <;>
+    simp only [execInstWithSvc] <;>
+    (repeat' (first | rfl | split)) <;>
+    (try simp only [apply_ite State.trace, trace_writeVReg128, trace_writeVReg64, trace_writeVReg32,
+      trace_writeReg64, trace_writeReg32, trace_advancePC, trace_orFpsr, ite_self]) <;>
+    (repeat' (first | rfl | split)) <;>
+    (try simp [apply_ite State.trace, apply_dite State.trace, trace_simdLoadRegs,
+      applySimdSatResult, applySimdResult]) <;>
+    (repeat' (first | rfl | split | simp_all))
+
+private theorem trace_exec_64 (i : Instr) (s : State) (h : 64 ≤ i.ctorIdx ∧ i.ctorIdx < 72) :
+    (execInstWithSvc noSyscalls i s).trace = s.trace := by
+  cases i <;> simp only [Instr.ctorIdx] at h <;> (try contradiction) <;> (try omega) <;>
+    simp only [execInstWithSvc] <;>
+    (repeat' (first | rfl | split)) <;>
+    (try simp only [apply_ite State.trace, trace_writeVReg128, trace_writeVReg64, trace_writeVReg32,
+      trace_writeReg64, trace_writeReg32, trace_writeReg, trace_advancePC, trace_orFpsr,
+      trace_simdLoadRegs, ite_self]) <;>
+    (repeat' (first | rfl | split)) <;>
+    (try simp [apply_ite State.trace, apply_dite State.trace, trace_simdLoadRegs,
+      applySimdSatResult, applySimdResult]) <;>
+    (repeat' (first | rfl | split | simp_all))
+
+private theorem trace_exec_72 (i : Instr) (s : State) (h : 72 ≤ i.ctorIdx ∧ i.ctorIdx < 73) :
+    (execInstWithSvc noSyscalls i s).trace = s.trace := by
+  cases i <;> simp only [Instr.ctorIdx] at h <;> (try contradiction) <;> (try omega) <;>
+    simp only [execInstWithSvc, applySimdSatResult, applySimdResult] <;>
+    (repeat' (first | rfl | split)) <;>
+    (try simp only [apply_ite State.trace, trace_writeVReg128, trace_writeVReg64, trace_writeVReg32,
+      trace_writeReg64, trace_writeReg32, trace_writeReg, trace_advancePC, trace_orFpsr,
+      trace_simdLoadRegs, ite_self]) <;>
+    (repeat' (first | rfl | split)) <;>
+    (try simp [apply_ite State.trace, apply_dite State.trace, trace_simdLoadRegs,
+      applySimdSatResult, applySimdResult]) <;>
+    (repeat' (first | rfl | split | simp_all))
+
+private theorem trace_exec_73 (i : Instr) (s : State) (h : 73 ≤ i.ctorIdx ∧ i.ctorIdx < 74) :
+    (execInstWithSvc noSyscalls i s).trace = s.trace := by
+  cases i <;> simp only [Instr.ctorIdx] at h <;> (try contradiction) <;> (try omega) <;>
+    simp only [execInstWithSvc] <;>
+    (repeat' (first | rfl | split)) <;>
+    (try simp only [apply_ite State.trace, trace_writeVReg128, trace_writeReg, trace_advancePC,
+      ite_self]) <;>
+    (repeat' (first | rfl | split)) <;>
+    (try simp [apply_ite State.trace, apply_dite State.trace, trace_simdLoadRegs,
+      applySimdSatResult, applySimdResult]) <;>
+    (repeat' (first | rfl | split | simp_all))
+
+private theorem trace_exec_74 (i : Instr) (s : State) (h : 74 ≤ i.ctorIdx ∧ i.ctorIdx < 76) :
+    (execInstWithSvc noSyscalls i s).trace = s.trace := by
+  cases i <;> simp only [Instr.ctorIdx] at h <;> (try contradiction) <;> (try omega) <;>
+    simp only [execInstWithSvc, applySimdSatResult] <;>
+    (repeat' (first | rfl | split)) <;>
+    (try simp only [apply_ite State.trace, trace_writeVReg128, trace_advancePC]) <;>
+    (repeat' (first | rfl | split)) <;>
+    (try simp [apply_ite State.trace, apply_dite State.trace, trace_simdLoadRegs,
+      applySimdSatResult, applySimdResult]) <;>
+    (repeat' (first | rfl | split | simp_all))
+
+private theorem trace_exec_76 (i : Instr) (s : State) (h : 76 ≤ i.ctorIdx ∧ i.ctorIdx < 78) :
+    (execInstWithSvc noSyscalls i s).trace = s.trace := by
+  cases i <;> simp only [Instr.ctorIdx] at h <;> (try contradiction) <;> (try omega) <;>
+    simp only [execInstWithSvc] <;>
+    (repeat' (first | rfl | split)) <;>
+    (try simp only [apply_ite State.trace, trace_writeVReg128, trace_writeVReg64, trace_writeVReg32,
+      trace_writeReg64, trace_writeReg32, trace_writeReg, trace_advancePC, trace_orFpsr,
+      trace_simdLoadRegs, ite_self]) <;>
+    (repeat' (first | rfl | split)) <;>
+    (try simp [apply_ite State.trace, apply_dite State.trace, trace_simdLoadRegs,
+      applySimdSatResult, applySimdResult]) <;>
+    (repeat' (first | rfl | split | simp_all))
+
+private theorem trace_exec_78 (i : Instr) (s : State) (h : 78 ≤ i.ctorIdx ∧ i.ctorIdx < 80) :
+    (execInstWithSvc noSyscalls i s).trace = s.trace := by
+  cases i <;> simp only [Instr.ctorIdx] at h <;> (try contradiction) <;> (try omega) <;>
+    simp only [execInstWithSvc] <;>
+    (repeat' (first | rfl | split)) <;>
+    (try simp only [apply_ite State.trace, trace_writeVReg128, trace_writeVReg64, trace_writeVReg32,
+      trace_writeReg64, trace_writeReg32, trace_writeReg, trace_advancePC, trace_orFpsr,
+      trace_simdLoadRegs, ite_self]) <;>
+    (repeat' (first | rfl | split)) <;>
+    (try simp [apply_ite State.trace, apply_dite State.trace, trace_simdLoadRegs,
+      applySimdSatResult, applySimdResult]) <;>
+    (repeat' (first | rfl | split | simp_all))
+
+private theorem trace_exec_80 (i : Instr) (s : State) (h : 80 ≤ i.ctorIdx ∧ i.ctorIdx < 88) :
+    (execInstWithSvc noSyscalls i s).trace = s.trace := by
+  cases i <;> simp only [Instr.ctorIdx] at h <;> (try contradiction) <;> (try omega) <;>
+    simp only [execInstWithSvc, applySimdResult] <;>
+    (repeat' (first | rfl | split)) <;>
+    (try simp only [apply_ite State.trace, trace_writeVReg128, trace_writeVReg64, trace_writeVReg32,
+      trace_writeReg64, trace_writeReg32, trace_writeReg, trace_advancePC, trace_orFpsr,
+      trace_simdLoadRegs, ite_self]) <;>
+    (repeat' (first | rfl | split)) <;>
+    (try simp [apply_ite State.trace, apply_dite State.trace, trace_simdLoadRegs,
+      applySimdSatResult, applySimdResult]) <;>
+    (repeat' (first | rfl | split | simp_all))
+
+private theorem trace_exec_88 (i : Instr) (s : State) (h : 88 ≤ i.ctorIdx ∧ i.ctorIdx < 91) :
+    (execInstWithSvc noSyscalls i s).trace = s.trace := by
+  cases i <;> simp only [Instr.ctorIdx] at h <;> (try contradiction) <;> (try omega) <;>
+    simp only [execInstWithSvc] <;>
+    (repeat' (first | rfl | split)) <;>
+    (try simp only [apply_ite State.trace, trace_writeVReg128, trace_writeVReg64, trace_writeVReg32,
+      trace_writeReg64, trace_writeReg32, trace_writeReg, trace_advancePC, trace_orFpsr,
+      trace_simdLoadRegs, ite_self]) <;>
+    (repeat' (first | rfl | split)) <;>
+    (try simp [apply_ite State.trace, apply_dite State.trace, trace_simdLoadRegs,
+      applySimdSatResult, applySimdResult]) <;>
+    (repeat' (first | rfl | split | simp_all))
+
+/-- **The vendored evaluator writes no trace event** outside `svc`. -/
+theorem trace_exec (i : Instr) (s : State) : (execInstWithSvc noSyscalls i s).trace = s.trace := by
+  have bound : i.ctorIdx < 91 := by cases i <;> simp only [Instr.ctorIdx] <;> omega
+  by_cases h8 : i.ctorIdx < 8
+  · exact trace_exec_0 i s ⟨by omega, h8⟩
+  by_cases h16 : i.ctorIdx < 16
+  · exact trace_exec_8 i s ⟨by omega, h16⟩
+  by_cases h24 : i.ctorIdx < 24
+  · exact trace_exec_16 i s ⟨by omega, h24⟩
+  by_cases h32 : i.ctorIdx < 32
+  · exact trace_exec_24 i s ⟨by omega, h32⟩
+  by_cases h40 : i.ctorIdx < 40
+  · exact trace_exec_32 i s ⟨by omega, h40⟩
+  by_cases h48 : i.ctorIdx < 48
+  · exact trace_exec_40 i s ⟨by omega, h48⟩
+  by_cases h56 : i.ctorIdx < 56
+  · exact trace_exec_48 i s ⟨by omega, h56⟩
+  by_cases h58 : i.ctorIdx < 58
+  · exact trace_exec_56 i s ⟨by omega, h58⟩
+  by_cases h60 : i.ctorIdx < 60
+  · exact trace_exec_58 i s ⟨by omega, h60⟩
+  by_cases h62 : i.ctorIdx < 62
+  · exact trace_exec_60 i s ⟨by omega, h62⟩
+  by_cases h64 : i.ctorIdx < 64
+  · exact trace_exec_62 i s ⟨by omega, h64⟩
+  by_cases h72 : i.ctorIdx < 72
+  · exact trace_exec_64 i s ⟨by omega, h72⟩
+  by_cases h73 : i.ctorIdx < 73
+  · exact trace_exec_72 i s ⟨by omega, h73⟩
+  by_cases h74 : i.ctorIdx < 74
+  · exact trace_exec_73 i s ⟨by omega, h74⟩
+  by_cases h76 : i.ctorIdx < 76
+  · exact trace_exec_74 i s ⟨by omega, h76⟩
+  by_cases h78 : i.ctorIdx < 78
+  · exact trace_exec_76 i s ⟨by omega, h78⟩
+  by_cases h80 : i.ctorIdx < 80
+  · exact trace_exec_78 i s ⟨by omega, h80⟩
+  by_cases h88 : i.ctorIdx < 88
+  · exact trace_exec_80 i s ⟨by omega, h88⟩
+  exact trace_exec_88 i s ⟨by omega, bound⟩
 
 /-- A machine step appends to the trace. -/
 theorem step_trace {page : Nat} {s t : State} (h : Step page s t) : ∃ evs, t.trace = s.trace ++ evs := by
