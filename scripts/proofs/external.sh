@@ -175,7 +175,7 @@ check_export() {
       || { no "could not list Concrete source modules"; finish; }
     read_golden_names scripts/proofs/compiler_axioms.golden > "$TMP/golden-names.txt" \
       || { no "could not read compiler theorem goldens"; finish; }
-    # The trusted-base ledger has 186 compiler theorems and one spec grammar theorem.
+    # The trusted-base ledger has 190 compiler theorems and one spec grammar theorem.
     # Both SurfacePreparation theorems are compiler declarations under ConcreteSpec.
     awk '
       /^theorem / {
@@ -186,9 +186,9 @@ check_export() {
         else exit 1
         print $2
       }
-      END { if (grammar != 1 || compiler != 184 || preparation != 2) exit 1 }
+      END { if (grammar != 1 || compiler != 188 || preparation != 2) exit 1 }
     ' tests/golden/slice0_trusted_base.txt > "$TMP/trusted-names.txt" \
-      || { no "expected 186 unique compiler theorem rows and one spec grammar row in the Slice 0 trusted base"; finish; }
+      || { no "expected 190 unique compiler theorem rows and one spec grammar row in the Slice 0 trusted base"; finish; }
     # The image theorem is named in the composed claim, outside the theorem ledger.
     awk '
       /^composed / {
