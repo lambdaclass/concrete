@@ -514,7 +514,7 @@ def work_limit_cases():
     )
     # The renaming check still runs; only its success is replaced by an exhausted-work refusal.
     renaming = (
-        " ← (SSARenamingCheck.checkProducerRenaming memory ssa).mapError\n"
+        " ← (SSARenamingCheck.checkProducerRenaming memory ssa rfl).mapError\n"
         "    (fun failure => failure.toStageFailure profile)\n"
     )
     finish = f"  let checked{renaming}  return (ssa, checked.2)"
