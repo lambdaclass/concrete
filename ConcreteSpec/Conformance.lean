@@ -380,11 +380,28 @@ def Suite.mutationWellFormed (suite : Suite) (c : Case) : Bool :=
             | some m, none => oneLineEdit m ""
             | none, none => false))
 
+/-- The locations an expectation names. -/
+def Expectation.spans : Expectation → List Span
+  | .returns _ => []
+  | .aborts call => [call]
+  | .refused _ _ primary related => primary :: related.map (·.span)
+
+/-- A span is a range of its fixture's bytes: it starts no later than it stops, and stops within
+the source, or within the manifest, which the case then has. -/
+def Case.spanWithin (c : Case) (s : Span) : Bool :=
+  s.start ≤ s.stop &&
+    match s.file, c.manifest with
+    | .source, _ => s.stop ≤ c.source.utf8ByteSize
+    | .manifest, some manifest => s.stop ≤ manifest.utf8ByteSize
+    | .manifest, none => false
+
 /-- The suite's structural well-formedness: distinct ids, every mutant a one-line edit of an
-admitted base, and an expected policy only for a case with a manifest. -/
+admitted base, an expected policy only for a case with a manifest, and every expected location
+within its fixture's bytes. -/
 def Suite.wellFormed (suite : Suite) : Bool :=
   (suite.cases.map (·.id)).Nodup && suite.cases.all suite.mutationWellFormed &&
-    suite.cases.all fun c => c.manifest.isSome || c.policy.isNone
+    suite.cases.all (fun c => c.manifest.isSome || c.policy.isNone) &&
+    suite.cases.all fun c => c.expect.spans.all c.spanWithin
 
 /-- The rules the suite's refused cases cite. -/
 def Suite.refusedRules (suite : Suite) : List RuleId :=

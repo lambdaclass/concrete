@@ -20,8 +20,11 @@ function of the Lean data. `decode` reads the same records back and refuses a li
 the canonical compressed form of the record it parses to, which refuses duplicate keys (the parser
 keeps one of them), unsorted keys and extra whitespace. It also refuses a header whose suite
 schema, specification version or language-rules version it does not read, a policy listing a
-clause twice or out of `PolicyKey.all` order, and a stack budget the manifest decoder would refuse
-(zero or above `Manifest.maxStackBytesMax`). -/
+clause twice or out of `PolicyKey.all` order, a stack budget the manifest decoder would refuse
+(zero or above `Manifest.maxStackBytesMax`), and a suite that is not `Suite.wellFormed`: a case id
+listed twice, an expected location that is not a range of its fixture's bytes (`Case.spanWithin`),
+a mutant that is not a one-line edit of an admitted base, or a policy on a case without a
+manifest. -/
 
 namespace ConcreteChecks.Conformance
 open Lean
@@ -194,7 +197,7 @@ def decodeHeader (j : Json) : Except String Header := do
   return header
 
 /-- Read a suite's JSONL: the header, exactly as many case records as it announces, and the end
-record, with nothing after it. -/
+record, with nothing after it, forming a well-formed suite (`Suite.wellFormed`). -/
 def decode (text : String) : Except String (Header × List Record) := do
   let lines := text.splitOn "\n"
   let some (last : String) := lines.getLast? | throw "empty suite"
@@ -208,6 +211,15 @@ def decode (text : String) : Except String (Header × List Record) := do
   let header ← decodeHeader header
   unless rest.length == header.cases + 1 do throw "the case count disagrees with the header"
   unless rest.getLast? == some (Json.mkObj [("end", true)]) do throw "no end record"
-  return (header, ← (rest.take header.cases).mapM decodeCase)
+  let records ← (rest.take header.cases).mapM decodeCase
+  let cases := records.map (·.case)
+  let ids := cases.map (·.id)
+  if let some id := ids.find? (ids.count · > 1) then throw s!"case id {id} is listed twice"
+  if let some c := cases.find? (fun c => !c.expect.spans.all c.spanWithin) then
+    throw s!"{c.id}: a location is not a range of its fixture's bytes"
+  unless Suite.wellFormed ⟨header.slice, cases⟩ do
+    throw "a mutant is not a one-line edit of an admitted base, or a case without a manifest \
+      states a policy"
+  return (header, records)
 
 end ConcreteChecks.Conformance

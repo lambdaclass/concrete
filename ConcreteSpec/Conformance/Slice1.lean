@@ -290,8 +290,8 @@ fn main() -> u8 {
 /-- Slice 1's suite. -/
 def suite : Suite := ⟨1, cases⟩
 
-/-- Distinct ids, every mutant a one-line edit of an admitted base, and a policy only with a
-manifest. -/
+/-- Distinct ids, every mutant a one-line edit of an admitted base, a policy only with a
+manifest, and every expected location within its fixture's bytes. -/
 theorem suite_wellFormed : suite.wellFormed = true := by decide
 
 /-- The suite's refusals cite every rule slice 1 requires. That they are the refusals the Lean

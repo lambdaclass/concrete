@@ -957,7 +957,8 @@ private def runCase (c : Conformance.Case) : IO Unit := do
 
 /-- The published form's reader refuses malformed records: each control edits one record of the
 checked-in text and must be refused. Boundary controls make the same policy edit with a list or
-budget the manifest decoder gives and must be read, so each refusal is the property it names. -/
+budget the manifest decoder gives, or the same span edit ending at the fixture's last byte, and
+must be read, so each refusal is the property it names. -/
 private def checkDecoderRefusals (text : String) : IO Unit := do
   let refused (label : String) (edited : String) : IO Unit := do
     expect s!"{label}: the edit changes the text" (edited != text)
@@ -1002,6 +1003,37 @@ private def checkDecoderRefusals (text : String) : IO Unit := do
   refused "clauses out of key order" (policy "\"no-blocking\",\"no-alloc\"" "8388608")
   refused "a zero stack budget" (policy "" "0")
   refused "a stack budget above the ceiling" (policy "" "9223372036854775808")
+  -- Suite structure (`Suite.wellFormed`), each refusal checked by its message: renaming one
+  -- mutant to a sibling's id duplicates it and keeps both one-line edits of their base, and a
+  -- span is accepted ending at its fixture's last byte.
+  let refusedFor (label fragment : String) (edited : String) : IO Unit := do
+    expect s!"{label}: the edit changes the text" (edited != text)
+    match ConcreteChecks.Conformance.decode edited with
+    | .error message =>
+      expect s!"{label} is refused as {fragment}, not: {message}" (message.contains fragment)
+    | .ok _ => expect s!"{label} is refused" false
+  let caseLine (id : String) : IO String := do
+    let some line := lines.find? (·.contains s!"\"id\":\"{id}\"")
+      | throw (IO.userError s!"the {id} record is missing")
+    return line
+  let replaceLine (old new : String) : String :=
+    "\n".intercalate (lines.map fun line => if line == old then new else line)
+  let zero ← caseLine "stack-budget-zero"
+  refusedFor "a case id listed twice" "listed twice"
+    (replaceLine zero (zero.replace "\"id\":\"stack-budget-zero\"" "\"id\":\"policy-alias\""))
+  let some overflow := Conformance.Slice1.cases.find? (·.id == "overflow")
+    | throw (IO.userError "the overflow case is missing")
+  let overflowLine ← caseLine "overflow"
+  let primary := "\"primary\":{\"file\":\"main.con\",\"start\":31,\"stop\":32}"
+  let primaryTo (span : String) : String :=
+    replaceLine overflowLine (overflowLine.replace primary s!"\"primary\":{span}")
+  let size := overflow.source.utf8ByteSize
+  accepted "a span ending at the source's last byte"
+    (primaryTo s!"\{\"file\":\"main.con\",\"start\":31,\"stop\":{size}}")
+  refusedFor "a span past the source's bytes" "not a range of its fixture's bytes"
+    (primaryTo s!"\{\"file\":\"main.con\",\"start\":31,\"stop\":{size + 1}}")
+  refusedFor "a manifest span on a case without a manifest" "not a range of its fixture's bytes"
+    (primaryTo "{\"file\":\"Concrete.toml\",\"start\":31,\"stop\":32}")
 
 /-- The rules a list of executed cases' refusals cite. -/
 private def cited (cases : List Conformance.Case) : List RuleId :=
@@ -1019,7 +1051,6 @@ def run : IO Unit := do
   let cases := records.map (·.case)
   let suite : Conformance.Suite := ⟨header.slice, cases⟩
   expect "the published cases are the Lean suite's" (cases == Conformance.Slice1.suite.cases)
-  expect "distinct ids, and every mutant a one-line edit of an admitted base" suite.wellFormed
   for record in records do
     expect s!"{record.case.id}: listed rules are the rules it exercises"
       (record.rules == suite.exercised record.case)
