@@ -606,18 +606,18 @@ def utf8Stop (bytes : List UInt8) (p : Nat) : Nat :=
 
 /-- How the existing lexer ends a literal: it reads it, refuses it lexically (`Lexed@2`) at an
 offset, or refuses it at its digit limit (`WithinLimit@1`, a resource refusal, not a lexical
-one). -/
+one) at an offset: the first digit past the limit. -/
 inductive LiteralEnd where
   | read
   | refused (offset : Nat)
-  | limit
+  | limit (offset : Nat)
   deriving DecidableEq, Repr
 
 /-- F3 and F5's reading of an integer at the scalars `s` (the existing rule): an optional
 lowercase radix prefix `0b`, `0o` or `0x`; the maximal run of the radix's digits (`0-9`, `0-1`,
 `0-7`, `0-9a-f`; no `_`); then the identifier characters after it as a suffix. The existing side
 refuses after the prefix when the run is empty, at the second digit of a decimal run of two or
-more starting with `0`, at its digit limit when the run is longer than
+more starting with `0`, at the first digit past its digit limit when the run is longer than
 `Concrete.Lex.integerDigitLimit` (1,024; the existing constant, used as is: the records decide no
 limit, Slice0.lean interpretation 4), and at the suffix when it is not empty and not one of the
 eight integer suffixes, in that order; else it reads the token. The offset is relative to `s`. -/
@@ -631,7 +631,8 @@ def integerStop (s : List Nat) : LiteralEnd :=
   let suffix := (s.drop (prefixLen + digits.length)).takeWhile Slice0.identCont
   if digits.isEmpty then (if prefixLen == 0 then .read else .refused prefixLen)
   else if prefixLen == 0 && digits.length > 1 && digits.head? == some 0x30 then .refused 1
-  else if digits.length > Concrete.Lex.integerDigitLimit then .limit
+  else if digits.length > Concrete.Lex.integerDigitLimit then
+    .limit (prefixLen + Concrete.Lex.integerDigitLimit)
   else if suffix.isEmpty || Slice0.suffixes.contains suffix then .read
   else .refused (prefixLen + digits.length)
 
@@ -682,7 +683,8 @@ def literalStop (eof : Nat) (s : List Slice0.Scalar) : LiteralEnd :=
     if Slice0.isDigit c.code then
       match integerStop (s.map (·.code)) with
       | .refused k => .refused (Slice0.startOf eof (s.drop k))
-      | e => e
+      | .limit k => .limit (Slice0.startOf eof (s.drop k))
+      | .read => .read
     else if c.code == 0x22 then ofStop (stringStop eof rest)
     else if c.code == 0x27 then ofStop (quoteStop eof s)
     else .read
@@ -694,8 +696,9 @@ inductive LexicalEnd where
   /-- It refuses lexically (`Lexed@2`) at the offset; the finding that moves the refusal off the
   independent one, `none` when no finding does (the refusal is the independent one's). -/
   | refused (offset : Nat) (finding : Option FindingClass)
-  /-- It stops at its digit limit (`WithinLimit@1`): no finding explains a resource stop. -/
-  | limit
+  /-- It stops at its digit limit (`WithinLimit@1`) at the offset, the first digit past the limit
+  (`integerStop`): no finding explains a resource stop. -/
+  | limit (offset : Nat)
   /-- The independent lexer refuses a unit the existing rules read: no finding states what the
   existing side does next. -/
   | unstated
@@ -733,14 +736,14 @@ def lexicalReading (bytes : List UInt8) : LexicalEnd :=
         match literalStop eof (from_ t.pos) with
         | .read => none
         | .refused q => some (.refused q (some .laterLiteral))
-        | .limit => some .limit
+        | .limit q => some (.limit q)
     match tokens.findSome? tokenStop, lexed with
     | some e, _ => e
     | none, .ok _ => .reads
     | none, .error (p, _) =>
       match literalStop eof (from_ p) with
       | .refused q => located p q
-      | .limit => .limit
+      | .limit q => .limit q
       | .read => .unstated
 
 /-- The explanations of one disagreement: every smallest set of findings whose readings reproduce

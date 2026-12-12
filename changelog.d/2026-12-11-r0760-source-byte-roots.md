@@ -84,7 +84,7 @@ exhaustive harness's `/proc` runner. Elsewhere, including the macOS gates shard,
 portable Lean runner (`setsid`, `tryWait`, a group kill at the deadline). There, an image status of
 128 or more cannot be told from a death by signal and is counted apart. Runner controls check the
 portable runner's deadline on every platform, and on Linux check that both runners agree on a
-refused build.
+refused build. `--portable` runs the whole native leg under the portable runner on Linux too.
 
 Size cases at nesting depths up to 200,000 and a one-MiB comment always run. Each case has an
 outcome computed from its construction alone, which both Lean legs must give, and the linked
