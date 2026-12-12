@@ -1402,8 +1402,14 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
           bounded_compare cmp -s "$project_dir/expected-long" "$project_dir/stderr"; then
         echo "ok   CLI long $name [$backend]: refused with status 1 under a 2 MiB stack"
       else
+        # The suffix refusal is about 1 MB, so its first 2,000 bytes cannot show where it differs:
+        # name the failing condition, the first differing byte and the stderr's last 300 bytes.
         echo "FAIL CLI long $name [$backend]: expected status 1 and its refusal, got $rc"
-        head -c 2000 "$project_dir/stderr"
+        [ ! -e "$project_dir/long-$backend" ] || echo "  output long-$backend/ exists"
+        [ ! -s "$project_dir/stdout" ] || { echo "  stdout:"; head -c 2000 "$project_dir/stdout"; echo; }
+        echo "  stderr $(wc -c <"$project_dir/stderr") bytes, expected $(wc -c <"$project_dir/expected-long"):" \
+          "$(bounded_compare cmp "$project_dir/expected-long" "$project_dir/stderr" 2>&1 || true)"
+        echo "  stderr ends:"; tail -c 300 "$project_dir/stderr"; echo
         check_failed "CLI long $name [$backend]"
       fi
     done
