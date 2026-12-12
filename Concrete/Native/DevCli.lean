@@ -39,13 +39,13 @@ private def build (publish : Publish) (read : IO.Ref (Option ConcreteSpec.StageI
   let kind : Option Interfaces.BackendKind := backend.bind fun
     | "llvm" => some .llvm | "lcb" => some .lcb | _ => none
   let selectedTarget ← IO.mkRef none
-  let input ← readBuildSource source
-  read.set (some input.input.stageSource)
-  let selection ← selectBuildFrom input kind do
-    let target ← toolIO "detect native target" do
-      IO.ofExcept (Target.decode (← requiredEnv "CONCRETE_NATIVE_TARGET"))
-    selectedTarget.set (some target)
-    return target.lcb
+  let selection ← selectBuild source kind
+    (do
+      let target ← toolIO "detect native target" do
+        IO.ofExcept (Target.decode (← requiredEnv "CONCRETE_NATIVE_TARGET"))
+      selectedTarget.set (some target)
+      return target.lcb)
+    (fun input => read.set (some input.stageSource))
   let some target ← selectedTarget.get | throw (.internal "cannot determine the native target")
   let policy ← toolIO "load the development native tool policy" do
     let policy ← loadFromStore target (← requiredEnv "CONCRETE_NATIVE_POLICY")

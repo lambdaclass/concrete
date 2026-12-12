@@ -36,9 +36,8 @@ is loaded, so a source refusal wins over installation failures. -/
 private def build (publish : Publish) (read : IO.Ref (Option ConcreteSpec.StageInterface.Source))
     (source dir : FilePath) (backend : Option Interfaces.BackendKind) : ExceptT Refusal IO Unit := do
   let target ← liftExcept ((Target.decode nativePolicyTarget).mapError Refusal.internal)
-  let input ← Driver.readBuildSource source
-  read.set (some input.input.stageSource)
-  let selection ← Driver.selectBuildFrom input backend (pure target.lcb)
+  let selection ← Driver.selectBuild source backend (pure target.lcb)
+    (fun input => read.set (some input.stageSource))
   let policy ← Driver.toolIO "load the native tool policy" installedPolicy
   Driver.toolIO "verify the native tool policy" (verifyInstalledFiles policy)
   publish policy dir selection

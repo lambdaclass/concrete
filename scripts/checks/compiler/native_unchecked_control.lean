@@ -11,7 +11,7 @@ private def requiredEnv (name : String) : IO String := do
 private def buildWithUncheckedOutput (source dir : FilePath) : ExceptT Refusal IO Unit := do
   let readTarget := toolIO "select the native target" do
     IO.ofExcept (Target.decode (← requiredEnv "CONCRETE_NATIVE_TARGET"))
-  let checked ← selectBuild source none (Target.lcb <$> readTarget)
+  let checked ← selectBuild source none (Target.lcb <$> readTarget) (fun _ => pure ())
   let target ← readTarget
   let unchecked (backend : Interfaces.BackendKind) :=
     (Driver.run (production (productionProfile backend checked.target checked.ssaWork))

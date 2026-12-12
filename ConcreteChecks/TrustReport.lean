@@ -13,10 +13,11 @@ The report has two parts, both generated, never written by hand, and gated toget
 (coordinator ruling of 2026-12-11, `docs/decisions.md`):
 
 * the summary `docs/slice0/TRUST_REPORT.txt`, at most `pageLines` lines of at most `pageColumns`
-  characters: the end theorem, the trusted base in one list, the premise counts by trust class
-  with the catalog premises open from the end theorem to a running LCB image
-  (`Concrete.Premises.composed`), what is tested only, what is not covered and the open issues by
-  id. Its first line names the appendix.
+  characters: the end theorem (`endTheorem`, the root over the bytes `concrete build` reads of the
+  composed theorem's chain) and the composed theorem it restates, the trusted base in one list,
+  the premise counts by trust class with the catalog premises open from the composed theorem to a
+  running LCB image (`Concrete.Premises.composed`), what is tested only, what is not covered and
+  the open issues by id. Its first line names the appendix.
 * the appendix `docs/slice0/TRUST_REPORT_APPENDIX.txt`: every claim and every premise in full.
 
 `render` prints both from what `measure` reads out of the Lean environment and the checkout;
@@ -27,7 +28,7 @@ same gate.
 
 Where each part comes from:
 
-* **Proved.** The chain roots and driver theorems of `Concrete.Driver.chains` with their
+* **Proved.** The chain roots, driver theorems and byte roots of `Concrete.Driver.chains` with their
   registered statements, the composed theorem's image step (`Concrete.Premises.composed`), the
   discharged premises (`Concrete.Premises.discharges`) and `extraClaims`. Each claim is rendered
   from its elaborated type: the type with the definitions of the statement layer
@@ -90,10 +91,11 @@ structure Claim where
   theoremName : Name
   statement : Option Name
 
-/-- The theorems the registry names, with their registered statements, in page order: chain roots
-and driver theorems (`Driver.chains`), the composed theorem and its image step, the discharges. -/
+/-- The theorems the registry names, with their registered statements, in page order: chain roots,
+driver theorems and roots over the bytes `concrete build` reads (`Driver.chains`), the composed
+theorem and its image step, the discharges. -/
 def registeredClaims : List Claim :=
-  ((Driver.chains.flatMap fun c => [(c.root, c.rootStatement), (c.driver.1, c.driver.2)]) ++
+  ((Driver.chains.flatMap fun c => [(c.root, c.rootStatement), (c.driver.1, c.driver.2)] ++ c.bytes.toList) ++
     Premises.composed.flatMap (fun c => [(c.theoremName, c.proposition), (c.imageTheorem, c.imageStatement)]) ++
     Premises.discharges.map (fun d => (d.theoremName, d.proposition))).eraseDups.map
     fun (t, s) => ⟨t, some s⟩
@@ -110,8 +112,15 @@ def extraClaims : List Claim :=
    `ConcreteChecks.IndependentSpec.Agreement.run_agree,
    `ConcreteChecks.IndependentSpec.Agreement.fragment_agrees].map (⟨·, none⟩)
 
-/-- The end theorem the summary states in full: the composed source-to-LCB theorem. -/
-def endTheorem : Name := ``Concrete.Slice0EndToEnd.registered_refines
+/-- The end theorem the summary states in full: the root over the bytes `concrete build` reads of
+the chain whose root is the composed source-to-LCB theorem (R-0760). -/
+def endTheorem : Name := ``Concrete.Driver.bytes_refines
+
+/-- The composed theorem the end theorem restates from the bytes: the root of the registered chain
+whose byte root is `endTheorem`. The summary's image step and open premises are this theorem's
+(`Concrete.Premises.composed`). -/
+def endRoot (end_ : Name) : Option Name :=
+  (Driver.chains.find? fun c => c.bytes.map (·.1) == some end_).map (·.root)
 
 /-- The compiler under proof: definitions whose bodies a fingerprint does not follow. -/
 def subjects : List Name := [``Concrete.Driver.production, ``Concrete.Driver.run]
@@ -307,8 +316,22 @@ def tests : List Test := [
       mkApp (mkConst ``ConcreteChecks.IndependentSpec.Compare.acceptedAgree)
         (mkConst ``ConcreteChecks.IndependentSpec.Compare.buildCorpus)⟩],
     [equality, acceptedEquality]⟩,
-  ⟨"R-0760", "byte-level fuzzing of the native front end",
-    fun _ => "byte-level fuzzing of the native front end", .notBuilt, [], [], []⟩,
+  ⟨"R-0760", "seeded, bounded byte fuzzing of the native front end against the Lean one",
+    fun _ => "a seeded, bounded campaign (`scripts/checks/compiler/frontend_fuzz.lean`, seed 20261211, 150 " ++
+    "cases by default) mutates the bytes `concrete build` reads (source, `Concrete.toml`, path: malformed UTF-8, " ++
+    "a byte-order mark, NUL, random bytes, long inputs, nesting to depth 200,000). The linked `concrete` " ++
+    "executable's refusals must equal the Lean front end's rendered diagnostic, and its images, on accepted " ++
+    "inputs within a quota per category, end with the specification's observation; the registered front end " ++
+    "is compared with the kernel-evaluable one and with the independent byte-to-verdict reference (differences " ++
+    "explained only by recorded findings), and path admission with the specification's path rules. The corpus " ++
+    "grows on new front-end or executable-report features, not on instruction coverage; a planted acceptance " ++
+    "of overlong UTF-8 is caught; depth 1,000,000 overflows the linked parser's stack (recorded)",
+    .landing ["Tests (x86-64, gates)", "Tests (aarch64-macos, gates)"],
+    [⟨"scripts/checks/compiler/tests.sh",
+       "\"$fuzz_dir/.lake/build/bin/frontend-fuzz\" --concrete \"$root/.lake/build/bin/concrete\""⟩,
+     ⟨"scripts/checks/compiler/frontend_fuzz.lean", "seed : UInt64 := 20261211"⟩,
+     ⟨"scripts/checks/compiler/frontend_fuzz.lean", "cases : Nat := 150"⟩,
+     ⟨"scripts/checks/compiler/frontend_fuzz.lean", "def plantedControl"⟩], [], []⟩,
   ⟨"R-0746", "the ISA model against aarch64-linux hardware (P_isa_aarch64)",
     fun _ => "the vendored AArch64 model against an aarch64-linux processor, on the instruction subset of " ++
     "catalog premise `P_isa_aarch64` (`docs/slice0/isa-conformance.md`): random vectors from fixed seeds and a " ++
@@ -332,8 +355,6 @@ def notCovered : List Gap := [
   ⟨"the files `concrete build` writes", "the files `concrete build` writes and their native images: no " ++
     "registered image claim binds them", "ISS-0159, R-0754"⟩,
   ⟨"LLVM from source to modules", "LLVM from source to the module pair: no composed theorem", "ISS-0156"⟩,
-  ⟨"the bytes the CLI reads", "the bytes the CLI reads: theorems start from a loaded `Source`; " ++
-    "`Concrete.toml` refusals come first", "R-0760"⟩,
   ⟨"run-time resource exhaustion", "resource exhaustion at run time: LCB has no exhaustion observation; " ++
     "`[policy] max-stack-bytes` is not enforced", "R-0754"⟩,
   ⟨"valid programs never refused, most primary spans", "that a valid program is never refused (it may stop at the " ++
@@ -776,7 +797,8 @@ structure Pages where
 def renderSummary (r : Report) (s : Snapshot) : String :=
   let axiomsOf (m : Measured) := if m.axioms.isEmpty then "none" else names m.axioms
   let endClaim := s.claims.find? (·.claim.theoremName == r.endTheorem)
-  let composed := r.composed.find? (·.theoremName == r.endTheorem)
+  let rootClaim := (endRoot r.endTheorem).bind fun n => s.claims.find? (·.claim.theoremName == n)
+  let composed := r.composed.find? fun c => some c.theoremName == endRoot r.endTheorem
   let imageClaim := composed.bind fun c => s.claims.find? (·.claim.theoremName == c.imageTheorem)
   let classes := [Premises.Trust.implementation, .toolchain, .environment].map fun t =>
     s!"{(r.premises.filter (·.trust == t)).length} {t.name}"
@@ -793,6 +815,9 @@ def renderSummary (r : Report) (s : Snapshot) : String :=
           wrap "" "  " s!"{claimHead m} [{m.fingerprint}]" ++ wrap "  " "  " (sentence m.text) ++
           wrap "  " "  " (shapeText m.shape)
       | none => ["", "END THEOREM: missing"]) ++
+    (match rootClaim with
+      | some m => wrap "" "  " s!"From the loaded source: {code m.claim.theoremName} [{m.fingerprint}] (composed)."
+      | none => ["From the loaded source: missing"]) ++
     (match imageClaim with
       | some m =>
         let axs := if some m.axioms == endClaim.map (·.axioms) then "" else s!" Axioms: {axiomsOf m}."
@@ -800,6 +825,7 @@ def renderSummary (r : Report) (s : Snapshot) : String :=
       | none => []) ++
     wrap "" "  " (s!"Also proved ({s.claims.length} theorems in all, appendix A): " ++
       ", ".intercalate ((s.claims.filter fun m => m.claim.theoremName != r.endTheorem &&
+        some m.claim.theoremName != rootClaim.map (·.claim.theoremName) &&
         some m.claim.theoremName != imageClaim.map (·.claim.theoremName)).map
         fun m => m.claim.theoremName.components.getLast!.toString) ++ ".") ++
     ["", "TRUSTED BASE (appendix B to D)"] ++
@@ -1170,6 +1196,8 @@ def gate (g : Gate) : TermElabM (Pages × List String) := withCurrHeartbeats do
         failures := failures.push s!"catalog premise {p.id} locates {d}, which is not in the environment"
   unless r.claims.any (·.theoremName == r.endTheorem) do
     failures := failures.push s!"the end theorem {r.endTheorem} is not a claim"
+  unless r.composed.any fun c => some c.theoremName == endRoot r.endTheorem do
+    failures := failures.push s!"the end theorem {r.endTheorem} is the byte root of no composed theorem's chain"
   for d in r.tests.flatMap (·.definitions) ++ r.subjects do
     unless (match env.find? d with | some (.defnInfo _) => true | _ => false) do
       failures := failures.push s!"{d} is not a definition"
@@ -1393,6 +1421,10 @@ def controls : TermElabM (List (String × Bool)) := do
       if c.theoremName == ``Concrete.Slice0EndToEnd.registered_refines then
         { c with statement := some ``Concrete.Premises.Slice0DriverRefines } else c))
     "Concrete.Slice0EndToEnd.registered_refines does not prove")]
+  out := out ++ [("the end-theorem check rejects a claim that is the byte root of no composed theorem's chain " ++
+    "(`run_refines`)", ← run (← regenerated
+      { real with report := { real.report with endTheorem := ``Concrete.Driver.run_refines } })
+    s!"the end theorem {``Concrete.Driver.run_refines} is the byte root of no composed theorem's chain")]
   out := out ++ [("the definition check rejects a theorem as a printed definition", ← run (← regenerated
     { real with report := { real.report with tests := real.report.tests.map fun t =>
         if t.row == "R-0758" then { t with definitions := [equality, `Concrete.Driver.Refusals.forbids_unique] } else t } })

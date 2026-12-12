@@ -5,7 +5,7 @@ import Concrete.Refusal
 # The source resource limits of `concrete build`
 
 `concrete build` measures the lexed token stream before the registered chain runs
-(`Driver.selectBuildFrom`). It refuses a source that leaves either limit below as a resource refusal
+(`Driver.selectBuild`). It refuses a source that leaves either limit below as a resource refusal
 under `Slice0Rules.WithinLimit@1` (`RESOURCE`, exit 2), the rule and class of the lexer's digit
 limit:
 

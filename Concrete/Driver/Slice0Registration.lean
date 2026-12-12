@@ -1,5 +1,6 @@
 import Concrete.Premises.Statements
 import Concrete.Driver.Refines
+import Concrete.Driver.BytesRefines
 
 /-!
 # The registered Slice 0 chains
@@ -14,9 +15,10 @@ the theorem-chain gate read about that key's chain, and it is only a selector of
 * the named witness (the spine) of the route's slot sequence, the designated adapters the gate
   may unfold to reach the slot proofs, and the ids of the catalog premises the spine is
   conditional on;
-* the theorem derived from the spine and the fixed statement it must have; and the driver theorem
+* the theorem derived from the spine and the fixed statement it must have; the driver theorem
   transferring it to the typed run of the key's selected instance, which `concrete build`
-  executes, with its statement.
+  executes, with its statement; and the root over the bytes `concrete build` reads, with its
+  statement.
 
 A registration supplies no composition and no continuation: every root is the chain composer
 (`Concrete.Chain.compose`) applied to its spine, and the native continuation after the registered
@@ -81,6 +83,11 @@ structure ChainEntry where
   /-- The driver theorem transferring the root to the typed run of the key's selected instance
   (the run `concrete build` executes), and its statement. Every chain has one. -/
   driver : Lean.Name × Lean.Name
+  /-- The root over the bytes `concrete build` reads (`BuildBytes`), and its statement: the driver
+  transfer restated from the bytes through the CLI's own loading. Every chain of the CLI's
+  registration has one (the theorem-chain gate requires it); a registration no CLI loads through
+  has none. -/
+  bytes : Option (Lean.Name × Lean.Name) := none
 
 /-- The binding of each slot of the Slice 0 chains. The emitter's depends on the backend; every
 pass block is certified by the production bundle's empty pass lists. -/
@@ -123,7 +130,8 @@ def slice0Chain (key : InstanceKey) : ChainEntry :=
       adapters := slice0Adapters, premises := []
       root := ``Concrete.Slice0EndToEnd.registered_refines
       rootStatement := ``Concrete.Premises.Slice0SourceToLCB
-      driver := (``Concrete.Driver.run_refines, ``Concrete.Premises.Slice0DriverRefines) }
+      driver := (``Concrete.Driver.run_refines, ``Concrete.Premises.Slice0DriverRefines)
+      bytes := some (``Concrete.Driver.bytes_refines, ``Concrete.Premises.Slice0BytesToLCB) }
   | .llvm, route =>
     { key, passes := ``Concrete.Slice0EndToEnd.passes, binding := slice0Binding .llvm
       spine := match route with
@@ -132,7 +140,8 @@ def slice0Chain (key : InstanceKey) : ChainEntry :=
       adapters := slice0Adapters, premises := [printPremise]
       root := ``Concrete.Slice0EndToEnd.registered_realizes_llvm
       rootStatement := ``Concrete.Premises.RegistryLLVMRealizes
-      driver := (``Concrete.Driver.run_realizes_llvm, ``Concrete.Premises.Slice0DriverLLVMRealizes) }
+      driver := (``Concrete.Driver.run_realizes_llvm, ``Concrete.Premises.Slice0DriverLLVMRealizes)
+      bytes := some (``Concrete.Driver.bytes_realizes_llvm, ``Concrete.Premises.Slice0BytesLLVMRealizes) }
 
 /-- The registered chain of every registered key. -/
 def chains : List ChainEntry := registeredKeys.map slice0Chain

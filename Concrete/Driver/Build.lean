@@ -2,6 +2,7 @@ import Concrete.Premises
 import Concrete.Driver.Project
 import Concrete.Driver.Registry
 import Concrete.Driver.SourceLimits
+import Concrete.Driver.Bytes
 import Concrete.Backend.StackBound.Slice0Check
 
 /-!
@@ -40,13 +41,6 @@ open System
 namespace Concrete.Driver
 
 open Concrete.Backend
-
-def toolIO {α : Type} (operation : String) (action : IO α) : ExceptT Refusal IO α :=
-  ExceptT.mk do
-    try
-      return .ok (← action)
-    catch e =>
-      return .error (.toolFailure s!"{operation}: {e}")
 
 def writeOutput (name : String) (getStream : BaseIO IO.FS.Stream) (text : String) :
     ExceptT Refusal IO Unit :=
@@ -101,42 +95,30 @@ theorem stackPolicyRefusal_spec (settings : ConcreteSpec.Project.Manifest.Settin
     subst member
     exact ⟨rfl, rfl, limit, rfl, rfl⟩
 
-/-- What `concrete build` reads before compiling: the root manifest, resolved once, and the source
-text with its canonical project-relative path. -/
-structure BuildSource where
-  resolution : Driver.Project.Resolution
-  input : Stages.Input
-
-/-- Read the source `concrete build` compiles and the root manifest (`selectBuild`'s first step,
-which every refusal of a later step can be rendered against: `Refusal.renderIn`). -/
-def readBuildSource (source : FilePath) : ExceptT Refusal IO BuildSource := do
-  let sourcePath ← liftExcept (Stages.Input.parsePath source.toString)
-  unless source.extension == some "con" do
-    throw (.usageError "expected a project-relative .con path")
-  let path ← toolIO "resolve source path" (IO.FS.realPath source)
-  let root ← toolIO "resolve project root" (IO.FS.realPath ".")
-  unless path == root / source do
-    throw (.usageError "source path must be canonical and project-relative")
-  -- The root manifest is read and resolved once, before compilation (`Driver.Project.resolve`, the
-  -- function certificate replay binds): it selects the language-rules version, the effective SSA
-  -- work limit (`budgets.ssa-work-ticks`), and the resolved policy budget (`[policy]
-  -- max-stack-bytes`, kept separate from `productionProfile.maxImageStackBytes`).
-  let resolution ← liftExcept <|
-    (← Driver.Project.checkInvocation (root / "Concrete.toml")).mapError Refusal.manifest
-  let bytes ← toolIO "read source" (IO.FS.readBinFile path)
-  let input ← liftExcept (Stages.Input.ofPath sourcePath bytes)
-  return ⟨resolution, input⟩
-
-/-- Admit the source `read` and select the requested backends' registered outputs (both when
-`backend` is `none`). `target` runs only after the source phase, so a source refusal wins over
-installation and target failures. A manifest that sets `[policy] max-stack-bytes` is refused after
-both phases (`stackPolicyRefusal`, the 2026-12-11 interim fail-closed ruling). Per the 2026-12-09
-interim Coordinator Ruling, neither backend accepts or refuses a build on the basis of LCB's
-internal `planFrame` body-frame number alone, and `productionProfile.maxImageStackBytes` stays
-fixed at 8 MiB (`P_image_stack` is never instantiated with `policyMaxStackBytes`). -/
-def selectBuildFrom (read : BuildSource) (backend : Option Interfaces.BackendKind)
-    (target : ExceptT Refusal IO LCB.Target) : ExceptT Refusal IO Selection := do
-  let ⟨resolution, input⟩ := read
+/-- Admit `source` and select the requested backends' registered outputs (both when `backend` is
+`none`). `target` runs only after the source phase, so a source refusal wins over installation and
+target failures. `onLoad` is told the loaded input once, before anything is admitted, so a CLI can
+render every later refusal against the source it read (`Refusal.renderIn`); it returns nothing the
+selection uses. A manifest that sets `[policy] max-stack-bytes` is refused after both phases
+(`stackPolicyRefusal`, the 2026-12-11 interim fail-closed ruling). Per the 2026-12-09 interim
+Coordinator Ruling, neither backend accepts or refuses a build on the basis of LCB's internal
+`planFrame` body-frame number alone, and `productionProfile.maxImageStackBytes` stays fixed at
+8 MiB (`P_image_stack` is never instantiated with `policyMaxStackBytes`). -/
+def selectBuild (source : FilePath) (backend : Option Interfaces.BackendKind)
+    (target : ExceptT Refusal IO LCB.Target) (onLoad : Stages.Input → IO Unit) :
+    ExceptT Refusal IO Selection := do
+  -- The loading is `BuildBytes.loadVia` with the CLI's reads, the one definition the byte roots
+  -- load through (`BuildBytes.load`, `BuildBytes.loadCli_reads`): admission of the argument's
+  -- bytes (path admission and the `.con` rule), the canonical-path check, the root manifest read
+  -- and resolved once before compilation (`Driver.Project.resolve`, the function certificate
+  -- replay binds: the language-rules version, the effective SSA work limit and the resolved
+  -- `[policy] max-stack-bytes`, kept separate from `productionProfile.maxImageStackBytes`), then
+  -- the source file's bytes as the project's only file.
+  let loaded ← BuildBytes.loadVia source.toString.toUTF8 (BuildBytes.cliLocate source)
+    BuildBytes.cliReadManifest BuildBytes.cliReadSource
+  let resolution := loaded.resolution
+  let input := loaded.input
+  onLoad input
   let ssaWork := Driver.ssaWorkOf resolution.settings
   let policyMaxStackBytes := Driver.imageStackBytesOf resolution.settings
   -- Token count and delimiter nesting are resource limits checked before the parser runs, whose
@@ -175,12 +157,6 @@ def selectBuildFrom (read : BuildSource) (backend : Option Interfaces.BackendKin
   if let some refusal := stackPolicyRefusal resolution.settings first then throw refusal
   return ⟨resolution.version, target, ssaWork, policyMaxStackBytes, llvm, lcb,
     input, resolution.identity⟩
-
-/-- `concrete build`'s selection: read the source and the manifest (`readBuildSource`), then admit
-and select (`selectBuildFrom`). -/
-def selectBuild (source : FilePath) (backend : Option Interfaces.BackendKind)
-    (target : ExceptT Refusal IO LCB.Target) : ExceptT Refusal IO Selection := do
-  selectBuildFrom (← readBuildSource source) backend target
 
 /-! ## Per-backend stack-bound facts (2026-12-09 interim ruling: `notEstablished` on both backends) -/
 

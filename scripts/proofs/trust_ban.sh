@@ -38,6 +38,11 @@
 #      or proposition-typed constant reaches either through the constants its type and value
 #      mention (theorems.lean, PROOF_MODE=dependents).
 #
+# The front end's ban on `panic!`, `unreachable!` and default fallbacks (R-0760) reads compiled
+# code, not kernel terms or sources: ConcreteChecks/FrontendFallback.lean walks the compiled closure
+# of the loading, lexer, parser and surface decoder and runs in every default `lake build`, with its
+# planted controls.
+#
 # IMPORT CONTROLS: unused and transitive-only imports, open namespaces, recursive/nonempty
 # populations, and comment/EOL-preserving idempotent header rewrites are checked by imports.py.
 #

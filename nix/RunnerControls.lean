@@ -327,7 +327,7 @@ def main (args : List String) : IO Unit := do
     IO.FS.createDirAll "controls"
     return ← checkFreshPins p
   verifyFiles p
-  let selection ← match ← (selectBuild "answer.con" none (pure target.lcb)).run with
+  let selection ← match ← (selectBuild "answer.con" none (pure target.lcb) (fun _ => pure ())).run with
     | .ok selection => pure selection
     | .error refusal => throw (IO.userError refusal.render)
   if interrupt then

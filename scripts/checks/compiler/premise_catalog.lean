@@ -879,14 +879,14 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
   let [leanCompiler] := all.filter (·.id == "P_lean_compiler")
     | throwError "expected exactly one Lean compiler premise"
   unless leanCompiler.trust == .toolchain && leanCompiler.locations.map Location.render == ["external"] &&
-      leanCompiler.statement == "the pinned Lean compiler, its C emitter, headers, prebuilt sysroot archives, C compiler and linker faithfully build the concrete executable without introducing unmodeled process creation or dynamic loading" do
+      leanCompiler.statement == "the pinned Lean compiler, its C emitter, headers, prebuilt sysroot archives, C compiler and linker faithfully build the concrete executable without introducing unmodeled process creation or dynamic loading; and the front-end fallback ban's one exception (ConcreteChecks.FrontendFallback.sealedAccesses, a finding for the next reseal): the one Array.get!InternalBorrowed call in each compiled declaration it pins by SHA-256 is the sealed table verifier's groups[a]! in factChecks or groups[n]! in Layout.cellChecks, whose indices Concrete.Driver.factChecks_bound and cellChecks_bound prove in bounds" do
     throwError "wrong Lean compiler process and loading statement or citations"
   let [leanRuntime] := all.filter (·.id == "P_lean_runtime")
     | throwError "expected exactly one Lean runtime premise"
   unless leanRuntime.trust == .environment && leanRuntime.locations.map Location.render ==
       ["external", "Concrete.Native.LeanRuntimePublication",
-       "Concrete.Native.publicationIO_contract"] &&
-      leanRuntime.statement == "the Lean runtime faithfully runs concrete, including executing IO.Process.output with AuthorizedJob.spawnArgs without unmodeled process creation or dynamic loading in startup or runtime libraries, the publication filesystem and stream effects in LeanRuntimePublication, and complete successful readDir enumeration" do
+       "Concrete.Native.publicationIO_contract", "Concrete.Driver.BuildBytes.loadCli_reads"] &&
+      leanRuntime.statement == "the Lean runtime faithfully runs concrete, including executing IO.Process.output with AuthorizedJob.spawnArgs without unmodeled process creation or dynamic loading in startup or runtime libraries, the publication filesystem and stream effects in LeanRuntimePublication, complete successful readDir enumeration, and the input reads of concrete build: the SOURCE argument reaches Lean as the String whose UTF-8 encoding is the argument's bytes, and the canonical-path check, Concrete.Driver.Project.readManifest and IO.FS.readBinFile return the place and the current bytes of Concrete.toml (or its absence) and of the source file, unchanged between the reads (Concrete.Driver.BuildBytes.loadCli_reads takes only what the three reads returned as hypotheses; that those are the argument's and the files' bytes is this premise)" do
     throwError "wrong Lean runtime process, loading and publication statement or citations"
   let [replayIdentity] := all.filter (·.id == "P_replay_identity")
     | throwError "expected exactly one replay identity premise"
