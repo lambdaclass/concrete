@@ -457,13 +457,16 @@ def NoteMatches (codec : Codec) (format : NoteFormat) (c : PreLinkCertificate)
     d = codec.hash .executableNote bytes ∧ format.read exe (some bytes) ∧
     format.insertNonLoaded linked bytes exe
 
-/-- Note insertion preserves decoding, launch admission independently of stack
+/-- Note insertion preserves decoding, the stack demand, launch admission independently of stack
 adequacy, and the verifier's readiness and behavior guarantees, from the linked image to
-the published executable. -/
+the published executable. Both images have the same stack demand, and have one: an image without a
+demand has no ready launch (`LaunchReady`), so without it the readiness-guarded guarantees would
+hold vacuously. -/
 structure ImagePreserved {Env : Type} {profile : Profile}
     {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
     (linked exe : ByteArray) : Prop where
   decoding : platform.decode exe = platform.decode linked
+  demand : ∃ stack, platform.stackDemand linked = some stack ∧ platform.stackDemand exe = some stack
   admission : ∀ env, n.launchAdmitted linked env ↔ n.launchAdmitted exe env
   launchReady : ∀ env, LaunchReady n linked env ↔ LaunchReady n exe env
   runReady : ∀ env, RunReady n linked env ↔ RunReady n exe env
@@ -3368,7 +3371,7 @@ example (output : LCBInput (Premises.RegistryLCBProfile sampleProfile))
 /-- Unchanged published bytes replay. -/
 example : DriverAttestedReplay testExecutionPolicy testNative answerImage answerImage := by
   with_unfolding_all
-    exact ⟨testAnchor, ⟨rfl, fun _ => Iff.rfl, fun _ => Iff.rfl, fun _ => Iff.rfl,
+    exact ⟨testAnchor, ⟨rfl, ⟨0, rfl, rfl⟩, fun _ => Iff.rfl, fun _ => Iff.rfl, fun _ => Iff.rfl,
       fun env _ => (instantRefines _ _ (answerImage, env) (answerImage, env) rfl).1,
       fun env _ => ⟨(instantRefines _ _ (answerImage, env) (answerImage, env) rfl).2, id⟩⟩⟩
 
@@ -3422,12 +3425,22 @@ private def unchangedByNote : TargetReference Unit sampleProfile.target :=
 
 /-- With a process that ignores the inserted bytes, the same insertion replays. -/
 example : DriverAttestedReplay testExecutionPolicy (noteModels unchangedByNote) answerImage noteBytes := by
-  refine ⟨⟨rfl, rfl, rfl, rfl⟩, ⟨rfl, fun _ => Iff.rfl, fun _ => Iff.rfl, fun _ => Iff.rfl, ?_, ?_⟩⟩
+  refine ⟨⟨rfl, rfl, rfl, rfl⟩, ⟨rfl, ⟨0, rfl, rfl⟩, fun _ => Iff.rfl, fun _ => Iff.rfl, fun _ => Iff.rfl, ?_, ?_⟩⟩
   · intro env _
     exact (instantRefines _ _ (answerImage, env) (noteBytes, env) rfl).1
   · intro env _
     exact ⟨(instantRefines _ _ (answerImage, env) (noteBytes, env) rfl).2,
       fun _ => ⟨_, instantObserves _ (noteBytes, env)⟩⟩
+
+/-- **An absent demand refuses replay**: the replaying insertion above, with the reference changed
+only in having no stack demand for either image, is refused, although its readiness and behavior
+fields would then hold vacuously (no launch is ready without a demand). -/
+example : ¬ DriverAttestedReplay testExecutionPolicy
+    (noteModels { unchangedByNote with stackDemand := fun _ => none }) answerImage noteBytes ∧
+    ∀ image env, ¬ LaunchReady (noteModels { unchangedByNote with stackDemand := fun _ => none })
+      image env :=
+  ⟨fun ⟨_, preserved⟩ => (by obtain ⟨_, absent, _⟩ := preserved.demand; cases absent),
+   fun _ _ ⟨_, absent, _⟩ => nomatch absent⟩
 
 private def linkedOnlyPolicy : ExecutionPolicy Unit :=
   { testExecutionPolicy with launchAdmitted := fun _ bytes _ => bytes = answerImage }
