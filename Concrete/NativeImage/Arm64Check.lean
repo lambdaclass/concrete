@@ -59,6 +59,11 @@ and `abort`.
 `certify` computes a certificate from the image's bytes, the expected observation and the ending,
 by following the reference run under the 4 KiB profile; `check` does not trust it.
 
+**The stack demand** (`stackDemand`, `demand`) is an executable function of the bytes alone:
+`certificateOf` finds the ending and observation the reference run reaches (`outcome`) and passes
+them to `certify`; the demand is that certificate's window when `check` accepts it, `none`
+otherwise (`demand_spec`). It is not proved to be the least window `check` accepts.
+
 **O-IW for a checked image.** `noAbort`: no execution from a checked image's entry, under any
 admissible launch with `StackProvision`, reaches a running state whose fetched word is a UDF word, so
 none reaches `abort` (`udf #0`) or any other UDF word. This is a fact about the image `check`
@@ -74,7 +79,7 @@ open Concrete.NativeImage.LinuxEntry (Launch Admissible stackPointer entryState 
 open Concrete.NativeImage.Arm64Svc Concrete.NativeImage.Arm64Run Concrete.NativeImage.Arm64Refine
 open Concrete.NativeImage.Arm64Launch
 open Concrete.NativeImage.Arm64WriteAll (Backend writeAllCall tailAt Tail blAt)
-open Concrete.NativeImage.Arm64Sym (codeWord)
+open Concrete.NativeImage.Arm64Sym (codeWord decodedAt)
 
 /-- How the checked stretch of the reference run ends. -/
 inductive Ending where
@@ -441,52 +446,120 @@ def certify (bytes : LEBytes) (o : Expected) (ending : Ending) (probe fuel : Nat
         { observation := o, window := top - low, bound := steps + tail, code, ending }
   | .error _ => none
 
-/-! ## The image's stack demand -/
+/-! ## The image's stack demand
 
-/-- A window `check` accepts for a file: the window of a certificate `check` accepts on the
-little-endian bytes that agree with the file's. -/
-def AcceptedWindow (file : ByteArray) (window : Nat) : Prop :=
-  ∃ bytes cert, (∀ i, file.data[i]? = LEBytes.get bytes i) ∧ check bytes cert = true ∧
-    cert.window = window
+The demand is computed from the image's bytes alone. `outcome` follows the reference run under the
+4 KiB profile, with the largest window `check` admits (`LinuxEntry.stackExpand`), until it reaches
+an ending: a running state at the entry of a backend's `write_all` (`writeAllCall`), whose return
+path `mov w0, #code; bl _exit` gives the exit code and whose buffer the rest of stderr, or a stopped
+state that exits. `certificateOf` gives that ending and observation to `certify`, and `demand` is
+the window of the certificate it produces when `check` accepts that certificate, `none` otherwise
+(no ending within `demandFuel` steps, an ending other than an exit, or a certificate `check`
+refuses). `demand_spec`: a demand is the window of a certificate `check` accepts for the bytes.
+`stackDemand` is `demand` on a file's bytes, which `stackDemand_of_agree` moves to any `LEBytes`
+reading the same bytes. -/
 
-/-- A property of some number holds of a least one. -/
-theorem exists_least {P : Nat → Prop} : ∀ n, P n → ∃ k, P k ∧ ∀ k', P k' → k ≤ k' := by
-  intro n
-  induction n using Nat.strongRecOn with
-  | ind n ih =>
-    intro hn
-    by_cases smaller : ∃ m, m < n ∧ P m
-    · obtain ⟨m, lt, hm⟩ := smaller
-      exact ih m lt hm
-    · exact ⟨n, hn, fun k' hk' => Nat.le_of_not_lt fun lt => smaller ⟨k', lt, hk'⟩⟩
+/-- The bytes of a stream, as `Expected` records them. -/
+def streamBytes (bits : List (BitVec 8)) : List UInt8 := bits.map fun b => UInt8.ofNat b.toNat
 
-open Classical in
-/-- **The image's stack demand**: the least window of a certificate `check` accepts for the file's
-exact bytes; `none` when `check` accepts no certificate for them. Some accepted certificate has
-exactly this window and every accepted certificate's window is at least it (`stackDemand_spec`),
-and an accepted certificate bounds it (`stackDemand_le`). The registered aarch64-linux reference's
-demand (`ImageTheorem.aarch64LinuxReference`). -/
-noncomputable def stackDemand (file : ByteArray) : Option Nat :=
-  if h : ∃ k, AcceptedWindow file k then
-    some (Classical.choose (exists_least h.choose h.choose_spec))
-  else none
+/-- **The second ending at the running state `s`**, for the first backend whose `write_all` is
+called at `s`: the ending, with the exit code of the instruction at the return address, and the
+observation, with stderr followed by the call's buffer. -/
+def writeAllAt (page : Nat) (s : State) : Option (Ending × Expected) :=
+  [Backend.llvm, Backend.lcb].findSome? fun be =>
+    if writeAllCall be page s then
+      match decodedAt s.mem (s.readReg64 (.gpr 0x1e#5)),
+          readBytes s.mem (s.readReg64 (.gpr 0#5)).toNat (s.readReg64 (.gpr 1#5)).toNat with
+      | some (.moveWide _ _ _ code _), some bytes =>
+        some (.writeAll be code, ⟨Syscall.exitStatus code.toNat, streamBytes s.stderrBytes ++ bytes⟩)
+      | _, _ => none
+    else none
 
-theorem stackDemand_spec {file : ByteArray} {k : Nat} (h : stackDemand file = some k) :
-    AcceptedWindow file k ∧ ∀ k', AcceptedWindow file k' → k ≤ k' := by
-  unfold stackDemand at h
-  split at h
-  · next ex =>
-    cases h
-    exact Classical.choose_spec (exists_least ex.choose ex.choose_spec)
-  · cases h
+/-- **The ending the reference run reaches, and its observation**, within `fuel` steps: the second
+ending at the first running state where one is called (`writeAllAt`), or `.stop` at a stopped
+state that exits, with its status and stderr. -/
+def outcome (page : Nat) : Nat → State → Option (Ending × Expected)
+  | fuel, s =>
+    if s.status = .Running then
+      match writeAllAt page s with
+      | some e => some e
+      | none =>
+        match fuel with
+        | 0 => none
+        | fuel + 1 =>
+          match next page .full s with
+          | some t => outcome page fuel t
+          | none => none
+    else
+      match s.status with
+      | .Exited c => some (.stop, ⟨Syscall.exitStatus c.toNat, streamBytes s.stderrBytes⟩)
+      | _ => none
 
-theorem stackDemand_le {file : ByteArray} {bytes : LEBytes} {cert : Certificate}
-    (agree : ∀ i, file.data[i]? = bytes.get i) (ok : check bytes cert = true) :
-    ∃ k, stackDemand file = some k ∧ k ≤ cert.window := by
-  have ex : ∃ k, AcceptedWindow file k := ⟨_, bytes, cert, agree, ok, rfl⟩
+/-- The steps `outcome` and `certificateOf` follow the reference run for. -/
+def demandFuel : Nat := 65536
+
+/-- **The certificate the image's bytes determine**: `certify` with the ending and observation the
+reference run reaches (`outcome`), under the 4 KiB profile with the largest window `check` admits. -/
+def certificateOf (bytes : LEBytes) : Option Certificate :=
+  match parseWith aarch64Linux bytes.length (readLEFrom bytes.get) with
+  | .ok h =>
+    let top := aarch64Linux.userLimit
+    match outcome aarch64Linux.pageSize demandFuel
+        (refState aarch64Linux h bytes.get (top - LinuxEntry.stackExpand) top) with
+    | some (ending, o) => certify bytes o ending LinuxEntry.stackExpand demandFuel
+    | none => none
+  | .error _ => none
+
+/-- **The image's stack demand**: the window of the certificate its bytes determine
+(`certificateOf`), when `check` accepts it. -/
+def demand (bytes : LEBytes) : Option Nat :=
+  match certificateOf bytes with
+  | some cert => if check bytes cert then some cert.window else none
+  | none => none
+
+/-- **A demand is the window of a certificate `check` accepts**, the one the bytes determine. -/
+theorem demand_spec {bytes : LEBytes} {k : Nat} :
+    demand bytes = some k ↔
+      ∃ cert, certificateOf bytes = some cert ∧ check bytes cert = true ∧ cert.window = k := by
+  unfold demand
+  constructor
+  · intro h
+    split at h
+    · next cert hc =>
+      split at h
+      · next ok => cases h; exact ⟨cert, hc, ok, rfl⟩
+      · cases h
+    · cases h
+  · rintro ⟨cert, hc, ok, rfl⟩
+    rw [hc]
+    simp [ok]
+
+/-- The demand reads the bytes only through their length and `get`. -/
+theorem demand_congr {a b : LEBytes} (length : a.length = b.length) (get : a.get = b.get) :
+    demand a = demand b := by
+  unfold demand certificateOf certify check
+  rw [length, get]
+
+/-- **The image's stack demand**, from the file's exact bytes (`demand`). The registered
+aarch64-linux reference's demand (`ImageTheorem.aarch64LinuxReference`). Irreducible, so that
+elaboration compares it by name instead of running it; the kernel still evaluates it. -/
+@[irreducible] def stackDemand (file : ByteArray) : Option Nat := demand (LEBytes.ofByteArray file)
+
+/-- The demand of a file is that of any `LEBytes` reading the same bytes. -/
+theorem stackDemand_of_agree {file : ByteArray} {bytes : LEBytes}
+    (agree : ∀ i, file.data[i]? = bytes.get i) : stackDemand file = demand bytes := by
   unfold stackDemand
-  rw [dite_eq_left ex]
-  exact ⟨_, rfl, (Classical.choose_spec (exists_least ex.choose ex.choose_spec)).2 _
-    ⟨bytes, cert, agree, ok, rfl⟩⟩
+  have hget : (LEBytes.ofByteArray file).get = bytes.get :=
+    funext fun i => (LEBytes.get_ofByteArray file i).trans (agree i)
+  have hlen : (LEBytes.ofByteArray file).length = bytes.length := by
+    rw [← LEBytes.size_of_agree agree, ← LEBytes.size_of_agree fun i =>
+      (LEBytes.get_ofByteArray file i).symm]
+  exact demand_congr hlen hget
+
+/-- **A file's demand is the window of a certificate `check` accepts on its bytes.** -/
+theorem stackDemand_spec {file : ByteArray} {bytes : LEBytes} {k : Nat}
+    (agree : ∀ i, file.data[i]? = bytes.get i) (h : stackDemand file = some k) :
+    ∃ cert, certificateOf bytes = some cert ∧ check bytes cert = true ∧ cert.window = k :=
+  demand_spec.mp ((stackDemand_of_agree agree).symm.trans h)
 
 end Concrete.NativeImage.Arm64Check

@@ -19,9 +19,9 @@ open Backend LeanCompilerBackend.Verified
 `NativeImage.Arm64Process.process` (its own reader, loading rule and initial state, the vendored ISA
 step relation, Linux's observable behaviour); the decoder is the final-image checker's ELF reader
 under every arm64 profile, and the machine starts at the checker's entry state. The stack demand is
-the final-image checker's (`NativeImage.Arm64Check.stackDemand`): the least window of a certificate
-`Arm64Check.check` accepts for the exact image bytes, computed by the checker's own decoder over
-those bytes. `NativeImage.Arm64ProcessLink.covered` proves the process starts where the decoded
+the final-image checker's (`NativeImage.Arm64Check.stackDemand`, an executable function of the
+exact image bytes): the window of the certificate the checker computes from the bytes
+(`Arm64Check.certificateOf`), when `Arm64Check.check` accepts it (`Arm64Check.demand_spec`). `NativeImage.Arm64ProcessLink.covered` proves the process starts where the decoded
 machine does, for every decoded image and environment on an arm64 profile, so the two satisfy the
 same refinement contracts (`Arm64ProcessLink.prefixSafety_iff`, `maximalRefinement_iff`). It exists only at the
 aarch64-linux target (`_aarch64`): a profile of another target has no aarch64 reference, and so no

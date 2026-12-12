@@ -59,7 +59,8 @@ its execution policy, and `nativeReference .aarch64Linux` registers this process
 over the Slice 0 source semantics that `registered_refines` is stated against, whose trap names
 the structural diagnostic slot the compiler emits. Every image now has a stack demand the
 target's checker determines from its bytes (`TargetReference.stackDemand`; for aarch64-linux
-`Arm64Check.stackDemand`, the least window of a certificate `check` accepts), never chosen by a
+`Arm64Check.stackDemand`, the window of the certificate the checker computes from the bytes,
+`Arm64Check.certificateOf`, when `check` accepts it), never chosen by a
 claim's witness and never the profile's budget, which bounds it separately
 ([decision](docs/decisions.md#decided-2026-12-11-image-stack-demand)). Readiness
 (`LaunchReady`, `RunReady`) asks a launch for that demand everywhere it is used: the image claim,

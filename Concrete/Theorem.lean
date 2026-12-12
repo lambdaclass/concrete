@@ -214,8 +214,9 @@ structure ExecutionPolicy (Env : Type) where
 target and consumes the exact final image, including entry and relocation information.
 The machine starts from the decoded image and the actual launch environment. The stack demand is
 the number of bytes below the entry stack pointer the image's executions may use, determined from
-the exact image bytes by the target's image checker (for aarch64-linux, the least window of a
-certificate `Arm64Check.check` accepts, `Arm64Check.stackDemand`), never chosen by a claim's
+the exact image bytes by the target's image checker (for aarch64-linux `Arm64Check.stackDemand`,
+the window of the certificate the checker computes from the bytes, when `Arm64Check.check` accepts
+it), never chosen by a claim's
 witness; `none` when the checker establishes no demand for the bytes. -/
 structure TargetReference (Env : Type) (_target : LCB.Target) where
   process : Semantics (ByteArray × Env)

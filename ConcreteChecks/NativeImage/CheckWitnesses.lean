@@ -311,6 +311,33 @@ theorem answerLlvm_checked : check aarch64Linux_answer_llvm answerLlvmCert = tru
 theorem trapLcb_checked : check aarch64Linux_trap_lcb trapLcbCert = true := by decide +kernel
 theorem trapLlvm_checked : check aarch64Linux_trap_llvm trapLlvmCert = true := by decide +kernel
 
+/-! ## The certificates and demands the bytes determine
+
+`certificateOf` computes each image's certificate from its bytes alone (the ending and observation
+its reference run reaches, then `certify`): the kernel shows it is the pinned one (`*_derived`), so
+each image's stack demand (`demand`, the window of that certificate when `check` accepts it) is the
+pinned window (`*_demand`, through `demand_spec` and `*_checked`). As for `certify`, the kernel
+checks the pinned literal rather than `certificateOf`'s unevaluated result, whose fields it would
+recompute at every lookup. -/
+
+theorem answerLcb_derived : certificateOf aarch64Linux_answer_lcb = some answerLcbCert := by
+  decide +kernel
+theorem answerLlvm_derived : certificateOf aarch64Linux_answer_llvm = some answerLlvmCert := by
+  decide +kernel
+theorem trapLcb_derived : certificateOf aarch64Linux_trap_lcb = some trapLcbCert := by
+  decide +kernel
+theorem trapLlvm_derived : certificateOf aarch64Linux_trap_llvm = some trapLlvmCert := by
+  decide +kernel
+
+theorem answerLcb_demand : demand aarch64Linux_answer_lcb = some 64 :=
+  demand_spec.mpr ⟨_, answerLcb_derived, answerLcb_checked, rfl⟩
+theorem answerLlvm_demand : demand aarch64Linux_answer_llvm = some 32 :=
+  demand_spec.mpr ⟨_, answerLlvm_derived, answerLlvm_checked, rfl⟩
+theorem trapLcb_demand : demand aarch64Linux_trap_lcb = some 400 :=
+  demand_spec.mpr ⟨_, trapLcb_derived, trapLcb_checked, rfl⟩
+theorem trapLlvm_demand : demand aarch64Linux_trap_llvm = some 96 :=
+  demand_spec.mpr ⟨_, trapLlvm_derived, trapLlvm_checked, rfl⟩
+
 /-- What `check_sound` gives for an accepted image. -/
 def Runs (bytes : LEBytes) (cert : Certificate) : Prop :=
   ∀ p ∈ arm64Profiles, ∃ h, parseWith p bytes.length (readLEFrom bytes.get) = .ok h ∧
@@ -473,6 +500,10 @@ theorem svc_certified :
 follows (`svc_certified`), so they are not what is refused: the run stops in the unmodeled-syscall
 exception at the planted call, which no expected observation has. -/
 theorem planted_svc_refused : check svcImage svcCert = false := by decide +kernel
+
+/-- **The planted-`svc` image has no stack demand**: its reference run stops in an exception, not
+an exit, so the bytes determine no certificate (`certificateOf`). -/
+theorem svc_no_demand : demand svcImage = none := by decide +kernel
 
 /-- The same image, with the original certificate's rows but `svc` listed at `plantAddr`. -/
 theorem planted_svc_listed_refused :

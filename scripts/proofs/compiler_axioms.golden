@@ -6786,7 +6786,8 @@ Concrete.NativeImage.Arm64Check.checkWith_sound._proof_1_5	Quot.sound propext
 Concrete.NativeImage.Arm64Check.checkWith_sound._proof_1_6	Quot.sound propext
 Concrete.NativeImage.Arm64Check.check_entry	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Check.check_sound	Classical.choice Quot.sound propext
-Concrete.NativeImage.Arm64Check.exists_least	Classical.choice Quot.sound propext
+Concrete.NativeImage.Arm64Check.demand_congr	Classical.choice Quot.sound propext
+Concrete.NativeImage.Arm64Check.demand_spec	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Check.exitOk._sparseCasesOn_1.else_eq	propext
 Concrete.NativeImage.Arm64Check.exitOk_sound	propext	+1 simp auxiliaries
 Concrete.NativeImage.Arm64Check.instDecidableEqCertificate.decEq._proof_1	
@@ -6803,8 +6804,7 @@ Concrete.NativeImage.Arm64Check.instDecidableEqEnding.decEq._proof_5
 Concrete.NativeImage.Arm64Check.noAbort	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Check.runOk.eq_1	Quot.sound propext
 Concrete.NativeImage.Arm64Check.runOk_sound	Quot.sound propext
-Concrete.NativeImage.Arm64Check.stackDemand._proof_1	Classical.choice Quot.sound propext
-Concrete.NativeImage.Arm64Check.stackDemand_le	Classical.choice Quot.sound propext
+Concrete.NativeImage.Arm64Check.stackDemand_of_agree	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Check.stackDemand_spec	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Check.stop_sound	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Check.streamsOk.eq_1	propext
@@ -6825,7 +6825,6 @@ Concrete.NativeImage.Arm64Claim.imageCorrect._proof_1_9	Quot.sound propext
 Concrete.NativeImage.Arm64Claim.map_ofNat_toBitVec	Quot.sound propext
 Concrete.NativeImage.Arm64Claim.policy_parsed	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Claim.readLE_agree	Quot.sound
-Concrete.NativeImage.Arm64Claim.reads_of_accepted	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Claim.reads_stderr	propext
 Concrete.NativeImage.Arm64Claim.ready_steps	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Claim.returnWords_of_simulation	Classical.choice Quot.sound propext
@@ -15611,6 +15610,8 @@ _private.Concrete.Native.Trace.0.Except.map.match_1.eq_1
 _private.Concrete.Native.Trace.0.Except.map.match_1.eq_2	
 _private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.check.match_1.eq_1	
 _private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.check.match_1.eq_2	
+_private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.demand.match_1.eq_1	
+_private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.demand.match_1.eq_2	
 _private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.exitOk.match_1.eq_1	propext
 _private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.exitOk.match_1.eq_2	propext
 _private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.instReprEnding.repr.match_1.eq_1	

@@ -24,8 +24,9 @@ and in particular on the production profile, whose bound is `Driver.productionIm
 - `RunReadyAt` at the certificate's window is inhabited: the fixture launch
   (`CheckWitnesses.launchFor`) on each arm64 profile, with stderr ready, is ready (`answerLcb_ready`
   and the three others, from `CheckWitnesses.InhabitedAll`). The claim is stated at the image's
-  stack demand (`Arm64Check.stackDemand`), which the certificate's window bounds, so that launch is
-  ready at the demand too. Readiness asks Linux for the demand, not for the profile's 8 MiB bound,
+  stack demand (`Arm64Check.stackDemand`), which is that certificate's window: the certificate is the
+  one the bytes determine (`CheckWitnesses.answerLcb_derived` and the three others), and the kernel
+  evaluates each file's demand (`answerLcb_stackDemand` and the three others). Readiness asks Linux for the demand, not for the profile's 8 MiB bound,
   which no launch's initial stack mapping provides; the bound only bounds the demand.
 
 Through the registry: each claim replays through `nativeReference` on the production profile
@@ -37,10 +38,11 @@ decoded-process image premises (`ImagePremises.decoder`, `decodedExecution`, `de
 `answerLcb_decodedPremises`).
 
 **Controls.**
-- `answerLcb_demand_pos`: the `answer` LCB image's demand is positive: a certificate accepted at a
-  zero window would make the starved launch (`CheckWitnesses.starvedLaunch`), which is admitted and
+- `answerLcb_window_pos`: `check` accepts no certificate for the `answer` LCB image at a zero window:
+  one would make the starved launch (`CheckWitnesses.starvedLaunch`), which is admitted and
   provisions no stack below the stack pointer, run safely, but it faults
-  (`CheckWitnesses.starved_faults`).
+  (`CheckWitnesses.starved_faults`). So its demand is positive (`answerLcb_demand_pos`) whatever
+  value the kernel computes for it.
 - `provedStack_refused`: the proved-stack claim fails for these models: the starved launch does
   not provide the positive demand (`provedStack_unavailable`). Stack provisioning stays the residual
   premise `P_stack_provision`.
@@ -143,6 +145,25 @@ theorem trapLlvm_ready {profile : Concrete.ImageTheorem.Profile} {aarch64 : prof
       ⟨p, launchFor p trapName, RunControls.vdso0, true⟩ trapLlvmCert.window :=
   ready_of trapLlvm_inhabited views
 
+/-! ## The demands
+
+Each file's stack demand (`Arm64Check.stackDemand`, the registered reference's), evaluated by the
+kernel on the bytes it reads (`Arm64Check.stackDemand_of_agree`, `CheckWitnesses.answerLcb_demand`
+and the three others), and by compiled code on the files themselves (`#eval`). -/
+
+theorem answerLcb_stackDemand : Arm64Check.stackDemand answerLcbFile = some 64 :=
+  (Arm64Check.stackDemand_of_agree (bytesOf_agree _)).trans answerLcb_demand
+theorem answerLlvm_stackDemand : Arm64Check.stackDemand answerLlvmFile = some 32 :=
+  (Arm64Check.stackDemand_of_agree (bytesOf_agree _)).trans answerLlvm_demand
+theorem trapLcb_stackDemand : Arm64Check.stackDemand trapLcbFile = some 400 :=
+  (Arm64Check.stackDemand_of_agree (bytesOf_agree _)).trans trapLcb_demand
+theorem trapLlvm_stackDemand : Arm64Check.stackDemand trapLlvmFile = some 96 :=
+  (Arm64Check.stackDemand_of_agree (bytesOf_agree _)).trans trapLlvm_demand
+
+/-- info: [some 64, some 32, some 400, some 96] -/
+#guard_msgs in
+#eval [answerLcbFile, answerLlvmFile, trapLcbFile, trapLlvmFile].map Arm64Check.stackDemand
+
 /-! ## The claims -/
 
 section Claims
@@ -152,25 +173,25 @@ variable {profile : Concrete.ImageTheorem.Profile} {aarch64 : profile.target = .
 theorem answerLcb_claim (window : answerLcbCert.window ≤ profile.maxImageStackBytes) :
     ImageClaim.conditionalStack.proposition (aarch64LinuxPolicy.models views) answerInput.project
       answerProgram answerLcbFile :=
-  imageClaim answerLcb_checked (bytesOf_agree _) views window answer_observes answer_reads
+  imageClaim answerLcb_derived answerLcb_checked (bytesOf_agree _) views window answer_observes answer_reads
     ⟨_, answerLcb_ready views _ (List.mem_cons_self ..)⟩
 
 theorem answerLlvm_claim (window : answerLlvmCert.window ≤ profile.maxImageStackBytes) :
     ImageClaim.conditionalStack.proposition (aarch64LinuxPolicy.models views) answerInput.project
       answerProgram answerLlvmFile :=
-  imageClaim answerLlvm_checked (bytesOf_agree _) views window answer_observes answer_reads
+  imageClaim answerLlvm_derived answerLlvm_checked (bytesOf_agree _) views window answer_observes answer_reads
     ⟨_, answerLlvm_ready views _ (List.mem_cons_self ..)⟩
 
 theorem trapLcb_claim (window : trapLcbCert.window ≤ profile.maxImageStackBytes) :
     ImageClaim.conditionalStack.proposition (aarch64LinuxPolicy.models views) trapInput.project
       trapProgram trapLcbFile :=
-  imageClaim trapLcb_checked (bytesOf_agree _) views window trap_observes trap_reads
+  imageClaim trapLcb_derived trapLcb_checked (bytesOf_agree _) views window trap_observes trap_reads
     ⟨_, trapLcb_ready views _ (List.mem_cons_self ..)⟩
 
 theorem trapLlvm_claim (window : trapLlvmCert.window ≤ profile.maxImageStackBytes) :
     ImageClaim.conditionalStack.proposition (aarch64LinuxPolicy.models views) trapInput.project
       trapProgram trapLlvmFile :=
-  imageClaim trapLlvm_checked (bytesOf_agree _) views window trap_observes trap_reads
+  imageClaim trapLlvm_derived trapLlvm_checked (bytesOf_agree _) views window trap_observes trap_reads
     ⟨_, trapLlvm_ready views _ (List.mem_cons_self ..)⟩
 
 end Claims
@@ -277,8 +298,7 @@ theorem otherTarget_refused (claim : ImageClaim) (project : ConcreteSpec.Core.So
   fun ⟨_, registered, _⟩ => by cases registered
 
 /-- **The proved-stack claim is unavailable**: an admitted launch (the starved one) provisions no
-stack below the stack pointer, so no positive demand is provided by every admitted launch; and at a
-zero demand the image is not correct (`zeroDemand_incorrect`). -/
+stack below the stack pointer, so no positive demand is provided by every admitted launch. -/
 theorem provedStack_unavailable {profile : Concrete.ImageTheorem.Profile} {aarch64 : profile.target = .aarch64Linux} (views : Models profile aarch64)
     {stack : Nat} (positive : 0 < stack) :
     ¬ ∀ env, (aarch64LinuxPolicy.models views).launchAdmitted answerLcbFile env →
@@ -299,16 +319,16 @@ theorem provedStack_unavailable {profile : Concrete.ImageTheorem.Profile} {aarch
     omega
   · cases hs
 
-/-- **The `answer` LCB image needs stack**: its demand (`Arm64Check.stackDemand`) is positive. A
-certificate `check` accepted at a zero window would make every admitted launch that provides no
-stack run as the certificate claims (`Arm64Claim.runs`), safely; but the starved launch is admitted,
-provides no stack below the stack pointer, and an execution of it under the launch premise faults
-at the first store below the stack pointer (`CheckWitnesses.starved_faults`). -/
-theorem answerLcb_demand_pos {k : Nat} (demand : Arm64Check.stackDemand answerLcbFile = some k) :
-    0 < k := by
-  obtain ⟨⟨bytes, cert, agree, ok, hw⟩, -⟩ := Arm64Check.stackDemand_spec demand
+/-- **The `answer` LCB image needs stack**: `check` accepts no certificate for it at a zero window.
+One would make every admitted launch that provides no stack run as the certificate claims
+(`Arm64Claim.runs`), safely; but the starved launch is admitted, provides no stack below the stack
+pointer, and an execution of it under the launch premise faults at the first store below the stack
+pointer (`CheckWitnesses.starved_faults`). -/
+theorem answerLcb_window_pos {cert : Certificate}
+    (ok : Arm64Check.check aarch64Linux_answer_lcb cert = true) : 0 < cert.window := by
+  have agree : ∀ i, answerLcbFile.data[i]? = aarch64Linux_answer_lcb.get i := bytesOf_agree _
   apply Nat.pos_of_ne_zero
-  rintro rfl
+  intro hw
   have hs := starved_launch
   split at hs
   · next h hparse =>
@@ -348,6 +368,13 @@ theorem answerLcb_demand_pos {k : Nat} (demand : Arm64Check.stackDemand answerLc
     exact (safe_of_runs hr (steps_machine (ready_steps hrun))).1 msg hmsg
   · cases hs
 
+/-- **The `answer` LCB image's demand is positive**: it is a window `check` accepts
+(`Arm64Check.stackDemand_spec`, `answerLcb_window_pos`). -/
+theorem answerLcb_demand_pos {k : Nat} (demand : Arm64Check.stackDemand answerLcbFile = some k) :
+    0 < k := by
+  obtain ⟨cert, -, ok, rfl⟩ := Arm64Check.stackDemand_spec (bytesOf_agree _) demand
+  exact answerLcb_window_pos ok
+
 /-- **The proved-stack claim fails for the checked `answer` image**: its demand is positive
 (`answerLcb_demand_pos`) and the starved launch is admitted without providing it
 (`provedStack_unavailable`). -/
@@ -377,13 +404,11 @@ def zeroProvisioningPolicy : ExecutionPolicy Env :=
   { provisioningPolicy answerLcbCert.window with stackAdequate := fun _ _ _ stack => stack = 0 }
 
 /-- **Positive**: when every admitted launch provisions the certificate's window, the `answer` LCB
-image's stack is adequate (`ImageStackAdequate`) on the production profile: the window bounds its
-demand (`Arm64Check.stackDemand_le`). -/
+image's stack is adequate (`ImageStackAdequate`) on the production profile: the window is its
+demand (`answerLcb_stackDemand`). -/
 theorem provisioned_stackAdequate (views : Models productionProfile rfl) :
-    ImageStackAdequate ((provisioningPolicy answerLcbCert.window).models views) answerLcbFile := by
-  obtain ⟨stack, demand, le⟩ := Arm64Check.stackDemand_le (bytesOf_agree _) answerLcb_checked
-  exact ⟨stack, demand, Nat.le_trans le (by decide), fun env admitted =>
-    aarch64LinuxPolicy_stackMonotone productionProfile answerLcbFile env le admitted.2⟩
+    ImageStackAdequate ((provisioningPolicy answerLcbCert.window).models views) answerLcbFile :=
+  ⟨_, answerLcb_stackDemand, by decide, fun _ admitted => admitted.2⟩
 
 /-- **A starved launch refutes `ImageStackAdequate`**: the registered policy admits the starved
 launch, which provisions no stack, and the image's demand is positive. The policy differs from

@@ -141,7 +141,7 @@ def image : ExternalPremise → ImagePremise
     ⟨"P_image_stack", .environment, "R-0754 (aarch64-linux) / R-0505 (later targets)",
     [.declaration `Concrete.ImageTheorem.ImageStackAdequate, .declaration `Concrete.ImageTheorem.LaunchReady,
       .declaration `Concrete.ImageTheorem.TargetReference.stackDemand],
-    "the exact image's stack demand, which the target's checker determines from the image bytes (Concrete.ImageTheorem.TargetReference.stackDemand; for aarch64-linux the least window of a certificate the final-image checker accepts), is within its target profile's byte bound and every admitted launch of the image provides it; readiness (LaunchReady, RunReady) asks each launch for that demand, and the proved-stack replay establishes the premise for all admitted launches", none⟩⟩
+    "the exact image's stack demand, which the target's checker determines from the image bytes (Concrete.ImageTheorem.TargetReference.stackDemand; for aarch64-linux the window of the certificate the final-image checker computes from the bytes, when it accepts that certificate), is within its target profile's byte bound and every admitted launch of the image provides it; readiness (LaunchReady, RunReady) asks each launch for that demand, and the proved-stack replay establishes the premise for all admitted launches", none⟩⟩
   | .stackProvision => ⟨"stack provisioning", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_stack_provision", .environment, "Continuing environment premise",
     [.declaration `Concrete.NativeImage.LinuxEntry.StackProvision,

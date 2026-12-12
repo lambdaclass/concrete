@@ -28,9 +28,14 @@ so its native guarantees applied to no launch.
 
 1. The stack demand of an image is the window its certificate proves, determined by the target's
    checker from the exact image bytes, never a number a claim's witness chooses and never the
-   profile's budget. For aarch64-linux it is `Arm64Check.stackDemand`: the least window of a
-   certificate `Arm64Check.check` accepts for the bytes (none if it accepts none). The target
-   reference carries it (`ImageTheorem.TargetReference.stackDemand`).
+   profile's budget. For aarch64-linux it is `Arm64Check.stackDemand`, an executable function of
+   the bytes: the window of the certificate the checker computes from them
+   (`Arm64Check.certificateOf`: the reference run's ending and observation, then `certify`), when
+   `Arm64Check.check` accepts that certificate, and none otherwise (`Arm64Check.demand_spec`).
+   Round 4 specified it as the least accepted window, chosen classically; round 5 replaced that by
+   the computed window, which the kernel evaluates on each image (coordinator, round-5 brief item
+   1). That the computed window is the least `check` accepts is not proved. The target reference
+   carries it (`ImageTheorem.TargetReference.stackDemand`).
 2. Readiness requires the launch to provide that demand below the final stack pointer
    (`ImageTheorem.LaunchReady`, `ImageTheorem.RunReady`); the part the binary cannot determine is
    the residual environment premise `P_stack_provision`. This applies everywhere readiness is used:
