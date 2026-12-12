@@ -6828,6 +6828,7 @@ Concrete.NativeImage.Arm64Claim.policy_parsed	Classical.choice Quot.sound propex
 Concrete.NativeImage.Arm64Claim.readLE_agree	Quot.sound
 Concrete.NativeImage.Arm64Claim.reads_stderr	propext
 Concrete.NativeImage.Arm64Claim.ready_steps	Classical.choice Quot.sound propext
+Concrete.NativeImage.Arm64Claim.returnSite_of_agree	Quot.sound propext
 Concrete.NativeImage.Arm64Claim.returnWords_of_simulation	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Claim.runReady_of_parsed	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Claim.runs	Classical.choice Quot.sound propext

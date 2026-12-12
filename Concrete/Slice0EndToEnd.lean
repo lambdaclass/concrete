@@ -215,10 +215,10 @@ the diagnostic table its runtime renders, a table with one line per trap-table e
 (`registered_runtimeMatches`, derived from the run, and `RuntimeMatches.length`). It comes from the
 target safety of `registered_refines`: a state at which the body returns does not step, so it is
 safe only if the runtime convention projects its word. `Arm64Claim.returnWords_of_simulation`
-carries it to the native image's `w0` at every return into `main`, given the body simulation
-relating the image's `concrete_body` to the LCB body (`Arm64Claim.BodySimulation`, owed by
-milestone 3); for an image the final-image checker accepts, `Arm64Check.noAbort` already excludes
-`abort`. -/
+carries it to the native image's `w0` at every return into `main` at the image's own return site
+(`Arm64Claim.ImageReturnWords`, for the image the registered build links from the output), given
+the body simulation relating the image's `concrete_body` to the LCB body
+(`Arm64Claim.BodySimulation`, owed by milestone 3). -/
 
 open LeanCompilerBackend.Verified in
 /-- A safe LCB execution returns, at every reachable return of its body, a word below 256 or one

@@ -82,8 +82,13 @@ another source is refused.
 `Slice0EndToEnd.registered_returnWords` proves that every reachable return of a registered LCB
 output's body returns a success word or an index into the diagnostic table its runtime renders
 (the rendering is derived from the run, `registered_runtimeMatches`).
-`Arm64Claim.returnWords_of_simulation` carries this to the native image's returned word at every
-return into `main`, given a body simulation (`Arm64Claim.BodySimulation`) that is not proved yet;
-without it, the image's returned word is known valid only for checked images (`noAbort`). The fidelity of the process specification to a real Linux process is the
+At the image, the obligation is stated as `Arm64Claim.ImageReturnWords`: for the image a registered
+build links from the output (which lowers and links the rendered table), the return site into
+`main` computed from the image's bytes (`Arm64Claim.returnSite`) exists, every run-ready launch
+reaches it, and no return there carries a word outside the table.
+`Arm64Claim.returnWords_of_simulation` gives it from a body simulation at that site
+(`Arm64Claim.BodySimulation`), which is not proved yet (milestone 3). On the committed LCB images
+the kernel computes the site and a run-ready launch reaches it. `noAbort` (no reachable UDF word in
+a checked image) says nothing of the returned word. The fidelity of the process specification to a real Linux process is the
 residual premise `P_process_fidelity`. `concrete build` does not run the checker, so no build's
 receipt is image-validated yet.

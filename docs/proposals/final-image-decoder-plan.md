@@ -472,13 +472,21 @@ Owed by the next round: items 2 and 3 of round 5's list, steps 1 to 5 above, and
    `Chain.route_runtimeMatches`) and that at every reachable return of the output's body the
    returned value is a word below 256 or one whose offset from 256 indexes that table, from the
    target safety of `registered_refines` (`returnWord_of_safe`, `RuntimeMatches.length`). At the
-   image, `Arm64Claim.returnWords_of_simulation` carries it to `w0` at every return into `main`
-   (`Arm64Claim.ReturnWords`), given the body simulation `Arm64Claim.BodySimulation`: every return
-   into `main` matched by a reachable return of the LCB body with the same word. The simulation
-   is not proved: the image's bytes come from the assembler and linker, which the theorem names as
-   opaque tools (`NativeTools`), and no relation between the native `concrete_body` and the LCB
-   body exists yet. It is owed by milestone 3. For an image the checker accepts, `noAbort` shows
-   no execution reaches a UDF word, without the simulation.
+   image, the obligation is stated as `Arm64Claim.ImageReturnWords`, for the image the registered
+   build links from the output (`Premises.RegistryLCBHandoffs`, which lowers and links the table
+   `output.runtimeInput` renders): the image's return site into `main`, computed from its bytes
+   (`Arm64Claim.returnSite`: the address after `main`'s first call), exists; every run-ready launch
+   reaches it (`Arm64Claim.Reaches`); and at every return there of a launch-ready execution `w0` is
+   below 256 or indexes that table (`Arm64Claim.ReturnWords`).
+   `Arm64Claim.returnWords_of_simulation` gives it from the body simulation
+   `Arm64Claim.BodySimulation` at the image's return site: the site reached, and every return there
+   matched by a reachable return of the LCB body with the same word. The simulation is not proved:
+   the image's bytes come from the assembler and linker, which the theorem names as opaque tools
+   (`NativeTools`), and no relation between the native `concrete_body` and the LCB body exists yet.
+   It is owed by milestone 3. On the committed LCB images the kernel computes the return site and a
+   run-ready launch reaches it (`ImageClaims.answerLcb_site_reached`, `trapLcb_site_reached`). For
+   an image the checker accepts, `noAbort` shows no execution reaches a UDF word; that says nothing
+   of the returned word.
 3. **Step 5: the process specification and its registration**
    ([2026-12-11 ruling A](../decisions.md#decided-2026-12-11-image-process-spec-and-stack-provision)).
    `Concrete/NativeImage/Arm64Process.lean` states the aarch64-linux process from the image's bytes
@@ -537,9 +545,10 @@ Owed by the next round: items 2 and 3 of round 5's list, steps 1 to 5 above, and
 
 ### Milestone 3
 
-- **Per-program O-IW at the image**: prove `Arm64Claim.BodySimulation` for every image built from a
-  registered output (finding 2); `Arm64Claim.returnWords_of_simulation` then gives
-  `Arm64Claim.ReturnWords` against the rendered diagnostic table.
+- **Per-program O-IW at the image**: prove, for every image a registered build links from a
+  registered output (`Premises.RegistryLCBHandoffs`), that the image has a return site
+  (`Arm64Claim.returnSite`) and `Arm64Claim.BodySimulation` holds there (finding 2);
+  `Arm64Claim.returnWords_of_simulation` then gives `Arm64Claim.ImageReturnWords`.
 - **LLVM image equivalence (done-when (4), LLVM half).** Both images are checked by `check` with
   their own certificates, so each has its own `RunsRefine`; what is owed is that the LLVM image
   gets every conclusion the LCB image gets for every input, not only the one fixed input of

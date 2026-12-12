@@ -57,6 +57,11 @@ decoded-process image premises (`ImagePremises.decoder`, `decodedExecution`, `de
 - `answer_not_trap`: the `answer` certificate's observation does not read as the `trap` source's, so
   neither image claims the other program.
 - `otherTarget_refused`: no claim replays on an x86_64-linux profile, which has no reference.
+
+**O-IW at the image, not vacuous.** The kernel computes each image's return site into `main` from
+its bytes (`answerLcb_returnSite` and the three others), and for the two LCB images a run-ready
+launch reaches it (`answerLcb_site_reached`, `trapLcb_site_reached`), so the reachability conjunct of
+`Arm64Claim.ImageReturnWords` holds of the sites the statement is at.
 -/
 
 namespace ConcreteChecks.NativeImage.ImageClaims
@@ -319,6 +324,29 @@ theorem provedStack_unavailable {profile : Concrete.ImageTheorem.Profile} {aarch
     omega
   · cases hs
 
+/-- **A fixture launch starts where the process does**: for a file the checker accepts, the entry
+state `RunControls.Launched` runs from is the process's initial state at that launch on the 4 KiB
+profile (`Arm64ProcessLink.covered`). -/
+theorem launched_initial {bytes : LEBytes} {cert : Certificate}
+    (ok : Arm64Check.check bytes cert = true) {file : ByteArray}
+    (agree : ∀ i, file.data[i]? = bytes.get i) {img : Elf64.Image}
+    (himg : parse aarch64Linux file = .ok img) (l : Launch) (ready : Bool) :
+    ofEntry (launch img .aarch64 l) RunControls.vdso0 =
+      Arm64Process.initialState file ⟨aarch64Linux, l, RunControls.vdso0, ready⟩ := by
+  obtain ⟨h, hparse, -⟩ := Arm64Check.check_sound bytes cert ok aarch64Linux (List.mem_cons_self ..)
+  have hfile : parseWith aarch64Linux file.size (readLE file) = .ok h := by
+    rw [LEBytes.size_of_agree agree, readLE_agree agree, hparse]
+  rw [Arm64ProcessLink.covered (List.mem_cons_self ..) (decode_of_check ok agree)]
+  unfold parse at himg
+  rw [hfile] at himg
+  have same : (⟨file, aarch64Linux, h⟩ : Elf64.Image) = img := Except.ok.inj himg
+  subst same
+  rw [decode_of_check ok agree]
+  show _ = match parseWith aarch64Linux file.size (readLE file) with
+    | .ok h => _ | .error _ => _
+  rw [hfile]
+  rfl
+
 /-- **The `answer` LCB image needs stack**: `check` accepts no certificate for it at a zero window.
 One would make every admitted launch that provides no stack run as the certificate claims
 (`Arm64Claim.runs`), safely; but the starved launch is admitted, provides no stack below the stack
@@ -354,16 +382,9 @@ theorem answerLcb_window_pos {cert : Certificate}
     obtain ⟨img, himg, -, -, -, n, u, hrun, -, ⟨msg, hmsg⟩, -⟩ :=
       starved_faults answerLcbFile (bytesOf_agree _)
     have hstart : ofEntry (launch img .aarch64 starvedLaunch) RunControls.vdso0 =
-        Arm64ProcessLink.decodedInitial (Arm64ProcessLink.decode answerLcbFile, env) := by
-      unfold parse at himg
-      rw [hfile] at himg
-      have same : (⟨answerLcbFile, aarch64Linux, h⟩ : Elf64.Image) = img := Except.ok.inj himg
-      subst same
-      rw [decode_of_check ok agree]
-      show _ = match parseWith env.profile answerLcbFile.size (readLE answerLcbFile) with
-        | .ok h => _ | .error _ => _
-      rw [hfile]
-      rfl
+        Arm64ProcessLink.decodedInitial (Arm64ProcessLink.decode answerLcbFile, env) :=
+      (launched_initial ok agree himg _ true).trans
+        (Arm64ProcessLink.covered (List.mem_cons_self ..) (decode_of_check ok agree))
     rw [hstart] at hrun
     exact (safe_of_runs hr (steps_machine (ready_steps hrun))).1 msg hmsg
   · cases hs
@@ -445,5 +466,61 @@ theorem suppressed_admission_refused {profile : Concrete.ImageTheorem.Profile} {
 /-- **The `answer` certificate does not read as the `trap` source's observation.** -/
 theorem answer_not_trap : ¬ Reads answerObs.status answerObs.stderr trapObservation := by
   decide +kernel
+
+/-! ## O-IW at the image: the return site and its reachability
+
+The return site `ImageReturnWords` is stated at is computed from each image's bytes
+(`Arm64Claim.returnSite`; the kernel evaluates it on the bytes each file reads,
+`Arm64Claim.returnSite_of_agree`), and for the two LCB images, whose O-IW milestone 3 proves, a
+run-ready launch reaches it: an execution of the fixture launch under the launch premise
+(`Arm64Run.runTo_ready` on the kernel-evaluated run) reaches a running state there. So the
+reachability conjunct (`Arm64Claim.Reaches`) is not satisfied only by an unreachable address. -/
+
+/-- A running state at `ret`. -/
+def atSite (ret : BitVec 64) (s : Arm64.State) : Bool :=
+  decide (s.status = .Running) && decide (s.pc = ret)
+
+/-- A run-ready launch of a checked image reaches `ret`, from a kernel-evaluated run of the fixture
+launch on the 4 KiB profile to a running state there. -/
+theorem reached_of {bytes : LEBytes} {cert : Certificate} {name : List UInt8} {ret : BitVec 64}
+    (ok : Arm64Check.check bytes cert = true) (hi : InhabitedAll bytes cert name)
+    (demand : Arm64Check.demand bytes = some cert.window)
+    (decided : RunControls.launched bytes (launchFor aarch64Linux name)
+      (fun s₀ => (Arm64Run.runTo RunControls.page .full (atSite ret) RunControls.bound s₀).isSome) = true)
+    (views : Models productionProfile rfl) :
+    ∃ env, RunReady (aarch64LinuxPolicy.models views) (bytesOf bytes) env ∧
+      ∃ q, Arm64Process.process.finite (bytesOf bytes, env) q ∧ q.status = .Running ∧ q.pc = ret := by
+  have reached := RunControls.launched_sound (P := fun s₀ => ∃ n u,
+      Arm64Run.ReadyRun RunControls.page n s₀ u ∧ atSite ret u = true) (fun s₀ h => by
+    obtain ⟨u, hu⟩ := Option.isSome_iff_exists.mp h
+    exact (fun ⟨n, hr, hs⟩ => ⟨n, u, hr, hs⟩) (Arm64Run.runTo_ready rfl hu)) decided
+  obtain ⟨img, himg, -, -, -, n, u, hr, hs⟩ := reached (bytesOf bytes) (bytesOf_agree _)
+  simp only [atSite, Bool.and_eq_true, decide_eq_true_eq] at hs
+  refine ⟨_, (runReady_iff ((Arm64Check.stackDemand_of_agree (bytesOf_agree _)).trans demand)).mpr
+      (ready_of hi views aarch64Linux (List.mem_cons_self ..)), u,
+    ⟨_, launched_initial ok (bytesOf_agree _) himg _ true, ready_steps hr⟩, hs.1, hs.2⟩
+
+theorem answerLcb_returnSite : returnSite answerLcbFile = some 2163356#64 :=
+  (returnSite_of_agree (bytesOf_agree _)).trans (by decide +kernel)
+theorem answerLlvm_returnSite : returnSite answerLlvmFile = some 2163256#64 :=
+  (returnSite_of_agree (bytesOf_agree _)).trans (by decide +kernel)
+theorem trapLcb_returnSite : returnSite trapLcbFile = some 2164028#64 :=
+  (returnSite_of_agree (bytesOf_agree _)).trans (by decide +kernel)
+theorem trapLlvm_returnSite : returnSite trapLlvmFile = some 2163724#64 :=
+  (returnSite_of_agree (bytesOf_agree _)).trans (by decide +kernel)
+
+/-- **The `answer` LCB image's return site is reached** by a run-ready launch. -/
+theorem answerLcb_site_reached (views : Models productionProfile rfl) :
+    ∃ env, RunReady (aarch64LinuxPolicy.models views) answerLcbFile env ∧
+      ∃ q, Arm64Process.process.finite (answerLcbFile, env) q ∧ q.status = .Running ∧
+        q.pc = 2163356#64 :=
+  reached_of answerLcb_checked answerLcb_inhabited answerLcb_demand (by decide +kernel) views
+
+/-- **The `trap` LCB image's return site is reached** by a run-ready launch. -/
+theorem trapLcb_site_reached (views : Models productionProfile rfl) :
+    ∃ env, RunReady (aarch64LinuxPolicy.models views) trapLcbFile env ∧
+      ∃ q, Arm64Process.process.finite (trapLcbFile, env) q ∧ q.status = .Running ∧
+        q.pc = 2164028#64 :=
+  reached_of trapLcb_checked trapLcb_inhabited trapLcb_demand (by decide +kernel) views
 
 end ConcreteChecks.NativeImage.ImageClaims
