@@ -30,6 +30,7 @@ from mutant_build import (HarnessError, Measurement, Variant, build_variants, co
 # (mutant_build.configure: the largest is the declared peak, the most threads the thread cap).
 MEASUREMENTS = [
     Measurement(1638, 1, "x86-64 Linux, CI run 46934101647"),
+    Measurement(1818, 1, "x86-64 Linux, CI run 48915650431 (refusal shard 1 of 2)"),
 ]
 
 
