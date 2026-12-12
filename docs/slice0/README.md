@@ -46,20 +46,50 @@ files and the executable.
 
 `concrete verify OUTPUT-DIRECTORY SOURCE.con` replays a publication offline.
 Run it from the project root, in the development shell, with the `concrete`
-executable that built the directory: the receipt records that executable's
-digest, and the target and tool policy come from the shell. The directory must
-hold exactly the files `concrete build` publishes for the backends whose
-receipts it holds. For each such backend, the command reads the published files
-and has the Lean kernel check the declaration
-`Concrete.Native.Verify.lcb p = true` (or `Concrete.Native.Verify.llvm p = true`).
-Here `p` is what it read, given to the kernel as literals. The kernel evaluates
-the term itself: it reruns the registered compiler on the source and hashes the
-published files. It takes no result from the compiled executable, except the
-digests of the native objects, link inputs and executable.
+executable that built the directory. The receipt records that executable's
+digest and the digest of the compiler library it imports. The target and tool
+policy come from the shell.
 
-When the kernel accepts, the command prints the declaration it checked, its time
-and heartbeats, and the budget, and exits 0. An accepted LCB declaration
-establishes `Concrete.Native.Verify.lcb_check`, `lcb_reads` and `lcb_carriers`:
+The command selects the source's build itself. The directory must hold exactly
+the files `concrete build` publishes for the backends whose receipts it holds.
+It reads each file once, within a bound:
+
+* a receipt or certificate longer than the record limits is refused;
+* a text file over 1 MiB, or an object or executable over 1 GiB, leaves the run
+  incomplete.
+
+It then computes its library identity: its executable's digest, and the digest
+of a manifest of the `.olean` files it imports, each with its SHA-256. It finds
+them from its own build tree, ignoring `LEAN_PATH`. For each backend, in two
+layers:
+
+1. **The kernel.** It has the Lean kernel check the declaration
+   `Concrete.Native.Verify.lcb p = true` (or
+   `Concrete.Native.Verify.llvm p = true`), where `p` is what it read, given to
+   the kernel as literals. The kernel evaluates the term itself. It reruns the
+   registered compiler on the source, hashes the published files, and compares
+   the receipt's build identity with the library identity. From the compiled
+   executable it takes only the files' bytes, the digests of the native
+   objects, link inputs and executable, and the library identity.
+2. **The reproduction.** It reruns the build's own plan over the files it read,
+   under the loaded, digest-checked tool policy, without starting a process or
+   writing a file. It requires every file the build would derive to be the
+   published one:
+   * the body assembly and the runtime input;
+   * `lcb_rt.s`, lowered in process;
+   * the trace, which the plan's checker must accept;
+   * `<backend>.link.sha256` and `<backend>.trace`;
+   * `runtime-premises.txt`;
+   * the receipt's tool pins: role, invocation and the policy tool's digest;
+   * the receipt and certificate bytes.
+
+   This layer is compiled code (`Concrete.Native.Reproduce`), so it rests on
+   `P_lean_compiler`.
+
+When every backend passes both layers, the command prints one line per backend
+and exits 0. Each line gives the declaration the kernel checked, its time and
+heartbeats, and the budget. An accepted LCB declaration establishes
+`Concrete.Native.Verify.lcb_check`, `lcb_reads` and `lcb_carriers`:
 
 * `lcb_check`: the source loads at its path, and the replay term
   `Concrete.Evidence.Replay.check` holds of the inputs the read determines.
@@ -67,50 +97,73 @@ establishes `Concrete.Native.Verify.lcb_check`, `lcb_reads` and `lcb_carriers`:
   registered claim of Slice 0's checked LCB route. Rerun on the source at the
   verifier's target, the registered compiler gives carriers with the recorded
   digests. The published `lcb_body.s` and `lcb_rt.s`, the native objects, link
-  inputs and executable have the recorded digests. On the verified path, the body
-  is the kernel's own assembly. The profile is the production profile, with one
-  tool pin for each handoff role of the plan, in order. So
-  `Concrete.Evidence.Replay.sound` applies to the receipt.
+  inputs and executable have the recorded digests. On the verified path
+  (`aarch64-darwin`), the body is the kernel's own assembly. The profile is the
+  production profile, with one tool pin for each handoff role of the plan, in
+  order. So `Concrete.Evidence.Replay.sound` applies to the receipt.
 * `lcb_reads`: every LCB build whose body and runtime assembly are the files read,
   and whose objects and image have the verifier's digests, is a build the
   verifier read (`Replay.ReadsBuild`).
-* `lcb_carriers`: the published `lcb_rt.ssa` has the digest of the run's runtime
-  input, and `lcb.certificate` is the record file of the receipt's certificate.
+* `lcb_carriers`: the published `lcb_rt.ssa` and the run's runtime input have
+  one digest, and `lcb.certificate` is the record file of the receipt's
+  certificate.
 
 The LLVM declaration gives the same three with `Replay.checkLLVM`
 (`llvm_check`, `llvm_reads`, `llvm_carriers`). There, the published
 `component.ll` and `launcher.ll` have the digests of the modules the run renders.
+The reproduction establishes `Concrete.Native.Reproduce.check_sound`. On LCB it
+also establishes `lcb_body` (the published `lcb_body.s` is the selected output's
+assembly) and `lcb_lowered` (the published `lcb_rt.s` is the pinned backend's
+lowering of its runtime input).
 
 What it rests on:
 
-* The files the kernel is given are the published files: file reading
-  (`P_lean_runtime`) and the encoding of bytes into literals (`P_lean_compiler`).
+* The files the kernel is given are the published files. This rests on file
+  reading (`P_lean_runtime`) and on the encoding of bytes into literals
+  (`P_lean_compiler`).
 * The native object, link-input and executable digests are computed by compiled
   hashing (`P_lean_runtime` and `P_lean_compiler`). The kernel hashes about 270
   bytes a second, so it does not hash these files.
-* The replay environment's digests identify the library whose kernel checks the
-  term (`P_replay_identity`).
-* `Replay.sound` keeps two hypotheses. The tool pins must resolve to the pinned
-  binaries (`ToolPinsMatch`, through `PreLinkToolsMatch` on LCB), and the
-  executable note must be placed in the image (`NotePlaced`). Both are premises
-  of the native handoff.
-* `lcb_rt.s`, and the body on the compatibility path (both Linux targets), are
-  hashed, not re-derived.
+* The library identity is computed by compiled hashing. That it identifies the
+  library whose kernel checks the term is `P_replay_identity`. A library rebuilt
+  without relinking the executable, or an executable rebuilt from other
+  sources, records different digests and is refused.
+* `lcb_rt.s` and the body on the compatibility path (both Linux targets) are
+  hashed by the kernel and re-derived by the compiled reproduction, not by the
+  kernel. The pinned LCB backend keeps its state in `Std.HashMap`, which the
+  kernel does not reduce.
+* `Replay.sound` keeps two hypotheses, both premises of the native handoff. The
+  tool pins must resolve to the pinned binaries (`ToolPinsMatch`, through
+  `PreLinkToolsMatch` on LCB). The executable note must be placed in the image
+  (`NotePlaced`). The reproduction checks the pins against the loaded policy,
+  but not that the tools produced the published objects.
 
-A refusal exits 1 and writes
-`verify refused: <backend>: the kernel refused Concrete.Native.Verify.<backend> = true: <reason>`.
-The reason is the first failing check, named by a compiled evaluation of the same
-checks in the same order; the verdict is the kernel's. A directory that is not the
-published inventory is refused before the kernel runs. A run that cannot read a
-file, cannot import the compiler's environment, or exceeds the kernel budget is
-incomplete: it exits 2.
+A refusal exits 1 and writes one line, `verify refused: <reason>`, and nothing
+on stdout:
 
-On `tests/slice0/answer.con` on x86_64 Linux, the LLVM declaration takes about
-40 s and the LCB declaration about 60 s. The process peaks at about 9 GB. The
-budget is 1,200,000,000 heartbeats for each declaration, about four times the
+* a kernel refusal reads
+  `<backend>: the kernel refused Concrete.Native.Verify.<backend> = true: <check>`;
+  the check is named by a compiled evaluation run after the refusal, and the
+  verdict is the kernel's;
+* a reproduction refusal names the first published file that differs;
+* a directory that is not the published inventory is refused before either
+  layer runs.
+
+A run is incomplete, and exits 2, when it cannot read a file, a file exceeds its
+bound, it cannot import the compiler's environment, or the kernel exceeds its
+budget.
+
+Measured on `tests/slice0/answer.con` on x86_64 Linux:
+
+* the LLVM declaration takes about 34 s, and the LCB declaration about 54 s;
+* the whole command takes about 2 minutes, and the process peaks at about 10 GB;
+* computing the library identity adds about 8 s to `concrete build`.
+
+The budget is 1,200,000,000 heartbeats for each declaration, about four times the
 larger cost measured. `concrete verify` supports checked-route publications. It
-needs the compiler's `.olean` files, so it runs from a development checkout; the
-installed package's `concrete` has no `verify` command.
+needs the compiler's `.olean` files, so it runs from a development checkout. The
+installed package's `concrete` has no `verify` command, and records its
+executable's digest for both identity digests.
 
 ## Language and project file
 
