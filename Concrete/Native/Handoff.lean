@@ -218,8 +218,10 @@ def retool {backend : BackendKind} {bundle : Bundle} {route : Route}
 
 /-- **The traced LCB image.** For a run of a registered LCB chain from a ready input, the image an
 accepted trace of the run's plan linked corresponds with the source program
-(`Chain.SourceImage`) under the named LCB-path premises at the traced build: the chain composer's
-image conclusion, at the handoff the trace establishes (`lcb_handoffs`). -/
+(`Chain.SourceImage`) under the named LCB-path premises at the traced build
+(`Premises.RegistryLCBPremises`): the chain composer's image conclusion, at the handoff
+(`Premises.RegistryLCBHandoffs`) that `lcb_handoffs` derives from the plan's construction
+(`planned`) and the trace's acceptance (`accepted`). -/
 theorem lcb_tracedImage {bundle : Bundle} {route : Route} {profile : ImageTheorem.Profile}
     (spine : Chain.SlotChainProof (bundle (nativeProfile .lcb profile)) (Chain.routeSlots route))
     (run : NativeRun .lcb bundle route profile)
