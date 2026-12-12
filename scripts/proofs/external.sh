@@ -146,7 +146,8 @@ declaration_fidelity() {
 # forged_controls EXPORT PREFIX → F, after declaration_fidelity on EXPORT: the comparison reports a
 # definition (the first whose encoded name starts with PREFIX) changed under unchanged statements.
 forged_controls() {
-  local EXPORT=$1 prefix=$2
+  local EXPORT=$1
+  local prefix=$2
   # forge MODE OUT → copies the export to OUT with the first definition of the population's own library
   # changed, and prints its encoded name. body: its body becomes its type. arity: a definition with no
   # universe parameter gets one, the anonymous name (encoded as the empty string, so a list that did
@@ -186,7 +187,10 @@ PY
 # workspace or in PROOF_MODULE_DIR); with a ROOTS file (one name per line, as Lean writes it, or -), every
 # root is a theorem of the stream and it declares only the standard axioms; with a PREFIX (or -), F.
 qualify_stream() {
-  local module=$1 EXPORT=$2 roots=$3 prefix=$4
+  local module=$1
+  local EXPORT=$2
+  local roots=$3
+  local prefix=$4
   echo "=== A: the export of $module ==="
   export_metadata "$EXPORT"
   if [ "$roots" != - ]; then
