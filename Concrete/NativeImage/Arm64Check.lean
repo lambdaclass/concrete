@@ -450,7 +450,7 @@ def certify (bytes : LEBytes) (o : Expected) (ending : Ending) (probe fuel : Nat
 
 The demand is computed from the image's bytes alone. `outcome` follows the reference run under the
 4 KiB profile, with the largest window `check` admits (`LinuxEntry.stackExpand`), until it reaches
-an ending: a running state at the entry of a backend's `write_all` (`writeAllCall`), whose return
+an ending: a running state at the entry of a backend's `write_all` call, whose return
 path `mov w0, #code; bl _exit` gives the exit code and whose buffer the rest of stderr, or a stopped
 state that exits. `certificateOf` gives that ending and observation to `certify`, and `demand` is
 the window of the certificate it produces when `check` accepts that certificate, `none` otherwise

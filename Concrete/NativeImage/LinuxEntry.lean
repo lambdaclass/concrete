@@ -386,7 +386,9 @@ structure Admissible (a : Arch) (p : Profile) (h : Headers) (l : Launch) : Prop 
     l.alignedTop
   /-- **The obligation: the stack lies above every segment's pages.** -/
   aboveSegments : h.segments.all (fun s => decide (s.pageEnd p.pageSize ≤ l.stackLow)) = true
-  /-- `bprm_stack_limits` and `copy_strings`: the pointers fit in the limit, the strings in the rest. -/
+  /-- `bprm_stack_limits` and `copy_strings`: the pointers fit in the limit, the strings in the rest.
+  The file name counts: `bprm_stack_limits` sets `bprm->argmin` (fs/exec.c:494, :1922) before
+  `copy_string_kernel` copies it (:1926), which refuses a string below `argmin` (:672). -/
   argsLimit : l.ptrBytes < l.argLimit ∧ l.strings.length ≤ l.argLimit - l.ptrBytes
   /-- `get_arg_page`'s growth below the first page is charged to `RLIMIT_STACK`. -/
   argPagesFit : l.stackTop - l.argPagesLow p ≤ max l.rlimitStack p.pageSize

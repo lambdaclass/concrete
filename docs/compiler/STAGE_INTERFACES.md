@@ -820,8 +820,10 @@ rendered as assembly and assembled by the pinned clang) in place of libc; it is 
 the native policy like `crt1.o`, so the linker hand-off is unchanged. Its words are not trusted:
 `Concrete.NativeImage.EntryWords` checks the decodes of the fixed words of its Lean stub list, the
 whole-image fixture controls (`ConcreteChecks.NativeImage.RunControls`) execute the bytes of the
-parsed fixture images, and reading them from an arbitrary image's bytes is the planned checker's
-obligation (R-0754).
+parsed fixture images, and the final-image checker reads them from an arbitrary image's bytes: an
+image `Arm64Check.check` accepts holds the entry object at its entry under every profile
+(`Arm64Check.check_entry`), whose words the vendored decoder reads as `_start`, `write`, `_exit`
+and `abort` (`Arm64Check.stubs_entryWords`).
 
 The production platform reference registry has one entry: R-0754 registers aarch64-linux
 (`ImageTheorem.nativeReference`, over the process specification
