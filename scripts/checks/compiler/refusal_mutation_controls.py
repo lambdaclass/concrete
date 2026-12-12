@@ -53,8 +53,11 @@ LLVM_EMIT = (
     "        firstUnsupported (language := language) bir = none ∧\n"
     "        LLVMMetadataMatches bir output\n"
     "      refusal := fun bir failure =>\n"
-    "        ∃ cause, firstUnsupported (language := language) bir = some cause ∧\n"
-    "          failure = .unsupportedFeature ⟨.llvm, target, maxSlots, maxStack, maxWork⟩ cause\n"
+    "        (LCBInput.trapCapacity < bir.sites.size ∧\n"
+    "          failure = .resource (LCBInput.trapCapacityRefusal bir.sites.size)) ∨\n"
+    "        (¬ (LCBInput.trapCapacity < bir.sites.size) ∧\n"
+    "          ∃ cause, firstUnsupported (language := language) bir = some cause ∧\n"
+    "            failure = .unsupportedFeature ⟨.llvm, target, maxSlots, maxStack, maxWork⟩ cause)\n"
     "      trust := P_print (language := language) }"
 )
 PRINT = "  let source := BIR.Execution (language := language)"
