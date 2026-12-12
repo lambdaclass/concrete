@@ -968,7 +968,7 @@ run when this file elaborates, `Controls`), and the failure its control injects:
 tool that runs Lake on the workspace (directly, or a nested gate whose first tool does), `missing`
 otherwise: `tests:ssa-metering-helper`, `fidelity:probe-build` and `fidelity:control-module` run
 `lake env lean` on files importing only Lean's core and each other, which Lake without a workspace
-still elaborates. -/
+still elaborates, and so does the first run of `fidelity:isolation-module`. -/
 structure ToolSite where
   site : String
   file : String
@@ -1021,6 +1021,7 @@ def toolSites : List ToolSite :=
     "lake:rule-registry", "lake:local-binders", "lake:artifact-encoding-imports", "lake:artifact-encoding",
     "f31-census",
     "lake:stage-end-to-end-audit", "lake:native-image-census-exe", "native-image-census",
+    "lake:isa-conformance-exe", "isa-conformance",
     "lake:ssa-metering-imports", "ssa-metering-helper", "lake:ssa-metering",
     "lake:ssa-metering-plant", "lake:ssa-metering-work-plant", "lake:ssa-work-budget",
     "lake:missing-import", "lake:slice1-driver-controls", "split-llvm-build", "lake:span-scaling",
@@ -1038,7 +1039,8 @@ def toolSites : List ToolSite :=
   at_ "fidelity" fidelityFile fidelityEntry ["workspace-modules", "lake:library-build",
     "packages-dir", "probe-build", "control-module", "lake:control-probe", "lake:control-census",
     "lake:sealed-census", "lake:control-counts", "lake:exports", "lake:census", "lake:owners",
-    "lake:lcb-main-build", "lake:main-shadow"] ++
+    "lake:lcb-main-build", "lake:main-shadow", "isolation-module", "lake:isolation-clean",
+    "lake:isolation-model", "lake:isolation"] ++
   at_ "budget" budgetFile budgetEntry ["lake:bench"]
 
 /-- The shell files that invoke registered tools, each through `bounded_tool` (or `build`, which
