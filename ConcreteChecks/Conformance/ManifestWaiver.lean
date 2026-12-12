@@ -84,7 +84,8 @@ def schemaW (w : Option Refusal) (admitted : List PolicyKey) : Schema := fun pin
 
 /-- Where the instrumented decoder stops short of settings. -/
 inductive Stop where
-  /-- A guard refused, and the waiver does not name its refusal. -/
+  /-- A refusal the waiver did not lift: a guard's refusal the waiver does not name, or a size or
+  syntax refusal, which no waiver lifts even when it names it. -/
   | refused (refusal : Refusal)
   /-- The pin gate's refusal was waived: no version is selected, so there is no schema. -/
   | unselected
@@ -94,7 +95,9 @@ inductive Stop where
 def gateW (w : Option Refusal) (r : Refusal) : Stop :=
   if waives w r then .unselected else .refused r
 
-/-- `decodeWith (schemaV0_1At admitted)` with the refusal the waiver names lifted. -/
+/-- `decodeWith (schemaV0_1At admitted)` with the guard occurrence whose refusal the waiver names
+lifted, with that guard's effect (module header); the size and syntax refusals are never lifted. A
+lifted pin gate stops at `Stop.unselected`; every other refusal stops at `Stop.refused`. -/
 def decodeW (w : Option Refusal) (admitted : List PolicyKey) (text : String) :
     Except Stop Settings := do
   unless decide (SizeAccepted text.utf8ByteSize) do throw (.refused .size)

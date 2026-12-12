@@ -14,11 +14,15 @@ manifest's case states none. `tests/slice1/conformance.jsonl` is the determinist
 (header with suite schema 2, spec version and language-rules version, one case per line). Its
 reader refuses a suite schema, specification version or language-rules version it does not read,
 a line that is not the canonical compressed record (duplicate or unsorted keys, whitespace), an
-unregistered rule, a span that stops before it starts, an unknown, repeated or out-of-order policy
-clause, a stack budget outside 1 through 2^63-1, a case id listed twice, and a span outside its
-fixture's bytes or in a manifest the case does not have, with a negative control for each. It
-returns only a suite that is `Suite.wellFormed`, which now includes the span bounds
-(`Case.spanWithin`).
+unregistered rule, a span that stops before it starts (controlled on the span reader alone), an
+unknown, repeated or out-of-order policy clause, a stack budget outside 1 through 2^63-1, a case
+id listed twice, a mutant whose base is not in the suite or is more than one line away, a policy
+on a case without a manifest, a span outside its fixture's bytes or in a manifest the case does
+not have, and a record whose rules are not the rules its case exercises (`Suite.exercised`, so a
+rule listed twice), with a negative control for each. It returns only a suite that is
+`Suite.wellFormed`, which now includes the span bounds (`Case.spanWithin`); it checks that
+definition's conjuncts one at a time, and `wellFormed_conjuncts` fails to compile if a conjunct is
+added.
 `scripts/spec/conformance.lean` writes it, and `slice1_driver.lean` refuses a stale copy. The
 runner reads the export, requires each case to hold through the registered front end with a
 planted wrong span or kind not holding, and keeps the reference driver's execution, order and move
@@ -41,8 +45,11 @@ nothing is waived by `checkBodyW_none`) admits it. A read waiver names the state
 slot, binding and `ReadAllowed` condition, so a copy of a moved linear local stays refused
 (`moved_copy_not_isolated`), and a waiver naming the next operand slot lifts nothing on the three
 read mutants (`read_waiver_compares_slot`). The four manifest mutants are checked the same way
-against an instrumented decoder (`ConcreteChecks/Conformance/Slice1ManifestMutations.lean`,
-`ManifestWaiver.decodeW_none`). A waived pin gate selects no version, so that decoder stops at
+against an instrumented decoder (`ConcreteChecks/Conformance/Slice1ManifestMutations.lean`),
+which `ManifestWaiver.decodeW_none` proves is the decoder, its refusals tagged `Stop.refused`, when
+nothing is waived. The pin controls read their fixture from the suite by id and have no result to
+match when the id names no case, a case without a manifest, or an accepted manifest
+(`waivedOnce_requires_fixture`). A waived pin gate selects no version, so that decoder stops at
 `ManifestWaiver.Stop.unselected`, which it gives only when the waiver names a pin refusal
 (`decodeW_unselected`). `live-at-return`, `unknown-destructure`, `missing-pin` and
 `noncanonical-pin` have no base. For three of them the kernel checks, on that fixture only, that waiving the reported guard does not admit it: on
@@ -51,8 +58,11 @@ refusal `unsupported-pin-with-policy`) the waived gate stops unselected; on `non
 waived value rule leaves a pinless document that the gate refuses. Why no one-line edit isolates
 these obligations in slice 1, including `unknown-destructure`, is argued in the suite's header and
 not proved. The mutation harness (`refusal_mutation_controls.py`, `waiver_cases`) removes only the
-pin-gate waiver, only the pin value waiver or only the read waiver's slot comparison, and each
-fails exactly the controls that target it.
+pin-gate waiver, only the pin value waiver or only the read waiver's slot comparison, or renames
+the `missing-pin` control's case key to one no case has, and each fails exactly the controls that
+target it, each by its proposition not reducing to `true` (a `false = true` goal left by `cbv`,
+or the kernel refusing `decide +kernel`'s `Eq.refl true`); a heartbeat limit or any other error
+is not counted.
 `source_mutants_first_refusal` gives each source mutant's `FirstApplicableRefusal` citing its rule.
 An unused local before `abort();` is refused at the `abort` call, not at a return. The new mutants
 are `unused-at-return` (an unused `Copy` local at `return`), `move-of-copy` on the new base

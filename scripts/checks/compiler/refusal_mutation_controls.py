@@ -650,10 +650,35 @@ def theorem_lines(control, theorems):
     return spans
 
 
+# `decide +kernel` hands the kernel `id (Eq.refl true)` as a proof that the decision is `true`; when
+# the decision does not reduce to `true` the kernel refuses that application with this message.
+KERNEL_DECIDE = ("(kernel) application type mismatch\n  id (Eq.refl true)\nargument has type\n"
+                 "  true = true\nbut function has type\n  decide")
+
+
+def refuted(message):
+    """Whether a Lean error is a checked Boolean proposition not reducing to `true`: `cbv` leaving
+    `false = true`, `decide` deciding the proposition false, or the kernel refusing `decide +kernel`'s
+    `Eq.refl true`. A heartbeat or recursion limit, an elaboration error or any other failure is
+    not a refutation."""
+    return (message == "unsolved goals\n⊢ false = true"
+            or (message.startswith("Tactic `decide` proved that the proposition")
+                and message.endswith("is false"))
+            or message.startswith(KERNEL_DECIDE))
+
+
 def waiver_cases():
     """Slice 1's mutation-control waivers (R-0499): removing only one waived effect or comparison
-    of an instrumented checker makes exactly the controls that target it fail, and the unmutated
-    controls pass."""
+    of an instrumented checker makes exactly the controls that target it fail, each by refuting
+    its proposition, and the unmutated controls pass. The manifest controls read their fixtures
+    from the suite by id: a key naming no case refutes exactly the control that reads it."""
+    # Limits are not refutations, including one hit while checking the same `decide`.
+    for limit in ("(deterministic) timeout at `whnf`, maximum number of heartbeats (200000) has been "
+                  "reached\nUse `set_option maxHeartbeats <num>` to set the limit.",
+                  "(kernel) deterministic timeout", "(kernel) deep recursion detected",
+                  "maximum recursion depth has been reached"):
+        if refuted(limit):
+            raise HarnessError(f"refuted counts a limit as a refutation: {limit!r}")
     manifest = Path("ConcreteChecks/Conformance/ManifestWaiver.lean")
     manifest_controls = Path("ConcreteChecks/Conformance/Slice1ManifestMutations.lean")
     source = Path("ConcreteChecks/StageInterfaces/Frontend/Slice1Waiver.lean")
@@ -673,6 +698,13 @@ def waiver_cases():
          "  | .read p _ x c, position, _, cause, y => p == position && c == cause && x == y",
          source_controls, {"read_waiver_compares_slot"}),
     ]
+    # Edits of a control itself, checked as a copy in the variant's directory against the
+    # unchanged workspace, with the control's own options.
+    probes = [
+        ("missing-pin control reads a nonexistent case", manifest_controls,
+         '(match waivedOnce "missing-pin" with', '(match waivedOnce "missing-pin-absent" with',
+         {"missing_pin_not_isolated"}),
+    ]
 
     def judge(result, label, control, spans):
         if spans is None:
@@ -680,18 +712,26 @@ def waiver_cases():
                 raise HarnessError(f"{label}: {control} failed\n{result.stdout}{result.stderr}")
             print(f"ok   {label}: {control} accepted", flush=True)
             return
-        found = [line for line, _ in errors(result.stdout)]
-        hit = {name for name, span in spans.items() if any(line in span for line in found)}
+        found = errors(result.stdout)
+        hit = {name for name, span in spans.items() if any(line in span for line, _ in found)}
         if (result.returncode != 1 or hit != spans.keys()
-                or not all(any(line in span for span in spans.values()) for line in found)):
-            raise SystemExit(f"{label}: expected failures in exactly {sorted(spans)}\n"
+                or not all(any(line in span for span in spans.values()) and refuted(message)
+                           for line, message in found)):
+            raise SystemExit(f"{label}: expected refutations in exactly {sorted(spans)}\n"
                              f"{result.stdout}{result.stderr}")
-        print(f"ok   {label}: rejected by exactly {', '.join(sorted(spans))}", flush=True)
+        print(f"ok   {label}: refuted by exactly {', '.join(sorted(spans))}", flush=True)
 
-    def case(label, control, changes, spans):
+    def case(label, control, changes, spans, observe=None):
         return Case(Variant(label, [control], changes, module_graph([control])),
-                    built(lambda v: check(control, v.env)),
+                    built(observe or (lambda v: check(control, v.env))),
                     lambda result: judge(result, label, control, spans))
+
+    def probe(control, text):
+        def observe(v):
+            path = v.directory / f"{control.stem}Probe.lean"
+            path.write_text(text)
+            return run_lean(["--json", path], v.env, observer_options(control))
+        return observe
 
     cases = [case(f"waiver controls pristine ({control.stem})", control, {}, None)
              for control in (manifest_controls, source_controls)]
@@ -701,6 +741,12 @@ def waiver_cases():
             raise HarnessError(f"{changed}: expected one occurrence of {old!r}")
         cases.append(case(label, control, {changed: text.replace(old, new)},
                           theorem_lines(control, theorems)))
+    for label, control, old, new, theorems in probes:
+        text = control.read_text()
+        if text.count(old) != 1 or old.count("\n") != new.count("\n"):
+            raise HarnessError(f"{control}: expected one same-line occurrence of {old!r}")
+        cases.append(case(label, control, {}, theorem_lines(control, theorems),
+                          probe(control, text.replace(old, new))))
     return cases
 
 

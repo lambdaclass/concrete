@@ -48,38 +48,57 @@ theorem manifest_mutants_isolated :
       (fun c => isolated PolicyKey.all (c.manifest.getD "")) = true := by
   cbv
 
-/-- The suite case with this id. -/
-private def manifestOf (id : String) : String :=
-  ((Slice1.cases.find? (·.id == id)).bind (·.manifest)).getD ""
+/-- The manifest of the suite case with this id, or which lookup failed: no case has the id, or
+its case has no manifest. -/
+private def manifestOf (id : String) : Except String String :=
+  match Slice1.cases.find? (·.id == id) with
+  | none => .error "no suite case has this id"
+  | some c =>
+    match c.manifest with
+    | none => .error "the case has no manifest"
+    | some text => .ok text
 
-/-- The decoder's refusal of a manifest, and the instrumented decoder's result with exactly that
-refusal waived. -/
-private def waivedOnce (text : String) : Option (Refusal × Except ManifestWaiver.Stop Settings) :=
+/-- The decoder's refusal of the manifest of the suite case with this id, and the instrumented
+decoder's result with exactly that refusal waived; an error when there is no such manifest or the
+decoder accepts it. -/
+private def waivedOnce (id : String) :
+    Except String (Refusal × Except ManifestWaiver.Stop Settings) := do
+  let text ← manifestOf id
   match decodeWith (schemaV0_1At PolicyKey.all) text with
-  | .error refusal => some (refusal, decodeW (some refusal) PolicyKey.all text)
-  | .ok _ => none
+  | .error refusal => pure (refusal, decodeW (some refusal) PolicyKey.all text)
+  | .ok _ => throw "the decoder accepts the manifest"
+
+/-- The checks below read their fixture from the suite: a key naming no case, a case without a
+manifest, or a manifest the decoder accepts gives no result for them to match. -/
+theorem waivedOnce_requires_fixture :
+    [("no-such-case", "no suite case has this id"), ("overflow", "the case has no manifest"),
+     ("pinned", "the decoder accepts the manifest")].all
+      (fun (id, why) => match waivedOnce id with
+        | .error e => e == why
+        | .ok _ => false) = true := by
+  cbv
 
 /-- An empty manifest is refused by the pin gate as missing its pin, at the document; waived, the
 gate selects no version, so the decoder has no schema and `isolated` is false. -/
 theorem missing_pin_not_isolated :
-    (match waivedOnce (manifestOf "missing-pin") with
-     | some (.pin .missing ⟨0, 0⟩, .error .unselected) => true
+    (match waivedOnce "missing-pin" with
+     | .ok (.pin .missing ⟨0, 0⟩, .error .unselected) => true
      | _ => false) = true := by
   cbv
 
 /-- A pin other than the supported version is refused by the pin gate; waived, the gate selects no
 version, so the decoder has no schema and `isolated` is false. -/
 theorem unsupported_pin_not_isolated :
-    (match waivedOnce (manifestOf "unsupported-pin-with-policy") with
-     | some (.pin (.unsupported ..) _, .error .unselected) => true
+    (match waivedOnce "unsupported-pin-with-policy" with
+     | .ok (.pin (.unsupported ..) _, .error .unselected) => true
      | _ => false) = true := by
   cbv
 
 /-- A noncanonical pin is refused by the pin value rule; waived, the document has no pin, which
 the (unwaived) pin gate refuses at the document, so `isolated` is false. -/
 theorem noncanonical_pin_not_isolated :
-    (match waivedOnce (manifestOf "noncanonical-pin") with
-     | some (.schema (.languageRulesVersion ..), .error (.refused (.pin .missing ⟨0, 0⟩))) => true
+    (match waivedOnce "noncanonical-pin" with
+     | .ok (.schema (.languageRulesVersion ..), .error (.refused (.pin .missing ⟨0, 0⟩))) => true
      | _ => false) = true := by
   cbv
 
