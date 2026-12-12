@@ -92,9 +92,9 @@ it, `Register.candidate`); the bench decides that identity first, so an output w
 differs is reported as refused. -/
 private def checkerTicks {profile : Profile} (memory : EarlyMem slice0 profile)
     (ssa : EarlySSA slice0 profile) : Option Nat :=
-  match SSAStaticCheck.projectEq ssa.project memory.project with
-  | .isFalse _ => none
-  | .isTrue shared =>
+  match Concrete.Memory.SSAStaticCheck.projectEq ssa.project memory.project with
+  | Decidable.isFalse _ => none
+  | Decidable.isTrue shared =>
     match checkProducerRenaming memory ssa shared with
     | .ok (_, remaining) => some (profile.maxSSAWork - remaining)
     | .error _ => none
