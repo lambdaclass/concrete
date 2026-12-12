@@ -21,7 +21,12 @@ accepts no named assumption. `[assumptions]` stays reserved.
 
 The compiler's manifest refusal renders the two new value refusals as `MANIFEST-VALUE`, ready for
 the stage that admits the keys. TOML booleans now carry their value (`Manifest.Value.boolean`), so
-`Concrete/Refusal.lean` and the slice 1 driver match the new argument. The registry's slice 1
+`Concrete/Refusal.lean` and the slice 1 driver match the new argument. The evidence codecs
+write the boolean's value and the clause-value refusal (`SchemaError.clauseValue`), which changes
+the encoding of existing values and refusals, so the record format (`Evidence.Records.format`) is
+now `5`: replay refuses a record of format `4` by its number, and format `5`'s decoder refuses
+format `4`'s encodings of a boolean value and of a `max-stack-bytes` value refusal
+(`ConcreteChecks/Evidence/Records.lean`). The registry's slice 1
 rules are now one segment of `registeredRules`, `Core.slice1Rules`, which also takes
 `ClauseAccepted@1`. `rule_registry.lean` pins them to literal names and revisions.
 `Core.specVersion` is 0.2.

@@ -36,8 +36,12 @@ project's `[policy] max-stack-bytes` budget in the pre-link certificate
 (`PreLinkCertificate.policyMaxStackBytes`) and in a target-phase refusal stage, and the stack-budget
 refusal (`Refusal.stackBudget`) and the `policy.max-stack-bytes` value refusal
 (`SchemaError.maxStackBytes`), which format `3` did not
-(docs/decisions.md#amendment-2026-12-06-stack-budget). -/
-def format : Nat := 4
+(docs/decisions.md#amendment-2026-12-06-stack-budget). Format `5` records a boolean manifest
+value with its value (`Value.boolean`) and the `[policy]` clause-value refusal
+(`SchemaError.clauseValue`, before `maxStackBytes`), which format `4` did not: format `4`'s
+encodings of a boolean value and of a `max-stack-bytes` value refusal do not decode in format `5`
+(`ConcreteChecks.Evidence.Records`). -/
+def format : Nat := 5
 
 /-! ## Components -/
 

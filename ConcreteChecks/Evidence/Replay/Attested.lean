@@ -104,9 +104,9 @@ private def oldFormatChecks : Option Bool :=
       c.output).map fun r =>
         @decide _ (Replay.Checks.decidable (build .checked .aarch64Macos bodyFile) r c.bir c.output)
 
-/-- The library's format is `4`, the registered claim's is too, and the old-format receipt is
+/-- The library's format is `5`, the registered claim's is too, and the old-format receipt is
 recorded. -/
-private theorem oldFormat_recorded : Records.format = 4 ∧ claim.format = 4 ∧ oldFormat.isSome = true := by
+private theorem oldFormat_recorded : Records.format = 5 ∧ claim.format = 5 ∧ oldFormat.isSome = true := by
   decide +kernel
 
 /-- Whether the registration refuses to select claim `c` at the checked key and the LCB profile
