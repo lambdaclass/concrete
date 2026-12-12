@@ -149,9 +149,10 @@ and R-0698 are tooling rows that consume this plan's suite.
   destructure or annotation); renaming one reference instead makes the types disagree. Both are
   plain refused cases. A manifest without an acceptable pin (`missing-pin`, `noncanonical-pin`)
   has no schema to be read with, because the pin selects the whole schema. On these fixtures the
-  kernel checks that a waived pin gate selects no version (`ManifestWaiver.Stop.unselected`, which
-  no unwaived guard gives) and that a waived pin value rule leaves a pinless document the gate
-  refuses; mutation controls remove each waiver and fail exactly its controls. `move-of-copy` moved to the base `copy-return`: under `return move x + 22;`
+  kernel checks that a waived pin gate selects no version (`ManifestWaiver.Stop.unselected`, given
+  only when the waiver names a pin refusal, `decodeW_unselected`) and that a waived pin value rule
+  leaves a pinless document the gate refuses; mutation controls remove each waiver and fail
+  exactly its controls. `move-of-copy` moved to the base `copy-return`: under `return move x + 22;`
   the waived move leaves the operand without a known value, so the addition's evidence fails too.
 - **F7 (exemption).** `ClauseAccepted@1` is in `Core.slice1Rules`, because the predictable policy is
   part of slice 1's schema. No suite case can exercise it yet, because a clause is judged against

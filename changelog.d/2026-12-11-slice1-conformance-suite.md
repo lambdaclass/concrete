@@ -43,9 +43,9 @@ slot, binding and `ReadAllowed` condition, so a copy of a moved linear local sta
 read mutants (`read_waiver_compares_slot`). The four manifest mutants are checked the same way
 against an instrumented decoder (`ConcreteChecks/Conformance/Slice1ManifestMutations.lean`,
 `ManifestWaiver.decodeW_none`). A waived pin gate selects no version, so that decoder stops at
-`ManifestWaiver.Stop.unselected`, which no unwaived guard gives. `live-at-return`,
-`unknown-destructure`, `missing-pin` and `noncanonical-pin` have no base. For three of them the
-kernel checks, on that fixture only, that waiving the reported guard does not admit it: on
+`ManifestWaiver.Stop.unselected`, which it gives only when the waiver names a pin refusal
+(`decodeW_unselected`). `live-at-return`, `unknown-destructure`, `missing-pin` and
+`noncanonical-pin` have no base. For three of them the kernel checks, on that fixture only, that waiving the reported guard does not admit it: on
 `live-at-return` the use clause still fails on the same binding; on `missing-pin` (and the plain
 refusal `unsupported-pin-with-policy`) the waived gate stops unselected; on `noncanonical-pin` the
 waived value rule leaves a pinless document that the gate refuses. Why no one-line edit isolates

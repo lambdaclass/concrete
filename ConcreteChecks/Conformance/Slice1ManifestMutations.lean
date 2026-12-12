@@ -17,9 +17,10 @@ expected one is `Case.holds`, which the runner checks (`scripts/checks/compiler/
 The suite's pin refusals have no base. On each of its three pin fixtures the kernel checks the
 instrumented decoder's result with exactly the reported refusal waived: waiving the pin gate on
 `missing-pin` and `unsupported-pin-with-policy` selects no version, so there is no schema to read
-the manifest with (`ManifestWaiver.Stop.unselected`, which only a waived gate gives); waiving the
-value rule on `noncanonical-pin` leaves a document without a pin, which the pin gate refuses. These
-are checks of these fixtures, not of every manifest. -/
+the manifest with (`ManifestWaiver.Stop.unselected`, which the instrumented decoder gives only
+under a waived pin refusal, `ManifestWaiver.decodeW_unselected`); waiving the value rule on
+`noncanonical-pin` leaves a document without a pin, which the pin gate refuses. These are checks
+of these fixtures, not of every manifest. -/
 
 namespace ConcreteChecks.Conformance.Slice1ManifestMutations
 

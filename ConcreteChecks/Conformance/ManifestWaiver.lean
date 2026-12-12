@@ -19,8 +19,8 @@ The effect of a waived occurrence:
   gate judges it;
 * the pin gate (`LanguagePinAccepted`): no version is selected. The schema is the selected
   version's (`Manifest.schemaOf?`), so the decoder has no schema to read the document with and
-  stops at `Stop.unselected`, which no unwaived guard gives. The pin gate's refusal is therefore
-  never isolated.
+  stops at `Stop.unselected`, which it gives only when the waiver names a pin refusal
+  (`decodeW_unselected`). The pin gate's refusal is therefore never isolated.
 
 The size and syntax guards have no waivable effect: a text they refuse has no document. -/
 
@@ -142,6 +142,48 @@ theorem decodeW_none (admitted : List PolicyKey) (text : String) :
           | none => rfl
           | some accepted => dsimp only; cases schemaV0_1At admitted accepted doc <;> rfl
   · rfl
+
+private theorem ok_bind {ε α β : Type} (a : α) (f : α → Except ε β) :
+    (Except.ok a >>= f) = f a := rfl
+private theorem error_bind {ε α β : Type} (e : ε) (f : α → Except ε β) :
+    (Except.error e >>= f) = .error e := rfl
+private theorem mapError_ok {ε ε' α : Type} (f : ε → ε') (a : α) :
+    (Except.ok a).mapError f = .ok a := rfl
+private theorem mapError_error {ε ε' α : Type} (f : ε → ε') (e : ε) :
+    (Except.error e : Except ε α).mapError f = .error (f e) := rfl
+
+/-- Only a waived pin gate stops unselected: the waiver names a pin refusal. -/
+theorem decodeW_unselected {w : Option Refusal} {admitted : List PolicyKey} {text : String}
+    (stopped : decodeW w admitted text = .error .unselected) :
+    ∃ refusal span, w = some (.pin refusal span) := by
+  simp only [decodeW] at stopped
+  split at stopped
+  · cases hdoc : parse depthLimit text with
+    | error => simp only [hdoc, mapError_error, error_bind] at stopped; cases stopped
+    | ok doc =>
+      simp only [hdoc, mapError_ok, ok_bind] at stopped
+      cases hpin : waivable w ((pin? doc).mapError .schema) none with
+      | error => simp only [hpin, mapError_error, error_bind] at stopped; cases stopped
+      | ok pin =>
+        simp only [hpin, mapError_ok, ok_bind] at stopped
+        cases hsel : selectLanguage supportedLanguage (.project (pin.map Pin.version)) with
+        | error refusal =>
+          simp only [hsel, mapError_error] at stopped
+          cases w with
+          | none => cases stopped
+          | some named =>
+            by_cases h : named = .pin refusal ((pin.map Pin.span).getD ⟨0, 0⟩)
+            · exact ⟨_, _, by rw [h]⟩
+            · simp only [waives, beq_iff_eq, h] at stopped; cases stopped
+        | ok =>
+          simp only [hsel, mapError_ok] at stopped
+          cases pin with
+          | none => cases stopped
+          | some accepted =>
+            cases hschema : schemaW w admitted accepted doc with
+            | error => simp only [hschema, mapError_error] at stopped; cases stopped
+            | ok => simp only [hschema, mapError_ok] at stopped; cases stopped
+  · cases stopped
 
 /-! ### Isolation -/
 
