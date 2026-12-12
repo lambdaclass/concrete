@@ -27,16 +27,19 @@ scripts/proofs/theorems.lean, which renders declarations here, imports all three
   S  the pinned statements: the reference's statement closure (theorems.lean, PROOF_MODE=statements:
      the roots' statements, the standard axioms and the comparator's primitive constants, with
      every definition, inductive type and theorem statement they name, transitively, each in the
-     kernel's view) equals `final_roots/reference.golden` line for line, SHA-256 included. The
+     kernel's view) equals `final_roots/reference.golden` line for line, in order, SHA-256
+     included (and the comparison refuses the golden's own rows reordered or repeated). The
      golden is the reviewed record of what slice 0 publishes; the reference is built from the
      checkout under test, and this is what makes it independent of that checkout.
-  E  the exports, through scripts/proofs/external.sh's path: the toolchain's `leanexport` writes
-     the roots' closure (with the constants the comparator looks up) and the reference's, exiting
-     0 with nothing on standard error. For each, export_inventory.py's metadata names the pinned
-     Lean release and format 3.1.0, and every declaration of the stream equals the one Lean
-     built, in the canonical declaration form both export_inventory.py and theorems.lean render
-     (PROOF_MODE=decls, PROOF_EXPORT_ROOT the exported module). The roots' stream holds every
-     root as a theorem and declares only the standard axioms.
+  E  the exports: the toolchain's `leanexport` writes the roots' closure (with the constants the
+     comparator looks up) and the reference's, exiting 0 with nothing on standard error, and each
+     stream is qualified by external.sh's own path (`external.sh qualify`): export_inventory.py's
+     metadata names the pinned Lean release and format 3.1.0, and every declaration of the stream
+     equals the one Lean built, in the canonical declaration form both export_inventory.py and
+     theorems.lean render (PROOF_MODE=decls, PROOF_EXPORT_ROOT the exported module). The roots'
+     stream also holds every root as a theorem and declares only the standard axioms, and on it
+     the fidelity comparison reports a definition forged under unchanged statements (external.sh's
+     F controls).
   L  `leanchecker --fresh Concrete.FinalRoots`: every constant of the roots module's `.olean`
      import closure, Lean core included, replayed into an empty kernel environment.
   4  `lean4lean --fresh Concrete.FinalRoots`: the same `.olean` closure, through lean4lean's kernel.
@@ -46,8 +49,11 @@ scripts/proofs/theorems.lean, which renders declarations here, imports all three
      inside the sandbox it runs `lake build` on the solution module (current, so it only checks
      that), exports `Concrete.FinalRoots`, compares each root's statement, and every constant it
      names, with the reference's export, checks the axioms against the standard three and replays
-     the export through Lean's kernel. The reference is the trusted side, elaborated and exported
-     here and handed over with `--challenge-from-export`.
+     the export through Lean's kernel, twice: as the external kernel `diagnosticKernel`
+     (`leanchecker --from-export`, whose refusal names the declaration) and as its own silent
+     run. The reference is the trusted side, elaborated and exported here and handed over with
+     `--challenge-from-export`, and only when S holds: with any line or the digest differing from
+     the golden, the comparator gives no verdict and the run fails.
 
 NEGATIVE CONTROLS, each differing from the honest roots in the one property it targets and run
 through every checker that targets it; a refusal counts only with the reason it names, and only
@@ -59,16 +65,19 @@ when the same checker accepts the honest roots in this run:
   X  a root handed the other root's proof. In `.olean` form, final_roots/CorruptedProof.lean adds
      it unchecked: L and 4 refuse it naming the root. In stream form, export_inventory.py `swap`
      (external.sh's control) gives the later root of the honest stream the earlier one's proof, so
-     the stream differs from the accepted one only there: C refuses it naming the root,
-     `leanchecker --from-export` (the kernel the comparator runs, here with its diagnostics)
-     names it, and K's failed definitional-equality assertion and P's kernel rejection
-     (`--solution-from-export`) can only be at it.
+     the stream differs from the accepted one only there: C refuses it naming the root; P compares
+     its statements and axioms equal and its kernel refuses it naming the root and the type
+     mismatch; K panics at a failed definitional-equality assertion (exit 101), which names no
+     declaration and can only be at the root.
   W  final_roots/WeakenedStatement.lean: the source-to-LCB root states `True ∨ Slice0SourceToLCB`,
-     honestly proved. P refuses it naming the root's statement. The kernels check proofs against
-     the stated type and do not target statements.
+     proved by the producer's proof injected. P refuses it naming the root's statement. The
+     kernels check proofs against the stated type and do not target statements.
   A  final_roots/NonstandardAxiom.lean: that root proved from an axiom stating it. P and K refuse
      the axiom by name; C declines it by name (exit 2: con-leche does not support non-standard
      axioms). L and 4 replay axioms and do not target axiom policy.
+     W's and A's streams are qualified as the roots' are (E) and carry the producer's proofs (every
+     stream is exported with them as targets); `leanchecker --from-export` must replay each, so
+     the targeted property is its only defect.
   T  P on the honest roots' stream, given by `--solution-from-export` as the controls are: P's
      control verdicts count only when it accepts this, so they are the controls' own and not a
      sandbox that failed to start.
@@ -150,6 +159,9 @@ def has (out s : String) : Bool := (out.splitOn s).length > 1
 
 def lines (s : String) : List String := (s.splitOn "\n").filter (· != "")
 
+/-- Lines as a file holds them, each ended by a line feed. -/
+def render (ls : List String) : String := String.join (ls.map (· ++ "\n"))
+
 /-! ## The roots -/
 
 structure Root where
@@ -179,20 +191,24 @@ def primitiveTargets : List Name :=
 /-- What the comparator also exports with `Quot.sound` permitted: Lake's `builtinTargets`. -/
 def builtinTargets : List Name := [``Quot, ``Quot.mk, ``Quot.lift, ``Quot.ind]
 
+/-- The name the comparator's configuration gives Lean's kernel run with its diagnostics. -/
+def diagnosticKernel : String := "leanchecker (diagnostics)"
+
 /-- The predicate control D weakens: the source-to-LCB statement's conclusion. -/
 def weakenedPredicate : Name := `Concrete.Slice0EndToEnd.SourceLCBRefines
 
 def goldenPath : System.FilePath := "scripts/proofs/final_roots/reference.golden"
-
-def exportFormat : String := "3.1.0"
 
 /-- The declarations module `m` contributes to `env`. -/
 def moduleDecls (env : Environment) (m : Name) : IO (Array (Name × ConstantInfo)) := do
   let some idx := env.getModuleIdx? m | throw (IO.userError s!"{m} is not in the environment")
   return (env.constants.map₁.toArray.filter fun (n, _) => env.getModuleIdxFor? n == some idx)
 
-/-- Lines in `a` and not in `b`. -/
-def minus (a b : List String) : List String := a.filter (!b.contains ·)
+/-- The positions (from 1) where `a` and `b` differ, with both lines (empty past either's end). -/
+def differing (a b : List String) : List (Nat × String × String) :=
+  (List.range (max a.length b.length)).filterMap fun i =>
+    let (x, y) := (a.getD i "", b.getD i "")
+    if x == y then none else some (i + 1, x, y)
 
 /-- What a run does: write the record of every check, check only the roots and the pinned
 statements (R, S, D; no checker), or rewrite the golden. -/
@@ -209,7 +225,6 @@ structure Tools where
   bwrap : String
   sha : String
   arch : String
-  toolchain : String
   leanVersion : String
   lakeVersion : String
 
@@ -229,7 +244,6 @@ def requireTools : IO Tools := do
            conleche := ← requireEnv "CONCRETE_CONLECHE"
            nanoda := ← requireEnv "CONCRETE_NANODA"
            arch := ← capture "uname" #["-sm"]
-           toolchain := (← IO.FS.readFile "lean-toolchain").trimAscii.toString
            leanVersion := ← capture "lean" #["--version"]
            lakeVersion := ← capture "lake" #["--version"] }
 
@@ -290,7 +304,7 @@ def main (args : List String) : IO UInt32 := do
     if let .update := mode then
       unless ← elaborate "Reference" do throw (IO.userError "the reference does not elaborate")
       let golden ← statements none
-      IO.FS.writeFile goldenPath ("\n".intercalate golden ++ "\n")
+      IO.FS.writeFile goldenPath (render golden)
       IO.println s!"wrote {goldenPath}: {golden.headD ""}"
       return 0
     if let some t := tools? then IO.println s!"=== final roots at {t.sha} on {t.arch} ==="
@@ -316,24 +330,42 @@ def main (args : List String) : IO UInt32 := do
       checkRoots "the reference" (← moduleDecls refEnv `Reference)
 
     IO.println "=== S, D: the reference's statements, pinned ==="
-    let golden := lines (← IO.FS.readFile goldenPath)
+    let goldenText ← IO.FS.readFile goldenPath
+    let golden := goldenText.splitOn "\n"
+    -- Line for line: the same lines in the same order, so a reordered, repeated or dropped row
+    -- differs too.
+    let matchesGolden (ls : List String) : Bool := goldenText == render ls
+    -- S holds only when the reference elaborates and its closure is the golden; the comparator's
+    -- verdict counts only then (P).
+    let mut sOk := false
     if refOk then
       let computed ← statements none
-      let (missing, added) := (minus golden computed, minus computed golden)
-      if missing.isEmpty && added.isEmpty then
-        ok tally s!"the reference's statement closure equals {goldenPath} ({golden.headD ""})"
-      else no tally s!"the reference's statement closure differs from {goldenPath}: {missing.length} \
-        golden lines missing, first {missing.take 3}; {added.length} lines added, first {added.take 3}"
-      -- D: exactly the weakened declaration's line changes, and the digest.
+      sOk := matchesGolden computed
+      if sOk then
+        ok tally s!"the reference's statement closure equals {goldenPath} line for line ({golden.headD ""})"
+      else
+        let diff := differing golden ((render computed).splitOn "\n")
+        no tally s!"the reference's statement closure differs from {goldenPath}: {diff.length} lines \
+          differ (line, golden, computed), first {diff.take 3}"
+      -- S's comparison refuses the golden's own rows reordered (the last two swapped) or repeated
+      -- (the last one twice): the same lines, so only order and multiplicity can tell them apart.
+      let rows := computed.dropLast
+      let last := computed.getLastD ""
+      let swapped := rows.dropLast ++ [last, rows.getLastD ""]
+      let repeated := computed ++ [last]
+      if sOk && rows.length ≥ 2 && !matchesGolden swapped && !matchesGolden repeated then
+        ok tally "S refuses the golden's rows reordered or repeated"
+      else no tally "S: a reordered or repeated golden row would pass, or S did not hold"
+      -- D: exactly the weakened declaration's line changes, and the digest; every other line keeps
+      -- its place.
       let weak ← statements (some weakenedPredicate)
-      let changed := fun (ls : List String) => ls.map fun l => (l.splitOn "\t").headD ""
-      let expected := ["sha256", weakenedPredicate.toString]
-      let (wMissing, wAdded) := (minus golden weak, minus weak golden)
-      if changed wMissing == expected && changed wAdded == expected then
+      let weak := (render weak).splitOn "\n"
+      let changed := (differing golden weak).map fun (_, g, _) => (g.splitOn "\t").headD ""
+      if golden.length == weak.length && changed == ["sha256", weakenedPredicate.toString] then
         ok tally s!"D: {weakenedPredicate} weakened to `∨ True` changes exactly its golden line and the digest"
-      else no tally s!"D: weakening {weakenedPredicate}: golden lines missing {changed wMissing}, added {changed wAdded}"
+      else no tally s!"D: weakening {weakenedPredicate} changes the lines of {changed}, {weak.length} lines for {golden.length}"
 
-    let some ⟨lean4lean, conleche, nanoda, bwrap, sha, arch, toolchain, leanVersion, lakeVersion⟩ := tools?
+    let some ⟨lean4lean, conleche, nanoda, bwrap, sha, arch, leanVersion, lakeVersion⟩ := tools?
       | let t ← tally.get
         IO.println s!"PROOF-FINAL-ROOTS (R, S, D): PASS={t.pass} FAIL={t.fail}"
         return if t.fail == 0 then 0 else 1
@@ -341,64 +373,45 @@ def main (args : List String) : IO UInt32 := do
     let rev (dir : String) : IO String := return (← IO.FS.readFile (dir ++ "/rev")).trimAscii.toString
 
     IO.println "=== E: exports ==="
-    let targets := (rootNames ++ standardAxioms ++ primitiveTargets ++ builtinTargets).toArray.map toString
-    -- leanexport can panic on a name it cannot resolve and still exit 0, so its standard error
-    -- must be empty; its metadata must name the pinned release and format.
-    let exportModule (module : String) (path : System.FilePath) : IO Bool := do
+    -- Every stream carries the producer's proofs of the roots (already in the honest roots'
+    -- closure), so a control's stream holds the honest closure and differs from it only in what
+    -- the control changes.
+    let targets := (rootNames ++ roots.map (·.proof) ++ standardAxioms ++ primitiveTargets ++
+      builtinTargets).toArray.map toString
+    let rootsFile := tmp / "roots.txt"
+    IO.FS.writeFile rootsFile (render (rootNames.map toString))
+    -- A stream is written by the toolchain's leanexport, which can panic on a name it cannot
+    -- resolve and still exit 0 (so its standard error must be empty), and qualified by
+    -- external.sh's own path (`external.sh qualify`: metadata, declaration fidelity against the
+    -- exported module, here elaborated in `tmp` or built in the workspace). With `roots`, every
+    -- root is a theorem of the stream, which declares only the standard axioms, and the
+    -- fidelity comparison's forged-declaration controls run on it.
+    let exportModule (module : String) (path : System.FilePath) (roots : Bool := false) : IO Bool := do
       let (code, err) ← toFile "leanexport" (#[module, "--"] ++ targets) path childEnv
       unless code == 0 && err.isEmpty do
         no tally s!"leanexport {module}: exit {code}: {lastLines err}"; return false
-      let info := (← capture "python3" (inv ++ #["meta", path.toString])).splitOn " "
-      match info with
-      | [leanV, exporterV, format] =>
-        if s!"leanprover/lean4:v{leanV}" == toolchain && format == exportFormat then
-          ok tally s!"leanexport {module}: {(← path.metadata).byteSize} bytes, Lean {leanV}, exporter {exporterV}, format {format}"
-          return true
-        no tally s!"leanexport {module}: metadata Lean {leanV} format {format}, expected {toolchain} format {exportFormat}"
-        return false
-      | _ => no tally s!"leanexport {module}: unreadable metadata {info}"; return false
-    -- Declaration fidelity (external.sh's S step): the stream's declarations rendered from the
-    -- stream and from the environment of the exported module, compared byte for byte.
-    let fidelity (module : String) (path : System.FilePath) : IO Bool := do
-      let names := tmp / "names.txt"
-      let fromLean := tmp / "decls-lean.txt"
-      let fromExport := tmp / "decls-export.txt"
-      let (c1, e1) ← toFile "python3" (inv ++ #["names", path.toString]) names
-      let vars := #[("PROOF_MODE", some "decls"), ("PROOF_EXPORT_ROOT", some module),
-        ("PROOF_NAMES", some names.toString), ("PROOF_OUT", some fromLean.toString)]
-      let r ← IO.Process.output
-        { cmd := "lean", args := #["scripts/proofs/theorems.lean"], env := childEnv ++ vars }
-      let (c2, e2) ← toFile "python3" (inv ++ #["decls", path.toString]) fromExport
-      unless c1 == 0 && r.exitCode == 0 && c2 == 0 do
-        no tally s!"{module}: declarations could not be rendered: {lastLines (e1 ++ r.stdout ++ r.stderr ++ e2)}"
-        return false
-      let declared := (lines (← IO.FS.readFile names)).length
-      let cmp ← IO.Process.output { cmd := "cmp", args := #[fromLean.toString, fromExport.toString] }
-      if cmp.exitCode == 0 then
-        ok tally s!"{module}: all {declared} exported declarations equal Lean's own, in the kernel's view"
+      let args := #["scripts/proofs/external.sh", "qualify", module, path.toString] ++
+        (if roots then #[rootsFile.toString, "s8:Concrete"] else #["-", "-"])
+      let q ← IO.Process.output { cmd := "bash", args, env := #[("PROOF_MODULE_DIR", some tmp.toString)] }
+      for l in lines q.stdout do IO.println s!"    {module}: {l.trimAscii}"
+      if q.exitCode == 0 then
+        ok tally s!"leanexport {module}: {(← path.metadata).byteSize} bytes, qualified by external.sh"
         return true
-      no tally s!"{module}: an exported declaration differs from Lean's: {lastLines (cmp.stdout ++ cmp.stderr)}"
+      no tally s!"leanexport {module}: external.sh qualify exited {q.exitCode}: {lastLines (q.stdout ++ q.stderr)}"
       return false
     let encoded (ns : List Name) : IO (List String) := do
       let file := tmp / "encode.txt"
       let noModules := tmp / "no-modules.txt"
-      IO.FS.writeFile file ("\n".intercalate (ns.map toString) ++ "\n")
+      IO.FS.writeFile file (render (ns.map toString))
       IO.FS.writeFile noModules ""
       let out ← capture "lean" #["--run", "scripts/proofs/export_anchors.lean", file.toString, noModules.toString]
       return (lines out).map fun l => (l.splitOn "\t").getLastD ""
     let rootsPath := tmp / "roots.ndjson"
-    let rootsOk := (← exportModule "Concrete.FinalRoots" rootsPath) && (← fidelity "Concrete.FinalRoots" rootsPath)
+    let rootsOk ← exportModule "Concrete.FinalRoots" rootsPath (roots := true)
     let rootsEnc ← encoded rootNames
-    if rootsOk then
-      let thms := lines (← capture "python3" (inv ++ #["theorems", rootsPath.toString]))
-      let axs := lines (← capture "python3" (inv ++ #["axioms", rootsPath.toString]))
-      let stdEnc ← encoded standardAxioms
-      if rootsEnc.all thms.contains then ok tally "every root is a theorem of the roots' stream"
-      else no tally s!"roots missing from the stream (encoded): {rootsEnc.filter (!thms.contains ·)}"
-      if axs.all stdEnc.contains then ok tally s!"the roots' stream declares only standard axioms ({axs.length})"
-      else no tally s!"the roots' stream declares non-standard axioms (encoded): {axs.filter (!stdEnc.contains ·)}"
     let refPath := tmp / "reference.ndjson"
-    let refStreamOk := refOk && (← exportModule "Reference" refPath) && (← fidelity "Reference" refPath)
+    -- The comparator's challenge: only the pinned reference (S) whose stream is Lean's own (E).
+    let refStreamOk := sOk && (← exportModule "Reference" refPath)
 
     let record ← IO.mkRef (#[] : Array String)
     let row (checker version form : String) (r : Run) (verdict : String) : IO Unit :=
@@ -414,17 +427,25 @@ def main (args : List String) : IO UInt32 := do
       timed tmp (nanoda ++ "/bin/nanoda_bin") #[cfg.toString]
     let conlecheRun (stream : System.FilePath) : IO Run :=
       timed tmp (conleche ++ "/bin/con-leche") #["--verified", "--jobs=1", stream.toString]
+    -- The comparator replays the solution through `leanchecker --silent --from-export`, which
+    -- names no declaration when it refuses. The same kernel is registered as an external kernel
+    -- without `--silent` (`diagnosticKernel`): the comparator runs it in the sandbox on the same
+    -- export, before its own, and lets its diagnostics through, so a kernel refusal names the
+    -- declaration and the obligation it fails.
     let cfg := tmp / "comparator.json"
     IO.FS.writeFile cfg (Json.compress <| Json.mkObj [
       ("challenge_module", "Reference"), ("solution_module", "Concrete.FinalRoots"),
       ("theorem_names", toJson (rootNames.map toString)),
-      ("permitted_axioms", toJson (standardAxioms.map toString))])
+      ("permitted_axioms", toJson (standardAxioms.map toString)),
+      ("external_kernels", Json.mkObj [(diagnosticKernel, toJson #["leanchecker", "--from-export"])])])
     let comparator (solution : Option System.FilePath) : IO Run :=
       timed tmp "lake" (#["comparator", s!"--config={cfg}", s!"--challenge-from-export={refPath}"] ++
         (solution.map (fun s => #[s!"--solution-from-export={s}"]) |>.getD #[]))
         (env := #[("COMPARATOR_BWRAP", some bwrap)]) (cwd := root)
     let comparatorOk (r : Run) : Bool :=
-      r.code == 0 && has r.out "Your solution is okay!" && !has r.out "Sandbox disabled"
+      r.code == 0 && has r.out "Your solution is okay!" && !has r.out "Sandbox disabled" &&
+        has r.out s!"{diagnosticKernel} kernel accepts the solution" &&
+        has r.out "Lean default kernel accepts the solution"
 
     IO.println "=== L, 4: the .olean closure ==="
     let lc ← timed tmp "leanchecker" #["--fresh", "Concrete.FinalRoots"] childEnv
@@ -493,17 +514,29 @@ def main (args : List String) : IO UInt32 := do
         | [receiver, donor, _, _] =>
           ok tally s!"X: the roots' stream with {receiver} given {donor}'s proof"
           refuses "X con-leche" cOk (← conlecheRun x) (some 1) [s!"type mismatch in theorem {receiver} "]
-          refuses "X leanchecker --from-export" lcOk (← timed tmp "leanchecker" #["--from-export", x.toString]) (some 1)
-            [s!"Lean default kernel rejects the solution: while replaying declaration '{receiver}'",
-             s!"declaration type mismatch, '{receiver}'"]
-          refuses "X nanoda" kOk (← nanodaRun x) none ["assertion failed: self.def_eq"]
-          refuses "X comparator" tOk (← comparator x) (some 1) ["Lean default kernel rejected the solution"]
+          -- nanoda names no declaration when an assertion fails (a panic, exit 101): the stream
+          -- differs from the one it accepts only in the receiver's proof.
+          refuses "X nanoda" kOk (← nanodaRun x) (some 101) ["assertion failed: self.def_eq"]
+          -- The statements and axioms compare equal, then the kernel refuses the receiver.
+          refuses "X comparator" tOk (← comparator x) (some 1)
+            [s!"Running {diagnosticKernel} kernel on solution",
+             s!"while replaying declaration '{receiver}'", s!"declaration type mismatch, '{receiver}'",
+             s!"{diagnosticKernel} kernel rejected the solution", "Lean default kernel rejected the solution"]
         | other => no tally s!"X: unexpected swap report {other}"
       | other => no tally s!"X: the stream control swaps exactly two roots' proofs, the catalog has {other.length} roots"
+    -- W and A: a qualified stream that Lean's kernel replays (its proofs check, so the one defect
+    -- left is the statement or the axiom the control targets), judged only when the honest
+    -- roots' stream replays as well (T, and the comparator's own kernel run in P).
     let controlStream (name : String) : IO (Option System.FilePath) := do
       unless ← elaborate name do return none
       let path := tmp / s!"{name}.ndjson"
-      return if ← exportModule name path then some path else none
+      unless ← exportModule name path do return none
+      let r ← timed tmp "leanchecker" #["--from-export", path.toString]
+      if r.code == 0 && has r.out "Lean default kernel accepts the solution" then
+        ok tally s!"{name}: Lean's kernel replays its stream, so only its targeted property is wrong"
+        return some path
+      no tally s!"{name}: Lean's kernel refuses its stream, a defect other than the targeted one: {lastLines r.out}"
+      return none
     if let some w ← controlStream "WeakenedStatement" then
       refuses "W comparator" tOk (← comparator w) (some 1)
         [s!"Challenge and solution theorem statement do not match: '{root0}'"]

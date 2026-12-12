@@ -27,8 +27,21 @@ def record_lines(path):
                 yield line
 
 
+def unique_keys(pairs):
+    """An object's keys, each once: with a repeated key, readers that keep the first and readers that
+    keep the last would read different records, so the stream is refused."""
+    d = dict(pairs)
+    if len(d) != len(pairs):
+        sys.exit(f"export_inventory.py: a record repeats a key: {[k for k, _ in pairs]}")
+    return d
+
+
+def load(line):
+    return json.loads(line.decode("utf-8"), object_pairs_hook=unique_keys)
+
+
 def records(path):
-    return (json.loads(line.decode("utf-8")) for line in record_lines(path))
+    return (load(line) for line in record_lines(path))
 
 
 def name_table(path, encoded=False):
@@ -66,7 +79,7 @@ def decls(path, emit):
     among expressions equal under Lean's `Expr` BEq, which ignores exactly those."""
     names, lvrec, exrec, consts = name_table(path, encoded=True), {0: None}, {}, {}
     for line in record_lines(path):
-        r = json.loads(line.decode("utf-8"))
+        r = load(line)
         if "in" in r:
             continue                    # names: name_table above
         elif "il" in r:
@@ -123,7 +136,7 @@ def decls(path, emit):
             if i in num:
                 continue
             if r is None:
-                r = json.loads(exrec.pop(i).decode("utf-8"))
+                r = load(exrec.pop(i))
                 stack.append((i, r))
                 stack.extend((c, None) for c in reversed(children(r)))
                 continue
@@ -215,7 +228,10 @@ def main(argv):
         return 2
     cmd, path = argv[1], argv[2]
     if cmd == "meta":
-        m = next(records(path))["meta"]
+        first = next(records(path))
+        if list(first) != ["meta"]:
+            sys.exit(f"export_inventory.py: the first record is not the metadata alone: {list(first)}")
+        m = first["meta"]
         print(m["lean"]["version"], m["exporter"]["version"], m["format"]["version"])
     elif cmd == "theorems":
         print("\n".join(decl_names(path, "thm", encoded=True)))

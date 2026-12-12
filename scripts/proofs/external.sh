@@ -44,6 +44,11 @@
 #      so this is what ties the re-check to what Lean checked);
 #   C  con-leche --verified accepts the export;   K  so does nanoda, the standard axioms permitted.
 #
+#   external.sh qualify MODULE EXPORT ROOTS PREFIX runs only A (the metadata; with a ROOTS file, the
+#   roots as theorems and the axiom allowlist), S and, with a PREFIX, F on a stream exported from
+#   MODULE: scripts/proofs/final_roots.lean qualifies its streams this way (PROOF_MODULE_DIR names
+#   the directory of modules it elaborated itself).
+#
 # NEGATIVE CONTROLS, each on a corrupted copy of the real export:
 #   X  one theorem handed another's proof: con-leche rejects it as a type mismatch AT that theorem,
 #      nanoda at its definitional-equality check (the reason is checked, never the exit code alone);
@@ -51,7 +56,8 @@
 #   F  a definition's body replaced, or an (anonymous) universe parameter added to one, while every
 #      statement stays the same: S reports exactly that definition;
 #   N  names whose dotted spellings collide, and a non-ASCII one, are encoded apart and alike by both
-#      renderers (every comparison is by that injective encoding).
+#      renderers (every comparison is by that injective encoding); a name holding a control
+#      character, and a record repeating a key, fail the run.
 #
 set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/../checks/lib/gate_env.sh" || exit 2
@@ -62,8 +68,10 @@ cd "$ROOT_DIR"
 TOOLS=$(realpath -m "${CONCRETE_EXT_TOOLS:-$HOME/.cache/concrete-ext}") || exit 2
 unset PROOF_ROOT_ENV
 target=${1:-both}
-if [ "$#" -gt 1 ] || [[ ! "$target" =~ ^(both|spec|compiler)$ ]]; then
-  echo "usage: external.sh [spec|compiler]" >&2
+if [ "$target" = qualify ]; then
+  [ "$#" = 5 ] || { echo "usage: external.sh qualify MODULE EXPORT ROOTS|- PREFIX|-" >&2; exit 2; }
+elif [ "$#" -gt 1 ] || [[ ! "$target" =~ ^(both|spec|compiler)$ ]]; then
+  echo "usage: external.sh [spec|compiler], or external.sh qualify MODULE EXPORT ROOTS|- PREFIX|-" >&2
   exit 2
 fi
 CHECK_NAME=PROOF-EXTERNAL
@@ -72,6 +80,143 @@ TOOLCHAIN="$(cat lean-toolchain)" && [ -n "$TOOLCHAIN" ] \
 PROOF_PROJECT_PIN="$TOOLCHAIN" source scripts/proofs/lib.sh
 ROOT_TMP=$TMP
 trap 'rm -rf "$ROOT_TMP"' EXIT
+EXPECT_FORMAT=3.1.0
+INV="python3 scripts/proofs/export_inventory.py"
+
+# The qualification of an exported stream, shared by check_export below and by
+# scripts/proofs/final_roots.lean (`external.sh qualify`), so both judge a stream the same way.
+
+# export_metadata EXPORT → A: the stream comes from this toolchain, in the expected format.
+export_metadata() {
+  local EXPORT=$1
+  read -r EXP_LEAN EXP_TOOL EXP_FORMAT < <($INV meta "$EXPORT")
+  [ "leanprover/lean4:v$EXP_LEAN" = "$TOOLCHAIN" ] && [ "$EXP_FORMAT" = "$EXPECT_FORMAT" ] \
+    && ok "export from Lean $EXP_LEAN (lean4export $EXP_TOOL, format $EXP_FORMAT)" \
+    || no "export metadata: Lean $EXP_LEAN format $EXP_FORMAT, expected $TOOLCHAIN format $EXPECT_FORMAT"
+}
+
+# standard_axioms_only EXPORT → A: the stream declares only the standard axioms.
+standard_axioms_only() {
+  local EXPORT=$1
+  : > "$TMP/no-modules.txt"
+  printf '%s\n' $STANDARD_AXIOMS > "$TMP/standard-axioms.txt"
+  "$LAKE" env "$PROOF_LEAN" --run scripts/proofs/export_anchors.lean "$TMP/standard-axioms.txt" "$TMP/no-modules.txt" \
+    | cut -f2 | sort -u > "$TMP/standard-axioms-enc.txt" \
+    || { no "could not encode the standard axiom allowlist"; finish; }
+  [ "$(wc -l < "$TMP/standard-axioms-enc.txt")" = "$(wc -l < "$TMP/standard-axioms.txt")" ] \
+    || { no "incomplete or ambiguous encoded standard axiom allowlist"; finish; }
+  $INV axioms "$EXPORT" > "$TMP/axioms.txt" \
+    || { no "the stream's axioms could not be listed"; finish; }
+  EXTRA=$(comm -23 "$TMP/axioms.txt" "$TMP/standard-axioms-enc.txt") \
+    || { no "could not compare the stream's axioms to the allowlist"; finish; }
+  [ -z "$EXTRA" ] && ok "the export declares only allowed axioms" \
+    || { no "the export declares non-standard axioms (encoded): $(echo $EXTRA)"; finish; }
+}
+
+# fidelity LEAN EXPORT → empty when equal, else the first declaration whose rendering differs
+fidelity() {
+  cmp -s "$1" "$2" && return 0
+  local line; line=$(cmp "$1" "$2" 2>/dev/null | sed -nE 's/.* line ([0-9]+).*/\1/p')
+  [ -n "$line" ] || line=$(( $(grep -c '' "$1") + 1 ))     # one is a prefix of the other
+  tail -n +"$line" "$2" | grep -m1 '^D' | cut -f2
+  [ -n "$(tail -n +"$line" "$2" | grep -m1 '^D')" ] || echo "(end of stream)"
+}
+
+# declaration_fidelity EXPORT → S: every declaration in the stream (the population and everything it
+# depends on, Lean core included: types, definition bodies, proofs, inductive types, constructors,
+# recursors) against Lean's own environment, the one `population decls` imports (PROOF_EXPORT_ROOT
+# when set). A statement can only be trusted together with the definitions it names: a stream that
+# kept a theorem's type but changed a definition it mentions would prove another proposition. Leaves
+# $TMP/decls-lean.txt for forged_controls.
+declaration_fidelity() {
+  local EXPORT=$1
+  $INV names "$EXPORT" > "$TMP/names.txt" \
+    || { no "the stream's declaration names could not be listed"; finish; }
+  PROOF_NAMES="$TMP/names.txt" PROOF_OUT="$TMP/decls-lean.txt" population decls > "$TMP/decls.err" 2>&1 \
+    || { no "declaration rendering failed: $(head -3 "$TMP/decls.err" | tr '\n' ' ')"; finish; }
+  $INV decls "$EXPORT" > "$TMP/decls-export.txt" \
+    || { no "the stream's declarations could not be rendered"; finish; }
+  NDECL=$(grep -c '^D' "$TMP/decls-export.txt")
+  FD=$(fidelity "$TMP/decls-lean.txt" "$TMP/decls-export.txt")
+  [ "$NDECL" = "$(grep -c . "$TMP/names.txt")" ] && [ -z "$FD" ] \
+    && ok "all $NDECL exported declarations equal Lean's own, in the kernel's view ($(grep -vc '^D' "$TMP/decls-export.txt") shared nodes)" \
+    || no "declaration fidelity: $NDECL rendered of $(grep -c . "$TMP/names.txt"); first differing: ${FD:-none}"
+}
+
+# forged_controls EXPORT PREFIX → F, after declaration_fidelity on EXPORT: the comparison reports a
+# definition (the first whose encoded name starts with PREFIX) changed under unchanged statements.
+forged_controls() {
+  local EXPORT=$1 prefix=$2
+  # forge MODE OUT → copies the export to OUT with the first definition of the population's own library
+  # changed, and prints its encoded name. body: its body becomes its type. arity: a definition with no
+  # universe parameter gets one, the anonymous name (encoded as the empty string, so a list that did
+  # not delimit its names would render [] and [anonymous] alike). No theorem's statement changes.
+  forge() {
+    python3 - "$EXPORT" "$2" "$1" "$prefix" <<'PY'
+import json, sys
+sys.path.insert(0, "scripts/proofs")
+from export_inventory import name_table, records
+names = name_table(sys.argv[1], encoded=True); done = None; mode = sys.argv[3]
+with open(sys.argv[2], "w", encoding="utf-8") as o:
+    for r in records(sys.argv[1]):
+        d = r.get("def")
+        if done is None and d and names[d["name"]].startswith(sys.argv[4]) \
+                and (mode == "body" or d["levelParams"] == []):
+            if mode == "body": d["value"] = d["type"]
+            else: d["levelParams"] = [0]
+            done = names[d["name"]]
+        o.write(json.dumps(r, separators=(",", ":")) + "\n")
+print(done or "")
+PY
+  }
+  for mode in body arity; do
+    FORGED=$(forge "$mode" "$TMP/forged-$mode.ndjson") \
+      || { no "could not generate the forged $mode export"; finish; }
+    $INV decls "$TMP/forged-$mode.ndjson" > "$TMP/decls-forged-$mode.txt" \
+      || { no "could not render the forged $mode export"; finish; }
+    FF=$(fidelity "$TMP/decls-lean.txt" "$TMP/decls-forged-$mode.txt")
+    [ -n "$FORGED" ] && [ "$FF" = "$FORGED" ] \
+      && ok "a definition with a forged $mode ($FORGED) is reported, though no statement changed" \
+      || no "the fidelity comparison on a forged $mode (${FORGED:-none}) reported '${FF:-nothing}'"
+    rm -f "$TMP/forged-$mode.ndjson" "$TMP/decls-forged-$mode.txt"
+  done
+}
+
+# qualify_stream MODULE EXPORT ROOTS PREFIX → A and S for a stream exported from MODULE (found on the
+# workspace or in PROOF_MODULE_DIR); with a ROOTS file (one name per line, as Lean writes it, or -), every
+# root is a theorem of the stream and it declares only the standard axioms; with a PREFIX (or -), F.
+qualify_stream() {
+  local module=$1 EXPORT=$2 roots=$3 prefix=$4
+  echo "=== A: the export of $module ==="
+  export_metadata "$EXPORT"
+  if [ "$roots" != - ]; then
+    : > "$TMP/no-modules.txt"
+    "$LAKE" env "$PROOF_LEAN" --run scripts/proofs/export_anchors.lean "$roots" "$TMP/no-modules.txt" \
+      | cut -f2 | sort -u > "$TMP/roots-enc.txt" \
+      || { no "could not encode the roots"; finish; }
+    [ -s "$TMP/roots-enc.txt" ] && [ "$(wc -l < "$TMP/roots-enc.txt")" = "$(grep -c . "$roots")" ] \
+      || { no "incomplete or ambiguous encoded roots"; finish; }
+    $INV theorems "$EXPORT" | sort -u > "$TMP/exported-enc.txt" \
+      || { no "the stream's theorems could not be listed"; finish; }
+    MISSING=$(comm -23 "$TMP/roots-enc.txt" "$TMP/exported-enc.txt") \
+      || { no "could not compare the roots to the stream"; finish; }
+    [ -z "$MISSING" ] && ok "every root is a theorem of the stream ($(grep -c . "$roots"))" \
+      || no "roots missing from the stream (encoded): $(echo $MISSING | cut -c1-300)"
+    standard_axioms_only "$EXPORT"
+  fi
+  echo "=== S: declaration fidelity of $module's export ==="
+  PROOF_EXPORT_ROOT=$module declaration_fidelity "$EXPORT"
+  if [ "$prefix" != - ]; then
+    echo "=== F: declaration fidelity controls on $module's export ==="
+    forged_controls "$EXPORT" "$prefix"
+  fi
+}
+
+if [ "$target" = qualify ]; then
+  qualify_stream "$2" "$3" "$4" "$5"
+  finish
+fi
+
 mkdir -p "$TOOLS" && exec 9> "$TOOLS/.lock" && flock 9 \
   || { echo "error: cannot lock the tool cache $TOOLS" >&2; exit 2; }
 # A pre-push hook in a linked worktree exports repository-local Git variables; without clearing
@@ -82,8 +227,6 @@ git_sandbox || exit 2
 
 # shellcheck source=external.pins
 . scripts/proofs/external.pins
-EXPECT_FORMAT=3.1.0
-INV="python3 scripts/proofs/export_inventory.py"
 
 . scripts/proofs/lake_tool.sh
 
@@ -256,10 +399,7 @@ check_export() {
   "$LAKE" env "$EXPORTER" "$root" -- "${POP[@]}" > "$EXPORT" 2> "$TMP/export.err"; rc=$?
   [ "$rc" = 0 ] && [ ! -s "$TMP/export.err" ] && ok "lean4export exported $PROOF_PKG ($(wc -c < "$EXPORT") bytes, $((SECONDS-t0))s, no diagnostics)" \
     || { no "lean4export rc=$rc: $(head -3 "$TMP/export.err" | tr '\n' ' ')"; finish; }
-  read -r EXP_LEAN EXP_TOOL EXP_FORMAT < <($INV meta "$EXPORT")
-  [ "leanprover/lean4:v$EXP_LEAN" = "$TOOLCHAIN" ] && [ "$EXP_FORMAT" = "$EXPECT_FORMAT" ] \
-    && ok "export from Lean $EXP_LEAN (lean4export $EXP_TOOL, format $EXP_FORMAT)" \
-    || no "export metadata: Lean $EXP_LEAN format $EXP_FORMAT, expected $TOOLCHAIN format $EXPECT_FORMAT"
+  export_metadata "$EXPORT"
   $INV theorems "$EXPORT" > "$TMP/exported.txt" \
     || { no "the stream's theorems could not be listed"; finish; }
   sort -u "$TMP/exported.txt" > "$TMP/exported-enc.txt" \
@@ -277,43 +417,10 @@ check_export() {
     || { no "could not compare the export to the independent anchors"; finish; }
   [ -z "$MISSING" ] && ok "the stream covers the independent theorem anchors" \
     || { no "export missing independent anchors: $(head -c 300 <<< "$MISSING")"; finish; }
-  printf '%s\n' $STANDARD_AXIOMS > "$TMP/standard-axioms.txt"
-  "$LAKE" env "$PROOF_LEAN" --run scripts/proofs/export_anchors.lean "$TMP/standard-axioms.txt" "$TMP/no-modules.txt" \
-    | cut -f2 | sort -u > "$TMP/standard-axioms-enc.txt" \
-    || { no "could not encode the standard axiom allowlist"; finish; }
-  [ "$(wc -l < "$TMP/standard-axioms-enc.txt")" = "$(wc -l < "$TMP/standard-axioms.txt")" ] \
-    || { no "incomplete or ambiguous encoded standard axiom allowlist"; finish; }
-  $INV axioms "$EXPORT" > "$TMP/axioms.txt" \
-    || { no "the stream's axioms could not be listed"; finish; }
-  EXTRA=$(comm -23 "$TMP/axioms.txt" "$TMP/standard-axioms-enc.txt") \
-    || { no "could not compare the stream's axioms to the allowlist"; finish; }
-  [ -z "$EXTRA" ] && ok "the export declares only allowed axioms" \
-    || { no "the export declares non-standard axioms (encoded): $(echo $EXTRA)"; finish; }
+  standard_axioms_only "$EXPORT"
 
   echo "=== S: declaration fidelity ==="
-  # Every declaration in the stream (the population and everything it depends on, Lean core included:
-  # types, definition bodies, proofs, inductive types, constructors, recursors) against Lean's own
-  # environment. A statement can only be trusted together with the definitions it names: a stream that
-  # kept a theorem's type but changed a definition it mentions would prove another proposition.
-  $INV names "$EXPORT" > "$TMP/names.txt" \
-    || { no "the stream's declaration names could not be listed"; finish; }
-  PROOF_NAMES="$TMP/names.txt" PROOF_OUT="$TMP/decls-lean.txt" population decls > "$TMP/decls.err" 2>&1 \
-    || { no "declaration rendering failed: $(head -3 "$TMP/decls.err" | tr '\n' ' ')"; finish; }
-  $INV decls "$EXPORT" > "$TMP/decls-export.txt" \
-    || { no "the stream's declarations could not be rendered"; finish; }
-  # fidelity LEAN EXPORT → empty when equal, else the first declaration whose rendering differs
-  fidelity() {
-    cmp -s "$1" "$2" && return 0
-    local line; line=$(cmp "$1" "$2" 2>/dev/null | sed -nE 's/.* line ([0-9]+).*/\1/p')
-    [ -n "$line" ] || line=$(( $(grep -c '' "$1") + 1 ))     # one is a prefix of the other
-    tail -n +"$line" "$2" | grep -m1 '^D' | cut -f2
-    [ -n "$(tail -n +"$line" "$2" | grep -m1 '^D')" ] || echo "(end of stream)"
-  }
-  NDECL=$(grep -c '^D' "$TMP/decls-export.txt")
-  FD=$(fidelity "$TMP/decls-lean.txt" "$TMP/decls-export.txt")
-  [ "$NDECL" = "$(grep -c . "$TMP/names.txt")" ] && [ -z "$FD" ] \
-    && ok "all $NDECL exported declarations equal Lean's own, in the kernel's view ($(grep -vc '^D' "$TMP/decls-export.txt") shared nodes)" \
-    || no "declaration fidelity: $NDECL rendered of $(grep -c . "$TMP/names.txt"); first differing: ${FD:-none}"
+  declaration_fidelity "$EXPORT"
 
   echo "=== C/K: re-check ==="
   t0=$SECONDS; conleche "$EXPORT" > "$TMP/c.out" 2>&1; rc=$?
@@ -417,39 +524,7 @@ PY_CONTROL
   done
 
   echo "=== F: declaration fidelity controls, a declaration changed under unchanged statements ==="
-  # forge MODE OUT → copies the export to OUT with the first definition of the population's own library
-  # changed, and prints its encoded name. body: its body becomes its type. arity: a definition with no
-  # universe parameter gets one, the anonymous name (encoded as the empty string, so a list that did
-  # not delimit its names would render [] and [anonymous] alike). No theorem's statement changes.
-  forge() {
-    python3 - "$EXPORT" "$2" "$1" "$control_prefix" <<'PY'
-import json, sys
-sys.path.insert(0, "scripts/proofs")
-from export_inventory import name_table, records
-names = name_table(sys.argv[1], encoded=True); done = None; mode = sys.argv[3]
-with open(sys.argv[2], "w", encoding="utf-8") as o:
-    for r in records(sys.argv[1]):
-        d = r.get("def")
-        if done is None and d and names[d["name"]].startswith(sys.argv[4]) \
-                and (mode == "body" or d["levelParams"] == []):
-            if mode == "body": d["value"] = d["type"]
-            else: d["levelParams"] = [0]
-            done = names[d["name"]]
-        o.write(json.dumps(r, separators=(",", ":")) + "\n")
-print(done or "")
-PY
-  }
-  for mode in body arity; do
-    FORGED=$(forge "$mode" "$TMP/forged-$mode.ndjson") \
-      || { no "could not generate the forged $mode export"; finish; }
-    $INV decls "$TMP/forged-$mode.ndjson" > "$TMP/decls-forged-$mode.txt" \
-      || { no "could not render the forged $mode export"; finish; }
-    FF=$(fidelity "$TMP/decls-lean.txt" "$TMP/decls-forged-$mode.txt")
-    [ -n "$FORGED" ] && [ "$FF" = "$FORGED" ] \
-      && ok "a definition with a forged $mode ($FORGED) is reported, though no statement changed" \
-      || no "the fidelity comparison on a forged $mode (${FORGED:-none}) reported '${FF:-nothing}'"
-    rm -f "$TMP/forged-$mode.ndjson" "$TMP/decls-forged-$mode.txt"
-  done
+  forged_controls "$EXPORT" "$control_prefix"
   rm -rf "$TMP"
   echo "=== $PROOF_PKG export, re-check and controls: $((SECONDS-started))s ==="
 }
@@ -485,4 +560,11 @@ $INV encode "$TMP/c-nl.ndjson" > "$TMP/c-nl.out" 2>&1 && PRC=0 || PRC=$?
 [ "$LRC" != 0 ] && grep -q 'control character' "$TMP/c-tab.out" && [ "$PRC" != 0 ] && grep -q 'control character' "$TMP/c-nl.out" \
   && ok "a name holding a tab (Lean, heads mode) or a line break (stream reader) fails the run" \
   || no "control-character names: Lean rc=$LRC '$(head -c 200 "$TMP/c-tab.out")', stream rc=$PRC '$(head -c 200 "$TMP/c-nl.out")'"
+# A record repeating a key reads differently to readers that keep the first and the last value, so
+# the stream reader refuses it (here a name record naming two indices).
+printf '%s\n' '{"in":1,"in":2,"str":{"pre":0,"str":"ConcreteSpecControl"}}' > "$TMP/c-dup.ndjson"
+$INV encode "$TMP/c-dup.ndjson" > "$TMP/c-dup.out" 2>&1 && DRC=0 || DRC=$?
+[ "$DRC" != 0 ] && grep -q 'repeats a key' "$TMP/c-dup.out" \
+  && ok "a record repeating a key fails the stream reader" \
+  || no "a record repeating a key: stream reader rc=$DRC '$(head -c 200 "$TMP/c-dup.out")'"
 finish

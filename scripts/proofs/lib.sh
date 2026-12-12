@@ -54,7 +54,11 @@ run_enumerator() {
   local setup
   setup=$(mktemp "$TMP/enumerator-setup.XXXXXX") || return 1
   "$LAKE" setup-file "$src" > "$setup" || return 1
-  "$LAKE" env env -u LEAN_PATH PROOF_SETUP="$setup" "$PROOF_LEAN" --setup="$setup" "$src"
+  # PROOF_MODULE_DIR: a directory of modules elaborated outside the workspace (final_roots.lean's
+  # reference and controls), the only search path besides the setup's.
+  local path=(-u LEAN_PATH)
+  [ -z "${PROOF_MODULE_DIR:-}" ] || path=(LEAN_PATH="$PROOF_MODULE_DIR")
+  "$LAKE" env env "${path[@]}" PROOF_SETUP="$setup" "$PROOF_LEAN" --setup="$setup" "$src"
 }
 
 # checks_enumerator → a copy of the enumerator that also imports every ConcreteChecks source module,
