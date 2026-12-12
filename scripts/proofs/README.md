@@ -420,3 +420,57 @@ required witness type to earn audit credit.
 The audit stays outside required CI while coverage is incomplete. Missing,
 mismatched, unsupported or untrusted entries keep the full audit red.
 [ISS-0104](../../ISSUES.tsv) tracks the remaining registrations and B0b wiring.
+
+## R-0762 Five checkers on slice 0's final roots
+
+`Concrete/FinalRoots.lean` declares slice 0's final theorem roots: for each composed theorem of
+`Concrete.Premises.composed`, one root stating its proposition and one stating its image step's
+proposition, each proved by the theorem the catalog names. `final_roots.lean` checks that the
+namespace holds exactly those roots and runs five checkers on them, each in the form it checks:
+
+| Checker | Pinned by | Form checked |
+| --- | --- | --- |
+| `leanchecker` | the Lean v4.35.0 release archive hash (`flake.nix`) | `--fresh Concrete.FinalRoots`: the module's `.olean` import closure from an empty kernel environment |
+| lean4lean | `nix/checkers.nix`: digama0/lean4lean `b73a4e74c5a6ac59800d64c08f79d3f3b746dd0c` | the same, `--fresh` |
+| con-leche | `nix/checkers.nix` at `external.pins`' `CONLECHE_REV` | the roots' `leanexport` stream, `--verified --jobs=1` |
+| nanoda | `nix/checkers.nix` at `external.pins`' `NANODA_REV` (stack patch as in `lake_tool.sh`) | the same stream, standard axioms permitted |
+| `lake comparator` | the release archive (Lean v4.35.0 merged the standalone comparator into Lake) | builds and exports `Concrete.FinalRoots` inside `bwrap`, compares the roots' statements with `final_roots/Reference.lean` and replays them through Lean's kernel |
+
+Before con-leche and nanoda read the stream, every declaration in it is compared with Lean's own in
+the kernel's view (the fields of `theorems.lean`'s canonical form), using the toolchain's
+`LeanExport.parseStream`. Three control modules under `final_roots/` each differ from the honest
+roots in one property: `CorruptedProof` (the source-to-LCB root added unchecked with the image
+root's proof) is refused by all five; `WeakenedStatement` (`True ∨ Slice0SourceToLCB`, honestly
+proved) by the comparator; `NonstandardAxiom` by the comparator and nanoda, and con-leche declines it
+(exit 2: it does not support non-standard axioms). The comparator receives the control exports by
+`--solution-from-export`, and accepts the honest stream given the same way.
+
+Run it on a Linux host where `bwrap` can create user and network namespaces:
+
+```sh
+nix develop .#rootcheck --command lake env lean --run scripts/proofs/final_roots.lean RECORD.tsv
+```
+
+`.github/workflows/final-roots.yml` runs it on GitHub's `ubuntu-24.04` (x86-64) and
+`ubuntu-24.04-arm` (aarch64) runners on every push to main and on demand, and uploads each
+architecture's record (commit, checker version, form, wall seconds, peak RSS) as an artifact.
+
+Limits of what this establishes:
+
+- The reference pins which catalog proposition each root states. The comparator compares that
+  proposition's body and every constant it names between the reference's environment and the judged
+  one, but both are built from the same checkout, so it does not detect a change to those
+  definitions.
+- The reference is elaborated outside the sandbox (it is the trusted side) and reaches the
+  comparator by `--challenge-from-export`: a library holding it would need `sorry` under the
+  library-wide `warningAsError`, which `trust_ban.sh` keeps unchangeable. The control solutions
+  reach it by `--solution-from-export` for the same reason. Only the honest roots are built inside
+  the sandbox.
+- `comparatorTargets` repeats Lake's unexported list of constants the comparator looks up in both
+  exports; a constant a later toolchain adds makes the comparator refuse, so the list fails closed.
+- The toolchain also bundles a lean4lean, from the fork branch `Kha/lean4lean` `lean4-bundle-4.35`
+  built with an older toolchain; it refuses v4.35.0 `.olean` files ("incompatible header"), so it
+  can serve only the NDJSON form `lake comparator --paranoid` gives it.
+- lean4lean `b73a4e7` panics while printing a kernel error ("invalid environment extension has been
+  accessed" in `ppExprWithInfos`); it still reports the declaration and exits 1, which is what the
+  corrupted-proof control checks.

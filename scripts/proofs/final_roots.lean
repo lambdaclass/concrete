@@ -17,7 +17,7 @@ commit, architecture, checker version, form, wall time and peak RSS. Exit 0 when
   R  the roots: `Concrete.FinalRoots` declares exactly one theorem per published statement of
      `Concrete.Premises.composed` (`<id>` and `<id>_image`), each without universe parameters, of
      type exactly that statement's proposition constant and with exactly the catalog's theorem as
-     its value; the reference (`final_roots/Reference.lean`) declares exactly those theorem names.
+     its value up to eta (the elaborator introduces the statement's implicit binders); the reference (`final_roots/Reference.lean`) declares exactly those theorem names.
   E  the export: the toolchain's `leanexport` writes the roots and their dependency closure (with
      the constants the comparator compares, `comparatorTargets`) as one NDJSON stream. It holds every
      root as a theorem and declares only the standard axioms, and every declaration in it equals
@@ -44,7 +44,8 @@ property, each run through every checker that targets it, with the reason checke
      declines it (exit 2: con-leche does not support non-standard axioms). L and 4 replay axioms
      and do not target axiom policy.
   The control exports reach P by `--solution-from-export`; so does the honest stream (T), which P
-  must accept, so the three refusals are the controls' own.
+  must accept, and P's control verdicts count only when it does, so the three refusals are the
+  controls' own and not a sandbox that failed to start.
 -/
 
 open Lean
@@ -193,7 +194,7 @@ def main (args : List String) : IO UInt32 := do
     for r in roots do
       match declared.find? (·.1 == r.name) with
       | some (_, .thmInfo v) =>
-        if v.levelParams.isEmpty && v.type == .const r.statement [] && v.value == .const r.proof [] then
+        if v.levelParams.isEmpty && v.type == .const r.statement [] && v.value.eta == .const r.proof [] then
           ok tally s!"{r.name} : {r.statement} := {r.proof}"
         else no tally s!"{r.name} is not exactly `{r.statement} := {r.proof}`"
       | _ => no tally s!"Concrete.FinalRoots does not declare the theorem {r.name}"
@@ -299,10 +300,15 @@ def main (args : List String) : IO UInt32 := do
 
     IO.println "=== T, X, W, A: controls ==="
     let t ← comparator rootsPath
-    if t.code == 0 && has t "Your solution is okay!" then ok tally "T: the comparator accepts the honest stream given as an export"
+    -- The comparator's control verdicts count only if the same route accepts the honest stream:
+    -- a sandbox that cannot start also makes its kernel step "reject" (exit 1).
+    let tOk := t.code == 0 && has t "Your solution is okay!"
+    if tOk then ok tally "T: the comparator accepts the honest stream given as an export"
     else no tally s!"T: the comparator on the honest stream: {t.code} {lastLines t.out}"
     let refuses (label : String) (r : Run) (code : Option UInt32) (reason : String) : IO Unit :=
-      if r.code != 0 && code.all (· == r.code) && has r reason then ok tally s!"{label}: refused ({reason})"
+      if label.endsWith "comparator" && !tOk then
+        no tally s!"{label}: not judged, the comparator does not accept the honest stream (T)"
+      else if r.code != 0 && code.all (· == r.code) && has r reason then ok tally s!"{label}: refused ({reason})"
       else no tally s!"{label}: expected a refusal with '{reason}', got {r.code}: {lastLines r.out}"
     let root0 := rootNames.head!
     if ← elaborate "CorruptedProof" then

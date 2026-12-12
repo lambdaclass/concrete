@@ -1,0 +1,91 @@
+# FIVE CHECKERS ON SLICE 0'S FINAL ROOTS, ON TWO ARCHITECTURES (ROADMAP R-0762).
+#
+# scripts/proofs/final_roots.lean on Concrete/FinalRoots.lean: leanchecker and lean4lean replay the
+# roots' .olean closure from an empty kernel environment, con-leche and nanoda check the roots'
+# leanexport stream, and `lake comparator`, sandboxed by bwrap, holds each root's statement to
+# scripts/proofs/final_roots/Reference.lean and its axioms to the standard three; each with its
+# negative controls. Every tool comes from the `rootcheck` shell (flake.nix, nix/checkers.nix).
+# Each leg uploads its record (commit, architecture, each checker's version, time and peak RSS) and
+# writes it to the job summary.
+#
+# Cadence: on every push to main and on demand, not on pull requests or merge groups, so it gates no
+# landing. The before-slice-1 agreement (docs/decisions.md, item 4) records the re-check's time and
+# peak RSS before choosing its recurring cadence; the records this workflow writes are those
+# measurements.
+#
+# GitHub's Ubuntu 24.04 images restrict unprivileged user namespaces through AppArmor
+# (kernel.apparmor_restrict_unprivileged_userns=1), which stops bwrap from setting up the sandbox's
+# network namespace; the job lifts that restriction on its own disposable runner before the run.
+name: final-roots
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  LAKE_NO_CACHE: 'true'
+  LAKE_ARTIFACT_CACHE: 'false'
+
+concurrency:
+  group: final-roots-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  final-roots:
+    name: Final roots, five checkers (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86-64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Nix
+        uses: ./.github/actions/install-nix
+
+      - name: Restore and verify pinned Lake dependency sources
+        uses: ./.github/actions/lake-packages
+
+      - name: Allow unprivileged user namespaces for the comparator's bwrap sandbox
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Build the checkers (nix/checkers.nix) and the roots' closure
+        run: |
+          nix develop .#rootcheck --print-build-logs --max-jobs 1 --cores 4 --command true
+          nix develop .#rootcheck --command env LEAN_NUM_THREADS=4 lake build Concrete.FinalRoots
+
+      - name: Report runner
+        run: echo "Runner: $(hostname) ($(uname -sm), $(nproc) CPUs, $(free -g | awk '/^Mem:/ {print $2}') GiB), commit $GITHUB_SHA"
+
+      - name: Five checkers on the final roots, with negative controls (scripts/proofs/final_roots.lean)
+        run: |
+          nix develop .#rootcheck --command env LEAN_NUM_THREADS=4 \
+            lake env lean --run scripts/proofs/final_roots.lean "$RUNNER_TEMP/final-roots.tsv"
+
+      - name: Job summary
+        if: always()
+        run: |
+          [ -s "$RUNNER_TEMP/final-roots.tsv" ] || exit 0
+          { echo "### Final roots, ${{ matrix.arch }}, $GITHUB_SHA"; echo '```'; cat "$RUNNER_TEMP/final-roots.tsv"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the record
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: final-roots-${{ matrix.arch }}-${{ github.sha }}
+          path: ${{ runner.temp }}/final-roots.tsv
+          retention-days: 90
+          if-no-files-found: warn
