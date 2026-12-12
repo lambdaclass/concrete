@@ -1,35 +1,46 @@
 import Lean.Environment
-import Lean.Util.Path
 import Concrete.Native.Verify
-import Concrete.Native.Build
+import Concrete.Native.Library
+import Concrete.Native.Reproduce
 
 /-!
 # `concrete verify` (R-0743 step 7d.4)
 
 `concrete verify OUTPUT-DIRECTORY SOURCE.con` checks a directory `concrete build` published for
-`SOURCE.con`, offline. It reads the source and the root manifest as `concrete build` does
-(canonical project-relative path, `Concrete.toml` in the working directory), then, for each
-backend whose receipt the directory holds:
+`SOURCE.con`, offline. It selects the source as `concrete build` does (`Driver.selectBuild`: the
+canonical project-relative path, `Concrete.toml` in the working directory, at the verifier's target)
+for the backends whose receipts the directory holds, forms their plans under the loaded native tool
+policy (`selectionPlans`), and then:
 
-1. reads the backend's published files by their fixed names (`Native.backendNames`), refusing a
-   directory whose entries are not exactly the published inventory of those backends or any entry
-   that is not a regular file, and the native tool policy's pinned link inputs
-   (`readPinned`, which checks each file's pinned digest);
-2. has the Lean kernel check the declaration `Verify.lcb p = true` (or `Verify.llvm p = true`) for
-   the read `p` given as literals, in an environment imported from the compiler's `.olean` files
-   (`Concrete.Native.Verify` and its imports), within the kernel budget `kernelBudget`;
-3. when the kernel refuses, names the first check the read fails by the compiled evaluation of
-   `Verify.Refusal`, which mirrors the term's checks in order. The name explains the refusal; the
-   verdict is the kernel's.
+1. **Reads the publication once** (`readSnapshot`): its entries must be exactly the plans'
+   published inventory (`artifactNames`), each a regular file no longer than its bound
+   (`recordBound` for receipts and certificates, refused beyond it, as the kernel term refuses a
+   longer receipt; `textBound` for the files the kernel or the comparison reads as bytes and
+   `nativeBound` for objects and executables, incomplete beyond them). Every later check reads
+   this snapshot, so it sees one state of the directory.
+2. **Identifies its library** (`Library.environment`): the executable's bytes and the manifest of
+   the `.olean` files it then imports (`Library.manifest`), the replay environment the kernel
+   term compares with the receipt's build identity.
+3. **Has the kernel check, for each backend,** the declaration `Verify.lcb p = true` (or
+   `Verify.llvm p = true`) for the read `p` given as literals, in the environment imported from
+   that library (`Library.root` and its imports), within `kernelBudget`. When the kernel refuses,
+   the compiled evaluation of `Verify.Refusal`, which follows the term's checks, names one the read
+   fails; the name explains the refusal, the verdict is the kernel's.
+4. **Reproduces the publication, for each backend** (`Reproduce.run`, `Reproduce.check`): the
+   build's runner over the snapshot, without starting a process, and every file it derives (the
+   body, the runtime input, the runtime lowering, the inventory, the trace, the runtime premise
+   receipt, the receipt and its tool pins, the certificate) compared with the published bytes.
 
-It accepts only when the kernel accepts every backend's declaration, and then prints, per backend,
-the declaration the kernel checked and its measured cost (elapsed time and heartbeats). What
-acceptance establishes is `Verify.lcb_check`, `Verify.lcb_reads` and `Verify.lcb_carriers` (and the
-LLVM counterparts) for the read; their header lists the premises.
+Backends are checked in plan order, kernel then reproduction, and the first refusal ends the run.
+It accepts only when every backend passes both, and then prints, per backend, the declaration the
+kernel checked and its measured cost (elapsed time and heartbeats). What acceptance establishes is
+`Verify.lcb_check`, `Verify.lcb_reads` and `Verify.lcb_carriers` (and the LLVM counterparts) for the
+read, and `Reproduce.check_sound` for the snapshot; their headers list the premises.
 
 Outcomes: accepted (exit 0); refused, a publication the verifier read and a check refuses, written
-`verify refused: …` (exit 1); incomplete, a file it could not read, an import that failed or a
-declaration the kernel did not decide within its budget (a `Refusal.toolFailure`, exit 2).
+`verify refused: …` (exit 1); incomplete, a file it could not read or that exceeds its bound, an
+import that failed, or a declaration the kernel did not decide within its budget (a
+`Refusal.toolFailure`, exit 2).
 
 The native objects, the link inputs and the executable are given to the kernel by the verifier's
 digests (`Digest.sha`, compiled); every other published file is given as bytes and the kernel
@@ -44,8 +55,8 @@ open Concrete.Native.Verify Concrete.Driver Concrete.NativePolicy
 
 /-- The kernel budget of one backend's declaration, in heartbeats (the kernel's deterministic
 resource count, `maxHeartbeats` of `Environment.addDeclCore`). Measured on `tests/slice0/answer.con`
-on `x86_64-linux` (2026-12-12): the LLVM declaration took 228,297,009 heartbeats (40 s), the LCB
-declaration 283,592,477 (59 s), and the process peaked at 9.0 GB. The budget is about four times the
+on `x86_64-linux` (2026-12-12, round 4): the LLVM declaration took 230,440,799 heartbeats (34 s), the
+LCB declaration 288,938,700 (54 s), and the process peaked at 9.7 GB. The budget is about four times the
 larger. A declaration the kernel does not decide within it leaves verification incomplete. -/
 def kernelBudget : Nat := 1200000000
 
@@ -53,18 +64,42 @@ def kernelBudget : Nat := 1200000000
 at `maxRecDepth 100000`). -/
 def kernelRecDepth : Nat := 100000
 
+/-! ## Bounds -/
+
+/-- The longest receipt or certificate file the verifier reads: the magic and the record limit.
+The kernel term refuses every longer receipt (`Records.within`, `Tree.within_of_long`). -/
+def recordBound : Nat := Evidence.Codecs.magic.length + Evidence.Codecs.recordLimits.bytes
+
+/-- The longest assembly, module, runtime input, inventory, trace or premise receipt the verifier
+reads. The kernel hashes about 270 bytes a second (`Concrete.Native.Verify`), so a longer file
+handed to it could not be decided within `kernelBudget`. -/
+def textBound : Nat := 2 ^ 20
+
+/-- The longest object or executable the verifier reads and hashes. -/
+def nativeBound : Nat := 2 ^ 30
+
+/-- A published file's bound, by name, and whether exceeding it is a refusal (a record file the
+term would refuse) or leaves verification incomplete. -/
+def boundOf (name : String) : Nat × Bool :=
+  if name.endsWith ".receipt" || name.endsWith ".certificate" then (recordBound, true)
+  else if name.endsWith ".o" || name.endsWith ".exe" then (nativeBound, false)
+  else (textBound, false)
+
 /-! ## Literals -/
 
-def blobExpr (b : Blob) : Expr :=
-  mkApp2 (mkConst ``Blob.mk) (.lit (.natVal b.length)) (.lit (.natVal b.value))
-
-def optionExpr (type : Expr) : Option Expr → Expr
-  | none => mkApp (mkConst ``Option.none [Level.zero]) type
-  | some e => mkApp2 (mkConst ``Option.some [Level.zero]) type e
+def chunkExpr (c : Chunk) : Expr :=
+  mkApp2 (mkConst ``Chunk.mk) (.lit (.natVal c.length)) (.lit (.natVal c.value))
 
 def listExpr (type : Expr) : List Expr → Expr
   | [] => mkApp (mkConst ``List.nil [Level.zero]) type
   | e :: rest => mkApp3 (mkConst ``List.cons [Level.zero]) type e (listExpr type rest)
+
+def blobExpr (b : Blob) : Expr :=
+  mkApp (mkConst ``Blob.mk) (listExpr (mkConst ``Chunk) (b.chunks.map chunkExpr))
+
+def optionExpr (type : Expr) : Option Expr → Expr
+  | none => mkApp (mkConst ``Option.none [Level.zero]) type
+  | some e => mkApp2 (mkConst ``Option.some [Level.zero]) type e
 
 def targetExpr : Backend.LCB.Target → Expr
   | .x86_64Linux => mkConst ``Backend.LCB.Target.x86_64Linux
@@ -92,25 +127,10 @@ structure Cost where
   milliseconds : Nat
   heartbeats : Nat
 
-/-- The search path of the compiler's `.olean` files: those of the Lake build this executable
-belongs to (`.lake/build/lib/lean` beside `.lake/build/bin`, and each package's) and the toolchain's. -/
-def initSearchPath : IO Unit := do
-  let exe ← IO.FS.realPath (← IO.appPath)
-  let some build := exe.parent >>= (·.parent)
-    | throw (IO.userError "cannot locate the compiler's build directory")
-  let mut paths : System.SearchPath := [build / "lib" / "lean"]
-  if let some lake := build.parent then
-    let packages := lake / "packages"
-    if ← packages.isDir then
-      for entry in ← packages.readDir do
-        let lib := entry.path / ".lake" / "build" / "lib" / "lean"
-        if ← lib.isDir then paths := paths ++ [lib]
-  Lean.initSearchPath (← findSysroot) paths
-
-/-- Import the term's module from the compiler's `.olean` files. -/
-def importEnvironment : IO Environment := do
-  initSearchPath
-  importModules #[{ module := `Concrete.Native.Verify }] {}
+/-- Import the term's module from the library `Library.environment` identified (its search path
+installed). -/
+def importEnvironment : IO Environment :=
+  importModules #[{ module := Library.root }] {}
 
 /-- What the kernel did with a declaration: checked it, at a cost; refused it; or did not decide
 it within its limits. -/
@@ -142,16 +162,43 @@ def kernelCheck (env : Environment) (name : Name) (term : Expr) : IO KernelResul
 
 /-! ## Reading the publication -/
 
-/-- A published file's bytes, refusing an entry that is not a regular file. -/
-def readFile (dir : FilePath) (name : String) : ExceptT Refusal IO ByteArray :=
-  toolIO s!"read the published {name}" do
-    let path := dir / name
-    unless (← path.symlinkMetadata).type == .file do
-      throw (IO.userError s!"{name} is not a regular file")
-    IO.FS.readBinFile path
+/-- At most `bound` bytes of a regular file: `none` when it holds more. -/
+def readAtMost (path : FilePath) (bound : Nat) : IO (Option ByteArray) := do
+  let handle ← IO.FS.Handle.mk path .read
+  let mut bytes := ByteArray.empty
+  repeat
+    let chunk ← handle.read (64 * 1024)
+    if chunk.isEmpty then break
+    bytes := bytes ++ chunk
+    if bytes.size > bound then return none
+  return some bytes
 
-def readBlob (dir : FilePath) (name : String) : ExceptT Refusal IO Blob :=
-  return Blob.of (← readFile dir name).data.toList
+/-- **The publication read once**: each of `names` in `dir`, refusing an entry that is not a
+regular file or a record file longer than `recordBound`, and leaving verification incomplete for
+any other file longer than its bound (`boundOf`). -/
+def readSnapshot (dir : FilePath) (names : List String) :
+    ExceptT Refusal IO (Except String Reproduce.Snapshot) := do
+  let mut snapshot := []
+  for name in names do
+    let path := dir / name
+    unless (← toolIO s!"inspect the published {name}" path.symlinkMetadata).type == .file do
+      return .error s!"the published {name} is not a regular file"
+    let (bound, refuse) := boundOf name
+    match ← toolIO s!"read the published {name}" (readAtMost path bound) with
+    | some bytes => snapshot := snapshot ++ [(FilePath.mk name, bytes)]
+    | none =>
+      if refuse then return .error s!"the published {name} is longer than the record limit ({bound} bytes)"
+      throw (.toolFailure s!"the published {name} is longer than the verifier reads ({bound} bytes)")
+  return .ok snapshot
+
+/-- A file of the snapshot (`readSnapshot` read every name the verifier asks for). -/
+def snapshotFile (snapshot : Reproduce.Snapshot) (name : String) : ExceptT Refusal IO ByteArray :=
+  match lookupPath name snapshot with
+  | some bytes => pure bytes
+  | none => throw (.internal s!"the snapshot has no {name}")
+
+def readBlob (snapshot : Reproduce.Snapshot) (name : String) : ExceptT Refusal IO Blob :=
+  return Blob.of (← snapshotFile snapshot name).data.toList
 
 /-- The verifier's digest of `bytes` in domain `d`, as the kernel's literal. -/
 def digestBlob (d : Evidence.DigestDomain) (what : String) (bytes : ByteArray) :
@@ -161,18 +208,18 @@ def digestBlob (d : Evidence.DigestDomain) (what : String) (bytes : ByteArray) :
   return Blob.of digest.bytes.data.toList
 
 /-- The verifier's digest of a published file. -/
-def readDigest (d : Evidence.DigestDomain) (dir : FilePath) (name : String) :
+def readDigest (d : Evidence.DigestDomain) (snapshot : Reproduce.Snapshot) (name : String) :
     ExceptT Refusal IO Blob := do
-  digestBlob d s!"the published {name}" (← readFile dir name)
+  digestBlob d s!"the published {name}" (← snapshotFile snapshot name)
 
 /-- The digests of the link inputs of `objects` in link order (`Platform.orderedLinkInputs`, the
 inputs of the plan's link job, `Policy.link_orderedInputs`, `llvmPlan_links`,
 `lcbPlanSelected_links`): each published object, and each pinned file (`readPinned` checks its
 pinned digest). -/
-def readLinkInputs (policy : Policy) (dir : FilePath) (objects : Array FilePath) :
+def readLinkInputs (policy : Policy) (snapshot : Reproduce.Snapshot) (objects : Array FilePath) :
     ExceptT Refusal IO (List Blob) :=
   (policy.platform.orderedLinkInputs objects).toList.mapM fun
-    | .local path => readDigest .linkInput dir path.toString
+    | .local path => readDigest .linkInput snapshot path.toString
     | .pinned file => do
       let bytes ← toolIO s!"read the pinned link input {file.path}" (readPinned file)
       digestBlob .linkInput s!"the pinned link input {file.path}" bytes
@@ -187,28 +234,28 @@ structure Context where
   spec : Blob
   policy : Policy
 
-def readLCB (ctx : Context) (dir : FilePath) : ExceptT Refusal IO LCBRead := do
+def readLCB (ctx : Context) (snapshot : Reproduce.Snapshot) : ExceptT Refusal IO LCBRead := do
   return {
     target := ctx.target, sourcePath := ctx.sourcePath, source := ctx.source, manifest := ctx.manifest,
     compiler := ctx.compiler, spec := ctx.spec
-    receipt := ← readBlob dir "lcb.receipt", certificate := ← readBlob dir "lcb.certificate"
-    body := ← readBlob dir "lcb_body.s", runtimeInput := ← readBlob dir "lcb_rt.ssa"
-    runtimeAssembly := ← readBlob dir "lcb_rt.s"
-    bodyObject := ← readDigest .objectFile dir "lcb_body.o"
-    runtimeObject := ← readDigest .objectFile dir "lcb_rt.o"
-    linkInputs := ← readLinkInputs ctx.policy dir lcbObjects
-    executable := ← readDigest .executable dir "lcb.exe" }
+    receipt := ← readBlob snapshot "lcb.receipt", certificate := ← readBlob snapshot "lcb.certificate"
+    body := ← readBlob snapshot "lcb_body.s", runtimeInput := ← readBlob snapshot "lcb_rt.ssa"
+    runtimeAssembly := ← readBlob snapshot "lcb_rt.s"
+    bodyObject := ← readDigest .objectFile snapshot "lcb_body.o"
+    runtimeObject := ← readDigest .objectFile snapshot "lcb_rt.o"
+    linkInputs := ← readLinkInputs ctx.policy snapshot lcbObjects
+    executable := ← readDigest .executable snapshot "lcb.exe" }
 
-def readLLVM (ctx : Context) (dir : FilePath) : ExceptT Refusal IO LLVMRead := do
+def readLLVM (ctx : Context) (snapshot : Reproduce.Snapshot) : ExceptT Refusal IO LLVMRead := do
   return {
     target := ctx.target, sourcePath := ctx.sourcePath, source := ctx.source, manifest := ctx.manifest,
     compiler := ctx.compiler, spec := ctx.spec
-    receipt := ← readBlob dir "llvm.receipt", certificate := ← readBlob dir "llvm.certificate"
-    component := ← readBlob dir "component.ll", launcher := ← readBlob dir "launcher.ll"
-    componentObject := ← readDigest .objectFile dir "component.o"
-    launcherObject := ← readDigest .objectFile dir "launcher.o"
-    linkInputs := ← readLinkInputs ctx.policy dir llvmObjects
-    executable := ← readDigest .executable dir "llvm.exe" }
+    receipt := ← readBlob snapshot "llvm.receipt", certificate := ← readBlob snapshot "llvm.certificate"
+    component := ← readBlob snapshot "component.ll", launcher := ← readBlob snapshot "launcher.ll"
+    componentObject := ← readDigest .objectFile snapshot "component.o"
+    launcherObject := ← readDigest .objectFile snapshot "launcher.o"
+    linkInputs := ← readLinkInputs ctx.policy snapshot llvmObjects
+    executable := ← readDigest .executable snapshot "llvm.exe" }
 
 /-- Have the kernel check the declaration; when it refuses, name the check (`named`). -/
 def verifyOne (env : Environment) (backend : String) (named : Unit → Except String Unit) (name : Name)
@@ -222,43 +269,66 @@ def verifyOne (env : Environment) (backend : String) (named : Unit → Except St
       | .ok () => "the compiled diagnosis names no failed check"
     return .error s!"{backend}: the kernel refused Concrete.Native.Verify.{backend} = true: {reason}"
 
-/-- `concrete verify DIR SOURCE`: the published inventory, then each backend's kernel check. It
-returns the refusal, if any; it writes each backend's verdict as it is reached. -/
+/-- The kernel's check of one backend's term on the snapshot. -/
+def kernelVerify (env : Environment) (ctx : Context) (snapshot : Reproduce.Snapshot) (backend : String) :
+    ExceptT Refusal IO (Except String Cost) := do
+  if backend == "lcb" then
+    let p ← readLCB ctx snapshot
+    verifyOne env backend (fun () => Refusal.lcb p) `Concrete.Native.VerifyCommand.verifiedLCB
+      (mkApp (mkConst ``Verify.lcb) (lcbExpr p))
+  else
+    let p ← readLLVM ctx snapshot
+    verifyOne env backend (fun () => Refusal.llvm p) `Concrete.Native.VerifyCommand.verifiedLLVM
+      (mkApp (mkConst ``Verify.llvm) (llvmExpr p))
+
+/-- The reproduction of one backend's publication on the snapshot (`Reproduce`). -/
+def reproduce (policy : Policy) (dir : FilePath) (snapshot : Reproduce.Snapshot)
+    (env : Evidence.Replay.Environment) (selection : Selection) (backend : String) (plan : Plan) :
+    ExceptT Refusal IO (Except String Unit) := do
+  match ← toolIO s!"reproduce the {backend} build" (Reproduce.run policy snapshot dir plan).run with
+  | .error refused => return .error s!"{backend}: {refused}"
+  | .ok trace =>
+    return (Reproduce.check snapshot env selection backend plan trace).mapError (s!"{backend}: " ++ ·)
+
+/-- `concrete verify DIR SOURCE` at `target` under `policy`: the refusal, if any. It writes the
+verdict lines only when every backend is accepted. -/
 def verify (dir source : FilePath) (target : Backend.LCB.Target) (policy : Policy) :
     ExceptT Refusal IO (Option String) := do
-  let project ← readProject source
   let entries ← toolIO s!"list {dir}" do
     return (← dir.readDir).toList.map (·.fileName)
   let backends := ["llvm", "lcb"].filter fun backend => entries.contains s!"{backend}.receipt"
+  let kind : Option Interfaces.BackendKind := match backends with
+    | ["llvm"] => some .llvm
+    | ["lcb"] => some .lcb
+    | _ => none
   if backends.isEmpty then
     return some s!"{dir} holds no receipt"
-  let expected := backends.flatMap backendNames ++ ["runtime-premises.txt"]
+  let selection ← selectBuild source kind (pure target)
+  let plans ← liftExcept (selectionPlans selection policy dir)
+  let expected := (artifactNames plans).toList
   unless expected.mergeSort == entries.mergeSort do
     return some s!"{dir} is not the published inventory of its receipts' backends"
-  for name in expected do
-    unless (← toolIO s!"inspect the published {name}" (dir / name).symlinkMetadata).type == .file do
-      return some s!"the published {name} is not a regular file"
-  let replay ← replayEnvironment
-  let ctx : Context := ⟨target, project.pathText, Blob.of project.source.data.toList,
-    project.manifestBytes.map (Blob.of ·.data.toList),
-    Blob.of replay.compiler.bytes.data.toList, Blob.of replay.spec.bytes.data.toList, policy⟩
-  let env ← toolIO "import the compiler's environment" importEnvironment
-  for backend in backends do
-    let verdict ← match backend with
-      | "lcb" => do
-        let p ← readLCB ctx dir
-        verifyOne env backend (fun () => Refusal.lcb p) `Concrete.Native.VerifyCommand.verifiedLCB
-          (mkApp (mkConst ``Verify.lcb) (lcbExpr p))
-      | _ => do
-        let p ← readLLVM ctx dir
-        verifyOne env backend (fun () => Refusal.llvm p) `Concrete.Native.VerifyCommand.verifiedLLVM
-          (mkApp (mkConst ``Verify.llvm) (llvmExpr p))
-    match verdict with
+  let snapshot ← match ← readSnapshot dir expected with
+    | .error refused => return some refused
+    | .ok snapshot => pure snapshot
+  let env ← Library.environment
+  let imported ← toolIO "import the compiler's library" importEnvironment
+  let ctx : Context := ⟨target, selection.input.path, Blob.of selection.input.source.data.toList,
+    selection.manifestBytes.map (Blob.of ·.data.toList),
+    Blob.of env.compiler.bytes.data.toList, Blob.of env.spec.bytes.data.toList, policy⟩
+  let mut lines := #[]
+  for (backend, plan) in plans do
+    match ← kernelVerify imported ctx snapshot backend with
     | .error refused => return some refused
     | .ok cost =>
-      writeOutput "stdout" IO.getStdout
-        (s!"verified {backend}: the kernel checked Concrete.Native.Verify.{backend} = true in " ++
-          s!"{cost.milliseconds} ms, {cost.heartbeats} heartbeats (budget {kernelBudget})\n")
+      match ← reproduce policy dir snapshot env selection backend plan with
+      | .error refused => return some refused
+      | .ok () =>
+        lines := lines.push (s!"verified {backend}: the kernel checked Concrete.Native.Verify.{backend} = true in " ++
+          s!"{cost.milliseconds} ms, {cost.heartbeats} heartbeats (budget {kernelBudget}); " ++
+          s!"the publication is the verifier's reproduction\n")
+  for line in lines do
+    writeOutput "stdout" IO.getStdout line
   return none
 
 end Concrete.Native.VerifyCommand

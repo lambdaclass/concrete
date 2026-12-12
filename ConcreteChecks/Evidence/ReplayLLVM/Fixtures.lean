@@ -30,7 +30,7 @@ def claim : Driver.ClaimId :=
 fixture pins (`llvmPins`). -/
 def profile : ImageTheorem.Profile :=
   ⟨.x86_64Linux, Driver.productionBIRSlots, Driver.productionImageStackBytes, Driver.productionSSAWork,
-   llvmPins.map (·.invocation)⟩
+   (llvmPins .x86_64Linux).map (·.invocation)⟩
 
 /-- The replay environment: fixture compiler and specification digests, no replay commands, one
 execution-trust entry. -/
@@ -51,18 +51,18 @@ def build (route : Interfaces.Route) (target : Backend.LCB.Target := .x86_64Linu
 set_option maxRecDepth 100000
 
 /-- The kernel evaluates the LLVM producer on the run: it records a receipt. -/
-theorem produced : (Produce.llvmReceipt registry claim profile llvmPins (build .checked)).isSome = true := by
+theorem produced : (Produce.llvmReceipt registry claim profile (llvmPins .x86_64Linux) (build .checked)).isSome = true := by
   decide +kernel
 
 /-- The produced receipt. -/
-def receipt : Receipt := (Produce.llvmReceipt registry claim profile llvmPins (build .checked)).get produced
+def receipt : Receipt := (Produce.llvmReceipt registry claim profile (llvmPins .x86_64Linux) (build .checked)).get produced
 
 /-- The checked term on the file of receipt `r`, with the verifier's inputs `i`. -/
 def replay (i : Replay.LLVMBuildInputs) (r : Receipt) : Bool :=
   Replay.checkLLVM registry ⟨i, Records.receiptFile.encode r⟩
 
 /-- The produced receipt, as the producer returns it. -/
-theorem receipt_eq : Produce.llvmReceipt registry claim profile llvmPins (build .checked) = some receipt :=
+theorem receipt_eq : Produce.llvmReceipt registry claim profile (llvmPins .x86_64Linux) (build .checked) = some receipt :=
   (Option.some_get produced).symm
 
 /-- **What the checked term decides of a receipt with the produced certificate**

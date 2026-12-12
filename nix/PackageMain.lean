@@ -25,7 +25,7 @@ private def build (source dir : FilePath) (backend : Option Interfaces.BackendKi
   let selection ← Driver.selectBuild source backend (pure target.lcb)
   let policy ← Driver.toolIO "load the native tool policy" installedPolicy
   Driver.toolIO "verify the native tool policy" (verifyInstalledFiles policy)
-  Native.buildInto policy dir selection
+  Native.buildInto policy dir selection (← Native.executableEnvironment)
 
 private def dispatch (args : List String) : ExceptT Refusal IO Unit := do
   Driver.toolIO "check loader environment" do

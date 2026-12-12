@@ -30,6 +30,7 @@ private def buildWithUncheckedOutput (source dir : FilePath) : ExceptT Refusal I
     return policy
   Native.buildInto policy dir
     { checked with route := .unchecked, llvm := some llvm, lcb := some ⟨lcb, body⟩ }
+    (← Native.executableEnvironment)
 
 def main (args : List String) : IO UInt32 := do
   let ["build", source, "-o", dir] := args

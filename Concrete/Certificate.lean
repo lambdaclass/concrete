@@ -121,19 +121,6 @@ theorem ProductionProfile.iff {roles : List ToolRole} {profile : ImageTheorem.Pr
 theorem lcbRoles_nodup : lcbRoles.Nodup := by decide
 theorem llvmRoles_nodup : llvmRoles.Nodup := by decide
 
-/-- Distinct images under `f` make two members with one image the same member. -/
-private theorem eq_of_map_nodup {α β : Type} (f : α → β) :
-    ∀ {l : List α}, (l.map f).Nodup → ∀ p ∈ l, ∀ q ∈ l, f p = f q → p = q
-  | [], _, p, hp, _, _, _ => absurd hp List.not_mem_nil
-  | a :: l, nodup, p, hp, q, hq, same => by
-    rw [List.map_cons, List.nodup_cons] at nodup
-    obtain ⟨fresh, rest⟩ := nodup
-    rcases List.mem_cons.mp hp with rfl | inP <;> rcases List.mem_cons.mp hq with rfl | inQ
-    · rfl
-    · exact absurd (same ▸ List.mem_map_of_mem inQ) fresh
-    · exact absurd (same.symm ▸ List.mem_map_of_mem inP) fresh
-    · exact eq_of_map_nodup f rest p inP q inQ same
-
 /-- **No two pins share an invocation**: at a production profile whose roles are distinct, the
 pins' invocations are distinct, so two pins naming one invocation are the same pin and no
 invocation is pinned to two digests. -/
@@ -147,29 +134,51 @@ theorem ProductionProfile.pins_unique {roles : List ToolRole} {profile : ImageTh
   have invocations : (tools.map (·.invocation)).Nodup := by
     rw [← roles_eq] at distinct
     exact List.Pairwise.of_map (·.role) (fun _ _ ne same => ne (same ▸ rfl)) distinct
-  exact ⟨invocations, eq_of_map_nodup PinnedInvocation.invocation invocations⟩
+  exact ⟨invocations, fun _ inP _ inQ same =>
+    SSA.ZSTErasure.eq_of_map_nodup tools PinnedInvocation.invocation invocations inP inQ same⟩
+
+/-- A list whose roles are distinct lists exactly one invocation of each of its roles. -/
+private theorem filter_role_single :
+    ∀ {tools : List ToolInvocation}, (tools.map (·.role)).Nodup →
+      ∀ role ∈ tools.map (·.role), ∃ pin, tools.filter (·.role == role) = [pin]
+  | [], _, _, mem => absurd mem List.not_mem_nil
+  | a :: rest, nodup, role, mem => by
+    rw [List.map_cons, List.nodup_cons] at nodup
+    obtain ⟨fresh, distinct⟩ := nodup
+    by_cases same : a.role = role
+    · subst same
+      refine ⟨a, ?_⟩
+      rw [List.filter_cons_of_pos (by simp), List.filter_eq_nil_iff.mpr]
+      intro b inRest equal
+      exact fresh (by simpa using ⟨b, inRest, (beq_iff_eq.mp (by simpa using equal))⟩)
+    · rw [List.filter_cons_of_neg (by simpa using same)]
+      rcases List.mem_cons.mp mem with h | h
+      · exact absurd h.symm same
+      · exact filter_role_single distinct role h
+
+/-- **Each handoff role is pinned once**: at a production profile whose roles are distinct, the
+profile lists exactly one invocation of each role (`Profile.invocation`). -/
+theorem ProductionProfile.invocations {roles : List ToolRole} {profile : ImageTheorem.Profile}
+    {tools : List PinnedInvocation} (production : ProductionProfile roles profile tools)
+    (distinct : roles.Nodup) : ∀ role ∈ roles, ∃ pin, profile.invocation role pin := by
+  have roles_eq : profile.tools.map (·.role) = roles := production.2.2.2
+  intro role mem
+  rw [← roles_eq] at distinct mem
+  exact filter_role_single distinct role mem
 
 /-- **Each LCB handoff role is pinned once**: at a production LCB profile, the profile lists exactly
 one invocation of each of the four roles `RegistryLCBHandoffs` reads (`Profile.invocation`). -/
 theorem ProductionProfile.lcb_invocations {profile : ImageTheorem.Profile}
     {tools : List PinnedInvocation} (production : ProductionProfile lcbRoles profile tools) :
-    ∀ role ∈ lcbRoles, ∃ pin, profile.invocation role pin := by
-  have roles := production.2.2.2
-  match h : profile.tools, roles with
-  | [_], roles | [_, _], roles | [_, _, _], roles | _ :: _ :: _ :: _ :: _ :: _, roles | [], roles =>
-    simp [lcbRoles] at roles
-  | [a, b, c, d], roles =>
-    simp only [lcbRoles, List.map_cons, List.map_nil, List.cons.injEq] at roles
-    obtain ⟨ra, rb, rc, rd, -⟩ := roles
-    intro role mem
-    simp only [lcbRoles, List.mem_cons, List.not_mem_nil, or_false] at mem
-    unfold ImageTheorem.Profile.invocation
-    rw [h]
-    rcases mem with rfl | rfl | rfl | rfl
-    · exact ⟨a, by simp [ra, rb, rc, rd]⟩
-    · exact ⟨b, by simp [ra, rb, rc, rd]⟩
-    · exact ⟨c, by simp [ra, rb, rc, rd]⟩
-    · exact ⟨d, by simp [ra, rb, rc, rd]⟩
+    ∀ role ∈ lcbRoles, ∃ pin, profile.invocation role pin :=
+  production.invocations lcbRoles_nodup
+
+/-- **Each LLVM handoff role is pinned once**: at a production LLVM profile, the profile lists
+exactly one invocation of each of its three roles (`Profile.invocation`). -/
+theorem ProductionProfile.llvm_invocations {profile : ImageTheorem.Profile}
+    {tools : List PinnedInvocation} (production : ProductionProfile llvmRoles profile tools) :
+    ∀ role ∈ llvmRoles, ∃ pin, profile.invocation role pin :=
+  production.invocations llvmRoles_nodup
 
 /-- **The tool pins' consistency is not left to the resolver**: at a production profile with its
 pins, `ToolPinsMatch` is exactly that the context resolves each pin to bytes with the pinned digest;
@@ -432,12 +441,6 @@ theorem SSAPassAdmitted.of_none {fields : SSAFields} {graph : List EvidenceNode}
     (no : ∀ node ∈ graph, node.obligation ≠ .ssaPasses ∧ node.evidence.isSSAPass = false) :
     SSAPassAdmitted fields graph := fun node member ssa =>
   (ssa.elim (no node member).1 fun evidence => Bool.false_ne_true ((no node member).2.symm.trans evidence)).elim
-
-/-- A graph admitted with no fields has no node with the SSA-pass obligation. -/
-theorem SSAPassAdmitted.none {graph : List EvidenceNode} (admitted : SSAPassAdmitted none graph)
-    {node : EvidenceNode} (member : node ∈ graph) : node.obligation ≠ .ssaPasses := fun obligation => by
-  obtain ⟨q, -, h⟩ := admitted.payload member obligation
-  cases h
 
 /-- **The fields of a Slice 1 run are its endpoints' fields**: where `ssaFieldsOf` gives fields at
 a Slice 1 run of any bundle `passes`, the bundle's `buildSSA` hands off `built` from the run's Memory

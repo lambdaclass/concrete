@@ -46,7 +46,7 @@ def artifactNames (plans : List (String × Plan)) : Array String :=
   (plans.flatMap fun (backend, plan) => planNames backend plan).toArray.push "runtime-premises.txt"
 
 /-- The files a backend's build publishes, in plan order (`llvmPlan_names`,
-`lcbPlanSelected_names`). `concrete verify` reads a publication by these names. -/
+`lcbPlanSelected_names`). -/
 def backendNames : String → List String
   | "llvm" => ["component.ll", "launcher.ll", "component.o", "launcher.o", "llvm.exe",
       "llvm.link.sha256", "llvm.trace", "llvm.receipt", "llvm.certificate"]
@@ -243,10 +243,12 @@ def buildSelection (p : Policy) (stage : FilePath) (selection : Selection) :
   verifyRetained stage built
   return built
 
-/-- The identity of the running executable (`Receipt.environment` of its bytes). -/
-def replayEnvironment : ExceptT Refusal IO Evidence.Replay.Environment := do
+/-- The replay environment of an executable without a verifier library (the installed package):
+`Receipt.environment` of its bytes as both the executable and the library. The development CLI
+records its library instead (`Native.Library.environment`). -/
+def executableEnvironment : ExceptT Refusal IO Evidence.Replay.Environment := do
   let bytes ← toolIO "read the concrete executable" do IO.FS.readBinFile (← IO.appPath)
-  let some env := Receipt.environment bytes
+  let some env := Receipt.environment bytes bytes
     | throw (.toolFailure "the concrete executable is outside SHA-256's domain")
   return env
 
@@ -317,7 +319,7 @@ def publicationResult {α : Type} (action : IO (Except Refusal α)) : BaseIO (Ex
 
 /-- The concrete operations interpreted by `LeanRuntimePublication` under
 `P_output_directory_exclusive`. -/
-def publicationIO (p : Policy) (selection : Selection) :
+def publicationIO (p : Policy) (selection : Selection) (env : Evidence.Replay.Environment) :
     Publication.Ops BaseIO Refusal where
   occupied path _ := publicationResult <| (toolIO "inspect the output directory" (occupiedPath path)).run
   allocate dir := publicationResult <| (toolIO "create the build stage" do
@@ -325,7 +327,7 @@ def publicationIO (p : Policy) (selection : Selection) :
     freshSibling dir "build").run
   prepare stage := publicationResult <| (do
     let built ← buildSelection p stage selection
-    let receipts ← liftExcept (receiptRecords (← replayEnvironment) selection built)
+    let receipts ← liftExcept (receiptRecords env selection built)
     let plans := built.map fun build => (build.backend, build.plan)
     return ⟨(artifactNames plans).toList, buildRecords built ++ receipts⟩
     : ExceptT Refusal IO Publication.Prepared).run
@@ -356,10 +358,11 @@ def buildIntoWith (ops : Publication.Ops BaseIO Refusal) (original : FilePath) :
     reportCleanup stage cleanup
     throw primary
 
-/-- Both CLIs select these operations and use the same publication transaction. -/
-def buildInto (p : Policy) (original : FilePath) (selection : Selection) :
-    ExceptT Refusal IO Unit :=
-  buildIntoWith (publicationIO p selection) original
+/-- Both CLIs select these operations and use the same publication transaction; each names its
+replay environment (`executableEnvironment`, `Native.Library.environment`). -/
+def buildInto (p : Policy) (original : FilePath) (selection : Selection)
+    (env : Evidence.Replay.Environment) : ExceptT Refusal IO Unit :=
+  buildIntoWith (publicationIO p selection env) original
 
 open Publication in
 /-- The publication clause of P_lean_runtime for one returning execution. The interpreter
@@ -375,9 +378,9 @@ policy-verified native producer, on inherited stream behavior, and on complete s
 readDir enumeration (Contracts.enumerationComplete). -/
 def LeanRuntimePublication {World : Type} (execute : {α : Type} → BaseIO α → StateM World α)
     (view : World → Filesystem) (changed : Nat → FilePath → Prop) (time : World → Nat) (created : World → Acquisition)
-    (p : Policy) (selection : Selection) (original destination : FilePath)
-    (occupied invalid : Refusal) (before resolved : World) : Prop :=
-  let ops := (publicationIO p selection).interpret execute
+    (p : Policy) (selection : Selection) (env : Evidence.Replay.Environment)
+    (original destination : FilePath) (occupied invalid : Refusal) (before resolved : World) : Prop :=
+  let ops := (publicationIO p selection env).interpret execute
   (execute (publicationResult (resolveDestination original).run)).run before = (.ok destination, resolved) →
   (executionWindow ops changed time created occupied invalid destination before resolved).Exclusive destination →
   view resolved destination = view before destination ∧
@@ -387,19 +390,19 @@ open Publication in
 theorem publicationIO_contract {World : Type} {execute : {α : Type} → BaseIO α → StateM World α}
     {view : World → Filesystem} {changed : Nat → FilePath → Prop} {time : World → Nat}
     {created : World → Acquisition}
-    {p : Policy} {selection : Selection} {original destination : FilePath}
-    (occupied invalid : Refusal) (before resolved : World)
-    (runtime : LeanRuntimePublication execute view changed time created p selection
+    {p : Policy} {selection : Selection} {env : Evidence.Replay.Environment}
+    {original destination : FilePath} (occupied invalid : Refusal) (before resolved : World)
+    (runtime : LeanRuntimePublication execute view changed time created p selection env
       original destination occupied invalid before resolved)
     (resolution : (execute (publicationResult (resolveDestination original).run)).run before = (.ok destination, resolved))
-    (exclusive : (executionWindow ((publicationIO p selection).interpret execute)
+    (exclusive : (executionWindow ((publicationIO p selection env).interpret execute)
       changed time created occupied invalid destination before resolved).Exclusive destination) :
     let (result, after) :=
-      (transaction ((publicationIO p selection).interpret execute) occupied invalid destination).run resolved
+      (transaction ((publicationIO p selection env).interpret execute) occupied invalid destination).run resolved
     TransactionPost destination (view before) result (view after) := by
   have ⟨same, _, inScope, contracts⟩ := runtime resolution exclusive
   have post := transaction_contract contracts occupied invalid resolved inScope
-  generalize (transaction ((publicationIO p selection).interpret execute)
+  generalize (transaction ((publicationIO p selection env).interpret execute)
     occupied invalid destination).run resolved = execution at post ⊢
   obtain ⟨result, after⟩ := execution
   exact TransactionPost.withBefore same post

@@ -43,7 +43,8 @@ private def build (source dir : System.FilePath) (backend : Option String) :
     selectedTarget.set (some target)
     return target.lcb
   let some target ← selectedTarget.get | throw (.internal "cannot determine the native target")
-  Native.buildInto (← loadPolicy target) dir selection
+  let policy ← loadPolicy target
+  Native.buildInto policy dir selection (← Native.Library.environment)
 
 /-- `concrete verify DIR SOURCE` at the development shell's target and tool policy: the refusal, if
 the verifier refuses the publication. -/

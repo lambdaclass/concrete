@@ -7,25 +7,32 @@ import Concrete.CheckAnswer
 `verify_controls.lean CONCRETE PROJECT-ROOT SOURCE WORK` copies the source `SOURCE` (a canonical
 project-relative path) and the root manifest, if any, from `PROJECT-ROOT` into a fresh project
 under the absent directory `WORK`, publishes it with the `concrete` executable `CONCRETE`
-(`concrete build … --backend lcb` and `--backend llvm`, each into its own directory), and runs
-`concrete verify` on each publication and on copies changed in exactly one place:
+(`concrete build … --backend lcb`, `--backend llvm`, and both backends, each into its own
+directory), and runs `concrete verify` on each publication and on copies changed in exactly one
+place. Each publication as built is accepted (exit 0, a `verified <backend>: the kernel checked …`
+line per backend). Each change is refused (exit 1) with exactly one diagnostic on stderr and
+nothing on stdout, the diagnostic of the one check it targets (`Verify.Refusal` for the kernel's
+term, `Reproduce.check` for the reproduction, the inventory before either):
 
-* each publication as built: accepted (exit 0, `verified <backend>: the kernel checked …`);
-* `lcb.exe`, and `llvm.exe`, with its last byte changed;
-* the receipt verified for another source: the same bytes at another path, and other bytes (a
-  trailing newline) at the same path;
-* `lcb_body.s`, and `lcb_rt.s`, with a newline appended;
-* the certificate's profile with the BIR slot bound one past production (the receipt and the
-  certificate file rewritten together, with the recomputed certificate digest);
-* the certificate's tool pins made contradictory: the second pin names the first pin's invocation,
-  with its own digest, and the profile lists both (so the pins and the profile's invocations still
-  agree); rewritten the same way;
-* an extra file in the publication.
+* the kernel's term: `lcb.exe`, and `llvm.exe`, with its last byte changed; the receipt verified for
+  the same bytes at another path, and for other bytes (a trailing newline) at the same path;
+  `lcb_body.s` with a newline appended (on `aarch64-macos`, where the kernel assembles the body, the
+  kernel's assembly comparison; on Linux, where it does not, the body's recorded digest);
+  `lcb_rt.s` with a newline appended; the certificate's profile with the BIR slot bound one past
+  production; the certificate's tool pins made contradictory (the second pin names the first pin's
+  invocation with its own, different, digest, and the profile lists both); the receipt verified
+  against a library whose `Concrete/Native/Verify.olean` differs in one byte of a docstring (the
+  same library unchanged is accepted from the same relocated tree);
+* the reproduction: a wrong lowering, `lcb_rt.s` replaced by other assembly whose digest the
+  receipt records; one tool pin's digest changed in the LLVM receipt; `runtime-premises.txt`
+  emptied;
+* the inventory: an extra file;
+* both backends' publication with `lcb.exe` changed: refused, and no `verified llvm` line printed
+  for the backend checked before it.
 
-Each refusal must exit 1 with `verify refused: <backend>: the kernel refused
-Concrete.Native.Verify.<backend> = true: <reason>` on stderr, where `<reason>` names the changed
-check (the compiled diagnosis, `Verify.Refusal`); the extra file is refused before the kernel runs.
-Each verification runs the kernel on the published term: about a minute and 9 GB on `answer.con`.
+The rewritten receipts record the changed certificate, its recomputed digest, and the certificate
+file is its encoding, so only the targeted check fails. Each verification runs the kernel on the
+published terms: about a minute and 9 GB per backend on `answer.con`.
 -/
 
 open System Concrete Concrete.Evidence Concrete.Certificate Concrete.CheckAnswer
@@ -34,6 +41,11 @@ open System Concrete Concrete.Evidence Concrete.Certificate Concrete.CheckAnswer
 def run (cmd : String) (args : Array String) (cwd : FilePath) : IO (UInt32 × String × String) := do
   let out ← IO.Process.output { cmd, args, cwd }
   return (out.exitCode, out.stdout, out.stderr)
+
+/-- Run `cmd args`, failing unless it exits 0. -/
+def runOk (cmd : String) (args : Array String) (cwd : FilePath) : Check Unit := do
+  let (code, out, err) ← run cmd args cwd
+  require (code == 0) s!"{cmd} {args}: exit {code}\nstdout: {out}\nstderr: {err}"
 
 /-- Copy every file of the directory `src` into the absent directory `dst`. -/
 def copyDir (src dst : FilePath) : IO Unit := do
@@ -54,57 +66,118 @@ def flipLast (bytes : ByteArray) : ByteArray :=
 /-- `bytes` with a newline appended. -/
 def appendNewline (bytes : ByteArray) : ByteArray := bytes.push 10
 
-/-- The LCB publication `dir` with its certificate changed by `change`, copied to `dst`: the
-receipt records the changed certificate and its digest, and the certificate file is its encoding. -/
-def recertified (dir dst : FilePath) (change : PreLinkCertificate → PreLinkCertificate) :
+/-- The publication `dir` of `backend` with its receipt changed by `change`, copied to `dst`: the
+receipt records the changed certificate and its recomputed digest, and the certificate file is its
+encoding. -/
+def rerecorded (dir dst : FilePath) (backend : String) (change : Receipt → Check Receipt) :
     Check FilePath := do
   copyDir dir dst
   let some r := Records.receiptFile.readBounded Records.within
-      (← IO.FS.readBinFile (dst / "lcb.receipt")).data.toList
-    | fail "the published lcb.receipt does not decode"
-  let c := change r.certificate
-  let some digest := Digest.shaList .preLinkCertificate (Wire.Canonical.encode c)
+      (← IO.FS.readBinFile (dst / s!"{backend}.receipt")).data.toList
+    | fail s!"the published {backend}.receipt does not decode"
+  let r ← change r
+  let some digest := Digest.shaList .preLinkCertificate (Wire.Canonical.encode r.certificate)
     | fail "the changed certificate has no digest"
-  let r' := { r with certificate := c, certificateDigest := digest }
-  IO.FS.writeBinFile (dst / "lcb.receipt") ⟨(Records.receiptFile.encode r').toArray⟩
-  IO.FS.writeBinFile (dst / "lcb.certificate") ⟨(Records.certificateFile.encode c).toArray⟩
+  let r := { r with certificateDigest := digest }
+  IO.FS.writeBinFile (dst / s!"{backend}.receipt") ⟨(Records.receiptFile.encode r).toArray⟩
+  IO.FS.writeBinFile (dst / s!"{backend}.certificate") ⟨(Records.certificateFile.encode r.certificate).toArray⟩
   return dst
 
-/-- The certificate with its profile's BIR slot bound one past production. -/
-def wideSlots (c : PreLinkCertificate) : PreLinkCertificate :=
-  { c with profile := { c.profile with maxBIRSlots := Driver.productionBIRSlots + 1 } }
+/-- The LCB publication `dir` with its certificate changed by `change`. -/
+def recertified (dir dst : FilePath) (change : PreLinkCertificate → Check PreLinkCertificate) :
+    Check FilePath :=
+  rerecorded dir dst "lcb" fun r => do return { r with certificate := ← change r.certificate }
 
-/-- The certificate with its second pin naming the first pin's invocation, with its own digest, and
-its profile listing the pins' invocations. -/
-def contradictory (c : PreLinkCertificate) : PreLinkCertificate :=
-  let tools := match c.tools with
-    | first :: second :: rest => first :: ⟨first.invocation, second.binary⟩ :: rest
-    | tools => tools
-  { c with tools, profile := { c.profile with tools := tools.map (·.invocation) } }
+/-- The certificate with its profile's BIR slot bound one past production. -/
+def wideSlots (c : PreLinkCertificate) : Check PreLinkCertificate :=
+  return { c with profile := { c.profile with maxBIRSlots := Driver.productionBIRSlots + 1 } }
+
+/-- The certificate with its second pin naming the first pin's invocation with its own digest, which
+differs from the first pin's, and its profile listing the pins' invocations. -/
+def contradictory (c : PreLinkCertificate) : Check PreLinkCertificate := do
+  let first :: second :: rest := c.tools | fail "the LCB receipt has fewer than two tool pins"
+  require (first.binary ≠ second.binary) "the first two pins have the same digest"
+  let tools := first :: ⟨first.invocation, second.binary⟩ :: rest
+  return { c with tools, profile := { c.profile with tools := tools.map (·.invocation) } }
+
+/-- The certificate with its first pin's digest changed in its first byte. -/
+def otherToolDigest (c : PreLinkCertificate) : Check PreLinkCertificate := do
+  let first :: rest := c.tools | fail "the receipt has no tool pin"
+  let bytes := first.binary.bytes
+  let changed := bytes.set! 0 (bytes.get! 0 ^^^ 1)
+  if h : changed.size = digestWidth then
+    return { c with tools := ⟨first.invocation, ⟨changed, h⟩⟩ :: rest }
+  else fail "a tool digest is not a digest"
+
+/-- The LCB publication `dir` with `lcb_rt.s` replaced by `assembly`, whose digest the receipt
+records. -/
+def relowered (dir dst : FilePath) (assembly : ByteArray) : Check FilePath := do
+  let dst ← recertified dir dst fun c => do
+    let .lcb l := c.inputs | fail "the LCB receipt records LLVM inputs"
+    let some digest := Digest.shaList .assembly assembly.data.toList
+      | fail "the assembly has no digest"
+    return { c with inputs := .lcb { l with runtimeAssembly := digest } }
+  IO.FS.writeBinFile (dst / "lcb_rt.s") assembly
+  return dst
 
 structure Setup where
   concrete : String
   project : FilePath
   source : String
 
-/-- `concrete verify dir source`, run in `cwd`. -/
-def verify (s : Setup) (dir : FilePath) (source : String := s.source) (cwd : FilePath := s.project) :
-    IO (UInt32 × String × String) :=
-  run s.concrete #["verify", dir.toString, source] cwd
+/-- `concrete verify dir source`, run in `cwd` with the `concrete` executable `exe`. -/
+def verify (s : Setup) (dir : FilePath) (source : String := s.source) (cwd : FilePath := s.project)
+    (exe : String := s.concrete) : IO (UInt32 × String × String) :=
+  run exe #["verify", dir.toString, source] cwd
 
-def accepted (s : Setup) (what : String) (backend : String) (dir : FilePath) : Check Unit := do
-  let (code, out, err) ← verify s dir
-  require (code == 0 && (out.splitOn s!"verified {backend}: the kernel checked").length == 2)
+def accepted (s : Setup) (what : String) (backends : List String) (dir : FilePath)
+    (exe : String := s.concrete) : Check Unit := do
+  let (code, out, err) ← verify s dir (exe := exe)
+  let lines := out.splitOn "\n" |>.filter (· ≠ "")
+  require (code == 0 && err.isEmpty && lines.length == backends.length &&
+      (lines.zip backends).all fun (line, backend) =>
+        line.startsWith s!"verified {backend}: the kernel checked Concrete.Native.Verify.{backend} = true in ")
     s!"{what}: expected acceptance, got exit {code}\nstdout: {out}\nstderr: {err}"
   IO.println s!"ok   {what}: accepted ({out.trimAscii})"
 
-def refused (s : Setup) (what backend reason : String) (dir : FilePath) (source : String := s.source)
-    (cwd : FilePath := s.project) : Check Unit := do
-  let (code, out, err) ← verify s dir source cwd
-  let expected := s!"verify refused: {backend}: the kernel refused Concrete.Native.Verify.{backend} = true: "
-  require (code == 1 && err.startsWith expected && (err.splitOn reason).length ≥ 2)
-    s!"{what}: expected the kernel's refusal naming '{reason}', got exit {code}\nstdout: {out}\nstderr: {err}"
+/-- `concrete verify` refuses with exactly `diagnostic` on stderr and nothing on stdout. -/
+def refusedWith (s : Setup) (what diagnostic : String) (dir : FilePath) (source : String := s.source)
+    (cwd : FilePath := s.project) (exe : String := s.concrete) : Check Unit := do
+  let (code, out, err) ← verify s dir source cwd exe
+  require (code == 1 && out.isEmpty && err == s!"verify refused: {diagnostic}\n")
+    s!"{what}: expected exit 1 with 'verify refused: {diagnostic}', got exit {code}\nstdout: {out}\nstderr: {err}"
   IO.println s!"ok   {what}: refused ({err.trimAscii})"
+
+/-- Refused by the kernel's term of `backend`, naming `reason`. -/
+def refused (s : Setup) (what backend reason : String) (dir : FilePath) (source : String := s.source)
+    (cwd : FilePath := s.project) (exe : String := s.concrete) : Check Unit :=
+  refusedWith s what s!"{backend}: the kernel refused Concrete.Native.Verify.{backend} = true: {reason}"
+    dir source cwd exe
+
+/-- `bytes` with the first occurrence of `needle` changed in its first byte. -/
+def changeFirst (bytes : ByteArray) (needle : String) : Check ByteArray := do
+  let n := needle.toUTF8
+  let some at_ := (List.range (bytes.size + 1 - n.size)).find? fun i =>
+      (List.range n.size).all fun j => bytes.get! (i + j) == n.get! j
+    | fail s!"no occurrence of {needle}"
+  return bytes.set! at_ (bytes.get! at_ ^^^ 0x20)
+
+/-- A relocated copy of `concrete` whose library is a copy of the real one (`cp -R` of its
+`lib/lean`: the importer resolves a module under the first search-path root holding its package
+directory, `Library.searchPath`) with `Concrete/Native/Verify.olean` replaced by `verify`, and whose
+packages are the real build's. -/
+def relocated (concrete root tree : FilePath) (verify : ByteArray) : Check String := do
+  let build := tree / ".lake" / "build"
+  let packages := tree / ".lake" / "packages"
+  IO.FS.createDirAll (build / "bin")
+  IO.FS.createDirAll (build / "lib")
+  IO.FS.createDirAll packages
+  runOk "cp" #[concrete.toString, (build / "bin" / "concrete").toString] tree
+  runOk "cp" #["-R", (root / ".lake" / "build" / "lib" / "lean").toString, (build / "lib" / "lean").toString] tree
+  IO.FS.writeBinFile (build / "lib" / "lean" / "Concrete" / "Native" / "Verify.olean") verify
+  for entry in ← (root / ".lake" / "packages").readDir do
+    runOk "ln" #["-s", entry.path.toString, (packages / entry.fileName).toString] tree
+  return (build / "bin" / "concrete").toString
 
 def main (args : List String) : IO UInt32 := do
   let [concrete, root, source, work] := args
@@ -117,14 +190,21 @@ def main (args : List String) : IO UInt32 := do
     IO.FS.writeBinFile (project / "Concrete.toml") (← IO.FS.readBinFile (FilePath.mk root / "Concrete.toml"))
   let s : Setup := ⟨concrete, project, source⟩
   check do
-    for backend in ["lcb", "llvm"] do
-      let (code, out, err) ← run concrete #["build", source, "-o", (work / backend).toString,
-        "--backend", backend] project
-      require (code == 0) s!"concrete build --backend {backend}: exit {code}\nstdout: {out}\nstderr: {err}"
+    let concreteExe ← IO.FS.realPath concrete
+    let some build := concreteExe.parent >>= (·.parent)
+      | fail s!"cannot locate the build directory of {concrete}"
+    let some repo := build.parent >>= (·.parent)
+      | fail s!"cannot locate the checkout of {concrete}"
+    for (dir, backend) in [("lcb", ["--backend", "lcb"]), ("llvm", ["--backend", "llvm"]), ("both", [])] do
+      let (code, out, err) ← run concrete (#["build", source, "-o", (work / dir).toString] ++ backend.toArray) project
+      require (code == 0) s!"concrete build into {dir}: exit {code}\nstdout: {out}\nstderr: {err}"
     let lcb := work / "lcb"
     let llvm := work / "llvm"
-    accepted s "the LCB publication" "lcb" lcb
-    accepted s "the LLVM publication" "llvm" llvm
+    let both := work / "both"
+    accepted s "the LCB publication" ["lcb"] lcb
+    accepted s "the LLVM publication" ["llvm"] llvm
+    accepted s "both backends' publication" ["llvm", "lcb"] both
+    -- The kernel's term.
     refused s "a tampered lcb.exe" "lcb" "the published executable does not have the receipt's executable digest"
       (← changed lcb (work / "lcb-exe") "lcb.exe" flipLast)
     refused s "a tampered llvm.exe" "llvm" "the published executable does not have the receipt's executable digest"
@@ -144,19 +224,45 @@ def main (args : List String) : IO UInt32 := do
       IO.FS.writeBinFile (otherProject / "Concrete.toml") (← IO.FS.readBinFile (project / "Concrete.toml"))
     refused s "the receipt verified for other bytes at the same path" "lcb"
       "the receipt was recorded for another source" lcb (cwd := otherProject)
-    refused s "a substituted lcb_body.s" "lcb" "lcb_body.s"
+    -- The body: the kernel assembles it on aarch64-macos only (`Replay.kernelBody`).
+    let target := (← IO.getEnv "CONCRETE_NATIVE_TARGET").getD ""
+    let bodyReason := if target == "aarch64-darwin" then "the published lcb_body.s is not the kernel's assembly of the run"
+      else "the published lcb_body.s does not have the receipt's body-assembly digest"
+    refused s "a substituted lcb_body.s" "lcb" bodyReason
       (← changed lcb (work / "lcb-body") "lcb_body.s" appendNewline)
-    refused s "a substituted lcb_rt.s" "lcb" "lcb_rt.s does not have the receipt's runtime-assembly digest"
+    refused s "a substituted lcb_rt.s" "lcb" "the published lcb_rt.s does not have the receipt's runtime-assembly digest"
       (← changed lcb (work / "lcb-rt") "lcb_rt.s" appendNewline)
     refused s "a receipt whose profile is not production" "lcb"
       "the receipt's profile is not the production profile" (← recertified lcb (work / "lcb-profile") wideSlots)
     refused s "contradictory tool pins" "lcb"
       "the receipt's tool pins are not one pin for each handoff role of the backend's plan, in order"
       (← recertified lcb (work / "lcb-pins") contradictory)
-    -- An extra file: refused before the kernel runs.
+    -- The library: a relocated copy of the executable with the real library, then with one byte of a
+    -- docstring changed in `Concrete/Native/Verify.olean`.
+    let olean ← IO.FS.readBinFile (repo / ".lake" / "build" / "lib" / "lean" / "Concrete" / "Native" / "Verify.olean")
+    let same ← relocated concreteExe repo (work / "library-same") olean
+    accepted s "the LLVM publication verified from a relocated copy of the library" ["llvm"] llvm (exe := same)
+    let other ← relocated concreteExe repo (work / "library-other")
+      (← changeFirst olean "The width of a chunk of bytes handed to the kernel")
+    refused s "the receipt verified against another library" "llvm"
+      "the receipt was recorded with another library than the one the kernel imported" llvm (exe := other)
+    -- The reproduction.
+    let rt ← IO.FS.readBinFile (lcb / "lcb_rt.s")
+    refusedWith s "a wrong lowering whose digest the receipt records"
+      "lcb: the published lcb_rt.s is not the bytes the verifier derives for it"
+      (← relowered lcb (work / "lcb-lowering") (rt ++ "\n.text\n".toUTF8))
+    refusedWith s "one tool pin's digest changed in the LLVM receipt"
+      "llvm: the llvm receipt's tool pins are not the loaded policy's pins of the plan"
+      (← rerecorded llvm (work / "llvm-tool") "llvm" fun r => do
+        return { r with certificate := ← otherToolDigest r.certificate })
+    refusedWith s "an emptied runtime-premises.txt"
+      "llvm: the published runtime-premises.txt is not the runtime premise receipt"
+      (← changed llvm (work / "llvm-premises") "runtime-premises.txt" fun _ => .empty)
+    -- The inventory: an extra file, refused before the kernel runs.
     let extra ← changed lcb (work / "lcb-extra") "lcb.receipt" id
     IO.FS.writeFile (extra / "extra.txt") "extra\n"
-    let (code, out, err) ← verify s extra
-    require (code == 1 && err == s!"verify refused: {extra} is not the published inventory of its receipts' backends\n")
-      s!"an extra file: expected the inventory refusal, got exit {code}\nstdout: {out}\nstderr: {err}"
-    IO.println s!"ok   an extra file: refused ({err.trimAscii})"
+    refusedWith s "an extra file" s!"{extra} is not the published inventory of its receipts' backends" extra
+    -- Both backends: the LLVM backend, checked first, passes; the LCB executable does not.
+    refused s "both backends' publication with a tampered lcb.exe" "lcb"
+      "the published executable does not have the receipt's executable digest"
+      (← changed both (work / "both-exe") "lcb.exe" flipLast)

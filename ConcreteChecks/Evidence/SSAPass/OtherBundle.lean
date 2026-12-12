@@ -73,7 +73,7 @@ def forged : Option Receipt :=
   | .ok sel =>
     match Driver.KernelEval.carriersSparse (sel.inst.passes sel.profile) build.route
         (build.input.stageSourceFor build.slice) with
-    | some (.ok c) => Produce.lcbOn build claim profile lcbPins c.bir c.output (bundleFields (sel.inst.passes sel.profile) c)
+    | some (.ok c) => Produce.lcbOn build claim profile (lcbPins .x86_64Linux) c.bir c.output (bundleFields (sel.inst.passes sel.profile) c)
     | _ => none
 
 /-- **What the checked term decides of the forged receipt** at the other registry: the conjuncts of

@@ -79,7 +79,7 @@ def build (source dir : FilePath) : ExceptT Refusal IO Unit := do
     let policy ← IO.ofExcept (decode target (← IO.FS.readFile path))
     verifyFiles policy
     return policy
-  Native.buildInto policy dir selection
+  Native.buildInto policy dir selection (← Native.executableEnvironment)
 
 /-- The process behaviour of `concrete build` (`Main.main`): exit 0, or the refusal's line on
 stderr and its exit status. -/

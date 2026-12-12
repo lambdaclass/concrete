@@ -35,7 +35,7 @@ def claim : Driver.ClaimId := claimFor .checked
 (`lcbPins`). -/
 def profile (target : Backend.LCB.Target) : ImageTheorem.Profile :=
   ⟨target, Driver.productionBIRSlots, Driver.productionImageStackBytes, Driver.productionSSAWork,
-   lcbPins.map (·.invocation)⟩
+   (lcbPins target).map (·.invocation)⟩
 
 /-- The replay environment: fixture compiler and specification digests, no replay commands, one
 execution-trust entry. -/
@@ -77,7 +77,7 @@ def build (route : Interfaces.Route) (target : Backend.LCB.Target) (body : ByteA
 /-- The producer's publication of the build of `route` on `aarch64-macos`: the body it publishes and
 the receipt recorded for the inputs with that body, from one run (`Produce.lcbPublish`). -/
 def publicationFor (route : Interfaces.Route) : Option (ByteArray × Receipt) :=
-  Produce.lcbPublish registry (claimFor route) (profile .aarch64Macos) lcbPins (publishing route .aarch64Macos)
+  Produce.lcbPublish registry (claimFor route) (profile .aarch64Macos) (lcbPins .aarch64Macos) (publishing route .aarch64Macos)
 
 set_option maxRecDepth 100000
 
@@ -147,7 +147,7 @@ of `route` on `target` with the body `body` published, with no SSA-pass fields: 
 fields of a Slice 0 run (`Certificate.ssaFieldsOf_other`, used by `recordFor_check`). -/
 def recordFor (route : Interfaces.Route) (target : Backend.LCB.Target) (body : ByteArray) : Option Receipt :=
   withRun target none (fun c =>
-    Produce.lcbRecord (build route target body) (claimFor route) (profile target) lcbPins c.bir c.output none) route
+    Produce.lcbRecord (build route target body) (claimFor route) (profile target) (lcbPins target) c.bir c.output none) route
 
 /-- The registration records a claim in the library's record format for the LCB key of every route. -/
 theorem claimFor_format_of (route : Interfaces.Route) : (claimFor route).format = Records.format := by

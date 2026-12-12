@@ -45,12 +45,13 @@ example {ε World : Type} {ops : Ops (StateM World) ε} {view : World → Filesy
 
 example {World : Type} (execute : {α : Type} → BaseIO α → StateM World α)
     (view : World → Filesystem) (changed : Nat → System.FilePath → Prop) (time : World → Nat) (created : World → Acquisition)
-    (p : Policy) (selection : Selection) (original destination : System.FilePath)
+    (p : Policy) (selection : Selection) (env : Evidence.Replay.Environment)
+    (original destination : System.FilePath)
     (occupied invalid : Refusal) (before resolved : World) :
-    LeanRuntimePublication execute view changed time created p selection original destination
+    LeanRuntimePublication execute view changed time created p selection env original destination
         occupied invalid before resolved ↔
       ((execute (publicationResult (resolveDestination original).run)).run before = (.ok destination, resolved) →
-        let ops := (publicationIO p selection).interpret execute
+        let ops := (publicationIO p selection env).interpret execute
         let acquisition := (acquire ops occupied destination).run.run resolved
         let stage := acquisition.1.toOption.map fun path => (path, (created acquisition.2).time)
         P_output_directory_exclusive changed destination stage (time before)
@@ -61,15 +62,16 @@ example {World : Type} (execute : {α : Type} → BaseIO α → StateM World α)
 
 example {World : Type} {execute : {α : Type} → BaseIO α → StateM World α}
     {view : World → Filesystem} {changed : Nat → System.FilePath → Prop} {time : World → Nat} {created : World → Acquisition}
-    {p : Policy} {selection : Selection} {original destination : System.FilePath}
+    {p : Policy} {selection : Selection} {env : Evidence.Replay.Environment}
+    {original destination : System.FilePath}
     (occupied invalid : Refusal) (before resolved : World)
-    (runtime : LeanRuntimePublication execute view changed time created p selection
+    (runtime : LeanRuntimePublication execute view changed time created p selection env
       original destination occupied invalid before resolved)
     (resolution : (execute (publicationResult (resolveDestination original).run)).run before = (.ok destination, resolved))
-    (exclusive : (executionWindow ((publicationIO p selection).interpret execute)
+    (exclusive : (executionWindow ((publicationIO p selection env).interpret execute)
       changed time created occupied invalid destination before resolved).Exclusive destination) :
     let (result, after) :=
-      (transaction ((publicationIO p selection).interpret execute) occupied invalid destination).run resolved
+      (transaction ((publicationIO p selection env).interpret execute) occupied invalid destination).run resolved
     TransactionPost destination (view before) result (view after) :=
   publicationIO_contract occupied invalid before resolved runtime resolution exclusive
 
@@ -119,16 +121,16 @@ private noncomputable def execute {α : Type} (action : BaseIO α) : StateM Worl
 where
   inferRealWorld : Nonempty (Void IO.RealWorld) := (Void.nonemptyType IO.RealWorld).property
 
-private noncomputable def ops (p : Policy) (selection : Selection) :=
-  (publicationIO p selection).interpret execute
+private noncomputable def ops (p : Policy) (selection : Selection) (env : Evidence.Replay.Environment) :=
+  (publicationIO p selection env).interpret execute
 
 private theorem resolution :
     (execute (publicationResult (resolveDestination destination).run)).run .before =
       (.ok destination, .resolved) := by
   simp [execute, StateT.run]
 
-private theorem laws (p : Policy) (selection : Selection) :
-    Contracts (ops p selection) view active created destination := by
+private theorem laws (p : Policy) (selection : Selection) (env : Evidence.Replay.Environment) :
+    Contracts (ops p selection env) view active created destination := by
   constructor
   · intro stage world inScope
     obtain ⟨rfl, rfl⟩ := inScope
@@ -143,8 +145,8 @@ private theorem laws (p : Policy) (selection : Selection) :
   all_goals have absent := ready.1
   all_goals simp [view] at absent
 
-private theorem probeOccupied (p : Policy) (selection : Selection) :
-    ((ops p selection).occupied destination none).run .resolved = (.ok true, .resolved) := by
+private theorem probeOccupied (p : Policy) (selection : Selection) (env : Evidence.Replay.Environment) :
+    ((ops p selection env).occupied destination none).run .resolved = (.ok true, .resolved) := by
   simp [ops, Ops.interpret, StateT.run, execute]
 
 private theorem runBind {α β : Type} (action : ExceptT Refusal (StateM World) α)
@@ -153,36 +155,36 @@ private theorem runBind {α β : Type} (action : ExceptT Refusal (StateM World) 
       (let (result, after) := action.run.run world
        (ExceptT.bindCont next result).run after) := rfl
 
-private theorem exclusive (p : Policy) (selection : Selection) :
-    (executionWindow (ops p selection) (fun _ _ => False) (fun _ => 0)
+private theorem exclusive (p : Policy) (selection : Selection) (env : Evidence.Replay.Environment) :
+    (executionWindow (ops p selection env) (fun _ _ => False) (fun _ => 0)
       created occupied occupied destination .before .resolved).Exclusive destination := by
   refine ⟨Nat.le_refl _, ?_, fun _ _ _ _ changed => changed.elim⟩
-  have refused : ((acquire (ops p selection) occupied destination).run).run .resolved =
+  have refused : ((acquire (ops p selection env) occupied destination).run).run .resolved =
       (.error occupied, .resolved) := by
     rw [acquire, runBind, requireAbsent, runBind]
-    have probe : (ExceptT.mk ((ops p selection).occupied destination none)).run.run
-        World.resolved = (.ok true, .resolved) := probeOccupied p selection
+    have probe : (ExceptT.mk ((ops p selection env).occupied destination none)).run.run
+        World.resolved = (.ok true, .resolved) := probeOccupied p selection env
     rw [probe]
     rfl
   intro owned mem
   simp [executionWindow, refused, Except.toOption] at mem
 
-example (p : Policy) (selection : Selection) :
-    let (result, after) := (transaction (ops p selection) occupied occupied destination).run .resolved
+example (p : Policy) (selection : Selection) (env : Evidence.Replay.Environment) :
+    let (result, after) := (transaction (ops p selection env) occupied occupied destination).run .resolved
     TransactionPost destination (view .before) result (view after) := by
   have runtime : LeanRuntimePublication execute view (fun _ _ => False) (fun _ => 0)
-      created p selection destination destination occupied occupied .before .resolved := by
-    exact fun _ _ => ⟨rfl, active, ⟨rfl, rfl⟩, laws p selection⟩
-  exact publicationIO_contract (execute := @execute) (p := p) (selection := selection)
-    occupied occupied World.before World.resolved runtime resolution (exclusive p selection)
+      created p selection env destination destination occupied occupied .before .resolved := by
+    exact fun _ _ => ⟨rfl, active, ⟨rfl, rfl⟩, laws p selection env⟩
+  exact publicationIO_contract (execute := @execute) (p := p) (selection := selection) (env := env)
+    occupied occupied World.before World.resolved runtime resolution (exclusive p selection env)
 
 -- The same antecedents refute the premise with its consequent replaced by False.
-example (p : Policy) (selection : Selection) :
+example (p : Policy) (selection : Selection) (env : Evidence.Replay.Environment) :
     ¬ ((execute (publicationResult (resolveDestination destination).run)).run .before =
         (.ok destination, .resolved) →
-      (executionWindow (ops p selection) (fun _ _ => False) (fun _ => 0)
+      (executionWindow (ops p selection env) (fun _ _ => False) (fun _ => 0)
         created occupied occupied destination .before .resolved).Exclusive destination → False) :=
-  fun mutant => mutant resolution (exclusive p selection)
+  fun mutant => mutant resolution (exclusive p selection env)
 
 end PublicationRuntimeControl
 
@@ -421,16 +423,17 @@ example (destination : System.FilePath) (label : String) :
       IO.ofExcept (← createFirstSibling (fun path => (IO.FS.createDir path).toBaseIO)
         (siblingCandidates parent (destination.fileName.getD "") label pid))) := rfl
 
-example (p : Policy) (selection : Selection) :
-    publicationIO p selection = {
+example (p : Policy) (selection : Selection) (env : Evidence.Replay.Environment) :
+    publicationIO p selection env = {
   occupied path _ := publicationResult <| (toolIO "inspect the output directory" (occupiedPath path)).run
   allocate dir := publicationResult <| (toolIO "create the build stage" do
     IO.FS.createDirAll (dir.parent.getD ".")
     freshSibling dir "build").run
   prepare stage := publicationResult <| (do
     let built ← buildSelection p stage selection
+    let receipts ← liftExcept (receiptRecords env selection built)
     let plans := built.map fun build => (build.backend, build.plan)
-    return ⟨(artifactNames plans).toList, buildRecords built⟩
+    return ⟨(artifactNames plans).toList, buildRecords built ++ receipts⟩
     : ExceptT Refusal IO Publication.Prepared).run
   write stage records := publicationResult <| (toolIO "write the build records" do
     for (path, bytes) in records do
@@ -460,8 +463,9 @@ example (selection : Selection) :
         unless command == "publish\n" do
           throw (.toolFailure "publication control did not release the build")) := rfl
 
-example (p : Policy) (original : System.FilePath) (selection : Selection) :
-    buildInto p original selection = buildIntoWith (publicationIO p selection) original := rfl
+example (p : Policy) (original : System.FilePath) (selection : Selection)
+    (env : Evidence.Replay.Environment) :
+    buildInto p original selection env = buildIntoWith (publicationIO p selection env) original := rfl
 
 example (ops : Ops BaseIO Refusal) (original : System.FilePath) :
     buildIntoWith ops original = (do

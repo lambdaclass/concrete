@@ -55,10 +55,10 @@ def build : Replay.BuildInputs :=
 pins (`lcbPins`). -/
 def profile : ImageTheorem.Profile :=
   ⟨.x86_64Linux, Driver.productionBIRSlots, Driver.productionImageStackBytes, Driver.productionSSAWork,
-   lcbPins.map (·.invocation)⟩
+   (lcbPins .x86_64Linux).map (·.invocation)⟩
 
 /-- The producer's receipt of the build. -/
-def produced : Option Receipt := Produce.lcbReceipt registry claim profile lcbPins build
+def produced : Option Receipt := Produce.lcbReceipt registry claim profile (lcbPins .x86_64Linux) build
 
 set_option maxRecDepth 100000
 

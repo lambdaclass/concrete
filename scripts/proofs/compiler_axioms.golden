@@ -2135,7 +2135,9 @@ Concrete.Certificate.PreLinkCertificate.mk.injEq	propext
 Concrete.Certificate.PreLinkCertificate.mk.sizeOf_spec	
 Concrete.Certificate.ProductionProfile.eq_1	
 Concrete.Certificate.ProductionProfile.iff	propext
-Concrete.Certificate.ProductionProfile.lcb_invocations	propext	+2 simp auxiliaries
+Concrete.Certificate.ProductionProfile.invocations	Classical.choice Quot.sound propext
+Concrete.Certificate.ProductionProfile.lcb_invocations	Classical.choice Quot.sound propext
+Concrete.Certificate.ProductionProfile.llvm_invocations	Classical.choice Quot.sound propext
 Concrete.Certificate.ProductionProfile.pins_unique	Quot.sound propext
 Concrete.Certificate.ProjectMatches.ne	Classical.choice Quot.sound propext
 Concrete.Certificate.ProjectMatches.refused	Classical.choice Quot.sound propext
@@ -2162,7 +2164,6 @@ Concrete.Certificate.ReplayContext.mk.inj
 Concrete.Certificate.ReplayContext.mk.injEq	propext
 Concrete.Certificate.ReplayContext.mk.sizeOf_spec	
 Concrete.Certificate.SSAPassAdmission.iff	Classical.choice Quot.sound propext
-Concrete.Certificate.SSAPassAdmitted.none	propext
 Concrete.Certificate.SSAPassAdmitted.of_none	propext
 Concrete.Certificate.SSAPassAdmitted.payload	propext
 Concrete.Certificate.SelectedReceiptChecks.ssaPassCorrespondence	Classical.choice Quot.sound propext
@@ -2227,7 +2228,6 @@ Concrete.Certificate.instDecidablePayloadAdmitted._proof_1	propext
 Concrete.Certificate.instDecidablePayloadAdmitted._proof_2	propext
 Concrete.Certificate.instDecidablePayloadAdmitted._proof_3	propext
 Concrete.Certificate.instDecidableProductionProfile._proof_1	
-Concrete.Certificate.lcbRoles.eq_1	
 Concrete.Certificate.lcbRoles_nodup	
 Concrete.Certificate.llvmRoles_nodup	
 Concrete.Certificate.manifestSelection.eq_1	Classical.choice Quot.sound propext
@@ -7667,6 +7667,8 @@ Concrete.Native.Action.process.injEq	propext
 Concrete.Native.Action.process.sizeOf_spec	
 Concrete.Native.InputsOk.localBytes	Classical.choice Quot.sound propext
 Concrete.Native.InputsOk.single	Classical.choice Quot.sound propext
+Concrete.Native.Library.closure._proof_1	Classical.choice Quot.sound propext
+Concrete.Native.Library.closure._proof_3	Classical.choice Quot.sound propext
 Concrete.Native.Plan.mk.inj	
 Concrete.Native.Plan.mk.injEq	propext
 Concrete.Native.Plan.mk.sizeOf_spec	
@@ -7779,6 +7781,7 @@ Concrete.Native.Receipt.lcbNative_reads	Quot.sound propext	+1 simp auxiliaries
 Concrete.Native.Receipt.lcbReceipt_check	Classical.choice Quot.sound propext
 Concrete.Native.Receipt.llvmNative.eq_1	Quot.sound propext
 Concrete.Native.Receipt.llvmNative_reads	Quot.sound propext	+1 simp auxiliaries
+Concrete.Native.Receipt.llvmReceipt._sparseCasesOn_1.else_eq	propext
 Concrete.Native.Receipt.llvmReceipt_check	Classical.choice Quot.sound propext
 Concrete.Native.Receipt.pinsOf.eq_1	Quot.sound propext
 Concrete.Native.Receipt.pinsOf_spec	Quot.sound propext	+1 simp auxiliaries
@@ -7788,6 +7791,10 @@ Concrete.Native.Record.localInputs_eq	propext
 Concrete.Native.Record.mk.inj	
 Concrete.Native.Record.mk.injEq	propext
 Concrete.Native.Record.mk.sizeOf_spec	
+Concrete.Native.Reproduce.check_sound	Classical.choice Quot.sound propext
+Concrete.Native.Reproduce.firstDiffering_none	Quot.sound propext
+Concrete.Native.Reproduce.lcb_body	Classical.choice Quot.sound propext
+Concrete.Native.Reproduce.lcb_lowered	Classical.choice Quot.sound propext	+1 simp auxiliaries
 Concrete.Native.Role.analysis.sizeOf_spec	
 Concrete.Native.Role.handoff.inj	
 Concrete.Native.Role.handoff.injEq	propext
@@ -7828,6 +7835,7 @@ Concrete.Native.StepAccepted.lowering	Classical.choice Quot.sound propext
 Concrete.Native.StepAccepted.output	Classical.choice Quot.sound propext
 Concrete.Native.StepAccepted.outputs	Classical.choice Quot.sound propext
 Concrete.Native.StepAccepted.step	Classical.choice Quot.sound propext
+Concrete.Native.Trace.files.eq_1	
 Concrete.Native.Trace.inputsOf.eq_1	
 Concrete.Native.Trace.lcbBuild.eq_1	Quot.sound propext
 Concrete.Native.Trace.lcbBuildIdentity.eq_1	Quot.sound propext
@@ -7840,10 +7848,13 @@ Concrete.Native.Trace.render.eq_1	Classical.choice Quot.sound propext
 Concrete.Native.Trace.renderAccepted.eq_1	Classical.choice Quot.sound propext
 Concrete.Native.Trace.renderAccepted_eq_render	Classical.choice Quot.sound propext
 Concrete.Native.Trace.resolve.eq_1	
-Concrete.Native.Verify.Blob.bytes_of	propext
+Concrete.Native.Verify.Blob.bytes_of	Quot.sound propext
 Concrete.Native.Verify.Blob.mk.inj	
 Concrete.Native.Verify.Blob.mk.injEq	propext
 Concrete.Native.Verify.Blob.mk.sizeOf_spec	
+Concrete.Native.Verify.Chunk.mk.inj	
+Concrete.Native.Verify.Chunk.mk.injEq	propext
+Concrete.Native.Verify.Chunk.mk.sizeOf_spec	
 Concrete.Native.Verify.LCBRead.inputs.eq_1	Quot.sound propext
 Concrete.Native.Verify.LCBRead.mk.inj	
 Concrete.Native.Verify.LCBRead.mk.injEq	propext
@@ -7859,6 +7870,11 @@ Concrete.Native.Verify.Refusal.llvm._proof_1
 Concrete.Native.Verify.bytesOf.eq_1	
 Concrete.Native.Verify.bytesOf.eq_2	
 Concrete.Native.Verify.bytesOf.eq_def	
+Concrete.Native.Verify.bytesOf_valueOf	propext
+Concrete.Native.Verify.flatten_groups	Quot.sound propext
+Concrete.Native.Verify.groups._proof_1	Quot.sound propext
+Concrete.Native.Verify.groups.eq_def	Quot.sound propext
+Concrete.Native.Verify.groups.induct_unfolding	Quot.sound propext
 Concrete.Native.Verify.lcb_carriers	Classical.choice Quot.sound propext
 Concrete.Native.Verify.lcb_check	Classical.choice Quot.sound propext
 Concrete.Native.Verify.lcb_reads	Quot.sound propext	+1 simp auxiliaries
@@ -11883,7 +11899,7 @@ _private.Concrete.Certificate.0.Concrete.Certificate.EvidenceNode.fact.match_1.e
 _private.Concrete.Certificate.0.Concrete.Certificate.ImageBinding.openPremises.match_1.eq_1	
 _private.Concrete.Certificate.0.Concrete.Certificate.ImageBinding.openPremises.match_1.eq_2	
 _private.Concrete.Certificate.0.Concrete.Certificate.ReceiptSSAPassAdmission.payload	Classical.choice Quot.sound propext
-_private.Concrete.Certificate.0.Concrete.Certificate.eq_of_map_nodup	Quot.sound propext
+_private.Concrete.Certificate.0.Concrete.Certificate.filter_role_single	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.ssaFieldsOf.match_1.eq_1	Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.ssaFieldsOf.match_1.eq_2	Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.ssaFieldsOf.match_3.eq_1	Quot.sound propext
@@ -16800,6 +16816,16 @@ _private.Concrete.Native.Publication.0.Concrete.Native.Publication.requireAbsent
 _private.Concrete.Native.Publication.0.Concrete.Native.Publication.run_bind	
 _private.Concrete.Native.Publication.0.Concrete.Native.Publication.run_mk	
 _private.Concrete.Native.Publication.0.Concrete.Native.Publication.run_state_bind	
+_private.Concrete.Native.Receipt.0.Concrete.Native.Receipt.lcbReceipt.match_1.eq_1	
+_private.Concrete.Native.Receipt.0.Concrete.Native.Receipt.lcbReceipt.match_1.eq_2	
+_private.Concrete.Native.Receipt.0.Concrete.Native.Receipt.llvmReceipt.match_1.eq_1	propext
+_private.Concrete.Native.Receipt.0.Concrete.Native.Receipt.llvmReceipt.match_1.eq_2	propext
+_private.Concrete.Native.Reproduce.0.Concrete.Native.Reproduce.check.match_1.eq_1	
+_private.Concrete.Native.Reproduce.0.Concrete.Native.Reproduce.check.match_1.eq_2	
+_private.Concrete.Native.Reproduce.0.Concrete.Native.Reproduce.check.match_3.eq_1	
+_private.Concrete.Native.Reproduce.0.Concrete.Native.Reproduce.check.match_3.eq_2	
+_private.Concrete.Native.Reproduce.0.Concrete.Native.Reproduce.check.match_5.eq_1	
+_private.Concrete.Native.Reproduce.0.Concrete.Native.Reproduce.check.match_5.eq_2	
 _private.Concrete.Native.Runner.0.Concrete.Native.Action.executable.match_1.eq_1	
 _private.Concrete.Native.Runner.0.Concrete.Native.Action.executable.match_1.eq_2	
 _private.Concrete.Native.Runner.0.Concrete.Native.Step.launcherOk.match_1.eq_1	propext

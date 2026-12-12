@@ -7,8 +7,12 @@ import Concrete.Native.Receipt
 for each backend whose receipt the directory holds, the declaration `Verify.lcb p = true` or
 `Verify.llvm p = true`, where `p` is what it read (`LCBRead`, `LLVMRead`) given to the kernel as
 literals: every file's bytes as one natural number and a length (`Blob`), the source path, and the
-verifier's target. The kernel evaluates the term; nothing the compiled executable computed is
-taken as its result. The command is `Concrete.Native.VerifyCommand`.
+verifier's target. The kernel evaluates the term, and the verdict on the term is the kernel's.
+What the compiled executable computed and the term takes as given is listed under "What acceptance
+establishes" below: the files' bytes, the native digests, and the environment's compiler and
+specification digests. The command is `Concrete.Native.VerifyCommand`; after the kernel accepts a
+backend's term it also reproduces the backend's publication in compiled code
+(`Concrete.Native.Reproduce`), which covers the files this term does not re-derive.
 
 The term, on LCB (`lcb`):
 
@@ -43,25 +47,45 @@ published objects, link inputs and image is compiled hashing (`P_lean_runtime` w
 `P_lean_compiler`; gap item 9 of `docs/compiler/STAGE_INTERFACES.md`): the kernel hashes about
 270 bytes a second at about 0.7 GB per kilobyte (measured: the 8,288-byte `lcb.exe` of
 `tests/slice0/answer.con` took 30 s and 5.5 GB), which a budget for every build cannot cover. That
-the environment's digests identify the library whose kernel checks the term is `P_replay_identity`.
+the environment's digests identify the library whose kernel checks the term is `P_replay_identity`:
+the compiler digest is `Digest.sha .compiler` of the verifier's executable and the specification
+digest is `Digest.sha .spec` of the manifest of the `.olean` files the verifier imports
+(`Native.Library`), both computed by compiled code, so a library refreshed without relinking, or an
+executable rebuilt from other sources, records other digests than the build did.
+
+What the term does not re-derive: on `x86_64-linux` and `aarch64-linux`, `Replay.check` accepts the
+published `lcb_body.s` and, on every target, `lcb_rt.s` by the receipt's digests rather than
+re-deriving them, because the pinned LCB backend keeps its state in `Std.HashMap`, which the kernel
+does not reduce (gap list of `docs/compiler/STAGE_INTERFACES.md`). `concrete verify` re-derives
+both in compiled code and compares bytes (`Reproduce.lcb_body`, `Reproduce.lcb_lowered`), under
+`P_lean_compiler`.
 -/
 
 namespace Concrete.Native.Verify
 
 open Concrete.Certificate Concrete.Evidence ImageTheorem
 
-/-- Bytes handed to the kernel as one natural-number literal: the bytes in base 256, least
-significant first, and their count. -/
-structure Blob where
+/-- The width of a chunk of bytes handed to the kernel as one literal. -/
+def chunkWidth : Nat := 64
+
+/-- At most `chunkWidth` bytes handed to the kernel as one natural-number literal: the bytes in
+base 256, least significant first, and their count. -/
+structure Chunk where
   length : Nat
   value : Nat
+
+/-- Bytes handed to the kernel as literals: their chunks of `chunkWidth` bytes, in order (the last
+may be shorter). Each chunk's literal is at most 64 bytes, so the kernel and the verifier encode and
+decode a blob in time linear in its length. -/
+structure Blob where
+  chunks : List Chunk
 
 /-- The bytes of `length` base-256 digits of `value`, least significant first. -/
 def bytesOf : Nat → Nat → List UInt8
   | 0, _ => []
   | length + 1, value => UInt8.ofNat (value % 256) :: bytesOf length (value / 256)
 
-def Blob.bytes (b : Blob) : List UInt8 := bytesOf b.length b.value
+def Blob.bytes (b : Blob) : List UInt8 := b.chunks.flatMap fun c => bytesOf c.length c.value
 
 def Blob.array (b : Blob) : ByteArray := ⟨b.bytes.toArray⟩
 
@@ -70,12 +94,26 @@ def valueOf : List UInt8 → Nat
   | [] => 0
   | b :: rest => b.toNat + 256 * valueOf rest
 
-/-- The blob of `bytes`. -/
-def Blob.of (bytes : List UInt8) : Blob := ⟨bytes.length, valueOf bytes⟩
+/-- The chunk of at most `chunkWidth` bytes. -/
+def Chunk.of (bytes : List UInt8) : Chunk := ⟨bytes.length, valueOf bytes⟩
 
-/-- **The literal encoding loses nothing**: the blob of any bytes gives them back. -/
-theorem Blob.bytes_of (bytes : List UInt8) : (Blob.of bytes).bytes = bytes := by
-  unfold Blob.of Blob.bytes
+/-- Bytes in groups of `chunkWidth`, in order. -/
+def groups (bytes : List UInt8) : List (List UInt8) :=
+  if bytes = [] then [] else bytes.take chunkWidth :: groups (bytes.drop chunkWidth)
+termination_by bytes.length
+decreasing_by
+  cases bytes with
+  | nil => contradiction
+  | cons _ _ => simp only [List.length_drop, List.length_cons, chunkWidth]; omega
+
+theorem flatten_groups (bytes : List UInt8) : (groups bytes).flatten = bytes := by
+  fun_induction groups bytes <;> simp_all
+
+/-- The blob of `bytes`. -/
+def Blob.of (bytes : List UInt8) : Blob := ⟨(groups bytes).map Chunk.of⟩
+
+/-- A chunk's literal gives its bytes back. -/
+theorem bytesOf_valueOf (bytes : List UInt8) : bytesOf bytes.length (valueOf bytes) = bytes := by
   induction bytes with
   | nil => rfl
   | cons b rest ih =>
@@ -86,6 +124,15 @@ theorem Blob.bytes_of (bytes : List UInt8) : (Blob.of bytes).bytes = bytes := by
       exact UInt8.ofNat_toNat
     · rw [Nat.add_mul_div_left _ _ (by decide), Nat.div_eq_of_lt lt, Nat.zero_add]
       exact ih
+
+/-- **The literal encoding loses nothing**: the blob of any bytes gives them back. -/
+theorem Blob.bytes_of (bytes : List UInt8) : (Blob.of bytes).bytes = bytes := by
+  unfold Blob.of Blob.bytes
+  conv => rhs; rw [← flatten_groups bytes]
+  rw [List.flatMap_map, List.flatMap_def]
+  congr 1
+  conv => rhs; rw [← List.map_id (groups bytes)]
+  exact List.map_congr_left fun g _ => bytesOf_valueOf g
 
 /-- A digest given as bytes: exactly `digestWidth` of them. -/
 def digestOf (d : DigestDomain) (b : Blob) : Option (Digest d) :=
@@ -180,8 +227,8 @@ theorem lcb_carriers {p : LCBRead} (accepted : lcb p = true) :
     ∃ sel, Driver.selectClaim Receipt.registry i.key
         ⟨Premises.RegistryLCBProfile r.certificate.profile, rfl⟩ r.certificate.claim = .ok sel ∧
     ∃ bir output, InstanceRunAt sel.inst sel.profile i.input bir output ∧
-      Digest.shaList .runtimeInput p.runtimeInput.bytes =
-        Digest.shaList .runtimeInput output.runtimeInput.data.toList ∧
+      (∃ d, Digest.shaList .runtimeInput p.runtimeInput.bytes = some d ∧
+        Digest.shaList .runtimeInput output.runtimeInput.data.toList = some d) ∧
       p.certificate.bytes = Records.certificateFile.encode r.certificate := by
   obtain ⟨i, hi, checked⟩ := lcb_check accepted
   obtain ⟨r, decoded, sel, selected, bir, output, ran, -, checks, -⟩ := Replay.check_sound checked
@@ -199,7 +246,7 @@ theorem lcb_carriers {p : LCBRead} (accepted : lcb p = true) :
   | llvm _ => intro _ inputs; cases inputs
   | lcb l =>
     intro carriers inputs
-    rw [of_decide_eq_true carriers, inputs.2.2.2.2.2.1]
+    exact ⟨_, of_decide_eq_true carriers, inputs.2.2.2.2.2.1⟩
 
 /-! ## LLVM -/
 
@@ -278,10 +325,10 @@ theorem llvm_carriers {p : LLVMRead} (accepted : llvm p = true) :
     ∃ sel, Driver.selectClaim Receipt.registry i.key
         ⟨Premises.RegistryLLVMProfile r.certificate.profile, rfl⟩ r.certificate.claim = .ok sel ∧
     ∃ bir output, InstanceRunAt sel.inst sel.profile i.input bir output ∧
-      Digest.shaList .llvmModule p.component.bytes =
-        Digest.shaList .llvmModule (output.bytesAt .component).data.toList ∧
-      Digest.shaList .llvmModule p.launcher.bytes =
-        Digest.shaList .llvmModule (output.bytesAt .launcher).data.toList ∧
+      (∃ d, Digest.shaList .llvmModule p.component.bytes = some d ∧
+        Digest.shaList .llvmModule (output.bytesAt .component).data.toList = some d) ∧
+      (∃ d, Digest.shaList .llvmModule p.launcher.bytes = some d ∧
+        Digest.shaList .llvmModule (output.bytesAt .launcher).data.toList = some d) ∧
       p.certificate.bytes = Records.certificateFile.encode r.certificate := by
   obtain ⟨i, hi, checked⟩ := llvm_check accepted
   obtain ⟨r, decoded, sel, selected, bir, output, ran, checks, -⟩ := Replay.checkLLVM_sound checked
@@ -300,22 +347,24 @@ theorem llvm_carriers {p : LLVMRead} (accepted : llvm p = true) :
   | llvm l =>
     intro carriers inputs
     obtain ⟨component, launcher⟩ := Bool.and_eq_true_iff.mp carriers
-    exact ⟨(of_decide_eq_true component).trans inputs.1.symm,
-      (of_decide_eq_true launcher).trans inputs.2.1.symm, of_decide_eq_true certificate⟩
+    exact ⟨⟨_, of_decide_eq_true component, inputs.1⟩, ⟨_, of_decide_eq_true launcher, inputs.2.1⟩,
+      of_decide_eq_true certificate⟩
 
 
 /-! ## Naming a refusal
 
-The kernel's verdict is a Boolean. Before handing the term to the kernel, `concrete verify`
-evaluates these in its compiled code to name the first check a refused build fails, in the order
-the terms make them. They decide nothing: acceptance is only the kernel's (`lcb`, `llvm`), and a
-build these pass that the kernel does not accept is refused as such. -/
+The kernel's verdict is a Boolean. After the kernel refuses a term, `concrete verify` evaluates
+these in its compiled code to name a check the refused build fails: the first that fails in the
+order listed here, which follows the conjuncts of `Replay.Checks`, `Replay.LLVMChecks` and the
+published-file checks but is not the order in which the kernel reduces the term. They decide
+nothing: acceptance is only the kernel's (`lcb`, `llvm`), they run only on a refusal, and a refused
+build they pass is reported as "the compiled diagnosis names no failed check". -/
 
 namespace Refusal
 
 open Replay
 
-/-- `none` when `holds`, otherwise `some reason`. -/
+/-- `.ok ()` when `holds`, otherwise `.error reason`. -/
 private def require (holds : Bool) (reason : String) : Except String Unit :=
   if holds then .ok () else .error reason
 
@@ -336,8 +385,10 @@ def common (roles : List ImageTheorem.ToolRole) (env : Environment) (executable 
   require (decide (ReceiptGraphChecks r)) "the receipt's evidence graph fails its checks"
   require (decide (Digest.shaList .source input.source.data.toList = some c.identity.source ∧
       c.identity.sourcePath = input.path)) "the receipt was recorded for another source"
-  require (decide (c.identity.compiler = env.compiler ∧ c.identity.spec = env.spec))
+  require (decide (c.identity.compiler = env.compiler))
     "the receipt was recorded by another concrete executable"
+  require (decide (c.identity.spec = env.spec))
+    "the receipt was recorded with another library than the one the kernel imported"
   require (decide (ProjectMatches manifest c.identity.manifest c.identity.languageRules
       c.profile.maxSSAWork c.policyMaxStackBytes))
     "the receipt's project (manifest, language rules or budgets) is not the source's"

@@ -95,13 +95,13 @@ certificate digest among them, and copies the native object and link-input diges
 verifier's native inputs. -/
 private def oldFormat : Option Receipt :=
   withRun .aarch64Macos none fun c =>
-    Produce.lcbRecord (build .checked .aarch64Macos bodyFile) claimTwo (profile .aarch64Macos) lcbPins c.bir c.output
+    Produce.lcbRecord (build .checked .aarch64Macos bodyFile) claimTwo (profile .aarch64Macos) (lcbPins .aarch64Macos) c.bir c.output
       none
 
 /-- The checks (`Replay.Checks`) of that receipt, decided at the run it was recorded from. -/
 private def oldFormatChecks : Option Bool :=
   withRun .aarch64Macos none fun c =>
-    (Produce.lcbRecord (build .checked .aarch64Macos bodyFile) claimTwo (profile .aarch64Macos) lcbPins c.bir
+    (Produce.lcbRecord (build .checked .aarch64Macos bodyFile) claimTwo (profile .aarch64Macos) (lcbPins .aarch64Macos) c.bir
       c.output none).map fun r =>
         @decide _ (Replay.Checks.decidable (build .checked .aarch64Macos bodyFile) r c.bir c.output)
 
@@ -152,7 +152,7 @@ example : oldFormatChecks = (oldFormat.map fun r => decide (Replay.EnvelopeCheck
   unfold oldFormat at produced
   rw [eval] at produced
   have checks : Replay.Checks (build .checked .aarch64Macos bodyFile) r c.bir c.output ↔
-      Replay.EnvelopeChecks env native.executable r ∧ ProductionProfile lcbRoles (profile .aarch64Macos) lcbPins :=
+      Replay.EnvelopeChecks env native.executable r ∧ ProductionProfile lcbRoles (profile .aarch64Macos) (lcbPins .aarch64Macos) :=
     Produce.lcbRecord_checks (i := build .checked .aarch64Macos bodyFile) (profile := profile .aarch64Macos) rfl
       claimFor_format.2.2 produced
   have refused : ¬ Replay.EnvelopeChecks env native.executable r := fun envelope => by

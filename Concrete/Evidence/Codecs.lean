@@ -42,10 +42,11 @@ import Concrete.Driver.Registry
 
 ## Kernel replay: the checked terms and what they establish
 
-`concrete verify` (not yet written: the CLI producer and verifier wait for the reseal) will read
-local files only and ask the Lean kernel to evaluate one closed Boolean term in the environment of
-the pinned library: `Replay.check registry inputs = true` for an LCB receipt, `Replay.checkLLVM`
-for an LLVM receipt, `Replay.checkRefusal` for a refusal certificate. Owner decision 2026-12-09
+`concrete verify` (`Concrete.Native.VerifyCommand`) reads local files only and asks the Lean
+kernel to evaluate one closed Boolean term in the environment of the pinned library: for an LCB
+receipt `Native.Verify.lcb`, whose replay is `Replay.check registry inputs = true`, and for an LLVM
+receipt `Native.Verify.llvm`, whose replay is `Replay.checkLLVM`. `Replay.checkRefusal` checks a
+refusal certificate; the CLI does not publish one. Owner decision 2026-12-09
 (round-5 brief of this step): the kernel re-derives the registered output from the source and
 compares digests, so what replay concludes of a re-derived output does not rest on
 `P_lean_compiler`. Three things happen outside the term, and each enters it as a field of its
@@ -176,8 +177,8 @@ on `P_lean_runtime` and `P_lean_compiler` (compiled hashing), the replay environ
   of the soundness theorems (a premise of the native handoff). Everything else about the pins and
   invocations is checked (`ProductionProfile`: the invocations are the pins', their roles the plan's
   handoff roles in order, so no two pins name one invocation, `ProductionProfile.pins_unique`, and
-  on LCB each role `Premises.RegistryLCBHandoffs` reads is listed once,
-  `ProductionProfile.lcb_invocations`).
+  each handoff role is listed once, `ProductionProfile.lcb_invocations` for the roles
+  `Premises.RegistryLCBHandoffs` reads and `ProductionProfile.llvm_invocations` on LLVM).
 * The executable note's placement: where the note sits in the executable (`NotePlaced`, a
   hypothesis of `Replay.sound`, observed only by the native tools). The recorded note digest
   (`Receipt.note`) is checked against the expected note (`NoteDigestChecks`); the producer records
@@ -195,8 +196,9 @@ what a build chooses and records, the claim, the native profile and the resolved
 the checks compare as recorded (`Produce`, header). `Produce.lcbReceipt_check`,
 `Produce.llvmReceipt_check` and `Produce.refusal_check` prove that every record they return passes
 its checked term on its own file encoding, for every input, and `Produce.lcbReceipt_registry`
-gives the conclusion of `Replay.sound` for a produced receipt directly. The CLI does not call them
-yet.
+gives the conclusion of `Replay.sound` for a produced receipt directly. `concrete build` calls
+`Produce.lcbPublish` and `Produce.llvmReceipt` through `Native.Receipt` (`Receipt.files`);
+`Produce.refusal` is not called by the CLI.
 
 **Cost** (measured on the answer program, `LEAN_NUM_THREADS=4`, whole `lean` runs, library import
 included). Round 6: the LCB producer and `Replay.check` on its receipt, evaluated by the kernel

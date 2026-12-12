@@ -70,7 +70,7 @@ private def build (trust : List String) : Replay.BuildInputs :=
 the LCB plan's fixture pins (`lcbPins`). -/
 private def profile : ImageTheorem.Profile :=
   ⟨.x86_64Linux, Driver.productionBIRSlots, Driver.productionImageStackBytes, Driver.productionSSAWork,
-   lcbPins.map (·.invocation)⟩
+   (lcbPins .x86_64Linux).map (·.invocation)⟩
 
 /-- What the producer without its guards records on the run `registry` selects for `claim` at the
 production profile, with the execution-trust list `trust`. -/
@@ -81,7 +81,7 @@ private def recordWith (registry : ClaimRegistry) (claim : Driver.ClaimId) (trus
     match Driver.KernelEval.carriersSparse (sel.inst.passes sel.profile) .checked
         (Sanity.answerInput.stageSourceFor ConcreteSpec.StageInterface.slice0) with
     | some (.ok c) =>
-      Produce.lcbRecord (build trust) claim profile lcbPins c.bir c.output (ssaFieldsOf (sel.inst.passes sel.profile) c)
+      Produce.lcbRecord (build trust) claim profile (lcbPins .x86_64Linux) c.bir c.output (ssaFieldsOf (sel.inst.passes sel.profile) c)
     | _ => none
   | .error _ => none
 
@@ -148,13 +148,13 @@ private theorem lcbRecord_trust (trust : List String) (p : ImageTheorem.Profile)
     {slice : ConcreteSpec.StageInterface.Slice} {q : Interfaces.Profile}
     (bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage slice) q) (output : Interfaces.LCBInput q)
     (fields : SSAFields) :
-    Produce.lcbRecord (build trust) claim p lcbPins bir output fields =
-      (Produce.lcbRecord (build []) claim p lcbPins bir output fields).map ({ · with executionTrust := trust }) := by
-  have same : Produce.lcbCertificate (build trust) claim p lcbPins bir output fields =
-      Produce.lcbCertificate (build []) claim p lcbPins bir output fields := rfl
+    Produce.lcbRecord (build trust) claim p (lcbPins .x86_64Linux) bir output fields =
+      (Produce.lcbRecord (build []) claim p (lcbPins .x86_64Linux) bir output fields).map ({ · with executionTrust := trust }) := by
+  have same : Produce.lcbCertificate (build trust) claim p (lcbPins .x86_64Linux) bir output fields =
+      Produce.lcbCertificate (build []) claim p (lcbPins .x86_64Linux) bir output fields := rfl
   unfold Produce.lcbRecord
   rw [same]
-  cases Produce.lcbCertificate (build []) claim p lcbPins bir output fields with
+  cases Produce.lcbCertificate (build []) claim p (lcbPins .x86_64Linux) bir output fields with
   | none => rfl
   | some c =>
     show (Produce.receipt _ _ c) = (Produce.receipt _ _ c).map _

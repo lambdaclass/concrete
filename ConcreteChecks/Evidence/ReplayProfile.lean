@@ -108,37 +108,37 @@ private theorem lcbAt_outcome (p : ImageTheorem.Profile) (tools : List PinnedInv
     · cases recorded
 
 -- The production profile with the plan's pins: within the limits, accepted.
-example : (lcbAt (listing (Replay.profile .x86_64Linux) lcbPins) (lcbPins)).map
+example : (lcbAt (listing (Replay.profile .x86_64Linux) (lcbPins .x86_64Linux)) (lcbPins .x86_64Linux)).map
       (fun r => (Records.within (Records.receiptFile.encode r), Replay.replay lcbBuild r)) = some (true, true) := by
   rw [lcbAt_outcome _ _ rfl rfl]
   decide +kernel
 
 -- The BIR slot bound one past production: within the limits, refused.
-example : (lcbAt (wideSlots (listing (Replay.profile .x86_64Linux) lcbPins)) (lcbPins)).map
+example : (lcbAt (wideSlots (listing (Replay.profile .x86_64Linux) (lcbPins .x86_64Linux))) (lcbPins .x86_64Linux)).map
       (fun r => (Records.within (Records.receiptFile.encode r), Replay.replay lcbBuild r)) = some (true, false) := by
   rw [lcbAt_outcome _ _ rfl rfl]
   decide +kernel
 
 -- The image stack bound one past production: within the limits, refused.
-example : (lcbAt (wideStack (listing (Replay.profile .x86_64Linux) lcbPins)) (lcbPins)).map
+example : (lcbAt (wideStack (listing (Replay.profile .x86_64Linux) (lcbPins .x86_64Linux))) (lcbPins .x86_64Linux)).map
       (fun r => (Records.within (Records.receiptFile.encode r), Replay.replay lcbBuild r)) = some (true, false) := by
   rw [lcbAt_outcome _ _ rfl rfl]
   decide +kernel
 
 -- A pin whose invocation the profile does not list: within the limits, refused.
-example : (lcbAt (listing (Replay.profile .x86_64Linux) lcbPins) (renamedLast lcbPins)).map
+example : (lcbAt (listing (Replay.profile .x86_64Linux) (lcbPins .x86_64Linux)) (renamedLast (lcbPins .x86_64Linux))).map
       (fun r => (Records.within (Records.receiptFile.encode r), Replay.replay lcbBuild r)) = some (true, false) := by
   rw [lcbAt_outcome _ _ rfl rfl]
   decide +kernel
 
 -- An invocation the profile lists with no pin: within the limits, refused.
-example : (lcbAt (listing (Replay.profile .x86_64Linux) lcbPins) (lcbPins.dropLast)).map
+example : (lcbAt (listing (Replay.profile .x86_64Linux) (lcbPins .x86_64Linux)) ((lcbPins .x86_64Linux).dropLast)).map
       (fun r => (Records.within (Records.receiptFile.encode r), Replay.replay lcbBuild r)) = some (true, false) := by
   rw [lcbAt_outcome _ _ rfl rfl]
   decide +kernel
 
 -- Contradictory pins, the profile listing both: within the limits, refused.
-example : (lcbAt (listing (Replay.profile .x86_64Linux) (contradictory lcbPins)) (contradictory lcbPins)).map
+example : (lcbAt (listing (Replay.profile .x86_64Linux) (contradictory (lcbPins .x86_64Linux))) (contradictory (lcbPins .x86_64Linux))).map
       (fun r => (Records.within (Records.receiptFile.encode r), Replay.replay lcbBuild r)) = some (true, false) := by
   rw [lcbAt_outcome _ _ rfl rfl]
   decide +kernel
@@ -193,37 +193,37 @@ private theorem llvmAt_outcome (p : ImageTheorem.Profile) (tools : List PinnedIn
     · cases recorded
 
 -- The production profile with the plan's pins: within the limits, accepted.
-example : (llvmAt (listing ReplayLLVM.profile llvmPins) (llvmPins)).map
+example : (llvmAt (listing ReplayLLVM.profile (llvmPins .x86_64Linux)) (llvmPins .x86_64Linux)).map
       (fun r => (Records.within (Records.receiptFile.encode r), ReplayLLVM.replay llvmBuild r)) = some (true, true) := by
   rw [llvmAt_outcome _ _ rfl rfl]
   decide +kernel
 
 -- The BIR slot bound one past production: within the limits, refused.
-example : (llvmAt (wideSlots (listing ReplayLLVM.profile llvmPins)) (llvmPins)).map
+example : (llvmAt (wideSlots (listing ReplayLLVM.profile (llvmPins .x86_64Linux))) (llvmPins .x86_64Linux)).map
       (fun r => (Records.within (Records.receiptFile.encode r), ReplayLLVM.replay llvmBuild r)) = some (true, false) := by
   rw [llvmAt_outcome _ _ rfl rfl]
   decide +kernel
 
 -- The image stack bound one past production: within the limits, refused.
-example : (llvmAt (wideStack (listing ReplayLLVM.profile llvmPins)) (llvmPins)).map
+example : (llvmAt (wideStack (listing ReplayLLVM.profile (llvmPins .x86_64Linux))) (llvmPins .x86_64Linux)).map
       (fun r => (Records.within (Records.receiptFile.encode r), ReplayLLVM.replay llvmBuild r)) = some (true, false) := by
   rw [llvmAt_outcome _ _ rfl rfl]
   decide +kernel
 
 -- A pin whose invocation the profile does not list: within the limits, refused.
-example : (llvmAt (listing ReplayLLVM.profile llvmPins) (renamedLast llvmPins)).map
+example : (llvmAt (listing ReplayLLVM.profile (llvmPins .x86_64Linux)) (renamedLast (llvmPins .x86_64Linux))).map
       (fun r => (Records.within (Records.receiptFile.encode r), ReplayLLVM.replay llvmBuild r)) = some (true, false) := by
   rw [llvmAt_outcome _ _ rfl rfl]
   decide +kernel
 
 -- An invocation the profile lists with no pin: within the limits, refused.
-example : (llvmAt (listing ReplayLLVM.profile llvmPins) (llvmPins.dropLast)).map
+example : (llvmAt (listing ReplayLLVM.profile (llvmPins .x86_64Linux)) ((llvmPins .x86_64Linux).dropLast)).map
       (fun r => (Records.within (Records.receiptFile.encode r), ReplayLLVM.replay llvmBuild r)) = some (true, false) := by
   rw [llvmAt_outcome _ _ rfl rfl]
   decide +kernel
 
 -- Contradictory pins, the profile listing both: within the limits, refused.
-example : (llvmAt (listing ReplayLLVM.profile (contradictory llvmPins)) (contradictory llvmPins)).map
+example : (llvmAt (listing ReplayLLVM.profile (contradictory (llvmPins .x86_64Linux))) (contradictory (llvmPins .x86_64Linux))).map
       (fun r => (Records.within (Records.receiptFile.encode r), ReplayLLVM.replay llvmBuild r)) = some (true, false) := by
   rw [llvmAt_outcome _ _ rfl rfl]
   decide +kernel
@@ -235,7 +235,7 @@ example : (llvmAt (listing ReplayLLVM.profile []) ([])).map
   decide +kernel
 
 -- The LCB plan's pins, the profile listing them: within the limits, refused.
-example : (llvmAt (listing ReplayLLVM.profile lcbPins) (lcbPins)).map
+example : (llvmAt (listing ReplayLLVM.profile (lcbPins .x86_64Linux)) (lcbPins .x86_64Linux)).map
       (fun r => (Records.within (Records.receiptFile.encode r), ReplayLLVM.replay llvmBuild r)) = some (true, false) := by
   rw [llvmAt_outcome _ _ rfl rfl]
   decide +kernel

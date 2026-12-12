@@ -1,4 +1,5 @@
 import Concrete.Evidence.Schema
+import Concrete.Native.Plan
 
 /-!
 # The fixture digest and tool pins of the evidence controls (R-0743 step 7d.4)
@@ -7,31 +8,57 @@ The digest the evidence controls record where a value is the replay environment'
 fixture's rather than one the kernel computes: 32 copies of one byte. One definition, shared by every
 control module that records one.
 
-The tool pins they record: one pin for each handoff role of the backend's plan, in the plan's order
-(`Certificate.lcbRoles`, `Certificate.llvmRoles`), each a fixture invocation with a fixture binary
-digest. The production profile requires exactly these roles (`Certificate.ProductionProfile`).
+The tool pins they record are the plan producer's: the invocations of each handoff job of the
+backend's plan (`Native.lcbSteps`, `Native.llvmSteps`, the jobs `concrete build` plans, through
+`Native.Plan.pins`), for a fixture native tool policy of the target (`policyFor`), each with a
+fixture binary digest (the tools themselves are not in the controls). Their roles are the plan's
+handoff roles in order, which the production profile requires (`Certificate.ProductionProfile`).
 -/
 
 namespace ConcreteChecks.Evidence
 
 open Concrete.Evidence (Digest DigestDomain)
 open Concrete.Certificate (PinnedInvocation)
+open Concrete.NativePolicy
 
 /-- A fixture digest: 32 copies of `b`. -/
 def fixture (d : DigestDomain) (b : UInt8) : Digest d := ⟨⟨(List.replicate 32 b).toArray⟩, rfl⟩
 
-/-- A fixture pin of `role`: the invocation of tool `tool` at revision `fixture` with no arguments,
-pinned to the fixture binary digest `b`. -/
-def pinOf (role : Concrete.ImageTheorem.ToolRole) (tool : String) (b : UInt8) : PinnedInvocation :=
-  ⟨⟨role, tool, "fixture", []⟩, fixture .tool b⟩
+/-- A fixture policy file at `path` under the fixture store root. -/
+def fixtureFile (path : String) : Identity :=
+  ⟨s!"/nix/store/fixture/{path}", s!"/nix/store/fixture/{path}", String.ofList (List.replicate 64 '0')⟩
 
-/-- The LCB plan's pins: body assembly, runtime lowering, runtime assembly and link. -/
-def lcbPins : List PinnedInvocation :=
-  [pinOf .bodyAssembler "as" 8, pinOf .runtimeLowering "lcb" 9, pinOf .runtimeAssembler "as" 8,
-   pinOf .linker "ld" 10]
+/-- A fixture policy tool at `path`. -/
+def fixtureTool (path : String) : Tool := ⟨fixtureFile path, "fixture"⟩
 
-/-- The LLVM plan's pins: component object, launcher object and link. -/
-def llvmPins : List PinnedInvocation :=
-  [pinOf .llvmComponentObject "clang" 11, pinOf .llvmLauncherObject "clang" 11, pinOf .linker "ld" 10]
+/-- The fixture native tool policy of `target`: the platform `concrete build` links for it (musl on
+`x86_64-linux`, the freestanding profile on `aarch64-linux`, the SDK on `aarch64-macos`), with
+fixture tools and files. -/
+def policyFor : Concrete.Backend.LCB.Target → Policy
+  | .x86_64Linux => ⟨fixtureTool "bin/clang", fixtureTool "bin/ld.lld", fixtureTool "bin/llvm-objdump",
+      "/nix/store/fixture", .x86Linux ⟨fixtureTool "bin/llvm-readelf", fixtureFile "lib/crt1.o",
+        fixtureFile "lib/crti.o", fixtureFile "lib/crtn.o", fixtureFile "lib/libc.a"⟩, #[], {}⟩
+  | .aarch64Linux => ⟨fixtureTool "bin/clang", fixtureTool "bin/ld.lld", fixtureTool "bin/llvm-objdump",
+      "/nix/store/fixture", .armLinuxFreestanding ⟨fixtureTool "bin/llvm-readelf",
+        fixtureFile "lib/entry.o"⟩, #[], {}⟩
+  | .aarch64Macos => ⟨fixtureTool "bin/clang", fixtureTool "bin/ld64.lld", fixtureTool "bin/llvm-objdump",
+      "/nix/store/fixture", .armDarwin ⟨fixtureFile "bin/env", fixtureFile "usr/lib/libSystem.tbd", #[]⟩,
+      #[], {}⟩
+
+/-- The pins of a plan's handoff jobs (`Plan.pins`), each with the fixture binary digest of its tool:
+`9` for the in-process runtime lowering, `8` for every policy tool. -/
+def pinsOf (steps : List Concrete.Native.Step) : List PinnedInvocation :=
+  (Concrete.Native.Plan.mk [] steps).pins.map fun invocation =>
+    ⟨invocation, fixture .tool (if invocation.role = .runtimeLowering then 9 else 8)⟩
+
+/-- The LCB plan's pins at `target` (`Native.lcbSteps`): body assembly, runtime lowering, runtime
+assembly and link. -/
+def lcbPins (target : Concrete.Backend.LCB.Target) : List PinnedInvocation :=
+  pinsOf (Concrete.Native.lcbSteps (policyFor target) "." target)
+
+/-- The LLVM plan's pins at `target` (`Native.llvmSteps`): component object, launcher object and
+link. -/
+def llvmPins (target : Concrete.Backend.LCB.Target) : List PinnedInvocation :=
+  pinsOf (Concrete.Native.llvmSteps (policyFor target) ".")
 
 end ConcreteChecks.Evidence

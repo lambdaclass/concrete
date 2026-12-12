@@ -35,9 +35,12 @@ those of the traced build, so the verifier's reading of the published build is `
 passes its checked replay term on the published files (`lcbReceipt_check`, `llvmReceipt_check`,
 from the producer's completeness, `Produce.lcbPublish_check`, `Produce.llvmReceipt_check`).
 
-**The replay environment.** The compiler and specification digests are `Digest.sha` of the running
-executable's bytes, in the `compiler` and `spec` domains: the executable links both libraries, so
-it is their one build identity, and a receipt names the exact executable that built it. The
+**The replay environment** (`environment`). The compiler digest is `Digest.sha` of the running
+executable's bytes, in the `compiler` domain, so a receipt names the exact executable that built
+it. The specification digest is `Digest.sha`, in the `spec` domain, of the library the kernel
+checks a replay in: the development CLI records the manifest of the `.olean` files `concrete verify`
+imports (`Native.Library.manifest`); the installed package, which has no such library and no
+verifier, records its executable's bytes again (`Native.executableEnvironment`). The
 execution-trust list names the premises the CLI's own execution relies on (`executionTrust`).
 The receipt records no replay command: a `ReplayCommand` pins a native tool invocation
 (`ImageTheorem.ToolInvocation`, whose roles are the image theorem's tool slots), and `concrete
@@ -75,10 +78,11 @@ checks the replay, the Lean compiler that built the executable and the runtime t
 (`Concrete.PremiseCatalog`). -/
 def executionTrust : List String := ["P_lean_kernel", "P_lean_compiler", "P_lean_runtime"]
 
-/-- The replay environment of the executable whose bytes are `exe`: `exe`'s digests as the compiler
-and specification identity, no replay command, and `executionTrust`. -/
-def environment (exe : ByteArray) : Option Replay.Environment := do
-  pure ⟨← Digest.sha .compiler exe, ← Digest.sha .spec exe, [], executionTrust⟩
+/-- The replay environment of the executable whose bytes are `exe` and of the library whose bytes
+are `library`: their digests as the compiler and specification identity, no replay command, and
+`executionTrust`. -/
+def environment (exe library : ByteArray) : Option Replay.Environment := do
+  pure ⟨← Digest.sha .compiler exe, ← Digest.sha .spec library, [], executionTrust⟩
 
 /-- The tool pins of `invocations`: each invocation with the digest of the executable bytes
 `resolve` gives it, or `none` when one does not resolve. -/
@@ -175,9 +179,12 @@ def lcbReceipt (env : Replay.Environment) (s : Driver.Selection) (plan : Plan) (
     | some (body, r) =>
       if body.data.toList ≠ t.lcbBuild.bodyAssembly.data.toList then
         .error "the published lcb_body.s is not the receipt's assembly of the run"
-      else if lcbCarriers r ((lookupPath "lcb_rt.ssa" plan.roots).getD .empty).data.toList = false then
-        .error "the published lcb_rt.ssa does not have the receipt's runtime-input digest"
-      else .ok r
+      else match lookupPath "lcb_rt.ssa" plan.roots with
+        | none => .error "the LCB plan has no lcb_rt.ssa root"
+        | some runtime =>
+          if lcbCarriers r runtime.data.toList = false then
+            .error "the published lcb_rt.ssa does not have the receipt's runtime-input digest"
+          else .ok r
 
 /-- **A published LCB receipt passes the LCB replay term** on the run's inputs, the published body
 and its own file. -/
@@ -206,10 +213,12 @@ theorem lcbReceipt_check {env : Replay.Environment} {s : Driver.Selection} {plan
         · simp only [same, ne_eq, not_true_eq_false, ↓reduceIte] at published
           split at published
           · cases published
-          · cases published
-            have body_eq : body = t.lcbBuild.bodyAssembly := ByteArray.ext (Array.toList_inj.mp same)
-            subst body_eq
-            exact ⟨native, rfl, Produce.lcbPublish_check produced⟩
+          · split at published
+            · cases published
+            · cases published
+              have body_eq : body = t.lcbBuild.bodyAssembly := ByteArray.ext (Array.toList_inj.mp same)
+              subst body_eq
+              exact ⟨native, rfl, Produce.lcbPublish_check produced⟩
         · simp only [same, ne_eq, not_false_eq_true, ↓reduceIte] at published; cases published
 
 /-! ## LLVM -/
@@ -256,10 +265,12 @@ def llvmReceipt (env : Replay.Environment) (s : Driver.Selection) (plan : Plan) 
         (llvmRun env s native) with
     | none => .error "the receipt producer refused the LLVM build (Produce.llvmReceipt)"
     | some r =>
-      if llvmCarriers r ((lookupPath "component.ll" plan.roots).getD .empty).data.toList
-          ((lookupPath "launcher.ll" plan.roots).getD .empty).data.toList = false then
-        .error "a published LLVM module does not have the receipt's module digest"
-      else .ok r
+      match lookupPath "component.ll" plan.roots, lookupPath "launcher.ll" plan.roots with
+      | some component, some launcher =>
+        if llvmCarriers r component.data.toList launcher.data.toList = false then
+          .error "a published LLVM module does not have the receipt's module digest"
+        else .ok r
+      | _, _ => .error "the LLVM plan has no component.ll or launcher.ll root"
 
 /-- **A published LLVM receipt passes the LLVM replay term** on the build's inputs and its own file. -/
 theorem llvmReceipt_check {env : Replay.Environment} {s : Driver.Selection} {plan : Plan} {t : Trace}
@@ -282,21 +293,31 @@ theorem llvmReceipt_check {env : Replay.Environment} {s : Driver.Selection} {pla
         rw [produced] at published
         dsimp only at published
         split at published
+        · split at published
+          · cases published
+          · cases published
+            exact ⟨native, rfl, Produce.llvmReceipt_check produced⟩
         · cases published
-        · cases published
-          exact ⟨native, rfl, Produce.llvmReceipt_check produced⟩
 
 /-! ## The published files -/
 
-/-- The receipt and certificate files of one backend's accepted build, named
-`<backend>.receipt` and `<backend>.certificate`. -/
-def files (env : Replay.Environment) (s : Driver.Selection) (backend : String) (plan : Plan)
-    (t : Trace) : Except String (List (FilePath × ByteArray)) := do
-  let r ← match backend with
-    | "lcb" => lcbReceipt env s plan t
-    | "llvm" => llvmReceipt env s plan t
-    | _ => throw s!"no receipt producer for backend {backend}"
-  return [(FilePath.mk s!"{backend}.receipt", ⟨(Records.receiptFile.encode r).toArray⟩),
+/-- The receipt of one backend's accepted build (`lcbReceipt`, `llvmReceipt`). -/
+def ofBackend (env : Replay.Environment) (s : Driver.Selection) (backend : String) (plan : Plan)
+    (t : Trace) : Except String Receipt :=
+  match backend with
+  | "lcb" => lcbReceipt env s plan t
+  | "llvm" => llvmReceipt env s plan t
+  | _ => throw s!"no receipt producer for backend {backend}"
+
+/-- The receipt and certificate files of a receipt, named `<backend>.receipt` and
+`<backend>.certificate`. -/
+def filesOf (backend : String) (r : Receipt) : List (FilePath × ByteArray) :=
+  [(FilePath.mk s!"{backend}.receipt", ⟨(Records.receiptFile.encode r).toArray⟩),
     (FilePath.mk s!"{backend}.certificate", ⟨(Records.certificateFile.encode r.certificate).toArray⟩)]
+
+/-- The receipt and certificate files of one backend's accepted build. -/
+def files (env : Replay.Environment) (s : Driver.Selection) (backend : String) (plan : Plan)
+    (t : Trace) : Except String (List (FilePath × ByteArray)) :=
+  filesOf backend <$> ofBackend env s backend plan t
 
 end Concrete.Native.Receipt

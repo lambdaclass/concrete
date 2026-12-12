@@ -126,27 +126,35 @@ def sameTarget (p : Policy) (profile : Interfaces.Profile) : Except Refusal Unit
   unless p.target.lcb == profile.backendTarget do
     throw (.internal "the native tool policy's target differs from the selected target")
 
-/-- The LLVM plan of a registered LLVM output: compile each of the two modules `concrete build`
-writes (`LLVMInput.bytesAt`) and link the two objects in order with the platform's pinned inputs. -/
+/-- The jobs of every LLVM plan: compile each of the two modules and link the two objects in order
+with the platform's pinned inputs. -/
+def llvmSteps (p : Policy) (cwd : FilePath) : List Step := [
+  ⟨.handoff .llvmComponentObject, .process (p.compile cwd "component.ll" "component.o")⟩,
+  ⟨.handoff .llvmLauncherObject, .process (p.compile cwd "launcher.ll" "launcher.o")⟩,
+  ⟨.handoff .linker, .process (p.link cwd #["component.o", "launcher.o"] "llvm.exe")⟩]
+
+/-- The LLVM plan of a registered LLVM output: the two modules `concrete build` writes
+(`LLVMInput.bytesAt`) and `llvmSteps`. -/
 def llvmPlan (p : Policy) (cwd : FilePath) {profile : Interfaces.Profile}
     (output : Interfaces.LLVMInput profile) : Except Refusal Plan := do
   sameTarget p profile
   return {
     roots := [("component.ll", output.bytesAt .component), ("launcher.ll", output.bytesAt .launcher)]
-    steps := [
-      ⟨.handoff .llvmComponentObject, .process (p.compile cwd "component.ll" "component.o")⟩,
-      ⟨.handoff .llvmLauncherObject, .process (p.compile cwd "launcher.ll" "launcher.o")⟩,
-      ⟨.handoff .linker, .process (p.link cwd #["component.o", "launcher.o"] "llvm.exe")⟩] }
+    steps := llvmSteps p cwd }
+
+/-- The jobs of every LCB plan at `target`: assemble the body, lower the runtime input in process,
+assemble the runtime, and link the two objects in order with the platform's pinned inputs. -/
+def lcbSteps (p : Policy) (cwd : FilePath) (target : Backend.LCB.Target) : List Step := [
+  ⟨.handoff .bodyAssembler, .process (p.assemble cwd "lcb_body.s" "lcb_body.o")⟩,
+  ⟨.handoff .runtimeLowering, .lowerRuntime target "lcb_rt.ssa" "lcb_rt.s"⟩,
+  ⟨.handoff .runtimeAssembler, .process (p.assemble cwd "lcb_rt.s" "lcb_rt.o")⟩,
+  ⟨.handoff .linker, .process (p.link cwd #["lcb_body.o", "lcb_rt.o"] "lcb.exe")⟩]
 
 private def lcbJobs (p : Policy) (cwd : FilePath) {profile : Interfaces.Profile}
     (output : Interfaces.LCBInput profile) (body : String) : Plan :=
   {
     roots := [("lcb_body.s", body.toUTF8), ("lcb_rt.ssa", output.runtimeInput)]
-    steps := [
-      ⟨.handoff .bodyAssembler, .process (p.assemble cwd "lcb_body.s" "lcb_body.o")⟩,
-      ⟨.handoff .runtimeLowering, .lowerRuntime profile.backendTarget "lcb_rt.ssa" "lcb_rt.s"⟩,
-      ⟨.handoff .runtimeAssembler, .process (p.assemble cwd "lcb_rt.s" "lcb_rt.o")⟩,
-      ⟨.handoff .linker, .process (p.link cwd #["lcb_body.o", "lcb_rt.o"] "lcb.exe")⟩] }
+    steps := lcbSteps p cwd profile.backendTarget }
 
 /-- Plan the native continuation using assembly already produced by the selected backend. -/
 def lcbPlanSelected (p : Policy) (cwd : FilePath) {profile : Interfaces.Profile}
