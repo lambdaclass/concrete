@@ -1,0 +1,22 @@
+import Concrete.Premises.Statements
+import Lean.Elab.Command
+
+/-!
+# Control: a root handed another root's proof (scripts/proofs/final_roots.lean)
+
+The source-to-LCB root, added to the environment WITHOUT kernel checking (`debug.skipKernelTC`), with
+the producer's proof of the image root (`Concrete.Slice0EndToEnd.registered_lcb_image`) as its value.
+The two statements are different propositions, neither definitionally equal to the other, so every
+proof checker must refuse this declaration. The image root is the real one. Every other declaration
+is the checked library's, so a refusal can only be this declaration's.
+-/
+
+set_option debug.skipKernelTC true in
+run_cmd Lean.Elab.Command.liftCoreM <| Lean.addDecl <| .thmDecl {
+  name := `Concrete.FinalRoots.slice0_source_to_lcb
+  levelParams := []
+  type := .const ``Concrete.Premises.Slice0SourceToLCB []
+  value := .const ``Concrete.Slice0EndToEnd.registered_lcb_image [] }
+
+theorem Concrete.FinalRoots.slice0_source_to_lcb_image : Concrete.Premises.Slice0LCBImage :=
+  Concrete.Slice0EndToEnd.registered_lcb_image

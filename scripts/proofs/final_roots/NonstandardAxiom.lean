@@ -1,0 +1,18 @@
+import Concrete.Premises.Statements
+
+/-!
+# Control: a root proved from a nonstandard axiom (scripts/proofs/final_roots.lean)
+
+The source-to-LCB root, with its reference statement, proved from an axiom asserting that statement.
+The proof type-checks, so a kernel that does not police axioms accepts it. The image root is the
+real one. Only an axiom policy (the standard three: propext, Classical.choice, Quot.sound) can
+refuse it.
+-/
+
+axiom Concrete.FinalRootsControl.assumed : Concrete.Premises.Slice0SourceToLCB
+
+theorem Concrete.FinalRoots.slice0_source_to_lcb : Concrete.Premises.Slice0SourceToLCB :=
+  Concrete.FinalRootsControl.assumed
+
+theorem Concrete.FinalRoots.slice0_source_to_lcb_image : Concrete.Premises.Slice0LCBImage :=
+  Concrete.Slice0EndToEnd.registered_lcb_image
