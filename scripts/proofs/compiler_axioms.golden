@@ -3402,6 +3402,8 @@ Concrete.Evidence.instDecidableEqDigest._proof_1	propext
 Concrete.Evidence.instDecidableEqDigest._proof_2	
 Concrete.Evidence.instDecidableEqDigestDomain._proof_1	
 Concrete.Evidence.instDecidableEqDigestDomain._proof_2	
+Concrete.FinalRoots.slice0_source_to_lcb	Classical.choice Quot.sound propext
+Concrete.FinalRoots.slice0_source_to_lcb_image	Classical.choice Quot.sound propext
 Concrete.Frontend.CoreRefusals.CoreFirst.brecOn	propext
 Concrete.Frontend.CoreRefusals.CoreFirst.rule_cases	propext
 Concrete.Frontend.CoreRefusals.CoreFirst.unique	Classical.choice Quot.sound propext
