@@ -415,8 +415,8 @@ returned word. -/
 section ReturnWords
 
 open Concrete.Interfaces (LCBInput Route Registry)
-open Concrete.NativeImage.Arm64Launch (Form classify segCell refState)
-open Concrete.NativeImage.Arm64Check (follow formAt Reached demandFuel)
+open Concrete.NativeImage.Arm64Launch (classify refState)
+open Concrete.NativeImage.Arm64Check (follow demandFuel)
 open Concrete.NativeImage.Arm64WriteAll (Backend writeAllCall tailAt blAt)
 
 /-- The word `concrete_body` returns at a state: the low 32 bits of `x0`. -/
