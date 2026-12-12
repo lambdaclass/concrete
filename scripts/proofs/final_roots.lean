@@ -1,4 +1,4 @@
-import Concrete.PremiseCatalog
+import Concrete.Premises
 import Lean.Environment
 import Lean.Util.Path
 
@@ -18,19 +18,26 @@ missing). The libraries must be built first: this file imports the premise catal
 scripts/proofs/theorems.lean, which renders declarations here, imports all three libraries.
 `--update` rewrites `final_roots/reference.golden` from the reference and runs no checker.
 
-  R  the roots: `Concrete.FinalRoots` declares exactly one theorem per published statement of
-     `Concrete.Premises.composed` (`<id>` and `<id>_image`), each without universe parameters, of
-     type exactly that statement's proposition constant and with exactly the catalog's theorem as
-     its value up to eta (the elaborator introduces the statement's implicit binders). The
-     reference (`final_roots/Reference.lean`, elaborated here with warnings as errors) declares
-     exactly the same theorems, of the same types and values.
+  R  the roots: `Concrete.FinalRoots` declares exactly one theorem per published statement: for
+     each composed theorem of `Concrete.Premises.composed`, `<id>` and `<id>_image`, and for Slice
+     0's published end theorem (`Concrete.Premises.endTheorem`), `<id>_bytes`, where `<id>` is the
+     composed theorem it restates from the bytes (`Concrete.Premises.endRoot`) and its statement is
+     the byte statement of the registered chain it is the byte root of (`expectedRoots`). Each is
+     without universe parameters, of type exactly that statement's proposition constant and with
+     exactly the catalog's or the chain's theorem as its value up to eta (the elaborator introduces
+     the statement's implicit binders). The reference (`final_roots/Reference.lean`, elaborated
+     here with warnings as errors) declares exactly the same theorems, of the same types and
+     values. Control: the roots module's declarations without the end theorem's root are refused,
+     naming it.
   S  the pinned statements: the reference's statement closure (theorems.lean, PROOF_MODE=statements:
      the roots' statements, the standard axioms and the comparator's primitive constants, with
      every definition, inductive type and theorem statement they name, transitively, each in the
      kernel's view) equals `final_roots/reference.golden` line for line, in order, SHA-256
      included (and the comparison refuses the golden's own rows reordered or repeated). The
      golden is the reviewed record of what slice 0 publishes; the reference is built from the
-     checkout under test, and this is what makes it independent of that checkout.
+     checkout under test, and this is what makes it independent of that checkout. Control: the
+     closure of the roots without the end theorem's differs from the golden, which holds the end
+     theorem's statement and the closure without it does not.
   E  the exports: the toolchain's `leanexport` writes the roots' closure (with the constants the
      comparator looks up) and the reference's, exiting 0 with nothing on standard error, and each
      stream is qualified by external.sh's own path (`external.sh qualify`): export_inventory.py's
@@ -69,16 +76,17 @@ when the same checker accepts the honest roots in this run:
      this: a definition weakened in the checkout is weakened alike in the reference, so the gate
      is what keeps it from a verdict. (S also locates that weakening: exactly the predicate's
      golden line and the digest change.)
-  X  a root handed the other root's proof. In `.olean` form, final_roots/CorruptedProof.lean adds
-     it unchecked: L and 4 refuse it naming the root. In stream form, export_inventory.py `swap`
-     (external.sh's control) gives the later root of the honest stream the earlier one's proof, so
-     the stream differs from the accepted one only there: C refuses it naming the root; P compares
-     its statements and axioms equal and its kernel refuses it naming the root and the type
-     mismatch; K panics at a failed definitional-equality assertion (exit 101), which names no
-     declaration and can only be at the root.
-  Y  X's sibling: the producer's two theorems (export targets of every stream) swapped the same
-     way, a kernel refusal at a declaration other than a root. C and P refuse it naming that
-     theorem, as they name X's root. It is there for attribution: reasons that did not name the
+  X  a root handed another root's proof (of the first two roots, the composed theorem's and its
+     image step's). In `.olean` form, final_roots/CorruptedProof.lean adds it unchecked: L and 4
+     refuse it naming the root. In stream form, export_inventory.py `swap` (external.sh's control)
+     gives the later of those roots in the honest stream the earlier one's proof, so the stream
+     differs from the accepted one only there: C refuses it naming the root; P compares its
+     statements and axioms equal and its kernel refuses it naming the root and the type mismatch;
+     K panics at a failed definitional-equality assertion (exit 101), which names no declaration
+     and can only be at the root.
+  Y  X's sibling: the producer's theorems of those two roots (export targets of every stream)
+     swapped the same way, a kernel refusal at a declaration other than a root. C and P refuse it
+     naming that theorem, as they name X's root. It is there for attribution: reasons that did not name the
      receiver (a kernel refusal anywhere) would hold for both X and Y.
   W  final_roots/WeakenedStatement.lean: the source-to-LCB root states `True ∨ Slice0SourceToLCB`,
      proved by the producer's proof injected. P refuses it naming the root's statement. The
@@ -187,12 +195,24 @@ structure Root where
   statement : Name
   proof : Name
 
-/-- One root per published statement of the premise catalog: each composed theorem and its image
-step. -/
-def expectedRoots : List Root :=
-  Concrete.Premises.composed.flatMap fun (c : Concrete.Premises.ComposedTheorem) =>
+/-- One root per published statement: each composed theorem of the premise catalog and its image
+step, then Slice 0's published end theorem (`Concrete.Premises.endTheorem`) at the byte statement of
+the registered chain it is the byte root of (`Concrete.Premises.endChain`), named after the composed
+theorem that chain's root is. An end theorem that is the byte root of no registered chain, or whose
+chain's root is no composed theorem, is an error: the gate would otherwise re-check a root set
+without it. -/
+def expectedRoots : Except String (List Root) := do
+  let composed := Concrete.Premises.composed.flatMap fun (c : Concrete.Premises.ComposedTheorem) =>
     [⟨`Concrete.FinalRoots ++ .mkSimple c.id, c.proposition, c.theoremName⟩,
      ⟨`Concrete.FinalRoots ++ .mkSimple (c.id ++ "_image"), c.imageStatement, c.imageTheorem⟩]
+  let end_ := Concrete.Premises.endTheorem
+  let some chain := Concrete.Premises.endChain end_
+    | throw s!"the end theorem {end_} is the byte root of no registered chain"
+  let some (_, statement) := chain.bytes
+    | throw s!"the end theorem {end_}'s chain has no byte root"
+  let some c := Concrete.Premises.composed.find? (·.theoremName == chain.root)
+    | throw s!"the end theorem {end_} restates {chain.root}, which is no composed theorem"
+  return composed ++ [⟨`Concrete.FinalRoots ++ .mkSimple (c.id ++ "_bytes"), statement, end_⟩]
 
 def standardAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
 
@@ -314,9 +334,10 @@ def main (args : List String) : IO UInt32 := do
     let leanPath := (← IO.getEnv "LEAN_PATH").getD ""
     let childEnv : Array (String × Option String) := #[("LEAN_PATH", some s!"{leanPath}:{tmp}")]
     initSearchPath (← findSysroot) [tmp]
-    let roots := expectedRoots
+    let roots ← IO.ofExcept (expectedRoots.mapError IO.userError)
     let rootNames := roots.map (·.name)
-    if roots.isEmpty then throw (IO.userError "the premise catalog publishes no composed theorem")
+    let some endRoot := roots.find? (·.proof == Concrete.Premises.endTheorem)
+      | throw (IO.userError s!"no root states the end theorem {Concrete.Premises.endTheorem}")
     let inv := #["scripts/proofs/export_inventory.py"]
 
     -- The trusted side and the controls, elaborated as the libraries are (warnings as errors).
@@ -330,10 +351,10 @@ def main (args : List String) : IO UInt32 := do
       return out.exitCode == 0
     -- The reference's statement closure as golden lines: the index, then the SHA-256 of the
     -- rendering with the number of declarations.
-    let statements (weaken : Option Name) : IO (List String) := do
+    let statements (weaken : Option Name) (judged : List Name := rootNames) : IO (List String) := do
       let out := tmp / "statements.txt"
       let index := tmp / "statements.idx"
-      let targets := rootNames ++ standardAxioms ++ primitiveTargets
+      let targets := judged ++ standardAxioms ++ primitiveTargets
       let vars := #[("PROOF_MODE", some "statements"), ("PROOF_EXPORT_ROOT", some "Reference"),
         ("PROOF_TARGETS", some (" ".intercalate (targets.map toString))),
         ("PROOF_OUT", some out.toString), ("PROOF_INDEX", some index.toString),
@@ -362,19 +383,31 @@ def main (args : List String) : IO UInt32 := do
 
     IO.println "=== R: roots ==="
     let env ← importModules #[{ module := `Concrete.FinalRoots }] {}
-    -- Exactly the roots, each of its statement and proof (both the roots and the reference).
-    let checkRoots (label : String) (declared : Array (Name × ConstantInfo)) : IO Unit := do
-      for r in roots do
+    -- Exactly the roots, each of its statement and proof (both the roots and the reference): the
+    -- verdict on each root and on the extra declarations, true when it holds.
+    let rootVerdicts (label : String) (declared : Array (Name × ConstantInfo)) : List (Bool × String) :=
+      let each := roots.map fun r =>
         match declared.find? (·.1 == r.name) with
         | some (_, .thmInfo v) =>
           if v.levelParams.isEmpty && v.type == .const r.statement [] && v.value.eta == .const r.proof [] then
-            ok tally s!"{label}: {r.name} : {r.statement} := {r.proof}"
-          else no tally s!"{label}: {r.name} is not exactly `{r.statement} := {r.proof}`"
-        | _ => no tally s!"{label} does not declare the theorem {r.name}"
+            (true, s!"{label}: {r.name} : {r.statement} := {r.proof}")
+          else (false, s!"{label}: {r.name} is not exactly `{r.statement} := {r.proof}`")
+        | _ => (false, s!"{label} does not declare the theorem {r.name}")
       let extra := declared.filter fun (n, _) => !rootNames.contains n
-      if extra.isEmpty then ok tally s!"{label} declares only the {roots.length} catalog roots"
-      else no tally s!"{label} declares more than the roots: {extra.map (·.1)}"
-    checkRoots "Concrete.FinalRoots" (← moduleDecls env `Concrete.FinalRoots)
+      each ++ [if extra.isEmpty then (true, s!"{label} declares only the {roots.length} roots")
+        else (false, s!"{label} declares more than the roots: {extra.map (·.1)}")]
+    let checkRoots (label : String) (declared : Array (Name × ConstantInfo)) : IO Unit := do
+      for (holds, msg) in rootVerdicts label declared do
+        if holds then ok tally msg else no tally msg
+    let rootDecls ← moduleDecls env `Concrete.FinalRoots
+    checkRoots "Concrete.FinalRoots" rootDecls
+    -- Control: the roots module without the end theorem's root is refused, for that root alone.
+    let dropped := rootDecls.filter (·.1 != endRoot.name)
+    let refusals := (rootVerdicts "the roots without the end theorem" dropped).filter (!·.1)
+    if dropped.size + 1 == rootDecls.size &&
+        refusals.map (·.2) == [s!"the roots without the end theorem does not declare the theorem {endRoot.name}"] then
+      ok tally s!"R refuses the roots without the end theorem's root {endRoot.name}, naming it alone"
+    else no tally s!"R: the roots without {endRoot.name} give the refusals {refusals.map (·.2)}"
     let refOk ← elaborate "Reference"
     if refOk then
       let refEnv ← importModules #[{ module := `Reference }] {}
@@ -414,6 +447,14 @@ def main (args : List String) : IO UInt32 := do
       if golden.length == weakLines.length && changed == ["sha256", weakenedPredicate.toString] then
         ok tally s!"S: {weakenedPredicate} weakened to `∨ True` changes exactly its golden line and the digest"
       else no tally s!"S: weakening {weakenedPredicate} changes the lines of {changed}, {weakLines.length} lines for {golden.length}"
+      -- S refuses the roots without the end theorem: the golden pins its statement, which the
+      -- closure of the other roots does not hold.
+      let withoutEnd ← statements none (rootNames.filter (· != endRoot.name))
+      let rowOf (n : Name) (ls : List String) := ls.any fun l => (l.splitOn "\t").headD "" == n.toString
+      if sOk && !matchesGolden withoutEnd && rowOf endRoot.statement golden &&
+          !rowOf endRoot.statement withoutEnd then
+        ok tally s!"S refuses the closure of the roots without the end theorem's ({endRoot.statement} is pinned)"
+      else no tally s!"S: the closure without the end theorem's root matches the golden or keeps {endRoot.statement} (S must hold)"
       -- D: the golden's rows under the weakened reference's digest (a weakening whose 64-bit row
       -- hash collided). Only the digest differs from the golden, so a gate that compared the rows
       -- alone would admit it; the gate P goes through (`challenge`) must not invoke the export
@@ -601,15 +642,15 @@ def main (args : List String) : IO UInt32 := do
     if rootsOk then
       let x := tmp / "swapped.ndjson"
       match rootsEnc with
-      | [a, b] =>
+      | a :: b :: _ =>
         if let some receiver ← swapped "X" a b x then
           refuses "X" "con-leche" cOk (← conlecheRun x) (some 1) [s!"type mismatch in theorem {receiver} "]
           -- nanoda names no declaration when an assertion fails (a panic, exit 101): the stream
           -- differs from the one it accepts only in the receiver's proof.
           refuses "X" "nanoda" kOk (← nanodaRun x) (some 101) ["assertion failed: self.def_eq"]
           comparatorRefuses "X" x (kernelRefusal receiver)
-      | other => no tally s!"X: the stream control swaps exactly two roots' proofs, the catalog has {other.length} roots"
-      -- Y: X's sibling, a kernel refusal at another declaration. The producer's two theorems
+      | other => no tally s!"X: the stream control swaps two roots' proofs, there are {other.length} roots"
+      -- Y: X's sibling, a kernel refusal at another declaration. The producer's theorems of X's roots
       -- (in every stream, as export targets) swap proofs the same way, so the stream differs from
       -- the honest one only in the later producer theorem's proof, and the roots still check
       -- against the producer's statements. A checker refusing it names that theorem; X's reasons
@@ -617,11 +658,11 @@ def main (args : List String) : IO UInt32 := do
       -- that do not name the receiver.
       let y := tmp / "swapped-producer.ndjson"
       match ← encoded (roots.map (·.proof)) with
-      | [a, b] =>
+      | a :: b :: _ =>
         if let some receiver ← swapped "Y" a b y then
           refuses "Y" "con-leche" cOk (← conlecheRun y) (some 1) [s!"type mismatch in theorem {receiver} "]
           comparatorRefuses "Y" y (kernelRefusal receiver)
-      | other => no tally s!"Y: the stream control swaps exactly two producer theorems' proofs, the catalog has {other.length}"
+      | other => no tally s!"Y: the stream control swaps two producer theorems' proofs, there are {other.length}"
     -- W and A: a qualified stream that Lean's kernel replays (its proofs check against its
     -- statements, so it has no defect a kernel finds), judged only when the honest roots' stream
     -- replays as well (T, and the comparator's own kernel run in P).

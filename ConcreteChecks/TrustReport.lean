@@ -13,11 +13,11 @@ The report has two parts, both generated, never written by hand, and gated toget
 (coordinator ruling of 2026-12-11, `docs/decisions.md`):
 
 * the summary `docs/slice0/TRUST_REPORT.txt`, at most `pageLines` lines of at most `pageColumns`
-  characters: the end theorem (`endTheorem`, the root over the bytes `concrete build` reads of the
-  composed theorem's chain) and the composed theorem it restates, the trusted base in one list,
-  the premise counts by trust class with the catalog premises open from the composed theorem to a
-  running LCB image (`Concrete.Premises.composed`), what is tested only, what is not covered and
-  the open issues by id. Its first line names the appendix.
+  characters: the end theorem (`Concrete.Premises.endTheorem`, the root over the bytes
+  `concrete build` reads of the composed theorem's chain) and the composed theorem it restates,
+  the trusted base in one list, the premise counts by trust class with the catalog premises open
+  from the composed theorem to a running LCB image (`Concrete.Premises.composed`), what is tested
+  only, what is not covered and the open issues by id. Its first line names the appendix.
 * the appendix `docs/slice0/TRUST_REPORT_APPENDIX.txt`: every claim and every premise in full.
 
 `render` prints both from what `measure` reads out of the Lean environment and the checkout;
@@ -111,16 +111,6 @@ def extraClaims : List Claim :=
    `ConcreteChecks.IndependentSpec.Agreement.decode_agrees,
    `ConcreteChecks.IndependentSpec.Agreement.run_agree,
    `ConcreteChecks.IndependentSpec.Agreement.fragment_agrees].map (⟨·, none⟩)
-
-/-- The end theorem the summary states in full: the root over the bytes `concrete build` reads of
-the chain whose root is the composed source-to-LCB theorem (R-0760). -/
-def endTheorem : Name := ``Concrete.Driver.bytes_refines
-
-/-- The composed theorem the end theorem restates from the bytes: the root of the registered chain
-whose byte root is `endTheorem`. The summary's image step and open premises are this theorem's
-(`Concrete.Premises.composed`). -/
-def endRoot (end_ : Name) : Option Name :=
-  (Driver.chains.find? fun c => c.bytes.map (·.1) == some end_).map (·.root)
 
 /-- The compiler under proof: definitions whose bodies a fingerprint does not follow. -/
 def subjects : List Name := [``Concrete.Driver.production, ``Concrete.Driver.run]
@@ -424,7 +414,7 @@ structure Report where
   reviewerPacket : List (String × String)
 
 def report : Report :=
-  { claims := registeredClaims ++ extraClaims, endTheorem, premises := Premises.all,
+  { claims := registeredClaims ++ extraClaims, endTheorem := Premises.endTheorem, premises := Premises.all,
     composed := Premises.composed, subjects, checkers, trusted := trustedOutside, tests, notCovered,
     openIssues, reviewerPacket }
 
@@ -796,8 +786,8 @@ structure Pages where
 def renderSummary (r : Report) (s : Snapshot) : String :=
   let axiomsOf (m : Measured) := if m.axioms.isEmpty then "none" else names m.axioms
   let endClaim := s.claims.find? (·.claim.theoremName == r.endTheorem)
-  let rootClaim := (endRoot r.endTheorem).bind fun n => s.claims.find? (·.claim.theoremName == n)
-  let composed := r.composed.find? fun c => some c.theoremName == endRoot r.endTheorem
+  let rootClaim := (Premises.endRoot r.endTheorem).bind fun n => s.claims.find? (·.claim.theoremName == n)
+  let composed := r.composed.find? fun c => some c.theoremName == Premises.endRoot r.endTheorem
   let imageClaim := composed.bind fun c => s.claims.find? (·.claim.theoremName == c.imageTheorem)
   let classes := [Premises.Trust.implementation, .toolchain, .environment].map fun t =>
     s!"{(r.premises.filter (·.trust == t)).length} {t.name}"
@@ -1195,7 +1185,7 @@ def gate (g : Gate) : TermElabM (Pages × List String) := withCurrHeartbeats do
         failures := failures.push s!"catalog premise {p.id} locates {d}, which is not in the environment"
   unless r.claims.any (·.theoremName == r.endTheorem) do
     failures := failures.push s!"the end theorem {r.endTheorem} is not a claim"
-  unless r.composed.any fun c => some c.theoremName == endRoot r.endTheorem do
+  unless r.composed.any fun c => some c.theoremName == Premises.endRoot r.endTheorem do
     failures := failures.push s!"the end theorem {r.endTheorem} is the byte root of no composed theorem's chain"
   for d in r.tests.flatMap (·.definitions) ++ r.subjects do
     unless (match env.find? d with | some (.defnInfo _) => true | _ => false) do
@@ -1371,7 +1361,7 @@ def controls : TermElabM (List (String × Bool)) := do
     (withLookup ``Concrete.Premises.P_output_directory_exclusive fun d => { d with value := d.value.map weakenBody }))]
   -- The summary states the end theorem's own axioms and the image claim's: changing only one
   -- claim's set makes the summary stale, not only the appendix.
-  for n in [endTheorem, ``Concrete.Slice0EndToEnd.registered_lcb_image] do
+  for n in [Premises.endTheorem, ``Concrete.Slice0EndToEnd.registered_lcb_image] do
     let (_, failures) ← gate { real with reader := { real.reader with axioms := fun m => do
         let axs ← envAxioms m
         return if m == n then axs.erase ``Quot.sound else axs } }

@@ -1,8 +1,11 @@
 ### Five checkers on slice 0's final roots (R-0762, in progress)
 
-`Concrete/FinalRoots.lean` names slice 0's final theorem roots: one per published statement of the
-premise catalog (the composed source-to-LCB theorem and its image step), each stating the catalog's
-proposition and proved by the catalog's theorem. `scripts/proofs/final_roots.lean` runs five checkers
+`Concrete/FinalRoots.lean` names slice 0's final theorem roots: one per published statement (the
+premise catalog's composed source-to-LCB theorem and its image step, and the published end theorem
+`Concrete.Driver.bytes_refines`, `Concrete.Premises.endTheorem`, at its registered byte statement),
+each stating that proposition and proved by the theorem the catalog or the registered chain names.
+The gate derives the root set from the catalog and the end theorem, and refuses the roots, or the
+pinned statement closure, without the end theorem's root. `scripts/proofs/final_roots.lean` runs five checkers
 on them in the form each checks: `leanchecker` and lean4lean replay the roots' `.olean` import
 closure from an empty kernel environment, con-leche and nanoda check the roots' `leanexport` stream
 (qualified first by `external.sh qualify`, the metadata, declaration-fidelity and forged-declaration

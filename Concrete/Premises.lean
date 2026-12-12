@@ -129,6 +129,20 @@ def stageCoverage : List StageCoverage := coverageOf Driver.chains
 /-- The theorems of the registered chains, in chain order without repeats. -/
 def chainTheorems : List Lean.Name := (Driver.chains.flatMap Driver.ChainEntry.theorems).eraseDups
 
+/-- Slice 0's published end theorem: the root over the bytes `concrete build` reads (R-0760) of
+the registered chain whose root is the composed source-to-LCB theorem. The trust report states it
+in full, and the external checkers re-check it (`Concrete.FinalRoots`, R-0762). -/
+def endTheorem : Lean.Name := ``Concrete.Driver.bytes_refines
+
+/-- The registered chain whose byte root is `end_`, if any: its root is the composed theorem
+`end_` restates from the bytes, and its byte statement is what `end_` states. -/
+def endChain (end_ : Lean.Name) : Option Driver.ChainEntry :=
+  Driver.chains.find? fun c => c.bytes.map (·.1) == some end_
+
+/-- The composed theorem the end theorem `end_` restates from the bytes: the root of the registered
+chain whose byte root is `end_` (`endChain`). -/
+def endRoot (end_ : Lean.Name) : Option Lean.Name := (endChain end_).map (·.root)
+
 /-- The headline theorems, whose axioms the golden records. -/
 def theorems : List Lean.Name := [
   ``ConcreteSpec.Surface0.grammar0_ll1,

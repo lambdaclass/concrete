@@ -27,8 +27,10 @@ on:
     paths:
       - .github/workflows/final-roots.yml
       - Concrete/FinalRoots.lean
+      - Concrete/Premises.lean
       - Concrete/Premises/Statements.lean
       - Concrete/PremiseCatalog.lean
+      - Concrete/Driver/Slice0Registration.lean
       - flake.nix
       - flake.lock
       - nix/checkers.nix

@@ -425,8 +425,13 @@ mismatched, unsupported or untrusted entries keep the full audit red.
 
 `Concrete/FinalRoots.lean` declares slice 0's final theorem roots: for each composed theorem of
 `Concrete.Premises.composed`, one root stating its proposition and one stating its image step's
-proposition, each proved by the theorem the catalog names. `final_roots.lean` checks that the
-namespace holds exactly those roots and runs five checkers on them, each in the form it checks:
+proposition, each proved by the theorem the catalog names, and one root for slice 0's published
+end theorem (`Concrete.Premises.endTheorem`, `Concrete.Driver.bytes_refines`), stating the byte
+statement of the registered chain it is the byte root of (`Concrete.Premises.endChain`,
+`Concrete.Premises.Slice0BytesToLCB`) and named `<id>_bytes` after the composed theorem it restates.
+`final_roots.lean` derives that set (`expectedRoots`), checks that the namespace holds exactly those
+roots, refuses the roots module and the pinned statement closure without the end theorem's root (R
+and S controls) and runs five checkers on them, each in the form it checks:
 
 | Checker | Pinned by | Form checked |
 | --- | --- | --- |
@@ -438,11 +443,11 @@ namespace holds exactly those roots and runs five checkers on them, each in the 
 
 Each checker run is limited to 12 GiB of address space (`prlimit --as`, `checkerMemory`).
 
-**The reference is pinned apart from the checkout.** `final_roots/Reference.lean` states the two
-roots by the catalog's propositions, proved by the producer's theorems (no `sorry`; elaborated with
-warnings as errors), and restates both propositions unfolded, checked by `rfl`. Built from the
+**The reference is pinned apart from the checkout.** `final_roots/Reference.lean` states the three
+roots by their propositions, proved by the producer's theorems (no `sorry`; elaborated with
+warnings as errors), and restates the three propositions unfolded, checked by `rfl`. Built from the
 checkout under test, it would agree with the roots on any definition weakened in that checkout, so
-`final_roots/reference.golden` pins its statement closure: every declaration the two statements,
+`final_roots/reference.golden` pins its statement closure: every declaration the three statements,
 the standard axioms and the comparator's primitive constants name, transitively (definitions,
 inductive types, constructors and recursors in full; theorems by their statements only, since a
 proof does not change what a statement means), rendered in `theorems.lean`'s canonical
@@ -490,9 +495,9 @@ with the reason it names and only when the same checker accepts the honest roots
 | Control | Checkers | Refusal |
 | --- | --- | --- |
 | D: the golden's rows under a stale digest (above) | the comparator's challenge gate | no export invoked, no challenge |
-| X: a root given the other root's proof, `.olean` form (`CorruptedProof`, added with kernel checking off) | `leanchecker --fresh`, lean4lean `--fresh` | type mismatch naming the root |
+| X: a root given another root's proof (the first two roots: the composed theorem's and its image step's), `.olean` form (`CorruptedProof`, added with kernel checking off) | `leanchecker --fresh`, lean4lean `--fresh` | type mismatch naming the root |
 | X: the honest stream with one root's proof swapped (`export_inventory.py swap`, `external.sh`'s control) | con-leche; comparator `--solution-from-export`; nanoda | con-leche names the receiving root; the comparator compares the statements and axioms equal, then its kernel refuses the receiving root with a type mismatch, named; nanoda panics at a failed definitional-equality assertion (exit 101), which names no declaration: the stream differs from the one it accepts only in that root's proof |
-| Y: the honest stream with the producer's two theorems' proofs swapped the same way, a kernel refusal at a declaration other than a root | con-leche; comparator `--solution-from-export` | each names the receiving producer theorem, as for X |
+| Y: the honest stream with the producer's theorems of X's two roots swapped the same way, a kernel refusal at a declaration other than a root | con-leche; comparator `--solution-from-export` | each names the receiving producer theorem, as for X |
 | W: `True ∨ Slice0SourceToLCB`, proved by the producer's proof injected (`WeakenedStatement`) | comparator | statement mismatch naming the root |
 | A: the root proved from an axiom stating it (`NonstandardAxiom`) | comparator, nanoda; con-leche declines (exit 2) | each names the axiom |
 
