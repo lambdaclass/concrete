@@ -140,18 +140,19 @@ fi
 # Emit-only runs validate fixture expectations without building native executables.
 if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 ]]; then
   build tests:concrete-driver -c lake_class "concrete driver" "$work/cli-build.log" bounded 1800 lake build concrete
+fi
+if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 && $shard != rows ]]; then
   # The publication qualification entry point (scripts/checks/compiler/publication_control.lean)
   # is no target of lakefile.toml: a second root defining `main` would share that name with `Main`
   # (import_fidelity.sh). It is built from a copy of lakefile.toml that adds only its executable,
-  # over the same package directory and build artifacts.
+  # over the same package directory and build artifacts. Only this shard
+  # runs it (the publication controls below).
   { cat lakefile.toml
     printf '\n[[lean_exe]]\nname = "concrete-publication-control"\nroot = "publication_control"\n'
     printf 'srcDir = "scripts/checks/compiler"\nleanOptions = { autoImplicit = false }\n'
   } >"$work/publication-control.toml"
   build tests:publication-control -c lake_class "publication control" "$work/control-build.log" bounded 1800 \
     lake -d "$root" -f "$work/publication-control.toml" build concrete-publication-control
-fi
-if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 && $shard != rows ]]; then
   # Exercise the standalone certificate before the census builds the full spec.
   build tests:grammar-certificate -c bounded_helper_class grammar-certificate "$work/grammar-certificate.log" bounded 240 \
     lake lean scripts/spec/grammar_certificate.lean -- --run scripts/spec/grammar_certificate.lean
@@ -1136,7 +1137,7 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
   # The source phase precedes the stack policy: a refused source reports its own rule.
   printf 'fn main() -> u8 { return 042; }\n' >"$project_dir/bad.con"
   rc=0
-  bounded_tool -c cli_class -l "$project_dir/stderr" tests:stack-policy \
+  bounded_tool -c cli_class -l "$project_dir/stderr" tests:stack-policy-order \
     bounded "$native_secs" "${cli[@]}" build bad.con -o output/ --backend llvm \
     >"$project_dir/stdout" 2>"$project_dir/stderr" || rc=$?
   count=$((count + 1))
