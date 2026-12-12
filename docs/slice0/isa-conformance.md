@@ -153,8 +153,10 @@ round 3's rules on processor data. Round 3's `hardware` mode ran on the processo
 48997015833. The round-1 qemu recording and the processor's agree byte for byte on all 120 vectors and
 4 images (only the header rows differ). Round 4 (`6c493db0`, `0562e985`) moves the generator and the encoding-field subset into modules
 without the vendored model and removes the generator's admission parameter; the generated vectors
-are unchanged (both recordings above replay digest for digest), and `0562e985` changes only a
-comment of the check driver and the import fidelity gate.
+are unchanged (both recordings above replay digest for digest), and `0562e985` changes a comment
+of the check driver and repairs the import fidelity gate, which fails at `6c493db0`: the plant
+controls' admission line (`admit` renamed `admission`) and the stale-row check (a row must name a
+built `.olean`).
 
 The CI job prints the commit, `uname -a`, the `/proc/cpuinfo` CPU rows, every seed and count, the
 image digests and the elapsed time, and uploads the log, every run with each image's SHA-256
