@@ -1,5 +1,6 @@
-"""Qualify the pipeline audit, the independent unreachable-statement fixture and the backend
-policy revision controls against mutated specification and interface modules.
+"""Qualify the pipeline audit, the independent unreachable-statement fixture, the backend
+policy revision controls and slice 1's mutation-control waivers against mutated specification,
+interface and control modules.
 
 Run with `lake env python3 -B` after building the workspace, under the mutation-controls gate's
 time and memory bounds (scripts/checks/compiler/mutation_controls.sh). Each mutant rebuilds the mutated

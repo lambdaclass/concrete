@@ -7,7 +7,7 @@ the slice 1 compiler work waits for R-0744's checker-first design reviews and th
 Base: `main` at `b5f9e9fc`. Line numbers refer to that revision, except in
 `ConcreteSpec/Spec/Manifest.lean`, `ConcreteSpec/Proofs/Surface1.lean`, `Concrete/Refusal.lean`,
 `ConcreteSpec/Spec/Ident.lean` and the files added on `wip/slice1-spec`, where they refer to the
-branch head after round 3. Rows marked *this branch* cite work added or changed on the branch.
+branch head after round 5. Rows marked *this branch* cite work added or changed on the branch.
 
 Sources read: ROADMAP slice table row 1 (`ROADMAP.md:360`), phase row B1 (`ROADMAP.md:286`) and
 every R-id it lists, R-0603 (`ROADMAP.md:670`), R-0425 (`ROADMAP.md:706`), R-0499
@@ -148,9 +148,10 @@ and R-0698 are tooling rows that consume this plan's suite.
   every reference, and every slice 1 struct name is read at least twice (constructor, then
   destructure or annotation); renaming one reference instead makes the types disagree. Both are
   plain refused cases. A manifest without an acceptable pin (`missing-pin`, `noncanonical-pin`)
-  cannot be decoded with either pin guard waived: the pin selects the whole schema and the schema
-  reads the document's pin, so the decoder still refuses it as missing its pin; the kernel checks
-  both. `move-of-copy` moved to the base `copy-return`: under `return move x + 22;`
+  has no schema to be read with, because the pin selects the whole schema. On these fixtures the
+  kernel checks that a waived pin gate selects no version (`ManifestWaiver.Stop.unselected`, which
+  no unwaived guard gives) and that a waived pin value rule leaves a pinless document the gate
+  refuses; mutation controls remove each waiver and fail exactly its controls. `move-of-copy` moved to the base `copy-return`: under `return move x + 22;`
   the waived move leaves the operand without a known value, so the addition's evidence fails too.
 - **F7 (exemption).** `ClauseAccepted@1` is in `Core.slice1Rules`, because the predictable policy is
   part of slice 1's schema. No suite case can exercise it yet, because a clause is judged against

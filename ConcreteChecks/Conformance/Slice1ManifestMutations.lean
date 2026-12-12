@@ -9,7 +9,7 @@ a manifest) is refused by the slice 1 decoder (`Conformance.decodeManifest`, the
 `Manifest.decodeWith Manifest.schemaV0_1Slice1`), and waiving exactly the guard occurrence and
 failed condition its refusal reports gives a manifest the decoder accepts
 (`ManifestWaiver.isolated`, through the instrumented decoder that `ManifestWaiver.decodeW_none`
-proves equal to the decoder when nothing is waived). The decoder's parser recurses on
+proves is the decoder, its refusals tagged, when nothing is waived). The decoder's parser recurses on
 well-founded measures, which `decide` does not unfold, so the checks evaluate by `cbv`, rewriting
 with the definitions' equation lemmas into a kernel-checked proof. That the refusal is the case's
 expected one is `Case.holds`, which the runner checks (`scripts/checks/compiler/slice1_driver.lean`).

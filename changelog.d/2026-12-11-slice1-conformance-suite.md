@@ -15,18 +15,22 @@ manifest's case states none. `tests/slice1/conformance.jsonl` is the determinist
 reader refuses a suite schema, specification version or language-rules version it does not read,
 a line that is not the canonical compressed record (duplicate or unsorted keys, whitespace), an
 unregistered rule, a span that stops before it starts, an unknown, repeated or out-of-order policy
-clause and a stack budget outside 1 through 2^63-1, with a negative control for each.
+clause, a stack budget outside 1 through 2^63-1, a case id listed twice, and a span outside its
+fixture's bytes or in a manifest the case does not have, with a negative control for each. It
+returns only a suite that is `Suite.wellFormed`, which now includes the span bounds
+(`Case.spanWithin`).
 `scripts/spec/conformance.lean` writes it, and `slice1_driver.lean` refuses a stale copy. The
 runner reads the export, requires each case to hold through the registered front end with a
 planted wrong span or kind not holding, and keeps the reference driver's execution, order and move
 controls. The 21 files of `tests/slice1/` moved into the suite; the four byte-level witnesses of
 `ConcreteSpec/Proofs/Surface1.lean` are now suite cases checked through the registered front end
-(`Slice1Fixtures.lean`, from `frontEnd_sound`). `use-after-move` now returns 2, so it is a one-line
-edit of its base `consume`.
+(`Slice1Fixtures.lean`, from `frontEnd_sound`). `use-after-move` now writes `return 2;` after the
+second `move t`, so its text is a one-line edit of its base `consume`; the source semantics stops
+at the moved read (`.stuck .movedRead`) and never reaches that return.
 
 Mutants name an admitted base and differ from it in one line (`Suite.mutationWellFormed`, by
 `decide`). Each is chosen so that waiving exactly the guard occurrence and failed condition its
-refusal reports leaves the program or manifest admitted.
+refusal reports leaves the program or manifest admitted, which the kernel checks per fixture.
 `ConcreteChecks/StageInterfaces/Frontend/Slice1Mutations.lean` has one kernel-checked control per
 source mutant. Each reads the case's bytes through the certified lexer, the registered parser and
 the elaborator. The base must hold and the mutant must hold refused. The source semantics then
@@ -35,11 +39,20 @@ mutant's producer Core program must be isolated: waiving the reported guard occu
 instrumented copy of the Core checker (`Slice1Waiver.checkBodyW`, equal to the checker when
 nothing is waived by `checkBodyW_none`) admits it. A read waiver names the statement, operand
 slot, binding and `ReadAllowed` condition, so a copy of a moved linear local stays refused
-(`moved_copy_not_isolated`). The four manifest mutants are checked the same way against an
-instrumented decoder (`ConcreteChecks/Conformance/Slice1ManifestMutations.lean`,
-`ManifestWaiver.decodeW_none`). `live-at-return`, `unknown-destructure`, `missing-pin` and
-`noncanonical-pin` have no base, because no one-line edit fails their obligation alone; the
-kernel checks this for all but `unknown-destructure`, which is argued in the suite's header.
+(`moved_copy_not_isolated`), and a waiver naming the next operand slot lifts nothing on the three
+read mutants (`read_waiver_compares_slot`). The four manifest mutants are checked the same way
+against an instrumented decoder (`ConcreteChecks/Conformance/Slice1ManifestMutations.lean`,
+`ManifestWaiver.decodeW_none`). A waived pin gate selects no version, so that decoder stops at
+`ManifestWaiver.Stop.unselected`, which no unwaived guard gives. `live-at-return`,
+`unknown-destructure`, `missing-pin` and `noncanonical-pin` have no base. For three of them the
+kernel checks, on that fixture only, that waiving the reported guard does not admit it: on
+`live-at-return` the use clause still fails on the same binding; on `missing-pin` (and the plain
+refusal `unsupported-pin-with-policy`) the waived gate stops unselected; on `noncanonical-pin` the
+waived value rule leaves a pinless document that the gate refuses. Why no one-line edit isolates
+these obligations in slice 1, including `unknown-destructure`, is argued in the suite's header and
+not proved. The mutation harness (`refusal_mutation_controls.py`, `waiver_cases`) removes only the
+pin-gate waiver, only the pin value waiver or only the read waiver's slot comparison, and each
+fails exactly the controls that target it.
 `source_mutants_first_refusal` gives each source mutant's `FirstApplicableRefusal` citing its rule.
 An unused local before `abort();` is refused at the `abort` call, not at a return. The new mutants
 are `unused-at-return` (an unused `Copy` local at `return`), `move-of-copy` on the new base

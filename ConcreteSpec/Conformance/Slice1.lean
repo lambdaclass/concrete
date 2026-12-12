@@ -48,10 +48,12 @@ slice 1 program or manifest fails their obligation alone:
   `S {}` and then destructured or annotated), so an undeclared struct
   (`Surface1.StructDeclared`) fails at every reference, and renaming one reference instead makes
   the types disagree.
-* `missing-pin` and `noncanonical-pin`: the pin selects the whole schema, and the schema reads the
-  document's pin, so with either pin guard waived the decoder still refuses the manifest as
-  missing its pin. The kernel checks both (`missing_pin_not_isolated`,
-  `noncanonical_pin_not_isolated`).
+* `missing-pin` and `noncanonical-pin`: the pin selects the whole schema, so a manifest without an
+  acceptable pin has no schema to be read with. On these fixtures the kernel checks that waiving
+  the pin gate selects no version (`missing_pin_not_isolated`), and that waiving the pin value
+  rule leaves a document without a pin, which the pin gate refuses
+  (`noncanonical_pin_not_isolated`). The plain refusal `unsupported-pin-with-policy` is checked
+  the same way (`unsupported_pin_not_isolated`).
 
 The suite has no admitted case with a predictable-policy clause set to `true`: whether a program
 satisfies one is judged against R-0575's per-function facts, which slice 1 does not yet derive
