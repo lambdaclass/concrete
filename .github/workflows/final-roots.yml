@@ -9,8 +9,8 @@
 # writes it to the job summary.
 #
 # Cadence: on every push to main, on pull requests that change the workflow, the
-# runner, the reference, its golden, the controls, the roots or the tools that render the exports,
-# on pushes to the R-0762 branch, and on demand. It is not a required check, so it gates no landing.
+# runner, the reference, its golden, the controls, the roots or the tools that render and qualify
+# the exports, and on demand. It is not a required check, so it gates no landing.
 # The before-slice-1 agreement (docs/decisions.md, item 4) records the re-check's time and peak RSS
 # before choosing its recurring cadence; the records this workflow writes are those measurements.
 #
@@ -22,7 +22,7 @@ name: final-roots
 
 on:
   push:
-    branches: [main, wip/slice0-more-checkers]
+    branches: [main]
   pull_request:
     paths:
       - .github/workflows/final-roots.yml
@@ -38,6 +38,10 @@ on:
       - scripts/proofs/export_inventory.py
       - scripts/proofs/export_anchors.lean
       - scripts/proofs/external.pins
+      - scripts/proofs/external.sh
+      - scripts/proofs/lib.sh
+      - scripts/proofs/project_toolchain.sh
+      - scripts/checks/lib/gate_env.sh
   workflow_dispatch:
 
 permissions:

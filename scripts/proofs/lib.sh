@@ -22,6 +22,10 @@ ok(){ echo "  ok   $1"; PASS=$((PASS+1)); }
 no(){ echo "  FAIL $1"; FAIL=$((FAIL+1)); }
 finish(){ echo "$CHECK_NAME: PASS=$PASS FAIL=$FAIL"; [ "$FAIL" = 0 ] && exit 0 || exit 1; }
 TMP="$(mktemp -d)" || { echo "FATAL: mktemp failed" >&2; exit 2; }
+# The enumerator's environment selectors, given per call by the checks that use them, never
+# inherited: an ambient PROOF_EXPORT_ROOT would render another module's declarations, an ambient
+# PROOF_MODULE_DIR would put another directory on the enumerator's search path.
+unset PROOF_EXPORT_ROOT PROOF_MODULE_DIR
 trap 'rm -rf "$TMP"' EXIT
 export LC_ALL=C
 

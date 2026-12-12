@@ -50,6 +50,14 @@ def name_table(path, encoded=False):
     `n<digits>:`), which is what every comparison uses: dotted names of different structure can agree."""
     names = {0: ""}
     for r in records(path):
+        if "in" in r:
+            # one name per index, its prefix defined before it: a reader keeping the first and one
+            # keeping the last definition of an index would read different names
+            if r["in"] in names:
+                sys.exit(f"export_inventory.py: name index {r['in']} is defined twice")
+            pre = (r.get("str") or r.get("num") or {}).get("pre")
+            if pre not in names:
+                sys.exit(f"export_inventory.py: name index {r['in']} names an undefined prefix {pre}")
         if "str" in r and "in" in r:
             pre, s = r["str"]["pre"], r["str"]["str"]
             if any(ord(c) < 32 or ord(c) == 127 for c in s):
@@ -57,11 +65,11 @@ def name_table(path, encoded=False):
                 # list gaining an allowlisted line); fail closed, as theorems.lean does
                 sys.exit(f"export_inventory.py: a name component holds a control character: {s!r}")
             if encoded: names[r["in"]] = names[pre] + "s" + lstr(s)
-            else: names[r["in"]] = s if names.get(pre, "") == "" else names[pre] + "." + s
+            else: names[r["in"]] = s if names[pre] == "" else names[pre] + "." + s
         elif "num" in r and "in" in r:
             pre, i = r["num"]["pre"], r["num"]["i"]
             if encoded: names[r["in"]] = names[pre] + f"n{i}:"
-            else: names[r["in"]] = str(i) if names.get(pre, "") == "" else f"{names[pre]}.{i}"
+            else: names[r["in"]] = str(i) if names[pre] == "" else f"{names[pre]}.{i}"
     return names
 
 
@@ -83,8 +91,12 @@ def decls(path, emit):
         if "in" in r:
             continue                    # names: name_table above
         elif "il" in r:
+            if r["il"] in lvrec:
+                raise ValueError(f"level index {r['il']} is defined twice")
             lvrec[r["il"]] = r
         elif "ie" in r:
+            if r["ie"] in exrec:
+                raise ValueError(f"expression index {r['ie']} is defined twice")
             # Keep serialized records until the DAG traversal needs them. Retaining millions of
             # nested Python dictionaries at once dominates the compiler export's memory use.
             exrec[r["ie"]] = line
@@ -136,7 +148,8 @@ def decls(path, emit):
             if i in num:
                 continue
             if r is None:
-                r = load(exrec.pop(i))
+                # already parsed, and its keys checked, by the first pass
+                r = json.loads(exrec.pop(i))
                 stack.append((i, r))
                 stack.extend((c, None) for c in reversed(children(r)))
                 continue
@@ -232,7 +245,12 @@ def main(argv):
         if list(first) != ["meta"]:
             sys.exit(f"export_inventory.py: the first record is not the metadata alone: {list(first)}")
         m = first["meta"]
-        print(m["lean"]["version"], m["exporter"]["version"], m["format"]["version"])
+        versions = [m["lean"]["version"], m["exporter"]["version"], m["format"]["version"]]
+        # printed space-separated on one line: each must be one printable word
+        if not all(isinstance(v, str) and v and v.isascii() and v.isprintable() and " " not in v
+                   for v in versions):
+            sys.exit(f"export_inventory.py: a metadata version is not one printable word: {versions!r}")
+        print(*versions)
     elif cmd == "theorems":
         print("\n".join(decl_names(path, "thm", encoded=True)))
     elif cmd == "decls":

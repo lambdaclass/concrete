@@ -66,6 +66,10 @@ ROOT_DIR="$(cd "$SELF_DIR/../.." && pwd)"
 cd "$ROOT_DIR"
 # Resolve once before any tool recipe changes directory or creates symlinks.
 TOOLS=$(realpath -m "${CONCRETE_EXT_TOOLS:-$HOME/.cache/concrete-ext}") || exit 2
+# The enumerator's environment selectors are set per call below, never inherited (lib.sh clears
+# PROOF_EXPORT_ROOT and PROOF_MODULE_DIR). Only `qualify` takes PROOF_MODULE_DIR from its caller
+# (final_roots.lean), and passes it on itself.
+QUALIFY_MODULE_DIR=${PROOF_MODULE_DIR:-}
 unset PROOF_ROOT_ENV
 target=${1:-both}
 if [ "$target" = qualify ]; then
@@ -217,7 +221,7 @@ qualify_stream() {
 }
 
 if [ "$target" = qualify ]; then
-  qualify_stream "$2" "$3" "$4" "$5"
+  PROOF_MODULE_DIR=$QUALIFY_MODULE_DIR qualify_stream "$2" "$3" "$4" "$5"
   finish
 fi
 
@@ -571,4 +575,13 @@ $INV encode "$TMP/c-dup.ndjson" > "$TMP/c-dup.out" 2>&1 && DRC=0 || DRC=$?
 [ "$DRC" != 0 ] && grep -q 'repeats a key' "$TMP/c-dup.out" \
   && ok "a record repeating a key fails the stream reader" \
   || no "a record repeating a key: stream reader rc=$DRC '$(head -c 200 "$TMP/c-dup.out")'"
+# Likewise a name index defined twice (two records, each well-formed), and a metadata version that
+# is not one printable word (the shell compares the first line of `meta`'s space-separated output).
+printf '%s\n' '{"in":1,"str":{"pre":0,"str":"ConcreteSpecControl"}}' '{"in":1,"str":{"pre":0,"str":"Other"}}' > "$TMP/c-idx.ndjson"
+$INV encode "$TMP/c-idx.ndjson" > "$TMP/c-idx.out" 2>&1 && IRC=0 || IRC=$?
+printf '%s\n' '{"meta":{"lean":{"version":"x\nx"},"exporter":{"version":"3.1.0"},"format":{"version":"3.1.0"}}}' > "$TMP/c-ver.ndjson"
+$INV meta "$TMP/c-ver.ndjson" > "$TMP/c-ver.out" 2>&1 && VRC=0 || VRC=$?
+[ "$IRC" != 0 ] && grep -q 'defined twice' "$TMP/c-idx.out" && [ "$VRC" != 0 ] && grep -q 'not one printable word' "$TMP/c-ver.out" \
+  && ok "a name index defined twice, and a metadata version holding a line break, fail the stream reader" \
+  || no "repeated name index: rc=$IRC '$(head -c 200 "$TMP/c-idx.out")'; version with a line break: rc=$VRC '$(head -c 200 "$TMP/c-ver.out")'"
 finish
