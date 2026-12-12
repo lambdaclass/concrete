@@ -154,3 +154,97 @@ retained files, executes the answer and overflow fixtures, checks static ELF
 headers, and verifies the Darwin load commands and ad-hoc SHA-256 page hashes
 in Lean. CI runs this check on each release target. Two independent hosts per
 target remain the release reproducibility requirement.
+
+## From-source toolchain qualification (R-0761)
+
+`packages.<system>.toolchain-from-source` ([toolchain-from-source.nix](toolchain-from-source.nix),
+`x86_64-linux` and `aarch64-linux`) is the slice-0 release (`mkRelease` in `flake.nix`) with one
+substitution: Lean 4.35.0 is built from its tagged source ([lean-from-source.nix](lean-from-source.nix))
+instead of taken from the release archive. Its outputs are the `concrete` package and fixtures
+built with that Lean and the policy check, which links the slice-0 corpus images with the policy's
+clang, lld and musl (or the aarch64-linux entry object) and compares them with
+`tests/golden/native_image/<system>/`. No toolchain package is listed by hand: the toolchain is the
+derivation closure of that output, which contains every derivation those builds use, down to the
+bootstrap seed.
+
+[QualifyToolchain.lean](QualifyToolchain.lean) (`nix run .#qualify-toolchain`) runs on a host
+outside any Nix build, from a clean checkout; it evaluates the flake at the checked-out commit.
+
+- `record SYSTEM RECORD.json [--jobs N] [--cores N] [--max-checks N] [--journal DIR]` realises
+  every derivation of the closure, then rebuilds each one that is not fixed-output with
+  `nix-store --realise --check --keep-failed`: the daemon builds it again in its sandbox from its
+  inputs and compares the result with the stored output, which came from cache.nixos.org or an
+  earlier local build. A differing rebuild is kept as `<output>.check` and its NAR hash recorded.
+  Fixed-output derivations (sources pinned by hash) are not rebuilt. It then builds
+  `packages.<system>.concrete` and `checks.<system>.native-tool-policy` (the release archive's Lean)
+  and compares them file by file with the from-source package, fixtures and check, and runs
+  `concrete build` on every program of `tests/golden/native_image/<system>/` with both installed
+  CLIs in the same directory, comparing exit status, stdout, stderr and every output file with
+  each other and each image with the committed one. Programs the CLI refuses (the unchecked-route
+  `trap.con`) have their images compared with the committed ones by the policy check instead.
+  `--jobs` rebuilds run at once with `--cores` cores each (default 2 × 4). Each finished rebuild is
+  appended to the journal (`RECORD.journal` by default), so an interrupted run resumes; a journal
+  of another toolchain derivation is refused, and so is a malformed line other than a final line
+  cut short, which is checked again. `--max-checks` bounds the rebuilds of one invocation; the rest
+  stay `not-run`. Exit 0: complete, no finding; 1: findings; 2: incomplete.
+- `compare FIRST.json SECOND.json` refuses records of different commits, systems or toolchain
+  derivations and two records of one machine, then lists as findings every output whose NAR hash
+  differs, a different seed, every artifact digest that differs across the hosts, and each host's
+  own findings and incomplete observations. Exit 0 only when there are none.
+- `control SYSTEM RECORD.json` is the control. The planted nondeterminism: an overlay used only by
+  `legacyPackages.<system>.toolchainControls.planted-musl` makes the static musl the policy links
+  write 16 random bytes into its output. The control requires the unplanted musl to be a derivation
+  of the toolchain closure, its rebuild through the same check as `record` to be `identical`, and
+  the planted one's to be `different`. On the given real record it requires the decoder to refuse
+  another version or format, an extra field, a duplicate derivation and stored findings that the
+  contents do not imply, `compare` to refuse the record against itself, and a copy under another
+  machine identity with one changed NAR hash to add exactly that one finding.
+
+The record (format `concrete-toolchain-record`, version 1; the decoder accepts that format and
+version only, with exactly its fields) holds the commit SHA, the system, the host (`uname -a`, the
+CPU model from `/proc/cpuinfo`, `nix --version`, and the SHA-256 of `/etc/machine-id`, which tells
+hosts apart without publishing it), start and end times in UTC, the toolchain derivation, the seed,
+every derivation of the closure with each output's NAR hash, signers and whether it was built
+locally, and its check result (`identical`, `different` with the rebuild's NAR hashes, `failed` with
+the log tail, `not-run`), the artifact and committed-image digests, and the findings and incomplete
+observations, which the decoder recomputes from the contents and requires equal.
+
+The seed is derived from the graph: the outputs of fixed-output derivations some derivation of the
+closure runs as its builder, with every fixed-output input of that derivation. For the pinned
+nixpkgs it is, on `x86_64-linux`, live-bootstrap's stage0-posix: `hex0-seed`, `hex0-1.9.1` (hex0
+assembled by that seed from its source, a fixed-output derivation pinned to the seed's own hash) and
+the `stage0-posix-1.9.1-source` tree, which only a binary cache can supply; on `aarch64-linux`, the
+`bootstrap-tools.tar.xz` tarball and the `busybox` that unpacks it. Each record lists the seed's
+store paths with their NAR hashes. The other fixed-output derivations of
+the closure are sources, each pinned by hash; on 2026-12-12 their names were read on
+`x86_64-linux` for prebuilt binaries, and the only one, Rust's upstream bootstrap compiler, reached
+the closure through Nix's manual and `git`, which the package (`nix-cli`) and the Lean build
+(`gitMinimal`) no longer use. The rule names a builder seed; a prebuilt binary used as an ordinary
+input would not match it, so a new binary input has to be found by reading those names again.
+
+A host qualifies with these commands (the coordinator provisions the hosts; each needs a
+multi-user Nix with the sandbox on and about 100 GB free):
+
+```sh
+git clone https://github.com/lambdaclass/concrete && cd concrete && git checkout <SHA>
+nix run .#qualify-toolchain -- record <system> record-<host>.json --jobs 2 --cores 4
+nix run .#qualify-toolchain -- control <system> record-<host>.json
+# with both hosts' records in one place:
+nix run .#qualify-toolchain -- compare record-<first>.json record-<second>.json
+```
+
+The `toolchain-from-source` workflow (`.github/workflows/toolchain-from-source.yml`, dispatch only)
+runs `record` on two named runners and `compare` on their records.
+
+How this differs from the done-when's wording: the closure is not built in a fresh store with
+binary substituters disabled. On a host where the user is not a trusted Nix user and unprivileged
+user namespaces are off (this host), only the daemon can sandbox builds, and it builds a store path
+only when it is missing. `--check` makes the daemon rebuild each derivation locally from the inputs
+the store holds and compare; equality for every derivation, by induction from the seed, means the
+closure equals what a build without substituters would produce on that host. It is a test of each
+derivation once, not a proof.
+
+Not reproduced from the archive, so the comparisons of the package built with each Lean list
+differences rather than show equivalence: the from-source Lean's runtime is compiled by the Nix
+clang stdenv rather than Lean's bundled LLVM toolchain, `leantar`, `lean4lean` and `nanoda` are not
+built, and Lean's stage0 (C generated from Lean sources, committed at the tag) is trusted as source.

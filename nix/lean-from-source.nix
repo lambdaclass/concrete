@@ -10,6 +10,8 @@
 #   - The release links its runtime with Lean's bundled LLVM toolchain; this one uses the Nix stdenv.
 #   - `leantar` (Lake's cache archiver) is a binary the build would download from GitHub; it is not
 #     built, so `bin/leantar` is absent. The slice-0 build runs Lake with `--no-cache` and never calls it.
+#   - The `lean4lean` and `nanoda` checkers, which Lean's release CI builds explicitly (they are not in
+#     the default build), are not built.
 let
   inherit (pkgs) lib fetchFromGitHub;
   version = "4.35.0";
@@ -41,7 +43,9 @@ pkgs.llvmPackages_21.stdenv.mkDerivation {
     rev = "eb6cafb7290e8bd5f2937522d8d804f58f02bafc";
     hash = "sha256-WjyIRo2BvfnNq13r+YSnTc6VaYupKJIsgfQhFBMa0aU=";
   };
-  nativeBuildInputs = [ pkgs.cmake pkgs.pkg-config ];
+  # git only for configuring the lean4lean and nanoda ExternalProjects, which are not built (gitMinimal:
+  # the full git's closure contains a Rust toolchain that bootstraps from an upstream binary).
+  nativeBuildInputs = [ pkgs.cmake pkgs.pkg-config pkgs.gitMinimal ];
   buildInputs = [ pkgs.gmp pkgs.libuv pkgs.openssl cadical ];
   # FetchContent finds the populated source directory and does not call git. The stage builds do not
   # receive INSTALL_LEANTAR, so its default is turned off in both stages' sources.
@@ -61,8 +65,8 @@ pkgs.llvmPackages_21.stdenv.mkDerivation {
     "-DINSTALL_LICENSE=OFF"
     "-DFETCHCONTENT_FULLY_DISCONNECTED=ON"
     "-DCADICAL=${cadical}/bin/cadical"
-    # A path that is never executed: setting it stops the configure-time download, and
-    # INSTALL_LEANTAR=OFF keeps it out of the installation.
+    # A path that is never executed: setting it stops the configure-time download, and the
+    # INSTALL_LEANTAR default turned off above keeps it out of the stages and the installation.
     "-DLEANTAR=/leantar-not-built"
   ];
   passthru = { inherit mimalloc cadical; };

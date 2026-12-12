@@ -262,7 +262,10 @@ structure Artifact where
   fromSource : Option String
   deriving Inhabited, BEq
 
+/-- The entries of two trees by name. A tree that is missing on both sides (an output that failed to
+build on both) is one artifact absent on both sides, which is a finding. -/
 private def pairTrees (label : String) (cached fromSource : Array (String × String)) : Array Artifact :=
+  if cached.isEmpty && fromSource.isEmpty then #[{ name := label, cached := none, fromSource := none }] else
   let names := (cached.map (·.1) ++ fromSource.map (·.1)).toList.eraseDups.toArray.qsort (· < ·)
   names.map fun n =>
     let look (t : Array (String × String)) := (t.find? (·.1 == n)).map (·.2)
@@ -327,7 +330,7 @@ def Record.findings (r : Record) : Array String := Id.run do
         let stored := ((e.outputs.find? (·.1 == path)).map (·.2.narHash)).getD "unknown"
         out := out.push s!"rebuild differs from the stored output: {path} ({e.drv}): stored {stored}, rebuilt {h}"
   for a in r.artifacts do
-    unless a.cached == a.fromSource do
+    unless a.cached == a.fromSource && a.cached.isSome do
       out := out.push s!"cached-toolchain and from-source builds differ: {a.name}: {absent a.cached} vs {absent a.fromSource}"
   for g in r.goldens do
     for (side, d) in [("cached-toolchain", g.cached), ("from-source", g.fromSource)] do
@@ -475,6 +478,16 @@ def compare (a b : Record) : Except String (Array String) := do
 
 /-! ## Recording on this host -/
 
+/-- The flake at the checked-out commit, which must have no uncommitted changes to tracked files. -/
+private def pinnedFlake : IO (String × String) := do
+  let repoDir ← IO.currentDir
+  let sha := trimmed (← stdoutOf "git" #["rev-parse", "HEAD"])
+  let dirty ← stdoutOf "git" #["status", "--porcelain", "--untracked-files=no"]
+  ensure dirty.isEmpty s!"the checkout has uncommitted changes to tracked files; record a clean commit:\n{dirty}"
+  -- Nix reads a shallow clone (CI's default checkout) only when told it is one.
+  let shallow := trimmed (← stdoutOf "git" #["rev-parse", "--is-shallow-repository"]) == "true"
+  return (sha, s!"git+file://{repoDir}?rev={sha}{if shallow then "&shallow=1" else ""}")
+
 private def nixEval (flake attr : String) : IO String :=
   return trimmed (← stdoutOf "nix" #["eval", "--raw", s!"{flake}#{attr}.drvPath"])
 
@@ -566,10 +579,7 @@ private def cliBuild (cli : FilePath) (source work : FilePath) : IO CliRun := do
 def record (o : Options) : IO UInt32 := do
   let started ← utcNow
   let repoDir ← IO.currentDir
-  let sha := trimmed (← stdoutOf "git" #["rev-parse", "HEAD"])
-  let dirty ← stdoutOf "git" #["status", "--porcelain", "--untracked-files=no"]
-  ensure dirty.isEmpty s!"the checkout has uncommitted changes to tracked files; record a clean commit:\n{dirty}"
-  let flake := s!"git+file://{repoDir}?rev={sha}"
+  let (sha, flake) ← pinnedFlake
   let host ← hostFacts
   IO.eprintln s!"recording {o.system} at {sha} on {host.uname}"
   let toolchainDrv ← nixEval flake s!"packages.{o.system}.toolchain-from-source"
@@ -632,6 +642,9 @@ def record (o : Options) : IO UInt32 := do
     let c ← side cachedOut
     let f ← side (← fs "concrete")
     runs := runs.push (program, c, f)
+    -- The CLI builds the checked route only and refuses the unchecked-route programs (trap.con), whose
+    -- images the policy check compares with the committed ones instead.
+    if (c.map (·.files.isEmpty)).getD true && (f.map (·.files.isEmpty)).getD true then continue
     for (p, backend, image) in programs do
       unless p == program do continue
       let built (r : Option CliRun) := r.bind fun r => (r.files.find? (·.1 == backend ++ ".exe")).map (·.2)
@@ -667,9 +680,7 @@ private def mutate (j : Json) (key : String) (f : Json → Json) : Json :=
 /-- The planted-nondeterminism control and the record controls. `recordPath` is a record this tool
 wrote; every record control alters that real record. -/
 def control (system recordPath : String) : IO UInt32 := do
-  let repoDir ← IO.currentDir
-  let sha := trimmed (← stdoutOf "git" #["rev-parse", "HEAD"])
-  let flake := s!"git+file://{repoDir}?rev={sha}"
+  let (_, flake) ← pinnedFlake
   -- 1. The plant: the overlay's musl writes random bytes. Its unplanted musl is the policy's sysroot.
   let toolchainDrv ← nixEval flake s!"packages.{system}.toolchain-from-source"
   let ds ← closure toolchainDrv

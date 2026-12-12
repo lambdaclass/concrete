@@ -1,0 +1,123 @@
+# SLICE 0 FROM-SOURCE TOOLCHAIN QUALIFICATION (ROADMAP R-0761).
+#
+# On demand only: it never runs on a push, pull request or merge group and gates no landing. Each
+# `record` job runs nix/QualifyToolchain.lean on one runner: it rebuilds every derivation of the
+# closure of `packages.<system>.toolchain-from-source` with `nix-store --realise --check`, names the
+# bootstrap seed, compares the package and the slice-0 corpus images built with Lean from source
+# with those built with the release archive's Lean, and uploads the record (format
+# concrete-toolchain-record, version 1) and its journal. The `compare` job compares the two records
+# and lists every difference; it fails on any difference or incomplete observation. nix/README.md
+# ("From-source toolchain qualification") describes the record and the commands a host runs.
+#
+# Hosts. R-0761 needs two different hosts of one Nix system, so the two runner inputs must name two
+# different machines (the comparison refuses two records with the same machine identity). The run
+# rebuilds the whole closure from the bootstrap seed (about 1,450 derivations on x86_64-linux,
+# including GCC, glibc, LLVM 21 and Lean), which takes many hours: it is meant for self-hosted
+# runners, whose job limit is set below; a GitHub-hosted runner stops a job after 6 hours, so a run
+# there is incomplete. `jobs` x `cores` is the CPU budget of each record job (ROADMAP R-0543: at
+# most two heavy runs per machine; dispatch this when the machines are otherwise idle).
+name: toolchain-from-source
+
+on:
+  workflow_dispatch:
+    inputs:
+      system:
+        description: "Nix system of both hosts"
+        required: true
+        default: x86_64-linux
+        type: choice
+        options: [x86_64-linux, aarch64-linux]
+      first-runner:
+        description: "runs-on of the first host, as JSON (a label list or a string)"
+        required: true
+        default: '["self-hosted","linux","x64","concrete"]'
+      second-runner:
+        description: "runs-on of the second host, as JSON; must be another machine"
+        required: true
+      jobs:
+        description: "Concurrent rebuild checks per host"
+        required: true
+        default: "2"
+      cores:
+        description: "Cores per rebuild check"
+        required: true
+        default: "4"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: toolchain-from-source-${{ inputs.system }}
+  cancel-in-progress: false
+
+jobs:
+  record:
+    name: Record (${{ inputs.system }}, ${{ matrix.host }})
+    runs-on: ${{ fromJSON(matrix.host == 'first' && inputs.first-runner || inputs.second-runner) }}
+    timeout-minutes: 4320
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [first, second]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Nix (GitHub-hosted only)
+        if: runner.environment != 'self-hosted'
+        uses: ./.github/actions/install-nix
+
+      # Exit 1 (findings) and 2 (incomplete) still write the record; the compare job judges it.
+      - name: Rebuild the toolchain closure and record it
+        env:
+          SYSTEM: ${{ inputs.system }}
+          JOBS: ${{ inputs.jobs }}
+          CORES: ${{ inputs.cores }}
+        run: |
+          status=0
+          nix run ".#apps.$SYSTEM.qualify-toolchain" -- record "$SYSTEM" "$RUNNER_TEMP/record.json" \
+            --jobs "$JOBS" --cores "$CORES" --journal "$RUNNER_TEMP/journal" || status=$?
+          echo "record exited $status"
+          test -f "$RUNNER_TEMP/record.json"
+
+      - name: Upload the record and its journal
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: toolchain-record-${{ inputs.system }}-${{ matrix.host }}
+          path: |
+            ${{ runner.temp }}/record.json
+            ${{ runner.temp }}/journal/*.jsonl
+            ${{ runner.temp }}/journal/toolchain
+          retention-days: 90
+          if-no-files-found: error
+
+  compare:
+    name: Compare the two hosts (${{ inputs.system }})
+    needs: record
+    runs-on: ${{ fromJSON(inputs.first-runner) }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Nix (GitHub-hosted only)
+        if: runner.environment != 'self-hosted'
+        uses: ./.github/actions/install-nix
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: toolchain-record-${{ inputs.system }}-*
+          path: records
+
+      - name: Compare every NAR hash, the seed and every artifact digest
+        env:
+          SYSTEM: ${{ inputs.system }}
+        run: |
+          nix run ".#apps.$SYSTEM.qualify-toolchain" -- compare \
+            "records/toolchain-record-$SYSTEM-first/record.json" \
+            "records/toolchain-record-$SYSTEM-second/record.json"
