@@ -27,7 +27,8 @@ whole docstrings of what it locates. Each re-check's CI job carries a fingerprin
 read from the workflow. A change to any of these makes the files stale until they are regenerated
 in the same change.
 
-Gate 9's theorem-chain gate runs the check (`ConcreteChecks.TrustReport.main`, read-only). It fails
+`scripts/checks/compiler/trust_report_gate.lean` runs the check (`ConcreteChecks.TrustReport.main`,
+read-only) in the `Proof axioms` job, on the run's shared Lean build. It fails
 when either committed file differs from the generated one, a catalog premise is missing from the
 appendix, the summary exceeds its budget, a claimed theorem has no docstring or does not prove its
 registered statement, a premise locates an unknown declaration, the workflow does not read as YAML

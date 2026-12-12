@@ -14,14 +14,16 @@ The report has two parts, both generated, never written by hand, and gated toget
 
 * the summary `docs/slice0/TRUST_REPORT.txt`, at most `pageLines` lines of at most `pageColumns`
   characters: the end theorem, the trusted base in one list, the premise counts by trust class
-  with the premises the end theorem's catalog scope names, what is tested only, what is not
-  covered and the open issues by id. Its first line names the appendix.
+  with the catalog premises open from the end theorem to a running LCB image
+  (`Concrete.Premises.composed`), what is tested only, what is not covered and the open issues by
+  id. Its first line names the appendix.
 * the appendix `docs/slice0/TRUST_REPORT_APPENDIX.txt`: every claim and every premise in full.
 
 `render` prints both from what `measure` reads out of the Lean environment and the checkout;
-`gate` compares the committed files with them. `scripts/checks/compiler/theorem_chain.lean`
-(gate 9) runs the gate with `main`, which never writes; `scripts/checks/compiler/trust_report.lean`
-regenerates both with `regenerate` and then runs the same gate.
+`gate` compares the committed files with them. `scripts/checks/compiler/trust_report_gate.lean`
+runs the gate with `main`, which never writes, in CI's `Proof axioms` job;
+`scripts/checks/compiler/trust_report.lean` regenerates both with `regenerate` and then runs the
+same gate.
 
 Where each part comes from:
 

@@ -6,7 +6,6 @@ import ConcreteChecks.SemanticBinders
 import ConcreteChecks.NativeBoundary
 import ConcreteChecks.StageInterfaces.NativeNonvacuity
 import ConcreteChecks.StageInterfaces.SecondInstanceControl
-import ConcreteChecks.TrustReport
 
 /-!
 Theorem-chain gate (R-0743 step 7d.1). For every registered chain (`Concrete.Driver.chains`) it
@@ -119,11 +118,6 @@ Controls run the same checker on mutated inputs, or on mutated copies of the dec
 inspects, and require the targeted diagnostic next to a passing baseline. A second registration
 (`ConcreteChecks.StageInterfaces.SecondInstanceControl`: its own selector, chains, root and
 statement) runs through the same checker unedited.
-
-13. Trust report (R-0763): the summary `docs/slice0/TRUST_REPORT.txt` and its appendix
-   `docs/slice0/TRUST_REPORT_APPENDIX.txt`, generated from these chains, the composed theorem and the
-   premise catalog, equal what `ConcreteChecks.TrustReport` generates, with its own controls
-   (`ConcreteChecks.TrustReport.main`, run last; it never writes).
 -/
 
 /-! ## The gate's contracts
@@ -2809,5 +2803,3 @@ elaborates, and must fail with its own diagnostic. -/
       unless (message.splitOn s!"`{field}` is not a field").length > 1 do
         throwError "theorem chain control a registration-supplied {field}: got {message}"
     IO.println s!"ok   control: a registration cannot supply {field} (no such field)"
-
-#eval ConcreteChecks.TrustReport.main

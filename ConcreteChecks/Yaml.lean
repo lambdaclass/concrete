@@ -41,7 +41,8 @@ def Node.get? : Node → String → Option Node
   | .map entries, key => entries.lookup key
   | _, _ => none
 
-/-- A canonical text of a node (string literals quoted), the input of `Node.hash`. -/
+/-- A canonical text of a node (string literals quoted), the input of a CI job's fingerprint
+(`ConcreteChecks.TrustReport.jobFingerprint`). -/
 partial def Node.render : Node → String
   | .null => "null"
   | .scalar t => t.quote
