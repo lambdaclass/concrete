@@ -62,9 +62,9 @@ for all of the definition's parameters and every binder enclosing the access, th
 for the collection (for an array, below its size), where a binder that is the function parameter
 of `List.map`, `List.flatMap` or `Array.map` comes with the hypothesis that it is an element of
 the iterated collection and no other binder comes with any. The check fails (`checkException`) if
-the site is not a definition of a module the stage-interface manifest seals, if a named call is
-not reached, if a named declaration does not call the callee exactly once, is not compiled from
-the definition or is not its pinned compiled code, if other code enters code compiled from the
+the site is not a definition of the sealed table verifier's module (`sealedModules`), if a named
+call is not reached, if a named declaration does not call the callee exactly once, is not compiled
+from the definition or is not its pinned compiled code, if other code enters code compiled from the
 definition that reaches a named declaration other than through the definition's own declarations
 (a specialization the compiler shares with another definition, which would run the access on that
 definition's arguments), if the definition is compiled from other code than its value, if it has
@@ -73,8 +73,8 @@ does not establish, and the trusted base names under `P_lean_compiler`: that the
 pinned declaration is the sealed read the theorem bounds. That is read off the pinned IR
 (`Array.get!InternalBorrowed` applied to `groups` and the iterated index), not derived. The
 production bounds' axioms are pinned with every `Concrete` theorem's (`scripts/proofs/axioms.sh`).
-The manifest is read when this module is elaborated (`include_str`); Lake does not track it as an
-input, so a manifest change is seen by a fresh build of this module.
+That `sealedModules` is sealed is the manifest's fact, not this check's: the list is written here
+and kept to that one module by review.
 
 Outside the roots: the diagnostic renderer (`Concrete.Refusal.render`) and the driver's refusal
 conversion (`Concrete.Driver.Failure.toRefusal`) reach panics inside the Lean core's
@@ -157,17 +157,11 @@ def sealedAccesses : List SealedAccess :=
         "487f587824a600c2106d4d61d6537bd82cb598c9e537fb268ded0384533d8444"⟩]
      bound := ``Concrete.Driver.cellChecks_bound }]
 
-/-- The modules of the sealed sources: the Lean files the stage-interface manifest
-(`scripts/checks/lib/stage_interfaces.sha256`, read when this module is elaborated) lists, one
-`<digest>  <path>` line each, `ConcreteSpec/Spec/TableVerifier.lean` read as
-`ConcreteSpec.Spec.TableVerifier`. `scripts/checks/stage_interfaces.sh` checks each file's
-digest. -/
-def sealedModules : List Name :=
-  (include_str "../scripts/checks/lib/stage_interfaces.sha256").splitOn "\n" |>.filterMap fun line =>
-    match line.splitOn "  " with
-    | [_, path] => if path.endsWith ".lean" then
-        some ((path.dropEnd 5).toString.splitOn "/" |>.foldl Name.mkStr .anonymous) else none
-    | _ => none
+/-- The module an exception's site may be in: the sealed table verifier's, whose source the
+stage-interface manifest (`scripts/checks/lib/stage_interfaces.sha256`) pins and
+`scripts/checks/stage_interfaces.sh` checks. The list is written here, not read from the manifest:
+the check runs in builds that copy only the Lean sources (the trust ban's examples workspace). -/
+def sealedModules : List Name := [`ConcreteSpec.Spec.TableVerifier]
 
 /-- The panic functions: a call to one, or to a specialization of one (`panic._at_.f.spec_n`). -/
 def panicRoots : List Name :=

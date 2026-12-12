@@ -42,8 +42,8 @@ One exception remains, a finding for the next reseal, which the trusted base nam
 `P_lean_compiler`: the sealed table verifier's `groups[a]!` in `factChecks` and `groups[n]!` in
 `Layout.cellChecks`, which the parser's table verification runs and which cannot be rewritten
 without a sealed edit. It covers exactly the three compiled declarations making those calls, each
-pinned by the SHA-256 of its printed IR, and only sites in modules the stage-interface manifest
-seals. The check generates each access's bound obligation from the sealed definition itself, and
+pinned by the SHA-256 of its printed IR, and only sites in the sealed verifier's module. The check
+generates each access's bound obligation from the sealed definition itself, and
 `Concrete.Driver.factChecks_bound` and `cellChecks_bound` state exactly those obligations, so each
 index is in bounds at every evaluation of that access. That the one call in each pinned declaration
 is that access is read off the pinned IR, not derived.
