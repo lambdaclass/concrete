@@ -27,6 +27,17 @@ emit_slice0_row() {
   esac
 }
 
+# cli_first_diagnostic LOG: the CLI's first diagnostic line in LOG (the first line that is neither
+# empty nor the `language-rules` version report), cut to its first 4,096 bytes; nothing when there
+# is none. One process reading the file, no pipeline: the classifiers run inside their caller's
+# `2>` capture of the CLI's stderr, and `grep | head -n 1 | head -c 4096` closed its pipes early on
+# a line over 4,096 bytes. Where SIGPIPE is ignored (the CI runner), head and grep then wrote
+# `Broken pipe` errors (82 bytes) into that capture, and the "CLI long suffix" row compared the
+# million-byte refusal plus those errors (CI 48987266067).
+cli_first_diagnostic() {
+  LC_ALL=C awk '!/^language-rules / && !/^[[:space:]]*$/ { printf "%s", substr($0, 1, 4096); exit }' "$1" || true
+}
+
 # cli_class RC LOG: the class of a public CLI build that exited RC with its streams in LOG, read
 # from the bounded run's outcome and the CLI's first diagnostic line (the first non-empty line that
 # is not the `language-rules` version report; `firstDiagnostic` in the wrong-compiler runner, whose
@@ -45,7 +56,7 @@ cli_class() {
   local first code
   if [ "$rc" = 0 ]; then echo ok; return; fi
   if bounded_is_incomplete "$rc"; then echo timeout; return; fi
-  first=$(grep -v -e '^language-rules ' -e '^[[:space:]]*$' "$2" | head -n 1 | head -c 4096) || true
+  first=$(cli_first_diagnostic "$2")
   if [ "$rc" = 2 ] && [[ "$first" =~ ^TOOL-FAILURE:\ incomplete\ \((llvm|lcb)\ native\ build\ differs\ from\ its\ pinned\ replay\)$ ]]; then
     echo replay-differs; return
   fi
@@ -85,7 +96,7 @@ cli_diagnostic_class() {
   local class first
   class=$(cli_class "$1" "$2")
   if [ "$class" = tool-failure ] && [ "$1" = 2 ] && [ "${cli_expected_code:-}" = TOOL-FAILURE ]; then
-    first=$(grep -v -e '^language-rules ' -e '^[[:space:]]*$' "$2" | head -n 1 | head -c 4096) || true
+    first=$(cli_first_diagnostic "$2")
     case "$first" in TOOL-FAILURE:\ *) class="exit 2" ;; esac
   fi
   echo "$class"
