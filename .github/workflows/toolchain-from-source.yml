@@ -1,13 +1,17 @@
 # SLICE 0 FROM-SOURCE TOOLCHAIN QUALIFICATION (ROADMAP R-0761).
 #
 # On demand only: it never runs on a push, pull request or merge group and gates no landing. Each
-# `record` job runs nix/QualifyToolchain.lean on one runner: it rebuilds every derivation of the
-# closure of `packages.<system>.toolchain-from-source` with `nix-store --realise --check`, names the
-# bootstrap seed, compares the package and the slice-0 corpus images built with Lean from source
-# with those built with the release archive's Lean, and uploads the record (format
-# concrete-toolchain-record, version 1) and its journal. The `compare` job compares the two records
-# and lists every difference; it fails on any difference or incomplete observation. nix/README.md
-# ("From-source toolchain qualification") describes the record and the commands a host runs.
+# `record` job runs nix/QualifyToolchain.lean on one runner: it realises the closure of
+# `packages.<system>.toolchain-from-source` with binary substituters disabled, rebuilds every
+# derivation of it with `nix-store --realise --check`, names the bootstrap seed and checks it and
+# the binary inputs against nix/toolchain-seed.json, compares the package and the slice-0 corpus
+# images built with Lean from source with those built with the release archive's Lean, and uploads
+# the record (format concrete-toolchain-record, version 2) and its journal (whose observations are
+# bound to that runner's identity, so they are evidence to read, not results another host can
+# reuse). The `compare` job, in a checkout of the same commit, refuses a record that does not cover
+# what the checkout determines, then lists every difference; it fails on any difference or
+# incomplete observation. nix/README.md ("From-source toolchain qualification") describes the
+# record and the commands a host runs.
 #
 # Hosts. R-0761 needs two different hosts of one Nix system, so the two runner inputs must name two
 # different machines (the comparison refuses two records with the same machine identity). The run
@@ -117,6 +121,6 @@ jobs:
         env:
           SYSTEM: ${{ inputs.system }}
         run: |
-          nix run ".#apps.$SYSTEM.qualify-toolchain" -- compare \
+          nix run ".#apps.$SYSTEM.qualify-toolchain" -- compare "$SYSTEM" \
             "records/toolchain-record-$SYSTEM-first/record.json" \
             "records/toolchain-record-$SYSTEM-second/record.json"

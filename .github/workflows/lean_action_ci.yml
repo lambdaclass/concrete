@@ -700,6 +700,19 @@ jobs:
         run: |
           nix build --no-link --print-build-logs --max-jobs 1 --cores 4 \
             ".#packages.$CONCRETE_NIX_SYSTEM.concrete" ".#checks.$CONCRETE_NIX_SYSTEM.native-tool-policy"
+      # R-0761's qualification is dispatch-only (toolchain-from-source.yml); landing only keeps its
+      # tool building and its toolchain output and controls evaluating, which is cheap.
+      - name: Build the from-source qualification tool and evaluate its toolchain output
+        if: matrix.system != 'aarch64-darwin'
+        env:
+          CONCRETE_NIX_SYSTEM: ${{ matrix.system }}
+        run: |
+          nix build --no-link --print-build-logs --max-jobs 1 --cores 4 ".#packages.$CONCRETE_NIX_SYSTEM.qualify-toolchain"
+          for attr in "packages.$CONCRETE_NIX_SYSTEM.toolchain-from-source" \
+            "legacyPackages.$CONCRETE_NIX_SYSTEM.toolchainControls.planted-musl" \
+            "legacyPackages.$CONCRETE_NIX_SYSTEM.toolchainControls.substituter-probe"; do
+            nix eval --raw ".#$attr.drvPath"; echo
+          done
 
   landing-gates:
     name: Landing gates

@@ -32,6 +32,12 @@
           "narHash": "sha256-FNR015/AoYBbi7Eb1M2TXH3yxUuddKICCu+ot10CdeQ=",
           "binaries": 22,
           "contents": "kmod 31 source tree: every binary file is under testsuite/module-playground/ (2026-12-12)"
+        },
+        {
+          "path": "/nix/store/l2mcabgwn8l67rsh7hmm2dssb3a9i07z-native-image-x86_64-linux",
+          "narHash": "sha256-AZvGqe3OR9cH/UYevGk143dxs4g+QhMV1ORCDzRgmto=",
+          "binaries": 4,
+          "contents": "tests/golden/native_image/x86_64-linux, the committed slice-0 images: the policy check (nix/native-policy.nix) compares its links with them byte for byte and runs only its own links"
         }
       ]
     }

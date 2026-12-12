@@ -165,65 +165,113 @@ built with that Lean and the policy check, which links the slice-0 corpus images
 clang, lld and musl (or the aarch64-linux entry object) and compares them with
 `tests/golden/native_image/<system>/`. No toolchain package is listed by hand: the toolchain is the
 derivation closure of that output, which contains every derivation those builds use, down to the
-bootstrap seed.
+bootstrap seed, and the closure's plain store inputs (`inputs.srcs`: builder scripts and patches
+the evaluation copies into the store).
 
 [QualifyToolchain.lean](QualifyToolchain.lean) (`nix run .#qualify-toolchain`) runs on a host
 outside any Nix build, from a clean checkout; it evaluates the flake at the checked-out commit.
 
-- `record SYSTEM RECORD.json [--jobs N] [--cores N] [--max-checks N] [--journal DIR]` realises
-  every derivation of the closure, then rebuilds each one that is not fixed-output with
-  `nix-store --realise --check --keep-failed`: the daemon builds it again in its sandbox from its
-  inputs and compares the result with the stored output, which came from cache.nixos.org or an
-  earlier local build. A differing rebuild is kept as `<output>.check` and its NAR hash recorded.
-  Fixed-output derivations (sources pinned by hash) are not rebuilt. It then builds
-  `packages.<system>.concrete` and `checks.<system>.native-tool-policy` (the release archive's Lean)
-  and compares them file by file with the from-source package, fixtures and check, and runs
-  `concrete build` on every program of `tests/golden/native_image/<system>/` with both installed
-  CLIs in the same directory, comparing exit status, stdout, stderr and every output file with
-  each other and each image with the committed one. Programs the CLI refuses (the unchecked-route
-  `trap.con`) have their images compared with the committed ones by the policy check instead.
-  `--jobs` rebuilds run at once with `--cores` cores each (default 2 × 4). Each finished rebuild is
-  appended to the journal (`RECORD.journal` by default), keyed by derivation path, which
-  determines the build, so an interrupted run resumes and a later commit reuses the results for
-  derivations it shares (a `failed` rebuild observed nothing and is tried again; when one
-  derivation has several results, a difference outranks an identical rebuild, which outranks a
-  failure); a journal is only valid on the host that wrote it. A malformed line other
-  than a final line cut short (which is checked again) is refused. `--max-checks` bounds the rebuilds of one invocation; the rest
-  stay `not-run`. Exit 0: complete, no finding; 1: findings; 2: incomplete.
-- `compare FIRST.json SECOND.json` refuses records of different commits, systems or toolchain
-  derivations and two records of one machine, then lists as findings every output whose NAR hash
-  differs, a different seed, every artifact digest that differs across the hosts, and each host's
-  own findings and incomplete observations. Exit 0 only when there are none.
-- `control SYSTEM RECORD.json` is the control. The planted nondeterminism: an overlay used only by
-  `legacyPackages.<system>.toolchainControls.planted-musl` makes the static musl the policy links
-  write 16 random bytes into its output. The control requires the unplanted musl to be a derivation
-  of the toolchain closure, its rebuild through the same check as `record` to be `identical`, and
-  the planted one's to be `different`. On the given real record it requires the decoder to refuse
-  another version or format, an extra field, a duplicate derivation and stored findings that the
-  contents do not imply, `compare` to refuse the record against itself, and a copy under another
-  machine identity with one changed NAR hash to add exactly that one finding.
+- `record SYSTEM RECORD.json [--jobs N] [--cores N] [--max-checks N] [--journal DIR]`:
+  - Realises every derivation of the closure with binary substituters disabled
+    (`--option substituters ''`, which a user who is not a trusted Nix user may set), so an output
+    the store lacks is built by this host's daemon, never downloaded. An output this realisation
+    added that is not registered as built here (`ultimate`, no signature) is a finding.
+  - Rebuilds each derivation that is not fixed-output with
+    `nix-store --realise --check --keep-failed`, also with substituters disabled: the daemon builds
+    it again in its sandbox from its inputs and compares the result with the stored output, whatever
+    its origin (cache.nixos.org, an earlier local build or this run). A differing rebuild is kept as
+    `<output>.check` and its NAR hash recorded. Fixed-output derivations (sources pinned by hash)
+    are not rebuilt.
+  - Journals each rebuild (`RECORD.journal` by default) with the host identity, the NAR hash of
+    every output it was compared with (read just before the check), the result and the time. An
+    observation is credited only on the same host and only while every output of the derivation
+    has exactly those NAR hashes: a journal copied from another machine, or an output collected and
+    fetched or built again with other bytes, is not credited, and the derivation is checked again.
+    A `failed` rebuild observed nothing and is tried again; of several credited results, a
+    difference outranks an identical rebuild, which outranks a failure. Each invocation writes new
+    files, so a final line cut short by an interrupted write is dropped and never appended to; any
+    other malformed line is refused.
+  - Names the seed and scans for binary inputs (below), then builds `packages.<system>.concrete`
+    and `checks.<system>.native-tool-policy` (the release archive's Lean) and compares them file by
+    file with the from-source package, fixtures and check, and runs `concrete build` on every
+    program of `tests/golden/native_image/<system>/` with both installed CLIs in the same
+    directory, comparing exit status, stdout, stderr and every output file. The images of the
+    checked-route programs (`answer`, the route the CLI builds) are compared with the committed
+    ones; the unchecked-route `trap` images are compared with the committed ones by the policy
+    check, and the CLIs' refusals of it with each other. Which programs are checked-route is fixed
+    in advance (`checkedRoutePrograms`, after `EmitPolicyFixtures.lean`), not read from the
+    outcome.
+  - `--jobs` rebuilds run at once with `--cores` cores each (default 2 × 4). `--max-checks` bounds
+    the rebuilds of one invocation; the rest stay `not-run`. It prints every gap (below), finding
+    and incomplete observation. Exit 0: complete, no finding; 1: findings; 2: incomplete; 3: the
+    record does not cover the checkout.
+- `compare SYSTEM FIRST.json SECOND.json`, run in a clean checkout of the recorded tree, refuses
+  (exit 3) a record that is not exactly the canonical encoding `record` writes, or that does not
+  cover what the checkout determines: the same tree, system and toolchain derivation, exactly the
+  derivations of the closure with their output paths and fixed-output flags, exactly its plain
+  inputs, an artifact for the package, fixtures, policy check and each corpus program, and exactly
+  the committed checked-route images with their digests. It also refuses records of different
+  trees, systems or toolchains and two records of one machine. It then lists as findings each
+  host's own findings, incomplete observations and inventory differences, every output whose NAR
+  hash differs, different plain inputs, seeds or binary inputs, and every artifact digest that
+  differs across the hosts. Exit 0 only when there are none.
+- `control SYSTEM RECORD.json [--journal DIR]`, in a clean checkout of the record's tree:
+  - Substituter probe: `legacyPackages.<system>.toolchainControls.substituter-probe` (GNU hello,
+    which cache.nixos.org serves) is removed from the store and realised through `record`'s own
+    `realise`; it must come back built here and unsigned. With substituters enabled it would come
+    from the cache, signed, and the control fails.
+  - Planted nondeterminism: an overlay used only by `toolchainControls.planted-musl` makes the
+    static musl the policy links write 16 random bytes into its output. The unplanted musl must be
+    a derivation of the closure whose rebuild through `record`'s check is `identical`, the planted
+    one's must be `different`, and that result, added to the real record as an entry, must make
+    exactly its finding in a record that still decodes.
+  - Journal: on the real journal, a credited observation is no longer credited under another host
+    identity or with one output's NAR hash changed; a journal file ending in a cut line reads back
+    without it, and a later invocation's entry reads back after it.
+  - Record: on the given real record, the decoder refuses another version or format, an extra
+    field, a duplicate derivation, stored findings the contents do not imply, a malformed store
+    path and a duplicate `version` key; `compare`'s route refuses two version-1 records with empty
+    arrays and a bogus toolchain (and the same at the current version), a record missing one
+    derivation, one plain input or one committed image, a record of another tree, and the record
+    against itself; a copy under another machine identity with one changed NAR hash adds that
+    finding.
 
-The record (format `concrete-toolchain-record`, version 1; the decoder accepts that format and
-version only, with exactly its fields) holds the commit SHA, the system, the host (`uname -a`, the
-CPU model from `/proc/cpuinfo`, `nix --version`, and the SHA-256 of `/etc/machine-id`, which tells
-hosts apart without publishing it), start and end times in UTC, the toolchain derivation, the seed,
-every derivation of the closure with each output's NAR hash, signers and whether it was built
-locally, and its check result (`identical`, `different` with the rebuild's NAR hashes, `failed` with
-the log tail, `not-run`), the artifact and committed-image digests, and the findings and incomplete
-observations, which the decoder recomputes from the contents and requires equal.
+The record (format `concrete-toolchain-record`, version 2; the decoder accepts that format and
+version only, with exactly its fields, and only as the exact bytes `record` writes) holds the
+commit SHA and its tree id, the system, the host (`uname -a`, the CPU model from `/proc/cpuinfo`,
+`nix --version`, and the SHA-256 of `/etc/machine-id` and the host name, which tells hosts apart
+without publishing them), start and end times in UTC of the invocation that wrote it, the toolchain
+derivation, the seed, the binary inputs, every derivation of the closure with each output's NAR
+hash (`null` when not valid) and, for each rebuilt one, the credited check (`identical`,
+`different` with the rebuild's NAR hashes, `failed` with the log tail, or `not-run`) and the time
+it was observed, every plain input with its NAR hash, the outputs realised but not built here, the
+artifact and committed-image digests, and the findings and incomplete observations, which the
+decoder recomputes from the contents and requires equal.
+
+A record names its source by tree as well as commit: the tree is what the evaluation reads, and it
+survives the re-stamping of commits (new author or trailer, same tree) that changes their SHAs, so
+`compare` requires equal trees, not equal commits. Find the commit of a tree on a branch with
+`git log --format='%H %T' <branch> | grep <tree>`.
 
 The seed is derived from the graph: the outputs of fixed-output derivations some derivation of the
-closure runs as its builder, with every fixed-output input of that derivation. For the pinned
-nixpkgs it is, on `x86_64-linux`, live-bootstrap's stage0-posix: `hex0-seed`, `hex0-1.9.1` (hex0
+closure runs as its builder, with every fixed-output input of that derivation. Binary inputs are
+found by content: every fixed-output output and plain input is scanned for files starting with an
+ELF or Mach-O header (archives are not opened, so a binary inside a compressed source tarball is
+not seen). Both are checked against the committed inventory [toolchain-seed.json](toolchain-seed.json):
+the seed must equal the inventory's, path and NAR hash; every binary input must be a seed path or
+an inventory `binaryData` entry with the same NAR hash and number of binary files, and each
+inventory entry with binary files must be found. Any other result is a finding. On
+`x86_64-linux` the seed is live-bootstrap's stage0-posix: `hex0-seed`, `hex0-1.9.1` (hex0
 assembled by that seed from its source, a fixed-output derivation pinned to the seed's own hash) and
-the `stage0-posix-1.9.1-source` tree, which only a binary cache can supply; on `aarch64-linux`, the
-`bootstrap-tools.tar.xz` tarball and the `busybox` that unpacks it. Each record lists the seed's
-store paths with their NAR hashes. The other fixed-output derivations of
-the closure are sources, each pinned by hash; on 2026-12-12 their names were read on
-`x86_64-linux` for prebuilt binaries, and the only one, Rust's upstream bootstrap compiler, reached
-the closure through Nix's manual and `git`, which the package (`nix-cli`) and the Lean build
-(`gitMinimal`) no longer use. The rule names a builder seed; a prebuilt binary used as an ordinary
-input would not match it, so a new binary input has to be found by reading those names again.
+the `stage0-posix-1.9.1-source` tree, and the binary data are the LLVM 21.1.8 source tree (898
+files, all under `test/` or `unittests/` directories) and the kmod 31 source tree (22 files under
+`testsuite/module-playground/`), and the plain input holding the four committed images of
+`tests/golden/native_image/x86_64-linux/`, which the policy check compares its own links with byte
+for byte. The inventory has no `aarch64-linux` entry yet: the first
+`aarch64-linux` record reports its derived seed and binary inputs as findings, and they are added
+after review (the seed rule gives the `bootstrap-tools.tar.xz` tarball and the `busybox` that
+unpacks it). The rule that names the seed finds builders; the scan is what finds a binary used as
+an ordinary input.
 
 A host qualifies with these commands (the coordinator provisions the hosts; each needs a
 multi-user Nix with the sandbox on and about 100 GB free):
@@ -232,20 +280,22 @@ multi-user Nix with the sandbox on and about 100 GB free):
 git clone https://github.com/lambdaclass/concrete && cd concrete && git checkout <SHA>
 nix run .#qualify-toolchain -- record <system> record-<host>.json --jobs 2 --cores 4
 nix run .#qualify-toolchain -- control <system> record-<host>.json
-# with both hosts' records in one place:
-nix run .#qualify-toolchain -- compare record-<first>.json record-<second>.json
+# with both hosts' records in one place, in a checkout of the same tree:
+nix run .#qualify-toolchain -- compare <system> record-<first>.json record-<second>.json
 ```
 
 The `toolchain-from-source` workflow (`.github/workflows/toolchain-from-source.yml`, dispatch only)
 runs `record` on two named runners and `compare` on their records.
 
-How this differs from the done-when's wording: the closure is not built in a fresh store with
-binary substituters disabled. On a host where the user is not a trusted Nix user and unprivileged
-user namespaces are off (this host), only the daemon can sandbox builds, and it builds a store path
-only when it is missing. `--check` makes the daemon rebuild each derivation locally from the inputs
-the store holds and compare; equality for every derivation, by induction from the seed, means the
-closure equals what a build without substituters would produce on that host. It is a test of each
-derivation once, not a proof.
+How this meets the done-when's "binary substituters disabled": every realisation and rebuild runs
+with substituters disabled, so nothing the record credits was downloaded by the run, and every
+derivation that is not fixed-output is rebuilt here and compared with the stored output whatever
+its origin. The store is not fresh: on a host where the user is not a trusted Nix user and
+unprivileged user namespaces are off (this host), only the daemon can sandbox builds, and it builds
+a store path only when it is missing, so outputs already present (many from cache.nixos.org) are
+rebuilt with `--check` instead of being built from nothing. Equality for every derivation, by
+induction from the seed, means the closure equals what a build without substituters would produce
+on that host. It is a test of each derivation once, not a proof.
 
 Not reproduced from the archive, so the comparisons of the package built with each Lean list
 differences rather than show equivalence: the from-source Lean's runtime is compiled by the Nix
