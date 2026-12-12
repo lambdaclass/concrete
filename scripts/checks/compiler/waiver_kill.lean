@@ -3,58 +3,77 @@ import Lean.Elab.Frontend
 /-! The judge of slice 1's waiver mutation controls (R-0499; `waiver_cases` in
 `scripts/checks/compiler/refusal_mutation_controls.py`), decided from the elaborated environment.
 
-`lean --run scripts/checks/compiler/waiver_kill.lean FILE [--record PATH | --reference PATH]
-[-Dkey=value ...] -- [THEOREM ...]` elaborates the Lean file `FILE` command by command under the
-given options, against the modules its header imports (the mutated workspace under `LEAN_PATH`),
-as the module `WaiverKillProbe`. The options are read as `lean` reads them: an
-option no module registers, a value of the wrong type and an option given twice are refused.
+`lean --run scripts/checks/compiler/waiver_kill.lean FILE [--record PATH | --reference PATH
+[--restated THEOREM ...]] [-Dkey=value ...] -- [THEOREM ...]` elaborates the Lean file `FILE`
+command by command under the given options, against the modules its header imports (the mutated
+workspace under `LEAN_PATH`), as the module `WaiverKillProbe`. The options are read as `lean`
+reads them: an option no module registers, a value of the wrong type and an option given twice are
+refused. An option with Lean's `weak.` prefix, which `lean` drops when no module registers it, is
+refused too.
 Each named `THEOREM` is a targeted control. Lean's parser locates its command, which must be
 `theorem NAME : P = true := BODY` with at most a doc comment and no binders. No step matches the
 file's text: commands, statements and proofs are the parser's syntax trees, and every verdict is
 read from the environment.
 
+Each targeted control's statement `P = true` is elaborated once, before the control's own command
+and before its twin, in the command state the control's command starts from (the imports and every
+command before it, in its scope), with an empty message log, under the theorem's full name as the
+command elaborates it. Both judgements below compare an elaborated type with this one expression,
+structurally: the control's declared theorem's type and its twin's type. A statement whose
+elaboration depends on the twin's presence (the round-9 review's reproducer) cannot make the twin's
+proposition stand in for it. An auxiliary constant the expression uses that its elaboration added
+(a `match` statement's matcher) must be the same declaration in the command's environment and, with
+a reference, in the reference.
+
 Each targeted control's negation twin `theorem NAME.negation : P = false := BODY` (the statement's
-syntax `P` and the proof's syntax `BODY` reused unchanged) is elaborated in isolation: in the
-command state the control's own command started from (the imports and every command before it, in
-its scope), with an empty message log. The command state is the whole of what a command can read
+syntax `P` and the proof's syntax `BODY` reused unchanged) is elaborated in isolation: from the
+same start state with only the statement's elaboration added (so the twin's statement reuses its
+matcher), with an empty message log. The command state is the whole of what a command can read
 (its environment, scopes and options), so the twin sees the imports and exactly the declarations
-before the control, among them all it can depend on. The statement `P = true` is elaborated there
-again, after the twin. That state is then discarded: neither the twin nor anything elaborating it
-added is seen by the control's own command or by any later command. Later commands start from the
-state the control's own command left; the judge's elaboration of the statement to judge the
-control as written is discarded too.
+before the control, among them all it can depend on. That state is then discarded: neither the
+twin nor anything elaborating it added is seen by the control's own command or by any later
+command. Later commands start from the state the control's own command left.
 
 A targeted control is refuted when
-- the statement `P = true` elaborates to `@Eq Bool P true` with `P` closed;
+- its statement `P = true` elaborates to `@Eq Bool P true` with `P` closed;
 - the control as written fails: its command reports an error, or its theorem is absent or depends
   on an axiom outside `propext`, `Classical.choice` and `Quot.sound` (a failed proof leaves
-  `sorryAx`); a theorem it declares has exactly the elaborated statement as its type;
+  `sorryAx`); a theorem it declares has exactly that statement as its type;
 - in isolation, its twin is a theorem, its command reports no error, its type is exactly
-  `@Eq Bool P' false` for the expression `P'` that `P = true` elaborates to there, and it depends
-  on no axiom outside `propext`, `Classical.choice` and `Quot.sound`.
+  `@Eq Bool P false` for that statement's `P`, and it depends on no axiom outside `propext`,
+  `Classical.choice` and `Quot.sound`.
 The kernel then has a proof that `P` is `false`, so `P = true` fails for that reason.
 
 `--record PATH` takes no targets: when the judge accepts the file it writes the constants the file
-added, with its imports, to `PATH` (an `.olean`-format module record). This is the unmutated
+added, with its imports, to `PATH` (an `.olean`-format module record), and for each constant its
+command's owner: the full name of the theorem that command declares, or none when it declares no
+theorem (an entry of the record's module data). This is the unmutated
 module's record: its run against the unmutated workspace. Lake's own `.olean` is not the reference:
 Lake elaborates with `Elab.async` and the judge without it, and the unmutated control modules'
 `.olean` files hold `_proof_` and matcher constants that the judge's elaboration of the same
 source does not.
-With `--reference PATH` (such a record), every untargeted declaration must elaborate as it did
-there. The untargeted constants are those the file adds except those the targeted controls'
+With `--reference PATH` (such a record), the file is compared with the reference command by
+command. The untargeted constants are those the file adds except those the targeted controls'
 commands add. Each must be in the reference with the same kind, universe parameters and type, and,
 unless it is a theorem, the same value (theorems are compared by statement: a proof may unfold a
-mutated definition). Every constant of the reference must be untargeted in the file, or added by a
-targeted command, or named under a targeted theorem, or a name Lean reserves (realized on demand,
-such as an equation lemma). The reference must import exactly what the file's header imports.
+mutated definition), and, unless Lean generates it (`generated`: a reserved name, such as an
+equation lemma, or an internal detail, such as a matcher's splitter, which whichever command first
+needs it adds), added by a command with the same owner as there. Every constant of the reference
+that a targeted control's command did not add there (its owner is not a target) must be a constant
+of the file, untargeted unless Lean generates it, unless Lean reserves its name: a deleted
+declaration is refused whatever its name. Each targeted control's statement must be the type of
+the reference's theorem of that name, except for the targets named by `--restated`, whose
+statement the file changes on purpose: theirs must differ from it. The reference must import
+exactly what the file's header imports.
 
 Exit 0: every targeted control is refuted (with no targets: the file reports no error), no command
 but the targeted ones reports an error, every untargeted declaration depends on no axiom outside
-those three, and, with a reference, every untargeted declaration elaborates as there. Exit 3: the
+those three, and, with a reference, the file matches it command by command as above. Exit 3: the
 file elaborates but some control is not refuted, or something else fails; each reason is printed.
 Exit 2: the judge cannot read its input (an unreadable file or reference, a record with targets,
 a header that does not import, a malformed option, a target that is not exactly one such
-theorem). -/
+theorem, a restated theorem that is not a target or is named twice, `--restated` without a
+reference). -/
 
 open Lean Elab Command
 
@@ -97,11 +116,15 @@ def errorCount : CommandElabM Nat := do
   return (← get).messages.toList.countP (·.severity == .error)
 
 /-- The statement `P = true` elaborated in the current state, if it is `@Eq Bool P true` with `P`
-a closed Bool, else the failure. -/
+a closed Bool, else the failure. It is elaborated as the control's command elaborates it, under the
+theorem's full name, so an auxiliary definition it adds (a `match` statement's matcher) has the
+name the command gives it. The caller elaborates it once, in the state the control's command starts
+from, before the command and before its twin, and judges both against it. -/
 def statement (c : Control) : CommandElabM (Except String Expr) := do
   let name := c.id.getId
+  let full := (← getCurrNamespace) ++ name
   let e ← try
-      liftTermElabM do
+      liftTermElabM <| Term.withDeclName full do
         let e ← Term.elabType c.statement
         Term.synthesizeSyntheticMVarsNoPostponing
         instantiateMVars e
@@ -112,43 +135,68 @@ def statement (c : Control) : CommandElabM (Except String Expr) := do
     return .error s!"{name}: its statement is not `P = true` for a closed Bool `P`"
   return .ok e
 
+/-- Whether two constants are the same declaration: the same kind, universe parameters and type,
+and for every kind but a theorem the same value (a definition's reducibility hints aside, which
+follow the heights of the definitions it uses). -/
+def sameDeclaration : ConstantInfo → ConstantInfo → Bool
+  | .thmInfo a, .thmInfo b => a.levelParams == b.levelParams && a.type == b.type && a.all == b.all
+  | .defnInfo a, .defnInfo b => a.levelParams == b.levelParams && a.type == b.type &&
+      a.value == b.value && a.safety == b.safety && a.all == b.all
+  | a, b => a == b
+
+/-- A targeted control's statement as elaborated in the file: its theorem's short name, full name,
+`statement`'s expression, and the auxiliary constants that expression uses which its elaboration
+added (absent from the state the control's command starts from), as that elaboration added them. -/
+structure Statement where
+  short : Name
+  full : Name
+  expr : Expr
+  auxiliaries : Array ConstantInfo
+
+/-- The failures of comparing a statement's auxiliary constants with the constants `find` gives of
+their names: each must be there, the same declaration (`sameDeclaration`); `whose` names `find`. -/
+def auxiliariesIn (s : Statement) (find : Name → Option ConstantInfo) (whose : String) : Array String :=
+  s.auxiliaries.filterMap fun a => match find a.name with
+    | some b => if sameDeclaration b a then none
+      else some s!"{s.short}: its statement's {a.name} is not {whose}"
+    | none => some s!"{s.short}: its statement's {a.name} is not {whose}"
+
 /-- The failures of a targeted control as written, judged right after its command, in its scope
-(whose message log holds the command's messages alone); `parseErrors` is the number of errors
-parsing the command reported. -/
-def judgeWritten (c : Control) (parseErrors : Nat) : CommandElabM (Array String) := do
+(whose message log holds the command's messages alone), against its statement `s`: a theorem it
+declares has exactly that type, and every auxiliary constant the statement uses is the same
+declaration in the command's environment; `parseErrors` is the number of errors parsing the
+command reported. -/
+def judgeWritten (c : Control) (s : Statement) (parseErrors : Nat) : CommandElabM (Array String) := do
   let name := c.id.getId
   let positiveErrors := (← errorCount) + parseErrors
   let declared := (← getCurrNamespace) ++ name
-  let positive ← match ← statement c with
-    | .ok e => pure e
-    | .error why => return #[why]
+  let auxiliaries := auxiliariesIn s (← getEnv).find? "the command's"
+  unless auxiliaries.isEmpty do return auxiliaries
   match (← getEnv).find? declared with
   | some info =>
-    if info.type != positive then
+    if info.type != s.expr then
       return #[s!"{name}: the declared theorem's type is not its statement"]
     if positiveErrors == 0 && (← clean declared) then
       return #[s!"{name}: holds as written"]
     return #[]
   | none => return #[]
 
-/-- The failures of a targeted control's twin, elaborated in the current state, which the caller
-isolates: the twin `NAME.negation : P = false := BODY`, then the statement `P = true` again. -/
-def judgeTwin (c : Control) : CommandElabM (Array String) := do
+/-- The failures of a targeted control's twin `NAME.negation : P = false := BODY`, elaborated in the
+current state, which the caller isolates, against the control's statement `positive`
+(`statement`, `@Eq Bool P true`): the twin's type must be `@Eq Bool P false` for that `P`. -/
+def judgeTwin (c : Control) (positive : Expr) : CommandElabM (Array String) := do
   let name := c.id.getId
   let twin := (← getCurrNamespace) ++ name ++ `negation
   let twinCmd ← `(command| theorem $(mkIdent (name ++ `negation)):ident :
     $c.lhs = Bool.false $c.body:declVal)
   elabCommand twinCmd
   let twinErrors ← errorCount
-  let positive ← match ← statement c with
-    | .ok e => pure e
-    | .error why => return #[s!"{why} after its negation"]
   let some (α, p, _) := positive.eq? | return #[s!"{name}: its statement is not an equation"]
   let failures := match (← getEnv).find? twin with
     | some (.thmInfo info) =>
       if twinErrors != 0 then #[s!"{name}: its negation reports an error"]
       else if info.type != mkApp3 positive.getAppFn α p (mkConst ``Bool.false) then
-        #[s!"{name}: its negation's type is not `P = false` for its `P`"]
+        #[s!"{name}: its negation's type is not `P = false` for its statement's `P`"]
       else #[]
     | some _ => #[s!"{name}: its negation is not a theorem"]
     | none => #[s!"{name}: its negation does not elaborate"]
@@ -167,23 +215,33 @@ def untargeted (controls : NameSet) : CommandElabM (Array String) := do
         failures := failures.push s!"{name} depends on {axioms.toList}"
   return failures
 
-/-- Whether two constants are the same declaration: the same kind, universe parameters and type,
-and for every kind but a theorem the same value (a definition's reducibility hints aside, which
-follow the heights of the definitions it uses). -/
-def sameDeclaration : ConstantInfo → ConstantInfo → Bool
-  | .thmInfo a, .thmInfo b => a.levelParams == b.levelParams && a.type == b.type && a.all == b.all
-  | .defnInfo a, .defnInfo b => a.levelParams == b.levelParams && a.type == b.type &&
-      a.value == b.value && a.safety == b.safety && a.all == b.all
-  | a, b => a == b
+/-- Whether Lean generates the constant `name` rather than a command writing it: a name Lean
+reserves (realized on demand, such as an equation lemma) or an internal detail (a component
+starting with `_`, or a matcher or auxiliary proof, such as a matcher's splitter's
+`_sparseCasesOn_1`), which whichever command first needs it adds. A private name is judged by its
+name without the private prefix. -/
+def generated (env : Environment) (name : Name) : Bool :=
+  isReservedName env name || (privateToUserName name).isInternalDetail
 
-/-- The failures of comparing the file's untargeted constants with the reference module's
-constants `reference`: `controls` are the constants the targeted controls' commands added and
-`targets` their theorems' full names. -/
-def compare (reference : Array ConstantInfo) (controls : NameSet) (targets : List Name) :
-    CommandElabM (Array String) := do
+/-- A record: the constants a file added, each with its command's owner (the full name of the
+theorem the command declares, `.anonymous` for a command that declares no theorem). -/
+structure Record where
+  constants : Array ConstantInfo
+  owners : NameMap Name
+
+/-- The owner of the constant `name` in `owners`: `.anonymous` when no theorem's command added it. -/
+def ownerIn (owners : NameMap Name) (name : Name) : Name := (owners.find? name).getD .anonymous
+
+/-- The failures of comparing the file with the reference module's record `reference`, command by
+command: `controls` are the constants the targeted controls' commands added, `owners` each added
+constant's owner in the file, `statements` the targeted controls' statements, and `restated` the
+targets whose statement the file changes on purpose. -/
+def compare (reference : Record) (owners : NameMap Name) (controls : NameSet)
+    (statements : Array Statement) (restated : List Name) : CommandElabM (Array String) := do
   let env ← getEnv
   let mine := env.constants.map₂
-  let theirs : NameMap ConstantInfo := reference.foldl (fun m c => m.insert c.name c) {}
+  let theirs : NameMap ConstantInfo := reference.constants.foldl (fun m c => m.insert c.name c) {}
+  let targets : NameSet := statements.foldl (fun s t => s.insert t.full) {}
   let mut failures := #[]
   for (name, info) in mine.toList do
     unless controls.contains name do
@@ -192,40 +250,62 @@ def compare (reference : Array ConstantInfo) (controls : NameSet) (targets : Lis
       | some ref =>
         unless sameDeclaration info ref do
           failures := failures.push s!"{name} does not elaborate as in the reference"
-  for c in reference do
-    let user := privateToUserName c.name
-    let owned := targets.any (·.isPrefixOf user)
-    unless mine.contains c.name || controls.contains c.name || owned || isReservedName env c.name do
-      failures := failures.push s!"{c.name} of the reference is missing"
+        unless generated env name || ownerIn owners name == ownerIn reference.owners name do
+          failures := failures.push s!"{name} is added by another command than in the reference"
+  for c in reference.constants do
+    unless targets.contains (ownerIn reference.owners c.name) || isReservedName env c.name do
+      if !mine.contains c.name then
+        failures := failures.push s!"{c.name} of the reference is missing"
+      else if controls.contains c.name && !generated env c.name then
+        failures := failures.push s!"{c.name} of the reference is added by a targeted control"
+  for s in statements do
+    match theirs.find? s.full, restated.contains s.short with
+    | none, _ => failures := failures.push s!"{s.short}: its theorem is not in the reference"
+    | some ref, false =>
+      unless ref.type == s.expr do
+        failures := failures.push s!"{s.short}: its statement is not the reference's"
+      failures := failures ++ auxiliariesIn s theirs.find? "the reference's"
+    | some ref, true =>
+      if ref.type == s.expr then
+        failures := failures.push s!"{s.short}: restated, but its statement is the reference's"
   return failures
 
 /-- `lean`'s reading of a `-Dkey=value` argument: an option registered so far is parsed by its
-declared type, any other is kept as text for `reparseOptions` once the header is imported. -/
+declared type, any other is kept as text for `reparseOptions` once the header is imported (which
+refuses it unless a module registers it). A `weak.` option, which `lean` would drop instead, and an
+option given twice are refused. -/
 def parseOption (opts : Options) (arg : String) : IO Options := do
   let some body := arg.dropPrefix? "-D" | unreadable s!"unexpected argument {arg}"
   let some (key, value) := (match body.toString.splitOn "=" with
     | key :: value :: more => if key.isEmpty then none else some (key, "=".intercalate (value :: more))
     | _ => none) | unreadable s!"malformed option {arg}"
   let name := key.toName
+  if name.getRoot == `weak then unreadable s!"weak option {arg}: no unregistered option is read"
   if opts.contains name then unreadable s!"option {key} is given twice"
   match (← getOptionDecls).find? name with
   | some decl => Language.Lean.setOption opts decl name value
   | none => return opts.set name value
 
 /-- What elaborating the file found: the failures, the names the targeted controls' commands
-added, the targeted theorems met, in order, with their full names, those refuted, the constants
-the file added, and every message. -/
+added, the targeted theorems met, in order, their statements, those refuted, each added constant's
+owner, the constants the file added, and every message. -/
 structure Outcome where
   failures : Array String := #[]
   controls : NameSet := {}
   found : Array Name := #[]
-  declared : List Name := []
+  statements : Array Statement := #[]
   refuted : Array Name := #[]
+  owners : NameMap Name := {}
   constants : Array ConstantInfo := #[]
   log : MessageLog := {}
 
-/-- Elaborate the rest of the file command by command, judging each targeted control right after
-its command, in its scope, and its twin in isolation. -/
+/-- The names of the constants `env` has that `before` does not. -/
+def addedSince (before : NameSet) (env : Environment) : List Name :=
+  env.constants.map₂.toList.filterMap fun (n, _) => if before.contains n then none else some n
+
+/-- Elaborate the rest of the file command by command. A targeted control's statement is
+elaborated once, in the state its command starts from, then discarded; the control is judged
+against it right after its command, in its scope, and its twin against it in isolation. -/
 partial def walk (ctx : Parser.InputContext) (targets : List Name) (out : Outcome) :
     Frontend.FrontendM Outcome := do
   Frontend.updateCmdPos
@@ -237,35 +317,56 @@ partial def walk (ctx : Parser.InputContext) (targets : List Name) (out : Outcom
                  openDecls := scope.openDecls }
   let (cmd, ps, parsed) := Parser.parseCommand ctx pmctx (← Frontend.getParserState) {}
   Frontend.setParserState ps
-  -- `elabCommandTopLevel` starts each command with an empty message log.
-  Frontend.elabCommandAtFrontend cmd
-  let parseErrors := parsed.toList.countP (·.severity == .error)
-  let mut out := { out with log := out.log ++ parsed ++ (← Frontend.getCommandState).messages }
-  match (theoremName? cmd).filter targets.contains with
-  | some short =>
+  let owner := match theoremName? cmd with
+    | some short => scope.currNamespace ++ short
+    | none => .anonymous
+  let target := (theoremName? cmd).filter targets.contains
+  -- A targeted control's statement, elaborated before its command and its twin, then discarded.
+  let control ← target.mapM fun short => do
     let some c ← Frontend.runCommandElabM (control? cmd)
       | unreadable s!"{short} is not `theorem {short} : P = true := ...` with at most a doc \
           comment and no binders"
-    -- The state the command left, which later commands start from: nothing the judge
-    -- elaborates to judge the control or its twin is kept.
-    let after ← Frontend.getCommandState
-    let written ← Frontend.runCommandElabM (judgeWritten c parseErrors)
-    Frontend.setCommandState after
-    let added := after.env.constants.map₂.toList.map (·.1)
-    -- The twin, isolated: from the command's start state, then discarded.
     Frontend.setCommandState { start with messages := {} }
-    let twin ← Frontend.runCommandElabM (judgeTwin c)
-    let twinLog := (← Frontend.getCommandState).messages
+    let positive ← Frontend.runCommandElabM (statement c)
+    -- The state after the statement: its twin is elaborated from it, so that the twin's
+    -- statement reuses the auxiliary definitions the statement's elaboration added.
+    let stated ← Frontend.getCommandState
+    Frontend.setCommandState start
+    let positive := positive.map fun e =>
+      let auxiliaries := e.getUsedConstants.filterMap fun n =>
+        if start.env.contains n then none else stated.env.find? n
+      ({ short, full := owner, expr := e, auxiliaries } : Statement)
+    pure (c, positive, stated)
+  -- `elabCommandTopLevel` starts each command with an empty message log.
+  Frontend.elabCommandAtFrontend cmd
+  let parseErrors := parsed.toList.countP (·.severity == .error)
+  -- The state the command left, which later commands start from: nothing the judge elaborates
+  -- to judge the control or its twin is kept.
+  let after ← Frontend.getCommandState
+  let added := addedSince namesBefore after.env
+  let mut out := { out with
+    log := out.log ++ parsed ++ after.messages
+    owners := added.foldl (fun m n => m.insert n owner) out.owners }
+  match control with
+  | some (c, positive, stated) =>
+    let (failures, twinLog, statements) ← match positive with
+      | .error why => pure (#[why], {}, out.statements)
+      | .ok s => do
+        let written ← Frontend.runCommandElabM (judgeWritten c s parseErrors)
+        -- The twin, isolated: from the command's start state with the statement elaborated
+        -- (nothing else), then discarded.
+        Frontend.setCommandState { stated with messages := {} }
+        let twin ← Frontend.runCommandElabM (judgeTwin c s.expr)
+        let twinLog := (← Frontend.getCommandState).messages
+        pure (written ++ twin, twinLog, out.statements.push s)
     Frontend.setCommandState after
-    let failures := written ++ twin
     out := { out with
-      found := out.found.push short
-      declared := (start.scopes.head!.currNamespace ++ short) :: out.declared
+      found := out.found.push c.id.getId
+      statements
       log := out.log ++ twinLog
-      refuted := if failures.isEmpty then out.refuted.push short else out.refuted
+      refuted := if failures.isEmpty then out.refuted.push c.id.getId else out.refuted
       failures := out.failures ++ failures
-      controls := added.foldl (fun s n => if namesBefore.contains n then s else s.insert n)
-        out.controls }
+      controls := added.foldl (·.insert ·) out.controls }
   | none =>
     if parseErrors + (← Frontend.runCommandElabM errorCount) != 0 then
       let line := (ctx.fileMap.toPosition (cmd.getPos?.getD 0)).line
@@ -273,18 +374,21 @@ partial def walk (ctx : Parser.InputContext) (targets : List Name) (out : Outcom
       out := { out with failures := out.failures.push failure }
   if Parser.isTerminalCommand cmd then return out else walk ctx targets out
 
-/-- The judge's arguments: the file, the record to write or the reference to read, the option
-arguments and the targets. -/
+/-- The judge's arguments: the file, the record to write or the reference to read, the targets
+restated on purpose, the option arguments and the targets. -/
 structure Arguments where
   file : String
   record : Option String := none
   reference : Option String := none
+  restated : List Name := []
   options : List String := []
   targets : List Name := []
 
-/-- Read the arguments `FILE [--record PATH | --reference PATH] [-Dkey=value ...] -- [THEOREM ...]`. -/
+/-- Read the arguments `FILE [--record PATH | --reference PATH [--restated THEOREM ...]]
+[-Dkey=value ...] -- [THEOREM ...]`. -/
 def arguments (args : List String) : IO Arguments := do
-  let usage := "expected FILE [--record PATH | --reference PATH] [-Dkey=value ...] -- [THEOREM ...]"
+  let usage := "expected FILE [--record PATH | --reference PATH [--restated THEOREM ...]] \
+    [-Dkey=value ...] -- [THEOREM ...]"
   let file :: rest := args | unreadable usage
   let (before, after) := rest.span (· != "--")
   let some (_ :: targetArgs) := (some after).filter (!·.isEmpty) | unreadable usage
@@ -295,13 +399,42 @@ def arguments (args : List String) : IO Arguments := do
     | "--reference" :: path :: more =>
       if a.record.isSome || a.reference.isSome then unreadable usage
       else flags { a with reference := some path } more
+    | "--restated" :: name :: more =>
+      if a.reference.isNone then unreadable usage
+      else flags { a with restated := a.restated ++ [name.toName] } more
     | more => return { a with options := more }
   let a ← flags { file } before
   if a.options.any (·.startsWith "--") then unreadable usage
   let targets := targetArgs.map String.toName
   if targets.eraseDups.length != targets.length then unreadable "a target is named twice"
   if a.record.isSome && !targets.isEmpty then unreadable "a record is of a file with no targets"
+  if a.restated.eraseDups.length != a.restated.length then unreadable "a target is restated twice"
+  unless a.restated.all targets.contains do unreadable "a restated theorem is not a target"
   return { a with targets }
+
+/-- The name of a record's ownership entry. -/
+def ownersEntry : Name := `WaiverKill.owners
+
+/-- A record's module data: the constants with the file's imports, and each constant's owner as the
+entry `ownersEntry` (pairs of names, stored as `EnvExtensionEntry` values as Lean's own extensions
+store their entries). -/
+unsafe def recordData (imports : Array Import) (r : Record) : ModuleData :=
+  { isModule := false
+    imports
+    constNames := r.constants.map (·.name)
+    constants := r.constants
+    extraConstNames := #[]
+    entries := #[(ownersEntry, r.constants.map fun c =>
+      unsafeCast ((c.name, ownerIn r.owners c.name) : Name × Name))] }
+
+/-- The record `recordData` wrote, read back from its module data, or why it cannot be. -/
+unsafe def recordOf (data : ModuleData) : Except String Record := do
+  let [(_, entries)] := (data.entries.filter (·.1 == ownersEntry)).toList
+    | .error "it has no ownership entry"
+  let pairs : Array (Name × Name) := entries.map unsafeCast
+  unless pairs.map (·.1) == data.constNames && data.constNames == data.constants.map (·.name) do
+    .error "its ownership entry does not list its constants"
+  return { constants := data.constants, owners := pairs.foldl (fun m (n, o) => m.insert n o) {} }
 
 end WaiverKill
 
@@ -328,11 +461,14 @@ unsafe def main (args : List String) : IO UInt32 := do
       if data.isModule then unreadable s!"the reference {path} is a `module`: its constants are split"
       unless data.imports == env.header.imports do
         unreadable s!"the reference {path} imports {data.imports}, the file {env.header.imports}"
-      pure data.constants
+      match recordOf data with
+      | .ok r => pure r
+      | .error why => unreadable s!"the reference {path} is not a record: {why}"
     let (out, _) ← (walk ctx a.targets {} >>= fun out => do
         let others ← Frontend.runCommandElabM (untargeted out.controls)
         let differences ← match reference with
-          | some constants => Frontend.runCommandElabM (compare constants out.controls out.declared)
+          | some r => Frontend.runCommandElabM <|
+              WaiverKill.compare r out.owners out.controls out.statements a.restated
           | none => pure #[]
         let constants := (← Frontend.getCommandState).env.constants.map₂.toList.toArray.map (·.2)
         return { out with failures := out.failures ++ others ++ differences, constants }).run
@@ -346,14 +482,8 @@ unsafe def main (args : List String) : IO UInt32 := do
     for f in out.failures do IO.println s!"waiver_kill: not refuted: {f}"
     if !out.failures.isEmpty then return 3
     if let some path := a.record then
-      let data : ModuleData := {
-        isModule := false
-        imports := env.header.imports
-        constNames := out.constants.map (·.name)
-        constants := out.constants
-        extraConstNames := #[]
-        entries := #[] }
-      saveModuleData path `WaiverKillProbe data
+      saveModuleData path `WaiverKillProbe
+        (recordData env.header.imports { constants := out.constants, owners := out.owners })
       IO.println s!"waiver_kill: recorded {out.constants.size} constants in {path}"
       return 0
     IO.println s!"waiver_kill: refuted {sort a.targets}"

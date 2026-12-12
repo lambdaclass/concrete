@@ -8,9 +8,9 @@ Base: `main` at `b5f9e9fc`, merged with `main` at `1ccd0d32` in round 9. Line nu
 branch head after that merge, except `ProjectPolicy.lean:230-287`, which cites code at `b5f9e9fc`
 that the branch removed. Rows marked *this branch* cite work added or changed on the branch.
 
-Sources read: ROADMAP slice table row 1 (`ROADMAP.md:360`), phase row B1 (`ROADMAP.md:286`) and
-every R-id it lists, R-0603 (`ROADMAP.md:670`), R-0425 (`ROADMAP.md:706`), R-0499
-(`ROADMAP.md:708`); decisions
+Sources read: ROADMAP slice table row 1 (`ROADMAP.md:363`), phase row B1 (`ROADMAP.md:289`) and
+every R-id it lists, R-0603 (`ROADMAP.md:673`), R-0425 (`ROADMAP.md:709`), R-0499
+(`ROADMAP.md:711`); decisions
 [decided-2026-11-25-slice1-delegated](../decisions.md#decided-2026-11-25-slice1-delegated),
 [decided-2026-12-06-before-slice1](../decisions.md#decided-2026-12-06-before-slice1),
 [converged-2026-12-06-pin-design](../decisions.md#converged-2026-12-06-pin-design) and its
@@ -196,7 +196,11 @@ of the targeted controls' negations, made `Suite.wellFormed` itself the reader's
 Round 8 replaced the waiver harness's text rewriting with a Lean judge that decides each kill from
 the elaborated environment (`scripts/checks/compiler/waiver_kill.lean`). Round 9 merged `main` at
 `1ccd0d32` and `99421d0c`, elaborated each negation in isolation and compared every untargeted
-declaration with the judge's record of the unmutated control file. Status is given against this branch.
+declaration with the judge's record of the unmutated control file. Round 10 judged each control and
+its negation against one elaboration of its statement, made before both; compared the record
+command by command rather than by name prefix, a target's statement included; and moved the
+evidence record format to `5` (the merge's boolean value and clause-value refusal change the
+manifest codecs). Status is given against this branch.
 
 1. This plan. Done.
 2. Retire per-table schema revisions (F1). Done (`a5940c5f`, with the driver correction `06720c50`).
@@ -226,7 +230,7 @@ declaration with the judge's record of the unmutated control file. Status is giv
 
 ## 9. Size
 
-Slice 1's estimate is +15-30k lines in total (`ROADMAP.md:407`). The existing slice 1 spec on main
+Slice 1's estimate is +15-30k lines in total (`ROADMAP.md:410`). The existing slice 1 spec on main
 (the `Slice1*` spec files, `Surface1*` and their proofs, `Proofs/Slice1.lean`,
 `Proofs/CoreRefusal.lean`, `Spec/Examples.lean` and `ConcreteSpecEvidence/Slice1Source.lean`) is
 8,288 lines, not counting the slice 1 parts of `Proofs/Checker.lean`, the sealed preparation in
