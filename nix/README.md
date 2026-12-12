@@ -185,7 +185,9 @@ outside any Nix build, from a clean checkout; it evaluates the flake at the chec
   `--jobs` rebuilds run at once with `--cores` cores each (default 2 × 4). Each finished rebuild is
   appended to the journal (`RECORD.journal` by default), keyed by derivation path, which
   determines the build, so an interrupted run resumes and a later commit reuses the results for
-  derivations it shares; a journal is only valid on the host that wrote it. A malformed line other
+  derivations it shares (a `failed` rebuild observed nothing and is tried again; when one
+  derivation has several results, a difference outranks an identical rebuild, which outranks a
+  failure); a journal is only valid on the host that wrote it. A malformed line other
   than a final line cut short (which is checked again) is refused. `--max-checks` bounds the rebuilds of one invocation; the rest
   stay `not-run`. Exit 0: complete, no finding; 1: findings; 2: incomplete.
 - `compare FIRST.json SECOND.json` refuses records of different commits, systems or toolchain

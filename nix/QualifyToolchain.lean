@@ -213,13 +213,21 @@ private def checkOfJson (j : Json) : Except String (String × Check) := do
 
 /-! ## Journal: resumable checks across invocations -/
 
+/-- Two results for one derivation: an observed difference outranks an identical rebuild, and any
+observation outranks a failure, so a retried failure counts and a difference is never forgotten. -/
+private def strongest : Option Check → Check → Check
+  | some (.different r), _ => .different r
+  | _, .different r => .different r
+  | some .identical, _ => .identical
+  | _, c => c
+
 /-- Checked derivations from earlier invocations on this host. A derivation path determines its
 build, so a result stays valid for every toolchain whose closure contains it. A final line without
 its line feed (an interrupted write) is dropped and that derivation is checked again; any other
 malformed line is refused. -/
 private def readJournal (dir : FilePath) : IO (Std.HashMap String Check) := do
   IO.FS.createDirAll dir
-  let mut done := {}
+  let mut done : Std.HashMap String Check := {}
   for entry in ← dir.readDir do
     unless entry.fileName.endsWith ".jsonl" do continue
     let text ← IO.FS.readFile entry.path
@@ -228,7 +236,7 @@ private def readJournal (dir : FilePath) : IO (Std.HashMap String Check) := do
     for line in lines.dropLast do
       let (drv, check) ← IO.ofExcept ((Json.parse line >>= checkOfJson).mapError
         (s!"journal {entry.path}: " ++ ·))
-      done := done.insert drv check
+      done := done.insert drv (strongest (done.get? drv) check)
   return done
 
 private def worker (journal : FilePath) (index : Nat) (todo : Array Derivation) (cores : Nat)
@@ -602,8 +610,12 @@ def record (o : Options) : IO UInt32 := do
   let infos ← pathInfos (allOutputs.filter (!invalid.contains ·))
   -- Rebuild every derivation that is not fixed-output and whose outputs are valid.
   let done ← readJournal o.journal
+  -- A failed rebuild observed nothing, so it is tried again.
+  let observed (drv : String) : Bool := match done.get? drv with
+    | some .identical | some (.different _) => true
+    | _ => false
   let pending := ds.filter fun d =>
-    !d.fixed && !done.contains d.drv && d.outputs.all (!invalid.contains ·)
+    !d.fixed && !observed d.drv && d.outputs.all (!invalid.contains ·)
   let pending := match o.maxChecks with
     | some n => pending.extract 0 n
     | none => pending
@@ -613,7 +625,7 @@ def record (o : Options) : IO UInt32 := do
     IO.asTask (prio := .dedicated) (worker o.journal i mine o.cores pending.size counter)
   let mut checks := done
   for t in tasks do
-    for (drv, c) in ← IO.ofExcept (← IO.wait t) do checks := checks.insert drv c
+    for (drv, c) in ← IO.ofExcept (← IO.wait t) do checks := checks.insert drv (strongest (checks.get? drv) c)
   let derivations := ds.map fun d =>
     let outputs := d.outputs.filterMap fun p => (infos.get? p).map (p, ·)
     ({ drv := d.drv, fixed := d.fixed
