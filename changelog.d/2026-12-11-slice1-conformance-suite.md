@@ -60,13 +60,20 @@ waived value rule leaves a pinless document that the gate refuses. Why no one-li
 these obligations in slice 1, including `unknown-destructure`, is argued in the suite's header and
 not proved. The mutation harness (`refusal_mutation_controls.py`, `waiver_cases`) removes only the
 pin-gate waiver, only the pin value waiver or only the read waiver's slot comparison, or renames
-the `missing-pin` control's case key to one no case has. A mutant counts as refuting exactly the
-controls that target it only when Lean checks, without an error, the control file with each
-targeted theorem's statement `P = true` replaced by `P = false` and every other theorem unchanged:
-a kernel-checked proof of each negation. A failing diagnostic is never counted, so a limit, a
-timeout or the kernel's `decide +kernel` application mismatch is no kill; a negative control
-checks that a proposition Lean proves by induction, whose `decide +kernel` gives that mismatch, is
-not counted.
+the `missing-pin` control's case key to one no case has. Each kill is judged from the elaborated
+environment, not from source text (`scripts/checks/compiler/waiver_kill.lean`): the judge
+elaborates the control file command by command and, right after each targeted theorem, which
+Lean's parser must read as `theorem NAME : P = true := BODY` with no binders, elaborates in the
+same scope the same `BODY` as a proof of `P = false`. A mutant refutes exactly the controls that
+target it only when each targeted theorem fails as written (an error, or a theorem absent or
+depending on `sorryAx`), its statement elaborates to `@Eq Bool P true` with `P` closed, its
+negation is a theorem whose type is exactly `@Eq Bool P false` for that `P` and whose axioms are
+among `propext`, `Classical.choice` and `Quot.sound`, no other command reports an error, and
+every other declaration has only those axioms. A failing diagnostic alone is never a kill. Two
+negative controls are not counted: a proposition Lean proves by induction whose `decide +kernel`
+gives the kernel's application mismatch, and a true conclusion, with `:=` and `by` on separate
+lines, whose proof's `have` reads the mutated definition (the round-7 review's layout); that
+file's unmutated twin is accepted.
 `source_mutants_first_refusal` gives each source mutant's `FirstApplicableRefusal` citing its rule.
 An unused local before `abort();` is refused at the `abort` call, not at a return. The new mutants
 are `unused-at-return` (an unused `Copy` local at `return`), `move-of-copy` on the new base

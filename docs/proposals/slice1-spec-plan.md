@@ -68,7 +68,7 @@ The grammar delta is the approved one; no spelling below is changed or questione
 | `[policy] max-stack-bytes` (stack-budget amendment) | exists in the spec (*this branch*), not selected by the compiler | `Manifest.lean:999` (`MaxStackBytesAccepted@1`, 1 through 2^63-1), `maxStackBytesPath`, `Settings.maxStackBytes`; the slice 0 closure stage `schemaV0_1At [.maxStackBytes]` is exercised by the driver. Checking the budget against the final linked binary is slice 0 closure work (7d) and obligation W3 |
 | Per-table schema revisions | contradicted the decision; removed (`a5940c5f`) | `ProjectPolicy.lean:230-287` (`VersionedTable`, `TableVersionsAccepted@1`) conflicts with converged pin design item 2 ("no second file-level version or per-table versions"); retired in commit 2 below |
 | Typed policy clauses and the predictable policy over facts | exists (typed boundary only) | `ProjectPolicy.lean:122` (`Clause`), `:163` (`checkClause`), `:182` (`ClauseAccepted@1`), `:225` (`predictable`) |
-| `[policy]` keys for the predictable policy in `Concrete.toml` | exists in the spec (*this branch*), not selected by the compiler | Q1/Q3 ruled 2026-12-11. `Manifest.lean:816`: `PolicyKey` (kebab-case, one spelling, `spelling_ofSpelling?`), `schemaV0_1Slice1`, `decodeWith`; rules `SchemaItemKnown@4`, `PolicyClauseValueAccepted@1` (`:981`). The driver checks the decoded clauses and budget in every table and integer form and the refused shapes (`slice1_driver.lean:713`). The compiler still selects `schemaV0_1` (obligations W1-W2, finding F6) |
+| `[policy]` keys for the predictable policy in `Concrete.toml` | exists in the spec (*this branch*), not selected by the compiler | Q1/Q3 ruled 2026-12-11. `Manifest.lean:816`: `PolicyKey` (kebab-case, one spelling, `spelling_ofSpelling?`), `schemaV0_1Slice1`, `decodeWith`; rules `SchemaItemKnown@4`, `PolicyClauseValueAccepted@1` (`:981`). The driver checks the decoded clauses and budget in every table and integer form and the refused shapes (`checkPolicyDecoder`, `slice1_driver.lean:713` numbered at the branch head after round 8, unlike the header's rule for this existing file). The compiler still selects `schemaV0_1` (obligations W1-W2, finding F6) |
 | `[assumptions]` table schema | reserved through slice 1 (Q2 ruling) | `reservedTables` (`Manifest.lean:887`); suite case `assumptions-reserved` |
 | Assumption diff | exists (set comparison) | `ProjectPolicy.lean:295` (`assumptionDiff`), `:300` |
 | `spec_version` header | exists (value) | `ConcreteSpec/Spec/Ident.lean:1914` (`specVersion`), 0.2 on *this branch* (Q3: each schema change bumps it) |
@@ -194,7 +194,9 @@ in the waiver harness, and moved every `Suite.wellFormed` conjunct and `Suite.ex
 reader, each with its own control. Round 7 counted a waiver-harness kill only on a checked proof
 of the targeted controls' negations, made `Suite.wellFormed` itself the reader's gate
 (`checkSuite`, `decode_ok`) and added a direct control for `decodeCase`'s rule registration.
-Status is given against this branch.
+Round 8 replaced the waiver harness's text rewriting with a Lean judge that decides each kill from
+the elaborated environment (`scripts/checks/compiler/waiver_kill.lean`). Status is given against
+this branch.
 
 1. This plan. Done.
 2. Retire per-table schema revisions (F1). Done (`a5940c5f`, with the driver correction `06720c50`).
