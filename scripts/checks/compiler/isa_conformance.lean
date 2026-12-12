@@ -19,7 +19,8 @@ passed, 1 when one failed (a mismatch, a refused recording, a control that did n
 schedule). An `IO` exception (a file that cannot be read, a process that cannot be spawned) is
 no verdict: the gates read it as a tool failure.
 
-Modes (the generator, vectors, model, comparison and recording format are
+Modes (the generator and vectors are `ConcreteChecks.NativeImage.IsaGenerator`, whose import closure
+holds no module of the vendored model; the model, comparison and recording format are
 `ConcreteChecks.NativeImage.IsaConformance`):
 
 - `local [RECORDING]`: runs on any host. Derives the subset from the four aarch64-linux corpus
@@ -34,9 +35,9 @@ Modes (the generator, vectors, model, comparison and recording format are
   every form of the subset must be executed by one of their blocks in the model. Then the
   controls: a planted `subs` carry flip (`Mutation.subsCarry`) and a planted decoder bug refusing a
   legal logical immediate (`Mutation.refuseRotatedLogicalImm`, in the model's decoder) must each be
-  reported, and exactly as their own difference; the generator's vectors for the bugged model must
-  be the recorded ones, and a generator admitting candidates through the bugged decoder
-  (`admitByDecoder`, round 1's rule) must miss the bug (`decoderAdmissionControl`). On the committed
+  reported, and exactly as their own difference (the decoder bug on exactly the recorded vectors
+  whose block executes a word it refuses), and a generator filtering through the bugged decoder (`decoderFiltered`)
+  must miss the bug on every vector it keeps (`decoderAdmissionControl`). On the committed
   recording, a fixed fixture whatever recording is replayed: hostile edits must each be refused by
   the parser with their own message (`recordingControls`), and Codex's round-2 probe (two vectors of
   seed 1, six of seed 2, with matching `seed` rows) must be refused for coverage alone
@@ -56,7 +57,7 @@ Modes (the generator, vectors, model, comparison and recording format are
   the run is reported as a mismatch).
 -/
 
-open ConcreteChecks.NativeImage.IsaConformance
+open ConcreteChecks.NativeImage.IsaGenerator ConcreteChecks.NativeImage.IsaConformance
 open Concrete.NativeImage Concrete.NativeImage.Arm64Fidelity
 open ConcreteChecks.NativeImage.Corpus (imageRoot imageNames sha256)
 open Concrete.CheckAnswer (Check fail require)
@@ -153,7 +154,8 @@ structure Schedule where
 
 /-- Parse `SEED... --count N [--fresh M] [--runner CMD] [--out FILE]`: at least one seed, each in
 canonical decimal, below `2 ^ 64` and distinct; `--count` given, in `1 .. maxCount`; each option at
-most once (tracked by name, whatever its value); `--fresh` only when `fresh` (then required, in
+most once (tracked by name, whatever its value), and each followed by a value that does not start
+with `--`; `--fresh` only when `fresh` (then required, in
 `1 .. maxCount`); `--out` only when `out`. -/
 def parseSchedule (args : List String) (fresh out : Bool) : Check Schedule := do
   let rec go : List String → List String → Schedule → Check Schedule
@@ -164,6 +166,7 @@ def parseSchedule (args : List String) (fresh out : Bool) : Check Schedule := do
         | [] => fail s!"option {a} has no value"
         | v :: rest' =>
           if seen.contains a then fail s!"{a} is given twice"
+          if v.startsWith "--" then fail s!"option {a} has no value (it is followed by {v})"
           let s ← match a with
             | "--count" => pure { s with count := ← ok (natField "--count" v) }
             | "--fresh" =>
@@ -186,25 +189,28 @@ def parseSchedule (args : List String) (fresh out : Bool) : Check Schedule := do
     fail s!"--fresh must be given, in 1..{maxCount}"
   return s
 
-/-! ## Vectors -/
-
-/-- A generated vector with its image and epilogue address. -/
-structure Generated where
-  v : Vector
-  bytes : ByteArray
-  epilogue : Nat
-
-/-- Vector `index` of `seed`, generated under the admission rule `admit`. -/
-def genWith (admit : Admit) (forms : List Form) (seed index : Nat) : Except String Generated := do
-  let v ← generate admit forms seed index
-  return ⟨v, ← v.elf forms, ← v.epilogueAt forms⟩
-
-/-- Vector `index` of `seed`: the generator's rule (`admission`) for the unmutated model. -/
-def gen (forms : List Form) (seed index : Nat) : Except String Generated :=
-  genWith (admission .none) forms seed index
-
-def Generated.model (g : Generated) (m : Mutation) : Except String ModelRun :=
-  modelRun m g.bytes (some g.epilogue)
+/-- The schedule parser's refusals, each with its own message, and one accepted schedule. -/
+def scheduleControls : Check Unit := do
+  let cases : List (String × List String × Bool × String) := [
+    ("an option followed by another option", ["1", "--count", "5", "--runner", "--out", "f"], true,
+      "option --runner has no value (it is followed by --out)"),
+    ("an option given twice", ["1", "--count", "0", "--count", "60"], false, "--count is given twice"),
+    ("a seed given twice", ["1", "1", "--count", "5"], false, "seed 1 is given twice"),
+    ("a seed with a leading zero", ["01", "--count", "5"], false, "seed `01` is not a canonical decimal number"),
+    ("`--fresh` outside `hardware`", ["1", "--count", "5", "--fresh", "5"], false,
+      "--fresh is not an option of this mode"),
+    ("a final option without a value", ["1", "--count"], false, "option --count has no value"),
+    ("no `--count`", ["1"], false, "--count must be given")]
+  for (what, args, out, expected) in cases do
+    let verdict : Except String Schedule ← (parseSchedule args false out).run
+    match verdict with
+    | .ok _ => fail s!"control: the schedule parser accepts {what}"
+    | .error e =>
+      unless e == expected || e.startsWith expected do fail s!"control: {what} is refused for another reason: {e}"
+      IO.println s!"control: refused {what}: {e}"
+  let s ← parseSchedule ["1", "2", "--count", "60", "--runner", "qemu-aarch64"] false false
+  require (s.seeds == [1, 2] && s.count == 60 && s.runner == some "qemu-aarch64")
+    "control: the schedule parser does not accept `1 2 --count 60 --runner qemu-aarch64`"
 
 def report (name : String) (diffs : List String) : IO Unit := do
   IO.eprintln s!"MISMATCH {name}"
@@ -213,19 +219,15 @@ def report (name : String) (diffs : List String) : IO Unit := do
 /-- The two model controls on vector `index` of `seed`, `g`, which the processor ran as `hw` and the
 unmutated model agrees with (`model`), tallied in `(subs caught, bug vectors)`:
 - `subsCarry` caught: the flipped model disagrees with `hw`;
-- the decoder bug (`refuseRotatedLogicalImm`, planted in the model's decoder): the generator's
-  vector for the bugged model (`admission .refuseRotatedLogicalImm`) must be `g` itself (the
-  generator does not depend on the model's decoder), and the bugged model disagrees with `hw`
-  exactly when the vector's block executes a word the bug refuses, and then only as a stuck model
+- the decoder bug (`refuseRotatedLogicalImm`, planted in the model's decoder): on the same vector
+  `g` (the generator cannot consult a decoder: `IsaGenerator`'s import closure holds none), the
+  bugged model disagrees with `hw` exactly when the vector's block executes a word the bug refuses, and then only as a stuck model
   (`model: the epilogue is not reached`, `ending: model stuck`). -/
-def controls (forms : List Form) (seed index : Nat) (g : Generated) (model : ModelRun) (hw : HwRun)
+def controls (seed index : Nat) (g : Generated) (model : ModelRun) (hw : HwRun)
     (tally : Nat × Nat) : Check (Nat × Nat) := do
   let name := vectorName seed index
   let subs := !(compareVector (← ok (g.model .subsCarry)) hw).isEmpty
-  let gb ← ok (genWith (admission .refuseRotatedLogicalImm) forms seed index)
-  unless gb.bytes == g.bytes do
-    fail s!"control: the generator's {name} for the model with the planted decoder bug differs from its {name} for the unmutated model: generation depends on the model's decoder"
-  let bug := compareVector (← ok (gb.model .refuseRotatedLogicalImm)) hw
+  let bug := compareVector (← ok (g.model .refuseRotatedLogicalImm)) hw
   let refused := model.executed.any refusedByBug
   unless bug.isEmpty != refused do
     fail s!"control: the planted decoder bug {if refused then "is not reported on" else "is reported without a refused word on"} {name}: {bug}"
@@ -270,14 +272,14 @@ def replay (forms : List Form) (rec_ : Recording) : Check Replay := do
   let mut r : Replay := {}
   for (seed, vs) in rec_.seeds do
     for (recd, i) in vs.zipIdx do
-      let g ← ok (gen forms seed i)
+      let g ← ok (generated forms seed i)
       unless recd.digest == sha256 g.bytes do
         fail s!"{recd.name}: the recorded image is not the one seed {seed} index {i} generates (generator changed: record again)"
       let mr ← ok (g.model .none)
       let diffs := compareVector mr recd.run
       r := { r with vectors := r.vectors + 1 }
       if diffs.isEmpty then
-        r := { r with tally := ← controls forms seed i g mr recd.run r.tally,
+        r := { r with tally := ← controls seed i g mr recd.run r.tally,
                       executed := addForms r.executed mr.executed }
       else
         r := { r with mismatches := r.mismatches + 1 }
@@ -294,24 +296,31 @@ def replayCovering (forms : List Form) (rec_ : Recording) : Check Replay := do
 
 /-! ## Decoder-admission and coverage controls -/
 
-/-- What the decoder-bug control tells apart: a generator admitting candidates through the decoder
-of the model under test (`admitByDecoder`, round 1's rule) hides the planted decoder bug. On the
-vectors that rule gives for the bugged model, at the seeds and counts `schedule`, the bugged
-model's run equals the unmutated model's on every vector, so no processor that agrees with the
-unmutated model would report the bug, and `controlVerdict` fails for that rule, while the
-generator's rule (`admission`) gives vectors on which the bug is reported. -/
+/-- What the decoder-bug control tells apart: a generator that filters through the decoder of the
+model under test hides the planted decoder bug. Of the generator's vectors at the seeds and counts
+`schedule`, those a decoder-filtering generator could emit (`decoderFiltered` under the bugged
+decoder) must each run in the bugged model exactly as in the unmutated one, so no processor that
+agrees with the unmutated model would report the bug on them; the filter must drop at least one
+vector (it is not vacuous) and keep at least one. The generator's own vectors expose the bug
+(`controls`, `controlVerdict`). -/
 def decoderAdmissionControl (forms : List Form) (schedule : List (Nat × Nat)) : Check Unit := do
-  let mut n := 0
+  let mut kept := 0
+  let mut dropped := 0
   for (seed, count) in schedule do
     for i in [0:count] do
-      let g ← ok (genWith (admitByDecoder .refuseRotatedLogicalImm) forms seed i)
+      let g ← ok (generated forms seed i)
+      unless ← ok (decoderFiltered .refuseRotatedLogicalImm forms g) do
+        dropped := dropped + 1
+        continue
       let some obs := (← ok (g.model .none)).observation
-        | fail s!"control: the unmutated model is stuck on {vectorName seed i} of the decoder-admitting generator"
+        | fail s!"control: the unmutated model is stuck on {vectorName seed i}"
       let diffs := compareVector (← ok (g.model .refuseRotatedLogicalImm)) obs
       unless diffs.isEmpty do
-        fail s!"control: a generator admitting through the bugged decoder still exposes the bug on {vectorName seed i} ({diffs}): the decoder-bug control does not tell the two rules apart"
-      n := n + 1
-  IO.println s!"control: a generator admitting candidates through the model's decoder (round 1's rule) gives {n} vectors on which the model with the planted decoder bug runs as the unmutated model: under that rule the bug is never reported"
+        fail s!"control: {vectorName seed i}, which a generator filtering through the bugged decoder could emit, still exposes the bug ({diffs}): the decoder-bug control does not tell the two generators apart"
+      kept := kept + 1
+  require (dropped != 0) "control: a generator filtering through the bugged decoder drops none of the vectors"
+  require (kept != 0) "control: a generator filtering through the bugged decoder keeps none of the vectors"
+  IO.println s!"control: a generator filtering through the model's decoder keeps {kept} of {kept + dropped} vectors, and on each the model with the planted decoder bug runs as the unmutated model: under such a generator the bug is never reported"
 
 /-- Codex's round-2 coverage probe, on the committed recording `text` (seeds 1 and 2): seed 1 cut
 to its first two vectors and seed 2 to its first six, the `seed` rows declaring those counts.
@@ -424,7 +433,7 @@ def record (out : String) (args : List String) : Check Unit := do
     for seed in sched.seeds do
       let mut vs : List Recorded := []
       for i in [0:sched.count] do
-        vs := vs ++ [← observed (vectorName seed i) (← ok (gen forms seed i)).bytes]
+        vs := vs ++ [← observed (vectorName seed i) (← ok (generated forms seed i)).bytes]
       seeds := seeds ++ [(seed, vs)]
     let imgs ← images.mapM fun (name, bytes) => observed name bytes
     return (⟨header, seeds, imgs⟩ : Recording)
@@ -452,7 +461,7 @@ def localMode (path : System.FilePath) : Check Unit := do
   -- The first recorded vector isolates the `subs` control: it is reported as a `C` difference and
   -- nothing else; and one flipped byte of the recorded `X0` as an `x0` difference only.
   let some (seed, r0 :: _) := rec_.seeds.head? | fail "the recording has no vectors"
-  let g ← ok (gen forms seed 0)
+  let g ← ok (generated forms seed 0)
   let flipped := compareVector (← ok (g.model .subsCarry)) r0.run
   IO.println s!"control sample (seed {seed} vector 0, `subs` carry flipped): {flipped}"
   unless !flipped.isEmpty && flipped.all (·.startsWith "C:") do
@@ -468,6 +477,7 @@ def localMode (path : System.FilePath) : Check Unit := do
   -- recording was replayed.
   let committed ← IO.FS.readFile recording
   recordingControls committed
+  scheduleControls
   coverageControl forms committed
   exclusionProbe
   require (mismatches = 0) s!"{mismatches} mismatches"
@@ -497,7 +507,7 @@ def hardware (args : List String) : Check Unit := do
       IO.println s!"seed {seed} count {n}{if seed == fresh then " (fresh)" else ""}"
       let mut vs : List Recorded := []
       for i in [0:n] do
-        let g ← ok (gen forms seed i)
+        let g ← ok (generated forms seed i)
         let hw ← p.run g.bytes
         if sched.out.isSome then vs := vs ++ [⟨vectorName seed i, sha256 g.bytes, hw⟩]
         let mr ← ok (g.model .none)
@@ -509,7 +519,7 @@ def hardware (args : List String) : Check Unit := do
           executed := addForms executed mr.executed
           if sched.seeds.head? == some seed && i < 100 then
             firstRuns := firstRuns + 1
-            tally ← controls forms seed i g mr hw tally
+            tally ← controls seed i g mr hw tally
       seeds := seeds ++ [(seed, vs)]
     let mut imgs : List Recorded := []
     for (name, bytes) in images do

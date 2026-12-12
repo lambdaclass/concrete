@@ -16,6 +16,10 @@
 #   "Vendored definitions under import fidelity"); controls vendored-definer, non-vendored-definer
 #   and stale-vendored. The census mode is unchanged: two modules realizing one vendored lemma with
 #   different bodies still fail it, so such lemmas belong in one module the others import.
+# - isolation (R-0746): the modules import_fidelity_isolated.tsv lists have no vendored module in
+#   their import closure, read from the .olean files (probe mode `isolated`); controls
+#   isolation-chain, isolation-clean, isolation-stale, isolation-model, isolation-plant and
+#   isolation-plant-import.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/gate_env.sh"
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
@@ -400,6 +404,60 @@ def exports (roots : List String) : IO UInt32 := do
         IO.println s!"{root}\t{name}"
   return 0
 
+/-- The import closure of `root` as the `.olean` files record it: each module reached, with a
+shortest import chain from `root` to it (breadth first, in each module's import order). -/
+partial def importChains (root : Name) : IO (Std.HashMap Name (List Name)) := do
+  let mut chains : Std.HashMap Name (List Name) := ({} : Std.HashMap Name (List Name)).insert root [root]
+  let mut queue : Array Name := #[root]
+  let mut next := 0
+  while h : next < queue.size do
+    let moduleName := queue[next]
+    next := next + 1
+    let (data, _) ← readModuleData (← findOLean moduleName)
+    let chain := chains[moduleName]?.getD [moduleName]
+    for i in data.imports do
+      unless chains.contains i.module do
+        chains := chains.insert i.module (chain ++ [i.module])
+        queue := queue.push i.module
+  return chains
+
+/-- Import isolation (R-0746): each row `MODULE<TAB>R-NNNN<TAB>reason` of `rules` names a project
+module whose import closure must hold no module of `forbiddenList` (one module name per line, the
+vendored model's modules in the audit). A malformed, duplicate or reasonless row, an empty rules or
+forbidden list, and a row naming no project module of this build (a stale row) are refused; so is
+every forbidden module a row's closure reaches, named with a shortest import chain. A passing run
+prints each row's module and closure size. -/
+def isolated (projectLib forbiddenList rules : String) : IO UInt32 := do
+  let forbidden := (← IO.FS.lines forbiddenList).toList
+  if forbidden.isEmpty || forbidden.any (·.isEmpty) then
+    IO.eprintln s!"the forbidden module list {forbiddenList} is empty or has an empty row"
+    return 1
+  let rows := (← IO.FS.lines rules).toList
+  if rows.isEmpty then
+    IO.eprintln s!"the isolation rules {rules} name no module"
+    return 1
+  let mut seen : NameSet := {}
+  let mut modules : Array Name := #[]
+  for line in rows do
+    let [m, item, reason] := line.splitOn "\t"
+      | do IO.eprintln s!"malformed isolation rule in {rules}: {line}"; return 1
+    if m.isEmpty || !item.startsWith "R-" || reason.trimAscii.isEmpty || seen.contains m.toName then
+      IO.eprintln s!"invalid or duplicate isolation rule in {rules}: {line}"
+      return 1
+    unless ← isProjectModule projectLib m.toName do
+      IO.eprintln s!"isolated module {m} is not a project module of this build"
+      return 1
+    seen := seen.insert m.toName
+    modules := modules.push m.toName
+  let mut status : UInt32 := 0
+  for m in modules do
+    let chains ← importChains m
+    let reached := forbidden.filterMap fun f => (f, ·) <$> chains[f.toName]?
+    for (f, chain) in reached do
+      IO.eprintln s!"isolated module {m} reaches forbidden module {f}: {" -> ".intercalate (chain.map (·.toString))}"
+    if reached.isEmpty then IO.println s!"{m}\t{chains.size}" else status := 1
+  return status
+
 public def probeMain (args : List String) : IO UInt32 := do
   initSearchPath (← findSysroot)
   match args with
@@ -411,7 +469,8 @@ public def probeMain (args : List String) : IO UInt32 := do
     let vendored := (← IO.FS.lines vendoredList).foldl (fun set line => set.insert line.toName) {}
     owners projectLib depRoot sealed vendored pins (root :: others)
   | "exports" :: root :: others => exports (root :: others)
-  | _ => throw (IO.userError "usage: census LIB DEPS SEALED EXCEPTIONS ROOT... | owners LIB DEPS SEALED VENDORED PINS ROOT... | exports ROOT...")
+  | ["isolated", projectLib, forbiddenList, rules] => isolated projectLib forbiddenList rules
+  | _ => throw (IO.userError "usage: census LIB DEPS SEALED EXCEPTIONS ROOT... | owners LIB DEPS SEALED VENDORED PINS ROOT... | exports ROOT... | isolated LIB FORBIDDEN RULES")
 LEAN
 # The probe is a `module` (for `import all`), which cannot import the non-module
 # Concrete.CheckAnswer: it is compiled once, and run through a non-module file that reports the
@@ -738,6 +797,69 @@ awk 'length($1) == 64 && NF == 2 && $2 ~ /^Arm64\/.*\.lean$/ { m = $2; sub(/\.le
   vendor/deepmind-arm64/PROVENANCE >"$work/vendored.txt"
 [ "$(wc -l <"$work/vendored.txt")" = 6 ] ||
   { echo "import fidelity: vendor/deepmind-arm64/PROVENANCE does not list 6 Lean files" >&2; exit 1; }
+# Import isolation (R-0746): each row of import_fidelity_isolated.tsv names a project module whose
+# import closure, as the .olean files record it, holds no vendored module (vendored.txt), so no
+# definition in it can name the vendored model: the differential generator cannot consult the
+# decoder of the model it tests. Controls: on disposable modules, a forbidden module two imports
+# away is refused with its chain, a clean module passes, and a stale row is refused; on the real
+# sources, the check refuses the conformance library (which runs the model), the generator with a
+# direct Arm64.decode call planted in Form.random does not elaborate, and with that call and the
+# import it needs it elaborates and is refused.
+iso_compile() {
+  bounded_tool -c lake_class -l "$work/module.log" fidelity:isolation-module \
+    bounded_run -i /dev/null 600 -- lake env bash -c '
+      export LEAN_PATH="$1:$LEAN_PATH"
+      exec lean --root="$1" -DwarningAsError=true -DautoImplicit=false -o "$1/$2.olean" "$1/$2.lean"
+    ' _ "$work" "$1" >"$work/module.log" 2>&1
+}
+mkdir -p "$work/Iso"
+printf 'prelude\nimport Init.Prelude\ndef isoForbidden : Nat := 0\n' >"$work/Iso/Forbidden.lean"
+printf 'prelude\nimport Iso.Forbidden\n' >"$work/Iso/Middle.lean"
+printf 'prelude\nimport Iso.Middle\n' >"$work/Iso/Reaches.lean"
+printf 'prelude\nimport Init.Prelude\n' >"$work/Iso/Clean.lean"
+for module in Iso/Forbidden Iso/Middle Iso/Reaches Iso/Clean; do
+  iso_compile "$module" || { cat "$work/module.log" >&2; echo "import fidelity: elaborating $module failed" >&2; exit 1; }
+done
+echo Iso.Forbidden >"$work/iso-forbidden.txt"
+printf 'Iso.Reaches\tR-0746\tcontrol\n' >"$work/iso-rules.tsv"
+expect_rejection isolation-chain "isolated module Iso.Reaches reaches forbidden module Iso.Forbidden: Iso.Reaches -> Iso.Middle -> Iso.Forbidden" \
+  isolated "$work" "$work/iso-forbidden.txt" "$work/iso-rules.tsv"
+printf 'Iso.Clean\tR-0746\tcontrol\n' >"$work/iso-clean.tsv"
+bounded_tool -c bounded_helper_class fidelity:isolation-clean \
+  bounded_run -i /dev/null 120 -- "${control_probe[@]}" isolated "$work" "$work/iso-forbidden.txt" "$work/iso-clean.tsv" >/dev/null
+echo "R-0746 control: isolation-clean"
+printf 'Iso.Absent\tR-0746\tcontrol\n' >"$work/iso-stale.tsv"
+expect_rejection isolation-stale "isolated module Iso.Absent is not a project module of this build" \
+  isolated "$work" "$work/iso-forbidden.txt" "$work/iso-stale.tsv"
+printf 'ConcreteChecks.NativeImage.IsaConformance\tR-0746\tcontrol\n' >"$work/iso-model.tsv"
+rc=0
+bounded_tool -c bounded_helper_class -l "$work/control.log" fidelity:isolation-model \
+  bounded_run -i /dev/null 120 -- "${project_probe[@]}" isolated "$project_lib" "$work/vendored.txt" "$work/iso-model.tsv" \
+  >"$work/control.log" 2>&1 || rc=$?
+if [ "$rc" != 1 ] || ! grep -q '^isolated module ConcreteChecks.NativeImage.IsaConformance reaches forbidden module Arm64.Trusted.ISA.Decode: ' "$work/control.log"; then
+  cat "$work/control.log" >&2; echo "R-0746: the conformance library's import of the vendored decoder is not refused (status $rc)" >&2; exit 1
+fi
+echo "R-0746 control: isolation-model (the conformance library reaches the vendored decoder, refused)"
+# The generator copied as Iso.Plant, its admission test extended by the vendored decoder's verdict.
+generator=ConcreteChecks/NativeImage/IsaGenerator.lean
+admit_line='    if admit f.name c then'
+[ "$(grep -cxF "$admit_line" "$generator")" = 1 ] ||
+  { echo "R-0746: Form.random's admission test is not the one line the control plants into" >&2; exit 1; }
+planted="    if admit f.name c \&\& (Arm64.decode (BitVec.ofNat 32 c)).isSome then"
+sed "s/^$admit_line\$/$planted/" "$generator" >"$work/Iso/Plant.lean"
+grep -qF '(Arm64.decode (BitVec.ofNat 32 c)).isSome' "$work/Iso/Plant.lean" ||
+  { echo "R-0746: planting the decoder call failed" >&2; exit 1; }
+rc=0; iso_compile Iso/Plant || rc=$?
+if [ "$rc" = 0 ] || ! grep -q "Unknown identifier .Arm64.decode.\|unknown identifier .Arm64.decode." "$work/module.log"; then
+  cat "$work/module.log" >&2; echo "R-0746: the generator with a direct Arm64.decode call elaborates without the vendored import (status $rc)" >&2; exit 1
+fi
+echo "R-0746 control: isolation-plant (Form.random calling Arm64.decode does not elaborate in the generator)"
+{ echo 'import Arm64.Trusted.ISA.Decode'; cat "$work/Iso/Plant.lean"; } >"$work/Iso/PlantImport.lean"
+iso_compile Iso/PlantImport || { cat "$work/module.log" >&2; echo "import fidelity: elaborating Iso/PlantImport failed" >&2; exit 1; }
+printf 'Iso.PlantImport\tR-0746\tcontrol\n' >"$work/iso-plant.tsv"
+expect_rejection isolation-plant-import "isolated module Iso.PlantImport reaches forbidden module Arm64.Trusted.ISA.Decode: Iso.PlantImport -> Arm64.Trusted.ISA.Decode
+isolated module Iso.PlantImport reaches forbidden module Arm64.Trusted.ISA.Syntax: Iso.PlantImport -> Arm64.Trusted.ISA.Decode -> Arm64.Trusted.ISA.Syntax" \
+  isolated "$work" "$work/vendored.txt" "$work/iso-plant.tsv"
 # The audit: the census and the owners check over every root, each read from the project library.
 audit() {
   bounded_tool -c bounded_helper_class fidelity:census \
@@ -750,6 +872,10 @@ audit() {
     "$work/vendored.txt" "$pins" "${roots[@]}" >"$work/owners.log"
   read -r checked sealed_pairs sealed_private own_definition matcher_support package_owned vendored_realized <"$work/owners.log"
   echo "ok   import fidelity (ISS-0085): each of the $checked equation lemmas of project definitions exported outside their definer (public, or private to the definer) is exported by its owner alone, except the $((sealed_pairs + sealed_private)) reseal items pinned in $pins ($sealed_pairs exported by one sealed module for another, $sealed_private private to a sealed definer); every equation lemma of a pinned-package definition is exported by its definer alone ($package_owned there); names private to their exporter are its own definitions' ($own_definition) or per-module matcher equations and splitters of another module's matcher ($matcher_support); $vendored_realized equation lemmas of vendored definitions (vendor/deepmind-arm64/PROVENANCE) are realized outside their definer, as the coordinator default allows"
+  isolation=scripts/checks/compiler/import_fidelity_isolated.tsv
+  bounded_tool -c bounded_helper_class fidelity:isolation \
+    bounded_run -i /dev/null 120 -- "${project_probe[@]}" isolated "$project_lib" "$work/vendored.txt" "$isolation" >"$work/isolation.log"
+  echo "ok   import isolation (R-0746): no module of the vendored model (vendor/deepmind-arm64/PROVENANCE) is in the import closure of the $(wc -l <"$work/isolation.log") modules of $isolation ($(awk -F"\t" '{ printf "%s%s: %s modules", sep, $1, $2; sep = "; " }' "$work/isolation.log"))"
 }
 audit
 # Control: LCB's executable root is also a module named `Main`. Built after the audit (this gate
