@@ -237,9 +237,10 @@ bounds for every layout and every rule or row list, at every element the access 
 `factChecks_bound` for every element of the fact addresses its `Array.map` iterates over, and
 `cellChecks_bound` for every element of `List.range l.n` its outer `List.flatMap` iterates over.
 Each statement is the bound obligation the front-end fallback ban
-(`ConcreteChecks.FrontendFallback.obligations`) generates from the sealed definition itself; the
-ban admits exactly those two calls by citing these theorems
-(`ConcreteChecks.FrontendFallback.boundedAccesses`). -/
+(`ConcreteChecks.FrontendFallback.obligations`) generates from the sealed definition itself. The
+ban's one exception (`ConcreteChecks.FrontendFallback.sealedAccesses`) covers exactly the compiled
+declarations making those two calls, pinned by the SHA-256 of their IR, and cites these theorems;
+the next reseal rewrites both reads as proof-carrying accesses and deletes it. -/
 
 theorem groupByAddress_size {α : Type} (key : α → Nat) (size : Nat) (items : List α) :
     (ConcreteSpec.GrammarVerification.groupByAddress key size items).size = size := by

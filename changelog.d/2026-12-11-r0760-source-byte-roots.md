@@ -29,25 +29,24 @@ loads. A loaded input is then refused by the lexer with its registered lexical j
 lexes. A lexed input is then parsed by the slice grammar, or refused by the parser with a cited
 cause located at the parser's span. `ConcreteChecks.FrontendFallback` checks the compiled code of
 the loading, lexer, parser and surface decoder. It walks their compiled IR closure, closed values
-included, and refuses every calling edge to a panic (`panic!`, `unreachable!`, a `!` accessor). It
-then walks the kernel values of the project definitions that code is compiled from, which also
-reaches `@[inline]` and zero-argument helpers, and refuses any one that returns `default`; a
-definition counts as project code by the module that declares it, so a private or root-level one is
-walked too. Planted controls cover each case. Two calls are admitted, by name: the sealed table
-verifier's `groups[a]!` in `factChecks` and `groups[n]!` in `Layout.cellChecks`, which the parser's
-table verification runs. The check generates each access's bound obligation from the sealed
-definition itself: for all its parameters and every binder enclosing the access, the index is below
-the array's size, where the parameter of a `List.map`, `List.flatMap` or `Array.map` comes with the
-hypothesis that it is an element of the iterated collection. `Concrete.Driver.factChecks_bound` and
-`cellChecks_bound` state exactly those obligations, so each index is in bounds at every evaluation
-of that access; an equation, an alias of the same read, an extra hypothesis, `False` or one
-input cannot stand in for them. Each admission names the exact compiled declarations making the call and refuses code
-that enters them through a specialization the compiler shares with another definition. That each
-named call is the bounded access itself follows by elimination: the site's compiled code is its
-value (no `@[implemented_by]`, `@[csimp]` or `@[extern]` replacement), and the site's whole kernel
-closure (every definition its value names, of any module, with their compiled replacements) has no
-other `!` access, so no inlined or specialized helper brings another one. It has controls for every
-condition it checks, the round-3 and round-4 reviews' probes among them.
+included, and refuses every calling edge to a panic (`panic!`, `unreachable!`, a `!` accessor). The
+rule is structural: the IR already contains inlined helpers and instance methods, `@[specialize]`
+copies, `partial` definitions' compiled bodies and `@[implemented_by]` and `@[csimp]` replacements,
+and no bound proof allows a call. It then walks the kernel values of the project definitions that
+code is compiled from, which also reaches `@[inline]` and zero-argument helpers, and refuses any one
+that returns `default`; a definition counts as project code by the module that declares it, so a
+private or root-level one is walked too. Planted controls cover each case, and the reviews' probes
+against earlier admissions (an unguarded read, `@[inline]`, `@[specialize]` and
+`partial` helpers, a `GetElem?` instance whose `getElem!` reads another array) are each refused.
+One exception remains, a finding for the next reseal, which the trusted base names under
+`P_lean_compiler`: the sealed table verifier's `groups[a]!` in `factChecks` and `groups[n]!` in
+`Layout.cellChecks`, which the parser's table verification runs and which cannot be rewritten
+without a sealed edit. It covers exactly the three compiled declarations making those calls, each
+pinned by the SHA-256 of its printed IR, and only sites in modules the stage-interface manifest
+seals. The check generates each access's bound obligation from the sealed definition itself, and
+`Concrete.Driver.factChecks_bound` and `cellChecks_bound` state exactly those obligations, so each
+index is in bounds at every evaluation of that access. That the one call in each pinned declaration
+is that access is read off the pinned IR, not derived.
 
 The theorem-chain gate registers the byte roots (`ChainEntry.bytes`). It compares each one with a
 contract it writes itself over the bytes the CLI reads. It requires `selectBuild`, and each of

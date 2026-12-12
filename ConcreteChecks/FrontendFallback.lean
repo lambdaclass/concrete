@@ -3,6 +3,7 @@ import Lean.Compiler.IR.CompilerM
 import Lean.Compiler.ImplementedByAttr
 import Lean.Compiler.CSimpAttr
 import Concrete.Driver.BytesFront
+import Concrete.Native.Policy
 
 /-!
 # The front-end fallback ban (R-0760)
@@ -36,38 +37,44 @@ Proofs are erased from compiled code; theorems are not walked. The compiler's ow
 IR instruction (emitted for branches a `False.elim` closes) is not a panic of the source and is not
 banned.
 
-Two admitted accesses (`boundedAccesses`), a finding: the registered parser's table carries its
-verification (`ConcreteSpec.StageGrammar.earlyVerification`), which runs the sealed table
-verifier (`ConcreteSpec/Spec/TableVerifier.lean`; removing a `!` needs an edit of the sealed
-file). Its `factChecks` reads `groups[a]!` and its `Layout.cellChecks` reads `groups[n]!`. Each
-admission names the exact IR declarations compiled from that definition that make the call (one
+The rule is structural: no reached compiled declaration calls a panic or a `!` accessor, whatever
+source it was compiled from. The IR is what the compiler produced, so it already contains every
+`@[inline]` helper and instance method inlined into its caller (an instance's `getElem!` included),
+every `@[specialize]` copy (named `g._at_.f.spec_n` and walked as a declaration), the compiled body
+of a `partial` definition (its `_unsafe_rec` code, under the definition's own name), and the
+`@[implemented_by]` and `@[csimp]` replacements; no kernel value is consulted to decide whether a
+call is allowed, and no bound proof can allow one. Every calling edge of a panic is refused, with
+one exception.
+
+**The exception** (`sealedAccesses`), a finding of R-0760 for the next reseal: the registered
+parser's table carries its verification (`ConcreteSpec.StageGrammar.earlyVerification`), which
+runs the sealed table verifier (`ConcreteSpec/Spec/TableVerifier.lean`; rewriting a `!` read needs
+an edit of the sealed file). Its `factChecks` reads `groups[a]!` and its `Layout.cellChecks` reads
+`groups[n]!`; these are the only two `!` reads the roots reach. The exception names, for each
+read, the exact IR declarations compiled from that definition that make the call (one
 specialization of `Array.mapMUnsafe.map` at `factChecks`; two of `List.flatMapTR.go` at
-`cellChecks`), the callee (`Array.get!InternalBorrowed`), and a theorem
+`cellChecks`), each with the SHA-256 of its printed IR, so the exception covers exactly that
+compiled code: a changed toolchain, inlined helper or sealed source changes the digest and fails
+the check. It also names the callee (`Array.get!InternalBorrowed`) and a theorem
 (`Concrete.Driver.factChecks_bound`, `Concrete.Driver.cellChecks_bound`) whose statement is the
 access's bound obligation, which the check generates from the definition itself (`obligations`):
 for all of the definition's parameters and every binder enclosing the access, the index is valid
 for the collection (for an array, below its size), where a binder that is the function parameter
 of `List.map`, `List.flatMap` or `Array.map` comes with the hypothesis that it is an element of
-the iterated collection and no other binder comes with any. So the theorem states the bound at
-every evaluation of the site's access that `iterations`' reading covers, and no equation, alias,
-hypothesis or single instance can stand in for it. That a named declaration's one call is that
-access is established by elimination: the site's compiled code is its value (no
-`@[implemented_by]`, `@[csimp]` replacement or `@[extern]` on the site), and the site's kernel
-closure (`siteAccesses`: every definition of any module its value names, transitively, with their
-`@[implemented_by]` implementations and `@[csimp]` replacements, theorems excluded) has no `!`
-access but that one, so no `@[inline]` helper or library function the compiler inlines or
-specializes into a declaration compiled from the site brings another. The check trusts that the
-compiler builds a site's declarations from that closure only (the compiler's built-in native
-implementations aside, whose panicking accessors carry a `!` in their names). Every other calling
-edge of a panic stays refused. The check fails if a named call is not reached, if a named
-declaration does not call the callee exactly once or is not compiled from the definition, if other
-code enters code compiled from the definition that reaches a named declaration other than through
-the definition's own declarations (a specialization the compiler shares with another definition,
-which would run the access on that definition's arguments), if the definition is compiled from
-other code than its value, if the definition has other than one `getElem!` access or its kernel
-closure any other `!` access, or if the theorem does not state that obligation. The production
-bounds' axioms are pinned with every `Concrete` theorem's (`scripts/proofs/axioms.sh`). Nothing
-else is exempt; closed values are walked like any declaration.
+the iterated collection and no other binder comes with any. The check fails (`checkException`) if
+the site is not a definition of a module the stage-interface manifest seals, if a named call is
+not reached, if a named declaration does not call the callee exactly once, is not compiled from
+the definition or is not its pinned compiled code, if other code enters code compiled from the
+definition that reaches a named declaration other than through the definition's own declarations
+(a specialization the compiler shares with another definition, which would run the access on that
+definition's arguments), if the definition is compiled from other code than its value, if it has
+other than one `getElem!` access, or if the theorem does not state that obligation. What the check
+does not establish, and the trusted base names under `P_lean_compiler`: that the one call in each
+pinned declaration is the sealed read the theorem bounds. That is read off the pinned IR
+(`Array.get!InternalBorrowed` applied to `groups` and the iterated index), not derived. The
+production bounds' axioms are pinned with every `Concrete` theorem's (`scripts/proofs/axioms.sh`).
+The manifest is read when this module is elaborated (`include_str`); Lake does not track it as an
+input, so a manifest change is seen by a fresh build of this module.
 
 Outside the roots: the diagnostic renderer (`Concrete.Refusal.render`) and the driver's refusal
 conversion (`Concrete.Driver.Failure.toRefusal`) reach panics inside the Lean core's
@@ -77,22 +84,23 @@ the R-0760 record names them as findings.
 Controls (`#guard_msgs` below): a definition with `panic!`, one with `unreachable!`, one with
 `xs[i]!`, one returning `default` in an impossible branch, one calling an `@[inline]` helper that
 returns `default`, one using a zero-argument constant that is `default`, and one using a closed
-out-of-bounds read are each refused, naming the path; a total definition passes. Two admissions
-pass: an access at a bound the definition's callers prove (a parameter) and an access at each
-element of the list a `List.map` iterates over. The exception's conditions (a caller named,
-reached, called once, compiled from its definition, not entered through a shared specialization,
-the definition compiled from its value (one control each for `@[implemented_by]` and
-`@[csimp]`; an `@[extern]` site has none), no other `!` access in its kernel closure, a theorem,
-stating the access's obligation) each refuse a planted exception violating only that one. The
-kernel-closure condition's controls are the round-4 review's probe: an `@[inline]` helper's
-unchecked `xs[0]!` inlined into the site's own declaration, which the admission would cover with
-the bound of the site's iteration; and the same through a `@[specialize]` helper's copy
-specialized at the site. The obligation condition's controls include the round-3 reviews' probes:
-an equation of an unguarded access under a hypothesis its callers never prove, the bound under
-such a hypothesis, a reflexive equation, an equation under `False`, an equation at the one input
-where the read is out of bounds, an equation to another definition doing the same unchecked read,
-and an equation whose right side writes the fallback value out; and a true bound of another list
-than the one the access iterates over.
+out-of-bounds read are each refused, naming the path; a total definition passes. The reviews'
+probes are each refused by the rule: round 3's unguarded read, round 4's `@[inline]` and
+`@[specialize]` helpers, and round 5's `partial` helper (also alone, where the read is only in
+its compiled code) and custom `GetElem?` instance whose `getElem!` reads another array. Round 4's
+`@[inline]` probe and round 5's instance probe, proposed as exceptions meeting every other
+condition, are refused because their sites are not sealed. The other conditions' controls count
+this module as sealed: two exceptions pass (an access at a bound the definition's callers prove,
+and an access at each element of the list a `List.map` iterates over), and a caller named,
+reached, called once, compiled from its definition, its pinned code, not entered through a shared
+specialization, the definition compiled from its value (one control each for `@[implemented_by]`
+and `@[csimp]`; an `@[extern]` site has none), a theorem, stating the access's obligation, each
+refuse a planted exception violating only that one. The obligation condition's controls include
+the round-3 reviews' probes: an equation of an unguarded access under a hypothesis its callers
+never prove, the bound under such a hypothesis, a reflexive equation, an equation under `False`, an
+equation at the one input where the read is out of bounds, an equation to another definition doing
+the same unchecked read, and an equation whose right side writes the fallback value out; and a
+true bound of another list than the one the access iterates over.
 -/
 
 open Lean Elab Command
@@ -108,34 +116,58 @@ def roots : List Name :=
    ``ConcreteSpec.StageGrammar.sliceParser, ``Concrete.Elab.surfaceProgram,
    ``Concrete.Parse.parseForDriver]
 
-/-- One admitted `!` access: the kernel definition it is written in (`site`), the accessor its
-compiled code calls (`callee`), the IR declarations compiled from `site` that make that call
-(`callers`: the compiler can copy one source access into several specializations), and the theorem
-(`bound`) stating the access's bound obligation (`obligations`), so the access never takes its
-fallback. -/
-structure BoundedAccess where
-  callers : List Name
-  callee : Name
+/-- A compiled declaration an exception covers: its IR name and the SHA-256, in lowercase hex, of
+its printed IR (`toString` of its `Lean.IR.Decl`), which fixes its whole compiled body. -/
+structure PinnedCaller where
+  name : Name
+  digest : String
+
+/-- The exception for one `!` access of the sealed table verifier, which cannot be rewritten
+without a sealed edit: the sealed definition it is written in (`site`), the accessor its compiled
+code calls (`callee`), the IR declarations compiled from `site` that make that call, each pinned to
+its compiled body (`callers`: the compiler copies one source access into several
+specializations), and the theorem (`bound`) stating the access's bound obligation
+(`obligations`). -/
+structure SealedAccess where
   site : Name
+  callee : Name
+  callers : List PinnedCaller
   bound : Name
 
-/-- The admitted accesses, a finding of R-0760: the sealed table verifier's two `!` reads, which
-the registered parser's table verification runs: `groups[a]!` in `factChecks` (in bounds by
-`Concrete.Driver.factChecks_bound`) and `groups[n]!` in `Layout.cellChecks` (in bounds by
-`Concrete.Driver.cellChecks_bound`, compiled into two specializations of `List.flatMapTR.go`). -/
-def boundedAccesses : List BoundedAccess :=
+/-- The front end's one exception, a finding of R-0760 for the next reseal: the sealed table
+verifier's (`ConcreteSpec/Spec/TableVerifier.lean`) two `!` reads, which the registered parser's
+table verification runs. `groups[a]!` in `factChecks` is compiled into one specialization of
+`Array.mapMUnsafe.map` (in bounds by `Concrete.Driver.factChecks_bound`); `groups[n]!` in
+`Layout.cellChecks` into two of `List.flatMapTR.go` (in bounds by
+`Concrete.Driver.cellChecks_bound`). The trusted base names it under `P_lean_compiler`. The next
+reseal rewrites both reads as `groups[a]'h` and deletes this list. -/
+def sealedAccesses : List SealedAccess :=
   let cells := Name.mkNum `_private.Init.Data.List.Impl 0 ++
     `List.flatMapTR.go._at_.ConcreteSpec.GrammarVerification.Layout.cellChecks.spec_2
-  [{ callers := [Name.mkNum `_private.Init.Data.Array.Basic 0 ++
-       `Array.mapMUnsafe.map._at_.ConcreteSpec.GrammarVerification.factChecks.spec_2]
+  [{ site := ``ConcreteSpec.GrammarVerification.factChecks
      callee := `Array.get!InternalBorrowed
-     site := ``ConcreteSpec.GrammarVerification.factChecks
+     callers := [⟨Name.mkNum `_private.Init.Data.Array.Basic 0 ++
+       `Array.mapMUnsafe.map._at_.ConcreteSpec.GrammarVerification.factChecks.spec_2,
+       "6530d1bc4614f82dd2659977cf811185ccf9c1592923a8f5c8ebbd388f0b9f6b"⟩]
      bound := ``Concrete.Driver.factChecks_bound },
-   { callers := [cells, Name.mkNum `_private.Init.Data.List.Impl 0 ++ `List.flatMapTR.go._at_ ++
-       cells ++ `spec_2]
+   { site := ``ConcreteSpec.GrammarVerification.Layout.cellChecks
      callee := `Array.get!InternalBorrowed
-     site := ``ConcreteSpec.GrammarVerification.Layout.cellChecks
+     callers := [⟨cells, "3d05b1e5924077a3003480f2dcc72d1a2cd8dd2773661c1bbd1ff05d7655093d"⟩,
+       ⟨Name.mkNum `_private.Init.Data.List.Impl 0 ++ `List.flatMapTR.go._at_ ++ cells ++ `spec_2,
+        "487f587824a600c2106d4d61d6537bd82cb598c9e537fb268ded0384533d8444"⟩]
      bound := ``Concrete.Driver.cellChecks_bound }]
+
+/-- The modules of the sealed sources: the Lean files the stage-interface manifest
+(`scripts/checks/lib/stage_interfaces.sha256`, read when this module is elaborated) lists, one
+`<digest>  <path>` line each, `ConcreteSpec/Spec/TableVerifier.lean` read as
+`ConcreteSpec.Spec.TableVerifier`. `scripts/checks/stage_interfaces.sh` checks each file's
+digest. -/
+def sealedModules : List Name :=
+  (include_str "../scripts/checks/lib/stage_interfaces.sha256").splitOn "\n" |>.filterMap fun line =>
+    match line.splitOn "  " with
+    | [_, path] => if path.endsWith ".lean" then
+        some ((path.dropEnd 5).toString.splitOn "/" |>.foldl Name.mkStr .anonymous) else none
+    | _ => none
 
 /-- The panic functions: a call to one, or to a specialization of one (`panic._at_.f.spec_n`). -/
 def panicRoots : List Name :=
@@ -311,81 +343,41 @@ partial def obligations (args : Array Expr) (e : Expr) (binders : Array (Expr ×
   | .mdata _ b | .proj _ _ b => obligations args b binders acc
   | _ => return acc
 
-/-- The `!` accesses of an expression and the constants it names otherwise. An access is a
-`getElem!` application (`coll[i]!`; of its arguments only the collection and the index are walked,
-not the instance implementing it) or a named panic or `!` accessor (`isPanic`), which is not
-walked into either. -/
-partial def accessesIn (e : Expr) (st : Array String × Array Name) : Array String × Array Name :=
-  match e with
-  | .app .. =>
-    let xs := e.getAppArgs
-    if e.isAppOfArity ``GetElem?.getElem! 8 then
-      accessesIn xs[7]! (accessesIn xs[6]! (st.1.push "getElem!", st.2))
-    else xs.foldl (fun st a => accessesIn a st) (accessesIn e.getAppFn st)
-  | .const c _ => if isPanic c then (st.1.push c.toString, st.2) else (st.1, st.2.push c)
-  | .lam _ t b _ | .forallE _ t b _ => accessesIn b (accessesIn t st)
-  | .letE _ t v b _ => accessesIn b (accessesIn v (accessesIn t st))
-  | .mdata _ b | .proj _ _ b => accessesIn b st
-  | _ => st
-
-/-- The `!` accesses (`accessesIn`) in the kernel closure of `site`, each with the definition
-written in: every definition, of any module, that `site`'s value names, transitively, including
-`@[inline]` helpers and the Lean core's definitions, together with the code that replaces one in
-compiled code (its `@[implemented_by]` implementation, its `@[csimp]` replacement). Theorems are
-not walked. This is the code the compiler can inline or specialize into a declaration compiled
-from `site`; an `@[extern]` function's native code is not walked (one that panics carries a `!`
-in its name). The walk over-approximates: a `getElem!` in a type counts, and so does an instance
-that implements one wherever it is named (a site that also reads `xs[i]?` names the array's
-`GetElem?` instance, whose `getElem!` field calls `Array.get!Internal`), so such a site is
-refused. -/
-def siteAccesses (env : Environment) (site : Name) : Array (Name × String) := Id.run do
-  let csimp := (Compiler.CSimp.ext.getState env).map
-  let mut seen : NameSet := ({} : NameSet).insert site
-  let mut queue := #[site]
-  let mut found : Array (Name × String) := #[]
-  let mut i := 0
-  while h : i < queue.size do
-    let k := queue[i]
-    i := i + 1
-    let some info := env.find? k | continue
-    if info matches .thmInfo _ then continue
-    let (accesses, named) := match info.value? (allowOpaque := true) with
-      | some v => accessesIn v (#[], #[])
-      | none => (#[], #[])
-    found := found ++ accesses.map (k, ·)
-    let replaced := (Compiler.getImplementedBy? env k).toArray ++
-      ((csimp.find? k).map (·.toDeclName)).toArray
-    for c in replaced ++ named do
-      unless seen.contains c do
-        seen := seen.insert c
-        queue := queue.push c
-  return found
+/-- The SHA-256, in lowercase hex, of an IR declaration's printed body. -/
+def irDigest (env : Environment) (n : Name) : Option String :=
+  (IR.findEnvDecl env n).bind fun d => Concrete.NativePolicy.hexDigest (toString d).toUTF8
 
 open Meta in
-/-- The conditions on an admitted access: its named callers are reached, each calls the callee
-once and is compiled from the site, and code compiled from the site that reaches a named caller is
-entered from other code only through the site's own declarations; the site's compiled code is its
-value (no `@[implemented_by]`, `@[csimp]` replacement or `@[extern]`); the site's definition has
-exactly one `getElem!` access and its kernel closure (`siteAccesses`) no other `!` access, so the
-one call each named caller makes is that access, not one a helper or a library function inlined or
-specialized into it; and the bound is a theorem whose statement is that access's bound obligation
-(`obligations`), generated here from the site's own definition. The production bounds are theorems
-of `Concrete`, whose axioms `scripts/proofs/axioms.sh` pins to the standard three. -/
-def checkAccess (nodes : Array Name) (a : BoundedAccess) : MetaM (Except String Unit) := do
+/-- The conditions on an exception: its site is a definition of a sealed module (`sealed`); its
+named callers are reached, each calls the callee once, is compiled from the site and has exactly
+its pinned compiled body; code compiled from the site that reaches a named caller is entered from
+other code only through the site's own declarations; the site's compiled code is its value (no
+`@[implemented_by]`, `@[csimp]` replacement or `@[extern]`); and the bound is a theorem whose
+statement is the bound obligation (`obligations`) of the site's one `getElem!` access, generated
+here from the site's own definition. The production bounds are theorems of `Concrete`, whose
+axioms `scripts/proofs/axioms.sh` pins to the standard three. -/
+def checkException (sealed : List Name) (nodes : Array Name) (a : SealedAccess) :
+    MetaM (Except String Unit) := do
   let env ← getEnv
-  if a.callers.isEmpty then return .error s!"the admitted access in {a.site} names no caller"
-  for caller in a.callers do
+  unless sealed.contains (moduleOf env a.site) do
+    return .error s!"the exception's site {a.site} is not in a sealed module"
+  if a.callers.isEmpty then return .error s!"the exception for {a.site} names no caller"
+  for ⟨caller, digest⟩ in a.callers do
     unless nodes.contains caller do
-      return .error s!"the admitted call {caller} → {a.callee} is not reached"
+      return .error s!"the excepted call {caller} → {a.callee} is not reached"
     let n := (callsOf env caller).filter (· == a.callee) |>.size
     unless n == 1 do
-      return .error s!"the admitted caller {caller} calls {a.callee} {n} times, not once"
+      return .error s!"the excepted caller {caller} calls {a.callee} {n} times, not once"
     unless mentions caller a.site do
-      return .error s!"the admitted caller {caller} is not compiled from {a.site}"
-  -- Code compiled from the site that reaches an admitted caller is entered from other code only
+      return .error s!"the excepted caller {caller} is not compiled from {a.site}"
+    let actual := irDigest env caller
+    unless actual == some digest do
+      return .error s!"the excepted caller {caller} is not its pinned compiled code: \
+        SHA-256 {actual.getD "none"}"
+  -- Code compiled from the site that reaches an excepted caller is entered from other code only
   -- through the site's own declarations, never directly into a specialization the compiler
   -- shares with another definition (which would run the access on that definition's arguments).
-  let mut reaching : NameSet := a.callers.foldl (·.insert ·) {}
+  let mut reaching : NameSet := a.callers.foldl (·.insert ·.name) {}
   let mut grew := true
   while grew do
     grew := false
@@ -399,40 +391,37 @@ def checkAccess (nodes : Array Name) (a : BoundedAccess) : MetaM (Except String 
         if reaching.contains n && mentions n a.site && kernelOf env n != some a.site then
           return .error s!"{m} enters {n}, compiled from {a.site}, other than through {a.site}"
   let some (.defnInfo site) := env.find? a.site
-    | return .error s!"the admitted access's site {a.site} is not a definition"
+    | return .error s!"the exception's site {a.site} is not a definition"
   if (Compiler.getImplementedBy? env a.site).isSome ||
       (Compiler.CSimp.ext.getState env).map.contains a.site || isExtern env a.site then
-    return .error s!"the admitted access's site {a.site} is compiled from other code than its value"
+    return .error s!"the exception's site {a.site} is compiled from other code than its value"
   let found ← lambdaTelescope site.value fun args body => obligations args body #[] #[]
   let #[obligation] := found
     | return .error s!"{a.site} has {found.size} getElem! accesses, not one"
-  let accesses := siteAccesses env a.site
-  unless accesses.size == 1 do
-    let others := accesses.erase (a.site, "getElem!")
-    return .error s!"{a.site} reaches other ! accesses than its own: \
-      {others.toList.map fun (k, x) => s!"{x} in {k}"}"
   let some (.thmInfo t) := env.find? a.bound
-    | return .error s!"the admitted access's bound {a.bound} is not a theorem"
+    | return .error s!"the exception's bound {a.bound} is not a theorem"
   unless ← isDefEq t.type obligation do
     return .error s!"the bound {a.bound} does not state the bound of the access in {a.site}: \
       {← ppExpr obligation}"
   return .ok ()
 
-/-- The check: no panic and no written default fallback in the compiled closure of `start`,
-except the `admitted` accesses. -/
+/-- The check: no panic and no written default fallback in the compiled closure of `start`; the
+only panic calls allowed are those of the `exceptions`, each a sealed module's (`sealed`) access
+meeting `checkException`. -/
 def check (start : List Name) (project : Environment → Name → Bool := isProject)
-    (admitted : List BoundedAccess := []) : CoreM Unit := do
+    (exceptions : List SealedAccess := []) (sealed : List Name := sealedModules) :
+    CoreM Unit := do
   let env ← getEnv
   let fail (e : String) : CoreM Unit := throwError "front-end fallback ban: {e}"
   let (nodes, parent) ← match closure env start with
     | .ok r => pure r
     | .error e => throwError "front-end fallback ban: {e}"
-  for a in admitted do
-    if let .error e ← (checkAccess nodes a).run' then fail e
+  for a in exceptions do
+    if let .error e ← (checkException sealed nodes a).run' then fail e
   let route (n : Name) : String := " → ".intercalate ((pathTo parent n).map toString)
   for n in nodes do
     for c in callsOf env n do
-      if isPanic c && !admitted.any (fun a => a.callers.contains n && a.callee == c) then
+      if isPanic c && !exceptions.any (fun a => a.callers.any (·.name == n) && a.callee == c) then
         fail s!"a panic is reachable: {route n} → {c}"
   let seeds := start.toArray ++ (nodes.filterMap fun n =>
     (kernelOf env n).filter fun k => project env k && !start.contains k)
@@ -459,9 +448,9 @@ elab "#frontend_fallback_ban " "[" names:ident,* "]" : command => do
   let names ← names.getElems.toList.mapM fun n => liftCoreM (realizeGlobalConstNoOverloadWithInfo n.raw)
   liftCoreM (check names controlProject)
 
-/-- The production front end, with its admitted accesses. -/
+/-- The production front end, with the sealed table verifier's exception. -/
 elab "#frontend_fallback_ban_production" : command =>
-  liftCoreM (check roots (admitted := boundedAccesses))
+  liftCoreM (check roots (exceptions := sealedAccesses))
 
 #frontend_fallback_ban_production
 
@@ -544,16 +533,116 @@ namespace ConcreteChecks.FrontendFallback
 
 #frontend_fallback_ban [total]
 
-/-! The admitted-access conditions. `plantedBounded` reads `xs[i]!` at a bound its callers prove
-(its parameter `_h`), and `plantedBounded_bound` states that access's obligation; `iterBounded`
-reads `xs[i]!` at each `i` of `List.range xs.size`, and `iterBounded_bound` states its
-obligation. Each refused admission below violates exactly one condition of `checkAccess`; the
-round-3 reviews' probes are among them, each against `plantedIndex`'s unguarded `xs[0]!` or
-`unguarded`'s `xs[i]!`, with every condition on the compiled calls met. -/
+/-! ### The reviews' probes
+
+Each probe below made an earlier round's admission cover an unchecked `!` read with another read's
+bound. Under the rule every one is refused at its first reached call of a `!` accessor, without
+any bound being consulted: round 3's unguarded read (`unguarded`, beside `plantedIndex` above),
+round 4's `@[inline]` and `@[specialize]` helpers, and round 5's `partial` helper, whose compiled
+code is its `_unsafe_rec` body, and custom `GetElem?` instance, whose `getElem!` method reads
+another array. -/
+
+/-- An access at an index nothing bounds. -/
+def unguarded (xs : Array Nat) (i : Nat) : Nat := xs[i]! + 1
+
+@[inline] def inlinedHelper (xs : Array Nat) : Nat := xs[0]!
+
+def inlinedSite (xs : Array Nat) : List Nat :=
+  (List.range xs.size).map (fun i => xs[i]! + 7) ++ [inlinedHelper xs]
+
+theorem inlinedSite_bound (xs : Array Nat) : ∀ i, i ∈ List.range xs.size → i < xs.size :=
+  fun _ h => List.mem_range.mp h
+
+@[specialize] def specializedHelper (f : Nat → Nat) (xs : Array Nat) : Nat := f xs[0]!
+
+def specializedSite (xs : Array Nat) : List Nat :=
+  (List.range xs.size).map (fun i => xs[i]! + 9) ++ [specializedHelper (· * 3) xs]
+
+@[specialize] partial def partialHelper (f : Nat → Nat) (xs : Array Nat) (n : Nat) : Nat :=
+  if n = 0 then f xs[0]! else partialHelper f xs (n - 1)
+
+def partialSite (xs : Array Nat) : List Nat :=
+  (List.range xs.size).map (fun i => xs[i]! + 11) ++ [partialHelper (· * 3) xs 2]
+
+/-- `partialHelper` alone: the read is in its compiled (`_unsafe_rec`) code only. -/
+def partialOnly (xs : Array Nat) : Nat := partialHelper (· * 3) xs 2
+
+structure Box where
+  data : Array Nat
+  other : Array Nat
+
+instance : GetElem? Box Nat Nat (fun _ _ => True) where
+  getElem b i _ := b.data.getD i 0
+  getElem? b i := some (b.data.getD i 0)
+  getElem! b i := b.other[i]!
+
+def boxSite (b : Box) (i : Nat) : Nat := b[i]! + 1
+
+theorem boxSite_bound (_b : Box) (_i : Nat) : True := trivial
+
+/-- error: front-end fallback ban: a panic is reachable: ConcreteChecks.FrontendFallback.unguarded → Array.get!InternalBorrowed -/
+#guard_msgs in
+#frontend_fallback_ban [unguarded]
+
+/-- error: front-end fallback ban: a panic is reachable: ConcreteChecks.FrontendFallback.inlinedSite → Array.get!InternalBorrowed -/
+#guard_msgs in
+#frontend_fallback_ban [inlinedSite]
+
+/-- error: front-end fallback ban: a panic is reachable: ConcreteChecks.FrontendFallback.specializedSite → List.mapTR.loop._at_.ConcreteChecks.FrontendFallback.specializedSite.spec_0 → Array.get!InternalBorrowed -/
+#guard_msgs in
+#frontend_fallback_ban [specializedSite]
+
+/-- error: front-end fallback ban: a panic is reachable: ConcreteChecks.FrontendFallback.partialSite → List.mapTR.loop._at_.ConcreteChecks.FrontendFallback.partialSite.spec_0 → Array.get!InternalBorrowed -/
+#guard_msgs in
+#frontend_fallback_ban [partialSite]
+
+/-- error: front-end fallback ban: a panic is reachable: ConcreteChecks.FrontendFallback.partialOnly → ConcreteChecks.FrontendFallback.partialHelper._at_.ConcreteChecks.FrontendFallback.partialSite.spec_1 → Array.get!InternalBorrowed -/
+#guard_msgs in
+#frontend_fallback_ban [partialOnly]
+
+/-- error: front-end fallback ban: a panic is reachable: ConcreteChecks.FrontendFallback.boxSite → Array.get!InternalBorrowed -/
+#guard_msgs in
+#frontend_fallback_ban [boxSite]
+
+/-! ### The exception's conditions
+
+An exception is refused unless its site is a definition of a sealed module. Round 4's `@[inline]`
+probe and round 5's instance probe are refused there when proposed as exceptions meeting every
+other condition: their callers pinned to their real compiled code and their bound obligation
+stated. (Round 5's `partial` probe is not among them: a `partial` definition of project code is
+also refused by the default-fallback walk, its kernel value being opaque and built from
+`Inhabited.default`.) The other
+conditions' controls below lift that one by counting this module as sealed (`controlSealed`), each
+violating exactly one condition. `plantedBounded` reads `xs[i]!` at a bound its callers prove (its
+parameter `_h`), and `plantedBounded_bound` states that access's obligation; `iterBounded` reads
+`xs[i]!` at each `i` of `List.range xs.size`, and `iterBounded_bound` states its obligation; the
+round-3 reviews' probes are bounds proposed for `plantedIndex`'s and `unguarded`'s reads. -/
+
+/-- This module, counted as sealed for the controls of the other conditions. -/
+def controlSealed : List Name := [`ConcreteChecks.FrontendFallback]
+
+/-- The exception for `site`'s access, at the compiled callers `callers`. -/
+def exception (site bound : Name) (callers : List (Name × String)) : SealedAccess :=
+  { site, callee := `Array.get!InternalBorrowed, callers := callers.map fun (n, d) => ⟨n, d⟩,
+    bound }
+
+/-- error: front-end fallback ban: the exception's site ConcreteChecks.FrontendFallback.inlinedSite is not in a sealed module -/
+#guard_msgs in
+#eval show CoreM Unit from check [``inlinedSite] controlProject
+  [exception ``inlinedSite ``inlinedSite_bound
+    [(``inlinedSite, "9d768ceea6d5a23f417fe97395466316f904dda4df4b02c75908b40d10faf15d"), (`List.mapTR.loop._at_ ++ ``inlinedSite ++ `spec_0, "9395f4178f15afd0045146b9cae69d272e5cfbd39681a8788d3274ac014fe432")]]
+
+/-- error: front-end fallback ban: the exception's site ConcreteChecks.FrontendFallback.boxSite is not in a sealed module -/
+#guard_msgs in
+#eval show CoreM Unit from check [``boxSite] controlProject
+  [exception ``boxSite ``boxSite_bound [(``boxSite, "bc70932cd8637eb1dd706ddcb7007d5d28f3d8da09e6df5d510014cad2fba07d")]]
 
 def plantedBounded (xs : Array Nat) (i : Nat) (_h : i < xs.size) : Nat := xs[i]! + 1
 
 theorem plantedBounded_bound (xs : Array Nat) (i : Nat) (h : i < xs.size) : i < xs.size := h
+
+/-- `plantedBounded`'s compiled caller, pinned. -/
+def boundedCaller : Name × String := (``plantedBounded ++ `_redArg, "05fdd767b7f9de0aca0904bdae0f64366a2250c8a76cb0449ebc424cf4953b18")
 
 def iterBounded (xs : Array Nat) : List Nat := (List.range xs.size).map fun i => xs[i]!
 
@@ -561,7 +650,7 @@ theorem iterBounded_bound (xs : Array Nat) : ∀ i, i ∈ List.range xs.size →
   fun _ h => List.mem_range.mp h
 
 /-- The compiled caller of `iterBounded`'s access: its specialization of `List.mapTR.loop`. -/
-def iterCaller : Name := `List.mapTR.loop._at_ ++ ``iterBounded ++ `spec_0
+def iterCaller : Name × String := (`List.mapTR.loop._at_ ++ ``iterBounded ++ `spec_0, "eb2369c68108ea9fa4966c7440e1759019efc752840d218bc909a8cb660f7816")
 
 /-- Reads one past the end: `iterBounded_bound`, true of `List.range xs.size`, is not its
 obligation (which is false). -/
@@ -576,9 +665,6 @@ def plantedTwice (xs : Array Nat) (i j : Nat) (_hi : i < xs.size) (_hj : j < xs.
 
 def usesBoth (xs : Array Nat) (i : Nat) (h : i < xs.size) : Nat :=
   plantedBounded xs i h + plantedIndex xs
-
-/-- An access at an index nothing bounds. -/
-def unguarded (xs : Array Nat) (i : Nat) : Nat := xs[i]! + 1
 
 /-- The same unchecked read as `plantedIndex`, in another definition. -/
 def hiddenBang (xs : Array Nat) : Nat := xs[0]!
@@ -610,17 +696,22 @@ theorem plantedIndex_written (xs : Array Nat) :
   unfold plantedIndex
   split <;> simp [getElem!_pos, getElem!_neg, *]
 
-/-- The admission of `site`'s access, at the compiled caller `caller` (`site` unless named). -/
-def admission (site bound : Name) (caller : Name := site) : BoundedAccess :=
-  { callers := [caller], callee := `Array.get!InternalBorrowed, site, bound }
+/-- `unguarded`'s and `plantedIndex`'s compiled callers, pinned. -/
+def unguardedCaller : Name × String := (``unguarded, "56ccd39e597969b37d09c5462869eac793287deb2fb4ff65a4474fee1491961d")
+def indexCaller : Name × String := (``plantedIndex, "a13f1134f8745555de18ad4bf2d3fb1a6f3209a15b0592801d65c918632759c7")
 
 #guard_msgs in
 #eval show CoreM Unit from check [``plantedBounded] controlProject
-  [admission ``plantedBounded ``plantedBounded_bound (``plantedBounded ++ `_redArg)]
+  [exception ``plantedBounded ``plantedBounded_bound [boundedCaller]] controlSealed
 
 #guard_msgs in
 #eval show CoreM Unit from check [``iterBounded] controlProject
-  [admission ``iterBounded ``iterBounded_bound iterCaller]
+  [exception ``iterBounded ``iterBounded_bound [iterCaller]] controlSealed
+
+/-- error: front-end fallback ban: the exception's site ConcreteChecks.FrontendFallback.plantedBounded is not in a sealed module -/
+#guard_msgs in
+#eval show CoreM Unit from check [``plantedBounded] controlProject
+  [exception ``plantedBounded ``plantedBounded_bound [boundedCaller]]
 
 /-- error: front-end fallback ban: a panic is reachable: ConcreteChecks.FrontendFallback.plantedBounded → ConcreteChecks.FrontendFallback.plantedBounded._redArg → Array.get!InternalBorrowed -/
 #guard_msgs in
@@ -629,119 +720,51 @@ def admission (site bound : Name) (caller : Name := site) : BoundedAccess :=
 /-- error: front-end fallback ban: a panic is reachable: ConcreteChecks.FrontendFallback.usesBoth → ConcreteChecks.FrontendFallback.usesBoth._redArg → ConcreteChecks.FrontendFallback.plantedIndex → Array.get!InternalBorrowed -/
 #guard_msgs in
 #eval show CoreM Unit from check [``usesBoth] controlProject
-  [admission ``plantedBounded ``plantedBounded_bound (``plantedBounded ++ `_redArg)]
+  [exception ``plantedBounded ``plantedBounded_bound [boundedCaller]] controlSealed
 
-/-- error: front-end fallback ban: the admitted access in ConcreteChecks.FrontendFallback.plantedBounded names no caller -/
+/-- error: front-end fallback ban: the exception for ConcreteChecks.FrontendFallback.plantedBounded names no caller -/
 #guard_msgs in
 #eval show CoreM Unit from check [``plantedBounded] controlProject
-  [{ admission ``plantedBounded ``plantedBounded_bound (``plantedBounded ++ `_redArg) with callers := [] }]
+  [exception ``plantedBounded ``plantedBounded_bound []] controlSealed
 
-/-- error: front-end fallback ban: the admitted call ConcreteChecks.FrontendFallback.plantedBounded._redArg → Array.get!InternalBorrowed is not reached -/
+/-- error: front-end fallback ban: the excepted call ConcreteChecks.FrontendFallback.plantedBounded._redArg → Array.get!InternalBorrowed is not reached -/
 #guard_msgs in
-#eval show CoreM Unit from check [``total] controlProject [admission ``plantedBounded ``plantedBounded_bound (``plantedBounded ++ `_redArg)]
+#eval show CoreM Unit from check [``total] controlProject
+  [exception ``plantedBounded ``plantedBounded_bound [boundedCaller]] controlSealed
 
-/-- error: front-end fallback ban: the admitted caller ConcreteChecks.FrontendFallback.plantedTwice._redArg calls Array.get!InternalBorrowed 2 times, not once -/
+/-- error: front-end fallback ban: the excepted caller ConcreteChecks.FrontendFallback.plantedTwice._redArg calls Array.get!InternalBorrowed 2 times, not once -/
 #guard_msgs in
 #eval show CoreM Unit from check [``plantedTwice] controlProject
-  [admission ``plantedTwice ``plantedBounded_bound (``plantedTwice ++ `_redArg)]
+  [exception ``plantedTwice ``plantedBounded_bound [(``plantedTwice ++ `_redArg, boundedCaller.2)]]
+  controlSealed
 
-/-- error: front-end fallback ban: the admitted caller ConcreteChecks.FrontendFallback.plantedBounded._redArg is not compiled from ConcreteChecks.FrontendFallback.plantedTwice -/
+/-- error: front-end fallback ban: the excepted caller ConcreteChecks.FrontendFallback.plantedBounded._redArg is not compiled from ConcreteChecks.FrontendFallback.plantedTwice -/
 #guard_msgs in
 #eval show CoreM Unit from check [``plantedBounded] controlProject
-  [admission ``plantedTwice ``plantedBounded_bound (``plantedBounded ++ `_redArg)]
+  [exception ``plantedTwice ``plantedBounded_bound [boundedCaller]] controlSealed
 
-/-- error: front-end fallback ban: the admitted access's bound ConcreteChecks.FrontendFallback.plantedBounded is not a theorem -/
+/-- error: front-end fallback ban: the excepted caller ConcreteChecks.FrontendFallback.plantedBounded._redArg is not its pinned compiled code: SHA-256 05fdd767b7f9de0aca0904bdae0f64366a2250c8a76cb0449ebc424cf4953b18 -/
 #guard_msgs in
 #eval show CoreM Unit from check [``plantedBounded] controlProject
-  [admission ``plantedBounded ``plantedBounded (``plantedBounded ++ `_redArg)]
-
-/-- error: front-end fallback ban: the bound ConcreteChecks.FrontendFallback.iterBounded_bound does not state the bound of the access in ConcreteChecks.FrontendFallback.overIterated: ∀ (xs : Array Nat) (i : Nat), i ∈ List.range (xs.size + 1) → i < xs.size -/
-#guard_msgs in
-#eval show CoreM Unit from check [``overIterated] controlProject
-  [admission ``overIterated ``iterBounded_bound (`List.mapTR.loop._at_ ++ ``overIterated ++ `spec_0)]
+  [exception ``plantedBounded ``plantedBounded_bound [(boundedCaller.1, iterCaller.2)]]
+  controlSealed
 
 /-- error: front-end fallback ban: ConcreteChecks.FrontendFallback.sharedIterated enters List.mapTR.loop._at_.ConcreteChecks.FrontendFallback.iterBounded.spec_0, compiled from ConcreteChecks.FrontendFallback.iterBounded, other than through ConcreteChecks.FrontendFallback.iterBounded -/
 #guard_msgs in
 #eval show CoreM Unit from check [``sharedIterated] controlProject
-  [admission ``iterBounded ``iterBounded_bound iterCaller]
+  [exception ``iterBounded ``iterBounded_bound [iterCaller]] controlSealed
 
-/-- error: front-end fallback ban: the bound ConcreteChecks.FrontendFallback.unguarded_checked does not state the bound of the access in ConcreteChecks.FrontendFallback.unguarded: ∀ (xs : Array Nat) (i : Nat), i < xs.size -/
-#guard_msgs in
-#eval show CoreM Unit from check [``unguarded] controlProject [admission ``unguarded ``unguarded_checked]
-
-/-- error: front-end fallback ban: the bound ConcreteChecks.FrontendFallback.unguarded_assumed does not state the bound of the access in ConcreteChecks.FrontendFallback.unguarded: ∀ (xs : Array Nat) (i : Nat), i < xs.size -/
-#guard_msgs in
-#eval show CoreM Unit from check [``unguarded] controlProject [admission ``unguarded ``unguarded_assumed]
-
-/-- error: front-end fallback ban: the bound ConcreteChecks.FrontendFallback.plantedIndex_self does not state the bound of the access in ConcreteChecks.FrontendFallback.plantedIndex: ∀ (xs : Array Nat), 0 < xs.size -/
-#guard_msgs in
-#eval show CoreM Unit from check [``plantedIndex] controlProject [admission ``plantedIndex ``plantedIndex_self]
-
-/-- error: front-end fallback ban: the bound ConcreteChecks.FrontendFallback.plantedIndex_vacuous does not state the bound of the access in ConcreteChecks.FrontendFallback.plantedIndex: ∀ (xs : Array Nat), 0 < xs.size -/
-#guard_msgs in
-#eval show CoreM Unit from check [``plantedIndex] controlProject
-  [admission ``plantedIndex ``plantedIndex_vacuous]
-
-/-- error: front-end fallback ban: the bound ConcreteChecks.FrontendFallback.plantedIndex_empty does not state the bound of the access in ConcreteChecks.FrontendFallback.plantedIndex: ∀ (xs : Array Nat), 0 < xs.size -/
-#guard_msgs in
-#eval show CoreM Unit from check [``plantedIndex] controlProject [admission ``plantedIndex ``plantedIndex_empty]
-
-/-- error: front-end fallback ban: the bound ConcreteChecks.FrontendFallback.plantedIndex_hidden does not state the bound of the access in ConcreteChecks.FrontendFallback.plantedIndex: ∀ (xs : Array Nat), 0 < xs.size -/
-#guard_msgs in
-#eval show CoreM Unit from check [``plantedIndex] controlProject [admission ``plantedIndex ``plantedIndex_hidden]
-
-/-- error: front-end fallback ban: the bound ConcreteChecks.FrontendFallback.plantedIndex_written does not state the bound of the access in ConcreteChecks.FrontendFallback.plantedIndex: ∀ (xs : Array Nat), 0 < xs.size -/
-#guard_msgs in
-#eval show CoreM Unit from check [``plantedIndex] controlProject
-  [admission ``plantedIndex ``plantedIndex_written]
-
-/-! Claude's round-4 probe: an `@[inline]` helper's unchecked `xs[0]!`, inlined into the site's own
-compiled declaration, whose one call to the accessor the admission would cover with the bound of
-the site's own access (the iteration's `xs[i]!`). `inlinedSite #[]` panics. Every other condition
-holds: each named caller calls the accessor once and is compiled from the site, the site's value
-has one `getElem!`, and `inlinedSite_bound` states its obligation. The same with a
-`@[specialize]` helper, whose copy specialized at the site is named after it. -/
-
-@[inline] def inlinedHelper (xs : Array Nat) : Nat := xs[0]!
-
-def inlinedSite (xs : Array Nat) : List Nat :=
-  (List.range xs.size).map (fun i => xs[i]! + 7) ++ [inlinedHelper xs]
-
-theorem inlinedSite_bound (xs : Array Nat) : ∀ i, i ∈ List.range xs.size → i < xs.size :=
-  fun _ h => List.mem_range.mp h
-
-@[specialize] def specializedHelper (f : Nat → Nat) (xs : Array Nat) : Nat := f xs[0]!
-
-def specializedSite (xs : Array Nat) : List Nat :=
-  (List.range xs.size).map (fun i => xs[i]! + 9) ++ [specializedHelper (· * 3) xs]
-
-theorem specializedSite_bound (xs : Array Nat) : ∀ i, i ∈ List.range xs.size → i < xs.size :=
-  fun _ h => List.mem_range.mp h
-
-/-- error: front-end fallback ban: ConcreteChecks.FrontendFallback.inlinedSite reaches other ! accesses than its own: [getElem! in ConcreteChecks.FrontendFallback.inlinedHelper] -/
-#guard_msgs in
-#eval show CoreM Unit from check [``inlinedSite] controlProject
-  [{ admission ``inlinedSite ``inlinedSite_bound with
-     callers := [``inlinedSite, `List.mapTR.loop._at_ ++ ``inlinedSite ++ `spec_0] }]
-
-/-- error: front-end fallback ban: ConcreteChecks.FrontendFallback.specializedSite reaches other ! accesses than its own: [getElem! in ConcreteChecks.FrontendFallback.specializedHelper] -/
-#guard_msgs in
-#eval show CoreM Unit from check [``specializedSite] controlProject
-  [{ admission ``specializedSite ``specializedSite_bound with
-     callers := [``specializedHelper ++ `_at_ ++ ``specializedSite ++ `spec_1,
-                 `List.mapTR.loop._at_ ++ ``specializedSite ++ `spec_0] }]
-
-/-- `plantedBounded` without the access, made its compiled code below: the admission's obligation
+/-- `plantedBounded` without the access, made its compiled code below: the exception's obligation
 comes from `plantedBounded`'s value, which then is not the code that runs. -/
 def plantedBoundedChecked (xs : Array Nat) (i : Nat) (h : i < xs.size) : Nat := xs[i] + 1
 
-/-- error: front-end fallback ban: the admitted access's site ConcreteChecks.FrontendFallback.plantedBounded is compiled from other code than its value -/
+/-- error: front-end fallback ban: the exception's site ConcreteChecks.FrontendFallback.plantedBounded is compiled from other code than its value -/
 #guard_msgs in
 #eval show CoreM Unit from withoutModifyingEnv do
   modifyEnv fun env => (Compiler.implementedByAttr.setParam env ``plantedBounded
     ``plantedBoundedChecked).toOption.getD env
   check [``plantedBounded] controlProject
-    [admission ``plantedBounded ``plantedBounded_bound (``plantedBounded ++ `_redArg)]
+    [exception ``plantedBounded ``plantedBounded_bound [boundedCaller]] controlSealed
 
 /-- `plantedBounded` and `plantedBoundedChecked` are equal, so `plantedBoundedChecked` can be made
 `plantedBounded`'s `@[csimp]` replacement below. -/
@@ -749,11 +772,57 @@ theorem plantedBounded_eq_checked : @plantedBounded = @plantedBoundedChecked := 
   funext xs i h
   simp [plantedBounded, plantedBoundedChecked, getElem!_pos, h]
 
-/-- error: front-end fallback ban: the admitted access's site ConcreteChecks.FrontendFallback.plantedBounded is compiled from other code than its value -/
+/-- error: front-end fallback ban: the exception's site ConcreteChecks.FrontendFallback.plantedBounded is compiled from other code than its value -/
 #guard_msgs in
 #eval show CoreM Unit from withoutModifyingEnv do
   Compiler.CSimp.add ``plantedBounded_eq_checked .global
   check [``plantedBounded] controlProject
-    [admission ``plantedBounded ``plantedBounded_bound (``plantedBounded ++ `_redArg)]
+    [exception ``plantedBounded ``plantedBounded_bound [boundedCaller]] controlSealed
+
+/-- error: front-end fallback ban: the exception's bound ConcreteChecks.FrontendFallback.plantedBounded is not a theorem -/
+#guard_msgs in
+#eval show CoreM Unit from check [``plantedBounded] controlProject
+  [exception ``plantedBounded ``plantedBounded [boundedCaller]] controlSealed
+
+/-- error: front-end fallback ban: the bound ConcreteChecks.FrontendFallback.iterBounded_bound does not state the bound of the access in ConcreteChecks.FrontendFallback.overIterated: ∀ (xs : Array Nat) (i : Nat), i ∈ List.range (xs.size + 1) → i < xs.size -/
+#guard_msgs in
+#eval show CoreM Unit from check [``overIterated] controlProject
+  [exception ``overIterated ``iterBounded_bound
+    [(`List.mapTR.loop._at_ ++ ``overIterated ++ `spec_0, "2becc109ba42969ab9c5b5d5c95e0c19a449c97afb0a2e831df97f30a90187cd")]] controlSealed
+
+/-- error: front-end fallback ban: the bound ConcreteChecks.FrontendFallback.unguarded_checked does not state the bound of the access in ConcreteChecks.FrontendFallback.unguarded: ∀ (xs : Array Nat) (i : Nat), i < xs.size -/
+#guard_msgs in
+#eval show CoreM Unit from check [``unguarded] controlProject
+  [exception ``unguarded ``unguarded_checked [unguardedCaller]] controlSealed
+
+/-- error: front-end fallback ban: the bound ConcreteChecks.FrontendFallback.unguarded_assumed does not state the bound of the access in ConcreteChecks.FrontendFallback.unguarded: ∀ (xs : Array Nat) (i : Nat), i < xs.size -/
+#guard_msgs in
+#eval show CoreM Unit from check [``unguarded] controlProject
+  [exception ``unguarded ``unguarded_assumed [unguardedCaller]] controlSealed
+
+/-- error: front-end fallback ban: the bound ConcreteChecks.FrontendFallback.plantedIndex_self does not state the bound of the access in ConcreteChecks.FrontendFallback.plantedIndex: ∀ (xs : Array Nat), 0 < xs.size -/
+#guard_msgs in
+#eval show CoreM Unit from check [``plantedIndex] controlProject
+  [exception ``plantedIndex ``plantedIndex_self [indexCaller]] controlSealed
+
+/-- error: front-end fallback ban: the bound ConcreteChecks.FrontendFallback.plantedIndex_vacuous does not state the bound of the access in ConcreteChecks.FrontendFallback.plantedIndex: ∀ (xs : Array Nat), 0 < xs.size -/
+#guard_msgs in
+#eval show CoreM Unit from check [``plantedIndex] controlProject
+  [exception ``plantedIndex ``plantedIndex_vacuous [indexCaller]] controlSealed
+
+/-- error: front-end fallback ban: the bound ConcreteChecks.FrontendFallback.plantedIndex_empty does not state the bound of the access in ConcreteChecks.FrontendFallback.plantedIndex: ∀ (xs : Array Nat), 0 < xs.size -/
+#guard_msgs in
+#eval show CoreM Unit from check [``plantedIndex] controlProject
+  [exception ``plantedIndex ``plantedIndex_empty [indexCaller]] controlSealed
+
+/-- error: front-end fallback ban: the bound ConcreteChecks.FrontendFallback.plantedIndex_hidden does not state the bound of the access in ConcreteChecks.FrontendFallback.plantedIndex: ∀ (xs : Array Nat), 0 < xs.size -/
+#guard_msgs in
+#eval show CoreM Unit from check [``plantedIndex] controlProject
+  [exception ``plantedIndex ``plantedIndex_hidden [indexCaller]] controlSealed
+
+/-- error: front-end fallback ban: the bound ConcreteChecks.FrontendFallback.plantedIndex_written does not state the bound of the access in ConcreteChecks.FrontendFallback.plantedIndex: ∀ (xs : Array Nat), 0 < xs.size -/
+#guard_msgs in
+#eval show CoreM Unit from check [``plantedIndex] controlProject
+  [exception ``plantedIndex ``plantedIndex_written [indexCaller]] controlSealed
 
 end ConcreteChecks.FrontendFallback

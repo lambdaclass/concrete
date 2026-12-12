@@ -277,7 +277,7 @@ def all : List Premise :=
     "the Lean kernel checks the stated theorems correctly", none⟩,
   ⟨"P_lean_compiler", .toolchain, "R-0521 / R-0552 (artifact correspondence)",
     [.external],
-    "the pinned Lean compiler, its C emitter, headers, prebuilt sysroot archives, C compiler and linker faithfully build the concrete executable without introducing unmodeled process creation or dynamic loading", none⟩,
+    "the pinned Lean compiler, its C emitter, headers, prebuilt sysroot archives, C compiler and linker faithfully build the concrete executable without introducing unmodeled process creation or dynamic loading; and the front-end fallback ban's one exception (ConcreteChecks.FrontendFallback.sealedAccesses, a finding for the next reseal): the one Array.get!InternalBorrowed call in each compiled declaration it pins by SHA-256 is the sealed table verifier's groups[a]! in factChecks or groups[n]! in Layout.cellChecks, whose indices Concrete.Driver.factChecks_bound and cellChecks_bound prove in bounds", none⟩,
   ⟨"P_lean_runtime", .environment, "R-0521 / R-0552 (artifact correspondence)",
     [.external, .declaration `Concrete.Native.LeanRuntimePublication,
       .declaration `Concrete.Native.publicationIO_contract,

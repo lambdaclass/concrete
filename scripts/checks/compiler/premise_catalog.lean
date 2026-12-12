@@ -873,7 +873,7 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
   let [leanCompiler] := all.filter (·.id == "P_lean_compiler")
     | throwError "expected exactly one Lean compiler premise"
   unless leanCompiler.trust == .toolchain && leanCompiler.locations.map Location.render == ["external"] &&
-      leanCompiler.statement == "the pinned Lean compiler, its C emitter, headers, prebuilt sysroot archives, C compiler and linker faithfully build the concrete executable without introducing unmodeled process creation or dynamic loading" do
+      leanCompiler.statement == "the pinned Lean compiler, its C emitter, headers, prebuilt sysroot archives, C compiler and linker faithfully build the concrete executable without introducing unmodeled process creation or dynamic loading; and the front-end fallback ban's one exception (ConcreteChecks.FrontendFallback.sealedAccesses, a finding for the next reseal): the one Array.get!InternalBorrowed call in each compiled declaration it pins by SHA-256 is the sealed table verifier's groups[a]! in factChecks or groups[n]! in Layout.cellChecks, whose indices Concrete.Driver.factChecks_bound and cellChecks_bound prove in bounds" do
     throwError "wrong Lean compiler process and loading statement or citations"
   let [leanRuntime] := all.filter (·.id == "P_lean_runtime")
     | throwError "expected exactly one Lean runtime premise"
