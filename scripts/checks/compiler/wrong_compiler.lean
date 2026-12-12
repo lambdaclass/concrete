@@ -417,7 +417,7 @@ def mutants : List Mutant := [
   { id := "S7-renaming-check-skipped", stage := "evidence", intent := "the SSA renaming validator is not run"
     -- Since #339 the check also returns the SSA work it left; skipping it hands on the whole
     -- budget, as if the renaming check had cost nothing.
-    patches := [⟨referenceSSA, "  let checked ← (SSARenamingCheck.checkProducerRenaming memory ssa).mapError\n    (fun failure => failure.toStageFailure profile)\n  return (ssa, checked.2)", "  return (ssa, profile.maxSSAWork)"⟩]
+    patches := [⟨referenceSSA, "  let checked ← (SSARenamingCheck.checkProducerRenaming memory ssa rfl).mapError\n    (fun failure => failure.toStageFailure profile)\n  return (ssa, checked.2)", "  return (ssa, profile.maxSSAWork)"⟩]
     witnesses := [chain]
     expected := "ReferenceSSA.buildSSA_validated (ssaRenaming_refines needs the check)" },
   -- LCB, LLVM and the native path

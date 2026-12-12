@@ -58,7 +58,7 @@ theorem buildSSAImage_eq_candidate {slice : Slice} {profile : Profile}
         simp [policy, lifetimes, lowered, formed, Except.mapError, bind, Except.bind, throw,
           Except.isOk, Except.toBool] at accepted
       | true =>
-        cases checked : checkProducerRenaming memory candidate with
+        cases checked : checkProducerRenaming memory candidate rfl with
         | error =>
           simp [candidate] at formed checked
           simp [policy, lifetimes, lowered, formed, checked, Except.mapError, bind, Except.bind,
@@ -96,7 +96,7 @@ private theorem buildSSAImage_result {slice : Slice} {profile : Profile} {memory
     {ssa : Register.EarlySSA slice profile} {remaining : Nat}
     (built : buildSSAImage memory = .ok (ssa, remaining)) :
     ssa.WF (language := EarlyLang slice) ∧
-      ∃ checked, checkProducerRenaming memory ssa = .ok (checked, remaining) := by
+      ∃ shared checked, checkProducerRenaming memory ssa shared = .ok (checked, remaining) := by
   unfold buildSSAImage at built
   cases pre : preflightResidualChecks memory with
   | error => simp [pre, bind, Except.bind] at built
@@ -113,7 +113,7 @@ private theorem buildSSAImage_result {slice : Slice} {profile : Profile} {memory
           simp [candidate] at formed
           simp [pre, lifetimes, lowered, formed, Except.mapError, bind, Except.bind, throw] at built
         | true =>
-          cases checked : checkProducerRenaming memory candidate with
+          cases checked : checkProducerRenaming memory candidate rfl with
           | error =>
             simp [candidate] at formed checked
             simp [pre, lifetimes, lowered, formed, checked, Except.mapError, bind, Except.bind] at built
@@ -121,28 +121,28 @@ private theorem buildSSAImage_result {slice : Slice} {profile : Profile} {memory
             simp [candidate] at formed checked
             simp [pre, lifetimes, lowered, formed, checked, Except.mapError, bind, Except.bind, pure, Except.pure] at built
             obtain ⟨rfl, rfl⟩ := built
-            exact ⟨(Concrete.SSA.checkHandoff_iff _).mp formed, result.1, checked⟩
+            exact ⟨(Concrete.SSA.checkHandoff_iff _).mp formed, rfl, result.1, checked⟩
 
 /-- **The work handed on** by the registered producer is exactly what its program renaming check
 left of `profile.maxSSAWork`. -/
 theorem buildSSAWithWork_renaming {slice : Slice} {profile : Profile}
     {memory : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile} {remaining : Nat}
     (built : buildSSAWithWork memory = .ok (ssa, remaining)) :
-    ∃ checked, checkProducerRenaming memory ssa = .ok (checked, remaining) :=
+    ∃ shared checked, checkProducerRenaming memory ssa shared = .ok (checked, remaining) :=
   (buildSSAImage_result (buildSSAImage_of_result built (by intro impossible; cases impossible))).2
 
 /-- The work handed on is at most the profile's SSA work. -/
 theorem buildSSAWithWork_within {slice : Slice} {profile : Profile}
     {memory : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile} {remaining : Nat}
     (built : buildSSAWithWork memory = .ok (ssa, remaining)) : remaining ≤ profile.maxSSAWork := by
-  obtain ⟨_, checked⟩ := buildSSAWithWork_renaming built
+  obtain ⟨_, _, checked⟩ := buildSSAWithWork_renaming built
   exact CheckM.run_le checked
 
 theorem buildSSAImage_renaming {slice : Slice} {profile : Profile} {memory : EarlyMem slice profile}
     {ssa : Register.EarlySSA slice profile} {remaining : Nat}
     (built : buildSSAImage memory = .ok (ssa, remaining)) :
     Nonempty (CheckedRenaming memory ssa (producerWitness memory)) :=
-  let ⟨checked, _⟩ := (buildSSAImage_result built).2
+  let ⟨_, checked, _⟩ := (buildSSAImage_result built).2
   ⟨checked⟩
 
 theorem buildSSA_renaming {slice : Slice} {profile : Profile} {memory : EarlyMem slice profile}

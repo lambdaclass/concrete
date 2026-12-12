@@ -885,7 +885,8 @@ private theorem project_entries_injective {a b : Project} (h : a.entries = b.ent
   cases h
   simp_all
 
-private def projectEq (a b : Project) : Decidable (a = b) :=
+/-- Project equality, decided by the file rows (unmetered; callers outside the checker). -/
+def projectEq (a b : Project) : Decidable (a = b) :=
   decidable_of_iff (a.entries = b.entries) ⟨project_entries_injective, congrArg Project.entries⟩
 
 private def signatureEq (a b : FunctionSignature EarlyTy) : Decidable (a = b) :=
@@ -914,8 +915,7 @@ private def equalTable {A : Type} (site : Occurrence) (value : (a b : A) → Che
 
 private def equalFile (site : Occurrence) (a b : File) : CheckM (PLift (a = b)) := do
   let path ← equalTable site (requireEq ⟨``checkHeader, 1⟩ site) a.path.raw.bytes b.path.raw.bytes
-  -- One tick per file for the source text, not per byte (audit 2026-12-11, N4).
-  let source ← requireSameBytes ⟨``checkHeader, 1⟩ site a.source.bytes b.source.bytes
+  let source ← equalTable site (requireEq ⟨``checkHeader, 1⟩ site) a.source.bytes b.source.bytes
   return ⟨by
     have samePath := path.down
     have sameSource := source.down
@@ -949,11 +949,23 @@ private def equalFields (site : Occurrence) :
 termination_by structural a => a
 end
 
-def checkHeaderMetered (m : Mem slice profile) (s : Reg slice profile) (site : Occurrence) :
-    CheckM (PLift (checkHeader m s = true)) := do
+/-- Compare two carriers' projects, one tick per file row and per path and source byte, in
+constant stack (`requireListEqual`). Only the check of two independently given carriers
+(`SSARenamingCheck.checkRenaming`) runs it. The producer's check receives the projects' identity
+from construction instead (`SSARenamingCheck.checkProducerRenaming`), so its work does not depend
+on the source text (audit 2026-12-11, N4). -/
+def checkProjectMetered (m : Mem slice profile) (s : Reg slice profile) (site : Occurrence) :
+    CheckM (PLift (s.project = m.project)) := do
   let incoming ← meteredArrayRows site m.project.entries
   let outgoing ← meteredArrayRows site s.project.entries
   let files ← equalTable site (equalFile site) outgoing.val incoming.val
+  return ⟨project_entries_injective (Array.toList_inj.mp
+    (outgoing.property.symm.trans (files.down.trans incoming.property)))⟩
+
+/-- The metered header check. The projects' identity is an input (`checkProjectMetered`, or the
+producer's construction); the other header tables are compared here. -/
+def checkHeaderMetered (m : Mem slice profile) (s : Reg slice profile) (site : Occurrence)
+    (project : PLift (s.project = m.project)) : CheckM (PLift (checkHeader m s = true)) := do
   let entry ← requireEq ⟨``checkHeader, 1⟩ site s.entry m.entry
   let layouts ← equalTable site
     (requireRowEqual (requireEq ⟨``checkHeader, 1⟩ site) (equalTable site (requireRowEqual (requireEq ⟨``checkHeader, 1⟩ site) (equalLayout site))))
@@ -967,8 +979,7 @@ def checkHeaderMetered (m : Mem slice profile) (s : Reg slice profile) (site : O
     let copy ← requireEq ⟨``checkHeader, 1⟩ site a.copy b.copy
     let fields ← equalTable site (requireRowEqual (requireEq ⟨``checkHeader, 1⟩ site) (requireEq ⟨``checkHeader, 1⟩ site)) a.fields b.fields
     return ⟨by cases a; cases b; exact ConcreteSpec.StructDecl.mk.injEq .. |>.mpr ⟨name.down, copy.down, fields.down⟩⟩)) s.declarations m.declarations
-  return ⟨(checkHeader_iff m s).mpr ⟨project_entries_injective (Array.toList_inj.mp
-    (outgoing.property.symm.trans (files.down.trans incoming.property))),
+  return ⟨(checkHeader_iff m s).mpr ⟨project.down,
     entry.down, layouts.down, signatures.down, declarations.down⟩⟩
 
 def checkDefined (m : Mem slice profile) (s : Reg slice profile) : Bool :=

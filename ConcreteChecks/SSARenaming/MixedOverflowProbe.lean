@@ -307,7 +307,7 @@ private def buildWithoutSumLifetime (memory : Mem) : Except StageFailure Output 
 concrete output ruled out by the stored begin-lifetime derivation. -/
 theorem plantedProducer_breaksRenaming :
     buildWithoutSumLifetime input = .ok missingSumLifetime ∧
-    (checkProducerRenaming input missingSumLifetime).map (fun _ => ()) =
+    (checkProducerRenaming input missingSumLifetime rfl).map (fun _ => ()) =
       .error ⟨⟨``InstRenames, 1⟩, ⟨mainFn, ⟨0⟩, .instruction 0⟩⟩ ∧
     ¬ StoredInstRenaming input missingSumLifetime mainFn ⟨0⟩ 0
       ⟨origin, .beginLifetime ⟨0⟩⟩ :=

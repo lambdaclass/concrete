@@ -34,7 +34,7 @@ def buildSSAImage {slice : Slice} {profile : Profile}
   let ssa := Register.candidate memory functions
   unless Concrete.SSA.checkHandoff (language := EarlyLang slice) ssa do
     throw (.validationFailed ⟨``SSA.WF, 1⟩ .program)
-  let checked ← (SSARenamingCheck.checkProducerRenaming memory ssa).mapError
+  let checked ← (SSARenamingCheck.checkProducerRenaming memory ssa rfl).mapError
     (fun failure => failure.toStageFailure profile)
   return (ssa, checked.2)
 

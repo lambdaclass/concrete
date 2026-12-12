@@ -289,6 +289,15 @@ word. The numeric control places the same 6,001-bit layout size
 in both headers of a registered producer pair and checks the exact additional
 charge.
 
+The producer's check (`checkProducerRenaming`) does not compare the two
+carriers' projects. The producer copies the memory carrier's project into its
+output (`Register.candidate`), and `ReferenceSSA.buildSSAImage` passes that
+identity (`rfl`) to the check. The check therefore neither reads nor charges
+the source text, and its work does not grow with source bytes or comments
+(audit 2026-12-11, N4). The check of two independently given carriers
+(`checkRenaming`) compares the projects in `SSAStaticCheck.checkProjectMetered`.
+It charges one tick per file row and per path and source byte, in constant stack.
+
 The metering audit follows project and toolchain dependencies from both
 checker entry points and inspects executable callbacks supplied to the metered
 primitives. Its world is closed: each constant a root reaches is a scanned
@@ -1908,18 +1917,18 @@ Controls (`ConcreteChecks/StageInterfaces/ZSTErasure.lean`) use carriers from by
   first run's comes from `Certificate.Checked`. No receipt field,
   graph node, admission rule, record format or claim registration is built or checked here.
   Those are 7d.4's (the obligations below).
-- On `move-chain` the renaming check spends 11732 units and discovery 725 of one budget. At
-  11731 `buildSSA` refuses. At 12456 discovery has 724 units left, the checker refuses it by its
+- On `move-chain` the renaming check spends 11602 units and discovery 725 of one budget. At
+  11601 `buildSSA` refuses. At 12326 discovery has 724 units left, the checker refuses it by its
   tick rule and the registered bundle keeps the carrier, so the feature scan refuses the BIR; at
-  12457 the bundle releases the projection and emits.
+  12327 the bundle releases the projection and emits.
 - `moveChain_inFragment` and `consume_inFragment` decide that the premise
   `UnsupportedOnlyErased` of `Driver/Slice1.release_supported` holds for the certificate
   discovered on the registered route; `consume_uncovered` decides that it fails for the empty
   certificate.
 - `consume_covered` and `moveChain_covered` decide `ReleaseCovers`, the premise of
   `Driver/Slice1.release_complete_of_covers`, on the registered route;
-  `moveChain_covered_threshold` decides that it fails at work 12456, where discovery is refused by
-  its tick rule, and holds at 12457; `addition_supported` decides that the addition program's BIR
+  `moveChain_covered_threshold` decides that it fails at work 12326, where discovery is refused by
+  its tick rule, and holds at 12327; `addition_supported` decides that the addition program's BIR
   has nothing unsupported and is covered.
 
 `ZSTErasure/Simulation.refines` proves the execution refinement by two-way finite stuttering, and

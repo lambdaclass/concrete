@@ -120,16 +120,16 @@ def budgetOutcome (work : Nat) : Option (Nat × Bool × Bool × Bool × Bool × 
       | .ok bir => (remaining, exhausted, true, true,
           (firstUnsupported (language := language) bir).isNone, (bundle.emit.run bir).toBool)
 
-/-- **One budget on the registered route.** `buildSSA`'s renaming check spends 11732 units of
-`move-chain` and discovery 725, and discovery runs from what the check left: at 12456 the route
+/-- **One budget on the registered route.** `buildSSA`'s renaming check spends 11602 units of
+`move-chain` and discovery 725, and discovery runs from what the check left: at 12326 the route
 builds the carrier with 724 units left, discovery is refused by its tick rule, the SSA passes keep
-the carrier and the zero-sized root reaches the backend scan; at 12457 the bundle releases the
-projection and emits. Below 11732 `buildSSA` itself refuses. Discovery running from a fresh
-`profile.maxSSAWork` would release at 12456. -/
+the carrier and the zero-sized root reaches the backend scan; at 12327 the bundle releases the
+projection and emits. Below 11602 `buildSSA` itself refuses. Discovery running from a fresh
+`profile.maxSSAWork` would release at 12326. -/
 theorem moveChain_budget_threshold :
-    budgetOutcome 11731 = none ∧
-      budgetOutcome 12456 = some (724, true, true, true, false, false) ∧
-      budgetOutcome 12457 = some (725, false, true, true, true, true) := by
+    budgetOutcome 11601 = none ∧
+      budgetOutcome 12326 = some (724, true, true, true, false, false) ∧
+      budgetOutcome 12327 = some (725, false, true, true, true, true) := by
   unfold budgetOutcome
   refine ⟨?_, ?_, ?_⟩ <;> (rw [ssaOf_eq_sparse _ _ _]; decide +kernel)
 
@@ -149,11 +149,11 @@ theorem consume_covered : coveredAt .checked consume = some true := by
 theorem moveChain_covered : coveredAt .checked moveChain = some true := by
   unfold coveredAt; rw [ssaOf_eq_sparse]; decide +kernel
 
-/-- At work 12456 discovery is refused by its tick rule (`moveChain_budget_threshold`), the pass
-declines with the zero-sized root still unsupported, so coverage fails; at 12457 it holds. -/
+/-- At work 12326 discovery is refused by its tick rule (`moveChain_budget_threshold`), the pass
+declines with the zero-sized root still unsupported, so coverage fails; at 12327 it holds. -/
 theorem moveChain_covered_threshold :
-    coveredAt .checked moveChain (atBudget 12456) = some false ∧
-      coveredAt .checked moveChain (atBudget 12457) = some true := by
+    coveredAt .checked moveChain (atBudget 12326) = some false ∧
+      coveredAt .checked moveChain (atBudget 12327) = some true := by
   unfold coveredAt
   refine ⟨?_, ?_⟩ <;> (rw [ssaOf_eq_sparse _ _ _]; decide +kernel)
 

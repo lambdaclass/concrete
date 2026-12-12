@@ -129,8 +129,12 @@ private theorem functionMember {memory : EarlyMem slice profile} {fn : FnId}
     contradiction
   | some row => exact List.mem_map_of_mem (AList.lookup_mem found)
 
+/-- The program check. `project` supplies the identity of the two carriers' projects at the
+header's site: a metered comparison for two given carriers, the producer's construction for its
+own output. -/
 private def checkProgram (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
-    (witness : FnId → CheckWitness slice) (provide : WitnessProvider memory witness) :
+    (witness : FnId → CheckWitness slice) (provide : WitnessProvider memory witness)
+    (project : Occurrence → CheckM (PLift (ssa.project = memory.project))) :
     CheckM (CheckedRenaming memory ssa witness) := do
   let site : Occurrence := ⟨memory.entry, ⟨0⟩, .boundary 0⟩
   let supported ← checkSegmentSupport memory site
@@ -140,7 +144,7 @@ private def checkProgram (memory : EarlyMem slice profile) (ssa : EarlySSA slice
   let storageIndex ← KeyIndex.build site memory.storage
   let indexes : ProgramTables memory ssa := ⟨sourceIndex.val, targetIndex.val, storageIndex⟩
   let checked ← checkFunctions memory ssa indexes witness provide supported functions.val
-  let header ← SSAStaticCheck.checkHeaderMetered memory ssa site
+  let header ← SSAStaticCheck.checkHeaderMetered memory ssa site (← project site)
   let origins ← SSAStaticCheck.checkOriginsMetered memory ssa site
   let defined ← SSAStaticCheck.checkDefinedMetered memory ssa site indexes.source indexes.target
   let sourceMutable ← KeyIndex.build site memory.mutableLocals
@@ -182,7 +186,8 @@ theorem CheckedRenaming.instruction {memory : EarlyMem slice profile} {ssa : Ear
 
 def checkRenaming (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
     (witness : FnId → CheckWitness slice) : Except CheckFailure (CheckedRenaming memory ssa witness × Nat) :=
-  (checkProgram memory ssa witness (fun fn _ _ _ => pure ⟨witness fn, rfl⟩)).run profile.maxSSAWork
+  (checkProgram memory ssa witness (fun fn _ _ _ => pure ⟨witness fn, rfl⟩)
+    (SSAStaticCheck.checkProjectMetered memory ssa)).run profile.maxSSAWork
 
 /-- Allocation plans determine the initial witness for each source function.
 The checker validates every use of the witness against the emitted graph. -/
@@ -208,8 +213,13 @@ private def checkPlanRows {graph : EarlyMemGraph slice} (site : Occurrence) (ana
       rfl⟩
 
 /-- The producer's initial allocation is reconstructed from the already metered
-analysis inside the checker. No second analysis runs when obtaining the witness. -/
-def checkProducerRenaming (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile) :
+analysis inside the checker. No second analysis runs when obtaining the witness.
+
+The producer copies the memory carrier's project into its output (`Register.candidate`), so the
+caller passes that identity (`shared`, proved by `rfl` at `ReferenceSSA.buildSSAImage`) and the
+check neither compares nor charges the project's source text (audit 2026-12-11, N4). -/
+def checkProducerRenaming (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
+    (shared : ssa.project = memory.project) :
     Except CheckFailure (CheckedRenaming memory ssa (producerWitness memory) × Nat) :=
   (checkProgram memory ssa (producerWitness memory) (fun fn graph found analysis => do
     let site : Occurrence := ⟨fn, graph.entry, .boundary 0⟩
@@ -218,7 +228,7 @@ def checkProducerRenaming (memory : EarlyMem slice profile) (ssa : EarlySSA slic
     return ⟨⟨rows.val⟩, by
       rw [rows.property, blocks.property, producerWitness, found]
       simp only [Option.map_some, Option.getD_some, buildWitness, computeBlockPlans_eq]
-      ⟩)).run profile.maxSSAWork
+      ⟩) (fun _ => pure ⟨shared⟩)).run profile.maxSSAWork
 
 def CheckFailure.toStageFailure (failure : CheckFailure) (profile : Profile) : StageFailure :=
   if failure.rule = ⟨``Validation.Checker.tick, 1⟩ then

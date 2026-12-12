@@ -97,7 +97,7 @@ theorem ssaStage_one_budget (profile : Profile)
     {ssa output : SSA (sliceLoweringLanguage sliceOne) profile} {remaining left : Nat}
     (built : (registry (passes profile)).buildSSA.run memory = .ok (ssa, remaining))
     (passed : (registry (passes profile)).ssaPasses.run (ssa, remaining) = .ok (output, left)) :
-    (∃ checked, Concrete.Memory.SSARenamingCheck.checkProducerRenaming memory ssa =
+    (∃ shared checked, Concrete.Memory.SSARenamingCheck.checkProducerRenaming memory ssa shared =
         .ok (checked, remaining)) ∧
       output = (Concrete.SSA.ZSTErasure.release (sliceLanguage sliceOne) ssa
         (Concrete.SSA.ZSTErasure.discover (sliceLanguage sliceOne) ssa

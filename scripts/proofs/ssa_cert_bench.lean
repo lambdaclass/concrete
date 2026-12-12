@@ -87,12 +87,17 @@ def accepted (family : String) (functions diamonds width : Nat) : Bool :=
   ((benchInput family functions diamonds width).map fun memory => (runBenchSSA memory).isOk).getD false
 
 /-- The ticks the renaming checker spends on `ssa`, the producer's output for `memory`, or `none`
-if it refuses. -/
+if it refuses. The checker takes the two carriers' shared project as given (the producer copies
+it, `Register.candidate`); the bench decides that identity first, so an output whose project
+differs is reported as refused. -/
 private def checkerTicks {profile : Profile} (memory : EarlyMem slice0 profile)
     (ssa : EarlySSA slice0 profile) : Option Nat :=
-  match checkProducerRenaming memory ssa with
-  | .ok (_, remaining) => some (profile.maxSSAWork - remaining)
-  | .error _ => none
+  match SSAStaticCheck.projectEq ssa.project memory.project with
+  | .isFalse _ => none
+  | .isTrue shared =>
+    match checkProducerRenaming memory ssa shared with
+    | .ok (_, remaining) => some (profile.maxSSAWork - remaining)
+    | .error _ => none
 
 private def measure {profile : Profile} (label : String) (memory : EarlyMem slice0 profile)
     (produce : EarlyMem slice0 profile → Except StageFailure (EarlySSA slice0 profile × Nat))
