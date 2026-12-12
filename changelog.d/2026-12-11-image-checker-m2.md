@@ -75,9 +75,14 @@ source's; uniqueness of the reading is derived.
 registered frontend. An image-validated receipt binding now replays its claim through the
 registry (`Certificate.ImageBindingReplays`, checked by `RegistryReceiptChecks` at a Slice 0
 selection only), and a replayed claim gives the image step's source-to-image correspondence
-(`Premises.SourceImageObservations`). A receipt whose every conjunct comes from the producer passes
-the selected checks (`Certificate.answerReceipt_selected`), and the same image's binding over
-another source is refused.
+(`Premises.SourceImageObservations`). The receipt of the production aarch64-linux LCB build of
+`answer.con` passes the selected checks (`ImageReceipt.answerReceipt_selected`): the registered run
+at the production profile, every trace of the native plan of its output whose linked image is the
+committed one, that image's claim from the certificate its bytes determine, and a codec whose
+evidence reader accepts only what holds (the canonical codec is ISS-0160's). Every conjunct but the
+replay holds for every accepted trace (`ImageReceipt.checks_iff_replay`), and the receipt is refused
+when only the source, the linked image (the `trap` image, or an image with no stack demand), the
+registry or the evidence reader changes.
 
 `Slice0EndToEnd.registered_returnWords` proves that every reachable return of a registered LCB
 output's body returns a success word or an index into the diagnostic table its runtime renders

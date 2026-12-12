@@ -514,7 +514,11 @@ Owed by the next round: items 2 and 3 of round 5's list, steps 1 to 5 above, and
    program read by the registered frontend and its observation computed by the kernel, replays it
    through the registry and exhibits the binding replay; its controls show the proved-stack claim
    unavailable (P_stack_provision is residual), a policy that suppresses stderr readiness or launch
-   admission refused, and no claim on a target without a reference. Fidelity of the specification to a real Linux
+   admission refused, and no claim on a target without a reference.
+   `ConcreteChecks.NativeImage.ImageReceipt` passes the receipt checks for the production build of
+   `answer.con` (the registered run at the production profile, every accepted trace of its native
+   plan linking the committed image), refused when only its source, linked image, registry or
+   evidence reader changes. Fidelity of the specification to a real Linux
    process is the residual premise `P_process_fidelity`, separate from `P_isa`; the R-0505 owner
    references the R-0754 row lists are re-pointed.
 4. **Trap images: resolved by stating the claim over the Slice 0 source semantics.** Each trap

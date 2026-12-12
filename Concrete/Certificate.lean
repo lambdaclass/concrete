@@ -1514,8 +1514,9 @@ private abbrev checksOf (input : Stages.Input)
 open Interfaces in
 /-- **Positive receipt replay at the shared selection.** The registered receipt's claim and
 profile select the build's instance and the registered codec, and pass the checks, for any input
-whose binding replays (`answerReceipt_selected` supplies the run, the assembly and the replay from
-the producer for `answerInput`). -/
+whose binding replays (`ConcreteChecks.NativeImage.ImageReceipt.answerReceipt_selected` supplies
+them from the producer: the production run, the native plan's trace and the replay of the
+committed aarch64-linux image's claim). -/
 example (input : Stages.Input)
     {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 (Premises.RegistryLCBProfile sampleProfile)}
     (ran : Driver.carriers (Driver.production (Premises.RegistryLCBProfile sampleProfile))
@@ -1741,157 +1742,6 @@ private abbrev lcbSample : Interfaces.Profile :=
 private def answerOtherInput : Stages.Input :=
   (Stages.Input.load "tests/slice0/answer.con"
     r#"fn main() -> u8 { return 20 + 21; }"#.toUTF8).toOption.get (by rfl)
-
-/-! ### A producer-backed image-validated receipt
-
-The registered frontend reads `answerInput`'s program (`frontend`, evaluated by the kernel), the
-source semantics observes exit 42 for it, and the test reference's process observes exit 42 for
-`answerImage`; so the claim replays through the test registry and the receipt of the registered run
-passes the selected checks with every conjunct supplied by the producer: the run and assembly the
-kernel evaluates (`carriers_of_eval`), the frontend's program and the claim's proof
-(`answerReceipt_selected`). The paired control changes only the source: the receipt of the
-registered run of `answerOtherInput` (`return 20 + 21`, which exits 41) at the same image is refused,
-by its replay alone (`otherSource_replay_refused`, `otherSource_receipt_refused`). Changing only
-the registry to one without the target's reference, or only the codec to one whose evidence check
-accepts nothing, refuses the same replay (`unregistered_replay_refused`,
-`refusedEvidence_replay_refused`). -/
-
-/-- The program the registered frontend reads from `answerInput`. -/
-@[irreducible] private def answerSourceProgram : ConcreteSpec.Surface0.Program :=
-  (frontend answerInput).get (by decide +kernel)
-
-/-- The program the registered frontend reads from `answerOtherInput`. -/
-@[irreducible] private def answerOtherProgram : ConcreteSpec.Surface0.Program :=
-  (frontend answerOtherInput).get (by decide +kernel)
-
-private theorem answer_sourceProgram : SourceProgram answerInput answerSourceProgram :=
-  sourceProgram_of_frontend (by unfold answerSourceProgram; exact (Option.some_get _).symm)
-
-private theorem answerOther_sourceProgram : SourceProgram answerOtherInput answerOtherProgram :=
-  sourceProgram_of_frontend (by unfold answerOtherProgram; exact (Option.some_get _).symm)
-
-/-- Whether an observation is an exit with status `code` and no stderr. -/
-private def exitsWith (code : UInt8) : Option ConcreteSpec.Transition.Observation → Bool
-  | some (.returned status stderr) => status == code && stderr.data.toList.isEmpty
-  | _ => false
-
-private theorem of_exitsWith {code : UInt8} {o : Option ConcreteSpec.Transition.Observation}
-    (h : exitsWith code o = true) : o = some (.returned code ByteArray.empty) := by
-  unfold exitsWith at h
-  split at h
-  · next status stderr =>
-    simp only [Bool.and_eq_true, beq_iff_eq, List.isEmpty_iff] at h
-    obtain ⟨rfl, empty⟩ := h
-    obtain ⟨⟨bytes⟩⟩ := stderr
-    subst empty
-    rfl
-  · cases h
-
-private theorem answer_sourceObservation :
-    sourceObservation answerInput.project answerSourceProgram = some (.returned 42 ByteArray.empty) :=
-  of_exitsWith (by unfold answerSourceProgram; decide +kernel)
-
-private theorem answerOther_sourceObservation :
-    sourceObservation answerOtherInput.project answerOtherProgram =
-      some (.returned 41 ByteArray.empty) :=
-  of_exitsWith (by unfold answerOtherProgram; decide +kernel)
-
-/-- The test registry's entry at the sample profile's target. -/
-private theorem testRegistry_sample :
-    testRegistry sampleProfile.target = some ⟨Unit, testReference, testExecutionPolicy⟩ := rfl
-
-/-- **The conditional-stack claim of `answerImage` over `answerInput`'s program**, under the test
-reference and policy with any views: the process observes exit 42 at once, as the source does. -/
-private theorem answer_claim (views : NativeModels Unit sampleProfile testReference) :
-    ImageClaim.conditionalStack.proposition (testExecutionPolicy.models views) answerInput.project
-      answerSourceProgram answerImage := by
-  obtain ⟨p, pfin, pres⟩ : ConcreteSpec.Slice0Source.Execution.observes
-      (answerInput.project, answerSourceProgram) (.returned 42 ByteArray.empty) :=
-    ConcreteSpec.Slice0Source.observes_iff.mpr answer_sourceObservation
-  have psafe : ConcreteSpec.Slice0Source.Execution.safe (answerInput.project, answerSourceProgram) p :=
-    .inl (by rw [show ConcreteSpec.Slice0Source.observe _ p = some _ from pres]; rfl)
-  have refines : Contracts.Refines ConcreteSpec.Slice0Source.Execution testReference.process
-      (answerInput.project, answerSourceProgram) (answerImage, ()) :=
-    refinementsToInstant _ _ _ _ (fun _ he => nomatch (he : _ ∈ []))
-      ⟨p, pfin, psafe, pres, ConcreteSpec.Slice0Source.terminal_trace pres⟩
-  exact ⟨⟨answerImage, rfl⟩, ⟨_, p, pfin, pres⟩, 0, rfl, Nat.zero_le _,
-    ⟨(), ⟨trivial, trivial⟩, trivial, trivial⟩,
-    ⟨fun () _ => refines.1, fun () _ => refines.2, fun _ () _ => ⟨_, instantObserves _ _⟩⟩, trivial⟩
-
-/-- The image-validated binding of `answerImage` replays over `answerInput`'s program. -/
-private theorem answer_replay :
-    ImageBindingReplays testCodec testRegistry ConcreteSpec.StageInterface.slice0 answerInput
-      sampleProfile answerImage (.imageValidated .conditionalStack testEvidence) :=
-  ⟨rfl, answerSourceProgram, answer_sourceProgram, ⟨_, testRegistry_sample, answer_claim⟩, trivial⟩
-
-/-- The registered checked LCB run of `answerInput` at the receipt profile, with the in-process
-assembler accepting its body, as the kernel evaluates them. -/
-private theorem answerLcbRun :
-    ∃ c, Driver.carriers (Driver.production lcbSample) .checked answerInput.stageSource = .ok c ∧
-      (Backend.EmitLCB.assemble c.output).isOk = true :=
-  carriers_of_eval (by decide +kernel)
-
-/-- **A producer-backed image-validated receipt passes the selected checks**: the receipt of the
-kernel-evaluated registered run of `answerInput`, with its assembly and an image-validated binding
-of `answerImage`, at the shared selection. -/
-private theorem answerReceipt_selected :
-    ∃ c assembly, Driver.carriers (Driver.production lcbSample) .checked answerInput.stageSource = .ok c ∧
-      SelectedReceiptChecks testClaims .checked receiptContext testRegistry testTools
-        (testNoteFormat answerImage) answerInput none (receiptOf answerInput c.bir c.output assembly)
-        c.bir c.output (registeredBuild c.output assembly) answerImage := by
-  obtain ⟨c, ran, accepted⟩ := answerLcbRun
-  cases assembled : Backend.EmitLCB.assemble c.output with
-  | error _ => rw [assembled] at accepted; cases accepted
-  | ok assembly =>
-    exact ⟨c, assembly, ran, testSelection .lcb, rfl,
-      registeredReceiptChecks answerInput ran assembled answer_replay projectMatches_standalone⟩
-
-/-- **Wrong source (replay).** The image-validated binding of `answerImage` does not replay over
-`answerOtherInput`'s program: the source exits 41, and the test process exits 42. -/
-private theorem otherSource_replay_refused :
-    ¬ ImageBindingReplays testCodec testRegistry ConcreteSpec.StageInterface.slice0 answerOtherInput
-      sampleProfile answerImage (.imageValidated .conditionalStack testEvidence) := by
-  rintro ⟨-, program, source, ⟨r, registered, holds⟩, -⟩
-  cases answerOther_sourceProgram.unique source
-  rw [testRegistry_sample] at registered
-  cases Option.some.inj registered
-  have claim : ImageClaim.conditionalStack.proposition (testExecutionPolicy.models testNative)
-      answerOtherInput.project answerOtherProgram answerImage := holds testNative
-  obtain ⟨-, -, _, -, -, -, ⟨-, maximal, -⟩, -⟩ := claim
-  obtain ⟨p, pfin, pres, -⟩ :=
-    (maximal () ⟨⟨trivial, trivial⟩, trivial, trivial⟩).1 () _ ⟨(), trivial, .nil ()⟩ rfl
-  have observed := ConcreteSpec.Slice0Source.observes_iff.mp ⟨p, pfin, pres⟩
-  exact absurd (congrArg (exitsWith 41) (answerOther_sourceObservation.symm.trans observed))
-    (by decide)
-
-/-- **Unregistered target (replay).** `answer_replay` with only the registry changed to one with no
-reference for the sample profile's target is refused. -/
-private theorem unregistered_replay_refused :
-    ¬ ImageBindingReplays testCodec (fun _ => none) ConcreteSpec.StageInterface.slice0 answerInput
-      sampleProfile answerImage (.imageValidated .conditionalStack testEvidence) := by
-  rintro ⟨-, _, -, ⟨_, registered, -⟩, -⟩
-  cases registered
-
-/-- **Refused evidence (replay).** `answer_replay` with only the codec's evidence check changed to
-one that accepts nothing at the binding's digest is refused. -/
-private theorem refusedEvidence_replay_refused :
-    ¬ ImageBindingReplays { testCodec with evidence := fun _ _ => False } testRegistry
-      ConcreteSpec.StageInterface.slice0 answerInput sampleProfile answerImage
-      (.imageValidated .conditionalStack testEvidence) := by
-  rintro ⟨-, _, -, -, accepted⟩
-  exact accepted
-
-/-- **Wrong source (receipt).** The receipt of any registered run of `answerOtherInput` with an
-image-validated binding of `answerImage` is refused by its replay; every other conjunct is the one
-`registeredReceiptChecks` supplies for any input, as for `answerReceipt_selected`. -/
-private theorem otherSource_receipt_refused
-    {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample} {assembly : String} :
-    ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testRegistry testTools
-      (testNoteFormat answerImage) answerOtherInput none
-      (receiptOf answerOtherInput c.bir c.output assembly) c.bir c.output
-      (registeredBuild c.output assembly) answerImage :=
-  fun h => otherSource_replay_refused h.2.2.2.2.2.2.2.2
-
 
 /-- Another overflow program, with its one overflow check at another operation and span. -/
 private def overflowOtherInput : Stages.Input :=

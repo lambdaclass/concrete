@@ -10733,8 +10733,6 @@ _private.Concrete.Certificate.0.Concrete.Certificate.answerLCBNoSlot	Classical.c
 _private.Concrete.Certificate.0.Concrete.Certificate.answerLCBNoSlot._proof_1_1	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.answerLLVMProduction	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.answerLLVMProduction._proof_1_1	Classical.choice Quot.sound propext
-_private.Concrete.Certificate.0.Concrete.Certificate.answerLcbRun	Classical.choice Quot.sound propext
-_private.Concrete.Certificate.0.Concrete.Certificate.answerLcbRun._proof_1_1	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.answerNoSlot	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.answerNoSlot._proof_1_1	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.answerOneSlot	Classical.choice Quot.sound propext
@@ -10742,10 +10740,6 @@ _private.Concrete.Certificate.0.Concrete.Certificate.answerOneSlot._proof_1_1	Cl
 _private.Concrete.Certificate.0.Concrete.Certificate.answerOneSlotCarriers	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.answerOneSlotCarriers._proof_1_1	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.answerOtherInput._proof_1	Quot.sound propext
-_private.Concrete.Certificate.0.Concrete.Certificate.answerOtherProgram._proof_1	Classical.choice Quot.sound propext
-_private.Concrete.Certificate.0.Concrete.Certificate.answerOther_sourceObservation	Classical.choice Quot.sound propext
-_private.Concrete.Certificate.0.Concrete.Certificate.answerOther_sourceObservation._proof_1_1	Classical.choice Quot.sound propext
-_private.Concrete.Certificate.0.Concrete.Certificate.answerOther_sourceProgram	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.answerPairLCB	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.answerPairLCB._proof_1_1	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.answerPairLLVM	Classical.choice Quot.sound propext
@@ -10754,15 +10748,8 @@ _private.Concrete.Certificate.0.Concrete.Certificate.answerRaisedCarriers	Classi
 _private.Concrete.Certificate.0.Concrete.Certificate.answerRaisedCarriers._proof_1_1	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.answerRaisedNoSlot	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.answerRaisedNoSlot._proof_1_1	Classical.choice Quot.sound propext
-_private.Concrete.Certificate.0.Concrete.Certificate.answerReceipt_selected	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.answerSampleNoSlot	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.answerSampleNoSlot._proof_1_1	Classical.choice Quot.sound propext
-_private.Concrete.Certificate.0.Concrete.Certificate.answerSourceProgram._proof_1	Classical.choice Quot.sound propext
-_private.Concrete.Certificate.0.Concrete.Certificate.answer_claim	Classical.choice Quot.sound propext
-_private.Concrete.Certificate.0.Concrete.Certificate.answer_replay	Classical.choice Quot.sound propext
-_private.Concrete.Certificate.0.Concrete.Certificate.answer_sourceObservation	Classical.choice Quot.sound propext
-_private.Concrete.Certificate.0.Concrete.Certificate.answer_sourceObservation._proof_1_1	Classical.choice Quot.sound propext
-_private.Concrete.Certificate.0.Concrete.Certificate.answer_sourceProgram	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.append_byte_ne	Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.append_byte_ne._proof_1_1	Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.bir_ne	Classical.choice Quot.sound propext	+1 simp auxiliaries
@@ -10773,21 +10760,15 @@ _private.Concrete.Certificate.0.Concrete.Certificate.bytesAt_x86_ne_macos._proof
 _private.Concrete.Certificate.0.Concrete.Certificate.bytesAt_x86_ne_macos._proof_1_3	Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.carriers_of_eval	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.carriers_of_eval₂	Classical.choice Quot.sound propext
+_private.Concrete.Certificate.0.Concrete.Certificate.carriers_of_eval₂._sparseCasesOn_1.else_eq	propext
 _private.Concrete.Certificate.0.Concrete.Certificate.carriers_unique	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.checksOf._proof_1	
 _private.Concrete.Certificate.0.Concrete.Certificate.conditionalGraph.eq_1	
 _private.Concrete.Certificate.0.Concrete.Certificate.conditionalPremisesLCB	
-_private.Concrete.Certificate.0.Concrete.Certificate.exitsWith._sparseCasesOn_1.else_eq	propext
-_private.Concrete.Certificate.0.Concrete.Certificate.exitsWith._sparseCasesOn_2.else_eq	propext
-_private.Concrete.Certificate.0.Concrete.Certificate.exitsWith.match_1.eq_1	propext
-_private.Concrete.Certificate.0.Concrete.Certificate.exitsWith.match_1.eq_2	propext
 _private.Concrete.Certificate.0.Concrete.Certificate.frontend.match_1.eq_1	propext
 _private.Concrete.Certificate.0.Concrete.Certificate.frontend.match_1.eq_2	propext
 _private.Concrete.Certificate.0.Concrete.Certificate.llvmChecksWith._proof_1	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.no_carriers_of_refusal	Classical.choice Quot.sound propext
-_private.Concrete.Certificate.0.Concrete.Certificate.of_exitsWith	Classical.choice Quot.sound propext	+2 simp auxiliaries
-_private.Concrete.Certificate.0.Concrete.Certificate.otherSource_receipt_refused	Classical.choice Quot.sound propext
-_private.Concrete.Certificate.0.Concrete.Certificate.otherSource_replay_refused	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.overflowInput._proof_1	Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.overflowLLVMCarriers	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.overflowLLVMCarriers._proof_1_1	Classical.choice Quot.sound propext
@@ -10805,7 +10786,6 @@ _private.Concrete.Certificate.0.Concrete.Certificate.pinnedOnly_project._proof_1
 _private.Concrete.Certificate.0.Concrete.Certificate.projectMatches_of	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.raisedManifest_project	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.raisedManifest_project._proof_1_121	Quot.sound propext
-_private.Concrete.Certificate.0.Concrete.Certificate.refusedEvidence_replay_refused	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.registeredCertificate.eq_1	Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.registeredEnvelope	Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.registeredLLVMPreLinkChecks	Classical.choice Quot.sound propext
@@ -10824,7 +10804,6 @@ _private.Concrete.Certificate.0.Concrete.Certificate.testConditionalPremises
 _private.Concrete.Certificate.0.Concrete.Certificate.testOpenNodes_eq	
 _private.Concrete.Certificate.0.Concrete.Certificate.testPreLink.eq_1	Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.testProvedPremises	
-_private.Concrete.Certificate.0.Concrete.Certificate.testRegistry_sample	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.toUTF8_prefix	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.trapTableBytes_count	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.trapTableBytes_ne	Classical.choice Quot.sound propext
@@ -10836,7 +10815,6 @@ _private.Concrete.Certificate.0.Concrete.Certificate.unknownLocalRefused.match_1
 _private.Concrete.Certificate.0.Concrete.Certificate.unknownLocalRefused.match_1_1.eq_2	propext
 _private.Concrete.Certificate.0.Concrete.Certificate.unpinnedOnly_refused	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.unpinnedRaised_refused	Classical.choice Quot.sound propext
-_private.Concrete.Certificate.0.Concrete.Certificate.unregistered_replay_refused	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.unsupportedOnly_refused	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.unsupportedRaised_refused	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Driver.Project.decodeManifest.match_1.eq_1	propext
