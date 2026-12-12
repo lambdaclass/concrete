@@ -1,0 +1,59 @@
+SLICE 0 TRUST REPORT: summary. Claims, premises, [fingerprint]s in full: TRUST_REPORT_APPENDIX.txt
+Generated from Lean by `scripts/checks/compiler/trust_report.lean`; do not edit. Lean
+`leanprover/lean4:v4.35.0`, nixpkgs `aca4d95fce4914b3892661bcb80b8087293536c6`.
+
+END THEOREM, checked by the Lean kernel (axioms: propext, Classical.choice, Quot.sound)
+`Concrete.Slice0EndToEnd.registered_refines` : `Concrete.Premises.Slice0SourceToLCB` [bd488ffaca2a]
+  **Slice 0 source-to-LCB theorem.** A successful run of either Slice 0 route of the production
+  bundle `passes` on an LCB profile lexes and parses its input into a surface program. The exact
+  lexer and parser runs are stated together with their registered lexical and grammar judgments.
+  That source program is safe, and the emitted LCB output behaviorally refines it: every terminating
+  LCB execution has a source execution with the same observation and trace, every divergent LCB
+  execution has a divergent source execution with the same visible trace, and the LCB output is
+  safe. Observations use the LCB runtime convention in the input's project, which has no
+  resource-exhaustion observation.
+  Hypotheses: ran (=).
+To the image: `Concrete.Slice0EndToEnd.registered_lcb_image` [78bb40615aaa]. Hypotheses:
+  `Concrete.Premises.RegistryLCBHandoffs`, `Concrete.Premises.RegistryLCBPremises`. Conditions
+  inside the conclusion: `Concrete.ImageTheorem.LaunchReady`, `Concrete.ImageTheorem.RunReady`, ∃.
+  Carried by its arguments: run.ran (=).
+Also proved (16 theorems in all, appendix A): run_refines, registered_realizes_llvm,
+  run_realizes_llvm, registeredSlice0Parsed_refines, registeredMemorySSA_refines, lcb_tracedImage,
+  refusal_sound, refusal_complete, forbids_unique, unsupported_refusal_primary, not_forbids_of_ok,
+  decode_agrees, run_agree, fragment_agrees.
+
+TRUSTED BASE (appendix B to D)
+- The Lean kernel (`P_lean_kernel`). Independent re-checks: leanchecker: ConcreteSpec,
+  ConcreteSpecEvidence (every landing); con-leche and nanoda: ConcreteSpec, ConcreteSpecEvidence
+  (every landing); con-leche and nanoda: Concrete (merge queue and main, not PRs); nothing re-checks
+  ConcreteChecks.
+- 26 catalog premises (9 implementation, 8 toolchain, 9 environment); 21 open from the end theorem
+  to a running LCB image (`Concrete.Premises.composed`): P_lcb_native, P_lcb_compatibility,
+  P_lcb_runtime_lowering, P_assembler, P_link_inputs, P_linker, P_image_decode, P_loader, P_rt,
+  P_trap_site, P_image_stack, P_launch, P_live, P_stderr_exit, P_isa, P_build_orchestration,
+  P_digest_binding, P_lean_kernel, P_lean_compiler, P_lean_runtime, P_output_directory_exclusive.
+- Checkers not run: lean4lean and comparator; every checker runs on x86-64 only (R-0762).
+- Toolchains and Nix seed: the prebuilt Lean release, nixpkgs' LLVM, musl and macOS SDK, the
+  bootstrap seed (R-0761).
+- OS model fidelity: that the native models' process matches real OS execution (R-0505).
+
+TESTED ONLY (tests, never proofs; appendix E)
+- rows: every row of `tests/manifest.tsv`; every landing.
+- R-0756: every enumerated program up to a leaf bound, against the specification; on demand.
+- R-0757: 41 compiler mutants, measured in round 8; 1 survivor (V6); on demand.
+- R-0758: the semantics equality is not proved; its accepted-file part is tested; every landing.
+- R-0760: byte-level fuzzing of the native front end; not on main yet.
+- R-0746: the ISA model against hardware; not on main yet.
+- R-0761: toolchains rebuilt from source on two hosts; not on main yet.
+
+NOT COVERED by a theorem or a test (appendix F)
+the files `concrete build` writes (ISS-0159, R-0754); LLVM from source to modules (ISS-0156); the
+bytes the CLI reads (R-0760); run-time resource exhaustion (R-0754); valid programs never refused,
+most primary spans (R-0759); offline kernel replay of a build (ISS-0160, R-0743 7d.4).
+
+KNOWN OPEN ISSUES, recorded, not fixed (appendix G)
+B1, B2, B3, B5, B6 confirmed; B4, B7, B8 confirmed within a documented scope.
+
+READ FIRST: the appendix, then `Concrete/Premises/Statements.lean`, `Concrete/Chain/Compose.lean`,
+`Concrete/Interfaces/Behavior.lean`, `Concrete/PremiseCatalog.lean`,
+`Concrete/Driver/Refusals.lean`, `Concrete/Driver/Slice0Registration.lean`.
