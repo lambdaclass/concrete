@@ -701,6 +701,55 @@ jobs:
           nix build --no-link --print-build-logs --max-jobs 1 --cores 4 \
             ".#packages.$CONCRETE_NIX_SYSTEM.concrete" ".#checks.$CONCRETE_NIX_SYSTEM.native-tool-policy"
 
+  # R-0746 slice-0 hardware increment (premise P_isa_aarch64): the vendored DeepMind AArch64 model
+  # against this runner's processor. scripts/checks/compiler/isa_conformance.lean `hardware` runs
+  # fixed seeds 1-4 (1000 vectors each) and a fresh random seed (2000 vectors) and the four
+  # aarch64-linux corpus images on the processor and in the model, prints the host, seeds, counts,
+  # image digests and time, and fails on any mismatch or an undetected planted mutation. The local
+  # leg (replay of the committed recording) runs in the Tests gates shard; the `record` step here
+  # re-records the committed recording's seeds on hardware, uploaded for review.
+  isa-conformance:
+    name: ISA conformance (aarch64-linux hardware)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/install-nix
+      - name: Restore and verify pinned Lake dependency sources
+        uses: ./.github/actions/lake-packages
+      - name: Build the conformance harness
+        run: |
+          D="$RUNNER_TEMP/isa-conformance"
+          mkdir -p "$D"
+          ln -s -- "$PWD" "$D/workspace"
+          cp -- scripts/checks/compiler/isa_conformance.lean "$D/Main.lean"
+          cp -- scripts/checks/compiler/isa_conformance.toml "$D/lakefile.toml"
+          cp -- lean-toolchain "$D/lean-toolchain"
+          LEAN_NUM_THREADS=4 nix develop --command timeout 2400 lake -d "$D" build
+      - name: Model against this processor (fixed seeds and a fresh seed, corpus images)
+        run: |
+          echo "commit $GITHUB_SHA"
+          nix develop --command timeout 1800 "$RUNNER_TEMP/isa-conformance/.lake/build/bin/isa-conformance" \
+            hardware 1 2 3 4 --count 1000 --fresh 2000 2>&1 | tee isa-conformance.txt
+      - name: Record the committed recording's seeds on this processor
+        if: always()
+        run: |
+          nix develop --command timeout 600 "$RUNNER_TEMP/isa-conformance/.lake/build/bin/isa-conformance" \
+            record isa-conformance-recording.txt 1 2 --count 60
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: isa-conformance-aarch64-linux
+          path: |
+            isa-conformance.txt
+            isa-conformance-recording.txt
+          if-no-files-found: error
+
   landing-gates:
     name: Landing gates
     if: ${{ always() }}
@@ -723,6 +772,7 @@ jobs:
       - reproducibility
       - compare-linux
       - nix-package
+      - isa-conformance
     runs-on: ubuntu-latest
     defaults:
       run:
