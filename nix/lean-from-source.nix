@@ -46,7 +46,7 @@ let
 in assert builtins.readFile ../lean-toolchain == "leanprover/lean4:v${version}\n";
 # Built with the same clang stdenv as the package (nix/concrete.nix); Lean's CMake also queries the
 # compiler with clang's `--print-target-triple`.
-pkgs.llvmPackages_21.stdenv.mkDerivation {
+pkgs.llvmPackages_21.stdenv.mkDerivation (finalAttrs: {
   pname = "lean4-from-source";
   inherit version;
   src = fetchFromGitHub {
@@ -61,6 +61,11 @@ pkgs.llvmPackages_21.stdenv.mkDerivation {
   buildInputs = [ gmp libuv openssl cadical ];
   # FetchContent finds the populated source directory and does not call git. The stage builds do not
   # receive INSTALL_LEANTAR, so its default is turned off in both stages' sources.
+  # `Lean.githash` is the fetched commit, as in the release archive (USE_GITHASH reads a .git
+  # directory the source tree does not have); the package's spawn audit requires that revision.
+  postPatch = ''
+    substituteInPlace src/CMakeLists.txt --replace-fail 'set(GIT_SHA1 "")' 'set(GIT_SHA1 "${finalAttrs.src.rev}")'
+  '';
   preConfigure = ''
     patchShebangs stage0/src/bin/ src/bin/
     for file in src/CMakeLists.txt stage0/src/CMakeLists.txt; do
@@ -83,4 +88,4 @@ pkgs.llvmPackages_21.stdenv.mkDerivation {
   ];
   passthru = { inherit mimalloc cadical gmp libuv openssl; };
   meta.mainProgram = "lean";
-}
+})
