@@ -30,7 +30,7 @@ so its native guarantees applied to no launch.
    checker from the exact image bytes, never a number a claim's witness chooses and never the
    profile's budget. For aarch64-linux it is `Arm64Check.stackDemand`, an executable function of
    the bytes: the window of the certificate the checker computes from them
-   (`Arm64Check.certificateOf`: the reference run's ending and observation, then `certify`), when
+   (`Arm64Check.certificateOf`: one walk of the reference run to the first ending it reaches), when
    `Arm64Check.check` accepts that certificate, and none otherwise (`Arm64Check.demand_spec`).
    Round 4 specified it as the least accepted window, chosen classically; round 5 replaced that by
    the computed window, which the kernel evaluates on each image (coordinator, round-5 brief item

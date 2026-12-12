@@ -313,12 +313,12 @@ theorem trapLlvm_checked : check aarch64Linux_trap_llvm trapLlvmCert = true := b
 
 /-! ## The certificates and demands the bytes determine
 
-`certificateOf` computes each image's certificate from its bytes alone (the ending and observation
-its reference run reaches, then `certify`): the kernel shows it is the pinned one (`*_derived`), so
-each image's stack demand (`demand`, the window of that certificate when `check` accepts it) is the
-pinned window (`*_demand`, through `demand_spec` and `*_checked`). As for `certify`, the kernel
-checks the pinned literal rather than `certificateOf`'s unevaluated result, whose fields it would
-recompute at every lookup. -/
+`certificateOf` computes each image's certificate from its bytes alone (one walk of its reference
+run to the first ending it reaches, `Arm64Check.follow`): the kernel shows it is the pinned one
+(`*_derived`), so each image's stack demand (`demand`, the window of that certificate when `check`
+accepts it) is the pinned window (`*_demand`, through `demand_spec` and `*_checked`). As for
+`certify`, the kernel checks the pinned literal rather than `certificateOf`'s unevaluated result,
+whose fields it would recompute at every lookup. -/
 
 theorem answerLcb_derived : certificateOf aarch64Linux_answer_lcb = some answerLcbCert := by
   decide +kernel

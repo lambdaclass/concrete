@@ -6781,6 +6781,12 @@ Concrete.NativeImage.Arm64Check.Ending.stop.sizeOf_spec
 Concrete.NativeImage.Arm64Check.Ending.writeAll.inj	
 Concrete.NativeImage.Arm64Check.Ending.writeAll.injEq	propext
 Concrete.NativeImage.Arm64Check.Ending.writeAll.sizeOf_spec	
+Concrete.NativeImage.Arm64Check.Reached.halted.inj	
+Concrete.NativeImage.Arm64Check.Reached.halted.injEq	propext
+Concrete.NativeImage.Arm64Check.Reached.halted.sizeOf_spec	
+Concrete.NativeImage.Arm64Check.Reached.stopped.inj	
+Concrete.NativeImage.Arm64Check.Reached.stopped.injEq	propext
+Concrete.NativeImage.Arm64Check.Reached.stopped.sizeOf_spec	
 Concrete.NativeImage.Arm64Check.checkWith.eq_1	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Check.checkWith_sound	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Check.checkWith_sound._proof_1_2	Quot.sound propext

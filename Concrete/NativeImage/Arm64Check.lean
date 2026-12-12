@@ -60,9 +60,10 @@ and `abort`.
 by following the reference run under the 4 KiB profile; `check` does not trust it.
 
 **The stack demand** (`stackDemand`, `demand`) is an executable function of the bytes alone:
-`certificateOf` finds the ending and observation the reference run reaches (`outcome`) and passes
-them to `certify`; the demand is that certificate's window when `check` accepts it, `none`
-otherwise (`demand_spec`). It is not proved to be the least window `check` accepts.
+`certificateOf` follows the reference run once (`follow`, the walk `certify` also uses) to the
+first ending it reaches and reads its ending and observation there; the demand is that
+certificate's window when `check` accepts it, `none` otherwise (`demand_spec`). It is not proved
+to be the least window `check` accepts.
 
 **O-IW for a checked image.** `noAbort`: no execution from a checked image's entry, under any
 admissible launch with `StackProvision`, reaches a running state whose fetched word is a UDF word, so
@@ -163,16 +164,18 @@ def callsStub (M : Memory) (a E : BitVec 64) (off : Nat) : Bool :=
   | some x => decide (a + x = E + BitVec.ofNat 64 off)
   | none => false
 
-/-- **The second ending at `s`, with `b` steps left**, for the entry `E`. -/
+/-- **The second ending at `s`, with `b` steps left**, for the entry `E`. The steps the ending takes
+are checked against `b` before any byte of the buffer is read, so the work on the buffer is bounded
+by the steps left. -/
 def writeAllOk (page : Nat) (img : BitVec 64 → Bool) (lo top : Nat) (E : BitVec 64) (o : Expected)
     (be : Backend) (code : BitVec 16) (b : Nat) (s : State) : Bool :=
-  writeAllCall be page s && wallOk img lo top be s &&
+  writeAllCall be page s && decide (Tail.cost .exit + be.cost (s.readReg64 (.gpr 1#5)).toNat ≤ b) &&
+    wallOk img lo top be s &&
     (match readBytes s.mem (s.readReg64 (.gpr 0#5)).toNat (s.readReg64 (.gpr 1#5)).toNat with
      | some bytes => decide (s.stderrBytes ++ bytes.map (·.toBitVec) = o.stderrBits)
      | none => false) &&
     tailAt .exit code s.mem (s.readReg64 (.gpr 0x1e#5)) &&
     decide (Syscall.exitStatus code.toNat = o.status) && s.stdoutBytes.isEmpty &&
-    decide (Tail.cost .exit + be.cost (s.readReg64 (.gpr 1#5)).toNat ≤ b) &&
     callsStub s.mem (s.pc + BitVec.ofNat 64 be.blOff) E (stubOffset "write") &&
     callsStub s.mem (s.readReg64 (.gpr 0x1e#5) + BitVec.ofNat 64 4) E (stubOffset "_exit")
 
@@ -267,7 +270,7 @@ theorem writeAllOk_sound {E : BitVec 64} {o : Expected} {be : Backend} {code : B
     AllSafe page (Good page o) t ∧ AllReady page b (ReadyEnd o) t := by
   unfold writeAllOk at h
   simp only [Bool.and_eq_true, decide_eq_true_eq, List.isEmpty_iff] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨hw, hwall⟩, hbytes⟩, htail⟩, hst⟩, hout⟩, hb⟩, -⟩, -⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨hw, hb⟩, hwall⟩, hbytes⟩, htail⟩, hst⟩, hout⟩, -⟩, -⟩ := h
   split at hbytes
   · next bytes hrd =>
     simp only [decide_eq_true_eq] at hbytes
@@ -404,109 +407,120 @@ theorem stubs_entryWords :
   rw [EntryWords.fixedWords_decode]
   rfl
 
-/-! ## Producing a certificate -/
+/-! ## Producing a certificate
 
-/-- The reference run's footprint, its lowest stack address, the steps to its ending and the
-steps the ending adds (the write loop's and the tail's). -/
-def trace (page : Nat) (ending : Ending) (fuel : Nat) (s : State) (code : List (Nat × Form))
-    (low steps : Nat) : Option (List (Nat × Form) × Nat × Nat × Nat) :=
+One walk (`follow`) serves both producers: it follows the reference run until a running state where
+its stop test gives a value, or a state that is not running, recording the footprint, the lowest
+stack address and the steps. `certify` stops it at the given ending; `certificateOf` stops it at the
+first ending the run reaches and reads the ending and observation there. -/
+
+/-- Where `follow` ends: at a running state where the stop test gave `a`, or at the state `s`, which
+is not running. -/
+inductive Reached (α : Type) where
+  | stopped (a : α)
+  | halted (s : State)
+
+/-- **The reference run, followed** for at most `fuel` steps from `s`, stopping at a running state
+where `stopAt`, given the steps left, gives a value: where it ends (`Reached`),
+its footprint (each executed address with its form, in first-execution order), its lowest stack
+address and its steps; `none` if the fuel runs out, or a state has no form or no next state. -/
+def follow {α : Type} (page : Nat) (stopAt : Nat → State → Option α) :
+    Nat → State → List (Nat × Form) → Nat → Nat → Option (Reached α × List (Nat × Form) × Nat × Nat)
+  | fuel, s, code, low, steps =>
     let low := min low s.sp.toNat
     if s.status = .Running then
-      let atEnd : Option (Nat × Nat) :=
-        match ending with
-        | .stop => none
-        | .writeAll be _ =>
-          if writeAllCall be page s then
-            some (min low (s.sp - BitVec.ofNat 64 be.frame).toNat,
-              Tail.cost .exit + be.cost (s.readReg64 (.gpr 1#5)).toNat)
-          else none
-      match atEnd with
-      | some (low', tail) => some (code, low', steps, tail)
+      match stopAt fuel s with
+      | some a => some (.stopped a, code, low, steps)
       | none =>
         match fuel with
         | 0 => none
         | fuel + 1 =>
           match formAt s, next page .full s with
           | some f, some t =>
-            trace page ending fuel t
+            follow page stopAt fuel t
               (if (code.lookup s.pc.toNat).isSome then code else code ++ [(s.pc.toNat, f)]) low (steps + 1)
           | _, _ => none
-    else some (code, low, steps, 0)
+    else some (.halted s, code, low, steps)
 
-/-- **A certificate for `bytes`**, computed by following the reference run under the 4 KiB
-profile with a window of `probe` bytes, for at most `fuel` steps; `check` verifies it. -/
+/-- At a call of `be`'s `write_all` at `s`: the lowest stack address of its frame and the steps the
+ending adds (the write loop's and the tail's). -/
+def writeAllFoot (be : Backend) (s : State) : Nat × Nat :=
+  ((s.sp - BitVec.ofNat 64 be.frame).toNat, Tail.cost .exit + be.cost (s.readReg64 (.gpr 1#5)).toNat)
+
+/-- **A certificate for `bytes`** with the observation `o` and the ending `ending`, computed by
+following the reference run under the 4 KiB profile with a window of `probe` bytes, for at most
+`fuel` steps, to that ending; `check` verifies it. -/
 def certify (bytes : LEBytes) (o : Expected) (ending : Ending) (probe fuel : Nat) :
     Option Certificate :=
   match parseWith aarch64Linux bytes.length (readLEFrom bytes.get) with
   | .ok h =>
     let top := aarch64Linux.userLimit
-    (trace aarch64Linux.pageSize ending fuel (refState aarch64Linux h bytes.get (top - probe) top) []
+    let stopAt (_ : Nat) (s : State) : Option (Nat × Nat) :=
+      match ending with
+      | .stop => none
+      | .writeAll be _ => if writeAllCall be aarch64Linux.pageSize s then some (writeAllFoot be s) else none
+    (follow aarch64Linux.pageSize stopAt fuel (refState aarch64Linux h bytes.get (top - probe) top) []
         top 0).map
-      fun (code, low, steps, tail) =>
+      fun (reached, code, low, steps) =>
+        let (low, tail) := match reached with
+          | .stopped (low', tail) => (min low low', tail)
+          | .halted _ => (low, 0)
         { observation := o, window := top - low, bound := steps + tail, code, ending }
   | .error _ => none
 
 /-! ## The image's stack demand
 
-The demand is computed from the image's bytes alone. `outcome` follows the reference run under the
-4 KiB profile, with the largest window `check` admits (`LinuxEntry.stackExpand`), until it reaches
-an ending: a running state at the entry of a backend's `write_all` call, whose return
-path `mov w0, #code; bl _exit` gives the exit code and whose buffer the rest of stderr, or a stopped
-state that exits. `certificateOf` gives that ending and observation to `certify`, and `demand` is
-the window of the certificate it produces when `check` accepts that certificate, `none` otherwise
-(no ending within `demandFuel` steps, an ending other than an exit, or a certificate `check`
-refuses). `demand_spec`: a demand is the window of a certificate `check` accepts for the bytes.
-`stackDemand` is `demand` on a file's bytes, which `stackDemand_of_agree` moves to any `LEBytes`
-reading the same bytes. -/
+The demand is computed from the image's bytes alone, in one walk of the reference run (`follow`)
+under the 4 KiB profile, with the largest window `check` admits (`LinuxEntry.stackExpand`), to the
+first ending it reaches: a running state at the entry of a backend's `write_all` call, whose return
+path `mov w0, #code; bl _exit` gives the exit code and whose buffer the rest of stderr
+(`writeAllAt`), or a stopped state that exits. `certificateOf` is the certificate of that walk, and
+`demand` is its window when `check` accepts it, `none` otherwise (no ending whose steps, the write
+loop's and the tail's included, fit in `demandFuel`, an ending other than an exit, or a
+certificate `check` refuses). `demand_spec`: a demand is
+the window of a certificate `check` accepts for the bytes. `stackDemand` is `demand` on a file's
+bytes, which `stackDemand_of_agree` moves to any `LEBytes` reading the same bytes. -/
 
 /-- The bytes of a stream, as `Expected` records them. -/
 def streamBytes (bits : List (BitVec 8)) : List UInt8 := bits.map fun b => UInt8.ofNat b.toNat
 
-/-- **The second ending at the running state `s`**, for the first backend whose `write_all` is
-called at `s`: the ending, with the exit code of the instruction at the return address, and the
+/-- **The second ending at the running state `s`, with `b` steps left**, for the first backend whose
+`write_all` is called at `s` and whose steps fit in `b` (checked before its buffer is read): the
+backend, the ending, with the exit code of the instruction at the return address, and the
 observation, with stderr followed by the call's buffer. -/
-def writeAllAt (page : Nat) (s : State) : Option (Ending × Expected) :=
+def writeAllAt (page b : Nat) (s : State) : Option (Backend × Ending × Expected) :=
   [Backend.llvm, Backend.lcb].findSome? fun be =>
-    if writeAllCall be page s then
+    if writeAllCall be page s && decide ((writeAllFoot be s).2 ≤ b) then
       match decodedAt s.mem (s.readReg64 (.gpr 0x1e#5)),
           readBytes s.mem (s.readReg64 (.gpr 0#5)).toNat (s.readReg64 (.gpr 1#5)).toNat with
       | some (.moveWide _ _ _ code _), some bytes =>
-        some (.writeAll be code, ⟨Syscall.exitStatus code.toNat, streamBytes s.stderrBytes ++ bytes⟩)
+        some (be, .writeAll be code, ⟨Syscall.exitStatus code.toNat, streamBytes s.stderrBytes ++ bytes⟩)
       | _, _ => none
     else none
 
-/-- **The ending the reference run reaches, and its observation**, within `fuel` steps: the second
-ending at the first running state where one is called (`writeAllAt`), or `.stop` at a stopped
-state that exits, with its status and stderr. -/
-def outcome (page : Nat) : Nat → State → Option (Ending × Expected)
-  | fuel, s =>
-    if s.status = .Running then
-      match writeAllAt page s with
-      | some e => some e
-      | none =>
-        match fuel with
-        | 0 => none
-        | fuel + 1 =>
-          match next page .full s with
-          | some t => outcome page fuel t
-          | none => none
-    else
-      match s.status with
-      | .Exited c => some (.stop, ⟨Syscall.exitStatus c.toNat, streamBytes s.stderrBytes⟩)
-      | _ => none
-
-/-- The steps `outcome` and `certificateOf` follow the reference run for. -/
+/-- The steps `certificateOf` follows the reference run for. -/
 def demandFuel : Nat := 65536
 
-/-- **The certificate the image's bytes determine**: `certify` with the ending and observation the
-reference run reaches (`outcome`), under the 4 KiB profile with the largest window `check` admits. -/
+/-- **The certificate the image's bytes determine**: the reference run followed once (`follow`)
+under the 4 KiB profile with the largest window `check` admits, to the first ending it reaches, with
+that ending's observation (`writeAllAt`, or the exit status and stderr of a stopped state that
+exits). -/
 def certificateOf (bytes : LEBytes) : Option Certificate :=
   match parseWith aarch64Linux bytes.length (readLEFrom bytes.get) with
   | .ok h =>
     let top := aarch64Linux.userLimit
-    match outcome aarch64Linux.pageSize demandFuel
-        (refState aarch64Linux h bytes.get (top - LinuxEntry.stackExpand) top) with
-    | some (ending, o) => certify bytes o ending LinuxEntry.stackExpand demandFuel
+    let stopAt (b : Nat) (s : State) : Option (Ending × Expected × Nat × Nat) :=
+      (writeAllAt aarch64Linux.pageSize b s).map fun (be, ending, o) => (ending, o, writeAllFoot be s)
+    match follow aarch64Linux.pageSize stopAt demandFuel
+        (refState aarch64Linux h bytes.get (top - LinuxEntry.stackExpand) top) [] top 0 with
+    | some (.stopped (ending, o, low', tail), code, low, steps) =>
+      some { observation := o, window := top - min low low', bound := steps + tail, code, ending }
+    | some (.halted s, code, low, steps) =>
+      match s.status with
+      | .Exited c =>
+        let o : Expected := ⟨Syscall.exitStatus c.toNat, streamBytes s.stderrBytes⟩
+        some { observation := o, window := top - low, bound := steps, code, ending := .stop }
+      | _ => none
     | none => none
   | .error _ => none
 
@@ -537,7 +551,7 @@ theorem demand_spec {bytes : LEBytes} {k : Nat} :
 /-- The demand reads the bytes only through their length and `get`. -/
 theorem demand_congr {a b : LEBytes} (length : a.length = b.length) (get : a.get = b.get) :
     demand a = demand b := by
-  unfold demand certificateOf certify check
+  unfold demand certificateOf check
   rw [length, get]
 
 /-- **The image's stack demand**, from the file's exact bytes (`demand`). The registered
