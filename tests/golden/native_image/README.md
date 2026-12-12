@@ -99,3 +99,13 @@ Checks made when the images were committed:
   undecoded words; outside them, no reachable census instruction; and one instruction per census
   form (on AArch64, an alias counts as the instructions it is an alias of). It runs as a
   subprocess of the test only.
+
+## ISA conformance recording (R-0746)
+
+`isa-conformance-aarch64-linux.txt` holds recorded runs that `scripts/checks/compiler/isa_conformance.lean
+local` replays against the model: the SHA-256 and the processor's stdout, stderr and ending of
+vectors 0–59 of seeds 1 and 2 and of the four images above. Its `host` rows say what ran them. The
+committed file was recorded under qemu-user 10.2.1 on an x86-64 host (an emulator, not hardware);
+the `ISA conformance (aarch64-linux hardware)` CI job uploads a recording of the same vectors made
+on an aarch64-linux processor, which replaces it once reviewed. A generator change that alters a
+vector's image makes the replay fail until the file is recorded again (`record`).

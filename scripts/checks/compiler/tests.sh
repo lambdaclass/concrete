@@ -189,6 +189,19 @@ if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 && $shard != rows ]]; then
     bounded 1800 lake -d "$census_dir" build
   build tests:native-image-census -c bounded_helper_class native-image-census "$work/native-image-census.log" bounded 300 \
     "$census_dir/.lake/build/bin/native-image-census"
+  # R-0746 ISA-model conformance, local leg: the generator, the vector images, the model side and
+  # the comparison, replayed against the committed recording, with its controls. The processor leg
+  # is the `isa-conformance` job on an aarch64-linux runner.
+  isa_dir="$work/isa-conformance"
+  mkdir -p "$isa_dir"
+  ln -s -- "$PWD" "$isa_dir/workspace"
+  cp -- scripts/checks/compiler/isa_conformance.lean "$isa_dir/Main.lean"
+  cp -- scripts/checks/compiler/isa_conformance.toml "$isa_dir/lakefile.toml"
+  cp -- lean-toolchain "$isa_dir/lean-toolchain"
+  build tests:isa-conformance-exe -c lake_class isa-conformance-exe "$work/isa-conformance-exe.log" \
+    bounded 1800 lake -d "$isa_dir" build
+  build tests:isa-conformance -c bounded_helper_class isa-conformance "$work/isa-conformance.log" bounded 300 \
+    "$isa_dir/.lake/build/bin/isa-conformance" local
   # The metering files import the checked program module, the zero-sized discovery module it
   # meters against the same work budget and, through the work plant below, a copy of the Work
   # module compiled against the built imports of Work: Lake builds those three modules (with their
