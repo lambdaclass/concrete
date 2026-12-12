@@ -199,7 +199,7 @@ private def driverRun (route : Concrete.Interfaces.Route) (bytes : ByteArray) :=
 example :
     (driverRun .checked crlfSource).isOk = true ∧
     (driverRun .unchecked crlfSource).isOk = true ∧
-    driverRun .checked bomSource = .error (.source (.lexical (.encoding .bom) ⟨0, 1, 1, 1, ⟨0⟩⟩)) ∧
+    driverRun .checked bomSource = .error (.source (.lexical (.encoding .bom) ⟨0, 3, 1, 1, ⟨0⟩⟩)) ∧
     driverRun .checked nulSource = .error (.source (.lexical (.encoding .nul) ⟨0, 1, 1, 1, ⟨0⟩⟩)) ∧
     driverRun .checked badUtf8Source =
       .error (.source (.lexical (.encoding .tooLarge) ⟨0, 1, 1, 1, ⟨0⟩⟩)) :=

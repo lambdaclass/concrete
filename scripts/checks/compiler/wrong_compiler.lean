@@ -280,7 +280,7 @@ statically; the unchecked route would build it and trap, so the observation tell
 apart. -/
 def checkedOverflow : Witness :=
   .cli "checked_overflow" "fn main() -> u8 {\n    let a: u8 = 200;\n    return a + 100;\n}\n"
-    "refused 1: CORE-CHECK: checker refusal: Core check rejected the program [rule ConcreteSpec.Core.Slice0Rules.AdditionFits@1, file 0, bytes 52..53]"
+    "refused 1: CORE-CHECK: checker refusal: addition at 3:14 (byte 52) is not proved to fit u8 [rule ConcreteSpec.Core.Slice0Rules.AdditionFits@1, file 0, bytes 52..53]"
 
 /-- 120 additions in one expression, more SSA work than any CLI witness above and fewer values
 than the LCB value limit `source_lcb_value_limit` reaches. -/
@@ -417,7 +417,7 @@ def mutants : List Mutant := [
   { id := "S7-renaming-check-skipped", stage := "evidence", intent := "the SSA renaming validator is not run"
     -- Since #339 the check also returns the SSA work it left; skipping it hands on the whole
     -- budget, as if the renaming check had cost nothing.
-    patches := [⟨referenceSSA, "  let checked ← (SSARenamingCheck.checkProducerRenaming memory ssa).mapError\n    (fun failure => failure.toStageFailure profile)\n  return (ssa, checked.2)", "  return (ssa, profile.maxSSAWork)"⟩]
+    patches := [⟨referenceSSA, "  let checked ← (SSARenamingCheck.checkProducerRenaming memory ssa rfl).mapError\n    (fun failure => failure.toStageFailure profile)\n  return (ssa, checked.2)", "  return (ssa, profile.maxSSAWork)"⟩]
     witnesses := [chain]
     expected := "ReferenceSSA.buildSSA_validated (ssaRenaming_refines needs the check)" },
   -- LCB, LLVM and the native path
@@ -1025,7 +1025,9 @@ def toolSites : List ToolSite :=
     "lake:ssa-metering-imports", "ssa-metering-helper", "lake:ssa-metering",
     "lake:ssa-metering-plant", "lake:ssa-metering-work-plant", "lake:ssa-work-budget",
     "lake:missing-import", "lake:slice1-driver-controls", "split-llvm-build", "lake:span-scaling",
-    "lake:lexer-digit-limit", "lake:ssa-zero-budget", "lake:lexer-stream", "manifest-refusal", "ssa-default-limit",
+    "lake:lexer-digit-limit", "lake:ssa-zero-budget", "lake:lexer-stream", "manifest-refusal", "stack-policy", "stack-policy-order",
+    "comment-work", "nesting-limit", "token-limit", "stack-control", "token-length",
+    "lake:publication-control", "ssa-default-limit",
     "ssa-tight-limit", "ssa-override-build", "ssa-manifest-refusal", "pin-only-build",
     "bound-launcher-build", "lake:runtime-receipt"] ++
   at_ "dual" dualFile dualEntry ["lake:library-build", "lake:runtime-receipt", "cli-answer",
@@ -2040,9 +2042,9 @@ def readResults (table : FilePath) : IO (List (Verdict × Key)) := do
 
 /-- The tools a run uses, beyond the tree: the host kernel and machine, the resolved paths of
 the shell tools, Lean and Lake, every `CONCRETE_*` and `SLICE0_*` variable of the environment
-(the dev shell's C toolchain `CONCRETE_SLICE0_*`; the public CLI's inputs `CONCRETE_NATIVE_TARGET`,
-`CONCRETE_NATIVE_POLICY` and `CONCRETE_PUBLICATION_CONTROL`, the only variables `Main.lean` and
-the compiler read; the gates' `SLICE0_GATE_MEM_GB`), the SHA-256 of the native tool policy file
+(the dev shell's C toolchain `CONCRETE_SLICE0_*`; the public CLI's inputs `CONCRETE_NATIVE_TARGET`
+and `CONCRETE_NATIVE_POLICY`, the only variables `Main.lean` and the compiler read; the gates'
+`SLICE0_GATE_MEM_GB`), the SHA-256 of the native tool policy file
 `CONCRETE_NATIVE_POLICY` names, and Lean's version. Nix store paths name their contents, so a host
 with other tools gets another identity. -/
 def toolIdentity (base : FilePath) (env : Array (String × Option String) := #[]) : IO String := do
@@ -2556,19 +2558,19 @@ def reusableRow (m : Mutant) (line : String) (k : Key := key) : Bool :=
 end Controls
 
 /-- Control of `toolIdentity`: the CLI's environment inputs change the identity. Run by `--check`:
-the identity with `CONCRETE_PUBLICATION_CONTROL` set, and with `CONCRETE_NATIVE_POLICY` naming
+the identity with another `CONCRETE_NATIVE_TARGET`, and with `CONCRETE_NATIVE_POLICY` naming
 files of different contents, must differ from the identity without them. -/
 def toolIdentityControl (base : FilePath) : IO Bool := do
   let dir ← IO.FS.createTempDir
   try
     IO.FS.writeFile (dir / "a") "a\n"
-    let plain ← toolIdentity base #[("CONCRETE_PUBLICATION_CONTROL", none), ("CONCRETE_NATIVE_POLICY", none)]
-    let control ← toolIdentity base #[("CONCRETE_PUBLICATION_CONTROL", some "wait"), ("CONCRETE_NATIVE_POLICY", none)]
-    let a ← toolIdentity base #[("CONCRETE_PUBLICATION_CONTROL", none), ("CONCRETE_NATIVE_POLICY", some (dir / "a").toString)]
-    let a' ← toolIdentity base #[("CONCRETE_PUBLICATION_CONTROL", none), ("CONCRETE_NATIVE_POLICY", some (dir / "a").toString)]
+    let plain ← toolIdentity base #[("CONCRETE_NATIVE_TARGET", some "x86_64-linux"), ("CONCRETE_NATIVE_POLICY", none)]
+    let other ← toolIdentity base #[("CONCRETE_NATIVE_TARGET", some "aarch64-linux"), ("CONCRETE_NATIVE_POLICY", none)]
+    let a ← toolIdentity base #[("CONCRETE_NATIVE_TARGET", some "x86_64-linux"), ("CONCRETE_NATIVE_POLICY", some (dir / "a").toString)]
+    let a' ← toolIdentity base #[("CONCRETE_NATIVE_TARGET", some "x86_64-linux"), ("CONCRETE_NATIVE_POLICY", some (dir / "a").toString)]
     IO.FS.writeFile (dir / "a") "b\n"
-    let b ← toolIdentity base #[("CONCRETE_PUBLICATION_CONTROL", none), ("CONCRETE_NATIVE_POLICY", some (dir / "a").toString)]
-    return plain != control && plain != a && a == a' && a != b
+    let b ← toolIdentity base #[("CONCRETE_NATIVE_TARGET", some "x86_64-linux"), ("CONCRETE_NATIVE_POLICY", some (dir / "a").toString)]
+    return plain != other && plain != a && a == a' && a != b
   finally
     IO.FS.removeDirAll dir
 

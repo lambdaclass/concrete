@@ -190,7 +190,7 @@ done
 # grammar separately. Include the installed CLI and its package policy loader here.
 # The compiler lexer also rejects initialization attributes in either attribute form.
 # Nix build-time generators and qualification tools are outside the compiler source scan.
-mapfile -t COMPILER_SRC < <({ printf "%s\n" Concrete.lean Main.lean nix/PackageMain.lean nix/NativePolicy.lean; find Concrete -name '*.lean'; } | sort)
+mapfile -t COMPILER_SRC < <({ printf "%s\n" Concrete.lean Main.lean nix/PackageMain.lean nix/PackageCli.lean nix/NativePolicy.lean; find Concrete -name '*.lean'; } | sort)
 scan_compiler() { python3 "$PROOFS_DIR/lean_lex.py" scan-compiler --code-re "$CODE_TRUST_WORD_RE" "$COMPILER_WORD_RE|$EXTENSION_RE" "$@"; }
 W=$(scan_compiler "${COMPILER_SRC[@]}"); RC=$?
 [ "$RC" = 0 ] && [ -z "$W" ] && ok "all compiler sources obey the trust ban" \
@@ -461,9 +461,17 @@ echo "=== A: compiler substitutions ==="
 #          prepareGraph_eq_prepareGraphFast).
 #   csimp  EmitLCB.adaptGraph → adaptGraphFast: proved equal (Concrete/Backend/EmitLCB.lean,
 #          adaptGraph_eq_adaptGraphFast).
+#   csimp  Lex.scanIdentBody → scanIdentBodyTR, Lex.stringBody → stringBodyTR,
+#          SourcePath.scan → scanTR: accumulator loops proved equal (Concrete/Lex.lean,
+#          ConcreteSpec/Spec/Ident.lean, `*_eq_tr`), unmetered and not reached from a metering root.
+#   csimp  NameTrie.lookupWithWork → lookupWithWorkTR, NameTrie.insertWithWork → insertWithWorkTR:
+#          proved equal with their cost (ConcreteSpec/Spec/NameTrie.lean, `*_eq_tr`). Admission's
+#          metering roots reach them, so they charge per step through the reviewed traversal
+#          WorkM.loop, and the SSA metering audit scans them (scripts/checks/compiler/ssa_metering.lean).
+#          All five run in constant native stack (audit 2026-12-11 B6, round 3).
 #   implemented_by  Exhaustive.Harness.childPid → childPidUnsafe (ConcreteChecks): the one exemption
 #          (CHECKS_EXEMPT_FILE above), executable-only; U checks that no proof reaches either.
-REVIEWED_SUBSTITUTIONS=$'csimp\tConcreteSpec.Core.KeyConstruct.mapSiblingKeys\tConcreteSpec.Core.KeyConstruct.mapSiblingKeysImpl\ncsimp\tConcrete.Memory.SSARenamingCheck.checkIncoming\tConcrete.Memory.SSARenamingCheck.checkIncomingFast\ncsimp\tConcrete.Validation.Checker.tick\tConcrete.Validation.Checker.tickCounter\ncsimp\tConcrete.Memory.prepareGraph\tConcrete.Memory.prepareGraphFast\ncsimp\tConcrete.Backend.EmitLCB.adaptGraph\tConcrete.Backend.EmitLCB.adaptGraphFast\nimplemented_by\tExhaustive.Harness.childPid\tExhaustive.Harness.childPidUnsafe'
+REVIEWED_SUBSTITUTIONS=$'csimp\tConcreteSpec.Core.KeyConstruct.mapSiblingKeys\tConcreteSpec.Core.KeyConstruct.mapSiblingKeysImpl\ncsimp\tConcrete.Memory.SSARenamingCheck.checkIncoming\tConcrete.Memory.SSARenamingCheck.checkIncomingFast\ncsimp\tConcrete.Validation.Checker.tick\tConcrete.Validation.Checker.tickCounter\ncsimp\tConcrete.Memory.prepareGraph\tConcrete.Memory.prepareGraphFast\ncsimp\tConcrete.Backend.EmitLCB.adaptGraph\tConcrete.Backend.EmitLCB.adaptGraphFast\ncsimp\tConcrete.Lex.scanIdentBody\tConcrete.Lex.scanIdentBodyTR\ncsimp\tConcrete.Lex.stringBody\tConcrete.Lex.stringBodyTR\ncsimp\tConcreteSpec.NameTrie.lookupWithWork\tConcreteSpec.NameTrie.lookupWithWorkTR\ncsimp\tConcreteSpec.NameTrie.insertWithWork\tConcreteSpec.NameTrie.insertWithWorkTR\ncsimp\tConcreteSpec.Core.SourcePath.scan\tConcreteSpec.Core.SourcePath.scanTR\nimplemented_by\tExhaustive.Harness.childPid\tExhaustive.Harness.childPidUnsafe'
 # substitutions PACKAGE [CONTROL-FILE] → the package's compiler substitution rows
 substitutions() { PROOF_PKG=$1 population attributes ${2:+"$2"}; }
 # unreviewed FILE → the substitution rows of FILE that are not on the reviewed list

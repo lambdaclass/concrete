@@ -58,7 +58,6 @@ def permittedRuntimePrimitives : NameMap (List ExternEntry) :=
     (`IO.appPath, "lean_io_app_path"), -- Read the running executable path.
     (`IO.getEnv, "lean_io_getenv"), -- Read an inherited environment variable.
     (`IO.getStderr, "lean_get_stderr"), -- Obtain the standard error stream.
-    (`IO.getStdin, "lean_get_stdin"), -- Obtain the standard input stream.
     (`IO.getStdout, "lean_get_stdout"), -- Obtain the standard output stream.
     (`Int.add, "lean_int_add"), -- Add integers.
     (`Int.decEq, "lean_int_dec_eq"), -- Test equality of integers.

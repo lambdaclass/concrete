@@ -828,6 +828,32 @@ under the 2026-12-06 stack-budget amendment:
    `concrete_rt_write_all`, and external-call entry depths, and turn on post-link enforcement and
    the final-image refusal stage.
 
+<a id="interim-2026-12-11-stack-budget"></a>
+#### Interim coordinator ruling (2026-12-11): fail closed on an explicit budget
+
+The 2026-12-11 slice-0 audit (finding B5) found that a manifest setting `[policy] max-stack-bytes`
+built and published with no diagnostic: the 2026-12-09 ruling forbids accepting or refusing a build
+on the stack bound, but it did not suspend item 3 of the amendment above ("an unknown or
+over-budget bound is a post-link policy refusal (exit 1)"). Until the final-image bound is computed
+(R-0754 decoder, separate branch):
+
+1. **Refuse an explicit budget.** `concrete build` refuses a build whose manifest sets
+   `[policy] max-stack-bytes`, whatever its value, with the stack-policy refusal
+   (`Refusal.stackBudget backend none limit detail`: code `POLICY`, exit 1, rule
+   `ConcreteSpec.Project.ClauseAccepted@1`) and the bound reported as not established
+   (`Driver.stackPolicyRefusal`, `Driver.stackPolicyRefusal_spec`). The refusal comes after the
+   source and target phases, so their refusals keep precedence, and before any native job and
+   publication.
+2. **No key, no check.** A manifest without the key, or no manifest, builds as before. The default
+   8 MiB budget is not checked either: refusing every build would stop the compiler, so this ruling
+   applies item 3 only where a user asked for a budget. `concrete facts` says both.
+3. **Unchanged.** Items 1 through 4 of the 2026-12-09 ruling stand: no acceptance of a budget, the
+   LCB body frame stays an internal fact, both stack facts report `notEstablished`, and
+   `P_image_stack` stays on the 8 MiB profile allowance.
+4. **Closure.** Item 5 of the 2026-12-09 ruling replaces this one: with the image decoder, a
+   budget at or above the established bound is accepted, one byte below is refused with the
+   measured bound, and an unanalyzable image is refused.
+
 ##### Writer notes and proposals (not part of the coordinator ruling)
 
 These record choices made by the stack-analyzer writer while applying the ruling. The
@@ -842,6 +868,47 @@ coordinator did not rule on them.
    `concrete facts SOURCE.con [--backend llvm|lcb]`) is an owner decision and is **not** shipped
    in this interim; it is listed as a proposal awaiting owner approval. Until decided,
    `concrete facts` keeps its no-argument form.
+
+<a id="proposal-2026-12-11-audit-reseal"></a>
+### Proposal 2026-12-11: one sealed change for the slice-0 audit (awaiting the coordinator)
+
+The 2026-12-11 slice-0 audit fixes (branch `wip/slice0-audit-fixes`) put their only sealed change
+in one commit (the B1 commit, item 1) that also re-pins `scripts/checks/lib/stage_interfaces.sha256`.
+The coordinator decides whether it lands. Every other commit on the branch edits only unsealed
+files. The commits before it stand without it; later ones may build on it (the axioms golden lists
+its lemmas).
+
+1. **B1, LLVM trap capacity (`Concrete/Interfaces/Pipeline.lean`).** On LLVM profiles
+   `emitGuarded` refuses a BIR with more than `LCBInput.trapCapacity = 2 ^ 32 - 256` trap sites
+   with `.resource (LCBInput.trapCapacityRefusal sites)`, first, as it already did on LCB. The
+   LLVM emit stage's `refusal` contract gains that disjunct, and its feature refusal carries the
+   capacity's negation. One bound, one refusal, both backends.
+   - *Why sealed.* The stage contract lives in `Pipeline.lean`, and `StageEntry.Validated` makes
+     every refusal of a well-formed BIR satisfy it. So no unsealed file can add the refusal; a
+     check in `EmitLLVM.emitBIR` alone would break `Stage.Sound` for the emit edge.
+   - *Why needed.* Without it, `P_registered_print` and `P_llvm_module_wf` quantify over registered
+     outputs whose trap words wrap modulo `2 ^ 32`: from `2 ^ 32 - 255` sites a trap prints as an
+     ordinary exit word, and from `2 ^ 32 + 1` sites the launcher switch has duplicate labels.
+     That makes both premises false in their intended reading.
+   - *What is proved.* With the guard, `ValidateEmit.registered_llvm_trap_words` shows that every
+     output the registry emits comes from a BIR within the capacity. Its launcher labels are
+     pairwise distinct, and each trap word is at least 256 and injective in the slot. A slot's
+     word less 256 is that site's label.
+   - *Control.* `ConcreteChecks/Backend/LLVMTrapCapacity.lean`.
+2. **Not changed: the primary location of `LocalsUsed@1`.** The audit asked that the
+   unused-local refusal cite the unused binding rather than the `return`. A one-line change to
+   `StageInterface.primaryOccurrence` does that. However, the Core finish check
+   (`Slice1Checker.finishChecks`) scans the context newest first, so with two unused locals it
+   would cite the *last* one. That contradicts
+   [refusal precedence](#decided-2026-11-28-refusal-precedence) ("the earliest primary occurrence
+   wins"). Citing the first needs the finish order changed in the Core checker's specification and
+   its proofs (`FinishRefused`, the metered `finishRowsWithWork`, `IndexedChecker`), and the
+   location itself is finding F1 of `ConcreteChecks/IndependentSpec/Compare.lean`, recorded there
+   as undecided. The branch therefore leaves the primary at the `return`, and the message names
+   the binding: both CLIs render a refusal against the source they read (`Refusal.renderIn`), and
+   the binding's spelling is the source text at the cited binding span (`spellingAt`), with its
+   position. Without the source (other renderers) the message gives the position only. The owner
+   should rule on F1 (location and which binding) before the checker changes.
 
 ### Implementation (step 7c)
 

@@ -22,9 +22,7 @@ private def buildWithUncheckedOutput (source dir : FilePath) : ExceptT Refusal I
     | .ok asm => pure ⟨asm, result⟩
     | .error e => throw (LCB.assembleRefusal e)
   let policy ← toolIO "load the native tool policy" do
-    let path ← requiredEnv "CONCRETE_NATIVE_POLICY"
-    discard (IO.ofExcept (storeRoot path))
-    let policy ← IO.ofExcept (decode target (← IO.FS.readFile path))
+    let policy ← loadFromStore target (← requiredEnv "CONCRETE_NATIVE_POLICY")
     verifyFiles policy
     return policy
   Native.buildInto policy dir { checked with llvm := some llvm, lcb := some ⟨lcb, body⟩ }

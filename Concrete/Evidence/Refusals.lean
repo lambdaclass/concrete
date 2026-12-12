@@ -275,10 +275,14 @@ instance : Canonical ManifestRefusal :=
 
 /-! ## The typed refusal -/
 
+instance : Canonical SourceMeasure :=
+  ofEquiv (β := Unit ⊕ Unit) (fun | .inl () => .tokens | .inr () => .nesting)
+    (fun | .tokens => .inl () | .nesting => .inr ()) (fun m => by cases m <;> rfl)
+
 instance : Canonical Refusal :=
   ofEquiv (β := RefusalCause ⊕ SourcePath.Refusal ⊕ ConcreteSpec.Admission.Refusal ⊕
       (String × String × Nat × Nat) ⊕ (String × Nat × Nat) ⊕ (String × Option Nat × Nat × String) ⊕
-      (String × String) ⊕ String ⊕ ManifestRefusal ⊕ String ⊕ String)
+      (String × String) ⊕ String ⊕ ManifestRefusal ⊕ String ⊕ String ⊕ (SourceMeasure × FileSpan × Nat))
     (fun
       | .inl c => .source c
       | .inr (.inl f) => .path f
@@ -290,7 +294,8 @@ instance : Canonical Refusal :=
       | .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl r))))))) => .toolFailure r
       | .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl r)))))))) => .manifest r
       | .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl m))))))))) => .usageError m
-      | .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr m))))))))) => .internal m)
+      | .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl m)))))))))) => .internal m
+      | .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (m, s, l))))))))))) => .sourceLimit m s l)
     (fun
       | .source c => .inl c
       | .path f => .inr (.inl f)
@@ -302,7 +307,8 @@ instance : Canonical Refusal :=
       | .toolFailure r => .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl r)))))))
       | .manifest r => .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl r))))))))
       | .usageError m => .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl m)))))))))
-      | .internal m => .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr m))))))))))
+      | .internal m => .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl m))))))))))
+      | .sourceLimit m s l => .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (m, s, l))))))))))))
     (fun r => by cases r <;> rfl)
 
 end Concrete.Evidence.Refusals

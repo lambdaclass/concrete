@@ -53,8 +53,11 @@ LLVM_EMIT = (
     "        firstUnsupported (language := language) bir = none ∧\n"
     "        LLVMMetadataMatches bir output\n"
     "      refusal := fun bir failure =>\n"
-    "        ∃ cause, firstUnsupported (language := language) bir = some cause ∧\n"
-    "          failure = .unsupportedFeature ⟨.llvm, target, maxSlots, maxStack, maxWork⟩ cause\n"
+    "        (LCBInput.trapCapacity < bir.sites.size ∧\n"
+    "          failure = .resource (LCBInput.trapCapacityRefusal bir.sites.size)) ∨\n"
+    "        (¬ (LCBInput.trapCapacity < bir.sites.size) ∧\n"
+    "          ∃ cause, firstUnsupported (language := language) bir = some cause ∧\n"
+    "            failure = .unsupportedFeature ⟨.llvm, target, maxSlots, maxStack, maxWork⟩ cause)\n"
     "      trust := P_print (language := language) }"
 )
 PRINT = "  let source := BIR.Execution (language := language)"
@@ -511,7 +514,7 @@ def work_limit_cases():
     )
     # The renaming check still runs; only its success is replaced by an exhausted-work refusal.
     renaming = (
-        " ← (SSARenamingCheck.checkProducerRenaming memory ssa).mapError\n"
+        " ← (SSARenamingCheck.checkProducerRenaming memory ssa rfl).mapError\n"
         "    (fun failure => failure.toStageFailure profile)\n"
     )
     finish = f"  let checked{renaming}  return (ssa, checked.2)"

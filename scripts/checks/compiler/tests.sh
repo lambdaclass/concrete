@@ -142,6 +142,17 @@ if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 ]]; then
   build tests:concrete-driver -c lake_class "concrete driver" "$work/cli-build.log" bounded 1800 lake build concrete
 fi
 if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 && $shard != rows ]]; then
+  # The publication qualification entry point (scripts/checks/compiler/publication_control.lean)
+  # is no target of lakefile.toml: a second root defining `main` would share that name with `Main`
+  # (import_fidelity.sh). It is built from a copy of lakefile.toml that adds only its executable,
+  # over the same package directory and build artifacts. Only this shard
+  # runs it (the publication controls below).
+  { cat lakefile.toml
+    printf '\n[[lean_exe]]\nname = "concrete-publication-control"\nroot = "publication_control"\n'
+    printf 'srcDir = "scripts/checks/compiler"\nleanOptions = { autoImplicit = false }\n'
+  } >"$work/publication-control.toml"
+  build tests:publication-control -c lake_class "publication control" "$work/control-build.log" bounded 1800 \
+    lake -d "$root" -f "$work/publication-control.toml" build concrete-publication-control
   # Exercise the standalone certificate before the census builds the full spec.
   build tests:grammar-certificate -c bounded_helper_class grammar-certificate "$work/grammar-certificate.log" bounded 240 \
     lake lean scripts/spec/grammar_certificate.lean -- --run scripts/spec/grammar_certificate.lean
@@ -897,7 +908,7 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
       'syntax:1979-05-27T07:32:60Z' 'syntax:2016-12-31T23:59:60+01:00' 'syntax:2023-02-29' \
       pin_gate_float pin_gate_datetime pin_gate_leap pin_gate_array pin_gate_array_table pin_float array_table \
       malformed comment quote_after_key quote_value triple_key array_eof array_depth array_comment \
-      depth 'depth:"' 'depth:""' 'depth:"""' size encoding directory symlink; do
+      depth 'depth:"' 'depth:""' 'depth:"""' size encoding bom directory symlink; do
     project_file="$project_dir/Concrete.toml"
     case "$manifest_case" in
       policy)
@@ -1025,6 +1036,11 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
       encoding)
         printf 'x=\377' >"$project_file"
         expected='Concrete.toml must be UTF-8' ;;
+      bom)
+        # A byte-order mark is cited as its whole scalar, as a source file's Lexed@2 refusal cites
+        # it (scripts/checks/compiler/refusal_cli.py, bom.con: bytes 0..3).
+        printf '\357\273\277'"$pin" >"$project_file"
+        expected='Concrete.toml is malformed' ;;
       directory)
         mkdir "$project_file"
         expected='cannot read Concrete.toml (expected a regular file)' ;;
@@ -1074,12 +1090,13 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
       depth|depth:*) span=34..35; rule=DepthAccepted; revision=3 ;;
       size) span=65536..65537; rule=SizeAccepted ;;
       encoding) span=2..3; rule=EncodingAccepted ;;
+      bom) span=0..3; rule=SyntaxAccepted; revision=3 ;;
     esac
     if [ -n "$rule" ]; then expected+=" [rule $namespace.$rule@$revision, Concrete.toml, bytes $span]"; fi
     case "$manifest_case" in
       directory|symlink) code=READ ;;
       array_depth|depth:*) code=DEPTH ;;
-      malformed|comment|quote_after_key|quote_value|triple_key|array_eof|array_comment|budget_duplicate|pin_duplicate|integer:*|syntax:*|pin_gate_leap)
+      malformed|comment|quote_after_key|quote_value|triple_key|array_eof|array_comment|budget_duplicate|pin_duplicate|integer:*|syntax:*|pin_gate_leap|bom)
         code=SYNTAX ;;
       pin_missing|pin_unsupported|pin_gate|pin_gate_float|pin_gate_datetime|pin_gate_array|pin_gate_array_table) code=PIN ;;
       pin_value|pin_type|pin_float|pin_gate_value|budget_value|budget_string|budget_type:*) code=VALUE ;;
@@ -1098,6 +1115,53 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     if [ "$manifest_case" = directory ]; then rmdir "$project_file"; else rm -- "$project_file"; fi
   done
   echo "ok   malformed, over-limit, non-file, unknown-table, pin and budget inputs refuse before output"
+  # [policy] max-stack-bytes, in each TOML form, is refused as a stack policy whose bound is not
+  # established (docs/decisions.md#interim-2026-12-11-stack-budget), on each backend, after the
+  # source phase and before output; on 1ccd0d32 these built and published.
+  for stack_case in 'header:1' 'header:8388608' 'dotted:1' 'inline:1'; do
+    form=${stack_case%%:*}
+    limit=${stack_case#*:}
+    case "$form" in
+      header) printf "$pin"'[policy]\nmax-stack-bytes = %s\n' "$limit" ;;
+      dotted) printf "$pin"'policy.max-stack-bytes = %s\n' "$limit" ;;
+      inline) printf "$pin"'policy = { max-stack-bytes = %s }\n' "$limit" ;;
+    esac >"$project_dir/Concrete.toml"
+    for backend in llvm lcb; do
+      display=LLVM
+      [ "$backend" = lcb ] && display=LCB
+      grouped=$(printf '%s' "$limit" | rev | sed 's/[0-9]\{3\}/&,/g; s/,$//' | rev)
+      printf 'POLICY: %s backend: static stack bound not established (the final-image stack bound is not computed until the image decoder lands (R-0754)) against `policy.max-stack-bytes` = %s bytes [rule ConcreteSpec.Project.ClauseAccepted@1, %s]\n' \
+        "$display" "$grouped" "$display" >"$project_dir/expected-stderr"
+      rc=0
+      bounded_tool -c cli_class -l "$project_dir/stderr" tests:stack-policy \
+        bounded "$native_secs" "${cli[@]}" build answer.con -o output/ --backend "$backend" \
+        >"$project_dir/stdout" 2>"$project_dir/stderr" || rc=$?
+      count=$((count + 1))
+      if [ "$rc" = 1 ] && [ ! -e "$project_dir/output" ] && [ ! -s "$project_dir/stdout" ] &&
+          bounded_compare cmp -s "$project_dir/expected-stderr" "$project_dir/stderr"; then
+        echo "ok   CLI stack policy $stack_case [$backend]: refused with the bound not established"
+      else
+        echo "FAIL CLI stack policy $stack_case [$backend]: expected status 1 and the POLICY refusal, got $rc"
+        cat "$project_dir/stderr"
+        check_failed "CLI stack policy $stack_case [$backend]"
+      fi
+    done
+  done
+  # The source phase precedes the stack policy: a refused source reports its own rule.
+  printf 'fn main() -> u8 { return 042; }\n' >"$project_dir/bad.con"
+  rc=0
+  bounded_tool -c cli_class -l "$project_dir/stderr" tests:stack-policy-order \
+    bounded "$native_secs" "${cli[@]}" build bad.con -o output/ --backend llvm \
+    >"$project_dir/stdout" 2>"$project_dir/stderr" || rc=$?
+  count=$((count + 1))
+  if [ "$rc" = 1 ] && has_match -E '^SYNTAX: ' <"$project_dir/stderr"; then
+    echo "ok   CLI stack policy: a source refusal precedes it"
+  else
+    echo "FAIL CLI stack policy: expected the source refusal first, got $rc"
+    cat "$project_dir/stderr"
+    check_failed "CLI stack policy precedence"
+  fi
+  rm -f -- "$project_dir/Concrete.toml" "$project_dir/bad.con"
   # Without a manifest the CLI applies the default SSA work limit on both backends: a valid program
   # over it ends incomplete (status 2) with the typed refusal naming budgets.ssa-work-ticks.
   write_ssa_budget_program "$project_dir/budget.con"
@@ -1120,6 +1184,250 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     fi
   done
   rm -f "$project_dir/budget.con"
+  # The stack under which these controls run (audit 2026-12-11 B6, round 3). Lean 4.35 runs `main`
+  # on a thread whose stack is LEAN_STACK_SIZE_KB KiB plus a 128 KiB reserve (1 GiB when unset);
+  # `ulimit -s` does not reach it, so round 2's `ulimit -S -s 8192` left these runs on 1 GiB. The
+  # source limits are sized for 8 MiB (Driver/SourceLimits.lean), and stack_cli runs the CLI with
+  # exactly that. The controls that a scan runs in constant stack use small_stack_cli, 2 MiB.
+  stack_cli=(env -u LEAN_MAIN_USE_THREAD LEAN_STACK_SIZE_KB=8192 "${cli[@]}")
+  small_stack_cli=(env -u LEAN_MAIN_USE_THREAD LEAN_STACK_SIZE_KB=2048 "${cli[@]}")
+  repeat() { awk -v n="$1" -v s="$2" 'BEGIN { for (i = 0; i < n; i++) printf "%s", s }'; }
+  # A 5 MiB comment costs the SSA checker no work per byte and no stack per byte (audit 2026-12-11
+  # N4 and B6): under a 100,000-tick budget and under a 1,000,000,000-tick one, a returning program
+  # behind it builds on each backend under the 8 MiB stack. On 1ccd0d32 the first was refused
+  # (BACKEND-LIMIT at tick 100,001) and the second aborted with a stack overflow (status 134).
+  { printf '// '; head -c 5242880 /dev/zero | tr '\0' x; printf '\nfn main() -> u8 { return 1; }\n'; } \
+    >"$project_dir/comment.con"
+  for ticks in 100000 1000000000; do
+    printf "$pin"'[budgets]\nssa-work-ticks = %s\n' "$ticks" >"$project_dir/Concrete.toml"
+    for backend in llvm lcb; do
+      rc=0
+      bounded_tool -c cli_class -l "$project_dir/stderr" tests:comment-work \
+        bounded "$native_secs" "${stack_cli[@]}" build comment.con -o "comment-$backend/" --backend "$backend" \
+        >"$project_dir/stdout" 2>"$project_dir/stderr" || rc=$?
+      count=$((count + 1))
+      if [ "$rc" = 0 ] && [ -f "$project_dir/comment-$backend/$backend.exe" ]; then
+        echo "ok   CLI 5 MiB comment, ssa-work-ticks $ticks [$backend]: built"
+      else
+        echo "FAIL CLI 5 MiB comment, ssa-work-ticks $ticks [$backend]: expected status 0, got $rc"
+        cat "$project_dir/stderr"
+        check_failed "CLI 5 MiB comment $ticks [$backend]"
+      fi
+      rm -r -- "$project_dir/comment-$backend"
+    done
+  done
+  rm -f -- "$project_dir/Concrete.toml" "$project_dir/comment.con"
+  # Delimiter nesting is a resource limit (Driver.nestingLimit = 256, Slice0Rules.WithinLimit@1,
+  # exit 2) checked before the parser, whose stack grows with it (audit 2026-12-11 B6): under the
+  # 8 MiB stack the function body's `{` and 255 parentheses build; one more parenthesis, and
+  # 899,999 more, are refused at the 256th parenthesis. On 1ccd0d32 the deepest aborted with a
+  # stack overflow (134).
+  nested_source() {
+    printf 'fn main() -> u8 { return '
+    head -c "$1" /dev/zero | tr '\0' '('
+    printf 1
+    head -c "$1" /dev/zero | tr '\0' ')'
+    printf '; }\n'
+  }
+  printf 'RESOURCE: delimiter nesting at byte 280 exceeds limit 256 [rule ConcreteSpec.Core.Slice0Rules.WithinLimit@1, file 0, bytes 280..281]\n' \
+    >"$project_dir/expected-nesting"
+  for parens in 255 256 899999; do
+    nested_source "$parens" >"$project_dir/nested.con"
+    for backend in llvm lcb; do
+      rc=0
+      bounded_tool -c cli_class -l "$project_dir/stderr" tests:nesting-limit \
+        bounded "$native_secs" "${stack_cli[@]}" build nested.con -o "nested-$backend/" --backend "$backend" \
+        >"$project_dir/stdout" 2>"$project_dir/stderr" || rc=$?
+      count=$((count + 1))
+      if [ "$parens" = 255 ]; then
+        if [ "$rc" = 0 ] && [ -f "$project_dir/nested-$backend/$backend.exe" ]; then
+          echo "ok   CLI nesting depth 256 [$backend]: built"
+        else
+          echo "FAIL CLI nesting depth 256 [$backend]: expected status 0, got $rc"
+          cat "$project_dir/stderr"
+          check_failed "CLI nesting depth 256 [$backend]"
+        fi
+        rm -r -- "$project_dir/nested-$backend"
+      elif [ "$rc" = 2 ] && [ ! -e "$project_dir/nested-$backend" ] && [ ! -s "$project_dir/stdout" ] &&
+          bounded_compare cmp -s "$project_dir/expected-nesting" "$project_dir/stderr"; then
+        echo "ok   CLI nesting $parens parentheses [$backend]: refused at the limit with status 2"
+      else
+        echo "FAIL CLI nesting $parens parentheses [$backend]: expected status 2 and the RESOURCE refusal, got $rc"
+        cat "$project_dir/stderr"
+        check_failed "CLI nesting $parens [$backend]"
+      fi
+    done
+  done
+  rm -f -- "$project_dir/nested.con" "$project_dir/expected-nesting"
+  # The token count is a resource limit too (Driver.tokenLimit = 8,192, Slice0Rules.WithinLimit@1,
+  # exit 2): the parser's stack grows with the token count even at delimiter depth 1 (audit
+  # 2026-12-11 B6, rounds 2 and 3). Under the 8 MiB stack:
+  # * Over the limit, each source is refused at its 8,193rd token: two million `+ 0` terms, 1.5
+  #   million `return 1;` statements and a million empty structs (on a13c4ffb they aborted with a
+  #   stack overflow, status 134), and 13,095 `else if` arms (on 2846de2d, with the limit at 65,536,
+  #   they aborted under this stack). `over` has 8,193 tokens and is refused at the last.
+  # * At the limit nothing aborts: `at` (exactly 8,192 tokens) reports its own Core refusal; the
+  #   `else if` chain (8,190 tokens, the worst shape for the parser) is refused after parsing as
+  #   outside slice 0; and with the SSA work limit at its maximum the `+` chain (8,191 tokens, the
+  #   worst measured shape, Driver/SourceLimits.lean) builds on LLVM and LCB refuses it by its value
+  #   limit, and 1,167 chained bindings (8,187 tokens) build on both backends.
+  max_ticks='[budgets]\nssa-work-ticks = 9000000000000000000\n'
+  token_source() {
+    case "$1" in
+      plus) printf 'fn main() -> u8 { return 1'; repeat 2000000 ' + 0'; printf '; }\n' ;;
+      return) printf 'fn main() -> u8 { '; repeat 1500000 'return 1; '; printf '}\n' ;;
+      struct) repeat 1000000 'struct A {} '; printf 'fn main() -> u8 { return 1; }\n' ;;
+      elseif) printf 'fn main() -> u8 { if true { }'; repeat 13095 ' else if true { }'; printf ' return 1; }\n' ;;
+      at) printf 'fn main() -> u8 { return 1; return 1'; repeat 4089 ' + 0'; printf '; }\n' ;;
+      over) printf 'fn main() -> u8 { return 1; return 1'; repeat 4089 ' + 0'; printf '; ; }\n' ;;
+      elseif-at) printf 'fn main() -> u8 { if true { }'; repeat 1635 ' else if true { }'; printf ' return 1; }\n' ;;
+      plus-at) printf 'fn main() -> u8 { return 1'; repeat 4090 ' + 0'; printf '; }\n' ;;
+      lets-at)
+        printf 'fn main() -> u8 { let a0: u8 = 1; '
+        awk 'BEGIN { for (i = 1; i <= 1167; i++) printf "let a%d: u8 = a%d; ", i, i - 1 }'
+        printf 'return a1167; }\n' ;;
+    esac
+  }
+  # Each case: name, expected status, and the expected stderr (a RESOURCE refusal at the given
+  # bytes, the named refusal, or nothing for a build).
+  for token_case in plus:2:16393..16394 return:2:27305..27306 struct:2:24576..24582 \
+      elseif:2:27847..27849 at:1:core over:2:16396..16397 elseif-at:1:slice plus-at:llvm0-lcb2:values \
+      lets-at:0:built; do
+    name=${token_case%%:*}
+    status=${token_case#*:}
+    bytes=${status#*:}
+    status=${status%%:*}
+    token_source "$name" >"$project_dir/tokens.con"
+    rm -f -- "$project_dir/Concrete.toml"
+    case "$name" in plus-at|lets-at) printf "$pin$max_ticks" >"$project_dir/Concrete.toml" ;; esac
+    for backend in llvm lcb; do
+      expect=$status
+      [ "$status" = llvm0-lcb2 ] && { expect=0; [ "$backend" = lcb ] && expect=2; }
+      case "$bytes" in
+        core)
+          printf 'CORE-CHECK: checker refusal: unreachable code (STMT-14) at 1:29, bytes 28..16393 [rule ConcreteSpec.Core.Slice0Rules.ReachableBody@1, file 0, bytes 28..16393]\n' ;;
+        slice)
+          printf 'SLICE-0: not supported in slice 0: program uses a form outside the slice-0 fragment [rule ConcreteSpec.Core.Slice0Rules.AdmittedProduction@3, file 0, bytes 18..20]\n' ;;
+        values)
+          [ "$backend" = lcb ] && printf 'BACKEND-LIMIT: incomplete (LCB backend: values: 16360 exceeds limit 488)\n' ;;
+        built) ;;
+        *)
+          printf 'RESOURCE: token count at byte %s exceeds limit 8,192 [rule ConcreteSpec.Core.Slice0Rules.WithinLimit@1, file 0, bytes %s]\n' \
+            "${bytes%%..*}" "$bytes" ;;
+      esac >"$project_dir/expected-tokens"
+      rc=0
+      bounded_tool -c cli_class -l "$project_dir/stderr" tests:token-limit \
+        bounded "$native_secs" "${stack_cli[@]}" build tokens.con -o "tokens-$backend/" --backend "$backend" \
+        >"$project_dir/stdout" 2>"$project_dir/stderr" || rc=$?
+      count=$((count + 1))
+      if [ "$expect" = 0 ]; then
+        built=0
+        [ "$rc" = 0 ] && [ -f "$project_dir/tokens-$backend/$backend.exe" ] && built=1
+        rm -rf -- "$project_dir/tokens-$backend"
+      fi
+      if { [ "$expect" = 0 ] && [ "$built" = 1 ] && [ ! -s "$project_dir/stderr" ]; } ||
+          { [ "$expect" != 0 ] && [ "$rc" = "$expect" ] && [ ! -e "$project_dir/tokens-$backend" ] &&
+            [ ! -s "$project_dir/stdout" ] &&
+            bounded_compare cmp -s "$project_dir/expected-tokens" "$project_dir/stderr"; }; then
+        echo "ok   CLI token count ($name) [$backend]: status $expect, 8 MiB stack"
+      else
+        echo "FAIL CLI token count ($name) [$backend]: expected status $expect, got $rc"
+        cat "$project_dir/stderr"
+        check_failed "CLI token count $name [$backend]"
+      fi
+    done
+  done
+  rm -f -- "$project_dir/Concrete.toml"
+  # The stack setting binds: the `else if` chain at the limit, which needs about 3.7 MiB, aborts
+  # (status 134) under a 2 MiB thread stack. Were the variable ignored, as `ulimit -s` is, it would
+  # run on 1 GiB and be refused after parsing (status 1).
+  # stack_control_class: the runtime's stack-overflow abort (status 134 and its message) is this
+  # control's expected outcome; any other status is classified as for every CLI run (cli_class).
+  stack_control_class() {
+    if [ "$1" = 134 ] && grep -qx 'Stack overflow detected. Aborting.' "$2"; then echo ok; else cli_class "$@"; fi
+  }
+  token_source elseif-at >"$project_dir/tokens.con"
+  rc=0
+  bounded_tool -c stack_control_class -l "$project_dir/stderr" tests:stack-control \
+    bounded "$native_secs" "${small_stack_cli[@]}" build tokens.con -o tokens-small/ --backend llvm \
+    >"$project_dir/stdout" 2>"$project_dir/stderr" || rc=$?
+  count=$((count + 1))
+  if [ "$rc" = 134 ] && [ ! -e "$project_dir/tokens-small" ] && [ ! -s "$project_dir/stdout" ]; then
+    echo "ok   CLI stack control: the 8,190-token else-if chain aborts under a 2 MiB thread stack"
+  else
+    echo "FAIL CLI stack control: expected status 134 under LEAN_STACK_SIZE_KB=2048, got $rc"
+    cat "$project_dir/stderr"
+    check_failed "CLI stack control"
+  fi
+  rm -rf -- "$project_dir/tokens-small"
+  rm -f -- "$project_dir/tokens.con" "$project_dir/expected-tokens"
+  # The scans whose depth grew with one token's or one argument's bytes run in constant stack
+  # (audit 2026-12-11 B6, round 3: Lex.scanIdentBody, Lex.stringBody, NameTrie.lookupWithWork and
+  # insertWithWork, SourcePath.scan). Under a 2 MiB thread stack, a million-byte name builds; a
+  # million-byte string, unterminated string, label and integer suffix are refused with their own
+  # status 1; and a 120,000-byte source path is refused by its first `.` component. On 2846de2d
+  # each aborted (status 134) under this stack; under 1 MiB from about 2 KB (the name) to 120 KB (the
+  # path).
+  length_source() {
+    case "$1" in
+      name) printf 'fn main() -> u8 { let '; repeat 1000000 a; printf ': u8 = 1; return '; repeat 1000000 a; printf '; }\n' ;;
+      string) printf 'fn main() -> u8 { return "'; repeat 1000000 a; printf '"; }\n' ;;
+      unterminated) printf '"'; repeat 1000000 a ;;
+      label) printf "'"; repeat 1000000 a ;;
+      suffix) printf 'fn main() -> u8 { return 1'; repeat 1000000 a; printf '; }\n' ;;
+      path) printf 'fn main() -> u8 { return 1; }\n' ;;
+    esac
+  }
+  for name in name string unterminated label suffix path; do
+    length_source "$name" >"$project_dir/long.con"
+    source_arg=long.con
+    [ "$name" = path ] && source_arg="$(repeat 60000 ./)long.con"
+    case "$name" in
+      name) : ;;
+      string)
+        printf 'SLICE-0: not supported in slice 0: program uses a form outside the slice-0 fragment [rule ConcreteSpec.Core.Slice0Rules.AdmittedProduction@3, file 0, bytes 25..1000027]\n' ;;
+      unterminated)
+        printf 'SYNTAX: syntax error: unterminated string at byte 1000001 [rule ConcreteSpec.Core.Slice0Rules.Lexed@2, file 0, bytes 1000001..1000001]\n' ;;
+      label)
+        printf 'SYNTAX: syntax error: unexpected token at byte 0 [rule ConcreteSpec.Core.Slice0Rules.Parsed@1, file 0, bytes 0..1000001]\n' ;;
+      suffix)
+        printf "SYNTAX: syntax error: invalid integer suffix '%s' at byte 26 [rule ConcreteSpec.Core.Slice0Rules.Lexed@2, file 0, bytes 26..1000026]\n" \
+          "$(repeat 1000000 a)" ;;
+      path)
+        printf 'SYNTAX: syntax error: expected a canonical project-relative source path [rule ConcreteSpec.Core.SourcePath.NoSingleDot@1, path, bytes 0..1]\n' ;;
+    esac >"$project_dir/expected-long"
+    for backend in llvm lcb; do
+      rc=0
+      bounded_tool -c cli_class -l "$project_dir/stderr" tests:token-length \
+        bounded "$native_secs" "${small_stack_cli[@]}" build "$source_arg" -o "long-$backend/" --backend "$backend" \
+        >"$project_dir/stdout" 2>"$project_dir/stderr" || rc=$?
+      count=$((count + 1))
+      if [ "$name" = name ]; then
+        if [ "$rc" = 0 ] && [ -f "$project_dir/long-$backend/$backend.exe" ] && [ ! -s "$project_dir/stderr" ]; then
+          echo "ok   CLI million-byte name [$backend]: built under a 2 MiB stack"
+        else
+          echo "FAIL CLI million-byte name [$backend]: expected status 0, got $rc"
+          head -c 2000 "$project_dir/stderr"
+          check_failed "CLI million-byte name [$backend]"
+        fi
+        rm -rf -- "$project_dir/long-$backend"
+      elif [ "$rc" = 1 ] && [ ! -e "$project_dir/long-$backend" ] && [ ! -s "$project_dir/stdout" ] &&
+          bounded_compare cmp -s "$project_dir/expected-long" "$project_dir/stderr"; then
+        echo "ok   CLI long $name [$backend]: refused with status 1 under a 2 MiB stack"
+      else
+        # The suffix refusal is about 1 MB, so its first 2,000 bytes cannot show where it differs:
+        # name the failing condition, the first differing byte and the stderr's last 300 bytes.
+        echo "FAIL CLI long $name [$backend]: expected status 1 and its refusal, got $rc"
+        [ ! -e "$project_dir/long-$backend" ] || echo "  output long-$backend/ exists"
+        [ ! -s "$project_dir/stdout" ] || { echo "  stdout:"; head -c 2000 "$project_dir/stdout"; echo; }
+        echo "  stderr $(wc -c <"$project_dir/stderr") bytes, expected $(wc -c <"$project_dir/expected-long"):" \
+          "$(bounded_compare cmp "$project_dir/expected-long" "$project_dir/stderr" 2>&1 || true)"
+        echo "  stderr ends:"; tail -c 300 "$project_dir/stderr"; echo
+        check_failed "CLI long $name [$backend]"
+      fi
+    done
+  done
+  rm -f -- "$project_dir/long.con" "$project_dir/expected-long"
   # The SSA work limit override through the CLI (docs/decisions.md#decided-2026-12-06-language-rules-pin),
   # on each backend with the same over-default program: a tight override trips Profile.maxSSAWork
   # (status 2, the attempted tick and the configured limit); a sufficient one above the default,
@@ -1357,14 +1665,31 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     echo "FAIL CLI stdout failure left a destination or stage" >&2
     check_failed "CLI stdout failure"
   fi
-  # The actual CLI writes its receipt after validating the stage and waits for stdin.
+  # The CLI has no publication barrier: CONCRETE_PUBLICATION_CONTROL (the pre-fix trigger) and a
+  # closed stdin change nothing, and the build publishes (fails on 1ccd0d32, where the CLI waited).
+  rc=0
+  (cd "$publication_work" && CONCRETE_PUBLICATION_CONTROL=wait bounded "$native_secs" "$cli_bin" \
+    build answer.con -o env-out --backend llvm) </dev/null >"$publication_work/env.stdout" \
+    2>"$publication_work/env.stderr" || rc=$?
+  count=$((count + 1))
+  if [ "$rc" = 0 ] && [ -f "$publication_work/env-out/llvm.exe" ] && [ ! -s "$publication_work/env.stderr" ] &&
+      [ "$(cat "$publication_work/env.stdout")" = 'language-rules version 0.1' ]; then
+    echo "ok   CLI ignores CONCRETE_PUBLICATION_CONTROL (no publication barrier)"
+  else
+    echo "FAIL CLI honored a publication barrier: status $rc" >&2
+    cat "$publication_work/env.stderr" >&2
+    check_failed "CLI publication barrier"
+  fi
+  # The qualification entry point (scripts/checks/compiler/publication_control.lean: the
+  # development CLI's code over the same transaction, with a stdin barrier after its receipt) waits
+  # after validating the stage.
+  control_bin="$root/.lake/build/bin/concrete-publication-control"
   for control in inject interrupt; do
     rc=0
     bounded "$native_secs" bash -c '
       cd "$1" || exit 1
       control=$3
       coproc BUILD {
-        export CONCRETE_PUBLICATION_CONTROL=wait
         exec "$2" build answer.con -o "$control-out" --backend llvm 2>"$control.stderr"
       }
       pid=$BUILD_PID
@@ -1388,11 +1713,11 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
         [ "$status" = 143 ] && [ -d "$stage" ] && [ ! -e "$control-out" ] &&
           [ ! -L "$control-out" ] || exit 1
         printf "%s" "stale generation" >"$stage/interrupted"
-        "$2" build answer.con -o "$control-out" --backend llvm &&
+        "$4" build answer.con -o "$control-out" --backend llvm &&
           [ -f "$control-out/llvm.exe" ] && [ ! -e "$control-out/interrupted" ] &&
           [ "$(cat "$stage/interrupted")" = "stale generation" ]
       fi
-    ' _ "$publication_work" "$cli_bin" "$control" || rc=$?
+    ' _ "$publication_work" "$control_bin" "$control" "$cli_bin" || rc=$?
     count=$((count + 1))
     if [ "$rc" = 0 ]; then
       echo "ok   CLI publication $control control"

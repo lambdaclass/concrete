@@ -895,6 +895,28 @@ def scanIdentBody : List Nat → List Nat × List Nat
     if IdentContinue c then let (body, rest) := scanIdentBody cs; (c :: body, rest)
     else ([], c :: cs)
 
+/-- `scanIdentBody` with the scanned run accumulated in reverse: tail recursive, so it runs in
+constant native stack whatever the run's length (audit 2026-12-11 B6, round 3). -/
+private def scanIdentBodyLoop : List Nat → List Nat → List Nat × List Nat
+  | acc, [] => (acc.reverse, [])
+  | acc, c :: cs => if IdentContinue c then scanIdentBodyLoop (c :: acc) cs else (acc.reverse, c :: cs)
+
+private theorem scanIdentBodyLoop_eq (acc cs : List Nat) :
+    scanIdentBodyLoop acc cs = (acc.reverse ++ (scanIdentBody cs).1, (scanIdentBody cs).2) := by
+  induction cs generalizing acc with
+  | nil => simp [scanIdentBodyLoop, scanIdentBody]
+  | cons c cs ih =>
+    by_cases hc : IdentContinue c <;> simp [scanIdentBodyLoop, scanIdentBody, hc, ih]
+
+/-- The compiled form of `scanIdentBody` (`scanIdentBody_eq_tr`). -/
+def scanIdentBodyTR (cs : List Nat) : List Nat × List Nat := scanIdentBodyLoop [] cs
+
+/-- The compiler runs `scanIdentBodyTR` for `scanIdentBody`: equal functions, the first in
+constant stack. -/
+@[csimp] theorem scanIdentBody_eq_tr : @scanIdentBody = @scanIdentBodyTR := by
+  funext cs
+  simp [scanIdentBodyTR, scanIdentBodyLoop_eq]
+
 /-- Scan an ASCII identifier only when its first scalar is a settled start scalar. -/
 def identifier : List Nat → Option (List Nat × List Nat)
   | [] => none
@@ -992,6 +1014,67 @@ def stringBody : List Nat → Except (StringError × Nat) (List Nat × List Nat)
   | 92 :: [] => .error (.unterminated, 1)
   | c :: input =>
     if ForbiddenRaw c then .error (.rawForbidden c, 0) else stringPrepend c 1 (stringBody input)
+
+/-- `stringBody` with the decoded scalars accumulated in reverse and the consumed width counted:
+tail recursive, so it runs in constant native stack whatever the string's length (audit
+2026-12-11 B6, round 3). -/
+private def stringBodyLoop : List Nat → Nat → List Nat → Except (StringError × Nat) (List Nat × List Nat)
+  | _, consumed, [] => .error (.unterminated, consumed)
+  | acc, _, 34 :: rest => .ok (acc.reverse, rest)
+  | acc, consumed, 92 :: escaped :: input =>
+    match decodeEscape escaped with
+    | some decoded => stringBodyLoop (decoded :: acc) (consumed + 2) input
+    | none => .error (.invalidEscape escaped, consumed + 1)
+  | _, consumed, 92 :: [] => .error (.unterminated, consumed + 1)
+  | acc, consumed, c :: input =>
+    if ForbiddenRaw c then .error (.rawForbidden c, consumed)
+    else stringBodyLoop (c :: acc) (consumed + 1) input
+
+/-- What the loop returns from `acc` and `consumed`: the body's decoding after the reversed
+accumulator, or its refusal offset past the consumed width. -/
+private def stringBodyShift (acc : List Nat) (consumed : Nat) :
+    Except (StringError × Nat) (List Nat × List Nat) → Except (StringError × Nat) (List Nat × List Nat)
+  | .error (reason, offset) => .error (reason, consumed + offset)
+  | .ok (decoded, rest) => .ok (acc.reverse ++ decoded, rest)
+
+private theorem stringBodyLoop_eq (cs acc : List Nat) (consumed : Nat) :
+    stringBodyLoop acc consumed cs = stringBodyShift acc consumed (stringBody cs) := by
+  induction cs using stringBody.induct generalizing acc consumed with
+  | case1 => simp [stringBodyLoop, stringBody, stringBodyShift]
+  | case2 rest => simp [stringBodyLoop, stringBody, stringBodyShift]
+  | case3 escaped input decoded he ih =>
+    simp only [stringBodyLoop, stringBody, he, ih]
+    cases stringBody input with
+    | error e => obtain ⟨reason, offset⟩ := e; simp [stringBodyShift, stringPrepend]; omega
+    | ok out => obtain ⟨body, rest⟩ := out; simp [stringBodyShift, stringPrepend]
+  | case4 escaped input he => simp [stringBodyLoop, stringBody, he, stringBodyShift]
+  | case5 => simp [stringBodyLoop, stringBody, stringBodyShift]
+  | case6 c input hq hb hl hraw =>
+    rw [stringBodyLoop.eq_def, stringBody.eq_def]
+    split <;> simp_all [stringBodyShift]
+  | case7 c input hq hb hl hraw ih =>
+    have step : stringBodyLoop acc consumed (c :: input) =
+        stringBodyLoop (c :: acc) (consumed + 1) input := by
+      cases input <;> simp [stringBodyLoop, hraw]
+    have unfolded : stringBody (c :: input) = stringPrepend c 1 (stringBody input) := by
+      cases input <;> simp [stringBody, hraw]
+    rw [step, ih, unfolded]
+    cases stringBody input with
+    | error e => obtain ⟨reason, offset⟩ := e; simp [stringBodyShift, stringPrepend]; omega
+    | ok out => obtain ⟨body, rest⟩ := out; simp [stringBodyShift, stringPrepend]
+
+/-- The compiled form of `stringBody` (`stringBody_eq_tr`). -/
+def stringBodyTR (cs : List Nat) : Except (StringError × Nat) (List Nat × List Nat) :=
+  stringBodyLoop [] 0 cs
+
+/-- The compiler runs `stringBodyTR` for `stringBody`: equal functions, the first in constant
+stack. -/
+@[csimp] theorem stringBody_eq_tr : @stringBody = @stringBodyTR := by
+  funext cs
+  rw [stringBodyTR, stringBodyLoop_eq]
+  cases stringBody cs with
+  | error e => obtain ⟨reason, offset⟩ := e; simp [stringBodyShift]
+  | ok out => obtain ⟨body, rest⟩ := out; simp [stringBodyShift]
 
 /-- Successful prepending exposes the successful tail and decoded list. -/
 theorem stringPrepend_ok {c consumed : Nat} {r : Except (StringError × Nat) (List Nat × List Nat)}
@@ -1990,9 +2073,17 @@ private def unrecognizedToken (fileId : ConcreteSpec.Core.FileId) (pos : Positio
   | [39] => literalFailure fileId pos input 1 1 (.byte .unterminated)
   | _ => lexFailure fileId pos input .character
 
+/-- The bytes an encoding refusal covers: the whole scalar for a refused U+FEFF (`EF BB BF`, the
+same three bytes the manifest's syntax refusal cites for a byte-order mark), otherwise the byte the
+decoder stopped at. -/
+private def encodingWidth : DecodeReason → Nat
+  | .bom => 3
+  | _ => 1
+
 private def encodingFailure (src : ByteArray) (fileId : ConcreteSpec.Core.FileId) (error : DecodeError) : Refusal :=
   let pos : Position := (src.data.toList.take error.offset).foldl (fun p b => p.advanceByte b.toNat) {}
-  let stop := (src.data[error.offset]?.map (fun b => pos.advanceByte b.toNat)).getD pos
+  let stop := ((src.data.toList.drop error.offset).take (encodingWidth error.reason)).foldl
+    (fun p b => p.advanceByte b.toNat) pos
   .source (.lexical (.encoding error.reason) (pos.span stop fileId))
 
 private def nextToken (fileId : ConcreteSpec.Core.FileId) (input : List Nat) (pos : Position) :
@@ -4050,7 +4141,7 @@ def lexStream (source : ConcreteSpec.StageInterface.Source) :
       | .source cause@(.lexical ..) => .error (.source cause)
       | .source (.parser ..) | .source (.surface ..) | .source (.core ..)
       | .path .. | .missingLocation _ | .backendResource .. | .ssaWork .. | .backendProfile ..
-      | .toolFailure _ | .manifest _ | .usageError _ | .internal _ => False.elim hf
+      | .sourceLimit .. | .toolFailure _ | .manifest _ | .usageError _ | .internal _ => False.elim hf
 
 end Concrete.Lex
 

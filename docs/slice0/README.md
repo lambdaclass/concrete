@@ -29,6 +29,29 @@ echo "$?"
 Each program exits with status 42 and prints nothing. The source path must be a
 canonical project-relative `.con` path. Omit `--backend` to build both backends.
 
+The trusted CLI is the installed one, the Nix package's `concrete`
+(`nix/PackageMain.lean`). On Linux it is a static PIE with no program
+interpreter, so the dynamic loader's `LD_PRELOAD` does not apply to it, and it
+loads its native tool policy from its own installation against the SHA-256
+compiled into it (`PolicyAnchor.lean`). It reads no environment variable to
+choose a policy, a target or a tool.
+
+`.lake/build/bin/concrete` (`Main.lean`) is the development CLI. It trusts its
+environment, which the Nix development shell sets up:
+
+- `CONCRETE_NATIVE_TARGET` selects the native target;
+- `CONCRETE_NATIVE_POLICY` names the native tool policy. It must be the
+  `tool-policy.json` of a Nix store object, and the CLI loads it, by the same
+  function as the installed CLI, against the digest that the store object's
+  `PolicyAnchor.lean` records. The environment chooses the store object, so
+  this check binds the policy to its generator's record but adds no trust root;
+- it is a dynamically linked executable, so the dynamic loader and its
+  environment (`LD_PRELOAD`, `LD_LIBRARY_PATH`) run code inside it;
+- the Lean toolchain and the libraries the development shell provides.
+
+Neither CLI has a publication barrier or reads any other `CONCRETE_*`
+variable.
+
 ## Language and project file
 
 A program is a single `fn main() -> u8` with zero or more immutable
@@ -79,11 +102,15 @@ syntax. The work limit is an integer from 1 through 9,223,372,036,854,775,807
 and defaults to 64,000,000 ticks. Other keys and tables are refused.
 See the [manifest schema](../../ConcreteSpec/Spec/Manifest.lean).
 
-For closure, the approved schema adds `[policy] max-stack-bytes` as a
-whole-program stack limit checked against the final linked binary. The planned
-key accepts integer byte counts from 1 through 9,223,372,036,854,775,807
-and defaults to 8 MiB. The current schema refuses the key.
-See the [stack policy decision](../decisions.md#amendment-2026-12-06-stack-budget).
+The schema also admits `[policy] max-stack-bytes`, a whole-program stack limit
+in bytes from 1 through 9,223,372,036,854,775,807 (default 8 MiB), to be checked
+against the final linked binary. No backend computes that bound yet, and an
+unknown bound is a refusal, so a manifest that sets the key is refused with a
+`POLICY` diagnostic (exit 1) after the source is checked and before any native
+job runs. A build without the key is not checked against the default either.
+Enforcement lands with the final-image decoder (R-0754).
+See the [stack policy decision](../decisions.md#amendment-2026-12-06-stack-budget)
+and the [interim fail-closed ruling](../decisions.md#interim-2026-12-11-stack-budget).
 
 <!-- TODO-GENERATED: Release language pin, manifest keys and defaults from the integrated manifest schema and driver settings. Confirm stack policy support against the registered stack-policy result. -->
 <!-- TODO-GENERATED: Release route and refusal examples from the registered driver, located diagnostics and tests/manifest.tsv after the reseal. -->
@@ -170,7 +197,22 @@ rule, unless the run stops first at the scanner's digit limit. This covers:
 The theorems fix the rule. They fix the primary span only for `AdmittedProduction@3` and
 `DecimalLiteral@1`, as the span of the first out-of-slice event
 (`Driver.Refusals.unsupported_refusal_primary`). Manifest refusals precede the driver entry and
-are not covered. `NamedBinding@1` is not counted: the slice-0 grammar has no wildcard binding.
+are not covered. Neither are the source limits: before the driver entry, `concrete build` lexes
+the source and refuses one with more than 8,192 tokens (`Driver.tokenLimit`) or whose `(` and `{`
+nest deeper than 256 (`Driver.nestingLimit`) as a resource limit under `Slice0Rules.WithinLimit@1`
+(`RESOURCE`, exit 2). It cites the first token past either limit, for example
+`RESOURCE: delimiter nesting at byte 280 exceeds limit 256 [rule ConcreteSpec.Core.Slice0Rules.WithinLimit@1, file 0, bytes 280..281]`.
+The registered parser is not tail recursive: its stack grows with the token count, even at
+delimiter depth 1, and with the nesting. Without the limits a long enough source (for example
+`return 1 + 0 + … + 0;` with two million terms) aborted the process (status 134). The limits are
+sized for an 8 MiB stack (`LEAN_STACK_SIZE_KB=8192`; Lean runs `main` on a thread with a 1 GiB stack
+by default, which `ulimit -s` does not set), and the sources measured at the limit need at most
+half of it.
+`Driver.sourceLimitRefusal_spec` states which sources the limits refuse; the stack measurements
+behind them are in the [module header](../../Concrete/Driver/SourceLimits.lean), and every function
+of the build that recurses on the native stack is classified in [NATIVE_STACK.md](NATIVE_STACK.md). A source the
+lexer refuses is not measured, and the limits preempt every later refusal of the sources they
+refuse. `NamedBinding@1` is not counted: the slice-0 grammar has no wildcard binding.
 The [module header](../../Concrete/Driver/Refusals.lean) lists the open links.
 
 CI independently re-checks all theorems of `ConcreteSpec`,

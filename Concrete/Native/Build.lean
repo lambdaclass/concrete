@@ -236,15 +236,11 @@ def resolveDestination (original : FilePath) : ExceptT Refusal IO FilePath := do
           parent := next
     return childPath parent name
 
-/-- Emit the receipt, then optionally wait on stdin for the publication control. The
-controller reads the receipt before either allowing rename or interrupting the process. -/
-def publicationReceipt (selection : Selection) : ExceptT Refusal IO Unit := do
+/-- Emit the receipt. It reads no environment variable and no input: the publication
+qualification's barrier exists only in the qualification entry points
+(`Concrete.Native.PublicationControl`), never in either CLI. -/
+def publicationReceipt (selection : Selection) : ExceptT Refusal IO Unit :=
   writeOutput "stdout" IO.getStdout s!"language-rules version {selection.version.canonical}\n"
-  if (← IO.getEnv "CONCRETE_PUBLICATION_CONTROL") == some "wait" then
-    let command ← toolIO "read publication control" do
-      (← IO.getStdin).getLine
-    unless command == "publish\n" do
-      throw (.toolFailure "publication control did not release the build")
 
 /-- Convert uncaught IO errors at the publication boundary to the same internal refusal
 used by both CLI handlers. BaseIO preserves the final world on either outcome, so the
