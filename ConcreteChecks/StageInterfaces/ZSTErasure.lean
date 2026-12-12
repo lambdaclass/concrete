@@ -404,14 +404,17 @@ theorem moveChain_field_refused {G : Type}
 hands on the same carrier, but leaves no work. `SSAPassPayload.exact_of_names` is stated at the
 Slice 1 bundle's run only, and its conclusion fails at this bundle's. -/
 
-/-- The Slice 1 bundle with SSA passes that hand on the erasure's carrier and leave no work. -/
-private def otherPasses : Passes sliceOne profile :=
-  { passes with
+/-- The Slice 1 bundle at `p` with SSA passes that hand on the erasure's carrier and leave no work. -/
+def otherBundle (p : Profile) : Passes sliceOne p :=
+  { Driver.Slice1.passes p with
     passesAt := fun
-      | .ssa => [fun ssa remaining => ((Concrete.SSA.ZSTErasure.pass language ssa remaining).1, 0)]
+      | .ssa => [fun ssa remaining => ((Concrete.SSA.ZSTErasure.pass (sliceLanguage sliceOne) ssa remaining).1, 0)]
       | .mir => []
       | .memory => []
       | .bir => [] }
+
+/-- The other bundle at the controls' profile. -/
+private abbrev otherPasses : Passes sliceOne profile := otherBundle profile
 
 /-- What the other bundle's SSA passes hand on. -/
 private theorem otherPasses_run (ssa : SSA (sliceLoweringLanguage sliceOne) profile)

@@ -2224,9 +2224,13 @@ Concrete.Certificate.instDecidablePayloadAdmitted._proof_3	propext
 Concrete.Certificate.manifestSelection.eq_1	Classical.choice Quot.sound propext
 Concrete.Certificate.mem_external	propext
 Concrete.Certificate.projectMatches_standalone	Classical.choice Quot.sound propext
+Concrete.Certificate.registeredEndpoints.congr_simp	Classical.choice Quot.sound propext
+Concrete.Certificate.registeredEndpoints_of_run	Classical.choice Quot.sound propext
+Concrete.Certificate.registeredEndpoints_sound	Classical.choice Quot.sound propext
 Concrete.Certificate.ssaFieldsOf.eq_1	Classical.choice Quot.sound propext
 Concrete.Certificate.ssaFieldsOf_names	Classical.choice Quot.sound propext
 Concrete.Certificate.ssaFieldsOf_other	Classical.choice Quot.sound propext
+Concrete.Certificate.ssaPassCorrespondence_of_admitted	Classical.choice Quot.sound propext
 Concrete.Certificate.ssaPassCorrespondence_of_fact	Classical.choice Quot.sound propext
 Concrete.Certificate.ssaPassCorrespondence_other	Classical.choice Quot.sound propext
 Concrete.Chain.AnySlot.mk.inj	
@@ -2947,6 +2951,7 @@ Concrete.Evidence.Produce.lcbCertificate.eq_1	Classical.choice Quot.sound propex
 Concrete.Evidence.Produce.lcbCertificate_spec	Classical.choice Quot.sound propext	+1 simp auxiliaries
 Concrete.Evidence.Produce.lcbOn_check	Classical.choice Quot.sound propext
 Concrete.Evidence.Produce.lcbOn_check_fields	Classical.choice Quot.sound propext
+Concrete.Evidence.Produce.lcbOn_check_recorded	Classical.choice Quot.sound propext
 Concrete.Evidence.Produce.lcbOn_spec	Classical.choice Quot.sound propext	+1 simp auxiliaries
 Concrete.Evidence.Produce.lcbPublish_assembled	Classical.choice Quot.sound propext	+1 simp auxiliaries
 Concrete.Evidence.Produce.lcbPublish_certificate	Classical.choice Quot.sound propext
@@ -11806,6 +11811,7 @@ _private.Concrete.Certificate.0.Concrete.Certificate.EvidenceNode.fact.match_1.e
 _private.Concrete.Certificate.0.Concrete.Certificate.EvidenceNode.fact.match_1.eq_9	
 _private.Concrete.Certificate.0.Concrete.Certificate.ImageBinding.openPremises.match_1.eq_1	
 _private.Concrete.Certificate.0.Concrete.Certificate.ImageBinding.openPremises.match_1.eq_2	
+_private.Concrete.Certificate.0.Concrete.Certificate.ReceiptSSAPassAdmission.payload	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.ssaFieldsOf.match_1.eq_1	Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.ssaFieldsOf.match_1.eq_2	Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.ssaFieldsOf.match_3.eq_1	Quot.sound propext

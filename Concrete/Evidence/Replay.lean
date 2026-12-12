@@ -33,7 +33,8 @@ the native handoff (`Premises.RegistryLCBHandoffs`, `Native.lcb_runtimeLowered`)
 
 **What a passing check establishes** (`sound`, `soundLLVM`, `soundRefusal`). The decoded record,
 and that it attests nothing the format has no checker for (`Attested` for receipts: a
-driver-attested image and no certificate evidence node; for a refusal, a graph that is exactly the
+driver-attested image and no certificate evidence node but the Slice 1 SSA-pass node, which the
+terms admit against the selected run, `Admits`; for a refusal, a graph that is exactly the
 one kernel-checked node of the replayed refusal, `refusalGraph`). Then the registered checks of
 `Concrete.Certificate` against every replay context the environment identifies (`IdentityOf`,
 `P_replay_identity`) and every native build whose published files the verifier read
@@ -617,18 +618,25 @@ theorem sound {registry : ClaimRegistry} {i : Inputs} (passed : check registry i
 
 /-- **What a replayed SSA-pass correspondence fact establishes** (obligation 3 of "Obligations for
 7d.4", `docs/compiler/STAGE_INTERFACES.md`, at the LCB term). A passing check under the Slice 1
-registration (`Certificate.slice1Claims`, any evidence reader) at a Slice 1 verifier decodes the
-receipt file to a receipt every `ssaPassCorrespondence` fact of which gives the Slice 1 bundle's run
-of the input at the recorded profile, with its SSA endpoints named and related
-(`Certificate.SSAPassEndpoints`; `Certificate.ssaPassCorrespondence_of_fact`, through
-`Driver.Slice1.SSAPassPayload.exact_of_names`). -/
+registration (`Certificate.slice1Claims`, any evidence reader) is at a Slice 1 verifier (the
+registration selects only Slice 1 keys, `Driver.slice1Claims_slice`) and decodes the receipt file to
+a receipt every `ssaPassCorrespondence` fact of which is the projection of a node of its graphs
+carrying a payload `q` (`Certificate.SSAPassFact`), at the Slice 1 bundle's run of the input at the
+recorded profile, whose SSA endpoints `q` names and `Driver.Slice1.SSAPassExact` relates
+(`Certificate.SSAPassEndpoints`; `Certificate.ssaPassCorrespondence_of_fact`). -/
 theorem check_ssaPassCorrespondence {reader : ClaimEvidence ConcreteSpec.StageInterface.sliceOne} {i : Inputs}
-    (slice : i.slice = ConcreteSpec.StageInterface.sliceOne) (passed : check (slice1Claims reader) i = true) :
+    (passed : check (slice1Claims reader) i = true) :
+    i.slice = ConcreteSpec.StageInterface.sliceOne ∧
     ∃ r, Records.receiptFile.readBounded Records.within i.receipt = some r ∧
       ∀ fact ∈ r.facts, fact.judgment = .ssaPassCorrespondence →
       ∃ c, Driver.carriers (Driver.Slice1.passes (Premises.RegistryLCBProfile r.certificate.profile)) i.route
           (i.input.stageSourceFor ConcreteSpec.StageInterface.sliceOne) = .ok c ∧
-        SSAPassEndpoints (Premises.RegistryLCBProfile r.certificate.profile) c := by
+        ∃ q, SSAPassFact (r.certificate.evidenceGraph ++ r.evidenceGraph) fact q ∧
+          SSAPassEndpoints (Driver.Slice1.passes (Premises.RegistryLCBProfile r.certificate.profile)) c q := by
+  have slice : i.slice = ConcreteSpec.StageInterface.sliceOne := by
+    obtain ⟨_, _, _, selected, -⟩ := check_sound passed
+    exact Driver.slice1Claims_slice selected
+  refine ⟨slice, ?_⟩
   cases i with | mk build file =>
   cases build with | mk run body =>
   cases run with | mk sl route target input manifest runtime env native =>
@@ -772,27 +780,33 @@ theorem checkLLVM_sound {registry : ClaimRegistry} {i : LLVMInputs} (passed : ch
       · cases passed
 
 /-- **What a replayed SSA-pass correspondence fact establishes, at the LLVM term**
-(`check_ssaPassCorrespondence` for `checkLLVM`): a passing check under the Slice 1 registration at a
-Slice 1 verifier decodes the receipt file to a receipt every `ssaPassCorrespondence` fact of which
-gives the Slice 1 bundle's run of the input at the LLVM profile the recorded profile selects, with
-its SSA endpoints named and related (`Certificate.SSAPassEndpoints`). -/
+(`check_ssaPassCorrespondence` for `checkLLVM`): a passing check under the Slice 1 registration is
+at a Slice 1 verifier and decodes the receipt file to a receipt every `ssaPassCorrespondence` fact
+of which is the projection of a node carrying a payload `q` (`Certificate.SSAPassFact`), at the
+Slice 1 bundle's run of the input at the LLVM profile the recorded profile selects, whose SSA
+endpoints `q` names and `Driver.Slice1.SSAPassExact` relates (`Certificate.SSAPassEndpoints`). -/
 theorem checkLLVM_ssaPassCorrespondence {reader : ClaimEvidence ConcreteSpec.StageInterface.sliceOne}
-    {i : LLVMInputs} (slice : i.slice = ConcreteSpec.StageInterface.sliceOne)
-    (passed : checkLLVM (slice1Claims reader) i = true) :
+    {i : LLVMInputs} (passed : checkLLVM (slice1Claims reader) i = true) :
+    i.slice = ConcreteSpec.StageInterface.sliceOne ∧
     ∃ r, Records.receiptFile.readBounded Records.within i.receipt = some r ∧
       ∀ fact ∈ r.facts, fact.judgment = .ssaPassCorrespondence →
       ∃ c, Driver.carriers (Driver.Slice1.passes (Premises.RegistryLLVMProfile r.certificate.profile)) i.route
           (i.input.stageSourceFor ConcreteSpec.StageInterface.sliceOne) = .ok c ∧
-        SSAPassEndpoints (Premises.RegistryLLVMProfile r.certificate.profile) c := by
+        ∃ q, SSAPassFact (r.certificate.evidenceGraph ++ r.evidenceGraph) fact q ∧
+          SSAPassEndpoints (Driver.Slice1.passes (Premises.RegistryLLVMProfile r.certificate.profile)) c q := by
+  have slice : i.slice = ConcreteSpec.StageInterface.sliceOne := by
+    obtain ⟨_, _, _, selected, -⟩ := checkLLVM_sound passed
+    exact Driver.slice1Claims_slice selected
+  refine ⟨slice, ?_⟩
   cases i with | mk build file =>
   cases build with | mk sl route target input manifest env native =>
   dsimp only at slice
   subst slice
   obtain ⟨r, decoded, sel, selected, bir, output, ran, checks, admitted⟩ := checkLLVM_sound passed
   refine ⟨r, decoded, fun fact member judgment => ?_⟩
-  obtain ⟨c, carried, -, -, endpoints⟩ :=
+  obtain ⟨c, carried, -, -, rest⟩ :=
     ssaPassCorrespondence_of_fact selected ran checks.2.2.1 admitted member judgment
-  exact ⟨c, carried, endpoints⟩
+  exact ⟨c, carried, rest⟩
 
 /-- **The receipt's own fields** (`Checks.iff_fields`, for the LLVM checks). -/
 theorem LLVMChecks.iff_fields {i : LLVMBuildInputs} {r r' : Receipt}

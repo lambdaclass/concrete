@@ -21,7 +21,9 @@ every conjunct, the failing one and the ones that hold.
 * **The facts reordered** (reversed: the same facts in another order) fail the graph checks alone.
 
 The controls that move the node into the receipt's graph are in `ConcreteChecks.Evidence.SSAPass.Moved`,
-and the control at another slice's run in `ConcreteChecks.Evidence.SSAPass.OtherSlice`.
+the control at another slice's run in `ConcreteChecks.Evidence.SSAPass.OtherSlice`, and the control
+at another bundle's run, whose endpoints are not the registered passes', in
+`ConcreteChecks.Evidence.SSAPass.OtherBundle`.
 -/
 
 namespace ConcreteChecks.Evidence.SSAPass
@@ -45,15 +47,17 @@ theorem receipt_shape :
   decide +kernel
 
 /-- **The replayed SSA-pass correspondence fact** (obligation 3). The produced receipt has an
-`ssaPassCorrespondence` fact, and it gives the Slice 1 bundle's run of `move-chain` at the recorded
-profile, with its SSA endpoints named and related (`Certificate.SSAPassEndpoints`). -/
+`ssaPassCorrespondence` fact; it is the projection of the certificate's SSA-pass node, whose payload
+`q` names the SSA endpoints of the Slice 1 bundle's run of `move-chain` at the recorded profile, and
+`Driver.Slice1.SSAPassExact` relates them (`Certificate.SSAPassFact`, `Certificate.SSAPassEndpoints`). -/
 theorem receipt_correspondence :
     ∃ fact ∈ receipt.facts, fact.judgment = .ssaPassCorrespondence ∧
       ∃ c, Driver.carriers (Driver.Slice1.passes (Premises.RegistryLCBProfile receipt.certificate.profile))
           build.route (build.input.stageSourceFor ConcreteSpec.StageInterface.sliceOne) = .ok c ∧
-        SSAPassEndpoints (Premises.RegistryLCBProfile receipt.certificate.profile) c := by
-  obtain ⟨r, decoded, means⟩ :=
-    Replay.check_ssaPassCorrespondence (i := ⟨build, Records.receiptFile.encode receipt⟩) rfl receipt_accepted
+        ∃ q, SSAPassFact (receipt.certificate.evidenceGraph ++ receipt.evidenceGraph) fact q ∧
+          SSAPassEndpoints (Driver.Slice1.passes (Premises.RegistryLCBProfile receipt.certificate.profile)) c q := by
+  obtain ⟨-, r, decoded, means⟩ :=
+    Replay.check_ssaPassCorrespondence (i := ⟨build, Records.receiptFile.encode receipt⟩) receipt_accepted
   cases Produce.decode_receipt decoded
   have projected : FactJudgment.ssaPassCorrespondence ∈ receipt.facts.map (·.judgment) := by
     rw [receipt_shape.2.1]

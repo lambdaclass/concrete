@@ -26,10 +26,12 @@ every payload naming them carries `SSAPassExact` for them. `SSAPassExact` holds 
 whatever the payload; the payload's part is to name exactly them.
 
 **Not here.** The digest functions are parameters (`ssaDigest`, partial, so that a carrier
-outside the digest's domain fails closed). The payload's tree and bytes, its place in the
-receipt, admission of the SSA-pass node, fact order, the record format and the receipt controls
-belong to `wip/slice0-step7d4`, which states its own Lean after this branch merges; its
-obligations are listed in `docs/compiler/STAGE_INTERFACES.md`, "Obligations for 7d.4".
+outside the digest's domain fails closed). The payload's tree and bytes are in
+`Concrete.Driver.Slice1Payload` and `Concrete.Evidence.Carriers`; its place in the receipt, admission
+of the SSA-pass node (which accepts only endpoints that are the registered passes',
+`Certificate.registeredEndpoints`), fact order and the record format are in `Concrete.Certificate`,
+`Concrete.Evidence.Replay` and `Concrete.Evidence.Records`, and the receipt controls in
+`ConcreteChecks.Evidence.SSAPass` (`docs/compiler/STAGE_INTERFACES.md`, "Obligations for 7d.4").
 -/
 
 namespace Concrete.Driver.Slice1

@@ -94,9 +94,9 @@ Inside `Replay.check`, in order:
 5. **Checks** (`Replay.Checks`): the envelope (`EnvelopeChecks`: the record format, the
    verifier's executable digest, the certificate digest of the certificate's canonical encoding,
    and the environment's replay commands and execution-trust list); `Attested` (a driver-attested
-   image and an empty certificate graph: the format records no per-build witness, so an
-   image-validation binding or a certificate evidence node is refused rather than accepted
-   unexamined); the evidence graph (`ReceiptGraphChecks`, decided by `GraphChecks.decidable`); the
+   image and no certificate evidence node other than the Slice 1 SSA-pass node: the format
+   records no other per-build witness, so an image-validation binding or another certificate
+   evidence node is refused rather than accepted unexamined); the evidence graph (`ReceiptGraphChecks`, decided by `GraphChecks.decidable`); the
    identity (`IdentityChecks`: the entry file's digest and path, and the environment's compiler
    and specification digests); the project (`ProjectMatches` against the manifest bytes); the
    recorded target, which must be the verifier's; the lowering path of that target; the BIR digest
@@ -106,6 +106,10 @@ Inside `Replay.check`, in order:
    adapter and the profile, the digests of the published `lcb_body.s` and `lcb_rt.s`, and the
    native object digests); the native link-input digests in link order; and the recorded note
    digest, if any, against the digest of the expected executable note (`NoteDigestChecks`).
+6. **Admission** (`Replay.Admits`): the SSA-pass nodes of the certificate's graph and of the
+   receipt's are admitted against the selected run's fields (`Certificate.ssaFieldsOf`: at a Slice 1
+   run whose SSA endpoints are the registered passes', `Certificate.registeredEndpoints`; none at
+   every other run), by the same rule (`Certificate.SSAPassAdmitted`).
 
 `Replay.checkLLVM` is the same without step 4, at the LLVM profile, with `LLVMChecks` (the two
 modules the run renders, `LLVMInput.bytesAt`, by digest). `Replay.checkRefusal` decodes
