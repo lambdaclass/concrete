@@ -423,7 +423,8 @@ inductive Reached (α : Type) where
 /-- **The reference run, followed** for at most `fuel` steps from `s`, stopping at a running state
 where `stopAt`, given the steps left, gives a value: where it ends (`Reached`),
 its footprint (each executed address with its form, in first-execution order), its lowest stack
-address and its steps; `none` if the fuel runs out, or a state has no form or no next state. -/
+address and its steps; `none` if the fuel runs out, or a state is not deterministic (`detAt`: a
+`write` system call, whose buffer it never reads), has no form or has no next state. -/
 def follow {α : Type} (page : Nat) (stopAt : Nat → State → Option α) :
     Nat → State → List (Nat × Form) → Nat → Nat → Option (Reached α × List (Nat × Form) × Nat × Nat)
   | fuel, s, code, low, steps =>
@@ -435,11 +436,13 @@ def follow {α : Type} (page : Nat) (stopAt : Nat → State → Option α) :
         match fuel with
         | 0 => none
         | fuel + 1 =>
-          match formAt s, next page .full s with
-          | some f, some t =>
-            follow page stopAt fuel t
-              (if (code.lookup s.pc.toNat).isSome then code else code ++ [(s.pc.toNat, f)]) low (steps + 1)
-          | _, _ => none
+          if detAt s then
+            match formAt s, next page .full s with
+            | some f, some t =>
+              follow page stopAt fuel t
+                (if (code.lookup s.pc.toNat).isSome then code else code ++ [(s.pc.toNat, f)]) low (steps + 1)
+            | _, _ => none
+          else none
     else some (.halted s, code, low, steps)
 
 /-- At a call of `be`'s `write_all` at `s`: the lowest stack address of its frame and the steps the
@@ -475,46 +478,62 @@ under the 4 KiB profile, with the largest window `check` admits (`LinuxEntry.sta
 first ending it reaches: a running state at the entry of a backend's `write_all` call, whose return
 path `mov w0, #code; bl _exit` gives the exit code and whose buffer the rest of stderr
 (`writeAllAt`), or a stopped state that exits. `certificateOf` is the certificate of that walk, and
-`demand` is its window when `check` accepts it, `none` otherwise (no ending whose steps, the write
-loop's and the tail's included, fit in `demandFuel`, an ending other than an exit, or a
-certificate `check` refuses). `demand_spec`: a demand is
+`demand` is its window when `check` accepts it, `none` otherwise (no ending within `demandFuel`
+steps, a first `write_all` call whose steps, the write loop's and the tail's, do not fit in the
+steps left, a `write` system call reached before an ending, an ending other than an exit, or a
+certificate `check` refuses). The walk reads no buffer but that of a `write_all` call whose steps
+fit in the steps left: it stops at the first `write_all` call, and refuses every `write` system
+call before stepping it (`detAt`, as `walk` does). `demand_spec`: a demand is
 the window of a certificate `check` accepts for the bytes. `stackDemand` is `demand` on a file's
 bytes, which `stackDemand_of_agree` moves to any `LEBytes` reading the same bytes. -/
 
 /-- The bytes of a stream, as `Expected` records them. -/
 def streamBytes (bits : List (BitVec 8)) : List UInt8 := bits.map fun b => UInt8.ofNat b.toNat
 
-/-- **The second ending at the running state `s`, with `b` steps left**, for the first backend whose
-`write_all` is called at `s` and whose steps fit in `b` (checked before its buffer is read): the
-backend, the ending, with the exit code of the instruction at the return address, and the
-observation, with stderr followed by the call's buffer. -/
-def writeAllAt (page b : Nat) (s : State) : Option (Backend × Ending × Expected) :=
+/-- **The second ending at the running state `s`, with `b` steps left**: `none` if no backend's
+`write_all` is called at `s`; otherwise, for the first backend whose `write_all` is called there,
+`some` of the backend, the ending, with the exit code of the instruction at the return address, and
+the observation, with stderr followed by the call's buffer, or `some none` (the walk stops and
+refuses) if the call's steps do not fit in `b`, which is checked before any byte of its buffer is
+read, or its return address holds no move-wide or its buffer is not readable. -/
+def writeAllAt (page b : Nat) (s : State) : Option (Option (Backend × Ending × Expected)) :=
   [Backend.llvm, Backend.lcb].findSome? fun be =>
-    if writeAllCall be page s && decide ((writeAllFoot be s).2 ≤ b) then
-      match decodedAt s.mem (s.readReg64 (.gpr 0x1e#5)),
-          readBytes s.mem (s.readReg64 (.gpr 0#5)).toNat (s.readReg64 (.gpr 1#5)).toNat with
-      | some (.moveWide _ _ _ code _), some bytes =>
-        some (be, .writeAll be code, ⟨Syscall.exitStatus code.toNat, streamBytes s.stderrBytes ++ bytes⟩)
-      | _, _ => none
+    if writeAllCall be page s then
+      some (if (writeAllFoot be s).2 ≤ b then
+        match decodedAt s.mem (s.readReg64 (.gpr 0x1e#5)),
+            readBytes s.mem (s.readReg64 (.gpr 0#5)).toNat (s.readReg64 (.gpr 1#5)).toNat with
+        | some (.moveWide _ _ _ code _), some bytes =>
+          some (be, .writeAll be code, ⟨Syscall.exitStatus code.toNat, streamBytes s.stderrBytes ++ bytes⟩)
+        | _, _ => none
+      else none)
     else none
 
 /-- The steps `certificateOf` follows the reference run for. -/
 def demandFuel : Nat := 65536
 
-/-- **The certificate the image's bytes determine**: the reference run followed once (`follow`)
-under the 4 KiB profile with the largest window `check` admits, to the first ending it reaches, with
-that ending's observation (`writeAllAt`, or the exit status and stderr of a stopped state that
-exits). -/
+/-- **The demand walk** on the parsed headers `h` of the bytes `get`: the reference run followed
+once (`follow`) under the 4 KiB profile with the largest window `check` admits, stopping at the
+first `write_all` call (`writeAllAt`) with its ending, observation, frame bottom and steps, or with
+`none` if the call is refused. -/
+def demandWalk (h : Headers) (get : Nat → Option UInt8) :
+    Option (Reached (Option (Ending × Expected × Nat × Nat)) × List (Nat × Form) × Nat × Nat) :=
+  let top := aarch64Linux.userLimit
+  follow aarch64Linux.pageSize
+    (fun b s => (writeAllAt aarch64Linux.pageSize b s).map
+      (Option.map fun (be, ending, o) => (ending, o, writeAllFoot be s)))
+    demandFuel (refState aarch64Linux h get (top - LinuxEntry.stackExpand) top) [] top 0
+
+/-- **The certificate the image's bytes determine**: the certificate of the demand walk
+(`demandWalk`), at the first ending it reaches, with that ending's observation (`writeAllAt`, or the
+exit status and stderr of a stopped state that exits). -/
 def certificateOf (bytes : LEBytes) : Option Certificate :=
   match parseWith aarch64Linux bytes.length (readLEFrom bytes.get) with
   | .ok h =>
     let top := aarch64Linux.userLimit
-    let stopAt (b : Nat) (s : State) : Option (Ending × Expected × Nat × Nat) :=
-      (writeAllAt aarch64Linux.pageSize b s).map fun (be, ending, o) => (ending, o, writeAllFoot be s)
-    match follow aarch64Linux.pageSize stopAt demandFuel
-        (refState aarch64Linux h bytes.get (top - LinuxEntry.stackExpand) top) [] top 0 with
-    | some (.stopped (ending, o, low', tail), code, low, steps) =>
+    match demandWalk h bytes.get with
+    | some (.stopped (some (ending, o, low', tail)), code, low, steps) =>
       some { observation := o, window := top - min low low', bound := steps + tail, code, ending }
+    | some (.stopped none, _, _, _) => none
     | some (.halted s, code, low, steps) =>
       match s.status with
       | .Exited c =>

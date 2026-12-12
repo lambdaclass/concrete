@@ -556,4 +556,50 @@ theorem readiness_needed :
   rw [hu.1] at hc
   cases hc
 
+/-! ## The demand walk reads no buffer its steps do not cover
+
+`certificateOf` follows the reference run (`demandWalk`), and the image chooses what that run
+writes. Two images patched from the `trap` LCB image on its executed path (arm 1 of `main`'s trap
+dispatch, whose `write_all` call is at `0x210608`) show that it reads no buffer but that of a
+`write_all` call whose steps fit in the steps left:
+
+- `overFuelImage`: the call's length, `mov x1, #0x40` at file offset `0x604`, becomes
+  `mov x1, #0x700`, so the call's steps (the write loop's and the tail's, 75292) exceed
+  `demandFuel`. The walk stops at the call and refuses (`overFuel_refusedAtCall`: it ends at
+  `.stopped none`), before reading the buffer; before round 7 it stepped into `write_all` and read
+  all 1792 bytes through the `write` system call;
+- `directWriteImage`: the call itself, at `0x608`, becomes `bl write`, the entry object's `write`
+  stub, so the run makes a `write` system call outside `write_all`. The walk refuses it before
+  stepping (`detAt`), so the bytes determine no certificate (`directWrite_no_certificate`); before
+  round 7 it read the buffer and stepped on to the exit. -/
+
+/-- `mov x1, #0x700`. -/
+def movX1Long : Nat := 0xd280e001
+
+/-- `bl write` at `0x210608`: the `write` stub is at `0x2106f0`, 58 words on. -/
+def blWrite : Nat := 0x9400003a
+
+theorem dispatch_words :
+    readLEFrom aarch64Linux_trap_lcb.get 0x604 4 = 0xd2800801 ∧
+      readLEFrom aarch64Linux_trap_lcb.get 0x608 4 = 0x97ffff91 := by
+  decide +kernel
+
+def overFuelImage : LEBytes := ElfControls.patch aarch64Linux_trap_lcb 0x604 4 movX1Long
+def directWriteImage : LEBytes := ElfControls.patch aarch64Linux_trap_lcb 0x608 4 blWrite
+
+/-- Whether the demand walk on `bytes` stops at a `write_all` call it refuses. -/
+def refusedAtCall (bytes : LEBytes) : Bool :=
+  match parseWith aarch64Linux bytes.length (readLEFrom bytes.get) with
+  | .ok h =>
+    match demandWalk h bytes.get with
+    | some (.stopped none, _) => true
+    | _ => false
+  | .error _ => false
+
+theorem overFuel_refusedAtCall : refusedAtCall overFuelImage = true := by decide +kernel
+
+theorem overFuel_no_certificate : certificateOf overFuelImage = none := by decide +kernel
+
+theorem directWrite_no_certificate : certificateOf directWriteImage = none := by decide +kernel
+
 end ConcreteChecks.NativeImage.CheckWitnesses

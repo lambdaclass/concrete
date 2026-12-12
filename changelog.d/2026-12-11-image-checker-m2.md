@@ -64,7 +64,10 @@ target's checker determines from its bytes (`TargetReference.stackDemand`; for a
 claim's witness and never the profile's budget, which bounds it separately
 ([decision](docs/decisions.md#decided-2026-12-11-image-stack-demand)). `certificateOf` follows the
 reference run once (`Arm64Check.follow`, the walk `certify` also uses) to the first ending it
-reaches, and neither it nor `check` reads a `write_all` buffer whose steps exceed the steps left.
+reaches. It stops at the first `write_all` call and refuses one whose steps exceed the steps left
+before reading its buffer, and it refuses every `write` system call before stepping it, so it reads
+no other buffer; `check` checks a `write_all` ending's steps before reading its buffer and steps no
+`write` system call either (`detAt`).
 Readiness (`LaunchReady`, `RunReady`) asks a launch for that demand everywhere it is used: the image claim,
 the image premises and the image-transport statement; no launch's initial stack mapping provides
 the production profile's 8 MiB, which round 3's transport required. `ImageStackAdequate`
