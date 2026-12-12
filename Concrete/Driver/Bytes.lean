@@ -119,6 +119,20 @@ def BuildBytes.run (backend : BackendKind) (route : Route) (target : Backend.LCB
       (Failure.toRefusal backend)
   return ⟨loaded.resolution, output⟩
 
+/-- On the checked route, the run on the bytes is the CLI's `Driver.build` on what `load` gives. -/
+theorem BuildBytes.run_checked (backend : BackendKind) (target : Backend.LCB.Target) (bytes : BuildBytes) :
+    bytes.run backend .checked target = bytes.load.bind fun loaded =>
+      (build backend target (ssaWorkOf loaded.resolution.settings) loaded.input.stageSource).map
+        fun output => ⟨loaded.resolution, output⟩ := by
+  unfold BuildBytes.run
+  cases bytes.load with
+  | error _ => rfl
+  | ok loaded =>
+    change ((Driver.run _ _ _).mapError _).bind _ = (build _ _ _ _).map _
+    rw [build_eq_run]
+    cases Driver.run (production (productionProfile backend target
+      (ssaWorkOf loaded.resolution.settings))) .checked loaded.input.stageSource <;> rfl
+
 /-- **The CLI's loading is `load` of the bytes its reads return.** In every lawful monad (`IO`
 included), when `locate` gives `place` and the two reads at `place` return `manifest` and
 `source`, the CLI's loading (`loadVia`, which `selectBuild` runs) gives exactly `load` of the

@@ -2508,6 +2508,8 @@ Concrete.Core.LowerMIR.validDischarges_nil_of_uncheckedWF	Quot.sound propext
 Concrete.Driver.BackendStackFact.mk.inj	
 Concrete.Driver.BackendStackFact.mk.injEq	propext
 Concrete.Driver.BackendStackFact.mk.sizeOf_spec	
+Concrete.Driver.BuildBytes.front_total	Classical.choice Quot.sound propext
+Concrete.Driver.BuildBytes.loadVia_reads	Classical.choice Quot.sound propext
 Concrete.Driver.BuildBytes.load_ok	Classical.choice Quot.sound propext
 Concrete.Driver.BuildBytes.mk.inj	
 Concrete.Driver.BuildBytes.mk.injEq	propext
@@ -2718,6 +2720,7 @@ Concrete.Driver.Wired.lowerMemory	Classical.choice Quot.sound propext
 Concrete.Driver.Wired.lowerUnchecked	Classical.choice Quot.sound propext
 Concrete.Driver.Wired.noPasses	Classical.choice Quot.sound propext
 Concrete.Driver.Wired.passesCertified	Classical.choice Quot.sound propext
+Concrete.Driver.admitArgument_ok	Quot.sound propext
 Concrete.Driver.afterAdmission.eq_1	Classical.choice Quot.sound propext
 Concrete.Driver.afterAdmissionCarriers.eq_1	Classical.choice Quot.sound propext
 Concrete.Driver.afterAdmissionCarriers_output	Classical.choice Quot.sound propext
@@ -2769,11 +2772,12 @@ Concrete.Driver.instDecidableEqInstanceKey.decEq._proof_3
 Concrete.Driver.instDecidableEqInstanceKey.decEq._proof_4	
 Concrete.Driver.instDecidableEqTargetStage._proof_1	
 Concrete.Driver.instDecidableEqTargetStage._proof_2	
-Concrete.Driver.load_eq_cli	Classical.choice Quot.sound propext
+Concrete.Driver.lexRefuses_lexical	Classical.choice Quot.sound propext
 Concrete.Driver.mapError_bind_ok	
 Concrete.Driver.production_eq	Classical.choice Quot.sound propext
 Concrete.Driver.production_wired	Classical.choice Quot.sound propext
 Concrete.Driver.registeredKeys.eq_1	
+Concrete.Driver.resolve_error_cited	Classical.choice Quot.sound propext
 Concrete.Driver.run.eq_1	Classical.choice Quot.sound propext
 Concrete.Driver.runFor_eq_phases	Classical.choice Quot.sound propext
 Concrete.Driver.run_checked	Classical.choice Quot.sound propext
@@ -2781,8 +2785,8 @@ Concrete.Driver.run_erase	Classical.choice Quot.sound propext
 Concrete.Driver.run_realizes_llvm	Classical.choice Quot.sound propext
 Concrete.Driver.run_refines	Classical.choice Quot.sound propext
 Concrete.Driver.select.eq_1	Classical.choice Quot.sound propext
-Concrete.Driver.selectBuild._proof_1	
-Concrete.Driver.selectBuild._proof_2	
+Concrete.Driver.selectBuild._proof_1	Quot.sound propext
+Concrete.Driver.selectBuild._proof_2	Quot.sound propext
 Concrete.Driver.selectClaim_ok	Quot.sound propext
 Concrete.Driver.select_ok_iff	Classical.choice Quot.sound propext	+2 simp auxiliaries
 Concrete.Driver.select_slice0	Classical.choice Quot.sound propext
@@ -2792,6 +2796,7 @@ Concrete.Driver.sourcePhaseOf_slice0	Classical.choice Quot.sound propext
 Concrete.Driver.sourceProfile._proof_1	
 Concrete.Driver.ssaWorkOf.eq_1	
 Concrete.Driver.ssaWorkOf_default	
+Concrete.Driver.stageSource_wf	Quot.sound propext
 Concrete.Driver.stagedAfterAdmission.eq_1	Classical.choice Quot.sound propext
 Concrete.Driver.stagedAfterAdmission_mapError	Classical.choice Quot.sound propext
 Concrete.Driver.uncheckedCore.eq_1	Classical.choice Quot.sound propext
@@ -6046,6 +6051,15 @@ Concrete.ManifestRefusal.languagePin.sizeOf_spec
 Concrete.ManifestRefusal.read.inj	
 Concrete.ManifestRefusal.read.injEq	propext
 Concrete.ManifestRefusal.read.sizeOf_spec	
+Concrete.ManifestRefusal.reference._proof_1	Quot.sound propext
+Concrete.ManifestRefusal.reference._proof_2	Quot.sound propext
+Concrete.ManifestRefusal.reference._proof_3	Quot.sound propext
+Concrete.ManifestRefusal.reference._proof_4	Quot.sound propext
+Concrete.ManifestRefusal.reference._proof_5	Quot.sound propext
+Concrete.ManifestRefusal.reference._proof_6	Quot.sound propext
+Concrete.ManifestRefusal.reference._proof_7	Quot.sound propext
+Concrete.ManifestRefusal.reference._proof_8	Quot.sound propext
+Concrete.ManifestRefusal.reference._proof_9	Quot.sound propext
 Concrete.ManifestRefusal.schema.inj	
 Concrete.ManifestRefusal.schema.injEq	propext
 Concrete.ManifestRefusal.schema.sizeOf_spec	
@@ -9358,6 +9372,18 @@ Concrete.Premises.registeredMirPasses_sound	Classical.choice Quot.sound propext
 Concrete.Premises.registeredSsaPasses_sound	Classical.choice Quot.sound propext
 Concrete.Premises.registered_print_iff_emit	Classical.choice Quot.sound propext
 Concrete.Premises.trustedBaseLines.eq_1	Classical.choice Quot.sound propext
+Concrete.Refusal.Site.file.inj	
+Concrete.Refusal.Site.file.injEq	propext
+Concrete.Refusal.Site.file.sizeOf_spec	
+Concrete.Refusal.Site.manifest.inj	
+Concrete.Refusal.Site.manifest.injEq	propext
+Concrete.Refusal.Site.manifest.sizeOf_spec	
+Concrete.Refusal.Site.path.inj	
+Concrete.Refusal.Site.path.injEq	propext
+Concrete.Refusal.Site.path.sizeOf_spec	
+Concrete.Refusal.Site.policy.inj	
+Concrete.Refusal.Site.policy.injEq	propext
+Concrete.Refusal.Site.policy.sizeOf_spec	
 Concrete.Refusal.backendProfile.inj	
 Concrete.Refusal.backendProfile.injEq	propext
 Concrete.Refusal.backendProfile.sizeOf_spec	
@@ -9378,6 +9404,8 @@ Concrete.Refusal.ofParseRefusal_eq_source	propext
 Concrete.Refusal.path.inj	
 Concrete.Refusal.path.injEq	propext
 Concrete.Refusal.path.sizeOf_spec	
+Concrete.Refusal.reference._proof_1	Quot.sound propext
+Concrete.Refusal.reference._proof_2	Quot.sound propext
 Concrete.Refusal.source.inj	
 Concrete.Refusal.source.injEq	propext
 Concrete.Refusal.source.sizeOf_spec	
@@ -10100,6 +10128,7 @@ _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.getBang_rev._proof_
 _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.getBang_rev._proof_1_4	Quot.sound propext
 _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.hashBytes.eq_1	Quot.sound propext
 _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.initial.eq_1	
+_private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.initialState_eq	
 _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.inputWord.eq_1	Quot.sound propext
 _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.inputWord_block	Quot.sound propext
 _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.kList.eq_1	
@@ -12110,6 +12139,24 @@ _private.Concrete.Driver.Bytes.0.Concrete.Stages.Input.resolve.match_1.eq_1	Quot
 _private.Concrete.Driver.Bytes.0.Concrete.Stages.Input.resolve.match_1.eq_2	Quot.sound propext
 _private.Concrete.Driver.Bytes.0.Except.map.match_1.eq_1	
 _private.Concrete.Driver.Bytes.0.Except.map.match_1.eq_2	
+_private.Concrete.Driver.Bytes.0.ExceptT.run_bind.match_1.eq_1	
+_private.Concrete.Driver.Bytes.0.ExceptT.run_bind.match_1.eq_2	
+_private.Concrete.Driver.BytesFront.0.Concrete.Driver.Project.decodeManifest.match_1.eq_1	propext
+_private.Concrete.Driver.BytesFront.0.Concrete.Driver.Project.decodeManifest.match_1.eq_2	propext
+_private.Concrete.Driver.BytesFront.0.Concrete.Driver.Project.decodeManifest.match_4.eq_1	propext
+_private.Concrete.Driver.BytesFront.0.Concrete.Driver.Project.decodeManifest.match_4.eq_2	propext
+_private.Concrete.Driver.BytesFront.0.Concrete.Driver.Project.manifestText.match_1.eq_1	
+_private.Concrete.Driver.BytesFront.0.Concrete.Driver.Project.manifestText.match_1.eq_2	
+_private.Concrete.Driver.BytesFront.0.Concrete.Driver.Project.resolve.match_1.eq_1	propext
+_private.Concrete.Driver.BytesFront.0.Concrete.Driver.Project.resolve.match_1.eq_2	propext
+_private.Concrete.Driver.BytesFront.0.Concrete.Driver.decodeManifest_cited	Classical.choice Quot.sound propext
+_private.Concrete.Driver.BytesFront.0.Concrete.Driver.manifestDocument_cited	Classical.choice Quot.sound propext
+_private.Concrete.Driver.BytesFront.0.Concrete.Driver.manifestText_cited	Quot.sound propext
+_private.Concrete.Driver.BytesFront.0.Concrete.Driver.schema_cited	Quot.sound propext
+_private.Concrete.Driver.BytesFront.0.Concrete.Stages.Input.resolve.match_1.eq_1	Quot.sound propext
+_private.Concrete.Driver.BytesFront.0.Concrete.Stages.Input.resolve.match_1.eq_2	Quot.sound propext
+_private.Concrete.Driver.BytesFront.0.Except.map.match_1.eq_1	
+_private.Concrete.Driver.BytesFront.0.Except.map.match_1.eq_2	
 _private.Concrete.Driver.Project.0.Concrete.Driver.Project.ManifestIdentity.of?.match_1.eq_1	
 _private.Concrete.Driver.Project.0.Concrete.Driver.Project.ManifestIdentity.of?.match_1.eq_2	
 _private.Concrete.Driver.Project.0.Except.map.match_1.eq_1	
@@ -17178,29 +17225,6 @@ _private.Concrete.Parse.0.List.filterMap.match_1.eq_2
 _private.Concrete.Refusal.0.Concrete.Diagnostic.mk.inj	
 _private.Concrete.Refusal.0.Concrete.Diagnostic.mk.injEq	propext
 _private.Concrete.Refusal.0.Concrete.Diagnostic.mk.sizeOf_spec	
-_private.Concrete.Refusal.0.Concrete.DiagnosticLocation.file.inj	
-_private.Concrete.Refusal.0.Concrete.DiagnosticLocation.file.injEq	propext
-_private.Concrete.Refusal.0.Concrete.DiagnosticLocation.file.sizeOf_spec	
-_private.Concrete.Refusal.0.Concrete.DiagnosticLocation.manifest.inj	
-_private.Concrete.Refusal.0.Concrete.DiagnosticLocation.manifest.injEq	propext
-_private.Concrete.Refusal.0.Concrete.DiagnosticLocation.manifest.sizeOf_spec	
-_private.Concrete.Refusal.0.Concrete.DiagnosticLocation.path.inj	
-_private.Concrete.Refusal.0.Concrete.DiagnosticLocation.path.injEq	propext
-_private.Concrete.Refusal.0.Concrete.DiagnosticLocation.path.sizeOf_spec	
-_private.Concrete.Refusal.0.Concrete.DiagnosticLocation.policy.inj	
-_private.Concrete.Refusal.0.Concrete.DiagnosticLocation.policy.injEq	propext
-_private.Concrete.Refusal.0.Concrete.DiagnosticLocation.policy.sizeOf_spec	
-_private.Concrete.Refusal.0.Concrete.ManifestRefusal.reference._proof_1	Quot.sound propext
-_private.Concrete.Refusal.0.Concrete.ManifestRefusal.reference._proof_2	Quot.sound propext
-_private.Concrete.Refusal.0.Concrete.ManifestRefusal.reference._proof_3	Quot.sound propext
-_private.Concrete.Refusal.0.Concrete.ManifestRefusal.reference._proof_4	Quot.sound propext
-_private.Concrete.Refusal.0.Concrete.ManifestRefusal.reference._proof_5	Quot.sound propext
-_private.Concrete.Refusal.0.Concrete.ManifestRefusal.reference._proof_6	Quot.sound propext
-_private.Concrete.Refusal.0.Concrete.ManifestRefusal.reference._proof_7	Quot.sound propext
-_private.Concrete.Refusal.0.Concrete.ManifestRefusal.reference._proof_8	Quot.sound propext
-_private.Concrete.Refusal.0.Concrete.ManifestRefusal.reference._proof_9	Quot.sound propext
-_private.Concrete.Refusal.0.Concrete.Refusal.reference._proof_1	Quot.sound propext
-_private.Concrete.Refusal.0.Concrete.Refusal.reference._proof_2	Quot.sound propext
 _private.Concrete.SSA.0.Concrete.BIR.execInsts.match_1.eq_1	
 _private.Concrete.SSA.0.Concrete.BIR.execInsts.match_1.eq_2	
 _private.Concrete.SSA.0.Concrete.SSA.Above.eq_1	Classical.choice Quot.sound propext
