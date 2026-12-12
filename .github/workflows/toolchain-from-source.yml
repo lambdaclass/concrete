@@ -10,8 +10,12 @@
 # bound to that runner's identity, so they are evidence to read, not results another host can
 # reuse). The `compare` job, in a checkout of the same commit, refuses a record that does not cover
 # what the checkout determines, then lists every difference; it fails on any difference or
-# incomplete observation. nix/README.md ("From-source toolchain qualification") describes the
-# record and the commands a host runs.
+# incomplete observation. Each host's own findings count, so while `bin/concrete` built with Lean
+# from source differs from the one built with the release archive's Lean (nix/README.md lists why),
+# `compare` exits 1 on every run: read its FINDING lines; a difference across the two hosts is a
+# line starting "NAR hash differs across hosts" or naming an artifact "across hosts".
+# nix/README.md ("From-source toolchain qualification") describes the record and the commands a
+# host runs.
 #
 # Hosts. R-0761 needs two different hosts of one Nix system, so the two runner inputs must name two
 # different machines (the comparison refuses two records with the same machine identity). The run
