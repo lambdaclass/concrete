@@ -275,9 +275,12 @@ R-0746's differential conformance testing qualifies it. -/
 def isaAarch64 : Premise :=
   ⟨"P_isa_aarch64", .environment, "Continuing ISA fidelity premise (qualified, not retired, by R-0746)",
     [.declaration `Concrete.NativeImage.Arm64Fidelity.inSubset,
+      .declaration `Concrete.NativeImage.Arm64Fidelity.allocated,
       .declaration `Concrete.NativeImage.Arm64Fidelity.observe,
-      .declaration `Concrete.NativeImage.Arm64Svc.Step],
-    "an AArch64 processor running a Linux process at EL0 executes each instruction word in Concrete.NativeImage.Arm64Fidelity.inSubset of the reachable forms of the slice-0 aarch64-linux corpus census as Concrete.NativeImage.Arm64Svc.Step does with the vendored DeepMind model (Arm64.decode, then Arm64.execInstWithSvc Arm64.noSyscalls), on X0-X30, SP, PC and NZCV (Concrete.NativeImage.Arm64Fidelity.observe) and the memory bytes the instruction reads and writes, from every state where neither faults; it covers neither the svc #0 and UDF rules of Arm64Svc.Step (the process model) nor faults, other registers or other instructions; until Concrete.ImageTheorem.nativeReference registers an aarch64-linux machine no theorem uses the model, and then this premise is the ISA half of P_isa for that target", none⟩
+      .declaration `Concrete.NativeImage.Arm64Svc.Step,
+      .declaration `Arm64.decode,
+      .declaration `Arm64.execInstWithSvc],
+    "an AArch64 processor running a Linux process at EL0 executes each instruction word in Concrete.NativeImage.Arm64Fidelity.inSubset of the reachable forms of the slice-0 aarch64-linux corpus census (decided by encoding fields, without the vendored decoder) as the inst rule of Concrete.NativeImage.Arm64Svc.Step does with the vendored DeepMind model (Arm64.decode gives an instruction in the checked domain, then Arm64.execInstWithSvc Arm64.noSyscalls), on X0-X30, SP, PC and NZCV (Concrete.NativeImage.Arm64Fidelity.observe) and the memory bytes the instruction reads and writes, from every state where the processor does not fault; it covers neither the exception and udf classes (the svc #0 and UDF rules of Arm64Svc.Step, the process model), nor logical immediates with a non-canonical rotation (Arm64Fidelity.nonCanonicalRotation: legal encodings the vendored decoder refuses, a recorded disagreement), nor faults, other registers, other state or encoding classes Arm64Fidelity.allocated does not vet; until Concrete.ImageTheorem.nativeReference registers an aarch64-linux machine no theorem uses the model, and then this premise is the ISA half of P_isa for that target", none⟩
 
 /-- Open trust boundaries for both Slice 0 build paths and the distributed tool. -/
 def all : List Premise :=
