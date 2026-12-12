@@ -475,25 +475,33 @@ Owed by the next round: items 2 and 3 of round 5's list, steps 1 to 5 above, and
    target safety of `registered_refines` (`returnWord_of_safe`, `RuntimeMatches.length`). At the
    image, the obligation is stated as `Arm64Claim.ImageReturnWords`, for the image the registered
    build links from the output (`Premises.RegistryLCBHandoffs`, which lowers and links the table
-   `output.runtimeInput` renders): that table is the one linked into the image, the lines the data
-   objects `site0`, `site1`, ... hold in the loaded image, read through its symbol table
-   (`Arm64Claim.linkedTable`, `ElfSymbols.symbols`); the image's return site, computed from its
-   bytes (`Arm64Claim.returnSite`: the address after `main`'s first call, which must call the
-   image's `concrete_body` symbol), exists; a run-ready launch reaches it (`Arm64Claim.Reaches`,
-   false under a model that admits no launch and for an image without a stack demand); and some
-   launch is launch-ready and at every return there of a launch-ready execution `w0` is below 256
-   or indexes that table (`Arm64Claim.ReturnWords`).
+   `output.runtimeInput` renders): the image calls its `concrete_body` from `main`
+   (`Arm64Claim.callSite`: `main`'s first call, whose target is the image's one `concrete_body`
+   symbol, placed in an executable section, and the return site after it); that table is the one
+   the image's return handler dispatches (`Arm64Claim.linkedTable`: from the reference run's first
+   return from `concrete_body`, for each word `256 + i` the extent the handler's `write_all` call
+   writes, which must be the image's `site{i}` object, read through a hardened symbol table,
+   `ElfSymbols.table`, `ElfSymbols.placedNamed`, `Arm64Claim.siteExtents`, and the invalid-word arm
+   for the word after the last); a run-ready launch makes a return from `concrete_body` into the
+   site (`Arm64Claim.Reaches`, false under a model that admits no launch and for an image without
+   a stack demand); and at every return from `concrete_body` into the site (`Arm64Claim.BodyReturn`:
+   a machine step from a `ret` inside the body's extent to the site, not the program counter alone)
+   of every execution of the machine relation from the process's entry state, in every
+   environment, launch-ready or not, `w0` is below 256 or indexes that table
+   (`Arm64Claim.ReturnWords`).
    `Arm64Claim.returnWords_of_simulation` gives it from the table link `Arm64Claim.TableLinked`
-   and the body simulation `Arm64Claim.BodySimulation` at the image's return site: the site
-   reached, and every return there matched by a reachable return of the LCB body with the same
-   word. The simulation is not proved:
+   and the body simulation `Arm64Claim.BodySimulation` at the image's call site: such a return
+   reached, and every return of every execution matched by a reachable return of the LCB body with
+   the same word. The simulation is not proved:
    the image's bytes come from the assembler and linker, which the theorem names as opaque tools
    (`NativeTools`), and no relation between the native `concrete_body` and the LCB body exists yet.
-   Both are owed by milestone 3. On the committed images the kernel computes the return site and the
-   linked table (four lines in the `trap` LCB image, none in the others), and on the LCB images a
-   run-ready launch reaches the site under the registered policy
-   (`ImageClaims.answerLcb_site_reached`, `trapLcb_site_reached`; the controls
-   `suppressed_unreached`, `suppressed_noReturnWords` and `undemanded_unreached`). For
+   Both are owed by milestone 3. On the committed images the kernel computes the call site, and on
+   the LCB images the dispatched table (four lines in the `trap` image, none in the `answer`
+   image); on those images a run-ready launch returns from the body into the site under the
+   registered policy (`ImageClaims.answerLcb_site_reached`, `trapLcb_site_reached`; the controls
+   `suppressed_unreached`, `undemanded_unreached` and `trapLcb_returnWords_tight`), and
+   `TableControls` refuses a redirected dispatch arm (Codex's round-6 probe), an overlapping, a
+   duplicated, a gapped, an undefined, a misplaced and an out-of-section `site` symbol. For
    an image the checker accepts, `noAbort` shows no execution reaches a UDF word; that says nothing
    of the returned word.
 3. **Step 5: the process specification and its registration**
@@ -555,7 +563,7 @@ Owed by the next round: items 2 and 3 of round 5's list, steps 1 to 5 above, and
    (`stackPointer`, `stackBytes`, `Admissible`); its independence from the checker is in the reader,
    the loading relation and the initial state, and `P_process_fidelity` covers the reused models'
    fidelity. `aarch64LinuxPolicy.osLive` is `True`; OS liveness stays the residual `P_live`.
-   O-IW at the image stays per checked image (finding 2).
+   O-IW at the image is stated per registered output (item 2) and owed by milestone 3.
 6. **Kernel cost.** `check` on a certificate passed as `certify`'s unevaluated result recomputes
    the certificate's fields at every lookup (a 30-step run took 75 s and 6.6 GB); the witnesses pin
    each certificate as a literal and prove it equal to `certify`'s output. The witness module
@@ -564,9 +572,11 @@ Owed by the next round: items 2 and 3 of round 5's list, steps 1 to 5 above, and
 ### Milestone 3
 
 - **Per-program O-IW at the image**: prove, for every image a registered build links from a
-  registered output (`Premises.RegistryLCBHandoffs`), that the image has a return site
-  (`Arm64Claim.returnSite`), that the rendered table is linked into it (`Arm64Claim.TableLinked`),
-  and that `Arm64Claim.BodySimulation` holds at the site (finding 2);
+  registered output (`Premises.RegistryLCBHandoffs`), that the image has a call site
+  (`Arm64Claim.callSite`), that the rendered table is the one its return handler dispatches
+  (`Arm64Claim.TableLinked`), and that `Arm64Claim.BodySimulation` holds at the site (finding 2):
+  `TableLinked output build.image ∧ ∃ body ret, callSite build.image = some (body, ret) ∧
+  BodySimulation output input.project n build.image body ret`;
   `Arm64Claim.returnWords_of_simulation` then gives `Arm64Claim.ImageReturnWords`.
 - **LLVM image equivalence (done-when (4), LLVM half).** Both images are checked by `check` with
   their own certificates, so each has its own `RunsRefine`; what is owed is that the LLVM image

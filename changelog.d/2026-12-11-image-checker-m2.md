@@ -99,16 +99,21 @@ nothing.
 output's body returns a success word or an index into the diagnostic table its runtime renders
 (the rendering is derived from the run, `registered_runtimeMatches`).
 At the image, the obligation is stated as `Arm64Claim.ImageReturnWords`: for the image a registered
-build links from the output, the rendered table is the one linked into the image (the `site<i>`
-data objects read through the image's symbol table, `Arm64Claim.linkedTable`), the return site
-after `main`'s call of the image's `concrete_body` symbol, computed from the image's bytes
-(`Arm64Claim.returnSite`), exists, a run-ready launch reaches it, and no return there carries a
-word outside the table. A model that admits no launch, or an image without a stack demand, makes
-the statement false rather than vacuous. `Arm64Claim.returnWords_of_simulation` gives it from the
-table link and a body simulation at that site (`Arm64Claim.TableLinked`,
-`Arm64Claim.BodySimulation`), neither proved yet (milestone 3). On the committed images the kernel
-computes the site and the linked table, and on the LCB images a run-ready launch reaches the site
-under the registered policy. `noAbort` (no reachable UDF word in
+build links from the output, the image calls its `concrete_body` from `main` (`Arm64Claim.callSite`,
+computed from the image's bytes, with the body's extent from a hardened symbol table), the rendered
+table is the one the image's return handler dispatches (`Arm64Claim.linkedTable`: for each word
+`256 + i`, the extent the handler's `write_all` call writes from the reference run's return from the
+body, which must be the image's `site{i}` object, and the invalid-word arm after the last), a
+run-ready launch makes a return from the body into the site, and at every such return
+(`Arm64Claim.BodyReturn`, a machine step from a `ret` in the body's extent) of every execution of
+the machine relation, in every environment, the word is in the table. A model that admits no
+launch, or an image without a stack demand, makes the statement false rather than vacuous.
+`Arm64Claim.returnWords_of_simulation` gives it from the table link and a body simulation
+(`Arm64Claim.TableLinked`, `Arm64Claim.BodySimulation`), neither proved yet (milestone 3). On the
+committed images the kernel computes the call site, on the LCB images the dispatched table, and that
+a run-ready launch returns from the body into the site under the registered policy; a dispatch arm
+redirected to another line, and duplicated, gapped, undefined, misplaced, out-of-section or
+overlapping `site` symbols, are refused (`ConcreteChecks.NativeImage.TableControls`). `noAbort` (no reachable UDF word in
 a checked image) says nothing of the returned word. The fidelity of the process specification to a real Linux process is the
 residual premise `P_process_fidelity`. `concrete build` does not run the checker, so no build's
 receipt is image-validated yet.

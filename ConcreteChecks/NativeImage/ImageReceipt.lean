@@ -212,39 +212,6 @@ the source, the linked image, the registry or the evidence reader. The source an
 also show where the checker refuses (`.replay`) and that every other conjunct holds
 (`Receipt.checks_iff_replay`). -/
 
-/-- A semantics that never steps and observes nothing. -/
-def inert (A : Type) : ConcreteSpec.Transition.Semantics A where
-  State := Unit
-  initial _ _ := True
-  initialized _ := ⟨(), trivial⟩
-  step _ _ _ := False
-  result _ _ _ := False
-  terminal _ _ _ h := h.elim
-  safe _ _ := True
-  trace _ _ := []
-  permitted _ _ := True
-  resultTrace _ _ _ h := h.elim
-  traceGrows _ _ _ h := h.elim
-
-/-- Models of the aarch64-linux reference on `profile` with inert intermediate views. A replayed
-claim holds under the registered policy with every views (`ImageClaim.Replays`), these among them;
-its proposition reads only the reference and the policy's judgments. -/
-def anyViews (profile : ImageTheorem.Profile) (aarch64 : profile.target = .aarch64Linux) :
-    Models profile aarch64 where
-  llvmModule := inert _
-  llvmWellFormed _ := True
-  lcbBodyAssembly := inert _
-  lcbAssembly := inert _
-  objectOperands := inert _
-  objects := inert _
-  linked := inert _
-  loaded := inert _
-  runtime := inert _
-  stackAdequate _ _ _ := True
-  launchAdmitted _ _ := True
-  osLive _ _ := True
-  stderrAndExitAvailable _ _ := True
-
 /-- **Two claims on one image share an observation.** Claims over two source programs for the same
 image have a common run-ready launch at the image's demand; there the first program's terminating
 source makes the process observe something, which both claims' maximal refinements make an
