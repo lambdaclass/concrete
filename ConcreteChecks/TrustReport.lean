@@ -387,18 +387,16 @@ structure Finding where
 def audit : String := "2026-12-11 red-team audit (agy), confirmed independently"
 
 def openIssues : List Finding := [
-  ⟨"B1", .confirmed, "LLVM trap codes wrap at 2^32-255 trap sites and launcher switch labels repeat at 2^32+1 " ++
-    "sites, so under the intended LLVM interpretation `P_print` and `P_llvm_module_wf` are false there (Lean's " ++
-    "`llvmBehaviors` is opaque, so the claim is about the interpretation, not a Lean theorem); reaching it from " ++
-    "source takes about 4.3e9 checked additions"⟩,
   ⟨"B2", .confirmed, "no theorem binds the published `lcb.exe` or `llvm.exe` to the specification (open closure work)"⟩,
   ⟨"B3", .confirmed, "no receipt is published; replay `check` accepts contradictory tool pins (its soundness " ++
     "theorem is then vacuous) and does not pin `maxBIRSlots` to the production value"⟩,
-  ⟨"B4", .hardening, "`native_trace_check.lean` checks trace consistency only and accepts replaced executables"⟩,
-  ⟨"B5", .confirmed, "`[policy] max-stack-bytes` in `Concrete.toml` is accepted and ignored"⟩,
-  ⟨"B6", .confirmed, "deep parenthesis nesting (or a 5 MiB comment, raised budget) makes `concrete build` abort"⟩,
-  ⟨"B7", .hardening, "`CONCRETE_PUBLICATION_CONTROL=wait` widens the window `P_output_directory_exclusive` assumes away"⟩,
-  ⟨"B8", .hardening, "the development CLI honors `LD_PRELOAD` and an unpinned `CONCRETE_NATIVE_POLICY`"⟩
+  ⟨"B4", .hardening, "`native_trace_check.lean` binds the roots to the given source and the files on disk to the " ++
+    "inventory, but accepts a tool output replaced together with its digest in both the inventory and the trace"⟩,
+  ⟨"B6", .hardening, "`concrete build` refuses sources past 8,192 tokens or delimiter nesting 256 before the parser " ++
+    "(`Driver.sourceLimitRefusal`); that the sources within the limits fit an 8 MiB stack is measured, not proved " ++
+    "(`Concrete/Driver/SourceLimits.lean`)"⟩,
+  ⟨"B8", .hardening, "the development CLI trusts its environment: the dynamic loader's `LD_PRELOAD` applies to it " ++
+    "and `CONCRETE_NATIVE_POLICY` chooses the store object whose anchored digest it checks; the installed CLI does not"⟩
 ]
 
 /-- What an outside reviewer reads first, in order: a path and why. -/
