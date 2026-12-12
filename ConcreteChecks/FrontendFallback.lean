@@ -532,16 +532,16 @@ theorem plantedIndex_written (xs : Array Nat) :
   split <;> simp [getElem!_pos, getElem!_neg, *]
 
 /-- The admission of `site`'s access, at the compiled caller `caller` (`site` unless named). -/
-def admit (site bound : Name) (caller : Name := site) : BoundedAccess :=
+def admission (site bound : Name) (caller : Name := site) : BoundedAccess :=
   { callers := [caller], callee := `Array.get!InternalBorrowed, site, bound }
 
 #guard_msgs in
 #eval show CoreM Unit from check [``plantedBounded] controlProject
-  [admit ``plantedBounded ``plantedBounded_bound (``plantedBounded ++ `_redArg)]
+  [admission ``plantedBounded ``plantedBounded_bound (``plantedBounded ++ `_redArg)]
 
 #guard_msgs in
 #eval show CoreM Unit from check [``iterBounded] controlProject
-  [admit ``iterBounded ``iterBounded_bound iterCaller]
+  [admission ``iterBounded ``iterBounded_bound iterCaller]
 
 /-- error: front-end fallback ban: a panic is reachable: ConcreteChecks.FrontendFallback.plantedBounded → ConcreteChecks.FrontendFallback.plantedBounded._redArg → Array.get!InternalBorrowed -/
 #guard_msgs in
@@ -550,70 +550,70 @@ def admit (site bound : Name) (caller : Name := site) : BoundedAccess :=
 /-- error: front-end fallback ban: a panic is reachable: ConcreteChecks.FrontendFallback.usesBoth → ConcreteChecks.FrontendFallback.usesBoth._redArg → ConcreteChecks.FrontendFallback.plantedIndex → Array.get!InternalBorrowed -/
 #guard_msgs in
 #eval show CoreM Unit from check [``usesBoth] controlProject
-  [admit ``plantedBounded ``plantedBounded_bound (``plantedBounded ++ `_redArg)]
+  [admission ``plantedBounded ``plantedBounded_bound (``plantedBounded ++ `_redArg)]
 
 /-- error: front-end fallback ban: the admitted access in ConcreteChecks.FrontendFallback.plantedBounded names no caller -/
 #guard_msgs in
 #eval show CoreM Unit from check [``plantedBounded] controlProject
-  [{ admit ``plantedBounded ``plantedBounded_bound (``plantedBounded ++ `_redArg) with callers := [] }]
+  [{ admission ``plantedBounded ``plantedBounded_bound (``plantedBounded ++ `_redArg) with callers := [] }]
 
 /-- error: front-end fallback ban: the admitted call ConcreteChecks.FrontendFallback.plantedBounded._redArg → Array.get!InternalBorrowed is not reached -/
 #guard_msgs in
-#eval show CoreM Unit from check [``total] controlProject [admit ``plantedBounded ``plantedBounded_bound (``plantedBounded ++ `_redArg)]
+#eval show CoreM Unit from check [``total] controlProject [admission ``plantedBounded ``plantedBounded_bound (``plantedBounded ++ `_redArg)]
 
 /-- error: front-end fallback ban: the admitted caller ConcreteChecks.FrontendFallback.plantedTwice._redArg calls Array.get!InternalBorrowed 2 times, not once -/
 #guard_msgs in
 #eval show CoreM Unit from check [``plantedTwice] controlProject
-  [admit ``plantedTwice ``plantedBounded_bound (``plantedTwice ++ `_redArg)]
+  [admission ``plantedTwice ``plantedBounded_bound (``plantedTwice ++ `_redArg)]
 
 /-- error: front-end fallback ban: the admitted caller ConcreteChecks.FrontendFallback.plantedBounded._redArg is not compiled from ConcreteChecks.FrontendFallback.plantedTwice -/
 #guard_msgs in
 #eval show CoreM Unit from check [``plantedBounded] controlProject
-  [admit ``plantedTwice ``plantedBounded_bound (``plantedBounded ++ `_redArg)]
+  [admission ``plantedTwice ``plantedBounded_bound (``plantedBounded ++ `_redArg)]
 
 /-- error: front-end fallback ban: the admitted access's bound ConcreteChecks.FrontendFallback.plantedBounded is not a theorem -/
 #guard_msgs in
 #eval show CoreM Unit from check [``plantedBounded] controlProject
-  [admit ``plantedBounded ``plantedBounded (``plantedBounded ++ `_redArg)]
+  [admission ``plantedBounded ``plantedBounded (``plantedBounded ++ `_redArg)]
 
 /-- error: front-end fallback ban: the bound ConcreteChecks.FrontendFallback.iterBounded_bound does not state the bound of the access in ConcreteChecks.FrontendFallback.overIterated: ∀ (xs : Array Nat) (i : Nat), i ∈ List.range (xs.size + 1) → i < xs.size -/
 #guard_msgs in
 #eval show CoreM Unit from check [``overIterated] controlProject
-  [admit ``overIterated ``iterBounded_bound (`List.mapTR.loop._at_ ++ ``overIterated ++ `spec_0)]
+  [admission ``overIterated ``iterBounded_bound (`List.mapTR.loop._at_ ++ ``overIterated ++ `spec_0)]
 
 /-- error: front-end fallback ban: ConcreteChecks.FrontendFallback.sharedIterated enters List.mapTR.loop._at_.ConcreteChecks.FrontendFallback.iterBounded.spec_0, compiled from ConcreteChecks.FrontendFallback.iterBounded, other than through ConcreteChecks.FrontendFallback.iterBounded -/
 #guard_msgs in
 #eval show CoreM Unit from check [``sharedIterated] controlProject
-  [admit ``iterBounded ``iterBounded_bound iterCaller]
+  [admission ``iterBounded ``iterBounded_bound iterCaller]
 
 /-- error: front-end fallback ban: the bound ConcreteChecks.FrontendFallback.unguarded_checked does not state the bound of the access in ConcreteChecks.FrontendFallback.unguarded: ∀ (xs : Array Nat) (i : Nat), i < xs.size -/
 #guard_msgs in
-#eval show CoreM Unit from check [``unguarded] controlProject [admit ``unguarded ``unguarded_checked]
+#eval show CoreM Unit from check [``unguarded] controlProject [admission ``unguarded ``unguarded_checked]
 
 /-- error: front-end fallback ban: the bound ConcreteChecks.FrontendFallback.unguarded_assumed does not state the bound of the access in ConcreteChecks.FrontendFallback.unguarded: ∀ (xs : Array Nat) (i : Nat), i < xs.size -/
 #guard_msgs in
-#eval show CoreM Unit from check [``unguarded] controlProject [admit ``unguarded ``unguarded_assumed]
+#eval show CoreM Unit from check [``unguarded] controlProject [admission ``unguarded ``unguarded_assumed]
 
 /-- error: front-end fallback ban: the bound ConcreteChecks.FrontendFallback.plantedIndex_self does not state the bound of the access in ConcreteChecks.FrontendFallback.plantedIndex: ∀ (xs : Array Nat), 0 < xs.size -/
 #guard_msgs in
-#eval show CoreM Unit from check [``plantedIndex] controlProject [admit ``plantedIndex ``plantedIndex_self]
+#eval show CoreM Unit from check [``plantedIndex] controlProject [admission ``plantedIndex ``plantedIndex_self]
 
 /-- error: front-end fallback ban: the bound ConcreteChecks.FrontendFallback.plantedIndex_vacuous does not state the bound of the access in ConcreteChecks.FrontendFallback.plantedIndex: ∀ (xs : Array Nat), 0 < xs.size -/
 #guard_msgs in
 #eval show CoreM Unit from check [``plantedIndex] controlProject
-  [admit ``plantedIndex ``plantedIndex_vacuous]
+  [admission ``plantedIndex ``plantedIndex_vacuous]
 
 /-- error: front-end fallback ban: the bound ConcreteChecks.FrontendFallback.plantedIndex_empty does not state the bound of the access in ConcreteChecks.FrontendFallback.plantedIndex: ∀ (xs : Array Nat), 0 < xs.size -/
 #guard_msgs in
-#eval show CoreM Unit from check [``plantedIndex] controlProject [admit ``plantedIndex ``plantedIndex_empty]
+#eval show CoreM Unit from check [``plantedIndex] controlProject [admission ``plantedIndex ``plantedIndex_empty]
 
 /-- error: front-end fallback ban: the bound ConcreteChecks.FrontendFallback.plantedIndex_hidden does not state the bound of the access in ConcreteChecks.FrontendFallback.plantedIndex: ∀ (xs : Array Nat), 0 < xs.size -/
 #guard_msgs in
-#eval show CoreM Unit from check [``plantedIndex] controlProject [admit ``plantedIndex ``plantedIndex_hidden]
+#eval show CoreM Unit from check [``plantedIndex] controlProject [admission ``plantedIndex ``plantedIndex_hidden]
 
 /-- error: front-end fallback ban: the bound ConcreteChecks.FrontendFallback.plantedIndex_written does not state the bound of the access in ConcreteChecks.FrontendFallback.plantedIndex: ∀ (xs : Array Nat), 0 < xs.size -/
 #guard_msgs in
 #eval show CoreM Unit from check [``plantedIndex] controlProject
-  [admit ``plantedIndex ``plantedIndex_written]
+  [admission ``plantedIndex ``plantedIndex_written]
 
 end ConcreteChecks.FrontendFallback
