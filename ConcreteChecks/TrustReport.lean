@@ -313,7 +313,14 @@ def tests : List Test := [
     [equality, acceptedEquality]⟩,
   ⟨"R-0760", "byte-level fuzzing of the native front end",
     fun _ => "byte-level fuzzing of the native front end", .notBuilt, [], [], []⟩,
-  ⟨"R-0746", "the ISA model against hardware", fun _ => "the ISA model against hardware", .notBuilt, [], [], []⟩,
+  ⟨"R-0746", "the ISA model against aarch64-linux hardware (P_isa_aarch64)",
+    fun _ => "the vendored AArch64 model against an aarch64-linux processor, on the instruction subset of " ++
+    "catalog premise `P_isa_aarch64` (`docs/slice0/isa-conformance.md`): random vectors from fixed seeds and a " ++
+    "fresh seed, and the four corpus images, run on the processor and in the model; the gates shards replay " ++
+    "the committed recording in the model with the controls. It qualifies the premise and never proves it",
+    .landing ["ISA conformance (aarch64-linux hardware)", "Tests (x86-64, gates)", "Tests (aarch64-macos, gates)"],
+    [⟨workflow, "hardware 1 2 3 4 --count 1000 --fresh 2000 --out isa-conformance-run.txt"⟩,
+     ⟨"scripts/checks/compiler/tests.sh", "\"$isa_dir/.lake/build/bin/isa-conformance\" local"⟩], [], []⟩,
   ⟨"R-0761", "toolchains rebuilt from source on two hosts",
     fun _ => "toolchains rebuilt from source, byte-identical on two hosts", .notBuilt, [], [], []⟩
 ]

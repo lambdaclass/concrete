@@ -27,7 +27,7 @@ TRUSTED BASE (appendix B to D)
   ConcreteSpecEvidence (every landing); con-leche and nanoda: ConcreteSpec, ConcreteSpecEvidence
   (every landing); con-leche and nanoda: Concrete (merge queue and main, not PRs); nothing re-checks
   ConcreteChecks.
-- 26 catalog premises (9 implementation, 8 toolchain, 9 environment); 21 open from the end theorem
+- 27 catalog premises (9 implementation, 8 toolchain, 10 environment); 21 open from the end theorem
   to a running LCB image (`Concrete.Premises.composed`): P_lcb_native, P_lcb_compatibility,
   P_lcb_runtime_lowering, P_assembler, P_link_inputs, P_linker, P_image_decode, P_loader, P_rt,
   P_trap_site, P_image_stack, P_launch, P_live, P_stderr_exit, P_isa, P_build_orchestration,
@@ -43,7 +43,7 @@ TESTED ONLY (tests, never proofs; appendix E)
 - R-0757: 41 compiler mutants, measured in round 8; 1 survivor (V6); on demand.
 - R-0758: the semantics equality is not proved; its accepted-file part is tested; every landing.
 - R-0760: byte-level fuzzing of the native front end; not on main yet.
-- R-0746: the ISA model against hardware; not on main yet.
+- R-0746: the ISA model against aarch64-linux hardware (P_isa_aarch64); every landing.
 - R-0761: toolchains rebuilt from source on two hosts; not on main yet.
 
 NOT COVERED by a theorem or a test (appendix F)
