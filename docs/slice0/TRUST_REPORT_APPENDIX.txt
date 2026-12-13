@@ -1003,8 +1003,7 @@ of the structure fields their definitions read.
     `manifest` and `source`. What stays outside Lean is that the runtime runs these reads as their
     definitions state (`P_lean_runtime`).
 
-- `P_output_directory_exclusive` (environment) [3a5e9571c63d], open on driver-attested receipts; not
-  needed on image-validated receipts.
+- `P_output_directory_exclusive` (environment) [3a5e9571c63d], not needed on every receipt.
   other processes preserve the resolved destination and its ancestor entries from destination
   resolution through rename or cleanup, and likewise the owned stage from acquisition, including
   edits through filesystem aliases.

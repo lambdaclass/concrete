@@ -3197,8 +3197,6 @@ Concrete.Evidence.Replay.RefusalInputs.mk.sizeOf_spec	Quot.sound propext
 Concrete.Evidence.Replay.RunInputs.mk.inj	Quot.sound propext
 Concrete.Evidence.Replay.RunInputs.mk.injEq	Quot.sound propext
 Concrete.Evidence.Replay.RunInputs.mk.sizeOf_spec	Quot.sound propext
-Concrete.Evidence.Replay.SoundLLVMStatement._proof_1	
-Concrete.Evidence.Replay.SoundStatement._proof_1	
 Concrete.Evidence.Replay.StageSelected.selects	Classical.choice Quot.sound propext
 Concrete.Evidence.Replay.checkLLVMWith._proof_1	
 Concrete.Evidence.Replay.checkLLVM_eq_within	Classical.choice Quot.sound propext
@@ -10207,7 +10205,6 @@ Concrete.Premises.PremiseDischarge.mk.inj
 Concrete.Premises.PremiseDischarge.mk.injEq	propext
 Concrete.Premises.PremiseDischarge.mk.sizeOf_spec	
 Concrete.Premises.ReceiptKind.conditionalStack.sizeOf_spec	
-Concrete.Premises.ReceiptKind.contract	Classical.choice Quot.sound propext
 Concrete.Premises.ReceiptKind.driverAttested.sizeOf_spec	
 Concrete.Premises.ReceiptKind.ofNat_ctorIdx	
 Concrete.Premises.ReceiptKind.provedStack.sizeOf_spec	

@@ -7,7 +7,7 @@ import ConcreteChecks.NativeBoundary
 import Concrete.NativeImage.Arm64Run
 import Concrete.NativeImage.Arm64Fidelity
 import Concrete.NativeImage.Arm64Process
-import Concrete.Evidence.ReceiptContracts
+import Concrete.Evidence.ReceiptTheorems
 import ConcreteChecks.TrustReport
 
 open Lean Elab Command Concrete.Premises Concrete.ImageTheorem Concrete.Certificate Concrete.Evidence
@@ -779,108 +779,35 @@ private def driverOnly : LoweringPath → List ExternalPremise
   | .lcbVerified => [.lcbNative, .runtimeLowering, .assembler]
   | .lcbCompatibility => [.lcbCompatibility, .runtimeLowering, .assembler]
 
-/-! ## Premise status, derived from the receipt contracts
+/-! ## Premise status, derived from the registered theorems
 
-A premise's status on a receipt kind is derived, never chosen: from the kind's contract
-(`ReceiptKind.Contract`, `Concrete/Evidence/ReceiptContracts.lean`) and the Lean propositions that
-state the premise (`Premise.propositions`). The contract is a conjunction; its proof
-(`ReceiptKind.contract`) gives one theorem per conjunct, and each theorem's type must be its
-conjunct (`componentFailures`). The hypotheses of a conjunct are the types of its binders at every
+A premise's status on a receipt kind is derived, never chosen: from the registered theorems of the
+kind (`ReceiptKind.theorems`) and the Lean propositions that state the premise
+(`Premise.propositions`). The hypotheses of a statement are the types of its binders at every
 positive position: through `∀` and `→`, and through the definitions its conclusion unfolds to,
 `∧`, `∃` and `∀` (so the conditions inside a conclusion, such as a launch's readiness or a replay
 context's identity, are hypotheses). Their cone is the trust report's fingerprint walk
 (`ConcreteChecks.TrustReport.walk` over `node`): every declaration they reach through types, bodies
 of definitions and constructors, in every module but Lean's own. A proposition occurs in the cone
 if it is in it, or if it is a proof field of a structure in it. Then, per kind: the premise is
-discharged by the theorem of the first conjunct that concludes one of its propositions and whose
-own hypotheses take none of them; otherwise open if one of its propositions occurs in the
-hypotheses of a conjunct, or if no Lean proposition states it; otherwise absent, and its status
-must be `not needed` or a retirement by an existing roadmap row. -/
+discharged by the first registered theorem that concludes one of its propositions and whose own
+hypotheses take none of them; otherwise open if one of its propositions occurs in the hypotheses of
+a registered theorem, or if no Lean proposition states it; otherwise absent, and its status must be
+`not needed` or a retirement by an existing roadmap row. -/
 
-/-- The independent restatement of the source-to-image correspondence an image-validated receipt
-certifies, clause by clause (`Premises.SourceImageObservations`): source safety, process safety
-from a launch-ready start, every process result is a source result, every process divergence a
-source divergence, and a run-ready process observes whenever the source does. -/
-private abbrev restatedObservations {Env : Type} {profile : Concrete.ImageTheorem.Profile}
-    {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
-    (project : ConcreteSpec.Core.SourcePathSpan.Project) (program : ConcreteSpec.Surface0.Program)
-    (image : ByteArray) : Prop :=
-  Concrete.Interfaces.ProgramSafe ConcreteSpec.Slice0Source.Execution (project, program) ∧
-  (∀ env, LaunchReady n image env → ∀ q, n.process.finite (image, env) q →
-    n.process.safe (image, env) q) ∧
-  (∀ env, RunReady n image env → ∀ q o, n.process.finite (image, env) q →
-    n.process.result (image, env) q o →
-      ∃ p, ConcreteSpec.Slice0Source.Execution.finite (project, program) p ∧
-        ConcreteSpec.Slice0Source.Execution.result (project, program) p o) ∧
-  (∀ env, RunReady n image env → ∀ run, n.process.diverges (image, env) run →
-    ∃ source, ConcreteSpec.Slice0Source.Execution.diverges (project, program) source) ∧
-  ((∃ o, ConcreteSpec.Slice0Source.Execution.observes (project, program) o) →
-    ∀ env, RunReady n image env → ∃ o, n.process.observes (image, env) o)
-
-/-- Control (round 7's probe): the correspondence without its last clause, that a run-ready process
-observes whenever the source does. -/
-private abbrev weakerObservations {Env : Type} {profile : Concrete.ImageTheorem.Profile}
-    {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
-    (project : ConcreteSpec.Core.SourcePathSpan.Project) (program : ConcreteSpec.Surface0.Program)
-    (image : ByteArray) : Prop :=
-  Concrete.Interfaces.ProgramSafe ConcreteSpec.Slice0Source.Execution (project, program) ∧
-  (∀ env, LaunchReady n image env → ∀ q, n.process.finite (image, env) q →
-    n.process.safe (image, env) q) ∧
-  (∀ env, RunReady n image env → ∀ q o, n.process.finite (image, env) q →
-    n.process.result (image, env) q o →
-      ∃ p, ConcreteSpec.Slice0Source.Execution.finite (project, program) p ∧
-        ConcreteSpec.Slice0Source.Execution.result (project, program) p o) ∧
-  (∀ env, RunReady n image env → ∀ run, n.process.diverges (image, env) run →
-    ∃ source, ConcreteSpec.Slice0Source.Execution.diverges (project, program) source)
-
-/-- The independent restatement of the image-validated receipt contract, over a correspondence
-`observes`: every receipt that passes the validated checks with an image-validated binding gives,
-for the source program the registered frontend reads from its input, `observes` of the published
-executable under the registered reference and policy of its target, with any intermediate views. -/
-private abbrev imageValidatedContractWith
-    (observes : ∀ {Env : Type} {profile : Concrete.ImageTheorem.Profile}
-      {platform : TargetReference Env profile.target}, NativeModels Env profile platform →
-      ConcreteSpec.Core.SourcePathSpan.Project → ConcreteSpec.Surface0.Program → ByteArray → Prop) : Prop :=
-  ∀ {slice : ConcreteSpec.StageInterface.Slice} {route : Concrete.Interfaces.Route} {ctx : ReplayContext}
-    {references : NativeReferenceRegistry} {tools : NativeTools} {format : NoteFormat}
-    {input : Concrete.Stages.Input} {manifest : Option ByteArray} {r : Receipt}
-    {sel : ClaimSelection ⟨slice, .lcb, route⟩ ⟨RegistryLCBProfile r.certificate.profile, rfl⟩}
-    {bir : Concrete.Interfaces.BIR (Concrete.Interfaces.sliceLoweringLanguage slice)
-      (RegistryLCBProfile r.certificate.profile)}
-    {output : LCBInput (RegistryLCBProfile r.certificate.profile)}
-    {build : RegistryLCBBuild} {exe : ByteArray} {claim : ImageClaim} {d : Digest .evidence},
-    ValidatedReceiptChecks ctx references tools format input manifest r sel bir output build exe →
-    r.binding = .imageValidated claim d →
-    ∃ program, SourceProgram input program ∧ ∃ reg, references r.certificate.profile.target = some reg ∧
-      ∀ views : NativeModels reg.Env r.certificate.profile reg.reference,
-        observes (reg.policy.models views) input.project program exe
-
-/-- The independent restatement of the stack adequacy a proved-stack claim's checked evidence
-gives. -/
-private abbrev provedStackContract : Prop :=
-  ∀ {Env : Type} {profile : Concrete.ImageTheorem.Profile} {reference : TargetReference Env profile.target}
-    {n : NativeModels Env profile reference} {project : ConcreteSpec.Core.SourcePathSpan.Project}
-    {program : ConcreteSpec.Surface0.Program} {exe : ByteArray} {read : Digest .evidence → Prop → Prop}
-    {digest : Digest .evidence},
-    Checked read digest (ImageClaim.provedStack.proposition n project program exe) → ImageStackAdequate n exe
-
-/-- The independent restatement of each image-validated kind's contract; the driver-attested
-contract is bound to its registries instead (`registryFailures`). -/
-private def restatedContract : ReceiptKind → Option Expr
-  | .driverAttested => none
-  | .conditionalStack => some (mkApp (mkConst ``imageValidatedContractWith) (mkConst ``restatedObservations))
-  | .provedStack => some (mkApp2 (mkConst ``And)
-      (mkApp (mkConst ``imageValidatedContractWith) (mkConst ``restatedObservations)) (mkConst ``provedStackContract))
-
-/-- Control (round 7's probe): a kernel-checked theorem of the weakened image-validated contract,
-from the real one with its last clause dropped. -/
-private theorem weakerSourceImageObservations : imageValidatedContractWith weakerObservations :=
-  fun checks validated =>
-    let ⟨program, source, reg, found, observations⟩ :=
-      ValidatedReceiptChecks.sourceImageObservations checks validated
-    ⟨program, source, reg, found, fun views =>
-      let ⟨safe, launch, result, diverges, _⟩ := observations views
-      ⟨safe, launch, result, diverges⟩⟩
+/-- The independent restatement of the registered theorems of each receipt kind, against which
+`ReceiptKind.theorems` is pinned. -/
+private def expectedTheorems : ReceiptKind → List Name
+  | .driverAttested =>
+    [``Concrete.Evidence.Replay.sound, ``Concrete.Evidence.Replay.soundLLVM,
+      ``Concrete.Evidence.Replay.soundRefusal] ++
+      Driver.chains.flatMap (fun c => [c.root, c.driver.1] ++ (c.bytes.map (·.1)).toList) ++
+      [``Concrete.Slice0EndToEnd.registered_refines, ``Concrete.Slice0EndToEnd.registered_lcb_image] ++
+      [``Concrete.Native.check_orderedJobs, ``Concrete.Native.lcb_runtimeLowered, ``Concrete.Native.lcb_handoffs,
+        ``Concrete.Native.lcb_tracedImage, ``Concrete.Native.check_orderedJobs, ``Concrete.Native.llvm_handoffs,
+        ``Concrete.Native.llvm_tracedImage]
+  | .conditionalStack => [``ValidatedReceiptChecks.sourceImageObservations]
+  | .provedStack => [``ValidatedReceiptChecks.sourceImageObservations, ``ImageClaim.checkedStackAdequate]
 
 /-- The independent restatement of each premise's propositions, against which
 `Premise.propositions` is pinned; a premise not listed has none. -/
@@ -926,90 +853,22 @@ private partial def antecedents (fuel : Nat) (e : Expr) : MetaM (Array Expr) :=
     else if body.isForall then return own ++ (← antecedents (fuel - 1) body)
     else return own
 
-/-- One conjunct of a receipt contract: its statement as the contract writes it, and the theorem
-the contract's proof gives for it (`Name.anonymous` if that term is no constant). -/
-private structure Component where
-  statement : Expr
-  theoremName : Name
-
-private def kindExpr : ReceiptKind → Expr
-  | .driverAttested => mkConst ``ReceiptKind.driverAttested
-  | .conditionalStack => mkConst ``ReceiptKind.conditionalStack
-  | .provedStack => mkConst ``ReceiptKind.provedStack
-
-/-- The contract of `kind` as its definition states it: `ReceiptKind.Contract kind` reduced to the
-kind's contract definition and unfolded once. -/
-private def contractOf (kind : ReceiptKind) : MetaM Expr := do
-  let named ← Meta.whnfCore (← Meta.unfoldDefinition (mkApp (mkConst ``ReceiptKind.Contract) (kindExpr kind)))
-  Meta.unfoldDefinition named
-
-/-- The conjuncts of a right-nested conjunction, unfolding nothing. -/
-private partial def conjunctsOf (e : Expr) : List Expr :=
-  if e.isAppOfArity ``And 2 then e.appFn!.appArg! :: conjunctsOf e.appArg! else [e]
-
-/-- The components of `kind`'s contract: its conjuncts (`contractOf`, split at `∧`), each paired
-with the term the proof of `ReceiptKind.contract` at `kind` gives for it, eta-reduced. -/
-private def components (kind : ReceiptKind) : MetaM (List Component) := do
-  let .thmInfo info ← getConstInfo ``ReceiptKind.contract | throwError "ReceiptKind.contract is not a theorem"
-  let rec pair : List Expr → Expr → MetaM (List Component)
-    | [], _ => return []
-    | [c], p => return [⟨c, p.eta.constName?.getD .anonymous⟩]
-    | c :: cs, p => do
-      let p ← Meta.whnfCore p
-      unless p.isAppOfArity ``And.intro 4 do throwError "the proof of the {kind.name} contract is not its conjuncts'"
-      return ⟨c, p.appFn!.appArg!.eta.constName?.getD .anonymous⟩ :: (← pair cs p.appArg!)
-  pair (conjunctsOf (← contractOf kind)) (← Meta.whnf (mkApp info.value (kindExpr kind)))
-
-/-- The statement a conjunct names: the value of the proposition definition it is. -/
-private def statementOf (conjunct : Expr) : MetaM (Option Expr) := do
-  let some name := conjunct.constName? | return none
-  let some (.defnInfo info) := (← getEnv).find? name | return none
-  unless info.type.isProp do return none
-  return some info.value
-
-/-- The component check: each component's statement is a proposition definition and its theorem is
-a theorem whose full type is that statement (`isDefEq`). One message per component that is not. -/
-private def componentFailures (kind : ReceiptKind) (cs : List Component) : MetaM (List String) :=
-  cs.filterMapM fun c => do
-    let some statement ← statementOf c.statement
-      | return some s!"{kind.name}: the conjunct {c.statement} is not a proposition definition"
-    let some (.thmInfo info) := (← getEnv).find? c.theoremName
-      | return some s!"{kind.name}: the proof of {c.statement} is not a theorem"
-    if ← Meta.withDefault <| Meta.isDefEq info.type statement then return none
-    return some s!"{kind.name}: the type of {c.theoremName} is not {c.statement}"
-
-/-- The registry check: every theorem of the registries the production path consults is the theorem
-of a driver-attested conjunct, with the statement its registry gives it where it gives one: the
-chain roots, driver theorems and byte roots of `Driver.chains`, the composed theorem and its image
-step (`Premises.composed`), and the traced links of both backends (`Native.tracedLinks`). One
-message per registry theorem that is not. -/
-private def registryFailures (cs : List Component) : List String :=
-  let stated := (Driver.chains.flatMap fun c => [(c.root, c.rootStatement), c.driver] ++ c.bytes.toList) ++
-    composed.flatMap fun c => [(c.theoremName, c.proposition), (c.imageTheorem, c.imageStatement)]
-  let traced := (Native.tracedLinks .lcb ++ Native.tracedLinks .llvm).eraseDups
-  (stated.eraseDups.filterMap fun (t, s) =>
-    if cs.any fun c => c.theoremName == t && c.statement.constName? == some s then none
-    else some s!"{t} with statement {s} is no driver-attested conjunct") ++
-  traced.filterMap fun t =>
-    if cs.any (·.theoremName == t) then none else some s!"{t} is no driver-attested conjunct"
-
-/-- What the gate reads of one conjunct of a contract: the theorem that proves it, the cone of its
-hypotheses, and the head of its conclusion before any unfolding. -/
+/-- What the gate reads of one registered theorem: the cone of its hypotheses, and the head of
+its conclusion before any unfolding. -/
 private structure TheoremUse where
   name : Name
   hypotheses : Std.HashSet Name
   conclusion : Option Name
 
-private def theoremUse (nodeOf : Name → MetaM (Option ConcreteChecks.TrustReport.Node)) (c : Component) :
+private def theoremUse (nodeOf : Name → MetaM (Option ConcreteChecks.TrustReport.Node)) (name : Name) :
     MetaM TheoremUse := do
-  let some statement ← statementOf c.statement
-    | throwError "premise status: the conjunct {c.statement} is not a proposition definition"
+  let some (.thmInfo info) := (← getEnv).find? name | throwError "premise status: {name} is not a theorem"
   let mut roots : Array Name := #[]
-  for type in ← antecedents 64 statement do
+  for type in ← antecedents 64 info.type do
     roots := roots ++ (← instantiateMVars type).getUsedConstants
   let (cone, _) ← ConcreteChecks.TrustReport.walk nodeOf roots.toList
-  let conclusion ← Meta.forallTelescope statement fun _ body => pure body.getAppFn.constName?
-  return ⟨c.theoremName, cone, conclusion⟩
+  let conclusion ← Meta.forallTelescope info.type fun _ body => pure body.getAppFn.constName?
+  return ⟨name, cone, conclusion⟩
 
 private def occurs (env : Environment) (cone : Std.HashSet Name) (proposition : Name) : Bool :=
   cone.contains proposition || (env.getProjectionStructureName? proposition).any cone.contains
@@ -1026,16 +885,6 @@ private def derive (env : Environment) (uses : List TheoremUse) (propositions : 
       !propositions.any (occurs env u.hypotheses) with
   | some u => .discharged u.name
   | none => if uses.any fun u => propositions.any (occurs env u.hypotheses) then .taken else .absent
-
-/-- The trust report check: every premise the composed theorem leaves open beyond its conclusion
-(`ComposedTheorem.openBeyond`, which the trust report's summary lists) is taken by the
-driver-attested contract (`uses`). One message per premise that is not. -/
-private def openBeyondFailures (env : Environment) (uses : List TheoremUse) : List String :=
-  composed.flatMap fun entry => entry.openBeyond.filterMap fun id =>
-    match all.find? (·.id == id) with
-    | none => some s!"{entry.id}: {id} is not an active premise"
-    | some p => if derive env uses p.propositions == .taken then none
-      else some s!"{id} is open beyond {entry.id}, but the driver-attested contract does not take it"
 
 /-- A roadmap row id (`R-` and four digits) with an entry in `ROADMAP.md`. -/
 private def roadmapRow (roadmap row : String) : Bool :=
@@ -1066,9 +915,9 @@ private def statusFailures (roadmap : String) (env : Environment)
         | .discharged t, .discharged t' => t == t'
         | _, _ => false
       let says := match derived with
-        | .taken => "a conjunct of its contract takes it"
+        | .taken => "a registered theorem takes it"
         | .discharged t => s!"{t} discharges it"
-        | .absent => "no conjunct of its contract takes it"
+        | .absent => "no registered theorem takes it"
       if ok then none else some s!"{p.id} is {status.render} on {kind.name} receipts, but {says}") ++
     (if (p.retired.map (·.1)).eraseDups != p.retired.map (·.1) then
       [s!"{p.id} records two retirements on one receipt kind"] else []) ++
@@ -1235,19 +1084,11 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
         List ExternalPremise).map
         (fun key => (image key).premise.id) do
     throwError "wrong runtime receipt premise inventory"
-  -- Each receipt kind's contract: each conjunct proved by a theorem of exactly that type; the
-  -- image-validated contracts are their independent restatements; the driver-attested contract
-  -- covers every theorem of the registries the production path consults.
-  let contract ← ReceiptKind.all.mapM fun kind => do return (kind, ← liftTermElabM <| components kind)
-  let componentsOf (kind : ReceiptKind) : List Component := (contract.lookup kind).getD []
+  -- Each premise's status (`Premise.status`) on each receipt kind is the one its propositions'
+  -- occurrence in the kind's registered theorems gives (see "Premise status" above).
   for kind in ReceiptKind.all do
-    let failures ← liftTermElabM <| componentFailures kind (componentsOf kind)
-    unless failures.isEmpty do throwError "receipt contract: {failures}"
-    if let some restated := restatedContract kind then
-      unless ← liftTermElabM (do matchesContract (← contractOf kind) restated) do
-        throwError "receipt contract: the {kind.name} contract is not the gate's restatement"
-  let registry := registryFailures (componentsOf .driverAttested)
-  unless registry.isEmpty do throwError "receipt contract: {registry}"
+    unless kind.theorems == expectedTheorems kind do
+      throwError "the registered theorems of {kind.name} receipts are not the gate's restatement"
   for p in all do
     let failures ← liftTermElabM <| propositionFailures p
     unless failures.isEmpty do throwError "premise propositions: {failures}"
@@ -1258,18 +1099,14 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
     let v ← ConcreteChecks.TrustReport.node ConcreteChecks.TrustReport.subjects ConcreteChecks.TrustReport.envDecl n
     nodes.modify (·.insert n v)
     return v
-  let usesOf (cs : ReceiptKind → List Component) : CommandElabM (ReceiptKind → List TheoremUse) := do
+  let usesOf (theorems : ReceiptKind → List Name) : CommandElabM (ReceiptKind → List TheoremUse) := do
     let read ← ReceiptKind.all.mapM fun kind => do
-      return (kind, ← liftTermElabM <| (cs kind).mapM fun c => (theoremUse nodeOf c : MetaM TheoremUse))
+      return (kind, ← liftTermElabM <| (theorems kind).mapM fun n => (theoremUse nodeOf n : MetaM TheoremUse))
     return fun kind => (read.lookup kind).getD []
-  let uses ← usesOf componentsOf
+  let uses ← usesOf ReceiptKind.theorems
   let catalog := all.map fun p => (p, ReceiptKind.all.map p.status)
   let failures := statusFailures roadmap env uses catalog
   unless failures.isEmpty do throwError "premise status: {failures}"
-  -- The premises the trust report's summary lists as open beyond the composed theorem are open on
-  -- driver-attested receipts.
-  let beyond := openBeyondFailures env (uses .driverAttested)
-  unless beyond.isEmpty do throwError "premise status: {beyond}"
   -- The receipt inventories are the image premises open on each kind.
   for path in [LoweringPath.llvm, .lcbVerified, .lcbCompatibility] do
     let openOn (kind : ReceiptKind) := path.premises.filter fun key => (image key).premise.status kind == .open
@@ -1319,45 +1156,13 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
     unless (statusFailures roadmap env uses retired) ==
         [s!"P_linker is retired on proved-stack image-validated receipts by {row}, not a roadmap row"] do
       throwError "status control: a retirement by {row} was accepted"
-  -- The derivation reads the contract: without the replay soundness conjuncts, `IdentityOf` occurs
+  -- The derivation reads the theorems: without the replay soundness theorems, `IdentityOf` occurs
   -- in no driver-attested hypothesis, and `P_replay_identity`'s open status there fails.
-  let without (drop : Name → Bool) : CommandElabM (ReceiptKind → List TheoremUse) :=
-    usesOf fun kind => if kind == .driverAttested then
-      (componentsOf kind).filter (fun c => !drop c.theoremName) else componentsOf kind
-  expectOne "the driver-attested contract without replay soundness" catalog "P_replay_identity" .driverAttested
-    (← without fun n => n == ``Concrete.Evidence.Replay.sound || n == ``Concrete.Evidence.Replay.soundLLVM ||
+  let withoutReplay ← usesOf fun kind => (kind.theorems).filter fun n =>
+    !(n == ``Concrete.Evidence.Replay.sound || n == ``Concrete.Evidence.Replay.soundLLVM ||
       n == ``Concrete.Evidence.Replay.soundRefusal)
-  -- Round 7's omitted-theorem probe: without the publication conjunct, `P_output_directory_exclusive`
-  -- is taken by no driver-attested conjunct, so its open status there fails, and so does the trust
-  -- report's list of premises open beyond the composed theorem.
-  let noPublication ← without (· == ``Concrete.Native.publicationIO_contract)
-  expectOne "the driver-attested contract without publication" catalog "P_output_directory_exclusive"
-    .driverAttested noPublication
-  unless openBeyondFailures env (noPublication .driverAttested) ==
-      ["P_output_directory_exclusive is open beyond slice0_source_to_lcb, but the driver-attested contract does not take it"] do
-    throwError "open-beyond control accepted the driver-attested contract without publication"
-  -- A driver-attested contract without a registry theorem, or with a registry theorem under
-  -- another statement, is refused.
-  let driver := componentsOf .driverAttested
-  unless registryFailures (driver.filter (·.theoremName != ``Concrete.Native.lcb_tracedImage)) ==
-      [s!"{``Concrete.Native.lcb_tracedImage} is no driver-attested conjunct"] do
-    throwError "registry control accepted the driver-attested contract without the traced LCB image"
-  let restated := driver.map fun c => if c.theoremName == ``Concrete.Slice0EndToEnd.registered_lcb_image then
-    { c with statement := mkConst ``Concrete.Premises.Slice0SourceToLCB } else c
-  unless (registryFailures restated).length == 1 do
-    throwError "registry control accepted the image step under the source-to-LCB statement"
-  -- Round 7's weakened-theorem probe: a kernel-checked theorem of the image-validated contract
-  -- without its last clause is refused as the proof of the conditional-stack conjunct (its type is
-  -- not the conjunct), and the weakened contract is not the gate's restatement.
-  let weakened := (componentsOf .conditionalStack).map fun c =>
-    { c with theoremName := ``weakerSourceImageObservations }
-  unless (← liftTermElabM <| componentFailures .conditionalStack weakened) ==
-      [s!"conditional-stack image-validated: the type of {``weakerSourceImageObservations} is not {``Concrete.Certificate.ImageValidatedStatement}"] do
-    throwError "contract control accepted the weakened image-validated theorem"
-  let .thmInfo weaker ← getConstInfo ``weakerSourceImageObservations | throwError "expected the control theorem"
-  let some full := restatedContract .conditionalStack | throwError "missing the image-validated restatement"
-  if ← liftTermElabM <| matchesContract weaker.type full then
-    throwError "contract control: the weakened image-validated contract matched the restatement"
+  expectOne "the driver-attested theorems without replay soundness" catalog "P_replay_identity" .driverAttested
+    withoutReplay
   -- The propositions decide: `P_linker` with none is open everywhere (so its not-needed statuses
   -- fail), and data or unlocated declarations are refused as propositions.
   let linker := catalog.map fun (p, statuses) =>

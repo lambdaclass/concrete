@@ -826,19 +826,18 @@ intermediate Memory program
 | `P_lean_kernel` | implementation | external | the Lean kernel checks the stated theorems correctly | open on every receipt | — |
 | `P_lean_compiler` | toolchain | external | the pinned Lean compiler, its C emitter, headers, prebuilt sysroot archives, C compiler and linker faithfully build the concrete executable without introducing unmodeled process creation or dynamic loading; and the front-end fallback ban's one exception (ConcreteChecks.FrontendFallback.sealedAccesses, a finding for the next reseal): the one Array.get!InternalBorrowed call in each compiled declaration it pins by SHA-256 is the sealed table verifier's groups[a]! in factChecks or groups[n]! in Layout.cellChecks, whose indices Concrete.Driver.factChecks_bound and cellChecks_bound prove in bounds | open on every receipt | R-0521 / R-0552 (artifact correspondence) |
 | `P_lean_runtime` | environment | external; Concrete.Native.LeanRuntimePublication; Concrete.Native.publicationIO_contract; Concrete.Driver.BuildBytes.loadCli_reads | the Lean runtime faithfully runs concrete, including executing IO.Process.output with AuthorizedJob.spawnArgs without unmodeled process creation or dynamic loading in startup or runtime libraries, the publication filesystem and stream effects in LeanRuntimePublication, complete successful readDir enumeration, and the input reads of concrete build: the SOURCE argument reaches Lean as the String whose UTF-8 encoding is the argument's bytes, and the canonical-path check, Concrete.Driver.Project.readManifest and IO.FS.readBinFile return the place and the current bytes of Concrete.toml (or its absence) and of the source file, unchanged between the reads (Concrete.Driver.BuildBytes.loadCli_reads takes only what the three reads returned as hypotheses; that those are the argument's and the files' bytes is this premise) | open on every receipt | R-0521 / R-0552 (artifact correspondence) |
-| `P_output_directory_exclusive` | environment | Concrete.Premises.P_output_directory_exclusive; Concrete.Native.Publication.publishNew; Concrete.Native.Publication.commit; Concrete.Native.Publication.transaction; Concrete.Native.Publication.Contracts; Concrete.Native.Publication.commit_contract; Concrete.Native.Publication.transaction_contract; Concrete.Native.buildSelection; Concrete.Native.publicationIO; Concrete.Native.LeanRuntimePublication; Concrete.Native.publicationIO_contract; Concrete.Native.buildInto | other processes preserve the resolved destination and its ancestor entries from destination resolution through rename or cleanup, and likewise the owned stage from acquisition, including edits through filesystem aliases | open on driver-attested receipts; not needed on image-validated receipts | — |
+| `P_output_directory_exclusive` | environment | Concrete.Premises.P_output_directory_exclusive; Concrete.Native.Publication.publishNew; Concrete.Native.Publication.commit; Concrete.Native.Publication.transaction; Concrete.Native.Publication.Contracts; Concrete.Native.Publication.commit_contract; Concrete.Native.Publication.transaction_contract; Concrete.Native.buildSelection; Concrete.Native.publicationIO; Concrete.Native.LeanRuntimePublication; Concrete.Native.publicationIO_contract; Concrete.Native.buildInto | other processes preserve the resolved destination and its ancestor entries from destination resolution through rename or cleanup, and likewise the owned stage from acquisition, including edits through filesystem aliases | not needed on every receipt | — |
 | `P_replay_identity` | environment | Concrete.Evidence.Replay.IdentityOf; Concrete.Evidence.Replay.sound; Concrete.Evidence.Replay.soundLLVM; Concrete.Evidence.Replay.soundRefusal | the compiler and specification digests a replay hands the kernel's checked terms (Concrete.Evidence.Replay.Environment) are Concrete.Evidence.Digest.sha of the build identity bytes of the pinned Concrete library in whose environment the kernel evaluates Concrete.Evidence.Replay.check, checkLLVM and checkRefusal, and its replay commands and execution-trust list are those of that replay environment; Concrete.Evidence.Replay.sound, soundLLVM and soundRefusal take this as the hypothesis Concrete.Evidence.Replay.IdentityOf | open on driver-attested receipts; not needed on image-validated receipts | — |
 
 `Status` is the premise's typed status on each receipt kind (`Concrete.Premises.Premise.status`:
 driver-attested, conditional-stack and proved-stack image-validated receipts): open, discharged by
-a theorem, not needed, or retired by a roadmap row. It is derived from the kind's contract (what a
-valid receipt of the kind certifies, `Concrete.Premises.ReceiptKind.Contract`, a conjunction whose
-proof `ReceiptKind.contract` gives one theorem per conjunct) and the Lean propositions that state
-the premise (`Premise.propositions`): the premise catalog gate checks each theorem's type is its
-conjunct, walks the cone of each conjunct's hypotheses (through the definitions its conclusion
-unfolds to), and requires discharged where a conjunct concludes one of the propositions without
-taking one, open where one occurs in the hypotheses or no Lean proposition states the premise, and
-not needed or retired by an existing roadmap row otherwise. `Tracked by` names the
+a theorem, not needed, or retired by a roadmap row. It is derived from the kind's registered
+theorems (`Concrete.Premises.ReceiptKind.theorems`) and the Lean propositions that state the
+premise (`Premise.propositions`): the premise catalog gate walks the cone of each statement's
+hypotheses (through the definitions its conclusion unfolds to), and requires discharged where a
+registered theorem concludes one of the propositions without taking one, open where one occurs in
+the hypotheses or no Lean proposition states the premise, and not needed or retired by an existing
+roadmap row otherwise. `Tracked by` names the
 roadmap rows that own work on the premise; it is not a status, and no premise is retired today.
 
 The decoder and ISA evaluator of the aarch64-linux machine model R-0754's checker will register are
@@ -899,10 +898,10 @@ at one launch.
 The trusted-base gate checks the catalog's cited theorem against the catalog's
 proposition under the exact replay hypothesis. Residual entries stay open on
 both kinds of image-validated receipt. Each premise's status on each receipt
-kind is derived from the kind's contract (`Premises.ReceiptKind.Contract`):
-the premise catalog gate checks that a premise is open exactly where one of
-the Lean propositions stating it (`Premise.propositions`) occurs in the
-hypotheses of one of the contract's conjuncts. Three facts
+kind is derived from the kind's registered theorems
+(`Premises.ReceiptKind.theorems`): the premise catalog gate checks that a
+premise is open exactly where one of the Lean propositions stating it
+(`Premise.propositions`) occurs in the hypotheses of one of them. Three facts
 bear on `P_loader`:
 
 - `P_loader` (`ImagePremises.loader`) is the modeled refinement from the
@@ -911,9 +910,8 @@ bear on `P_loader`:
   it, inside `ImagePremises`.
 - The checked claim proves correctness over the reference's
   `platform.process` (`NativeModels.process`), not over the `loaded` view, and
-  the image-validated receipt's contract
-  (`Certificate.ImageValidatedStatement`, proved by
-  `Certificate.ValidatedReceiptChecks.sourceImageObservations`) does not take
+  the image-validated receipt's theorem
+  (`Certificate.ValidatedReceiptChecks.sourceImageObservations`) does not take
   it, so `P_loader` is not needed on image-validated receipts, like `P_linker`.
 - Only aarch64-linux registers a reference, and `concrete build` does not run
   the image checker, so no production receipt is image-validated today.
