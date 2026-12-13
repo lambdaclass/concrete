@@ -448,11 +448,18 @@ private def linkTarget (link : FilePath) : IO String := do
   let out ← stdoutOf "readlink" #[link.toString]
   return if out.endsWith "\n" then (out.dropEnd 1).toString else out
 
+/-- A fault planted in `treeDigests` by the collector control only: the relative names it drops.
+It drops none anywhere else. The control plants it in the collector itself, so that every caller of
+`treeDigests` (the record's collection, and any listing that would reuse it) sees the fault, as a
+real regression of the collector would be seen. -/
+private initialize collectorFault : IO.Ref (String → Bool) ← IO.mkRef fun _ => false
+
 /-- Every entry of a store output or a build directory, by relative name: a file's SHA-256, a
 symbolic link's target as written, or the kind of any other entry, so that a type change is a
 difference too. -/
 private partial def treeDigests (root : FilePath) (rel : String := "") :
     IO (Array (String × String)) := do
+  if (← collectorFault.get) rel then return #[]
   let here := if rel.isEmpty then root else root / rel
   let m ← here.symlinkMetadata
   match m.type with
@@ -1272,15 +1279,16 @@ def CliRun.facts (r : CliRun) : Array (String × String) :=
 /-! ## Nix's listing of a tree
 
 What a tree holds is taken from Nix, not from `treeDigests`: `nix-store --dump` serialises the tree
-as a NAR (the bytes whose SHA-256 is its NAR hash), and the reader below, which shares no code with
-`treeDigests`, lists the NAR's regular files and symbolic links with the values `treeDigests` writes
+as a NAR (the bytes whose SHA-256 is its NAR hash), and the reader below, which does not call
+`treeDigests` (the two share only the SHA-256), lists the NAR's regular files and symbolic links with the values `treeDigests` writes
 for them: a file's SHA-256 of the contents the NAR holds, a link's target. A NAR holds no other kind
 of entry. Directories are not entries (as in `treeDigests`), so an empty directory and the
 executable bit are not compared here; for a store output both are in the NAR hash, which is
 compared, and for a CLI's `out` directory they are not compared. The reader refuses any archive that
 is not exactly one NAR as Nix writes it: a length past the end, nonzero padding, an unknown tag, a
-name that is empty, `.`, `..`, holds `/` or NUL, or is not UTF-8, names out of strictly ascending
-order (which excludes duplicates), or bytes after the root. -/
+name that is empty, `.`, `..`, holds `/` or NUL, or is not UTF-8, a symbolic link target that is
+empty, holds NUL or is not UTF-8, names out of strictly ascending order (which excludes duplicates),
+or bytes after the root. -/
 
 namespace Nar
 
@@ -1337,7 +1345,8 @@ private def node (b : ByteArray) : Nat → String → Nat → Except String (Arr
       let pos ← tag b pos "target"
       let (target, next) ← str b pos
       let target ← text target next
-      if target.isEmpty then throw s!"NAR: the symbolic link {rel} has an empty target"
+      if target.isEmpty || target.contains (Char.ofNat 0) then
+        throw s!"NAR: the symbolic link {rel} has an empty target or one holding NUL"
       return (#[(rel, s!"symlink to {target}")], ← tag b next ")")
     | "directory" =>
       let mut out := #[]
@@ -1430,28 +1439,24 @@ structure Held where
   entries : Array (String × String)
   corpus : Array (String × Array (String × String))
 
-/-- The compared store outputs the checkout determines that are valid in this host's store, with
-the corpus run in `work`, each tree listed by `list`: `narListing` in `Expected.observe`; the
-collector control passes a lister built on `record`'s own collector, the design before round 5. -/
-def Expected.observeWith (e : Expected) (work : FilePath)
-    (list : FilePath → IO (String × Array (String × String))) : IO (Array Held) := do
+/-- What this host lists itself, by Nix's listing (`narListing`, never `treeDigests`): the compared
+store outputs the checkout determines that are valid in this host's store, with the corpus run in
+`work`. -/
+def Expected.observe (e : Expected) (work : FilePath) : IO (Array Held) := do
   let repoDir ← IO.currentDir
   let paths := (e.outputs.flatMap fun (_, c, f) => #[c, f]).toList.eraseDups.toArray
   let packages := (e.outputs.filter (·.1 == "package")).flatMap fun (_, c, f) => #[c, f]
   let invalid ← invalidPaths paths
   (paths.filter (!invalid.contains ·)).mapM fun (p : String) => do
-    let (narHash, entries) ← list (FilePath.mk p)
+    let (narHash, entries) ← narListing (FilePath.mk p)
     let corpus : Array (String × Array (String × String)) ←
       if packages.contains p && entries.any (·.1 == "bin/concrete") then
         e.programs.mapM fun (program : String) => do
           let source := repoDir / "tests/slice0" / (program ++ ".con")
-          let run ← cliBuild (FilePath.mk p / "bin/concrete") source (work / program) fun d => (·.2) <$> list d
+          let run ← cliBuild (FilePath.mk p / "bin/concrete") source (work / program) fun d => (·.2) <$> narListing d
           return (program, run.facts)
       else pure #[]
     return { path := p, narHash, entries, corpus }
-
-/-- What this host lists itself, by Nix's listing. -/
-def Expected.observe (e : Expected) (work : FilePath) : IO (Array Held) := e.observeWith work narListing
 
 /-- Each tree side of `r` against what this host holds (`held`). A store-output side, or a corpus
 side whose package side, has a recorded NAR hash this host holds that path with: its entries must
@@ -1543,9 +1548,10 @@ def qualifyPair (e : Expected) (held : Array Held) (first second : String) : Exc
   return host "first host" a la.2 ++ host "second host" b lb.2 ++ (← compare a b)
 
 /-- The compared trees, their entries and the committed-image comparisons, with every compared
-store output this store holds and every CLI's `out` directory collected by `collect` (`treeDigests`
-in `record`; the collector control injects a regression), the corpus run in `work`. -/
-def collectTrees (e : Expected) (repoDir work : FilePath) (collect : FilePath → IO (Array (String × String))) :
+store output this store holds and every CLI's `out` directory collected by `treeDigests`, the corpus
+run in `work`. What `record` writes, and what the collector control collects with a fault planted
+in `treeDigests`. -/
+def collectTrees (e : Expected) (repoDir work : FilePath) :
     IO (Array Tree × Array Artifact × Array Golden) := do
   let compared := e.outputs.flatMap fun (_, c, f) => #[c, f]
   let comparedInvalid ← invalidPaths compared
@@ -1555,7 +1561,7 @@ def collectTrees (e : Expected) (repoDir work : FilePath) (collect : FilePath �
     let narHash := (comparedInfos.get? p).map (·.narHash)
     treeSide label (some p) narHash narHash.isSome entry artifacts
   let digestsOf (p : String) : IO (Array (String × String)) := do
-    if comparedInvalid.contains p then pure #[] else collect p
+    if comparedInvalid.contains p then pure #[] else treeDigests p
   let mut trees := #[]
   let mut artifacts := #[]
   for (label, cached, fromSource) in e.outputs do
@@ -1573,7 +1579,7 @@ def collectTrees (e : Expected) (repoDir work : FilePath) (collect : FilePath �
     let packaged (entry : Artifact → Option String) :=
       artifacts.any fun a => a.name == "package/bin/concrete" && (entry a).isSome
     let side (pkg : String) (entry : Artifact → Option String) : IO (Option CliRun) := do
-      if packaged entry then some <$> cliBuild (FilePath.mk pkg / "bin/concrete") source (work / program) collect
+      if packaged entry then some <$> cliBuild (FilePath.mk pkg / "bin/concrete") source (work / program) (treeDigests ·)
       else pure none
     let c ← side cachedOut Artifact.cached
     let f ← side fromSourceOut Artifact.fromSource
@@ -1638,7 +1644,7 @@ def record (o : Options) : IO UInt32 := do
   let cachedPackage ← nixEval e.flake s!"packages.{o.system}.concrete"
   let cachedCheck ← nixEval e.flake s!"checks.{o.system}.native-tool-policy"
   realise #[cachedPackage, cachedCheck] o.jobs o.cores
-  let (trees, artifacts, goldens) ← collectTrees e repoDir (o.journal / "corpus") fun p => treeDigests p
+  let (trees, artifacts, goldens) ← collectTrees e repoDir (o.journal / "corpus")
   let finished ← utcNow
   let r : Record := {
     repo := e.repo, tree := e.tree, system := o.system, host, started, finished
@@ -1821,41 +1827,45 @@ private def listingControl (e : Expected) (held : Array Held) (r other : Record)
         s!"control: {host}'s {t} from-source side not held here is not a finding: {unheld}"
   IO.println "listing controls passed"
 
-/-- Codex's round-4 probe: a regression of `record`'s collector that skips `.trace` files, injected
-into `record`'s own collection (`collectTrees`), for `other` (the real record under a second host's
-identity, `text` the real record's). The record it collects differs from `other` by exactly the
-`.trace` entries, decodes and covers the checkout; a listing taken by the same regressed collector
-(the design before round 5, `observeWith`) accepts it; Nix's listing (`held`) refuses it through
-`qualifyPair`, naming every skipped entry as missing. -/
-private def collectorControl (e : Expected) (held : Array Held) (other : Record) (text : String)
-    (work : FilePath) : IO Unit := do
-  let regressed (p : FilePath) : IO (Array (String × String)) :=
-    return (← treeDigests p).filter (!·.1.endsWith ".trace")
-  let (trees, artifacts, goldens) ← collectTrees e (← IO.currentDir) (work / "collected") regressed
-  let skipped := (other.artifacts.filter (·.name.endsWith ".trace")).map (·.name)
-  ensure (!skipped.isEmpty && artifacts == other.artifacts.filter (!·.name.endsWith ".trace"))
-    s!"control: the regressed collection is not the record without its .trace entries {skipped}"
-  let probe := { other with trees, artifacts, goldens }
-  let decoded ← IO.ofExcept (Record.parse probe.text)
-  ensure (e.gaps decoded).isEmpty s!"control: the regressed record does not cover the checkout: {e.gaps decoded}"
-  let shared ← e.observeWith (work / "shared") fun d => return (← narHashOf d.toString, ← regressed d)
-  let (sharedRefused, _) := decoded.listed shared
-  ensure sharedRefused.isEmpty
-    s!"control: a listing by the regressed collector refuses the regressed record: {sharedRefused}"
-  match qualifyPair e held text probe.text with
-  | .ok _ => throw (IO.userError "control: a record whose collector skips .trace files was accepted")
+/-- Codex's round-4 probe, as a regression of the collector itself: a fault planted in
+`treeDigests` that skips `.trace` files, seen by every caller of `treeDigests` while it is planted.
+With it planted, both hosts' records are collected by `record`'s own collection (`collectTrees`), `r`
+and `other` (the real record under a second host's identity) with the collected trees, and this
+host lists what it holds by `compare`'s own observation (`Expected.observe`). The collected records
+differ from the real ones by exactly the `.trace` entries, decode and cover the checkout, and
+`qualifyPair` must refuse both, naming every skipped entry as missing and nothing else. A listing
+that reused `treeDigests` (the design before round 5) would see the same fault and accept them, so
+this control fails if `Expected.observe` is reverted to the record's collector. -/
+private def collectorControl (e : Expected) (r other : Record) (work : FilePath) : IO Unit := do
+  let skip (rel : String) : Bool := rel.endsWith ".trace"
+  collectorFault.set skip
+  let ((trees, artifacts, goldens), held) ← try
+      let collected ← collectTrees e (← IO.currentDir) (work / "collected")
+      pure (collected, ← e.observe (work / "observed"))
+    finally collectorFault.set fun _ => false
+  let skipped := (other.artifacts.filter (skip ·.name)).map (·.name)
+  ensure (!skipped.isEmpty && artifacts == other.artifacts.filter (!skip ·.name))
+    s!"control: the faulty collection is not the record without its .trace entries {skipped}"
+  let first := { r with trees, artifacts, goldens }
+  let second := { other with trees, artifacts, goldens }
+  for probe in [first, second] do
+    let decoded ← IO.ofExcept (Record.parse probe.text)
+    ensure (e.gaps decoded).isEmpty s!"control: the faulty record does not cover the checkout: {e.gaps decoded}"
+  match qualifyPair e held first.text second.text with
+  | .ok _ => throw (IO.userError "control: records whose collector skips .trace files were accepted")
   | .error err =>
-    -- Exactly one refusal per side of each tree with a skipped entry, each naming only those.
-    let expected := other.trees.flatMap fun (t : Tree) =>
-      let missing := skipped.filter (underLabel t.label ·)
-      if missing.isEmpty then #[] else sides.map fun (name, _, _) => (t.label, name, missing)
+    -- Exactly one refusal per record and side of each tree with a skipped entry, each naming only those.
+    let expected := #["first record", "second record"].flatMap fun (host : String) =>
+      other.trees.flatMap fun (t : Tree) =>
+        let missing := skipped.filter (underLabel t.label ·)
+        if missing.isEmpty then #[] else sides.map fun (name, _, _) => (host, t.label, name, missing)
     let lines := (err.splitOn "\n").drop 1
     ensure (err.startsWith "records do not cover the checkout:" && lines.length == expected.size &&
-        expected.all fun (label, name, missing) => lines.any fun l =>
-          l.startsWith s!"second record: {label}: the {name} entries are not what" &&
+        expected.all fun (host, label, name, missing) => lines.any fun l =>
+          l.startsWith s!"{host}: {label}: the {name} entries are not what" &&
             l.endsWith s!"missing {missing}, extra #[], other values #[]")
-      s!"control: a record whose collector skips .trace files was refused with '{err}', not for missing {skipped}"
-  IO.println s!"collector control passed: skipping {skipped} is refused by Nix's listing, accepted by the record's own collector"
+      s!"control: records whose collector skips .trace files were refused with '{err}', not for missing {skipped}"
+  IO.println s!"collector control passed: with {skipped} skipped by the planted collector fault, both records are refused by Nix's listing"
 
 /-- The comparison controls, through `qualifyPair` with what this host holds (`held`): `other` is the
 real record `r` (text `text`) under a second host's identity, `base` their findings. -/
@@ -2027,7 +2037,7 @@ def control (system recordPath : String) (journal : FilePath) : IO UInt32 := do
   refusedWith "a record with another nondeterminism list" (qualifyPair e held text unlisted.text)
     "recorded nondeterminism list differs"
   listingControl e held r other text base
-  collectorControl e held other text (journal / "control-collector")
+  collectorControl e r other (journal / "control-collector")
   comparisonControl e held r other text base
   IO.println "record controls passed"
   return 0

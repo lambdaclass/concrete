@@ -249,14 +249,16 @@ outside any Nix build, from a clean checkout; it evaluates the flake at the chec
     taken by `record`'s own collector (`treeDigests`) would agree with whatever that collector
     wrote: a collector that skips a file skips it on both sides. So what a tree holds comes from
     Nix. `compare` runs `nix-store --dump` on every compared store output its own store holds and
-    reads that NAR with a separate reader (`Nar.entries`, which shares no code with `treeDigests`).
+    reads that NAR with a separate reader (`Nar.entries`, which does not call `treeDigests`; the two share only the SHA-256, which
+    the NAR hash check covers for store outputs).
     The reader lists each regular file with the SHA-256 of the contents the NAR holds and each
     symbolic link with its target. The NAR hash is computed from the same bytes, so the listing is
     the one the recorded NAR hash names. `compare` also runs each such package's `bin/concrete` on
     every corpus program and lists each `out` directory the same way.
     The reader refuses anything but one NAR as Nix writes it: a length past the end, nonzero
     padding, an unknown tag, a name that is empty, `.`, `..`, holds `/` or NUL or is not UTF-8,
-    names out of strictly ascending order, or bytes after the root. Directories are not entries,
+    a symbolic link target that is empty, holds NUL or is not UTF-8, names out of strictly ascending
+    order, or bytes after the root. Directories are not entries,
     so the listing does not compare an empty directory or the executable bit. For a store output
     the NAR hash covers both; for an `out` directory neither is compared.
     A tree side whose output (for a corpus side, whose package side) has a recorded NAR hash that
@@ -298,12 +300,16 @@ outside any Nix build, from a clean checkout; it evaluates the flake at the chec
     entry, without one other `out` file of that corpus program, and without that image together
     with its image digests (each by the listing), and a store without the from-source package
     makes its side and its corpus sides a finding on both hosts. Codex's round-4 probe, a
-    regression of `record`'s collector that skips `.trace` files, is injected into `record`'s own
-    collection (`collectTrees`) for the copy under another machine identity: the record it collects
-    differs from the real one by exactly the `.trace` entries, decodes and covers the checkout, and
-    a listing taken by that same collector (the design before round 5) accepts it; `compare`'s route
-    refuses it, with exactly one refusal per side of each tree holding a skipped entry, naming
-    those entries as missing. `compare`'s route also refuses two
+    regression of `record`'s collector that skips `.trace` files, is planted in the collector
+    itself (`treeDigests`, through a fault reference only this control sets), so every caller of
+    `treeDigests` sees it: with it planted, `record`'s own collection (`collectTrees`) collects both
+    records (the real one and the copy under another machine identity), which differ from the real
+    ones by exactly the `.trace` entries, decode and cover the checkout, and `compare`'s own
+    observation (`Expected.observe`) lists what this host holds. `compare`'s route refuses both,
+    with exactly one refusal per record and side of each tree holding a skipped entry, naming those
+    entries as missing. Had the listing reused `treeDigests` (the round-4 design) it would see the
+    same fault and accept both records: round 6 restored round 4's `Expected.observe` in a scratch
+    copy, and this control failed there. `compare`'s route also refuses two
     version-1 records with empty arrays and a bogus toolchain (and the same at the current
     version), a record missing one derivation, one plain input, one committed image, one seed path
     or one tree with its entries, a record of another tree, a record naming another cached package
