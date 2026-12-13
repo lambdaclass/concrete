@@ -563,10 +563,11 @@ unless its entry says otherwise: propext, Classical.choice, Quot.sound.
             ConcreteChecks.IndependentSpec.Compare.Verdict.same
 
 B. ASSUMED: the premise catalog `Concrete/PremiseCatalog.lean`
-Each premise: id (trust class), what retires it, its statement verbatim, what it locates, and the
-docstrings of those declarations and of the structure fields their definitions read.
+Each premise: id (trust class), what retires it or that it continues, its statement verbatim, what
+it locates, and the docstrings of those declarations and of the structure fields their definitions
+read.
 
-- `P_print` (implementation) [02a14b6ae216], retired by Continuing LLVM premise
+- `P_print` (implementation) [02a14b6ae216], Continuing LLVM premise
   for ProgramSafe BIR, the opaque llvmBehaviors on LLVMInput.packageBytes (both modules with profile
   target headers) match terminating observations and divergent traces and exclude wrong behavior.
   Locates: Concrete.Interfaces.P_print, Concrete.Premises.P_registered_print,
@@ -577,7 +578,7 @@ docstrings of those declarations and of the structure fields their definitions r
   `Concrete.Premises.registered_print_iff_emit`: Wiring the registered emitter to production gives
     exactly the printer hypothesis of `emit_sound_llvm_of_print`.
 
-- `P_llvm_module_wf` (implementation) [0577005c39e9], retired by Continuing LLVM premise
+- `P_llvm_module_wf` (implementation) [0577005c39e9], Continuing LLVM premise
   the two LLVM modules concrete build writes for a registered output (LLVMInput.bytesAt) are well
   formed in the native LLVM model, the antecedent of P_toolchain[llvm]; P_print does not establish
   it.
@@ -588,7 +589,7 @@ docstrings of those declarations and of the structure fields their definitions r
     retired scalar printer contract supplied it as its output invariant; `P_print` does not
     establish it.
 
-- `P_llvm_module_semantics` (implementation) [0ff5ba63ddc5], retired by Continuing LLVM premise
+- `P_llvm_module_semantics` (implementation) [0ff5ba63ddc5], Continuing LLVM premise
   the native LLVM module model on the exact module pair behaves only as P_print's opaque
   llvmBehaviors interprets LLVMInput.packageBytes: finite executions are safe, permitted and
   prefixes of interpreted behaviors, terminations and divergences are interpreted ones, and a stuck
@@ -606,7 +607,7 @@ docstrings of those declarations and of the structure fields their definitions r
     and the trace-prefix part of prefix safety; the BIR-side safety and permission of the matched
     prefix are not supplied here.
 
-- `P_toolchain[llvm]` (toolchain) [8b1c29604d13], retired by Continuing LLVM premise
+- `P_toolchain[llvm]` (toolchain) [8b1c29604d13], Continuing LLVM premise
   given P_llvm_module_wf, compiling both LLVM inputs preserves behavior in their ordered object
   pair.
   Locates: Concrete.Premises.RegistryLLVMPremises.
@@ -623,8 +624,7 @@ docstrings of those declarations and of the structure fields their definitions r
     premises of `ImageTheorem.ImagePremises`) instantiated at the registered output, observed
     through `LCBInput.Execution` in the source project.
 
-- `P_lcb_compatibility` (toolchain) [ea28b3f92573], retired by Continuing Linux compatibility
-  premise
+- `P_lcb_compatibility` (toolchain) [ea28b3f92573], Continuing Linux compatibility premise
   the Linux compatibility path preserves behavior.
   Locates: Concrete.Premises.RegistryLCBPremises.
   `Concrete.Premises.RegistryLCBPremises`: The named LCB-path premises (`P_lcb_native` or
@@ -721,7 +721,7 @@ docstrings of those declarations and of the structure fields their definitions r
     `Certificate.ImageClaim.proposition`).
   `Concrete.ImageTheorem.TargetReference.stackDemand`: (no docstring)
 
-- `P_stack_provision` (environment) [fbcd271a5431], retired by Continuing environment premise
+- `P_stack_provision` (environment) [fbcd271a5431], Continuing environment premise
   the stack mapping at an aarch64-linux image's first instruction (setup_arg_pages' stack_expand,
   clamped by RLIMIT_STACK, grown to the stack pointer's page by create_elf_tables) reaches the
   image's stack demand below the entry stack pointer; it depends on the stack rlimit and the sizes
@@ -739,7 +739,7 @@ docstrings of those declarations and of the structure fields their definitions r
     `create_elf_tables`' `find_extend_vma_locked` to the page of the final stack pointer when that
     lies lower.
 
-- `P_launch` (environment) [93189ba57383], retired by Continuing environment premise
+- `P_launch` (environment) [93189ba57383], Continuing environment premise
   the OS admits the launch of the exact image.
   Locates: Concrete.ImageTheorem.LaunchReady.
   `Concrete.ImageTheorem.LaunchReady`: The launch conditions: the launch provides the image's stack
@@ -748,7 +748,7 @@ docstrings of those declarations and of the structure fields their definitions r
     bound is not a readiness condition: it bounds the demand separately (`ImageStackAdequate`,
     `Certificate.ImageClaim.proposition`).
 
-- `P_live` (environment) [8f676dfbdaba], retired by Continuing environment premise
+- `P_live` (environment) [8f676dfbdaba], Continuing environment premise
   the OS schedules the launch and a safe nondiverging execution reaches an observation.
   Locates: Concrete.ImageTheorem.RunReady, Concrete.ImageTheorem.ImagePremises.liveness.
   `Concrete.ImageTheorem.RunReady`: The run conditions: the launch conditions at the image's stack
@@ -758,7 +758,7 @@ docstrings of those declarations and of the structure fields their definitions r
     required stderr writes and exit, including progress through short writes. The rendering edge
     specifies which bytes the run observes.
 
-- `P_stderr_exit` (environment) [84cda4b05f5c], retired by Continuing environment premise
+- `P_stderr_exit` (environment) [84cda4b05f5c], Continuing environment premise
   the stderrAndExitAvailable conjunct of Concrete.ImageTheorem.RunReady, the selected native models'
   predicate on the exact image and launch environment; separately,
   Concrete.NativeImage.Arm64Run.StderrReady, a page-size-indexed predicate on pairs of aarch64-linux
@@ -781,8 +781,8 @@ docstrings of those declarations and of the structure fields their definitions r
     required stderr writes and exit, including progress through short writes. The rendering edge
     specifies which bytes the run observes.
 
-- `P_isa` (environment) [c14d11532d11], retired by Continuing environment premise (on aarch64-linux,
-  its ISA half P_isa_aarch64 is qualified, not retired, by R-0746)
+- `P_isa` (environment) [c14d11532d11], Continuing environment premise (on aarch64-linux, its ISA
+  half P_isa_aarch64 is qualified, not retired, by R-0746)
   the selected machine model agrees with the target ISA and hardware.
   Locates: Concrete.ImageTheorem.TargetReference.machine.
   `Concrete.ImageTheorem.TargetReference.machine`: The target's machine model; catalog premise
@@ -792,7 +792,7 @@ docstrings of those declarations and of the structure fields their definitions r
     only (`Concrete.NativeImage.Arm64ProcessLink.machine`, over `Arm64Svc.Step`); the other targets
     register none.
 
-- `P_process_fidelity` (environment) [4f8654741ab4], retired by Continuing environment premise
+- `P_process_fidelity` (environment) [4f8654741ab4], Continuing environment premise
   the registered process specification admits every behavior the operating system exhibits for the
   exact image and an admitted launch: for aarch64-linux (Concrete.NativeImage.Arm64Process.process),
   Linux loads the image's PT_LOAD rows and builds the initial stack as its loading rule and initial
@@ -839,8 +839,7 @@ docstrings of those declarations and of the structure fields their definitions r
   `Concrete.Native.run_spawns_authorized`: Root creation and all steps of a plan share the same
     authorized spawn boundary.
 
-- `P_digest_binding` (implementation) [9834babc539b], retired by Continuing artifact identity
-  premise
+- `P_digest_binding` (implementation) [9834babc539b], Continuing artifact identity premise
   digest-based replay and published inventories rely on collision resistance over canonical,
   domain-specific inputs: every evidence check is the fail-closed equation
   Concrete.Evidence.Digest.sha d payload = some recorded, and Concrete.Evidence.Digest.binding
@@ -859,8 +858,8 @@ docstrings of those declarations and of the structure fields their definitions r
   `Concrete.Native.check`: Accept a trace of `plan`.
   `Concrete.Native.Trace.inventory`: The `sha256sum` inventory of a run.
 
-- `P_isa_aarch64` (environment) [0cabea131aaa], retired by Continuing ISA fidelity premise
-  (qualified, not retired, by R-0746)
+- `P_isa_aarch64` (environment) [0cabea131aaa], Continuing ISA fidelity premise (qualified, not
+  retired, by R-0746)
   an AArch64 processor running a Linux process at EL0 executes each instruction word in
   Concrete.NativeImage.Arm64Fidelity.inSubset of the reachable forms of the slice-0 aarch64-linux
   corpus census (decided by encoding fields, without the vendored decoder) as the inst rule of
@@ -944,7 +943,7 @@ docstrings of those declarations and of the structure fields their definitions r
     `mprotect`, `munmap`, `mremap`) deduct newly mapped/promoted `Perm.rw` bytes and refund unmapped
     or `PROT_NONE`-demoted `Perm.rw` bytes.
 
-- `P_lean_kernel` (implementation) [dcc36aee873e], retired by Continuing proof-checking trust
+- `P_lean_kernel` (implementation) [dcc36aee873e], Continuing proof-checking trust
   the Lean kernel checks the stated theorems correctly.
   Locates: external.
 
@@ -986,8 +985,7 @@ docstrings of those declarations and of the structure fields their definitions r
     `manifest` and `source`. What stays outside Lean is that the runtime runs these reads as their
     definitions state (`P_lean_runtime`).
 
-- `P_output_directory_exclusive` (environment) [7124468942bb], retired by Continuing build
-  environment premise
+- `P_output_directory_exclusive` (environment) [7124468942bb], Continuing build environment premise
   other processes preserve the resolved destination and its ancestor entries from destination
   resolution through rename or cleanup, and likewise the owned stage from acquisition, including
   edits through filesystem aliases.
@@ -1034,7 +1032,7 @@ docstrings of those declarations and of the structure fields their definitions r
   `Concrete.Native.buildInto`: Both CLIs select these operations and use the same publication
     transaction.
 
-- `P_replay_identity` (environment) [71d39110a99a], retired by Continuing replay environment premise
+- `P_replay_identity` (environment) [71d39110a99a], Continuing replay environment premise
   the compiler and specification digests a replay hands the kernel's checked terms
   (Concrete.Evidence.Replay.Environment) are Concrete.Evidence.Digest.sha of the build identity
   bytes of the pinned Concrete library in whose environment the kernel evaluates
