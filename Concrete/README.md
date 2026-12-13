@@ -331,9 +331,9 @@ launch for that demand, not for the profile's bound. Stack provisioning, launch,
 stderr and exit progress, ISA correspondence, process fidelity, build orchestration, and digest
 binding stay open on both image-validated receipts. `P_loader` is the modeled refinement from the
 `linked` view to the `loaded` view. The checked claim proves correctness over the reference's
-`platform.process` instead, and the image-validated receipt's theorem does not take `P_loader`, so
-it is not needed there (each status is derived from the receipt kind's registered theorems,
-`Premises.ReceiptKind.theorems`). Registering a `TargetReference` supplies no correspondence
+`platform.process` instead, and the image-validated receipt's contract does not take `P_loader`, so
+it is not needed there (each status is derived from the receipt kind's contract,
+`Premises.ReceiptKind.Contract`). Registering a `TargetReference` supplies no correspondence
 between `platform.process` and real OS execution. Only aarch64-linux registers one, and `concrete build`
 does not run the image checker, so no production receipt is image-validated today. The fidelity
 of `platform.process` to real execution is the residual catalog premise `P_process_fidelity`. Canonical framing and hashing have implementations. Certificate emission and

@@ -55,22 +55,22 @@ def ReceiptKind.name : ReceiptKind → String
   | .conditionalStack => "conditional-stack image-validated"
   | .provedStack => "proved-stack image-validated"
 
-/-- Where a premise stands on one receipt kind. It is derived from the registered theorems of the
-kind (`ReceiptKind.theorems`, `Concrete/Evidence/ReceiptTheorems.lean`): the premise catalog gate
-(`scripts/checks/compiler/premise_catalog.lean`) computes, for each premise, whether one of the Lean
-propositions that state it (`Premise.propositions`) occurs in the hypotheses of one of those
-theorems' statements, or is the conclusion of one, and requires `Premise.status` to be exactly
-what that computation gives. -/
+/-- Where a premise stands on one receipt kind. It is derived from the kind's contract (what a
+valid receipt of the kind certifies, `ReceiptKind.Contract`, `Concrete/Evidence/ReceiptContracts.lean`):
+the premise catalog gate (`scripts/checks/compiler/premise_catalog.lean`) computes, for each
+premise, whether one of the Lean propositions that state it (`Premise.propositions`) occurs in the
+hypotheses of one of the contract's conjuncts, or is the conclusion of one, and requires
+`Premise.status` to be exactly what that computation gives. -/
 inductive Status where
-  /-- A registered theorem of the kind takes the premise in a hypothesis: it stays a premise of the
-  receipt. A premise no Lean proposition states is open on every kind. -/
+  /-- A conjunct of the kind's contract takes the premise in a hypothesis: it stays a premise of
+  the receipt. A premise no Lean proposition states is open on every kind. -/
   | open
-  /-- The registered theorem of the kind, named, concludes the premise's proposition without
-  taking the premise. -/
+  /-- The theorem, named, that proves a conjunct of the kind's contract concluding the premise's
+  proposition without taking the premise. -/
   | discharged (theoremName : Lean.Name)
-  /-- No registered theorem of the kind takes the premise or concludes it. -/
+  /-- No conjunct of the kind's contract takes the premise or concludes it. -/
   | notNeeded
-  /-- No registered theorem of the kind takes the premise or concludes it, and the roadmap row
+  /-- No conjunct of the kind's contract takes the premise or concludes it, and the roadmap row
   retired it for the kind. -/
   | retired (row : String)
   deriving DecidableEq, Repr
@@ -367,7 +367,8 @@ def outputDirectoryExclusive : Premise :=
       .declaration `Concrete.Native.LeanRuntimePublication,
       .declaration `Concrete.Native.publicationIO_contract,
       .declaration `Concrete.Native.buildInto],
-    "other processes preserve the resolved destination and its ancestor entries from destination resolution through rename or cleanup, and likewise the owned stage from acquisition, including edits through filesystem aliases", none, [`Concrete.Premises.P_output_directory_exclusive], [], ReceiptKind.all⟩
+    "other processes preserve the resolved destination and its ancestor entries from destination resolution through rename or cleanup, and likewise the owned stage from acquisition, including edits through filesystem aliases", none, [`Concrete.Premises.P_output_directory_exclusive], [],
+    [.conditionalStack, .provedStack]⟩
 
 /-- The fidelity of the vendored DeepMind AArch64 model to the processor, on the instruction subset
 the slice-0 corpus uses (stated in `Concrete/NativeImage/Arm64Fidelity.lean`'s header). Never proved;
