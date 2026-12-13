@@ -869,17 +869,30 @@ private def tableHeader : String :=
   "| Premise | Trust class | Lean boundary | Statement | Status | Image-validated receipt |"
 
 /-- The hand-written lines of the section `heading` of the Markdown `text`: from the line after the
-heading up to the next heading of the same or a higher level, without the generated table (its
-header row `tableHeader` and the table lines that follow it). `none` when no line is `heading`. -/
+heading up to the next heading of the same or a higher level outside a code fence (a line that
+starts, after its indentation, with three backticks or three tildes opens or closes one), without
+the generated table (its header row `tableHeader` and the table lines that follow it, which
+`scripts/checks/compiler/slice0_trusted_base.sh` compares with the registry's rows, so a line added
+there fails that check). `none` when no line is `heading`. -/
 private def handWritten (text heading : String) : Option (List String) :=
   let lines := text.splitOn "\n"
   let marksOf (line : String) : Nat := (line.toList.takeWhile (· == '#')).length
   let level := marksOf heading
-  let ends (line : String) : Bool :=
+  let heads (line : String) : Bool :=
     let marks := marksOf line
     0 < marks && marks ≤ level && (line.toList.drop marks).head? == some ' '
+  let fence (line : String) : Bool :=
+    let rest := line.toList.dropWhile (· == ' ')
+    rest.take 3 == ['`', '`', '`'] || rest.take 3 == ['~', '~', '~']
+  -- The lines up to the first heading outside a code fence.
+  let rec upToHeading (fenced : Bool) : List String → List String
+    | [] => []
+    | line :: rest =>
+      if fence line then line :: upToHeading (!fenced) rest
+      else if !fenced && heads line then []
+      else line :: upToHeading fenced rest
   lines.findIdx? (· == heading) |>.map fun start =>
-    let body := (lines.drop (start + 1)).takeWhile (!ends ·)
+    let body := upToHeading false (lines.drop (start + 1))
     match body.findIdx? (· == tableHeader) with
     | none => body
     | some row => body.take row ++ ((body.drop (row + 1)).dropWhile (·.startsWith "|"))
@@ -1060,7 +1073,8 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
   -- The hand-written check: the Markdown sections beside the generated premise table name no
   -- premise and state no premise status (`handWrittenFailures`). Its control inserts a status
   -- sentence naming `P_loader` into the stage-interface section and expects exactly that
-  -- sentence's refusals; a second, the same sentence after the section ends, expects none.
+  -- sentence's refusals; a second, the same sentence after the section ends, expects none; a
+  -- third puts a fenced heading line before the sentence, which must not end the section.
   let mut pages : List (String × String) := []
   for (path : String) in (trustedBaseSections.map (·.1)).eraseDups do
     let text ← IO.FS.readFile path
@@ -1079,9 +1093,13 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
   let place := s!"{stagePath} ({stageHeading}), hand-written prose: "
   match inserted stageText (stageHeading ++ "\n"), inserted stageText "\n### Composition after R-0743 steps 6 and 7\n" with
   | some inside, some outside =>
-    unless handWrittenFailures (changedPage inside) == [place ++ "status word \"retire\"",
-        place ++ "status word \"no longer needed\"", place ++ "a literal premise id", place ++ "catalog id P_loader"] do
+    let expected := [place ++ "status word \"retire\"", place ++ "status word \"no longer needed\"",
+      place ++ "a literal premise id", place ++ "catalog id P_loader"]
+    unless handWrittenFailures (changedPage inside) == expected do
       throwError "hand-written control accepted a status sentence naming P_loader in {stageHeading}: {handWrittenFailures (changedPage inside)}"
+    let fenced := inside.replace (stageHeading ++ "\n") (stageHeading ++ "\n```\n### Not a heading\n```\n")
+    unless fenced != inside && handWrittenFailures (changedPage fenced) == expected do
+      throwError "hand-written control: a fenced heading line ended {stageHeading} before the status sentence"
     unless (handWrittenFailures (changedPage outside)).isEmpty do
       throwError "hand-written control refused a sentence after {stageHeading} ends"
   | _, _ => throwError "hand-written control: {stagePath} lacks its trusted-base or composition heading"

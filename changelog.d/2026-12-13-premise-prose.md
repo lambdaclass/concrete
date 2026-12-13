@@ -61,7 +61,9 @@ aliases replaced by what they name".
   (`handWrittenFailures`): the trusted-base section of `docs/compiler/STAGE_INTERFACES.md` without
   the table, and the proof-boundary and assumptions sections of `docs/slice0/README.md`. Its
   control inserts `` `P_loader` is no longer needed: R-0754 retired it. `` into the stage-interface
-  section and expects exactly its four refusals; the same sentence after the section expects none.
+  section and expects exactly its four refusals, also with a fenced heading line before it (a
+  heading inside a code fence does not end a section); the same sentence after the section
+  expects none.
   Those sections now say what the named theorems prove and point to the generated table and
   `concrete facts` for premise ids and statuses.
 - `ConcreteChecks.TrustReport.gate` check 8 applies `Prose.refusals` to the report's data
