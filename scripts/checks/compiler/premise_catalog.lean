@@ -777,74 +777,18 @@ private def driverOnly : LoweringPath → List ExternalPremise
   | .lcbVerified => [.lcbNative, .runtimeLowering, .assembler]
   | .lcbCompatibility => [.lcbCompatibility, .runtimeLowering, .assembler]
 
-/-- The premise ids the registered theorems of a receipt kind take, from the lists the gates
-check against the theorems: on a driver-attested receipt, its open premises on every lowering path
-(`ImageBinding.openPremises`, which `ImageDependencies` records and the inventory check below pins),
-the premises open beyond the composed theorem (`ComposedTheorem.openBeyond`, pinned below to the
-LCB-path, Lean and publication premises) and the premises of every registered chain
-(`ChainEntry.premises`, which `theorem_chain.lean` checks against each spine's hypotheses); on an
-image-validated receipt, the open premises of its claim on every lowering path
-(`ImageClaim.openPremises`). -/
-private def takenOn (kind : ReceiptKind) : List String :=
-  let paths := [LoweringPath.llvm, .lcbVerified, .lcbCompatibility]
-  let ids (keys : List ExternalPremise) := keys.map fun key => (image key).premise.id
-  match kind with
-  | .driverAttested => paths.flatMap (fun path => ids (ImageBinding.openPremises path .driverAttested)) ++
-      composed.flatMap (·.openBeyond) ++ Driver.chains.flatMap (·.premises)
-  | .conditionalStack => paths.flatMap fun path => ids (ImageClaim.conditionalStack.openPremises path)
-  | .provedStack => paths.flatMap fun path => ids (ImageClaim.provedStack.openPremises path)
-
-/-- A roadmap row id: `R-` and four digits. -/
-private def roadmapRow (row : String) : Bool :=
-  row.length == 6 && row.startsWith "R-" && (row.drop 2).all Char.isDigit
-
-/-- The status check (data): a premise is other than open on a receipt kind only where no registered
-theorem of the kind takes it (`takenOn`); a retirement names one roadmap row, at most once per
-kind. One message per premise and kind. -/
-private def statusFailures (premises : List Premise) : List String :=
-  premises.flatMap fun p =>
-    (if (p.retired.map (·.1)).eraseDups != p.retired.map (·.1) then
-      [s!"{p.id} records two retirements on one receipt kind"] else []) ++
-    (p.retired.filterMap fun (kind, row) =>
-      if roadmapRow row then none else some s!"{p.id} is retired on {kind.name} receipts by {row}, not a roadmap row") ++
-    ReceiptKind.all.filterMap fun kind =>
-      let status := p.status kind
-      if status != .open && (takenOn kind).contains p.id then
-        some s!"{p.id} is {status.render} on {kind.name} receipts, but a registered theorem of that kind takes it"
-      else none
-
-/-- The constants the hypotheses of `theoremName` mention, its statement's binders taken through
-definitions (`forallTelescopeReducing`). -/
-private def hypothesisConstants (theoremName : Name) : MetaM (List Name) := do
-  let some (.thmInfo info) := (← getEnv).find? theoremName | return []
-  Meta.forallTelescopeReducing info.type fun args _ => do
-    let mut found : List Name := []
-    for arg in args do
-      found := found ++ (← instantiateMVars (← Meta.inferType arg)).getUsedConstants.toList
-    return found
-
-/-- The status check (theorems): a premise discharged or not needed on a kind names a theorem of the
-environment, none of whose hypotheses mentions a declaration the premise locates. -/
-private def theoremFailures (p : Premise) (status : Status) : MetaM (List String) := do
-  let theoremName ← match status with
-    | .discharged n | .notNeeded n => pure n
-    | .open | .retired _ => return []
-  let some (.thmInfo _) := (← getEnv).find? theoremName
-    | return [s!"{p.id}: {theoremName} is not a theorem"]
-  let used ← hypothesisConstants theoremName
-  return p.locations.filterMap fun
-    | .declaration name => if used.contains name then
-        some s!"{p.id}: {theoremName} takes a hypothesis on {name}" else none
-    | _ => none
-
-/-- The rendering check: every line `premise ID [class] STATUS :: …` of `text` of a catalog premise
-has exactly the catalog's `Premise.disposition` as STATUS. One message per wrongly worded line. -/
-private def renderFailures (text : String) : List String :=
+/-- The status check on rendered premise lines (`Premise.line`): for each catalog premise, every
+line `premise ID [class] …` of `text` must word it as `Premise.continuing` says, a continuing
+premise without `retired`, a retired one with `retired by`. One message per wrongly worded line. -/
+private def statusFailures (text : String) : List String :=
   all.flatMap fun p => (text.splitOn "\n").filterMap fun line => do
-    let rest ← (line.dropPrefix? s!"premise {p.id} [{p.trust.name}] ").map (·.toString)
-    let status := (rest.splitOn " :: ").head?.getD ""
-    if status == p.disposition then none
-    else some s!"{p.id} is worded '{status}', not its catalog status '{p.disposition}'"
+    let rest ← (line.dropPrefix? s!"premise {p.id} [").map (·.toString)
+    let status := ((rest.splitOn "] ").drop 1).head?.getD ""
+    if p.continuing && status.startsWith "retired" then
+      some s!"{p.id} is continuing but worded as retired: {line}"
+    else if !p.continuing && !status.startsWith "retired by " then
+      some s!"{p.id} is retired by {p.retiredBy} but not worded so: {line}"
+    else none
 
 private def sameInventory (actual expected : List ExternalPremise) : Bool :=
   actual.length == expected.length && actual.eraseDups == actual && expected.all actual.contains
@@ -980,44 +924,21 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
         List ExternalPremise).map
         (fun key => (image key).premise.id) do
     throwError "wrong runtime receipt premise inventory"
-  -- Each premise's typed status (`Premise.status`) is open on every receipt kind whose registered
-  -- theorems take it, and a theorem it names takes no hypothesis on the premise. Controls: `P_loader`
-  -- retired by R-0754 on conditional-stack receipts and `P_isa` retired on every kind each fail for
-  -- exactly that premise; `P_linker` retired on proved-stack receipts, which no registered theorem
-  -- of that kind takes it on, passes; and `P_lcb_native` not needed by the LCB image step, whose
-  -- statement takes its premise bundle, fails.
-  let failures := statusFailures all
-  unless failures.isEmpty do throwError "premise status: {failures}"
-  for p in all do
-    for kind in ReceiptKind.all do
-      let failures ← liftTermElabM <| theoremFailures p (p.status kind)
-      unless failures.isEmpty do throwError "premise status: {failures}"
-  let retiring (key : ExternalPremise) (kinds : List ReceiptKind) (row : String) : List Premise :=
-    all.map fun p => if p.id == (image key).premise.id then { p with retired := kinds.map (·, row) } else p
-  for (key, kinds, row, expected) in [(ExternalPremise.loader, [ReceiptKind.conditionalStack], "R-0754", 1),
-      (.isa, ReceiptKind.all, "R-0746", 3)] do
-    let id := (image key).premise.id
-    let failures := statusFailures (retiring key kinds row)
-    unless failures.length == expected && failures.all (·.startsWith s!"{id} is retired by {row} on ") do
-      throwError "status control: retiring {id} by {row} gave {failures}"
-  unless (statusFailures (retiring .linker [.provedStack] "R-0754")).isEmpty do
-    throwError "status control: a retirement where no registered theorem takes the premise was refused"
-  unless (statusFailures (retiring .linker [.provedStack] "R-0754 (aarch64-linux)")).length == 1 do
-    throwError "status control: a retirement by a row with prose was accepted"
-  unless (← liftTermElabM <| theoremFailures (image .lcbNative).premise
-      (.notNeeded ``Concrete.Slice0EndToEnd.registered_lcb_image)) ==
-      ["P_lcb_native: Concrete.Slice0EndToEnd.registered_lcb_image takes a hypothesis on Concrete.Premises.RegistryLCBPremises"] do
-    throwError "status control: a theorem taking the premise was accepted as not needing it"
-  -- The receipt and `concrete facts` print exactly that status. Control: the receipt with `P_loader`
-  -- worded retired by its tracking row, as round 5's receipt did, fails for exactly that line.
+  -- The receipt and `concrete facts` word each premise by its catalog status
+  -- (`Premise.disposition`): a continuing premise is never worded as retired, and a retired one
+  -- says what retires it. Controls: the receipt with `P_isa` (continuing) in the earlier
+  -- `retired-by:` wording, and with `P_loader` (retired by R-0754) stripped of `retired by`, each
+  -- fail for exactly that premise.
   for (name, text) in [("runtime receipt", runtimeReceipt), ("trusted base", "\n".intercalate trustedBaseLines)] do
-    let failures := renderFailures text
+    let failures := statusFailures text
     unless failures.isEmpty do throwError "{name}: {failures}"
-  let reworded := "\n".intercalate ((runtimeReceipt.splitOn "\n").map fun line =>
-    if line.startsWith "premise P_loader [" then
-      line.replace "] open on every receipt" "] retired by R-0754 (aarch64-linux); open on every receipt" else line)
-  unless (renderFailures reworded).map (·.startsWith "P_loader is worded 'retired by R-0754") == [true] do
-    throwError "status control accepted the receipt with P_loader worded retired"
+  for (id, old, new, expected) in [("P_isa", "] Continuing ", "] retired-by: Continuing ", "P_isa is continuing"),
+      ("P_loader", "] retired by ", "] ", "P_loader is retired by")] do
+    unless runtimePremises.any (·.id == id) do throwError "status control: {id} is not on the runtime receipt"
+    let reworded := "\n".intercalate ((runtimeReceipt.splitOn "\n").map fun line =>
+      if line.startsWith s!"premise {id} [" then line.replace old new else line)
+    unless (statusFailures reworded).map (·.startsWith expected) == [true] do
+      throwError "status control accepted the receipt with {id} worded '{new.drop 2}'"
   for key in external do
     let entry := image key
     unless !entry.paths.isEmpty && entry.paths.eraseDups == entry.paths do

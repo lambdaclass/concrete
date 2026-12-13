@@ -14,13 +14,7 @@ proposition binders (`=` an equation), named. Every theorem below depends on exa
 unless its entry says otherwise: propext, Classical.choice, Quot.sound.
 
 - `Concrete.Slice0EndToEnd.registered_refines` : `Concrete.Premises.Slice0SourceToLCB`
-<<<<<<< HEAD
   [4ec2f121a849] (library Concrete)
-||||||| 3842900e
-  [bd488ffaca2a] (library Concrete)
-=======
-  [96e4ceadd2b9] (library Concrete)
->>>>>>> origin/main
   **Slice 0 source-to-LCB theorem.** A successful run of either Slice 0 route of the production
   bundle `passes` on an LCB profile lexes and parses its input into a surface program. The exact
   lexer and parser runs are stated together with their registered lexical and grammar judgments.
@@ -63,13 +57,7 @@ unless its entry says otherwise: propext, Classical.choice, Quot.sound.
                     Concrete.Elab.surfaceProgram tree = Option.some program ∧
                       Concrete.Slice0EndToEnd.SourceLCBRefines input.project program output
 
-<<<<<<< HEAD
 - `Concrete.Driver.run_refines` : `Concrete.Premises.Slice0DriverRefines` [6d30bbfc97b0] (library
-||||||| 3842900e
-- `Concrete.Driver.run_refines` : `Concrete.Premises.Slice0DriverRefines` [dbb10f9bf1d2] (library
-=======
-- `Concrete.Driver.run_refines` : `Concrete.Premises.Slice0DriverRefines` [71b7cb0ab78d] (library
->>>>>>> origin/main
   Concrete)
   The driver's run on the production bundle at an LCB profile is covered by the source-to-LCB
   theorem: its output is the output of `Slice0EndToEnd.registered_refines`.
@@ -158,13 +146,7 @@ unless its entry says otherwise: propext, Classical.choice, Quot.sound.
                                 (bytes.stageSource path).project program output
 
 - `Concrete.Slice0EndToEnd.registered_realizes_llvm` : `Concrete.Premises.RegistryLLVMRealizes`
-<<<<<<< HEAD
   [ff87202f9d1f] (library Concrete)
-||||||| 3842900e
-  [4a36dbe3c178] (library Concrete)
-=======
-  [580322284064] (library Concrete)
->>>>>>> origin/main
   **Registered LLVM run correspondence.** Under the exact printer premise, a successful run of
   either Slice 0 route on an LLVM profile is realized slot by slot by that route's LLVM spine,
   retaining each stage's run and accepted contract up to the exact LLVM output: the chain composer
@@ -192,13 +174,7 @@ unless its entry says otherwise: propext, Classical.choice, Quot.sound.
                 (Concrete.Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork)))
             (Concrete.Chain.routeSlots route) input output
 
-<<<<<<< HEAD
 - `Concrete.Driver.run_realizes_llvm` : `Concrete.Premises.Slice0DriverLLVMRealizes` [b33086c65378]
-||||||| 3842900e
-- `Concrete.Driver.run_realizes_llvm` : `Concrete.Premises.Slice0DriverLLVMRealizes` [7c396e7cf85f]
-=======
-- `Concrete.Driver.run_realizes_llvm` : `Concrete.Premises.Slice0DriverLLVMRealizes` [a7e6c198a826]
->>>>>>> origin/main
   (library Concrete)
   The driver's run on the production bundle at an LLVM profile is realized by the route's LLVM
   witness under the printer premise: its output is the output of
@@ -224,7 +200,6 @@ unless its entry says otherwise: propext, Classical.choice, Quot.sound.
                 (Concrete.Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork)))
             (Concrete.Chain.routeSlots route) input output
 
-<<<<<<< HEAD
 - `Concrete.Driver.bytes_realizes_llvm` : `Concrete.Premises.Slice0BytesLLVMRealizes` [8a08a4c082cc]
   (library Concrete)
   **Slice 0 bytes-to-LLVM run correspondence.** Under the exact printer premise of the production
@@ -263,11 +238,6 @@ unless its entry says otherwise: propext, Classical.choice, Quot.sound.
                     (Concrete.Chain.routeSlots route) (bytes.stageSource path) output
 
 - `Concrete.Slice0EndToEnd.registered_lcb_image` : `Concrete.Premises.Slice0LCBImage` [e7d7d1e153a7]
-||||||| 3842900e
-- `Concrete.Slice0EndToEnd.registered_lcb_image` : `Concrete.Premises.Slice0LCBImage` [78bb40615aaa]
-=======
-- `Concrete.Slice0EndToEnd.registered_lcb_image` : `Concrete.Premises.Slice0LCBImage` [4a779ce64ad5]
->>>>>>> origin/main
   (library Concrete)
   **Registered LCB output to image.** On every route and native profile, every build whose pinned
   handoff consumes the exact output of a successful run of the production bundle
@@ -306,13 +276,7 @@ unless its entry says otherwise: propext, Classical.choice, Quot.sound.
                   Concrete.ImageTheorem.RunReady n build.image env →
                     ∃ o, n.process.observes (build.image, env) o)
 
-<<<<<<< HEAD
 - `Concrete.registeredSlice0Parsed_refines` : `Concrete.Premises.P_source_core` [97a26b26a9b1]
-||||||| 3842900e
-- `Concrete.registeredSlice0Parsed_refines` : `Concrete.Premises.P_source_core` [04d5d61447f6]
-=======
-- `Concrete.registeredSlice0Parsed_refines` : `Concrete.Premises.P_source_core` [54372f232654]
->>>>>>> origin/main
   (library Concrete)
   The Core result refines the source program decoded from the registered parser's tree, using the
   exact outputs of elaboration, eligibility and typing.
@@ -339,13 +303,7 @@ unless its entry says otherwise: propext, Classical.choice, Quot.sound.
                     Concrete.Elab.surfaceProgram tree = Option.some program ∧
                       Concrete.PreparedSlice0Refines ast.source.project program core
 
-<<<<<<< HEAD
 - `Concrete.Premises.registeredMemorySSA_refines` : `Concrete.Premises.P_memory_ssa` [9f368a508c6d]
-||||||| 3842900e
-- `Concrete.Premises.registeredMemorySSA_refines` : `Concrete.Premises.P_memory_ssa` [bf551ca19b6a]
-=======
-- `Concrete.Premises.registeredMemorySSA_refines` : `Concrete.Premises.P_memory_ssa` [a9c8e244ade8]
->>>>>>> origin/main
   (library Concrete)
   The reference SSA producer's validation supplies the behavior conjunct of `BuildsSSA`.
   Hypotheses: =, `Concrete.Interfaces.Memory.HandoffWF`, =.
@@ -365,13 +323,7 @@ unless its entry says otherwise: propext, Classical.choice, Quot.sound.
                 Concrete.Interfaces.SSA.Execution Concrete.Interfaces.Memory.Execution.result
                 Concrete.Interfaces.SSA.Execution.result memory ssa.fst
 
-<<<<<<< HEAD
 - `Concrete.Native.lcb_tracedImage` [5ec1ad8de694] (library Concrete)
-||||||| 3842900e
-- `Concrete.Native.lcb_tracedImage` [8f56b631393e] (library Concrete)
-=======
-- `Concrete.Native.lcb_tracedImage` [efa2705643ca] (library Concrete)
->>>>>>> origin/main
   **The traced LCB image.** For a run of a registered LCB chain from a ready input, the image an
   accepted trace of the run's plan linked corresponds with the source program (`Chain.SourceImage`)
   under the named LCB-path premises at the traced build (`Premises.RegistryLCBPremises`): the chain
@@ -469,13 +421,7 @@ unless its entry says otherwise: propext, Classical.choice, Quot.sound.
                                                     n.process.observes (trace.lcbBuild.image, env)
                                                       o)
 
-<<<<<<< HEAD
 - `Concrete.Driver.Refusals.refusal_sound` [f58b56f458cc] (library Concrete)
-||||||| 3842900e
-- `Concrete.Driver.Refusals.refusal_sound` [b9f93a72a653] (library Concrete)
-=======
-- `Concrete.Driver.Refusals.refusal_sound` [44b082ec1c94] (library Concrete)
->>>>>>> origin/main
   **Refusal soundness at the driver entry.** Every refusal of the production run, on either route
   and at every profile, is classified by `Verdict`. The input is outside the slice-0 domain; or the
   specification forbids it under exactly the reported rule (for an input in the domain, every
@@ -490,7 +436,7 @@ unless its entry says otherwise: propext, Classical.choice, Quot.sound.
       Concrete.Driver.run (Concrete.Driver.production profile) route input = Except.error f →
         Concrete.Driver.Refusals.Verdict profile route input f
 
-- `Concrete.Driver.Refusals.refusal_complete` [4498abd82914] (library Concrete)
+- `Concrete.Driver.Refusals.refusal_complete` [d651750e8eb3] (library Concrete)
   **Refusal completeness at the driver entry.** Every source the specification forbids under `rule`
   is refused by the production run, on either route and at every profile, with a source cause
   reporting exactly `rule`, unless the run stops first at the scanner's digit limit (`DigitLimited`,
@@ -517,7 +463,7 @@ unless its entry says otherwise: propext, Classical.choice, Quot.sound.
       Concrete.Driver.Refusals.Forbids route input rule →
         Concrete.Driver.Refusals.Forbids route input rule' → rule = rule'
 
-- `Concrete.Driver.Refusals.unsupported_refusal_primary` [e338f9fca2e3] (library Concrete)
+- `Concrete.Driver.Refusals.unsupported_refusal_primary` [89154d8c5874] (library Concrete)
   **The parser stage's primary span.** For a slice-0 source whose parser-stage tokens have a
   complete derivation with first out-of-slice event `hit`, the production run reports a parser
   failure whose cause's primary span is exactly `hit`'s span, and whose rule is
@@ -560,7 +506,7 @@ unless its entry says otherwise: propext, Classical.choice, Quot.sound.
                                   rev := 1 }) ∨
                 Concrete.Driver.Refusals.DigitLimited profile route input
 
-- `Concrete.Driver.Refusals.not_forbids_of_ok` [6cb11ff95f42] (library Concrete)
+- `Concrete.Driver.Refusals.not_forbids_of_ok` [c4af28021e98] (library Concrete)
   A source the production run accepts on a route is forbidden under no rule there.
   Hypotheses: ran (=).
   Statement:
@@ -601,13 +547,7 @@ unless its entry says otherwise: propext, Classical.choice, Quot.sound.
             ConcreteChecks.IndependentSpec.Agreement.Raw.ofExisting
               (ConcreteSpec.Slice0Source.run p)
 
-<<<<<<< HEAD
 - `ConcreteChecks.IndependentSpec.Agreement.fragment_agrees` [93fbb558dd76] (library ConcreteChecks)
-||||||| 3842900e
-- `ConcreteChecks.IndependentSpec.Agreement.fragment_agrees` [03008d15d466] (library ConcreteChecks)
-=======
-- `ConcreteChecks.IndependentSpec.Agreement.fragment_agrees` [487f3b732d09] (library ConcreteChecks)
->>>>>>> origin/main
   **Whole-file agreement on the fragment**, checked by the kernel: on every file of the fixed file
   list `fragment` (no other file) and on both routes, `Compare.verdict` is `.same`: both sides exit
   with the same status, both trap at the same site, or both refuse under the same rule at the same
@@ -623,19 +563,11 @@ unless its entry says otherwise: propext, Classical.choice, Quot.sound.
             ConcreteChecks.IndependentSpec.Compare.Verdict.same
 
 B. ASSUMED: the premise catalog `Concrete/PremiseCatalog.lean`
-Each premise: id (trust class), its status on each receipt kind (open, discharged by, not needed by
-or retired by; `Premise.status`) and the roadmap rows tracking it, its statement verbatim, what it
-locates, and the docstrings of those declarations and of the structure fields their definitions
+Each premise: id (trust class), what retires it or that it continues, its statement verbatim, what
+it locates, and the docstrings of those declarations and of the structure fields their definitions
 read.
 
-<<<<<<< HEAD
-- `P_print` (implementation) [02a14b6ae216], open on driver-attested receipts; not needed by
-  Concrete.Certificate.ImageClaim.sourceImageObservations on image-validated receipts.
-||||||| 3842900e
-- `P_print` (implementation) [479139366b40], retired by Continuing LLVM premise
-=======
-- `P_print` (implementation) [4be2d8c10942], retired by Continuing LLVM premise
->>>>>>> origin/main
+- `P_print` (implementation) [02a14b6ae216], Continuing LLVM premise
   for ProgramSafe BIR, the opaque llvmBehaviors on LLVMInput.packageBytes (both modules with profile
   target headers) match terminating observations and divergent traces and exclude wrong behavior.
   Locates: Concrete.Interfaces.P_print, Concrete.Premises.P_registered_print,
@@ -646,8 +578,7 @@ read.
   `Concrete.Premises.registered_print_iff_emit`: Wiring the registered emitter to production gives
     exactly the printer hypothesis of `emit_sound_llvm_of_print`.
 
-- `P_llvm_module_wf` (implementation) [0577005c39e9], open on driver-attested receipts; not needed
-  by Concrete.Certificate.ImageClaim.sourceImageObservations on image-validated receipts.
+- `P_llvm_module_wf` (implementation) [0577005c39e9], Continuing LLVM premise
   the two LLVM modules concrete build writes for a registered output (LLVMInput.bytesAt) are well
   formed in the native LLVM model, the antecedent of P_toolchain[llvm]; P_print does not establish
   it.
@@ -658,8 +589,7 @@ read.
     retired scalar printer contract supplied it as its output invariant; `P_print` does not
     establish it.
 
-- `P_llvm_module_semantics` (implementation) [0ff5ba63ddc5], open on driver-attested receipts; not
-  needed by Concrete.Certificate.ImageClaim.sourceImageObservations on image-validated receipts.
+- `P_llvm_module_semantics` (implementation) [0ff5ba63ddc5], Continuing LLVM premise
   the native LLVM module model on the exact module pair behaves only as P_print's opaque
   llvmBehaviors interprets LLVMInput.packageBytes: finite executions are safe, permitted and
   prefixes of interpreted behaviors, terminations and divergences are interpreted ones, and a stuck
@@ -677,8 +607,7 @@ read.
     and the trace-prefix part of prefix safety; the BIR-side safety and permission of the matched
     prefix are not supplied here.
 
-- `P_toolchain[llvm]` (toolchain) [8b1c29604d13], open on driver-attested receipts; not needed by
-  Concrete.Certificate.ImageClaim.sourceImageObservations on image-validated receipts.
+- `P_toolchain[llvm]` (toolchain) [8b1c29604d13], Continuing LLVM premise
   given P_llvm_module_wf, compiling both LLVM inputs preserves behavior in their ordered object
   pair.
   Locates: Concrete.Premises.RegistryLLVMPremises.
@@ -687,9 +616,7 @@ read.
     which a native composition owes beyond `P_print`, then `P_toolchain[llvm]`, `P_link_inputs`, and
     the image premises of `ImageTheorem.ImagePremises`.
 
-- `P_lcb_native` (toolchain) [fc4730080636], open on driver-attested receipts; not needed by
-  Concrete.Certificate.ImageClaim.sourceImageObservations on image-validated receipts; tracked by
-  LP0 / R-0505.
+- `P_lcb_native` (toolchain) [fc4730080636], retired by LP0 / R-0505
   LCB native lowering including MIR-to-assembly preserves behavior.
   Locates: Concrete.Premises.RegistryLCBPremises.
   `Concrete.Premises.RegistryLCBPremises`: The named LCB-path premises (`P_lcb_native` or
@@ -697,8 +624,7 @@ read.
     premises of `ImageTheorem.ImagePremises`) instantiated at the registered output, observed
     through `LCBInput.Execution` in the source project.
 
-- `P_lcb_compatibility` (toolchain) [ea28b3f92573], open on driver-attested receipts; not needed by
-  Concrete.Certificate.ImageClaim.sourceImageObservations on image-validated receipts.
+- `P_lcb_compatibility` (toolchain) [ea28b3f92573], Continuing Linux compatibility premise
   the Linux compatibility path preserves behavior.
   Locates: Concrete.Premises.RegistryLCBPremises.
   `Concrete.Premises.RegistryLCBPremises`: The named LCB-path premises (`P_lcb_native` or
@@ -706,9 +632,7 @@ read.
     premises of `ImageTheorem.ImagePremises`) instantiated at the registered output, observed
     through `LCBInput.Execution` in the source project.
 
-- `P_lcb_runtime_lowering` (toolchain) [3a4a7a59bf58], open on driver-attested receipts; not needed
-  by Concrete.Certificate.ImageClaim.sourceImageObservations on image-validated receipts; tracked by
-  R-0621.
+- `P_lcb_runtime_lowering` (toolchain) [3a4a7a59bf58], retired by R-0621
   lowering the LCB runtime input to assembly preserves behavior.
   Locates: Concrete.Premises.RegistryLCBPremises.
   `Concrete.Premises.RegistryLCBPremises`: The named LCB-path premises (`P_lcb_native` or
@@ -716,9 +640,8 @@ read.
     premises of `ImageTheorem.ImagePremises`) instantiated at the registered output, observed
     through `LCBInput.Execution` in the source project.
 
-- `P_assembler` (toolchain) [b001b0d2e9ec], open on driver-attested receipts; not needed by
-  Concrete.Certificate.ImageClaim.sourceImageObservations on image-validated receipts; tracked by
-  R-0517 / R-0754 (aarch64-linux) / R-0505 (later targets).
+- `P_assembler` (toolchain) [b001b0d2e9ec], retired by R-0517 / R-0754 (aarch64-linux) / R-0505
+  (later targets)
   assembling the LCB body and runtime preserves behavior.
   Locates: Concrete.Premises.RegistryLCBPremises.
   `Concrete.Premises.RegistryLCBPremises`: The named LCB-path premises (`P_lcb_native` or
@@ -726,9 +649,8 @@ read.
     premises of `ImageTheorem.ImagePremises`) instantiated at the registered output, observed
     through `LCBInput.Execution` in the source project.
 
-- `P_link_inputs` (toolchain) [a818681f6a45], open on driver-attested receipts; not needed by
-  Concrete.Certificate.ImageClaim.sourceImageObservations on image-validated receipts; tracked by
-  R-0517 / R-0754 (aarch64-linux) / R-0505 (later targets).
+- `P_link_inputs` (toolchain) [a818681f6a45], retired by R-0517 / R-0754 (aarch64-linux) / R-0505
+  (later targets)
   the driver-resolved link inputs preserve the behavior of the backend objects.
   Locates: Concrete.Premises.RegistryLLVMPremises, Concrete.Premises.RegistryLCBPremises.
   `Concrete.Premises.RegistryLLVMPremises`: The named LLVM-path premises after `P_print` at the
@@ -740,16 +662,14 @@ read.
     premises of `ImageTheorem.ImagePremises`) instantiated at the registered output, observed
     through `LCBInput.Execution` in the source project.
 
-- `P_linker` (toolchain) [23f717a8acc4], open on driver-attested receipts; not needed by
-  Concrete.Certificate.ImageClaim.sourceImageObservations on image-validated receipts; tracked by
-  R-0517 / R-0754 (aarch64-linux) / R-0505 (later targets).
+- `P_linker` (toolchain) [23f717a8acc4], retired by R-0517 / R-0754 (aarch64-linux) / R-0505 (later
+  targets)
   linking the resolved inputs into the exact image preserves behavior.
   Locates: Concrete.ImageTheorem.ImagePremises.linker.
   `Concrete.ImageTheorem.ImagePremises.linker`: (no docstring)
 
-- `P_image_decode` (implementation) [fa34a176dc97], open on driver-attested receipts; not needed by
-  Concrete.Certificate.ImageClaim.sourceImageObservations on image-validated receipts; tracked by
-  R-0754 (aarch64-linux) / R-0505 (later targets).
+- `P_image_decode` (implementation) [fa34a176dc97], retired by R-0754 (aarch64-linux) / R-0505
+  (later targets)
   decoding the final image succeeds and the process follows the decoded execution with liveness.
   Locates: Concrete.ImageTheorem.ImagePremises.decoder,
   Concrete.ImageTheorem.ImagePremises.decodedExecution,
@@ -758,33 +678,28 @@ read.
   `Concrete.ImageTheorem.ImagePremises.decodedExecution`: (no docstring)
   `Concrete.ImageTheorem.ImagePremises.decodedLiveness`: (no docstring)
 
-- `P_loader` (environment) [284c99f25a66], open on every receipt; tracked by R-0754 (aarch64-linux)
-  / R-0505 (later targets).
+- `P_loader` (environment) [284c99f25a66], retired by R-0754 (aarch64-linux) / R-0505 (later
+  targets)
   loading the exact image for an admitted launch with adequate stack preserves behavior.
   Locates: Concrete.ImageTheorem.ImagePremises.loader.
   `Concrete.ImageTheorem.ImagePremises.loader`: (no docstring)
 
-- `P_rt` (implementation) [b15e5a888f60], open on driver-attested receipts; not needed by
-  Concrete.Certificate.ImageClaim.sourceImageObservations on image-validated receipts; tracked by
-  R-0621.
+- `P_rt` (implementation) [b15e5a888f60], retired by R-0621
   the runtime entry preserves behavior for finite prefixes and maximal runs.
   Locates: Concrete.ImageTheorem.ImagePremises.runtimeSafety,
   Concrete.ImageTheorem.ImagePremises.runtime.
   `Concrete.ImageTheorem.ImagePremises.runtimeSafety`: (no docstring)
   `Concrete.ImageTheorem.ImagePremises.runtime`: (no docstring)
 
-- `P_trap_site` (implementation) [40cd98b3725f], open on driver-attested receipts; not needed by
-  Concrete.Certificate.ImageClaim.sourceImageObservations on image-validated receipts; tracked by
-  R-0621.
+- `P_trap_site` (implementation) [40cd98b3725f], retired by R-0621
   the runtime renders the specified trap and stderr observation.
   Locates: Concrete.ImageTheorem.ImagePremises.trapRenderingSafety,
   Concrete.ImageTheorem.ImagePremises.trapRendering.
   `Concrete.ImageTheorem.ImagePremises.trapRenderingSafety`: (no docstring)
   `Concrete.ImageTheorem.ImagePremises.trapRendering`: (no docstring)
 
-- `P_image_stack` (environment) [e0dc9ed1cc80], open on driver-attested and conditional-stack
-  image-validated receipts; discharged by Concrete.Certificate.ImageClaim.checkedStackAdequate on
-  proved-stack image-validated receipts; tracked by R-0754 (aarch64-linux) / R-0505 (later targets).
+- `P_image_stack` (environment) [e0dc9ed1cc80], retired by R-0754 (aarch64-linux) / R-0505 (later
+  targets)
   the exact image's stack demand, which the target's checker determines from the image bytes
   (Concrete.ImageTheorem.TargetReference.stackDemand; for aarch64-linux the window of the
   certificate the final-image checker computes from the bytes, when it accepts that certificate), is
@@ -806,7 +721,7 @@ read.
     `Certificate.ImageClaim.proposition`).
   `Concrete.ImageTheorem.TargetReference.stackDemand`: (no docstring)
 
-- `P_stack_provision` (environment) [fbcd271a5431], open on every receipt.
+- `P_stack_provision` (environment) [fbcd271a5431], Continuing environment premise
   the stack mapping at an aarch64-linux image's first instruction (setup_arg_pages' stack_expand,
   clamped by RLIMIT_STACK, grown to the stack pointer's page by create_elf_tables) reaches the
   image's stack demand below the entry stack pointer; it depends on the stack rlimit and the sizes
@@ -824,7 +739,7 @@ read.
     `create_elf_tables`' `find_extend_vma_locked` to the page of the final stack pointer when that
     lies lower.
 
-- `P_launch` (environment) [93189ba57383], open on every receipt.
+- `P_launch` (environment) [93189ba57383], Continuing environment premise
   the OS admits the launch of the exact image.
   Locates: Concrete.ImageTheorem.LaunchReady.
   `Concrete.ImageTheorem.LaunchReady`: The launch conditions: the launch provides the image's stack
@@ -833,7 +748,7 @@ read.
     bound is not a readiness condition: it bounds the demand separately (`ImageStackAdequate`,
     `Certificate.ImageClaim.proposition`).
 
-- `P_live` (environment) [8f676dfbdaba], open on every receipt.
+- `P_live` (environment) [8f676dfbdaba], Continuing environment premise
   the OS schedules the launch and a safe nondiverging execution reaches an observation.
   Locates: Concrete.ImageTheorem.RunReady, Concrete.ImageTheorem.ImagePremises.liveness.
   `Concrete.ImageTheorem.RunReady`: The run conditions: the launch conditions at the image's stack
@@ -843,7 +758,7 @@ read.
     required stderr writes and exit, including progress through short writes. The rendering edge
     specifies which bytes the run observes.
 
-- `P_stderr_exit` (environment) [84cda4b05f5c], open on every receipt.
+- `P_stderr_exit` (environment) [84cda4b05f5c], Continuing environment premise
   the stderrAndExitAvailable conjunct of Concrete.ImageTheorem.RunReady, the selected native models'
   predicate on the exact image and launch environment; separately,
   Concrete.NativeImage.Arm64Run.StderrReady, a page-size-indexed predicate on pairs of aarch64-linux
@@ -866,8 +781,8 @@ read.
     required stderr writes and exit, including progress through short writes. The rendering edge
     specifies which bytes the run observes.
 
-- `P_isa` (environment) [c14d11532d11], open on every receipt; tracked by R-0746 (qualifies its
-  aarch64-linux ISA half P_isa_aarch64 without retiring it).
+- `P_isa` (environment) [c14d11532d11], Continuing environment premise (on aarch64-linux, its ISA
+  half P_isa_aarch64 is qualified, not retired, by R-0746)
   the selected machine model agrees with the target ISA and hardware.
   Locates: Concrete.ImageTheorem.TargetReference.machine.
   `Concrete.ImageTheorem.TargetReference.machine`: The target's machine model; catalog premise
@@ -877,8 +792,7 @@ read.
     only (`Concrete.NativeImage.Arm64ProcessLink.machine`, over `Arm64Svc.Step`); the other targets
     register none.
 
-<<<<<<< HEAD
-- `P_process_fidelity` (environment) [4f8654741ab4], open on every receipt.
+- `P_process_fidelity` (environment) [4f8654741ab4], Continuing environment premise
   the registered process specification admits every behavior the operating system exhibits for the
   exact image and an admitted launch: for aarch64-linux (Concrete.NativeImage.Arm64Process.process),
   Linux loads the image's PT_LOAD rows and builds the initial stack as its loading rule and initial
@@ -890,13 +804,7 @@ read.
   `Concrete.NativeImage.Arm64Process.process`: **The process specification**: the executions of the
     exact file in an environment.
 
-- `P_build_orchestration` (implementation) [b374f1d66fee], open on every receipt; tracked by LP0 /
-  R-0505.
-||||||| 3842900e
-- `P_build_orchestration` (implementation) [69f759880ebc], retired by LP0 / R-0505
-=======
-- `P_build_orchestration` (implementation) [db3d3b3d1a7b], retired by LP0 / R-0505
->>>>>>> origin/main
+- `P_build_orchestration` (implementation) [b374f1d66fee], retired by LP0 / R-0505
   the Lean runner records the actual native invocations and bytes; accepted traces establish the
   exact build handoffs (Concrete.Native.llvm_handoffs, Concrete.Native.lcb_handoffs); every
   child-process start by either pinned CLI, including at startup, dispatches an exact
@@ -931,7 +839,7 @@ read.
   `Concrete.Native.run_spawns_authorized`: Root creation and all steps of a plan share the same
     authorized spawn boundary.
 
-- `P_digest_binding` (implementation) [9834babc539b], open on every receipt.
+- `P_digest_binding` (implementation) [9834babc539b], Continuing artifact identity premise
   digest-based replay and published inventories rely on collision resistance over canonical,
   domain-specific inputs: every evidence check is the fail-closed equation
   Concrete.Evidence.Digest.sha d payload = some recorded, and Concrete.Evidence.Digest.binding
@@ -950,8 +858,8 @@ read.
   `Concrete.Native.check`: Accept a trace of `plan`.
   `Concrete.Native.Trace.inventory`: The `sha256sum` inventory of a run.
 
-- `P_isa_aarch64` (environment) [0cabea131aaa], open on every receipt; tracked by R-0746 (qualifies
-  it without retiring it).
+- `P_isa_aarch64` (environment) [0cabea131aaa], Continuing ISA fidelity premise (qualified, not
+  retired, by R-0746)
   an AArch64 processor running a Linux process at EL0 executes each instruction word in
   Concrete.NativeImage.Arm64Fidelity.inSubset of the reachable forms of the slice-0 aarch64-linux
   corpus census (decided by encoding fields, without the vendored decoder) as the inst rule of
@@ -1035,12 +943,11 @@ read.
     `mprotect`, `munmap`, `mremap`) deduct newly mapped/promoted `Perm.rw` bytes and refund unmapped
     or `PROT_NONE`-demoted `Perm.rw` bytes.
 
-- `P_lean_kernel` (implementation) [dcc36aee873e], open on every receipt.
+- `P_lean_kernel` (implementation) [dcc36aee873e], Continuing proof-checking trust
   the Lean kernel checks the stated theorems correctly.
   Locates: external.
 
-- `P_lean_compiler` (toolchain) [dd12f0c723b1], open on every receipt; tracked by R-0521 / R-0552
-  (artifact correspondence).
+- `P_lean_compiler` (toolchain) [dd12f0c723b1], retired by R-0521 / R-0552 (artifact correspondence)
   the pinned Lean compiler, its C emitter, headers, prebuilt sysroot archives, C compiler and linker
   faithfully build the concrete executable without introducing unmodeled process creation or dynamic
   loading; and the front-end fallback ban's one exception
@@ -1050,16 +957,8 @@ read.
   Concrete.Driver.factChecks_bound and cellChecks_bound prove in bounds.
   Locates: external.
 
-<<<<<<< HEAD
-- `P_lean_runtime` (environment) [b8c75fa6eab8], open on every receipt; tracked by R-0521 / R-0552
-  (artifact correspondence).
-||||||| 3842900e
-- `P_lean_runtime` (environment) [169aa083c268], retired by R-0521 / R-0552 (artifact
+- `P_lean_runtime` (environment) [51f7cf0246a6], retired by R-0521 / R-0552 (artifact
   correspondence)
-=======
-- `P_lean_runtime` (environment) [7c941476d107], retired by R-0521 / R-0552 (artifact
-  correspondence)
->>>>>>> origin/main
   the Lean runtime faithfully runs concrete, including executing IO.Process.output with
   AuthorizedJob.spawnArgs without unmodeled process creation or dynamic loading in startup or
   runtime libraries, the publication filesystem and stream effects in LeanRuntimePublication,
@@ -1086,15 +985,7 @@ read.
     `manifest` and `source`. What stays outside Lean is that the runtime runs these reads as their
     definitions state (`P_lean_runtime`).
 
-<<<<<<< HEAD
-- `P_output_directory_exclusive` (environment) [04ae102a3092], open on every receipt.
-||||||| 3842900e
-- `P_output_directory_exclusive` (environment) [f6c62e71cbd5], retired by Continuing build
-  environment premise
-=======
-- `P_output_directory_exclusive` (environment) [adf7417ea801], retired by Continuing build
-  environment premise
->>>>>>> origin/main
+- `P_output_directory_exclusive` (environment) [89961b55e3be], Continuing build environment premise
   other processes preserve the resolved destination and its ancestor entries from destination
   resolution through rename or cleanup, and likewise the owned stage from acquisition, including
   edits through filesystem aliases.
@@ -1141,13 +1032,7 @@ read.
   `Concrete.Native.buildInto`: Both CLIs select these operations and use the same publication
     transaction.
 
-<<<<<<< HEAD
-- `P_replay_identity` (environment) [1cf5c12bb3a8], open on every receipt.
-||||||| 3842900e
-- `P_replay_identity` (environment) [a44f23733f1f], retired by Continuing replay environment premise
-=======
-- `P_replay_identity` (environment) [572b6b63e443], retired by Continuing replay environment premise
->>>>>>> origin/main
+- `P_replay_identity` (environment) [71d39110a99a], Continuing replay environment premise
   the compiler and specification digests a replay hands the kernel's checked terms
   (Concrete.Evidence.Replay.Environment) are Concrete.Evidence.Digest.sha of the build identity
   bytes of the pinned Concrete library in whose environment the kernel evaluates
@@ -1262,22 +1147,10 @@ E. TESTED only (tests, never proofs)
   sites) is checked by `#guard`, both routes, on the 3731 entries of `buildCorpus`; the kernel
   proves whole-file agreement only on the 139 files of `fragment` (A, `fragment_agrees`). The guard
   and both definitions follow; every landing, CI "Lean build".
-<<<<<<< HEAD
   Live in `ConcreteChecks/IndependentSpec/Compare.lean` [c306b33f9b56]:
-||||||| 3842900e
-  Live in `ConcreteChecks/IndependentSpec/Compare.lean` [8c920ffba9e4]:
-=======
-  Live in `ConcreteChecks/IndependentSpec/Compare.lean` [e83ee7e80e85]:
->>>>>>> origin/main
     #guard ConcreteChecks.IndependentSpec.Compare.acceptedAgree
       ConcreteChecks.IndependentSpec.Compare.buildCorpus
-<<<<<<< HEAD
   `ConcreteChecks.IndependentSpec.Compare.Equivalent` [5f42e4e45d77]: The equivalence the two
-||||||| 3842900e
-  `ConcreteChecks.IndependentSpec.Compare.Equivalent` [5bb60934dd64]: The equivalence the two
-=======
-  `ConcreteChecks.IndependentSpec.Compare.Equivalent` [dc84732cc76f]: The equivalence the two
->>>>>>> origin/main
   semantics should satisfy: on every file and route, both accept with the same exit status, both
   trap at the same `+`, or both refuse with the same decided rule at the same primary offset (and,
   for an unsupported file, the same `required` slice). It is not proved; it is false, and `explain`
@@ -1288,13 +1161,7 @@ E. TESTED only (tests, never proofs)
             (ConcreteChecks.IndependentSpec.Slice0.run route bytes)
             (ConcreteChecks.IndependentSpec.Compare.existing route bytes) =
           ConcreteChecks.IndependentSpec.Compare.Verdict.same
-<<<<<<< HEAD
   `ConcreteChecks.IndependentSpec.Compare.AcceptedEquivalent` [6472f49a07a6]: The weaker statement
-||||||| 3842900e
-  `ConcreteChecks.IndependentSpec.Compare.AcceptedEquivalent` [9b2e5cde3d4a]: The weaker statement
-=======
-  `ConcreteChecks.IndependentSpec.Compare.AcceptedEquivalent` [ae57f5543542]: The weaker statement
->>>>>>> origin/main
   the enumeration supports with no exception: the two sides agree on which files are accepted and on
   the outcome of every accepted file (exit status or trap site).
     Prop :=

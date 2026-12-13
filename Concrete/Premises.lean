@@ -325,12 +325,21 @@ def theorems : List Lean.Name := [
 def Premise.location (p : Premise) : String :=
   "; ".intercalate (p.locations.map Location.render)
 
+private def Premise.imageUse (p : Premise) : Option String := do
+  let key ← external.find? (fun key => (image key).premise.id == p.id)
+  return match (image key).use with
+  | .notNeededForCheckedImage => "not needed for the checked final-image claim"
+  | .dischargedByStackProof _ theoremName =>
+    s!"discharged for proved-stack receipts by {theoremName}"
+  | .residual => "open on image-validated receipts"
+
 /-- The generated row in the stage interface trusted-base table. -/
 def Premise.tableRow (p : Premise) : String :=
-  s!"| `{p.id}` | {p.trust.name} | {p.location} | {p.statement} | {p.statusText} | {p.tracking.getD "—"} |"
+  s!"| `{p.id}` | {p.trust.name} | {p.location} | {p.statement} | {p.disposition} | {p.imageUse.getD "—"} |"
 
 def Premise.line (p : Premise) : String :=
-  s!"premise {p.id} [{p.trust.name}] {p.disposition} :: {p.statement} ({p.location})"
+  let use := p.imageUse.map (fun status => s!" [image receipt: {status}]")
+  s!"premise {p.id} [{p.trust.name}] {p.disposition} :: {p.statement} ({p.location}){use.getD ""}"
 
 /-- The bytes of `runtime-premises.txt`, the receipt a native build writes beside its images. -/
 def runtimeReceipt : String :=
