@@ -9,53 +9,56 @@ On 1ccd0d32 the registered production LLVM emitter accepted a well-formed BIR wi
 exit 0: the trap word `256 + slot` wraps modulo `2 ^ 32`. The registered emit stage now refuses
 any BIR with more than `LCBInput.trapCapacity` sites on LLVM, as it does on LCB.
 
-* `wrap_refused`: the BIR shape of the audit's counterexample, for every site count above the
-  capacity, is refused by the production bundle's emit stage with the capacity refusal. On
-  1ccd0d32 this statement is false (the stage returned `.ok`).
-* `small_emits`: the same shape with one site still emits.
+Both controls take their BIR from the producer: the registered unchecked LLVM route on
+`tests/slice0/overflow.con` (`Driver.carriers`, the kernel evaluating it with the parser run from
+the certified sparse engine), whose `200 + 100` lowers to one overflow trap site.
 
-The sites are `Array.replicate n entry` for a symbolic `n`, so no array of that size is built.
+* `small_emits`: that BIR has one site, and the production bundle's emit stage accepts it.
+* `wrap_refused`: that BIR with its sites replaced by `n` copies of any site, for every `n` above
+  the capacity, is refused by the same emit stage with the capacity refusal. Only the site count
+  changes, and it is symbolic, so no array of that size is built.
 -/
 
 namespace ConcreteChecks.LLVMTrapCapacity
 
 open Concrete Concrete.Interfaces
-open ConcreteSpec.Core ConcreteSpec.Core.SourcePathSpan ConcreteSpec.StageInterface
+open ConcreteSpec.StageInterface
 
-private abbrev low : LoweringLanguage (sliceLanguage slice0).operands.Ty := sliceLoweringLanguage slice0
 private abbrev prof : Profile := ⟨.llvm, .x86_64Linux, 1024, 8388608, 64000000⟩
 
-private def mainFn : FnId := ⟨⟨⟨⟨"p"⟩, ⟨⟨"0"⟩⟩⟩, [⟨"main"⟩], by decide⟩, ⟨"main"⟩⟩
+/-- `tests/slice0/overflow.con`, byte for byte. -/
+def overflowText : String := "fn main() -> u8 { return 200 + 100; }\n"
 
-private def project : Project := Project.singleton mainSourcePath (SourceText.ofBytes [97])
+@[irreducible] def overflowInput : Stages.Input :=
+  (Stages.Input.load "tests/slice0/overflow.con" overflowText.toUTF8).toOption.get (by decide +kernel)
 
-private def entry : TrapEntry :=
-  ⟨.overflow, ⟨⟨0⟩, ⟨⟨0⟩, 0, 1, 1, 1⟩, ⟨.function mainFn, ⟨[]⟩⟩⟩⟩
+/-- The registered unchecked LLVM run of `overflow.con` gives carriers whose BIR has one trap site,
+and the registered emit stage accepts that BIR. -/
+theorem small_emits :
+    ∃ c, Driver.carriers (Driver.production prof) .unchecked overflowInput.stageSource = .ok c ∧
+      c.bir.sites.size = 1 ∧ ((registry (Driver.production prof)).emit.run c.bir).toBool = true := by
+  have evaluated : Driver.KernelEval.carriersTest (Driver.production prof) .unchecked
+      overflowInput.stageSource (fun c => c.bir.sites.size == 1 &&
+        ((registry (Driver.production prof)).emit.run c.bir).toBool) = true := by
+    unfold overflowInput; decide +kernel
+  obtain ⟨c, ran, test⟩ := Driver.KernelEval.carriers_of_test evaluated
+  rw [Bool.and_eq_true, beq_iff_eq] at test
+  exact ⟨c, ran, test.1, test.2⟩
 
-/-- One block that traps at `slot`, with `n` copies of one trap site. -/
-private def trapBIR (slot : Nat) (n : Nat) : BIR low prof :=
-  { project
-    entry := mainFn
-    signatures := [(mainFn, ⟨[], some (.scalar (.int .u8))⟩)]
-    functions := [(mainFn, [], ⟨⟨0⟩, #[⟨⟨0⟩, [], [], .trap ⟨slot⟩, []⟩]⟩)]
-    layouts := []
-    sites := Array.replicate n entry
-    mutableLocals := []
-    declarations := [] }
-
-/-- Above the capacity the registered emit stage refuses, whatever the site count. -/
-theorem wrap_refused (n : Nat) (above : LCBInput.trapCapacity < n) :
-    (registry (Driver.production prof)).emit.run (trapBIR (2 ^ 32 - 256) n) =
-      .error (.resource (LCBInput.trapCapacityRefusal n)) := by
-  have size : (trapBIR (2 ^ 32 - 256) n).sites.size = n := Array.size_replicate
+/-- Above the capacity the registered emit stage refuses that BIR, whatever its sites and their
+number. -/
+theorem wrap_refused :
+    ∃ c, Driver.carriers (Driver.production prof) .unchecked overflowInput.stageSource = .ok c ∧
+      ∀ (site : TrapEntry) (n : Nat), LCBInput.trapCapacity < n →
+        (registry (Driver.production prof)).emit.run { c.bir with sites := Array.replicate n site } =
+          .error (.resource (LCBInput.trapCapacityRefusal n)) := by
+  obtain ⟨c, ran, -⟩ := small_emits
+  refine ⟨c, ran, fun site n above => ?_⟩
+  let mutated : BIR _ prof := { c.bir with sites := Array.replicate n site }
+  have size : mutated.sites.size = n := Array.size_replicate
   have refused := Backend.ValidateEmit.emitGuarded_llvm_capacity (language := sliceLanguage slice0)
-    (Driver.production prof).emit (trapBIR (2 ^ 32 - 256) n) (size ▸ above)
+    (Driver.production prof).emit mutated (by rw [size]; exact above)
   rw [size] at refused
   exact refused
-
-/-- Within the capacity the same shape emits. -/
-theorem small_emits :
-    ((registry (Driver.production prof)).emit.run (trapBIR 0 1)).toBool = true := by
-  decide +kernel
 
 end ConcreteChecks.LLVMTrapCapacity
