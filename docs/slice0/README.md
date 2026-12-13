@@ -241,8 +241,9 @@ declarations match Lean's environment.
 - `P_launch`, `P_image_stack` and `P_live` cover launch admission, stack
   availability and scheduling, and a fourth environment premise covers stderr and exit.
   `P_stack_provision` covers the stack Linux provisions before an aarch64-linux image's
-  first instruction, which depends on the stack rlimit and the argument sizes; a checked
-  image's proved stack bound never discharges it.
+  first instruction, which depends on the stack rlimit and the argument sizes;
+  `ImageClaim.checkedStackAdequate` concludes only `P_image_stack`'s proposition
+  `ImageStackAdequate` from a checked proved-stack claim.
   The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.
   Real OS fidelity remains an open assumption. On macOS, the release must name
   `dyld` and `libSystem` fidelity explicitly.
