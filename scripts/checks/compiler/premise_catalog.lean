@@ -1054,7 +1054,7 @@ private def isProposition (n : Name) : MetaM Bool := do
     | _ => return false
 
 /-- The status check: per premise and receipt kind (in `ReceiptKind.all` order), the status the
-catalog gives (`statuses`) is what the contracts' conjuncts give (`uses`). One message per premise
+catalog gives (`statuses`) is what the registered theorems give (`uses`). One message per premise
 and kind that disagrees, then one per malformed retirement. -/
 private def statusFailures (roadmap : String) (env : Environment)
     (uses : ReceiptKind → List TheoremUse) (premises : List (Premise × List Status)) : List String :=
@@ -1300,20 +1300,19 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
     (setStatus "P_image_stack" .provedStack (.discharged ``Nat.zero_le)) "P_image_stack" .provedStack
   expectOne "P_image_stack not needed on proved-stack receipts, where the stack theorem discharges it"
     (setStatus "P_image_stack" .provedStack .notNeeded) "P_image_stack" .provedStack
-  -- `P_loader` retired where a conjunct takes it (driver-attested: `Slice0LCBImage`, proved by
-  -- `registered_lcb_image`, takes `ImagePremises`); `P_isa`, which no Lean proposition states,
-  -- retired on any kind.
+  -- `P_loader` retired where a registered theorem takes it (driver-attested: `registered_lcb_image`
+  -- takes `ImagePremises`); `P_isa`, which no Lean proposition states, retired on any kind.
   expectOne "P_loader retired on driver-attested receipts"
     (setStatus "P_loader" .driverAttested (.retired "R-0754")) "P_loader" .driverAttested
   for kind in ReceiptKind.all do
     expectOne s!"P_isa retired on {kind.name} receipts" (setStatus "P_isa" kind (.retired "R-0746")) "P_isa" kind
   expectOne "P_lcb_native not needed on driver-attested receipts"
     (setStatus "P_lcb_native" .driverAttested .notNeeded) "P_lcb_native" .driverAttested
-  -- Premises no conjunct of the kind's contract takes may be retired by an existing row: `P_linker`
+  -- Premises no registered theorem of the kind takes may be retired by an existing row: `P_linker`
   -- and `P_loader` on image-validated receipts. A row with prose, or without a roadmap entry, fails.
   for (id, kind) in [("P_linker", ReceiptKind.provedStack), ("P_loader", .conditionalStack)] do
     unless (statusFailures roadmap env uses (setStatus id kind (.retired "R-0754"))).isEmpty do
-      throwError "status control: retiring {id} on {kind.name} receipts, which no conjunct of that kind's contract takes, was refused"
+      throwError "status control: retiring {id} on {kind.name} receipts, which no registered theorem of that kind takes, was refused"
   for row in ["R-0754 (aarch64-linux)", "R-0000"] do
     let retired := catalog.map fun (p, statuses) =>
       if p.id == "P_linker" then ({ p with retired := [(.provedStack, row)] }, statuses) else (p, statuses)
