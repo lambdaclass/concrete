@@ -1549,7 +1549,7 @@ def control (system recordPath : String) (journal : FilePath) : IO UInt32 := do
     (Record.parse (text.replace versionLine s!"\"version\": {recordVersion + 1},\n \"version\": {recordVersion}"))
     "not the canonical encoding"
   -- Whole-record controls: each re-encoded (so its findings are its own) and changing one thing.
-  let some (path, some hash) := (r.derivations.find? (fun d => d.outputs.all (·.2.isSome))).map (·.outputs[0]!)
+  let some (path, some _) := (r.derivations.find? (fun d => d.outputs.all (·.2.isSome))).map (·.outputs[0]!)
     | throw (IO.userError "control: the record has no valid output")
   let some elsewhere := r.derivations.find? (·.outputs.all (·.1 != path))
     | throw (IO.userError "control: the record has one derivation")
@@ -1637,11 +1637,21 @@ def control (system recordPath : String) (journal : FilePath) : IO UInt32 := do
   for n in r.nondeterminism do
     ensure (base.any fun f => has f n.output && has f "not fixed")
       s!"control: the listed nondeterministic output {n.output} is not a finding"
-  let changed := { other with derivations := other.derivations.map fun (d : Entry) =>
-    { d with outputs := d.outputs.map fun (p, h) => if p == path then (p, some (otherNarHash 'B')) else (p, h) } }
-  let found ← IO.ofExcept (qualifyPair e text changed.text)
+  let withHash (p : String) (h : String) := { other with derivations := other.derivations.map fun (d : Entry) =>
+    { d with outputs := d.outputs.map fun (q, g) => if q == p then (q, some h) else (q, g) } }
+  -- An input of a credited rebuild with other bytes on the second host, its digests unchanged: the
+  -- rebuild was not made against what that record holds, so the record is refused.
+  let some inputOutput := (e.closure.find? (·.drv == checked.drv)).bind fun d =>
+      (d.inputs[0]?).bind fun i => (e.closure.find? (·.drv == i)).bind (·.outputs[0]?)
+    | throw (IO.userError s!"control: {checked.drv} has no input derivation")
+  refusedWith "an input of a credited rebuild with other bytes" (qualifyPair e text (withHash inputOutput (otherNarHash 'F')).text)
+    s!"{checked.drv}: the credited rebuild was made against input closure"
+  -- The toolchain's own output, below no other derivation, with other bytes on the second host.
+  let some (top, some topHash) := (r.derivations.find? (·.drv == e.toolchain)).bind (·.outputs[0]?)
+    | throw (IO.userError "control: the toolchain output is not valid")
+  let found ← IO.ofExcept (qualifyPair e text (withHash top (otherNarHash 'B')).text)
   let extra := found.filter (!base.contains ·)
-  ensure (extra.any (· == s!"NAR hash differs across hosts: {path}: {hash} vs {otherNarHash 'B'}"))
+  ensure (extra.any (· == s!"NAR hash differs across hosts: {top}: {topHash} vs {otherNarHash 'B'}"))
     s!"control: one changed NAR hash produced {extra}"
   let cachedPackage := { other with trees := other.trees.map fun (t : Tree) =>
     if t.label == "package" then { t with cached := { t.cached with narHash := some (otherNarHash 'E') } } else t }
