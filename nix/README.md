@@ -228,8 +228,10 @@ outside any Nix build, from a clean checkout; it evaluates the flake at the chec
     closure's NAR hash when its path is in the closure; a corpus side present exactly when that
     side's package has `bin/concrete`, with its `exit`, `stdout` and `stderr`; each committed-image
     comparison's built digests equal to its corpus entry's (`<system>/<program>-<backend>.exe` is
-    `corpus/<program>/out/<backend>.exe`); and a checked derivation with its time and input
-    closure digest.
+    `corpus/<program>/out/<backend>.exe`, the program and the backend each a non-empty run of
+    letters, digits and `_`, by the one parser (`imageName`) that also reads the committed image
+    directory, where any other `.exe` name stops `record`, `compare` and `control`); and a checked
+    derivation with its time and input closure digest.
   - Coverage (against the checkout): the same tree, system and toolchain derivation; exactly the
     derivations of the closure with their output paths and fixed-output flags; exactly its plain
     inputs; exactly the seed paths the graph names; for each credited rebuild, the input closure
@@ -242,21 +244,31 @@ outside any Nix build, from a clean checkout; it evaluates the flake at the chec
     inventory differences, every output whose NAR hash differs, different plain inputs, seeds or
     binary inputs, and every tree side and artifact digest that differs across the hosts. Exit 0
     only when there are none.
-  - Exact entries (against what the comparing host lists itself, `Expected.observe` and
-    `Record.listed`). The manifest only shows that a record agrees with itself: a collection that
-    drops a file before hashing writes a record whose manifests match. So `compare` lists every
-    compared store output its own store holds, from the store path (each entry as `record` lists
-    one), with the NAR hash computed from its bytes, and runs each such package's `bin/concrete`
-    on every corpus program. A tree side whose output (for a corpus side, whose package side) has
-    a recorded NAR hash this store holds that path with must have exactly the entries listed here
-    (no entry missing, none extra, every value equal); otherwise the record is refused. A side
-    this store does not hold with the recorded NAR hash is not listed: a finding (`... is not
-    listed here`), never a pass, so `compare` exits 0 only when every side was listed here. A side
-    of the other host is unlisted when this store lacks the path or holds other bytes for it; the
-    latter is also a cross-host finding (its NAR hash differs). A corpus result the CLI gives
-    differently on the comparing host refuses the record as well, with the differing entries
-    named. The workflow runs `compare` with the first runner's labels; on a machine that holds
-    none of the outputs, every side is such a finding.
+  - Exact entries (against Nix's listing on the comparing host: `Expected.observe`, `narListing`
+    and `Record.listed`). The manifest only shows that a record agrees with itself, and a listing
+    taken by `record`'s own collector (`treeDigests`) would agree with whatever that collector
+    wrote: a collector that skips a file skips it on both sides. So what a tree holds comes from
+    Nix. `compare` runs `nix-store --dump` on every compared store output its own store holds and
+    reads that NAR with a separate reader (`Nar.entries`, which shares no code with `treeDigests`).
+    The reader lists each regular file with the SHA-256 of the contents the NAR holds and each
+    symbolic link with its target. The NAR hash is computed from the same bytes, so the listing is
+    the one the recorded NAR hash names. `compare` also runs each such package's `bin/concrete` on
+    every corpus program and lists each `out` directory the same way.
+    The reader refuses anything but one NAR as Nix writes it: a length past the end, nonzero
+    padding, an unknown tag, a name that is empty, `.`, `..`, holds `/` or NUL or is not UTF-8,
+    names out of strictly ascending order, or bytes after the root. Directories are not entries,
+    so the listing does not compare an empty directory or the executable bit. For a store output
+    the NAR hash covers both; for an `out` directory neither is compared.
+    A tree side whose output (for a corpus side, whose package side) has a recorded NAR hash that
+    this store's NAR of that path has must have exactly the entries listed here (no entry missing,
+    none extra, every value equal); otherwise the record is refused. A side this store does not
+    hold with the recorded NAR hash is not listed: a finding (`... is not listed here`), never a
+    pass, so `compare` exits 0 only when every side was listed here. A side of the other host is
+    unlisted when this store lacks the path or holds other bytes for it; the latter is also a
+    cross-host finding (its NAR hash differs). A corpus result the CLI gives differently on the
+    comparing host refuses the record as well, with the differing entries named. The workflow runs
+    `compare` with the first runner's labels; on a machine that holds none of the outputs, every
+    side is such a finding.
 - `control SYSTEM RECORD.json [--journal DIR]`, in a clean checkout of the record's tree:
   - Substituter probe: `legacyPackages.<system>.toolchainControls.substituter-probe` (GNU hello,
     which cache.nixos.org serves) is removed from the store and realised through `record`'s own
@@ -285,7 +297,13 @@ outside any Nix build, from a clean checkout; it evaluates the flake at the chec
     (with that listing) refuses, with the manifests recomputed, a record without one `fixtures`
     entry, without one other `out` file of that corpus program, and without that image together
     with its image digests (each by the listing), and a store without the from-source package
-    makes its side and its corpus sides a finding on both hosts. `compare`'s route also refuses two
+    makes its side and its corpus sides a finding on both hosts. Codex's round-4 probe, a
+    regression of `record`'s collector that skips `.trace` files, is injected into `record`'s own
+    collection (`collectTrees`) for the copy under another machine identity: the record it collects
+    differs from the real one by exactly the `.trace` entries, decodes and covers the checkout, and
+    a listing taken by that same collector (the design before round 5) accepts it; `compare`'s route
+    refuses it, with exactly one refusal per side of each tree holding a skipped entry, naming
+    those entries as missing. `compare`'s route also refuses two
     version-1 records with empty arrays and a bogus toolchain (and the same at the current
     version), a record missing one derivation, one plain input, one committed image, one seed path
     or one tree with its entries, a record of another tree, a record naming another cached package
