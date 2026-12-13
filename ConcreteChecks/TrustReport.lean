@@ -37,9 +37,10 @@ Where each part comes from:
   and the proposition fields of its arguments are read from that expansion; its text is the first
   paragraph of its docstring; its axioms are collected from its proof term.
 * **Assumed.** Exactly the catalog `Concrete.Premises.all`: each premise's id, trust class, the
-  status `Concrete.Premises.assumed` (the report claims no retirement, discharge or exemption of a
-  premise; check 2 refuses one), its catalog statement verbatim, and the docstrings of the declarations it locates
-  and of the structure fields their definitions read.
+  status `Concrete.Premises.assumed` (the report claims no retirement or exemption of a premise, and
+  discharges only through the proved discharge theorems above; check 2 refuses other status words),
+  its catalog statement verbatim, and the docstrings of the declarations it locates and of the
+  structure fields their definitions read.
 * **Fingerprints.** Every claim, premise, named definition and reported `#guard` carries a
   fingerprint (`fingerprint`): a hash over the cone of declarations its roots reach, each
   declaration's type, its body (function and proposition definitions alike) and its constructors'
