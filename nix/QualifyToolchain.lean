@@ -483,12 +483,16 @@ structure Artifact where
   fromSource : Option String
   deriving Inhabited, BEq
 
+/-- The artifact name of the entry `rel` of the tree `label`: the tree itself for an output that is
+one file (`rel` empty). -/
+def entryName (label rel : String) : String := if rel.isEmpty then label else label ++ "/" ++ rel
+
 /-- The entries of two trees by name. -/
 private def pairTrees (label : String) (cached fromSource : Array (String × String)) : Array Artifact :=
   let names := sorted (cached.map (·.1) ++ fromSource.map (·.1)).toList.eraseDups.toArray
   names.map fun n =>
     let look (t : Array (String × String)) := (t.find? (·.1 == n)).map (·.2)
-    { name := if n.isEmpty then label else label ++ "/" ++ n
+    { name := entryName label n
       cached := look cached
       fromSource := look fromSource }
 
@@ -524,6 +528,15 @@ def outputLabels : Array String := #["package", "fixtures", "policy-check"]
 
 /-- The entries every present corpus side has, besides the files its `out` directory holds. -/
 def corpusFacts : Array String := #["exit", "stdout", "stderr"]
+
+/-- The corpus entry of the committed image `<system>/<program>-<backend>.exe`: the
+`out/<backend>.exe` the CLI built for that program. -/
+def goldenEntry (system image : String) : Option String := do
+  let rest ← (image.dropPrefix? (system ++ "/")).map (·.toString)
+  let base ← (rest.dropSuffix? ".exe").map (·.toString)
+  let [program, backend] := base.splitOn "-" | none
+  guard (!program.isEmpty && !backend.isEmpty)
+  return s!"corpus/{program}/out/{backend}.exe"
 
 /-- A committed image compared with the image each CLI built. -/
 structure Golden where
@@ -805,9 +818,11 @@ def sides : Array (String × (Tree → Side) × (Artifact → Option String)) :=
 path; each seed entry an output of its fixed-output derivation with that output's hash; each binary
 input a fixed-output output or a plain input; every artifact in exactly one tree, with a value of
 its kind and no empty one; each tree side's manifest equal to its entries'; a store-output side
-valid exactly when its entries exist, with the closure's NAR hash for a path of the closure; and a
-corpus side present exactly when that side's package has `bin/concrete`, with its exit status,
-stdout and stderr. -/
+valid exactly when its entries exist, with the closure's NAR hash for a path of the closure; a
+corpus side present exactly when that side's package has `bin/concrete`, with its exit status and
+the SHA-256 digests of its stdout and stderr; and each committed-image comparison's built digests
+those of the image's corpus entry (`goldenEntry`). Which entries a tree holds is not decided here:
+`Record.listed` compares them with what the comparing host lists itself. -/
 private def Record.wellFormed (r : Record) : Except String Unit := do
   let mut hashes : Std.HashMap String (Option String) := {}
   for e in r.derivations do
@@ -835,7 +850,12 @@ private def Record.wellFormed (r : Record) : Except String Unit := do
     let rel := (a.name.drop (t.label.length + 1)).toString
     require (!corpus || corpusFacts.contains rel || rel.startsWith "out/")
       s!"artifact {a.name} is not a CLI result"
-    let valid (v : String) := if corpus && rel == "exit" then isExitStatus v else isEntryValue v
+    -- The exit status is a number and the output streams are SHA-256 digests (`cliBuild`); every
+    -- other entry is a `treeDigests` value.
+    let valid (v : String) :=
+      if corpus && rel == "exit" then isExitStatus v
+      else if corpus && (rel == "stdout" || rel == "stderr") then validDigest v
+      else isEntryValue v
     require (a.cached.all valid && a.fromSource.all valid) s!"artifact {a.name}: malformed value"
   let cli (side : Artifact → Option String) :=
     r.artifacts.any fun a => a.name == "package/bin/concrete" && (side a).isSome
@@ -864,6 +884,12 @@ private def Record.wellFormed (r : Record) : Except String Unit := do
           for f in corpusFacts do
             require (r.artifacts.any fun a => a.name == s!"{t.label}/{f}" && (entry a).isSome)
               s!"{t.label}: no {name} {f}"
+  for g in r.goldens do
+    let some entry := goldenEntry r.system g.image | throw s!"{g.image}: not an image of {r.system}"
+    let found := r.artifacts.find? (·.name == entry)
+    for (name, _, side) in sides do
+      require (found.bind side == if name == "cached" then g.cached else g.fromSource)
+        s!"{g.image}: the {name} image digest is not {entry}'s"
 
 /-- Strict decoding: the exact fields, this format and version, well-formed store paths, hashes and
 commits, no duplicates, a fixed-output derivation never checked and a checked one with its time and
@@ -1106,17 +1132,6 @@ def compare (a b : Record) : Except String (Array String) := do
         out := out.push s!"{side} artifact differs across hosts: {n}: {absent dx} vs {absent dy}"
   return out
 
-/-- The qualification of two records' texts against the checkout: each parsed strictly and refused
-unless it covers what the checkout determines, then the cross-host findings with each host's
-inventory findings. The one route `compare` and its controls take. -/
-def qualifyPair (e : Expected) (first second : String) : Except String (Array String) := do
-  let a ← (Record.parse first).mapError (s!"first record: " ++ ·)
-  let b ← (Record.parse second).mapError (s!"second record: " ++ ·)
-  let gaps := (e.gaps a).map (s!"first record: " ++ ·) ++ (e.gaps b).map (s!"second record: " ++ ·)
-  require gaps.isEmpty s!"records do not cover the checkout:\n{"\n".intercalate gaps.toList}"
-  let inventory := (e.inventoryFindings a).map (s!"first host: " ++ ·) ++
-    (e.inventoryFindings b).map (s!"second host: " ++ ·)
-  return inventory ++ (← compare a b)
 /-! ## Recording on this host -/
 
 /-- The flake at the checked-out commit, which must have no uncommitted changes to tracked files. -/
@@ -1236,6 +1251,82 @@ private def cliBuild (cli : FilePath) (source work : FilePath) : IO CliRun := do
   let some se := hexDigest out.stderr.toUTF8 | throw (IO.userError "digest")
   return ⟨out.exitCode, so, se, files⟩
 
+/-- A CLI run's entries in its program's tree: the exit status, the SHA-256 of standard output and
+error, and each file of the `out` directory. The one assembly `record` and `Expected.observe` use. -/
+def CliRun.facts (r : CliRun) : Array (String × String) :=
+  #[("exit", toString r.status), ("stdout", r.stdout), ("stderr", r.stderr)] ++
+    r.files.map fun (n, d) => ("out/" ++ n, d)
+
+/-! ## What this host lists itself
+
+A record's entries are what its host's collection wrote, and its manifests are computed from them,
+so a collection that drops a file before hashing writes a record that agrees with itself. What a
+tree must hold comes from here instead: the comparing host lists each compared store output it
+holds with the recorded NAR hash from the store path itself, and runs that package's `concrete` on
+the corpus. -/
+
+/-- A compared store output this host holds: the NAR hash of its bytes (computed here, not read
+from the store's database), its entries as `treeDigests` lists them, and, for a package with
+`bin/concrete`, that CLI's corpus results here, by program. -/
+structure Held where
+  path : String
+  narHash : String
+  entries : Array (String × String)
+  corpus : Array (String × Array (String × String))
+
+/-- The compared store outputs the checkout determines that are valid in this host's store, with
+the corpus run in `work`. -/
+def Expected.observe (e : Expected) (work : FilePath) : IO (Array Held) := do
+  let repoDir ← IO.currentDir
+  let paths := (e.outputs.flatMap fun (_, c, f) => #[c, f]).toList.eraseDups.toArray
+  let packages := (e.outputs.filter (·.1 == "package")).flatMap fun (_, c, f) => #[c, f]
+  let invalid ← invalidPaths paths
+  (paths.filter (!invalid.contains ·)).mapM fun (p : String) => do
+    let entries ← treeDigests (FilePath.mk p)
+    let corpus : Array (String × Array (String × String)) ←
+      if packages.contains p && entries.any (·.1 == "bin/concrete") then
+        e.programs.mapM fun (program : String) => do
+          let source := repoDir / "tests/slice0" / (program ++ ".con")
+          return (program, (← cliBuild (FilePath.mk p / "bin/concrete") source (work / program)).facts)
+      else pure #[]
+    return { path := p, narHash := ← narHashOf p, entries, corpus }
+
+/-- Each tree side of `r` against what this host holds (`held`). A store-output side, or a corpus
+side whose package side, has a recorded NAR hash this host holds that path with: its entries must
+be exactly the ones listed here (the output's files, or that CLI's results; none when the package
+has no `bin/concrete`), and any other set refuses the record (the first array). A side this host
+does not hold with that NAR hash is not listed here: a finding (the second array), never a pass. A
+side without a NAR hash has no entries (`Record.wellFormed`) and is already a finding. -/
+def Record.listed (r : Record) (held : Array Held) : Array String × Array String := Id.run do
+  let mut refusals := #[]
+  let mut unlisted := #[]
+  let package := (r.trees.find? (·.label == "package")).getD default
+  for t in r.trees do
+    let program := (t.label.dropPrefix? "corpus/").map (·.toString)
+    for (name, side, entry) in sides do
+      let store := side (if program.isSome then package else t)
+      let some p := store.path | continue
+      let some h := store.narHash | continue
+      let some x := held.find? (·.path == p)
+        | unlisted := unlisted.push s!"{t.label}: the {name} side is not listed here: {p} is not valid in this store"; continue
+      unless x.narHash == h do
+        unlisted := unlisted.push s!"{t.label}: the {name} side is not listed here: this store's {p} has NAR hash {x.narHash}, the record {h}"
+        continue
+      let (source, listed) : String × Array (String × String) := match program with
+        | none => (p, x.entries)
+        | some prog => (s!"{p}/bin/concrete build {prog}.con",
+            if x.entries.any (·.1 == "bin/concrete") then ((x.corpus.find? (·.1 == prog)).map (·.2)).getD #[] else #[])
+      let expected := listed.map fun (n, v) => (entryName t.label n, v)
+      let recorded := r.artifacts.filterMap fun (a : Artifact) =>
+        if underLabel t.label a.name then (entry a).map (a.name, ·) else none
+      let names (xs : Array (String × String)) := xs.map (·.1)
+      let missing := (names expected).filter (!(names recorded).contains ·)
+      let extra := (names recorded).filter (!(names expected).contains ·)
+      let other := (recorded.filter fun (n, v) => expected.any fun (m, w) => m == n && w != v).map (·.1)
+      unless missing.isEmpty && extra.isEmpty && other.isEmpty do
+        refusals := refusals.push s!"{t.label}: the {name} entries are not what {source} lists here: missing {missing}, extra {extra}, other values {other}"
+  return (refusals, unlisted)
+
 /-- An invocation's name in the journal: its start time and process id. -/
 private def invocationName : IO String := do
   let t := trimmed (← stdoutOf "date" #["-u", "+%Y%m%dT%H%M%SZ"])
@@ -1273,6 +1364,21 @@ def Record.withManifests (r : Record) : Record :=
   { r with trees := r.trees.map fun (t : Tree) =>
       let fill (s : Side) entry := treeSide t.label s.path s.narHash s.manifest.isSome entry r.artifacts
       { t with cached := fill t.cached Artifact.cached, fromSource := fill t.fromSource Artifact.fromSource } }
+
+/-- The qualification of two records' texts against the checkout and what this host holds
+(`held`, `Expected.observe`): each parsed strictly and refused unless it covers what the checkout
+determines and its tree sides have exactly the entries listed here, then the cross-host findings
+with each host's inventory findings and the sides not listed here. The one route `compare` and its
+controls take. -/
+def qualifyPair (e : Expected) (held : Array Held) (first second : String) : Except String (Array String) := do
+  let a ← (Record.parse first).mapError (s!"first record: " ++ ·)
+  let b ← (Record.parse second).mapError (s!"second record: " ++ ·)
+  let (la, lb) := (a.listed held, b.listed held)
+  let gaps := (e.gaps a ++ la.1).map (s!"first record: " ++ ·) ++ (e.gaps b ++ lb.1).map (s!"second record: " ++ ·)
+  require gaps.isEmpty s!"records do not cover the checkout:\n{"\n".intercalate gaps.toList}"
+  let host (label : String) (r : Record) (unlisted : Array String) :=
+    (e.inventoryFindings r ++ unlisted).map (s!"{label}: " ++ ·)
+  return host "first host" a la.2 ++ host "second host" b lb.2 ++ (← compare a b)
 
 def record (o : Options) : IO UInt32 := do
   let started ← utcNow
@@ -1350,10 +1456,7 @@ def record (o : Options) : IO UInt32 := do
       else pure none
     let c ← side cachedOut Artifact.cached
     let f ← side fromSourceOut Artifact.fromSource
-    let facts (r : Option CliRun) : Array (String × String) := match r with
-      | some r => #[("exit", toString r.status), ("stdout", r.stdout), ("stderr", r.stderr)] ++
-          r.files.map fun (n, d) => ("out/" ++ n, d)
-      | none => #[]
+    let facts (r : Option CliRun) : Array (String × String) := (r.map (·.facts)).getD #[]
     let label := s!"corpus/{program}"
     artifacts := artifacts ++ pairTrees label (facts c) (facts f)
     trees := trees.push { label, cached := treeSide label none none c.isSome Artifact.cached artifacts
@@ -1378,16 +1481,19 @@ def record (o : Options) : IO UInt32 := do
   let decodes := match Record.parse r.text with
     | .ok _ => #[]
     | .error err => #[s!"the record does not decode: {err}"]
-  let gaps := decodes ++ e.gaps r
-  let inventory := e.inventoryFindings r
+  -- The entries the record holds against the ones this host lists itself (`Record.listed`), as
+  -- `compare` checks them.
+  let (refused, unlisted) := r.listed (← e.observe (o.journal / "observed"))
+  let gaps := decodes ++ e.gaps r ++ refused
+  let findings := r.findings ++ e.inventoryFindings r ++ unlisted
   for s in r.seed do IO.println s!"seed: {s.path} {absent s.narHash}"
   for (p, n) in r.binaries do IO.println s!"binary input: {p} ({n} files)"
   for g in gaps do IO.println s!"GAP: {g}"
-  for f in r.findings ++ inventory do IO.println s!"FINDING: {f}"
+  for f in findings do IO.println s!"FINDING: {f}"
   for i in r.incomplete do IO.println s!"INCOMPLETE: {i}"
-  IO.println s!"record {o.out}: {gaps.size} gaps, {r.findings.size + inventory.size} findings, {r.incomplete.size} incomplete"
+  IO.println s!"record {o.out}: {gaps.size} gaps, {findings.size} findings, {r.incomplete.size} incomplete"
   return if !gaps.isEmpty then 3 else if !r.incomplete.isEmpty then 2
-    else if !(r.findings ++ inventory).isEmpty then 1 else 0
+    else if !findings.isEmpty then 1 else 0
 
 /-! ## Controls -/
 
@@ -1511,6 +1617,73 @@ private def plantControl (e : Expected) (host : String) (journal : FilePath) (r 
       rebuilt.all fun (p, h) => reread.findings.any fun f => has f p && has f h)
     s!"control: the planted difference is not a finding of the record: {reread.findings}"
 
+/-- The exact-coverage controls, through `qualifyPair` with what this host holds (`held`): an entry
+dropped during collection on both sides with the manifests recomputed, so that the record agrees
+with itself, is refused by the listing taken here; a side this host does not hold is a finding.
+`other` is the real record `r` (text `text`) under a second host's identity, `base` their findings. -/
+private def listingControl (e : Expected) (held : Array Held) (r other : Record) (text : String)
+    (base : Array String) : IO Unit := do
+  let some golden := r.goldens[0]? | throw (IO.userError "control: the record compares no image")
+  let some image := goldenEntry r.system golden.image | throw (IO.userError s!"control: {golden.image}")
+  let dropped (name : String) := { other with artifacts := other.artifacts.filter (·.name != name) }.withManifests
+  let some file := r.artifacts.find? fun a => underLabel "fixtures" a.name && a.cached.isSome
+    | throw (IO.userError "control: the record has no fixtures entry")
+  refusedWith s!"a record without {file.name}, manifests recomputed" (qualifyPair e held text (dropped file.name).text)
+    s!"second record: fixtures: the cached entries are not what"
+  let label := "/".intercalate ((image.splitOn "/").take 2)
+  let some result := r.artifacts.find? fun a =>
+      underLabel label a.name && a.name != image && has a.name "/out/" && a.cached.isSome
+    | throw (IO.userError s!"control: {label} has no other out entry")
+  refusedWith s!"a record without {result.name}, manifests recomputed" (qualifyPair e held text (dropped result.name).text)
+    s!"second record: {label}: the cached entries are not what"
+  -- The image dropped with its committed-image digests too, so that only the listing sees it.
+  let noImage := { dropped image with goldens := other.goldens.map fun (g : Golden) =>
+    if g.image == golden.image then { g with cached := none, fromSource := none } else g }
+  refusedWith s!"a record without {image} or its image digests" (qualifyPair e held text noImage.text)
+    s!"second record: {label}: the cached entries are not what"
+  -- A host that does not hold an output lists nothing of it: a finding, never a pass.
+  let some (_, _, fromSourcePackage) := e.outputs.find? (·.1 == "package")
+    | throw (IO.userError "control: no package output")
+  ensure (!base.any (has · "is not listed here")) s!"control: this host does not list the record's own outputs: {base}"
+  let unheld ← IO.ofExcept (qualifyPair e (held.filter (·.path != fromSourcePackage)) text other.text)
+  for host in ["first host", "second host"] do
+    for t in ["package", label] do
+      ensure (unheld.any (· == s!"{host}: {t}: the fromSource side is not listed here: {fromSourcePackage} is not valid in this store"))
+        s!"control: {host}'s {t} from-source side not held here is not a finding: {unheld}"
+  IO.println "listing controls passed"
+
+/-- The comparison controls, through `qualifyPair` with what this host holds (`held`): `other` is the
+real record `r` (text `text`) under a second host's identity, `base` their findings. -/
+private def comparisonControl (e : Expected) (held : Array Held) (r other : Record) (text : String)
+    (base : Array String) : IO Unit := do
+  refusedWith "a record compared with itself" (qualifyPair e held text text) "same host"
+  for n in r.nondeterminism do
+    ensure (base.any fun f => has f n.output && has f "not fixed")
+      s!"control: the listed nondeterministic output {n.output} is not a finding"
+  let withHash (p : String) (h : String) := { other with derivations := other.derivations.map fun (d : Entry) =>
+    { d with outputs := d.outputs.map fun (q, g) => if q == p then (q, some h) else (q, g) } }
+  -- An input of a credited rebuild with other bytes on the second host, its digests unchanged: the
+  -- rebuild was not made against what that record holds, so the record is refused.
+  let some checked := r.derivations.find? (·.inputs.isSome)
+    | throw (IO.userError "control: the record has no credited rebuild")
+  let some inputOutput := (e.closure.find? (·.drv == checked.drv)).bind fun d =>
+      (d.inputs[0]?).bind fun i => (e.closure.find? (·.drv == i)).bind (·.outputs[0]?)
+    | throw (IO.userError s!"control: {checked.drv} has no input derivation")
+  refusedWith "an input of a credited rebuild with other bytes" (qualifyPair e held text (withHash inputOutput (otherNarHash 'F')).text)
+    s!"{checked.drv}: the credited rebuild was made against input closure"
+  -- The toolchain's own output, below no other derivation, with other bytes on the second host.
+  let some (top, some topHash) := (r.derivations.find? (·.drv == e.toolchain)).bind (·.outputs[0]?)
+    | throw (IO.userError "control: the toolchain output is not valid")
+  let found ← IO.ofExcept (qualifyPair e held text (withHash top (otherNarHash 'B')).text)
+  let extra := found.filter (!base.contains ·)
+  ensure (extra.any (· == s!"NAR hash differs across hosts: {top}: {topHash} vs {otherNarHash 'B'}"))
+    s!"control: one changed NAR hash produced {extra}"
+  let cachedPackage := { other with trees := other.trees.map fun (t : Tree) =>
+    if t.label == "package" then { t with cached := { t.cached with narHash := some (otherNarHash 'E') } } else t }
+  let found ← IO.ofExcept (qualifyPair e held text cachedPackage.text)
+  ensure ((found.filter (!base.contains ·)).any (has · "cached package differs across hosts"))
+    "control: a changed cached package NAR hash is not a cross-host finding"
+
 /-- The controls. `recordPath` is a record this tool wrote at the checked-out tree, `journal` its
 journal; every record control alters that real record and changes one thing. -/
 def control (system recordPath : String) (journal : FilePath) : IO UInt32 := do
@@ -1522,6 +1695,10 @@ def control (system recordPath : String) (journal : FilePath) : IO UInt32 := do
   let text ← IO.FS.readFile recordPath
   let r ← IO.ofExcept (Record.parse text)
   ensure (e.gaps r).isEmpty s!"control: the record does not cover the checkout: {e.gaps r}"
+  let held ← e.observe (journal / "control-observed")
+  let (refused, unlisted) := r.listed held
+  ensure (refused.isEmpty && unlisted.isEmpty)
+    s!"control: the record's entries are not exactly the ones listed here: {refused ++ unlisted}"
   let hashes := r.hashes
   journalControl host.machine journal e.closure fun p => (hashes.get? p).join
   -- 3. The plant.
@@ -1579,9 +1756,21 @@ def control (system recordPath : String) (journal : FilePath) : IO UInt32 := do
   let placeholders := r.trees.map fun (t : Tree) => ({ name := t.label, cached := some "", fromSource := some "" } : Artifact)
   refusedWith "one empty placeholder per tree" (Record.parse ({ r with artifacts := placeholders }).withManifests.text)
     "malformed value"
+  -- Codex's round-3 probe on output streams: a symbolic-link value where a digest belongs.
+  let asLink := { r with artifacts := r.artifacts.map fun (a : Artifact) =>
+    if a.name == stderr then { a with cached := some "symlink to x" } else a }
+  refusedWith s!"{stderr} with a symbolic-link value" (Record.parse asLink.withManifests.text)
+    s!"artifact {stderr}: malformed value"
+  -- Codex's round-3 probe: a checked-route image dropped from the corpus results, the manifests
+  -- recomputed; its committed-image comparison names it, so the decoder refuses it.
+  let some golden := r.goldens[0]? | throw (IO.userError "control: the record compares no image")
+  let some image := goldenEntry r.system golden.image | throw (IO.userError s!"control: {golden.image}")
+  let withoutImage := { r with artifacts := r.artifacts.filter (·.name != image) }.withManifests
+  refusedWith s!"a record without {image}, manifests recomputed" (Record.parse withoutImage.text)
+    s!"{golden.image}: the cached image digest is not {image}'s"
   -- Coverage controls, through `qualifyPair` (the route of `compare`), each with a second host.
   let other := { r with host := { r.host with machine := (hexDigest "other host".toUTF8).get! } }
-  let base ← IO.ofExcept (qualifyPair e text other.text)
+  let base ← IO.ofExcept (qualifyPair e held text other.text)
   let emptied (version : Nat) : String :=
     let j := mutate j "version" fun _ => toJson version
     let j := ["seed", "derivations", "nondeterminism", "trees", "artifacts", "goldens", "findings",
@@ -1593,71 +1782,47 @@ def control (system recordPath : String) (journal : FilePath) : IO UInt32 := do
     let k := Json.parse (emptied version) |>.toOption |>.get!
     (mutate k "host" fun h => mutate h "machine" fun _ => toJson other.host.machine).pretty ++ "\n"
   -- Codex's round-1 probe: two version-1 records with empty arrays and a bogus toolchain.
-  refusedWith "two version-1 records with empty arrays" (qualifyPair e (emptied 1) (emptiedOther 1))
+  refusedWith "two version-1 records with empty arrays" (qualifyPair e held (emptied 1) (emptiedOther 1))
     "unsupported toolchain record version 1"
   refusedWith "two current-version records with empty arrays"
-    (qualifyPair e (emptied recordVersion) (emptiedOther recordVersion)) "do not cover the checkout"
+    (qualifyPair e held (emptied recordVersion) (emptiedOther recordVersion)) "do not cover the checkout"
   let some victim := r.derivations.find? (!·.fixed)
     | throw (IO.userError "control: the record has no rebuilt derivation")
   let dropped := { other with derivations := other.derivations.filter (·.drv != victim.drv) }
-  refusedWith "a record missing one derivation of the closure" (qualifyPair e text dropped.text)
+  refusedWith "a record missing one derivation of the closure" (qualifyPair e held text dropped.text)
     s!"derivation of the closure not recorded: {victim.drv}"
   let noSource := { other with sources := other.sources.pop }
-  refusedWith "a record missing one plain input" (qualifyPair e text noSource.text)
+  refusedWith "a record missing one plain input" (qualifyPair e held text noSource.text)
     "recorded plain inputs differ"
   let noGolden := { other with goldens := other.goldens.pop }
-  refusedWith "a record missing one committed image" (qualifyPair e text noGolden.text)
+  refusedWith "a record missing one committed image" (qualifyPair e held text noGolden.text)
     "committed checked-route images"
   let otherTree := { other with tree := String.ofList (List.replicate 40 'a') }
-  refusedWith "a record of another tree" (qualifyPair e text otherTree.text) "checkout tree"
+  refusedWith "a record of another tree" (qualifyPair e held text otherTree.text) "checkout tree"
   let noSeed := { other with seed := other.seed.pop }
-  refusedWith "a record missing one seed path" (qualifyPair e text noSeed.text) "the closure's"
+  refusedWith "a record missing one seed path" (qualifyPair e held text noSeed.text) "the closure's"
   let lastTree := other.trees.back!
   let noTree := { other with trees := other.trees.pop
                              artifacts := other.artifacts.filter (!underLabel lastTree.label ·.name) }
-  refusedWith s!"a record without the tree {lastTree.label} and its entries" (qualifyPair e text noTree.text)
+  refusedWith s!"a record without the tree {lastTree.label} and its entries" (qualifyPair e held text noTree.text)
     "recorded trees"
   let movedOutput := { other with trees := other.trees.map fun (t : Tree) =>
     if t.label == "package" then { t with cached := { t.cached with path := some victim.drv } } else t }
-  refusedWith "a record naming another cached package output" (qualifyPair e text movedOutput.text)
+  refusedWith "a record naming another cached package output" (qualifyPair e held text movedOutput.text)
     "package: recorded outputs"
   let some checked := r.derivations.find? (·.inputs.isSome)
     | throw (IO.userError "control: the record has no credited rebuild")
   let otherInputs := { other with derivations := other.derivations.map fun (d : Entry) =>
     if d.drv == checked.drv then { d with inputs := some (sha256Text "other inputs").get! } else d }
-  refusedWith "a rebuild credited against another input closure" (qualifyPair e text otherInputs.text)
+  refusedWith "a rebuild credited against another input closure" (qualifyPair e held text otherInputs.text)
     s!"{checked.drv}: the credited rebuild was made against input closure"
   let unlisted := { other with nondeterminism := if other.nondeterminism.isEmpty
     then #[{ drv := victim.drv, output := victim.outputs[0]!.1, cause := "control" }]
     else other.nondeterminism.pop }
-  refusedWith "a record with another nondeterminism list" (qualifyPair e text unlisted.text)
+  refusedWith "a record with another nondeterminism list" (qualifyPair e held text unlisted.text)
     "recorded nondeterminism list differs"
-  -- Comparison controls.
-  refusedWith "a record compared with itself" (qualifyPair e text text) "same host"
-  for n in r.nondeterminism do
-    ensure (base.any fun f => has f n.output && has f "not fixed")
-      s!"control: the listed nondeterministic output {n.output} is not a finding"
-  let withHash (p : String) (h : String) := { other with derivations := other.derivations.map fun (d : Entry) =>
-    { d with outputs := d.outputs.map fun (q, g) => if q == p then (q, some h) else (q, g) } }
-  -- An input of a credited rebuild with other bytes on the second host, its digests unchanged: the
-  -- rebuild was not made against what that record holds, so the record is refused.
-  let some inputOutput := (e.closure.find? (·.drv == checked.drv)).bind fun d =>
-      (d.inputs[0]?).bind fun i => (e.closure.find? (·.drv == i)).bind (·.outputs[0]?)
-    | throw (IO.userError s!"control: {checked.drv} has no input derivation")
-  refusedWith "an input of a credited rebuild with other bytes" (qualifyPair e text (withHash inputOutput (otherNarHash 'F')).text)
-    s!"{checked.drv}: the credited rebuild was made against input closure"
-  -- The toolchain's own output, below no other derivation, with other bytes on the second host.
-  let some (top, some topHash) := (r.derivations.find? (·.drv == e.toolchain)).bind (·.outputs[0]?)
-    | throw (IO.userError "control: the toolchain output is not valid")
-  let found ← IO.ofExcept (qualifyPair e text (withHash top (otherNarHash 'B')).text)
-  let extra := found.filter (!base.contains ·)
-  ensure (extra.any (· == s!"NAR hash differs across hosts: {top}: {topHash} vs {otherNarHash 'B'}"))
-    s!"control: one changed NAR hash produced {extra}"
-  let cachedPackage := { other with trees := other.trees.map fun (t : Tree) =>
-    if t.label == "package" then { t with cached := { t.cached with narHash := some (otherNarHash 'E') } } else t }
-  let found ← IO.ofExcept (qualifyPair e text cachedPackage.text)
-  ensure ((found.filter (!base.contains ·)).any (has · "cached package differs across hosts"))
-    "control: a changed cached package NAR hash is not a cross-host finding"
+  listingControl e held r other text base
+  comparisonControl e held r other text base
   IO.println "record controls passed"
   return 0
 
@@ -1687,7 +1852,8 @@ def main (args : List String) : IO UInt32 := do
     record o
   | ["compare", system, a, b] =>
     let e ← Expected.load system
-    match qualifyPair e (← IO.FS.readFile a) (← IO.FS.readFile b) with
+    let held ← IO.FS.withTempDir e.observe
+    match qualifyPair e held (← IO.FS.readFile a) (← IO.FS.readFile b) with
     | .error refusal =>
       IO.println s!"REFUSED: {refusal}"
       return 3
