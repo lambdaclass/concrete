@@ -92,14 +92,14 @@ structure Premise where
   stageProposition : Option Lean.Name := none
   /-- The Lean propositions that state the premise: definitions whose values are propositions, and
   proof fields of propositional structures, each also a located declaration. The status on each
-  receipt kind is derived from where they occur in the kind's registered theorems. Empty when no
+  receipt kind is derived from where they occur in the kind's contract (`ReceiptKind.Contract`). Empty when no
   Lean proposition states the premise (the fidelity of a model to the machine or operating system,
   the Lean toolchain, collision resistance): such a premise is open on every kind. -/
   propositions : List Lean.Name := []
   /-- The receipt kinds on which a roadmap row retired the premise, with that row. -/
   retired : List (ReceiptKind × String) := []
   /-- The receipt kinds, besides those `ImagePremiseUse` settles for an image premise, on which no
-  registered theorem takes the premise. -/
+  conjunct of the kind's contract takes the premise. -/
   notNeeded : List ReceiptKind := []
 
 /-- How the premise enters the dependency inventory of an image-validated receipt.
