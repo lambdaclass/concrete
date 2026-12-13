@@ -6,11 +6,12 @@ import Concrete.Slice0EndToEnd
 # The registered theorems of each receipt kind
 
 The theorems whose statements give each kind of receipt (`Concrete.Premises.ReceiptKind`) its
-guarantee. A premise's status on a kind is derived from them: the premise is open on the kind iff
-one of the Lean propositions that state it (`Premise.propositions`) occurs in the hypotheses of one
-of these statements, discharged iff one of them concludes it, and otherwise not needed
-(`scripts/checks/compiler/premise_catalog.lean`). The list is assembled from the registries that
-already name these theorems, not from the premise catalog:
+guarantee. A premise's status on a kind is derived from them
+(`scripts/checks/compiler/premise_catalog.lean`): discharged by the first of them that concludes one
+of the Lean propositions that state the premise (`Premise.propositions`) without taking one;
+otherwise open if one of those propositions occurs in the hypotheses of one of these statements, or
+if no Lean proposition states the premise; otherwise not needed. The list is assembled from the
+registries that already name these theorems, not from the premise catalog:
 
 * a driver-attested receipt (the image bound by the build's handoff, what `concrete build`
   writes): the soundness of the three replay checks (`Evidence.Replay.sound`, `soundLLVM`,
