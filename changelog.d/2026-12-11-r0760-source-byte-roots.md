@@ -108,11 +108,12 @@ check that the harness runner reports that death as signal 6 and that both runne
 refused build. `--portable` runs the whole native leg under the portable runner on Linux too.
 
 Size cases at nesting depths up to 200,000 and a one-MiB comment always run. Each case has an
-outcome computed from its construction alone, which both Lean legs must give, and the linked
-executable must match them. Valid forms exit 1 or 42. A dropped `)` is refused under `Parsed@1`
-at the `;` after the last `)`, byte 25 + 2·depth, not at the last byte. A trailing `;` is refused at
-that `;`, the last byte. A depth of 1,000,000 overflows the linked parser's stack; it is recorded as
-the known case of the nesting-depth limit on `wip/slice0-audit-fixes`.
+outcome computed from its construction alone, which both Lean legs must give. Valid forms exit 1
+or 42. A dropped `)` is refused under `Parsed@1` at the `;` after the last `)`, byte 25 + 2·depth,
+not at the last byte. A trailing `;` is refused at that `;`, the last byte. The linked executable
+must give the CLI's verdict exactly (`cliRefusal`): the nesting depths past `Driver.nestingLimit`
+are refused before the parser runs (`Driver.sourceLimitRefusal`, `WithinLimit@1`), and a depth of
+1,000,000 runs on the executable alone, checked against that source-limit refusal.
 
 The independent reference runs on files up to 16 KiB, and the Lean legs run the unchecked route
 on files up to 1,024 bytes. The second bound comes from a finding. On that route, the lowering
