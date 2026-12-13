@@ -9,8 +9,9 @@
 # Lean, and uploads the record (format concrete-toolchain-record, version 3) and its journal (whose
 # observations are bound to that runner's identity and to the bytes each rebuild compared and was
 # built from, so they are evidence to read, not results another host can reuse). The `compare` job,
-# in a checkout of the same commit, refuses a record that does not cover what the checkout
-# determines, then lists every difference; it fails on any difference or incomplete observation.
+# in a checkout of the same commit on the first runner, refuses a record that does not cover what the
+# checkout determines or whose files differ from those it lists itself from the outputs in its store
+# (an output it does not hold is a finding), then lists every difference; it fails on any difference or incomplete observation.
 # Each host's own findings count, so while `bin/concrete` built with Lean from source differs from
 # the one built with the release archive's Lean (nix/README.md lists why) and the outputs
 # nix/toolchain-nondeterminism.json lists still differ on rebuild (each such line ends with its

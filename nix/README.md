@@ -212,8 +212,9 @@ outside any Nix build, from a clean checkout; it evaluates the flake at the chec
     in advance (`checkedRoutePrograms`, after `EmitPolicyFixtures.lean`), not read from the
     outcome.
   - `--jobs` rebuilds run at once with `--cores` cores each (default 2 × 4). `--max-checks` bounds
-    the rebuilds of one invocation; the rest stay `not-run`. It prints every gap (below), finding
-    and incomplete observation. Exit 0: complete, no finding; 1: findings; 2: incomplete; 3: the
+    the rebuilds of one invocation; the rest stay `not-run`. It checks the record it wrote as
+    `compare` does, including the listing taken here (below), and prints every gap, finding and
+    incomplete observation. Exit 0: complete, no finding; 1: findings; 2: incomplete; 3: the
     record does not cover the checkout.
 - `compare SYSTEM FIRST.json SECOND.json`, run in a clean checkout of the recorded tree, refuses
   (exit 3) a record that is not exactly the canonical encoding `record` writes, that does not hold
@@ -221,11 +222,14 @@ outside any Nix build, from a clean checkout; it evaluates the flake at the chec
   - Holding together (the decoder, whatever the checkout): one NAR hash per store path; each seed
     entry an output of its fixed-output derivation with that output's hash; each binary input a
     fixed-output output or plain input; every artifact in exactly one tree, with a value of its
-    kind (a SHA-256, a symbolic link with its target, `special file`, or for `exit` a decimal
-    32-bit status), never empty; each tree side's manifest equal to its entries; a store-output
-    side valid exactly when it has entries, with the closure's NAR hash when its path is in the
-    closure; a corpus side present exactly when that side's package has `bin/concrete`, with its
-    `exit`, `stdout` and `stderr`; and a checked derivation with its time and input closure digest.
+    kind (a SHA-256, a symbolic link with its target, `special file`; for `exit` a decimal 32-bit
+    status, and for `stdout` and `stderr` a SHA-256 only), never empty; each tree side's manifest
+    equal to its entries; a store-output side valid exactly when it has entries, with the
+    closure's NAR hash when its path is in the closure; a corpus side present exactly when that
+    side's package has `bin/concrete`, with its `exit`, `stdout` and `stderr`; each committed-image
+    comparison's built digests equal to its corpus entry's (`<system>/<program>-<backend>.exe` is
+    `corpus/<program>/out/<backend>.exe`); and a checked derivation with its time and input
+    closure digest.
   - Coverage (against the checkout): the same tree, system and toolchain derivation; exactly the
     derivations of the closure with their output paths and fixed-output flags; exactly its plain
     inputs; exactly the seed paths the graph names; for each credited rebuild, the input closure
@@ -238,11 +242,21 @@ outside any Nix build, from a clean checkout; it evaluates the flake at the chec
     inventory differences, every output whose NAR hash differs, different plain inputs, seeds or
     binary inputs, and every tree side and artifact digest that differs across the hosts. Exit 0
     only when there are none.
-  - What a manifest does and does not show: a record with one entry dropped is refused. One
-    rewritten with its manifests recomputed is not refused by them: a dropped `exit`, `stdout` or
-    `stderr` is still refused by the required entries, and a difference hidden in a store output
-    still shows in its NAR hash, which is compared whole, but a dropped file of a corpus program's
-    `out` directory is not seen. The manifest guards against an incomplete record, not a forged one.
+  - Exact entries (against what the comparing host lists itself, `Expected.observe` and
+    `Record.listed`). The manifest only shows that a record agrees with itself: a collection that
+    drops a file before hashing writes a record whose manifests match. So `compare` lists every
+    compared store output its own store holds, from the store path (each entry as `record` lists
+    one), with the NAR hash computed from its bytes, and runs each such package's `bin/concrete`
+    on every corpus program. A tree side whose output (for a corpus side, whose package side) has
+    a recorded NAR hash this store holds that path with must have exactly the entries listed here
+    (no entry missing, none extra, every value equal); otherwise the record is refused. A side
+    this store does not hold with the recorded NAR hash is not listed: a finding (`... is not
+    listed here`), never a pass, so `compare` exits 0 only when every side was listed here. A side
+    of the other host is unlisted when this store lacks the path or holds other bytes for it; the
+    latter is also a cross-host finding (its NAR hash differs). A corpus result the CLI gives
+    differently on the comparing host refuses the record as well, with the differing entries
+    named. The workflow runs `compare` with the first runner's labels; on a machine that holds
+    none of the outputs, every side is such a finding.
 - `control SYSTEM RECORD.json [--journal DIR]`, in a clean checkout of the record's tree:
   - Substituter probe: `legacyPackages.<system>.toolchainControls.substituter-probe` (GNU hello,
     which cache.nixos.org serves) is removed from the store and realised through `record`'s own
@@ -264,8 +278,14 @@ outside any Nix build, from a clean checkout; it evaluates the flake at the chec
     field, a duplicate derivation, stored findings the contents do not imply, a malformed store
     path, a duplicate `version` key, one path given two NAR hashes, a seed entry naming another
     fixed-output derivation, the last corpus program's `stderr` dropped (by its manifest, and with
-    the manifests recomputed by the required entries), an artifact with an empty value and one
-    empty placeholder per tree (each with the manifests recomputed). `compare`'s route refuses two
+    the manifests recomputed by the required entries), that `stderr` with a symbolic-link value,
+    the first committed image's corpus entry dropped (Codex's round-3 probe, by the image binding),
+    an artifact with an empty value and one empty placeholder per tree (each with the manifests
+    recomputed). The record's entries must be exactly the ones listed here; then `compare`'s route
+    (with that listing) refuses, with the manifests recomputed, a record without one `fixtures`
+    entry, without one other `out` file of that corpus program, and without that image together
+    with its image digests (each by the listing), and a store without the from-source package
+    makes its side and its corpus sides a finding on both hosts. `compare`'s route also refuses two
     version-1 records with empty arrays and a bogus toolchain (and the same at the current
     version), a record missing one derivation, one plain input, one committed image, one seed path
     or one tree with its entries, a record of another tree, a record naming another cached package
