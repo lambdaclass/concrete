@@ -6,7 +6,7 @@ stays open. Tests qualify a premise; they never prove it
 
 ## The premise
 
-`P_isa_aarch64` (catalog: `Concrete/PremiseCatalog.lean`; statement:
+The aarch64 ISA-fidelity premise (catalog: `Concrete/PremiseCatalog.lean`; statement:
 `Concrete/NativeImage/Arm64Fidelity.lean`): an AArch64 processor running a Linux process at EL0
 executes each word of the subset (`Arm64Fidelity.inSubset` of the reachable forms of the slice-0
 aarch64-linux corpus census) as the `inst` rule of the checker's machine step `Arm64Svc.Step` does
@@ -34,8 +34,10 @@ The premise excludes:
 - classes `allocated` does not vet, faults, other registers and other state.
 
 `nativeReference` registers the aarch64-linux machine (`Arm64ProcessLink.machine`, whose steps are
-`Arm64Process.step` over `Arm64Svc.Step`), so `P_isa_aarch64` is the ISA half of the continuing
-premise `P_isa` for that target. The tests qualify that half; they do not retire `P_isa`.
+`Arm64Process.step` over `Arm64Svc.Step`), so the aarch64 ISA-fidelity premise is the ISA half of
+the catalog's machine-model premise for that target. The tests qualify that half; they prove
+neither. The trusted-base table in `docs/compiler/STAGE_INTERFACES.md` gives both premises' ids
+and statuses.
 
 ## What is tested
 
@@ -141,8 +143,8 @@ is refused; `local` checks the schedule parser's refusals (`scheduleControls`).
 | `hardware` (CI `ISA conformance (aarch64-linux hardware)`, run 48983222860) | `c200502c` | `ubuntu-24.04-arm`, Linux 7.0.0-1020-azure aarch64; CPU implementer 0x41, part 0xd49 (Arm Neoverse-N2), variant 0x0, revision 0 | the runner's processor | 4000 (seeds 1–4) + 2000 (fresh seed 1162643511) + 4 images | 0 mismatches, `subs` control 100 of 100, 263 s |
 | `hardware` (CI, run 48989474690) | `70b2d6a6` (round 2) | the same runner type and processor (implementer 0x41, part 0xd49) | the runner's processor | 4000 (seeds 1–4) + 2000 (fresh seed 4343518221875618534) + 4 images | 0 mismatches, all 34 forms covered, `subs` control 100 of 100, decoder-bug control 24 of 100, 295 s |
 | `hardware` (CI, run 48997015833) | `aebe697c` (round 3) | the same runner type and processor (implementer 0x41, part 0xd49, Linux 7.0.0-1020-azure) | the runner's processor | 4000 (seeds 1–4) + 2000 (fresh seed 2143460530617304262) + 4 images | 0 mismatches, all 34 forms covered, `subs` control 100 of 100, decoder-bug control 24 of 100, 296 s |
-| `local` (Tests, gates shard; here run on the development host) | `b4a573da` (round 3) | x86-64 development host | committed recording (run 48983222860's processor recording) | 120 (seeds 1, 2) + 4 images | 0 mismatches; all 34 forms covered by agreeing recorded vectors; `subs` 120 of 120; decoder bug 31 of 120; decoder-admitting generator: bug unreported on 120 of 120; 12 parser refusals and Codex's coverage probe refused |
-| `local` replay of run 48989474690's `--out` file | `7652af5e` (round 3) | x86-64 development host | that run's processor runs | 6000 + 4 images | exit 0: 0 mismatches; all 34 forms covered by agreeing vectors; `subs` 6000 of 6000; decoder bug 1116 of 6000; decoder-admitting generator: bug unreported on 6000 of 6000 |
+| `local` (Tests, gates shard; here run on the development host) | `b4a573da` (round 3) | x86-64 development host | committed recording (run 48983222860's processor recording) | 120 (seeds 1, 2) + 4 images | 0 mismatches; all 34 forms exercised by agreeing recorded vectors; `subs` 120 of 120; decoder bug 31 of 120; decoder-admitting generator: bug unreported on 120 of 120; 12 parser refusals and Codex's coverage probe refused |
+| `local` replay of run 48989474690's `--out` file | `7652af5e` (round 3) | x86-64 development host | that run's processor runs | 6000 + 4 images | exit 0: 0 mismatches; all 34 forms exercised by agreeing vectors; `subs` 6000 of 6000; decoder bug 1116 of 6000; decoder-admitting generator: bug unreported on 6000 of 6000 |
 | `local` (committed recording) | `6c493db0` (round 4) | x86-64 development host | committed recording (run 48983222860's processor recording) | 120 (seeds 1, 2) + 4 images | exit 0: 0 mismatches; all 34 forms covered; `subs` 120 of 120; decoder bug 31 of 120; decoder-filtering generator keeps 86 of 120, bug unreported on each; 12 recording refusals, 7 schedule refusals; Codex's coverage probe refused (also as a file passed to `local`: exit 1, `b.cond o1=0 o0=0`, `adr op=1`, `tbz op=0` uncovered) |
 | `local` replay of run 48997015833's `--out` file | `6c493db0` (round 4) | x86-64 development host | that run's processor runs (round 3's harness) | 6000 + 4 images | exit 0: 0 mismatches; all 34 forms covered; `subs` 6000 of 6000; decoder bug 1115 of 6000; decoder-filtering generator keeps 4765 of 6000, bug unreported on each |
 | `hardware` mode, local test of the CI path, 2026-12-12 | round-2 working tree, before `604813c8` | x86-64 development host | qemu-user 10.2.1 (`--runner`) | 80 (seeds 1, 2) + 20 (fresh) + 4 images, `--out` replayed by `local` | 0 mismatches; controls pass |

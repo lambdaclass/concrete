@@ -41,7 +41,7 @@ The parser executes the frozen cursor machine with indexed lookups and first-ord
 
 ### ISS-0118, interface revision round 5
 
-For Slice 0, the registered elaborator decodes the grammar tree directly into the project and located surface program carried by `AdmissionInput.pending`, including `Surface0.Program.closeBrace` for empty-body and fallthrough locations. The contract requires that exact program. An unresolved name and an unsupported entry name cross this boundary with their source coordinates. Refusal precedence is strictly [stage order, first violation in source order within a stage](../decisions.md#decided-2026-11-28-refusal-precedence): lexer (`Lexed@2`), then stream coordinate validation, then parser (`Parsed@1`, then earliest `AdmittedProduction@3` or `DecimalLiteral@1` on a complete parse), then left-to-right surface preparation (`prepareSurface0`, checking entry name and each reachable binding/return statement in source order without cross-phase Core lookahead), then Core static checking (`CoreInput.checkStatic`). In `return 42; let Option: u8 = 1;` surface preparation reports the unreachable statement at `let`. In `return ; @ }` lexing wins at `@` under `Lexed@2`; in `return missing }` parsing wins at `}` under `Parsed@1`; in `let Option {} = 1; return 0;` parsing classifies the complete stream under `AdmittedProduction@3`. `Concrete/Refusal.lean` transports every typed `ParseRefusal` into the driver's refusal vocabulary while preserving the exact registered rule revision (`Parsed@1`, `AdmittedProduction@3`, `DecimalLiteral@1`) and primary `FileSpan`.
+For Slice 0, the registered elaborator decodes the grammar tree directly into the project and located surface program carried by `AdmissionInput.pending`, including `Surface0.Program.closeBrace` for empty-body and fallthrough locations. The contract requires that exact program. An unbound name and an unsupported entry name cross this boundary with their source coordinates. Refusal precedence is strictly [stage order, first violation in source order within a stage](../decisions.md#decided-2026-11-28-refusal-precedence): lexer (`Lexed@2`), then stream coordinate validation, then parser (`Parsed@1`, then earliest `AdmittedProduction@3` or `DecimalLiteral@1` on a complete parse), then left-to-right surface preparation (`prepareSurface0`, checking entry name and each reachable binding/return statement in source order without cross-phase Core lookahead), then Core static checking (`CoreInput.checkStatic`). In `return 42; let Option: u8 = 1;` surface preparation reports the unreachable statement at `let`. In `return ; @ }` lexing wins at `@` under `Lexed@2`; in `return missing }` parsing wins at `}` under `Parsed@1`; in `let Option {} = 1; return 0;` parsing classifies the complete stream under `AdmittedProduction@3`. `Concrete/Refusal.lean` transports every typed `ParseRefusal` into the driver's refusal vocabulary while preserving the exact registered rule revision (`Parsed@1`, `AdmittedProduction@3`, `DecimalLiteral@1`) and primary `FileSpan`.
 
 `SurfacePreparation.prepareSurface0` resolves local names to fresh IDs and preserves locations during A-normalization. Both routes need a supported entry, a straight-line body with a final return, named destinations, resolvable reads and operands representable in Slice 0 Core. Both routes enforce source binder availability, uniqueness and the expected-type literal rule before elaboration erases the spelling. Preparation and the registered `Slice0Rules.UnreservedLocal` rule (revision 2) share the ballot’s `Surface0.UnreservedLocalName` predicate for the entry point, builtin types and intrinsics.
 
@@ -76,17 +76,17 @@ Fix (d) supplies the location and provenance rules. Semantic identities are spec
 
 Fix (c)'s `Admission.checkInput` runs the shared traversal on the decoded input. The dependent batch certifies acceptance and independent typing. A Core refusal requires non-acceptance, the exact typed result of that traversal and its canonical rendering. An out-of-range Slice 0 literal uses `LiteralTyped` at the offending operand, including either side of an addition. An unused or live linear local has the terminator as primary and its declaration as a related span. Structural decoding, missing-location and evidence-encoding failures have explicit execution outcomes. Only justified language diagnostics satisfy the registered refusal contract on its domain.
 
-The batch encoder validates an ordered subset of issued discharges, including the empty subset, and maps each statement to its operation, stable key and ordered safety operands. `Admission.DischargeTransfer` is the remaining (c)/(e) proof that the issued straight-line safety fact holds at every matching reachable integrated machine state. At cutover (c) must prove that all well-formed fragment inputs render and encode, consume discharges once at Core → MIR, and retire the pre-cutover compiler token path. The straight-line execution correspondence for both current slices is proved below. Fix (e) owns the integrated instance for later fragments. Fix (a) must validate and select the actual checked and unchecked production pass bundles for each backend. The registered literal-return control already runs `Admission.checkInput` on the checked route.
+The batch encoder validates an ordered subset of the issued evidence entries, including the empty subset, and maps each statement to its operation, stable key and ordered safety operands. `ConcreteSpec.Admission.DischargeTransfer` is the remaining (c)/(e) proof that the issued straight-line safety fact holds at every matching reachable integrated machine state. At cutover (c) must prove that all well-formed fragment inputs render and encode, consume each evidence entry once at Core → MIR, and remove the pre-cutover compiler token path. The straight-line execution correspondence for both current slices is proved below. Fix (e) owns the integrated instance for later fragments. Fix (a) must validate and select the actual checked and unchecked production pass bundles for each backend. The registered literal-return control already runs `Admission.checkInput` on the checked route.
 
 ## Admitted Core → MIR
 
-Fix (c) owns evidence validation and consumption and the empty-evidence entry. Fix (b) owns the typed MIR instruction semantics. Fix (d) owns operation origin transport. `MIR` carries typed places, copy/move reads and explicit lifetime and control transfers. `LowersCore` ties removed checks to exact validated discharges and checks every emitted occurrence against the source condition inventory, indexed operator or exact callee, and ordered typed operand identities. Core calls and primitives take atomic typed reads that cannot trap on operand evaluation. A checked argument computation runs in its own Core operation before the call, with its own origin and result local. MIR checks its discharge at that operation and the call reads the result local. A residual condition is part of the same MIR instruction as the operation it guards and traps at its origin on failure. CFG edges enter blocks, so they cannot enter an instruction after its checks. Each supplied discharge matches exactly one emitted occurrence. An unconditional abort cannot supply a discharge condition.
+Fix (c) owns evidence validation and consumption and the empty-evidence entry. Fix (b) owns the typed MIR instruction semantics. Fix (d) owns operation origin transport. `MIR` carries typed places, copy/move reads and explicit lifetime and control transfers. `LowersCore` ties removed checks to exact validated evidence entries and checks every emitted occurrence against the source condition inventory, indexed operator or exact callee, and ordered typed operand identities. Core calls and primitives take atomic typed reads that cannot trap on operand evaluation. A checked argument computation runs in its own Core operation before the call, with its own origin and result local. MIR checks its evidence at that operation and the call reads the result local. A residual condition is part of the same MIR instruction as the operation it guards and traps at its origin on failure. CFG edges enter blocks, so they cannot enter an instruction after its checks. Each supplied evidence entry matches exactly one emitted occurrence. An unconditional abort cannot supply an evidence condition.
 
-`CoreInput.UncheckedWF` requires project and machine well-formedness, independent value typing, and the spec’s ownership judgment on the represented program, starting from an empty context. Both routes use the same statement and terminator rules. Q9.1 requires fresh binders (`Fresh`, `PatFresh`). OWN-1 checks the read mode, liveness and context update (`UseAtom`, `Uses`). OWN-2 checks discharge at return (`Discharged`). OWN-5 requires each binding to be used and permits a wildcard only for a Copy type (`StmtOkWith.letWild`). Destructuring retains its pattern obligations, and an explicit abort uses `AbortReady`. Checked acceptance adds the arithmetic evidence obligation and validates the supplied discharges. On the unchecked route only arithmetic safety moves to runtime. `LowersUnchecked` requires the shared invariant and an empty discharge list, so every arithmetic check remains attached to its operation. [Spec judgments](../../ConcreteSpec/Spec/Slice1Ownership.lean) · [Core boundary](../../ConcreteSpec/StageInterface.lean) · [Lowering contract](../../Concrete/Interfaces/Contracts.lean)
+`CoreInput.UncheckedWF` requires project and machine well-formedness, independent value typing, and the spec’s ownership judgment on the represented program, starting from an empty context. Both routes use the same statement and terminator rules. Q9.1 requires fresh binders (`Fresh`, `PatFresh`). OWN-1 checks the read mode, liveness and context update (`UseAtom`, `Uses`). OWN-2 checks at return that no owned binding is left unconsumed (`ConcreteSpec.Discharged`). OWN-5 requires each binding to be used and permits a wildcard only for a Copy type (`StmtOkWith.letWild`). Destructuring retains its pattern obligations, and an explicit abort uses `AbortReady`. Checked acceptance adds the arithmetic evidence obligation and validates the supplied evidence. On the unchecked route only arithmetic safety moves to runtime. `LowersUnchecked` requires the shared invariant and an empty evidence list, so every arithmetic check remains attached to its operation. [Spec judgments](../../ConcreteSpec/Spec/Slice1Ownership.lean) · [Core boundary](../../ConcreteSpec/StageInterface.lean) · [Lowering contract](../../Concrete/Interfaces/Contracts.lean)
 
 `unchecked_programSafe` proves that every reachable configuration of an eligible input can step or has a defined hosted result. `unchecked_agreement` also proves that execution from the Core entry has exactly one observable result and that it agrees with the straight-line evaluator at fuel equal to the statement count plus one. A return supplies the same exit byte, arithmetic overflow traps at the executing operation’s source site, and explicit abort retains its site. The proof covers every eligible input in Slices 0 and 1. Its corollary `lowered_observations` gives MIR safety and preservation of every observable MIR result from `LowersUnchecked` alone. The controls reject the reviewed ownership and freshness violations for every candidate MIR, observe exit 7 from the MIR entry, and observe the residual overflow of `255 + 1` at its source operator. [Execution agreement](../../Concrete/IntegratedCore/Agreement.lean) · [Boundary controls](../../Concrete/IntegratedCore/Controls.lean)
 
-Both lowering routes preserve origins and compare the fixed Core and MIR executions on the exact input and emitted graph. `PreservesOwnerMutability` reads the Core binders that each MIR root retains from the binding occurrences (`retainedOwners`). The `i`-th Core parameter is retained by the root of the `i`-th MIR entry-block parameter. A binder that a Core function binds at a site is retained by the root that MIR instructions of the same function located at that site bind; block and instruction order are not read. `OwnersResolved` requires the occurrences to be exact: one entry parameter per Core parameter, at most one root per binding site, at most one binder per root, and a declared root for every mutable binder. Both lowering contracts match each declared root’s mutability to the one binder it retains and require a local declaration for every mutable root. A root that retains no binder is synthetic and immutable. The correspondence is fixed by the binding occurrences, so a lowering may number its roots freely. [Owner correspondence](../../Concrete/Core/OwnerCorrespondence.lean) Block control boundaries carry origins for returns and other operations that emit no instruction. The boundary metadata cannot satisfy a required MIR check or replace a trap terminator. Replace the linear `MIR.Program` and its token-bearing operators.
+Both lowering routes preserve origins and compare the fixed Core and MIR executions on the exact input and emitted graph. `PreservesOwnerMutability` reads the Core binders that each MIR root retains from the binding occurrences (`retainedOwners`). The `i`-th Core parameter is retained by the root of the `i`-th MIR entry-block parameter. A binder that a Core function binds at a site is retained by the root that MIR instructions of the same function located at that site bind; block and instruction order are not read. `Concrete.Interfaces.OwnersResolved` requires the occurrences to be exact: one entry parameter per Core parameter, at most one root per binding site, at most one binder per root, and a declared root for every mutable binder. Both lowering contracts match each declared root’s mutability to the one binder it retains and require a local declaration for every mutable root. A root that retains no binder is synthetic and immutable. The correspondence is fixed by the binding occurrences, so a lowering may number its roots freely. [Owner correspondence](../../Concrete/Core/OwnerCorrespondence.lean) Block control boundaries carry origins for returns and other operations that emit no instruction. The boundary metadata cannot satisfy a required MIR check or replace a trap terminator. Replace the linear `MIR.Program` and its token-bearing operators.
 
 ## MIR → Memory
 
@@ -456,7 +456,7 @@ docs/compiler/STAGE_INTERFACES.md`; `--check` in place of `--write` compares the
 The reference producer runs `Memory.SSAResidualChecksSupported` across
 all stored blocks. A residual check is supported only on a plain add with same-width integer
 operands and result, no address operands, and residual overflow checks
-with discriminator zero. Discharged checks are permitted. The registry
+with discriminator zero. Checks removed under evidence are permitted. The registry
 admits the dedicated `.invalidInput ⟨Memory.SSAResidualChecksSupported, 1⟩`
 refusal exactly when the predicate is false. Registered MIR-to-Memory
 lowering establishes the predicate.
@@ -473,7 +473,7 @@ and checked-add accounting failures also use `.validationFailed`.
 
 ### Step 2 amendments to plan v3
 
-The compatibility bridge was transitional and retired at cutover. The
+The compatibility bridge was transitional and removed at cutover. The
 registry and the backend proofs now use the final carriers. The lowering
 correspondence belongs outside the seal, with K7 and origin preservation
 remaining at the interface. The exact-API seal-fit probe passed before
@@ -504,7 +504,7 @@ to the sealed contract. [Classification decision](../decisions.md#decided-2026-1
 
 `BIRGraph` uses the shared `SSAOp` body and its own `BIRTerm` terminator.
 A BIR trap terminator holds a `TrapIndex` into `BIR.sites`, whose entries
-supply the trap kind and origin when building `BIR.regView`. An unresolved
+supply the trap kind and origin when building `BIR.regView`. An out-of-range
 trap index has neither a successor nor a terminal result. `BuildsBIR`
 requires trap-slot validity, correspondence to SSA traps, origin
 preservation, the same entry and declarations (`BIR.EntryMatches`), and
@@ -526,8 +526,8 @@ register view to the Memory model used in the emission proof.
 
 ## BIR → LLVM
 
-Fix (a) registers the exact emitter and the named LLVM premise. `LLVMInput` is a two-module handoff: a structured `component` module, a structured `launcher` module and the exact trap table shared between them. `LLVMInput.bytesAt` renders each module's target datalayout and triple header from the resolved `Profile`, so a mismatched header is unrepresentable. `LLVMMetadataMatches` checks the backend, the trap table and the launcher correspondence (`LauncherMatches`). The trusted-base entry
-`P_print` states that, when the final `BIR` input is `ProgramSafe`, the behaviors of the exact rendered package bytes refine its execution; the premise covers the exact rendered bytes of both modules, the component and the launcher (`LLVMInput.packageBytes`). Full-image stack, toolchain and launch requirements stay in the theorem's native artifact boundary.
+Fix (a) registers the exact emitter and the LLVM printer premise of the trusted-base table. `LLVMInput` is a two-module handoff: a structured `component` module, a structured `launcher` module and the exact trap table shared between them. `LLVMInput.bytesAt` renders each module's target datalayout and triple header from the selected `Profile`, so a mismatched header is unrepresentable. `LLVMMetadataMatches` checks the backend, the trap table and the launcher correspondence (`LauncherMatches`). The trusted-base table's
+LLVM printer entry states that, when the final `BIR` input is `ProgramSafe`, the behaviors of the exact rendered package bytes refine its execution; the entry covers the exact rendered bytes of both modules, the component and the launcher (`LLVMInput.packageBytes`). Full-image stack, toolchain and launch requirements stay in the theorem's native artifact boundary.
 
 ## BIR → LCB
 
@@ -603,13 +603,13 @@ the hypothesis of `Concrete.Slice0EndToEnd.registered_refines`.
 Both backends use this registry. The stages before `emit` are the same functions
 on either profile, and `emit` is the profile-selected `ValidateEmit.emit`. The
 registry already has an LLVM route: `PassFunctions.emitEntry` on an `.llvm` profile,
-validated by `emit_llvm_validated` and trusted under `P_print`. The driver uses
+validated by `emit_llvm_validated` and trusted under the LLVM printer premise. The driver uses
 that route. It does not feed LLVM from an intermediate registry value, for three
 reasons. BIR is not a registry output, so LLVM fed from BIR would need a second,
 unregistered emitter call and a premise relating it to the run. The registered
 LLVM edge already states its refusals (the trap capacity `LCBInput.trapCapacity`, as on LCB,
 then `firstUnsupported`) and its trust boundary
-(`P_print` on `LLVMInput.packageBytes`) at exactly the bytes the driver writes.
+(the LLVM printer premise on `LLVMInput.packageBytes`) at exactly the bytes the driver writes.
 And one code path keeps one profile type and one refusal map. `BackendOutput` is
 indexed by the profile's backend. The checked route's front end (lexer, parser,
 elaborator, admission) does not depend on the profile:
@@ -632,8 +632,8 @@ the two phases are the run of any checked instance whose front end is uniform,
 `Driver.sourcePhase`, `Driver.build_eq_phases` that the two phases are exactly `Driver.build`, and
 `Driver.finish_lcb_ran` carries a successful LCB result to the registered run. The
 LCB run comes first, as LCB preparation preceded the LLVM inputs before the cutover. The composed theorem covers the LCB profiles. On LLVM
-profiles every edge before `emit` is validated, and `emit` stays under `P_print`.
-The source-to-LLVM composition under `P_print` is not stated yet (ISS-0156).
+profiles every edge before `emit` is validated, and `emit` stays under the LLVM printer premise.
+The source-to-LLVM composition under that premise is not stated yet (ISS-0156).
 
 `RoutePipeline.run` reports a failure as `Σ R : Type, R`, which a driver cannot
 render. `Concrete.Driver.run` executes the registry's own stage values in the
@@ -662,7 +662,7 @@ Failures map to `Refusal` totally. `StageFailure.toRefusal` and
 
 The artifacts are the registered output's own bytes. `component.ll` and
 `launcher.ll` are `output.bytesAt .component` and `.launcher`, the
-`LLVMInput.packageBytes` that `P_print` names. `lcb_body.s` is the UTF-8 of
+`LLVMInput.packageBytes` that the LLVM printer premise names. `lcb_body.s` is the UTF-8 of
 `EmitLCB.assemble output`, and `lcb_rt.ssa` is `output.runtimeInput`. These are the
 body-assembly and runtime-input conjuncts of `Concrete.Premises.RegistryLCBHandoffs`,
 so the step from the output to the image is `Concrete.Premises.Slice0LCBImage`,
@@ -679,30 +679,29 @@ refusal condition; that it refuses no previously accepted program is unverified,
 since no reachable-slot bound has been proved (ISS-0155, which also asks the owner
 for production values).
 
-Retired with the cutover: `Stages.Output`, `Stages.compile`, `Stages.compileFile`,
+Removed with the cutover: `Stages.Output`, `Stages.compile`, `Stages.compileFile`,
 `Stages.unchecked`, `Stages.prepareLCB` and their theorems (`Stages` keeps only the
 input loader), `Driver.Launcher`, and the image layer stated over them in
 `Concrete.ImageTheorem` (`Frontend`, `Compiled`, `LLVMCorrect`, `LCBCorrect`, the
 `Unchecked` family, their builds, handoffs and premises, the non-vacuity statements,
-`compile_correct`, `ProductionDischarge`, and the `SharedModels` contracts of the
+`compile_correct` and the `SharedModels` contracts of the
 scalar MIR, Memory and SSA lowering), together with the receipt propositions of
 `Concrete.Certificate` indexed by that run (`PreLinkValid`, `RefusalValid`,
 `ImageReplay`, `ReceiptValid` and their helpers). The certificate schema, the
 evidence graph and `ImageClaim` stay. The parts of receipt validation that do not
-depend on the retired run are restated at the registered evidence boundary, with
+depend on the removed run are restated at the registered evidence boundary, with
 the controls that guarded them: `Certificate.PreLinkToolsMatch` (tool pins and
 `Premises.RegistryLCBHandoffs`; a substituted resolver fails for every registered
 output), `Certificate.NoteMatches` over the build's linked image (substituted note,
 note bound to another image), `Certificate.ReceiptGraphChecks` (an omitted
 final-image dependency) and `Certificate.DriverAttestedReplay` (altered image
-bytes). The rest stays open in ISS-0157. The catalog retires the scalar-module LLVM printer premise, whose
-bytes no shipped path produces: the LLVM printer premise of the image catalog is
-`P_print`, stated at the bytes the driver writes. The native premises keep their
-identifiers and are stated at the registered output, in
+bytes). The rest stays open in ISS-0157. The catalog has no premise for the scalar-module LLVM printer,
+whose bytes no shipped path produces: its LLVM printer premise is stated at the bytes the driver
+writes. The native premises are stated at the registered output, in
 `Concrete.Premises.RegistryLCBPremises` for LCB and the new
-`Concrete.Premises.RegistryLLVMPremises` for LLVM (`P_llvm_module_wf`,
-`P_llvm_module_semantics`, `P_toolchain[llvm]`, `P_link_inputs` and the image
-premises at `output.bytesAt`). Checks that ran the old
+`Concrete.Premises.RegistryLLVMPremises` for LLVM (the LLVM module well-formedness and semantics,
+LLVM toolchain and link-input premises and the image premises at `output.bytesAt`); the
+trusted-base table gives their ids and statuses. Checks that ran the old
 path run the registry instead: `Driver.loadRun` and its sparse kernel evaluator
 replace `Stages.KernelEval`, and the `con:` rows of the test manifest emit the
 registered link inputs. Their unchecked-route trap expectations print the
@@ -724,7 +723,7 @@ Observable changes:
   `cli_source_before_target_*` in `tests/manifest.tsv`). A refusal from a stage after
   admission (a resource bound, an unsupported feature, an LCB job refusal) is now
   reported after installation and target failures: those stages are indexed by the
-  profile, which includes the target, whereas the retired scalar route ran its whole
+  profile, which includes the target, whereas the removed scalar route ran its whole
   pipeline before locating the installation.
 
 The planned `StateWF` is an invariant of the physical Memory step. MIR's logical view is outside its scope.
@@ -737,7 +736,7 @@ The sealed checked and unchecked registry validation theorems are parametric
 in the pass bundle and take SSA validation as a premise.
 `ReferenceSSA.buildSSA_validated` proves that premise for registry bundles
 wired to the reference SSA producer. The checked and unchecked composition
-corollaries wire in that producer and discharge SSA validation directly.
+corollaries wire in that producer and prove SSA validation directly.
 `ssaRenaming_refines` and `buildSSA_validated` are indexed by `sliceLanguage slice`
 and require the registered `Memory.HandoffWF` on successful runs.
 Slice 0 uses Copy-only virtual roots (ISS-0145).
@@ -782,14 +781,16 @@ under the `passes.elaborate = Concrete.IntegratedCore.elaborate slice` wiring.
 `Concrete.registeredSlice0Parsed_refines` derives the source program from the
 registered parse tree and proves its safety and hosted refinement through the
 exact successful elaboration, eligibility and typing outputs, using
-`ConcreteSpec.Slice0Source.Execution`; `concrete facts` prints the catalog
-proposition it establishes. This is the eligibility and typing route. `Concrete.registeredSlice0ParsedAdmitted_refines` covers the checked
+`ConcreteSpec.Slice0Source.Execution`; `concrete facts` prints, on a line the
+trusted-base gate computes, the id of the catalog premise whose proposition it proves and
+this theorem's name. This is the eligibility and typing route. `Concrete.registeredSlice0ParsedAdmitted_refines` covers the checked
 route, which takes the elaborator output to admission.
 
 `Concrete.Premises.registeredMemorySSA_refines` proves the behavioral conjunct of
 `BuildsSSA` on the SSA edge wired to the reference producer from
-`buildSSA_validated` (R-0743 step 6); `concrete facts` prints the catalog
-proposition it establishes. `ReferenceSSA.buildSSA_sound` covers the registered SSA edge in the stage coverage
+`buildSSA_validated` (R-0743 step 6); `concrete facts` prints, on a line the
+trusted-base gate computes, the id of the catalog premise whose proposition it proves and
+this theorem's name. `ReferenceSSA.buildSSA_sound` covers the registered SSA edge in the stage coverage
 gate. The intra-IR pipelines compose certified passes through
 `foldPasses_validated_iff`, which requires validation of each supplied pass.
 The MIR-to-Memory theorem admits a resource-exhausted outcome. The source-to-LCB
@@ -875,10 +876,10 @@ Per-compilation correspondence evidence can reduce execution trust for the
 artifacts it binds. A driver-attested receipt carries the image premises for
 its build path. A checked final-image claim establishes successful decoding,
 the existence of a run-ready environment, and end-to-end correctness for the
-exact executable. That direct proof bypasses LLVM well-formedness and refinement,
-object-pair refinement, and the other intermediate contracts: the image-validated
-receipt's inventory (`ImageClaim.openPremises`, which the trusted-base gate checks)
-omits them, and the table's image-validated receipt column reads `—` for them. In particular, the separate
+exact executable. That direct proof does not go through LLVM well-formedness and refinement,
+object-pair refinement, or the other intermediate contracts. Which catalog entries an
+image-validated receipt keeps open (`ImageClaim.openPremises`, which the trusted-base gate
+checks) is printed only in the table's image-validated receipt column. The separate
 decoding contract also includes decoded-to-process refinement and liveness.
 The proved-stack replay (`ImageClaim.checkedStackAdequate`) additionally establishes
 the catalog's image-stack proposition `ImageTheorem.ImageStackAdequate`: the exact executable's
@@ -888,10 +889,7 @@ bound and every admitted launch provides it. Readiness (`LaunchReady`, which the
 driver-attested premises assume per launch environment) asks for that demand
 at one launch.
 The trusted-base gate checks the catalog's cited theorem against the catalog's
-proposition under the exact replay hypothesis. `ImageClaim.openPremises` keeps
-every entry the catalog classifies as residual, on both kinds of image-validated
-receipt; the table's image-validated receipt column prints the result. Four separate
-facts bear on the loader:
+proposition under the exact replay hypothesis. Four separate facts bear on the loader:
 
 - `ImagePremises.loader` is the modeled refinement from the
   `linked` view to the `loaded` view, for each launch with adequate stack that
@@ -969,7 +967,7 @@ resources. `LCBInput.Execution` has no `.resourceExhausted` observation, so LCB'
 observation model cannot express exhaustion. The theorem consequently says nothing
 about resource exhaustion of the program as run. A run that exhausts a resource is
 not described by the LCB model, and at the native image stack exhaustion is
-governed by `P_image_stack` and `LaunchReady`. The project equalities in the stage
+governed by the image-stack premise of the trusted-base table and `LaunchReady`. The project equalities in the stage
 contracts connect the LCB semantics on the BIR project to the input's project.
 
 `ConcreteChecks.StageInterfaces.Slice0EndToEnd` instantiates the theorem on
@@ -993,8 +991,8 @@ output's body (`EmitLCB.assemble`) and the pinned runtime lowering of the output
 own runtime input, whose sites the emit contract's `LCBInput.RuntimeMatches` fixes.
 Finally it binds both pinned assembler invocations and the ordered link of the two
 objects into the image. The named LCB-path premises hold at that output and build
-(`Concrete.Premises.RegistryLCBPremises`: `P_lcb_native` or `P_lcb_compatibility`,
-`P_lcb_runtime_lowering`, `P_assembler`, `P_link_inputs` and `ImagePremises`),
+(`Concrete.Premises.RegistryLCBPremises`: the native or compatibility LCB body premise,
+the LCB runtime-lowering, assembler and link-input premises, and `ImagePremises`),
 observed through `LCBInput.Execution Empty project`. The conclusion is
 `PrefixSafety` under `LaunchReady`, `MaximalRefinement` under `RunReady`, and an
 observation for a terminating output, from `LCBInput.Execution Empty project` on the
@@ -1012,14 +1010,14 @@ that execution, and `EmitsLCB` fixes that no call is reachable from the entry
 `registered_refines` into the source program's correspondence with the image, and
 the chain composer concludes that correspondence with no LCB gap. The CLI builds a typed plan from the selected output.
 `Concrete.Native.lcb_handoffs` supplies the handoff from an accepted trace, which
-`P_build_orchestration` binds to the build's actual invocations, and
+the build-orchestration premise binds to the build's actual invocations, and
 `Concrete.Native.lcb_tracedImage` composes it into the source program's
 correspondence with the image. The LLVM counterpart is
-`Concrete.Native.llvm_tracedImage`, which still consumes ISS-0156 and `P_print`. No native reference instantiates the image premises of either theorem (ISS-0159).
+`Concrete.Native.llvm_tracedImage`, which still consumes ISS-0156 and the LLVM printer premise. No native reference instantiates the image premises of either theorem (ISS-0159).
 The image premises of the LCB paths and the Lean kernel, compiler
 and runtime premises stay open beyond the theorem, as the catalog's
 `composed` entry lists. The LLVM profiles are outside the theorem. Their emitter
-edge remains under `P_print`.
+edge remains under the LLVM printer premise.
 
 ## Reseal procedure
 
@@ -1299,7 +1297,7 @@ def retainedOwners (core) (fn) (graph : MIRGraph lang) (root : PlaceId) : List V
 def retainsMutableOwner (core) (fn) (graph) (root) : Bool :=
   (retainedOwners core fn graph root).any (coreOwnerMutable core)
 
-def OwnersResolved (core) (fn) (locals) (graph : MIRGraph lang) : Prop :=
+def Concrete.Interfaces.OwnersResolved (core) (fn) (locals) (graph : MIRGraph lang) : Prop :=
   ∀ function, AList.lookup core.machineProgram.body.fns fn = some function →
     (∀ roots ∈ graph.entryParamRoots, roots.length = function.params.length) ∧
     (∀ owner site, (owner, site) ∈ stmtBindingSites function.body →
@@ -1312,7 +1310,7 @@ def OwnersResolved (core) (fn) (locals) (graph : MIRGraph lang) : Prop :=
 
 def PreservesOwnerMutability (core) (mir) : Prop :=
   (∀ fn locals graph, (fn, locals, graph) ∈ mir.functions →
-    OwnersResolved core fn locals graph ∧
+    Concrete.Interfaces.OwnersResolved core fn locals graph ∧
     ∀ root ty, (root, ty) ∈ locals →
       ((AList.lookup mir.mutableLocals fn).getD []).contains root =
         retainsMutableOwner core fn graph root) ∧
@@ -1326,7 +1324,7 @@ block. A binder that the Core function binds at site `site` (`stmtBindingSites`)
 the roots that MIR instructions of the same function located at that site bind
 (`rootsBoundAtSite`, from `MIRInst.boundRoots`; the instruction's origin `operation` is the
 Core site). Only membership is read, so block and instruction order cannot change the pairing.
-`OwnersResolved` makes the occurrences exact: the entry block has one parameter per Core
+`Concrete.Interfaces.OwnersResolved` makes the occurrences exact: the entry block has one parameter per Core
 parameter, so the parameter `zip` truncates nothing; each Core binding site binds at most one
 MIR root; each root retains at most one Core binder, so distinct binders never share a
 destination and a root's mutability is that of the one binder it retains; and every mutable Core
@@ -1340,7 +1338,7 @@ and the empty map accepted a dropped mutable binder. Review rejected it, and rou
 it with a binding-site reading. Round 3 paired the `k`-th binder at an origin with the `k`-th
 root bound at that origin. Review rejected that too: the pairing depended on block order, and
 `List.zip` silently dropped unmatched binders and destinations. Round 5 ties retention to the
-binding occurrence (the Core site) and adds `OwnersResolved`. Review of round 5 found that two
+binding occurrence (the Core site) and adds `Concrete.Interfaces.OwnersResolved`. Review of round 5 found that two
 Core binders could still share one root, which `retainsMutableOwner` then marked mutable when
 either binder was: an unreachable immutable binding redirected onto a mutable binder's root
 passed. Round 6 adds the one-binder-per-root clause.
@@ -1350,8 +1348,8 @@ Dependent proofs (`Concrete/Core/OwnerCorrespondence.lean`): `RetainsOwner` and
 `SameFunctionBlocks` (`:74`, `:131`) relate graphs with the same entry and a permutation of the
 same blocks, and `preservesOwnerMutability_congr_blocks` (`:176`) proves that such graphs get
 the same decision. The decision procedure is `checkOwnerMutability` with
-`checkOwnerMutability_iff` (`:259`, `:268`), over `checkOwnersResolved` and
-`checkOwnersResolved_iff` (`:209`, `:225`). The one-binder-per-root clause quantifies over every
+`checkOwnerMutability_iff` (`:259`, `:268`), over `Concrete.Interfaces.checkOwnersResolved` and
+`Concrete.Interfaces.checkOwnersResolved_iff` (`:209`, `:225`). The one-binder-per-root clause quantifies over every
 root; the check visits `MIRGraph.retainingRoots` (`:189`), the entry parameter roots and the
 roots instructions bind, which contain every root that retains a binder
 (`RetainsOwner.mem_retainingRoots`, `:194`). `ownership_immutable_of_all` and
@@ -1399,7 +1397,7 @@ mutates the registered output and proves every other `LowersCore` conjunct (`Exc
   blocks in reverse array order, accept root 11 and refuse root 10; the reversed decisions
   follow from `preservesOwnerMutability_congr_blocks`.
 - Unmatched binder: `unmatched_binder_refused` (`:732`). With `v1`'s binding instruction moved
-  to the return site, no declared root retains the mutable `v1`, and `OwnersResolved` refuses
+  to the return site, no declared root retains the mutable `v1`, and `Concrete.Interfaces.OwnersResolved` refuses
   the mutant. The round 3 positional reading (`positionalAccepts`) accepted it.
 - Unmatched destination: `unmatched_destination_refused` (`:752`). A second root bound at
   `v1`'s site is refused whether both roots or only the first are marked mutable. The
@@ -1465,8 +1463,8 @@ inductive SourceOutcome (Site : Type) where
 def projectObservation {Site : Type} (resolve : Site → Option DiagnosticSite) :
     SourceOutcome Site → Option Observation
   | .returned code => some (.returned (UInt8.ofNat code.val) ByteArray.empty)
-  | .trapped kind site => (resolve site).map fun resolved =>
-      .trapped trapStatus kind resolved (renderTrapLine kind resolved).toUTF8
+  | .trapped kind site => (resolve site).map fun located =>
+      .trapped trapStatus kind located (renderTrapLine kind located).toUTF8
 ```
 
 `projectObservation_returned_ne_trapped` proves that an ordinary return, 134 included, never
@@ -1534,7 +1532,7 @@ parse decodes to a program that is the unique program the token stream derives:
 checked LL(1) table. It also proves that every retained location is an exact interval of the
 entry file (`SpanInFile`, `surface1_derives_spansIn`).
 
-`Concrete/Parse.lean:307` (`lexed_slice1_decodes`) discharges the two stream premises from the
+`Concrete/Parse.lean:307` (`lexed_slice1_decodes`) proves the two stream premises from the
 lexer contract: `Lexes.tokensOrdered`, and the new `Lexes.tokensInEntry`
 (`Interfaces/Pipeline.lean:318`, proved from `reconstruct`).
 
@@ -1571,7 +1569,7 @@ New:
   annotation (`Surface1.StructDeclared@1` at the type), then resolves the right-hand side
   (`expr1`, `:1496`; `LocalBound@1`, `ExpectedTypeLiteral@1`). A destructure checks
   `StructDeclared@1` at the pattern name before its right-hand side. A call other than `abort`
-  is an unresolved name. Typing, read modes, ownership, literal range and arithmetic evidence are
+  is an unbound name. Typing, read modes, ownership, literal range and arithmetic evidence are
   left to Core. `StructDeclared` and repeated or reserved struct names are reported as `.core`
   refusals in the context of the body's first terminator (`return` or `abort()`; any other call
   terminates nothing), at the Core position of the statement being prepared. Since preparation
@@ -1622,7 +1620,7 @@ Step 5, second part (round 9):
   origins are operation locations (`use-after-move` at the moved name). `elaborate_abort` is
   re-proved from preparation (`Proofs/Surface1Preparation.lean`).
 - Checked/unchecked agreement. `checkProgramWith_policy_split` (`ConcreteSpec/Proofs/Checker.lean`):
-  static success is runtime success with no discharges; a static refusal other than
+  static success is runtime success with no evidence entries; a static refusal other than
   `additionOverflowUnproven` is the runtime refusal verbatim; after a static evidence refusal at
   position `k`, any runtime refusal is at a position `> k`, because the statement at `k` passes
   every runtime check (`checkStmtWith_evidence_refusal`: the evidence test is the only source of
@@ -1638,13 +1636,13 @@ Step 5, third part (round 10):
   binds, on both slices. Readiness proves it from the source: `surface1SpansBind_ready`
   (`Frontend/Validate.lean`) for Slice 1, `earlyProgram_coreInput_wf` for Slice 0
   (`AdmissionView.zero_slotsWF`).
-- Typed refusal selectors. A Core refusal's spans are resolved at a `WrittenOccurrence`
+- Typed refusal selectors. A Core refusal's spans are located at a `WrittenOccurrence`
   (declaration, binder, operation, operand slot, or the binder of a local) by
   `StraightProgram.locate`; `StraightProgram.primaryOccurrence` and `relatedOccurrences` select
   them, and `AdmissionView.render` is their composition. A rejected literal is reported at the first
   operand slot that reads it, on both slices: `StraightProgram.primaryOccurrence_operand` proves
-  that slot reads the literal and no earlier read does. `render_of_checkProgramWith_error`
-  (`IntegratedCore/DischargeTransfer.lean`) now takes the slot premise, which every well-formed
+  that slot reads the literal and no earlier read does. `Concrete.IntegratedCore.DischargeTransfer.render_of_checkProgramWith_error`
+  now takes the slot premise, which every well-formed
   input supplies (`AdmissionView.Represents.slotsWF`). Controls in
   `Frontend/Slice1Preparation.lean`: `1 + 256` is refused at `256`, `300 + 300` at the left
   operand, and the right operand or the operator is rejected as a swapped span.
@@ -1711,7 +1709,7 @@ Step 5, fourth part (round 11):
   annotation and destructure diagnostics. The registered Core admission
   and static entries project positions through the same located checker in
   `Admission/CheckerWork.lean`. The proof-facing issuer projects full
-  discharges from that traversal. Result equalities relate these projections
+  evidence entries from that traversal. Result equalities relate these projections
   through `Spec/IndexedChecker.lean` to the reference list-context checker
   in `Spec/Slice1Checker.lean`.
   Core retains the declaration index for struct lookups. Evidence emission
@@ -1755,13 +1753,13 @@ New (round 11):
   that traps is stamped `.trapped k.kind ⟨position⟩` at that transition, and an explicit abort is
   `.trapped .abort site` at its written site. `retOutcome` checks `0 ≤ k ∧ k < 256` before it
   forms the `Fin 256` code; a value outside the range is stuck. `firstTrapSite`, the replay it
-  needed, and `execStmt_trap_is_overflow` are removed. `discharged_site_not_overflow` and
+  needed, and `execStmt_trap_is_overflow` are removed. The overflow-site lemma and
   `mir_simulate_rows` (`Core/LowerMIR.lean`) take the stamped run directly.
   `Agreement.Observable` is `projectObservation (CoreInput.siteResolver i)` of a terminal.
   `Observe.observe` projects through a resolver (`Spec/Observation.lean`). A refused launch is
   `.startupRefused 125` with empty stderr. Consumers updated: `Theorem.coreEvaluationWith`,
   `MIR`, `Memory`, `SSA`, `SourcePreparationProof`, `SourceCoreRefinement`, `Driver/Reference`,
-  `IntegratedCore/{Agreement,Controls}`, the D5 and discharge fixtures, `ConcreteSpecEvidence`,
+  `IntegratedCore/{Agreement,Controls}`, the D5 and evidence fixtures, `ConcreteSpecEvidence`,
   and the `slice0_bir` and `slice1_driver` scripts.
 - Source terminals (`Spec/Slice1SourceSemantics.lean`). `Result` is `done
   (Transition.SourceOutcome Span) | stuck`, with sites the written spans: the trapping operator, or
@@ -1771,7 +1769,7 @@ New (round 11):
   `Surface1.elaborate` (the erasure of `prepareSurface1`) elaborates and that Core types with any
   arithmetic evidence, so it holds on both routes. On such a program, `run out.core
   (body.length + 1)` and `Slice1Source.run src` both reach a terminal. The two terminals are equal
-  once each site is resolved, Core sites through `out.sites` and source sites as themselves:
+  once each site is mapped, Core sites through `out.sites` and source sites as themselves:
   `o.mapSite out.sites.lookup = so.mapSite some`. Both runs give the same code, or the same trap
   kind with the Core site resolving to exactly the written span. `checked_execution_agrees` is the
   static route (`Checked out.core`).
@@ -1779,9 +1777,9 @@ New (round 11):
   scope and its variable as related values or as both moved. `expr_sim` follows `expr1`: a
   materialized operand is a `u8` temporary, the first trapping binding traps at its written
   operation (`TrapIn`), and a moved slot is moved on both sides. `body_sim` follows `body1`.
-  Agreement for resolved locals, moved slots, single ownership transfer (a destructure consumes
+  Agreement for bound locals, moved slots, single ownership transfer (a destructure consumes
   its operand on both sides), exact overflow and abort sites (`trapSites_binding`,
-  `trapSites_abort`), and normal discharge (the guarded return) all follow from these two
+  `trapSites_abort`), and the normal exit (the guarded return) all follow from these two
   lemmas. Core stuck states are excluded by `runBody_safe`, and `execStmt_safe`/`runBody_safe`
   (`Proofs/Slice1.lean`) now hold for any evidence. Preparation supplies the declarations' linearity and
   their agreement with the written structs (`prepared_decls`).
@@ -1830,7 +1828,7 @@ certificate that licenses erasing such a component; step 8 adds the erasure.
   only an emptied root, a load or destructure takes only an initialized root, and a token is
   defined once and consumed once. A normal return requires every root emptied and every token
   consumed. A successor must be claimed with exactly the outgoing typestate, and a trap may occur
-  in any typestate. The synthetic loads, which are not occurrences, are covered by the same
+  in any typestate. The synthetic loads, which are not occurrences, are handled by the same
   replay.
 - `ZSTValid language ssa cert` adds pairwise disjointness. `checkZST_iff` proves the executable
   checker equivalent, and `checkZST_sound` gives the direction the pass uses.
@@ -2127,7 +2125,7 @@ stays, and the spike built only a partial validator prototype (below). The seal,
      - *Prototype timing.* This is not the protocol's replay measurement, and it says nothing
        about the replay budget:
        - It runs on generated Slice 1 addition chains (`x0 = 1`, then `x(i) = x(i-1) + 1`)
-         through `lowerProgram`, with empty discharges, not on the registered Slice 0 corpus.
+         through `lowerProgram`, with no evidence entries, not on the registered Slice 0 corpus.
        - It evaluates the producer inside the kernel, not a stored module.
        - The baseline it subtracts forces only the length of the function list. The origin
          probe forces only the length of the origin list, while the walk compares origins whose
@@ -2217,7 +2215,7 @@ stays, and the spike built only a partial validator prototype (below). The seal,
      `scripts/checks/compiler/premise_catalog.lean` did not elaborate. They typed `buildSSA` and the
      SSA pass list without the work beside the carrier (`SSA … × Nat`, step 8). Both are now
      ported to the metered SSA point.
-     - `buildSSAWithWork` is the registered producer, and `P_memory_ssa`'s contract reads the
+     - `buildSSAWithWork` is the registered producer, and the memory-to-SSA contract reads the
        carrier as `ssa.1`.
      - The coverage check states SSA pass certification with its work bound
        (`meteredCertified`). A new control refuses certification without that bound.
@@ -2235,9 +2233,9 @@ stays, and the spike built only a partial validator prototype (below). The seal,
 
 ## Writer ownership
 
-Use separate implementation modules so parallel proof and implementation work can proceed against the frozen signatures. These paths reserve ownership, including their eventual in-place retirements. Existing cross-cutting gates and root imports are integrated by (a) after the implementation branches are ready.
+Use separate implementation modules so parallel proof and implementation work can proceed against the frozen signatures. These paths reserve ownership, including their eventual in-place removals. Existing cross-cutting gates and root imports are integrated by (a) after the implementation branches are ready.
 
-| Fix | Owned implementation paths and retirements |
+| Fix | Owned implementation paths and removals |
 | --- | --- |
 | (e) | `Concrete/IntegratedCore.lean`, `Concrete/Core.lean`, `Concrete/Elab.lean`, `Concrete/SourceCoreRefinement.lean`, `Concrete/SourceExecution.lean`, `Concrete/SourcePreparationProof.lean`, `ConcreteSpec/Spec/Slice0{SourceSemantics,SmallStep,Diagnostics,Observation}.lean`, `ConcreteSpec/IntegratedCore.lean`, `ConcreteSpec/Spec/Slice0.lean`, `ConcreteSpec/Spec/Slice1Syntax.lean`, `ConcreteSpec/Spec/Slice1Semantics.lean`, `ConcreteSpec/Spec/Scalar.lean`, `ConcreteSpec/Proofs/Slice0.lean`, `ConcreteSpec/Proofs/Slice1.lean`, `ConcreteSpec/Proofs/Scalar.lean`, `scripts/checks/compiler/f31_census.sh` |
 | (d) | `Concrete/Origins.lean`, `ConcreteSpec/Spec/Ident.lean`, `ConcreteSpec/Proofs/Ident.lean` |
@@ -2292,7 +2290,7 @@ self-loop, the first oversized trap table and malformed syntax. A planted
 lowering refusal produces no artifact, and an elaborator that changes the
 literal to `43` fails validation.
 
-The 78-production grammar/verifier selector replacement, authoritative CST decoders, `Formation.lean` contracts, and the driver parser cutover (`Concrete/Parse.lean`, `Concrete/Stages.lean`, `Concrete/Refusal.lean`, `Concrete/Premises.lean`) landed in this single interface freeze against the 22-file pinned boundary. Because each post-freeze stage validator is proved universally over its frozen input invariant, subsequent production stage implementations and provisional retirements proceed independently against the sealed manifest without reopening the interface round.
+The 78-production grammar/verifier selector replacement, authoritative CST decoders, `Formation.lean` contracts, and the driver parser cutover (`Concrete/Parse.lean`, `Concrete/Stages.lean`, `Concrete/Refusal.lean`, `Concrete/Premises.lean`) landed in this single interface freeze against the 22-file pinned boundary. Because each post-freeze stage validator is proved universally over its frozen input invariant, subsequent production stage implementations and provisional removals proceed independently against the sealed manifest without reopening the interface round.
 
 ISS-0113 tracks D5 controls on the fixed slice
 instances for checked and unchecked Core lowering, Memory lowering, SSA, BIR

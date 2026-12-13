@@ -436,16 +436,25 @@ def literalPremiseId (normal : String) : Bool :=
     | [] => false
   go (' ' :: normal.toList)
 
-/-- Why the text `text` is refused, read once normalized (`scanNormal`): one reason for each status
-word (`statusWords`) it contains, then one if it contains a literal premise id (`literalPremiseId`),
-then one for each catalog id (`catalogIds`, normalized the same way) it contains. Empty when `text`
-may be printed outside the lines the gates compute. -/
-def textRefusals (text : String) : List String :=
+/-- The status words (`statusWords`) the text `text` contains once normalized (`scanNormal`): one
+reason for each. -/
+def statusRefusals (text : String) : List String :=
   let normal := scanNormal text
-  let contains (word : String) := (normal.splitOn word).length > 1
-  (statusWords.filter contains).map (fun word => s!"status word {repr word}") ++
-    (if literalPremiseId normal then ["a literal premise id"] else []) ++
-    (catalogIds.filter (contains <| scanNormal ·)).map (fun id => s!"catalog id {id}")
+  (statusWords.filter fun word => (normal.splitOn word).length > 1).map fun word => s!"status word {repr word}"
+
+/-- The premise ids the text `text` contains once normalized (`scanNormal`): one reason if it
+contains a literal premise id (`literalPremiseId`), then one for each catalog id (`catalogIds`,
+normalized the same way) it contains. -/
+def idRefusals (text : String) : List String :=
+  let normal := scanNormal text
+  (if literalPremiseId normal then ["a literal premise id"] else []) ++
+    (catalogIds.filter fun id => (normal.splitOn (scanNormal id)).length > 1).map fun id => s!"catalog id {id}"
+
+/-- Why the text `text` is refused: its status words (`statusRefusals`), then its premise ids
+(`idRefusals`), each read once normalized (`scanNormal`). Empty when `text` may be printed outside
+the lines the gates compute. -/
+def textRefusals (text : String) : List String :=
+  statusRefusals text ++ idRefusals text
 
 /-- The source boundary of catalog and report prose, the one function both gates apply: why `prose`
 is refused. Each status word and each premise id (`textRefusals`) in what it renders
