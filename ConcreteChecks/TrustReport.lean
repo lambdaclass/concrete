@@ -55,7 +55,10 @@ Where each part comes from:
   does not read) and compares structured data (`checkerCheck`): the job has only the keys
   `jobKeys`, with its name, condition and runner, and exactly one step equal, as a mapping, to the
   stated one. The appendix prints each job's fingerprint, a hash of the job as read with its
-  anchors resolved, so any change to the job makes the files stale.
+  anchors resolved, so any change to the job makes the files stale. The re-check of the final
+  roots (`RootRecheck`, R-0762) runs in a workflow of its own on an architecture matrix; the gate
+  compares its triggers, job keys, matrix, defaults, runner and step the same way
+  (`rootRecheckCheck`), checks that it is no required check, and fingerprints its job.
 * **Live checks.** A test reporting a `#guard` names its file and its term (`Guard`); the gate
   parses the file with Lean's parser, replays its scope commands and elaborates each `#guard` there
   (`liveGuards`), so a guard commented out, placed after `#exit` or of another term fails it.
