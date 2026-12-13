@@ -831,13 +831,11 @@ intermediate Memory program
 
 `Status` is the premise's typed status on each receipt kind (`Concrete.Premises.Premise.status`:
 driver-attested, conditional-stack and proved-stack image-validated receipts): open, discharged by
-a theorem, not needed, or retired by a roadmap row. It is derived from the kind's registered
-theorems (`Concrete.Premises.ReceiptKind.theorems`) and the Lean propositions that state the
-premise (`Premise.propositions`): the premise catalog gate walks the cone of each statement's
-hypotheses (through the definitions its conclusion unfolds to), and requires discharged where a
-registered theorem concludes one of the propositions without taking one, open where one occurs in
-the hypotheses or no Lean proposition states the premise, and not needed or retired by an existing
-roadmap row otherwise. `Tracked by` names the
+a theorem, not needed by a theorem, or retired by a roadmap row. The premise catalog gate admits a
+status other than open on a kind only where no registered theorem of that kind takes the premise
+(the receipt's open premises, the composed theorem's `openBeyond` and the registered chains'
+premises on driver-attested receipts; the claim's open premises on image-validated ones), and only
+a theorem whose hypotheses mention none of the premise's Lean boundary. `Tracked by` names the
 roadmap rows that own work on the premise; it is not a status, and no premise is retired today.
 
 The decoder and ISA evaluator of the aarch64-linux machine model R-0754's checker will register are
