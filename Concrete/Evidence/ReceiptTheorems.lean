@@ -11,9 +11,7 @@ guarantee. A premise's status on a kind is derived from them
 of the Lean propositions that state the premise (`Premise.propositions`) without taking one;
 otherwise open if one of those propositions occurs in the hypotheses of one of these statements, or
 if no Lean proposition states the premise; otherwise not needed. The list is assembled from the
-registries that already name these theorems (`Driver.chains`, `Premises.composed`,
-`Native.tracedLinks`), and names here the ones no registry named before (the replay soundness
-theorems and the image-validated receipt's theorems); none comes from the premise catalog:
+registries that already name these theorems, not from the premise catalog:
 
 * a driver-attested receipt (the image bound by the build's handoff, what `concrete build`
   writes): the soundness of the three replay checks (`Evidence.Replay.sound`, `soundLLVM`,

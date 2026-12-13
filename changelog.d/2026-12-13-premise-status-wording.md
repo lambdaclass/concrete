@@ -22,10 +22,10 @@ proposition: a definition whose value is one, or a proof field of a structure; f
 premise no Lean proposition states (`P_isa`, `P_isa_aarch64`, `P_process_fidelity`,
 `P_build_orchestration`, `P_digest_binding` and the Lean toolchain premises) is open on every kind.
 Each receipt kind has registered theorems (`Premises.ReceiptKind.theorems`,
-`Concrete/Evidence/ReceiptTheorems.lean`), assembled from the existing registries where one names
-them and named there otherwise: on driver-attested receipts the soundness of the three replay
-checks (named there), the chains' roots, driver and byte theorems, the composed theorem and its
-image step, and both backends' traced links; on image-validated receipts (named there) `Certificate.ValidatedReceiptChecks.sourceImageObservations`, and for a
+`Concrete/Evidence/ReceiptTheorems.lean`), assembled from the existing registries: on
+driver-attested receipts the soundness of the three replay checks, the chains' roots, driver and
+byte theorems, the composed theorem and its image step, and both backends' traced links; on
+image-validated receipts `Certificate.ValidatedReceiptChecks.sourceImageObservations`, and for a
 proved-stack claim `Certificate.ImageClaim.checkedStackAdequate`.
 `scripts/checks/compiler/premise_catalog.lean` takes the hypotheses of each statement (its binder
 types at every positive position, through the definitions its conclusion unfolds to, so the
@@ -55,6 +55,5 @@ premise and kind. `P_linker` and `P_loader` retired on image-validated receipts 
 `P_replay_identity`'s open status on driver-attested receipts fails; `P_linker` without propositions
 loses its not-needed statuses; `TargetReference.machine` and `Nat.zero_le` are refused as
 propositions, and `P_replay_identity` without `IdentityOf` is refused. The receipt with `P_isa`
-worded retired, or in another trust class, fails. The runtime-receipt substitution controls of
-`tests.sh` and the dual-route harness substitute the receipt's first premise ID, whichever it is
-(they named `P_loader`). The trusted-base golden, the table and the trust report are regenerated.
+worded retired, or in another trust class, fails. The trusted-base golden, the table and the trust
+report are regenerated.

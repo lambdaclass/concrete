@@ -18,9 +18,8 @@ files, and requires a replay in another directory to agree. The Lake-built CLI f
 language-rules version before publication. Use exit status 0 to confirm
 publication. Each backend retains an ordered job trace and a SHA-256 inventory of its inputs,
 objects and image. The build receipt
-`runtime-premises.txt` lists the environment premises open even on image-validated receipts:
-stack provisioning, launch admission, OS liveness, stderr and exit progress, agreement with the
-target ISA, and the process model's fidelity.
+`runtime-premises.txt` lists the open environment premises for loading, launch admission,
+OS liveness, stderr and exit progress, and agreement with the target ISA.
 
 ### Slice 1 driver follow-ups
 

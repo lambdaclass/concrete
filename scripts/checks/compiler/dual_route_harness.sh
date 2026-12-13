@@ -849,7 +849,7 @@ post_bound_control() {
       dual_route_check_inventory "$stage" "$backend" >"$ctl_dir/out.log" 2>&1 || rc=$?
       ;;
     runtime-premise-id)
-      sed -E '1s/^premise [^ ]+ /premise P_lean_runtime /' "$stage/runtime-premises.txt" \
+      sed '1s/^premise P_loader /premise P_lean_runtime /' "$stage/runtime-premises.txt" \
         >"$ctl_dir/runtime-premises.txt"
       if bounded_compare cmp -s "$stage/runtime-premises.txt" "$ctl_dir/runtime-premises.txt"; then
         echo "runtime premise substitution did not change the receipt" >&2

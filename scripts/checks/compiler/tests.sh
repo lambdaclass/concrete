@@ -1606,7 +1606,7 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
   check_bound_image output llvm
   check_bound_image output lcb
   receipt="$project_dir/output/runtime-premises.txt"
-  sed -E '1s/^premise [^ ]+ /premise P_lean_runtime /' "$receipt" \
+  sed '1s/^premise P_loader /premise P_lean_runtime /' "$receipt" \
     >"$project_dir/runtime-premises.substituted"
   if bounded_compare cmp -s "$receipt" "$project_dir/runtime-premises.substituted"; then
     echo "FAIL runtime premise substitution did not change the receipt" >&2
