@@ -781,13 +781,16 @@ docstrings of those declarations and of the structure fields their definitions r
     required stderr writes and exit, including progress through short writes. The rendering edge
     specifies which bytes the run observes.
 
-- `P_isa` (environment) [db48397ad4f9], retired by R-0746
+- `P_isa` (environment) [c14d11532d11], retired by Continuing environment premise (on aarch64-linux,
+  its ISA half P_isa_aarch64 is qualified, not retired, by R-0746)
   the selected machine model agrees with the target ISA and hardware.
   Locates: Concrete.ImageTheorem.TargetReference.machine.
   `Concrete.ImageTheorem.TargetReference.machine`: The target's machine model; catalog premise
     `P_isa` states that it agrees with the ISA and the hardware. For aarch64-linux the ISA part is
     the dedicated premise `P_isa_aarch64`, stated at the vendored model it qualifies
-    (`Concrete.NativeImage.Arm64Fidelity`); no target registers a machine yet (`nativeReference`).
+    (`Concrete.NativeImage.Arm64Fidelity`). `nativeReference` registers a machine for aarch64-linux
+    only (`Concrete.NativeImage.Arm64ProcessLink.machine`, over `Arm64Svc.Step`); the other targets
+    register none.
 
 - `P_process_fidelity` (environment) [4f8654741ab4], retired by Continuing environment premise
   the registered process specification admits every behavior the operating system exhibits for the
@@ -856,7 +859,7 @@ docstrings of those declarations and of the structure fields their definitions r
   `Concrete.Native.check`: Accept a trace of `plan`.
   `Concrete.Native.Trace.inventory`: The `sha256sum` inventory of a run.
 
-- `P_isa_aarch64` (environment) [72d2ed4f07f0], retired by Continuing ISA fidelity premise
+- `P_isa_aarch64` (environment) [0cabea131aaa], retired by Continuing ISA fidelity premise
   (qualified, not retired, by R-0746)
   an AArch64 processor running a Linux process at EL0 executes each instruction word in
   Concrete.NativeImage.Arm64Fidelity.inSubset of the reachable forms of the slice-0 aarch64-linux
@@ -868,9 +871,11 @@ docstrings of those declarations and of the structure fields their definitions r
   and udf classes (the svc #0 and UDF rules of Arm64Svc.Step, the process model), nor logical
   immediates with a non-canonical rotation (Arm64Fidelity.nonCanonicalRotation: legal encodings the
   vendored decoder refuses, a recorded disagreement), nor faults, other registers, other state or
-  encoding classes Arm64Fidelity.allocated does not vet; until Concrete.ImageTheorem.nativeReference
-  registers an aarch64-linux machine no theorem uses the model, and then this premise is the ISA
-  half of P_isa for that target.
+  encoding classes Arm64Fidelity.allocated does not vet; Concrete.ImageTheorem.nativeReference
+  registers the aarch64-linux machine (Concrete.NativeImage.Arm64ProcessLink.machine, whose steps
+  are Concrete.NativeImage.Arm64Process.step over Arm64Svc.Step), so this premise is the ISA half of
+  P_isa for that target; R-0746's hardware conformance runs qualify it only on the vectors and
+  corpus images they execute.
   Locates: Concrete.NativeImage.Arm64Fidelity.inSubset,
   Concrete.NativeImage.Arm64Fidelity.allocated,
   Concrete.NativeImage.Arm64Fidelity.logicalImmAllocated,
@@ -953,7 +958,7 @@ docstrings of those declarations and of the structure fields their definitions r
   Concrete.Driver.factChecks_bound and cellChecks_bound prove in bounds.
   Locates: external.
 
-- `P_lean_runtime` (environment) [cdee716b3fef], retired by R-0521 / R-0552 (artifact
+- `P_lean_runtime` (environment) [c0f2dc16dbe8], retired by R-0521 / R-0552 (artifact
   correspondence)
   the Lean runtime faithfully runs concrete, including executing IO.Process.output with
   AuthorizedJob.spawnArgs without unmodeled process creation or dynamic loading in startup or
@@ -981,7 +986,7 @@ docstrings of those declarations and of the structure fields their definitions r
     `manifest` and `source`. What stays outside Lean is that the runtime runs these reads as their
     definitions state (`P_lean_runtime`).
 
-- `P_output_directory_exclusive` (environment) [fef44ac00613], retired by Continuing build
+- `P_output_directory_exclusive` (environment) [7124468942bb], retired by Continuing build
   environment premise
   other processes preserve the resolved destination and its ancestor entries from destination
   resolution through rename or cleanup, and likewise the owned stage from acquisition, including
@@ -1029,7 +1034,7 @@ docstrings of those declarations and of the structure fields their definitions r
   `Concrete.Native.buildInto`: Both CLIs select these operations and use the same publication
     transaction.
 
-- `P_replay_identity` (environment) [e9a1efc1ad7b], retired by Continuing replay environment premise
+- `P_replay_identity` (environment) [71d39110a99a], retired by Continuing replay environment premise
   the compiler and specification digests a replay hands the kernel's checked terms
   (Concrete.Evidence.Replay.Environment) are Concrete.Evidence.Digest.sha of the build identity
   bytes of the pinned Concrete library in whose environment the kernel evaluates
@@ -1099,12 +1104,25 @@ C. RE-CHECKED by independent proof checkers (libraries replayed, libraries not)
           run: bash scripts/proofs/external.sh compiler
   which runs, in scripts/proofs/external.sh: `target=${1:-both}`; `if [ "$target" != spec ]; then
   PROOF_PKG=Concrete PROOF_ROOT_ENV=1 check_export Concrete compiler s8:Concrete fi`.
+- The final roots (leanchecker, lean4lean, con-leche, nanoda, comparator): re-check
+  `Concrete.FinalRoots`, the published statements' roots (R-0762), not the libraries; CI job "Final
+  roots, five checkers (${{ matrix.arch }})" (`final-roots`, job [86698f264bce]) of
+  `.github/workflows/final-roots.yml`, on x86-64 and aarch64 Linux: main pushes, pull requests
+  changing the files its path filter lists, and manual dispatch; in no required check, so it gates
+  no landing. Its step:
+        - name: Five checkers on the final roots, with negative controls (scripts/proofs/final_roots.lean)
+          run: |
+            nix develop .#rootcheck --command env LEAN_NUM_THREADS=4 \
+              lake env lean --run scripts/proofs/final_roots.lean "$RUNNER_TEMP/final-roots.tsv"
+  which runs, in scripts/proofs/final_roots.lean: `timed tmp "leanchecker" #["--fresh",
+  "Concrete.FinalRoots"] childEnv`; `timed tmp (lean4lean ++ "/bin/lean4lean") #["--fresh",
+  "Concrete.FinalRoots"] childEnv`; `timed tmp (conleche ++ "/bin/con-leche") #["--verified",
+  "--jobs=1", stream.toString]`; `timed tmp (nanoda ++ "/bin/nanoda_bin") #[cfg.toString]`; `timed
+  tmp "lake" (#["comparator", s!"--config={cfg}", s!"--challenge-from-export={ch.stream}"] ++`.
 - No independent checker replays the claims of ConcreteChecks: only the build's own kernel checks
   them.
 
 D. TRUSTED outside the catalog
-- Checkers not run: lean4lean and comparator do not run yet; every checker runs on x86-64 Linux only
-  (R-0762).
 - Toolchains and Nix seed: Lean is the prebuilt v4.35.0 release archive (fetched by `flake.nix`,
   installed by elan in CI); the LLVM tools, musl and, on aarch64-darwin, the macOS SDK
   (`apple-sdk_15`) the native build uses come from the pinned nixpkgs, possibly from its binary

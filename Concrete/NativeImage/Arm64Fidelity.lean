@@ -41,9 +41,10 @@ R-0746 qualifies the premise by differential testing (tests, never counted as pr
 instruction vectors over this subset and the slice-0 corpus images are run on an aarch64-linux
 processor and from the same images in the model, and the observations are compared
 (`ConcreteChecks.NativeImage.IsaConformance`, `scripts/checks/compiler/isa_conformance.lean`).
-Until `Concrete.ImageTheorem.nativeReference` registers an aarch64-linux machine (R-0754), no
-theorem uses this model as a target's machine; once it does, this premise is the ISA half of
-`P_isa` for that target.
+`Concrete.ImageTheorem.nativeReference` registers the aarch64-linux machine (R-0754,
+`Concrete.NativeImage.Arm64ProcessLink.machine`, whose steps are `Arm64Process.step` over
+`Arm64Svc.Step`), so this premise is the ISA half of `P_isa` for that target. The conformance
+runs qualify it only on the vectors and corpus images they execute.
 -/
 
 namespace Concrete.NativeImage.Arm64Fidelity

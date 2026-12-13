@@ -135,6 +135,9 @@ def workflow : String := ".github/workflows/lean_action_ci.yml"
 def workflowTriggers : String :=
   "push:\n  branches: [main]\npull_request:\nmerge_group:\n  types: [checks_requested]\nworkflow_dispatch:\n"
 
+/-- The architecture of `linuxRunner`'s machines, on which every library re-check (`checkers`) runs. -/
+def checkerArch : String := "x86-64"
+
 /-- The runner (the `runs-on:` value) every x86-64 Linux proof job of the workflow has. -/
 def linuxRunner : String :=
   r#"${{ ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.CONCRETE_SELF_HOSTED == 'true') && fromJSON('["self-hosted","linux","x64","concrete"]') || 'ubuntu-latest' }}"#
@@ -200,6 +203,65 @@ def checkers : List Checker := [
        "check_export Concrete compiler s8:Concrete\nfi"⟩]⟩
 ]
 
+/-- The re-check of slice 0's final roots (R-0762) in a workflow of its own: the module it
+re-checks (its `.olean` import closure and its export), the checkers it runs; the workflow, the
+job's key and name (`${{ matrix.arch }}` standing for each architecture), its `strategy:` and
+`defaults:` values and its step (YAML, compared as read; the architectures are the matrix's `arch`
+values), its runner; when it runs, in full and short; and the lines of the runner script starting
+each checker. The job is in no required check, so it gates no landing (`rootRecheckCheck`). -/
+structure RootRecheck where
+  module : Name
+  tools : List String
+  workflow : String
+  key : String
+  job : String
+  strategy : String
+  defaults : String
+  runner : String
+  step : String
+  when : String
+  whenShort : String
+  anchors : List Anchor
+
+/-- The keys the final roots' job may have: the matrix (`strategy`) and the shell (`defaults`) are
+compared as stated, and any other key (`if`, `continue-on-error`, `env`, ...) is refused. -/
+def rootJobKeys : List String := ["name", "runs-on", "timeout-minutes", "strategy", "defaults", "steps"]
+
+def rootRecheck : RootRecheck :=
+  { module := `Concrete.FinalRoots
+    tools := ["leanchecker", "lean4lean", "con-leche", "nanoda", "comparator"]
+    workflow := ".github/workflows/final-roots.yml"
+    key := "final-roots"
+    job := "Final roots, five checkers (${{ matrix.arch }})"
+    strategy := stepText ["fail-fast: false", "matrix:", "  include:", "    - arch: x86-64",
+      "      runner: ubuntu-24.04", "    - arch: aarch64", "      runner: ubuntu-24.04-arm"]
+    defaults := stepText ["run:", "  shell: bash"]
+    runner := "${{ matrix.runner }}"
+    step := stepText [
+      "      - name: Five checkers on the final roots, with negative controls (scripts/proofs/final_roots.lean)",
+      "        run: |",
+      "          nix develop .#rootcheck --command env LEAN_NUM_THREADS=4 \\",
+      "            lake env lean --run scripts/proofs/final_roots.lean \"$RUNNER_TEMP/final-roots.tsv\""]
+    when := "main pushes, pull requests changing the files its path filter lists, and manual dispatch; " ++
+      "in no required check, so it gates no landing"
+    whenShort := "main pushes, matching PRs; gates no landing"
+    anchors := [
+      ⟨"scripts/proofs/final_roots.lean", "timed tmp \"leanchecker\" #[\"--fresh\", \"Concrete.FinalRoots\"] childEnv"⟩,
+      ⟨"scripts/proofs/final_roots.lean", "timed tmp (lean4lean ++ \"/bin/lean4lean\") #[\"--fresh\", \"Concrete.FinalRoots\"] childEnv"⟩,
+      ⟨"scripts/proofs/final_roots.lean", "timed tmp (conleche ++ \"/bin/con-leche\") #[\"--verified\", \"--jobs=1\", stream.toString]"⟩,
+      ⟨"scripts/proofs/final_roots.lean", "timed tmp (nanoda ++ \"/bin/nanoda_bin\") #[cfg.toString]"⟩,
+      ⟨"scripts/proofs/final_roots.lean", "timed tmp \"lake\" (#[\"comparator\", s!\"--config={cfg}\", s!\"--challenge-from-export={ch.stream}\"] ++"⟩] }
+
+/-- The architectures of a stated matrix: its `include` items' `arch` values, in order. -/
+def matrixArches (strategy : String) : List String :=
+  match Yaml.parse strategy with
+  | .ok n => match (n.get? "matrix").bind (·.get? "include") with
+    | some (.seq items) => items.filterMap fun i => match i.get? "arch" with
+      | some (.scalar a) => some a
+      | _ => none
+    | _ => []
+  | .error _ => []
+
 /-- Something trusted that neither the premise catalog nor `checkers` states: a short and a full
 description, the row that owns it and its anchors. -/
 structure Trusted where
@@ -210,8 +272,6 @@ structure Trusted where
   anchors : List Anchor
 
 def trustedOutside : List Trusted := [
-  ⟨"Checkers not run", "lean4lean and comparator; every checker runs on x86-64 only",
-    "lean4lean and comparator do not run yet; every checker runs on x86-64 Linux only", "R-0762", []⟩,
   ⟨"Toolchains and Nix seed", "the prebuilt Lean release, nixpkgs' LLVM, musl and macOS SDK, the bootstrap seed",
     "Lean is the prebuilt v4.35.0 release archive (fetched by `flake.nix`, installed by elan in CI); the LLVM " ++
     "tools, musl and, on aarch64-darwin, the macOS SDK (`apple-sdk_15`) the native build uses come from the " ++
@@ -241,7 +301,8 @@ structure Inputs where
   corpusFiles : Nat
   /-- `ConcreteChecks.IndependentSpec.Agreement.fragment.length`. -/
   fragmentFiles : Nat
-  /-- Each checker's job key and the fingerprint of the job as read (`jobFingerprint`). -/
+  /-- Each checker's job key, and the final roots' (`RootRecheck.key`), with the fingerprint of the
+  job as read (`jobFingerprint`). -/
   jobs : List (String × String) := []
 
 /-- A `#guard` a test reports: the file holding it and the term it checks, elaborated. The gate
@@ -407,6 +468,7 @@ structure Report where
   composed : List Premises.ComposedTheorem
   subjects : List Name
   checkers : List Checker
+  rootRecheck : RootRecheck
   trusted : List Trusted
   tests : List Test
   notCovered : List Gap
@@ -415,7 +477,7 @@ structure Report where
 
 def report : Report :=
   { claims := registeredClaims ++ extraClaims, endTheorem := Premises.endTheorem, premises := Premises.all,
-    composed := Premises.composed, subjects, checkers, trusted := trustedOutside, tests, notCovered,
+    composed := Premises.composed, subjects, checkers, rootRecheck, trusted := trustedOutside, tests, notCovered,
     openIssues, reviewerPacket }
 
 /-! ## Reading declarations -/
@@ -792,7 +854,10 @@ def renderSummary (r : Report) (s : Snapshot) : String :=
   let classes := [Premises.Trust.implementation, .toolchain, .environment].map fun t =>
     s!"{(r.premises.filter (·.trust == t)).length} {t.name}"
   let openIds := (composed.map (·.openBeyond)).getD []
-  let checked := r.checkers.map fun c => s!"{c.tool}: {names c.libraries} ({c.whenShort})"
+  let rr := r.rootRecheck
+  let checked := r.checkers.map (fun c => s!"{c.tool}: {names c.libraries} ({c.whenShort})") ++
+    [s!"{" and ".intercalate (matrixArches rr.strategy)}: {", ".intercalate rr.tools}: {code rr.module} " ++
+      s!"({rr.whenShort})"]
   let notReplayed := unreplayed r s
   let byStanding (st : Standing) := (r.openIssues.filter (·.standing == st)).map (·.id)
   let lines :=
@@ -818,7 +883,7 @@ def renderSummary (r : Report) (s : Snapshot) : String :=
         some m.claim.theoremName != imageClaim.map (·.claim.theoremName)).map
         fun m => m.claim.theoremName.components.getLast!.toString) ++ ".") ++
     ["", "TRUSTED BASE (appendix B to D)"] ++
-    wrap "- " "  " (s!"The Lean kernel (`P_lean_kernel`). Independent re-checks: " ++
+    wrap "- " "  " (s!"The Lean kernel (`P_lean_kernel`). Independent re-checks, {checkerArch}: " ++
       "; ".intercalate checked ++
       (if notReplayed.isEmpty then "" else s!"; nothing re-checks {names notReplayed}") ++ ".") ++
     wrap "- " "  " (s!"{r.premises.length} catalog premises ({", ".intercalate classes}); {openIds.length} open " ++
@@ -855,8 +920,16 @@ def renderAppendix (r : Report) (s : Snapshot) : String :=
     let others := libraries.filter (!c.libraries.contains ·)
     let job := (s.inputs.jobs.lookup c.key).getD "missing"
     wrap "- " "  " (s!"{c.name}: replays {names c.libraries}, not {names others}; CI job \"{c.job}\" " ++
-      s!"(`{c.key}`, job [{job}]), {c.when}, x86-64 Linux. Its step:") ++ indented "  " c.step ++
+      s!"(`{c.key}`, job [{job}]), {c.when}, {checkerArch} Linux. Its step:") ++ indented "  " c.step ++
       wrap "  " "  " s!"which runs, in {", ".intercalate (c.anchors.map (·.path)).eraseDups}: {"; ".intercalate (c.anchors.map fun a => s!"`{(a.text.splitOn "\n").map (·.trimAscii.toString) |> " ".intercalate}`")}."
+  let rr := r.rootRecheck
+  let rootJob := (s.inputs.jobs.lookup rr.key).getD "missing"
+  let rootChecked :=
+    wrap "- " "  " (s!"The final roots ({", ".intercalate rr.tools}): re-check {code rr.module}, the published " ++
+      s!"statements' roots (R-0762), not the libraries; CI job \"{rr.job}\" (`{rr.key}`, job [{rootJob}]) of " ++
+      s!"`{rr.workflow}`, on {" and ".intercalate (matrixArches rr.strategy)} Linux: {rr.when}. Its step:") ++
+      indented "  " rr.step ++
+      wrap "  " "  " s!"which runs, in {", ".intercalate (rr.anchors.map (·.path)).eraseDups}: {"; ".intercalate (rr.anchors.map fun a => s!"`{a.text}`")}."
   let notReplayed := unreplayed r s
   let defs (ns : List Name) := (s.definitions.filter (ns.contains ·.name)).flatMap fun d =>
     wrap "  " "  " s!"{code d.name} [{d.fingerprint}]: {sentence d.text}" ++ indented "    " d.printed
@@ -882,6 +955,7 @@ def renderAppendix (r : Report) (s : Snapshot) : String :=
       "and the docstrings of those declarations and of the structure fields their definitions read.") ++
     assumed ++
     ["", "C. RE-CHECKED by independent proof checkers (libraries replayed, libraries not)"] ++ checked ++
+      rootChecked ++
     (if notReplayed.isEmpty then [] else
       wrap "- " "  " s!"No independent checker replays the claims of {names notReplayed}: only the build's own kernel checks them.") ++
     ["", "D. TRUSTED outside the catalog"] ++
@@ -1061,6 +1135,20 @@ def triggersCheck (wf : Yaml.Node) : List String :=
   | .ok expected =>
     if wf.get? "on" == some expected then [] else [s!"the triggers of {workflow} are not the ones the report states"]
 
+/-- A job runs `stated` (one step, YAML) exactly: one step equals it as a mapping and no other step
+has its name. -/
+def stepCheck (at_ : String → String) (stated : String) (job : Yaml.Node) : List String :=
+  match Yaml.parse stated, job.get? "steps" with
+  | .ok (.seq [step]), some (.seq steps) =>
+    let named := steps.filter fun s => s.get? "name" == step.get? "name"
+    match (steps.filter (· == step)).length, named.length with
+    | 1, 1 => []
+    | 0, 0 => [at_ "its step running the re-check does not occur exactly"]
+    | 0, _ => [at_ "its step has more or other than the report states"]
+    | _, _ => [at_ "its step occurs more than once"]
+  | .ok _, _ => [at_ "its stated step is not one step, or the job has no steps"]
+  | .error e, _ => [at_ s!"its stated step does not read as YAML: {e}"]
+
 /-- Check 6 for one checker, on the workflow as read: its job exists under its name, has only the
 keys `jobKeys`, exactly its condition and its runner, and has exactly one step equal to the stated
 step as a mapping; no other step has that step's name. -/
@@ -1077,16 +1165,44 @@ def checkerCheck (wf : Yaml.Node) (c : Checker) : List String :=
     (if job.get? "if" == c.condition.map .scalar then [] else
       [at_ s!"its condition is {repr ((job.get? "if").map (·.render))}, the report states {repr c.condition}"]) ++
     (if job.get? "runs-on" == some (.scalar c.runner) then [] else [at_ "its runner is not the one the report states"]) ++
-    match Yaml.parse c.step, job.get? "steps" with
-    | .ok (.seq [step]), some (.seq steps) =>
-      let named := steps.filter fun s => s.get? "name" == step.get? "name"
-      match (steps.filter (· == step)).length, named.length with
-      | 1, 1 => []
-      | 0, 0 => [at_ "its step running the re-check does not occur exactly"]
-      | 0, _ => [at_ "its step has more or other than the report states"]
-      | _, _ => [at_ "its step occurs more than once"]
-    | .ok _, _ => [at_ "its stated step is not one step, or the job has no steps"]
-    | .error e, _ => [at_ s!"its stated step does not read as YAML: {e}"]
+    stepCheck at_ c.step job
+
+/-- Check 6 for the final roots' re-check, on its workflow as read and the required checks: the
+workflow runs on main pushes, path-filtered pull requests and manual dispatch, nothing else
+(`RootRecheck.when`); its job exists under its name, has only the keys `rootJobKeys`, exactly the
+stated strategy, defaults and runner, and runs its step exactly (`stepCheck`); the stated matrix
+has an architecture; and under no architecture's name is the job a required check. -/
+def rootRecheckCheck (wf : Yaml.Node) (required : List String) (rr : RootRecheck) : List String :=
+  let at_ (msg : String) := s!"CI job {repr rr.job}: {msg}"
+  let stated (what text : String) (node : Option Yaml.Node) : List String :=
+    match Yaml.parse text with
+    | .ok n => if node == some n then [] else [at_ s!"its {what} is not the one the report states"]
+    | .error e => [at_ s!"its stated {what} does not read as YAML: {e}"]
+  let triggers : List String := match wf.get? "on" with
+    | some (.map entries) =>
+      let filtered := match entries.lookup "pull_request" with
+        | some (.map [("paths", .seq (_ :: _))]) => true
+        | _ => false
+      if entries.map Prod.fst == ["push", "pull_request", "workflow_dispatch"] && filtered &&
+          entries.lookup "push" == some (.map [("branches", .seq [.scalar "main"])]) &&
+          entries.lookup "workflow_dispatch" == some .null then []
+      else [at_ s!"the triggers of {rr.workflow} are not main pushes, path-filtered pull requests and manual dispatch"]
+    | _ => [at_ s!"{rr.workflow} has no triggers"]
+  let arches := matrixArches rr.strategy
+  let requiredNames := (arches.map fun a => rr.job.replace "${{ matrix.arch }}" a).filter required.contains
+  triggers ++ (if arches.isEmpty then [at_ "its stated matrix has no architecture"] else []) ++
+  requiredNames.map (fun n => at_ s!"{repr n} is a required check; the report states it gates no landing") ++
+  match (wf.get? "jobs").bind (·.get? rr.key) with
+  | none => [at_ s!"no job {rr.key} in {rr.workflow}"]
+  | some job =>
+    let keys : List String := match job with
+      | .map entries => entries.map Prod.fst
+      | _ => []
+    (if job.get? "name" == some (.scalar rr.job) then [] else [at_ s!"job {rr.key} has another name"]) ++
+    ((keys.filter (!rootJobKeys.contains ·)).map fun k => at_ s!"its key `{k}` is not one the report states") ++
+    stated "strategy" rr.strategy (job.get? "strategy") ++ stated "defaults" rr.defaults (job.get? "defaults") ++
+    (if job.get? "runs-on" == some (.scalar rr.runner) then [] else [at_ "its runner is not the one the report states"]) ++
+    stepCheck at_ rr.step job
 
 /-- Whether `a.text` occurs in `body`. In a code file (`codeSuffixes`) an occurrence must start a
 line after its indentation, so a commented-out line is not one; when `whole`, it must also end a
@@ -1113,7 +1229,9 @@ def anchorOccurs (body : String) (a : Anchor) (whole : Bool) : Bool :=
    is not a definition;
 6. a CI job the report names is not a line of `required-checks.txt`; the workflow does not read as
    YAML (`Yaml.parse`), its triggers are not `workflowTriggers` (`triggersCheck`) or a checker's job
-   does not run its step exactly as stated (`checkerCheck`); a reported `#guard` is not live in its
+   does not run its step exactly as stated (`checkerCheck`); the final roots' workflow does not
+   read as YAML or does not run, or runs as a required check, as the report states
+   (`rootRecheckCheck`); a reported `#guard` is not live in its
    file (`liveGuards`); a path the report names does not exist; or an anchor's text does not occur
    in its file (`anchorOccurs`: in code, at a line's start; a checker's, as whole lines);
 7. `flake.lock` does not parse, has a duplicate key or has no nixpkgs revision.
@@ -1130,6 +1248,10 @@ def gate (g : Gate) : TermElabM (Pages × List String) := withCurrHeartbeats do
   let wf : Except String Yaml.Node := match ← g.checkout workflow with
     | none => .error "it does not exist"
     | some text => Yaml.parse text
+  let rr := r.rootRecheck
+  let rootWf : Except String Yaml.Node := match ← g.checkout rr.workflow with
+    | none => .error "it does not exist"
+    | some text => Yaml.parse text
   -- Check 7.
   let inputs : Inputs := {
     leanToolchain := (← read "lean-toolchain").trimAscii.toString
@@ -1138,9 +1260,11 @@ def gate (g : Gate) : TermElabM (Pages × List String) := withCurrHeartbeats do
       | .error e => throwError "trust report: flake.lock: {e}"
     corpusFiles := ConcreteChecks.IndependentSpec.Compare.buildCorpus.length
     fragmentFiles := ConcreteChecks.IndependentSpec.Agreement.fragment.length
-    jobs := r.checkers.map fun c => (c.key, match wf with
+    jobs := (r.checkers.map fun c => (c.key, match wf with
       | .ok n => ((n.get? "jobs").bind (·.get? c.key)).map jobFingerprint |>.getD "missing"
-      | .error _ => "unreadable") }
+      | .error _ => "unreadable")) ++ [(rr.key, match rootWf with
+      | .ok n => ((n.get? "jobs").bind (·.get? rr.key)).map jobFingerprint |>.getD "missing"
+      | .error _ => "unreadable")] }
   let snap ← measure r g.reader inputs g.nodes
   let pages := g.render r snap
   let mut failures : Array String := #[]
@@ -1202,6 +1326,9 @@ def gate (g : Gate) : TermElabM (Pages × List String) := withCurrHeartbeats do
   | .ok wf =>
     failures := failures ++ (triggersCheck wf).toArray
     for c in r.checkers do failures := failures ++ (checkerCheck wf c).toArray
+  match rootWf with
+  | .error e => failures := failures.push s!"{rr.workflow}: {e}"
+  | .ok rootWf => failures := failures ++ (rootRecheckCheck rootWf required rr).toArray
   for t in r.tests do
     for gd in t.guards do
       match ← g.checkout gd.path with
@@ -1219,7 +1346,7 @@ def gate (g : Gate) : TermElabM (Pages × List String) := withCurrHeartbeats do
     if (← g.checkout p).isNone then failures := failures.push s!"path {p} does not exist"
   -- A checker's anchors are the lines its step runs: whole lines.
   let anchors : List (Anchor × Bool) := r.checkers.flatMap (·.anchors.map (·, true)) ++
-    (r.trusted.flatMap (·.anchors) ++ r.tests.flatMap (·.anchors)).map (·, false)
+    (rr.anchors ++ r.trusted.flatMap (·.anchors) ++ r.tests.flatMap (·.anchors)).map (·, false)
   for path in (anchors.map (·.1.path)).eraseDups do
     match ← g.checkout path with
     | none => failures := failures.push s!"anchor file {path} does not exist"
@@ -1462,6 +1589,28 @@ def controls : TermElabM (List (String × Bool)) := do
     (onWorkflow compilerCondition s!"{compilerCondition}\n{compilerCondition}")) s!"{workflow}: line")]
   out := out ++ [("the trigger check rejects a dropped merge-queue trigger", ← run (← regenerated
     (onWorkflow "  merge_group:\n    types: [checks_requested]\n" "")) s!"the triggers of {workflow}")]
+  -- The final roots' re-check (`rootRecheckCheck`): each property the report states of its
+  -- workflow, changed alone, fails only that check (the regenerated files carry the job's new
+  -- fingerprint); a changed step elsewhere in its job leaves the files stale.
+  let rr := real.report.rootRecheck
+  let rootJob := s!"CI job {repr rr.job}"
+  let rootRun := r#"            lake env lean --run scripts/proofs/final_roots.lean "$RUNNER_TEMP/final-roots.tsv""#
+  let onRoots (old new : String) : Gate := { real with checkout := edited real.checkout rr.workflow old new }
+  let rootControls : List (String × String × String × String) := [
+    ("a dropped aarch64 leg", "          - arch: aarch64\n            runner: ubuntu-24.04-arm\n", "", "its strategy"),
+    ("its command replaced by `true`", rootRun, "            true", "its step has more or other"),
+    ("a dropped main-push trigger", "  push:\n    branches: [main]\n", "", s!"the triggers of {rr.workflow}"),
+    ("a job condition", "    timeout-minutes: 240\n", "    timeout-minutes: 240\n    if: ${{ false }}\n", "its key `if`")]
+  for (what, old, new, pre) in rootControls do
+    out := out ++ [(s!"the final roots' binding rejects {what}", ← run (← regenerated (onRoots old new))
+      s!"{rootJob}: {pre}")]
+  let required : Checkout := fun p => do
+    let text ← real.checkout p
+    return if p == "required-checks.txt" then text.map (· ++ "Final roots, five checkers (aarch64)\n") else text
+  out := out ++ [("the final roots' binding rejects its job as a required check", ← run (← regenerated
+    { real with checkout := required }) s!"{rootJob}: \"Final roots, five checkers (aarch64)\" is a required check")]
+  out := out ++ [("staleness rejects a changed step of the final roots' job", ← stale
+    (onRoots "      - name: Report runner\n" "      - name: Report the runner\n"))]
   out := out ++ [("staleness rejects a step added to the compiler re-check's job", ← stale
     (onWorkflow "      - *external_restore\n      - name: Report runner"
       "      - *external_restore\n      - run: true\n      - name: Report runner"))]

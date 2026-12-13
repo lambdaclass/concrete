@@ -24,17 +24,17 @@ Also proved (18 theorems in all, appendix A): run_refines, registered_realizes_l
   unsupported_refusal_primary, not_forbids_of_ok, decode_agrees, run_agree, fragment_agrees.
 
 TRUSTED BASE (appendix B to D)
-- The Lean kernel (`P_lean_kernel`). Independent re-checks: leanchecker: ConcreteSpec,
+- The Lean kernel (`P_lean_kernel`). Independent re-checks, x86-64: leanchecker: ConcreteSpec,
   ConcreteSpecEvidence (every landing); con-leche and nanoda: ConcreteSpec, ConcreteSpecEvidence
-  (every landing); con-leche and nanoda: Concrete (merge queue and main, not PRs); nothing re-checks
-  ConcreteChecks.
+  (every landing); con-leche and nanoda: Concrete (merge queue and main, not PRs); x86-64 and
+  aarch64: leanchecker, lean4lean, con-leche, nanoda, comparator: `Concrete.FinalRoots` (main
+  pushes, matching PRs; gates no landing); nothing re-checks ConcreteChecks.
 - 29 catalog premises (9 implementation, 8 toolchain, 12 environment); 23 open from the end theorem
   to a running LCB image (`Concrete.Premises.composed`): P_lcb_native, P_lcb_compatibility,
   P_lcb_runtime_lowering, P_assembler, P_link_inputs, P_linker, P_image_decode, P_loader, P_rt,
   P_trap_site, P_image_stack, P_stack_provision, P_launch, P_live, P_stderr_exit, P_isa,
   P_process_fidelity, P_build_orchestration, P_digest_binding, P_lean_kernel, P_lean_compiler,
   P_lean_runtime, P_output_directory_exclusive.
-- Checkers not run: lean4lean and comparator; every checker runs on x86-64 only (R-0762).
 - Toolchains and Nix seed: the prebuilt Lean release, nixpkgs' LLVM, musl and macOS SDK, the
   bootstrap seed (R-0761).
 
