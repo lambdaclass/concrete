@@ -4,7 +4,7 @@
 # Concrete/Premises.lean (the one list of open premises), each headline theorem's axioms and each
 # axiom's type, followed by the Lean toolchain and every Lake pin, must equal
 # tests/golden/slice0_trusted_base.txt byte for byte. A premise added, removed or reworded (id,
-# trust class, what retires it, statement), a headline theorem gaining an axiom (sorryAx
+# trust class, status, statement), a headline theorem gaining an axiom (sorryAx
 # included), an axiom restated, or a toolchain or pin change fails until the golden is updated.
 # The stage-interface trusted-base table is a generated view: it must equal the registry's rendering
 # (scripts/checks/compiler/slice0_premise_table.lean).

@@ -36,8 +36,9 @@ Where each part comes from:
   names, no open namespaces, fixed width). Its hypotheses, the conditions inside its conclusion
   and the proposition fields of its arguments are read from that expansion; its text is the first
   paragraph of its docstring; its axioms are collected from its proof term.
-* **Assumed.** Exactly the catalog `Concrete.Premises.all`: each premise's id, trust class, what
-  retires it, its catalog statement verbatim, and the docstrings of the declarations it locates
+* **Assumed.** Exactly the catalog `Concrete.Premises.all`: each premise's id, trust class, the
+  status `Concrete.Premises.assumed` (the report claims no retirement, discharge or exemption of a
+  premise; check 2 refuses one), its catalog statement verbatim, and the docstrings of the declarations it locates
   and of the structure fields their definitions read.
 * **Fingerprints.** Every claim, premise, named definition and reported `#guard` carries a
   fingerprint (`fingerprint`): a hash over the cone of declarations its roots reach, each
@@ -914,7 +915,7 @@ def renderAppendix (r : Report) (s : Snapshot) : String :=
       ["  Statement:"] ++ indented "    " m.statement
   let assumed := s.premises.flatMap fun mp =>
     let p := mp.premise
-    [""] ++ wrap "- " "  " s!"{premiseEntry p} [{mp.fingerprint}], {p.disposition}" ++
+    [""] ++ wrap "- " "  " s!"{premiseEntry p} [{mp.fingerprint}], {Premises.assumed}" ++
       wrap "  " "  " (sentence p.statement) ++
       wrap "  " "  " s!"Locates: {list (p.locations.map (·.render))}." ++
       mp.explained.flatMap fun (n, doc) =>
@@ -954,7 +955,7 @@ def renderAppendix (r : Report) (s : Snapshot) : String :=
       s!"unless its entry says otherwise: {if common.isEmpty then "none" else names common}.") ++
     proved ++
     ["", "B. ASSUMED: the premise catalog `Concrete/PremiseCatalog.lean`"] ++
-    wrap "" "" ("Each premise: id (trust class), what retires it or that it continues, its statement verbatim, what it locates, " ++
+    wrap "" "" (s!"Each premise: id (trust class), {Premises.assumed}, its statement verbatim, what it locates, " ++
       "and the docstrings of those declarations and of the structure fields their definitions read.") ++
     assumed ++
     ["", "C. RE-CHECKED by independent proof checkers (libraries replayed, libraries not)"] ++ checked ++
@@ -1223,8 +1224,11 @@ def anchorOccurs (body : String) (a : Anchor) (whole : Bool) : Bool :=
 1. a committed file (summary or appendix) differs from the generated one (staleness: a changed
    statement, docstring, catalog entry, fingerprint or axiom set causes it); a failure of this
    check starts with `stale:`;
-2. a catalog premise has no entry (`premiseEntry`) in the committed appendix, or its entry words
-   the other status (`Premise.continuing`): a continuing premise as `retired by`, a retired one without it;
+2. a catalog premise has no entry (`premiseEntry`) in the committed appendix, or an entry does not
+   word it `Concrete.Premises.assumed`, or a committed file (summary or appendix), with the
+   catalog statements and the docstrings of what they locate removed (Lean text quoted verbatim),
+   contains a stem of `Concrete.Premises.uncheckedStatusWords` (retire, discharg, not needed,
+   continuing): no gate checks such a claim about a premise;
 3. the committed summary exceeds `pageLines` lines or a line of it `pageColumns` characters;
 4. a claimed theorem has no docstring, or a catalog premise locates a declaration the
    environment does not have;
@@ -1295,11 +1299,14 @@ def gate (g : Gate) : TermElabM (Pages × List String) := withCurrHeartbeats do
       | [_] | [] => failures := failures.push s!"catalog premise {p.id} is missing from {appendixPath}"
       | _ :: after =>
         for entry in after do
-          let retired := ((entry.splitOn "], ").drop 1).head?.any (·.startsWith "retired by ")
-          if p.continuing && retired then
-            failures := failures.push s!"catalog premise {p.id} is continuing but {appendixPath} words it as retired"
-          if !p.continuing && !retired then
-            failures := failures.push s!"catalog premise {p.id} is retired by {p.retiredBy} but {appendixPath} does not word it so"
+          unless ((entry.splitOn "], ").drop 1).head?.any (fun rest => (rest.splitOn " ").head? == some Premises.assumed) do
+            failures := failures.push s!"catalog premise {p.id} is not worded {Premises.assumed} in {appendixPath}"
+  for (path, committed) in committedPages do
+    let text := snap.premises.foldl (init := flat committed) fun acc mp =>
+      mp.explained.foldl (fun acc (_, doc) => acc.replace (flat doc) "") (acc.replace (flat mp.premise.statement) "")
+    for word in Premises.uncheckedStatusWords do
+      if (text.toLower.splitOn word).length > 1 then
+        failures := failures.push s!"{path} claims an unchecked premise status ({word})"
   -- Check 3.
   if let some committed := committedPages.lookup summaryPath then
     let lines := ((committed.splitOn "\n").reverse.dropWhile (· == "")).reverse
@@ -1522,17 +1529,22 @@ def controls : TermElabM (List (String × Bool)) := do
     let dropping := { real with render := fun r s => render r { s with premises := s.premises.filter (·.premise.id != p.id) } }
     out := out ++ [(s!"coverage rejects an appendix without {p.id}", ← run (← regenerated dropping)
       s!"catalog premise {p.id} is missing")]
-  -- Check 2: a renderer wording a continuing premise (`P_isa`) as retired, or a retired one
-  -- (`P_rt`) without `retired by`, its files committed.
+  -- Check 2: a renderer wording a premise (`P_rt`) other than `assumed`; one keeping `assumed` and
+  -- adding that it is retired by what the catalog's roadmap row named (the earlier wording, `P_rt`)
+  -- or not needed by the image claim (`P_isa`), its files committed.
   let reworded (id old new : String) : Gate := { real with render := fun r s =>
     let p := render r s
     let head := s!"- `{id}` ("
     { p with appendix := "\n".intercalate ((p.appendix.splitOn "\n").map fun l =>
         if l.startsWith head then l.replace old new else l) } }
-  out := out ++ [("the status check rejects a continuing premise (P_isa) worded as retired", ← run (← regenerated
-    (reworded "P_isa" "], Continuing " "], retired by Continuing ")) "catalog premise P_isa is continuing")]
-  out := out ++ [("the status check rejects a retired premise (P_rt) worded without `retired by`", ← run (← regenerated
-    (reworded "P_rt" "], retired by " "], ")) "catalog premise P_rt is retired by")]
+  out := out ++ [("the status check rejects a premise (P_rt) worded `open` instead of `assumed`", ← run (← regenerated
+    (reworded "P_rt" s!"], {Premises.assumed}" "], open")) "catalog premise P_rt is not worded")]
+  out := out ++ [("the status check rejects a premise (P_rt) worded `assumed (retired by R-0621)`", ← run (← regenerated
+    (reworded "P_rt" s!"], {Premises.assumed}" s!"], {Premises.assumed} (retired by R-0621)"))
+    s!"{appendixPath} claims an unchecked premise status (retire)")]
+  out := out ++ [("the status check rejects a premise (P_isa) worded `assumed (not needed …)`", ← run (← regenerated
+    (reworded "P_isa" s!"], {Premises.assumed}" s!"], {Premises.assumed} (not needed by the image claim)"))
+    s!"{appendixPath} claims an unchecked premise status (not needed)")]
   -- Check 3: a renderer adding one line too many, or one overlong line, its files committed.
   let fits := baseline.isEmpty
   let longer := { real with render := fun r s => let p := render r s; { p with summary := padded p.summary } }

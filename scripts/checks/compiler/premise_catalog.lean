@@ -777,18 +777,35 @@ private def driverOnly : LoweringPath → List ExternalPremise
   | .lcbVerified => [.lcbNative, .runtimeLowering, .assembler]
   | .lcbCompatibility => [.lcbCompatibility, .runtimeLowering, .assembler]
 
-/-- The status check on rendered premise lines (`Premise.line`): for each catalog premise, every
-line `premise ID [class] …` of `text` must word it as `Premise.continuing` says, a continuing
-premise without `retired`, a retired one with `retired by`. One message per wrongly worded line. -/
+/-- The status claims a rendering of the catalog may print, each checked by this gate: a stage
+discharge (`discharges`, its theorem checked by `stageDischargeMatches` to establish the premise's
+proposition) and the proved-stack discharge of an image premise (checked by `dischargeMatches`).
+Every other status a rendering could print (retired, discharged, not needed, continuing) no gate
+checks. -/
+private def checkedClaims : List String :=
+  discharges.map (fun entry => s!"premise {entry.id} discharged by {entry.theoremName}") ++
+    external.filterMap fun key => match (image key).use with
+      | .dischargedByStackProof _ name => some s!"discharged for proved-stack receipts by {name}"
+      | .notNeededForCheckedImage | .residual => none
+
+/-- The status check on a rendering of the catalog (`Premise.line`, `trustedBaseLines`): each line
+`premise ID [class] …` of a catalog premise words it `assumed`, and no `premise …` line (the lines
+that state a premise's status), with the catalog statements it prints verbatim and its
+`checkedClaims` removed, contains a stem of `uncheckedStatusWords`. The composed-theorem and chain
+lines describe registered theorems, not premise statuses, and are not scanned. One message per
+failing line. -/
 private def statusFailures (text : String) : List String :=
-  all.flatMap fun p => (text.splitOn "\n").filterMap fun line => do
-    let rest ← (line.dropPrefix? s!"premise {p.id} [").map (·.toString)
-    let status := ((rest.splitOn "] ").drop 1).head?.getD ""
-    if p.continuing && status.startsWith "retired" then
-      some s!"{p.id} is continuing but worded as retired: {line}"
-    else if !p.continuing && !status.startsWith "retired by " then
-      some s!"{p.id} is retired by {p.retiredBy} but not worded so: {line}"
-    else none
+  (text.splitOn "\n").filterMap fun line =>
+    let premise := all.find? fun p => line.startsWith s!"premise {p.id} ["
+    let wording := premise.bind fun p =>
+      if line.startsWith s!"premise {p.id} [{p.trust.name}] {assumed} :: " then none
+      else some s!"{p.id} is not worded {assumed}: {line}"
+    let rest := checkedClaims.foldl (fun acc claim => acc.replace claim "")
+      (all.foldl (fun acc p => acc.replace p.statement "") line)
+    let lower := rest.toLower
+    wording <|> if !line.startsWith "premise " then none else
+      (uncheckedStatusWords.find? fun word => (lower.splitOn word).length > 1).map
+        fun word => s!"unchecked status claim ({word}): {line}"
 
 private def sameInventory (actual expected : List ExternalPremise) : Bool :=
   actual.length == expected.length && actual.eraseDups == actual && expected.all actual.contains
@@ -924,21 +941,32 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
         List ExternalPremise).map
         (fun key => (image key).premise.id) do
     throwError "wrong runtime receipt premise inventory"
-  -- The receipt and `concrete facts` word each premise by its catalog status
-  -- (`Premise.disposition`): a continuing premise is never worded as retired, and a retired one
-  -- says what retires it. Controls: the receipt with `P_isa` (continuing) in the earlier
-  -- `retired-by:` wording, and with `P_loader` (retired by R-0754) stripped of `retired by`, each
-  -- fail for exactly that premise.
+  -- The receipt and `concrete facts` word each premise `assumed` and print no status claim this
+  -- gate does not check (`statusFailures`). Controls, on the runtime receipt: `P_loader` worded
+  -- `retired by R-0754` (the earlier wording), and the line kept `assumed` with a `[image receipt:
+  -- not needed …]` suffix appended; on `concrete facts`, a stage discharge's line naming a theorem
+  -- other than its checked one. Each fails for exactly that line.
   for (name, text) in [("runtime receipt", runtimeReceipt), ("trusted base", "\n".intercalate trustedBaseLines)] do
     let failures := statusFailures text
     unless failures.isEmpty do throwError "{name}: {failures}"
-  for (id, old, new, expected) in [("P_isa", "] Continuing ", "] retired-by: Continuing ", "P_isa is continuing"),
-      ("P_loader", "] retired by ", "] ", "P_loader is retired by")] do
-    unless runtimePremises.any (·.id == id) do throwError "status control: {id} is not on the runtime receipt"
-    let reworded := "\n".intercalate ((runtimeReceipt.splitOn "\n").map fun line =>
-      if line.startsWith s!"premise {id} [" then line.replace old new else line)
+  let facts := "\n".intercalate trustedBaseLines
+  let loader := (image .loader).premise
+  unless runtimePremises.any (·.id == loader.id) do throwError "status control: P_loader is not on the runtime receipt"
+  let [entry] := discharges.filter (·.id == "P_source_core")
+    | throwError "status control: expected exactly one discharge of P_source_core"
+  for (control, text, lead, old, new, expected) in [
+      ("P_loader worded retired", runtimeReceipt, s!"premise {loader.id} [", s!"] {assumed} :: ",
+        "] retired by R-0754 :: ", s!"{loader.id} is not worded {assumed}"),
+      ("P_loader with a not-needed image wording", runtimeReceipt, s!"premise {loader.id} [",
+        "[image receipt: open on image-validated receipts]",
+        "[image receipt: not needed for the checked final-image claim]", "unchecked status claim (not needed)"),
+      ("P_source_core discharged by an unchecked theorem", facts, s!"premise {entry.id} discharged by ",
+        entry.theoremName.toString, "Concrete.registeredSlice0Frontend_refines", "unchecked status claim (discharg)")] do
+    let reworded := "\n".intercalate ((text.splitOn "\n").map fun line =>
+      if line.startsWith lead then line.replace old new else line)
+    if reworded == text then throwError "status control {control} changed nothing"
     unless (statusFailures reworded).map (·.startsWith expected) == [true] do
-      throwError "status control accepted the receipt with {id} worded '{new.drop 2}'"
+      throwError "status control accepted {control}: {statusFailures reworded}"
   for key in external do
     let entry := image key
     unless !entry.paths.isEmpty && entry.paths.eraseDups == entry.paths do

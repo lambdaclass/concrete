@@ -325,21 +325,38 @@ def theorems : List Lean.Name := [
 def Premise.location (p : Premise) : String :=
   "; ".intercalate (p.locations.map Location.render)
 
+/-- The status every rendering of the catalog (the build receipt, `concrete facts`, the
+stage-interface table and the trust report) prints for a premise. The catalog records what a premise
+states and what it locates, not whether a roadmap row retires it, so a rendering claims only that the
+premise is assumed. -/
+def assumed : String := "assumed"
+
+/-- The stems of the status claims about a premise that no gate checks in general (retirement,
+discharge, exemption from a receipt, continuation), matched in lower case. A rendering of the
+catalog may print one only inside a claim its gate checks. -/
+def uncheckedStatusWords : List String := ["retire", "discharg", "not needed", "continuing"]
+
+/-- What the receipt of an image-validated build says of a premise, where a gate checks it
+(`scripts/checks/compiler/premise_catalog.lean`): that the premise stays open, the receipt
+inventory (`Concrete.Certificate.ImageClaim.openPremises`) checked to list it, or the theorem
+discharging it for proved-stack receipts, checked to establish the premise's proposition from the
+replay. A premise the image-validated receipt omits gets no wording: no gate checks that the checked
+image claim does not need it. -/
 private def Premise.imageUse (p : Premise) : Option String := do
   let key ← external.find? (fun key => (image key).premise.id == p.id)
-  return match (image key).use with
-  | .notNeededForCheckedImage => "not needed for the checked final-image claim"
+  match (image key).use with
+  | .notNeededForCheckedImage => none
   | .dischargedByStackProof _ theoremName =>
-    s!"discharged for proved-stack receipts by {theoremName}"
-  | .residual => "open on image-validated receipts"
+    some s!"discharged for proved-stack receipts by {theoremName}"
+  | .residual => some "open on image-validated receipts"
 
 /-- The generated row in the stage interface trusted-base table. -/
 def Premise.tableRow (p : Premise) : String :=
-  s!"| `{p.id}` | {p.trust.name} | {p.location} | {p.statement} | {p.disposition} | {p.imageUse.getD "—"} |"
+  s!"| `{p.id}` | {p.trust.name} | {p.location} | {p.statement} | {assumed} | {p.imageUse.getD "—"} |"
 
 def Premise.line (p : Premise) : String :=
   let use := p.imageUse.map (fun status => s!" [image receipt: {status}]")
-  s!"premise {p.id} [{p.trust.name}] {p.disposition} :: {p.statement} ({p.location}){use.getD ""}"
+  s!"premise {p.id} [{p.trust.name}] {assumed} :: {p.statement} ({p.location}){use.getD ""}"
 
 /-- The bytes of `runtime-premises.txt`, the receipt a native build writes beside its images. -/
 def runtimeReceipt : String :=
