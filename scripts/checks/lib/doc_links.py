@@ -114,8 +114,7 @@ POINTERS = (
     " (Concrete.NativeImage.Arm64Process.process) the two coincide: under"
     " Concrete.ImageTheorem.aarch64LinuxPolicy, stderrAndExitAvailable holds of an environment"
     " whose stderr accepts writes, and every step of the process in such an environment satisfies"
-    " Concrete.NativeImage.Arm64Run.StderrReady | Continuing environment premise | open on"
-    " image-validated receipts |",
+    " Concrete.NativeImage.Arm64Run.StderrReady | open on every receipt | — |",
 )
 
 

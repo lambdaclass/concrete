@@ -914,7 +914,7 @@ def renderAppendix (r : Report) (s : Snapshot) : String :=
       ["  Statement:"] ++ indented "    " m.statement
   let assumed := s.premises.flatMap fun mp =>
     let p := mp.premise
-    [""] ++ wrap "- " "  " s!"{premiseEntry p} [{mp.fingerprint}], {p.disposition}" ++
+    [""] ++ wrap "- " "  " s!"{premiseEntry p} [{mp.fingerprint}], {p.disposition}." ++
       wrap "  " "  " (sentence p.statement) ++
       wrap "  " "  " s!"Locates: {list (p.locations.map (·.render))}." ++
       mp.explained.flatMap fun (n, doc) =>
@@ -954,7 +954,7 @@ def renderAppendix (r : Report) (s : Snapshot) : String :=
       s!"unless its entry says otherwise: {if common.isEmpty then "none" else names common}.") ++
     proved ++
     ["", "B. ASSUMED: the premise catalog `Concrete/PremiseCatalog.lean`"] ++
-    wrap "" "" ("Each premise: id (trust class), what retires it or that it continues, its statement verbatim, what it locates, " ++
+    wrap "" "" ("Each premise: id (trust class), its status on each receipt kind (open, discharged by, not needed by or retired by; `Premise.status`) and the roadmap rows tracking it, its statement verbatim, what it locates, " ++
       "and the docstrings of those declarations and of the structure fields their definitions read.") ++
     assumed ++
     ["", "C. RE-CHECKED by independent proof checkers (libraries replayed, libraries not)"] ++ checked ++
@@ -1223,8 +1223,8 @@ def anchorOccurs (body : String) (a : Anchor) (whole : Bool) : Bool :=
 1. a committed file (summary or appendix) differs from the generated one (staleness: a changed
    statement, docstring, catalog entry, fingerprint or axiom set causes it); a failure of this
    check starts with `stale:`;
-2. a catalog premise has no entry (`premiseEntry`) in the committed appendix, or its entry words
-   the other status (`Premise.continuing`): a continuing premise as `retired by`, a retired one without it;
+2. a catalog premise has no entry (`premiseEntry`) in the committed appendix, or an entry of it does
+   not word its status exactly as the catalog's typed status (`Premise.disposition`, ended by `. `);
 3. the committed summary exceeds `pageLines` lines or a line of it `pageColumns` characters;
 4. a claimed theorem has no docstring, or a catalog premise locates a declaration the
    environment does not have;
@@ -1295,11 +1295,8 @@ def gate (g : Gate) : TermElabM (Pages × List String) := withCurrHeartbeats do
       | [_] | [] => failures := failures.push s!"catalog premise {p.id} is missing from {appendixPath}"
       | _ :: after =>
         for entry in after do
-          let retired := ((entry.splitOn "], ").drop 1).head?.any (·.startsWith "retired by ")
-          if p.continuing && retired then
-            failures := failures.push s!"catalog premise {p.id} is continuing but {appendixPath} words it as retired"
-          if !p.continuing && !retired then
-            failures := failures.push s!"catalog premise {p.id} is retired by {p.retiredBy} but {appendixPath} does not word it so"
+          unless ((entry.splitOn "], ").drop 1).head?.any (·.startsWith s!"{p.disposition}. ") do
+            failures := failures.push s!"catalog premise {p.id}: {appendixPath} does not word its status as the catalog: {p.disposition}"
   -- Check 3.
   if let some committed := committedPages.lookup summaryPath then
     let lines := ((committed.splitOn "\n").reverse.dropWhile (· == "")).reverse
@@ -1522,17 +1519,19 @@ def controls : TermElabM (List (String × Bool)) := do
     let dropping := { real with render := fun r s => render r { s with premises := s.premises.filter (·.premise.id != p.id) } }
     out := out ++ [(s!"coverage rejects an appendix without {p.id}", ← run (← regenerated dropping)
       s!"catalog premise {p.id} is missing")]
-  -- Check 2: a renderer wording a continuing premise (`P_isa`) as retired, or a retired one
-  -- (`P_rt`) without `retired by`, its files committed.
+  -- Check 2: a renderer wording an open premise as retired (`P_isa`; `P_loader` as round 5's
+  -- receipt did), or appending a status to the catalog's (`P_rt`), its files committed.
   let reworded (id old new : String) : Gate := { real with render := fun r s =>
     let p := render r s
     let head := s!"- `{id}` ("
     { p with appendix := "\n".intercalate ((p.appendix.splitOn "\n").map fun l =>
         if l.startsWith head then l.replace old new else l) } }
-  out := out ++ [("the status check rejects a continuing premise (P_isa) worded as retired", ← run (← regenerated
-    (reworded "P_isa" "], Continuing " "], retired by Continuing ")) "catalog premise P_isa is continuing")]
-  out := out ++ [("the status check rejects a retired premise (P_rt) worded without `retired by`", ← run (← regenerated
-    (reworded "P_rt" "], retired by " "], ")) "catalog premise P_rt is retired by")]
+  out := out ++ [("the status check rejects an open premise (P_isa) worded as retired", ← run (← regenerated
+    (reworded "P_isa" "], open on every receipt" "], retired by R-0746")) "catalog premise P_isa: ")]
+  out := out ++ [("the status check rejects an open premise (P_loader) worded as retired by its tracking row", ← run (← regenerated
+    (reworded "P_loader" "], open on every receipt" "], retired by R-0754 (aarch64-linux); open on every receipt")) "catalog premise P_loader: ")]
+  out := out ++ [("the status check rejects a status appended to the catalog's (P_rt)", ← run (← regenerated
+    (reworded "P_rt" "], open on driver-attested receipts; " "], open on driver-attested receipts; retired by R-0621; ")) "catalog premise P_rt: ")]
   -- Check 3: a renderer adding one line too many, or one overlong line, its files committed.
   let fits := baseline.isEmpty
   let longer := { real with render := fun r s => let p := render r s; { p with summary := padded p.summary } }
