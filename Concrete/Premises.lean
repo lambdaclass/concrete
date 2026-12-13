@@ -121,7 +121,7 @@ def coverageOf (chains : List Driver.ChainEntry) : List StageCoverage :=
     let conditional := bound.filter fun c =>
       !c.premises.isEmpty && !unconditional.contains (c.binding s).coverage
     { field := s.slot.field, theoremNames := (bound.map fun c => (c.binding s).coverage).eraseDups
-      premise := (conditional.flatMap (·.premises)).eraseDups.head? }
+      premise := ((conditional.flatMap (·.premises)).eraseDups.head?).map Key.id }
 
 /-- Registry stage coverage, projected from the registered chains (`coverageOf`). -/
 def stageCoverage : List StageCoverage := coverageOf Driver.chains
@@ -329,7 +329,9 @@ def Premise.location (p : Premise) : String :=
 stage-interface table and the trust report) prints for a premise. The catalog records what a premise
 states and what it locates, not whether a roadmap row retires it, so a rendering claims only that the
 premise is assumed. The gates compare each rendered status with the one they expect by equality
-(`scripts/checks/compiler/premise_catalog.lean`, check 2 of `ConcreteChecks.TrustReport.gate`). -/
+(`scripts/checks/compiler/premise_catalog.lean`, check 2 of `ConcreteChecks.TrustReport.gate`).
+The catalog prose those renderings print names a premise only by a typed reference and contains no
+status word; both gates refuse it otherwise (`Prose.refusals`). -/
 def assumed : String := "assumed"
 
 /-- What the receipt of an image-validated build says of a premise under the image classification
@@ -349,25 +351,27 @@ private def Premise.imageUse (p : Premise) (catalog : ExternalPremise → ImageP
 
 /-- The generated row in the stage interface trusted-base table. -/
 def Premise.tableRow (p : Premise) (catalog : ExternalPremise → ImagePremise := image) : String :=
-  s!"| `{p.id}` | {p.trust.name} | {p.location} | {p.statement} | {assumed} | {(p.imageUse catalog).getD "—"} |"
+  s!"| `{p.id}` | {p.trust.name} | {p.location} | {p.statement.render} | {assumed} | {(p.imageUse catalog).getD "—"} |"
 
 /-- The premise's line in the build receipt and `concrete facts`. -/
 def Premise.line (p : Premise) (catalog : ExternalPremise → ImagePremise := image) : String :=
   let use := (p.imageUse catalog).map (fun status => s!" [image receipt: {status}]")
-  s!"premise {p.id} [{p.trust.name}] {assumed} :: {p.statement} ({p.location}){use.getD ""}"
+  s!"premise {p.id} [{p.trust.name}] {assumed} :: {p.statement.render} ({p.location}){use.getD ""}"
 
 /-- The bytes of `runtime-premises.txt`, the receipt a native build writes beside its images. -/
 def runtimeReceipt : String :=
   "\n".intercalate (runtimePremises.map fun p => p.line) ++ "\n"
 
-def imageObligation : String :=
-  "image claim open [LP0 / R-0754 (aarch64-linux) / R-0505 (later targets)]: no registered image claim binds the files concrete build writes to their native image (on LCB the step from the registered output, whose body EmitLCB.assemble assembles and whose runtime-input bytes concrete build writes, to the image is proved under the named LCB-path premises, Concrete.Premises.Slice0LCBImage by Concrete.Slice0EndToEnd.registered_lcb_image; the LLVM route has no composed source theorem, and its native premises, including P_llvm_module_wf and P_llvm_module_semantics that P_print does not supply, are stated at the registered output by Concrete.Premises.RegistryLLVMPremises), and concrete build does not run the image checker; the aarch64-linux native reference is registered with its execution policy (Concrete.ImageTheorem.nativeReference), over which Concrete.NativeImage.Arm64Claim.imageClaim proves the conditional-stack image claim over the Slice 0 source semantics for an image that Concrete.NativeImage.Arm64Check.check accepts, given a launch ready at the certificate's stack window, the window's bound by the profile's image stack bound, and that the certificate's observation reads as the source's; an image-validated receipt binding replays that claim through the registry (Concrete.Certificate.ImageBindingReplays), and no native reference is registered for the other targets"
+def imageObligation : Prose :=
+  ["image claim open [LP0 / R-0754 (aarch64-linux) / R-0505 (later targets)]: no registered image claim binds the files concrete build writes to their native image (on LCB the step from the registered output, whose body EmitLCB.assemble assembles and whose runtime-input bytes concrete build writes, to the image is proved under the named LCB-path premises, Concrete.Premises.Slice0LCBImage by Concrete.Slice0EndToEnd.registered_lcb_image; the LLVM route has no composed source theorem, and its native premises, including ", ref .llvmModuleWellFormed, " and ", ref .llvmModuleSemantics, " that ", ref .llvmPrinter, " does not supply, are stated at the registered output by Concrete.Premises.RegistryLLVMPremises), and concrete build does not run the image checker; the aarch64-linux native reference is registered with its execution policy (Concrete.ImageTheorem.nativeReference), over which Concrete.NativeImage.Arm64Claim.imageClaim proves the conditional-stack image claim over the Slice 0 source semantics for an image that Concrete.NativeImage.Arm64Check.check accepts, given a launch ready at the certificate's stack window, the window's bound by the profile's image stack bound, and that the certificate's observation reads as the source's; an image-validated receipt binding replays that claim through the registry (Concrete.Certificate.ImageBindingReplays), and no native reference is registered for the other targets"]
 
-def buildRoute : String :=
-  s!"build route: on a source Concrete.Driver.sourceLimitRefusal does not refuse (token count within Concrete.Driver.tokenLimit and delimiter nesting within Concrete.Driver.nestingLimit, Concrete.Driver.sourceLimitRefusal_spec; the rest are refused under Slice0Rules.WithinLimit@1 before the parser runs), concrete build runs Concrete.Driver.build (as Concrete.Driver.sourcePhase then Concrete.Driver.finish, Concrete.Driver.build_eq_phases), the checked route of Concrete.Driver.production (equal to Concrete.Slice0EndToEnd.passes by Concrete.Driver.production_eq) at Concrete.Driver.productionProfile, and writes files determined by its output; {lcbCoverage}; on LLVM profiles it writes the two modules' bytes (LLVMInput.bytesAt), and slice0_source_to_lcb does not cover the LLVM output: {llvmCoverage}"
+def buildRoute : Prose :=
+  (["build route: on a source Concrete.Driver.sourceLimitRefusal does not refuse (token count within Concrete.Driver.tokenLimit and delimiter nesting within Concrete.Driver.nestingLimit, Concrete.Driver.sourceLimitRefusal_spec; the rest are refused under Slice0Rules.WithinLimit@1 before the parser runs), concrete build runs Concrete.Driver.build (as Concrete.Driver.sourcePhase then Concrete.Driver.finish, Concrete.Driver.build_eq_phases), the checked route of Concrete.Driver.production (equal to Concrete.Slice0EndToEnd.passes by Concrete.Driver.production_eq) at Concrete.Driver.productionProfile, and writes files determined by its output; "] : Prose) ++ lcbCoverage ++
+    (["; on LLVM profiles it writes the two modules' bytes (LLVMInput.bytesAt), and slice0_source_to_lcb does not cover the LLVM output: "] : Prose) ++
+    llvmCoverage
 
-def stackBudgetStatus : String :=
-  "stack budget: [policy] max-stack-bytes is notEstablished on both LCB and LLVM until final linked binary decoding lands (R-0754), so a Concrete.toml that sets it is refused (POLICY, exit 1) and a build without it is not checked against the 8 MiB default; LCB planFrame covers only concrete_body body frame bytes (excluding return address, saved frame pointer, main, concrete_rt_write_all, startup and libc) and is neither compared against [policy] max-stack-bytes nor enforced; P_image_stack uses the target profile's fixed 8 MiB OS-provisioning allowance rather than the user's policy budget"
+def stackBudgetStatus : Prose :=
+  ["stack budget: [policy] max-stack-bytes is notEstablished on both LCB and LLVM until final linked binary decoding lands (R-0754), so a Concrete.toml that sets it is refused (POLICY, exit 1) and a build without it is not checked against the 8 MiB default; LCB planFrame covers only concrete_body body frame bytes (excluding return address, saved frame pointer, main, concrete_rt_write_all, startup and libc) and is neither compared against [policy] max-stack-bytes nor enforced; ", ref .imageStack, " uses the target profile's fixed 8 MiB OS-provisioning allowance rather than the user's policy budget"]
 
  /-- Shared output for the runtime facts command and the build-time golden. -/
 def trustedBaseLines : List String :=
@@ -375,7 +379,7 @@ def trustedBaseLines : List String :=
     discharges.map (fun entry => s!"premise {entry.id} discharged by {entry.theoremName}") ++
     composed.map ComposedTheorem.line ++
     Driver.chains.map Driver.ChainEntry.line ++
-    [buildRoute, imageObligation, stackBudgetStatus]
+    [buildRoute.render, imageObligation.render, stackBudgetStatus.render]
 
 open Lean in
 /-- The trusted-base report: one line per premise, then for each theorem its sorted axioms, then

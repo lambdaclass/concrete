@@ -47,7 +47,7 @@ TESTED ONLY (tests, never proofs; appendix E)
 - R-0746: the ISA model against aarch64-linux hardware (P_isa_aarch64); every landing.
 - R-0761: toolchains rebuilt from source on two hosts; not on main yet.
 
-NOT COVERED by a theorem or a test (appendix F)
+NEITHER PROVED NOR TESTED (appendix F)
 the files `concrete build` writes (ISS-0159, R-0754); LLVM from source to modules (ISS-0156);
 run-time resource exhaustion (R-0754); valid programs never refused, most primary spans (R-0759);
 offline kernel replay of a build (ISS-0160, R-0743 7d.4).

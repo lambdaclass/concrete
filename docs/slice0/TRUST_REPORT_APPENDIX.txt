@@ -5,7 +5,7 @@ Generated from Lean by `scripts/checks/compiler/trust_report.lean`
 outside Lean's own toolchain (Init, Std, Lean, Lake), private ones included (types, definition
 bodies, constructors), but the bodies of the compiler under proof (Concrete.Driver.production,
 Concrete.Driver.run); a change of meaning there makes these files stale. A CI job's [fingerprint]
-hashes the job as read from the workflow, its anchors resolved.
+hashes the job as read from the workflow with its YAML aliases replaced by what they name.
 
 A. PROVED, checked by the Lean kernel
 Text: the theorem's docstring. Statement: its type, the definitions of Concrete.Premises,
@@ -647,8 +647,8 @@ of those declarations and of the structure fields their definitions read.
     premises of `ImageTheorem.ImagePremises`) instantiated at the registered output, observed
     through `LCBInput.Execution` in the source project.
 
-- `P_link_inputs` (toolchain) [a818681f6a45], assumed
-  the driver-resolved link inputs preserve the behavior of the backend objects.
+- `P_link_inputs` (toolchain) [240767f4ee26], assumed
+  the link inputs the driver selects preserve the behavior of the backend objects.
   Locates: Concrete.Premises.RegistryLLVMPremises, Concrete.Premises.RegistryLCBPremises.
   `Concrete.Premises.RegistryLLVMPremises`: The named LLVM-path premises after `P_print` at the
     exact module bytes of the registered output: `P_llvm_module_wf` and `P_llvm_module_semantics`,
@@ -659,8 +659,8 @@ of those declarations and of the structure fields their definitions read.
     premises of `ImageTheorem.ImagePremises`) instantiated at the registered output, observed
     through `LCBInput.Execution` in the source project.
 
-- `P_linker` (toolchain) [23f717a8acc4], assumed
-  linking the resolved inputs into the exact image preserves behavior.
+- `P_linker` (toolchain) [c5061947ed5b], assumed
+  linking the driver-selected inputs into the exact image preserves behavior.
   Locates: Concrete.ImageTheorem.ImagePremises.linker.
   `Concrete.ImageTheorem.ImagePremises.linker`: (no docstring)
 
@@ -714,12 +714,14 @@ of those declarations and of the structure fields their definitions read.
     `Certificate.ImageClaim.proposition`).
   `Concrete.ImageTheorem.TargetReference.stackDemand`: (no docstring)
 
-- `P_stack_provision` (environment) [fbcd271a5431], assumed
+- `P_stack_provision` (environment) [aa1c8ddf09e1], assumed
   the stack mapping at an aarch64-linux image's first instruction (setup_arg_pages' stack_expand,
   clamped by RLIMIT_STACK, grown to the stack pointer's page by create_elf_tables) reaches the
   image's stack demand below the entry stack pointer; it depends on the stack rlimit and the sizes
-  of the strings and the initial frame, which the image does not determine, so the proved-stack
-  claim never discharges it.
+  of the strings and the initial frame, which the image does not determine;
+  Concrete.Certificate.ImageClaim.checkedStackAdequate concludes
+  Concrete.ImageTheorem.ImageStackAdequate, the proposition of P_image_stack, from a checked
+  proved-stack claim.
   Locates: Concrete.NativeImage.LinuxEntry.StackProvision,
   Concrete.NativeImage.LinuxEntry.mappingLow.
   `Concrete.NativeImage.LinuxEntry.StackProvision`: **Stack provisioning** (catalog id
@@ -948,7 +950,7 @@ of those declarations and of the structure fields their definitions read.
   Concrete.Driver.factChecks_bound and cellChecks_bound prove in bounds.
   Locates: external.
 
-- `P_lean_runtime` (environment) [53a3cef4ad7d], assumed
+- `P_lean_runtime` (environment) [1df3972c5ffc], assumed
   the Lean runtime faithfully runs concrete, including executing IO.Process.output with
   AuthorizedJob.spawnArgs without unmodeled process creation or dynamic loading in startup or
   runtime libraries, the publication filesystem and stream effects in LeanRuntimePublication,
@@ -975,10 +977,10 @@ of those declarations and of the structure fields their definitions read.
     `manifest` and `source`. What stays outside Lean is that the runtime runs these reads as their
     definitions state (`P_lean_runtime`).
 
-- `P_output_directory_exclusive` (environment) [d94c50ecd74e], assumed
-  other processes preserve the resolved destination and its ancestor entries from destination
-  resolution through rename or cleanup, and likewise the owned stage from acquisition, including
-  edits through filesystem aliases.
+- `P_output_directory_exclusive` (environment) [30fde9ae1690], assumed
+  other processes preserve the destination and its ancestor entries that destination resolution
+  finds, from that resolution through rename or cleanup, and likewise the owned stage from
+  acquisition, including edits through filesystem aliases.
   Locates: Concrete.Premises.P_output_directory_exclusive, Concrete.Native.Publication.publishNew,
   Concrete.Native.Publication.commit, Concrete.Native.Publication.transaction,
   Concrete.Native.Publication.Contracts, Concrete.Native.Publication.commit_contract,
@@ -1022,7 +1024,7 @@ of those declarations and of the structure fields their definitions read.
   `Concrete.Native.buildInto`: Both CLIs select these operations and use the same publication
     transaction.
 
-- `P_replay_identity` (environment) [e1fb1ea282f7], assumed
+- `P_replay_identity` (environment) [4336c333f707], assumed
   the compiler and specification digests a replay hands the kernel's checked terms
   (Concrete.Evidence.Replay.Environment) are Concrete.Evidence.Digest.sha of the build identity
   bytes of the pinned Concrete library in whose environment the kernel evaluates
@@ -1186,7 +1188,7 @@ E. TESTED only (tests, never proofs)
   (x86-64, gates)", "Tests (aarch64-macos, gates)".
 - R-0761: toolchains rebuilt from source, byte-identical on two hosts; not on main yet.
 
-F. NOT COVERED by a theorem or a test above
+F. NEITHER PROVED NOR TESTED above
 - the files `concrete build` writes and their native images: no registered image claim binds them
   (ISS-0159, R-0754).
 - LLVM from source to the module pair: no composed theorem (ISS-0156).

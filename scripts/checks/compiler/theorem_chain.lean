@@ -1076,8 +1076,9 @@ private def checkSpine (entry : ChainEntry) : MetaM (Except String Unit) := do
   let named ← match named with
     | .ok n => pure n
     | .error e => return .error s!"{entry.spine}: {e}"
-  unless entry.premises == named.map (·.1) do
-    return .error s!"{entry.spine}: premises {entry.premises}, but the route's stages name {named.map (·.1)}"
+  let ids := entry.premises.map Concrete.Premises.Key.id
+  unless ids == named.map (·.1) do
+    return .error s!"{entry.spine}: premises {ids}, but the route's stages name {named.map (·.1)}"
   -- The statement: the profile's fields after the backend, then one hypothesis per premise, each
   -- the gate's contract of that premise at the chain's bundle.
   let statement ← forallTelescope info.type fun xs concl => do
@@ -1657,7 +1658,7 @@ private def appliesAt (entry : ChainEntry) (bundle registryExpr : Expr) (field t
     else if ← granted.anyM (isDefEq hTy) then
       continue
     else
-      let some id := entry.premises.find? fun id => kind == some (namedPremiseKind id)
+      let some id := (entry.premises.map Concrete.Premises.Key.id).find? fun id => kind == some (namedPremiseKind id)
         | return .error s!"needs {← ppExpr hTy}, which is no named premise of the key at that stage"
       let .ok contract ← premiseAt id bundle
         | return .error s!"{id} has no contract at the key's bundle"

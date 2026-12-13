@@ -29,6 +29,37 @@ def Trust.name : Trust → String
   | .toolchain => "toolchain"
   | .environment => "environment"
 
+/-- The typed key of every premise the catalog states (`all`): an external image premise by its
+`ExternalPremise`, or one of the catalog's other premises. Prose names a premise only by its key
+(`Prose.Part.premise`), never by its id in free text. -/
+inductive Key where
+  | image (key : ExternalPremise)
+  | isaAarch64
+  | leanKernel
+  | leanCompiler
+  | leanRuntime
+  | outputDirectoryExclusive
+  | replayIdentity
+  deriving DecidableEq, Repr
+
+/-- A piece of the catalog's prose: free text, a typed premise reference, or a Lean declaration the
+text names. Free text may not name a premise or state a premise status (`Prose.Part.refusals`); a
+premise reference renders as the premise's id and nothing else (`Prose.Part.render`). -/
+inductive Prose.Part where
+  | text (text : String)
+  | premise (key : Key)
+  | decl (name : Lean.Name)
+  deriving DecidableEq, Repr
+
+/-- Prose that renderers print: free text interleaved with typed premise references. -/
+abbrev Prose := List Prose.Part
+
+instance : Coe String Prose.Part := ⟨.text⟩
+instance : Coe String Prose := ⟨fun text => [.text text]⟩
+
+/-- A typed reference to the external image premise `key`. -/
+def ref (key : ExternalPremise) : Prose.Part := .premise (.image key)
+
 inductive Location where
   | declaration (name : Lean.Name)
   | privateDeclaration (moduleName name : Lean.Name)
@@ -45,7 +76,7 @@ structure Premise where
   id : String
   trust : Trust
   locations : List Location
-  statement : String
+  statement : Prose
   stageProposition : Option Lean.Name := none
 
 /-- How the premise enters the dependency inventory of an image-validated receipt.
@@ -75,15 +106,15 @@ def image : ExternalPremise → ImagePremise
   | .llvmModuleWellFormed => ⟨"LLVM module well-formedness", [.llvm], .notNeededForCheckedImage,
     ⟨"P_llvm_module_wf", .implementation,
     [.declaration `Concrete.Premises.RegistryLLVMWellFormed],
-    "the two LLVM modules concrete build writes for a registered output (LLVMInput.bytesAt) are well formed in the native LLVM model, the antecedent of P_toolchain[llvm]; P_print does not establish it", none⟩⟩
+    ["the two LLVM modules concrete build writes for a registered output (LLVMInput.bytesAt) are well formed in the native LLVM model, the antecedent of ", ref .llvmObject, "; ", ref .llvmPrinter, " does not establish it"], none⟩⟩
   | .llvmModuleSemantics => ⟨"LLVM module semantics", [.llvm], .notNeededForCheckedImage,
     ⟨"P_llvm_module_semantics", .implementation,
     [.declaration `Concrete.Premises.RegistryLLVMModuleBehaviors],
-    "the native LLVM module model on the exact module pair behaves only as P_print's opaque llvmBehaviors interprets LLVMInput.packageBytes: finite executions are safe, permitted and prefixes of interpreted behaviors, terminations and divergences are interpreted ones, and a stuck execution is the interpreted wrong behavior", none⟩⟩
+    ["the native LLVM module model on the exact module pair behaves only as ", ref .llvmPrinter, "'s opaque llvmBehaviors interprets LLVMInput.packageBytes: finite executions are safe, permitted and prefixes of interpreted behaviors, terminations and divergences are interpreted ones, and a stuck execution is the interpreted wrong behavior"], none⟩⟩
   | .llvmObject => ⟨"LLVM object compilation", [.llvm], .notNeededForCheckedImage,
     ⟨"P_toolchain[llvm]", .toolchain,
     [.declaration `Concrete.Premises.RegistryLLVMPremises],
-    "given P_llvm_module_wf, compiling both LLVM inputs preserves behavior in their ordered object pair", none⟩⟩
+    ["given ", ref .llvmModuleWellFormed, ", compiling both LLVM inputs preserves behavior in their ordered object pair"], none⟩⟩
   | .lcbNative => ⟨"LCB verified native lowering", [.lcbVerified], .notNeededForCheckedImage,
     ⟨"P_lcb_native", .toolchain,
     [.declaration `Concrete.Premises.RegistryLCBPremises],
@@ -100,14 +131,14 @@ def image : ExternalPremise → ImagePremise
     ⟨"P_assembler", .toolchain,
     [.declaration `Concrete.Premises.RegistryLCBPremises],
     "assembling the LCB body and runtime preserves behavior", none⟩⟩
-  | .linkInputs => ⟨"driver-resolved linker inputs", [.llvm, .lcbVerified, .lcbCompatibility], .notNeededForCheckedImage,
+  | .linkInputs => ⟨"driver-selected linker inputs", [.llvm, .lcbVerified, .lcbCompatibility], .notNeededForCheckedImage,
     ⟨"P_link_inputs", .toolchain,
     [.declaration `Concrete.Premises.RegistryLLVMPremises, .declaration `Concrete.Premises.RegistryLCBPremises],
-    "the driver-resolved link inputs preserve the behavior of the backend objects", none⟩⟩
+    "the link inputs the driver selects preserve the behavior of the backend objects", none⟩⟩
   | .linker => ⟨"linker", [.llvm, .lcbVerified, .lcbCompatibility], .notNeededForCheckedImage,
     ⟨"P_linker", .toolchain,
     [.declaration `Concrete.ImageTheorem.ImagePremises.linker],
-    "linking the resolved inputs into the exact image preserves behavior", none⟩⟩
+    "linking the driver-selected inputs into the exact image preserves behavior", none⟩⟩
   | .decoder => ⟨"exact image decoding", [.llvm, .lcbVerified, .lcbCompatibility], .notNeededForCheckedImage,
     ⟨"P_image_decode", .implementation,
     [.declaration `Concrete.ImageTheorem.ImagePremises.decoder,
@@ -145,7 +176,7 @@ def image : ExternalPremise → ImagePremise
     ⟨"P_stack_provision", .environment,
     [.declaration `Concrete.NativeImage.LinuxEntry.StackProvision,
       .declaration `Concrete.NativeImage.LinuxEntry.mappingLow],
-    "the stack mapping at an aarch64-linux image's first instruction (setup_arg_pages' stack_expand, clamped by RLIMIT_STACK, grown to the stack pointer's page by create_elf_tables) reaches the image's stack demand below the entry stack pointer; it depends on the stack rlimit and the sizes of the strings and the initial frame, which the image does not determine, so the proved-stack claim never discharges it", none⟩⟩
+    ["the stack mapping at an aarch64-linux image's first instruction (setup_arg_pages' stack_expand, clamped by RLIMIT_STACK, grown to the stack pointer's page by create_elf_tables) reaches the image's stack demand below the entry stack pointer; it depends on the stack rlimit and the sizes of the strings and the initial frame, which the image does not determine; Concrete.Certificate.ImageClaim.checkedStackAdequate concludes Concrete.ImageTheorem.ImageStackAdequate, the proposition of ", ref .imageStack, ", from a checked proved-stack claim"], none⟩⟩
   | .launch => ⟨"launch admission", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_launch", .environment,
     [.declaration `Concrete.ImageTheorem.LaunchReady],
@@ -166,7 +197,7 @@ def image : ExternalPremise → ImagePremise
     ⟨"P_process_fidelity", .environment,
     [.declaration `Concrete.ImageTheorem.TargetReference.process,
       .declaration `Concrete.NativeImage.Arm64Process.process],
-    "the registered process specification admits every behavior the operating system exhibits for the exact image and an admitted launch: for aarch64-linux (Concrete.NativeImage.Arm64Process.process), Linux loads the image's PT_LOAD rows and builds the initial stack as its loading rule and initial state say, its system calls behave as Concrete.NativeImage.Arm64Svc.SvcStep allows, and a parent reads the exit status and stderr as its observation reading says; P_isa covers the machine model and P_loader the linked-to-loaded refinement", none⟩⟩
+    ["the registered process specification admits every behavior the operating system exhibits for the exact image and an admitted launch: for aarch64-linux (Concrete.NativeImage.Arm64Process.process), Linux loads the image's PT_LOAD rows and builds the initial stack as its loading rule and initial state say, its system calls behave as Concrete.NativeImage.Arm64Svc.SvcStep allows, and a parent reads the exit status and stderr as its observation reading says; ", ref .isa, " covers the machine model and ", ref .loader, " the linked-to-loaded refinement"], none⟩⟩
   | .buildOrchestration => ⟨"build orchestration", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_build_orchestration", .implementation,
     [.declaration `Concrete.Native.run, .declaration `Concrete.Native.buildSelection,
@@ -205,43 +236,38 @@ structure ComposedTheorem where
   id : String
   proposition : Lean.Name
   theoremName : Lean.Name
-  scope : String
+  scope : Prose
   /-- The step between the theorem's conclusion and the artifact a user runs. -/
-  image : String
+  image : Prose
   /-- The Lean statement of that step. -/
   imageStatement : Lean.Name
   /-- The theorem proving that step under the named premises it states. -/
   imageTheorem : Lean.Name
   /-- Catalog premises that stay open between the conclusion and the running image. -/
-  openBeyond : List String
+  openBeyond : List Key
 
 /-- What covers the LLVM output `concrete build` writes, shared verbatim by the composed
-theorem's scope, the build-route line and `Concrete/README.md`. -/
-def llvmCoverage : String :=
-  "on LLVM profiles the registered edges before emit are validated, Concrete.Premises.emit_sound_of_registered_print covers the registered LLVM emitter at its exact output, the LLVMInput carrier, conditionally on P_print (Concrete.Premises.P_registered_print, through Concrete.Backend.ValidateEmit.emit_sound_llvm_of_print), and no theorem composes the source-to-LLVM run under P_print (ISS-0156)"
+theorem's scope and the build-route line. -/
+def llvmCoverage : Prose :=
+  ["on LLVM profiles the registered edges before emit are validated, Concrete.Premises.emit_sound_of_registered_print covers the registered LLVM emitter at its exact output, the LLVMInput carrier, conditionally on ", ref .llvmPrinter, " (", .decl `Concrete.Premises.P_registered_print, ", through Concrete.Backend.ValidateEmit.emit_sound_llvm_of_print), and no theorem composes the source-to-LLVM run under ", ref .llvmPrinter, " (ISS-0156)"]
 
 /-- What `concrete build` writes on LCB profiles and what the composed theorem covers of it, shared
 verbatim by the composed theorem's scope and the build-route line. -/
-def lcbCoverage : String :=
+def lcbCoverage : Prose :=
   "on LCB profiles concrete build writes lcb_body.s, the assembly EmitLCB.assemble produces from the registered output's body, and lcb_rt.ssa, the output's runtime-input bytes; slice0_source_to_lcb concludes refinement by that output as the LCBInput carrier (Concrete.Driver.finish_lcb_ran, Concrete.Driver.run_refines), not by those files, and relating that output to the native image is Concrete.Premises.Slice0LCBImage, proved under the named LCB-path premises (Concrete.Slice0EndToEnd.registered_lcb_image)"
 
 def composed : List ComposedTheorem := [
   ⟨"slice0_source_to_lcb", `Concrete.Premises.Slice0SourceToLCB,
     `Concrete.Slice0EndToEnd.registered_refines,
-    s!"both Slice 0 routes of the reference registry bundle Concrete.Slice0EndToEnd.passes on LCB profiles: source safety and behavioral refinement by the emitted LCB output, with the run's success as the theorem's only hypothesis; Concrete.Driver.bytes_refines restates it from the bytes concrete build reads (Concrete.Driver.BuildBytes: the SOURCE argument, Concrete.toml or its absence, and the source file), with path admission, the manifest's resolution and the single-file project inside the proof (Concrete.Driver.BuildBytes.run_ok); applying it to the run the installed concrete executable performs relies on P_lean_kernel, P_lean_compiler and P_lean_runtime. concrete build runs the checked route of this bundle (Concrete.Driver.production_eq): {lcbCoverage}. It does not cover the LLVM output concrete build writes: {llvmCoverage}. LCBInput.Execution observes only returns and traps (Concrete.Slice0EndToEnd.lcbResult_ne_resourceExhausted), so its model cannot express resource exhaustion: the proof shows only that the Memory execution matched to a terminating LCB execution does not end in .resourceExhausted (Concrete.Slice0EndToEnd.LowersMemory.refines_through), and it does not establish ReferenceSSA.NoMemoryResourceExhaustion for the intermediate Memory program",
-    "the native image of every build whose handoff consumes the registered LCB output exactly (Concrete.Premises.RegistryLCBHandoffs: pinned revision and compiler identity, body assembly, runtime lowering of its runtime input, both assemblers, the ordered link to the image) refines that output under the LCB-path premises at it (Concrete.Premises.RegistryLCBPremises), on every successful registry run: its process prefixes are safe under the launch conditions, its maximal runs refine the output's under the run conditions, and it observes something under the run conditions when the output does; the handoff's assembly validates the body job, so the selected body premise applies (Concrete.Chain.lcb_outputImage). Concrete.Native.lcb_handoffs supplies that handoff from an accepted trace of the build plan, which P_build_orchestration binds to the build's actual invocations. The verifier's reference registry registers aarch64-linux only (Concrete.ImageTheorem.nativeReference); for an image the final-image checker accepts, an image-validated claim (Concrete.Certificate.ImageBindingReplays), which concrete build does not produce, gives the image step's source-to-image correspondence at the image's stack demand, and Concrete.NativeImage.Arm64Claim.decodedPremises proves from such a claim the conclusions of the fields decoder, decodedExecution and decodedLiveness of Concrete.ImageTheorem.ImagePremises over the aarch64-linux policy's models; the receipt of such a binding lists the premises Concrete.Certificate.ImageClaim.openPremises returns for it, and each premise line above states its image-receipt status; no native reference is registered for the other targets (ISS-0159)",
+    (["both Slice 0 routes of the reference registry bundle Concrete.Slice0EndToEnd.passes on LCB profiles: source safety and behavioral refinement by the emitted LCB output, with the run's success as the theorem's only hypothesis; Concrete.Driver.bytes_refines restates it from the bytes concrete build reads (Concrete.Driver.BuildBytes: the SOURCE argument, Concrete.toml or its absence, and the source file), with path admission, the manifest's resolution and the single-file project inside the proof (Concrete.Driver.BuildBytes.run_ok); applying it to the run the installed concrete executable performs relies on ", .premise .leanKernel, ", ", .premise .leanCompiler, " and ", .premise .leanRuntime, ". concrete build runs the checked route of this bundle (Concrete.Driver.production_eq): "] : Prose) ++ lcbCoverage ++ ([". It does not cover the LLVM output concrete build writes: "] : Prose) ++ llvmCoverage ++ ([". LCBInput.Execution observes only returns and traps (Concrete.Slice0EndToEnd.lcbResult_ne_resourceExhausted), so its model cannot express resource exhaustion: the proof shows only that the Memory execution matched to a terminating LCB execution does not end in .resourceExhausted (Concrete.Slice0EndToEnd.LowersMemory.refines_through), and it does not establish ReferenceSSA.NoMemoryResourceExhaustion for the intermediate Memory program"] : Prose),
+    ["the native image of every build whose handoff consumes the registered LCB output exactly (Concrete.Premises.RegistryLCBHandoffs: pinned revision and compiler identity, body assembly, runtime lowering of its runtime input, both assemblers, the ordered link to the image) refines that output under the LCB-path premises at it (Concrete.Premises.RegistryLCBPremises), on every successful registry run: its process prefixes are safe under the launch conditions, its maximal runs refine the output's under the run conditions, and it observes something under the run conditions when the output does; the handoff's assembly validates the body job, so the selected body premise applies (Concrete.Chain.lcb_outputImage). Concrete.Native.lcb_handoffs supplies that handoff from an accepted trace of the build plan, which ", ref .buildOrchestration, " binds to the build's actual invocations. The verifier's reference registry registers aarch64-linux only (Concrete.ImageTheorem.nativeReference); for an image the final-image checker accepts, an image-validated claim (Concrete.Certificate.ImageBindingReplays), which concrete build does not produce, gives the image step's source-to-image correspondence at the image's stack demand, and Concrete.NativeImage.Arm64Claim.decodedPremises proves from such a claim the conclusions of the fields decoder, decodedExecution and decodedLiveness of Concrete.ImageTheorem.ImagePremises over the aarch64-linux policy's models; the receipt of such a binding lists the premises Concrete.Certificate.ImageClaim.openPremises returns for it, and each premise line above states its image-receipt status; no native reference is registered for the other targets (ISS-0159)"],
     `Concrete.Premises.Slice0LCBImage,
     `Concrete.Slice0EndToEnd.registered_lcb_image,
-    ["P_lcb_native", "P_lcb_compatibility", "P_lcb_runtime_lowering", "P_assembler", "P_link_inputs",
-      "P_linker", "P_image_decode", "P_loader", "P_rt", "P_trap_site", "P_image_stack",
-      "P_stack_provision", "P_launch",
-      "P_live", "P_stderr_exit", "P_isa", "P_process_fidelity", "P_build_orchestration",
-      "P_digest_binding",
-      "P_lean_kernel", "P_lean_compiler", "P_lean_runtime", "P_output_directory_exclusive"]⟩
+    ([.lcbNative, .lcbCompatibility, .runtimeLowering, .assembler, .linkInputs, .linker, .decoder,
+      .loader, .runtime, .trapRendering, .imageStack, .stackProvision, .launch, .osLiveness,
+      .stderrProgress, .isa, .processFidelity, .buildOrchestration, .digestBinding].map Key.image ++
+      [.leanKernel, .leanCompiler, .leanRuntime, .outputDirectoryExclusive])⟩
 ]
-
-def ComposedTheorem.line (entry : ComposedTheorem) : String :=
-  s!"composed {entry.id} proved by {entry.theoremName} :: {entry.scope}; image step: {entry.image} [{entry.imageStatement} proved by {entry.imageTheorem}]; open beyond its conclusion: {", ".intercalate entry.openBeyond}"
 
 /-- Publication runs on POSIX paths, with aliases recorded by the filesystem interpreter. -/
 def outputPathComponents (path : System.FilePath) : List String :=
@@ -279,7 +305,7 @@ def outputDirectoryExclusive : Premise :=
       .declaration `Concrete.Native.LeanRuntimePublication,
       .declaration `Concrete.Native.publicationIO_contract,
       .declaration `Concrete.Native.buildInto],
-    "other processes preserve the resolved destination and its ancestor entries from destination resolution through rename or cleanup, and likewise the owned stage from acquisition, including edits through filesystem aliases", none⟩
+    "other processes preserve the destination and its ancestor entries that destination resolution finds, from that resolution through rename or cleanup, and likewise the owned stage from acquisition, including edits through filesystem aliases", none⟩
 
 /-- The fidelity of the vendored DeepMind AArch64 model to the processor, on the instruction subset
 the slice-0 corpus uses (stated in `Concrete/NativeImage/Arm64Fidelity.lean`'s header). Never proved;
@@ -294,29 +320,43 @@ def isaAarch64 : Premise :=
       .declaration `Concrete.NativeImage.Arm64Svc.Step,
       .declaration `Arm64.decode,
       .declaration `Arm64.execInstWithSvc],
-    "an AArch64 processor running a Linux process at EL0 executes each instruction word in Concrete.NativeImage.Arm64Fidelity.inSubset of the reachable forms of the slice-0 aarch64-linux corpus census (decided by encoding fields, without the vendored decoder) as the inst rule of Concrete.NativeImage.Arm64Svc.Step does with the vendored DeepMind model (Arm64.decode gives an instruction in the checked domain, then Arm64.execInstWithSvc Arm64.noSyscalls), on X0-X30, SP, PC and NZCV (Concrete.NativeImage.Arm64Fidelity.observe) and the memory bytes the instruction reads and writes, from every state where the processor does not fault; it covers neither the exception and udf classes (the svc #0 and UDF rules of Arm64Svc.Step, the process model), nor logical immediates with a non-canonical rotation (Arm64Fidelity.nonCanonicalRotation: legal encodings the vendored decoder refuses, a recorded disagreement), nor faults, other registers, other state or encoding classes Arm64Fidelity.allocated does not vet; Concrete.ImageTheorem.nativeReference registers the aarch64-linux machine (Concrete.NativeImage.Arm64ProcessLink.machine, whose steps are Concrete.NativeImage.Arm64Process.step over Arm64Svc.Step), so this premise is the ISA half of P_isa for that target; R-0746's hardware conformance runs qualify it only on the vectors and corpus images they execute", none⟩
+    ["an AArch64 processor running a Linux process at EL0 executes each instruction word in Concrete.NativeImage.Arm64Fidelity.inSubset of the reachable forms of the slice-0 aarch64-linux corpus census (decided by encoding fields, without the vendored decoder) as the inst rule of Concrete.NativeImage.Arm64Svc.Step does with the vendored DeepMind model (Arm64.decode gives an instruction in the checked domain, then Arm64.execInstWithSvc Arm64.noSyscalls), on X0-X30, SP, PC and NZCV (Concrete.NativeImage.Arm64Fidelity.observe) and the memory bytes the instruction reads and writes, from every state where the processor does not fault; it covers neither the exception and udf classes (the svc #0 and UDF rules of Arm64Svc.Step, the process model), nor logical immediates with a non-canonical rotation (Arm64Fidelity.nonCanonicalRotation: legal encodings the vendored decoder refuses, a recorded disagreement), nor faults, other registers, other state or encoding classes Arm64Fidelity.allocated does not vet; Concrete.ImageTheorem.nativeReference registers the aarch64-linux machine (Concrete.NativeImage.Arm64ProcessLink.machine, whose steps are Concrete.NativeImage.Arm64Process.step over Arm64Svc.Step), so this premise is the ISA half of ", ref .isa, " for that target; R-0746's hardware conformance runs qualify it only on the vectors and corpus images they execute"], none⟩
+
+/-- The premise each catalog key names. -/
+def Key.premise : Key → Premise
+  | .image key => (Concrete.Premises.image key).premise
+  | .isaAarch64 => Concrete.Premises.isaAarch64
+  | .leanKernel =>
+    ⟨"P_lean_kernel", .implementation,
+      [.external],
+      "the Lean kernel checks the stated theorems correctly", none⟩
+  | .leanCompiler =>
+    ⟨"P_lean_compiler", .toolchain,
+      [.external],
+      "the pinned Lean compiler, its C emitter, headers, prebuilt sysroot archives, C compiler and linker faithfully build the concrete executable without introducing unmodeled process creation or dynamic loading; and the front-end fallback ban's one exception (ConcreteChecks.FrontendFallback.sealedAccesses, a finding for the next reseal): the one Array.get!InternalBorrowed call in each compiled declaration it pins by SHA-256 is the sealed table verifier's groups[a]! in factChecks or groups[n]! in Layout.cellChecks, whose indices Concrete.Driver.factChecks_bound and cellChecks_bound prove in bounds", none⟩
+  | .leanRuntime =>
+    ⟨"P_lean_runtime", .environment,
+      [.external, .declaration `Concrete.Native.LeanRuntimePublication,
+        .declaration `Concrete.Native.publicationIO_contract,
+        .declaration `Concrete.Driver.BuildBytes.loadCli_reads],
+      "the Lean runtime faithfully runs concrete, including executing IO.Process.output with AuthorizedJob.spawnArgs without unmodeled process creation or dynamic loading in startup or runtime libraries, the publication filesystem and stream effects in LeanRuntimePublication, complete successful readDir enumeration, and the input reads of concrete build: the SOURCE argument reaches Lean as the String whose UTF-8 encoding is the argument's bytes, and the canonical-path check, Concrete.Driver.Project.readManifest and IO.FS.readBinFile return the place and the current bytes of Concrete.toml (or its absence) and of the source file, unchanged between the reads (Concrete.Driver.BuildBytes.loadCli_reads takes only what the three reads returned as hypotheses; that those are the argument's and the files' bytes is this premise)", none⟩
+  | .outputDirectoryExclusive => Concrete.Premises.outputDirectoryExclusive
+  | .replayIdentity =>
+    ⟨"P_replay_identity", .environment,
+      [.declaration `Concrete.Evidence.Replay.IdentityOf, .declaration `Concrete.Evidence.Replay.sound,
+        .declaration `Concrete.Evidence.Replay.soundLLVM, .declaration `Concrete.Evidence.Replay.soundRefusal],
+      "the compiler and specification digests a replay hands the kernel's checked terms (Concrete.Evidence.Replay.Environment) are Concrete.Evidence.Digest.sha of the build identity bytes of the pinned Concrete library in whose environment the kernel evaluates Concrete.Evidence.Replay.check, checkLLVM and checkRefusal, and its replay commands and execution-trust list are those of that replay environment; Concrete.Evidence.Replay.sound, soundLLVM and soundRefusal take this as the hypothesis Concrete.Evidence.Replay.IdentityOf", none⟩
+
+/-- Every catalog key, in catalog order: the external image premises, then the others. -/
+def keys : List Key :=
+  external.map .image ++
+    [.isaAarch64, .leanKernel, .leanCompiler, .leanRuntime, .outputDirectoryExclusive, .replayIdentity]
 
 /-- Open trust boundaries for both Slice 0 build paths and the distributed tool. -/
-def all : List Premise :=
-  external.map (fun p => (image p).premise) ++ [
-  isaAarch64,
-  ⟨"P_lean_kernel", .implementation,
-    [.external],
-    "the Lean kernel checks the stated theorems correctly", none⟩,
-  ⟨"P_lean_compiler", .toolchain,
-    [.external],
-    "the pinned Lean compiler, its C emitter, headers, prebuilt sysroot archives, C compiler and linker faithfully build the concrete executable without introducing unmodeled process creation or dynamic loading; and the front-end fallback ban's one exception (ConcreteChecks.FrontendFallback.sealedAccesses, a finding for the next reseal): the one Array.get!InternalBorrowed call in each compiled declaration it pins by SHA-256 is the sealed table verifier's groups[a]! in factChecks or groups[n]! in Layout.cellChecks, whose indices Concrete.Driver.factChecks_bound and cellChecks_bound prove in bounds", none⟩,
-  ⟨"P_lean_runtime", .environment,
-    [.external, .declaration `Concrete.Native.LeanRuntimePublication,
-      .declaration `Concrete.Native.publicationIO_contract,
-      .declaration `Concrete.Driver.BuildBytes.loadCli_reads],
-    "the Lean runtime faithfully runs concrete, including executing IO.Process.output with AuthorizedJob.spawnArgs without unmodeled process creation or dynamic loading in startup or runtime libraries, the publication filesystem and stream effects in LeanRuntimePublication, complete successful readDir enumeration, and the input reads of concrete build: the SOURCE argument reaches Lean as the String whose UTF-8 encoding is the argument's bytes, and the canonical-path check, Concrete.Driver.Project.readManifest and IO.FS.readBinFile return the place and the current bytes of Concrete.toml (or its absence) and of the source file, unchanged between the reads (Concrete.Driver.BuildBytes.loadCli_reads takes only what the three reads returned as hypotheses; that those are the argument's and the files' bytes is this premise)", none⟩,
-  outputDirectoryExclusive,
-  ⟨"P_replay_identity", .environment,
-    [.declaration `Concrete.Evidence.Replay.IdentityOf, .declaration `Concrete.Evidence.Replay.sound,
-      .declaration `Concrete.Evidence.Replay.soundLLVM, .declaration `Concrete.Evidence.Replay.soundRefusal],
-    "the compiler and specification digests a replay hands the kernel's checked terms (Concrete.Evidence.Replay.Environment) are Concrete.Evidence.Digest.sha of the build identity bytes of the pinned Concrete library in whose environment the kernel evaluates Concrete.Evidence.Replay.check, checkLLVM and checkRefusal, and its replay commands and execution-trust list are those of that replay environment; Concrete.Evidence.Replay.sound, soundLLVM and soundRefusal take this as the hypothesis Concrete.Evidence.Replay.IdentityOf", none⟩
-]
+def all : List Premise := keys.map Key.premise
+
+/-- The id of the premise a key names: the only text a premise reference renders as. -/
+def Key.id (key : Key) : String := key.premise.id
 
 /-- The environment assumptions left open even after image validation and stack proof. -/
 def runtimePremises : List Premise :=
@@ -329,6 +369,77 @@ def runtimePremises : List Premise :=
 /-- Retired identifiers retained for historical changelog and proposal references. -/
 def retiredIds : List String :=
   ["P_adapter", "P_lex", "P_lower", "P_parse"]
+
+/-- The text a piece of prose renders as. A premise reference renders as the premise's id, a
+declaration as its full name, free text as itself: every renderer of catalog prose prints it through
+this function, so what prose says of a premise is its id and nothing else. -/
+def Prose.Part.render : Prose.Part → String
+  | .text s => s
+  | .premise key => key.id
+  | .decl name => toString name
+
+/-- The text prose renders as (`Prose.Part.render`). -/
+def Prose.render (prose : Prose) : String := String.join (prose.map Prose.Part.render)
+
+/-- The declarations prose names (`Prose.Part.decl`); the premise catalog gate resolves each. -/
+def Prose.decls (prose : Prose) : List Lean.Name :=
+  prose.filterMap fun | .decl name => some name | _ => none
+
+/-- The premise-status vocabulary, lowercase stems: free prose containing one, in any case, is
+refused (`textRefusals`). A true sentence that needs such a word states instead what a theorem
+proves, by its Lean name; a premise's status is printed only at the positions the gates compute
+and compare by equality. The one list both gates use (`scripts/checks/compiler/premise_catalog.lean`,
+`ConcreteChecks.TrustReport.gate`). -/
+def statusWords : List String :=
+  ["retire", "discharg", "not needed", "no longer needed", "continuing", "closed by", "superseded",
+    "obsolete", "resolved", "eliminated", "covered by"]
+
+/-- Every id the catalog defines: the active premises, the stage discharges and the retired ids. -/
+def catalogIds : List String :=
+  all.map (·.id) ++ discharges.map (·.id) ++ retiredIds
+
+/-- Whether `text` contains a literal premise id: `P_` followed by a letter or digit, where the `P`
+starts an identifier or a component of a dotted name (it does not follow a letter, a digit or `_`). -/
+def literalPremiseId (text : String) : Bool :=
+  let identifier (c : Char) := c.isAlphanum || c == '_'
+  let rec go : List Char → Bool
+    | before :: 'P' :: '_' :: after :: rest =>
+      (!identifier before && after.isAlphanum) || go ('P' :: '_' :: after :: rest)
+    | _ :: rest => go rest
+    | [] => false
+  go (' ' :: text.toList)
+
+/-- The status words (`statusWords`) `text` contains, in any case, one reason each. -/
+def statusRefusals (text : String) : List String :=
+  let lower := text.toLower
+  (statusWords.filter fun word => (lower.splitOn word).length > 1).map
+    fun word => s!"status word {repr word}"
+
+/-- The premise ids `text` names as free text, one reason each: a literal premise id
+(`literalPremiseId`) or a catalog id (`catalogIds`). -/
+def idRefusals (text : String) : List String :=
+  (if literalPremiseId text then ["a literal premise id"] else []) ++
+    (catalogIds.filter fun id => (text.splitOn id).length > 1).map (fun id => s!"catalog id {id}")
+
+/-- Why the free text `text` is refused (`statusRefusals`, `idRefusals`). Empty when `text` may be
+printed. -/
+def textRefusals (text : String) : List String :=
+  statusRefusals text ++ idRefusals text
+
+/-- Prose's free text with each typed part replaced by one space: adjacent text parts join, so a
+premise id split across them is still found, and a typed part never joins the text around it. -/
+def Prose.freeText (prose : Prose) : String :=
+  String.join (prose.map fun | .text s => s | _ => " ")
+
+/-- Why prose is refused: a status word anywhere in what it renders as (`statusRefusals` of
+`Prose.render`, so a word split across parts is found), or a premise id in its free text
+(`idRefusals` of `Prose.freeText`; a premise reference is typed and renders as its id). -/
+def Prose.refusals (prose : Prose) : List String :=
+  statusRefusals prose.render ++ idRefusals prose.freeText
+
+/-- The composed theorem's line in `concrete facts`. -/
+def ComposedTheorem.line (entry : ComposedTheorem) : String :=
+  s!"composed {entry.id} proved by {entry.theoremName} :: {entry.scope.render}; image step: {entry.image.render} [{entry.imageStatement} proved by {entry.imageTheorem}]; open beyond its conclusion: {", ".intercalate (entry.openBeyond.map Key.id)}"
 
 end Concrete.Premises
 

@@ -58,7 +58,7 @@ Where each part comes from:
   does not read) and compares structured data (`checkerCheck`): the job has only the keys
   `jobKeys`, with its name, condition and runner, and exactly one step equal, as a mapping, to the
   stated one. The appendix prints each job's fingerprint, a hash of the job as read with its
-  anchors resolved, so any change to the job makes the files stale. The re-check of the final
+  YAML aliases replaced by what they name, so any change to the job makes the files stale. The re-check of the final
   roots (`RootRecheck`, R-0762) runs in a workflow of its own on an architecture matrix; the gate
   compares its triggers, job keys, matrix, defaults, runner and step the same way
   (`rootRecheckCheck`), checks that it is no required check, and fingerprints its job.
@@ -68,7 +68,13 @@ Where each part comes from:
 * **Trusted outside the catalog, tested only, not covered, open issues, reviewer packet** are data
   here, anchored where they report a recorded result: each `Anchor` is a file and an exact text
   that must occur in it. Every named CI job must be a line of `required-checks.txt` and every
-  named path must exist. `flake.lock` must parse with no duplicate key.
+  named path must exist. `flake.lock` must parse with no duplicate key. Their descriptions are
+  `Concrete.Premises.Prose`, which names a premise only by a typed reference rendered as its id
+  (`Concrete.Premises.Prose.Part.render`). Check 8 refuses free text in the report's data, the
+  catalog prose included, that names a premise or contains a premise-status word
+  (`Concrete.Premises.Prose.refusals`, the one list and function the premise catalog gate also
+  uses). It also refuses such a word anywhere on a page outside the premise section and the Lean
+  the page quotes. A quoted docstring is exempt only if `quotedDocstringExemptions` lists it.
 
 Both files are plain text: the summary's budget is a fixed geometry, which Markdown reflows. The
 appendix prints catalog statements verbatim, and one of them names declarations Markdown prose may
@@ -272,8 +278,8 @@ def matrixArches (strategy : String) : List String :=
 description, the row that owns it and its anchors. -/
 structure Trusted where
   what : String
-  short : String
-  plain : String
+  short : Premises.Prose
+  plain : Premises.Prose
   owner : String
   anchors : List Anchor
 
@@ -322,8 +328,8 @@ structure Guard where
 their fingerprints. -/
 structure Test where
   row : String
-  short : String
-  plain : Inputs → String
+  short : Premises.Prose
+  plain : Inputs → Premises.Prose
   runs : Runs
   anchors : List Anchor
   guards : List Guard
@@ -390,11 +396,11 @@ def tests : List Test := [
      ⟨"scripts/checks/compiler/frontend_fuzz.lean", "seed : UInt64 := 20261211"⟩,
      ⟨"scripts/checks/compiler/frontend_fuzz.lean", "cases : Nat := 150"⟩,
      ⟨"scripts/checks/compiler/frontend_fuzz.lean", "def plantedControl"⟩], [], []⟩,
-  ⟨"R-0746", "the ISA model against aarch64-linux hardware (P_isa_aarch64)",
-    fun _ => "the vendored AArch64 model against an aarch64-linux processor, on the instruction subset of " ++
-    "catalog premise `P_isa_aarch64` (`docs/slice0/isa-conformance.md`): random vectors from fixed seeds and a " ++
-    "fresh seed, and the four corpus images, run on the processor and in the model; the gates shards replay " ++
-    "the committed recording in the model with the controls. It qualifies the premise and never proves it",
+  ⟨"R-0746", ["the ISA model against aarch64-linux hardware (", .premise .isaAarch64, ")"],
+    fun _ => ["the vendored AArch64 model against an aarch64-linux processor, on the instruction subset of " ++
+    "catalog premise `", .premise .isaAarch64, "` (`docs/slice0/isa-conformance.md`): random vectors from fixed " ++
+    "seeds and a fresh seed, and the four corpus images, run on the processor and in the model; the gates shards " ++
+    "replay the committed recording in the model with the controls. It qualifies the premise and never proves it"],
     .landing ["ISA conformance (aarch64-linux hardware)", "Tests (x86-64, gates)", "Tests (aarch64-macos, gates)"],
     [⟨workflow, "hardware 1 2 3 4 --count 1000 --fresh 2000 --out isa-conformance-run.txt"⟩,
      ⟨"scripts/checks/compiler/tests.sh", "\"$isa_dir/.lake/build/bin/isa-conformance\" local"⟩], [], []⟩,
@@ -405,8 +411,8 @@ def tests : List Test := [
 /-- What no theorem and no test above covers: a short and a full description, and the issue or
 row that owns it. -/
 structure Gap where
-  short : String
-  plain : String
+  short : Premises.Prose
+  plain : Premises.Prose
   owner : String
 
 def notCovered : List Gap := [
@@ -438,7 +444,7 @@ def Standing.name : Standing → String
 structure Finding where
   id : String
   standing : Standing
-  plain : String
+  plain : Premises.Prose
 
 /-- The audit whose findings `openIssues` records. -/
 def audit : String := "2026-12-11 red-team audit (agy), confirmed independently"
@@ -480,11 +486,44 @@ structure Report where
   notCovered : List Gap
   openIssues : List Finding
   reviewerPacket : List (String × String)
+  /-- The declarations whose quoted docstrings may name a premise or state a premise status
+  (`quotedDocstringExemptions`). -/
+  exemptDocstrings : List Name
+
+/-- The declarations whose docstrings the report quotes (a claim's text, a printed definition's
+text, the docstrings a premise entry explains) and in which the free-prose rules
+(`Concrete.Premises.textRefusals`) find a premise id or a status word. Quoted Lean docstrings are
+exempt from those rules; check 8 fails unless the quoted docstrings with such a finding are exactly
+these, so each exemption is visible here. -/
+def quotedDocstringExemptions : List Name := [
+  ``Concrete.Driver.run_refines,
+  ``Concrete.Driver.bytes_refines,
+  ``Concrete.Driver.bytes_realizes_llvm,
+  ``Concrete.Premises.RegistryLLVMWellFormed,
+  ``Concrete.Premises.RegistryLLVMModuleBehaviors,
+  ``Concrete.Premises.RegistryLLVMPremises,
+  ``Concrete.Premises.RegistryLCBPremises,
+  ``Concrete.ImageTheorem.ImageStackAdequate,
+  ``Concrete.NativeImage.LinuxEntry.StackProvision,
+  ``Concrete.NativeImage.Arm64Run.StderrReady,
+  ``Concrete.ImageTheorem.TargetReference.machine,
+  ``Concrete.Native.buildSelection,
+  ``Concrete.Native.Publication.publishNew,
+  ``Concrete.NativePolicy.verifyFiles,
+  ``Concrete.Evidence.Sha256Collision,
+  ``Concrete.Native.LeanRuntimePublication,
+  ``Concrete.Driver.BuildBytes.loadCli_reads,
+  ``Concrete.Premises.P_output_directory_exclusive,
+  ``Concrete.Native.Publication.commit,
+  ``Concrete.Native.Publication.transaction_contract,
+  ``Concrete.Native.publicationIO,
+  ``Concrete.Evidence.Replay.IdentityOf
+]
 
 def report : Report :=
   { claims := registeredClaims ++ extraClaims, endTheorem := Premises.endTheorem, premises := Premises.all,
     composed := Premises.composed, subjects, checkers, rootRecheck, trusted := trustedOutside, tests, notCovered,
-    openIssues, reviewerPacket }
+    openIssues, reviewerPacket, exemptDocstrings := quotedDocstringExemptions }
 
 /-! ## Reading declarations -/
 
@@ -778,7 +817,7 @@ def measure (r : Report) (reader : Reader) (inputs : Inputs) (shared : Option No
     let explained ← shown.mapM fun n => return (n, ← docOf reader.lookup n)
     -- The appendix prints each docstring's first paragraph; the fingerprint hashes them whole.
     let docs ← shown.mapM fun n => return ((← reader.lookup n).bind (·.doc)).getD ""
-    return ⟨p, ← fingerprint nodeOf located ("\n".intercalate (p.statement :: docs)), explained⟩
+    return ⟨p, ← fingerprint nodeOf located ("\n".intercalate (p.statement.render :: docs)), explained⟩
   let definitions ← (r.tests.flatMap (·.definitions)).mapM fun n => do
     let printed ← match ← reader.lookup n with
       | some { type, value := some v, .. } => do
@@ -859,7 +898,7 @@ def renderSummary (r : Report) (s : Snapshot) : String :=
   let imageClaim := composed.bind fun c => s.claims.find? (·.claim.theoremName == c.imageTheorem)
   let classes := [Premises.Trust.implementation, .toolchain, .environment].map fun t =>
     s!"{(r.premises.filter (·.trust == t)).length} {t.name}"
-  let openIds := (composed.map (·.openBeyond)).getD []
+  let openIds := (composed.map (·.openBeyond.map fun key => Premises.Prose.Part.render (.premise key))).getD []
   let rr := r.rootRecheck
   let checked := r.checkers.map (fun c => s!"{c.tool}: {names c.libraries} ({c.whenShort})") ++
     [s!"{" and ".intercalate (matrixArches rr.strategy)}: {", ".intercalate rr.tools}: {code rr.module} " ++
@@ -889,16 +928,16 @@ def renderSummary (r : Report) (s : Snapshot) : String :=
         some m.claim.theoremName != imageClaim.map (·.claim.theoremName)).map
         fun m => m.claim.theoremName.components.getLast!.toString) ++ ".") ++
     ["", "TRUSTED BASE (appendix B to D)"] ++
-    wrap "- " "  " (s!"The Lean kernel (`P_lean_kernel`). Independent re-checks, {checkerArch}: " ++
+    wrap "- " "  " (s!"The Lean kernel (`{Premises.Prose.Part.render (.premise .leanKernel)}`). Independent re-checks, {checkerArch}: " ++
       "; ".intercalate checked ++
       (if notReplayed.isEmpty then "" else s!"; nothing re-checks {names notReplayed}") ++ ".") ++
     wrap "- " "  " (s!"{r.premises.length} catalog premises ({", ".intercalate classes}); {openIds.length} open " ++
       s!"from the end theorem to a running LCB image (`Concrete.Premises.composed`): {list openIds}.") ++
-    r.trusted.flatMap (fun t => wrap s!"- {t.what}: " "  " s!"{t.short} ({t.owner}).") ++
+    r.trusted.flatMap (fun t => wrap s!"- {t.what}: " "  " s!"{t.short.render} ({t.owner}).") ++
     ["", "TESTED ONLY (tests, never proofs; appendix E)"] ++
-    r.tests.flatMap (fun t => wrap s!"- {t.row}: " "  " s!"{t.short}; {runsShort t.runs}.") ++
-    ["", "NOT COVERED by a theorem or a test (appendix F)"] ++
-    wrap "" "" ("; ".intercalate (r.notCovered.map fun g => s!"{g.short} ({g.owner})") ++ ".") ++
+    r.tests.flatMap (fun t => wrap s!"- {t.row}: " "  " s!"{t.short.render}; {runsShort t.runs}.") ++
+    ["", "NEITHER PROVED NOR TESTED (appendix F)"] ++
+    wrap "" "" ("; ".intercalate (r.notCovered.map fun g => s!"{g.short.render} ({g.owner})") ++ ".") ++
     ["", "KNOWN OPEN ISSUES, recorded, not fixed (appendix G)"] ++
     wrap "" "" (s!"{", ".intercalate (byStanding .confirmed)} confirmed; " ++
       s!"{", ".intercalate (byStanding .hardening)} confirmed within a documented scope.") ++
@@ -918,7 +957,7 @@ def renderAppendix (r : Report) (s : Snapshot) : String :=
   let assumed := s.premises.flatMap fun mp =>
     let p := mp.premise
     [""] ++ wrap "- " "  " s!"{premiseEntry p} [{mp.fingerprint}], {Premises.assumed}" ++
-      wrap "  " "  " (sentence p.statement) ++
+      wrap "  " "  " (sentence p.statement.render) ++
       wrap "  " "  " s!"Locates: {list (p.locations.map (·.render))}." ++
       mp.explained.flatMap fun (n, doc) =>
         wrap "  " "    " s!"{code n}: {if doc.isEmpty then "(no docstring)" else sentence doc}"
@@ -949,7 +988,7 @@ def renderAppendix (r : Report) (s : Snapshot) : String :=
       s!"reaches outside Lean's own toolchain ({names toolchainRoots}), private ones included (types, " ++
       s!"definition bodies, constructors), but the bodies of the compiler under proof ({names r.subjects}); a " ++
       "change of meaning there makes these files stale. A CI job's [fingerprint] hashes the job as read " ++
-      "from the workflow, its anchors resolved.") ++
+      "from the workflow with its YAML aliases replaced by what they name.") ++
     ["", "A. PROVED, checked by the Lean kernel"] ++
     wrap "" "" ("Text: the theorem's docstring. Statement: its type, the definitions of " ++
       s!"{names statementLayer} unfolded at its conclusion, printed with full names. Hypotheses: its " ++
@@ -965,14 +1004,14 @@ def renderAppendix (r : Report) (s : Snapshot) : String :=
     (if notReplayed.isEmpty then [] else
       wrap "- " "  " s!"No independent checker replays the claims of {names notReplayed}: only the build's own kernel checks them.") ++
     ["", "D. TRUSTED outside the catalog"] ++
-    r.trusted.flatMap (fun t => wrap s!"- {t.what}: " "  " s!"{t.plain} ({t.owner}).") ++
+    r.trusted.flatMap (fun t => wrap s!"- {t.what}: " "  " s!"{t.plain.render} ({t.owner}).") ++
     ["", "E. TESTED only (tests, never proofs)"] ++
-    r.tests.flatMap (fun t => wrap s!"- {t.row}: " "  " s!"{t.plain s.inputs}; {runsText t.runs}." ++
+    r.tests.flatMap (fun t => wrap s!"- {t.row}: " "  " s!"{(t.plain s.inputs).render}; {runsText t.runs}." ++
       guards t.guards ++ defs t.definitions) ++
-    ["", "F. NOT COVERED by a theorem or a test above"] ++
-    r.notCovered.flatMap (fun g => wrap "- " "  " s!"{g.plain} ({g.owner}).") ++
+    ["", "F. NEITHER PROVED NOR TESTED above"] ++
+    r.notCovered.flatMap (fun g => wrap "- " "  " s!"{g.plain.render} ({g.owner}).") ++
     [""] ++ wrap "" "" s!"G. KNOWN OPEN ISSUES: the {audit}; recorded, not fixed" ++
-    r.openIssues.flatMap (fun f => wrap s!"- {f.id} ({f.standing.name}): " "  " s!"{f.plain}.") ++
+    r.openIssues.flatMap (fun f => wrap s!"- {f.id} ({f.standing.name}): " "  " s!"{f.plain.render}.") ++
     ["", "H. FOR AN OUTSIDE REVIEWER, read first"] ++
     wrap "" "" ("The summary, this appendix, then " ++ "; ".intercalate
       (r.reviewerPacket.zipIdx.map fun ((path, why), n) => s!"({n + 1}) `{path}`: {why}") ++ ".")
@@ -1236,7 +1275,7 @@ verbatim. -/
 def expectedPremiseEntry (mp : MeasuredPremise) : List String :=
   let p := mp.premise
   wrap "- " "  " s!"{premiseEntry p} [{mp.fingerprint}], assumed" ++
-    wrap "  " "  " (sentence p.statement) ++
+    wrap "  " "  " (sentence p.statement.render) ++
     wrap "  " "  " s!"Locates: {list (p.locations.map (·.render))}." ++
     mp.explained.flatMap fun (n, doc) =>
       wrap "  " "    " s!"{code n}: {if doc.isEmpty then "(no docstring)" else sentence doc}"
@@ -1248,7 +1287,7 @@ def expectedPremiseItem (r : Report) : List String :=
   let classes := [Premises.Trust.implementation, .toolchain, .environment].map fun t =>
     s!"{(r.premises.filter (·.trust == t)).length} {t.name}"
   let openIds := ((r.composed.find? fun c => some c.theoremName == Premises.endRoot r.endTheorem).map
-    (·.openBeyond)).getD []
+    (·.openBeyond.map Premises.Key.id)).getD []
   wrap "- " "  " (s!"{r.premises.length} catalog premises ({", ".intercalate classes}); {openIds.length} open " ++
     s!"from the end theorem to a running LCB image (`Concrete.Premises.composed`): {list openIds}.")
 
@@ -1291,6 +1330,80 @@ def statusFailures (r : Report) (s : Snapshot) (summary appendix : String) : Lis
       else [s!"{appendixPath}: the premise section is not in catalog order with single blank lines"]
     failures ++ order ++ itemFailures
 
+/-- The free text of the report's data, by where it is: every string of `r` that a renderer prints
+besides what it reads from Lean (names, docstrings, statements, fingerprints, axioms), with the
+catalog's premise statements and the composed theorem's scope and image text. -/
+def Report.prose (r : Report) (inputs : Inputs) : List (String × Premises.Prose) :=
+  let text (place s : String) : String × Premises.Prose := (place, [.text s])
+  let anchors (place : String) (as : List Anchor) :=
+    as.flatMap fun a => [text s!"{place} anchor path" a.path, text s!"{place} anchor" a.text]
+  let runs (place : String) : Runs → List (String × Premises.Prose)
+    | .landing jobs => jobs.map (text s!"{place} job")
+    | .onDemand path => [text s!"{place} path" path]
+    | .notBuilt => []
+  let rr := r.rootRecheck
+  r.premises.map (fun p => (s!"premise {p.id} statement", p.statement)) ++
+    r.composed.flatMap (fun c => [(s!"composed {c.id} scope", c.scope), (s!"composed {c.id} image step", c.image)]) ++
+    r.checkers.flatMap (fun c =>
+      [text "checker name" c.name, text "checker tool" c.tool, text "checker job" c.job,
+        text "checker key" c.key] ++ c.condition.toList.map (text s!"checker {c.key} condition") ++
+      [text s!"checker {c.key} when" c.when, text s!"checker {c.key} when, short" c.whenShort,
+        text s!"checker {c.key} runner" c.runner, text s!"checker {c.key} step" c.step] ++
+      anchors s!"checker {c.key}" c.anchors) ++
+    rr.tools.map (text "final roots tool") ++
+    [text "final roots workflow" rr.workflow, text "final roots key" rr.key, text "final roots job" rr.job,
+      text "final roots strategy" rr.strategy, text "final roots defaults" rr.defaults,
+      text "final roots runner" rr.runner, text "final roots step" rr.step, text "final roots when" rr.when,
+      text "final roots when, short" rr.whenShort] ++ anchors "final roots" rr.anchors ++
+    r.trusted.flatMap (fun t => [text s!"trusted {t.what}" t.what, (s!"trusted {t.what}, short", t.short),
+      (s!"trusted {t.what}", t.plain), text s!"trusted {t.what} owner" t.owner] ++ anchors s!"trusted {t.what}" t.anchors) ++
+    r.tests.flatMap (fun t => [text s!"test {t.row}" t.row, (s!"test {t.row}, short", t.short),
+      (s!"test {t.row}", t.plain inputs)] ++ runs s!"test {t.row}" t.runs ++ anchors s!"test {t.row}" t.anchors) ++
+    r.notCovered.flatMap (fun g => [(s!"not covered: {g.short.render}, short", g.short),
+      (s!"not covered: {g.short.render}", g.plain), text s!"not covered: {g.short.render}, owner" g.owner]) ++
+    r.openIssues.flatMap (fun f => [text s!"open issue {f.id}" f.id, (s!"open issue {f.id}", f.plain)]) ++
+    r.reviewerPacket.flatMap (fun (path, why) => [text "reviewer packet path" path, text s!"reviewer packet {path}" why]) ++
+    [text "audit" audit]
+
+/-- The declarations whose quoted docstrings the free-prose rules refuse (`Premises.textRefusals`):
+claims' texts, printed definitions' texts and the docstrings premise entries explain, in page order. -/
+def quotedDocstringFindings (s : Snapshot) : List Name :=
+  let quoted := s.claims.map (fun m => (m.claim.theoremName, m.text)) ++
+    s.premises.flatMap (·.explained) ++ s.definitions.map (fun d => (d.name, d.text))
+  ((quoted.filter fun (_, doc) => !(Premises.textRefusals doc).isEmpty).map (·.1)).eraseDups
+
+/-- The free-prose failures (check 8):
+
+* at the source, each refusal (`Concrete.Premises.Prose.refusals`: a status word, or a premise id in
+  free text) of the report's data (`Report.prose`);
+* on each generated page, each status word (`Concrete.Premises.statusRefusals`) outside the premise
+  section (which check 2 compares line for line) and outside what the page quotes from Lean (every
+  claim's text and statement, every printed definition's text and body, every guard): so a sentence
+  the renderer itself writes is scanned too;
+* each quoted docstring the free-prose rules refuse that `r.exemptDocstrings` does not list, and each
+  listed declaration whose quoted docstring they do not refuse. -/
+def proseFailures (r : Report) (s : Snapshot) (pages : Pages) : List String :=
+  let source := (r.prose s.inputs).flatMap fun (place, prose) =>
+    prose.refusals.map fun reason => s!"free prose ({place}): {reason}"
+  let quoted := (s.claims.flatMap fun m => [sentence m.text, m.statement]) ++
+    (s.definitions.flatMap fun d => [sentence d.text, d.printed]) ++ s.guards.map (·.printed)
+  let outside (page : String) : String :=
+    let lines := page.splitOn "\n"
+    let kept := match lines.findIdx? (· == premiseHeader) with
+      | none => lines
+      | some start => lines.take start ++ (lines.drop (start + 1)).dropWhile fun l => !l.startsWith "C. "
+    quoted.foldl (init := flat ("\n".intercalate kept)) fun acc q =>
+      if q.isEmpty then acc else acc.replace (flat q) ""
+  let rendered := [(summaryPath, pages.summary), (appendixPath, pages.appendix)].flatMap fun (path, page) =>
+    (Premises.statusRefusals (outside page)).map fun reason =>
+      s!"{path}, outside the premise section and quoted Lean: {reason}"
+  let found := quotedDocstringFindings s
+  let unlisted := (found.filter (!r.exemptDocstrings.contains ·)).map fun n =>
+    s!"the quoted docstring of {n} names a premise or states a premise status, and quotedDocstringExemptions does not list it"
+  let stale := (r.exemptDocstrings.filter (!found.contains ·)).map fun n =>
+    s!"quotedDocstringExemptions lists {n}, whose quoted docstring the free-prose rules do not refuse"
+  source ++ rendered ++ unlisted ++ stale
+
 /-- The gate: the generated report and every failure. It fails when
 
 1. a committed file (summary or appendix) differs from the generated one (staleness: a changed
@@ -1316,7 +1429,13 @@ def statusFailures (r : Report) (s : Snapshot) (summary appendix : String) : Lis
    (`rootRecheckCheck`); a reported `#guard` is not live in its
    file (`liveGuards`); a path the report names does not exist; or an anchor's text does not occur
    in its file (`anchorOccurs`: in code, at a line's start; a checker's, as whole lines);
-7. `flake.lock` does not parse, has a duplicate key or has no nixpkgs revision.
+7. `flake.lock` does not parse, has a duplicate key or has no nixpkgs revision;
+8. free prose names a premise or states a premise status (`proseFailures`): the report's data
+   (`Report.prose`, the catalog prose included) names a premise in free text (a literal `P_` id or a
+   catalog id; a premise is named only by a typed reference, `Concrete.Premises.Prose.Part.premise`)
+   or contains a status word of `Concrete.Premises.statusWords`; a generated page has such a word
+   outside the premise section and the Lean it quotes; or the quoted docstrings with such a finding
+   are not exactly `quotedDocstringExemptions`.
 
 Each run has its own heartbeat budget (`withCurrHeartbeats`), so the controls' many runs do not
 exhaust one command's. -/
@@ -1369,6 +1488,8 @@ def gate (g : Gate) : TermElabM (Pages × List String) := withCurrHeartbeats do
   -- On the generated pages, which check 1 compares with the committed ones, so a stale page fails
   -- check 1 alone.
   failures := failures ++ (statusFailures r snap pages.summary pages.appendix).toArray
+  -- Check 8, on the generated pages for the same reason.
+  failures := failures ++ (proseFailures r snap pages).toArray
   -- Check 3.
   if let some committed := committedPages.lookup summaryPath then
     let lines := ((committed.splitOn "\n").reverse.dropWhile (· == "")).reverse
@@ -1563,7 +1684,7 @@ def controls : TermElabM (List (String × Bool)) := do
   out := out ++ [("staleness rejects a changed field docstring a premise explains (`stderrAndExitAvailable`)", ← stale
     (withLookup ``Concrete.ImageTheorem.NativeModels.stderrAndExitAvailable fun d => { d with doc := some "Reworded." }))]
   out := out ++ [("staleness rejects a changed catalog statement (`P_stderr_exit`)", ← stale
-    (withPremise "P_stderr_exit" fun p => { p with statement := p.statement ++ " reworded" }))]
+    (withPremise "P_stderr_exit" fun p => { p with statement := p.statement ++ [.text " reworded"] }))]
   out := out ++ [("staleness rejects a changed declaration a premise locates (`P_output_directory_exclusive`)", ← stale
     (withLookup ``Concrete.Premises.P_output_directory_exclusive fun d => { d with value := d.value.map weakenBody }))]
   -- The summary states the end theorem's own axioms and the image claim's: changing only one
@@ -1603,20 +1724,55 @@ def controls : TermElabM (List (String × Bool)) := do
     { p with appendix := "\n".intercalate ((p.appendix.splitOn "\n").map fun l =>
         if l.startsWith head then l.replace old new else l) } }
   let entryFailure (id : String) := s!"catalog premise {id}: its entry in {appendixPath} is not the one the gate expects"
-  out := out ++ [("the status check rejects a premise (P_rt) worded `open` instead of `assumed`", ← run (← regenerated
+  out := out ++ [("a renderer change: the status check rejects a premise (P_rt) worded `open` instead of `assumed`", ← run (← regenerated
     (reworded "P_rt" s!"], {Premises.assumed}" "], open")) (entryFailure "P_rt"))]
-  out := out ++ [("the status check rejects a premise (P_rt) worded `assumed (retired by R-0621)`", ← run (← regenerated
+  out := out ++ [("a renderer change: the status check rejects a premise (P_rt) worded `assumed (retired by R-0621)`", ← run (← regenerated
     (reworded "P_rt" s!"], {Premises.assumed}" s!"], {Premises.assumed} (retired by R-0621)")) (entryFailure "P_rt"))]
-  out := out ++ [("the status check rejects a premise (P_isa) worded `assumed (not needed …)`", ← run (← regenerated
+  out := out ++ [("a renderer change: the status check rejects a premise (P_isa) worded `assumed (not needed …)`", ← run (← regenerated
     (reworded "P_isa" s!"], {Premises.assumed}" s!"], {Premises.assumed} (not needed by the image claim)"))
     (entryFailure "P_isa"))]
-  out := out ++ [("the status check rejects an entry (P_loader) with a line `closed by R-0754`", ← run (← regenerated
+  out := out ++ [("a renderer change: the status check rejects an entry (P_loader) with a line `closed by R-0754`", ← run (← regenerated
     (reworded "P_loader" s!"], {Premises.assumed}" s!"], {Premises.assumed}\n  closed by R-0754."))
     (entryFailure "P_loader"))]
   let gone := { real with render := fun r s => let p := render r s
     { p with summary := p.summary.replace " open from the end theorem" " gone from the end theorem" } }
-  out := out ++ [("the status check rejects a summary calling the open premises gone", ← run (← regenerated gone)
+  out := out ++ [("a renderer change: the status check rejects a summary calling the open premises gone", ← run (← regenerated gone)
     s!"{summaryPath} does not state the catalog premises as the gate expects")]
+  -- Check 8 at the source, through the real renderers, the files committed: the `notCovered` row
+  -- R-0754 owns gaining Claude's text (both rules), a premise id without a status word (rule A
+  -- only) or a status word without a premise id (rule B only: at the source and on the appendix,
+  -- which prints the row); a catalog statement (`P_rt`) gaining a status word, which check 2's
+  -- equality cannot see because both sides print the statement; a renderer writing Codex's line
+  -- outside the premise section; a quoted docstring gaining a status word without being listed; an
+  -- exemption listing a docstring the rules do not refuse.
+  let exactly (g : Gate) (expected : List String) : TermElabM Bool := return (← gate (← regenerated g)).2 == expected
+  let gapGate (extra : Premises.Prose) : Gate := { real with report := { real.report with
+    notCovered := real.report.notCovered.map fun g => if g.owner == "R-0754" then { g with plain := g.plain ++ extra } else g } }
+  let gapPlace := match real.report.notCovered.find? (·.owner == "R-0754") with
+    | some g => s!"free prose (not covered: {g.short.render}): "
+    | none => "no R-0754 row: "
+  let pageRetire := s!"{appendixPath}, outside the premise section and quoted Lean: status word \"retire\""
+  out := out ++ [("free prose: the R-0754 row of notCovered gaining `; P_loader retired by R-0754`", ← exactly
+    (gapGate [.text "; P_loader retired by R-0754"])
+    [gapPlace ++ "status word \"retire\"", gapPlace ++ "a literal premise id", gapPlace ++ "catalog id P_loader", pageRetire])]
+  out := out ++ [("free prose: the R-0754 row of notCovered naming P_loader in free text, no status word (rule A)", ← exactly
+    (gapGate [.text "; see P_loader"]) [gapPlace ++ "a literal premise id", gapPlace ++ "catalog id P_loader"])]
+  out := out ++ [("free prose: the R-0754 row of notCovered with a status word, no premise id (rule B)", ← exactly
+    (gapGate [.text "; the loader premise is retired by R-0754"]) [gapPlace ++ "status word \"retire\"", pageRetire])]
+  out := out ++ [("free prose: a catalog statement (P_rt) gaining `(retired by R-0621)`", ← exactly
+    (withPremise "P_rt" fun p => { p with statement := p.statement ++ [.text " (retired by R-0621)"] })
+    ["free prose (premise P_rt statement): status word \"retire\""])]
+  let codexLine := { real with render := fun r s => let p := render r s
+    { p with appendix := p.appendix.replace "\nH. FOR AN OUTSIDE REVIEWER" "\nP_loader retired by R-0754.\nH. FOR AN OUTSIDE REVIEWER" } }
+  out := out ++ [("free prose: a renderer writing `P_loader retired by R-0754.` outside the premise section", ← exactly
+    codexLine [pageRetire])]
+  out := out ++ [("free prose: a quoted docstring (`refusal_complete`) gaining a status word, unlisted", ← exactly
+    (withLookup `Concrete.Driver.Refusals.refusal_complete fun d => { d with doc := d.doc.map ("Retired. " ++ ·) })
+    ["the quoted docstring of Concrete.Driver.Refusals.refusal_complete names a premise or states a premise status, " ++
+      "and quotedDocstringExemptions does not list it"])]
+  out := out ++ [("free prose: an exemption listing a docstring the rules do not refuse (`refusal_sound`)", ← exactly
+    { real with report := { real.report with exemptDocstrings := real.report.exemptDocstrings ++ [`Concrete.Driver.Refusals.refusal_sound] } }
+    ["quotedDocstringExemptions lists Concrete.Driver.Refusals.refusal_sound, whose quoted docstring the free-prose rules do not refuse"])]
   -- Check 3: a renderer adding one line too many, or one overlong line, its files committed.
   let fits := baseline.isEmpty
   let longer := { real with render := fun r s => let p := render r s; { p with summary := padded p.summary } }

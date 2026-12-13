@@ -810,12 +810,12 @@ private def expectedImageStatus (key : ExternalPremise) : CommandElabM (Option S
 with the image-receipt status `status`: its id, trust class, `assumed`, its catalog statement and
 locations verbatim. The text is this gate's, not the renderer's (`Premise.line`). -/
 private def expectedLine (p : Premise) (status : Option String) : String :=
-  s!"premise {p.id} [{p.trust.name}] assumed :: {p.statement} ({p.location})" ++
+  s!"premise {p.id} [{p.trust.name}] assumed :: {p.statement.render} ({p.location})" ++
     (status.map fun use => s!" [image receipt: {use}]").getD ""
 
 /-- The row this gate expects for `p` in the stage-interface trusted-base table (`Premise.tableRow`). -/
 private def expectedRow (p : Premise) (status : Option String) : String :=
-  s!"| `{p.id}` | {p.trust.name} | {p.location} | {p.statement} | assumed | {status.getD "—"} |"
+  s!"| `{p.id}` | {p.trust.name} | {p.location} | {p.statement.render} | assumed | {status.getD "—"} |"
 
 /-- The status check on a rendering of the catalog: each line of `rendered` equals the line of
 `expected` at the same position, and the two have the same lines. One message per differing line,
@@ -825,6 +825,32 @@ private def lineFailures (name rendered : String) (expected : List String) : Lis
   (List.range (max lines.length expected.length)).filterMap fun n =>
     if lines[n]? == expected[n]? then none else
       some s!"{name} line {n + 1}: rendered {repr (lines[n]?.getD "<none>")}, expected {repr (expected[n]?.getD "<none>")}"
+
+/-- The catalog prose the build receipt, `concrete facts` and the trusted-base table print, by
+where it is: each premise's statement, each image premise's name, each composed theorem's scope and
+image text, the build-route, image-obligation and stack-budget lines, and the chains' proved links
+and gaps (`Concrete.Chain.provedLinks`, `Concrete.Chain.continuation`). Every other text of those
+renderings is this gate's own (`expectedLine`, `expectedRow`, the composed and discharge lines) or
+a Lean name. -/
+private def catalogProse (premises : List Premise) (composedEntries : List ComposedTheorem) :
+    List (String × Prose) :=
+  premises.map (fun p => (s!"{p.id} statement", p.statement)) ++
+    external.map (fun key => (s!"{(image key).premise.id} name", ((image key).name : Prose))) ++
+    composedEntries.flatMap (fun entry => [(s!"{entry.id} scope", entry.scope), (s!"{entry.id} image step", entry.image)]) ++
+    [("build route", buildRoute), ("image obligation", imageObligation), ("stack budget", stackBudgetStatus)] ++
+    [Concrete.Interfaces.BackendKind.lcb, .llvm].flatMap fun backend =>
+      (Concrete.Chain.provedLinks backend).map (fun link => ("proved link", link.composes)) ++
+        (Concrete.Chain.continuation backend).map (fun gap => ("gap", (gap.issue : Prose)))
+
+/-- The source-boundary failures of the catalog prose (`catalogProse`): each refusal of a piece of
+free prose (`Concrete.Premises.Prose.refusals`: a status word, a literal premise id or a catalog id
+in free text), and each declaration it names (`Prose.Part.decl`) that `env` lacks. -/
+private def sourceFailures (env : Environment) (premises : List Premise)
+    (composedEntries : List ComposedTheorem) : List String :=
+  (catalogProse premises composedEntries).flatMap fun (place, prose) =>
+    prose.refusals.map (fun reason => s!"free prose ({place}): {reason}") ++
+      (prose.decls.filter (!env.contains ·)).map fun name =>
+        s!"free prose ({place}): {name} is not a declaration"
 
 private def sameInventory (actual expected : List ExternalPremise) : Bool :=
   actual.length == expected.length && actual.eraseDups == actual && expected.all actual.contains
@@ -862,9 +888,12 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
     throwError "P_memory_ssa: expected the independent wired Memory-to-SSA refinement contract"
   unless (← liftTermElabM <| matchesContract (mkConst ``memoryContract) (mkConst ``sourceContract)) == false do
     throwError "contract control: distinct contracts compared equal"
-  let lcbPremises := (external.filter fun key =>
+  let .inductInfo keyInfo ← getConstInfo ``Key | throwError "expected an inductive"
+  unless keys.eraseDups == keys && keys.length == external.length + keyInfo.ctors.length - 1 do
+    throwError "the catalog keys must name each external premise and each other Key constructor exactly once"
+  let lcbPremises : List Key := (external.filter fun key =>
       (image key).paths.contains .lcbVerified || (image key).paths.contains .lcbCompatibility).map
-    (fun key => (image key).premise.id) ++ ["P_lean_kernel", "P_lean_compiler", "P_lean_runtime", "P_output_directory_exclusive"]
+    Key.image ++ [.leanKernel, .leanCompiler, .leanRuntime, .outputDirectoryExclusive]
   unless composed.map (·.id) == ["slice0_source_to_lcb"] do
     throwError "composed theorem inventory: expected exactly slice0_source_to_lcb"
   for entry in composed do
@@ -876,9 +905,9 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
       throwError "{entry.id}: {entry.theoremName} does not establish {entry.proposition}"
     unless entry.openBeyond == lcbPremises do
       throwError "{entry.id}: open premises must be exactly the catalog's LCB-path, Lean and publication premises"
-    for id in entry.openBeyond do
-      unless all.any (·.id == id) do
-        throwError "{entry.id}: {id} is not an active premise"
+    for key in entry.openBeyond do
+      unless keys.contains key do
+        throwError "{entry.id}: {key.id} is not an active premise"
     let some (.defnInfo step) := env.find? entry.imageStatement
       | throwError "{entry.id}: {entry.imageStatement} is not a definition"
     if entry.image.isEmpty then
@@ -923,19 +952,19 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
        "Concrete.NativePolicy.verifyFiles", "Concrete.ImageTheorem.ToolResolver",
        "Concrete.NativePolicy.AuthorizedJob.start", "Concrete.NativePolicy.AuthorizedJob.spawnArgs_dispatch",
        "Concrete.Native.run_spawns_authorized"] &&
-      orchestration.statement == "the Lean runner records the actual native invocations and bytes; accepted traces establish the exact build handoffs (Concrete.Native.llvm_handoffs, Concrete.Native.lcb_handoffs); every child-process start by either pinned CLI, including at startup, dispatches an exact policy-authorized job through Concrete.NativePolicy.AuthorizedJob.start. The audit checks for accidental process creation and dynamic loading by exhaustively scanning linked project and dependency modules and their initializer records. It follows sysroot IR from references and trusts startup code in the sysroot archives. The linked binary and adversarial repository code are outside the audit evidence. Pin reads assume store paths are not replaced during the build. Replacement or a stalled filesystem can make the sweep wait. Acceptance still requires the digest of the bytes read to match the pin." do
+      orchestration.statement.render == "the Lean runner records the actual native invocations and bytes; accepted traces establish the exact build handoffs (Concrete.Native.llvm_handoffs, Concrete.Native.lcb_handoffs); every child-process start by either pinned CLI, including at startup, dispatches an exact policy-authorized job through Concrete.NativePolicy.AuthorizedJob.start. The audit checks for accidental process creation and dynamic loading by exhaustively scanning linked project and dependency modules and their initializer records. It follows sysroot IR from references and trusts startup code in the sysroot archives. The linked binary and adversarial repository code are outside the audit evidence. Pin reads assume store paths are not replaced during the build. Replacement or a stalled filesystem can make the sweep wait. Acceptance still requires the digest of the bytes read to match the pin." do
     throwError "wrong build orchestration confinement statement or citations"
   let [leanCompiler] := all.filter (·.id == "P_lean_compiler")
     | throwError "expected exactly one Lean compiler premise"
   unless leanCompiler.trust == .toolchain && leanCompiler.locations.map Location.render == ["external"] &&
-      leanCompiler.statement == "the pinned Lean compiler, its C emitter, headers, prebuilt sysroot archives, C compiler and linker faithfully build the concrete executable without introducing unmodeled process creation or dynamic loading; and the front-end fallback ban's one exception (ConcreteChecks.FrontendFallback.sealedAccesses, a finding for the next reseal): the one Array.get!InternalBorrowed call in each compiled declaration it pins by SHA-256 is the sealed table verifier's groups[a]! in factChecks or groups[n]! in Layout.cellChecks, whose indices Concrete.Driver.factChecks_bound and cellChecks_bound prove in bounds" do
+      leanCompiler.statement.render == "the pinned Lean compiler, its C emitter, headers, prebuilt sysroot archives, C compiler and linker faithfully build the concrete executable without introducing unmodeled process creation or dynamic loading; and the front-end fallback ban's one exception (ConcreteChecks.FrontendFallback.sealedAccesses, a finding for the next reseal): the one Array.get!InternalBorrowed call in each compiled declaration it pins by SHA-256 is the sealed table verifier's groups[a]! in factChecks or groups[n]! in Layout.cellChecks, whose indices Concrete.Driver.factChecks_bound and cellChecks_bound prove in bounds" do
     throwError "wrong Lean compiler process and loading statement or citations"
   let [leanRuntime] := all.filter (·.id == "P_lean_runtime")
     | throwError "expected exactly one Lean runtime premise"
   unless leanRuntime.trust == .environment && leanRuntime.locations.map Location.render ==
       ["external", "Concrete.Native.LeanRuntimePublication",
        "Concrete.Native.publicationIO_contract", "Concrete.Driver.BuildBytes.loadCli_reads"] &&
-      leanRuntime.statement == "the Lean runtime faithfully runs concrete, including executing IO.Process.output with AuthorizedJob.spawnArgs without unmodeled process creation or dynamic loading in startup or runtime libraries, the publication filesystem and stream effects in LeanRuntimePublication, complete successful readDir enumeration, and the input reads of concrete build: the SOURCE argument reaches Lean as the String whose UTF-8 encoding is the argument's bytes, and the canonical-path check, Concrete.Driver.Project.readManifest and IO.FS.readBinFile return the place and the current bytes of Concrete.toml (or its absence) and of the source file, unchanged between the reads (Concrete.Driver.BuildBytes.loadCli_reads takes only what the three reads returned as hypotheses; that those are the argument's and the files' bytes is this premise)" do
+      leanRuntime.statement.render == "the Lean runtime faithfully runs concrete, including executing IO.Process.output with AuthorizedJob.spawnArgs without unmodeled process creation or dynamic loading in startup or runtime libraries, the publication filesystem and stream effects in LeanRuntimePublication, complete successful readDir enumeration, and the input reads of concrete build: the SOURCE argument reaches Lean as the String whose UTF-8 encoding is the argument's bytes, and the canonical-path check, Concrete.Driver.Project.readManifest and IO.FS.readBinFile return the place and the current bytes of Concrete.toml (or its absence) and of the source file, unchanged between the reads (Concrete.Driver.BuildBytes.loadCli_reads takes only what the three reads returned as hypotheses; that those are the argument's and the files' bytes is this premise)" do
     throwError "wrong Lean runtime process, loading and publication statement or citations"
   let [replayIdentity] := all.filter (·.id == "P_replay_identity")
     | throwError "expected exactly one replay identity premise"
@@ -955,12 +984,17 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
       throwError "catalog location control accepted {location.render}"
   if ← locationExists env (image .loader).premise.id .external then
     throwError "external citation control accepted a runtime environment premise"
+  -- The source check: the catalog prose every rendering prints names a premise only by a typed
+  -- reference and states no premise status (`sourceFailures`).
+  let sourceFailed := sourceFailures env all composed
+  unless sourceFailed.isEmpty do throwError "{sourceFailed}"
   -- The status check: every line of the build receipt, of `concrete facts` and of the
   -- stage-interface table equals the line this gate expects. A premise's line carries `assumed`
   -- and the image-receipt status `expectedImageStatus` computes for it; a stage discharge's line
   -- its theorem checked above; the composed theorem's line its checked theorems and the open
   -- premises `lcbPremises`. Catalog prose (premise statements, the composed theorem's scope and
-  -- image text, the chain and route lines) is printed verbatim from the catalog.
+  -- image text, the chain and route lines) is printed from the catalog through
+  -- `Concrete.Premises.Prose.render`, after the source check above.
   let mut statuses : List (String × Option String) := []
   for key in external do
     statuses := statuses ++ [((image key).premise.id, ← expectedImageStatus key)]
@@ -968,12 +1002,14 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
   let receiptKeys : List ExternalPremise :=
     [.loader, .stackProvision, .launch, .osLiveness, .stderrProgress, .isa, .processFidelity]
   let receiptExpected := receiptKeys.map (fun key => let p := (image key).premise; expectedLine p (statusOf p)) ++ [""]
-  let factsExpected := all.map (fun p => expectedLine p (statusOf p)) ++
-    discharges.map (fun entry => s!"premise {entry.id} discharged by {entry.theoremName}") ++
-    composed.map (fun entry => s!"composed {entry.id} proved by {entry.theoremName} :: {entry.scope}; " ++
-      s!"image step: {entry.image} [{entry.imageStatement} proved by {entry.imageTheorem}]; " ++
-      s!"open beyond its conclusion: {", ".intercalate lcbPremises}") ++
-    Driver.chains.map Driver.ChainEntry.line ++ [buildRoute, imageObligation, stackBudgetStatus]
+  let factsExpectedOf (premises : List Premise) (composedEntries : List ComposedTheorem) : List String :=
+    premises.map (fun p => expectedLine p (statusOf p)) ++
+      discharges.map (fun entry => s!"premise {entry.id} discharged by {entry.theoremName}") ++
+      composedEntries.map (fun entry => s!"composed {entry.id} proved by {entry.theoremName} :: {entry.scope.render}; " ++
+        s!"image step: {entry.image.render} [{entry.imageStatement} proved by {entry.imageTheorem}]; " ++
+        s!"open beyond its conclusion: {", ".intercalate (lcbPremises.map Key.id)}") ++
+      Driver.chains.map Driver.ChainEntry.line ++ [buildRoute.render, imageObligation.render, stackBudgetStatus.render]
+  let factsExpected := factsExpectedOf all composed
   let tableExpected := all.map fun p => expectedRow p (statusOf p)
   let facts := "\n".intercalate trustedBaseLines
   let table := "\n".intercalate (all.map fun p => p.tableRow)
@@ -982,14 +1018,15 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
   for (name, text, expected) in renderings do
     let failures := lineFailures name text expected
     unless failures.isEmpty do throwError "{failures}"
-  -- Controls, each through the rendering it targets and failing for exactly the line it changes.
-  -- `P_loader` rendered by `Premise.line` and `Premise.tableRow` under a catalog classifying it as
-  -- discharged for proved-stack receipts by `ImageClaim.checkedStackAdequate` (the theorem
-  -- establishes `P_image_stack`'s proposition, not `P_loader`'s); `P_loader` worded `retired by
-  -- R-0754` (the earlier wording), or kept `assumed` with a not-needed image wording; a stage
-  -- discharge naming a theorem other than its checked one; the composed theorem rendered by
-  -- `ComposedTheorem.line` without `P_loader` among its open premises; and its line with a status
-  -- word added to its image text (the round-9 wording).
+  -- Status controls, each through the rendering it targets and failing for exactly the line it
+  -- changes. `P_loader` rendered by `Premise.line` and `Premise.tableRow` under a catalog
+  -- classifying it as discharged for proved-stack receipts by `ImageClaim.checkedStackAdequate`
+  -- (the theorem establishes `P_image_stack`'s proposition, not `P_loader`'s); the composed theorem
+  -- rendered by `ComposedTheorem.line` without `P_loader` among its open premises. The others
+  -- change only a rendered line, not the catalog: `P_loader` worded `retired by R-0754` (the
+  -- earlier wording), or kept `assumed` with a not-needed image wording; a stage discharge naming
+  -- a theorem other than its checked one; the composed line with a status word added to its image
+  -- text.
   let loader := (image .loader).premise
   let misclassified : ExternalPremise → ImagePremise := fun key =>
     let stack := ImagePremiseUse.dischargedByStackProof ``Concrete.ImageTheorem.ImageStackAdequate
@@ -1006,17 +1043,17 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
         loader.line misclassified, factsExpected),
       ("P_loader discharged by checkedStackAdequate", "trusted-base table", table, loader.tableRow,
         loader.tableRow misclassified, tableExpected),
-      ("P_loader worded retired", "runtime receipt", runtimeReceipt, loader.line,
+      ("the composed theorem without P_loader open", "concrete facts", facts, composedLine,
+        ComposedTheorem.line { lcb with openBeyond := lcb.openBeyond.erase (.image .loader) }, factsExpected),
+      ("a rendered line only: P_loader worded retired", "runtime receipt", runtimeReceipt, loader.line,
         loader.line.replace s!"] {assumed} :: " "] retired by R-0754 :: ", receiptExpected),
-      ("P_loader with a not-needed image wording", "runtime receipt", runtimeReceipt, loader.line,
+      ("a rendered line only: P_loader with a not-needed image wording", "runtime receipt", runtimeReceipt, loader.line,
         loader.line.replace "[image receipt: open on image-validated receipts]"
           "[image receipt: not needed for the checked final-image claim]", receiptExpected),
-      ("P_source_core discharged by an unchecked theorem", "concrete facts", facts,
+      ("a rendered line only: P_source_core discharged by an unchecked theorem", "concrete facts", facts,
         s!"premise {entry.id} discharged by {entry.theoremName}",
         s!"premise {entry.id} discharged by Concrete.registeredSlice0Frontend_refines", factsExpected),
-      ("the composed theorem without P_loader open", "concrete facts", facts, composedLine,
-        ComposedTheorem.line { lcb with openBeyond := lcb.openBeyond.erase loader.id }, factsExpected),
-      ("a status word in the composed theorem's image text", "concrete facts", facts, composedLine,
+      ("a rendered line only: a status word in the composed theorem's image text", "concrete facts", facts, composedLine,
         composedLine.replace "at the image's stack demand, and"
           "at the image's stack demand and discharges the decoded-process image premises, and", factsExpected)] do
     let changed := text.replace old new
@@ -1024,6 +1061,60 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
     let failures := lineFailures name changed expected
     unless failures.length == 1 && failures.all (·.startsWith s!"{name} line ") do
       throwError "status control accepted {control} ({name}): {failures}"
+  -- Source controls: a change to the catalog itself, rendered through the real renderers
+  -- (`ComposedTheorem.line`, `Premise.line`) and compared with the lines this gate expects of the
+  -- changed catalog. Equality then holds, since both sides print the same prose, so each control
+  -- fails only through the source check, with exactly the refusals of the rule it targets: the
+  -- composed theorem's image text gaining Codex's sentence, the same naming `P_loader` without a
+  -- status word (rule A), stating a status without a premise id (rule B), or regaining the round-9
+  -- wording; `P_stack_provision`'s statement regaining its round-10 ending; and the image text
+  -- naming a declaration the environment lacks.
+  let isStatus (failure : String) := (failure.splitOn ": status word ").length > 1
+  let isId (failure : String) :=
+    (failure.splitOn ": a literal premise id").length > 1 || (failure.splitOn ": catalog id ").length > 1
+  let imagePlace := s!"free prose ({lcb.id} image step): "
+  let stack := (image .stackProvision).premise
+  let stackText := match stack.statement with
+    | .text first :: _ => (first.splitOn "; Concrete.Certificate").headD first
+    | _ => ""
+  let stackChanged := { stack with statement := [.text (stackText ++ ", so the proved-stack claim never discharges it")] }
+  let withPremise (q : Premise) := all.map fun p => if p.id == q.id then q else p
+  let replaceText (prose : Prose) (old new : String) : Prose :=
+    prose.map fun | .text s => .text (s.replace old new) | part => part
+  let appended (extra : Prose) : ComposedTheorem := { lcb with image := lcb.image ++ extra }
+  let round9Image := replaceText lcb.image "at the image's stack demand, and"
+    "at the image's stack demand and discharges the decoded-process image premises, and"
+  let round9 : ComposedTheorem := { lcb with image := round9Image }
+  let codex := appended [.text "; the checked claim discharges P_loader"]
+  let idOnly := appended [.text "; the checked claim concerns P_loader"]
+  let statusOnly := appended [.text "; the checked claim discharges the loader premise"]
+  let unknown := appended [.text "; see ", .decl `Concrete.Premises.noSuchDeclaration]
+  for (control, premises, changedEntry, old, new, accept) in [
+      ("the composed image text with `the checked claim discharges P_loader`", all, codex,
+        composedLine, ComposedTheorem.line codex,
+        fun (failures : List String) => !failures.isEmpty && failures.all (·.startsWith imagePlace)),
+      ("the composed image text naming P_loader in free text, no status word (rule A)", all, idOnly,
+        composedLine, ComposedTheorem.line idOnly,
+        fun failures => !failures.isEmpty && failures.all fun f => f.startsWith imagePlace && isId f && !isStatus f),
+      ("the composed image text with a status word, no premise id (rule B)", all, statusOnly,
+        composedLine, ComposedTheorem.line statusOnly,
+        fun failures => failures == [imagePlace ++ "status word \"discharg\""]),
+      ("the composed image text with the round-9 wording", all, round9,
+        composedLine, ComposedTheorem.line round9,
+        fun failures => failures == [imagePlace ++ "status word \"discharg\""]),
+      ("P_stack_provision's statement with its round-10 ending", withPremise stackChanged, lcb,
+        stack.line, stackChanged.line,
+        fun failures => failures == [s!"free prose ({stack.id} statement): status word \"discharg\""]),
+      ("the composed image text naming an unknown declaration", all, unknown,
+        composedLine, ComposedTheorem.line unknown,
+        fun failures => failures == [imagePlace ++ "Concrete.Premises.noSuchDeclaration is not a declaration"])] do
+    let composedEntries := [changedEntry]
+    let changed := facts.replace old new
+    if old == new || changed == facts then throwError "source control {control} changed nothing"
+    let failures := sourceFailures env premises composedEntries ++
+      lineFailures "concrete facts" changed (factsExpectedOf premises composedEntries)
+    unless accept failures do
+      throwError "source control accepted {control}: {failures}"
   for key in external do
     let entry := image key
     unless !entry.paths.isEmpty && entry.paths.eraseDups == entry.paths do

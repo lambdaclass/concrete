@@ -1,4 +1,5 @@
 import Concrete.Premises.Statements
+import Concrete.PremiseCatalog
 import Concrete.Driver.Refines
 import Concrete.Driver.BytesRefines
 
@@ -74,8 +75,8 @@ structure ChainEntry where
   spine : Lean.Name
   /-- The definitions and theorems the gate may unfold to reach the slot proofs. -/
   adapters : List Lean.Name
-  /-- The ids of the catalog premises the spine is conditional on, in hypothesis order. -/
-  premises : List String
+  /-- The catalog premises the spine is conditional on, in hypothesis order. -/
+  premises : List Concrete.Premises.Key
   /-- The theorem the chain composer derives from the spine, and the fixed statement it must
   have. -/
   root : Lean.Name
@@ -112,7 +113,7 @@ def slice0Binding (backend : BackendKind) : (s : AnySlot) → SlotBinding s.slot
     | .llvm => ``Concrete.Premises.emit_sound_of_registered_print)
 
 /-- The printer premise of the LLVM chains. -/
-def printPremise : String := "P_print"
+def printPremise : Concrete.Premises.Key := .image .llvmPrinter
 
 private def slice0Adapters : List Lean.Name :=
   [``Concrete.Slice0EndToEnd.checkedSpine, ``Concrete.Slice0EndToEnd.uncheckedSpine,
@@ -217,7 +218,7 @@ private def Gap.render {backend : BackendKind} (g : Gap backend) : String :=
 
 private def ProvedLink.render {backend : BackendKind} (l : ProvedLink backend) : String :=
   s!"proved {l.source.name} -> {l.target.name} by {", ".intercalate (l.proofs.map toString)} " ++
-    s!"from {", ".intercalate l.composes}"
+    s!"from {", ".intercalate (l.composes.map Concrete.Premises.Prose.Part.render)}"
 
 private def backendName : BackendKind → String
   | .lcb => "lcb"
@@ -237,7 +238,7 @@ def ChainEntry.line (entry : ChainEntry) : String :=
     if b.witness == b.coverage then s!"{s.slot.field} {b.witness}"
     else s!"{s.slot.field} {b.witness} ({b.coverage})"
   let premises := if entry.premises.isEmpty then "" else
-    s!" under {", ".intercalate entry.premises}"
+    s!" under {", ".intercalate (entry.premises.map Concrete.Premises.Key.id)}"
   let driver := s!"; {entry.driver.1} transfers it to the driver's run"
   s!"chain slice {entry.key.slice.val} {backendName entry.key.backend} {routeName entry.key.route}: " ++
     " -> ".intercalate slots ++
