@@ -777,6 +777,19 @@ private def driverOnly : LoweringPath → List ExternalPremise
   | .lcbVerified => [.lcbNative, .runtimeLowering, .assembler]
   | .lcbCompatibility => [.lcbCompatibility, .runtimeLowering, .assembler]
 
+/-- The status check on rendered premise lines (`Premise.line`): for each catalog premise, every
+line `premise ID [class] …` of `text` must word it as `Premise.continuing` says, a continuing
+premise without `retired`, a retired one with `retired by`. One message per wrongly worded line. -/
+private def statusFailures (text : String) : List String :=
+  all.flatMap fun p => (text.splitOn "\n").filterMap fun line => do
+    let rest ← (line.dropPrefix? s!"premise {p.id} [").map (·.toString)
+    let status := ((rest.splitOn "] ").drop 1).head?.getD ""
+    if p.continuing && status.startsWith "retired" then
+      some s!"{p.id} is continuing but worded as retired: {line}"
+    else if !p.continuing && !status.startsWith "retired by " then
+      some s!"{p.id} is retired by {p.retiredBy} but not worded so: {line}"
+    else none
+
 private def sameInventory (actual expected : List ExternalPremise) : Bool :=
   actual.length == expected.length && actual.eraseDups == actual && expected.all actual.contains
 
@@ -911,6 +924,21 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
         List ExternalPremise).map
         (fun key => (image key).premise.id) do
     throwError "wrong runtime receipt premise inventory"
+  -- The receipt and `concrete facts` word each premise by its catalog status
+  -- (`Premise.disposition`): a continuing premise is never worded as retired, and a retired one
+  -- says what retires it. Controls: the receipt with `P_isa` (continuing) in the earlier
+  -- `retired-by:` wording, and with `P_loader` (retired by R-0754) stripped of `retired by`, each
+  -- fail for exactly that premise.
+  for (name, text) in [("runtime receipt", runtimeReceipt), ("trusted base", "\n".intercalate trustedBaseLines)] do
+    let failures := statusFailures text
+    unless failures.isEmpty do throwError "{name}: {failures}"
+  for (id, old, new, expected) in [("P_isa", "] Continuing ", "] retired-by: Continuing ", "P_isa is continuing"),
+      ("P_loader", "] retired by ", "] ", "P_loader is retired by")] do
+    unless runtimePremises.any (·.id == id) do throwError "status control: {id} is not on the runtime receipt"
+    let reworded := "\n".intercalate ((runtimeReceipt.splitOn "\n").map fun line =>
+      if line.startsWith s!"premise {id} [" then line.replace old new else line)
+    unless (statusFailures reworded).map (·.startsWith expected) == [true] do
+      throwError "status control accepted the receipt with {id} worded '{new.drop 2}'"
   for key in external do
     let entry := image key
     unless !entry.paths.isEmpty && entry.paths.eraseDups == entry.paths do

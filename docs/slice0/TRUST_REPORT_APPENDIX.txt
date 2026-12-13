@@ -957,7 +957,7 @@ read.
   Concrete.Driver.factChecks_bound and cellChecks_bound prove in bounds.
   Locates: external.
 
-- `P_lean_runtime` (environment) [c0f2dc16dbe8], retired by R-0521 / R-0552 (artifact
+- `P_lean_runtime` (environment) [51f7cf0246a6], retired by R-0521 / R-0552 (artifact
   correspondence)
   the Lean runtime faithfully runs concrete, including executing IO.Process.output with
   AuthorizedJob.spawnArgs without unmodeled process creation or dynamic loading in startup or
@@ -985,7 +985,7 @@ read.
     `manifest` and `source`. What stays outside Lean is that the runtime runs these reads as their
     definitions state (`P_lean_runtime`).
 
-- `P_output_directory_exclusive` (environment) [7124468942bb], Continuing build environment premise
+- `P_output_directory_exclusive` (environment) [89961b55e3be], Continuing build environment premise
   other processes preserve the resolved destination and its ancestor entries from destination
   resolution through rename or cleanup, and likewise the owned stage from acquisition, including
   edits through filesystem aliases.

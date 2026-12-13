@@ -335,11 +335,11 @@ private def Premise.imageUse (p : Premise) : Option String := do
 
 /-- The generated row in the stage interface trusted-base table. -/
 def Premise.tableRow (p : Premise) : String :=
-  s!"| `{p.id}` | {p.trust.name} | {p.location} | {p.statement} | {p.retiredBy} | {p.imageUse.getD "—"} |"
+  s!"| `{p.id}` | {p.trust.name} | {p.location} | {p.statement} | {p.disposition} | {p.imageUse.getD "—"} |"
 
 def Premise.line (p : Premise) : String :=
   let use := p.imageUse.map (fun status => s!" [image receipt: {status}]")
-  s!"premise {p.id} [{p.trust.name}] retired-by: {p.retiredBy} :: {p.statement} ({p.location}){use.getD ""}"
+  s!"premise {p.id} [{p.trust.name}] {p.disposition} :: {p.statement} ({p.location}){use.getD ""}"
 
 /-- The bytes of `runtime-premises.txt`, the receipt a native build writes beside its images. -/
 def runtimeReceipt : String :=

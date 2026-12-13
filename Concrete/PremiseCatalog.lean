@@ -49,6 +49,16 @@ structure Premise where
   statement : String
   stageProposition : Option Lean.Name := none
 
+/-- The catalog's status of a premise: continuing when its `retiredBy` says so (the catalog writes
+`Continuing …` for a premise no roadmap row retires), retired by what its `retiredBy` names otherwise. -/
+def Premise.continuing (p : Premise) : Bool := p.retiredBy.startsWith "Continuing "
+
+/-- The status as every rendering of the catalog words it (the build receipt, `concrete facts`, the
+stage-interface table and the trust report): a continuing premise's `retiredBy` alone, otherwise
+`retired by` and what retires it. -/
+def Premise.disposition (p : Premise) : String :=
+  if p.continuing then p.retiredBy else s!"retired by {p.retiredBy}"
+
 /-- How the premise enters the dependency inventory of an image-validated receipt.
 A direct final-image proof can bypass an intermediate contract. A discharge
 names the premise's Lean proposition and the theorem that derives it from the
@@ -339,7 +349,7 @@ def ExternalPremise.name (p : ExternalPremise) : String :=
   (Concrete.Premises.image p).name
 
 def ExternalPremise.disposition (p : ExternalPremise) : String :=
-  (Concrete.Premises.image p).premise.retiredBy
+  (Concrete.Premises.image p).premise.disposition
 
 /-- The driver-attested image assumptions are selected from the catalog by build path. -/
 def LoweringPath.premises (path : LoweringPath) : List ExternalPremise :=

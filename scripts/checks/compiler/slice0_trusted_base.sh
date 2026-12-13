@@ -79,7 +79,7 @@ fi
 
 # The stage-interface table must match the Lean registry's generated projection.
 table_rows() {
-  awk '/^\| Premise \| Trust class \| Lean boundary \| Statement \| Retired by \| Image-validated receipt \|$/{h=1; next}
+  awk '/^\| Premise \| Trust class \| Lean boundary \| Statement \| Status \| Image-validated receipt \|$/{h=1; next}
        h==1 && /^\|---\|---\|---\|---\|---\|---\|$/{h=2; next}
        h==2 && /^\|/{print; n++; next}
        h==2{exit}

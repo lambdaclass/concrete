@@ -802,15 +802,6 @@ def wrap (first rest text : String) : List String :=
 /-- How a premise is named in the appendix; the gate's coverage check looks for exactly this. -/
 def premiseEntry (p : Premises.Premise) : String := s!"`{p.id}` ({p.trust.name})"
 
-/-- The catalog's status of a premise: continuing when its `retiredBy` says so (the catalog writes
-`Continuing …` for a premise no roadmap row retires), retired by what its `retiredBy` names otherwise. -/
-def continuing (p : Premises.Premise) : Bool := p.retiredBy.startsWith "Continuing "
-
-/-- The status as the appendix words it after a premise's fingerprint: a continuing premise's
-`retiredBy` alone, otherwise `retired by` and what retires it. -/
-def disposition (p : Premises.Premise) : String :=
-  if continuing p then p.retiredBy else s!"retired by {p.retiredBy}"
-
 /-- `text` ending in one full stop. -/
 def sentence (text : String) : String := if text.endsWith "." then text else text ++ "."
 
@@ -923,7 +914,7 @@ def renderAppendix (r : Report) (s : Snapshot) : String :=
       ["  Statement:"] ++ indented "    " m.statement
   let assumed := s.premises.flatMap fun mp =>
     let p := mp.premise
-    [""] ++ wrap "- " "  " s!"{premiseEntry p} [{mp.fingerprint}], {disposition p}" ++
+    [""] ++ wrap "- " "  " s!"{premiseEntry p} [{mp.fingerprint}], {p.disposition}" ++
       wrap "  " "  " (sentence p.statement) ++
       wrap "  " "  " s!"Locates: {list (p.locations.map (·.render))}." ++
       mp.explained.flatMap fun (n, doc) =>
@@ -1233,7 +1224,7 @@ def anchorOccurs (body : String) (a : Anchor) (whole : Bool) : Bool :=
    statement, docstring, catalog entry, fingerprint or axiom set causes it); a failure of this
    check starts with `stale:`;
 2. a catalog premise has no entry (`premiseEntry`) in the committed appendix, or its entry words
-   the other status (`continuing`): a continuing premise as `retired by`, a retired one without it;
+   the other status (`Premise.continuing`): a continuing premise as `retired by`, a retired one without it;
 3. the committed summary exceeds `pageLines` lines or a line of it `pageColumns` characters;
 4. a claimed theorem has no docstring, or a catalog premise locates a declaration the
    environment does not have;
@@ -1305,9 +1296,9 @@ def gate (g : Gate) : TermElabM (Pages × List String) := withCurrHeartbeats do
       | _ :: after =>
         for entry in after do
           let retired := ((entry.splitOn "], ").drop 1).head?.any (·.startsWith "retired by ")
-          if continuing p && retired then
+          if p.continuing && retired then
             failures := failures.push s!"catalog premise {p.id} is continuing but {appendixPath} words it as retired"
-          if !continuing p && !retired then
+          if !p.continuing && !retired then
             failures := failures.push s!"catalog premise {p.id} is retired by {p.retiredBy} but {appendixPath} does not word it so"
   -- Check 3.
   if let some committed := committedPages.lookup summaryPath then
