@@ -10202,6 +10202,10 @@ Concrete.Premises.Premise.mk.sizeOf_spec
 Concrete.Premises.PremiseDischarge.mk.inj	
 Concrete.Premises.PremiseDischarge.mk.injEq	propext
 Concrete.Premises.PremiseDischarge.mk.sizeOf_spec	
+Concrete.Premises.ReceiptKind.conditionalStack.sizeOf_spec	
+Concrete.Premises.ReceiptKind.driverAttested.sizeOf_spec	
+Concrete.Premises.ReceiptKind.ofNat_ctorIdx	
+Concrete.Premises.ReceiptKind.provedStack.sizeOf_spec	
 Concrete.Premises.RegistryLCBBuild.mk.inj	
 Concrete.Premises.RegistryLCBBuild.mk.injEq	propext
 Concrete.Premises.RegistryLCBBuild.mk.sizeOf_spec	
@@ -10211,6 +10215,16 @@ Concrete.Premises.RegistryLLVMBuild.mk.sizeOf_spec
 Concrete.Premises.StageCoverage.mk.inj	
 Concrete.Premises.StageCoverage.mk.injEq	propext
 Concrete.Premises.StageCoverage.mk.sizeOf_spec	
+Concrete.Premises.Status.discharged.inj	
+Concrete.Premises.Status.discharged.injEq	propext
+Concrete.Premises.Status.discharged.sizeOf_spec	
+Concrete.Premises.Status.notNeeded.inj	
+Concrete.Premises.Status.notNeeded.injEq	propext
+Concrete.Premises.Status.notNeeded.sizeOf_spec	
+Concrete.Premises.Status.open.sizeOf_spec	
+Concrete.Premises.Status.retired.inj	
+Concrete.Premises.Status.retired.injEq	propext
+Concrete.Premises.Status.retired.sizeOf_spec	
 Concrete.Premises.Trust.environment.sizeOf_spec	
 Concrete.Premises.Trust.implementation.sizeOf_spec	
 Concrete.Premises.Trust.ofNat_ctorIdx	
@@ -10225,6 +10239,26 @@ Concrete.Premises.instDecidableEqImagePremiseUse.decEq._proof_6
 Concrete.Premises.instDecidableEqImagePremiseUse.decEq._proof_7	
 Concrete.Premises.instDecidableEqImagePremiseUse.decEq._proof_8	
 Concrete.Premises.instDecidableEqImagePremiseUse.decEq._proof_9	
+Concrete.Premises.instDecidableEqReceiptKind._proof_1	
+Concrete.Premises.instDecidableEqReceiptKind._proof_2	
+Concrete.Premises.instDecidableEqStatus.decEq._proof_1	
+Concrete.Premises.instDecidableEqStatus.decEq._proof_10	
+Concrete.Premises.instDecidableEqStatus.decEq._proof_11	
+Concrete.Premises.instDecidableEqStatus.decEq._proof_12	
+Concrete.Premises.instDecidableEqStatus.decEq._proof_13	
+Concrete.Premises.instDecidableEqStatus.decEq._proof_14	
+Concrete.Premises.instDecidableEqStatus.decEq._proof_15	
+Concrete.Premises.instDecidableEqStatus.decEq._proof_16	
+Concrete.Premises.instDecidableEqStatus.decEq._proof_17	
+Concrete.Premises.instDecidableEqStatus.decEq._proof_18	
+Concrete.Premises.instDecidableEqStatus.decEq._proof_2	
+Concrete.Premises.instDecidableEqStatus.decEq._proof_3	
+Concrete.Premises.instDecidableEqStatus.decEq._proof_4	
+Concrete.Premises.instDecidableEqStatus.decEq._proof_5	
+Concrete.Premises.instDecidableEqStatus.decEq._proof_6	
+Concrete.Premises.instDecidableEqStatus.decEq._proof_7	
+Concrete.Premises.instDecidableEqStatus.decEq._proof_8	
+Concrete.Premises.instDecidableEqStatus.decEq._proof_9	
 Concrete.Premises.instDecidableEqTrust._proof_1	
 Concrete.Premises.instDecidableEqTrust._proof_2	
 Concrete.Premises.registeredBirPasses_sound	Classical.choice Quot.sound propext
