@@ -221,8 +221,8 @@ nonterminal operation.
 
 * Occupancy uses lstat on the destination entry, so dangling symlinks count as occupied.
 * Allocation creates missing ancestors and exclusively creates an empty directory in the
-  resolved parent. A successful allocation records the stage and observes absence at the
-  successful mkdir, even if the name was occupied earlier in the call. A failed allocation
+  destination's parent directory. A successful allocation records the stage and observes
+  absence at the successful mkdir, even if the name was occupied earlier in the call. A failed allocation
   has acquired no stage. The allocator never creates the destination or a directory below it.
 * Prepare runs the authorized build producer with stage-local paths. The native-tool
   orchestration premise confines its changes to the owned directory. Record writing checks

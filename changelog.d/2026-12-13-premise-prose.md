@@ -8,7 +8,10 @@ or "P_loader is proved by" a theorem that does not prove it: equality with the s
 nothing, and a typed premise reference checked only the premise's identity, not the claim made
 about it.
 
-A premise is now mentioned only on lines whose whole text a gate computes from checked data: each
+In the prose the gates print and on the pages they scan (the trust report's two pages,
+`docs/compiler/STAGE_INTERFACES.md`, `docs/slice0/README.md`, `Concrete/README.md` and
+`docs/slice0/isa-conformance.md`), a premise is now mentioned only on lines whose whole text a gate
+computes from checked data: each
 premise's line in the build receipt and `concrete facts` and its row in the stage-interface table
 (`assumed` and the image-receipt status the premise catalog gate computes), the stage discharge
 lines, the composed theorem's open premises, the chain lines' route premises (checked by the
@@ -57,23 +60,38 @@ aliases replaced by what they name".
   NEEDED` with a no-break space, `discharges` with a zero-width space, `P_stack_provision`'s
   round-10 ending, and ` | proved | —` appended to `P_lcb_native`'s statement. A status control
   adds a premise to a chain line's proved link.
-- The premise catalog gate also scans the hand-written sections beside the generated premise table
-  (`handWrittenFailures`): the trusted-base section of `docs/compiler/STAGE_INTERFACES.md` without
-  the table, and the proof-boundary and assumptions sections of `docs/slice0/README.md`. Its
-  control inserts `` `P_loader` is no longer needed: R-0754 retired it. `` into the stage-interface
-  section and expects exactly its four refusals, also with a fenced heading line before it (a
-  heading inside a code fence does not end a section); the same sentence after the section
-  expects none.
-  Those sections now say what the named theorems prove and point to the generated table and
-  `concrete facts` for premise ids and statuses.
+- The premise catalog gate also scans every line of those four hand-written pages
+  (`handWrittenFailures`), with no heading, fence or comment logic: the only lines it skips are
+  those equal to a row of the trusted-base table the gate computes (`expectedRow`, which
+  `scripts/checks/compiler/slice0_trusted_base.sh` compares with the page's table), so a copied
+  table header exempts nothing. A phrase broken across lines is refused too (the page read as one
+  text). The status-word scan does not read a qualified name of a declaration the environment
+  holds (`withoutDeclarationNames`: a run of identifier characters holding a `.`, such as the
+  sealed `Concrete.Interfaces.OwnersResolved` or `ConcreteSpec.Admission.DischargeTransfer`); the
+  premise-id scan reads every line whole. Its controls insert `` `P_loader` is no longer needed:
+  R-0754 retired it. `` after the trusted-base heading, after a heading inside an HTML comment, and
+  after a four-backtick fence holding a three-backtick one (Codex's round-13 probes), each
+  expecting exactly its four refusals on its line; a README table with the generated header and a
+  row retiring `P_loader` (Codex's round-13 probe); the generated `P_loader` row with its
+  image-receipt cell worded retired; the loader sentence broken across two lines; a qualified
+  name that names no declaration, a declaration's short name, and the qualified name of a
+  premise's declaration, each refused; and a declaration's qualified name, accepted. The prose
+  these pages held that the scan refuses now says what the named theorems prove, describes a
+  premise in words, and points to the generated table for ids and statuses; the term "discharge"
+  for arithmetic evidence reads "evidence entry", and `concrete facts` is described as printing the
+  premise id and the theorem's name, not the proposition.
 - `ConcreteChecks.TrustReport.gate` check 8 applies `Prose.refusals` to the report's data
   (`Report.prose`) and `textRefusals` to every docstring the report quotes, as Lean returns it: no
   docstring is exempt (the round-12 name-keyed exemption list is gone). It scans each generated page
   for premise ids and status words outside what the gate computes at the exact place it puts it
-  (`withoutComputed`): the premise section, the summary's catalog item where check 2 finds it, and
-  each claim entry of section A where the page holds exactly the gate's `expectedClaimEntry` (those
-  print Lean's own names and types, such as `Concrete.Premises.P_registered_print`); a quoted text
-  copied anywhere else is scanned. The 22 docstrings the scan refused now state what their
+  (`withoutComputed`): the appendix's premise section, each claim entry of section A where the page
+  holds exactly the gate's `expectedClaimEntry` at that position (those print Lean's own names and
+  types, such as `Concrete.Premises.P_registered_print`), and the summary's catalog item at the
+  line where it belongs (`premiseItemAt`, the second item after the trusted-base header, where
+  check 2 now also requires it); a quoted text copied anywhere else, on either page, is scanned.
+  The docstring scan reads each docstring complete (`Snapshot.quotedDocstrings`), not the first
+  paragraph the pages print; the `Publication.Contracts` docstring it then refused says "the
+  destination's parent directory". The 22 docstrings the scan refused now state what their
   declarations state without a premise id or status word (the premise is described in words, for
   example "the catalog's output-directory exclusivity premise"). Its controls: `notCovered`'s
   R-0754 row gaining `; P_loader retired by R-0754`, a premise id alone, Codex's round-11
@@ -82,9 +100,13 @@ aliases replaced by what they name".
   spaces; a catalog statement gaining `(retired by R-0621)`; a renderer writing `P_loader retired by
   R-0754.` outside the computed lines or naming the kernel's premise on the summary's kernel line; a
   quoted docstring gaining a status word; Codex's round-12 attribution appended to the docstring of
-  `ImageStackAdequate`; an LLVM claim's hypotheses line copied into section H or put in place of the
-  first claim's hypotheses line.
+  `ImageStackAdequate`, and the same as a second paragraph (Codex's round-13 probe); an LLVM claim's
+  hypotheses line copied into section H or put in place of the first claim's hypotheses line; the
+  summary's catalog item copied to the end of the appendix (Codex's round-13 probe), or moved
+  before the kernel item.
 
 Not covered (accepted residuals, coordinator ruling 2026-12-13, tracked as a follow-up): a premise
 described in words without its id, homoglyphs of an id or a status word beyond what `scanNormal`
-folds, and status claims in words outside `statusWords`.
+folds, and status claims in words outside `statusWords`. Also not covered (round 14, reported to the
+coordinator): Markdown pages other than the four scanned ones and Lean comments; a declaration
+whose qualified name holds a status word is read as a name, not scanned for status words.
