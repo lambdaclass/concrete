@@ -529,13 +529,21 @@ def outputLabels : Array String := #["package", "fixtures", "policy-check"]
 /-- The entries every present corpus side has, besides the files its `out` directory holds. -/
 def corpusFacts : Array String := #["exit", "stdout", "stderr"]
 
+/-- A committed image's file name `<program>-<backend>.exe`, the program and the backend each a
+non-empty run of letters, digits and `_`: the one parser of image names, for `corpus` and
+`goldenEntry`. -/
+def imageName (file : String) : Option (String × String) := do
+  let base ← (file.dropSuffix? ".exe").map (·.toString)
+  let [program, backend] := base.splitOn "-" | none
+  let word (s : String) := !s.isEmpty && s.all fun c => c.isAlphanum || c == '_'
+  guard (word program && word backend)
+  return (program, backend)
+
 /-- The corpus entry of the committed image `<system>/<program>-<backend>.exe`: the
 `out/<backend>.exe` the CLI built for that program. -/
 def goldenEntry (system image : String) : Option String := do
   let rest ← (image.dropPrefix? (system ++ "/")).map (·.toString)
-  let base ← (rest.dropSuffix? ".exe").map (·.toString)
-  let [program, backend] := base.splitOn "-" | none
-  guard (!program.isEmpty && !backend.isEmpty)
+  let (program, backend) ← imageName rest
   return s!"corpus/{program}/out/{backend}.exe"
 
 /-- A committed image compared with the image each CLI built. -/
@@ -1160,9 +1168,9 @@ private def corpus (repo : FilePath) (system : String) : IO (Array (String × St
   let dir := repo / "tests/golden/native_image" / system
   let images := sorted (((← dir.readDir).map (·.fileName)).filter (·.endsWith ".exe"))
   images.mapM fun (image : String) => do
-    let parts := ((image.splitOn ".exe").head!).splitOn "-"
-    ensure (parts.length == 2) s!"unexpected committed image name {image}"
-    return (parts[0]!, parts[1]!, dir / image)
+    let some (program, backend) := imageName image
+      | throw (IO.userError s!"unexpected committed image name {image}")
+    return (program, backend, dir / image)
 
 /-- What the clean checkout in the current directory determines for `system`. -/
 def Expected.load (system : String) : IO Expected := do
@@ -1240,13 +1248,17 @@ structure CliRun where
   stderr : String
   files : Array (String × String)
 
-private def cliBuild (cli : FilePath) (source work : FilePath) : IO CliRun := do
+/-- `cli build` of the program `source` in `work`, with the files of its `out` directory as
+`collect` lists them: `treeDigests` in `record`, Nix's listing (`narListing`) in
+`Expected.observe`. -/
+private def cliBuild (cli : FilePath) (source work : FilePath)
+    (collect : FilePath → IO (Array (String × String))) : IO CliRun := do
   if ← work.pathExists then IO.FS.removeDirAll work
   IO.FS.createDirAll work
   let name := source.fileName.get!
   IO.FS.writeBinFile (work / name) (← IO.FS.readBinFile source)
   let out ← run cli.toString #["build", name, "-o", "out"] (some work)
-  let files ← if ← (work / "out").pathExists then treeDigests (work / "out") else pure #[]
+  let files ← if ← (work / "out").pathExists then collect (work / "out") else pure #[]
   let some so := hexDigest out.stdout.toUTF8 | throw (IO.userError "digest")
   let some se := hexDigest out.stderr.toUTF8 | throw (IO.userError "digest")
   return ⟨out.exitCode, so, se, files⟩
@@ -1257,16 +1269,160 @@ def CliRun.facts (r : CliRun) : Array (String × String) :=
   #[("exit", toString r.status), ("stdout", r.stdout), ("stderr", r.stderr)] ++
     r.files.map fun (n, d) => ("out/" ++ n, d)
 
+/-! ## Nix's listing of a tree
+
+What a tree holds is taken from Nix, not from `treeDigests`: `nix-store --dump` serialises the tree
+as a NAR (the bytes whose SHA-256 is its NAR hash), and the reader below, which shares no code with
+`treeDigests`, lists the NAR's regular files and symbolic links with the values `treeDigests` writes
+for them: a file's SHA-256 of the contents the NAR holds, a link's target. A NAR holds no other kind
+of entry. Directories are not entries (as in `treeDigests`), so an empty directory and the
+executable bit are not compared here; for a store output both are in the NAR hash, which is
+compared, and for a CLI's `out` directory they are not compared. The reader refuses any archive that
+is not exactly one NAR as Nix writes it: a length past the end, nonzero padding, an unknown tag, a
+name that is empty, `.`, `..`, holds `/` or NUL, or is not UTF-8, names out of strictly ascending
+order (which excludes duplicates), or bytes after the root. -/
+
+namespace Nar
+
+/-- The little-endian 64-bit number at `pos` (eight bytes there). -/
+private def u64 (b : ByteArray) (pos : Nat) : Nat :=
+  (List.range 8).foldr (fun k n => n * 256 + (b.get! (pos + k)).toNat) 0
+
+/-- The NAR string at `pos` (its length, its bytes and zero padding to a multiple of eight) and the
+position after it. -/
+private def str (b : ByteArray) (pos : Nat) : Except String (ByteArray × Nat) := do
+  unless pos + 8 ≤ b.size do throw s!"NAR: no string length at byte {pos}"
+  let n := u64 b pos
+  let start := pos + 8
+  let padded := (n + 7) / 8 * 8
+  unless padded ≤ b.size - start do throw s!"NAR: a string of {n} bytes at byte {pos} passes the end"
+  for i in [start + n:start + padded] do
+    unless b.get! i == 0 do throw s!"NAR: nonzero padding at byte {i}"
+  return (b.extract start (start + n), start + padded)
+
+private def text (s : ByteArray) (pos : Nat) : Except String String :=
+  match String.fromUTF8? s with
+  | some t => pure t
+  | none => throw s!"NAR: a string before byte {pos} is not UTF-8"
+
+/-- The tag at `pos`, which must be `expected`, and the position after it. -/
+private def tag (b : ByteArray) (pos : Nat) (expected : String) : Except String Nat := do
+  let (s, next) ← str b pos
+  unless s.data == expected.toUTF8.data do throw s!"NAR: expected '{expected}' at byte {pos}"
+  return next
+
+/-- The node at `pos`, named `rel` below the root: its regular files and symbolic links, and the
+position after it. Each node takes at least eight bytes, so `fuel` (the archive's size) bounds the
+nesting. -/
+private def node (b : ByteArray) : Nat → String → Nat → Except String (Array (String × String) × Nat)
+  | 0, _, pos => throw s!"NAR: nested too deeply at byte {pos}"
+  | fuel + 1, rel, pos => do
+    let pos ← tag b pos "("
+    let pos ← tag b pos "type"
+    let (kind, pos) ← str b pos
+    match ← text kind pos with
+    | "regular" =>
+      let (first, afterFirst) ← str b pos
+      let pos ← match ← text first afterFirst with
+        | "executable" =>
+          let (empty, next) ← str b afterFirst
+          unless empty.isEmpty do throw s!"NAR: the executable marker at byte {afterFirst} is not empty"
+          tag b next "contents"
+        | "contents" => pure afterFirst
+        | other => throw s!"NAR: unexpected '{other}' in a regular file at byte {pos}"
+      let (contents, pos) ← str b pos
+      let some d := hexDigest contents | throw s!"NAR: {rel} is too large to digest"
+      return (#[(rel, d)], ← tag b pos ")")
+    | "symlink" =>
+      let pos ← tag b pos "target"
+      let (target, next) ← str b pos
+      let target ← text target next
+      if target.isEmpty then throw s!"NAR: the symbolic link {rel} has an empty target"
+      return (#[(rel, s!"symlink to {target}")], ← tag b next ")")
+    | "directory" =>
+      let mut out := #[]
+      let mut pos := pos
+      let mut last : Option String := none
+      -- Each entry takes at least eight bytes, so the archive's size bounds their number.
+      for _ in [0:b.size] do
+        let (s, next) ← str b pos
+        match ← text s next with
+        | ")" => return (out, next)
+        | "entry" =>
+          let p ← tag b next "("
+          let p ← tag b p "name"
+          let (raw, p) ← str b p
+          let name ← text raw p
+          if name.isEmpty || name == "." || name == ".." || name.contains '/' || name.contains (Char.ofNat 0) then
+            throw s!"NAR: invalid entry name '{name}' at byte {p}"
+          if last.any (name ≤ ·) then throw s!"NAR: entry '{name}' at byte {p} is not after '{last.getD ""}'"
+          last := some name
+          let p ← tag b p "node"
+          let (sub, p) ← node b fuel (if rel.isEmpty then name else rel ++ "/" ++ name) p
+          out := out ++ sub
+          pos ← tag b p ")"
+        | other => throw s!"NAR: unexpected '{other}' in a directory at byte {pos}"
+      throw s!"NAR: a directory at byte {pos} does not end"
+    | other => throw s!"NAR: unknown node type '{other}' at byte {pos}"
+
+/-- The regular files and symbolic links of the NAR `b`, by name below its root (the root itself
+is the empty name). -/
+def entries (b : ByteArray) : Except String (Array (String × String)) := do
+  let pos ← tag b 0 "nix-archive-1"
+  let (out, pos) ← node b b.size "" pos
+  unless pos == b.size do throw s!"NAR: {b.size - pos} bytes after the root"
+  return out
+
+private def base64Char (n : Nat) : Char :=
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".toList[n % 64]!
+
+/-- Padded base64. -/
+private def base64 : List UInt8 → List Char
+  | a :: b :: c :: rest =>
+    let n := a.toNat * 65536 + b.toNat * 256 + c.toNat
+    [base64Char (n / 262144), base64Char (n / 4096), base64Char (n / 64), base64Char n] ++ base64 rest
+  | [a, b] =>
+    let n := a.toNat * 65536 + b.toNat * 256
+    [base64Char (n / 262144), base64Char (n / 4096), base64Char (n / 64), '=']
+  | [a] =>
+    let n := a.toNat * 65536
+    [base64Char (n / 262144), base64Char (n / 4096), '=', '=']
+  | [] => []
+
+/-- The NAR hash of the NAR `b` as Nix writes it: `sha256-` and the padded base64 of its SHA-256. -/
+def narHash (b : ByteArray) : Option String :=
+  (Artifact.Sha256.hashStreaming b).map fun d => "sha256-" ++ String.ofList (base64 d.data.toList)
+
+end Nar
+
+/-- `nix-store --dump` of `path`: the NAR Nix serialises it as. -/
+private def narDump (path : FilePath) : IO ByteArray := do
+  let child ← IO.Process.spawn
+    { cmd := "nix-store", args := #["--dump", path.toString], stdin := .null, stdout := .piped, stderr := .inherit }
+  let bytes ← child.stdout.readBinToEnd
+  let status ← child.wait
+  ensure (status == 0) s!"nix-store --dump {path} exited {status}"
+  return bytes
+
+/-- Nix's listing of the tree at `path`: the NAR hash of the NAR `nix-store --dump` writes, and its
+files and symbolic links as `Nar.entries` reads them from those same bytes. -/
+def narListing (path : FilePath) : IO (String × Array (String × String)) := do
+  let nar ← narDump path
+  let some h := Nar.narHash nar | throw (IO.userError s!"the NAR of {path} is too large to digest")
+  let entries ← IO.ofExcept ((Nar.entries nar).mapError (s!"{path}: " ++ ·))
+  return (h, entries)
+
 /-! ## What this host lists itself
 
-A record's entries are what its host's collection wrote, and its manifests are computed from them,
-so a collection that drops a file before hashing writes a record that agrees with itself. What a
-tree must hold comes from here instead: the comparing host lists each compared store output it
-holds with the recorded NAR hash from the store path itself, and runs that package's `concrete` on
-the corpus. -/
+A record's entries are what its host's collection (`treeDigests`) wrote, and its manifests are
+computed from them, so a collection that drops a file writes a record that agrees with itself, and a
+listing taken by the same collector would agree with it too. What a tree must hold comes from Nix
+instead: the comparing host takes each compared store output it holds from the store path itself
+(`narListing`, whose NAR hash must be the recorded one), and runs that package's `concrete` on the
+corpus, listing each `out` directory the same way. -/
 
-/-- A compared store output this host holds: the NAR hash of its bytes (computed here, not read
-from the store's database), its entries as `treeDigests` lists them, and, for a package with
+/-- A compared store output this host holds: the NAR hash of the NAR Nix writes for it here (not
+read from the store's database), its entries as that NAR lists them, and, for a package with
 `bin/concrete`, that CLI's corpus results here, by program. -/
 structure Held where
   path : String
@@ -1275,21 +1431,27 @@ structure Held where
   corpus : Array (String × Array (String × String))
 
 /-- The compared store outputs the checkout determines that are valid in this host's store, with
-the corpus run in `work`. -/
-def Expected.observe (e : Expected) (work : FilePath) : IO (Array Held) := do
+the corpus run in `work`, each tree listed by `list`: `narListing` in `Expected.observe`; the
+collector control passes a lister built on `record`'s own collector, the design before round 5. -/
+def Expected.observeWith (e : Expected) (work : FilePath)
+    (list : FilePath → IO (String × Array (String × String))) : IO (Array Held) := do
   let repoDir ← IO.currentDir
   let paths := (e.outputs.flatMap fun (_, c, f) => #[c, f]).toList.eraseDups.toArray
   let packages := (e.outputs.filter (·.1 == "package")).flatMap fun (_, c, f) => #[c, f]
   let invalid ← invalidPaths paths
   (paths.filter (!invalid.contains ·)).mapM fun (p : String) => do
-    let entries ← treeDigests (FilePath.mk p)
+    let (narHash, entries) ← list (FilePath.mk p)
     let corpus : Array (String × Array (String × String)) ←
       if packages.contains p && entries.any (·.1 == "bin/concrete") then
         e.programs.mapM fun (program : String) => do
           let source := repoDir / "tests/slice0" / (program ++ ".con")
-          return (program, (← cliBuild (FilePath.mk p / "bin/concrete") source (work / program)).facts)
+          let run ← cliBuild (FilePath.mk p / "bin/concrete") source (work / program) fun d => (·.2) <$> list d
+          return (program, run.facts)
       else pure #[]
-    return { path := p, narHash := ← narHashOf p, entries, corpus }
+    return { path := p, narHash, entries, corpus }
+
+/-- What this host lists itself, by Nix's listing. -/
+def Expected.observe (e : Expected) (work : FilePath) : IO (Array Held) := e.observeWith work narListing
 
 /-- Each tree side of `r` against what this host holds (`held`). A store-output side, or a corpus
 side whose package side, has a recorded NAR hash this host holds that path with: its entries must
@@ -1380,6 +1542,57 @@ def qualifyPair (e : Expected) (held : Array Held) (first second : String) : Exc
     (e.inventoryFindings r ++ unlisted).map (s!"{label}: " ++ ·)
   return host "first host" a la.2 ++ host "second host" b lb.2 ++ (← compare a b)
 
+/-- The compared trees, their entries and the committed-image comparisons, with every compared
+store output this store holds and every CLI's `out` directory collected by `collect` (`treeDigests`
+in `record`; the collector control injects a regression), the corpus run in `work`. -/
+def collectTrees (e : Expected) (repoDir work : FilePath) (collect : FilePath → IO (Array (String × String))) :
+    IO (Array Tree × Array Artifact × Array Golden) := do
+  let compared := e.outputs.flatMap fun (_, c, f) => #[c, f]
+  let comparedInvalid ← invalidPaths compared
+  let comparedInfos ← pathInfos (compared.filter (!comparedInvalid.contains ·))
+  let storeSide (label : String) (p : String) (entry : Artifact → Option String)
+      (artifacts : Array Artifact) : Side :=
+    let narHash := (comparedInfos.get? p).map (·.narHash)
+    treeSide label (some p) narHash narHash.isSome entry artifacts
+  let digestsOf (p : String) : IO (Array (String × String)) := do
+    if comparedInvalid.contains p then pure #[] else collect p
+  let mut trees := #[]
+  let mut artifacts := #[]
+  for (label, cached, fromSource) in e.outputs do
+    artifacts := artifacts ++ pairTrees label (← digestsOf cached) (← digestsOf fromSource)
+    trees := trees.push { label, cached := storeSide label cached Artifact.cached artifacts
+                          fromSource := storeSide label fromSource Artifact.fromSource artifacts }
+  -- The corpus through each installed CLI, in the same directory so that paths cannot differ. A
+  -- side runs exactly when its package has `bin/concrete`.
+  let images ← corpus repoDir e.system
+  let some (_, cachedOut, fromSourceOut) := e.outputs.find? (·.1 == "package")
+    | throw (IO.userError "no package output")
+  let mut goldens := #[]
+  for program in e.programs do
+    let source := repoDir / "tests/slice0" / (program ++ ".con")
+    let packaged (entry : Artifact → Option String) :=
+      artifacts.any fun a => a.name == "package/bin/concrete" && (entry a).isSome
+    let side (pkg : String) (entry : Artifact → Option String) : IO (Option CliRun) := do
+      if packaged entry then some <$> cliBuild (FilePath.mk pkg / "bin/concrete") source (work / program) collect
+      else pure none
+    let c ← side cachedOut Artifact.cached
+    let f ← side fromSourceOut Artifact.fromSource
+    let facts (r : Option CliRun) : Array (String × String) := (r.map (·.facts)).getD #[]
+    let label := s!"corpus/{program}"
+    artifacts := artifacts ++ pairTrees label (facts c) (facts f)
+    trees := trees.push { label, cached := treeSide label none none c.isSome Artifact.cached artifacts
+                          fromSource := treeSide label none none f.isSome Artifact.fromSource artifacts }
+    -- The CLI builds the checked route only; the unchecked-route programs' images are compared with
+    -- the committed ones by the policy check, and their refusals above.
+    unless checkedRoutePrograms.contains program do continue
+    for (p, backend, image) in images do
+      unless p == program do continue
+      let built (r : Option CliRun) := r.bind fun r => (r.files.find? (·.1 == backend ++ ".exe")).map (·.2)
+      goldens := goldens.push {
+        image := s!"{e.system}/{program}-{backend}.exe", golden := (← digest image)
+        cached := built c, fromSource := built f }
+  return (trees, artifacts, goldens)
+
 def record (o : Options) : IO UInt32 := do
   let started ← utcNow
   let repoDir ← IO.currentDir
@@ -1425,51 +1638,7 @@ def record (o : Options) : IO UInt32 := do
   let cachedPackage ← nixEval e.flake s!"packages.{o.system}.concrete"
   let cachedCheck ← nixEval e.flake s!"checks.{o.system}.native-tool-policy"
   realise #[cachedPackage, cachedCheck] o.jobs o.cores
-  let compared := e.outputs.flatMap fun (_, c, f) => #[c, f]
-  let comparedInvalid ← invalidPaths compared
-  let comparedInfos ← pathInfos (compared.filter (!comparedInvalid.contains ·))
-  let storeSide (label : String) (p : String) (entry : Artifact → Option String)
-      (artifacts : Array Artifact) : Side :=
-    let narHash := (comparedInfos.get? p).map (·.narHash)
-    treeSide label (some p) narHash narHash.isSome entry artifacts
-  let digestsOf (p : String) : IO (Array (String × String)) := do
-    if comparedInvalid.contains p then pure #[] else treeDigests p
-  let mut trees := #[]
-  let mut artifacts := #[]
-  for (label, cached, fromSource) in e.outputs do
-    artifacts := artifacts ++ pairTrees label (← digestsOf cached) (← digestsOf fromSource)
-    trees := trees.push { label, cached := storeSide label cached Artifact.cached artifacts
-                          fromSource := storeSide label fromSource Artifact.fromSource artifacts }
-  -- The corpus through each installed CLI, in the same directory so that paths cannot differ. A
-  -- side runs exactly when its package has `bin/concrete`.
-  let images ← corpus repoDir o.system
-  let work := o.journal / "corpus"
-  let some (_, cachedOut, fromSourceOut) := e.outputs.find? (·.1 == "package")
-    | throw (IO.userError "no package output")
-  let mut goldens := #[]
-  for program in e.programs do
-    let source := repoDir / "tests/slice0" / (program ++ ".con")
-    let packaged (entry : Artifact → Option String) :=
-      artifacts.any fun a => a.name == "package/bin/concrete" && (entry a).isSome
-    let side (pkg : String) (entry : Artifact → Option String) : IO (Option CliRun) := do
-      if packaged entry then some <$> cliBuild (FilePath.mk pkg / "bin/concrete") source (work / program)
-      else pure none
-    let c ← side cachedOut Artifact.cached
-    let f ← side fromSourceOut Artifact.fromSource
-    let facts (r : Option CliRun) : Array (String × String) := (r.map (·.facts)).getD #[]
-    let label := s!"corpus/{program}"
-    artifacts := artifacts ++ pairTrees label (facts c) (facts f)
-    trees := trees.push { label, cached := treeSide label none none c.isSome Artifact.cached artifacts
-                          fromSource := treeSide label none none f.isSome Artifact.fromSource artifacts }
-    -- The CLI builds the checked route only; the unchecked-route programs' images are compared with
-    -- the committed ones by the policy check, and their refusals above.
-    unless checkedRoutePrograms.contains program do continue
-    for (p, backend, image) in images do
-      unless p == program do continue
-      let built (r : Option CliRun) := r.bind fun r => (r.files.find? (·.1 == backend ++ ".exe")).map (·.2)
-      goldens := goldens.push {
-        image := s!"{o.system}/{program}-{backend}.exe", golden := (← digest image)
-        cached := built c, fromSource := built f }
+  let (trees, artifacts, goldens) ← collectTrees e repoDir (o.journal / "corpus") fun p => treeDigests p
   let finished ← utcNow
   let r : Record := {
     repo := e.repo, tree := e.tree, system := o.system, host, started, finished
@@ -1652,6 +1821,42 @@ private def listingControl (e : Expected) (held : Array Held) (r other : Record)
         s!"control: {host}'s {t} from-source side not held here is not a finding: {unheld}"
   IO.println "listing controls passed"
 
+/-- Codex's round-4 probe: a regression of `record`'s collector that skips `.trace` files, injected
+into `record`'s own collection (`collectTrees`), for `other` (the real record under a second host's
+identity, `text` the real record's). The record it collects differs from `other` by exactly the
+`.trace` entries, decodes and covers the checkout; a listing taken by the same regressed collector
+(the design before round 5, `observeWith`) accepts it; Nix's listing (`held`) refuses it through
+`qualifyPair`, naming every skipped entry as missing. -/
+private def collectorControl (e : Expected) (held : Array Held) (other : Record) (text : String)
+    (work : FilePath) : IO Unit := do
+  let regressed (p : FilePath) : IO (Array (String × String)) :=
+    return (← treeDigests p).filter (!·.1.endsWith ".trace")
+  let (trees, artifacts, goldens) ← collectTrees e (← IO.currentDir) (work / "collected") regressed
+  let skipped := (other.artifacts.filter (·.name.endsWith ".trace")).map (·.name)
+  ensure (!skipped.isEmpty && artifacts == other.artifacts.filter (!·.name.endsWith ".trace"))
+    s!"control: the regressed collection is not the record without its .trace entries {skipped}"
+  let probe := { other with trees, artifacts, goldens }
+  let decoded ← IO.ofExcept (Record.parse probe.text)
+  ensure (e.gaps decoded).isEmpty s!"control: the regressed record does not cover the checkout: {e.gaps decoded}"
+  let shared ← e.observeWith (work / "shared") fun d => return (← narHashOf d.toString, ← regressed d)
+  let (sharedRefused, _) := decoded.listed shared
+  ensure sharedRefused.isEmpty
+    s!"control: a listing by the regressed collector refuses the regressed record: {sharedRefused}"
+  match qualifyPair e held text probe.text with
+  | .ok _ => throw (IO.userError "control: a record whose collector skips .trace files was accepted")
+  | .error err =>
+    -- Exactly one refusal per side of each tree with a skipped entry, each naming only those.
+    let expected := other.trees.flatMap fun (t : Tree) =>
+      let missing := skipped.filter (underLabel t.label ·)
+      if missing.isEmpty then #[] else sides.map fun (name, _, _) => (t.label, name, missing)
+    let lines := (err.splitOn "\n").drop 1
+    ensure (err.startsWith "records do not cover the checkout:" && lines.length == expected.size &&
+        expected.all fun (label, name, missing) => lines.any fun l =>
+          l.startsWith s!"second record: {label}: the {name} entries are not what" &&
+            l.endsWith s!"missing {missing}, extra #[], other values #[]")
+      s!"control: a record whose collector skips .trace files was refused with '{err}', not for missing {skipped}"
+  IO.println s!"collector control passed: skipping {skipped} is refused by Nix's listing, accepted by the record's own collector"
+
 /-- The comparison controls, through `qualifyPair` with what this host holds (`held`): `other` is the
 real record `r` (text `text`) under a second host's identity, `base` their findings. -/
 private def comparisonControl (e : Expected) (held : Array Held) (r other : Record) (text : String)
@@ -1822,6 +2027,7 @@ def control (system recordPath : String) (journal : FilePath) : IO UInt32 := do
   refusedWith "a record with another nondeterminism list" (qualifyPair e held text unlisted.text)
     "recorded nondeterminism list differs"
   listingControl e held r other text base
+  collectorControl e held other text (journal / "control-collector")
   comparisonControl e held r other text base
   IO.println "record controls passed"
   return 0
