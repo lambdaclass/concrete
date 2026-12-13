@@ -27,6 +27,8 @@ were audited and partly rerun (`docs/slice0/isa-conformance.md`). The wrong-comp
 local leg's two tool sites (`tests:isa-conformance-exe`, `tests:isa-conformance`).
 
 The slice-0 trust report (`docs/slice0/TRUST_REPORT.txt` and its appendix, regenerated) lists
-`P_isa_aarch64` among 27 catalog premises (10 environment); it is not among the 21 open from the end
-theorem to a running LCB image, since no theorem uses the model yet. Its tested-only R-0746 row now
+`P_isa_aarch64` as an environment catalog premise. It is not itself in the list of premises open from
+the end theorem to a running LCB image (`Concrete.Premises.composed`). That list names `P_isa`, and
+`P_isa_aarch64` is the ISA half of `P_isa` on aarch64-linux, where `nativeReference` registers the
+machine (`Arm64ProcessLink.machine`). Its tested-only R-0746 row now
 names the three landing jobs that run the hardware and local legs instead of "not on main yet".

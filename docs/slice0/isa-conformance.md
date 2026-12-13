@@ -33,7 +33,9 @@ The premise excludes:
   recorded disagreement (finding below);
 - classes `allocated` does not vet, faults, other registers and other state.
 
-No theorem uses the model as a target's machine yet (`nativeReference` registers none).
+`nativeReference` registers the aarch64-linux machine (`Arm64ProcessLink.machine`, whose steps are
+`Arm64Process.step` over `Arm64Svc.Step`), so `P_isa_aarch64` is the ISA half of the continuing
+premise `P_isa` for that target. The tests qualify that half; they do not retire `P_isa`.
 
 ## What is tested
 
