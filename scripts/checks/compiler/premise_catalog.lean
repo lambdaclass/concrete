@@ -7,6 +7,8 @@ import ConcreteChecks.NativeBoundary
 import Concrete.NativeImage.Arm64Run
 import Concrete.NativeImage.Arm64Fidelity
 import Concrete.NativeImage.Arm64Process
+import Concrete.Evidence.ReceiptTheorems
+import ConcreteChecks.TrustReport
 
 open Lean Elab Command Concrete.Premises Concrete.ImageTheorem Concrete.Certificate Concrete.Evidence
 
@@ -769,7 +771,7 @@ private def matchesContract (type contract : Expr) : MetaM Bool :=
   Meta.withDefault <| Meta.isDefEq type contract
 
 private def commonValidated : List ExternalPremise :=
-  [.loader, .stackProvision, .launch, .osLiveness, .stderrProgress, .isa, .processFidelity,
+  [.stackProvision, .launch, .osLiveness, .stderrProgress, .isa, .processFidelity,
     .buildOrchestration, .digestBinding]
 
 private def driverOnly : LoweringPath → List ExternalPremise
@@ -777,74 +779,176 @@ private def driverOnly : LoweringPath → List ExternalPremise
   | .lcbVerified => [.lcbNative, .runtimeLowering, .assembler]
   | .lcbCompatibility => [.lcbCompatibility, .runtimeLowering, .assembler]
 
-/-- The premise ids the registered theorems of a receipt kind take, from the lists the gates
-check against the theorems: on a driver-attested receipt, its open premises on every lowering path
-(`ImageBinding.openPremises`, which `ImageDependencies` records and the inventory check below pins),
-the premises open beyond the composed theorem (`ComposedTheorem.openBeyond`, pinned below to the
-LCB-path, Lean and publication premises) and the premises of every registered chain
-(`ChainEntry.premises`, which `theorem_chain.lean` checks against each spine's hypotheses); on an
-image-validated receipt, the open premises of its claim on every lowering path
-(`ImageClaim.openPremises`). -/
-private def takenOn (kind : ReceiptKind) : List String :=
-  let paths := [LoweringPath.llvm, .lcbVerified, .lcbCompatibility]
-  let ids (keys : List ExternalPremise) := keys.map fun key => (image key).premise.id
-  match kind with
-  | .driverAttested => paths.flatMap (fun path => ids (ImageBinding.openPremises path .driverAttested)) ++
-      composed.flatMap (·.openBeyond) ++ Driver.chains.flatMap (·.premises)
-  | .conditionalStack => paths.flatMap fun path => ids (ImageClaim.conditionalStack.openPremises path)
-  | .provedStack => paths.flatMap fun path => ids (ImageClaim.provedStack.openPremises path)
+/-! ## Premise status, derived from the registered theorems
 
-/-- A roadmap row id: `R-` and four digits. -/
-private def roadmapRow (row : String) : Bool :=
-  row.length == 6 && row.startsWith "R-" && (row.drop 2).all Char.isDigit
+A premise's status on a receipt kind is derived, never chosen: from the registered theorems of the
+kind (`ReceiptKind.theorems`) and the Lean propositions that state the premise
+(`Premise.propositions`). The hypotheses of a statement are the types of its binders at every
+positive position: through `∀` and `→`, and through the definitions its conclusion unfolds to,
+`∧`, `∃` and `∀` (so the conditions inside a conclusion, such as a launch's readiness or a replay
+context's identity, are hypotheses). Their cone is the trust report's fingerprint walk
+(`ConcreteChecks.TrustReport.walk` over `node`): every declaration they reach through types, bodies
+of definitions and constructors, in every module but Lean's own. A proposition occurs in the cone
+if it is in it, or if it is a proof field of a structure in it. Then, per kind: the premise is
+discharged by the first registered theorem that concludes one of its propositions and whose own
+hypotheses take none of them; otherwise open if one of its propositions occurs in the hypotheses of
+a registered theorem, or if no Lean proposition states it; otherwise absent, and its status must be
+`not needed` or a retirement by an existing roadmap row. -/
 
-/-- The status check (data): a premise is other than open on a receipt kind only where no registered
-theorem of the kind takes it (`takenOn`); a retirement names one roadmap row, at most once per
-kind. One message per premise and kind. -/
-private def statusFailures (premises : List Premise) : List String :=
-  premises.flatMap fun p =>
+/-- The independent restatement of the registered theorems of each receipt kind, against which
+`ReceiptKind.theorems` is pinned. -/
+private def expectedTheorems : ReceiptKind → List Name
+  | .driverAttested =>
+    [``Concrete.Evidence.Replay.sound, ``Concrete.Evidence.Replay.soundLLVM,
+      ``Concrete.Evidence.Replay.soundRefusal] ++
+      Driver.chains.flatMap (fun c => [c.root, c.driver.1] ++ (c.bytes.map (·.1)).toList) ++
+      [``Concrete.Slice0EndToEnd.registered_refines, ``Concrete.Slice0EndToEnd.registered_lcb_image] ++
+      [``Concrete.Native.check_orderedJobs, ``Concrete.Native.lcb_runtimeLowered, ``Concrete.Native.lcb_handoffs,
+        ``Concrete.Native.lcb_tracedImage, ``Concrete.Native.check_orderedJobs, ``Concrete.Native.llvm_handoffs,
+        ``Concrete.Native.llvm_tracedImage]
+  | .conditionalStack => [``ValidatedReceiptChecks.sourceImageObservations]
+  | .provedStack => [``ValidatedReceiptChecks.sourceImageObservations, ``ImageClaim.checkedStackAdequate]
+
+/-- The independent restatement of each premise's propositions, against which
+`Premise.propositions` is pinned; a premise not listed has none. -/
+private def expectedPropositions : List (String × List Name) :=
+  let image (field : Name) := Name.str ``Concrete.ImageTheorem.ImagePremises field.toString
+  [("P_print", [``Concrete.Premises.P_registered_print]),
+   ("P_llvm_module_wf", [``Concrete.Premises.RegistryLLVMWellFormed]),
+   ("P_llvm_module_semantics", [``Concrete.Premises.RegistryLLVMModuleBehaviors]),
+   ("P_toolchain[llvm]", [``Concrete.Premises.RegistryLLVMPremises]),
+   ("P_lcb_native", [``Concrete.Premises.RegistryLCBPremises]),
+   ("P_lcb_compatibility", [``Concrete.Premises.RegistryLCBPremises]),
+   ("P_lcb_runtime_lowering", [``Concrete.Premises.RegistryLCBPremises]),
+   ("P_assembler", [``Concrete.Premises.RegistryLCBPremises]),
+   ("P_link_inputs", [``Concrete.Premises.RegistryLLVMPremises, ``Concrete.Premises.RegistryLCBPremises]),
+   ("P_linker", [image `linker]),
+   ("P_image_decode", [image `decoder, image `decodedExecution, image `decodedLiveness]),
+   ("P_loader", [image `loader]),
+   ("P_rt", [image `runtimeSafety, image `runtime]),
+   ("P_trap_site", [image `trapRenderingSafety, image `trapRendering]),
+   ("P_image_stack", [``Concrete.ImageTheorem.ImageStackAdequate, ``Concrete.ImageTheorem.LaunchReady]),
+   ("P_stack_provision", [``Concrete.NativeImage.LinuxEntry.StackProvision, ``Concrete.ImageTheorem.LaunchReady]),
+   ("P_launch", [``Concrete.ImageTheorem.LaunchReady]),
+   ("P_live", [``Concrete.ImageTheorem.RunReady, image `liveness]),
+   ("P_stderr_exit", [``Concrete.ImageTheorem.RunReady, ``Concrete.NativeImage.Arm64Run.StderrReady]),
+   ("P_output_directory_exclusive", [``Concrete.Premises.P_output_directory_exclusive]),
+   ("P_replay_identity", [``Concrete.Evidence.Replay.IdentityOf])]
+
+/-- The types of the binders of `e` at every positive position, through the definitions its
+conclusion unfolds to (`whnf`), `∧`, `∃` and `∀`. Running out of `fuel` is an error, never a
+shorter list. -/
+private partial def antecedents (fuel : Nat) (e : Expr) : MetaM (Array Expr) :=
+  Meta.forallTelescopeReducing e fun xs body => do
+    let own ← xs.mapM Meta.inferType
+    if fuel == 0 then throwError "premise status: the statement unfolds too deeply"
+    let body ← Meta.whnf body
+    if body.isAppOfArity ``And 2 then
+      return own ++ (← antecedents (fuel - 1) body.appFn!.appArg!) ++ (← antecedents (fuel - 1) body.appArg!)
+    else if body.isAppOfArity ``Exists 2 then
+      match body.appArg! with
+      | .lam n t b bi => Meta.withLocalDecl n bi t fun x => do
+          return own.push t ++ (← antecedents (fuel - 1) (b.instantiate1 x))
+      | _ => throwError "premise status: an existential without a binder"
+    else if body.isForall then return own ++ (← antecedents (fuel - 1) body)
+    else return own
+
+/-- What the gate reads of one registered theorem: the cone of its hypotheses, and the head of
+its conclusion before any unfolding. -/
+private structure TheoremUse where
+  name : Name
+  hypotheses : Std.HashSet Name
+  conclusion : Option Name
+
+private def theoremUse (nodeOf : Name → MetaM (Option ConcreteChecks.TrustReport.Node)) (name : Name) :
+    MetaM TheoremUse := do
+  let some (.thmInfo info) := (← getEnv).find? name | throwError "premise status: {name} is not a theorem"
+  let mut roots : Array Name := #[]
+  for type in ← antecedents 64 info.type do
+    roots := roots ++ (← instantiateMVars type).getUsedConstants
+  let (cone, _) ← ConcreteChecks.TrustReport.walk nodeOf roots.toList
+  let conclusion ← Meta.forallTelescope info.type fun _ body => pure body.getAppFn.constName?
+  return ⟨name, cone, conclusion⟩
+
+private def occurs (env : Environment) (cone : Std.HashSet Name) (proposition : Name) : Bool :=
+  cone.contains proposition || (env.getProjectionStructureName? proposition).any cone.contains
+
+private inductive Derived where
+  | taken
+  | discharged (theoremName : Name)
+  | absent
+  deriving BEq
+
+private def derive (env : Environment) (uses : List TheoremUse) (propositions : List Name) : Derived :=
+  if propositions.isEmpty then .taken else
+  match uses.find? fun u => u.conclusion.any propositions.contains &&
+      !propositions.any (occurs env u.hypotheses) with
+  | some u => .discharged u.name
+  | none => if uses.any fun u => propositions.any (occurs env u.hypotheses) then .taken else .absent
+
+/-- A roadmap row id (`R-` and four digits) with an entry in `ROADMAP.md`. -/
+private def roadmapRow (roadmap row : String) : Bool :=
+  row.length == 6 && row.startsWith "R-" && (row.drop 2).all Char.isDigit &&
+    (roadmap.splitOn s!"id=\"r-{(row.drop 2).toString}\"").length > 1
+
+/-- Whether `n` is a proposition: a definition whose value is one, or a proof field of a structure
+(a projection whose type ends in a proposition). -/
+private def isProposition (n : Name) : MetaM Bool := do
+  let env ← getEnv
+  let some info := env.find? n | return false
+  Meta.forallTelescopeReducing info.type fun _ result => do
+    if env.isProjectionFn n then return (← Meta.inferType result).isProp
+    match info with
+    | .defnInfo _ => return result.isProp
+    | _ => return false
+
+/-- The status check: per premise and receipt kind (in `ReceiptKind.all` order), the status the
+catalog gives (`statuses`) is what the registered theorems give (`uses`). One message per premise
+and kind that disagrees, then one per malformed retirement. -/
+private def statusFailures (roadmap : String) (env : Environment)
+    (uses : ReceiptKind → List TheoremUse) (premises : List (Premise × List Status)) : List String :=
+  premises.flatMap fun (p, statuses) =>
+    ((ReceiptKind.all.zip statuses).filterMap fun (kind, status) =>
+      let derived := derive env (uses kind) p.propositions
+      let ok := match status, derived with
+        | .open, .taken | .notNeeded, .absent | .retired _, .absent => true
+        | .discharged t, .discharged t' => t == t'
+        | _, _ => false
+      let says := match derived with
+        | .taken => "a registered theorem takes it"
+        | .discharged t => s!"{t} discharges it"
+        | .absent => "no registered theorem takes it"
+      if ok then none else some s!"{p.id} is {status.render} on {kind.name} receipts, but {says}") ++
     (if (p.retired.map (·.1)).eraseDups != p.retired.map (·.1) then
       [s!"{p.id} records two retirements on one receipt kind"] else []) ++
-    (p.retired.filterMap fun (kind, row) =>
-      if roadmapRow row then none else some s!"{p.id} is retired on {kind.name} receipts by {row}, not a roadmap row") ++
-    ReceiptKind.all.filterMap fun kind =>
-      let status := p.status kind
-      if status != .open && (takenOn kind).contains p.id then
-        some s!"{p.id} is {status.render} on {kind.name} receipts, but a registered theorem of that kind takes it"
-      else none
+    p.retired.filterMap fun (kind, row) =>
+      if roadmapRow roadmap row then none
+      else some s!"{p.id} is retired on {kind.name} receipts by {row}, not a roadmap row"
 
-/-- The constants the hypotheses of `theoremName` mention, its statement's binders taken through
-definitions (`forallTelescopeReducing`). -/
-private def hypothesisConstants (theoremName : Name) : MetaM (List Name) := do
-  let some (.thmInfo info) := (← getEnv).find? theoremName | return []
-  Meta.forallTelescopeReducing info.type fun args _ => do
-    let mut found : List Name := []
-    for arg in args do
-      found := found ++ (← instantiateMVars (← Meta.inferType arg)).getUsedConstants.toList
-    return found
+/-- The proposition check: each of a premise's propositions is a proposition it locates, and the
+list is the independent restatement's. -/
+private def propositionFailures (p : Premise) : MetaM (List String) := do
+  let mut failures : List String := []
+  for n in p.propositions do
+    unless p.locations.any (fun | .declaration cited => cited == n | _ => false) do
+      failures := failures ++ [s!"{p.id}: proposition {n} is not a located declaration"]
+    unless ← isProposition n do
+      failures := failures ++ [s!"{p.id}: {n} is not a proposition"]
+  unless p.propositions == ((expectedPropositions.lookup p.id).getD []) do
+    failures := failures ++ [s!"{p.id}: propositions {p.propositions} are not the gate's restatement"]
+  return failures
 
-/-- The status check (theorems): a premise discharged or not needed on a kind names a theorem of the
-environment, none of whose hypotheses mentions a declaration the premise locates. -/
-private def theoremFailures (p : Premise) (status : Status) : MetaM (List String) := do
-  let theoremName ← match status with
-    | .discharged n | .notNeeded n => pure n
-    | .open | .retired _ => return []
-  let some (.thmInfo _) := (← getEnv).find? theoremName
-    | return [s!"{p.id}: {theoremName} is not a theorem"]
-  let used ← hypothesisConstants theoremName
-  return p.locations.filterMap fun
-    | .declaration name => if used.contains name then
-        some s!"{p.id}: {theoremName} takes a hypothesis on {name}" else none
-    | _ => none
-
-/-- The rendering check: every line `premise ID [class] STATUS :: …` of `text` of a catalog premise
-has exactly the catalog's `Premise.disposition` as STATUS. One message per wrongly worded line. -/
+/-- The rendering check: every line of `text` that begins `premise ID ` for a catalog premise ID is
+exactly `premise ID [CLASS] STATUS :: …` with the catalog's class and `Premise.disposition`. One
+message per wrongly worded line. -/
 private def renderFailures (text : String) : List String :=
-  all.flatMap fun p => (text.splitOn "\n").filterMap fun line => do
-    let rest ← (line.dropPrefix? s!"premise {p.id} [{p.trust.name}] ").map (·.toString)
-    let status := (rest.splitOn " :: ").head?.getD ""
-    if status == p.disposition then none
-    else some s!"{p.id} is worded '{status}', not its catalog status '{p.disposition}'"
+  (text.splitOn "\n").filterMap fun line => do
+    let rest ← (line.dropPrefix? "premise ").map (·.toString)
+    let id ← (rest.splitOn " ").head?
+    let p ← all.find? (·.id == id)
+    let expected := s!"premise {p.id} [{p.trust.name}] {p.disposition} :: "
+    if line.startsWith expected then none
+    else some s!"{p.id}: the line '{(line.splitOn " :: ").head?.getD line}' is not '{expected.dropEnd 4}'"
 
 private def sameInventory (actual expected : List ExternalPremise) : Bool :=
   actual.length == expected.length && actual.eraseDups == actual && expected.all actual.contains
@@ -976,48 +1080,116 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
   if ← locationExists env (image .loader).premise.id .external then
     throwError "external citation control accepted a runtime environment premise"
   unless runtimePremises.map Premise.id ==
-      ([.loader, .stackProvision, .launch, .osLiveness, .stderrProgress, .isa, .processFidelity] :
+      ([.stackProvision, .launch, .osLiveness, .stderrProgress, .isa, .processFidelity] :
         List ExternalPremise).map
         (fun key => (image key).premise.id) do
     throwError "wrong runtime receipt premise inventory"
-  -- Each premise's typed status (`Premise.status`) is open on every receipt kind whose registered
-  -- theorems take it, and a theorem it names takes no hypothesis on the premise. Controls: `P_loader`
-  -- retired by R-0754 on conditional-stack receipts and `P_isa` retired on every kind each fail for
-  -- exactly that premise; `P_linker` retired on proved-stack receipts, which no registered theorem
-  -- of that kind takes it on, passes; and `P_lcb_native` not needed by the LCB image step, whose
-  -- statement takes its premise bundle, fails.
-  let failures := statusFailures all
-  unless failures.isEmpty do throwError "premise status: {failures}"
+  -- Each premise's status (`Premise.status`) on each receipt kind is the one its propositions'
+  -- occurrence in the kind's registered theorems gives (see "Premise status" above).
+  for kind in ReceiptKind.all do
+    unless kind.theorems == expectedTheorems kind do
+      throwError "the registered theorems of {kind.name} receipts are not the gate's restatement"
   for p in all do
-    for kind in ReceiptKind.all do
-      let failures ← liftTermElabM <| theoremFailures p (p.status kind)
-      unless failures.isEmpty do throwError "premise status: {failures}"
-  let retiring (key : ExternalPremise) (kinds : List ReceiptKind) (row : String) : List Premise :=
-    all.map fun p => if p.id == (image key).premise.id then { p with retired := kinds.map (·, row) } else p
-  for (key, kinds, row, expected) in [(ExternalPremise.loader, [ReceiptKind.conditionalStack], "R-0754", 1),
-      (.isa, ReceiptKind.all, "R-0746", 3)] do
-    let id := (image key).premise.id
-    let failures := statusFailures (retiring key kinds row)
-    unless failures.length == expected && failures.all (·.startsWith s!"{id} is retired by {row} on ") do
-      throwError "status control: retiring {id} by {row} gave {failures}"
-  unless (statusFailures (retiring .linker [.provedStack] "R-0754")).isEmpty do
-    throwError "status control: a retirement where no registered theorem takes the premise was refused"
-  unless (statusFailures (retiring .linker [.provedStack] "R-0754 (aarch64-linux)")).length == 1 do
-    throwError "status control: a retirement by a row with prose was accepted"
-  unless (← liftTermElabM <| theoremFailures (image .lcbNative).premise
-      (.notNeeded ``Concrete.Slice0EndToEnd.registered_lcb_image)) ==
-      ["P_lcb_native: Concrete.Slice0EndToEnd.registered_lcb_image takes a hypothesis on Concrete.Premises.RegistryLCBPremises"] do
-    throwError "status control: a theorem taking the premise was accepted as not needing it"
-  -- The receipt and `concrete facts` print exactly that status. Control: the receipt with `P_loader`
-  -- worded retired by its tracking row, as round 5's receipt did, fails for exactly that line.
+    let failures ← liftTermElabM <| propositionFailures p
+    unless failures.isEmpty do throwError "premise propositions: {failures}"
+  let roadmap ← IO.FS.readFile "ROADMAP.md"
+  let nodes ← IO.mkRef ({} : Std.HashMap Name (Option ConcreteChecks.TrustReport.Node))
+  let nodeOf (n : Name) : MetaM (Option ConcreteChecks.TrustReport.Node) := do
+    if let some v := (← nodes.get)[n]? then return v
+    let v ← ConcreteChecks.TrustReport.node ConcreteChecks.TrustReport.subjects ConcreteChecks.TrustReport.envDecl n
+    nodes.modify (·.insert n v)
+    return v
+  let usesOf (theorems : ReceiptKind → List Name) : CommandElabM (ReceiptKind → List TheoremUse) := do
+    let read ← ReceiptKind.all.mapM fun kind => do
+      return (kind, ← liftTermElabM <| (theorems kind).mapM fun n => (theoremUse nodeOf n : MetaM TheoremUse))
+    return fun kind => (read.lookup kind).getD []
+  let uses ← usesOf ReceiptKind.theorems
+  let catalog := all.map fun p => (p, ReceiptKind.all.map p.status)
+  let failures := statusFailures roadmap env uses catalog
+  unless failures.isEmpty do throwError "premise status: {failures}"
+  -- The receipt inventories are the image premises open on each kind.
+  for path in [LoweringPath.llvm, .lcbVerified, .lcbCompatibility] do
+    let openOn (kind : ReceiptKind) := path.premises.filter fun key => (image key).premise.status kind == .open
+    unless ImageBinding.openPremises path .driverAttested == openOn .driverAttested &&
+        ImageClaim.conditionalStack.openPremises path == openOn .conditionalStack &&
+        ImageClaim.provedStack.openPremises path == openOn .provedStack do
+      throwError "a receipt inventory is not the image premises open on its kind"
+  -- Controls, each changing one status, proposition list or theorem list of the production catalog
+  -- and failing for exactly that premise and kind (or passing where the theorems allow it).
+  let setStatus (id : String) (kind : ReceiptKind) (status : Status) : List (Premise × List Status) :=
+    catalog.map fun (p, statuses) => if p.id == id then
+      (p, (ReceiptKind.all.zip statuses).map fun (k, s) => if k == kind then status else s) else (p, statuses)
+  let expectOne (what : String) (catalog : List (Premise × List Status)) (id : String) (kind : ReceiptKind)
+      (uses : ReceiptKind → List TheoremUse := uses) : CommandElabM Unit := do
+    let failures := statusFailures roadmap env uses catalog
+    unless failures.length == 1 && failures.all (·.startsWith s!"{id} is ") &&
+        failures.all (fun f => (f.splitOn s!" on {kind.name} receipts, but ").length == 2) do
+      throwError "status control ({what}) gave {failures}"
+  -- Round 6's probes: `P_replay_identity` retired on driver-attested receipts, whose replay
+  -- soundness theorems take `IdentityOf`; and an unrelated theorem as a discharge.
+  expectOne "P_replay_identity retired on driver-attested receipts"
+    (setStatus "P_replay_identity" .driverAttested (.retired "R-0743")) "P_replay_identity" .driverAttested
+  expectOne "P_linker discharged by Nat.zero_le"
+    (setStatus "P_linker" .provedStack (.discharged ``Nat.zero_le)) "P_linker" .provedStack
+  expectOne "P_linker discharged by the stack theorem, which concludes another proposition"
+    (setStatus "P_linker" .provedStack (.discharged ``ImageClaim.checkedStackAdequate)) "P_linker" .provedStack
+  expectOne "P_image_stack discharged by Nat.zero_le"
+    (setStatus "P_image_stack" .provedStack (.discharged ``Nat.zero_le)) "P_image_stack" .provedStack
+  expectOne "P_image_stack not needed on proved-stack receipts, where the stack theorem discharges it"
+    (setStatus "P_image_stack" .provedStack .notNeeded) "P_image_stack" .provedStack
+  -- `P_loader` retired where a registered theorem takes it (driver-attested: `registered_lcb_image`
+  -- takes `ImagePremises`); `P_isa`, which no Lean proposition states, retired on any kind.
+  expectOne "P_loader retired on driver-attested receipts"
+    (setStatus "P_loader" .driverAttested (.retired "R-0754")) "P_loader" .driverAttested
+  for kind in ReceiptKind.all do
+    expectOne s!"P_isa retired on {kind.name} receipts" (setStatus "P_isa" kind (.retired "R-0746")) "P_isa" kind
+  expectOne "P_lcb_native not needed on driver-attested receipts"
+    (setStatus "P_lcb_native" .driverAttested .notNeeded) "P_lcb_native" .driverAttested
+  -- Premises no registered theorem of the kind takes may be retired by an existing row: `P_linker`
+  -- and `P_loader` on image-validated receipts. A row with prose, or without a roadmap entry, fails.
+  for (id, kind) in [("P_linker", ReceiptKind.provedStack), ("P_loader", .conditionalStack)] do
+    unless (statusFailures roadmap env uses (setStatus id kind (.retired "R-0754"))).isEmpty do
+      throwError "status control: retiring {id} on {kind.name} receipts, which no registered theorem of that kind takes, was refused"
+  for row in ["R-0754 (aarch64-linux)", "R-0000"] do
+    let retired := catalog.map fun (p, statuses) =>
+      if p.id == "P_linker" then ({ p with retired := [(.provedStack, row)] }, statuses) else (p, statuses)
+    unless (statusFailures roadmap env uses retired) ==
+        [s!"P_linker is retired on proved-stack image-validated receipts by {row}, not a roadmap row"] do
+      throwError "status control: a retirement by {row} was accepted"
+  -- The derivation reads the theorems: without the replay soundness theorems, `IdentityOf` occurs
+  -- in no driver-attested hypothesis, and `P_replay_identity`'s open status there fails.
+  let withoutReplay ← usesOf fun kind => (kind.theorems).filter fun n =>
+    !(n == ``Concrete.Evidence.Replay.sound || n == ``Concrete.Evidence.Replay.soundLLVM ||
+      n == ``Concrete.Evidence.Replay.soundRefusal)
+  expectOne "the driver-attested theorems without replay soundness" catalog "P_replay_identity" .driverAttested
+    withoutReplay
+  -- The propositions decide: `P_linker` with none is open everywhere (so its not-needed statuses
+  -- fail), and data or unlocated declarations are refused as propositions.
+  let linker := catalog.map fun (p, statuses) =>
+    if p.id == "P_linker" then ({ p with propositions := [] }, statuses) else (p, statuses)
+  unless (statusFailures roadmap env uses linker).length == 2 do
+    throwError "status control: P_linker without propositions kept its not-needed statuses"
+  for (id, bad) in [("P_isa", ``Concrete.ImageTheorem.TargetReference.machine),
+      ("P_replay_identity", ``Nat.zero_le)] do
+    let some p := all.find? (·.id == id) | throwError "missing {id}"
+    let failures ← liftTermElabM <| propositionFailures { p with propositions := p.propositions ++ [bad] }
+    unless failures.any (·.endsWith s!"{bad} is not a proposition") do
+      throwError "proposition control accepted {bad} for {id}: {failures}"
+  let some replay := all.find? (·.id == "P_replay_identity") | throwError "missing P_replay_identity"
+  unless (← liftTermElabM <| propositionFailures { replay with propositions := [] }).length == 1 do
+    throwError "proposition control accepted P_replay_identity without IdentityOf"
+  -- The receipt and `concrete facts` print exactly that status. Controls: the receipt with `P_isa`
+  -- worded retired, and with another trust class, each fail for exactly that line.
   for (name, text) in [("runtime receipt", runtimeReceipt), ("trusted base", "\n".intercalate trustedBaseLines)] do
     let failures := renderFailures text
     unless failures.isEmpty do throwError "{name}: {failures}"
-  let reworded := "\n".intercalate ((runtimeReceipt.splitOn "\n").map fun line =>
-    if line.startsWith "premise P_loader [" then
-      line.replace "] open on every receipt" "] retired by R-0754 (aarch64-linux); open on every receipt" else line)
-  unless (renderFailures reworded).map (·.startsWith "P_loader is worded 'retired by R-0754") == [true] do
-    throwError "status control accepted the receipt with P_loader worded retired"
+  for (what, reword) in [("worded retired", fun (line : String) =>
+        line.replace "] open on every receipt" "] retired by R-0746; open on every receipt"),
+      ("in another trust class", fun (line : String) => line.replace "[environment]" "[env]")] do
+    let reworded := "\n".intercalate ((runtimeReceipt.splitOn "\n").map fun line =>
+      if line.startsWith "premise P_isa [" then reword line else line)
+    unless (renderFailures reworded).map (·.startsWith "P_isa: the line") == [true] do
+      throwError "status control accepted the receipt with P_isa {what}"
   for key in external do
     let entry := image key
     unless !entry.paths.isEmpty && entry.paths.eraseDups == entry.paths do
@@ -1044,7 +1216,7 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
   if ← dischargeMatches .llvmPrinter stackProposition ``ImageClaim.checkedStackAdequate then
     throwError "discharge control accepted a stack theorem for the LLVM printer"
   for path in [LoweringPath.llvm, .lcbVerified, .lcbCompatibility] do
-    let driverExpected := driverOnly path ++ [.linkInputs, .linker, .decoder, .runtime,
+    let driverExpected := driverOnly path ++ [.linkInputs, .linker, .decoder, .loader, .runtime,
       .trapRendering, .imageStack] ++ commonValidated
     unless sameInventory (ImageBinding.openPremises path .driverAttested) driverExpected do
       throwError "wrong driver-attested receipt premises"
@@ -1053,7 +1225,7 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
       unless sameInventory (claim.openPremises path) expected do
         throwError "wrong image-validated receipt premises"
   let proved := ImageClaim.openPremises .llvm .provedStack
-  unless !sameInventory (proved.filter (· != .loader)) commonValidated &&
+  unless !sameInventory (proved.filter (· != .isa)) commonValidated &&
       !sameInventory (.imageStack :: proved) commonValidated do
     throwError "receipt inventory controls accepted an omitted or extra premise"
   for p in all do

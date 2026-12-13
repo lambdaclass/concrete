@@ -121,6 +121,7 @@ import Concrete.Evidence.Codecs
 import Concrete.Evidence.Refusals
 import Concrete.Evidence.Records
 import Concrete.Evidence.Replay
+import Concrete.Evidence.ReceiptTheorems
 import Concrete.Evidence.Produce
 
 import Concrete.Interfaces.Carriers

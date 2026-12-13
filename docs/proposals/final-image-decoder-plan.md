@@ -571,7 +571,10 @@ Owed by the next round: items 2 and 3 of round 5's list, steps 1 to 5 above, and
    are stated at it too), and the profile's bound bounds it separately (`ImageStackAdequate`,
    `ImageClaim.proposition`).
 5. **Not covered by step 5.** `P_loader` stays residual: the checked claim is over
-   `platform.process`, not the `loaded` view, so the step does not discharge it. The specification
+   `platform.process`, not the `loaded` view, so the step does not discharge it. (Superseded on
+   2026-12-13: premise statuses are derived from the receipt kinds' registered theorems, and the
+   image-validated receipt's theorem does not take `ImagePremises.loader`, so `P_loader` is not
+   needed on image-validated receipts.) The specification
    reuses the vendored syscall model (`Arm64Svc.Step`) and the launch model of `LinuxEntry`
    (`stackPointer`, `stackBytes`, `Admissible`); its independence from the checker is in the reader,
    the loading relation and the initial state, and `P_process_fidelity` covers the reused models'
