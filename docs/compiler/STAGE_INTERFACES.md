@@ -879,7 +879,9 @@ the existence of a run-ready environment, and end-to-end correctness for the
 exact executable. That direct proof does not go through LLVM well-formedness and refinement,
 object-pair refinement, or the other intermediate contracts. Which catalog entries an
 image-validated receipt keeps open (`ImageClaim.openPremises`, which the trusted-base gate
-checks) is printed only in the table's image-validated receipt column. The separate
+checks) is printed in the table's image-validated receipt column and, as the
+`[image receipt: …]` suffix of a premise's line, in `concrete facts` and the runtime receipt;
+the trusted-base gate computes each of these lines. The separate
 decoding contract also includes decoded-to-process refinement and liveness.
 The proved-stack replay (`ImageClaim.checkedStackAdequate`) additionally establishes
 the catalog's image-stack proposition `ImageTheorem.ImageStackAdequate`: the exact executable's

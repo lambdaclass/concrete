@@ -873,7 +873,11 @@ trailing `.`s dropped) that is the full name of a declaration `declared` holds i
 space. Such a name is the source's, fixed by its declaration
 (`Concrete.Interfaces.OwnersResolved`, `ConcreteSpec.Admission.DischargeTransfer`), not prose; a
 short name, a file name or an English word is scanned. The premise-id scan reads the whole line,
-names included. -/
+names included. `declared` is this gate's environment, so a name resolves only if this file imports
+its module (the `Concrete.Core.OwnerCorrespondence`, `ConcreteSpec.Admission.Early`,
+`ConcreteSpec.Spec.Slice1Ownership` and `Concrete.IntegratedCore.DischargeTransfer` imports are
+here for the names the pages cite); a name whose import is dropped is scanned, and refused if it
+holds a status word. -/
 private def withoutDeclarationNames (declared : Name → Bool) (line : String) : String :=
   let identifier (c : Char) := c.isAlphanum || c == '_' || c == '\'' || c == '.'
   let named (token : List Char) : Bool :=
@@ -1117,7 +1121,10 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
   -- README's assumptions with the generated table's header and a row retiring `P_loader`; a
   -- generated row with its status cell changed; the sentence broken across two lines; a qualified
   -- name of a declaration, which passes (`withoutDeclarationNames`); a qualified name that names no
-  -- declaration; a declaration's short name; and the qualified name of a premise's declaration.
+  -- declaration; a declaration's short name; the qualified name of a premise's declaration; and
+  -- Codex's round-14 probe, a status phrase with one word in inline markup (`**`, `__`, backticks,
+  -- `<b>`), and a premise id in bold, in underscore emphasis and with its `_` escaped, each read
+  -- without its markup (`scanNormal`, `Concrete.Premises.withoutInlineMarkup`).
   let declared := (← getEnv).contains
   let mut pages : List (String × String) := []
   for path in scannedPages do
@@ -1159,7 +1166,15 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
       "See `OwnersResolved`.\n", [(some 0, "status word \"resolved\"")]),
     ("a qualified name of the declaration of a premise", stagePath, "### Slice 0 trusted base\n",
       "See `Concrete.Premises.P_source_core`.\n",
-      [(some 0, "a literal premise id"), (some 0, "catalog id P_source_core")])]
+      [(some 0, "a literal premise id"), (some 0, "catalog id P_source_core")])] ++
+    [("**needed**", "Codex's round-14 probe"), ("__needed__", "underscores"), ("`needed`", "backticks"),
+      ("<b>needed</b>", "an HTML tag")].map (fun (word, how) =>
+      (s!"{how}: a status phrase with its last word in inline markup", readmePath, "## Assumptions\n",
+        s!"The loader premise is no longer {word} for image-validated receipts.\n",
+        [(some 0, "status word \"no longer needed\"")])) ++
+    ["**P_loader**", "_P_loader_", "P\\_loader"].map fun id =>
+      (s!"a premise id written {id}", readmePath, "## Assumptions\n", s!"See {id}.\n",
+        [(some 0, "a literal premise id"), (some 0, "catalog id P_loader")])
   for (control, path, after, insert, expected) in controls do
     let some text := pages.lookup path | throwError "hand-written control ({control}): {path} was not read"
     let some row := (text.splitOn "\n").findIdx? (· ++ "\n" == after)

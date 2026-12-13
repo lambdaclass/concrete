@@ -78,8 +78,9 @@ Where each part comes from:
   (`withoutComputed`: the appendix's premise section and each section-A claim block equal to the
   gate's `expectedClaimEntry` at its position, and the summary's catalog item where it belongs):
   a premise is mentioned only on lines the gate computes. Both
-  scans read text through one normalizer (`Concrete.Premises.scanNormal`: format characters
-  dropped, Unicode spaces collapsed to one space, ASCII case folded).
+  scans read text through one normalizer (`Concrete.Premises.scanNormal`: inline Markdown and
+  HTML markup removed, format characters dropped, Unicode spaces collapsed to one space, ASCII case
+  folded).
 
 Both files are plain text: the summary's budget is a fixed geometry, which Markdown reflows. The
 appendix prints catalog statements verbatim, and one of them names declarations Markdown prose may

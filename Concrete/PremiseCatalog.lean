@@ -410,13 +410,62 @@ def formatChar (c : Char) : Bool :=
     v == 0x110BD || v == 0x110CD || within 0x13430 0x1343F || within 0x1BCA0 0x1BCA3 ||
     within 0x1D173 0x1D17A || v == 0xE0001 || within 0xE0020 0xE007F
 
-/-- `text` as both scans read it (`textRefusals`, the premise-id scan and the status-word scan):
-format characters (`formatChar`) dropped, every run of word spaces (`wordSpace`) one ASCII space,
-ASCII letters lowercase. -/
+/-- Whether `body`, the characters between a `<` and a `>`, makes an HTML tag without attributes:
+`name`, `/name` or `name/`, where `name` is an ASCII letter followed by ASCII letters and digits
+(`<b>`, `</em>`, `<code>`, `<br/>`). -/
+def inlineTagBody (body : List Char) : Bool :=
+  let name (n : List Char) := match n with
+    | c :: rest => c.isAlpha && rest.all Char.isAlphanum
+    | [] => false
+  match body with
+  | '/' :: n => name n
+  | n => name n || (n.getLast? == some '/' && name n.dropLast)
+
+/-- `text` with its inline Markdown and HTML markup removed, so a scan reads the words it renders:
+each HTML tag without attributes (`inlineTagBody`) dropped whole; each backslash before ASCII
+punctuation (a Markdown escape) dropped; then each `*`, `~` and backtick, and each `_` not between
+two ASCII letters or digits, dropped. A `_` between two ASCII letters or digits stays: it is never emphasis
+(CommonMark), and it joins a premise id (`P_loader`), so `**P_loader**`, `_P_loader_` and
+`P\_loader` each read as `P_loader`. Removing a character only joins what was around it; the one
+word it hides is a dropped tag's name. A tag that carries attributes (`<span class="x">`), an HTML
+comment and an autolink are kept as written, so their text is scanned; a phrase such a tag splits
+(`no <span class="x">longer</span> needed`) is not matched. -/
+def withoutInlineMarkup (text : String) : String :=
+  -- Tags: `pending` holds the characters since an unmatched `<`, reversed; a `>` closing a tag body
+  -- drops them, a character no tag body holds puts them back.
+  let flush (out : List Char) : Option (List Char) → List Char
+    | some body => body ++ '<' :: out
+    | none => out
+  let (out, pending) := text.toList.foldl (init := (([] : List Char), (none : Option (List Char))))
+    fun (out, pending) c => match pending with
+      | some body =>
+        if c == '>' && inlineTagBody body.reverse then (out, none)
+        else if c.isAlphanum || c == '/' then (out, some (c :: body))
+        else if c == '<' then (flush out pending, some [])
+        else (c :: flush out pending, none)
+      | none => if c == '<' then (out, some []) else (c :: out, none)
+  let untagged := (flush out pending).reverse
+  let punctuation (c : Char) := 33 ≤ c.val && c.val ≤ 126 && !c.isAlphanum
+  let rec unescape : List Char → List Char
+    | '\\' :: c :: rest => if punctuation c then c :: unescape rest else '\\' :: unescape (c :: rest)
+    | c :: rest => c :: unescape rest
+    | [] => []
+  let rec plain (before : Option Char) : List Char → List Char
+    | c :: rest =>
+      let intraword := (before.map Char.isAlphanum == some true) && (rest.head?.map Char.isAlphanum == some true)
+      if c == '*' || c == '~' || c == '`' || (c == '_' && !intraword) then plain (some c) rest
+      else c :: plain (some c) rest
+    | [] => []
+  String.ofList (plain none (unescape untagged))
+
+/-- `text` as both scans read it (`textRefusals`, the premise-id scan and the status-word scan): its
+format characters (`formatChar`) dropped, then its inline markup removed (`withoutInlineMarkup`,
+which so reads `P_` and `loader` around a dropped format character as one id), then every run of
+word spaces (`wordSpace`) one ASCII space, ASCII letters lowercase. -/
 def scanNormal (text : String) : String :=
-  let (chars, _) := text.toList.foldl (init := (([] : List Char), false)) fun (acc, spaced) c =>
-    if formatChar c then (acc, spaced)
-    else if wordSpace c then (if spaced then (acc, true) else (' ' :: acc, true))
+  let printed := withoutInlineMarkup (String.ofList (text.toList.filter fun c => !formatChar c))
+  let (chars, _) := printed.toList.foldl (init := (([] : List Char), false)) fun (acc, spaced) c =>
+    if wordSpace c then (if spaced then (acc, true) else (' ' :: acc, true))
     else (c.toLower :: acc, false)
   String.ofList chars.reverse
 
