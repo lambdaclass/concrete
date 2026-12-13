@@ -539,10 +539,11 @@ private def hex (h : UInt64) : String :=
   let digits := Nat.toDigits 16 h.toNat
   String.ofList (List.replicate (16 - digits.length) '0' ++ digits)
 
-/-- The walk of the cone `roots` reach: every declaration it visits, and the sum of the nodes'
-hashes, each mixed with its name (a missing root hashes as missing), so the sum does not depend on
-the order of the walk. -/
-def walk (nodeOf : Name → MetaM (Option Node)) (roots : List Name) : MetaM (Std.HashSet Name × UInt64) := do
+/-- The fingerprint of `roots` and `text`: twelve hex digits of a hash of `text` and of every
+node of the cone `roots` reach. The cone's hash is a sum of its nodes' hashes, each mixed with its
+name, so it does not depend on the order of the walk; a missing root hashes as missing. -/
+def fingerprint (nodeOf : Name → MetaM (Option Node)) (roots : List Name) (text : String) :
+    MetaM String := do
   let mut seen : Std.HashSet Name := {}
   let mut work : Array Name := roots.toArray
   let mut acc : UInt64 := 0
@@ -557,13 +558,6 @@ def walk (nodeOf : Name → MetaM (Option Node)) (roots : List Name) : MetaM (St
       acc := acc + mixHash (hash n) nd.hash
       for c in nd.children do
         unless seen.contains c do work := work.push c
-  return (seen, acc)
-
-/-- The fingerprint of `roots` and `text`: twelve hex digits of a hash of `text` and of every
-node of the cone `roots` reach (`walk`). -/
-def fingerprint (nodeOf : Name → MetaM (Option Node)) (roots : List Name) (text : String) :
-    MetaM String := do
-  let (seen, acc) ← walk nodeOf roots
   return String.ofList ((hex (mixHash (mixHash acc seen.size.toUInt64) (hash text))).toList.take 12)
 
 /-! ## Rendering a statement -/
@@ -960,7 +954,7 @@ def renderAppendix (r : Report) (s : Snapshot) : String :=
       s!"unless its entry says otherwise: {if common.isEmpty then "none" else names common}.") ++
     proved ++
     ["", "B. ASSUMED: the premise catalog `Concrete/PremiseCatalog.lean`"] ++
-    wrap "" "" ("Each premise: id (trust class), its status on each receipt kind (open, discharged by, not needed or retired by; `Premise.status`, derived from the kind's registered theorems) and the roadmap rows tracking it, its statement verbatim, what it locates, " ++
+    wrap "" "" ("Each premise: id (trust class), its status on each receipt kind (open, discharged by, not needed by or retired by; `Premise.status`) and the roadmap rows tracking it, its statement verbatim, what it locates, " ++
       "and the docstrings of those declarations and of the structure fields their definitions read.") ++
     assumed ++
     ["", "C. RE-CHECKED by independent proof checkers (libraries replayed, libraries not)"] ++ checked ++
@@ -1535,7 +1529,7 @@ def controls : TermElabM (List (String × Bool)) := do
   out := out ++ [("the status check rejects an open premise (P_isa) worded as retired", ← run (← regenerated
     (reworded "P_isa" "], open on every receipt" "], retired by R-0746")) "catalog premise P_isa: ")]
   out := out ++ [("the status check rejects an open premise (P_loader) worded as retired by its tracking row", ← run (← regenerated
-    (reworded "P_loader" "], open on driver-attested receipts; " "], retired by R-0754 (aarch64-linux); open on driver-attested receipts; ")) "catalog premise P_loader: ")]
+    (reworded "P_loader" "], open on every receipt" "], retired by R-0754 (aarch64-linux); open on every receipt")) "catalog premise P_loader: ")]
   out := out ++ [("the status check rejects a status appended to the catalog's (P_rt)", ← run (← regenerated
     (reworded "P_rt" "], open on driver-attested receipts; " "], open on driver-attested receipts; retired by R-0621; ")) "catalog premise P_rt: ")]
   -- Check 3: a renderer adding one line too many, or one overlong line, its files committed.

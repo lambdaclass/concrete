@@ -224,7 +224,7 @@ theorem nativeDigests_reads {input : Stages.Input} {build : Premises.RegistryLCB
 /-- The open premises of the conditional-stack claim on aarch64-linux's lowering path. -/
 theorem openPremises_eq :
     ImageClaim.openPremises (lcbPath .aarch64Linux) .conditionalStack =
-      [.imageStack, .stackProvision, .launch, .osLiveness, .stderrProgress, .isa,
+      [.loader, .imageStack, .stackProvision, .launch, .osLiveness, .stderrProgress, .isa,
         .processFidelity, .buildOrchestration, .digestBinding] := rfl
 
 /-- **The image-validated layer passes the graph checks** of a receipt whose certificate records no

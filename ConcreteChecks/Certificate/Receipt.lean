@@ -115,18 +115,18 @@ the test build (`lcbCertificateOf`), or of that certificate with one field chang
 /-- The stack premise is present and the only omitted dependency is its edge: the receipt graph
 check refuses. -/
 example (id : BuildIdentity) (bir : Digest .bir) (inputs : LCBInputs) (stack : Nat) (cd : Digest .preLinkCertificate) :
-    ¬ ReceiptGraphChecks (validatedWith [0, 4, 5, 6, 7, 8, 9, 10, 11]
+    ¬ ReceiptGraphChecks (validatedWith [0, 4, 5, 6, 7, 8, 9, 10, 11, 12]
       (Evidence.Produce.receiptOf receiptEnv lcbNative.executable (lcbShape .checked id bir inputs stack) cd)) := by
   intro valid
   obtain ⟨_, _, _, _, _, _, deps, _⟩ := valid
-  have missing : 12 ∈ ([0, 4, 5, 6, 7, 8, 9, 10, 11] : List Nat) :=
-    (deps ⟨13, .finalImage, .kernelChecked testEvidence, [0, 4, 5, 6, 7, 8, 9, 10, 11]⟩
+  have missing : 13 ∈ ([0, 4, 5, 6, 7, 8, 9, 10, 11, 12] : List Nat) :=
+    (deps ⟨14, .finalImage, .kernelChecked testEvidence, [0, 4, 5, 6, 7, 8, 9, 10, 11, 12]⟩
       (by simp [validatedWith, conditionalGraph, testOpenNodes_eq]) rfl
-      ⟨12, .external .imageStack, .openPremise ExternalPremise.imageStack.name, []⟩
+      ⟨13, .external .imageStack, .openPremise ExternalPremise.imageStack.name, []⟩
       (by simp [validatedWith, conditionalGraph, testOpenNodes_eq])).mpr
       (show _ ∈ ImageDependencies (lcbPath sampleProfile.target) (.imageValidated .conditionalStack testEvidence)
         by decide)
-  exact (by decide : 12 ∉ ([0, 4, 5, 6, 7, 8, 9, 10, 11] : List Nat)) missing
+  exact (by decide : 13 ∉ ([0, 4, 5, 6, 7, 8, 9, 10, 11, 12] : List Nat)) missing
 
 private def substitutedBinary : ByteArray := "different executable".toUTF8
 

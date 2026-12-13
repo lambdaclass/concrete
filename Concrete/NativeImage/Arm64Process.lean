@@ -40,8 +40,8 @@ none. A state is safe when it has no fault status (`Exception`), was not killed 
 permanently undefined word, among them `abort`'s `udf #0`), and wrote nothing to stdout.
 
 The fidelity of this specification to Linux is the residual environment premise
-`P_process_fidelity` of the premise catalog, distinct from `P_isa` (the vendored machine) and from
-`P_loader` (the modeled linked-to-loaded refinement, which a claim over this process does not take).
+`P_process_fidelity` of the premise catalog, distinct from `P_isa` (the vendored machine) and beside
+`P_loader`.
 -/
 
 namespace Concrete.NativeImage.Arm64Process

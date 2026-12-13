@@ -326,14 +326,13 @@ proved-stack claim discharges it: the replay establishes `ImageTheorem.ImageStac
 the catalog proposition of `P_image_stack`: the exact executable's stack demand (determined from
 its bytes by the target's checker, `ImageTheorem.TargetReference.stackDemand`) is within the
 profile's stack bound and every admitted launch provides it. Readiness (`LaunchReady`) asks each
-launch for that demand, not for the profile's bound. Stack provisioning, launch, OS liveness,
-stderr and exit progress, ISA correspondence, process fidelity, build orchestration, and digest
-binding stay open on both image-validated receipts. `P_loader` is the modeled refinement from the
-`linked` view to the `loaded` view. The checked claim proves correctness over the reference's
-`platform.process` instead, and the image-validated receipt's theorem does not take `P_loader`, so
-it is not needed there (each status is derived from the receipt kind's registered theorems,
-`Premises.ReceiptKind.theorems`). Registering a `TargetReference` supplies no correspondence
-between `platform.process` and real OS execution. Only aarch64-linux registers one, and `concrete build`
+launch for that demand, not for the profile's bound. Loader behavior, launch, OS liveness, stderr and exit progress, ISA
+correspondence, build orchestration, and digest binding stay open on both image-validated
+receipts. `P_loader` is the modeled refinement from the `linked` view to the `loaded` view.
+The checked claim proves correctness over the reference's `platform.process` instead.
+Receipts keep `P_loader` open because the catalog classifies it as residual. Registering a
+`TargetReference` supplies neither that refinement nor a correspondence between
+`platform.process` and real OS execution. Only aarch64-linux registers one, and `concrete build`
 does not run the image checker, so no production receipt is image-validated today. The fidelity
 of `platform.process` to real execution is the residual catalog premise `P_process_fidelity`. Canonical framing and hashing have implementations. Certificate emission and
 bounded offline replay remain roadmap work (R-0552).
