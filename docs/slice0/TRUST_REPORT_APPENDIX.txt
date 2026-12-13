@@ -577,10 +577,11 @@ of those declarations and of the structure fields their definitions read.
   `Concrete.Premises.registered_print_iff_emit`: Wiring the registered emitter to production gives
     exactly the printer hypothesis of `emit_sound_llvm_of_print`.
 
-- `P_llvm_module_wf` (implementation) [0577005c39e9], assumed
+- `P_llvm_module_wf` (implementation) [55f0f45322bd], assumed
   the two LLVM modules concrete build writes for a registered output (LLVMInput.bytesAt) are well
-  formed in the native LLVM model, the antecedent of P_toolchain[llvm]; P_print does not establish
-  it.
+  formed in the native LLVM model, the antecedent under which Concrete.Premises.RegistryLLVMPremises
+  states that compiling them preserves behavior; the printer contract
+  Concrete.Backend.ValidateEmit.LLVMPrintContract does not state it.
   Locates: Concrete.Premises.RegistryLLVMWellFormed.
   `Concrete.Premises.RegistryLLVMWellFormed`: `P_llvm_module_wf`: the two modules `concrete build`
     writes for a registered LLVM output (`LLVMInput.bytesAt`) are well formed in the native LLVM
@@ -588,11 +589,11 @@ of those declarations and of the structure fields their definitions read.
     retired scalar printer contract supplied it as its output invariant; `P_print` does not
     establish it.
 
-- `P_llvm_module_semantics` (implementation) [0ff5ba63ddc5], assumed
-  the native LLVM module model on the exact module pair behaves only as P_print's opaque
-  llvmBehaviors interprets LLVMInput.packageBytes: finite executions are safe, permitted and
-  prefixes of interpreted behaviors, terminations and divergences are interpreted ones, and a stuck
-  execution is the interpreted wrong behavior.
+- `P_llvm_module_semantics` (implementation) [df7d0daa6b6a], assumed
+  the native LLVM module model on the exact module pair behaves only as the opaque llvmBehaviors
+  interprets LLVMInput.packageBytes: finite executions are safe, permitted and prefixes of
+  interpreted behaviors, terminations and divergences are interpreted ones, and a stuck execution is
+  the interpreted wrong behavior.
   Locates: Concrete.Premises.RegistryLLVMModuleBehaviors.
   `Concrete.Premises.RegistryLLVMModuleBehaviors`: `P_llvm_module_semantics`: the native LLVM model
     `n.llvmModule` on the exact module pair behaves only as `P_print`'s opaque `llvmBehaviors`
@@ -606,9 +607,9 @@ of those declarations and of the structure fields their definitions read.
     and the trace-prefix part of prefix safety; the BIR-side safety and permission of the matched
     prefix are not supplied here.
 
-- `P_toolchain[llvm]` (toolchain) [8b1c29604d13], assumed
-  given P_llvm_module_wf, compiling both LLVM inputs preserves behavior in their ordered object
-  pair.
+- `P_toolchain[llvm]` (toolchain) [dbf4f1c8ea7e], assumed
+  given that the native LLVM model holds both modules well formed, compiling both LLVM inputs
+  preserves behavior in their ordered object pair.
   Locates: Concrete.Premises.RegistryLLVMPremises.
   `Concrete.Premises.RegistryLLVMPremises`: The named LLVM-path premises after `P_print` at the
     exact module bytes of the registered output: `P_llvm_module_wf` and `P_llvm_module_semantics`,
@@ -714,14 +715,14 @@ of those declarations and of the structure fields their definitions read.
     `Certificate.ImageClaim.proposition`).
   `Concrete.ImageTheorem.TargetReference.stackDemand`: (no docstring)
 
-- `P_stack_provision` (environment) [aa1c8ddf09e1], assumed
+- `P_stack_provision` (environment) [4aaff8f02e2f], assumed
   the stack mapping at an aarch64-linux image's first instruction (setup_arg_pages' stack_expand,
   clamped by RLIMIT_STACK, grown to the stack pointer's page by create_elf_tables) reaches the
   image's stack demand below the entry stack pointer; it depends on the stack rlimit and the sizes
   of the strings and the initial frame, which the image does not determine;
   Concrete.Certificate.ImageClaim.checkedStackAdequate concludes
-  Concrete.ImageTheorem.ImageStackAdequate, the proposition of P_image_stack, from a checked
-  proved-stack claim.
+  Concrete.ImageTheorem.ImageStackAdequate from a checked proved-stack claim, not
+  Concrete.NativeImage.LinuxEntry.StackProvision.
   Locates: Concrete.NativeImage.LinuxEntry.StackProvision,
   Concrete.NativeImage.LinuxEntry.mappingLow.
   `Concrete.NativeImage.LinuxEntry.StackProvision`: **Stack provisioning** (catalog id
@@ -786,13 +787,14 @@ of those declarations and of the structure fields their definitions read.
     only (`Concrete.NativeImage.Arm64ProcessLink.machine`, over `Arm64Svc.Step`); the other targets
     register none.
 
-- `P_process_fidelity` (environment) [4f8654741ab4], assumed
+- `P_process_fidelity` (environment) [707ecda82fed], assumed
   the registered process specification admits every behavior the operating system exhibits for the
   exact image and an admitted launch: for aarch64-linux (Concrete.NativeImage.Arm64Process.process),
   Linux loads the image's PT_LOAD rows and builds the initial stack as its loading rule and initial
   state say, its system calls behave as Concrete.NativeImage.Arm64Svc.SvcStep allows, and a parent
-  reads the exit status and stderr as its observation reading says; P_isa covers the machine model
-  and P_loader the linked-to-loaded refinement.
+  reads the exit status and stderr as its observation reading says; it does not state the machine
+  model's agreement with the hardware (Concrete.ImageTheorem.TargetReference.machine) or the
+  linked-to-loaded refinement (Concrete.ImageTheorem.ImagePremises.loader).
   Locates: Concrete.ImageTheorem.TargetReference.process, Concrete.NativeImage.Arm64Process.process.
   `Concrete.ImageTheorem.TargetReference.process`: (no docstring)
   `Concrete.NativeImage.Arm64Process.process`: **The process specification**: the executions of the
@@ -852,7 +854,7 @@ of those declarations and of the structure fields their definitions read.
   `Concrete.Native.check`: Accept a trace of `plan`.
   `Concrete.Native.Trace.inventory`: The `sha256sum` inventory of a run.
 
-- `P_isa_aarch64` (environment) [0cabea131aaa], assumed
+- `P_isa_aarch64` (environment) [e5bbf0124b0f], assumed
   an AArch64 processor running a Linux process at EL0 executes each instruction word in
   Concrete.NativeImage.Arm64Fidelity.inSubset of the reachable forms of the slice-0 aarch64-linux
   corpus census (decided by encoding fields, without the vendored decoder) as the inst rule of
@@ -865,9 +867,10 @@ of those declarations and of the structure fields their definitions read.
   vendored decoder refuses, a recorded disagreement), nor faults, other registers, other state or
   encoding classes Arm64Fidelity.allocated does not vet; Concrete.ImageTheorem.nativeReference
   registers the aarch64-linux machine (Concrete.NativeImage.Arm64ProcessLink.machine, whose steps
-  are Concrete.NativeImage.Arm64Process.step over Arm64Svc.Step), so this premise is the ISA half of
-  P_isa for that target; R-0746's hardware conformance runs qualify it only on the vectors and
-  corpus images they execute.
+  are Concrete.NativeImage.Arm64Process.step over Arm64Svc.Step), so for that target this statement
+  is, on its subset, the ISA half of the machine model's agreement with the hardware
+  (Concrete.ImageTheorem.TargetReference.machine); R-0746's hardware conformance runs qualify it
+  only on the vectors and corpus images they execute.
   Locates: Concrete.NativeImage.Arm64Fidelity.inSubset,
   Concrete.NativeImage.Arm64Fidelity.allocated,
   Concrete.NativeImage.Arm64Fidelity.logicalImmAllocated,
@@ -950,7 +953,7 @@ of those declarations and of the structure fields their definitions read.
   Concrete.Driver.factChecks_bound and cellChecks_bound prove in bounds.
   Locates: external.
 
-- `P_lean_runtime` (environment) [1df3972c5ffc], assumed
+- `P_lean_runtime` (environment) [48ddbd4907c4], assumed
   the Lean runtime faithfully runs concrete, including executing IO.Process.output with
   AuthorizedJob.spawnArgs without unmodeled process creation or dynamic loading in startup or
   runtime libraries, the publication filesystem and stream effects in LeanRuntimePublication,
@@ -977,7 +980,7 @@ of those declarations and of the structure fields their definitions read.
     `manifest` and `source`. What stays outside Lean is that the runtime runs these reads as their
     definitions state (`P_lean_runtime`).
 
-- `P_output_directory_exclusive` (environment) [30fde9ae1690], assumed
+- `P_output_directory_exclusive` (environment) [c96acb2d7ea4], assumed
   other processes preserve the destination and its ancestor entries that destination resolution
   finds, from that resolution through rename or cleanup, and likewise the owned stage from
   acquisition, including edits through filesystem aliases.
@@ -1024,7 +1027,7 @@ of those declarations and of the structure fields their definitions read.
   `Concrete.Native.buildInto`: Both CLIs select these operations and use the same publication
     transaction.
 
-- `P_replay_identity` (environment) [4336c333f707], assumed
+- `P_replay_identity` (environment) [577cf8598a1a], assumed
   the compiler and specification digests a replay hands the kernel's checked terms
   (Concrete.Evidence.Replay.Environment) are Concrete.Evidence.Digest.sha of the build identity
   bytes of the pinned Concrete library in whose environment the kernel evaluates
@@ -1181,11 +1184,11 @@ E. TESTED only (tests, never proofs)
   executable gives the CLI's source-limit refusal; every landing, CI "Tests (x86-64, gates)", "Tests
   (aarch64-macos, gates)".
 - R-0746: the vendored AArch64 model against an aarch64-linux processor, on the instruction subset
-  of catalog premise `P_isa_aarch64` (`docs/slice0/isa-conformance.md`): random vectors from fixed
-  seeds and a fresh seed, and the four corpus images, run on the processor and in the model; the
-  gates shards replay the committed recording in the model with the controls. It qualifies the
-  premise and never proves it; every landing, CI "ISA conformance (aarch64-linux hardware)", "Tests
-  (x86-64, gates)", "Tests (aarch64-macos, gates)".
+  `Concrete.NativeImage.Arm64Fidelity.inSubset` decides (`docs/slice0/isa-conformance.md`): random
+  vectors from fixed seeds and a fresh seed, and the four corpus images, run on the processor and in
+  the model; the gates shards replay the committed recording in the model with the controls. It is
+  evidence on the vectors and images it runs, never a proof; every landing, CI "ISA conformance
+  (aarch64-linux hardware)", "Tests (x86-64, gates)", "Tests (aarch64-macos, gates)".
 - R-0761: toolchains rebuilt from source, byte-identical on two hosts; not on main yet.
 
 F. NEITHER PROVED NOR TESTED above

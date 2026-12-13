@@ -78,12 +78,13 @@ def Gaps : (backend : BackendKind) → (bundle : Bundle) → (route : Route) →
   | .lcb, _, _, _, _ => True
   | .llvm, bundle, route, profile, run => Premises.LLVMSourceToModules bundle route profile run
 
-/-- A proved link of the continuation on `backend`: its endpoints, the links and named premises
-it composes, and its theorems (in `Concrete.Chain`, used by the composer's proof). -/
+/-- A proved link of the continuation on `backend`: its endpoints, what it composes besides the
+named premises (the run conclusion or a gap, as prose that names no premise), and its theorems (in
+`Concrete.Chain`, used by the composer's proof). -/
 structure ProvedLink (backend : BackendKind) where
   source : NativePoint backend
   target : NativePoint backend
-  composes : List Premises.Prose.Part
+  composes : Premises.Prose
   proofs : List Lean.Name
   deriving DecidableEq
 
@@ -95,19 +96,14 @@ image's process refines the link inputs, and ISS-0156's source composition with 
 semantics composes into the source program's correspondence with the image. -/
 def provedLinks : (backend : BackendKind) → List (ProvedLink backend)
   | .lcb =>
-    [⟨.output, .linkInputs, [.lcbNative, .lcbCompatibility, .runtimeLowering, .assembler, .linkInputs].map Premises.ref,
-       [``lcb_output_linkInputs]⟩,
-     ⟨.linkInputs, .image, [.linker, .decoder, .loader, .runtime, .trapRendering].map Premises.ref,
-       [``linkInputs_image_launch, ``linkInputs_image_run]⟩,
-     ⟨.output, .image, [Premises.ref .osLiveness], [``lcb_outputImage]⟩,
+    [⟨.output, .linkInputs, [], [``lcb_output_linkInputs]⟩,
+     ⟨.linkInputs, .image, [], [``linkInputs_image_launch, ``linkInputs_image_run]⟩,
+     ⟨.output, .image, [], [``lcb_outputImage]⟩,
      ⟨.source, .image, [.text "run conclusion"], [``lcb_sourceImage]⟩]
   | .llvm =>
-    [⟨.modules, .linkInputs, [.llvmModuleWellFormed, .llvmObject, .linkInputs].map Premises.ref,
-       [``llvm_modules_linkInputs]⟩,
-     ⟨.linkInputs, .image, [.linker, .decoder, .loader, .runtime, .trapRendering].map Premises.ref,
-       [``linkInputs_image_launch, ``linkInputs_image_run]⟩,
-     ⟨.source, .image, [.text "ISS-0156", Premises.ref .llvmModuleSemantics, Premises.ref .osLiveness],
-       [``llvm_sourceImage]⟩]
+    [⟨.modules, .linkInputs, [], [``llvm_modules_linkInputs]⟩,
+     ⟨.linkInputs, .image, [], [``linkInputs_image_launch, ``linkInputs_image_run]⟩,
+     ⟨.source, .image, [.text "ISS-0156"], [``llvm_sourceImage]⟩]
 
 /-! ## The claim -/
 

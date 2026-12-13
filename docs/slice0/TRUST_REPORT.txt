@@ -24,11 +24,11 @@ Also proved (18 theorems in all, appendix A): run_refines, registered_realizes_l
   unsupported_refusal_primary, not_forbids_of_ok, decode_agrees, run_agree, fragment_agrees.
 
 TRUSTED BASE (appendix B to D)
-- The Lean kernel (`P_lean_kernel`). Independent re-checks, x86-64: leanchecker: ConcreteSpec,
-  ConcreteSpecEvidence (every landing); con-leche and nanoda: ConcreteSpec, ConcreteSpecEvidence
-  (every landing); con-leche and nanoda: Concrete (merge queue and main, not PRs); x86-64 and
-  aarch64: leanchecker, lean4lean, con-leche, nanoda, comparator: `Concrete.FinalRoots` (main
-  pushes, matching PRs; gates no landing); nothing re-checks ConcreteChecks.
+- The Lean kernel. Independent re-checks, x86-64: leanchecker: ConcreteSpec, ConcreteSpecEvidence
+  (every landing); con-leche and nanoda: ConcreteSpec, ConcreteSpecEvidence (every landing);
+  con-leche and nanoda: Concrete (merge queue and main, not PRs); x86-64 and aarch64: leanchecker,
+  lean4lean, con-leche, nanoda, comparator: `Concrete.FinalRoots` (main pushes, matching PRs; gates
+  no landing); nothing re-checks ConcreteChecks.
 - 29 catalog premises (9 implementation, 8 toolchain, 12 environment); 23 open from the end theorem
   to a running LCB image (`Concrete.Premises.composed`): P_lcb_native, P_lcb_compatibility,
   P_lcb_runtime_lowering, P_assembler, P_link_inputs, P_linker, P_image_decode, P_loader, P_rt,
@@ -44,7 +44,7 @@ TESTED ONLY (tests, never proofs; appendix E)
 - R-0757: 41 compiler mutants, measured in round 8; 1 survivor (V6); on demand.
 - R-0758: the semantics equality is not proved; its accepted-file part is tested; every landing.
 - R-0760: seeded, bounded byte fuzzing of the native front end against the Lean one; every landing.
-- R-0746: the ISA model against aarch64-linux hardware (P_isa_aarch64); every landing.
+- R-0746: the vendored ISA model against aarch64-linux hardware; every landing.
 - R-0761: toolchains rebuilt from source on two hosts; not on main yet.
 
 NEITHER PROVED NOR TESTED (appendix F)
