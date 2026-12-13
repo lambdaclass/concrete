@@ -249,8 +249,8 @@ outside any Nix build, from a clean checkout; it evaluates the flake at the chec
     taken by `record`'s own collector (`treeDigests`) would agree with whatever that collector
     wrote: a collector that skips a file skips it on both sides. So what a tree holds comes from
     Nix. `compare` runs `nix-store --dump` on every compared store output its own store holds and
-    reads that NAR with a separate reader (`Nar.entries`, which does not call `treeDigests`; the two share only the SHA-256, which
-    the NAR hash check covers for store outputs).
+    reads that NAR with a separate reader (`Nar.entries`, which does not call `treeDigests`; the
+    two share only the SHA-256, which the NAR hash check covers for store outputs).
     The reader lists each regular file with the SHA-256 of the contents the NAR holds and each
     symbolic link with its target. The NAR hash is computed from the same bytes, so the listing is
     the one the recorded NAR hash names. `compare` also runs each such package's `bin/concrete` on
