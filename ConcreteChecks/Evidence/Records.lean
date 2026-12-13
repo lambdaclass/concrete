@@ -5,7 +5,8 @@ import ConcreteChecks.Evidence.Replay.Fixtures
 
 The kernel reads a receipt file and a refusal-certificate file back from their canonical
 encodings, and refuses a wrong magic, a trailing byte, a truncation, a component digest of the
-wrong width and a refusal whose path location breaks its invariant. The claim is the one the
+wrong width, a refusal whose path location breaks its invariant, and format `4`'s encodings of a
+boolean manifest value and a `max-stack-bytes` value refusal. The claim is the one the
 CLI's registration records (`Driver.cliClaims`) and the profile the production profile; every
 digest is a 32-byte fixture (`ConcreteChecks.Evidence.fixture`) and the other payloads are
 fixture bytes, so these controls test the format, not a build's binding (the producers' records are
@@ -94,5 +95,35 @@ example : (Canonical.codec Obligation).read (Canonical.encode (Sum.inl 8 : Nat �
 -- A path refusal whose location has its offset past its stop is refused.
 example : (Canonical.codec (ConcreteSpec.Core.SourcePath.Location 4)).read
     (Canonical.encode ((1, 2, 3) : Nat × Nat × Nat)) = none := by decide +kernel
+
+/-! ## Format `4`'s manifest values and schema refusals
+
+Format `4` (`Records.format` before `5`) wrote a manifest value as an integer, a string, or the
+index of a kind in `[float, boolean, offsetDateTime, localDateTime, localDate, localTime, array,
+inlineTable]` (a boolean without its value), and a schema refusal as an unknown item or a value
+refusal of the pin, the SSA work limit or `max-stack-bytes` (no clause-value refusal). Format `5`'s
+decoder refuses format `4`'s encoding of a boolean value and of a `max-stack-bytes` float refusal,
+and decodes its own encodings of the same values; format `4`'s refusal encoding differs from format
+`5`'s. A record of format `4` is refused by its number too (`ConcreteChecks.Evidence.ReplayRefusal`). -/
+
+open ConcreteSpec.Project.Manifest in
+/-- Format `4`'s layout of a manifest value. -/
+private abbrev FormatFourValue := Int ⊕ String ⊕ Nat
+
+open ConcreteSpec.Project.Manifest in
+/-- Format `4`'s layout of a schema refusal. -/
+private abbrev FormatFourSchemaError :=
+  (Item × ByteSpan) ⊕ (FormatFourValue × ByteSpan) ⊕ (FormatFourValue × ByteSpan) ⊕ (FormatFourValue × ByteSpan)
+
+open ConcreteSpec.Project.Manifest in
+example : (Canonical.codec Value).read (Canonical.encode (.inr (.inr 1) : FormatFourValue)) = none ∧
+    (Canonical.codec Value).read (Canonical.encode (Value.boolean true)) = some (.boolean true) ∧
+    (Canonical.codec SchemaError).read
+      (Canonical.encode (.inr (.inr (.inr (.inr (.inr 0), ⟨25, 28⟩))) : FormatFourSchemaError)) = none ∧
+    (Canonical.codec SchemaError).read (Canonical.encode (SchemaError.maxStackBytes .float ⟨25, 28⟩)) =
+      some (.maxStackBytes .float ⟨25, 28⟩) ∧
+    Canonical.encode (.inr (.inr (.inr (.inr (.inr 0), ⟨25, 28⟩))) : FormatFourSchemaError) ≠
+      Canonical.encode (SchemaError.maxStackBytes .float ⟨25, 28⟩) := by
+  decide +kernel
 
 end ConcreteChecks.Evidence.Records

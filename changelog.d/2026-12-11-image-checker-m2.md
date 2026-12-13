@@ -96,7 +96,7 @@ acceptance, that the file decodes to that receipt and the selected validated rec
 (`Receipt.imageEvidence`, which accepts only the digest of the certificate the image's bytes
 determine and `check` accepts). The evidence bytes are the certificate's `Repr` rendering, and the
 receipt's compiler and specification identities are fixed placeholder bytes, not yet the build's
-(neither is the production route). The evidence record format is now 5: it records the
+(neither is the production route). The evidence record format is now 6 (after the merge with format 5, the boolean manifest value and clause-value refusal): it records the
 `stackProvision` and `processFidelity` premises. Every conjunct but the replay holds for every accepted trace
 (`Receipt.checks_iff_replay`). The opcode census issues and checks the receipts of the native
 runner's real accepted builds under the pinned aarch64-linux policy: it accepts the builds of

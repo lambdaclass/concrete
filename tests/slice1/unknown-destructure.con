@@ -1,4 +1,0 @@
-fn main() -> u8 {
-  let S {} = S {};
-  return 0;
-}

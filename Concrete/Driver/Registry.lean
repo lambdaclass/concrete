@@ -81,8 +81,10 @@ def ssaWorkOf (settings : ConcreteSpec.Project.Manifest.Settings) : Nat :=
   settings.ssaWorkTicks.getD productionSSAWork
 
 /-- An omitted key and the explicit default give the same effective limit. -/
-theorem ssaWorkOf_default (pin : Option ConcreteSpec.Project.Manifest.Pin) (stack : Option Nat) :
-    ssaWorkOf ⟨pin, none, stack⟩ = ssaWorkOf ⟨pin, some productionSSAWork, stack⟩ := rfl
+theorem ssaWorkOf_default (pin : Option ConcreteSpec.Project.Manifest.Pin) (stack : Option Nat)
+    (clauses : List ConcreteSpec.Project.Clause) :
+    ssaWorkOf ⟨pin, none, stack, clauses⟩ = ssaWorkOf ⟨pin, some productionSSAWork, stack, clauses⟩ :=
+  rfl
 
 -- Realize the equation lemma here, its owner (`ConcreteChecks.Certificate` evaluates it in the kernel).
 #guard_msgs (drop info) in #print axioms ssaWorkOf.eq_1
@@ -106,9 +108,9 @@ def imageStackBytesOf (settings : ConcreteSpec.Project.Manifest.Settings) : Nat 
 /-- An omitted `policy.max-stack-bytes` key and the explicit 8 MiB default give the same effective
 stack budget. -/
 theorem imageStackBytesOf_default (pin : Option ConcreteSpec.Project.Manifest.Pin)
-    (ticks : Option Nat) :
-    imageStackBytesOf ⟨pin, ticks, none⟩ =
-      imageStackBytesOf ⟨pin, ticks, some productionImageStackBytes⟩ := rfl
+    (ticks : Option Nat) (clauses : List ConcreteSpec.Project.Clause) :
+    imageStackBytesOf ⟨pin, ticks, none, clauses⟩ =
+      imageStackBytesOf ⟨pin, ticks, some productionImageStackBytes, clauses⟩ := rfl
 
 -- Realize the equation lemma here, its owner (`ConcreteChecks.Certificate` evaluates it in the kernel).
 #guard_msgs (drop info) in #print axioms imageStackBytesOf.eq_1

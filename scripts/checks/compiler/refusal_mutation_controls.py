@@ -1,5 +1,6 @@
-"""Qualify the pipeline audit, the independent unreachable-statement fixture and the backend
-policy revision controls against mutated specification and interface modules.
+"""Qualify the pipeline audit, the independent unreachable-statement fixture, the backend
+policy revision controls and slice 1's mutation-control waivers against mutated specification,
+interface and control modules.
 
 Run with `lake env python3 -B` after building the workspace, under the mutation-controls gate's
 time and memory bounds (scripts/checks/compiler/mutation_controls.sh). Each mutant rebuilds the mutated
@@ -17,9 +18,14 @@ every run of the same tree. CI runs every shard of one N in its own job (`.githu
 lean_action_ci.yml`, "Mutation controls (Lean, shard K of N)"), so no variant is dropped.
 """
 
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import os
 from pathlib import Path
 import re
 import sys
+import tempfile
+import threading
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 from mutant_build import (HarnessError, Measurement, Variant, build_variants, configure, errors,  # noqa: E402
@@ -29,6 +35,11 @@ from mutant_build import (HarnessError, Measurement, Variant, build_variants, co
 # (mutant_build.configure: the largest is the declared peak, the most threads the thread cap).
 MEASUREMENTS = [
     Measurement(1638, 1, "x86-64 Linux, CI run 46934101647"),
+    Measurement(1818, 1, "x86-64 Linux, CI run 48915650431 (refusal shard 1 of 2)"),
+    # The waiver judge (`lean --run waiver_kill.lean`) holds the Lean elaborator's modules beside
+    # the control's imports.
+    Measurement(2543, 1, "x86-64 Linux, local run 2026-12-12 of waiver_cases (round 9 judge, isolated "
+                         "negations and records)"),
 ]
 
 
@@ -637,6 +648,393 @@ def validation_cases():
     ]
 
 
+# The waiver judge: it elaborates a control file and decides each targeted control from the
+# environment (its header gives the rule). Exit 0: every target refuted, everything else clean;
+# 3: some target not refuted or something else failing; anything else: the judge could not read
+# its input.
+JUDGE = Path("scripts/checks/compiler/waiver_kill.lean")
+
+
+def judged(path, env, options, theorems, record=None, reference=None, restated=()):
+    """The waiver judge's run on the Lean file `path` under `options`, targeting `theorems`; with
+    `record`, writing the accepted file's constants and the command adding each there; with
+    `reference`, comparing the file with that record command by command, the targets `restated`
+    being those whose statement the file changes on purpose."""
+    flags = [*(["--record", record] if record else []), *(["--reference", reference] if reference else []),
+             *(flag for name in sorted(restated) for flag in ("--restated", name))]
+    return run_lean(["--run", JUDGE, path, *flags, *options, "--", *sorted(theorems)], env)
+
+
+def publish(path, write):
+    """Create `path` atomically with what `write(temporary)` puts in a fresh file beside it: the file
+    is linked into place, never replacing one. An existing `path` with the same bytes is kept; one
+    with other bytes is a harness error."""
+    descriptor, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    os.close(descriptor)
+    temporary = Path(name)
+    try:
+        write(temporary)
+        try:
+            os.link(temporary, path)
+        except FileExistsError:
+            if path.read_bytes() != temporary.read_bytes():
+                raise HarnessError(f"{path}: a different file is already there") from None
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+class Records:
+    """Files made once per key and shared by concurrent observers. A key's files are named by a
+    digest of the key alone (`paths`), never by the store's state, so two keys never share a file
+    whatever the schedule; each file is written by `publish`, in a temporary directory the store
+    holds while it lives. `make(key, paths)` writes the key's files and returns its result."""
+
+    def __init__(self, make):
+        self.temporary, self.make = tempfile.TemporaryDirectory(), make
+        self.directory = Path(self.temporary.name)
+        self.lock, self.entries = threading.Lock(), {}
+
+    def paths(self, key, stem):
+        """The (record, source) file paths of `key` (a (control path, text or None) pair)."""
+        control, text = key
+        encoded = f"{control}\0" + ("\0" if text is None else "\1" + text)
+        name = f"{stem}-{hashlib.sha256(encoded.encode()).hexdigest()}"
+        return self.directory / f"{name}.record", self.directory / f"{name}.lean"
+
+    def get(self, key, stem):
+        """The entry of `key` ({"result", "path"}), made by the first lookup; later lookups wait for it."""
+        with self.lock:
+            entry = self.entries.setdefault(key, {"lock": threading.Lock()})
+        with entry["lock"]:
+            if "result" not in entry:
+                record, source = self.paths(key, stem)
+                entry["result"], entry["path"] = self.make(key, (record, source)), record
+        return entry
+
+
+def records_control():
+    """The record store's control: lookups of two keys running at once, each key's maker waiting
+    for the other's, write each key's bytes to its own file; a key's paths do not change once
+    another key is inserted (the round-10 review's schedule, where a path derived from the store's
+    size gave a second lookup of one key the other's file); publishing other bytes over a file is
+    refused."""
+    both = threading.Barrier(2, timeout=60)
+
+    def make(key, paths):
+        both.wait()
+        publish(paths[0], lambda path: path.write_text(repr(key)))
+        return key
+
+    store = Records(make)
+    try:
+        keys = [(Path("Control.lean"), None), (Path("Control.lean"), "text")]
+        before = [store.paths(key, "Control") for key in keys]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            entries = list(pool.map(lambda key: store.get(key, "Control"), keys))
+        entries += [store.get(key, "Control") for key in keys]
+        if ([store.paths(key, "Control") for key in keys] != before or before[0] == before[1]
+                or [entry["path"] for entry in entries] != [paths[0] for paths in before] * 2
+                or [entry["path"].read_text() for entry in entries] != [repr(key) for key in keys] * 2):
+            raise HarnessError("records control: two keys' records share or change a file")
+        try:
+            publish(entries[0]["path"], lambda path: path.write_text("other"))
+        except HarnessError:
+            pass
+        else:
+            raise HarnessError("records control: a different record replaced an existing one")
+        publish(entries[0]["path"], lambda path: path.write_text(repr(keys[0])))
+    finally:
+        store.temporary.cleanup()
+    print("ok   records control: concurrent keys keep their own record files", flush=True)
+
+
+# Files the judge must not count as kills, each with what it targets and exactly the reasons it
+# prints. A proposition Lean proves by induction, which `decide +kernel` fails to check at this
+# depth with the kernel's application mismatch: its negation fails the same way. A true
+# conclusion, `:=` and `by` on separate lines, whose proof reads the definition the mutant changed:
+# the proof fails, and so does the same proof of the negation; a rewrite of the proof's `have`
+# instead of the conclusion would prove it. A refuted target followed by an untargeted proof that
+# ordinary Lean rejects (the round-8 review's reproducer): elaborated in the file's own state, the
+# target's negation let `exact?` close the later proof; isolated, it does not.
+TRUE_BUT_UNDECIDED = """opaque chosen : {b : Bool // b = true} := ⟨true, rfl⟩
+
+def relay : Nat → Bool
+  | 0 => chosen.val
+  | n + 1 => relay n
+
+theorem relay_true (n : Nat) : relay n = true := by
+  induction n with
+  | zero => exact chosen.property
+  | succ _ ih => exact ih
+
+theorem relay_deep : relay 100000 = true := by decide +kernel
+"""
+PROOF_READS_MUTANT = """def observed : Bool := OBSERVED
+
+theorem excluded_middle :
+    (observed || !observed) = true
+    := by
+  have h : observed = true := by decide
+  decide
+"""
+NEGATION_LEAKS = """opaque actual (flag : Bool) : {v : Bool // v = flag} := ⟨flag, rfl⟩
+def observed : Bool := false
+
+theorem target : (actual observed).val = true := by exact (actual observed).property
+
+theorem other : ((actual observed).val || !(actual observed).val) = true := by
+  first
+  | have h : (actual observed).val = false := by exact?
+    simp [h]
+  | have _ : observed = true := by rfl
+    simp
+"""
+NOT_KILLS = [
+    ("true proposition whose decide +kernel fails", TRUE_BUT_UNDECIDED, {"relay_deep"},
+     {"relay_deep: its negation reports an error"}),
+    ("true conclusion whose proof reads the mutated definition",
+     PROOF_READS_MUTANT.replace("OBSERVED", "false"), {"excluded_middle"},
+     {"excluded_middle: its negation reports an error"}),
+    ("refuted target before a broken untargeted proof", NEGATION_LEAKS, {"target"},
+     {"the command at line 6, not a targeted control, reports an error",
+      "other depends on [propext, sorryAx]"}),
+]
+# The second file's unmutated twin: the judge accepts it.
+NOT_KILL_TWINS = [("true conclusion whose proof reads the definition, unmutated",
+                   PROOF_READS_MUTANT.replace("OBSERVED", "true"))]
+
+# Files judged against the judge's record of an unmutated file: each with that file, what it
+# targets, the targets it restates (`--restated`) and exactly the reasons it prints (none: accepted).
+# The round-9 review's two reproducers. A statement whose elaboration reads whether the twin exists:
+# the control fails as written for `true = true` while its proof proves `false = false`; judged
+# against the statement elaborated after its twin, that proof counted as a kill. A target and an
+# untargeted theorem under its name, each declared by its own command, the second deleted: owned by
+# name prefix, the deletion went unnoticed. The deletion's twin keeps the untargeted theorem and is
+# accepted, and without `--restated` the same file is refused for its changed statement.
+# The round-10 review's reproducer: an untargeted theorem whose name starts with `_` replaced by a
+# `where` declaration of the target with another type; judged generated by its name, it went
+# unchecked. A target's own `where` declaration changed, and an untargeted definition moved into
+# another command (a `mutual` block), are refused too: a written declaration outside a targeted
+# theorem cannot change or move.
+READS_TWIN = """import Lean.Elab.Frontend
+open Lean Elab Term
+
+elab "subject" : term => do
+  let twin := Name.str (Name.mkSimple "target") "negation"
+  let ofTwin := (← getDeclName?) == some twin || (← getEnv).contains twin
+  return mkConst (if ofTwin then Name.str (Name.mkSimple "Bool") "false" else Name.str (Name.mkSimple "Bool") "true")
+
+theorem target : subject = true := by PROOF
+"""
+UNDER_TARGET = """theorem target : STATEMENT = true := by decide
+
+theorem target.unrelated : True := trivial
+"""
+INTO_WHERE = """theorem target : true = true := by decide
+theorem target._unrelated : True := trivial
+"""
+WHERE = """theorem target : STATEMENT = true := by decide
+where
+  _helper : HELPER
+"""
+# A file's own option: `sorry` is a warning, not an error, so neither the targeted command's
+# `where` declaration nor its twin's reports one, and only the axiom audit can refuse it.
+WARNINGS = "set_option warningAsError false\n"
+MOVED = """def first : Nat := 1
+def second : Nat := 2
+theorem target : STATEMENT = true := by decide
+"""
+RECORDED = [
+    ("proof of another proposition than the statement", READS_TWIN.replace("PROOF", "rfl"),
+     READS_TWIN.replace("PROOF", "exact (rfl : false = false)"), {"target"}, set(),
+     {"target: its negation's type is not `P = false` for its statement's `P`"}),
+    ("untargeted theorem under a target's name deleted", UNDER_TARGET.replace("STATEMENT", "true"),
+     UNDER_TARGET.replace("STATEMENT", "false").replace("\ntheorem target.unrelated : True := trivial\n", ""),
+     {"target"}, {"target"}, {"target.unrelated of the reference is missing"}),
+    ("untargeted theorem under a target's name kept", UNDER_TARGET.replace("STATEMENT", "true"),
+     UNDER_TARGET.replace("STATEMENT", "false"), {"target"}, {"target"}, None),
+    ("target's statement changed without --restated", UNDER_TARGET.replace("STATEMENT", "true"),
+     UNDER_TARGET.replace("STATEMENT", "false"), {"target"}, set(),
+     {"target: its statement is not the reference's"}),
+    ("untargeted theorem moved into the target's where with another type", INTO_WHERE,
+     "theorem target : false = true := by decide\nwhere\n  _unrelated : False → False := id\n",
+     {"target"}, {"target"},
+     {"target._unrelated does not elaborate as in the reference",
+      "target._unrelated is added by another command than in the reference"}),
+    ("target's where declaration changed",
+     WHERE.replace("STATEMENT", "true").replace("HELPER", "True := trivial"),
+     WHERE.replace("STATEMENT", "false").replace("HELPER", "False → False := id"),
+     {"target"}, {"target"}, {"target._helper does not elaborate as in the reference"}),
+    ("target's where declaration kept",
+     WHERE.replace("STATEMENT", "true").replace("HELPER", "True := trivial"),
+     WHERE.replace("STATEMENT", "false").replace("HELPER", "True := trivial"),
+     {"target"}, {"target"}, None),
+    ("target's where declaration proved by sorry (the round-11 review's reproducer)",
+     WARNINGS + WHERE.replace("STATEMENT", "true").replace("HELPER", "True := trivial"),
+     WARNINGS + WHERE.replace("STATEMENT", "false").replace("HELPER", "True := by sorry"),
+     {"target"}, {"target"}, {"target._helper depends on [sorryAx]"}),
+    ("untargeted definition moved into another command", MOVED.replace("STATEMENT", "true"),
+     "mutual\n" + MOVED.replace("STATEMENT", "false").replace("theorem", "end\ntheorem"),
+     {"target"}, {"target"}, {"second is added by another command than in the reference"}),
+]
+
+
+def waiver_cases():
+    """Slice 1's mutation-control waivers (R-0499): removing only one waived effect or comparison
+    of an instrumented checker refutes exactly the controls that target it, and the unmutated
+    controls pass. The judge (`JUDGE`) decides a kill from the elaborated environment: each
+    targeted control `P = true` fails as written and its twin, the same proof of `P = false`
+    elaborated in isolation from the rest of the file, is an axiom-clean theorem whose type is that
+    negation of the same `P`, the one elaborated before the control's command; no other command
+    reports an error, every other declaration is axiom-clean, and the file matches, command by
+    command, the judge's record of the unmutated control file against the unmutated workspace (a
+    target's statement included, unless the probe restates it). The manifest controls read their
+    fixtures from the suite by id: a key naming no case refutes exactly the control that reads it.
+    The files of `NOT_KILLS` are not counted as kills, and those of `RECORDED`, judged against the
+    record of their unmutated file, are refused, each for exactly its listed reasons (or accepted,
+    those without reasons)."""
+    manifest = Path("ConcreteChecks/Conformance/ManifestWaiver.lean")
+    manifest_controls = Path("ConcreteChecks/Conformance/Slice1ManifestMutations.lean")
+    source = Path("ConcreteChecks/StageInterfaces/Frontend/Slice1Waiver.lean")
+    source_controls = Path("ConcreteChecks/StageInterfaces/Frontend/Slice1Mutations.lean")
+    mutants = [
+        ("manifest pin-gate waiver removed", manifest,
+         "def gateW (w : Option Refusal) (r : Refusal) : Stop :=\n"
+         "  if waives w r then .unselected else .refused r",
+         "def gateW (_ : Option Refusal) (r : Refusal) : Stop :=\n  .refused r",
+         manifest_controls, {"missing_pin_not_isolated", "unsupported_pin_not_isolated"}),
+        ("manifest pin value waiver removed", manifest,
+         "(waivable w ((pin? doc).mapError .schema) none)",
+         "(waivable none ((pin? doc).mapError .schema) none)",
+         manifest_controls, {"noncanonical_pin_not_isolated"}),
+        ("read waiver operand-slot comparison removed", source,
+         "  | .read p s x c, position, slot, cause, y => p == position && s == slot && c == cause && x == y",
+         "  | .read p _ x c, position, _, cause, y => p == position && c == cause && x == y",
+         source_controls, {"read_waiver_compares_slot"}),
+    ]
+    # Edits of a control itself, checked as a copy in the variant's directory against the
+    # unchanged workspace, with the control's own options; each with the targets whose statement
+    # it changes (`--restated`).
+    probes = [
+        ("missing-pin control reads a nonexistent case", manifest_controls,
+         '(match waivedOnce "missing-pin" with', '(match waivedOnce "missing-pin-absent" with',
+         {"missing_pin_not_isolated"}, {"missing_pin_not_isolated"}),
+    ]
+    # Edits of an untargeted declaration that still elaborate without error: only the comparison
+    # with the unmutated record refuses them, each for exactly its reason.
+    namespace = "ConcreteChecks.Conformance.Slice1ManifestMutations"
+    statement = ("/-- The suite's slice 1 schema is the 0.1 schema at the stage that admits every "
+                 "policy key. -/\n"
+                 "theorem decodeManifest_eq (text : String) :\n"
+                 "    decodeManifest text = decodeWith (schemaV0_1At PolicyKey.all) text := rfl\n")
+    drifts = [
+        ("untargeted statement changed", statement,
+         statement.replace("decodeManifest text = decodeWith (schemaV0_1At PolicyKey.all) text",
+                           "decodeWith (schemaV0_1At PolicyKey.all) text = decodeManifest text"),
+         {f"{namespace}.decodeManifest_eq does not elaborate as in the reference"}),
+        ("untargeted declaration removed", statement, "",
+         {f"{namespace}.decodeManifest_eq of the reference is missing"}),
+    ]
+    def make(key, paths):
+        """The judge's record of the key's control (or of its file text, under the control's
+        options) against the unmutated workspace (the process's LEAN_PATH); a harness error unless
+        the judge accepts it."""
+        (control, text), (path, source) = key, paths
+        if text is None:
+            source = control
+        else:
+            publish(source, lambda temporary: temporary.write_text(text))
+        outcome = []
+
+        def write(temporary):
+            outcome.append(judged(source, None, observer_options(control), set(), record=temporary))
+            if outcome[0].returncode != 0:
+                raise HarnessError(f"{control}: the judge did not record the unmutated control "
+                                   f"(exit {outcome[0].returncode})\n{outcome[0].stdout}{outcome[0].stderr}")
+        publish(path, write)
+        return outcome[0]
+
+    records = Records(make)
+
+    def record(control, text=None):
+        """The judge's record of `control` (or of the file `text`), made once per (control, text)."""
+        return records.get((control, text), control.stem)
+
+    def judge(result, label, theorems):
+        if result.returncode != 0:
+            raise SystemExit(f"{label}: the judge did not refute exactly {sorted(theorems)} with the "
+                             f"other controls clean (exit {result.returncode})\n"
+                             f"{result.stdout}{result.stderr}")
+        verdict = f"refuted by exactly {', '.join(sorted(theorems))}" if theorems else "accepted"
+        print(f"ok   {label}: {verdict}", flush=True)
+
+    def judge_reasons(result, label, reasons, verdict):
+        prefix = "waiver_kill: not refuted: "
+        found = {line[len(prefix):] for line in result.stdout.splitlines() if line.startswith(prefix)}
+        if result.returncode != 3 or found != reasons:
+            raise SystemExit(f"{label}: expected exit 3 for exactly {sorted(reasons)}, got exit "
+                             f"{result.returncode} for {sorted(found)}\n{result.stdout}{result.stderr}")
+        print(f"ok   {label}: {verdict}", flush=True)
+
+    def observe(path, text, options, theorems, reference, restated):
+        def run(v):
+            target = path
+            if text is not None:
+                target = v.directory / f"{path.stem}Probe.lean"
+                target.write_text(text)
+            return judged(target, v.env, options, theorems,
+                          reference=record(*reference)["path"] if reference else None, restated=restated)
+        return run
+
+    def case(label, control, text, theorems, changes=None, judgement=None, reference=None, restated=()):
+        """`reference`: the (control, text) pair whose record the run is compared with."""
+        return Case(Variant(label, [control], changes or {}, module_graph([control])),
+                    built(observe(control, text, observer_options(control), theorems, reference, restated)),
+                    judgement or (lambda result: judge(result, label, theorems)))
+
+    # The unmutated controls: the judge's record of each, which it accepts.
+    cases = [Case(Variant(f"waiver controls pristine ({control.stem})", [control], {},
+                          module_graph([control])),
+                  built(lambda v, control=control: record(control)["result"]),
+                  lambda result, label=f"waiver controls pristine ({control.stem})":
+                      judge(result, label, set()))
+             for control in (manifest_controls, source_controls)]
+    for label, changed, old, new, control, theorems in mutants:
+        text = changed.read_text()
+        if text.count(old) != 1:
+            raise HarnessError(f"{changed}: expected one occurrence of {old!r}")
+        cases.append(case(label, control, None, theorems, {changed: text.replace(old, new)},
+                          reference=(control, None)))
+    for label, control, old, new, theorems, restated in probes:
+        text = control.read_text()
+        if text.count(old) != 1:
+            raise HarnessError(f"{control}: expected one occurrence of {old!r}")
+        cases.append(case(label, control, text.replace(old, new), theorems, reference=(control, None),
+                          restated=restated))
+    text = manifest_controls.read_text()
+    for label, old, new, reasons in drifts:
+        if text.count(old) != 1:
+            raise HarnessError(f"{manifest_controls}: expected one occurrence of {old!r}")
+        cases.append(case(label, manifest_controls, text.replace(old, new), set(),
+                          reference=(manifest_controls, None),
+                          judgement=lambda result, label=label, reasons=reasons:
+                              judge_reasons(result, label, reasons, "refused by the record")))
+    # The judge's own controls, against the unchanged workspace.
+    for label, text in NOT_KILL_TWINS:
+        cases.append(case(label, manifest_controls, text, set()))
+    for label, text, theorems, reasons in NOT_KILLS:
+        cases.append(case(label, manifest_controls, text, theorems,
+                          judgement=lambda result, label=label, reasons=reasons:
+                              judge_reasons(result, label, reasons, "not counted as a kill")))
+    for label, base, text, theorems, restated, reasons in RECORDED:
+        cases.append(case(label, manifest_controls, text, theorems, reference=(manifest_controls, base),
+                          restated=restated,
+                          judgement=None if reasons is None else
+                              lambda result, label=label, reasons=reasons:
+                                  judge_reasons(result, label, reasons, "refused against its record")))
+    return cases
+
+
 def shards(cases, count):
     """`count` lists that partition `cases`, each in the cases' order. Each case's weight is its
     variant's planned module builds; the heaviest case not yet placed goes to the lightest shard
@@ -665,12 +1063,13 @@ def shard_argument(arguments):
 
 def main():
     configure(MEASUREMENTS)
+    records_control()
     index, count, arguments = shard_argument(sys.argv[1:])
     audits = [Path(path).resolve() for path in arguments] + [AUDIT.resolve()]
     cases = [
         *audit_cases(audits), *unreachable_cases(), *backend_policy_cases(),
         *stage_failure_cases(), *stage_success_cases(), *build_ssa_reachability_cases(),
-        *residual_add_injectivity_cases(), *work_limit_cases(), *validation_cases(),
+        *residual_add_injectivity_cases(), *work_limit_cases(), *validation_cases(), *waiver_cases(),
     ]
     observers = {case.variant.label: case.observe for case in cases}
     if len(observers) != len(cases):

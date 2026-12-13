@@ -74,9 +74,9 @@ example : (validateRule ⟨``Manifest.DepthAccepted, 3⟩).isSome ∧
 example : ⟨``Slice0Rules.AdmittedProduction, 2⟩ ∈ retiredRuleIds ∧
     ⟨``Manifest.DepthAccepted, 1⟩ ∈ retiredRuleIds ∧
     ⟨``Manifest.DepthAccepted, 2⟩ ∈ retiredRuleIds := by decide
--- The schema rule's accepted paths changed with the language-rules pin (2026-12-06), judged
--- arrays of tables from revision 3, and admitted `[policy]` / `policy.max-stack-bytes` from
--- revision 4 (Amendment 2026-12-06).
+-- The schema rule's accepted paths changed with the language-rules pin (2026-12-06), it judges
+-- arrays of tables from revision 3, and from revision 4 (Amendment 2026-12-06) it knows the staged
+-- policy table: `policy.max-stack-bytes` at the compiler's stage, every key at slice 1's.
 example : (validateRule ⟨``Manifest.SchemaItemKnown, 4⟩).isSome ∧
     (validateRule ⟨``Manifest.SchemaItemKnown, 3⟩).isNone ∧
     (validateRule ⟨``Manifest.SchemaItemKnown, 2⟩).isNone ∧
@@ -95,10 +95,33 @@ example : (validateRule ⟨``Manifest.SyntaxAccepted, 3⟩).isSome ∧
     (validateRule ⟨``Manifest.SyntaxAccepted, 1⟩).isNone ∧
     ⟨``Manifest.SyntaxAccepted, 1⟩ ∈ retiredRuleIds ∧
     ⟨``Manifest.SyntaxAccepted, 2⟩ ∈ retiredRuleIds := by decide
+-- The pin selects the whole manifest schema, so per-table schema revisions are retired without a
+-- successor (converged pin design, item 2).
+example : (validateRule ⟨`ConcreteSpec.Project.TableVersionsAccepted, 1⟩).isNone ∧
+    ⟨`ConcreteSpec.Project.TableVersionsAccepted, 1⟩ ∈ retiredRuleIds ∧
+    (referenceRule `ConcreteSpec.Project.TableVersionsAccepted).isNone := by decide
 
 -- A literal-range or generic admission example cannot stand in for OWN-5.
 example : ((rulesForSlice ⟨0⟩).getD []).any
     (fun rule => rule.val.name == `ConcreteSpec.Core.Slice0Rules.LocalsUsed) = true := by decide
+
+-- Slice 1's additions, pinned to their literal declaration names and revisions, never compared
+-- against the constant supplying them: dropping or re-revising one fails here. Slice 1's coverage
+-- claim is cumulative, and slice 0's examples alone leave exactly these additions unexercised.
+example :
+    let additions : List RuleId :=
+      [⟨`ConcreteSpec.Core.OwnershipRule.FreshBinder, 1⟩, ⟨`ConcreteSpec.Core.OwnershipRule.FreshPattern, 1⟩,
+       ⟨`ConcreteSpec.Core.OwnershipRule.ReadAllowed, 1⟩, ⟨`ConcreteSpec.Core.OwnershipRule.ReturnDischarged, 1⟩,
+       ⟨`ConcreteSpec.WildcardPermitted, 1⟩, ⟨`ConcreteSpec.AbortReady, 1⟩, ⟨`ConcreteSpec.ProgramPermitted, 1⟩,
+       ⟨`ConcreteSpec.Surface1.StructDeclared, 1⟩, ⟨`ConcreteSpec.Project.LanguagePinAccepted, 1⟩,
+       ⟨`ConcreteSpec.Project.Manifest.LanguageRulesVersionValueAccepted, 1⟩,
+       ⟨`ConcreteSpec.Project.ClauseAccepted, 1⟩,
+       ⟨`ConcreteSpec.Project.Manifest.PolicyClauseValueAccepted, 1⟩,
+       ⟨`ConcreteSpec.Project.Manifest.MaxStackBytesAccepted, 1⟩]
+    slice1Rules = additions ∧
+    ((rulesForSlice ⟨1⟩).getD []).map (·.val) = slice0Rules ++ additions ∧
+    ((missingRules ⟨1⟩ ((rulesForSlice ⟨0⟩).getD [])).getD []).map (·.val) = additions := by
+  decide
 
 private def storageFacts (profile : Profile) (ty : IntTy) : Option (Nat × Nat × ByteOrder) :=
   match query profile (.integer ty) with

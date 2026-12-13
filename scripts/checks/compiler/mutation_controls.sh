@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Mutation controls, by leg: `mutation_controls.sh LEG...` with LEG among
 #   refusal            mutants for stage audits, the unreachable-statement fixture, backend
-#                      policy revisions and typed validator length mismatches
-#                      (refusal_mutation_controls.py); `refusal:K/N` runs only shard K of N of
+#                      policy revisions, typed validator length mismatches and slice 1's
+#                      mutation-control waivers (refusal_mutation_controls.py); `refusal:K/N` runs only shard K of N of
 #                      them (its deterministic partition by planned module builds), so the N
 #                      legs refusal:1/N ... refusal:N/N together run every mutant;
 #   memory-exhaustion  the memory-exhaustion rollback proof (memory_exhaustion_mutation.py);
