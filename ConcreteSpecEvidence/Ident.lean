@@ -1008,7 +1008,7 @@ def sourceAssume : PremiseId :=
 def stackAssumption : PremiseId := ⟨.stack, .package package ⟨⟨"defaultStack"⟩⟩⟩
 def stackRecord : PremiseRecord := ⟨stackAssumption.kind, stackAssumption.scope, specVersion⟩
 def unknownRecord : EncodedPremise := ⟨99, stackAssumption.scope, specVersion⟩
-def futureVersion : SpecVersion := ⟨0, 2⟩
+def futureVersion : SpecVersion := ⟨specVersion.major, specVersion.minor + 1⟩
 def mismatchedRecord : EncodedPremise := ⟨PremiseKind.stack.encode, stackAssumption.scope, futureVersion⟩
 
 /-- Instance (law `ConcreteSpec.Core.EncodedPremise.read_encode`, case `ConcreteSpec.Core.Vacuity.stackRecord`). -/

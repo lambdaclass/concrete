@@ -3064,6 +3064,7 @@ Concrete.Evidence.Refusals.instCanonicalOperandTypeFailure._proof_1
 Concrete.Evidence.Refusals.instCanonicalParserIssue._proof_1	propext
 Concrete.Evidence.Refusals.instCanonicalParserTransition._proof_1	
 Concrete.Evidence.Refusals.instCanonicalPinRefusal._proof_1	
+Concrete.Evidence.Refusals.instCanonicalPolicyKey._proof_1	propext
 Concrete.Evidence.Refusals.instCanonicalRadix._proof_1	propext
 Concrete.Evidence.Refusals.instCanonicalReason._proof_1	
 Concrete.Evidence.Refusals.instCanonicalReason_1._proof_1	propext
@@ -17184,6 +17185,7 @@ _private.Concrete.Refusal.0.Concrete.DiagnosticLocation.policy.inj
 _private.Concrete.Refusal.0.Concrete.DiagnosticLocation.policy.injEq	propext
 _private.Concrete.Refusal.0.Concrete.DiagnosticLocation.policy.sizeOf_spec	
 _private.Concrete.Refusal.0.Concrete.ManifestRefusal.reference._proof_1	Quot.sound propext
+_private.Concrete.Refusal.0.Concrete.ManifestRefusal.reference._proof_10	Quot.sound propext
 _private.Concrete.Refusal.0.Concrete.ManifestRefusal.reference._proof_2	Quot.sound propext
 _private.Concrete.Refusal.0.Concrete.ManifestRefusal.reference._proof_3	Quot.sound propext
 _private.Concrete.Refusal.0.Concrete.ManifestRefusal.reference._proof_4	Quot.sound propext

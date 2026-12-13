@@ -842,21 +842,6 @@ theorem maxStackBytesPolicyUnknownRefused :
   unfold RuleRefused
   decide
 
-def tables : Tables := ⟨some ⟨1, []⟩, some ⟨2, []⟩⟩
-
-theorem versionsAccepted : RuleAccepted TableVersionsAccepted (tables, 1, 2) := by
-  unfold RuleAccepted
-  decide
-
-theorem policyVersionRefused : RuleRefused TableVersionsAccepted (tables, 2, 2) := by
-  unfold RuleRefused
-  decide
-
-theorem assumptionsVersionRefused : RuleRefused TableVersionsAccepted (tables, 1, 1) := by
-  unfold RuleRefused
-  decide
-
-
 theorem sizeAccepted : RuleAccepted Project.Manifest.SizeAccepted 65536 := by
   unfold RuleAccepted
   decide
@@ -987,40 +972,61 @@ theorem syntaxLeapSecondLocalTimeAccepted : RuleAccepted Project.Manifest.Syntax
   cbv <;> decide
 
 theorem schemaItemAccepted : RuleAccepted Project.Manifest.SchemaItemKnown
-    (.key ["language-rules-version"]) := by
+    ([], .key ["language-rules-version"]) := by
   unfold RuleAccepted
   decide
 
-/-- Revision 4: `[policy]` and `policy.max-stack-bytes` are known in version 0.1; other policy
-keys, arrays of tables, and reserved tables such as `[assumptions]` remain unknown. -/
+/-- Revision 4 at the compiler's stage (slice 0's closure): `[policy]` and `policy.max-stack-bytes`
+are known; other policy keys, arrays of tables and reserved tables such as `[assumptions]` remain
+unknown. -/
 theorem schemaPolicyAccepted : RuleAccepted Project.Manifest.SchemaItemKnown
-    (.table ["policy"]) := by
+    ([.maxStackBytes], .table ["policy"]) := by
   unfold RuleAccepted
   decide
 
 theorem schemaMaxStackBytesAccepted : RuleAccepted Project.Manifest.SchemaItemKnown
-    (.key ["policy", "max-stack-bytes"]) := by
+    ([.maxStackBytes], .key ["policy", "max-stack-bytes"]) := by
   unfold RuleAccepted
   decide
 
-theorem schemaItemRefused : RuleRefused Project.Manifest.SchemaItemKnown
-    (.table ["assumptions"]) := by
+/-- A reserved table stays unknown, even at slice 1's stage, which admits every policy key. -/
+theorem schemaReservedRefused : RuleRefused Project.Manifest.SchemaItemKnown
+    (Project.Manifest.PolicyKey.all, .table ["assumptions"]) := by
   unfold RuleRefused
   decide
 
-theorem schemaPolicyKeyRefused : RuleRefused Project.Manifest.SchemaItemKnown
-    (.key ["policy", "no-alloc"]) := by
+/-- At the stage that admits no policy key, the policy table is unknown. -/
+theorem schemaItemRefused : RuleRefused Project.Manifest.SchemaItemKnown
+    ([], .table ["policy"]) := by
   unfold RuleRefused
   decide
 
 /-- Revision 3/4: no array of tables is known to version 0.1, not even at the budgets or policy path. -/
 theorem schemaArrayTableRefused : RuleRefused Project.Manifest.SchemaItemKnown
-    (.arrayTable ["budgets"]) := by
+    ([], .arrayTable ["budgets"]) := by
+  unfold RuleRefused
+  decide
+
+/-- Revision 4: a stage that admits a policy key knows it. -/
+theorem schemaPolicyKeyAccepted : RuleAccepted Project.Manifest.SchemaItemKnown
+    ([.noForeignCalls], .key ["policy", "no-foreign-calls"]) := by
+  unfold RuleAccepted
+  decide
+
+/-- No alias: the snake_case spelling is an unknown key, even where `no-alloc` is admitted. -/
+theorem schemaPolicyAliasRefused : RuleRefused Project.Manifest.SchemaItemKnown
+    ([.noAlloc], .key ["policy", "no_alloc"]) := by
+  unfold RuleRefused
+  decide
+
+/-- A key the stage does not admit is unknown: slice 0's closure stage admits only the budget. -/
+theorem schemaPolicyUnadmittedRefused : RuleRefused Project.Manifest.SchemaItemKnown
+    ([.maxStackBytes], .key ["policy", "no-alloc"]) := by
   unfold RuleRefused
   decide
 
 theorem schemaPolicyArrayTableRefused : RuleRefused Project.Manifest.SchemaItemKnown
-    (.arrayTable ["policy"]) := by
+    ([.maxStackBytes], .arrayTable ["policy"]) := by
   unfold RuleRefused
   decide
 
@@ -1049,6 +1055,17 @@ theorem ssaWorkTicksFloatRefused : RuleRefused Project.Manifest.SSAWorkTicksAcce
   unfold RuleRefused
   decide
 
+theorem policyClauseValueAccepted : RuleAccepted Project.Manifest.PolicyClauseValueAccepted
+    (.boolean false) := by
+  unfold RuleAccepted
+  decide
+
+/-- A clause is a boolean, not the string `"true"`. -/
+theorem policyClauseValueRefused : RuleRefused Project.Manifest.PolicyClauseValueAccepted
+    (.string "true") := by
+  unfold RuleRefused
+  decide
+
 theorem maxStackBytesAccepted : RuleAccepted Project.Manifest.MaxStackBytesAccepted
     (.integer 8388608) := by
   unfold RuleAccepted
@@ -1056,6 +1073,18 @@ theorem maxStackBytesAccepted : RuleAccepted Project.Manifest.MaxStackBytesAccep
 
 theorem maxStackBytesRefused : RuleRefused Project.Manifest.MaxStackBytesAccepted
     (.integer 0) := by
+  unfold RuleRefused
+  decide
+
+/-- The ceiling is accepted. -/
+theorem maxStackBytesCeilingAccepted : RuleAccepted Project.Manifest.MaxStackBytesAccepted
+    (.integer 9223372036854775807) := by
+  unfold RuleAccepted
+  decide
+
+/-- One past the ceiling is refused. -/
+theorem maxStackBytesAboveCeilingRefused : RuleRefused Project.Manifest.MaxStackBytesAccepted
+    (.integer 9223372036854775808) := by
   unfold RuleRefused
   decide
 
@@ -1257,9 +1286,6 @@ def registeredRuleExamples : List RuleExample :=
    ⟨``Project.ClauseAccepted, ``ProjectRegistry.maxStackBytesPolicyAccepted⟩,
    ⟨``Project.ClauseAccepted, ``ProjectRegistry.maxStackBytesPolicyRefused⟩,
    ⟨``Project.ClauseAccepted, ``ProjectRegistry.maxStackBytesPolicyUnknownRefused⟩,
-   ⟨``Project.TableVersionsAccepted, ``ProjectRegistry.versionsAccepted⟩,
-   ⟨``Project.TableVersionsAccepted, ``ProjectRegistry.policyVersionRefused⟩,
-   ⟨``Project.TableVersionsAccepted, ``ProjectRegistry.assumptionsVersionRefused⟩,
    ⟨``Project.Manifest.SizeAccepted, ``ProjectRegistry.sizeAccepted⟩,
    ⟨``Project.Manifest.SizeAccepted, ``ProjectRegistry.sizeRefused⟩,
    ⟨``Project.Manifest.EncodingAccepted, ``ProjectRegistry.encodingAccepted⟩,
@@ -1279,7 +1305,7 @@ def registeredRuleExamples : List RuleExample :=
    ⟨``Project.Manifest.SchemaItemKnown, ``ProjectRegistry.schemaPolicyAccepted⟩,
    ⟨``Project.Manifest.SchemaItemKnown, ``ProjectRegistry.schemaMaxStackBytesAccepted⟩,
    ⟨``Project.Manifest.SchemaItemKnown, ``ProjectRegistry.schemaItemRefused⟩,
-   ⟨``Project.Manifest.SchemaItemKnown, ``ProjectRegistry.schemaPolicyKeyRefused⟩,
+   ⟨``Project.Manifest.SchemaItemKnown, ``ProjectRegistry.schemaReservedRefused⟩,
    ⟨``Project.Manifest.SchemaItemKnown, ``ProjectRegistry.schemaArrayTableRefused⟩,
    ⟨``Project.Manifest.SchemaItemKnown, ``ProjectRegistry.schemaPolicyArrayTableRefused⟩,
    ⟨``Project.Manifest.LanguageRulesVersionValueAccepted, ``ProjectRegistry.languageRulesVersionAccepted⟩,
@@ -1287,8 +1313,15 @@ def registeredRuleExamples : List RuleExample :=
    ⟨``Project.Manifest.SSAWorkTicksAccepted, ``ProjectRegistry.ssaWorkTicksAccepted⟩,
    ⟨``Project.Manifest.SSAWorkTicksAccepted, ``ProjectRegistry.ssaWorkTicksRefused⟩,
    ⟨``Project.Manifest.SSAWorkTicksAccepted, ``ProjectRegistry.ssaWorkTicksFloatRefused⟩,
+   ⟨``Project.Manifest.SchemaItemKnown, ``ProjectRegistry.schemaPolicyKeyAccepted⟩,
+   ⟨``Project.Manifest.SchemaItemKnown, ``ProjectRegistry.schemaPolicyAliasRefused⟩,
+   ⟨``Project.Manifest.SchemaItemKnown, ``ProjectRegistry.schemaPolicyUnadmittedRefused⟩,
+   ⟨``Project.Manifest.PolicyClauseValueAccepted, ``ProjectRegistry.policyClauseValueAccepted⟩,
+   ⟨``Project.Manifest.PolicyClauseValueAccepted, ``ProjectRegistry.policyClauseValueRefused⟩,
    ⟨``Project.Manifest.MaxStackBytesAccepted, ``ProjectRegistry.maxStackBytesAccepted⟩,
    ⟨``Project.Manifest.MaxStackBytesAccepted, ``ProjectRegistry.maxStackBytesRefused⟩,
+   ⟨``Project.Manifest.MaxStackBytesAccepted, ``ProjectRegistry.maxStackBytesCeilingAccepted⟩,
+   ⟨``Project.Manifest.MaxStackBytesAccepted, ``ProjectRegistry.maxStackBytesAboveCeilingRefused⟩,
    ⟨``Project.Manifest.MaxStackBytesAccepted, ``ProjectRegistry.maxStackBytesFloatRefused⟩] ++
   [⟨``Slice0Rules.Lexed, ``Slice0Rules.lexAccepted⟩,
    ⟨``Slice0Rules.Lexed, ``Slice0Rules.lexRefused⟩,
