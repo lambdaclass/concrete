@@ -38,9 +38,10 @@ Where each part comes from:
   paragraph of its docstring; its axioms are collected from its proof term.
 * **Assumed.** Exactly the catalog `Concrete.Premises.all`: each premise's id, trust class, the
   status `Concrete.Premises.assumed` (the report claims no retirement or exemption of a premise, and
-  discharges only through the proved discharge theorems above; check 2 refuses other status words),
-  its catalog statement verbatim, and the docstrings of the declarations it locates and of the
-  structure fields their definitions read.
+  a discharge only as a proved discharge theorem above; check 2 compares the premise section and the
+  summary's item on the catalog line for line with the gate's own texts), its catalog statement
+  verbatim, and the docstrings of the declarations it locates and of the structure fields their
+  definitions read.
 * **Fingerprints.** Every claim, premise, named definition and reported `#guard` carries a
   fingerprint (`fingerprint`): a hash over the cone of declarations its roots reach, each
   declaration's type, its body (function and proposition definitions alike) and its constructors'
@@ -1220,16 +1221,88 @@ def anchorOccurs (body : String) (a : Anchor) (whole : Bool) : Bool :=
     let after := pieces[k + 1]!
     (!code || before.all (· == ' ')) && (!whole || after.isEmpty || after.startsWith "\n")
 
+/-- The header of the appendix's premise section; the section runs to the next header (`C. `). -/
+def premiseHeader : String := "B. ASSUMED: the premise catalog `Concrete/PremiseCatalog.lean`"
+
+/-- The introduction this gate expects of the premise section. The texts below are the gate's, not
+the renderer's (`renderAppendix`, `renderSummary`): check 2 compares each rendered status with them. -/
+def expectedPremiseIntro : List String :=
+  wrap "" "" ("Each premise: id (trust class), assumed, its statement verbatim, what it locates, " ++
+    "and the docstrings of those declarations and of the structure fields their definitions read.")
+
+/-- The entry this gate expects of a premise in the premise section: its id and trust class, its
+fingerprint, `assumed`, then its catalog statement, locations and the docstrings of what they locate,
+verbatim. -/
+def expectedPremiseEntry (mp : MeasuredPremise) : List String :=
+  let p := mp.premise
+  wrap "- " "  " s!"{premiseEntry p} [{mp.fingerprint}], assumed" ++
+    wrap "  " "  " (sentence p.statement) ++
+    wrap "  " "  " s!"Locates: {list (p.locations.map (·.render))}." ++
+    mp.explained.flatMap fun (n, doc) =>
+      wrap "  " "    " s!"{code n}: {if doc.isEmpty then "(no docstring)" else sentence doc}"
+
+/-- The summary's item on the catalog this gate expects: the premise count by trust class, and the
+catalog premises the composed theorem of the end theorem's chain keeps open
+(`Concrete.Premises.ComposedTheorem.openBeyond`, checked by `scripts/checks/compiler/premise_catalog.lean`). -/
+def expectedPremiseItem (r : Report) : List String :=
+  let classes := [Premises.Trust.implementation, .toolchain, .environment].map fun t =>
+    s!"{(r.premises.filter (·.trust == t)).length} {t.name}"
+  let openIds := ((r.composed.find? fun c => some c.theoremName == Premises.endRoot r.endTheorem).map
+    (·.openBeyond)).getD []
+  wrap "- " "  " (s!"{r.premises.length} catalog premises ({", ".intercalate classes}); {openIds.length} open " ++
+    s!"from the end theorem to a running LCB image (`Concrete.Premises.composed`): {list openIds}.")
+
+/-- The status failures of the committed pages (check 2): the appendix's premise section equals,
+line for line, `expectedPremiseIntro` and each catalog premise's `expectedPremiseEntry` in catalog
+order, and the summary has `expectedPremiseItem`'s lines. One failure per premise whose entry is
+missing or differs, per entry of no catalog premise, and for the introduction; the section's order
+is checked when nothing else in it fails. -/
+def statusFailures (r : Report) (s : Snapshot) (summary appendix : String) : List String :=
+  let lines : List String := appendix.splitOn "\n"
+  let section_ : Option (List String) := match lines.findIdx? (· == premiseHeader) with
+    | none => none
+    | some start => some ((lines.drop (start + 1)).takeWhile fun (l : String) => !l.startsWith "C. ")
+  let expected : List (Premises.Premise × List String) := s.premises.map fun mp => (mp.premise, expectedPremiseEntry mp)
+  let item := expectedPremiseItem r
+  let sumLines := summary.splitOn "\n"
+  let itemFailures :=
+    if (List.range sumLines.length).any (fun i => (sumLines.drop i).take item.length == item) then []
+    else [s!"{summaryPath} does not state the catalog premises as the gate expects: {repr (" ".intercalate item)}"]
+  match section_ with
+  | none => [s!"{appendixPath} has no premise section ({premiseHeader})"] ++ itemFailures
+  | some section_ =>
+    -- The section's blocks, separated by blank lines: the introduction, then one per entry.
+    let blocks : List (List String) := (section_.splitOn "").filter (!·.isEmpty)
+    let intro := if blocks.head? == some expectedPremiseIntro then []
+      else [s!"{appendixPath}: the premise section's introduction is not the one the gate expects"]
+    let entries := blocks.drop 1
+    let headOf (p : Premises.Premise) := s!"- {premiseEntry p} ["
+    let perPremise := expected.filterMap fun ((p : Premises.Premise), (entry : List String)) =>
+      match entries.filter (fun (b : List String) => b.head?.any (·.startsWith (headOf p))) with
+      | [] => some s!"catalog premise {p.id} is missing from {appendixPath}"
+      | [found] => if found == entry then none else
+          some s!"catalog premise {p.id}: its entry in {appendixPath} is not the one the gate expects: {repr found}"
+      | _ => some s!"catalog premise {p.id} has more than one entry in {appendixPath}"
+    let stray := (entries.filter fun (b : List String) => !expected.any fun ((p : Premises.Premise), _) => b.head?.any (·.startsWith (headOf p))).map
+      fun b => s!"{appendixPath} has a premise-section entry of no catalog premise: {repr b}"
+    let failures := intro ++ perPremise ++ stray
+    let order := if !failures.isEmpty ||
+        section_ == expectedPremiseIntro ++ expected.flatMap (fun (_, entry) => [""] ++ entry) ++ [""] then []
+      else [s!"{appendixPath}: the premise section is not in catalog order with single blank lines"]
+    failures ++ order ++ itemFailures
+
 /-- The gate: the generated report and every failure. It fails when
 
 1. a committed file (summary or appendix) differs from the generated one (staleness: a changed
    statement, docstring, catalog entry, fingerprint or axiom set causes it); a failure of this
    check starts with `stale:`;
-2. a catalog premise has no entry (`premiseEntry`) in the committed appendix, or an entry does not
-   word it `Concrete.Premises.assumed`, or a committed file (summary or appendix), with the
-   catalog statements and the docstrings of what they locate removed (Lean text quoted verbatim),
-   contains a stem of `Concrete.Premises.uncheckedStatusWords` (retire, discharg, not needed,
-   continuing): no gate checks such a claim about a premise;
+2. the generated appendix's premise section (`premiseHeader`) is not, line for line, the gate's
+   introduction and each catalog premise's entry (`expectedPremiseEntry`: id, trust class,
+   fingerprint, `assumed`, then the catalog statement, locations and docstrings verbatim) in
+   catalog order, or the generated summary lacks the gate's item on the catalog
+   (`expectedPremiseItem`: the counts and the premises the composed theorem keeps open)
+   (`statusFailures`). The status texts are the gate's own, so a rendering that words a premise
+   otherwise, or adds any line to its entry, fails; with check 1, the committed pages carry them;
 3. the committed summary exceeds `pageLines` lines or a line of it `pageColumns` characters;
 4. a claimed theorem has no docstring, or a catalog premise locates a declaration the
    environment does not have;
@@ -1293,21 +1366,9 @@ def gate (g : Gate) : TermElabM (Pages × List String) := withCurrHeartbeats do
           s!"{repr (c[first]?.getD "")}, generated {repr (p[first]?.getD "")}; regenerate with " ++
           "`lake lean scripts/checks/compiler/trust_report.lean` and review the diff")
   -- Check 2.
-  if let some committed := committedPages.lookup appendixPath then
-    let text := flat committed
-    for p in r.premises do
-      match text.splitOn (premiseEntry p ++ " [") with
-      | [_] | [] => failures := failures.push s!"catalog premise {p.id} is missing from {appendixPath}"
-      | _ :: after =>
-        for entry in after do
-          unless ((entry.splitOn "], ").drop 1).head?.any (fun rest => (rest.splitOn " ").head? == some Premises.assumed) do
-            failures := failures.push s!"catalog premise {p.id} is not worded {Premises.assumed} in {appendixPath}"
-  for (path, committed) in committedPages do
-    let text := snap.premises.foldl (init := flat committed) fun acc mp =>
-      mp.explained.foldl (fun acc (_, doc) => acc.replace (flat doc) "") (acc.replace (flat mp.premise.statement) "")
-    for word in Premises.uncheckedStatusWords do
-      if (text.toLower.splitOn word).length > 1 then
-        failures := failures.push s!"{path} claims an unchecked premise status ({word})"
+  -- On the generated pages, which check 1 compares with the committed ones, so a stale page fails
+  -- check 1 alone.
+  failures := failures ++ (statusFailures r snap pages.summary pages.appendix).toArray
   -- Check 3.
   if let some committed := committedPages.lookup summaryPath then
     let lines := ((committed.splitOn "\n").reverse.dropWhile (· == "")).reverse
@@ -1532,20 +1593,30 @@ def controls : TermElabM (List (String × Bool)) := do
       s!"catalog premise {p.id} is missing")]
   -- Check 2: a renderer wording a premise (`P_rt`) other than `assumed`; one keeping `assumed` and
   -- adding that it is retired by what the catalog's roadmap row named (the earlier wording, `P_rt`)
-  -- or not needed by the image claim (`P_isa`), its files committed.
+  -- or not needed by the image claim (`P_isa`); one adding a line `closed by R-0754` to an entry
+  -- (`P_loader`), a wording no list of status words names; a summary calling the composed
+  -- theorem's open premises gone (a word of the same length, so the budget check is unaffected);
+  -- its files committed.
   let reworded (id old new : String) : Gate := { real with render := fun r s =>
     let p := render r s
     let head := s!"- `{id}` ("
     { p with appendix := "\n".intercalate ((p.appendix.splitOn "\n").map fun l =>
         if l.startsWith head then l.replace old new else l) } }
+  let entryFailure (id : String) := s!"catalog premise {id}: its entry in {appendixPath} is not the one the gate expects"
   out := out ++ [("the status check rejects a premise (P_rt) worded `open` instead of `assumed`", ← run (← regenerated
-    (reworded "P_rt" s!"], {Premises.assumed}" "], open")) "catalog premise P_rt is not worded")]
+    (reworded "P_rt" s!"], {Premises.assumed}" "], open")) (entryFailure "P_rt"))]
   out := out ++ [("the status check rejects a premise (P_rt) worded `assumed (retired by R-0621)`", ← run (← regenerated
-    (reworded "P_rt" s!"], {Premises.assumed}" s!"], {Premises.assumed} (retired by R-0621)"))
-    s!"{appendixPath} claims an unchecked premise status (retire)")]
+    (reworded "P_rt" s!"], {Premises.assumed}" s!"], {Premises.assumed} (retired by R-0621)")) (entryFailure "P_rt"))]
   out := out ++ [("the status check rejects a premise (P_isa) worded `assumed (not needed …)`", ← run (← regenerated
     (reworded "P_isa" s!"], {Premises.assumed}" s!"], {Premises.assumed} (not needed by the image claim)"))
-    s!"{appendixPath} claims an unchecked premise status (not needed)")]
+    (entryFailure "P_isa"))]
+  out := out ++ [("the status check rejects an entry (P_loader) with a line `closed by R-0754`", ← run (← regenerated
+    (reworded "P_loader" s!"], {Premises.assumed}" s!"], {Premises.assumed}\n  closed by R-0754."))
+    (entryFailure "P_loader"))]
+  let gone := { real with render := fun r s => let p := render r s
+    { p with summary := p.summary.replace " open from the end theorem" " gone from the end theorem" } }
+  out := out ++ [("the status check rejects a summary calling the open premises gone", ← run (← regenerated gone)
+    s!"{summaryPath} does not state the catalog premises as the gate expects")]
   -- Check 3: a renderer adding one line too many, or one overlong line, its files committed.
   let fits := baseline.isEmpty
   let longer := { real with render := fun r s => let p := render r s; { p with summary := padded p.summary } }

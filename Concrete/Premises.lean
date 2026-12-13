@@ -328,39 +328,37 @@ def Premise.location (p : Premise) : String :=
 /-- The status every rendering of the catalog (the build receipt, `concrete facts`, the
 stage-interface table and the trust report) prints for a premise. The catalog records what a premise
 states and what it locates, not whether a roadmap row retires it, so a rendering claims only that the
-premise is assumed. -/
+premise is assumed. The gates compare each rendered status with the one they expect by equality
+(`scripts/checks/compiler/premise_catalog.lean`, check 2 of `ConcreteChecks.TrustReport.gate`). -/
 def assumed : String := "assumed"
 
-/-- The stems of the status claims about a premise that no gate checks in general (retirement,
-discharge, exemption from a receipt, continuation), matched in lower case. A rendering of the
-catalog may print one only inside a claim its gate checks. -/
-def uncheckedStatusWords : List String := ["retire", "discharg", "not needed", "continuing"]
-
-/-- What the receipt of an image-validated build says of a premise, where a gate checks it
-(`scripts/checks/compiler/premise_catalog.lean`): that the premise stays open, the receipt
-inventory (`Concrete.Certificate.ImageClaim.openPremises`) checked to list it, or the theorem
-discharging it for proved-stack receipts, checked to establish the premise's proposition from the
-replay. A premise the image-validated receipt omits gets no wording: no gate checks that the checked
-image claim does not need it. -/
-private def Premise.imageUse (p : Premise) : Option String := do
-  let key ← external.find? (fun key => (image key).premise.id == p.id)
-  match (image key).use with
+/-- What the receipt of an image-validated build says of a premise under the image classification
+`catalog` (the catalog's own, `image`, unless a gate's control supplies another): that the premise
+stays open, or the theorem discharging it for proved-stack receipts. A premise the image-validated
+receipt omits gets no wording. `scripts/checks/compiler/premise_catalog.lean` computes the status it
+expects of each premise from the receipt inventories (`Concrete.Certificate.ImageClaim.openPremises`,
+per lowering path and claim) and the registered discharge theorem it checks, and compares every
+rendered line with the line carrying that status by equality. -/
+private def Premise.imageUse (p : Premise) (catalog : ExternalPremise → ImagePremise) : Option String := do
+  let key ← external.find? (fun key => (catalog key).premise.id == p.id)
+  match (catalog key).use with
   | .notNeededForCheckedImage => none
   | .dischargedByStackProof _ theoremName =>
     some s!"discharged for proved-stack receipts by {theoremName}"
   | .residual => some "open on image-validated receipts"
 
 /-- The generated row in the stage interface trusted-base table. -/
-def Premise.tableRow (p : Premise) : String :=
-  s!"| `{p.id}` | {p.trust.name} | {p.location} | {p.statement} | {assumed} | {p.imageUse.getD "—"} |"
+def Premise.tableRow (p : Premise) (catalog : ExternalPremise → ImagePremise := image) : String :=
+  s!"| `{p.id}` | {p.trust.name} | {p.location} | {p.statement} | {assumed} | {(p.imageUse catalog).getD "—"} |"
 
-def Premise.line (p : Premise) : String :=
-  let use := p.imageUse.map (fun status => s!" [image receipt: {status}]")
+/-- The premise's line in the build receipt and `concrete facts`. -/
+def Premise.line (p : Premise) (catalog : ExternalPremise → ImagePremise := image) : String :=
+  let use := (p.imageUse catalog).map (fun status => s!" [image receipt: {status}]")
   s!"premise {p.id} [{p.trust.name}] {assumed} :: {p.statement} ({p.location}){use.getD ""}"
 
 /-- The bytes of `runtime-premises.txt`, the receipt a native build writes beside its images. -/
 def runtimeReceipt : String :=
-  "\n".intercalate (runtimePremises.map Premise.line) ++ "\n"
+  "\n".intercalate (runtimePremises.map fun p => p.line) ++ "\n"
 
 def imageObligation : String :=
   "image claim open [LP0 / R-0754 (aarch64-linux) / R-0505 (later targets)]: no registered image claim binds the files concrete build writes to their native image (on LCB the step from the registered output, whose body EmitLCB.assemble assembles and whose runtime-input bytes concrete build writes, to the image is proved under the named LCB-path premises, Concrete.Premises.Slice0LCBImage by Concrete.Slice0EndToEnd.registered_lcb_image; the LLVM route has no composed source theorem, and its native premises, including P_llvm_module_wf and P_llvm_module_semantics that P_print does not supply, are stated at the registered output by Concrete.Premises.RegistryLLVMPremises), and concrete build does not run the image checker; the aarch64-linux native reference is registered with its execution policy (Concrete.ImageTheorem.nativeReference), over which Concrete.NativeImage.Arm64Claim.imageClaim proves the conditional-stack image claim over the Slice 0 source semantics for an image that Concrete.NativeImage.Arm64Check.check accepts, given a launch ready at the certificate's stack window, the window's bound by the profile's image stack bound, and that the certificate's observation reads as the source's; an image-validated receipt binding replays that claim through the registry (Concrete.Certificate.ImageBindingReplays), and no native reference is registered for the other targets"
@@ -373,7 +371,7 @@ def stackBudgetStatus : String :=
 
  /-- Shared output for the runtime facts command and the build-time golden. -/
 def trustedBaseLines : List String :=
-  all.map Premise.line ++
+  all.map (fun p => p.line) ++
     discharges.map (fun entry => s!"premise {entry.id} discharged by {entry.theoremName}") ++
     composed.map ComposedTheorem.line ++
     Driver.chains.map Driver.ChainEntry.line ++

@@ -873,9 +873,10 @@ Per-compilation correspondence evidence can reduce execution trust for the
 artifacts it binds. A driver-attested receipt carries the image premises for
 its build path. A checked final-image claim establishes successful decoding,
 the existence of a run-ready environment, and end-to-end correctness for the
-exact executable. That direct proof makes LLVM well-formedness and refinement,
-object-pair refinement, and the other intermediate contracts marked in the table
-unnecessary for the checked final-image claim. In particular, the separate
+exact executable. That direct proof bypasses LLVM well-formedness and refinement,
+object-pair refinement, and the other intermediate contracts: the image-validated
+receipt's inventory (`ImageClaim.openPremises`, which the trusted-base gate checks)
+omits them, and the table's image-validated receipt column reads `—` for them. In particular, the separate
 decoding contract also includes decoded-to-process refinement and liveness.
 The proved-stack replay additionally establishes the catalog proposition of
 `P_image_stack`, `ImageTheorem.ImageStackAdequate`: the exact executable's

@@ -777,35 +777,54 @@ private def driverOnly : LoweringPath → List ExternalPremise
   | .lcbVerified => [.lcbNative, .runtimeLowering, .assembler]
   | .lcbCompatibility => [.lcbCompatibility, .runtimeLowering, .assembler]
 
-/-- The status claims a rendering of the catalog may print, each checked by this gate: a stage
-discharge (`discharges`, its theorem checked by `stageDischargeMatches` to establish the premise's
-proposition) and the proved-stack discharge of an image premise (checked by `dischargeMatches`).
-Every other status a rendering could print (retired, discharged, not needed, continuing) no gate
-checks. -/
-private def checkedClaims : List String :=
-  discharges.map (fun entry => s!"premise {entry.id} discharged by {entry.theoremName}") ++
-    external.filterMap fun key => match (image key).use with
-      | .dischargedByStackProof _ name => some s!"discharged for proved-stack receipts by {name}"
-      | .notNeededForCheckedImage | .residual => none
+/-- The image-receipt status this gate expects of the premise `key` names, computed from the
+receipt inventories it checks below (`ImageClaim.openPremises`, for each receipt kind: the
+conditional-stack and the proved-stack claim, on every lowering path that has the premise) and the
+theorem the catalog registers for it:
 
-/-- The status check on a rendering of the catalog (`Premise.line`, `trustedBaseLines`): each line
-`premise ID [class] …` of a catalog premise words it `assumed`, and no `premise …` line (the lines
-that state a premise's status), with the catalog statements it prints verbatim and its
-`checkedClaims` removed, contains a stem of `uncheckedStatusWords`. The composed-theorem and chain
-lines describe registered theorems, not premise statuses, and are not scanned. One message per
-failing line. -/
-private def statusFailures (text : String) : List String :=
-  (text.splitOn "\n").filterMap fun line =>
-    let premise := all.find? fun p => line.startsWith s!"premise {p.id} ["
-    let wording := premise.bind fun p =>
-      if line.startsWith s!"premise {p.id} [{p.trust.name}] {assumed} :: " then none
-      else some s!"{p.id} is not worded {assumed}: {line}"
-    let rest := checkedClaims.foldl (fun acc claim => acc.replace claim "")
-      (all.foldl (fun acc p => acc.replace p.statement "") line)
-    let lower := rest.toLower
-    wording <|> if !line.startsWith "premise " then none else
-      (uncheckedStatusWords.find? fun word => (lower.splitOn word).length > 1).map
-        fun word => s!"unchecked status claim ({word}): {line}"
+* open on every image-validated receipt: `open on image-validated receipts`;
+* open on conditional-stack receipts and absent from proved-stack ones: `discharged for proved-stack
+  receipts by T`, where `T` is the registered theorem, checked by `dischargeMatches` to establish
+  the premise's proposition from the proved-stack replay;
+* absent from every image-validated receipt: no status.
+
+Any other inventory, or a discharge without a checked theorem, has no status this gate allows. -/
+private def expectedImageStatus (key : ExternalPremise) : CommandElabM (Option String) := do
+  let id := (image key).premise.id
+  let kinds := (([LoweringPath.llvm, .lcbVerified, .lcbCompatibility].filter
+      (·.premises.contains key)).map fun path =>
+    ((ImageClaim.openPremises path .conditionalStack).contains key,
+      (ImageClaim.openPremises path .provedStack).contains key)).eraseDups
+  match kinds with
+  | [(true, true)] => return some "open on image-validated receipts"
+  | [(false, false)] => return none
+  | [(true, false)] =>
+    let .dischargedByStackProof proposition name := (image key).use
+      | throwError "{id}: absent from proved-stack receipts without a registered discharge theorem"
+    unless ← dischargeMatches key proposition name do
+      throwError "{id}: {name} does not establish {proposition} from replay"
+    return some s!"discharged for proved-stack receipts by {name}"
+  | _ => throwError "{id}: its image-validated receipt inventories give it no status this gate allows"
+
+/-- The line this gate expects for the catalog premise `p` in the build receipt and `concrete facts`,
+with the image-receipt status `status`: its id, trust class, `assumed`, its catalog statement and
+locations verbatim. The text is this gate's, not the renderer's (`Premise.line`). -/
+private def expectedLine (p : Premise) (status : Option String) : String :=
+  s!"premise {p.id} [{p.trust.name}] assumed :: {p.statement} ({p.location})" ++
+    (status.map fun use => s!" [image receipt: {use}]").getD ""
+
+/-- The row this gate expects for `p` in the stage-interface trusted-base table (`Premise.tableRow`). -/
+private def expectedRow (p : Premise) (status : Option String) : String :=
+  s!"| `{p.id}` | {p.trust.name} | {p.location} | {p.statement} | assumed | {status.getD "—"} |"
+
+/-- The status check on a rendering of the catalog: each line of `rendered` equals the line of
+`expected` at the same position, and the two have the same lines. One message per differing line,
+naming the rendering, the line and both texts. -/
+private def lineFailures (name rendered : String) (expected : List String) : List String :=
+  let lines := rendered.splitOn "\n"
+  (List.range (max lines.length expected.length)).filterMap fun n =>
+    if lines[n]? == expected[n]? then none else
+      some s!"{name} line {n + 1}: rendered {repr (lines[n]?.getD "<none>")}, expected {repr (expected[n]?.getD "<none>")}"
 
 private def sameInventory (actual expected : List ExternalPremise) : Bool :=
   actual.length == expected.length && actual.eraseDups == actual && expected.all actual.contains
@@ -936,37 +955,75 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
       throwError "catalog location control accepted {location.render}"
   if ← locationExists env (image .loader).premise.id .external then
     throwError "external citation control accepted a runtime environment premise"
-  unless runtimePremises.map Premise.id ==
-      ([.loader, .stackProvision, .launch, .osLiveness, .stderrProgress, .isa, .processFidelity] :
-        List ExternalPremise).map
-        (fun key => (image key).premise.id) do
-    throwError "wrong runtime receipt premise inventory"
-  -- The receipt and `concrete facts` word each premise `assumed` and print no status claim this
-  -- gate does not check (`statusFailures`). Controls, on the runtime receipt: `P_loader` worded
-  -- `retired by R-0754` (the earlier wording), and the line kept `assumed` with a `[image receipt:
-  -- not needed …]` suffix appended; on `concrete facts`, a stage discharge's line naming a theorem
-  -- other than its checked one. Each fails for exactly that line.
-  for (name, text) in [("runtime receipt", runtimeReceipt), ("trusted base", "\n".intercalate trustedBaseLines)] do
-    let failures := statusFailures text
-    unless failures.isEmpty do throwError "{name}: {failures}"
+  -- The status check: every line of the build receipt, of `concrete facts` and of the
+  -- stage-interface table equals the line this gate expects. A premise's line carries `assumed`
+  -- and the image-receipt status `expectedImageStatus` computes for it; a stage discharge's line
+  -- its theorem checked above; the composed theorem's line its checked theorems and the open
+  -- premises `lcbPremises`. Catalog prose (premise statements, the composed theorem's scope and
+  -- image text, the chain and route lines) is printed verbatim from the catalog.
+  let mut statuses : List (String × Option String) := []
+  for key in external do
+    statuses := statuses ++ [((image key).premise.id, ← expectedImageStatus key)]
+  let statusOf (p : Premise) : Option String := (statuses.lookup p.id).bind id
+  let receiptKeys : List ExternalPremise :=
+    [.loader, .stackProvision, .launch, .osLiveness, .stderrProgress, .isa, .processFidelity]
+  let receiptExpected := receiptKeys.map (fun key => let p := (image key).premise; expectedLine p (statusOf p)) ++ [""]
+  let factsExpected := all.map (fun p => expectedLine p (statusOf p)) ++
+    discharges.map (fun entry => s!"premise {entry.id} discharged by {entry.theoremName}") ++
+    composed.map (fun entry => s!"composed {entry.id} proved by {entry.theoremName} :: {entry.scope}; " ++
+      s!"image step: {entry.image} [{entry.imageStatement} proved by {entry.imageTheorem}]; " ++
+      s!"open beyond its conclusion: {", ".intercalate lcbPremises}") ++
+    Driver.chains.map Driver.ChainEntry.line ++ [buildRoute, imageObligation, stackBudgetStatus]
+  let tableExpected := all.map fun p => expectedRow p (statusOf p)
   let facts := "\n".intercalate trustedBaseLines
+  let table := "\n".intercalate (all.map fun p => p.tableRow)
+  let renderings := [("runtime receipt", runtimeReceipt, receiptExpected),
+    ("concrete facts", facts, factsExpected), ("trusted-base table", table, tableExpected)]
+  for (name, text, expected) in renderings do
+    let failures := lineFailures name text expected
+    unless failures.isEmpty do throwError "{failures}"
+  -- Controls, each through the rendering it targets and failing for exactly the line it changes.
+  -- `P_loader` rendered by `Premise.line` and `Premise.tableRow` under a catalog classifying it as
+  -- discharged for proved-stack receipts by `ImageClaim.checkedStackAdequate` (the theorem
+  -- establishes `P_image_stack`'s proposition, not `P_loader`'s); `P_loader` worded `retired by
+  -- R-0754` (the earlier wording), or kept `assumed` with a not-needed image wording; a stage
+  -- discharge naming a theorem other than its checked one; the composed theorem rendered by
+  -- `ComposedTheorem.line` without `P_loader` among its open premises; and its line with a status
+  -- word added to its image text (the round-9 wording).
   let loader := (image .loader).premise
-  unless runtimePremises.any (·.id == loader.id) do throwError "status control: P_loader is not on the runtime receipt"
+  let misclassified : ExternalPremise → ImagePremise := fun key =>
+    let stack := ImagePremiseUse.dischargedByStackProof ``Concrete.ImageTheorem.ImageStackAdequate
+      ``ImageClaim.checkedStackAdequate
+    if key == .loader then { image .loader with use := stack } else image key
   let [entry] := discharges.filter (·.id == "P_source_core")
     | throwError "status control: expected exactly one discharge of P_source_core"
-  for (control, text, lead, old, new, expected) in [
-      ("P_loader worded retired", runtimeReceipt, s!"premise {loader.id} [", s!"] {assumed} :: ",
-        "] retired by R-0754 :: ", s!"{loader.id} is not worded {assumed}"),
-      ("P_loader with a not-needed image wording", runtimeReceipt, s!"premise {loader.id} [",
-        "[image receipt: open on image-validated receipts]",
-        "[image receipt: not needed for the checked final-image claim]", "unchecked status claim (not needed)"),
-      ("P_source_core discharged by an unchecked theorem", facts, s!"premise {entry.id} discharged by ",
-        entry.theoremName.toString, "Concrete.registeredSlice0Frontend_refines", "unchecked status claim (discharg)")] do
-    let reworded := "\n".intercalate ((text.splitOn "\n").map fun line =>
-      if line.startsWith lead then line.replace old new else line)
-    if reworded == text then throwError "status control {control} changed nothing"
-    unless (statusFailures reworded).map (·.startsWith expected) == [true] do
-      throwError "status control accepted {control}: {statusFailures reworded}"
+  let [lcb] := composed | throwError "status control: expected exactly one composed theorem"
+  let composedLine := ComposedTheorem.line lcb
+  for (control, name, text, old, new, expected) in [
+      ("P_loader discharged by checkedStackAdequate", "runtime receipt", runtimeReceipt, loader.line,
+        loader.line misclassified, receiptExpected),
+      ("P_loader discharged by checkedStackAdequate", "concrete facts", facts, loader.line,
+        loader.line misclassified, factsExpected),
+      ("P_loader discharged by checkedStackAdequate", "trusted-base table", table, loader.tableRow,
+        loader.tableRow misclassified, tableExpected),
+      ("P_loader worded retired", "runtime receipt", runtimeReceipt, loader.line,
+        loader.line.replace s!"] {assumed} :: " "] retired by R-0754 :: ", receiptExpected),
+      ("P_loader with a not-needed image wording", "runtime receipt", runtimeReceipt, loader.line,
+        loader.line.replace "[image receipt: open on image-validated receipts]"
+          "[image receipt: not needed for the checked final-image claim]", receiptExpected),
+      ("P_source_core discharged by an unchecked theorem", "concrete facts", facts,
+        s!"premise {entry.id} discharged by {entry.theoremName}",
+        s!"premise {entry.id} discharged by Concrete.registeredSlice0Frontend_refines", factsExpected),
+      ("the composed theorem without P_loader open", "concrete facts", facts, composedLine,
+        ComposedTheorem.line { lcb with openBeyond := lcb.openBeyond.erase loader.id }, factsExpected),
+      ("a status word in the composed theorem's image text", "concrete facts", facts, composedLine,
+        composedLine.replace "at the image's stack demand, and"
+          "at the image's stack demand and discharges the decoded-process image premises, and", factsExpected)] do
+    let changed := text.replace old new
+    if old == new || changed == text then throwError "status control {control} ({name}) changed nothing"
+    let failures := lineFailures name changed expected
+    unless failures.length == 1 && failures.all (·.startsWith s!"{name} line ") do
+      throwError "status control accepted {control} ({name}): {failures}"
   for key in external do
     let entry := image key
     unless !entry.paths.isEmpty && entry.paths.eraseDups == entry.paths do
