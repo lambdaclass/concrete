@@ -222,9 +222,9 @@ structure TargetReference (Env : Type) (_target : LCB.Target) where
   process : Semantics (ByteArray × Env)
   Image : Type
   decode : ByteArray → Option Image
-  /-- The target's machine model; catalog premise `P_isa` states that it agrees with the ISA and
-  the hardware. For aarch64-linux the ISA part is the dedicated premise `P_isa_aarch64`, stated at
-  the vendored model it qualifies (`Concrete.NativeImage.Arm64Fidelity`). `nativeReference`
+  /-- The target's machine model. The catalog assumes that it agrees with the ISA and the
+  hardware; for aarch64-linux, a separate catalog premise is stated at the vendored model
+  (`Concrete.NativeImage.Arm64Fidelity`). `nativeReference`
   registers a machine for aarch64-linux only (`Concrete.NativeImage.Arm64ProcessLink.machine`, over
   `Arm64Svc.Step`); the other targets register none. -/
   machine : Semantics (Option Image × Env)
@@ -292,7 +292,7 @@ def LaunchReady {Env : Type} {profile : Profile} {platform : TargetReference Env
     (image : ByteArray) (env : Env) : Prop :=
   ∃ stack, platform.stackDemand image = some stack ∧ LaunchReadyAt n image env stack
 
-/-- The proposition of catalog premise `P_image_stack`: the image's stack demand
+/-- The catalog's image-stack proposition: the image's stack demand
 (`TargetReference.stackDemand`, determined from the exact image bytes by the target's checker) is
 within the profile's byte bound, and every launch environment the OS admits for the exact image
 provides it. It is false for an image with no demand, and for an image whose demand is positive

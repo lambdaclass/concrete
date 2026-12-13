@@ -13,17 +13,21 @@ premise's line in the build receipt and `concrete facts` and its row in the stag
 (`assumed` and the image-receipt status the premise catalog gate computes), the stage discharge
 lines, the composed theorem's open premises, the chain lines' route premises (checked by the
 theorem-chain gate; the premise catalog gate now computes each chain line itself), the trust
-report's premise section and its summary item on the catalog.
+report's premise section and its summary item on the catalog, and the generated trusted-base
+table of `docs/compiler/STAGE_INTERFACES.md`.
 
 `Concrete/PremiseCatalog.lean`: `Concrete.Premises.Key` names every catalog premise and
 `Concrete.Premises.all` is `keys.map Key.premise`. `Concrete.Premises.Prose` is a list of parts,
 free text or a Lean declaration; it has no premise part. `Prose.refusals declared` is the one source
-boundary both gates apply: it refuses a literal premise id (`P_` followed by a letter or digit, at
-the start of an identifier or a dotted-name component) or a catalog id anywhere in what the prose
-renders as, declaration names included; a stem of `Concrete.Premises.statusWords` (retire, discharg,
-not needed, no longer needed, continuing, closed by, superseded, obsolete, resolved, eliminated,
-covered by) after `statusNormal` (invisible characters dropped, runs of ASCII and Unicode spaces
-collapsed to one space, ASCII letters lowercased); and a declaration part the environment lacks.
+boundary both gates apply: through `textRefusals` it refuses a literal premise id (`P_` followed by
+a letter or digit, at the start of an identifier or a dotted-name component) or a catalog id
+anywhere in what the prose renders as, declaration names included, and a stem of
+`Concrete.Premises.statusWords` (retire, discharg, not needed, no longer needed, continuing, closed
+by, superseded, obsolete, resolved, eliminated, covered by); it also refuses a declaration part the
+environment lacks. `textRefusals` reads both the premise-id scan and the status-word scan through
+the one normalizer `scanNormal`: Unicode format characters (general category Cf, Unicode 15.1,
+`formatChar`) dropped, runs of ASCII and Unicode spaces collapsed to one space, ASCII letters
+lowercased; catalog ids are normalized the same way before the comparison.
 `cellRefusals` refuses a `|`, a line feed, a carriage return or a code fence in text the
 stage-interface table prints in a cell (premise statements and locations).
 
@@ -35,7 +39,8 @@ concludes `Concrete.ImageTheorem.ImageStackAdequate` from a checked proved-stack
 `P_process_fidelity` and `P_isa_aarch64` name `TargetReference.machine` and `ImagePremises.loader`;
 the stack-budget line names `ImageStackAdequate`; the composed theorem's scope names the Lean
 kernel, compiler and runtime in words, and its image text says no theorem relates the accepted
-trace to the build's actual invocations. The chains' proved links no longer list premises. The trust
+trace to the build's actual invocations. The chains' proved links no longer list premises, and
+each reads `proved A -> B under the hypotheses of` its theorems, not `by` them. The trust
 report's R-0746 row names `Concrete.NativeImage.Arm64Fidelity.inSubset`, and its summary's kernel
 line no longer prints the kernel premise's id. Other wording the rules refuse is rewritten:
 `P_link_inputs` and `P_linker` say "driver-selected" for "driver-resolved";
@@ -52,15 +57,32 @@ aliases replaced by what they name".
   NEEDED` with a no-break space, `discharges` with a zero-width space, `P_stack_provision`'s
   round-10 ending, and ` | proved | —` appended to `P_lcb_native`'s statement. A status control
   adds a premise to a chain line's proved link.
+- The premise catalog gate also scans the hand-written sections beside the generated premise table
+  (`handWrittenFailures`): the trusted-base section of `docs/compiler/STAGE_INTERFACES.md` without
+  the table, and the proof-boundary and assumptions sections of `docs/slice0/README.md`. Its
+  control inserts `` `P_loader` is no longer needed: R-0754 retired it. `` into the stage-interface
+  section and expects exactly its four refusals; the same sentence after the section expects none.
+  Those sections now say what the named theorems prove and point to the generated table and
+  `concrete facts` for premise ids and statuses.
 - `ConcreteChecks.TrustReport.gate` check 8 applies `Prose.refusals` to the report's data
-  (`Report.prose`), and scans each generated page for premise ids and status words outside the
-  lines check 2 computes and outside the Lean it quotes. It also requires that the quoted docstrings
-  the rules refuse are exactly `quotedDocstringExemptions`. Its controls: `notCovered`'s R-0754 row
-  gaining `; P_loader retired by R-0754`, a premise id alone, Codex's round-11 attribution, Codex's
-  round-11 `.decl` named `P_loader`, an unknown declaration, or `not  needed` with two spaces; a
-  catalog statement gaining `(retired by R-0621)`; a renderer writing `P_loader retired by R-0754.`
-  outside the computed lines or naming the kernel's premise on the summary's kernel line; an unlisted
-  docstring gaining a status word; an exemption the rules do not need.
+  (`Report.prose`) and `textRefusals` to every docstring the report quotes, as Lean returns it: no
+  docstring is exempt (the round-12 name-keyed exemption list is gone). It scans each generated page
+  for premise ids and status words outside what the gate computes at the exact place it puts it
+  (`withoutComputed`): the premise section, the summary's catalog item where check 2 finds it, and
+  each claim entry of section A where the page holds exactly the gate's `expectedClaimEntry` (those
+  print Lean's own names and types, such as `Concrete.Premises.P_registered_print`); a quoted text
+  copied anywhere else is scanned. The 22 docstrings the scan refused now state what their
+  declarations state without a premise id or status word (the premise is described in words, for
+  example "the catalog's output-directory exclusivity premise"). Its controls: `notCovered`'s
+  R-0754 row gaining `; P_loader retired by R-0754`, a premise id alone, Codex's round-11
+  attribution, the same with a zero-width space after the underscore of `P_loader` (round 12),
+  Codex's round-11 `.decl` named `P_loader`, an unknown declaration, or `not  needed` with two
+  spaces; a catalog statement gaining `(retired by R-0621)`; a renderer writing `P_loader retired by
+  R-0754.` outside the computed lines or naming the kernel's premise on the summary's kernel line; a
+  quoted docstring gaining a status word; Codex's round-12 attribution appended to the docstring of
+  `ImageStackAdequate`; an LLVM claim's hypotheses line copied into section H or put in place of the
+  first claim's hypotheses line.
 
-Not covered: prose that describes a premise in words without its id, and status claims in words
-outside `statusWords`.
+Not covered (accepted residuals, coordinator ruling 2026-12-13, tracked as a follow-up): a premise
+described in words without its id, homoglyphs of an id or a status word beyond what `scanNormal`
+folds, and status claims in words outside `statusWords`.

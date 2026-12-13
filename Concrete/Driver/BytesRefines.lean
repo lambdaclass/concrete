@@ -28,9 +28,9 @@ open ConcreteSpec.StageInterface ConcreteSpec.StageGrammar
 
 /-- **Slice 0 bytes-to-LCB theorem.** Every successful run of either Slice 0 route of the
 production bundle from the bytes one `concrete build` reads, at the LCB production profile on
-`target` whose SSA work limit the resolved manifest selects, admitted the `SOURCE` argument's bytes
-as `path`, a path naming a `.con` file, resolved the manifest's bytes to the run's resolution, and
-has `run_refines`'s conclusion on the stage source of `path` and the source file's bytes: the
+`target` whose SSA work limit the manifest's resolution selects, admitted the `SOURCE` argument's
+bytes as `path`, a path naming a `.con` file, mapped the manifest's bytes to the run's resolution
+(`Project.resolve`), and has `run_refines`'s conclusion on the stage source of `path` and the source file's bytes: the
 exact lexer and parser runs with their registered lexical and grammar judgments, the decoded
 surface program, its safety and behavioral refinement by the emitted LCB output
 (`SourceLCBRefines`, as in `Slice0EndToEnd.registered_refines`). -/
@@ -56,10 +56,10 @@ theorem bytes_refines {target : Backend.LCB.Target} (route : Route) (bytes : Bui
   exact ⟨path, parsed, con, resolved, run_refines route run⟩
 
 /-- **Slice 0 bytes-to-LLVM run correspondence.** Under the exact printer premise of the production
-bundle at the LLVM production profile the resolved manifest selects, every successful run of
+bundle at the LLVM production profile the manifest's resolution selects, every successful run of
 either Slice 0 route from the bytes one `concrete build` reads admitted the `SOURCE` argument's
-bytes as `path`, a path naming a `.con` file, resolved the manifest's bytes to the run's
-resolution, and is realized slot by slot over the route's slot sequence from the stage source of
+bytes as `path`, a path naming a `.con` file, mapped the manifest's bytes to the run's
+resolution (`Project.resolve`), and is realized slot by slot over the route's slot sequence from the stage source of
 `path` and the source file's bytes up to its exact LLVM output, as `run_realizes_llvm` states.
 The printer premise is stated at the profile the manifest selects, so it does not quantify over
 the bytes. -/

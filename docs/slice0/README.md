@@ -122,7 +122,7 @@ and the [interim fail-closed ruling](../decisions.md#interim-2026-12-11-stack-bu
 | Backend | Current proof status | Day-one endpoint |
 | --- | --- | --- |
 | LCB | The registered refinement theorem starts at parsed source and reaches `LCBInput`. | Declarative source spec to `LCBInput`. |
-| LLVM | The registered emitter theorem uses `P_registered_print` (`P_print` at the exact output). Source-to-module composition is open. | Declarative source spec to the LLVM module pair (`component.ll` and `launcher.ll`), with its registered premises. |
+| LLVM | The registered emitter theorem `Concrete.Premises.emit_sound_of_registered_print` takes the catalog's printer proposition at the exact output as a hypothesis. Source-to-module composition is open. | Declarative source spec to the LLVM module pair (`component.ll` and `launcher.ll`), with its registered premises. |
 
 No registered image claim binds a build's files to its native image on either
 backend. On LCB, `Concrete.Slice0EndToEnd.registered_lcb_image` proves that the
@@ -228,38 +228,39 @@ declarations match Lean's environment.
 
 <!-- TODO-GENERATED: Replace this draft summary with exact premise IDs, scope and owners from the integrated claim registry and Concrete/PremiseCatalog.lean, including publication, real OS fidelity and macOS premises. -->
 
-- For native LLVM, `P_registered_print` applies `P_print` to the exact output.
-  `P_llvm_module_wf`, `P_llvm_module_semantics` and `P_toolchain[llvm]`
-  cover module well-formedness, interpretation and object compilation.
-- For native LCB, `P_lcb_compatibility` covers Linux and `P_lcb_native`
-  covers the macOS route. Runtime lowering and assembly have separate premises
-  (`P_lcb_runtime_lowering` and `P_assembler`).
-- Both backends use `P_link_inputs`, `P_linker`, `P_image_decode`, `P_loader`
-  and `P_isa` for link inputs, linking, exact image decoding and execution in
-  the decoded model, loading and machine-model fidelity. `P_rt` covers
-  runtime entry and `P_trap_site` covers trap rendering on stderr.
-- `P_launch`, `P_image_stack` and `P_live` cover launch admission, stack
-  availability and scheduling, and a fourth environment premise covers stderr and exit.
-  `P_stack_provision` covers the stack Linux provisions before an aarch64-linux image's
-  first instruction, which depends on the stack rlimit and the argument sizes;
-  `ImageClaim.checkedStackAdequate` concludes only `P_image_stack`'s proposition
-  `ImageStackAdequate` from a checked proved-stack claim.
-  The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.
+The premises this summary describes are listed with their ids, trust classes,
+statements and statuses in the generated
+[trusted-base table](../compiler/STAGE_INTERFACES.md#slice-0-trusted-base) and by
+`concrete facts`; this summary names none of them.
+
+- For native LLVM, the registered printer premise applies the printer proposition to
+  the exact output. Further premises cover module well-formedness, interpretation
+  and object compilation.
+- For native LCB, one premise covers the Linux route and another the macOS route.
+  Runtime lowering and assembly have separate premises.
+- Both backends assume premises for link inputs, linking, exact image decoding and
+  execution in the decoded model, loading and machine-model fidelity, runtime entry,
+  and trap rendering on stderr.
+- Four environment premises cover launch admission, stack availability, scheduling,
+  and stderr and exit. A separate premise covers the stack Linux provisions before an
+  aarch64-linux image's first instruction, which depends on the stack rlimit and the
+  argument sizes; `ImageClaim.checkedStackAdequate` concludes only the image-stack
+  proposition `ImageStackAdequate` from a checked proved-stack claim.
   Real OS fidelity remains an open assumption. On macOS, the release must name
   `dyld` and `libSystem` fidelity explicitly.
-- `P_build_orchestration` binds the driver's actual invocations and retained
+- A build orchestration premise binds the driver's actual invocations and retained
   inputs to the build handoffs: the Lean runner records the native invocations
-  and bytes, and accepted traces establish the exact handoffs.
-  `P_digest_binding` covers collision resistance for replay digests and
-  published artifact inventories.
-- The distributed tool relies on `P_lean_kernel`, `P_lean_compiler` and
-  `P_lean_runtime`. The [premise catalog](../../Concrete/PremiseCatalog.lean)
+  and bytes, and accepted traces establish the exact handoffs. A digest-binding
+  premise covers collision resistance for replay digests and published artifact
+  inventories.
+- The distributed tool relies on premises for the Lean kernel, compiler and
+  runtime. The [premise catalog](../../Concrete/PremiseCatalog.lean)
   records the current identities and their scope.
 - The CLI stages output in a fresh sibling directory, checks its inventory, flushes
   the receipt and publishes by one rename to an absent destination. It refuses any
-  existing destination. The exact inventory guarantee assumes both
-  `P_output_directory_exclusive` and complete successful directory enumeration under
-  `P_lean_runtime`. Lean 4.35's POSIX `readDir` accepts a null `readdir` result as
+  existing destination. The exact inventory guarantee assumes both the
+  output-directory exclusivity premise and complete successful directory enumeration
+  under the Lean runtime premise. Lean 4.35's POSIX `readDir` accepts a null `readdir` result as
   the end of the listing without checking for an enumeration error. Its pure Lean
   filesystem API supplies no separate completeness check. Publication provides no
   power-loss durability guarantee.

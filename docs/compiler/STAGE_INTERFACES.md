@@ -779,17 +779,17 @@ environment before checking with con-leche in verified mode and nanoda.
 
 `Concrete.Frontend.Validate.elaborator_sound` covers the registered elaborator
 under the `passes.elaborate = Concrete.IntegratedCore.elaborate slice` wiring.
-`Concrete.registeredSlice0Parsed_refines` discharges `P_source_core` by deriving
-the source program from the registered parse tree and proving safety and hosted
-refinement through the exact successful elaboration, eligibility and typing
-outputs, using `ConcreteSpec.Slice0Source.Execution`. This is the eligibility and
-typing route. `Concrete.registeredSlice0ParsedAdmitted_refines` covers the checked
+`Concrete.registeredSlice0Parsed_refines` derives the source program from the
+registered parse tree and proves its safety and hosted refinement through the
+exact successful elaboration, eligibility and typing outputs, using
+`ConcreteSpec.Slice0Source.Execution`; `concrete facts` prints the catalog
+proposition it establishes. This is the eligibility and typing route. `Concrete.registeredSlice0ParsedAdmitted_refines` covers the checked
 route, which takes the elaborator output to admission.
 
-`P_memory_ssa` names the behavioral conjunct of `BuildsSSA` on the SSA edge wired
-to the reference producer. `Concrete.Premises.registeredMemorySSA_refines`
-discharges it from `buildSSA_validated` (R-0743 step 6), and
-`ReferenceSSA.buildSSA_sound` covers the registered SSA edge in the stage coverage
+`Concrete.Premises.registeredMemorySSA_refines` proves the behavioral conjunct of
+`BuildsSSA` on the SSA edge wired to the reference producer from
+`buildSSA_validated` (R-0743 step 6); `concrete facts` prints the catalog
+proposition it establishes. `ReferenceSSA.buildSSA_sound` covers the registered SSA edge in the stage coverage
 gate. The intra-IR pipelines compose certified passes through
 `foldPasses_validated_iff`, which requires validation of each supplied pass.
 The MIR-to-Memory theorem admits a resource-exhausted outcome. The source-to-LCB
@@ -819,10 +819,10 @@ intermediate Memory program
 | `P_live` | environment | Concrete.ImageTheorem.RunReady; Concrete.ImageTheorem.ImagePremises.liveness | the OS schedules the launch and a safe nondiverging execution reaches an observation | assumed | open on image-validated receipts |
 | `P_stderr_exit` | environment | Concrete.ImageTheorem.RunReady; Concrete.NativeImage.Arm64Run.StderrReady | the stderrAndExitAvailable conjunct of Concrete.ImageTheorem.RunReady, the selected native models' predicate on the exact image and launch environment; separately, Concrete.NativeImage.Arm64Run.StderrReady, a page-size-indexed predicate on pairs of aarch64-linux machine states stated only in its documentation, restricts the executions that the aarch64-linux model's run controls stated with Runs, EveryReadyRun, ReadyPossible, ReadyStuck or ReadyVia in ConcreteChecks.NativeImage.RunControls quantify over or exhibit, not those of its controls stated with Possible or PossibleVia (the SIGPIPE and errno outcomes, over unrestricted steps); for the registered aarch64-linux process (Concrete.NativeImage.Arm64Process.process) the two coincide: under Concrete.ImageTheorem.aarch64LinuxPolicy, stderrAndExitAvailable holds of an environment whose stderr accepts writes, and every step of the process in such an environment satisfies Concrete.NativeImage.Arm64Run.StderrReady | assumed | open on image-validated receipts |
 | `P_isa` | environment | Concrete.ImageTheorem.TargetReference.machine | the selected machine model agrees with the target ISA and hardware | assumed | open on image-validated receipts |
-| `P_process_fidelity` | environment | Concrete.ImageTheorem.TargetReference.process; Concrete.NativeImage.Arm64Process.process | the registered process specification admits every behavior the operating system exhibits for the exact image and an admitted launch: for aarch64-linux (Concrete.NativeImage.Arm64Process.process), Linux loads the image's PT_LOAD rows and builds the initial stack as its loading rule and initial state say, its system calls behave as Concrete.NativeImage.Arm64Svc.SvcStep allows, and a parent reads the exit status and stderr as its observation reading says; it does not state the machine model's agreement with the hardware (Concrete.ImageTheorem.TargetReference.machine) or the linked-to-loaded refinement (Concrete.ImageTheorem.ImagePremises.loader) | assumed | open on image-validated receipts |
+| `P_process_fidelity` | environment | Concrete.ImageTheorem.TargetReference.process; Concrete.NativeImage.Arm64Process.process | the registered process specification admits every behavior the operating system exhibits for the exact image and an admitted launch: for aarch64-linux (Concrete.NativeImage.Arm64Process.process), Linux loads the image's PT_LOAD rows and builds the initial stack as its loading rule and initial state say, its system calls behave as Concrete.NativeImage.Arm64Svc.SvcStep allows, and a parent reads the exit status and stderr as its observation reading says; it does not state the agreement of the machine model Concrete.ImageTheorem.TargetReference.machine with the hardware or the linked-to-loaded refinement (Concrete.ImageTheorem.ImagePremises.loader) | assumed | open on image-validated receipts |
 | `P_build_orchestration` | implementation | Concrete.Native.run; Concrete.Native.buildSelection; Concrete.Native.Publication.publishNew; Concrete.NativePolicy.verifyFiles; Concrete.ImageTheorem.ToolResolver; Concrete.NativePolicy.AuthorizedJob.start; Concrete.NativePolicy.AuthorizedJob.spawnArgs_dispatch; Concrete.Native.run_spawns_authorized | the Lean runner records the actual native invocations and bytes; accepted traces establish the exact build handoffs (Concrete.Native.llvm_handoffs, Concrete.Native.lcb_handoffs); every child-process start by either pinned CLI, including at startup, dispatches an exact policy-authorized job through Concrete.NativePolicy.AuthorizedJob.start. The audit checks for accidental process creation and dynamic loading by exhaustively scanning linked project and dependency modules and their initializer records. It follows sysroot IR from references and trusts startup code in the sysroot archives. The linked binary and adversarial repository code are outside the audit evidence. Pin reads assume store paths are not replaced during the build. Replacement or a stalled filesystem can make the sweep wait. Acceptance still requires the digest of the bytes read to match the pin. | assumed | open on image-validated receipts |
 | `P_digest_binding` | implementation | Concrete.Evidence.Digest.sha; Concrete.Evidence.Digest.binding; Concrete.Evidence.Sha256Collision; Concrete.Native.check; Concrete.Native.Trace.inventory | digest-based replay and published inventories rely on collision resistance over canonical, domain-specific inputs: every evidence check is the fail-closed equation Concrete.Evidence.Digest.sha d payload = some recorded, and Concrete.Evidence.Digest.binding reduces two checked payloads with equal digests to equal domains and payloads unless Concrete.Evidence.Sha256Collision holds | assumed | open on image-validated receipts |
-| `P_isa_aarch64` | environment | Concrete.NativeImage.Arm64Fidelity.inSubset; Concrete.NativeImage.Arm64Fidelity.allocated; Concrete.NativeImage.Arm64Fidelity.logicalImmAllocated; Concrete.NativeImage.Arm64Fidelity.nonCanonicalRotation; Concrete.NativeImage.Arm64Fidelity.observe; Concrete.NativeImage.Arm64Svc.Step; Arm64.decode; Arm64.execInstWithSvc | an AArch64 processor running a Linux process at EL0 executes each instruction word in Concrete.NativeImage.Arm64Fidelity.inSubset of the reachable forms of the slice-0 aarch64-linux corpus census (decided by encoding fields, without the vendored decoder) as the inst rule of Concrete.NativeImage.Arm64Svc.Step does with the vendored DeepMind model (Arm64.decode gives an instruction in the checked domain, then Arm64.execInstWithSvc Arm64.noSyscalls), on X0-X30, SP, PC and NZCV (Concrete.NativeImage.Arm64Fidelity.observe) and the memory bytes the instruction reads and writes, from every state where the processor does not fault; it covers neither the exception and udf classes (the svc #0 and UDF rules of Arm64Svc.Step, the process model), nor logical immediates with a non-canonical rotation (Arm64Fidelity.nonCanonicalRotation: legal encodings the vendored decoder refuses, a recorded disagreement), nor faults, other registers, other state or encoding classes Arm64Fidelity.allocated does not vet; Concrete.ImageTheorem.nativeReference registers the aarch64-linux machine (Concrete.NativeImage.Arm64ProcessLink.machine, whose steps are Concrete.NativeImage.Arm64Process.step over Arm64Svc.Step), so for that target this statement is, on its subset, the ISA half of the machine model's agreement with the hardware (Concrete.ImageTheorem.TargetReference.machine); R-0746's hardware conformance runs qualify it only on the vectors and corpus images they execute | assumed | — |
+| `P_isa_aarch64` | environment | Concrete.NativeImage.Arm64Fidelity.inSubset; Concrete.NativeImage.Arm64Fidelity.allocated; Concrete.NativeImage.Arm64Fidelity.logicalImmAllocated; Concrete.NativeImage.Arm64Fidelity.nonCanonicalRotation; Concrete.NativeImage.Arm64Fidelity.observe; Concrete.NativeImage.Arm64Svc.Step; Arm64.decode; Arm64.execInstWithSvc | an AArch64 processor running a Linux process at EL0 executes each instruction word in Concrete.NativeImage.Arm64Fidelity.inSubset of the reachable forms of the slice-0 aarch64-linux corpus census (decided by encoding fields, without the vendored decoder) as the inst rule of Concrete.NativeImage.Arm64Svc.Step does with the vendored DeepMind model (Arm64.decode gives an instruction in the checked domain, then Arm64.execInstWithSvc Arm64.noSyscalls), on X0-X30, SP, PC and NZCV (Concrete.NativeImage.Arm64Fidelity.observe) and the memory bytes the instruction reads and writes, from every state where the processor does not fault; it covers neither the exception and udf classes (the svc #0 and UDF rules of Arm64Svc.Step, the process model), nor logical immediates with a non-canonical rotation (Arm64Fidelity.nonCanonicalRotation: legal encodings the vendored decoder refuses, a recorded disagreement), nor faults, other registers, other state or encoding classes Arm64Fidelity.allocated does not vet; Concrete.ImageTheorem.nativeReference registers the aarch64-linux machine (Concrete.NativeImage.Arm64ProcessLink.machine, whose steps are Concrete.NativeImage.Arm64Process.step over Arm64Svc.Step), so for that target this statement is, on its subset, the ISA half of the agreement of the machine model Concrete.ImageTheorem.TargetReference.machine with the hardware; R-0746's hardware conformance runs qualify it only on the vectors and corpus images they execute | assumed | — |
 | `P_lean_kernel` | implementation | external | the Lean kernel checks the stated theorems correctly | assumed | — |
 | `P_lean_compiler` | toolchain | external | the pinned Lean compiler, its C emitter, headers, prebuilt sysroot archives, C compiler and linker faithfully build the concrete executable without introducing unmodeled process creation or dynamic loading; and the front-end fallback ban's one exception (ConcreteChecks.FrontendFallback.sealedAccesses, a finding for the next reseal): the one Array.get!InternalBorrowed call in each compiled declaration it pins by SHA-256 is the sealed table verifier's groups[a]! in factChecks or groups[n]! in Layout.cellChecks, whose indices Concrete.Driver.factChecks_bound and cellChecks_bound prove in bounds | assumed | — |
 | `P_lean_runtime` | environment | external; Concrete.Native.LeanRuntimePublication; Concrete.Native.publicationIO_contract; Concrete.Driver.BuildBytes.loadCli_reads | the Lean runtime faithfully runs concrete, including executing IO.Process.output with AuthorizedJob.spawnArgs without unmodeled process creation or dynamic loading in startup or runtime libraries, the publication filesystem and stream effects in LeanRuntimePublication, complete successful readDir enumeration, and the input reads of concrete build: the SOURCE argument reaches Lean as the String whose UTF-8 encoding is the argument's bytes, and the canonical-path check, Concrete.Driver.Project.readManifest and IO.FS.readBinFile return the place and the current bytes of Concrete.toml (or its absence) and of the source file, unchanged between the reads (Concrete.Driver.BuildBytes.loadCli_reads takes only what the three reads returned as hypotheses; that those are the argument's and the files' bytes is this premise) | assumed | — |
@@ -836,13 +836,15 @@ vendored, unmodified, under `vendor/deepmind-arm64/`: google-deepmind/code-verif
 which the trust ban checks, together with each file's git blob id against that commit's own
 objects, from the commit id the owner decision names; the trust ban also scans the sources and the
 axioms of every constant they declare). These definitions are trusted: they are the steps of the aarch64-linux machine
-`Concrete.ImageTheorem.nativeReference` registers, so they are what `P_isa` states agrees with the hardware. Their fidelity to the processor on the slice-0 instruction
-subset is the dedicated premise `P_isa_aarch64` (`Concrete/NativeImage/Arm64Fidelity.lean`). R-0746's
-slice-0 increment tests it for aarch64-linux only (tests qualify, never prove): the model against
-the processor of an `ubuntu-24.04-arm` runner on seeded random vectors over the 34 census forms of
-the premise's subset and on the four corpus images. One run so far, of round 1's harness (6000
+`Concrete.ImageTheorem.nativeReference` registers, so the catalog's machine-model premise assumes
+that they agree with the hardware. A dedicated catalog premise, stated at
+`Concrete.NativeImage.Arm64Fidelity.inSubset` (`Concrete/NativeImage/Arm64Fidelity.lean`), assumes
+their fidelity to the processor on the slice-0 instruction subset; the table above gives both
+premises' ids and statuses. R-0746's slice-0 increment tests that fidelity for aarch64-linux only
+(tests qualify, never prove): the model against the processor of an `ubuntu-24.04-arm` runner on
+seeded random vectors over the 34 census forms of the subset and on the four corpus images. One run so far, of round 1's harness (6000
 vectors, 0 mismatches); the run of the current harness is the CI job on its commit
-(`docs/slice0/isa-conformance.md`, which also records a decoder disagreement the premise excludes). The x86 host's run (pending an owner ruling), aarch64-macos,
+(`docs/slice0/isa-conformance.md`, which also records a decoder disagreement the subset excludes). The x86 host's run (pending an owner ruling), aarch64-macos,
 LCB's own ISA model (R-0505) and comparison with Arm's machine-readable specification stay open. Concrete's own `svc #0` relation
 over them (`Concrete.NativeImage.Arm64Svc`, whose `Arm64Svc.Step` composes them with Concrete's own
 fetch, `svc #0` and UDF rules) is part of the process and system-call model, whose
@@ -853,7 +855,7 @@ system-register moves, `DC ZVA` and `UDF`, but the allow-list's `NOP`; `svc #0` 
 So a `brk`, which the vendored evaluator alone ends as `.Exited 101` or `.Halted`, has no step, nor has `WFI`,
 `DC ZVA` or `MRS Xt, DCZID_EL0`, whose vendored semantics fix what the CPU leaves open), takes a running state whose fetched word is
 a UDF word to `SIGILL`, and admits death by `SIGPIPE` at a `write` after a delivered prefix.
-The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.
+The stderr-and-exit launch premise is stated only in its Lean documentation, which the table above locates.
 The write loop's theorem is `Arm64WriteAll.writeAllCall_sound`, stated with its premises in its documentation.
 The freestanding aarch64-linux images link Concrete's entry object (`Concrete.NativeEntry`,
 rendered as assembly and assembled by the pinned clang) in place of libc; it is a pinned input of
@@ -878,18 +880,20 @@ object-pair refinement, and the other intermediate contracts: the image-validate
 receipt's inventory (`ImageClaim.openPremises`, which the trusted-base gate checks)
 omits them, and the table's image-validated receipt column reads `—` for them. In particular, the separate
 decoding contract also includes decoded-to-process refinement and liveness.
-The proved-stack replay additionally establishes the catalog proposition of
-`P_image_stack`, `ImageTheorem.ImageStackAdequate`: the exact executable's
+The proved-stack replay (`ImageClaim.checkedStackAdequate`) additionally establishes
+the catalog's image-stack proposition `ImageTheorem.ImageStackAdequate`: the exact executable's
 stack demand, which the target's checker determines from its bytes
 (`ImageTheorem.TargetReference.stackDemand`), is within the profile's stack
 bound and every admitted launch provides it. Readiness (`LaunchReady`, which the
 driver-attested premises assume per launch environment) asks for that demand
 at one launch.
 The trusted-base gate checks the catalog's cited theorem against the catalog's
-proposition under the exact replay hypothesis. Residual entries stay open on
-both kinds of image-validated receipt. Four separate facts bear on `P_loader`:
+proposition under the exact replay hypothesis. `ImageClaim.openPremises` keeps
+every entry the catalog classifies as residual, on both kinds of image-validated
+receipt; the table's image-validated receipt column prints the result. Four separate
+facts bear on the loader:
 
-- `P_loader` (`ImagePremises.loader`) is the modeled refinement from the
+- `ImagePremises.loader` is the modeled refinement from the
   `linked` view to the `loaded` view, for each launch with adequate stack that
   the OS admits.
 - The checked claim proves correctness over the reference's
@@ -899,10 +903,9 @@ both kinds of image-validated receipt. Four separate facts bear on `P_loader`:
 - Only aarch64-linux registers a reference, and `concrete build` does not run
   the image checker, so no production receipt is image-validated today.
 
-Receipts keep `P_loader` open because the catalog classifies it as residual,
-and `ImageClaim.openPremises` keeps every residual entry. The fidelity of
-`platform.process` to real OS execution is the residual catalog premise
-`P_process_fidelity`; `P_isa` covers only the machine model. For
+The fidelity of `platform.process` to real OS execution is a catalog premise of
+its own, stated at `ImageTheorem.TargetReference.process`; the machine-model premise
+states nothing about the process. For
 aarch64-linux, `Concrete.NativeImage.Arm64ProcessLink` proves that, for every
 image the reference's decoder accepts at an admitted profile, the registered
 process starts in the decoded execution's initial state and has exactly its
@@ -915,21 +918,20 @@ to the process this way (`Arm64Claim.imageCorrect`), and from an image's claim
 relating the two (`ImagePremises.decoder`, `decodedExecution`,
 `decodedLiveness`).
 
-The frozen `Interfaces.P_print` uses `LLVMInput.packageBytes` and its fixed opaque
+The frozen printer proposition of `Concrete.Interfaces` uses `LLVMInput.packageBytes` and its fixed opaque
 `llvmBehaviors` interpretation. For the registered production emitter,
 `registered_print_iff_emit` identifies the catalog's printer proposition with
 the hypothesis of `emit_sound_llvm_of_print`; `emit_sound_of_registered_print`, the theorem the
 LLVM chains bind at the emitter, takes the catalog proposition itself. `concrete build` writes exactly those
 bytes. `Concrete.Premises.RegistryLLVMPremises` states, at the module pair
 `(output.bytesAt .component, output.bytesAt .launcher)`, what a native LLVM
-composition owes beyond `P_print`: `P_llvm_module_wf`
-(`RegistryLLVMWellFormed`, well-formedness of the pair in the native model, the
-antecedent of `P_toolchain[llvm]`, which the retired printer contract supplied) and
-`P_llvm_module_semantics` (`RegistryLLVMModuleBehaviors`, the link from `P_print`'s
-opaque `llvmBehaviors` on `output.packageBytes` to `n.llvmModule` on the pair),
-then the object compilation of both modules, the link inputs and the image premises
-at them. No theorem composes the LLVM route from source to its output under
-`P_print` (ISS-0156).
+composition owes beyond the printer proposition: `RegistryLLVMWellFormed`
+(well-formedness of the pair in the native model, the antecedent of the
+object-compilation conjunct) and `RegistryLLVMModuleBehaviors` (the link from the
+printer proposition's opaque `llvmBehaviors` on `output.packageBytes` to
+`n.llvmModule` on the pair), then the object compilation of both modules, the link
+inputs and the image premises at them. No theorem composes the LLVM route from
+source to its output under the printer proposition (ISS-0156).
 LLVM remains an unproven backend.
 
 ### Composition after R-0743 steps 6 and 7

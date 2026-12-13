@@ -311,7 +311,8 @@ def BuildBytes.cliReadSource (place : FilePath × FilePath) : ExceptT Refusal IO
 in turn from the world `w₀`, return the place of the file, `manifest` (the bytes of
 `Concrete.toml` or its absence) and `source` (the file's bytes), the CLI's loading, as
 `selectBuild` runs it, returns `load` of `SOURCE`'s UTF-8 bytes, `manifest` and `source`. What
-stays outside Lean is that the runtime runs these reads as their definitions state (`P_lean_runtime`). -/
+stays outside Lean is that the runtime runs these reads as their definitions state (the catalog's
+Lean runtime premise). -/
 theorem BuildBytes.loadCli_reads (source : FilePath) {w₀ w₁ w₂ w₃ : Void IO.RealWorld}
     {place : FilePath × FilePath} {manifest : Option ByteArray} {bytes : ByteArray}
     (located : (BuildBytes.cliLocate source).run w₀ = .ok (.ok place) w₁)

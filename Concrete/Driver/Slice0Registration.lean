@@ -217,7 +217,7 @@ private def Gap.render {backend : BackendKind} (g : Gap backend) : String :=
   s!"gap {g.issue} {g.statement} ({g.source.name} -> {g.target.name})"
 
 private def ProvedLink.render {backend : BackendKind} (l : ProvedLink backend) : String :=
-  s!"proved {l.source.name} -> {l.target.name} by {", ".intercalate (l.proofs.map toString)}" ++
+  s!"proved {l.source.name} -> {l.target.name} under the hypotheses of {", ".intercalate (l.proofs.map toString)}" ++
     if l.composes.isEmpty then "" else s!" from {l.composes.render}"
 
 private def backendName : BackendKind → String

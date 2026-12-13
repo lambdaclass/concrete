@@ -584,7 +584,7 @@ section Provision
 
 variable {a : Arch} {p : Profile} {h : Headers} {l : Launch} {w : Nat}
 
-/-- **Stack provisioning** (catalog id `P_stack_provision`): the stack mapping at the first
+/-- **Stack provisioning**, a catalog premise: the stack mapping at the first
 instruction (`mappingLow`: `setup_arg_pages`' provisioning grown to the stack pointer's page by
 `create_elf_tables`) reaches `w` bytes below the entry stack pointer. Whether it does depends on the
 stack rlimit and the sizes of the strings and the frame, which the image does not determine. -/

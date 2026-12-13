@@ -856,6 +856,46 @@ private def sourceFailures (env : Environment) (premises : List Premise)
     (cellRefusals p.statement.render).map (fun reason => s!"table cell ({p.id} statement): {reason}") ++
       (cellRefusals p.location).map fun reason => s!"table cell ({p.id} locations): {reason}"
 
+/-- The hand-written Markdown sections beside the generated premise table, by page and heading: the
+stage-interface page's trusted-base section, which holds the table, and the Slice 0 README's proof
+boundary and assumptions. Each is scanned as catalog prose is (`handWrittenFailures`). -/
+private def trustedBaseSections : List (String × String) :=
+  [("docs/compiler/STAGE_INTERFACES.md", "### Slice 0 trusted base"),
+    ("docs/slice0/README.md", "## Proof boundary"), ("docs/slice0/README.md", "## Assumptions")]
+
+/-- The header row of the generated trusted-base table (`Premise.tableRow` renders its rows;
+`scripts/checks/compiler/slice0_trusted_base.sh` compares them with the registry's). -/
+private def tableHeader : String :=
+  "| Premise | Trust class | Lean boundary | Statement | Status | Image-validated receipt |"
+
+/-- The hand-written lines of the section `heading` of the Markdown `text`: from the line after the
+heading up to the next heading of the same or a higher level, without the generated table (its
+header row `tableHeader` and the table lines that follow it). `none` when no line is `heading`. -/
+private def handWritten (text heading : String) : Option (List String) :=
+  let lines := text.splitOn "\n"
+  let marksOf (line : String) : Nat := (line.toList.takeWhile (· == '#')).length
+  let level := marksOf heading
+  let ends (line : String) : Bool :=
+    let marks := marksOf line
+    0 < marks && marks ≤ level && (line.toList.drop marks).head? == some ' '
+  lines.findIdx? (· == heading) |>.map fun start =>
+    let body := (lines.drop (start + 1)).takeWhile (!ends ·)
+    match body.findIdx? (· == tableHeader) with
+    | none => body
+    | some row => body.take row ++ ((body.drop (row + 1)).dropWhile (·.startsWith "|"))
+
+/-- The failures of the hand-written trusted-base sections (`trustedBaseSections`) of the pages
+`read` returns: a missing section, and each refusal of a section's text by the one prose scan
+both gates apply (`Concrete.Premises.textRefusals`: a status word, a literal premise id or a catalog
+id, read through `Concrete.Premises.scanNormal`). A premise's id and status are printed only in
+the generated table and on the lines the gates compute. -/
+private def handWrittenFailures (read : String → Option String) : List String :=
+  trustedBaseSections.flatMap fun (path, heading) =>
+    match (read path).bind (handWritten · heading) with
+    | none => [s!"{path} has no section {repr heading}"]
+    | some lines => (textRefusals ("\n".intercalate lines)).map fun reason =>
+        s!"{path} ({heading}), hand-written prose: {reason}"
+
 /-- The line this gate expects for the registered chain `entry` in `concrete facts`
 (`Concrete.Driver.ChainEntry.line`): its slots and their theorems, its witness and the premises
 `scripts/checks/compiler/theorem_chain.lean` checks are exactly the ones its route's stages name
@@ -873,7 +913,7 @@ private def expectedChainLine (entry : Driver.ChainEntry) : String :=
   let gaps := (Concrete.Chain.continuation entry.key.backend).map fun g =>
     s!"gap {g.issue} {g.statement} ({g.source.name} -> {g.target.name})"
   let links := (Concrete.Chain.provedLinks entry.key.backend).map fun l =>
-    s!"proved {l.source.name} -> {l.target.name} by {", ".intercalate (l.proofs.map toString)}" ++
+    s!"proved {l.source.name} -> {l.target.name} under the hypotheses of {", ".intercalate (l.proofs.map toString)}" ++
       if l.composes.isEmpty then "" else s!" from {l.composes.render}"
   s!"chain slice {entry.key.slice.val} {backend entry.key.backend} {route entry.key.route}: " ++
     " -> ".intercalate slots ++
@@ -1017,6 +1057,34 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
   -- status, names only declarations `env` has, and stays in its table cell (`sourceFailures`).
   let sourceFailed := sourceFailures env all composed
   unless sourceFailed.isEmpty do throwError "{sourceFailed}"
+  -- The hand-written check: the Markdown sections beside the generated premise table name no
+  -- premise and state no premise status (`handWrittenFailures`). Its control inserts a status
+  -- sentence naming `P_loader` into the stage-interface section and expects exactly that
+  -- sentence's refusals; a second, the same sentence after the section ends, expects none.
+  let mut pages : List (String × String) := []
+  for (path : String) in (trustedBaseSections.map (·.1)).eraseDups do
+    let text ← IO.FS.readFile path
+    pages := pages ++ [(path, text)]
+  let handFailed := handWrittenFailures fun path => pages.lookup path
+  unless handFailed.isEmpty do throwError "{handFailed}"
+  let stagePath := "docs/compiler/STAGE_INTERFACES.md"
+  let stageHeading := "### Slice 0 trusted base"
+  let statusSentence := "`P_loader` is no longer needed: R-0754 retired it."
+  let inserted (text : String) (after : String) : Option String :=
+    match text.splitOn after with
+    | [before, rest] => some (before ++ after ++ "\n" ++ statusSentence ++ "\n" ++ rest)
+    | _ => none
+  let some stageText := pages.lookup stagePath | throwError "{stagePath} was not read"
+  let changedPage (text : String) := fun path => if path == stagePath then some text else pages.lookup path
+  let place := s!"{stagePath} ({stageHeading}), hand-written prose: "
+  match inserted stageText (stageHeading ++ "\n"), inserted stageText "\n### Composition after R-0743 steps 6 and 7\n" with
+  | some inside, some outside =>
+    unless handWrittenFailures (changedPage inside) == [place ++ "status word \"retire\"",
+        place ++ "status word \"no longer needed\"", place ++ "a literal premise id", place ++ "catalog id P_loader"] do
+      throwError "hand-written control accepted a status sentence naming P_loader in {stageHeading}: {handWrittenFailures (changedPage inside)}"
+    unless (handWrittenFailures (changedPage outside)).isEmpty do
+      throwError "hand-written control refused a sentence after {stageHeading} ends"
+  | _, _ => throwError "hand-written control: {stagePath} lacks its trusted-base or composition heading"
   -- The status check: every line of the build receipt, of `concrete facts` and of the
   -- stage-interface table equals the line this gate expects. A premise's line carries `assumed`
   -- and the image-receipt status `expectedImageStatus` computes for it; a stage discharge's line
@@ -1104,8 +1172,9 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
   -- premise id; the round-9 wording; Codex's round-11 attribution `P_loader is proved by` the stack
   -- theorem (a premise id, so refused whatever it claims); a declaration part whose resolving name
   -- is a premise id (Codex's round-11 `.decl`); a declaration the environment lacks; `not  needed`
-  -- with two spaces, `NOT NEEDED` with a no-break space, and `discharges` with a zero-width space
-  -- inside (the status scan's normalization). `P_stack_provision`'s statement regaining its round-10
+  -- with two spaces, `NOT NEEDED` with a no-break space, `discharges` with a zero-width space
+  -- inside, and Codex's round-12 `P_<U+200B>loader is proved by` the stack theorem (the one
+  -- normalizer both scans read through, `scanNormal`). `P_stack_provision`'s statement regaining its round-10
   -- ending. `P_lcb_native`'s statement with Codex's ` | proved | —` appended, which the
   -- stage-interface table would otherwise show as a status column (the cell rule).
   let isStatus (failure : String) := (failure.splitOn ": status word ").length > 1
@@ -1136,6 +1205,7 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
   let twoSpaces := appended [.text "; the checked claim is not  needed"]
   let noBreak := appended [.text "; the checked claim is NOT\u00A0NEEDED"]
   let zeroWidth := appended [.text "; the checked claim dis\u200Bcharges it"]
+  let zeroWidthId := appended [.text "; P_\u200Bloader is proved by ", .decl ``ImageClaim.checkedStackAdequate]
   let tableExpectedOf (premises : List Premise) : List String :=
     premises.map fun p => expectedRow p (statusOf p)
   let composedControl (control : String) (changedEntry : ComposedTheorem) (accept : List String → Bool) :=
@@ -1161,6 +1231,8 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
         (· == [imagePlace ++ "status word \"not needed\""]),
       composedControl "the composed image text with `discharges`, a zero-width space inside" zeroWidth
         (· == [imagePlace ++ "status word \"discharg\""]),
+      composedControl "the composed image text with `P_<U+200B>loader is proved by` the stack theorem, a zero-width space after the underscore" zeroWidthId
+        (· == [imagePlace ++ "a literal premise id", imagePlace ++ "catalog id P_loader"]),
       ("P_stack_provision's statement with its round-10 ending", withPremise stackChanged, lcb,
         "concrete facts", stack.line, stackChanged.line,
         (· == [s!"free prose ({stack.id} statement): status word \"discharg\""])),

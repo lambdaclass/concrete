@@ -193,7 +193,7 @@ def image : ExternalPremise → ImagePremise
     ⟨"P_process_fidelity", .environment,
     [.declaration `Concrete.ImageTheorem.TargetReference.process,
       .declaration `Concrete.NativeImage.Arm64Process.process],
-    ["the registered process specification admits every behavior the operating system exhibits for the exact image and an admitted launch: for aarch64-linux (Concrete.NativeImage.Arm64Process.process), Linux loads the image's PT_LOAD rows and builds the initial stack as its loading rule and initial state say, its system calls behave as Concrete.NativeImage.Arm64Svc.SvcStep allows, and a parent reads the exit status and stderr as its observation reading says; it does not state the machine model's agreement with the hardware (", .decl `Concrete.ImageTheorem.TargetReference.machine, ") or the linked-to-loaded refinement (", .decl `Concrete.ImageTheorem.ImagePremises.loader, ")"], none⟩⟩
+    ["the registered process specification admits every behavior the operating system exhibits for the exact image and an admitted launch: for aarch64-linux (Concrete.NativeImage.Arm64Process.process), Linux loads the image's PT_LOAD rows and builds the initial stack as its loading rule and initial state say, its system calls behave as Concrete.NativeImage.Arm64Svc.SvcStep allows, and a parent reads the exit status and stderr as its observation reading says; it does not state the agreement of the machine model ", .decl `Concrete.ImageTheorem.TargetReference.machine, " with the hardware or the linked-to-loaded refinement (", .decl `Concrete.ImageTheorem.ImagePremises.loader, ")"], none⟩⟩
   | .buildOrchestration => ⟨"build orchestration", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_build_orchestration", .implementation,
     [.declaration `Concrete.Native.run, .declaration `Concrete.Native.buildSelection,
@@ -270,10 +270,10 @@ def outputPathComponents (path : System.FilePath) : List String :=
   (List.splitOnPTR (· == '/') path.toString.toList).filterMap fun part =>
     if part.isEmpty then none else some (String.ofList part)
 
-/-- Other processes leave the resolved destination's entry and tree and its resolved
-ancestors' entries unchanged from the start of destination resolution until rename or cleanup returns.
-The same protection applies to the owned stage from acquisition. `changed` records edits
-to individual entries by their resolved names. On volumes such as case-insensitive APFS,
+/-- Other processes leave the destination's entry and tree and its ancestors' entries, as
+destination resolution names them, unchanged from the start of that resolution until rename or
+cleanup returns. The same protection applies to the owned stage from acquisition. `changed`
+records edits to individual entries by the names resolution gives them. On volumes such as case-insensitive APFS,
 an edit is recorded under every equivalent spelling of an entry, including aliases from case
 folding and Unicode normalization. Edits to unrelated siblings remain allowed. -/
 def P_output_directory_exclusive (changed : Nat → System.FilePath → Prop)
@@ -316,7 +316,7 @@ def isaAarch64 : Premise :=
       .declaration `Concrete.NativeImage.Arm64Svc.Step,
       .declaration `Arm64.decode,
       .declaration `Arm64.execInstWithSvc],
-    ["an AArch64 processor running a Linux process at EL0 executes each instruction word in Concrete.NativeImage.Arm64Fidelity.inSubset of the reachable forms of the slice-0 aarch64-linux corpus census (decided by encoding fields, without the vendored decoder) as the inst rule of Concrete.NativeImage.Arm64Svc.Step does with the vendored DeepMind model (Arm64.decode gives an instruction in the checked domain, then Arm64.execInstWithSvc Arm64.noSyscalls), on X0-X30, SP, PC and NZCV (Concrete.NativeImage.Arm64Fidelity.observe) and the memory bytes the instruction reads and writes, from every state where the processor does not fault; it covers neither the exception and udf classes (the svc #0 and UDF rules of Arm64Svc.Step, the process model), nor logical immediates with a non-canonical rotation (Arm64Fidelity.nonCanonicalRotation: legal encodings the vendored decoder refuses, a recorded disagreement), nor faults, other registers, other state or encoding classes Arm64Fidelity.allocated does not vet; Concrete.ImageTheorem.nativeReference registers the aarch64-linux machine (Concrete.NativeImage.Arm64ProcessLink.machine, whose steps are Concrete.NativeImage.Arm64Process.step over Arm64Svc.Step), so for that target this statement is, on its subset, the ISA half of the machine model's agreement with the hardware (", .decl `Concrete.ImageTheorem.TargetReference.machine, "); R-0746's hardware conformance runs qualify it only on the vectors and corpus images they execute"], none⟩
+    ["an AArch64 processor running a Linux process at EL0 executes each instruction word in Concrete.NativeImage.Arm64Fidelity.inSubset of the reachable forms of the slice-0 aarch64-linux corpus census (decided by encoding fields, without the vendored decoder) as the inst rule of Concrete.NativeImage.Arm64Svc.Step does with the vendored DeepMind model (Arm64.decode gives an instruction in the checked domain, then Arm64.execInstWithSvc Arm64.noSyscalls), on X0-X30, SP, PC and NZCV (Concrete.NativeImage.Arm64Fidelity.observe) and the memory bytes the instruction reads and writes, from every state where the processor does not fault; it covers neither the exception and udf classes (the svc #0 and UDF rules of Arm64Svc.Step, the process model), nor logical immediates with a non-canonical rotation (Arm64Fidelity.nonCanonicalRotation: legal encodings the vendored decoder refuses, a recorded disagreement), nor faults, other registers, other state or encoding classes Arm64Fidelity.allocated does not vet; Concrete.ImageTheorem.nativeReference registers the aarch64-linux machine (Concrete.NativeImage.Arm64ProcessLink.machine, whose steps are Concrete.NativeImage.Arm64Process.step over Arm64Svc.Step), so for that target this statement is, on its subset, the ISA half of the agreement of the machine model ", .decl `Concrete.ImageTheorem.TargetReference.machine, " with the hardware; R-0746's hardware conformance runs qualify it only on the vectors and corpus images they execute"], none⟩
 
 /-- The premise each catalog key names. -/
 def Key.premise : Key → Premise
@@ -379,10 +379,10 @@ def Prose.render (prose : Prose) : String := String.join (prose.map Prose.Part.r
 def Prose.decls (prose : Prose) : List Lean.Name :=
   prose.filterMap fun | .decl name => some name | _ => none
 
-/-- The premise-status vocabulary, lowercase stems with single spaces: text containing one after
-`statusNormal` is refused (`statusRefusals`). A true sentence that needs such a word states instead
-what a theorem proves, by its Lean name; a premise's status is printed only on the lines the gates
-compute and compare by equality. The one list both gates use
+/-- The premise-status vocabulary, lowercase stems with single spaces: text containing one once
+normalized (`scanNormal`) is refused (`textRefusals`). A true sentence that needs such a word states
+instead what a theorem proves, by its Lean name; a premise's status is printed only on the lines the
+gates compute and compare by equality. The one list both gates use
 (`scripts/checks/compiler/premise_catalog.lean`, `ConcreteChecks.TrustReport.gate`). -/
 def statusWords : List String :=
   ["retire", "discharg", "not needed", "no longer needed", "continuing", "closed by", "superseded",
@@ -396,18 +396,26 @@ def wordSpace (c : Char) : Bool :=
     c.val == 0x1680 || (0x2000 ≤ c.val && c.val ≤ 0x200A) || c.val == 0x2028 || c.val == 0x2029 ||
     c.val == 0x202F || c.val == 0x205F || c.val == 0x3000
 
-/-- Whether `c` prints as nothing between two letters: a soft hyphen, the Mongolian vowel separator,
-a zero-width space, non-joiner or joiner, a word joiner or a zero-width no-break space
-(U+00AD, U+180E, U+200B to U+200D, U+2060, U+FEFF). -/
-def invisible (c : Char) : Bool :=
-  c.val == 0xAD || c.val == 0x180E || (0x200B ≤ c.val && c.val ≤ 0x200D) || c.val == 0x2060 ||
-    c.val == 0xFEFF
+/-- Whether `c` is a Unicode format character (general category Cf, Unicode 15.1: U+00AD,
+U+0600 to U+0605, U+061C, U+06DD, U+070F, U+0890, U+0891, U+08E2, U+180E, U+200B to U+200F, U+202A
+to U+202E, U+2060 to U+2064, U+2066 to U+206F, U+FEFF, U+FFF9 to U+FFFB, U+110BD, U+110CD, U+13430
+to U+1343F, U+1BCA0 to U+1BCA3, U+1D173 to U+1D17A, U+E0001, U+E0020 to U+E007F). Such a character
+prints as nothing between two letters, or only steers how its neighbours print. -/
+def formatChar (c : Char) : Bool :=
+  let v := c.val
+  let within (lo hi : UInt32) := lo ≤ v && v ≤ hi
+  v == 0xAD || within 0x600 0x605 || v == 0x61C || v == 0x6DD || v == 0x70F || within 0x890 0x891 ||
+    v == 0x8E2 || v == 0x180E || within 0x200B 0x200F || within 0x202A 0x202E ||
+    within 0x2060 0x2064 || within 0x2066 0x206F || v == 0xFEFF || within 0xFFF9 0xFFFB ||
+    v == 0x110BD || v == 0x110CD || within 0x13430 0x1343F || within 0x1BCA0 0x1BCA3 ||
+    within 0x1D173 0x1D17A || v == 0xE0001 || within 0xE0020 0xE007F
 
-/-- `text` as the status-word scan reads it: invisible characters (`invisible`) dropped, every run of
-word spaces (`wordSpace`) one ASCII space, ASCII letters lowercase. -/
-def statusNormal (text : String) : String :=
+/-- `text` as both scans read it (`textRefusals`, the premise-id scan and the status-word scan):
+format characters (`formatChar`) dropped, every run of word spaces (`wordSpace`) one ASCII space,
+ASCII letters lowercase. -/
+def scanNormal (text : String) : String :=
   let (chars, _) := text.toList.foldl (init := (([] : List Char), false)) fun (acc, spaced) c =>
-    if invisible c then (acc, spaced)
+    if formatChar c then (acc, spaced)
     else if wordSpace c then (if spaced then (acc, true) else (' ' :: acc, true))
     else (c.toLower :: acc, false)
   String.ofList chars.reverse
@@ -416,37 +424,31 @@ def statusNormal (text : String) : String :=
 def catalogIds : List String :=
   all.map (·.id) ++ discharges.map (·.id) ++ retiredIds
 
-/-- Whether `text` contains a literal premise id: `P_` followed by a letter or digit, where the `P`
-starts an identifier or a component of a dotted name (it does not follow a letter, a digit or `_`). -/
-def literalPremiseId (text : String) : Bool :=
+/-- Whether the normalized text `normal` (`scanNormal`) contains a literal premise id: `p_` (a
+case-folded `P_`) followed by a letter or digit, where the `p` starts an identifier or a component
+of a dotted name (it does not follow a letter, a digit or `_`). -/
+def literalPremiseId (normal : String) : Bool :=
   let identifier (c : Char) := c.isAlphanum || c == '_'
   let rec go : List Char → Bool
-    | before :: 'P' :: '_' :: after :: rest =>
-      (!identifier before && after.isAlphanum) || go ('P' :: '_' :: after :: rest)
+    | before :: 'p' :: '_' :: after :: rest =>
+      (!identifier before && after.isAlphanum) || go ('p' :: '_' :: after :: rest)
     | _ :: rest => go rest
     | [] => false
-  go (' ' :: text.toList)
+  go (' ' :: normal.toList)
 
-/-- The status words (`statusWords`) `text` contains once normalized (`statusNormal`), one reason
-each. -/
-def statusRefusals (text : String) : List String :=
-  let normal := statusNormal text
-  (statusWords.filter fun word => (normal.splitOn word).length > 1).map
-    fun word => s!"status word {repr word}"
-
-/-- The premise ids `text` names, one reason each: a literal premise id (`literalPremiseId`) or a
-catalog id (`catalogIds`). -/
-def idRefusals (text : String) : List String :=
-  (if literalPremiseId text then ["a literal premise id"] else []) ++
-    (catalogIds.filter fun id => (text.splitOn id).length > 1).map (fun id => s!"catalog id {id}")
-
-/-- Why the text `text` is refused (`statusRefusals`, `idRefusals`). Empty when `text` may be
-printed outside the lines the gates compute. -/
+/-- Why the text `text` is refused, read once normalized (`scanNormal`): one reason for each status
+word (`statusWords`) it contains, then one if it contains a literal premise id (`literalPremiseId`),
+then one for each catalog id (`catalogIds`, normalized the same way) it contains. Empty when `text`
+may be printed outside the lines the gates compute. -/
 def textRefusals (text : String) : List String :=
-  statusRefusals text ++ idRefusals text
+  let normal := scanNormal text
+  let contains (word : String) := (normal.splitOn word).length > 1
+  (statusWords.filter contains).map (fun word => s!"status word {repr word}") ++
+    (if literalPremiseId normal then ["a literal premise id"] else []) ++
+    (catalogIds.filter (contains <| scanNormal ·)).map (fun id => s!"catalog id {id}")
 
 /-- The source boundary of catalog and report prose, the one function both gates apply: why `prose`
-is refused. Each status word (`statusRefusals`) and each premise id (`idRefusals`) in what it renders
+is refused. Each status word and each premise id (`textRefusals`) in what it renders
 as (`Prose.render`, so a word or an id split across parts, or inside a declaration's name, is found),
 and each declaration it names (`Prose.decls`) that `declared` (the environment's `contains`) does
 not hold. Empty when `prose` may be printed. -/

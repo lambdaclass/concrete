@@ -194,7 +194,8 @@ def verifyFilesWith (p : Policy) (beforeCheck : Nat → IO (Option Nat) → IO U
 claims stop between reads. Join all workers before returning the lowest-index error.
 The regular-file check rejects special files already present. Lean's file API cannot
 interrupt a read in progress or atomically combine the file-type check with open.
-Pin reads assume store paths are not replaced during the build (`P_build_orchestration`).
+Pin reads assume store paths are not replaced during the build (the catalog's build
+orchestration premise).
 Replacement or a stalled filesystem can make the sweep wait. Acceptance still requires
 the digest of the bytes read to match the pin. -/
 def verifyFiles (p : Policy) : IO Unit :=
