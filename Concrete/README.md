@@ -329,8 +329,9 @@ admitted launch provides it. Readiness (`LaunchReady`) asks each launch for that
 the profile's bound. Which catalog premises each kind of image-validated receipt keeps open
 (`ImageClaim.openPremises`) is printed in the image-validated receipt column of the
 trusted-base table in `docs/compiler/STAGE_INTERFACES.md` and, as the `[image receipt: …]`
-suffix of a premise's line, in `concrete facts` and the runtime receipt; the trusted-base gate
-computes each of these lines. `ImagePremises.loader` is the
+suffix of a premise's line, in `concrete facts`; the trusted-base gate computes each of these
+lines. The runtime receipt (`runtime-premises.txt`, `Premises.runtimeReceipt`) lists only the
+residual environment premises (`Premises.runtimePremises`), each on such a line. `ImagePremises.loader` is the
 modeled refinement from the `linked` view to the `loaded` view; the checked claim proves
 correctness over the reference's `platform.process` instead. Registering a
 `TargetReference` supplies neither that refinement nor a correspondence between

@@ -27,10 +27,14 @@ a letter or digit, at the start of an identifier or a dotted-name component) or 
 anywhere in what the prose renders as, declaration names included, and a stem of
 `Concrete.Premises.statusWords` (retire, discharg, not needed, no longer needed, continuing, closed
 by, superseded, obsolete, resolved, eliminated, covered by); it also refuses a declaration part the
-environment lacks. `textRefusals` reads both the premise-id scan and the status-word scan through
-the one normalizer `scanNormal`: Unicode format characters (general category Cf, Unicode 15.1,
-`formatChar`) dropped, runs of ASCII and Unicode spaces collapsed to one space, ASCII letters
-lowercased; catalog ids are normalized the same way before the comparison.
+environment lacks. `textRefusals` matches both the premise-id scan and the status-word scan
+against the two readings of `scanReadings` and refuses text if either matches: the text as written,
+so what a tag or code span shows literally (`<discharged>`) is read, and the text without its inline
+markup (`withoutInlineMarkup`: every `<`, non-`>` characters, `>` tag, attributes and spaces
+included; Markdown escapes; `*`, `~`, backticks and `_` outside a word), so markup cannot split a
+phrase or an id. Each reading is normalized by `scanNormal`: Unicode format characters (general
+category Cf, Unicode 15.1, `formatChar`) dropped, runs of ASCII and Unicode spaces collapsed to one
+space, ASCII letters lowercased; catalog ids are normalized the same way before the comparison.
 `cellRefusals` refuses a `|`, a line feed, a carriage return or a code fence in text the
 stage-interface table prints in a cell (premise statements and locations).
 

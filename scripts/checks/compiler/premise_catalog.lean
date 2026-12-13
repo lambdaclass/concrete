@@ -873,11 +873,12 @@ trailing `.`s dropped) that is the full name of a declaration `declared` holds i
 space. Such a name is the source's, fixed by its declaration
 (`Concrete.Interfaces.OwnersResolved`, `ConcreteSpec.Admission.DischargeTransfer`), not prose; a
 short name, a file name or an English word is scanned. The premise-id scan reads the whole line,
-names included. `declared` is this gate's environment, so a name resolves only if this file imports
-its module (the `Concrete.Core.OwnerCorrespondence`, `ConcreteSpec.Admission.Early`,
-`ConcreteSpec.Spec.Slice1Ownership` and `Concrete.IntegratedCore.DischargeTransfer` imports are
-here for the names the pages cite); a name whose import is dropped is scanned, and refused if it
-holds a status word. -/
+names included. `declared` is this gate's environment: a name resolves if its declaration is in it,
+directly or transitively imported (the `Concrete.Core.OwnerCorrespondence`,
+`ConcreteSpec.Admission.Early`, `ConcreteSpec.Spec.Slice1Ownership` and
+`Concrete.IntegratedCore.DischargeTransfer` imports name the modules the pages cite, though the
+names also resolve transitively without them). A name whose declaration leaves the environment is
+scanned, and refused if it holds a status word. -/
 private def withoutDeclarationNames (declared : Name → Bool) (line : String) : String :=
   let identifier (c : Char) := c.isAlphanum || c == '_' || c == '\'' || c == '.'
   let named (token : List Char) : Bool :=
@@ -899,7 +900,8 @@ line that is not one of `generated` (the trusted-base table rows this gate compu
 `expectedRow`, which `scripts/checks/compiler/slice0_trusted_base.sh` compares with the table's
 rows), each status word (`Concrete.Premises.statusRefusals`, of the line without the declaration
 names `declared` holds, `withoutDeclarationNames`) and each premise id
-(`Concrete.Premises.idRefusals`, of the whole line), read through `Concrete.Premises.scanNormal`;
+(`Concrete.Premises.idRefusals`, of the whole line), each matched against both readings
+(`Concrete.Premises.scanReadings`);
 and each such refusal of the page's lines read as one text (a generated row read as an empty line)
 that no single line has, a phrase broken across lines. Every other line is scanned: a heading, a
 code fence, an HTML comment or a copied table header ends or hides nothing. A premise's id and
@@ -1123,8 +1125,9 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
   -- name of a declaration, which passes (`withoutDeclarationNames`); a qualified name that names no
   -- declaration; a declaration's short name; the qualified name of a premise's declaration; and
   -- Codex's round-14 probe, a status phrase with one word in inline markup (`**`, `__`, backticks,
-  -- `<b>`), and a premise id in bold, in underscore emphasis and with its `_` escaped, each read
-  -- without its markup (`scanNormal`, `Concrete.Premises.withoutInlineMarkup`).
+  -- `<b>`, Codex's round-15 `<b >` and `<span class="x">`); a status word in a code span, bare and
+  -- in angle brackets, which the reading as written finds; and a premise id in bold, in underscore
+  -- emphasis and with its `_` escaped (`Concrete.Premises.scanReadings`).
   let declared := (← getEnv).contains
   let mut pages : List (String × String) := []
   for path in scannedPages do
@@ -1168,10 +1171,14 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
       "See `Concrete.Premises.P_source_core`.\n",
       [(some 0, "a literal premise id"), (some 0, "catalog id P_source_core")])] ++
     [("**needed**", "Codex's round-14 probe"), ("__needed__", "underscores"), ("`needed`", "backticks"),
-      ("<b>needed</b>", "an HTML tag")].map (fun (word, how) =>
+      ("<b>needed</b>", "an HTML tag"), ("<b >needed</b>", "an HTML tag with a space"),
+      ("<span class=\"x\">needed</span>", "an HTML tag with an attribute")].map (fun (word, how) =>
       (s!"{how}: a status phrase with its last word in inline markup", readmePath, "## Assumptions\n",
         s!"The loader premise is no longer {word} for image-validated receipts.\n",
         [(some 0, "status word \"no longer needed\"")])) ++
+    [("`discharged`", "in a code span"), ("`<discharged>`", "in angle brackets in a code span")].map (fun (word, how) =>
+      (s!"a status word {how}, which renders literally", readmePath, "## Assumptions\n",
+        s!"The loader premise is {word}.\n", [(some 0, "status word \"discharg\"")])) ++
     ["**P_loader**", "_P_loader_", "P\\_loader"].map fun id =>
       (s!"a premise id written {id}", readmePath, "## Assumptions\n", s!"See {id}.\n",
         [(some 0, "a literal premise id"), (some 0, "catalog id P_loader")])
@@ -1246,7 +1253,7 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
   -- is a premise id (Codex's round-11 `.decl`); a declaration the environment lacks; `not  needed`
   -- with two spaces, `NOT NEEDED` with a no-break space, `discharges` with a zero-width space
   -- inside, and Codex's round-12 `P_<U+200B>loader is proved by` the stack theorem (the one
-  -- normalizer both scans read through, `scanNormal`). `P_stack_provision`'s statement regaining its round-10
+  -- function both scans match through, `scanReadings`). `P_stack_provision`'s statement regaining its round-10
   -- ending. `P_lcb_native`'s statement with Codex's ` | proved | —` appended, which the
   -- stage-interface table would otherwise show as a status column (the cell rule).
   let isStatus (failure : String) := (failure.splitOn ": status word ").length > 1

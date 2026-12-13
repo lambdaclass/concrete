@@ -78,9 +78,9 @@ Where each part comes from:
   (`withoutComputed`: the appendix's premise section and each section-A claim block equal to the
   gate's `expectedClaimEntry` at its position, and the summary's catalog item where it belongs):
   a premise is mentioned only on lines the gate computes. Both
-  scans read text through one normalizer (`Concrete.Premises.scanNormal`: inline Markdown and
-  HTML markup removed, format characters dropped, Unicode spaces collapsed to one space, ASCII case
-  folded).
+  scans match text through one function (`Concrete.Premises.scanReadings`): it is refused if either
+  its text as written or its text without inline Markdown and HTML markup matches, each with format
+  characters dropped, Unicode spaces collapsed to one space and ASCII case folded.
 
 Both files are plain text: the summary's budget is a fixed geometry, which Markdown reflows. The
 appendix prints catalog statements verbatim, and one of them names declarations Markdown prose may
@@ -1406,8 +1406,8 @@ def withoutComputed (r : Report) (s : Snapshot) (path : String) (lines : List St
     | some start => lines.take start ++ (lines.drop (start + 1)).dropWhile fun (l : String) => !l.startsWith "C. "
 
 /-- The free-prose failures (check 8), each through the one scan `Concrete.Premises.textRefusals`
-(a status word, a literal premise id or a catalog id in the text normalized by
-`Concrete.Premises.scanNormal`), which `Concrete.Premises.Prose.refusals` also applies:
+(a status word, a literal premise id or a catalog id in either reading of the text,
+`Concrete.Premises.scanReadings`), which `Concrete.Premises.Prose.refusals` also applies:
 
 * at the source, each refusal (`Concrete.Premises.Prose.refusals` with `declared`: that scan of what
   it renders as, or a declaration it names that `declared` does not hold) of the report's data
@@ -1460,7 +1460,7 @@ def proseFailures (declared : Name → Bool) (r : Report) (s : Snapshot) (pages 
    word; or a generated page has one outside what the gate computes at the place it puts it
    (`withoutComputed`: check 2's premise section and catalog item, and the section-A claim blocks
    equal to `expectedClaimEntry`). Every
-   scan reads its text normalized by `Concrete.Premises.scanNormal`.
+   scan matches both readings of its text (`Concrete.Premises.scanReadings`).
 
 Each run has its own heartbeat budget (`withCurrHeartbeats`), so the controls' many runs do not
 exhaust one command's. -/
@@ -1814,6 +1814,12 @@ def controls : TermElabM (List (String × Bool)) := do
     { p with appendix := p.appendix.replace "\nH. FOR AN OUTSIDE REVIEWER" "\nP_loader retired by R-0754.\nH. FOR AN OUTSIDE REVIEWER" } }
   out := out ++ [("free prose: a renderer writing `P_loader retired by R-0754.` outside the lines the gate computes", ← exactly
     codexLine ([pageRetire] ++ pageIds))]
+  -- Codex's round-15 probe: a status word inside angle brackets, which the plain-text appendix prints
+  -- literally; the reading of the text as written (`Concrete.Premises.scanReadings`) refuses it.
+  let bracketed := { real with render := fun r s => let p := render r s
+    { p with appendix := p.appendix.replace "\nH. FOR AN OUTSIDE REVIEWER" "\nThe loader premise is <discharged>.\nH. FOR AN OUTSIDE REVIEWER" } }
+  out := out ++ [("free prose: a renderer writing `The loader premise is <discharged>.` outside the lines the gate computes", ← exactly
+    bracketed [page "status word \"discharg\""])]
   let kernelId := { real with render := fun r s => let p := render r s
     { p with summary := p.summary.replace "- The Lean kernel. " "- P_lean_kernel. " } }
   out := out ++ [("free prose: a renderer naming P_lean_kernel on the summary's kernel line", ← exactly

@@ -380,7 +380,7 @@ def Prose.decls (prose : Prose) : List Lean.Name :=
   prose.filterMap fun | .decl name => some name | _ => none
 
 /-- The premise-status vocabulary, lowercase stems with single spaces: text containing one once
-normalized (`scanNormal`) is refused (`textRefusals`). A true sentence that needs such a word states
+normalized in either reading (`scanReadings`) is refused (`textRefusals`). A true sentence that needs such a word states
 instead what a theorem proves, by its Lean name; a premise's status is printed only on the lines the
 gates compute and compare by equality. The one list both gates use
 (`scripts/checks/compiler/premise_catalog.lean`, `ConcreteChecks.TrustReport.gate`). -/
@@ -410,41 +410,25 @@ def formatChar (c : Char) : Bool :=
     v == 0x110BD || v == 0x110CD || within 0x13430 0x1343F || within 0x1BCA0 0x1BCA3 ||
     within 0x1D173 0x1D17A || v == 0xE0001 || within 0xE0020 0xE007F
 
-/-- Whether `body`, the characters between a `<` and a `>`, makes an HTML tag without attributes:
-`name`, `/name` or `name/`, where `name` is an ASCII letter followed by ASCII letters and digits
-(`<b>`, `</em>`, `<code>`, `<br/>`). -/
-def inlineTagBody (body : List Char) : Bool :=
-  let name (n : List Char) := match n with
-    | c :: rest => c.isAlpha && rest.all Char.isAlphanum
-    | [] => false
-  match body with
-  | '/' :: n => name n
-  | n => name n || (n.getLast? == some '/' && name n.dropLast)
-
-/-- `text` with its inline Markdown and HTML markup removed, so a scan reads the words it renders:
-each HTML tag without attributes (`inlineTagBody`) dropped whole; each backslash before ASCII
-punctuation (a Markdown escape) dropped; then each `*`, `~` and backtick, and each `_` not between
-two ASCII letters or digits, dropped. A `_` between two ASCII letters or digits stays: it is never emphasis
-(CommonMark), and it joins a premise id (`P_loader`), so `**P_loader**`, `_P_loader_` and
-`P\_loader` each read as `P_loader`. Removing a character only joins what was around it; the one
-word it hides is a dropped tag's name. A tag that carries attributes (`<span class="x">`), an HTML
-comment and an autolink are kept as written, so their text is scanned; a phrase such a tag splits
-(`no <span class="x">longer</span> needed`) is not matched. -/
+/-- `text` with its inline Markdown and HTML markup removed, the words it renders: each HTML tag
+dropped whole, where a tag is a `<`, then any characters but `>` (a name, attributes, spaces, line
+breaks), then a `>` (`<b>`, `<b >`, `</em>`, `<span class="x">`, `<br/>`, an HTML comment without
+a `>` inside); each backslash before ASCII punctuation (a Markdown escape) dropped; then each `*`,
+`~` and backtick, and each `_` not between two ASCII letters or digits, dropped. A `_` between two
+ASCII letters or digits stays: it is never emphasis (CommonMark), and it joins a premise id
+(`P_loader`), so `**P_loader**`, `_P_loader_` and `P\_loader` each read as `P_loader`. A `<`
+without a later `>` stays. This reading hides what a dropped tag held (`<discharged>`), which
+renders literally in plain text and in a code span; the scans therefore also read the text as
+written (`scanReadings`). -/
 def withoutInlineMarkup (text : String) : String :=
-  -- Tags: `pending` holds the characters since an unmatched `<`, reversed; a `>` closing a tag body
-  -- drops them, a character no tag body holds puts them back.
-  let flush (out : List Char) : Option (List Char) → List Char
-    | some body => body ++ '<' :: out
-    | none => out
-  let (out, pending) := text.toList.foldl (init := (([] : List Char), (none : Option (List Char))))
-    fun (out, pending) c => match pending with
-      | some body =>
-        if c == '>' && inlineTagBody body.reverse then (out, none)
-        else if c.isAlphanum || c == '/' then (out, some (c :: body))
-        else if c == '<' then (flush out pending, some [])
-        else (c :: flush out pending, none)
-      | none => if c == '<' then (out, some []) else (c :: out, none)
-  let untagged := (flush out pending).reverse
+  -- `tag` holds, reversed, the characters from a `<` that no `>` has closed yet, that `<` included.
+  let (out, tag) := text.toList.foldl (init := (([] : List Char), (none : Option (List Char))))
+    fun (out, tag) c => match tag, c with
+      | none, '<' => (out, some ['<'])
+      | none, c => (c :: out, none)
+      | some _, '>' => (out, none)
+      | some held, c => (out, some (c :: held))
+  let untagged := ((tag.getD []) ++ out).reverse
   let punctuation (c : Char) := 33 ≤ c.val && c.val ≤ 126 && !c.isAlphanum
   let rec unescape : List Char → List Char
     | '\\' :: c :: rest => if punctuation c then c :: unescape rest else '\\' :: unescape (c :: rest)
@@ -458,22 +442,29 @@ def withoutInlineMarkup (text : String) : String :=
     | [] => []
   String.ofList (plain none (unescape untagged))
 
-/-- `text` as both scans read it (`textRefusals`, the premise-id scan and the status-word scan): its
-format characters (`formatChar`) dropped, then its inline markup removed (`withoutInlineMarkup`,
-which so reads `P_` and `loader` around a dropped format character as one id), then every run of
-word spaces (`wordSpace`) one ASCII space, ASCII letters lowercase. -/
+/-- `text` normalized: format characters (`formatChar`) dropped, every run of word spaces
+(`wordSpace`) one ASCII space, ASCII letters lowercase. -/
 def scanNormal (text : String) : String :=
-  let printed := withoutInlineMarkup (String.ofList (text.toList.filter fun c => !formatChar c))
-  let (chars, _) := printed.toList.foldl (init := (([] : List Char), false)) fun (acc, spaced) c =>
-    if wordSpace c then (if spaced then (acc, true) else (' ' :: acc, true))
+  let (chars, _) := text.toList.foldl (init := (([] : List Char), false)) fun (acc, spaced) c =>
+    if formatChar c then (acc, spaced)
+    else if wordSpace c then (if spaced then (acc, true) else (' ' :: acc, true))
     else (c.toLower :: acc, false)
   String.ofList chars.reverse
+
+/-- The two readings of `text` both scans match against (`textRefusals`, the premise-id scan and
+the status-word scan), each normalized (`scanNormal`): the text as written, so what a tag or code
+span shows literally (`<discharged>`) is read; and the text without its inline markup
+(`withoutInlineMarkup`, applied after format characters are dropped, so `P_` and `loader` around
+one read as one id), so markup cannot split a phrase or an id. A scan refuses text if either
+reading matches. -/
+def scanReadings (text : String) : List String :=
+  [scanNormal text, scanNormal (withoutInlineMarkup (String.ofList (text.toList.filter fun c => !formatChar c)))]
 
 /-- Every id the catalog defines: the active premises, the stage discharges and the retired ids. -/
 def catalogIds : List String :=
   all.map (·.id) ++ discharges.map (·.id) ++ retiredIds
 
-/-- Whether the normalized text `normal` (`scanNormal`) contains a literal premise id: `p_` (a
+/-- Whether the normalized text `normal` (a reading, `scanReadings`) contains a literal premise id: `p_` (a
 case-folded `P_`) followed by a letter or digit, where the `p` starts an identifier or a component
 of a dotted name (it does not follow a letter, a digit or `_`). -/
 def literalPremiseId (normal : String) : Bool :=
@@ -485,22 +476,24 @@ def literalPremiseId (normal : String) : Bool :=
     | [] => false
   go (' ' :: normal.toList)
 
-/-- The status words (`statusWords`) the text `text` contains once normalized (`scanNormal`): one
-reason for each. -/
+/-- The status words (`statusWords`) either reading of the text `text` (`scanReadings`) contains:
+one reason for each. -/
 def statusRefusals (text : String) : List String :=
-  let normal := scanNormal text
-  (statusWords.filter fun word => (normal.splitOn word).length > 1).map fun word => s!"status word {repr word}"
+  let readings := scanReadings text
+  (statusWords.filter fun word => readings.any fun normal => (normal.splitOn word).length > 1).map
+    fun word => s!"status word {repr word}"
 
-/-- The premise ids the text `text` contains once normalized (`scanNormal`): one reason if it
+/-- The premise ids either reading of the text `text` (`scanReadings`) contains: one reason if one
 contains a literal premise id (`literalPremiseId`), then one for each catalog id (`catalogIds`,
-normalized the same way) it contains. -/
+normalized by `scanNormal`) one contains. -/
 def idRefusals (text : String) : List String :=
-  let normal := scanNormal text
-  (if literalPremiseId normal then ["a literal premise id"] else []) ++
-    (catalogIds.filter fun id => (normal.splitOn (scanNormal id)).length > 1).map fun id => s!"catalog id {id}"
+  let readings := scanReadings text
+  (if readings.any literalPremiseId then ["a literal premise id"] else []) ++
+    (catalogIds.filter fun id => readings.any fun normal => (normal.splitOn (scanNormal id)).length > 1).map
+      fun id => s!"catalog id {id}"
 
 /-- Why the text `text` is refused: its status words (`statusRefusals`), then its premise ids
-(`idRefusals`), each read once normalized (`scanNormal`). Empty when `text` may be printed outside
+(`idRefusals`), each matched against both readings (`scanReadings`). Empty when `text` may be printed outside
 the lines the gates compute. -/
 def textRefusals (text : String) : List String :=
   statusRefusals text ++ idRefusals text
