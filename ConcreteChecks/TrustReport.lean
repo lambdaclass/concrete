@@ -229,11 +229,13 @@ def checkers : List Checker := [
 re-checks (its `.olean` import closure and its export), the checkers it runs; the workflow, the
 job's key and name (`${{ matrix.arch }}` standing for each architecture), its `strategy:` and
 `defaults:` values and its step (YAML, compared as read; the architectures are the matrix's `arch`
-values), its runner; when it runs, in full and short; and the lines of the runner script starting
-each checker. The job is in no required check, so it gates no landing (`rootRecheckCheck`). -/
+values), its runner; when it runs, in full and short; when a checker's verdict counts; and the
+lines of the runner script starting each checker. The job is in no required check, so it gates no
+landing (`rootRecheckCheck`). -/
 structure RootRecheck where
   module : Name
   tools : List String
+  counts : String
   workflow : String
   key : String
   job : String
@@ -251,16 +253,20 @@ def rootJobKeys : List String := ["name", "runs-on", "timeout-minutes", "strateg
 
 def rootRecheck : RootRecheck :=
   { module := `Concrete.FinalRoots
-    tools := ["leanchecker", "lean4lean", "con-leche", "nanoda", "comparator"]
+    tools := ["leanchecker", "lean4lean", "con-leche", "nanoda", "comparator", "kefir", "nano-lean", "Tenet"]
+    counts := "a checker's verdict counts only when, in the same run, it accepts every test the Lean " ++
+      "Kernel Arena prescribes accept for and rejects every test it prescribes reject for, of the " ++
+      "arena's CI set rebuilt at Lean v4.35.0 (`vendor/lean-kernel-arena`, `nix/arena.nix`), and the " ++
+      "job fails while any checker refuses the roots or fails those tests"
     workflow := ".github/workflows/final-roots.yml"
     key := "final-roots"
-    job := "Final roots, five checkers (${{ matrix.arch }})"
+    job := "Final roots, eight checkers (${{ matrix.arch }})"
     strategy := stepText ["fail-fast: false", "matrix:", "  include:", "    - arch: x86-64",
       "      runner: ubuntu-24.04", "    - arch: aarch64", "      runner: ubuntu-24.04-arm"]
     defaults := stepText ["run:", "  shell: bash"]
     runner := "${{ matrix.runner }}"
     step := stepText [
-      "      - name: Five checkers on the final roots, with negative controls (scripts/proofs/final_roots.lean)",
+      "      - name: Eight checkers on the final roots, qualified on the arena's tests, with negative controls (scripts/proofs/final_roots.lean)",
       "        run: |",
       "          nix develop .#rootcheck --command env LEAN_NUM_THREADS=4 \\",
       "            lake env lean --run scripts/proofs/final_roots.lean \"$RUNNER_TEMP/final-roots.tsv\""]
@@ -272,7 +278,10 @@ def rootRecheck : RootRecheck :=
       ⟨"scripts/proofs/final_roots.lean", "timed tmp (lean4lean ++ \"/bin/lean4lean\") #[\"--fresh\", \"Concrete.FinalRoots\"] childEnv"⟩,
       ⟨"scripts/proofs/final_roots.lean", "timed tmp (conleche ++ \"/bin/con-leche\") #[\"--verified\", \"--jobs=1\", stream.toString]"⟩,
       ⟨"scripts/proofs/final_roots.lean", "timed tmp (nanoda ++ \"/bin/nanoda_bin\") #[cfg.toString]"⟩,
-      ⟨"scripts/proofs/final_roots.lean", "timed tmp \"lake\" (#[\"comparator\", s!\"--config={cfg}\", s!\"--challenge-from-export={ch.stream}\"] ++"⟩] }
+      ⟨"scripts/proofs/final_roots.lean", "timed tmp \"lake\" (#[\"comparator\", s!\"--config={cfg}\", s!\"--challenge-from-export={ch.stream}\"] ++"⟩,
+      ⟨"scripts/proofs/final_roots.lean", "timed tmp (kefir ++ \"/bin/kefir\")"⟩,
+      ⟨"scripts/proofs/final_roots.lean", "timed tmp (nanolean ++ \"/bin/nl-fast\") (#[\"--config\", nlConfig.toString, \"--no-cache\", \"-j\", \"4\"] ++"⟩,
+      ⟨"scripts/proofs/final_roots.lean", "timed tmp (tenet ++ \"/bin/tenet\") #[\"check\", stream.toString, \"--jobs\", \"4\"]"⟩] }
 
 /-- The architectures of a stated matrix: its `include` items' `arch` values, in order. -/
 def matrixArches (strategy : String) : List String :=
@@ -956,7 +965,7 @@ def renderAppendix (r : Report) (s : Snapshot) : String :=
   let rootJob := (s.inputs.jobs.lookup rr.key).getD "missing"
   let rootChecked :=
     wrap "- " "  " (s!"The final roots ({", ".intercalate rr.tools}): re-check {code rr.module}, the published " ++
-      s!"statements' roots (R-0762), not the libraries; CI job \"{rr.job}\" (`{rr.key}`, job [{rootJob}]) of " ++
+      s!"statements' roots (R-0762), not the libraries; {rr.counts}; CI job \"{rr.job}\" (`{rr.key}`, job [{rootJob}]) of " ++
       s!"`{rr.workflow}`, on {" and ".intercalate (matrixArches rr.strategy)} Linux: {rr.when}. Its step:") ++
       indented "  " rr.step ++
       wrap "  " "  " s!"which runs, in {", ".intercalate (rr.anchors.map (·.path)).eraseDups}: {"; ".intercalate (rr.anchors.map fun a => s!"`{a.text}`")}."
@@ -1345,7 +1354,7 @@ def Report.prose (r : Report) (inputs : Inputs) : List (String × Premises.Prose
         text s!"checker {c.key} runner" c.runner, text s!"checker {c.key} step" c.step] ++
       anchors s!"checker {c.key}" c.anchors) ++
     rr.tools.map (text "final roots tool") ++
-    [text "final roots workflow" rr.workflow, text "final roots key" rr.key, text "final roots job" rr.job,
+    [text "final roots counts" rr.counts, text "final roots workflow" rr.workflow, text "final roots key" rr.key, text "final roots job" rr.job,
       text "final roots strategy" rr.strategy, text "final roots defaults" rr.defaults,
       text "final roots runner" rr.runner, text "final roots step" rr.step, text "final roots when" rr.when,
       text "final roots when, short" rr.whenShort] ++ anchors "final roots" rr.anchors ++
@@ -2003,9 +2012,9 @@ def controls : TermElabM (List (String × Bool)) := do
       s!"{rootJob}: {pre}")]
   let required : Checkout := fun p => do
     let text ← real.checkout p
-    return if p == "required-checks.txt" then text.map (· ++ "Final roots, five checkers (aarch64)\n") else text
+    return if p == "required-checks.txt" then text.map (· ++ "Final roots, eight checkers (aarch64)\n") else text
   out := out ++ [("the final roots' binding rejects its job as a required check", ← run (← regenerated
-    { real with checkout := required }) s!"{rootJob}: \"Final roots, five checkers (aarch64)\" is a required check")]
+    { real with checkout := required }) s!"{rootJob}: \"Final roots, eight checkers (aarch64)\" is a required check")]
   out := out ++ [("staleness rejects a changed step of the final roots' job", ← stale
     (onRoots "      - name: Report runner\n" "      - name: Report the runner\n"))]
   out := out ++ [("staleness rejects a step added to the compiler re-check's job", ← stale

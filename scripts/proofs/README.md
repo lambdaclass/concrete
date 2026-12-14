@@ -421,7 +421,7 @@ The audit stays outside required CI while coverage is incomplete. Missing,
 mismatched, unsupported or untrusted entries keep the full audit red.
 [ISS-0104](../../ISSUES.tsv) tracks the remaining registrations and B0b wiring.
 
-## R-0762 Five checkers on slice 0's final roots
+## R-0762 Eight checkers on slice 0's final roots, qualified on the Lean Kernel Arena
 
 `Concrete/FinalRoots.lean` declares slice 0's final theorem roots: for each composed theorem of
 `Concrete.Premises.composed`, one root stating its proposition and one stating its image step's
@@ -431,7 +431,7 @@ statement of the registered chain it is the byte root of (`Concrete.Premises.end
 `Concrete.Premises.Slice0BytesToLCB`) and named `<id>_bytes` after the composed theorem it restates.
 `final_roots.lean` derives that set (`expectedRoots`), checks that the namespace holds exactly those
 roots, refuses the roots module and the pinned statement closure without the end theorem's root (R
-and S controls) and runs five checkers on them, each in the form it checks:
+and S controls) and runs eight checkers on them, each in the form it checks:
 
 | Checker | Pinned by | Form checked |
 | --- | --- | --- |
@@ -440,6 +440,44 @@ and S controls) and runs five checkers on them, each in the form it checks:
 | con-leche | `nix/checkers.nix` at `external.pins`' `CONLECHE_REV` | the roots' `leanexport` stream, `--verified --jobs=1` |
 | nanoda | `nix/checkers.nix` at `external.pins`' `NANODA_REV` (stack patch as in `lake_tool.sh`) | the same stream, standard axioms permitted |
 | `lake comparator` | the release archive (Lean v4.35.0 merged the standalone comparator into Lake) | inside `bwrap`, exports the already built `Concrete.FinalRoots` (its `lake build` finds it current), compares the roots' statements with `final_roots/Reference.lean`'s export, checks the axioms and replays the export through Lean's kernel, both as its own silent run and as a configured external kernel (`leanchecker --from-export` without `--silent`) whose refusal names the declaration |
+| kefir | `nix/checkers.nix`: DmitryKorolev/kefir `9f2ddbe16f394b36112cb49e52bdf50e9b95d824`, Rust 1.100.1 from rust-overlay (flake input), without its PGO script | the roots' stream (`IN`), its default axiom policy; its report must accept after as many declarations as the stream has declaration records |
+| nano-lean | `nix/checkers.nix`: sdiehl/nano-lean v0.4.8 `cd5f470d6be6cd921842e9d119eaa60cf89604ae`, Rust 1.100.0, without its PGO script | the same stream, `nl-fast -j 4` with an empty settings file, no cache and `--axioms` the standard three; every constant attempted, none failed |
+| Tenet | `nix/checkers.nix`: keithadler/tenet 0.11.4 `50464880ee2ac902f0a44b7ced3a0a9b51a52363`, `buildDotnetModule` for net10.0 (no NuGet dependency; `nix/tenet-deps.json` is empty) | the same stream, `check --jobs 4`; every declaration record checked, none failed or skipped, every constant |
+
+kefir, nano-lean and Tenet are the revisions the Lean Kernel Arena runs. The owner's brief also named
+FrankenLean (Dicklesworthstone/franken_lean, a black box under its licence: nothing of it is read
+or vendored here); `cargo build --release` of its commit `ff060159741c09bf542a64a42d86f5bd17294839`
+fails before compiling, because its workspace needs a path dependency outside the repository, so
+it is not built or run.
+
+**Q: every checker is qualified on the Lean Kernel Arena's tests.** `vendor/lean-kernel-arena`
+holds the arena's test sources (Apache-2.0; `NOTICE`) at commit
+`96f60f68221ebfc16b0e593fe5c1cf6da4e96b36`. `nix/arena.nix` checks every vendored file against that
+commit, fetched by its hash, and against `PROVENANCE`, then rebuilds the arena's CI set with the
+pinned Lean release and its bundled `leanexport` as the arena's `lka.py build-test` does: static
+exports copied, single-file tests built in a one-library Lake project, the tutorial's modules and
+generated cases built in its project. The arena builds its tests with Lean v4.36.0 and has no
+commit whose tests are at v4.35.0, so they are rebuilt here at the release this repository pins.
+Left out by name, and the build fails if any other test is: the real-world corpora and the slow
+test the arena's CI skips (`skip-on-ci`: cedar, con-leche, cslib, init, mathlib,
+navier-stokes-euler, reachability, std, perf/gf3-matrix-product) and
+`perf/grind-field-kernel-cancel`, which needs a grind certificate added after v4.35.0. That leaves
+268 tests: 140 the arena prescribes accept for, 98 reject and 30 either. Every checker runs every
+one, with every declared axiom permitted where it has the setting (the tests declare axioms of
+their own; control A tests axiom policy); the comparator runs `lake check --from-export` in the
+same sandbox, which holds axioms to the standard three. A checker qualifies when it accepts every
+accept test and rejects every reject test; a decline, a time-out (five times the arena's limit,
+two minutes where it sets none; the arena itself runs a test without a limit unless it sets one) or
+an error fails it, and either tests are recorded only (each limited to the arena's limit, one
+minute where it sets none, as some are inputs a checker may not finish). Runs are read by the
+arena's exit-code protocol (0 accept, counted only with the checker's acceptance line; 1 reject;
+2 decline; anything else an error; nanoda's nonzero exits but 2 are rejections and Tenet's 4 a
+decline, as the arena's entries read them); the comparator's exit 1 is a rejection only with the
+kernel's or the axiom check's reason and no message from bwrap, since a sandbox that fails to set
+up makes Lake report the kernel rejecting the solution. Its
+verdict on the roots counts only when it qualifies: otherwise its row reads NOT COUNTED and the
+run fails. The arena record (`RECORD` with the extension `arena.tsv`) has every checker's verdict,
+time and peak RSS on every test.
 
 Each checker run is limited to 12 GiB of address space (`prlimit --as`, `checkerMemory`).
 
@@ -496,10 +534,10 @@ with the reason it names and only when the same checker accepts the honest roots
 | --- | --- | --- |
 | D: the golden's rows under a stale digest (above) | the comparator's challenge gate | no export invoked, no challenge |
 | X: a root given another root's proof (the first two roots: the composed theorem's and its image step's), `.olean` form (`CorruptedProof`, added with kernel checking off) | `leanchecker --fresh`, lean4lean `--fresh` | type mismatch naming the root |
-| X: the honest stream with one root's proof swapped (`export_inventory.py swap`, `external.sh`'s control) | con-leche; comparator `--solution-from-export`; nanoda | con-leche names the receiving root; the comparator compares the statements and axioms equal, then its kernel refuses the receiving root with a type mismatch, named; nanoda panics at a failed definitional-equality assertion (exit 101), which names no declaration: the stream differs from the one it accepts only in that root's proof |
-| Y: the honest stream with the producer's theorems of X's two roots swapped the same way, a kernel refusal at a declaration other than a root | con-leche; comparator `--solution-from-export` | each names the receiving producer theorem, as for X |
+| X: the honest stream with one root's proof swapped (`export_inventory.py swap`, `external.sh`'s control) | con-leche, nano-lean, Tenet; comparator `--solution-from-export`; nanoda; kefir | con-leche, nano-lean and Tenet name the receiving root; the comparator compares the statements and axioms equal, then its kernel refuses the receiving root with a type mismatch, named; nanoda panics at a failed definitional-equality assertion (exit 101) and kefir's report rejects with a failed check at a theorem, neither naming a declaration: the stream differs from the one each accepts only in that root's proof |
+| Y: the honest stream with the producer's theorems of X's two roots swapped the same way, a kernel refusal at a declaration other than a root | con-leche, nano-lean, Tenet; comparator `--solution-from-export` | each names the receiving producer theorem, as for X |
 | W: `True ∨ Slice0SourceToLCB`, proved by the producer's proof injected (`WeakenedStatement`) | comparator | statement mismatch naming the root |
-| A: the root proved from an axiom stating it (`NonstandardAxiom`) | comparator, nanoda; con-leche declines (exit 2) | each names the axiom |
+| A: the root proved from an axiom stating it (`NonstandardAxiom`) | comparator, nanoda, nano-lean (`--axioms`); con-leche declines (exit 2) | each names the axiom |
 
 The comparator runs X, Y, W and A only under the challenge with which it accepts the honest stream
 given by `--solution-from-export` the same way (T), so a sandbox that fails to start cannot pass
@@ -509,16 +547,18 @@ checks (the roots-as-theorems, axiom-allowlist and F checks run on the roots' st
 `leanchecker --from-export` must replay it, so neither has a defect Lean's kernel finds. Lean's
 kernel accepts both streams: a weakened statement and an axiom are not kernel
 errors, so what targets them is the comparator's statement comparison (W) and the axiom policies
-of the comparator, nanoda and con-leche (A).
+of the comparator, nanoda, nano-lean and con-leche (A). kefir's default policy refuses only axioms
+with a `_native` name component and Tenet has no axiom allowlist, so neither targets A.
 
 Attribution: no control's refusal reasons, exit code included, hold for another control's refusal
-by the same checker (the comparator's X, Y, W and A; con-leche's X, Y and A; nanoda's X and A), so
+by the same checker (the comparator's X, Y, W and A; con-leche's and nano-lean's X, Y and A;
+nanoda's X and A; Tenet's X and Y), so
 none of these refusals passes for another of them. Y makes this bite on X: a refusal of Y is a
 kernel refusal at another declaration, with the comparator's exit code and its "Lean default kernel
 rejected the solution", so X's reasons hold for it unless they name X's receiving root. That is
-all the check covers: a refusal outside these controls is not tried. nanoda's X refusal names no
-declaration and would hold for Y, so nanoda does not run Y; its X attribution rests on the stream
-differing from the one it accepts only at the root.
+all the check covers: a refusal outside these controls is not tried. nanoda's and kefir's X
+refusals name no declaration and would hold for Y, so they do not run Y; their X attribution rests
+on the stream differing from the one each accepts only at the root.
 
 Build the libraries, then run it on a Linux host where `bwrap` can create user and network
 namespaces:
@@ -531,7 +571,7 @@ nix develop .#rootcheck --command lake env lean --run scripts/proofs/final_roots
 `.github/workflows/final-roots.yml` runs it on GitHub's `ubuntu-24.04` (x86-64) and
 `ubuntu-24.04-arm` (aarch64) runners on pushes to main, on pull requests that change its inputs and
 on demand, and uploads each architecture's record (commit, checker version, form, wall seconds,
-peak RSS) as an artifact.
+peak RSS) and arena record as artifacts.
 
 Limits of what this establishes:
 
