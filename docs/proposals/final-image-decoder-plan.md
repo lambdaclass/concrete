@@ -605,16 +605,19 @@ Owed by the next round: items 2 and 3 of round 5's list, steps 1 to 5 above, and
   the two certificates. The proof must cover the whole image (entry, runtime, stubs), not the body
   alone, per the R-0754 row.
 - **Detached certificate format (done-when (3)).** A file per image beside the executable: a
-  version line; the binding fields: the SHA-256 of the image bytes, the target and profiles, the
+  version line; the binding fields: the digest of the image bytes, the target and profiles, the
   backend, the route (checked or unchecked), and the digests of the source and of the project the
-  image was built from; for an LLVM image reached by equivalence, also the SHA-256 of the exact LCB
-  image and of the LCB certificate it rests on; then the `Certificate` fields one per line
+  image was built from; for an LLVM image reached by equivalence, also the digests of the exact LCB
+  image and of the LCB certificate it rests on (each digest an evidence digest, SHA-256 of a
+  domain-separated preimage of the bytes, as the receipts record; 2026-12-14 ruling, below); then
+  the `Certificate` fields one per line
   (observation, window, bound, ending, then `address form` rows in visit order, forms in the
   vendored assembly syntax). A Lean reader parses it into `Certificate` and refuses on any mismatch
   (any binding digest, unknown form, duplicate address); `check` runs on the parsed value, so the
   format adds no trust. Controls: a flipped byte in the image (digest), a reordered or missing row,
   a certificate bound to another source, project, route, backend or target, and a transferred LLVM
   certificate naming a different LCB image.
+
 ### Milestone 3, part C (2026-12-14): the detached certificate
 
 **What exists.** `Concrete/NativeImage/CertificateFile.lean` (with the text layer
@@ -622,51 +625,75 @@ Owed by the next round: items 2 and 3 of round 5's list, steps 1 to 5 above, and
 against an expected binding `read`, the verifier `verify` and the driver's writer `issue`. The
 format is ASCII lines of space-separated tokens, each line ended by a newline: the version line
 `concrete-image-certificate 1`; the binding (`image`, `target`, `profiles`, `backend`, `route`,
-`source`, `project`, `lcb-image`, `lcb-certificate`); the `Certificate` fields `observation`,
-`window`, `bound`, `ending` and `rows`, one per line; then one `row <index> <address> <form>` line
-per row in visit order. A form is written as the vendored instruction it stands for
-(`Form.toInstr`): the `Arm64.Instr` constructor's name and its fields in order. The vendored model
-has no textual assembly, so this is its abstract syntax written out; `parseInstr_formSyntax` proves
-the text names exactly that instruction, and the reader recovers the form by `classify`.
+`source`, `source-path`, `project`, `lcb-image`, `lcb-certificate`); the `Certificate` fields
+`observation`, `window`, `bound`, `ending` and `rows`, one per line; then one
+`row <index> <address> <form>` line per row in visit order. A form is written as the vendored
+instruction it stands for (`Form.toInstr`): the `Arm64.Instr` constructor's name and its fields in
+order. The vendored model has no textual assembly, so this is its abstract syntax written out;
+`parseInstr_formSyntax` proves the text names exactly that instruction, and the reader recovers
+the form by `classify`.
 
 The digests are evidence digests (`Digest.sha`, SHA-256 of a domain-separated preimage), not raw
-SHA-256 of the bytes: the image in the `executable` domain (equal, for an image read from a file,
-to the receipt's executable digest, `imageDigest_ofByteArray`), the source in the `source` domain
-(the build identity's), the project as its manifest identity (`absent` in single-file mode), and,
-for a transfer, the LCB image (`executable`) and the bytes of its certificate file (`evidence`).
-`profiles` records the page sizes of `Elf64.arm64Profiles`, the profiles `check` runs under.
+SHA-256 of the bytes (ruling of 2026-12-14: they stay domain-separated, consistent with the
+receipts): the image in the `executable` domain (equal, for an image read from a file, to the
+receipt's executable digest, `imageDigest_ofByteArray`), the source in the `source` domain (the
+build identity's), the project as its manifest identity (`absent` in single-file mode), and, for a
+transfer, the LCB image (`executable`) and the bytes of its certificate file (`evidence`). So
+`sha256sum` does not reproduce the `image` line. A further line with the raw SHA-256 of the image
+was not added: it would bind nothing the `image` digest does not, and every control would hash the
+image twice in the kernel. `source-path` records the bytes of the source's path
+(`Stages.Input.path`), which the build identity also binds. `profiles` records the page sizes of
+`Elf64.arm64Profiles`, the profiles `check` runs under.
 
-**Proved.** `parse_write` (for every file whose rows have distinct addresses, `parse (write f) =
-.ok f`) and `write_parse` (every text `parse` accepts is `write` of what it returns), so the two are
-inverse bijections between accepted texts and such files. `Arm64Check.check_nodup`: every
-certificate `check` accepts has distinct addresses, so `read_write_of_check` gives the round trip
-for every certificate `check` accepts. `read_sound`, `verify_sound` (what `verify` accepts is a
-certificate `check` accepts on the image, read from exactly `write` of it under the binding the
-inputs determine; with a transfer, the LCB certificate file verified the same way against the LCB
-image) and `verify_issue` (`verify` accepts what `issue` writes). The reader refuses text that is
-not lines of tokens, missing fields, a wrong version, extra row lines (`rows` count), a row out of
-order, a repeated address, an instruction that is not a form, any text that is not the writer's
-output of what it read (leading zeros, upper-case digits, doubled spaces, carriage returns,
-trailing data), and every binding field other than the expected one.
+**Proved.** `parse_iff`: `parse text = .ok f` exactly when `f`'s rows have distinct addresses and
+`write f = text`, so `parse` and `write` are inverse bijections between the texts the reader
+accepts and the files with distinct addresses (from `parse_write`, `write_parse` and
+`parse_nodup`). `Arm64Check.check_nodup`: every certificate `check` accepts has distinct addresses,
+so `read_write_of_check` gives the round trip for every certificate `check` accepts. `read_sound`;
+`verify_sound`: what `verify` accepts is, with no transfer, a certificate `check` accepts on the
+image, read from exactly `write` of it under the binding the inputs determine, whose expected
+observation reads as (`Arm64Process.Reads`) the observation the source semantics makes
+(`Slice0Source.Execution.observes`) of the program the registered frontend reads from the bound
+source (`Certificate.SourceProgram`); `verify_transfer`: `verify` refuses every transfer;
+`verify_issue`: `verify` accepts what `issue` writes. The reader refuses text that is not lines of
+tokens or has bytes after the last newline (`.text`), missing fields, a wrong version, a number of
+row lines other than the `rows` count, a row out of order, a repeated address, an instruction
+that is not a form, any text that is not the writer's output of what it read (leading zeros,
+upper-case digits, doubled spaces, carriage returns), and every binding field other than the
+expected one. The reader's line split runs in tail position in compiled code (`splitOnTR`, equal
+to `splitOn` by `@[csimp]`). Its repeated-address check is a list search, quadratic in the number
+of rows; a set would need its own membership lemmas in the round trip and is not used.
 
-**Driver and verify path.** `Native.certificateRecords` writes `<backend>.cert` beside each
-aarch64-linux image (`<backend>.exe`) `check` accepts with the certificate its bytes determine,
-bound to the checked route (the CLI's), the source's bytes and the project's manifest identity; an
-image `check` refuses gets no certificate. `concrete verify-image SOURCE.con IMAGE CERTIFICATE
---backend llvm|lcb --route checked|unchecked [--lcb LCB-IMAGE LCB-CERTIFICATE]` loads the source as
-`concrete build` does and runs `verify`. It is compiled code, so its verdict rests on
-`P_lean_compiler`; it is named apart from the planned kernel-replay `concrete verify` of the
-2026-12-09 bar, item 4.
+**Driver and verify path.** `Native.certificateRecords` writes, beside each image
+(`<backend>.exe`), either `<backend>.cert`, the text `issue` writes for an aarch64-linux image
+under the checked route (the CLI's), the loaded source and the project's manifest identity, or
+`<backend>.cert-refused`, a note `no certificate: <reason>`: on another target, `target not
+supported by the checker`; on aarch64-linux, the reason `issue` refuses (no certificate the
+image's bytes determine, `check` refuses it, or its observation is not the source's). The note is
+in the output directory, not on standard output or standard error, whose contents the CLI tests
+pin. `Native.prepared_names_safe`: the inventory `prepare` hands to publication (`Native.prepared`:
+the plans' outputs, the runtime premise receipt and each image's certificate or note) is of safe,
+pairwise distinct names, whatever each certificate's outcome; `buildSelection` returns the
+accepted builds with the equation tying them to the selection's plans (`Native.PlannedBuilds`).
+`concrete verify-image SOURCE.con IMAGE CERTIFICATE --backend llvm|lcb --route checked|unchecked
+[--lcb LCB-IMAGE LCB-CERTIFICATE]` (`Native.verifyImage`, in both the development CLI and the
+packaged one, `nix/PackageCli.lean`) loads the source as `concrete build` does and runs `verify`.
+It is compiled code, so its verdict rests on `P_lean_compiler`; it is named apart from the planned
+kernel-replay `concrete verify` of the 2026-12-09 bar, item 4.
 
-**Controls** (`ConcreteChecks/NativeImage/CertificateFileControls.lean`, kernel evaluation of the
-real writer and verifier on the committed images): the four images' texts written by `issue` and
-accepted, a transfer naming the `answer` LCB image accepted; refused, each for its own reason: a
-flipped runtime byte (`.binding .image`), two rows swapped (`.order 0`) and the swapped certificate
-rewritten (`.check`), a row deleted (`.count`) and the certificate without it rewritten
-(`.check`), another source, project, route, backend, target and profile set (`.binding` at that
-field), an LLVM certificate naming the `trap` LCB image (`.binding .lcbImage`), a transfer for an
-LCB image, and the reader's refusals listed above. The module takes about 200 s and 8 GB.
+**Controls** (`ConcreteChecks/NativeImage/CertificateFileControls.lean`, the real writer and
+verifier on the committed images): the four images' texts written by `issue` and accepted, each
+with its source's observation; refused, each for its own reason: the `answer` LCB image claimed as
+the `trap` source's, by `issue` and by `verify` (`.observation`); ELF padding byte 9 changed, which
+`check` still accepts, at the digest (`.binding .image`); two rows swapped (`.order 0`) and the
+swapped certificate rewritten (`.check`); a row deleted (`.count`) and the certificate without it
+rewritten (`.check`); the `trap` source's bytes at the `answer` path (`.binding .source`); the
+`trap` source's bytes at another path (`.binding .path`); a project whose manifest the resolver
+admits (`.binding .project`); another route, backend, target and profile set (`.binding` at that
+field); a transfer naming the `answer` LCB image with those files, and one naming the `trap` LCB
+image with the `trap` files (`.transfer`); the first verified without the LCB files
+(`.binding .lcbImage`); and the reader's refusals listed above.
 
-**Not done here.** Part B fills `Transfer` from an equivalence proof; until then `verify` with a
-transfer checks the LLVM image directly and verifies the named LCB certificate, and no producer
-writes a transfer. The packaged CLI (`nix/PackageCli.lean`) has no `verify-image` command.
+**Not done here.** Part B fills `Transfer` from an equivalence proof and verifies it; until then
+`verify` refuses every transfer (`.transfer`), and no producer writes one.
+

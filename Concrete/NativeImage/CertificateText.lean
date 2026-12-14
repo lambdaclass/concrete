@@ -7,8 +7,8 @@ gives that layer and the token codecs, with the facts the certificate's round tr
 
 - `render` writes lines of tokens; `lines` reads text back into lines of tokens.
   `lines_render`: for every list of lines, each nonempty and of tokens that are nonempty
-  printable ASCII other than the space (`TokenOk`), `lines (render ls) = some ls`;
-- `Field α`: a token codec for `α` with `parse (print a) = some a` and `TokenOk (print a)` for
+  printable ASCII other than the space (`tokenOk`), `lines (render ls) = some ls`;
+- `Field α`: a token codec for `α` with `parse (print a) = some a` and `tokenOk (print a) = true` for
   every `a`. Instances: `Nat` (decimal), `Bool` (`true`, `false`), `BitVec n` (hexadecimal with a
   `0x` prefix) and the enumerations the certificate names (by `enumField`, from a list of names).
   `hexNat` and `parseHexNat` are the hexadecimal codec of a `Nat`; `hexBytes` and `parseHexBytes`
@@ -49,6 +49,32 @@ def splitOn (sep : UInt8) : Bytes → Bytes × List Bytes
   | b :: rest =>
     let p := splitOn sep rest
     if b = sep then ([], p.1 :: p.2) else (b :: p.1, p.2)
+
+/-- `splitOn` in tail position: the bytes of the current piece reversed in `cur`, the pieces before
+it reversed in `done`. -/
+def splitOnGo (sep : UInt8) : Bytes → Bytes → List Bytes → List Bytes
+  | [], cur, done => (cur.reverse :: done).reverse
+  | b :: rest, cur, done =>
+    if b = sep then splitOnGo sep rest [] (cur.reverse :: done) else splitOnGo sep rest (b :: cur) done
+
+theorem splitOnGo_eq (sep : UInt8) : ∀ (l cur : Bytes) (done : List Bytes),
+    splitOnGo sep l cur done = done.reverse ++ ((cur.reverse ++ (splitOn sep l).1) :: (splitOn sep l).2)
+  | [], cur, done => by simp [splitOnGo, splitOn]
+  | b :: rest, cur, done => by
+    by_cases h : b = sep
+    · simp [splitOnGo, splitOn, h, splitOnGo_eq sep rest]
+    · simp [splitOnGo, splitOn, h, splitOnGo_eq sep rest]
+
+/-- `splitOn` by `splitOnGo`, which compiled code runs instead (`splitOn_eq_splitOnTR`), so reading a
+long text does not grow the stack. -/
+def splitOnTR (sep : UInt8) (l : Bytes) : Bytes × List Bytes :=
+  match splitOnGo sep l [] [] with
+  | p :: ps => (p, ps)
+  | [] => ([], [])
+
+@[csimp] theorem splitOn_eq_splitOnTR : @splitOn = @splitOnTR := by
+  funext sep l
+  simp [splitOnTR, splitOnGo_eq]
 
 /-- The pieces of `l` between the occurrences of `sep`. -/
 def pieces (sep : UInt8) (l : Bytes) : List Bytes := (splitOn sep l).1 :: (splitOn sep l).2
@@ -160,7 +186,7 @@ def rdigits (b : Nat) : Nat → Nat → List Nat
   | 0, n => [n]
   | fuel + 1, n => if n < b then [n] else n % b :: rdigits b fuel (n / b)
 
-/-- The number of digits, least first, in base `b`. -/
+/-- The number whose digits, least first, in base `b` are these. -/
 def rval (b : Nat) : List Nat → Nat
   | [] => 0
   | d :: ds => d + b * rval b ds

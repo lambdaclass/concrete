@@ -435,8 +435,7 @@ example (p : Policy) (selection : Selection) :
     freshSibling dir "build").run
   prepare stage := publicationResult <| (do
     let built ← buildSelection p stage selection
-    let plans := built.map fun build => (build.backend, build.plan)
-    return ⟨(artifactNames plans).toList, buildRecords built⟩
+    return prepared selection built.val
     : ExceptT Refusal IO Publication.Prepared).run
   write stage records := publicationResult <| (toolIO "write the build records" do
     for (path, bytes) in records do
