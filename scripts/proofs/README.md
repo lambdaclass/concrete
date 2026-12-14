@@ -436,7 +436,7 @@ and S controls) and runs five checkers on them, each in the form it checks:
 | Checker | Pinned by | Form checked |
 | --- | --- | --- |
 | `leanchecker` | the Lean v4.35.0 release archive hash (`flake.nix`) | `--fresh Concrete.FinalRoots`: the module's `.olean` import closure from an empty kernel environment |
-| lean4lean | `nix/checkers.nix`: digama0/lean4lean `b73a4e74c5a6ac59800d64c08f79d3f3b746dd0c` | the same, `--fresh` |
+| lean4lean | `nix/checkers.nix`: digama0/lean4lean `396a638ba1c05439045caaefbb57d329840835bc` (the `arena-v4.35.0` branch: `b73a4e7`, the v4.35.0 toolchain bump, plus the NDJSON `--import` runner) | the same, `--fresh` |
 | con-leche | `nix/checkers.nix` at `external.pins`' `CONLECHE_REV` | the roots' `leanexport` stream, `--verified --jobs=1` |
 | nanoda | `nix/checkers.nix` at `external.pins`' `NANODA_REV` (stack patch as in `lake_tool.sh`) | the same stream, standard axioms permitted |
 | `lake comparator` | the release archive (Lean v4.35.0 merged the standalone comparator into Lake) | inside `bwrap`, exports the already built `Concrete.FinalRoots` (its `lake build` finds it current), compares the roots' statements with `final_roots/Reference.lean`'s export, checks the axioms and replays the export through Lean's kernel, both as its own silent run and as a configured external kernel (`leanchecker --from-export` without `--silent`) whose refusal names the declaration |
@@ -558,6 +558,6 @@ Limits of what this establishes:
 - The toolchain also bundles a lean4lean, from the fork branch `Kha/lean4lean` `lean4-bundle-4.35`
   built with an older toolchain; it refuses v4.35.0 `.olean` files ("incompatible header"), so it
   can serve only the NDJSON form `lake comparator --paranoid` gives it.
-- lean4lean `b73a4e7` panics while printing a kernel error ("invalid environment extension has been
+- lean4lean `396a638` panics while printing a kernel error ("invalid environment extension has been
   accessed" in `ppExprWithInfos`); it still reports the declaration and exits 1, which is what the
   corrupted-proof control checks.

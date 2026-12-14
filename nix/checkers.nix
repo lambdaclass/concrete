@@ -9,7 +9,7 @@
 # to Lean v4.35.0. The release bundles a lean4lean too, but from a fork branch
 # (Kha/lean4lean lean4-bundle-4.35, src/CMakeLists.txt of Lean v4.35.0) built with an older
 # toolchain: it refuses v4.35.0 `.olean` files ("incompatible header") and reads only NDJSON.
-{ pkgs, lean }:
+{ pkgs, lean, rustBin }:
 let
   inherit (pkgs) lib;
   toolchain = "leanprover/lean4:v4.35.0";
@@ -31,7 +31,7 @@ let
           type = "path";
           inherit (dep) name;
           dir = ".lake/packages/${dep.name}";
-          scope = "";
+          scope = dep.scope or "";
           manifestFile = "lake-manifest.json";
           configFile = "lakefile.toml";
           inherited = false;
@@ -63,21 +63,42 @@ let
       '';
       passthru = { inherit rev; };
     };
+  # A Cargo package built offline from its own Cargo.lock with the given rust-overlay toolchain
+  # (`rustBin`, pinned by flake.lock), with no code-generation flags of ours: no `target-cpu=native`
+  # and no profile-guided training, so the binary is the same on every builder of a system.
+  cargoTool = { pname, src, rev, toolchain, bins, cargoArgs }:
+    (pkgs.makeRustPlatform { cargo = toolchain; rustc = toolchain; }).buildRustPackage ({
+      inherit pname src;
+      version = rev;
+      cargoBuildFlags = lib.concatMap (b: [ "--bin" b ]) bins;
+      doCheck = false;
+      postInstall = "printf '%s\\n' ${rev} > $out/rev";
+      passthru = { inherit rev; };
+    } // cargoArgs);
 in rec {
-  # digama0/lean4lean b73a4e7 (2026-11-20), "bump Lean toolchain to v4.35.0": the latest commit
-  # whose lean-toolchain is v4.35.0 and whose batteries is v4.35.0, and the base of the upstream
-  # arena-v4.35.0 branch (which adds only the NDJSON `--import` runner). Main.lean replays `.olean`
-  # environments as leanchecker does, `--fresh` from an empty kernel environment.
+  # digama0/lean4lean 396a638 (2026-11-20), the head of the upstream arena-v4.35.0 branch: the
+  # commit b73a4e7, "bump Lean toolchain to v4.35.0" (lean-toolchain and batteries v4.35.0), plus
+  # only "feat: Lean Kernel Arena runner", which adds the NDJSON `--import` runner (Main.lean, and
+  # lean4export as a dependency for its parser). Main.lean replays `.olean` environments as
+  # leanchecker does, `--fresh` from an empty kernel environment, which is how it checks the roots;
+  # the arena's tests (scripts/proofs/final_roots.lean, Q) are NDJSON, which `--import` reads.
   lean4lean = lakeTool rec {
     pname = "lean4lean";
-    rev = "b73a4e74c5a6ac59800d64c08f79d3f3b746dd0c";
-    src = github "digama0" "lean4lean" rev "sha256-YXVpIUwKXBacKTmVXykus9qsVe83m9vzfovivjqwRQI=";
+    rev = "396a638ba1c05439045caaefbb57d329840835bc";
+    src = github "digama0" "lean4lean" rev "sha256-AqfStY4hsGGuZQhkmLH9O3QdpYR7wD6O810Iwykjmjs=";
     exe = "lean4lean";
-    # lake-manifest.json at that commit: batteries v4.35.0.
+    # lake-manifest.json at that commit: batteries v4.35.0 and lean4export v4.35.0, the revision
+    # scripts/proofs/external.pins names.
     deps = [ {
       name = "batteries";
       src = github "leanprover-community" "batteries" "66e469188fe07963e5cf666c7d4433f45b8131c5"
         "sha256-NwqmoIl8Ph79liBor3ZaIgJYtA4tXZI0KWMLsd433UE=";
+    } {
+      name = "lean4export";
+      scope = "leanprover";
+      src = assert pins.LEAN4EXPORT_URL == "https://github.com/leanprover/lean4export";
+        assert pins.LEAN4EXPORT_REV == "5a9a355dc6c5fd82b69058d433e2ae2e8dfbf8fe";
+        github "leanprover" "lean4export" pins.LEAN4EXPORT_REV "sha256-LysjGOikBaaOdZdwxA+RwzfnQweTaU3kpFuWc6LxmXc=";
     } ];
   };
 
@@ -110,4 +131,50 @@ in rec {
       postInstall = "printf '%s\\n' ${pins.NANODA_REV} > $out/rev";
       passthru.rev = pins.NANODA_REV;
     };
+
+  # DmitryKorolev/kefir 9f2ddbe (2026-12-13), the revision the Lean Kernel Arena runs: a Rust checker
+  # of lean4export 3.1.0 streams that re-derives recursors. Its Cargo.toml and build.rs require Rust
+  # 1.100.1 (rust-toolchain.toml). Built without its PGO script (scripts/pgo.sh, which compiles
+  # with `-C target-cpu=native`); the profile changes speed, not what is checked.
+  kefir = cargoTool rec {
+    pname = "kefir";
+    rev = "9f2ddbe16f394b36112cb49e52bdf50e9b95d824";
+    src = github "DmitryKorolev" "kefir" rev "sha256-dHilet6XUeQ/eJOgSzb1QwtFtUux/5h2/0CJfofYcUs=";
+    toolchain = rustBin.stable."1.100.1".minimal;
+    bins = [ "kefir" ];
+    cargoArgs.cargoLock.lockFile = "${src}/Cargo.lock";
+  };
+
+  # sdiehl/nano-lean v0.4.8 (cd5f470), the revision the Lean Kernel Arena runs: a parallel Rust
+  # checker; `nl-fast` reads lean4export streams. rust-toolchain.toml names Rust 1.100.0. Built
+  # without its PGO script (scripts/pgo.sh: `-C target-cpu=native` and a downloaded training set).
+  nano-lean = cargoTool rec {
+    pname = "nano-lean";
+    rev = "cd5f470d6be6cd921842e9d119eaa60cf89604ae";
+    src = github "sdiehl" "nano-lean" rev "sha256-S/VD4YmURaxtrzWtc/UTFPQfCHiFI9ixrn6+41nN5w0=";
+    toolchain = rustBin.stable."1.100.0".minimal;
+    bins = [ "nl-fast" ];
+    cargoArgs.cargoLock.lockFile = "${src}/Cargo.lock";
+  };
+
+  # keithadler/tenet 0.11.4 (5046488), the revision the Lean Kernel Arena runs: a C# checker that
+  # reads lean4export streams and `.olean` files. Built for net10.0 only (Directory.Build.props
+  # also targets net8.0) as a framework-dependent app on nixpkgs' .NET 10 runtime; its projects
+  # reference no NuGet package, so the lockfile (tenet-deps.json, `fetch-deps`) pins none.
+  tenet = pkgs.buildDotnetModule rec {
+    pname = "tenet";
+    version = "0.11.4"; # VersionPrefix in Directory.Build.props at that commit
+    rev = "50464880ee2ac902f0a44b7ced3a0a9b51a52363";
+    src = github "keithadler" "tenet" rev "sha256-VD4G6NHmSQPf6AC6yodoLQnvZ0e+JCdVEwq73vAreb4=";
+    projectFile = "src/Tenet.Cli/Tenet.Cli.csproj";
+    nugetDeps = ./tenet-deps.json;
+    dotnet-sdk = pkgs.dotnetCorePackages.sdk_10_0;
+    dotnet-runtime = pkgs.dotnetCorePackages.runtime_10_0;
+    dotnetFlags = [ "-p:TargetFrameworks=net10.0" ];
+    dotnetInstallFlags = [ "--framework" "net10.0" ];
+    executables = [ "tenet" ];
+    doCheck = false;
+    postInstall = "printf '%s\\n' ${rev} > $out/rev";
+    passthru = { inherit rev; };
+  };
 }

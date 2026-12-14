@@ -3,9 +3,15 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    # The Rust toolchains the root checkers name (nix/checkers.nix): the official release
+    # binaries, pinned by flake.lock. Nothing else uses it.
+    rust-overlay = {
+      url = "github:oxalica/rust-overlay";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
-  outputs = { self, nixpkgs }:
+  outputs = { self, nixpkgs, rust-overlay }:
     let
       systems = [
         "x86_64-linux"
@@ -191,18 +197,27 @@
 
           # `nix develop .#provers` — adds the independent second kernels.
         } // pkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
-          # `nix develop .#rootcheck` — the five checkers of slice 0's final roots (R-0762,
+          # `nix develop .#rootcheck` — the eight checkers of slice 0's final roots (R-0762,
           # scripts/proofs/final_roots.lean): leanchecker and `lake comparator` from the pinned
-          # release, lean4lean, con-leche and nanoda from nix/checkers.nix, bubblewrap for the
-          # comparator's sandbox and GNU time for each run's peak RSS. Linux only: the comparator
-          # sandboxes with Linux namespaces.
+          # release, lean4lean, con-leche, nanoda, kefir, nano-lean and Tenet from
+          # nix/checkers.nix, the Lean Kernel Arena's tests at the pinned release (nix/arena.nix),
+          # bubblewrap for the comparator's sandbox and GNU time for each run's peak RSS. Linux
+          # only: the comparator sandboxes with Linux namespaces.
           rootcheck =
-            let checkers = import ./nix/checkers.nix { inherit pkgs; lean = leanRelease; };
+            let
+              checkers = import ./nix/checkers.nix {
+                inherit pkgs;
+                lean = leanRelease;
+                rustBin = rust-overlay.lib.mkRustBin { } pkgs;
+              };
             in pkgs.mkShell ({
               packages = [ leanRelease ] ++ gatesUserland;
               CONCRETE_LEAN4LEAN = "${checkers.lean4lean}";
               CONCRETE_CONLECHE = "${checkers.con-leche}";
               CONCRETE_NANODA = "${checkers.nanoda}";
+              CONCRETE_KEFIR = "${checkers.kefir}";
+              CONCRETE_NANOLEAN = "${checkers.nano-lean}";
+              CONCRETE_TENET = "${checkers.tenet}";
               COMPARATOR_BWRAP = "${pkgs.bubblewrap}/bin/bwrap";
               CONCRETE_GNU_TIME = "${pkgs.time}/bin/time";
             } // gatesMarker);
