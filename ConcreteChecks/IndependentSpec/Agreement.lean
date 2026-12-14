@@ -693,9 +693,10 @@ theorem fragment_checked :
     fragment.all (fun b => agreesOn .checked b && agreesOn .unchecked b) = true := by
   decide +kernel
 
-/-- **Whole-file agreement on the fragment**, checked by the kernel: on every file of `fragment`
-and both routes, the two semantics have the same outcome (the same exit status, the same trap
-site, or the same rule at the same offset). -/
+/-- **Whole-file agreement on the fragment**, checked by the kernel: on every file of the fixed
+file list `fragment` (no other file) and on both routes, `Compare.verdict` is `.same`: both sides
+exit with the same status, both trap at the same site, or both refuse under the same rule at the
+same primary offset with the same optional `required` slice. -/
 theorem fragment_agrees : ∀ b ∈ fragment, ∀ route,
     Compare.verdict (Slice0.run route b) (Compare.existing route b) = .same := by
   intro b hb route

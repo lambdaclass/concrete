@@ -137,14 +137,16 @@ example : replay shared { sharedCertificate with evidenceGraph := [] } = false �
     replay shared { sharedCertificate with evidenceGraph := Replay.refusalGraph (fixture .evidence 9) } = false := by
   decide +kernel
 
--- An earlier record format (`1`) is refused, and so are formats `3` and `4`, whose shared-stage
+-- An earlier record format (`1`) is refused, and so are formats `3`, `4` and `5`, whose shared-stage
 -- record has the current shape (format `4` adds the `[policy] max-stack-bytes` budget to target stages
--- and pre-link certificates only, format `5` the SSA-pass node of receipts); every other field is the
--- produced certificate's.
-example : Records.format = 5 ∧ sharedCertificate.schemaVersion = 5 ∧
+-- and pre-link certificates only; one format `5` adds the SSA-pass node of receipts, the other changes the
+-- encoding of manifest values and schema refusals, `Records.format`); every other field is the produced
+-- certificate's.
+example : Records.format = 6 ∧ sharedCertificate.schemaVersion = 6 ∧
     replay shared { sharedCertificate with schemaVersion := 1 } = false ∧
     replay shared { sharedCertificate with schemaVersion := 3 } = false ∧
-    replay shared { sharedCertificate with schemaVersion := 4 } = false := by
+    replay shared { sharedCertificate with schemaVersion := 4 } = false ∧
+    replay shared { sharedCertificate with schemaVersion := 5 } = false := by
   decide +kernel
 
 -- Replayed in single-file mode, the target-phase certificate of the project is refused: its
@@ -155,7 +157,7 @@ example : replay { target with manifest := none } targetCertificate = false := b
 
 Format `2` wrote a positional admission refusal (`Admission.Refusal.atPosition`) as its position
 and reason; format `3` writes its locus between them, as the current format (`Records.format`,
-`5`) does. Two controls separate the
+`6`) does. Two controls separate the
 two boundaries of a format-`2` record, each changing one thing in the producer's certificate: the
 shape alone (the current number, the positional refusal in format `2`'s shape, the evidence digest
 recomputed from that shape's encoding) is refused by the decoder, and the number alone (number `2`
@@ -233,9 +235,9 @@ example : (positional unusedCertificate.refusal).isSome = true ∧
 
 -- **The format check.** The produced certificate at number `2` in the new shape decodes, is within the
 -- limits and replays; of its checks (`Replay.RefusalChecks`) the identity, the evidence graph, the
--- project and the stage selection hold, and only the format (`Records.format`, now `5`) fails, so
+-- project and the stage selection hold, and only the format (`Records.format`, now `6`) fails, so
 -- the checked term refuses it. The assertion reads no decoder refusal.
-example : Records.format = 5 ∧
+example : Records.format = 6 ∧
     (Records.refusalFile.read (Records.refusalFile.encode formatTwoCertificate)).isSome = true ∧
     Records.within (Records.refusalFile.encode formatTwoCertificate) = true ∧
     Replay.replayRefusal unused.input formatTwoCertificate.stage formatTwoCertificate.refusal = true ∧

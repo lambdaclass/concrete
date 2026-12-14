@@ -138,19 +138,19 @@ theorem b2_manifest_and_notEstablished_facts :
       fLlvm.accepted = false ∧ fLlvm.rule = clauseRule) ∧
     Concrete.Premises.stackBudgetStatus ∈ Concrete.Premises.trustedBaseLines := by
   have hDec1 : Driver.Project.decodeManifest manifest1 =
-      .ok (⟨0, 1⟩, ⟨some ⟨⟨0, 1⟩, ⟨25, 30⟩⟩, none, some 1⟩) := by cbv
+      .ok (⟨0, 1⟩, ⟨some ⟨⟨0, 1⟩, ⟨25, 30⟩⟩, none, some 1, []⟩) := by cbv
   have hHash1 : (Driver.Project.ManifestIdentity.of? (some manifest1)).isSome = true := by
     decide +kernel
   have hDec31 : Driver.Project.decodeManifest manifest31 =
-      .ok (⟨0, 1⟩, ⟨some ⟨⟨0, 1⟩, ⟨25, 30⟩⟩, none, some 31⟩) := by cbv
+      .ok (⟨0, 1⟩, ⟨some ⟨⟨0, 1⟩, ⟨25, 30⟩⟩, none, some 31, []⟩) := by cbv
   have hHash31 : (Driver.Project.ManifestIdentity.of? (some manifest31)).isSome = true := by
     decide +kernel
   have hDec32 : Driver.Project.decodeManifest manifest32 =
-      .ok (⟨0, 1⟩, ⟨some ⟨⟨0, 1⟩, ⟨25, 30⟩⟩, none, some 32⟩) := by cbv
+      .ok (⟨0, 1⟩, ⟨some ⟨⟨0, 1⟩, ⟨25, 30⟩⟩, none, some 32, []⟩) := by cbv
   have hHash32 : (Driver.Project.ManifestIdentity.of? (some manifest32)).isSome = true := by
     decide +kernel
   have hDec8M : Driver.Project.decodeManifest manifest8M =
-      .ok (⟨0, 1⟩, ⟨some ⟨⟨0, 1⟩, ⟨25, 30⟩⟩, none, some 8388608⟩) := by cbv
+      .ok (⟨0, 1⟩, ⟨some ⟨⟨0, 1⟩, ⟨25, 30⟩⟩, none, some 8388608, []⟩) := by cbv
   have hHash8M : (Driver.Project.ManifestIdentity.of? (some manifest8M)).isSome = true := by
     decide +kernel
   have hRes1 : (Driver.Project.resolve (some manifest1)).toOption.map

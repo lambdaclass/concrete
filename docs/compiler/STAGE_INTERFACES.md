@@ -810,6 +810,7 @@ intermediate Memory program
 | `P_isa` | environment | Concrete.ImageTheorem.TargetReference.machine | the selected machine model agrees with the target ISA and hardware | R-0746 | open on image-validated receipts |
 | `P_build_orchestration` | implementation | Concrete.Native.run; Concrete.Native.buildSelection; Concrete.Native.Publication.publishNew; Concrete.NativePolicy.verifyFiles; Concrete.ImageTheorem.ToolResolver; Concrete.NativePolicy.AuthorizedJob.start; Concrete.NativePolicy.AuthorizedJob.spawnArgs_dispatch; Concrete.Native.run_spawns_authorized | the Lean runner records the actual native invocations and bytes; accepted traces establish the exact build handoffs (Concrete.Native.llvm_handoffs, Concrete.Native.lcb_handoffs); every child-process start by either pinned CLI, including at startup, dispatches an exact policy-authorized job through Concrete.NativePolicy.AuthorizedJob.start. The audit checks for accidental process creation and dynamic loading by exhaustively scanning linked project and dependency modules and their initializer records. It follows sysroot IR from references and trusts startup code in the sysroot archives. The linked binary and adversarial repository code are outside the audit evidence. Pin reads assume store paths are not replaced during the build. Replacement or a stalled filesystem can make the sweep wait. Acceptance still requires the digest of the bytes read to match the pin. | LP0 / R-0505 | open on image-validated receipts |
 | `P_digest_binding` | implementation | Concrete.Evidence.Digest.sha; Concrete.Evidence.Digest.binding; Concrete.Evidence.Sha256Collision; Concrete.Native.check; Concrete.Native.Trace.inventory | digest-based replay and published inventories rely on collision resistance over canonical, domain-specific inputs: every evidence check is the fail-closed equation Concrete.Evidence.Digest.sha d payload = some recorded, and Concrete.Evidence.Digest.binding reduces two checked payloads with equal digests to equal domains and payloads unless Concrete.Evidence.Sha256Collision holds | Continuing artifact identity premise | open on image-validated receipts |
+| `P_isa_aarch64` | environment | Concrete.NativeImage.Arm64Fidelity.inSubset; Concrete.NativeImage.Arm64Fidelity.allocated; Concrete.NativeImage.Arm64Fidelity.logicalImmAllocated; Concrete.NativeImage.Arm64Fidelity.nonCanonicalRotation; Concrete.NativeImage.Arm64Fidelity.observe; Concrete.NativeImage.Arm64Svc.Step; Arm64.decode; Arm64.execInstWithSvc | an AArch64 processor running a Linux process at EL0 executes each instruction word in Concrete.NativeImage.Arm64Fidelity.inSubset of the reachable forms of the slice-0 aarch64-linux corpus census (decided by encoding fields, without the vendored decoder) as the inst rule of Concrete.NativeImage.Arm64Svc.Step does with the vendored DeepMind model (Arm64.decode gives an instruction in the checked domain, then Arm64.execInstWithSvc Arm64.noSyscalls), on X0-X30, SP, PC and NZCV (Concrete.NativeImage.Arm64Fidelity.observe) and the memory bytes the instruction reads and writes, from every state where the processor does not fault; it covers neither the exception and udf classes (the svc #0 and UDF rules of Arm64Svc.Step, the process model), nor logical immediates with a non-canonical rotation (Arm64Fidelity.nonCanonicalRotation: legal encodings the vendored decoder refuses, a recorded disagreement), nor faults, other registers, other state or encoding classes Arm64Fidelity.allocated does not vet; until Concrete.ImageTheorem.nativeReference registers an aarch64-linux machine no theorem uses the model, and then this premise is the ISA half of P_isa for that target | Continuing ISA fidelity premise (qualified, not retired, by R-0746) | — |
 | `P_lean_kernel` | implementation | external | the Lean kernel checks the stated theorems correctly | Continuing proof-checking trust | — |
 | `P_lean_compiler` | toolchain | external | the pinned Lean compiler, its C emitter, headers, prebuilt sysroot archives, C compiler and linker faithfully build the concrete executable without introducing unmodeled process creation or dynamic loading | R-0521 / R-0552 (artifact correspondence) | — |
 | `P_lean_runtime` | environment | external; Concrete.Native.LeanRuntimePublication; Concrete.Native.publicationIO_contract | the Lean runtime faithfully runs concrete, including executing IO.Process.output with AuthorizedJob.spawnArgs without unmodeled process creation or dynamic loading in startup or runtime libraries, the publication filesystem and stream effects in LeanRuntimePublication, and complete successful readDir enumeration | R-0521 / R-0552 (artifact correspondence) | — |
@@ -823,7 +824,14 @@ vendored, unmodified, under `vendor/deepmind-arm64/`: google-deepmind/code-verif
 which the trust ban checks, together with each file's git blob id against that commit's own
 objects, from the commit id the owner decision names; the trust ban also scans the sources and the
 axioms of every constant they declare). These definitions are trusted: once registered as the target's machine they are what
-`P_isa` states agrees with the hardware, and R-0746 qualifies them. Concrete's own `svc #0` relation
+`P_isa` states agrees with the hardware. Their fidelity to the processor on the slice-0 instruction
+subset is the dedicated premise `P_isa_aarch64` (`Concrete/NativeImage/Arm64Fidelity.lean`). R-0746's
+slice-0 increment tests it for aarch64-linux only (tests qualify, never prove): the model against
+the processor of an `ubuntu-24.04-arm` runner on seeded random vectors over the 34 census forms of
+the premise's subset and on the four corpus images. One run so far, of round 1's harness (6000
+vectors, 0 mismatches); the run of the current harness is the CI job on its commit
+(`docs/slice0/isa-conformance.md`, which also records a decoder disagreement the premise excludes). The x86 host's run (pending an owner ruling), aarch64-macos,
+LCB's own ISA model (R-0505) and comparison with Arm's machine-readable specification stay open. Concrete's own `svc #0` relation
 over them (`Concrete.NativeImage.Arm64Svc`, whose `Arm64Svc.Step` composes them with Concrete's own
 fetch, `svc #0` and UDF rules) is part of the process and system-call model, whose
 fidelity to Linux is the separate process-model premise R-0754 names; it is not registered either.
@@ -2045,10 +2053,10 @@ at the branch's last commit.
    that order (`ConcreteChecks/Evidence/SSAPass/Moved.lean`, `moveIn`;
    `ConcreteChecks/Evidence/Replay/Attested.lean`, `withBinding`), and one control reorders the facts
    and fails the graph checks alone (`ConcreteChecks/Evidence/SSAPass.lean:90`).
-5. **A fresh format number.** `Records.format` is `5` (`Concrete/Evidence/Records.lean:44`). The
-   record formats before it are `1` to `4`, and the CLI's registration records format `0`
-   (`Driver.cliClaims`). The refusal-certificate controls refuse formats `1`, `3` and `4`
-   (`ConcreteChecks/Evidence/ReplayRefusal.lean`).
+5. **A fresh format number.** `Records.format` is `6` (`Concrete/Evidence/Records.lean:49`). This
+   branch and main each numbered a change to format `4` as `5`; the merged library is `6`. The CLI's
+   registration records format `0` (`Driver.cliClaims`). The refusal-certificate controls refuse
+   formats `1`, `3`, `4` and `5` (`ConcreteChecks/Evidence/ReplayRefusal.lean:145`).
 6. **Single-check controls.** Each control starts from the producer's receipt of `move-chain` under
    the Slice 1 registration (`ConcreteChecks/Evidence/SSAPass/Fixtures.lean:66`, evaluated once by the
    kernel) and states every conjunct the checked term decides (`outcome`). The cases:
@@ -2299,7 +2307,7 @@ What is missing, with estimates (Lean lines unless stated):
    three parts:
    * an envelope version ahead of the certificate;
    * a typed extension point for item 5's evidence;
-   * a new format number with refusal controls for format `5`.
+   * a new format number with refusal controls for format `6`.
 
    Estimate 300–700 lines.
 9. **Compiled native hashing.** `ReadsBuild` (`Concrete/Evidence/Replay.lean:492`) and

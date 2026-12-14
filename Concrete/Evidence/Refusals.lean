@@ -239,20 +239,29 @@ instance : Canonical Item :=
     (fun | .table p => .inl p | .arrayTable p => .inr (.inl p) | .key p => .inr (.inr p))
     (fun i => by cases i <;> rfl)
 instance : Canonical Value :=
-  ofEquiv (β := Int ⊕ String ⊕ Nat)
-    (fun | .inl n => .integer n | .inr (.inl s) => .string s
-         | .inr (.inr k) => ([.float, .boolean, .offsetDateTime, .localDateTime, .localDate, .localTime, .array,
+  ofEquiv (β := Int ⊕ String ⊕ Bool ⊕ Nat)
+    (fun | .inl n => .integer n | .inr (.inl s) => .string s | .inr (.inr (.inl b)) => .boolean b
+         | .inr (.inr (.inr k)) => ([.float, .offsetDateTime, .localDateTime, .localDate, .localTime, .array,
              .inlineTable][k]?).getD .inlineTable)
-    (fun | .integer n => .inl n | .string s => .inr (.inl s) | .float => .inr (.inr 0) | .boolean => .inr (.inr 1)
-         | .offsetDateTime => .inr (.inr 2) | .localDateTime => .inr (.inr 3) | .localDate => .inr (.inr 4)
-         | .localTime => .inr (.inr 5) | .array => .inr (.inr 6) | .inlineTable => .inr (.inr 7))
+    (fun | .integer n => .inl n | .string s => .inr (.inl s) | .boolean b => .inr (.inr (.inl b))
+         | .float => .inr (.inr (.inr 0)) | .offsetDateTime => .inr (.inr (.inr 1))
+         | .localDateTime => .inr (.inr (.inr 2)) | .localDate => .inr (.inr (.inr 3))
+         | .localTime => .inr (.inr (.inr 4)) | .array => .inr (.inr (.inr 5))
+         | .inlineTable => .inr (.inr (.inr 6)))
     (fun v => by cases v <;> rfl)
+instance : Canonical PolicyKey :=
+  ofEnum (·.ctorIdx) PolicyKey.all (fun k => by cases k <;> rfl)
 instance : Canonical SchemaError :=
-  ofEquiv (β := (Item × ByteSpan) ⊕ (Value × ByteSpan) ⊕ (Value × ByteSpan) ⊕ (Value × ByteSpan))
+  ofEquiv (β := (Item × ByteSpan) ⊕ (Value × ByteSpan) ⊕ (Value × ByteSpan) ⊕
+      (PolicyKey × Value × ByteSpan) ⊕ (Value × ByteSpan))
     (fun | .inl (i, s) => .unknown i s | .inr (.inl (v, s)) => .languageRulesVersion v s
-         | .inr (.inr (.inl (v, s))) => .ssaWorkTicks v s | .inr (.inr (.inr (v, s))) => .maxStackBytes v s)
+         | .inr (.inr (.inl (v, s))) => .ssaWorkTicks v s
+         | .inr (.inr (.inr (.inl (k, v, s)))) => .clauseValue k v s
+         | .inr (.inr (.inr (.inr (v, s)))) => .maxStackBytes v s)
     (fun | .unknown i s => .inl (i, s) | .languageRulesVersion v s => .inr (.inl (v, s))
-         | .ssaWorkTicks v s => .inr (.inr (.inl (v, s))) | .maxStackBytes v s => .inr (.inr (.inr (v, s))))
+         | .ssaWorkTicks v s => .inr (.inr (.inl (v, s)))
+         | .clauseValue k v s => .inr (.inr (.inr (.inl (k, v, s))))
+         | .maxStackBytes v s => .inr (.inr (.inr (.inr (v, s)))))
     (fun e => by cases e <;> rfl)
 instance : Canonical PinRefusal :=
   ofEquiv (β := Unit ⊕ (LanguageRulesVersion × LanguageRulesVersion))

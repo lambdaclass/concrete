@@ -1179,7 +1179,6 @@ ConcreteSpec.Core.Own.RoundTwoEvidence.planted_each_wrong_selector_fails_same_po
 ConcreteSpec.Core.Own.RoundTwoEvidence.planted_same_destination_and_arguments_strand_child	propext
 ConcreteSpec.Core.Own.SuccessfulInstances.example_preservation_and_lifetime_fixtures_actually_take	propext
 ConcreteSpec.Core.ProjectRegistry.allocationRefused	propext
-ConcreteSpec.Core.ProjectRegistry.assumptionsVersionRefused	
 ConcreteSpec.Core.ProjectRegistry.clauseAccepted	propext
 ConcreteSpec.Core.ProjectRegistry.depthAccepted	Classical.choice Quot.sound propext
 ConcreteSpec.Core.ProjectRegistry.depthArrayTableRefused	Classical.choice Quot.sound propext
@@ -1189,7 +1188,9 @@ ConcreteSpec.Core.ProjectRegistry.encodingRefused	Classical.choice Quot.sound pr
 ConcreteSpec.Core.ProjectRegistry.function._proof_1	propext
 ConcreteSpec.Core.ProjectRegistry.languageRulesVersionAccepted	Classical.choice Quot.sound propext
 ConcreteSpec.Core.ProjectRegistry.languageRulesVersionRefused	Classical.choice Quot.sound propext
+ConcreteSpec.Core.ProjectRegistry.maxStackBytesAboveCeilingRefused	propext
 ConcreteSpec.Core.ProjectRegistry.maxStackBytesAccepted	propext
+ConcreteSpec.Core.ProjectRegistry.maxStackBytesCeilingAccepted	propext
 ConcreteSpec.Core.ProjectRegistry.maxStackBytesFloatRefused	propext
 ConcreteSpec.Core.ProjectRegistry.maxStackBytesPolicyAccepted	propext
 ConcreteSpec.Core.ProjectRegistry.maxStackBytesPolicyRefused	propext
@@ -1197,14 +1198,18 @@ ConcreteSpec.Core.ProjectRegistry.maxStackBytesPolicyUnknownRefused	propext
 ConcreteSpec.Core.ProjectRegistry.maxStackBytesRefused	propext
 ConcreteSpec.Core.ProjectRegistry.missingPinRefused	
 ConcreteSpec.Core.ProjectRegistry.pinAccepted	
-ConcreteSpec.Core.ProjectRegistry.policyVersionRefused	
-ConcreteSpec.Core.ProjectRegistry.schemaArrayTableRefused	
-ConcreteSpec.Core.ProjectRegistry.schemaItemAccepted	
-ConcreteSpec.Core.ProjectRegistry.schemaItemRefused	
-ConcreteSpec.Core.ProjectRegistry.schemaMaxStackBytesAccepted	
-ConcreteSpec.Core.ProjectRegistry.schemaPolicyAccepted	
-ConcreteSpec.Core.ProjectRegistry.schemaPolicyArrayTableRefused	
-ConcreteSpec.Core.ProjectRegistry.schemaPolicyKeyRefused	
+ConcreteSpec.Core.ProjectRegistry.policyClauseValueAccepted	propext
+ConcreteSpec.Core.ProjectRegistry.policyClauseValueRefused	propext
+ConcreteSpec.Core.ProjectRegistry.schemaArrayTableRefused	propext
+ConcreteSpec.Core.ProjectRegistry.schemaItemAccepted	propext
+ConcreteSpec.Core.ProjectRegistry.schemaItemRefused	propext
+ConcreteSpec.Core.ProjectRegistry.schemaMaxStackBytesAccepted	propext
+ConcreteSpec.Core.ProjectRegistry.schemaPolicyAccepted	propext
+ConcreteSpec.Core.ProjectRegistry.schemaPolicyAliasRefused	propext
+ConcreteSpec.Core.ProjectRegistry.schemaPolicyArrayTableRefused	propext
+ConcreteSpec.Core.ProjectRegistry.schemaPolicyKeyAccepted	propext
+ConcreteSpec.Core.ProjectRegistry.schemaPolicyUnadmittedRefused	propext
+ConcreteSpec.Core.ProjectRegistry.schemaReservedRefused	propext
 ConcreteSpec.Core.ProjectRegistry.sizeAccepted	
 ConcreteSpec.Core.ProjectRegistry.sizeRefused	
 ConcreteSpec.Core.ProjectRegistry.ssaWorkTicksAccepted	propext
@@ -1232,7 +1237,6 @@ ConcreteSpec.Core.ProjectRegistry.syntaxSecondFiftyNineAccepted	Classical.choice
 ConcreteSpec.Core.ProjectRegistry.syntaxSecondSixtyRefused	Classical.choice Quot.sound propext
 ConcreteSpec.Core.ProjectRegistry.unknownRefused	propext
 ConcreteSpec.Core.ProjectRegistry.unsupportedPinRefused	
-ConcreteSpec.Core.ProjectRegistry.versionsAccepted	
 ConcreteSpec.Core.ScalarEvidence.machine_inRange_example_typed_machine	Classical.choice Quot.sound propext
 ConcreteSpec.Core.ScalarEvidence.machine_inRange_planted_typed_machine_wideEval	propext
 ConcreteSpec.Core.ScalarEvidence.machine_operands_example_typed_pair	Classical.choice Quot.sound propext
@@ -1769,7 +1773,6 @@ ConcreteSpec.Core.typed_evalConsts_refusal_example_unused_div_zero	Classical.cho
 ConcreteSpec.Core.typed_evalConsts_refusal_planted_unused_div_zero_invalidRefusalEvalConsts	Classical.choice Quot.sound propext
 ConcreteSpecEvidence.Slice1Source.source_examples_agree	Quot.sound propext
 ConcreteSpecEvidence.Slice1Source.source_examples_without_core	Quot.sound propext
-ConcreteSpecEvidence.Slice1Source.witness_agreement	Classical.choice Quot.sound propext
 Except.instMonad.eq_1	
 Fin.Internal.ofNat.eq_1	
 Fin.val.eq_1	

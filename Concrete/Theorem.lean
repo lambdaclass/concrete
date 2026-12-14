@@ -230,6 +230,10 @@ structure TargetReference (Env : Type) (_target : LCB.Target) where
   process : Semantics (ByteArray × Env)
   Image : Type
   decode : ByteArray → Option Image
+  /-- The target's machine model; catalog premise `P_isa` states that it agrees with the ISA and
+  the hardware. For aarch64-linux the ISA part is the dedicated premise `P_isa_aarch64`, stated at
+  the vendored model it qualifies (`Concrete.NativeImage.Arm64Fidelity`); no target registers a
+  machine yet (`nativeReference`). -/
   machine : Semantics (Option Image × Env)
 
 def TargetReference.decodedProcess {Env : Type} {target : LCB.Target} (platform : TargetReference Env target) :

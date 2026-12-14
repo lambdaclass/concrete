@@ -14,6 +14,75 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
+<a id="decided-2026-12-11-slice1-manifest-and-suite"></a>
+## Decided 2026-12-11 — Slice 1's `[policy]` keys, schema growth under 0.1 and the conformance suite format
+
+Status: coordinator rulings (Claude, with one agreeing reviewer, under the
+[delegation rule](#decided-2026-12-03-without-agy)); the owner may revisit them.
+Source: the coordinator's "2026-12-11 DESIGN RULINGS" on the slice 1 spec plan's questions Q1–Q4
+([plan](proposals/slice1-spec-plan.md#7-owner-or-agreement-questions-answered-2026-12-11)), from
+the `decision-1211-qs` reviews by Codex and agy.
+
+1. **Q1, `[policy]` keys.** Keys are kebab-case with exactly one spelling each and no aliases, as
+   the [pin design](#converged-2026-12-06-pin-design) already requires; the snake_case names in the
+   [explicit-clauses decision](#decided-2026-11-22-explicit-policy-clauses) were examples, and it
+   left spellings to schema review. Clause keys are booleans and limits are bounded integers. The
+   schema admits only keys the slice 1 predictable policy enforces: `no-alloc`, `no-blocking`,
+   `no-foreign-calls`, `terminates` and `stack-bound` (each `true` requires the
+   `ProjectPolicy.Clause` of the same name; `false` requires nothing), and the amendment's
+   `max-stack-bytes` (1 through 9223372036854775807). There is no `predictable` mode word. agy's
+   proposed `accepted-assumptions` key is not admitted: slice 1's policy accepts no named
+   assumption (every requirement's allowance is empty), which is its explicit answer to the
+   predictable-policy decision's Q13 requirement. An acceptance key waits for the first slice whose
+   facts can rest on an acceptable premise.
+   Lean (`ConcreteSpec/Spec/Manifest.lean`): `Manifest.PolicyKey`, the staged
+   `SchemaItemKnown@4` (the amendment's revision of `SchemaItemKnown`: it takes the stage's
+   admitted keys, and at the stage admitting none it knows exactly revision 3's items),
+   `PolicyClauseValueAccepted@1`, `MaxStackBytesAccepted@1`, one traversal `schemaV0_1At` with
+   the stages `schemaV0_1` (the compiler's) and `schemaV0_1Slice1` (every key), and `decodeWith`.
+   When slice 0's closure landed on main (2026-12-11) the compiler's stage became the one that
+   admits `max-stack-bytes` alone, which is the amendment's `SchemaItemKnown@4` judgment there; the
+   merge kept one revision 4 for both.
+2. **Q2, `[assumptions]`.** The table stays reserved, refused as an unknown item, through slice 1
+   (unanimous).
+3. **Q3, schema growth.** Before the freeze the language-rules 0.1 schema grows with each slice.
+   Every change bumps the revisions of the rules it changes and `Core.specVersion`. 0.1 is
+   unfrozen until A2c and immutable after it; later changes need a new language-rules version.
+   Codex preferred a new version per schema change; Claude and agy chose growth.
+   Slice 1's growth is spec version 0.2.
+4. **Q4, the conformance suite.** Typed Lean data is authoritative
+   (`ConcreteSpec/Conformance.lean`, `ConcreteSpec/Conformance/Slice1.lean`). Its published form is
+   deterministic, versioned JSONL derived from that data: a header record with the suite schema,
+   `spec_version` and the language-rules version, then one record per case with its id, rules,
+   exact fixture bytes (the source and an optional `Concrete.toml`) and a tagged expectation with
+   its primary span and labelled related spans. The checked-in file is gated against the Lean data
+   for staleness, and the Lean semantics runner reads it.
+
+<a id="decided-2026-12-11-trust-report-parts"></a>
+## Decided 2026-12-11 — The slice-0 trust report is a one-page summary and a full appendix
+
+Source: coordinator ruling on Codex's finding 5 of the R-0763 round-2 review (the report was 177
+lines of 150 columns); applied by the round-3 writer.
+
+Context: [R-0763](../ROADMAP.md#r-0763) requires both a report that fits on one page and one that
+states every premise with its meaning. Rendering every claim and catalog statement in full takes
+about 1,000 lines; a page of hand-written summaries would drift from the Lean.
+
+1. Completeness and one page are both required, so the report has two generated parts.
+2. The summary, `docs/slice0/TRUST_REPORT.txt`, has at most about 60 lines of at most 100 columns
+   (the gate's budget is 60 and 100). It states the end theorem, the trusted base in one list, the
+   premise counts by trust class with the few load-bearing premises named, what is tested only and
+   the known open issues by id. It names the appendix.
+3. The appendix, `docs/slice0/TRUST_REPORT_APPENDIX.txt`, states every claim and every premise in
+   full. It has no line budget.
+4. Both are generated from Lean and checked for staleness together, by one gate.
+5. Applied as: each claim is rendered from the elaborated type of its declaration, pretty-printed
+   with full names; staleness follows every declaration a statement reaches, by the module that
+   declares it (every module outside Lean's own toolchain, private declarations included),
+   function bodies included, except the bodies of the compiler under proof. A change to such a
+   declaration requires regenerating both files in the same change. (Round 4: the walk followed
+   names under the project's namespaces, which missed private declarations.)
+
 <a id="decided-2026-12-10-stderr-ready-premise"></a>
 ## Decided 2026-12-10 — The trap claim is conditional on a launch premise
 
@@ -857,7 +926,7 @@ at the whole token. A syntactically valid float, date-time or array assigned to
 | Missing pin | `MANIFEST-PIN` | `LanguagePinAccepted@1` | Document start (bytes 0..0) |
 | Unsupported pin | `MANIFEST-PIN` | `LanguagePinAccepted@1` | Whole pin value |
 | Pin of wrong type or noncanonical text | `MANIFEST-VALUE` | `LanguageRulesVersionValueAccepted@1` | Whole pin value |
-| Unknown table, array of tables or key after an accepted pin | `MANIFEST-KEY` | `SchemaItemKnown@3` | Table or array-of-tables header, or key |
+| Unknown table, array of tables or key after an accepted pin | `MANIFEST-KEY` | `SchemaItemKnown@4` (revision 3 until 2026-12-11) | Table or array-of-tables header, or key |
 
 `Certificate.BuildIdentity.languageRules` records the effective version typed, including for
 single-file builds; the canonical evidence wire format writes its major and minor components as

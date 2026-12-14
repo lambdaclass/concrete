@@ -1,0 +1,2 @@
+ConcreteChecks.NativeImage.IsaGenerator	R-0746	The differential generator: generation must not consult the model under test, so a word its decoder refuses is still generated and reported.
+Concrete.NativeImage.Arm64Fidelity.Subset	R-0746	The premise subset P_isa_aarch64 covers, decided by encoding fields without the vendored decoder.
