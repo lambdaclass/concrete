@@ -4,6 +4,12 @@ open Lean
 
 namespace ConcreteAudit
 
+/-- The primitives only the development CLI (`Main`) reaches: `concrete verify`'s
+(`Concrete.Native.VerifyCommand`) and its library's (`Concrete.Native.Library`, whose manifest
+`concrete build` also records). The installed package has neither, so it is not permitted them. -/
+def verifyPrimitives : List Name :=
+  [`IO.monoMsNow, `Runtime.markPersistent, `Lean.CompactedRegion.read, `IO.FS.createTempDir]
+
 /-- Exact foreign bindings in the audited project code and its runtime references.
 Both CLIs read IO.appPath: the executable's bytes are the compiler digest of the replay
 environment `concrete build` records and `concrete verify` compares (`Native.Library`,

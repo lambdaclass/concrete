@@ -200,8 +200,8 @@ private def checkCoverage (reached : Bool) : Except String Unit := do
 
 private def checkInventory (inventory : NameSet) (allowlist : NameMap (List ExternEntry)) :
     Except String Unit := do
-  for (name, _) in allowlist do
-    unless inventory.contains name do throw s!"stale runtime primitive {name}"
+  let stale := allowlist.toList.filterMap fun (name, _) => if inventory.contains name then none else some name
+  unless stale.isEmpty do throw s!"stale runtime primitive {", ".intercalate (stale.map toString)}"
 
 private def readGraph (env : Environment) : NameMap IR.Decl := Id.run do
   let mut all := {}
@@ -498,7 +498,9 @@ private def audit (moduleName : Name) (bin : String) (glibcStatic : Option FileP
   discard <| IO.ofExcept (walk env all worker startup)
   let (_, reachedFromMain) ← IO.ofExcept (walk env all worker #[`main])
   IO.ofExcept (checkCoverage reachedFromMain)
-  let allowlist := permittedRuntimePrimitives
+  -- `concrete verify` exists in the development CLI (`Main`) only.
+  let allowlist := if moduleName == `Main then permittedRuntimePrimitives
+    else verifyPrimitives.foldl (·.erase ·) permittedRuntimePrimitives
   let (inventory, _) ← IO.ofExcept (walk env all worker (project ++ startup) allowlist (scanBodies := true))
   IO.ofExcept (checkInventory inventory allowlist)
   writeAuditRecord exe (files ++ objects ++ linkFiles)
