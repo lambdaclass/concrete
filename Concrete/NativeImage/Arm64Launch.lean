@@ -985,6 +985,99 @@ theorem segCell_cases (p : Profile) (h : Headers) (get : Nat → Option UInt8) {
     (hn : h.segmentAt p.pageSize addr = none) : segCell p h get addr = .unmapped := by
   simp only [segCell, hn]
 
+/-- Every image address lies below the stack mapping of an admissible launch. -/
+theorem img_below {p : Profile} {h : Headers} {l : Launch} (adm : Admissible .aarch64 p h l)
+    {a : BitVec 64} (ha : imgAt p h a = true) : a.toNat < l.stackLow := by
+  simp only [imgAt, Option.isSome_iff_exists] at ha
+  obtain ⟨s, hs⟩ := ha
+  obtain ⟨hm, -, hlt⟩ := segmentAt_mem hs
+  have := List.all_eq_true.mp adm.aboveSegments s hm
+  simp only [decide_eq_true_eq] at this
+  omega
+
+/-- A window above every segment's pages holds no image address. -/
+theorem winApart_of {p : Profile} {h : Headers} {lo top : Nat}
+    (hseg : h.segments.all (fun s => decide (s.pageEnd p.pageSize ≤ lo)) = true) (a : BitVec 64)
+    (h1 : lo ≤ a.toNat) (_ : a.toNat < top) : imgAt p h a = false := by
+  simp only [imgAt, segmentAt_none hseg h1, Option.isSome_none]
+
+/-- **The stack pointer of a launch, from `top`**: `top - (top - sp) = sp`. -/
+theorem entry_sp {p : Profile} {h : Headers} {l : Launch} {top : Nat} (adm : Admissible .aarch64 p h l)
+    (wf : p.WellFormed) (htop : top < 2 ^ 64) (htopT : l.stackTop ≤ top) :
+    BitVec.ofNat 64 top - BitVec.ofNat 64 (top - stackPointer .aarch64 p h l) =
+      BitVec.ofNat 64 (stackPointer .aarch64 p h l) := by
+  have lay := LinuxEntry.layout adm wf
+  have hlen := LinuxEntry.stackBytes_length lay
+  have := lay.low_le_sp; have := lay.frame_le; have := lay.random_platform
+  have := lay.platform_top; have := lay.top_le_args; have := lay.args_top
+  apply BitVec.eq_of_toNat_eq
+  rw [BitVec.toNat_sub, BitVec.toNat_ofNat, BitVec.toNat_ofNat, BitVec.toNat_ofNat,
+    Nat.mod_eq_of_lt htop, Nat.mod_eq_of_lt (by omega : top - stackPointer .aarch64 p h l < 2 ^ 64),
+    Nat.mod_eq_of_lt (by omega : stackPointer .aarch64 p h l < 2 ^ 64)]
+  omega
+
+/-- **At an image address, an admissible launch's entry memory holds the reference memory's
+cell**, for every choice of the vDSO's bytes and a window above every segment's pages. -/
+theorem entry_image {p : Profile} {h : Headers} {get : Nat → Option UInt8} {l : Launch} {lo top : Nat}
+    (vdso : BitVec 64 → BitVec 8) (adm : Admissible .aarch64 p h l)
+    (hseg : h.segments.all (fun s => decide (s.pageEnd p.pageSize ≤ lo)) = true) {a : BitVec 64}
+    (ha : imgAt p h a = true) :
+    (ofEntry (entryState .aarch64 p h get l) vdso).mem.cells a = (refState p h get lo top).mem.cells a := by
+  have hb := img_below adm ha
+  have hvd : (l.vdso.any (·.contains a.toNat)) = false := by
+    cases hl : l.vdso with
+    | none => rfl
+    | some v =>
+      have hv := adm.vdso
+      unfold LinuxEntry.vdsoAdmissible at hv
+      rw [hl] at hv
+      simp only [LinuxEntry.vdsoOk, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at hv
+      simp only [imgAt, Option.isSome_iff_exists] at ha
+      obtain ⟨s, hs⟩ := ha
+      obtain ⟨hm, hlo', hlt⟩ := segmentAt_mem hs
+      have := hv.2 s hm
+      simp only [Option.any_some, LinuxEntry.Vdso.contains, decide_eq_false_iff_not]
+      omega
+  have hwin : ¬(lo ≤ a.toNat ∧ a.toNat < top) := by
+    intro hw; have := winApart_of (top := top) hseg a hw.1 hw.2; rw [ha] at this; cases this
+  have hst : ¬(l.stackLow ≤ a.toNat ∧ a.toNat < l.stackTop) := by omega
+  have e1 : (entryState .aarch64 p h get l).cell a.toNat = segCell p h get a.toNat := by
+    simp only [entryState, cellAt, hst, ↓reduceIte, hvd, Bool.false_eq_true]; rfl
+  have e2 : (⟨h.entry, top, refCell p h get lo top⟩ : EntryState).cell a.toNat =
+      segCell p h get a.toNat := by
+    simp only [refCell, hwin, ↓reduceIte]
+  show (entryMemory _ vdso).cells a = (entryMemory _ _).cells a
+  rw [entryMemory_cells, entryMemory_cells, e1, e2]
+  unfold segCell
+  cases h.segmentAt p.pageSize a.toNat <;> rfl
+
+/-- Outside the image, the reference memory has no executable byte. -/
+theorem ref_nx {p : Profile} {h : Headers} {get : Nat → Option UInt8} {lo top : Nat} {a : BitVec 64}
+    (ha : imgAt p h a = false) : ((refState p h get lo top).mem.perm a).x = false := by
+  apply perm_x_of_cell
+  show refCell p h get lo top a.toNat = _ ∨ refCell p h get lo top a.toNat = _ ∨ _
+  by_cases hw : lo ≤ a.toNat ∧ a.toNat < top
+  · exact .inr (.inr ⟨0, true, by simp only [refCell, hw, and_self, ↓reduceIte]⟩)
+  · simp only [imgAt] at ha
+    cases hs : h.segmentAt p.pageSize a.toNat with
+    | none => exact .inl (by simp only [refCell, hw, ↓reduceIte]; exact segCell_cases p h get hs)
+    | some s => simp [hs] at ha
+
+/-- Outside the image, a launch's entry memory has no executable byte. -/
+theorem entry_nx {p : Profile} {h : Headers} {get : Nat → Option UInt8} {l : Launch}
+    (vdso : BitVec 64 → BitVec 8) {a : BitVec 64} (ha : imgAt p h a = false) :
+    ((ofEntry (entryState .aarch64 p h get l) vdso).mem.perm a).x = false := by
+  apply perm_x_of_cell
+  show cellAt .aarch64 p h get l a.toNat = _ ∨ cellAt .aarch64 p h get l a.toNat = _ ∨ _
+  by_cases h1 : l.stackLow ≤ a.toNat ∧ a.toNat < l.stackTop
+  · exact .inr (.inr ⟨_, true, LinuxEntry.cellAt_stack h1.1 h1.2⟩)
+  · by_cases h2 : l.vdso.any (·.contains a.toNat) = true
+    · exact .inr (.inl (by simp only [cellAt, h1, h2, ↓reduceIte]))
+    · simp only [imgAt] at ha
+      cases hs : h.segmentAt p.pageSize a.toNat with
+      | none => exact .inl (by simp only [cellAt, h1, h2, hs, ↓reduceIte, Bool.false_eq_true])
+      | some s => simp [hs] at ha
+
 /-- **Every admissible launch with `top - lo` bytes of stack mapped below its stack pointer is
 related to the reference state**, for every choice of the vDSO's bytes, with the shift
 `top - stackPointer`, when the window lies above every segment's pages and `top` is a multiple of 16
@@ -1001,88 +1094,23 @@ theorem entry_shifted {p : Profile} {h : Headers} {get : Nat → Option UInt8} {
   have hlen := LinuxEntry.stackBytes_length lay
   have hsp16 := lay.sp_aligned
   have hlowsp := lay.low_le_sp
-  -- every image address lies below the stack mapping
-  have img_below : ∀ a : BitVec 64, imgAt p h a = true → a.toNat < l.stackLow := by
-    intro a ha
-    simp only [imgAt, Option.isSome_iff_exists] at ha
-    obtain ⟨s, hs⟩ := ha
-    obtain ⟨hm, -, hlt⟩ := segmentAt_mem hs
-    have := List.all_eq_true.mp adm.aboveSegments s hm
-    simp only [decide_eq_true_eq] at this
-    omega
   have L : Layout (imgAt p h) lo top (top - stackPointer .aarch64 p h l) := by
-    refine ⟨by omega, hlo, by omega, by omega, fun a h1 _ => ?_, fun a ha => ?_, by omega⟩
-    · simp only [imgAt, segmentAt_none hseg h1, Option.isSome_none]
-    · have := img_below a ha; omega
+    refine ⟨by omega, hlo, by omega, by omega, winApart_of hseg, fun a ha => ?_, by omega⟩
+    have := img_below adm ha; omega
   refine ⟨⟨?_, ?_⟩, L⟩
-  · -- the stack pointer: `top - (top - sp) = sp`
-    have e : BitVec.ofNat 64 top - BitVec.ofNat 64 (top - stackPointer .aarch64 p h l) =
-        BitVec.ofNat 64 (stackPointer .aarch64 p h l) := by
-      apply BitVec.eq_of_toNat_eq
-      rw [BitVec.toNat_sub, BitVec.toNat_ofNat, BitVec.toNat_ofNat, BitVec.toNat_ofNat,
-        Nat.mod_eq_of_lt htop, Nat.mod_eq_of_lt (by omega : top - stackPointer .aarch64 p h l < 2 ^ 64),
-        Nat.mod_eq_of_lt (by omega : stackPointer .aarch64 p h l < 2 ^ 64)]
-      omega
-    show _ = withSM (BitVec.ofNat 64 top - _) _ _
-    rw [e]; rfl
-  · refine ⟨fun a ha => ?_, fun a ha => ?_, fun a ha => ?_, fun a ha => ?_⟩
-    · -- an image address: the same segment cell
-      have hb := img_below a ha
-      have hvd : (l.vdso.any (·.contains a.toNat)) = false := by
-        cases hl : l.vdso with
-        | none => rfl
-        | some v =>
-          have hv := adm.vdso
-          unfold LinuxEntry.vdsoAdmissible at hv
-          rw [hl] at hv
-          simp only [LinuxEntry.vdsoOk, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at hv
-          simp only [imgAt, Option.isSome_iff_exists] at ha
-          obtain ⟨s, hs⟩ := ha
-          obtain ⟨hm, hlo', hlt⟩ := segmentAt_mem hs
-          have := hv.2 s hm
-          simp only [Option.any_some, LinuxEntry.Vdso.contains, decide_eq_false_iff_not]
-          omega
-      have hwin : ¬(lo ≤ a.toNat ∧ a.toNat < top) := by
-        intro hw; have := L.winApart a hw.1 hw.2; rw [ha] at this; cases this
-      have hst : ¬(l.stackLow ≤ a.toNat ∧ a.toNat < l.stackTop) := by omega
-      have e1 : (entryState .aarch64 p h get l).cell a.toNat = segCell p h get a.toNat := by
-        simp only [entryState, cellAt, hst, ↓reduceIte, hvd, Bool.false_eq_true]; rfl
-      have e2 : (⟨h.entry, top, refCell p h get lo top⟩ : EntryState).cell a.toNat =
-          segCell p h get a.toNat := by
-        simp only [refCell, hwin, ↓reduceIte]
-      show (entryMemory _ vdso).cells a = (entryMemory _ _).cells a
-      rw [entryMemory_cells, entryMemory_cells, e1, e2]
-      unfold segCell
-      cases h.segmentAt p.pageSize a.toNat <;> rfl
-    · -- a window address: zero and read-write in both
-      have e := L.sub_toNat ha
-      simp only [inWin, decide_eq_true_eq] at ha
-      have e1 := LinuxEntry.cell_below_sp (get := get) lay
-        (addr := (a - BitVec.ofNat 64 (top - stackPointer .aarch64 p h l)).toNat) (by omega) (by omega)
-      have e2 : (⟨h.entry, top, refCell p h get lo top⟩ : EntryState).cell a.toNat = .data 0 true false := by
-        simp only [refCell, ha, and_self, ↓reduceIte]
-      show (entryMemory _ vdso).cells _ = (entryMemory _ _).cells a
-      rw [entryMemory_cells, entryMemory_cells, e1, e2]
-    · -- outside the image, the reference has no executable byte
-      apply perm_x_of_cell
-      show refCell p h get lo top a.toNat = _ ∨ refCell p h get lo top a.toNat = _ ∨ _
-      by_cases hw : lo ≤ a.toNat ∧ a.toNat < top
-      · exact .inr (.inr ⟨0, true, by simp only [refCell, hw, and_self, ↓reduceIte]⟩)
-      · simp only [imgAt] at ha
-        cases hs : h.segmentAt p.pageSize a.toNat with
-        | none => exact .inl (by simp only [refCell, hw, ↓reduceIte]; exact segCell_cases p h get hs)
-        | some s => simp [hs] at ha
-    · -- outside the image, the launch has no executable byte
-      apply perm_x_of_cell
-      show cellAt .aarch64 p h get l a.toNat = _ ∨ cellAt .aarch64 p h get l a.toNat = _ ∨ _
-      by_cases h1 : l.stackLow ≤ a.toNat ∧ a.toNat < l.stackTop
-      · exact .inr (.inr ⟨_, true, LinuxEntry.cellAt_stack h1.1 h1.2⟩)
-      · by_cases h2 : l.vdso.any (·.contains a.toNat) = true
-        · exact .inr (.inl (by simp only [cellAt, h1, h2, ↓reduceIte]))
-        · simp only [imgAt] at ha
-          cases hs : h.segmentAt p.pageSize a.toNat with
-          | none => exact .inl (by simp only [cellAt, h1, h2, hs, ↓reduceIte, Bool.false_eq_true])
-          | some s => simp [hs] at ha
+  · show _ = withSM (BitVec.ofNat 64 top - _) _ _
+    rw [entry_sp adm wf htop htopT]; rfl
+  · refine ⟨fun a ha => entry_image vdso adm hseg ha, fun a ha => ?_, fun a ha => ref_nx ha,
+      fun a ha => entry_nx vdso ha⟩
+    -- a window address: zero and read-write in both
+    have e := L.sub_toNat ha
+    simp only [inWin, decide_eq_true_eq] at ha
+    have e1 := LinuxEntry.cell_below_sp (get := get) lay
+      (addr := (a - BitVec.ofNat 64 (top - stackPointer .aarch64 p h l)).toNat) (by omega) (by omega)
+    have e2 : (⟨h.entry, top, refCell p h get lo top⟩ : EntryState).cell a.toNat = .data 0 true false := by
+      simp only [refCell, ha, and_self, ↓reduceIte]
+    show (entryMemory _ vdso).cells _ = (entryMemory _ _).cells a
+    rw [entryMemory_cells, entryMemory_cells, e1, e2]
 
 end Reference
 
