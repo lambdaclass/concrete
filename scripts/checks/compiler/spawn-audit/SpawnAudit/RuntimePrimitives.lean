@@ -169,6 +169,7 @@ def permittedRuntimePrimitives : NameMap (List ExternEntry) :=
     (`UInt8.decLe, "lean_uint8_dec_le"), -- Test less-than-or-equal for UInt8 values.
     (`UInt8.decLt, "lean_uint8_dec_lt"), -- Test strict order for UInt8 values.
     (`UInt8.land, "lean_uint8_land"), -- Compute bitwise AND for UInt8 values.
+    (`UInt8.ofBitVec, "lean_uint8_of_nat_mk"), -- Construct UInt8 from a bit vector (the byte `Arm64Svc.readable` reads).
     (`UInt8.ofNat, "lean_uint8_of_nat"), -- Construct UInt8 from a natural number.
     (`UInt8.toBitVec, "lean_uint8_to_nat"), -- Convert UInt8 values to BitVec.
     (`UInt8.toNat, "lean_uint8_to_nat"), -- Convert UInt8 values to Nat.
