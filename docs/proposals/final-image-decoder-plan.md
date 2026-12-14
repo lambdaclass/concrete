@@ -615,3 +615,63 @@ Owed by the next round: items 2 and 3 of round 5's list, steps 1 to 5 above, and
   format adds no trust. Controls: a flipped byte in the image (digest), a reordered or missing row,
   a certificate bound to another source, project, route, backend or target, and a transferred LLVM
   certificate naming a different LCB image.
+#### Part A, round 1 (2026-12-14): the first statement is false over the handoff
+
+**Finding A1 (blocking for the statement as written).** The first statement above is false for every
+output that any build's handoff consumes. `Premises.RegistryLCBHandoffs` constrains `build.image`
+only through `NativeTools.link`, an opaque tool's attested proposition, so a handoff stays a handoff
+when any image is linked in its place (`Arm64Claim.handoffs_relink`). The image with no bytes has no
+call site (`Arm64Claim.callSite_empty`), so the statement "every build whose handoff consumes
+`output` links an image with a call site" holds only if no handoff consumes `output`
+(`Arm64Claim.siteObligation_vacuous`). `ImageReceipt.answer_siteObligation_refuted` gives the same
+result for the `answer` source's registered run, at the handoff `Native.lcb_handoffs` derives from
+every trace its plan accepts. The production trace check accepts relinked images too (the census's
+`zero`/`answer` swap; `P_build_orchestration`). No layout lemma of the LCB emitter can repair this.
+The emitter produces the body's assembly text, and an opaque runtime lowering, assembler and linker
+stand between that text and the image. So `callSite` and `TableLinked` cannot be derived from the
+producer. They must be read from the image's own bytes, as the checked route already reads
+`check_sound`.
+
+**Finding A2.** `returnWords_of_simulation` and `ImageReturnWords` take any `n : Models profile
+aarch64`. `Reaches` is false under a model that admits no launch (`ImageClaims.suppressed_unreached`),
+so a registered discharge must fix the registered policy (`aarch64LinuxPolicy.models views`).
+
+**Plan for part A on the checked route** (each step lands separately; sizes are estimates):
+
+1. *Restate the discharge at the checked image* (~150 lines). Keep `ImageReturnWords`. State the
+   registered theorem at `aarch64LinuxPolicy.models views` for an image whose bytes the checker
+   accepts (`check bytes cert = true`, `agree`). The image-validated binding already supplies both
+   (`ImageBindingReplays`).
+2. *`callSite` and `TableLinked` from the bytes* (~400 lines). Both functions are already computable
+   from the bytes. `TableLinked` quantifies over every table that renders to `output.runtimeInput`,
+   so it needs `(qbeDiagnostics ·).toUTF8` to be injective, proved outside the sealed
+   `Concrete/Backend/Runtime.lean`. The check then compares `linkedTable` with the lines that
+   `RuntimeMatches` gives.
+3. *`Reaches` from the check* (~300 lines). Generalize `ImageClaims.returned_of` and `reached_of`
+   from the fixture launch to the ready launch the image claim already assumes, using
+   `RunsRefine` and the reference run's body return (`Arm64Claim.bodyReturnAt`).
+4. *Every return is the reference run's* (~800 to 1200 lines). Extend `Arm64Launch`'s cover lemmas
+   to every admitted launch, provisioned or not. Every state an execution reaches is either
+   `Shifted`-related to a reference state or stopped by a fault whose successor is not at the return
+   site. So every `BodyReturn` happens at the reference run's body return and carries that run's
+   word. The body makes no `svc` (the certificate's rows), so no write outcome branches before the
+   return.
+5. *The word bound.* Two routes:
+   - (a) The plan's route, `BodySimulation`: a decidable run of the LCB body
+     (`LeanCompilerBackend.Verified.Source.step`) from the output's initial state within fuel. It
+     must return the reference run's word. Its soundness gives `LCBInput.Execution.finite` and the
+     step, and `returnWords_of_simulation` closes it (~600 lines).
+   - (b) Check directly that the reference run's word is below 256 or indexes `linkedTable`. This
+     gives `ReturnWords` without `BodySimulation` (~100 lines), but departs from the plan, so the
+     owner must rule on it.
+   (a) relates the image's word to the LCB semantics; (b) bounds it only by the table the image
+   dispatches. Recommended: (a), as the plan states it.
+6. *Wire into the image claim* (~300 lines). Add O-IW as a conjunct of the image-validated claim's
+   replay. The premise's status changes through the catalog's equality-checked gate
+   (`ImagePremiseUse` gains a discharge by the image check), not by prose. Controls go through the
+   same route: an image whose handler dispatches another table (`TableControls`' redirected
+   dispatch arm), an image with no call site (`callSite_empty`, the planted-`svc` image), and a
+   body whose returned word does not simulate the LCB body (a patched `trap` body that returns
+   `256 + n`), each refused by the check that targets it.
+
+Landed this round: findings A1 and A2 with their theorems. Steps 1 to 6 remain.

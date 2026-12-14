@@ -693,6 +693,43 @@ theorem returnWords_of_simulation (n : Models profile aarch64) (route : Route)
   rw [← same, hw]
   exact bound
 
+/-! ### The handoff does not determine the image
+
+`RegistryLCBHandoffs` constrains `build.image` only through the attested link
+(`NativeTools.link`), an opaque tool's proposition, so the same handoff holds with any image linked
+in its place (`handoffs_relink`). Milestone 3's first statement as the plan writes it, a call site
+(and with it the table link and the body simulation) for the image of every build whose handoff
+consumes the output, therefore holds of an output only when no build's handoff consumes it
+(`siteObligation_vacuous`): the image with no bytes has no call site (`callSite_empty`). The bound
+must come from the image's own bytes (a checked image), not from the handoff. -/
+
+/-- **Relinking keeps the handoff**: a handoff from `output` to `build` is also a handoff to the build
+with any `image` in its place, attested by tools that agree with `tools` except at the link, which
+attests `image` exactly when `tools` attests `build.image`. -/
+theorem handoffs_relink {tools : NativeTools} {resolve : ToolResolver}
+    {output : LCBInput (Premises.RegistryLCBProfile profile)} {build : Premises.RegistryLCBBuild}
+    (handoffs : Premises.RegistryLCBHandoffs profile tools resolve output build) (image : ByteArray) :
+    Premises.RegistryLCBHandoffs profile
+      { tools with link := fun pin binary objects inputs _ => tools.link pin binary objects inputs build.image }
+      resolve output { build with image } := by
+  obtain ⟨rev, ident, body, lower, asmBody, asmRuntime, ⟨pin, binary, inv, res, linked⟩⟩ := handoffs
+  exact ⟨rev, ident, body, lower, asmBody, asmRuntime, ⟨pin, binary, inv, res, linked⟩⟩
+
+/-- The image with no bytes has no call site: the ELF reader refuses it. -/
+theorem callSite_empty : callSite ByteArray.empty = none := by decide
+
+/-- **The call-site obligation over the handoff is vacuous.** If every build whose handoff consumes
+`output` links an image with a call site, no build's handoff consumes `output`. -/
+theorem siteObligation_vacuous {output : LCBInput (Premises.RegistryLCBProfile profile)}
+    (sites : ∀ tools resolve build, Premises.RegistryLCBHandoffs profile tools resolve output build →
+      ∃ body ret, callSite build.image = some (body, ret))
+    (tools : NativeTools) (resolve : ToolResolver) (build : Premises.RegistryLCBBuild) :
+    ¬ Premises.RegistryLCBHandoffs profile tools resolve output build := fun handoffs => by
+  obtain ⟨body, ret, site⟩ := sites _ _ _ (handoffs_relink handoffs ByteArray.empty)
+  rw [show ({ build with image := ByteArray.empty } : Premises.RegistryLCBBuild).image =
+    ByteArray.empty from rfl, callSite_empty] at site
+  cases site
+
 end ReturnWords
 
 end Concrete.NativeImage.Arm64Claim

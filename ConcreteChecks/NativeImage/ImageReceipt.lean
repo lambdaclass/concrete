@@ -54,6 +54,11 @@ and, where the producer is run, whose file is within the record limits:
 - `trapImage_refused`: the `answer` source's build with the `trap` LCB image linked, likewise.
 - `undemanded_refused`, `unregistered_refused`: the receipt checks fail for an image whose bytes
   determine no stack demand and for a registry without an aarch64-linux reference.
+- `answer_siteObligation_refuted`: for every trace the `answer` output's plan accepts, the statement
+  that every build whose handoff consumes that output links an image with a call site
+  (`Arm64Claim.callSite`) is false: the handoff relinked to the image with no bytes is still a
+  handoff (`Arm64Claim.handoffs_relink`, `siteObligation_vacuous`). O-IW at the image must be
+  bounded by the image's own bytes, not by the handoff.
 
 **What is not the production route.** The evidence's bytes are its certificate's `Repr` rendering
 (`Receipt.certificateBytes`), not a canonical encoding, and the evidence passes between producer and
@@ -494,5 +499,22 @@ theorem unregistered_refused {plan : Native.Plan} {trace : Native.Trace} {input 
   rw [binding] at replay
   obtain ⟨-, -, -, ⟨_, found, -⟩, -⟩ := replay
   cases found
+
+/-- **The handoff does not bound the image (milestone 3's first statement, as the plan writes it, is
+vacuous).** For the `answer` source's registered run, every plan of its output and every trace the
+plan accepts, the statement that every build whose handoff consumes the output links an image with a
+call site is false: the accepted trace's handoff (`Native.lcb_handoffs`) relinked to the image with no
+bytes is still a handoff (`Arm64Claim.handoffs_relink`), and that image has no call site
+(`Arm64Claim.siteObligation_vacuous`). The census's real accepted traces of the `answer` build are such
+traces. -/
+theorem answer_siteObligation_refuted :
+    ∃ c, Driver.carriers (Driver.production lcbProfile) .checked answerInput.stageSource = .ok c ∧
+      ∀ {policy : NativePolicy.Policy} {cwd : System.FilePath} {plan : Native.Plan} {trace : Native.Trace},
+        Native.lcbPlan policy cwd c.output = .ok plan → Native.check plan trace = .ok () →
+        ¬ ∀ tools resolve build, Premises.RegistryLCBHandoffs (receiptProfile plan) tools resolve c.output build →
+          ∃ body ret, callSite build.image = some (body, ret) := by
+  obtain ⟨c, ran⟩ := answerRun
+  exact ⟨c, ran, fun planned accepted sites =>
+    siteObligation_vacuous sites _ _ _ (Native.lcb_handoffs (profile := productionProfile) planned accepted)⟩
 
 end ConcreteChecks.NativeImage.ImageReceipt
