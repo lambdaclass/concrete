@@ -4,4 +4,4 @@
   for" section with one sentence per community, and an honest-scope note pointing to the trust
   report. The status, layout and build sections are unchanged.
 - `site/index.html`: the first page of the new website (R-0569), a single static page with the same
-  content and no build step. It is not published; publishing it is the owner's call.
+  content and no build step. It is not published.
