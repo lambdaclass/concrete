@@ -1,6 +1,7 @@
 import Concrete.NativeImage.ImageReplay
 import Concrete.NativeImage.CertificateText
 import Concrete.Driver.Project
+import Concrete.Native.Policy
 
 /-!
 # The detached image certificate (R-0754, milestone 3, part C; done-when (3))
@@ -14,6 +15,7 @@ image <digest>
 target aarch64-linux
 profiles 4096 16384 65536
 backend lcb|llvm
+inventory <digest>
 route checked|unchecked
 source <digest>
 source-path <bytes in hexadecimal, or ->
@@ -28,7 +30,7 @@ rows <count>
 row <index> <address> <instruction>
 ```
 
-**The binding** (`Binding`, lines 2 to 11). Every digest is an evidence digest (`Evidence.Digest`,
+**The binding** (`Binding`, lines 2 to 12). Every digest is an evidence digest (`Evidence.Digest`,
 SHA-256 of a domain-separated preimage of the bytes, `Digest.sha`, by its list form
 `Digest.shaList`), written as its 32 bytes in hexadecimal, the digests the receipts record; no
 line holds the raw SHA-256 of the image's bytes:
@@ -38,7 +40,17 @@ line holds the raw SHA-256 of the image's bytes:
   receipt's native digests record (`Receipt.nativeDigests`);
 - `target`: the checked target; `profiles`: the page sizes of the profiles `check` runs under
   (`Elf64.arm64Profiles`);
-- `backend` and `route`: the backend that produced the image and the compilation route;
+- `backend`: the backend the build's published `sha256sum` inventory (`<backend>.link.sha256`,
+  `Native.Trace.inventory`) names for the image: the one backend whose image name (`llvm.exe`,
+  `lcb.exe`) the inventory lists with the SHA-256 of the image's bytes (`listedBackend`); and
+  `inventory`: the digest, in the `inventory` domain, of that inventory's bytes. The verifier does
+  not authenticate the inventory: the backend is the one the bound inventory names, and that the
+  inventory is the build's is the publication's (`Native.inventory_lists`: the inventory
+  `concrete build` publishes lists the image under its name), not a check `verify` makes;
+- `route`: always `checked`, the only route `verify` accepts: the image is one `check` accepts with
+  the certificate. It is the image checker's verdict, not the compiler's compilation route
+  (`Interfaces.Route`), which neither the image nor the inventory records: the committed `trap`
+  images, compiled by the unchecked route, are certified `route checked`;
 - `source`: the digest, in the `source` domain, of the source file's bytes, and `source-path`: the
   bytes of its path (`Stages.Input.path`), the two the build identity binds
   (`Certificate.IdentityMatches`); `project`: the identity of the project's root manifest
@@ -49,7 +61,7 @@ line holds the raw SHA-256 of the image's bytes:
   (`evidence` domain); both `none` otherwise. Milestone 3 part B fills them and verifies them; this
   module defines and reads them, and its verifier refuses every transfer.
 
-**The certificate** (lines 12 onward): the fields of `Arm64Check.Certificate`, one per line, then
+**The certificate** (lines 13 onward): the fields of `Arm64Check.Certificate`, one per line, then
 the rows in order. A row is its index (from 0), its address in hexadecimal and its form written as
 the vendored instruction it stands for (`Form.toInstr`) in the vendored syntax (`formSyntax`: the
 constructor of `Arm64.Instr` and its fields in order, enumerations by their constructor names,
@@ -62,18 +74,24 @@ lines of tokens, including bytes after the last newline (`.text`); fewer lines t
 1 (`.version`); a number of row lines other than the `rows` count (`.count`, so an extra line); a
 row whose index is not its position (`.order`, so a moved row is refused); an address met before
 (`.duplicate`); an instruction that is not one of `check`'s forms (`.form`, by
-`Arm64Launch.classify`); and any text that is not exactly `write` of what it read
-(`.noncanonical`: a leading zero, an upper-case digit, a doubled space, a carriage return).
+`Arm64Launch.classify`); and any other text that is not exactly `write` of what it read
+(`.noncanonical`, for instance a number with a leading zero). Bytes no field reader reads are
+refused at their line before that comparison: a doubled space makes an empty token, and an empty
+token, an upper-case hexadecimal digit (`digitOf` reads lower case only) or a carriage return is
+not a field's value (`.malformed`, with the line) nor, in a row, an index, an address
+(`.malformed`) or a token of a form (`.form`).
 `read expected` also refuses a binding other than `expected`, naming the first field that differs.
 
-**The verifier.** `verify` computes the expected binding from the image's bytes and the claim (the
-backend, the route, the loaded source and the project's identity), reads the file under it, and
-runs `certificateChecks`: `check` on the image with the certificate read, then the source claim,
-the observation the registered source semantics makes of the program the registered frontend
-reads from the source (`Certificate.frontend`, `Certificate.sourceObservation`), which the
-certificate's expected observation must read as (`ImageReplay.sourceReads`, the check the image
-replay also runs). It refuses every transfer (`.transfer`). `issue`, the driver's writer, writes
-the certificate the image's bytes determine under that binding when `certificateChecks` accepts it,
+**The verifier.** `verify` computes the expected binding from the image's bytes and the claim
+(the loaded source, the project's identity and the bytes of the build's inventory; no backend and
+no route), refusing an input outside SHA-256's domain (`.digest`) and an inventory that lists the
+image under no image name or under both (`.inventory`); reads the file under it; and runs
+`certificateChecks`: `check` on the image with the certificate read, then the source claim, the
+observation the registered source semantics makes of the program the registered frontend reads
+from the source (`Certificate.frontend`, `Certificate.sourceObservation`), which the certificate's
+expected observation must read as (`ImageReplay.sourceReads`, the check the image replay also
+runs). It refuses every transfer (`.transfer`). `issue`, the driver's writer, writes the
+certificate the image's bytes determine under that binding when `certificateChecks` accepts it,
 and otherwise gives the reason.
 
 **What is proved.**
@@ -85,12 +103,20 @@ and otherwise gives the reason.
 - `Arm64Check.check_nodup`: every certificate `check` accepts has distinct addresses, so
   `read_write_of_check`: the reader gives back every certificate `check` accepts, under its binding;
 - `verify_sound`: what `verify` accepts is, with no transfer, a certificate `check` accepts on the
-  image, read from exactly `write` of it under the binding the inputs determine, whose expected
-  observation reads as the observation the source semantics makes of the program the registered
-  frontend reads from the bound source (`Certificate.SourceProgram`,
-  `Slice0Source.Execution.observes`); `verify_transfer`: `verify` refuses every transfer;
+  image, read from exactly `write` of it under the binding the inputs determine, whose route is
+  `checked`, whose inventory digest is that of the inventory given, and whose backend is the one
+  backend under whose image name that inventory lists the image's SHA-256 (`Lists`,
+  `inventoryLineOf`), and whose expected observation reads as the observation the source semantics
+  makes of the program the registered frontend reads from the bound source
+  (`Certificate.SourceProgram`, `Slice0Source.Execution.observes`); `verify_transfer`: `verify`
+  refuses every transfer;
   `verify_issue`: `verify` accepts what `issue` writes. The format adds no trust: `check_sound`
-  applies to the certificate read.
+  applies to the certificate read;
+- `lists_join` and `listedDigest_ofByteArray`: an inventory made of `NativePolicy.inventoryLine`s
+  lists each of them, and the SHA-256 the verifier computes for an image read from a file is the
+  file's `Artifact.Sha256.hashStreaming`, the one `Native.Trace.inventory` renders; with
+  `Native.Trace.inventory_lines`, `Native.inventory_lists` gives that the inventory `concrete build`
+  publishes lists each built image under its name.
 
 The binding is bound by digests: two inputs with equal digests are equal or a SHA-256 collision
 (`Evidence.Digest.binding`, premise `P_digest_binding`).
@@ -429,6 +455,7 @@ structure Binding where
   target : Backend.LCB.Target
   profiles : List Nat
   backend : Interfaces.BackendKind
+  inventory : Digest .inventory
   route : Interfaces.Route
   source : Digest .source
   path : List UInt8
@@ -563,6 +590,7 @@ def kwImage : Bytes := ascii "image"
 def kwTarget : Bytes := ascii "target"
 def kwProfiles : Bytes := ascii "profiles"
 def kwBackend : Bytes := ascii "backend"
+def kwInventory : Bytes := ascii "inventory"
 def kwRoute : Bytes := ascii "route"
 def kwSource : Bytes := ascii "source"
 def kwSourcePath : Bytes := ascii "source-path"
@@ -602,6 +630,7 @@ def fileLines (f : File) : List (List Bytes) :=
    [kwTarget, tok b.target],
    kwProfiles :: b.profiles.map tok,
    [kwBackend, tok b.backend],
+   [kwInventory, tok b.inventory],
    [kwRoute, tok b.route],
    [kwSource, tok b.source],
    [kwSourcePath, printHex b.path],
@@ -619,7 +648,7 @@ def write (f : File) : Bytes := render (fileLines f)
 
 /-- A binding field, named by a refusal. -/
 inductive BindingField where
-  | image | target | profiles | backend | route | source | path | project | lcbImage | lcbCertificate
+  | image | target | profiles | backend | inventory | route | source | path | project | lcbImage | lcbCertificate
   deriving DecidableEq, Repr
 
 /-- **Why the reader or the verifier refuses.** Lines are numbered from 1. -/
@@ -643,6 +672,9 @@ inductive Refusal where
   | binding (field : BindingField)
   /-- An input is outside SHA-256's domain. -/
   | digest
+  /-- The inventory lists the image's SHA-256 under neither backend's image name, or under both
+  (`listedBackend`). -/
+  | inventory
   /-- A transfer is verified only by the equivalence proof milestone 3 part B supplies. -/
   | transfer
   /-- The image's bytes determine no certificate (`Arm64Check.certificateOf`). -/
@@ -661,6 +693,7 @@ def BindingField.render : BindingField → String
   | .target => "target"
   | .profiles => "profiles"
   | .backend => "backend"
+  | .inventory => "inventory"
   | .route => "route"
   | .source => "source"
   | .path => "source-path"
@@ -681,6 +714,7 @@ def Refusal.render : Refusal → String
   | .noncanonical => "not in canonical form"
   | .binding field => s!"bound to another {field.render}"
   | .digest => "an input is outside SHA-256's domain"
+  | .inventory => "the inventory does not list the image under exactly one backend"
   | .transfer => "a transfer needs the equivalence proof (milestone 3 part B), which does not exist yet"
   | .uncertified => "the image's bytes determine no certificate"
   | .check => "the checker refuses the image with this certificate"
@@ -708,26 +742,26 @@ def profilesField : List Bytes → Except Refusal (List Nat)
 def observationField : List Bytes → Except Refusal Arm64Refine.Expected
   | [k, s, e] => if k = kwObservation then (match Field.parse s, parseHex e with
       | some s, some e => .ok ⟨s, e⟩
-      | _, _ => .error (.malformed 12)) else .error (.malformed 12)
-  | _ => .error (.malformed 12)
+      | _, _ => .error (.malformed 13)) else .error (.malformed 13)
+  | _ => .error (.malformed 13)
 
 def endingField : List Bytes → Except Refusal Ending
-  | [k, s] => if k = kwEnding ∧ s = kwStop then .ok .stop else .error (.malformed 15)
+  | [k, s] => if k = kwEnding ∧ s = kwStop then .ok .stop else .error (.malformed 16)
   | [k, w, be, code] => if k = kwEnding ∧ w = kwWriteAll then (match Field.parse be, Field.parse code with
       | some be, some code => .ok (.writeAll be code)
-      | _, _ => .error (.malformed 15)) else .error (.malformed 15)
-  | _ => .error (.malformed 15)
+      | _, _ => .error (.malformed 16)) else .error (.malformed 16)
+  | _ => .error (.malformed 16)
 
 /-- Both transfer digests or neither. -/
 def transferOfFields : Option (Digest .executable) → Option (Digest .evidence) → Except Refusal (Option Transfer)
   | none, none => .ok none
   | some i, some c => .ok (some ⟨i, c⟩)
-  | _, _ => .error (.malformed 11)
+  | _, _ => .error (.malformed 12)
 
 /-- The row at position `i`, with the addresses `seen` before it. -/
 def parseRow (i : Nat) (seen : List Nat) : List Bytes → Except Refusal (Nat × Form)
   | k :: idx :: addr :: instr =>
-    if k ≠ kwRow then .error (.malformed (17 + i)) else
+    if k ≠ kwRow then .error (.malformed (18 + i)) else
     match (Field.parse idx : Option Nat), parseHexNat addr with
     | some j, some a =>
       if j ≠ i then .error (.order i)
@@ -735,8 +769,8 @@ def parseRow (i : Nat) (seen : List Nat) : List Bytes → Except Refusal (Nat ×
       else match (parseInstr instr).bind classify with
         | some f => .ok (a, f)
         | none => .error (.form i)
-    | _, _ => .error (.malformed (17 + i))
-  | _ => .error (.malformed (17 + i))
+    | _, _ => .error (.malformed (18 + i))
+  | _ => .error (.malformed (18 + i))
 
 /-- The rows from position `i`, with the addresses `seen` before them. -/
 def parseRows : Nat → List Nat → List (List Bytes) → Except Refusal (List (Nat × Form))
@@ -751,28 +785,29 @@ def parseRows : Nat → List Nat → List (List Bytes) → Except Refusal (List 
 
 /-- **The file the lines give**, field by field. -/
 def parseLines : List (List Bytes) → Except Refusal File
-  | lv :: li :: lt :: lp :: lb :: lr :: ls :: lsp :: lj :: lli :: llc :: lo :: lw :: lbd :: le :: lrows :: rows => do
+  | lv :: li :: lt :: lp :: lb :: linv :: lr :: ls :: lsp :: lj :: lli :: llc :: lo :: lw :: lbd :: le :: lrows :: rows => do
     let v : Nat ← field 1 kwVersion lv
     if v ≠ version then throw .version
     let image ← field 2 kwImage li
     let target ← field 3 kwTarget lt
     let profiles ← profilesField lp
     let backend ← field 5 kwBackend lb
-    let route ← field 6 kwRoute lr
-    let source ← field 7 kwSource ls
-    let path ← fieldWith parseHex 8 kwSourcePath lsp
-    let project ← fieldWith parseProject 9 kwProject lj
-    let lcbImage ← fieldWith parseOpt 10 kwLcbImage lli
-    let lcbCertificate ← fieldWith parseOpt 11 kwLcbCertificate llc
+    let inventory ← field 6 kwInventory linv
+    let route ← field 7 kwRoute lr
+    let source ← field 8 kwSource ls
+    let path ← fieldWith parseHex 9 kwSourcePath lsp
+    let project ← fieldWith parseProject 10 kwProject lj
+    let lcbImage ← fieldWith parseOpt 11 kwLcbImage lli
+    let lcbCertificate ← fieldWith parseOpt 12 kwLcbCertificate llc
     let transfer ← transferOfFields lcbImage lcbCertificate
     let observation ← observationField lo
-    let window ← field 13 kwWindow lw
-    let bound ← field 14 kwBound lbd
+    let window ← field 14 kwWindow lw
+    let bound ← field 15 kwBound lbd
     let ending ← endingField le
-    let count : Nat ← field 16 kwRows lrows
+    let count : Nat ← field 17 kwRows lrows
     if rows.length ≠ count then throw .count
     let code ← parseRows 0 [] rows
-    pure ⟨⟨image, target, profiles, backend, route, source, path, project, transfer⟩,
+    pure ⟨⟨image, target, profiles, backend, inventory, route, source, path, project, transfer⟩,
       ⟨observation, window, bound, code, ending⟩⟩
   | _ => throw .missing
 
@@ -792,6 +827,7 @@ def mismatch (e b : Binding) : Option BindingField :=
   else if e.target ≠ b.target then some .target
   else if e.profiles ≠ b.profiles then some .profiles
   else if e.backend ≠ b.backend then some .backend
+  else if e.inventory ≠ b.inventory then some .inventory
   else if e.route ≠ b.route then some .route
   else if e.source ≠ b.source then some .source
   else if e.path ≠ b.path then some .path
@@ -817,25 +853,68 @@ def read (expected : Binding) (text : Bytes) : Except Refusal Certificate :=
 def imageDigest (image : LEBytes) : Option (Digest .executable) :=
   Digest.shaList .executable (Arm64Claim.bytesOf image).data.toList
 
-/-- What the verifier is told an image is: its backend and route, the loaded source (its bytes,
-path and project table, `Stages.Input`) and the project's manifest identity. -/
+/-! ### The publication's inventory -/
+
+/-- The SHA-256 the publication's `sha256sum` inventory lists for an image: of its bytes
+(`Arm64Claim.bytesOf`), raw, with no domain separation (`Native.Trace.inventory`). -/
+def listedDigest (image : LEBytes) : Option ByteArray :=
+  (Artifact.Sha256.hashList (Arm64Claim.bytesOf image).data.toList).map fun l => ⟨l.toArray⟩
+
+/-- The name the publication gives a backend's image (`Native.Build`'s `<backend>.exe`). -/
+def imageName : Interfaces.BackendKind → String
+  | .llvm => "llvm.exe"
+  | .lcb => "lcb.exe"
+
+/-- The inventory's line for an image with SHA-256 `digest` under a backend's image name
+(`NativePolicy.inventoryLine`, the renderer of `Native.Trace.inventory`), as bytes. -/
+def inventoryLineOf (digest : ByteArray) (backend : Interfaces.BackendKind) : Bytes :=
+  (NativePolicy.inventoryLine (NativePolicy.digestHex digest) (imageName backend)).toUTF8.data.toList
+
+/-- **An inventory lists a line** (ended by its newline): the line follows the inventory's start or
+a newline of it. -/
+def Lists (inventory line : Bytes) : Prop := (10 :: line) <:+: (10 :: inventory)
+
+instance (inventory line : Bytes) : Decidable (Lists inventory line) :=
+  inferInstanceAs (Decidable ((10 :: line) <:+: (10 :: inventory)))
+
+/-- **The backend an inventory names for an image**: the one backend whose image name the
+inventory lists with the image's SHA-256 (`inventoryLineOf`); none if it lists the image under
+neither name or under both. -/
+def listedBackend (image : LEBytes) (inventory : Bytes) : Option Interfaces.BackendKind := do
+  let d ← listedDigest image
+  match decide (Lists inventory (inventoryLineOf d .llvm)), decide (Lists inventory (inventoryLineOf d .lcb)) with
+  | true, false => some .llvm
+  | false, true => some .lcb
+  | _, _ => none
+
+/-! ### The binding -/
+
+/-- What the verifier is told about an image: the loaded source (its bytes, path and project
+table, `Stages.Input`), the project's manifest identity, and the bytes of the publication's
+`sha256sum` inventory of the image's build (`<backend>.link.sha256`). Neither the backend nor the
+route: the verifier derives both (`bindingOf`). -/
 structure Claim where
-  backend : Interfaces.BackendKind
-  route : Interfaces.Route
   input : Stages.Input
   project : Driver.Project.ManifestIdentity
+  inventory : Bytes
 
 /-- The page sizes of the profiles `check` runs under. -/
 def checkedProfiles : List Nat := Elf64.arm64Profiles.map (·.pageSize)
 
 /-- **The binding the inputs determine**: the image's digest, aarch64-linux, the checked profiles,
-the claim's backend and route, the digest of the source's bytes, the bytes of its path, the
-project's identity, and no transfer. -/
-def bindingOf (image : LEBytes) (c : Claim) : Option Binding := do
-  let d ← imageDigest image
-  let s ← Digest.shaList .source c.input.source.data.toList
-  pure ⟨d, .aarch64Linux, checkedProfiles, c.backend, c.route, s, c.input.path.toUTF8.data.toList,
-    c.project, none⟩
+the backend the inventory names for the image (`listedBackend`; `.inventory` if none), the
+inventory's digest, the `checked` route (the verifier accepts only images `check` accepts), the
+digest of the source's bytes, the bytes of its path, the project's identity, and no transfer;
+`.digest` if an input is outside SHA-256's domain. -/
+def bindingOf (image : LEBytes) (c : Claim) : Except Refusal Binding :=
+  match imageDigest image, Digest.shaList .inventory c.inventory, Digest.shaList .source c.input.source.data.toList with
+  | some d, some inv, some s =>
+    match listedBackend image c.inventory with
+    | some backend =>
+      .ok ⟨d, .aarch64Linux, checkedProfiles, backend, inv, .checked, s, c.input.path.toUTF8.data.toList,
+        c.project, none⟩
+    | none => .error .inventory
+  | _, _, _ => .error .digest
 
 /-- **The checks of a certificate read for an image**: `check` accepts the image with it, the
 registered frontend reads a program from the source (`Certificate.frontend`), and the certificate's
@@ -852,8 +931,8 @@ def certificateChecks (image : LEBytes) (input : Stages.Input) (cert : Certifica
 /-- Read the certificate under the binding the inputs determine, and run `certificateChecks` on it. -/
 def verifyWith (image : LEBytes) (c : Claim) (text : Bytes) : Except Refusal Certificate :=
   match bindingOf image c with
-  | none => .error .digest
-  | some b =>
+  | .error r => .error r
+  | .ok b =>
     match read b text with
     | .error r => .error r
     | .ok cert =>
@@ -877,8 +956,8 @@ def issue (image : LEBytes) (c : Claim) : Except Refusal Bytes :=
   | none => .error .uncertified
   | some cert =>
     match bindingOf image c with
-    | none => .error .digest
-    | some b =>
+    | .error r => .error r
+    | .ok b =>
       match certificateChecks image c.input cert with
       | .error r => .error r
       | .ok () => .ok (write ⟨b, cert⟩)
@@ -931,7 +1010,7 @@ theorem observationField_of (o : Arm64Refine.Expected) :
 addresses. -/
 theorem parseLines_fileLines (f : File) (nd : (f.certificate.code.map Prod.fst).Nodup) :
     parseLines (fileLines f) = .ok f := by
-  obtain ⟨⟨image, target, profiles, backend, route, source, path, project, transfer⟩,
+  obtain ⟨⟨image, target, profiles, backend, inventory, route, source, path, project, transfer⟩,
     ⟨observation, window, bound, code, ending⟩⟩ := f
   simp only at nd
   simp only [fileLines, List.cons_append, List.nil_append, parseLines, field_tok,
@@ -961,7 +1040,7 @@ theorem endingLine_ok (e : Ending) : endingLine e ≠ [] ∧ ∀ t ∈ endingLin
     simp [tok, Field.print_ok] <;> decide
 
 theorem keywords_ok : tokenOk kwVersion = true ∧ tokenOk kwImage = true ∧ tokenOk kwTarget = true ∧
-    tokenOk kwProfiles = true ∧ tokenOk kwBackend = true ∧ tokenOk kwRoute = true ∧
+    tokenOk kwProfiles = true ∧ tokenOk kwBackend = true ∧ tokenOk kwInventory = true ∧ tokenOk kwRoute = true ∧
     tokenOk kwSource = true ∧ tokenOk kwSourcePath = true ∧ tokenOk kwProject = true ∧ tokenOk kwLcbImage = true ∧
     tokenOk kwLcbCertificate = true ∧ tokenOk kwObservation = true ∧ tokenOk kwWindow = true ∧
     tokenOk kwBound = true ∧ tokenOk kwRows = true := by decide
@@ -970,7 +1049,7 @@ theorem keywords_ok : tokenOk kwVersion = true ∧ tokenOk kwImage = true ∧ to
 theorem fileLines_ok (f : File) : LinesOk (fileLines f) := by
   intro l hl
   simp only [fileLines, List.cons_append, List.nil_append, List.mem_cons] at hl
-  rcases hl with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | hl
+  rcases hl with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | hl
   all_goals first
     | exact rowLines_ok 0 _ l hl
     | exact endingLine_ok _
@@ -1068,26 +1147,35 @@ theorem parse_iff {text : Bytes} {f : File} :
 
 theorem mismatch_self (b : Binding) : mismatch b b = none := by simp [mismatch]
 
+theorem transfer_eq {x y : Option Transfer} (hi : x.map (·.lcbImage) = y.map (·.lcbImage))
+    (hc : x.map (·.lcbCertificate) = y.map (·.lcbCertificate)) : x = y := by
+  rcases x with _ | ⟨i, c⟩ <;> rcases y with _ | ⟨i', c'⟩ <;> simp_all
+
 theorem mismatch_none {e b : Binding} (h : mismatch e b = none) : e = b := by
-  obtain ⟨i, t, p, be, r, s, sp, j, x⟩ := e
-  obtain ⟨i', t', p', be', r', s', sp', j', x'⟩ := b
-  simp only [mismatch, ne_eq, ite_not] at h
-  split at h <;> try cases h
-  split at h <;> try cases h
-  split at h <;> try cases h
-  split at h <;> try cases h
-  split at h <;> try cases h
-  split at h <;> try cases h
-  split at h <;> try cases h
-  split at h <;> try cases h
-  split at h <;> try cases h
-  split at h <;> try cases h
-  subst_vars
-  have : x = x' := by
-    cases x <;> cases x' <;> simp_all
-    rename_i a b c d
-    cases a; cases c; simp_all
-  subst this
+  unfold mismatch at h
+  have step : ∀ {p : Prop} [Decidable p] {f : BindingField} {r : Option BindingField},
+      (if p then some f else r) = none → ¬p ∧ r = none := by
+    intro p _ f r h
+    by_cases hp : p
+    · simp [hp] at h
+    · simp only [hp, ite_false] at h
+      exact ⟨hp, h⟩
+  obtain ⟨h1, h⟩ := step h
+  obtain ⟨h2, h⟩ := step h
+  obtain ⟨h3, h⟩ := step h
+  obtain ⟨h4, h⟩ := step h
+  obtain ⟨h5, h⟩ := step h
+  obtain ⟨h6, h⟩ := step h
+  obtain ⟨h7, h⟩ := step h
+  obtain ⟨h8, h⟩ := step h
+  obtain ⟨h9, h⟩ := step h
+  obtain ⟨h10, h⟩ := step h
+  obtain ⟨h11, -⟩ := step h
+  simp only [ne_eq, Decidable.not_not] at h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11
+  have ht := transfer_eq h10 h11
+  cases e; cases b
+  simp only at h1 h2 h3 h4 h5 h6 h7 h8 h9 ht
+  subst h1 h2 h3 h4 h5 h6 h7 h8 h9 ht
   rfl
 
 /-- **What the reader accepts** under an expected binding is exactly the writer's output of that
@@ -1123,6 +1211,55 @@ section Verify
 
 open Concrete.Certificate (frontend sourceObservation SourceProgram)
 
+/-- **The backend an inventory names for an image** is listed with the image's SHA-256, and is
+the only backend so listed. -/
+theorem listedBackend_sound {image : LEBytes} {inventory : Bytes} {backend : Interfaces.BackendKind}
+    (h : listedBackend image inventory = some backend) :
+    ∃ d, listedDigest image = some d ∧ Lists inventory (inventoryLineOf d backend) ∧
+      ∀ other, Lists inventory (inventoryLineOf d other) → other = backend := by
+  unfold listedBackend at h
+  cases hd : listedDigest image with
+  | none => simp [hd] at h
+  | some d =>
+    simp only [hd, Option.bind_eq_bind, Option.bind_some] at h
+    refine ⟨d, rfl, ?_⟩
+    split at h <;> rename_i hl hc <;> cases h
+    · refine ⟨of_decide_eq_true hl, fun other ho => ?_⟩
+      cases other
+      · rfl
+      · exact absurd (decide_eq_true ho) (by simp [hc])
+    · refine ⟨of_decide_eq_true hc, fun other ho => ?_⟩
+      cases other
+      · exact absurd (decide_eq_true ho) (by simp [hl])
+      · rfl
+
+/-- An inventory that lists the image's SHA-256 under one backend's image name and under no other
+names that backend. -/
+theorem listedBackend_of_lists {image : LEBytes} {inventory : Bytes} {d : ByteArray}
+    {backend : Interfaces.BackendKind} (hd : listedDigest image = some d)
+    (listed : Lists inventory (inventoryLineOf d backend))
+    (only : ∀ other, other ≠ backend → ¬ Lists inventory (inventoryLineOf d other)) :
+    listedBackend image inventory = some backend := by
+  unfold listedBackend
+  cases backend
+  · simp [hd, decide_eq_true listed, decide_eq_false (only .lcb (by decide))]
+  · simp [hd, decide_eq_true listed, decide_eq_false (only .llvm (by decide))]
+
+/-- **The binding the inputs determine** has the `checked` route, the inventory's digest and the
+backend the inventory names for the image. -/
+theorem bindingOf_ok {image : LEBytes} {c : Claim} {b : Binding} (h : bindingOf image c = .ok b) :
+    b.route = .checked ∧ Digest.shaList .inventory c.inventory = some b.inventory ∧
+      listedBackend image c.inventory = some b.backend := by
+  unfold bindingOf at h
+  split at h
+  · rename_i hi hv hs
+    split at h
+    · rename_i backend hl
+      cases h
+      exact ⟨rfl, hv, hl⟩
+    · cases h
+  · cases h
+
 /-- **What `certificateChecks` accepts**: `check` accepts the image with the certificate, and the
 certificate's expected observation reads as the observation the source semantics makes of the
 program the registered frontend reads from the source. -/
@@ -1157,7 +1294,7 @@ theorem certificateChecks_eq {image : LEBytes} {input : Stages.Input} {cert : Ce
 writer's output of it under the binding the inputs determine. -/
 theorem verifyWith_sound {image : LEBytes} {c : Claim} {text : Bytes} {cert : Certificate}
     (h : verifyWith image c text = .ok cert) :
-    certificateChecks image c.input cert = .ok () ∧ ∃ b, bindingOf image c = some b ∧ write ⟨b, cert⟩ = text := by
+    certificateChecks image c.input cert = .ok () ∧ ∃ b, bindingOf image c = .ok b ∧ write ⟨b, cert⟩ = text := by
   unfold verifyWith at h
   split at h
   · cases h
@@ -1172,29 +1309,35 @@ theorem verifyWith_sound {image : LEBytes} {c : Claim} {text : Bytes} {cert : Ce
         exact ⟨hc, b, hb, read_sound hr⟩
 
 /-- **What the verifier accepts.** No transfer; a certificate `check` accepts on the image, read
-from exactly the writer's output of it under the binding the inputs determine (`bindingOf`: the
-image's digest, the claim's backend and route, the source's digest and path, the project's
-identity); and the certificate's expected observation reads as the observation `o` the source
-semantics makes of the program the registered frontend reads from the source (`SourceProgram`),
-the reference observation of the bound source (`Arm64Process.Reads.unique`: it reads as no other
-observation). -/
+from exactly the writer's output of it under the binding the inputs determine (`bindingOf`), whose
+route is `checked` and whose backend is the one the inventory names for the image: the inventory
+lists the image's SHA-256 under that backend's image name and under no other (`Lists`,
+`inventoryLineOf`), and the binding records the inventory's digest; and the certificate's expected
+observation reads as the observation `o` the source semantics makes of the program the registered
+frontend reads from the source (`SourceProgram`), the reference observation of the bound source
+(`Arm64Process.Reads.unique`: it reads as no other observation). -/
 theorem verify_sound {image : LEBytes} {c : Claim} {lcb : Option (LEBytes × Bytes)} {text : Bytes}
     {cert : Certificate} (h : verify image c lcb text = .ok cert) :
     lcb = none ∧ check image cert = true ∧
-      (∃ b, bindingOf image c = some b ∧ write ⟨b, cert⟩ = text) ∧
+      (∃ b, bindingOf image c = .ok b ∧ write ⟨b, cert⟩ = text ∧ b.route = .checked ∧
+        Digest.shaList .inventory c.inventory = some b.inventory ∧
+        ∃ d, listedDigest image = some d ∧ Lists c.inventory (inventoryLineOf d b.backend) ∧
+          ∀ other, Lists c.inventory (inventoryLineOf d other) → other = b.backend) ∧
       ∃ program o, SourceProgram c.input program ∧ sourceObservation c.input.project program = some o ∧
         ConcreteSpec.Slice0Source.Execution.observes (c.input.project, program) o ∧
         Arm64Process.Reads cert.observation.status cert.observation.stderr o := by
   rcases lcb with _ | l
-  · obtain ⟨hc, hb⟩ := verifyWith_sound h
+  · obtain ⟨hc, b, hb, hw⟩ := verifyWith_sound h
     obtain ⟨ok, program, o, -, source, hobs, obs, hr⟩ := certificateChecks_sound hc
-    exact ⟨rfl, ok, hb, program, o, source, hobs, obs, hr⟩
+    obtain ⟨route, inv, listed⟩ := bindingOf_ok hb
+    obtain ⟨d, hd, yes, only⟩ := listedBackend_sound listed
+    exact ⟨rfl, ok, ⟨b, hb, hw, route, inv, d, hd, yes, only⟩, program, o, source, hobs, obs, hr⟩
   · cases h
 
 /-- The verifier on the writer's output of a certificate `check` accepts, under the binding the
 inputs determine: the verdict of `certificateChecks`. -/
 theorem verify_write {image : LEBytes} {c : Claim} {b : Binding} {cert : Certificate}
-    (hb : bindingOf image c = some b) (ok : check image cert = true) :
+    (hb : bindingOf image c = .ok b) (ok : check image cert = true) :
     verify image c none (write ⟨b, cert⟩) = (certificateChecks image c.input cert).map fun () => cert := by
   simp only [verify, verifyWith, hb, read_write_of_check b ok]
   cases certificateChecks image c.input cert <;> rfl
@@ -1202,7 +1345,7 @@ theorem verify_write {image : LEBytes} {c : Claim} {b : Binding} {cert : Certifi
 /-- The driver's writer on an image whose bytes determine a certificate, under the binding the
 inputs determine: the writer's output of it if `certificateChecks` accepts it, else the reason. -/
 theorem issue_eq {image : LEBytes} {c : Claim} {b : Binding} {cert : Certificate}
-    (derived : Arm64Check.certificateOf image = some cert) (hb : bindingOf image c = some b) :
+    (derived : Arm64Check.certificateOf image = some cert) (hb : bindingOf image c = .ok b) :
     issue image c = (certificateChecks image c.input cert).map fun () => write ⟨b, cert⟩ := by
   unfold issue
   rw [derived, hb]
@@ -1222,8 +1365,8 @@ theorem verify_issue {image : LEBytes} {c : Claim} {text : Bytes} (h : issue ima
   | none => simp [issue, hcert] at h
   | some cert =>
     cases hb : bindingOf image c with
-    | none => simp [issue, hcert, hb] at h
-    | some b =>
+    | error r => simp [issue, hcert, hb] at h
+    | ok b =>
       rw [issue_eq hcert hb] at h
       cases hc : certificateChecks image c.input cert with
       | error r => rw [hc] at h; cases h
@@ -1248,6 +1391,46 @@ theorem imageDigest_ofByteArray (file : ByteArray) :
     imageDigest (LEBytes.ofByteArray file) = Digest.sha .executable file := by
   unfold imageDigest
   rw [bytesOf_ofByteArray, Digest.shaList_bytes]
+
+/-- The SHA-256 the inventory lists for an image read from a file is the file's
+(`Artifact.Sha256.hashStreaming`, the hash `Native.Trace.inventory` renders). -/
+theorem listedDigest_ofByteArray (file : ByteArray) :
+    listedDigest (LEBytes.ofByteArray file) = Artifact.Sha256.hashStreaming file := by
+  unfold listedDigest
+  rw [bytesOf_ofByteArray, Artifact.Sha256.hashList_eq, Artifact.Sha256.hashStreaming_eq_hash]
+  cases Artifact.Sha256.hash ⟨file.data.toList.toArray⟩ <;> simp
+
+theorem inventoryLine_bytes (d p : String) :
+    ∃ pre, (NativePolicy.inventoryLine d p).toUTF8.data.toList = pre ++ [10] := by
+  refine ⟨(d ++ "  " ++ p).toUTF8.data.toList, ?_⟩
+  change (d ++ "  " ++ p ++ "\n").toByteArray.data.toList = _
+  rw [String.toByteArray_append, ByteArray.data_append, Array.toList_append]
+  rfl
+
+/-- **An inventory of lines lists each of its lines**: the bytes of the concatenation of
+`inventoryLine`s list every one of them. -/
+theorem lists_join : ∀ {ls : List String}, (∀ s ∈ ls, ∃ d p, s = NativePolicy.inventoryLine d p) →
+    ∀ {x : String}, x ∈ ls → Lists (String.join ls).toUTF8.data.toList x.toUTF8.data.toList
+  | [], _, _, mem => nomatch mem
+  | y :: ls, lines, x, mem => by
+    have join : (String.join (y :: ls)).toUTF8.data.toList =
+        y.toUTF8.data.toList ++ (String.join ls).toUTF8.data.toList := by
+      change (String.join (y :: ls)).toByteArray.data.toList = _
+      rw [String.join_cons, String.toByteArray_append, ByteArray.data_append, Array.toList_append]
+      rfl
+    unfold Lists
+    rw [join]
+    rcases List.mem_cons.mp mem with rfl | hx
+    · exact (List.prefix_append (10 :: x.toUTF8.data.toList) _).isInfix
+    · have rest := lists_join (fun s hs => lines s (List.mem_cons_of_mem _ hs)) hx
+      obtain ⟨d, p, rfl⟩ := lines y (List.mem_cons_self ..)
+      obtain ⟨pre, hpre⟩ := inventoryLine_bytes d p
+      unfold Lists at rest
+      rw [hpre]
+      have : (10 :: (pre ++ [10] ++ (String.join ls).toUTF8.data.toList)) =
+          (10 :: pre) ++ (10 :: (String.join ls).toUTF8.data.toList) := by simp
+      rw [this]
+      exact rest.trans (List.suffix_append _ _).isInfix
 
 end Verify
 

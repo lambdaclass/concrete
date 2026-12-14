@@ -14,8 +14,10 @@ The transaction writes each backend's `sha256sum` inventory (`<backend>.link.sha
 trace (`<backend>.trace`) and the runtime premise receipt alongside the roots and job outputs, and,
 for each image, its detached certificate (`<backend>.cert`) or the note of why it has none
 (`<backend>.cert-refused`: the target is not aarch64-linux, or the reason the certificate's writer
-refuses; `certificateRecords`). `prepared_names_safe`: every name of that inventory is safe and
-distinct.
+refuses; `certificateRecords`). The certificate's writer is given the build's published
+`sha256sum` inventory and derives the image's backend from it; `inventory_lists`: that inventory
+lists every file of the run named as a backend's image under the SHA-256 the certificate's verifier
+computes. `prepared_names_safe`: every name publication expects is safe and distinct.
 
 Both CLIs use `buildInto` to publish the completed, validated stage by one rename.
 -/
@@ -93,6 +95,9 @@ structure AcceptedBuild where
 
 /-- The backend and plan of each accepted build. -/
 def AcceptedBuild.planned (build : AcceptedBuild) : String × Plan := (build.backend, build.plan)
+
+/-- The bytes of a build's published `sha256sum` inventory (`<backend>.link.sha256`). -/
+def AcceptedBuild.inventory (build : AcceptedBuild) : ByteArray := (build.trace.inventory build.plan).toUTF8
 
 /-- Run a plan in `stage` and accept its trace. -/
 def runOne (policy : Policy) (stage : FilePath) (backend : String) (plan : Plan) :
@@ -199,7 +204,7 @@ def buildSelection (p : Policy) (stage : FilePath) (selection : Selection) :
 
 def buildRecords (built : List AcceptedBuild) : List (FilePath × ByteArray) :=
   (built.flatMap fun build =>
-    [(FilePath.mk s!"{build.backend}.link.sha256", (build.trace.inventory build.plan).toUTF8),
+    [(FilePath.mk s!"{build.backend}.link.sha256", build.inventory),
      (FilePath.mk s!"{build.backend}.trace", (build.trace.renderAccepted build.accepted).toUTF8)]) ++
     [(FilePath.mk "runtime-premises.txt", Premises.runtimeReceipt.toUTF8)]
 
@@ -213,24 +218,39 @@ def certificateNote (reason : String) : ByteArray := s!"no certificate: {reason}
 
 /-- **The detached certificate of a built image** (R-0754 milestone 3 part C), and whether it was
 issued: on aarch64-linux, the text `NativeImage.CertificateFile.issue` writes for the image
-(`<backend>.exe`) under the backend, the checked route (the CLI's route), the loaded source and the
-project's manifest identity; otherwise the note of why there is none: the target is not one the
-checker supports, or the reason `issue` refuses. -/
+(`<backend>.exe`) with the loaded source, the project's manifest identity and the bytes of the
+build's published inventory (`AcceptedBuild.inventory`), from which the writer derives the backend
+(`CertificateFile.listedBackend`; the inventory lists the image, `inventory_lists`); otherwise the
+note of why there is none: the target is not one the checker supports, or the reason `issue`
+refuses. -/
 def certificateRecord (selection : Selection) (build : AcceptedBuild) : Bool × ByteArray :=
   if selection.target ≠ .aarch64Linux then (false, certificateNote "target not supported by the checker")
   else
-    let backend : Option Interfaces.BackendKind := match build.backend with
-      | "lcb" => some .lcb
-      | "llvm" => some .llvm
-      | _ => none
-    match backend, lookupPath (FilePath.mk s!"{build.backend}.exe") (build.trace.files build.plan) with
-    | none, _ => (false, certificateNote s!"no checker for the {build.backend} backend")
-    | _, none => (false, certificateNote s!"no {build.backend}.exe among the build's files")
-    | some backend, some image =>
+    match lookupPath (FilePath.mk s!"{build.backend}.exe") (build.trace.files build.plan) with
+    | none => (false, certificateNote s!"no {build.backend}.exe among the build's files")
+    | some image =>
       match NativeImage.CertificateFile.issue (NativeImage.Elf64.LEBytes.ofByteArray image)
-          ⟨backend, .checked, selection.input, selection.manifest⟩ with
+          ⟨selection.input, selection.manifest, build.inventory.data.toList⟩ with
       | .ok text => (true, ⟨text.toArray⟩)
       | .error refusal => (false, certificateNote refusal.render)
+
+/-- **The published inventory lists every file of the build under its name**: for a file of the
+build's run named as a backend's image (`CertificateFile.imageName`), the inventory's bytes list
+the line of the file's SHA-256 (`CertificateFile.listedDigest`, the digest the verifier computes)
+under that name, the line `CertificateFile.listedBackend` looks for. -/
+theorem inventory_lists (build : AcceptedBuild) {path : FilePath} {bytes d : ByteArray}
+    {backend : Interfaces.BackendKind} (mem : (path, bytes) ∈ build.trace.files build.plan)
+    (named : path.toString = NativeImage.CertificateFile.imageName backend)
+    (hd : NativeImage.CertificateFile.listedDigest (NativeImage.Elf64.LEBytes.ofByteArray bytes) = some d) :
+    NativeImage.CertificateFile.Lists build.inventory.data.toList
+      (NativeImage.CertificateFile.inventoryLineOf d backend) := by
+  obtain ⟨ls, eq, lines, has⟩ := Trace.inventory_lines build.plan build.trace
+  rw [NativeImage.CertificateFile.listedDigest_ofByteArray] at hd
+  have mem := has path bytes d mem hd
+  rw [named] at mem
+  have listed := NativeImage.CertificateFile.lists_join lines mem
+  rw [← eq] at listed
+  exact listed
 
 /-- The certificate file, or the note, of each built image. -/
 def certificateRecords (selection : Selection) (built : List AcceptedBuild) : List (FilePath × ByteArray) :=
@@ -247,8 +267,9 @@ def prepared (selection : Selection) (built : List AcceptedBuild) : Publication.
 
 /-- **Every name a selection publishes is safe and distinct**, for every selection, policy, stage
 and accepted build of its plans, whatever each certificate's outcome: the inventory `prepare` hands
-to publication (`prepared`) is of `Publication.SafeName`s, pairwise distinct, so publication's
-validation (`Publication.validate`) never refuses the compiler's own inventory. -/
+to publication (`prepared`) is of `Publication.SafeName`s, pairwise distinct: the two conjuncts
+of publication's validation (`Publication.validate`) on the expected names hold. Its conjuncts on
+the stage's listing (regular files, named exactly the expected names) are not covered. -/
 theorem prepared_names_safe {selection : Selection} {p : Policy} {stage : FilePath}
     (built : PlannedBuilds selection p stage) :
     (prepared selection built.val).inventory.all Publication.SafeName = true ∧

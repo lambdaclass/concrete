@@ -21,7 +21,7 @@ abbrev Publish := Policy → FilePath → Driver.Selection → ExceptT Refusal I
 
 private def usage : String :=
   "usage: concrete build SOURCE.con -o OUTPUT-DIRECTORY [--backend llvm|lcb] | " ++
-    "concrete verify-image SOURCE.con IMAGE CERTIFICATE --backend llvm|lcb --route checked|unchecked " ++
+    "concrete verify-image SOURCE.con IMAGE CERTIFICATE INVENTORY " ++
     "[--lcb LCB-IMAGE LCB-CERTIFICATE] | concrete facts | " ++
     "concrete check-native-policy | concrete --version | concrete help"
 
@@ -73,7 +73,7 @@ private def dispatch (publish : Publish) (read : IO.Ref (Option ConcreteSpec.Sta
 /-- The installed CLI with `publish` as its publication step. -/
 def run (publish : Publish) (args : List String) : IO UInt32 := do
   -- `concrete verify-image` (`Native.verifyImage`), the development CLI's command.
-  if let some command := Native.verifyImageCommand usage args then
+  if let some command := Native.verifyImageCommand args then
     let result ← try (do checkLoader; command).run catch e => pure (.error (.internal (toString e)))
     match result with
     | .ok verdict => return ← Native.reportVerdict verdict

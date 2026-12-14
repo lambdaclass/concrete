@@ -21,7 +21,7 @@ abbrev Publish := Policy → FilePath → Selection → ExceptT Refusal IO Unit
 
 def usage : String :=
   "usage: concrete build SOURCE.con -o OUTPUT-DIRECTORY [--backend llvm|lcb] | " ++
-    "concrete verify-image SOURCE.con IMAGE CERTIFICATE --backend llvm|lcb --route checked|unchecked " ++
+    "concrete verify-image SOURCE.con IMAGE CERTIFICATE INVENTORY " ++
     "[--lcb LCB-IMAGE LCB-CERTIFICATE] | concrete facts | concrete help"
 
 private def requiredEnv (name : String) : IO String := do
@@ -57,7 +57,7 @@ private def build (publish : Publish) (read : IO.Ref (Option ConcreteSpec.StageI
 
 /-- The development CLI with `publish` as its publication step. -/
 def run (publish : Publish) (args : List String) : IO UInt32 := do
-  match verifyImageCommand usage args with
+  match verifyImageCommand args with
   | some command =>
     match ← (try command.run catch e => pure (.error (.internal (toString e)))) with
     | .ok verdict => reportVerdict verdict

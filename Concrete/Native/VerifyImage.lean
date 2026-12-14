@@ -4,8 +4,10 @@ import Concrete.Native.Build
 # `concrete verify-image` (R-0754 milestone 3 part C)
 
 The command both CLIs run (`Native.DevCli`, `nix/PackageCli.lean`):
-`concrete verify-image SOURCE.con IMAGE CERTIFICATE --backend llvm|lcb --route checked|unchecked
-[--lcb LCB-IMAGE LCB-CERTIFICATE]`.
+`concrete verify-image SOURCE.con IMAGE CERTIFICATE INVENTORY [--lcb LCB-IMAGE LCB-CERTIFICATE]`,
+where `INVENTORY` is the `sha256sum` inventory `concrete build` published beside the image
+(`<backend>.link.sha256`). The command takes no backend and no route: the verifier derives the
+backend from the inventory and the route from `check` (`CertificateFile.bindingOf`).
 -/
 
 open System
@@ -16,45 +18,39 @@ open Concrete Concrete.Driver
 
 /-- **Verify an image's detached certificate**: load the source as `concrete build` does
 (`BuildBytes.loadVia` with the CLI's reads: the loaded input, with the source's bytes and path, and
-the project's manifest identity), read the image and its detached certificate, and run
-`NativeImage.CertificateFile.verify` with the claimed backend and route: the binding, `check`, and
-the certificate's observation against the source semantics' observation of the source's program.
-With `--lcb` (an LLVM image reached by equivalence, the LCB image and its certificate) `verify`
-refuses: a transfer needs the equivalence proof of milestone 3 part B. A bad backend or route is a
-usage error (`usage`), a source the CLI cannot load is its refusal; otherwise the verifier's
-verdict. The executable evaluates `verify` as compiled code, so its verdict rests on
-`P_lean_compiler`; it is not the planned kernel replay `concrete verify` (docs/decisions.md,
-2026-12-09 bar item 4). -/
-def verifyImage (usage : String) (source image certificate : FilePath) (backend route : String)
-    (lcb : Option (FilePath × FilePath)) :
+the project's manifest identity), read the image, its detached certificate and the build's
+published inventory, and run `NativeImage.CertificateFile.verify`: the binding (with the backend
+the inventory names for the image and the `checked` route), `check`, and the certificate's
+observation against the source semantics' observation of the source's program. With `--lcb` (an
+LLVM image reached by equivalence, the LCB image and its certificate) `verify` refuses: a transfer
+needs the equivalence proof of milestone 3 part B. A source the CLI cannot load is its refusal;
+otherwise the verifier's verdict. The executable evaluates `verify` as compiled code, so its
+verdict rests on `P_lean_compiler`; it is not the planned kernel replay `concrete verify`
+(docs/decisions.md, 2026-12-09 bar item 4). -/
+def verifyImage (source image certificate inventory : FilePath) (lcb : Option (FilePath × FilePath)) :
     ExceptT Refusal IO (Except NativeImage.CertificateFile.Refusal Unit) := do
-  let kind : Option Interfaces.BackendKind := match backend with
-    | "llvm" => some .llvm | "lcb" => some .lcb | _ => none
-  let path : Option Interfaces.Route := match route with
-    | "checked" => some .checked | "unchecked" => some .unchecked | _ => none
-  let (some kind, some path) := (kind, path) | throw (.usageError usage)
   let loaded ← BuildBytes.loadVia source.toString.toUTF8 (BuildBytes.cliLocate source)
     BuildBytes.cliReadManifest BuildBytes.cliReadSource
-  toolIO "read the image and its certificate" do
+  toolIO "read the image, its certificate and the inventory" do
     let read (file : FilePath) : IO ByteArray := IO.FS.readBinFile file
     let imageBytes ← read image
     let text ← read certificate
+    let listing ← read inventory
     let lcbFiles ← lcb.mapM fun (lcbImage, lcbCertificate) => do
       return (NativeImage.Elf64.LEBytes.ofByteArray (← read lcbImage), (← read lcbCertificate).data.toList)
-    let claim : NativeImage.CertificateFile.Claim := ⟨kind, path, loaded.input, loaded.resolution.identity⟩
+    let claim : NativeImage.CertificateFile.Claim :=
+      ⟨loaded.input, loaded.resolution.identity, listing.data.toList⟩
     return (NativeImage.CertificateFile.verify (NativeImage.Elf64.LEBytes.ofByteArray imageBytes) claim
       lcbFiles text.data.toList).map fun _ => ()
 
 /-- The `verify-image` command an argument list names, if it names one. -/
-def verifyImageCommand (usage : String) :
+def verifyImageCommand :
     List String → Option (ExceptT Refusal IO (Except NativeImage.CertificateFile.Refusal Unit))
-  | ["verify-image", source, image, certificate, "--backend", backend, "--route", route] =>
-    some (verifyImage usage source image certificate backend route none)
-  | ["verify-image", source, image, certificate, "--backend", backend, "--route", route, "--lcb", lcbImage,
-      lcbCertificate] =>
-    some (verifyImage usage source image certificate backend route (some (lcbImage, lcbCertificate)))
+  | ["verify-image", source, image, certificate, inventory] =>
+    some (verifyImage source image certificate inventory none)
+  | ["verify-image", source, image, certificate, inventory, "--lcb", lcbImage, lcbCertificate] =>
+    some (verifyImage source image certificate inventory (some (lcbImage, lcbCertificate)))
   | _ => none
-
 /-- Report the verifier's verdict: exit 0 and `verified` when it accepts; exit 1 and the reason
 when it refuses. -/
 def reportVerdict (verdict : Except NativeImage.CertificateFile.Refusal Unit) : IO UInt32 := do

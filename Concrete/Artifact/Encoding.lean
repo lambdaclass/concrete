@@ -57,6 +57,9 @@ inductive PayloadRole where
   /-- The exact bytes of a project's root `Concrete.toml`, recorded in a certificate's build
   identity (`Concrete.Driver.Project.ManifestIdentity`). -/
   | manifest
+  /-- The exact bytes of a build's published `sha256sum` inventory (`<backend>.link.sha256`,
+  `Concrete.Native.Trace.inventory`), which a detached image certificate binds. -/
+  | inventory
   /-- Evidence payloads with no role above, one role per evidence digest domain
   (`Concrete.Evidence.DigestDomain.role`, injective): object files, link inputs, executable
   notes, refusal certificates, kernel evidence and receipts. -/
@@ -78,6 +81,7 @@ def PayloadRole.label : PayloadRole → String
   | .executable => "executable"
   | .certificate => "certificate"
   | .manifest => "manifest"
+  | .inventory => "inventory"
   | .objectFile => "object-file"
   | .linkInput => "link-input"
   | .executableNote => "executable-note"
@@ -87,7 +91,7 @@ def PayloadRole.label : PayloadRole → String
 
 def PayloadRole.all : List PayloadRole :=
   [.source, .compiler, .spec, .bir, .llvmModule, .lcbSource, .lcbJob, .assembly,
-   .runtime, .siteTable, .tool, .executable, .certificate, .manifest, .objectFile, .linkInput,
+   .runtime, .siteTable, .tool, .executable, .certificate, .manifest, .inventory, .objectFile, .linkInput,
    .executableNote, .refusalCertificate, .evidence, .receipt]
 
 theorem PayloadRole.mem_all (role : PayloadRole) : role ∈ all := by
