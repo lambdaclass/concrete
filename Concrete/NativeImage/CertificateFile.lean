@@ -69,7 +69,7 @@ certificate against the LCB image, with the LCB backend and the same route, sour
 - `parse_write`: for every file whose rows have distinct addresses, `parse (write f) = .ok f`;
   `write_parse`: `parse text = .ok f → write f = text`, for every text. So `parse` and `write` are
   inverse bijections between the texts the reader accepts and the files with distinct addresses;
-- `check_nodup`: every certificate `check` accepts has distinct addresses, so
+- `Arm64Check.check_nodup`: every certificate `check` accepts has distinct addresses, so
   `read_write_of_check`: the reader gives back every certificate `check` accepts, under its binding;
 - `verify_sound`: what `verify` accepts is a certificate `check` accepts on the image, read from
   exactly `write` of it with the binding the inputs determine; `verify_issue`: `verify` accepts
@@ -84,7 +84,7 @@ namespace Concrete.NativeImage.CertificateFile
 
 open Arm64
 open Concrete.NativeImage.CertificateText
-open Concrete.NativeImage.Arm64Launch (Form GReg Base classify formOf)
+open Concrete.NativeImage.Arm64Launch (Form GReg Base classify classify_toInstr)
 open Concrete.NativeImage.Arm64Check (Certificate Ending check)
 open Concrete.NativeImage.Elf64 (LEBytes)
 open Concrete.Evidence (Digest)
@@ -392,34 +392,6 @@ theorem parseInstr_formSyntax (f : Form) : parseInstr (formSyntax f) = some f.to
   cases f
   all_goals first | (simp only [formSyntax, parseInstr, parseArgs, tok, Field.parse_print, Option.bind_some, Option.pure_def, Option.bind_eq_bind, ite_true]; rfl) | skip
 
-/-- `classify` gives every form back from its instruction. -/
-theorem classify_toInstr : ∀ f : Form, classify f.toInstr = some f := by
-  intro f
-  have : formOf f.toInstr = some f := by
-    match f with
-    | .adr p rd off => cases rd <;> rfl
-    | .addSubImm w op rd rn imm sh => cases w <;> cases op <;> cases rd <;> cases rn <;> rfl
-    | .spAdd imm sh => rfl
-    | .spSub imm sh => rfl
-    | .logicalImm w op rd rn mask => cases rd <;> cases rn <;> rfl
-    | .moveWide w op rd imm hw => cases rd <;> rfl
-    | .logicalShift w op rd rn rm st a => cases rd <;> cases rn <;> cases rm <;> rfl
-    | .addSubShift w op rd rn rm st a => cases rd <;> cases rn <;> cases rm <;> rfl
-    | .addSubExt w op rd rn rm e a => cases rd <;> cases rn <;> cases rm <;> rfl
-    | .condSelect w op rd rn rm c => cases rd <;> cases rn <;> cases rm <;> rfl
-    | .b off => rfl
-    | .bl off => rfl
-    | .bCond c off => rfl
-    | .nop => rfl
-    | .cbz w nz rt off => cases rt <;> rfl
-    | .tbz w nz rt bit off => cases rt <;> rfl
-    | .ret rn => cases rn <;> rfl
-    | .ldr w sz sg rt base off => cases rt <;> cases base <;> (try rename_i r; cases r) <;> rfl
-    | .str sz rt base off => cases rt <;> cases base <;> (try rename_i r; cases r) <;> rfl
-    | .svc => rfl
-  unfold classify
-  simp [this]
-
 theorem formSyntax_ok (f : Form) : ∀ t ∈ formSyntax f, tokenOk t = true := by
   intro t ht
   cases f <;> simp only [formSyntax, List.mem_cons, List.not_mem_nil, or_false] at ht <;>
@@ -657,6 +629,34 @@ inductive Refusal where
   /-- The LCB certificate a transfer names is refused. -/
   | lcb (refusal : Refusal)
   deriving DecidableEq, Repr
+
+def BindingField.render : BindingField → String
+  | .image => "image"
+  | .target => "target"
+  | .profiles => "profiles"
+  | .backend => "backend"
+  | .route => "route"
+  | .source => "source"
+  | .project => "project"
+  | .lcbImage => "lcb-image"
+  | .lcbCertificate => "lcb-certificate"
+
+/-- A refusal as one line of text. -/
+def Refusal.render : Refusal → String
+  | .text => "not lines of tokens ended by newlines"
+  | .missing => "missing fields"
+  | .syntax line => s!"line {line} is not its field"
+  | .version => "unsupported version"
+  | .count => "the row lines are not the rows count"
+  | .order row => s!"row {row} is out of order"
+  | .duplicate address => s!"address {address} repeated"
+  | .form row => s!"row {row} is not a checked instruction form"
+  | .noncanonical => "not in canonical form"
+  | .binding field => s!"bound to another {field.render}"
+  | .digest => "an input is outside SHA-256's domain"
+  | .transferBackend => "a transfer for an image that is not LLVM's"
+  | .check => "the checker refuses the image with this certificate"
+  | .lcb r => s!"the LCB certificate is refused: {r.render}"
 
 /-- A line of a keyword and one value. -/
 def field {α : Type} [Field α] (n : Nat) (kw : Bytes) : List Bytes → Except Refusal α
@@ -1007,75 +1007,12 @@ end RoundTrip
 
 section Nodup
 
-open Arm64Check (record walk checkWith)
 
-theorem not_mem_of_lookup {a : Nat} : ∀ {seen : List (Nat × Form)}, seen.lookup a = none → a ∉ seen.map Prod.fst
-  | [], _ => by simp
-  | (k, v) :: seen, h => by
-    simp only [List.lookup_cons] at h
-    split at h
-    · cases h
-    · rename_i hk
-      simp only [List.map_cons, List.mem_cons, not_or]
-      exact ⟨fun e => by simp [e] at hk, not_mem_of_lookup h⟩
-
-theorem record_nodup {seen seen' : List (Nat × Form)} {a : Nat} {f : Form}
-    (h : record seen a f = some seen') (nd : (seen.map Prod.fst).Nodup) : (seen'.map Prod.fst).Nodup := by
-  unfold record at h
-  split at h
-  · split at h
-    · cases h; exact nd
-    · cases h
-  · rename_i hl
-    cases h
-    simp only [List.map_append, List.map_cons, List.map_nil]
-    exact List.nodup_append.mpr ⟨nd, by simp, fun x hx y hy => by
-      simp only [List.mem_singleton] at hy
-      subst hy
-      exact fun e => not_mem_of_lookup hl (e ▸ hx)⟩
-
-theorem walk_nodup {page : Nat} {img : BitVec 64 → Bool} {lo top : Nat} {E : BitVec 64} {cert : Certificate} :
-    ∀ (b : Nat) (seen : List (Nat × Form)) (s : State), walk page img lo top E cert b seen s = true →
-      (seen.map Prod.fst).Nodup → (cert.code.map Prod.fst).Nodup := by
-  intro b
-  induction b with
-  | zero =>
-    intro seen s h nd
-    unfold walk at h
-    split at h
-    · simp only [Bool.or_false, Bool.and_eq_true, decide_eq_true_eq] at h
-      rw [← h.2]; exact nd
-    · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-      rw [← h.2]; exact nd
-  | succ b ih =>
-    intro seen s h nd
-    unfold walk at h
-    split at h
-    · simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at h
-      rcases h with ⟨-, rfl⟩ | ⟨-, h⟩
-      · exact nd
-      · split at h
-        · split at h
-          · exact ih _ _ h (record_nodup (by assumption) nd)
-          · cases h
-        · cases h
-    · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-      rw [← h.2]; exact nd
-
-/-- **Every certificate `check` accepts has distinct addresses.** -/
-theorem check_nodup {bytes : LEBytes} {cert : Certificate} (ok : check bytes cert = true) :
-    (cert.code.map Prod.fst).Nodup := by
-  unfold check at ok
-  have first := List.all_eq_true.mp ok Elf64.aarch64Linux (by simp [Elf64.arm64Profiles])
-  split at first
-  · simp only [checkWith, Bool.and_eq_true] at first
-    exact walk_nodup _ _ _ first.2 List.nodup_nil
-  · cases first
 
 /-- **The reader gives back every certificate `check` accepts**, under its binding. -/
 theorem read_write_of_check (b : Binding) {bytes : LEBytes} {cert : Certificate} (ok : check bytes cert = true) :
     read b (write ⟨b, cert⟩) = .ok cert :=
-  read_write b (check_nodup ok)
+  read_write b (Arm64Check.check_nodup ok)
 
 end Nodup
 

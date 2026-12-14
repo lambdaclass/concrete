@@ -20,7 +20,9 @@ open Concrete Concrete.Driver Concrete.NativePolicy
 abbrev Publish := Policy → FilePath → Selection → ExceptT Refusal IO Unit
 
 def usage : String :=
-  "usage: concrete build SOURCE.con -o OUTPUT-DIRECTORY [--backend llvm|lcb] | concrete facts | concrete help"
+  "usage: concrete build SOURCE.con -o OUTPUT-DIRECTORY [--backend llvm|lcb] | " ++
+    "concrete verify-image SOURCE.con IMAGE CERTIFICATE --backend llvm|lcb --route checked|unchecked " ++
+    "[--lcb LCB-IMAGE LCB-CERTIFICATE] | concrete facts | concrete help"
 
 private def requiredEnv (name : String) : IO String := do
   let some value ← IO.getEnv name
@@ -53,8 +55,54 @@ private def build (publish : Publish) (read : IO.Ref (Option ConcreteSpec.StageI
     return policy
   publish policy dir selection
 
+/-- **`concrete verify-image`** (R-0754 milestone 3 part C): load the source as `concrete build` does
+(`BuildBytes.loadVia` with the CLI's reads: its bytes and the project's manifest identity), read
+the image and its detached certificate, and run `NativeImage.CertificateFile.verify` with the
+claimed backend and route (and, for an LLVM image reached by equivalence, the LCB image and its
+certificate). Exit 0 and `verified` when it accepts; exit 1 and the reason when it refuses. The
+executable evaluates `verify` as compiled code, so its verdict rests on `P_lean_compiler`; it is
+not the planned kernel replay `concrete verify` (docs/decisions.md, 2026-12-09 bar item 4). -/
+private def verifyCommand (source image certificate : FilePath) (backend route : String)
+    (lcb : Option (FilePath × FilePath)) : IO UInt32 := do
+  let kind : Option Interfaces.BackendKind := match backend with
+    | "llvm" => some .llvm | "lcb" => some .lcb | _ => none
+  let path : Option Interfaces.Route := match route with
+    | "checked" => some .checked | "unchecked" => some .unchecked | _ => none
+  let (some kind, some path) := (kind, path) | report none (.usageError usage)
+  let loaded ← BuildBytes.loadVia source.toString.toUTF8 (BuildBytes.cliLocate source)
+    BuildBytes.cliReadManifest BuildBytes.cliReadSource |>.run
+  match loaded with
+  | .error e => report none e
+  | .ok loaded =>
+    let read (file : FilePath) : IO ByteArray := IO.FS.readBinFile file
+    let imageBytes ← read image
+    let text ← read certificate
+    let lcbFiles ← lcb.mapM fun (lcbImage, lcbCertificate) => do
+      return (NativeImage.Elf64.LEBytes.ofByteArray (← read lcbImage), (← read lcbCertificate).data.toList)
+    let claim : NativeImage.CertificateFile.Claim :=
+      ⟨kind, path, loaded.input.source.data.toList, loaded.resolution.identity⟩
+    match NativeImage.CertificateFile.verify (NativeImage.Elf64.LEBytes.ofByteArray imageBytes) claim lcbFiles
+        text.data.toList with
+    | .ok _ =>
+      match ← (writeOutput "stdout" IO.getStdout "verified\n").run with
+      | .ok () => return 0
+      | .error e => return e.exitCode
+    | .error refusal =>
+      match ← (writeOutput "stderr" IO.getStderr s!"concrete: certificate refused: {refusal.render}\n").run with
+      | .ok () => return 1
+      | .error e => return e.exitCode
+
 /-- The development CLI with `publish` as its publication step. -/
 def run (publish : Publish) (args : List String) : IO UInt32 := do
+  match args with
+  | ["verify-image", source, image, certificate, "--backend", backend, "--route", route] =>
+    try verifyCommand source image certificate backend route none
+    catch e => report none (.internal (toString e))
+  | ["verify-image", source, image, certificate, "--backend", backend, "--route", route, "--lcb", lcbImage,
+      lcbCertificate] =>
+    try verifyCommand source image certificate backend route (some (lcbImage, lcbCertificate))
+    catch e => report none (.internal (toString e))
+  | _ =>
   let read ← IO.mkRef none
   let result ← try
     match args with

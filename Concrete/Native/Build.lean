@@ -1,6 +1,7 @@
 import Concrete.Native.Runner
 import Concrete.Driver.Build
 import Concrete.Native.Publication
+import Concrete.NativeImage.CertificateFile
 
 /-!
 # The native build of a selection (R-0743 step 7d.2)
@@ -10,7 +11,9 @@ import Concrete.Native.Publication
 directory, runs it (`run`), and accepts the trace (`check`) or reports the exact reason. A second
 run of the same plans in a private replay directory must write the same bytes at every output.
 The transaction writes each backend's `sha256sum` inventory (`<backend>.link.sha256`) and
-trace (`<backend>.trace`) and the runtime premise receipt alongside the roots and job outputs.
+trace (`<backend>.trace`) and the runtime premise receipt alongside the roots and job outputs, and,
+on aarch64-linux, the detached certificate (`<backend>.cert`) of each image the checker accepts
+(`certificateRecords`).
 
 Both CLIs use `buildInto` to publish the completed, validated stage by one rename.
 -/
@@ -203,6 +206,23 @@ def buildRecords (built : List AcceptedBuild) : List (FilePath × ByteArray) :=
      (FilePath.mk s!"{build.backend}.trace", (build.trace.renderAccepted build.accepted).toUTF8)]) ++
     [(FilePath.mk "runtime-premises.txt", Premises.runtimeReceipt.toUTF8)]
 
+/-- **The detached certificates** (R-0754 milestone 3 part C): on aarch64-linux, for each built
+image (`<backend>.exe`) that `check` accepts with the certificate its bytes determine,
+`<backend>.cert`, the text `NativeImage.CertificateFile.issue` writes, bound to the image, the
+backend, the checked route (the CLI's route), the source's bytes and the project's manifest
+identity. An image `check` refuses gets no certificate and stays unverified. -/
+def certificateRecords (selection : Selection) (built : List AcceptedBuild) : List (FilePath × ByteArray) :=
+  if selection.target ≠ .aarch64Linux then [] else
+  built.filterMap fun build => do
+    let backend : Interfaces.BackendKind ← match build.backend with
+      | "lcb" => some .lcb
+      | "llvm" => some .llvm
+      | _ => none
+    let image ← lookupPath (FilePath.mk s!"{build.backend}.exe") (build.trace.files build.plan)
+    let text ← NativeImage.CertificateFile.issue (NativeImage.Elf64.LEBytes.ofByteArray image)
+      ⟨backend, .checked, selection.input.source.data.toList, selection.manifest⟩
+    pure (FilePath.mk s!"{build.backend}.cert", ⟨text.toArray⟩)
+
 def occupiedPath (path : FilePath) : IO Bool := do
   match ← path.symlinkMetadata.toBaseIO with
   | .ok _ => pure true
@@ -263,7 +283,9 @@ def publicationIO (p : Policy) (selection : Selection) :
     let built ← buildSelection p stage selection
     -- Step 7d.4 adds receipt records here, using these accepted builds.
     let plans := built.map fun build => (build.backend, build.plan)
-    return ⟨(artifactNames plans).toList, buildRecords built⟩
+    let certificates := certificateRecords selection built
+    return ⟨(artifactNames plans).toList ++ certificates.map (·.1.toString),
+      buildRecords built ++ certificates⟩
     : ExceptT Refusal IO Publication.Prepared).run
   write stage records := publicationResult <| (toolIO "write the build records" do
     for (path, bytes) in records do
