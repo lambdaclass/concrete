@@ -1,0 +1,1176 @@
+import Concrete.NativeImage.Arm64Check
+import Concrete.NativeImage.CertificateText
+import Concrete.Driver.Project
+
+/-!
+# The detached image certificate (R-0754, milestone 3, part C; done-when (3))
+
+A file beside each checked aarch64-linux executable, written by `write` and read by `parse`, in
+the ASCII text layer of `CertificateText` (lines of tokens, each line ended by a newline):
+
+```
+concrete-image-certificate 1
+image <digest>
+target aarch64-linux
+profiles 4096 16384 65536
+backend lcb|llvm
+route checked|unchecked
+source <digest>
+project absent|<digest>
+lcb-image none|<digest>
+lcb-certificate none|<digest>
+observation <status> <stderr bytes in hexadecimal, or ->
+window <bytes>
+bound <steps>
+ending stop|writeAll <lcb|llvm> <code>
+rows <count>
+row <index> <address> <instruction>
+```
+
+**The binding** (`Binding`, lines 2 to 10). Every digest is an evidence digest (`Evidence.Digest`,
+SHA-256 of a domain-separated preimage of the bytes, `Digest.sha`, by its list form
+`Digest.shaList`), written as its 32 bytes in hexadecimal:
+- `image`: the digest, in the `executable` domain, of the image's bytes (`imageDigest`; the bytes
+  `imageBytes` reads from the `LEBytes` that `check` reads). For an image read from a file it is
+  `Digest.sha .executable` of the file (`imageDigest_ofByteArray`), the executable digest the
+  receipt's native digests record (`Receipt.nativeDigests`);
+- `target`: the checked target; `profiles`: the page sizes of the profiles `check` runs under
+  (`Elf64.arm64Profiles`);
+- `backend` and `route`: the backend that produced the image and the compilation route;
+- `source`: the digest, in the `source` domain, of the source file's bytes (the build identity's
+  source digest, `Certificate.IdentityMatches`); `project`: the identity of the project's root
+  manifest (`Driver.Project.ManifestIdentity`: `absent` in single-file mode, else the manifest's
+  digest), the identity `Certificate.ProjectMatches` binds;
+- `lcb-image` and `lcb-certificate` (`Transfer`): for an LLVM image reached by equivalence, the
+  digests of the exact LCB image (`executable` domain) and of the bytes of its certificate file
+  (`evidence` domain); both `none` otherwise. Milestone 3 part B fills them; this module defines
+  and reads them.
+
+**The certificate** (lines 11 onward): the fields of `Arm64Check.Certificate`, one per line, then
+the rows in order. A row is its index (from 0), its address in hexadecimal and its form written as
+the vendored instruction it stands for (`Form.toInstr`) in the vendored syntax (`instrSyntax`: the
+constructor of `Arm64.Instr` and its fields in order, enumerations by their constructor names,
+registers `x0` to `x31`, `sp`, `xzr`, bit vectors in hexadecimal, an addressing mode `Offset`).
+The vendored model has no textual assembly; `instrSyntax` is its abstract syntax written out.
+
+**The reader.** `parse` reads the text into a `File` and refuses (`Refusal`): text that is not
+lines of tokens; a missing or unknown field, an extra line and trailing data (`.syntax`, `.count`);
+a version other than 1; a row whose index is not its position (`.order`, so a moved row is refused);
+an address met before (`.duplicate`); an instruction that is not one of `check`'s forms
+(`.form`, by `Arm64Launch.classify`); and any text that is not exactly `write` of what it read
+(`.noncanonical`: a leading zero, an upper-case digit, a doubled space, a carriage return).
+`read expected` also refuses a binding other than `expected`, naming the first field that differs.
+`verify` computes the expected binding from the image's bytes, the claimed backend, route, source
+and project (and, for a transfer, the LCB image and certificate file), reads the file, and runs
+`check` on the image with the certificate read; for a transfer it also verifies the LCB
+certificate against the LCB image, with the LCB backend and the same route, source and project.
+
+**What is proved.**
+- `parse_write`: for every file whose rows have distinct addresses, `parse (write f) = .ok f`;
+  `write_parse`: `parse text = .ok f → write f = text`, for every text. So `parse` and `write` are
+  inverse bijections between the texts the reader accepts and the files with distinct addresses;
+- `check_nodup`: every certificate `check` accepts has distinct addresses, so
+  `read_write_of_check`: the reader gives back every certificate `check` accepts, under its binding;
+- `verify_sound`: what `verify` accepts is a certificate `check` accepts on the image, read from
+  exactly `write` of it with the binding the inputs determine; `verify_issue`: `verify` accepts
+  what `issue` (the driver's writer) writes. The format adds no trust: `check_sound` applies to the
+  certificate read.
+
+The binding is bound by digests: two inputs with equal digests are equal or a SHA-256 collision
+(`Evidence.Digest.binding`, premise `P_digest_binding`).
+-/
+
+namespace Concrete.NativeImage.CertificateFile
+
+open Arm64
+open Concrete.NativeImage.CertificateText
+open Concrete.NativeImage.Arm64Launch (Form GReg Base classify formOf)
+open Concrete.NativeImage.Arm64Check (Certificate Ending check)
+open Concrete.NativeImage.Elf64 (LEBytes)
+open Concrete.Evidence (Digest)
+
+/-! ## Enumerations and registers -/
+
+/-- The token of a value of a type with a `Field` codec. -/
+abbrev tok {α : Type} [Field α] (a : α) : Bytes := Field.print a
+
+def widthName : RegWidth → Bytes
+  | .W32 => ascii "W32"
+  | .W64 => ascii "W64"
+
+instance : Field RegWidth :=
+  enumField widthName [.W32, .W64] (by intro a; cases a <;> decide) (by intro a; cases a <;> decide)
+
+def memWidthName : MemWidth → Bytes
+  | .B8 => ascii "B8"
+  | .H16 => ascii "H16"
+  | .W32 => ascii "W32"
+  | .X64 => ascii "X64"
+
+instance : Field MemWidth :=
+  enumField memWidthName [.B8, .H16, .W32, .X64] (by intro a; cases a <;> decide)
+    (by intro a; cases a <;> decide)
+
+def addSubName : AddSubOp → Bytes
+  | .ADD => ascii "ADD"
+  | .ADDS => ascii "ADDS"
+  | .SUB => ascii "SUB"
+  | .SUBS => ascii "SUBS"
+
+instance : Field AddSubOp :=
+  enumField addSubName [.ADD, .ADDS, .SUB, .SUBS] (by intro a; cases a <;> decide)
+    (by intro a; cases a <;> decide)
+
+def logicalName : LogicalOp → Bytes
+  | .AND => ascii "AND"
+  | .BIC => ascii "BIC"
+  | .ORR => ascii "ORR"
+  | .ORN => ascii "ORN"
+  | .EOR => ascii "EOR"
+  | .EON => ascii "EON"
+  | .ANDS => ascii "ANDS"
+  | .BICS => ascii "BICS"
+
+instance : Field LogicalOp :=
+  enumField logicalName [.AND, .BIC, .ORR, .ORN, .EOR, .EON, .ANDS, .BICS]
+    (by intro a; cases a <;> decide) (by intro a; cases a <;> decide)
+
+def moveWideName : MoveWideOp → Bytes
+  | .MOVN => ascii "MOVN"
+  | .MOVZ => ascii "MOVZ"
+  | .MOVK => ascii "MOVK"
+
+instance : Field MoveWideOp :=
+  enumField moveWideName [.MOVN, .MOVZ, .MOVK] (by intro a; cases a <;> decide)
+    (by intro a; cases a <;> decide)
+
+def condSelectName : CondSelectOp → Bytes
+  | .CSEL => ascii "CSEL"
+  | .CSINC => ascii "CSINC"
+  | .CSINV => ascii "CSINV"
+  | .CSNEG => ascii "CSNEG"
+
+instance : Field CondSelectOp :=
+  enumField condSelectName [.CSEL, .CSINC, .CSINV, .CSNEG] (by intro a; cases a <;> decide)
+    (by intro a; cases a <;> decide)
+
+def shiftName : ShiftType → Bytes
+  | .LSL => ascii "LSL"
+  | .LSR => ascii "LSR"
+  | .ASR => ascii "ASR"
+  | .ROR => ascii "ROR"
+
+instance : Field ShiftType :=
+  enumField shiftName [.LSL, .LSR, .ASR, .ROR] (by intro a; cases a <;> decide)
+    (by intro a; cases a <;> decide)
+
+def extendName : ExtendType → Bytes
+  | .UXTB => ascii "UXTB"
+  | .UXTH => ascii "UXTH"
+  | .UXTW => ascii "UXTW"
+  | .UXTX => ascii "UXTX"
+  | .SXTB => ascii "SXTB"
+  | .SXTH => ascii "SXTH"
+  | .SXTW => ascii "SXTW"
+  | .SXTX => ascii "SXTX"
+
+instance : Field ExtendType :=
+  enumField extendName [.UXTB, .UXTH, .UXTW, .UXTX, .SXTB, .SXTH, .SXTW, .SXTX]
+    (by intro a; cases a <;> decide) (by intro a; cases a <;> decide)
+
+def condName : CondCode → Bytes
+  | .EQ => ascii "EQ"
+  | .NE => ascii "NE"
+  | .CS => ascii "CS"
+  | .CC => ascii "CC"
+  | .MI => ascii "MI"
+  | .PL => ascii "PL"
+  | .VS => ascii "VS"
+  | .VC => ascii "VC"
+  | .HI => ascii "HI"
+  | .LS => ascii "LS"
+  | .GE => ascii "GE"
+  | .LT => ascii "LT"
+  | .GT => ascii "GT"
+  | .LE => ascii "LE"
+  | .AL => ascii "AL"
+  | .NV => ascii "NV"
+
+instance : Field CondCode :=
+  enumField condName [.EQ, .NE, .CS, .CC, .MI, .PL, .VS, .VC, .HI, .LS, .GE, .LT, .GT, .LE, .AL, .NV]
+    (by intro a; cases a <;> decide) (by intro a; cases a <;> decide)
+
+/-- A register: `x0` to `x31` (`Reg.gpr`), `sp`, `xzr`. -/
+def printReg : Reg → Bytes
+  | .gpr i => 120 :: numeral 10 i.toNat
+  | .sp => ascii "sp"
+  | .xzr => ascii "xzr"
+
+def parseReg : Bytes → Option Reg
+  | 120 :: rest =>
+    match ofNumeral 10 rest with
+    | some v => if h : v < 2 ^ 5 then some (.gpr (BitVec.ofNatLT v h)) else none
+    | none => if rest = ascii "zr" then some .xzr else none
+  | t => if t = ascii "sp" then some .sp else none
+
+instance : Field Reg where
+  print := printReg
+  parse := parseReg
+  parse_print r := by
+    cases r with
+    | gpr i => simp [printReg, parseReg, ofNumeral_numeral, i.isLt]
+    | sp => decide
+    | xzr => decide
+  print_ok r := by
+    cases r with
+    | gpr i =>
+      have := numeral_ok (b := 10) (by decide) (by decide) i.toNat
+      refine tokenOk_of (by simp [printReg]) fun c hc => ?_
+      simp only [printReg, List.mem_cons] at hc
+      rcases hc with rfl | hc
+      · decide
+      · exact (this.2 c hc).1
+    | sp => decide
+    | xzr => decide
+
+/-! ## The vendored instruction syntax -/
+
+/-- The vendored instruction constructors `check`'s forms stand for. -/
+inductive Mnemonic where
+  | adr | addSubImm | logicalImm | moveWide | logicalShift | addSubShift | addSubExt | condSelect
+  | b | bl | bCond | nop | cbz | tbz | ret | ldr | str | system
+  deriving DecidableEq, Repr
+
+def mnemonicName : Mnemonic → Bytes
+  | .adr => ascii "adr"
+  | .addSubImm => ascii "addSubImm"
+  | .logicalImm => ascii "logicalImm"
+  | .moveWide => ascii "moveWide"
+  | .logicalShift => ascii "logicalShift"
+  | .addSubShift => ascii "addSubShift"
+  | .addSubExt => ascii "addSubExt"
+  | .condSelect => ascii "condSelect"
+  | .b => ascii "b"
+  | .bl => ascii "bl"
+  | .bCond => ascii "bCond"
+  | .nop => ascii "nop"
+  | .cbz => ascii "cbz"
+  | .tbz => ascii "tbz"
+  | .ret => ascii "ret"
+  | .ldr => ascii "ldr"
+  | .str => ascii "str"
+  | .system => ascii "system"
+
+instance : Field Mnemonic :=
+  enumField mnemonicName
+    [.adr, .addSubImm, .logicalImm, .moveWide, .logicalShift, .addSubShift, .addSubExt, .condSelect,
+     .b, .bl, .bCond, .nop, .cbz, .tbz, .ret, .ldr, .str, .system]
+    (by intro a; cases a <;> decide) (by intro a; cases a <;> decide)
+
+/-- The token of the only addressing mode written: `Offset`. -/
+def offsetMode : Bytes := ascii "Offset"
+
+/-- **The syntax of a form**: the vendored instruction it stands for (`Form.toInstr`), written as
+its constructor's name and its fields in order (`parseInstr_formSyntax`). -/
+def formSyntax : Form → List Bytes
+  | .adr p rd off => [tok Mnemonic.adr, tok p, tok rd.toReg, tok off]
+  | .addSubImm w op rd rn imm sh =>
+    [tok Mnemonic.addSubImm, tok w, tok op, tok rd.toReg, tok rn.toReg, tok imm, tok sh]
+  | .spAdd imm sh => [tok Mnemonic.addSubImm, tok RegWidth.W64, tok AddSubOp.ADD, tok Reg.sp, tok Reg.sp,
+      tok imm, tok sh]
+  | .spSub imm sh => [tok Mnemonic.addSubImm, tok RegWidth.W64, tok AddSubOp.SUB, tok Reg.sp, tok Reg.sp,
+      tok imm, tok sh]
+  | .logicalImm w op rd rn mask => [tok Mnemonic.logicalImm, tok w, tok op, tok rd.toReg, tok rn.toReg, tok mask]
+  | .moveWide w op rd imm hw => [tok Mnemonic.moveWide, tok w, tok op, tok rd.toReg, tok imm, tok hw]
+  | .logicalShift w op rd rn rm st a =>
+    [tok Mnemonic.logicalShift, tok w, tok op, tok rd.toReg, tok rn.toReg, tok rm.toReg, tok st, tok a]
+  | .addSubShift w op rd rn rm st a =>
+    [tok Mnemonic.addSubShift, tok w, tok op, tok rd.toReg, tok rn.toReg, tok rm.toReg, tok st, tok a]
+  | .addSubExt w op rd rn rm e a =>
+    [tok Mnemonic.addSubExt, tok w, tok op, tok rd.toReg, tok rn.toReg, tok rm.toReg, tok e, tok a]
+  | .condSelect w op rd rn rm c =>
+    [tok Mnemonic.condSelect, tok w, tok op, tok rd.toReg, tok rn.toReg, tok rm.toReg, tok c]
+  | .b off => [tok Mnemonic.b, tok off]
+  | .bl off => [tok Mnemonic.bl, tok off]
+  | .bCond c off => [tok Mnemonic.bCond, tok c, tok off]
+  | .nop => [tok Mnemonic.nop]
+  | .cbz w nz rt off => [tok Mnemonic.cbz, tok w, tok nz, tok rt.toReg, tok off]
+  | .tbz w nz rt bit off => [tok Mnemonic.tbz, tok w, tok nz, tok rt.toReg, tok bit, tok off]
+  | .ret rn => [tok Mnemonic.ret, tok rn.toReg]
+  | .ldr w sz sg rt base off =>
+    [tok Mnemonic.ldr, tok w, tok sz, tok sg, tok rt.toReg, offsetMode, tok base.toReg, tok off]
+  | .str sz rt base off => [tok Mnemonic.str, tok sz, tok rt.toReg, offsetMode, tok base.toReg, tok off]
+  | .svc => [tok Mnemonic.system, tok false, tok (0#16)]
+
+/-- The instruction the fields after a constructor's name give. -/
+def parseArgs : Mnemonic → List Bytes → Option Instr
+  | .adr, args => match args with
+    | [p, rd, off] => return .adr (← Field.parse p) (← Field.parse rd) (← Field.parse off)
+    | _ => none
+  | .addSubImm, args => match args with
+    | [w, op, rd, rn, imm, sh] =>
+      return .addSubImm (← Field.parse w) (← Field.parse op) (← Field.parse rd) (← Field.parse rn)
+        (← Field.parse imm) (← Field.parse sh)
+    | _ => none
+  | .logicalImm, args => match args with
+    | [w, op, rd, rn, mask] =>
+      return .logicalImm (← Field.parse w) (← Field.parse op) (← Field.parse rd) (← Field.parse rn)
+        (← Field.parse mask)
+    | _ => none
+  | .moveWide, args => match args with
+    | [w, op, rd, imm, hw] =>
+      return .moveWide (← Field.parse w) (← Field.parse op) (← Field.parse rd) (← Field.parse imm)
+        (← Field.parse hw)
+    | _ => none
+  | .logicalShift, args => match args with
+    | [w, op, rd, rn, rm, st, a] =>
+      return .logicalShift (← Field.parse w) (← Field.parse op) (← Field.parse rd) (← Field.parse rn)
+        (← Field.parse rm) (← Field.parse st) (← Field.parse a)
+    | _ => none
+  | .addSubShift, args => match args with
+    | [w, op, rd, rn, rm, st, a] =>
+      return .addSubShift (← Field.parse w) (← Field.parse op) (← Field.parse rd) (← Field.parse rn)
+        (← Field.parse rm) (← Field.parse st) (← Field.parse a)
+    | _ => none
+  | .addSubExt, args => match args with
+    | [w, op, rd, rn, rm, e, a] =>
+      return .addSubExt (← Field.parse w) (← Field.parse op) (← Field.parse rd) (← Field.parse rn)
+        (← Field.parse rm) (← Field.parse e) (← Field.parse a)
+    | _ => none
+  | .condSelect, args => match args with
+    | [w, op, rd, rn, rm, c] =>
+      return .condSelect (← Field.parse w) (← Field.parse op) (← Field.parse rd) (← Field.parse rn)
+        (← Field.parse rm) (← Field.parse c)
+    | _ => none
+  | .b, args => match args with
+    | [off] => return .b (← Field.parse off)
+    | _ => none
+  | .bl, args => match args with
+    | [off] => return .bl (← Field.parse off)
+    | _ => none
+  | .bCond, args => match args with
+    | [c, off] => return .bCond (← Field.parse c) (← Field.parse off)
+    | _ => none
+  | .nop, args => match args with
+    | [] => return .nop
+    | _ => none
+  | .cbz, args => match args with
+    | [w, nz, rt, off] => return .cbz (← Field.parse w) (← Field.parse nz) (← Field.parse rt) (← Field.parse off)
+    | _ => none
+  | .tbz, args => match args with
+    | [w, nz, rt, bit, off] =>
+      return .tbz (← Field.parse w) (← Field.parse nz) (← Field.parse rt) (← Field.parse bit)
+        (← Field.parse off)
+    | _ => none
+  | .ret, args => match args with
+    | [rn] => return .ret (← Field.parse rn)
+    | _ => none
+  | .ldr, args => match args with
+    | [w, sz, sg, rt, mode, base, off] =>
+      if mode = offsetMode then
+        return .ldr (← Field.parse w) (← Field.parse sz) (← Field.parse sg) (← Field.parse rt)
+          (.Offset (← Field.parse base) (← Field.parse off))
+      else none
+    | _ => none
+  | .str, args => match args with
+    | [sz, rt, mode, base, off] =>
+      if mode = offsetMode then
+        return .str (← Field.parse sz) (← Field.parse rt) (.Offset (← Field.parse base) (← Field.parse off))
+      else none
+    | _ => none
+  | .system, args => match args with
+    | [h, imm] => return .system (← Field.parse h) (← Field.parse imm)
+    | _ => none
+
+/-- **The vendored instruction a row names**: its constructor's name, then its fields. -/
+def parseInstr : List Bytes → Option Instr
+  | [] => none
+  | m :: args => (Field.parse m).bind (parseArgs · args)
+
+/-- **A form's syntax names exactly the vendored instruction the form stands for.** -/
+theorem parseInstr_formSyntax (f : Form) : parseInstr (formSyntax f) = some f.toInstr := by
+  cases f
+  all_goals first | (simp only [formSyntax, parseInstr, parseArgs, tok, Field.parse_print, Option.bind_some, Option.pure_def, Option.bind_eq_bind, ite_true]; rfl) | skip
+
+/-- `classify` gives every form back from its instruction. -/
+theorem classify_toInstr : ∀ f : Form, classify f.toInstr = some f := by
+  intro f
+  have : formOf f.toInstr = some f := by
+    match f with
+    | .adr p rd off => cases rd <;> rfl
+    | .addSubImm w op rd rn imm sh => cases w <;> cases op <;> cases rd <;> cases rn <;> rfl
+    | .spAdd imm sh => rfl
+    | .spSub imm sh => rfl
+    | .logicalImm w op rd rn mask => cases rd <;> cases rn <;> rfl
+    | .moveWide w op rd imm hw => cases rd <;> rfl
+    | .logicalShift w op rd rn rm st a => cases rd <;> cases rn <;> cases rm <;> rfl
+    | .addSubShift w op rd rn rm st a => cases rd <;> cases rn <;> cases rm <;> rfl
+    | .addSubExt w op rd rn rm e a => cases rd <;> cases rn <;> cases rm <;> rfl
+    | .condSelect w op rd rn rm c => cases rd <;> cases rn <;> cases rm <;> rfl
+    | .b off => rfl
+    | .bl off => rfl
+    | .bCond c off => rfl
+    | .nop => rfl
+    | .cbz w nz rt off => cases rt <;> rfl
+    | .tbz w nz rt bit off => cases rt <;> rfl
+    | .ret rn => cases rn <;> rfl
+    | .ldr w sz sg rt base off => cases rt <;> cases base <;> (try rename_i r; cases r) <;> rfl
+    | .str sz rt base off => cases rt <;> cases base <;> (try rename_i r; cases r) <;> rfl
+    | .svc => rfl
+  unfold classify
+  simp [this]
+
+theorem formSyntax_ok (f : Form) : ∀ t ∈ formSyntax f, tokenOk t = true := by
+  intro t ht
+  cases f <;> simp only [formSyntax, List.mem_cons, List.not_mem_nil, or_false] at ht <;>
+    rcases ht with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+    first | exact Field.print_ok _ | decide
+
+/-! ## The binding -/
+
+/-- For an LLVM image reached by equivalence: the digests of the exact LCB image and of the bytes
+of its certificate file. -/
+structure Transfer where
+  lcbImage : Digest .executable
+  lcbCertificate : Digest .evidence
+  deriving DecidableEq
+
+/-- **What a certificate is about.** -/
+structure Binding where
+  image : Digest .executable
+  target : Backend.LCB.Target
+  profiles : List Nat
+  backend : Interfaces.BackendKind
+  route : Interfaces.Route
+  source : Digest .source
+  project : Driver.Project.ManifestIdentity
+  transfer : Option Transfer
+  deriving DecidableEq
+
+/-- **A certificate file's contents**: the binding and the certificate. -/
+structure File where
+  binding : Binding
+  certificate : Certificate
+  deriving DecidableEq
+
+instance (d : Evidence.DigestDomain) : Field (Digest d) where
+  print x := hexBytes x.bytes.data.toList
+  parse t := (parseHexBytes t).bind fun l =>
+    if h : l.length = Evidence.digestWidth then some ⟨⟨l.toArray⟩, by simpa [ByteArray.size] using h⟩
+    else none
+  parse_print x := by
+    obtain ⟨⟨arr⟩, size⟩ := x
+    have : arr.toList.length = Evidence.digestWidth := by simpa [ByteArray.size] using size
+    simp [parseHexBytes_hexBytes, this]
+  print_ok x := by
+    refine tokenOk_of ?_ (hexBytes_printable _)
+    have size := x.size_eq
+    intro h
+    have : x.bytes.data.toList = [] := by
+      cases hx : x.bytes.data.toList with
+      | nil => rfl
+      | cons b bs => simp [hexBytes, hx, hexByte] at h
+    have : x.bytes.size = 0 := by simp [ByteArray.size, ← Array.length_toList, this]
+    simp [this, Evidence.digestWidth] at size
+
+def targetName : Backend.LCB.Target → Bytes
+  | .x86_64Linux => ascii "x86_64-linux"
+  | .aarch64Linux => ascii "aarch64-linux"
+  | .aarch64Macos => ascii "aarch64-macos"
+
+instance : Field Backend.LCB.Target :=
+  enumField targetName [.x86_64Linux, .aarch64Linux, .aarch64Macos] (by intro a; cases a <;> decide)
+    (by intro a; cases a <;> decide)
+
+def backendKindName : Interfaces.BackendKind → Bytes
+  | .llvm => ascii "llvm"
+  | .lcb => ascii "lcb"
+
+instance : Field Interfaces.BackendKind :=
+  enumField backendKindName [.llvm, .lcb] (by intro a; cases a <;> decide) (by intro a; cases a <;> decide)
+
+def routeName : Interfaces.Route → Bytes
+  | .checked => ascii "checked"
+  | .unchecked => ascii "unchecked"
+
+instance : Field Interfaces.Route :=
+  enumField routeName [.checked, .unchecked] (by intro a; cases a <;> decide) (by intro a; cases a <;> decide)
+
+def endingBackendName : Arm64WriteAll.Backend → Bytes
+  | .llvm => ascii "llvm"
+  | .lcb => ascii "lcb"
+
+instance : Field Arm64WriteAll.Backend :=
+  enumField endingBackendName [.llvm, .lcb] (by intro a; cases a <;> decide) (by intro a; cases a <;> decide)
+
+/-- `none`, or a digest. -/
+def printOpt {d : Evidence.DigestDomain} : Option (Digest d) → Bytes
+  | none => ascii "none"
+  | some x => tok x
+
+def parseOpt {d : Evidence.DigestDomain} (t : Bytes) : Option (Option (Digest d)) :=
+  match (Field.parse t : Option (Digest d)) with
+  | some x => some (some x)
+  | none => if t = ascii "none" then some none else none
+
+theorem parseOpt_printOpt {d : Evidence.DigestDomain} (x : Option (Digest d)) :
+    parseOpt (printOpt x) = some x := by
+  cases x with
+  | none => rfl
+  | some x => simp [parseOpt, printOpt, tok]
+
+theorem printOpt_ok {d : Evidence.DigestDomain} (x : Option (Digest d)) : tokenOk (printOpt x) = true := by
+  cases x with
+  | none => rfl
+  | some x => exact Field.print_ok x
+
+/-- The project: `absent`, or its root manifest's digest. -/
+def printProject : Driver.Project.ManifestIdentity → Bytes
+  | .absent => ascii "absent"
+  | .present x => tok x
+
+def parseProject (t : Bytes) : Option Driver.Project.ManifestIdentity :=
+  match (Field.parse t : Option (Digest .manifest)) with
+  | some x => some (.present x)
+  | none => if t = ascii "absent" then some .absent else none
+
+theorem parseProject_printProject (p : Driver.Project.ManifestIdentity) :
+    parseProject (printProject p) = some p := by
+  cases p with
+  | absent => rfl
+  | present x => simp [parseProject, printProject, tok]
+
+theorem printProject_ok (p : Driver.Project.ManifestIdentity) : tokenOk (printProject p) = true := by
+  cases p with
+  | absent => decide
+  | present x => exact Field.print_ok x
+
+/-- The expected stderr bytes: `-` when there are none, else in hexadecimal. -/
+def printStderr : List UInt8 → Bytes
+  | [] => ascii "-"
+  | b :: bs => hexBytes (b :: bs)
+
+def parseStderr (t : Bytes) : Option (List UInt8) :=
+  match parseHexBytes t with
+  | some (b :: bs) => some (b :: bs)
+  | _ => if t = ascii "-" then some [] else none
+
+theorem parseStderr_printStderr (s : List UInt8) : parseStderr (printStderr s) = some s := by
+  cases s with
+  | nil => rfl
+  | cons b bs => simp [parseStderr, printStderr, parseHexBytes_hexBytes]
+
+theorem printStderr_ok (s : List UInt8) : tokenOk (printStderr s) = true := by
+  cases s with
+  | nil => decide
+  | cons b bs => exact tokenOk_of (by simp [printStderr, hexBytes, hexByte]) (hexBytes_printable _)
+
+/-! ## The file -/
+
+def kwVersion : Bytes := ascii "concrete-image-certificate"
+def kwImage : Bytes := ascii "image"
+def kwTarget : Bytes := ascii "target"
+def kwProfiles : Bytes := ascii "profiles"
+def kwBackend : Bytes := ascii "backend"
+def kwRoute : Bytes := ascii "route"
+def kwSource : Bytes := ascii "source"
+def kwProject : Bytes := ascii "project"
+def kwLcbImage : Bytes := ascii "lcb-image"
+def kwLcbCertificate : Bytes := ascii "lcb-certificate"
+def kwObservation : Bytes := ascii "observation"
+def kwWindow : Bytes := ascii "window"
+def kwBound : Bytes := ascii "bound"
+def kwEnding : Bytes := ascii "ending"
+def kwStop : Bytes := ascii "stop"
+def kwWriteAll : Bytes := ascii "writeAll"
+def kwRows : Bytes := ascii "rows"
+def kwRow : Bytes := ascii "row"
+
+/-- The format's version. -/
+def version : Nat := 1
+
+/-- The line of a row: its index, its address in hexadecimal and its form's syntax. -/
+def rowLine (i a : Nat) (f : Form) : List Bytes := kwRow :: tok i :: hexNat a :: formSyntax f
+
+/-- The lines of the rows, the first with index `i`. -/
+def rowLines : Nat → List (Nat × Form) → List (List Bytes)
+  | _, [] => []
+  | i, (a, f) :: rs => rowLine i a f :: rowLines (i + 1) rs
+
+def endingLine : Ending → List Bytes
+  | .stop => [kwEnding, kwStop]
+  | .writeAll be code => [kwEnding, kwWriteAll, tok be, tok code]
+
+/-- **The lines of a file**: the version, the binding, the certificate's fields and its rows. -/
+def fileLines (f : File) : List (List Bytes) :=
+  let b := f.binding
+  let c := f.certificate
+  [[kwVersion, tok version],
+   [kwImage, tok b.image],
+   [kwTarget, tok b.target],
+   kwProfiles :: b.profiles.map tok,
+   [kwBackend, tok b.backend],
+   [kwRoute, tok b.route],
+   [kwSource, tok b.source],
+   [kwProject, printProject b.project],
+   [kwLcbImage, printOpt (b.transfer.map (·.lcbImage))],
+   [kwLcbCertificate, printOpt (b.transfer.map (·.lcbCertificate))],
+   [kwObservation, tok c.observation.status, printStderr c.observation.stderr],
+   [kwWindow, tok c.window],
+   [kwBound, tok c.bound],
+   endingLine c.ending,
+   [kwRows, tok c.code.length]] ++ rowLines 0 c.code
+
+/-- **The writer.** -/
+def write (f : File) : Bytes := render (fileLines f)
+
+/-- A binding field, named by a refusal. -/
+inductive BindingField where
+  | image | target | profiles | backend | route | source | project | lcbImage | lcbCertificate
+  deriving DecidableEq, Repr
+
+/-- **Why the reader or the verifier refuses.** Lines are numbered from 1. -/
+inductive Refusal where
+  /-- The text is not lines of tokens ended by newlines. -/
+  | text
+  /-- Fewer lines than the fields. -/
+  | missing
+  /-- A field's line is not its keyword and its value. -/
+  | syntax (line : Nat)
+  | version
+  /-- The number of row lines is not the `rows` count. -/
+  | count
+  /-- The row at this position has another index. -/
+  | order (row : Nat)
+  | duplicate (address : Nat)
+  /-- The row's instruction is not one of `check`'s forms. -/
+  | form (row : Nat)
+  /-- The text is not the writer's output of what it reads. -/
+  | noncanonical
+  | binding (field : BindingField)
+  /-- An input is outside SHA-256's domain. -/
+  | digest
+  /-- A transfer for an image whose backend is not LLVM. -/
+  | transferBackend
+  /-- `check` refuses the image with the certificate. -/
+  | check
+  /-- The LCB certificate a transfer names is refused. -/
+  | lcb (refusal : Refusal)
+  deriving DecidableEq, Repr
+
+/-- A line of a keyword and one value. -/
+def field {α : Type} [Field α] (n : Nat) (kw : Bytes) : List Bytes → Except Refusal α
+  | [k, t] => if k = kw then (match Field.parse t with | some a => .ok a | none => .error (.syntax n))
+      else .error (.syntax n)
+  | _ => .error (.syntax n)
+
+/-- A line of a keyword and a value read by `p`. -/
+def fieldWith {α : Type} (p : Bytes → Option α) (n : Nat) (kw : Bytes) : List Bytes → Except Refusal α
+  | [k, t] => if k = kw then (match p t with | some a => .ok a | none => .error (.syntax n))
+      else .error (.syntax n)
+  | _ => .error (.syntax n)
+
+def profilesField : List Bytes → Except Refusal (List Nat)
+  | k :: ts => if k = kwProfiles then (match ts.mapM Field.parse with
+      | some ps => .ok ps
+      | none => .error (.syntax 4)) else .error (.syntax 4)
+  | [] => .error (.syntax 4)
+
+def observationField : List Bytes → Except Refusal Arm64Refine.Expected
+  | [k, s, e] => if k = kwObservation then (match Field.parse s, parseStderr e with
+      | some s, some e => .ok ⟨s, e⟩
+      | _, _ => .error (.syntax 11)) else .error (.syntax 11)
+  | _ => .error (.syntax 11)
+
+def endingField : List Bytes → Except Refusal Ending
+  | [k, s] => if k = kwEnding ∧ s = kwStop then .ok .stop else .error (.syntax 14)
+  | [k, w, be, code] => if k = kwEnding ∧ w = kwWriteAll then (match Field.parse be, Field.parse code with
+      | some be, some code => .ok (.writeAll be code)
+      | _, _ => .error (.syntax 14)) else .error (.syntax 14)
+  | _ => .error (.syntax 14)
+
+/-- Both transfer digests or neither. -/
+def transferOfFields : Option (Digest .executable) → Option (Digest .evidence) → Except Refusal (Option Transfer)
+  | none, none => .ok none
+  | some i, some c => .ok (some ⟨i, c⟩)
+  | _, _ => .error (.syntax 10)
+
+/-- The row at position `i`, with the addresses `seen` before it. -/
+def parseRow (i : Nat) (seen : List Nat) : List Bytes → Except Refusal (Nat × Form)
+  | k :: idx :: addr :: instr =>
+    if k ≠ kwRow then .error (.syntax (16 + i)) else
+    match (Field.parse idx : Option Nat), parseHexNat addr with
+    | some j, some a =>
+      if j ≠ i then .error (.order i)
+      else if a ∈ seen then .error (.duplicate a)
+      else match (parseInstr instr).bind classify with
+        | some f => .ok (a, f)
+        | none => .error (.form i)
+    | _, _ => .error (.syntax (16 + i))
+  | _ => .error (.syntax (16 + i))
+
+/-- The rows from position `i`, with the addresses `seen` before them. -/
+def parseRows : Nat → List Nat → List (List Bytes) → Except Refusal (List (Nat × Form))
+  | _, _, [] => .ok []
+  | i, seen, l :: ls =>
+    match parseRow i seen l with
+    | .error r => .error r
+    | .ok (a, f) =>
+      match parseRows (i + 1) (a :: seen) ls with
+      | .error r => .error r
+      | .ok rest => .ok ((a, f) :: rest)
+
+/-- **The file the lines give**, field by field. -/
+def parseLines : List (List Bytes) → Except Refusal File
+  | lv :: li :: lt :: lp :: lb :: lr :: ls :: lj :: lli :: llc :: lo :: lw :: lbd :: le :: lrows :: rows => do
+    let v : Nat ← field 1 kwVersion lv
+    if v ≠ version then throw .version
+    let image ← field 2 kwImage li
+    let target ← field 3 kwTarget lt
+    let profiles ← profilesField lp
+    let backend ← field 5 kwBackend lb
+    let route ← field 6 kwRoute lr
+    let source ← field 7 kwSource ls
+    let project ← fieldWith parseProject 8 kwProject lj
+    let lcbImage ← fieldWith parseOpt 9 kwLcbImage lli
+    let lcbCertificate ← fieldWith parseOpt 10 kwLcbCertificate llc
+    let transfer ← transferOfFields lcbImage lcbCertificate
+    let observation ← observationField lo
+    let window ← field 12 kwWindow lw
+    let bound ← field 13 kwBound lbd
+    let ending ← endingField le
+    let count : Nat ← field 15 kwRows lrows
+    if rows.length ≠ count then throw .count
+    let code ← parseRows 0 [] rows
+    pure ⟨⟨image, target, profiles, backend, route, source, project, transfer⟩,
+      ⟨observation, window, bound, code, ending⟩⟩
+  | _ => throw .missing
+
+/-- **The reader**: the file the text's lines give, if the text is exactly the writer's output of
+that file. -/
+def parse (text : Bytes) : Except Refusal File :=
+  match lines text with
+  | none => .error .text
+  | some ls =>
+    match parseLines ls with
+    | .error r => .error r
+    | .ok f => if write f = text then .ok f else .error .noncanonical
+
+/-- The first field in which two bindings differ. -/
+def mismatch (e b : Binding) : Option BindingField :=
+  if e.image ≠ b.image then some .image
+  else if e.target ≠ b.target then some .target
+  else if e.profiles ≠ b.profiles then some .profiles
+  else if e.backend ≠ b.backend then some .backend
+  else if e.route ≠ b.route then some .route
+  else if e.source ≠ b.source then some .source
+  else if e.project ≠ b.project then some .project
+  else if e.transfer.map (·.lcbImage) ≠ b.transfer.map (·.lcbImage) then some .lcbImage
+  else if e.transfer.map (·.lcbCertificate) ≠ b.transfer.map (·.lcbCertificate) then some .lcbCertificate
+  else none
+
+/-- **The reader against an expected binding**: the certificate of the file the text gives, if its
+binding is `expected`. -/
+def read (expected : Binding) (text : Bytes) : Except Refusal Certificate :=
+  match parse text with
+  | .error r => .error r
+  | .ok f =>
+    match mismatch expected f.binding with
+    | some field => .error (.binding field)
+    | none => .ok f.certificate
+
+/-! ## The verifier and the writer of the driver -/
+
+/-- The image's bytes, as `check` reads them. -/
+def imageBytes (image : LEBytes) : List UInt8 := (List.range image.length).map fun i => (image.get i).getD 0
+
+/-- The image's digest, in the `executable` domain. -/
+def imageDigest (image : LEBytes) : Option (Digest .executable) := Digest.shaList .executable (imageBytes image)
+
+/-- What the verifier is told an image is: its backend and route, the source file's bytes and the
+project's manifest identity. -/
+structure Claim where
+  backend : Interfaces.BackendKind
+  route : Interfaces.Route
+  source : List UInt8
+  project : Driver.Project.ManifestIdentity
+
+/-- The page sizes of the profiles `check` runs under. -/
+def checkedProfiles : List Nat := Elf64.arm64Profiles.map (·.pageSize)
+
+/-- **The binding the inputs determine**: the image's digest, aarch64-linux, the checked profiles,
+the claim and the transfer. -/
+def bindingOf (image : LEBytes) (c : Claim) (transfer : Option Transfer) : Option Binding := do
+  let d ← imageDigest image
+  let s ← Digest.shaList .source c.source
+  pure ⟨d, .aarch64Linux, checkedProfiles, c.backend, c.route, s, c.project, transfer⟩
+
+/-- The transfer naming an LCB image and the bytes of its certificate file. -/
+def transferOf (lcbImage : LEBytes) (lcbText : Bytes) : Option Transfer := do
+  pure ⟨← imageDigest lcbImage, ← Digest.shaList .evidence lcbText⟩
+
+/-- Read the certificate under the binding the inputs determine, and check the image with it. -/
+def verifyWith (image : LEBytes) (c : Claim) (transfer : Option Transfer) (text : Bytes) :
+    Except Refusal Certificate :=
+  match bindingOf image c transfer with
+  | none => .error .digest
+  | some b =>
+    match read b text with
+    | .error r => .error r
+    | .ok cert => if check image cert then .ok cert else .error .check
+
+/-- **The verifier.** Without a transfer: `verifyWith`. With one (`lcb`: the LCB image and its
+certificate file's bytes), for an LLVM image: the image's certificate must name that LCB image and
+certificate file, and the LCB certificate must verify against the LCB image, with the LCB backend
+and the same route, source and project. -/
+def verify (image : LEBytes) (c : Claim) (lcb : Option (LEBytes × Bytes)) (text : Bytes) :
+    Except Refusal Certificate :=
+  match lcb with
+  | none => verifyWith image c none text
+  | some (lcbImage, lcbText) =>
+    if c.backend ≠ .llvm then .error .transferBackend else
+    match transferOf lcbImage lcbText with
+    | none => .error .digest
+    | some t =>
+      match verifyWith image c (some t) text with
+      | .error r => .error r
+      | .ok cert =>
+        match verifyWith lcbImage { c with backend := .lcb } none lcbText with
+        | .error r => .error (.lcb r)
+        | .ok _ => .ok cert
+
+/-- **The driver's writer**: the certificate the image's bytes determine (`certificateOf`), if
+`check` accepts it, written under the binding the inputs determine, without a transfer. -/
+def issue (image : LEBytes) (c : Claim) : Option Bytes := do
+  let cert ← Arm64Check.certificateOf image
+  if check image cert then
+    let b ← bindingOf image c none
+    pure (write ⟨b, cert⟩)
+  else none
+
+/-! ## The round trip -/
+
+section RoundTrip
+
+theorem field_tok {α : Type} [Field α] (n : Nat) (kw : Bytes) (a : α) : field n kw [kw, tok a] = .ok a := by
+  simp [field, tok]
+
+theorem fieldWith_of {α : Type} {p : Bytes → Option α} {t : Bytes} {a : α} (h : p t = some a) (n : Nat)
+    (kw : Bytes) : fieldWith p n kw [kw, t] = .ok a := by
+  simp [fieldWith, h]
+
+theorem mapM_parse_comp {α : Type} [Field α] : ∀ l : List α, l.mapM (Field.parse ∘ (tok : α → Bytes)) = some l
+  | [] => rfl
+  | a :: l => by simp [tok, mapM_parse_comp l]
+
+theorem rowLines_length : ∀ (i : Nat) (rs : List (Nat × Form)), (rowLines i rs).length = rs.length
+  | _, [] => rfl
+  | i, (_, _) :: rs => by simp [rowLines, rowLines_length (i + 1) rs]
+
+theorem parseRows_rowLines : ∀ (rs : List (Nat × Form)) (i : Nat) (seen : List Nat),
+    (rs.map Prod.fst).Nodup → (∀ a ∈ rs.map Prod.fst, a ∉ seen) → parseRows i seen (rowLines i rs) = .ok rs
+  | [], _, _, _, _ => rfl
+  | (a, f) :: rs, i, seen, nd, fresh => by
+    simp only [List.map_cons, List.nodup_cons] at nd
+    have ha : a ∉ seen := fresh a (List.mem_cons_self ..)
+    have rest := parseRows_rowLines rs (i + 1) (a :: seen) nd.2 fun x hx hs => by
+      rcases List.mem_cons.mp hs with rfl | hs
+      · exact nd.1 hx
+      · exact fresh x (List.mem_cons_of_mem _ hx) hs
+    have row : parseRow i seen (rowLine i a f) = .ok (a, f) := by
+      simp [parseRow, rowLine, tok, parseHexNat_hexNat, ha, parseInstr_formSyntax, classify_toInstr]
+    simp [rowLines, parseRows, row, rest]
+
+theorem transferOfFields_map (t : Option Transfer) :
+    transferOfFields (t.map (·.lcbImage)) (t.map (·.lcbCertificate)) = .ok t := by
+  cases t <;> rfl
+
+theorem endingField_endingLine (e : Ending) : endingField (endingLine e) = .ok e := by
+  cases e <;> simp [endingField, endingLine, tok]
+
+theorem observationField_of (o : Arm64Refine.Expected) :
+    observationField [kwObservation, tok o.status, printStderr o.stderr] = .ok o := by
+  simp [observationField, tok, parseStderr_printStderr]
+
+/-- **Reading the lines of a file gives the file**, for every file whose rows have distinct
+addresses. -/
+theorem parseLines_fileLines (f : File) (nd : (f.certificate.code.map Prod.fst).Nodup) :
+    parseLines (fileLines f) = .ok f := by
+  obtain ⟨⟨image, target, profiles, backend, route, source, project, transfer⟩,
+    ⟨observation, window, bound, code, ending⟩⟩ := f
+  simp only at nd
+  simp only [fileLines, List.cons_append, List.nil_append, parseLines, field_tok,
+    fieldWith_of (parseProject_printProject _), fieldWith_of (parseOpt_printOpt _),
+    transferOfFields_map, observationField_of, endingField_endingLine, rowLines_length,
+    parseRows_rowLines code 0 [] nd (fun _ _ h => nomatch h), bind, Except.bind, pure, Except.pure,
+    version, ne_eq, not_true_eq_false, ite_false, throw, throwThe, MonadExceptOf.throw]
+  simp [profilesField, mapM_parse_comp]
+
+theorem line_ok {l : List Bytes} (ne : l ≠ []) (h : ∀ t ∈ l, tokenOk t = true) :
+    l ≠ [] ∧ ∀ t ∈ l, tokenOk t = true := ⟨ne, h⟩
+
+theorem rowLines_ok : ∀ (i : Nat) (rs : List (Nat × Form)), LinesOk (rowLines i rs)
+  | _, [] => fun _ h => nomatch h
+  | i, (a, f) :: rs => by
+    intro l hl
+    rcases List.mem_cons.mp hl with rfl | hl
+    · refine ⟨by simp [rowLine], fun t ht => ?_⟩
+      simp only [rowLine, List.mem_cons] at ht
+      rcases ht with rfl | rfl | rfl | ht
+      · decide
+      · exact Field.print_ok _
+      · exact hexNat_ok _
+      · exact formSyntax_ok f t ht
+    · exact rowLines_ok (i + 1) rs l hl
+
+theorem endingLine_ok (e : Ending) : endingLine e ≠ [] ∧ ∀ t ∈ endingLine e, tokenOk t = true := by
+  cases e <;> refine ⟨by simp [endingLine], ?_⟩ <;> simp only [endingLine, List.forall_mem_cons] <;>
+    simp [tok, Field.print_ok] <;> decide
+
+theorem keywords_ok : tokenOk kwVersion = true ∧ tokenOk kwImage = true ∧ tokenOk kwTarget = true ∧
+    tokenOk kwProfiles = true ∧ tokenOk kwBackend = true ∧ tokenOk kwRoute = true ∧
+    tokenOk kwSource = true ∧ tokenOk kwProject = true ∧ tokenOk kwLcbImage = true ∧
+    tokenOk kwLcbCertificate = true ∧ tokenOk kwObservation = true ∧ tokenOk kwWindow = true ∧
+    tokenOk kwBound = true ∧ tokenOk kwRows = true := by decide
+
+/-- Every line of a file is nonempty and made of tokens. -/
+theorem fileLines_ok (f : File) : LinesOk (fileLines f) := by
+  intro l hl
+  simp only [fileLines, List.cons_append, List.nil_append, List.mem_cons] at hl
+  rcases hl with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | hl
+  all_goals first
+    | exact rowLines_ok 0 _ l hl
+    | exact endingLine_ok _
+    | exact ⟨by simp, by simp [keywords_ok, tok, Field.print_ok, printProject_ok, printOpt_ok, printStderr_ok]⟩
+
+/-- **The round trip**: for every file whose rows have distinct addresses, reading the writer's
+output gives the file. -/
+theorem parse_write (f : File) (nd : (f.certificate.code.map Prod.fst).Nodup) : parse (write f) = .ok f := by
+  simp [parse, write, lines_render (fileLines_ok f), parseLines_fileLines f nd]
+
+/-- **The reader is canonical**: every text it reads is the writer's output of what it reads. -/
+theorem write_parse {text : Bytes} {f : File} (h : parse text = .ok f) : write f = text := by
+  unfold parse at h
+  split at h
+  · cases h
+  · split at h
+    · cases h
+    · split at h
+      · cases h; assumption
+      · cases h
+
+theorem mismatch_self (b : Binding) : mismatch b b = none := by simp [mismatch]
+
+theorem mismatch_none {e b : Binding} (h : mismatch e b = none) : e = b := by
+  obtain ⟨i, t, p, be, r, s, j, x⟩ := e
+  obtain ⟨i', t', p', be', r', s', j', x'⟩ := b
+  simp only [mismatch, ne_eq, ite_not] at h
+  split at h <;> try cases h
+  split at h <;> try cases h
+  split at h <;> try cases h
+  split at h <;> try cases h
+  split at h <;> try cases h
+  split at h <;> try cases h
+  split at h <;> try cases h
+  split at h <;> try cases h
+  split at h <;> try cases h
+  subst_vars
+  have : x = x' := by
+    cases x <;> cases x' <;> simp_all
+    rename_i a b c d
+    cases a; cases c; simp_all
+  subst this
+  rfl
+
+/-- **What the reader accepts** under an expected binding is exactly the writer's output of that
+binding and the certificate it returns. -/
+theorem read_sound {expected : Binding} {text : Bytes} {cert : Certificate}
+    (h : read expected text = .ok cert) : write ⟨expected, cert⟩ = text := by
+  unfold read at h
+  split at h
+  · cases h
+  · rename_i f hf
+    split at h
+    · cases h
+    · rename_i hm
+      cases h
+      rw [← write_parse hf, mismatch_none hm]
+
+/-- The reader gives back every certificate whose rows have distinct addresses, under its binding. -/
+theorem read_write (b : Binding) {cert : Certificate} (nd : (cert.code.map Prod.fst).Nodup) :
+    read b (write ⟨b, cert⟩) = .ok cert := by
+  simp [read, parse_write ⟨b, cert⟩ nd, mismatch_self]
+
+end RoundTrip
+
+/-! ## `check` accepts only distinct addresses -/
+
+section Nodup
+
+open Arm64Check (record walk checkWith)
+
+theorem not_mem_of_lookup {a : Nat} : ∀ {seen : List (Nat × Form)}, seen.lookup a = none → a ∉ seen.map Prod.fst
+  | [], _ => by simp
+  | (k, v) :: seen, h => by
+    simp only [List.lookup_cons] at h
+    split at h
+    · cases h
+    · rename_i hk
+      simp only [List.map_cons, List.mem_cons, not_or]
+      exact ⟨fun e => by simp [e] at hk, not_mem_of_lookup h⟩
+
+theorem record_nodup {seen seen' : List (Nat × Form)} {a : Nat} {f : Form}
+    (h : record seen a f = some seen') (nd : (seen.map Prod.fst).Nodup) : (seen'.map Prod.fst).Nodup := by
+  unfold record at h
+  split at h
+  · split at h
+    · cases h; exact nd
+    · cases h
+  · rename_i hl
+    cases h
+    simp only [List.map_append, List.map_cons, List.map_nil]
+    exact List.nodup_append.mpr ⟨nd, by simp, fun x hx y hy => by
+      simp only [List.mem_singleton] at hy
+      subst hy
+      exact fun e => not_mem_of_lookup hl (e ▸ hx)⟩
+
+theorem walk_nodup {page : Nat} {img : BitVec 64 → Bool} {lo top : Nat} {E : BitVec 64} {cert : Certificate} :
+    ∀ (b : Nat) (seen : List (Nat × Form)) (s : State), walk page img lo top E cert b seen s = true →
+      (seen.map Prod.fst).Nodup → (cert.code.map Prod.fst).Nodup := by
+  intro b
+  induction b with
+  | zero =>
+    intro seen s h nd
+    unfold walk at h
+    split at h
+    · simp only [Bool.or_false, Bool.and_eq_true, decide_eq_true_eq] at h
+      rw [← h.2]; exact nd
+    · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      rw [← h.2]; exact nd
+  | succ b ih =>
+    intro seen s h nd
+    unfold walk at h
+    split at h
+    · simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at h
+      rcases h with ⟨-, rfl⟩ | ⟨-, h⟩
+      · exact nd
+      · split at h
+        · split at h
+          · exact ih _ _ h (record_nodup (by assumption) nd)
+          · cases h
+        · cases h
+    · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      rw [← h.2]; exact nd
+
+/-- **Every certificate `check` accepts has distinct addresses.** -/
+theorem check_nodup {bytes : LEBytes} {cert : Certificate} (ok : check bytes cert = true) :
+    (cert.code.map Prod.fst).Nodup := by
+  unfold check at ok
+  have first := List.all_eq_true.mp ok Elf64.aarch64Linux (by simp [Elf64.arm64Profiles])
+  split at first
+  · simp only [checkWith, Bool.and_eq_true] at first
+    exact walk_nodup _ _ _ first.2 List.nodup_nil
+  · cases first
+
+/-- **The reader gives back every certificate `check` accepts**, under its binding. -/
+theorem read_write_of_check (b : Binding) {bytes : LEBytes} {cert : Certificate} (ok : check bytes cert = true) :
+    read b (write ⟨b, cert⟩) = .ok cert :=
+  read_write b (check_nodup ok)
+
+end Nodup
+
+/-! ## The verifier -/
+
+section Verify
+
+/-- **What `verifyWith` accepts**: a certificate `check` accepts on the image, read from exactly the
+writer's output of it under the binding the inputs determine. -/
+theorem verifyWith_sound {image : LEBytes} {c : Claim} {t : Option Transfer} {text : Bytes}
+    {cert : Certificate} (h : verifyWith image c t text = .ok cert) :
+    check image cert = true ∧ ∃ b, bindingOf image c t = some b ∧ write ⟨b, cert⟩ = text := by
+  unfold verifyWith at h
+  split at h
+  · cases h
+  · rename_i b hb
+    split at h
+    · cases h
+    · rename_i cert' hr
+      split at h
+      · cases h; exact ⟨by assumption, b, hb, read_sound hr⟩
+      · cases h
+
+/-- `verifyWith` accepts the writer's output of every certificate `check` accepts on the image,
+under the binding the inputs determine. -/
+theorem verifyWith_write {image : LEBytes} {c : Claim} {t : Option Transfer} {b : Binding}
+    {cert : Certificate} (hb : bindingOf image c t = some b) (ok : check image cert = true) :
+    verifyWith image c t (write ⟨b, cert⟩) = .ok cert := by
+  simp [verifyWith, hb, read_write_of_check b ok, ok]
+
+/-- **What the verifier accepts.** A certificate `check` accepts on the image, read from exactly the
+writer's output of it under the binding the inputs determine; with a transfer, that binding names
+the LCB image and certificate file given, the image's backend is LLVM, and the LCB certificate file
+is the writer's output of a certificate `check` accepts on the LCB image, under the binding of the
+LCB image with the LCB backend and the same route, source and project. -/
+theorem verify_sound {image : LEBytes} {c : Claim} {lcb : Option (LEBytes × Bytes)} {text : Bytes}
+    {cert : Certificate} (h : verify image c lcb text = .ok cert) :
+    check image cert = true ∧
+      match lcb with
+      | none => ∃ b, bindingOf image c none = some b ∧ write ⟨b, cert⟩ = text
+      | some (lcbImage, lcbText) =>
+        c.backend = .llvm ∧ ∃ t b, transferOf lcbImage lcbText = some t ∧
+          bindingOf image c (some t) = some b ∧ write ⟨b, cert⟩ = text ∧
+          ∃ lcbCert lb, check lcbImage lcbCert = true ∧
+            bindingOf lcbImage { c with backend := .lcb } none = some lb ∧ write ⟨lb, lcbCert⟩ = lcbText := by
+  rcases lcb with _ | ⟨lcbImage, lcbText⟩
+  · exact verifyWith_sound h
+  · simp only [verify] at h
+    split at h
+    · cases h
+    · rename_i llvm
+      simp only [ne_eq, Classical.not_not] at llvm
+      split at h
+      · cases h
+      · rename_i t ht
+        split at h
+        · cases h
+        · rename_i cert' hv
+          split at h
+          · cases h
+          · rename_i lcbCert hl
+            cases h
+            obtain ⟨ok, b, hb, hw⟩ := verifyWith_sound hv
+            obtain ⟨lok, lb, hlb, hlw⟩ := verifyWith_sound hl
+            exact ⟨ok, llvm, t, b, ht, hb, hw, lcbCert, lb, lok, hlb, hlw⟩
+
+/-- **The verifier accepts what the driver's writer issues**: the certificate the image's bytes
+determine. -/
+theorem verify_issue {image : LEBytes} {c : Claim} {text : Bytes} (h : issue image c = some text) :
+    ∃ cert, Arm64Check.certificateOf image = some cert ∧ verify image c none text = .ok cert := by
+  simp only [issue, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+  obtain ⟨cert, hc, h⟩ := h
+  split at h
+  · rename_i ok
+    simp only [Option.pure_def, Option.bind_eq_some_iff, Option.some.injEq] at h
+    obtain ⟨b, hb, rfl⟩ := h
+    exact ⟨cert, hc, verifyWith_write hb ok⟩
+  · cases h
+
+/-- The bytes of an image read from a file are the file's bytes. -/
+theorem imageBytes_ofByteArray (file : ByteArray) : imageBytes (LEBytes.ofByteArray file) = file.data.toList := by
+  have hl : (LEBytes.ofByteArray file).length = file.data.toList.length := rfl
+  apply List.ext_getElem
+  · simp [imageBytes, hl]
+  · intro i h₁ h₂
+    have hi : i < file.data.size := by simpa using h₂
+    simp [imageBytes, LEBytes.get_ofByteArray, hl, Array.getElem?_eq_getElem hi]
+
+/-- **The image digest of a file is its executable digest** (`Digest.sha .executable`), the one the
+receipt's native digests record. -/
+theorem imageDigest_ofByteArray (file : ByteArray) :
+    imageDigest (LEBytes.ofByteArray file) = Digest.sha .executable file := by
+  unfold imageDigest
+  rw [imageBytes_ofByteArray, Digest.shaList_eq]
+
+end Verify
+
+end Concrete.NativeImage.CertificateFile
