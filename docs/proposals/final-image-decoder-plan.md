@@ -711,3 +711,76 @@ and against each other's (refused at the table, with the reach accepted), and re
 overwritten-handler image at the table.
 
 Landed this round: steps 1 to 3. Steps 4 to 6 remain, and no premise status changes.
+
+#### Part A, round 3 (2026-12-14): step 4, parts a and b
+
+**Finding A3 (the plan's step 4 as written is incomplete).** Step 4 assumed that an execution of a
+launch that provisions less than the window either stays related to the reference run or stops at a
+fault. That holds only for stores. Below an admissible launch's stack mapping, `LinuxEntry.cellAt`
+places the vDSO (readable, any bytes) or a segment's page (readable, possibly writable): `vdsoOk`
+and `aboveSegments` allow both to touch the stack mapping. A load of a stack slot the run never
+stored therefore reads a byte the reference does not know, without a fault, and a store to a
+writable segment byte succeeds and can change what a later image load reads. Step 4 also has to
+cover every return, not only the first: `ReturnsSimulate` quantifies over every return of every
+execution, so the executions after the reference return (the dispatch, `write_all` with its
+nondeterministic `write` outcomes, and `_exit`) must be covered too. The reach run stops at the
+first return.
+
+What landed this round:
+
+- *Step 4a* (`Arm64AnyLaunch`). The lazy reference state (`lazyState`) is `Arm64Launch.refState`
+  with every window byte read-write and `lazyFree`. The vendored memory refuses loads of a
+  `lazyFree` byte, and a store clears the flag. So a reference run that does not fault loads only
+  bytes it stored. The relation `Loose` keeps only the window bytes that the reference stored, and
+  the image bytes that no store can change. The step check `looseOk` is `Arm64Launch.stepOk` plus
+  `freshOk`: a stack load reads stored bytes, an image load reads bytes no store can change, and no
+  store goes through a register other than the stack pointer. `step_loose` shows that every step of
+  a related launch state is a reference step to a related state, or a store that the launch's
+  memory refuses, stopped at the same program counter. `entry_loose` shows that every admissible
+  launch's entry state is related, with no provisioning premise. `Arm64Launch.entry_shifted` is
+  split into `entry_sp`, `entry_image`, `ref_nx` and `entry_nx`, which both use.
+- *Step 4b* (`ReturnCheck`). `returnsCheck` runs the lazy reference under every arm64 profile to
+  the first return from the body into the call site (`returnsIn`, `looseStop`). It requires the
+  same word under every profile and a return site outside the body (`retOutside`). `follow_cover`
+  and `returnsCheck_sound` show that for every launch Linux admits for the image (provisioned or
+  not), every return from the body into the site in every execution returns that word, given
+  `NoLaterReturn`. Controls (`ReturnCheckControls`): the committed `answer` and `trap` LCB images
+  are accepted, with words 42 and 257. The `answer` image with the body's `str w9, [sp]` replaced by
+  `nop` (`unstored`) is accepted by the checker and the reach check, which read the zero window,
+  and refused by the returns check (`unstored_refused`).
+
+**Owed by step 4c**, consumed by `ReturnCheck.returnsCheck_sound`:
+
+```lean
+ReturnCheck.NoLaterReturn bytes cert.window body ret :=
+  ∀ p ∈ arm64Profiles, ∀ h, parseWith p bytes.length (readLEFrom bytes.get) = .ok h →
+    ∀ q, returnsIn p h bytes.get cert.window body ret = some q →
+    ∀ d t, Arm64AnyLaunch.Fits (imgAt p h) (p.userLimit - cert.window) p.userLimit d →
+      Arm64AnyLaunch.Loose (imgAt p h) (p.userLimit - cert.window) p.userLimit d q t →
+      ∀ u v, Arm64Run.Steps p.pageSize t u → ¬BodyReturn p.pageSize body ret u v
+```
+
+Remaining plan for step 4 (each part lands separately):
+
+1. *4c-1: the run past the return* (~250 lines). Continue the returns run from the return state to
+   the ending the checker reaches (`.stop`, or the entry of `write_all`). Check every state with
+   `looseOk` and require no second return from the body into the site (`bodyReturnAt = none`).
+   `follow_cover` extends to these states.
+2. *4c-2: the write loop under `Loose`* (~500 lines). At a `write_all` ending, carry
+   `Arm64Launch.writeAll_end`'s loop theorems (`Arm64WriteAll`) from `Shifted` to `Loose`. The
+   frame's stores may fault in an unprovisioned launch, which stops the execution. Show that no
+   state of the loop, of `write` or of the `_exit` tail returns from the body into the site: their
+   program counters lie in the fixed code the ending checks, and the check requires that code to lie
+   outside the body.
+3. *4c-3: discharge `NoLaterReturn`* (~100 lines) from 4c-1 and 4c-2, and drop the premise from
+   `returnsCheck_sound`. Step 4 is then closed: `returnsCheck_sound` states, with no premise, that
+   every return in every admitted execution carries the reference word.
+4. *Simplification, optional.* The reach run (zero window, `Shifted`) and the returns run (lazy
+   window, `Loose`) could become one. That needs a forward step lemma for `Loose` at a launch
+   whose stack mapping holds the window. It would cost about 150 lines and remove one kernel run
+   per image.
+
+Steps 5 and 6 follow as planned. Step 5 consumes the reference word that `returnsCheck` returns.
+
+Landed this round: step 4, parts a and b. Part c and steps 5 and 6 remain, and no premise status
+changes.
