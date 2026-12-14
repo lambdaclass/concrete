@@ -749,7 +749,8 @@ What landed this round:
   `nop` (`unstored`) is accepted by the checker and the reach check, which read the zero window,
   and refused by the returns check (`unstored_refused`).
 
-**Owed by step 4c**, consumed by `ReturnCheck.returnsCheck_sound`:
+**Owed by step 4c**, consumed by `ReturnCheck.returnsCheck_sound` (round 4 discharged it by a
+different route and removed the definition; see below):
 
 ```lean
 ReturnCheck.NoLaterReturn bytes cert.window body ret :=
@@ -760,7 +761,7 @@ ReturnCheck.NoLaterReturn bytes cert.window body ret :=
       ∀ u v, Arm64Run.Steps p.pageSize t u → ¬BodyReturn p.pageSize body ret u v
 ```
 
-Remaining plan for step 4 (each part lands separately):
+Remaining plan for step 4 as written in round 3 (round 4 replaced items 1 to 3; see below):
 
 1. *4c-1: the run past the return* (~250 lines). Continue the returns run from the return state to
    the ending the checker reaches (`.stop`, or the entry of `write_all`). Check every state with
@@ -789,3 +790,57 @@ equalities.
 
 Landed this round: step 4, parts a and b. Part c and steps 5 and 6 remain, and no premise status
 changes.
+
+#### Part A, round 4 (2026-12-14): step 4c and step 5
+
+**Finding A4 (step 4c by a different route).** The round-3 plan for 4c continued the reference
+run past the return and carried `Arm64WriteAll`'s loop theorems from `Shifted` to `Loose`
+(about 850 lines). That covers only the endings the checker knows (`.stop`, `write_all`), and it
+duplicates the loop proofs under a second relation. Round 4 instead bounds where every execution can
+go after the return with one generic check, so it covers the dispatch, `write_all` under every
+`write` outcome, the `write` stub and `_exit` without proofs specific to those routines:
+
+- *Step 4c* (`Arm64Confine`). `confineCheck C body q` is an abstract interpreter over the image's
+  code, run from the returns run's return state `q`. Its abstract state (`Abs`) holds the program
+  counter, the stack pointer, `x30` if known, the 8-byte stack slots known to hold a word, and the
+  stack ranges stored since the return. `Approx` relates an abstract state to a launch state. The
+  launch state's words at stored, clean slots are `q`'s, and its executable words are those of `C`,
+  the lazy reference state's memory, read in place of `q`'s (`code_step`, `follow_code`).
+  `step_sound` gives the per-step transfer's soundness for every covered form and every `svc`
+  outcome of the vendored model. `closed` is the closure check over a table of states grouped by
+  program counter. `explore` is an untrusted worklist. `confineCheck_sound`: no running state an
+  execution reaches from a state `Loose`-related to `q` has its program counter in the body's
+  extent. `returnsWordIn` runs the check after `returnsIn`, and `returnsCheck_sound` now holds for
+  every admitted launch with no premise. `NoLaterReturn` is removed.
+
+  The check is sound, not a decision procedure. It refuses a `ret` through an unknown link
+  register or another register, a store through a register other than the stack pointer, a
+  branch into the body, and a worklist over `confineFuel` visits. The kernel evaluates it on the
+  committed `trap` image (650 abstract states) in about 40 s at 10.8 GB.
+- *Control* (`ReturnCheckControls.reentry`). The `answer` image whose `main` tests an unstored
+  slot of its frame and whose trap block branches to the body's `ret`. The final-image checker and
+  the reach check accept it (the zero window takes the exit path). `reentry_unconfined` shows that
+  under every profile the returns run returns 42 and only the confinement check refuses.
+- *Step 5, route (a)* (`ReturnCheck`). `bodyWord` runs the LCB body (`Source.step`) from its
+  initial state with no arguments for at most `bodyFuel` steps. `bodyWord_sound` gives
+  `LCBInput.Execution.finite` and the returning step. `simulateCheck body bytes` requires
+  `bodyWord body` to be the returns check's word, and `simulateCheck_sound` gives `ReturnsSimulate`.
+  The step took about 120 lines, not the estimated 600: `LCBInput.Execution` is a thin wrapper over
+  `Source.step`. `imageReturnWords` now takes `returnCheck output.runtimeInput bytes = true` and
+  `simulateCheck output.body bytes = true` in place of the `ReturnsSimulate` premise.
+  `ReturnCheckControls.answer_imageReturnWords` and `trap_imageReturnWords` prove `ImageReturnWords`
+  for the committed LCB images and their registered runs under the registered policy.
+  `answer_trapBody_refused` and `trap_answerBody_refused` refuse each image against the other
+  source's body.
+
+Remaining (each lands separately):
+
+1. *Step 6: wire into the image claim* (~300 lines, as planned). The image-validated route must run
+   `returnCheck` and `simulateCheck` and have its replay (`ImageBindingReplays`) supply the two
+   equalities `imageReturnWords` takes. The premise's status then changes through the catalog's
+   equality-checked gate. Planned controls: the redirected-dispatch image, the no-call-site image,
+   and a patched `trap` body returning `256 + n`. Each must be refused by the check that targets
+   it. The cross-source refusals above already isolate the simulation check.
+2. *Simplification, optional* (as in round 3, item 4): merge the reach run and the returns run.
+
+Landed this round: step 4c and step 5. Step 6 remains, and no premise status changes.

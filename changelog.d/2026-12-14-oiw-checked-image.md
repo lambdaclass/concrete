@@ -8,7 +8,7 @@ an image's bytes against a runtime input. Acceptance implies that the image link
 that a run-ready launch under the registered policy returns from its `concrete_body` into its call site
 (`returnCheck_sound`); the check is sound, not a decision procedure for those properties. The final-image checker accepts every image `returnCheck` accepts
 (`returnCheck_checked`). `imageReturnWords` gives O-IW at such an image for every successful
-registered LCB run, given that every return from the body simulates the LCB body (`ReturnsSimulate`),
-which the [plan](docs/proposals/final-image-decoder-plan.md#part-a-round-2-2026-12-14-steps-1-to-3-on-the-checked-image)'s
-steps 4 and 5 owe. `ConcreteChecks.NativeImage.ImageClaims.reached_of` is removed; the fixture images'
+registered LCB run, from this check and the simulation check that the
+[plan](docs/proposals/final-image-decoder-plan.md#part-a-round-2-2026-12-14-steps-1-to-3-on-the-checked-image)'s
+steps 4 and 5 add (see the entry on the body simulation). `ConcreteChecks.NativeImage.ImageClaims.reached_of` is removed; the fixture images'
 reach comes from the check. No premise status changes.
