@@ -607,7 +607,7 @@ theorem linkedTable_of_agree {file : ByteArray} {bytes : LEBytes}
 
 /-- The lines of the table `diagnostics`, as the runtime renders them (each line's UTF-8 bytes). -/
 def tableLines (diagnostics : List String) : List (List UInt8) :=
-  diagnostics.map (·.toUTF8.toList)
+  diagnostics.map (·.toUTF8.data.toList)
 
 variable {profile : Profile} {aarch64 : profile.target = .aarch64Linux}
 

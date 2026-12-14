@@ -111,6 +111,8 @@ import Concrete.NativeImage.ElfSymbols
 import Concrete.NativeImage.Arm64Claim
 import Concrete.NativeImage.LaunchWitness
 import Concrete.NativeImage.ImageReplay
+import Concrete.NativeImage.RuntimeTable
+import Concrete.NativeImage.ReturnCheck
 import Concrete.NativeImage.Receipt
 import Concrete.Evidence.Wire
 import Concrete.Evidence.Tree
