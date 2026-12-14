@@ -2162,7 +2162,7 @@ What exists:
 * The checked replay terms and their soundness: LCB (`Replay.check`, `Concrete/Evidence/Replay.lean:347`;
   `sound`, `:606`), LLVM (`soundLLVM`, `:921`) and refusals (`checkRefusal`, `:1067`). Each re-runs
   the selected registered instance on the source by kernel evaluation through the certified sparse
-  parse (`KernelEval.carriers_of_sparse`, `Concrete/Driver/Registry.lean:719`) and compares the
+  parse (`KernelEval.carriers_of_sparse`, `Concrete/Driver/Registry.lean:721`) and compares the
   recomputed digests, and on the verified LCB path the kernel's assembly, with the recorded ones.
 * The producer and completeness for its receipts (`Produce.lcbPublish`,
   `Concrete/Evidence/Produce.lean:283`; `lcbPublish_check`, `:688`; `llvmReceipt_check`, `:932`).
@@ -2172,21 +2172,26 @@ What exists:
 
 What is missing, with estimates (Lean lines unless stated):
 
-1. **`concrete verify`: built in rounds 3 and 4.** `concrete verify OUTPUT-DIRECTORY SOURCE.con`
-   (`Main.lean:68`, `Concrete/Native/VerifyCommand.lean:294`) selects the source's build itself
+1. **`concrete verify`: built in rounds 3 to 5.** `concrete verify OUTPUT-DIRECTORY SOURCE.con`
+   (`Main.lean:68`, `Concrete/Native/VerifyCommand.lean:327`) selects the source's build itself
    (`Driver.selectBuild`) and requires the published inventory to be exactly that build's files. It
    reads every file once into a snapshot, each within a bound: a receipt or certificate beyond the
    record limits is refused, a text file beyond 1 MiB or a native output beyond 1 GiB is incomplete.
-   Then, per backend, in two layers.
+   Then, per backend, in two layers; the command's verdict is the conjunction of both.
    * **The kernel's term.** The command adds the theorem `Verify.lcb p = true` (or
-     `Verify.llvm p = true`) in process to an environment imported from the compiler's `.olean`
-     files, with `p` as literals in 64-byte chunks (`Concrete/Native/Verify.lean`). The kernel's
-     verdict is the command's. On a refusal, a compiled evaluation of the same checks names one
-     that fails (`Verify.Refusal`). What acceptance establishes is `Verify.lcb_check`, `lcb_reads`
-     and `lcb_carriers` (and the LLVM three).
-   * **The reproduction** (`Concrete/Native/Reproduce.lean`). The build's own runner reruns the
-     plan over the snapshot under the loaded, digest-checked policy, without starting a process or
-     writing a file. Every file it derives must be the published file:
+     `Verify.llvm p = true`) in process to an environment imported from its copy of the compiler's
+     library (below), with `p` as literals in 64-byte chunks (`Concrete/Native/Verify.lean`). The
+     kernel is given the source, the root manifest, the receipt, the certificate and the assembly or
+     modules (`lcb_body.s`, `lcb_rt.ssa`, `lcb_rt.s`; `component.ll`, `launcher.ll`) as bytes it
+     hashes, and the objects, link inputs and executable as compiled digests (item 9). It
+     re-derives the body only on `aarch64-macos`; it accepts `lcb_rt.s`, and the Linux `lcb_body.s`,
+     by the receipt's digests (item 7). On a refusal, a compiled evaluation of the same checks names
+     one that fails (`Verify.Refusal`). What the kernel's acceptance establishes is
+     `Verify.lcb_check`, `lcb_reads` and `lcb_carriers` (and the LLVM three).
+   * **The reproduction** (`Concrete/Native/Reproduce.lean`), in compiled code under
+     `P_lean_compiler`, not in the kernel. The build's own runner reruns the plan over the snapshot
+     under the loaded, digest-checked policy, without starting a process or writing a file. Every
+     file it derives must be the published file:
      * the plan's roots, among them the body the verifier assembled;
      * the in-process `lcb_rt.s`;
      * the trace, which the plan's checker must accept;
@@ -2195,31 +2200,45 @@ What is missing, with estimates (Lean lines unless stated):
      * the receipt's tool pins, as role, invocation and the policy tool's digest;
      * the receipt and certificate bytes.
 
-     What passing establishes is `Reproduce.check_sound`, `lcb_body` and `lcb_lowered`. It
-     rests on `P_lean_compiler`.
+     The trace, the link inventory and `runtime-premises.txt` are compared here only; the kernel
+     is not given them. What passing establishes is `Reproduce.check_sound`, `lcb_body` and
+     `lcb_lowered`.
 
    The verdict lines are printed only when every backend passes both layers.
 
-   **Library identity.** The specification digest is `Digest.sha .spec` of a manifest of the
-   `.olean` files in the import closure of `Concrete.Native.Verify`, each with its SHA-256
-   (`Native.Library.environment`, `Concrete/Native/Library.lean:121`). `concrete build` records it
-   and `concrete verify` recomputes it. The search path is the executable's build tree, its
-   packages and the toolchain; `LEAN_PATH` is not read, and no process is started. A library
-   rebuilt without relinking, or an executable rebuilt from other sources, is refused. The
-   installed package has no `.olean` files and records its executable's digest for both.
+   **Library identity.** The specification digest is `Digest.sha .spec` of a manifest of every
+   file the importer can read for each module in the import closure of `Concrete.Native.Verify`
+   (`.olean`, `.olean.server`, `.olean.private`, `.ir.sig`, `.ir`), each with its SHA-256
+   (`Native.Library.walk`, `Concrete/Native/Library.lean:110`). `concrete build` computes it of the
+   library in place (`Library.environment`, `:145`). `concrete verify` reads each file once,
+   hashes those bytes and writes them into a fresh directory only its user can open
+   (`Library.snapshot`, `:160`), and imports from that directory alone, without loading
+   environment extensions (`Library.importSnapshot`, `:181`); the imported modules must be the
+   manifest's. A library file replaced after it was read therefore changes neither the identity nor
+   the environment the kernel checks in (`verify_controls.lean`, `snapshotControl`). The search
+   path is the executable's build tree, its packages and the toolchain; `LEAN_PATH` is not read,
+   and no process is started. A library rebuilt without relinking, or an executable rebuilt from
+   other sources, is refused. The installed package has no `.olean` files and records its
+   executable's digest for both.
 
-   **Cost.** The budget is 1,200,000,000 heartbeats per declaration (`kernelBudget`, `:60`).
-   Measured on `tests/slice0/answer.con` on `x86_64-linux` in round 4:
-   * LLVM: 230,440,799 heartbeats in 34 s;
-   * LCB: 288,938,700 heartbeats in 54 s;
-   * the whole command: 1 min 50 s, 9.7 GB peak;
-   * hashing the 1,640-module closure adds about 8 s to `concrete build`;
-   * the controls take 11 min 17 s locally, with a 9.7 GB peak per `concrete verify`.
+   **Cost.** The budget is 1,200,000,000 heartbeats per declaration (`kernelBudget`, `:72`).
+   Measured on `tests/slice0/answer.con` with its pin-only `Concrete.toml` on `x86_64-linux` in
+   round 5:
+   * LLVM: 219,275,229 heartbeats in 28 s; the command 37 s, 8.0 GB peak;
+   * LCB: 271,677,386 heartbeats in 36 s; the command 45 s, 9.1 GB peak;
+   * both backends: 1 min 16 s, 9.1 GB peak;
+   * `concrete build` of both backends, with the library identity: 8.5 s, 0.46 GB peak;
+   * the full controls: 10 min 3 s, 9.1 GB peak.
+
+   The kernel's working set is most of the peak: a run whose kernel check failed early peaked at
+   2.6 GB, so sharing one imported environment across the controls would not lower the peak.
 
    In CI run 48929053689 the round-3 controls did not finish within the 60-minute limit of the
-   `aarch64-macos` gates job. The `macos-15` runner has 7 GB of memory, and swapping is the
-   likely cause. The same controls finished in 5 minutes on `x86-64`. This is still open; it
-   needs a larger runner or a separate job for the controls.
+   `aarch64-macos` gates job; the `macos-15` runner has 7 GB of memory. Since round 5 the controls
+   run in full on `x86-64` only. On `aarch64-macos` they run the subset whose outcome depends on
+   the target: the LCB publication accepted and the substituted `lcb_body.s` refused by the
+   kernel's assembly comparison (two kernel runs), with the inventory and library-snapshot
+   controls, which do not run the kernel.
 
    **Controls.** The controls (`scripts/checks/compiler/verify_controls.lean`, run by `tests.sh`
    in the `gates` shard) publish the answer program with `concrete build` and change one thing
@@ -2238,7 +2257,9 @@ What is missing, with estimates (Lean lines unless stated):
      * an emptied `runtime-premises.txt`.
    * Other controls:
      * an extra file;
-     * both backends with one refused, where nothing is printed.
+     * both backends with one refused, where nothing is printed;
+     * the library snapshot: a library file replaced after the copy is read leaves the manifest
+       and the imported environment unchanged, and imported in place it shows the change.
 
    **Still open:**
    * the command supports checked-route publications only;
@@ -2278,7 +2299,8 @@ What is missing, with estimates (Lean lines unless stated):
    only for the executable and unreplayed outputs. These follow items 1, 2, 4, 7 and 9; catalog
    and chain edits are estimated at 200–500 lines.
 7. **Re-deriving the compatibility-path `lcb_body.s` and every `lcb_rt.s`.** The kernel hashes both
-   published files, but it re-derives neither. On the compatibility path (`x86_64-linux`) and for the
+   published files, but it re-derives neither. On the compatibility path (`x86_64-linux` and
+   `aarch64-linux`, `Concrete/Backend/EmitLCB.lean:743`) and for the
    runtime on every target, replay compares the files' digests with the recorded ones
    (`KernelBody`, `Concrete/Evidence/Replay.lean:267`, holds vacuously off the verified path). Their
    correspondence to the run rests on the native handoff (`Premises.RegistryLCBHandoffs`,
@@ -2298,7 +2320,12 @@ What is missing, with estimates (Lean lines unless stated):
    * a kernel-reducible restatement of both lowerings, proved equal to the pinned code;
    * a recorded witness the kernel checks.
 
-   Estimate 1,500–4,000 lines, depending on which; it needs an owner decision first.
+   Estimate 1,500–4,000 lines, depending on which. Coordinator ruling (2026-12-14, 7d.4 round
+   limit): slice 0 does not require it. The compiled reproduction stays, and the published native
+   claim rests on the final-image checker, which checks the image in the kernel; R-0764 removes the
+   LCB lowering premises. The kernel-reducible lowering (the `Std.HashMap` state on this path
+   replaced by a kernel-reducible map proved equal) is a tracked follow-up, to be filed with an
+   issue id after landing.
 8. **Independent receipt-envelope versioning** (`docs/decisions.md:549`: "version the receipt
    envelope independently and define its extension point for typed per-edge evidence"). A receipt
    records its format only as its claim's `ClaimId.format` (`Concrete/Evidence/Records.lean:13`).

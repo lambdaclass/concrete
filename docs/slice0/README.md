@@ -42,7 +42,9 @@ They are written in the same transaction as the executable: if any part fails,
 nothing is published. The receipt records digests of the exact source bytes and
 path, the project manifest, the route, the backend, the target, the profile and
 the native plan's tool pins, the carriers the compiler produced, the published
-files and the executable.
+assembly or modules, the native objects, the link inputs and the executable.
+The trace, the link inventory and `runtime-premises.txt` have no digest in the
+receipt: `concrete verify` compares them with its reproduction.
 
 `concrete verify OUTPUT-DIRECTORY SOURCE.con` replays a publication offline.
 Run it from the project root, in the development shell, with the `concrete`
@@ -58,17 +60,24 @@ It reads each file once, within a bound:
 * a text file over 1 MiB, or an object or executable over 1 GiB, leaves the run
   incomplete.
 
-It then computes its library identity: its executable's digest, and the digest
-of a manifest of the `.olean` files it imports, each with its SHA-256. It finds
-them from its own build tree, ignoring `LEAN_PATH`. For each backend, in two
-layers:
+It then copies and identifies its library. It reads each file the Lean
+importer can read for the modules it imports (`.olean`, `.olean.server`,
+`.olean.private`, `.ir.sig`, `.ir`) once, hashes those bytes and writes them into
+a fresh directory only its user can open, and imports from that copy alone. The
+library identity is its executable's digest and the digest of the manifest of
+those files, each with its SHA-256, so a library file replaced while the command
+runs changes neither the identity nor what the kernel imports. It finds the
+library from its own build tree, ignoring `LEAN_PATH`. For each backend, in two
+layers, and the verdict is the conjunction of both:
 
 1. **The kernel.** It has the Lean kernel check the declaration
    `Concrete.Native.Verify.lcb p = true` (or
    `Concrete.Native.Verify.llvm p = true`), where `p` is what it read, given to
    the kernel as literals. The kernel evaluates the term itself. It reruns the
-   registered compiler on the source, hashes the published files, and compares
-   the receipt's build identity with the library identity. From the compiled
+   registered compiler on the source, hashes the files it is given (the source,
+   the manifest, the receipt, the certificate, and the assembly or modules), and
+   compares the receipt's build identity with the library identity. It is not
+   given the trace, the link inventory or `runtime-premises.txt`. From the compiled
    executable it takes only the files' bytes, the digests of the native
    objects, link inputs and executable, and the library identity.
 2. **The reproduction.** It reruns the build's own plan over the files it read,
@@ -155,9 +164,10 @@ budget.
 
 Measured on `tests/slice0/answer.con` on x86_64 Linux:
 
-* the LLVM declaration takes about 34 s, and the LCB declaration about 54 s;
-* the whole command takes about 2 minutes, and the process peaks at about 10 GB;
-* computing the library identity adds about 8 s to `concrete build`.
+* the LLVM declaration takes about 28 s, and the LCB declaration about 36 s;
+* the whole command takes about 1 min 16 s for both backends, and the process
+  peaks at about 9.1 GB;
+* `concrete build` of both backends, with the library identity, takes about 8.5 s.
 
 The budget is 1,200,000,000 heartbeats for each declaration, about four times the
 larger cost measured. `concrete verify` supports checked-route publications. It

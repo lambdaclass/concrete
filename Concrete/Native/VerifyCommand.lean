@@ -65,9 +65,10 @@ open Concrete.Native.Verify Concrete.Driver Concrete.NativePolicy
 
 /-- The kernel budget of one backend's declaration, in heartbeats (the kernel's deterministic
 resource count, `maxHeartbeats` of `Environment.addDeclCore`). Measured on `tests/slice0/answer.con`
-on `x86_64-linux` (2026-12-12, round 4): the LLVM declaration took 230,440,799 heartbeats (34 s), the
-LCB declaration 288,938,700 (54 s), and the process peaked at 9.7 GB. The budget is about four times the
-larger. A declaration the kernel does not decide within it leaves verification incomplete. -/
+with its pin-only manifest on `x86_64-linux` (2026-12-14, round 5): the LLVM declaration took
+219,275,229 heartbeats (28 s), the LCB declaration 271,677,386 (36 s), and the process peaked at
+9.1 GB. The budget is about four times the larger. A declaration the kernel does not decide within
+it leaves verification incomplete. -/
 def kernelBudget : Nat := 1200000000
 
 /-- The kernel's recursion limit for the declaration (the evidence controls check the same terms
