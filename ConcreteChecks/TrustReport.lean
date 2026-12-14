@@ -78,9 +78,12 @@ Where each part comes from:
   (`withoutComputed`: the appendix's premise section and each section-A claim block equal to the
   gate's `expectedClaimEntry` at its position, and the summary's catalog item where it belongs):
   a premise is mentioned only on lines the gate computes. Both
-  scans match text through one function (`Concrete.Premises.scanReadings`): it is refused if either
-  its text as written or its text without inline Markdown and HTML markup matches, each with format
-  characters dropped, Unicode spaces collapsed to one space and ASCII case folded.
+  scans read text through one function (`Concrete.Premises.scanTexts`): the text with its inline
+  HTML tags of a fixed list removed, then each removed tag's own text; in each, character references
+  decoded, format characters and the Markdown markers `*`, `~`, backtick and backslash dropped. The
+  status scan matches phrases on words, runs of ASCII letters and digits split at a lowercase to
+  uppercase change and case folded (`Concrete.Premises.scanWords`); the id scan on runs of letters,
+  digits and `_` (`Concrete.Premises.scanIdentifiers`).
 
 Both files are plain text: the summary's budget is a fixed geometry, which Markdown reflows. The
 appendix prints catalog statements verbatim, and one of them names declarations Markdown prose may
@@ -1406,8 +1409,8 @@ def withoutComputed (r : Report) (s : Snapshot) (path : String) (lines : List St
     | some start => lines.take start ++ (lines.drop (start + 1)).dropWhile fun (l : String) => !l.startsWith "C. "
 
 /-- The free-prose failures (check 8), each through the one scan `Concrete.Premises.textRefusals`
-(a status word, a literal premise id or a catalog id in either reading of the text,
-`Concrete.Premises.scanReadings`), which `Concrete.Premises.Prose.refusals` also applies:
+(a status word, a literal premise id or a catalog id in the texts
+`Concrete.Premises.scanTexts` reads), which `Concrete.Premises.Prose.refusals` also applies:
 
 * at the source, each refusal (`Concrete.Premises.Prose.refusals` with `declared`: that scan of what
   it renders as, or a declaration it names that `declared` does not hold) of the report's data
@@ -1460,7 +1463,7 @@ def proseFailures (declared : Name → Bool) (r : Report) (s : Snapshot) (pages 
    word; or a generated page has one outside what the gate computes at the place it puts it
    (`withoutComputed`: check 2's premise section and catalog item, and the section-A claim blocks
    equal to `expectedClaimEntry`). Every
-   scan matches both readings of its text (`Concrete.Premises.scanReadings`).
+   scan reads its text through `Concrete.Premises.scanTexts`.
 
 Each run has its own heartbeat budget (`withCurrHeartbeats`), so the controls' many runs do not
 exhaust one command's. -/
@@ -1815,11 +1818,20 @@ def controls : TermElabM (List (String × Bool)) := do
   out := out ++ [("free prose: a renderer writing `P_loader retired by R-0754.` outside the lines the gate computes", ← exactly
     codexLine ([pageRetire] ++ pageIds))]
   -- Codex's round-15 probe: a status word inside angle brackets, which the plain-text appendix prints
-  -- literally; the reading of the text as written (`Concrete.Premises.scanReadings`) refuses it.
+  -- literally; `<discharged>` is not an inline tag (`Concrete.Premises.inlineTag`), so it is text.
   let bracketed := { real with render := fun r s => let p := render r s
     { p with appendix := p.appendix.replace "\nH. FOR AN OUTSIDE REVIEWER" "\nThe loader premise is <discharged>.\nH. FOR AN OUTSIDE REVIEWER" } }
   out := out ++ [("free prose: a renderer writing `The loader premise is <discharged>.` outside the lines the gate computes", ← exactly
     bracketed [page "status word \"discharg\""])]
+  -- The round-16 probe in the plain-text appendix: a comparison `<` before a tag does not start a tag,
+  -- so the tag after it is removed alone and the phrase it split is read whole.
+  let appendixLine (line : String) : Gate := { real with render := fun r s => let p := render r s
+    { p with appendix := p.appendix.replace "\nH. FOR AN OUTSIDE REVIEWER" s!"\n{line}\nH. FOR AN OUTSIDE REVIEWER" } }
+  out := out ++ [("free prose: a renderer writing `If a < b, the loader premise is no longer <b>needed</b>.` outside the lines the gate computes", ← exactly
+    (appendixLine "If a < b, the loader premise is no longer <b>needed</b>.") [page "status word \"no longer needed\""])]
+  -- Its negative control: true prose of comparisons and arrows outside the computed lines passes.
+  out := out ++ [("free prose: a renderer writing comparisons and arrows outside the lines the gate computes passes", ← exactly
+    (appendixLine "For a < b and x -> y, p => q holds when i < n and n > 0.") [])]
   let kernelId := { real with render := fun r s => let p := render r s
     { p with summary := p.summary.replace "- The Lean kernel. " "- P_lean_kernel. " } }
   out := out ++ [("free prose: a renderer naming P_lean_kernel on the summary's kernel line", ← exactly

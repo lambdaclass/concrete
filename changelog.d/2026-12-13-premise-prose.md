@@ -22,19 +22,28 @@ table of `docs/compiler/STAGE_INTERFACES.md`.
 `Concrete/PremiseCatalog.lean`: `Concrete.Premises.Key` names every catalog premise and
 `Concrete.Premises.all` is `keys.map Key.premise`. `Concrete.Premises.Prose` is a list of parts,
 free text or a Lean declaration; it has no premise part. `Prose.refusals declared` is the one source
-boundary both gates apply: through `textRefusals` it refuses a literal premise id (`P_` followed by
-a letter or digit, at the start of an identifier or a dotted-name component) or a catalog id
-anywhere in what the prose renders as, declaration names included, and a stem of
-`Concrete.Premises.statusWords` (retire, discharg, not needed, no longer needed, continuing, closed
-by, superseded, obsolete, resolved, eliminated, covered by); it also refuses a declaration part the
-environment lacks. `textRefusals` matches both the premise-id scan and the status-word scan
-against the two readings of `scanReadings` and refuses text if either matches: the text as written,
-so what a tag or code span shows literally (`<discharged>`) is read, and the text without its inline
-markup (`withoutInlineMarkup`: every `<`, non-`>` characters, `>` tag, attributes and spaces
-included; Markdown escapes; `*`, `~`, backticks and `_` outside a word), so markup cannot split a
-phrase or an id. Each reading is normalized by `scanNormal`: Unicode format characters (general
-category Cf, Unicode 15.1, `formatChar`) dropped, runs of ASCII and Unicode spaces collapsed to one
-space, ASCII letters lowercased; catalog ids are normalized the same way before the comparison.
+boundary both gates apply: through `textRefusals` it refuses a literal premise id (an identifier
+that, after its leading `_`s, is `P_` followed by a letter or digit; a dotted name's components are
+identifiers of their own) or a catalog id inside an identifier, in what the prose renders as,
+declaration names included; a phrase of `Concrete.Premises.statusWords` (retire, discharg, not
+needed, no longer needed, continuing, closed by, superseded, obsolete, resolved, eliminated, covered
+by), its words consecutive and its last word a stem; and a declaration part the environment lacks.
+Both scans read text through one function, `scanTexts`, which yields the text with its inline HTML
+tags removed and then each removed tag's own text, so attribute values are read on their own. A
+tag is removed only when it is well formed and named in `inlineTagNames` (a, b, i, u, s, em, strong,
+code, span, sup, sub, small, mark, kbd, del, ins, br): a `<`, an optional `/`, the name in any case,
+whitespace, `/` or `>`, then characters other than `<` and `>` up to a `>`, where a quoted attribute
+value after `=` may hold `<` and `>`. A `<br>` reads as a space, any other tag as nothing; every
+other `<` (`a < b`, `->`, `<discharged>`, `<bold>`, an HTML comment) is text. In each text,
+character references are decoded once (`decodeReferences`: `&nbsp;`, `&amp;`, `&lt;`, `&gt;`,
+`&quot;`, HTML's names for the format characters and for `_` listed at `namedCharacters`, and
+decimal and hexadecimal numeric references), then Unicode format characters (general category Cf,
+Unicode 15.1, `formatChar`) and the Markdown markers `*`, `~`, backtick and backslash are dropped.
+The status scan splits each text into words (`scanWords`: maximal runs of ASCII letters and digits,
+split before an uppercase letter that follows a lowercase letter or a digit, ASCII case folded), so
+every other character, a space of any kind, punctuation, `_`, a link's brackets and target
+included, separates words and never splits a phrase. The id scan reads maximal runs of ASCII
+letters, digits and `_` (`scanIdentifiers`), case folded.
 `cellRefusals` refuses a `|`, a line feed, a carriage return or a code fence in text the
 stage-interface table prints in a cell (premise statements and locations).
 
@@ -79,7 +88,14 @@ aliases replaced by what they name".
   row retiring `P_loader` (Codex's round-13 probe); the generated `P_loader` row with its
   image-receipt cell worded retired; the loader sentence broken across two lines; a qualified
   name that names no declaration, a declaration's short name, and the qualified name of a
-  premise's declaration, each refused; and a declaration's qualified name, accepted. The prose
+  premise's declaration, each refused; and a declaration's qualified name, accepted. Its markup
+  controls each insert one sentence under the README's assumptions: the loader phrase with its
+  last word in `**`, `__`, backticks, `<b>`, `<b >` or `<span class="x">`; after a comparison `<`
+  in a code span or in prose before a tag, or before emphasis and an arrow (the round-16 probes);
+  with `<span title="x > y">`, a link `[needed](x.md)` or `&nbsp;` (each refused for "no longer
+  needed"); `discharged` in a code span, bare and in angle brackets (refused); `P_loader` written
+  `**P_loader**`, `_P_loader_`, `P\_loader`, `**P_**loader` or `P&#95;loader` (refused for both
+  ids); and a sentence of comparisons, arrows and `<bold>`, accepted. The prose
   these pages held that the scan refuses now says what the named theorems prove, describes a
   premise in words, and points to the generated table for ids and statuses; the term "discharge"
   for arithmetic evidence reads "evidence entry", and `concrete facts` is described as printing the
@@ -107,10 +123,16 @@ aliases replaced by what they name".
   `ImageStackAdequate`, and the same as a second paragraph (Codex's round-13 probe); an LLVM claim's
   hypotheses line copied into section H or put in place of the first claim's hypotheses line; the
   summary's catalog item copied to the end of the appendix (Codex's round-13 probe), or moved
-  before the kernel item.
+  before the kernel item; a renderer writing `The loader premise is <discharged>.` or `If a < b,
+  the loader premise is no longer <b>needed</b>.` outside the computed lines, each refused; and one
+  writing a sentence of comparisons and arrows there, accepted.
 
 Not covered (accepted residuals, coordinator ruling 2026-12-13, tracked as a follow-up): a premise
-described in words without its id, homoglyphs of an id or a status word beyond what `scanNormal`
-folds, and status claims in words outside `statusWords`. Also not covered (round 14, reported to the
+described in words without its id, homoglyphs of an id or a status word beyond what `scanTexts`
+reads, and status claims in words outside `statusWords`. Also not read as their rendering (round
+17): a status word inside a longer lowercase word (`undischarged`; `nowDischarged` splits into
+words and is caught), a non-ASCII letter (it separates words), a named character reference not in
+`namedCharacters` (read as written), and an HTML tag outside `inlineTagNames` or not well formed
+(read as text, so such a tag between two words of a phrase splits it). Also not covered (round 14, reported to the
 coordinator): Markdown pages other than the four scanned ones and Lean comments; a declaration
 whose qualified name holds a status word is read as a name, not scanned for status words.

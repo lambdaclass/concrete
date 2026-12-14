@@ -379,22 +379,15 @@ def Prose.render (prose : Prose) : String := String.join (prose.map Prose.Part.r
 def Prose.decls (prose : Prose) : List Lean.Name :=
   prose.filterMap fun | .decl name => some name | _ => none
 
-/-- The premise-status vocabulary, lowercase stems with single spaces: text containing one once
-normalized in either reading (`scanReadings`) is refused (`textRefusals`). A true sentence that needs such a word states
-instead what a theorem proves, by its Lean name; a premise's status is printed only on the lines the
-gates compute and compare by equality. The one list both gates use
-(`scripts/checks/compiler/premise_catalog.lean`, `ConcreteChecks.TrustReport.gate`). -/
+/-- The premise-status vocabulary: phrases of lowercase words with single spaces, the last word a
+stem. Text whose words (`scanTexts`, `scanWords`) hold one is refused (`statusRefusals`,
+`textRefusals`). A true sentence that needs such a word states instead what a theorem proves, by its
+Lean name; a premise's status is printed only on the lines the gates compute and compare by
+equality. The one list both gates use (`scripts/checks/compiler/premise_catalog.lean`,
+`ConcreteChecks.TrustReport.gate`). -/
 def statusWords : List String :=
   ["retire", "discharg", "not needed", "no longer needed", "continuing", "closed by", "superseded",
     "obsolete", "resolved", "eliminated", "covered by"]
-
-/-- Whether `c` separates words when printed: an ASCII space, tab, line feed, vertical tab, form
-feed or carriage return, a no-break space, or a Unicode space or line or paragraph separator
-(U+0085, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F, U+3000). -/
-def wordSpace (c : Char) : Bool :=
-  c.isWhitespace || c.val == 0x0B || c.val == 0x0C || c.val == 0x85 || c.val == 0xA0 ||
-    c.val == 0x1680 || (0x2000 ≤ c.val && c.val ≤ 0x200A) || c.val == 0x2028 || c.val == 0x2029 ||
-    c.val == 0x202F || c.val == 0x205F || c.val == 0x3000
 
 /-- Whether `c` is a Unicode format character (general category Cf, Unicode 15.1: U+00AD,
 U+0600 to U+0605, U+061C, U+06DD, U+070F, U+0890, U+0891, U+08E2, U+180E, U+200B to U+200F, U+202A
@@ -410,97 +403,211 @@ def formatChar (c : Char) : Bool :=
     v == 0x110BD || v == 0x110CD || within 0x13430 0x1343F || within 0x1BCA0 0x1BCA3 ||
     within 0x1D173 0x1D17A || v == 0xE0001 || within 0xE0020 0xE007F
 
-/-- `text` with its inline Markdown and HTML markup removed, the words it renders: each HTML tag
-dropped whole, where a tag is a `<`, then any characters but `>` (a name, attributes, spaces, line
-breaks), then a `>` (`<b>`, `<b >`, `</em>`, `<span class="x">`, `<br/>`, an HTML comment without
-a `>` inside); each backslash before ASCII punctuation (a Markdown escape) dropped; then each `*`,
-`~` and backtick, and each `_` not between two ASCII letters or digits, dropped. A `_` between two
-ASCII letters or digits stays: it is never emphasis (CommonMark), and it joins a premise id
-(`P_loader`), so `**P_loader**`, `_P_loader_` and `P\_loader` each read as `P_loader`. A `<`
-without a later `>` stays. This reading hides what a dropped tag held (`<discharged>`), which
-renders literally in plain text and in a code span; the scans therefore also read the text as
-written (`scanReadings`). -/
-def withoutInlineMarkup (text : String) : String :=
-  -- `tag` holds, reversed, the characters from a `<` that no `>` has closed yet, that `<` included.
-  let (out, tag) := text.toList.foldl (init := (([] : List Char), (none : Option (List Char))))
-    fun (out, tag) c => match tag, c with
-      | none, '<' => (out, some ['<'])
-      | none, c => (c :: out, none)
-      | some _, '>' => (out, none)
-      | some held, c => (out, some (c :: held))
-  let untagged := ((tag.getD []) ++ out).reverse
-  let punctuation (c : Char) := 33 ≤ c.val && c.val ≤ 126 && !c.isAlphanum
-  let rec unescape : List Char → List Char
-    | '\\' :: c :: rest => if punctuation c then c :: unescape rest else '\\' :: unescape (c :: rest)
-    | c :: rest => c :: unescape rest
-    | [] => []
-  let rec plain (before : Option Char) : List Char → List Char
-    | c :: rest =>
-      let intraword := (before.map Char.isAlphanum == some true) && (rest.head?.map Char.isAlphanum == some true)
-      if c == '*' || c == '~' || c == '`' || (c == '_' && !intraword) then plain (some c) rest
-      else c :: plain (some c) rest
-    | [] => []
-  String.ofList (plain none (unescape untagged))
+/-- The names of the inline HTML tags the scans remove (`inlineTag`), lowercase. -/
+def inlineTagNames : List String :=
+  ["a", "b", "i", "u", "s", "em", "strong", "code", "span", "sup", "sub", "small", "mark", "kbd",
+    "del", "ins", "br"]
 
-/-- `text` normalized: format characters (`formatChar`) dropped, every run of word spaces
-(`wordSpace`) one ASCII space, ASCII letters lowercase. -/
-def scanNormal (text : String) : String :=
-  let (chars, _) := text.toList.foldl (init := (([] : List Char), false)) fun (acc, spaced) c =>
-    if formatChar c then (acc, spaced)
-    else if wordSpace c then (if spaced then (acc, true) else (' ' :: acc, true))
-    else (c.toLower :: acc, false)
-  String.ofList chars.reverse
+/-- How many characters of `chars`, the text after an inline tag's name, the rest of the tag takes,
+its closing `>` included: characters other than `<` and `>` up to a `>`, where a `"` or `'` after a
+`=` (with only ASCII whitespace between) opens a quoted attribute value that runs to the same quote
+character, inside which `<` and `>` are text. `none` when a `<` outside a value, or the end of the
+text, comes first: then there is no tag. `quote` is the open value's quote; `afterEquals` holds when
+only whitespace follows the last `=` outside a value. -/
+def tagRestLength (quote : Option Char) (afterEquals : Bool) : List Char → Option Nat
+  | [] => none
+  | c :: rest =>
+    let more : Option Nat := match quote with
+      | some q => if c == q then tagRestLength none false rest else tagRestLength (some q) false rest
+      | none =>
+        if c == '>' then some 0
+        else if c == '<' then none
+        else if afterEquals && (c == '"' || c == '\'') then tagRestLength (some c) false rest
+        else tagRestLength none (c == '=' || (afterEquals && c.isWhitespace)) rest
+    more.map (· + 1)
 
-/-- The two readings of `text` both scans match against (`textRefusals`, the premise-id scan and
-the status-word scan), each normalized (`scanNormal`): the text as written, so what a tag or code
-span shows literally (`<discharged>`) is read; and the text without its inline markup
-(`withoutInlineMarkup`, applied after format characters are dropped, so `P_` and `loader` around
-one read as one id), so markup cannot split a phrase or an id. A scan refuses text if either
-reading matches. -/
-def scanReadings (text : String) : List String :=
-  [scanNormal text, scanNormal (withoutInlineMarkup (String.ofList (text.toList.filter fun c => !formatChar c)))]
+/-- The inline HTML tag `chars`, the text after a `<`, starts, if any: its name and how many
+characters it takes, its `>` included. A tag is an optional `/`, a name of `inlineTagNames`
+(ASCII letters and digits, any case), then ASCII whitespace, `/` or `>`, then the rest
+`tagRestLength` takes (`<b>`, `<b >`, `</em>`, `<br/>`, `<span class="x">`,
+`<span title="x > y">`). Anything else is text: `a < b`, `->`, `<discharged>`, `<bold>`, an HTML
+comment. -/
+def inlineTag (chars : List Char) : Option (String × Nat) :=
+  let slash := if chars.head? == some '/' then 1 else 0
+  let name := (chars.drop slash).takeWhile Char.isAlphanum
+  let rest := chars.drop (slash + name.length)
+  let lower := String.ofList (name.map Char.toLower)
+  match rest with
+  | c :: _ =>
+    if inlineTagNames.contains lower && (c.isWhitespace || c == '/' || c == '>') then
+      (tagRestLength none false rest).map fun n => (lower, slash + name.length + n)
+    else none
+  | [] => none
+
+/-- `chars` with each inline HTML tag (`inlineTag`) removed, a `<br>` replaced by a space (it
+renders as a line break), every other tag by nothing (it renders as nothing); and the text of each
+removed tag, its `<` dropped (its name and attributes, `title="..."` included, which plain text and
+a code span print literally). A `<` that starts no tag stays. `text` and `tags` accumulate,
+reversed. -/
+def withoutTags (chars : List Char) (text : List Char := []) (tags : List (List Char) := []) :
+    List Char × List (List Char) :=
+  match chars with
+  | [] => (text.reverse, tags.reverse)
+  | '<' :: rest =>
+    match inlineTag rest with
+    | some (name, n) =>
+      withoutTags (rest.drop n) (if name == "br" then ' ' :: text else text) (rest.take n :: tags)
+    | none => withoutTags rest ('<' :: text) tags
+  | c :: rest => withoutTags rest (c :: text) tags
+termination_by chars.length
+decreasing_by all_goals simp only [List.length_cons, List.length_drop]; omega
+
+/-- The named character references the scans decode (`characterReference`): the five of HTML's
+markup (`&nbsp;`, `&amp;`, `&lt;`, `&gt;`, `&quot;`), and HTML's names for a character the scans
+would otherwise read differently once printed: the format characters (`formatChar`) `&shy;`,
+`&zwnj;`, `&zwj;`, `&lrm;`, `&rlm;`, `&ZeroWidthSpace;` and its four `&Negative...Space;`
+aliases, `&NoBreak;`, `&af;`, `&ApplyFunction;`, `&it;`, `&InvisibleTimes;`, `&ic;`,
+`&InvisibleComma;`, and the underscore `&lowbar;` and `&UnderBar;`. Names are case-sensitive, as in
+HTML. -/
+def namedCharacters : List (String × Char) :=
+  [("nbsp", ' '), ("amp", '&'), ("lt", '<'), ("gt", '>'), ("quot", '"'), ("shy", '­'),
+    ("zwnj", '‌'), ("zwj", '‍'), ("lrm", '‎'), ("rlm", '‏'),
+    ("ZeroWidthSpace", '​'), ("NegativeVeryThinSpace", '​'),
+    ("NegativeThinSpace", '​'), ("NegativeMediumSpace", '​'),
+    ("NegativeThickSpace", '​'), ("NoBreak", '⁠'), ("af", '⁡'),
+    ("ApplyFunction", '⁡'), ("it", '⁢'), ("InvisibleTimes", '⁢'), ("ic", '⁣'),
+    ("InvisibleComma", '⁣'), ("lowbar", '_'), ("UnderBar", '_')]
+
+/-- The character reference `chars`, the text after a `&`, starts, if any: the character it prints
+and how many characters it takes, its `;` included. A decimal reference is `#`, one to seven
+digits, `;`; a hexadecimal one is `#x` or `#X`, one to six hexadecimal digits, `;` (CommonMark's
+limits); either prints U+FFFD when its number is 0, a surrogate or beyond U+10FFFF. A named one is
+a name of `namedCharacters` and `;`. Anything else, an unknown name or a name without `;`, is text. -/
+def characterReference (chars : List Char) : Option (Char × Nat) :=
+  let digit (base : Nat) (c : Char) : Option Nat :=
+    if c.isDigit then some (c.toNat - '0'.toNat)
+    else if base == 16 && 'a' ≤ c.toLower && c.toLower ≤ 'f' then some (c.toLower.toNat - 'a'.toNat + 10)
+    else none
+  let number (base most taken : Nat) (rest : List Char) : Option (Char × Nat) :=
+    let digits := rest.takeWhile fun c => (digit base c).isSome
+    if digits.isEmpty || digits.length > most || rest[digits.length]? != some ';' then none
+    else
+      let n := digits.foldl (fun acc c => acc * base + (digit base c).getD 0) 0
+      some (if n != 0 && n.isValidChar then Char.ofNat n else '�', taken + digits.length + 1)
+  match chars with
+  | '#' :: 'x' :: rest | '#' :: 'X' :: rest => number 16 6 2 rest
+  | '#' :: rest => number 10 7 1 rest
+  | _ =>
+    let name := chars.takeWhile Char.isAlphanum
+    if chars[name.length]? != some ';' then none
+    else (namedCharacters.lookup (String.ofList name)).map fun c => (c, name.length + 1)
+
+/-- `chars` with each character reference (`characterReference`) replaced by the character it
+prints, decoded once (`&amp;lt;` prints `&lt;`). `out` accumulates, reversed. -/
+def decodeReferences (chars : List Char) (out : List Char := []) : List Char :=
+  match chars with
+  | [] => out.reverse
+  | '&' :: rest =>
+    match characterReference rest with
+    | some (c, n) => decodeReferences (rest.drop n) (c :: out)
+    | none => decodeReferences rest ('&' :: out)
+  | c :: rest => decodeReferences rest (c :: out)
+termination_by chars.length
+decreasing_by all_goals simp only [List.length_cons, List.length_drop]; omega
+
+/-- Whether the scans drop `c` as Markdown inline markup: `*`, `~`, a backtick or a backslash
+(emphasis, strikethrough, a code span, an escape). -/
+def markdownMarker (c : Char) : Bool :=
+  c == '*' || c == '~' || c == '`' || c == '\\'
+
+/-- The texts the scans read in `text`, the one function both scans of both gates apply
+(`statusRefusals`, `idRefusals`): first `text` with its inline HTML tags removed (`withoutTags`),
+then the text of each removed tag. In each, character references are decoded (`decodeReferences`),
+then format characters (`formatChar`) and Markdown markers (`markdownMarker`) dropped. So
+`dis**charged**`, `dis<b>charged</b>`, `dis&shy;charged` and `**P_**loader` read as the words they
+print, a tag's attributes are read on their own, and a `<` that starts no tag (`a < b`, `x -> y`,
+`<discharged>`) is text. -/
+def scanTexts (text : String) : List (List Char) :=
+  let (untagged, tags) := withoutTags text.toList
+  (untagged :: tags).map fun chars =>
+    (decodeReferences chars).filter fun c => !formatChar c && !markdownMarker c
+
+/-- The words of `chars` (a text of `scanTexts`): its maximal runs of ASCII letters and digits,
+each also split before an uppercase letter that follows a lowercase letter or a digit
+(`loaderRetired` is `loader`, `retired`), ASCII letters lowercase. Every other character separates
+words: a space of any kind, punctuation, Markdown's `_`, `[`, `](` and `)`, a non-ASCII
+character. -/
+def scanWords (chars : List Char) : List String :=
+  let push (word : List Char) (words : List String) :=
+    if word.isEmpty then words else String.ofList word.reverse :: words
+  let (words, word, _) := chars.foldl (init := (([] : List String), ([] : List Char), (none : Option Char)))
+    fun (words, word, last) c =>
+      if c.isAlphanum then
+        if c.isUpper && (last.map fun l => l.isLower || l.isDigit) == some true then
+          (push word words, [c.toLower], some c)
+        else (words, c.toLower :: word, some c)
+      else (push word words, [], none)
+  (push word words).reverse
+
+/-- Whether `words` holds `phrase` (lowercase words): its words as consecutive words, the last as a
+prefix (a stem: `discharg` holds in `discharged`), the others equal. -/
+def holdsPhrase (phrase : List String) : List String → Bool
+  | [] => false
+  | word :: rest => startsAt phrase (word :: rest) || holdsPhrase phrase rest
+where
+  startsAt : List String → List String → Bool
+    | [stem], word :: _ => word.startsWith stem
+    | first :: more, word :: rest => word == first && startsAt more rest
+    | _, _ => false
+
+/-- The identifiers of `chars` (a text of `scanTexts`): its maximal runs of ASCII letters, digits
+and `_`, ASCII letters lowercase. -/
+def scanIdentifiers (chars : List Char) : List String :=
+  let identifier (c : Char) := c.isAlphanum || c == '_'
+  let push (run : List Char) (runs : List String) :=
+    if run.isEmpty then runs else String.ofList run.reverse :: runs
+  let (runs, run) := chars.foldl (init := (([] : List String), ([] : List Char))) fun (runs, run) c =>
+    if identifier c then (runs, c.toLower :: run) else (push run runs, [])
+  (push run runs).reverse
 
 /-- Every id the catalog defines: the active premises, the stage discharges and the retired ids. -/
 def catalogIds : List String :=
   all.map (·.id) ++ discharges.map (·.id) ++ retiredIds
 
-/-- Whether the normalized text `normal` (a reading, `scanReadings`) contains a literal premise id: `p_` (a
-case-folded `P_`) followed by a letter or digit, where the `p` starts an identifier or a component
-of a dotted name (it does not follow a letter, a digit or `_`). -/
-def literalPremiseId (normal : String) : Bool :=
-  let identifier (c : Char) := c.isAlphanum || c == '_'
-  let rec go : List Char → Bool
-    | before :: 'p' :: '_' :: after :: rest =>
-      (!identifier before && after.isAlphanum) || go ('p' :: '_' :: after :: rest)
-    | _ :: rest => go rest
-    | [] => false
-  go (' ' :: normal.toList)
+/-- Whether the identifier `identifier` (lowercase, `scanIdentifiers`) is a literal premise id:
+after its leading `_`s (emphasis, `_P_loader_`), `p_` and a letter or digit. A dotted name's
+components are identifiers of their own (`Concrete.Premises.P_loader`). -/
+def literalPremiseId (identifier : String) : Bool :=
+  match identifier.toList.dropWhile (· == '_') with
+  | 'p' :: '_' :: c :: _ => c.isAlphanum
+  | _ => false
 
-/-- The status words (`statusWords`) either reading of the text `text` (`scanReadings`) contains:
-one reason for each. -/
+/-- The status words (`statusWords`) the words (`scanWords`) of a text of `text` (`scanTexts`)
+hold (`holdsPhrase`): one reason for each. -/
 def statusRefusals (text : String) : List String :=
-  let readings := scanReadings text
-  (statusWords.filter fun word => readings.any fun normal => (normal.splitOn word).length > 1).map
-    fun word => s!"status word {repr word}"
+  let texts := (scanTexts text).map scanWords
+  (statusWords.filter fun phrase => texts.any (holdsPhrase (phrase.splitOn " "))).map
+    fun phrase => s!"status word {repr phrase}"
 
-/-- The premise ids either reading of the text `text` (`scanReadings`) contains: one reason if one
-contains a literal premise id (`literalPremiseId`), then one for each catalog id (`catalogIds`,
-normalized by `scanNormal`) one contains. -/
+/-- The premise ids the identifiers (`scanIdentifiers`) of the texts of `text` (`scanTexts`)
+contain: one reason if one is a literal premise id (`literalPremiseId`), then one for each catalog
+id (`catalogIds`, ASCII letters lowercase) one contains. -/
 def idRefusals (text : String) : List String :=
-  let readings := scanReadings text
-  (if readings.any literalPremiseId then ["a literal premise id"] else []) ++
-    (catalogIds.filter fun id => readings.any fun normal => (normal.splitOn (scanNormal id)).length > 1).map
+  let identifiers := (scanTexts text).flatMap scanIdentifiers
+  (if identifiers.any literalPremiseId then ["a literal premise id"] else []) ++
+    (catalogIds.filter fun id => identifiers.any fun i => (i.splitOn id.toLower).length > 1).map
       fun id => s!"catalog id {id}"
 
 /-- Why the text `text` is refused: its status words (`statusRefusals`), then its premise ids
-(`idRefusals`), each matched against both readings (`scanReadings`). Empty when `text` may be printed outside
-the lines the gates compute. -/
+(`idRefusals`), both read through `scanTexts`. Empty when `text` may be printed outside the lines
+the gates compute. -/
 def textRefusals (text : String) : List String :=
   statusRefusals text ++ idRefusals text
 
 /-- The source boundary of catalog and report prose, the one function both gates apply: why `prose`
 is refused. Each status word and each premise id (`textRefusals`) in what it renders
-as (`Prose.render`, so a word or an id split across parts, or inside a declaration's name, is found),
+as (`Prose.render`, so a word or an id split across parts, or a word of a declaration's name
+(`scanWords`: `loaderRetired` holds `retired`), is found),
 and each declaration it names (`Prose.decls`) that `declared` (the environment's `contains`) does
 not hold. Empty when `prose` may be printed. -/
 def Prose.refusals (declared : Lean.Name → Bool) (prose : Prose) : List String :=

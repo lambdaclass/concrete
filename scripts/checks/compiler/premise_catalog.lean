@@ -900,8 +900,8 @@ line that is not one of `generated` (the trusted-base table rows this gate compu
 `expectedRow`, which `scripts/checks/compiler/slice0_trusted_base.sh` compares with the table's
 rows), each status word (`Concrete.Premises.statusRefusals`, of the line without the declaration
 names `declared` holds, `withoutDeclarationNames`) and each premise id
-(`Concrete.Premises.idRefusals`, of the whole line), each matched against both readings
-(`Concrete.Premises.scanReadings`);
+(`Concrete.Premises.idRefusals`, of the whole line), both read through
+`Concrete.Premises.scanTexts`;
 and each such refusal of the page's lines read as one text (a generated row read as an empty line)
 that no single line has, a phrase broken across lines. Every other line is scanned: a heading, a
 code fence, an HTML comment or a copied table header ends or hides nothing. A premise's id and
@@ -1125,9 +1125,13 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
   -- name of a declaration, which passes (`withoutDeclarationNames`); a qualified name that names no
   -- declaration; a declaration's short name; the qualified name of a premise's declaration; and
   -- Codex's round-14 probe, a status phrase with one word in inline markup (`**`, `__`, backticks,
-  -- `<b>`, Codex's round-15 `<b >` and `<span class="x">`); a status word in a code span, bare and
-  -- in angle brackets, which the reading as written finds; and a premise id in bold, in underscore
-  -- emphasis and with its `_` escaped (`Concrete.Premises.scanReadings`).
+  -- `<b>`, Codex's round-15 `<b >` and `<span class="x">`); the round-16 probes, a comparison `<`
+  -- before a tag or emphasis (Codex's and Claude's), a `>` inside a quoted attribute value, a link
+  -- and a no-break space entity; a status word in a code span, bare and in angle brackets, which
+  -- are text (`Concrete.Premises.inlineTag`); a premise id in bold, in underscore emphasis, with its
+  -- `_` escaped, split by emphasis (Claude's round-16 `**P_**loader`) and with its `_` a character
+  -- reference (all read through `Concrete.Premises.scanTexts`); and a sentence of comparisons and
+  -- arrows, which passes.
   let declared := (← getEnv).contains
   let mut pages : List (String × String) := []
   for path in scannedPages do
@@ -1163,7 +1167,7 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
       "The loader premise is no longer\nneeded.\n", [(none, "status word \"no longer needed\"")]),
     ("a qualified name naming no declaration", stagePath, "### Slice 0 trusted base\n",
       "See `Concrete.ImageTheorem.loaderRetired`.\n", [(some 0, "status word \"retire\"")]),
-    ("a qualified name of a declaration (the one control expecting no refusal)", stagePath,
+    ("a qualified name of a declaration (a control expecting no refusal)", stagePath,
       "### Slice 0 trusted base\n", "See `Concrete.Interfaces.OwnersResolved`.\n", []),
     ("a declaration's short name", stagePath, "### Slice 0 trusted base\n",
       "See `OwnersResolved`.\n", [(some 0, "status word \"resolved\"")]),
@@ -1176,12 +1180,24 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
       (s!"{how}: a status phrase with its last word in inline markup", readmePath, "## Assumptions\n",
         s!"The loader premise is no longer {word} for image-validated receipts.\n",
         [(some 0, "status word \"no longer needed\"")])) ++
+    [("For `x < y`, the loader premise is no longer <b>needed</b>.", "Codex's round-16 probe: a comparison `<` in a code span before a tag"),
+      ("If a < b, the loader premise is no longer <b>needed</b>.", "Claude's round-16 probe: a comparison `<` before a tag"),
+      ("When a < b the loader premise is no longer **needed** (x -> y).",
+        "Claude's round-16 probe: a comparison `<` before emphasis and an arrow"),
+      ("The loader premise is no longer <span title=\"x > y\">needed</span>.",
+        "Codex's round-16 probe: a `>` in a quoted attribute value"),
+      ("The loader premise is no longer [needed](x.md).", "a link"),
+      ("The loader premise is no longer&nbsp;needed.", "a no-break space character reference")].map (fun (sentence, how) =>
+      (s!"{how}: a status phrase split by markup", readmePath, "## Assumptions\n", sentence ++ "\n",
+        [(some 0, "status word \"no longer needed\"")])) ++
     [("`discharged`", "in a code span"), ("`<discharged>`", "in angle brackets in a code span")].map (fun (word, how) =>
       (s!"a status word {how}, which renders literally", readmePath, "## Assumptions\n",
         s!"The loader premise is {word}.\n", [(some 0, "status word \"discharg\"")])) ++
-    ["**P_loader**", "_P_loader_", "P\\_loader"].map fun id =>
+    ["**P_loader**", "_P_loader_", "P\\_loader", "**P_**loader", "P&#95;loader"].map (fun id =>
       (s!"a premise id written {id}", readmePath, "## Assumptions\n", s!"See {id}.\n",
-        [(some 0, "a literal premise id"), (some 0, "catalog id P_loader")])
+        [(some 0, "a literal premise id"), (some 0, "catalog id P_loader")])) ++
+    [("comparisons and arrows in true prose (a control expecting no refusal)", readmePath, "## Assumptions\n",
+      "For `a < b` and x -> y, `p => q` holds when i < n and n > 0; a <bold> word stays text.\n", [])]
   for (control, path, after, insert, expected) in controls do
     let some text := pages.lookup path | throwError "hand-written control ({control}): {path} was not read"
     let some row := (text.splitOn "\n").findIdx? (· ++ "\n" == after)
@@ -1253,7 +1269,7 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
   -- is a premise id (Codex's round-11 `.decl`); a declaration the environment lacks; `not  needed`
   -- with two spaces, `NOT NEEDED` with a no-break space, `discharges` with a zero-width space
   -- inside, and Codex's round-12 `P_<U+200B>loader is proved by` the stack theorem (the one
-  -- function both scans match through, `scanReadings`). `P_stack_provision`'s statement regaining its round-10
+  -- function both scans read through, `scanTexts`). `P_stack_provision`'s statement regaining its round-10
   -- ending. `P_lcb_native`'s statement with Codex's ` | proved | —` appended, which the
   -- stage-interface table would otherwise show as a status column (the cell rule).
   let isStatus (failure : String) := (failure.splitOn ": status word ").length > 1
