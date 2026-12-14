@@ -9995,6 +9995,8 @@ Concrete.NativeImage.ReturnCheck.reachIn._sparseCasesOn_2.else_eq	propext
 Concrete.NativeImage.ReturnCheck.returnCheck.eq_1	Classical.choice Quot.sound propext
 Concrete.NativeImage.ReturnCheck.returnCheck_checked	Classical.choice Quot.sound propext
 Concrete.NativeImage.ReturnCheck.returnCheck_sound	Classical.choice Quot.sound propext
+Concrete.NativeImage.ReturnCheck.tableCheckWith.eq_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.ReturnCheck.tableCheck_of	Classical.choice Quot.sound propext
 Concrete.NativeImage.ReturnCheck.tableCheck_sound	Classical.choice Quot.sound propext
 Concrete.NativeImage.RuntimeTable.brace_not_mem	Classical.choice Quot.sound propext	+2 simp auxiliaries
 Concrete.NativeImage.RuntimeTable.byteArray_toList	Quot.sound propext
@@ -17879,6 +17881,8 @@ _private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.deman
 _private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.demand.match_1.eq_2	
 _private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.exitOk.match_1.eq_1	propext
 _private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.exitOk.match_1.eq_2	propext
+_private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.follow.match_1.eq_1	
+_private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.follow.match_1.eq_2	
 _private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.instReprEnding.repr.match_1.eq_1	
 _private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.instReprEnding.repr.match_1.eq_2	
 _private.Concrete.NativeImage.Arm64Check.0.Concrete.NativeImage.Arm64Check.walk.match_1.eq_1	
@@ -18382,8 +18386,6 @@ _private.Concrete.NativeImage.ReturnCheck.0.Concrete.NativeImage.Arm64Check.foll
 _private.Concrete.NativeImage.ReturnCheck.0.Concrete.NativeImage.Arm64Check.follow.match_1.eq_2	
 _private.Concrete.NativeImage.ReturnCheck.0.Concrete.NativeImage.Arm64Check.walk.match_3.eq_1	propext
 _private.Concrete.NativeImage.ReturnCheck.0.Concrete.NativeImage.Arm64Check.walk.match_3.eq_2	propext
-_private.Concrete.NativeImage.ReturnCheck.0.Concrete.NativeImage.Arm64Check.walk.match_6.eq_1	
-_private.Concrete.NativeImage.ReturnCheck.0.Concrete.NativeImage.Arm64Check.walk.match_6.eq_2	
 _private.Concrete.NativeImage.ReturnCheck.0.Concrete.NativeImage.Arm64Claim.callSiteWith.match_1.eq_1	propext
 _private.Concrete.NativeImage.ReturnCheck.0.Concrete.NativeImage.Arm64Claim.callSiteWith.match_1.eq_2	propext
 _private.Concrete.NativeImage.ReturnCheck.0.Concrete.NativeImage.ReturnCheck.reachCheck.match_1.eq_1	propext

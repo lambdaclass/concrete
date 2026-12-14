@@ -740,4 +740,9 @@ theorem siteObligation_vacuous {output : LCBInput (Premises.RegistryLCBProfile p
 
 end ReturnWords
 
+/-! Equation owner lines (import fidelity, `scripts/checks/compiler/import_fidelity.sh`). -/
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Claim.callSiteIn._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Claim.callSiteWith._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Claim.tableLines.eq_1
+
 end Concrete.NativeImage.Arm64Claim

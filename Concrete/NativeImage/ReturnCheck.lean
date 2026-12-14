@@ -79,6 +79,15 @@ def tableCheckWith (runtimeInput : ByteArray) (len : Nat) (get : Nat → Option 
     | none => false
   | none => false
 
+/-- **The table check accepts** a linked table whose lines are the UTF-8 text `diagnostics` that the
+runtime input renders. -/
+theorem tableCheck_of {runtimeInput : ByteArray} {len : Nat} {get : Nat → Option UInt8}
+    {lines : List (List UInt8)} {diagnostics : List String} (linked : linkedTableWith len get = some lines)
+    (texts : lines.mapM lineText = some diagnostics)
+    (rendered : runtimeInput = (qbeDiagnostics diagnostics).toUTF8) :
+    tableCheckWith runtimeInput len get = true := by
+  simp only [tableCheckWith, linked, texts, rendered, decide_true]
+
 /-- A linked table has a call site: `linkedTable` starts from it. -/
 theorem callSite_of_linkedTable {len : Nat} {get : Nat → Option UInt8} {lines : List (List UInt8)}
     (h : linkedTableWith len get = some lines) : ∃ body ret, callSiteWith len get = some (body, ret) := by

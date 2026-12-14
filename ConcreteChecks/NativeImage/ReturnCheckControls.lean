@@ -146,8 +146,7 @@ theorem answer_returnCheck :
       returnCheck (c.output : Interfaces.LCBInput lcbProfile).runtimeInput aarch64Linux_answer_lcb = true := by
   obtain ⟨c, ran, input⟩ := answerRun_input
   refine ⟨c, ran, ?_⟩
-  simp only [returnCheck, tableCheckWith, answerLcb_table, answerLcb_reached, input, List.mapM_nil,
-    Option.pure_def, decide_true, Bool.and_self]
+  simp only [returnCheck, tableCheck_of answerLcb_table rfl input, answerLcb_reached, Bool.and_self]
 
 /-- **The `trap` LCB image passes the O-IW check against its registered output.** -/
 theorem trap_returnCheck :
@@ -155,8 +154,8 @@ theorem trap_returnCheck :
       returnCheck (c.output : Interfaces.LCBInput lcbProfile).runtimeInput aarch64Linux_trap_lcb = true := by
   obtain ⟨c, ran, input⟩ := trapRun_input
   refine ⟨c, ran, ?_⟩
-  simp only [returnCheck, tableCheckWith, trapLcb_table, trap_lineTexts, trapLcb_reached, input,
-    decide_true, Bool.and_self]
+  simp only [returnCheck, tableCheck_of trapLcb_table trap_lineTexts input, trapLcb_reached,
+    Bool.and_self]
 
 /-- **What the check gives for the `answer` image**: the table linked into it is the one the
 registered output's runtime input renders, and its call site is reached under the registered
@@ -191,8 +190,8 @@ image's linked table the one the runtime input renders, which the image's own li
 The kernel evaluates no rendering here. -/
 
 /-- The `trap` source's table is not empty. -/
-theorem trap_tableLines_ne : tableLines trapDiagnostics ≠ [] := by
-  simp [tableLines, trapDiagnostics]
+theorem trap_tableLines_ne : tableLines trapDiagnostics ≠ [] :=
+  List.cons_ne_nil _ _
 
 /-- **The `answer` image is refused against the `trap` source's registered runtime input**, at the
 table: its reach check accepts it (`answerLcb_reached`). -/
