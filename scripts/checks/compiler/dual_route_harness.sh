@@ -252,13 +252,14 @@ run_and_check_stage() {
 
 # Public CLI checked route for source_answer from the selected manifest's project root.
 cli_answer="$work/cli/answer"
-# native_trace_check: the published native traces of the CLI's answer build against their
-# inventories (native_trace_check.lean), its status read only as the answer it reported.
+# native_trace_check [DIR SOURCE]: a published build directory (default: the CLI's answer build)
+# against the build of SOURCE (default: the answer's source): its inventories, the files on disk
+# and its traces (native_trace_check.lean), its status read only as the answer it reported.
 native_trace_check() {
   bounded_tool -c bounded_answer_class dual:native-trace-check \
     dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake env bash -c \
     'cd "$1" && shift && exec lean --run "$@"' _ "$answer_root" \
-    "$root/scripts/checks/compiler/native_trace_check.lean" "$cli_answer" "$answer_rel"
+    "$root/scripts/checks/compiler/native_trace_check.lean" "${1:-$cli_answer}" "${2:-$answer_rel}"
 }
 mkdir -p "$work/cli"
 # The public CLI's build is classed as the gates class it (cli_class): its refusal is a failed
@@ -305,6 +306,29 @@ if (cd -- "$answer_root" &&
     dual_route_show "native trace check with an absent policy" "$work/cli/trace-exception.out"
     no "native trace check: an unreadable policy file gave status $trace_rc, not a tool failure"
   fi
+  # The trace check binds the directory to the files on disk and to the source it is given (both
+  # accepted on 1ccd0d32): a copy of the answer build with one executable replaced, and the answer
+  # build checked against another program's source, are each the check's failed verdict (answer 1).
+  cp -R -- "$cli_answer" "$work/cli/tampered"
+  printf '#!/bin/sh\nexit 77\n' >"$work/cli/tampered/llvm.exe"
+  other_rel="$(dirname -- "$answer_rel")/bindings.con"
+  for trace_control in tampered other-source; do
+    trace_rc=0
+    (
+      BOUNDED_GATE_LOG="$work/cli/trace-$trace_control.log"
+      : >"$BOUNDED_GATE_LOG"
+      case "$trace_control" in
+        tampered) native_trace_check "$work/cli/tampered" "$answer_rel" ;;
+        other-source) native_trace_check "$cli_answer" "$other_rel" ;;
+      esac
+    ) >"$work/cli/trace-$trace_control.out" 2>&1 || trace_rc=$?
+    if [ "$trace_rc" = 1 ]; then
+      ok "native trace check: refuses the $trace_control directory"
+    else
+      dual_route_show "native trace check, $trace_control" "$work/cli/trace-$trace_control.out"
+      no "native trace check: the $trace_control directory gave status $trace_rc, not a failed check"
+    fi
+  done
   # The observer records only a run of an executable it started: an absent one never ran, a tool
   # failure (exit 3 and the observer's `tool-failed` record, here in a log of the control's own)
   # that leaves no observation for a judge to compare.
@@ -1073,9 +1097,13 @@ CONCRETE_DUAL_ROUTE_CLI="$mut_cli" \
   nested_harness "$DUAL_ROUTE_NATIVE_SECS" \
   bash "$root/scripts/checks/compiler/dual_route_harness.sh" \
   >"$mut_cli_dir/harness.stdout" 2>"$mut_cli_dir/harness.stderr" || mut_rc=$?
+# The native trace check binds the published directory to the files the given source produces, so
+# it refuses this publication too (its component.ll is the unchecked one); the CLI's run lines are
+# then not reported, and the verify-checked diagnostics below must still each name the difference.
 if [ "$mut_rc" -ne 0 ] &&
-    has_match -F "ok   CLI checked answer [llvm]: normal exit $answer_expect_status" <"$mut_cli_dir/harness.stdout" &&
-    has_match -F "ok   CLI checked answer [lcb]: normal exit $answer_expect_status" <"$mut_cli_dir/harness.stdout" &&
+    has_match -F 'FAIL CLI checked answer: published native traces failed validation' <"$mut_cli_dir/harness.stdout" &&
+    has_match -F 'check failed: component.ll is not the file the given source produces' <"$mut_cli_dir/harness.stderr" &&
+    ! has_match -F 'published inventory or runtime receipt check failed' <"$mut_cli_dir/harness.stdout" &&
     has_match -F 'ok   CLI checked two-site-first: refused with CORE-CHECK (exit 1, no output)' <"$mut_cli_dir/harness.stdout" &&
     has_match -F 'ok   CLI checked two-site-second: refused with CORE-CHECK (exit 1, no output)' <"$mut_cli_dir/harness.stdout" &&
     has_match -F 'FAIL CLI checked publication or stage discharge verification failed' <"$mut_cli_dir/harness.stdout" &&
@@ -1083,7 +1111,7 @@ if [ "$mut_rc" -ne 0 ] &&
     has_match -F 'verify-checked: published launcher.ll has 1 trap site(s), expected 0' <"$mut_cli_dir/harness.stderr" &&
     has_match -F 'verify-checked: published lcb_rt.ssa has 1 trap site(s), expected 0' <"$mut_cli_dir/harness.stderr" &&
     has_match -F 'verify-checked: published lcb_body.s differs from independently emitted checked LCB body' <"$mut_cli_dir/harness.stderr"; then
-  ok "checked-publication control (unchecked lowering behind checked admission): full harness fails on both LLVM and LCB despite passing admission, inventory checks, and exit $answer_expect_status"
+  ok "checked-publication control (unchecked lowering behind checked admission): full harness fails on both LLVM and LCB despite passing admission and inventory checks (native trace check and verify-checked)"
 else
   cat "$mut_cli_dir/harness.stdout" >&2 || true
   cat "$mut_cli_dir/harness.stderr" >&2 || true

@@ -987,7 +987,8 @@ INIT_ATTRIBUTE = re.compile(
 # to their consumers.
 PACKAGE_IMPORTS = {
     "nix/NativePolicy.lean": {"PolicyPlatform"},
-    "nix/PackageMain.lean": {"NativePolicy", "PolicyAnchor", "PackageVersion"},
+    "nix/PackageCli.lean": {"NativePolicy", "PolicyAnchor", "PackageVersion"},
+    "nix/PackageMain.lean": {"PackageCli"},
 }
 
 

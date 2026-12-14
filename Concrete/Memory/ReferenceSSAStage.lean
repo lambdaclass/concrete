@@ -42,7 +42,7 @@ theorem buildSSA_validated {slice : Slice} {profile : Profile}
             simp only [lowered, Except.mapError, bind, Except.bind] at ran
             split at ran
             · cases checked : SSARenamingCheck.checkProducerRenaming memory
-                  (Register.candidate memory functions) with
+                  (Register.candidate memory functions) rfl with
               | ok result => simp [checked, pure, Except.pure] at ran
               | error reason =>
                 simp [checked] at ran

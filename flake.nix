@@ -190,6 +190,22 @@
           } // gatesMarker);
 
           # `nix develop .#provers` — adds the independent second kernels.
+        } // pkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
+          # `nix develop .#rootcheck` — the five checkers of slice 0's final roots (R-0762,
+          # scripts/proofs/final_roots.lean): leanchecker and `lake comparator` from the pinned
+          # release, lean4lean, con-leche and nanoda from nix/checkers.nix, bubblewrap for the
+          # comparator's sandbox and GNU time for each run's peak RSS. Linux only: the comparator
+          # sandboxes with Linux namespaces.
+          rootcheck =
+            let checkers = import ./nix/checkers.nix { inherit pkgs; lean = leanRelease; };
+            in pkgs.mkShell ({
+              packages = [ leanRelease ] ++ gatesUserland;
+              CONCRETE_LEAN4LEAN = "${checkers.lean4lean}";
+              CONCRETE_CONLECHE = "${checkers.con-leche}";
+              CONCRETE_NANODA = "${checkers.nanoda}";
+              COMPARATOR_BWRAP = "${pkgs.bubblewrap}/bin/bwrap";
+              CONCRETE_GNU_TIME = "${pkgs.time}/bin/time";
+            } // gatesMarker);
         });
     };
 }

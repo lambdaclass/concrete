@@ -14,6 +14,72 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
+<a id="decided-2026-12-11-image-stack-demand"></a>
+## Decided 2026-12-11 — An image's stack demand is the window its checker proves
+
+Source: coordinator ruling (a default the owner may revise, not an owner decision) on blocking
+findings 1 and 2 of Codex's and agy's reviews of R-0754 milestone 2 round 3, in the round-4 brief;
+applied by the round-4 writer.
+
+Context: round 3 stated `ImageStackAdequate` with a stack demand the witness chose, so a zero demand
+satisfied it for every aarch64-linux image, and the image-validated receipt transport concluded
+readiness at the profile's whole budget (8 MiB), which no launch under the Linux model provides,
+so its native guarantees applied to no launch.
+
+1. The stack demand of an image is the window its certificate proves, determined by the target's
+   checker from the exact image bytes, never a number a claim's witness chooses and never the
+   profile's budget. For aarch64-linux it is `Arm64Check.stackDemand`, an executable function of
+   the bytes: the window of the certificate the checker computes from them
+   (`Arm64Check.certificateOf`: one walk of the reference run to the first ending it reaches), when
+   `Arm64Check.check` accepts that certificate, and none otherwise (`Arm64Check.demand_spec`).
+   Round 4 specified it as the least accepted window, chosen classically; round 5 replaced that by
+   the computed window, which the kernel evaluates on each image (coordinator, round-5 brief item
+   1). That the computed window is the least `check` accepts is not proved. The target reference
+   carries it (`ImageTheorem.TargetReference.stackDemand`).
+2. Readiness requires the launch to provide that demand below the final stack pointer
+   (`ImageTheorem.LaunchReady`, `ImageTheorem.RunReady`); the part the binary cannot determine is
+   the residual environment premise `P_stack_provision`. This applies everywhere readiness is used:
+   the standalone image claim (`Certificate.ImageClaim.proposition`), the image premises
+   (`ImageTheorem.ImagePremises`) and the image-transport statement
+   (`Premises.SourceImageObservations`) a validated receipt concludes.
+3. The profile's budget (`[policy] max-stack-bytes`, or the 8 MiB default) is a separate check:
+   demand ≤ budget, in `ImageStackAdequate` and in the image claim.
+4. `ImageStackAdequate` (catalog premise `P_image_stack`) is stated at that demand, so a starved
+   admitted launch makes it false for an image that needs stack, and a policy that provisions no
+   stack cannot satisfy it: `ConcreteChecks.NativeImage.ImageClaims` proves both
+   (`starved_stackInadequate`, `zeroProvisioning_stackInadequate`) beside the positive
+   `provisioned_stackAdequate`.
+
+<a id="decided-2026-12-11-image-process-spec-and-stack-provision"></a>
+## Decided 2026-12-11 — The aarch64-linux process specification, and Linux's stack provisioning
+
+Source: coordinator rulings (a default the owner may revise, not an owner decision), recorded in
+the coordination plan's "2026-12-11 design rulings" on the round-1 reviews of R-0754 milestone 2
+(Claude and Codex for A, agy preferring the decoded machine; a synthesis of both reviewers' answers
+for B), under the owner's rule that Claude and one agreeing reviewer record a ruling.
+
+A. **Step 5 binds the checker to a separate process specification.** The registered
+   `nativeReference .aarch64Linux` gets a small process specification of its own: an exact-byte
+   loading relation, the initial state, and the observable Linux behaviour, written independently
+   of the checker's ELF reader and decoder, reusing only the vendored ISA step relation. A
+   kernel-proved link shows that every process execution in scope is covered by the decoded
+   execution (observable prefixes, faults, maximal runs, progress). The process specification is
+   not defined as the decoded machine, so the image-decoding premises are discharged by that link,
+   not by reflexivity. The specification's fidelity to the real operating system is a named
+   residual premise of its own, distinct from `P_isa` (the machine model) and accounted for beside
+   `P_loader`. The source observation the claim compares with comes from the registered evaluator,
+   not fixture values, and `RunReady` is inhabited for each witness.
+B. **`StackRoom` is derived from a faithful model of Linux's stack provisioning.** `LinuxEntry`
+   models the initial stack as Linux builds it (`bprm_stack_limits`, `setup_arg_pages`'
+   `stack_expand` clamped by `RLIMIT_STACK`, `create_elf_tables`' final stack pointer and its
+   growth of the mapping): the stack mapping's bottom is fixed by the launch, not a free input.
+   The stack room the checked run needs is derived where the launch provides it. What the image
+   cannot determine, whether the stack rlimit and the argument sizes leave the certificate's window
+   below the entry stack pointer, is the residual environment premise `P_stack_provision` in the
+   premise catalog, never folded into the proved-stack claim. A negative control exhibits an
+   admissible launch whose stack mapping starts at the stack pointer and whose first store below
+   it faults.
+
 <a id="decided-2026-12-11-slice1-manifest-and-suite"></a>
 ## Decided 2026-12-11 — Slice 1's `[policy]` keys, schema growth under 0.1 and the conformance suite format
 
@@ -872,6 +938,32 @@ under the 2026-12-06 stack-budget amendment:
    `concrete_rt_write_all`, and external-call entry depths, and turn on post-link enforcement and
    the final-image refusal stage.
 
+<a id="interim-2026-12-11-stack-budget"></a>
+#### Interim coordinator ruling (2026-12-11): fail closed on an explicit budget
+
+The 2026-12-11 slice-0 audit (finding B5) found that a manifest setting `[policy] max-stack-bytes`
+built and published with no diagnostic: the 2026-12-09 ruling forbids accepting or refusing a build
+on the stack bound, but it did not suspend item 3 of the amendment above ("an unknown or
+over-budget bound is a post-link policy refusal (exit 1)"). Until the final-image bound is computed
+(R-0754 decoder, separate branch):
+
+1. **Refuse an explicit budget.** `concrete build` refuses a build whose manifest sets
+   `[policy] max-stack-bytes`, whatever its value, with the stack-policy refusal
+   (`Refusal.stackBudget backend none limit detail`: code `POLICY`, exit 1, rule
+   `ConcreteSpec.Project.ClauseAccepted@1`) and the bound reported as not established
+   (`Driver.stackPolicyRefusal`, `Driver.stackPolicyRefusal_spec`). The refusal comes after the
+   source and target phases, so their refusals keep precedence, and before any native job and
+   publication.
+2. **No key, no check.** A manifest without the key, or no manifest, builds as before. The default
+   8 MiB budget is not checked either: refusing every build would stop the compiler, so this ruling
+   applies item 3 only where a user asked for a budget. `concrete facts` says both.
+3. **Unchanged.** Items 1 through 4 of the 2026-12-09 ruling stand: no acceptance of a budget, the
+   LCB body frame stays an internal fact, both stack facts report `notEstablished`, and
+   `P_image_stack` stays on the 8 MiB profile allowance.
+4. **Closure.** Item 5 of the 2026-12-09 ruling replaces this one: with the image decoder, a
+   budget at or above the established bound is accepted, one byte below is refused with the
+   measured bound, and an unanalyzable image is refused.
+
 ##### Writer notes and proposals (not part of the coordinator ruling)
 
 These record choices made by the stack-analyzer writer while applying the ruling. The
@@ -886,6 +978,47 @@ coordinator did not rule on them.
    `concrete facts SOURCE.con [--backend llvm|lcb]`) is an owner decision and is **not** shipped
    in this interim; it is listed as a proposal awaiting owner approval. Until decided,
    `concrete facts` keeps its no-argument form.
+
+<a id="proposal-2026-12-11-audit-reseal"></a>
+### Proposal 2026-12-11: one sealed change for the slice-0 audit (awaiting the coordinator)
+
+The 2026-12-11 slice-0 audit fixes (branch `wip/slice0-audit-fixes`) put their only sealed change
+in one commit (the B1 commit, item 1) that also re-pins `scripts/checks/lib/stage_interfaces.sha256`.
+The coordinator decides whether it lands. Every other commit on the branch edits only unsealed
+files. The commits before it stand without it; later ones may build on it (the axioms golden lists
+its lemmas).
+
+1. **B1, LLVM trap capacity (`Concrete/Interfaces/Pipeline.lean`).** On LLVM profiles
+   `emitGuarded` refuses a BIR with more than `LCBInput.trapCapacity = 2 ^ 32 - 256` trap sites
+   with `.resource (LCBInput.trapCapacityRefusal sites)`, first, as it already did on LCB. The
+   LLVM emit stage's `refusal` contract gains that disjunct, and its feature refusal carries the
+   capacity's negation. One bound, one refusal, both backends.
+   - *Why sealed.* The stage contract lives in `Pipeline.lean`, and `StageEntry.Validated` makes
+     every refusal of a well-formed BIR satisfy it. So no unsealed file can add the refusal; a
+     check in `EmitLLVM.emitBIR` alone would break `Stage.Sound` for the emit edge.
+   - *Why needed.* Without it, `P_registered_print` and `P_llvm_module_wf` quantify over registered
+     outputs whose trap words wrap modulo `2 ^ 32`: from `2 ^ 32 - 255` sites a trap prints as an
+     ordinary exit word, and from `2 ^ 32 + 1` sites the launcher switch has duplicate labels.
+     That makes both premises false in their intended reading.
+   - *What is proved.* With the guard, `ValidateEmit.registered_llvm_trap_words` shows that every
+     output the registry emits comes from a BIR within the capacity. Its launcher labels are
+     pairwise distinct, and each trap word is at least 256 and injective in the slot. A slot's
+     word less 256 is that site's label.
+   - *Control.* `ConcreteChecks/Backend/LLVMTrapCapacity.lean`.
+2. **Not changed: the primary location of `LocalsUsed@1`.** The audit asked that the
+   unused-local refusal cite the unused binding rather than the `return`. A one-line change to
+   `StageInterface.primaryOccurrence` does that. However, the Core finish check
+   (`Slice1Checker.finishChecks`) scans the context newest first, so with two unused locals it
+   would cite the *last* one. That contradicts
+   [refusal precedence](#decided-2026-11-28-refusal-precedence) ("the earliest primary occurrence
+   wins"). Citing the first needs the finish order changed in the Core checker's specification and
+   its proofs (`FinishRefused`, the metered `finishRowsWithWork`, `IndexedChecker`), and the
+   location itself is finding F1 of `ConcreteChecks/IndependentSpec/Compare.lean`, recorded there
+   as undecided. The branch therefore leaves the primary at the `return`, and the message names
+   the binding: both CLIs render a refusal against the source they read (`Refusal.renderIn`), and
+   the binding's spelling is the source text at the cited binding span (`spellingAt`), with its
+   position. Without the source (other renderers) the message gives the position only. The owner
+   should rule on F1 (location and which binding) before the checker changes.
 
 ### Implementation (step 7c)
 

@@ -57,10 +57,13 @@ def RegistryLCBHandoffs (profile : ImageTheorem.Profile) (tools : NativeTools)
   (∃ pin binary, profile.invocation .linker pin ∧ resolve pin = some binary ∧
     tools.link pin binary [build.bodyObject, build.runtimeObject] build.linkInputs build.image)
 
-/-- The named LCB-path premises (`P_lcb_native` or `P_lcb_compatibility`,
-`P_lcb_runtime_lowering`, `P_assembler`, `P_link_inputs`, and the image premises of
-`ImageTheorem.ImagePremises`) instantiated at the registered output, observed through
-`LCBInput.Execution` in the source project. -/
+/-- The LCB path's native obligations at the registered output and its build, observed through
+`LCBInput.Execution` in the source project: when the backend validates the output's job
+(`LeanCompilerBackend.Verified.validateJob`), refinement of the output by the body assembly and the
+runtime input on the target's lowering path (`lcbPath`, verified or compatibility); refinement of
+those by the body and runtime assembly, of the assembly by the two objects and of the objects by the
+link inputs; and `ImageTheorem.ImagePremises` at the exact image. The catalog states each of them as
+a premise; the trusted-base lines of `concrete facts` name them. -/
 def RegistryLCBPremises {Env : Type} {profile : ImageTheorem.Profile}
     {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
     (project : ConcreteSpec.Core.SourcePathSpan.Project)
@@ -95,23 +98,23 @@ structure RegistryLLVMBuild where
   linkInputs : List ByteArray
   image : ByteArray
 
-/-- `P_llvm_module_wf`: the two modules `concrete build` writes for a registered LLVM
-output (`LLVMInput.bytesAt`) are well formed in the native LLVM model. This is the
-antecedent under which `P_toolchain[llvm]` yields object refinement. The retired scalar
-printer contract supplied it as its output invariant; `P_print` does not establish it. -/
+/-- The two modules `concrete build` writes for a registered LLVM output
+(`LLVMInput.bytesAt`) are well formed in the native LLVM model (`NativeModels.llvmWellFormed`). It
+is the antecedent of the object-compilation conjunct of `RegistryLLVMPremises`. The printer
+proposition speaks only of the opaque `llvmBehaviors` and does not imply it. -/
 def RegistryLLVMWellFormed {Env : Type} {profile : ImageTheorem.Profile}
     {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
     (output : LLVMInput (RegistryLLVMProfile profile)) : Prop :=
   n.llvmWellFormed (output.bytesAt .component, output.bytesAt .launcher)
 
-/-- `P_llvm_module_semantics`: the native LLVM model `n.llvmModule` on the exact module
-pair behaves only as `P_print`'s opaque `llvmBehaviors` interprets `output.packageBytes`
+/-- The native LLVM model `n.llvmModule` on the exact module pair behaves only as the
+printer proposition's opaque `llvmBehaviors` interprets `output.packageBytes`
 (the same two byte arrays, `LLVMInput.packageBytes`). Every finite execution is safe, its
 events are permitted by the model, and its trace is a prefix of an interpreted behavior;
 every terminating execution is the interpreted termination with the same result and
 trace; every divergent execution has the same visible trace as an interpreted divergence;
-and a stuck execution is the interpreted `.wrong`. `P_print` speaks only of `llvmBehaviors`,
-so without this link it says nothing about `n.llvmModule`. With `P_print` and
+and a stuck execution is the interpreted `.wrong`. The printer proposition speaks only of
+`llvmBehaviors`, so without this link it says nothing about `n.llvmModule`. With it and
 `ProgramSafe` of the BIR it gives maximal refinement of the BIR by `n.llvmModule` on the
 pair and the trace-prefix part of prefix safety; the BIR-side safety and permission of the
 matched prefix are not supplied here. -/
@@ -133,10 +136,11 @@ def RegistryLLVMModuleBehaviors {Env : Type} {profile : ImageTheorem.Profile}
     ConcreteSpec.Transition.SameInfiniteTrace (fun i => m.trace modules (run i)) trace) ∧
   (∀ q, m.stuck modules q → interpreted .wrong)
 
-/-- The named LLVM-path premises after `P_print` at the exact module bytes of the
-registered output: `P_llvm_module_wf` and `P_llvm_module_semantics`, which a native
-composition owes beyond `P_print`, then `P_toolchain[llvm]`, `P_link_inputs`, and the image
-premises of `ImageTheorem.ImagePremises`. -/
+/-- What a native LLVM composition owes beyond the printer proposition, at the exact module
+bytes of the registered output: `RegistryLLVMWellFormed` and `RegistryLLVMModuleBehaviors`, then
+refinement of the module pair by its two objects when the pair is well formed, refinement of the
+objects by the link inputs, and `ImageTheorem.ImagePremises` at the exact image. The catalog states
+each of them as a premise; the trusted-base lines of `concrete facts` name them. -/
 def RegistryLLVMPremises {Env : Type} {profile : ImageTheorem.Profile}
     {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
     (output : LLVMInput (RegistryLLVMProfile profile))

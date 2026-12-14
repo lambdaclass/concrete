@@ -24,8 +24,10 @@ private theorem bind_eq {ε α β : Type _} (x : Except ε α) (f : α → Excep
 theorem production_eq (profile : Profile) : production profile = Slice0EndToEnd.passes profile :=
   rfl
 
-/-- The driver's run on the production bundle at an LCB profile is covered by the
-source-to-LCB theorem: its output is the output of `Slice0EndToEnd.registered_refines`. -/
+/-- The driver's run on the production bundle at an LCB profile has the conclusion of the
+source-to-LCB theorem `Slice0EndToEnd.registered_refines` for its output: the exact lexer and parser
+runs with their registered judgments, the decoded surface program, its safety and behavioral
+refinement by the emitted LCB output. -/
 theorem run_refines {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
     (route : Route) {input : Source}
     {output : LCBInput (Slice0EndToEnd.LCBProfile target maxSlots maxStack maxWork)}

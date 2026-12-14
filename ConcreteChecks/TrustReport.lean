@@ -13,10 +13,11 @@ The report has two parts, both generated, never written by hand, and gated toget
 (coordinator ruling of 2026-12-11, `docs/decisions.md`):
 
 * the summary `docs/slice0/TRUST_REPORT.txt`, at most `pageLines` lines of at most `pageColumns`
-  characters: the end theorem, the trusted base in one list, the premise counts by trust class
-  with the catalog premises open from the end theorem to a running LCB image
-  (`Concrete.Premises.composed`), what is tested only, what is not covered and the open issues by
-  id. Its first line names the appendix.
+  characters: the end theorem (`Concrete.Premises.endTheorem`, the root over the bytes
+  `concrete build` reads of the composed theorem's chain) and the composed theorem it restates,
+  the trusted base in one list, the premise counts by trust class with the catalog premises open
+  from the composed theorem to a running LCB image (`Concrete.Premises.composed`), what is tested
+  only, what is not covered and the open issues by id. Its first line names the appendix.
 * the appendix `docs/slice0/TRUST_REPORT_APPENDIX.txt`: every claim and every premise in full.
 
 `render` prints both from what `measure` reads out of the Lean environment and the checkout;
@@ -27,7 +28,7 @@ same gate.
 
 Where each part comes from:
 
-* **Proved.** The chain roots and driver theorems of `Concrete.Driver.chains` with their
+* **Proved.** The chain roots, driver theorems and byte roots of `Concrete.Driver.chains` with their
   registered statements, the composed theorem's image step (`Concrete.Premises.composed`), the
   discharged premises (`Concrete.Premises.discharges`) and `extraClaims`. Each claim is rendered
   from its elaborated type: the type with the definitions of the statement layer
@@ -35,9 +36,12 @@ Where each part comes from:
   names, no open namespaces, fixed width). Its hypotheses, the conditions inside its conclusion
   and the proposition fields of its arguments are read from that expansion; its text is the first
   paragraph of its docstring; its axioms are collected from its proof term.
-* **Assumed.** Exactly the catalog `Concrete.Premises.all`: each premise's id, trust class, what
-  retires it, its catalog statement verbatim, and the docstrings of the declarations it locates
-  and of the structure fields their definitions read.
+* **Assumed.** Exactly the catalog `Concrete.Premises.all`: each premise's id, trust class, the
+  status `Concrete.Premises.assumed` (the report claims no retirement or exemption of a premise, and
+  a discharge only as a proved discharge theorem above; check 2 compares the premise section and the
+  summary's item on the catalog line for line with the gate's own texts), its catalog statement
+  verbatim, and the docstrings of the declarations it locates and of the structure fields their
+  definitions read.
 * **Fingerprints.** Every claim, premise, named definition and reported `#guard` carries a
   fingerprint (`fingerprint`): a hash over the cone of declarations its roots reach, each
   declaration's type, its body (function and proposition definitions alike) and its constructors'
@@ -54,14 +58,33 @@ Where each part comes from:
   does not read) and compares structured data (`checkerCheck`): the job has only the keys
   `jobKeys`, with its name, condition and runner, and exactly one step equal, as a mapping, to the
   stated one. The appendix prints each job's fingerprint, a hash of the job as read with its
-  anchors resolved, so any change to the job makes the files stale.
+  YAML aliases replaced by what they name, so any change to the job makes the files stale. The re-check of the final
+  roots (`RootRecheck`, R-0762) runs in a workflow of its own on an architecture matrix; the gate
+  compares its triggers, job keys, matrix, defaults, runner and step the same way
+  (`rootRecheckCheck`), checks that it is no required check, and fingerprints its job.
 * **Live checks.** A test reporting a `#guard` names its file and its term (`Guard`); the gate
   parses the file with Lean's parser, replays its scope commands and elaborates each `#guard` there
   (`liveGuards`), so a guard commented out, placed after `#exit` or of another term fails it.
 * **Trusted outside the catalog, tested only, not covered, open issues, reviewer packet** are data
   here, anchored where they report a recorded result: each `Anchor` is a file and an exact text
   that must occur in it. Every named CI job must be a line of `required-checks.txt` and every
-  named path must exist. `flake.lock` must parse with no duplicate key.
+  named path must exist. `flake.lock` must parse with no duplicate key. Their descriptions are
+  `Concrete.Premises.Prose`: free text and the declarations it names, never a premise. Check 8
+  refuses prose in the report's data, the catalog prose included, that names a premise, contains a
+  premise-status word or names a declaration the environment lacks (`Concrete.Premises.Prose.refusals`,
+  the one function the premise catalog gate also applies). It refuses a premise id or such a word
+  in every docstring the report quotes, complete as Lean returns it (no docstring or paragraph is
+  exempt), and anywhere on a page outside what the gate computes at the place it puts it
+  (`withoutComputed`: the appendix's premise section and each section-A claim block equal to the
+  gate's `expectedClaimEntry` at its position, and the summary's catalog item where it belongs):
+  a premise is mentioned only on lines the gate computes. Both
+  scans read text through one function (`Concrete.Premises.scanTexts`): the text with its Markdown
+  links replaced by their text and its inline HTML tags of a fixed list removed, then each removed
+  tag's own text and each removed link's destination; in each, character references decoded and
+  format characters dropped. The status scan matches phrases on words, maximal runs of ASCII letters
+  and digits, case folded (`Concrete.Premises.scanWords`); the id scan, with the Markdown markers
+  `*`, `~`, backtick and backslash dropped, on runs of letters, digits and `_`
+  (`Concrete.Premises.scanIdentifiers`).
 
 Both files are plain text: the summary's budget is a fixed geometry, which Markdown reflows. The
 appendix prints catalog statements verbatim, and one of them names declarations Markdown prose may
@@ -90,10 +113,11 @@ structure Claim where
   theoremName : Name
   statement : Option Name
 
-/-- The theorems the registry names, with their registered statements, in page order: chain roots
-and driver theorems (`Driver.chains`), the composed theorem and its image step, the discharges. -/
+/-- The theorems the registry names, with their registered statements, in page order: chain roots,
+driver theorems and roots over the bytes `concrete build` reads (`Driver.chains`), the composed
+theorem and its image step, the discharges. -/
 def registeredClaims : List Claim :=
-  ((Driver.chains.flatMap fun c => [(c.root, c.rootStatement), (c.driver.1, c.driver.2)]) ++
+  ((Driver.chains.flatMap fun c => [(c.root, c.rootStatement), (c.driver.1, c.driver.2)] ++ c.bytes.toList) ++
     Premises.composed.flatMap (fun c => [(c.theoremName, c.proposition), (c.imageTheorem, c.imageStatement)]) ++
     Premises.discharges.map (fun d => (d.theoremName, d.proposition))).eraseDups.map
     fun (t, s) => ⟨t, some s⟩
@@ -109,9 +133,6 @@ def extraClaims : List Claim :=
    `ConcreteChecks.IndependentSpec.Agreement.decode_agrees,
    `ConcreteChecks.IndependentSpec.Agreement.run_agree,
    `ConcreteChecks.IndependentSpec.Agreement.fragment_agrees].map (⟨·, none⟩)
-
-/-- The end theorem the summary states in full: the composed source-to-LCB theorem. -/
-def endTheorem : Name := ``Concrete.Slice0EndToEnd.registered_refines
 
 /-- The compiler under proof: definitions whose bodies a fingerprint does not follow. -/
 def subjects : List Name := [``Concrete.Driver.production, ``Concrete.Driver.run]
@@ -135,6 +156,9 @@ def workflow : String := ".github/workflows/lean_action_ci.yml"
 /-- The workflow's triggers (its `on:` value, as YAML), which the checkers' `when` texts describe. -/
 def workflowTriggers : String :=
   "push:\n  branches: [main]\npull_request:\nmerge_group:\n  types: [checks_requested]\nworkflow_dispatch:\n"
+
+/-- The architecture of `linuxRunner`'s machines, on which every library re-check (`checkers`) runs. -/
+def checkerArch : String := "x86-64"
 
 /-- The runner (the `runs-on:` value) every x86-64 Linux proof job of the workflow has. -/
 def linuxRunner : String :=
@@ -201,18 +225,75 @@ def checkers : List Checker := [
        "check_export Concrete compiler s8:Concrete\nfi"⟩]⟩
 ]
 
+/-- The re-check of slice 0's final roots (R-0762) in a workflow of its own: the module it
+re-checks (its `.olean` import closure and its export), the checkers it runs; the workflow, the
+job's key and name (`${{ matrix.arch }}` standing for each architecture), its `strategy:` and
+`defaults:` values and its step (YAML, compared as read; the architectures are the matrix's `arch`
+values), its runner; when it runs, in full and short; and the lines of the runner script starting
+each checker. The job is in no required check, so it gates no landing (`rootRecheckCheck`). -/
+structure RootRecheck where
+  module : Name
+  tools : List String
+  workflow : String
+  key : String
+  job : String
+  strategy : String
+  defaults : String
+  runner : String
+  step : String
+  when : String
+  whenShort : String
+  anchors : List Anchor
+
+/-- The keys the final roots' job may have: the matrix (`strategy`) and the shell (`defaults`) are
+compared as stated, and any other key (`if`, `continue-on-error`, `env`, ...) is refused. -/
+def rootJobKeys : List String := ["name", "runs-on", "timeout-minutes", "strategy", "defaults", "steps"]
+
+def rootRecheck : RootRecheck :=
+  { module := `Concrete.FinalRoots
+    tools := ["leanchecker", "lean4lean", "con-leche", "nanoda", "comparator"]
+    workflow := ".github/workflows/final-roots.yml"
+    key := "final-roots"
+    job := "Final roots, five checkers (${{ matrix.arch }})"
+    strategy := stepText ["fail-fast: false", "matrix:", "  include:", "    - arch: x86-64",
+      "      runner: ubuntu-24.04", "    - arch: aarch64", "      runner: ubuntu-24.04-arm"]
+    defaults := stepText ["run:", "  shell: bash"]
+    runner := "${{ matrix.runner }}"
+    step := stepText [
+      "      - name: Five checkers on the final roots, with negative controls (scripts/proofs/final_roots.lean)",
+      "        run: |",
+      "          nix develop .#rootcheck --command env LEAN_NUM_THREADS=4 \\",
+      "            lake env lean --run scripts/proofs/final_roots.lean \"$RUNNER_TEMP/final-roots.tsv\""]
+    when := "main pushes, pull requests changing the files its path filter lists, and manual dispatch; " ++
+      "in no required check, so it gates no landing"
+    whenShort := "main pushes, matching PRs; gates no landing"
+    anchors := [
+      ⟨"scripts/proofs/final_roots.lean", "timed tmp \"leanchecker\" #[\"--fresh\", \"Concrete.FinalRoots\"] childEnv"⟩,
+      ⟨"scripts/proofs/final_roots.lean", "timed tmp (lean4lean ++ \"/bin/lean4lean\") #[\"--fresh\", \"Concrete.FinalRoots\"] childEnv"⟩,
+      ⟨"scripts/proofs/final_roots.lean", "timed tmp (conleche ++ \"/bin/con-leche\") #[\"--verified\", \"--jobs=1\", stream.toString]"⟩,
+      ⟨"scripts/proofs/final_roots.lean", "timed tmp (nanoda ++ \"/bin/nanoda_bin\") #[cfg.toString]"⟩,
+      ⟨"scripts/proofs/final_roots.lean", "timed tmp \"lake\" (#[\"comparator\", s!\"--config={cfg}\", s!\"--challenge-from-export={ch.stream}\"] ++"⟩] }
+
+/-- The architectures of a stated matrix: its `include` items' `arch` values, in order. -/
+def matrixArches (strategy : String) : List String :=
+  match Yaml.parse strategy with
+  | .ok n => match (n.get? "matrix").bind (·.get? "include") with
+    | some (.seq items) => items.filterMap fun i => match i.get? "arch" with
+      | some (.scalar a) => some a
+      | _ => none
+    | _ => []
+  | .error _ => []
+
 /-- Something trusted that neither the premise catalog nor `checkers` states: a short and a full
 description, the row that owns it and its anchors. -/
 structure Trusted where
   what : String
-  short : String
-  plain : String
+  short : Premises.Prose
+  plain : Premises.Prose
   owner : String
   anchors : List Anchor
 
 def trustedOutside : List Trusted := [
-  ⟨"Checkers not run", "lean4lean and comparator; every checker runs on x86-64 only",
-    "lean4lean and comparator do not run yet; every checker runs on x86-64 Linux only", "R-0762", []⟩,
   ⟨"Toolchains and Nix seed", "the prebuilt Lean release, nixpkgs' LLVM, musl and macOS SDK, the bootstrap seed",
     "Lean is the prebuilt v4.35.0 release archive (fetched by `flake.nix`, installed by elan in CI); the LLVM " ++
     "tools, musl and, on aarch64-darwin, the macOS SDK (`apple-sdk_15`) the native build uses come from the " ++
@@ -222,11 +303,7 @@ def trustedOutside : List Trusted := [
      ⟨"nix/native-policy.nix", "llvm = pkgs.llvmPackages_21;"⟩,
      ⟨"nix/native-policy.nix", "musl = pkgs.pkgsStatic.musl;"⟩,
      ⟨"nix/native-policy.nix", "sdk = pkgs.apple-sdk_15;"⟩,
-     ⟨workflow, "uses: leanprover/lean-action@v1"⟩]⟩,
-  ⟨"OS model fidelity", "that the native models' process matches real OS execution",
-    "that `platform.process` matches real OS execution is not a catalog premise", "R-0505",
-    [⟨"Concrete/PremiseCatalog.lean",
-      "fidelity of `platform.process` to real OS execution is a distinct open R-0505 obligation"⟩]⟩
+     ⟨workflow, "uses: leanprover/lean-action@v1"⟩]⟩
 ]
 
 /-- Where a test runs. -/
@@ -246,7 +323,8 @@ structure Inputs where
   corpusFiles : Nat
   /-- `ConcreteChecks.IndependentSpec.Agreement.fragment.length`. -/
   fragmentFiles : Nat
-  /-- Each checker's job key and the fingerprint of the job as read (`jobFingerprint`). -/
+  /-- Each checker's job key, and the final roots' (`RootRecheck.key`), with the fingerprint of the
+  job as read (`jobFingerprint`). -/
   jobs : List (String × String) := []
 
 /-- A `#guard` a test reports: the file holding it and the term it checks, elaborated. The gate
@@ -260,8 +338,8 @@ structure Guard where
 their fingerprints. -/
 structure Test where
   row : String
-  short : String
-  plain : Inputs → String
+  short : Premises.Prose
+  plain : Inputs → Premises.Prose
   runs : Runs
   anchors : List Anchor
   guards : List Guard
@@ -311,13 +389,28 @@ def tests : List Test := [
       mkApp (mkConst ``ConcreteChecks.IndependentSpec.Compare.acceptedAgree)
         (mkConst ``ConcreteChecks.IndependentSpec.Compare.buildCorpus)⟩],
     [equality, acceptedEquality]⟩,
-  ⟨"R-0760", "byte-level fuzzing of the native front end",
-    fun _ => "byte-level fuzzing of the native front end", .notBuilt, [], [], []⟩,
-  ⟨"R-0746", "the ISA model against aarch64-linux hardware (P_isa_aarch64)",
-    fun _ => "the vendored AArch64 model against an aarch64-linux processor, on the instruction subset of " ++
-    "catalog premise `P_isa_aarch64` (`docs/slice0/isa-conformance.md`): random vectors from fixed seeds and a " ++
-    "fresh seed, and the four corpus images, run on the processor and in the model; the gates shards replay " ++
-    "the committed recording in the model with the controls. It qualifies the premise and never proves it",
+  ⟨"R-0760", "seeded, bounded byte fuzzing of the native front end against the Lean one",
+    fun _ => "a seeded, bounded campaign (`scripts/checks/compiler/frontend_fuzz.lean`, seed 20261211, 150 " ++
+    "cases by default) mutates the bytes `concrete build` reads (source, `Concrete.toml`, path: malformed UTF-8, " ++
+    "a byte-order mark, NUL, random bytes, long inputs, nesting to depth 200,000). The linked `concrete` " ++
+    "executable's refusals must equal, as the CLI renders them, the Lean front end's or the source-limit and " ++
+    "stack-policy refusals `concrete build` adds, and its images, on accepted " ++
+    "inputs within a quota per category, end with the specification's observation; the registered front end " ++
+    "is compared with the kernel-evaluable one and with the independent byte-to-verdict reference (differences " ++
+    "explained only by recorded findings), and path admission with the specification's path rules. The corpus " ++
+    "grows on new front-end or executable-report features, not on instruction coverage; a planted acceptance " ++
+    "of overlong UTF-8 is caught; at nesting depth 1,000,000 the executable gives the CLI's source-limit refusal",
+    .landing ["Tests (x86-64, gates)", "Tests (aarch64-macos, gates)"],
+    [⟨"scripts/checks/compiler/tests.sh",
+       "\"$fuzz_dir/.lake/build/bin/frontend-fuzz\" --concrete \"$root/.lake/build/bin/concrete\""⟩,
+     ⟨"scripts/checks/compiler/frontend_fuzz.lean", "seed : UInt64 := 20261211"⟩,
+     ⟨"scripts/checks/compiler/frontend_fuzz.lean", "cases : Nat := 150"⟩,
+     ⟨"scripts/checks/compiler/frontend_fuzz.lean", "def plantedControl"⟩], [], []⟩,
+  ⟨"R-0746", "the vendored ISA model against aarch64-linux hardware",
+    fun _ => ["the vendored AArch64 model against an aarch64-linux processor, on the instruction subset " ++
+    "`", .decl ``Concrete.NativeImage.Arm64Fidelity.inSubset, "` decides (`docs/slice0/isa-conformance.md`): random vectors from fixed " ++
+    "seeds and a fresh seed, and the four corpus images, run on the processor and in the model; the gates shards " ++
+    "replay the committed recording in the model with the controls. It is evidence on the vectors and images it runs, never a proof"],
     .landing ["ISA conformance (aarch64-linux hardware)", "Tests (x86-64, gates)", "Tests (aarch64-macos, gates)"],
     [⟨workflow, "hardware 1 2 3 4 --count 1000 --fresh 2000 --out isa-conformance-run.txt"⟩,
      ⟨"scripts/checks/compiler/tests.sh", "\"$isa_dir/.lake/build/bin/isa-conformance\" local"⟩], [], []⟩,
@@ -328,16 +421,14 @@ def tests : List Test := [
 /-- What no theorem and no test above covers: a short and a full description, and the issue or
 row that owns it. -/
 structure Gap where
-  short : String
-  plain : String
+  short : Premises.Prose
+  plain : Premises.Prose
   owner : String
 
 def notCovered : List Gap := [
   ⟨"the files `concrete build` writes", "the files `concrete build` writes and their native images: no " ++
     "registered image claim binds them", "ISS-0159, R-0754"⟩,
   ⟨"LLVM from source to modules", "LLVM from source to the module pair: no composed theorem", "ISS-0156"⟩,
-  ⟨"the bytes the CLI reads", "the bytes the CLI reads: theorems start from a loaded `Source`; " ++
-    "`Concrete.toml` refusals come first", "R-0760"⟩,
   ⟨"run-time resource exhaustion", "resource exhaustion at run time: LCB has no exhaustion observation; " ++
     "`[policy] max-stack-bytes` is not enforced", "R-0754"⟩,
   ⟨"valid programs never refused, most primary spans", "that a valid program is never refused (it may stop at the " ++
@@ -363,24 +454,22 @@ def Standing.name : Standing → String
 structure Finding where
   id : String
   standing : Standing
-  plain : String
+  plain : Premises.Prose
 
 /-- The audit whose findings `openIssues` records. -/
 def audit : String := "2026-12-11 red-team audit (agy), confirmed independently"
 
 def openIssues : List Finding := [
-  ⟨"B1", .confirmed, "LLVM trap codes wrap at 2^32-255 trap sites and launcher switch labels repeat at 2^32+1 " ++
-    "sites, so under the intended LLVM interpretation `P_print` and `P_llvm_module_wf` are false there (Lean's " ++
-    "`llvmBehaviors` is opaque, so the claim is about the interpretation, not a Lean theorem); reaching it from " ++
-    "source takes about 4.3e9 checked additions"⟩,
   ⟨"B2", .confirmed, "no theorem binds the published `lcb.exe` or `llvm.exe` to the specification (open closure work)"⟩,
   ⟨"B3", .confirmed, "no receipt is published; replay `check` accepts contradictory tool pins (its soundness " ++
     "theorem is then vacuous) and does not pin `maxBIRSlots` to the production value"⟩,
-  ⟨"B4", .hardening, "`native_trace_check.lean` checks trace consistency only and accepts replaced executables"⟩,
-  ⟨"B5", .confirmed, "`[policy] max-stack-bytes` in `Concrete.toml` is accepted and ignored"⟩,
-  ⟨"B6", .confirmed, "deep parenthesis nesting (or a 5 MiB comment, raised budget) makes `concrete build` abort"⟩,
-  ⟨"B7", .hardening, "`CONCRETE_PUBLICATION_CONTROL=wait` widens the window `P_output_directory_exclusive` assumes away"⟩,
-  ⟨"B8", .hardening, "the development CLI honors `LD_PRELOAD` and an unpinned `CONCRETE_NATIVE_POLICY`"⟩
+  ⟨"B4", .hardening, "`native_trace_check.lean` binds the roots to the given source and the files on disk to the " ++
+    "inventory, but accepts a tool output replaced together with its digest in both the inventory and the trace"⟩,
+  ⟨"B6", .hardening, "`concrete build` refuses sources past 8,192 tokens or delimiter nesting 256 before the parser " ++
+    "(`Driver.sourceLimitRefusal`); that the sources within the limits fit an 8 MiB stack is measured, not proved " ++
+    "(`Concrete/Driver/SourceLimits.lean`)"⟩,
+  ⟨"B8", .hardening, "the development CLI trusts its environment: the dynamic loader's `LD_PRELOAD` applies to it " ++
+    "and `CONCRETE_NATIVE_POLICY` chooses the store object whose anchored digest it checks; the installed CLI does not"⟩
 ]
 
 /-- What an outside reviewer reads first, in order: a path and why. -/
@@ -401,6 +490,7 @@ structure Report where
   composed : List Premises.ComposedTheorem
   subjects : List Name
   checkers : List Checker
+  rootRecheck : RootRecheck
   trusted : List Trusted
   tests : List Test
   notCovered : List Gap
@@ -408,8 +498,8 @@ structure Report where
   reviewerPacket : List (String × String)
 
 def report : Report :=
-  { claims := registeredClaims ++ extraClaims, endTheorem, premises := Premises.all,
-    composed := Premises.composed, subjects, checkers, trusted := trustedOutside, tests, notCovered,
+  { claims := registeredClaims ++ extraClaims, endTheorem := Premises.endTheorem, premises := Premises.all,
+    composed := Premises.composed, subjects, checkers, rootRecheck, trusted := trustedOutside, tests, notCovered,
     openIssues, reviewerPacket }
 
 /-! ## Reading declarations -/
@@ -641,6 +731,11 @@ structure Snapshot where
   definitions : List Definition
   guards : List MeasuredGuard
   inputs : Inputs
+  /-- Every docstring the report quotes, complete as Lean returns it, with the declaration it
+  documents, in page order: claims' texts, the docstrings premise entries explain and printed
+  definitions' texts. The pages print each one's first paragraph (`firstParagraph`); the source
+  scan of check 8 reads it whole. -/
+  quotedDocstrings : List (Name × String)
 
 /-- How the gate reads Lean: declarations and a theorem's axioms. -/
 structure Reader where
@@ -704,7 +799,7 @@ def measure (r : Report) (reader : Reader) (inputs : Inputs) (shared : Option No
     let explained ← shown.mapM fun n => return (n, ← docOf reader.lookup n)
     -- The appendix prints each docstring's first paragraph; the fingerprint hashes them whole.
     let docs ← shown.mapM fun n => return ((← reader.lookup n).bind (·.doc)).getD ""
-    return ⟨p, ← fingerprint nodeOf located ("\n".intercalate (p.statement :: docs)), explained⟩
+    return ⟨p, ← fingerprint nodeOf located ("\n".intercalate (p.statement.render :: docs)), explained⟩
   let definitions ← (r.tests.flatMap (·.definitions)).mapM fun n => do
     let printed ← match ← reader.lookup n with
       | some { type, value := some v, .. } => do
@@ -714,7 +809,10 @@ def measure (r : Report) (reader : Reader) (inputs : Inputs) (shared : Option No
     return ⟨n, ← docOf reader.lookup n, printed, ← fingerprint nodeOf [n] ""⟩
   let guards ← (r.tests.flatMap (·.guards)).mapM fun g => do
     return ⟨g, ← canonical g.term (pageColumns - 6), ← fingerprint nodeOf g.term.getUsedConstants.toList ""⟩
-  return ⟨claims, premises, definitions, guards, inputs⟩
+  let whole (n : Name) : MetaM (Name × String) := return (n, ((← reader.lookup n).bind (·.doc)).getD "")
+  let quoted ← (claims.map (·.claim.theoremName) ++ premises.flatMap (·.explained.map (·.1)) ++
+    definitions.map (·.name)).mapM whole
+  return ⟨claims, premises, definitions, guards, inputs, quoted⟩
 
 /-! ## Rendering -/
 
@@ -780,12 +878,16 @@ structure Pages where
 def renderSummary (r : Report) (s : Snapshot) : String :=
   let axiomsOf (m : Measured) := if m.axioms.isEmpty then "none" else names m.axioms
   let endClaim := s.claims.find? (·.claim.theoremName == r.endTheorem)
-  let composed := r.composed.find? (·.theoremName == r.endTheorem)
+  let rootClaim := (Premises.endRoot r.endTheorem).bind fun n => s.claims.find? (·.claim.theoremName == n)
+  let composed := r.composed.find? fun c => some c.theoremName == Premises.endRoot r.endTheorem
   let imageClaim := composed.bind fun c => s.claims.find? (·.claim.theoremName == c.imageTheorem)
   let classes := [Premises.Trust.implementation, .toolchain, .environment].map fun t =>
     s!"{(r.premises.filter (·.trust == t)).length} {t.name}"
-  let openIds := (composed.map (·.openBeyond)).getD []
-  let checked := r.checkers.map fun c => s!"{c.tool}: {names c.libraries} ({c.whenShort})"
+  let openIds := (composed.map (·.openBeyond.map Premises.Key.id)).getD []
+  let rr := r.rootRecheck
+  let checked := r.checkers.map (fun c => s!"{c.tool}: {names c.libraries} ({c.whenShort})") ++
+    [s!"{" and ".intercalate (matrixArches rr.strategy)}: {", ".intercalate rr.tools}: {code rr.module} " ++
+      s!"({rr.whenShort})"]
   let notReplayed := unreplayed r s
   let byStanding (st : Standing) := (r.openIssues.filter (·.standing == st)).map (·.id)
   let lines :=
@@ -797,6 +899,9 @@ def renderSummary (r : Report) (s : Snapshot) : String :=
           wrap "" "  " s!"{claimHead m} [{m.fingerprint}]" ++ wrap "  " "  " (sentence m.text) ++
           wrap "  " "  " (shapeText m.shape)
       | none => ["", "END THEOREM: missing"]) ++
+    (match rootClaim with
+      | some m => wrap "" "  " s!"From the loaded source: {code m.claim.theoremName} [{m.fingerprint}] (composed)."
+      | none => ["From the loaded source: missing"]) ++
     (match imageClaim with
       | some m =>
         let axs := if some m.axioms == endClaim.map (·.axioms) then "" else s!" Axioms: {axiomsOf m}."
@@ -804,19 +909,20 @@ def renderSummary (r : Report) (s : Snapshot) : String :=
       | none => []) ++
     wrap "" "  " (s!"Also proved ({s.claims.length} theorems in all, appendix A): " ++
       ", ".intercalate ((s.claims.filter fun m => m.claim.theoremName != r.endTheorem &&
+        some m.claim.theoremName != rootClaim.map (·.claim.theoremName) &&
         some m.claim.theoremName != imageClaim.map (·.claim.theoremName)).map
         fun m => m.claim.theoremName.components.getLast!.toString) ++ ".") ++
     ["", "TRUSTED BASE (appendix B to D)"] ++
-    wrap "- " "  " (s!"The Lean kernel (`P_lean_kernel`). Independent re-checks: " ++
+    wrap "- " "  " (s!"The Lean kernel. Independent re-checks, {checkerArch}: " ++
       "; ".intercalate checked ++
       (if notReplayed.isEmpty then "" else s!"; nothing re-checks {names notReplayed}") ++ ".") ++
     wrap "- " "  " (s!"{r.premises.length} catalog premises ({", ".intercalate classes}); {openIds.length} open " ++
       s!"from the end theorem to a running LCB image (`Concrete.Premises.composed`): {list openIds}.") ++
-    r.trusted.flatMap (fun t => wrap s!"- {t.what}: " "  " s!"{t.short} ({t.owner}).") ++
+    r.trusted.flatMap (fun t => wrap s!"- {t.what}: " "  " s!"{t.short.render} ({t.owner}).") ++
     ["", "TESTED ONLY (tests, never proofs; appendix E)"] ++
-    r.tests.flatMap (fun t => wrap s!"- {t.row}: " "  " s!"{t.short}; {runsShort t.runs}.") ++
-    ["", "NOT COVERED by a theorem or a test (appendix F)"] ++
-    wrap "" "" ("; ".intercalate (r.notCovered.map fun g => s!"{g.short} ({g.owner})") ++ ".") ++
+    r.tests.flatMap (fun t => wrap s!"- {t.row}: " "  " s!"{t.short.render}; {runsShort t.runs}.") ++
+    ["", "NEITHER PROVED NOR TESTED (appendix F)"] ++
+    wrap "" "" ("; ".intercalate (r.notCovered.map fun g => s!"{g.short.render} ({g.owner})") ++ ".") ++
     ["", "KNOWN OPEN ISSUES, recorded, not fixed (appendix G)"] ++
     wrap "" "" (s!"{", ".intercalate (byStanding .confirmed)} confirmed; " ++
       s!"{", ".intercalate (byStanding .hardening)} confirmed within a documented scope.") ++
@@ -835,8 +941,8 @@ def renderAppendix (r : Report) (s : Snapshot) : String :=
       ["  Statement:"] ++ indented "    " m.statement
   let assumed := s.premises.flatMap fun mp =>
     let p := mp.premise
-    [""] ++ wrap "- " "  " s!"{premiseEntry p} [{mp.fingerprint}], retired by {p.retiredBy}" ++
-      wrap "  " "  " (sentence p.statement) ++
+    [""] ++ wrap "- " "  " s!"{premiseEntry p} [{mp.fingerprint}], {Premises.assumed}" ++
+      wrap "  " "  " (sentence p.statement.render) ++
       wrap "  " "  " s!"Locates: {list (p.locations.map (·.render))}." ++
       mp.explained.flatMap fun (n, doc) =>
         wrap "  " "    " s!"{code n}: {if doc.isEmpty then "(no docstring)" else sentence doc}"
@@ -844,8 +950,16 @@ def renderAppendix (r : Report) (s : Snapshot) : String :=
     let others := libraries.filter (!c.libraries.contains ·)
     let job := (s.inputs.jobs.lookup c.key).getD "missing"
     wrap "- " "  " (s!"{c.name}: replays {names c.libraries}, not {names others}; CI job \"{c.job}\" " ++
-      s!"(`{c.key}`, job [{job}]), {c.when}, x86-64 Linux. Its step:") ++ indented "  " c.step ++
+      s!"(`{c.key}`, job [{job}]), {c.when}, {checkerArch} Linux. Its step:") ++ indented "  " c.step ++
       wrap "  " "  " s!"which runs, in {", ".intercalate (c.anchors.map (·.path)).eraseDups}: {"; ".intercalate (c.anchors.map fun a => s!"`{(a.text.splitOn "\n").map (·.trimAscii.toString) |> " ".intercalate}`")}."
+  let rr := r.rootRecheck
+  let rootJob := (s.inputs.jobs.lookup rr.key).getD "missing"
+  let rootChecked :=
+    wrap "- " "  " (s!"The final roots ({", ".intercalate rr.tools}): re-check {code rr.module}, the published " ++
+      s!"statements' roots (R-0762), not the libraries; CI job \"{rr.job}\" (`{rr.key}`, job [{rootJob}]) of " ++
+      s!"`{rr.workflow}`, on {" and ".intercalate (matrixArches rr.strategy)} Linux: {rr.when}. Its step:") ++
+      indented "  " rr.step ++
+      wrap "  " "  " s!"which runs, in {", ".intercalate (rr.anchors.map (·.path)).eraseDups}: {"; ".intercalate (rr.anchors.map fun a => s!"`{a.text}`")}."
   let notReplayed := unreplayed r s
   let defs (ns : List Name) := (s.definitions.filter (ns.contains ·.name)).flatMap fun d =>
     wrap "  " "  " s!"{code d.name} [{d.fingerprint}]: {sentence d.text}" ++ indented "    " d.printed
@@ -859,7 +973,7 @@ def renderAppendix (r : Report) (s : Snapshot) : String :=
       s!"reaches outside Lean's own toolchain ({names toolchainRoots}), private ones included (types, " ++
       s!"definition bodies, constructors), but the bodies of the compiler under proof ({names r.subjects}); a " ++
       "change of meaning there makes these files stale. A CI job's [fingerprint] hashes the job as read " ++
-      "from the workflow, its anchors resolved.") ++
+      "from the workflow with its YAML aliases replaced by what they name.") ++
     ["", "A. PROVED, checked by the Lean kernel"] ++
     wrap "" "" ("Text: the theorem's docstring. Statement: its type, the definitions of " ++
       s!"{names statementLayer} unfolded at its conclusion, printed with full names. Hypotheses: its " ++
@@ -867,21 +981,22 @@ def renderAppendix (r : Report) (s : Snapshot) : String :=
       s!"unless its entry says otherwise: {if common.isEmpty then "none" else names common}.") ++
     proved ++
     ["", "B. ASSUMED: the premise catalog `Concrete/PremiseCatalog.lean`"] ++
-    wrap "" "" ("Each premise: id (trust class), what retires it, its statement verbatim, what it locates, " ++
+    wrap "" "" (s!"Each premise: id (trust class), {Premises.assumed}, its statement verbatim, what it locates, " ++
       "and the docstrings of those declarations and of the structure fields their definitions read.") ++
     assumed ++
     ["", "C. RE-CHECKED by independent proof checkers (libraries replayed, libraries not)"] ++ checked ++
+      rootChecked ++
     (if notReplayed.isEmpty then [] else
       wrap "- " "  " s!"No independent checker replays the claims of {names notReplayed}: only the build's own kernel checks them.") ++
     ["", "D. TRUSTED outside the catalog"] ++
-    r.trusted.flatMap (fun t => wrap s!"- {t.what}: " "  " s!"{t.plain} ({t.owner}).") ++
+    r.trusted.flatMap (fun t => wrap s!"- {t.what}: " "  " s!"{t.plain.render} ({t.owner}).") ++
     ["", "E. TESTED only (tests, never proofs)"] ++
-    r.tests.flatMap (fun t => wrap s!"- {t.row}: " "  " s!"{t.plain s.inputs}; {runsText t.runs}." ++
+    r.tests.flatMap (fun t => wrap s!"- {t.row}: " "  " s!"{(t.plain s.inputs).render}; {runsText t.runs}." ++
       guards t.guards ++ defs t.definitions) ++
-    ["", "F. NOT COVERED by a theorem or a test above"] ++
-    r.notCovered.flatMap (fun g => wrap "- " "  " s!"{g.plain} ({g.owner}).") ++
+    ["", "F. NEITHER PROVED NOR TESTED above"] ++
+    r.notCovered.flatMap (fun g => wrap "- " "  " s!"{g.plain.render} ({g.owner}).") ++
     [""] ++ wrap "" "" s!"G. KNOWN OPEN ISSUES: the {audit}; recorded, not fixed" ++
-    r.openIssues.flatMap (fun f => wrap s!"- {f.id} ({f.standing.name}): " "  " s!"{f.plain}.") ++
+    r.openIssues.flatMap (fun f => wrap s!"- {f.id} ({f.standing.name}): " "  " s!"{f.plain.render}.") ++
     ["", "H. FOR AN OUTSIDE REVIEWER, read first"] ++
     wrap "" "" ("The summary, this appendix, then " ++ "; ".intercalate
       (r.reviewerPacket.zipIdx.map fun ((path, why), n) => s!"({n + 1}) `{path}`: {why}") ++ ".")
@@ -910,10 +1025,6 @@ structure Gate where
 def Gate.real : Gate :=
   { report := ConcreteChecks.TrustReport.report, reader := { lookup := envDecl, axioms := envAxioms },
     render := ConcreteChecks.TrustReport.render, checkout := realCheckout }
-
-/-- The text's words joined by single spaces, so an entry wrapped across lines is found. -/
-def flat (page : String) : String :=
-  " ".intercalate ((page.split Char.isWhitespace).toList.map (·.toString) |>.filter (· ≠ ""))
 
 /-- The first key that occurs twice in one object of the JSON text `s`, if any. `s` must already
 parse; each key is compared decoded, so two spellings of one key are one key. -/
@@ -1050,6 +1161,20 @@ def triggersCheck (wf : Yaml.Node) : List String :=
   | .ok expected =>
     if wf.get? "on" == some expected then [] else [s!"the triggers of {workflow} are not the ones the report states"]
 
+/-- A job runs `stated` (one step, YAML) exactly: one step equals it as a mapping and no other step
+has its name. -/
+def stepCheck (at_ : String → String) (stated : String) (job : Yaml.Node) : List String :=
+  match Yaml.parse stated, job.get? "steps" with
+  | .ok (.seq [step]), some (.seq steps) =>
+    let named := steps.filter fun s => s.get? "name" == step.get? "name"
+    match (steps.filter (· == step)).length, named.length with
+    | 1, 1 => []
+    | 0, 0 => [at_ "its step running the re-check does not occur exactly"]
+    | 0, _ => [at_ "its step has more or other than the report states"]
+    | _, _ => [at_ "its step occurs more than once"]
+  | .ok _, _ => [at_ "its stated step is not one step, or the job has no steps"]
+  | .error e, _ => [at_ s!"its stated step does not read as YAML: {e}"]
+
 /-- Check 6 for one checker, on the workflow as read: its job exists under its name, has only the
 keys `jobKeys`, exactly its condition and its runner, and has exactly one step equal to the stated
 step as a mapping; no other step has that step's name. -/
@@ -1066,16 +1191,44 @@ def checkerCheck (wf : Yaml.Node) (c : Checker) : List String :=
     (if job.get? "if" == c.condition.map .scalar then [] else
       [at_ s!"its condition is {repr ((job.get? "if").map (·.render))}, the report states {repr c.condition}"]) ++
     (if job.get? "runs-on" == some (.scalar c.runner) then [] else [at_ "its runner is not the one the report states"]) ++
-    match Yaml.parse c.step, job.get? "steps" with
-    | .ok (.seq [step]), some (.seq steps) =>
-      let named := steps.filter fun s => s.get? "name" == step.get? "name"
-      match (steps.filter (· == step)).length, named.length with
-      | 1, 1 => []
-      | 0, 0 => [at_ "its step running the re-check does not occur exactly"]
-      | 0, _ => [at_ "its step has more or other than the report states"]
-      | _, _ => [at_ "its step occurs more than once"]
-    | .ok _, _ => [at_ "its stated step is not one step, or the job has no steps"]
-    | .error e, _ => [at_ s!"its stated step does not read as YAML: {e}"]
+    stepCheck at_ c.step job
+
+/-- Check 6 for the final roots' re-check, on its workflow as read and the required checks: the
+workflow runs on main pushes, path-filtered pull requests and manual dispatch, nothing else
+(`RootRecheck.when`); its job exists under its name, has only the keys `rootJobKeys`, exactly the
+stated strategy, defaults and runner, and runs its step exactly (`stepCheck`); the stated matrix
+has an architecture; and under no architecture's name is the job a required check. -/
+def rootRecheckCheck (wf : Yaml.Node) (required : List String) (rr : RootRecheck) : List String :=
+  let at_ (msg : String) := s!"CI job {repr rr.job}: {msg}"
+  let stated (what text : String) (node : Option Yaml.Node) : List String :=
+    match Yaml.parse text with
+    | .ok n => if node == some n then [] else [at_ s!"its {what} is not the one the report states"]
+    | .error e => [at_ s!"its stated {what} does not read as YAML: {e}"]
+  let triggers : List String := match wf.get? "on" with
+    | some (.map entries) =>
+      let filtered := match entries.lookup "pull_request" with
+        | some (.map [("paths", .seq (_ :: _))]) => true
+        | _ => false
+      if entries.map Prod.fst == ["push", "pull_request", "workflow_dispatch"] && filtered &&
+          entries.lookup "push" == some (.map [("branches", .seq [.scalar "main"])]) &&
+          entries.lookup "workflow_dispatch" == some .null then []
+      else [at_ s!"the triggers of {rr.workflow} are not main pushes, path-filtered pull requests and manual dispatch"]
+    | _ => [at_ s!"{rr.workflow} has no triggers"]
+  let arches := matrixArches rr.strategy
+  let requiredNames := (arches.map fun a => rr.job.replace "${{ matrix.arch }}" a).filter required.contains
+  triggers ++ (if arches.isEmpty then [at_ "its stated matrix has no architecture"] else []) ++
+  requiredNames.map (fun n => at_ s!"{repr n} is a required check; the report states it gates no landing") ++
+  match (wf.get? "jobs").bind (·.get? rr.key) with
+  | none => [at_ s!"no job {rr.key} in {rr.workflow}"]
+  | some job =>
+    let keys : List String := match job with
+      | .map entries => entries.map Prod.fst
+      | _ => []
+    (if job.get? "name" == some (.scalar rr.job) then [] else [at_ s!"job {rr.key} has another name"]) ++
+    ((keys.filter (!rootJobKeys.contains ·)).map fun k => at_ s!"its key `{k}` is not one the report states") ++
+    stated "strategy" rr.strategy (job.get? "strategy") ++ stated "defaults" rr.defaults (job.get? "defaults") ++
+    (if job.get? "runs-on" == some (.scalar rr.runner) then [] else [at_ "its runner is not the one the report states"]) ++
+    stepCheck at_ rr.step job
 
 /-- Whether `a.text` occurs in `body`. In a code file (`codeSuffixes`) an occurrence must start a
 line after its indentation, so a commented-out line is not one; when `whole`, it must also end a
@@ -1088,12 +1241,207 @@ def anchorOccurs (body : String) (a : Anchor) (whole : Bool) : Bool :=
     let after := pieces[k + 1]!
     (!code || before.all (· == ' ')) && (!whole || after.isEmpty || after.startsWith "\n")
 
+/-- The header of the appendix's premise section; the section runs to the next header (`C. `). -/
+def premiseHeader : String := "B. ASSUMED: the premise catalog `Concrete/PremiseCatalog.lean`"
+
+/-- The introduction this gate expects of the premise section. The texts below are the gate's, not
+the renderer's (`renderAppendix`, `renderSummary`): check 2 compares each rendered status with them. -/
+def expectedPremiseIntro : List String :=
+  wrap "" "" ("Each premise: id (trust class), assumed, its statement verbatim, what it locates, " ++
+    "and the docstrings of those declarations and of the structure fields their definitions read.")
+
+/-- The entry this gate expects of a premise in the premise section: its id and trust class, its
+fingerprint, `assumed`, then its catalog statement, locations and the docstrings of what they locate,
+verbatim. -/
+def expectedPremiseEntry (mp : MeasuredPremise) : List String :=
+  let p := mp.premise
+  wrap "- " "  " s!"{premiseEntry p} [{mp.fingerprint}], assumed" ++
+    wrap "  " "  " (sentence p.statement.render) ++
+    wrap "  " "  " s!"Locates: {list (p.locations.map (·.render))}." ++
+    mp.explained.flatMap fun (n, doc) =>
+      wrap "  " "    " s!"{code n}: {if doc.isEmpty then "(no docstring)" else sentence doc}"
+
+/-- The summary's item on the catalog this gate expects: the premise count by trust class, and the
+catalog premises the composed theorem of the end theorem's chain keeps open
+(`Concrete.Premises.ComposedTheorem.openBeyond`, checked by `scripts/checks/compiler/premise_catalog.lean`). -/
+def expectedPremiseItem (r : Report) : List String :=
+  let classes := [Premises.Trust.implementation, .toolchain, .environment].map fun t =>
+    s!"{(r.premises.filter (·.trust == t)).length} {t.name}"
+  let openIds := ((r.composed.find? fun c => some c.theoremName == Premises.endRoot r.endTheorem).map
+    (·.openBeyond.map Premises.Key.id)).getD []
+  wrap "- " "  " (s!"{r.premises.length} catalog premises ({", ".intercalate classes}); {openIds.length} open " ++
+    s!"from the end theorem to a running LCB image (`Concrete.Premises.composed`): {list openIds}.")
+
+/-- The header of the summary's trusted-base list (`renderSummary`). -/
+def trustedHeader : String := "TRUSTED BASE (appendix B to D)"
+
+/-- The line of the summary `lines` at which the catalog item (`expectedPremiseItem`) starts: the
+second item (a line starting `- `) of the list after `trustedHeader`, which ends at the first empty
+line. `none` without that header or second item. Check 2 compares the item there, and only there
+the page scan skips it (`withoutComputed`). -/
+def premiseItemAt (lines : List String) : Option Nat :=
+  (lines.findIdx? (· == trustedHeader)).bind fun h =>
+    let section_ := ((lines.drop (h + 1)).takeWhile (· != "")).zipIdx
+    ((section_.filter (·.1.startsWith "- ")).map (h + 1 + ·.2))[1]?
+
+/-- The status failures of the committed pages (check 2): the appendix's premise section equals,
+line for line, `expectedPremiseIntro` and each catalog premise's `expectedPremiseEntry` in catalog
+order, and the summary has `expectedPremiseItem`'s lines where the catalog item belongs
+(`premiseItemAt`). One failure per premise whose entry is
+missing or differs, per entry of no catalog premise, and for the introduction; the section's order
+is checked when nothing else in it fails. -/
+def statusFailures (r : Report) (s : Snapshot) (summary appendix : String) : List String :=
+  let lines : List String := appendix.splitOn "\n"
+  let section_ : Option (List String) := match lines.findIdx? (· == premiseHeader) with
+    | none => none
+    | some start => some ((lines.drop (start + 1)).takeWhile fun (l : String) => !l.startsWith "C. ")
+  let expected : List (Premises.Premise × List String) := s.premises.map fun mp => (mp.premise, expectedPremiseEntry mp)
+  let item := expectedPremiseItem r
+  let sumLines := summary.splitOn "\n"
+  let itemFailures :=
+    if (premiseItemAt sumLines).any (fun i => (sumLines.drop i).take item.length == item) then []
+    else [s!"{summaryPath} does not state the catalog premises as the gate expects: {repr (" ".intercalate item)}"]
+  match section_ with
+  | none => [s!"{appendixPath} has no premise section ({premiseHeader})"] ++ itemFailures
+  | some section_ =>
+    -- The section's blocks, separated by blank lines: the introduction, then one per entry.
+    let blocks : List (List String) := (section_.splitOn "").filter (!·.isEmpty)
+    let intro := if blocks.head? == some expectedPremiseIntro then []
+      else [s!"{appendixPath}: the premise section's introduction is not the one the gate expects"]
+    let entries := blocks.drop 1
+    let headOf (p : Premises.Premise) := s!"- {premiseEntry p} ["
+    let perPremise := expected.filterMap fun ((p : Premises.Premise), (entry : List String)) =>
+      match entries.filter (fun (b : List String) => b.head?.any (·.startsWith (headOf p))) with
+      | [] => some s!"catalog premise {p.id} is missing from {appendixPath}"
+      | [found] => if found == entry then none else
+          some s!"catalog premise {p.id}: its entry in {appendixPath} is not the one the gate expects: {repr found}"
+      | _ => some s!"catalog premise {p.id} has more than one entry in {appendixPath}"
+    let stray := (entries.filter fun (b : List String) => !expected.any fun ((p : Premises.Premise), _) => b.head?.any (·.startsWith (headOf p))).map
+      fun b => s!"{appendixPath} has a premise-section entry of no catalog premise: {repr b}"
+    let failures := intro ++ perPremise ++ stray
+    let order := if !failures.isEmpty ||
+        section_ == expectedPremiseIntro ++ expected.flatMap (fun (_, entry) => [""] ++ entry) ++ [""] then []
+      else [s!"{appendixPath}: the premise section is not in catalog order with single blank lines"]
+    failures ++ order ++ itemFailures
+
+/-- The free text of the report's data, by where it is: every string of `r` that a renderer prints
+besides what it reads from Lean (names, docstrings, statements, fingerprints, axioms), with the
+catalog's premise statements and the composed theorem's scope and image text. -/
+def Report.prose (r : Report) (inputs : Inputs) : List (String × Premises.Prose) :=
+  let text (place s : String) : String × Premises.Prose := (place, [.text s])
+  let anchors (place : String) (as : List Anchor) :=
+    as.flatMap fun a => [text s!"{place} anchor path" a.path, text s!"{place} anchor" a.text]
+  let runs (place : String) : Runs → List (String × Premises.Prose)
+    | .landing jobs => jobs.map (text s!"{place} job")
+    | .onDemand path => [text s!"{place} path" path]
+    | .notBuilt => []
+  let rr := r.rootRecheck
+  r.premises.map (fun p => (s!"premise {p.id} statement", p.statement)) ++
+    r.composed.flatMap (fun c => [(s!"composed {c.id} scope", c.scope), (s!"composed {c.id} image step", c.image)]) ++
+    r.checkers.flatMap (fun c =>
+      [text "checker name" c.name, text "checker tool" c.tool, text "checker job" c.job,
+        text "checker key" c.key] ++ c.condition.toList.map (text s!"checker {c.key} condition") ++
+      [text s!"checker {c.key} when" c.when, text s!"checker {c.key} when, short" c.whenShort,
+        text s!"checker {c.key} runner" c.runner, text s!"checker {c.key} step" c.step] ++
+      anchors s!"checker {c.key}" c.anchors) ++
+    rr.tools.map (text "final roots tool") ++
+    [text "final roots workflow" rr.workflow, text "final roots key" rr.key, text "final roots job" rr.job,
+      text "final roots strategy" rr.strategy, text "final roots defaults" rr.defaults,
+      text "final roots runner" rr.runner, text "final roots step" rr.step, text "final roots when" rr.when,
+      text "final roots when, short" rr.whenShort] ++ anchors "final roots" rr.anchors ++
+    r.trusted.flatMap (fun t => [text s!"trusted {t.what}" t.what, (s!"trusted {t.what}, short", t.short),
+      (s!"trusted {t.what}", t.plain), text s!"trusted {t.what} owner" t.owner] ++ anchors s!"trusted {t.what}" t.anchors) ++
+    r.tests.flatMap (fun t => [text s!"test {t.row}" t.row, (s!"test {t.row}, short", t.short),
+      (s!"test {t.row}", t.plain inputs)] ++ runs s!"test {t.row}" t.runs ++ anchors s!"test {t.row}" t.anchors) ++
+    r.notCovered.flatMap (fun g => [(s!"not covered: {g.short.render}, short", g.short),
+      (s!"not covered: {g.short.render}", g.plain), text s!"not covered: {g.short.render}, owner" g.owner]) ++
+    r.openIssues.flatMap (fun f => [text s!"open issue {f.id}" f.id, (s!"open issue {f.id}", f.plain)]) ++
+    r.reviewerPacket.flatMap (fun (path, why) => [text "reviewer packet path" path, text s!"reviewer packet {path}" why]) ++
+    [text "audit" audit]
+
+/-- The header of the appendix's claim section; the section runs to the premise section
+(`premiseHeader`). -/
+def claimsHeader : String := "A. PROVED, checked by the Lean kernel"
+
+/-- The entry this gate expects of a claim in the appendix's claim section (`claimsHeader`): its
+head (name and registered statement, `claimHead`), fingerprint and library, its docstring, its
+shape (`shapeText`), its axioms when they are not the section's common set (`commonAxioms`), then
+its statement. The text is the gate's, not the renderer's (`renderAppendix`): the free-prose scan
+skips an entry only where the page holds exactly this. -/
+def expectedClaimEntry (common : List Name) (m : Measured) : List String :=
+  wrap "- " "  " s!"{claimHead m} [{m.fingerprint}] (library {m.library})" ++
+    wrap "  " "  " (sentence m.text) ++ wrap "  " "  " (shapeText m.shape) ++
+    (if m.axioms == common then [] else [s!"  Axioms: {if m.axioms.isEmpty then "none" else names m.axioms}."]) ++
+    ["  Statement:"] ++ indented "    " m.statement
+
+/-- The lines `lines` of the page at `path` without what the gate computes or reads from Lean at the
+exact place it puts it, and nothing else:
+
+* on the appendix, in its claim section (`claimsHeader`), the block after the introduction at
+  position `i` when it equals the `i`th claim's `expectedClaimEntry`: those blocks print Lean's own
+  names, types and shapes, which may name a premise proposition
+  (`Concrete.Premises.P_registered_print`), and the docstring the scan reads at the source
+  (`Snapshot.quotedDocstrings`). A block that differs, or a line copied elsewhere, stays and is
+  scanned;
+* on the appendix, its premise section (`premiseHeader` up to the next `C. ` header), which check 2
+  compares line for line with the gate's texts;
+* on the summary, the catalog item (`expectedPremiseItem`) at the line where it belongs
+  (`premiseItemAt`), which check 2 compares there. A copy anywhere else, on either page, stays and
+  is scanned. -/
+def withoutComputed (r : Report) (s : Snapshot) (path : String) (lines : List String) : List String :=
+  if path == summaryPath then
+    let item := expectedPremiseItem r
+    match premiseItemAt lines with
+    | some i => if (lines.drop i).take item.length == item then lines.take i ++ lines.drop (i + item.length) else lines
+    | none => lines
+  else
+    let lines := match lines.findIdx? (· == claimsHeader) with
+      | none => lines
+      | some start =>
+        let rest := lines.drop (start + 1)
+        let body := rest.takeWhile fun (l : String) => !l.startsWith "B. "
+        let expected := s.claims.map (expectedClaimEntry (commonAxioms s))
+        let blocks := body.splitOn ""
+        let kept := blocks.headD [] ++ ((blocks.drop 1).zipIdx.flatMap fun (block, i) =>
+          if expected[i]? == some block then [] else "" :: block)
+        lines.take (start + 1) ++ kept ++ rest.drop body.length
+    match lines.findIdx? (· == premiseHeader) with
+    | none => lines
+    | some start => lines.take start ++ (lines.drop (start + 1)).dropWhile fun (l : String) => !l.startsWith "C. "
+
+/-- The free-prose failures (check 8), each through the one scan `Concrete.Premises.textRefusals`
+(a status word, a literal premise id or a catalog id in the texts
+`Concrete.Premises.scanTexts` reads), which `Concrete.Premises.Prose.refusals` also applies:
+
+* at the source, each refusal (`Concrete.Premises.Prose.refusals` with `declared`: that scan of what
+  it renders as, or a declaration it names that `declared` does not hold) of the report's data
+  (`Report.prose`);
+* at the source, each refusal of each docstring the report quotes, complete as Lean returns it
+  (`Snapshot.quotedDocstrings`): no docstring and no paragraph of one is exempt;
+* on each generated page, each refusal of everything but what the gate computes or reads from
+  Lean at the exact place it puts it (`withoutComputed`): every other line is scanned. -/
+def proseFailures (declared : Name → Bool) (r : Report) (s : Snapshot) (pages : Pages) : List String :=
+  let source := (r.prose s.inputs).flatMap fun (place, prose) =>
+    (prose.refusals declared).map fun reason => s!"free prose ({place}): {reason}"
+  let docstrings := s.quotedDocstrings.flatMap fun (n, doc) =>
+    (Premises.textRefusals doc).map fun reason => s!"the quoted docstring of {n}: {reason}"
+  let rendered := [(summaryPath, pages.summary), (appendixPath, pages.appendix)].flatMap fun (path, page) =>
+    (Premises.textRefusals ("\n".intercalate (withoutComputed r s path (page.splitOn "\n")))).map fun reason =>
+      s!"{path}, outside the lines the gate computes: {reason}"
+  source ++ docstrings.eraseDups ++ rendered
+
 /-- The gate: the generated report and every failure. It fails when
 
 1. a committed file (summary or appendix) differs from the generated one (staleness: a changed
    statement, docstring, catalog entry, fingerprint or axiom set causes it); a failure of this
    check starts with `stale:`;
-2. a catalog premise has no entry (`premiseEntry`) in the committed appendix;
+2. the generated appendix's premise section (`premiseHeader`) is not, line for line, the gate's
+   introduction and each catalog premise's entry (`expectedPremiseEntry`: id, trust class,
+   fingerprint, `assumed`, then the catalog statement, locations and docstrings verbatim) in
+   catalog order, or the generated summary lacks the gate's item on the catalog
+   (`expectedPremiseItem`: the counts and the premises the composed theorem keeps open)
+   (`statusFailures`). The status texts are the gate's own, so a rendering that words a premise
+   otherwise, or adds any line to its entry, fails; with check 1, the committed pages carry them;
 3. the committed summary exceeds `pageLines` lines or a line of it `pageColumns` characters;
 4. a claimed theorem has no docstring, or a catalog premise locates a declaration the
    environment does not have;
@@ -1102,10 +1450,21 @@ def anchorOccurs (body : String) (a : Anchor) (whole : Bool) : Bool :=
    is not a definition;
 6. a CI job the report names is not a line of `required-checks.txt`; the workflow does not read as
    YAML (`Yaml.parse`), its triggers are not `workflowTriggers` (`triggersCheck`) or a checker's job
-   does not run its step exactly as stated (`checkerCheck`); a reported `#guard` is not live in its
+   does not run its step exactly as stated (`checkerCheck`); the final roots' workflow does not
+   read as YAML or does not run, or runs as a required check, as the report states
+   (`rootRecheckCheck`); a reported `#guard` is not live in its
    file (`liveGuards`); a path the report names does not exist; or an anchor's text does not occur
    in its file (`anchorOccurs`: in code, at a line's start; a checker's, as whole lines);
-7. `flake.lock` does not parse, has a duplicate key or has no nixpkgs revision.
+7. `flake.lock` does not parse, has a duplicate key or has no nixpkgs revision;
+8. prose names a premise or states a premise status (`proseFailures`): the report's data
+   (`Report.prose`, the catalog prose included) names a premise (a literal `P_` id or a catalog id;
+   prose has no premise part, so no premise is named there at all), contains a status word of
+   `Concrete.Premises.statusWords`, or names a declaration the environment lacks
+   (`Concrete.Premises.Prose.refusals`); a docstring the report quotes has a premise id or such a
+   word; or a generated page has one outside what the gate computes at the place it puts it
+   (`withoutComputed`: check 2's premise section and catalog item, and the section-A claim blocks
+   equal to `expectedClaimEntry`). Every
+   scan reads its text through `Concrete.Premises.scanTexts`.
 
 Each run has its own heartbeat budget (`withCurrHeartbeats`), so the controls' many runs do not
 exhaust one command's. -/
@@ -1119,6 +1478,10 @@ def gate (g : Gate) : TermElabM (Pages × List String) := withCurrHeartbeats do
   let wf : Except String Yaml.Node := match ← g.checkout workflow with
     | none => .error "it does not exist"
     | some text => Yaml.parse text
+  let rr := r.rootRecheck
+  let rootWf : Except String Yaml.Node := match ← g.checkout rr.workflow with
+    | none => .error "it does not exist"
+    | some text => Yaml.parse text
   -- Check 7.
   let inputs : Inputs := {
     leanToolchain := (← read "lean-toolchain").trimAscii.toString
@@ -1127,9 +1490,11 @@ def gate (g : Gate) : TermElabM (Pages × List String) := withCurrHeartbeats do
       | .error e => throwError "trust report: flake.lock: {e}"
     corpusFiles := ConcreteChecks.IndependentSpec.Compare.buildCorpus.length
     fragmentFiles := ConcreteChecks.IndependentSpec.Agreement.fragment.length
-    jobs := r.checkers.map fun c => (c.key, match wf with
+    jobs := (r.checkers.map fun c => (c.key, match wf with
       | .ok n => ((n.get? "jobs").bind (·.get? c.key)).map jobFingerprint |>.getD "missing"
-      | .error _ => "unreadable") }
+      | .error _ => "unreadable")) ++ [(rr.key, match rootWf with
+      | .ok n => ((n.get? "jobs").bind (·.get? rr.key)).map jobFingerprint |>.getD "missing"
+      | .error _ => "unreadable")] }
   let snap ← measure r g.reader inputs g.nodes
   let pages := g.render r snap
   let mut failures : Array String := #[]
@@ -1149,11 +1514,11 @@ def gate (g : Gate) : TermElabM (Pages × List String) := withCurrHeartbeats do
           s!"{repr (c[first]?.getD "")}, generated {repr (p[first]?.getD "")}; regenerate with " ++
           "`lake lean scripts/checks/compiler/trust_report.lean` and review the diff")
   -- Check 2.
-  if let some committed := committedPages.lookup appendixPath then
-    let text := flat committed
-    for p in r.premises do
-      unless (text.splitOn (premiseEntry p)).length > 1 do
-        failures := failures.push s!"catalog premise {p.id} is missing from {appendixPath}"
+  -- On the generated pages, which check 1 compares with the committed ones, so a stale page fails
+  -- check 1 alone.
+  failures := failures ++ (statusFailures r snap pages.summary pages.appendix).toArray
+  -- Check 8, on the generated pages for the same reason.
+  failures := failures ++ (proseFailures (← getEnv).contains r snap pages).toArray
   -- Check 3.
   if let some committed := committedPages.lookup summaryPath then
     let lines := ((committed.splitOn "\n").reverse.dropWhile (· == "")).reverse
@@ -1174,6 +1539,8 @@ def gate (g : Gate) : TermElabM (Pages × List String) := withCurrHeartbeats do
         failures := failures.push s!"catalog premise {p.id} locates {d}, which is not in the environment"
   unless r.claims.any (·.theoremName == r.endTheorem) do
     failures := failures.push s!"the end theorem {r.endTheorem} is not a claim"
+  unless r.composed.any fun c => some c.theoremName == Premises.endRoot r.endTheorem do
+    failures := failures.push s!"the end theorem {r.endTheorem} is the byte root of no composed theorem's chain"
   for d in r.tests.flatMap (·.definitions) ++ r.subjects do
     unless (match env.find? d with | some (.defnInfo _) => true | _ => false) do
       failures := failures.push s!"{d} is not a definition"
@@ -1189,6 +1556,9 @@ def gate (g : Gate) : TermElabM (Pages × List String) := withCurrHeartbeats do
   | .ok wf =>
     failures := failures ++ (triggersCheck wf).toArray
     for c in r.checkers do failures := failures ++ (checkerCheck wf c).toArray
+  match rootWf with
+  | .error e => failures := failures.push s!"{rr.workflow}: {e}"
+  | .ok rootWf => failures := failures ++ (rootRecheckCheck rootWf required rr).toArray
   for t in r.tests do
     for gd in t.guards do
       match ← g.checkout gd.path with
@@ -1206,7 +1576,7 @@ def gate (g : Gate) : TermElabM (Pages × List String) := withCurrHeartbeats do
     if (← g.checkout p).isNone then failures := failures.push s!"path {p} does not exist"
   -- A checker's anchors are the lines its step runs: whole lines.
   let anchors : List (Anchor × Bool) := r.checkers.flatMap (·.anchors.map (·, true)) ++
-    (r.trusted.flatMap (·.anchors) ++ r.tests.flatMap (·.anchors)).map (·, false)
+    (rr.anchors ++ r.trusted.flatMap (·.anchors) ++ r.tests.flatMap (·.anchors)).map (·, false)
   for path in (anchors.map (·.1.path)).eraseDups do
     match ← g.checkout path with
     | none => failures := failures.push s!"anchor file {path} does not exist"
@@ -1343,12 +1713,12 @@ def controls : TermElabM (List (String × Bool)) := do
   out := out ++ [("staleness rejects a changed field docstring a premise explains (`stderrAndExitAvailable`)", ← stale
     (withLookup ``Concrete.ImageTheorem.NativeModels.stderrAndExitAvailable fun d => { d with doc := some "Reworded." }))]
   out := out ++ [("staleness rejects a changed catalog statement (`P_stderr_exit`)", ← stale
-    (withPremise "P_stderr_exit" fun p => { p with statement := p.statement ++ " reworded" }))]
+    (withPremise "P_stderr_exit" fun p => { p with statement := p.statement ++ [.text " reworded"] }))]
   out := out ++ [("staleness rejects a changed declaration a premise locates (`P_output_directory_exclusive`)", ← stale
     (withLookup ``Concrete.Premises.P_output_directory_exclusive fun d => { d with value := d.value.map weakenBody }))]
   -- The summary states the end theorem's own axioms and the image claim's: changing only one
   -- claim's set makes the summary stale, not only the appendix.
-  for n in [endTheorem, ``Concrete.Slice0EndToEnd.registered_lcb_image] do
+  for n in [Premises.endTheorem, ``Concrete.Slice0EndToEnd.registered_lcb_image] do
     let (_, failures) ← gate { real with reader := { real.reader with axioms := fun m => do
         let axs ← envAxioms m
         return if m == n then axs.erase ``Quot.sound else axs } }
@@ -1371,6 +1741,173 @@ def controls : TermElabM (List (String × Bool)) := do
     let dropping := { real with render := fun r s => render r { s with premises := s.premises.filter (·.premise.id != p.id) } }
     out := out ++ [(s!"coverage rejects an appendix without {p.id}", ← run (← regenerated dropping)
       s!"catalog premise {p.id} is missing")]
+  -- Check 2: a renderer wording a premise (`P_rt`) other than `assumed`; one keeping `assumed` and
+  -- adding that it is retired by what the catalog's roadmap row named (the earlier wording, `P_rt`)
+  -- or not needed by the image claim (`P_isa`); one adding a line `closed by R-0754` to an entry
+  -- (`P_loader`), a wording no list of status words names; a summary calling the composed
+  -- theorem's open premises gone (a word of the same length, so the budget check is unaffected);
+  -- its files committed.
+  let reworded (id old new : String) : Gate := { real with render := fun r s =>
+    let p := render r s
+    let head := s!"- `{id}` ("
+    { p with appendix := "\n".intercalate ((p.appendix.splitOn "\n").map fun l =>
+        if l.startsWith head then l.replace old new else l) } }
+  let entryFailure (id : String) := s!"catalog premise {id}: its entry in {appendixPath} is not the one the gate expects"
+  out := out ++ [("a renderer change: the status check rejects a premise (P_rt) worded `open` instead of `assumed`", ← run (← regenerated
+    (reworded "P_rt" s!"], {Premises.assumed}" "], open")) (entryFailure "P_rt"))]
+  out := out ++ [("a renderer change: the status check rejects a premise (P_rt) worded `assumed (retired by R-0621)`", ← run (← regenerated
+    (reworded "P_rt" s!"], {Premises.assumed}" s!"], {Premises.assumed} (retired by R-0621)")) (entryFailure "P_rt"))]
+  out := out ++ [("a renderer change: the status check rejects a premise (P_isa) worded `assumed (not needed …)`", ← run (← regenerated
+    (reworded "P_isa" s!"], {Premises.assumed}" s!"], {Premises.assumed} (not needed by the image claim)"))
+    (entryFailure "P_isa"))]
+  out := out ++ [("a renderer change: the status check rejects an entry (P_loader) with a line `closed by R-0754`", ← run (← regenerated
+    (reworded "P_loader" s!"], {Premises.assumed}" s!"], {Premises.assumed}\n  closed by R-0754."))
+    (entryFailure "P_loader"))]
+  let gone := { real with render := fun r s => let p := render r s
+    { p with summary := p.summary.replace " open from the end theorem" " gone from the end theorem" } }
+  -- The changed item is no line the gate computes, so the premise ids on it are refused too.
+  let goneFailures := (← gate (← regenerated gone)).2
+  out := out ++ [("a renderer change: the status check rejects a summary calling the open premises gone",
+    goneFailures.head?.any (·.startsWith s!"{summaryPath} does not state the catalog premises as the gate expects") &&
+      goneFailures.length > 1 && (goneFailures.drop 1).all fun f =>
+        f.startsWith s!"{summaryPath}, outside the lines the gate computes: " &&
+          ((f.splitOn ": a literal premise id").length > 1 || (f.splitOn ": catalog id P_").length > 1))]
+  -- Check 8 at the source, through the real renderers, the files committed: the `notCovered` row
+  -- R-0754 owns gaining Claude's text (both rules), a premise id without a status word, a status
+  -- word without a premise id, Codex's round-11 attribution `P_loader is proved by` the stack
+  -- theorem (refused for the id, whatever it claims), Codex's round-11 `.decl` named `P_loader`
+  -- (refused for the id and as no declaration), a declaration the environment lacks (that rule
+  -- alone) or `not  needed` with two spaces (the normalized status scan); each at the source and,
+  -- where the appendix prints the row, on the page; a catalog statement (`P_rt`) gaining a status
+  -- word, which check 2's equality cannot see because both sides print the statement; a renderer
+  -- writing Codex's line outside the lines the gate computes, or naming the kernel's premise on the
+  -- summary's kernel line; a quoted docstring gaining a status word (no docstring is exempt).
+  let exactly (g : Gate) (expected : List String) : TermElabM Bool := return (← gate (← regenerated g)).2 == expected
+  let gapGate (extra : Premises.Prose) : Gate := { real with report := { real.report with
+    notCovered := real.report.notCovered.map fun g => if g.owner == "R-0754" then { g with plain := g.plain ++ extra } else g } }
+  let gapPlace := match real.report.notCovered.find? (·.owner == "R-0754") with
+    | some g => s!"free prose (not covered: {g.short.render}): "
+    | none => "no R-0754 row: "
+  let page (reason : String) := s!"{appendixPath}, outside the lines the gate computes: {reason}"
+  let pageRetire := page "status word \"retire\""
+  let pageIds := [page "a literal premise id", page "catalog id P_loader"]
+  let gapIds := [gapPlace ++ "a literal premise id", gapPlace ++ "catalog id P_loader"]
+  out := out ++ [("free prose: the R-0754 row of notCovered gaining `; P_loader retired by R-0754`", ← exactly
+    (gapGate [.text "; P_loader retired by R-0754"])
+    ([gapPlace ++ "status word \"retire\""] ++ gapIds ++ [pageRetire] ++ pageIds))]
+  out := out ++ [("free prose: the R-0754 row of notCovered naming P_loader, no status word", ← exactly
+    (gapGate [.text "; see P_loader"]) (gapIds ++ pageIds))]
+  out := out ++ [("free prose: the R-0754 row of notCovered gaining Codex's round-11 `P_loader is proved by` the stack theorem", ← exactly
+    (gapGate [.text "; P_loader is proved by ", .decl ``Concrete.Certificate.ImageClaim.checkedStackAdequate])
+    (gapIds ++ pageIds))]
+  out := out ++ [("free prose: the R-0754 row of notCovered with Codex's round-11 unresolved `.decl` named `P_loader`", ← exactly
+    (gapGate [.text "; see ", .decl `P_loader])
+    (gapIds ++ [gapPlace ++ "P_loader is not a declaration"] ++ pageIds))]
+  out := out ++ [("free prose: the R-0754 row of notCovered naming an unknown declaration, no premise id", ← exactly
+    (gapGate [.text "; see ", .decl `ConcreteChecks.TrustReport.noSuchDeclaration])
+    [gapPlace ++ "ConcreteChecks.TrustReport.noSuchDeclaration is not a declaration"])]
+  out := out ++ [("free prose: the R-0754 row of notCovered with `not  needed`, two spaces", ← exactly
+    (gapGate [.text "; the stack proof is not  needed"])
+    [gapPlace ++ "status word \"not needed\"", page "status word \"not needed\""])]
+  out := out ++ [("free prose: the R-0754 row of notCovered with a status word, no premise id (rule B)", ← exactly
+    (gapGate [.text "; the loader premise is retired by R-0754"]) [gapPlace ++ "status word \"retire\"", pageRetire])]
+  out := out ++ [("free prose: a catalog statement (P_rt) gaining `(retired by R-0621)`", ← exactly
+    (withPremise "P_rt" fun p => { p with statement := p.statement ++ [.text " (retired by R-0621)"] })
+    ["free prose (premise P_rt statement): status word \"retire\""])]
+  let codexLine := { real with render := fun r s => let p := render r s
+    { p with appendix := p.appendix.replace "\nH. FOR AN OUTSIDE REVIEWER" "\nP_loader retired by R-0754.\nH. FOR AN OUTSIDE REVIEWER" } }
+  out := out ++ [("free prose: a renderer writing `P_loader retired by R-0754.` outside the lines the gate computes", ← exactly
+    codexLine ([pageRetire] ++ pageIds))]
+  -- Codex's round-15 probe: a status word inside angle brackets, which the plain-text appendix prints
+  -- literally; `<discharged>` is not an inline tag (`Concrete.Premises.inlineTag`), so it is text.
+  let bracketed := { real with render := fun r s => let p := render r s
+    { p with appendix := p.appendix.replace "\nH. FOR AN OUTSIDE REVIEWER" "\nThe loader premise is <discharged>.\nH. FOR AN OUTSIDE REVIEWER" } }
+  out := out ++ [("free prose: a renderer writing `The loader premise is <discharged>.` outside the lines the gate computes", ← exactly
+    bracketed [page "status word \"discharg\""])]
+  -- The round-16 probe in the plain-text appendix: a comparison `<` before a tag does not start a tag,
+  -- so the tag after it is removed alone and the phrase it split is read whole.
+  let appendixLine (line : String) : Gate := { real with render := fun r s => let p := render r s
+    { p with appendix := p.appendix.replace "\nH. FOR AN OUTSIDE REVIEWER" s!"\n{line}\nH. FOR AN OUTSIDE REVIEWER" } }
+  out := out ++ [("free prose: a renderer writing `If a < b, the loader premise is no longer <b>needed</b>.` outside the lines the gate computes", ← exactly
+    (appendixLine "If a < b, the loader premise is no longer <b>needed</b>.") [page "status word \"no longer needed\""])]
+  -- Its negative control: true prose of comparisons and arrows outside the computed lines passes
+  -- (regression only: the round-16 scanner passes it too).
+  out := out ++ [("free prose: a renderer writing comparisons and arrows outside the lines the gate computes passes (regression only)", ← exactly
+    (appendixLine "For a < b and x -> y, p => q holds when i < n and n > 0.") [])]
+  let kernelId := { real with render := fun r s => let p := render r s
+    { p with summary := p.summary.replace "- The Lean kernel. " "- P_lean_kernel. " } }
+  out := out ++ [("free prose: a renderer naming P_lean_kernel on the summary's kernel line", ← exactly
+    kernelId [s!"{summaryPath}, outside the lines the gate computes: a literal premise id",
+      s!"{summaryPath}, outside the lines the gate computes: catalog id P_lean_kernel"])]
+  -- Its claim entry equals the gate's (`expectedClaimEntry`), so the page scan skips it and only
+  -- the source scan refuses it.
+  out := out ++ [("free prose: a quoted docstring (`refusal_complete`) gaining a status word", ← exactly
+    (withLookup `Concrete.Driver.Refusals.refusal_complete fun d => { d with doc := d.doc.map ("Retired. " ++ ·) })
+    ["the quoted docstring of Concrete.Driver.Refusals.refusal_complete: status word \"retire\""])]
+  -- Codex's round-12 probe: a sentence attributing the loader premise to the stack theorem appended
+  -- to the docstring of `ImageStackAdequate`, which a premise entry explains (round 12 exempted it).
+  -- The premise section is a line check 2 computes, so only the source scan refuses it.
+  out := out ++ [("free prose: the quoted docstring of `ImageStackAdequate` gaining `P_loader is proved by` the stack theorem", ← exactly
+    (withLookup ``Concrete.ImageTheorem.ImageStackAdequate fun d =>
+      { d with doc := d.doc.map fun doc => doc ++ " P_loader is proved by Concrete.Certificate.ImageClaim.checkedStackAdequate." })
+    ["the quoted docstring of Concrete.ImageTheorem.ImageStackAdequate: a literal premise id",
+      "the quoted docstring of Concrete.ImageTheorem.ImageStackAdequate: catalog id P_loader"])]
+  -- Codex's round-13 probe: the same sentence as a second paragraph of that docstring, which the
+  -- appendix does not print (it prints the first paragraph); the source scan reads it whole.
+  out := out ++ [("free prose: the quoted docstring of `ImageStackAdequate` gaining a second paragraph naming P_loader", ← exactly
+    (withLookup ``Concrete.ImageTheorem.ImageStackAdequate fun d =>
+      { d with doc := d.doc.map fun doc => doc ++ "\n\nP_loader is proved by Concrete.Certificate.ImageClaim.checkedStackAdequate." })
+    ["the quoted docstring of Concrete.ImageTheorem.ImageStackAdequate: a literal premise id",
+      "the quoted docstring of Concrete.ImageTheorem.ImageStackAdequate: catalog id P_loader"])]
+  -- Codex's round-13 probe: the summary's catalog item, which names the open premises, copied to
+  -- the end of the appendix. The page scan skips the item only where it belongs on the summary
+  -- (`premiseItemAt`), so the copy is refused with exactly the item's refusals. A second control
+  -- moves the item before the kernel item on the summary (the page keeps its length): check 2
+  -- misses it where it belongs, and the page scan refuses it where it is.
+  let itemLines := expectedPremiseItem real.report
+  let item := "\n".intercalate itemLines
+  let itemRefusals := Premises.textRefusals item
+  let itemCopied : Gate := { real with render := fun r s => let p := render r s
+    { p with appendix := p.appendix ++ item ++ "\n" } }
+  out := out ++ [("free prose: a renderer copying the summary's catalog item to the end of the appendix",
+    !itemRefusals.isEmpty && (← exactly itemCopied (itemRefusals.map page)))]
+  let moved (summary : String) : String :=
+    let lines := summary.splitOn "\n"
+    match (lines.findIdx? (· == trustedHeader)), (premiseItemAt lines) with
+    | some h, some i =>
+      "\n".intercalate (lines.take (h + 1) ++ (lines.drop i).take itemLines.length ++
+        ((lines.drop (h + 1)).take (i - h - 1)) ++ lines.drop (i + itemLines.length))
+    | _, _ => summary
+  let itemMoved : Gate := { real with render := fun r s => let p := render r s
+    { p with summary := moved p.summary } }
+  out := out ++ [("free prose: a renderer moving the summary's catalog item before the kernel item",
+    !itemRefusals.isEmpty && (← exactly itemMoved
+      ([s!"{summaryPath} does not state the catalog premises as the gate expects: {repr (" ".intercalate itemLines)}"] ++
+        itemRefusals.map fun reason => s!"{summaryPath}, outside the lines the gate computes: {reason}")))]
+  -- Codex's round-12 probe: a zero-width space after the underscore of `P_loader` in the R-0754 row
+  -- (the one normalizer drops it before the id scan, at the source and on the page).
+  out := out ++ [("free prose: the R-0754 row of notCovered with `P_<U+200B>loader is proved by` the stack theorem", ← exactly
+    (gapGate [.text "; P_\u200Bloader is proved by ", .decl ``Concrete.Certificate.ImageClaim.checkedStackAdequate])
+    (gapIds ++ pageIds))]
+  -- Codex's round-12 page probe: the hypotheses line of an LLVM claim, which names the printer
+  -- premise's proposition (Lean's own name, skipped in its claim's entry), copied into section H,
+  -- or put in place of the first claim's hypotheses line. Either way the page holds it outside an
+  -- entry equal to the gate's (`withoutComputed`), so the page scan refuses it.
+  let llvmShape := (pages.appendix.splitOn "\n").find?
+    fun l => l.startsWith "  Hypotheses: " && (l.splitOn "P_registered_print").length > 1
+  let copied (move : List String → String → List String) : Gate := { real with render := fun r s => let p := render r s
+    { p with appendix := match llvmShape with
+      | some line => "\n".intercalate (move (p.appendix.splitOn "\n") line)
+      | none => p.appendix } }
+  let intoH := copied fun lines line => lines.flatMap fun l =>
+    if l == "H. FOR AN OUTSIDE REVIEWER, read first" then [line, l] else [l]
+  let firstShape := copied fun lines line => match lines.findIdx? (·.startsWith "  Hypotheses: ") with
+    | some i => lines.set i line
+    | none => lines
+  out := out ++ [("free prose: a renderer copying an LLVM claim's hypotheses line (`P_registered_print`) into section H",
+    llvmShape.isSome && (← exactly intoH [page "a literal premise id"]))]
+  out := out ++ [("free prose: a renderer giving the first claim an LLVM claim's hypotheses line (`P_registered_print`)",
+    llvmShape.isSome && (← exactly firstShape [page "a literal premise id"]))]
   -- Check 3: a renderer adding one line too many, or one overlong line, its files committed.
   let fits := baseline.isEmpty
   let longer := { real with render := fun r s => let p := render r s; { p with summary := padded p.summary } }
@@ -1397,6 +1934,10 @@ def controls : TermElabM (List (String × Bool)) := do
       if c.theoremName == ``Concrete.Slice0EndToEnd.registered_refines then
         { c with statement := some ``Concrete.Premises.Slice0DriverRefines } else c))
     "Concrete.Slice0EndToEnd.registered_refines does not prove")]
+  out := out ++ [("the end-theorem check rejects a claim that is the byte root of no composed theorem's chain " ++
+    "(`run_refines`)", ← run (← regenerated
+      { real with report := { real.report with endTheorem := ``Concrete.Driver.run_refines } })
+    s!"the end theorem {``Concrete.Driver.run_refines} is the byte root of no composed theorem's chain")]
   out := out ++ [("the definition check rejects a theorem as a printed definition", ← run (← regenerated
     { real with report := { real.report with tests := real.report.tests.map fun t =>
         if t.row == "R-0758" then { t with definitions := [equality, `Concrete.Driver.Refusals.forbids_unique] } else t } })
@@ -1445,6 +1986,28 @@ def controls : TermElabM (List (String × Bool)) := do
     (onWorkflow compilerCondition s!"{compilerCondition}\n{compilerCondition}")) s!"{workflow}: line")]
   out := out ++ [("the trigger check rejects a dropped merge-queue trigger", ← run (← regenerated
     (onWorkflow "  merge_group:\n    types: [checks_requested]\n" "")) s!"the triggers of {workflow}")]
+  -- The final roots' re-check (`rootRecheckCheck`): each property the report states of its
+  -- workflow, changed alone, fails only that check (the regenerated files carry the job's new
+  -- fingerprint); a changed step elsewhere in its job leaves the files stale.
+  let rr := real.report.rootRecheck
+  let rootJob := s!"CI job {repr rr.job}"
+  let rootRun := r#"            lake env lean --run scripts/proofs/final_roots.lean "$RUNNER_TEMP/final-roots.tsv""#
+  let onRoots (old new : String) : Gate := { real with checkout := edited real.checkout rr.workflow old new }
+  let rootControls : List (String × String × String × String) := [
+    ("a dropped aarch64 leg", "          - arch: aarch64\n            runner: ubuntu-24.04-arm\n", "", "its strategy"),
+    ("its command replaced by `true`", rootRun, "            true", "its step has more or other"),
+    ("a dropped main-push trigger", "  push:\n    branches: [main]\n", "", s!"the triggers of {rr.workflow}"),
+    ("a job condition", "    timeout-minutes: 240\n", "    timeout-minutes: 240\n    if: ${{ false }}\n", "its key `if`")]
+  for (what, old, new, pre) in rootControls do
+    out := out ++ [(s!"the final roots' binding rejects {what}", ← run (← regenerated (onRoots old new))
+      s!"{rootJob}: {pre}")]
+  let required : Checkout := fun p => do
+    let text ← real.checkout p
+    return if p == "required-checks.txt" then text.map (· ++ "Final roots, five checkers (aarch64)\n") else text
+  out := out ++ [("the final roots' binding rejects its job as a required check", ← run (← regenerated
+    { real with checkout := required }) s!"{rootJob}: \"Final roots, five checkers (aarch64)\" is a required check")]
+  out := out ++ [("staleness rejects a changed step of the final roots' job", ← stale
+    (onRoots "      - name: Report runner\n" "      - name: Report the runner\n"))]
   out := out ++ [("staleness rejects a step added to the compiler re-check's job", ← stale
     (onWorkflow "      - *external_restore\n      - name: Report runner"
       "      - *external_restore\n      - run: true\n      - name: Report runner"))]

@@ -82,4 +82,27 @@ theorem terminal_trace {input : Project × Surface0.Program} {s : Execution.Stat
   change trace input s = _
   simp [trace, observed]
 
+/-- Source execution never diverges: its transitions are a function (`next`), and the evaluation
+path from the start ends in a final state, which has no transition. -/
+theorem not_diverges (input : Project × Surface0.Program) (run : Nat → Execution.State) :
+    ¬ Execution.diverges input run := by
+  rintro ⟨begins, steps⟩
+  change run 0 = start input.2 at begins
+  have ends : ∀ {s d : State}, Steps Step s d → next d = none → ∀ run : Nat → State, run 0 = s →
+      (∀ i, Step (run i) (run (i + 1))) → False := by
+    intro s d path final
+    induction path with
+    | nil =>
+      intro run first steps
+      have tick : next (run 0) = some (run 1) := steps 0
+      rw [first, final] at tick
+      cases tick
+    | cons tick _ ih =>
+      intro run first steps
+      have tick' : next (run 0) = some (run 1) := steps 0
+      rw [first] at tick'
+      exact ih final (fun i => run (i + 1)) (Option.some.inj (tick.symm.trans tick')).symm
+        fun i => steps (i + 1)
+  exact ends (eval_reachable input.2) rfl run begins steps
+
 end ConcreteSpec.Slice0Source

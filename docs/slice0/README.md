@@ -29,6 +29,29 @@ echo "$?"
 Each program exits with status 42 and prints nothing. The source path must be a
 canonical project-relative `.con` path. Omit `--backend` to build both backends.
 
+The trusted CLI is the installed one, the Nix package's `concrete`
+(`nix/PackageMain.lean`). On Linux it is a static PIE with no program
+interpreter, so the dynamic loader's `LD_PRELOAD` does not apply to it, and it
+loads its native tool policy from its own installation against the SHA-256
+compiled into it (`PolicyAnchor.lean`). It reads no environment variable to
+choose a policy, a target or a tool.
+
+`.lake/build/bin/concrete` (`Main.lean`) is the development CLI. It trusts its
+environment, which the Nix development shell sets up:
+
+- `CONCRETE_NATIVE_TARGET` selects the native target;
+- `CONCRETE_NATIVE_POLICY` names the native tool policy. It must be the
+  `tool-policy.json` of a Nix store object, and the CLI loads it, by the same
+  function as the installed CLI, against the digest that the store object's
+  `PolicyAnchor.lean` records. The environment chooses the store object, so
+  this check binds the policy to its generator's record but adds no trust root;
+- it is a dynamically linked executable, so the dynamic loader and its
+  environment (`LD_PRELOAD`, `LD_LIBRARY_PATH`) run code inside it;
+- the Lean toolchain and the libraries the development shell provides.
+
+Neither CLI has a publication barrier or reads any other `CONCRETE_*`
+variable.
+
 ## Language and project file
 
 A program is a single `fn main() -> u8` with zero or more immutable
@@ -79,11 +102,15 @@ syntax. The work limit is an integer from 1 through 9,223,372,036,854,775,807
 and defaults to 64,000,000 ticks. Other keys and tables are refused.
 See the [manifest schema](../../ConcreteSpec/Spec/Manifest.lean).
 
-For closure, the approved schema adds `[policy] max-stack-bytes` as a
-whole-program stack limit checked against the final linked binary. The planned
-key accepts integer byte counts from 1 through 9,223,372,036,854,775,807
-and defaults to 8 MiB. The current schema refuses the key.
-See the [stack policy decision](../decisions.md#amendment-2026-12-06-stack-budget).
+The schema also admits `[policy] max-stack-bytes`, a whole-program stack limit
+in bytes from 1 through 9,223,372,036,854,775,807 (default 8 MiB), to be checked
+against the final linked binary. No backend computes that bound yet, and an
+unknown bound is a refusal, so a manifest that sets the key is refused with a
+`POLICY` diagnostic (exit 1) after the source is checked and before any native
+job runs. A build without the key is not checked against the default either.
+Enforcement lands with the final-image decoder (R-0754).
+See the [stack policy decision](../decisions.md#amendment-2026-12-06-stack-budget)
+and the [interim fail-closed ruling](../decisions.md#interim-2026-12-11-stack-budget).
 
 <!-- TODO-GENERATED: Release language pin, manifest keys and defaults from the integrated manifest schema and driver settings. Confirm stack policy support against the registered stack-policy result. -->
 <!-- TODO-GENERATED: Release route and refusal examples from the registered driver, located diagnostics and tests/manifest.tsv after the reseal. -->
@@ -95,7 +122,7 @@ See the [stack policy decision](../decisions.md#amendment-2026-12-06-stack-budge
 | Backend | Current proof status | Day-one endpoint |
 | --- | --- | --- |
 | LCB | The registered refinement theorem starts at parsed source and reaches `LCBInput`. | Declarative source spec to `LCBInput`. |
-| LLVM | The registered emitter theorem uses `P_registered_print` (`P_print` at the exact output). Source-to-module composition is open. | Declarative source spec to the LLVM module pair (`component.ll` and `launcher.ll`), with its registered premises. |
+| LLVM | The registered emitter theorem `Concrete.Premises.emit_sound_of_registered_print` takes the catalog's printer proposition at the exact output as a hypothesis. Source-to-module composition is open. | Declarative source spec to the LLVM module pair (`component.ll` and `launcher.ll`), with its registered premises. |
 
 No registered image claim binds a build's files to its native image on either
 backend. On LCB, `Concrete.Slice0EndToEnd.registered_lcb_image` proves that the
@@ -107,8 +134,9 @@ observations, not its traces, to the modeled process of a build's linked image.
 It takes as hypotheses source safety, the source-to-module behavioral
 correspondence that no theorem proves yet (ISS-0156) and the LLVM premises below
 at an `LLVMInput` carrier. It takes no build handoff, so it does not tie that
-carrier or image to the files a build writes. No production native reference
-instantiates the premises of either theorem.
+carrier or image to the files a build writes. The verifier's reference registry
+registers aarch64-linux only (`ImageTheorem.nativeReference`); no driver-attested
+build instantiates the premises of either theorem with it.
 The planned conditional claim applies to the exact linked `lcb.exe` or
 `llvm.exe` bytes produced by the build for its target (x86_64 Linux, AArch64
 Linux or Apple Silicon macOS), under the applicable named premises below.
@@ -170,7 +198,22 @@ rule, unless the run stops first at the scanner's digit limit. This covers:
 The theorems fix the rule. They fix the primary span only for `AdmittedProduction@3` and
 `DecimalLiteral@1`, as the span of the first out-of-slice event
 (`Driver.Refusals.unsupported_refusal_primary`). Manifest refusals precede the driver entry and
-are not covered. `NamedBinding@1` is not counted: the slice-0 grammar has no wildcard binding.
+are not covered. Neither are the source limits: before the driver entry, `concrete build` lexes
+the source and refuses one with more than 8,192 tokens (`Driver.tokenLimit`) or whose `(` and `{`
+nest deeper than 256 (`Driver.nestingLimit`) as a resource limit under `Slice0Rules.WithinLimit@1`
+(`RESOURCE`, exit 2). It cites the first token past either limit, for example
+`RESOURCE: delimiter nesting at byte 280 exceeds limit 256 [rule ConcreteSpec.Core.Slice0Rules.WithinLimit@1, file 0, bytes 280..281]`.
+The registered parser is not tail recursive: its stack grows with the token count, even at
+delimiter depth 1, and with the nesting. Without the limits a long enough source (for example
+`return 1 + 0 + … + 0;` with two million terms) aborted the process (status 134). The limits are
+sized for an 8 MiB stack (`LEAN_STACK_SIZE_KB=8192`; Lean runs `main` on a thread with a 1 GiB stack
+by default, which `ulimit -s` does not set), and the sources measured at the limit need at most
+half of it.
+`Driver.sourceLimitRefusal_spec` states which sources the limits refuse; the stack measurements
+behind them are in the [module header](../../Concrete/Driver/SourceLimits.lean), and every function
+of the build that recurses on the native stack is classified in [NATIVE_STACK.md](NATIVE_STACK.md). A source the
+lexer refuses is not measured, and the limits preempt every later refusal of the sources they
+refuse. `NamedBinding@1` is not counted: the slice-0 grammar has no wildcard binding.
 The [module header](../../Concrete/Driver/Refusals.lean) lists the open links.
 
 CI independently re-checks all theorems of `ConcreteSpec`,
@@ -185,34 +228,39 @@ declarations match Lean's environment.
 
 <!-- TODO-GENERATED: Replace this draft summary with exact premise IDs, scope and owners from the integrated claim registry and Concrete/PremiseCatalog.lean, including publication, real OS fidelity and macOS premises. -->
 
-- For native LLVM, `P_registered_print` applies `P_print` to the exact output.
-  `P_llvm_module_wf`, `P_llvm_module_semantics` and `P_toolchain[llvm]`
-  cover module well-formedness, interpretation and object compilation.
-- For native LCB, `P_lcb_compatibility` covers Linux and `P_lcb_native`
-  covers the macOS route. Runtime lowering and assembly have separate premises
-  (`P_lcb_runtime_lowering` and `P_assembler`).
-- Both backends use `P_link_inputs`, `P_linker`, `P_image_decode`, `P_loader`
-  and `P_isa` for link inputs, linking, exact image decoding and execution in
-  the decoded model, loading and machine-model fidelity. `P_rt` covers
-  runtime entry and `P_trap_site` covers trap rendering on stderr.
-- `P_launch`, `P_image_stack` and `P_live` cover launch admission, stack
-  availability and scheduling, and a fourth environment premise covers stderr and exit.
-  The launch premise is `Arm64Run.StderrReady` (catalog id `P_stderr_exit`), stated only in its documentation.
+The premises this summary describes are listed with their ids, trust classes,
+statements and statuses in the generated
+[trusted-base table](../compiler/STAGE_INTERFACES.md#slice-0-trusted-base) and by
+`concrete facts`; this summary names none of them.
+
+- For native LLVM, the registered printer premise applies the printer proposition to
+  the exact output. Further premises cover module well-formedness, interpretation
+  and object compilation.
+- For native LCB, one premise covers the Linux route and another the macOS route.
+  Runtime lowering and assembly have separate premises.
+- Both backends assume premises for link inputs, linking, exact image decoding and
+  execution in the decoded model, loading and machine-model fidelity, runtime entry,
+  and trap rendering on stderr.
+- Four environment premises cover launch admission, stack availability, scheduling,
+  and stderr and exit. A separate premise covers the stack Linux provisions before an
+  aarch64-linux image's first instruction, which depends on the stack rlimit and the
+  argument sizes; `ImageClaim.checkedStackAdequate` concludes only the image-stack
+  proposition `ImageStackAdequate` from a checked proved-stack claim.
   Real OS fidelity remains an open assumption. On macOS, the release must name
   `dyld` and `libSystem` fidelity explicitly.
-- `P_build_orchestration` binds the driver's actual invocations and retained
+- A build orchestration premise binds the driver's actual invocations and retained
   inputs to the build handoffs: the Lean runner records the native invocations
-  and bytes, and accepted traces establish the exact handoffs.
-  `P_digest_binding` covers collision resistance for replay digests and
-  published artifact inventories.
-- The distributed tool relies on `P_lean_kernel`, `P_lean_compiler` and
-  `P_lean_runtime`. The [premise catalog](../../Concrete/PremiseCatalog.lean)
+  and bytes, and accepted traces establish the exact handoffs. A digest-binding
+  premise covers collision resistance for replay digests and published artifact
+  inventories.
+- The distributed tool relies on premises for the Lean kernel, compiler and
+  runtime. The [premise catalog](../../Concrete/PremiseCatalog.lean)
   records the current identities and their scope.
 - The CLI stages output in a fresh sibling directory, checks its inventory, flushes
   the receipt and publishes by one rename to an absent destination. It refuses any
-  existing destination. The exact inventory guarantee assumes both
-  `P_output_directory_exclusive` and complete successful directory enumeration under
-  `P_lean_runtime`. Lean 4.35's POSIX `readDir` accepts a null `readdir` result as
+  existing destination. The exact inventory guarantee assumes both the
+  output-directory exclusivity premise and complete successful directory enumeration
+  under the Lean runtime premise. Lean 4.35's POSIX `readDir` accepts a null `readdir` result as
   the end of the listing without checking for an enumeration error. Its pure Lean
   filesystem API supplies no separate completeness check. Publication provides no
   power-loss durability guarantee.

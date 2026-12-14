@@ -16,14 +16,22 @@ cases = [
     ("main.con", "return missing;", "Slice0Rules.LocalBound@1", "file 0", "25..32", "unknown local 'missing'"),
     ("main.con", "return 255 + 1 @", "Slice0Rules.Lexed@2", "file 0", "33..34", "unexpected character"),
     ("main.con", "return 255 + 1", "Slice0Rules.Parsed@1", "file 0", "33..34", "unexpected token"),
-    ("main.con", "return 255 + 1;", "Slice0Rules.AdditionFits@1", "file 0", "29..30", "checker refusal"),
+    ("main.con", "return 255 + 1;", "Slice0Rules.AdditionFits@1", "file 0", "29..30",
+     "checker refusal: addition at 1:30 (byte 29) is not proved to fit u8"),
+    ("main.con", "return 256 + 1;", "Slice0Rules.LiteralTyped@1", "file 0", "25..28",
+     "checker refusal: integer literal at 1:26 (byte 25) does not fit u8"),
+    # The binding is named by its spelling at the cited binding span, read from the source.
+    ("main.con", "let x: u8 = 1; return 20 + 22;", "Slice0Rules.LocalsUsed@1", "file 0", "33..48",
+     "checker refusal: local binding 'x' at 1:23 (byte 22) is never read"),
+    ("main.con", "let x: u8 = 1; let yy: u8 = 2; return 3;", "Slice0Rules.LocalsUsed@1", "file 0", "49..58",
+     "checker refusal: local binding 'yy' at 1:38 (byte 37) is never read"),
     ("main.con", "return 01;", "Slice0Rules.Lexed@2", "file 0", "26..27", "leading zero"),
     ("main.con", "return 1z;", "Slice0Rules.Lexed@2", "file 0", "26..27", "invalid integer suffix"),
     ("main.con", r'return "a\q";', "Slice0Rules.Lexed@2", "file 0", "28..29", "invalid string escape (113)"),
     ("main.con", r"return '\q';", "Slice0Rules.Lexed@2", "file 0", "27..28", "invalid byte escape (113)"),
     ("main.con", "return '!\0", "Slice0Rules.Lexed@2", "file 0", "27..28", "invalid source"),
     ("main.con", "return 1i\0", "Slice0Rules.Lexed@2", "file 0", "27..28", "invalid source"),
-    ("main.con", "\ufeffreturn 42;", "Slice0Rules.Lexed@2", "file 0", "18..19", "invalid source"),
+    ("main.con", "\ufeffreturn 42;", "Slice0Rules.Lexed@2", "file 0", "18..21", "invalid source"),
     ("main.con", "return 42u8;", "Slice0Rules.ExpectedTypeLiteral@1", "file 0", "25..29", ""),
     ("main.con", "return 0x;", "Slice0Rules.Lexed@2", "file 0", "27..28", "missing digits"),
     ("main.con", "return '!x';", "Slice0Rules.Lexed@2", "file 0", "27..28", "unterminated byte literal"),
@@ -47,8 +55,9 @@ with TemporaryDirectory() as work:
                 or not result.stderr.rstrip().endswith(citation) or detail not in result.stderr):
             failures.append(f"{path} ({body}): expected {detail} {citation}, got {result.stderr.strip()}")
     raw_refusals = [
+        # A byte-order mark is cited as its whole scalar, as Concrete.toml's refusal cites it.
         ("bom.con", b"\xef\xbb\xbffn main() -> u8 { return 42; }\n",
-         "Slice0Rules.Lexed@2", "file 0", "0..1", "invalid source"),
+         "Slice0Rules.Lexed@2", "file 0", "0..3", "invalid source"),
         ("bad_utf8.con", b"\xff\n",
          "Slice0Rules.Lexed@2", "file 0", "0..1", "invalid source"),
     ]

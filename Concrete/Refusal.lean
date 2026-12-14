@@ -60,7 +60,7 @@ def ManifestRefusal.code : ManifestRefusal → String
   | .languagePin .. => "MANIFEST-PIN"
 
 /-- Manifest diagnostics cite the exact registered rule for the refusal. -/
-private def ManifestRefusal.reference : ManifestRefusal → Option (RegisteredRule × Manifest.ByteSpan)
+def ManifestRefusal.reference : ManifestRefusal → Option (RegisteredRule × Manifest.ByteSpan)
   | .size => some (⟨Manifest.sizeRule, by decide⟩, ⟨Manifest.byteLimit, Manifest.byteLimit + 1⟩)
   | .encoding span => some (⟨Manifest.encodingRule, by decide⟩, span)
   | .invalid (.depth span) => some (⟨Manifest.depthRule, by decide⟩, span)
@@ -120,7 +120,20 @@ private def RefusalCause.code : RefusalCause → String
   | .parser .. => "SYNTAX"
   | .surface _ | .core .. => "CORE-CHECK"
 
-private def RefusalCause.message : RefusalCause → String
+/-- The text `span` covers in `source`: its file must be in `source`'s project, the span within
+the file, nonempty and UTF-8. A renderer names a cited binder with it. -/
+def spellingAt (source : ConcreteSpec.StageInterface.Source)
+    (span : ConcreteSpec.StageInterface.FileSpan) : Option String := do
+  let file ← source.project.fileAt span.file
+  unless span.startOffset < span.endOffset && span.endOffset ≤ file.source.bytes.length do none
+  let bytes := (file.source.bytes.drop span.startOffset).take (span.endOffset - span.startOffset)
+  String.fromUTF8? ⟨(bytes.map UInt8.ofNat).toArray⟩
+
+/-- The message of a source refusal. With the source it cites (`source`), a `LocalsUsed@1` refusal
+names the binding by its spelling at the cited binding span (`spellingAt`); without it, or when
+that span does not resolve, it gives the binding's position only. -/
+private def RefusalCause.messageIn (source : Option ConcreteSpec.StageInterface.Source) :
+    RefusalCause → String
   | .lexical (.encoding reason) span => s!"invalid source at byte {span.start}: {repr reason}"
   | .lexical (.digitLimit limit) span => s!"integer digit at byte {span.start} exceeds limit {limit}"
   | .lexical issue span =>
@@ -152,10 +165,31 @@ private def RefusalCause.message : RefusalCause → String
   | .surface (.unknownLocal name span) => s!"checker refusal: unknown local '{name}' at byte {span.start}"
   | .surface (.duplicateBinder name span) => s!"checker refusal: duplicate binding '{name}' at byte {span.start}"
   | .surface (.reservedBinder name span) => s!"checker refusal: reserved binding '{name}' at byte {span.start}"
+  | .core .slice0 _ related (.atPosition _ _ (.unusedBinding _)) =>
+    match related.lookup ⟨"binding"⟩ with
+    | some binding =>
+      let named := match source.bind (spellingAt · binding) with
+        | some name => s!" '{name}'"
+        | none => ""
+      s!"checker refusal: local binding{named} at {binding.line}:{binding.col} (byte {binding.startOffset}) is never read"
+    | none => "checker refusal: a local binding is never read"
+  | .core .slice0 primary _ (.atPosition _ _ .additionOverflowUnproven) =>
+    s!"checker refusal: addition at {primary.line}:{primary.col} (byte {primary.startOffset}) is not proved to fit u8"
+  | .core .slice0 primary _ (.atPosition _ _ (.literalOutOfRange ..))
+  | .core .slice0 primary _ (.atPosition _ _ (.additionOperandType _ (.atomFailure (.outOfRange ..)))) =>
+    s!"checker refusal: integer literal at {primary.line}:{primary.col} (byte {primary.startOffset}) does not fit u8"
   | .core .. => "checker refusal: Core check rejected the program"
 
 instance : Repr RefusalCause where
   reprPrec cause prec := reprPrec (cause.rule, cause.primary) prec
+
+/-- What a source resource limit of `concrete build` measures (`Driver/SourceLimits.lean`). -/
+inductive SourceMeasure where
+  /-- The number of tokens. -/
+  | tokens
+  /-- The depth of open `(` and `{` delimiters. -/
+  | nesting
+  deriving DecidableEq
 
 inductive Refusal where
   | source (cause : RefusalCause)
@@ -168,6 +202,10 @@ inductive Refusal where
   /-- Post-link / policy stack-budget refusal (`[policy] max-stack-bytes`,
   `ConcreteSpec.Project.ClauseAccepted@1`, exit 1). -/
   | stackBudget (backend : String) (measured : Option Nat) (limit : Nat) (detail : String)
+  /-- The lexed source leaves the `concrete build` limit `limit` on `measure` at the token `span`:
+  its token count reaches `limit + 1` there, or its delimiter nesting does
+  (`Slice0Rules.WithinLimit@1`, `RESOURCE`, exit 2; `Driver.sourceLimitRefusal`). -/
+  | sourceLimit (measure : SourceMeasure) (span : ConcreteSpec.StageInterface.FileSpan) (limit : Nat)
   | backendProfile (backend reason : String)
   | toolFailure (reason : String)
   | manifest (refusal : ManifestRefusal)
@@ -181,6 +219,7 @@ def Refusal.code : Refusal → String
   | .missingLocation _ => "INTERNAL"
   | .backendResource .. | .ssaWork .. => "BACKEND-LIMIT"
   | .stackBudget .. => "POLICY"
+  | .sourceLimit .. => "RESOURCE"
   | .backendProfile .. => "BACKEND-PROFILE"
   | .toolFailure _ => "TOOL-FAILURE"
   | .manifest refusal => refusal.code
@@ -189,7 +228,7 @@ def Refusal.code : Refusal → String
 
 def Refusal.exitCode : Refusal → UInt32
   | .source (.parser (.internal _) _) | .missingLocation _ => 4
-  | .source (.lexical (.digitLimit _) _) => 2
+  | .source (.lexical (.digitLimit _) _) | .sourceLimit .. => 2
   | .source _ | .path .. | .manifest .. | .stackBudget .. => 1
   | .backendResource .. | .ssaWork .. | .backendProfile .. | .toolFailure _ => 2
   | .usageError _ => 3
@@ -205,8 +244,9 @@ theorem admissionMissingLocation_exitCode (r : ConcreteSpec.Admission.Refusal) :
     (Refusal.missingLocation r).exitCode =
       (Interfaces.StageFailure.admission (.missingLocation r)).outcome.exitCode := rfl
 
-def Refusal.message : Refusal → String
-  | .source cause => RefusalCause.message cause
+/-- The message of a refusal, rendered against the source it cites when the caller has it. -/
+def Refusal.messageIn (source : Option ConcreteSpec.StageInterface.Source) : Refusal → String
+  | .source cause => RefusalCause.messageIn source cause
   | .path .. => "expected a canonical project-relative source path"
   | .missingLocation _ => "compiler failure: missing source location for Core refusal"
   | .backendResource backend resource measured limit =>
@@ -221,11 +261,18 @@ def Refusal.message : Refusal → String
   | .stackBudget backend none limit detail =>
     s!"{backend} backend: static stack bound not established ({detail}) against \
       `{".".intercalate Manifest.maxStackBytesPath}` = {groupedDigits limit} bytes"
+  | .sourceLimit .nesting span limit =>
+    s!"delimiter nesting at byte {span.startOffset} exceeds limit {limit}"
+  | .sourceLimit .tokens span limit =>
+    s!"token count at byte {span.startOffset} exceeds limit {groupedDigits limit}"
   | .backendProfile backend reason => s!"incomplete ({backend} backend: {reason})"
   | .toolFailure reason => s!"incomplete ({reason})"
   | .manifest refusal => refusal.message
   | .usageError msg => msg
   | .internal msg => "compiler failure: " ++ msg
+
+/-- The message of a refusal, without its source. -/
+def Refusal.message (refusal : Refusal) : String := refusal.messageIn none
 
 /-- The rule citation carries a validated name and revision and matches the refusal. -/
 structure Diagnostic where
@@ -236,13 +283,17 @@ structure Diagnostic where
 instance : Repr Refusal where
   reprPrec refusal prec := reprPrec refusal.message prec
 
-private inductive DiagnosticLocation where
+/-- Where a refusal's citation points: a span of a source file, bytes of the `SOURCE` path, bytes of
+`Concrete.toml`, or a backend's policy check. -/
+inductive Refusal.Site where
   | file (span : ConcreteSpec.StageInterface.FileSpan)
   | path (start stop : Nat)
   | manifest (span : Manifest.ByteSpan)
   | policy (backend : String)
 
-private def Refusal.reference : Refusal → Option (RegisteredRule × DiagnosticLocation)
+/-- The registered rule a refusal cites and where, as `render` prints them; `none` for a refusal
+with no rule (a tool failure, a usage error, a resource limit, an internal error). -/
+def Refusal.reference : Refusal → Option (RegisteredRule × Refusal.Site)
   | .source cause => some (cause.citation, .file cause.primary)
   | .path failure =>
     let reason := failure.violation.reason
@@ -252,12 +303,17 @@ private def Refusal.reference : Refusal → Option (RegisteredRule × Diagnostic
   | .manifest detail => detail.reference.map fun (rule, span) => (rule, .manifest span)
   | .stackBudget backend .. =>
     some (⟨ConcreteSpec.Project.clauseRule, by decide⟩, .policy backend)
+  | .sourceLimit _ span _ =>
+    some (⟨⟨``ConcreteSpec.Core.Slice0Rules.WithinLimit, 1⟩, by decide⟩, .file span)
   | .missingLocation _ | .backendResource .. | .ssaWork .. | .backendProfile .. | .toolFailure _
   | .usageError _ | .internal _ => none
 
-/-- The public renderer consumes the same citation as diagnostic validation. -/
-def Refusal.render (r : Refusal) : String := Id.run do
-  let detail := if r.code == "SYNTAX" then s!"{r.code.toLower} error: {r.message}" else r.message
+/-- The public renderer consumes the same citation as diagnostic validation. `source` is the
+source the refusal's spans index, when the caller read it (`Refusal.messageIn`). -/
+def Refusal.renderIn (source : Option ConcreteSpec.StageInterface.Source) (r : Refusal) :
+    String := Id.run do
+  let message := r.messageIn source
+  let detail := if r.code == "SYNTAX" then s!"{r.code.toLower} error: {message}" else message
   let base := s!"{r.code}: {detail}"
   let some (rule, location) := r.reference | return base
   let whereAt := match location with
@@ -266,6 +322,9 @@ def Refusal.render (r : Refusal) : String := Id.run do
     | .manifest span => s!", Concrete.toml, bytes {span.start}..{span.stop}"
     | .policy backend => s!", {backend}"
   return s!"{base} [rule {rule.val.name}@{rule.val.rev}{whereAt}]"
+
+/-- The renderer without the source: a `LocalsUsed@1` refusal gives the binding's position only. -/
+def Refusal.render (r : Refusal) : String := r.renderIn none
 
 /-- A transported citation must equal the producer's exact rule and revision. -/
 def Refusal.diagnosticAt (refusal : Refusal) (rule : RuleId) : Option Diagnostic := do

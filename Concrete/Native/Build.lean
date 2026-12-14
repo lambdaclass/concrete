@@ -171,8 +171,9 @@ def reportCleanup (stage : FilePath) (cleanup : Refusal) :
   liftM <| discard (writeOutput "stderr" IO.getStderr
     s!"cleanup of {stage} also failed: {cleanup.render}\n").run
 
-/-- Under `P_output_directory_exclusive`, run the selection's plans in `stage`, replay them in
-a private subdirectory, and require the same bytes at every output. -/
+/-- Run the selection's plans in `stage`, replay them in a private subdirectory, and require
+the same bytes at every output. The catalog's output-directory exclusivity premise keeps other
+processes from editing `stage` meanwhile. -/
 def buildSelection (p : Policy) (stage : FilePath) (selection : Selection) :
     ExceptT Refusal IO (List AcceptedBuild) := do
   let built ← runAccepted p stage (← liftExcept (selectionPlans selection p stage))
@@ -236,15 +237,11 @@ def resolveDestination (original : FilePath) : ExceptT Refusal IO FilePath := do
           parent := next
     return childPath parent name
 
-/-- Emit the receipt, then optionally wait on stdin for the publication control. The
-controller reads the receipt before either allowing rename or interrupting the process. -/
-def publicationReceipt (selection : Selection) : ExceptT Refusal IO Unit := do
+/-- Emit the receipt. It reads no environment variable and no input: the publication
+qualification's barrier exists only in the qualification entry points
+(`Concrete.Native.PublicationControl`), never in either CLI. -/
+def publicationReceipt (selection : Selection) : ExceptT Refusal IO Unit :=
   writeOutput "stdout" IO.getStdout s!"language-rules version {selection.version.canonical}\n"
-  if (← IO.getEnv "CONCRETE_PUBLICATION_CONTROL") == some "wait" then
-    let command ← toolIO "read publication control" do
-      (← IO.getStdin).getLine
-    unless command == "publish\n" do
-      throw (.toolFailure "publication control did not release the build")
 
 /-- Convert uncaught IO errors at the publication boundary to the same internal refusal
 used by both CLI handlers. BaseIO preserves the final world on either outcome, so the
@@ -254,8 +251,8 @@ def publicationResult {α : Type} (action : IO (Except Refusal α)) : BaseIO (Ex
   | .ok result => pure result
   | .error error => pure (.error (.internal (toString error)))
 
-/-- The concrete operations interpreted by `LeanRuntimePublication` under
-`P_output_directory_exclusive`. -/
+/-- The concrete operations interpreted by `LeanRuntimePublication`, under the catalog's
+output-directory exclusivity premise. -/
 def publicationIO (p : Policy) (selection : Selection) :
     Publication.Ops BaseIO Refusal where
   occupied path _ := publicationResult <| (toolIO "inspect the output directory" (occupiedPath path)).run
@@ -301,16 +298,18 @@ def buildInto (p : Policy) (original : FilePath) (selection : Selection) :
   buildIntoWith (publicationIO p selection) original
 
 open Publication in
-/-- The publication clause of P_lean_runtime for one returning execution. The interpreter
+/-- The publication clause of the catalog's Lean runtime premise for one returning execution.
+The interpreter
 preserves the order of the concrete BaseIO actions. Each action already returns either
 a value or a refusal, including errors raised by its underlying IO. The clock observes
 resolution entry and transaction return. The allocator's resulting state records the time
 of successful exclusive mkdir and the preceding filesystem snapshot. The change history
-records edits by other processes using the alias convention in P_output_directory_exclusive.
+records edits by other processes using the alias convention of the catalog's output-directory
+exclusivity premise.
 
-After successful resolution, exclusivity licenses the operation contracts on these
-resolved paths. This also relies on P_build_orchestration for stage-local effects of the
-policy-verified native producer, on inherited stream behavior, and on complete successful
+After resolution succeeds, exclusivity licenses the operation contracts on the paths it
+returned. This also relies on the catalog's build orchestration premise for stage-local effects of
+the policy-verified native producer, on inherited stream behavior, and on complete successful
 readDir enumeration (Contracts.enumerationComplete). -/
 def LeanRuntimePublication {World : Type} (execute : {α : Type} → BaseIO α → StateM World α)
     (view : World → Filesystem) (changed : Nat → FilePath → Prop) (time : World → Nat) (created : World → Acquisition)

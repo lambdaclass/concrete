@@ -30,16 +30,20 @@ theorem registered_print_iff_emit {slice : Slice} {target : Backend.LCB.Target}
       (target := target) (maxSlots := maxSlots) (maxStack := maxStack) (maxWork := maxWork) := by
   unfold P_registered_print Backend.ValidateEmit.LLVMPrintContract
   have sameRun (bir : Interfaces.BIR (sliceLoweringLanguage slice)
-      ⟨.llvm, target, maxSlots, maxStack, maxWork⟩) :
+      ⟨.llvm, target, maxSlots, maxStack, maxWork⟩)
+      (hCap : ¬ LCBInput.trapCapacity < bir.sites.size) :
       (registry passes).emit.run bir =
         Backend.EmitLLVM.emitBIR (language := sliceLanguage slice) bir := by
     change emitGuarded (language := sliceLanguage slice) passes.emit bir = _
-    rw [hEmit, Backend.ValidateEmit.emitGuarded_emit_llvm]
+    rw [hEmit, Backend.ValidateEmit.emitGuarded_emit_llvm bir hCap]
   constructor
+  · intro h bir output wf hCap run
+    exact h bir output wf ((sameRun bir hCap).trans run)
   · intro h bir output wf run
-    exact h bir output wf ((sameRun bir).trans run)
-  · intro h bir output wf run
-    exact h bir output wf ((sameRun bir).symm.trans run)
+    have hCap : ¬ LCBInput.trapCapacity < bir.sites.size :=
+      Backend.ValidateEmit.emitGuarded_llvm_within (language := sliceLanguage slice)
+        (emitFn := passes.emit) run
+    exact h bir output wf hCap ((sameRun bir hCap).symm.trans run)
 
 /-- **The LLVM emitter's contract under the printer premise of its bundle.** On any bundle wired to
 the registered emitter, the exact printer premise of that bundle (`P_registered_print`) gives the

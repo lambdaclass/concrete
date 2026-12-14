@@ -100,8 +100,8 @@ def requireAbsent {m : Type → Type} [Monad m] {ε : Type}
     ExceptT ε m Unit := do
   if ← ExceptT.mk (ops.occupied destination stage) then throw occupied
 
-/-- Under `P_output_directory_exclusive` the checked path still resolves to its absent
-destination when the runtime executes the rename. -/
+/-- The checked path still resolves to its absent destination when the runtime executes the
+rename, under the catalog's output-directory exclusivity premise. -/
 def publishNew {m : Type → Type} [Monad m] {ε : Type}
     (ops : Ops m ε) (occupied : ε) (stage destination : FilePath) : ExceptT ε m Unit := do
   requireAbsent ops occupied destination (some stage)
@@ -113,8 +113,8 @@ private def prepareStage {m : Type → Type} [Monad m] {ε : Type}
   ExceptT.mk (ops.write stage prepared.records)
   return prepared.inventory
 
-/-- Prepare and publish an owned stage. `P_output_directory_exclusive` protects the
-validated entries until rename and the owned path during cleanup. -/
+/-- Prepare and publish an owned stage. The catalog's output-directory exclusivity premise
+protects the validated entries until rename and the owned path during cleanup. -/
 def commit {m : Type → Type} [Monad m] {ε : Type}
     (ops : Ops m ε) (occupied invalid : ε) (stage destination : FilePath) :
     ExceptT ε m Inventory := do
@@ -221,8 +221,8 @@ nonterminal operation.
 
 * Occupancy uses lstat on the destination entry, so dangling symlinks count as occupied.
 * Allocation creates missing ancestors and exclusively creates an empty directory in the
-  resolved parent. A successful allocation records the stage and observes absence at the
-  successful mkdir, even if the name was occupied earlier in the call. A failed allocation
+  destination's parent directory. A successful allocation records the stage and observes
+  absence at the successful mkdir, even if the name was occupied earlier in the call. A failed allocation
   has acquired no stage. The allocator never creates the destination or a directory below it.
 * Prepare runs the authorized build producer with stage-local paths. The native-tool
   orchestration premise confines its changes to the owned directory. Record writing checks
@@ -512,7 +512,8 @@ private theorem acquire_contract {ε World : Type} {ops : Ops (StateM World) ε}
           exact ⟨observedDest.symm.trans (absent rfl), distinct, openedDest, ⟨[], empty⟩, owns⟩
 
 /-- The operation contracts suffice for the exact transaction interpreted by the CLIs.
-The IO interpretation supplies them under P_lean_runtime and P_output_directory_exclusive. -/
+The IO interpretation supplies them under the catalog's Lean runtime and output-directory
+exclusivity premises. -/
 theorem transaction_contract {ε World : Type} {ops : Ops (StateM World) ε}
     {view : World → Filesystem} {active : World → Option FilePath → Prop}
     {created : World → Acquisition} {destination : FilePath}

@@ -208,6 +208,28 @@ theorem lowering_refines {target : Backend.LCB.Target} {maxSlots maxStack maxWor
   exact behaviorTrans mirPasses.2 <| Slice0EndToEnd.LowersMemory.refines_through lowersMemory
     memoryLCB (fun _ _ _ result => Slice0EndToEnd.lcbResult_ne_resourceExhausted result)
 
+/-- **The realized lowering suffix links the runtime the output's project renders.** The emitted
+output's runtime input is the rendering of its trap table in the MIR's project
+(`LCBEncoding`'s `RuntimeMatches`), carried through the passes, which preserve the project. -/
+theorem lowering_runtimeMatches {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
+    {passes : Passes slice0 (LCBProfile target maxSlots maxStack maxWork)}
+    {mir : MIR (sliceLoweringLanguage slice0) (LCBProfile target maxSlots maxStack maxWork)}
+    {output : LCBInput (LCBProfile target maxSlots maxStack maxWork)}
+    (realized : loweringSlots.Realizes (registry passes) mir output) :
+    output.RuntimeMatches mir.project := by
+  obtain ⟨mir', mirBlock, memory, lowered, memory', memoryBlock, ssa, built, ssa', ssaBlock,
+    bir, birBuilt, bir', birBlock, emitted, emit, last⟩ := realized
+  cases (last : emitted = output)
+  have birProject : bir'.project = mir.project :=
+    (foldPasses_refines _ birBlock).1.trans <|
+      (stage_corresponds birBuilt).2.2.1.1.1.trans <|
+      (foldMeteredPasses_refines _ ssaBlock).1.trans <|
+      (stage_corresponds built).2.2.1.1.1.trans <|
+      (foldPasses_refines _ memoryBlock).1.trans <|
+      (stage_corresponds lowered).2.2.1.1.1.trans (foldPasses_refines _ mirBlock).1
+  rw [← birProject]
+  exact (stage_corresponds emit).2.2.1.2.2.2.2.2.2.1
+
 /-- The conclusion of the Slice 0 source-to-LCB theorem for one run: the exact lexer and
 parser runs with their registered judgments, the decoded surface program, and source safety
 with behavioral refinement by the output. -/
@@ -275,5 +297,39 @@ theorem unchecked_refines {target : Backend.LCB.Target} {maxSlots maxStack maxWo
   rw [mirProject] at mirLCB
   exact ⟨stream, ast, tree, program, lexed, lexes, parsed, parses, shape, decoded,
     sourceCore.1, behaviorTrans sourceCore.2 (behaviorTrans lowersCore.2.2.2.2.2 mirLCB)⟩
+
+/-- **The registered runtime of a realized route renders the output's trap table in the input's
+project**, on either route: the Core lowering preserves the project of the accepted Core program,
+whose project is the source's, and the lowering suffix links the rendering
+(`lowering_runtimeMatches`). -/
+theorem route_runtimeMatches {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
+    {passes : Passes slice0 (LCBProfile target maxSlots maxStack maxWork)} {route : Route}
+    {input : Source} {output : LCBInput (LCBProfile target maxSlots maxStack maxWork)}
+    (realized : (routeSlots route).Realizes (registry passes) input output) :
+    output.RuntimeMatches input.project := by
+  cases route with
+  | checked =>
+    obtain ⟨stream, lexer, ast, parser, pending, elaborator, admitted, admission, mir, lowerCore,
+      lowering⟩ := realized
+    obtain ⟨-, -, lexes, -⟩ := stage_corresponds lexer
+    obtain ⟨-, -, ⟨-, parses, -⟩, -⟩ := stage_corresponds parser
+    obtain ⟨-, -, -, -, -, coreProject⟩ := acceptedSlice0ParsedAdmitted_refines passes
+      (stage_corresponds elaborator).2 (stage_corresponds admission).2
+    have astSource : ast.source = input := parses.1.trans lexes.1
+    rw [astSource] at coreProject
+    rw [← (stage_corresponds lowerCore).2.2.1.1.trans coreProject]
+    exact lowering_runtimeMatches lowering
+  | unchecked =>
+    obtain ⟨stream, lexer, ast, parser, pending, elaborator, prepared, eligibility, core, typing,
+      mir, lowerUnchecked, lowering⟩ := realized
+    obtain ⟨-, -, lexes, -⟩ := stage_corresponds lexer
+    obtain ⟨-, -, ⟨-, parses, -⟩, -⟩ := stage_corresponds parser
+    obtain ⟨-, -, -, -, -, coreProject⟩ := acceptedSlice0Parsed_refines passes
+      (stage_corresponds elaborator).2 (stage_corresponds eligibility).2
+      (stage_corresponds typing).2
+    have astSource : ast.source = input := parses.1.trans lexes.1
+    rw [astSource] at coreProject
+    rw [← (stage_corresponds lowerUnchecked).2.2.1.2.1.trans coreProject]
+    exact lowering_runtimeMatches lowering
 
 end Concrete.Chain

@@ -14,7 +14,8 @@ in `ImagePremises`, a suppressed launch admission), the conclusion would hold va
 concrete production run: the registered checked run of `fn main() -> u8 { return 20 + 22; }`
 through the reference bundle (`answerRan`, evaluated by the kernel on the producer route, with
 the parse from the certified sparse engine as in `Slice0EndToEnd`), whose body the in-process
-LCB assembler accepts. No production native reference exists (R-0505), so the native models are
+LCB assembler accepts. Its target is not one with a registered native reference (R-0754 registers
+aarch64-linux, `ConcreteChecks.NativeImage.ImageClaims`; R-0505 the others), so the native models are
 a test reference: every view is the registered output's own LCB execution, which the run's
 refinement theorem (`Slice0EndToEnd.registered_refines`) shows is never stuck and never
 diverges, so each premise is a reflexive refinement and liveness holds.
@@ -131,12 +132,14 @@ variable {A : Type} (s : Semantics A Empty) (a : A)
 /-- Every view: `s` at `a`, at any input. -/
 def view (B : Type) : Semantics B Empty := s.onInput fun _ => a
 
-/-- The test reference: the process and the decoded machine are `s` at `a`. -/
+/-- The test reference: the process and the decoded machine are `s` at `a`, and every image's stack
+demand is zero. -/
 def reference (target : Concrete.Backend.LCB.Target) : TargetReference Unit target where
   process := view s a _
   Image := Unit
   decode := fun _ => some ()
   machine := view s a _
+  stackDemand := fun _ => some 0
 
 /-- The test native models: every view `s` at `a`, every launch condition admitted. -/
 def models (profile : ImageTheorem.Profile) : NativeModels Unit profile (reference s a profile.target) where
@@ -193,7 +196,7 @@ theorem imagePremises (safe : ProgramSafe s a) (stateSafe : ∀ q, s.finite a q 
   decoder env _ := ⟨⟨(), rfl⟩, (viewRefines safe stateSafe permitted (image, env) (image, env)).1⟩
   decodedExecution env _ := (viewRefines safe stateSafe permitted (image, env) (image, env)).2
   decodedLiveness _ _ observed := observed
-  loader _ _ _ := viewRefines safe stateSafe permitted _ _
+  loader _ _ := viewRefines safe stateSafe permitted _ _
   runtimeSafety _ _ := (viewRefines safe stateSafe permitted _ _).1
   trapRenderingSafety _ _ := (viewRefines safe stateSafe permitted _ _).1
   runtime _ _ := (viewRefines safe stateSafe permitted _ _).2
@@ -246,7 +249,7 @@ theorem facts : ProgramSafe execution answerRun.lcb ∧
   obtain ⟨_, divergent, targetSafe⟩ := refinement safe
   refine ⟨targetSafe, fun run diverges => ?_⟩
   obtain ⟨matching, sourceDiverges, _⟩ := divergent run diverges
-  exact Concrete.Chain.source_not_diverges _ matching sourceDiverges
+  exact ConcreteSpec.Slice0Source.not_diverges _ matching sourceDiverges
 
 /-! ## The witness -/
 
@@ -270,7 +273,7 @@ theorem answer_native_antecedent :
   have refl := fun {B C : Type} (b : B) (c : C) => viewRefines safe stateSafe permitted b c
   refine ⟨build assembly, Unit, reference execution answerRun.lcb imageProfile.target,
     models execution answerRun.lcb imageProfile, tools, resolve, (), ?_, ?_,
-    ⟨⟨trivial, trivial⟩, trivial, trivial⟩⟩
+    ⟨⟨0, rfl, trivial, trivial⟩, trivial, trivial⟩⟩
   · exact ⟨pinnedRevision, rfl, ⟨assembly, assembledOk, rfl⟩, ⟨pin .runtimeLowering, _, by unfold Profile.invocation; decide, rfl, trivial⟩,
       ⟨pin .bodyAssembler, _, by unfold Profile.invocation; decide, rfl, trivial⟩, ⟨pin .runtimeAssembler, _, by unfold Profile.invocation; decide, rfl, trivial⟩,
       ⟨pin .linker, _, by unfold Profile.invocation; decide, rfl, trivial⟩⟩
@@ -283,6 +286,6 @@ satisfies the run conditions of the test models at any image. -/
 theorem suppressed_launch_uninhabited (image : ByteArray) (env : Unit) :
     ¬ RunReady (profile := imageProfile) (platform := reference execution answerRun.lcb imageProfile.target)
       { models execution answerRun.lcb imageProfile with launchAdmitted := fun _ _ => False } image env :=
-  fun ready => ready.1.2
+  fun ⟨⟨_, _, _, never⟩, _⟩ => never
 
 end ConcreteChecks.StageInterfaces.NativeNonvacuity

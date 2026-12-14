@@ -788,6 +788,40 @@ def scan {length : Nat} (start : Nat) (rev : ConcreteSpec.Numbers) :
     else
       scan start (byte :: rev) rest (by simp at total ⊢; omega)
 
+/-- `scan` with the finished components accumulated in reverse: tail recursive, so a path of many
+components does not grow the native stack before the path cap refuses it (audit 2026-12-11 B6,
+round 3; a 120 KB argument path aborted under a 1 MiB thread stack). -/
+private def scanLoop {length : Nat} (acc : List (Component length)) (start : Nat)
+    (rev : ConcreteSpec.Numbers) :
+    (rest : ConcreteSpec.Numbers) → start + rev.length + rest.length = length →
+      List (Component length)
+  | [], total => (⟨start, rev.reverse, by simpa using Nat.le_of_eq total⟩ :: acc).reverse
+  | byte :: rest, total =>
+    if byte = 47 then
+      scanLoop (⟨start, rev.reverse, by simp at total ⊢; omega⟩ :: acc) (start + rev.length + 1) []
+        rest (by simp at total ⊢; omega)
+    else
+      scanLoop acc start (byte :: rev) rest (by simp at total ⊢; omega)
+
+private theorem scanLoop_eq {length : Nat} (acc : List (Component length)) (start : Nat)
+    (rev rest : ConcreteSpec.Numbers) (total : start + rev.length + rest.length = length) :
+    scanLoop acc start rev rest total = acc.reverse ++ scan start rev rest total := by
+  induction rest generalizing acc start rev with
+  | nil => simp [scanLoop, scan]
+  | cons byte rest ih =>
+    by_cases slash : byte = 47 <;> simp [scanLoop, scan, slash, ih]
+
+/-- The compiled form of `scan` (`scan_eq_tr`). -/
+def scanTR {length : Nat} (start : Nat) (rev : ConcreteSpec.Numbers) (rest : ConcreteSpec.Numbers)
+    (total : start + rev.length + rest.length = length) : List (Component length) :=
+  scanLoop [] start rev rest total
+
+/-- The compiler runs `scanTR` for `scan`, before `components`: equal functions, the first in
+constant stack. -/
+@[csimp] theorem scan_eq_tr : @scan = @scanTR := by
+  funext length start rev rest total
+  simp [scanTR, scanLoop_eq]
+
 /-- The exact components in byte order. -/
 def components (raw : SourceText) : List (Component raw.length) :=
   scan 0 [] raw.bytes (by simp [SourceText.length])

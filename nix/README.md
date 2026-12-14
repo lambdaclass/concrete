@@ -37,10 +37,15 @@ the resolved destination and its ancestor entries from destination resolution th
 rename or cleanup, and protects the owned stage from acquisition, including filesystem aliases. A process interruption
 can leave a stale stage, which later builds never reuse. There is no fsync or host-failure
 durability guarantee. Replay catches incomplete output after power loss. The Bash native
-helper and its Python writer serve the independent compiler checks. For publication
-qualification, setting `CONCRETE_PUBLICATION_CONTROL=wait` makes either CLI wait after
-flushing the receipt until it reads `publish` on stdin. The controller can inject a
-non-empty destination or terminate the blocked CLI at that point.
+helper and its Python writer serve the independent compiler checks. Neither CLI has a
+publication barrier and neither reads `CONCRETE_PUBLICATION_CONTROL`. Publication qualification
+uses separate entry points that run their CLI's code over the same transaction (`buildIntoWith`)
+with operations whose `flush` then waits until it reads `publish` on stdin
+(`Concrete/Native/PublicationControl.lean`): `concrete-publication-control` for the development
+CLI (`scripts/checks/compiler/tests.sh`) and the package's `packaged-publication-control`
+(`nix/PackagePublicationControl.lean`), installed only in the fixtures output, for the installed
+CLI (`nix/QualifyPolicy.lean`). The controller can inject a non-empty destination or terminate
+the blocked entry point at that point.
 
 `nix/RunnerControls.lean` runs in the package build: both backends' real runs are accepted and
 their images exit 42 with empty streams. Each negative control checks its exact rejection reason

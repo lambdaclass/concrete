@@ -1,4 +1,5 @@
 import Concrete.Chain.NativeLinks
+import Concrete.PremiseCatalog
 
 /-!
 # The chain composer
@@ -77,12 +78,13 @@ def Gaps : (backend : BackendKind) → (bundle : Bundle) → (route : Route) →
   | .lcb, _, _, _, _ => True
   | .llvm, bundle, route, profile, run => Premises.LLVMSourceToModules bundle route profile run
 
-/-- A proved link of the continuation on `backend`: its endpoints, the links and named premises
-it composes, and its theorems (in `Concrete.Chain`, used by the composer's proof). -/
+/-- A proved link of the continuation on `backend`: its endpoints, what it composes besides the
+named premises (the run conclusion or a gap, as prose that names no premise), and its theorems (in
+`Concrete.Chain`, used by the composer's proof). -/
 structure ProvedLink (backend : BackendKind) where
   source : NativePoint backend
   target : NativePoint backend
-  composes : List String
+  composes : Premises.Prose
   proofs : List Lean.Name
   deriving DecidableEq
 
@@ -94,18 +96,14 @@ image's process refines the link inputs, and ISS-0156's source composition with 
 semantics composes into the source program's correspondence with the image. -/
 def provedLinks : (backend : BackendKind) → List (ProvedLink backend)
   | .lcb =>
-    [⟨.output, .linkInputs, ["P_lcb_native", "P_lcb_compatibility", "P_lcb_runtime_lowering",
-        "P_assembler", "P_link_inputs"], [``lcb_output_linkInputs]⟩,
-     ⟨.linkInputs, .image, ["P_linker", "P_image_decode", "P_loader", "P_rt", "P_trap_site"],
-       [``linkInputs_image_launch, ``linkInputs_image_run]⟩,
-     ⟨.output, .image, ["P_live"], [``lcb_outputImage]⟩,
-     ⟨.source, .image, ["run conclusion"], [``lcb_sourceImage]⟩]
+    [⟨.output, .linkInputs, [], [``lcb_output_linkInputs]⟩,
+     ⟨.linkInputs, .image, [], [``linkInputs_image_launch, ``linkInputs_image_run]⟩,
+     ⟨.output, .image, [], [``lcb_outputImage]⟩,
+     ⟨.source, .image, [.text "run conclusion"], [``lcb_sourceImage]⟩]
   | .llvm =>
-    [⟨.modules, .linkInputs, ["P_llvm_module_wf", "P_toolchain[llvm]", "P_link_inputs"],
-       [``llvm_modules_linkInputs]⟩,
-     ⟨.linkInputs, .image, ["P_linker", "P_image_decode", "P_loader", "P_rt", "P_trap_site"],
-       [``linkInputs_image_launch, ``linkInputs_image_run]⟩,
-     ⟨.source, .image, ["ISS-0156", "P_llvm_module_semantics", "P_live"], [``llvm_sourceImage]⟩]
+    [⟨.modules, .linkInputs, [], [``llvm_modules_linkInputs]⟩,
+     ⟨.linkInputs, .image, [], [``linkInputs_image_launch, ``linkInputs_image_run]⟩,
+     ⟨.source, .image, [.text "ISS-0156"], [``llvm_sourceImage]⟩]
 
 /-! ## The claim -/
 

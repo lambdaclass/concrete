@@ -184,8 +184,8 @@ Round 7:
   the narrow and full emitters (`slice0_bir.lean`), the dual-route emitter, `runtime_premises`,
   `native_trace_check`, `grammar_certificate`, `local_binders`, `artifact_encoding`,
   `slice1_driver`, `span_scaling`, `lexer_digit_limit`, `lexer_stream`, the import-fidelity probe
-  and the two Python scripts; `ssa_zero_budget` (from #338) and the compiled `native_image_census` (from #342) joined them
-  when those branches merged. `bounded_helper_class` and `helperClass` read a status as the
+  and the two Python scripts; `ssa_zero_budget` (from #338), the compiled `native_image_census` (from #342)
+  and the compiled `frontend_fuzz` (R-0760) joined them when those branches merged. `bounded_helper_class` and `helperClass` read a status as the
   helper's answer only when the answer file holds exactly that status and a newline (20 is still
   the helper's own failure); a status the helper did not report is Lake's or Lean's, and is the
   sources' failure only when the output shows the sources' own error (below), else a tool
@@ -294,8 +294,10 @@ class, record step or check value. What changes:
   runtime exits 1 without an answer), a tool failure. `run`, which answered 1 for any exception, is
   gone. The helpers' checks are converted: each failure of a check is `fail`; a missing argument,
   variable or input file, an unusable policy and a failed producer process stay `IO` errors
-  (`native_trace_check`: a published trace or inventory that is absent is the check's verdict, one
-  that cannot be read is not). `slice0_bir.lean` no longer catches its exceptions into 20, so 20 and
+  (`native_trace_check`: a published trace or inventory that is absent, an inventory that does not
+  list exactly the plan's files, a root whose digest is not that of the bytes the given source
+  produces, and a listed file that is absent, not a regular file or differs from its digest are the
+  check's verdict; a file that cannot be read is not). `slice0_bir.lean` no longer catches its exceptions into 20, so 20 and
   its special cases are gone. `import_fidelity.sh`'s probe reports the status `probeMain` returns;
   a malformed, invalid or duplicate row of the ISS-0085 exceptions or the reseal pins it checks is
   now its verdict 1 (printed, then returned; its `name-pinned-twice` control expected the text of
@@ -603,10 +605,9 @@ the host target and the SHA-256 of the tool identity (the host's kernel and mach
 paths of the shell tools, Lean and Lake, every `CONCRETE_*` and `SLICE0_*` variable of the
 environment, the SHA-256 of the native tool policy file `CONCRETE_NATIVE_POLICY` names, and Lean's
 version, kept as `results/tools-DIGEST.txt`). The variables include the public CLI's inputs
-`CONCRETE_NATIVE_TARGET`, `CONCRETE_NATIVE_POLICY` and `CONCRETE_PUBLICATION_CONTROL`, the only
-ones `Main.lean` and the compiler read (round 5; round 4 kept only `CONCRETE_SLICE0_*`).
-`--check` confirms that the identity changes when `CONCRETE_PUBLICATION_CONTROL` is set and when
-the policy file's contents change. The runner refuses to start when a tracked
+`CONCRETE_NATIVE_TARGET` and `CONCRETE_NATIVE_POLICY`, the only ones `Main.lean` and the compiler
+read (round 5; round 4 kept only `CONCRETE_SLICE0_*`). `--check` confirms that the identity changes
+when `CONCRETE_NATIVE_TARGET` changes and when the policy file's contents change. The runner refuses to start when a tracked
 file differs from `HEAD`, because the tree fixes the compiler, the mutant definitions and the
 verdict rules. It also refuses a `results.tsv` with another header (round 3's file has ten
 columns, rounds 4 to 7 twelve, round 8 thirteen: move it away), a last row without its newline
