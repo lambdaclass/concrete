@@ -1,4 +1,5 @@
 import Concrete.NativeImage.ImageReplay
+import Concrete.NativeImage.Arm64AnyLaunch
 import Concrete.NativeImage.RuntimeTable
 
 /-!
@@ -26,6 +27,21 @@ may still be refused (for instance, one whose reference run needs more than `dem
   (`Arm64Launch.Shifted`), so the reference launch's own execution reaches such a return, and the
   launch is run-ready at the image's stack demand: `Arm64Claim.Reaches` under the registered
   aarch64-linux policy (`reachCheck_sound`).
+
+**Every return is the reference run's** (plan step 4, parts a and b). `returnsCheck bytes` is
+`some w` when the final-image checker accepts the certificate the bytes determine, the image's
+return site lies outside its body (`retOutside`), and, under every arm64 profile, the returns run
+(`returnsIn`: from the lazy reference state `Arm64AnyLaunch.lazyState` with the certificate's window,
+every state up to the first return from the body into the site checked by `Arm64AnyLaunch.looseOk`,
+at most `demandFuel` steps) returns the word `w`. `follow_cover` carries that run to every state
+related to the lazy reference (`Arm64AnyLaunch.Loose`): at a return from the body into the site, the
+word is the run's, or the execution passed through a state related to the run's return state.
+`returnsCheck_sound`: for every launch Linux admits for the image (`Arm64Process.Admitted`,
+provisioned or not), every such return in every execution from its entry returns `w`, given
+`NoLaterReturn` (no execution from a state related to the run's return state returns from the body
+into the site again), which plan step 4, part c owes. The check does not decide these properties:
+an image that has them may be refused (a load of a stack slot the run did not store, a run longer
+than `demandFuel`).
 
 `imageReturnWords`: for every successful registered run on an LCB profile, an image whose bytes
 `returnCheck` accepts against the output's runtime input satisfies O-IW at the image under the
@@ -230,14 +246,13 @@ theorem checkWith_of_check {bytes : LEBytes} {cert : Certificate} (ok : check by
   rw [hparse] at hc
   exact hc
 
-/-- The process's entry state under an environment on the 4 KiB profile is the vendored entry state
-of its launch on the bytes, for bytes the reader parses (`Arm64ProcessLink.initial_eq`). -/
+/-- The process's entry state under an environment is the vendored entry state of its launch on the
+bytes, for bytes the reader parses under the environment's profile (`Arm64ProcessLink.initial_eq`). -/
 theorem entry_eq {bytes : LEBytes} {file : ByteArray} (agree : ∀ i, file.data[i]? = bytes.get i)
-    {h : Headers} (hparse : parseWith aarch64Linux bytes.length (readLEFrom bytes.get) = .ok h)
-    {l : LinuxEntry.Launch} {vdso : BitVec 64 → BitVec 8} {ready : Bool} :
-    Arm64Process.initialState file ⟨aarch64Linux, l, vdso, ready⟩ =
-      Arm64Svc.ofEntry (LinuxEntry.entryState .aarch64 aarch64Linux h bytes.get l) vdso := by
-  have hfile : parseWith aarch64Linux file.size (Elf64.readLE file) = .ok h := by
+    {env : Arm64Process.Env} {h : Headers} (hparse : parseWith env.profile bytes.length (readLEFrom bytes.get) = .ok h) :
+    Arm64Process.initialState file env =
+      Arm64Svc.ofEntry (LinuxEntry.entryState .aarch64 env.profile h bytes.get env.launch) env.vdso := by
+  have hfile : parseWith env.profile file.size (Elf64.readLE file) = .ok h := by
     rw [Elf64.LEBytes.size_of_agree agree, readLE_agree agree, hparse]
   rw [Arm64ProcessLink.initial_eq hfile, funext agree]
 
@@ -276,8 +291,279 @@ theorem reachCheck_sound {bytes : LEBytes} (accepted : reachCheck bytes = true) 
           (Arm64Check.demand_spec.mpr ⟨cert, derived, ok, rfl⟩)
       refine ⟨body, ret, (callSite_of_agree agree).trans site, ⟨aarch64Linux, referenceLaunch, vdso0, true⟩,
         (runReady_iff demand).mpr (ready_of_provisioned agree List.mem_cons_self prov views),
-        p, q', ⟨_, (entry_eq agree hparse).symm, ready_steps hr⟩, hret⟩
+        p, q', ⟨_, (entry_eq (env := (⟨aarch64Linux, referenceLaunch, vdso0, true⟩ : Arm64Process.Env)) agree hparse).symm,
+          ready_steps hr⟩, hret⟩
     · cases reached
+  · cases accepted
+
+/-! ## Every return is the reference run's (plan step 4)
+
+The reach run above starts from `Arm64Launch.refState`, which every launch that provisions the window
+is related to (`Arm64Launch.Shifted`). The returns run starts from the lazy reference
+(`Arm64AnyLaunch.lazyState`), which every admissible launch is related to, provisioned or not
+(`Arm64AnyLaunch.Loose`, `Arm64AnyLaunch.entry_loose`). -/
+
+section Returns
+
+open Concrete.NativeImage.Arm64AnyLaunch (Loose Fits looseOk looseOk_svc lazyState step_loose entry_loose)
+
+variable {page : Nat} {img : BitVec 64 → Bool} {lo top d : Nat} {body : ElfSymbols.Symbol}
+  {ret : BitVec 64}
+
+/-- **The stop test of the returns run**: refuse (`some none`) a state the relation does not cover
+(`Arm64AnyLaunch.looseOk`), stop at a return from `body` into `ret` (`bodyReturnAt`), continue
+otherwise. -/
+def looseStop (page : Nat) (img : BitVec 64 → Bool) (lo top : Nat) (body : ElfSymbols.Symbol)
+    (ret : BitVec 64) (_ : Nat) (s : State) : Option (Option State) :=
+  if looseOk img lo top s then (bodyReturnAt page body ret s).map some else some none
+
+/-- The return site lies outside the body's extent. -/
+def retOutside (body : ElfSymbols.Symbol) (ret : BitVec 64) : Bool :=
+  !decide (body.value ≤ ret.toNat ∧ ret.toNat < body.value + body.size)
+
+/-- A running state the relation covers makes no `write`, so its step is the executor's. -/
+theorem detAt_of_looseOk {s : State} (run : s.status = .Running) (hok : looseOk img lo top s = true) :
+    Arm64Run.detAt s = true := by
+  unfold Arm64Run.detAt
+  rw [Bool.and_eq_true, decide_eq_true_eq]
+  refine ⟨run, ?_⟩
+  split
+  · rfl
+  · next w hf =>
+    split
+    · next hc =>
+      split
+      · next fd buf count hw => exact absurd hw (looseOk_svc hok hf hc.1 hc.2 fd buf count)
+      · rfl
+    · rfl
+
+/-- A stopped state reaches only itself. -/
+theorem steps_stopped {u v : State} (hs : u.status ≠ .Running) (h : Arm64Run.Steps page u v) : v = u := by
+  rcases Arm64Refine.Steps.cases_head h with rfl | ⟨w, hw, -⟩
+  · rfl
+  · exact absurd hw (Arm64Run.not_step_of_stopped hs)
+
+/-- **The returns run covers every related state**: if the lazy reference run followed from `s`
+stops at a return from `body` into `ret` reaching `q`, then at every return from `body` into `ret`
+of every execution from a state related to `s`, the returned word is `q`'s, unless the execution
+passed through a state related to `q` (after the reference run's return). -/
+theorem follow_cover (F : Fits img lo top d) (outside : retOutside body ret = true) :
+    ∀ {fuel : Nat} {s : State} {code : List (Nat × Arm64Launch.Form)} {low steps : Nat} {q : State}
+      {rest : List (Nat × Arm64Launch.Form) × Nat × Nat},
+      follow page (looseStop page img lo top body ret) fuel s code low steps =
+        some (.stopped (some q), rest) →
+      ∀ t, Loose img lo top d s t → ∀ u v, Arm64Run.Steps page t u → BodyReturn page body ret u v →
+        returnWord v = returnWord q ∨ ∃ t', Loose img lo top d q t' ∧ Arm64Run.Steps page t' u
+  | fuel, s, code, low, steps, q, rest, h, t, hS, u, v, hu, hb => by
+    have notIn : ∀ x : State, x.pc = ret → ¬(body.value ≤ x.pc.toNat ∧ x.pc.toNat < body.value + body.size) := by
+      intro x hx hin
+      rw [hx] at hin
+      simp only [retOutside, Bool.not_eq_true', decide_eq_false_iff_not] at outside
+      exact outside hin
+    obtain ⟨hstepUV, hrun, hlo, hhi, hpc⟩ := hb
+    unfold follow at h
+    split at h
+    · next run =>
+      split at h
+      · next a hstop =>
+        cases h
+        unfold looseStop at hstop
+        split at hstop
+        · next hok =>
+          cases hbr : bodyReturnAt page body ret s with
+          | none => rw [hbr] at hstop; cases hstop
+          | some q₀ =>
+            rw [hbr] at hstop
+            cases hstop
+            have hn : Arm64Run.next page .full s = some q := by
+              unfold bodyReturnAt at hbr
+              split at hbr
+              · split at hbr
+                · next q' hn' => split at hbr <;> cases hbr; exact hn'
+                · cases hbr
+              · cases hbr
+            obtain ⟨-, -, huniq⟩ := Arm64Run.det_step (detAt_of_looseOk run hok) hn
+            rcases Arm64Refine.Steps.cases_head hu with rfl | ⟨t1, ht1, hr⟩
+            · rcases step_loose F hS hok hstepUV with ⟨s', hs', hS'⟩ | ⟨-, hpc'⟩
+              · rw [huniq s' hs'] at hS'
+                exact .inl (by unfold returnWord; rw [show Reg.x0 = Reg.gpr 0#5 from rfl, hS'.gpr])
+              · exact absurd ⟨hlo, hhi⟩ (notIn u (hpc' ▸ hpc))
+            · rcases step_loose F hS hok ht1 with ⟨s', hs', hS'⟩ | ⟨hstop1, -⟩
+              · rw [huniq s' hs'] at hS'
+                exact .inr ⟨t1, hS', hr⟩
+              · exact absurd (steps_stopped hstop1 hr ▸ hrun) hstop1
+        · cases hstop
+      · next hstop =>
+        unfold looseStop at hstop
+        split at hstop
+        · next hok =>
+          have hbr : bodyReturnAt page body ret s = none := by
+            cases hb' : bodyReturnAt page body ret s
+            · rfl
+            · rw [hb'] at hstop; cases hstop
+          match fuel, h with
+          | fuel + 1, h =>
+            simp only at h
+            split at h
+            · next hdet =>
+              split at h
+              · next f s1 _ hn =>
+                obtain ⟨-, -, huniq⟩ := Arm64Run.det_step hdet hn
+                rcases Arm64Refine.Steps.cases_head hu with rfl | ⟨t1, ht1, hr⟩
+                · exfalso
+                  rcases step_loose F hS hok hstepUV with ⟨s', hs', hS'⟩ | ⟨-, hpc'⟩
+                  · rw [huniq s' hs'] at hS'
+                    have hs1 : s1.pc = ret := by rw [← hS'.pc]; exact hpc
+                    rw [hS.status] at hrun
+                    rw [hS.pc] at hlo hhi
+                    have : bodyReturnAt page body ret s = some s1 := by
+                      simp only [bodyReturnAt, hrun, hlo, hhi, and_self, ↓reduceIte, hn, hs1]
+                    rw [hbr] at this; cases this
+                  · exact notIn u (hpc' ▸ hpc) ⟨hlo, hhi⟩
+                · rcases step_loose F hS hok ht1 with ⟨s', hs', hS'⟩ | ⟨hstop1, -⟩
+                  · rw [huniq s' hs'] at hS'
+                    exact follow_cover F outside h t1 hS' u v hr ⟨hstepUV, hrun, hlo, hhi, hpc⟩
+                  · exact absurd (steps_stopped hstop1 hr ▸ hrun) hstop1
+              · cases h
+            · cases h
+        · cases hstop
+    · cases h
+
+end Returns
+
+/-- **The returns run** under the profile `p` on the parsed headers `h` of the bytes `get`, with the
+window `window`: the lazy reference run (`Arm64AnyLaunch.lazyState`, `window` bytes below `userLimit`)
+followed (at most `demandFuel` steps) to a return from `body` into `ret`, with every state up to it
+covered (`looseStop`); the state that return reaches. -/
+def returnsIn (p : Elf64.Profile) (h : Headers) (get : Nat → Option UInt8) (window : Nat)
+    (body : ElfSymbols.Symbol) (ret : BitVec 64) : Option State :=
+  match follow p.pageSize
+      (looseStop p.pageSize (imgAt p h) (p.userLimit - window) p.userLimit body ret) demandFuel
+      (Arm64AnyLaunch.lazyState p h get (p.userLimit - window) p.userLimit) [] p.userLimit 0 with
+  | some (.stopped (some q), _) => some q
+  | _ => none
+
+/-- The word the returns run under `p` returns, for the bytes. -/
+def returnsWordIn (bytes : LEBytes) (window : Nat) (body : ElfSymbols.Symbol) (ret : BitVec 64)
+    (p : Elf64.Profile) : Option Nat :=
+  match parseWith p bytes.length (readLEFrom bytes.get) with
+  | .ok h => (returnsIn p h bytes.get window body ret).map returnWord
+  | .error _ => none
+
+/-- **The returns check**: the checker accepts the certificate the bytes determine, the image has a
+call site whose return site lies outside its body (`retOutside`), and under every arm64 profile the
+returns run with the certificate's window returns the same word; that word. -/
+def returnsCheck (bytes : LEBytes) : Option Nat :=
+  match certificateOf bytes, callSiteWith bytes.length bytes.get with
+  | some cert, some (body, ret) =>
+    if check bytes cert && retOutside body ret then
+      match arm64Profiles.map (returnsWordIn bytes cert.window body ret) with
+      | some w :: rest => if rest.all (· == some w) then some w else none
+      | _ => none
+    else none
+  | _, _ => none
+
+/-- `returnsCheck` with the certificate the bytes determine, accepted: the runs from the call site
+(so the kernel evaluates them with the certificate as a literal). -/
+theorem returnsCheck_eq {bytes : LEBytes} {cert : Certificate} (derived : certificateOf bytes = some cert)
+    (ok : check bytes cert = true) :
+    returnsCheck bytes = match callSiteWith bytes.length bytes.get with
+      | some (body, ret) =>
+        if retOutside body ret then
+          match arm64Profiles.map (returnsWordIn bytes cert.window body ret) with
+          | some w :: rest => if rest.all (· == some w) then some w else none
+          | _ => none
+        else none
+      | none => none := by
+  unfold returnsCheck
+  rw [derived]
+  cases callSiteWith bytes.length bytes.get with
+  | none => rfl
+  | some site => simp only [ok, Bool.true_and]
+
+/-- **No return after the returns run's** (owed by plan step 4, part c): under every arm64 profile
+`p` whose parse of the bytes is `h`, where the returns run reaches `q`, no execution from a state
+related to `q` (`Arm64AnyLaunch.Loose`, under any shift that `Arm64AnyLaunch.Fits`) returns from
+`body` into `ret`. -/
+def NoLaterReturn (bytes : LEBytes) (window : Nat) (body : ElfSymbols.Symbol) (ret : BitVec 64) : Prop :=
+  ∀ p ∈ arm64Profiles, ∀ h, parseWith p bytes.length (readLEFrom bytes.get) = .ok h →
+    ∀ q, returnsIn p h bytes.get window body ret = some q →
+    ∀ d t, Arm64AnyLaunch.Fits (imgAt p h) (p.userLimit - window) p.userLimit d →
+      Arm64AnyLaunch.Loose (imgAt p h) (p.userLimit - window) p.userLimit d q t →
+      ∀ u v, Arm64Run.Steps p.pageSize t u → ¬BodyReturn p.pageSize body ret u v
+
+/-- **The returns check is sound**: for an image whose bytes it accepts with the word `w`, the
+checker accepts the certificate its bytes determine, the image has a call site, and, given
+`NoLaterReturn` (plan step 4, part c), every return from the body into the site, of every execution
+from the entry of every launch Linux admits for the image (`Arm64Process.Admitted`: provisioned or
+not, any vDSO bytes, stderr ready or not), returns `w`. -/
+theorem returnsCheck_sound {bytes : LEBytes} {w : Nat} (accepted : returnsCheck bytes = some w)
+    {file : ByteArray} (agree : ∀ i, file.data[i]? = bytes.get i) :
+    ∃ cert body ret, certificateOf bytes = some cert ∧ check bytes cert = true ∧
+      callSite file = some (body, ret) ∧
+      (NoLaterReturn bytes cert.window body ret →
+        ∀ env : Arm64Process.Env, Arm64Process.Admitted file env → ∀ p q,
+          Arm64Run.Steps env.profile.pageSize (Arm64Process.initialState file env) p →
+          BodyReturn env.profile.pageSize body ret p q → returnWord q = w) := by
+  unfold returnsCheck at accepted
+  split at accepted
+  · next cert body ret derived site =>
+    split at accepted
+    · next hc =>
+      rw [Bool.and_eq_true] at hc
+      obtain ⟨ok, outside⟩ := hc
+      -- every profile's returns run returns `w`
+      have words : ∀ p ∈ arm64Profiles, returnsWordIn bytes cert.window body ret p = some w := by
+        split at accepted
+        · next w' rest hmap =>
+          split at accepted
+          · next hall =>
+            cases accepted
+            intro p hp
+            have hm : returnsWordIn bytes cert.window body ret p ∈
+                arm64Profiles.map (returnsWordIn bytes cert.window body ret) := List.mem_map_of_mem hp
+            rw [hmap] at hm
+            rcases List.mem_cons.mp hm with e | e
+            · exact e
+            · exact beq_iff_eq.mp (List.all_eq_true.mp hall _ e)
+          · cases accepted
+        · cases accepted
+      refine ⟨cert, body, ret, derived, ok, (callSite_of_agree agree).trans site,
+        fun later env admitted p' q' reached returns => ?_⟩
+      obtain ⟨hp, adm⟩ := admitted
+      have hc := List.all_eq_true.mp ok env.profile hp
+      split at hc
+      · next h hparse =>
+        have hfile : parseWith env.profile file.size (Elf64.readLE file) = .ok h := by
+          rw [Elf64.LEBytes.size_of_agree agree, readLE_agree agree, hparse]
+        rw [Arm64ProcessLink.launchHeaders_eq hfile, Arm64ProcessLink.admissible_iff] at adm
+        simp only [Arm64Check.checkWith, Bool.and_eq_true, decide_eq_true_eq] at hc
+        obtain ⟨⟨⟨⟨⟨wf, -⟩, hwin⟩, hseg⟩, -⟩, -⟩ := hc
+        have h16 : env.profile.userLimit % 16 = 0 := by
+          have := wf.limitAligned
+          rcases wf.pageSize with e | e | e <;> rw [e] at this <;> omega
+        have hw := words env.profile hp
+        simp only [returnsWordIn, hparse] at hw
+        cases hr : returnsIn env.profile h bytes.get cert.window body ret with
+        | none => simp [hr] at hw
+        | some q =>
+          simp only [hr, Option.map_some, Option.some.injEq] at hw
+          subst hw
+          unfold returnsIn at hr
+          split at hr
+          · next rest hf =>
+            cases hr
+            obtain ⟨hS, F⟩ := Arm64AnyLaunch.entry_loose (get := bytes.get) (lo := env.profile.userLimit - cert.window)
+              env.vdso adm wf wf.below64 adm.topBelowLimit h16 hseg
+            rw [entry_eq agree hparse] at reached
+            rcases follow_cover F outside hf _ hS p' q' reached returns with e | ⟨t', hS', hr'⟩
+            · exact e
+            · have hq : returnsIn env.profile h bytes.get cert.window body ret = some q := by
+                unfold returnsIn; rw [hf]
+              exact absurd returns (later env.profile hp h hparse q hq _ t' F hS' p' q' hr')
+          · cases hr
+      · cases hc
+    · cases accepted
   · cases accepted
 
 /-! ## O-IW at the checked image -/

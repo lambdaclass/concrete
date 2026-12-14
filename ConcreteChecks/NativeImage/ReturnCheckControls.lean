@@ -29,7 +29,23 @@ each run's trap-site lines (`TrapEntry.diagnosticLine`), and the producer's
   image's) is refused against the `trap` source's runtime input, by the table check: the table the
   handler dispatches is not the rendered one.
 
-Each refusal goes through `ReturnCheck.tableCheck_sound`, not a kernel evaluation of the check.
+Each of these refusals goes through `ReturnCheck.tableCheck_sound`, not a kernel evaluation of the
+check.
+
+The returns check (plan step 4, `ReturnCheck.returnsCheck`), kernel-evaluated with the certificate
+each image's bytes determine as a literal (`ReturnCheck.returnsCheck_eq`):
+
+- `answerLcb_returns`, `trapLcb_returns`: the committed `answer` and `trap` LCB images are accepted,
+  returning 42 and 257 under every arm64 profile. `ReturnCheck.returnsCheck_sound` then gives, for
+  `answer`, that every return from its body into its site, in every execution from every launch
+  Linux admits for it (provisioned or not), returns 42, given `ReturnCheck.NoLaterReturn`
+  (`answerLcb_returnWords`);
+- `unstored_refused`: the `answer` image with the body's `str w9, [sp]` replaced by `nop`
+  (`unstored`), so the body's next instruction loads a stack slot the run never stored. The final-image
+  checker and the reach check accept it (`unstored_checked`, `unstored_reached`): from the zero
+  reference window the load reads 0. The returns check refuses it: from the lazy reference window the
+  load faults, and below an unprovisioned launch's stack mapping that slot may be the vDSO's or a
+  segment's byte.
 -/
 
 namespace ConcreteChecks.NativeImage.ReturnCheckControls
@@ -44,6 +60,8 @@ open ConcreteChecks.NativeImage.CheckWitnesses (answerLcbCert trapLcbCert answer
   answerLcb_checked trapLcb_checked)
 open Concrete.Backend.Runtime (qbeDiagnostics)
 open Concrete.NativeImage.Receipt (lcbProfile)
+open Concrete.NativeImage.Arm64Check (certificateOf check)
+open Concrete.NativeImage.Elf64 (LEBytes readLEFrom aarch64Linux)
 
 /-- **The registered run's runtime input renders its site lines**: for the carriers of a registered
 LCB run at the production profile whose trap sites resolve to `diagnostics` in the source's project,
@@ -229,5 +247,66 @@ theorem overwritten_refused :
   obtain ⟨c, ran, input⟩ := trapRun_input
   exact ⟨c, ran, Bool.eq_false_iff.mpr fun accepted =>
     TableControls.overwritten_refused ((tableCheck_sound accepted).2 trapDiagnostics input)⟩
+
+/-! ## The returns (plan step 4) -/
+
+/-- The returns check accepts the committed `answer` LCB image, which returns 42. -/
+theorem answerLcb_returns : returnsCheck aarch64Linux_answer_lcb = some 42 := by
+  rw [returnsCheck_eq answerLcb_derived answerLcb_checked]
+  decide +kernel
+
+/-- The returns check accepts the committed `trap` LCB image, which returns 257 (the first table
+line). -/
+theorem trapLcb_returns : returnsCheck aarch64Linux_trap_lcb = some 257 := by
+  rw [returnsCheck_eq trapLcb_derived trapLcb_checked]
+  decide +kernel
+
+/-- **Every return of the `answer` LCB image's body returns 42**, at the call site its bytes
+determine, in every execution from every launch Linux admits for it (provisioned or not), given
+`NoLaterReturn` (plan step 4, part c). -/
+theorem answerLcb_returnWords :
+    ∃ cert, certificateOf aarch64Linux_answer_lcb = some cert ∧
+      (NoLaterReturn aarch64Linux_answer_lcb cert.window answerLcbBody 2163356#64 →
+        ∀ env : Arm64Process.Env, Arm64Process.Admitted answerLcbFile env → ∀ p q,
+          Arm64Run.Steps env.profile.pageSize (Arm64Process.initialState answerLcbFile env) p →
+          BodyReturn env.profile.pageSize answerLcbBody 2163356#64 p q → returnWord q = 42) := by
+  obtain ⟨cert, body, ret, derived, -, site, words⟩ :=
+    returnsCheck_sound answerLcb_returns (file := answerLcbFile) (bytesOf_agree _)
+  rw [answerLcb_callSite, Option.some.injEq, Prod.mk.injEq] at site
+  obtain ⟨rfl, rfl⟩ := site
+  exact ⟨cert, derived, words⟩
+
+/-- The word `unstored` replaces: the body's `str w9, [sp]`. -/
+theorem unstored_field : readLEFrom aarch64Linux_answer_lcb.get 0x16c 4 = 0xb90003e9 := by
+  decide +kernel
+
+/-- The `answer` LCB image with the body's `str w9, [sp]` (file offset `0x16c`) replaced by `nop`
+(`0xd503201f`): the next instruction, `ldr w9, [sp]`, loads the slot the body no longer stores. -/
+def unstored : LEBytes := ElfControls.patch aarch64Linux_answer_lcb 0x16c 4 0xd503201f
+
+/-- The certificate `unstored`'s bytes determine: the `answer` image's, with the `nop` row and exit
+status 0 (the load reads the zero window). -/
+def unstoredCert : Arm64Check.Certificate :=
+  ⟨⟨0, []⟩, 64, 41, CheckWitnesses.answerLcbCode.map
+    (fun r => if r.1 = 2163052 then (2163052, Arm64Launch.Form.nop) else r), .stop⟩
+
+theorem unstored_derived : certificateOf unstored = some unstoredCert := by decide +kernel
+theorem unstored_checked : check unstored unstoredCert = true := by decide +kernel
+theorem unstored_provisioned :
+    LaunchWitness.provisioned aarch64Linux unstored unstoredCert referenceLaunch = true := by
+  decide +kernel
+
+/-- The reach check accepts `unstored`: from the zero reference window, the load reads 0. -/
+theorem unstored_reached : reachCheck unstored = true := by
+  rw [reachCheck_eq unstored_derived unstored_checked unstored_provisioned]
+  decide +kernel
+
+/-- **The returns check refuses `unstored`**: from the lazy reference window, the load of the
+unstored slot faults. The final-image checker and the reach check accept the image. -/
+theorem unstored_refused :
+    check unstored unstoredCert = true ∧ reachCheck unstored = true ∧ returnsCheck unstored = none := by
+  refine ⟨unstored_checked, unstored_reached, ?_⟩
+  rw [returnsCheck_eq unstored_derived unstored_checked]
+  decide +kernel
 
 end ConcreteChecks.NativeImage.ReturnCheckControls
