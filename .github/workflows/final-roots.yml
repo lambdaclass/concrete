@@ -6,11 +6,13 @@
 # root's statement to scripts/proofs/final_roots/Reference.lean and its axioms to the standard
 # three; each with its negative controls. Before that, every checker runs every test of the Lean
 # Kernel Arena's CI set rebuilt at the pinned release (nix/arena.nix, from vendor/lean-kernel-arena),
-# and its verdict on the roots counts only if it accepts every test the arena prescribes accept for
-# and rejects every test it prescribes reject for (Q). Every tool comes from the `rootcheck` shell
+# and its acceptance of the roots counts only if it gives no wrong verdict there (Q: no rejection of
+# a test the arena prescribes accept for, no acceptance of one it prescribes reject for; declines,
+# time-outs and resource exhaustion are incomplete). Every tool comes from the `rootcheck` shell
 # (flake.nix, nix/checkers.nix, nix/arena.nix). Each leg uploads its record (commit, architecture,
-# each checker's version, time and peak RSS) and the arena record (each checker's verdict, time and
-# peak RSS on each test), and writes the record and each checker's arena tally to the job summary.
+# each checker's version, time and peak RSS) and the arena record (each checker's verdict, Q's
+# judgement, time and peak RSS on each test), and writes the record and each checker's arena tally
+# to the job summary.
 #
 # Cadence: on every push to main, on pull requests that change the workflow, the
 # runner, the reference, its golden, the controls, the roots, the arena's tests or the tools that
@@ -115,8 +117,8 @@ jobs:
           [ -s "$RUNNER_TEMP/final-roots.tsv" ] || exit 0
           { echo "### Final roots, ${{ matrix.arch }}, $GITHUB_SHA"; echo '```'; cat "$RUNNER_TEMP/final-roots.tsv"; echo '```'
             if [ -s "$RUNNER_TEMP/final-roots.arena.tsv" ]; then
-              echo "#### The arena's tests: runs by checker, prescribed outcome and verdict"; echo '```'
-              tail -n +2 "$RUNNER_TEMP/final-roots.arena.tsv" | cut -f3,5,6 | sort | uniq -c; echo '```'
+              echo "#### The arena's tests: runs by checker, prescribed outcome, verdict and judgement"; echo '```'
+              tail -n +2 "$RUNNER_TEMP/final-roots.arena.tsv" | cut -f3,5,6,7 | sort | uniq -c; echo '```'
             fi; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the record

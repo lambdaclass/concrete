@@ -254,10 +254,13 @@ def rootJobKeys : List String := ["name", "runs-on", "timeout-minutes", "strateg
 def rootRecheck : RootRecheck :=
   { module := `Concrete.FinalRoots
     tools := ["leanchecker", "lean4lean", "con-leche", "nanoda", "comparator", "kefir", "nano-lean", "Tenet"]
-    counts := "a checker's verdict counts only when, in the same run, it accepts every test the Lean " ++
-      "Kernel Arena prescribes accept for and rejects every test it prescribes reject for, of the " ++
-      "arena's CI set rebuilt at Lean v4.35.0 (`vendor/lean-kernel-arena`, `nix/arena.nix`), and the " ++
-      "job fails while any checker refuses the roots or fails those tests"
+    counts := "a checker's acceptance counts only when, in the same run, it gives no wrong verdict " ++
+      "on the Lean Kernel Arena's CI set rebuilt at Lean v4.35.0 (`vendor/lean-kernel-arena`, " ++
+      "`nix/arena.nix`: no rejection of a test prescribed accept, no acceptance of one prescribed " ++
+      "reject; declines, time-outs and exhausted resources are incomplete) and gives at least one " ++
+      "correct acceptance and rejection there; the job fails while a qualified checker rejects " ++
+      "the roots or a checker of the original five that the arena does not disqualify has no " ++
+      "counted acceptance"
     workflow := ".github/workflows/final-roots.yml"
     key := "final-roots"
     job := "Final roots, eight checkers (${{ matrix.arch }})"

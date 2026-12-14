@@ -68,12 +68,21 @@
             lean = leanFor pkgs;
             inherit (native) policy;
           };
-        in { inherit native concrete; });
+        in { inherit pkgs native concrete; });
     in {
       packages = nixpkgs.lib.mapAttrs (_: release: {
         inherit (release) concrete;
         default = release.concrete;
         native-tool-policy = release.native.policy;
+      } // nixpkgs.lib.optionalAttrs release.pkgs.stdenv.isLinux {
+        # FrankenLean (nix/checkers.nix), built and kept out of the rootcheck shell: it reads only
+        # `.olean` files of Lean v4.36.0 and refuses the roots' v4.35.0 ones at their header, and it
+        # reads no lean4export stream, so it can check neither the roots nor the arena's tests.
+        franken-lean = (import ./nix/checkers.nix {
+          inherit (release) pkgs;
+          lean = leanFor release.pkgs;
+          rustBin = rust-overlay.lib.mkRustBin { } release.pkgs;
+        }).franken-lean;
       }) releases;
       apps = nixpkgs.lib.mapAttrs (_: release:
         let app = {

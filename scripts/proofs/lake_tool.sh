@@ -1,7 +1,7 @@
 # Sourced by external.sh: self-contained tool recipes; callers hold the cache lock.
 source "$(dirname "${BASH_SOURCE[0]}")/../checks/lib/git_sandbox.sh" || exit 2
 git_sandbox || exit 2
-# All recipe content (including the nanoda patch) participates in every tree key.
+# All recipe content participates in every tree key.
 recipe_identity() { sha256sum "${BASH_SOURCE[0]}" | cut -d' ' -f1; }
 elan_identity() {
   local elan=$1
@@ -113,10 +113,8 @@ build_cargo_tool() {
     # Retain downloads by builder identity; no ambient Cargo home configuration is read.
     mkdir -p "$tools/registry-$identity"
     ln -s "$tools/registry-$identity" "$home/registry"
-    # Raise the thread stack from 16 MiB to 256 MiB, as the Lean Kernel Arena does.
-    grep -qF 'STACK_SIZE: usize = 16_777_216;' "$work/src/lib.rs" \
-      && sed -i.orig 's/STACK_SIZE: usize = 16_777_216;/STACK_SIZE: usize = 268_435_456;/' "$work/src/lib.rs" \
-      && (cd "$work" && "${cargo_env[@]}" CARGO_HOME="$home" RUSTC="$rustc" "$cargo" build --release --locked -q >&2) \
+    # Built as published: the thread stack is a run setting (external.sh's `stack_size_bytes`).
+    (cd "$work" && "${cargo_env[@]}" CARGO_HOME="$home" RUSTC="$rustc" "$cargo" build --release --locked -q >&2) \
       && printf '%s\n' "$rev" > "$work/.source-rev" && touch "$work/.built" && rm -rf "$dir" && mv "$work" "$dir.partial.$$" && mv "$dir.partial.$$" "$dir" \
       || { rm -rf "$work" "$dir.partial.$$" "$home"; return 1; }
     rm -rf "$home"

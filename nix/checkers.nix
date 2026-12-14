@@ -70,6 +70,7 @@ let
     (pkgs.makeRustPlatform { cargo = toolchain; rustc = toolchain; }).buildRustPackage ({
       inherit pname src;
       version = rev;
+      # With no `bins`, Cargo's default: every binary of the workspace's default members.
       cargoBuildFlags = lib.concatMap (b: [ "--bin" b ]) bins;
       doCheck = false;
       postInstall = "printf '%s\\n' ${rev} > $out/rev";
@@ -114,19 +115,14 @@ in rec {
 
   nanoda =
     assert pins.NANODA_URL == "https://github.com/ammkrn/nanoda_lib";
-    let src = github "ammkrn" "nanoda_lib" pins.NANODA_REV "sha256-O14wwFIIFYEXFWtJyGWbBGtpduvpV94GP4HDtDj9y+Y=";
+    let src = github "ammkrn" "nanoda_lib" pins.NANODA_REV "sha256-Q8nPBfJMPqlT95qJ6YfZP5TvkIo05ytqpitVfSe1xbc=";
     in pkgs.rustPlatform.buildRustPackage {
       pname = "nanoda";
       version = pins.NANODA_REV;
       inherit src;
       cargoLock.lockFile = "${src}/Cargo.lock";
-      # The thread stack raised from 16 MiB to 256 MiB, as the Lean Kernel Arena and
-      # scripts/proofs/lake_tool.sh do; the build fails if the line is not there to patch.
-      postPatch = ''
-        grep -qF 'STACK_SIZE: usize = 16_777_216;' src/lib.rs
-        substituteInPlace src/lib.rs \
-          --replace-fail 'STACK_SIZE: usize = 16_777_216;' 'STACK_SIZE: usize = 268_435_456;'
-      '';
+      # Built as published: the thread stack is a setting of each run's configuration
+      # (`stack_size_bytes`, 256 MiB in scripts/proofs/final_roots.lean as in the arena's).
       doCheck = false;
       postInstall = "printf '%s\\n' ${pins.NANODA_REV} > $out/rev";
       passthru.rev = pins.NANODA_REV;
@@ -155,6 +151,37 @@ in rec {
     toolchain = rustBin.stable."1.100.0".minimal;
     bins = [ "nl-fast" ];
     cargoArgs.cargoLock.lockFile = "${src}/Cargo.lock";
+  };
+
+  # Dicklesworthstone/franken_lean ff06015 (2026-12-14), built as a black box: no file of it or of
+  # its siblings is read, vendored or committed here (the licence permits running it, nothing more).
+  # Its workspace names path dependencies outside its repository, which our build log reports one
+  # at a time under `/build/franken_lean-suite/` (the source unpacked at `/build/source`): each is a
+  # repository of the same owner, pinned in `siblings` and placed at that path before Cargo runs.
+  # Rust is rust-overlay's nightly of 2026-12-13, pinned by flake.lock.
+  franken-lean = let
+    siblings = {
+      asupersync = github "Dicklesworthstone" "asupersync" "d34fc0f569539c2239cde4e1453e1e51fdf5bd22"
+        "sha256-jtA53dBdUKeAL1FO2zjNhi7onQNhNgj8hruqDs9P3cg=";
+      fastmcp_rust = github "Dicklesworthstone" "fastmcp_rust" "3a1d3564703b965f32df194876e111b84f5ae078"
+        "sha256-4ZrC5KhGNWxPgSxmgkC+bxhkiE5uVZaPad+zLPpSOw8=";
+    };
+  in cargoTool rec {
+    pname = "franken-lean";
+    rev = "ff060159741c09bf542a64a42d86f5bd17294839";
+    src = github "Dicklesworthstone" "franken_lean" rev "sha256-+jbh/jgCilN8BVqGFizGlxGm4QHx9/wFn4Qjw+OzPUY=";
+    toolchain = rustBin.nightly."2026-12-13".minimal;
+    bins = [ ];
+    cargoArgs = {
+      cargoLock.lockFile = "${src}/Cargo.lock";
+      postUnpack = ''
+        mkdir -p "$NIX_BUILD_TOP/franken_lean-suite"
+      '' + lib.concatStrings (lib.mapAttrsToList (name: sib: ''
+        cp -R ${sib} "$NIX_BUILD_TOP/franken_lean-suite/${name}"
+      '') siblings) + ''
+        chmod -R u+w "$NIX_BUILD_TOP/franken_lean-suite"
+      '';
+    };
   };
 
   # keithadler/tenet 0.11.4 (5046488), the revision the Lean Kernel Arena runs: a C# checker that
