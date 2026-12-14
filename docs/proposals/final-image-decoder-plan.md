@@ -615,3 +615,58 @@ Owed by the next round: items 2 and 3 of round 5's list, steps 1 to 5 above, and
   format adds no trust. Controls: a flipped byte in the image (digest), a reordered or missing row,
   a certificate bound to another source, project, route, backend or target, and a transferred LLVM
   certificate naming a different LCB image.
+### Milestone 3, part C (2026-12-14): the detached certificate
+
+**What exists.** `Concrete/NativeImage/CertificateFile.lean` (with the text layer
+`CertificateText.lean`) defines the file, its writer `write`, its reader `parse`, the reader
+against an expected binding `read`, the verifier `verify` and the driver's writer `issue`. The
+format is ASCII lines of space-separated tokens, each line ended by a newline: the version line
+`concrete-image-certificate 1`; the binding (`image`, `target`, `profiles`, `backend`, `route`,
+`source`, `project`, `lcb-image`, `lcb-certificate`); the `Certificate` fields `observation`,
+`window`, `bound`, `ending` and `rows`, one per line; then one `row <index> <address> <form>` line
+per row in visit order. A form is written as the vendored instruction it stands for
+(`Form.toInstr`): the `Arm64.Instr` constructor's name and its fields in order. The vendored model
+has no textual assembly, so this is its abstract syntax written out; `parseInstr_formSyntax` proves
+the text names exactly that instruction, and the reader recovers the form by `classify`.
+
+The digests are evidence digests (`Digest.sha`, SHA-256 of a domain-separated preimage), not raw
+SHA-256 of the bytes: the image in the `executable` domain (equal, for an image read from a file,
+to the receipt's executable digest, `imageDigest_ofByteArray`), the source in the `source` domain
+(the build identity's), the project as its manifest identity (`absent` in single-file mode), and,
+for a transfer, the LCB image (`executable`) and the bytes of its certificate file (`evidence`).
+`profiles` records the page sizes of `Elf64.arm64Profiles`, the profiles `check` runs under.
+
+**Proved.** `parse_write` (for every file whose rows have distinct addresses, `parse (write f) =
+.ok f`) and `write_parse` (every text `parse` accepts is `write` of what it returns), so the two are
+inverse bijections between accepted texts and such files. `Arm64Check.check_nodup`: every
+certificate `check` accepts has distinct addresses, so `read_write_of_check` gives the round trip
+for every certificate `check` accepts. `read_sound`, `verify_sound` (what `verify` accepts is a
+certificate `check` accepts on the image, read from exactly `write` of it under the binding the
+inputs determine; with a transfer, the LCB certificate file verified the same way against the LCB
+image) and `verify_issue` (`verify` accepts what `issue` writes). The reader refuses text that is
+not lines of tokens, missing fields, a wrong version, extra row lines (`rows` count), a row out of
+order, a repeated address, an instruction that is not a form, any text that is not the writer's
+output of what it read (leading zeros, upper-case digits, doubled spaces, carriage returns,
+trailing data), and every binding field other than the expected one.
+
+**Driver and verify path.** `Native.certificateRecords` writes `<backend>.cert` beside each
+aarch64-linux image (`<backend>.exe`) `check` accepts with the certificate its bytes determine,
+bound to the checked route (the CLI's), the source's bytes and the project's manifest identity; an
+image `check` refuses gets no certificate. `concrete verify-image SOURCE.con IMAGE CERTIFICATE
+--backend llvm|lcb --route checked|unchecked [--lcb LCB-IMAGE LCB-CERTIFICATE]` loads the source as
+`concrete build` does and runs `verify`. It is compiled code, so its verdict rests on
+`P_lean_compiler`; it is named apart from the planned kernel-replay `concrete verify` of the
+2026-12-09 bar, item 4.
+
+**Controls** (`ConcreteChecks/NativeImage/CertificateFileControls.lean`, kernel evaluation of the
+real writer and verifier on the committed images): the four images' texts written by `issue` and
+accepted, a transfer naming the `answer` LCB image accepted; refused, each for its own reason: a
+flipped runtime byte (`.binding .image`), two rows swapped (`.order 0`) and the swapped certificate
+rewritten (`.check`), a row deleted (`.count`) and the certificate without it rewritten
+(`.check`), another source, project, route, backend, target and profile set (`.binding` at that
+field), an LLVM certificate naming the `trap` LCB image (`.binding .lcbImage`), a transfer for an
+LCB image, and the reader's refusals listed above. The module takes about 200 s and 8 GB.
+
+**Not done here.** Part B fills `Transfer` from an equivalence proof; until then `verify` with a
+transfer checks the LLVM image directly and verifies the named LCB certificate, and no producer
+writes a transfer. The packaged CLI (`nix/PackageCli.lean`) has no `verify-image` command.
