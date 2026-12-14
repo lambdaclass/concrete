@@ -8092,8 +8092,6 @@ Concrete.NativeImage.Arm64AnyLaunch.looseOk.eq_1	Quot.sound propext
 Concrete.NativeImage.Arm64AnyLaunch.looseOk_inst	Quot.sound propext
 Concrete.NativeImage.Arm64AnyLaunch.looseOk_svc	Quot.sound propext
 Concrete.NativeImage.Arm64AnyLaunch.modifiable.eq_1	
-Concrete.NativeImage.Arm64AnyLaunch.noLazy_at	Quot.sound propext
-Concrete.NativeImage.Arm64AnyLaunch.noLazy_at._proof_1_3	Quot.sound propext
 Concrete.NativeImage.Arm64AnyLaunch.perm_rw_of	propext
 Concrete.NativeImage.Arm64AnyLaunch.step_loose	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64AnyLaunch.str_loose	Classical.choice Quot.sound propext

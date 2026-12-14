@@ -160,17 +160,6 @@ theorem Loose.noSyscalls (hS : Loose img lo top d s t) :
 
 /-! ## Loads -/
 
-theorem noLazy_at {m : Memory} : ∀ {a : BitVec 64} {n : Nat}, m.allNoLazyFree a n = true →
-    ∀ j < n, m.isLazyFree (a + BitVec.ofNat 64 j) = false
-  | _, 0, _, _, hj => absurd hj (Nat.not_lt_zero _)
-  | a, n + 1, h, j, hj => by
-    simp only [Memory.allNoLazyFree, Bool.and_eq_true, Bool.not_eq_true'] at h
-    cases j with
-    | zero => simpa using h.1
-    | succ j =>
-      have := noLazy_at h.2 j (by omega)
-      rwa [BitVec.add_assoc, ← BitVec.ofNat_add, Nat.add_comm 1 j] at this
-
 /-- A load through the stack pointer of window bytes the reference stored reads the launch's bytes
 at the shifted addresses, which are the same cells. -/
 theorem LooseMem.agree_sp {ms mt : Memory} (h : LooseMem img lo top d ms mt) {a : BitVec 64} {n : Nat}
@@ -178,7 +167,7 @@ theorem LooseMem.agree_sp {ms mt : Memory} (h : LooseMem img lo top d ms mt) {a 
     Agree ms mt a (a - BitVec.ofNat 64 d) n := by
   intro j hj
   rw [BitVec.sub_add_comm]
-  exact h.stack _ (hw j hj) (noLazy_at hl j hj)
+  exact h.stack _ (hw j hj) ((Arm64Sym.allNoLazyFree_iff ms a n).mp hl j hj)
 
 /-- A load through another register of image bytes no store can change reads the same cells. -/
 theorem LooseMem.agree_img {ms mt : Memory} (h : LooseMem img lo top d ms mt) {a : BitVec 64} {n : Nat}
