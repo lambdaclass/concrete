@@ -52,7 +52,7 @@ verified only when a Lean-proved checker accepts its exact bytes.</p>
 <pre><code>fn main() -&gt; u8 {
     let base: u8 = 20;
     let step: u8 = 1;
-    return (base + step) + (base + step);   // checked +: overflow is a named trap
+    return (base + step) + (base + step);   // a known overflow of + is refused at build time
 }</code></pre>
 
 <p class="links"><a href="https://github.com/lambdaclass/concrete">Source</a>
@@ -63,44 +63,31 @@ verified only when a Lean-proved checker accepts its exact bytes.</p>
 <h2>Four promises</h2>
 <div class="pillars">
   <div><h3>You see every cost</h3>
-    <p>No garbage collector, no hidden allocation, no implicit copies. Memory comes from
-    allocators you pass in; ownership is linear.</p></div>
+    <p>No garbage collector and no hidden heap allocation. Heap memory comes only from allocators you pass in, and values that are not <code>Copy</code> are used exactly once.</p></div>
   <div><h3>You see every failure</h3>
-    <p>No exceptions, no undefined behaviour, no silent overflow. Every trap is named, and every
-    function's termination is proved or declared.</p></div>
+    <p>No exceptions, no undefined behaviour, no silent overflow. Every language trap is named, and every function's termination is proved, or explicitly permitted and reported through its callers.</p></div>
   <div><h3>You see every power</h3>
-    <p>No ambient authority. Files, network and time are capabilities granted from
-    <code>main</code>, reported per function.</p></div>
+    <p>No ambient authority. Files, network and time need explicit permissions that start at <code>main</code>; per-function reports of authority are planned.</p></div>
   <div><h3>You see every assumption</h3>
-    <p><code>concrete facts</code> lists what was proved, what was checked and what was trusted.
-    The trust report names every assumption the proofs rest on.</p></div>
+    <p><code>concrete facts</code> prints the compiler's theorem coverage and the premises it rests on. The trust report also lists what stays outside those premises, such as real OS fidelity.</p></div>
 </div>
 
 <h2>Who it is for</h2>
 <div class="who">
   <div><h3>Systems programmers</h3>
-    <p>Control of memory and layout without a garbage collector, and without undefined behaviour
-    waiting in every pointer and integer.</p></div>
+    <p>Control of memory and layout without a garbage collector, and without undefined behaviour waiting in every pointer and integer.</p></div>
   <div><h3>Rust developers</h3>
-    <p>Linear ownership with references that are never returned or stored, so no lifetime
-    annotations, and effects and failure in the signature, not just memory safety.</p></div>
+    <p>Linear ownership with references that are never returned or stored, so no lifetime annotations, plus effects and failure in the signature, not just memory safety.</p></div>
   <div><h3>People building with AI agents</h3>
-    <p>One way to write each thing, no implicit behaviour, refusals that name the rule, and a
-    compiler that reports what it proved. The agent gets precise feedback; you get evidence
-    instead of a promise.</p></div>
+    <p>One way to write each thing, no implicit behaviour, language refusals that name the rule, and a compiler that reports which theorems and premises its claims rest on. An agent gets precise feedback; you get evidence instead of a promise.</p></div>
   <div><h3>Lean and formal-methods people</h3>
-    <p>The language's rules are Lean judgments, the compiler is written and proved in Lean, and
-    the final theorems are re-checked by independent Lean kernels.</p></div>
+    <p>The language's rules are Lean judgments, the compiler is written in Lean with its correctness proofs built alongside it, and the final theorems are re-checked by independent Lean kernels.</p></div>
   <div><h3>Security engineers and auditors</h3>
-    <p>Authority is explicit, every assumption is named and fingerprinted, and the binary you
-    ship is the binary that was checked.</p></div>
+    <p>Authority is explicit, the proofs' premises are named and fingerprinted, and the goal is that the binary you ship is the binary that was checked.</p></div>
   <div><h3>Safety-critical and embedded teams</h3>
-    <p>Bounded execution, named traps, termination evidence and stack-use facts, in the spirit of
-    SPARK, with the compiler itself inside the proof.</p></div>
+    <p>Bounded execution, named traps, termination evidence and stack-use facts, in the spirit of SPARK, with the compiler itself being brought inside the proof.</p></div>
   <div><h3>Compiler and verification researchers</h3>
-    <p>A verified pipeline in the line of CakeML and CompCert, built checker-first, with
-    differential testing, a wrong-compiler catalogue and an independent semantics alongside the
-    proofs.</p></div>
+    <p>A pipeline being verified in the line of CakeML and CompCert, built checker-first, with differential testing, a wrong-compiler catalogue and an independent semantics alongside the proofs.</p></div>
 </div>
 
 <h2>Honest scope</h2>
@@ -108,7 +95,8 @@ verified only when a Lean-proved checker accepts its exact bytes.</p>
 cover the first language slice (<code>main -&gt; u8</code>, typed <code>u8</code> lets, checked
 <code>+</code>), under the assumptions the
 <a href="https://github.com/lambdaclass/concrete/blob/main/docs/slice0/TRUST_REPORT.txt">trust
-report</a> lists. Each feature is marked when the compiler enforces it.</p>
+report</a> lists. The registered proof reaches the backend's input; binding a build's files to its
+native image is in progress. Each feature is marked when the compiler enforces it.</p>
 
 <footer>Concrete is developed in the open by LambdaClass. Apache-2.0 licensed.</footer>
 </main>
