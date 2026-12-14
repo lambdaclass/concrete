@@ -36,6 +36,7 @@ legacy
 nix
 required-checks.txt
 scripts
+site
 tests
 vendor
 docs/LANDING.md

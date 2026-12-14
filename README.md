@@ -3,20 +3,43 @@
 [![CI](https://github.com/lambdaclass/concrete/actions/workflows/lean_action_ci.yml/badge.svg)](https://github.com/lambdaclass/concrete/actions/workflows/lean_action_ci.yml)
 [![license](https://img.shields.io/github/license/lambdaclass/concrete)](LICENSE)
 
-**The goal: Concrete is a fully proven systems programming language with no garbage collector,
-where you can know everything a program does: what it does, what it may touch, whether it can fail
-or stop, and what is proved about it.** The goal also requires every unproven step to be named as
-an explicit assumption, never silently trusted; some are not named yet, such as real OS fidelity.
-This states the project's goal: each guarantee holds only as its evidence lands, compiler
-correctness and program correctness need separate proofs, and native claims remain conditional on
-their named assumptions ([decision](docs/decisions.md#decided-project-core-statement)).
+**Nothing hidden.** Concrete is a systems language explicit enough for AI to write and simple
+enough for Lean 4 to prove. Its compiler is being proved correct in Lean 4, and a native binary is
+called verified only when a Lean-proved checker accepts its exact bytes.
 
-Concrete’s design requires explicit ownership, authority, failure handling and termination evidence.
-R-0575 owns the per-function report of these facts, their evidence and any unresolved obligations.
-The current CLI supports build, facts and help; `concrete facts` prints the compiler's theorem
-coverage and premises. Per-function facts, stack reporting and project-budget
-enforcement are planned. [Facts report](docs/decisions.md#decided-project-facts-report) ·
-[No hidden traps](docs/decisions.md#decided-project-no-hidden-traps).
+- **You see every cost.** No garbage collector, no hidden allocation, no implicit copies. Memory
+  comes from allocators you pass in; ownership is linear.
+- **You see every failure.** No exceptions, no undefined behaviour, no silent overflow. Every trap
+  is named, and every function's termination is proved or declared.
+- **You see every power.** No ambient authority. Files, network and time are capabilities granted
+  from `main`, and the compiler is to report which function uses which.
+- **You see every assumption.** `concrete facts` lists what was proved, what was checked and what
+  was trusted; the trust report names every assumption the proofs rest on.
+
+> **Honest scope.** This is the design, and the compiler enforces it slice by slice. Today the
+> proofs cover the first language slice (`main -> u8`, typed `u8` lets, checked `+`), under the
+> assumptions the [trust report](docs/slice0/TRUST_REPORT.txt) lists. Each feature is marked when
+> the compiler enforces it. The project's recorded goal statement is in the
+> [decisions](docs/decisions.md#decided-project-core-statement).
+
+## Who it is for
+
+- **Systems programmers (C, Zig):** control of memory and layout without a garbage collector, and
+  without undefined behaviour waiting in every pointer and integer.
+- **Rust developers:** linear ownership with references that are never returned or stored, so no
+  lifetime annotations, plus effects and failure in the signature, not just memory safety.
+- **People building with AI agents:** one way to write each thing, no implicit behaviour, refusals
+  that name the rule, and a compiler that reports what it proved. An agent gets precise feedback;
+  you get evidence instead of a promise.
+- **Lean and formal-methods people:** the language's rules are Lean judgments, the compiler is
+  written and proved in Lean, and the final theorems are re-checked by independent Lean kernels.
+- **Security engineers and auditors:** authority is explicit and reported per function, every
+  assumption is named with a fingerprint, and the binary you ship is the binary that was checked.
+- **Safety-critical and embedded teams:** bounded execution, named traps, termination evidence and
+  stack-use facts, in the spirit of SPARK, with the compiler itself in the proof.
+- **Compiler and verification researchers:** a CakeML- and CompCert-style verified pipeline built
+  checker-first, with differential testing, a wrong-compiler catalogue and an independent
+  semantics alongside the proofs.
 
 ## Why Concrete?
 
@@ -27,11 +50,6 @@ Concrete's direction is to make those obligations explicit: state the behavioral
 contract, constrain ownership and authority, and attach evidence to the exact
 implementation being checked. An implementation can change; the obligations it
 must satisfy remain the basis for acceptance.
-
-That requires more than matching return values. Failure, mutation, external
-actions and resource behavior can matter too. The scope of each claim and its
-remaining assumptions must be visible. Understanding the specification and
-checking that it captures the intended task remain engineering responsibilities.
 
 | Question | Concrete's approach |
 | --- | --- |

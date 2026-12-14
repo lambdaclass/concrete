@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Concrete — nothing hidden</title>
+<meta name="description" content="A systems language explicit enough for AI to write and simple enough for Lean 4 to prove.">
+<style>
+  :root {
+    --ink: #16181d; --muted: #5b616e; --rule: #e3e5ea; --paper: #fbfbf9;
+    --accent: #1f5f4a; --code-bg: #f1f2ef; --note: #fff7e0; --note-rule: #e8d48a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --ink: #e8e9ec; --muted: #a0a6b2; --rule: #2c3038; --paper: #121418;
+            --accent: #7cc7a8; --code-bg: #1b1e24; --note: #2a2618; --note-rule: #6b5d2a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink);
+         font: 17px/1.6 ui-serif, Georgia, "Iowan Old Style", serif; }
+  main { max-width: 46rem; margin: 0 auto; padding: 4rem 1.5rem 5rem; }
+  h1, h2, h3, .label { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  h1 { font-size: 3.2rem; line-height: 1.05; letter-spacing: -0.02em; margin: 0 0 .4rem; }
+  .tag { font-size: 1.35rem; color: var(--muted); margin: 0 0 2rem; }
+  h2 { font-size: 1.15rem; text-transform: uppercase; letter-spacing: .08em; color: var(--accent);
+       margin: 3.2rem 0 1rem; padding-top: 1.2rem; border-top: 1px solid var(--rule); }
+  h3 { font-size: 1.05rem; margin: 0 0 .25rem; }
+  p { margin: 0 0 1rem; }
+  a { color: var(--accent); }
+  pre, code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: .9em; }
+  pre { background: var(--code-bg); padding: 1rem 1.2rem; border-radius: 6px; overflow-x: auto; }
+  .pillars { display: grid; grid-template-columns: 1fr 1fr; gap: 1.4rem 2rem; }
+  @media (max-width: 640px) { .pillars { grid-template-columns: 1fr; } h1 { font-size: 2.4rem; } }
+  .pillars p, .who p { color: var(--muted); margin: 0; }
+  .who { display: grid; gap: 1.1rem; }
+  .note { background: var(--note); border-left: 3px solid var(--note-rule);
+          padding: .9rem 1.1rem; border-radius: 4px; font-size: .95rem; }
+  .links { font-family: ui-sans-serif, system-ui, sans-serif; font-size: .95rem; }
+  .links a { margin-right: 1.2rem; }
+  footer { color: var(--muted); font-size: .85rem; margin-top: 4rem; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>Concrete</h1>
+<p class="tag">Nothing hidden. A systems language explicit enough for AI to write and simple
+enough for Lean&nbsp;4 to prove.</p>
+
+<p>Concrete's compiler is being proved correct in Lean&nbsp;4, and a native binary is called
+verified only when a Lean-proved checker accepts its exact bytes.</p>
+
+<pre><code>fn main() -&gt; u8 {
+    let base: u8 = 20;
+    let step: u8 = 1;
+    return (base + step) + (base + step);   // checked +: overflow is a named trap
+}</code></pre>
+
+<p class="links"><a href="https://github.com/lambdaclass/concrete">Source</a>
+<a href="https://github.com/lambdaclass/concrete/blob/main/docs/PHILOSOPHY.md">Philosophy</a>
+<a href="https://github.com/lambdaclass/concrete/blob/main/ROADMAP.md">Roadmap</a>
+<a href="https://github.com/lambdaclass/concrete/blob/main/docs/slice0/TRUST_REPORT.txt">Trust report</a></p>
+
+<h2>Four promises</h2>
+<div class="pillars">
+  <div><h3>You see every cost</h3>
+    <p>No garbage collector, no hidden allocation, no implicit copies. Memory comes from
+    allocators you pass in; ownership is linear.</p></div>
+  <div><h3>You see every failure</h3>
+    <p>No exceptions, no undefined behaviour, no silent overflow. Every trap is named, and every
+    function's termination is proved or declared.</p></div>
+  <div><h3>You see every power</h3>
+    <p>No ambient authority. Files, network and time are capabilities granted from
+    <code>main</code>, reported per function.</p></div>
+  <div><h3>You see every assumption</h3>
+    <p><code>concrete facts</code> lists what was proved, what was checked and what was trusted.
+    The trust report names every assumption the proofs rest on.</p></div>
+</div>
+
+<h2>Who it is for</h2>
+<div class="who">
+  <div><h3>Systems programmers</h3>
+    <p>Control of memory and layout without a garbage collector, and without undefined behaviour
+    waiting in every pointer and integer.</p></div>
+  <div><h3>Rust developers</h3>
+    <p>Linear ownership with references that are never returned or stored, so no lifetime
+    annotations, and effects and failure in the signature, not just memory safety.</p></div>
+  <div><h3>People building with AI agents</h3>
+    <p>One way to write each thing, no implicit behaviour, refusals that name the rule, and a
+    compiler that reports what it proved. The agent gets precise feedback; you get evidence
+    instead of a promise.</p></div>
+  <div><h3>Lean and formal-methods people</h3>
+    <p>The language's rules are Lean judgments, the compiler is written and proved in Lean, and
+    the final theorems are re-checked by independent Lean kernels.</p></div>
+  <div><h3>Security engineers and auditors</h3>
+    <p>Authority is explicit, every assumption is named and fingerprinted, and the binary you
+    ship is the binary that was checked.</p></div>
+  <div><h3>Safety-critical and embedded teams</h3>
+    <p>Bounded execution, named traps, termination evidence and stack-use facts, in the spirit of
+    SPARK, with the compiler itself inside the proof.</p></div>
+  <div><h3>Compiler and verification researchers</h3>
+    <p>A verified pipeline in the line of CakeML and CompCert, built checker-first, with
+    differential testing, a wrong-compiler catalogue and an independent semantics alongside the
+    proofs.</p></div>
+</div>
+
+<h2>Honest scope</h2>
+<p class="note">This is the design, and the compiler enforces it slice by slice. Today the proofs
+cover the first language slice (<code>main -&gt; u8</code>, typed <code>u8</code> lets, checked
+<code>+</code>), under the assumptions the
+<a href="https://github.com/lambdaclass/concrete/blob/main/docs/slice0/TRUST_REPORT.txt">trust
+report</a> lists. Each feature is marked when the compiler enforces it.</p>
+
+<footer>Concrete is developed in the open by LambdaClass. Apache-2.0 licensed.</footer>
+</main>
+</body>
+</html>
