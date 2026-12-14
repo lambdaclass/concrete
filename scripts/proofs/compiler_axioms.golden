@@ -9417,6 +9417,9 @@ Concrete.NativeImage.CertificateFile.Refusal.duplicate.sizeOf_spec
 Concrete.NativeImage.CertificateFile.Refusal.form.inj	
 Concrete.NativeImage.CertificateFile.Refusal.form.injEq	propext
 Concrete.NativeImage.CertificateFile.Refusal.form.sizeOf_spec	
+Concrete.NativeImage.CertificateFile.Refusal.malformed.inj	
+Concrete.NativeImage.CertificateFile.Refusal.malformed.injEq	propext
+Concrete.NativeImage.CertificateFile.Refusal.malformed.sizeOf_spec	
 Concrete.NativeImage.CertificateFile.Refusal.missing.sizeOf_spec	
 Concrete.NativeImage.CertificateFile.Refusal.noncanonical.sizeOf_spec	
 Concrete.NativeImage.CertificateFile.Refusal.observation.sizeOf_spec	
@@ -9424,9 +9427,6 @@ Concrete.NativeImage.CertificateFile.Refusal.order.inj
 Concrete.NativeImage.CertificateFile.Refusal.order.injEq	propext
 Concrete.NativeImage.CertificateFile.Refusal.order.sizeOf_spec	
 Concrete.NativeImage.CertificateFile.Refusal.source.sizeOf_spec	
-Concrete.NativeImage.CertificateFile.Refusal.syntax.inj	
-Concrete.NativeImage.CertificateFile.Refusal.syntax.injEq	propext
-Concrete.NativeImage.CertificateFile.Refusal.syntax.sizeOf_spec	
 Concrete.NativeImage.CertificateFile.Refusal.text.sizeOf_spec	
 Concrete.NativeImage.CertificateFile.Refusal.transfer.sizeOf_spec	
 Concrete.NativeImage.CertificateFile.Refusal.uncertified.sizeOf_spec	
@@ -9692,6 +9692,7 @@ Concrete.NativeImage.CertificateText.parseHexBytes_hexBytes	Quot.sound propext
 Concrete.NativeImage.CertificateText.parseHexBytes_hexBytes._proof_1_3	Quot.sound propext
 Concrete.NativeImage.CertificateText.parseHexNat_hexNat	Quot.sound propext
 Concrete.NativeImage.CertificateText.pieces.eq_1	
+Concrete.NativeImage.CertificateText.pieces_eq	propext
 Concrete.NativeImage.CertificateText.pieces_joinWith	propext
 Concrete.NativeImage.CertificateText.printable.eq_1	
 Concrete.NativeImage.CertificateText.rdigits.eq_1	
@@ -9719,9 +9720,7 @@ Concrete.NativeImage.CertificateText.splitOnGo.eq_1
 Concrete.NativeImage.CertificateText.splitOnGo.eq_2	
 Concrete.NativeImage.CertificateText.splitOnGo.eq_def	
 Concrete.NativeImage.CertificateText.splitOnGo_eq	propext
-Concrete.NativeImage.CertificateText.splitOnTR.eq_1	
 Concrete.NativeImage.CertificateText.splitOn_append	propext
-Concrete.NativeImage.CertificateText.splitOn_eq_splitOnTR	Quot.sound propext
 Concrete.NativeImage.CertificateText.tokenOk.eq_1	
 Concrete.NativeImage.CertificateText.tokenOk_ne	Quot.sound propext	+1 simp auxiliaries
 Concrete.NativeImage.CertificateText.tokenOk_of	Quot.sound propext	+2 simp auxiliaries
