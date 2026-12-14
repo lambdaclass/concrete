@@ -45,7 +45,16 @@ each image's bytes determine as a literal (`ReturnCheck.returnsCheck_eq`):
   checker and the reach check accept it (`unstored_checked`, `unstored_reached`): from the zero
   reference window the load reads 0. The returns check refuses it: from the lazy reference window the
   load faults, and below an unprovisioned launch's stack mapping that slot may be the vDSO's or a
-  segment's byte.
+  segment's byte;
+- `reentry_refused`: the `answer` image whose `main` tests a slot of its frame that nothing stores
+  (`ldr w9, [sp, #0x10]`) and whose trap block sets `w0` to 7 and branches to the body's `ret`
+  (`reentry`). The final-image checker and the reach check accept it (`reentry_checked`,
+  `reentry_reached`): from the zero reference window the slot reads 0 and the run exits as
+  `answer`'s does. `reentry_unconfined` isolates the refusal: the return site lies outside the body,
+  and under every arm64 profile the returns run returns 42 and only the confinement check (plan
+  step 4c, `Arm64Confine.confineCheck`) refuses. Beyond the `answer` image, which it accepts, the
+  check sees only the patched load, `mov` and branch into the body. The second return, with 7, of a
+  launch whose slot holds 256 or more is the reason for the control, not a theorem here.
 -/
 
 namespace ConcreteChecks.NativeImage.ReturnCheckControls
@@ -316,6 +325,70 @@ theorem unstored_refused :
     check unstored unstoredCert = true ∧ reachCheck unstored = true ∧ returnsCheck unstored = none := by
   refine ⟨unstored_checked, unstored_reached, ?_⟩
   rw [returnsCheck_eq unstored_derived unstored_checked]
+  decide +kernel
+
+/-- The words `reentry` replaces: `main`'s `ldr w9, [sp]` after the call (file offset `0x2a4`), and
+the first two instructions of `main`'s trap block, `ldr w9, [sp]` and `mov w10, #0x100` (`0x2d8`,
+`0x2dc`). -/
+theorem reentry_fields :
+    readLEFrom aarch64Linux_answer_lcb.get 0x2a4 4 = 0xb94003e9 ∧
+      readLEFrom aarch64Linux_answer_lcb.get 0x2d8 4 = 0xb94003e9 ∧
+      readLEFrom aarch64Linux_answer_lcb.get 0x2dc 4 = 0x5280200a := by
+  decide +kernel
+
+/-- The `answer` LCB image with `main`'s test of the body's result reading a slot of `main`'s frame
+that nothing stores (`ldr w9, [sp, #0x10]`, `0xb94013e9`), and its trap block replaced by
+`mov w0, #7` (`0x528000e0`) and a branch to the body's `ret` (`b 0x2101a8`, `0x17ffffb3`). From the
+zero reference window the slot reads 0, so the reference run exits as the `answer` image's does; a
+launch whose slot holds 256 or more takes the trap block, which enters the body after the
+return (the relation `Arm64AnyLaunch.Loose` does not constrain an unstored slot). -/
+def reentry : LEBytes :=
+  ElfControls.patch (ElfControls.patch (ElfControls.patch aarch64Linux_answer_lcb
+    0x2a4 4 0xb94013e9) 0x2d8 4 0x528000e0) 0x2dc 4 0x17ffffb3
+
+/-- The certificate `reentry`'s bytes determine: the `answer` image's, with the load's row changed
+(the reference run does not visit the trap block). -/
+def reentryCert : Arm64Check.Certificate :=
+  { CheckWitnesses.answerLcbCert with
+    code := CheckWitnesses.answerLcbCode.map (fun r =>
+      if r.1 = 2163364 then (2163364, Arm64Launch.Form.ldr .W32 .W32 false (.gpr 9#5) .sp 0x10#64)
+      else r) }
+
+theorem reentry_derived : certificateOf reentry = some reentryCert := by decide +kernel
+theorem reentry_checked : check reentry reentryCert = true := by decide +kernel
+theorem reentry_provisioned :
+    LaunchWitness.provisioned aarch64Linux reentry reentryCert referenceLaunch = true := by
+  decide +kernel
+
+/-- The reach check accepts `reentry`. -/
+theorem reentry_reached : reachCheck reentry = true := by
+  rw [reachCheck_eq reentry_derived reentry_checked reentry_provisioned]
+  decide +kernel
+
+/-- **Only the confinement check refuses `reentry`**: its return site lies outside its body, and
+under every arm64 profile the returns run reaches a return from the body into the site that returns
+42, and the confinement check (`Arm64Confine.confineCheck`) refuses the state that return reaches. -/
+theorem reentry_unconfined :
+    (match callSiteWith reentry.length reentry.get with
+      | some (body, ret) =>
+        retOutside body ret && Elf64.arm64Profiles.all fun p =>
+          match Elf64.parseWith p reentry.length (Elf64.readLEFrom reentry.get) with
+          | .ok h =>
+            match returnsIn p h reentry.get reentryCert.window body ret with
+            | some q =>
+              returnWord q == 42 && !Arm64Confine.confineCheck
+                (Arm64AnyLaunch.lazyState p h reentry.get (p.userLimit - reentryCert.window)
+                  p.userLimit).mem (p.userLimit - reentryCert.window) p.userLimit body q
+            | none => false
+          | .error _ => false
+      | none => false) = true := by
+  decide +kernel
+
+/-- **The returns check refuses `reentry`**; the final-image checker and the reach check accept it. -/
+theorem reentry_refused :
+    check reentry reentryCert = true ∧ reachCheck reentry = true ∧ returnsCheck reentry = none := by
+  refine ⟨reentry_checked, reentry_reached, ?_⟩
+  rw [returnsCheck_eq reentry_derived reentry_checked]
   decide +kernel
 
 end ConcreteChecks.NativeImage.ReturnCheckControls
