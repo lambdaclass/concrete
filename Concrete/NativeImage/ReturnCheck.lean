@@ -46,8 +46,9 @@ than `demandFuel`).
 `imageReturnWords`: for every successful registered run on an LCB profile, an image whose bytes
 `returnCheck` accepts against the output's runtime input satisfies O-IW at the image under the
 registered policy, given that every return from the image's body into its site simulates the LCB
-body (`Arm64Claim.ReturnsSimulate`, owed by plan steps 4 and 5). That premise is the only one the
-inputs do not yet discharge.
+body (`Arm64Claim.ReturnsSimulate`, owed by plan steps 4 and 5). That premise is the one the check
+does not supply. The check's acceptance (`accepted`) is the caller's: no registered route runs
+`returnCheck` yet, which plan step 6 owes.
 -/
 
 namespace Concrete.NativeImage.ReturnCheck

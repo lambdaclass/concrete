@@ -781,6 +781,11 @@ Remaining plan for step 4 (each part lands separately):
    per image.
 
 Steps 5 and 6 follow as planned. Step 5 consumes the reference word that `returnsCheck` returns.
+Step 6 also owes the acceptance premises: no registered route runs `returnCheck` or `returnsCheck`
+today, so `ReturnCheck.imageReturnWords` takes `returnCheck output.runtimeInput bytes = true` and
+`returnsCheck_sound` takes `returnsCheck bytes = some w` from the caller. Step 6 must make the
+image-validated route run both checks and have its replay (`ImageBindingReplays`) supply those two
+equalities.
 
 Landed this round: step 4, parts a and b. Part c and steps 5 and 6 remain, and no premise status
 changes.

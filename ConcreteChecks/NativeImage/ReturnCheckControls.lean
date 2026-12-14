@@ -7,8 +7,8 @@ import Concrete.NativeImage.ReturnCheck
 
 `ReturnCheck.returnCheck` is run against the runtime input of the registered LCB run of each Slice 0
 test source (`Driver.carriers` at the production profile, kernel-evaluated: the checked route for
-`answer`, the unchecked route for `trap`, whose committed image is the unchecked-trap image; the
-checked route refuses `trap`), and the committed LCB image of that source. The kernel evaluates
+`answer`, the unchecked route for `trap`, whose committed image is the unchecked-trap image), and
+the committed LCB image of that source. The kernel evaluates
 each run's trap-site lines (`TrapEntry.diagnosticLine`), and the producer's
 `Slice0EndToEnd.registered_runtimeMatches` gives the runtime input as their rendering
 (`runtimeInput_of_lines`), so the kernel never renders the runtime text:
