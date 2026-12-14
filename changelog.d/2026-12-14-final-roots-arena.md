@@ -39,10 +39,9 @@ repository, named one at a time by the Nix build log, are its owner's `asupersyn
 `franken-lean`). It is not run: its CLI reads only `.olean` files, of Lean v4.36.0, so it refuses
 the roots' v4.35.0 `.olean` at the header and cannot read the arena's tests. Nothing of it was read.
 
-On x86_64 at `67614b0` the run fails, as the rule requires. Q qualifies `leanchecker`, kefir and
-nano-lean; lean4lean (default fuel: five perf accept tests time out in its kernel), con-leche
-(declines and one time-out), nanoda `998e0a8` (accepts six reject tests) and Tenet
-(`perf/magma-list-deep-n36` needs more than the limit) fail it, so their verdicts on the roots read
-NOT COUNTED. kefir does not finish the roots: it stops on an allocation failure under the limit,
-and declines at the same declaration without it. The comparator's runs need CI's sandbox. The
-final-roots job's limit rises to 330 minutes for Q's runs.
+On x86_64 at `40d24b1` no checker gives a wrong verdict on the arena. Seven are qualified (all but
+the comparator, which this host's AppArmor keeps from starting its sandbox, so it is unexercised
+here and the run fails on it alone), and six acceptances of the roots count: `leanchecker`,
+lean4lean, con-leche, nanoda, nano-lean and Tenet. kefir gives no verdict on the roots (an
+allocation failure after 6874 of 25683 records under the 12 GiB limit). The final-roots job's limit
+stays at 330 minutes.

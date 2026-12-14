@@ -504,24 +504,21 @@ run again limited to one second, times out and leaves it qualified. The arena re
 with the extension `arena.tsv`) has every checker's verdict, Q's judgement, time and peak RSS on
 every test.
 
-**State on x86_64 at `67614b0`** (a local run, `prlimit --as=12GiB` as in CI; CI's runs are the
-record of both architectures). The run fails. Q qualifies `leanchecker`, kefir and nano-lean.
-lean4lean rejects five perf accept tests with `(kernel) deterministic timeout` (its default fuel);
-con-leche declines two accept tests (declared axioms it refuses) and two reject tests and exceeds
-the limit on `perf/proj-app-lazy-delta`; nanoda `998e0a8` accepts six reject tests
-(`bugs/inductive-split-all`, `bugs/nested-name-capture`, `bugs/nested-rec-rule-nfields`,
-`bugs/rec-rule-proof-irrel`, `bugs/rec-rule-proof-irrel-nested`,
-`other/inductive-undeclared-universe`) and declines the two axiom accept tests; Tenet, with the
-workstation collector, accepts or rejects every test as prescribed except
-`perf/magma-list-deep-n36`, which needs about 11 GB of heap and fails under the limit (with the
-server collector it failed eleven more by SIGSEGV). Their verdicts on the roots read NOT COUNTED.
-kefir stops on the roots with `internal.allocation` after 6874 of 25683 declaration records, at
-the private definition `ConcreteSpec.StageGrammar.earlyVerification`; without the limit it declines
-there (`resource.reduction_path`, exit 2) at 9 GB, its budgets being fixed in its release. The
-comparator runs only on CI: this host's AppArmor refuses bwrap's loopback setup, which Lake reports
-as the kernel rejecting the solution, so its Q runs are errors here, not verdicts.
+**State on x86_64 at `40d24b1`** (a local run; CI's runs are the record of both architectures).
+The run fails on the comparator alone (PASS=50, FAIL=2): this host's AppArmor refuses bwrap's
+user-namespace setup, so every comparator run is an error, Q finds it unexercised (238
+incomplete) and it has no verdict on the roots; CI lifts that restriction. No checker gives a wrong
+verdict on the arena. Qualified, with their incomplete tests: `leanchecker` (none), lean4lean (nine
+perf tests, five accept and four reject, stopped at its default fuel), con-leche (nine declines and a
+time-out on `perf/proj-app-lazy-delta`), nanoda `7aa17cf` (four declines; it now refuses the six
+reject tests `998e0a8` accepted), kefir (none), nano-lean (none) and Tenet
+(`perf/magma-list-deep-n36`, exit 139 under the 16 GiB limit). Counted acceptances of the roots: 6
+of 8 (`leanchecker`, lean4lean, con-leche, nanoda, nano-lean, Tenet). kefir gives no verdict: it
+stops with `internal.allocation` (exit 3) after 6874 of 25683 declaration records under the 12 GiB
+limit. The controls pass for every checker whose acceptance counts, and the attribution check
+tries the 16 pairs those checkers give.
 
-Each checker run is limited to 12 GiB of address space (`prlimit --as`, `checkerMemory`).
+Each checker run on the roots and the controls is limited to 12 GiB of address space (`prlimit --as`, `checkerMemory`), each run on an arena test to 16 GiB (`arenaMemory`).
 
 **The reference is pinned apart from the checkout.** `final_roots/Reference.lean` states the three
 roots by their propositions, proved by the producer's theorems (no `sorry`; elaborated with
