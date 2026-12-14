@@ -1114,4 +1114,8 @@ theorem entry_shifted {p : Profile} {h : Headers} {get : Nat → Option UInt8} {
 
 end Reference
 
+/-! Equation owner lines (import fidelity, `scripts/checks/compiler/import_fidelity.sh`). -/
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Launch.Base.shift.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Launch.Base.shift.eq_2
+
 end Concrete.NativeImage.Arm64Launch

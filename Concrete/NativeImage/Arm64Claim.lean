@@ -744,5 +744,6 @@ end ReturnWords
 #guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Claim.callSiteIn._sparseCasesOn_1.else_eq
 #guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Claim.callSiteWith._sparseCasesOn_1.else_eq
 #guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Claim.tableLines.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Claim.bodyReturnAt.eq_1
 
 end Concrete.NativeImage.Arm64Claim
