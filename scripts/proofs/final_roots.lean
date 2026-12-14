@@ -59,8 +59,10 @@ scripts/proofs/theorems.lean, which renders declarations here, imports all three
   N  nano-lean's `nl-fast -j 4` on the roots' stream, with an empty settings file (`--config`) and no
      cache (`--no-cache`), so it skips no declaration, and `--axioms` the standard three: it must
      report every constant of the stream attempted and none failed.
-  V  Tenet's `check --jobs 4` on the roots' stream: it must report every declaration record checked,
-     none failed or skipped, and every constant of the stream.
+  V  Tenet's `check --jobs 4` on the roots' stream, with .NET's workstation collector
+     (`DOTNET_gcServer=0`; the server collector's reservations exceed the address-space limit): it
+     must report every declaration record checked, none failed or skipped, and every constant of
+     the stream.
   P  `lake comparator`, sandboxed by `bwrap` (`COMPARATOR_BWRAP`; never `--inadvisably-no-sandbox`):
      inside the sandbox it runs `lake build` on the solution module (current, so it only checks
      that), exports `Concrete.FinalRoots`, compares each root's statement, and every constant it
@@ -689,8 +691,13 @@ def main (args : List String) : IO UInt32 := do
       timed tmp (nanolean ++ "/bin/nl-fast") (#["--config", nlConfig.toString, "--no-cache", "-j", "4"] ++
         (if allAxioms then #[] else #["--axioms", ",".intercalate (standardAxioms.map toString)]) ++
         #[stream.toString]) (seconds := seconds)
+    -- Tenet ships with .NET's server collector, which reserves hundreds of gigabytes of address
+    -- space; under `checkerMemory`'s address-space limit it dies by SIGSEGV on tests it checks
+    -- unlimited. `DOTNET_gcServer=0` selects the workstation collector, a runtime setting that
+    -- leaves what Tenet checks unchanged.
     let tenetRun (stream : System.FilePath) (seconds : Option Nat := none) : IO Run :=
-      timed tmp (tenet ++ "/bin/tenet") #["check", stream.toString, "--jobs", "4"] (seconds := seconds)
+      timed tmp (tenet ++ "/bin/tenet") #["check", stream.toString, "--jobs", "4"]
+        (env := #[("DOTNET_gcServer", some "0")]) (seconds := seconds)
     -- The comparator replays the solution through `leanchecker --silent --from-export`, which
     -- names no declaration when it refuses. The same kernel is registered as an external kernel
     -- without `--silent` (`diagnosticKernel`): the comparator runs it in the sandbox on the same

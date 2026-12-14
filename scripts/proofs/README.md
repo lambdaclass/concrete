@@ -442,7 +442,7 @@ and S controls) and runs eight checkers on them, each in the form it checks:
 | `lake comparator` | the release archive (Lean v4.35.0 merged the standalone comparator into Lake) | inside `bwrap`, exports the already built `Concrete.FinalRoots` (its `lake build` finds it current), compares the roots' statements with `final_roots/Reference.lean`'s export, checks the axioms and replays the export through Lean's kernel, both as its own silent run and as a configured external kernel (`leanchecker --from-export` without `--silent`) whose refusal names the declaration |
 | kefir | `nix/checkers.nix`: DmitryKorolev/kefir `9f2ddbe16f394b36112cb49e52bdf50e9b95d824`, Rust 1.100.1 from rust-overlay (flake input), without its PGO script | the roots' stream (`IN`), its default axiom policy; its report must accept after as many declarations as the stream has declaration records |
 | nano-lean | `nix/checkers.nix`: sdiehl/nano-lean v0.4.8 `cd5f470d6be6cd921842e9d119eaa60cf89604ae`, Rust 1.100.0, without its PGO script | the same stream, `nl-fast -j 4` with an empty settings file, no cache and `--axioms` the standard three; every constant attempted, none failed |
-| Tenet | `nix/checkers.nix`: keithadler/tenet 0.11.4 `50464880ee2ac902f0a44b7ced3a0a9b51a52363`, `buildDotnetModule` for net10.0 (no NuGet dependency; `nix/tenet-deps.json` is empty) | the same stream, `check --jobs 4`; every declaration record checked, none failed or skipped, every constant |
+| Tenet | `nix/checkers.nix`: keithadler/tenet 0.11.4 `50464880ee2ac902f0a44b7ced3a0a9b51a52363`, `buildDotnetModule` for net10.0 (no NuGet dependency; `nix/tenet-deps.json` is empty) | the same stream, `check --jobs 4` with .NET's workstation collector (`DOTNET_gcServer=0`: the server collector Tenet ships with reserves hundreds of gigabytes of address space and dies by SIGSEGV under the 12 GiB address-space limit); every declaration record checked, none failed or skipped, every constant |
 
 kefir, nano-lean and Tenet are the revisions the Lean Kernel Arena runs. The owner's brief also named
 FrankenLean (Dicklesworthstone/franken_lean, a black box under its licence: nothing of it is read
@@ -478,6 +478,23 @@ up makes Lake report the kernel rejecting the solution. Its
 verdict on the roots counts only when it qualifies: otherwise its row reads NOT COUNTED and the
 run fails. The arena record (`RECORD` with the extension `arena.tsv`) has every checker's verdict,
 time and peak RSS on every test.
+
+**State on x86_64 at `67614b0`** (a local run, `prlimit --as=12GiB` as in CI; CI's runs are the
+record of both architectures). The run fails. Q qualifies `leanchecker`, kefir and nano-lean.
+lean4lean rejects five perf accept tests with `(kernel) deterministic timeout` (its default fuel);
+con-leche declines two accept tests (declared axioms it refuses) and two reject tests and exceeds
+the limit on `perf/proj-app-lazy-delta`; nanoda `998e0a8` accepts six reject tests
+(`bugs/inductive-split-all`, `bugs/nested-name-capture`, `bugs/nested-rec-rule-nfields`,
+`bugs/rec-rule-proof-irrel`, `bugs/rec-rule-proof-irrel-nested`,
+`other/inductive-undeclared-universe`) and declines the two axiom accept tests; Tenet, with the
+workstation collector, accepts or rejects every test as prescribed except
+`perf/magma-list-deep-n36`, which needs about 11 GB of heap and fails under the limit (with the
+server collector it failed eleven more by SIGSEGV). Their verdicts on the roots read NOT COUNTED.
+kefir stops on the roots with `internal.allocation` after 6874 of 25683 declaration records, at
+the private definition `ConcreteSpec.StageGrammar.earlyVerification`; without the limit it declines
+there (`resource.reduction_path`, exit 2) at 9 GB, its budgets being fixed in its release. The
+comparator runs only on CI: this host's AppArmor refuses bwrap's loopback setup, which Lake reports
+as the kernel rejecting the solution, so its Q runs are errors here, not verdicts.
 
 Each checker run is limited to 12 GiB of address space (`prlimit --as`, `checkerMemory`).
 

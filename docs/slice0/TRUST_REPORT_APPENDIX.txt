@@ -1132,7 +1132,7 @@ C. RE-CHECKED by independent proof checkers (libraries replayed, libraries not)
   prescribes accept for and rejects every test it prescribes reject for, of the arena's CI set
   rebuilt at Lean v4.35.0 (`vendor/lean-kernel-arena`, `nix/arena.nix`), and the job fails while any
   checker refuses the roots or fails those tests; CI job "Final roots, eight checkers (${{
-  matrix.arch }})" (`final-roots`, job [af28350b7802]) of `.github/workflows/final-roots.yml`, on
+  matrix.arch }})" (`final-roots`, job [bc32058d805c]) of `.github/workflows/final-roots.yml`, on
   x86-64 and aarch64 Linux: main pushes, pull requests changing the files its path filter lists, and
   manual dispatch; in no required check, so it gates no landing. Its step:
         - name: Eight checkers on the final roots, qualified on the arena's tests, with negative controls (scripts/proofs/final_roots.lean)

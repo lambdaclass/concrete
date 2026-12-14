@@ -68,7 +68,7 @@ jobs:
   final-roots:
     name: Final roots, eight checkers (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 240
+    timeout-minutes: 330
     strategy:
       fail-fast: false
       matrix:

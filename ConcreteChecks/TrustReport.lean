@@ -2006,7 +2006,7 @@ def controls : TermElabM (List (String × Bool)) := do
     ("a dropped aarch64 leg", "          - arch: aarch64\n            runner: ubuntu-24.04-arm\n", "", "its strategy"),
     ("its command replaced by `true`", rootRun, "            true", "its step has more or other"),
     ("a dropped main-push trigger", "  push:\n    branches: [main]\n", "", s!"the triggers of {rr.workflow}"),
-    ("a job condition", "    timeout-minutes: 240\n", "    timeout-minutes: 240\n    if: ${{ false }}\n", "its key `if`")]
+    ("a job condition", "    timeout-minutes: 330\n", "    timeout-minutes: 330\n    if: ${{ false }}\n", "its key `if`")]
   for (what, old, new, pre) in rootControls do
     out := out ++ [(s!"the final roots' binding rejects {what}", ← run (← regenerated (onRoots old new))
       s!"{rootJob}: {pre}")]
