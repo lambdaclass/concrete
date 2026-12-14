@@ -55,6 +55,16 @@ each image's bytes determine as a literal (`ReturnCheck.returnsCheck_eq`):
   step 4c, `Arm64Confine.confineCheck`) refuses. Beyond the `answer` image, which it accepts, the
   check sees only the patched load, `mov` and branch into the body. The second return, with 7, of a
   launch whose slot holds 256 or more is the reason for the control, not a theorem here.
+
+The body run (plan step 5, `ReturnCheck.bodyWord`), kernel-evaluated on each registered run's LCB
+body together with its site lines (`answerRun_input`, `trapRun_input`: 42 and 257):
+
+- `answer_imageReturnWords`, `trap_imageReturnWords`: O-IW at the committed `answer` and `trap` LCB
+  images (`Arm64Claim.ImageReturnWords`) for their registered runs under the registered aarch64-linux
+  policy, from `ReturnCheck.imageReturnWords` with both checks' acceptance;
+- `answer_trapBody_refused`, `trap_answerBody_refused`: the simulation check refuses each image
+  against the other source's registered body, whose word differs from the one the returns check
+  accepts the image with.
 -/
 
 namespace ConcreteChecks.NativeImage.ReturnCheckControls
@@ -91,32 +101,39 @@ theorem runtimeInput_of_lines {route : Interfaces.Route} {input : ConcreteSpec.S
   exact lines' ▸ rendered
 
 /-- The runtime input of the registered checked LCB run of `answerInput` at the production profile
-renders the empty table: the run has no trap site. -/
+renders the empty table (the run has no trap site), and its LCB body returns 42 (`bodyWord`). -/
 theorem answerRun_input :
     ∃ c, Driver.carriers (Driver.production lcbProfile) .checked answerInput.stageSource = .ok c ∧
-      (c.output : Interfaces.LCBInput lcbProfile).runtimeInput = (qbeDiagnostics []).toUTF8 :=
+      (c.output : Interfaces.LCBInput lcbProfile).runtimeInput = (qbeDiagnostics []).toUTF8 ∧
+      bodyWord (c.output : Interfaces.LCBInput lcbProfile).body = some 42 :=
   have evaluated : Driver.KernelEval.carriersTest (Driver.production ⟨.lcb, .aarch64Linux,
       Driver.productionBIRSlots, Driver.productionImageStackBytes, Driver.productionSSAWork⟩)
       .checked answerInput.stageSource
       (fun c => decide ((c.output : Interfaces.LCBInput lcbProfile).sites.toList.mapM
-        (·.diagnosticLine answerInput.stageSource.project) = some [])) = true := by
+        (·.diagnosticLine answerInput.stageSource.project) = some [] ∧
+        bodyWord (c.output : Interfaces.LCBInput lcbProfile).body = some 42)) = true := by
     unfold answerInput; decide +kernel
-  have ⟨c, ran, lines⟩ := Driver.KernelEval.carriers_of_test evaluated
-  ⟨c, ran, runtimeInput_of_lines ran (of_decide_eq_true lines)⟩
+  have ⟨c, ran, test⟩ := Driver.KernelEval.carriers_of_test evaluated
+  have ⟨lines, word⟩ := of_decide_eq_true test
+  ⟨c, ran, runtimeInput_of_lines ran lines, word⟩
 
 /-- The runtime input of the registered unchecked LCB run of `trapInput` at the production profile
-renders the `trap` source's four lines: its trap sites resolve to them. -/
+renders the `trap` source's four lines (its trap sites resolve to them), and its LCB body returns
+257 (`bodyWord`). -/
 theorem trapRun_input :
     ∃ c, Driver.carriers (Driver.production lcbProfile) .unchecked trapInput.stageSource = .ok c ∧
-      (c.output : Interfaces.LCBInput lcbProfile).runtimeInput = (qbeDiagnostics trapDiagnostics).toUTF8 :=
+      (c.output : Interfaces.LCBInput lcbProfile).runtimeInput = (qbeDiagnostics trapDiagnostics).toUTF8 ∧
+      bodyWord (c.output : Interfaces.LCBInput lcbProfile).body = some 257 :=
   have evaluated : Driver.KernelEval.carriersTest (Driver.production ⟨.lcb, .aarch64Linux,
       Driver.productionBIRSlots, Driver.productionImageStackBytes, Driver.productionSSAWork⟩)
       .unchecked trapInput.stageSource
       (fun c => decide ((c.output : Interfaces.LCBInput lcbProfile).sites.toList.mapM
-        (·.diagnosticLine trapInput.stageSource.project) = some trapDiagnostics)) = true := by
+        (·.diagnosticLine trapInput.stageSource.project) = some trapDiagnostics ∧
+        bodyWord (c.output : Interfaces.LCBInput lcbProfile).body = some 257)) = true := by
     unfold trapInput; decide +kernel
-  have ⟨c, ran, lines⟩ := Driver.KernelEval.carriers_of_test evaluated
-  ⟨c, ran, runtimeInput_of_lines ran (of_decide_eq_true lines)⟩
+  have ⟨c, ran, test⟩ := Driver.KernelEval.carriers_of_test evaluated
+  have ⟨lines, word⟩ := of_decide_eq_true test
+  ⟨c, ran, runtimeInput_of_lines ran lines, word⟩
 
 /-! ## The reach -/
 
@@ -171,7 +188,7 @@ theorem trap_lineTexts : (tableLines trapDiagnostics).mapM lineText = some trapD
 theorem answer_returnCheck :
     ∃ c, Driver.carriers (Driver.production lcbProfile) .checked answerInput.stageSource = .ok c ∧
       returnCheck (c.output : Interfaces.LCBInput lcbProfile).runtimeInput aarch64Linux_answer_lcb = true := by
-  obtain ⟨c, ran, input⟩ := answerRun_input
+  obtain ⟨c, ran, input, -⟩ := answerRun_input
   refine ⟨c, ran, ?_⟩
   simp only [returnCheck, tableCheck_of answerLcb_table rfl input, answerLcb_reached, Bool.and_self]
 
@@ -179,7 +196,7 @@ theorem answer_returnCheck :
 theorem trap_returnCheck :
     ∃ c, Driver.carriers (Driver.production lcbProfile) .unchecked trapInput.stageSource = .ok c ∧
       returnCheck (c.output : Interfaces.LCBInput lcbProfile).runtimeInput aarch64Linux_trap_lcb = true := by
-  obtain ⟨c, ran, input⟩ := trapRun_input
+  obtain ⟨c, ran, input, -⟩ := trapRun_input
   refine ⟨c, ran, ?_⟩
   simp only [returnCheck, tableCheck_of trapLcb_table trap_lineTexts input, trapLcb_reached,
     Bool.and_self]
@@ -226,7 +243,7 @@ theorem answer_trapInput_refused :
     ∃ c, Driver.carriers (Driver.production lcbProfile) .unchecked trapInput.stageSource = .ok c ∧
       returnCheck (c.output : Interfaces.LCBInput lcbProfile).runtimeInput aarch64Linux_answer_lcb = false ∧
       reachCheck aarch64Linux_answer_lcb = true := by
-  obtain ⟨c, ran, input⟩ := trapRun_input
+  obtain ⟨c, ran, input, -⟩ := trapRun_input
   refine ⟨c, ran, Bool.eq_false_iff.mpr fun accepted => ?_, answerLcb_reached⟩
   simp only [returnCheck, Bool.and_eq_true] at accepted
   have linked := (tableCheck_sound accepted.1).2 trapDiagnostics input
@@ -239,7 +256,7 @@ theorem trap_answerInput_refused :
     ∃ c, Driver.carriers (Driver.production lcbProfile) .checked answerInput.stageSource = .ok c ∧
       returnCheck (c.output : Interfaces.LCBInput lcbProfile).runtimeInput aarch64Linux_trap_lcb = false ∧
       reachCheck aarch64Linux_trap_lcb = true := by
-  obtain ⟨c, ran, input⟩ := answerRun_input
+  obtain ⟨c, ran, input, -⟩ := answerRun_input
   refine ⟨c, ran, Bool.eq_false_iff.mpr fun accepted => ?_, trapLcb_reached⟩
   simp only [returnCheck, Bool.and_eq_true] at accepted
   have linked := (tableCheck_sound accepted.1).2 [] input
@@ -253,7 +270,7 @@ theorem overwritten_refused :
     ∃ c, Driver.carriers (Driver.production lcbProfile) .unchecked trapInput.stageSource = .ok c ∧
       tableCheckWith (c.output : Interfaces.LCBInput lcbProfile).runtimeInput TableControls.overwritten.length
         TableControls.overwritten.get = false := by
-  obtain ⟨c, ran, input⟩ := trapRun_input
+  obtain ⟨c, ran, input, -⟩ := trapRun_input
   exact ⟨c, ran, Bool.eq_false_iff.mpr fun accepted =>
     TableControls.overwritten_refused ((tableCheck_sound accepted).2 trapDiagnostics input)⟩
 
@@ -390,5 +407,69 @@ theorem reentry_refused :
   refine ⟨reentry_checked, reentry_reached, ?_⟩
   rw [returnsCheck_eq reentry_derived reentry_checked]
   decide +kernel
+
+/-! ## The body run (plan step 5) -/
+
+/-- **The registered run of the driver is the registry's** (`Driver.run_erase`). -/
+theorem registered_of {route : Interfaces.Route} {input : ConcreteSpec.StageInterface.Source}
+    {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbProfile}
+    (ran : Driver.carriers (Driver.production lcbProfile) route input = .ok c) :
+    (Interfaces.Registry.pipeline (Slice0EndToEnd.passes lcbProfile) route).run input = .ok c.output := by
+  have output : Driver.run (Driver.production lcbProfile) route input = .ok c.output := by
+    rw [← Driver.carriers_output, ran]; rfl
+  have erased := Driver.run_erase (Driver.production lcbProfile) route input
+  rw [output] at erased
+  exact erased.symm
+
+/-- **O-IW at the committed `answer` LCB image**, for the registered checked run of `answerInput`
+under the registered aarch64-linux policy, from the two checks (`ReturnCheck.imageReturnWords`):
+the O-IW check (`answer_returnCheck`) and the simulation check, whose returns word (42,
+`answerLcb_returns`) is the registered LCB body's (`answerRun_input`). -/
+theorem answer_imageReturnWords (views : Models Receipt.productionProfile rfl) :
+    ∃ c, Driver.carriers (Driver.production lcbProfile) .checked answerInput.stageSource = .ok c ∧
+      ImageReturnWords views (c.output : Interfaces.LCBInput lcbProfile) answerLcbFile := by
+  obtain ⟨c, ran, input, word⟩ := answerRun_input
+  have accepted : returnCheck (c.output : Interfaces.LCBInput lcbProfile).runtimeInput
+      aarch64Linux_answer_lcb = true := by
+    simp only [returnCheck, tableCheck_of answerLcb_table rfl input, answerLcb_reached, Bool.and_self]
+  have simulated : simulateCheck (c.output : Interfaces.LCBInput lcbProfile).body
+      aarch64Linux_answer_lcb = true :=
+    simulateCheck_of answerLcb_returns word
+  exact ⟨c, ran, imageReturnWords views .checked (registered_of ran) accepted simulated (bytesOf_agree _)⟩
+
+/-- **O-IW at the committed `trap` LCB image**, for the registered unchecked run of `trapInput`
+under the registered aarch64-linux policy: the returns word 257 is the registered LCB body's. -/
+theorem trap_imageReturnWords (views : Models Receipt.productionProfile rfl) :
+    ∃ c, Driver.carriers (Driver.production lcbProfile) .unchecked trapInput.stageSource = .ok c ∧
+      ImageReturnWords views (c.output : Interfaces.LCBInput lcbProfile) trapLcbFile := by
+  obtain ⟨c, ran, input, word⟩ := trapRun_input
+  have accepted : returnCheck (c.output : Interfaces.LCBInput lcbProfile).runtimeInput
+      aarch64Linux_trap_lcb = true := by
+    simp only [returnCheck, tableCheck_of trapLcb_table trap_lineTexts input, trapLcb_reached,
+      Bool.and_self]
+  have simulated : simulateCheck (c.output : Interfaces.LCBInput lcbProfile).body
+      aarch64Linux_trap_lcb = true :=
+    simulateCheck_of trapLcb_returns word
+  exact ⟨c, ran, imageReturnWords views .unchecked (registered_of ran) accepted simulated (bytesOf_agree _)⟩
+
+/-- **The simulation check refuses the `answer` image against the `trap` source's registered
+body**: the returns check accepts the image with 42 (`answerLcb_returns`), and that body returns
+257. -/
+theorem answer_trapBody_refused :
+    ∃ c, Driver.carriers (Driver.production lcbProfile) .unchecked trapInput.stageSource = .ok c ∧
+      returnsCheck aarch64Linux_answer_lcb = some 42 ∧
+      simulateCheck (c.output : Interfaces.LCBInput lcbProfile).body aarch64Linux_answer_lcb = false := by
+  obtain ⟨c, ran, -, word⟩ := trapRun_input
+  exact ⟨c, ran, answerLcb_returns, simulateCheck_refused answerLcb_returns word (by decide)⟩
+
+/-- **The simulation check refuses the `trap` image against the `answer` source's registered
+body**: the returns check accepts the image with 257 (`trapLcb_returns`), and that body returns
+42. -/
+theorem trap_answerBody_refused :
+    ∃ c, Driver.carriers (Driver.production lcbProfile) .checked answerInput.stageSource = .ok c ∧
+      returnsCheck aarch64Linux_trap_lcb = some 257 ∧
+      simulateCheck (c.output : Interfaces.LCBInput lcbProfile).body aarch64Linux_trap_lcb = false := by
+  obtain ⟨c, ran, -, word⟩ := answerRun_input
+  exact ⟨c, ran, trapLcb_returns, simulateCheck_refused trapLcb_returns word (by decide)⟩
 
 end ConcreteChecks.NativeImage.ReturnCheckControls

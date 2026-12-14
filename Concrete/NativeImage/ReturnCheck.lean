@@ -3,7 +3,7 @@ import Concrete.NativeImage.Arm64Confine
 import Concrete.NativeImage.RuntimeTable
 
 /-!
-# O-IW at the checked image: the call site, the table and the reach (R-0754, milestone 3, part A)
+# O-IW at the checked image (R-0754, milestone 3, part A)
 
 `returnCheck runtimeInput bytes` checks, from an image's exact bytes and the runtime input of a
 registered output, sufficient conditions for the parts of O-IW at the image
@@ -44,12 +44,17 @@ returns `w`, with no further premise. The check does not decide these properties
 them may be refused (a load of a stack slot the run did not store, a run longer than `demandFuel`, a
 `ret` after the return through a link register the confinement check does not know).
 
+**The body run** (plan step 5, route (a)). `bodyWord f` runs the LCB body `f` (`Source.step`) from
+its initial state with no arguments for at most `bodyFuel` steps, and gives the value of the word it
+returns. `bodyWord_sound`: that word is returned at a state the LCB execution reaches
+(`LCBInput.Execution`). `simulateCheck body bytes` accepts when the returns check accepts the bytes
+with a word `w` and `bodyWord body = some w`; `simulateCheck_sound` gives `ReturnsSimulate` from
+step 4 (`returnsCheck_sound`) and `bodyWord_sound`.
+
 `imageReturnWords`: for every successful registered run on an LCB profile, an image whose bytes
-`returnCheck` accepts against the output's runtime input satisfies O-IW at the image under the
-registered policy, given that every return from the image's body into its site simulates the LCB
-body (`Arm64Claim.ReturnsSimulate`, owed by plan steps 4 and 5). That premise is the one the check
-does not supply. The check's acceptance (`accepted`) is the caller's: no registered route runs
-`returnCheck` yet, which plan step 6 owes.
+`returnCheck` accepts against the output's runtime input and `simulateCheck` accepts against the
+output's body satisfies O-IW at the image under the registered policy. The checks' acceptance
+(`accepted`, `simulated`) is the caller's: no registered route runs them yet, which plan step 6 owes.
 -/
 
 namespace Concrete.NativeImage.ReturnCheck
@@ -644,23 +649,134 @@ theorem returnCheck_sound {profile : Profile} {aarch64 : profile.target = .aarch
   rw [linkedTable_of_agree agree]
   exact table diagnostics rendered
 
+/-! ## The body run (plan step 5, route (a)) -/
+
+section BodyRun
+
+open LeanCompilerBackend.Verified
+
+/-- **The LCB body's run**, at most `fuel` steps of `Source.step` from `s`: the state at which the
+body returns and the value it returns. -/
+def bodyRun (f : Source.Function) : Nat → Source.State → Option (Source.State × Source.Value)
+  | 0, _ => none
+  | n + 1, s =>
+    match Source.step f s with
+    | .ok (.returned v) => some (s, v)
+    | .ok (.next t) => bodyRun f n t
+    | .error _ => none
+
+/-- The steps `bodyRun` allows. -/
+def bodyFuel : Nat := 100000
+
+/-- The word the LCB body returns from its initial state with no arguments (the slice 0 body
+takes none), within `bodyFuel` steps. -/
+def bodyWord (f : Source.Function) : Option Nat :=
+  match Source.initial f #[] with
+  | .ok s =>
+    match bodyRun f bodyFuel s with
+    | some (_, .word w) => some w.toNat
+    | _ => none
+  | .error _ => none
+
+theorem bodyRun_sound {f : Source.Function} :
+    ∀ {n : Nat} {s t : Source.State} {v : Source.Value}, bodyRun f n s = some (t, v) →
+      ConcreteSpec.Transition.Steps (fun q q' => ∃ s t, q = some s ∧ q' = some t ∧ Source.Step f s t)
+          (some s) (some t) ∧
+        Source.step f t = .ok (.returned v)
+  | 0, _, _, _, h => by cases h
+  | n + 1, s, t, v, h => by
+    unfold bodyRun at h
+    split at h
+    · next v' e =>
+      cases h
+      exact ⟨.nil _, e⟩
+    · next t' e =>
+      obtain ⟨hs, ht⟩ := bodyRun_sound h
+      exact ⟨.cons ⟨s, t', rfl, rfl, e⟩ hs, ht⟩
+    · cases h
+
+/-- **The body word is the LCB body's**: if `bodyWord` gives `w`, a state the LCB execution of
+`output` reaches returns a word whose value is `w`. -/
+theorem bodyWord_sound {profile : Profile} {output : LCBInput (Premises.RegistryLCBProfile profile)}
+    {project : ConcreteSpec.Core.SourcePathSpan.Project} {w : Nat} (h : bodyWord output.body = some w) :
+    ∃ s word, (LCBInput.Execution
+        (ConcreteSpec.StageInterface.sliceLanguage ConcreteSpec.StageInterface.slice0).operands.Event
+        project).finite output (some s) ∧
+      Source.step output.body s = .ok (.returned (.word word)) ∧ word.toNat = w := by
+  unfold bodyWord at h
+  split at h
+  · next s0 e0 =>
+    split at h
+    · next t word e =>
+      cases h
+      obtain ⟨steps, ret⟩ := bodyRun_sound e
+      refine ⟨t, word, ⟨some s0, ?_, steps⟩, ret, rfl⟩
+      show some s0 = (Source.initial output.body #[]).toOption
+      rw [e0]; rfl
+    · cases h
+  · cases h
+
+end BodyRun
+
+/-- **The simulation check**: the returns check accepts the bytes with a word, and the LCB body of
+`output` returns that word (`bodyWord`). -/
+def simulateCheck (body : LeanCompilerBackend.Verified.Source.Function) (bytes : LEBytes) : Bool :=
+  match returnsCheck bytes with
+  | some w => bodyWord body == some w
+  | none => false
+
+/-- The simulation check accepts bytes the returns check accepts with the word the body returns. -/
+theorem simulateCheck_of {body : LeanCompilerBackend.Verified.Source.Function} {bytes : LEBytes} {w : Nat}
+    (returns : returnsCheck bytes = some w) (word : bodyWord body = some w) :
+    simulateCheck body bytes = true := by
+  simp only [simulateCheck, returns, word, beq_self_eq_true]
+
+/-- The simulation check refuses bytes the returns check accepts with a word the body does not
+return. -/
+theorem simulateCheck_refused {body : LeanCompilerBackend.Verified.Source.Function} {bytes : LEBytes}
+    {w w' : Nat} (returns : returnsCheck bytes = some w) (word : bodyWord body = some w') (ne : w' ≠ w) :
+    simulateCheck body bytes = false := by
+  simp only [simulateCheck, returns, word]
+  exact Bool.eq_false_iff.mpr fun e => ne (Option.some.inj (beq_iff_eq.mp e))
+
+/-- **The simulation check is sound**: if it accepts the bytes against `output`'s body, every return
+from the image's body into its call site, in every execution of every launch Linux admits for the
+image, simulates the LCB body (`ReturnsSimulate`). -/
+theorem simulateCheck_sound {profile : Profile} {output : LCBInput (Premises.RegistryLCBProfile profile)}
+    {project : ConcreteSpec.Core.SourcePathSpan.Project} {bytes : LEBytes}
+    (accepted : simulateCheck output.body bytes = true) {file : ByteArray}
+    (agree : ∀ i, file.data[i]? = bytes.get i) :
+    ∀ body ret, callSite file = some (body, ret) → ReturnsSimulate output project file body ret := by
+  intro body ret site
+  unfold simulateCheck at accepted
+  split at accepted
+  · next w returns =>
+    obtain ⟨s, word, reached, stepped, same⟩ :=
+      bodyWord_sound (project := project) (beq_iff_eq.mp accepted)
+    obtain ⟨-, body', ret', -, -, site', words⟩ := returnsCheck_sound returns agree
+    rw [site, Option.some.injEq, Prod.mk.injEq] at site'
+    obtain ⟨rfl, rfl⟩ := site'
+    intro env admitted p q reached' returned
+    exact ⟨s, word, reached, stepped, same.trans (words env admitted p q reached' returned).symm⟩
+  · cases accepted
+
 /-- **O-IW at the checked image.** For every successful registered run on an LCB profile, an image
 whose bytes the O-IW check accepts against the output's runtime input (so the final-image checker
-accepts it, `returnCheck_checked`) satisfies O-IW at the image under the registered aarch64-linux
-policy (`ImageReturnWords`), given that every return from the image's body into its call site
-simulates the LCB body (`ReturnsSimulate`). That premise is the obligation of plan steps 4 and 5;
-the call site, the table and the reach come from the check. -/
+accepts it, `returnCheck_checked`) and the simulation check accepts against the output's body
+satisfies O-IW at the image under the registered aarch64-linux policy (`ImageReturnWords`): the call
+site, the table and the reach come from the O-IW check, and every return's simulation of the LCB
+body from the simulation check (`simulateCheck_sound`). Both acceptances are the caller's: no
+registered route runs the checks yet, which plan step 6 owes. -/
 theorem imageReturnWords {profile : Profile} {aarch64 : profile.target = .aarch64Linux}
     (views : Models profile aarch64) (route : Route) {input : ConcreteSpec.StageInterface.Source}
     {output : LCBInput (Premises.RegistryLCBProfile profile)}
     (ran : (Registry.pipeline (Slice0EndToEnd.passes (Premises.RegistryLCBProfile profile)) route).run
       input = .ok output)
     {bytes : LEBytes} (accepted : returnCheck output.runtimeInput bytes = true) {file : ByteArray}
-    (agree : ∀ i, file.data[i]? = bytes.get i)
-    (simulates : ∀ body ret, callSite file = some (body, ret) →
-      ReturnsSimulate output input.project file body ret) :
+    (simulated : simulateCheck output.body bytes = true) (agree : ∀ i, file.data[i]? = bytes.get i) :
     ImageReturnWords views output file :=
   have ⟨linked, body, ret, site, reaches⟩ := returnCheck_sound accepted agree views
-  returnWords_of_simulation views route ran linked site ⟨reaches, simulates body ret site⟩
+  returnWords_of_simulation views route ran linked site
+    ⟨reaches, simulateCheck_sound simulated agree body ret site⟩
 
 end Concrete.NativeImage.ReturnCheck
