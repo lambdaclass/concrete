@@ -54,8 +54,13 @@ step 4 (`returnsCheck_sound`) and `bodyWord_sound`.
 
 `imageReturnWords`: for every successful registered run on an LCB profile, an image whose bytes
 `returnCheck` accepts against the output's runtime input and `simulateCheck` accepts against the
-output's body satisfies O-IW at the image under the registered policy. The checks' acceptance
-(`accepted`, `simulated`) is the caller's: no registered route runs them yet, which plan step 6 owes.
+output's body satisfies O-IW at the image under the registered policy.
+
+**The route** (plan step 6). `wordsCheck output bytes` is the two checks together. The image-validated
+receipt checker (`Receipt.checkReceipt`) runs it on the image a traced build links against the output
+of the input's registered checked run, and its soundness (`Receipt.checkReceipt_sound`) supplies the
+two acceptances `imageReturnWords` takes (`Receipt.checkReceipt_returnWords`). `wordsCheck_of_agree`:
+the checks read the bytes only through their length and reader.
 -/
 
 namespace Concrete.NativeImage.ReturnCheck
@@ -740,6 +745,11 @@ theorem simulateCheck_refused {body : LeanCompilerBackend.Verified.Source.Functi
   simp only [simulateCheck, returns, word]
   exact Bool.eq_false_iff.mpr fun e => ne (Option.some.inj (beq_iff_eq.mp e))
 
+/-- The simulation check refuses bytes the returns check refuses. -/
+theorem simulateCheck_of_none {body : LeanCompilerBackend.Verified.Source.Function} {bytes : LEBytes}
+    (returns : returnsCheck bytes = none) : simulateCheck body bytes = false := by
+  simp only [simulateCheck, returns]
+
 /-- **The simulation check is sound**: if it accepts the bytes against `output`'s body, every return
 from the image's body into its call site, in every execution of every launch Linux admits for the
 image, simulates the LCB body (`ReturnsSimulate`). -/
@@ -766,8 +776,8 @@ whose bytes the O-IW check accepts against the output's runtime input (so the fi
 accepts it, `returnCheck_checked`) and the simulation check accepts against the output's body
 satisfies O-IW at the image under the registered aarch64-linux policy (`ImageReturnWords`): the call
 site, the table and the reach come from the O-IW check, and every return's simulation of the LCB
-body from the simulation check (`simulateCheck_sound`). Both acceptances are the caller's: no
-registered route runs the checks yet, which plan step 6 owes. -/
+body from the simulation check (`simulateCheck_sound`). The image-validated receipt checker supplies
+both acceptances for the image of every build it accepts (`Receipt.checkReceipt_sound`). -/
 theorem imageReturnWords {profile : Profile} {aarch64 : profile.target = .aarch64Linux}
     (views : Models profile aarch64) (route : Route) {input : ConcreteSpec.StageInterface.Source}
     {output : LCBInput (Premises.RegistryLCBProfile profile)}
@@ -780,4 +790,25 @@ theorem imageReturnWords {profile : Profile} {aarch64 : profile.target = .aarch6
   returnWords_of_simulation views route ran linked site
     ⟨reaches, simulateCheck_sound simulated agree body ret site⟩
 
+/-! ## The route's O-IW checks (plan step 6) -/
+
+/-- **The O-IW checks of an image against a registered output**: the O-IW check against the output's
+runtime input and the simulation check against its body. The image-validated receipt checker runs
+them on the image a traced build links (`Receipt.checkReceipt`). -/
+def wordsCheck {p : Interfaces.Profile} (output : LCBInput p) (bytes : LEBytes) : Bool :=
+  returnCheck output.runtimeInput bytes && simulateCheck output.body bytes
+
+/-- The O-IW checks read the bytes only through their length and reader, so they agree on the
+image of a file and on any bytes the file agrees with. -/
+theorem wordsCheck_of_agree {p : Interfaces.Profile} {output : LCBInput p} {file : ByteArray}
+    {bytes : LEBytes} (agree : ∀ i, file.data[i]? = bytes.get i) :
+    wordsCheck output (LEBytes.ofByteArray file) = wordsCheck output bytes := by
+  obtain ⟨hlen, hget⟩ := ImageReplay.ofByteArray_of_agree agree
+  have hc := ImageReplay.certificateOf_of_agree agree
+  unfold wordsCheck returnCheck simulateCheck reachCheck returnsCheck returnsWordIn check provisioned
+  rw [hc, hlen, hget]
+
 end Concrete.NativeImage.ReturnCheck
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.ReturnCheck.wordsCheck.eq_1

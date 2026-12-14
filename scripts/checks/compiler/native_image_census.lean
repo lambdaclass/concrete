@@ -47,8 +47,8 @@ route), requires each accepted LCB trace to record the image its build wrote, is
 file and evidence of each accepted trace (`Receipt.issue`) and checks them (`Receipt.checkReceipt`): it
 must accept the `answer` and `zero` builds; refuse the `answer` build at the receipt with the `zero`
 build's receipt (stale) and at the evidence with its evidence's bound changed (corrupted); and
-refuse at the replay the `zero` trace with its linker output replaced by the `answer` image (wrong
-source) and the `answer` trace with the `trap` LCB image (wrong image). The plan's trace check
+refuse at the return words (the O-IW checks) the `zero` trace with its linker output replaced by
+the `answer` image (wrong source) and the `answer` trace with the `trap` LCB image (wrong image). The plan's trace check
 accepts both replacements: the linker is an opaque tool (`P_build_orchestration`).
 
 **The decoders are cross-checked against `llvm-objdump`** (`$CONCRETE_SLICE0_LLVM/llvm-objdump`,
@@ -157,7 +157,8 @@ def builtTargets : IO (List (Target × NativePolicy.Policy)) := do
 
 /-- The trace with the linker's output replaced by `image`. The plan's trace check
 (`Native.check`) accepts it as it accepts the original: what the linker wrote is the build's
-(`P_build_orchestration`), so the receipt checker must refuse a wrong image at the replay. -/
+(`P_build_orchestration`), so the receipt checker must refuse a wrong image by its own checks of
+the image. -/
 def relinked (trace : Native.Trace) (image : ByteArray) : Native.Trace :=
   ⟨trace.records.map fun r => if r.step.role == .handoff .linker then { r with outputs := [image] } else r⟩
 
@@ -167,6 +168,7 @@ def refusalText : NativeImage.Receipt.Refusal → String
   | .plan => "plan"
   | .trace reason => s!"trace ({reason.render})"
   | .evidence => "evidence"
+  | .returnWords => "return words"
   | .replay => "replay"
   | .digest => "digest"
   | .receipt => "receipt"
@@ -203,8 +205,10 @@ wrote; the checker accepts the receipt file and evidence the producer issues for
 `answer.con` and of `zero.con` (a second program whose checked run succeeds); it refuses the
 `answer` build with the `zero` build's receipt file (a stale receipt) at the receipt, and with its
 evidence's bound changed (corrupted evidence) at the evidence; and, with only the linked image
-changed, it refuses at the replay what the producer issues for the `zero` build linking the
-`answer` image (wrong source) and the `answer` build linking the `trap` LCB image (wrong image). -/
+changed, it refuses at the return words (the O-IW checks, `ReturnCheck.wordsCheck`) what the
+producer issues for the `zero` build linking the `answer` image (wrong source: its body does not
+simulate the `zero` body) and the `answer` build linking the `trap` LCB image (wrong image: it
+dispatches another table). -/
 def receiptControls (policy : NativePolicy.Policy) (answer trap zero : Built) : IO Bool := do
   let image (b : Built) := (b.images.lookup "lcb").getD .empty
   let recorded := [answer, trap, zero].all fun b => b.lcb.trace.lcbBuild.image == image b
@@ -227,10 +231,10 @@ def receiptControls (policy : NativePolicy.Policy) (answer trap zero : Built) : 
       "refused: evidence"),
     ("zero.con's build linking the answer image",
       issuedVerdict policy zero.stage zero.input (relinked zero.lcb.trace (image answer)),
-      "refused: replay"),
+      "refused: return words"),
     ("answer.con's build linking the trap LCB image",
       issuedVerdict policy answer.stage answer.input (relinked answer.lcb.trace (image trap)),
-      "refused: replay")]
+      "refused: return words")]
   let mut ok := recorded
   if recorded then IO.println "ok   receipt: each accepted LCB trace records the image its build wrote"
   else IO.eprintln "FAIL receipt: an accepted LCB trace records another image than its build wrote"

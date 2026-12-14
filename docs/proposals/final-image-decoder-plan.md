@@ -844,3 +844,48 @@ Remaining (each lands separately):
 2. *Simplification, optional* (as in round 3, item 4): merge the reach run and the returns run.
 
 Landed this round: step 4c and step 5. Step 6 remains, and no premise status changes.
+
+#### Part A, round 5 (2026-12-14): step 6 on the receipt route
+
+**Finding A5 (step 6 wired at the receipt checker, not in the image claim).** The plan said to add
+O-IW as a conjunct of the image-validated claim's replay and to change an `ImagePremiseUse`. Neither
+fits the existing interfaces. `Certificate.ImageBindingReplays` and `ImageClaim.proposition` are
+target-generic and see the input, the profile and the executable, not the registered output whose
+runtime input and body O-IW compares against. O-IW is also not one of the catalog's external image
+premises (`ExternalPremise`), so no `ImagePremiseUse` names it. Round 5 therefore wires the checks
+into the image-validated route's checker and registers the result as a catalog discharge:
+
+- *The route* (`Receipt.checkReceipt`). After the evidence check and before the replay, the checker
+  runs `ReturnCheck.wordsCheck` on the linked image against the output of the input's registered
+  checked run (`returnCheck` against its runtime input, `simulateCheck` against its body). It refuses
+  with `.returnWords`. `checkReceipt_sound` now also gives the two acceptances.
+  `checkReceipt_returnWords` passes them to `ReturnCheck.imageReturnWords`: the image of every build
+  the checker accepts satisfies `Arm64Claim.ImageReturnWords` for that output, under the registered
+  policy at the receipt's profile, with any intermediate views. No caller supplies an acceptance.
+- *The status* (`Concrete.Premises.discharges`). The catalog registers `checkReceipt_returnWords` as
+  the discharge of `Receipt.RouteReturnWords`. `scripts/checks/compiler/premise_catalog.lean`
+  compares the theorem's type with that proposition by equality (`stageDischargeMatches`). It also
+  compares the proposition with the gate's own statement (`routeReturnWordsContract`), and it
+  refuses two controls. The first states O-IW from the replay check alone (`replayReturnWords`). The
+  second is `ReturnCheck.imageReturnWords` offered as the proof. `concrete facts` and the trusted-base
+  report print the discharge line from the catalog.
+- *Controls through the route* (`ConcreteChecks.NativeImage.ImageReceipt`). Each control is refused at
+  `.returnWords`:
+  - `trapImage_refused`, the wrong table: the `answer` build linking the `trap` image is refused by
+    the table check, and the reach check accepts.
+  - `otherSource_refused`, a body that does not simulate: the `zero` build linking the `answer`
+    image passes the table and reach check, and the simulation check refuses it.
+  - `reentryImage_refused`: `reentry` is refused by the simulation check, through its returns check.
+  - `unnamedImage_refused`, no call site: the `answer` image with `concrete_body` renamed is refused
+    by the table check.
+
+  The replay check also refuses the first two. It accepts `reentry` and `unnamed`, so without the
+  O-IW checks the receipt checker would accept those two.
+
+What step 6 does not cover: `concrete build` does not issue the image-validated receipt (as before),
+and only the checked route's runs are traced. The receipt checker therefore discharges O-IW for the
+images of checked-route builds. The committed `trap` image, from the unchecked route, has O-IW only
+through `ReturnCheckControls.trap_imageReturnWords`.
+
+Landed this round: step 6. Part A of milestone 3 is complete. Optionally, the reach run and the
+returns run can still be merged (round 4, item 2).

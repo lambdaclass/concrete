@@ -1,4 +1,4 @@
-import ConcreteChecks.NativeImage.ImageReceipt
+import ConcreteChecks.NativeImage.ImageClaims
 import ConcreteChecks.NativeImage.TableControls
 import Concrete.NativeImage.ReturnCheck
 
@@ -65,6 +65,11 @@ body together with its site lines (`answerRun_input`, `trapRun_input`: 42 and 25
 - `answer_trapBody_refused`, `trap_answerBody_refused`: the simulation check refuses each image
   against the other source's registered body, whose word differs from the one the returns check
   accepts the image with.
+
+The route (plan step 6): `answer_wordsCheck`, the O-IW checks the receipt checker runs
+(`ReturnCheck.wordsCheck`) accept the `answer` image against its registered checked run. The route's
+controls, through `Receipt.checkReceipt`, are in `ImageReceipt` (`otherSource_refused`,
+`trapImage_refused`, `reentryImage_refused`, `unnamedImage_refused`).
 -/
 
 namespace ConcreteChecks.NativeImage.ReturnCheckControls
@@ -73,12 +78,11 @@ open Concrete Concrete.ImageTheorem
 open Concrete.NativeImage Concrete.NativeImage.Arm64Claim Concrete.NativeImage.ReturnCheck
 open Concrete.NativeImage.ImageReplay (referenceLaunch)
 open ConcreteChecks.NativeImage.ImageClaims
-open ConcreteChecks.NativeImage.ImageReceipt (answerLcb_provisioned trapLcb_provisioned)
 open ConcreteChecks.NativeImage.Fixtures (aarch64Linux_answer_lcb aarch64Linux_trap_lcb)
 open ConcreteChecks.NativeImage.CheckWitnesses (answerLcbCert trapLcbCert answerLcb_derived trapLcb_derived
   answerLcb_checked trapLcb_checked)
 open Concrete.Backend.Runtime (qbeDiagnostics)
-open Concrete.NativeImage.Receipt (lcbProfile)
+open Concrete.NativeImage.Receipt (lcbProfile registered_of)
 open Concrete.NativeImage.Arm64Check (certificateOf check)
 open Concrete.NativeImage.Elf64 (LEBytes readLEFrom aarch64Linux)
 
@@ -136,6 +140,16 @@ theorem trapRun_input :
   ⟨c, ran, runtimeInput_of_lines ran lines, word⟩
 
 /-! ## The reach -/
+
+/-- The reference launch provisions the committed `answer` LCB image's window. -/
+theorem answerLcb_provisioned :
+    LaunchWitness.provisioned Elf64.aarch64Linux aarch64Linux_answer_lcb answerLcbCert referenceLaunch =
+      true := by decide +kernel
+
+/-- The reference launch provisions the committed `trap` LCB image's window. -/
+theorem trapLcb_provisioned :
+    LaunchWitness.provisioned Elf64.aarch64Linux aarch64Linux_trap_lcb trapLcbCert referenceLaunch =
+      true := by decide +kernel
 
 /-- The reach check accepts the committed `answer` LCB image. -/
 theorem answerLcb_reached : reachCheck aarch64Linux_answer_lcb = true := by
@@ -410,17 +424,6 @@ theorem reentry_refused :
 
 /-! ## The body run (plan step 5) -/
 
-/-- **The registered run of the driver is the registry's** (`Driver.run_erase`). -/
-theorem registered_of {route : Interfaces.Route} {input : ConcreteSpec.StageInterface.Source}
-    {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbProfile}
-    (ran : Driver.carriers (Driver.production lcbProfile) route input = .ok c) :
-    (Interfaces.Registry.pipeline (Slice0EndToEnd.passes lcbProfile) route).run input = .ok c.output := by
-  have output : Driver.run (Driver.production lcbProfile) route input = .ok c.output := by
-    rw [← Driver.carriers_output, ran]; rfl
-  have erased := Driver.run_erase (Driver.production lcbProfile) route input
-  rw [output] at erased
-  exact erased.symm
-
 /-- **O-IW at the committed `answer` LCB image**, for the registered checked run of `answerInput`
 under the registered aarch64-linux policy, from the two checks (`ReturnCheck.imageReturnWords`):
 the O-IW check (`answer_returnCheck`) and the simulation check, whose returns word (42,
@@ -451,6 +454,16 @@ theorem trap_imageReturnWords (views : Models Receipt.productionProfile rfl) :
       aarch64Linux_trap_lcb = true :=
     simulateCheck_of trapLcb_returns word
   exact ⟨c, ran, imageReturnWords views .unchecked (registered_of ran) accepted simulated (bytesOf_agree _)⟩
+
+/-- **The route's O-IW checks accept the committed `answer` LCB image** against the registered
+checked run of `answerInput` (`ReturnCheck.wordsCheck`: the O-IW check and the simulation check). -/
+theorem answer_wordsCheck :
+    ∃ c, Driver.carriers (Driver.production lcbProfile) .checked answerInput.stageSource = .ok c ∧
+      wordsCheck (c.output : Interfaces.LCBInput lcbProfile) aarch64Linux_answer_lcb = true := by
+  obtain ⟨c, ran, input, word⟩ := answerRun_input
+  refine ⟨c, ran, ?_⟩
+  simp only [wordsCheck, returnCheck, tableCheck_of answerLcb_table rfl input, answerLcb_reached,
+    simulateCheck_of answerLcb_returns word, Bool.and_self]
 
 /-- **The simulation check refuses the `answer` image against the `trap` source's registered
 body**: the returns check accepts the image with 42 (`answerLcb_returns`), and that body returns

@@ -10089,14 +10089,18 @@ Concrete.NativeImage.Receipt.Refusal.limits.sizeOf_spec
 Concrete.NativeImage.Receipt.Refusal.plan.sizeOf_spec	
 Concrete.NativeImage.Receipt.Refusal.receipt.sizeOf_spec	
 Concrete.NativeImage.Receipt.Refusal.replay.sizeOf_spec	
+Concrete.NativeImage.Receipt.Refusal.returnWords.sizeOf_spec	
 Concrete.NativeImage.Receipt.Refusal.run.sizeOf_spec	
 Concrete.NativeImage.Receipt.Refusal.trace.inj	
 Concrete.NativeImage.Receipt.Refusal.trace.injEq	propext
 Concrete.NativeImage.Receipt.Refusal.trace.sizeOf_spec	
+Concrete.NativeImage.Receipt.RouteReturnWords._proof_1	
 Concrete.NativeImage.Receipt.checkReceipt_eq	Classical.choice Quot.sound propext
 Concrete.NativeImage.Receipt.checkReceipt_evidence	Classical.choice Quot.sound propext
 Concrete.NativeImage.Receipt.checkReceipt_issue	Classical.choice Quot.sound propext
 Concrete.NativeImage.Receipt.checkReceipt_replay	Classical.choice Quot.sound propext
+Concrete.NativeImage.Receipt.checkReceipt_returnWords	Classical.choice Quot.sound propext
+Concrete.NativeImage.Receipt.checkReceipt_returnWords_refused	Classical.choice Quot.sound propext
 Concrete.NativeImage.Receipt.checkReceipt_sound	Classical.choice Quot.sound propext	+1 simp auxiliaries
 Concrete.NativeImage.Receipt.checks_iff_replay	Classical.choice Quot.sound propext
 Concrete.NativeImage.Receipt.environment.eq_1	Quot.sound propext
@@ -10112,6 +10116,7 @@ Concrete.NativeImage.Receipt.receiptFor.eq_1	Classical.choice Quot.sound propext
 Concrete.NativeImage.Receipt.receiptFor_binding	Classical.choice Quot.sound propext
 Concrete.NativeImage.Receipt.receiptFor_certificate	Classical.choice Quot.sound propext
 Concrete.NativeImage.Receipt.receiptFor_spec	Classical.choice Quot.sound propext	+1 simp auxiliaries
+Concrete.NativeImage.Receipt.registered_of	Classical.choice Quot.sound propext
 Concrete.NativeImage.Receipt.traced.eq_1	Classical.choice Quot.sound propext
 Concrete.NativeImage.Receipt.traced_eq	Classical.choice Quot.sound propext
 Concrete.NativeImage.Receipt.traced_ok	Classical.choice Quot.sound propext
@@ -10153,12 +10158,15 @@ Concrete.NativeImage.ReturnCheck.returnsCheck_sound._proof_1_6	Quot.sound propex
 Concrete.NativeImage.ReturnCheck.returnsWordIn.eq_1	Classical.choice Quot.sound propext
 Concrete.NativeImage.ReturnCheck.simulateCheck.eq_1	Classical.choice Quot.sound propext
 Concrete.NativeImage.ReturnCheck.simulateCheck_of	Classical.choice Quot.sound propext
+Concrete.NativeImage.ReturnCheck.simulateCheck_of_none	Classical.choice Quot.sound propext
 Concrete.NativeImage.ReturnCheck.simulateCheck_refused	Classical.choice Quot.sound propext
 Concrete.NativeImage.ReturnCheck.simulateCheck_sound	Classical.choice Quot.sound propext
 Concrete.NativeImage.ReturnCheck.steps_stopped	Classical.choice Quot.sound propext
 Concrete.NativeImage.ReturnCheck.tableCheckWith.eq_1	Classical.choice Quot.sound propext
 Concrete.NativeImage.ReturnCheck.tableCheck_of	Classical.choice Quot.sound propext
 Concrete.NativeImage.ReturnCheck.tableCheck_sound	Classical.choice Quot.sound propext
+Concrete.NativeImage.ReturnCheck.wordsCheck.eq_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.ReturnCheck.wordsCheck_of_agree	Classical.choice Quot.sound propext
 Concrete.NativeImage.RuntimeTable.brace_not_mem	Classical.choice Quot.sound propext	+2 simp auxiliaries
 Concrete.NativeImage.RuntimeTable.byteArray_toList	Quot.sound propext
 Concrete.NativeImage.RuntimeTable.cancel_at	
