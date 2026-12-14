@@ -8093,9 +8093,11 @@ Concrete.NativeImage.Arm64Claim.Arm.mk.injEq	propext
 Concrete.NativeImage.Arm64Claim.Arm.mk.sizeOf_spec	
 Concrete.NativeImage.Arm64Claim.bodyReturn_of	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Claim.bytesOf_agree	propext
+Concrete.NativeImage.Arm64Claim.callSite_empty	Quot.sound propext
 Concrete.NativeImage.Arm64Claim.callSite_of_agree	Quot.sound propext
 Concrete.NativeImage.Arm64Claim.decode_of_check	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Claim.decodedPremises	Classical.choice Quot.sound propext
+Concrete.NativeImage.Arm64Claim.handoffs_relink	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Claim.imageClaim	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Claim.imageCorrect	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Claim.imageCorrect._proof_1_10	Quot.sound propext
@@ -8111,6 +8113,7 @@ Concrete.NativeImage.Arm64Claim.runReady_of_parsed	Classical.choice Quot.sound p
 Concrete.NativeImage.Arm64Claim.runs	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Claim.runs_of_launchReady	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Claim.safe_of_runs	Classical.choice Quot.sound propext
+Concrete.NativeImage.Arm64Claim.siteObligation_vacuous	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Claim.sourceImage	Classical.choice Quot.sound propext
 Concrete.NativeImage.Arm64Claim.stderr_exact	Quot.sound propext
 Concrete.NativeImage.Arm64Claim.stderr_prefix	Quot.sound propext
