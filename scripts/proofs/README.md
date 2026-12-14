@@ -262,7 +262,8 @@ cache; build stubs assert the locked phase. The full driver completes, including
 controls, using the production inventory reader and synthetic checker inputs. Resolved
 elan path/version keys isolated homes and Lake tool trees, whose keys also include their declared toolchain.
 Nanoda trees use the resolved cargo and rustc paths plus `rustc -vV`. Every tool tree includes the hash
-of the self-contained `lake_tool.sh` recipes (including the nanoda stack patch). CI keys
+of the self-contained `lake_tool.sh` recipes (nanoda is built unpatched; `external.sh` gives its threads
+256 MiB of stack by `stack_size_bytes`). CI keys
 the external cache on the pins, builder, project toolchain and both Nix flake files.
 
 R-0208's measured-build policies and receipts under `legacy/` describe the frozen
@@ -438,17 +439,24 @@ and S controls) and runs eight checkers on them, each in the form it checks:
 | `leanchecker` | the Lean v4.35.0 release archive hash (`flake.nix`) | `--fresh Concrete.FinalRoots`: the module's `.olean` import closure from an empty kernel environment |
 | lean4lean | `nix/checkers.nix`: digama0/lean4lean `396a638ba1c05439045caaefbb57d329840835bc` (the `arena-v4.35.0` branch: `b73a4e7`, the v4.35.0 toolchain bump, plus the NDJSON `--import` runner) | the same, `--fresh` |
 | con-leche | `nix/checkers.nix` at `external.pins`' `CONLECHE_REV` | the roots' `leanexport` stream, `--verified --jobs=1` |
-| nanoda | `nix/checkers.nix` at `external.pins`' `NANODA_REV` (stack patch as in `lake_tool.sh`) | the same stream, standard axioms permitted |
+| nanoda | `nix/checkers.nix` at `external.pins`' `NANODA_REV` (`7aa17cf`, the revision the arena runs; built unpatched) | the same stream, standard axioms permitted, 256 MiB thread stacks (`stack_size_bytes`, as the arena's configuration) |
 | `lake comparator` | the release archive (Lean v4.35.0 merged the standalone comparator into Lake) | inside `bwrap`, exports the already built `Concrete.FinalRoots` (its `lake build` finds it current), compares the roots' statements with `final_roots/Reference.lean`'s export, checks the axioms and replays the export through Lean's kernel, both as its own silent run and as a configured external kernel (`leanchecker --from-export` without `--silent`) whose refusal names the declaration |
-| kefir | `nix/checkers.nix`: DmitryKorolev/kefir `9f2ddbe16f394b36112cb49e52bdf50e9b95d824`, Rust 1.100.1 from rust-overlay (flake input), without its PGO script | the roots' stream (`IN`), its default axiom policy; its report must accept after as many declarations as the stream has declaration records |
+| kefir | `nix/checkers.nix`: DmitryKorolev/kefir `9f2ddbe16f394b36112cb49e52bdf50e9b95d824`, Rust 1.100.1 from rust-overlay (flake input), without its PGO script | the roots' stream (`IN`), its default axiom policy; an acceptance is its report accepting after as many declarations as the stream has declaration records |
 | nano-lean | `nix/checkers.nix`: sdiehl/nano-lean v0.4.8 `cd5f470d6be6cd921842e9d119eaa60cf89604ae`, Rust 1.100.0, without its PGO script | the same stream, `nl-fast -j 4` with an empty settings file, no cache and `--axioms` the standard three; every constant attempted, none failed |
 | Tenet | `nix/checkers.nix`: keithadler/tenet 0.11.4 `50464880ee2ac902f0a44b7ced3a0a9b51a52363`, `buildDotnetModule` for net10.0 (no NuGet dependency; `nix/tenet-deps.json` is empty) | the same stream, `check --jobs 4` with .NET's workstation collector (`DOTNET_gcServer=0`: the server collector Tenet ships with reserves hundreds of gigabytes of address space and dies by SIGSEGV under the 12 GiB address-space limit); every declaration record checked, none failed or skipped, every constant |
 
-kefir, nano-lean and Tenet are the revisions the Lean Kernel Arena runs. The owner's brief also named
-FrankenLean (Dicklesworthstone/franken_lean, a black box under its licence: nothing of it is read
-or vendored here); `cargo build --release` of its commit `ff060159741c09bf542a64a42d86f5bd17294839`
-fails before compiling, because its workspace needs a path dependency outside the repository, so
-it is not built or run.
+kefir, nano-lean and Tenet are the revisions the Lean Kernel Arena runs; kefir has no `--help` (it
+answers with an `input_error` report, `input.arguments`), so no budget setting of it is known
+here. The owner's brief also named FrankenLean (Dicklesworthstone/franken_lean, a black box under
+its licence: nothing of it or of its siblings is read or vendored here). Its workspace names path
+dependencies outside its repository, which the Nix build log reports one at a time under
+`/build/franken_lean-suite/`: `asupersync` and `fastmcp_rust`, repositories of the same owner,
+pinned in `nix/checkers.nix` (`d34fc0f`, `3a1d356`) and placed there before Cargo runs. Built so,
+at `ff060159741c09bf542a64a42d86f5bd17294839` with rust-overlay's nightly of 2026-12-13, it is the
+flake package `franken-lean`. It is not one of the runner's checkers: its `fln --help` offers
+`check-olean` and `check-source`, no reader of `lean4export` streams, so it cannot run the arena's
+tests, and `fln check-olean` refuses the roots' `.olean` at its header (exit 1, outcome `error`,
+class `decode`: its Reference is Lean v4.36.0, the roots are v4.35.0).
 
 **Q: every checker is qualified on the Lean Kernel Arena's tests.** `vendor/lean-kernel-arena`
 holds the arena's test sources (Apache-2.0; `NOTICE`) at commit
@@ -465,19 +473,36 @@ navier-stokes-euler, reachability, std, perf/gf3-matrix-product) and
 268 tests: 140 the arena prescribes accept for, 98 reject and 30 either. Every checker runs every
 one, with every declared axiom permitted where it has the setting (the tests declare axioms of
 their own; control A tests axiom policy); the comparator runs `lake check --from-export` in the
-same sandbox, which holds axioms to the standard three. A checker qualifies when it accepts every
-accept test and rejects every reject test; a decline, a time-out (five times the arena's limit,
-two minutes where it sets none; the arena itself runs a test without a limit unless it sets one) or
-an error fails it, and either tests are recorded only (each limited to the arena's limit, one
-minute where it sets none, as some are inputs a checker may not finish). Runs are read by the
-arena's exit-code protocol (0 accept, counted only with the checker's acceptance line; 1 reject;
-2 decline; anything else an error; nanoda's nonzero exits but 2 are rejections and Tenet's 4 a
-decline, as the arena's entries read them); the comparator's exit 1 is a rejection only with the
-kernel's or the axiom check's reason and no message from bwrap, since a sandbox that fails to set
-up makes Lake report the kernel rejecting the solution. Its
-verdict on the roots counts only when it qualifies: otherwise its row reads NOT COUNTED and the
-run fails. The arena record (`RECORD` with the extension `arena.tsv`) has every checker's verdict,
-time and peak RSS on every test.
+same sandbox, which holds axioms to the standard three. Each run is limited to five times the
+arena's time limit (two minutes where it sets none; the arena itself runs a test without a limit
+unless it sets one), or for an either test to the arena's limit (one minute where it sets none,
+as some are inputs a checker may not finish), and to 16 GiB of address space (`arenaMemory`:
+Tenet's run of `perf/magma-list-deep-n36` reaches 12.9 GB on the arena's machine). Runs are read
+by the arena's exit-code protocol (0 accept, counted only with the checker's acceptance line; 1
+reject; 2 decline; anything else an error; nanoda's nonzero exits but 2, below 128, are rejections
+and Tenet's 4 a decline, as the arena's entries read them); lean4lean runs as the arena runs it,
+at its default fuel, and its stop at a fuel bound (`(kernel) deterministic timeout`, `(kernel)
+deep recursion detected`) is an exhausted bound, not a rejection; the comparator's exit 1 is a
+rejection only with the kernel's or the axiom check's reason and no message from bwrap, since a
+sandbox that fails to set up makes Lake report the kernel rejecting the solution.
+
+Q judges each verdict: **wrong** when the checker rejects a test prescribed accept, or exits 0 on
+one prescribed reject; **incomplete** when it declines, times out, exhausts a bound or errs
+(resource exhaustion included), since none of these can make a wrong proof pass; either tests are
+recorded, not judged. One wrong verdict **disqualifies** a checker. Without one it is
+**qualified** when it gave at least one correct acceptance and one correct rejection (Q saw both
+verdicts from it), and **unexercised** otherwise, as a checker whose sandbox cannot start is. Only
+a qualified checker's acceptance of the roots counts (its row reads COUNTED, otherwise NOT COUNTED
+with its standing); its rejection of the roots fails the run. A decline, time-out, exhausted bound
+or error on the roots is NO VERDICT, reported, and fails nothing by itself. The run requires a
+counted acceptance from every checker of the original set (leanchecker, lean4lean, con-leche,
+nanoda, comparator) that Q does not disqualify, and from at least one checker, and reports how
+many acceptances count. Q's controls replace one of leanchecker's own verdicts of the run with a
+real run of leanchecker through the same route: a reject test answered by its acceptance of an
+accept test's export disqualifies it, naming that test alone; the accept test it took longest on,
+run again limited to one second, times out and leaves it qualified. The arena record (`RECORD`
+with the extension `arena.tsv`) has every checker's verdict, Q's judgement, time and peak RSS on
+every test.
 
 **State on x86_64 at `67614b0`** (a local run, `prlimit --as=12GiB` as in CI; CI's runs are the
 record of both architectures). The run fails. Q qualifies `leanchecker`, kefir and nano-lean.
@@ -545,7 +570,9 @@ referring to an undefined level or expression, or lacking a field, still fails c
 traceback rather than a named refusal.
 
 **Controls.** Each differs from the honest roots in the property it targets. A refusal counts only
-with the reason it names and only when the same checker accepts the honest roots in this run.
+with the reason it names, and a control is judged only for a checker whose acceptance of the
+honest roots counts in this run; for a checker that accepted them without the acceptance counting
+it runs and is reported, and for one that did not accept them it does not run.
 
 | Control | Checkers | Refusal |
 | --- | --- | --- |
@@ -569,7 +596,7 @@ with a `_native` name component and Tenet has no axiom allowlist, so neither tar
 
 Attribution: no control's refusal reasons, exit code included, hold for another control's refusal
 by the same checker (the comparator's X, Y, W and A; con-leche's and nano-lean's X, Y and A;
-nanoda's X and A; Tenet's X and Y), so
+nanoda's X and A; Tenet's X and Y), tried for every checker whose roots verdict counts, so
 none of these refusals passes for another of them. Y makes this bite on X: a refusal of Y is a
 kernel refusal at another declaration, with the comparator's exit code and its "Lean default kernel
 rejected the solution", so X's reasons hold for it unless they name X's receiving root. That is

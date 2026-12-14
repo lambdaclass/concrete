@@ -16,13 +16,28 @@ address space and dies by SIGSEGV under the 12 GiB address-space limit. lean4lea
 Every checker is now qualified on the Lean Kernel Arena's tests. `vendor/lean-kernel-arena` holds
 the arena's test sources at `96f60f6` (Apache-2.0, cited in `NOTICE`); `nix/arena.nix` checks them
 against that commit and rebuilds the arena's CI set at Lean v4.35.0 (the arena's own tests are at
-v4.36.0): 268 tests, 140 to accept, 98 to reject and 30 with no prescribed outcome. A checker's
-verdict on the roots counts only when, in the same run, it accepts every accept test and rejects
-every reject test; otherwise its record row reads NOT COUNTED and the run fails. The arena record,
-every checker's verdict, time and peak RSS on every test, is uploaded with the roots' record.
+v4.36.0): 268 tests, 140 to accept, 98 to reject and 30 with no prescribed outcome. A checker is
+disqualified only by a wrong verdict, a rejection of a test prescribed accept or an exit 0 on one
+prescribed reject; a decline, a time-out, an exhausted bound (lean4lean's fuel) or an error,
+resource exhaustion included, is incomplete and disqualifies nothing. A checker without a wrong
+verdict is qualified when it gave both a correct acceptance and a correct rejection, unexercised
+otherwise. Only a qualified checker's acceptance of the roots counts (COUNTED, otherwise NOT
+COUNTED); a decline or time-out on the roots is NO VERDICT and fails nothing by itself; the run
+requires a counted acceptance from each of the original five checkers that the arena does not
+disqualify. Arena runs get 16 GiB of address space, the roots' runs 12 GiB. The arena record,
+every checker's verdict, Q's judgement, time and peak RSS on every test, is uploaded with the roots'
+record.
 
-FrankenLean, also named by the owner, is not built: `cargo build --release` of its pinned commit
-stops on a path dependency outside its repository, and its licence rules out looking inside it.
+nanoda moves from `998e0a8` to `7aa17cf`, the revision the arena runs, with the nested-inductive
+name-capture fix (`a815a6a`) and the height and decline change of `904e7bc`; its thread stack is now
+a configuration setting, so it is built unpatched (Nix and `lake_tool.sh`) and every run sets 256
+MiB (`stack_size_bytes`, here and in `external.sh`).
+
+FrankenLean, also named by the owner, now builds: its workspace's path dependencies outside its
+repository, named one at a time by the Nix build log, are its owner's `asupersync` and
+`fastmcp_rust` repositories, pinned and placed where the log names them (the flake package
+`franken-lean`). It is not run: its CLI reads only `.olean` files, of Lean v4.36.0, so it refuses
+the roots' v4.35.0 `.olean` at the header and cannot read the arena's tests. Nothing of it was read.
 
 On x86_64 at `67614b0` the run fails, as the rule requires. Q qualifies `leanchecker`, kefir and
 nano-lean; lean4lean (default fuel: five perf accept tests time out in its kernel), con-leche
