@@ -78,12 +78,13 @@ Where each part comes from:
   (`withoutComputed`: the appendix's premise section and each section-A claim block equal to the
   gate's `expectedClaimEntry` at its position, and the summary's catalog item where it belongs):
   a premise is mentioned only on lines the gate computes. Both
-  scans read text through one function (`Concrete.Premises.scanTexts`): the text with its inline
-  HTML tags of a fixed list removed, then each removed tag's own text; in each, character references
-  decoded, format characters and the Markdown markers `*`, `~`, backtick and backslash dropped. The
-  status scan matches phrases on words, runs of ASCII letters and digits split at a lowercase to
-  uppercase change and case folded (`Concrete.Premises.scanWords`); the id scan on runs of letters,
-  digits and `_` (`Concrete.Premises.scanIdentifiers`).
+  scans read text through one function (`Concrete.Premises.scanTexts`): the text with its Markdown
+  links replaced by their text and its inline HTML tags of a fixed list removed, then each removed
+  tag's own text and each removed link's destination; in each, character references decoded and
+  format characters dropped. The status scan matches phrases on words, maximal runs of ASCII letters
+  and digits, case folded (`Concrete.Premises.scanWords`); the id scan, with the Markdown markers
+  `*`, `~`, backtick and backslash dropped, on runs of letters, digits and `_`
+  (`Concrete.Premises.scanIdentifiers`).
 
 Both files are plain text: the summary's budget is a fixed geometry, which Markdown reflows. The
 appendix prints catalog statements verbatim, and one of them names declarations Markdown prose may
@@ -1829,8 +1830,9 @@ def controls : TermElabM (List (String × Bool)) := do
     { p with appendix := p.appendix.replace "\nH. FOR AN OUTSIDE REVIEWER" s!"\n{line}\nH. FOR AN OUTSIDE REVIEWER" } }
   out := out ++ [("free prose: a renderer writing `If a < b, the loader premise is no longer <b>needed</b>.` outside the lines the gate computes", ← exactly
     (appendixLine "If a < b, the loader premise is no longer <b>needed</b>.") [page "status word \"no longer needed\""])]
-  -- Its negative control: true prose of comparisons and arrows outside the computed lines passes.
-  out := out ++ [("free prose: a renderer writing comparisons and arrows outside the lines the gate computes passes", ← exactly
+  -- Its negative control: true prose of comparisons and arrows outside the computed lines passes
+  -- (regression only: the round-16 scanner passes it too).
+  out := out ++ [("free prose: a renderer writing comparisons and arrows outside the lines the gate computes passes (regression only)", ← exactly
     (appendixLine "For a < b and x -> y, p => q holds when i < n and n > 0.") [])]
   let kernelId := { real with render := fun r s => let p := render r s
     { p with summary := p.summary.replace "- The Lean kernel. " "- P_lean_kernel. " } }

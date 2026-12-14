@@ -428,39 +428,161 @@ def tagRestLength (quote : Option Char) (afterEquals : Bool) : List Char → Opt
 
 /-- The inline HTML tag `chars`, the text after a `<`, starts, if any: its name and how many
 characters it takes, its `>` included. A tag is an optional `/`, a name of `inlineTagNames`
-(ASCII letters and digits, any case), then ASCII whitespace, `/` or `>`, then the rest
+(ASCII letters and digits, any case), then ASCII whitespace, `/>` or `>`, then the rest
 `tagRestLength` takes (`<b>`, `<b >`, `</em>`, `<br/>`, `<span class="x">`,
-`<span title="x > y">`). Anything else is text: `a < b`, `->`, `<discharged>`, `<bold>`, an HTML
-comment. -/
+`<span title="x > y">`). Anything else is text: `a < b`, `->`, `<discharged>`, `<bold>`,
+`<b/not-a-tag>`, an HTML comment, an autolink (`<https://example.com>`, whose text the scans read
+with its angle brackets, which separate words as every punctuation does). -/
 def inlineTag (chars : List Char) : Option (String × Nat) :=
   let slash := if chars.head? == some '/' then 1 else 0
   let name := (chars.drop slash).takeWhile Char.isAlphanum
   let rest := chars.drop (slash + name.length)
   let lower := String.ofList (name.map Char.toLower)
-  match rest with
-  | c :: _ =>
-    if inlineTagNames.contains lower && (c.isWhitespace || c == '/' || c == '>') then
-      (tagRestLength none false rest).map fun n => (lower, slash + name.length + n)
-    else none
-  | [] => none
+  let ends := match rest with
+    | c :: more => c.isWhitespace || c == '>' || (c == '/' && more.head? == some '>')
+    | [] => false
+  if ends && inlineTagNames.contains lower then
+    (tagRestLength none false rest).map fun n => (lower, slash + name.length + n)
+  else none
 
 /-- `chars` with each inline HTML tag (`inlineTag`) removed, a `<br>` replaced by a space (it
 renders as a line break), every other tag by nothing (it renders as nothing); and the text of each
 removed tag, its `<` dropped (its name and attributes, `title="..."` included, which plain text and
-a code span print literally). A `<` that starts no tag stays. `text` and `tags` accumulate,
-reversed. -/
-def withoutTags (chars : List Char) (text : List Char := []) (tags : List (List Char) := []) :
-    List Char × List (List Char) :=
+a code span print literally). A `<` that starts no tag stays. One pass: `skip` counts the characters
+of a removed tag still to pass; `text` and `tags` accumulate, reversed. -/
+def withoutTags (chars : List Char) : List Char × List (List Char) :=
+  go chars 0 [] []
+where
+  go : List Char → Nat → List Char → List (List Char) → List Char × List (List Char)
+    | [], _, text, tags => (text.reverse, tags.reverse)
+    | _ :: rest, skip + 1, text, tags => go rest skip text tags
+    | c :: rest, 0, text, tags =>
+      if c == '<' then
+        match inlineTag rest with
+        | some (name, n) => go rest n (if name == "br" then ' ' :: text else text) (rest.take n :: tags)
+        | none => go rest 0 ('<' :: text) tags
+      else go rest 0 (c :: text) tags
+
+/-- The characters a backslash escapes in Markdown: ASCII punctuation. -/
+def escapable (c : Char) : Bool :=
+  33 ≤ c.val && c.val ≤ 126 && !c.isAlphanum
+
+/-- How many characters of `chars`, the text after a link's `(`, its destination and title take,
+its closing `)` included, if they are one (CommonMark's inline link): optional ASCII whitespace;
+a destination, either `<` then characters other than `<`, `>` and a line feed up to `>`, or a
+possibly empty run of characters other than ASCII whitespace and control characters whose
+unescaped parentheses balance; then, after ASCII whitespace, optionally a title in `"`, `'` or
+parentheses that holds no blank line; optional ASCII whitespace; `)`. A backslash escapes the
+punctuation after it. `none` otherwise: then the `(` is text. -/
+def inlineLinkRest (chars : List Char) : Option Nat :=
+  let space (c : Char) := c == ' ' || c == '\t' || c == '\n' || c == '\r'
+  let lead := (chars.takeWhile space).length
+  let afterLead := chars.drop lead
+  let destination : Option Nat := match afterLead with
+    | '<' :: more => angle more 1 false
+    | _ => raw afterLead 0 0 false
+  destination.bind fun d =>
+    let afterDestination := afterLead.drop d
+    let gap := (afterDestination.takeWhile space).length
+    let afterGap := afterDestination.drop gap
+    let title : Option Nat := if gap == 0 then some 0 else match afterGap with
+      | '"' :: more => quoted '"' '"' more 1 false false
+      | '\'' :: more => quoted '\'' '\'' more 1 false false
+      | '(' :: more => quoted ')' '(' more 1 false false
+      | _ => some 0
+    title.bind fun t =>
+      let afterTitle := afterGap.drop t
+      let trail := if t == 0 then 0 else (afterTitle.takeWhile space).length
+      if (afterTitle.drop trail).head? == some ')' then some (lead + d + gap + t + trail + 1) else none
+where
+  /-- A `<`-delimited destination: `n` characters taken so far, its `<` included; `escaped` after
+  an unescaped backslash. -/
+  angle : List Char → Nat → Bool → Option Nat
+    | [], _, _ => none
+    | c :: rest, n, escaped =>
+      if escaped && escapable c then angle rest (n + 1) false
+      else if c == '>' then some (n + 1)
+      else if c == '<' || c == '\n' then none
+      else angle rest (n + 1) (c == '\\')
+  /-- A raw destination: `n` characters taken so far, `depth` unclosed parentheses; `escaped`
+  after an unescaped backslash. -/
+  raw : List Char → Nat → Nat → Bool → Option Nat
+    | [], n, depth, _ => if depth == 0 then some n else none
+    | c :: rest, n, depth, escaped =>
+      if c.val ≤ 32 || c.val == 127 then (if depth == 0 then some n else none)
+      else if escaped && escapable c then raw rest (n + 1) depth false
+      else if c == '(' then raw rest (n + 1) (depth + 1) false
+      else if c == ')' then (if depth == 0 then some n else raw rest (n + 1) (depth - 1) false)
+      else raw rest (n + 1) depth (c == '\\')
+  /-- A title closed by `close` that holds no unescaped `forbidden` (a parenthesized title's `(`;
+  for a quoted title `forbidden` is `close`) and no blank line: `n` characters taken so far, its
+  opener included; `newline` after a line feed and only spaces and tabs, `escaped` after an
+  unescaped backslash. -/
+  quoted (close forbidden : Char) : List Char → Nat → Bool → Bool → Option Nat
+    | [], _, _, _ => none
+    | c :: rest, n, newline, escaped =>
+      if escaped && escapable c then quoted close forbidden rest (n + 1) false false
+      else if c == close then some (n + 1)
+      else if c == '\n' then (if newline then none else quoted close forbidden rest (n + 1) true false)
+      else if c == forbidden then none
+      else quoted close forbidden rest (n + 1) (newline && (c == ' ' || c == '\t')) (c == '\\')
+
+/-- How many characters of `chars`, the text after a reference link's `]`, its label takes (`[`,
+at most 999 characters holding no unescaped `[` or `]`, `]`; CommonMark's full and collapsed
+reference links), if it is one. -/
+def referenceLabelLength (chars : List Char) : Option Nat :=
   match chars with
-  | [] => (text.reverse, tags.reverse)
-  | '<' :: rest =>
-    match inlineTag rest with
-    | some (name, n) =>
-      withoutTags (rest.drop n) (if name == "br" then ' ' :: text else text) (rest.take n :: tags)
-    | none => withoutTags rest ('<' :: text) tags
-  | c :: rest => withoutTags rest (c :: text) tags
-termination_by chars.length
-decreasing_by all_goals simp only [List.length_cons, List.length_drop]; omega
+  | '[' :: rest => go rest 1 false
+  | _ => none
+where
+  /-- `n` characters taken so far, the `[` included; `escaped` after an unescaped backslash. -/
+  go : List Char → Nat → Bool → Option Nat
+    | [], _, _ => none
+    | c :: rest, n, escaped =>
+      if n > 1000 then none
+      else if escaped && escapable c then go rest (n + 1) false
+      else if c == ']' then some (n + 1)
+      else if c == '[' then none
+      else go rest (n + 1) (c == '\\')
+
+/-- `chars` with each Markdown link and image replaced by its text: `[text](destination "title")`,
+`![text](destination "title")` (`inlineLinkRest`), `[text][label]` and `[text][]`
+(`referenceLabelLength`) read as `text`; and the destination, title or label of each, which a
+reader of the rendering does not see between the text and what follows. A `]` closes the nearest
+open unescaped `[` (CommonMark's bracket matching; a `[` or `]` after a backslash is text); when
+no link follows it, both brackets are text. One pass: `skip` counts the characters of a removed
+destination still to pass, `opens` holds for each open `[`, innermost first, how many characters
+of `text` precede it and whether a `!` before it makes an image; `bang` holds after an unescaped
+`!` and `escaped` after an unescaped backslash. `text`, its length `length` and `targets`
+accumulate, reversed; removing an image's or link's brackets costs the length of its text. -/
+def withoutLinks (chars : List Char) : List Char × List (List Char) :=
+  go chars 0 [] 0 [] [] false false
+where
+  go : List Char → Nat → List Char → Nat → List (List Char) → List (Nat × Bool) → Bool → Bool →
+      List Char × List (List Char)
+    | [], _, text, _, targets, _, _, _ => (text.reverse, targets.reverse)
+    | _ :: rest, skip + 1, text, length, targets, opens, _, _ =>
+      go rest skip text length targets opens false false
+    | c :: rest, 0, text, length, targets, opens, bang, escaped =>
+      if escaped then go rest 0 (c :: text) (length + 1) targets opens false false
+      else if c == '\\' then go rest 0 (c :: text) (length + 1) targets opens false true
+      else if c == '[' then go rest 0 (c :: text) (length + 1) targets ((length, bang) :: opens) false false
+      else if c == ']' then
+        match opens with
+        | [] => go rest 0 (c :: text) (length + 1) targets [] false false
+        | (before, image) :: outer =>
+          let tail := match rest with
+            | '(' :: more => (inlineLinkRest more).map (· + 1)
+            | _ => referenceLabelLength rest
+          match tail with
+          | some n =>
+            -- The link's text is the `length - before - 1` characters after its `[`.
+            let inner := length - before - 1
+            let brackets := if image then 2 else 1
+            go rest n (text.take inner ++ text.drop (inner + brackets)) (length - brackets)
+              (rest.take n :: targets) outer false false
+          | none => go rest 0 (c :: text) (length + 1) targets outer false false
+      else go rest 0 (c :: text) (length + 1) targets opens (c == '!') false
 
 /-- The named character references the scans decode (`characterReference`): the five of HTML's
 markup (`&nbsp;`, `&amp;`, `&lt;`, `&gt;`, `&quot;`), and HTML's names for a character the scans
@@ -470,7 +592,7 @@ aliases, `&NoBreak;`, `&af;`, `&ApplyFunction;`, `&it;`, `&InvisibleTimes;`, `&i
 `&InvisibleComma;`, and the underscore `&lowbar;` and `&UnderBar;`. Names are case-sensitive, as in
 HTML. -/
 def namedCharacters : List (String × Char) :=
-  [("nbsp", ' '), ("amp", '&'), ("lt", '<'), ("gt", '>'), ("quot", '"'), ("shy", '­'),
+  [("nbsp", ' '), ("amp", '&'), ("lt", '<'), ("gt", '>'), ("quot", '"'), ("shy", '­'),
     ("zwnj", '‌'), ("zwj", '‍'), ("lrm", '‎'), ("rlm", '‏'),
     ("ZeroWidthSpace", '​'), ("NegativeVeryThinSpace", '​'),
     ("NegativeThinSpace", '​'), ("NegativeMediumSpace", '​'),
@@ -503,50 +625,51 @@ def characterReference (chars : List Char) : Option (Char × Nat) :=
     else (namedCharacters.lookup (String.ofList name)).map fun c => (c, name.length + 1)
 
 /-- `chars` with each character reference (`characterReference`) replaced by the character it
-prints, decoded once (`&amp;lt;` prints `&lt;`). `out` accumulates, reversed. -/
-def decodeReferences (chars : List Char) (out : List Char := []) : List Char :=
-  match chars with
-  | [] => out.reverse
-  | '&' :: rest =>
-    match characterReference rest with
-    | some (c, n) => decodeReferences (rest.drop n) (c :: out)
-    | none => decodeReferences rest ('&' :: out)
-  | c :: rest => decodeReferences rest (c :: out)
-termination_by chars.length
-decreasing_by all_goals simp only [List.length_cons, List.length_drop]; omega
+prints, decoded once (`&amp;lt;` prints `&lt;`), and each format character (`formatChar`) dropped,
+a reference's included: such a character prints as nothing. One pass: `skip` counts the characters
+of a decoded reference still to pass; `out` accumulates, reversed. -/
+def decodeReferences (chars : List Char) : List Char :=
+  go chars 0 []
+where
+  go : List Char → Nat → List Char → List Char
+    | [], _, out => out.reverse
+    | _ :: rest, skip + 1, out => go rest skip out
+    | c :: rest, 0, out =>
+      if c == '&' then
+        match characterReference rest with
+        | some (d, n) => go rest n (if formatChar d then out else d :: out)
+        | none => go rest 0 ('&' :: out)
+      else go rest 0 (if formatChar c then out else c :: out)
 
-/-- Whether the scans drop `c` as Markdown inline markup: `*`, `~`, a backtick or a backslash
-(emphasis, strikethrough, a code span, an escape). -/
+/-- Whether the premise-id scan (`scanIdentifiers`) drops `c` as Markdown inline markup: `*`, `~`,
+a backtick or a backslash (emphasis, strikethrough, a code span, an escape). -/
 def markdownMarker (c : Char) : Bool :=
   c == '*' || c == '~' || c == '`' || c == '\\'
 
 /-- The texts the scans read in `text`, the one function both scans of both gates apply
-(`statusRefusals`, `idRefusals`): first `text` with its inline HTML tags removed (`withoutTags`),
-then the text of each removed tag. In each, character references are decoded (`decodeReferences`),
-then format characters (`formatChar`) and Markdown markers (`markdownMarker`) dropped. So
-`dis**charged**`, `dis<b>charged</b>`, `dis&shy;charged` and `**P_**loader` read as the words they
-print, a tag's attributes are read on their own, and a `<` that starts no tag (`a < b`, `x -> y`,
-`<discharged>`) is text. -/
+(`statusRefusals`, `idRefusals`): first `text` with its Markdown links and images replaced by their
+text (`withoutLinks`, so a link's destination is never read as a tag) and then its inline HTML tags
+removed (`withoutTags`); then the text of each removed tag; then each removed link's destination,
+title or label. In each, character references are decoded and format characters (`formatChar`)
+dropped (`decodeReferences`). So `dis<b>charged</b>`, `dis&shy;charged` and
+`[no longer](#x) needed` read as the words they print, a tag's attributes and a link's destination
+are read on their own, and a `<` that starts no tag (`a < b`, `x -> y`, `<discharged>`) is text.
+Nothing else is dropped: the status scan reads every other character as it is (`scanWords`), the
+id scan drops Markdown markers (`scanIdentifiers`). -/
 def scanTexts (text : String) : List (List Char) :=
-  let (untagged, tags) := withoutTags text.toList
-  (untagged :: tags).map fun chars =>
-    (decodeReferences chars).filter fun c => !formatChar c && !markdownMarker c
+  let (unlinked, targets) := withoutLinks text.toList
+  let (untagged, tags) := withoutTags unlinked
+  (untagged :: tags ++ targets).map decodeReferences
 
 /-- The words of `chars` (a text of `scanTexts`): its maximal runs of ASCII letters and digits,
-each also split before an uppercase letter that follows a lowercase letter or a digit
-(`loaderRetired` is `loader`, `retired`), ASCII letters lowercase. Every other character separates
-words: a space of any kind, punctuation, Markdown's `_`, `[`, `](` and `)`, a non-ASCII
-character. -/
+ASCII letters lowercase. Every other character separates words and none joins two: a space of any
+kind, punctuation, a Markdown marker or escape (`no longer\*needed` is `no`, `longer`, `needed`),
+Markdown's `_`, a non-ASCII character. -/
 def scanWords (chars : List Char) : List String :=
   let push (word : List Char) (words : List String) :=
     if word.isEmpty then words else String.ofList word.reverse :: words
-  let (words, word, _) := chars.foldl (init := (([] : List String), ([] : List Char), (none : Option Char)))
-    fun (words, word, last) c =>
-      if c.isAlphanum then
-        if c.isUpper && (last.map fun l => l.isLower || l.isDigit) == some true then
-          (push word words, [c.toLower], some c)
-        else (words, c.toLower :: word, some c)
-      else (push word words, [], none)
+  let (words, word) := chars.foldl (init := (([] : List String), ([] : List Char))) fun (words, word) c =>
+    if c.isAlphanum then (words, c.toLower :: word) else (push word words, [])
   (push word words).reverse
 
 /-- Whether `words` holds `phrase` (lowercase words): its words as consecutive words, the last as a
@@ -560,14 +683,16 @@ where
     | first :: more, word :: rest => word == first && startsAt more rest
     | _, _ => false
 
-/-- The identifiers of `chars` (a text of `scanTexts`): its maximal runs of ASCII letters, digits
-and `_`, ASCII letters lowercase. -/
+/-- The identifiers of `chars` (a text of `scanTexts`): with its Markdown markers
+(`markdownMarker`) dropped first, so `**P_**loader` and `P\_loader` read as `P_loader`, its maximal
+runs of ASCII letters, digits and `_`, ASCII letters lowercase. -/
 def scanIdentifiers (chars : List Char) : List String :=
   let identifier (c : Char) := c.isAlphanum || c == '_'
   let push (run : List Char) (runs : List String) :=
     if run.isEmpty then runs else String.ofList run.reverse :: runs
   let (runs, run) := chars.foldl (init := (([] : List String), ([] : List Char))) fun (runs, run) c =>
-    if identifier c then (runs, c.toLower :: run) else (push run runs, [])
+    if markdownMarker c then (runs, run)
+    else if identifier c then (runs, c.toLower :: run) else (push run runs, [])
   (push run runs).reverse
 
 /-- Every id the catalog defines: the active premises, the stage discharges and the retired ids. -/
@@ -591,12 +716,17 @@ def statusRefusals (text : String) : List String :=
 
 /-- The premise ids the identifiers (`scanIdentifiers`) of the texts of `text` (`scanTexts`)
 contain: one reason if one is a literal premise id (`literalPremiseId`), then one for each catalog
-id (`catalogIds`, ASCII letters lowercase) one contains. -/
+id (`catalogIds`, ASCII letters lowercase) one contains. Only an identifier holding the first two
+characters of some catalog id can contain one, so the catalog ids are matched against those
+alone. -/
 def idRefusals (text : String) : List String :=
   let identifiers := (scanTexts text).flatMap scanIdentifiers
+  let ids := catalogIds.map fun id => (id, id.toLower)
+  let starts := (ids.map fun (_, lower) => String.ofList (lower.toList.take 2)).eraseDups
+  let candidates := identifiers.filter fun i => starts.any fun s => (i.splitOn s).length > 1
   (if identifiers.any literalPremiseId then ["a literal premise id"] else []) ++
-    (catalogIds.filter fun id => identifiers.any fun i => (i.splitOn id.toLower).length > 1).map
-      fun id => s!"catalog id {id}"
+    (ids.filter fun (_, lower) => candidates.any fun i => (i.splitOn lower).length > 1).map
+      fun (id, _) => s!"catalog id {id}"
 
 /-- Why the text `text` is refused: its status words (`statusRefusals`), then its premise ids
 (`idRefusals`), both read through `scanTexts`. Empty when `text` may be printed outside the lines
@@ -606,9 +736,9 @@ def textRefusals (text : String) : List String :=
 
 /-- The source boundary of catalog and report prose, the one function both gates apply: why `prose`
 is refused. Each status word and each premise id (`textRefusals`) in what it renders
-as (`Prose.render`, so a word or an id split across parts, or a word of a declaration's name
-(`scanWords`: `loaderRetired` holds `retired`), is found),
-and each declaration it names (`Prose.decls`) that `declared` (the environment's `contains`) does
+as (`Prose.render`, so a word or an id split across parts, or a component of a declaration's name
+that is a word (`scanWords`: `retiredLoader` holds `retired`; `loaderRetired` is the one word
+`loaderretired`, which holds none), is found), and each declaration it names (`Prose.decls`) that `declared` (the environment's `contains`) does
 not hold. Empty when `prose` may be printed. -/
 def Prose.refusals (declared : Lean.Name → Bool) (prose : Prose) : List String :=
   textRefusals prose.render ++

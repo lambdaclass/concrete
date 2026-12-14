@@ -10238,11 +10238,6 @@ Concrete.Premises.Trust.environment.sizeOf_spec
 Concrete.Premises.Trust.implementation.sizeOf_spec	
 Concrete.Premises.Trust.ofNat_ctorIdx	
 Concrete.Premises.Trust.toolchain.sizeOf_spec	
-Concrete.Premises.decodeReferences._unary._proof_1	Quot.sound propext
-Concrete.Premises.decodeReferences._unary._proof_2	Quot.sound propext
-Concrete.Premises.decodeReferences._unary._proof_3	Quot.sound propext
-Concrete.Premises.decodeReferences._unary.eq_def	Quot.sound propext
-Concrete.Premises.decodeReferences.eq_def	Quot.sound propext
 Concrete.Premises.emit_sound_of_registered_print	Classical.choice Quot.sound propext
 Concrete.Premises.instDecidableEqImagePremiseUse.decEq._proof_1	
 Concrete.Premises.instDecidableEqImagePremiseUse.decEq._proof_2	
@@ -10306,11 +10301,6 @@ Concrete.Premises.registeredMirPasses_sound	Classical.choice Quot.sound propext
 Concrete.Premises.registeredSsaPasses_sound	Classical.choice Quot.sound propext
 Concrete.Premises.registered_print_iff_emit	Classical.choice Quot.sound propext
 Concrete.Premises.trustedBaseLines.eq_1	Classical.choice Quot.sound propext
-Concrete.Premises.withoutTags._unary._proof_1	Quot.sound propext
-Concrete.Premises.withoutTags._unary._proof_2	Quot.sound propext
-Concrete.Premises.withoutTags._unary._proof_3	Quot.sound propext
-Concrete.Premises.withoutTags._unary.eq_def	Quot.sound propext
-Concrete.Premises.withoutTags.eq_def	Quot.sound propext
 Concrete.Refusal.Site.file.inj	
 Concrete.Refusal.Site.file.injEq	propext
 Concrete.Refusal.Site.file.sizeOf_spec	
@@ -18399,19 +18389,6 @@ _private.Concrete.Parse.0.ConcreteSpec.StageGrammar.parseSymbol.match_3.eq_1	pro
 _private.Concrete.Parse.0.ConcreteSpec.StageGrammar.parseSymbol.match_3.eq_2	propext
 _private.Concrete.Parse.0.List.filterMap.match_1.eq_1	
 _private.Concrete.Parse.0.List.filterMap.match_1.eq_2	
-_private.Concrete.PremiseCatalog.0.Concrete.Premises.decodeReferences.match_1.eq_1	
-_private.Concrete.PremiseCatalog.0.Concrete.Premises.decodeReferences.match_1.eq_2	
-_private.Concrete.PremiseCatalog.0.Concrete.Premises.decodeReferences.match_3._arg_pusher	
-_private.Concrete.PremiseCatalog.0.Concrete.Premises.decodeReferences.match_3.eq_1	
-_private.Concrete.PremiseCatalog.0.Concrete.Premises.decodeReferences.match_3.eq_2	
-_private.Concrete.PremiseCatalog.0.Concrete.Premises.decodeReferences.match_3.eq_3	
-_private.Concrete.PremiseCatalog.0.Concrete.Premises.withoutTags.match_1.eq_1	
-_private.Concrete.PremiseCatalog.0.Concrete.Premises.withoutTags.match_1.eq_2	
-_private.Concrete.PremiseCatalog.0.Concrete.Premises.withoutTags.match_3._arg_pusher	
-_private.Concrete.PremiseCatalog.0.Concrete.Premises.withoutTags.match_3.eq_1	
-_private.Concrete.PremiseCatalog.0.Concrete.Premises.withoutTags.match_3.eq_2	
-_private.Concrete.PremiseCatalog.0.Concrete.Premises.withoutTags.match_3.eq_3	
-_private.Concrete.PremiseCatalog.0.PSigma.casesOn._arg_pusher	
 _private.Concrete.Refusal.0.Concrete.Diagnostic.mk.inj	
 _private.Concrete.Refusal.0.Concrete.Diagnostic.mk.injEq	propext
 _private.Concrete.Refusal.0.Concrete.Diagnostic.mk.sizeOf_spec	

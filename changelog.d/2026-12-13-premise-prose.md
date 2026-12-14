@@ -28,22 +28,36 @@ identifiers of their own) or a catalog id inside an identifier, in what the pros
 declaration names included; a phrase of `Concrete.Premises.statusWords` (retire, discharg, not
 needed, no longer needed, continuing, closed by, superseded, obsolete, resolved, eliminated, covered
 by), its words consecutive and its last word a stem; and a declaration part the environment lacks.
-Both scans read text through one function, `scanTexts`, which yields the text with its inline HTML
-tags removed and then each removed tag's own text, so attribute values are read on their own. A
-tag is removed only when it is well formed and named in `inlineTagNames` (a, b, i, u, s, em, strong,
+Both scans read text through one function, `scanTexts`, which yields the text with its Markdown links
+and images replaced by their text (`withoutLinks`) and then its inline HTML tags removed
+(`withoutTags`), then each removed tag's own text, then each removed link's destination, title or
+label, so attribute values and destinations are read on their own and never between the words
+around them. A link is `[text](destination "title")`, `![text](destination "title")`,
+`[text][label]` or `[text][]` (CommonMark's inline and full or collapsed reference forms; a `]`
+closes the nearest open `[`, and a bracket after a backslash is text); a `[text]` without them
+keeps its brackets, which separate words. An autolink (`<https://example.com>`) is no tag, so its
+text is read with its angle brackets, which separate words as every punctuation does. A tag is
+removed only when it is well formed and named in `inlineTagNames` (a, b, i, u, s, em, strong,
 code, span, sup, sub, small, mark, kbd, del, ins, br): a `<`, an optional `/`, the name in any case,
-whitespace, `/` or `>`, then characters other than `<` and `>` up to a `>`, where a quoted attribute
+whitespace, `/>` or `>`, then characters other than `<` and `>` up to a `>`, where a quoted attribute
 value after `=` may hold `<` and `>`. A `<br>` reads as a space, any other tag as nothing; every
-other `<` (`a < b`, `->`, `<discharged>`, `<bold>`, an HTML comment) is text. In each text,
-character references are decoded once (`decodeReferences`: `&nbsp;`, `&amp;`, `&lt;`, `&gt;`,
+other `<` (`a < b`, `->`, `<discharged>`, `<bold>`, `<b/not-a-tag>`, an HTML comment) is text. In
+each text, character references are decoded once (`decodeReferences`: `&nbsp;`, `&amp;`, `&lt;`, `&gt;`,
 `&quot;`, HTML's names for the format characters and for `_` listed at `namedCharacters`, and
-decimal and hexadecimal numeric references), then Unicode format characters (general category Cf,
-Unicode 15.1, `formatChar`) and the Markdown markers `*`, `~`, backtick and backslash are dropped.
-The status scan splits each text into words (`scanWords`: maximal runs of ASCII letters and digits,
-split before an uppercase letter that follows a lowercase letter or a digit, ASCII case folded), so
-every other character, a space of any kind, punctuation, `_`, a link's brackets and target
-included, separates words and never splits a phrase. The id scan reads maximal runs of ASCII
-letters, digits and `_` (`scanIdentifiers`), case folded.
+decimal and hexadecimal numeric references) and Unicode format characters (general category Cf,
+Unicode 15.1, `formatChar`) are dropped. A removed tag or link syntax and a dropped format character
+join what is around them, as the rendering does (`dis<b>charged</b>` is `discharged`); nothing else
+is dropped before the status scan, which splits each text into words (`scanWords`: maximal runs of
+ASCII letters and digits, ASCII case folded): every other character, a space of any kind,
+punctuation, `_`, a Markdown marker and a backslash escape included, separates words and joins
+none (`no longer\*needed` is three words), and a case change splits none (`neEded` is
+`needed`). The id scan first drops the Markdown markers `*`, `~`, backtick and backslash, then
+reads maximal runs of ASCII letters, digits and `_` (`scanIdentifiers`), case folded. Each step is
+one pass over the text, structurally recursive (no well-founded recursion, so no auxiliary
+declarations in the axiom golden): the lookahead after a `<`, a `&` or a `]` reads only as far as
+the tag, reference or link syntax it checks, and removing a link's brackets costs the length of
+its text. The id scan matches the catalog ids only against identifiers holding the first two
+characters of one.
 `cellRefusals` refuses a `|`, a line feed, a carriage return or a code fence in text the
 stage-interface table prints in a cell (premise statements and locations).
 
@@ -87,15 +101,22 @@ aliases replaced by what they name".
   expecting exactly its four refusals on its line; a README table with the generated header and a
   row retiring `P_loader` (Codex's round-13 probe); the generated `P_loader` row with its
   image-receipt cell worded retired; the loader sentence broken across two lines; a qualified
-  name that names no declaration, a declaration's short name, and the qualified name of a
-  premise's declaration, each refused; and a declaration's qualified name, accepted. Its markup
+  name that names no declaration (`Concrete.ImageTheorem.retiredLoader`), a declaration's short
+  name (`DischargeTransfer`), and the qualified name of a premise's declaration, each refused;
+  and a declaration's qualified name (`ConcreteSpec.Admission.DischargeTransfer`), accepted. Its markup
   controls each insert one sentence under the README's assumptions: the loader phrase with its
   last word in `**`, `__`, backticks, `<b>`, `<b >` or `<span class="x">`; after a comparison `<`
   in a code span or in prose before a tag, or before emphasis and an arrow (the round-16 probes);
-  with `<span title="x > y">`, a link `[needed](x.md)` or `&nbsp;` (each refused for "no longer
-  needed"); `discharged` in a code span, bare and in angle brackets (refused); `P_loader` written
-  `**P_loader**`, `_P_loader_`, `P\_loader`, `**P_**loader` or `P&#95;loader` (refused for both
-  ids); and a sentence of comparisons, arrows and `<bold>`, accepted. The prose
+  with `<span title="x > y">`, a link `[needed](x.md)` or `&nbsp;`; with a link's destination
+  inside it, `[no longer](#image-validation) needed` (Codex's round-17 probe), `no [longer](x.md)
+  needed`, `![no longer](i.png) needed` or `[no longer][r] needed`; `no longer neEded` and
+  `no longer\*needed` (Codex's round-17 probes) (each refused for "no longer needed");
+  `discharged` in a code span, bare (regression only: the round-16 scanner refuses it too) and in
+  angle brackets (refused); `P_loader` written `**P_loader**`, `_P_loader_`, `P\_loader`,
+  `**P_**loader` or `P&#95;loader` (refused for both ids); a sentence of comparisons, arrows and
+  `<bold>`, accepted (regression only: the round-16 scanner accepts it too); and `dis<b/x>charged`,
+  accepted, since `<b/x>` is no tag and its text splits the word. Each control changes one page and
+  reads only that page again (`pageFailures`), the others having no failure. The prose
   these pages held that the scan refuses now says what the named theorems prove, describes a
   premise in words, and points to the generated table for ids and statuses; the term "discharge"
   for arithmetic evidence reads "evidence entry", and `concrete facts` is described as printing the
@@ -125,14 +146,22 @@ aliases replaced by what they name".
   summary's catalog item copied to the end of the appendix (Codex's round-13 probe), or moved
   before the kernel item; a renderer writing `The loader premise is <discharged>.` or `If a < b,
   the loader premise is no longer <b>needed</b>.` outside the computed lines, each refused; and one
-  writing a sentence of comparisons and arrows there, accepted.
+  writing a sentence of comparisons and arrows there, accepted (regression only: the round-16
+  scanner accepts it too).
 
 Not covered (accepted residuals, coordinator ruling 2026-12-13, tracked as a follow-up): a premise
 described in words without its id, homoglyphs of an id or a status word beyond what `scanTexts`
 reads, and status claims in words outside `statusWords`. Also not read as their rendering (round
-17): a status word inside a longer lowercase word (`undischarged`; `nowDischarged` splits into
-words and is caught), a non-ASCII letter (it separates words), a named character reference not in
-`namedCharacters` (read as written), and an HTML tag outside `inlineTagNames` or not well formed
-(read as text, so such a tag between two words of a phrase splits it). Also not covered (round 14, reported to the
+17 and 18): a status word that does not start a word (`undischarged`, and, since round 18 reads
+words as maximal runs of letters and digits as ruled, `nowDischarged` or a declaration name such
+as `loaderRetired`), a non-ASCII letter (it separates words), a named character reference not in
+`namedCharacters` (read as written), an HTML tag outside `inlineTagNames` or not well formed (read
+as text: a tag holding a letter or digit between two words of a phrase splits it), Markdown
+emphasis inside a word (`dis**charged**` is two words: a marker separates), a code span's or
+fenced block's brackets (read as link syntax, so `[a](b)` in code reads as `a` with `(b)` on its
+own), a link whose syntax CommonMark would refuse for a reason the scan does not check (a link
+inside a link's text, an undefined reference label), which is
+read as a link, and a destination or title the scan does not recognize, which stays between the
+words around it. Also not covered (round 14, reported to the
 coordinator): Markdown pages other than the four scanned ones and Lean comments; a declaration
 whose qualified name holds a status word is read as a name, not scanned for status words.

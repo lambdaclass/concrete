@@ -881,46 +881,46 @@ names also resolve transitively without them). A name whose declaration leaves t
 scanned, and refused if it holds a status word. -/
 private def withoutDeclarationNames (declared : Name → Bool) (line : String) : String :=
   let identifier (c : Char) := c.isAlphanum || c == '_' || c == '\'' || c == '.'
-  let named (token : List Char) : Bool :=
-    let name := String.ofList (token.reverse.dropWhile (· == '.')).reverse
-    (name.splitOn ".").length > 1 && declared name.toName
+  -- `token` and `out` are reversed, so each character is added once.
   let flush (token out : List Char) : List Char :=
-    let token := token.reverse
-    if named token then
-      let kept := (token.reverse.takeWhile (· == '.')).reverse
-      out ++ [' '] ++ kept
-    else out ++ token
+    let name := String.ofList (token.dropWhile (· == '.')).reverse
+    if (name.splitOn ".").length > 1 && declared name.toName then
+      token.takeWhile (· == '.') ++ ' ' :: out
+    else token ++ out
   let rec go (token out : List Char) : List Char → List Char
     | [] => flush token out
-    | c :: rest => if identifier c then go (c :: token) out rest else go [] (flush token out ++ [c]) rest
-  String.ofList (go [] [] line.toList)
+    | c :: rest => if identifier c then go (c :: token) out rest else go [] (c :: flush token out) rest
+  String.ofList (go [] [] line.toList).reverse
 
-/-- The failures of the hand-written pages (`scannedPages`) `read` returns: a missing page; on each
-line that is not one of `generated` (the trusted-base table rows this gate computes,
-`expectedRow`, which `scripts/checks/compiler/slice0_trusted_base.sh` compares with the table's
-rows), each status word (`Concrete.Premises.statusRefusals`, of the line without the declaration
-names `declared` holds, `withoutDeclarationNames`) and each premise id
-(`Concrete.Premises.idRefusals`, of the whole line), both read through
-`Concrete.Premises.scanTexts`;
-and each such refusal of the page's lines read as one text (a generated row read as an empty line)
-that no single line has, a phrase broken across lines. Every other line is scanned: a heading, a
-code fence, an HTML comment or a copied table header ends or hides nothing. A premise's id and
-status are printed only in the generated table and on the lines the gates compute. -/
+/-- The failures of the hand-written page `path` whose text is `text`: on each line that is not one
+of `generated` (the trusted-base table rows this gate computes, `expectedRow`, which
+`scripts/checks/compiler/slice0_trusted_base.sh` compares with the table's rows), each status word
+(`Concrete.Premises.statusRefusals`, of the line without the declaration names `declared` holds,
+`withoutDeclarationNames`) and each premise id (`Concrete.Premises.idRefusals`, of the whole line),
+both read through `Concrete.Premises.scanTexts`; and each such refusal of the page's lines read as
+one text (a generated row read as an empty line) that no single line has, a phrase broken across
+lines. Every other line is scanned: a heading, a code fence, an HTML comment or a copied table
+header ends or hides nothing. A premise's id and status are printed only in the generated table and
+on the lines the gates compute. -/
+private def pageFailures (declared : Name → Bool) (generated : List String) (path text : String) :
+    List String :=
+  let lines := (text.splitOn "\n").map fun line => if generated.contains line then "" else line
+  let named := lines.map (withoutDeclarationNames declared)
+  let perLine := (lines.zip named).zipIdx.flatMap fun ((line, unnamed), n) =>
+    (statusRefusals unnamed ++ idRefusals line).map fun reason => (n + 1, reason)
+  let whole := (statusRefusals ("\n".intercalate named) ++ idRefusals ("\n".intercalate lines)).filter
+    fun reason => !perLine.any (·.2 == reason)
+  perLine.map (fun (n, reason) => s!"{path}:{n}, hand-written prose: {reason}") ++
+    whole.map fun reason => s!"{path}, hand-written prose across lines: {reason}"
+
+/-- The failures of the hand-written pages (`scannedPages`) `read` returns: a missing page, and each
+failure of a page read (`pageFailures`). -/
 private def handWrittenFailures (declared : Name → Bool) (generated : List String)
     (read : String → Option String) : List String :=
   scannedPages.flatMap fun path =>
     match read path with
     | none => [s!"{path} was not read"]
-    | some text =>
-      let lines := (text.splitOn "\n").map fun line => if generated.contains line then "" else line
-      let refusals (line : String) :=
-        statusRefusals (withoutDeclarationNames declared line) ++ idRefusals line
-      let perLine := lines.zipIdx.flatMap fun (line, n) =>
-        (refusals line).map fun reason => (n + 1, reason)
-      let whole := (statusRefusals ("\n".intercalate (lines.map (withoutDeclarationNames declared))) ++
-        idRefusals ("\n".intercalate lines)).filter fun reason => !perLine.any (·.2 == reason)
-      perLine.map (fun (n, reason) => s!"{path}:{n}, hand-written prose: {reason}") ++
-        whole.map fun reason => s!"{path}, hand-written prose across lines: {reason}"
+    | some text => pageFailures declared generated path text
 
 /-- The line this gate expects for the registered chain `entry` in `concrete facts`
 (`Concrete.Driver.ChainEntry.line`): its slots and their theorems, its witness and the premises
@@ -1127,11 +1127,17 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
   -- Codex's round-14 probe, a status phrase with one word in inline markup (`**`, `__`, backticks,
   -- `<b>`, Codex's round-15 `<b >` and `<span class="x">`); the round-16 probes, a comparison `<`
   -- before a tag or emphasis (Codex's and Claude's), a `>` inside a quoted attribute value, a link
-  -- and a no-break space entity; a status word in a code span, bare and in angle brackets, which
-  -- are text (`Concrete.Premises.inlineTag`); a premise id in bold, in underscore emphasis, with its
-  -- `_` escaped, split by emphasis (Claude's round-16 `**P_**loader`) and with its `_` a character
-  -- reference (all read through `Concrete.Premises.scanTexts`); and a sentence of comparisons and
-  -- arrows, which passes.
+  -- and a no-break space entity; the round-17 probes, a link's destination inside the phrase
+  -- (Codex's), after its middle word, an image's source and a reference link's label
+  -- (`Concrete.Premises.withoutLinks`); a status word in a code span, bare (regression only) and in
+  -- angle brackets, which are text (`Concrete.Premises.inlineTag`); a premise id in bold, in
+  -- underscore emphasis, with its `_` escaped, split by emphasis (Claude's round-16 `**P_**loader`)
+  -- and with its `_` a character reference (all read through `Concrete.Premises.scanTexts`);
+  -- Codex's round-17 probes, a case change inside a word and an escaped `*` between two words
+  -- (`Concrete.Premises.scanWords`); a sentence of comparisons and arrows, which passes (regression
+  -- only); and `<b/x>` inside a word, which is no tag and so splits it (it passes). A control
+  -- changes one page; the others are as read, with no failure, so it reads only that page
+  -- (`pageFailures`).
   let declared := (← getEnv).contains
   let mut pages : List (String × String) := []
   for path in scannedPages do
@@ -1166,11 +1172,11 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
     ("a status sentence broken across two lines", stagePath, "### Slice 0 trusted base\n",
       "The loader premise is no longer\nneeded.\n", [(none, "status word \"no longer needed\"")]),
     ("a qualified name naming no declaration", stagePath, "### Slice 0 trusted base\n",
-      "See `Concrete.ImageTheorem.loaderRetired`.\n", [(some 0, "status word \"retire\"")]),
+      "See `Concrete.ImageTheorem.retiredLoader`.\n", [(some 0, "status word \"retire\"")]),
     ("a qualified name of a declaration (a control expecting no refusal)", stagePath,
-      "### Slice 0 trusted base\n", "See `Concrete.Interfaces.OwnersResolved`.\n", []),
+      "### Slice 0 trusted base\n", "See `ConcreteSpec.Admission.DischargeTransfer`.\n", []),
     ("a declaration's short name", stagePath, "### Slice 0 trusted base\n",
-      "See `OwnersResolved`.\n", [(some 0, "status word \"resolved\"")]),
+      "See `DischargeTransfer`.\n", [(some 0, "status word \"discharg\"")]),
     ("a qualified name of the declaration of a premise", stagePath, "### Slice 0 trusted base\n",
       "See `Concrete.Premises.P_source_core`.\n",
       [(some 0, "a literal premise id"), (some 0, "catalog id P_source_core")])] ++
@@ -1187,17 +1193,29 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
       ("The loader premise is no longer <span title=\"x > y\">needed</span>.",
         "Codex's round-16 probe: a `>` in a quoted attribute value"),
       ("The loader premise is no longer [needed](x.md).", "a link"),
-      ("The loader premise is no longer&nbsp;needed.", "a no-break space character reference")].map (fun (sentence, how) =>
+      ("The loader premise is no longer&nbsp;needed.", "a no-break space character reference"),
+      ("The loader premise is [no longer](#image-validation) needed.", "Codex's round-17 probe: a link's destination"),
+      ("The loader premise is no [longer](x.md) needed.", "a link's destination after a middle word"),
+      ("The loader premise is ![no longer](i.png) needed.", "an image's source"),
+      ("The loader premise is [no longer][r] needed.", "a reference link's label")].map (fun (sentence, how) =>
       (s!"{how}: a status phrase split by markup", readmePath, "## Assumptions\n", sentence ++ "\n",
         [(some 0, "status word \"no longer needed\"")])) ++
-    [("`discharged`", "in a code span"), ("`<discharged>`", "in angle brackets in a code span")].map (fun (word, how) =>
+    [("`discharged`", "in a code span (regression only: the round-16 scanner refuses it too)"),
+      ("`<discharged>`", "in angle brackets in a code span")].map (fun (word, how) =>
       (s!"a status word {how}, which renders literally", readmePath, "## Assumptions\n",
         s!"The loader premise is {word}.\n", [(some 0, "status word \"discharg\"")])) ++
     ["**P_loader**", "_P_loader_", "P\\_loader", "**P_**loader", "P&#95;loader"].map (fun id =>
       (s!"a premise id written {id}", readmePath, "## Assumptions\n", s!"See {id}.\n",
         [(some 0, "a literal premise id"), (some 0, "catalog id P_loader")])) ++
-    [("comparisons and arrows in true prose (a control expecting no refusal)", readmePath, "## Assumptions\n",
-      "For `a < b` and x -> y, `p => q` holds when i < n and n > 0; a <bold> word stays text.\n", [])]
+    [("The loader premise is no longer neEded.", "Codex's round-17 probe: a case change inside a word"),
+      ("The loader premise is no longer\\*needed.", "Codex's round-17 probe: an escaped `*` between two words")].map (fun (sentence, how) =>
+      (s!"{how}, which never splits or joins words", readmePath, "## Assumptions\n", sentence ++ "\n",
+        [(some 0, "status word \"no longer needed\"")])) ++
+    [("comparisons and arrows in true prose (a control expecting no refusal; regression only: the round-16 scanner passes it too)",
+      readmePath, "## Assumptions\n",
+      "For `a < b` and x -> y, `p => q` holds when i < n and n > 0; a <bold> word stays text.\n", []),
+     ("`<b/x>`, which is no tag, splitting a word as text (a control expecting no refusal)", readmePath,
+      "## Assumptions\n", "The loader premise is dis<b/x>charged.\n", [])]
   for (control, path, after, insert, expected) in controls do
     let some text := pages.lookup path | throwError "hand-written control ({control}): {path} was not read"
     let some row := (text.splitOn "\n").findIdx? (· ++ "\n" == after)
@@ -1205,7 +1223,9 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
     let changed := text.replace after (after ++ insert)
     unless (changed.splitOn after).length == 2 do
       throwError "hand-written control ({control}): {repr after} is not one line of {path}"
-    let failures := handWrittenFailures declared tableExpected fun p => if p == path then some changed else pages.lookup p
+    -- Every other page is as read, whose failures (`handFailed`) are none, so only the changed page
+    -- is read again.
+    let failures := pageFailures declared tableExpected path changed
     let want := expected.map fun
       | (some offset, reason) => s!"{path}:{row + 2 + offset}, hand-written prose: {reason}"
       | (none, reason) => s!"{path}, hand-written prose across lines: {reason}"
