@@ -1,0 +1,11 @@
+description: |
+  The Lean Computer Science Library (CSLib). 
+url: https://github.com/leanprover/cslib
+ref: main
+rev: e60b7760d6300ca790bc6a9adf6ded47f5773953
+pre-build: lake exe cache get
+module: Cslib
+outcome: accept
+compare-perf: true
+skip-on-ci: true
+timeout: 1600

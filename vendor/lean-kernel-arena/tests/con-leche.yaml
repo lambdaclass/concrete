@@ -1,0 +1,20 @@
+description: |
+  The [con-leche](https://github.com/leanprover/con-leche) development's
+  three theorems: the consistency proof of its verified checker —
+  `model_exists`, every environment the checker accepts has a
+  set-theoretic model, and its corollary `no_proof_of_False`, no proof of
+  `False` is accepted — and the equivalence of its byte-level parser with
+  a naive reference (`scanLineSpec_eq_scanLineFwd`), each with its
+  dependency cone.
+url: https://github.com/leanprover/con-leche
+ref: master
+rev: cd2eceab2e9b10404c663b468639c8aa99d0d1f2
+module: ConLecheTests
+export-decls:
+  - ConLeche.model_exists
+  - ConLeche.no_proof_of_False
+  - ConLeche.Frontend.scanLineSpec_eq_scanLineFwd
+outcome: accept
+compare-perf: true
+skip-on-ci: true
+timeout: 920

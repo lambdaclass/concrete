@@ -218,6 +218,7 @@
               CONCRETE_KEFIR = "${checkers.kefir}";
               CONCRETE_NANOLEAN = "${checkers.nano-lean}";
               CONCRETE_TENET = "${checkers.tenet}";
+              CONCRETE_ARENA = "${import ./nix/arena.nix { inherit pkgs; lean = leanRelease; }}";
               COMPARATOR_BWRAP = "${pkgs.bubblewrap}/bin/bwrap";
               CONCRETE_GNU_TIME = "${pkgs.time}/bin/time";
             } // gatesMarker);

@@ -1,0 +1,50 @@
+description: |
+  [Reachability](https://github.com/Arrow7000/reachability): verified, kernel-reducible
+  reachability and shortest walks for finite directed graphs, built on Mathlib.
+  Its breadth-first search is plain structural recursion, so the examples are proved with
+  `decide +kernel`, which makes the kernel evaluate the search itself. This test exports
+  named proofs for paths, grids, sparse random graphs, a dense DAG, and a shortest walk,
+  together with only their dependencies.
+url: https://github.com/Arrow7000/reachability
+ref: v0.1.2
+rev: d822b1c70b4a6ec858b54ee51f12b0cb30628982
+pre-build: |
+  # Add an arena module under the existing Bench.+ library glob. Keep the
+  # named proofs here so the test remains self-contained at the pinned release.
+  cat > bench/Bench/Arena.lean <<'EOF'
+  import Bench.Graphs
+
+  namespace Bench.Arena
+
+  open Relation
+
+  set_option Elab.async false
+
+  theorem path_reachable : TransGen (path 100).Adj 0 99 := by decide +kernel
+
+  -- Starting at 1 explores the rest of the path before reporting failure.
+  theorem path_unreachable : ¬TransGen (path 100).Adj 1 0 := by decide +kernel
+
+  theorem grid_reachable : TransGen (grid 10).Adj 0 99 := by decide +kernel
+
+  theorem random_reachable : TransGen (random 100 3 0).Adj 0 99 := by decide +kernel
+
+  theorem dag_reachable : TransGen (dag 300).Adj 0 299 := by decide +kernel
+
+  theorem grid_shortest :
+      (grid 5).shortest 0 24 = some [1, 2, 3, 4, 9, 14, 19] := by decide +kernel
+
+  end Bench.Arena
+  EOF
+module: Bench.Arena
+export-decls:
+  - Bench.Arena.path_reachable
+  - Bench.Arena.path_unreachable
+  - Bench.Arena.grid_reachable
+  - Bench.Arena.random_reachable
+  - Bench.Arena.dag_reachable
+  - Bench.Arena.grid_shortest
+outcome: accept
+compare-perf: true
+skip-on-ci: true
+timeout: 220

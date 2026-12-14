@@ -1,0 +1,17 @@
+description: |
+  Lean formalization of, and proofs about, [Cedar](https://www.cedarpolicy.com/).
+
+  Auto-generated documentation is available at https://cedar-policy.github.io/cedar-spec/docs/.
+
+  This test case exports the whole `Cedar` module and as such contains even unused parts `Init` and
+  `Batteries.`
+url: https://github.com/cedar-policy/cedar-spec/
+ref: main
+rev: 326d93c24490c90607a3e257318e9c6a049c8116
+pre-build: |
+  shopt -s dotglob && find . -mindepth 1 -maxdepth 1 ! -name cedar-lean -exec rm -rf {} + && mv cedar-lean/* . && rmdir cedar-lean
+module: Cedar
+outcome: accept
+compare-perf: true
+skip-on-ci: true
+timeout: 640

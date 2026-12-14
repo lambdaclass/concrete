@@ -1,0 +1,34 @@
+description: |
+  Proof of `False` from two non-positive mutually recursive inductives packed
+  into one `inductive` record while claiming disjoint `all` lists.
+
+  The export first declares the ordinary empty proposition `False` (with
+  `False.rec`).  It then emits a single `inductive` record containing two
+  inductive types, `A : Type` with `A.mk : (B → False) → A` and `B : Type` with
+  `B.mk : A → B`, together with their standard non-recursive recursors `A.rec`
+  and `B.rec` (`isRec: false`).  Instead of declaring them as a mutual block
+  (`all: [A, B]`), `A` and `A.rec` claim `all: [A]` while `B` and `B.rec` claim
+  `all: [B]`.  Setting
+  `notA := A.rec.{0} (fun _ => False) (fun f => f (B.mk (A.mk f)))` and
+  `notB := B.rec.{0} (fun _ => False) notA`,
+  `theorem inconsistent : False := notA (A.mk notB)` derives `False` without
+  axioms.
+
+  A checker that grants mutual visibility to all types in one `inductive`
+  record (e.g., via a shared block group) while running positivity checking
+  only over each inductive's own `all` list lets `A.mk` reference `B` and
+  `B.mk` reference `A` without checking strict positivity on either, admitting
+  both as safe non-recursive inductives.  Unlike `bugs/inductive-forged-all`,
+  every `all` list here references only its own type in the current record.
+
+  rpylean accepted this export through `v2026.11.11` (fixed in
+  [`255f68e`](https://github.com/Julian/rpylean/commit/255f68e)) because
+  `_parse_inductive` assigned one shared `group` to all entries of an
+  `inductive` record without checking that their `all` lists match, and
+  `TypeChecker.check_reference` allowed any same-`group` `Inductive` during
+  `STAGE_IND_ONLY` even when absent from the block's `all` list.
+# Hand-written export file: `lean4export` emits one mutual inductive block per
+# `inductive` record, so `types` in a single record always share the same `all`
+# list.
+file: tests/bugs/inductive-split-all.ndjson
+outcome: reject
