@@ -1117,5 +1117,9 @@ end Reference
 /-! Equation owner lines (import fidelity, `scripts/checks/compiler/import_fidelity.sh`). -/
 #guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Launch.Base.shift.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Launch.Base.shift.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Launch.Base.toReg.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Launch.Base.toReg.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Launch.GReg.toReg.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.NativeImage.Arm64Launch.GReg.toReg.eq_2
 
 end Concrete.NativeImage.Arm64Launch

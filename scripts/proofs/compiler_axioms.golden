@@ -8246,7 +8246,7 @@ Concrete.NativeImage.Arm64Confine.readReg64_x30_writeReg64	propext
 Concrete.NativeImage.Arm64Confine.spImm.eq_1	
 Concrete.NativeImage.Arm64Confine.start.eq_1	
 Concrete.NativeImage.Arm64Confine.step_sound	Classical.choice Quot.sound propext
-Concrete.NativeImage.Arm64Confine.step_sound._proof_1_7	Quot.sound propext
+Concrete.NativeImage.Arm64Confine.step_sound._proof_1_6	Quot.sound propext
 Concrete.NativeImage.Arm64Confine.storeAt.eq_1	
 Concrete.NativeImage.Arm64Confine.stored.eq_1	propext
 Concrete.NativeImage.Arm64Confine.str_sound	Classical.choice Quot.sound propext
@@ -18107,14 +18107,6 @@ _private.Concrete.NativeImage.Arm64Confine.0.Concrete.NativeImage.Arm64Confine.k
 _private.Concrete.NativeImage.Arm64Confine.0.Concrete.NativeImage.Arm64Confine.known.match_1.eq_2	
 _private.Concrete.NativeImage.Arm64Confine.0.Concrete.NativeImage.Arm64Confine.transfer.match_1.eq_1	
 _private.Concrete.NativeImage.Arm64Confine.0.Concrete.NativeImage.Arm64Confine.transfer.match_1.eq_2	
-_private.Concrete.NativeImage.Arm64Confine.0.Concrete.NativeImage.Arm64Launch.instReprBase.repr.match_1.eq_1	
-_private.Concrete.NativeImage.Arm64Confine.0.Concrete.NativeImage.Arm64Launch.instReprBase.repr.match_1.eq_2	
-_private.Concrete.NativeImage.Arm64Confine.0.Concrete.NativeImage.Arm64Launch.instReprGReg.repr.match_1.eq_1	
-_private.Concrete.NativeImage.Arm64Confine.0.Concrete.NativeImage.Arm64Launch.instReprGReg.repr.match_1.eq_2	
-_private.Concrete.NativeImage.Arm64Confine.0.List.filter.match_1.eq_1	
-_private.Concrete.NativeImage.Arm64Confine.0.List.filter.match_1.eq_2	
-_private.Concrete.NativeImage.Arm64Confine.0.List.lookup.match_1.eq_1	
-_private.Concrete.NativeImage.Arm64Confine.0.List.lookup.match_1.eq_2	
 _private.Concrete.NativeImage.Arm64Launch.0.Arm64.Memory.perm.match_1.eq_1	propext
 _private.Concrete.NativeImage.Arm64Launch.0.Arm64.Memory.perm.match_1.eq_2	propext
 _private.Concrete.NativeImage.Arm64Launch.0.Arm64.execAddSubImm.match_3.eq_1	
@@ -18160,6 +18152,8 @@ _private.Concrete.NativeImage.Arm64Launch.0.Concrete.NativeImage.Arm64Launch.ins
 _private.Concrete.NativeImage.Arm64Launch.0.Concrete.NativeImage.Arm64Launch.instReprForm.repr.match_1.eq_7	
 _private.Concrete.NativeImage.Arm64Launch.0.Concrete.NativeImage.Arm64Launch.instReprForm.repr.match_1.eq_8	
 _private.Concrete.NativeImage.Arm64Launch.0.Concrete.NativeImage.Arm64Launch.instReprForm.repr.match_1.eq_9	
+_private.Concrete.NativeImage.Arm64Launch.0.Concrete.NativeImage.Arm64Launch.instReprGReg.repr.match_1.eq_1	
+_private.Concrete.NativeImage.Arm64Launch.0.Concrete.NativeImage.Arm64Launch.instReprGReg.repr.match_1.eq_2	
 _private.Concrete.NativeImage.Arm64Launch.0.Concrete.NativeImage.Arm64WriteAll.instReprTail.repr.match_1.eq_1	
 _private.Concrete.NativeImage.Arm64Launch.0.Concrete.NativeImage.Arm64WriteAll.instReprTail.repr.match_1.eq_2	
 _private.Concrete.NativeImage.Arm64Launch.0.Concrete.NativeImage.Arm64WriteAll.writeAllCall.match_1.eq_1	

@@ -403,10 +403,9 @@ theorem mem_of_lookup {a v : BitVec 64} :
     ∀ {l : List (BitVec 64 × BitVec 64)}, l.lookup a = some v → (a, v) ∈ l
   | [], h => by cases h
   | (b, w) :: l, h => by
-    simp only [List.lookup] at h
-    split at h
-    · next e =>
-      cases h
+    rw [List.lookup_cons] at h
+    rcases Bool.eq_false_or_eq_true (a == b) with e | e <;> rw [e] at h
+    · cases h
       rw [beq_iff_eq] at e
       rw [e]; exact List.mem_cons_self
     · exact List.mem_cons_of_mem _ (mem_of_lookup h)
