@@ -505,7 +505,7 @@ Owed by the next round: items 2 and 3 of round 5's list, steps 1 to 5 above, and
    Both are owed by milestone 3. On the committed images the kernel computes the call site, and on
    the LCB images the dispatched table (four lines in the `trap` image, none in the `answer`
    image); on those images a run-ready launch returns from the body into the site under the
-   registered policy (`ImageClaims.answerLcb_site_reached`, `trapLcb_site_reached`; the controls
+   registered policy (`ReturnCheckControls.answerLcb_site_reached`, `trapLcb_site_reached`; the controls
    `suppressed_unreached`, `undemanded_unreached` and `trapLcb_returnWords_tight`), and
    `TableControls` refuses a redirected dispatch arm (Codex's round-6 probe), an overlapping, a
    duplicated, a gapped, an undefined, a misplaced and an out-of-section `site` symbol, and a
@@ -675,3 +675,39 @@ so a registered discharge must fix the registered policy (`aarch64LinuxPolicy.mo
    `256 + n`), each refused by the check that targets it.
 
 Landed this round: findings A1 and A2 with their theorems. Steps 1 to 6 remain.
+
+#### Part A, round 2 (2026-12-14): steps 1 to 3 on the checked image
+
+The coordinator accepted findings A1 and A2 and moved part A to the checked image; step 5 takes
+route (a).
+
+1. *Step 1.* `Arm64Claim.ImageReturnWords views output file` is stated for an image file under the
+   registered policy (`aarch64LinuxPolicy.models views`), with no build or handoff. The body
+   simulation splits into `Reaches` and `ReturnsSimulate` (`Arm64Claim.BodySimulation`), and
+   `returnWords_of_simulation` takes `TableLinked`, the call site and both.
+2. *Step 2.* `RuntimeTable.runtimeInput_injective` proves that `(qbeDiagnostics ·).toUTF8` is
+   injective, outside the sealed `Concrete/Backend/Runtime.lean`. `ReturnCheck.tableCheckWith`
+   reads the linked table from the bytes, decodes each line as UTF-8 and compares their rendering
+   with the runtime input. `tableCheck_sound` gives the call site and `TableLinked` for every table
+   the runtime input renders.
+3. *Step 3.* `ReturnCheck.reachCheck` accepts an image when the final-image checker accepts the
+   certificate its bytes determine and the reference launch (`ImageReplay.referenceLaunch`) is
+   admissible and provisions the certificate's window. It also requires that the reference run, from
+   the reference state with that window, return from the image's `concrete_body` into its call site
+   within `demandFuel` steps, with the launch argument covering every state up to that return
+   (`Arm64Launch.stepOk`). `follow_return` carries that run to the launch's own execution
+   (`Arm64Launch.Shifted`). `reachCheck_sound` then gives `Reaches` under the registered policy for
+   every image the check accepts, with no fixture launch. That generalizes `ImageClaims.reached_of`,
+   which is removed. The fixture images' `Reaches` (`ReturnCheckControls.answerLcb_site_reached`,
+   `trapLcb_site_reached`) now come from the check.
+
+`ReturnCheck.imageReturnWords`: for every successful registered run on an LCB profile, an image
+whose bytes `returnCheck` (the table check and the reach check) accepts against the output's runtime
+input satisfies `ImageReturnWords` under the registered policy, given `ReturnsSimulate` at its call
+site. That premise is the one input the check does not supply; steps 4 (every return is the reference
+run's) and 5 (route (a), the fuelled LCB body run) owe it. `ReturnCheckControls` runs the check on
+the committed `answer` and `trap` LCB images against their registered runs' runtime inputs (accepted)
+and against each other's (refused at the table, with the reach accepted), and refuses the
+overwritten-handler image at the table.
+
+Landed this round: steps 1 to 3. Steps 4 to 6 remain, and no premise status changes.
