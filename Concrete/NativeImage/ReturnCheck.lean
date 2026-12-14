@@ -4,11 +4,13 @@ import Concrete.NativeImage.RuntimeTable
 /-!
 # O-IW at the checked image: the call site, the table and the reach (R-0754, milestone 3, part A)
 
-`returnCheck runtimeInput bytes` decides, from an image's exact bytes and the runtime input of a
-registered output, the parts of O-IW at the image (`Arm64Claim.ImageReturnWords`) that are read off
-the image without the body simulation:
+`returnCheck runtimeInput bytes` checks, from an image's exact bytes and the runtime input of a
+registered output, sufficient conditions for the parts of O-IW at the image
+(`Arm64Claim.ImageReturnWords`) that are read off the image without the body simulation. Acceptance
+implies those parts (`returnCheck_sound`); the check does not decide them, and an image that has them
+may still be refused (for instance, one whose reference run needs more than `demandFuel` steps).
 
-- **the table** (`tableCheck`, plan step 2): the image has a call site (`Arm64Claim.callSite`) and a
+- **the table** (`tableCheckWith`, plan step 2): the image has a call site (`Arm64Claim.callSite`) and a
   linked table (`Arm64Claim.linkedTable`), each of its lines is UTF-8 text (`lineText`), and the
   runtime input is those lines' rendering (`Backend.Runtime.qbeDiagnostics`). Since the rendering is
   injective (`RuntimeTable.runtimeInput_injective`), every table whose rendering is the runtime input
@@ -229,20 +231,15 @@ theorem checkWith_of_check {bytes : LEBytes} {cert : Certificate} (ok : check by
   exact hc
 
 /-- The process's entry state under an environment on the 4 KiB profile is the vendored entry state
-of its launch, for an image the checker accepts. -/
-theorem initial_eq {bytes : LEBytes} {cert : Certificate} (ok : check bytes cert = true)
-    {file : ByteArray} (agree : ∀ i, file.data[i]? = bytes.get i) {h : Headers}
-    (hparse : parseWith aarch64Linux bytes.length (readLEFrom bytes.get) = .ok h)
-    (l : LinuxEntry.Launch) (vdso : BitVec 64 → BitVec 8) (ready : Bool) :
+of its launch on the bytes, for bytes the reader parses (`Arm64ProcessLink.initial_eq`). -/
+theorem entry_eq {bytes : LEBytes} {file : ByteArray} (agree : ∀ i, file.data[i]? = bytes.get i)
+    {h : Headers} (hparse : parseWith aarch64Linux bytes.length (readLEFrom bytes.get) = .ok h)
+    {l : LinuxEntry.Launch} {vdso : BitVec 64 → BitVec 8} {ready : Bool} :
     Arm64Process.initialState file ⟨aarch64Linux, l, vdso, ready⟩ =
       Arm64Svc.ofEntry (LinuxEntry.entryState .aarch64 aarch64Linux h bytes.get l) vdso := by
   have hfile : parseWith aarch64Linux file.size (Elf64.readLE file) = .ok h := by
     rw [Elf64.LEBytes.size_of_agree agree, readLE_agree agree, hparse]
-  rw [Arm64ProcessLink.covered List.mem_cons_self (decode_of_check ok agree),
-    decode_of_check ok agree]
-  show (match parseWith aarch64Linux file.size (Elf64.readLE file) with
-    | .ok h => _ | .error _ => _) = _
-  rw [hfile, funext agree]
+  rw [Arm64ProcessLink.initial_eq hfile, funext agree]
 
 /-- **The reach check is sound**: the image has a call site, and under the registered aarch64-linux
 policy a run-ready launch (the reference launch, at the image's stack demand) has an execution that
@@ -279,7 +276,7 @@ theorem reachCheck_sound {bytes : LEBytes} (accepted : reachCheck bytes = true) 
           (Arm64Check.demand_spec.mpr ⟨cert, derived, ok, rfl⟩)
       refine ⟨body, ret, (callSite_of_agree agree).trans site, ⟨aarch64Linux, referenceLaunch, vdso0, true⟩,
         (runReady_iff demand).mpr (ready_of_provisioned agree List.mem_cons_self prov views),
-        p, q', ⟨_, (initial_eq ok agree hparse _ _ _).symm, ready_steps hr⟩, hret⟩
+        p, q', ⟨_, (entry_eq agree hparse).symm, ready_steps hr⟩, hret⟩
     · cases reached
   · cases accepted
 

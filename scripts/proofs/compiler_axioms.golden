@@ -9980,9 +9980,9 @@ Concrete.NativeImage.Receipt.validated_graph._proof_1_1	Quot.sound propext
 Concrete.NativeImage.Receipt.validated_note	Classical.choice Quot.sound propext
 Concrete.NativeImage.ReturnCheck.callSite_of_linkedTable	Classical.choice Quot.sound propext
 Concrete.NativeImage.ReturnCheck.checkWith_of_check	Classical.choice Quot.sound propext
+Concrete.NativeImage.ReturnCheck.entry_eq	Classical.choice Quot.sound propext
 Concrete.NativeImage.ReturnCheck.follow_return	Classical.choice Quot.sound propext
 Concrete.NativeImage.ReturnCheck.imageReturnWords	Classical.choice Quot.sound propext
-Concrete.NativeImage.ReturnCheck.initial_eq	Classical.choice Quot.sound propext
 Concrete.NativeImage.ReturnCheck.lineText_bytes	Classical.choice Quot.sound propext
 Concrete.NativeImage.ReturnCheck.lineTexts_lines	Classical.choice Quot.sound propext	+1 simp auxiliaries
 Concrete.NativeImage.ReturnCheck.reachCheck._sparseCasesOn_1.else_eq	propext
