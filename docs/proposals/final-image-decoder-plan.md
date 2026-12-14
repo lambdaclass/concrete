@@ -660,8 +660,8 @@ tokens or has bytes after the last newline (`.text`), missing fields, a wrong ve
 row lines other than the `rows` count, a row out of order, a repeated address, an instruction
 that is not a form, any text that is not the writer's output of what it read (leading zeros,
 upper-case digits, doubled spaces, carriage returns), and every binding field other than the
-expected one. The reader's line split runs in tail position in compiled code (`splitOnTR`, equal
-to `splitOn` by `@[csimp]`). Its repeated-address check is a list search, quadratic in the number
+expected one. The reader splits text in tail position (`CertificateText.pieces`, by `splitOnGo`,
+equal to the `splitOn` form by `pieces_eq`), with no compiler substitution. Its repeated-address check is a list search, quadratic in the number
 of rows; a set would need its own membership lemmas in the round trip and is not used.
 
 **Driver and verify path.** `Native.certificateRecords` writes, beside each image

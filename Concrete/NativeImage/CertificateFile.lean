@@ -58,7 +58,7 @@ The vendored model has no textual assembly; `formSyntax` is its abstract syntax 
 
 **The reader.** `parse` reads the text into a `File` and refuses (`Refusal`): text that is not
 lines of tokens, including bytes after the last newline (`.text`); fewer lines than the fields
-(`.missing`); a line that is not its field (`.syntax`, with its line number); a version other than
+(`.missing`); a line that is not its field (`.malformed`, with its line number); a version other than
 1 (`.version`); a number of row lines other than the `rows` count (`.count`, so an extra line); a
 row whose index is not its position (`.order`, so a moved row is refused); an address met before
 (`.duplicate`); an instruction that is not one of `check`'s forms (`.form`, by
@@ -629,7 +629,7 @@ inductive Refusal where
   /-- Fewer lines than the fields. -/
   | missing
   /-- A field's line is not its keyword and its value. -/
-  | syntax (line : Nat)
+  | malformed (line : Nat)
   | version
   /-- The number of row lines is not the `rows` count. -/
   | count
@@ -672,7 +672,7 @@ def BindingField.render : BindingField → String
 def Refusal.render : Refusal → String
   | .text => "not lines of tokens ended by newlines"
   | .missing => "missing fields"
-  | .syntax line => s!"line {line} is not its field"
+  | .malformed line => s!"line {line} is not its field"
   | .version => "unsupported version"
   | .count => "the row lines are not the rows count"
   | .order row => s!"row {row} is out of order"
@@ -689,45 +689,45 @@ def Refusal.render : Refusal → String
 
 /-- A line of a keyword and one value. -/
 def field {α : Type} [Field α] (n : Nat) (kw : Bytes) : List Bytes → Except Refusal α
-  | [k, t] => if k = kw then (match Field.parse t with | some a => .ok a | none => .error (.syntax n))
-      else .error (.syntax n)
-  | _ => .error (.syntax n)
+  | [k, t] => if k = kw then (match Field.parse t with | some a => .ok a | none => .error (.malformed n))
+      else .error (.malformed n)
+  | _ => .error (.malformed n)
 
 /-- A line of a keyword and a value read by `p`. -/
 def fieldWith {α : Type} (p : Bytes → Option α) (n : Nat) (kw : Bytes) : List Bytes → Except Refusal α
-  | [k, t] => if k = kw then (match p t with | some a => .ok a | none => .error (.syntax n))
-      else .error (.syntax n)
-  | _ => .error (.syntax n)
+  | [k, t] => if k = kw then (match p t with | some a => .ok a | none => .error (.malformed n))
+      else .error (.malformed n)
+  | _ => .error (.malformed n)
 
 def profilesField : List Bytes → Except Refusal (List Nat)
   | k :: ts => if k = kwProfiles then (match ts.mapM Field.parse with
       | some ps => .ok ps
-      | none => .error (.syntax 4)) else .error (.syntax 4)
-  | [] => .error (.syntax 4)
+      | none => .error (.malformed 4)) else .error (.malformed 4)
+  | [] => .error (.malformed 4)
 
 def observationField : List Bytes → Except Refusal Arm64Refine.Expected
   | [k, s, e] => if k = kwObservation then (match Field.parse s, parseHex e with
       | some s, some e => .ok ⟨s, e⟩
-      | _, _ => .error (.syntax 12)) else .error (.syntax 12)
-  | _ => .error (.syntax 12)
+      | _, _ => .error (.malformed 12)) else .error (.malformed 12)
+  | _ => .error (.malformed 12)
 
 def endingField : List Bytes → Except Refusal Ending
-  | [k, s] => if k = kwEnding ∧ s = kwStop then .ok .stop else .error (.syntax 15)
+  | [k, s] => if k = kwEnding ∧ s = kwStop then .ok .stop else .error (.malformed 15)
   | [k, w, be, code] => if k = kwEnding ∧ w = kwWriteAll then (match Field.parse be, Field.parse code with
       | some be, some code => .ok (.writeAll be code)
-      | _, _ => .error (.syntax 15)) else .error (.syntax 15)
-  | _ => .error (.syntax 15)
+      | _, _ => .error (.malformed 15)) else .error (.malformed 15)
+  | _ => .error (.malformed 15)
 
 /-- Both transfer digests or neither. -/
 def transferOfFields : Option (Digest .executable) → Option (Digest .evidence) → Except Refusal (Option Transfer)
   | none, none => .ok none
   | some i, some c => .ok (some ⟨i, c⟩)
-  | _, _ => .error (.syntax 11)
+  | _, _ => .error (.malformed 11)
 
 /-- The row at position `i`, with the addresses `seen` before it. -/
 def parseRow (i : Nat) (seen : List Nat) : List Bytes → Except Refusal (Nat × Form)
   | k :: idx :: addr :: instr =>
-    if k ≠ kwRow then .error (.syntax (17 + i)) else
+    if k ≠ kwRow then .error (.malformed (17 + i)) else
     match (Field.parse idx : Option Nat), parseHexNat addr with
     | some j, some a =>
       if j ≠ i then .error (.order i)
@@ -735,8 +735,8 @@ def parseRow (i : Nat) (seen : List Nat) : List Bytes → Except Refusal (Nat ×
       else match (parseInstr instr).bind classify with
         | some f => .ok (a, f)
         | none => .error (.form i)
-    | _, _ => .error (.syntax (17 + i))
-  | _ => .error (.syntax (17 + i))
+    | _, _ => .error (.malformed (17 + i))
+  | _ => .error (.malformed (17 + i))
 
 /-- The rows from position `i`, with the addresses `seen` before them. -/
 def parseRows : Nat → List Nat → List (List Bytes) → Except Refusal (List (Nat × Form))

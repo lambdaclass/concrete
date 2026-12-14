@@ -50,8 +50,8 @@ def splitOn (sep : UInt8) : Bytes → Bytes × List Bytes
     let p := splitOn sep rest
     if b = sep then ([], p.1 :: p.2) else (b :: p.1, p.2)
 
-/-- `splitOn` in tail position: the bytes of the current piece reversed in `cur`, the pieces before
-it reversed in `done`. -/
+/-- The pieces by `splitOn`, in tail position: the bytes of the current piece reversed in `cur`,
+the pieces before it reversed in `done`. -/
 def splitOnGo (sep : UInt8) : Bytes → Bytes → List Bytes → List Bytes
   | [], cur, done => (cur.reverse :: done).reverse
   | b :: rest, cur, done =>
@@ -65,19 +65,12 @@ theorem splitOnGo_eq (sep : UInt8) : ∀ (l cur : Bytes) (done : List Bytes),
     · simp [splitOnGo, splitOn, h, splitOnGo_eq sep rest]
     · simp [splitOnGo, splitOn, h, splitOnGo_eq sep rest]
 
-/-- `splitOn` by `splitOnGo`, which compiled code runs instead (`splitOn_eq_splitOnTR`), so reading a
-long text does not grow the stack. -/
-def splitOnTR (sep : UInt8) (l : Bytes) : Bytes × List Bytes :=
-  match splitOnGo sep l [] [] with
-  | p :: ps => (p, ps)
-  | [] => ([], [])
+/-- **The pieces of `l` between the occurrences of `sep`**, by `splitOnGo`, in tail position, so
+reading a long text does not grow the stack; `pieces_eq` states them by `splitOn`. -/
+def pieces (sep : UInt8) (l : Bytes) : List Bytes := splitOnGo sep l [] []
 
-@[csimp] theorem splitOn_eq_splitOnTR : @splitOn = @splitOnTR := by
-  funext sep l
-  simp [splitOnTR, splitOnGo_eq]
-
-/-- The pieces of `l` between the occurrences of `sep`. -/
-def pieces (sep : UInt8) (l : Bytes) : List Bytes := (splitOn sep l).1 :: (splitOn sep l).2
+theorem pieces_eq (sep : UInt8) (l : Bytes) : pieces sep l = (splitOn sep l).1 :: (splitOn sep l).2 := by
+  simp [pieces, splitOnGo_eq]
 
 /-- The pieces joined by `sep`. -/
 def joinWith (sep : UInt8) : List Bytes → Bytes
@@ -100,13 +93,13 @@ theorem pieces_joinWith {sep : UInt8} :
   | [t], _, ht => by
     have := splitOn_append (ht t (List.mem_singleton_self _)) []
     simp only [List.append_nil] at this
-    simp [pieces, joinWith, this, splitOn]
+    simp [pieces_eq, joinWith, this, splitOn]
   | t :: u :: ts, _, ht => by
     have hsplit := splitOn_append (ht t (List.mem_cons_self ..)) (sep :: joinWith sep (u :: ts))
     have ih := pieces_joinWith (ts := u :: ts) (List.cons_ne_nil _ _)
       fun v hv => ht v (List.mem_cons_of_mem _ hv)
-    simp only [pieces] at ih
-    simp only [joinWith, pieces, hsplit, splitOn, ite_true, List.append_nil, ih]
+    simp only [pieces_eq] at ih
+    simp only [joinWith, pieces_eq, hsplit, splitOn, ite_true, List.append_nil, ih]
 
 /-! ## Lines of tokens -/
 
@@ -150,11 +143,11 @@ theorem render_pieces {ls : List (List Bytes)} (ok : LinesOk ls) :
       joinWith_no (by decide) fun t ht b hb => (tokenOk_ne ((ok l (List.mem_cons_self ..)).2 t ht) b hb).2
     have ih := ih fun l' h' => ok l' (List.mem_cons_of_mem _ h')
     have hsplit := splitOn_append nol (newline :: render ls)
-    simp only [pieces] at ih
+    simp only [pieces_eq] at ih
     simp only [render, List.map_cons, List.flatten_cons, List.append_assoc, List.cons_append,
       List.nil_append] at hsplit ⊢
     simp only [render] at ih
-    simp only [pieces, hsplit, splitOn, ite_true, List.append_nil, ih]
+    simp only [pieces_eq, hsplit, splitOn, ite_true, List.append_nil, ih]
 
 /-- **The text layer's round trip**: reading the text of lines of tokens gives the lines. -/
 theorem lines_render {ls : List (List Bytes)} (ok : LinesOk ls) : lines (render ls) = some ls := by
