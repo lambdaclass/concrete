@@ -41,8 +41,9 @@ execution reaches the body again (`Arm64Confine.confineCheck_sound`, with the co
 `follow_code`). `returnsCheck_sound`: for every launch Linux admits for the image
 (`Arm64Process.Admitted`, provisioned or not), every such return in every execution from its entry
 returns `w`, with no further premise. The check does not decide these properties: an image that has
-them may be refused (a load of a stack slot the run did not store, a run longer than `demandFuel`, a
-`ret` after the return through a link register the confinement check does not know).
+them may be refused (a load, whose value is unused, of a window byte no earlier step of the run
+stored; a run longer than `demandFuel`; a `ret` after the return through a link register the
+confinement check does not know).
 
 **The body run** (plan step 5, route (a)). `bodyWord f` runs the LCB body `f` (`Source.step`) from
 its initial state with no arguments for at most `bodyFuel` steps, and gives the value of the word it
