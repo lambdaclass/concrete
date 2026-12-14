@@ -443,7 +443,8 @@ instance (d : Evidence.DigestDomain) : Field (Digest d) where
       | nil => rfl
       | cons b bs => simp [hexBytes, hx, hexByte] at h
     have : x.bytes.size = 0 := by simp [ByteArray.size, ← Array.length_toList, this]
-    simp [this, Evidence.digestWidth] at size
+    rw [this] at size
+    exact absurd size (by decide)
 
 def targetName : Backend.LCB.Target → Bytes
   | .x86_64Linux => ascii "x86_64-linux"

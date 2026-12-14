@@ -444,7 +444,7 @@ theorem walk_nodup {page : Nat} {img : BitVec 64 → Bool} {lo top : Nat} {E : B
 theorem check_nodup {bytes : LEBytes} {cert : Certificate} (ok : check bytes cert = true) :
     (cert.code.map Prod.fst).Nodup := by
   unfold check at ok
-  have first := List.all_eq_true.mp ok Elf64.aarch64Linux (by simp [Elf64.arm64Profiles])
+  have first := List.all_eq_true.mp ok Elf64.aarch64Linux (List.mem_cons_self ..)
   split at first
   · simp only [checkWith, Bool.and_eq_true] at first
     exact walk_nodup _ _ _ first.2 List.nodup_nil
