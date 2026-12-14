@@ -659,7 +659,7 @@ so a registered discharge must fix the registered policy (`aarch64LinuxPolicy.mo
 5. *The word bound.* Two routes:
    - (a) The plan's route, `BodySimulation`: a decidable run of the LCB body
      (`LeanCompilerBackend.Verified.Source.step`) from the output's initial state within fuel. It
-     must return the reference run's word. Its soundness gives `LCBInput.Execution.finite` and the
+     must return the reference run's word. Its soundness gives the `finite` judgment of `LCBInput.Execution` and the
      step, and `returnWords_of_simulation` closes it (~600 lines).
    - (b) Check directly that the reference run's word is below 256 or indexes `linkedTable`. This
      gives `ReturnWords` without `BodySimulation` (~100 lines), but departs from the plan, so the
@@ -808,7 +808,8 @@ go after the return with one generic check, so it covers the dispatch, `write_al
   the lazy reference state's memory, read in place of `q`'s (`code_step`, `follow_code`).
   `step_sound` gives the per-step transfer's soundness for every covered form and every `svc`
   outcome of the vendored model. `closed` is the closure check over a table of states grouped by
-  program counter. `explore` is an untrusted worklist. `confineCheck_sound`: no running state an
+  program counter. `explore` is an untrusted worklist. `confineCheck_sound`: if
+  `confineCheck C body q` accepts and `C`'s executable words are `q`'s, no running state an
   execution reaches from a state `Loose`-related to `q` has its program counter in the body's
   extent. `returnsWordIn` runs the check after `returnsIn`, and `returnsCheck_sound` now holds for
   every admitted launch with no premise. `NoLaterReturn` is removed.
@@ -823,7 +824,7 @@ go after the return with one generic check, so it covers the dispatch, `write_al
   under every profile the returns run returns 42 and only the confinement check refuses.
 - *Step 5, route (a)* (`ReturnCheck`). `bodyWord` runs the LCB body (`Source.step`) from its
   initial state with no arguments for at most `bodyFuel` steps. `bodyWord_sound` gives
-  `LCBInput.Execution.finite` and the returning step. `simulateCheck body bytes` requires
+  the `finite` judgment of `LCBInput.Execution` and the returning step. `simulateCheck body bytes` requires
   `bodyWord body` to be the returns check's word, and `simulateCheck_sound` gives `ReturnsSimulate`.
   The step took about 120 lines, not the estimated 600: `LCBInput.Execution` is a thin wrapper over
   `Source.step`. `imageReturnWords` now takes `returnCheck output.runtimeInput bytes = true` and

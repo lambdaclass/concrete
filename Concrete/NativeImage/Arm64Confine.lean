@@ -123,7 +123,7 @@ theorem Table.mem_of_memb {T : Table} {A : Abs} (h : T.memb A = true) : A ∈ T.
 def apart (a : BitVec 64) (m : Nat) (b : BitVec 64) (n : Nat) : Bool :=
   (List.range m).all fun i => (List.range n).all fun j => a + BitVec.ofNat 64 i != b + BitVec.ofNat 64 j
 
-/-- The 8 bytes at `a` lie in the window and `M` stored each of them (not `lazyFree`). -/
+/-- The 8 bytes at `a` lie in the window and none of them is `lazyFree` in `M`. -/
 def stored (M : Memory) (lo top : Nat) (a : BitVec 64) : Bool :=
   (List.range 8).all fun i => inWin lo top (a + BitVec.ofNat 64 i) && !M.isLazyFree (a + BitVec.ofNat 64 i)
 

@@ -4,8 +4,10 @@ R-0754 milestone 3, part A, round 4 (plan steps 4c and 5).
 `Concrete.NativeImage.Arm64Confine.confineCheck` is an abstract interpreter over an image's code
 that runs from the state the reference run's first body return reaches. It tracks the program
 counter, the stack pointer, a known link register, known stack slots and the stack ranges stored
-since the return. The kernel evaluates its closure check. `confineCheck_sound`: no execution from a
-state related to that return state reaches the body again. `ReturnCheck.returnsCheck` runs it, so
+since the return. The kernel evaluates its closure check. `confineCheck_sound`: when the check
+accepts the return state `q`, with the code read from a memory whose executable words are `q`'s, no
+running state that an execution reaches from a state related to `q` has its program counter in the
+body's extent. `ReturnCheck.returnsCheck` runs it, so
 `returnsCheck_sound` states with no premise that every return from the body into the call site, in
 every execution of every launch Linux admits for the image, returns the check's word.
 `ReturnCheck.simulateCheck` compares that word with the word the registered LCB body returns under
