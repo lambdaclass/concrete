@@ -36,10 +36,10 @@ The returns check (plan step 4, `ReturnCheck.returnsCheck`), kernel-evaluated wi
 each image's bytes determine as a literal (`ReturnCheck.returnsCheck_eq`):
 
 - `answerLcb_returns`, `trapLcb_returns`: the committed `answer` and `trap` LCB images are accepted,
-  returning 42 and 257 under every arm64 profile. `ReturnCheck.returnsCheck_sound` then gives, for
-  `answer`, that every return from its body into its site, in every execution from every launch
-  Linux admits for it (provisioned or not), returns 42, given `ReturnCheck.NoLaterReturn`
-  (`answerLcb_returnWords`);
+  returning 42 and 257 under every arm64 profile. `ReturnCheck.returnsCheck_sound` then gives that
+  every return from each body into its site, in every execution from every launch Linux admits for
+  the image (provisioned or not), returns 42 and 257 (`answerLcb_returnWords`,
+  `trapLcb_returnWords`);
 - `unstored_refused`: the `answer` image with the body's `str w9, [sp]` replaced by `nop`
   (`unstored`), so the body's next instruction loads a stack slot the run never stored. The final-image
   checker and the reach check accept it (`unstored_checked`, `unstored_reached`): from the zero
@@ -262,19 +262,28 @@ theorem trapLcb_returns : returnsCheck aarch64Linux_trap_lcb = some 257 := by
   decide +kernel
 
 /-- **Every return of the `answer` LCB image's body returns 42**, at the call site its bytes
-determine, in every execution from every launch Linux admits for it (provisioned or not), given
-`NoLaterReturn` (plan step 4, part c). -/
+determine, in every execution from every launch Linux admits for it (provisioned or not). -/
 theorem answerLcb_returnWords :
-    ∃ cert, certificateOf aarch64Linux_answer_lcb = some cert ∧
-      (NoLaterReturn aarch64Linux_answer_lcb cert.window answerLcbBody 2163356#64 →
-        ∀ env : Arm64Process.Env, Arm64Process.Admitted answerLcbFile env → ∀ p q,
-          Arm64Run.Steps env.profile.pageSize (Arm64Process.initialState answerLcbFile env) p →
-          BodyReturn env.profile.pageSize answerLcbBody 2163356#64 p q → returnWord q = 42) := by
+    ∀ env : Arm64Process.Env, Arm64Process.Admitted answerLcbFile env → ∀ p q,
+      Arm64Run.Steps env.profile.pageSize (Arm64Process.initialState answerLcbFile env) p →
+      BodyReturn env.profile.pageSize answerLcbBody 2163356#64 p q → returnWord q = 42 := by
   obtain ⟨cert, body, ret, derived, -, site, words⟩ :=
     returnsCheck_sound answerLcb_returns (file := answerLcbFile) (bytesOf_agree _)
   rw [answerLcb_callSite, Option.some.injEq, Prod.mk.injEq] at site
   obtain ⟨rfl, rfl⟩ := site
-  exact ⟨cert, derived, words⟩
+  exact words
+
+/-- **Every return of the `trap` LCB image's body returns 257**, at the call site its bytes
+determine, in every execution from every launch Linux admits for it (provisioned or not). -/
+theorem trapLcb_returnWords :
+    ∀ env : Arm64Process.Env, Arm64Process.Admitted trapLcbFile env → ∀ p q,
+      Arm64Run.Steps env.profile.pageSize (Arm64Process.initialState trapLcbFile env) p →
+      BodyReturn env.profile.pageSize trapLcbBody 2164028#64 p q → returnWord q = 257 := by
+  obtain ⟨cert, body, ret, derived, -, site, words⟩ :=
+    returnsCheck_sound trapLcb_returns (file := trapLcbFile) (bytesOf_agree _)
+  rw [trapLcb_callSite, Option.some.injEq, Prod.mk.injEq] at site
+  obtain ⟨rfl, rfl⟩ := site
+  exact words
 
 /-- The word `unstored` replaces: the body's `str w9, [sp]`. -/
 theorem unstored_field : readLEFrom aarch64Linux_answer_lcb.get 0x16c 4 = 0xb90003e9 := by

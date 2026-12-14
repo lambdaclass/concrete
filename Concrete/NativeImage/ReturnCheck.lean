@@ -1,5 +1,5 @@
 import Concrete.NativeImage.ImageReplay
-import Concrete.NativeImage.Arm64AnyLaunch
+import Concrete.NativeImage.Arm64Confine
 import Concrete.NativeImage.RuntimeTable
 
 /-!
@@ -28,20 +28,21 @@ may still be refused (for instance, one whose reference run needs more than `dem
   launch is run-ready at the image's stack demand: `Arm64Claim.Reaches` under the registered
   aarch64-linux policy (`reachCheck_sound`).
 
-**Every return is the reference run's** (plan step 4, parts a and b). `returnsCheck bytes` is
-`some w` when the final-image checker accepts the certificate the bytes determine, the image's
-return site lies outside its body (`retOutside`), and, under every arm64 profile, the returns run
-(`returnsIn`: from the lazy reference state `Arm64AnyLaunch.lazyState` with the certificate's window,
-every state up to the first return from the body into the site checked by `Arm64AnyLaunch.looseOk`,
-at most `demandFuel` steps) returns the word `w`. `follow_cover` carries that run to every state
-related to the lazy reference (`Arm64AnyLaunch.Loose`): at a return from the body into the site, the
-word is the run's, or the execution passed through a state related to the run's return state.
-`returnsCheck_sound`: for every launch Linux admits for the image (`Arm64Process.Admitted`,
-provisioned or not), every such return in every execution from its entry returns `w`, given
-`NoLaterReturn` (no execution from a state related to the run's return state returns from the body
-into the site again), which plan step 4, part c owes. The check does not decide these properties:
-an image that has them may be refused (a load of a stack slot the run did not store, a run longer
-than `demandFuel`).
+**Every return is the reference run's** (plan step 4). `returnsCheck bytes` is `some w` when the
+final-image checker accepts the certificate the bytes determine, the image's return site lies outside
+its body (`retOutside`), and, under every arm64 profile, the returns run (`returnsIn`: from the lazy
+reference state `Arm64AnyLaunch.lazyState` with the certificate's window, every state up to the first
+return from the body into the site checked by `Arm64AnyLaunch.looseOk`, at most `demandFuel` steps)
+returns the word `w`, and the confinement check (`Arm64Confine.confineCheck`, part c) accepts the
+state that return reaches. `follow_cover` carries the run to every state related to the lazy
+reference (`Arm64AnyLaunch.Loose`): at a return from the body into the site, the word is the run's
+(part b), or the execution passed through a state related to the run's return state, from which no
+execution reaches the body again (`Arm64Confine.confineCheck_sound`, with the code the run keeps,
+`follow_code`). `returnsCheck_sound`: for every launch Linux admits for the image
+(`Arm64Process.Admitted`, provisioned or not), every such return in every execution from its entry
+returns `w`, with no further premise. The check does not decide these properties: an image that has
+them may be refused (a load of a stack slot the run did not store, a run longer than `demandFuel`, a
+`ret` after the return through a link register the confinement check does not know).
 
 `imageReturnWords`: for every successful registered run on an LCB profile, an image whose bytes
 `returnCheck` accepts against the output's runtime input satisfies O-IW at the image under the
@@ -430,6 +431,49 @@ theorem follow_cover (F : Fits img lo top d) (outside : retOutside body ret = tr
         · cases hstop
     · cases h
 
+/-- **The returns run keeps the code**: the state the run's return reaches has the executable words
+of the state it starts from (`Arm64Confine.code_step`). -/
+theorem follow_code :
+    ∀ {fuel : Nat} {s : State} {code : List (Nat × Arm64Launch.Form)} {low steps : Nat} {q : State}
+      {rest : List (Nat × Arm64Launch.Form) × Nat × Nat},
+      follow page (looseStop page img lo top body ret) fuel s code low steps =
+        some (.stopped (some q), rest) →
+      ∀ a, Arm64Sym.codeWord q.mem a = Arm64Sym.codeWord s.mem a
+  | fuel, s, code, low, steps, q, rest, h, a => by
+    unfold follow at h
+    split at h
+    · next run =>
+      split at h
+      · next _ hstop =>
+        cases h
+        unfold looseStop at hstop
+        split at hstop
+        · next hok =>
+          cases hbr : bodyReturnAt page body ret s with
+          | none => rw [hbr] at hstop; cases hstop
+          | some q₀ =>
+            rw [hbr] at hstop
+            cases hstop
+            exact Arm64Confine.code_step hok (bodyReturn_of hbr).1 a
+        · cases hstop
+      · next hstop =>
+        unfold looseStop at hstop
+        split at hstop
+        · next hok =>
+          match fuel, h with
+          | fuel + 1, h =>
+            simp only at h
+            split at h
+            · next hdet =>
+              split at h
+              · next f s1 _ hn =>
+                obtain ⟨hstep, -, -⟩ := Arm64Run.det_step hdet hn
+                rw [follow_code h a, Arm64Confine.code_step hok hstep a]
+              · cases h
+            · cases h
+        · cases hstop
+    · cases h
+
 end Returns
 
 /-- **The returns run** under the profile `p` on the parsed headers `h` of the bytes `get`, with the
@@ -444,11 +488,18 @@ def returnsIn (p : Elf64.Profile) (h : Headers) (get : Nat → Option UInt8) (wi
   | some (.stopped (some q), _) => some q
   | _ => none
 
-/-- The word the returns run under `p` returns, for the bytes. -/
+/-- The word the returns run under `p` returns, for the bytes, when the confinement check
+(`Arm64Confine.confineCheck`) accepts the state that return reaches. -/
 def returnsWordIn (bytes : LEBytes) (window : Nat) (body : ElfSymbols.Symbol) (ret : BitVec 64)
     (p : Elf64.Profile) : Option Nat :=
   match parseWith p bytes.length (readLEFrom bytes.get) with
-  | .ok h => (returnsIn p h bytes.get window body ret).map returnWord
+  | .ok h =>
+    match returnsIn p h bytes.get window body ret with
+    | some q =>
+      if Arm64Confine.confineCheck (Arm64AnyLaunch.lazyState p h bytes.get (p.userLimit - window) p.userLimit).mem
+          (p.userLimit - window) p.userLimit body q then some (returnWord q)
+      else none
+    | none => none
   | .error _ => none
 
 /-- **The returns check**: the checker accepts the certificate the bytes determine, the image has a
@@ -482,30 +533,18 @@ theorem returnsCheck_eq {bytes : LEBytes} {cert : Certificate} (derived : certif
   | none => rfl
   | some site => simp only [ok, Bool.true_and]
 
-/-- **No return after the returns run's** (owed by plan step 4, part c): under every arm64 profile
-`p` whose parse of the bytes is `h`, where the returns run reaches `q`, no execution from a state
-related to `q` (`Arm64AnyLaunch.Loose`, under any shift that `Arm64AnyLaunch.Fits`) returns from
-`body` into `ret`. -/
-def NoLaterReturn (bytes : LEBytes) (window : Nat) (body : ElfSymbols.Symbol) (ret : BitVec 64) : Prop :=
-  ∀ p ∈ arm64Profiles, ∀ h, parseWith p bytes.length (readLEFrom bytes.get) = .ok h →
-    ∀ q, returnsIn p h bytes.get window body ret = some q →
-    ∀ d t, Arm64AnyLaunch.Fits (imgAt p h) (p.userLimit - window) p.userLimit d →
-      Arm64AnyLaunch.Loose (imgAt p h) (p.userLimit - window) p.userLimit d q t →
-      ∀ u v, Arm64Run.Steps p.pageSize t u → ¬BodyReturn p.pageSize body ret u v
-
 /-- **The returns check is sound**: for an image whose bytes it accepts with the word `w`, the
-checker accepts the certificate its bytes determine, the image has a call site, and, given
-`NoLaterReturn` (plan step 4, part c), every return from the body into the site, of every execution
-from the entry of every launch Linux admits for the image (`Arm64Process.Admitted`: provisioned or
-not, any vDSO bytes, stderr ready or not), returns `w`. -/
+checker accepts the certificate its bytes determine, the image has a call site, and every return
+from the body into the site, of every execution from the entry of every launch Linux admits for the
+image (`Arm64Process.Admitted`: provisioned or not, any vDSO bytes, stderr ready or not), returns
+`w`. -/
 theorem returnsCheck_sound {bytes : LEBytes} {w : Nat} (accepted : returnsCheck bytes = some w)
     {file : ByteArray} (agree : ∀ i, file.data[i]? = bytes.get i) :
     ∃ cert body ret, certificateOf bytes = some cert ∧ check bytes cert = true ∧
       callSite file = some (body, ret) ∧
-      (NoLaterReturn bytes cert.window body ret →
-        ∀ env : Arm64Process.Env, Arm64Process.Admitted file env → ∀ p q,
-          Arm64Run.Steps env.profile.pageSize (Arm64Process.initialState file env) p →
-          BodyReturn env.profile.pageSize body ret p q → returnWord q = w) := by
+      ∀ env : Arm64Process.Env, Arm64Process.Admitted file env → ∀ p q,
+        Arm64Run.Steps env.profile.pageSize (Arm64Process.initialState file env) p →
+        BodyReturn env.profile.pageSize body ret p q → returnWord q = w := by
   unfold returnsCheck at accepted
   split at accepted
   · next cert body ret derived site =>
@@ -530,7 +569,7 @@ theorem returnsCheck_sound {bytes : LEBytes} {w : Nat} (accepted : returnsCheck 
           · cases accepted
         · cases accepted
       refine ⟨cert, body, ret, derived, ok, (callSite_of_agree agree).trans site,
-        fun later env admitted p' q' reached returns => ?_⟩
+        fun env admitted p' q' reached returns => ?_⟩
       obtain ⟨hp, adm⟩ := admitted
       have hc := List.all_eq_true.mp ok env.profile hp
       split at hc
@@ -548,7 +587,11 @@ theorem returnsCheck_sound {bytes : LEBytes} {w : Nat} (accepted : returnsCheck 
         cases hr : returnsIn env.profile h bytes.get cert.window body ret with
         | none => simp [hr] at hw
         | some q =>
-          simp only [hr, Option.map_some, Option.some.injEq] at hw
+          simp only [hr] at hw
+          split at hw
+          case isFalse => cases hw
+          rename_i confine
+          simp only [Option.some.injEq] at hw
           subst hw
           unfold returnsIn at hr
           split at hr
@@ -559,9 +602,8 @@ theorem returnsCheck_sound {bytes : LEBytes} {w : Nat} (accepted : returnsCheck 
             rw [entry_eq agree hparse] at reached
             rcases follow_cover F outside hf _ hS p' q' reached returns with e | ⟨t', hS', hr'⟩
             · exact e
-            · have hq : returnsIn env.profile h bytes.get cert.window body ret = some q := by
-                unfold returnsIn; rw [hf]
-              exact absurd returns (later env.profile hp h hparse q hq _ t' F hS' p' q' hr')
+            · obtain ⟨-, run, hlo, hhi, -⟩ := returns
+              exact absurd ⟨hlo, hhi⟩ (Arm64Confine.confineCheck_sound confine (follow_code hf) hS' hr' run)
           · cases hr
       · cases hc
     · cases accepted
