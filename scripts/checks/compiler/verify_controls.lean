@@ -1,4 +1,5 @@
 import Concrete.Native.Receipt
+import Concrete.Native.Library
 import Concrete.CheckAnswer
 
 /-!
@@ -28,11 +29,18 @@ term, `Reproduce.check` for the reproduction, the inventory before either):
   emptied;
 * the inventory: an extra file;
 * both backends' publication with `lcb.exe` changed: refused, and no `verified llvm` line printed
-  for the backend checked before it.
+  for the backend checked before it;
+* the library snapshot (`snapshotControl`, in this process): a library file replaced after
+  `Library.snapshot` read it changes neither the manifest nor the environment imported from the
+  copy, while the same file imported in place shows the change.
 
 The rewritten receipts record the changed certificate, its recomputed digest, and the certificate
 file is its encoding, so only the targeted check fails. Each verification runs the kernel on the
-published terms: about a minute and 9 GB per backend on `answer.con`.
+published terms: on `answer.con` on `x86_64-linux`, about 40 s and a peak of 8.4 GB for one
+backend. On `aarch64-macos` (`CONCRETE_NATIVE_TARGET=aarch64-darwin`, CI runners with 7 GB) only
+the subset whose outcome depends on the target runs, with the controls that do not run the kernel:
+the LCB publication accepted, the substituted `lcb_body.s` refused by the kernel's assembly
+comparison, the extra file and the library snapshot. Every control runs on `x86_64-linux`.
 -/
 
 open System Concrete Concrete.Evidence Concrete.Certificate Concrete.CheckAnswer
@@ -179,6 +187,55 @@ def relocated (concrete root tree : FilePath) (verify : ByteArray) : Check Strin
     runOk "ln" #["-s", entry.path.toString, (packages / entry.fileName).toString] tree
   return (build / "bin" / "concrete").toString
 
+/-- `bytes` with every occurrence of `needle` replaced by `replacement`, of the same length. -/
+def replaceAll (bytes : ByteArray) (needle replacement : String) : Check ByteArray := do
+  let n := needle.toUTF8
+  let r := replacement.toUTF8
+  require (n.size == r.size && n.size > 0) "the replacement does not have the needle's length"
+  let mut out := bytes
+  let mut found := false
+  for i in List.range (bytes.size + 1 - n.size) do
+    if (List.range n.size).all fun j => bytes.get! (i + j) == n.get! j then
+      found := true
+      for j in List.range n.size do out := out.set! (i + j) (r.get! j)
+  require found s!"no occurrence of {needle}"
+  return out
+
+/-- The names of the constants of an imported environment, from their strings. -/
+def constantNames (env : Lean.Environment) : List String :=
+  env.constants.toList.map (·.1.toString)
+
+/-- **The library snapshot** (`Library.snapshot`, `Library.importSnapshot`): a one-module library
+`SnapshotProbe` (an axiom `snapshotOriginal`, compiled into `tree` with `lean`) is copied, and then
+its `.olean` in `tree` is replaced by one naming the axiom `snapshotMutated_`, as a concurrent
+rebuild could between the verifier's read and its import. The copy's manifest is the digest of the
+bytes before the change, and the environment imported from the copy declares `snapshotOriginal`.
+Importing from `tree` itself, as the verifier did before it copied its library, declares
+`snapshotMutated_`. -/
+def snapshotControl (work : FilePath) : Check Unit := do
+  let tree := work / "snapshot-library"
+  IO.FS.createDirAll tree
+  let source := tree / "SnapshotProbe.lean"
+  let olean := tree / "SnapshotProbe.olean"
+  IO.FS.writeFile source "prelude\naxiom snapshotOriginal : Prop\n"
+  runOk "lean" #["-R", tree.toString, "-o", olean.toString, source.toString] tree
+  let (_, digest) ← NativePolicy.readWithDigest olean false
+  let some hex := digest | fail "the probe's .olean has no digest"
+  let copy ← Native.Library.snapshot [tree] `SnapshotProbe
+  try
+    IO.FS.writeBinFile olean (← replaceAll (← IO.FS.readBinFile olean) "snapshotOriginal" "snapshotMutated_")
+    require (copy.manifest == s!"SnapshotProbe olean {hex}\n".toUTF8)
+      s!"the copy's manifest is not the digest of the bytes read: {String.fromUTF8! copy.manifest}"
+    let names := constantNames (← Native.Library.importSnapshot copy)
+    require (names.contains "snapshotOriginal" && !names.contains "snapshotMutated_")
+      s!"the environment imported from the copy is not the library read: {names}"
+    let inPlace := constantNames (← Native.Library.importSnapshot { copy with dir := tree })
+    require (inPlace.contains "snapshotMutated_")
+      s!"the library changed in place does not declare snapshotMutated_: {inPlace}"
+  finally
+    IO.FS.removeDirAll copy.dir
+  IO.println "ok   a library file replaced after the verifier copied it changes neither its identity nor its import"
+
 def main (args : List String) : IO UInt32 := do
   let [concrete, root, source, work] := args
     | throw (IO.userError "expected CONCRETE PROJECT-ROOT SOURCE WORK")
@@ -201,68 +258,77 @@ def main (args : List String) : IO UInt32 := do
     let lcb := work / "lcb"
     let llvm := work / "llvm"
     let both := work / "both"
-    accepted s "the LCB publication" ["lcb"] lcb
-    accepted s "the LLVM publication" ["llvm"] llvm
-    accepted s "both backends' publication" ["llvm", "lcb"] both
-    -- The kernel's term.
-    refused s "a tampered lcb.exe" "lcb" "the published executable does not have the receipt's executable digest"
-      (← changed lcb (work / "lcb-exe") "lcb.exe" flipLast)
-    refused s "a tampered llvm.exe" "llvm" "the published executable does not have the receipt's executable digest"
-      (← changed llvm (work / "llvm-exe") "llvm.exe" flipLast)
-    -- Another source: the same bytes at another path of the project.
-    let sourcePath := FilePath.mk source
-    let other := ((sourcePath.parent.map (· / s!"other-{sourcePath.fileName.getD source}")).getD
-      (FilePath.mk s!"other-{source}")).toString
-    IO.FS.writeBinFile (project / other) (← IO.FS.readBinFile (project / source))
-    refused s "the receipt verified for the same bytes at another path" "lcb"
-      "the receipt was recorded for another source" lcb (source := other)
-    -- Another source: other bytes at the same path, in a copy of the project.
-    let otherProject := work / "other-project"
-    IO.FS.createDirAll ((otherProject / source).parent.getD otherProject)
-    IO.FS.writeBinFile (otherProject / source) (appendNewline (← IO.FS.readBinFile (project / source)))
-    if ← (project / "Concrete.toml").pathExists then
-      IO.FS.writeBinFile (otherProject / "Concrete.toml") (← IO.FS.readBinFile (project / "Concrete.toml"))
-    refused s "the receipt verified for other bytes at the same path" "lcb"
-      "the receipt was recorded for another source" lcb (cwd := otherProject)
-    -- The body: the kernel assembles it on aarch64-macos only (`Replay.kernelBody`).
+    snapshotControl work
+    -- On aarch64-macos (7 GB runners, a peak of about 8.4 GB per `concrete verify`) only the subset
+    -- whose outcome depends on the target runs: the LCB publication, whose body the kernel assembles
+    -- there, the substituted body, and the inventory and library-snapshot controls, which do not run
+    -- the kernel. Every control runs on x86-64.
     let target := (← IO.getEnv "CONCRETE_NATIVE_TARGET").getD ""
+    let full := target != "aarch64-darwin"
+    accepted s "the LCB publication" ["lcb"] lcb
+    -- The body: the kernel assembles it on aarch64-macos only (`Replay.kernelBody`).
     let bodyReason := if target == "aarch64-darwin" then "the published lcb_body.s is not the kernel's assembly of the run"
       else "the published lcb_body.s does not have the receipt's body-assembly digest"
     refused s "a substituted lcb_body.s" "lcb" bodyReason
       (← changed lcb (work / "lcb-body") "lcb_body.s" appendNewline)
-    refused s "a substituted lcb_rt.s" "lcb" "the published lcb_rt.s does not have the receipt's runtime-assembly digest"
-      (← changed lcb (work / "lcb-rt") "lcb_rt.s" appendNewline)
-    refused s "a receipt whose profile is not production" "lcb"
-      "the receipt's profile is not the production profile" (← recertified lcb (work / "lcb-profile") wideSlots)
-    refused s "contradictory tool pins" "lcb"
-      "the receipt's tool pins are not one pin for each handoff role of the backend's plan, in order"
-      (← recertified lcb (work / "lcb-pins") contradictory)
-    -- The library: a relocated copy of the executable with the real library, then with one byte of a
-    -- docstring changed in `Concrete/Native/Verify.olean`.
-    let olean ← IO.FS.readBinFile (repo / ".lake" / "build" / "lib" / "lean" / "Concrete" / "Native" / "Verify.olean")
-    let same ← relocated concreteExe repo (work / "library-same") olean
-    accepted s "the LLVM publication verified from a relocated copy of the library" ["llvm"] llvm (exe := same)
-    let other ← relocated concreteExe repo (work / "library-other")
-      (← changeFirst olean "The width of a chunk of bytes handed to the kernel")
-    refused s "the receipt verified against another library" "llvm"
-      "the receipt was recorded with another library than the one the kernel imported" llvm (exe := other)
-    -- The reproduction.
-    let rt ← IO.FS.readBinFile (lcb / "lcb_rt.s")
-    refusedWith s "a wrong lowering whose digest the receipt records"
-      "lcb: the published lcb_rt.s is not the bytes the verifier derives for it"
-      (← relowered lcb (work / "lcb-lowering") (rt ++ "\n.text\n".toUTF8))
-    refusedWith s "one tool pin's digest changed in the LLVM receipt"
-      "llvm: the llvm receipt's tool pins are not the loaded policy's pins of the plan"
-      (← rerecorded llvm (work / "llvm-tool") "llvm" fun r => do
-        return { r with certificate := ← otherToolDigest r.certificate })
-    refusedWith s "an emptied runtime-premises.txt"
-      "llvm: the published runtime-premises.txt is not the runtime premise receipt"
-      (← changed llvm (work / "llvm-premises") "runtime-premises.txt" fun _ => .empty)
     -- The inventory: an extra file, refused before the kernel runs.
     let extra ← changed lcb (work / "lcb-extra") "lcb.receipt" id
     IO.FS.writeFile (extra / "extra.txt") "extra\n"
     refusedWith s "an extra file" s!"{extra} is not the published inventory of its receipts' backends" extra
-    -- Both backends: the LLVM backend, checked first, passes; the LCB executable does not.
-    refused s "both backends' publication with a tampered lcb.exe" "lcb"
-      "the published executable does not have the receipt's executable digest"
-      (← changed both (work / "both-exe") "lcb.exe" flipLast)
+    if full then
+      accepted s "the LLVM publication" ["llvm"] llvm
+      accepted s "both backends' publication" ["llvm", "lcb"] both
+      -- The kernel's term.
+      refused s "a tampered lcb.exe" "lcb" "the published executable does not have the receipt's executable digest"
+        (← changed lcb (work / "lcb-exe") "lcb.exe" flipLast)
+      refused s "a tampered llvm.exe" "llvm" "the published executable does not have the receipt's executable digest"
+        (← changed llvm (work / "llvm-exe") "llvm.exe" flipLast)
+      -- Another source: the same bytes at another path of the project.
+      let sourcePath := FilePath.mk source
+      let other := ((sourcePath.parent.map (· / s!"other-{sourcePath.fileName.getD source}")).getD
+        (FilePath.mk s!"other-{source}")).toString
+      IO.FS.writeBinFile (project / other) (← IO.FS.readBinFile (project / source))
+      refused s "the receipt verified for the same bytes at another path" "lcb"
+        "the receipt was recorded for another source" lcb (source := other)
+      -- Another source: other bytes at the same path, in a copy of the project.
+      let otherProject := work / "other-project"
+      IO.FS.createDirAll ((otherProject / source).parent.getD otherProject)
+      IO.FS.writeBinFile (otherProject / source) (appendNewline (← IO.FS.readBinFile (project / source)))
+      if ← (project / "Concrete.toml").pathExists then
+        IO.FS.writeBinFile (otherProject / "Concrete.toml") (← IO.FS.readBinFile (project / "Concrete.toml"))
+      refused s "the receipt verified for other bytes at the same path" "lcb"
+        "the receipt was recorded for another source" lcb (cwd := otherProject)
+      refused s "a substituted lcb_rt.s" "lcb" "the published lcb_rt.s does not have the receipt's runtime-assembly digest"
+        (← changed lcb (work / "lcb-rt") "lcb_rt.s" appendNewline)
+      refused s "a receipt whose profile is not production" "lcb"
+        "the receipt's profile is not the production profile" (← recertified lcb (work / "lcb-profile") wideSlots)
+      refused s "contradictory tool pins" "lcb"
+        "the receipt's tool pins are not one pin for each handoff role of the backend's plan, in order"
+        (← recertified lcb (work / "lcb-pins") contradictory)
+      -- The library: a relocated copy of the executable with the real library, then with one byte of a
+      -- docstring changed in `Concrete/Native/Verify.olean`.
+      let olean ← IO.FS.readBinFile (repo / ".lake" / "build" / "lib" / "lean" / "Concrete" / "Native" / "Verify.olean")
+      let same ← relocated concreteExe repo (work / "library-same") olean
+      accepted s "the LLVM publication verified from a relocated copy of the library" ["llvm"] llvm (exe := same)
+      let other ← relocated concreteExe repo (work / "library-other")
+        (← changeFirst olean "The width of a chunk of bytes handed to the kernel")
+      refused s "the receipt verified against another library" "llvm"
+        "the receipt was recorded with another library than the one the kernel imported" llvm (exe := other)
+      -- The reproduction.
+      let rt ← IO.FS.readBinFile (lcb / "lcb_rt.s")
+      refusedWith s "a wrong lowering whose digest the receipt records"
+        "lcb: the published lcb_rt.s is not the bytes the verifier derives for it"
+        (← relowered lcb (work / "lcb-lowering") (rt ++ "\n.text\n".toUTF8))
+      refusedWith s "one tool pin's digest changed in the LLVM receipt"
+        "llvm: the llvm receipt's tool pins are not the loaded policy's pins of the plan"
+        (← rerecorded llvm (work / "llvm-tool") "llvm" fun r => do
+          return { r with certificate := ← otherToolDigest r.certificate })
+      refusedWith s "an emptied runtime-premises.txt"
+        "llvm: the published runtime-premises.txt is not the runtime premise receipt"
+        (← changed llvm (work / "llvm-premises") "runtime-premises.txt" fun _ => .empty)
+      -- Both backends: the LLVM backend, checked first, passes; the LCB executable does not.
+      refused s "both backends' publication with a tampered lcb.exe" "lcb"
+        "the published executable does not have the receipt's executable digest"
+        (← changed both (work / "both-exe") "lcb.exe" flipLast)
+    else
+      IO.println "skip the controls that run on x86-64 only (aarch64-macos runs the subset above)"

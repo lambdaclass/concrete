@@ -11,9 +11,6 @@ environment `concrete build` records and `concrete verify` compares (`Native.Lib
 def permittedRuntimePrimitives : NameMap (List ExternEntry) :=
   ([
     (`IO.monoMsNow, "lean_io_mono_ms_now"), -- Time a kernel check in concrete verify.
-    (`Lean.updateEnvAttributes, "lean_update_env_attributes"), -- Reached from finalizeImport's extension loading; concrete verify imports with loadExts false.
-    (`Lean.getNumBuiltinAttributes, "lean_get_num_attributes"), -- Reached from finalizeImport's extension loading; concrete verify imports with loadExts false.
-    (Name.num `_private.Lean.Environment 0 ++ `Lean.runInitAttrs, "lean_run_init_attrs"), -- Reached from finalizeImport's extension loading only; concrete verify imports with loadExts false, so no [init] runs.
     (`Runtime.markPersistent, "lean_runtime_mark_persistent"), -- Mark the environment concrete verify imports persistent (finalizeImport).
     (`Lean.CompactedRegion.read, "lean_compacted_region_read"), -- Read an .olean module (the library manifest and concrete verify's import).
     (`Array.emptyWithCapacity, "lean_mk_empty_array_with_capacity"), -- Allocate an empty array with reserved capacity.
@@ -55,6 +52,7 @@ def permittedRuntimePrimitives : NameMap (List ExternEntry) :=
     (`IO.FS.Handle.read, "lean_io_prim_handle_read"), -- Read bytes from a filesystem handle.
     (`IO.FS.Handle.write, "lean_io_prim_handle_write"), -- Write bytes to a filesystem handle.
     (`IO.FS.createDir, "lean_io_create_dir"), -- Create a directory.
+    (`IO.FS.createTempDir, "lean_io_create_tempdir"), -- Create the private directory concrete verify copies its library into.
     (`IO.FS.realPath, "lean_io_realpath"), -- Resolve a filesystem path.
     (`IO.FS.removeDir, "lean_io_remove_dir"), -- Remove an empty directory.
     (`IO.FS.removeFile, "lean_io_remove_file"), -- Remove a filesystem entry.

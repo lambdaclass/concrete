@@ -1242,7 +1242,8 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
   echo "ok   pin-only manifest builds both backends with version 0.1"
   # concrete verify on that project's answer program: each publication as built is accepted by the
   # kernel, and each copy changed in exactly one place is refused by it, naming the changed check
-  # (verify_controls.lean). Each verification runs the kernel: about a minute and 9 GB.
+  # (verify_controls.lean). Each verification runs the kernel: about 40 s and 8.4 GB per backend on
+  # x86-64; on aarch64-macos (7 GB runners) the controls run their stated subset.
   verify_lean=scripts/checks/compiler/verify_controls.lean
   if bounded_tool -c bounded_answer_class -l "$pinned_dir/verify-controls.log" tests:verify-controls \
       bounded 3600 lake lean "$verify_lean" -- --run "$verify_lean" "$root/.lake/build/bin/concrete" \

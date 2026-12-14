@@ -38,8 +38,8 @@ from the producer's completeness, `Produce.lcbPublish_check`, `Produce.llvmRecei
 **The replay environment** (`environment`). The compiler digest is `Digest.sha` of the running
 executable's bytes, in the `compiler` domain, so a receipt names the exact executable that built
 it. The specification digest is `Digest.sha`, in the `spec` domain, of the library the kernel
-checks a replay in: the development CLI records the manifest of the `.olean` files `concrete verify`
-imports (`Native.Library.manifest`); the installed package, which has no such library and no
+checks a replay in: the development CLI records the manifest of the library files `concrete verify`
+copies and imports (`Native.Library.walk`); the installed package, which has no such library and no
 verifier, records its executable's bytes again (`Native.executableEnvironment`). The
 execution-trust list names the premises the CLI's own execution relies on (`executionTrust`).
 The receipt records no replay command: a `ReplayCommand` pins a native tool invocation

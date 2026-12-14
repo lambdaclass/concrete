@@ -16,17 +16,23 @@ receipt naming only the executable would not name what the kernel checked agains
   the toolchain's (`sysroot`). Nothing is taken from `LEAN_PATH`, and no process is started: the
   toolchain is `LEAN_SYSROOT`, or else the prefix of the `lean` executable the `PATH` names, found
   by reading directories.
-* **What it is** (`manifest`): every module of the import closure of `root`, the module the
-  verifier imports, in name order, with the SHA-256 of each `.olean` part the importer reads
-  (`.olean`, and `.olean.server` and `.olean.private` where present), one line each.
+* **What it is** (`walk`): every module of the import closure of `root`, the module the verifier
+  imports, in name order, with the SHA-256 of each file of the module the importer can read
+  (`parts`: `.olean`, `.olean.server`, `.olean.private`, `.ir.sig` and `.ir`, where present), one
+  line each. Each file is read once; its digest is of the bytes read.
 * **Its identity** (`environment`): `Receipt.environment` of the executable's bytes and the
   manifest, so a receipt's specification digest is the digest of the manifest of the library its
-  verifier imports. `concrete build` records it (`Main.lean`), and `concrete verify` computes it of
-  the files it then imports and hands it to the kernel term, which refuses a receipt that records
-  another (`Replay.IdentityChecks`).
+  verifier imports. `concrete build` records it of the library in place (`Main.lean`).
+* **The copy the kernel's environment is imported from** (`snapshot`, `importSnapshot`):
+  `concrete verify` copies every file of the manifest, as it reads and hashes it, into a fresh
+  directory only its user can open (`IO.FS.createTempDir`), and then imports from that directory
+  alone. The bytes the manifest names are the bytes imported: a library file replaced after it was
+  read changes neither the identity nor the environment (`scripts/checks/compiler/verify_controls.lean`,
+  the snapshot control). A module's imports are read from its copy, so the closure is the copies'
+  closure; the import's module set must be the manifest's (`importSnapshot`).
 
-That the manifest's files are the ones the importer then reads is the file-reading clause of
-`P_lean_runtime` (a file replaced between the two reads is not detected).
+That the importer reads the files of its search path, and that nothing but this process writes the
+snapshot directory, is the file-reading clause of `P_lean_runtime`.
 -/
 
 open System Lean
@@ -38,8 +44,10 @@ open NativePolicy
 /-- The module `concrete verify` imports: the term and everything it depends on. -/
 def root : Name := `Concrete.Native.Verify
 
-/-- The `.olean` parts the importer reads, by suffix of the module's `.olean` path. -/
-def parts : List String := ["", ".server", ".private"]
+/-- The files of a module the importer can read, by extension of the module's path
+(`readModuleDataPartsOfMod`, `readIRPartsOfMod` of `Lean.Environment`). The `.olean` is required;
+the others are read where present. -/
+def parts : List String := ["olean", "olean.server", "olean.private", "ir.sig", "ir"]
 
 /-- The toolchain's prefix: `LEAN_SYSROOT`, or else the prefix of the first `lean` executable on
 the `PATH` (its resolved path's grandparent). Read from the file system, with no process. -/
@@ -68,62 +76,116 @@ def searchPath : IO System.SearchPath := do
         if ← lib.isDir then packages := packages.push lib
   return [build / "lib" / "lean"] ++ packages.toList ++ [(← sysroot) / "lib" / "lean"]
 
-/-- Set the importer's search path to `searchPath`. -/
-def install : IO Unit := do
-  searchPathRef.set (← searchPath)
+/-- One module read from the search path `path`: each of its `parts` present, read once and hashed,
+and, when `into` is a directory, written there under the module's path. The manifest lines of the
+module, and the `.olean` its imports are to be read from (the copy when there is one). -/
+def readModule (path : Lean.SearchPath) (into : Option FilePath) (name : Name) :
+    IO (Array String × FilePath) := do
+  let some olean ← path.findWithExt "olean" name
+    | throw (IO.userError s!"unknown module {name}")
+  let mut lines := #[]
+  for part in parts do
+    let file := olean.withExtension part
+    if part == "olean" || (← file.pathExists) then
+      let (bytes, digest) ← readWithDigest file into.isSome
+      let some hex := digest | throw (IO.userError s!"{file} is outside SHA-256's domain")
+      if let some dir := into then
+        let copy := modToFilePath dir name part
+        if let some parent := copy.parent then IO.FS.createDirAll parent
+        IO.FS.writeBinFile copy bytes
+      lines := lines.push s!"{name} {part} {hex}\n"
+  return (lines, match into with
+    | some dir => modToFilePath dir name "olean"
+    | none => olean)
 
-/-- The import closure of `root` on the installed search path, in name order. Each module's header
-is read with `readModuleData`; its region stays mapped until the process exits (releasing it,
-`CompactedRegion.free`, is unsafe, which the trust ban excludes). -/
-def closure : IO (Array Name) := do
+/-- The number of tasks `walk` reads modules in. -/
+def readTasks : Nat := 4
+
+/-- **The manifest of a library** on the search path `path`: the import closure of `root`, each
+module read by `readModule` (copied into `into` when given), level by level, a level's modules in
+`readTasks` tasks; each module's imports are read from the file `readModule` names (with
+`readModuleData`, whose region stays mapped until the process exits: releasing it,
+`CompactedRegion.free`, is unsafe, which the trust ban excludes). The lines are in the module
+names' order, each module's in `parts` order; with them, the closure's modules in that order. -/
+def walk (path : Lean.SearchPath) (root : Name) (into : Option FilePath) : IO (Array Name × ByteArray) := do
   let mut seen : NameSet := {}
-  let mut pending : Array Name := #[root]
-  while h : pending.size > 0 do
-    let name := pending[pending.size - 1]
-    pending := pending.pop
-    if seen.contains name then continue
-    seen := seen.insert name
-    let (data, _) ← readModuleData (← findOLean name)
-    for i in data.imports do
-      unless seen.contains i.module do pending := pending.push i.module
-  return seen.toArray.qsort (·.toString < ·.toString)
+  let mut level : Array Name := #[root]
+  let mut modules : Array (Name × Array String) := #[]
+  while !level.isEmpty do
+    let fresh := level.foldl (init := (#[], seen)) fun (fresh, seen) name =>
+      if seen.contains name then (fresh, seen) else (fresh.push name, seen.insert name)
+    seen := fresh.2
+    let names := fresh.1
+    let share := (names.size + readTasks - 1) / readTasks
+    let tasks ← (List.range readTasks).mapM fun k =>
+      IO.asTask (prio := .dedicated) ((names.extract (k * share) ((k + 1) * share)).mapM
+        fun name => do return (name, ← readModule path into name))
+    let mut next := #[]
+    for task in tasks do
+      for (name, lines, olean) in ← IO.ofExcept task.get do
+        modules := modules.push (name, lines)
+        let (data, _) ← readModuleData olean
+        for i in data.imports do
+          unless seen.contains i.module do next := next.push i.module
+    level := next
+  let sorted := modules.qsort (·.1.toString < ·.1.toString)
+  let mut out := ""
+  for (_, lines) in sorted do
+    for line in lines do out := out ++ line
+  return (sorted.map (·.1), out.toUTF8)
 
-/-- The number of tasks `manifest` hashes files in. -/
-def hashTasks : Nat := 4
-
-/-- The manifest of the installed library: one line `MODULE PART SHA256` for each `.olean` part of
-each module of the closure, in order (`PART` is `olean`, `olean.server` or `olean.private`). The
-files are hashed in `hashTasks` tasks; the lines keep the closure's order. -/
-def manifest : IO ByteArray := do
-  let mut files : Array (Name × String × FilePath) := #[]
-  for name in ← closure do
-    let olean ← findOLean name
-    for part in parts do
-      let file : FilePath := olean.toString ++ part
-      if part.isEmpty || (← file.pathExists) then
-        files := files.push (name, s!"olean{part}", file)
-  let hashOne (entry : Name × String × FilePath) : IO String := do
-    let (name, part, file) := entry
-    let (_, digest) ← readWithDigest file false
-    let some hex := digest | throw (IO.userError s!"{file} is outside SHA-256's domain")
-    return s!"{name} {part} {hex}\n"
-  let share := (files.size + hashTasks - 1) / hashTasks
-  let tasks ← (List.range hashTasks).mapM fun k =>
-    IO.asTask (prio := .dedicated) ((files.extract (k * share) ((k + 1) * share)).mapM hashOne)
-  let mut lines := ""
-  for task in tasks do
-    for line in ← IO.ofExcept task.get do
-      lines := lines ++ line
-  return lines.toUTF8
-
-/-- The replay environment of the running executable and its library (`Receipt.environment` of
-the executable's bytes and `manifest`), with the importer's search path installed. -/
-def environment : ExceptT Refusal IO Evidence.Replay.Environment := do
-  let (exe, library) ← Driver.toolIO "read the concrete executable and its library" do
-    install
-    return (← IO.FS.readBinFile (← IO.appPath), ← manifest)
-  let some env := Receipt.environment exe library
+/-- The replay environment of the executable whose bytes are `exe` and of the library whose
+manifest is `manifest` (`Receipt.environment`). -/
+def identity (exe manifest : ByteArray) : ExceptT Refusal IO Evidence.Replay.Environment := do
+  let some env := Receipt.environment exe manifest
     | throw (Refusal.toolFailure "the concrete executable or its library is outside SHA-256's domain")
+  return env
+
+/-- The replay environment of the running executable and its library in place (`concrete build`). -/
+def environment : ExceptT Refusal IO Evidence.Replay.Environment := do
+  let (exe, manifest) ← Driver.toolIO "read the concrete executable and its library" do
+    return (← IO.FS.readBinFile (← IO.appPath), (← walk (← searchPath) root none).2)
+  identity exe manifest
+
+/-- A private copy of a library: the directory holding it, its root module, the closure's modules
+and its manifest (`walk`). -/
+structure Snapshot where
+  dir : FilePath
+  root : Name
+  modules : Array Name
+  manifest : ByteArray
+
+/-- Copy the import closure of `root` on `path` into a fresh directory only this user can open
+(`walk`). The directory is removed when the copy fails; otherwise the caller removes it. -/
+def snapshot (path : Lean.SearchPath) (root : Name := root) : IO Snapshot := do
+  let dir ← IO.FS.createTempDir
+  try
+    let (modules, manifest) ← walk path root (some dir)
+    return ⟨dir, root, modules, manifest⟩
+  catch e =>
+    IO.FS.removeDirAll dir
+    throw e
+
+/-- `finalizeImport` without loading environment extensions: no imported `[init]` declaration runs.
+Its own declaration, so that the process-start audit sees the literal `false` at the call
+(`scripts/checks/compiler/spawn-audit`, `mayLoadExtensions`). -/
+@[noinline] def finalizeWithoutExtensions (state : ImportState) (imports : Array Import) :
+    IO Environment :=
+  finalizeImport state imports {} (leakEnv := false) (loadExts := false)
+
+/-- Import the snapshot's root from the snapshot alone (its directory the only search path):
+`importModules` without plugins and without loading environment extensions, written out
+(`importModulesCore`, `finalizeImport`) so that no dynamic library loading is reachable from the
+verifier (the process-start audit, `scripts/checks/compiler/spawn-audit`). The imported modules
+must be the snapshot's. -/
+def importSnapshot (s : Snapshot) : IO Environment := do
+  searchPathRef.set [s.dir]
+  let imports := #[{ module := s.root : Import }]
+  let env ← withImporting do
+    let (_, state) ← (importModulesCore imports).run
+    finalizeWithoutExtensions state imports
+  unless env.header.moduleNames.qsort (·.toString < ·.toString) == s.modules do
+    throw (IO.userError "the imported modules are not the copied library's")
   return env
 
 end Concrete.Native.Library

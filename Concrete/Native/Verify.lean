@@ -6,8 +6,8 @@ import Concrete.Native.Receipt
 `concrete verify OUTPUT-DIRECTORY SOURCE.con` reads a published build and has the Lean kernel check,
 for each backend whose receipt the directory holds, the declaration `Verify.lcb p = true` or
 `Verify.llvm p = true`, where `p` is what it read (`LCBRead`, `LLVMRead`) given to the kernel as
-literals: every file's bytes as one natural number and a length (`Blob`), the source path, and the
-verifier's target. The kernel evaluates the term, and the verdict on the term is the kernel's.
+literals: every file's bytes as a list of chunks of at most `chunkWidth` bytes, each one natural
+number and a length (`Blob`, `Chunk`), the source path, and the verifier's target. The kernel evaluates the term, and the verdict on the term is the kernel's.
 What the compiled executable computed and the term takes as given is listed under "What acceptance
 establishes" below: the files' bytes, the native digests, and the environment's compiler and
 specification digests. The command is `Concrete.Native.VerifyCommand`; after the kernel accepts a
@@ -49,8 +49,8 @@ published objects, link inputs and image is compiled hashing (`P_lean_runtime` w
 `tests/slice0/answer.con` took 30 s and 5.5 GB), which a budget for every build cannot cover. That
 the environment's digests identify the library whose kernel checks the term is `P_replay_identity`:
 the compiler digest is `Digest.sha .compiler` of the verifier's executable and the specification
-digest is `Digest.sha .spec` of the manifest of the `.olean` files the verifier imports
-(`Native.Library`), both computed by compiled code, so a library refreshed without relinking, or an
+digest is `Digest.sha .spec` of the manifest of the library files the verifier copies and then
+imports from that copy (`Native.Library`), both computed by compiled code, so a library refreshed without relinking, or an
 executable rebuilt from other sources, records other digests than the build did.
 
 What the term does not re-derive: on `x86_64-linux` and `aarch64-linux`, `Replay.check` accepts the

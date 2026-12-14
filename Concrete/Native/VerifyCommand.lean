@@ -18,12 +18,15 @@ policy (`selectionPlans`), and then:
    longer receipt; `textBound` for the files the kernel or the comparison reads as bytes and
    `nativeBound` for objects and executables, incomplete beyond them). Every later check reads
    this snapshot, so it sees one state of the directory.
-2. **Identifies its library** (`Library.environment`): the executable's bytes and the manifest of
-   the `.olean` files it then imports (`Library.manifest`), the replay environment the kernel
-   term compares with the receipt's build identity.
+2. **Copies and identifies its library** (`Library.snapshot`, `Library.identity`): every file of
+   the import closure of `Library.root` the importer can read is read once, hashed and copied into
+   a fresh private directory; the manifest of those digests and the executable's bytes are the
+   replay environment the kernel term compares with the receipt's build identity. The environment
+   is imported from that directory alone (`Library.importSnapshot`), so the library the receipt is
+   compared with is the library the kernel checks in. The directory is removed at the end.
 3. **Has the kernel check, for each backend,** the declaration `Verify.lcb p = true` (or
    `Verify.llvm p = true`) for the read `p` given as literals, in the environment imported from
-   that library (`Library.root` and its imports), within `kernelBudget`. When the kernel refuses,
+   that copy (`Library.root` and its imports), within `kernelBudget`. When the kernel refuses,
    the compiled evaluation of `Verify.Refusal`, which follows the term's checks, names one the read
    fails; the name explains the refusal, the verdict is the kernel's.
 4. **Reproduces the publication, for each backend** (`Reproduce.run`, `Reproduce.check`): the
@@ -42,9 +45,16 @@ Outcomes: accepted (exit 0); refused, a publication the verifier read and a chec
 import that failed, or a declaration the kernel did not decide within its budget (a
 `Refusal.toolFailure`, exit 2).
 
-The native objects, the link inputs and the executable are given to the kernel by the verifier's
-digests (`Digest.sha`, compiled); every other published file is given as bytes and the kernel
-hashes it (`Concrete.Native.Verify`, header, for the kernel's hashing cost).
+What each layer reads. The kernel's term (`Verify.lcb`, `Verify.llvm`) is given the source, the
+root manifest, the executable's and the library's identity, the receipt, the certificate, the
+assembly or modules (`lcb_body.s`, `lcb_rt.ssa`, `lcb_rt.s`; `component.ll`, `launcher.ll`) as
+bytes it hashes, and the native objects, the link inputs and the executable as the verifier's
+digests (`Digest.sha`, compiled); `Concrete.Native.Verify`, header, gives the kernel's hashing
+cost. The trace (`<backend>.trace`), the link inventory (`<backend>.link.sha256`) and
+`runtime-premises.txt` are not given to the kernel: the reproduction compares them byte for byte
+with the files it derives (`Reproduce.check`), as it compares `lcb_rt.s` and, on Linux,
+`lcb_body.s`, in compiled code under `P_lean_compiler`. The command's verdict is the conjunction of
+both layers.
 -/
 
 open System Lean
@@ -126,16 +136,6 @@ def llvmExpr (p : LLVMRead) : Expr :=
 structure Cost where
   milliseconds : Nat
   heartbeats : Nat
-
-/-- Import the term's module from the library `Library.environment` identified (its search path
-installed): `importModules` without plugins and without loading environment extensions, written
-out (`importModulesCore`, `finalizeImport`) so that no dynamic library loading is reachable from
-the verifier (the process-start audit, `scripts/checks/compiler/spawn-audit`). -/
-def importEnvironment : IO Environment := do
-  let imports := #[{ module := Library.root : Import }]
-  withImporting do
-    let (_, s) ← (importModulesCore imports).run
-    finalizeImport s imports {} (leakEnv := false) (loadExts := false)
 
 /-- What the kernel did with a declaration: checked it, at a cost; refused it; or did not decide
 it within its limits. -/
@@ -295,6 +295,32 @@ def reproduce (policy : Policy) (dir : FilePath) (snapshot : Reproduce.Snapshot)
   | .ok trace =>
     return (Reproduce.check snapshot env selection backend plan trace).mapError (s!"{backend}: " ++ ·)
 
+/-- The checks of `verify` after the publication is read, with the executable's bytes `exe` and the
+copy `library` of its library. -/
+def checkWith (policy : Policy) (dir : FilePath) (selection : Selection) (plans : List (String × Plan))
+    (snapshot : Reproduce.Snapshot) (target : Backend.LCB.Target) (exe : ByteArray)
+    (library : Library.Snapshot) : ExceptT Refusal IO (Option String) := do
+  let env ← Library.identity exe library.manifest
+  let imported ← toolIO "import the compiler's library" (Library.importSnapshot library)
+  let ctx : Context := ⟨target, selection.input.path, Blob.of selection.input.source.data.toList,
+    selection.manifestBytes.map (Blob.of ·.data.toList),
+    Blob.of env.compiler.bytes.data.toList, Blob.of env.spec.bytes.data.toList, policy⟩
+  let mut lines := #[]
+  for (backend, plan) in plans do
+    match ← kernelVerify imported ctx snapshot backend with
+    | .error refused => return some refused
+    | .ok cost =>
+      match ← reproduce policy dir snapshot env selection backend plan with
+      | .error refused => return some refused
+      | .ok () =>
+        lines := lines.push (s!"verified {backend}: the kernel checked Concrete.Native.Verify.{backend} = true in " ++
+          s!"{cost.milliseconds} ms, {cost.heartbeats} heartbeats (budget {kernelBudget}); " ++
+          s!"the publication is the verifier's reproduction\n")
+  for line in lines do
+    writeOutput "stdout" IO.getStdout line
+  return none
+
+
 /-- `concrete verify DIR SOURCE` at `target` under `policy`: the refusal, if any. It writes the
 verdict lines only when every backend is accepted. -/
 def verify (dir source : FilePath) (target : Backend.LCB.Target) (policy : Policy) :
@@ -316,24 +342,10 @@ def verify (dir source : FilePath) (target : Backend.LCB.Target) (policy : Polic
   let snapshot ← match ← readSnapshot dir expected with
     | .error refused => return some refused
     | .ok snapshot => pure snapshot
-  let env ← Library.environment
-  let imported ← toolIO "import the compiler's library" importEnvironment
-  let ctx : Context := ⟨target, selection.input.path, Blob.of selection.input.source.data.toList,
-    selection.manifestBytes.map (Blob.of ·.data.toList),
-    Blob.of env.compiler.bytes.data.toList, Blob.of env.spec.bytes.data.toList, policy⟩
-  let mut lines := #[]
-  for (backend, plan) in plans do
-    match ← kernelVerify imported ctx snapshot backend with
-    | .error refused => return some refused
-    | .ok cost =>
-      match ← reproduce policy dir snapshot env selection backend plan with
-      | .error refused => return some refused
-      | .ok () =>
-        lines := lines.push (s!"verified {backend}: the kernel checked Concrete.Native.Verify.{backend} = true in " ++
-          s!"{cost.milliseconds} ms, {cost.heartbeats} heartbeats (budget {kernelBudget}); " ++
-          s!"the publication is the verifier's reproduction\n")
-  for line in lines do
-    writeOutput "stdout" IO.getStdout line
-  return none
+  let exe ← toolIO "read the concrete executable" do IO.FS.readBinFile (← IO.appPath)
+  let library ← toolIO "copy the compiler's library" do Library.snapshot (← Library.searchPath)
+  try checkWith policy dir selection plans snapshot target exe library
+  finally
+    discard (IO.FS.removeDirAll library.dir |>.toBaseIO)
 
 end Concrete.Native.VerifyCommand

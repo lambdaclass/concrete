@@ -85,11 +85,62 @@ private def checkForeign (allowlist : NameMap (List ExternEntry)) (name : Name)
   unless allowlist.find? name == some entries do
     throw s!"unlisted runtime primitive {name}: {entries.map (fun e => match e with | .standard _ s => s | _ => "unsupported")}"
 
+/-- `Lean.finalizeImport`, and the declaration it calls only when its `loadExts` argument is true
+(`if loadExts then env ← finalizePersistentExtensions env moduleData opts`, Lean v4.35.0,
+`src/lean/Lean/Environment.lean:2404`). That declaration runs the imported modules' `[init]`
+declarations (`runInitAttrs`) and reloads attributes (`updateEnvAttributes`). -/
+private def finalizeImport : Name := `Lean.finalizeImport
+private def finalizeExtensions : Name :=
+  Name.num `_private.Lean.Environment 0 ++ `Lean.finalizePersistentExtensions
+
+/-- The position of `loadExts` among `finalizeImport`'s compiled parameters (`s imports opts
+trustLevel leakEnv loadExts level isModule loadIRSig` and the `IO` world), checked against its IR
+(`checkFinalizeImport`). -/
+private def loadExtsIndex : Nat := 5
+
+/-- `finalizeImport`'s compiled declaration has ten parameters, `loadExts` an unboxed `Bool`. -/
+private def checkFinalizeImport (decls : NameMap IR.Decl) : Except String Unit := do
+  let some decl := decls.find? finalizeImport | return
+  let params := decl.params
+  unless params.size == 10 && (params[loadExtsIndex]?.map (·.ty) == some .uint8) do
+    throw "unexpected compiled shape of Lean.finalizeImport"
+
+/-- The variables a body binds to the literal `0` of type `u8`: `false`. -/
+private partial def falseVars : IR.FnBody → Array IR.VarId → Array IR.VarId
+  | .vdecl x .uint8 (.lit (.num 0)) b, acc => falseVars b (acc.push x)
+  | .jdecl _ _ v b, acc => falseVars b (falseVars v acc)
+  | .case _ _ _ alts, acc => alts.foldl (fun acc alt => falseVars alt.body acc) acc
+  | b, acc => if b.isTerminal then acc else falseVars b.body acc
+
+/-- Whether a body uses `finalizeImport` other than by a full application whose `loadExts` is a
+variable bound to the literal `false` (`falses`). -/
+private partial def mayLoadExtensions (falses : Array IR.VarId) : IR.FnBody → Bool
+  | .vdecl _ _ (.fap c ys) b =>
+    (c == finalizeImport && !(match ys[loadExtsIndex]? with
+      | some (.var x) => falses.contains x
+      | _ => false)) || mayLoadExtensions falses b
+  | .vdecl _ _ (.pap c _) b => c == finalizeImport || mayLoadExtensions falses b
+  | .jdecl _ _ v b => mayLoadExtensions falses v || mayLoadExtensions falses b
+  | .case _ _ _ alts => alts.any (mayLoadExtensions falses ·.body)
+  | b => !b.isTerminal && mayLoadExtensions falses b.body
+
+/-- The references the walk follows from a declaration: its IR references (`edges`), where
+`finalizeImport`'s reference to `finalizeExtensions` is followed only from a caller that may pass
+`loadExts` other than `false` (`mayLoadExtensions`), as an edge of that caller. -/
+private def walkEdges (env : Environment) (decl : IR.Decl) : Array Name :=
+  let targets := edges env decl
+  if decl.name == finalizeImport then targets.filter (· != finalizeExtensions)
+  else match decl with
+    | .fdecl (body := body) .. =>
+      if mayLoadExtensions (falseVars body #[]) body then targets.push finalizeExtensions else targets
+    | .extern .. => targets
+
 /-- Walk project bodies and only the referenced portion of the trusted sysroot archives.
 The latter contain Lean tools and runtime services outside the executable's own code. -/
 private def walk (env : Environment) (decls : NameMap IR.Decl) (worker : Name)
     (roots : Array Name) (allowlist := permittedRuntimePrimitives) (scanBodies := false) :
     Except String (NameSet × Bool) := do
+  checkFinalizeImport decls
   let mut pending := roots
   let mut seen : NameSet := {}
   let mut inventory : NameSet := {}
@@ -103,7 +154,7 @@ private def walk (env : Environment) (decls : NameMap IR.Decl) (worker : Name)
     if let some data := binding then
       checkForeign allowlist name data
       inventory := inventory.insert name
-    let targets := if scanBodies || binding.isNone then edges env decl else #[]
+    let targets := if scanBodies || binding.isNone then walkEdges env decl else #[]
     for target in targets ++ initTargets env name do
       if target == output && name != worker then
         throw s!"unauthorized process creation: {name} references {target}"
@@ -186,6 +237,15 @@ private def compileFixture (sysroot dir : FilePath) (name : Name) (body : String
   let arts := artifacts.insert name ⟨#[parts, irParts]⟩
   importModules #[{ module := name }] {} (level := .private) (arts := arts)
 
+/-- A program importing `Init` as `concrete verify` imports its library, with `loadExts` given. -/
+private def extensionLoading (loadExts : String) : String :=
+  s!"import Lean.Environment
+open Lean in
+def main : IO Unit := do
+  let imports := #[\{ module := `Init : Import }]
+  let (_, s) ← (importModulesCore imports).run
+  discard (finalizeImport s imports \{} (leakEnv := false) (loadExts := {loadExts}))"
+
 private def probeCases : Array (String × String × Name × String) := #[
   ("direct spawn", r#"@[noinline] def helper (cmd : String) : IO Unit :=
   discard (IO.Process.spawn { cmd })
@@ -246,7 +306,9 @@ end"#,
     r#"partial def worker (n : Nat) : IO Unit := if n == 0 then discard (IO.Process.spawn { cmd := "probe" }) else worker (n - 1)
 @[implemented_by worker] def stub (_ : Nat) : IO Unit := pure ()
 def main : IO Unit := stub 1"#,
-    `main, "unauthorized process creation: worker")]
+    `main, "unauthorized process creation: worker"),
+  ("import loading environment extensions", extensionLoading "true", `main,
+    "unlisted runtime primitive _private.Lean.Environment.0.Lean.runInitAttrs")]
 
 private def startupCases : Array (String × String) := #[
   ("initialize", r#"initialize probe : Unit ← discard (IO.Process.spawn { cmd := "probe" })"#),
@@ -318,6 +380,11 @@ private def checkProbe (sysroot dir : FilePath) (fixture : String × String × N
   else permittedRuntimePrimitives
   if label == "late extern fallback body" then
     discard <| IO.ofExcept (walk env graph Name.anonymous #[entry] allowlist)
+  if label == "import loading environment extensions" then
+    -- The same program with `loadExts := false` passes: only the flag differs.
+    let unloaded ← compileFixture sysroot dir `Probe (extensionLoading "false")
+    discard <| IO.ofExcept (walk unloaded (readGraph unloaded) Name.anonymous #[entry] allowlist (scanBodies := true))
+    IO.println "ok   audit control: the same import without extension loading passes"
   expectFailure label message (walk env graph Name.anonymous #[entry] allowlist (scanBodies := true))
 
 private def checkStartup (sysroot dir : FilePath) (fixture : String × String) : IO Unit := do
