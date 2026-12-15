@@ -300,7 +300,7 @@ theorem lowerInsts_rows {all rows : List Row} {bound : List Var} {scope : List P
         obtain ⟨seg, lowered⟩ := next contBytes contCovers (index + 2) _ (nb + 2)
         exact ⟨_, lowerInsts_residual here doneL doneR lowered⟩
 
-private abbrev memGraph (rows : List Row) (ret : Slice0.Atom) (last : Origin) : EarlyMemGraph slice :=
+abbrev memGraph (rows : List Row) (ret : Slice0.Atom) (last : Origin) : EarlyMemGraph slice :=
   ⟨⟨0⟩, #[memBlock rows ret last]⟩
 
 /-- The one block is an activation start, so its allocation plan carries nothing in. -/
