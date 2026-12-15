@@ -13,18 +13,19 @@ without its guards (`Produce.lcbRecord`), whose file the checked term refuses on
 accepts at it. A replay that decoded without the guard would accept the receipt past the bound,
 so each control fails.
 
-The receipts are recorded on the answer program's registered checked run at a production LCB
+The receipts are recorded on the answer program's registered checked run at the production LCB
 profile of `x86_64-linux`, the compatibility path, where replay assembles no body; that the
 guard-free term accepts each is `Produce.lcbRecord_checkWith`.
 
-* **Width** (numbers of at most ten LEB128 bytes): the recorded BIR slot bound, which the run reads
-  only as an upper bound on the frame (`Certificate.InstanceRunAt`), at `2 ^ 70 - 1` (ten bytes) and
-  `2 ^ 70` (eleven). The kernel evaluates the run, the record and the limits.
+* **Width** (numbers of at most ten LEB128 bytes): the claim's evidence version, at `2 ^ 70 - 1`
+  (ten bytes) and `2 ^ 70` (eleven), recorded by a registration that registers the claim at that
+  version (`versioned`): the production profile fixes every recorded resource bound, and a
+  project's budgets are at most `2 ^ 63 - 1`. The kernel evaluates the run, the record and the limits.
 * **Count** (at most `2 ^ 16` children per node): the execution-trust list the environment and the
   receipt carry, with `2 ^ 16` and `2 ^ 16 + 1` empty entries.
 * **Length** (at most 1 MiB of tree after the magic): a receipt whose one execution-trust entry pads
   its tree to exactly `2 ^ 20` bytes, and one whose entry is one byte longer.
-* **Depth** (at most 64 nested nodes): no receipt nests more than 21 nodes nor any refusal
+* **Depth** (at most 64 nested nodes): no receipt nests more than 22 nodes nor any refusal
   certificate more than 38 (`Records.receipt_depth`, `Records.refusalCertificate_depth`, read off
   the instances by the `Wire.Canonical.depth_le_*` lemmas), so the depth bound decides every record file
   as any bound of at least that depth does (`Records.within_receipt`, `Records.within_refusal`): it
@@ -65,51 +66,70 @@ private def build (trust : List String) : Replay.BuildInputs :=
   ⟨⟨ConcreteSpec.StageInterface.slice0, .checked, .x86_64Linux, Sanity.answerInput, none, .empty,
     ⟨fixture .compiler 1, fixture .spec 2, [], trust⟩, native⟩, .empty⟩
 
-/-- The production LCB profile on `x86_64-linux` recording the BIR slot bound `slots`. -/
-private def profile (slots : Nat) : ImageTheorem.Profile :=
-  ⟨.x86_64Linux, slots, Driver.productionImageStackBytes, Driver.productionSSAWork, []⟩
+/-- The production LCB profile on `x86_64-linux` (`ProductionProfile`), listing the invocations of
+the LCB plan's fixture pins (`lcbPins`). -/
+private def profile : ImageTheorem.Profile :=
+  ⟨.x86_64Linux, Driver.productionBIRSlots, Driver.productionImageStackBytes, Driver.productionSSAWork,
+   (lcbPins .x86_64Linux).map (·.invocation)⟩
 
-/-- What the producer without its guards records on the registered run at the profile recording
-`slots`, with the execution-trust list `trust`. -/
-private def recordOn (trust : List String) (slots : Nat) : Option Receipt :=
-  match Driver.selectClaim registry key ⟨Premises.RegistryLCBProfile (profile slots), rfl⟩ claim with
+/-- What the producer without its guards records on the run `registry` selects for `claim` at the
+production profile, with the execution-trust list `trust`. -/
+private def recordWith (registry : ClaimRegistry) (claim : Driver.ClaimId) (trust : List String) :
+    Option Receipt :=
+  match Driver.selectClaim registry key ⟨Premises.RegistryLCBProfile profile, rfl⟩ claim with
   | .ok sel =>
     match Driver.KernelEval.carriersSparse (sel.inst.passes sel.profile) .checked
         (Sanity.answerInput.stageSourceFor ConcreteSpec.StageInterface.slice0) with
-    | some (.ok c) => Produce.lcbRecord (build trust) claim (profile slots) [] c.bir c.output
+    | some (.ok c) =>
+      Produce.lcbRecord (build trust) claim profile (lcbPins .x86_64Linux) c.bir c.output (ssaFieldsOf (sel.inst.passes sel.profile) c)
     | _ => none
   | .error _ => none
+
+/-- What the producer without its guards records on the registered run, with the execution-trust
+list `trust`. -/
+private def recordOn (trust : List String) : Option Receipt := recordWith registry claim trust
 
 /-- The claim is in the library's record format. -/
 private theorem claim_format : claim.format = Records.format := by decide +kernel
 
-/-- **On a record of `recordOn` the checked term is exactly the record limits**: the guard-free
-term accepts it (`Produce.lcbRecord_checkWith`: the profile is of the verifier's target, the
-compatibility path, where replay assembles no body, at the project's SSA work limit), and the
-checked term is the limits and the guard-free term (`Replay.check_eq_within`). -/
-private theorem recordOn_check (trust : List String) (slots : Nat) :
-    (recordOn trust slots).map (fun r => Replay.checkWith Records.receiptFile.read registry
-        ⟨build trust, Records.receiptFile.encode r⟩) = (recordOn trust slots).map (fun _ => true) ∧
-      (recordOn trust slots).map (fun r => Replay.check registry ⟨build trust, Records.receiptFile.encode r⟩) =
-        (recordOn trust slots).map (fun r => Records.within (Records.receiptFile.encode r)) := by
-  have accepted : ∀ r, recordOn trust slots = some r →
+/-- **On a record of `recordWith` the checked term is exactly the record limits**, for a claim in
+the library's record format: the guard-free term accepts it (`Produce.lcbRecord_checkWith`: the
+profile is the production profile of the verifier's target, the compatibility path, where replay
+assembles no body, at the project's SSA work limit), and the checked term is the limits and the
+guard-free term (`Replay.check_eq_within`). -/
+private theorem recordWith_check (registry : ClaimRegistry) {claim : Driver.ClaimId}
+    (format : claim.format = Records.format) (trust : List String) :
+    (recordWith registry claim trust).map (fun r => Replay.checkWith Records.receiptFile.read registry
+        ⟨build trust, Records.receiptFile.encode r⟩) = (recordWith registry claim trust).map (fun _ => true) ∧
+      (recordWith registry claim trust).map (fun r => Replay.check registry ⟨build trust, Records.receiptFile.encode r⟩) =
+        (recordWith registry claim trust).map (fun r => Records.within (Records.receiptFile.encode r)) := by
+  have accepted : ∀ r, recordWith registry claim trust = some r →
       Replay.checkWith Records.receiptFile.read registry ⟨build trust, Records.receiptFile.encode r⟩ = true := by
     intro r recorded
-    unfold recordOn at recorded
+    unfold recordWith at recorded
     split at recorded
     · rename_i sel selected
       split at recorded
       · rename_i c sparse
-        rw [Produce.lcbRecord_checkWith (i := build trust) selected sparse rfl claim_format rfl rfl recorded]
+        rw [Produce.lcbRecord_checkWith (i := build trust) selected sparse rfl format rfl ⟨rfl, rfl, rfl, rfl⟩
+          recorded]
         rfl
       · cases recorded
     · cases recorded
-  cases recorded : recordOn trust slots with
+  cases recorded : recordWith registry claim trust with
   | none => exact ⟨rfl, rfl⟩
   | some r =>
     refine ⟨by simp [accepted r recorded], ?_⟩
     simp only [Option.map_some, Replay.check_eq_within]
     rw [accepted r recorded, Bool.and_true]
+
+/-- `recordWith_check` at the registered claim. -/
+private theorem recordOn_check (trust : List String) :
+    (recordOn trust).map (fun r => Replay.checkWith Records.receiptFile.read registry
+        ⟨build trust, Records.receiptFile.encode r⟩) = (recordOn trust).map (fun _ => true) ∧
+      (recordOn trust).map (fun r => Replay.check registry ⟨build trust, Records.receiptFile.encode r⟩) =
+        (recordOn trust).map (fun r => Records.within (Records.receiptFile.encode r)) :=
+  recordWith_check registry claim_format trust
 
 set_option maxRecDepth 100000
 
@@ -126,14 +146,15 @@ lengths, never evaluated. -/
 execution-trust list is, and puts the list in the receipt. -/
 private theorem lcbRecord_trust (trust : List String) (p : ImageTheorem.Profile)
     {slice : ConcreteSpec.StageInterface.Slice} {q : Interfaces.Profile}
-    (bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage slice) q) (output : Interfaces.LCBInput q) :
-    Produce.lcbRecord (build trust) claim p [] bir output =
-      (Produce.lcbRecord (build []) claim p [] bir output).map ({ · with executionTrust := trust }) := by
-  have same : Produce.lcbCertificate (build trust) claim p [] bir output =
-      Produce.lcbCertificate (build []) claim p [] bir output := rfl
+    (bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage slice) q) (output : Interfaces.LCBInput q)
+    (fields : SSAFields) :
+    Produce.lcbRecord (build trust) claim p (lcbPins .x86_64Linux) bir output fields =
+      (Produce.lcbRecord (build []) claim p (lcbPins .x86_64Linux) bir output fields).map ({ · with executionTrust := trust }) := by
+  have same : Produce.lcbCertificate (build trust) claim p (lcbPins .x86_64Linux) bir output fields =
+      Produce.lcbCertificate (build []) claim p (lcbPins .x86_64Linux) bir output fields := rfl
   unfold Produce.lcbRecord
   rw [same]
-  cases Produce.lcbCertificate (build []) claim p [] bir output with
+  cases Produce.lcbCertificate (build []) claim p (lcbPins .x86_64Linux) bir output fields with
   | none => rfl
   | some c =>
     show (Produce.receipt _ _ c) = (Produce.receipt _ _ c).map _
@@ -142,12 +163,12 @@ private theorem lcbRecord_trust (trust : List String) (p : ImageTheorem.Profile)
 
 /-- **The receipt recorded with execution-trust list `trust`** is the one recorded with none, with
 that list. -/
-private theorem recordOn_trust (trust : List String) (slots : Nat) :
-    recordOn trust slots = (recordOn [] slots).map ({ · with executionTrust := trust }) := by
-  unfold recordOn
+private theorem recordOn_trust (trust : List String) :
+    recordOn trust = (recordOn []).map ({ · with executionTrust := trust }) := by
+  unfold recordOn recordWith
   split
   · split
-    · exact lcbRecord_trust trust _ _ _
+    · exact lcbRecord_trust trust _ _ _ _
     · rfl
   · rfl
 
@@ -274,7 +295,7 @@ private theorem pad_fits (n : Nat) :
   simp [Wire.Tree.fits, Wire.Tree.fitsAll, limits, Codecs.recordLimits, zero, one]
 
 /-- The receipt recorded at the production profile with an empty execution-trust list. -/
-private def base : Option Receipt := recordOn [] Driver.productionBIRSlots
+private def base : Option Receipt := recordOn []
 
 open Wire.Canonical (toTree) in
 /-- The length of a receipt's tree with an empty execution-trust list. -/
@@ -304,18 +325,39 @@ private theorem base_spec : ∃ r, base = some r ∧
     simp only [Option.map_some, Option.some.injEq, Bool.and_eq_true, decide_eq_true_eq] at facts
     exact ⟨r, rfl, facts.1.1.1.1, facts.1.1.1.2, facts.1.1.2, facts.1.2, facts.2⟩
 
-/-! ## Width -/
+/-! ## Width
 
--- At ten LEB128 bytes the recorded BIR slot bound is within the limits and replay accepts the
+The production profile fixes every resource bound the certificate records (`ProductionProfile`),
+and a project's stack budget and SSA work limit are at most `2 ^ 63 - 1`, nine LEB128 bytes. The
+number the control widens is the claim's evidence version, which replay reads only as the
+registered claim's (`Driver.selectClaim`): a registration that records the checked LCB key's claim
+at evidence version `version` (`versioned`), on whose run the producer records the receipt. -/
+
+/-- The CLI's registration, recording the checked LCB key's claim at evidence version `version`. -/
+private def versioned (version : Nat) : ClaimRegistry :=
+  { registry with
+    claims := fun k => (registry.claims k).map fun e => { e with claim := { e.claim with evidenceVersion := version } } }
+
+/-- The registered claim at evidence version `version`. -/
+private def claimAt (version : Nat) : Driver.ClaimId := { claim with evidenceVersion := version }
+
+/-- What the producer without its guards records on the run of `versioned version`, with the
+execution-trust list `trust`. -/
+private abbrev recordAt (version : Nat) (trust : List String) : Option Receipt :=
+  recordWith (versioned version) (claimAt version) trust
+
+-- At ten LEB128 bytes the claim's evidence version is within the limits and replay accepts the
 -- receipt; at eleven the guard-free term still accepts it and replay refuses it.
-example : (recordOn ["fixture execution trust"] (2 ^ 70 - 1)).map (fun r => Replay.check registry
-      ⟨build ["fixture execution trust"], Records.receiptFile.encode r⟩) = some true ∧
-    (recordOn ["fixture execution trust"] (2 ^ 70)).map (fun r => Replay.checkWith Records.receiptFile.read
-      registry ⟨build ["fixture execution trust"], Records.receiptFile.encode r⟩) = some true ∧
-    (recordOn ["fixture execution trust"] (2 ^ 70)).map (fun r => Replay.check registry
+example : (recordAt (2 ^ 70 - 1) ["fixture execution trust"]).map (fun r => Replay.check
+      (versioned (2 ^ 70 - 1)) ⟨build ["fixture execution trust"], Records.receiptFile.encode r⟩) = some true ∧
+    (recordAt (2 ^ 70) ["fixture execution trust"]).map (fun r => Replay.checkWith Records.receiptFile.read
+      (versioned (2 ^ 70)) ⟨build ["fixture execution trust"], Records.receiptFile.encode r⟩) = some true ∧
+    (recordAt (2 ^ 70) ["fixture execution trust"]).map (fun r => Replay.check (versioned (2 ^ 70))
       ⟨build ["fixture execution trust"], Records.receiptFile.encode r⟩) = some false := by
-  obtain ⟨_, atBound⟩ := recordOn_check ["fixture execution trust"] (2 ^ 70 - 1)
-  obtain ⟨past, past'⟩ := recordOn_check ["fixture execution trust"] (2 ^ 70)
+  obtain ⟨_, atBound⟩ := recordWith_check (versioned (2 ^ 70 - 1)) (claim := claimAt (2 ^ 70 - 1))
+    claim_format ["fixture execution trust"]
+  obtain ⟨past, past'⟩ := recordWith_check (versioned (2 ^ 70)) (claim := claimAt (2 ^ 70)) claim_format
+    ["fixture execution trust"]
   rw [atBound, past, past']
   decide +kernel
 
@@ -323,17 +365,17 @@ example : (recordOn ["fixture execution trust"] (2 ^ 70 - 1)).map (fun r => Repl
 
 -- With `2 ^ 16` execution-trust entries the receipt is within the limits and replay accepts it;
 -- with `2 ^ 16 + 1` the guard-free term still accepts it and replay refuses it.
-example : (recordOn (empties (2 ^ 16)) Driver.productionBIRSlots).map (fun r => Replay.check registry
+example : (recordOn (empties (2 ^ 16))).map (fun r => Replay.check registry
       ⟨build (empties (2 ^ 16)), Records.receiptFile.encode r⟩) = some true ∧
-    (recordOn (empties (2 ^ 16 + 1)) Driver.productionBIRSlots).map (fun r => Replay.checkWith
+    (recordOn (empties (2 ^ 16 + 1))).map (fun r => Replay.checkWith
       Records.receiptFile.read registry ⟨build (empties (2 ^ 16 + 1)), Records.receiptFile.encode r⟩) =
       some true ∧
-    (recordOn (empties (2 ^ 16 + 1)) Driver.productionBIRSlots).map (fun r => Replay.check registry
+    (recordOn (empties (2 ^ 16 + 1))).map (fun r => Replay.check registry
       ⟨build (empties (2 ^ 16 + 1)), Records.receiptFile.encode r⟩) = some false := by
-  obtain ⟨_, atBound⟩ := recordOn_check (empties (2 ^ 16)) Driver.productionBIRSlots
-  obtain ⟨past, past'⟩ := recordOn_check (empties (2 ^ 16 + 1)) Driver.productionBIRSlots
+  obtain ⟨_, atBound⟩ := recordOn_check (empties (2 ^ 16))
+  obtain ⟨past, past'⟩ := recordOn_check (empties (2 ^ 16 + 1))
   obtain ⟨r, recorded, fit, short, -⟩ := base_spec
-  have recorded : recordOn [] Driver.productionBIRSlots = some r := recorded
+  have recorded : recordOn [] = some r := recorded
   have wide : (Wire.Codec.natBytes (2 ^ 16)).length = 3 ∧ (Wire.Codec.natBytes (2 ^ 16 + 1)).length = 3 := by
     decide +kernel
   simp only [baseLength] at short
@@ -352,21 +394,21 @@ example : (recordOn (empties (2 ^ 16)) Driver.productionBIRSlots).map (fun r => 
 
 -- The receipt whose tree is exactly 1 MiB (its file the magic and 1 MiB) is within the limits and
 -- replay accepts it; one byte longer, the guard-free term still accepts it and replay refuses it.
-example : (recordOn [pad padding] Driver.productionBIRSlots).map
+example : (recordOn [pad padding]).map
       (fun r => (Records.receiptFile.encode r).length) = some (Codecs.magic.length + 2 ^ 20) ∧
-    (recordOn [pad padding] Driver.productionBIRSlots).map (fun r => Replay.check registry
+    (recordOn [pad padding]).map (fun r => Replay.check registry
       ⟨build [pad padding], Records.receiptFile.encode r⟩) = some true ∧
-    (recordOn [pad (padding + 1)] Driver.productionBIRSlots).map
+    (recordOn [pad (padding + 1)]).map
       (fun r => (Records.receiptFile.encode r).length) = some (Codecs.magic.length + 2 ^ 20 + 1) ∧
-    (recordOn [pad (padding + 1)] Driver.productionBIRSlots).map (fun r => Replay.checkWith
+    (recordOn [pad (padding + 1)]).map (fun r => Replay.checkWith
       Records.receiptFile.read registry ⟨build [pad (padding + 1)], Records.receiptFile.encode r⟩) =
       some true ∧
-    (recordOn [pad (padding + 1)] Driver.productionBIRSlots).map (fun r => Replay.check registry
+    (recordOn [pad (padding + 1)]).map (fun r => Replay.check registry
       ⟨build [pad (padding + 1)], Records.receiptFile.encode r⟩) = some false := by
-  obtain ⟨_, atBound⟩ := recordOn_check [pad padding] Driver.productionBIRSlots
-  obtain ⟨past, past'⟩ := recordOn_check [pad (padding + 1)] Driver.productionBIRSlots
+  obtain ⟨_, atBound⟩ := recordOn_check [pad padding]
+  obtain ⟨past, past'⟩ := recordOn_check [pad (padding + 1)]
   obtain ⟨r, recorded, fit, short, padded, wide, wide'⟩ := base_spec
-  have recorded : recordOn [] Driver.productionBIRSlots = some r := recorded
+  have recorded : recordOn [] = some r := recorded
   have at_length := encode_trust r [pad padding]
   have past_length := encode_trust r [pad (padding + 1)]
   rw [pad_length] at at_length past_length
@@ -391,7 +433,7 @@ example : (recordOn [pad padding] Driver.productionBIRSlots).map
 
 /-! ## Depth
 
-No receipt nests more than 21 nodes nor any refusal certificate more than 38
+No receipt nests more than 22 nodes nor any refusal certificate more than 38
 (`Records.receipt_depth`, `Records.refusalCertificate_depth`), so the depth bound refuses no
 record a guard-free term accepts (`Records.within_receipt`, `Records.within_refusal`), the
 produced receipts above among them. It bounds the decoder's work on hostile input, and every term

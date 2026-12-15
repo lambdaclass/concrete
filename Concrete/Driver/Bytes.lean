@@ -55,8 +55,10 @@ structure BuildBytes where
   manifest : Option ByteArray
   source : ByteArray
 
-/-- What loading the bytes gives: the manifest's resolution and the loaded input. -/
+/-- What loading the bytes gives: the manifest's bytes as read (`none` when absent), their
+resolution and the loaded input. -/
 structure Loaded where
+  manifest : Option ByteArray
   resolution : Project.Resolution
   input : Stages.Input
 
@@ -98,7 +100,7 @@ def BuildBytes.loadVia {m : Type → Type} [Monad m] {ρ : Type} (argument : Byt
   let resolution ← ExceptT.mk (pure ((Project.resolve manifest).mapError Refusal.manifest))
   let source ← readSource place
   let input ← ExceptT.mk (pure (Stages.Input.ofPath path source))
-  return ⟨resolution, input⟩
+  return ⟨manifest, resolution, input⟩
 
 /-- The CLI's loading of bytes already read: admission of the argument's bytes, the manifest's
 resolution, then the file's bytes as the project's only file. `loadVia_reads` shows it is the
@@ -112,7 +114,7 @@ def BuildBytes.load (bytes : BuildBytes) : Except Refusal Loaded :=
     | .ok resolution =>
       match Stages.Input.ofPath path bytes.source with
       | .error e => .error e
-      | .ok input => .ok ⟨resolution, input⟩
+      | .ok input => .ok ⟨bytes.manifest, resolution, input⟩
 
 /-- The run of the registered chain of `backend` on `route` from the bytes, at the production
 profile on `target` whose SSA work limit the manifest selects, with the CLI's refusals. -/

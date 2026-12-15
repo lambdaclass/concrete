@@ -4,10 +4,21 @@ open Lean
 
 namespace ConcreteAudit
 
+/-- The primitives only the development CLI (`Main`) reaches: `concrete verify`'s
+(`Concrete.Native.VerifyCommand`) and its library's (`Concrete.Native.Library`, whose manifest
+`concrete build` also records). The installed package has neither, so it is not permitted them. -/
+def verifyPrimitives : List Name :=
+  [`IO.monoMsNow, `Runtime.markPersistent, `Lean.CompactedRegion.read, `IO.FS.createTempDir]
+
 /-- Exact foreign bindings in the audited project code and its runtime references.
-The installed CLI also uses IO.appPath to locate its policy. -/
+Both CLIs read IO.appPath: the executable's bytes are the compiler digest of the replay
+environment `concrete build` records and `concrete verify` compares (`Native.Library`,
+`Native.executableEnvironment`), and the installed CLI also locates its policy from it. -/
 def permittedRuntimePrimitives : NameMap (List ExternEntry) :=
   ([
+    (`IO.monoMsNow, "lean_io_mono_ms_now"), -- Time a kernel check in concrete verify.
+    (`Runtime.markPersistent, "lean_runtime_mark_persistent"), -- Mark the environment concrete verify imports persistent (finalizeImport).
+    (`Lean.CompactedRegion.read, "lean_compacted_region_read"), -- Read an .olean module (the library manifest and concrete verify's import).
     (`Array.emptyWithCapacity, "lean_mk_empty_array_with_capacity"), -- Allocate an empty array with reserved capacity.
     (`Array.get!Internal, "lean_array_get"), -- Read an array element or report a bounds error.
     (`Array.get!InternalBorrowed, "lean_array_get_borrowed"), -- Borrow an indexed element or report a bounds error.
@@ -47,6 +58,7 @@ def permittedRuntimePrimitives : NameMap (List ExternEntry) :=
     (`IO.FS.Handle.read, "lean_io_prim_handle_read"), -- Read bytes from a filesystem handle.
     (`IO.FS.Handle.write, "lean_io_prim_handle_write"), -- Write bytes to a filesystem handle.
     (`IO.FS.createDir, "lean_io_create_dir"), -- Create a directory.
+    (`IO.FS.createTempDir, "lean_io_create_tempdir"), -- Create the private directory concrete verify copies its library into.
     (`IO.FS.realPath, "lean_io_realpath"), -- Resolve a filesystem path.
     (`IO.FS.removeDir, "lean_io_remove_dir"), -- Remove an empty directory.
     (`IO.FS.removeFile, "lean_io_remove_file"), -- Remove a filesystem entry.
@@ -55,7 +67,7 @@ def permittedRuntimePrimitives : NameMap (List ExternEntry) :=
     (`IO.Process.Child.wait, "lean_io_process_child_wait"), -- Wait for a spawned child and read its exit status.
     (`IO.Process.getPID, "lean_io_process_get_pid"), -- Read the current process ID for staging names.
     (`IO.Process.spawn, "lean_io_process_spawn"), -- Start the child job through AuthorizedJob.start.
-    (`IO.appPath, "lean_io_app_path"), -- Read the running executable path.
+    (`IO.appPath, "lean_io_app_path"), -- Read the running executable path (its bytes are the replay identity).
     (`IO.getEnv, "lean_io_getenv"), -- Read an inherited environment variable.
     (`IO.getStderr, "lean_get_stderr"), -- Obtain the standard error stream.
     (`IO.getStdout, "lean_get_stdout"), -- Obtain the standard output stream.

@@ -447,8 +447,11 @@ def notCovered : List Gap := [
   ⟨"valid programs never refused, most primary spans", "that a valid program is never refused (it may stop at the " ++
     "digit limit or a backend limit), and the primary span of every refusal rule but the two of " ++
     "`unsupported_refusal_primary`", "R-0759"⟩,
-  ⟨"offline kernel replay of a build", "offline replay of a build in the kernel (`concrete verify`); builds " ++
-    "record no receipt", "ISS-0160, R-0743 7d.4"⟩
+  ⟨"kernel re-derivation of every build output", "`concrete build` publishes a receipt and a pre-link " ++
+    "certificate per backend (`Native.receiptRecords`) and `concrete verify` has the kernel check their replay " ++
+    "(`Native.Verify.lcb_check`, `Native.Verify.llvm_check`), but the kernel does not re-derive `lcb_rt.s` or, on " ++
+    "Linux, `lcb_body.s` (the reproduction compares them in code the Lean compiler built) and takes the native " ++
+    "object, link-input and executable digests from compiled hashing", "ISS-0160, R-0743 7d.4"⟩
 ]
 
 /-- An audit finding's standing after the coordinator's confirmation. -/
@@ -474,8 +477,10 @@ def audit : String := "2026-12-11 red-team audit (agy), confirmed independently"
 
 def openIssues : List Finding := [
   ⟨"B2", .confirmed, "no theorem binds the published `lcb.exe` or `llvm.exe` to the specification (open closure work)"⟩,
-  ⟨"B3", .confirmed, "no receipt is published; replay `check` accepts contradictory tool pins (its soundness " ++
-    "theorem is then vacuous) and does not pin `maxBIRSlots` to the production value"⟩,
+  ⟨"B3", .hardening, "receipts are now published (`Native.receiptRecords`); replay `check` requires the production " ++
+    "profile (`Certificate.ProductionProfile`: the production `maxBIRSlots` and image-stack bound, and the pins' " ++
+    "invocations as the profile's tools, one per handoff role), so the first conjunct of `ToolPinsMatch` holds; that " ++
+    "each pin resolves to a binary with its digest stays a hypothesis of `Replay.sound` (a native-handoff premise)"⟩,
   ⟨"B4", .hardening, "`native_trace_check.lean` binds the roots to the given source and the files on disk to the " ++
     "inventory, but accepts a tool output replaced together with its digest in both the inventory and the trace"⟩,
   ⟨"B6", .hardening, "`concrete build` refuses sources past 8,192 tokens or delimiter nesting 256 before the parser " ++

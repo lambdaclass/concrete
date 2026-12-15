@@ -87,10 +87,13 @@ example : (Canonical.codec (Digest .bir)).read (Canonical.encode (List.replicate
   decide +kernel
 
 -- An obligation index outside the fixed obligations (the reader's `getD` fallback would read it as
--- `.refusal`, index 7) is refused: index 8 re-encodes as 7.
-example : (Canonical.codec Obligation).read (Canonical.encode (Sum.inl 8 : Nat ⊕ ExternalPremise)) = none ∧
+-- `.refusal`, index 7) is refused: index 9 re-encodes as 7. Index 8, the last fixed one, is the SSA
+-- passes (added in a format `6`, kept in format `7`).
+example : (Canonical.codec Obligation).read (Canonical.encode (Sum.inl 9 : Nat ⊕ ExternalPremise)) = none ∧
     (Canonical.codec Obligation).read (Canonical.encode (Sum.inl 7 : Nat ⊕ ExternalPremise)) =
-      some .refusal := by decide +kernel
+      some .refusal ∧
+    (Canonical.codec Obligation).read (Canonical.encode (Sum.inl 8 : Nat ⊕ ExternalPremise)) =
+      some .ssaPasses := by decide +kernel
 
 -- A path refusal whose location has its offset past its stop is refused.
 example : (Canonical.codec (ConcreteSpec.Core.SourcePath.Location 4)).read
@@ -98,13 +101,13 @@ example : (Canonical.codec (ConcreteSpec.Core.SourcePath.Location 4)).read
 
 /-! ## Format `4`'s manifest values and schema refusals
 
-Format `4` (`Records.format` before `5`) wrote a manifest value as an integer, a string, or the
+Format `4` (`Records.format` before `5` and `6`) wrote a manifest value as an integer, a string, or the
 index of a kind in `[float, boolean, offsetDateTime, localDateTime, localDate, localTime, array,
 inlineTable]` (a boolean without its value), and a schema refusal as an unknown item or a value
-refusal of the pin, the SSA work limit or `max-stack-bytes` (no clause-value refusal). Format `5`'s
+refusal of the pin, the SSA work limit or `max-stack-bytes` (no clause-value refusal). Format `6`'s
 decoder refuses format `4`'s encoding of a boolean value and of a `max-stack-bytes` float refusal,
 and decodes its own encodings of the same values; format `4`'s refusal encoding differs from format
-`5`'s. A record of format `4` is refused by its number too (`ConcreteChecks.Evidence.ReplayRefusal`). -/
+`6`'s. A record of format `4` is refused by its number too (`ConcreteChecks.Evidence.ReplayRefusal`). -/
 
 open ConcreteSpec.Project.Manifest in
 /-- Format `4`'s layout of a manifest value. -/

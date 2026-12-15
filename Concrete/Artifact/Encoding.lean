@@ -57,6 +57,9 @@ inductive PayloadRole where
   /-- The exact bytes of a project's root `Concrete.toml`, recorded in a certificate's build
   identity (`Concrete.Driver.Project.ManifestIdentity`). -/
   | manifest
+  /-- The canonical encoding of an SSA carrier, named by a Slice 1 SSA-pass payload
+  (`Concrete.Driver.Slice1.SSAPassPayload`). -/
+  | ssa
   /-- Evidence payloads with no role above, one role per evidence digest domain
   (`Concrete.Evidence.DigestDomain.role`, injective): object files, link inputs, executable
   notes, refusal certificates, kernel evidence and receipts. -/
@@ -78,6 +81,7 @@ def PayloadRole.label : PayloadRole → String
   | .executable => "executable"
   | .certificate => "certificate"
   | .manifest => "manifest"
+  | .ssa => "ssa"
   | .objectFile => "object-file"
   | .linkInput => "link-input"
   | .executableNote => "executable-note"
@@ -87,8 +91,8 @@ def PayloadRole.label : PayloadRole → String
 
 def PayloadRole.all : List PayloadRole :=
   [.source, .compiler, .spec, .bir, .llvmModule, .lcbSource, .lcbJob, .assembly,
-   .runtime, .siteTable, .tool, .executable, .certificate, .manifest, .objectFile, .linkInput,
-   .executableNote, .refusalCertificate, .evidence, .receipt]
+   .runtime, .siteTable, .tool, .executable, .certificate, .manifest, .ssa, .objectFile,
+   .linkInput, .executableNote, .refusalCertificate, .evidence, .receipt]
 
 theorem PayloadRole.mem_all (role : PayloadRole) : role ∈ all := by
   cases role <;> decide

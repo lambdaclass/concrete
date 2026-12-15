@@ -720,7 +720,8 @@ section CliSelection
 open Concrete.Driver Concrete.Backend System
 
 /-- The CLI's selection, restated whole: the CLI's loading (`cliLoad`: `SOURCE`'s UTF-8 bytes and
-the gate's three reads), then, from what it returns, the caller's observation of the loaded input
+the gate's three reads), then, from what it returns, the manifest bytes it read (recorded in the
+selection for the receipt), the caller's observation of the loaded input
 (`onLoad`, whose result the selection does not use), the SSA work limit and policy stack budget of
 its resolution, the source limits (`sourceLimitRefusal`) on the loaded input's stage source, the
 source phase of the first requested backend at that backend's source profile on that stage
@@ -734,6 +735,7 @@ def cliSelect (source : FilePath) (backend : Option Interfaces.BackendKind)
     ExceptT Refusal IO Selection := do
   let loaded ← BuildBytes.loadVia source.toString.toUTF8 (cliLocate source) cliReadManifest
     cliReadSource
+  let manifestBytes := loaded.manifest
   let resolution := loaded.resolution
   let input := loaded.input
   onLoad input
@@ -763,8 +765,8 @@ def cliSelect (source : FilePath) (backend : Option Interfaces.BackendKind)
     let sel ← selectAt .llvm ⟨productionProfile .llvm target ssaWork, rfl⟩
     some <$> liftExcept (sel.finish admitted)
   if let some refusal := stackPolicyRefusal resolution.settings first then throw refusal
-  return ⟨resolution.version, target, ssaWork, policyMaxStackBytes, llvm, lcb,
-    input, resolution.identity⟩
+  return ⟨.checked, resolution.version, target, ssaWork, policyMaxStackBytes, llvm, lcb,
+    input, resolution.identity, manifestBytes⟩
 
 end CliSelection
 
@@ -2618,6 +2620,7 @@ def secondLoadSelect (source : FilePath) (backend : Option Interfaces.BackendKin
     BuildBytes.cliReadManifest BuildBytes.cliReadSource
   let loaded ← BuildBytes.loadVia source.toString.toUTF8 (BuildBytes.cliLocate source)
     BuildBytes.cliReadManifest answer99Read
+  let manifestBytes := first.manifest
   let resolution := first.resolution
   let input := loaded.input
   onLoad input
@@ -2647,8 +2650,8 @@ def secondLoadSelect (source : FilePath) (backend : Option Interfaces.BackendKin
     let sel ← selectAt .llvm ⟨productionProfile .llvm target ssaWork, rfl⟩
     some <$> liftExcept (sel.finish admitted)
   if let some refusal := stackPolicyRefusal resolution.settings firstBackend then throw refusal
-  return ⟨resolution.version, target, ssaWork, policyMaxStackBytes, llvm, lcb,
-    input, resolution.identity⟩
+  return ⟨.checked, resolution.version, target, ssaWork, policyMaxStackBytes, llvm, lcb,
+    input, resolution.identity, manifestBytes⟩
 
 /-- `selectBuild` whose LLVM request loads again, through `loadVia` with the `return 99` source
 read, and runs the source phase on that input (agy's branched probe); the LCB branch is the
@@ -2662,6 +2665,7 @@ def branchLoadSelect (source : FilePath) (backend : Option Interfaces.BackendKin
     else
       BuildBytes.loadVia source.toString.toUTF8 (BuildBytes.cliLocate source)
         BuildBytes.cliReadManifest BuildBytes.cliReadSource
+  let manifestBytes := loaded.manifest
   let resolution := loaded.resolution
   let input := loaded.input
   onLoad input
@@ -2691,8 +2695,8 @@ def branchLoadSelect (source : FilePath) (backend : Option Interfaces.BackendKin
     let sel ← selectAt .llvm ⟨productionProfile .llvm target ssaWork, rfl⟩
     some <$> liftExcept (sel.finish admitted)
   if let some refusal := stackPolicyRefusal resolution.settings first then throw refusal
-  return ⟨resolution.version, target, ssaWork, policyMaxStackBytes, llvm, lcb,
-    input, resolution.identity⟩
+  return ⟨.checked, resolution.version, target, ssaWork, policyMaxStackBytes, llvm, lcb,
+    input, resolution.identity, manifestBytes⟩
 
 end SecondLoad
 
