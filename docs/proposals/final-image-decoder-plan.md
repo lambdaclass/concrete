@@ -740,7 +740,7 @@ image with the `trap` files (`.transfer`); the first verified without the LCB fi
 **Not done here.** Part B fills `Transfer` from an equivalence proof and verifies it; until then
 `verify` refuses every transfer (`.transfer`), and no producer writes one.
 
-**Tracked follow-up (ISS-XXXX, number to be allocated).** From the round 3 review, none of them an
+**Tracked follow-up (ISS-0186).** From the round 3 review, none of them an
 input the verifier wrongly accepts:
 - the controls' inventories are one line each, rendered by the publication's own line function
   (`inventoryFor`), not the inventory of a real build: run a build, then `verify-image` on its
