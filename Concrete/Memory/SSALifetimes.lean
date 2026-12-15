@@ -75,4 +75,38 @@ def check {profile : Profile} (memory : Memory lang profile) : Bool :=
       block.body.flatMap fun op => needsLive op.instruction
     roots.eraseDups.all (checkRoot graph)
 
+private theorem bodyChecks_opened {ι : Type} (origin : ι → Origin) (root : ι → PlaceId)
+    (inst : ι → MemoryInst lang) (needs : ∀ x, needsLive (inst x) = [root x]) (target : PlaceId) :
+    ∀ (xs : List ι) (live : Bool), bodyChecks target (xs.flatMap fun x =>
+      [⟨origin x, .beginLifetime (root x)⟩, ⟨origin x, inst x⟩]) live = true
+  | [], _ => rfl
+  | x :: rest, live => by
+    have keeps (fact : Bool) : afterInstruction target fact (inst x) = fact := by
+      have here := needs x
+      cases h : inst x <;> rw [h] at here <;> first | rfl | cases here
+    simp only [List.flatMap_cons, List.cons_append, List.nil_append, bodyChecks,
+      bodyChecks_opened origin root inst needs target rest, needs, Bool.and_true]
+    by_cases same : root x = target
+    · simp [needsLive, afterInstruction, same]
+    · simp [needsLive, afterInstruction, Ne.symm same]
+
+/-- A one-block program whose every write directly follows its root's lifetime start passes. -/
+theorem check_opened {profile : Profile} {memory : Memory lang profile} {fn : FnId}
+    {locals : LocalTypes Ty} {block : MemoryBlock lang}
+    (single : memory.functions = [(fn, locals, ⟨block.id, #[block]⟩)])
+    (noSuccessors : block.ending.successors = [])
+    {ι : Type} {xs : List ι} (origin : ι → Origin) (root : ι → PlaceId)
+    (inst : ι → MemoryInst lang) (needs : ∀ x, needsLive (inst x) = [root x])
+    (body : block.body = xs.flatMap fun x =>
+      [⟨origin x, .beginLifetime (root x)⟩, ⟨origin x, inst x⟩]) :
+    check memory = true := by
+  have reach (target : PlaceId) :
+      checkRoot (⟨block.id, #[block]⟩ : MemoryGraph lang) target = true := by
+    have visited : reached (⟨block.id, #[block]⟩ : MemoryGraph lang) target = [(block.id, false)] := by
+      simp [reached, arrivals, visit, nextArrivals, noSuccessors]
+    simp only [checkRoot, visited, List.all_cons, List.all_nil, Bool.and_true]
+    simp [body, bodyChecks_opened origin root inst needs target]
+  simp only [check, single, List.all_cons, List.all_nil, Bool.and_true, List.all_eq_true]
+  exact fun target _ => reach target
+
 end Concrete.Memory.SSALifetimes

@@ -56,6 +56,8 @@ import Concrete.Memory.SSARenamingCheck.Program
 import Concrete.CFG
 import Concrete.Memory.Lowering
 import Concrete.Memory.Lifetimes
+import Concrete.Memory.Slice0Shape
+import Concrete.Memory.Slice0SSA
 import Concrete.Memory.RunLemmas
 import Concrete.Memory.Refinement
 import Concrete.Memory.Controls
