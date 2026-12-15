@@ -1,5 +1,4 @@
 import Concrete.Backend.Runtime
-import Std.Data.String.ToNat
 
 /-!
 # The rendered runtime input determines its diagnostics (R-0754, milestone 3, part A)
@@ -142,7 +141,10 @@ theorem toList_entry (b : UInt8) : (s!"b {b}").toList = entry b := by
 
 theorem entry_inj {a b : UInt8} (h : entry a = entry b) : a = b := by
   simp only [entry, List.cons.injEq, true_and] at h
-  exact UInt8.toNat_inj.mp (Nat.repr_injective (String.toList_injective h))
+  rw [Nat.toString_eq_repr, Nat.toString_eq_repr, Nat.toList_repr, Nat.toList_repr] at h
+  have := congrArg (fun digits => Nat.ofDigitChars 10 digits 0) h
+  simp only [Nat.ofDigitChars_ten_toDigits] at this
+  exact UInt8.toNat_inj.mp this
 
 /-- An entry's characters: `b`, a space and decimal digits. -/
 theorem mem_entry {b : UInt8} {x : Char} (hx : x ∈ entry b) : x = 'b' ∨ x = ' ' ∨ x.isDigit = true := by
