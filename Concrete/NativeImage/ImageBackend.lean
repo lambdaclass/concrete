@@ -102,7 +102,8 @@ theorem exec_cell {get : Nat → Option UInt8} {a : BitVec 64}
     (hx : ((imageMemory p h get).perm a).x = true) :
     ∃ s ∈ h.segments, s.executable = true ∧ s.pagesContain p.pageSize a.toNat = true ∧
       (imageMemory p h get).read8 a = (s.loadedByte get p.pageSize a.toNat).toBitVec := by
-  simp only [imageMemory, entryMemory, Memory.perm, Memory.read8, segCell] at hx ⊢
+  delta imageMemory at hx ⊢
+  simp only [entryMemory, Memory.perm, Memory.read8, segCell] at hx ⊢
   cases hs : h.segmentAt p.pageSize a.toNat with
   | none => simp [hs] at hx
   | some s =>
@@ -118,7 +119,8 @@ theorem loadedByte_past {s : Segment} {addr : Nat} (v : Segment.Valid p image.le
   have := Nat.mod_le s.address p.pageSize
   have := v.inFile
   have none : image.get (s.fileOffset - s.address % p.pageSize + (addr - s.pageStart p.pageSize)) = none := by
-    rw [LEBytes.get, ite_eq_right (by unfold Segment.pageStart; omega)]
+    delta LEBytes.get
+    rw [ite_eq_right (by unfold Segment.pageStart; omega)]
   simp [Segment.loadedByte, none]
 
 /-- A word-aligned address's four bytes are in one page. -/
