@@ -149,7 +149,7 @@ def check_mutation_shards(workflow):
 
 TESTS_JOB = "tests"
 TESTS_RUN = "nix develop --command bash scripts/checks/compiler/tests.sh ${{ matrix.shard }}"
-TESTS_SHARDS = ("gates", "rows")
+TESTS_SHARDS = ("gates", "rows", "verify")
 TESTS_ARCHES = {"x86-64": "ubuntu-latest", "aarch64-macos": "macos-15"}
 # The whole-workspace Lean gates build every module and run no native code: once, on Linux.
 TESTS_LINUX_SHARDS = ("workspace",)
@@ -157,8 +157,8 @@ TESTS_LINUX_ARCH = "x86-64"
 
 
 def check_test_shards(workflow):
-    """The Tests job's matrix rows run each native tests.sh shard (`gates`, `rows`) exactly once on
-    each native platform and the `workspace` shard exactly once on Linux (the three partition the
+    """The Tests job's matrix rows run each native tests.sh shard (`gates`, `rows`, `verify`) exactly
+    once on each native platform and the `workspace` shard exactly once on Linux (the four partition the
     gate), each row through the one step that passes its shard to tests.sh, so a split drops no
     check. Every row runs that step: neither the job nor the step has an `if` or a
     `continue-on-error`, the step runs in bash (the job's default shell, no override), and no
@@ -1579,6 +1579,10 @@ def check_workflows(names):
         runner="ubuntu-latest"))
     test_shard_control("exactly once", lambda job: job["strategy"]["matrix"]["include"].remove(
         next(row for row in job["strategy"]["matrix"]["include"] if row["shard"] == "workspace")))
+    for arch in TESTS_ARCHES:
+        test_shard_control("exactly once", lambda job: job["strategy"]["matrix"]["include"].remove(
+            next(row for row in job["strategy"]["matrix"]["include"]
+                 if row["shard"] == "verify" and row["arch"] == arch)))
     test_shard_control("exactly once", lambda job: next(
         row for row in job["strategy"]["matrix"]["include"] if row["shard"] == "workspace").update(
         arch="aarch64-macos", runner="macos-15"))

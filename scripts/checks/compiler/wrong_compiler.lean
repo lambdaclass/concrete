@@ -986,6 +986,7 @@ def fidelityFile : String := "scripts/checks/compiler/import_fidelity.sh"
 def budgetFile : String := "scripts/checks/compiler/ssa_work_budget.sh"
 def rowsEntry : String := "bash scripts/checks/compiler/tests.sh rows"
 def gatesEntry : String := "bash scripts/checks/compiler/tests.sh gates"
+def verifyEntry : String := "bash scripts/checks/compiler/tests.sh verify"
 def workspaceEntry : String := "bash scripts/checks/compiler/tests.sh workspace"
 def dualEntry : String := "bash scripts/checks/compiler/dual_route_harness.sh"
 def artifactsEntry : String := "bash scripts/checks/compiler/slice0_artifacts.sh"
@@ -1017,6 +1018,7 @@ def toolSites : List ToolSite :=
   at_ "tests" testsFile workspaceEntry ["lake:import-fidelity", "lake:stage-interface-controls",
     "lake:stage-plant-baseline", "lake:stage-plant-control", "lake:stage-plant-repaired",
     "lake:stage-plant-glob"] ++
+  at_ "tests" testsFile verifyEntry ["lake:verify-controls"] ++
   at_ "tests" testsFile gatesEntry ["lake:concrete-driver", "lake:grammar-certificate",
     "lake:rule-registry", "lake:local-binders", "lake:artifact-encoding-imports", "lake:artifact-encoding",
     "f31-census",

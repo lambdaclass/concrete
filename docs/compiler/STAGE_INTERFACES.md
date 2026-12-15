@@ -2280,7 +2280,7 @@ What is missing, with estimates (Lean lines unless stated):
    controls, which do not run the kernel.
 
    **Controls.** The controls (`scripts/checks/compiler/verify_controls.lean`, run by `tests.sh`
-   in the `gates` shard) publish the answer program with `concrete build` and change one thing
+   in the `verify` shard) publish the answer program with `concrete build` and change one thing
    each. Every refusal must match one exact diagnostic, with the per-target expectation where the
    kernel's body check differs.
    * Kernel-layer controls:
