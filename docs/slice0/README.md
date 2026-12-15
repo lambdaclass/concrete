@@ -99,7 +99,7 @@ layers, and the verdict is the conjunction of both:
    * the receipt and certificate bytes.
 
    This layer is compiled code (`Concrete.Native.Reproduce`), so it rests on
-   `P_lean_compiler`.
+   the catalog's Lean-compiler premise.
 
 When every backend passes both layers, the command prints one line per backend
 and exits 0. Each line gives the declaration the kernel checked, its time and
@@ -134,13 +134,13 @@ lowering of its runtime input).
 What it rests on:
 
 * The files the kernel is given are the published files. This rests on file
-  reading (`P_lean_runtime`) and on the encoding of bytes into literals
-  (`P_lean_compiler`).
+  reading (the catalog's Lean-runtime premise) and on the encoding of bytes into
+  literals (its Lean-compiler premise).
 * The native object, link-input and executable digests are computed by compiled
-  hashing (`P_lean_runtime` and `P_lean_compiler`). The kernel hashes about 270
+  hashing (the Lean-runtime and Lean-compiler premises). The kernel hashes about 270
   bytes a second, so it does not hash these files.
 * The library identity is computed by compiled hashing. That it identifies the
-  library whose kernel checks the term is `P_replay_identity`. A library rebuilt
+  library whose kernel checks the term is the replay-identity premise. A library rebuilt
   without relinking the executable, or an executable rebuilt from other
   sources, records different digests and is refused.
 * `lcb_rt.s` and the body on the compatibility path (both Linux targets) are

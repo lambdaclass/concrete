@@ -2185,7 +2185,7 @@ The [7d.4 text](../decisions.md#step-7d-implementation-and-whole-path-gate) and 
 [bar decision](../decisions.md#decided-2026-12-09-top-bar), item 4, ask for `concrete verify`: a
 command that replays each build in the Lean kernel, re-running the registered compiler on the exact
 source and comparing the result with the exact published carrier bytes, so that a replayed output
-does not depend on `P_lean_compiler`. The command and the build-side receipt exist (items 1 and
+does not depend on the Lean-compiler premise. The command and the build-side receipt exist (items 1 and
 2); what it does not yet re-derive in the kernel is items 4, 7 and 9.
 
 What exists:
@@ -2228,7 +2228,7 @@ What is missing, with estimates (Lean lines unless stated):
      one that fails (`Verify.Refusal`). What the kernel's acceptance establishes is
      `Verify.lcb_check`, `lcb_reads` and `lcb_carriers` (and the LLVM three).
    * **The reproduction** (`Concrete/Native/Reproduce.lean`), in compiled code under
-     `P_lean_compiler`, not in the kernel. The build's own runner reruns the plan over the snapshot
+     the Lean-compiler premise, not in the kernel. The build's own runner reruns the plan over the snapshot
      under the loaded, digest-checked policy, without starting a process or writing a file. Every
      file it derives must be the published file:
      * the plan's roots, among them the body the verifier assembled;
@@ -2333,8 +2333,8 @@ What is missing, with estimates (Lean lines unless stated):
 5. **Per-edge kernel-checked evidence** (R-0582; ISS-0157): the record format refuses every
    certificate node but the SSA-pass node (`Replay.Attested`), so kernel-checked evidence for the
    frontend, BIR, print and LCB edges is not recorded or replayed. Estimate 1,000–2,000 lines.
-6. **Premise narrowing**: `P_build_orchestration` narrows to the runtime and OS contract and the
-   broad premise retires once the trace proof covers handoff and publication; `P_lean_compiler` stays
+6. **Premise narrowing**: the build-orchestration premise narrows to the runtime and OS contract,
+   and the broad premise is dropped once the trace proof covers handoff and publication; the Lean-compiler premise stays
    only for the executable and unreplayed outputs. These follow items 1, 2, 4, 7 and 9; catalog
    and chain edits are estimated at 200–500 lines.
 7. **Re-deriving the compatibility-path `lcb_body.s` and every `lcb_rt.s`.** The kernel hashes both
@@ -2343,7 +2343,7 @@ What is missing, with estimates (Lean lines unless stated):
    runtime on every target, replay compares the files' digests with the recorded ones
    (`KernelBody`, `Concrete/Evidence/Replay.lean:267`, holds vacuously off the verified path). Their
    correspondence to the run rests on the native handoff (`Premises.RegistryLCBHandoffs`,
-   `Native.lcb_runtimeLowered`), that is under `P_lean_compiler` at build time. The kernel does not
+   `Native.lcb_runtimeLowered`), that is under the Lean-compiler premise at build time. The kernel does not
    reduce the pinned compatibility emitter, and `Native.lowerRuntime` ran 132 s and 24 GB without
    reducing (round 5).
 
@@ -2352,7 +2352,7 @@ What is missing, with estimates (Lean lines unless stated):
    does not reduce even `(Std.HashMap.ofList [(1, 1)])[1]?`, so a replay of these outputs in the
    kernel is not possible with this backend. `concrete verify` therefore re-derives both files in
    compiled code and compares bytes (`Reproduce.lcb_body`, `Reproduce.lcb_lowered`, item 1). They
-   are never accepted by the recorded digest alone, but they rest on `P_lean_compiler` and not on
+   are never accepted by the recorded digest alone, but they rest on the Lean-compiler premise and not on
    the kernel.
 
    Closing this needs one of two things:
@@ -2362,7 +2362,7 @@ What is missing, with estimates (Lean lines unless stated):
    Estimate 1,500–4,000 lines, depending on which. Coordinator ruling (2026-12-14, 7d.4 round
    limit): slice 0 does not require it in 7d.4. The compiled reproduction stays: for these two files
    `concrete verify`'s verdict rests on the receipt replay and that reproduction, under
-   `P_lean_compiler`. `concrete verify` does not run the final-image checker
+   the Lean-compiler premise. `concrete verify` does not run the final-image checker
    ([R-0754](../../ROADMAP.md#r-0754)); that checker is a separate Slice 0 closure requirement
    ([closure conditions](../decisions.md#decided-2026-12-06-before-slice1)). The kernel-reducible lowering (the `Std.HashMap` state on this path
    replaced by a kernel-reducible map proved equal) is a tracked follow-up, to be filed with an
@@ -2381,8 +2381,8 @@ What is missing, with estimates (Lean lines unless stated):
 9. **Compiled native hashing.** `ReadsBuild` (`Concrete/Evidence/Replay.lean:492`) and
    `ReadsLLVMBuild` (`:871`) state that the verifier's native digests are the build's files. Those
    digests are the object, link-input and executable digests, and the compiled `concrete verify`
-   hashes them (`Verify.lcb_reads` takes them as premises). That rests on `P_lean_runtime` for the
-   reads and on `P_lean_compiler` for the compiled SHA-256. Measured in round 3: the kernel hashes
+   hashes them (`Verify.lcb_reads` takes them as premises). That rests on the Lean-runtime premise for the
+   reads and on the Lean-compiler premise for the compiled SHA-256. Measured in round 3: the kernel hashes
    about 270 bytes a second at about 0.7 GB per kilobyte (the 8,288-byte `lcb.exe` of
    `tests/slice0/answer.con` took 30 s and 5.5 GB), so hashing executables in the kernel needs a
    cheaper kernel SHA-256 or a budget per build size. Estimate 200–500 lines over item 1, after
