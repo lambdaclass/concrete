@@ -43,18 +43,20 @@ each image's bytes determine as a literal (`ReturnCheck.returnsCheck_eq`):
 - `unstored_refused`: the `answer` image with the body's `str w9, [sp]` replaced by `nop`
   (`unstored`), so the body's next instruction loads a stack slot the run never stored. The final-image
   checker and the reach check accept it (`unstored_checked`, `unstored_reached`): from the zero
-  reference window the load reads 0. The returns check refuses it: from the lazy reference window the
-  load faults, and below an unprovisioned launch's stack mapping that slot may be the vDSO's or a
-  segment's byte;
+  reference window the load reads 0. The returns check refuses it: from the lazy reference window,
+  `ReturnCheck.looseStop` refuses the state at that load, before `Arm64Check.follow` executes it.
+  Below an unprovisioned launch's stack mapping that slot may be the vDSO's or a segment's byte;
 - `reentry_refused`: the `answer` image whose `main` tests a slot of its frame that nothing stores
   (`ldr w9, [sp, #0x10]`) and whose trap block sets `w0` to 7 and branches to the body's `ret`
   (`reentry`). The final-image checker and the reach check accept it (`reentry_checked`,
   `reentry_reached`): from the zero reference window the slot reads 0 and the run exits as
-  `answer`'s does. `reentry_unconfined` isolates the refusal: the return site lies outside the body,
-  and under every arm64 profile the returns run returns 42 and only the confinement check (plan
+  `answer`'s does. `reentry_unconfined` isolates the returns check's refusal: the return site lies
+  outside the body, and under every arm64 profile the returns run returns 42 and only the confinement check (plan
   step 4c, `Arm64Confine.confineCheck`) refuses. Beyond the `answer` image, which it accepts, the
   check sees only the patched load, `mov` and branch into the body. The second return, with 7, of a
-  launch whose slot holds 256 or more is the reason for the control, not a theorem here.
+  launch whose slot holds 256 or more is the reason for the control, not a theorem here. The table
+  check refuses `reentry` too (not stated here), so on the route the control does not isolate the
+  simulation check (ISS-XXXX).
 
 The body run (plan step 5, `ReturnCheck.bodyWord`), kernel-evaluated on each registered run's LCB
 body together with its site lines (`answerRun_input`, `trapRun_input`: 42 and 257):
@@ -350,8 +352,9 @@ theorem unstored_reached : reachCheck unstored = true := by
   rw [reachCheck_eq unstored_derived unstored_checked unstored_provisioned]
   decide +kernel
 
-/-- **The returns check refuses `unstored`**: from the lazy reference window, the load of the
-unstored slot faults. The final-image checker and the reach check accept the image. -/
+/-- **The returns check refuses `unstored`**: from the lazy reference window, `looseStop` refuses the
+state at the load of the unstored slot, before `follow` executes it. The final-image checker and the
+reach check accept the image. -/
 theorem unstored_refused :
     check unstored unstoredCert = true ∧ reachCheck unstored = true ∧ returnsCheck unstored = none := by
   refine ⟨unstored_checked, unstored_reached, ?_⟩
@@ -370,9 +373,10 @@ theorem reentry_fields :
 /-- The `answer` LCB image with `main`'s test of the body's result reading a slot of `main`'s frame
 that nothing stores (`ldr w9, [sp, #0x10]`, `0xb94013e9`), and its trap block replaced by
 `mov w0, #7` (`0x528000e0`) and a branch to the body's `ret` (`b 0x2101a8`, `0x17ffffb3`). From the
-zero reference window the slot reads 0, so the reference run exits as the `answer` image's does; a
-launch whose slot holds 256 or more takes the trap block, which enters the body after the
-return (the relation `Arm64AnyLaunch.Loose` does not constrain an unstored slot). -/
+zero reference window the slot reads 0, so the reference run exits as the `answer` image's does. The
+image is built so that a launch whose slot holds 256 or more would take the trap block and enter the
+body after the return (the relation `Arm64AnyLaunch.Loose` does not constrain an unstored slot); no
+theorem here exhibits such an execution. -/
 def reentry : LEBytes :=
   ElfControls.patch (ElfControls.patch (ElfControls.patch aarch64Linux_answer_lcb
     0x2a4 4 0xb94013e9) 0x2d8 4 0x528000e0) 0x2dc 4 0x17ffffb3
@@ -396,9 +400,10 @@ theorem reentry_reached : reachCheck reentry = true := by
   rw [reachCheck_eq reentry_derived reentry_checked reentry_provisioned]
   decide +kernel
 
-/-- **Only the confinement check refuses `reentry`**: its return site lies outside its body, and
-under every arm64 profile the returns run reaches a return from the body into the site that returns
-42, and the confinement check (`Arm64Confine.confineCheck`) refuses the state that return reaches. -/
+/-- **Of the returns check's parts, only the confinement check refuses `reentry`**: its return site
+lies outside its body, and under every arm64 profile the returns run reaches a return from the body
+into the site that returns 42, and the confinement check (`Arm64Confine.confineCheck`) refuses the
+state that return reaches. -/
 theorem reentry_unconfined :
     (match callSiteWith reentry.length reentry.get with
       | some (body, ret) =>

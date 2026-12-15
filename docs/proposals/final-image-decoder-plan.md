@@ -821,7 +821,8 @@ go after the return with one generic check, so it covers the dispatch, `write_al
 - *Control* (`ReturnCheckControls.reentry`). The `answer` image whose `main` tests an unstored
   slot of its frame and whose trap block branches to the body's `ret`. The final-image checker and
   the reach check accept it (the zero window takes the exit path). `reentry_unconfined` shows that
-  under every profile the returns run returns 42 and only the confinement check refuses.
+  under every profile the returns run returns 42 and, within the returns check, only the confinement
+  check refuses. No execution that enters the body again is exhibited.
 - *Step 5, route (a)* (`ReturnCheck`). `bodyWord` runs the LCB body (`Source.step`) from its
   initial state with no arguments for at most `bodyFuel` steps. `bodyWord_sound` gives
   the `finite` judgment of `LCBInput.Execution` and the returning step. `simulateCheck body bytes` requires
@@ -873,12 +874,17 @@ into the image-validated route's checker and registers the result as a catalog d
 - *Controls through the route* (`ConcreteChecks.NativeImage.ImageReceipt`). Each control is refused at
   `.returnWords`:
   - `trapImage_refused`, the wrong table: the `answer` build linking the `trap` image is refused by
-    the table check, and the reach check accepts.
+    the table check, and the reach check accepts. The simulation check refuses this pair too
+    (`ReturnCheckControls.trap_answerBody_refused`), so the control does not isolate the table check.
   - `otherSource_refused`, a body that does not simulate: the `zero` build linking the `answer`
     image passes the table and reach check, and the simulation check refuses it.
-  - `reentryImage_refused`: `reentry` is refused by the simulation check, through its returns check.
+  - `reentryImage_refused`: the simulation check refuses `reentry`, through its returns check, and
+    so does the combined checker. The table check, which runs first, also refuses `reentry` (no
+    theorem states this), so the control does not isolate the simulation check. The controls exhibit
+    no execution of `reentry` that enters the body again.
   - `unnamedImage_refused`, no call site: the `answer` image with `concrete_body` renamed is refused
-    by the table check.
+    by the table check. The simulation check needs a call site too, so the control does not isolate
+    the table check.
 
   The replay check also refuses the first two. It accepts `reentry` and `unnamed`, so without the
   O-IW checks the receipt checker would accept those two.
@@ -887,6 +893,25 @@ What step 6 does not cover: `concrete build` does not issue the image-validated 
 and only the checked route's runs are traced. The receipt checker therefore discharges O-IW for the
 images of checked-route builds. The committed `trap` image, from the unchecked route, has O-IW only
 through `ReturnCheckControls.trap_imageReturnWords`.
+
+**Follow-up (ISS-XXXX).** None of these affects the soundness theorems, which quantify over every
+accepted input:
+
+1. *Isolating controls.* Add a wrong-table image that the simulation, reach and replay checks accept,
+   and an image that the table, reach and replay checks accept and the simulation check refuses
+   through its confinement check. Until then, dropping the table check from `wordsCheck` would leave
+   every negative route control refused.
+2. *Missing negative controls*: the reach check, the freshness check (`Arm64AnyLaunch.freshOk`) on
+   accesses through a register other than the stack pointer, and two confinement refusals (a store
+   through a register other than the stack pointer, and a `ret` whose target is not known).
+3. *Scope of the discharge.* Generic binding replay (`Certificate.ImageBindingReplays`) does not run
+   the O-IW checks, and the replay check alone accepts `reentry` and `unnamed`. A consumer
+   that needs O-IW must use `Receipt.checkReceipt_returnWords`.
+4. *Duplication.* `ReturnCheckControls.runtimeInput_of_lines` repeats the proof of
+   `Receipt.registered_of`; `ReturnCheck.bodyRun` is a second evaluator beside the LCB library's
+   `Source.evaluateFunction`; `Arm64Confine.mem_of_lookup` proves its lookup fact by its own
+   induction; `reachCheck` and `returnsCheck` each check the certificate; and the reach run and the
+   returns run are separate.
 
 Landed this round: step 6. Part A of milestone 3 is complete. Optionally, the reach run and the
 returns run can still be merged (round 4, item 2).

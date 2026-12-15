@@ -57,13 +57,17 @@ and, where the producer is run, whose file is within the record limits:
   one (`exclusive`).
 - `trapImage_refused` (the wrong table): the `answer` source's build with the `trap` LCB image
   linked. The O-IW check refuses the image at the table, with its reach check accepting it, and
-  `checkReceipt` refuses every file at the return words; the receipt checks fail likewise.
+  `checkReceipt` refuses every file at the return words; the receipt checks fail likewise. The
+  simulation check refuses this pair too (`ReturnCheckControls.trap_answerBody_refused`), so the
+  control does not isolate the table check (ISS-XXXX).
 - `reentryImage_refused`, `unnamedImage_refused`: the replay check accepts each image for the
   `answer` source, and only the O-IW checks refuse it, at the return words. `reentry`
-  (`ReturnCheckControls.reentry`, whose `main` can enter the body again after the return) is refused
-  by the simulation check, whose returns check refuses it. `unnamed` (the `answer` image with its
-  `concrete_body` symbol renamed, so it has no call site; its code, data and certificate are the
-  `answer` image's) is refused by the O-IW check at the table.
+  (`ReturnCheckControls.reentry`, whose `main` has a branch into the body after the call) is refused
+  by the simulation check, whose returns check refuses it. The table check, which runs first, refuses
+  it too, so the control does not isolate the simulation check (ISS-XXXX). `unnamed` (the `answer`
+  image with its `concrete_body` symbol renamed, so it has no call site; its code, data and
+  certificate are the `answer` image's) is refused by the O-IW check at the table; the simulation check needs a call site
+  too, so this control does not isolate the table check either (ISS-XXXX).
 - `undemanded_refused`, `unregistered_refused`: the receipt checks fail for an image whose bytes
   determine no stack demand and for a registry without an aarch64-linux reference.
 - `answer_siteObligation_refuted`: for every trace the `answer` output's plan accepts, the statement
@@ -357,9 +361,11 @@ theorem otherDigest_refused {plan : Native.Plan} {trace : Native.Trace}
 
 /-! ## Single-change controls
 
-Each control changes one thing in the positive receipt and is refused by the replay conjunct alone:
-the source, the linked image or the registry. The source and image controls also show where the
-checker refuses (`.replay`) and that every other conjunct holds (`Receipt.checks_iff_replay`). -/
+Each control changes one thing in the positive receipt: the source, the linked image or the
+registry. The receipt checks (`ChecksOf`) then fail by their replay conjunct. The source and image
+controls also show that the receipt checks hold if that conjunct does
+(`Receipt.checks_iff_replay`), and where the checker `checkReceipt` refuses: at the return words
+(`.returnWords`), since it runs the O-IW checks before the replay check. -/
 /-- **Two claims on one image share an observation.** Claims over two source programs for the same
 image have a common run-ready launch at the image's demand; there the first program's terminating
 source makes the process observe something, which both claims' maximal refinements make an
@@ -517,7 +523,7 @@ the certificate its bytes determine, whose observation reads as the source's, an
 launch provisions its window. Only the O-IW checks refuse it, so without them the checker would
 accept it. -/
 
-/-- The `answer` LCB image with `main` re-entering the body after the return
+/-- The `answer` LCB image with a branch from `main`'s trap block into the body
 (`ReturnCheckControls.reentry`), byte for byte. -/
 def reentryFile : ByteArray := bytesOf reentry
 
@@ -530,11 +536,13 @@ theorem reentry_replayCheck (plan : Native.Plan) :
     claimChecks_eq reentry_checked (by decide) answer_observation reentry_provisioned]
   exact decide_eq_true answer_reads
 
-/-- **A body that does not simulate.** For the `answer` source's registered run, the simulation check
-refuses `reentry` (its returns check refuses, `ReturnCheckControls.reentry_refused`: after the return
-an execution can enter the body again), and for every plan of the output and every trace the plan
-accepts whose linked image is `reentry`, the replay check accepts the image and the checker refuses
-every file with the image's evidence at the return words. -/
+/-- **An image the simulation check refuses.** For the `answer` source's registered run, the
+simulation check refuses `reentry` (its returns check refuses, `ReturnCheckControls.reentry_refused`).
+No execution that enters the body again is exhibited. The table check, which `wordsCheck` runs first,
+refuses `reentry` too (not stated here), so the checker's refusal is not the simulation check's alone
+(ISS-XXXX). For every plan of the output and every trace the plan accepts whose linked image is
+`reentry`, the replay check accepts the image and the checker refuses every file with the image's
+evidence at the return words. -/
 theorem reentryImage_refused :
     ∃ c, Driver.carriers (Driver.production lcbProfile) .checked answerInput.stageSource = .ok c ∧
       simulateCheck (c.output : Interfaces.LCBInput lcbProfile).body reentry = false ∧

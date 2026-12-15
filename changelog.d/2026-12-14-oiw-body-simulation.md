@@ -15,7 +15,8 @@ a fuelled run of `Source.step` (`bodyWord`); `simulateCheck_sound` gives `Arm64C
 `imageReturnWords` now takes the two checks' acceptance instead of the simulation premise.
 `ReturnCheckControls` proves `Arm64Claim.ImageReturnWords` for the committed `answer` and `trap` LCB
 images under the registered policy. It refuses each image against the other source's body
-(`answer_trapBody_refused`, `trap_answerBody_refused`). It also refuses an image that branches back
-into the body after the return, at the confinement check alone (`reentry_unconfined`). The
+(`answer_trapBody_refused`, `trap_answerBody_refused`). `returnsCheck`
+also refuses an image whose `main` has a branch into the body after the call; of that check's
+parts, only the confinement check refuses it (`reentry_unconfined`). The
 image-validated receipt checker runs both checks from plan step 6 on
 (`2026-12-14-oiw-route.md`).
