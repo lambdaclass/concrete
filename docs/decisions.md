@@ -65,7 +65,8 @@ milestone 3, go with your recommendations")
 
 The ruling names only the x86 check. Item 7 also named the Mac mini, whose run the
 [conformance record](slice0/isa-conformance.md#open) places with the aarch64-macos target
-([R-0505](../ROADMAP.md#r-0505)); that placement is the record's, not part of this answer.
+([R-0505](../ROADMAP.md#r-0505)); that placement is the record's, not part of this answer, so
+until the owner rules on it the Mac mini run stays part of slice 0's hardware increment.
 
 <a id="decided-2026-12-14-more-lean-checkers"></a>
 ## Decided 2026-12-14 — More independent Lean checkers, in slice 0
