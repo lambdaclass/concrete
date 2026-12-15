@@ -459,7 +459,7 @@ def mutants : List Mutant := [
     expected := "nothing proved (P_print); trap rows" },
   -- Publication
   { id := "P1-launcher-gets-component", stage := "publication", intent := "the LLVM plan writes the component module as launcher.ll"
-    patches := [⟨"Concrete/Native/Plan.lean", "    roots := [(\"component.ll\", output.bytesAt .component), (\"launcher.ll\", output.bytesAt .launcher)]\n    steps := [", "    roots := [(\"component.ll\", output.bytesAt .component), (\"launcher.ll\", output.bytesAt .component)]\n    steps := ["⟩]
+    patches := [⟨"Concrete/Native/Plan.lean", "    roots := [(\"component.ll\", output.bytesAt .component), (\"launcher.ll\", output.bytesAt .launcher)]\n    steps := llvmSteps p cwd", "    roots := [(\"component.ll\", output.bytesAt .component), (\"launcher.ll\", output.bytesAt .component)]\n    steps := llvmSteps p cwd"⟩]
     witnesses := [chain]
     expected := "the plan's pinned equation; LLVM rows (link failure)" },
   -- Round 3: `Trace.inventory` alone. `Trace.files`, which `verifyRetained` also reads, is
