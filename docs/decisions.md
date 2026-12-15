@@ -14,6 +14,118 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
+<a id="decided-2026-12-14-toolchain-after-slice0"></a>
+## Decided 2026-12-14 — The from-source toolchain (R-0761) moves to after slice 0
+
+Status: decided; amends item 8 of the [bar decision](#decided-2026-12-09-top-bar)
+Source: owner
+
+Owner, 2026-12-14, verbatim: "yes start milestone 3, go with your recommendations". The
+recommendations were the coordinator's; the same answer adopted the next two entries,
+[the nixpkgs findings](#decided-2026-12-14-nixpkgs-nondeterminism) and, until the owner amended it
+the same day, moving [the extra checkers](#decided-2026-12-14-more-lean-checkers) too.
+
+1. [R-0761](../ROADMAP.md#r-0761), the toolchain built from source and byte-identical on two hosts
+   of the same system, moves to after slice 0. Slice 0's closure no longer waits for it.
+2. The ARM hosts for its reproducibility comparison are rented servers, not GitHub runners. They
+   are not available yet (coordinator, 2026-12-15).
+
+Until R-0761 is met, the prebuilt toolchains and the Nix bootstrap seed stay in slice 0's trusted
+base. Its work so far is on `wip/slice0-toolchain-from-source`, not on main.
+
+<a id="decided-2026-12-14-parser-fuzzing-after-slice0"></a>
+## Decided 2026-12-14 — The rest of parser fuzzing moves to after slice 0; the source-byte roots stay
+
+Status: decided; amends item 6 of the [bar decision](#decided-2026-12-09-top-bar)
+Source: owner ([same answer](#decided-2026-12-14-toolchain-after-slice0), verbatim: "yes start
+milestone 3, go with your recommendations")
+
+1. The fuzzing part of [R-0760](../ROADMAP.md#r-0760) moves to after slice 0.
+2. The source-byte roots stay in slice 0 and are done: `Concrete.Driver.bytes_refines`,
+   `Concrete.Driver.bytes_realizes_llvm`, the front end's verdict on every input
+   (`BuildBytes.front_total`) and the fallback check (`ConcreteChecks.FrontendFallback`) are on
+   main at `c20038ae3`, with the premises and the one exception their
+   [changelog entry](../changelog.d/2026-12-11-r0760-source-byte-roots.md) states.
+
+The seeded, bounded campaign already on main (`scripts/checks/compiler/frontend_fuzz.lean`) keeps
+running. It is not guided by the executable's instruction coverage; what R-0760's done-when asks
+beyond it is what moves.
+
+<a id="decided-2026-12-14-x86-hardware-after-slice0"></a>
+## Decided 2026-12-14 — The x86 hardware check moves to after slice 0
+
+Status: decided; amends item 7 of the [bar decision](#decided-2026-12-09-top-bar) and answers the
+question the [2026-12-10 target decision](#decided-2026-12-10-libc-target) left open
+Source: owner ([same answer](#decided-2026-12-14-toolchain-after-slice0), verbatim: "yes start
+milestone 3, go with your recommendations")
+
+1. The x86 host's run of [R-0746](../ROADMAP.md#r-0746)'s hardware conformance moves to after
+   slice 0.
+2. Slice 0 keeps the aarch64-linux hardware increment.
+
+The ruling names only the x86 check. Item 7 also named the Mac mini, whose run the
+[conformance record](slice0/isa-conformance.md#open) places with the aarch64-macos target
+([R-0505](../ROADMAP.md#r-0505)); that placement is the record's, not part of this answer, so
+until the owner rules on it the Mac mini run stays part of slice 0's hardware increment.
+
+<a id="decided-2026-12-14-more-lean-checkers"></a>
+## Decided 2026-12-14 — More independent Lean checkers, in slice 0
+
+Status: decided; extends item 9 of the [bar decision](#decided-2026-12-09-top-bar)
+Source: owner (points 1 to 3), coordinator (point 4)
+
+Context: the recommendations the owner had adopted earlier the same day moved the checkers beyond
+those already landed to after slice 0. The owner then amended that.
+
+Owner, 2026-12-14, verbatim: "yeah i want to have more lean checkers", and "having a few kernels
+and the new lean implementation is important, somebody redid". On FrankenLean, verbatim: "i can
+use it with claude and openai, but openai and claude cannot own it".
+
+1. [R-0762](../ROADMAP.md#r-0762) stays in slice 0 and grows: kefir, Tenet, nano-lean and
+   FrankenLean join the five checkers already on main. None of the four is on main yet.
+2. FrankenLean is run as a black box: Nix pins the exact commit, its standard cargo build builds
+   it, and agents never read or copy its source, only its verdict, time and peak RSS.
+3. The Lean Kernel Arena tests (98 to reject, 150 to accept) are the qualification gate for every
+   checker.
+4. Coordinator ruling, 2026-12-14: qualification disqualifies a checker only for a wrong verdict.
+   A decline or a timeout is recorded as incomplete: it neither disqualifies the checker nor counts
+   as a pass. Under this gate the nanoda revision pinned at the time accepted six unsound tests;
+   upstream has fixed them (`a815a6a`), and the pin is to move.
+
+Not settled by these records: whether closure needs each of the four added checkers to accept the
+final roots, or only records the verdict of one that declines them.
+
+<a id="decided-2026-12-14-nixpkgs-nondeterminism"></a>
+## Decided 2026-12-14 — Six non-reproducible nixpkgs derivations are recorded, not patched
+
+Status: decided
+Source: owner ([same answer](#decided-2026-12-14-toolchain-after-slice0), verbatim: "yes start
+milestone 3, go with your recommendations")
+
+R-0761's rebuild on one x86_64-linux host found six nixpkgs derivations whose outputs differ from
+the cached ones: bash and python (build dates), two coreutils (`version.texi`), LLVM
+(`LLVMConfig.cmake`'s core count) and the bootstrap GCC (`libstdc++.a`'s member order). They are
+recorded as findings and Concrete does not patch them.
+[ISS-0188](../ISSUES.tsv) lists all six. A finding is never reported as a reproduced output.
+
+<a id="decided-2026-12-14-review-rounds"></a>
+## Decided 2026-12-14 — At most three rounds per item, then the coordinator rules
+
+Status: decided; a process rule, revisable by the owner
+Source: coordinator (not an owner decision), after landing train #353 took 18 review rounds
+
+1. An item gets at most three writer and review rounds. Then the coordinator rules: accept with
+   tracked follow-ups, split the item, or escalate it.
+2. Every brief states the blocking threat model: what blocks is a wrong proof or specification, or
+   a realistic false claim reaching a rendered page. Evasions that need a hostile writer are
+   tracked, not blocking.
+3. New design found in review is split off at once.
+
+This lowers the compiler and spec cap of [R-0618](../ROADMAP.md#r-0618) from five rounds to three;
+its lower cap for docs and roadmap (two) is within the limit and stays. The owner's
+[2026-11-20 risk rule](#decided-2026-11-20-tooling-review-risk) and
+[2026-11-22 proportion rule](#decided-2026-11-22-direction) still decide which findings block.
+
 <a id="decided-2026-12-11-image-stack-demand"></a>
 ## Decided 2026-12-11 — An image's stack demand is the window its checker proves
 
@@ -352,8 +464,8 @@ recorded with its evidence in
 Consequence for the [bar decision](#decided-2026-12-09-top-bar)'s item 7, proposed by the
 coordinator and not decided: since slice 0 closes on aarch64-linux, the x86 host's hardware
 conformance run needs an x86-64 Lean model and so would wait for the x86_64-linux target. The
-owner has not ruled on it. Until the owner does, item 7 as the owner set it applies, and slice 0's
-closure includes the x86 host's run ([R-0746](../ROADMAP.md#r-0746) says the same).
+owner had not ruled on it when this was recorded. Answered on 2026-12-14
+([record](#decided-2026-12-14-x86-hardware-after-slice0)): the x86 host's run moves to after slice 0.
 
 <a id="decided-2026-12-09-top-bar"></a>
 ## Decided 2026-12-09 — Slice 0 meets the CakeML/seL4 bar
@@ -371,6 +483,11 @@ of the same day, which already made [R-0754](../ROADMAP.md#r-0754) a closure con
 
 Decided by the owner: slice 0 does not close before each of the ten items is met. The coordinator
 proposes that an item is met when its row's done-when holds.
+
+Amended by the owner on 2026-12-14: [item 8](#decided-2026-12-14-toolchain-after-slice0),
+[item 6's fuzzing](#decided-2026-12-14-parser-fuzzing-after-slice0) and
+[item 7's x86 run](#decided-2026-12-14-x86-hardware-after-slice0) move to after slice 0, and
+[item 9](#decided-2026-12-14-more-lean-checkers) gains checkers.
 
 1. Exhaustive differential testing: every slice-0 program up to a size bound, built by both
    backends, with the native runs compared with the specification
@@ -444,7 +561,9 @@ Coordinator's proposals (not the owner's words; open to owner review):
 
 Open, not decided:
 
-- Item 7 on the x86 host (the target question it waited on was answered on 2026-12-10,
+- Answered on 2026-12-14 ([record](#decided-2026-12-14-x86-hardware-after-slice0)): the x86 run
+  moves to after slice 0. The question as it stood: item 7 on the x86 host (the target question it
+  waited on was answered on 2026-12-10,
   [record](#decided-2026-12-10-libc-target)): an x86 host can only test an x86-64 model. No Lean x86-64 ISA model
   exists today: LCB's verified first path covers only `aarch64-apple-darwin` leaf functions and
   `x86_64-linux` goes through LCB's unverified compatibility backend, and NoCompiler has no Lean
@@ -535,6 +654,42 @@ image-claim interfaces already in the tree (`TargetReference` and the `nativeRef
 the code's R-0505 owner references to itself when it lands.
 Slice 0's closure plan ([before-slice-1 agreement](#decided-2026-12-06-before-slice1), item 4)
 gains R-0754 as a closure condition.
+
+<a id="decided-2026-12-07-closure-items"></a>
+## Decided 2026-12-07 — Six more closure conditions for slice 0; versioning promises dropped
+
+Status: decided; recorded here on 2026-12-15 from the coordinator's plan, where it had stayed
+Source: owner
+
+Owner, 2026-12-07, verbatim: "okay to the 7 things you said do everything". That approved seven
+additions to slice 0's closure. The owner dropped the seventh the same day, verbatim: "forget the
+version promises". Slice 0 does not close before each of the other six is met:
+
+<a id="closure-2026-12-07-spec-testing"></a>
+1. A review of the specification, and testing it as an interpreter against example programs.
+<a id="closure-2026-12-07-differential"></a>
+2. Differential random testing of the compiler against the specification.
+<a id="closure-2026-12-07-release"></a>
+3. A reproducible, signed `concrete` release binary with build provenance. The owner said yes to
+   signing: deterministic ad-hoc signing on macOS, and in CI a Sigstore/SLSA attestation plus a
+   countersignature with the owner's offline key.
+<a id="closure-2026-12-07-nix-install"></a>
+4. Installation via Nix only, with clang, the linker, the sysroot and the startup objects pinned;
+   on macOS, dyld and libSystem are named assumptions.
+<a id="closure-2026-12-07-user-page"></a>
+5. A user page: what slice 0 can express, and what is proven, assumed and unsupported.
+<a id="closure-2026-12-07-diagnostics"></a>
+6. Diagnostics that give file, line and column.
+
+Also decided that day (verbatim: "the rest is fine"): `concrete --version` shows 0.1.0, decoupled
+from `language-rules-version`.
+
+Dropped: versioning promises for `language-rules-version` and the certificate formats. Slice 0
+makes no public compatibility commitment. The formats keep their fail-closed version fields as a
+technical matter.
+
+The conditions are tracked in [R-0743](../ROADMAP.md#r-0743)'s closure step. This entry records what
+was decided, not progress: it marks none of them as met.
 
 <a id="decided-2026-12-06-lean-build-and-chain"></a>
 ## Decided 2026-12-06 — Lean will own build, replay and publication; the theorem chain will be gated
@@ -707,7 +862,9 @@ landed cutover. References here to ISS-0155–ISS-0161 are pending the CLI cutov
    [R-0756](../ROADMAP.md#r-0756) to [R-0763](../ROADMAP.md#r-0763) and
    [R-0746](../ROADMAP.md#r-0746)'s slice-0 hardware increment meet their done-whens and 7d.4's
    kernel replay is in place (amended 2026-12-09 by the
-   [owner's bar decision](#decided-2026-12-09-top-bar)).
+   [owner's bar decision](#decided-2026-12-09-top-bar)). Amended 2026-12-14: R-0761,
+   R-0760's fuzzing and R-0746's x86 run are [no longer](#decided-2026-12-14-toolchain-after-slice0)
+   closure conditions. The [six conditions of 2026-12-07](#decided-2026-12-07-closure-items) are.
    Check the merge-queue inventory. Extend the
    existing [external checker export](../scripts/proofs/external.sh) with explicit final compiler
    theorem roots for the published claims. Re-check them with the external checkers and verify
@@ -2493,7 +2650,7 @@ Links only; each item's text lives where it is linked.
 6. [Boolean-to-integer conversion](../ISSUES.tsv) (ISS-0069).
 7. [Lean extraction subset, representation and assumptions](../ROADMAP.md#the-queue) (R-0495 / R-0574).
 8. [The final-image checker's first target, whether slice 0 waits for later targets (raised in review), and slice 0's libc start-up](#decided-2026-12-09-final-image-checker) (R-0754).
-9. [The x86 run of the hardware conformance increment, who the outside reviewers are and when they review, R-0756's size bound, R-0759's rule IDs for budget refusals, and the coordinator's proposals for the ten items](#decided-2026-12-09-top-bar) (R-0746, R-0756, R-0758, R-0759, R-0760, R-0763, R-0743).
+9. [Who the outside reviewers are and when they review, R-0756's size bound, R-0759's rule IDs for budget refusals, and the coordinator's proposals for the ten items](#decided-2026-12-09-top-bar) (R-0756, R-0758, R-0759, R-0760, R-0763, R-0743).
 
 Resolved by the [November 25 decision](#decided-2026-11-25-freeze-and-grammar)
 
@@ -3656,7 +3813,8 @@ the philosophy and AGENTS.md cite these entries and restate none of them.
   6. <a id="decided-2026-11-08-one-writer"></a>*One writer for `docs/decisions.md` and `ROADMAP.md`
      at a time;* other workers send it their records.
   7. <a id="decided-2026-11-08-review-caps"></a>*Review rounds capped by risk:* docs and roadmap 2,
-     scripts 3, compiler and spec 5 (R-0618).
+     scripts 3, compiler and spec 5 (R-0618). At most 3 for every item since the
+     [2026-12-14 coordinator rule](#decided-2026-12-14-review-rounds).
      See the [2026-11-20 rule for blocking tooling findings](#decided-2026-11-20-tooling-review-risk).
   8. <a id="decided-2026-11-08-clones"></a>*One clones folder:* every branch's clone is
      `~/projects/clones/<branch>`, removed after the branch lands (R-0619).
